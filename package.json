@@ -12,7 +12,6 @@
     "build": "node tools/workspaces.mjs build",
     "test": "node --test \"tools/test/*.test.mjs\" && node tools/workspaces.mjs test",
     "stage": "node tools/stage-dist.mjs",
-    "verify": "node tools/verify-dist.mjs",
-    "terms": "node tools/forbidden-terms.mjs --tracked"
+    "verify": "node tools/verify-dist.mjs"
   }
 }

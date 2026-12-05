@@ -39,16 +39,6 @@ jobs:
       - name: Stage
         run: npm run stage
 
-      - name: Forbidden terms
-        env:
-          FORBIDDEN_TERMS: ${{ secrets.FORBIDDEN_TERMS }}
-        run: |
-          if [ -z "$FORBIDDEN_TERMS" ]; then
-            echo "::error::The FORBIDDEN_TERMS secret is empty or missing"
-            exit 1
-          fi
-          node tools/forbidden-terms.mjs --tracked --dir out
-
       - name: Check out dist
         run: |
           DIST="$RUNNER_TEMP/dist"

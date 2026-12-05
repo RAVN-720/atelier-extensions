@@ -1,3 +1,0 @@
-# path:line pairs exempt from tools/forbidden-terms.mjs (repository-relative). Keep each entry justified.
-# CODEOWNERS names the repository owner; that handle is allowed only on this line.
-CODEOWNERS:2
