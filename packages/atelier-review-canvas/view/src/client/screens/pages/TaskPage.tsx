@@ -1,6 +1,5 @@
 import { useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
-import { createPortal } from 'react-dom'
-import { Maximize2, X } from 'lucide-react'
+import { Maximize2 } from 'lucide-react'
 import type { CanvasDetail, CanvasSummary } from '../../../shared/contracts/canvas'
 import { LoadingSkeleton } from '../../../renderer/components/LoadingSkeleton'
 import type { CanvasState, CanvasStore } from '../../canvas/canvas-store'
@@ -12,6 +11,7 @@ import { OutputValue } from '../OutputValue'
 import { BODY_PAGE, kindLabel, pageFacts, pageIcon, pageView, TaskPageHost } from './page-kinds'
 import { pageSandbox, pageSrcdoc } from './page-frame'
 import { BlocksFull, BlocksPage, LAYOUT_LABEL } from './blocks/BlocksPage'
+import { FullLayer, usePageFull } from './page-full'
 import './pages.css'
 
 /**
@@ -70,39 +70,6 @@ export function PageFrame({ title, html }: { title: string; html: string }) {
 }
 
 // In the package's frame an HTML page's 全螢幕 needs the frame itself expanded; the mount reads this.
-let fullOpen = false
-const fullListeners = new Set<() => void>()
-export const pageFull = {
-  get: () => fullOpen,
-  subscribe: (listener: () => void) => { fullListeners.add(listener); return () => { fullListeners.delete(listener) } }
-}
-const setPageFull = (open: boolean) => { if (fullOpen === open) return; fullOpen = open; for (const listener of fullListeners) listener() }
-
-/** 全螢幕 for a page whose content takes the panel: the layer it covers, and Esc to close it. */
-function usePageFull() {
-  const [full, setFull] = useState<HTMLElement | null>(null)
-  useEffect(() => { setPageFull(!!full); return () => setPageFull(false) }, [full])
-  const [layer, setLayer] = useState<Element | null>(null)
-  const open = useCallback((from: HTMLElement) => { setLayer(from.closest('.mobile-shell') ?? document.body); setFull(from) }, [])
-  const close = useCallback(() => { setFull(from => { if (from?.isConnected) from.focus({ preventScroll: true }); return null }) }, [])
-  useEffect(() => {
-    if (!full) return
-    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') { event.stopPropagation(); close() } }
-    document.addEventListener('keydown', onKey, true)
-    return () => document.removeEventListener('keydown', onKey, true)
-  }, [full, close])
-  return { isOpen: !!full && !!layer, layer, open, close }
-}
-function FullLayer({ title, layer, onClose, children }: { title: string; layer: Element; onClose: () => void; children: ReactNode }) {
-  return createPortal(<div className="task-page-full" role="dialog" aria-modal="true" aria-label={title}>
-    <header className="task-page-full-head">
-      <h2>{title}</h2>
-      <button type="button" className="btn icon-btn" aria-label="關閉全螢幕" title="關閉全螢幕（Esc）" autoFocus onClick={onClose}><X size={18}/></button>
-    </header>
-    {children}
-  </div>, layer)
-}
-
 function HtmlPage({ page, html, waiting }: { page: CanvasSummary; html: string | null; waiting: ReactNode }) {
   const full = usePageFull()
   return <>

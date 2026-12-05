@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { build } from 'esbuild'
+import { viewBundle } from '../bundle-options.mjs'
 
 const checkout = process.env.ATELIER_CHECKOUT
 if (!checkout) throw new Error('Set ATELIER_CHECKOUT to the core checkout whose tokens to use')
@@ -16,7 +17,7 @@ const chrome = process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/M
 const work = mkdtempSync(join(tmpdir(), 'blocks-preview-'))
 mkdirSync(out, { recursive: true })
 
-await build({ entryPoints: [resolve('view/preview/blocks-preview.tsx')], bundle: true, outfile: join(work, 'preview.js'), format: 'iife', platform: 'browser', jsx: 'automatic', target: 'chrome120', logLevel: 'warning' })
+await build({ ...viewBundle, entryPoints: [resolve('view/preview/blocks-preview.tsx')], outfile: join(work, 'preview.js'), target: 'chrome120' })
 const styles = join(checkout, 'src/renderer/styles')
 const css = (variant) => ['domains/foundation.css', 'domains/theme-dark.css', ...(variant === 'wuwa' ? ['themes/glass.css', 'themes/wuwa.css'] : [])]
 for (const variant of ['', 'wuwa']) writeFileSync(join(work, `index${variant ? `-${variant}` : ''}.html`), `<!doctype html><html lang="zh-Hant"${variant ? ` data-ui-style="glass" data-ui-variant="${variant}"` : ''}><head><meta charset="utf-8">
@@ -94,21 +95,33 @@ try {
     await settle()
     await shoot(`slides-fullscreen-${theme}-1400`, { full: false })
   }
-  // The diagram editor mid-edit: a step dragged, a step added and named, a connection being drawn from the new step.
+  // The diagram in Excalidraw: loading saves nothing; R then a drag draws a box, A then a drag draws an arrow, and the drawing is saved once it rests.
+  const diagramSaves = "window.__daemon.calls.filter(call => call.path === 'taskPage.edit' && call.input.op.kind === 'diagram').length"
   for (const theme of ['dark', 'light']) for (const width of [1400, 900]) {
     await open({ page: 'diagram', theme, width })
-    await drag('[data-node="n3"]', 0, 72)
-    await click('.bk-dg-tool[aria-label="方框"]')
+    await sleep(1500)
+    if (await evaluate(diagramSaves) !== 0) throw new Error('loading the diagram saved it')
     const stage = await evaluate(`(() => { const r = document.querySelector('.bk-dg-stage').getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height } })()`)
-    await clickAt(stage.x + stage.w * 0.82, stage.y + stage.h * 0.86)
-    await evaluate("document.activeElement && document.activeElement.select && document.activeElement.select(), true")
-    await type('人工驗收')
-    await key('Enter')
-    await click('.bk-dg-tool[aria-label="連線"]')
-    await click('.bk-dg-node[data-selected]')
-    await sleep(400)
+    const [x, y] = [stage.x + stage.w * 0.72, stage.y + stage.h * 0.72]
+    await clickAt(x, y)
+    await key('r', 'KeyR')
+    await mouse('mousePressed', x, y)
+    for (let step = 1; step <= 8; step++) await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x + 18 * step, y: y + 8 * step, button: 'left', buttons: 1 })
+    await mouse('mouseReleased', x + 144, y + 64)
+    await key('a', 'KeyA')
+    await mouse('mousePressed', x + 72, y - 10)
+    for (let step = 1; step <= 8; step++) await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x + 72 - 10 * step, y: y - 10 - 12 * step, button: 'left', buttons: 1 })
+    await mouse('mouseReleased', x - 8, y - 106)
+    await sleep(1500)
+    if (await evaluate(diagramSaves) !== 1) throw new Error(`drawing saved ${await evaluate(diagramSaves)} times, not once`)
     await shoot(`diagram-editing-${theme}-${width}`)
   }
+  // Before and after side by side.
+  await open({ page: 'slides', theme: 'dark', width: 1400 })
+  await click('.bk-slide-thumbs button:nth-of-type(4)')
+  await click('[aria-label="對照方式"] button:nth-of-type(2)')
+  await settle()
+  await shoot('compare-side-dark-1400')
   // A month's edition: the same page under the 鳴潮 tokens.
   for (const theme of ['dark', 'light']) { await open({ page: 'longform', theme, width: 900, variant: 'wuwa' }); await shoot(`longform-wuwa-${theme}-900`) }
 } finally {

@@ -1,7 +1,7 @@
 // An in-memory daemon for blocks pages: canvas.list/get/markSeen/asset and the person's taskPage.* writes,
 // with revisions, conflicts and keyed retries as the core describes them. Used by the view tests and view/preview.
 import type { CanvasAssetImage, CanvasList } from '../../../../shared/contracts/canvas'
-import { findBlock, type BlocksDoc, type TaskPageAnswerInput, type TaskPageEditInput, type TaskPageSendEditsInput } from '../../../../shared/page-blocks'
+import { drawingGraph, findBlock, type BlocksDoc, type TaskPageAnswerInput, type TaskPageEditInput, type TaskPageSendEditsInput } from '../../../../shared/page-blocks'
 import type { WorkspaceClient } from '../../../transport'
 import { blocksDetail, blocksSummary } from './blocks-fixtures'
 
@@ -48,12 +48,14 @@ export function blocksDaemon(pages: { key: string; title: string; doc: BlocksDoc
       const op = input.op
       if (op.kind === 'diagram' ? block.type !== 'diagram' : block.type !== 'checklist') return { ok: false, error: '積木種類不符' }
       // Identical content writes nothing, whatever revision the caller started from.
-      const same = block.type === 'diagram' && op.kind === 'diagram' ? JSON.stringify({ nodes: block.nodes, edges: block.edges }) === JSON.stringify({ nodes: op.nodes, edges: op.edges })
+      const same = block.type === 'diagram' && op.kind === 'diagram'
+        ? 'drawing' in op ? JSON.stringify(block.drawing) === JSON.stringify(op.drawing) : !block.drawing && JSON.stringify({ nodes: block.nodes, edges: block.edges }) === JSON.stringify({ nodes: op.nodes, edges: op.edges })
         : block.type === 'checklist' && op.kind === 'check' ? block.items.find(item => item.id === op.itemId)?.checked === op.checked : false
       if (same) return { ok: true, rev: entry.summary.rev, wrote: false }
       if (input.baseRev !== entry.summary.rev) return { ok: false, changed: true, rev: entry.summary.rev }
       if (block.type === 'diagram' && op.kind === 'diagram') {
-        block.nodes = op.nodes; block.edges = op.edges
+        if ('drawing' in op) Object.assign(block, { drawing: op.drawing }, drawingGraph(op.drawing))
+        else { delete block.drawing; block.nodes = op.nodes; block.edges = op.edges }
         pending.set(`${input.canvasId}/${input.blockId}`, (pending.get(`${input.canvasId}/${input.blockId}`) ?? 0) + 1)
       } else if (block.type === 'checklist' && op.kind === 'check') {
         const item = block.items.find(entry => entry.id === op.itemId)

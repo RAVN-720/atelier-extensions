@@ -21,6 +21,8 @@ function forwardTheme() {
   probe.remove()
   for (const [key, value] of values) if (value) document.documentElement.style.setProperty(key, value.trim())
   document.documentElement.style.colorScheme = params.get('theme') === 'light' ? 'light' : 'dark'
+  // As the host's frame does with the forwarded color-scheme.
+  document.documentElement.dataset.theme = params.get('theme') === 'light' ? 'light' : 'dark'
 }
 
 // Mock screenshots: a sketch of a panel with a label, in fixed picture colours (they are content, not UI).

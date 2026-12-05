@@ -93,3 +93,15 @@ ref line to the task's step chat through the `stepMessage` host request and drop
 and rides on the person's next decision. The task decision no longer opens a send sheet (removed): every exit carries
 the open items as listed. Chat, owner and matter hosts keep the viewer. The board asks the host to fill the panel with
 a `layout` event; older hosts size it to 320 px.
+
+## 1.6.0
+
+- A `diagram` block is an Excalidraw editor (`DiagramBlock.tsx`): its tools and shortcuts, zh-TW, the host's light
+  or dark theme. The page's steps and connections load as bound shapes and routed arrows (`connector` in
+  `diagram-model.ts`); after that the editor owns the drawing and saves it whole once it rests
+  (`taskPage.edit` op `{ kind: 'diagram', drawing }`, core limit 2000 elements / 160 KB). Loading, selection and
+  scrolling are not edits. Narrower than 700 px it is view-only; 全螢幕 edits at any width.
+- Pictures (`image`, `gallery`, `compare`) open full size on tap through the host's media viewer (`media.ts`).
+- A `compare` block switches between the drag slider and side by side (對照方式).
+- `view/bundle-options.mjs` holds the esbuild options the build and the preview share; it stubs Excalidraw's
+  mermaid import, fonts and locales other than en and zh-TW to stay under the 2 MiB script limit.

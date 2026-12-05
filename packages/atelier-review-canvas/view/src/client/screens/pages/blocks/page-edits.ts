@@ -1,7 +1,6 @@
 import type { CanvasStore } from '../../../canvas/canvas-store'
 import { CallError, plainFailure } from '../../../transport'
-import { findBlock, type DiagramBlock, type TaskPageAnswerResult, type TaskPageEditOp, type TaskPageEditResult, type TaskPageSendEditsResult } from '../../../../shared/page-blocks'
-import { applyAll, applyOp, inverseOf, placeNodes, replay, serialize, type DiagramContent, type DiagramOp } from './diagram-model'
+import { DRAWING_LIMITS, DRAWING_TYPES, findBlock, type DEdge, type DNode, type DiagramBlock, type DrawingElement, type TaskPageAnswerResult, type TaskPageEditOp, type TaskPageEditResult, type TaskPageSendEditsResult } from '../../../../shared/page-blocks'
 
 /**
  * The person's writes on one blocks page (docs/page-blocks.md): ticks, answers and diagram edits.
@@ -13,8 +12,8 @@ type Job = () => Promise<void>
 const RETRIES = [1000, 3000]
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 
-/** The editor's limits, the validator's: past them adding is switched off. */
-export const MAX_NODES = 200, MAX_EDGES = 400
+/** How long the drawing rests before it is saved: one save per pause, not per stroke. */
+export const SAVE_AFTER_MS = 800
 
 /** A write that did not reach the host, or that it refused. */
 export interface WriteFailure { message: string; retry: (() => void) | null }
@@ -22,28 +21,63 @@ export interface WriteFailure { message: string; retry: (() => void) | null }
 interface Overlay<T> { value: T; /** The revision that holds it, once the host answered. */ rev: number | null }
 
 export interface DiagramSession {
-  /** What the editor shows: the confirmed content with the pending operations on top. */
-  content: DiagramContent
-  canUndo: boolean
-  /** Edits on this device not handed to the agent yet. */
+  /** What the editor shows: the saved drawing with this device's pending changes, or null when the page has none yet (draw nodes and edges). */
+  scene: DrawingElement[] | null
+  nodes: DNode[]
+  edges: DEdge[]
+  /** Moves when `scene` changed under the editor (someone else's version, a refusal): the editor loads it again. */
+  sceneVersion: number
+  /** Shapes changed on this device not handed to the agent yet. */
   unsent: number
   sending: boolean
   /** The last handover went and nothing changed since. */
   sent: boolean
-  /** One line: operations a newer version or the host left out. */
+  /** One line: changes a newer version or the host left out. */
   notice: string
   failure: WriteFailure | null
 }
 
-/** An undo step: what undoes a change, and whether that change came after the last handover. */
-interface Step { inverse: DiagramOp; unsent: boolean }
+const versions = (elements: readonly DrawingElement[]) => new Map(elements.map(element => [element.id, element.version]))
+const sameScene = (a: readonly DrawingElement[] | null, b: readonly DrawingElement[] | null) =>
+  a === b || (!!a && !!b && a.length === b.length && a.every((element, index) => element.id === b[index].id && element.version === b[index].version))
+
+/**
+ * This device's changes laid on a newer drawing, shape by shape (Excalidraw's versions): a shape changed here
+ * wins; one changed only there comes in; one deleted here and untouched there stays deleted.
+ */
+export function mergeDrawing(base: readonly DrawingElement[], local: readonly DrawingElement[], fresh: readonly DrawingElement[]): DrawingElement[] {
+  const was = versions(base), mine = new Map(local.map(element => [element.id, element]))
+  const changedHere = (element: DrawingElement) => was.get(element.id) !== element.version
+  const out: DrawingElement[] = []
+  for (const theirs of fresh) {
+    const ours = mine.get(theirs.id)
+    mine.delete(theirs.id)
+    if (ours) out.push(changedHere(ours) ? ours : theirs)
+    else if (!was.has(theirs.id) || was.get(theirs.id) !== theirs.version) out.push(theirs)
+  }
+  // Left here: drawn here, or changed here while deleted there.
+  for (const ours of mine.values()) if (!was.has(ours.id) || changedHere(ours)) out.push(ours)
+  return out
+}
+
+/** What a drawing saves: the kinds the page keeps, without deleted shapes. */
+export const savable = (elements: readonly DrawingElement[]) => elements.filter(element => element.isDeleted !== true && DRAWING_TYPES.includes(element.type))
+const drawingBytes = (elements: readonly DrawingElement[]) => new TextEncoder().encode(JSON.stringify(elements)).length
 
 class Diagram {
-  base: DiagramContent
+  /** The drawing the page holds at `baseRev`, or what the editor drew from nodes and edges when it holds none. */
+  base: DrawingElement[] | null
+  nodes: DNode[]
+  edges: DEdge[]
   baseRev: number
-  ops: DiagramOp[] = []
-  history: Step[] = []
-  unsent = 0
+  /** The editor's drawing not saved yet. */
+  local: DrawingElement[] | null = null
+  /** Each shape's version as the editor last had it: a change is a shape whose version moved. */
+  known = new Map<string, unknown>()
+  /** Shapes changed since the last handover. */
+  changed = new Set<string>()
+  timer: ReturnType<typeof setTimeout> | null = null
+  sceneVersion = 0
   sent = false
   /** The revision the last handover answered with. */
   sentRev: number | null = null
@@ -53,12 +87,14 @@ class Diagram {
   failure: WriteFailure | null = null
   view: DiagramSession
   constructor(block: DiagramBlock, rev: number) {
-    this.base = { nodes: placeNodes(block.nodes ?? [], block.edges ?? []), edges: block.edges ?? [] }
+    this.base = block.drawing ?? null
+    this.nodes = block.nodes ?? []
+    this.edges = block.edges ?? []
     this.baseRev = rev
     this.view = this.project()
   }
   project(): DiagramSession {
-    return this.view = { content: applyAll(this.base, this.ops), canUndo: this.history.length > 0, unsent: this.unsent, sending: this.sending, sent: this.sent, notice: this.notice, failure: this.failure }
+    return this.view = { scene: this.local ?? this.base, nodes: this.nodes, edges: this.edges, sceneVersion: this.sceneVersion, unsent: this.changed.size, sending: this.sending, sent: this.sent, notice: this.notice, failure: this.failure }
   }
 }
 
@@ -222,66 +258,69 @@ export class PageEdits {
     if (!diagram) { diagram = new Diagram(block, rev); this.diagrams.set(block.id, diagram) }
     return diagram.view
   }
-  /** One completed gesture: shown now, saved after. Past the limits nothing is added. */
-  apply(blockId: string, op: DiagramOp) {
+  /**
+   * The editor loaded these shapes (the session's scene, or the one it drew from nodes and edges): they are
+   * where its changes are counted from, not changes themselves.
+   */
+  shown(blockId: string, elements: readonly DrawingElement[]) {
     const diagram = this.diagrams.get(blockId)
     if (!diagram) return
-    const before = diagram.view.content, after = applyOp(before, op)
-    if (!after || overLimit(before, after)) return
-    const inverse = inverseOf(before, op)
-    if (inverse) { diagram.history.push({ inverse, unsent: true }); if (diagram.history.length > 60) diagram.history.shift() }
-    this.change(blockId, diagram, op, 1)
+    diagram.known = versions(elements)
+    if (!diagram.base) { diagram.base = savable(elements); diagram.project() }
   }
-  /** Undoing a change not handed over takes it back; undoing one that was handed over is a change of its own. */
-  undo(blockId: string) {
-    const diagram = this.diagrams.get(blockId), step = diagram?.history.pop()
-    if (!diagram || !step) return
-    const before = diagram.view.content, after = applyOp(before, step.inverse)
-    if (!after || overLimit(before, after)) { diagram.project(); this.changed(); return }
-    this.change(blockId, diagram, step.inverse, step.unsent ? -1 : 1)
-  }
-  private change(blockId: string, diagram: Diagram, op: DiagramOp, unsent: 1 | -1) {
-    diagram.ops.push(op)
-    diagram.unsent = Math.max(0, diagram.unsent + unsent)
+  /** The editor's drawing after any change; saved once it rests. Selection and scrolling change no shape and save nothing. */
+  draw(blockId: string, elements: readonly DrawingElement[]) {
+    const diagram = this.diagrams.get(blockId)
+    if (!diagram) return
+    const moved = elements.filter(element => diagram.known.get(element.id) !== element.version)
+    if (!moved.length) return
+    diagram.known = versions(elements)
+    for (const element of moved) diagram.changed.add(element.id)
+    diagram.local = savable(elements)
     diagram.sent = false
     diagram.notice = ''
+    if (diagram.timer) clearTimeout(diagram.timer)
+    diagram.timer = setTimeout(() => { diagram.timer = null; this.save(blockId, diagram) }, SAVE_AFTER_MS)
     diagram.project()
     this.changed()
-    this.save(blockId, diagram)
   }
-  /** Saves the log as it is when its turn comes; what is added meanwhile goes next. */
+  /** Saves the drawing as it is when its turn comes; what is drawn meanwhile goes next. */
   private save(blockId: string, diagram: Diagram) {
     diagram.failure = null
     void this.run(async () => {
-      if (!diagram.ops.length) return
+      if (!diagram.local) return
+      const drawing = diagram.local
+      if (drawing.length > DRAWING_LIMITS.elements || drawingBytes(drawing) > DRAWING_LIMITS.bytes) {
+        diagram.notice = `這張圖太大了（最多 ${DRAWING_LIMITS.elements} 個圖形、${DRAWING_LIMITS.bytes / 1024} KB），最近的改動沒有存下。`
+        this.restore(diagram)
+        return
+      }
       diagram.saving = true
       const key = crypto.randomUUID()
-      let sent = 0
       try {
-        for (let attempt = 0; attempt < 4 && diagram.ops.length; attempt++) {
-          sent = diagram.ops.length
-          const content = applyAll(diagram.base, diagram.ops), baseRev = diagram.baseRev
-          const result = await this.call<TaskPageEditResult>('taskPage.edit', { canvasId: this.canvasId, baseRev, blockId, op: { kind: 'diagram', ...serialize(content) } }, attempt ? crypto.randomUUID() : key)
+        for (let attempt = 0; attempt < 4; attempt++) {
+          const sending = diagram.local!, baseRev = diagram.baseRev
+          const result = await this.call<TaskPageEditResult>('taskPage.edit', { canvasId: this.canvasId, baseRev, blockId, op: { kind: 'diagram', drawing: sending } }, attempt ? crypto.randomUUID() : key)
           if (result?.ok) {
-            // The page holds exactly this diagram at `rev`, whether this call wrote it or it was there already.
-            diagram.base = content
-            diagram.ops = diagram.ops.slice(sent)
+            // The page holds exactly this drawing at `rev`, whether this call wrote it or it was there already.
+            diagram.base = sending
             diagram.baseRev = result.rev
+            if (diagram.local === sending) diagram.local = null
             this.acked(baseRev, result.rev, result.wrote, diagram)
-            continue
+            return
           }
           if (!(result && 'changed' in result && result.changed)) throw refusal(result, '主機沒有存下這個變更')
-          // Someone else wrote meanwhile: read their version and lay the log on it again.
+          // Someone else wrote meanwhile: read their version and lay this drawing on it.
           await this.readAtLeast(result.rev)
           if (!this.rebase(blockId, diagram)) throw new CallError('讀不到新版本，變更還在這台裝置上', false)
+          if (!diagram.local) return
         }
-        if (diagram.ops.length) throw new CallError('頁面一直在更新，變更還在這台裝置上', false)
+        throw new CallError('頁面一直在更新，變更還在這台裝置上', false)
       } catch (error) {
         if (error instanceof CallError && error.definitive) {
-          // Refused: those edits are dropped and the diagram goes back to what was last saved, so the same content is never sent again.
-          diagram.ops = diagram.ops.slice(sent)
-          diagram.unsent = Math.max(0, diagram.unsent - sent)
+          // Refused: the drawing goes back to what was last saved, so the same content is never sent again.
           diagram.notice = `主機沒有收下最近的改動（${error.message}），已回到上次存下的樣子。`
+          this.restore(diagram)
         } else diagram.failure = { message: failureText(error), retry: () => { this.save(blockId, diagram); diagram.project(); this.changed() } }
       } finally {
         diagram.saving = false
@@ -290,25 +329,47 @@ export class PageEdits {
       }
     })
   }
+  /** Drops the pending drawing and has the editor show the saved one. */
+  private restore(diagram: Diagram) {
+    diagram.local = null
+    diagram.changed.clear()
+    diagram.sceneVersion++
+    diagram.project()
+    this.changed()
+  }
   private async readAtLeast(rev: number) {
     for (let attempt = 0; attempt < 3; attempt++) {
       if ((this.detail()?.canvas.rev ?? 0) >= rev) return
       await this.store.reread()
     }
   }
-  /** Moves a diagram onto the newest read, replaying its pending operations. */
+  /**
+   * Moves a diagram onto the newest read, keeping this device's pending changes on top. True when it moved;
+   * the editor reloads only when what it shows changed (a write to another block leaves it alone).
+   */
   private rebase(blockId: string, diagram: Diagram): boolean {
     const detail = this.detail()
     if (!detail || detail.canvas.rev <= diagram.baseRev) return false
     const block = findBlock(detail.doc.blocks, blockId)
     if (!block || block.type !== 'diagram') return false
-    const fresh = { nodes: placeNodes(block.nodes ?? [], block.edges ?? []), edges: block.edges ?? [] }
-    const { kept, dropped } = replay(fresh, diagram.ops, diagram.base)
-    diagram.base = fresh
     diagram.baseRev = detail.canvas.rev
-    diagram.ops = kept
-    // Undo steps were made on the old version; the ones that no longer fit are skipped when pressed.
-    if (dropped.length) diagram.notice = `${dropped.map(name => `「${name}」`).join('、')}在新版已不存在，這${dropped.length > 1 ? '些' : ''}改動沒有套上。`
+    const nodes = block.nodes ?? [], edges = block.edges ?? []
+    if (block.drawing) {
+      if (sameScene(block.drawing, diagram.base)) return true
+      const shown = diagram.local ?? diagram.base
+      if (diagram.local && diagram.base) diagram.local = mergeDrawing(diagram.base, diagram.local, block.drawing)
+      diagram.base = block.drawing
+      diagram.nodes = nodes; diagram.edges = edges
+      if (!sameScene(diagram.local ?? diagram.base, shown)) diagram.sceneVersion++
+    } else if (JSON.stringify([nodes, edges]) !== JSON.stringify([diagram.nodes, diagram.edges])) {
+      // The agent wrote steps and connections without a drawing: the editor draws them anew.
+      if (diagram.local) diagram.notice = 'agent 重畫了這張圖，你剛才的改動沒有套上。'
+      diagram.local = null
+      diagram.base = null
+      diagram.nodes = nodes; diagram.edges = edges
+      diagram.changed.clear()
+      diagram.sceneVersion++
+    }
     diagram.project()
     return true
   }
@@ -320,7 +381,7 @@ export class PageEdits {
   handover(blockId: string): number {
     const diagram = this.diagrams.get(blockId), detail = this.detail()
     if (!diagram) return 0
-    if (diagram.unsent) return diagram.unsent
+    if (diagram.changed.size) return diagram.changed.size
     const covered = diagram.sentRev !== null && (detail?.canvas.rev ?? 0) <= diagram.sentRev
     return covered ? 0 : detail?.handover?.[blockId]?.pending ?? 0
   }
@@ -333,17 +394,18 @@ export class PageEdits {
     diagram.project()
     this.changed()
     try {
+      // A drawing still resting is saved now.
+      if (diagram.timer) { clearTimeout(diagram.timer); diagram.timer = null; this.save(blockId, diagram) }
       await this.flushed()
-      if (diagram.failure || diagram.ops.length) return
-      const handed = diagram.unsent
+      if (diagram.failure || diagram.local) return
+      const handed = new Set(diagram.changed)
       const result = await this.call<TaskPageSendEditsResult>('taskPage.sendEdits', { canvasId: this.canvasId, blockId }, crypto.randomUUID())
       if (!result?.ok) throw refusal(result, '沒有交出去')
       if (!result.posted) throw new CallError('變更已記下，對話裡的訊息沒有送出。', true)
       // What was made while it went is still to hand over.
-      diagram.unsent = Math.max(0, diagram.unsent - handed)
-      for (const step of diagram.history) step.unsent = false
+      for (const id of handed) diagram.changed.delete(id)
       diagram.sentRev = result.rev
-      diagram.sent = diagram.unsent === 0
+      diagram.sent = diagram.changed.size === 0
       void this.store.reread()
     } catch (error) {
       diagram.failure = { message: failureText(error), retry: () => { void this.sendEdits(blockId) } }
@@ -354,9 +416,6 @@ export class PageEdits {
     }
   }
 }
-
-const overLimit = (before: DiagramContent, after: DiagramContent) =>
-  after.nodes.length > Math.max(MAX_NODES, before.nodes.length) || after.edges.length > Math.max(MAX_EDGES, before.edges.length)
 
 const pages = new WeakMap<CanvasStore, Map<string, PageEdits>>()
 export function pageEdits(store: CanvasStore, canvasId: string): PageEdits {
