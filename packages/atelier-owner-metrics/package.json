@@ -1,14 +1,14 @@
 {
   "name": "atelier-owner-metrics",
   "displayName": "指標",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Optional owner metrics, scoring, work assessment and analytics views",
   "private": true,
   "type": "commonjs",
   "main": "./index.cjs",
   "engines": {
     "node": ">=22.13.0",
-    "atelier": "^1.17.0"
+    "atelier": "^1.18.0"
   },
   "contributes": {
     "features": [

@@ -1,13 +1,13 @@
 {
   "name": "atelier-routines",
-  "version": "1.3.0",
+  "version": "1.3.1",
   "description": "Routine schedules, checklists, and run history for Atelier",
   "private": true,
   "type": "commonjs",
   "main": "./index.cjs",
   "engines": {
     "node": ">=22.13.0",
-    "atelier": "^1.17.0"
+    "atelier": "^1.18.0"
   },
   "files": [
     "index.cjs",

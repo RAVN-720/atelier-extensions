@@ -1,11 +1,11 @@
 {
   "name": "atelier-timebox",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "private": true,
   "description": "Timebox planning, scheduling, day plans and calendar synchronization for Atelier.",
   "main": "./index.cjs",
   "engines": {
-    "atelier": "^1.17.0"
+    "atelier": "^1.18.0"
   },
   "contributes": {
     "features": [
