@@ -2,7 +2,7 @@ import type { DraftBase } from './stored'
 import type { PromptView } from '../../../../../shared/contracts/workflow-prompts'
 import { pairSentences } from '../../../../../shared/prompt-spans'
 import { promptSentences } from '../../../../../shared/prompt-text'
-import { isRaw, parsePrompt } from './blocks'
+import { isRaw, parsePrompt } from '@atelier/prompt-editor'
 
 /**
  * Two edits of one text, put together: what only one of them changed is taken,

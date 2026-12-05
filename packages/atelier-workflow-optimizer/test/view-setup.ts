@@ -1,5 +1,8 @@
 /** In-memory host port fixture for moved editor source tests. No opaque-origin storage in production. */
-import { vi } from 'vitest'
+import { expect, vi } from 'vitest'
+import * as matchers from '@testing-library/jest-dom/matchers'
+// The core setup extends its own Vitest instance; extend this workspace's too.
+expect.extend(matchers)
 vi.mock('../view/client/screens/workflows/pages/prompt/drafts',()=>{
  // thisWindow() asks once per window; after forgetPromptStores the next window is a restarted app with a new id.
  let owner=''

@@ -247,7 +247,7 @@ export function PromptPane({ api, target, on, wanted, covered = false, titles, l
   /** Tab goes from the words into their card and back out to where it was. */
   const tab = (event: KeyboardEvent) => {
     if (event.key !== 'Tab' || event.altKey || event.ctrlKey || event.metaKey) return
-    const at = event.target as Element, mark = at.closest<HTMLElement>('.wfp-mark[data-m]'), card = at.closest<HTMLElement>('.wfp-note')
+    const at = event.target as Element, mark = at.closest<HTMLElement>('.pe-mark[data-m]'), card = at.closest<HTMLElement>('.wfp-note')
     const controls = (node: Element) => [...node.querySelectorAll<HTMLElement>('button, input, textarea')].filter(control => control.getClientRects().length && getComputedStyle(control).visibility !== 'hidden')
     if (mark && !event.shiftKey && mark.dataset.m === shown) {
       const [first] = [...root.current!.querySelectorAll('.wfp-note[data-on]')].flatMap(controls)
