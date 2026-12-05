@@ -7,6 +7,7 @@ import { TaskCanvases, TaskCanvasHost } from './TaskCanvases'
 import { UnsentRow } from './UnsentWords'
 import { TaskPage } from '../pages/TaskPage'
 import { pageUpdated, TaskPageHost, unreadReplies } from '../pages/page-kinds'
+import { boardFocus } from './board-focus'
 
 /** What the host's task tab strip needs of one task page (docs/task-pages.md). */
 export interface PageTab { id: string; key: string; title: string; kind: string | null; decisionVisitId: string | null; createdAt?: number; unread: number; updated: boolean }
@@ -45,6 +46,14 @@ export function HostCanvases({ client, host, revision, active = true, showList =
   const openRef = useLatest(onOpenPage)
   useEffect(() => store.onOpenPage(id => openRef.current?.(id)), [store, openRef])
   const shownPage = page ? canvases.find(canvas => canvas.id === page) : undefined
+  // A task has no viewer: what asks for one (a test report row) opens the canvas's tab on that page.
+  const task = host.kind === 'task', view = state.view
+  useEffect(() => {
+    if (!task || !view) return
+    store.closeView()
+    if (view.pageId) boardFocus.set({ canvasId: view.canvasId, pageId: view.pageId })
+    openRef.current?.(view.canvasId)
+  }, [task, view, store, openRef])
   const results = canvases.flatMap(canvas => (state.details[canvas.id]?.selections ?? []).map(choice => ({ canvas, choice })))
   const loose = store.unsent().filter(word => !canvases.some(canvas => canvas.id === word.canvasId))
   return <TaskPageHost.Provider value={{ allowScripts }}>
@@ -53,7 +62,7 @@ export function HostCanvases({ client, host, revision, active = true, showList =
     {!!loose.length && <ul className="cv-items" aria-label="尚未送出">{loose.map(word => <UnsentRow key={word.key} store={store} state={state} word={word}/>)}</ul>}
     </div>
     {shownPage && <TaskPage key={shownPage.id} store={store} page={shownPage} shown={active} onFile={path => onFile?.(path, shownPage.id)}/>}
-    <TaskCanvasHost store={store} active={active}/>
+    {!task && <TaskCanvasHost store={store} active={active}/>}
   </TaskPageHost.Provider>
 }
 

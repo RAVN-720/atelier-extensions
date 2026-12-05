@@ -59,3 +59,13 @@ appearance remain unverified under this task's static-only acceptance.
 The vendored core contracts in `view/src/shared` follow the core rename of the
 user owner (owner scope `user`, `user_*` metric keys and run kinds, usage kind
 `user_chat`, `owners.userDay`). The built entry and view are unchanged.
+
+## 1.4.0
+
+A task's canvases are ordinary tabs (core `docs/review-canvas.md`, Canvas tab): `CanvasBoard` lays every page on one
+plane and takes comments only. Left drag pans with momentum, a pinch or the wheel zooms, a right click or a long press
+comments on a spot, a right drag or a long press and drag on a region. 「送給 agent」 posts the comment, its crop and a
+ref line to the task's step chat through the `stepMessage` host request and drops its item; unchecked it stays open
+and rides on the person's next decision. The task decision no longer opens a send sheet (removed): every exit carries
+the open items as listed. Chat, owner and matter hosts keep the viewer. The board asks the host to fill the panel with
+a `layout` event; older hosts size it to 320 px.

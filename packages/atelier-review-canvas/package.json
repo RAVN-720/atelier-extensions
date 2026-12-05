@@ -1,6 +1,6 @@
 {
   "name": "atelier-review-canvas",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "private": true,
   "description": "Optional Review Canvas projection, task and non-task review workbench, feedback and reply policy.",
   "main": "./index.cjs",
@@ -47,7 +47,8 @@
           "decisionDraftsRead",
           "decisionDraftsWrite",
           "decision",
-          "commandAck"
+          "commandAck",
+          "stepMessage"
         ],
         "capabilities": [
           "fullscreen",

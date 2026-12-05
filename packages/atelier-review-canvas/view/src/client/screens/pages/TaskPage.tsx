@@ -1,12 +1,12 @@
 import { useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { Check, Maximize2, Minus, X } from 'lucide-react'
-import type { CanvasDetail, CanvasPage, CanvasSummary } from '../../../shared/contracts/canvas'
+import { Maximize2, X } from 'lucide-react'
+import type { CanvasDetail, CanvasSummary } from '../../../shared/contracts/canvas'
 import { LoadingSkeleton } from '../../../renderer/components/LoadingSkeleton'
 import type { CanvasState, CanvasStore } from '../../canvas/canvas-store'
-import { openItems, pageThreads, updatedPages } from '../../canvas/canvas-model'
 import { useCanvasState } from '../../canvas/useCanvases'
-import { CountBadge, PageFace, RESULT_LABEL } from '../canvas/canvas-ui'
+import { CanvasBoard } from '../canvas/CanvasBoard'
+import { bridge } from '../../../../bridge'
 import { MobileMarkdown } from '../MobileConversation'
 import { OutputValue } from '../OutputValue'
 import { BODY_PAGE, kindLabel, pageFacts, pageIcon, pageView, TaskPageHost } from './page-kinds'
@@ -39,10 +39,7 @@ export function TaskPage({ store, page, shown, head, onFile, file }: {
   const waiting = !detail && (error ? <p className="mobile-error" role="alert">{error}</p> : <LoadingSkeleton label={page.title}/>)
   return <section className="task-page" data-kind={view} aria-label={page.title}>
     {head}
-    {view === 'canvas' ? <>
-      <PageBar page={page} detail={detail} onFull={page.pageCount > 0 ? from => store.openView({ canvasId: page.id, pageId: null, mode: 'auto', from }) : undefined}/>
-      {waiting || <CanvasGrid store={store} page={page} detail={detail!}/>}
-    </> : view === 'doc' ? <article className="task-page-doc"><p className="task-page-meta">{pageFacts(page)}</p>{waiting || <MobileMarkdown tone="rich">{detail!.doc.markdown ?? ''}</MobileMarkdown>}</article>
+    {view === 'canvas' ? <CanvasPageView>{waiting || <CanvasBoard store={store} canvas={page} detail={detail!} shown={shown}/>}</CanvasPageView> : view === 'doc' ? <article className="task-page-doc"><p className="task-page-meta">{pageFacts(page)}</p>{waiting || <MobileMarkdown tone="rich">{detail!.doc.markdown ?? ''}</MobileMarkdown>}</article>
       : view === 'html' ? <HtmlPage page={page} html={detail?.doc.html ?? null} waiting={waiting}/>
         : <><PageBar page={page}/>{waiting || <div className="task-page-data"><OutputValue value={detail!.doc.data} onFile={onFile}/></div>}{file}</>}
   </section>
@@ -57,34 +54,10 @@ function PageBar({ page, detail, onFull }: { page: CanvasSummary; detail?: Canva
   </div>
 }
 
-function ResultBadge({ result }: { result: NonNullable<CanvasPage['result']> }) {
-  const Icon = result === 'pass' ? Check : result === 'fail' ? X : Minus
-  return <span className="status-icon-badge" role="img" aria-label={RESULT_LABEL[result]} data-tone={result === 'pass' ? 'success' : result === 'fail' ? 'danger' : 'warning'}>
-    <Icon size={12} strokeWidth={3.2} aria-hidden="true"/>
-  </span>
-}
-
-/** A canvas: its pages as pictures; a cell opens the viewer there. Its bar's 全螢幕 opens it as a card did:
- * on the first page, or on the last round's items while they wait. */
-function CanvasGrid({ store, page, detail }: { store: CanvasStore; page: CanvasSummary; detail: CanvasDetail }) {
-  const pages = detail.doc.pages, updated = new Set(updatedPages(detail))
-  const open = (pageId: string, from: HTMLElement) => store.openView({ canvasId: page.id, pageId, mode: 'pages', from })
-  return <>
-    <div className="task-page-grid">
-      {pages.map(item => {
-        const open_ = openItems(pageThreads(detail.doc, detail.threads, item.id))
-        return <button type="button" key={item.id} className="task-page-cell" data-page={item.id} onClick={event => open(item.id, event.currentTarget)}>
-          <PageFace client={store.client} canvasId={page.id} page={item}/>
-          <span className="task-page-cell-foot">
-            {item.result && <ResultBadge result={item.result}/>}
-            <span className="task-page-cell-title">{item.title}</span>
-            {updated.has(item.id) && <span className="task-tab-dot" data-tone="update" role="img" aria-label="有更新"/>}
-            <CountBadge count={open_} label={`意見 ${open_} 則`}/>
-          </span>
-        </button>
-      })}
-    </div>
-  </>
+/** A canvas fills its tab: the host gives the view the panel's height while this is on screen. */
+function CanvasPageView({ children }: { children: ReactNode }) {
+  useEffect(() => { bridge.emit('layout', { fill: true }); return () => bridge.emit('layout', { fill: false }) }, [])
+  return <div className="task-page-board">{children}</div>
 }
 
 /** The agent's document, sandboxed: scripts only where the host allows them, never the app's origin. */

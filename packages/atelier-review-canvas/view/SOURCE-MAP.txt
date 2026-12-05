@@ -32,7 +32,6 @@ src/client/screens/canvas/CanvasPageRail.tsx
 src/client/screens/canvas/CanvasProposals.tsx
 src/client/screens/canvas/CanvasReview.test.tsx
 src/client/screens/canvas/CanvasRound.tsx
-src/client/screens/canvas/CanvasSendSheet.tsx
 src/client/screens/canvas/CanvasShot.tsx
 src/client/screens/canvas/CanvasStage.tsx
 src/client/screens/canvas/CanvasSurface.tsx

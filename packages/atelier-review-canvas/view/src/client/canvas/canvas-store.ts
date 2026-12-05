@@ -576,6 +576,19 @@ export class CanvasStore {
     } else this.setOps(id, ops => ops.filter(entry => entry.key !== key))
   }
 
+  /** A write once it was answered: accepted (with what it uploaded), refused or given up. */
+  settled(id: string, key: string): Promise<CanvasOp | null> {
+    return new Promise(resolve => {
+      const check = () => {
+        const op = this.op(id, key)
+        if (op && op.state === 'sending') return false
+        stop(); resolve(op ?? null); return true
+      }
+      const stop = this.subscribe(() => { check() })
+      check()
+    })
+  }
+
   /** One at a time, in the order they were made; a failed one does not hold the next back. */
   private enqueue(id: string, key: string) { this.queue = this.queue.then(() => this.attempt(id, key)) }
   private async attempt(id: string, key: string): Promise<void> {
