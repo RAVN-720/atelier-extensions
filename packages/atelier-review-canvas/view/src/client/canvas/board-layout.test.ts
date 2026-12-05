@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import type { CanvasPage, CanvasThread } from '../../shared/contracts/canvas'
-import { BOARD, boardLayout, boardMarks, commentAnchor, hitBoard } from './board-layout'
+import { BOARD, boardLayout, boardMarks, commentAnchor, hitBoard, CAPTION } from './board-layout'
 
 const image = (width: number, height: number) => ({ sha256: `${width}x${height}`, mime: 'image/png' as const, width, height, bytes: 1 })
 const page = (id: string, blocks: CanvasPage['blocks'], extra: Partial<CanvasPage> = {}): CanvasPage => ({ id, title: id, blocks, ...extra })
@@ -16,8 +16,8 @@ const thread = (id: string, anchor: CanvasThread['anchor'], state: 'open' | 'dro
 
 it('lays the pages out as boards in their order, pictures at the board width and a page of words as text', () => {
   const layout = boardLayout(pages)
-  expect(layout.boards.map(board => [board.page.id, board.x, board.y])).toEqual([['a', 0, 0], ['b', BOARD + 96, 0], ['c', 0, 44 + 1000 + 28 + 44 + 500 + 200]])
-  expect(layout.boards[1].blocks.map(block => [block.block.id, block.y, block.h, block.caption])).toEqual([['before', 44, 1000, '修改前'], ['after', 44 + 1000 + 28 + 44, 500, '修改後']])
+  expect(layout.boards.map(board => [board.page.id, board.x, board.y])).toEqual([['a', 0, 0], ['b', BOARD + 96, 0], ['c', 0, CAPTION + 1000 + 28 + CAPTION + 500 + 200]])
+  expect(layout.boards[1].blocks.map(block => [block.block.id, block.y, block.h, block.caption])).toEqual([['before', CAPTION, 1000, '修改前'], ['after', CAPTION + 1000 + 28 + CAPTION, 500, '修改後']])
   expect(layout.boards[2].blocks).toMatchObject([{ kind: 'text', block: { text: '沒有截圖' } }])
   expect(layout.width).toBe(BOARD * 2 + 96)
 })

@@ -341,7 +341,7 @@ function BoardPage({ store, canvasId, board, full, updated }: { store: CanvasSto
 function BoardImage({ store, canvasId, entry, full }: { store: CanvasStore; canvasId: string; entry: Board['blocks'][number]; full: boolean }) {
   const { src } = useCanvasImage(store.client, canvasId, entry.block.image, full ? 'full' : 'preview')
   return <>
-    {entry.caption && <div className="cv-board-caption" style={{ left: entry.x, top: entry.y - 44, width: entry.w }}>{entry.caption}</div>}
+    {entry.caption && <div className="cv-board-caption" style={{ left: entry.x, top: entry.y, width: entry.w }}><span>{entry.caption}</span></div>}
     {src ? <img className="cv-board-image" src={src} alt={entry.caption || ''} draggable={false} style={{ left: entry.x, top: entry.y, width: entry.w, height: entry.h }}/>
       : <div className="cv-board-image" data-loading="" style={{ left: entry.x, top: entry.y, width: entry.w, height: entry.h }}/>}
   </>

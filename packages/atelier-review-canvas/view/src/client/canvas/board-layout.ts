@@ -7,7 +7,9 @@ import { openItem, pageLines, rectOf } from './canvas-model'
  * pages' order, the page name above each. Units are world pixels; a board is BOARD wide.
  */
 export const BOARD = 1000
-const GAP_X = 96, GAP_Y = 200, CAPTION = 44, BETWEEN = 28, TEXT_LINE = 42, TEXT_CHARS = 34
+/** Room above a captioned picture: the caption keeps a readable size on screen, like the page name. */
+export const CAPTION = 112
+const GAP_X = 96, GAP_Y = 200, BETWEEN = 28, TEXT_LINE = 42, TEXT_CHARS = 34
 
 export interface BoardBlock { block: CanvasBlock; x: number; y: number; w: number; h: number; kind: 'image' | 'text'; caption: string }
 export interface Board { page: CanvasPage; x: number; y: number; w: number; h: number; blocks: BoardBlock[] }
