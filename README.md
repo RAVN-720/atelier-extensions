@@ -13,10 +13,9 @@ vendor/                   the Atelier extension SDK tarball packages build again
 tools/stage-dist.mjs      builds out/: npm pack files per package; extension.json and the files it names
 tools/verify-dist.mjs     checks out/ against the daemon's install rules
 tools/content-sha.mjs     the content hash the daemon records for installed packages
-tools/forbidden-terms.mjs scans tracked files and out/ for terms from the FORBIDDEN_TERMS secret
 tools/workspaces.mjs      runs an npm script in every package that defines it
 tools/test/               tests for the tools (node --test)
-.github/workflows/        dist.yml publishes dist; terms.yml scans every branch and pull request
+.github/workflows/        dist.yml publishes dist
 ```
 
 `dist` layout:
@@ -110,21 +109,7 @@ npm run -s call -- extensions.trustSource '{"id":"<source>"}'
 - Installing, trusting and code auto-update are described in the core repository, `docs/extensions.md`,
   "Git distribution of SDK packages".
 
-## Forbidden terms
-
-`tools/forbidden-terms.mjs` fails when a tracked file or the staged `out/` contains a term from the `FORBIDDEN_TERMS`
-Actions secret (one case-insensitive regular expression per line; wrap short words in `\b`, for example `\bword\b`, so
-they do not match inside longer identifiers). It prints only `file:line` and the term's number.
-The term list is never committed. `.forbidden-terms-allow` lists `path:line` pairs that are exempt; keep it short and
-explain each entry.
-
-Run it locally with the list in your environment:
-
-```sh
-FORBIDDEN_TERMS="$(cat /path/outside/the/repo/terms.txt)" npm run terms
-```
-
 ## Reviews
 
-Changes reach `main` by pull request with an approving review from a code owner (`CODEOWNERS`). Only the `dist`
+Changes reach `main` by pull request with an approving review from the repository owner. Only the `dist`
 workflow writes `dist`.
