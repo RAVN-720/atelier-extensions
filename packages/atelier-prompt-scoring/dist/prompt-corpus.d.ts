@@ -57,6 +57,13 @@ export interface CorpusBlock {
     scope: UnitScope;
     /** A skill: its rule sentences, the only text units come from. The rest is read by the run and counted in the length, never judged. */
     rules?: string;
+    /** Enclosing instruction context supplied by the runtime, without duplicating its body. */
+    context?: Array<{
+        text: string;
+        source: string;
+    }>;
+    /** Previous homes of this text, used only to find retention candidates after a move. */
+    previousSources?: string[];
 }
 export declare const PROJECT_DESCRIPTION_BLOCK = "routing:project:";
 export interface CorpusUnit {
@@ -72,6 +79,8 @@ export interface CorpusUnit {
     scope: UnitScope;
     /** Where the unit sits, for the judge: each block's label and audience, `; `-joined, capped. */
     where: string;
+    /** Source lineage; never displayed as a current source or counted as a duplicate. */
+    previousSources?: string[];
     /** Stable source + heading path; chunks of one section share a key. */
     sections?: string[];
     /** Complete section text, once per source, for rules the prose parser omits (code, short commands). */

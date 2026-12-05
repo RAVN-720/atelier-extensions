@@ -620,6 +620,40 @@ describe('deterministic checks', () => {
     expect(rulesLost(previous, unitsOf(blocks)).map(finding => finding.source)).toEqual(lost ? [source] : [])
   })
 
+  it.each([
+    ['moved core rule with an added neighbor', true, true, false],
+    ['removed extension rule', false, false, true],
+    ['removed from both core and extension', true, false, true]
+  ] as const)('scores retention for %s', async (_name, fromCore, retained, lost) => {
+    const core = 'src/main/agent-instructions.ts#CHAT_RULES'
+    const extension = 'extension:atelier-routines/package.json#contributes.chatInstructions[0]'
+    const rule = 'Read routine history before updating a scheduled routine.'
+    const oldBlock = sourceBlock(fromCore ? core : extension, [rule])
+    if (fromCore) oldBlock.text = `## Chat turn\n${oldBlock.text}`
+    const currentBlock = { ...sourceBlock(extension, [retained ? rule : 'Use the calendar to schedule a meeting.', 'Report the current routine status.']),
+      previousSources: [core], context: fromCore ? [{ text: 'Chat turn', source: core }] : [], kind: 'chat_rules' as const, placement: 'chat_only' as const, reaches: ['chat' as const] }
+    const blocks = [currentBlock]
+    const corpus = { blocks, units: unitsOf(blocks), globalHashes: {}, bundles: runBundles(blocks, [], []) }
+    const previous = { scores: { duplication: 100, contradiction: 100, clarity: 100, layering: 100, length: 100, score: 100 },
+      units: snapshotRules(unitsOf([oldBlock])) }
+    const result = await scoreCorpus(input({ corpus, previous }))
+    const findings = result.findings.filter(finding => finding.dimension === 'rules_lost')
+    expect(findings.some(finding => finding.quote === rule)).toBe(lost)
+    expect(findings).toHaveLength(lost ? 1 : 0)
+    // Lineage adds no display source or duplicate copy.
+    expect(corpus.units.every(unit => unit.sources.every(source => source.startsWith(extension)))).toBe(true)
+    expect(snapshotRules(corpus.units).every(snapshot => snapshot.s.startsWith(extension))).toBe(true)
+  })
+
+  it('keeps moved charter rules while still finding an edited neighbor', () => {
+    const core = 'src/main/atelier-owner-context.ts'
+    const extension = 'extension:atelier-owner-automation/src/atelier-owner-context.ts#ownerCharter'
+    const old = sourceBlock(core, ['Read the project ledger before dispatching.', 'Wait for 30 minutes before retrying.'])
+    const current = { ...sourceBlock(extension, ['Read the project ledger before dispatching.', 'Wait for 10 minutes before retrying.']), previousSources: [core] }
+    expect(rulesLost(snapshotRules(unitsOf([old])), unitsOf([current])).map(finding => finding.quote))
+      .toEqual(['Wait for 30 minutes before retrying.'])
+  })
+
   it('wires split-only edits through scoring and handles the first run', async () => {
     const blocks = [sourceBlock(file, halves)]
     const corpus = { blocks, units: unitsOf(blocks), globalHashes: {}, bundles: runBundles(blocks, [], []) }

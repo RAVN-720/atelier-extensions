@@ -345,7 +345,8 @@ function unitsOf(blocks, repoRoot = null) {
     const byHash = new Map(), files = new Map(), wheres = new Map();
     for (const block of blocks) {
         for (const piece of splitSections(block.rules ?? block.text)) {
-            const hash = (0, exports.sectionHash)(piece.text, piece.section);
+            const section = [...(block.context ?? []).map(heading => heading.text), piece.section].filter(Boolean).join(' / ');
+            const hash = (0, exports.sectionHash)(piece.text, section);
             const entry = `${block.label}${piece.section ? ` / ${piece.section}` : ''}: ${AUDIENCE[block.kind]}`, entries = wheres.get(hash);
             if (!entries)
                 wheres.set(hash, [entry]);
@@ -360,18 +361,20 @@ function unitsOf(blocks, repoRoot = null) {
                 return code ? `${block.file}:${code}` : block.source;
             };
             const source = sourceAt(piece.line, piece.text);
-            const sectionKey = `${block.source}::${piece.section}`;
+            const sectionKey = `${block.source}::${section}`;
             const rules = piece.rules.map(rule => ({ text: rule.text, source: sourceAt(rule.line, rule.text) }));
             const items = piece.items.map(item => ({ text: item.text, source: sourceAt(item.line, (0, exports.itemText)(item.text)) }));
             const retention = piece.original === undefined ? [] : [{ text: piece.original, source, section: sectionKey,
-                    context: piece.context.map(heading => ({ text: heading.text, source: sourceAt(heading.line, heading.text) })) }];
+                    context: [...(block.context ?? []), ...piece.context.map(heading => ({ text: heading.text, source: sourceAt(heading.line, heading.text) }))] }];
             const existing = byHash.get(hash);
             if (!existing) {
-                byHash.set(hash, { hash, text: piece.text, layer: exports.PLACEMENT_LAYER[block.placement], placement: block.placement, sources: [source], blocks: [block.id], files: [block.file], reaches: [...block.reaches], scope: { ...block.scope }, where: '', sections: [sectionKey], retention, rules, items });
+                byHash.set(hash, { hash, text: piece.text, layer: exports.PLACEMENT_LAYER[block.placement], placement: block.placement, sources: [source], blocks: [block.id], files: [block.file], reaches: [...block.reaches], scope: { ...block.scope }, where: '', previousSources: block.previousSources, sections: [sectionKey], retention, rules, items });
                 continue;
             }
             existing.retention?.push(...retention);
             existing.sections = [...new Set([...existing.sections ?? [], sectionKey])];
+            if (block.previousSources?.length)
+                existing.previousSources = [...new Set([...(existing.previousSources ?? []), ...block.previousSources])];
             existing.rules?.push(...rules.filter(rule => !existing.rules?.some(old => old.text === rule.text && old.source === rule.source)));
             existing.items?.push(...items.filter(item => !existing.items?.some(old => old.text === item.text && old.source === item.source)));
             if (!existing.blocks.includes(block.id)) {
@@ -437,9 +440,9 @@ function runBundles(blocks, nodes, projects) {
         }
     }
     for (const project of [...projects, null])
-        out.push(bundle('chat', [], project, [...base('chat', project), 'system:chat']));
+        out.push(bundle('chat', [], project, [...base('chat', project), ...of('chat', block => block.kind === 'chat_rules')]));
     for (const charter of blocks.filter(block => block.kind === 'charter'))
-        out.push(bundle('owner', [charter.id], null, [...base('owner', null), charter.id]));
+        out.push(bundle('owner', [charter.id], null, [...base('owner', null), ...of('chat', block => block.kind === 'chat_rules'), charter.id]));
     for (const preamble of blocks.filter(block => block.kind === 'preamble')) {
         out.push(bundle('subagent', [preamble.id], null, [...of('subagent', block => block.kind === 'global_file'), preamble.id]));
     }

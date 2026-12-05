@@ -97,17 +97,18 @@ describe('manual runs', () => {
     expect(runs()).toEqual([])
   })
 
-  it.each(['ordinary run', 'database reopened', 'concurrent requests', 'interrupted read'])('retains split sections and detects deleted tails after %s', async mode => {
+  it.each(['ordinary run', 'database reopened', 'concurrent requests', 'interrupted read'].flatMap(mode => [false, true].map(moved => ({ mode, moved }))))('retains sections and detects deletion after $mode (extension move: $moved)', async ({ mode, moved }) => {
     const rules = Array.from({ length: 12 }, (_, i) => `Before checkpoint ${i}, record the deployment result and its recovery instructions.`)
-    const make = (text: string): Corpus => {
+    const make = (text: string, extension = false): Corpus => {
       const block: CorpusBlock = { id: 'rules', kind: 'doc', label: 'Rules', source: 'docs/rules.md', file: 'docs/rules.md', text, placement: 'doc', reaches: ['stage'], scope: {} }
+      if (extension) { block.previousSources = [block.source]; block.source = 'extension:fixture/package.json#contributes.chatInstructions[0]'; block.file = null }
       return { blocks: [block], units: unitsOf([block]), bundles: [], globalHashes: {} }
     }
     const original = make(`## Recovery\n- ${rules.join(' ')}`)
     await promptScoreTick(db, utc8('08:00'), { ...deps(), corpus: async () => original })
     const row = db.prepare('SELECT units_json FROM prompt_score_runs').get() as { units_json: string }
     expect(JSON.parse(row.units_json)[0].t).toContain(rules.at(-1))
-    const split = make(`## Recovery\n${rules.map(rule => `- ${rule}`).join('\n\n')}`)
+    const split = make(`## Recovery\n${rules.map(rule => `- ${rule}`).join('\n\n')}`, moved)
     if (mode === 'database reopened') {
       const persisted = snapshotMemoryDb(db)
       db.close()
@@ -128,7 +129,7 @@ describe('manual runs', () => {
     expect(read).toHaveBeenCalledTimes(1)
     expect(runs()).toHaveLength(2)
     expect(next.rulesLost).toBe(0)
-    const removed = make(`## Recovery\n${rules.slice(0, -1).map(rule => `- ${rule}`).join('\n\n')}`)
+    const removed = make(`## Recovery\n${rules.slice(0, -1).map(rule => `- ${rule}`).join('\n\n')}`, moved)
     const last = await runPromptScoreNow(db, 'removed', utc8('10:00'), { ...deps(), corpus: async () => removed })
     expect(last.rulesLost).toBeGreaterThan(0)
     expect(last.findings).toContainEqual(expect.objectContaining({ dimension: 'rules_lost', quote: expect.stringContaining('checkpoint 11') }))
