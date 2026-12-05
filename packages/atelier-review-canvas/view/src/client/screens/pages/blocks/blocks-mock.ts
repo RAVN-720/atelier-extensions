@@ -11,6 +11,10 @@ export function blocksDaemon(pages: { key: string; title: string; doc: BlocksDoc
   const calls: MockCall[] = []
   const answered = new Map<string, unknown>()
   let listRevision = 1
+  /** Person revisions of each diagram not handed over yet. */
+  const pending = new Map<string, number>()
+  /** The next answers' `posted`, in order (default true). */
+  const answerPosts: boolean[] = []
   /** Throws for a path when set: the test's way to lose or refuse a call. */
   const hooks: { before?: (path: string, input: any, key?: string) => unknown } = {}
   const row = (canvasId: string) => {
@@ -18,7 +22,7 @@ export function blocksDaemon(pages: { key: string; title: string; doc: BlocksDoc
     if (!found) throw new Error(`no page ${canvasId}`)
     return found
   }
-  const bump = (entry: (typeof rows)[number], producer = { nodeId: null, name: 'Ray' }) => {
+  const bump = (entry: (typeof rows)[number], producer: { nodeId: string | null; name: string } = { nodeId: null, name: 'Ray' }) => {
     entry.summary = { ...entry.summary, rev: entry.summary.rev + 1, version: (entry.summary.version ?? entry.summary.rev) + 1, producer, updatedAt: entry.summary.updatedAt + 60_000 }
     listRevision++
   }
@@ -30,36 +34,50 @@ export function blocksDaemon(pages: { key: string; title: string; doc: BlocksDoc
   }
   const handlers: Record<string, (input: any, key?: string) => unknown> = {
     'canvas.list': (): CanvasList => ({ taskId: 'task', canvases: rows.map(entry => entry.summary), revision: `r${listRevision}` }),
-    'canvas.get': (input: { canvasId: string }) => { const entry = row(input.canvasId); return { ...blocksDetail(entry.summary, structuredClone(entry.doc)), revision: `r${listRevision}` } },
+    'canvas.get': (input: { canvasId: string }) => {
+      const entry = row(input.canvasId)
+      const handover = Object.fromEntries([...pending].filter(([slot, count]) => count > 0 && slot.startsWith(`${input.canvasId}/`)).map(([slot, count]) => [slot.slice(input.canvasId.length + 1), { pending: count }]))
+      return { ...blocksDetail(entry.summary, structuredClone(entry.doc)), revision: `r${listRevision}`, ...(Object.keys(handover).length ? { handover } : {}) }
+    },
     'canvas.markSeen': () => ({ ok: true }),
     'canvas.asset': (input: { sha256: string }) => ({ sha256: input.sha256, size: 'full', ...(options.asset?.(input.sha256) ?? { mimeType: 'image/png', dataBase64: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==' }) }),
     'taskPage.edit': (input: TaskPageEditInput, key) => keyed(key, () => {
       const entry = row(input.canvasId)
-      if (input.baseRev !== entry.summary.rev) return { ok: false, changed: true, rev: entry.summary.rev }
       const block = findBlock(entry.doc, input.blockId)
       if (!block) return { ok: false, error: `沒有這個積木：${input.blockId}` }
-      if (input.op.kind === 'diagram') {
-        if (block.type !== 'diagram') return { ok: false, error: '不是流程圖' }
-        block.nodes = input.op.nodes; block.edges = input.op.edges
-      } else {
-        if (block.type !== 'checklist') return { ok: false, error: '不是清單' }
-        const op = input.op, item = block.items.find(entry => entry.id === op.itemId)
+      const op = input.op
+      if (op.kind === 'diagram' ? block.type !== 'diagram' : block.type !== 'checklist') return { ok: false, error: '積木種類不符' }
+      // Identical content writes nothing, whatever revision the caller started from.
+      const same = block.type === 'diagram' && op.kind === 'diagram' ? JSON.stringify({ nodes: block.nodes, edges: block.edges }) === JSON.stringify({ nodes: op.nodes, edges: op.edges })
+        : block.type === 'checklist' && op.kind === 'check' ? block.items.find(item => item.id === op.itemId)?.checked === op.checked : false
+      if (same) return { ok: true, rev: entry.summary.rev, wrote: false }
+      if (input.baseRev !== entry.summary.rev) return { ok: false, changed: true, rev: entry.summary.rev }
+      if (block.type === 'diagram' && op.kind === 'diagram') {
+        block.nodes = op.nodes; block.edges = op.edges
+        pending.set(`${input.canvasId}/${input.blockId}`, (pending.get(`${input.canvasId}/${input.blockId}`) ?? 0) + 1)
+      } else if (block.type === 'checklist' && op.kind === 'check') {
+        const item = block.items.find(entry => entry.id === op.itemId)
         if (!item) return { ok: false, error: '沒有這一項' }
         item.checked = op.checked
       }
       bump(entry)
-      return { ok: true, rev: entry.summary.rev }
+      return { ok: true, rev: entry.summary.rev, wrote: true }
     }),
     'taskPage.answer': (input: TaskPageAnswerInput, key) => keyed(key, () => {
       const entry = row(input.canvasId), block = findBlock(entry.doc, input.blockId)
       if (!block || block.type !== 'ask') return { ok: false, error: '沒有這個問題' }
-      if (!block.choices.some(choice => choice.id === input.choiceId)) return { ok: false, error: '沒有這個選項' }
-      if (block.answer !== input.choiceId) { block.answer = input.choiceId; bump(entry) }
-      return { ok: true, rev: entry.summary.rev }
+      const choice = block.choices.find(entry => entry.id === input.choiceId)
+      if (!choice || input.seen?.question !== block.question || input.seen?.label !== choice.label) return { ok: false, changed: true, rev: entry.summary.rev }
+      const wrote = block.answer !== input.choiceId
+      if (wrote) { block.answer = input.choiceId; bump(entry) }
+      const posted = answerPosts.shift() ?? true
+      return { ok: true, rev: entry.summary.rev, wrote, posted }
     }),
     'taskPage.sendEdits': (input: TaskPageSendEditsInput, key) => keyed(key, () => {
-      const entry = row(input.canvasId)
-      return input.fromRev < entry.summary.rev ? { ok: true } : { ok: false, error: '沒有改動' }
+      const entry = row(input.canvasId), slot = `${input.canvasId}/${input.blockId}`
+      if (!pending.get(slot)) return { ok: false, error: '沒有新的改動' }
+      pending.set(slot, 0)
+      return { ok: true, rev: entry.summary.rev, message: '我改了流程圖', posted: true }
     })
   }
   const client = {
@@ -75,7 +93,7 @@ export function blocksDaemon(pages: { key: string; title: string; doc: BlocksDoc
     }
   } as unknown as WorkspaceClient
   return {
-    client, calls, hooks,
+    client, calls, hooks, answerPosts,
     canvasId: (key: string) => `p-${key}`,
     doc: (key: string) => row(`p-${key}`).doc,
     rev: (key: string) => row(`p-${key}`).summary.rev,

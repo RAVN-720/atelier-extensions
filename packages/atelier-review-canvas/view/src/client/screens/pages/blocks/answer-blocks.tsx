@@ -26,7 +26,8 @@ export function ChecklistBlock({ block }: { block: BlockOf<'checklist'> }) {
   </div>
 }
 
-/** One question; a choice is the answer (and a message in the task's conversation). Another choice replaces it. */
+/** One question; a choice is the answer (and a message in the task's conversation). Another choice replaces it;
+ * the chosen one again sends a message the host still owes. */
 export function AskBlock({ block }: { block: BlockOf<'ask'> }) {
   const { edits } = useBlocksEnv()
   useSyncExternalStore(edits.subscribe, edits.getVersion)
@@ -36,7 +37,7 @@ export function AskBlock({ block }: { block: BlockOf<'ask'> }) {
     <ul>{block.choices.map((choice, index) => {
       const chosen = choice.id === answer
       return <li key={choice.id}><button type="button" aria-pressed={chosen} data-chosen={chosen || undefined}
-        onClick={() => { if (!chosen) edits.choose(block.id, choice.id) }}>
+        onClick={() => { if (!chosen || edits.answerOwed(block.id)) edits.choose(block.id, choice.id, { question: block.question, label: choice.label }) }}>
         <span className="bk-ask-number" aria-hidden="true">{chosen ? <Check size={14} strokeWidth={3}/> : index + 1}</span>
         <span>{choice.label}</span>
       </button></li>

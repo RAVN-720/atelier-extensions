@@ -54,11 +54,17 @@ export type DiagramBlock = BlockOf<'diagram'>
 /** Person edits (`taskPage.edit`). The whole diagram content, or one checklist item. */
 export type TaskPageEditOp = { kind: 'diagram'; nodes: DNode[]; edges: DEdge[] } | { kind: 'check'; itemId: string; checked: boolean }
 export interface TaskPageEditInput { canvasId: string; baseRev: number; blockId: string; op: TaskPageEditOp }
-export type TaskPageEditResult = { ok: true; rev: number } | { ok: false; changed: true; rev: number } | { ok: false; changed?: false; error: string }
-export interface TaskPageAnswerInput { canvasId: string; blockId: string; choiceId: string }
-export type TaskPageAnswerResult = { ok: true; rev: number } | { ok: false; error: string }
-export interface TaskPageSendEditsInput { canvasId: string; blockId: string; fromRev: number }
-export type TaskPageSendEditsResult = { ok: true } | { ok: false; error: string }
+/** `wrote: false`: the page already held this content at `rev` (nothing was written). */
+export type TaskPageEditResult = { ok: true; rev: number; wrote: boolean } | { ok: false; changed: true; rev: number } | { ok: false; changed?: false; error: string }
+/** `seen`: the question and the choice's words as they were on screen; the host refuses (`changed`) when the block says otherwise. */
+export interface TaskPageAnswerInput { canvasId: string; blockId: string; choiceId: string; seen: { question: string; label: string } }
+/** `posted: false`: the answer is recorded but its message in the task's conversation is still owed (answering again retries it). */
+export type TaskPageAnswerResult = { ok: true; rev: number; wrote: boolean; posted: boolean } | { ok: false; changed: true; rev: number } | { ok: false; changed?: false; error: string }
+/** The host works out what the person changed in that diagram since the last handover. */
+export interface TaskPageSendEditsInput { canvasId: string; blockId: string }
+export type TaskPageSendEditsResult = { ok: true; rev: number; message: string; posted: boolean } | { ok: false; error: string }
+/** On `canvas.get`: per diagram block, the person's revisions not yet handed over. */
+export type BlocksHandover = Record<string, { pending: number }>
 
 /** Every block of the page, in reading order. */
 export function pageBlocks(doc: BlocksDoc | undefined | null): Block[] {

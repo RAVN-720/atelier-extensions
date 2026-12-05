@@ -3,6 +3,7 @@ import { ArrowUpRight, Diamond, MousePointer2, RectangleHorizontal, Trash2, Undo
 import type { DEdge, DShape, DiagramBlock } from '../../../../shared/page-blocks'
 import { useBlocksEnv, useWidth } from './blocks-env'
 import { FailureLine } from './answer-blocks'
+import { MAX_EDGES, MAX_NODES } from './page-edits'
 import { bounds, edgeKey, edgePath, fitView, newId, nodeSize, snap, type DiagramOp, type Placed } from './diagram-model'
 
 type Tool = 'select' | DShape | 'connect'
@@ -65,6 +66,9 @@ export function DiagramBlockView({ block }: { block: DiagramBlock }) {
     setView(fitView(content.nodes, width, stage.current.clientHeight))
   }, [width, content.nodes])
   useEffect(() => { if (!editable) { setTool('select'); setConnectFrom(null) } }, [editable])
+  useEffect(() => {
+    if ((tool === 'connect' && content.edges.length >= MAX_EDGES) || (tool !== 'select' && tool !== 'connect' && content.nodes.length >= MAX_NODES)) { setTool('select'); setConnectFrom(null) }
+  }, [tool, content.nodes.length, content.edges.length])
 
   // Two-finger scroll pans; pinch (ctrl + wheel on a trackpad) zooms around the pointer. Needs a non-passive listener.
   useEffect(() => {
@@ -192,6 +196,9 @@ export function DiagramBlockView({ block }: { block: DiagramBlock }) {
   }
 
   const box = bounds(shown), edgeBox = { x: box.x - 200, y: box.y - 200, w: box.w + 400, h: box.h + 400 }
+  const handover = edits.handover(block.id)
+  const fullNodes = content.nodes.length >= MAX_NODES, fullEdges = content.edges.length >= MAX_EDGES
+  const limit = !editable ? '' : [fullNodes ? `最多 ${MAX_NODES} 個步驟` : '', fullEdges ? `最多 ${MAX_EDGES} 條連線` : ''].filter(Boolean).join('，')
   const hint = !editable ? '' : tool === 'connect' ? (connectFrom ? '點終點' : '點起點') : tool !== 'select' ? '點空白處放置' : ''
   const title = block.title ?? '流程圖'
   return <section className="bk-diagram" data-editable={editable || undefined} data-size={size} aria-label={title}>
@@ -200,16 +207,18 @@ export function DiagramBlockView({ block }: { block: DiagramBlock }) {
       {hint && <span className="bk-dg-hint" role="status">{hint}</span>}
       <span className="bk-dg-spacer"/>
       {editable && <button type="button" className="btn bk-small-btn" disabled={!session.canUndo} onClick={() => edits.undo(block.id)}><Undo2 size={15} aria-hidden="true"/>復原</button>}
-      {session.changes > 0 ? <>
-        <span className="bk-dg-changes">你改了 {session.changes} 處</span>
+      {handover > 0 ? <>
+        <span className="bk-dg-changes">你改了 {handover} 處</span>
         <button type="button" className="btn bk-primary bk-small-btn" disabled={session.sending} onClick={() => void edits.sendEdits(block.id)}>交給 agent</button>
       </> : session.sent && <span className="bk-dg-sent" role="status">已交給 agent</span>}
     </header>
     {session.notice && <p className="bk-dg-notice" role="status">{session.notice}</p>}
+    {limit && <p className="bk-dg-notice">{limit}</p>}
     <FailureLine failure={session.failure}/>
     <div className="bk-dg-body">
       {editable && <div className="bk-dg-tools" role="toolbar" aria-label="工具" aria-orientation="vertical">
         {TOOLS.map(({ tool: value, label, title: tip, Icon }) => <button key={value} type="button" className="bk-dg-tool" aria-label={label} title={tip} aria-pressed={tool === value}
+          disabled={value === 'connect' ? fullEdges : value !== 'select' && fullNodes}
           onClick={() => { setTool(value); setConnectFrom(null) }}><Icon/></button>)}
       </div>}
       <div ref={stage} className="bk-dg-stage" tabIndex={0} aria-label={`${title}：${content.nodes.length} 個步驟、${content.edges.length} 條連線`} data-tool={tool}

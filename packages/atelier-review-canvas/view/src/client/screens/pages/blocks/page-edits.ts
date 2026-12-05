@@ -13,6 +13,9 @@ type Job = () => Promise<void>
 const RETRIES = [1000, 3000]
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 
+/** The editor's limits, the validator's: past them adding is switched off. */
+export const MAX_NODES = 200, MAX_EDGES = 400
+
 /** A write that did not reach the host, or that it refused. */
 export interface WriteFailure { message: string; retry: (() => void) | null }
 
@@ -21,26 +24,29 @@ interface Overlay<T> { value: T; /** The revision that holds it, once the host a
 export interface DiagramSession {
   /** What the editor shows: the confirmed content with the pending operations on top. */
   content: DiagramContent
-  /** Undo steps, newest last. */
   canUndo: boolean
-  /** Edits since the last 交給 agent. */
-  changes: number
-  sent: boolean
+  /** Edits on this device not handed to the agent yet. */
+  unsent: number
   sending: boolean
-  /** Operations a newer version left no room for, named in one line. */
+  /** The last handover went and nothing changed since. */
+  sent: boolean
+  /** One line: operations a newer version or the host left out. */
   notice: string
   failure: WriteFailure | null
 }
+
+/** An undo step: what undoes a change, and whether that change came after the last handover. */
+interface Step { inverse: DiagramOp; unsent: boolean }
 
 class Diagram {
   base: DiagramContent
   baseRev: number
   ops: DiagramOp[] = []
-  history: DiagramOp[] = []
-  changes = 0
-  /** The revision before the person's first saved edit since the last send. */
-  fromRev: number | null = null
+  history: Step[] = []
+  unsent = 0
   sent = false
+  /** The revision the last handover answered with. */
+  sentRev: number | null = null
   sending = false
   saving = false
   notice = ''
@@ -52,15 +58,20 @@ class Diagram {
     this.view = this.project()
   }
   project(): DiagramSession {
-    return this.view = { content: applyAll(this.base, this.ops), canUndo: this.history.length > 0, changes: this.changes, sent: this.sent, sending: this.sending, notice: this.notice, failure: this.failure }
+    return this.view = { content: applyAll(this.base, this.ops), canUndo: this.history.length > 0, unsent: this.unsent, sending: this.sending, sent: this.sent, notice: this.notice, failure: this.failure }
   }
 }
+
+const failureText = (error: unknown) => error instanceof CallError && error.definitive ? error.message : plainFailure(error)
+const refusal = (result: unknown, fallback: string) => new CallError(result && typeof result === 'object' && 'error' in result && typeof result.error === 'string' ? result.error : fallback, true)
 
 export class PageEdits {
   private readonly listeners = new Set<() => void>()
   private queue: Promise<void> = Promise.resolve()
   private checks = new Map<string, Overlay<boolean>>()
   private answers = new Map<string, Overlay<string>>()
+  /** Answers whose message in the conversation is still owed (`posted: false`, or the call failed). */
+  private readonly owed = new Set<string>()
   private readonly diagrams = new Map<string, Diagram>()
   private readonly failures = new Map<string, WriteFailure>()
   /** The newest revision a write of this device was answered with. */
@@ -91,15 +102,17 @@ export class PageEdits {
       }
     }
   }
-  private acked(baseRev: number | null, rev: number) {
-    // Writes go one at a time: a diagram still on the revision this write started from is on the new one too.
-    if (baseRev !== null) for (const diagram of this.diagrams.values()) if (diagram.baseRev === baseRev) diagram.baseRev = rev
+  /**
+   * A write was answered. Only a write that itself made the next revision (`wrote`, `baseRev + 1`) says
+   * nothing else changed: then a diagram on `baseRev` is on `rev` too. Any other answer can hide someone
+   * else's writes, so the diagrams stay where they are and the read that follows moves them (settle → rebase).
+   */
+  private acked(baseRev: number | null, rev: number, wrote: boolean, except?: Diagram) {
+    if (baseRev !== null && wrote && rev === baseRev + 1) for (const diagram of this.diagrams.values()) if (diagram !== except && diagram.baseRev === baseRev) diagram.baseRev = rev
     this.ackRev = Math.max(this.ackRev, rev)
     void this.store.reread()
   }
-  private fail(key: string, error: unknown, retry: (() => void) | null) {
-    this.failures.set(key, { message: error instanceof CallError && error.definitive ? error.message : plainFailure(error), retry })
-  }
+  private fail(key: string, error: unknown, retry: (() => void) | null) { this.failures.set(key, { message: failureText(error), retry }) }
   failure(key: string) { return this.failures.get(key) ?? null }
 
   // ---- checklist -------------------------------------------------------------
@@ -134,9 +147,9 @@ export class PageEdits {
     let baseRev = this.rev()
     for (let attempt = 0; attempt < 4; attempt++) {
       const result = await this.call<TaskPageEditResult>('taskPage.edit', { canvasId: this.canvasId, baseRev, blockId, op }, attempt ? crypto.randomUUID() : key)
-      if (result?.ok) { this.acked(baseRev, result.rev); return result.rev }
+      if (result?.ok) { this.acked(baseRev, result.rev, result.wrote); return result.rev }
       if (result && 'changed' in result && result.changed) { baseRev = result.rev; continue }
-      throw new CallError(result && 'error' in result ? result.error : '主機沒有存下這個變更', true)
+      throw refusal(result, '主機沒有存下這個變更')
     }
     throw new CallError('頁面一直在更新，請稍後再試', true)
   }
@@ -146,29 +159,43 @@ export class PageEdits {
   answer(blockId: string, confirmed: string | undefined): string | undefined {
     return this.answers.get(blockId)?.value ?? confirmed
   }
-  choose(blockId: string, choiceId: string) {
+  /** The chosen answer still owes its message: choosing it again asks the host to post it. */
+  answerOwed(blockId: string) { return this.owed.has(blockId) }
+  /** `seen`: the question and the choice's words on screen, so the host refuses an answer to a question that changed. */
+  choose(blockId: string, choiceId: string, seen: { question: string; label: string }) {
     const overlay: Overlay<string> = { value: choiceId, rev: null }
     this.answers.set(blockId, overlay)
     this.failures.delete(blockId)
     this.changed()
     const key = crypto.randomUUID()
-    const write = () => this.run(async () => {
+    const again = () => this.choose(blockId, choiceId, seen)
+    void this.run(async () => {
       if (this.answers.get(blockId) !== overlay) return
       try {
-        const result = await this.call<TaskPageAnswerResult>('taskPage.answer', { canvasId: this.canvasId, blockId, choiceId }, key)
-        if (!result?.ok) throw new CallError(result && 'error' in result ? result.error : '主機沒有收下這個回答', true)
+        const result = await this.call<TaskPageAnswerResult>('taskPage.answer', { canvasId: this.canvasId, blockId, choiceId, seen }, key)
+        if (result && !result.ok && 'changed' in result && result.changed) {
+          // The question changed under the person: show the new one, record nothing.
+          if (this.answers.get(blockId) === overlay) this.answers.delete(blockId)
+          this.owed.delete(blockId)
+          await this.readAtLeast(result.rev)
+          this.failures.set(blockId, { message: '問題已更新，請看過再選。', retry: null })
+          return
+        }
+        if (!result?.ok) throw refusal(result, '主機沒有收下這個回答')
         overlay.rev = result.rev
-        this.acked(null, result.rev)
-        this.failures.delete(blockId)
+        this.acked(null, result.rev, result.wrote)
+        if (result.posted) { this.owed.delete(blockId); this.failures.delete(blockId) }
+        else { this.owed.add(blockId); this.failures.set(blockId, { message: '回答已記下，對話裡的訊息沒有送出。', retry: again }) }
       } catch (error) {
         const lost = !(error instanceof CallError && error.definitive)
-        // A refused answer goes back to what the page says; a lost one stays chosen with a way to send it again.
+        // A refused answer goes back to what the page says; a lost one stays chosen. Either can be sent again.
         if (!lost && this.answers.get(blockId) === overlay) this.answers.delete(blockId)
-        this.fail(blockId, error, lost ? () => { this.failures.delete(blockId); this.changed(); void write() } : null)
+        if (lost) this.owed.add(blockId)
+        this.fail(blockId, error, again)
+      } finally {
+        this.changed()
       }
-      this.changed()
     })
-    void write()
   }
 
   /** Drops what a read now shows. Called with every confirmed read of the page. */
@@ -195,30 +222,32 @@ export class PageEdits {
     if (!diagram) { diagram = new Diagram(block, rev); this.diagrams.set(block.id, diagram) }
     return diagram.view
   }
-  /** One completed gesture: shown now, saved after. */
+  /** One completed gesture: shown now, saved after. Past the limits nothing is added. */
   apply(blockId: string, op: DiagramOp) {
     const diagram = this.diagrams.get(blockId)
     if (!diagram) return
     const before = diagram.view.content, after = applyOp(before, op)
-    if (!after) return
+    if (!after || overLimit(before, after)) return
     const inverse = inverseOf(before, op)
-    if (inverse) { diagram.history.push(inverse); if (diagram.history.length > 60) diagram.history.shift() }
+    if (inverse) { diagram.history.push({ inverse, unsent: true }); if (diagram.history.length > 60) diagram.history.shift() }
+    this.change(blockId, diagram, op, 1)
+  }
+  /** Undoing a change not handed over takes it back; undoing one that was handed over is a change of its own. */
+  undo(blockId: string) {
+    const diagram = this.diagrams.get(blockId), step = diagram?.history.pop()
+    if (!diagram || !step) return
+    const before = diagram.view.content, after = applyOp(before, step.inverse)
+    if (!after || overLimit(before, after)) { diagram.project(); this.changed(); return }
+    this.change(blockId, diagram, step.inverse, step.unsent ? -1 : 1)
+  }
+  private change(blockId: string, diagram: Diagram, op: DiagramOp, unsent: 1 | -1) {
     diagram.ops.push(op)
-    diagram.changes++
+    diagram.unsent = Math.max(0, diagram.unsent + unsent)
     diagram.sent = false
     diagram.notice = ''
     diagram.project()
     this.changed()
     this.save(blockId, diagram)
-  }
-  undo(blockId: string) {
-    const diagram = this.diagrams.get(blockId), inverse = diagram?.history.pop()
-    if (!diagram || !inverse) return
-    const next = applyOp(diagram.view.content, inverse)
-    if (next) { diagram.ops.push(inverse); diagram.changes = Math.max(0, diagram.changes - 1); diagram.sent = false }
-    diagram.project()
-    this.changed()
-    if (next) this.save(blockId, diagram)
   }
   /** Saves the log as it is when its turn comes; what is added meanwhile goes next. */
   private save(blockId: string, diagram: Diagram) {
@@ -227,26 +256,33 @@ export class PageEdits {
       if (!diagram.ops.length) return
       diagram.saving = true
       const key = crypto.randomUUID()
+      let sent = 0
       try {
         for (let attempt = 0; attempt < 4 && diagram.ops.length; attempt++) {
-          const sent = diagram.ops.length, content = applyAll(diagram.base, diagram.ops), baseRev = diagram.baseRev
+          sent = diagram.ops.length
+          const content = applyAll(diagram.base, diagram.ops), baseRev = diagram.baseRev
           const result = await this.call<TaskPageEditResult>('taskPage.edit', { canvasId: this.canvasId, baseRev, blockId, op: { kind: 'diagram', ...serialize(content) } }, attempt ? crypto.randomUUID() : key)
           if (result?.ok) {
-            diagram.fromRev ??= baseRev
+            // The page holds exactly this diagram at `rev`, whether this call wrote it or it was there already.
             diagram.base = content
             diagram.ops = diagram.ops.slice(sent)
-            this.acked(baseRev, result.rev)
             diagram.baseRev = result.rev
+            this.acked(baseRev, result.rev, result.wrote, diagram)
             continue
           }
-          if (!(result && 'changed' in result && result.changed)) throw new CallError(result && 'error' in result ? result.error : '主機沒有存下這個變更', true)
+          if (!(result && 'changed' in result && result.changed)) throw refusal(result, '主機沒有存下這個變更')
           // Someone else wrote meanwhile: read their version and lay the log on it again.
           await this.readAtLeast(result.rev)
           if (!this.rebase(blockId, diagram)) throw new CallError('讀不到新版本，變更還在這台裝置上', false)
         }
         if (diagram.ops.length) throw new CallError('頁面一直在更新，變更還在這台裝置上', false)
       } catch (error) {
-        diagram.failure = { message: error instanceof CallError && error.definitive ? error.message : plainFailure(error), retry: () => { this.save(blockId, diagram); diagram.project(); this.changed() } }
+        if (error instanceof CallError && error.definitive) {
+          // Refused: those edits are dropped and the diagram goes back to what was last saved, so the same content is never sent again.
+          diagram.ops = diagram.ops.slice(sent)
+          diagram.unsent = Math.max(0, diagram.unsent - sent)
+          diagram.notice = `主機沒有收下最近的改動（${error.message}），已回到上次存下的樣子。`
+        } else diagram.failure = { message: failureText(error), retry: () => { this.save(blockId, diagram); diagram.project(); this.changed() } }
       } finally {
         diagram.saving = false
         diagram.project()
@@ -276,7 +312,19 @@ export class PageEdits {
     diagram.project()
     return true
   }
-  /** 交給 agent: once the saves are in, one message in the task's conversation with what changed since `fromRev`. */
+
+  /**
+   * 交給 agent is offered while this device has edits not handed over, or the host counts revisions of
+   * the person not handed over (after a reload, or from another device) newer than the last handover here.
+   */
+  handover(blockId: string): number {
+    const diagram = this.diagrams.get(blockId), detail = this.detail()
+    if (!diagram) return 0
+    if (diagram.unsent) return diagram.unsent
+    const covered = diagram.sentRev !== null && (detail?.canvas.rev ?? 0) <= diagram.sentRev
+    return covered ? 0 : detail?.handover?.[blockId]?.pending ?? 0
+  }
+  /** Once the saves are in, the host posts one message in the task's conversation with what the person changed. */
   async sendEdits(blockId: string) {
     const diagram = this.diagrams.get(blockId)
     if (!diagram || diagram.sending) return
@@ -287,14 +335,18 @@ export class PageEdits {
     try {
       await this.flushed()
       if (diagram.failure || diagram.ops.length) return
-      if (diagram.fromRev === null) throw new CallError('沒有可以交出的變更', true)
-      const result = await this.call<TaskPageSendEditsResult>('taskPage.sendEdits', { canvasId: this.canvasId, blockId, fromRev: diagram.fromRev }, crypto.randomUUID())
-      if (!result?.ok) throw new CallError(result && 'error' in result ? result.error : '沒有交出去', true)
-      diagram.fromRev = null
-      diagram.changes = 0
-      diagram.sent = true
+      const handed = diagram.unsent
+      const result = await this.call<TaskPageSendEditsResult>('taskPage.sendEdits', { canvasId: this.canvasId, blockId }, crypto.randomUUID())
+      if (!result?.ok) throw refusal(result, '沒有交出去')
+      if (!result.posted) throw new CallError('變更已記下，對話裡的訊息沒有送出。', true)
+      // What was made while it went is still to hand over.
+      diagram.unsent = Math.max(0, diagram.unsent - handed)
+      for (const step of diagram.history) step.unsent = false
+      diagram.sentRev = result.rev
+      diagram.sent = diagram.unsent === 0
+      void this.store.reread()
     } catch (error) {
-      diagram.failure = { message: error instanceof CallError && error.definitive ? error.message : plainFailure(error), retry: () => { void this.sendEdits(blockId) } }
+      diagram.failure = { message: failureText(error), retry: () => { void this.sendEdits(blockId) } }
     } finally {
       diagram.sending = false
       diagram.project()
@@ -302,6 +354,9 @@ export class PageEdits {
     }
   }
 }
+
+const overLimit = (before: DiagramContent, after: DiagramContent) =>
+  after.nodes.length > Math.max(MAX_NODES, before.nodes.length) || after.edges.length > Math.max(MAX_EDGES, before.edges.length)
 
 const pages = new WeakMap<CanvasStore, Map<string, PageEdits>>()
 export function pageEdits(store: CanvasStore, canvasId: string): PageEdits {

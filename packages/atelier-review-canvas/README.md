@@ -73,9 +73,13 @@ Task pages of kind `blocks` (core `docs/page-blocks.md`): a layout (`longform`, 
   in the generic output view.
 - The person writes through three procedures the view's manifest now lists: `taskPage.edit` (a checklist
   tick, or the whole diagram after each completed gesture, on the newest revision known; a `changed`
-  answer re-reads the page and replays the pending operations, naming the ones that no longer apply),
-  `taskPage.answer` (an `ask` choice) and `taskPage.sendEdits` (交給 agent, from the revision before the
-  person's first saved edit). Writes show at once and are keyed for retries (`page-edits.ts`).
+  answer re-reads the page and replays the pending operations, naming the ones that no longer apply; a
+  refused save is dropped and the diagram goes back to what was saved), `taskPage.answer` (an `ask`
+  choice with the question and label `seen`; an unposted message is offered again) and
+  `taskPage.sendEdits` (交給 agent; offered for local edits or the host's `handover` count). Only a write
+  that made the next revision itself moves other diagrams forward; any other answer waits for the read.
+  Writes show at once and are keyed for retries (`page-edits.ts`). A diagram holds at most 200 steps and
+  400 connections.
 - Pictures are the stored copies the daemon keeps in the revision (`Img.image`), read with `canvas.asset`.
 - `view/preview/shoot.mjs` photographs every fixture page in dark and light through headless Chrome
   (`ATELIER_CHECKOUT=<core> node view/preview/shoot.mjs <out dir>`); the preview is not shipped.

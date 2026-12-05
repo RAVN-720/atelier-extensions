@@ -105,7 +105,8 @@ export const COLUMNS: BlocksDoc = { layout: 'columns', columns: [{ id: 'a', titl
 ] }
 
 export const DIAGRAM_PAGE: BlocksDoc = { layout: 'longform', sections: [
-  { title: '流程', blocks: [{ id: 'flow', type: 'diagram', title: '交付物頁面怎麼產生', nodes: DIAGRAM_NODES, edges: DIAGRAM_EDGES }] },
+  { title: '流程', blocks: [{ id: 'flow', type: 'diagram', title: '交付物頁面怎麼產生', nodes: DIAGRAM_NODES, edges: DIAGRAM_EDGES },
+    { id: 'checks', type: 'checklist', items: [{ id: 'a', text: '看過流程圖', checked: false }] }] },
   { title: '證據', blocks: [
     { type: 'annotated', image: img('shot-annotated'), pins: [{ x: 0.12, y: 0.18, text: '頁籤列：有更新的頁面加點' }, { x: 0.55, y: 0.42, text: '頁面上方：版面與版本' }, { x: 0.3, y: 0.8, text: '這裡的文字被裁掉', tone: 'warning' }] },
     { type: 'compare', before: img('shot-before', '舊的固定分頁'), after: img('shot-after', '新的頁面列') }

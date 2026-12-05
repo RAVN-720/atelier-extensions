@@ -19,9 +19,8 @@ beforeEach(() => {
 })
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); resetCanvasStoresForTests() })
 
-function mount(key: string, at = 1000) {
+function mount(key: string, at = 1000, daemon = blocksDaemon(FIXTURE_PAGES)) {
   width = at
-  const daemon = blocksDaemon(FIXTURE_PAGES)
   const store = canvasStore(daemon.client, 'task')
   function Page() {
     const state = useSyncExternalStore(store.subscribe, store.get)
@@ -169,7 +168,7 @@ describe('answers on the page', () => {
     const choice = await screen.findByRole('button', { name: /C＋E：定案前草圖/ })
     fireEvent.click(choice)
     expect(choice).toHaveAttribute('aria-pressed', 'true')
-    await waitFor(() => expect(daemon.calls.find(call => call.path === 'taskPage.answer')?.input).toEqual({ canvasId: 'p-longform', blockId: 'pick', choiceId: 'ce' }))
+    await waitFor(() => expect(daemon.calls.find(call => call.path === 'taskPage.answer')?.input).toEqual({ canvasId: 'p-longform', blockId: 'pick', choiceId: 'ce', seen: { question: '流程圖用哪一種畫法？', label: 'C＋E：定案前草圖，定案後正式' } }))
     fireEvent.click(screen.getByRole('button', { name: /A Mermaid，先求快/ }))
     expect(choice).toHaveAttribute('aria-pressed', 'false')
     await waitFor(() => expect(daemon.doc('longform').layout === 'longform' && JSON.stringify(daemon.doc('longform'))).toContain('"answer":"a"'))
@@ -289,7 +288,7 @@ describe('diagram editor', () => {
     pointer(stage(), 'pointerMove', screenOf('n2').x, screenOf('n2').y + 40)
     pointer(stage(), 'pointerUp', screenOf('n2').x, screenOf('n2').y + 40)
     fireEvent.click(screen.getByRole('button', { name: '交給 agent' }))
-    await waitFor(() => expect(daemon.calls.find(call => call.path === 'taskPage.sendEdits')?.input).toEqual({ canvasId: 'p-diagram', blockId: 'flow', fromRev: 3 }))
+    await waitFor(() => expect(daemon.calls.find(call => call.path === 'taskPage.sendEdits')?.input).toEqual({ canvasId: 'p-diagram', blockId: 'flow' }))
     expect(await screen.findByText('已交給 agent')).toBeVisible()
     expect(screen.queryByRole('button', { name: '交給 agent' })).toBeNull()
   })
@@ -303,5 +302,154 @@ describe('diagram editor', () => {
     act(() => { fireEvent.keyDown(stage(), { key: 'z', metaKey: true }) })
     await waitFor(() => expect(diagramOf(lastEdit()).nodes.some(entry => entry.id === 'n6')).toBe(true))
     expect(diagramOf(lastEdit()).edges.filter(edge => edge.from === 'n6' || edge.to === 'n6')).toHaveLength(2)
+  })
+})
+
+describe('review fixes: revisions, answers, handover, limits, refusals', () => {
+  const stage = () => document.querySelector('.bk-dg-stage') as HTMLElement
+  const node = (id: string) => document.querySelector(`[data-node="${id}"]`) as HTMLElement
+  const pointer = (element: Element, type: 'pointerDown' | 'pointerMove' | 'pointerUp', x: number, y: number) =>
+    fireEvent[type](element, { pointerId: 1, pointerType: 'mouse', button: 0, buttons: type === 'pointerUp' ? 0 : 1, clientX: x, clientY: y })
+  const screenOf = (id: string) => { const left = parseFloat(node(id).style.left), top = parseFloat(node(id).style.top); return { x: left + 32 + 10, y: top + 32 + 10 } }
+  const drag = (id: string, dx: number, dy: number) => {
+    const from = screenOf(id)
+    pointer(node(id), 'pointerDown', from.x, from.y)
+    pointer(stage(), 'pointerMove', from.x + dx, from.y + dy)
+    pointer(stage(), 'pointerUp', from.x + dx, from.y + dy)
+  }
+  const diagramOf = (input: any) => input.op as { nodes: { id: string; label: string }[]; edges: { id?: string; from: string; to: string }[] }
+  const diagramEdits = (daemon: ReturnType<typeof blocksDaemon>) => daemon.calls.filter(call => call.path === 'taskPage.edit' && call.input.op.kind === 'diagram')
+  const flow = (doc: any) => doc.sections[0].blocks[0]
+
+  it('a tick the host already had (wrote: false) does not move the diagram past the agent\'s newer version', async () => {
+    const daemon = blocksDaemon(FIXTURE_PAGES)
+    mount('diagram', 1000, daemon)
+    await screen.findByRole('toolbar', { name: '工具' })
+    // The device reads rev 3. The agent then writes rev 4: a new step, and item a ticked.
+    daemon.agentWrite('diagram', doc => {
+      flow(doc).nodes.push({ id: 'n-agent', label: '人工驗收', shape: 'box', x: 0, y: 480 })
+      const checks = (doc as any).sections[0].blocks[1]
+      checks.items[0].checked = true
+    })
+    fireEvent.click(screen.getByRole('checkbox', { name: '看過流程圖' }))
+    await waitFor(() => expect(daemon.calls.find(call => call.path === 'taskPage.edit')?.input).toMatchObject({ baseRev: 3, op: { kind: 'check', itemId: 'a', checked: true } }))
+    // The host answered `wrote: false, rev: 4`; the read that follows brings the agent's step in.
+    await waitFor(() => expect(node('n-agent')).toBeTruthy())
+    drag('n7', 48, 0)
+    await waitFor(() => expect(diagramEdits(daemon)).toHaveLength(1))
+    const sent = diagramEdits(daemon)[0].input
+    expect(sent.baseRev).toBe(4)
+    expect(diagramOf(sent).nodes.map(entry => entry.id)).toContain('n-agent')
+    await waitFor(() => expect(daemon.rev('diagram')).toBe(5))
+    expect(flow(daemon.doc('diagram')).nodes.map((entry: any) => entry.id)).toContain('n-agent')
+  })
+
+  it('an answer whose message was not posted says so, and the chosen choice or 再試一次 asks again', async () => {
+    const daemon = blocksDaemon(FIXTURE_PAGES)
+    daemon.answerPosts.push(false, false)
+    mount('longform', 1000, daemon)
+    const choice = await screen.findByRole('button', { name: /C 自繪，正式頁面用/ })
+    fireEvent.click(choice)
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('回答已記下，對話裡的訊息沒有送出。')
+    expect(choice).toHaveAttribute('aria-pressed', 'true')
+    const answers = () => daemon.calls.filter(call => call.path === 'taskPage.answer')
+    fireEvent.click(choice)
+    await waitFor(() => expect(answers()).toHaveLength(2))
+    expect(answers()[1].input).toEqual(answers()[0].input)
+    expect(answers()[1].key).not.toBe(answers()[0].key)
+    await screen.findByRole('alert')
+    fireEvent.click(within(screen.getByRole('alert')).getByRole('button', { name: '再試一次' }))
+    await waitFor(() => expect(answers()).toHaveLength(3))
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+    // Posted now: the chosen choice is just chosen.
+    fireEvent.click(choice)
+    expect(answers()).toHaveLength(3)
+  })
+
+  it('a refused answer goes back and offers 再試一次', async () => {
+    const daemon = blocksDaemon(FIXTURE_PAGES)
+    let refuse = true
+    daemon.hooks.before = path => path === 'taskPage.answer' && refuse ? { ok: false, error: '問題已關閉' } : undefined
+    mount('longform', 1000, daemon)
+    const choice = await screen.findByRole('button', { name: /A Mermaid，先求快/ })
+    fireEvent.click(choice)
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('問題已關閉')
+    expect(choice).toHaveAttribute('aria-pressed', 'false')
+    refuse = false
+    fireEvent.click(within(alert).getByRole('button', { name: '再試一次' }))
+    await waitFor(() => expect(JSON.stringify(daemon.doc('longform'))).toContain('"answer":"a"'))
+    expect(choice).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it('an answer to a question that changed is not recorded; the new question shows', async () => {
+    const daemon = blocksDaemon(FIXTURE_PAGES)
+    mount('longform', 1000, daemon)
+    await screen.findByRole('button', { name: /C 自繪，正式頁面用/ })
+    daemon.agentWrite('longform', doc => { (doc as any).sections[3].blocks[1].question = '流程圖先用哪一種？' })
+    fireEvent.click(screen.getByRole('button', { name: /C 自繪，正式頁面用/ }))
+    expect(await screen.findByText('流程圖先用哪一種？')).toBeVisible()
+    expect(screen.getByRole('alert')).toHaveTextContent('問題已更新')
+    expect(screen.queryAllByRole('button', { pressed: true }).filter(button => button.closest('.bk-ask'))).toHaveLength(0)
+    expect(JSON.stringify(daemon.doc('longform'))).not.toContain('"answer"')
+  })
+
+  it('交給 agent comes back after a reload from the host\'s count, and an undo after a handover is a change again', async () => {
+    const daemon = blocksDaemon(FIXTURE_PAGES)
+    mount('diagram', 1000, daemon)
+    await screen.findByRole('toolbar', { name: '工具' })
+    drag('n7', 48, 0)
+    await waitFor(() => expect(daemon.rev('diagram')).toBe(4))
+    // Reload: a new store on the same host. Nothing local, the host counts one revision not handed over.
+    cleanup(); resetCanvasStoresForTests()
+    mount('diagram', 1000, daemon)
+    expect(await screen.findByText('你改了 1 處')).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: '交給 agent' }))
+    expect(await screen.findByText('已交給 agent')).toBeVisible()
+    expect(daemon.calls.filter(call => call.path === 'taskPage.sendEdits').map(call => call.input)).toEqual([{ canvasId: 'p-diagram', blockId: 'flow' }])
+    // A change, handed over, then undone: the undo is a change to hand over.
+    drag('n6', 48, 0)
+    await screen.findByText('你改了 1 處')
+    fireEvent.click(screen.getByRole('button', { name: '交給 agent' }))
+    await screen.findByText('已交給 agent')
+    fireEvent.click(screen.getByRole('button', { name: '復原' }))
+    expect(await screen.findByText('你改了 1 處')).toBeVisible()
+    // Undoing a change not handed over takes it back.
+    drag('n2', 0, 48)
+    expect(await screen.findByText('你改了 2 處')).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: '復原' }))
+    expect(await screen.findByText('你改了 1 處')).toBeVisible()
+  })
+
+  it('stops adding steps at 200 and connections at 400', async () => {
+    const nodes = Array.from({ length: 200 }, (_, index) => ({ id: `n${index}`, label: `步驟 ${index}`, shape: 'box' as const, x: (index % 20) * 200, y: Math.floor(index / 20) * 100 }))
+    const edges = Array.from({ length: 400 }, (_, index) => ({ id: `e${index}`, from: `n${index % 200}`, to: `n${(index % 200 + 1 + Math.floor(index / 200)) % 200}` }))
+    const daemon = blocksDaemon([{ key: 'big', title: '大流程圖', doc: { layout: 'longform', sections: [{ blocks: [{ id: 'flow', type: 'diagram', nodes, edges }] }] } }])
+    mount('big', 1000, daemon)
+    await screen.findByRole('toolbar', { name: '工具' })
+    for (const name of ['方框', '菱形', '圓角']) expect(screen.getByRole('button', { name })).toBeDisabled()
+    expect(screen.getByText(/最多 200 個步驟/)).toBeVisible()
+    expect(screen.getByRole('button', { name: '連線' })).toBeDisabled()
+    expect(screen.getByText('最多 200 個步驟，最多 400 條連線')).toBeVisible()
+  })
+
+  it('a diagram save the host refuses is dropped and the diagram goes back to what was saved, never sent again', async () => {
+    const daemon = blocksDaemon(FIXTURE_PAGES)
+    let refuse = true
+    daemon.hooks.before = (path, input) => path === 'taskPage.edit' && input.op.kind === 'diagram' && refuse ? { ok: false, error: '流程圖太大' } : undefined
+    mount('diagram', 1000, daemon)
+    await screen.findByRole('toolbar', { name: '工具' })
+    const was = node('n7').style.left
+    drag('n7', 48, 0)
+    expect(await screen.findByText('主機沒有收下最近的改動（流程圖太大），已回到上次存下的樣子。')).toBeVisible()
+    expect(node('n7').style.left).toBe(was)
+    expect(screen.queryByText(/你改了/)).toBeNull()
+    expect(diagramEdits(daemon)).toHaveLength(1)
+    refuse = false
+    drag('n6', 48, 0)
+    await waitFor(() => expect(diagramEdits(daemon)).toHaveLength(2))
+    const sent = diagramOf(diagramEdits(daemon)[1].input) as any
+    expect(sent.nodes.find((entry: any) => entry.id === 'n7').x).toBe(parseFloat(was))
   })
 })

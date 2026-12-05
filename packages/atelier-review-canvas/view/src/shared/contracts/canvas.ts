@@ -199,6 +199,8 @@ export interface CanvasDetail {
   changedThings?: string[]
   /** Same value as the list's revision for this task at the time of the read. */
   revision: string
+  /** Kind `blocks`: per diagram block, the person's revisions not yet handed to the agent (docs/page-blocks.md). */
+  handover?: import('../page-blocks').BlocksHandover
 }
 export interface CanvasAssetImage { sha256: string; size: 'preview' | 'full'; mimeType: string; dataBase64: string }
 

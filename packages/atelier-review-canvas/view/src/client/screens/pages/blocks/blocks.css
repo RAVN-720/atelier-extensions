@@ -306,6 +306,7 @@
 .bk-dg-tool { display: flex; align-items: center; justify-content: center; width: 44px; height: 44px; border: 0; border-radius: var(--r-control); background: transparent; color: var(--ink-2); cursor: pointer; }
 .bk-dg-tool:hover { background: var(--hover-wash); color: var(--ink); }
 .bk-dg-tool[aria-pressed='true'] { background: var(--page-tint-accent); color: var(--page-accent-ink); }
+.bk-dg-tool:disabled { opacity: var(--disabled-opacity, .45); cursor: default; background: transparent; }
 .bk-dg-tool:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .bk-dg-stage { position: relative; height: 480px; min-width: 0; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; outline: none; cursor: default;
   background-color: var(--page-well); background-image: radial-gradient(color-mix(in oklab, var(--ink) 16%, transparent) 1px, transparent 1.3px); }
