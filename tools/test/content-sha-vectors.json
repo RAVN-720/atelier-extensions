@@ -1,0 +1,182 @@
+{
+  "source": "core src/main/extensions/content-hash.ts contentSha",
+  "cases": [
+    {
+      "name": "empty",
+      "files": [],
+      "sha": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "name": "single empty file",
+      "files": [
+        {
+          "path": "a",
+          "text": ""
+        }
+      ],
+      "sha": "54252792a59f5cd33baccbc4e61a29640be6bc77de3a759f02420b815ebabad3"
+    },
+    {
+      "name": "package.json only",
+      "files": [
+        {
+          "path": "package.json",
+          "text": "{\"name\":\"x\",\"version\":\"1.0.0\"}\n"
+        }
+      ],
+      "sha": "e9a2287b8e2fa7c9549fa2d072fc216b467dd6dfebc7278c38738229a9ded30e"
+    },
+    {
+      "name": "byte order not locale order",
+      "files": [
+        {
+          "path": "b.txt",
+          "text": "b"
+        },
+        {
+          "path": "B.md",
+          "text": "B"
+        },
+        {
+          "path": "a/b",
+          "text": "nested"
+        },
+        {
+          "path": "a-b",
+          "text": "dash"
+        },
+        {
+          "path": "a_b",
+          "text": "underscore"
+        }
+      ],
+      "sha": "36df471823e9ad7a654722bc0fa7dd2c3734784e2ffe669e08dc6b8cee955dc5"
+    },
+    {
+      "name": "utf8 paths sort by bytes",
+      "files": [
+        {
+          "path": "é.md",
+          "text": "e acute"
+        },
+        {
+          "path": "z.md",
+          "text": "z"
+        },
+        {
+          "path": "日本/語.txt",
+          "text": "文字"
+        },
+        {
+          "path": "ａ.txt",
+          "text": "fullwidth"
+        }
+      ],
+      "sha": "57c4c0a3a55f3d99209c777d0ae323d08da6e0ab9344231ce867c9033ffd8c8a"
+    },
+    {
+      "name": "binary bytes",
+      "files": [
+        {
+          "path": "dist/x.bin",
+          "base64": "AAEC//4KDQ=="
+        },
+        {
+          "path": "index.cjs",
+          "text": "module.exports = {}\n"
+        }
+      ],
+      "sha": "e680c69b72f5cd6f5e628efc78a8d2dfd27641887cb21ee4196715957b0353c9"
+    },
+    {
+      "name": "input order irrelevant",
+      "files": [
+        {
+          "path": "z",
+          "text": "1"
+        },
+        {
+          "path": "m/n",
+          "text": "2"
+        },
+        {
+          "path": "a",
+          "text": "3"
+        }
+      ],
+      "sha": "c5e5c422554e2b39d48bb51b93e162ceb7d999367e12967f8906eb310b392c58"
+    },
+    {
+      "name": "case collision",
+      "files": [
+        {
+          "path": "README.md",
+          "text": "1"
+        },
+        {
+          "path": "readme.md",
+          "text": "2"
+        }
+      ],
+      "throws": true
+    },
+    {
+      "name": "unicode normalization collision",
+      "files": [
+        {
+          "path": "café.md",
+          "text": "1"
+        },
+        {
+          "path": "café.md",
+          "text": "2"
+        }
+      ],
+      "throws": true
+    },
+    {
+      "name": "file and directory collision",
+      "files": [
+        {
+          "path": "a",
+          "text": "1"
+        },
+        {
+          "path": "a/b",
+          "text": "2"
+        }
+      ],
+      "throws": true
+    },
+    {
+      "name": "hidden segment",
+      "files": [
+        {
+          "path": "dist/.DS_Store",
+          "text": ""
+        }
+      ],
+      "throws": true
+    },
+    {
+      "name": "colon",
+      "files": [
+        {
+          "path": "a:b",
+          "text": ""
+        }
+      ],
+      "throws": true
+    },
+    {
+      "name": "backslash",
+      "files": [
+        {
+          "path": "a\\b",
+          "text": ""
+        }
+      ],
+      "throws": true
+    }
+  ]
+}

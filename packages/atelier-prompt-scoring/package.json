@@ -1,0 +1,38 @@
+{
+  "name": "atelier-prompt-scoring",
+  "displayName": "Prompt Scoring",
+  "description": "Score and calibrate the instruction corpus in Atelier",
+  "private": true,
+  "version": "1.3.0",
+  "type": "commonjs",
+  "main": "./index.cjs",
+  "types": "./dist/index.d.ts",
+  "engines": {
+    "node": ">=22.13.0",
+    "atelier": "^1.17.0"
+  },
+  "contributes": {
+    "features": [
+      "prompt-scoring",
+      "workflow-prompt-scoring"
+    ]
+  },
+  "files": [
+    "index.cjs",
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsc && esbuild src/index.ts --bundle --platform=node --target=node22 --format=cjs --outfile=index.cjs",
+    "test": "vitest run --maxWorkers=1",
+    "test:integration": "vitest run --config vitest.integration.config.mts --maxWorkers=1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.9.3",
+    "vitest": "^4.1.11",
+    "better-sqlite3": "^11.9.1",
+    "@types/better-sqlite3": "^7.6.13",
+    "esbuild": "^0.25.12"
+  }
+}

@@ -1,0 +1,77 @@
+/* Bootstrap defaults for views outside the shell; the host supplies its computed tokens. */
+:root {
+  --accent: var(--preferred-accent, var(--clay-terracotta));
+  --accent-hover: color-mix(in oklch, var(--accent), black 10%);
+  --accent-text: var(--preferred-accent-text, var(--clay-terracotta-text));
+  --accent-tint: var(--preferred-accent-tint, var(--clay-terracotta-tint));
+  --canvas: oklch(97.4% 0.005 80);
+  --canvas-deep: oklch(95.6% 0.007 80);
+  --clay-butter: oklch(78% 0.11 95);
+  --clay-butter-ink: oklch(30% 0.07 90);
+  --clay-butter-text: oklch(45% 0.1 90);
+  --clay-butter-tint: oklch(95.5% 0.04 95);
+  --clay-sage: oklch(62% 0.09 150);
+  --clay-sage-text: oklch(42% 0.09 150);
+  --clay-sage-tint: oklch(94.5% 0.025 150);
+  --clay-sky: oklch(65% 0.1 240);
+  --clay-sky-tint: oklch(94.5% 0.022 240);
+  --clay-terracotta: oklch(62% 0.13 40);
+  --clay-terracotta-text: oklch(45% 0.12 40);
+  --clay-terracotta-tint: oklch(94.5% 0.028 40);
+  --danger: oklch(56% 0.17 25);
+  --danger-tint: oklch(94.5% 0.03 25);
+  --disabled-opacity: 0.6;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --font-reading: 'Wuwa Sans', 'Heiti TC', 'PingFang TC', -apple-system, system-ui, sans-serif;
+  --hairline: oklch(30% 0.02 60 / 0.06);
+  --hover-wash: oklch(30% 0.02 60 / 0.05);
+  --hud-danger: oklch(72% 0.16 25);
+  --hud-gold: oklch(86% 0.085 var(--edition-hue, 92));
+  --hud-gold-tint: oklch(86% 0.085 var(--edition-hue, 92) / 0.16);
+  --hud-hairline: oklch(96.5% 0.008 90 / 0.22);
+  --hud-ink: oklch(96.5% 0.008 90);
+  --hud-ink-dim: oklch(96.5% 0.008 90 / 0.78);
+  --hud-ink-faint: oklch(96.5% 0.008 90 / 0.55);
+  --hud-scrim: oklch(18% 0.012 260 / 0.66);
+  --hud-well: oklch(14% 0.01 260 / 0.6);
+  --hud-well-solid: oklch(14% 0.01 260);
+  --ink: oklch(30% 0.02 60);
+  --ink-2: oklch(45% 0.016 60);
+  --ink-3: oklch(56% 0.012 60);
+  --r-card: 16px;
+  --r-control: 10px;
+  --r-full: 999px;
+  --r-icon: 4px;
+  --shadow-ink: oklch(30% 0.02 60);
+  --surface: oklch(100% 0 0);
+  --surface-hover: oklch(98.6% 0.003 80);
+  --t-fast: 150ms;
+  --t-med: 220ms;
+  --text-2xl: 26px;
+  --text-lg: 16px;
+  --text-md: 14px;
+  --text-sm: 13px;
+  --text-xl: 20px;
+  --text-xs: 12px;
+  --touch-target: 44px;
+  --z-popover: 30;
+}
+*, *::before, *::after { box-sizing: border-box; }
+html { overflow-x: hidden; scrollbar-width: none; }
+html::-webkit-scrollbar { display: none; }
+body { margin: 0; font: var(--text-md)/1.5 var(--font-reading); color: var(--ink); }
+#root { display: flow-root; }
+button, input, select, textarea { font: inherit; }
+.timebox-mobile { min-width: 0; padding: 0 2px 12px; }
+.timebox-desktop {
+  --tbh-radius: calc(var(--r-card) - 4px);
+  --tbh-control-radius: calc(var(--r-control) - 4px);
+  font-variant-numeric: tabular-nums;
+}
+.timebox-desktop .tbh-panel {
+  height: var(--timebox-panel-height, 640px);
+  width: 100%;
+  border-radius: 0;
+  box-shadow: none;
+}
+.tbh-cal-link { padding: 0; border: 0; background: none; cursor: pointer; text-align: start; }

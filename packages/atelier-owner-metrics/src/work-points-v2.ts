@@ -1,0 +1,659 @@
+import type Database from 'better-sqlite3'
+import { execFile } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import type { OwnerMetricsHost } from '@atelier-main/owner-metrics-host'
+import type { OwnerMetricsEnv } from './env'
+
+export function createWorkPointsV2(host: OwnerMetricsHost, modules: {  }, env: OwnerMetricsEnv) {
+const { getDb } = host["__db"]
+const { runCodex } = host["__codex"]
+const { helperCallDir } = host["__helper_call"]
+const { smallDecision } = host["__model_resolver"]
+const { runSmallTask } = host["__helper_route"]
+const { OWNER_TASK_IDS_SQL } = host["__system_conversations"]
+const { lastJsonValue } = host["___shared_model_json"]
+
+
+/**
+ * Work points v2: one row per delivered task, judged once after delivery from
+ * what actually shipped (diff, tests, verification, release evidence) against
+ * versioned anchors on a Fibonacci scale. Only live work is credited: a code
+ * task once its release tail succeeded or git shows its commit on the default
+ * branch, any other task once it is done. Credit is attributed again on every
+ * settle (attributeWorkPoints), so a reopen or cancel moves it. The
+ * v1 ledger (work-ledger.ts) keeps its intake estimate for routing; v2 stores
+ * that estimate beside the judgment. A reconciler on the owners sweep.
+ * Docs: docs/efficiency.md, docs/atelier-owner.md.
+ */
+
+const FIBONACCI = [1, 2, 3, 5, 8, 13, 21, 34] as const
+
+
+interface WorkPointAnchor { readonly points: number; readonly taskId: string; readonly title: string; readonly evidence: string }
+interface WorkPointAnchors { readonly version: string; readonly anchors: ReadonlyArray<WorkPointAnchor> }
+
+/** Delivered tasks the judge compares with. Changing them is a new version. A host supplies its own
+ * through its profile (`workPointAnchors`); these examples apply when it supplies none. */
+const DEFAULT_WORK_POINT_ANCHORS: WorkPointAnchors = {
+  version: 'anchors-example-1',
+  anchors: [
+    { points: 1, taskId: 'example-anchor-1', title: 'README: fix a wrong command in the setup section',
+      evidence: 'copy fix: one line of docs reworded, no behavior change and nothing to verify beyond reading it (1 file, +1/-1)' },
+    { points: 8, taskId: 'example-anchor-8', title: 'Example project: run database migrations after merge (new workflow stage)',
+      evidence: 'one bounded capability in one product: a new stage in the project workflow running an idempotent migration script (with ~40 tests against a local database), plus a small change in the existing workflow engine so the stage fits its deploy checks; the diff is large mostly because of tests (15 files, ~1.6k lines, ~60% tests); two design review rounds and a read-only dry run' },
+    { points: 21, taskId: 'example-anchor-21', title: 'Task monitors: subscribe to task states and background scripts, wake the chosen session',
+      evidence: 'a new subsystem other features build on: a new monitor service with its own schema, contracts, API handlers, server wiring and runtime changes, cutting across storage, API and runtime (11 files, ~800 lines incl. 200 lines of tests), verified running on the released build. A smaller diff than the 8 anchor, but far wider scope and risk' }
+  ]
+}
+
+const isAnchor = (value: unknown): value is WorkPointAnchor => {
+  const a = value as Record<string, unknown> | null
+  return !!a && typeof a === 'object' && (FIBONACCI as readonly number[]).includes(a.points as number)
+    && typeof a.taskId === 'string' && typeof a.title === 'string' && !!a.title && typeof a.evidence === 'string' && !!a.evidence
+}
+
+/** The profile's anchors when they are complete, else the examples. Read on each use. */
+function workPointAnchors(): WorkPointAnchors {
+  const value = env.profile().workPointAnchors as Partial<WorkPointAnchors> | undefined
+  return value && typeof value.version === 'string' && value.version && Array.isArray(value.anchors) && value.anchors.length && value.anchors.every(isAnchor)
+    ? { version: value.version, anchors: value.anchors } : DEFAULT_WORK_POINT_ANCHORS
+}
+
+const workPointsVersion = () => `v2/${workPointAnchors().version}/${host.policyIdentity}`
+
+
+const WORK_POINT_RULES = {
+  /** Tasks delivered this long before v2 was installed are backfilled. */
+  backfillMs: 28 * 86_400_000,
+  batch: 3, maxAttempts: 5, backoffMs: 10 * 60_000, timeoutMs: 180_000,
+  /** Re-judge this many credited tasks once a day; the drift is reported, never applied. */
+  checksPerDay: 2, checkEveryMs: 86_400_000, driftWindowMs: 30 * 86_400_000,
+  /** After maxAttempts the row is `failed` (shown on the KPI view) and tried again this often. */
+  failedRetryMs: 86_400_000,
+  /** An unverified code task is looked up on its default branch this often, for this long after it was done. */
+  mainlineEveryMs: 6 * 3_600_000, mainlineWindowMs: 28 * 86_400_000, mainlineBatch: 10
+} as const
+
+
+/** Deploy Watch conditions that mean the change runs where it ships. */
+const DEPLOYED = new Set(['deployed', 'deployed_needs_uat', 'merged_no_deployment', 'merged_no_deployment_needs_uat'])
+
+/** Review / Release Verify decisions and Merge Previewed Frontend conditions that mean merged. */
+const MERGED = new Set(['merged', 'merged_needs_uat'])
+
+
+type WorkPointState = 'pending' | 'failed' | 'credited' | 'covered' | 'unverified' | 'waiting' | 'excluded'
+
+type WorkOrigin = 'user' | 'owner' | 'atelier'
+
+
+const workPointsPrompt = () => `Judge how much work a delivered task actually took, from its evidence, on the Fibonacci scale ${FIBONACCI.join(', ')}. Compare with these anchors, real delivered tasks:
+${workPointAnchors().anchors.map(a => `- ${a.points}: "${a.title}": ${a.evidence}`).join('\n')}
+Size is scope and risk, not line count: how many layers or systems the change cuts across, whether it adds a capability other work builds on, and how hard it was to get right and verify. Use the diff to see that scope; its line count is secondary, and tests, generated fixtures, snapshots and lockfiles add little. Design reviews, rework rounds and long stage write-ups do not make the work bigger. Judge what was delivered, not what was asked or how long it took. Judge the whole delivery, including the work of any child tasks it carries: their own points are subtracted afterwards, so do not shrink the size for them. Return exactly one JSON object: {"points":5,"anchor":8,"reason":"one short sentence"} where anchor is the nearest anchor's points.`
+
+
+interface DiffEvidence { files: number; insertions: number; deletions: number; testFiles: number; areas: string[]; commits: string[] }
+
+interface WorkEvidence {
+  title: string
+  request: string
+  kind: 'code' | 'delivered'
+  diff: DiffEvidence | null
+  stages: Array<{ name: string; summary: string }>
+  tests: string[]
+  verification: string | null
+  closure: string | null
+  children: Array<{ title: string; status: string; points: number | null }>
+}
+
+interface WorkJudgment { points: number; anchor: number | null; reason: string; model: string }
+
+
+type Judge = (prompt: string, taskId: string) => Promise<WorkJudgment>
+
+/** Raw `git log --numstat --format=@%H` output, or null when no checkout resolves the range. */
+type Diff = (repos: string[], base: string, head: string) => Promise<string | null>
+
+/** Whether a commit is on the default branch of any of the checkouts. */
+type OnMain = (repos: string[], sha: string) => Promise<boolean>
+
+interface WorkPointDeps { judge?: Judge; diff?: Diff; onMain?: OnMain }
+
+
+/** Nearest scale point on a log scale: 4 snaps to 3 or 5, 30 to 34. */
+function snapPoints(value: number): number {
+  const v = Math.max(1, value)
+  return FIBONACCI.reduce((best, p) => Math.abs(Math.log(p / v)) < Math.abs(Math.log(best / v)) ? p : best, FIBONACCI[0] as number)
+}
+
+
+function parseWorkJudgment(text: string, model = smallDecision('points').model!): WorkJudgment | null {
+  const value = lastJsonValue(text, '{')
+  if (!value || typeof value !== 'object') return null
+  const raw = value as Record<string, unknown>
+  if (typeof raw.points !== 'number' || !Number.isFinite(raw.points)) return null
+  return {
+    points: snapPoints(raw.points),
+    anchor: typeof raw.anchor === 'number' && Number.isFinite(raw.anchor) ? snapPoints(raw.anchor) : null,
+    reason: typeof raw.reason === 'string' ? raw.reason.trim().slice(0, 500) : '',
+    model
+  }
+}
+
+
+/** Scale steps between two point values (5 vs 8 is one step). */
+const pointSteps = (a: number, b: number) => Math.abs(FIBONACCI.indexOf(snapPoints(a) as never) - FIBONACCI.indexOf(snapPoints(b) as never))
+
+
+interface StageRow { name: string | null; role: string | null; status: string; output: string | null; completedAt: number | null }
+
+interface Live { kind: 'release' | 'delivered'; at: number; key: string; base: string | null; head: string | null; repos: string[]; onMain?: boolean }
+
+
+const str = (value: unknown) => typeof value === 'string' && value.trim() ? value.trim() : null
+
+function parse(output: string | null): Record<string, unknown> {
+  try { const value: unknown = JSON.parse(output ?? 'null'); return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {} } catch { return {} }
+}
+
+
+function stagesOf(db: Database.Database, taskId: string): Array<StageRow & { out: Record<string, unknown> }> {
+  return (db.prepare(`SELECT n.name, n.role, r.status, r.output, r.completed_at AS completedAt FROM task_stage_records r
+    LEFT JOIN workflow_nodes n ON n.id = r.node_id WHERE r.task_id = ? ORDER BY r.created_at, r.id`).all(taskId) as StageRow[])
+    .map(row => ({ ...row, out: parse(row.output) }))
+}
+
+
+type Delivery = { id: string; completed_at: number | null; directory: string | null }
+
+
+const commitOf = (s: { out: Record<string, unknown> }) => str(s.out.commitSha) ?? str(s.out.mergedCommitSha) ?? str(s.out.pushedCommitSha)
+
+
+/**
+ * The commit a code task delivered, the checkouts that hold it and the first
+ * stage of that delivery; null when no stage reported a commit. The delivery
+ * starts at the first stage reporting the head after the last one that reported
+ * another (Dev's commit, or any commit when no Dev stage ran), so an earlier
+ * delivery's release never verifies a later one.
+ */
+function codeDelivery(stages: ReturnType<typeof stagesOf>, task: Delivery): { base: string | null; head: string; repos: string[]; start: number } | null {
+  const commits = stages.map(commitOf).filter((sha): sha is string => !!sha)
+  if (!commits.length) return null
+  const isDev = (s: { out: Record<string, unknown> }) => !!(str(s.out.baseSha) && str(s.out.commitSha))
+  const dev = stages.filter(isDev)
+  const head = str(dev.at(-1)?.out.commitSha) ?? commits.at(-1)!
+  const reported = (s: { out: Record<string, unknown> }) => dev.length ? isDev(s) ? str(s.out.commitSha) : null : commitOf(s)
+  const last = stages.reduce((at, s, i) => { const sha = reported(s); return sha && sha !== head ? i : at }, -1)
+  const start = stages.findIndex((s, i) => i > last && reported(s) === head)
+  const repos = [...new Set([...stages.map(s => str(s.out.repositoryPath)), ...dev.map(s => str(s.out.worktreePath)), task.directory]
+    .filter((path): path is string => !!path))]
+  return { base: str(dev[0]?.out.baseSha), head, repos, start }
+}
+
+
+/**
+ * When a done task went live. A code task (a stage reported a commit) needs
+ * release evidence from its current delivery: a successful deployment record
+ * when its workflow ran one, else a merged decision. Failing that, its commit found on the default branch
+ * (`mainline`, recorded by checkMainline) verifies it as of its completion:
+ * the user merged it by hand, or a later release carried it. Without either the
+ * task is unverified, never credited. Any other done task was delivered when
+ * it was completed.
+ */
+function liveEvidence(db: Database.Database, task: Delivery, mainline: string | null = null): Live | null {
+  const stages = stagesOf(db, task.id)
+  const code = codeDelivery(stages, task)
+  if (!code) return task.completed_at === null ? null : { kind: 'delivered', at: task.completed_at, key: `delivered:${task.completed_at}`, base: null, head: null, repos: [] }
+  const done = stages.slice(code.start).filter(s => s.status === 'done' && s.completedAt !== null)
+  const deployment = (s: StageRow) => !!s.role && s.role.endsWith('deployment')
+  const merged = (s: { out: Record<string, unknown> }) => MERGED.has(str(s.out.decision) ?? '') || str(s.out.condition) === 'merged'
+  const ranDeployment = stages.some(deployment)
+  const success = done.filter(s => deployment(s) ? DEPLOYED.has(str(s.out.condition) ?? '') : merged(s))
+  const release = { kind: 'release' as const, key: `code:${code.head}`, base: code.base, head: code.head, repos: code.repos }
+  if (ranDeployment ? success.some(deployment) : success.length) return { ...release, at: Math.max(...success.map(s => s.completedAt!)) }
+  return mainline === code.head && task.completed_at !== null ? { ...release, at: task.completed_at, onMain: true } : null
+}
+
+
+const DEFAULT_BRANCHES = ['origin/HEAD', 'origin/main', 'origin/master', 'main', 'master']
+
+/** `git merge-base --is-ancestor` against the first default-branch ref each checkout has. No fetch: a later pass sees later fetches. */
+async function gitOnMain(repos: string[], sha: string): Promise<boolean> {
+  const git = (repo: string, args: string[]) => new Promise<boolean>(resolve => execFile('git', ['-C', repo, ...args],
+    { timeout: 15_000, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } }, error => resolve(!error)))
+  for (const repo of repos.filter(path => existsSync(path))) {
+    for (const ref of DEFAULT_BRANCHES) {
+      if (!await git(repo, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`])) continue
+      if (await git(repo, ['merge-base', '--is-ancestor', sha, ref])) return true
+      break
+    }
+  }
+  return false
+}
+
+
+/**
+ * Look up recently done, unverified code tasks on their default branch, a few
+ * at a time and again every six hours, and record the commit once it is
+ * there. Returns whether any row was verified (the caller settles it).
+ */
+async function checkMainline(db: Database.Database, now: number, onMain: OnMain): Promise<boolean> {
+  const rows = db.prepare(`SELECT t.id, t.completed_at, p.directory FROM work_points_v2 w JOIN tasks t ON t.id = w.task_id LEFT JOIN projects p ON p.id = t.project_id
+    WHERE w.state = 'unverified' AND w.mainline_sha IS NULL AND t.completed_at >= ? AND (w.mainline_checked_at IS NULL OR w.mainline_checked_at <= ?)
+    ORDER BY w.mainline_checked_at IS NOT NULL, w.mainline_checked_at LIMIT ?`)
+    .all(now - WORK_POINT_RULES.mainlineWindowMs, now - WORK_POINT_RULES.mainlineEveryMs, WORK_POINT_RULES.mainlineBatch) as Delivery[]
+  let found = false
+  for (const task of rows) {
+    const code = codeDelivery(stagesOf(db, task.id), task)
+    const sha = code && await onMain(code.repos, code.head) ? code.head : null
+    if (!host.isCurrent()) return found
+    // Mark the row changed so the next settle picks it up.
+    db.prepare('UPDATE work_points_v2 SET mainline_sha=?, mainline_checked_at=?, updated_at=CASE WHEN ? IS NULL THEN updated_at ELSE 0 END WHERE task_id=?').run(sha, now, sha, task.id)
+    found ||= sha !== null
+  }
+  return found
+}
+
+
+const ORIGIN_SQL = `CASE WHEN t.id IN (SELECT task_id FROM (${OWNER_TASK_IDS_SQL})) THEN 'owner'
+  WHEN t.child_kind = 'follow_up' OR t.id IN (SELECT created_task_id FROM task_follow_up_links) THEN 'atelier' ELSE 'user' END`
+
+
+interface TaskRow {
+  id: string; status: string; created_at: number; completed_at: number | null; project_id: string | null; parent_task_id: string | null
+  complexity: string | null; directory: string | null; origin: WorkOrigin; v1: number | null; row: string | null; judged_key: string | null; points: number | null; state: WorkPointState | null
+  evidence_key: string | null; mainline_sha: string | null
+}
+
+
+function installedAt(db: Database.Database, now: number): number {
+  db.prepare("INSERT OR IGNORE INTO efficiency_meta (key, value) VALUES ('work_points_v2_installed_at', ?)").run(String(now))
+  return Number((db.prepare("SELECT value FROM efficiency_meta WHERE key='work_points_v2_installed_at'").get() as { value: string }).value)
+}
+
+
+/**
+ * Settle every row whose task changed since its row did: new done tasks get
+ * a row (backfilled for 28 days before install), a reopened or deleted task
+ * stops counting, and a task delivered again with a different commit is judged
+ * again. Credit is then attributed again across all rows.
+ */
+function syncWorkPoints(db: Database.Database, now: number): void {
+  const horizon = installedAt(db, now) - WORK_POINT_RULES.backfillMs
+  const rows = db.prepare(`SELECT t.id, t.status, t.created_at, t.completed_at, t.project_id, t.parent_task_id, t.complexity, p.directory,
+      ${ORIGIN_SQL} AS origin, u.points AS v1, w.task_id AS row, w.judged_key, w.points, w.state, w.evidence_key, w.mainline_sha
+    FROM tasks t LEFT JOIN projects p ON p.id = t.project_id LEFT JOIN work_units u ON u.task_id = t.id LEFT JOIN work_points_v2 w ON w.task_id = t.id
+    WHERE (w.task_id IS NULL AND t.status = 'done' AND t.completed_at >= ?) OR (w.task_id IS NOT NULL AND t.updated_at >= w.updated_at)`).all(horizon) as TaskRow[]
+  const upsert = db.prepare(`INSERT INTO work_points_v2 (task_id, version, state, estimate, live_kind, live_at, evidence_key, requested_at, origin_kind, project_id, parent_task_id, attempts, created_at, updated_at)
+    VALUES (@id, @version, @state, @estimate, @liveKind, @liveAt, @key, @requestedAt, @origin, @projectId, @parentId, 0, @now, @now)
+    ON CONFLICT(task_id) DO UPDATE SET state=@state, estimate=@estimate, live_kind=@liveKind, live_at=@liveAt, evidence_key=@key, origin_kind=@origin,
+      project_id=@projectId, parent_task_id=@parentId, attempts=CASE WHEN evidence_key IS @key THEN attempts ELSE 0 END,
+      next_assess_at=CASE WHEN evidence_key IS @key THEN next_assess_at ELSE NULL END,
+      mainline_sha=CASE WHEN @state = 'unverified' THEN NULL ELSE mainline_sha END,
+      mainline_checked_at=CASE WHEN @state = 'unverified' AND mainline_sha IS NOT NULL THEN NULL ELSE mainline_checked_at END,
+      credited_points=CASE WHEN state IN ('pending', 'failed', 'credited', 'covered') THEN credited_points END, updated_at=@now`)
+  db.transaction(() => {
+    const deleted = db.prepare("UPDATE work_points_v2 SET state='excluded', updated_at=? WHERE state <> 'excluded' AND task_id NOT IN (SELECT id FROM tasks)").run(now).changes
+    for (const task of rows) {
+      const live = task.status === 'done' ? liveEvidence(db, task, task.mainline_sha) : null
+      const judged = live && task.points !== null && task.judged_key === live.key
+      // Covered rows are settled by attributeWorkPoints; a failed judgment stays failed for the same delivery.
+      const state: WorkPointState = task.status === 'canceled' ? 'excluded' : task.status !== 'done' ? 'waiting' : !live ? 'unverified'
+        : judged ? 'credited' : task.state === 'failed' && task.evidence_key === live.key ? 'failed' : 'pending'
+      upsert.run({ id: task.id, version: workPointsVersion(), state, estimate: JSON.stringify({ v1Points: task.v1, complexity: task.complexity }),
+        liveKind: live?.kind ?? null, liveAt: live?.at ?? null, key: live?.key ?? null, requestedAt: task.created_at, origin: task.origin,
+        projectId: task.project_id, parentId: task.parent_task_id, now })
+      // An unverified row with a recorded commit was redelivered with a new head:
+      // the upsert clears the commit so checkMainline looks the new one up next pass.
+    }
+    if (deleted || rows.length) attributeWorkPoints(db, now)
+  })()
+}
+
+
+/**
+ * Whether the deliveries that went live in [from, to] are settled, so a daily
+ * sample is not frozen while their points are still coming. Brings the rows up
+ * to date first. A pending judgment, or an unverified task not yet looked up on
+ * its default branch, waits; a failed judgment does not.
+ */
+function workPointsSettled(db: Database.Database, from: number, to: number, now: number): boolean {
+  syncWorkPoints(db, now)
+  return !db.prepare(`SELECT 1 FROM work_points_v2 w JOIN tasks t ON t.id = w.task_id
+    WHERE (w.state = 'pending' AND w.live_at >= ? AND w.live_at <= ?) OR (w.state = 'unverified' AND w.mainline_checked_at IS NULL AND t.completed_at >= ? AND t.completed_at <= ?) LIMIT 1`)
+    .get(from, to, from, to)
+}
+
+
+/**
+ * Whether deliveries in [from, to] may still gain credit: a failed judgment,
+ * retried daily, or an unverified code task still looked up on its default
+ * branch. A sample over such a window is provisional and measured again
+ * whenever credit changes (workPointsChangedAt).
+ */
+function workPointsRecoverable(db: Database.Database, from: number, to: number, now: number): boolean {
+  return !!db.prepare(`SELECT 1 FROM work_points_v2 w JOIN tasks t ON t.id = w.task_id
+    WHERE (w.state = 'failed' AND w.live_at >= ? AND w.live_at <= ?) OR (w.state = 'unverified' AND t.completed_at >= ? AND t.completed_at <= ? AND t.completed_at >= ?) LIMIT 1`)
+    .get(from, to, from, to, now - WORK_POINT_RULES.mainlineWindowMs)
+}
+
+
+/** When any task's credit last changed. */
+const workPointsChangedAt = (db: Database.Database) =>
+  Number((db.prepare("SELECT value FROM efficiency_meta WHERE key='work_points_v2_changed_at'").get() as { value: string } | undefined)?.value ?? 0)
+
+
+interface AttributionRow {
+  id: string; state: WorkPointState; points: number | null; key: string | null; judgedKey: string | null; liveAt: number | null
+  commits: string | null; coveredBy: string | null; credited: number | null
+}
+
+
+const LIVE_STATES = new Set<WorkPointState>(['pending', 'failed', 'credited', 'covered'])
+
+
+/**
+ * Who gets the credit, recomputed from scratch over every row so a reopen,
+ * cancel or late duplicate moves it. Tasks that delivered the same head, or
+ * the same set of work commits under different merge heads, are one delivery:
+ * the row already credited for it keeps it, else the deepest task (a child
+ * before its parent), else the first live; the others are covered. A task
+ * Deliveries are then settled in one order: deeper tasks first, then fewer
+ * commits, then earlier live. Each is credited its points minus, for every
+ * delivery settled before it, that one's credit when it is a descendant or its
+ * commits are all among this one's, else the shared share of that credit
+ * (shared commits / its commits).
+ * Records when any credit changed (work_points_v2_changed_at), so provisional
+ * samples are measured again.
+ */
+function attributeWorkPoints(db: Database.Database, now: number): void {
+  const rows = db.prepare(`SELECT task_id AS id, state, points, evidence_key AS key, judged_key AS judgedKey, live_at AS liveAt, commits, covered_by AS coveredBy,
+    credited_points AS credited FROM work_points_v2 ORDER BY task_id`).all() as AttributionRow[]
+  const parentOf = new Map((db.prepare('SELECT id, parent_task_id AS parent FROM tasks WHERE parent_task_id IS NOT NULL').all() as Array<{ id: string; parent: string }>)
+    .map(task => [task.id, task.parent]))
+  const live = rows.filter(row => LIVE_STATES.has(row.state))
+  const byId = new Map(live.map(row => [row.id, row]))
+  const ancestors = new Map(live.map(row => {
+    const up: string[] = []
+    for (let id = parentOf.get(row.id); id && id !== row.id && !up.includes(id); id = parentOf.get(id)) up.push(id)
+    return [row.id, up]
+  }))
+  const judged = (row: AttributionRow) => row.points !== null && row.judgedKey === row.key
+  const own = (row: AttributionRow): WorkPointState => row.state !== 'covered' ? row.state : judged(row) ? 'credited' : 'pending'
+
+  const shasOf = (row: AttributionRow) => row.commits ? JSON.parse(row.commits) as string[] : []
+  const next = new Map<string, { state: WorkPointState; coveredBy: string | null }>()
+  // Union rows that share a head or a work commit set; the root names the delivery.
+  const root = new Map<string, string>(), find = (id: string): string => root.get(id) === id ? id : find(root.get(id)!)
+  const claimed = new Map<string, string>()
+  for (const row of live) {
+    if (!row.key?.startsWith('code:')) { next.set(row.id, { state: own(row), coveredBy: null }); continue }
+    root.set(row.id, row.id)
+    const shas = shasOf(row)
+    for (const identity of [row.key, ...shas.length ? [`set:${[...shas].sort().join(',')}`] : []]) {
+      const other = claimed.get(identity)
+      if (other) root.set(find(row.id), find(other)); else claimed.set(identity, row.id)
+    }
+  }
+  const heads = new Map<string, AttributionRow[]>()
+  for (const id of root.keys()) heads.set(find(id), [...heads.get(find(id)) ?? [], byId.get(id)!])
+  // A row just judged, or back from a reopen, has no credit yet (the judgment or the sync cleared it), so it does not take the credit over.
+  const kept = (row: AttributionRow) => Number(row.state === 'credited' && row.coveredBy === null && row.credited !== null && judged(row))
+  for (const group of heads.values()) {
+    const [primary, ...rest] = group.sort((a, b) => kept(b) - kept(a) || ancestors.get(b.id)!.length - ancestors.get(a.id)!.length
+      || (a.liveAt ?? 0) - (b.liveAt ?? 0) || (a.id < b.id ? -1 : 1))
+    next.set(primary.id, { state: own(primary), coveredBy: null })
+    for (const row of rest) next.set(row.id, { state: 'covered', coveredBy: primary.id })
+  }
+
+  const primaries = live.filter(row => next.get(row.id)!.state !== 'covered')
+  const carried = new Map(primaries.map(row => [row.id, new Set<string>()]))
+  const depth = new Map(primaries.map(row => [row.id, 0]))
+  for (const row of live) {
+    const delivery = next.get(row.id)!.coveredBy ?? row.id
+    depth.set(delivery, Math.max(depth.get(delivery)!, ancestors.get(row.id)!.length))
+    for (const id of ancestors.get(row.id)!) if (id !== delivery) carried.get(id)?.add(delivery)
+  }
+  const commits = new Map(primaries.map(row => [row.id, new Set(shasOf(row))]))
+  // One fixed order from content alone, so deductions only ever point back and never form a cycle.
+  const ranked = [...primaries].sort((a, b) => depth.get(b.id)! - depth.get(a.id)! || commits.get(a.id)!.size - commits.get(b.id)!.size
+    || (a.liveAt ?? 0) - (b.liveAt ?? 0) || ((a.key ?? '') < (b.key ?? '') ? -1 : (a.key ?? '') > (b.key ?? '') ? 1 : 0) || (a.id < b.id ? -1 : 1))
+  const net = new Map<string, number>()
+  for (const [index, row] of ranked.entries()) {
+    if (row.points === null || next.get(row.id)!.state !== 'credited') { net.set(row.id, 0); continue }
+    const shas = commits.get(row.id)!
+    let taken = 0
+    for (const earlier of ranked.slice(0, index)) {
+      const theirs = commits.get(earlier.id)!, common = [...theirs].filter(sha => shas.has(sha)).length
+      if (carried.get(row.id)!.has(earlier.id) || (theirs.size > 0 && common === theirs.size)) taken += net.get(earlier.id)!
+      else if (common > 0) taken += net.get(earlier.id)! * common / theirs.size
+    }
+    net.set(row.id, Math.max(0, Math.round(row.points - taken)))
+  }
+  const netOf = (id: string) => net.get(id) ?? 0
+
+  const write = db.prepare('UPDATE work_points_v2 SET state=?, covered_by=?, credited_points=? WHERE task_id=?')
+  let changed = false
+  for (const row of rows) {
+    const settled = next.get(row.id)
+    const state = settled?.state ?? row.state, coveredBy = settled?.coveredBy ?? null, credited = settled ? netOf(row.id) : 0
+    if (state !== row.state || coveredBy !== row.coveredBy || credited !== row.credited) write.run(state, coveredBy, credited, row.id)
+    changed ||= credited !== (row.credited ?? 0)
+  }
+  if (changed) db.prepare("INSERT INTO efficiency_meta (key, value) VALUES ('work_points_v2_changed_at', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(String(now))
+}
+
+
+const clip = (value: unknown, n: number) => (str(value) ?? '').slice(0, n)
+
+
+/** Commits between base and head on the first-parent line, merges skipped, so
+ * a merged-in main never counts. Tries each candidate checkout in turn. */
+async function gitDiff(repos: string[], base: string, head: string): Promise<string | null> {
+  for (const repo of repos.filter(path => existsSync(path))) {
+    const out = await new Promise<string | null>(resolve => execFile('git', ['-C', repo, 'log', '--first-parent', '--no-merges', '--numstat', '--format=@%H', `${base}..${head}`],
+      { encoding: 'utf8', timeout: 15_000, maxBuffer: 16 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } }, (error, stdout) => resolve(error ? null : stdout)))
+    if (out !== null) return out
+  }
+  return null
+}
+
+
+const TEST_FILE = /(\.test\.|\.spec\.|(^|\/)tests?\/|(^|\/)test_|__tests__)/
+
+/** Diff totals over every commit in the range. */
+function parseNumstat(out: string): DiffEvidence {
+  const diff: DiffEvidence = { files: 0, insertions: 0, deletions: 0, testFiles: 0, areas: [], commits: [] }
+  const files = new Set<string>(), areas = new Map<string, number>()
+  for (const line of out.split('\n')) {
+    if (line.startsWith('@')) { diff.commits.push(line.slice(1).trim()); continue }
+    const [added, deleted, path] = line.split('\t')
+    if (!path) continue
+    files.add(path)
+    if (added !== '-') { diff.insertions += Number(added) || 0; diff.deletions += Number(deleted) || 0 }
+    const area = path.split('/').slice(0, path.startsWith('src/') ? 2 : 1).join('/')
+    areas.set(area, (areas.get(area) ?? 0) + 1)
+  }
+  diff.files = files.size
+  diff.testFiles = [...files].filter(path => TEST_FILE.test(path)).length
+  diff.areas = [...areas].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([area]) => area)
+  return diff
+}
+
+
+function evidenceText(e: WorkEvidence): string {
+  const diff = e.diff ? `${e.diff.files} files, +${e.diff.insertions}/-${e.diff.deletions}, ${e.diff.testFiles} test files, ${e.diff.commits.length} commits; areas: ${e.diff.areas.join(', ') || 'none'}`
+    : e.kind === 'code' ? 'unavailable (judge from the stage summaries)' : 'none (not a code task)'
+  return [`Task: ${e.title}`, `Request: ${e.request || '(none)'}`, `Delivered as: ${e.kind === 'code' ? 'code, released' : 'non-code, done'}`, `Diff: ${diff}`,
+    `Tests reported: ${e.tests.length ? e.tests.join(' | ') : 'none'}`, `Release verification: ${e.verification ?? 'none'}`,
+    `Stages:\n${e.stages.map(s => `- ${s.name}: ${s.summary}`).join('\n') || '- none'}`, `Closure: ${e.closure ?? 'none'}`,
+    `Child tasks (their points are subtracted from this delivery): ${e.children.length ? e.children.map(c => `${c.title} [${c.status}, ${c.points ?? 0} points]`).join('; ') : 'none'}`].join('\n')
+}
+
+
+/** The evidence for the task's current delivery, its key and the commits it delivered (null for a non-code task). */
+async function collectEvidence(db: Database.Database, taskId: string, diffOf: Diff): Promise<{ evidence: WorkEvidence; key: string | null; commits: string[] | null }> {
+  const task = db.prepare(`SELECT t.id, t.title, t.notes, t.completed_at, t.closure, p.directory, w.mainline_sha FROM tasks t LEFT JOIN projects p ON p.id = t.project_id
+    LEFT JOIN work_points_v2 w ON w.task_id = t.id WHERE t.id = ?`)
+    .get(taskId) as { id: string; title: string; notes: string | null; completed_at: number | null; closure: string | null; directory: string | null; mainline_sha: string | null }
+  const live = liveEvidence(db, task, task.mainline_sha)
+  const stages = stagesOf(db, taskId).filter(s => s.status === 'done')
+  let diff: DiffEvidence | null = null
+  if (live?.base && live.head) {
+    const out = await diffOf(live.repos, live.base, live.head)
+    if (out !== null) diff = parseNumstat(out)
+  }
+  const children = db.prepare(`SELECT t.title, t.status, w.credited_points AS points FROM tasks t LEFT JOIN work_points_v2 w ON w.task_id = t.id
+    WHERE t.parent_task_id = ? ORDER BY t.created_at`).all(taskId) as WorkEvidence['children']
+  const evidence: WorkEvidence = {
+    title: task.title,
+    request: clip(task.notes, 1500),
+    kind: live?.kind === 'release' ? 'code' : 'delivered',
+    diff,
+    stages: stages.map(s => ({ name: s.name ?? 'stage', summary: clip(s.out.summary ?? s.out.reason ?? s.out.decision ?? s.out.condition, 300) })).filter(s => s.summary).slice(-8),
+    tests: stages.flatMap(s => Array.isArray(s.out.tests) ? s.out.tests : []).map(test => clip(typeof test === 'string' ? test : JSON.stringify(test), 200)).filter(Boolean).slice(-6),
+    verification: live?.onMain ? 'the release stage did not succeed; git shows the commit on the default branch'
+      : stages.map(s => s.out.deploymentVerification).filter(Boolean).map(v => clip(typeof v === 'string' ? v : JSON.stringify(v), 300)).at(-1) ?? null,
+    closure: task.closure ? clip(parse(task.closure).summary, 300) || null : null,
+    children: children.slice(0, 10)
+  }
+  const commits = live?.head ? diff?.commits.length ? diff.commits : [live.head] : null
+  return { evidence, key: live?.key ?? null, commits }
+}
+
+
+/** The task's project, whose account rule picks the helper account (core's legacy-account-scope taskProjectId). */
+function taskProjectId(taskId: string): string | null {
+  const task = getDb().$client.prepare('SELECT project_id AS projectId FROM tasks WHERE id = ?').get(taskId) as { projectId: string | null } | undefined
+  return task?.projectId ?? null
+}
+
+async function judgeWithCodex(prompt: string, taskId: string): Promise<WorkJudgment> {
+  const result = await runSmallTask('points', {
+    usage: { purpose: 'work-points-v2', sourceId: taskId },
+    projectId: taskProjectId(taskId),
+    prompt,
+    cwd: helperCallDir(),
+    textOnly: true,
+    includeMcp: false,
+    readOnly: true,
+    // A hung call would hold the single-flight slot and stop all judging.
+    timeoutMs: WORK_POINT_RULES.timeoutMs
+  })
+  const parsed = parseWorkJudgment(result.reply, result.model)
+  if (!parsed) throw new Error('work points: judgment reply was not valid JSON')
+  return parsed
+}
+
+
+const judgePrompt = (evidence: WorkEvidence) => `${workPointsPrompt()}\n\nEvidence:\n${evidenceText(evidence)}`
+
+
+/** The task's current delivery key while it is done, read again from the database. */
+function currentKey(db: Database.Database, taskId: string): string | null {
+  const task = db.prepare(`SELECT t.id, t.status, t.completed_at, p.directory, w.mainline_sha FROM tasks t LEFT JOIN projects p ON p.id = t.project_id
+    LEFT JOIN work_points_v2 w ON w.task_id = t.id WHERE t.id = ?`).get(taskId) as (Delivery & { status: string; mainline_sha: string | null }) | undefined
+  return task?.status === 'done' ? liveEvidence(db, task, task.mainline_sha)?.key ?? null : null
+}
+
+
+async function judgeBatch(db: Database.Database, now: number, deps: WorkPointDeps): Promise<void> {
+  if(!host.isCurrent())return
+  const judge = deps.judge ?? judgeWithCodex, diffOf = deps.diff ?? gitDiff
+  // A parent waits for its pending children, so its evidence shows what they are credited.
+  const rows = db.prepare(`SELECT w.task_id AS taskId, w.attempts, w.evidence_key AS key FROM work_points_v2 w
+    WHERE w.state IN ('pending', 'failed') AND (w.next_assess_at IS NULL OR w.next_assess_at <= ?)
+      AND NOT EXISTS (SELECT 1 FROM work_points_v2 c WHERE c.parent_task_id = w.task_id AND c.state = 'pending')
+    ORDER BY w.state = 'failed', w.live_at DESC LIMIT ?`).all(now, WORK_POINT_RULES.batch) as Array<{ taskId: string; attempts: number; key: string }>
+  for (const row of rows) {
+    if(!host.isCurrent())return
+    try {
+      const { evidence, key, commits } = await collectEvidence(db, row.taskId, diffOf)
+      if (!host.isCurrent()) return
+      if (key !== row.key) continue
+      const judgment = await judge(judgePrompt(evidence), row.taskId)
+      if (!host.isCurrent()) return
+      db.transaction(() => {
+        // The judgment counts only while the task is still done with the delivery it saw.
+        if (currentKey(db, row.taskId) !== row.key) return
+        const result = db.prepare(`UPDATE work_points_v2 SET version=?, points=?, assessment=?, evidence=?, commits=?, judged_key=evidence_key, state='credited', credited_points=NULL, assessed_at=?, updated_at=?
+          WHERE task_id=? AND state IN ('pending', 'failed') AND evidence_key IS ?`).run(workPointsVersion(), judgment.points, JSON.stringify(judgment), JSON.stringify(evidence),
+          commits && JSON.stringify(commits), now, now, row.taskId, row.key)
+        if (result.changes) attributeWorkPoints(db, now)
+      })()
+    } catch (error) {
+      if (!host.isCurrent()) return
+      const attempts = row.attempts + 1, failed = attempts >= WORK_POINT_RULES.maxAttempts
+      db.prepare(`UPDATE work_points_v2 SET attempts=?, state=?, next_assess_at=?, updated_at=? WHERE task_id=? AND state IN ('pending', 'failed') AND evidence_key IS ?`)
+        .run(attempts, failed ? 'failed' : 'pending', now + (failed ? WORK_POINT_RULES.failedRetryMs : WORK_POINT_RULES.backoffMs * attempts), now, row.taskId, row.key)
+      console.error(`[work-points] judging ${row.taskId} failed:`, error instanceof Error ? error.message : error)
+    }
+  }
+}
+
+
+/** Once a day, judge a few credited tasks again from the evidence they were
+ * judged on. The credit never changes; the drift is reported. */
+async function consistencyCheck(db: Database.Database, now: number, deps: WorkPointDeps): Promise<void> {
+  if(!host.isCurrent())return
+  const last = Number((db.prepare("SELECT value FROM efficiency_meta WHERE key='work_points_v2_checked_at'").get() as { value: string } | undefined)?.value ?? 0)
+  if (now - last < WORK_POINT_RULES.checkEveryMs) return
+  // Waits out the judging backlog; a failed judgment, retried daily, does not hold it.
+  if ((db.prepare("SELECT COUNT(*) AS n FROM work_points_v2 WHERE state='pending'").get() as { n: number }).n) return
+  db.prepare("INSERT INTO efficiency_meta (key, value) VALUES ('work_points_v2_checked_at', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(String(now))
+  const rows = db.prepare(`SELECT w.task_id AS taskId, w.points, w.evidence FROM work_points_v2 w WHERE w.state='credited' AND w.version=? AND w.evidence IS NOT NULL
+    ORDER BY (SELECT MAX(c.checked_at) FROM work_points_v2_checks c WHERE c.task_id = w.task_id) IS NOT NULL, (SELECT MAX(c.checked_at) FROM work_points_v2_checks c WHERE c.task_id = w.task_id), w.assessed_at
+    LIMIT ?`).all(workPointsVersion(), WORK_POINT_RULES.checksPerDay) as Array<{ taskId: string; points: number; evidence: string }>
+  for (const row of rows) {
+    if(!host.isCurrent())return
+    try {
+      const again = await (deps.judge ?? judgeWithCodex)(judgePrompt(JSON.parse(row.evidence) as WorkEvidence), row.taskId)
+      if (!host.isCurrent()) return
+      db.prepare('INSERT INTO work_points_v2_checks (task_id, version, points, rejudged, checked_at) VALUES (?, ?, ?, ?, ?)').run(row.taskId, workPointsVersion(), row.points, again.points, now)
+    } catch (error) {
+      console.error(`[work-points] re-judging ${row.taskId} failed:`, error instanceof Error ? error.message : error)
+    }
+  }
+}
+
+
+interface WorkPointsDrift { checks: number; same: number; withinOneStep: number; meanSteps: number | null }
+
+
+/** Re-judge agreement over the last 30 days at the current version. */
+function workPointsDrift(db: Database.Database, now: number): WorkPointsDrift {
+  const rows = db.prepare('SELECT points, rejudged FROM work_points_v2_checks WHERE version=? AND checked_at>=?')
+    .all(workPointsVersion(), now - WORK_POINT_RULES.driftWindowMs) as Array<{ points: number; rejudged: number }>
+  const steps = rows.map(row => pointSteps(row.points, row.rejudged))
+  return { checks: rows.length, same: steps.filter(s => s === 0).length, withinOneStep: steps.filter(s => s <= 1).length,
+    meanSteps: steps.length ? steps.reduce((a, b) => a + b, 0) / steps.length : null }
+}
+
+
+let judging: Promise<void> | null = null
+
+
+/**
+ * One v2 pass: settle rows for changed tasks, then in the background
+ * (single-flight) look unverified code tasks up on their default branch,
+ * judge up to three live tasks (a failed one again once a day) and run the
+ * daily consistency check.
+ * Resolves without waiting for the judging.
+ */
+async function reconcileWorkPoints(now: number, deps: WorkPointDeps = {}): Promise<void> {
+  const db = getDb().$client
+  syncWorkPoints(db, now)
+  if (judging) return
+  const release=host.tryBegin(db,'points');if(!release)return
+  judging = checkMainline(db, now, deps.onMain ?? gitOnMain).then(found => { host.assertCurrent(); if (found) syncWorkPoints(db, now) })
+    .then(() => judgeBatch(db, now, deps)).then(() => consistencyCheck(db, now, deps))
+    .catch(error => console.error('[work-points] judging failed:', error))
+    .finally(() => { judging = null; release() })
+}
+
+
+/** Test hook: the background pass, awaited. */
+const workPointsIdle = () => judging ?? Promise.resolve()
+return { FIBONACCI, get WORK_POINT_ANCHORS() { return workPointAnchors() }, get WORK_POINTS_VERSION() { return workPointsVersion() }, WORK_POINT_RULES, get WORK_POINTS_PROMPT() { return workPointsPrompt() }, snapPoints, parseWorkJudgment, pointSteps, liveEvidence, syncWorkPoints, workPointsSettled, workPointsRecoverable, workPointsChangedAt, attributeWorkPoints, parseNumstat, judgePrompt, workPointsDrift, reconcileWorkPoints, workPointsIdle }
+}

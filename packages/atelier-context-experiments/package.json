@@ -1,0 +1,24 @@
+{
+  "name": "atelier-context-experiments",
+  "displayName": "Context Experiments",
+  "version": "1.1.0",
+  "private": true,
+  "type": "commonjs",
+  "main": "./index.cjs",
+  "engines": {
+    "node": ">=22.13.0",
+    "atelier": "^1.17.0"
+  },
+  "contributes": {
+    "features": [
+      "context-experiments"
+    ]
+  },
+  "files": [
+    "index.cjs",
+    "README.md"
+  ],
+  "scripts": {
+    "test:integration": "vitest run --config vitest.integration.config.mts"
+  }
+}

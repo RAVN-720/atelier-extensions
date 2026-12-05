@@ -1,0 +1,61 @@
+# Atelier Review Canvas replies
+
+This extension projects waiting test reports and agent source canvases into
+Review Canvas pages (`review-canvas-materializer`), and runs the reply queue,
+per-canvas turns, owner recipients and image preparation (`review-canvas`). The Atelier daemon retains its Canvas
+document and workflow state, review decisions, SQLite tables, the Codex and
+Claude runtimes, each turn's canvas tools and MCP endpoint, project credentials
+and producer inputs. The extension has no runtime npm dependencies.
+
+Unpack the archive into `<dataDir>/extensions/atelier-review-canvas/` and add
+`atelier-review-canvas` to `enabled` in `<dataDir>/extensions.json`. This package
+uses the feature API from Atelier SDK 1.9. Existing jobs retain their IDs,
+original user messages, responders, session generations and queue state.
+Disabling the extension stops page publication and reply work; canvases
+already published keep their pages, threads, decisions and attachments. Manual review and its current
+revocation rules remain available. A mention entered with replies disabled
+is recorded as a comment.
+
+`npm run build` creates the CommonJS entry and the view; the package ships
+`index.cjs`, `dist/` and this README. `npm test` exercises the worker
+against a private SQLite fixture with scripted replies and images. For the
+original daemon integration scenarios, use `ATELIER_CHECKOUT=/path/to/atelier npm run test:integration`
+with a compatible checkout and Node runtime matching its SQLite module.
+The integration suite mounts the actual extension in a temporary data
+directory and replaces the native Codex runner with test fixtures.
+
+## Review workbench (1.2.0)
+
+The complete former `src/client/canvas` and `src/client/screens/canvas` workbench
+ships in `view/src`. `view/index.tsx` adapts the package store to SDK 1.16 host
+requests, events and workspace procedures. `view/SOURCE-MAP.txt` records the original
+source ownership. No production import points at an Atelier checkout.
+
+- Task pages (docs/task-pages.md): the view's snapshot reports every page of a task (name, kind,
+  new replies, changed) for the host's tab strip, and `params.page` shows that page (canvas grid,
+  Markdown doc, sandboxed HTML, extension data) in place of the list. `openPage` and `file` events
+  ask the host to select a page's tab or open a file on that page.
+- Task detail and task decision cards share a mount-scoped channel. Chat, owner,
+  matter, timeline and mobile workspace entry points use the same contribution.
+- The package owns drafts/outbox projection, viewer, crops, feedback, round and
+  decision-sheet rules. Core retains canonical decisions and transaction receipts.
+- Legacy IndexedDB/localStorage keys remain host-owned. Reads are awaited before
+  decision-draft writes; failed restores block writes and decisions. Individual
+  draft patches preserve concurrent windows' unrelated records.
+- Fullscreen uses the existing iframe; microphone controls and durable transcript
+  recovery belong to the host. The iframe receives confirmed text only.
+- `view/test-setup.ts` supplies host storage to migrated store test sources.
+  `vitest.view.config.mts` selects migrated store, screen and daemon integration
+  sources. `view/ui-harness.tsx` mounts the package view/store against the real
+  host task card in-process; host bridge isolation has separate source guards. No test execution or test discovery formed migration evidence.
+
+Offline artifact procedure: compile backend and view with esbuild; emit the SDK
+with TypeScript `--noCheck` (not typecheck); use `npm pack --ignore-scripts` and compare
+all tar member bytes to the local package. Native fullscreen, audio, focus and phone
+appearance remain unverified under this task's static-only acceptance.
+
+## 1.3.0
+
+The vendored core contracts in `view/src/shared` follow the core rename of the
+user owner (owner scope `user`, `user_*` metric keys and run kinds, usage kind
+`user_chat`, `owners.userDay`). The built entry and view are unchanged.

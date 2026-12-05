@@ -1,0 +1,28 @@
+{
+  "name": "atelier-linear-tools",
+  "displayName": "Linear tools",
+  "category": "integration",
+  "version": "1.3.0",
+  "private": true,
+  "description": "Linear issue import, creation and scheduled writeback for Atelier",
+  "engines": {
+    "node": ">=18.19.0",
+    "atelier": "1.0.0"
+  },
+  "contributes": {},
+  "bin": {
+    "atelier-linear-import": "./linear-import.mjs",
+    "atelier-linear-create": "./linear-create.mjs",
+    "atelier-linear-writeback": "./linear-writeback.mjs"
+  },
+  "files": [
+    "GUIDE.md",
+    "README.md",
+    "linear-*.mjs",
+    "lib/*.mjs"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "test:integration": "vitest run --config vitest.config.mjs"
+  }
+}

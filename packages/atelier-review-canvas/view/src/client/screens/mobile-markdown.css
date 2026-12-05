@@ -1,0 +1,31 @@
+/* Vendored from the host screens.css (.mobile-markdown and .mobile-copy-block) for the canvas reply text. */
+.mobile-markdown { overflow-wrap: anywhere; min-width: 0; line-height: 1.65; }
+/* Keep message typography independent of the page heading/paragraph reset. */
+.mobile-markdown :is(p, h1, h2, h3, h4, h5, h6, ul, ol) { margin: 0; }
+.mobile-markdown > :not(:first-child) { margin-top: 12px; }
+.mobile-markdown :is(h1, h2, h3, h4, h5, h6) { font-weight: 650; line-height: 1.4; }
+.mobile-markdown h1 { font-size: var(--text-xl); }
+.mobile-markdown h2 { font-size: var(--text-lg); }
+.mobile-markdown :is(h3, h4, h5, h6) { font-size: var(--text-md); }
+.mobile-markdown > :is(h1, h2, h3, h4, h5, h6):not(:first-child) { margin-top: 20px; }
+.mobile-markdown ul, .mobile-markdown ol { padding-left: 22px; }
+.mobile-markdown pre { white-space: pre-wrap; overflow-wrap: anywhere; padding: 12px; background: var(--canvas); border-radius: var(--r-control); }
+.mobile-markdown a { color: var(--accent-text); text-decoration: underline; }
+/* Reading hierarchy for agent replies: headings carry the surface accent, emphasis
+   and code stand out by weight and a currentColor wash so every material keeps contrast. */
+.mobile-markdown :is(strong, b) { font-weight: 650; color: var(--ink); }
+.mobile-markdown del { color: var(--ink-3); }
+.mobile-markdown :not(pre) > code { padding: 1px 5px; border-radius: 5px; background: color-mix(in oklch, currentColor 9%, transparent); font-size: 0.92em; overflow-wrap: anywhere; }
+.mobile-markdown li + li, .mobile-markdown li > :is(ul, ol) { margin-top: 4px; }
+.mobile-markdown li::marker { color: var(--ink-3); }
+.mobile-markdown li:has(> input[type='checkbox']) { list-style: none; margin-left: -18px; }
+.mobile-markdown li > input[type='checkbox'] { margin: 0 6px 0 0; vertical-align: -1px; accent-color: var(--accent); }
+.mobile-markdown hr { border: 0; height: 1px; background: var(--hairline); }
+.mobile-markdown-table { overflow-x: auto; max-width: 100%; }
+.mobile-markdown table { border-collapse: collapse; min-width: 100%; font-size: var(--text-sm); line-height: 1.5; }
+.mobile-markdown :is(th, td) { padding: 6px 10px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--hairline); overflow-wrap: normal; }
+.mobile-markdown th { font-weight: 600; }
+.mobile-copy-block { position: relative; padding-top: 36px; background: var(--surface); border-radius: var(--r-control); }
+.mobile-copy-block > button { position: absolute; top: 0; right: 4px; }
+.mobile-copy-block blockquote { border-left: 2px solid var(--hairline); padding: 12px; }
+.mobile-copy-block pre { background: transparent; }

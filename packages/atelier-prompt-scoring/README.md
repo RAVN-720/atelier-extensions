@@ -1,0 +1,9 @@
+# Atelier Prompt Scoring
+
+This package contributes the `prompt-scoring` feature to Atelier SDK 1.17. It runs the instruction-corpus score, its audit calibration, and the daily and debounced score scheduler. The host supplies corpus discovery, model calls, quota availability, and persistence for score runs, verdicts, and owner state. The package does not need direct access to the daemon database or model credentials.
+
+Calibration (`promptScore.calibrate`) runs against a synthetic fixture set about example projects. To calibrate against your own audit set, contribute it from a profile package: `"contributes": { "profiles": { "atelier-prompt-scoring": "profiles/atelier-prompt-scoring.json" } }`, where the file holds `{ "calibrationFixtures": { "contradictions": [], "layering": [], "duplication": [], "clarity": [], "sections": [], "precision": [] } }` in the shape of `CALIBRATION_FIXTURES` (`src/prompt-calibration.ts`). A profile missing any of the six lists is ignored. Results from different fixture sets are not comparable.
+
+Use the standard Atelier extension installer with the local package archive, then restart the daemon. Previously recorded scores, calibration results, and verdicts use the same storage. `ATELIER_PROMPT_SCORE=off` stops automatic scoring, and `ATELIER_PROMPT_CONFIRM=off` disables the second judge. The optional corpus scorer does not control workflow prompt editing, delivery, or translation. Workflow prompt scoring currently uses the host's score pipeline and shares this feature's persisted budget and verdict cache conventions.
+
+For development, use Node 22.13 or later. Install the development dependencies, then use `npm run build` to emit the CommonJS entrypoint and `npm test` to exercise the scorer and service offline with synthetic judges and isolated SQLite. `npm run test:integration` runs the host-integration tests against the core checkout named by `ATELIER_CHECKOUT`.

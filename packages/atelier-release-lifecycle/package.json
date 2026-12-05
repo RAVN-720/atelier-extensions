@@ -1,0 +1,32 @@
+{
+  "name": "atelier-release-lifecycle",
+  "displayName": "發布驗證",
+  "category": "workflow",
+  "version": "1.1.0",
+  "description": "Release lifecycle engine for pinned release graphs: merge evidence, production rounds, tracker effects and rollout control",
+  "private": true,
+  "type": "commonjs",
+  "main": "./index.cjs",
+  "engines": {
+    "node": ">=22.13.0",
+    "atelier": "1.16.0"
+  },
+  "contributes": {
+    "features": [
+      "release-lifecycle"
+    ]
+  },
+  "files": [
+    "index.cjs",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "esbuild src/index.ts --bundle --platform=node --target=node22 --format=cjs --outfile=index.cjs",
+    "test:integration": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "esbuild": "^0.25.12",
+    "vitest": "^4.1.11"
+  }
+}

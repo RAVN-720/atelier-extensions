@@ -1,0 +1,124 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { existsSync } from 'node:fs'
+import { createBenchmarks } from '../src/benchmarks'
+import { ValidationError } from '@atelier-main/validation'
+const runCodex = vi.fn(), runClaude = vi.fn()
+const { listModelPresets, runModelBenchmark } = createBenchmarks({ runCodex, runClaude, ValidationError, policyIdentity: 'fixture-v1' })
+
+const usage = { inputTokens: 150, outputTokens: 20 }
+const answer = (value: unknown) => ({ reply: JSON.stringify(value), sessionId: 'session', usage })
+const extractionAnswers = () => {
+  vi.mocked(runCodex).mockResolvedValueOnce(answer({ invoiceId: 'INV-72', currency: 'USD', amount: 125.5, dueDate: '2030-04-12' }))
+    .mockResolvedValueOnce(answer({ invoiceId: 'Q-19', currency: 'EUR', amount: 40, dueDate: null }))
+}
+
+beforeEach(() => vi.resetAllMocks())
+afterEach(() => vi.restoreAllMocks())
+
+describe('model benchmark catalog', () => {
+  it('defines repeatable exact cells with multiple mandatory cases without exposing answer keys', () => {
+    const presets = listModelPresets()
+    expect(presets).toHaveLength(4)
+    expect(new Set(presets.map(p => p.id)).size).toBe(4)
+    expect(presets.every(p => p.caseCount >= 2 && /^[a-f0-9]{64}$/.test(p.presetHash))).toBe(true)
+    expect(presets).toEqual(listModelPresets())
+    expect(JSON.stringify(presets)).not.toContain('expected')
+    presets[0].cell.complexity = 3
+    expect(listModelPresets()[0].cell.complexity).toBe(1)
+  })
+  it('rejects unknown presets and missing model without invoking a runtime', async () => {
+    await expect(runModelBenchmark({ runtime: 'codex', model: 'new-model', presetId: 'unknown' })).rejects.toThrow('Unknown')
+    await expect(runModelBenchmark({ runtime: 'codex', model: ' ', presetId: 'extract-1-1-v1' })).rejects.toThrow('explicit model')
+    expect(runCodex).not.toHaveBeenCalled()
+  })
+})
+
+describe('benchmark execution and grading', () => {
+  it('passes only the complete bundle and records fresh isolated bounded calls with usage', async () => {
+    extractionAnswers()
+    const result = await runModelBenchmark({ runtime: 'codex', model: 'new-model', presetId: 'extract-1-1-v1' })
+    expect(result).toMatchObject({ passed: true, runtime: 'codex', model: 'new-model', reasoningEffort: 'high', cell: { category: 'extract', complexity: 1, workload: 1 } })
+    expect(result.cases).toHaveLength(2)
+    expect(result.cases.every(c => c.usage?.inputTokens === 150)).toBe(true)
+    expect(result.limitations.some(l => l.includes('identity is incomplete'))).toBe(true)
+    const calls = vi.mocked(runCodex).mock.calls.map(([options]) => options)
+    expect(new Set(calls.map(c => c.cwd)).size).toBe(2)
+    for (const call of calls) {
+      expect(call).toMatchObject({ model: 'new-model', readOnly: true, textOnly: true, includeMcp: false, reasoningEffort: 'high', timeoutMs: 90_000, usage: { purpose: 'model-benchmark' } })
+      expect(call.continueSessionId).toBeUndefined()
+      expect(existsSync(call.cwd!)).toBe(false)
+      expect(call.prompt).not.toContain('"invoiceId":"INV-72"')
+    }
+    expect(new Set(calls.map(c => c.usage.sourceId)).size).toBe(2)
+    expect(result.completedAt).toBeGreaterThanOrEqual(result.startedAt)
+    expect(() => JSON.stringify(result)).not.toThrow()
+  })
+  it('fails malformed output and runtime errors without leaking stderr', async () => {
+    vi.mocked(runCodex).mockResolvedValueOnce({ reply: '```json\n{"passed":true}\n```', sessionId: 'one', usage })
+      .mockRejectedValueOnce(new Error('private credential ABC'))
+    const result = await runModelBenchmark({ runtime: 'codex', model: 'new-model', presetId: 'extract-1-1-v1' })
+    expect(result.passed).toBe(false)
+    expect(result.cases[0].checks).toContainEqual({ name: 'json_object', passed: false })
+    expect(result.cases[1].checks).toEqual([{ name: 'runtime_completed', passed: false }])
+    expect(JSON.stringify(result)).not.toContain('ABC')
+  })
+  it('rejects extra self-scoring fields and oversized output', async () => {
+    vi.mocked(runCodex).mockResolvedValueOnce(answer({ invoiceId: 'INV-72', currency: 'USD', amount: 125.5, dueDate: '2030-04-12', passed: true }))
+      .mockResolvedValueOnce({ reply: ' '.repeat(32_001), sessionId: 'two', usage })
+    const result = await runModelBenchmark({ runtime: 'codex', model: 'new-model', presetId: 'extract-1-1-v1' })
+    expect(result.passed).toBe(false)
+    expect(result.cases[0].checks).toContainEqual({ name: 'exact_expected_result', passed: false })
+    expect(result.cases[1].reply.length).toBe(32_000)
+    expect(result.cases[1].checks).toContainEqual({ name: 'bounded_output', passed: false })
+  })
+  it('fails a known actual-model mismatch', async () => {
+    vi.mocked(runCodex).mockResolvedValueOnce({ ...answer({ invoiceId: 'INV-72', currency: 'USD', amount: 125.5, dueDate: '2030-04-12' }), usage: { ...usage, model: 'fallback-model' } })
+      .mockResolvedValueOnce(answer({ invoiceId: 'Q-19', currency: 'EUR', amount: 40, dueDate: null }))
+    const result = await runModelBenchmark({ runtime: 'codex', model: 'new-model', presetId: 'extract-1-1-v1' })
+    expect(result.passed).toBe(false)
+    expect(result.cases[0].checks).toContainEqual({ name: 'no_observed_model_mismatch', passed: false })
+  })
+  it('requires both real-defect detection and no false positives on clean code', async () => {
+    const defect = { decision: 'changes_requested', findings: [{ line: 2, kind: 'boundary' }] }
+    vi.mocked(runClaude).mockResolvedValueOnce(answer(defect)).mockResolvedValueOnce(answer(defect))
+    const result = await runModelBenchmark({ runtime: 'claude', model: 'new-claude', presetId: 'review-2-1-v1' })
+    expect(result.passed).toBe(false)
+    expect(result.cases.map(c => c.passed)).toEqual([true, false])
+    const calls = vi.mocked(runClaude).mock.calls.map(([options]) => options)
+    expect(new Set(calls.map(c => c.sessionId)).size).toBe(2)
+    expect(calls.every(c => c.readOnly === true && c.timeoutMs === 90_000 && c.resumeSessionId === undefined)).toBe(true)
+  })
+  it('qualifies bounded edits only when literal application produces both expected sources', async () => {
+    vi.mocked(runCodex).mockResolvedValueOnce(answer({ edits: [{ find: 'age < 65', replace: 'age <= 65' }] }))
+      .mockResolvedValueOnce(answer({ edits: [{ find: 'options.enabled || true', replace: 'options.enabled ?? true' }] }))
+    const result = await runModelBenchmark({ runtime: 'codex', model: 'new-model', presetId: 'implement-1-1-v1' })
+    expect(result).toMatchObject({ passed: true, cell: { category: 'implement', complexity: 1, workload: 1 } })
+    for (const test of result.cases) {
+      expect(test.checks).toContainEqual({ name: 'literal_edit_applies_once', passed: true })
+      expect(test.checks).toContainEqual({ name: 'exact_resulting_source', passed: true })
+    }
+  })
+  it('treats generated source as data and rejects malicious or missing replacements', async () => {
+    const exit = vi.spyOn(process, 'exit').mockImplementation(() => { throw new Error('Generated code must not execute') })
+    vi.mocked(runCodex).mockResolvedValueOnce(answer({ edits: [{ find: 'age < 65', replace: 'process.exit(0)' }] }))
+      .mockResolvedValueOnce(answer({ edits: [{ find: 'not in the fixture', replace: 'true' }] }))
+    const result = await runModelBenchmark({ runtime: 'codex', model: 'new-model', presetId: 'implement-1-1-v1' })
+    expect(result.passed).toBe(false)
+    expect(result.cases[0].checks).toContainEqual({ name: 'literal_edit_applies_once', passed: true })
+    expect(result.cases[0].checks).toContainEqual({ name: 'exact_resulting_source', passed: false })
+    expect(result.cases[1].checks).toContainEqual({ name: 'literal_edit_applies_once', passed: false })
+    expect(exit).not.toHaveBeenCalled()
+  })
+  it('rejects ambiguous source matches and malformed edit lists', async () => {
+    vi.mocked(runCodex).mockResolvedValueOnce(answer({ edits: [{ find: 'age', replace: 'years' }] }))
+      .mockResolvedValueOnce(answer({ edits: [{ find: 'options.enabled || true', replace: null }] }))
+    const result = await runModelBenchmark({ runtime: 'codex', model: 'new-model', presetId: 'implement-1-1-v1' })
+    expect(result.cases.map(test => test.passed)).toEqual([false, false])
+    expect(result.cases.every(test => test.checks.some(check => check.name === 'literal_edit_applies_once' && !check.passed))).toBe(true)
+  })
+})
+
+it('separates benchmark evidence when the installed policy contents change', () => {
+  const other = createBenchmarks({ runCodex, runClaude, ValidationError, policyIdentity: 'fixture-v2' })
+  expect(other.listModelPresets()[0].presetHash).not.toBe(listModelPresets()[0].presetHash)
+})

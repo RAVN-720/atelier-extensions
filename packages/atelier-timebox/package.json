@@ -1,0 +1,90 @@
+{
+  "name": "atelier-timebox",
+  "version": "1.2.0",
+  "private": true,
+  "description": "Timebox planning, scheduling, day plans and calendar synchronization for Atelier.",
+  "main": "./index.cjs",
+  "engines": {
+    "atelier": "^1.17.0"
+  },
+  "contributes": {
+    "features": [
+      "timebox"
+    ],
+    "views": [
+      {
+        "id": "atelier-timebox.panel",
+        "script": "./dist/timebox-panel.js",
+        "style": "./dist/timebox-panel.css",
+        "procedures": [
+          "timebox.now",
+          "timebox.day",
+          "timebox.dayView",
+          "timebox.planningDraft",
+          "timebox.commitPlan",
+          "timebox.report",
+          "timebox.extend",
+          "timebox.applyReplan",
+          "timebox.discardReplan",
+          "timebox.guessItem",
+          "timebox.addItem",
+          "timebox.resizeBlock",
+          "timebox.removeBlock",
+          "timebox.calendarSources",
+          "timebox.selectCalendars",
+          "timebox.googleAuthStart",
+          "timebox.googleAuthFinish",
+          "timebox.scheduleRules",
+          "timebox.saveScheduleRule",
+          "timebox.removeScheduleRule",
+          "routine.today"
+        ],
+        "externalUrls": [
+          "https://accounts.google.com/o/oauth2/v2/auth"
+        ]
+      },
+      {
+        "id": "atelier-timebox.badge",
+        "script": "./dist/timebox-badge.js",
+        "style": "./dist/timebox-badge.css",
+        "procedures": [
+          "timebox.now",
+          "timebox.complete",
+          "timebox.startNext",
+          "timebox.pullFragment"
+        ]
+      }
+    ]
+  },
+  "files": [
+    "index.cjs",
+    "dist/timebox-panel.js",
+    "dist/timebox-panel.css",
+    "dist/timebox-badge.js",
+    "dist/timebox-badge.css",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "esbuild src/index.ts --bundle --platform=node --target=node22 --format=cjs --outfile=index.cjs && npm run build:panel && npm run build:badge",
+    "test": "vitest run --dir test",
+    "prepack": "npm run build",
+    "build:panel": "esbuild view/index.tsx --bundle --platform=browser --target=safari15 --format=iife --jsx=automatic --minify --legal-comments=eof --outfile=dist/timebox-panel.js",
+    "test:view": "vitest run --config vitest.view.config.mjs",
+    "build:badge": "esbuild view/desktop-badge/index.tsx --bundle --platform=browser --target=safari15 --format=iife --jsx=automatic --minify --legal-comments=eof --outfile=dist/timebox-badge.js"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^7.6.13",
+    "better-sqlite3": "^11.10.0",
+    "drizzle-orm": "^0.45.3",
+    "esbuild": "^0.25.12",
+    "vitest": "^4.1.11",
+    "@internationalized/date": "^3.12.3",
+    "@testing-library/jest-dom": "^6.8.0",
+    "@testing-library/react": "^16.3.3",
+    "jsdom": "^26.1.0",
+    "lucide-react": "^0.577.0",
+    "react": "^19.2.8",
+    "react-aria-components": "^1.20.0",
+    "react-dom": "^19.2.8"
+  }
+}

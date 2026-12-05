@@ -1,0 +1,22 @@
+{
+  "name": "atelier-github-publication",
+  "version": "1.1.1",
+  "description": "Scoped GitHub PR and commit comparison reads for Atelier publication",
+  "private": true,
+  "main": "./index.cjs",
+  "engines": {
+    "atelier": "1.14.0"
+  },
+  "contributes": {
+    "repositoryPublicationProviders": [
+      "github"
+    ]
+  },
+  "files": [
+    "index.cjs",
+    "README.md"
+  ],
+  "scripts": {
+    "test": "node --test *.test.cjs"
+  }
+}

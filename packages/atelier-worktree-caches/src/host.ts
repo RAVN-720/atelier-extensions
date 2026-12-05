@@ -1,0 +1,41 @@
+import type Database from 'better-sqlite3'
+
+export interface ArtifactPruneSummary {
+  freedBytes: number
+  deleted: number
+  skipped: Record<string, string>
+  failures?: Record<string, string>
+}
+
+export interface WorktreeCacheHost {
+  db(): Database.Database
+  home(): string
+  dataPath(): string
+  sourceRepository(): string | null
+  retentionDirectory(): string
+  writePrivateJson(path: string, value: unknown): void
+}
+
+export type WorktreePruneOptions = { source: 'daily' | 'disk-check' | 'host'; dryRun?: boolean }
+
+export interface WorktreeOwnersManifest {
+  version: 1
+  generatedAt: number
+  home: string
+  dataDir: string
+  stableCheckout: string
+  repositories: string[]
+  /** Directories from the host profile whose worktrees the job never touches. */
+  extraExcludedRoots?: string[]
+  owned: Array<{ path: string; state: 'active' | 'finished'; finishedAt: number | null; taskIds: string[] }>
+}
+export interface WorktreeCacheSummary extends ArtifactPruneSummary {
+  availableBefore: number
+  availableAfter: number
+  dryRun: boolean
+  reportPath: string | null
+  planned: number
+  /** Whole worktrees removed (or planned on a dry run); also counted in deleted and planned. */
+  removedWorktrees: number
+  plannedWorktrees: number
+}

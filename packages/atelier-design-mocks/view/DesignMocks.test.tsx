@@ -1,0 +1,141 @@
+// @vitest-environment jsdom
+import '@testing-library/jest-dom/vitest'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import type { DesignMockImage, DesignMockList, DesignMockView } from '../src/contracts'
+import type { ViewBridge, ViewState } from './bridge'
+import { DesignMocksPanel, resetDesignMockListsForTests } from './DesignMocks'
+import { resetDesignMockImagesForTests } from './images'
+
+const view = (id: string, page: string, label: string | null, status: DesignMockView['status'], caption: string | null = null): DesignMockView => ({
+  id, page, label, caption, status, proposalId: status === 'candidate' ? 'p1' : null, mimeType: 'image/png', width: 1600, height: 1000, bytes: 10, sha256: `sha-${id}`, createdAt: 1, updatedAt: 1
+})
+const restock = view('m-restock', '補貨頁', null, 'current', '補貨頁規格')
+const optionA = view('m-a', '任務列表', 'A', 'candidate', '密集列')
+const optionB = view('m-b', '任務列表', 'B', 'candidate')
+const fullList: DesignMockList = { taskId: 'task', revision: 'r1', pages: [
+  { page: '補貨頁', current: restock, candidates: [] },
+  { page: '任務列表', current: null, candidates: [optionA, optionB] }
+] }
+
+type Reply = DesignMockList | Error | Promise<DesignMockList>
+/** The host side of the view bridge: pushes state and answers the two declared procedures. */
+function makeBridge(replies: Reply[]) {
+  let listener: ((state: ViewState) => void) | null = null
+  let closeGallery: () => void = () => undefined
+  const call = vi.fn((path: string, input: { mockId?: string; size?: string }) => {
+    if (path === 'design.list') {
+      const next = replies.length > 1 ? replies.shift()! : replies[0]
+      return next instanceof Error ? Promise.reject(next) : Promise.resolve(next)
+    }
+    const image: DesignMockImage = { id: input.mockId!, sha256: `sha-${input.mockId}`, size: input.size as 'preview', mimeType: 'image/png', dataBase64: 'AAAA' }
+    return Promise.resolve(image)
+  })
+  const openMedia = vi.fn(() => new Promise<void>(resolve => { closeGallery = resolve }))
+  const bridge: ViewBridge = { onState: next => { listener = next; return () => { listener = null } }, call, openMedia }
+  const push = (revision: number, taskId = 'task') => act(() => listener?.({ active: true, revision, params: { taskId } }))
+  return { bridge, call, openMedia, push, close: () => act(async () => closeGallery()) }
+}
+const listCalls = (call: ReturnType<typeof vi.fn>) => call.mock.calls.filter(([path]) => path === 'design.list').length
+
+beforeEach(() => { resetDesignMockListsForTests(); resetDesignMockImagesForTests() })
+afterEach(() => cleanup())
+
+it('keeps the confirmed list through refreshes and failed reads, re-reads on each revision, and shows a note only after repeated failure', async () => {
+  const changed: DesignMockList = { ...fullList, revision: 'r2', pages: [fullList.pages[0], { page: '任務列表', current: { ...optionA, status: 'current' }, candidates: [] }] }
+  let finish!: (list: DesignMockList) => void
+  const slow = new Promise<DesignMockList>(r => { finish = r })
+  const { bridge, call, push } = makeBridge([fullList, slow, new Error('offline'), new Error('offline'), changed])
+  const panel = render(<DesignMocksPanel view={bridge}/>)
+  push(1)
+  const section = await screen.findByRole('region', { name: '設計稿' })
+  await waitFor(() => expect(section.querySelectorAll('img')).toHaveLength(3))
+
+  // A pending refresh changes nothing on screen.
+  push(2)
+  expect(listCalls(call)).toBe(2)
+  expect(within(section).getAllByText('待選')).toHaveLength(2)
+  await act(async () => finish({ ...fullList }))
+  expect(section.querySelectorAll('img')).toHaveLength(3)
+
+  // One failure keeps the list quietly; a second in a row adds a note.
+  push(3)
+  await act(async () => {})
+  expect(within(section).queryByText('設計稿暫時無法更新')).toBeNull()
+  push(4)
+  await act(async () => {})
+  expect(within(section).getByText('設計稿暫時無法更新')).toBeVisible()
+
+  // A new revision replaces the list in place and clears the note.
+  push(5)
+  await waitFor(() => expect(within(section).queryAllByText('待選')).toHaveLength(0))
+  expect(within(section).queryByText('設計稿暫時無法更新')).toBeNull()
+
+  // A remount shows the confirmed list and cached bytes at once.
+  panel.unmount()
+  const again = makeBridge([changed])
+  render(<DesignMocksPanel view={again.bridge}/>)
+  again.push(5)
+  const shown = screen.getByRole('region', { name: '設計稿' })
+  expect(within(shown).queryAllByRole('status')).toHaveLength(0)
+  expect(shown.querySelectorAll('img')).toHaveLength(2)
+})
+
+it('renders nothing for a task without mocks', async () => {
+  const { bridge, call, push } = makeBridge([{ taskId: 'task', revision: 'r0', pages: [] }])
+  const panel = render(<DesignMocksPanel view={bridge}/>)
+  push(1)
+  await waitFor(() => expect(listCalls(call)).toBe(1))
+  expect(panel.container).toBeEmptyDOMElement()
+})
+
+it('opens the host gallery at the tapped mock in page order, once at a time, and returns focus when it closes', async () => {
+  const { bridge, openMedia, push, close } = makeBridge([fullList])
+  render(<DesignMocksPanel view={bridge}/>)
+  push(1)
+  const thumb = await screen.findByRole('button', { name: '查看設計稿：任務列表 · A · 待選' })
+  fireEvent.click(thumb)
+  fireEvent.click(thumb)
+  expect(openMedia).toHaveBeenCalledOnce()
+  expect(openMedia).toHaveBeenCalledWith({
+    title: '設計稿', openId: 'm-a',
+    items: [
+      { id: 'm-restock', page: '補貨頁', width: 1600, height: 1000, label: null, caption: '補貨頁規格', status: 'current' },
+      { id: 'm-a', page: '任務列表', width: 1600, height: 1000, label: 'A', caption: '密集列', status: 'candidate' },
+      { id: 'm-b', page: '任務列表', width: 1600, height: 1000, label: 'B', caption: null, status: 'candidate' }
+    ],
+    image: { procedure: 'design.image', input: { taskId: 'task' }, key: 'mockId', progressive: true }
+  })
+  await close()
+  expect(thumb).toHaveFocus()
+})
+
+it('finishes a slow first list despite revision churn and shares the query across simultaneous panels', async () => {
+  let finish!: (list: DesignMockList) => void
+  const first = makeBridge([new Promise<DesignMockList>(resolve => { finish = resolve })])
+  render(<DesignMocksPanel view={first.bridge}/>)
+  first.push(1)
+  first.push(2)
+  first.push(3)
+  const second = makeBridge([fullList])
+  render(<DesignMocksPanel view={second.bridge}/>)
+  second.push(3)
+  expect(listCalls(first.call)).toBe(1)
+  expect(listCalls(second.call)).toBe(0)
+  await act(async () => finish(fullList))
+  expect(screen.getAllByRole('region', { name: '設計稿' })).toHaveLength(2)
+  // The revisions asked for during the slow read collapse into one fresh read.
+  await waitFor(() => expect(listCalls(first.call)).toBe(2))
+})
+
+it('does not add periodic design-list reads between revisions', async () => {
+  vi.useFakeTimers()
+  try {
+    const { bridge, call, push } = makeBridge([{ taskId: 'task', revision: 'empty', pages: [] }])
+    render(<DesignMocksPanel view={bridge}/>)
+    push(1)
+    await act(async () => {})
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_000) })
+    expect(listCalls(call)).toBe(1)
+  } finally { vi.useRealTimers() }
+})

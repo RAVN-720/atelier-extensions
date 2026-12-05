@@ -1,0 +1,149 @@
+/* 任務說明 (TaskNotes.tsx) and the rich markdown tone it renders with
+   (MobileMarkdown tone="rich"). Colours are local tokens built from the shared
+   vocabulary; themes/wuwa/detail.css re-points
+   them for 鳴潮. */
+
+.task-notes { flex: none; gap: 10px; outline: 2px solid transparent; outline-offset: -2px; transition: outline-color var(--t-fast) var(--ease); }
+.mobile-stack.card.task-notes { padding: 14px 16px 16px; }
+/* Editing in place: the card itself carries the focus ring. */
+.task-notes[data-editing] { outline-color: var(--accent); }
+.task-notes-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.task-notes-head > .section-label { flex: 1; min-width: 0; margin: 0; }
+/* 儲存中… / 已儲存: always in the row, so showing or fading it moves nothing. */
+.task-notes-progress { flex: none; font-size: var(--text-xs); color: var(--ink-3); white-space: nowrap; opacity: 0; transition: opacity var(--t-med) var(--ease); }
+.task-notes-progress[data-shown] { opacity: 1; }
+/* About 14 lines (~330px), then a fade into 顯示全部; expanded shows everything in the same card. */
+.task-notes-body { max-height: calc(14 * 1.65em); overflow: hidden; font-size: var(--text-md); }
+.task-notes-body[data-clamped] {
+  -webkit-mask-image: linear-gradient(180deg, #000 calc(100% - 5em), transparent);
+  mask-image: linear-gradient(180deg, #000 calc(100% - 5em), transparent);
+}
+.task-notes-body[data-expanded] { max-height: none; overflow: visible; }
+.task-notes-more { justify-self: start; align-self: flex-start; }
+.task-notes-more[data-reserve] { visibility: hidden; }
+.task-notes-error { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0; }
+.task-notes-error > span { flex: 1; min-width: 0; }
+/* Phone: 16px text so focusing the editor does not zoom the page. */
+.mobile-shell:not(.workspace-panel) .task-notes-body { font-size: var(--text-lg); }
+
+/* The inline editor: the rich document itself is editable (TaskNotesEditor.tsx). */
+.task-notes-editor { min-height: 1.65em; outline: none; caret-color: var(--accent); cursor: text; }
+.mobile-shell .task-notes-editor:focus-visible { outline: none; }
+.task-notes-editor p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder); float: left; height: 0; color: var(--ink-faint); pointer-events: none;
+}
+.task-notes-editor a { cursor: pointer; }
+.task-notes-editor .mobile-copy-block > :is(button, .rich-code-lang, small) { user-select: none; }
+.task-notes-editor .notes-image { display: inline; }
+.task-notes-editor .ProseMirror-selectednode { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+.task-notes-editor ul[data-type='taskList'] { list-style: none; padding-left: 2px; }
+.task-notes-editor li.notes-task { display: flex; align-items: flex-start; gap: 8px; }
+.task-notes-editor li.notes-task > label { flex: none; display: inline-grid; margin-top: calc((1.65em - 16px) / 2); }
+.task-notes-editor li.notes-task > div { flex: 1; min-width: 0; }
+.task-notes-editor li.notes-task[data-checked='true'] > div { color: var(--ink-3); }
+/* The checkbox is the same mark the read view draws (.rich-check). */
+.task-notes-editor li.notes-task input[type='checkbox'] {
+  appearance: none; display: inline-grid; place-items: center; width: 16px; height: 16px; margin: 0;
+  border-radius: 5px; box-shadow: inset 0 0 0 1.5px var(--ink-faint); background: transparent; cursor: pointer;
+  transition: background-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
+}
+.task-notes-editor li.notes-task input[type='checkbox']:checked { background: var(--md-check); box-shadow: none; }
+.task-notes-editor li.notes-task input[type='checkbox']:checked::before {
+  content: ''; width: 12px; height: 12px; background: var(--md-check-ink);
+  -webkit-mask: var(--md-check-glyph) center / contain no-repeat; mask: var(--md-check-glyph) center / contain no-repeat;
+}
+.task-notes-editor li.notes-task input[type='checkbox']:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.task-notes-editor table { width: 100%; }
+.task-notes-editor .tableWrapper { overflow-x: auto; max-width: 100%; border-radius: var(--r-control); box-shadow: inset 0 0 0 1px var(--hairline); }
+/* The header row sits in tbody here, so zebra stripes count from the first data row. */
+.mobile-markdown.rich-markdown.task-notes-editor tbody tr:nth-child(even) > td { background: none; }
+.mobile-markdown.rich-markdown.task-notes-editor tbody tr:nth-child(odd):not(:first-child) > td { background: var(--md-zebra); }
+.task-notes-editor :is(th, td) > p { margin: 0; }
+.task-notes-editor .selectedCell { background: var(--accent-tint) !important; }
+
+.rich-markdown {
+  --md-h1: var(--accent-text);
+  --md-h1-mark: var(--accent);
+  --md-h2: var(--clay-sky-text);
+  --md-h2-mark: var(--clay-sky);
+  --md-h3: var(--clay-sage-text);
+  --md-h3-mark: var(--clay-sage);
+  --md-em: var(--clay-lilac-text);
+  --md-link: var(--accent-text);
+  --md-marker: var(--accent);
+  --md-code-bg: var(--clay-butter-tint);
+  --md-code-ink: var(--clay-butter-text);
+  --md-tag-bg: var(--accent-tint);
+  --md-tag-ink: var(--accent-text);
+  --md-quote-bar: var(--clay-sky);
+  --md-quote-bg: var(--clay-sky-tint);
+  --md-th-bg: var(--accent-tint);
+  --md-th-ink: var(--accent-text);
+  --md-zebra: color-mix(in oklch, var(--ink) 4%, transparent);
+  --md-check: var(--clay-sage);
+  --md-check-ink: var(--clay-solid-ink);
+  --md-rule: var(--accent);
+  --md-check-glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E");
+  --hl-comment: var(--ink-3);
+  --hl-punct: var(--ink-3);
+  --hl-string: var(--clay-sage-text);
+  --hl-number: var(--clay-rose-text);
+  --hl-keyword: var(--clay-lilac-text);
+  --hl-property: var(--clay-sky-text);
+}
+.mobile-markdown.rich-markdown h1 { font-size: var(--text-lg); color: var(--md-h1); }
+.mobile-markdown.rich-markdown h2 { font-size: var(--text-md); color: var(--md-h2); }
+.mobile-markdown.rich-markdown h3 { font-size: var(--text-md); color: var(--md-h3); }
+.mobile-markdown.rich-markdown :is(h4, h5, h6) { font-size: var(--text-sm); color: var(--ink-2); }
+.mobile-markdown.rich-markdown > :is(h1, h2, h3, h4, h5, h6):not(:first-child) { margin-top: 18px; }
+.mobile-markdown.rich-markdown :is(h1, h2, h3)::before {
+  content: ''; display: inline-block; width: 4px; height: .95em; margin-right: 8px;
+  border-radius: var(--r-full); vertical-align: -.12em; background: var(--md-h1-mark);
+}
+.mobile-markdown.rich-markdown h2::before { background: var(--md-h2-mark); }
+.mobile-markdown.rich-markdown h3::before { width: 3px; height: .8em; vertical-align: -.06em; background: var(--md-h3-mark); }
+.mobile-markdown.rich-markdown :is(strong, b) { color: var(--ink); }
+.mobile-markdown.rich-markdown em { color: var(--md-em); }
+.mobile-markdown.rich-markdown a {
+  color: var(--md-link); text-decoration: underline; text-underline-offset: 2px;
+  text-decoration-color: color-mix(in oklch, currentColor 30%, transparent);
+  transition: text-decoration-color var(--t-fast) var(--ease);
+}
+.mobile-markdown.rich-markdown a:hover { text-decoration-color: currentColor; }
+.mobile-markdown.rich-markdown :not(pre) > code {
+  padding: 1px 6px; border-radius: 6px; background: var(--md-code-bg); color: var(--md-code-ink);
+  font-family: var(--font-mono); font-size: .88em;
+}
+.mobile-markdown.rich-markdown li::marker { color: var(--md-marker); font-weight: 650; }
+.mobile-markdown.rich-markdown .contains-task-list { padding-left: 2px; }
+.mobile-markdown.rich-markdown .task-list-item { list-style: none; }
+.mobile-markdown.rich-markdown .task-list-item:has(> .rich-check[data-checked]) { color: var(--ink-3); }
+.rich-check {
+  display: inline-grid; place-items: center; width: 16px; height: 16px; margin-right: 8px; vertical-align: -3px;
+  border-radius: 5px; box-shadow: inset 0 0 0 1.5px var(--ink-faint);
+}
+.rich-check[data-checked] { background: var(--md-check); color: var(--md-check-ink); box-shadow: none; }
+.mobile-markdown.rich-markdown blockquote {
+  margin: 0; padding: 8px 14px; border-radius: 0 var(--r-control) var(--r-control) 0;
+  background: var(--md-quote-bg); box-shadow: inset 3px 0 0 var(--md-quote-bar); color: var(--ink-2);
+}
+.mobile-markdown.rich-markdown blockquote > :not(:first-child) { margin-top: 8px; }
+.mobile-markdown.rich-markdown .mobile-markdown-table { border-radius: var(--r-control); box-shadow: inset 0 0 0 1px var(--hairline); }
+.mobile-markdown.rich-markdown :is(th, td) { border-bottom: 0; }
+.mobile-markdown.rich-markdown th { background: var(--md-th-bg); color: var(--md-th-ink); }
+.mobile-markdown.rich-markdown tbody tr:nth-child(even) > td { background: var(--md-zebra); }
+.mobile-markdown.rich-markdown hr {
+  height: 1px; margin-block: 16px;
+  background: linear-gradient(90deg, transparent, color-mix(in oklch, var(--md-rule) 45%, transparent) 25%, color-mix(in oklch, var(--md-rule) 45%, transparent) 75%, transparent);
+}
+.mobile-markdown.rich-markdown pre { font-family: var(--font-mono); font-size: var(--text-sm); line-height: 1.6; }
+.rich-code-lang {
+  position: absolute; top: 9px; left: 12px; padding: 1px 8px; border-radius: var(--r-full);
+  background: var(--md-tag-bg); color: var(--md-tag-ink); font: 600 var(--text-xs)/1.5 var(--font-mono);
+}
+.rich-markdown .hl-comment { color: var(--hl-comment); font-style: italic; }
+.rich-markdown .hl-punct { color: var(--hl-punct); }
+.rich-markdown .hl-string { color: var(--hl-string); }
+.rich-markdown .hl-number { color: var(--hl-number); }
+.rich-markdown .hl-keyword { color: var(--hl-keyword); font-weight: 600; }
+.rich-markdown .hl-property { color: var(--hl-property); }

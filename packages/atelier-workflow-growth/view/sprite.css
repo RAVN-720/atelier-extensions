@@ -1,0 +1,83 @@
+/* ═══ Sprite (bloub-style flat blob) ═══ */
+
+.sprite {
+  display: block;
+  overflow: visible;
+  color: var(--ink);
+}
+.sprite * { transform-box: fill-box; }
+
+/* breathing bob */
+.sprite-body {
+  transform-origin: 50% 85%;
+  animation: sprite-breathe 3.4s ease-in-out infinite;
+}
+@keyframes sprite-breathe {
+  0%, 100% { transform: translateY(0) scaleY(1); }
+  50% { transform: translateY(-1.2px) scaleY(1.02); }
+}
+
+/* blink: quick flutter every ~4.6s (eye cutouts collapse) */
+.sprite-eyes { transform-origin: center; animation: sprite-blink 4.6s infinite; }
+@keyframes sprite-blink {
+  0%, 90.5%, 94%, 100% { transform: scaleY(1); }
+  92% { transform: scaleY(0.08); }
+}
+
+.sprite-eye { transition: transform 240ms var(--ease); }
+
+/* mouth cutout state machine */
+.sprite-mouth { opacity: 0; transition: opacity 120ms var(--ease); }
+.sprite[data-mood='thinking'] .sprite-mouth-o,
+.sprite[data-mood='talking'] .sprite-mouth-talk,
+.sprite[data-mood='happy'] .sprite-mouth-happy,
+.sprite[data-mood='sad'] .sprite-mouth-sad { opacity: 1; }
+
+/* happy: crescent eyes swap in, pop bounce */
+.sprite-eyes-happy { opacity: 0; transition: opacity 120ms var(--ease); }
+.sprite[data-mood='happy'] .sprite-eyes-happy { opacity: 1; }
+.sprite[data-mood='happy'] .sprite-eyes { opacity: 0; }
+.sprite[data-mood='happy'] .sprite-body { animation: sprite-pop 0.5s var(--ease), sprite-breathe 3.4s ease-in-out 0.5s infinite; }
+@keyframes sprite-pop {
+  0% { transform: scale(1); }
+  35% { transform: scale(1.12) translateY(-2.5px); }
+  65% { transform: scale(0.97); }
+  100% { transform: scale(1); }
+}
+
+/* thinking: eyes squint up-left, slow ponder tilt, thought dots */
+.sprite[data-mood='thinking'] .sprite-eye { transform: translate(-1.6px, -2px) scaleY(0.72); }
+.sprite[data-mood='thinking'] .sprite-body { animation: sprite-ponder 2.6s ease-in-out infinite; }
+@keyframes sprite-ponder {
+  0%, 100% { transform: rotate(-2.5deg) translateY(0); }
+  50% { transform: rotate(1.8deg) translateY(-1px); }
+}
+.sprite-thoughts { opacity: 0; transition: opacity 200ms var(--ease); }
+.sprite[data-mood='thinking'] .sprite-thoughts { opacity: 1; }
+.sprite-thought { transform-origin: center; }
+.sprite[data-mood='thinking'] .sprite-thought.t1 { animation: sprite-thought-float 1.6s ease-in-out infinite; }
+.sprite[data-mood='thinking'] .sprite-thought.t2 { animation: sprite-thought-float 1.6s ease-in-out 0.4s infinite; }
+@keyframes sprite-thought-float {
+  0%, 100% { transform: translateY(0); opacity: 0.4; }
+  50% { transform: translateY(-2.4px); opacity: 1; }
+}
+
+/* talking: mouth hole chatters, brisker bob */
+.sprite[data-mood='talking'] .sprite-mouth-talk {
+  transform-origin: center;
+  animation: sprite-chatter 0.34s ease-in-out infinite;
+}
+@keyframes sprite-chatter {
+  0%, 100% { transform: scaleY(1); }
+  50% { transform: scaleY(0.3); }
+}
+.sprite[data-mood='talking'] .sprite-body { animation: sprite-breathe 1.5s ease-in-out infinite; }
+
+/* sad: slump, eyes droop outward */
+.sprite[data-mood='sad'] .sprite-body { animation: none; transform: translateY(1.6px) scaleY(0.96); }
+.sprite[data-mood='sad'] .sprite-eye:first-child { transform: rotate(-14deg) translateY(1px); }
+.sprite[data-mood='sad'] .sprite-eye:last-child { transform: rotate(14deg) translateY(1px); }
+
+/* mini sprite as the thinking indicator in threads */
+.chat-thinking-sprite { display: flex; align-items: center; gap: 8px; padding: 2px 0; }
+.chat-thinking-sprite .chat-thinking { padding: 0; }

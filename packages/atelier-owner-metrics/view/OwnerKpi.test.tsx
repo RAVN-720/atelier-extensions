@@ -1,0 +1,39 @@
+// @vitest-environment jsdom
+import '@testing-library/jest-dom/vitest'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, expect, it } from 'vitest'
+import { OwnerKpi } from './OwnerKpi'
+import { OwnerAvatar } from './OwnerAuthor'
+import { ownersTestClient } from '@atelier-client/test-fixtures/owners-client'
+import { ownerFixtures } from '@atelier-client/test-fixtures/owners'
+import type { OwnerScoreboard } from '@atelier-shared/contracts/atelier-owner'
+
+afterEach(cleanup)
+
+it.each([
+  ['still being scored or failing', { pending: 2, waiting: 1, failed: 1 }, ['3 件完成的工作還在評點', '1 件完成的工作評點失敗']],
+  ['all scored', { pending: 0, waiting: 0, failed: 0 }, []],
+])("tells the user when the Atelier Owner's work is %s", async (_, counts, notes) => {
+  const t = ownersTestClient(), owner = ownerFixtures.owners.find(o => o.kind === 'atelier')!
+  const call = t.client.call
+  t.client.call = (async (path: string, input?: unknown, ...rest: unknown[]) => {
+    const value = await (call as (...args: unknown[]) => Promise<unknown>)(path, input, ...rest)
+    if (path !== 'owner.scoreboard') return value
+    const board = value as OwnerScoreboard
+    return { ...board, kpi: { ...board.kpi!, coverage: { ...board.kpi!.coverage, ...counts } } }
+  }) as typeof t.client.call
+  render(<OwnerKpi client={t.client} owner={owner} variant="page" onClose={() => {}}/>)
+  await screen.findByRole('list', { name: 'KPI' })
+  expect(screen.queryAllByRole('status').map(note => note.textContent!.split('，')[0])).toEqual(notes)
+})
+
+it('shows the silhouette without a picture or when ready image bytes fail, and recovers for a new avatar', () => {
+  const empty = render(<OwnerAvatar owner={{ avatar: null }}/>).container
+  expect(empty.querySelector('span.owner-avatar > svg')).toBeInTheDocument()
+  const owner = { handle: 'atelier', name: 'Atelier', avatar: { id: 'first', status: 'ready' as const, dataUrl: 'data:image/png;base64,first' } }
+  const { container, rerender } = render(<OwnerAvatar owner={owner}/>)
+  fireEvent.error(container.querySelector('img')!)
+  expect(container.querySelector('span.owner-avatar > svg')).toBeInTheDocument()
+  rerender(<OwnerAvatar owner={{ ...owner, avatar: { ...owner.avatar, id: 'second', dataUrl: 'data:image/png;base64,second' } }}/>)
+  expect(container.querySelector('img')).toHaveAttribute('src', 'data:image/png;base64,second')
+})

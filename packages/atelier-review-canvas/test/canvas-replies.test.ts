@@ -1,0 +1,178 @@
+import Database from 'better-sqlite3'
+import { existsSync } from 'node:fs'
+import { afterEach, expect, it, vi } from 'vitest'
+import { createCanvasReplyService } from '../src/canvas-agent'
+import { createCanvasImageStager } from '../src/canvas-agent-images'
+import type { CanvasReplyHost, CanvasRunOptions } from '../src/host'
+import type { CanvasDoc } from '../src/shared/contracts/canvas'
+
+class ValidationError extends Error {}
+class AccountUnavailable extends Error {}
+const answer = (body: string) => ({
+  reply: JSON.stringify({ body, results: [{ id: 'answer', kind: 'answered', text: body }], edits: [] }),
+  sessionId: 'thread-session', usage: null
+})
+const canvas = (id: string) => ({ id, host_kind: 'task' as const, host_id: 'task', current_rev: 1 })
+
+const cleanup: Array<() => void> = []
+afterEach(() => { for (const callback of cleanup.splice(0).reverse()) callback() })
+
+function fixture(overrides: Partial<CanvasReplyHost> = {}) {
+  const db = new Database(':memory:')
+  cleanup.push(() => db.close())
+  db.exec(`
+    CREATE TABLE canvases (id TEXT PRIMARY KEY, host_kind TEXT, host_id TEXT, current_rev INTEGER, title TEXT);
+    CREATE TABLE canvas_threads (id TEXT PRIMARY KEY, canvas_id TEXT, number INTEGER, removed_at INTEGER);
+    CREATE TABLE canvas_messages (id TEXT PRIMARY KEY, thread_id TEXT, author_kind TEXT, body TEXT, request TEXT, created_at INTEGER);
+    CREATE TABLE canvas_items (id TEXT PRIMARY KEY, canvas_id TEXT, thread_id TEXT, message_id TEXT, text TEXT, state TEXT,
+      created_at INTEGER, updated_at INTEGER, handled_by_agent INTEGER DEFAULT 0);
+    CREATE TABLE canvas_sessions (canvas_id TEXT PRIMARY KEY, generation INTEGER, runtime TEXT, lane TEXT, model TEXT, cwd TEXT,
+      instructions TEXT, session_id TEXT, status TEXT, usage_total TEXT, created_at INTEGER);
+    CREATE TABLE canvas_reply_jobs (id TEXT PRIMARY KEY, canvas_id TEXT, thread_id TEXT, message_id TEXT UNIQUE, item_id TEXT,
+      status TEXT, generation INTEGER, error TEXT, created_at INTEGER, responders TEXT, token_hash TEXT, started_at INTEGER, completed_at INTEGER);
+    CREATE TABLE canvas_reply_results (message_id TEXT PRIMARY KEY, results TEXT);
+    CREATE TABLE canvas_reply_authors (message_id TEXT PRIMARY KEY, owner_id TEXT, handle TEXT, name TEXT);
+    CREATE TABLE canvas_related_requests (message_id TEXT PRIMARY KEY, canvas_id TEXT, item_id TEXT);
+  `)
+  const host: CanvasReplyHost = {
+    replyBudget: 18_000_000,
+    canvasSql: () => db,
+    canvasEnabled: () => true,
+    readReplySettings: () => ({ runtime: 'codex', lane: null, model: null, cwd: '/fixture', instructions: 'Review' }),
+    ValidationError, AccountUnavailable,
+    runCodex: async () => { throw new Error('A fixture runner is required') },
+    runClaude: async () => { throw new Error('A fixture runner is required') },
+    canvasRunContext: () => ({ environment: {}, onSpawn: () => {}, release: () => {} }),
+    canvasAgentTools: () => ({ tools: [], feedback: new Map() }),
+    canvasAppliedEdits: () => [],
+    startCanvasTurnMcp: async () => ({ url: 'http://127.0.0.1:1/canvas-turn', close: async () => {} }),
+    readCanvasProducerInputs: () => undefined,
+    canvasReplyLocationContract: {},
+    canvasReplyDecisionContract: {},
+    inheritedCanvasResponders: () => [],
+    canvasRow: id => db.prepare('SELECT * FROM canvases WHERE id=?').get(id) as ReturnType<CanvasReplyHost['canvasRow']>,
+    canvasThread: id => db.prepare('SELECT * FROM canvas_threads WHERE id=?').get(id) as ReturnType<CanvasReplyHost['canvasThread']>,
+    canvasMessage: id => db.prepare('SELECT * FROM canvas_messages WHERE id=?').get(id) as ReturnType<CanvasReplyHost['canvasMessage']>,
+    canvasMessages: id => db.prepare('SELECT id,body FROM canvas_messages WHERE thread_id=?').all(id) as ReturnType<CanvasReplyHost['canvasMessages']>,
+    canvasItem: id => db.prepare('SELECT id,state FROM canvas_items WHERE id=?').get(id) as ReturnType<CanvasReplyHost['canvasItem']>,
+    canvasDoc: () => ({ pages: [] }),
+    canvasPageVersions: () => ({}),
+    canvasImage: () => null,
+    readCanvasImage: async () => { throw new Error('Fixture has no image authority') },
+    threadView: () => ({ anchor: { pageId: 'p', blockId: null, shape: { kind: 'page' } }, anchorRev: 1, crop: null, messages: [] }) as ReturnType<CanvasReplyHost['threadView']>,
+    announceCanvas: () => {},
+    touchCanvas: () => {},
+    canvasHostActive: () => true,
+    canvasHostKey: row => row.host_id,
+    canvasDecisionsPrompt: () => null,
+    parseCanvasReply: source => JSON.parse(source),
+    validateCanvasRelated: () => {},
+    applyCanvasEdits: () => [],
+    recordCanvasDecisions: () => {},
+    canvasResponders(job) {
+      const parsed = JSON.parse(job.responders || '[]') as ReturnType<CanvasReplyHost['canvasResponders']>
+      return parsed.length ? parsed : [{ handle: 'agent', status: 'queued' }]
+    },
+    findOwnerByHandle: () => null,
+    getOwner: () => null,
+    ownerDecision: () => ({ vendor: 'codex', model: null }),
+    ...overrides
+  }
+
+  function worker() {
+    const service = createCanvasReplyService(host)
+    cleanup.push(service.dispose)
+    return service
+  }
+  const first = worker()
+  function enqueue(canvasId: string, messageId: string, body = '@agent 原句') {
+    const threadId = `thread-${messageId}`, itemId = `item-${messageId}`
+    db.prepare("INSERT OR IGNORE INTO canvases VALUES (?,'task','task',1,'Fixture')").run(canvasId)
+    db.prepare("INSERT INTO canvas_threads (id,canvas_id,number) VALUES (?,?,1)").run(threadId, canvasId)
+    db.prepare("INSERT INTO canvas_messages (id,thread_id,author_kind,body,created_at) VALUES (?,?,'user',?,1)").run(messageId, threadId, body)
+    db.prepare("INSERT INTO canvas_items (id,canvas_id,thread_id,message_id,text,state,created_at,updated_at) VALUES (?,?,?,?,?,'open',1,1)").run(itemId, canvasId, threadId, messageId, body)
+    first.queueCanvasMessage(canvasId, messageId, itemId)
+    return { threadId, itemId }
+  }
+  const jobs = () => db.prepare('SELECT status,token_hash,generation,started_at FROM canvas_reply_jobs ORDER BY rowid').all()
+  const replies = () => db.prepare("SELECT id,body FROM canvas_messages WHERE author_kind='agent' ORDER BY rowid").all()
+  return { db, host, first, worker, enqueue, jobs, replies }
+}
+
+it('recovers a durable running job, revokes its proof and replies once from the original words', async () => {
+  const f = fixture()
+  f.enqueue('canvas', 'request')
+  f.db.exec("UPDATE canvas_sessions SET session_id='old-session'; UPDATE canvas_reply_jobs SET status='running',token_hash='old-proof',started_at=22,responders='[]'")
+  f.first.recoverCanvasReplies()
+  expect(f.jobs()).toMatchObject([{ status: 'queued', token_hash: null, started_at: 22 }])
+  const runner = vi.fn(async (options: CanvasRunOptions) => {
+    expect(options).toMatchObject({ explicit: true, canvas: { mcpUrl: 'http://127.0.0.1:1/canvas-turn' }, usage: { purpose: 'canvas.reply', sourceId: 'task' } })
+    expect(options.continueSessionId).toBeUndefined()
+    expect(JSON.parse(options.prompt).requests).toMatchObject([{ messageId: 'request', message: '@agent 原句' }])
+    return answer('收到')
+  })
+  await f.first.drainCanvasReplies(runner)
+  await f.first.drainCanvasReplies(runner)
+  expect(runner).toHaveBeenCalledOnce()
+  expect(f.replies()).toEqual([{ id: 'agent:request', body: '收到' }])
+  expect(f.jobs()).toMatchObject([{ status: 'done', token_hash: null, generation: 2 }])
+})
+
+it('revokes a disposed worker without canceling its recoverable job or publishing its late response', async () => {
+  const f = fixture()
+  f.enqueue('canvas', 'request')
+  let resolveAnswer: ((result: ReturnType<typeof answer>) => void) | undefined
+  let signal: AbortSignal | undefined
+  const pending = f.first.drainCanvasReplies(options => new Promise(resolve => { signal = options.signal; resolveAnswer = resolve }))
+  await vi.waitFor(() => expect(resolveAnswer).toBeDefined())
+  f.first.dispose()
+  expect(signal!.aborted).toBe(true)
+  resolveAnswer!(answer('late'))
+  await pending
+  expect(f.replies()).toEqual([])
+  expect(f.jobs()).toMatchObject([{ status: 'running' }])
+
+  const next = f.worker()
+  next.recoverCanvasReplies()
+  await next.drainCanvasReplies(async () => answer('recovered'))
+  expect(f.replies()).toEqual([{ id: 'agent:request', body: 'recovered' }])
+})
+
+it('runs independent canvases in parallel and never runs two turns on the same canvas', async () => {
+  const f = fixture()
+  f.enqueue('first', 'one')
+  f.enqueue('second', 'two')
+  const turns: Array<{ id: string; finish(): void }> = []
+  const drain = f.first.drainCanvasReplies(options => new Promise(resolve => {
+    turns.push({ id: JSON.parse(options.prompt).requests[0].messageId, finish: () => resolve(answer('done')) })
+  }))
+  await vi.waitFor(() => expect(turns.map(turn => turn.id)).toEqual(['one', 'two']))
+  f.enqueue('second', 'three')
+  expect(turns).toHaveLength(2)
+  turns[1].finish()
+  await vi.waitFor(() => expect(turns.at(-1)?.id).toBe('three'))
+  turns[0].finish()
+  turns[2].finish()
+  await drain
+  expect(f.replies()).toHaveLength(3)
+})
+
+it('stages only verified canvas images, deduplicates attachments and cleans staged files', async () => {
+  const image = { sha256: 'a'.repeat(64), mime: 'image/png' as const, width: 1, height: 1, bytes: 3 }
+  const doc: CanvasDoc = { pages: [{ id: 'page', title: 'A page', blocks: [
+    { id: 'first', nature: 'source', image }, { id: 'second', nature: 'source', image }
+  ] }] }
+  const { host } = fixture({
+    canvasImage: (canvasId, hash) => canvasId === 'allowed' && hash === image.sha256 ? image : null,
+    readCanvasImage: async () => ({ sha256: image.sha256, mimeType: image.mime, dataBase64: 'YWJj', size: 'full' })
+  })
+  const { prepareCanvasImages } = createCanvasImageStager(host)
+  await expect(prepareCanvasImages(canvas('foreign'), doc, [])).rejects.toThrow('Image does not belong to this canvas')
+  const staged = await prepareCanvasImages(canvas('allowed'), doc, [])
+  try {
+    expect(staged.images).toHaveLength(1)
+    expect(staged.references.map(reference => reference.attachment)).toEqual([1, 1])
+    expect(existsSync(staged.images[0])).toBe(true)
+  } finally { staged.dispose() }
+  expect(existsSync(staged.images[0])).toBe(false)
+})

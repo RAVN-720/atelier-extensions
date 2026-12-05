@@ -1,0 +1,22 @@
+{
+  "name": "atelier-github-pr",
+  "version": "1.1.1",
+  "description": "GitHub pull request and Preview status provider for Atelier",
+  "private": true,
+  "main": "./index.cjs",
+  "engines": {
+    "atelier": "1.7.0"
+  },
+  "contributes": {
+    "pullRequestStatusProviders": [
+      "github"
+    ]
+  },
+  "files": [
+    "index.cjs",
+    "README.md"
+  ],
+  "scripts": {
+    "test": "node --test *.test.cjs"
+  }
+}

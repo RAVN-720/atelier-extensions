@@ -1,0 +1,24 @@
+{
+  "name": "atelier-testflight",
+  "version": "1.0.0",
+  "description": "Read-only TestFlight build verification for Atelier",
+  "private": true,
+  "main": "./index.cjs",
+  "engines": {
+    "atelier": "1.2.0"
+  },
+  "contributes": {
+    "deploymentVerifiers": [
+      "testflight"
+    ]
+  },
+  "files": [
+    "README.md",
+    "apple-reader.cjs",
+    "index.cjs"
+  ],
+  "scripts": {
+    "test": "node --test *.test.cjs",
+    "test:pack": "node --test pack-smoke.cjs"
+  }
+}

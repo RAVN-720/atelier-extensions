@@ -1,0 +1,23 @@
+{
+  "name": "atelier-linear-release",
+  "version": "1.0.0",
+  "description": "Scoped Linear release transport for Atelier",
+  "private": true,
+  "main": "./index.cjs",
+  "engines": {
+    "atelier": "1.5.0"
+  },
+  "contributes": {
+    "releaseTrackerProviders": [
+      "linear"
+    ]
+  },
+  "files": [
+    "README.md",
+    "index.cjs"
+  ],
+  "scripts": {
+    "test": "node --test *.test.cjs",
+    "test:pack": "node --test pack-smoke.cjs"
+  }
+}

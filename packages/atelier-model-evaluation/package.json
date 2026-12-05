@@ -1,0 +1,29 @@
+{
+  "name": "atelier-model-evaluation",
+  "displayName": "Model Evaluation",
+  "version": "1.0.1",
+  "private": true,
+  "type": "commonjs",
+  "main": "./index.cjs",
+  "scripts": {
+    "build": "esbuild src/index.ts --bundle --platform=node --format=cjs --target=node22 --preserve-symlinks --outfile=index.cjs",
+    "test:integration": "vitest run --config vitest.integration.config.mts"
+  },
+  "engines": {
+    "node": ">=22.13.0",
+    "atelier": "1.14.0"
+  },
+  "contributes": {
+    "features": [
+      "model-evaluation"
+    ]
+  },
+  "files": [
+    "index.cjs",
+    "README.md"
+  ],
+  "devDependencies": {
+    "esbuild": "^0.25.12",
+    "vitest": "^4.1.11"
+  }
+}

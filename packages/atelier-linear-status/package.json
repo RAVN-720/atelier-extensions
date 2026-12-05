@@ -1,0 +1,23 @@
+{
+  "name": "atelier-linear-status",
+  "version": "1.0.0",
+  "description": "Read-only Linear badge status provider for Atelier",
+  "private": true,
+  "main": "./index.cjs",
+  "engines": {
+    "atelier": "1.4.0"
+  },
+  "contributes": {
+    "quickLinkStatusProviders": [
+      "linear"
+    ]
+  },
+  "files": [
+    "README.md",
+    "index.cjs"
+  ],
+  "scripts": {
+    "test": "node --test *.test.cjs",
+    "test:pack": "node --test pack-smoke.cjs"
+  }
+}

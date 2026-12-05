@@ -1,0 +1,189 @@
+/**
+ * Timeboxing's maintained rules: settings defaults, classification, fragment
+ * estimates and due windows, and estimate learning. Pure and shared by
+ * the daemon and clients. Reference: docs/timeboxing.md.
+ */
+import type { ClassSource, FragmentDue, WorkClass } from './contracts/timebox'
+import { DAY_MS } from './timebox-time'
+
+// ─── Settings ────────────────────────────────────────────────────────────────
+
+export interface TimeboxSettings {
+  /** Minutes of day. */
+  workStart: number
+  workEnd: number
+  /** The movable lunch break; null when the user turns it off. */
+  lunchStart: number | null
+  lunchEnd: number | null
+  /** Gap before every focus or fragment block that follows another block. */
+  bufferMinutes: number
+  /** Focus work longer than this is split into parts of at most this length. */
+  splitMinutes: number
+  /** The add planner puts a 休息 after more than this many minutes of continuous work. */
+  restAfterMinutes: number
+  /** Length of that 休息; it replaces the buffer before the next block. */
+  restMinutes: number
+}
+
+export const DEFAULT_TIMEBOX_SETTINGS: TimeboxSettings = Object.freeze({
+  workStart: 9 * 60 + 30,
+  workEnd: 18 * 60 + 30,
+  lunchStart: 12 * 60 + 10,
+  lunchEnd: 13 * 60,
+  bufferMinutes: 10,
+  splitMinutes: 90,
+  restAfterMinutes: 120,
+  restMinutes: 15
+})
+
+/** Fragments due 「上午前」 must end by this minute of day. */
+export const MORNING_END = 12 * 60
+
+/** Validates a settings patch; returns the merged settings or throws a Chinese message. */
+export function mergeTimeboxSettings(current: TimeboxSettings, patch: Partial<TimeboxSettings>): TimeboxSettings {
+  const allowed = Object.keys(DEFAULT_TIMEBOX_SETTINGS)
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new Error('時間盒設定格式不正確。')
+  if (Object.keys(patch).some(key => !allowed.includes(key))) throw new Error('時間盒設定含有不支援的欄位。')
+  const next = { ...current, ...patch }
+  const minute = (value: unknown) => Number.isInteger(value) && (value as number) >= 0 && (value as number) <= 24 * 60
+  if (!minute(next.workStart) || !minute(next.workEnd) || next.workStart >= next.workEnd) throw new Error('工作時間要是同一天內的開始與結束（分鐘）。')
+  if ((next.lunchStart === null) !== (next.lunchEnd === null)) throw new Error('午休的開始與結束要一起設定或一起關閉。')
+  if (next.lunchStart !== null && (!minute(next.lunchStart) || !minute(next.lunchEnd) || next.lunchStart >= next.lunchEnd!)) throw new Error('午休時間不正確。')
+  if (!Number.isInteger(next.bufferMinutes) || next.bufferMinutes < 0 || next.bufferMinutes > 60) throw new Error('緩衝要是 0–60 分。')
+  if (!Number.isInteger(next.splitMinutes) || next.splitMinutes < 15 || next.splitMinutes > 240) throw new Error('拆分門檻要是 15–240 分。')
+  if (!Number.isInteger(next.restAfterMinutes) || next.restAfterMinutes < 30 || next.restAfterMinutes > 480) throw new Error('連續工作多久要休息，要是 30–480 分。')
+  if (!Number.isInteger(next.restMinutes) || next.restMinutes < 5 || next.restMinutes > 60) throw new Error('休息要是 5–60 分。')
+  return next
+}
+
+// ─── Minutes ─────────────────────────────────────────────────────────────────
+
+export const round5 = (minutes: number) => Math.max(5, Math.round(minutes / 5) * 5)
+
+/** 120 → [60, 60]; 200 → [65, 65, 70]. Parts are multiples of 5 and sum to the rounded total. */
+export function splitFocusMinutes(minutes: number, splitMinutes: number): number[] {
+  const total = round5(minutes)
+  if (total <= splitMinutes) return [total]
+  const count = Math.ceil(total / splitMinutes)
+  const base = Math.floor(total / count / 5) * 5
+  const parts = Array.from({ length: count }, () => base)
+  let rest = total - base * count
+  for (let index = count - 1; rest > 0; index = (index - 1 + count) % count) { parts[index] += 5; rest -= 5 }
+  return parts
+}
+
+/** Default focus estimate from the task's complexity level (1–5). */
+export function defaultFocusEstimate(complexityLevel: number | null | undefined): number {
+  const byLevel: Record<number, number> = { 1: 30, 2: 45, 3: 60, 4: 90, 5: 120 }
+  return byLevel[Math.round(complexityLevel ?? 0)] ?? 60
+}
+
+// ─── Fragments ───────────────────────────────────────────────────────────────
+
+/** What the user does in a fragment; each kind has its own learnable estimate. */
+export type FragmentKind = 'question' | 'review' | 'uat' | 'approval'
+
+export const FRAGMENT_ESTIMATES: Readonly<Record<FragmentKind, number>> = Object.freeze({ question: 5, review: 15, uat: 20, approval: 5 })
+
+/** A human stage's kind from its node name: UAT/驗收/驗證 → uat; review/審查/審核/檢查 → review; else approval. */
+export function humanStageKind(nodeName: string): FragmentKind {
+  if (/uat|驗收|驗證|試用|verify/i.test(nodeName)) return 'uat'
+  if (/review|審查|審核|檢查|看過/i.test(nodeName)) return 'review'
+  return 'approval'
+}
+
+export const fragmentKindKey = (kind: FragmentKind) => `fragment:${kind}`
+
+/** Waiting this long makes a fragment due 「上午前」. */
+export const FRAGMENT_MORNING_AFTER_MS = DAY_MS
+
+/** Blocking questions and anything waiting ≥ 24 h are due 上午前; everything else 今天內. */
+export function fragmentDue(input: { blocking: boolean; waitingSince: number }, now: number): FragmentDue {
+  return input.blocking || now - input.waitingSince >= FRAGMENT_MORNING_AFTER_MS ? 'morning' : 'today'
+}
+
+// ─── Classification ──────────────────────────────────────────────────────────
+
+/** The user's own chat messages on a task in the last week that make it 「邊做邊調」. */
+export const USER_STEERING_MIN_MESSAGES = 5
+export const USER_STEERING_WINDOW_MS = 7 * DAY_MS
+/** Matching overrides on the same kind of work before they become the rule for it. */
+export const KIND_OVERRIDE_MIN = 2
+
+export interface WorkFacts {
+  itemId: string
+  kindKey: string
+  title: string
+  hasWorkflow: boolean
+  /** The bound workflow has finished at least one task whose work agents did. */
+  workflowAutomated: boolean
+  /** The user's own messages in the task's chats within USER_STEERING_WINDOW_MS. */
+  userSteeringMessages: number
+  /** The task has chats an agent worked in. */
+  hasAgentChat: boolean
+}
+
+export interface ClassDecision {
+  workClass: WorkClass
+  source: ClassSource
+  /** Plain reason shown on focus candidates; null for fragments. */
+  reason: string | null
+}
+
+export type ClassRuleOutcome =
+  | { settled: true; decision: ClassDecision }
+  /** The rules cannot tell; ask Jev, and use `fallback` when Jev is unavailable. */
+  | { settled: false; fallback: ClassDecision }
+
+export const CLASS_REASONS = Object.freeze({
+  userFocus: '你指定為專注工作',
+  userFragment: '你指定為零碎工作',
+  steering: '要你跟 AI 邊做邊調',
+  kindFocus: '你把同類工作設為專注工作',
+  notAutomated: 'Atelier 還沒自動做過這類工作',
+  noWorkflow: '沒有工作流程，要你親自做',
+  undecided: '規則判斷不了，先當專注工作',
+  jevFocus: 'Jev 判斷要你親自投入'
+})
+
+/**
+ * The user's override wins; then the rules; unsettled cases go to Jev. Regular
+ * workflow-run development work is a fragment: the user only reviews it.
+ */
+export function classifyWork(facts: WorkFacts, override: WorkClass | null, kindOverrides: { focus: number; fragment: number }): ClassRuleOutcome {
+  const settled = (workClass: WorkClass, source: ClassSource, reason: string | null): ClassRuleOutcome => ({ settled: true, decision: { workClass, source, reason: workClass === 'focus' ? reason : null } })
+  if (override) return settled(override, 'user', override === 'focus' ? CLASS_REASONS.userFocus : CLASS_REASONS.userFragment)
+  if (facts.userSteeringMessages >= USER_STEERING_MIN_MESSAGES) return settled('focus', 'rule', CLASS_REASONS.steering)
+  if (kindOverrides.focus >= KIND_OVERRIDE_MIN && kindOverrides.fragment === 0) return settled('focus', 'rule', CLASS_REASONS.kindFocus)
+  if (kindOverrides.fragment >= KIND_OVERRIDE_MIN && kindOverrides.focus === 0) return settled('fragment', 'rule', null)
+  if (facts.hasWorkflow) return facts.workflowAutomated ? settled('fragment', 'rule', null) : settled('focus', 'rule', CLASS_REASONS.notAutomated)
+  if (!facts.hasAgentChat) return settled('focus', 'rule', CLASS_REASONS.noWorkflow)
+  return { settled: false, fallback: { workClass: 'focus', source: 'rule', reason: CLASS_REASONS.undecided } }
+}
+
+/** Kind of work for estimate learning and kind overrides. */
+export const taskKindKey = (projectId: string | null, workflowId: string | null) => `task:${projectId ?? 'none'}:${workflowId ?? 'none'}`
+export const FREE_KIND_KEY = 'free'
+
+// ─── Estimate learning ───────────────────────────────────────────────────────
+
+export const LEARNING_MIN_RECORDS = 3
+export const LEARNING_RECENT_RECORDS = 10
+export const LEARNING_SHRINK_AT = 0.85
+
+export interface DurationRecord { estimateMinutes: number; actualMinutes: number }
+
+/** With ≥3 records whose median actual/estimate is ≤ 0.85, shrink the estimate (rounded to 5). Records are newest first. */
+export function learnedEstimate(estimateMinutes: number, records: readonly DurationRecord[]): { estimateMinutes: number; note: string | null } {
+  const ratios = records.slice(0, LEARNING_RECENT_RECORDS)
+    .filter(record => record.estimateMinutes > 0 && record.actualMinutes >= 0)
+    .map(record => record.actualMinutes / record.estimateMinutes)
+    .sort((a, b) => a - b)
+  if (ratios.length < LEARNING_MIN_RECORDS) return { estimateMinutes, note: null }
+  const middle = Math.floor(ratios.length / 2)
+  const median = ratios.length % 2 ? ratios[middle] : (ratios[middle - 1] + ratios[middle]) / 2
+  if (median > LEARNING_SHRINK_AT) return { estimateMinutes, note: null }
+  const shrunk = round5(estimateMinutes * median)
+  if (shrunk >= estimateMinutes) return { estimateMinutes, note: null }
+  return { estimateMinutes: shrunk, note: `這類工作通常比預估快 ${Math.round((1 - median) * 100)}%` }
+}

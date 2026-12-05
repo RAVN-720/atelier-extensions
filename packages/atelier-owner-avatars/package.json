@@ -1,0 +1,27 @@
+{
+  "name": "atelier-owner-avatars",
+  "version": "1.1.0",
+  "displayName": "Owner Avatars",
+  "description": "Owner avatar generation, prepared artwork and user-selected replacement for Atelier",
+  "private": true,
+  "main": "./index.cjs",
+  "engines": {
+    "node": ">=22.13.0",
+    "atelier": "^1.17.0"
+  },
+  "contributes": {
+    "features": [
+      "owner-avatars"
+    ]
+  },
+  "files": [
+    "index.cjs",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "esbuild src/index.ts --bundle --platform=node --target=node22 --format=cjs --outfile=index.cjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.12"
+  }
+}

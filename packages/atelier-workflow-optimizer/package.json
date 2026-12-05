@@ -1,0 +1,58 @@
+{
+  "name": "atelier-workflow-optimizer",
+  "displayName": "Workflow Optimizer",
+  "description": "Propose workflow prompt changes from held edits and AI model answers",
+  "private": true,
+  "version": "1.1.2",
+  "type": "commonjs",
+  "main": "./index.cjs",
+  "engines": {
+    "node": ">=22.13.0",
+    "atelier": "1.15.0"
+  },
+  "contributes": {
+    "features": [
+      "workflow-optimizer"
+    ],
+    "views": [
+      {
+        "id": "atelier-workflow-optimizer.prompt-editor",
+        "title": "提示詞編輯",
+        "script": "./dist/prompt-view.js",
+        "style": "./dist/prompt-view.css",
+        "procedures": [
+          "workflowPrompt.view",
+          "workflowPrompt.decide",
+          "workflowPrompt.saveDraft",
+          "workflowPrompt.discardDraft",
+          "workflowPrompt.optimize",
+          "workflowPrompt.applyProposal",
+          "workflowPrompt.dismissProposal",
+          "workflowPrompt.seeDropped",
+          "workflowPrompt.undo"
+        ]
+      }
+    ]
+  },
+  "files": [
+    "index.cjs",
+    "dist/prompt-view.js",
+    "dist/prompt-view.css",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "vitest run --maxWorkers=1",
+    "test:view": "vitest run --config vitest.view.config.mts"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.9.3",
+    "vitest": "^4.1.11",
+    "esbuild": "^0.25.12",
+    "lucide-react": "^0.577.0",
+    "react": "19.2.8",
+    "react-aria-components": "^1.13.0",
+    "react-dom": "19.2.8"
+  }
+}

@@ -1,0 +1,360 @@
+import { existsSync, statfsSync } from 'node:fs'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import { join } from 'node:path'
+import { randomUUID } from 'node:crypto'
+import type { ArtifactPruneSummary, DiskCleanupHost, DiskCleanupRecord, DiskCleanupStatus, DiskSample, DiskCleanupOutcome } from './host'
+import { migrateDiskCleanup } from './migration'
+
+export type { ArtifactPruneSummary, DiskCleanupHost } from './host'
+
+export const DISK_CLEANUP_THRESHOLD_PERCENT = 90
+export const DISK_POLL_MS = 5 * 60_000
+export const PRUNE_INTERVAL_MS = 30 * 60_000
+export const SETTLE_GRACE_MS = 10 * 60_000
+export const COOLDOWN_MS = 6 * 3_600_000
+export const ESCALATION_POINTS = 3
+export const MAX_TASKS_PER_DAY = 4
+export const SKILL_PATH = '~/.codex/skills/disk-space-recovery/SKILL.md'
+export const meaningfulFreedBytes = (total: number) => Math.max(2 * 1024 ** 3, total * 0.01)
+
+export interface DiskCleanupDeps {
+  prune: () => Promise<ArtifactPruneSummary | null>
+  statfs: (path: string) => { blocks: number; bavail: number; bsize: number }
+  path: () => string
+  now: () => number
+  createTask: (input: { title: string; notes: string }) => string
+  close: (taskId: string, summary: string) => void
+  notify: (record: DiskCleanupRecord, title: string, message: string) => void
+  log: (message: string, detail?: unknown) => void
+}
+interface State {
+  enabled: number; last_sample_at: number | null; last_path: string | null; last_total_bytes: number | null
+  last_available_bytes: number | null; last_used_percent: number | null; last_simulated: number | null; last_below_at: number | null
+}
+interface Run {
+  rowid: number; id: string; kind: 'task' | 'notice'; task_id: string | null; triggered_at: number; path: string
+  total_bytes: number; available_bytes: number; used_percent: number; baseline_available_bytes: number | null
+  latest_used_percent: number | null; status: 'open' | 'closed'; outcome: DiskCleanupOutcome | null
+  finished_at: number | null; freed_bytes: number | null; final_used_percent: number | null; simulated: number; chat_failed?: number
+}
+const record = (r: Run): DiskCleanupRecord => ({ id: r.id, kind: r.kind, taskId: r.task_id, triggeredAt: r.triggered_at,
+  usedPercent: r.used_percent, availableBytes: r.available_bytes, totalBytes: r.total_bytes, status: r.status,
+  outcome: r.outcome, finishedAt: r.finished_at, freedBytes: r.freed_bytes, finalUsedPercent: r.final_used_percent,
+  chatFailed: !!r.chat_failed, simulated: !!r.simulated })
+const gb = (bytes: number) => (bytes / 1e9).toFixed(1)
+const time = (at: number) => new Date(at).toLocaleString('zh-TW', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false })
+const titleFor = (sample: DiskSample) => `磁碟清理：使用率 ${Math.round(sample.usedPercent)}%`
+const reading = (s: DiskSample) => `最新量測：${time(s.at)} 使用率 ${Math.round(s.usedPercent)}%，可用 ${gb(s.availableBytes)} GB。`
+function notesFor(s: DiskSample, pruned?: ArtifactPruneSummary | null): string {
+  const skippedExtensions = [['artifact-retention', '建置產物清理'], ['worktree-caches', '工作目錄快取清理'], ['agent-outputs', '代理輸出封存']]
+    .filter(([key]) => pruned?.skipped[key] === 'extension-unavailable').map(([, label]) => label)
+  let retention = ''
+  if (s.simulated) retention = '模擬量測未執行自動清理。'
+  else if (pruned) retention = skippedExtensions.length
+    ? `本輪自動保留作業回報釋出 ${gb(pruned.freedBytes)} GB。${skippedExtensions.join('、')}擴充未啟用，已略過。`
+    : `Atelier 已先自動清理舊的 daemon 發布版本、TestFlight 建置、CI 工作目錄，已結束任務工作目錄裡可重建的依賴與快取，已結束、閒置且已完整推送的整個工作目錄${pruned.failures?.['agent-outputs'] ? '' : '，以及已結束且超過 14 天的代理輸出檔（先封存到 B2）'}，釋出 ${gb(pruned.freedBytes)} GB。`
+  return `Atelier 偵測到這台主機的資料磁碟使用率達 ${Math.round(s.usedPercent)}%（門檻 90%）${s.simulated ? '（模擬量測，用於驗證）' : ''}。
+量測時間 ${time(s.at)}：Atelier 資料夾所在磁碟（${s.path}）總容量 ${gb(s.totalBytes)} GB，可用 ${gb(s.availableBytes)} GB。
+
+請依 ${SKILL_PATH} 處理：先手動執行既有的 task-cache-recycler，看它的報告；仍不足再做有範圍的診斷，只清確認可重建、而且沒有在使用的資料。
+
+${retention}這些由 Atelier 自己管理，請不要手動刪除。${pruned?.failures?.['agent-outputs'] ? '\n代理輸出封存失敗，來源檔仍保留；請查看封存報告並修復封存流程。' : ''}
+
+使用者開啟自動清理時已授權：確認可重建且未使用的資料可以直接清，不必先問。原始碼、未提交的工作、對話與帳號資料、憑證、Simulator 資料和備份一律不動。
+
+不要等使用者回覆；不確定的項目跳過，列在最後的報告。最後用繁體中文回報：各大類的大小、實際清掉哪些類別、清理前後的 df 可用空間、沒處理的項目與原因。對話結束 10 分鐘後，Atelier 會自己量測結果並關閉這個任務。
+
+${reading(s)}`
+}
+const runChild = promisify(execFile)
+export function combinePruneSummaries(...summaries: Array<ArtifactPruneSummary | null>): ArtifactPruneSummary | null {
+  const available = summaries.filter((summary): summary is ArtifactPruneSummary => summary !== null)
+  if (!available.length) return null
+  return available.reduce((total, summary) => ({ freedBytes: total.freedBytes + summary.freedBytes, deleted: total.deleted + summary.deleted, skipped: { ...total.skipped, ...summary.skipped },
+    ...(total.failures || summary.failures ? { failures: { ...total.failures, ...summary.failures } } : {}) }), { freedBytes: 0, deleted: 0, skipped: {} })
+}
+
+export function sampleDisk(deps: Pick<DiskCleanupDeps, 'statfs' | 'path' | 'now'>, simulateUsedPercent?: number): DiskSample {
+  validateSimulation(simulateUsedPercent)
+  const path = deps.path(), { blocks, bavail, bsize } = deps.statfs(path)
+  if (![blocks, bavail, bsize].every(Number.isFinite) || blocks <= 0 || bsize <= 0 || bavail < 0 || bavail > blocks
+    || !Number.isSafeInteger(blocks * bsize)) throw new Error('Invalid disk capacity sample')
+  const totalBytes = blocks * bsize
+  return { at: deps.now(), path, totalBytes,
+    availableBytes: simulateUsedPercent == null ? bavail * bsize : Math.round(totalBytes * (1 - simulateUsedPercent / 100)),
+    usedPercent: simulateUsedPercent ?? ((blocks - bavail) / blocks * 100), ...(simulateUsedPercent == null ? {} : { simulated: true }) }
+}
+function validateSimulation(value?: number): void {
+  if (value !== undefined && (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > 100)) throw new TypeError('模擬使用率必須介於 0 到 100。')
+}
+function noticeText(r: Pick<Run, 'outcome' | 'used_percent' | 'available_bytes'>): { title: string; message: string } {
+  return r.outcome === 'cap' ? { title: '磁碟清理已達今日上限', message: `24 小時內已開 4 次清理任務，使用率仍 ${Math.round(r.used_percent)}%。暫停自動清理，請查看最近一次的清理結果。` }
+    : { title: '磁碟清理沒有釋出空間', message: `使用率 ${Math.round(r.used_percent)}%，剩 ${gb(r.available_bytes)} GB。上次清理找不到可安全刪除的資料，暫不再自動開清理任務；冷卻 6 小時後，使用率降回 90% 以下再升高、或再升高 3 個百分點時會再試。` }
+}
+function measured(run: Run, sample: DiskSample) {
+  const base = run.baseline_available_bytes ?? run.available_bytes, freed = sample.availableBytes - base
+  const outcome: DiskCleanupOutcome = freed >= meaningfulFreedBytes(sample.totalBytes) ? 'freed'
+    : sample.usedPercent < DISK_CLEANUP_THRESHOLD_PERCENT ? 'below_threshold' : 'nothing_freed'
+  const summary = outcome === 'freed'
+    ? `清理完成：可用空間 ${gb(base)} GB → ${gb(sample.availableBytes)} GB（釋出 ${gb(freed)} GB），使用率 ${Math.round(100 - base / run.total_bytes * 100)}% → ${Math.round(sample.usedPercent)}%。`
+    : outcome === 'below_threshold'
+      ? `清理結束：使用率 ${Math.round(run.used_percent)}% → ${Math.round(sample.usedPercent)}%，已低於 90% 門檻（可用 ${gb(run.available_bytes)} GB → ${gb(sample.availableBytes)} GB）。清理對話開始後的變化 ${freed >= 0 ? '+' : ''}${gb(freed)} GB。`
+      : `清理結束，但沒有釋出明顯空間（${freed >= 0 ? '+' : ''}${gb(freed)} GB）。使用率 ${Math.round(sample.usedPercent)}%。`
+  return { freed, outcome, summary }
+}
+
+/** The host provides its existing task operations and current SQLite connection. */
+export function createDiskCleanupService(host: DiskCleanupHost) {
+  const sql = host.db
+  const state = () => sql().prepare('SELECT * FROM disk_cleanup_state WHERE id=1').get() as State
+  const latestTask = () => sql().prepare("SELECT rowid,* FROM disk_cleanup_runs WHERE kind='task' ORDER BY rowid DESC LIMIT 1").get() as Run | undefined
+  async function pruneBeforeCleanup(): Promise<ArtifactPruneSummary | null> {
+    const artifacts = await pruneArtifactRoots()
+    const worktrees = await host.pruneWorktrees()
+    const outputs = await host.archiveAgentOutputs()
+    return combinePruneSummaries(artifacts, worktrees, outputs)
+  }
+
+  const pruneErrors = new Set<string>()
+  async function pruneArtifactRoots(): Promise<ArtifactPruneSummary | null> {
+    try {
+      const repo = host.sourceRepository()
+      if (!repo || !existsSync(join(repo, 'scripts/artifact-retention.mjs'))) throw new Error('Artifact retention script unavailable')
+      const liveCommit = host.bundleCommit()
+      const { stdout } = await (host.runChild ?? runChild)(process.execPath, [join(repo, 'scripts/artifact-retention.mjs'), '--json', '--data', host.dataPath(), '--repo', repo,
+        ...(liveCommit ? ['--live-commit', liveCommit] : [])], {
+        env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, timeout: 20 * 60_000, maxBuffer: 16 * 1024 ** 2
+      })
+      const report = JSON.parse(stdout.trim().split('\n').at(-1) ?? '') as {
+        freedBytes: number; domains: Record<string, { status: string; reason?: string; deleted: unknown[] }>
+      }
+      if (!Number.isFinite(report.freedBytes) || report.freedBytes < 0 || !report.domains || typeof report.domains !== 'object' || Array.isArray(report.domains)) throw new Error('Invalid artifact retention report')
+      const summary: ArtifactPruneSummary = { freedBytes: report.freedBytes, deleted: 0, skipped: {} }
+      for (const [domain, result] of Object.entries(report.domains)) {
+        if (!Array.isArray(result.deleted)) throw new Error('Invalid artifact retention report')
+        summary.deleted += result.deleted.length
+        if (result.status === 'skipped') summary.skipped[domain] = result.reason ?? 'unknown'
+      }
+      return summary
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      if (!pruneErrors.has(message)) { pruneErrors.add(message); console.warn('[disk-cleanup]', 'artifact prune failed', message) }
+      return null
+    }
+  }
+  function recordSample(sample: DiskSample): void {
+    sql().prepare(`UPDATE disk_cleanup_state SET last_sample_at=?,last_path=?,last_total_bytes=?,last_available_bytes=?,last_used_percent=?,last_simulated=?,last_below_at=CASE WHEN ?<90 THEN ? ELSE last_below_at END WHERE id=1`)
+      .run(sample.at, sample.path, sample.totalBytes, sample.availableBytes, sample.usedPercent, Number(!!sample.simulated), sample.usedPercent, sample.at)
+  }
+  const defaults: DiskCleanupDeps = {
+    statfs: statfsSync, path: host.dataPath, now: Date.now, createTask: host.createTask, prune: pruneBeforeCleanup,
+    close: host.closeTask, notify: host.notify,
+    log: (message, detail) => console.info('[disk-cleanup]', message, detail ?? '')
+  }
+  function taskChats(taskId: string): Array<{ id: string; rail_state: string | null }> {
+    return sql().prepare('SELECT id,rail_state FROM conversations WHERE task_id=? AND task_record_id IS NULL').all(taskId) as Array<{ id: string; rail_state: string | null }>
+  }
+  /** A cleared rail item is presentation only; the latest durable outcome still guards completion. */
+  function latestTurnState(conversationId: string): { interrupted_at: number | null; failed: number } | undefined {
+    return sql().prepare(`SELECT t.interrupted_at, EXISTS(SELECT 1 FROM token_usage_events u WHERE u.source='chat' AND u.ref_id=t.draft_message_id AND u.status='failed') AS failed
+      FROM chat_turns t WHERE t.conversation_id=? ORDER BY t.started_at DESC,t.rowid DESC LIMIT 1`).get(conversationId) as { interrupted_at: number | null; failed: number } | undefined
+  }
+  function getDiskCleanupStatus(): DiskCleanupStatus {
+    const s = state()
+    const rows = sql().prepare('SELECT * FROM disk_cleanup_runs ORDER BY rowid DESC LIMIT 20').all() as Run[]
+    return { enabled: !!s.enabled, thresholdPercent: DISK_CLEANUP_THRESHOLD_PERCENT,
+      lastSample: s.last_sample_at == null ? null : { at: s.last_sample_at, path: s.last_path!, totalBytes: s.last_total_bytes!, availableBytes: s.last_available_bytes!, usedPercent: s.last_used_percent!, ...(s.last_simulated ? { simulated: true } : {}) },
+      records: rows.map(r => record({ ...r, chat_failed: Number(r.status === 'open' && !!r.task_id && taskChats(r.task_id).some(c => c.rail_state === 'failed' || latestTurnState(c.id)?.failed)) })) }
+  }
+  function saveDiskCleanupSettings(input: { enabled: boolean }): DiskCleanupStatus {
+    if (!input || typeof input.enabled !== 'boolean' || Object.keys(input).some(key => key !== 'enabled')) throw new TypeError('自動清理開關必須是布林值。')
+    sql().prepare('UPDATE disk_cleanup_state SET enabled=?,enabled_changed_at=? WHERE id=1').run(Number(input.enabled), Date.now())
+    console.info('[disk-cleanup]', `enabled=${input.enabled}`)
+    return getDiskCleanupStatus()
+  }
+  function diskCleanupAttention(): { key: string; version: string; taskId: string | null; title: string; message: string } | null {
+    const s = state()
+    if (!s.enabled) return null
+    const last = latestTask()
+    if (!last) return null
+    const notice = sql().prepare("SELECT rowid,* FROM disk_cleanup_runs WHERE kind='notice' AND rowid>? ORDER BY rowid DESC LIMIT 1").get(last.rowid) as Run | undefined
+    if (!notice || (s.last_below_at != null && s.last_below_at >= notice.triggered_at)) return null
+    return { key: `disk-cleanup:${notice.id}`, version: 'v1', taskId: notice.task_id, ...noticeText(notice) }
+  }
+  function finish(run: Run, sample: DiskSample, outcome: DiskCleanupOutcome): void {
+    sql().prepare(`UPDATE disk_cleanup_runs SET status='closed',outcome=?,finished_at=?,final_available_bytes=?,final_used_percent=?,freed_bytes=? WHERE id=? AND status='open'`)
+      .run(outcome, sample.at, sample.availableBytes, sample.usedPercent, measured(run, sample).freed, run.id)
+  }
+  function insertRun(kind: 'task' | 'notice', taskId: string | null, sample: DiskSample, outcome: DiskCleanupOutcome | null): Run {
+    const id = randomUUID()
+    sql().prepare(`INSERT INTO disk_cleanup_runs(id,kind,task_id,triggered_at,path,total_bytes,available_bytes,used_percent,baseline_available_bytes,latest_at,latest_available_bytes,latest_used_percent,status,outcome,finished_at,simulated)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(id, kind, taskId, sample.at, sample.path, sample.totalBytes, sample.availableBytes, sample.usedPercent,
+      sample.availableBytes, sample.at, sample.availableBytes, sample.usedPercent, kind === 'task' ? 'open' : 'closed', outcome, kind === 'notice' ? sample.at : null, Number(!!sample.simulated))
+    return sql().prepare('SELECT rowid,* FROM disk_cleanup_runs WHERE id=?').get(id) as Run
+  }
+  /** Synchronous database decisions plus a shared guard; the partial index guards other processes too. */
+  function createDiskCleanupMonitor(overrides: Partial<DiskCleanupDeps> = {}) {
+    const deps = { ...defaults, ...overrides }
+    let running = false
+    let lastPruneAt: number | undefined
+    const sampleErrors = new Set<string>()
+    const log = (decision: string, s: DiskSample, r: Run) => deps.log(JSON.stringify({ decision, usedPercent: s.usedPercent, availableBytes: s.availableBytes, runId: r.id, taskId: r.task_id }))
+    return async (options: { simulateUsedPercent?: number } = {}): Promise<DiskCleanupStatus> => {
+      validateSimulation(options.simulateUsedPercent)
+      if (running || !state().enabled) return getDiskCleanupStatus()
+      running = true
+      try {
+        let sample: DiskSample
+        try { sample = sampleDisk(deps, options.simulateUsedPercent) }
+        catch (error) {
+          const message = error instanceof Error ? error.message : String(error)
+          if (!sampleErrors.has(message)) { sampleErrors.add(message); deps.log('sample failed', message) }
+          return getDiskCleanupStatus()
+        }
+        recordSample(sample)
+        const open = sql().prepare("SELECT rowid,* FROM disk_cleanup_runs WHERE status='open' AND kind='task'").get() as Run | undefined
+        if (open) {
+          const task = host.readTask(open.task_id!)
+          if (!task || task.status === 'canceled') {
+            sql().transaction(() => finish(open, sample, task ? 'canceled' : 'deleted'))()
+            log(task ? 'canceled' : 'deleted', sample, open)
+          } else {
+            const chats = taskChats(task.id)
+            const turns = sql().prepare(`SELECT COUNT(*) AS count, SUM(t.completed_at IS NULL) AS running, MAX(t.completed_at) AS completed
+              FROM chat_turns t JOIN conversations c ON c.id=t.conversation_id WHERE c.task_id=? AND c.task_record_id IS NULL`)
+              .get(task.id) as { count: number; running: number; completed: number | null }
+            const settled = !task.workflowId && chats.length > 0 && turns.count > 0 && !turns.running && turns.completed != null
+              && turns.completed + SETTLE_GRACE_MS <= sample.at
+              && chats.every(chat => {
+                const latest = latestTurnState(chat.id)
+                return !['running', 'awaiting_user', 'failed'].includes(chat.rail_state ?? '') && !host.hasPendingChatMessages(chat.id)
+                  && !latest?.failed && !latest?.interrupted_at
+                  && !sql().prepare("SELECT 1 FROM agent_interactions WHERE scope_id=? AND status='pending'").get(chat.id)
+              })
+              && !sql().prepare("SELECT 1 FROM agent_interactions WHERE (task_id=? OR scope_id=?) AND status='pending'").get(task.id, task.id)
+            if (task.status === 'done' || settled) {
+              const result = measured(open, sample)
+              try { if (task.status !== 'done') deps.close(task.id, result.summary) }
+              catch (error) { deps.log('close failed', error instanceof Error ? error.message : String(error)); return getDiskCleanupStatus() }
+              sql().transaction(() => finish(open, sample, result.outcome))()
+              log(result.outcome, sample, open)
+            } else {
+              let updated = false
+              sql().transaction(() => {
+                // Keep the latest pre-execution reading; never credit space freed before dispatch.
+                if (!turns?.count) sql().prepare('UPDATE disk_cleanup_runs SET baseline_available_bytes=? WHERE id=?').run(sample.availableBytes, open.id)
+                sql().prepare('UPDATE disk_cleanup_runs SET latest_at=?,latest_available_bytes=?,latest_used_percent=? WHERE id=?').run(sample.at, sample.availableBytes, sample.usedPercent, open.id)
+                if (Math.round(sample.usedPercent) !== Math.round(open.latest_used_percent ?? open.used_percent)) {
+                  const notes = task.notes ?? '', lines = notes.split('\n')
+                  let last = lines.length - 1
+                  while (last >= 0 && !lines[last].startsWith('最新量測：')) last--
+                  if (last >= 0) lines[last] = reading(sample)
+                  else lines.push(reading(sample))
+                  host.updateTask(task.id, { title: titleFor(sample), notes: lines.join('\n'), updatedAt: sample.at })
+                  updated = true
+                }
+              })()
+              if (updated) { host.taskUpdated(task.id); log('updated', sample, open) }
+              return getDiskCleanupStatus()
+            }
+          }
+        }
+        if (sample.usedPercent < DISK_CLEANUP_THRESHOLD_PERCENT) return getDiskCleanupStatus()
+        let pruned: ArtifactPruneSummary | null = null
+        if (options.simulateUsedPercent == null && (lastPruneAt == null || sample.at - lastPruneAt >= PRUNE_INTERVAL_MS)) {
+          lastPruneAt = sample.at
+          try { pruned = await deps.prune() }
+          catch (error) { deps.log('artifact prune failed', error instanceof Error ? error.message : String(error)) }
+          if (pruned) deps.log(pruned.failures && Object.keys(pruned.failures).length ? 'artifact prune failed' : 'artifact prune', JSON.stringify(pruned))
+          if (!state().enabled) return getDiskCleanupStatus()
+          if (pruned && pruned.freedBytes > 0) {
+            try { sample = sampleDisk(deps); recordSample(sample) }
+            catch (error) { deps.log('sample after artifact prune failed', error instanceof Error ? error.message : String(error)) }
+            if (sample.usedPercent < DISK_CLEANUP_THRESHOLD_PERCENT) return getDiskCleanupStatus()
+          }
+        }
+        // An immediate transaction serializes the decision and insertion across connections.
+        let created: Run | undefined, notice: Run | undefined
+        try { sql().transaction(() => {
+          const s = state()
+          if (!s.enabled) return
+          if (sql().prepare("SELECT 1 FROM disk_cleanup_runs WHERE status='open'").get()) return
+          // User follow-ups reopen a finished task while preserving its immutable closure.
+          // Keep that user-owned work intact and count it toward the one-open-task limit.
+          if (sql().prepare("SELECT 1 FROM disk_cleanup_runs r JOIN tasks t ON t.id=r.task_id WHERE r.kind='task' AND t.status NOT IN ('done','canceled')").get()) return
+          const last = latestTask()
+          let shouldOpen = !last
+          if (last) {
+            const notices = sql().prepare("SELECT rowid,* FROM disk_cleanup_runs WHERE kind='notice' AND rowid>? ORDER BY rowid DESC").all(last.rowid) as Run[]
+            // Dips during an open run also break the episode; using finish time loses them.
+            const continuous = s.last_below_at == null || s.last_below_at < last.triggered_at
+            const cooled = sample.at - (last.finished_at ?? sample.at) >= COOLDOWN_MS
+            if (last.outcome === 'freed') shouldOpen = continuous || cooled
+            else shouldOpen = !continuous ? cooled : sample.usedPercent >= (last.final_used_percent ?? last.used_percent) + ESCALATION_POINTS
+              && sample.at - (notices[0]?.triggered_at ?? last.finished_at ?? sample.at) >= COOLDOWN_MS
+            if (!shouldOpen) {
+              if (continuous && last.outcome === 'nothing_freed' && !notices.some(n => n.outcome === 'nothing_freed')) notice = insertRun('notice', last.task_id, sample, 'nothing_freed')
+              return
+            }
+          }
+          if (!shouldOpen) return
+          const count = sql().prepare("SELECT COUNT(*) AS count FROM disk_cleanup_runs WHERE kind='task' AND triggered_at>?").get(sample.at - 24 * 3_600_000) as { count: number }
+          if (count.count >= MAX_TASKS_PER_DAY) {
+            if (last && !sql().prepare("SELECT 1 FROM disk_cleanup_runs WHERE kind='notice' AND outcome='cap' AND rowid>?").get(last.rowid)) notice = insertRun('notice', last.task_id, sample, 'cap')
+            return
+          }
+          const taskId = deps.createTask({ title: titleFor(sample), notes: notesFor(sample, pruned) })
+          created = insertRun('task', taskId, sample, null)
+        }).immediate() } catch (error) {
+          if ((error as { code?: string }).code !== 'SQLITE_CONSTRAINT_UNIQUE' || !(error instanceof Error)
+            || !error.message.includes('disk_cleanup_runs.kind') || !sql().prepare("SELECT 1 FROM disk_cleanup_runs WHERE kind='task' AND status='open'").get()) throw error
+          return getDiskCleanupStatus()
+        }
+        if (created) { host.scheduleTask(created.task_id!, titleFor(sample)); host.taskUpdated(created.task_id!); log('opened', sample, created) }
+        if (notice) { const text = noticeText(notice); deps.notify(record(notice), text.title, text.message); log(notice.outcome!, sample, notice) }
+        return getDiskCleanupStatus()
+      } finally { running = false }
+    }
+  }
+  let monitor: ReturnType<typeof createDiskCleanupMonitor> | undefined
+  let timer: NodeJS.Timeout | undefined
+  function runDiskCleanupCheck(options: { simulateUsedPercent?: number } = {}): Promise<DiskCleanupStatus> {
+    validateSimulation(options.simulateUsedPercent)
+    monitor ??= createDiskCleanupMonitor()
+    return monitor(options)
+  }
+  function startDiskCleanupMonitor(): () => void {
+    if (!timer) {
+      const run = () => { void runDiskCleanupCheck().catch(error => console.warn('[disk-cleanup]', error instanceof Error ? error.message : 'Monitor failed')) }
+      run()
+      timer = setInterval(run, DISK_POLL_MS)
+      timer.unref()
+    }
+    return stopDiskCleanupMonitor
+  }
+  function stopDiskCleanupMonitor(): void {
+    clearInterval(timer)
+    timer = undefined
+  }
+
+  return { status: getDiskCleanupStatus, saveSettings: saveDiskCleanupSettings, attention: diskCleanupAttention,
+    check: runDiskCleanupCheck, start: startDiskCleanupMonitor, stop: stopDiskCleanupMonitor,
+    createMonitor: createDiskCleanupMonitor, pruneBeforeCleanup, pruneArtifactRoots }
+}
+
+export function activate(context: { features: { register(id: string, implementation: object): void }; onDispose(dispose: () => void): void }): void {
+  const services = new Set<ReturnType<typeof createDiskCleanupService>>()
+  context.features.register('disk-cleanup', {
+    createService(host: DiskCleanupHost) {
+      const service = createDiskCleanupService(host)
+      services.add(service)
+      return service
+    },
+    migrate: migrateDiskCleanup
+  })
+  context.onDispose(() => {
+    for (const service of services) service.stop()
+    services.clear()
+  })
+}

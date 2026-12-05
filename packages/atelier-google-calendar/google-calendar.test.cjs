@@ -1,0 +1,466 @@
+'use strict'
+
+const assert = require('node:assert/strict')
+const { createHash } = require('node:crypto')
+const { test } = require('node:test')
+const manifest = require('./package.json')
+const { activate } = require(manifest.main)
+
+const clientFixture = { installed: { client_id: 'fixture-client', client_secret: 'fixture-client-secret' } }
+const date = '2026-11-07'
+const CALENDAR_LIST = 'users/me/calendarList'
+const scopes = [
+  'https://www.googleapis.com/auth/calendar.events.readonly',
+  'https://www.googleapis.com/auth/calendar.app.created',
+  'https://www.googleapis.com/auth/calendar.calendarlist.readonly'
+]
+const minuteOfDay = value => new Date(value).getHours() * 60 + new Date(value).getMinutes()
+const instantAt = (value, minute) => {
+  const [year, month, day] = value.split('-').map(Number)
+  return new Date(year, month - 1, day, 0, minute).getTime()
+}
+const localDate = value => {
+  const date = new Date(value)
+  return [date.getFullYear(), date.getMonth() + 1, date.getDate()].map(part => String(part).padStart(2, '0')).join('-')
+}
+const time = { instantAt, minuteOfDay, localDate, addDays: (value, days) => localDate(instantAt(value, days * 1440)),
+  isTimeboxDate: value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) && localDate(instantAt(value, 0)) === value }
+const json = (body, status = 200) => Response.json(body, { status })
+const ciphertext = text => 'fixture-encrypted:' + Buffer.from(text).toString('base64')
+
+function fixture(t, receive, { files = new Map(), configured = true, connected = false, state = {}, tokenScopes = scopes } = {}) {
+  const secrets = [], requests = []
+  const storage = {
+    displayPath: key => `/fake-data/google-calendar/${key}`,
+    exists: key => files.has(key),
+    read(key) {
+      if (!files.has(key)) throw new Error('Missing fixture artifact')
+      return files.get(key)
+    },
+    write(key, text) { files.set(key, text) },
+    remove(key) { files.delete(key) },
+    vault: {
+      async encrypt(text) { secrets.push('encrypt'); return ciphertext(text) },
+      async decrypt(text) {
+        secrets.push('decrypt')
+        assert.match(text, /^fixture-encrypted:/)
+        return Buffer.from(text.split(':')[1], 'base64').toString()
+      }
+    }
+  }
+  if (configured && !files.has('client.json')) files.set('client.json', JSON.stringify(clientFixture))
+  if (connected) {
+    files.set('token.enc.json', ciphertext(JSON.stringify({ version: 1, clientId: 'fixture-client', refreshToken: 'fixture-refresh',
+      scopes: tokenScopes, calendarId: 'managed@group.test', connectedAt: 1 })))
+    files.set('state.json', JSON.stringify({ calendarId: 'managed@group.test', connectedAt: 1, ...state }))
+  }
+
+  let provider, dispose
+  assert.equal(manifest.engines.atelier, '1.3.0')
+  activate({ calendars: {
+    time,
+    storage(id) { assert.equal(id, 'google'); return storage },
+    registerProvider(id, implementation) {
+      assert.deepEqual(manifest.contributes.calendarProviders, [id])
+      assert.equal(id, 'google')
+      assert.equal(provider, undefined)
+      provider = implementation
+    }
+  }, onDispose(callback) { dispose = callback } })
+  assert.ok(provider)
+  assert.equal(typeof dispose, 'function')
+  t.mock.method(globalThis, 'fetch', async (input, init) => {
+    const url = new URL(input)
+    const request = { url, path: url.pathname, method: init.method, headers: init.headers, body: init.body }
+    requests.push(request)
+    assert.equal(init.redirect, 'error')
+    assert.ok(init.signal instanceof AbortSignal)
+    assert.ok(['oauth2.googleapis.com', 'www.googleapis.com'].includes(url.hostname))
+    return receive(request)
+  })
+  return { provider, dispose, files, secrets, requests, vault: storage.vault }
+}
+
+const unexpected = request => { assert.fail(`Unexpected request: ${request.method} ${request.path}`) }
+const refresh = (token = 'fixture-access') => json({ access_token: token, expires_in: 3600 })
+const event = (id, start, end, extra = {}) => ({ id, start: { dateTime: new Date(instantAt(date, start)).toISOString() },
+  end: { dateTime: new Date(instantAt(date, end)).toISOString() }, ...extra })
+const token = (extra = {}) => ({ access_token: 'fixture-access', refresh_token: 'fixture-refresh', scope: scopes.join(' '), ...extra })
+
+test('PKCE binds the pasted redirect and stores a verified grant through host artifacts', async t => {
+  const f = fixture(t, request => {
+    if (request.path === '/token') {
+      const body = new URLSearchParams(request.body)
+      assert.equal(body.get('code'), 'fixture-code')
+      assert.equal(body.get('grant_type'), 'authorization_code')
+      assert.equal(body.get('client_secret'), clientFixture.installed.client_secret)
+      const pending = JSON.parse(f.files.get('pending.json'))
+      assert.equal(body.get('code_verifier'), pending.codeVerifier)
+      return json({ access_token: 'fixture-access', refresh_token: 'fixture-refresh', scope: scopes.join(' ') })
+    }
+    if (request.method === 'POST' && request.path === '/calendar/v3/calendars') {
+      assert.equal(JSON.parse(request.body).summary, 'Atelier 時間盒')
+      return json({ id: 'managed@group.test' })
+    }
+    return unexpected(request)
+  }, { configured: false })
+  assert.deepEqual(await f.provider.listSources(), { state: 'not_configured', error: null, calendars: [] })
+  assert.throws(() => f.provider.startAuth(), /\/fake-data\/google-calendar\/client\.json/)
+  f.files.set('client.json', JSON.stringify({ web: clientFixture.installed }))
+  assert.equal(f.provider.status().clientConfigured, false)
+  f.files.set('client.json', JSON.stringify(clientFixture.installed))
+  assert.equal((await f.provider.listSources()).state, 'disconnected')
+  assert.throws(() => f.provider.startAuth({ redirectUri: 'https://example.test/' }), /loopback/)
+
+  const auth = f.provider.startAuth()
+  const page = new URL(auth.url)
+  const pending = JSON.parse(f.files.get('pending.json'))
+  assert.equal(page.origin, 'https://accounts.google.com')
+  assert.equal(page.searchParams.get('state'), pending.state)
+  assert.equal(page.searchParams.get('code_challenge'), createHash('sha256').update(pending.codeVerifier).digest('base64url'))
+  assert.equal(page.searchParams.get('code_challenge_method'), 'S256')
+  await assert.rejects(f.provider.connect({ code: `${auth.redirectUri}?code=fixture-code&state=wrong` }), /state/)
+  assert.equal(f.requests.length, 0)
+
+  const status = await f.provider.connect({ code: `${auth.redirectUri}?code=fixture-code&state=${pending.state}` })
+  assert.equal(status.connected, true)
+  assert.equal(status.calendarId, 'managed@group.test')
+  assert.equal(f.files.has('pending.json'), false)
+  assert.match(f.files.get('token.enc.json'), /^fixture-encrypted:/)
+  assert.deepEqual(f.secrets, ['encrypt', 'decrypt'])
+  assert.deepEqual(f.requests.map(request => request.path), ['/token', '/calendar/v3/calendars'])
+  assert.ok([...f.files.values()].every(data => !data.includes('fixture-refresh')))
+
+  assert.equal(f.provider.disconnect().connected, false)
+  assert.equal(f.provider.source(), null)
+  assert.equal(f.files.has('token.enc.json'), false)
+  assert.equal(JSON.parse(f.files.get('state.json')).calendarId, 'managed@group.test')
+})
+
+test('reuses legacy connection artifacts and keeps confirmed selected calendars on a transient list failure', async t => {
+  let listStatus = 200
+  const f = fixture(t, request => {
+    if (request.path === '/token') return refresh()
+    if (request.path === `/calendar/v3/${CALENDAR_LIST}`) {
+      if (listStatus === 503) return json({ error: { message: 'sensitive provider text', status: 'BACKEND_ERROR' } }, 503)
+      if (listStatus === 403) return json({ error: { errors: [{ reason: 'insufficientPermissions' }] } }, 403)
+      if (request.url.searchParams.get('pageToken') === 'second') return json({ items: [{ id: 'p', summary: 'Primary', primary: true }] })
+      return json({ nextPageToken: 'second', items: [
+        { id: 'managed@group.test', summary: 'Owned by Atelier' }, { id: 'hidden', hidden: true },
+        { id: 'shared', summary: 'Shared', backgroundColor: '#00FFAA', accessRole: 'freeBusyReader' }
+      ] })
+    }
+    return unexpected(request)
+  }, { connected: true })
+  assert.equal(f.provider.status().connected, true)
+  assert.deepEqual(f.secrets, [])
+  const list = await f.provider.listSources()
+  assert.deepEqual(list.calendars.map(item => [item.id, item.selected]), [['p', true], ['shared', false]])
+  await assert.rejects(f.provider.selectCalendars({ calendarIds: ['hidden'] }), /不在你目前/)
+  const choice = await f.provider.selectCalendars({ calendarIds: ['shared', 'shared'] })
+  assert.deepEqual(choice.calendars.map(item => [item.id, item.selected]), [['p', false], ['shared', true]])
+  assert.equal(choice.calendars[1].color, '#00ffaa')
+  assert.deepEqual(JSON.parse(f.files.get('state.json')).selectedCalendarIds, ['shared'])
+  assert.deepEqual(f.secrets, ['decrypt'])
+
+  listStatus = 503
+  const stale = await f.provider.listSources()
+  assert.deepEqual(stale.calendars, choice.calendars)
+  assert.match(stale.error, /503 BACKEND_ERROR/)
+  assert.doesNotMatch(stale.error, /sensitive provider text/)
+  listStatus = 403
+  assert.deepEqual(await f.provider.listSources(), { state: 'needs_reauth', error: '要重新授權一次，才能列出你的日曆。', calendars: [] })
+})
+
+test('clips and deduplicates meetings while preserving stable primary IDs and calendar privacy', async t => {
+  const f = fixture(t, request => {
+    if (request.path === '/token') return refresh()
+    if (request.path.endsWith('/calendars/primary-id/events')) {
+      assert.equal(Date.parse(request.url.searchParams.get('timeMin')), instantAt(date, 0))
+      assert.equal(Date.parse(request.url.searchParams.get('timeMax')), instantAt(date, 1440))
+      assert.equal(request.url.searchParams.get('singleEvents'), 'true')
+      if (request.url.searchParams.get('pageToken') === 'page-2') {
+        return json({ items: [event('page-two', 480, 510, { summary: 'Second page', iCalUID: 'recurring' })] })
+      }
+      return json({ nextPageToken: 'page-2', items: [
+        event('overnight-in', -30, 15, { summary: '  Arrivals  ' }),
+        event('primary-copy', 30, 60, { iCalUID: 'same' }),
+        event('own-block', 80, 90, { extendedProperties: { private: { atelierBlockId: 'block' } } }),
+        event('transparent', 80, 90, { transparency: 'transparent' }),
+        event('declined', 80, 90, { attendees: [{ self: true, responseStatus: 'declined' }] }),
+        event('canceled', 90, 100, { status: 'cancelled' }),
+        { id: 'all-day', start: { date }, end: { date: time.addDays(date, 1) } }
+      ] })
+    }
+    if (request.path.endsWith('/calendars/work/events')) return json({ accessRole: 'freeBusyReader', items: [
+      event('work-copy', 30, 60, { iCalUID: 'same', summary: 'Shared meeting' }),
+      event('moved', 510, 540, { summary: 'Moved instance', iCalUID: 'recurring' }),
+      event('overnight', 1425, 1500), event('focus', 1200, 1250, { eventType: 'focusTime' })
+    ] })
+    return unexpected(request)
+  }, { connected: true, state: { selectedCalendarIds: ['work', 'primary-id'], primaryCalendarId: 'primary-id' } })
+  const results = await f.provider.source().busyEvents(date)
+  const tag = createHash('sha256').update('work').digest('base64url').slice(0, 10)
+  assert.deepEqual(results, [
+    { id: 'overnight-in', title: 'Arrivals', start: 0, end: 15 },
+    { id: 'primary-copy', title: 'Shared meeting', start: 30, end: 60 },
+    { id: 'page-two', title: 'Second page', start: 480, end: 510 },
+    { id: `moved~${tag}`, title: 'Moved instance', start: 510, end: 540 },
+    { id: `overnight~${tag}`, title: '忙碌', start: 1425, end: 1440 }
+  ])
+  assert.equal(f.requests.filter(request => request.path === '/token').length, 1)
+})
+
+test('writes blocks to the managed calendar, distinguishes a missing update and treats an already deleted event as removed', async t => {
+  const f = fixture(t, request => {
+    if (request.path === '/token') return refresh()
+    assert.equal(request.headers.Authorization, 'Bearer fixture-access')
+    const calendar = '/calendar/v3/calendars/managed%40group.test/events'
+    if (request.method === 'POST' && request.path === calendar) {
+      const block = JSON.parse(request.body)
+      assert.equal(Date.parse(block.start.dateTime), instantAt(date, 540))
+      assert.equal(Date.parse(block.end.dateTime), instantAt(date, 600))
+      assert.deepEqual(block.extendedProperties.private, { atelierBlockId: 'block-1', atelierKind: 'focus' })
+      return json({ id: 'remote#block' })
+    }
+    if (request.method === 'PATCH' && request.path === `${calendar}/remote%23block`) return json({})
+    if (request.method === 'PATCH' && request.path === `${calendar}/gone`) return json({}, 404)
+    if (request.method === 'DELETE' && request.path === `${calendar}/retry`) return json({ error: { status: 'BACKEND_ERROR' } }, 500)
+    if (request.method === 'DELETE' && request.path === `${calendar}/gone`) return json({}, 410)
+    return unexpected(request)
+  }, { connected: true })
+  const source = f.provider.source()
+  assert.equal(source.kind, 'google')
+  const block = { blockId: 'block-1', date, kind: 'focus', title: 'Fixture', start: 540, end: 600, description: null }
+  assert.equal(await source.createBlock(block), 'remote#block')
+  assert.equal(await source.updateBlock('remote#block', block), 'updated')
+  assert.equal(await source.updateBlock('gone', block), 'not_found')
+  await assert.rejects(source.removeBlock('retry'), /500 BACKEND_ERROR/)
+  assert.match(f.provider.status().lastError, /500 BACKEND_ERROR/)
+  assert.equal(await source.removeBlock('gone'), undefined)
+  assert.equal(f.provider.status().lastError, null)
+})
+
+test('refreshes once on a rejected access token and converts a revoked grant to a reconnect status', async t => {
+  let tokenCalls = 0
+  let revoke = false
+  const f = fixture(t, request => {
+    if (request.path === '/token') {
+      tokenCalls++
+      return revoke ? json({ error: 'invalid_grant', error_description: 'sensitive upstream text' }, 400) : refresh(`access-${tokenCalls}`)
+    }
+    if (request.path === `/calendar/v3/${CALENDAR_LIST}`) {
+      if (revoke || request.headers.Authorization === 'Bearer access-1') return json({}, 401)
+      assert.equal(request.headers.Authorization, 'Bearer access-2')
+      return json({ items: [] })
+    }
+    return unexpected(request)
+  }, { connected: true })
+  assert.equal((await f.provider.listSources()).state, 'connected')
+  assert.equal(tokenCalls, 2)
+  revoke = true
+  const result = await f.provider.listSources()
+  assert.equal(result.state, 'needs_reauth')
+  assert.equal(tokenCalls, 3)
+  assert.match(result.error, /重新授權/)
+  assert.doesNotMatch(result.error, /sensitive upstream text/)
+})
+
+test('disposal cannot commit a grant whose token exchange was in flight', async t => {
+  let resolveExchange
+  const f = fixture(t, request => {
+    if (request.path === '/token') return new Promise(resolve => { resolveExchange = resolve })
+    return unexpected(request)
+  })
+  f.provider.startAuth()
+  const finishing = f.provider.connect({ code: 'fixture-code' })
+  assert.equal(typeof resolveExchange, 'function')
+  f.dispose()
+  resolveExchange(json({ access_token: 'fixture-access', refresh_token: 'fixture-refresh', scope: scopes.join(' ') }))
+  await assert.rejects(finishing, /擴充已停止/)
+  assert.equal(f.files.has('token.enc.json'), false)
+  assert.equal(f.provider.source(), null)
+  assert.deepEqual(f.secrets, [])
+})
+
+test('disconnecting while calendars load cannot overwrite confirmed selections', async t => {
+  let finishList, beginList
+  const listing = new Promise(resolve => { beginList = resolve })
+  const f = fixture(t, request => {
+    if (request.path === '/token') return refresh()
+    if (request.path === `/calendar/v3/${CALENDAR_LIST}`) {
+      beginList()
+      return new Promise(resolve => { finishList = resolve })
+    }
+    return unexpected(request)
+  }, { connected: true, state: { selectedCalendarIds: ['original'] } })
+  const choosing = f.provider.selectCalendars({ calendarIds: ['replacement'] })
+  await listing
+  f.provider.disconnect()
+  finishList(json({ items: [{ id: 'replacement' }] }))
+  await assert.rejects(choosing, /授權已變更/)
+  assert.deepEqual(JSON.parse(f.files.get('state.json')).selectedCalendarIds, ['original'])
+})
+
+test('rejects stale or denied OAuth requests and incomplete grants before Calendar or vault changes', async t => {
+  let exchange = token({ refresh_token: undefined })
+  let exchangeStatus = 200
+  const f = fixture(t, request => request.path === '/token' ? json(exchange, exchangeStatus) : unexpected(request))
+  await assert.rejects(f.provider.connect({ code: 'fixture-code' }), /找不到進行中的 Google 授權/)
+  f.provider.startAuth()
+  await assert.rejects(f.provider.connect({ code: 'http://127.0.0.1:8765/?error=access_denied' }), /拒絕/)
+  const pending = JSON.parse(f.files.get('pending.json'))
+  f.files.set('pending.json', JSON.stringify({ ...pending, expiresAt: 0 }))
+  await assert.rejects(f.provider.connect({ code: 'fixture-code' }), /15 分鐘/)
+  assert.equal(f.files.has('pending.json'), false)
+  assert.equal(f.requests.length, 0)
+
+  f.provider.startAuth()
+  await assert.rejects(f.provider.connect({ code: 'fixture-code' }), /myaccount\.google\.com\/permissions/)
+  exchange = token({ scope: scopes.slice(0, 2).join(' ') })
+  await assert.rejects(f.provider.connect({ code: 'fixture-code' }), /勾選所有權限/)
+  exchangeStatus = 400
+  exchange = { error: 'invalid_grant', error_description: `private fixture-code for ${clientFixture.installed.client_secret}` }
+  await assert.rejects(f.provider.connect({ code: 'fixture-code' }), error => {
+    assert.match(error.message, /400 invalid_grant/)
+    assert.doesNotMatch(error.message, /private|fixture-code|fixture-client-secret/)
+    return true
+  })
+  assert.deepEqual(f.requests.map(request => request.path), ['/token', '/token', '/token'])
+  assert.equal(f.provider.status().connected, false)
+  assert.deepEqual(f.secrets, [])
+})
+
+test('keeps no grant when encrypted storage fails, then reuses the managed calendar and prior selection', async t => {
+  const selection = { selectedCalendarIds: ['work'], primaryCalendarId: 'primary-id' }
+  const files = new Map([['state.json', JSON.stringify(selection)]])
+  const f = fixture(t, request => {
+    if (request.path === '/token') return json(token())
+    if (request.method === 'POST' && request.path === '/calendar/v3/calendars') return json({ id: 'managed@group.test' })
+    if (request.method === 'GET' && request.path === '/calendar/v3/calendars/managed%40group.test') return json({ id: 'managed@group.test' })
+    return unexpected(request)
+  }, { files })
+  const original = f.vault.encrypt
+  f.vault.encrypt = async () => { throw new Error('SOPS stderr with fixture-refresh') }
+  f.provider.startAuth()
+  await assert.rejects(f.provider.connect({ code: 'first-authorization-code' }), error => {
+    assert.match(error.message, /SOPS age 金鑰/)
+    assert.doesNotMatch(error.message, /fixture-refresh|stderr/)
+    return true
+  })
+  assert.equal(f.files.has('token.enc.json'), false)
+  assert.deepEqual(JSON.parse(f.files.get('state.json')), { calendarId: 'managed@group.test', connectedAt: null, ...selection })
+
+  f.vault.encrypt = original
+  f.provider.startAuth()
+  assert.equal((await f.provider.connect({ code: 'second-authorization-code' })).calendarId, 'managed@group.test')
+  assert.deepEqual(f.requests.filter(request => request.path !== '/token').map(request => [request.method, request.path]), [
+    ['POST', '/calendar/v3/calendars'], ['GET', '/calendar/v3/calendars/managed%40group.test']
+  ])
+  assert.deepEqual(f.secrets, ['encrypt', 'decrypt'])
+  assert.equal(f.provider.disconnect().connected, false)
+  assert.deepEqual(JSON.parse(f.files.get('state.json')), { calendarId: 'managed@group.test', connectedAt: null, ...selection })
+})
+
+test('an older grant can still supply primary meetings while calendar selection requires fresh permission', async t => {
+  const f = fixture(t, request => {
+    if (request.path === '/token') return refresh()
+    if (request.path.endsWith('/calendars/primary/events')) return json({ items: [event('standup', 540, 570, { summary: 'Standup' })] })
+    return unexpected(request)
+  }, { connected: true, tokenScopes: scopes.slice(0, 2) })
+  assert.deepEqual(await f.provider.listSources(), { state: 'needs_reauth', error: '要重新授權一次，才能列出你的日曆。', calendars: [] })
+  await assert.rejects(f.provider.selectCalendars({ calendarIds: ['primary'] }), /重新授權/)
+  assert.equal(f.requests.length, 0)
+  assert.deepEqual(await f.provider.source().busyEvents(date), [{ id: 'standup', title: 'Standup', start: 540, end: 570 }])
+  assert.deepEqual(f.requests.map(request => request.path), ['/token', '/calendar/v3/calendars/primary/events'])
+  assert.equal(Object.hasOwn(JSON.parse(f.files.get('state.json')), 'selectedCalendarIds'), false)
+})
+
+test('coalesces the early refresh, bounds a hard 401 to one retry and sanitizes errors', async t => {
+  let clock = instantAt(date, 0), refreshes = 0, mode = 'ok'
+  t.mock.method(Date, 'now', () => clock)
+  const f = fixture(t, request => {
+    if (request.path === '/token') {
+      const form = new URLSearchParams(request.body)
+      assert.equal(form.get('grant_type'), 'refresh_token')
+      assert.equal(form.get('refresh_token'), 'fixture-refresh')
+      return refresh(`fixture-access-${++refreshes}`)
+    }
+    if (request.path.endsWith('/calendars/primary/events')) {
+      if (mode === 'reject') return json({ error: { errors: [{ reason: 'authError', message: 'private fixture-access' }] } }, 401)
+      if (mode === 'network') throw new Error('request ECONNREFUSED Bearer fixture-access')
+      assert.equal(request.headers.Authorization, `Bearer fixture-access-${refreshes}`)
+      return json({ items: [] })
+    }
+    return unexpected(request)
+  }, { connected: true })
+  const source = f.provider.source()
+  await source.busyEvents(date)
+  clock += 3600_000 - 61_000
+  await f.provider.source().busyEvents(date)
+  assert.equal(refreshes, 1)
+  clock += 2000
+  await Promise.all([source.busyEvents(date), f.provider.source().busyEvents(date)])
+  assert.equal(refreshes, 2)
+
+  mode = 'reject'
+  const beforeFailure = f.requests.length
+  await assert.rejects(source.busyEvents(date), /401 authError/)
+  assert.equal(f.requests.length - beforeFailure, 3)
+  assert.equal(refreshes, 3)
+  assert.doesNotMatch(f.provider.status().lastError, /private|fixture-access/)
+  mode = 'network'
+  await assert.rejects(source.busyEvents(date), error => {
+    assert.match(error.message, /連線失敗或逾時/)
+    assert.doesNotMatch(error.message, /ECONNREFUSED|fixture-access/)
+    return true
+  })
+  for (const [key, data] of f.files) if (key !== 'client.json') assert.doesNotMatch(data, /fixture-access/)
+  mode = 'ok'
+  await source.busyEvents(date)
+  assert.equal(f.provider.status().lastError, null)
+})
+
+test('partially failing calendars preserve good results, clear errors on deselection and fail together on a revoked grant', async t => {
+  let mode = 'partial'
+  const items = [{ id: 'primary-id', primary: true }, { id: 'unavailable', summary: 'Work' }]
+  const f = fixture(t, request => {
+    if (request.path === '/token') return mode === 'revoked' ? json({ error: 'invalid_grant' }, 400) : refresh()
+    if (request.path.endsWith(`/${CALENDAR_LIST}`)) return json({ items })
+    if (request.path.endsWith('/calendars/primary-id/events')) {
+      if (mode === 'all-fail') return json({ error: { status: 'SERVICE_UNAVAILABLE' } }, 503)
+      return json({ items: [event('standup', 540, 570, { summary: 'Standup' })] })
+    }
+    if (request.path.endsWith('/calendars/unavailable/events')) {
+      if (mode === 'revoked') return json({}, 401)
+      return json({ error: { errors: [{ reason: 'notFound', message: 'private provider body' }] } }, 404)
+    }
+    return unexpected(request)
+  }, { connected: true })
+  const source = f.provider.source()
+  await f.provider.selectCalendars({ calendarIds: ['unavailable', 'primary-id'] })
+  assert.deepEqual(await source.busyEvents(date), [{ id: 'standup', title: 'Standup', start: 540, end: 570 }])
+  assert.equal(f.provider.status().lastError, null)
+  const partial = await f.provider.listSources()
+  assert.match(partial.error, /「Work」.*404 notFound/)
+  assert.doesNotMatch(partial.error, /private provider body/)
+
+  mode = 'all-fail'
+  await assert.rejects(source.busyEvents(date), /503 SERVICE_UNAVAILABLE/)
+  assert.match(f.provider.status().lastError, /503 SERVICE_UNAVAILABLE/)
+  mode = 'partial'
+  await f.provider.selectCalendars({ calendarIds: ['primary-id'] })
+  await source.busyEvents(date)
+  assert.equal((await f.provider.listSources()).error, null)
+
+  await f.provider.selectCalendars({ calendarIds: ['primary-id', 'unavailable'] })
+  mode = 'revoked'
+  await assert.rejects(source.busyEvents(date), /重新授權/)
+  assert.match(f.provider.status().lastError, /重新授權/)
+
+  mode = 'partial'
+  await f.provider.selectCalendars({ calendarIds: [] })
+  const beforeEmpty = f.requests.length
+  assert.deepEqual(await source.busyEvents(date), [])
+  assert.equal(f.requests.length, beforeEmpty)
+})

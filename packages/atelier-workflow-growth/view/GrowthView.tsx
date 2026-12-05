@@ -1,0 +1,45 @@
+import { useEffect,useRef,useState,useMemo } from 'react'
+import { LoadingSkeleton } from './LoadingSkeleton'
+import { WandSparkles } from 'lucide-react'
+import { Environment,environment,type GrowthBridge,type ViewState } from './context'
+import { StageSkillPanel,scoreLabel } from './StageSkillPanel'
+import { PerformanceTab } from './PerformanceTab'
+import { OptimizationDialog } from './OptimizationDialog'
+import type { OptimizationIntent,WorkflowGrowthDetail,WorkflowSkillSummaries,Target } from './types'
+
+export function pendingIntent(drafts:Record<string,string>,prefix:string):OptimizationIntent|null {
+ const key=Object.keys(drafts).filter(key=>key.startsWith(prefix)).sort()[0]
+ if(!key)return null
+ const input=JSON.parse(drafts[key]) as OptimizationIntent
+ if(!input.requestId||!input.authority||!input.workflowId||typeof input.goal!=='string'||key!==prefix+input.requestId)throw Error('待確認請求格式錯誤，請保留本機資料')
+ return input
+}
+export function GrowthView({view}:{view:GrowthBridge}) {
+ const [state,setState]=useState<ViewState>({active:false,params:{}})
+ const [data,setData]=useState<{id:string;library:WorkflowSkillSummaries;detail:WorkflowGrowthDetail|null}|null>(null)
+ const [drafts,setDrafts]=useState<Record<string,string>|null>(null),[error,setError]=useState(''),[attempt,retry]=useState(0)
+ const [draftError,setDraftError]=useState('')
+ const epoch=useRef(0)
+ useEffect(()=>view.onState(setState),[view])
+ useEffect(()=>{let live=true,changed=false;const unsubscribe=view.onDrafts(value=>{changed=true;if(live){setDrafts(value);setDraftError('')}});view.getDrafts().then(value=>{if(live&&!changed)setDrafts(value)},e=>{if(live)setDraftError(String(e))});return()=>{live=false;unsubscribe()}},[view,attempt])
+ const {workflowId='',nodeId='',nodeName='',mode='summary',pendingPrefix=''}=state.params
+ const recovered=useMemo(()=>{try{return {pending:drafts&&pendingPrefix?pendingIntent(drafts,pendingPrefix):null,error:''}}catch(e){return {pending:null,error:String(e)}}},[drafts,pendingPrefix])
+ const pending=recovered.pending
+ useEffect(()=>{if(!state.active)return;const turn=++epoch.current;let live=true
+ Promise.all([view.call('workflow.skillSummaries'),workflowId?view.call('workflow.growth',{id:workflowId}):Promise.resolve(null)]).then(([library,detail])=>{if(live&&epoch.current===turn){setData({id:workflowId??'',library:library as WorkflowSkillSummaries,detail:detail as WorkflowGrowthDetail|null});setError('')}},e=>{if(live&&epoch.current===turn)setError(String(e))})
+ return()=>{live=false}
+ },[view,state.active,state.revision,workflowId,attempt])
+ const current=data?.id===(workflowId??'')?data:null
+ const target:Target={workflowId:workflowId??'',nodeId:nodeId||undefined,nodeName:nodeName||undefined}
+ const open=(value:Target)=>view.emit('optimize',pending??value)
+ const refresh=()=>{retry(n=>n+1);view.emit('changed')}
+ if(mode==='recovery')return <>{(error||draftError||recovered.error)&&<p role="alert">{error||draftError||recovered.error}</p>}{pending&&<button className="wf-retry-btn" onClick={()=>open(pending)}>確認上次優化請求</button>}</>
+ if(!current)return <>{error?<p role="alert">{error} <button onClick={()=>retry(n=>n+1)}>重試</button></p>:<LoadingSkeleton label="流程成效"/>}</>
+ return <Environment.Provider value={environment(view,pendingPrefix??'',state.params.session)}>
+ {(error||draftError||recovered.error)&&<p role="alert">{error||draftError||recovered.error} <button onClick={()=>retry(n=>n+1)}>重試</button></p>}
+ {mode==='summary'&&current.detail?.available&&<div className="skill-inline"><span aria-label="流程成效">{scoreLabel(current.detail.progress.score)}</span><button className="wf-add-btn" disabled={!drafts||!!error||!!recovered.error} onClick={()=>open(target)}><WandSparkles size={16}/> 優化流程</button></div>}
+ {mode==='stage'&&current.detail?.available&&nodeId&&<StageSkillPanel key={nodeId} nodeId={nodeId} growth={current.detail} canOptimize={!!drafts&&!draftError&&!recovered.error} onOptimize={()=>open(target)} refresh={refresh}/>}
+ {mode==='performance'&&<PerformanceTab on growth={current.detail} step={{id:nodeId??''}} text={state.params.text?JSON.parse(state.params.text):{performance:'成效',thisStep:'此步驟',wholeWorkflow:'整個流程',samples:'樣本'}}/>}
+ {mode==='dialog'&&drafts&&!recovered.error&&<OptimizationDialog key={`${workflowId}:${nodeId}`} active={state.active} target={pending??target} library={current.library} detail={current.detail} pending={pending} onCaptured={()=>{}} onClose={()=>view.emit('close')} onAccepted={refresh}/>}
+ </Environment.Provider>
+}

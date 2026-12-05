@@ -1,0 +1,484 @@
+/**
+ * The rows `projectTimeline.read` returns, narrowed to what the timeline reads.
+ * The view never imports Atelier's core; these mirror the host's shapes.
+ */
+export interface TimelineProjectInput {
+  id: string
+  name: string
+  kind?: string | null
+  status?: string | null
+  /** A `data:image/` favicon only; the view's frame loads no other images. */
+  faviconUrl?: string | null
+}
+export interface TimelineBlocker { status: string }
+export interface TimelineTaskInput {
+  id: string
+  projectId: string | null
+  title: string
+  status: string
+  escalation?: unknown
+  blockedBy?: TimelineBlocker[] | null
+  createdAt: number
+  completedAt?: number | null
+  dueDate?: string | null
+  startAt?: number | null
+  sortOrder: number
+  updatedAt: number
+  parentTaskId?: string | null
+}
+export interface TimelineItemInput {
+  id: string
+  running?: boolean
+  turn?: string | null
+  progress?: { done?: number; total?: number } | null
+  needsAttention?: boolean
+  attentionSuppressed?: boolean
+  hasError?: boolean
+  currentStages?: Array<{ state: string }> | null
+  currentStage?: { escalation?: unknown } | null
+  blockedBy?: TimelineBlocker[] | null
+  /** True while a form waits on the user. */
+  askUserRequest?: boolean
+  /** The member a human stage is handed to; null or absent = nobody named (pre-multi-user hosts). */
+  humanAssignee?: { memberId: string } | null
+}
+type Project = TimelineProjectInput
+type Task = TimelineTaskInput
+type OverlayTaskItem = TimelineItemInput
+
+/** The page reads as the primary admin, as the host's PRIMARY_ADMIN_VIEWER (src/shared/stage-assignee.ts). */
+const PRIMARY_ADMIN_MEMBER_ID = 'member_admin'
+/** A human stage waits on the viewer when it names them, or names nobody. */
+const waitsOnViewer = (assignee: OverlayTaskItem['humanAssignee']) => !assignee || assignee.memberId === PRIMARY_ADMIN_MEMBER_ID
+
+const isMatter = (project: Pick<Project, 'kind'> | null | undefined) => project?.kind === 'matter'
+
+/** Ancestors deeper than this are not walked (a guard against a broken parent chain). */
+const MAX_DEPTH = 32
+/** The latest start time still ahead on the task or an ancestor, or null (docs/task-start-time.md). */
+export function startHeldUntil(task: Task | undefined, lookup: (id: string) => Task | undefined, now: number): number | null {
+  let held: number | null = null
+  const seen = new Set<string>()
+  for (let current = task, depth = 0; current && depth < MAX_DEPTH; depth++) {
+    if (current.startAt != null && current.startAt > now) held = Math.max(held ?? 0, current.startAt)
+    const parent = current.parentTaskId
+    if (!parent || seen.has(parent)) break
+    seen.add(parent)
+    current = lookup(parent)
+  }
+  return held
+}
+
+const pad = (value: number) => String(value).padStart(2, '0')
+/** Local `11/28 09:00`; the year leads when it is not the current one. */
+export function startAtLabel(startAt: number, now: number): string {
+  const date = new Date(startAt)
+  const day = `${date.getMonth() + 1}/${date.getDate()} ${pad(date.getHours())}:${pad(date.getMinutes())}`
+  return date.getFullYear() === new Date(now).getFullYear() ? day : `${date.getFullYear()}/${day}`
+}
+
+/**
+ * The projects page's timeline, derived from the workspace snapshot: every
+ * open (and loaded finished) task of a project as one pill from when it
+ * arrived to when it is due, done, or projected to finish, coloured by what
+ * it waits on. Pure, so the page and its tests read the same rules.
+ */
+
+export const DAY_MS = 24 * 60 * 60_000
+
+/**
+ * Priority order: a done task is done; otherwise what stops it beats what moves it.
+ * `blocked` (受阻) needs someone to step in: an escalation, an error, a failed or blocked stage.
+ * `waiting` (等待依賴) only waits on other tasks to finish (open `blockedBy`).
+ * `scheduled` (排定): its start time, or an ancestor's, is still ahead (docs/task-start-time.md).
+ */
+export type TimelineStatus = 'done' | 'blocked' | 'waiting' | 'review' | 'user' | 'paused' | 'scheduled' | 'active' | 'idle'
+/** The status filter's chips; 進行中 covers paused work, and not-started work shows only under 全部. */
+export type StatusFilter = 'active' | 'scheduled' | 'waiting' | 'review' | 'user' | 'blocked' | 'done'
+export type TimelineSort = 'start' | 'updated' | 'progress'
+
+export interface TimelineTask {
+  id: string
+  projectId: string
+  title: string
+  status: TimelineStatus
+  /** 0..1; a parent shows the mean of its children. */
+  progress: number
+  start: number
+  end: number
+  /** New activity the user has not opened. */
+  unread: boolean
+  sortOrder: number
+  updatedAt: number
+  children: TimelineTask[]
+  /**
+   * A fragment: a top-level task with no sub-tasks that is not waiting on the user
+   * (needsUser or blocked). Kept off the chart, the time range, progress means
+   * and the digest unless 顯示零碎任務 is on. Sub-tasks and parents never are.
+   */
+  minor?: boolean
+  /** While `scheduled`: the start time it waits for. */
+  heldUntil?: number
+  /** A parent's sub-tasks, finished and in all, whatever a view filters out: the summary row's `3 / 23`. */
+  tally?: { done: number; total: number }
+}
+
+export interface TimelineProject {
+  project: Project
+  /** Top-level tasks; sub-tasks hang under their parent. */
+  tasks: TimelineTask[]
+  /** Mean progress of the top-level tasks that are not minor (all of them when every one is); 0 with none. */
+  progress: number
+}
+
+type Stage = NonNullable<OverlayTaskItem['currentStages']>[number]
+
+export function taskStatus(task: Pick<Task, 'status' | 'escalation' | 'blockedBy'>, item?: OverlayTaskItem): TimelineStatus {
+  if (task.status === 'done') return 'done'
+  const stages: Stage[] = item?.currentStages ?? []
+  const blockers = (item?.blockedBy ?? task.blockedBy ?? []).filter(blocker => blocker.status !== 'done' && blocker.status !== 'canceled')
+  if (task.escalation || item?.currentStage?.escalation || item?.hasError || stages.some(stage => stage.state === 'failed' || stage.state === 'blocked')) return 'blocked'
+  if (blockers.length) return 'waiting'
+  if (item?.askUserRequest || stages.some(stage => stage.state === 'awaiting_user')) return 'review'
+  // A human stage handed to another member waits on them, not on the owner.
+  if (item?.turn === 'human') return waitsOnViewer(item.humanAssignee) ? 'user' : 'waiting'
+  if (stages.some(stage => stage.state === 'paused')) return 'paused'
+  if (task.status === 'in_progress' || item?.running) return 'active'
+  return 'idle'
+}
+
+export function taskProgress(task: Pick<Task, 'status'>, item?: Pick<OverlayTaskItem, 'progress'>): number {
+  if (task.status === 'done') return 1
+  const { done = 0, total = 0 } = item?.progress ?? {}
+  return total > 0 ? Math.min(1, Math.max(0, done / total)) : 0
+}
+
+const endOfDay = (date: string) => {
+  const [y, m, d] = date.split('-').map(Number)
+  return new Date(y, m - 1, d, 23, 59, 59, 999).getTime()
+}
+
+/**
+ * When the pill starts and ends: from the start time when set, else creation;
+ * to completion, else the due date, else a projection from the pace so far
+ * (kept between one and thirty days out), else a week from now (or from a
+ * start still ahead). As long as the work took: a two-hour task is a two-hour
+ * pill. (`arrivedAt` is when the task reached its current stage, so it is not
+ * where the work began.)
+ */
+export function taskSpan(task: Pick<Task, 'status' | 'createdAt' | 'completedAt' | 'dueDate' | 'startAt'>, progress: number, now: number): { start: number; end: number } {
+  const start = task.startAt ?? task.createdAt
+  let end: number
+  if (task.status === 'done') end = task.completedAt ?? task.createdAt
+  else if (task.dueDate && endOfDay(task.dueDate) >= start) end = endOfDay(task.dueDate)
+  else if (progress > 0 && start < now) end = Math.min(now + 30 * DAY_MS, Math.max(now + DAY_MS, start + (now - start) / progress))
+  else end = Math.max(now, start) + 7 * DAY_MS
+  return { start, end: Math.max(end, start) }
+}
+
+/** Projects with their tasks, in the projects' own order. Matters and canceled tasks stay out; a later copy of a task (a finished one loaded on demand) replaces an earlier one. */
+export function buildTimeline({ projects, tasks, items, now }: { projects: Project[]; tasks: Task[]; items: OverlayTaskItem[]; now: number }): TimelineProject[] {
+  const byId = new Map<string, Task>()
+  for (const task of tasks) if (task.status !== 'canceled') byId.set(task.id, task)
+  const itemOf = new Map(items.map(item => [item.id, item]))
+  const shaped = new Map<string, TimelineTask & { parentId: string | null }>()
+  for (const task of byId.values()) {
+    if (!task.projectId) continue
+    const item = itemOf.get(task.id)
+    const progress = taskProgress(task, item)
+    const status = taskStatus(task, item)
+    // A live run keeps showing as moving; anything else that waits for a start time is 排定.
+    const heldUntil = status === 'active' || status === 'idle' ? (item?.running ? null : startHeldUntil(task, id => byId.get(id), now)) : null
+    shaped.set(task.id, {
+      ...(heldUntil != null ? { heldUntil } : {}),
+      id: task.id, projectId: task.projectId, title: task.title, status: heldUntil != null ? 'scheduled' : status, progress,
+      ...taskSpan(task, progress, now), unread: Boolean(item?.needsAttention && !item.attentionSuppressed),
+      sortOrder: task.sortOrder, updatedAt: task.updatedAt, children: [], parentId: task.parentTaskId ?? null
+    })
+  }
+  const roots: Array<TimelineTask & { parentId: string | null }> = []
+  for (const task of shaped.values()) {
+    const parent = task.parentId ? shaped.get(task.parentId) : undefined
+    if (parent && parent.projectId === task.projectId) parent.children.push(task)
+    else roots.push(task)
+  }
+  // Children first, so a parent's span and progress take in every level below it.
+  const settle = (task: TimelineTask & { parentId: string | null }) => {
+    task.children.forEach(child => settle(child as TimelineTask & { parentId: string | null }))
+    // A fragment: top level, no sub-tasks, nothing waiting on the user.
+    task.minor = !task.parentId && !task.children.length && !needsUser(task) && task.status !== 'blocked' && task.status !== 'waiting'
+    if (!task.children.length) return
+    task.tally = { done: task.children.filter(child => child.status === 'done').length, total: task.children.length }
+    task.start = Math.min(task.start, ...task.children.map(child => child.start))
+    task.end = Math.max(task.end, ...task.children.map(child => child.end))
+    if (task.status !== 'done') task.progress = mean(task.children.map(child => child.progress))
+  }
+  roots.forEach(settle)
+  return projects.filter(project => !isMatter(project)).map(project => {
+    const own = roots.filter(task => task.projectId === project.id).map(strip)
+    const major = own.filter(task => !task.minor)
+    return { project, tasks: own, progress: mean((major.length ? major : own).map(task => task.progress)) }
+  })
+}
+
+const strip = ({ parentId: _parentId, children, ...task }: TimelineTask & { parentId?: string | null }): TimelineTask => ({ ...task, children: children.map(strip) })
+const mean = (values: number[]) => values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : 0
+
+export const FILTER_OF: Record<TimelineStatus, StatusFilter | null> = { done: 'done', blocked: 'blocked', waiting: 'waiting', review: 'review', user: 'user', paused: 'active', scheduled: 'scheduled', active: 'active', idle: null }
+
+/** Work waiting on the user: their turn, or a form to answer. */
+export const needsUser = (task: Pick<TimelineTask, 'status'>) => task.status === 'user' || task.status === 'review'
+
+export interface TimelineView {
+  /** Empty means 全部. */
+  statuses: ReadonlySet<StatusFilter>
+  /** 僅顯示需使用者處理. */
+  attention: boolean
+  hideDone: boolean
+  /** 顯示零碎任務: put minor tasks on the chart too. */
+  showMinor?: boolean
+  sort: TimelineSort
+}
+
+/** The tasks a view keeps. A parent stays when it or any child matches, and keeps only the children that match; its progress stays the mean of all of them. */
+export function viewTasks(tasks: TimelineTask[], view: TimelineView): TimelineTask[] {
+  const keep = (task: TimelineTask) => {
+    if (view.hideDone && task.status === 'done') return false
+    if (view.attention && !needsUser(task)) return false
+    return !view.statuses.size || (FILTER_OF[task.status] !== null && view.statuses.has(FILTER_OF[task.status]!))
+  }
+  const visit = (list: TimelineTask[]): TimelineTask[] => list.flatMap(task => {
+    if (task.minor && !view.showMinor) return []
+    const children = visit(task.children)
+    return keep(task) || children.length ? [{ ...task, children }] : []
+  })
+  return sortTasks(visit(tasks), view.sort)
+}
+
+export function sortTasks(tasks: TimelineTask[], sort: TimelineSort): TimelineTask[] {
+  const order = (a: TimelineTask, b: TimelineTask) =>
+    sort === 'updated' ? b.updatedAt - a.updatedAt || a.sortOrder - b.sortOrder
+    : sort === 'progress' ? b.progress - a.progress || a.start - b.start
+    : a.start - b.start || a.sortOrder - b.sortOrder
+  return [...tasks].sort(order).map(task => task.children.length ? { ...task, children: sortTasks(task.children, sort) } : task)
+}
+
+/** Every task with its sub-tasks, to any depth, parents first. */
+export const flatTasks = (tasks: TimelineTask[]): TimelineTask[] => tasks.flatMap(task => [task, ...flatTasks(task.children)])
+/** The last level: every task without sub-tasks of its own, at any depth (a top-level task without any is one). */
+export const leafTasks = (tasks: TimelineTask[]): TimelineTask[] => tasks.flatMap(task => task.children.length ? leafTasks(task.children) : [task])
+
+/** Tasks (sub-tasks included) waiting on the user: the ⚠ badge's count. */
+export function attentionCount(projects: TimelineProject[]): number {
+  const count = (tasks: TimelineTask[]): number => tasks.reduce((sum, task) => sum + (needsUser(task) ? 1 : 0) + count(task.children), 0)
+  return projects.reduce((sum, project) => sum + count(project.tasks), 0)
+}
+
+/**
+ * Where a pill's label goes (docs/design/pill-spec.md §3):
+ * `inside` when the bar holds it; `overflow` when it does not, so the words run
+ * on past the bar's faded end over the empty track; `minimal` when the bar is
+ * too short for words at all: the bar keeps only the status icon and the title
+ * (no %) sits after it.
+ */
+export type LabelMode = 'inside' | 'overflow' | 'minimal'
+
+/** Where an expanded parent's tree line runs: under the parent placed at `left` on `row`. */
+export interface TreeParent { id: string; left: number; row: number }
+
+export interface PlacedPill {
+  task: TimelineTask
+  row: number
+  /** Pixel box of the bar on the chart: exactly the task's span (the status icon's width at least). */
+  left: number
+  width: number
+  /** The expanded parent it hangs under: indented, joined by a tree line. */
+  parent?: TreeParent
+  label: LabelMode
+  /** How far right of `left` the pill reaches, label included: what its row keeps free. */
+  reach: number
+  /** The label's own width; the bar's room beyond it is where the hover actions can sit. */
+  need: number
+  /**
+   * How far the label may slide right to stay in sight while the pill starts
+   * left of the view: inside, as far as it stays within the bar; running on,
+   * until its icon reaches the bar's end, never into the next pill's room.
+   */
+  shift: number
+}
+
+/**
+ * An expanded parent's last level: its sub-tasks without sub-tasks of their
+ * own, one dot each in a single row, each at its start date (nudged right
+ * just enough that dots on the same day never overlap).
+ */
+export interface PlacedDots {
+  parent: TreeParent
+  row: number
+  /** The first dot's left edge, and how far right of it the last dot ends. */
+  left: number
+  reach: number
+  /** Each dot's centre. */
+  dots: Array<{ task: TimelineTask; at: number }>
+}
+
+/** Sizes the label estimate works in: bar height (also the narrowest bar), label font size. */
+export interface PillMetrics { height: number; font: number }
+
+/**
+ * About how wide `text` sets at `px` (weight 500): CJK and full-width forms
+ * one em, Latin by rough class, a little over so labels never collide.
+ * Pure, so packing gives the same rows in the page and in tests.
+ */
+export function textWidth(text: string, px: number): number {
+  let em = 0
+  for (const char of text) {
+    const code = char.codePointAt(0) ?? 0
+    if (code >= 0x2e80 || (code >= 0xff00 && code <= 0xffef)) em += 1
+    else if (char === ' ') em += 0.3
+    else if (/[il.,:;|'!()[\]]/.test(char)) em += 0.32
+    else if (/[mwMW%@]/.test(char)) em += 0.9
+    else if (/[A-Z0-9#&]/.test(char)) em += 0.66
+    else em += 0.56
+  }
+  return Math.ceil(em * px * 1.04)
+}
+
+/**
+ * The label's layout for a bar `width` wide. A leaf: the status icon on its
+ * disc (bar height − 4, 2px in), 6px, the title, then 8px and the % chip
+ * while in progress, 10px end. A parent's summary: chevron 20px, bold title, the `done / total`
+ * count. `minimal` below 2.5 bar heights: icon in the bar, title 6px after it.
+ */
+export function labelLayout(task: TimelineTask, width: number, { height, font }: PillMetrics): { label: LabelMode; reach: number; need: number } {
+  if (task.children.length) {
+    const tally = task.tally ?? { done: 0, total: task.children.length }
+    const need = 26 + textWidth(task.title, font + 0.5) + 8 + textWidth(`${tally.done} / ${tally.total}`, font - 1) + 10
+    return need <= width ? { label: 'inside', reach: width, need } : { label: 'overflow', reach: need, need }
+  }
+  const lead = 2 + (height - 4) + 6
+  const title = textWidth(task.title, font)
+  const pct = task.status === 'active' || task.status === 'paused' ? 8 + textWidth(`${Math.round(task.progress * 100)}%`, font - 1) + 10 : 0
+  const need = lead + title + pct + 10
+  if (need <= width) return { label: 'inside', reach: width, need }
+  if (width < height * 2.5) return { label: 'minimal', reach: width + 6 + title + 4, need: width + 6 + title + 4 }
+  return { label: 'overflow', reach: need, need }
+}
+
+/**
+ * Packs pills into rows, first fit, in the given order. A pill keeps its row
+ * clear as far as its label reaches, so an overflowing label never runs into
+ * the next pill. An expanded parent takes its row, then one row of dots for
+ * its sub-tasks that have none of their own, then a row per sub-task that
+ * does (expanding in turn, to any depth), so its block needs that many free
+ * rows together. A sub-task starts no left of its parent's indent; a bar is
+ * never narrower than `minWidth` (the status icon), otherwise exactly its span.
+ */
+export function packRows(tasks: TimelineTask[], expanded: ReadonlySet<string>, x: (time: number) => number, { minWidth, gap, indent, dot, label }: {
+  minWidth: number; gap: number; indent: number
+  /** A dot's diameter; dots on one row keep their centres at least this far apart, plus 2. */
+  dot: number
+  /** The label's layout for a bar this wide; without it every label counts as inside. */
+  label?: (task: TimelineTask, width: number) => { label: LabelMode; reach: number; need: number }
+}): { pills: PlacedPill[]; dots: PlacedDots[]; rows: number } {
+  const used: Array<Array<[number, number]>> = []
+  type Placed = Omit<PlacedPill, 'shift'>
+  // A block's rows by offset from its top; a parent is known by its offset until the block has a row.
+  type Item = ({ kind: 'pill' } & Omit<Placed, 'row' | 'parent'> | { kind: 'dots' } & Omit<PlacedDots, 'row' | 'parent'>) & { parent?: { id: string; left: number; offset: number } }
+  const free = (row: number, from: number, to: number) => !(used[row] ?? []).some(([a, b]) => from < b + gap && a < to + gap)
+  const placed: Placed[] = [], dotRows: PlacedDots[] = []
+  const box = (task: TimelineTask, left: number): Omit<Placed, 'row' | 'parent'> => {
+    const width = Math.max(minWidth, x(task.end) - left)
+    return { task, left, width, ...(label?.(task, width) ?? { label: 'inside' as const, reach: width, need: width }) }
+  }
+  const block = (task: TimelineTask, left: number, items: Item[], parent?: Item['parent']) => {
+    const offset = items.length
+    items.push({ kind: 'pill', ...box(task, left), parent })
+    if (!expanded.has(task.id) || !task.children.length) return
+    const self = { id: task.id, left, offset }
+    const leaves = task.children.filter(child => !child.children.length)
+    if (leaves.length) {
+      const dots: PlacedDots['dots'] = []
+      for (const leaf of [...leaves].sort((a, b) => a.start - b.start)) {
+        const at = Math.max(x(leaf.start), left + indent, (dots[dots.length - 1]?.at ?? -Infinity) + dot + 2)
+        dots.push({ task: leaf, at })
+      }
+      const from = dots[0].at - dot / 2
+      items.push({ kind: 'dots', left: from, reach: dots[dots.length - 1].at + dot / 2 - from, dots, parent: self })
+    }
+    for (const child of task.children) if (child.children.length) block(child, Math.max(x(child.start), left + indent), items, self)
+  }
+  for (const task of tasks) {
+    const items: Item[] = []
+    block(task, x(task.start), items)
+    const from = Math.min(...items.map(item => item.left)), to = Math.max(...items.map(item => item.left + item.reach))
+    let row = 0
+    while (!items.every((_, offset) => free(row + offset, from, to))) row++
+    items.forEach(({ kind, parent, ...item }, offset) => {
+      ;(used[row + offset] ??= []).push([from, to])
+      const tree = parent && { id: parent.id, left: parent.left, row: row + parent.offset }
+      if (kind === 'pill') placed.push({ ...item as Omit<Placed, 'row' | 'parent'>, row: row + offset, ...(tree ? { parent: tree } : {}) })
+      else dotRows.push({ ...item as Omit<PlacedDots, 'row' | 'parent'>, row: row + offset, parent: tree! })
+    })
+  }
+  const lefts = [...placed, ...dotRows]
+  const pills = placed.map(pill => {
+    const next = Math.min(Infinity, ...lefts.filter(other => other.row === pill.row && other.left > pill.left).map(other => other.left))
+    const room = next - gap - (pill.left + pill.reach)
+    const shift = pill.label === 'inside' ? pill.width - pill.need : Math.min(pill.width - minWidth, pill.reach - pill.need + room)
+    return { ...pill, shift: Math.max(0, shift) }
+  })
+  return { pills, dots: dotRows, rows: used.length }
+}
+
+export type TickUnit = 'day' | 'week' | 'month'
+export interface Ticks {
+  unit: TickUnit
+  /** Grid lines and their labels. */
+  ticks: Array<{ time: number; label: string }>
+  /** The row above: months over days and weeks, years over months. */
+  groups: Array<{ time: number; label: string }>
+}
+
+/** The scale for a day width: days from 36px a day, weeks while a week keeps 44px, months below that. */
+export function timeTicks(range: { from: number; to: number }, dayPx: number): Ticks {
+  const unit: TickUnit = dayPx >= 36 ? 'day' : dayPx * 7 >= 44 ? 'week' : 'month'
+  const ticks: Ticks['ticks'] = [], groups: Ticks['groups'] = []
+  const md = (time: number) => { const date = new Date(time); return `${date.getMonth() + 1}/${date.getDate()}` }
+  if (unit === 'month') {
+    // Ticks only on real month starts; the year label starts at the left edge.
+    for (const date = new Date(range.from); date.getTime() < range.to; date.setMonth(date.getMonth() + 1, 1)) {
+      const start = new Date(date.getFullYear(), date.getMonth(), 1).getTime()
+      if (start >= range.from) ticks.push({ time: start, label: `${date.getMonth() + 1}月` })
+      if (date.getMonth() === 0 || !groups.length) groups.push({ time: Math.max(range.from, start), label: `${date.getFullYear()}年` })
+    }
+    return { unit, ticks, groups }
+  }
+  const step = unit === 'day' ? 1 : 7
+  for (let date = new Date(range.from); date.getTime() < range.to; date = new Date(date.getFullYear(), date.getMonth(), date.getDate() + step)) ticks.push({ time: date.getTime(), label: md(date.getTime()) })
+  for (const date = new Date(range.from); date.getTime() < range.to; date.setMonth(date.getMonth() + 1, 1)) {
+    groups.push({ time: Math.max(range.from, new Date(date.getFullYear(), date.getMonth(), 1).getTime()), label: `${date.getMonth() + 1}月` })
+  }
+  return { unit, ticks, groups }
+}
+
+/** Monday 00:00 of the week holding `time`, local time. */
+export function weekStart(time: number): number {
+  const date = new Date(time)
+  date.setHours(0, 0, 0, 0)
+  date.setDate(date.getDate() - ((date.getDay() + 6) % 7))
+  return date.getTime()
+}
+
+/**
+ * The chart's span: every task (minor ones only with `withMinor`), two weeks
+ * back and six forward from today, on whole weeks; at most a year back. When
+ * zoomed out, `minDays` keeps the span at least as wide as the view, today
+ * two-fifths in.
+ */
+export function chartRange(projects: TimelineProject[], now: number, { withMinor = true, minDays = 0 }: { withMinor?: boolean; minDays?: number } = {}): { from: number; to: number } {
+  const all = projects.flatMap(project => flatTasks(project.tasks.filter(task => withMinor || !task.minor)))
+  const earliest = Math.max(now - 365 * DAY_MS, Math.min(now - 14 * DAY_MS, now - minDays * 0.4 * DAY_MS, ...all.map(task => task.start)))
+  const latest = Math.max(now + 42 * DAY_MS, now + minDays * 0.6 * DAY_MS, ...all.map(task => task.end))
+  return { from: weekStart(earliest), to: weekStart(latest) + 7 * DAY_MS }
+}

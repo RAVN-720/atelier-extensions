@@ -1,0 +1,29 @@
+import { useCallback, useEffect, useState } from 'react'
+import { createRoot } from 'react-dom/client'
+import { MobileQuotaPreferences } from './MobileQuotaPreferences'
+import { QuotaReminders } from './QuotaReminders'
+import { QuotaSprintControls } from './QuotaSprintControls'
+import { LoadingSkeleton } from './LoadingSkeleton'
+import { useRefreshResource, noResourceSubscription } from './useRefreshResource'
+import type { BudgetSnapshot, QuotaSprintMode, QuotaSprintProvider } from '../src/shared/contracts/system'
+import type { ViewBridge, ViewState } from './bridge'
+import './settings.css'
+declare global { var atelierView: ViewBridge }
+const view = globalThis.atelierView
+function Sprint({ state }: { state: ViewState }) {
+  const read = useCallback(() => view.call<BudgetSnapshot>('system.budget'), [])
+  const { value, error, refresh, commit } = useRefreshResource(read, noResourceSubscription, state.active)
+  useEffect(() => { if (state.active) refresh() }, [state.revision, state.active, refresh])
+  const choose = async (mode: QuotaSprintMode, provider: QuotaSprintProvider) => {
+    const saved = await view.call<BudgetSnapshot>('system.setQuotaSprint', { mode, provider }, crypto.randomUUID())
+    commit(() => saved); view.emit('changed')
+  }
+  return value ? <QuotaSprintControls snapshot={{ ...value, providers: value.accounts ?? value.providers }} scope={view} provider={state.params.provider === 'codex' || state.params.provider === 'claude' ? state.params.provider : undefined} onChange={choose}/>
+    : error ? <p role="alert">{error}<button onClick={refresh}>重試</button></p> : <LoadingSkeleton label="額度"/>
+}
+function App() {
+  const [state, setState] = useState<ViewState>({ active: false, params: {} })
+  useEffect(() => view.onState(setState), [])
+  return state.params.panel === 'sprint' ? <Sprint state={state}/> : state.active ? state.params.panel === 'mobile-reminders' ? <MobileQuotaPreferences client={view}/> : <QuotaReminders client={view}/> : null
+}
+createRoot(document.getElementById('root') ?? document.body.appendChild(document.createElement('div'))).render(<App/>)

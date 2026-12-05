@@ -1,0 +1,94 @@
+import { useCallback, useRef, useState } from 'react'
+import { AlertTriangle } from 'lucide-react'
+import { LoadingSkeleton } from './LoadingSkeleton'
+import { AccountSelect, accountChoices, accountLabel } from './accounts'
+import type { ViewBridge } from './bridge'
+import type { ProviderAccountList, QuotaPacing as Pacing, QuotaPacingHour, UsageAccount } from './contracts'
+import { QuotaPacingChart, type PacingSeries } from './QuotaPacingChart'
+import { formatTokens } from './UsageRanking'
+import { useSustainedText, useViewResource } from './useViewResource'
+import './quota-pacing.css'
+
+const WINDOWS = [{ days: 1, label: '24 小時' }, { days: 7, label: '7 天' }] as const
+const percentPerHour = (value: number) => `${value < 1 ? value.toFixed(2) : value < 10 ? value.toFixed(1) : Math.round(value)}%／時`
+const count = (value: number) => `${Math.round(value * 10) / 10}`
+const SERIES: PacingSeries[] = [
+  { id: 'burn', label: '每小時用掉額度', value: hour => hour.burnPercent, format: percentPerHour },
+  { id: 'tasks', label: '進行中任務', value: hour => hour.usedPercent === null && !hour.tasks ? null : hour.tasks, format: count },
+  { id: 'points', label: '進行中點數', value: hour => hour.usedPercent === null && !hour.tasks ? null : hour.points, format: count },
+  { id: 'tokensPerPoint', label: '每點 token', value: hour => hour.tokensPerPoint, format: formatTokens }
+]
+const clockOptions = { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' } as const
+const clock = new Intl.DateTimeFormat('zh-TW', clockOptions)
+const datedClock = new Intl.DateTimeFormat('zh-TW', { month: 'numeric', day: 'numeric', ...clockOptions })
+const hourTime = (at: number, withDay: boolean) => (withDay ? datedClock : clock).format(at)
+
+/**
+ * How fast one account's weekly quota went each hour against the rate that
+ * lasts until the reset, next to the work running on it, so a runaway burn
+ * shows which hour the load jumped. Shared by the overlay's 用量 section and
+ * the phone's 用量與額度 page.
+ */
+export function QuotaPacing({ view, active, revision, list, listError }: {
+  view: ViewBridge
+  active: boolean
+  list: ProviderAccountList | null
+  listError: string | null
+  /** Workspace sample time; a new one revalidates in the background. */
+  revision?: number
+}) {
+  const [days, setDays] = useState<1 | 7>(1)
+  const [picked, setPicked] = useState<UsageAccount | null>(null)
+  // Until one is picked: the Codex account in use when the page opened. Routing moves on; the chart being read does not.
+  const opened = useRef<UsageAccount | null>(null)
+  if (!opened.current && list) opened.current = list.accounts.find(item => item.vendor === 'codex' && item.inUse)?.id ?? list.accounts.find(item => item.status !== 'removed')?.id ?? 'codex2'
+  // A host that has no list to give is read as it always was.
+  else if (!opened.current && listError) opened.current = 'codex2'
+  const account = picked ?? opened.current
+  const [hovered, setHovered] = useState<number | null>(null)
+  const read = useCallback(() => view.call('system.quotaPacing', { days, account }).then(value => value as Pacing), [view, days, account])
+  const { value, error } = useViewResource(read, active && account !== null, revision, { scope: view, key: `quotaPacing:${days}:${account}` })
+  // Another account or range replaces what is shown once it is read. One that could not be read shows nobody else's numbers, nor does what is read after it.
+  const last = useRef<Pacing | null>(null)
+  if (value) last.current = value
+  else if (error) last.current = null
+  const pacing = value ?? last.current
+  const shownError = useSustainedText(pacing ? error : null)
+  const withDay = (pacing?.hours.length ?? 0) > 24
+  const hours = pacing?.hours ?? []
+  let latest = hours.length - 1
+  while (latest >= 0 && hours[latest].usedPercent === null && hours[latest].tasks === 0) latest--
+  const shown = hovered ?? (latest >= 0 ? latest : null)
+  const shownHour = shown === null ? null : hours[shown]
+  const sustainable = shownHour?.sustainablePercent ?? [...hours].reverse().find(hour => hour.sustainablePercent !== null)?.sustainablePercent ?? null
+  const shownValue = (series: PacingSeries, hour: QuotaPacingHour | null) => { const v = hour ? series.value(hour) : null; return v === null ? '—' : series.format(v) }
+  return <section className="mobile-stack quota-pacing" aria-label="額度消耗節奏" aria-busy={!pacing && !error}>
+    <div className="usage-ranking-controls">
+      <div className="usage-ranking-segment" role="group" aria-label="節奏時間範圍">{WINDOWS.map(window => <button key={window.days} type="button" className="btn" aria-pressed={days === window.days} onClick={() => { setDays(window.days); setHovered(null) }}>{window.label}</button>)}</div>
+      <AccountSelect label="節奏帳號" value={account ?? ''} onChange={next => { setPicked(next as UsageAccount); setHovered(null) }} options={accountChoices(list)}/>
+    </div>
+    {!pacing && error && <p className="mobile-error" role="alert">讀不到額度節奏：{error}</p>}
+    {!pacing && !error && <LoadingSkeleton label="額度消耗節奏"/>}
+    {pacing && <>
+      {shownError && <p className="mobile-error" role="alert">最新節奏讀取失敗，顯示的是上次結果：{shownError}</p>}
+      {pacing.alarmSince !== null && <p className="quota-pacing-alarm" role="status"><AlertTriangle size={16} aria-hidden="true"/>{hourTime(pacing.alarmSince, withDay)} 起消耗過快，新的自動工作暫停中</p>}
+      {latest < 0
+        ? <p className="empty">這段時間沒有 {accountLabel(list, pacing.account).name} 的額度紀錄。</p>
+        : <div className="quota-pacing-charts">
+          <p className="quota-pacing-hour" aria-hidden="true">{shownHour ? hourTime(shownHour.at, withDay) : ''}{hovered === null ? '（最近一小時）' : ''}</p>
+          {SERIES.map((series, index) => <div key={series.id} className="quota-pacing-panel" data-series={series.id}>
+            <div className="quota-pacing-title"><span>{series.label}</span><strong>{shownValue(series, shownHour)}</strong></div>
+            <QuotaPacingChart series={series} hours={hours} hovered={hovered} onHover={setHovered} axis={index === SERIES.length - 1}
+              {...series.id === 'burn' ? { reference: (hour: QuotaPacingHour) => hour.sustainablePercent, alarmSince: pacing.alarmSince } : {}}/>
+            {series.id === 'burn' && sustainable !== null && <p className="quota-pacing-legend"><span aria-hidden="true"/>虛線：可持續速度 {percentPerHour(sustainable)}（上限 {pacing.cap}% 前用到重置）</p>}
+          </div>)}
+        </div>}
+      <table className="quota-pacing-table" aria-label="每小時額度節奏">
+        <thead><tr><th scope="col">時間</th><th scope="col">已用額度</th>{SERIES.map(series => <th key={series.id} scope="col">{series.label}</th>)}<th scope="col">可持續速度</th></tr></thead>
+        <tbody>{hours.filter(hour => hour.usedPercent !== null || hour.tasks > 0).map(hour => <tr key={hour.at}>
+          <th scope="row">{hourTime(hour.at, true)}</th><td>{hour.usedPercent === null ? '—' : `${hour.usedPercent}%`}</td>{SERIES.map(series => <td key={series.id}>{shownValue(series, hour)}</td>)}<td>{hour.sustainablePercent === null ? '—' : percentPerHour(hour.sustainablePercent)}</td>
+        </tr>)}</tbody>
+      </table>
+    </>}
+  </section>
+}

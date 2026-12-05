@@ -1,0 +1,33 @@
+{
+  "name": "atelier-workflow-translation",
+  "displayName": "Workflow Translation",
+  "description": "Translate workflow prompts and proposals in Atelier on demand",
+  "private": true,
+  "version": "1.1.1",
+  "type": "commonjs",
+  "main": "./index.cjs",
+  "types": "./dist/index.d.ts",
+  "engines": {
+    "node": ">=22.13.0",
+    "atelier": "1.9.0"
+  },
+  "contributes": {
+    "features": [
+      "workflow-translation",
+      "workflow-translation-scheduler"
+    ]
+  },
+  "files": [
+    "index.cjs",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsc && esbuild src/index.ts --bundle --platform=node --format=cjs --target=node22 --preserve-symlinks --outfile=index.cjs",
+    "test": "node --test test/*.test.cjs"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.9.3",
+    "esbuild": "^0.25.12"
+  }
+}

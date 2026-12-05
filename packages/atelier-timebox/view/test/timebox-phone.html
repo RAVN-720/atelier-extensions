@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>今天 · 時間盒</title>
+    <style>
+      body { margin: 0; background: var(--canvas); }
+      html[data-theme='dark'] {
+        color-scheme: dark;
+        --canvas: oklch(21% .015 260);
+        --canvas-deep: oklch(17% .015 260);
+        --surface: oklch(27% .019 260);
+        --surface-hover: oklch(32% .022 260);
+        --ink: oklch(95% .009 82);
+        --ink-2: oklch(81% .015 82);
+        --ink-3: oklch(69% .015 82);
+        --hairline: oklch(89% .03 82 / .17);
+        --hover-wash: oklch(89% .03 82 / .09);
+        --preferred-accent: oklch(74% .13 48);
+        --preferred-accent-text: oklch(87% .09 52);
+        --preferred-accent-tint: oklch(37% .06 48);
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module">
+      const params = new URLSearchParams(location.search)
+      const frame = /^([0-9]{2,4})x([0-9]{2,4})$/.exec(params.get('frame') ?? '')
+      document.documentElement.dataset.theme = params.get('theme') === 'dark' ? 'dark' : 'light'
+      if (frame) {
+        params.delete('frame')
+        const viewport = document.createElement('iframe')
+        viewport.width = frame[1]
+        viewport.height = frame[2]
+        viewport.style.border = '0'
+        viewport.title = '手機時間盒'
+        viewport.src = location.pathname + '?' + params
+        document.getElementById('root').append(viewport)
+      } else {
+        await import('./timebox-phone.tsx')
+      }
+    </script>
+  </body>
+</html>

@@ -1,0 +1,28 @@
+{
+  "name": "atelier-task-suggestions",
+  "displayName": "Task Suggestions",
+  "version": "1.0.1",
+  "private": true,
+  "description": "Optional image and text processing for mobile task suggestions",
+  "engines": {
+    "node": ">=22",
+    "atelier": "1.9.0"
+  },
+  "main": "./dist/index.cjs",
+  "contributes": {
+    "features": [
+      "task-suggestions"
+    ]
+  },
+  "files": [
+    "dist/index.cjs",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "esbuild src/index.ts --bundle --platform=node --format=cjs --target=node22 --preserve-symlinks --outfile=dist/index.cjs",
+    "test": "node --test test/*.test.cjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.12"
+  }
+}

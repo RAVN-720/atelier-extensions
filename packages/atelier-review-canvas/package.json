@@ -1,0 +1,94 @@
+{
+  "name": "atelier-review-canvas",
+  "version": "1.3.0",
+  "private": true,
+  "description": "Optional Review Canvas projection, task and non-task review workbench, feedback and reply policy.",
+  "main": "./index.cjs",
+  "engines": {
+    "atelier": "1.16.0"
+  },
+  "contributes": {
+    "features": [
+      "review-canvas",
+      "review-canvas-materializer"
+    ],
+    "views": [
+      {
+        "id": "atelier-review-canvas.host-list",
+        "slot": "review.host-list",
+        "title": "畫布",
+        "script": "./dist/review-view.js",
+        "style": "./dist/review-view.css",
+        "procedures": [
+          "canvas.asset",
+          "canvas.choose",
+          "canvas.comment",
+          "canvas.dropItem",
+          "canvas.editMessage",
+          "canvas.get",
+          "canvas.list",
+          "canvas.markSeen",
+          "canvas.markThreadSeen",
+          "canvas.removeThread",
+          "canvas.reopenItem",
+          "canvas.reply",
+          "canvas.resolveOutcome",
+          "canvas.restoreEdit",
+          "canvas.restoreItem",
+          "canvas.retryAgent",
+          "canvas.updateDecision",
+          "canvas.verifyItem",
+          "chat.saveAttachment"
+        ],
+        "hostRequests": [
+          "localRead",
+          "localWrite",
+          "localHas",
+          "decisionDraftsRead",
+          "decisionDraftsWrite",
+          "decision",
+          "commandAck"
+        ],
+        "capabilities": [
+          "fullscreen",
+          "dictation"
+        ]
+      }
+    ]
+  },
+  "files": [
+    "index.cjs",
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "esbuild src/index.ts --bundle --platform=node --target=node22 --format=cjs --outfile=index.cjs && npm run build:view",
+    "prepack": "npm run build",
+    "test": "vitest run 'test/canvas-replies.test.ts'",
+    "test:integration": "vitest run --config vitest.integration.config.mts",
+    "build:view": "esbuild view/index.tsx --bundle --minify --platform=browser --target=safari16 --format=iife --jsx=automatic --outfile=dist/review-view.js",
+    "test:view": "vitest run --config vitest.view.config.mts"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^7.6.13",
+    "better-sqlite3": "^11.10.0",
+    "esbuild": "^0.25.12",
+    "vitest": "^4.1.11",
+    "@testing-library/react": "^16.3.3",
+    "@testing-library/user-event": "^14.6.1",
+    "fake-indexeddb": "^6.2.5",
+    "jsdom": "^26.1.0",
+    "@types/react": "^19.1.2",
+    "@types/react-dom": "^19.1.2"
+  },
+  "dependencies": {
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "lucide-react": "^0.468.0",
+    "react-aria-components": "^1.20.0",
+    "@internationalized/date": "^3.12.3",
+    "glisse": "0.5.0",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1"
+  }
+}

@@ -1,0 +1,11 @@
+.quota-sprint-controls { display: grid; gap: 12px; min-width: 0; }
+.quota-sprint-controls h2, .quota-sprint-controls p { margin: 0; }
+.quota-sprint-controls h2 { font-size: var(--text-lg); }
+.quota-sprint-choices { display: flex; gap: 8px; }
+.quota-sprint-choices .btn { flex: 1; min-height: var(--touch-target); }
+.quota-sprint-status { display: grid; gap: 8px; font-size: var(--text-sm); color: var(--ink-2); }
+.quota-sprint-controls [role='alert'] { color: var(--danger); }
+.quota-sprint-dialog { padding: 20px; }
+.quota-sprint-dialog > .btn { margin-bottom: 16px; }
+
+.quota-sprint-provider { display: grid; gap: 12px; min-width: 0; }

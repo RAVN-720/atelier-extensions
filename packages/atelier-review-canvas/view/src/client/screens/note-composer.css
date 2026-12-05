@@ -1,0 +1,9 @@
+/* NoteComposer: the chat composer's pill as one row (chip, text, mic, send) for short notes. Themes paint it through .mobile-chat-composer. */
+.note-composer-wrap { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.mobile-chat-composer.note-composer { position: relative; bottom: auto; z-index: auto; display: flex; align-items: flex-end; gap: 4px; min-width: 0; }
+.mobile-chat-composer.note-composer > .mobile-composer-input { flex: 1 1 auto; min-width: 0; }
+.mobile-chat-composer.note-composer > .mobile-actions { flex: none; flex-wrap: nowrap; }
+.mobile-chat-composer.note-composer > :not(.mobile-composer-input, .mobile-actions) { flex: none; align-self: center; }
+.note-composer-status { display: flex; align-items: center; gap: 6px; margin: 0; padding: 0 14px 2px; font-size: var(--text-sm); line-height: 1.5; color: var(--ink-2); }
+.note-composer-status[role='alert'] { color: var(--danger); }
+.note-composer-retry { align-self: flex-start; }

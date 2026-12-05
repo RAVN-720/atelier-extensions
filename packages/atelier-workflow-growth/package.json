@@ -1,0 +1,55 @@
+{
+  "name": "atelier-workflow-growth",
+  "displayName": "Workflow Growth",
+  "description": "Optional workflow evidence grading, attention budgets and optimization proposal policy",
+  "version": "1.0.1",
+  "private": true,
+  "engines": {
+    "atelier": "1.15.0",
+    "node": ">=22"
+  },
+  "main": "./dist/index.cjs",
+  "contributes": {
+    "features": [
+      "workflow-growth"
+    ],
+    "views": [
+      {
+        "id": "atelier-workflow-growth.panel",
+        "title": "流程成效",
+        "script": "./dist/growth-view.js",
+        "style": "./dist/growth-view.css",
+        "procedures": [
+          "workflow.skillSummaries",
+          "workflow.growth",
+          "workflow.attentionBudget",
+          "workflow.optimize",
+          "workflow.optimizationReceipt",
+          "workflow.cancelOptimization"
+        ]
+      }
+    ]
+  },
+  "files": [
+    "dist/index.cjs",
+    "dist/growth-view.js",
+    "dist/growth-view.css",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "esbuild src/index.ts --bundle --platform=node --format=cjs --target=node22 --preserve-symlinks --outfile=dist/index.cjs && npm run build:view",
+    "build:view": "esbuild view/index.tsx --bundle --platform=browser --format=iife --target=safari15 --jsx=automatic --preserve-symlinks --outfile=dist/growth-view.js",
+    "test:view": "vitest run --config vitest.view.config.mts"
+  },
+  "devDependencies": {
+    "@testing-library/dom": "^10.4.1",
+    "@testing-library/react": "^16.3.3",
+    "esbuild": "^0.25.12",
+    "jsdom": "^26.1.0",
+    "lucide-react": "^0.577.0",
+    "react": "19.2.8",
+    "react-aria-components": "^1.13.0",
+    "react-dom": "19.2.8",
+    "vitest": "^4.1.11"
+  }
+}

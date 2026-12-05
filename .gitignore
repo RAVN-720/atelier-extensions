@@ -1,0 +1,9 @@
+node_modules/
+*.tgz
+!vendor/*.tgz
+# Staged dist tree and local checkouts of the dist branch; CI publishes them, main never tracks them.
+/out/
+/dist/
+/.dist/
+coverage/
+.DS_Store

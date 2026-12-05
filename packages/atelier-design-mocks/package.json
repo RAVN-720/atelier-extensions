@@ -1,0 +1,58 @@
+{
+  "name": "atelier-design-mocks",
+  "displayName": "Design mocks",
+  "version": "1.1.1",
+  "description": "Optional design mock proposals, choice forms and task mock projections for Atelier",
+  "private": true,
+  "type": "commonjs",
+  "main": "./index.cjs",
+  "engines": {
+    "node": ">=22.13.0",
+    "atelier": "1.13.0"
+  },
+  "contributes": {
+    "features": [
+      "design-mocks"
+    ],
+    "views": [
+      {
+        "id": "atelier-design-mocks.task-panel",
+        "slot": "task.detail",
+        "title": "設計稿",
+        "script": "./dist/design-mocks-view.js",
+        "style": "./dist/design-mocks-view.css",
+        "procedures": [
+          "design.list",
+          "design.image"
+        ]
+      }
+    ]
+  },
+  "files": [
+    "index.cjs",
+    "dist/design-mocks-view.js",
+    "dist/design-mocks-view.css",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "esbuild src/index.ts --bundle --platform=node --format=cjs --target=node22 --preserve-symlinks --outfile=index.cjs && npm run build:view",
+    "build:view": "esbuild view/index.tsx --bundle --platform=browser --format=iife --target=safari15 --jsx=automatic --preserve-symlinks --minify --legal-comments=eof --outfile=dist/design-mocks-view.js",
+    "prepack": "npm run build",
+    "test": "node --test test/*.test.cjs && npm run test:view",
+    "test:view": "vitest run --config vitest.view.config.mjs"
+  },
+  "devDependencies": {
+    "@testing-library/dom": "^10.4.1",
+    "@testing-library/jest-dom": "^6.8.0",
+    "@testing-library/react": "^16.3.3",
+    "@types/node": "^22.0.0",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "esbuild": "^0.25.12",
+    "jsdom": "^26.1.0",
+    "lucide-react": "^0.577.0",
+    "react": "19.2.8",
+    "react-dom": "19.2.8",
+    "vitest": "^4.1.11"
+  }
+}

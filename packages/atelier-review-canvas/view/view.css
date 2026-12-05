@@ -1,0 +1,11 @@
+@import './src/client/screens/canvas/canvas.css';
+@import './src/client/media/media-gallery.css';
+@import './src/client/screens/note-composer.css';
+html,body { font-family:var(--font-reading); color:var(--ink); font-size:var(--text-md); }
+button,input,textarea { font:inherit; }
+button { color:inherit; }
+.card { background:var(--surface); border:0; border-radius:var(--r-card); padding:12px; }
+.btn { background:var(--surface); border:0; border-radius:var(--r-control); min-height:var(--touch-target); padding:8px 12px; }
+.icon-btn { display:inline-flex; align-items:center; justify-content:center; }
+.mobile-actions { display:flex; gap:6px; }
+.mobile-error { color:var(--danger); }

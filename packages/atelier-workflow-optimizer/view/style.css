@@ -1,0 +1,1 @@
+.wfp{position:relative;min-height:680px;inset:auto;overflow:visible;color:var(--ink);font-family:var(--font)}.wfp-prompt{position:relative}body{color:var(--ink);font-family:var(--font)}button,textarea,input{font:inherit}.wfp[data-device=phone]{min-height:680px}.wfp-phone-sheet{position:fixed}

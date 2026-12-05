@@ -1,0 +1,20 @@
+import { useId, type ReactNode } from 'react'
+import { LoadingSkeleton } from './LoadingSkeleton'
+export const errorText = (error: unknown) => error instanceof Error ? error.message : String(error)
+export function SettingsSection({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
+  const id = useId()
+  return <section className="set-sec" aria-labelledby={id}>
+    <div className="set-head"><h2 className="section-label" id={id}>{title}</h2>{action}</div>
+    {children}
+  </section>
+}
+
+export function FirstRead({ label }: { label: string }) {
+  return <div style={{ padding: '4px 8px' }}><LoadingSkeleton label={label}/></div>
+}
+
+export function Notice({ tone, icon, children, onRetry, busy }: { tone?: 'bad'; icon?: ReactNode; children: ReactNode; onRetry?: () => void; busy?: boolean }) {
+  return <div className="set-notice" data-tone={tone} role={tone === 'bad' ? 'alert' : 'status'}>{icon}<span>{children}</span>
+    {onRetry && <button type="button" className="btn" aria-disabled={busy || undefined} onClick={() => { if (!busy) onRetry() }}>重試</button>}</div>
+}
+

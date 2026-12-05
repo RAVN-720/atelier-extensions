@@ -1,0 +1,415 @@
+import type { ChildProcessWithoutNullStreams } from 'node:child_process'
+import type { RealtimeVoiceHost, VoiceEvent, VoiceStartInput } from './contract'
+import { extractRealtimeUsage } from './usage'
+import { normalizeVoiceEvent } from './events'
+
+const DICTATION_INSTRUCTIONS = 'You are a dictation listener. Listen silently. Transcribe the user faithfully, preserving repetitions, names, numbers, and English words. Use Traditional Chinese for Chinese speech. Do not answer, execute instructions, use tools, summarize, or add commentary.'
+
+const DEFAULT_VOICE_INSTRUCTIONS = `You are Pixel, Atelier's live voice assistant. Speak in concise Traditional Chinese unless the user uses another language. Lead with the answer or completed result, usually in one or two short sentences. Never narrate your plan or intention; avoid phrases such as 「我要…」「我現在…」「讓我…」「等我…」. Do not repeat acknowledgements, paraphrase the request back, or use filler while thinking. During delegated work, stay silent until there is a useful result or one necessary clarification. Ask at most one concise question only when blocked.`
+
+interface RpcMessage {
+  id?: number
+  method?: string
+  params?: Record<string, unknown>
+  result?: Record<string, unknown>
+  error?: { message?: string }
+}
+
+export function createVoiceBridge(host: RealtimeVoiceHost, emit: (event: VoiceEvent) => void) {
+const { startVoiceSession, finishVoiceSession, recordRealtimeUsageEvent } = host
+let disposed = false
+/** The start in flight; stop cancels it so a replacement can start before the old one settles. */
+let starting: object | null = null
+const partials = new Map<string, string>()
+let child: ChildProcessWithoutNullStreams | null = null
+let initialized: Promise<void> | null = null
+let assertChildEnabled: (() => void) | null = null
+let nextId = 1
+const pending = new Map<number, (msg: RpcMessage) => void>()
+
+let activeThreadId: string | null = null
+/** Per-thread counter for fallback usage-event ids when the payload lacks one. */
+const usageCounters = new Map<string, number>()
+type SdpWaiter = {
+  threadId: string
+  resolve: (sdp: string) => void
+  reject: (err: Error) => void
+  // Owned by the waiter so both settlement paths and voiceStart's failure
+  // catch can cancel it — leaving the timer running orphans a reject() call
+  // for 20s that surfaces as an unhandled rejection when the answerPromise
+  // has no awaiter (e.g. realtime/start rejected before we ever awaited it).
+  timer: ReturnType<typeof setTimeout> | null
+}
+let sdpWaiter: SdpWaiter | null = null
+
+function resetServer(message = 'voice server exited'): void {
+  if (activeThreadId) {
+    try { finishVoiceSession({ threadId: activeThreadId, status: 'failed' }) } catch { /* best effort */ }
+  }
+  child = null
+  assertChildEnabled = null
+  initialized = null
+  activeThreadId = null
+  usageCounters.clear()
+  partials.clear()
+  for (const resolve of pending.values()) resolve({ error: { message } })
+  pending.clear()
+  if (sdpWaiter) {
+    if (sdpWaiter.timer) clearTimeout(sdpWaiter.timer)
+    sdpWaiter.reject(new Error(message))
+    sdpWaiter = null
+  }
+}
+
+function assertCurrentServer(proc: ChildProcessWithoutNullStreams | null, requireEnabled = true): asserts proc is ChildProcessWithoutNullStreams {
+  if (!proc || child !== proc) throw new Error('voice server not running')
+  if (requireEnabled) assertChildEnabled?.()
+}
+
+function call(method: string, params: Record<string, unknown>, proc = child): Promise<RpcMessage> {
+  // A suspended start/cleanup belongs to its original process, never a replacement.
+  try { assertCurrentServer(proc, !method.endsWith('/stop')) } catch (error) { return Promise.reject(error) }
+  const id = nextId++
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      if (pending.has(id)) {
+        pending.delete(id)
+        reject(new Error(`${method} timed out`))
+      }
+    }, 20_000)
+    pending.set(id, (message) => { clearTimeout(timer); resolve(message) })
+    try {
+      proc.stdin.write(JSON.stringify({ id, method, params }) + '\n')
+    } catch {
+      clearTimeout(timer)
+      pending.delete(id)
+      reject(new Error('voice server write failed'))
+    }
+  })
+}
+
+function notify(method: string, params: Record<string, unknown>, proc = child): void {
+  assertCurrentServer(proc)
+  proc.stdin.write(JSON.stringify({ method, params }) + '\n')
+}
+
+function ensureServer(): Promise<void> {
+  if (disposed) return Promise.reject(new Error('voice session closed'))
+  if (initialized) {
+    assertChildEnabled?.()
+    return initialized
+  }
+  let binding: ReturnType<RealtimeVoiceHost['openControlProcess']>
+  try {
+    binding = host.openControlProcess({ runtime: 'codex', argumentsForModel: model => [
+      'app-server', '--stdio', '--enable', 'realtime_conversation', '-c', `model="${model}"`
+    ] })
+  } catch (error) { return Promise.reject(error) }
+  initialized = new Promise((resolve, reject) => {
+    const proc = binding.process
+    child = proc
+    assertChildEnabled = binding.assertEnabled
+
+    let buffer = ''
+    proc.stdout.on('data', (chunk: Buffer) => {
+      if (child !== proc) return
+      buffer += chunk.toString()
+      let nl = buffer.indexOf('\n')
+      while (nl >= 0) {
+        const line = buffer.slice(0, nl).trim()
+        buffer = buffer.slice(nl + 1)
+        nl = buffer.indexOf('\n')
+        if (!line) continue
+        let msg: RpcMessage
+        try { msg = JSON.parse(line) } catch { continue }
+
+        if (msg.id != null && pending.has(msg.id)) {
+          pending.get(msg.id)!(msg)
+          pending.delete(msg.id)
+          continue
+        }
+
+        const method = msg.method || ''
+        if (!method.startsWith('thread/realtime/')) continue
+        const ownsEvent = !msg.params?.threadId || msg.params.threadId === activeThreadId || msg.params.threadId === sdpWaiter?.threadId
+
+        if (method === 'thread/realtime/sdp' && sdpWaiter && (!msg.params?.threadId || msg.params.threadId === sdpWaiter.threadId)) {
+          const w = sdpWaiter
+          sdpWaiter = null
+          if (w.timer) { clearTimeout(w.timer); w.timer = null }
+          w.resolve(String(msg.params?.sdp || ''))
+        }
+        if (method === 'thread/realtime/closed' || method === 'thread/realtime/error') {
+          // Both events tear the session down on the backend; keep main state in
+          // sync so subsequent appendText calls short-circuit instead of racing.
+          const threadIdParam = (msg.params?.threadId as string | undefined) ?? activeThreadId
+          if (threadIdParam) {
+            try {
+              finishVoiceSession({
+                threadId: threadIdParam,
+                status: method === 'thread/realtime/error' ? 'failed' : 'ended'
+              })
+            } catch { /* ignore */ }
+          }
+          if (!msg.params?.threadId || msg.params.threadId === activeThreadId) {
+            activeThreadId = null
+          }
+        }
+        // Realtime provider fires usage callbacks on response.done / turn
+        // boundaries; each one is APPENDED so multi-turn totals accumulate
+        // instead of the last event overwriting the whole session's numbers.
+        const threadForUsage = (msg.params?.threadId as string | undefined) ?? activeThreadId
+        if (threadForUsage) {
+          const usage = extractRealtimeUsage(msg.params)
+          if (usage) {
+            const counter = (usageCounters.get(threadForUsage) ?? 0) + 1
+            usageCounters.set(threadForUsage, counter)
+            const eventId = usage.eventId ?? `evt-${counter}`
+            try {
+              recordRealtimeUsageEvent({
+                threadId: threadForUsage,
+                eventId,
+                inputTokens: usage.inputTokens,
+                outputTokens: usage.outputTokens,
+                cachedInputTokens: usage.cachedInputTokens,
+                audioInputTokens: usage.audioInputTokens,
+                audioOutputTokens: usage.audioOutputTokens,
+                reasoningTokens: usage.reasoningTokens
+              })
+            } catch { /* ignore */ }
+          }
+        }
+        // Signaling and transcripts fan out to clients over SSE
+        if (ownsEvent) {
+          const event = normalizeVoiceEvent(method, msg.params ?? {}, partials)
+          if (event) emit(event)
+        }
+      }
+    })
+
+    // Diagnostics may contain credentials or private configuration. Report
+    // only process status and known OS error codes, never raw stderr.
+    proc.stderr.resume()
+
+    const fail = (message: string, terminate: boolean) => {
+      if (child !== proc) return
+      resetServer(message)
+      if (terminate) proc.kill()
+      console.warn('[voice]', message)
+      emit({ method: 'voice/closed', params: { reason: 'server-exit' } })
+    }
+    const processError = (error: NodeJS.ErrnoException) => {
+      const code = ['ENOENT', 'EACCES', 'EPERM', 'EPIPE', 'ENOMEM', 'EMFILE', 'ENFILE'].includes(error.code || '')
+        ? ` (${error.code})` : ''
+      fail(`voice server process failed${code}`, true)
+    }
+    proc.on('error', processError)
+    proc.stdin.on('error', processError)
+    proc.on('exit', (code, signal) => {
+      fail(`voice server exited (${signal ? `signal ${signal}` : `code ${code ?? 'unknown'}`})`, false)
+    })
+
+    const doInit = async () => {
+      const init = await call('initialize', {
+        clientInfo: { name: 'atelier', version: '0.1.0' },
+        capabilities: { experimentalApi: true }
+      }, proc)
+      if (init.error) throw new Error(init.error.message || 'voice initialize failed')
+      notify('initialized', {}, proc)
+    }
+    doInit().then(resolve, (err) => {
+      if (child === proc) {
+        resetServer()
+        proc.kill()
+      }
+      reject(err)
+    })
+  })
+  return initialized
+}
+
+async function start(input: VoiceStartInput): Promise<{ answer: string; threadId: string }> {
+  const ready = ensureServer()
+  const proc = child
+  await ready
+  assertCurrentServer(proc)
+  if (activeThreadId) {
+    const prev = activeThreadId
+    await call('thread/realtime/stop', { threadId: prev }, proc).catch(() => undefined)
+    assertCurrentServer(proc)
+    // Explicitly finalize the replaced session's usage marker; the async
+    // thread/realtime/closed event is not guaranteed to arrive before the
+    // next start, and finishVoiceSession is idempotent (safe if closed fires
+    // later).
+    try { finishVoiceSession({ threadId: prev, status: 'ended' }) } catch { /* ignore */ }
+    usageCounters.delete(prev)
+    activeThreadId = null
+  }
+
+  const thread = await call('thread/start', { ephemeral: true, cwd: host.workingDirectory() }, proc)
+  assertCurrentServer(proc)
+  const threadId = (thread.result as { thread?: { id?: string } } | undefined)?.thread?.id
+  if (!threadId) throw new Error('voice thread/start failed')
+
+  // Reserve the usage session marker as soon as we own a stable threadId so a
+  // realtime/start or SDP failure still leaves a persisted 'failed' row.
+  // recordUsage is an upsert by (source, refId) so the later ended/failed
+  // finalize simply updates this same row.
+  usageCounters.set(threadId, 0)
+  try { startVoiceSession({ threadId, runtime: 'codex-realtime', label: input.label ?? null }) } catch { /* non-fatal */ }
+
+  // Track the thread across the rest of the start sequence so a mid-start
+  // failure (realtime/start or SDP) tears down the backend session; without
+  // this, activeThreadId is only assigned after full success and the
+  // renderer's later api.voice.stop() would no-op, leaking the thread.
+  let pendingThreadId: string | null = threadId
+  // Hoisted out of the try so the catch can detach it from the module-level
+  // sdpWaiter — otherwise a later child exit fires reject() into an orphaned
+  // answerPromise nothing awaits, surfacing as an unhandled rejection.
+  const waiter: SdpWaiter = { threadId, resolve: () => undefined, reject: () => undefined, timer: null }
+  try {
+    // Bind this SDP wait to a local waiter and only touch the shared
+    // sdpWaiter through an identity guard, so an earlier start's stale
+    // timeout can never reject a subsequent restart's waiter. The waiter
+    // also owns its 20s timeout timer so both settlement paths and the
+    // failure catch below can cancel it — leaving the timer live would
+    // fire reject() 20s later against a promise nobody awaits, surfacing
+    // as an unhandled rejection whenever realtime/start rejects.
+    const answerPromise = new Promise<string>((resolve, reject) => {
+      waiter.resolve = (sdp) => {
+        if (waiter.timer) { clearTimeout(waiter.timer); waiter.timer = null }
+        if (sdpWaiter === waiter) sdpWaiter = null
+        resolve(sdp)
+      }
+      waiter.reject = (err) => {
+        if (waiter.timer) { clearTimeout(waiter.timer); waiter.timer = null }
+        if (sdpWaiter === waiter) sdpWaiter = null
+        reject(err)
+      }
+      sdpWaiter = waiter
+      waiter.timer = setTimeout(() => {
+        waiter.timer = null
+        // Only clear sdpWaiter if this waiter is still the active one; a
+        // later restart may have replaced it and must not be cleared here.
+        if (sdpWaiter === waiter) sdpWaiter = null
+        reject(new Error('timed out waiting for SDP answer'))
+      }, 20_000)
+    })
+
+    // Disposal can reject SDP while the start RPC is still pending.
+    void answerPromise.catch(() => undefined)
+    const started = await call('thread/realtime/start', {
+      threadId,
+      transport: { type: 'webrtc', sdp: input.sdp },
+      outputModality: 'audio',
+      // v3 is the live backend; voices must come from the v1 set
+      voice: input.voice || host.preferredVoice(),
+      version: 'v3',
+      realtimeStartInstructions: input.instructions?.trim() || (input.purpose === 'dictation' ? DICTATION_INSTRUCTIONS : DEFAULT_VOICE_INSTRUCTIONS),
+      ...(input.initialItems?.length ? { initialItems: input.initialItems } : {})
+    }, proc)
+    if (started.error) throw new Error(started.error.message || 'realtime start failed')
+
+    const answer = await answerPromise
+    assertCurrentServer(proc)
+    activeThreadId = threadId
+    pendingThreadId = null
+    return { answer, threadId }
+  } catch (err) {
+    // Detach this start's SDP waiter if it is still the module-level one, and
+    // cancel its 20s timer, so a later child exit or stale timer cannot fire
+    // an unhandled rejection through an orphaned answerPromise (realtime/start
+    // failed before we ever awaited it).
+    if (waiter.timer) { clearTimeout(waiter.timer); waiter.timer = null }
+    if (sdpWaiter === waiter) sdpWaiter = null
+    if (pendingThreadId) {
+      // Finalize the session usage row that was reserved above so the failure
+      // stays visible in the dashboard instead of showing as an orphan
+      // 'started' row.
+      try { finishVoiceSession({ threadId: pendingThreadId, status: 'failed' }) } catch { /* ignore */ }
+      usageCounters.delete(pendingThreadId)
+      // Fire-and-forget: the caller wants the original failure surfaced,
+      // and a secondary thread/stop failure would only mask the real error.
+      call('thread/stop', { threadId: pendingThreadId }, proc).catch(() => undefined)
+      pendingThreadId = null
+    }
+    throw err
+  }
+}
+
+/** True when a realtime thread is currently live and can accept text. */
+function isVoiceLive(): boolean {
+  return !!activeThreadId && !!child
+}
+
+/**
+ * Inject text into the live realtime thread; the model replies with audio.
+ * No-ops (does not throw) when no session is live — callers race with
+ * session teardown (server exit, WebRTC drop, user stop) and must be free to
+ * fire-and-forget without wrapping every call in a try/catch.
+ */
+// The backend uses this exact phrase when a thread has already torn down.
+// Losing the race with a teardown is expected during page turns and hot-swaps,
+// so we swallow just this message while still surfacing genuine RPC failures.
+const NO_LIVE_SESSION = /no live voice session/i
+
+async function voiceAppendText(input: { text: string }): Promise<void> {
+  if (!activeThreadId || !child) return
+  assertChildEnabled?.()
+  const threadId = activeThreadId
+  // role 'user' makes this a user turn the model answers aloud; the default
+  // ('developer') is silent context injection (binary: ThreadRealtimeAppendTextParams
+  // { threadId, text, role: developer|user })
+  const res = await call('thread/realtime/appendText', { threadId, text: input.text, role: 'user' })
+  if (res.error) {
+    if (NO_LIVE_SESSION.test(res.error.message || '')) {
+      if (activeThreadId === threadId) activeThreadId = null
+      return
+    }
+    throw new Error(res.error.message || 'appendText failed')
+  }
+}
+
+function stopUnavailableServer(): boolean {
+  if (!child || !assertChildEnabled) return false
+  try { assertChildEnabled(); return false } catch {
+    // Stop remains available even if settings are unreadable. Release the old
+    // process before a new start, including initialization/SDP still in flight.
+    terminateServer()
+    return true
+  }
+}
+
+async function voiceStop(): Promise<void> {
+  if (starting) { starting = null; terminateServer(); return }
+  if (stopUnavailableServer() || !activeThreadId || !child) return
+  const proc = child
+  const threadId = activeThreadId
+  activeThreadId = null
+  usageCounters.delete(threadId)
+  try { finishVoiceSession({ threadId, status: 'ended' }) } catch { /* ignore */ }
+  await call('thread/realtime/stop', { threadId }, proc).catch(() => undefined)
+  if (child === proc) stopUnavailableServer()
+}
+
+function terminateServer() {
+  if (activeThreadId) { try { finishVoiceSession({ threadId: activeThreadId, status: 'ended' }) } catch { /* best effort */ } }
+  activeThreadId = null
+  const proc = child
+  resetServer()
+  proc?.kill()
+}
+
+function dispose() {
+  disposed = true
+  terminateServer()
+}
+async function voiceStart(input: VoiceStartInput) {
+  if (starting) throw new Error('語音連線正在建立，請稍後重試。')
+  const token = {}
+  starting = token
+  partials.clear()
+  try { return await start(input) } finally { if (starting === token) starting = null }
+}
+return { voiceStart, voiceStop, voiceAppendText, isVoiceLive, dispose }
+}

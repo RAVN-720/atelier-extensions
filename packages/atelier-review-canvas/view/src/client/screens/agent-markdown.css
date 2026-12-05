@@ -1,0 +1,3 @@
+/* Shared by canvas, task, desktop chat, and the form iframe. */
+.agent-md :is(h1,h2,h3,h4,h5,h6) { color: var(--accent-text) !important; }
+.agent-md th { color: var(--ink) !important; background: color-mix(in oklch, currentColor 6%, transparent) !important; }

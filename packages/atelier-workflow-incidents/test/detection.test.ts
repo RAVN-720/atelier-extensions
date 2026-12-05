@@ -1,0 +1,248 @@
+// @vitest-environment node
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import Database from 'better-sqlite3'
+import { mkdtempSync, writeFileSync, appendFileSync, rmSync, mkdirSync, realpathSync, statSync, symlinkSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { migrateWorkflowIncidents } from '@atelier-main/db/workflow-incidents'
+import { enqueueIncidentEnd, incidentState, listIncidents, readAssessment, readIncident, saveAssessment, saveIncident, saveIncidentState } from '@atelier-main/workflow-incident-store'
+import { configureWorkflowIncidents, workflowSafety } from '@atelier-main/workflow-incident-policy'
+import type { IncidentEnd, WorkflowIncident } from '@atelier-main/workflow-incident-types'
+import {
+  assessNextIncident, assessmentFailureCause, consumeIncidentEvent, discoverNativeIncidentEnds,
+  nativeIncidentExclusion, nativeMetadataScope, readNativeIncidentScope, newIncidentCursor, type IncidentCursor
+} from './detector'
+
+let db: Database.Database, directory: string
+const end: IncidentEnd = { id: 'end-1', host: 'host', source: 'codex', sessionId: 'session', turnId: 'turn', endedAt: 2000,
+  outcome: 'task_complete', locator: '/source.jsonl', evidence: 'The build could not start because its toolchain is missing.', incomplete: false }
+beforeEach(() => {
+  // Discovery canonicalizes roots; cursor keys and the helper cwd use that same
+  // path on macOS, where /var is an alias of /private/var.
+  directory = realpathSync(mkdtempSync(join(tmpdir(), 'atelier-incident-')))
+  vi.stubEnv('ATELIER_DATA', directory)
+  db = new Database(':memory:'); migrateWorkflowIncidents(db)
+  // These fixtures are native Codex ends, judged only with native sources on.
+  configureWorkflowIncidents(db, 'host', { enabled: true, nativeSources: true }, 0)
+  db.exec('CREATE TABLE chat_turns (session_id TEXT,conversation_id TEXT); CREATE TABLE task_stage_records (session_id TEXT);')
+})
+afterEach(() => { db.close(); vi.unstubAllEnvs(); rmSync(directory, { recursive: true, force: true }) })
+
+const event = (type: string, payload: object, timestamp = '2026-10-26T04:00:00Z') => ({ type, payload, timestamp })
+const meta = event('session_meta', { id: 'session' })
+const metaAt = (cwd: string) => event('session_meta', { id: 'session', cwd, source: 'exec', thread_source: 'user' })
+const start = event('event_msg', { type: 'task_started', turn_id: 'turn' })
+const message = event('response_item', { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'Blocked by missing toolchain.' }] })
+const done = event('event_msg', { type: 'task_complete', turn_id: 'turn' })
+const writeEvents = (path: string, events: object[]) => writeFileSync(path, events.map(value => JSON.stringify(value) + '\n').join(''))
+const ends = () => db.prepare('SELECT count(*) n FROM workflow_incident_ends').get()
+
+it('requires a real terminal record, excludes reasoning/tool payloads, and preserves interrupted outcomes for Jev', () => {
+  const cursor = newIncidentCursor('1'), context = { host: 'host', path: '/source', since: 0 }
+  for (const e of [meta, start, message, event('response_item', { type: 'reasoning', content: 'private-reasoning' }), event('response_item', { type: 'function_call', arguments: 'secret-tool-input' })]) expect(consumeIncidentEvent(cursor, e, context)).toBeNull()
+  const result = consumeIncidentEvent(cursor, event('event_msg', { type: 'turn_aborted', turn_id: 'turn' }), context)!
+  expect(result.outcome).toBe('turn_aborted')
+  expect(result.evidence).toContain('missing toolchain')
+  expect(result.evidence).not.toMatch(/private-reasoning|secret-tool-input/)
+})
+
+it('does not mistake a late prior turn end for the currently running turn', () => {
+  const cursor = newIncidentCursor('1'), context = { host: 'host', path: '/source', since: 0 }
+  for (const e of [meta, start, message]) consumeIncidentEvent(cursor, e, context)
+  expect(consumeIncidentEvent(cursor, event('event_msg', { type: 'task_complete', turn_id: 'older' }), context)).toBeNull()
+  expect(cursor.current).toContain('toolchain')
+})
+
+it('checkpoints complete lines only, resumes a split UTF-8 end record and deduplicates replay', async () => {
+  const path = join(directory, 'rollout.jsonl')
+  writeFileSync(path, [meta, start, message].map(e => JSON.stringify(e) + '\n').join('') + JSON.stringify(done).slice(0, 25))
+  await discoverNativeIncidentEnds(db, [directory, directory], 'host', 0)
+  expect(ends()).toEqual({ n: 0 })
+  appendFileSync(path, JSON.stringify(done).slice(25) + '\n')
+  await discoverNativeIncidentEnds(db, [directory], 'host', 0)
+  await discoverNativeIncidentEnds(db, [directory], 'host', 0)
+  expect(ends()).toEqual({ n: 1 })
+})
+
+it.each([
+  { source: 'a sidecar session Atelier owns', owned: true, since: 0 },
+  { source: 'a historical completion on first enable', owned: false, since: Date.parse('2026-10-27T00:00:00Z') }
+])('does not queue $source', async ({ owned, since }) => {
+  if (owned) db.prepare('INSERT INTO chat_turns VALUES (?,?)').run('session', 'conversation')
+  writeEvents(join(directory, 'rollout.jsonl'), [meta, start, message, done])
+  await discoverNativeIncidentEnds(db, [directory], 'host', since)
+  expect(ends()).toEqual({ n: 0 })
+})
+
+it('uses exact runtime helper cwd, not a title, prompt or similarly named work directory', () => {
+  expect(nativeMetadataScope({ cwd: join(directory, 'helper'), source: 'exec' }).excluded).toBe(true)
+  expect(nativeMetadataScope({ cwd: join(directory, 'helper') + '/.' }).excluded).toBe(true)
+  for (const cwd of [join(directory, 'helper-work'), join(directory, 'helper', 'actual-project'), '/projects/helper', 'helper']) {
+    expect(nativeMetadataScope({ cwd }).excluded).toBe(false)
+  }
+  const cursor = newIncidentCursor('id'), context = { host: 'host', path: '/source', since: 0 }
+  consumeIncidentEvent(cursor, metaAt('/projects/atelier'), context)
+  consumeIncidentEvent(cursor, start, context)
+  consumeIncidentEvent(cursor, event('response_item', { type: 'message', role: 'user', content: [{ type: 'input_text', text: `You assess task complexity. Quoted cwd: ${join(directory, 'helper')}` }] }), context)
+  expect(consumeIncidentEvent(cursor, done, context)?.sessionId).toBe('session')
+})
+
+it('excludes new helper terminal events and child sessions', async () => {
+  const path = join(directory, 'rollout.jsonl')
+  writeEvents(path, [metaAt(join(directory, 'helper')), start, done])
+  await discoverNativeIncidentEnds(db, [directory], 'host', 0)
+  expect(ends()).toEqual({ n: 0 })
+  expect(incidentState<IncidentCursor>(db, `file:host:${path}`)).toMatchObject({ excluded: true, sourceCwd: join(directory, 'helper'), scopeVersion: 1 })
+  expect(nativeMetadataScope({ cwd: '/projects/atelier', source: { subagent: { thread_spawn: { parent_thread_id: 'parent' } } } }).excluded).toBe(true)
+})
+
+it('recognizes a canonical helper cwd when the configured data directory is an alias', () => {
+  mkdirSync(join(directory, 'helper'))
+  const alias = join(directory, 'data-alias')
+  symlinkSync(directory, alias)
+  vi.stubEnv('ATELIER_DATA', alias)
+  expect(nativeMetadataScope({ cwd: join(directory, 'helper') }).excluded).toBe(true)
+  mkdirSync(join(directory, 'helper-work'))
+  expect(nativeMetadataScope({ cwd: join(directory, 'helper-work') }).excluded).toBe(false)
+})
+
+it('upgrades an old in-flight helper cursor without replaying or losing its offset/history', async () => {
+  const path = join(directory, 'old.jsonl')
+  writeEvents(path, [metaAt(join(directory, 'helper')), start])
+  const info = statSync(path)
+  saveIncidentState(db, `file:host:${path}`, { ...newIncidentCursor(`${info.dev}:${info.ino}`), offset: info.size,
+    sessionId: 'session', turnId: 'turn', current: 'existing current evidence', history: 'retained history' })
+  await discoverNativeIncidentEnds(db, [directory], 'host', 0)
+  expect(incidentState<IncidentCursor>(db, `file:host:${path}`)).toMatchObject({ offset: info.size, excluded: true, history: 'retained history' })
+  appendFileSync(path, JSON.stringify(done) + '\n')
+  await discoverNativeIncidentEnds(db, [directory], 'host', 0)
+  expect(ends()).toEqual({ n: 0 })
+  expect(incidentState<IncidentCursor>(db, `file:host:${path}`)?.offset).toBe(statSync(path).size)
+})
+
+it('bounds old cursor metadata upgrades and makes progress across sweeps', async () => {
+  for (let n = 0; n < 10; n++) {
+    const path = join(directory, `old-${n}.jsonl`)
+    writeEvents(path, [metaAt(join(directory, 'helper')), start])
+    const info = statSync(path)
+    saveIncidentState(db, `file:host:${path}`, { ...newIncidentCursor(`${info.dev}:${info.ino}`), offset: info.size, sessionId: 'session' })
+  }
+  const first = await discoverNativeIncidentEnds(db, [directory], 'host', 0)
+  expect(first.processed).toBe(8); expect(first.pending).toBe(2)
+  const second = await discoverNativeIncidentEnds(db, [directory], 'host', 0)
+  expect(second.processed).toBe(2); expect(second.pending).toBe(0)
+})
+
+it('excludes an already queued helper before consuming classifier budget', async () => {
+  const path = join(directory, 'queued.jsonl')
+  writeEvents(path, [metaAt(join(directory, 'helper')), start, done])
+  enqueueIncidentEnd(db, { ...end, id: 'old-queued-end', locator: path })
+  const judge = vi.fn().mockResolvedValue({ verdict: 'none' })
+  await assessNextIncident(db, 'host', 3000, judge)
+  expect(judge).not.toHaveBeenCalled()
+  expect(readAssessment(db, 'old-queued-end')).toMatchObject({ status: 'excluded', attempts: 0 })
+  expect(workflowSafety(db, 'host', 3000).requests).toEqual([])
+})
+
+it('does not discard actual work for missing, mismatched, oversized or symlinked metadata', () => {
+  const path = join(directory, 'source.jsonl')
+  writeEvents(path, [metaAt(join(directory, 'helper'))])
+  expect(nativeIncidentExclusion({ ...end, locator: path, source: 'atelier-stage' })).toBeUndefined()
+  expect(readNativeIncidentScope(path, 'different-session')).toBeNull()
+  const link = join(directory, 'symlink.jsonl'); symlinkSync(path, link)
+  expect(readNativeIncidentScope(link, 'session')).toBeNull()
+  writeFileSync(path, JSON.stringify(metaAt(join(directory, 'helper'))).slice(0, -1) + ' '.repeat(70 * 1024) + '}\n')
+  expect(readNativeIncidentScope(path, 'session')).toBeNull()
+  expect(readNativeIncidentScope(join(directory, 'missing.jsonl'), 'session')).toBeNull()
+})
+
+it.each([
+  ['none', undefined, 0], ['unknown', undefined, 0], ['none', 'legitimate_decision', 0], ['none', 'credential_or_permission', 0],
+  ['none', 'unsure', 0], ['none', 'avoidable_missing_context', 1], ['none', 'avoidable_repeat', 1]
+] as const)('a %s verdict with ask=%s creates %i signals', async (verdict, ask, signals) => {
+  enqueueIncidentEnd(db, ask ? { ...end, outcome: 'awaiting_user' } : end)
+  await assessNextIncident(db, 'host', 3000, async () => ({ verdict, ask }))
+  expect(listIncidents(db, 'host')).toHaveLength(signals)
+  if (signals) expect(listIncidents(db, 'host')[0]).toMatchObject({ status: 'signal', kind: 'workflow', ask })
+  expect(readAssessment(db, end.id)).toMatchObject(ask ? { status: 'assessed', verdict, ask } : { verdict })
+})
+
+it('keeps Jev transport failure retryable and never records it as healthy', async () => {
+  enqueueIncidentEnd(db, end)
+  await assessNextIncident(db, 'host', 3000, async () => { throw new Error('secret-provider-body') })
+  const row = readAssessment(db, end.id)!
+  expect(row.status).toBe('pending'); expect(row.verdict).toBeUndefined(); expect(row.nextAt).toBeGreaterThan(3000)
+  expect(JSON.stringify(row)).not.toContain('secret-provider-body')
+  expect(row.error).toContain('(Error)')
+})
+
+it('records why an assessment failed without leaking provider text', () => {
+  expect(assessmentFailureCause(new Error('Jev 連線失敗或逾時，請重試'))).toBe('Jev 連線失敗或逾時，請重試')
+  expect(assessmentFailureCause(new Error('Invalid incident match'))).toBe('Invalid incident match')
+  expect(assessmentFailureCause(new TypeError("Cannot read properties of undefined (reading 'id')"))).toBe("TypeError: Cannot read properties of undefined (reading 'id')")
+  expect(assessmentFailureCause(Object.assign(new Error('database is locked'), { name: 'SqliteError', code: 'SQLITE_BUSY' }))).toBe('SQLite SQLITE_BUSY')
+  expect(assessmentFailureCause(new Error('raw provider body'))).toBe('Error')
+})
+
+it('persists one signal across repeated delivery and merges a same-cause end as a recurrence', async () => {
+  enqueueIncidentEnd(db, end); enqueueIncidentEnd(db, end)
+  await assessNextIncident(db, 'host', 3000, async () => ({ verdict: 'environment', existingId: undefined }))
+  const incident = listIncidents(db, 'host')[0]
+  expect(incident).toMatchObject({ status: 'signal', kind: 'environment', sourceId: end.id, createdAt: 3000, updatedAt: 3000 })
+  expect(incident.recurrences).toBeUndefined()
+  enqueueIncidentEnd(db, { ...end, id: 'end-2', endedAt: 30000 })
+  await assessNextIncident(db, 'host', 33000, async () => ({ verdict: 'environment', existingId: incident.id }))
+  expect(listIncidents(db, 'host')).toHaveLength(1)
+  expect(listIncidents(db, 'host')[0]).toMatchObject({ status: 'signal', sourceId: end.id, createdAt: 3000, updatedAt: 33000,
+    recurrences: [{ endId: 'end-2', endedAt: 30000 }] })
+  expect(readAssessment(db, 'end-2')?.incidentId).toBe(incident.id)
+})
+
+it('orders judge candidates newest-updated open signal first, plus unresolved repair-era items, never dismissed or verified', async () => {
+  const base = { host: 'host', kind: 'workflow' as const, sourceId: 'src', summary: 's', createdAt: 1 }
+  saveIncident(db, { ...base, id: 'old-signal', conversationId: 'c1', status: 'signal', updatedAt: 10 })
+  saveIncident(db, { ...base, id: 'new-signal', conversationId: 'c2', status: 'signal', updatedAt: 50 })
+  saveIncident(db, { ...base, id: 'legacy', conversationId: 'c3', status: 'attention', updatedAt: 5 })
+  saveIncident(db, { ...base, id: 'dismissed', conversationId: 'c4', status: 'dismissed', updatedAt: 99 })
+  saveIncident(db, { ...base, id: 'verified', conversationId: 'c5', status: 'verified', updatedAt: 99 })
+  enqueueIncidentEnd(db, end)
+  const judge = vi.fn().mockResolvedValue({ verdict: 'none' })
+  await assessNextIncident(db, 'host', 3000, judge)
+  expect(judge.mock.calls[0][1].map((i: { id: string }) => i.id)).toEqual(['new-signal', 'old-signal', 'legacy'])
+})
+
+it('fences late Jev results after recovery reclaims an attempt', async () => {
+  enqueueIncidentEnd(db, end)
+  let finish!: (value: { verdict: 'environment'; existingId: undefined }) => void
+  const pending = assessNextIncident(db, 'host', 3000, () => new Promise(resolve => { finish = resolve }))
+  const row = readAssessment(db, end.id)!; row.status = 'pending'; saveAssessment(db, row)
+  finish({ verdict: 'environment', existingId: undefined }); await pending
+  expect(listIncidents(db, 'host')).toHaveLength(0)
+})
+
+it('defers new signals above the open-signal cap without tripping the circuit, but still merges recurrences', async () => {
+  for (let n = 0; n < 60; n++) saveIncident(db, { id: `s${n}`, host: 'host', kind: 'workflow', sourceId: `src-${n}`, summary: 's',
+    conversationId: `c${n}`, status: 'signal', createdAt: 1, updatedAt: 1 })
+  enqueueIncidentEnd(db, end)
+  await assessNextIncident(db, 'host', 3000, async () => ({ verdict: 'workflow' }))
+  expect(readAssessment(db, end.id)).toMatchObject({ status: 'pending', error: expect.stringContaining('cap') })
+  expect(readAssessment(db, end.id)!.nextAt).toBeGreaterThanOrEqual(3000 + 30 * 60000)
+  expect(workflowSafety(db, 'host').circuit).toBeNull()
+  expect(listIncidents(db, 'host').filter(i => i.status === 'signal')).toHaveLength(60)
+  enqueueIncidentEnd(db, { ...end, id: 'same-cause', endedAt: 2500 })
+  await assessNextIncident(db, 'host', 33000, async () => ({ verdict: 'workflow', existingId: 's7' }))
+  expect(readIncident(db, 'host', 's7')).toMatchObject({ updatedAt: 33000, recurrences: [{ endId: 'same-cause', endedAt: 2500 }] })
+})
+
+it('does not judge queued native ends while native sources are off', async () => {
+  configureWorkflowIncidents(db, 'host', { enabled: true, nativeSources: false }, 1)
+  enqueueIncidentEnd(db, end)
+  const judge = vi.fn()
+  await assessNextIncident(db, 'host', 3000, judge)
+  expect(judge).not.toHaveBeenCalled()
+  expect(readAssessment(db, end.id)).toMatchObject({ status: 'excluded', error: expect.stringContaining('Native sources are off') })
+})
+
+const repair: WorkflowIncident = { id: 'incident', host: 'host', kind: 'environment', sourceId: 'source', summary: 'unused',
+  conversationId: 'repair', status: 'queued', createdAt: 1, updatedAt: 1 }
+

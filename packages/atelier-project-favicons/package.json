@@ -1,0 +1,33 @@
+{
+  "name": "atelier-project-favicons",
+  "displayName": "Project favicons",
+  "version": "1.0.1",
+  "description": "Automatic project favicon discovery and refresh for Atelier",
+  "private": true,
+  "type": "commonjs",
+  "main": "./index.cjs",
+  "types": "./dist/index.d.ts",
+  "engines": {
+    "node": ">=22.13.0",
+    "atelier": "1.9.0"
+  },
+  "contributes": {
+    "features": [
+      "project-favicons"
+    ]
+  },
+  "files": [
+    "index.cjs",
+    "dist/*.js",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "test": "vitest run --maxWorkers=1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.9.3",
+    "vitest": "^4.1.11"
+  }
+}

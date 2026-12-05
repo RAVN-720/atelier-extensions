@@ -1,0 +1,30 @@
+{
+  "name": "atelier-jev-routing",
+  "version": "1.1.1",
+  "private": true,
+  "description": "Optional TypeSafe Jev decision transport and credential resolution for Atelier.",
+  "main": "./index.cjs",
+  "engines": {
+    "atelier": "1.14.0"
+  },
+  "contributes": {
+    "features": [
+      "jev-routing"
+    ]
+  },
+  "files": [
+    "index.cjs",
+    "provider.cjs",
+    "routing.cjs",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "esbuild src/routing.ts --bundle --platform=node --format=cjs --target=node22 --preserve-symlinks --outfile=routing.cjs",
+    "test": "node --test provider.test.cjs",
+    "test:integration": "vitest run --config vitest.integration.config.mts"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.12",
+    "vitest": "^4.1.11"
+  }
+}

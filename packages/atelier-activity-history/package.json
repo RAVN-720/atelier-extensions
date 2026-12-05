@@ -1,0 +1,26 @@
+{
+  "name": "atelier-activity-history",
+  "version": "1.0.1",
+  "private": true,
+  "main": "./dist/index.cjs",
+  "engines": {
+    "node": ">=22",
+    "atelier": "1.15.0"
+  },
+  "contributes": {
+    "features": [
+      "activity-history"
+    ]
+  },
+  "files": [
+    "dist/index.cjs",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "esbuild src/index.ts --bundle --platform=node --format=cjs --target=node22 --preserve-symlinks --outfile=dist/index.cjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.12",
+    "vitest": "^4.1.11"
+  }
+}

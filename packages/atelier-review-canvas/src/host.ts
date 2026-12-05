@@ -1,0 +1,86 @@
+import type Database from 'better-sqlite3'
+import type { CanvasAssetImage, CanvasDoc, CanvasHostKind, CanvasImage, CanvasPageEdit, CanvasReplyOutcome, CanvasThread } from './shared/contracts/canvas'
+import type { CanvasResponder, ResponderJob } from './canvas-responders'
+
+export type CodexAccountId = 'codex1' | 'codex2' | `codex-${string}`
+export interface CliUsage {
+  inputTokens: number
+  outputTokens: number
+  cachedInputTokens?: number
+  reasoningTokens?: number
+  cacheWriteTokens?: number
+  model?: string
+}
+export interface CanvasRunOptions {
+  explicit: true
+  /** The turn's own MCP endpoint carrying the canvas tools. */
+  canvas: { mcpUrl: string }
+  signal: AbortSignal
+  usage: { purpose: 'canvas.reply'; sourceId: string }
+  projectId?: string
+  environment: Record<string, string>
+  onSpawn(): void
+  images: string[]
+  usageBaseline?: CliUsage
+  model?: string
+  pinned?: CodexAccountId
+  cwd: string
+  continueSessionId?: string
+  onAccount(lane: CodexAccountId): void
+  onSessionId(id: string): void
+  prompt: string
+}
+export interface CanvasRunResult { reply: string; sessionId: string; usage: CliUsage | null }
+export type Runner = (options: CanvasRunOptions) => Promise<CanvasRunResult>
+
+export interface CanvasTurnTool { name: string; description: string; inputSchema: Record<string, unknown>; call(input: unknown): unknown | Promise<unknown> }
+export interface AppliedEdit { id: string; pageId: string; version: number; restored: number }
+interface Owner { status: string; id: string; handle: string; name: string; persona: string }
+interface DecisionProposal { text: string; messageId: string; scope: 'task' | 'canvas' }
+interface CanvasReply { body: string; results: CanvasReplyOutcome[]; decisions?: DecisionProposal[]; edits: CanvasPageEdit[] }
+interface CanvasHostIdentity { host_kind: CanvasHostKind; host_id: string }
+export interface CanvasRow extends CanvasHostIdentity { id: string; current_rev: number }
+interface ReplySettings { runtime: string; lane: string | null; model: string | null; cwd: string; instructions: string }
+
+export interface CanvasReplyHost {
+  replyBudget: number
+  canvasSql(): Database.Database
+  canvasEnabled(): boolean
+  readReplySettings(canvasId: string): ReplySettings
+  ValidationError: new (message: string, code?: string) => Error & { code?: string }
+  AccountUnavailable: abstract new (...args: never[]) => Error
+  runCodex: Runner
+  runClaude: Runner
+  /** Project environment and credential audit for one attempt; release() once it settles. */
+  canvasRunContext(canvas: CanvasRow): { projectId?: string; environment: Record<string, string>; onSpawn(): void; release(): void }
+  canvasAgentTools(options: { canvasId: string; cwd: string; canEdit: boolean; replyId(messageId: string): string | undefined }): { tools: CanvasTurnTool[]; feedback: Map<string, CanvasReply> }
+  canvasAppliedEdits(canvasId: string, messageId: string): AppliedEdit[]
+  startCanvasTurnMcp(tools: CanvasTurnTool[]): Promise<{ url: string; close(): Promise<void> }>
+  readCanvasProducerInputs(canvas: CanvasRow): unknown
+  canvasReplyLocationContract: unknown
+  canvasReplyDecisionContract: unknown
+  canvasRow(id: string): CanvasRow | undefined
+  canvasThread(id: string): { id: string; removed_at: number | null; canvas_id: string } | undefined
+  canvasMessage(id: string): { thread_id: string; author_kind: string; body: string; created_at: number } | undefined
+  canvasMessages(id: string): Array<{ id: string; body: string }>
+  canvasItem(id: string): { id: string; state: string } | undefined
+  canvasDoc(id: string, revision: number): CanvasDoc | null
+  canvasPageVersions(id: string): Record<string, number>
+  canvasImage(id: string, sha256: string): CanvasImage | null
+  readCanvasImage(hostId: string, image: CanvasImage, size: CanvasAssetImage['size']): Promise<CanvasAssetImage>
+  threadView(id: string): CanvasThread
+  announceCanvas(hostId: string): void
+  touchCanvas(canvasId: string, now?: number): void
+  canvasHostActive(host: CanvasHostIdentity): boolean
+  canvasHostKey(host: CanvasHostIdentity): string
+  canvasDecisionsPrompt(hostId: string, canvasId: string): string | null
+  parseCanvasReply(reply: string): CanvasReply
+  validateCanvasRelated(canvasId: string, results: readonly CanvasReplyOutcome[]): void
+  applyCanvasEdits(canvasId: string, messageId: string, edits: CanvasPageEdit[], pageVersions: Record<string, number>, results: CanvasReplyOutcome[]): string[]
+  recordCanvasDecisions(canvasId: string, decisions: readonly DecisionProposal[]): void
+  canvasResponders(job: ResponderJob): CanvasResponder[]
+  inheritedCanvasResponders(threadId: string, before: { createdAt: number; messageId: string }): CanvasResponder[]
+  findOwnerByHandle(handle: string): Owner | null
+  getOwner(id: string): Owner | null
+  ownerDecision(id: string): { vendor: string; model: string | null; accountId?: string | null }
+}

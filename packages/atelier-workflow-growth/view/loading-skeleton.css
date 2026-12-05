@@ -1,0 +1,6 @@
+/* Static by design: loading data is not evidence that an AI is executing. */
+.loading-skeleton { display: grid; gap: 10px; width: 100%; min-width: 0; padding: 12px 0; }
+.loading-skeleton > span { display: block; height: var(--text-xs); background: var(--canvas-deep); border-radius: var(--r-control); }
+.loading-skeleton > span:nth-child(2) { width: 85%; }
+.loading-skeleton > span:nth-child(3) { width: 55%; }
+.loading-skeleton[data-compact] { display: inline-grid; width: 5em; max-width: 100%; padding: 0; vertical-align: middle; }

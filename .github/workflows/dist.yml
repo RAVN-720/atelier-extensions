@@ -1,0 +1,80 @@
+# Builds every package on main and appends the result to the `dist` branch, which Atelier installs from.
+# dist is append-only: each commit's parent is the previous dist head, nothing is ever force-pushed.
+name: dist
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: dist
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  dist:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Build
+        run: npm run build
+
+      - name: Test
+        run: npm test
+
+      - name: Stage
+        run: npm run stage
+
+      - name: Forbidden terms
+        env:
+          FORBIDDEN_TERMS: ${{ secrets.FORBIDDEN_TERMS }}
+        run: |
+          if [ -z "$FORBIDDEN_TERMS" ]; then
+            echo "::error::The FORBIDDEN_TERMS secret is empty or missing"
+            exit 1
+          fi
+          node tools/forbidden-terms.mjs --tracked --dir out
+
+      - name: Check out dist
+        run: |
+          DIST="$RUNNER_TEMP/dist"
+          echo "DIST=$DIST" >> "$GITHUB_ENV"
+          if git ls-remote --exit-code --heads origin dist >/dev/null; then
+            git fetch --no-tags origin +refs/heads/dist:refs/remotes/origin/dist
+            git worktree add -B dist "$DIST" origin/dist
+          else
+            echo "No dist branch yet; starting an orphan dist."
+            git worktree add --orphan -b dist "$DIST"
+          fi
+
+      - name: Verify
+        run: node tools/verify-dist.mjs --out out --dist "$DIST"
+
+      - name: Commit and push dist
+        run: |
+          # --checksum: a same-size file staged in the same second as the checkout must still be copied.
+          rsync -a --delete --checksum --exclude=.git out/ "$DIST/"
+          diff -r -x .git out "$DIST"
+          cd "$DIST"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "dist is unchanged."
+            exit 0
+          fi
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -q -m "dist: ${GITHUB_SHA::7}" -m "Source-Commit: $GITHUB_SHA"
+          git push origin HEAD:refs/heads/dist

@@ -1,0 +1,433 @@
+'use strict'
+
+const assert = require('node:assert/strict')
+const { matchesGlob } = require('node:path')
+const { test } = require('node:test')
+const extension = require('./index.cjs')
+
+class InvalidDeployment extends Error {}
+class PendingDeployment extends Error {}
+class DeploymentTransportError extends Error {
+  constructor(message, rateLimited, retryAfterMs) {
+    super(message)
+    this.rateLimited = rateLimited
+    this.retryAfterMs = retryAfterMs
+  }
+}
+
+const helpers = {
+  InvalidDeployment, PendingDeployment, DeploymentTransportError,
+  canonicalGithubRepo(value) {
+    const url = new URL(value)
+    return url.hostname === 'github.com' ? ('github.com' + url.pathname).toLowerCase() : null
+  },
+  parseHttpsUrl(value) {
+    try {
+      const url = new URL(String(value))
+      return url.protocol === 'https:' && !url.username && !url.password ? url : null
+    } catch { return null }
+  },
+  minimatch: matchesGlob
+}
+
+function activateVerifier() {
+  let verifier
+  const result = extension.activate({
+    deployments: {
+      helpers,
+      registerVerifier(id, implementation) {
+        assert.equal(id, 'vercel')
+        assert.equal(verifier, undefined)
+        verifier = implementation
+      }
+    },
+    previews: {
+      registerStatusProvider(id, provider) {
+        assert.equal(id, 'vercel')
+        assert.equal(typeof provider, 'function')
+      }
+    }
+  })
+  assert.equal(result, undefined)
+  assert.ok(verifier)
+  return verifier
+}
+
+const commit = 'b'.repeat(40)
+const reviewedCommit = 'a'.repeat(40)
+const repository = 'github.com/example/web'
+const pullRequestUrl = 'https://github.com/example/web/pull/1'
+const previewBranch = 'staging/combined'
+const newest = { id: 42, state: 'success', context: 'Vercel', target_url: 'https://vercel.com/team/web/exact', created_at: '2026-01-02T00:00:00Z' }
+const productionTarget = { provider: 'vercel', label: 'Site', url: 'https://web.vercel.app' }
+
+function fixture(t) {
+  const verifier = activateVerifier()
+  const proof = { repo: '/web', canonicalRepo: repository, defaultBranch: 'main', targetBranch: 'main', commit, reviewedCommit, pullRequestUrl }
+  const input = {
+    verifier,
+    target: { ...productionTarget },
+    statuses: [{ ...newest }],
+    production: {
+      id: 'dpl_exact', name: 'web', team: { slug: 'team' }, gitSource: { type: 'github', org: 'example', repo: 'web', sha: commit },
+      target: 'production', readyState: 'READY', readySubstate: 'PROMOTED', aliasAssigned: true, projectId: 'project'
+    },
+    alias: { alias: 'site.example.test', uid: 'alias_id', projectId: 'project', deploymentId: 'dpl_exact', deployment: { id: 'dpl_exact' } },
+    project: { id: 'project', name: 'web', accountId: 'team_id', rootDirectory: '', link: { type: 'github', org: 'example', repo: 'web', repoId: 1 } },
+    preview: {
+      id: 'dpl_preview', projectId: 'project', team: { id: 'team_id' }, gitSource: { type: 'github', org: 'example', repo: 'web', sha: commit, ref: previewBranch },
+      target: 'preview', readyState: 'READY', url: 'exact-preview.vercel.app'
+    },
+    previewRows: [{ uid: 'dpl_preview', created: 42, meta: { githubCommitSha: commit, githubCommitRef: previewBranch } }],
+    files: ['vercel.json'],
+    setting: undefined,
+    http: [],
+    commands: [],
+    github: [],
+    reads: []
+  }
+  const options = {
+    env: { VERCEL_TOKEN: 'test-token', VERCEL_TEAM_ID: '' },
+    reserveRemote: async (...args) => input.reads.push(args)
+  }
+  const context = {
+    proof, options, signal: new AbortController().signal,
+    publication: { repository, reviewedCommit, pullRequestUrl },
+    run: async (repo, program, args) => {
+      input.commands.push([repo, program, args])
+      if (args[0] === 'ls-tree') return input.files.join('\n')
+      if (args[0] === 'show') return JSON.stringify({ git: { deploymentEnabled: input.setting } })
+      throw new Error('Unexpected git command')
+    },
+    list: async path => {
+      input.github.push(path)
+      assert.equal(path, 'commits/' + commit + '/statuses')
+      return input.statuses
+    },
+    api: async path => {
+      input.github.push(path)
+      assert.equal(path, '')
+      return { id: 1, full_name: 'example/web' }
+    },
+    countRequest: () => input.reads.push('count')
+  }
+  input.respond = url => {
+    const { pathname } = url
+    if (pathname === '/v4/aliases/site.example.test') return Response.json(input.alias)
+    if (pathname === '/v9/projects/project' || pathname === '/v9/projects/web') return Response.json(input.project)
+    if (pathname === '/v9/projects') return Response.json({ projects: [input.project] })
+    if (pathname === '/v7/deployments') return Response.json({ deployments: input.previewRows })
+    if (pathname === '/v13/deployments/dpl_exact') return Response.json(input.production)
+    if (pathname === '/v13/deployments/dpl_preview') return Response.json(input.preview)
+    assert.fail('Unexpected Vercel request ' + pathname)
+  }
+  t.mock.method(globalThis, 'fetch', async (address, init) => {
+    const url = new URL(address)
+    assert.equal(url.origin, 'https://api.vercel.com')
+    assert.equal(init.redirect, 'error')
+    assert.equal(init.headers.Authorization, 'Bearer test-token')
+    input.http.push(url)
+    return input.respond(url)
+  })
+  return Object.assign(input, {
+    context,
+    verify: (targets = [input.target]) => verifier.verifyTargets({ ...context, targets }),
+    bind: (proofs, statuses) => verifier.bindTarget({ ...context, target: input.target, proofs, statuses }),
+    usePreview() {
+      proof.targetBranch = previewBranch
+      input.target.url = 'https://site.example.test'
+    },
+    useCustomDomain() { input.target.url = 'https://site.example.test' }
+  })
+}
+
+test('reads the exact production deployment and counts only its provider request', async t => {
+  const f = fixture(t)
+  f.context.proof.defaultBranch = f.context.proof.targetBranch = 'master'
+  const [item] = await f.verify()
+  assert.deepEqual(item, {
+    repository, reviewedCommit, pullRequestUrl, provider: 'vercel', label: 'Site', status: 'success',
+    identity: { context: 'Vercel', environment: 'Production', creator: 'vercel[bot]', project: 'team/web' },
+    deploymentId: 'dpl_exact', deploymentStatusId: 'dpl_exact', statusId: 42, commit, liveCommit: commit, url: productionTarget.url
+  })
+  assert.deepEqual(f.reads, ['count', ['http', repository]])
+  assert.equal(f.http[0].searchParams.get('withGitRepoInfo'), 'true')
+  assert.deepEqual(f.github, ['commits/' + commit + '/statuses'])
+})
+
+for (const [label, update] of [
+  ['older SHA', f => { f.production.gitSource.sha = reviewedCommit }],
+  ['preview instead of production', f => { f.production.target = 'preview' }],
+  ['wrong team', f => { f.production.team.slug = 'other' }],
+  ['wrong deployment ID', f => { f.production.id = 'dpl_other' }],
+  ['wrong repository', f => { f.production.gitSource.repo = 'other' }],
+  ['generic CI status', f => { f.statuses[0].context = 'CI passed' }],
+  ['sibling project', f => { f.production.name += '-admin' }],
+  ['insufficient API data', f => { delete f.production.gitSource }],
+  ['production alias failure', f => { f.production.aliasError = { message: 'not published' } }],
+  ['newer status without a provider identity', f => {
+    f.statuses.push({ ...newest, id: 43, target_url: 'https://example.test/unknown-status' })
+  }]
+]) {
+  test('production rejects ' + label, async t => {
+    const f = fixture(t)
+    update(f)
+    await assert.rejects(f.verify(), InvalidDeployment)
+  })
+}
+
+test('matches GitHub repository ID when Vercel supplies only that source identity', async t => {
+  const f = fixture(t)
+  f.production.gitSource = { type: 'github', repoId: 1, sha: commit }
+  assert.equal((await f.verify())[0].status, 'success')
+  assert.equal(f.github.at(-1), '')
+  f.production.gitSource.repoId = 2
+  await assert.rejects(f.verify(), InvalidDeployment)
+})
+
+for (const [label, update] of [
+  ['BUILDING', f => { f.production.readyState = 'BUILDING' }],
+  ['QUEUED', f => { f.production.readyState = 'QUEUED' }],
+  ['alias unassigned', f => { f.production.aliasAssigned = false }],
+  ['assignment missing', f => { delete f.production.aliasAssigned }],
+  ['staged', f => { f.production.readySubstate = 'STAGED' }],
+  ['rolling', f => { f.production.readySubstate = 'ROLLING' }],
+  ['latest GitHub status pending', f => { f.statuses[0].state = 'pending' }]
+]) {
+  test('production waits while ' + label, async t => {
+    const f = fixture(t)
+    update(f)
+    const [item] = await f.verify()
+    assert.equal(item.status, 'pending')
+    assert.equal(item.liveCommit, undefined)
+  })
+}
+
+test('uses the newest status and refreshes the exact deployment on every probe', async t => {
+  const f = fixture(t)
+  f.statuses.push({ ...newest, id: 2, state: 'pending', created_at: '2026-01-01T00:00:00Z' })
+  assert.equal((await f.verify())[0].status, 'success')
+  f.production.readyState = 'ERROR'
+  await assert.rejects(f.verify(), InvalidDeployment)
+  assert.equal(f.http.length, 2)
+})
+
+test('selects an exact fresh custom alias independently of an unrelated failed sibling', async t => {
+  const f = fixture(t)
+  f.useCustomDomain()
+  f.statuses.push({ ...newest, id: 43, context: 'Vercel – admin', target_url: 'https://vercel.com/team/admin/failed', state: 'failure' })
+  f.alias.protectionBypass = { value: 'private-alias' }
+  const targetBefore = structuredClone(f.target)
+  const [item] = await f.verify()
+  assert.deepEqual(f.target, targetBefore)
+  assert.deepEqual(item.domainAlias, { hostname: 'site.example.test', aliasId: 'alias_id', projectId: 'project', deploymentId: 'dpl_exact' })
+  assert.doesNotMatch(JSON.stringify(item), /private-alias/)
+  f.alias.deploymentId = f.alias.deployment.id = 'dpl_previous'
+  await assert.rejects(f.verify(), InvalidDeployment)
+  assert.equal(f.http.length, 3)
+})
+
+for (const [label, changes] of [
+  ['wrong hostname', { alias: 'wrong.example.test' }],
+  ['wrong deployment', { deploymentId: 'dpl_other', deployment: { id: 'dpl_other' } }],
+  ['conflicting deployment IDs', { deployment: { id: 'dpl_other' } }],
+  ['empty deployment ID', { deploymentId: undefined }],
+  ['empty project ID', { projectId: undefined }],
+  ['deleted alias', { deletedAt: 1 }],
+  ['redirect alias', { redirect: 'https://old.example.test' }],
+  ['microfrontend alias', { microfrontends: { defaultApp: {} } }]
+]) {
+  test('alias rejects ' + label, async t => {
+    const f = fixture(t)
+    f.useCustomDomain()
+    Object.assign(f.alias, changes)
+    await assert.rejects(f.verify(), InvalidDeployment)
+    assert.equal(f.http.length, 1)
+  })
+}
+
+test('alias project must match exact deployment project', async t => {
+  const f = fixture(t)
+  f.useCustomDomain()
+  f.production.projectId = 'other'
+  await assert.rejects(f.verify(), InvalidDeployment)
+  assert.equal(f.http.length, 2)
+})
+
+test('alias already assigned to older deploy is pending only when newest relevant status waits', async t => {
+  const f = fixture(t)
+  f.useCustomDomain()
+  f.alias.deploymentId = f.alias.deployment.id = 'dpl_previous'
+  f.statuses.push({ ...newest, id: 1, state: 'pending', created_at: '2026-01-01T00:00:00Z' })
+  await assert.rejects(f.verify(), InvalidDeployment)
+  f.statuses[0].state = 'pending'
+  await assert.rejects(f.verify(), PendingDeployment)
+  f.alias.deploymentId = f.alias.deployment.id = 'dpl_exact'
+  f.statuses.push({ ...newest, id: 43, state: 'pending', target_url: 'https://vercel.com/team/web/newer' })
+  await assert.rejects(f.verify(), PendingDeployment)
+  f.statuses.at(-1).state = 'success'
+  await assert.rejects(f.verify(), InvalidDeployment)
+  assert.equal(f.http.length, 4)
+})
+
+test('ambiguous teams or unnamed targets are rejected before any provider read', async t => {
+  const f = fixture(t)
+  f.useCustomDomain()
+  f.statuses.push({ ...newest, id: 43, target_url: 'https://vercel.com/other/web/exact' })
+  await assert.rejects(f.verify(), InvalidDeployment)
+  await assert.rejects(f.verify([{ provider: 'vercel', label: 'A' }, { provider: 'vercel', label: 'B' }]), InvalidDeployment)
+  assert.equal(f.http.length, 0)
+})
+
+for (const status of [401, 403, 404, 410, 429, 503]) {
+  test('classifies provider HTTP ' + status + ' without exposing private body', async t => {
+    const f = fixture(t)
+    f.useCustomDomain()
+    f.respond = () => new Response('provider-secret', { status, headers: { 'retry-after': '60' } })
+    await assert.rejects(f.verify(), error => {
+      assert.ok(error instanceof (status >= 429 ? DeploymentTransportError : InvalidDeployment))
+      if (status === 429) assert.equal(error.retryAfterMs, 60_000)
+      assert.doesNotMatch(error.message, /provider-secret/)
+      return true
+    })
+  })
+}
+
+test('missing key, admission failure, and cancellation produce no provider request', async t => {
+  const f = fixture(t)
+  f.context.options.env.VERCEL_TOKEN = ''
+  await assert.rejects(f.verify(), /VERCEL_TOKEN/)
+  f.context.options.env.VERCEL_TOKEN = 'test-token'
+  const denied = new Error('read denied')
+  f.context.options.reserveRemote = async () => { throw denied }
+  await assert.rejects(f.verify(), error => error === denied)
+  f.context.options.reserveRemote = async () => {}
+  f.context.signal = AbortSignal.abort()
+  await assert.rejects(f.verify(), { name: 'AbortError' })
+  assert.equal(f.http.length, 0)
+})
+
+test('provider transport and malformed payload never surface raw errors', async t => {
+  const f = fixture(t)
+  f.respond = () => { throw new Error('private-network-detail') }
+  await assert.rejects(f.verify(), error => error instanceof DeploymentTransportError && !error.message.includes('private-network-detail'))
+  f.respond = () => new Response('private-invalid-json')
+  await assert.rejects(f.verify(), error => error instanceof InvalidDeployment && !error.message.includes('private-invalid-json'))
+})
+
+test('binds a cross-repository production target exactly once and refuses ambiguity', async t => {
+  const f = fixture(t)
+  const proofs = [{ ...f.context.proof, canonicalRepo: 'github.com/example/api' }, f.context.proof]
+  assert.equal(await f.bind(proofs, [[], f.statuses]), 1)
+  await assert.rejects(f.bind(proofs, [f.statuses, f.statuses]), InvalidDeployment)
+  await assert.rejects(f.bind(proofs, [[], []]), PendingDeployment)
+  f.target = { provider: 'vercel', label: 'URL-less Site' }
+  assert.equal(await f.bind(proofs, [[], f.statuses]), 1)
+  await assert.rejects(f.bind(proofs, [f.statuses, f.statuses]), InvalidDeployment)
+  assert.equal((await f.verify())[0].status, 'success')
+  f.statuses.push({ ...newest, id: 2, target_url: 'https://vercel.com/team/admin/other' })
+  await assert.rejects(f.verify(), InvalidDeployment)
+})
+
+test('cross-repository preview picks the project source repository independently of missing statuses', async t => {
+  const f = fixture(t)
+  f.usePreview()
+  const proofs = [{ ...f.context.proof, canonicalRepo: 'github.com/example/api', targetBranch: 'main' }, f.context.proof]
+  assert.equal(await f.bind(proofs, [[], []]), 1)
+  assert.equal(f.http[1].pathname, '/v9/projects/project')
+  f.project.link.repo = 'outside'
+  await assert.rejects(f.bind(proofs, [[], []]), InvalidDeployment)
+})
+
+test('preview request scope uses the pinned project, merge SHA, and base branch', async t => {
+  const f = fixture(t)
+  f.usePreview()
+  const [item] = await f.verify()
+  assert.equal(item.url, 'https://exact-preview.vercel.app/')
+  assert.equal(item.liveCommit, commit)
+  assert.equal(f.http[0].searchParams.get('slug'), 'team')
+  const request = f.http.find(url => url.pathname === '/v7/deployments')
+  assert.equal(request.searchParams.get('projectId'), 'project')
+  assert.equal(request.searchParams.get('target'), 'preview')
+  assert.equal(request.searchParams.get('branch'), previewBranch)
+  assert.equal(request.searchParams.get('sha'), commit)
+})
+
+for (const readyState of ['READY', 'BUILDING', 'QUEUED', 'ERROR', 'CANCELED']) {
+  test('preview reads the latest exact attempt status ' + readyState, async t => {
+    const f = fixture(t)
+    f.usePreview()
+    f.preview.readyState = readyState
+    f.previewRows.unshift({ ...f.previewRows[0], created: 2, uid: 'dpl_old_attempt' })
+    if (readyState === 'ERROR' || readyState === 'CANCELED') await assert.rejects(f.verify(), InvalidDeployment)
+    else assert.equal((await f.verify())[0].status, readyState === 'READY' ? 'success' : 'pending')
+    assert.ok(f.http.every(url => url.pathname !== '/v13/deployments/dpl_old_attempt'))
+  })
+}
+
+for (const [label, update] of [
+  ['source branch', f => { f.preview.gitSource.ref = 'source' }],
+  ['old SHA', f => { f.preview.gitSource.sha = reviewedCommit }],
+  ['wrong project', f => { f.preview.projectId = 'other' }],
+  ['wrong repository', f => { f.preview.gitSource.repo = 'other' }],
+  ['production instead of preview', f => { f.preview.target = 'production' }],
+  ['wrong team', f => { f.preview.team.id = 'other' }],
+  ['unrelated host', f => { f.preview.url = 'fake.example.test' }]
+]) {
+  test('preview rejects ' + label, async t => {
+    const f = fixture(t)
+    f.usePreview()
+    update(f)
+    await assert.rejects(f.verify(), InvalidDeployment)
+  })
+}
+
+for (const setting of [undefined, true, { 'staging/*': false, '**/combined': true }, { main: false }]) {
+  test('preview waits without exact deployment when setting is ' + JSON.stringify(setting), async t => {
+    const f = fixture(t)
+    f.usePreview()
+    f.previewRows[0].meta.githubCommitRef = 'source'
+    f.setting = setting
+    await assert.rejects(f.verify(), PendingDeployment)
+  })
+}
+
+for (const setting of [false, { [previewBranch]: false }, { 'staging/**': false }]) {
+  test('preview reports disabled only with a replayable receipt for ' + JSON.stringify(setting), async t => {
+    const f = fixture(t)
+    f.usePreview()
+    f.previewRows = []
+    f.setting = setting
+    f.project.rootDirectory = 'apps/web'
+    f.files = ['apps/web/vercel.json']
+    const [item] = await f.verify()
+    assert.equal(item.status, 'skipped')
+    assert.equal(item.url, undefined)
+    assert.deepEqual(item.previewDisabled, { source: 'vercel.json', path: 'apps/web/vercel.json', branch: previewBranch, commit, projectId: 'project', setting })
+    assert.deepEqual(f.commands.at(-1), ['/web', 'git', ['show', commit + ':apps/web/vercel.json']])
+    assert.equal(f.verifier.validateSkippedEvidence(item), true)
+    assert.equal(f.verifier.validateSkippedEvidence({ ...item, liveCommit: commit }), false)
+    assert.equal(f.verifier.validateSkippedEvidence({ ...item, previewDisabled: { ...item.previewDisabled, branch: 'main' } }), false)
+  })
+}
+
+for (const filename of ['vercel.ts', 'vercel.toml']) {
+  test('preview remains pending when ' + filename + ' makes the static config inconclusive', async t => {
+    const f = fixture(t)
+    f.usePreview()
+    f.previewRows = []
+    f.setting = false
+    f.files.push(filename)
+    await assert.rejects(f.verify(), PendingDeployment)
+  })
+}
+
+test('preview rejects pagination that fails to advance', async t => {
+  const f = fixture(t)
+  f.usePreview()
+  const originalResponse = f.respond
+  f.respond = url => url.pathname === '/v7/deployments'
+    ? Response.json({ deployments: [], pagination: { next: 42 } })
+    : originalResponse(url)
+  await assert.rejects(f.verify(), /分頁未前進/)
+})

@@ -1,0 +1,264 @@
+import { normalizeDictationText } from './dictation-text'
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import { createReadStream } from 'node:fs'
+import { chmod, stat } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { join } from 'node:path'
+
+const MODEL = 'qwen3_asr06_b'
+const MAX_PCM = 24_000 * 2 * 60
+const MAX_RESPONSE = 64 * 1024
+const BINARY_HASH = '583d7310f38f3b79dc151f366c3f134d6a4f9978275d01e7993e78983adb2945'
+const MODEL_HASH = 'f081b2d5e23bd669d92cc331d722a8a0681943b8e6f34b48996fd5c319b5acd8'
+const binary = (directory: string) => join(directory, 'Hex.app', 'Contents', 'MacOS', 'hex')
+const modelFile = (directory: string) => join(directory, 'support', 'models', 'Qwen3-ASR-0.6B-Q8_0.gguf')
+const unavailable = () => new Error('Hex 語音尚未安裝完成，請先使用 GPT 訂閱；原錄音仍保留。')
+const failure = () => new Error('Hex 轉錄未完成，原錄音仍保留，請重試。')
+const verified = new Map<string, string>()
+
+async function verifyFile(path: string, bytes: number, expected: string) {
+  const before = await stat(path)
+  if (!before.isFile() || before.size !== bytes) throw unavailable()
+  const identity = `${before.dev}:${before.ino}:${before.size}:${before.mtimeMs}:${before.ctimeMs}`
+  if (verified.get(path) === identity) return
+  const hash = createHash('sha256')
+  for await (const chunk of createReadStream(path)) hash.update(chunk)
+  const after = await stat(path)
+  if (hash.digest('hex') !== expected || `${after.dev}:${after.ino}:${after.size}:${after.mtimeMs}:${after.ctimeMs}` !== identity) throw unavailable()
+  verified.set(path, identity)
+}
+
+async function verifyProvisioned(directory: string) {
+  try {
+    await chmod(directory, 0o700)
+    await chmod(join(directory, 'support'), 0o700)
+    await verifyFile(binary(directory), 60_035_840, BINARY_HASH)
+    await verifyFile(modelFile(directory), 850_423_456, MODEL_HASH)
+    await verifyFile(join(directory, 'support', 'models', 'silero-vad-v6.2-F32.gguf'), 1_241_056, '0d871a800c420fdd5d1b17a3aea4296d1c39608f0ff4a9295eb76457eb1c88e6')
+  } catch { throw unavailable() }
+}
+
+/** The wire PCM is always mono signed 16-bit little-endian at 24 kHz. */
+function wav(pcm: Buffer): Buffer {
+  const body = Buffer.allocUnsafe(pcm.length + 44)
+  body.write('RIFF', 0); body.writeUInt32LE(body.length - 8, 4); body.write('WAVEfmt ', 8)
+  body.writeUInt32LE(16, 16); body.writeUInt16LE(1, 20); body.writeUInt16LE(1, 22)
+  body.writeUInt32LE(24_000, 24); body.writeUInt32LE(48_000, 28)
+  body.writeUInt16LE(2, 32); body.writeUInt16LE(16, 34)
+  body.write('data', 36); body.writeUInt32LE(pcm.length, 40); pcm.copy(body, 44)
+  return body
+}
+
+type Owner = { child: ChildProcessWithoutNullStreams; controller: AbortController; url: string; token: string }
+type Dependencies = {
+  directory: () => string
+  spawn: typeof spawn
+  fetch: typeof fetch
+  verifyProvisioned: (directory: string) => Promise<void>
+  timeoutMs: number
+  idleMs: number
+}
+
+/** One daemon-owned helper and inference; no client can choose a binary, model or URL. */
+export function createHexVoiceRuntime(overrides: Partial<Dependencies> = {}) {
+  const deps: Dependencies = { directory: () => { throw unavailable() }, spawn, fetch: globalThis.fetch, verifyProvisioned, timeoutMs: 30_000, idleMs: 60_000, ...overrides }
+  let owner: Owner | null = null
+  let prepared: Promise<{ ready: true }> | null = null
+  let idle: ReturnType<typeof setTimeout> | null = null
+  let epoch = 0
+  let busy = false
+
+  function dispose() {
+    epoch++
+    if (idle) clearTimeout(idle)
+    idle = null
+    prepared = null
+    const previous = owner
+    owner = null
+    if (!previous) return
+    previous.controller.abort(failure())
+    previous.token = ''
+    previous.child.stdin.end()
+    if (previous.child.exitCode === null && previous.child.signalCode === null) {
+      previous.child.kill('SIGTERM')
+      const kill = setTimeout(() => {
+        if (previous.child.exitCode === null && previous.child.signalCode === null) previous.child.kill('SIGKILL')
+      }, 1000)
+      kill.unref?.()
+      previous.child.once('close', () => clearTimeout(kill))
+    }
+  }
+  function scheduleIdle() {
+    if (idle) clearTimeout(idle)
+    if (busy || !owner) return
+    idle = setTimeout(dispose, deps.idleMs)
+    idle.unref?.()
+  }
+  async function bounded<T>(operation: (signal: AbortSignal) => Promise<T>, parent?: AbortSignal): Promise<T> {
+    const controller = new AbortController()
+    const abort = () => controller.abort(failure())
+    parent?.addEventListener('abort', abort, { once: true })
+    if (parent?.aborted) abort()
+    const timeout = setTimeout(abort, deps.timeoutMs)
+    let rejectAbort: (() => void) | undefined
+    const aborted = new Promise<never>((_, reject) => {
+      rejectAbort = () => reject(failure())
+      controller.signal.addEventListener('abort', rejectAbort, { once: true })
+      if (controller.signal.aborted) rejectAbort()
+    })
+    try { return await Promise.race([operation(controller.signal), aborted]) }
+    finally {
+      clearTimeout(timeout)
+      parent?.removeEventListener('abort', abort)
+      if (rejectAbort) controller.signal.removeEventListener('abort', rejectAbort)
+    }
+  }
+  async function request(current: Owner, path: string, signal: AbortSignal, body?: Buffer | string) {
+    const response = await deps.fetch(current.url + path, {
+      method: body === undefined ? 'GET' : 'POST', redirect: 'error', signal,
+      headers: { Authorization: `Bearer ${current.token}`, ...(body === undefined ? {} : { 'Content-Type': Buffer.isBuffer(body) ? 'audio/wav' : 'application/json' }) },
+      body: body === undefined ? undefined : typeof body === 'string' ? body : new Uint8Array(body),
+    })
+    if (!response.ok || response.redirected) { await response.body?.cancel(); throw failure() }
+    return response
+  }
+  async function text(response: Response): Promise<string> {
+    const reader = response.body?.getReader()
+    if (!reader) throw failure()
+    const parts: Uint8Array[] = []
+    let size = 0
+    try {
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) return Buffer.concat(parts).toString('utf8')
+        size += value.byteLength
+        if (size > MAX_RESPONSE) throw failure()
+        parts.push(value)
+      }
+    } finally { await reader.cancel().catch(() => {}); reader.releaseLock() }
+  }
+  async function prepareModel(current: Owner, signal: AbortSignal) {
+    const models: unknown = JSON.parse(await text(await request(current, '/models?language=zh', signal)))
+    if (!Array.isArray(models) || !models.some(m => m?.id === MODEL && m.installed === true && m.verified === true)) throw unavailable()
+    // Never call preparation for an absent/unverified model: that endpoint can download.
+    const response = await request(current, `/models/${MODEL}/prepare?language=zh`, signal, '{}')
+    const reader = response.body?.getReader()
+    if (!reader) throw failure()
+    let pending = '', total = 0
+    const decoder = new TextDecoder()
+    try {
+      while (true) {
+        const { value, done } = await reader.read()
+        if (done) throw failure()
+        total += value.byteLength
+        if (total > MAX_RESPONSE) throw failure()
+        pending += decoder.decode(value, { stream: true })
+        let newline: number
+        while ((newline = pending.indexOf('\n')) !== -1) {
+          const line = pending.slice(0, newline).trim(); pending = pending.slice(newline + 1)
+          if (!line.startsWith('data:')) continue
+          const event = JSON.parse(line.slice(5).trim())
+          if (event.type === 'error') throw failure()
+          if (event.type === 'ok') return
+        }
+      }
+    } finally { await reader.cancel().catch(() => {}); reader.releaseLock() }
+  }
+  function ready(current: Owner, signal: AbortSignal): Promise<void> {
+    return new Promise((resolve, reject) => {
+      let line = ''
+      const end = () => finish(failure())
+      const finish = (error?: Error) => {
+        current.child.stdout.removeListener('data', data)
+        current.child.removeListener('error', end)
+        current.child.removeListener('close', end)
+        signal.removeEventListener('abort', end)
+        if (error) reject(error); else resolve()
+      }
+      const data = (chunk: Buffer) => {
+        line += chunk.toString('utf8')
+        if (Buffer.byteLength(line) > 8192) { finish(failure()); return }
+        const newline = line.indexOf('\n')
+        if (newline < 0) return
+        try {
+          const value = JSON.parse(line.slice(0, newline))
+          const url = new URL(value.url)
+          if (value.type !== 'ready' || value.apiVersion !== '2' || url.protocol !== 'http:' || url.hostname !== '127.0.0.1' || !url.port || url.username || url.password || url.pathname !== '/' || url.search || url.hash || typeof value.token !== 'string' || value.token.length < 16 || value.token.length > 1024 || /[\r\n]/.test(value.token)) throw failure()
+          current.url = url.origin; current.token = value.token
+          finish()
+          current.child.stdout.resume()
+        } catch { finish(failure()) }
+      }
+      current.child.stdout.on('data', data)
+      current.child.once('error', end)
+      current.child.once('close', end)
+      signal.addEventListener('abort', end, { once: true })
+      if (signal.aborted) end()
+    })
+  }
+  function prepare(): Promise<{ ready: true }> {
+    if (prepared) { scheduleIdle(); return prepared }
+    const generation = epoch
+    const promise = bounded(async signal => {
+      const directory = deps.directory()
+      await deps.verifyProvisioned(directory)
+      if (signal.aborted || generation !== epoch) throw failure()
+      const env: NodeJS.ProcessEnv = { HEX_APPLICATION_SUPPORT_DIR: join(directory, 'support') }
+      // The local helper needs platform paths and locale, not daemon/account credentials.
+      for (const key of ['HOME', 'PATH', 'TMPDIR', 'LANG', 'LC_ALL', 'LC_CTYPE', 'USER', 'LOGNAME']) if (process.env[key]) env[key] = process.env[key]
+      const child = deps.spawn(binary(directory), ['service', '--embedded'], { env, stdio: ['pipe', 'pipe', 'pipe'] }) as ChildProcessWithoutNullStreams
+      const current: Owner = { child, controller: new AbortController(), url: '', token: '' }
+      owner = current
+      child.stdin.on('error', () => {})
+      child.stderr.resume() // Never retain helper diagnostics containing audio or credentials.
+      child.on('error', () => { if (owner === current) dispose() })
+      child.on('close', () => { if (owner === current) dispose() })
+      const lifecycleSignal = AbortSignal.any([signal, current.controller.signal])
+      await ready(current, lifecycleSignal)
+      await prepareModel(current, lifecycleSignal)
+      if (signal.aborted || generation !== epoch || owner !== current) throw failure()
+      scheduleIdle()
+      return { ready: true as const }
+    }).catch(error => {
+      if (generation === epoch) dispose()
+      throw error instanceof Error && error.message === unavailable().message ? error : failure()
+    })
+    prepared = promise
+    return promise
+  }
+  async function transcribe(pcm: Buffer): Promise<{ text: string; warning: string }> {
+    if (!Buffer.isBuffer(pcm) || !pcm.length || pcm.length % 2 || pcm.length > MAX_PCM) throw new Error('錄音格式無效或超過 60 秒，原錄音仍保留。')
+    if (busy) throw new Error('Hex 正在處理另一段錄音，原錄音仍保留，請稍後重試。')
+    busy = true
+    let current: Owner | null = null
+    if (idle) clearTimeout(idle)
+    try {
+      await prepare()
+      current = owner
+      if (!current) throw failure()
+      const active = current
+      return await bounded(async signal => {
+        const result = JSON.parse(await text(await request(active, `/transcriptions?model=${MODEL}&language=zh`, signal, wav(pcm))))
+        if (typeof result?.transcript !== 'string' || !result.transcript.trim() || result.transcript.length > 20_000) throw failure()
+        return { text: normalizeDictationText(result.transcript.trim()), warning: '' }
+      }, active.controller.signal)
+    } catch (error) {
+      if (current && owner === current) dispose()
+      throw error instanceof Error && error.message === unavailable().message ? error : failure()
+    } finally { busy = false; scheduleIdle() }
+  }
+  return { prepare, transcribe, dispose }
+}
+
+export function activate(context: {
+  features: { register(id: string, implementation: { runtimeFor(directory: () => string): ReturnType<typeof createHexVoiceRuntime> }): void }
+  onDispose(callback: () => void): void
+}) {
+  let runtime: ReturnType<typeof createHexVoiceRuntime> | undefined
+  context.features.register('hex-transcription', {
+    runtimeFor(directory) {
+      return runtime ??= createHexVoiceRuntime({ directory })
+    }
+  })
+  context.onDispose(() => runtime?.dispose())
+}

@@ -1,0 +1,54 @@
+{
+  "name": "atelier-owner-automation",
+  "displayName": "Owner",
+  "version": "1.3.0",
+  "description": "Optional owner charters, role policies, schedules and status view",
+  "private": true,
+  "type": "commonjs",
+  "main": "./index.cjs",
+  "engines": {
+    "node": ">=22.13.0",
+    "atelier": "^1.17.0"
+  },
+  "contributes": {
+    "features": [
+      "owner-automation"
+    ],
+    "views": [
+      {
+        "id": "atelier-owner-automation.panel",
+        "title": "Owner",
+        "script": "./dist/owner-view.js",
+        "style": "./dist/owner-view.css",
+        "procedures": [
+          "owner.status",
+          "owner.openChat"
+        ]
+      }
+    ]
+  },
+  "files": [
+    "index.cjs",
+    "dist",
+    "scripts",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "esbuild src/index.ts --bundle --platform=node --target=node22 --format=cjs --outfile=index.cjs",
+    "build:view": "esbuild view/index.tsx --bundle --platform=browser --format=iife --target=safari15 --jsx=automatic --minify --legal-comments=eof --outfile=dist/owner-view.js",
+    "test:integration": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@testing-library/jest-dom": "^6.8.0",
+    "@testing-library/react": "^16.3.3",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "esbuild": "^0.25.12",
+    "jsdom": "^26.1.0",
+    "lucide-react": "^0.577.0",
+    "react": "19.2.8",
+    "react-dom": "19.2.8",
+    "vitest": "^4.1.11"
+  }
+}

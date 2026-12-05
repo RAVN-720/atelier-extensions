@@ -1,0 +1,30 @@
+{
+  "name": "atelier-website-login",
+  "displayName": "Website Login",
+  "version": "1.0.1",
+  "description": "Optional website sign-in orchestration through request-scoped secret-free host capabilities",
+  "private": true,
+  "main": "./dist/index.cjs",
+  "engines": {
+    "node": ">=22",
+    "atelier": "1.13.0"
+  },
+  "contributes": {
+    "features": [
+      "website-login"
+    ]
+  },
+  "files": [
+    "dist/index.cjs",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "esbuild src/index.ts --bundle --platform=node --format=cjs --target=node22 --outfile=dist/index.cjs",
+    "test:integration": "vitest run --config vitest.integration.config.mts"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.12",
+    "vitest": "^4.1.11",
+    "jsdom": "^26.1.0"
+  }
+}

@@ -1,0 +1,49 @@
+{
+  "name": "atelier-quota-policy",
+  "version": "1.0.1",
+  "private": true,
+  "description": "Optional automatic quota sprint, pacing, reminders and controls",
+  "engines": {
+    "atelier": "1.15.0",
+    "node": ">=22"
+  },
+  "main": "./dist/index.cjs",
+  "contributes": {
+    "features": [
+      "quota-policy"
+    ],
+    "views": [
+      {
+        "id": "atelier-quota-policy.controls",
+        "title": "額度政策",
+        "script": "./dist/view.js",
+        "style": "./dist/view.css",
+        "procedures": [
+          "system.budget",
+          "system.setQuotaSprint",
+          "system.quotaSettings",
+          "system.saveQuotaSettings"
+        ]
+      }
+    ]
+  },
+  "files": [
+    "dist/index.cjs",
+    "dist/view.js",
+    "dist/view.css",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "esbuild src/index.ts --bundle --platform=node --format=cjs --target=node22 --preserve-symlinks --outfile=dist/index.cjs && npm run build:view",
+    "build:view": "esbuild view/index.tsx --bundle --platform=browser --format=iife --target=safari15 --jsx=automatic --preserve-symlinks --outfile=dist/view.js",
+    "test:integration": "vitest run --config vitest.integration.config.mts"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.12",
+    "vitest": "^4.1.11",
+    "react": "19.2.8",
+    "react-dom": "19.2.8",
+    "lucide-react": "^0.577.0",
+    "react-aria-components": "^1.13.0"
+  }
+}

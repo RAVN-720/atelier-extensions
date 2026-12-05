@@ -1,0 +1,486 @@
+/* Overlay timebox HUD: the badge, its calendar button and the day panel, top right
+   under the menu bar and left of the rail's 44px column. The badge wears the HUD
+   plate (--hud-*); the day panel wears the shared screens' palette. Only the badge,
+   the button and the panel take input; the column between them is click-through. */
+.tbh, .tbh-hosted {
+  --tbh-drop: 0 8px 24px color-mix(in oklch, var(--shadow-ink) 35%, transparent);
+  --tbh-radius: calc(var(--r-card) - 4px);
+  --tbh-control-radius: calc(var(--r-control) - 4px);
+  font-variant-numeric: tabular-nums;
+}
+.tbh {
+  /* Rail: right 12px + 8px padding + 44px column, then a 12px gap. */
+  --tbh-right: calc(12px + 8px + 44px + 12px);
+  position: absolute;
+  top: 48px;
+  right: var(--tbh-right);
+  bottom: 24px;
+  z-index: var(--z-popover);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 12px;
+  pointer-events: none;
+  font-variant-numeric: tabular-nums;
+}
+.tbh > *, .tbh-cluster > * { pointer-events: auto; }
+/* Hosted: the day panel hangs off the floating pill (TimeboxHud sets the box). */
+.tbh[data-anchored] { align-items: stretch; }
+.tbh[data-anchored='above'] { justify-content: flex-end; }
+.tbh[data-anchored] .tbh-panel { width: 100%; }
+.tbh-cluster { display: flex; align-items: flex-start; gap: 8px; pointer-events: none; }
+
+/* ─── Pill ─── */
+.tbh-pill {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 40px;
+  max-width: min(420px, calc(100vw - 180px));
+  padding: 0 14px 0 12px;
+  border: 0;
+  border-radius: var(--r-full);
+  overflow: hidden;
+  background: var(--hud-scrim);
+  box-shadow: 0 0 0 1px var(--hud-hairline), var(--tbh-drop);
+  color: var(--hud-ink-dim);
+  font: inherit;
+  font-size: var(--text-md);
+  cursor: pointer;
+}
+.tbh-pill[data-state='focus'] { padding-right: 8px; color: var(--hud-ink); }
+.tbh-pill > :is(span, strong) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tbh-pill strong, .tbh-line strong { font-weight: 500; }
+.tbh-pill b, .tbh-line b { flex: none; font-weight: 600; }
+.tbh-pill > svg { flex: none; }
+.tbh-pill > i, .tbh-line > i { flex: none; width: 1px; height: 16px; background: var(--hud-hairline); }
+.tbh-pill em, .tbh-line em {
+  flex: none; display: inline-flex; align-items: center; justify-content: center;
+  min-width: 22px; height: 22px; padding: 0 6px; box-sizing: border-box;
+  border-radius: var(--r-full); background: var(--hud-well); box-shadow: 0 0 0 1px var(--hud-hairline);
+  color: var(--hud-ink-dim); font-size: var(--text-xs); font-style: normal; font-weight: 600;
+}
+.tbh-pill-progress { position: absolute; left: 0; bottom: 0; height: 2px; background: var(--hud-gold); }
+.tbh-icon { flex: none; color: var(--hud-gold); }
+
+/* ─── Calendar button ─── */
+.tbh-calendar {
+  flex: none; display: inline-flex; align-items: center; justify-content: center;
+  width: 40px; height: 40px; padding: 0; border: 0; border-radius: var(--r-full);
+  background: var(--hud-scrim); box-shadow: 0 0 0 1px var(--hud-hairline), var(--tbh-drop);
+  color: var(--hud-ink); cursor: pointer;
+}
+.tbh-calendar[data-active] { background: var(--hud-gold-tint); box-shadow: 0 0 0 1.5px var(--hud-gold), var(--tbh-drop); }
+/* The host is unreachable: the button stays, dimmed. */
+.tbh-calendar[data-offline] { color: var(--hud-ink-dim); }
+/* On the control chip the button is one of the chip's own icon buttons. */
+.tbh-chip-calendar[data-offline] { color: var(--hud-ink-dim); }
+:is(.tbh, .tbh-hosted) :focus-visible { outline: 2px solid var(--hud-gold); outline-offset: 2px; }
+/* Above the chip, in its stack; gone while there is no badge to show. */
+.tbh-hosted:empty { display: none; }
+
+/* ─── Card: the same surface when the badge asks something ─── */
+.tbh-card {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+  width: max-content;
+  max-width: min(360px, calc(100vw - 180px));
+  box-sizing: border-box;
+  padding: 12px 14px;
+  border: 0;
+  border-radius: var(--tbh-radius);
+  background: var(--hud-scrim);
+  box-shadow: 0 0 0 1px var(--hud-hairline), var(--tbh-drop);
+  color: var(--hud-ink);
+  font: inherit;
+  font-size: var(--text-md);
+  text-align: start;
+}
+button.tbh-card { gap: 6px; cursor: pointer; }
+.tbh-card[data-tone='accent'] { box-shadow: 0 0 0 1.5px var(--hud-gold), var(--tbh-drop); }
+.tbh-card[data-tone='butter'] { box-shadow: 0 0 0 1.5px var(--clay-butter), var(--tbh-drop); }
+.tbh-card[data-tone='sage'] { gap: 8px; box-shadow: 0 0 0 1.5px var(--clay-sage), var(--tbh-drop); }
+.tbh-card.tbh-report { width: 340px; }
+.tbh-card[data-tone='sage'] { width: 384px; max-width: min(384px, calc(100vw - 180px)); }
+.tbh-line { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.tbh-line strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tbh-line b[data-tone='accent'] { color: var(--hud-gold); }
+.tbh-line b[data-tone='butter'] { color: var(--clay-butter-text); }
+.tbh-card-title { font-weight: 500; }
+.tbh-eyebrow { font-size: var(--text-xs); color: var(--hud-ink-faint); }
+.tbh-indent { padding-left: 26px; font-size: var(--text-sm); color: var(--hud-ink-dim); }
+.tbh-actions.tbh-indent { padding-top: 2px; }
+.tbh-sage { color: var(--clay-sage-text); }
+.tbh-line > .tbh-sage { flex: none; }
+.tbh-line:has(> .tbh-sage) strong { font-weight: 600; white-space: normal; }
+.tbh-status { font-size: var(--text-xs); color: var(--hud-ink-dim); }
+.tbh-error { font-size: var(--text-xs); color: var(--hud-danger, var(--danger)); overflow-wrap: anywhere; }
+
+.tbh-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.tbh-action {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  height: 36px; padding: 0 14px; border: 0; border-radius: var(--tbh-control-radius);
+  background: var(--hud-well); box-shadow: 0 0 0 1px var(--hud-hairline);
+  color: var(--hud-ink); font: inherit; font-size: var(--text-md); white-space: nowrap; cursor: pointer;
+}
+.tbh-action[data-primary] { padding: 0 16px; background: var(--hud-gold); box-shadow: none; color: var(--hud-well-solid); font-weight: 600; }
+.tbh-action[data-quiet] { padding: 0 10px; background: none; box-shadow: none; color: var(--hud-ink-dim); }
+.tbh-action[aria-disabled='true'] { opacity: var(--disabled-opacity); cursor: default; }
+.tbh-action > svg { flex: none; }
+.tbh-card[data-wide] { max-width: min(420px, calc(100vw - 180px)); }
+.tbh-card[data-wide] .tbh-action:not([data-primary], [data-quiet]) { padding: 0 12px; }
+
+.tbh-stale { flex: none; font-size: var(--text-xs); color: var(--hud-ink-faint); white-space: nowrap; }
+.tbh-stale:is([data-tone='light'], [data-tone='strong']) { padding: 1px 8px; border-radius: var(--r-full); }
+.tbh-stale[data-tone='light'] { background: color-mix(in oklch, var(--clay-butter) 18%, transparent); color: var(--clay-butter-text); font-weight: 500; }
+.tbh-stale[data-tone='strong'] { background: var(--clay-butter); color: var(--clay-butter-ink); font-weight: 600; }
+.tbh-action .tbh-stale { margin-right: -2px; }
+
+/* Report: one line, then the proposal opens in the day panel. */
+.tbh-report-row { display: flex; align-items: flex-end; gap: 8px; }
+.tbh-report-field { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+.tbh-report-field .atelier-field-label { font-size: var(--text-md); font-weight: 500; color: var(--hud-ink); }
+html[data-ui-style] .tbh-report-field .atelier-control-shell,
+.tbh-report-field .atelier-control-shell { height: 36px; min-height: 36px; padding: 0 10px; border-radius: var(--tbh-control-radius); background: var(--hud-well); box-shadow: 0 0 0 1px var(--hud-hairline); }
+html[data-ui-style] .tbh-report-field .atelier-control-shell:focus-within,
+.tbh-report-field .atelier-control-shell:focus-within { background: var(--hud-well); box-shadow: 0 0 0 1px var(--hud-gold), 0 0 0 3px color-mix(in oklch, var(--hud-gold) 25%, transparent); }
+html[data-ui-style] .tbh-report-field .atelier-control, .tbh-report-field .atelier-control { background: transparent; box-shadow: none; color: var(--hud-ink); font-size: var(--text-sm); }
+.tbh-report-field .atelier-control::placeholder { color: var(--hud-ink-faint); }
+.tbh-action.tbh-send { width: 36px; padding: 0; }
+.tbh-report-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 20px; }
+.tbh-link { margin-left: auto; padding: 0 2px; border: 0; background: none; color: var(--hud-ink-dim); font: inherit; font-size: var(--text-xs); cursor: pointer; }
+
+/* ─── Day panel: Google Calendar day view in the phone timeline's palette ─── */
+.tbh-panel {
+  flex: 0 1 760px;
+  width: min(420px, calc(100vw - var(--tbh-right) - 24px));
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: var(--tbh-radius);
+  background: var(--canvas);
+  color: var(--ink);
+  box-shadow: 0 0 0 1px var(--hairline), 0 24px 60px color-mix(in oklch, var(--shadow-ink) 45%, transparent);
+}
+.tbh-panel-head { flex: none; display: flex; align-items: center; gap: 12px; padding: 14px 12px 12px 16px; border-bottom: 1px solid var(--hairline); }
+.tbh-day { flex: none; width: 44px; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 0; border: 0; background: none; color: var(--ink-3); font: inherit; cursor: pointer; }
+.tbh-day:disabled { cursor: default; }
+.tbh-day span { font-size: var(--text-xs); font-weight: 600; }
+.tbh-day b { width: 40px; height: 40px; display: inline-flex; align-items: center; justify-content: center; border-radius: var(--r-full); font-size: var(--text-xl); font-weight: 600; color: var(--ink); }
+.tbh-day[data-today] span { color: var(--accent-text); }
+.tbh-day[data-today] b { background: var(--accent); color: var(--glass-on-accent, var(--surface)); }
+.tbh-day-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.tbh-day-text strong { font-size: var(--text-lg); font-weight: 600; }
+.tbh-day-text span { font-size: var(--text-sm); color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tbh-panel-icon { flex: none; width: 32px; height: 32px; display: inline-flex; align-items: center; justify-content: center; padding: 0; border: 0; border-radius: var(--r-full); background: none; color: var(--ink-2); cursor: pointer; }
+.tbh-panel-icon:hover, .tbh-day:not(:disabled):hover b { background: var(--hover-wash); }
+.tbh-panel-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.tbh-panel-scroll > .loading-skeleton { margin: 16px; }
+.tbh-panel-foot { flex: none; display: flex; align-items: center; gap: 12px; padding: 10px 12px 10px 16px; border-top: 1px solid var(--hairline); }
+.tbh-legend { flex: 1; display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: var(--text-xs); color: var(--ink-2); }
+.tbh-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.tbh-legend i { width: 10px; height: 10px; border-radius: calc(var(--r-icon) - 1px); }
+.tbh-legend i[data-kind='current'] { background: var(--accent-tint); box-shadow: inset 0 0 0 1.5px var(--accent); }
+.tbh-legend i[data-kind='focus'] { background: var(--surface); box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--ink-3) 45%, transparent); }
+.tbh-legend i[data-kind='fragment'] { background: var(--clay-sky-tint); box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--clay-sky) 50%, transparent); }
+.tbh-legend i[data-kind='meeting'] { background: var(--canvas-deep); box-shadow: inset 0 0 0 1px var(--hairline); }
+.tbh-legend i[data-kind='done'] { background: var(--clay-sage-tint); box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--clay-sage-text) 40%, transparent); }
+.tbh-panel-report { flex: none; height: 34px; padding: 0 14px; border: 0; border-radius: var(--tbh-control-radius); background: var(--canvas-deep); color: var(--ink); font: inherit; font-size: var(--text-sm); font-weight: 500; cursor: pointer; }
+.tbh-panel-report:hover { background: var(--surface-hover); }
+.tbh-panel-screen { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 12px 16px 16px; }
+.tbh-panel-screen > .tb-screen { min-height: 100%; }
+/* A routine's checklist, training and done screen bring their own header, padding and sticky footer. */
+.tbh-panel-screen[data-routine] { padding: 0; }
+.tbh-routine-now { flex: none; padding: 12px 12px 0; }
+.tbh-waiting-head { justify-content: space-between; font-size: var(--text-md); }
+.tbh-waiting { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
+.tbh-waiting > .tb-error { align-self: stretch; margin: 0; }
+.tbh-waiting > .tb-quiet { margin: 0; overflow-wrap: anywhere; }
+.tbh-panel-screen .tb-title-row { align-items: center; }
+.tbh-panel :focus-visible { outline-color: var(--accent); }
+
+/* ─── Adding and editing from the day panel (screens 8–11) ─── */
+.tbh-panel { --tbh-on-accent: var(--glass-on-accent, var(--surface)); --tbh-small-radius: calc(var(--r-control) - 2px); }
+.tbh-head-actions { flex: none; display: flex; align-items: center; gap: 2px; }
+.tbh-panel-plus {
+  flex: none; width: 32px; height: 32px; display: inline-flex; align-items: center; justify-content: center; padding: 0;
+  border: 0; border-radius: var(--r-full); background: var(--accent); color: var(--tbh-on-accent); cursor: pointer;
+}
+.tbh-panel-plus:hover { background: var(--accent-hover); }
+.tbh-panel-plus[aria-pressed='true'] { background: var(--accent-hover); box-shadow: 0 0 0 3px color-mix(in oklch, var(--accent) 28%, transparent); }
+.tbh-panel :is(.tbh-panel-plus, .tbh-panel-icon, .tbh-panel-apply)[aria-disabled='true'] { opacity: var(--disabled-opacity); cursor: default; }
+.tbh-day-text .tbh-preview-sub { font-weight: 600; color: var(--accent-text); }
+
+/* Composer: one sentence, one row of icon buttons. Accent = guessed or default, ink = set by the user. */
+.tbh-composer {
+  position: relative; z-index: 3; flex: none; display: flex; flex-direction: column; gap: 6px;
+  padding: 14px 12px 10px 16px; background: var(--glass-panel, var(--surface)); border-bottom: 1px solid var(--hairline);
+}
+.tbh-composer-row { display: flex; align-items: center; gap: 8px; }
+/* Another day: the composer names it (11 月 10 日（二）); a past day says a set time is needed. */
+.tbh-composer-day { margin: 0; display: flex; align-items: center; gap: 6px; font-size: var(--text-xs); font-weight: 600; color: var(--ink-2); }
+.tbh-composer-day > svg { flex: none; color: var(--ink-3); }
+.tbh-composer-day > span { font-weight: 400; color: var(--ink-3); }
+.tbh-composer-field { flex: 1; min-width: 0; }
+html[data-ui-style] .tbh-composer-field .atelier-control-shell,
+.tbh-composer-field .atelier-control-shell { height: 40px; min-height: 40px; padding: 0 12px; border-radius: var(--r-control); background: var(--glass-field, var(--surface)); box-shadow: 0 0 0 1px var(--hairline); }
+html[data-ui-style] .tbh-composer-field .atelier-control-shell:focus-within,
+.tbh-composer-field .atelier-control-shell:focus-within { box-shadow: 0 0 0 1.5px var(--accent); }
+html[data-ui-style] .tbh-composer-field .atelier-control, .tbh-composer-field .atelier-control { background: transparent; box-shadow: none; color: var(--ink); font-size: var(--text-md); }
+.tbh-composer-send {
+  flex: none; width: 40px; height: 40px; display: inline-flex; align-items: center; justify-content: center; padding: 0;
+  border: 0; border-radius: var(--r-control); background: var(--accent); color: var(--tbh-on-accent); cursor: pointer;
+}
+.tbh-composer-send[aria-disabled='true'] { opacity: var(--disabled-opacity); cursor: default; }
+.tbh-composer-error { margin: 0; font-size: var(--text-xs); color: var(--danger); }
+.tbh-attrs { display: flex; flex-wrap: wrap; align-items: center; margin-left: -8px; }
+.tbh-attr-wrap { position: relative; display: inline-flex; }
+.tbh-attr {
+  display: inline-flex; align-items: center; gap: 5px; height: 30px; padding: 0 8px; border: 0; border-radius: calc(var(--r-control) - 2px);
+  background: none; color: var(--accent-text); font: inherit; font-size: var(--text-sm); font-weight: 500; white-space: nowrap; cursor: pointer;
+}
+.tbh-attr > svg { flex: none; }
+.tbh-attr[data-tone='set'] { color: var(--ink); }
+.tbh-attr[data-tone='muted'] { color: color-mix(in oklch, var(--ink-3) 70%, transparent); }
+.tbh-attr[data-tone='needed'] { color: var(--clay-butter-text); }
+.tbh-attr:hover { background: var(--hover-wash); }
+.tbh-attr[aria-expanded='true'] { background: var(--canvas-deep); box-shadow: 0 0 0 1.5px var(--accent); }
+
+/* Small menus under the icon buttons; inside the panel so its hit rect covers them. */
+.tbh-menu {
+  position: absolute; top: 36px; left: 0; z-index: 4; min-width: 200px; width: max-content; max-width: 280px; box-sizing: border-box; padding: 6px;
+  border-radius: calc(var(--r-card) - 4px); background: var(--surface); box-shadow: 0 0 0 1px var(--hairline), var(--shadow-raised);
+}
+.tbh-menu[data-align='end'] { left: auto; right: 0; }
+.tbh-menu-item {
+  display: flex; align-items: center; gap: 10px; width: 100%; min-height: 38px; box-sizing: border-box; padding: 0 10px; border: 0;
+  border-radius: calc(var(--r-control) - 2px); background: none; color: var(--ink); font: inherit; font-size: var(--text-sm); text-align: start; white-space: nowrap; cursor: pointer;
+}
+.tbh-menu-item[aria-checked='true'] { background: var(--canvas-deep); font-weight: 600; }
+.tbh-menu-item:hover, .tbh-menu-item:focus-visible { background: var(--hover-wash); outline: none; }
+.tbh-menu-item[aria-checked='true']:is(:hover, :focus-visible) { background: var(--canvas-deep); box-shadow: inset 0 0 0 1.5px var(--accent); }
+/* Shown but not choosable; its hint says why (自動排 on a past day). */
+.tbh-menu-item[aria-disabled='true'] { color: var(--ink-3); cursor: default; }
+.tbh-menu-item[aria-disabled='true']:hover { background: none; }
+.tbh-menu-item[aria-disabled='true'] .tbh-menu-icon { color: var(--ink-3); }
+.tbh-menu-icon { flex: none; display: flex; color: var(--accent-text); }
+.tbh-menu-label { flex: 1; }
+.tbh-menu-hint { font-weight: 400; color: var(--ink-3); }
+.tbh-menu-check { flex: none; width: 16px; display: flex; color: var(--accent-text); }
+.tbh-menu-time { flex: none; width: 88px; }
+.tbh-bars { flex: none; }
+
+/* 自訂: inline in the composer (board 11). */
+.tbh-custom {
+  display: flex; flex-direction: column; gap: 12px; margin-top: 6px; padding: 14px; border-radius: var(--r-control);
+  background: var(--canvas); box-shadow: inset 0 0 0 1px var(--hairline); font-size: var(--text-sm);
+}
+.tbh-custom-row { display: flex; align-items: center; gap: 8px; }
+.tbh-custom-row[data-align='start'] { align-items: flex-start; }
+.tbh-custom-row[data-align='start'] > .tbh-custom-label { padding-top: 7px; }
+.tbh-custom-label { flex: none; width: 44px; color: var(--ink-3); }
+.tbh-custom-number { width: 60px; }
+.tbh-custom-unit { width: 88px; }
+.tbh-weekdays { display: flex; flex-wrap: wrap; gap: 6px; }
+.tbh-weekday {
+  width: 32px; height: 32px; padding: 0; border: 0; border-radius: var(--r-full); background: var(--canvas-deep); color: var(--ink-2);
+  font: inherit; font-size: var(--text-sm); font-weight: 600; cursor: pointer;
+}
+.tbh-weekday[aria-pressed='true'] { background: var(--accent); color: var(--tbh-on-accent); }
+.tbh-ends { display: flex; flex-direction: column; gap: 8px; }
+.tbh-end { display: flex; align-items: center; gap: 8px; min-height: 32px; }
+.tbh-end label, label.tbh-end { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
+.tbh-end input[type='radio'] { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
+.tbh-end .atelier-field { width: auto; }
+.tbh-custom-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.tbh-text-action, .tbh-solid-action, .tbh-danger-action {
+  display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; border: 0; border-radius: calc(var(--r-control) - 2px);
+  background: none; color: var(--ink-2); font: inherit; font-size: var(--text-sm); cursor: pointer;
+}
+.tbh-text-action:hover { background: var(--hover-wash); }
+.tbh-solid-action { padding: 0 14px; background: var(--accent); color: var(--tbh-on-accent); font-weight: 600; }
+.tbh-danger-action { color: var(--danger); font-weight: 500; }
+.tbh-danger-action:hover { background: var(--danger-tint); }
+
+/* Calendar edits: ghost, edge handles, live label, card and the scope question. */
+.tbh-axis-edit { position: relative; }
+.tbh-axis-edit[data-creating] { cursor: ns-resize; user-select: none; }
+.tbh-axis-edit[data-editable] .tb-axis { user-select: none; }
+.tbh-panel .tb-block[data-mark='hidden'] { visibility: hidden; }
+.tbh-panel .tb-block[data-mark='dim'] { opacity: 0.7; }
+.tbh-panel .tb-block[data-mark='resizing'] { z-index: 2; box-shadow: 0 0 0 2px var(--accent), 0 10px 24px color-mix(in oklch, var(--shadow-ink) 20%, transparent); }
+.tbh-panel .tb-block.tbh-ghost {
+  z-index: 3; flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 2px; padding: 6px 10px;
+  border: 1.5px dashed var(--accent); border-radius: var(--tb-r-block); box-shadow: none;
+  background: color-mix(in oklch, var(--accent) 8%, var(--canvas)); color: var(--accent-text);
+}
+.tbh-panel .tbh-ghost :is(.tb-block-title, .tb-block-detail) { color: var(--accent-text); }
+.tbh-block-hit { position: absolute; inset: 0; z-index: 1; padding: 0; border: 0; border-radius: inherit; background: none; cursor: pointer; }
+.tbh-block-hit:hover { background: var(--hover-wash); }
+.tbh-panel .tbh-block-hit:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.tbh-resize { position: absolute; left: 0; right: 0; z-index: 2; height: 8px; cursor: ns-resize; touch-action: none; }
+.tbh-resize[data-edge='start'] { top: 0; }
+.tbh-resize[data-edge='end'] { bottom: 0; }
+.tb-block:not([data-tall]) > .tbh-resize { height: 6px; }
+.tbh-resize::after {
+  content: ''; position: absolute; left: 50%; top: 50%; width: 36px; height: 4px; margin: -2px 0 0 -18px;
+  border-radius: var(--r-full); background: var(--accent); opacity: 0;
+}
+.tb-block:not([data-mark='resizing']):hover > .tbh-resize::after, .tbh-resize:focus-visible::after, .tbh-resize[data-active]::after { opacity: 1; }
+.tbh-panel .tbh-resize:focus-visible { outline: none; }
+.tbh-live {
+  position: absolute; right: 20px; z-index: 5; padding: 4px 10px; border-radius: var(--r-full); background: var(--ink); color: var(--canvas);
+  font-size: var(--text-xs); font-weight: 600; white-space: nowrap; pointer-events: none;
+}
+.tbh-pop {
+  position: absolute; left: calc(var(--tb-lane) + 16px); z-index: 6; width: 290px; max-width: calc(100% - var(--tb-lane) - 28px); box-sizing: border-box;
+  display: flex; flex-direction: column; gap: 6px; padding: 14px; border-radius: calc(var(--r-card) - 2px);
+  background: var(--surface); box-shadow: 0 0 0 1px var(--hairline), var(--shadow-raised); color: var(--ink); font-size: var(--text-sm);
+}
+.tbh-pop[data-above] { transform: translateY(-100%); }
+.tbh-pop > strong { font-size: var(--text-md); font-weight: 600; }
+.tbh-pop-head { display: flex; align-items: center; gap: 8px; }
+.tbh-pop-head strong { flex: 1; min-width: 0; font-size: var(--text-md); font-weight: 600; overflow-wrap: anywhere; }
+.tbh-pop-close { flex: none; width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center; padding: 0; border: 0; border-radius: var(--r-full); background: none; color: var(--ink-2); cursor: pointer; }
+.tbh-pop-close:hover { background: var(--hover-wash); }
+.tbh-pop-line { display: flex; align-items: center; gap: 6px; color: var(--ink-2); }
+.tbh-pop-sub { margin-bottom: 4px; font-size: var(--text-xs); color: var(--ink-3); }
+.tbh-pop-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+.tbh-pop .tbh-item-meta { margin-left: 0; color: var(--ink-2); }
+.tbh-scope-option {
+  display: flex; align-items: center; width: 100%; height: 38px; padding: 0 10px; border: 0; border-radius: calc(var(--r-control) - 2px);
+  background: none; color: var(--ink); font: inherit; font-size: var(--text-sm); text-align: start; cursor: pointer;
+}
+.tbh-scope-option:hover, .tbh-scope-option:focus-visible { background: var(--canvas-deep); font-weight: 600; outline: none; }
+
+/* Blocks that overlap (past items may) sit side by side in equal columns. */
+.tbh-panel .tb-block[data-cols] {
+  --tbh-span: calc(100% - var(--tb-lane) - var(--tb-lane-end));
+  left: calc(var(--tb-lane) + var(--tbh-span) * var(--tb-col) / var(--tb-cols));
+  right: auto;
+  width: calc(var(--tbh-span) / var(--tb-cols) - 2px);
+}
+/* In a narrow column the title keeps its room; the time gives way first. */
+.tbh-panel .tb-block[data-cols] > .tb-block-title { flex: 0 1 auto; }
+.tbh-panel .tb-block[data-cols] > .tb-block-time { flex: 0 100 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+
+/* 「排計畫時放進去」: a day not planned yet lists its items without a time under the header. */
+.tbh-unplaced { position: relative; z-index: 2; flex: none; display: flex; flex-direction: column; gap: 2px; padding: 10px 12px 6px 16px; border-bottom: 1px solid var(--hairline); }
+.tbh-unplaced-label { font-size: var(--text-xs); font-weight: 600; color: var(--ink-3); }
+.tbh-unplaced ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; }
+.tbh-unplaced-row { position: relative; display: flex; align-items: center; gap: 8px; min-height: 36px; font-size: var(--text-sm); }
+.tbh-unplaced-row strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.tbh-unplaced-row > span { flex: none; color: var(--ink-3); white-space: nowrap; }
+.tbh-unplaced-repeat { display: inline-flex; align-items: center; gap: 3px; }
+.tbh-unplaced .tbh-pop { top: calc(100% + 2px); left: auto; right: 0; }
+
+/* Block marks: the badge at the end of the title line, a note under the time, priority and deadline. */
+.tbh-panel .tb-block[data-tall] > .tb-block-badge { position: absolute; top: 6px; right: 10px; display: inline-flex; align-items: center; }
+.tbh-panel .tb-block:not([data-tall]) > .tb-block-badge { flex: none; order: 3; display: inline-flex; align-items: center; }
+.tbh-panel .tb-block-badge { color: var(--ink-3); }
+.tbh-panel .tb-block-note { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-xs); color: var(--ink-2); }
+.tbh-item-meta { display: inline-flex; align-items: center; gap: 8px; margin-left: 8px; vertical-align: middle; }
+.tbh-item-meta > span { display: inline-flex; align-items: center; gap: 3px; }
+
+/* Placement preview (screen 9): new = dashed accent, rest = thin sage strip, moved = ↶ 原 3:10, arrived = +N. */
+.tbh-panel .tb-block[data-mark='added'] { background: var(--surface); border: 1.5px dashed var(--accent); box-shadow: none; }
+.tbh-panel .tb-block[data-mark='added'] > .tb-block-badge { color: var(--accent-text); }
+.tbh-panel .tb-block[data-mark='added'] > .tb-block-note { color: var(--ink-2); }
+.tbh-panel .tb-block[data-mark='rest'] {
+  gap: 6px; padding: 0 8px; border: 1px dashed color-mix(in oklch, var(--clay-sage-text) 50%, transparent); border-radius: var(--tb-r-small); box-shadow: none;
+  background: var(--clay-sage-tint); color: var(--clay-sage-text); line-height: 1;
+}
+.tbh-panel .tb-block[data-mark='rest'] .tb-block-title { flex: none; font-size: var(--text-xs); font-weight: 600; color: inherit; }
+.tbh-panel .tb-block[data-mark='rest'] > .tb-block-note { flex: 1; color: inherit; }
+.tbh-panel .tb-block[data-mark='rest'] > .tb-block-badge { order: 4; color: inherit; }
+.tbh-moved-from { display: inline-flex; align-items: center; gap: 3px; font-size: var(--text-xs); font-weight: 400; color: var(--ink-3); }
+.tbh-arrived { padding: 0 6px; border-radius: var(--r-full); background: var(--accent); color: var(--tbh-on-accent); font-size: var(--text-xs); font-weight: 600; }
+.tbh-preview-notes { flex: none; display: flex; flex-direction: column; }
+.tbh-banner {
+  margin: 0; display: flex; align-items: center; gap: 8px; padding: 10px 16px; border-bottom: 1px solid var(--hairline);
+  background: var(--clay-sky-tint); color: var(--ink); font-size: var(--text-sm); line-height: 1.4;
+}
+.tbh-banner > svg { flex: none; color: var(--accent-text); }
+.tbh-banner[data-tone='butter'] { background: var(--clay-butter-tint); color: var(--clay-butter-text); }
+.tbh-banner[data-tone='butter'] > svg { color: inherit; }
+.tbh-banner[data-tone='error'] { background: var(--danger-tint); color: var(--danger); }
+.tbh-tomorrow { flex: none; display: flex; flex-direction: column; gap: 6px; padding: 10px 16px; border-top: 1px solid var(--hairline); }
+.tbh-tomorrow-label { font-size: var(--text-xs); font-weight: 600; color: var(--ink-3); }
+.tbh-tomorrow-row { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: var(--text-sm); }
+.tbh-tomorrow-row > svg { flex: none; color: var(--ink-3); }
+.tbh-tomorrow-row strong { font-weight: 600; white-space: nowrap; }
+.tbh-tomorrow-row span { flex: none; color: var(--ink-3); }
+.tbh-tomorrow-row[data-removed] strong { font-weight: 500; color: var(--ink-2); }
+.tbh-tomorrow-row em { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: end; font-style: normal; font-size: var(--text-xs); color: var(--ink-3); }
+.tbh-preview-counts { flex: 1; display: flex; align-items: center; gap: 12px; font-size: var(--text-sm); color: var(--ink-2); }
+.tbh-preview-counts > span { display: inline-flex; align-items: center; gap: 4px; }
+.tbh-panel-apply {
+  flex: none; height: 36px; padding: 0 18px; border: 0; border-radius: var(--tbh-control-radius); background: var(--accent); color: var(--tbh-on-accent);
+  font: inherit; font-size: var(--text-md); font-weight: 600; cursor: pointer;
+}
+.tbh-foot-note { flex: 1; min-width: 0; margin: 0; font-size: var(--text-xs); line-height: 1.4; color: var(--ink-2); }
+.tbh-foot-note[data-tone='error'] { color: var(--danger); }
+
+/* ─── 日曆 view (screen 12): which Google calendars meetings come from, or the reconnect steps ─── */
+.tbh-calendars { gap: 12px; }
+.tbh-cal-list { margin: 0; padding: 0; list-style: none; }
+.tbh-calendars .tb-nav-head .tbh-panel-icon { margin-left: auto; }
+.tbh-cal-row { gap: 10px; min-height: 52px; }
+.tbh-cal-row input[type='checkbox'] { flex: none; width: 20px; height: 20px; margin: 0; accent-color: var(--accent); cursor: pointer; }
+.tbh-cal-label { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; cursor: pointer; }
+.tbh-cal-dot { flex: none; width: 10px; height: 10px; border-radius: var(--r-full); background: var(--tbh-cal-color, var(--clay-sky)); }
+.tbh-cal-name { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: var(--text-md); font-weight: 500; }
+.tbh-cal-name > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.tbh-cal-tag { flex: none; padding: 1px 8px; border-radius: var(--r-full); background: var(--accent-tint); color: var(--accent-text); font-size: var(--text-xs); font-weight: 600; }
+.tbh-cal-steps { display: flex; flex-direction: column; gap: 16px; margin: 0; padding: 0; list-style: none; }
+.tbh-cal-steps > li { display: flex; align-items: flex-start; gap: 12px; }
+.tbh-cal-step {
+  flex: none; width: 24px; height: 24px; display: inline-flex; align-items: center; justify-content: center; margin-top: 10px;
+  border-radius: var(--r-full); background: var(--canvas-deep); color: var(--ink-2); font-size: var(--text-xs); font-weight: 600;
+}
+.tbh-cal-step-body { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.tbh-cal-steps > li:last-child .tbh-cal-step-body { align-items: stretch; padding-top: 10px; }
+.tbh-cal-link { font-size: var(--text-sm); color: var(--accent-text); }
+.tbh-cal-paste { display: flex; align-items: flex-end; gap: 8px; }
+.tbh-cal-field { flex: 1; min-width: 0; }
+.tbh-cal-paste .tb-button[data-primary] { min-height: var(--touch-target); font-size: var(--text-md); }
+
+/* ─── 排程規則 view: rules as sentences, the projects and days each one keeps ─── */
+.tbh-rules { gap: 12px; }
+.tbh-rules .tb-nav-head .tbh-panel-icon { margin-left: auto; }
+.tbh-rule-list { margin: 0; padding: 0; list-style: none; }
+.tbh-rule-row { display: block; padding: 10px 0; }
+.tbh-rule { display: flex; align-items: flex-start; gap: 8px; }
+.tbh-rule-text { font-size: var(--text-md); font-weight: 500; line-height: 1.45; overflow-wrap: anywhere; }
+.tbh-rule-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: var(--text-sm); color: var(--ink-2); }
+.tbh-rule-tag { flex: none; padding: 1px 8px; border-radius: var(--r-full); background: var(--canvas-deep); color: var(--ink-2); font-size: var(--text-xs); font-weight: 600; }
+.tbh-rule-tag[data-enforced] { background: var(--accent-tint); color: var(--accent-text); }
+.tbh-rule-actions { flex: none; display: flex; gap: 4px; }
+.tbh-rule-actions .tb-text-button { font-size: var(--text-sm); }
+.tbh-rule-actions .tb-text-button[data-tone='danger'] { color: var(--danger); }
+.tbh-rule-add { align-self: flex-start; }
+.tbh-rule-form { display: flex; flex-direction: column; gap: 12px; padding: 12px; border-radius: var(--r-control); background: var(--canvas-deep); }
+.tbh-rule-field { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.tbh-rule-field legend { padding: 0; margin-bottom: 8px; }
+.tbh-rule-choices { display: flex; flex-wrap: wrap; gap: 6px 14px; }
+.tbh-rule-choice { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; font-size: var(--text-md); }
+.tbh-rule-choice input[type='checkbox'] { width: 18px; height: 18px; margin: 0; accent-color: var(--accent); cursor: pointer; }
+.tbh-rule-choice label { cursor: pointer; }
+.tbh-rule-form-actions { display: flex; gap: 8px; }
+.tbh-rule-form-actions .tb-button[data-primary] { min-height: var(--touch-target); font-size: var(--text-md); }
+
+@media (prefers-reduced-motion: no-preference) {
+  .tbh-panel-plus, .tbh-attr, .tbh-menu-item, .tbh-weekday, .tbh-scope-option, .tbh-panel-apply, .tbh-block-hit, .tbh-resize::after {
+    transition: background-color var(--t-fast) var(--ease), box-shadow var(--t-med) var(--ease), opacity var(--t-fast) var(--ease);
+  }
+  .tbh-menu, .tbh-pop, .tbh-composer, .tbh-custom, .tbh-banner { animation: tbh-card-in var(--t-fast) var(--ease) both; }
+  .tbh-pill, .tbh-card, .tbh-calendar, .tbh-action, .tbh-panel-icon, .tbh-panel-report {
+    transition: background-color var(--t-fast) var(--ease), box-shadow var(--t-med) var(--ease), opacity var(--t-fast) var(--ease);
+  }
+  .tbh-card { animation: tbh-card-in var(--t-fast) var(--ease) both; }
+}
+@keyframes tbh-card-in { from { opacity: 0; } to { opacity: 1; } }

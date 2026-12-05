@@ -1,0 +1,31 @@
+{
+  "name": "atelier-worktree-caches",
+  "version": "1.1.0",
+  "displayName": "Worktree Cache Retention",
+  "description": "Ownership-aware worktree cache and idle worktree housekeeping for Atelier",
+  "private": true,
+  "main": "./index.cjs",
+  "bin": {
+    "atelier-worktree-caches": "./bin/worktree-caches.mjs"
+  },
+  "engines": {
+    "node": ">=22.13.0",
+    "atelier": "^1.17.0"
+  },
+  "contributes": {
+    "features": [
+      "worktree-caches"
+    ]
+  },
+  "files": [
+    "index.cjs",
+    "bin/*.mjs",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "esbuild src/index.ts --bundle --platform=node --target=node22 --format=cjs --outfile=index.cjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.12"
+  }
+}

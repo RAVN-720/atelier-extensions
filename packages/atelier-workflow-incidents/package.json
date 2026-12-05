@@ -1,0 +1,32 @@
+{
+  "name": "atelier-workflow-incidents",
+  "version": "1.2.0",
+  "private": true,
+  "description": "Optional workflow incident detector for Atelier: native rollout discovery, evidence decoding and Jev assessment into Owner signals.",
+  "main": "./index.cjs",
+  "engines": {
+    "atelier": "1.9.0"
+  },
+  "contributes": {
+    "features": [
+      "workflow-incidents"
+    ]
+  },
+  "files": [
+    "index.cjs",
+    "README.md",
+    "scripts"
+  ],
+  "scripts": {
+    "build": "esbuild src/index.ts --bundle --platform=node --target=node22 --format=cjs --outfile=index.cjs",
+    "prepack": "npm run build",
+    "test:integration": "vitest run --config vitest.integration.config.mts"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^7.6.13",
+    "better-sqlite3": "^11.10.0",
+    "drizzle-orm": "0.45.3",
+    "esbuild": "^0.25.12",
+    "vitest": "^4.1.11"
+  }
+}

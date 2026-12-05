@@ -1,0 +1,1164 @@
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import {
+  ArrowDownUp, CalendarDays, Check, ChevronDown, ChevronRight, ChevronsLeft, ChevronsRight, Circle, CircleCheckBig, Diamond, Ellipsis, ExternalLink, Eye, EyeOff, Layers,
+  List, ListFilter, Lock, MessageSquare, Pause, Play, TriangleAlert, UserRound, X
+} from 'lucide-react'
+import {
+  DAY_MS, attentionCount, buildTimeline, chartRange, packRows, flatTasks, labelLayout, leafTasks, needsUser, startAtLabel, timeTicks, viewTasks,
+  type PillMetrics, type PlacedDots, type PlacedPill, type StatusFilter, type TreeParent, type TimelineItemInput, type TimelineProject, type TimelineProjectInput, type TimelineSort, type TimelineStatus,
+  type TimelineTask, type TimelineTaskInput
+} from './project-timeline'
+import { parseIds, validId, type ViewBridge, type ViewState } from './bridge'
+
+/** Day width at 100%; the zoom menu, ⌘/ctrl+wheel, wheel over the scale, pinch and +/- scale it from a season to a week and a half per screen. */
+const DAY_PX = 16
+const ZOOM_MIN = 0.125, ZOOM_MAX = 6
+const ZOOMS = [0.25, 0.5, 1, 2, 4] as const
+/**
+ * Pill bar height and label size per row density (pill-spec.md §6). A bar
+ * is exactly its task's span, never narrower than its height (the status
+ * icon); the label runs on past a short bar. A sub-task starts at least
+ * CHILD_INDENT right of its parent, past the tree line under the chevron.
+ * The last level is a row of DOT-wide status dots (--dot in the CSS).
+ */
+const PILL: Record<'comfortable' | 'compact', PillMetrics> = { comfortable: { height: 24, font: 13 }, compact: { height: 22, font: 12 } }
+const CHILD_INDENT = 28, TREE_X = 12, DOT = 12
+/** Gap kept between two pills (labels included) in one row; the width the hover actions (↗ …) take. */
+const PILL_GAP = 10, ACTIONS_W = 46
+const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent)
+const clampZoom = (value: number) => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Math.round(value * 1000) / 1000))
+const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value))
+
+/**
+ * The project column (docs/design/2026-11-25-projects-canvas-layout.md §2):
+ * its width picks the density. 200–280 expanded, 128–199 compact, 52 collapsed;
+ * a drag or a key step that lands between 52 and 128 snaps to one of them.
+ */
+const COL_MIN = 52, COL_COMPACT = 128, COL_EXPANDED = 200, COL_MAX = 280, COL_STEP = 8
+type ColumnMode = 'expanded' | 'compact' | 'collapsed'
+const columnMode = (width: number): ColumnMode => width >= COL_EXPANDED ? 'expanded' : width >= COL_COMPACT ? 'compact' : 'collapsed'
+const snapColumn = (width: number) => width < 90 ? COL_MIN : clamp(Math.round(width), COL_COMPACT, COL_MAX)
+const stepColumn = (width: number, direction: 1 | -1) => direction > 0
+  ? width < COL_COMPACT ? COL_COMPACT : Math.min(COL_MAX, width + COL_STEP)
+  : width - COL_STEP < COL_COMPACT ? COL_MIN : width - COL_STEP
+/** The right panel: 320 … min(640, half the page), docked beside the chart while the chart keeps 560. */
+const PANEL_MIN = 320, PANEL_MAX = 640, PANEL_DEFAULT = 360, PANEL_STEP = 8, PANEL_GAP = 12
+const DOCK_PAGE_MIN = 1280, DOCK_CHART_MIN = 560
+/** Below this much chart the column renders collapsed whatever width was chosen. */
+const CHART_WITH_COLUMN_MIN = 480
+
+type Density = 'comfortable' | 'compact'
+type SidePanel = 'list' | 'agent'
+/** Defaults by the page's own width; 0 (not measured yet) takes the widest. Comfortable rows at every width; 緊湊 only when chosen. */
+function pageDefaults(width: number): { column: number; density: Density } {
+  if (width === 0 || width >= 1600) return { column: 224, density: 'comfortable' }
+  if (width >= 1280) return { column: 152, density: 'comfortable' }
+  return { column: COL_MIN, density: 'comfortable' }
+}
+
+/**
+ * What the user chose here last time; a stored column width or density wins
+ * over the page-width default. Kept in the view's device state (this device
+ * only, shared by its windows); the host copies the former local key
+ * `atelier.projects.layout.v1` into it on first read, same shape.
+ */
+interface LayoutPrefs {
+  columnWidth?: number
+  /** The width « folded away from, for ». */
+  columnRestore?: number
+  panelWidth?: number
+  density?: Density
+  /** 'none': closed on purpose; absent: the page-width default. */
+  panel?: SidePanel | 'none'
+  hidden?: string[]
+}
+/** Hidden project ids kept: enough for any workspace, small enough for the 16 KB device state. */
+const HIDDEN_MAX = 100
+export function normalizeLayout(value: unknown): LayoutPrefs {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
+  const stored = value as Record<string, unknown>
+  const num = (entry: unknown) => typeof entry === 'number' && Number.isFinite(entry) ? entry : undefined
+  return {
+    columnWidth: num(stored.columnWidth), columnRestore: num(stored.columnRestore), panelWidth: num(stored.panelWidth),
+    density: stored.density === 'compact' || stored.density === 'comfortable' ? stored.density : undefined,
+    panel: stored.panel === 'list' || stored.panel === 'agent' || stored.panel === 'none' ? stored.panel : undefined,
+    hidden: Array.isArray(stored.hidden) ? stored.hidden.filter((id): id is string => typeof id === 'string' && id.length <= 120).slice(0, HIDDEN_MAX) : undefined
+  }
+}
+
+/** The layout from device state; `update` applies a user's change and stores it (a write that fails leaves it unremembered). */
+function useLayoutPrefs(host: ViewBridge): [LayoutPrefs, (change: (current: LayoutPrefs) => LayoutPrefs) => void] {
+  const [prefs, setPrefs] = useState<LayoutPrefs>({})
+  const latest = useRef(prefs)
+  useEffect(() => host.onDeviceState(value => {
+    // Undefined: not delivered yet or nothing stored; the defaults stand.
+    if (value === undefined) return
+    latest.current = normalizeLayout(value)
+    setPrefs(latest.current)
+  }), [host])
+  const update = useCallback((change: (current: LayoutPrefs) => LayoutPrefs) => {
+    const next = normalizeLayout(change(latest.current))
+    latest.current = next
+    setPrefs(next)
+    Promise.resolve().then(() => host.setDeviceState(next)).catch(() => undefined)
+  }, [host])
+  return [prefs, update]
+}
+
+const STATUS_LABEL: Record<TimelineStatus, string> = { done: '已完成', blocked: '受阻', waiting: '等待依賴', review: '待審核', user: '使用者處理', paused: '暫停', scheduled: '排定', active: '進行中', idle: '尚未開始' }
+const FILTERS: Array<{ key: StatusFilter | 'all'; label: string }> = [
+  { key: 'all', label: '全部' }, { key: 'active', label: '進行中' }, { key: 'scheduled', label: '排定' }, { key: 'waiting', label: '等待依賴' },
+  { key: 'review', label: '待審核' }, { key: 'user', label: '使用者處理' }, { key: 'blocked', label: '受阻' }, { key: 'done', label: '已完成' }
+]
+const SORTS: Array<{ key: TimelineSort; label: string }> = [{ key: 'start', label: '開始時間' }, { key: 'updated', label: '最近更新' }, { key: 'progress', label: '進度' }]
+type Menu = 'projects' | 'status' | 'sort' | 'more' | 'zoom'
+
+/** One plain glyph per status (pill-spec.md §2), drawn in the status's text colour. */
+export function StatusGlyph({ status, size = 14 }: { status: TimelineStatus | 'all'; size?: number }) {
+  const props = { size, 'aria-hidden': true as const, strokeWidth: 2.2 }
+  switch (status) {
+    case 'all': return <Layers {...props}/>
+    case 'done': return <Check {...props} strokeWidth={2.8}/>
+    case 'blocked': return <Diamond {...props}/>
+    case 'waiting': return <Lock {...props} fill="currentColor" fillOpacity={0.9}/>
+    case 'review': return <Eye {...props}/>
+    case 'user': return <UserRound {...props}/>
+    case 'paused': return <Pause {...props}/>
+    case 'idle': return <Circle {...props}/>
+    case 'scheduled': return <CalendarDays {...props}/>
+    default: return <Play {...props} strokeLinejoin="round"/>
+  }
+}
+
+const percent = (value: number) => `${Math.round(value * 100)}%`
+const monthDay = (time: number) => { const date = new Date(time); return `${date.getMonth() + 1}/${date.getDate()}` }
+/** Keyboard focus shows the task card at once; a click's focus does not. */
+const focusVisible = (element: Element) => { try { return element.matches(':focus-visible') } catch { return true } }
+export const TASK_CARD_ID = 'projects-task-card'
+/** Hovering (after a rest: 600ms on the chart, where the hover actions come first; 300ms in the list) or keyboard-focusing a pill or a list row shows its card; null hides it. */
+type TaskTip = (task: TimelineTask | null, element?: HTMLElement | null, now?: boolean) => void
+
+/** What `projectTimeline.read` returns: the board's projects, tasks and work items, trimmed to what the timeline reads. */
+export interface TimelineData {
+  projects: TimelineProjectInput[]
+  tasks: TimelineTaskInput[]
+  items: TimelineItemInput[]
+  /** Items waiting on the user per project, deleted tasks left out. */
+  pending: Record<string, number>
+  /** The finished history, present when asked for. */
+  completed?: TimelineTaskInput[]
+  completedRevision: string
+  sampledAt: number
+}
+
+function timelineData(value: unknown): TimelineData | null {
+  if (!value || typeof value !== 'object') return null
+  const data = value as Partial<TimelineData>
+  if (!Array.isArray(data.projects) || !Array.isArray(data.tasks) || !Array.isArray(data.items) || typeof data.sampledAt !== 'number') return null
+  return {
+    projects: data.projects, tasks: data.tasks, items: data.items,
+    pending: data.pending && typeof data.pending === 'object' ? data.pending : {},
+    completed: Array.isArray(data.completed) ? data.completed : undefined,
+    completedRevision: typeof data.completedRevision === 'string' ? data.completedRevision : '',
+    sampledAt: data.sampledAt
+  }
+}
+
+/**
+ * The board, read again on each host revision (a new snapshot) or a change in
+ * the deleted ids; the finished history rides along only when the host's
+ * `completedRevision` moved past the last one loaded. The last good read stays
+ * on screen while a new one loads, the newest request wins, and a failed read
+ * is retried on the next revision.
+ */
+function useTimelineData(host: ViewBridge, state: ViewState): { data: TimelineData | null; completed: TimelineTaskInput[]; failed: boolean } {
+  const [data, setData] = useState<TimelineData | null>(null)
+  const [completed, setCompleted] = useState<TimelineTaskInput[]>([])
+  const [failed, setFailed] = useState(false)
+  const track = useRef<{ key?: string; loaded?: string; serial: number }>({ serial: 0 })
+  const deleted = state.params.deleted ?? ''
+  const completedRevision = state.params.completedRevision ?? ''
+  useEffect(() => {
+    const current = track.current
+    const key = `${state.revision ?? ''}\n${deleted}\n${completedRevision}`
+    // Calls are refused while the view is inactive; the same key is tried again once it is active.
+    if (!state.active || current.key === key) return
+    current.key = key
+    const serial = ++current.serial
+    const withCompleted = current.loaded !== completedRevision
+    const input: { completed?: true; deleted: string[] } = { deleted: parseIds(deleted) }
+    if (withCompleted) input.completed = true
+    host.call('projectTimeline.read', input).then(result => {
+      if (serial !== current.serial) return
+      const next = timelineData(result)
+      if (!next) { current.key = undefined; setFailed(true); return }
+      if (withCompleted && next.completed) { current.loaded = completedRevision; setCompleted(next.completed) }
+      setData(next); setFailed(false)
+    }, () => { if (serial === current.serial) { current.key = undefined; setFailed(true) } })
+  }, [host, state.active, state.revision, deleted, completedRevision])
+  return { data, completed, failed }
+}
+
+/** A project's mark: its favicon when the board sent one as a data URL, else its initial. */
+function ProjectIcon({ project, size }: { project: TimelineProjectInput; size: number }) {
+  const favicon = typeof project.faviconUrl === 'string' && project.faviconUrl.startsWith('data:image/') ? project.faviconUrl : null
+  if (favicon) return <img className="projects-avatar-img" src={favicon} alt="" width={size} height={size} draggable={false}/>
+  return <span className="projects-avatar-initial" aria-hidden="true" style={{ width: size, height: size, fontSize: Math.max(9, Math.round(size * 0.5)) }}>
+    {Array.from(project.name.trim())[0]?.toUpperCase() ?? '·'}
+  </span>
+}
+
+/** The pending count in a logo's corner. */
+function CornerCount({ count }: { count: number }) {
+  return <em className="projects-count" aria-hidden="true">{count > 9 ? '9+' : count}</em>
+}
+
+/** Width of the element itself, not the window: the panel is resizable. */
+function useWidth<T extends HTMLElement>() {
+  const ref = useRef<T>(null)
+  const [width, setWidth] = useState(0)
+  useLayoutEffect(() => {
+    const element = ref.current
+    if (!element) return
+    setWidth(element.getBoundingClientRect().width)
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(entries => { const measured = entries[0]?.contentRect.width; if (measured !== undefined) setWidth(measured) })
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [])
+  return { ref, width }
+}
+
+/** A popover in the page itself (so the panel's hit rect covers it): closes on an outside press, Escape (focus back to the trigger) and Tab out. */
+function Popover({ label, trigger, onClose, align = 'start', role = 'dialog', children, className, style }: {
+  label: string; trigger: React.RefObject<HTMLElement | null>; onClose: (refocus: boolean) => void; align?: 'start' | 'end'; role?: 'dialog' | 'menu'; children: ReactNode; className?: string
+  /** A context menu sits at the pointer instead of under its trigger. */
+  style?: CSSProperties
+}) {
+  const box = useRef<HTMLDivElement>(null)
+  const close = useRef(onClose); close.current = onClose
+  useLayoutEffect(() => { box.current?.querySelector<HTMLElement>('[aria-checked="true"], button:not(:disabled), [role^="menuitem"]:not(:disabled)')?.focus({ preventScroll: true }) }, [])
+  useEffect(() => {
+    const outside = (event: PointerEvent) => {
+      const target = event.target as Node | null
+      if (target && !box.current?.contains(target) && !trigger.current?.contains(target)) close.current(false)
+    }
+    document.addEventListener('pointerdown', outside, true)
+    return () => document.removeEventListener('pointerdown', outside, true)
+  }, [trigger])
+  return <div ref={box} role={role} aria-label={label} className={`atelier-popover projects-popover${className ? ` ${className}` : ''}`} data-align={align} style={style}
+    onContextMenu={event => event.preventDefault()}
+    onKeyDown={event => {
+      if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); onClose(true) }
+      else if (event.key === 'Tab' && role === 'menu') onClose(false)
+      else if (role === 'menu' && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+        const rows = [...box.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]:not(:disabled)') ?? []]
+        const index = rows.indexOf(document.activeElement as HTMLElement)
+        event.preventDefault(); rows[(index + (event.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length]?.focus()
+      }
+    }}>{children}</div>
+}
+
+function MenuItem({ checked, onSelect, children, kind = 'radio', disabled }: { checked: boolean; onSelect: () => void; children: ReactNode; kind?: 'radio' | 'checkbox' | 'plain'; disabled?: boolean }) {
+  return <button type="button" role={kind === 'plain' ? 'menuitem' : kind === 'radio' ? 'menuitemradio' : 'menuitemcheckbox'} aria-checked={kind === 'plain' ? undefined : checked} tabIndex={-1} className="projects-menu-item" disabled={disabled} onClick={onSelect}>
+    <span>{children}</span>{kind !== 'plain' && <span className="projects-menu-check">{checked && <Check size={15} strokeWidth={2.4} aria-hidden="true"/>}</span>}
+  </button>
+}
+
+function ProgressRing({ value, size = 22 }: { value: number; size?: number }) {
+  const r = size / 2 - 2.5, c = 2 * Math.PI * r
+  return <svg className="projects-ring" width={size} height={size} viewBox={`0 0 ${size} ${size}`} aria-hidden="true">
+    <circle cx={size / 2} cy={size / 2} r={r} className="projects-ring-track"/>
+    <circle cx={size / 2} cy={size / 2} r={r} className="projects-ring-value" strokeDasharray={`${c * value} ${c}`} transform={`rotate(-90 ${size / 2} ${size / 2})`}/>
+  </svg>
+}
+
+/**
+ * A vertical resize handle: invisible until hover or focus, drag to resize,
+ * arrow keys step, double-click returns to the default. `onDrag` gets the
+ * width at the press and the pointer's travel since (right is positive).
+ */
+function Separator({ className, label, value, min, max, onDrag, onStep, onReset }: {
+  className: string; label: string; value: number; min: number; max: number
+  onDrag: (start: number, dx: number) => void; onStep: (direction: 1 | -1) => void; onReset: () => void
+}) {
+  const press = useRef<{ x: number; value: number; id: number } | null>(null)
+  const end = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (press.current?.id !== event.pointerId) return
+    press.current = null
+    delete event.currentTarget.dataset.dragging
+  }
+  return <div role="separator" aria-orientation="vertical" aria-label={label} aria-valuenow={Math.round(value)} aria-valuemin={min} aria-valuemax={max} tabIndex={0} className={`projects-separator ${className}`}
+    onPointerDown={event => {
+      if (event.button !== 0) return
+      event.preventDefault()
+      press.current = { x: event.clientX, value, id: event.pointerId }
+      event.currentTarget.setPointerCapture?.(event.pointerId)
+      event.currentTarget.dataset.dragging = 'true'
+    }}
+    onPointerMove={event => { const held = press.current; if (held && held.id === event.pointerId) onDrag(held.value, event.clientX - held.x) }}
+    onPointerUp={end} onPointerCancel={end} onDoubleClick={onReset}
+    onKeyDown={event => {
+      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+      event.preventDefault(); onStep(event.key === 'ArrowRight' ? 1 : -1)
+    }}/>
+}
+
+/** Work moving now shows how far it has come. */
+const showsPercent = (task: TimelineTask) => task.status === 'active' || task.status === 'paused'
+
+/**
+ * One task on the chart (pill-spec.md), in four layers: the duration bar
+ * (exactly the task's span, its tint, the progress fill, a faded end), the
+ * label (status icon, title, % while in progress; inside the bar, running on
+ * past it, or after a minimal bar), the status marks (unread), and the
+ * interaction layer (hover border with ↗ and …, the selected frame). A parent
+ * is a summary row instead: chevron, bold title, `done / total`, a thin
+ * progress line, no coloured bar.
+ */
+function Pill({ pill, expanded, open, described, onToggle, onOpen, onOpenFull, onMenu, onTip }: {
+  pill: PlacedPill; expanded: boolean; open: boolean
+  /** Its card is showing. */
+  described: boolean
+  onToggle?: () => void; onOpen: () => void; onOpenFull: () => void; onMenu: (element: HTMLElement) => void; onTip: TaskTip
+}) {
+  const { task, label } = pill
+  const parent = task.children.length > 0
+  const tally = task.tally ?? { done: task.children.filter(child => child.status === 'done').length, total: task.children.length }
+  const fill = parent ? 0 : task.status === 'done' ? 1 : task.status === 'active' || task.status === 'paused' ? task.progress : 0
+  const name = `${task.title}${parent ? `（含 ${task.children.length} 項子任務）` : ''}`
+  // ↗ and … sit at the bar's end while the bar has room past its label, else right after the label.
+  const actions = pill.width - pill.need >= ACTIONS_W ? 'end' : 'after'
+  return <div className="projects-pill" data-status={task.status} data-kind={parent ? 'summary' : 'task'} data-label={label} data-actions={actions} data-open={open || undefined} data-child={pill.parent ? true : undefined}
+    style={{ '--fill': percent(fill), '--progress': percent(task.progress) } as CSSProperties}
+    onPointerEnter={event => onTip(task, event.currentTarget)} onPointerLeave={() => onTip(null)} onPointerDown={() => onTip(null)}>
+    <span className="projects-pill-bar" aria-hidden="true">{fill > 0 && <span className="projects-pill-fill"/>}</span>
+    {parent && onToggle && <button type="button" className="projects-pill-toggle" aria-expanded={expanded} aria-label={`${expanded ? '收合' : '展開'}「${task.title}」的子任務`} onClick={onToggle}>
+      {expanded ? <ChevronDown size={15} strokeWidth={2.4} aria-hidden="true"/> : <ChevronRight size={15} strokeWidth={2.4} aria-hidden="true"/>}
+    </button>}
+    <button type="button" className="projects-pill-main" aria-describedby={described ? TASK_CARD_ID : undefined}
+      aria-label={`${name}，${STATUS_LABEL[task.status]}，${percent(task.progress)}`} aria-current={open || undefined} onClick={onOpen}
+      onFocus={event => { if (focusVisible(event.currentTarget)) onTip(task, event.currentTarget.parentElement, true) }} onBlur={() => onTip(null)}>
+      {parent
+        ? <span className="projects-pill-label"><span className="projects-pill-title">{task.title}</span><span className="projects-pill-count">{tally.done} / {tally.total}</span></span>
+        : <span className="projects-pill-label">
+            <span className="projects-pill-glyph"><StatusGlyph status={task.status} size={13}/></span>
+            <span className="projects-pill-title">{task.title}</span>
+            {label !== 'minimal' && showsPercent(task) && <span className="projects-pill-pct">{percent(task.progress)}</span>}
+          </span>}
+    </button>
+    {parent && <span className="projects-pill-line" aria-hidden="true"><span/></span>}
+    {task.unread && <span className="projects-pill-dot" role="img" aria-label="有新進度"/>}
+    <span className="projects-pill-actions">
+      <button type="button" className="projects-pill-action" aria-label={`在完整頁面開啟「${task.title}」`} title="在完整頁面開啟" onClick={onOpenFull}><ExternalLink size={12} strokeWidth={2.2} aria-hidden="true"/></button>
+      <button type="button" className="projects-pill-action" aria-haspopup="menu" aria-label={`「${task.title}」的更多操作`} title="更多" onClick={event => onMenu(event.currentTarget)}><Ellipsis size={13} strokeWidth={2.4} aria-hidden="true"/></button>
+    </span>
+  </div>
+}
+
+/** What the column and its tooltip card say about a project beyond its name. */
+interface ProjectStats { pending: number; blocked: number; unread: number }
+
+/** Handlers the project column hands each logo and name. */
+interface LabelHandlers {
+  onFold: (id: string) => void
+  onFocusProject: (id: string) => void
+  /** Right-click (with the pointer's place) or Shift+F10 / the menu key (at the element). */
+  onContext: (id: string, element: HTMLElement, point?: { x: number; y: number }) => void
+  /** Collapsed column: hovering or focusing a logo shows its card, null hides it. */
+  onTip: (id: string | null, element?: HTMLElement) => void
+}
+
+const contextKeys = (open: (element: HTMLElement) => void) => (event: React.KeyboardEvent<HTMLElement>) => {
+  if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) { event.preventDefault(); open(event.currentTarget) }
+}
+
+function ProjectLabel({ entry, shownCount, folded, mode, focused, stats, tipId, handlers }: {
+  entry: TimelineProject; shownCount: number; folded: boolean; mode: ColumnMode; focused: boolean; stats: ProjectStats
+  tipId: string | null; handlers: LabelHandlers
+}) {
+  const { project, progress } = entry
+  const canFold = shownCount > 0
+  const pending = stats.pending
+  const icon = <span className="projects-avatar"><ProjectIcon project={project} size={mode === 'expanded' ? 32 : 24}/></span>
+  const context = (event: React.MouseEvent<HTMLElement>) => { event.preventDefault(); handlers.onContext(project.id, event.currentTarget, { x: event.clientX, y: event.clientY }) }
+  const keys = contextKeys(element => handlers.onContext(project.id, element))
+  const tip = mode === 'collapsed' ? {
+    onPointerEnter: (event: React.PointerEvent<HTMLElement>) => handlers.onTip(project.id, event.currentTarget),
+    onPointerLeave: () => handlers.onTip(null),
+    onFocus: (event: React.FocusEvent<HTMLElement>) => handlers.onTip(project.id, event.currentTarget),
+    onBlur: () => handlers.onTip(null),
+    'aria-describedby': tipId === project.id ? 'projects-tip' : undefined
+  } : {}
+  const count = pending > 0 ? `，${pending} 項待處理` : ''
+  return <div className="projects-block-label">
+    {canFold
+      ? <button type="button" className="projects-logo" aria-expanded={!folded} aria-label={`${folded ? '展開' : '收合'}「${project.name}」${count}`}
+          onClick={() => handlers.onFold(project.id)} onContextMenu={context} onKeyDown={keys} {...tip}>
+          {icon}<span className="projects-logo-fold" aria-hidden="true">{folded ? <ChevronRight size={16} strokeWidth={2.4}/> : <ChevronDown size={16} strokeWidth={2.4}/>}</span>
+          {pending > 0 && <CornerCount count={pending}/>}
+        </button>
+      : <span className="projects-logo" role="img" aria-label={`${project.name}${count}`} tabIndex={mode === 'collapsed' ? 0 : undefined} onContextMenu={context} onKeyDown={keys} {...tip}>
+          {icon}{pending > 0 && <CornerCount count={pending}/>}
+        </span>}
+    {mode !== 'collapsed' && <span className="projects-block-text">
+      <button type="button" className="projects-block-name" aria-pressed={focused} title={`${project.name} · ${focused ? '顯示全部專案' : '只顯示此專案'}`}
+        onClick={() => handlers.onFocusProject(project.id)} onContextMenu={context} onKeyDown={keys}>{project.name}</button>
+      <span className="projects-block-meta">
+        {mode === 'expanded'
+          ? <><span className="projects-block-progress" aria-label={`進度 ${percent(progress)}`}><ProgressRing value={progress} size={14}/>{percent(progress)}</span><span className="projects-block-count">{shownCount} 項</span></>
+          : stats.blocked > 0
+            ? <span className="projects-block-blocked" data-status="blocked" aria-label={`受阻 ${stats.blocked}`}><Diamond size={11} strokeWidth={2.6} aria-hidden="true"/>{stats.blocked}</span>
+            : <span className="projects-block-progress" aria-label={`進度 ${percent(progress)}`}>{percent(progress)}</span>}
+      </span>
+    </span>}
+  </div>
+}
+
+interface ChartProps {
+  projects: TimelineProject[]
+  range: { from: number; to: number }
+  now: number
+  dayPx: number
+  labelW: number
+  mode: ColumnMode
+  density: Density
+  folded: ReadonlySet<string>
+  expanded: ReadonlySet<string>
+  focused: string | null
+  stats: ReadonlyMap<string, ProjectStats>
+  tipId: string | null
+  handlers: LabelHandlers
+  onToggleTask: (id: string) => void
+  onOpenTask: (id: string) => void
+  /** The full task page (a pill's ↗). */
+  onOpenFull: (id: string) => void
+  /** A pill's …: its small menu, under the button. */
+  onTaskMenu: (task: TimelineTask, element: HTMLElement) => void
+  /** The task open in the side panel, marked on its pill. */
+  openTaskId: string | null
+  /** The task whose card is showing. */
+  cardTaskId: string | null
+  onTaskTip: TaskTip
+  /** «/» in the corner above the labels. */
+  corner: ReactNode
+}
+
+const NO_STATS: ProjectStats = { pending: 0, blocked: 0, unread: 0 }
+
+/** Rows above, as a length: each row is a pill and the gap under it. */
+const rowsDown = (rows: number) => `${rows} * (var(--pill-h) + var(--row-gap))`
+
+function Chart({ projects, range, now, dayPx, labelW, mode, density, folded, expanded, focused, stats, tipId, handlers, onToggleTask, onOpenTask, onOpenFull, onTaskMenu, openTaskId, cardTaskId, onTaskTip, corner }: ChartProps) {
+  const x = useCallback((time: number) => Math.max(0, (time - range.from) / DAY_MS * dayPx), [range.from, dayPx])
+  const width = x(range.to)
+  const { unit, ticks, groups } = useMemo(() => timeTicks(range, dayPx), [range, dayPx])
+  // Packing is the costly part of a render; a zoom step or a menu toggle repacks only when its inputs move.
+  const packed = useMemo(() => {
+    const metrics = PILL[density]
+    const options = { minWidth: metrics.height, gap: PILL_GAP, indent: CHILD_INDENT, dot: DOT, label: (task: TimelineTask, width: number) => labelLayout(task, width, metrics) }
+    return new Map(projects.map(({ project, tasks }) => [project.id, packRows(tasks, expanded, x, options)]))
+  }, [projects, expanded, x, density])
+  return <div className="projects-grid" data-unit={unit} data-col={mode} style={{ '--chart-w': `${width}px` } as CSSProperties}>
+    <div className="projects-time">
+      <div className="projects-time-corner">{corner}</div>
+      <div className="projects-time-scale" aria-hidden="true">
+        {groups.map((group, index) => <span key={group.time} className="projects-month"
+          style={{ '--at': `${x(group.time)}px`, '--next': `${x(groups[index + 1]?.time ?? range.to)}px` } as CSSProperties}>{group.label}</span>)}
+        {ticks.map(tick => <span key={tick.time} className="projects-week" style={{ left: x(tick.time) }}>{tick.label}</span>)}
+        <span className="projects-today-label" style={{ left: x(now) }}>今日</span>
+      </div>
+    </div>
+    <div className="projects-blocks">
+      {/* The range starts on a Monday, so a 7-day stripe from day 5 shades every weekend; months are too dense for it. */}
+      <div className="projects-gridlines" aria-hidden="true" data-weekends={unit !== 'month' || undefined} style={{ '--day': `${dayPx}px` } as CSSProperties}>
+        {ticks.map(tick => <span key={tick.time} style={{ left: x(tick.time) }}/>)}
+        <span className="projects-today-line" style={{ left: x(now) }}/>
+      </div>
+      {projects.map(entry => {
+        const { project, tasks } = entry
+        const isFolded = folded.has(project.id)
+        const { pills, dots, rows } = isFolded ? { pills: [], dots: [], rows: 0 } : packed.get(project.id)!
+        // A folded or empty project is one short row; one row of compact pills is too short for two lines of label.
+        const short = isFolded || rows === 0 || (density === 'compact' && rows === 1)
+        return <section key={project.id} className="projects-block" aria-label={project.name} data-short={short || undefined} data-folded={isFolded || undefined}
+          style={{ '--rows': Math.max(1, rows) } as CSSProperties}>
+          <ProjectLabel entry={entry} shownCount={leafTasks(tasks).length} folded={isFolded} mode={mode} focused={focused === project.id}
+            stats={stats.get(project.id) ?? NO_STATS} tipId={tipId} handlers={handlers}/>
+          <div className="projects-track" role="list">
+            {!isFolded && !tasks.length && <p className="projects-track-empty">沒有符合的任務</p>}
+            {trees([...pills, ...dots]).map(({ parent, last }) => <span key={`tree:${parent.id}`} className="projects-tree" aria-hidden="true"
+              style={{ left: parent.left + TREE_X, top: `calc(var(--block-pad) + ${rowsDown(parent.row)} + var(--pill-h))`, height: `calc(${rowsDown(last - parent.row)} - var(--pill-h) / 2)` }}/>)}
+            {pills.map(pill => <div key={pill.task.id} role="listitem" className="projects-slot" data-child={pill.parent ? true : undefined}
+              style={{ left: pill.left, top: `calc(var(--block-pad) + ${rowsDown(pill.row)})`, width: pill.reach, '--bar-w': `${pill.width}px`, '--pill-x': `${pill.left}px`, '--shift-max': `${pill.shift}px`, '--branch': branch(pill) } as CSSProperties}>
+              <Pill pill={pill} expanded={expanded.has(pill.task.id)} open={pill.task.id === openTaskId} described={pill.task.id === cardTaskId}
+                onToggle={() => onToggleTask(pill.task.id)} onOpen={() => onOpenTask(pill.task.id)} onOpenFull={() => onOpenFull(pill.task.id)}
+                onMenu={element => onTaskMenu(pill.task, element)} onTip={onTaskTip}/>
+            </div>)}
+            {dots.map(row => <Dots key={`dots:${row.parent.id}`} row={row} openTaskId={openTaskId} cardTaskId={cardTaskId} onOpen={onOpenTask} onTip={onTaskTip}/>)}
+          </div>
+        </section>
+      })}
+    </div>
+  </div>
+}
+
+/** An expanded parent and the row of its last sub-task (a summary row or its dots): the tree line runs that far down. */
+function trees(items: Array<{ row: number; parent?: TreeParent }>): Array<{ parent: TreeParent; last: number }> {
+  const out = new Map<string, { parent: TreeParent; last: number }>()
+  for (const { row, parent } of items) if (parent && row > (out.get(parent.id)?.last ?? -1)) out.set(parent.id, { parent, last: row })
+  return [...out.values()]
+}
+/** A sub-task's branch: from the tree line under its parent's chevron to where it starts. */
+const branch = (item: { left: number; parent?: TreeParent }) => item.parent ? `${item.left - item.parent.left - TREE_X}px` : undefined
+
+/**
+ * The last level of an expanded parent: one dot per sub-task at its start
+ * date, filled in its status colour (尚未開始 a ring), on a faint guide line.
+ * Hovering or keyboard focus shows its card (the name, status and dates); a
+ * click opens it like a pill.
+ */
+function Dots({ row, openTaskId, cardTaskId, onOpen, onTip }: {
+  row: PlacedDots; openTaskId: string | null; cardTaskId: string | null; onOpen: (id: string) => void; onTip: TaskTip
+}) {
+  return <div role="listitem" className="projects-dots" data-child
+    style={{ left: row.left, top: `calc(var(--block-pad) + ${rowsDown(row.row)})`, width: row.reach, '--branch': branch(row) } as CSSProperties}>
+    {row.dots.map(({ task, at }) => <button key={task.id} type="button" className="projects-dot" data-status={task.status} data-open={task.id === openTaskId || undefined}
+      style={{ left: at - row.left }} aria-label={`${task.title}，${STATUS_LABEL[task.status]}，${percent(task.progress)}${task.unread ? '，有新進度' : ''}`} aria-current={task.id === openTaskId || undefined}
+      aria-describedby={task.id === cardTaskId ? TASK_CARD_ID : undefined} onClick={() => onOpen(task.id)}
+      onPointerEnter={event => onTip(task, event.currentTarget, true)} onPointerLeave={() => onTip(null)} onPointerDown={() => onTip(null)}
+      onFocus={event => { if (focusVisible(event.currentTarget)) onTip(task, event.currentTarget, true) }} onBlur={() => onTip(null)}>
+      {task.unread && <span className="projects-dot-unread" aria-hidden="true"/>}
+    </button>)}
+  </div>
+}
+
+/**
+ * The hidden projects, pinned under the column: their logos in one row (the
+ * last slot ＋N when they do not fit), or EyeOff and a count while collapsed.
+ */
+function HiddenTray({ entries, width, mode, onShow, onContext, onManage }: {
+  entries: TimelineProject[]; width: number; mode: ColumnMode
+  onShow: (id: string) => void; onContext: LabelHandlers['onContext']; onManage: () => void
+}) {
+  if (mode === 'collapsed') return <div className="projects-tray" role="group" aria-label="已隱藏的專案">
+    <button type="button" className="projects-tray-count" aria-label={`已隱藏 ${entries.length} 個專案`} title="已隱藏的專案" onClick={onManage}><EyeOff size={15} aria-hidden="true"/>{entries.length}</button>
+  </div>
+  // Padding 10 each side, the EyeOff mark 16 + gap 6, then 24px logos 6 apart.
+  const fit = Math.max(1, Math.floor((width - 20 - 22 + 6) / 30))
+  const overflow = entries.length > fit
+  const shown = overflow ? entries.slice(0, fit - 1) : entries
+  return <div className="projects-tray" role="group" aria-label="已隱藏的專案">
+    <EyeOff className="projects-tray-mark" size={16} aria-hidden="true"/>
+    {shown.map(({ project }) => <button key={project.id} type="button" className="projects-tray-logo" aria-label={`顯示「${project.name}」`} title={`顯示「${project.name}」`}
+      onClick={() => onShow(project.id)} onContextMenu={event => { event.preventDefault(); onContext(project.id, event.currentTarget, { x: event.clientX, y: event.clientY }) }}
+      onKeyDown={contextKeys(element => onContext(project.id, element))}>
+      <ProjectIcon project={project} size={24}/>
+    </button>)}
+    {overflow && <button type="button" className="projects-tray-more" aria-label={`另有 ${entries.length - shown.length} 個隱藏的專案`} onClick={onManage}>+{entries.length - shown.length}</button>}
+  </div>
+}
+
+/**
+ * 進度良好: done, or past half way with nothing in its way; 進行中: the rest that moves; 待審核: waiting on the user;
+ * 等待依賴: held by other tasks, a line of its own only while any is (never counted as 受阻); 受阻: stopped, needs a hand.
+ */
+const DIGEST: Array<{ key: 'good' | 'active' | 'review' | 'waiting' | 'blocked'; label: string; status: TimelineStatus }> = [
+  { key: 'good', label: '進度良好', status: 'done' }, { key: 'active', label: '進行中', status: 'active' },
+  { key: 'review', label: '待審核', status: 'review' }, { key: 'waiting', label: '等待依賴', status: 'waiting' }, { key: 'blocked', label: '受阻', status: 'blocked' }
+]
+export function digestOf(projects: TimelineProject[]): Record<(typeof DIGEST)[number]['key'], TimelineTask[]> {
+  const all = projects.flatMap(project => leafTasks(project.tasks))
+  return {
+    good: all.filter(task => task.status === 'done' || ((task.status === 'active' || task.status === 'paused') && task.progress >= 0.5)),
+    active: all.filter(task => (task.status === 'active' || task.status === 'paused') && task.progress < 0.5),
+    review: all.filter(needsUser),
+    waiting: all.filter(task => task.status === 'waiting'),
+    blocked: all.filter(task => task.status === 'blocked')
+  }
+}
+
+function Digest({ projects }: { projects: TimelineProject[] }) {
+  const digest = digestOf(projects)
+  const total = projects.reduce((sum, project) => sum + leafTasks(project.tasks).length, 0)
+  return <div className="projects-digest">
+    <p className="projects-digest-lead">{projects.length} 個專案、{total} 項任務：</p>
+    <ul aria-label="任務狀態摘要">
+    {DIGEST.filter(row => row.key !== 'waiting' || digest.waiting.length > 0).map(({ key, label, status }) => <li key={key} className="projects-digest-row" data-status={status}>
+      <span className="projects-pill-icon"><StatusGlyph status={status} size={11}/></span>
+      <div className="projects-digest-text">
+        <strong>{label}<span className="projects-digest-count">（{digest[key].length}）</span></strong>
+        {digest[key].length > 0 && <p title={digest[key].map(task => task.title).join('、')}>
+          {digest[key].slice(0, 3).map(task => task.title).join('、')}{digest[key].length > 3 && `，還有 ${digest[key].length - 3} 項`}
+        </p>}
+      </div>
+    </li>)}
+    </ul>
+  </div>
+}
+
+function CloseButton({ label, onClose }: { label: string; onClose: () => void }) {
+  return <button type="button" className="projects-side-close" aria-label={label} title="關閉" onClick={onClose}><X size={18} aria-hidden="true"/></button>
+}
+
+function TaskList({ tasks, projects, openTask, covered, cardTaskId, onOpen, onClose, onTip }: {
+  tasks: TimelineTask[]
+  /** What the digest above the list sums up. */
+  projects: TimelineProject[]
+  openTask: string | null; covered: boolean; cardTaskId: string | null; onOpen: (id: string) => void; onClose: () => void; onTip: TaskTip
+}) {
+  return <aside className="projects-list projects-side-panel" aria-label="任務清單" hidden={covered}>
+    <header className="projects-side-head"><h2>任務清單</h2><CloseButton label="關閉任務清單" onClose={onClose}/></header>
+    <Digest projects={projects}/>
+    {!tasks.length ? <p className="projects-list-empty">沒有符合的任務</p>
+    : <ul onScroll={() => onTip(null)}>{tasks.map(task => <li key={task.id} data-status={task.status}>
+      <button type="button" aria-current={task.id === openTask || undefined} aria-describedby={task.id === cardTaskId ? TASK_CARD_ID : undefined} onClick={() => onOpen(task.id)}
+        onPointerEnter={event => onTip(task, event.currentTarget)} onPointerLeave={() => onTip(null)} onPointerDown={() => onTip(null)}
+        onFocus={event => { if (focusVisible(event.currentTarget)) onTip(task, event.currentTarget, true) }} onBlur={() => onTip(null)}>
+        <span className="projects-pill-icon"><StatusGlyph status={task.status} size={11}/></span>
+        <span className="projects-list-title">{task.title}</span>{task.unread && <span className="projects-list-dot" role="img" aria-label="有新進度"/>}<span className="projects-list-pct">{percent(task.progress)}</span>
+      </button>
+    </li>)}</ul>}
+  </aside>
+}
+
+/** A task's full name and where it stands: the card a pill or a list row shows on hover or keyboard focus. */
+function TaskCard({ task, now, box }: { task: TimelineTask; now: number; box: React.RefObject<HTMLDivElement | null> }) {
+  return <div ref={box} id={TASK_CARD_ID} role="tooltip" className="projects-task-card" data-status={task.status}>
+    <strong>{task.title}{task.children.length > 0 && <span className="projects-task-card-sub">（含 {task.children.length} 項子任務）</span>}</strong>
+    <span className="projects-task-card-status">
+      <span className="projects-pill-icon"><StatusGlyph status={task.status} size={11}/></span>{STATUS_LABEL[task.status]}<span className="projects-task-card-pct">{percent(task.progress)}</span>
+    </span>
+    <span className="projects-task-card-dates">{monthDay(task.start)} → {monthDay(task.end)}</span>
+    {task.heldUntil != null && <span className="projects-task-card-dates">開始時間 {startAtLabel(task.heldUntil, now)}</span>}
+  </div>
+}
+
+/** The page's height when the host has not said: the host passes the room it has as `height`. */
+const PAGE_HEIGHT = 640
+/** A side-panel rect the host overlays: where its owner chat or task panel goes. */
+export interface SideReport {
+  panel: SidePanel | null
+  task: boolean
+  mode: 'docked' | 'drawer' | null
+  left: number; top: number; width: number; height: number
+  /** A menu, card or tooltip of this page is open; the host hides its panel so it does not cover them. */
+  raised: boolean
+}
+
+/**
+ * The projects page: every project's tasks on one timeline that takes the
+ * page, the project column inside it (three densities by its width), hidden
+ * projects in a tray under the column, and one right panel (task list here;
+ * the owner's chat or an opened task drawn by the host over the slot this page
+ * reports), docked or as a drawer. The toolbar is the page's first row.
+ * Layout: docs/design/2026-11-25-projects-canvas-layout.md.
+ *
+ * Host params: `openTask` (the task the host shows), `deleted` (JSON ids),
+ * `completedRevision`, `agentName`, `agentUnread`, `agentAsk` ('true'),
+ * `height` (px), `sideClosed` (a nonce: a new value closes the list or chat).
+ * Events: `openTask` (id), `closeTask`, `openFull` (id), `copyTitle` (text),
+ * `focus` (project id or null), `side` (SideReport), `escape` (nothing left to close here).
+ */
+export function ProjectsWorkbench({ host, state, now: fixedNow }: {
+  host: ViewBridge; state: ViewState
+  /** Tests pin the clock. */
+  now?: number
+}) {
+  const { active, params } = state
+  const { data, completed, failed } = useTimelineData(host, state)
+  const [mountedAt] = useState(() => Date.now())
+  const now = fixedNow ?? data?.sampledAt ?? mountedAt
+  const send = useCallback((name: string, value?: unknown) => { try { host.emit(name, value ?? null) } catch { /* the host is gone */ } }, [host])
+
+  const [prefs, update] = useLayoutPrefs(host)
+  const hidden = useMemo<ReadonlySet<string>>(() => new Set(prefs.hidden ?? []), [prefs.hidden])
+  const setHidden = useCallback((next: Iterable<string>) => update(current => ({ ...current, hidden: [...next] })), [update])
+  // The task the host shows over the right panel; this page asks for one and marks its pill.
+  const openTask = validId(params.openTask)
+  const setOpenTask = useCallback((id: string) => send('openTask', id), [send])
+  const closeTask = useCallback(() => send('closeTask'), [send])
+  const openFull = useCallback((id: string) => send('openFull', id), [send])
+  const [statuses, setStatuses] = useState<ReadonlySet<StatusFilter>>(new Set())
+  const [attention, setAttention] = useState(false)
+  const [hideDone, setHideDone] = useState(false)
+  const [showMinor, setShowMinor] = useState(false)
+  const [sort, setSort] = useState<TimelineSort>('start')
+  const [zoom, setZoom] = useState(1)
+  const [folded, setFolded] = useState<ReadonlySet<string>>(new Set())
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set())
+  const [menu, setMenu] = useState<Menu | null>(null)
+  const triggers = { projects: useRef<HTMLButtonElement>(null), status: useRef<HTMLButtonElement>(null), sort: useRef<HTMLButtonElement>(null), more: useRef<HTMLButtonElement>(null), zoom: useRef<HTMLButtonElement>(null) }
+  const closeMenu = (refocus: boolean) => { const open = menu; setMenu(null); if (refocus && open) triggers[open].current?.focus() }
+  const toggleMenu = (next: Menu) => setMenu(current => current === next ? null : next)
+
+  // Deleted here, maybe not gone from the last read yet.
+  const deletedIds = useMemo(() => parseIds(params.deleted), [params.deleted])
+  const timeline = useMemo(() => {
+    if (!data) return []
+    const gone = new Set(deletedIds), live = new Set(data.tasks.map(task => task.id))
+    const tasks = [...completed.filter(task => !live.has(task.id)), ...data.tasks].filter(task => !gone.has(task.id))
+    return buildTimeline({ projects: data.projects.filter(project => project.status !== 'closed'), tasks, items: data.items.filter(item => !gone.has(item.id)), now })
+  }, [data, completed, deletedIds, now])
+  const pending = useMemo(() => new Map(Object.entries(data?.pending ?? {}).filter(([, count]) => typeof count === 'number')), [data])
+  const allIds = timeline.map(entry => entry.project.id)
+  const chosen = useMemo(() => timeline.filter(entry => !hidden.has(entry.project.id)), [timeline, hidden])
+  const hiddenEntries = useMemo(() => timeline.filter(entry => hidden.has(entry.project.id)), [timeline, hidden])
+  const shown = useMemo(() => chosen.map(entry => ({ ...entry, tasks: viewTasks(entry.tasks, { statuses, attention, hideDone, showMinor, sort }) })), [chosen, statuses, attention, hideDone, showMinor, sort])
+  const stats = useMemo(() => new Map(timeline.map(entry => {
+    const tasks = flatTasks(entry.tasks)
+    return [entry.project.id, { pending: pending.get(entry.project.id) ?? 0, blocked: tasks.filter(task => task.status === 'blocked').length, unread: tasks.filter(task => task.unread).length }]
+  })), [timeline, pending])
+  const minorCount = chosen.reduce((sum, entry) => sum + entry.tasks.filter(task => task.minor).length, 0)
+  // The digest sums up what the chart can show: minor tasks only while they are on it.
+  const summed = showMinor ? chosen : chosen.map(entry => ({ ...entry, tasks: entry.tasks.filter(task => !task.minor) }))
+  const waiting = attentionCount(chosen)
+  // Focused: the user narrowed the page to exactly one project.
+  const focused = hiddenEntries.length > 0 && chosen.length === 1 ? chosen[0].project.id : null
+  // The host picks the owner from `focus` (that project's, or Atelier's with several shown) and passes what the button shows.
+  useEffect(() => { if (active) send('focus', focused) }, [active, focused, send])
+  const agentName = params.agentName || null
+  const agentUnread = Math.max(0, Math.floor(Number(params.agentUnread ?? 0)) || 0)
+  const agentAsk = params.agentAsk === 'true'
+
+  const focusProject = (id: string) => setHidden(focused === id ? [] : allIds.filter(other => other !== id))
+  const hideProject = (id: string) => setHidden([...hidden, id])
+  const showProject = (id: string) => setHidden([...hidden].filter(other => other !== id))
+
+  // Layout by the page's own width (spec §5, §7).
+  const { ref: pageRef, width } = useWidth<HTMLDivElement>()
+  const defaults = pageDefaults(width)
+  const density = prefs.density ?? defaults.density
+  const panelW = clamp(prefs.panelWidth ?? PANEL_DEFAULT, PANEL_MIN, width > 0 ? Math.max(PANEL_MIN, Math.min(PANEL_MAX, width / 2)) : PANEL_MAX)
+  const docked = width === 0 || (width >= DOCK_PAGE_MIN && width - panelW - PANEL_GAP >= DOCK_CHART_MIN)
+  const side: SidePanel | null = prefs.panel === undefined ? (docked ? 'agent' : null) : prefs.panel === 'none' ? null : prefs.panel
+  const sideOpen = Boolean(side || openTask)
+  const chosenColumn = prefs.columnWidth ?? defaults.column
+  const chartRoom = width - (docked && sideOpen ? panelW + PANEL_GAP : 0)
+  const squeezed = width > 0 && chosenColumn > COL_MIN && chartRoom - chosenColumn < CHART_WITH_COLUMN_MIN
+  const labelW = squeezed ? COL_MIN : chosenColumn
+  const mode = columnMode(labelW)
+  const setColumn = (next: number) => update(current => ({ ...current, columnWidth: next }))
+  const toggleColumn = () => update(current => labelW > COL_MIN
+    ? { ...current, columnWidth: COL_MIN, columnRestore: labelW }
+    : { ...current, columnWidth: current.columnRestore && current.columnRestore > COL_MIN ? current.columnRestore : defaults.column > COL_MIN ? defaults.column : 152 })
+  const setPanelWidth = (next: number | undefined) => update(current => ({ ...current, panelWidth: next === undefined ? undefined : Math.round(next) }))
+  // A toolbar button opens its panel; pressing the shown one closes it. Over an opened task, it closes the task and shows that panel.
+  const pressSide = (kind: SidePanel) => {
+    if (openTask) { closeTask(); update(current => ({ ...current, panel: kind })); return }
+    update(current => ({ ...current, panel: side === kind ? 'none' : kind }))
+  }
+  const closeSide = useCallback(() => update(current => ({ ...current, panel: 'none' })), [update])
+  // An Escape the host caught (focus in its chat) closes the list or the chat: each new `sideClosed` value, never the first one seen.
+  const sideClosed = params.sideClosed ?? null
+  const seenSideClosed = useRef(sideClosed)
+  useEffect(() => {
+    if (seenSideClosed.current === sideClosed) return
+    seenSideClosed.current = sideClosed
+    closeSide()
+  }, [sideClosed, closeSide])
+  // Escape in this page closes the top layer: the card (its own listener), the task, the list or the chat; past that it is the host's.
+  useEffect(() => {
+    if (!active) return
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented) return
+      event.preventDefault()
+      if (openTask) closeTask()
+      else if (side) closeSide()
+      else send('escape')
+    }
+    document.addEventListener('keydown', escape)
+    return () => document.removeEventListener('keydown', escape)
+  }, [active, side, openTask, closeSide, closeTask, send])
+
+  // The collapsed column's tooltip card, after a short rest on a logo.
+  const stage = useRef<HTMLDivElement>(null)
+  const [tip, setTip] = useState<{ id: string; top: number } | null>(null)
+  const tipTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  useEffect(() => () => clearTimeout(tipTimer.current), [])
+  const onTip = useCallback((id: string | null, element?: HTMLElement) => {
+    clearTimeout(tipTimer.current)
+    if (!id || !element) { setTip(null); return }
+    tipTimer.current = setTimeout(() => {
+      const box = stage.current?.getBoundingClientRect(), at = element.getBoundingClientRect()
+      if (box) setTip({ id, top: at.top - box.top + at.height / 2 })
+    }, 300)
+  }, [])
+  useEffect(() => { if (mode !== 'collapsed') setTip(null) }, [mode])
+
+  // The project context menu, at the pointer or under the focused logo/name.
+  const contextTrigger = useRef<HTMLElement | null>(null)
+  const [context, setContext] = useState<{ id: string; tray: boolean; x: number; y: number } | null>(null)
+  const onContext = useCallback((id: string, element: HTMLElement, point?: { x: number; y: number }) => {
+    const box = pageRef.current?.getBoundingClientRect(), at = element.getBoundingClientRect()
+    if (!box) return
+    contextTrigger.current = element
+    setTip(null); clearTimeout(tipTimer.current)
+    const x = (point?.x ?? at.left) - box.left, y = (point?.y ?? at.bottom) - box.top
+    setContext({ id, tray: Boolean(element.closest('.projects-tray')), x: Math.max(4, Math.min(x, box.width - 196)), y: Math.max(4, Math.min(y, box.height - 140)) })
+  }, [pageRef])
+  const closeContext = (refocus: boolean) => { setContext(null); if (refocus && contextTrigger.current?.isConnected) contextTrigger.current.focus() }
+  // A pill's … menu, under its button.
+  const pillMenuTrigger = useRef<HTMLElement | null>(null)
+  const [pillMenu, setPillMenu] = useState<{ task: TimelineTask; x: number; y: number } | null>(null)
+  const onTaskMenu = useCallback((task: TimelineTask, element: HTMLElement) => {
+    const box = pageRef.current?.getBoundingClientRect(), at = element.getBoundingClientRect()
+    if (!box) return
+    pillMenuTrigger.current = element
+    setPillMenu(current => current?.task.id === task.id ? null : { task, x: Math.max(4, Math.min(at.right - 180 - box.left, box.width - 184)), y: Math.max(4, Math.min(at.bottom + 4 - box.top, box.height - 130)) })
+  }, [pageRef])
+  const closePillMenu = (refocus: boolean) => { setPillMenu(null); if (refocus && pillMenuTrigger.current?.isConnected) pillMenuTrigger.current.focus() }
+  // The frame may not write the clipboard; the host copies.
+  const copyTitle = (title: string) => send('copyTitle', title.slice(0, 500))
+  const handlers: LabelHandlers = { onFold: id => setFolded(current => toggle(current, id)), onFocusProject: focusProject, onContext, onTip }
+
+  // The task card: a pill's or a list row's full name, after a short rest or at once on keyboard focus.
+  const [card, setCard] = useState<{ task: TimelineTask; from: 'chart' | 'list'; at: { left: number; top: number; right: number; bottom: number } } | null>(null)
+  const cardTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const cardBox = useRef<HTMLDivElement>(null)
+  useEffect(() => () => clearTimeout(cardTimer.current), [])
+  const onTaskTip = useCallback<TaskTip>((task, element, now) => {
+    clearTimeout(cardTimer.current)
+    if (!task || !element) { setCard(current => current && null); return }
+    const place = () => {
+      const page = pageRef.current?.getBoundingClientRect(), box = element.getBoundingClientRect()
+      if (!page || !element.isConnected) return
+      setCard({ task, from: element.closest('.projects-list') ? 'list' : 'chart', at: { left: box.left - page.left, top: box.top - page.top, right: box.right - page.left, bottom: box.bottom - page.top } })
+    }
+    // On the chart the hover actions come first; the card follows after a longer rest.
+    if (now) place(); else cardTimer.current = setTimeout(place, element.closest('.projects-list') ? 300 : 600)
+  }, [pageRef])
+  const hideCard = useCallback(() => onTaskTip(null), [onTaskTip])
+  // Escape hides the card first; the panels' own Escape waits for the next press.
+  useEffect(() => {
+    if (!active || !card) return
+    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape' && !event.isComposing && !event.defaultPrevented) { event.preventDefault(); hideCard() } }
+    document.addEventListener('keydown', escape, true)
+    return () => document.removeEventListener('keydown', escape, true)
+  }, [active, card, hideCard])
+
+  // Zoom keeps the moment under the pointer (or the middle) in place.
+  const { ref: scroller, width: chartWidth } = useWidth<HTMLDivElement>()
+  const anchor = useRef<{ time: number; offset: number } | null>(null)
+  const dayPx = DAY_PX * zoom
+  // The card stays inside the chart's visible area (below its pill, above it near the bottom); a list row's card sits left of the panel.
+  useLayoutEffect(() => {
+    const element = cardBox.current, page = pageRef.current, chart = scroller.current
+    if (!card || !element || !page) return
+    const pageBox = page.getBoundingClientRect(), w = element.offsetWidth, h = element.offsetHeight
+    let left: number, top: number
+    if (card.from === 'chart' && chart) {
+      const box = chart.getBoundingClientRect()
+      const bounds = { left: box.left - pageBox.left + labelW + 6, right: box.right - pageBox.left - 6, top: box.top - pageBox.top + 6, bottom: box.bottom - pageBox.top - 6 }
+      left = Math.max(bounds.left, Math.min(card.at.left, bounds.right - w))
+      top = card.at.bottom + 6
+      if (top + h > bounds.bottom) top = Math.max(bounds.top, card.at.top - 6 - h)
+    } else {
+      left = card.at.left - 8 - w
+      top = Math.max(6, Math.min(card.at.top, pageBox.height - h - 6))
+      if (left < 6) { left = Math.max(6, card.at.left); top = Math.min(card.at.bottom + 6, pageBox.height - h - 6) }
+    }
+    element.style.left = `${Math.round(left)}px`; element.style.top = `${Math.round(top)}px`
+  }, [card, labelW, pageRef, scroller])
+  const viewDays = chartWidth > 0 ? (chartWidth - labelW) / dayPx : 0
+  const range = useMemo(() => chartRange(timeline, now, { withMinor: showMinor, minDays: Math.ceil(viewDays * 1.6) }), [timeline, now, showMinor, viewDays])
+  const zoomTo = useCallback((next: number, offset?: number) => {
+    const element = scroller.current
+    const clamped = clampZoom(next)
+    if (clamped === zoom) return
+    if (element) {
+      const at = offset !== undefined && offset > labelW ? offset : labelW + (element.clientWidth - labelW) / 2
+      anchor.current = { time: range.from + (element.scrollLeft + at - labelW) / (DAY_PX * zoom) * DAY_MS, offset: at }
+    }
+    setZoom(clamped)
+  }, [range.from, zoom, labelW, scroller])
+  // After a zoom, the held moment returns under the pointer; when only the span grows (a wider view, a new task), what is on screen stays put.
+  const shownFrom = useRef(range.from)
+  // The last scroll the reader saw: reading scrollLeft after the span changed would already be clamped to the new width.
+  const lastScroll = useRef(0)
+  useLayoutEffect(() => {
+    const element = scroller.current, held = anchor.current, before = shownFrom.current
+    shownFrom.current = range.from
+    if (!element) return
+    if (held) {
+      anchor.current = null
+      element.scrollLeft = labelW + (held.time - range.from) / DAY_MS * dayPx - held.offset
+    } else if (before !== range.from) element.scrollLeft = lastScroll.current + (before - range.from) / DAY_MS * dayPx
+  }, [dayPx, range.from, labelW, scroller])
+  /** The zoom that fits every task, minor ones too while they show, in the view. */
+  const fitAll = () => {
+    const tasks = shown.flatMap(entry => flatTasks(entry.tasks))
+    const element = scroller.current
+    if (!tasks.length || !element) return
+    const from = Math.min(now, ...tasks.map(task => task.start)), to = Math.max(now, ...tasks.map(task => task.end))
+    const next = clampZoom((element.clientWidth - labelW - 48) / ((to - from) / DAY_MS) / DAY_PX)
+    const held = { time: from + (to - from) / 2, offset: labelW + (element.clientWidth - labelW) / 2 }
+    // Same zoom: no render follows, so centre now instead of leaving an anchor for a later one.
+    if (next === zoom) element.scrollLeft = labelW + (held.time - range.from) / DAY_MS * dayPx - held.offset
+    else { anchor.current = held; setZoom(next) }
+  }
+  const zoomRef = useRef(zoomTo); zoomRef.current = zoomTo
+  const zoomValue = useRef(zoom); zoomValue.current = zoom
+  useEffect(() => {
+    const element = scroller.current
+    if (!element) return
+    // A trackpad pinch arrives as ctrl+wheel; ⌘/ctrl+wheel zooms anywhere, a plain wheel over the date scale zooms too.
+    const wheel = (event: WheelEvent) => {
+      const overScale = (event.target as Element | null)?.closest('.projects-time-scale')
+      if (!event.ctrlKey && !event.metaKey && !overScale) return
+      if (overScale && !event.ctrlKey && !event.metaKey && Math.abs(event.deltaX) > Math.abs(event.deltaY)) return
+      event.preventDefault()
+      const box = element.getBoundingClientRect()
+      const delta = event.deltaMode === 1 ? event.deltaY * 16 : event.deltaY
+      zoomRef.current(zoomValue.current * Math.exp(-delta / (event.ctrlKey && !event.metaKey ? 120 : 300)), event.clientX - box.left)
+    }
+    // Drag the background to pan; two fingers on a touch screen pinch.
+    const touches = new Map<number, { x: number; y: number }>()
+    let drag: { x: number; y: number; left: number; top: number; id: number } | null = null
+    let pinch: { distance: number; zoom: number } | null = null
+    const spread = () => { const [a, b] = [...touches.values()]; return Math.hypot(a.x - b.x, a.y - b.y) }
+    const down = (event: PointerEvent) => {
+      const target = event.target as Element | null
+      if (event.pointerType === 'touch') {
+        touches.set(event.pointerId, { x: event.clientX, y: event.clientY })
+        if (touches.size === 2) { pinch = { distance: spread(), zoom: zoomValue.current }; drag = null }
+        return
+      }
+      if (event.button !== 0 || target === element || target?.closest('button, a, input, [role="img"], .projects-block-label, .projects-time, .projects-tray')) return
+      drag = { x: event.clientX, y: event.clientY, left: element.scrollLeft, top: element.scrollTop, id: event.pointerId }
+      element.setPointerCapture?.(event.pointerId)
+      element.dataset.dragging = 'true'
+    }
+    const move = (event: PointerEvent) => {
+      if (event.pointerType === 'touch' && touches.has(event.pointerId)) {
+        touches.set(event.pointerId, { x: event.clientX, y: event.clientY })
+        if (pinch && touches.size === 2) {
+          const [a, b] = [...touches.values()]
+          const box = element.getBoundingClientRect()
+          zoomRef.current(pinch.zoom * spread() / pinch.distance, (a.x + b.x) / 2 - box.left)
+        }
+        return
+      }
+      if (!drag || event.pointerId !== drag.id) return
+      if (!(event.buttons & 1)) { drag = null; delete element.dataset.dragging; return }
+      element.scrollLeft = drag.left - (event.clientX - drag.x)
+      element.scrollTop = drag.top - (event.clientY - drag.y)
+    }
+    const up = (event: PointerEvent) => {
+      touches.delete(event.pointerId)
+      if (touches.size < 2) pinch = null
+      if (drag && event.pointerId === drag.id) { drag = null; delete element.dataset.dragging }
+    }
+    element.addEventListener('wheel', wheel, { passive: false })
+    element.addEventListener('pointerdown', down)
+    element.addEventListener('pointermove', move)
+    element.addEventListener('pointerup', up)
+    element.addEventListener('pointercancel', up)
+    return () => {
+      element.removeEventListener('wheel', wheel)
+      element.removeEventListener('pointerdown', down)
+      element.removeEventListener('pointermove', move)
+      element.removeEventListener('pointerup', up)
+      element.removeEventListener('pointercancel', up)
+    }
+  }, [scroller])
+  // Today sits 30% in. Given where the oldest open work began, the view moves back to show it while today stays in sight.
+  const scrollToToday = useCallback((smooth: boolean, openSince?: number) => {
+    const element = scroller.current
+    if (!element) return
+    const span = element.clientWidth - labelW
+    const at = (time: number) => (time - range.from) / DAY_MS * dayPx
+    let left = at(now) - span * 0.3
+    if (openSince !== undefined) left = Math.max(at(now) - span * 0.85, Math.min(left, at(openSince) - 12))
+    if (typeof element.scrollTo === 'function') element.scrollTo({ left: Math.max(0, left), behavior: smooth ? 'smooth' : 'auto' })
+    else element.scrollLeft = Math.max(0, left)
+  }, [now, range.from, dayPx, labelW, scroller])
+  const placed = useRef(false)
+  const openSince = Math.min(...shown.flatMap(entry => flatTasks(entry.tasks)).filter(task => task.status !== 'done').map(task => task.start))
+  useLayoutEffect(() => {
+    if (placed.current || !scroller.current || chartWidth === 0) return
+    placed.current = true
+    scrollToToday(false, Number.isFinite(openSince) ? openSince : undefined)
+  }, [scrollToToday, openSince, chartWidth, scroller])
+  const zoomKey = (event: React.KeyboardEvent) => {
+    if (event.target !== event.currentTarget || event.metaKey || event.ctrlKey || event.altKey) return
+    if (event.key === '+' || event.key === '=') zoomTo(zoom * 1.25)
+    else if (event.key === '-' || event.key === '_') zoomTo(zoom / 1.25)
+    else if (event.key === '0') zoomTo(1)
+    else return
+    event.preventDefault()
+  }
+
+  // Where the host draws the owner chat or the task panel: the slot's rect in this page, sent on every change while active.
+  const slot = useRef<HTMLDivElement>(null)
+  const sent = useRef('')
+  const raised = Boolean(menu || pillMenu || context || card)
+  const reportSide = () => {
+    if (!active) { sent.current = ''; return }
+    const page = pageRef.current?.getBoundingClientRect(), box = slot.current?.getBoundingClientRect()
+    const report: SideReport = {
+      panel: side, task: Boolean(openTask), mode: sideOpen ? docked ? 'docked' : 'drawer' : null,
+      left: box && page ? Math.round(box.left - page.left) : 0, top: box && page ? Math.round(box.top - page.top) : 0,
+      width: box ? Math.round(box.width) : 0, height: box ? Math.round(box.height) : 0, raised
+    }
+    const key = JSON.stringify(report)
+    if (key === sent.current) return
+    sent.current = key
+    send('side', report)
+  }
+  const reportRef = useRef(reportSide); reportRef.current = reportSide
+  useLayoutEffect(() => { reportRef.current() })
+  const slotShown = Boolean(openTask || side === 'agent') && sideOpen
+  useEffect(() => {
+    const element = slot.current, page = pageRef.current
+    if (!element || !page || typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(() => reportRef.current())
+    observer.observe(element); observer.observe(page)
+    return () => observer.disconnect()
+  }, [slotShown, pageRef])
+
+  const listed = shown.flatMap(entry => flatTasks(entry.tasks))
+  const parents = listed.filter(task => task.children.length).map(task => task.id)
+  const zoomPct = `${Math.round(zoom * 100)}%`
+  const contextEntry = context ? timeline.find(entry => entry.project.id === context.id) : undefined
+  const tipEntry = tip ? timeline.find(entry => entry.project.id === tip.id) : undefined
+  const tipStats = tip ? stats.get(tip.id) ?? NO_STATS : NO_STATS
+
+  const toolbar = <div className="projects-toolbar" role="toolbar" aria-label="專案工具列">
+    <div className="projects-tool">
+      <button ref={triggers.projects} type="button" className="projects-icon-btn" aria-haspopup="dialog" aria-expanded={menu === 'projects'} data-active={hiddenEntries.length > 0 || undefined}
+        aria-label={`顯示的專案 ${chosen.length}/${timeline.length}`} title="顯示的專案" onClick={() => toggleMenu('projects')}>
+        <Layers size={16} aria-hidden="true"/><span className="projects-tool-value">{chosen.length}/{timeline.length}</span>
+      </button>
+      {menu === 'projects' && <Popover label="選擇專案" trigger={triggers.projects} onClose={closeMenu} className="projects-picker">
+        <header><strong>選擇專案</strong><button type="button" className="projects-link" onClick={() => setHidden([])}>全選</button></header>
+        <label className="projects-check">
+          <input type="checkbox" checked={hiddenEntries.length === 0} ref={element => { if (element) element.indeterminate = hiddenEntries.length > 0 && chosen.length > 0 }}
+            onChange={event => setHidden(event.target.checked ? [] : allIds)}/>
+          <span className="projects-check-icon"><Layers size={15} aria-hidden="true"/></span>全部
+        </label>
+        {timeline.map(({ project }) => <label key={project.id} className="projects-check">
+          <input type="checkbox" checked={!hidden.has(project.id)} onChange={() => hidden.has(project.id) ? showProject(project.id) : hideProject(project.id)}/>
+          <span className="projects-check-icon"><ProjectIcon project={project} size={15}/></span>{project.name}
+        </label>)}
+      </Popover>}
+    </div>
+    <div className="projects-tool">
+      <button ref={triggers.status} type="button" className="projects-icon-btn" aria-haspopup="dialog" aria-expanded={menu === 'status'} data-active={statuses.size > 0 || undefined}
+        aria-label={`狀態篩選${statuses.size ? `，${statuses.size} 項` : ''}`} title="狀態篩選" onClick={() => toggleMenu('status')}>
+        <ListFilter size={16} aria-hidden="true"/>{statuses.size > 0 && <span className="projects-chip-count">{statuses.size}</span>}
+      </button>
+      {menu === 'status' && <Popover label="任務狀態篩選" trigger={triggers.status} onClose={closeMenu} className="projects-status-menu">
+        <header><strong>任務狀態篩選</strong><button type="button" className="projects-link" onClick={() => setStatuses(new Set())}>清除</button></header>
+        <div className="projects-status-chips">
+          {FILTERS.map(filter => {
+            const on = filter.key === 'all' ? statuses.size === 0 : statuses.has(filter.key)
+            return <button key={filter.key} type="button" className="projects-status-chip" data-status={filter.key} aria-pressed={on}
+              onClick={() => setStatuses(current => filter.key === 'all' ? new Set() : toggle(current, filter.key as StatusFilter))}>
+              <span className="projects-pill-icon"><StatusGlyph status={filter.key === 'all' ? 'all' : filter.key} size={12}/></span>{filter.label}
+            </button>
+          })}
+        </div>
+      </Popover>}
+    </div>
+    <div className="projects-tool">
+      <button ref={triggers.sort} type="button" className="projects-icon-btn" aria-haspopup="menu" aria-expanded={menu === 'sort'} title="排序" aria-label="排序" onClick={() => toggleMenu('sort')}><ArrowDownUp size={16} aria-hidden="true"/></button>
+      {menu === 'sort' && <Popover role="menu" label="排序" trigger={triggers.sort} onClose={closeMenu}>
+        {SORTS.map(option => <MenuItem key={option.key} checked={sort === option.key} onSelect={() => { setSort(option.key); closeMenu(true) }}>{option.label}</MenuItem>)}
+      </Popover>}
+    </div>
+    <button type="button" className="projects-icon-btn" aria-pressed={hideDone} title={hideDone ? '顯示已完成' : '隱藏已完成'} aria-label="隱藏已完成" onClick={() => setHideDone(on => !on)}><CircleCheckBig size={16} aria-hidden="true"/></button>
+    <button type="button" className="projects-icon-btn projects-attention" aria-pressed={attention} title="需處理：只列出輪到你、或有表單等你回答的任務" aria-label={`僅顯示需使用者處理，${waiting} 項`} onClick={() => setAttention(on => !on)}>
+      <TriangleAlert size={16} aria-hidden="true"/>{waiting > 0 && <span className="projects-tool-value">{waiting}</span>}
+    </button>
+    <div className="projects-tool">
+      <button ref={triggers.more} type="button" className="projects-icon-btn" aria-haspopup="menu" aria-expanded={menu === 'more'} title="更多" aria-label="更多" onClick={() => toggleMenu('more')}><Ellipsis size={16} aria-hidden="true"/></button>
+      {menu === 'more' && <Popover role="menu" label="更多" trigger={triggers.more} onClose={closeMenu}>
+        <MenuItem kind="plain" checked={false} onSelect={() => { setExpanded(new Set(parents)); setFolded(new Set()); closeMenu(true) }}>全部展開</MenuItem>
+        <MenuItem kind="plain" checked={false} onSelect={() => { setExpanded(new Set()); closeMenu(true) }}>全部收合</MenuItem>
+        <MenuItem kind="checkbox" checked={showMinor} onSelect={() => setShowMinor(on => !on)}>顯示零碎任務（{minorCount}）</MenuItem>
+        <div className="projects-menu-group" role="group" aria-label="列高">
+          <MenuItem checked={density === 'comfortable'} onSelect={() => { update(current => ({ ...current, density: 'comfortable' })); closeMenu(true) }}>舒適</MenuItem>
+          <MenuItem checked={density === 'compact'} onSelect={() => { update(current => ({ ...current, density: 'compact' })); closeMenu(true) }}>緊湊</MenuItem>
+        </div>
+      </Popover>}
+    </div>
+    <span className="projects-toolbar-gap"/>
+    <div className="projects-tool">
+      <button ref={triggers.zoom} type="button" className="projects-icon-btn projects-zoom" aria-haspopup="menu" aria-expanded={menu === 'zoom'} aria-label={`縮放 ${zoomPct}`}
+        title={`縮放：${IS_MAC ? '⌘' : 'Ctrl'}＋滾輪、雙指縮放，或在時間軸上按 + − 0`} onClick={() => toggleMenu('zoom')}>{zoomPct}</button>
+      {menu === 'zoom' && <Popover role="menu" align="end" label="縮放" trigger={triggers.zoom} onClose={closeMenu}>
+        {ZOOMS.map(level => <MenuItem key={level} checked={Math.abs(zoom - level) < 0.001} onSelect={() => { zoomTo(level); closeMenu(true) }}>{level * 100}%</MenuItem>)}
+        <MenuItem kind="plain" checked={false} onSelect={() => { fitAll(); closeMenu(true) }}>顯示全部時間</MenuItem>
+        <MenuItem kind="plain" checked={false} onSelect={() => { scrollToToday(true); closeMenu(true) }}>回到今天</MenuItem>
+      </Popover>}
+    </div>
+    <span className="projects-toolbar-divider" aria-hidden="true"/>
+    <button type="button" className="projects-icon-btn" aria-pressed={side === 'list'} aria-label="任務清單" title="任務清單" onClick={() => pressSide('list')}><List size={17} aria-hidden="true"/></button>
+    <button type="button" className="projects-icon-btn projects-agent-btn" aria-pressed={side === 'agent'} title={agentName ? `Agent 對話：${agentName}` : 'Agent 對話'}
+      aria-label={`Agent 對話${agentUnread ? `，${agentUnread} 則未讀` : ''}${agentAsk ? '，有問題等你回答' : ''}`} onClick={() => pressSide('agent')}>
+      <MessageSquare size={16} aria-hidden="true"/>
+      {agentUnread > 0 && <span className="projects-badge" aria-hidden="true">{agentUnread > 9 ? '9+' : agentUnread}</span>}
+      {agentAsk && <span className="projects-badge-dot" aria-hidden="true"/>}
+    </button>
+  </div>
+
+  const pageHeight = clamp(Math.round(Number(params.height)) || PAGE_HEIGHT, 240, 12000)
+  return <div ref={pageRef} className="projects-page" data-density={density} data-col={mode} data-side={sideOpen ? docked ? 'docked' : 'drawer' : undefined}
+    style={{ '--side-w': `${panelW}px`, height: pageHeight } as CSSProperties}>
+    {toolbar}
+    <div className="projects-body">
+      <div ref={stage} className="projects-stage" style={{ '--label-w': `${labelW}px` } as CSSProperties}>
+        <div ref={scroller} className="projects-chart" role="region" tabIndex={0} aria-label="專案時間軸" aria-keyshortcuts="+ - 0" onKeyDown={zoomKey}
+          onScroll={event => { lastScroll.current = event.currentTarget.scrollLeft; event.currentTarget.style.setProperty('--scroll-x', `${event.currentTarget.scrollLeft}px`); if (card) hideCard() }}>
+          {!data ? <p className="projects-empty">{failed ? '暫時無法讀取專案，稍後會再試。' : '載入中…'}</p>
+          : !timeline.length ? <p className="projects-empty">還沒有專案。</p>
+          : !chosen.length ? <p className="projects-empty">沒有顯示的專案。<button type="button" className="btn" onClick={() => setHidden([])}>全部顯示</button></p>
+          : <Chart projects={shown} range={range} now={now} dayPx={dayPx} labelW={labelW} mode={mode} density={density} folded={folded} expanded={expanded}
+            focused={focused} stats={stats} tipId={tip?.id ?? null} handlers={handlers} onToggleTask={id => setExpanded(current => toggle(current, id))} onOpenTask={setOpenTask} openTaskId={openTask}
+            onOpenFull={openFull} onTaskMenu={(task, element) => { hideCard(); onTaskMenu(task, element) }}
+            cardTaskId={card?.task.id ?? null} onTaskTip={onTaskTip}
+            corner={<button type="button" className="projects-column-toggle" aria-label={labelW > COL_MIN ? '收合專案欄' : '展開專案欄'} title={squeezed ? '時間軸太窄，專案欄先收合' : labelW > COL_MIN ? '收合專案欄' : '展開專案欄'}
+              disabled={squeezed} onClick={toggleColumn}>{labelW > COL_MIN ? <ChevronsLeft size={16} aria-hidden="true"/> : <ChevronsRight size={16} aria-hidden="true"/>}</button>}/>}
+          {hiddenEntries.length > 0 && <HiddenTray entries={hiddenEntries} width={labelW} mode={mode} onShow={showProject} onContext={onContext} onManage={() => setMenu('projects')}/>}
+        </div>
+        {chosen.length > 0 && <Separator className="projects-column-resize" label="調整專案欄寬度（雙擊還原）" value={labelW} min={COL_MIN} max={COL_MAX}
+          onDrag={(start, dx) => setColumn(snapColumn(start + dx))} onStep={direction => setColumn(stepColumn(labelW, direction))}
+          onReset={() => update(current => ({ ...current, columnWidth: undefined, columnRestore: undefined }))}/>}
+        {tip && tipEntry && <div id="projects-tip" role="tooltip" className="projects-tip" style={{ top: tip.top }}>
+          <strong>{tipEntry.project.name}</strong>
+          <span>進度 {percent(tipEntry.progress)}</span>
+          {tipStats.blocked > 0 && <span data-status="blocked">受阻 {tipStats.blocked}</span>}
+          {tipStats.pending > 0 && <span>待處理 {tipStats.pending}</span>}
+          {tipStats.unread > 0 && <span>未讀 {tipStats.unread}</span>}
+        </div>}
+      </div>
+      {sideOpen && <div className="projects-side" data-mode={docked ? 'docked' : 'drawer'}>
+        <Separator className="projects-side-resize" label="調整右側面板寬度（雙擊還原）" value={panelW} min={PANEL_MIN} max={PANEL_MAX}
+          onDrag={(start, dx) => setPanelWidth(clamp(start - dx, PANEL_MIN, PANEL_MAX))} onStep={direction => setPanelWidth(clamp(panelW - direction * PANEL_STEP, PANEL_MIN, PANEL_MAX))}
+          onReset={() => setPanelWidth(undefined)}/>
+        {side === 'list' && <TaskList tasks={listed} projects={summed} openTask={openTask} covered={Boolean(openTask)} cardTaskId={card?.task.id ?? null} onOpen={setOpenTask} onClose={closeSide} onTip={onTaskTip}/>}
+        {(openTask || side === 'agent') && <div ref={slot} className="projects-side-slot" aria-hidden="true"/>}
+      </div>}
+    </div>
+    {card && <TaskCard task={card.task} now={now} box={cardBox}/>}
+    {pillMenu && <Popover role="menu" label={`「${pillMenu.task.title}」`} trigger={pillMenuTrigger} onClose={closePillMenu} className="projects-context-menu projects-pill-menu" style={{ left: pillMenu.x, top: pillMenu.y }}>
+      <MenuItem kind="plain" checked={false} onSelect={() => { setOpenTask(pillMenu.task.id); closePillMenu(false) }}>在任務面板開啟</MenuItem>
+      <MenuItem kind="plain" checked={false} onSelect={() => { openFull(pillMenu.task.id); closePillMenu(false) }}>在完整頁面開啟</MenuItem>
+      <MenuItem kind="plain" checked={false} onSelect={() => { copyTitle(pillMenu.task.title); closePillMenu(true) }}>複製標題</MenuItem>
+    </Popover>}
+    {context && contextEntry && <Popover role="menu" label={`「${contextEntry.project.name}」`} trigger={contextTrigger} onClose={closeContext} className="projects-context-menu" style={{ left: context.x, top: context.y }}>
+      {context.tray
+        ? <MenuItem kind="plain" checked={false} onSelect={() => { showProject(context.id); closeContext(false) }}>顯示專案</MenuItem>
+        : <MenuItem kind="plain" checked={false} onSelect={() => { hideProject(context.id); closeContext(false); scroller.current?.focus({ preventScroll: true }) }}>隱藏專案</MenuItem>}
+      <MenuItem kind="plain" checked={false} onSelect={() => { setHidden(allIds.filter(other => other !== context.id)); closeContext(false) }}>只顯示此專案</MenuItem>
+      <MenuItem kind="plain" checked={false} disabled={hiddenEntries.length === 0} onSelect={() => { setHidden([]); closeContext(false) }}>顯示全部專案</MenuItem>
+    </Popover>}
+  </div>
+}
+
+function toggle<T>(set: ReadonlySet<T>, value: T): ReadonlySet<T> {
+  const next = new Set(set)
+  if (next.has(value)) next.delete(value); else next.add(value)
+  return next
+}

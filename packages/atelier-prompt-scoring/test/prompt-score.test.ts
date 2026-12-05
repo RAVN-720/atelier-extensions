@@ -1,0 +1,262 @@
+// @vitest-environment node
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import Database from 'better-sqlite3'
+import { fixtureHost, latestCalibration, markPromptScorePending, migratedMemoryDb, notePromptInstructionWrite, snapshotMemoryDb } from './score-host'
+import { CALIBRATION_FIXTURES, calibrationCorpus, calibrationExpectations, calibrationFixtures } from '../src/prompt-calibration'
+import { unitsOf, type Corpus, type CorpusBlock } from '../src/prompt-corpus'
+import { createPromptScoreService } from '../src/prompt-score'
+import { estimateTokens, PROMPT_SCORE_LIMITS, VERDICT_VERSIONS, type ConfirmJudge } from '../src/prompt-scorer'
+import type { Decide } from '../src/contracts'
+
+const quota = { state: 'ok' }
+
+const MIN = 60_000
+/** 2026-11-13 in the fixture host zone (UTC+8). */
+const utc8 = (hhmm: string, day = '2026-11-13') => new Date(`${day}T${hhmm}:00+08:00`).getTime()
+const pointers = { exists: () => true, npmScript: () => true, procedures: null }
+
+let db: Database.Database
+let globals: Record<string, string>
+const corpus = vi.fn(async (): Promise<Corpus> => ({ ...calibrationCorpus(), globalHashes: { ...globals } }))
+const deps = () => ({ decide: null, confirm: null, corpus, pointers, bundle: { commit: null } })
+const runs = () => db.prepare('SELECT trigger, date FROM prompt_score_runs ORDER BY finished_at, rowid').all() as Array<{ trigger: string; date: string }>
+
+const { calibratePromptScore, claudeConfirm, notePromptBundleCommit, promptScoreTick, runPromptScoreNow, tokenLimit } =
+  createPromptScoreService(fixtureHost(() => db, { corpus, pointers, quotaBlocked: () => quota.state === 'over_cap' }))
+
+beforeEach(() => {
+  db = migratedMemoryDb()
+  globals = { '~/.codex/AGENTS.md': 'h1', '~/.claude/CLAUDE.md': 'h2' }
+  corpus.mockClear()
+  quota.state = 'ok'
+  vi.unstubAllEnvs()
+})
+afterEach(() => { db.close(); vi.unstubAllEnvs() })
+
+describe('triggers', () => {
+  it('runs daily from 08:00 in the owner zone, once per day', async () => {
+    expect(await promptScoreTick(db, utc8('07:59'), deps())).toBeNull()
+    expect(await promptScoreTick(db, utc8('08:00'), deps())).toMatchObject({ trigger: 'daily', date: '2026-11-13' })
+    expect(await promptScoreTick(db, utc8('15:00'), deps())).toBeNull()
+    await promptScoreTick(db, utc8('08:01', '2026-11-14'), deps())
+    expect(runs()).toEqual([{ trigger: 'daily', date: '2026-11-13' }, { trigger: 'daily', date: '2026-11-14' }])
+  })
+
+  it('rescores 30 minutes after the last instruction write, and keeps a write seen after the run for the next one', async () => {
+    await promptScoreTick(db, utc8('08:00'), deps())
+    expect(notePromptInstructionWrite(db, 'workflow.nodeUpdate', { id: 'n', model: 'x' }, utc8('09:00'))).toBe(false)
+    expect(notePromptInstructionWrite(db, 'workflow.nodeUpdate', { id: 'n', goal: 'g' }, utc8('09:00'))).toBe(true)
+    notePromptInstructionWrite(db, 'project.update', { id: 'p', instructions: 'i' }, utc8('09:20'))
+    expect(await promptScoreTick(db, utc8('09:45'), deps())).toBeNull()
+    expect(await promptScoreTick(db, utc8('09:50'), deps())).toMatchObject({ trigger: 'instructions_changed' })
+    expect(await promptScoreTick(db, utc8('10:30'), deps())).toBeNull()
+    notePromptInstructionWrite(db, 'workflow.update', { id: 'w', description: 'd' }, utc8('11:00'))
+    expect(await promptScoreTick(db, utc8('11:30'), deps())).toMatchObject({ trigger: 'instructions_changed' })
+  })
+
+  it('rescores at once after a self-update whose diff touches a corpus path, and not for other diffs', async () => {
+    const changed = vi.fn(async () => ['src/main/owners.ts'])
+    await promptScoreTick(db, utc8('08:00'), { ...deps(), bundle: { commit: 'aaaaaaa', repo: '/repo', changedFiles: changed } })
+    expect(await promptScoreTick(db, utc8('09:00'), { ...deps(), bundle: { commit: 'bbbbbbb', repo: '/repo', changedFiles: changed } })).toBeNull()
+    expect(changed).toHaveBeenCalledWith('/repo', 'aaaaaaa', 'bbbbbbb')
+    changed.mockResolvedValueOnce(['src/main/owners.ts', 'src/main/agent-instructions.ts'])
+    expect(await promptScoreTick(db, utc8('10:00'), { ...deps(), bundle: { commit: 'ccccccc', repo: '/repo', changedFiles: changed } })).toMatchObject({ trigger: 'self_update' })
+    // Unreadable history rescores: unchanged units cost no Jev calls.
+    expect(await notePromptBundleCommit(db, utc8('11:00'), { commit: 'ddddddd', repo: '/repo', changedFiles: async () => { throw new Error('bad revision') } })).toBe(true)
+  })
+
+  it('records a changed global file on the daily run', async () => {
+    await promptScoreTick(db, utc8('08:00'), deps())
+    globals['~/.codex/AGENTS.md'] = 'h1-edited'
+    expect(await promptScoreTick(db, utc8('08:00', '2026-11-14'), deps())).toMatchObject({ trigger: 'daily,global_files' })
+  })
+
+  it('does nothing with ATELIER_PROMPT_SCORE=off', async () => {
+    vi.stubEnv('ATELIER_PROMPT_SCORE', 'off')
+    markPromptScorePending(db, 'instructions_changed', 0)
+    expect(notePromptInstructionWrite(db, 'project.update', { id: 'p', instructions: 'i' }, utc8('08:00'))).toBe(false)
+    expect(await promptScoreTick(db, utc8('09:00'), deps())).toBeNull()
+    expect(runs()).toEqual([])
+  })
+
+  it('pauses ticks for 30 minutes after a failed run', async () => {
+    corpus.mockRejectedValueOnce(new Error('checkout unreadable'))
+    await expect(promptScoreTick(db, utc8('08:00'), deps())).rejects.toThrow('checkout unreadable')
+    expect(await promptScoreTick(db, utc8('08:20'), deps())).toBeNull()
+    expect(await promptScoreTick(db, utc8('08:31'), deps())).toMatchObject({ trigger: 'daily' })
+  })
+})
+
+describe('manual runs', () => {
+  it.each(['before', 'during'] as const)('keeps stored scoring history when policy becomes unavailable %s reading the corpus', async mode => {
+    if (mode === 'before') vi.stubEnv('ATELIER_PROMPT_SCORE', 'off')
+    await expect(runPromptScoreNow(db, 'removed-policy', utc8('08:00'), { ...deps(), corpus: async () => {
+      vi.stubEnv('ATELIER_PROMPT_SCORE', 'off')
+      return corpus()
+    } })).rejects.toThrow()
+    expect(runs()).toEqual([])
+  })
+
+  it.each(['ordinary run', 'database reopened', 'concurrent requests', 'interrupted read'])('retains split sections and detects deleted tails after %s', async mode => {
+    const rules = Array.from({ length: 12 }, (_, i) => `Before checkpoint ${i}, record the deployment result and its recovery instructions.`)
+    const make = (text: string): Corpus => {
+      const block: CorpusBlock = { id: 'rules', kind: 'doc', label: 'Rules', source: 'docs/rules.md', file: 'docs/rules.md', text, placement: 'doc', reaches: ['stage'], scope: {} }
+      return { blocks: [block], units: unitsOf([block]), bundles: [], globalHashes: {} }
+    }
+    const original = make(`## Recovery\n- ${rules.join(' ')}`)
+    await promptScoreTick(db, utc8('08:00'), { ...deps(), corpus: async () => original })
+    const row = db.prepare('SELECT units_json FROM prompt_score_runs').get() as { units_json: string }
+    expect(JSON.parse(row.units_json)[0].t).toContain(rules.at(-1))
+    const split = make(`## Recovery\n${rules.map(rule => `- ${rule}`).join('\n\n')}`)
+    if (mode === 'database reopened') {
+      const persisted = snapshotMemoryDb(db)
+      db.close()
+      db = new Database(persisted)
+    }
+    if (mode === 'interrupted read') {
+      await expect(runPromptScoreNow(db, 'split', utc8('09:00'), { ...deps(), corpus: async () => { throw new Error('read interrupted') } })).rejects.toThrow('read interrupted')
+      expect(runs()).toHaveLength(1)
+    }
+    let release!: (value: Corpus) => void
+    const ready = new Promise<Corpus>(resolve => { release = resolve })
+    const read = vi.fn(() => ready)
+    const first = runPromptScoreNow(db, 'split', utc8('09:00'), { ...deps(), corpus: read })
+    const parallel = mode === 'concurrent requests' ? runPromptScoreNow(db, 'split-other', utc8('09:00'), { ...deps(), corpus: read }) : null
+    release(split)
+    const next = await first
+    if (parallel) expect((await parallel).id).toBe(next.id)
+    expect(read).toHaveBeenCalledTimes(1)
+    expect(runs()).toHaveLength(2)
+    expect(next.rulesLost).toBe(0)
+    const removed = make(`## Recovery\n${rules.slice(0, -1).map(rule => `- ${rule}`).join('\n\n')}`)
+    const last = await runPromptScoreNow(db, 'removed', utc8('10:00'), { ...deps(), corpus: async () => removed })
+    expect(last.rulesLost).toBeGreaterThan(0)
+    expect(last.findings).toContainEqual(expect.objectContaining({ dimension: 'rules_lost', quote: expect.stringContaining('checkpoint 11') }))
+  })
+
+  it('are idempotent by requestId and return a run finished within the last minute', async () => {
+    const first = await runPromptScoreNow(db, 'r1', utc8('12:00'), deps())
+    expect(await runPromptScoreNow(db, 'r1', utc8('13:00'), deps())).toMatchObject({ id: first.id })
+    expect(await runPromptScoreNow(db, 'r2', first.finishedAt + 10_000, deps())).toMatchObject({ id: first.id })
+    const later = await runPromptScoreNow(db, 'r3', first.finishedAt + 2 * MIN, deps())
+    expect(later.id).not.toBe(first.id)
+    expect(later.trigger).toBe('manual')
+  })
+})
+
+describe('Jev request size', () => {
+  /** Refuses requests above `max` estimated tokens; otherwise confirms every pair and picks the first of other criteria. */
+  const sized = (max: number) => vi.fn<Decide>(async request => {
+    if (estimateTokens(JSON.stringify(request)) > max) throw new Error('Jev API 回應失敗（400 max_tokens_exceeded）')
+    return Object.fromEntries(Object.entries(request.questions).map(([id, question]) => [id, 'contradicts' in question.criteria ? 'contradicts' : Object.keys(question.criteria)[0]]))
+  })
+
+  it('keeps the limit learned from max_tokens_exceeded across passes, and the next pass packs within it', async () => {
+    expect(tokenLimit(db).get()).toBe(PROMPT_SCORE_LIMITS.tokenLimitStart)
+    await promptScoreTick(db, utc8('08:00'), { ...deps(), decide: sized(1_500) })
+    const learned = tokenLimit(db).get()
+    expect(learned).toBeLessThan(PROMPT_SCORE_LIMITS.tokenLimitStart)
+    db.prepare('DELETE FROM prompt_judgements').run()
+    const next = sized(1_500)
+    await promptScoreTick(db, utc8('08:00', '2026-11-14'), { ...deps(), decide: next })
+    expect(next).toHaveBeenCalled()
+    for (const [request] of next.mock.calls) expect(estimateTokens(JSON.stringify(request))).toBeLessThanOrEqual(learned * PROMPT_SCORE_LIMITS.tokenMargin)
+    expect(tokenLimit(db).get()).toBeLessThanOrEqual(learned)
+  })
+
+  it('calibrates against the live corpus with the learned limit and records the result', async () => {
+    const LIVE = 'Keep each release note to one short paragraph.'
+    corpus.mockResolvedValueOnce(calibrationCorpus([{ id: 'global:live', kind: 'global_file', label: 'live', source: 'live', file: null, text: `- ${LIVE}`, placement: 'global_always', reaches: ['chat', 'stage', 'owner', 'subagent'], scope: {} }]))
+    const decide = sized(1_500)
+    // Confirms the recall contradictions and none of the precision pairs this judge flags too.
+    const precision = new Set(calibrationExpectations().precision.flatMap(pair => [pair.a, pair.b]))
+    const confirm = vi.fn<ConfirmJudge>(async pairs => Object.fromEntries(pairs.map(pair => [pair.id,
+      [...precision].some(text => pair.a.endsWith(text)) ? { verdict: 'compatible', step: '' } : { verdict: 'contradicts', step: 'fixture step' }])))
+    const result = await calibratePromptScore(db, decide, utc8('09:00'), { corpus, confirm })
+    expect(decide.mock.calls.some(([request]) => Object.values(request.questions).some(question => 'none' in question.criteria && Object.values(question.criteria).some(text => String(text).endsWith(LIVE))))).toBe(true)
+    expect(result.requests).toBe(decide.mock.calls.length)
+    expect(result.confirmCalls).toBe(confirm.mock.calls.length)
+    expect(confirm).toHaveBeenCalled()
+    expect(result.precision).toMatchObject({ total: 16, passed: 16 })
+    expect(result.clarity).toMatchObject({ total: 11, passed: 8 })
+    expect(latestCalibration(db)).toEqual(result)
+  })
+
+  it('calibrates against the set a profile contributes, and the shipped set when the profile has none', async () => {
+    const own = { ...CALIBRATION_FIXTURES, clarity: CALIBRATION_FIXTURES.clarity.slice(0, 2), sections: [], precision: CALIBRATION_FIXTURES.precision.slice(0, 1) }
+    expect(calibrationFixtures({})).toBe(CALIBRATION_FIXTURES)
+    expect(calibrationFixtures({ calibrationFixtures: { clarity: [] } })).toBe(CALIBRATION_FIXTURES)
+    expect(calibrationFixtures({ calibrationFixtures: own })).toBe(own)
+    let profile: Record<string, unknown> = { calibrationFixtures: JSON.parse(JSON.stringify(own)) }
+    const service = createPromptScoreService(fixtureHost(() => db, { corpus, pointers, quotaBlocked: () => false }), { profile: () => profile })
+    const confirm = vi.fn<ConfirmJudge>(async pairs => Object.fromEntries(pairs.map(pair => [pair.id, { verdict: 'compatible', step: '' }])))
+    const mine = await service.calibratePromptScore(db, sized(1_500), utc8('09:00'), { corpus, confirm })
+    expect(mine.clarity.total).toBe(2)
+    expect(mine.precision.total).toBe(1)
+    profile = {}
+    const shipped = await service.calibratePromptScore(db, sized(1_500), utc8('09:00'), { corpus, confirm })
+    expect(shipped.clarity.total).toBe(11)
+    expect(shipped.precision.total).toBe(16)
+  })
+
+})
+
+describe('second contradiction judge', () => {
+  const PAIRS = [{ id: 'p0', a: 'Always reply in English.', b: 'Always reply in Traditional Chinese.' }]
+  const reply = '[{"id":"p0","verdict":"contradicts","step":"Writing the reply"}]'
+  const claude = (answer: () => Promise<string>) => vi.fn((_prompt: string) => answer())
+
+  it('passes the contradiction question and reads its verdicts', async () => {
+    const run = claude(async () => reply)
+    expect(await claudeConfirm(db, utc8('09:00'), run)(PAIRS)).toEqual({ p0: { verdict: 'contradicts', step: 'Writing the reply' } })
+    expect(run).toHaveBeenCalledWith(expect.stringContaining('Always reply in English.'))
+  })
+
+  it.each([
+    ['ATELIER_PROMPT_CONFIRM=off', () => vi.stubEnv('ATELIER_PROMPT_CONFIRM', 'off')],
+    ['ATELIER_PROMPT_SCORE=off', () => vi.stubEnv('ATELIER_PROMPT_SCORE', 'off')],
+    ['the Claude lane over its quota', () => { quota.state = 'over_cap' }]
+  ])('answers nothing and calls nothing with %s', async (_name, arrange) => {
+    arrange()
+    const run = claude(async () => reply)
+    expect(await claudeConfirm(db, utc8('09:00'), run)(PAIRS)).toEqual({})
+    expect(run).not.toHaveBeenCalled()
+  })
+
+  it('stops after the daily cap of calls, and waits 30 minutes after a failed call', async () => {
+    const run = claude(async () => reply)
+    const judge = claudeConfirm(db, utc8('09:00'), run)
+    for (let i = 0; i < PROMPT_SCORE_LIMITS.confirmCallsPerDay; i++) await judge(PAIRS)
+    expect(await judge(PAIRS)).toEqual({})
+    expect(run).toHaveBeenCalledTimes(PROMPT_SCORE_LIMITS.confirmCallsPerDay)
+    expect(await claudeConfirm(db, utc8('09:00', '2026-11-14'), run)(PAIRS)).toMatchObject({ p0: { verdict: 'contradicts' } })
+
+    const failing = claude(async () => { throw new Error('claude exited 1') })
+    expect(await claudeConfirm(db, utc8('10:00', '2026-11-15'), failing)(PAIRS)).toEqual({})
+    expect(await claudeConfirm(db, utc8('10:20', '2026-11-15'), run)(PAIRS)).toEqual({})
+    expect(await claudeConfirm(db, utc8('10:31', '2026-11-15'), run)(PAIRS)).toMatchObject({ p0: { verdict: 'contradicts' } })
+  })
+})
+
+describe('verdict cache', () => {
+  const kindOf = (criteria: Record<string, unknown>) => 'none' in criteria ? 'conflict' : 'contradicts' in criteria ? 'pair' : 'vague' in criteria ? 'clarity' : 'layer'
+  const judge = () => vi.fn<Decide>(async request => Object.fromEntries(Object.entries(request.questions).map(([id, question]) => {
+    const kind = kindOf(question.criteria)
+    return [id, kind === 'conflict' ? 'none' : kind === 'pair' ? 'consistent' : Object.keys(question.criteria)[0]]
+  })))
+  const asked = (decide: ReturnType<typeof judge>) => new Set(decide.mock.calls.flatMap(([request]) => Object.values(request.questions).map(question => kindOf(question.criteria))))
+
+  it.each([
+    ['clarity rewording', { ...VERDICT_VERSIONS, clarity: 'prompt-scorer-v4' }, ['clarity']],
+    ['scope change', { ...VERDICT_VERSIONS, conflict: 'prompt-scorer-v5', conflict_covered: 'prompt-scorer-v5', pair: 'prompt-scorer-v4' }, ['conflict', 'pair']]
+  ])('a version bump re-asks only the kinds whose version moved: %s', async (_name, before, kinds) => {
+    const first = judge()
+    await promptScoreTick(db, utc8('08:00'), { ...deps(), decide: first })
+    expect(asked(first)).toEqual(new Set(['conflict', 'pair', 'clarity', 'layer']))
+    // Rows written before the bump carry the previous version.
+    for (const [kind, version] of Object.entries(before)) db.prepare('UPDATE prompt_judgements SET scorer_version=? WHERE question_kind=?').run(version, kind)
+    const next = judge()
+    await promptScoreTick(db, utc8('08:00', '2026-11-14'), { ...deps(), decide: next })
+    expect(asked(next)).toEqual(new Set(kinds))
+  })
+})
