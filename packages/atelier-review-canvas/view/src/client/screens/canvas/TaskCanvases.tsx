@@ -6,7 +6,6 @@ import { pageOfCase } from '../../canvas/canvas-place'
 import type { TestReport } from '../../../shared/stage-review-content'
 import { useCanvasState } from '../../canvas/useCanvases'
 import { CanvasIcon, CountBadge, ImageFace } from './canvas-ui'
-import { CanvasSendSheet } from './CanvasSendSheet'
 import { CanvasViewer } from './CanvasViewer'
 import { hasCanvas, UnsentRow } from './UnsentWords'
 
@@ -33,7 +32,7 @@ export function TaskCanvases({ store, canvases }: { store: CanvasStore; canvases
 }
 
 const selectShownBy = (state: CanvasState) => state.shownBy
-/** The viewer and the send sheet of a task, whatever its stage does; of two details of one task only the one on top has them. */
+/** The viewer of a chat, owner, matter or the personal canvases; of two details of one host only the one on top has it. A task's canvases are its tabs. */
 export function TaskCanvasHost({ store, active }: { store: CanvasStore; active: boolean }) {
   const [id, setId] = useState(0)
   useEffect(() => {
@@ -43,7 +42,7 @@ export function TaskCanvasHost({ store, active }: { store: CanvasStore; active: 
     return () => { setId(0); shown.hide() }
   }, [store, active])
   const shownBy = useCanvasState(store, selectShownBy)
-  return !id || shownBy !== id ? null : <><CanvasViewer store={store}/><CanvasSendSheet store={store}/></>
+  return !id || shownBy !== id ? null : <CanvasViewer store={store}/>
 }
 
 /** Where a test report's case is on the canvases of a decision, and how many things to change its page has. */

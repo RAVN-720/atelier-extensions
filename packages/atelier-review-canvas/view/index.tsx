@@ -70,7 +70,8 @@ function Review({ state }: { state: any }) {
   const host: CanvasHost = JSON.parse(state.params.host), store = canvasStore(client, host)
   const full = useCanvasState(store, value => value)
   const htmlFull = useSyncExternalStore(pageFull.subscribe, pageFull.get)
-  const expanded = !!full.view || !!full.sheet || full.voice || htmlFull
+  // A task's canvases are tabs with no viewer or sheet of their own.
+  const expanded = (host.kind !== 'task' && (!!full.view || !!full.sheet)) || full.voice || htmlFull
   useEffect(() => { void bridge.setExpanded(expanded).catch(() => {}) }, [expanded])
   useEffect(() => { output.count = full.host === 'off' ? 0 : full.list?.canvases.length ?? 0; publish() }, [full])
   return <><HostCanvases client={client} host={host} revision={state.revision} active={state.active} showList={state.params.showList !== 'false'}

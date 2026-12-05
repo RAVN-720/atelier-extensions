@@ -1,6 +1,6 @@
 import type { CanvasImage, CanvasShape } from '../../shared/contracts/canvas'
 import { uploadAttachmentChunks } from '../../shared/chat-attachment-transfer'
-import { renderAnnotatedShot } from '../screens/screen-comment-send'
+import { renderAnnotatedShot, renderCrop } from '../screens/screen-comment-send'
 import { rectanglePoints, type NoteShape } from '../screens/screen-comments'
 import type { WorkspaceClient } from '../transport'
 import { loadCanvasImage } from './canvas-images'
@@ -25,8 +25,10 @@ export async function uploadCrop(client: WorkspaceClient, canvasId: string, op: 
   const work = async () => {
     const src = await loadCanvasImage(client, canvasId, image as CanvasImage, 'full')
     const side = /(^|\/)before$/.test(anchor.blockId ?? '') ? 'before' as const : 'after' as const
-    const blob = await render(src, { caseId: anchor.pageId, title: '', side,
+    // A spot or a region is cut out with some of what is around it; a comment on the whole picture sends it whole.
+    const blob = anchor.shape.kind === 'page' ? await render(src, { caseId: anchor.pageId, title: '', side,
       comments: [{ id: op.threadId, caseId: anchor.pageId, side, shape: noteShape(anchor.shape), text: op.body, createdAt: op.at, number: op.number }] })
+      : await renderCrop(src, anchor.shape)
     return uploadAttachmentChunks(blob, `canvas-comment-${op.number}.png`, { id: crypto.randomUUID(), offset: 0 },
       input => client.call<{ path: string }>('chat.saveAttachment', input, crypto.randomUUID(), controller.signal), { signal: controller.signal })
   }

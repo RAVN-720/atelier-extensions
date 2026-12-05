@@ -83,3 +83,13 @@ Task pages of kind `blocks` (core `docs/page-blocks.md`): a layout (`longform`, 
 - Pictures are the stored copies the daemon keeps in the revision (`Img.image`), read with `canvas.asset`.
 - `view/preview/shoot.mjs` photographs every fixture page in dark and light through headless Chrome
   (`ATELIER_CHECKOUT=<core> node view/preview/shoot.mjs <out dir>`); the preview is not shipped.
+
+## 1.5.0
+
+A task's canvases are ordinary tabs (core `docs/review-canvas.md`, Canvas tab): `CanvasBoard` lays every page on one
+plane and takes comments only. Left drag pans with momentum, a pinch or the wheel zooms, a right click or a long press
+comments on a spot, a right drag or a long press and drag on a region. 「送給 agent」 posts the comment, its crop and a
+ref line to the task's step chat through the `stepMessage` host request and drops its item; unchecked it stays open
+and rides on the person's next decision. The task decision no longer opens a send sheet (removed): every exit carries
+the open items as listed. Chat, owner and matter hosts keep the viewer. The board asks the host to fill the panel with
+a `layout` event; older hosts size it to 320 px.
