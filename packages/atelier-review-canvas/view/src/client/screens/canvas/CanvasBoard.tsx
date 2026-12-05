@@ -19,7 +19,8 @@ import { boardFocus } from './board-focus'
  */
 interface Camera { x: number; y: number; z: number }
 const MIN_ZOOM = 0.04, MAX_ZOOM = 3
-const cameras = new Map<string, Camera>()
+/** Where each canvas was left; until the person moves it, it follows the board's size. */
+const cameras = new Map<string, Camera & { moved?: boolean }>()
 const SEND_KEY = 'sendToAgent'
 const clampZoom = (z: number) => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, z))
 const reducedMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
@@ -55,7 +56,7 @@ export function CanvasBoard({ store, canvas, detail, shown }: { store: CanvasSto
     const minX = margin - layout.width * next.z, maxX = w - margin, minY = margin - layout.height * next.z, maxY = h - margin
     return { z: next.z, x: Math.min(maxX, Math.max(minX, next.x)), y: Math.min(maxY, Math.max(minY, next.y)) }
   }
-  const set = (next: Camera) => { camera.current = bounded(next); apply() }
+  const set = (next: Camera) => { camera.current = { ...bounded(next), moved: true } as Camera; apply() }
   const fit = (all: boolean): Camera => {
     const { w, h } = size(), pad = 28
     if (!w || !h || !layout.boards.length) return camera.current
@@ -73,7 +74,7 @@ export function CanvasBoard({ store, canvas, detail, shown }: { store: CanvasSto
       const c = camera.current
       const next = { x: c.x + (target.x - c.x) * t, y: c.y + (target.y - c.y) * t, z: c.z + (target.z - c.z) * t }
       const done = Math.abs(next.z - target.z) < 0.0005 && Math.abs(next.x - target.x) < 0.5 && Math.abs(next.y - target.y) < 0.5
-      camera.current = done ? target : next; apply()
+      camera.current = { ...(done ? target : next), moved: true } as Camera; apply()
       motion.current = done ? 0 : requestAnimationFrame(step)
     }
     motion.current = requestAnimationFrame(step)
@@ -91,7 +92,7 @@ export function CanvasBoard({ store, canvas, detail, shown }: { store: CanvasSto
     apply()
     const el = surface.current
     if (!el) return
-    const resize = new ResizeObserver(() => { if (!camera.current.z) camera.current = fit(false); apply() })
+    const resize = new ResizeObserver(() => { if (!(camera.current as { moved?: boolean }).moved) camera.current = fit(false); apply() })
     resize.observe(el)
     return () => resize.disconnect()
   }, [layout]) // eslint-disable-line react-hooks/exhaustive-deps

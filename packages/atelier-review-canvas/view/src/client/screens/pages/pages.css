@@ -82,12 +82,12 @@
 .cv-board-save { padding: 0 !important; }
 .cv-board-save kbd { display: inline-block; padding: 0 5px; border-radius: 4px; box-shadow: inset 0 0 0 1px var(--hairline); color: var(--ink-2); font: inherit; }
 .cv-board-save:disabled { opacity: var(--disabled-opacity, 0.5); cursor: default; }
-.cv-board-controls { position: absolute; right: 12px; bottom: 10px; display: flex; align-items: center; gap: 2px; color: var(--ink-2); font-size: var(--text-xs); }
+.cv-board-controls { position: absolute; right: 12px; bottom: 10px; display: flex; align-items: center; gap: 2px; padding: 2px; border-radius: 8px; background: color-mix(in oklch, var(--canvas) 94%, transparent); color: var(--ink-2); font-size: var(--text-xs); }
 .cv-board-controls button { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: inherit; cursor: pointer; }
 .cv-board-controls button:hover { background: var(--surface-hover); }
 .cv-board-controls output { min-width: 40px; text-align: center; font-variant-numeric: tabular-nums; }
 .cv-board-controls > i { width: 1px; height: 14px; margin: 0 4px; background: var(--hairline); }
-.cv-board-hint, .cv-board-status { position: absolute; left: 14px; bottom: 14px; margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: calc(100% - 200px); color: var(--ink-3); font-size: var(--text-xs); pointer-events: none; }
+.cv-board-hint, .cv-board-status { position: absolute; left: 12px; bottom: 12px; margin: 0; padding: 4px 8px; border-radius: 8px; background: color-mix(in oklch, var(--canvas) 94%, transparent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: calc(100% - 200px); color: var(--ink-3); font-size: var(--text-xs); pointer-events: none; }
 .cv-board-status { display: flex; align-items: center; gap: 8px; color: var(--danger); pointer-events: auto; }
 .cv-board-status button { padding: 2px 6px; border: 0; border-radius: 6px; background: transparent; color: var(--ink); font: inherit; text-decoration: underline; cursor: pointer; }
 @media (pointer: coarse) { .cv-board-controls button { width: 40px; height: 40px; } .cv-board-hint { bottom: 20px; } }
