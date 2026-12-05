@@ -12,7 +12,7 @@ export type BlocksDoc =
 export interface BlocksSection { id?: string; title?: string; blocks: Block[] }
 
 /** As the agent wrote it; `image` is the stored copy the daemon keeps in the revision (read with `canvas.asset`). */
-export interface Img { imagePath: string; caption?: string; label?: string; image?: CanvasImage }
+export interface Img { imagePath?: string; caption?: string; label?: string; image?: CanvasImage }
 export type Cell = string | { text?: string; mark?: 'yes' | 'partial' | 'no'; status?: 'pass' | 'fail' | 'skip' | 'info' }
 export type DShape = 'box' | 'diamond' | 'pill'
 export interface DNode { id: string; label: string; shape: DShape; x?: number; y?: number }
