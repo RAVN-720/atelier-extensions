@@ -59,3 +59,23 @@ appearance remain unverified under this task's static-only acceptance.
 The vendored core contracts in `view/src/shared` follow the core rename of the
 user owner (owner scope `user`, `user_*` metric keys and run kinds, usage kind
 `user_chat`, `owners.userDay`). The built entry and view are unchanged.
+
+## 1.4.0
+
+Task pages of kind `blocks` (core `docs/page-blocks.md`): a layout (`longform`, `dashboard`, `slides`,
+`columns`) of typed blocks, drawn by `view/src/client/screens/pages/blocks/` in the app's tokens only.
+
+- Layouts switch on the page's own width: the long-form table of contents from 960 px; dashboard spans,
+  aligned columns and the diagram editor from 700 px (below it blocks stack, columns become cards and a
+  diagram is view-only). Slides scale a 960×540 slide to the room and open large with 全螢幕.
+- Chart series and the info hue are `--page-series-1..4` and `--page-info` in `blocks.css`, built from
+  existing tokens; a theme overrides those variables. An `ext:<extId>/<name>` block shows its `data`
+  in the generic output view.
+- The person writes through three procedures the view's manifest now lists: `taskPage.edit` (a checklist
+  tick, or the whole diagram after each completed gesture, on the newest revision known; a `changed`
+  answer re-reads the page and replays the pending operations, naming the ones that no longer apply),
+  `taskPage.answer` (an `ask` choice) and `taskPage.sendEdits` (交給 agent, from the revision before the
+  person's first saved edit). Writes show at once and are keyed for retries (`page-edits.ts`).
+- Pictures are the stored copies the daemon keeps in the revision (`Img.image`), read with `canvas.asset`.
+- `view/preview/shoot.mjs` photographs every fixture page in dark and light through headless Chrome
+  (`ATELIER_CHECKOUT=<core> node view/preview/shoot.mjs <out dir>`); the preview is not shipped.

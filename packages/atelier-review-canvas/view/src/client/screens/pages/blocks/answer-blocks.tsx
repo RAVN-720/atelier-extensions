@@ -1,0 +1,46 @@
+import { useSyncExternalStore } from 'react'
+import { Check, RotateCw } from 'lucide-react'
+import type { BlockOf } from '../../../../shared/page-blocks'
+import { useBlocksEnv } from './blocks-env'
+import type { WriteFailure } from './page-edits'
+
+export function FailureLine({ failure }: { failure: WriteFailure | null }) {
+  if (!failure) return null
+  return <p className="bk-failure" role="alert"><span>{failure.message}</span>
+    {failure.retry && <button type="button" className="btn bk-small-btn" onClick={failure.retry}><RotateCw size={14} aria-hidden="true"/>再試一次</button>}</p>
+}
+
+/** The person ticks; each tick is saved as its own edit and shows at once. */
+export function ChecklistBlock({ block }: { block: BlockOf<'checklist'> }) {
+  const { edits } = useBlocksEnv()
+  useSyncExternalStore(edits.subscribe, edits.getVersion)
+  return <div className="bk-checklist">
+    <ul aria-label="清單">{block.items.map(item => {
+      const checked = edits.checked(block.id, item.id, item.checked)
+      return <li key={item.id}><label data-checked={checked || undefined}>
+        <input type="checkbox" checked={checked} onChange={event => edits.check(block.id, item.id, event.currentTarget.checked)}/>
+        <span>{item.text}</span>
+      </label></li>
+    })}</ul>
+    <FailureLine failure={edits.failure(block.id)}/>
+  </div>
+}
+
+/** One question; a choice is the answer (and a message in the task's conversation). Another choice replaces it. */
+export function AskBlock({ block }: { block: BlockOf<'ask'> }) {
+  const { edits } = useBlocksEnv()
+  useSyncExternalStore(edits.subscribe, edits.getVersion)
+  const answer = edits.answer(block.id, block.answer)
+  return <section className="bk-ask" aria-label={block.question}>
+    <b>{block.question}</b>
+    <ul>{block.choices.map((choice, index) => {
+      const chosen = choice.id === answer
+      return <li key={choice.id}><button type="button" aria-pressed={chosen} data-chosen={chosen || undefined}
+        onClick={() => { if (!chosen) edits.choose(block.id, choice.id) }}>
+        <span className="bk-ask-number" aria-hidden="true">{chosen ? <Check size={14} strokeWidth={3}/> : index + 1}</span>
+        <span>{choice.label}</span>
+      </button></li>
+    })}</ul>
+    <FailureLine failure={edits.failure(block.id)}/>
+  </section>
+}
