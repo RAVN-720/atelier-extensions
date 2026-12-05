@@ -16,13 +16,14 @@ const root = resolve(process.env.ATELIER_CHECKOUT ?? process.env.ATELIER_CORE_RO
 beforeEach(() => { resetExtensionsForTest(); registerOwnerMetrics(); registerOwnerAutomation() })
 afterEach(resetExtensionsForTest)
 
-it('keeps real charter instructions on the generic question', async () => {
+it('keeps real owner instructions on the generic question', async () => {
   const db = migratedMemoryDb()
   try {
     const live = await instructionCorpus(db, { repoRoot: null, home: '/nonexistent' })
-    const rules = live.units.filter(unit => unit.sources.some(source => source.startsWith('extension:atelier-owner-automation@')) && !roleOnly(unit))
-    // The loop, user and Atelier Owner charters all reach the corpus.
-    expect(new Set(rules.flatMap(unit => unit.sources.map(source => source.split('#')[1])))).toEqual(new Set(['loop', 'user', 'atelier']))
+    const ownerBlocks = new Set(['charter:loop', 'charter:user', 'charter:atelier', 'extension:owner:ledger-summary'])
+    const rules = live.units.filter(unit => unit.blocks.some(id => ownerBlocks.has(id)) && !roleOnly(unit))
+    // Judge the runtime instructions regardless of their package source label or version.
+    expect(new Set(rules.flatMap(unit => unit.blocks.filter(id => ownerBlocks.has(id))))).toEqual(ownerBlocks)
     for (const unit of rules) for (const { question } of clarityQuestions(unit)) expect(question).toMatchObject({ kind: 'clarity', key: expect.not.stringMatching(/^routing:/), item: { text: expect.any(String) } })
   } finally { db.close() }
 })
