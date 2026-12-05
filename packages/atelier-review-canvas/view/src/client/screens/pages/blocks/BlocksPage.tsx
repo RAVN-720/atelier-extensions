@@ -1,0 +1,176 @@
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { ChevronLeft, ChevronRight } from 'lucide-react'
+import type { CanvasDetail } from '../../../../shared/contracts/canvas'
+import type { Block, BlocksDoc, BlocksSection } from '../../../../shared/page-blocks'
+import type { CanvasStore } from '../../../canvas/canvas-store'
+import { OutputValue } from '../../OutputValue'
+import { BlocksContext, sizeOf, useBlocksEnv, useWidth, type BlocksEnv, type PageSize } from './blocks-env'
+import { pageEdits } from './page-edits'
+import { CalloutBlock, CodeBlock, FactsBlock, HeadingBlock, LinksBlock, ListBlock, QuestionsBlock, QuoteBlock, TextBlock } from './text-blocks'
+import { BarsBlock, DeltaBlock, LineBlock, MetricsBlock, ShareBlock } from './number-blocks'
+import { KanbanBlock, OptionsBlock, StepperBlock, TableBlock, TimelineBlock } from './list-blocks'
+import { AnnotatedBlock, CompareBlock, GalleryBlock } from './image-blocks'
+import { AskBlock, ChecklistBlock } from './answer-blocks'
+import { DiagramBlockView } from './DiagramBlock'
+import './blocks.css'
+
+export const LAYOUT_LABEL: Record<BlocksDoc['layout'], string> = { longform: '長文', dashboard: '儀表', slides: '簡報', columns: '並排' }
+
+/** One block by its type; an extension's block (or a type this view does not know) shows its data in the generic output view. */
+export function BlockView({ block }: { block: Block }) {
+  const { onFile } = useBlocksEnv()
+  switch (block.type) {
+    case 'heading': return <HeadingBlock block={block}/>
+    case 'text': return <TextBlock block={block}/>
+    case 'callout': return <CalloutBlock block={block}/>
+    case 'facts': return <FactsBlock block={block}/>
+    case 'quote': return <QuoteBlock block={block}/>
+    case 'list': return <ListBlock block={block}/>
+    case 'code': return <CodeBlock block={block}/>
+    case 'metrics': return <MetricsBlock block={block}/>
+    case 'delta': return <DeltaBlock block={block}/>
+    case 'bars': return <BarsBlock block={block}/>
+    case 'share': return <ShareBlock block={block}/>
+    case 'line': return <LineBlock block={block}/>
+    case 'table': return <TableBlock block={block}/>
+    case 'gallery': return <GalleryBlock block={block}/>
+    case 'compare': return <CompareBlock block={block}/>
+    case 'annotated': return <AnnotatedBlock block={block}/>
+    case 'links': return <LinksBlock block={block}/>
+    case 'stepper': return <StepperBlock block={block}/>
+    case 'timeline': return <TimelineBlock block={block}/>
+    case 'checklist': return <ChecklistBlock block={block}/>
+    case 'kanban': return <KanbanBlock block={block}/>
+    case 'options': return <OptionsBlock block={block}/>
+    case 'ask': return <AskBlock block={block}/>
+    case 'questions': return <QuestionsBlock block={block}/>
+    case 'diagram': return <DiagramBlockView block={block}/>
+    default: return <div className="bk-ext"><OutputValue value={'data' in block ? block.data : block} onFile={onFile}/></div>
+  }
+}
+
+function Blocks({ blocks, dashboard = false }: { blocks: Block[]; dashboard?: boolean }) {
+  return <>{blocks.map((block, index) => <div key={block.id ?? index} className="bk-block" data-type={block.type.startsWith('ext:') ? 'ext' : block.type} data-block={block.id}
+    style={dashboard ? { gridColumn: `span ${[3, 4, 6, 8, 12].includes(block.span ?? 12) ? block.span ?? 12 : 12}` } : undefined}><BlockView block={block}/></div>)}</>
+}
+
+const sectionId = (canvasId: string, index: number) => `bk-${canvasId}-s${index}`
+
+/** Long form: one column; a table of contents beside it once the page is wide enough. */
+function Longform({ sections }: { sections: BlocksSection[] }) {
+  const { canvasId, size } = useBlocksEnv()
+  const [current, setCurrent] = useState<number | null>(null)
+  const toc = sections.map((section, index) => ({ index, title: section.title })).filter(entry => entry.title)
+  return <div className="bk-longform">
+    {size === 'wide' && toc.length > 1 && <nav className="bk-toc" aria-label="目錄"><ol>{toc.map(entry => <li key={entry.index}>
+      <button type="button" aria-current={current === entry.index ? 'location' : undefined}
+        onClick={() => { setCurrent(entry.index); document.getElementById(sectionId(canvasId, entry.index))?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }}>{entry.title}</button>
+    </li>)}</ol></nav>}
+    <div className="bk-flow">{sections.map((section, index) => <section key={section.id ?? index} id={sectionId(canvasId, index)} className="bk-section" aria-label={section.title}>
+      {section.title && <h2 className="bk-section-title">{section.title}</h2>}
+      <Blocks blocks={section.blocks ?? []}/>
+    </section>)}</div>
+  </div>
+}
+
+/** Dashboard: twelve columns, each block its span; narrow pages stack them. */
+function Dashboard({ sections }: { sections: BlocksSection[] }) {
+  return <div className="bk-dashboard">{sections.map((section, index) => <section key={section.id ?? index} className="bk-dash-section" aria-label={section.title}>
+    {section.title && <h2 className="bk-section-title">{section.title}</h2>}
+    <div className="bk-dash-grid"><Blocks blocks={section.blocks ?? []} dashboard/></div>
+  </section>)}</div>
+}
+
+const SLIDE_W = 960, SLIDE_H = 540
+/** One section per 16:9 slide, scaled to the room it has; ←/→ while the slide area has focus. */
+export function Slides({ sections, index, onIndex, full = false }: { sections: BlocksSection[]; index: number; onIndex: (index: number) => void; full?: boolean }) {
+  const area = useRef<HTMLDivElement>(null), width = useWidth(area)
+  const [height, setHeight] = useState(0)
+  useEffect(() => {
+    if (!full || !area.current) return
+    const element = area.current, read = () => setHeight(element.getBoundingClientRect().height)
+    read()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(read)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [full])
+  const count = sections.length, at = Math.min(index, Math.max(0, count - 1)), section = sections[at]
+  const scale = width ? (full && height ? Math.min(width / SLIDE_W, height / SLIDE_H) : Math.min(1, width / SLIDE_W)) : 1
+  const go = (next: number) => onIndex(Math.max(0, Math.min(count - 1, next)))
+  const key = (event: KeyboardEvent) => {
+    if (event.target !== event.currentTarget) return
+    if (event.key === 'ArrowLeft' || event.key === 'PageUp') { event.preventDefault(); go(at - 1) }
+    else if (event.key === 'ArrowRight' || event.key === 'PageDown') { event.preventDefault(); go(at + 1) }
+  }
+  if (!section) return null
+  return <div className="bk-slides" data-full={full || undefined}>
+    <div className="bk-slide-row">
+      <button type="button" className="bk-slide-nav" aria-label="上一張" disabled={at === 0} onClick={() => go(at - 1)}><ChevronLeft size={20} aria-hidden="true"/></button>
+      <div ref={area} className="bk-slide-area" tabIndex={0} role="region" aria-roledescription="投影片" aria-label={`${section.title ?? '投影片'}（${at + 1} / ${count}）`} onKeyDown={key}>
+        <div className="bk-slide-box" style={{ width: SLIDE_W * scale, height: SLIDE_H * scale }}>
+          <section key={at} className="bk-slide" style={{ width: SLIDE_W, height: SLIDE_H, transform: `scale(${scale})` }}>
+            {section.title && <h2 className="bk-slide-title">{section.title}</h2>}
+            <div className="bk-slide-body"><Blocks blocks={section.blocks ?? []}/></div>
+          </section>
+        </div>
+      </div>
+      <button type="button" className="bk-slide-nav" aria-label="下一張" disabled={at >= count - 1} onClick={() => go(at + 1)}><ChevronRight size={20} aria-hidden="true"/></button>
+    </div>
+    <nav className="bk-slide-thumbs" aria-label="投影片">
+      <span className="bk-slide-count">{at + 1} / {count}</span>
+      {sections.map((entry, number) => <button key={entry.id ?? number} type="button" aria-label={`第 ${number + 1} 張${entry.title ? `：${entry.title}` : ''}`} aria-current={number === at || undefined} onClick={() => go(number)}>
+        <span>{entry.title ?? number + 1}</span>
+      </button>)}
+    </nav>
+  </div>
+}
+
+/** Columns side by side: a title row, then each row's label and one cell per column, aligned; narrow pages show a card per column. */
+function Columns({ doc }: { doc: Extract<BlocksDoc, { layout: 'columns' }> }) {
+  const { size } = useBlocksEnv()
+  const columns = doc.columns.slice(0, 4), rows = doc.rows.slice(0, 40)
+  if (size === 'narrow') return <div className="bk-columns-stack">{columns.map(column => <section key={column.id} className="bk-column-card" aria-label={column.title}>
+    <h2>{column.title}</h2>
+    {rows.map((row, index) => row.cells?.[column.id] && <div key={index} className="bk-column-row"><span className="bk-row-label">{row.label}</span><Blocks blocks={[row.cells[column.id]]}/></div>)}
+  </section>)}</div>
+  return <div className="bk-columns" role="table" aria-colcount={columns.length + 1} style={{ ['--bk-cols' as string]: columns.length }}>
+    <div className="bk-columns-row" role="row">
+      <span role="columnheader"/>
+      {columns.map(column => <h2 key={column.id} role="columnheader">{column.title}</h2>)}
+    </div>
+    {rows.map((row, index) => <div key={index} className="bk-columns-row" role="row">
+      <span className="bk-row-label" role="rowheader">{row.label}</span>
+      {columns.map(column => <div key={column.id} role="cell" className="bk-columns-cell">{row.cells?.[column.id] && <Blocks blocks={[row.cells[column.id]]}/>}</div>)}
+    </div>)}
+  </div>
+}
+
+/** A `blocks` page (docs/page-blocks.md): its layout, its blocks, and the person's edits on top. */
+export function BlocksPage({ store, detail, onFile, slide, onSlide }: { store: CanvasStore; detail: CanvasDetail; onFile: (path: string) => void; slide: number; onSlide: (index: number) => void }) {
+  const page = useRef<HTMLDivElement>(null), width = useWidth(page), size: PageSize = sizeOf(width)
+  const canvasId = detail.canvas.id, rev = detail.canvas.rev
+  const edits = pageEdits(store, canvasId)
+  // Every confirmed read drops the edits it now shows, and moves pending diagram edits onto it.
+  useEffect(() => { edits.settle() }, [edits, detail])
+  const env: BlocksEnv = useMemo(() => ({ store, canvasId, edits, rev, size, onFile }), [store, canvasId, edits, rev, size, onFile])
+  const doc = detail.doc.blocks
+  return <BlocksContext.Provider value={env}>
+    <div ref={page} className="bk-page" data-layout={doc?.layout} data-size={size}>
+      {!doc ? null
+        : doc.layout === 'columns' ? <Columns doc={doc}/>
+          : doc.layout === 'dashboard' ? <Dashboard sections={doc.sections ?? []}/>
+            : doc.layout === 'slides' ? <Slides sections={doc.sections ?? []} index={slide} onIndex={onSlide}/>
+              : <Longform sections={doc.sections ?? []}/>}
+    </div>
+  </BlocksContext.Provider>
+}
+
+/** The slides of a page shown over the panel (全螢幕). */
+export function BlocksFull({ store, detail, onFile, slide, onSlide }: { store: CanvasStore; detail: CanvasDetail; onFile: (path: string) => void; slide: number; onSlide: (index: number) => void }) {
+  const canvasId = detail.canvas.id, edits = pageEdits(store, canvasId)
+  const env: BlocksEnv = useMemo(() => ({ store, canvasId, edits, rev: detail.canvas.rev, size: 'wide', onFile }), [store, canvasId, edits, detail.canvas.rev, onFile])
+  const doc = detail.doc.blocks
+  if (!doc || doc.layout !== 'slides') return null
+  return <BlocksContext.Provider value={env}><div className="bk-page bk-page-full" data-layout="slides" data-size="wide"><Slides sections={doc.sections ?? []} index={slide} onIndex={onSlide} full/></div></BlocksContext.Provider>
+}

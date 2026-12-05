@@ -1,0 +1,97 @@
+import { ArrowRight, TrendingDown, TrendingUp } from 'lucide-react'
+import type { BlockOf } from '../../../../shared/page-blocks'
+import { HIDDEN } from './blocks-env'
+
+const formatValue = (value: string | number) => typeof value === 'number' ? value.toLocaleString('zh-TW', { maximumFractionDigits: 2 }) : value
+const numeric = (value: string | number) => typeof value === 'number' ? value : Number(String(value).replace(/[,%\s]/g, ''))
+
+export function MetricsBlock({ block }: { block: BlockOf<'metrics'> }) {
+  return <ul className="bk-metrics">{block.items.slice(0, 6).map((item, index) => <li key={index}>
+    <span className="bk-metric-label">{item.label}</span>
+    <span className="bk-metric-value">{formatValue(item.value)}{item.unit && <small> {item.unit}</small>}</span>
+    {item.note && <span className="bk-metric-note">{item.note}</span>}
+  </li>)}</ul>
+}
+
+/** Before → after. Direction is an arrow; better or worse is the pill's colour and its word, never colour alone. */
+export function DeltaBlock({ block }: { block: BlockOf<'delta'> }) {
+  const before = numeric(block.before.value), after = numeric(block.after.value)
+  const comparable = Number.isFinite(before) && Number.isFinite(after)
+  const direction = comparable && after !== before ? (after > before ? 'up' : 'down') : null
+  const change = block.change ?? (comparable && before !== 0 ? `${after > before ? '+' : ''}${Math.round(((after - before) / Math.abs(before)) * 100)}%` : '')
+  const Trend = direction === 'up' ? TrendingUp : TrendingDown
+  const verdict = block.good === undefined ? null : block.good ? '較好' : '較差'
+  return <div className="bk-delta" aria-label={block.label}>
+    <div className="bk-delta-side"><span>{block.before.label}</span><b data-was="true">{formatValue(block.before.value)}</b></div>
+    <ArrowRight className="bk-delta-arrow" size={28} aria-hidden="true"/>
+    <div className="bk-delta-side"><span>{block.after.label}</span><b>{formatValue(block.after.value)}</b></div>
+    <span className="bk-delta-change" data-good={block.good === undefined ? undefined : String(block.good)}>
+      {direction && <Trend size={16} aria-hidden="true"/>}
+      {direction && <span className={HIDDEN}>{direction === 'up' ? '上升' : '下降'}</span>}
+      <span>{block.label}{change && ` ${change}`}</span>
+      {verdict && <small>{verdict}</small>}
+    </span>
+  </div>
+}
+
+export function BarsBlock({ block }: { block: BlockOf<'bars'> }) {
+  const items = block.items.slice(0, 30), max = block.max ?? Math.max(0, ...items.map(item => item.value))
+  return <figure className="bk-chart bk-bars">
+    {block.title && <figcaption>{block.title}</figcaption>}
+    <ul>{items.map((item, index) => {
+      const share = max > 0 ? Math.max(0, Math.min(1, item.value / max)) : 0
+      return <li key={index}>
+        <span className="bk-bar-label">{item.label}</span>
+        <svg className="bk-bar" role="img" aria-label={`${item.label} ${formatValue(item.value)}${block.unit ?? ''}`} width="100%" height="18" preserveAspectRatio="none">
+          <rect className="bk-track" width="100%" height="18" rx="4"/>
+          {share > 0 && <rect className="bk-fill" width={`${share * 100}%`} height="18" rx="4"/>}
+        </svg>
+        <span className="bk-bar-value">{formatValue(item.value)}{block.unit && <small>{block.unit}</small>}</span>
+      </li>
+    })}</ul>
+  </figure>
+}
+
+export function ShareBlock({ block }: { block: BlockOf<'share'> }) {
+  const share = block.total > 0 ? Math.max(0, Math.min(1, block.value / block.total)) : 0
+  return <figure className="bk-chart bk-share">
+    <figcaption><span>{block.label}</span><span className="bk-share-value">{formatValue(block.value)} / {formatValue(block.total)}{block.unit && ` ${block.unit}`}<small>{Math.round(share * 1000) / 10}%</small></span></figcaption>
+    <svg role="img" aria-label={`${block.label} ${Math.round(share * 1000) / 10}%`} width="100%" height="10" preserveAspectRatio="none">
+      <rect className="bk-track" width="100%" height="10" rx="5"/>
+      {share > 0 && <rect className="bk-fill" width={`${Math.max(share * 100, 1)}%`} height="10" rx="5"/>}
+    </svg>
+  </figure>
+}
+
+/** Tick values that read well: 0, 5, 10… rather than 0, 4.33, 8.67. */
+function niceTicks(min: number, max: number, count = 4) {
+  if (min === max) { max = min + 1 }
+  const raw = (max - min) / count, power = 10 ** Math.floor(Math.log10(raw)), step = [1, 2, 2.5, 5, 10].map(f => f * power).find(s => s >= raw) ?? raw
+  const low = Math.floor(min / step) * step, high = Math.ceil(max / step) * step
+  const ticks: number[] = []
+  for (let value = low; value <= high + step / 2; value += step) ticks.push(Math.round(value * 1e6) / 1e6)
+  return { low, high, ticks }
+}
+
+const W = 640, H = 200
+export function LineBlock({ block }: { block: BlockOf<'line'> }) {
+  const series = block.series.slice(0, 4), points = Math.min(120, block.x.length, Math.max(0, ...series.map(entry => entry.values.length)))
+  const values = series.flatMap(entry => entry.values.slice(0, points)).filter(Number.isFinite)
+  const { low, high, ticks } = niceTicks(Math.min(0, ...values), Math.max(...values, 0))
+  const xAt = (index: number) => points > 1 ? (index / (points - 1)) * W : W / 2
+  const yAt = (value: number) => H - ((value - low) / (high - low || 1)) * H
+  const labels = block.x.slice(0, points), every = Math.max(1, Math.ceil(labels.length / 8))
+  return <figure className="bk-chart bk-line">
+    {block.title && <figcaption>{block.title}</figcaption>}
+    {series.length > 1 && <ul className="bk-legend">{series.map((entry, index) => <li key={index} data-series={index + 1}>{entry.name}</li>)}</ul>}
+    <div className="bk-line-plot">
+      <div className="bk-line-y" aria-hidden="true">{[...ticks].reverse().map(tick => <span key={tick}>{formatValue(tick)}</span>)}</div>
+      <svg role="img" aria-label={`${block.title ?? '折線圖'}：${series.map(entry => entry.name).join('、')}，${labels[0] ?? ''} 到 ${labels[labels.length - 1] ?? ''}`} viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none">
+        {ticks.map(tick => <line key={tick} className="bk-grid" x1="0" x2={W} y1={yAt(tick)} y2={yAt(tick)} vectorEffect="non-scaling-stroke"/>)}
+        {series.map((entry, index) => <polyline key={index} className="bk-series" data-series={index + 1} vectorEffect="non-scaling-stroke"
+          points={entry.values.slice(0, points).map((value, at) => Number.isFinite(value) ? `${xAt(at)},${yAt(value)}` : '').filter(Boolean).join(' ')}/>)}
+      </svg>
+      <div className="bk-line-x" aria-hidden="true">{labels.map((label, index) => <span key={index} style={{ left: `${points > 1 ? (index / (points - 1)) * 100 : 50}%` }} hidden={index % every !== 0 && index !== labels.length - 1}>{label}</span>)}</div>
+    </div>
+  </figure>
+}

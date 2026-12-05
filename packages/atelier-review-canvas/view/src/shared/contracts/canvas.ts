@@ -50,7 +50,7 @@ export interface CanvasProposal { id: string; title: string; options: Array<{ id
 export interface CanvasSelection { id: string; proposalId: string; optionIds: string[]; labels: string[]; rev: number; createdAt: number }
 export interface CanvasChooseInput { id: string; canvasId: string; proposalId: string; optionIds: string[]; canvasRevisions: Record<string, number>; canvasItems: string[]; canvasVersion: number }
 /** What a task page is (docs/task-pages.md); a canvas is the kind `canvas`. Extensions add `ext:<extId>/<type>`. */
-export type TaskPageKind = 'canvas' | 'doc' | 'html' | `ext:${string}`
+export type TaskPageKind = 'canvas' | 'doc' | 'html' | 'blocks' | `ext:${string}`
 export interface CanvasDoc {
   proposals?: CanvasProposal[]
   /** Empty for every kind but `canvas`. */
@@ -64,6 +64,8 @@ export interface CanvasDoc {
   html?: string
   /** Kind `ext:*`: what the extension's view reads. */
   data?: unknown
+  /** Kind `blocks`: a layout of typed blocks (docs/page-blocks.md). */
+  blocks?: import('../page-blocks').BlocksDoc
 }
 /** Who last wrote a page: a workflow step, or the task's chat. */
 export interface TaskPageProducer { nodeId: string | null; name: string | null }
@@ -76,6 +78,9 @@ export interface TaskPagePutInput {
   markdown?: string
   html?: string
   data?: unknown
+  /** Kind `blocks`: the doc, or an absolute JSON file holding it. */
+  blocks?: import('../page-blocks').BlocksDoc
+  blocksPath?: string
   /** Kind `canvas`: pages in the `canvasSources` page format. */
   pages?: unknown[]
   /** Required to update an existing page: its current revision. */
@@ -194,6 +199,8 @@ export interface CanvasDetail {
   changedThings?: string[]
   /** Same value as the list's revision for this task at the time of the read. */
   revision: string
+  /** Kind `blocks`: per diagram block, the person's revisions not yet handed to the agent (docs/page-blocks.md). */
+  handover?: import('../page-blocks').BlocksHandover
 }
 export interface CanvasAssetImage { sha256: string; size: 'preview' | 'full'; mimeType: string; dataBase64: string }
 
