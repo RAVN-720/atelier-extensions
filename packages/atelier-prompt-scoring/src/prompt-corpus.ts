@@ -64,6 +64,10 @@ export interface CorpusBlock {
   placement: Placement; reaches: RunKind[]; scope: UnitScope
   /** A skill: its rule sentences, the only text units come from. The rest is read by the run and counted in the length, never judged. */
   rules?: string
+  /** Enclosing instruction context supplied by the runtime, without duplicating its body. */
+  context?: Array<{ text: string; source: string }>
+  /** Previous homes of this text, used only to find retention candidates after a move. */
+  previousSources?: string[]
 }
 export const PROJECT_DESCRIPTION_BLOCK = 'routing:project:'
 
@@ -74,6 +78,8 @@ export interface CorpusUnit {
   reaches: RunKind[]; scope: UnitScope
   /** Where the unit sits, for the judge: each block's label and audience, `; `-joined, capped. */
   where: string
+  /** Source lineage; never displayed as a current source or counted as a duplicate. */
+  previousSources?: string[]
   /** Stable source + heading path; chunks of one section share a key. */
   sections?: string[]
   /** Complete section text, once per source, for rules the prose parser omits (code, short commands). */
@@ -298,7 +304,8 @@ export function unitsOf(blocks: CorpusBlock[], repoRoot: string | null = null): 
   const byHash = new Map<string, CorpusUnit>(), files = new Map<string, string | null>(), wheres = new Map<string, string[]>()
   for (const block of blocks) {
     for (const piece of splitSections(block.rules ?? block.text)) {
-      const hash = sectionHash(piece.text, piece.section)
+      const section = [...(block.context ?? []).map(heading => heading.text), piece.section].filter(Boolean).join(' / ')
+      const hash = sectionHash(piece.text, section)
       const entry = `${block.label}${piece.section ? ` / ${piece.section}` : ''}: ${AUDIENCE[block.kind]}`, entries = wheres.get(hash)
       if (!entries) wheres.set(hash, [entry]); else if (!entries.includes(entry)) entries.push(entry)
       const sourceAt = (line: number, text: string) => {
@@ -308,18 +315,19 @@ export function unitsOf(blocks: CorpusBlock[], repoRoot: string | null = null): 
         return code ? `${block.file}:${code}` : block.source
       }
       const source = sourceAt(piece.line, piece.text)
-      const sectionKey = `${block.source}::${piece.section}`
+      const sectionKey = `${block.source}::${section}`
       const rules = piece.rules.map(rule => ({ text: rule.text, source: sourceAt(rule.line, rule.text) }))
       const items = piece.items.map(item => ({ text: item.text, source: sourceAt(item.line, itemText(item.text)) }))
       const retention = piece.original === undefined ? [] : [{ text: piece.original, source, section: sectionKey,
-        context: piece.context.map(heading => ({ text: heading.text, source: sourceAt(heading.line, heading.text) })) }]
+        context: [...(block.context ?? []), ...piece.context.map(heading => ({ text: heading.text, source: sourceAt(heading.line, heading.text) }))] }]
       const existing = byHash.get(hash)
       if (!existing) {
-        byHash.set(hash, { hash, text: piece.text, layer: PLACEMENT_LAYER[block.placement], placement: block.placement, sources: [source], blocks: [block.id], files: [block.file], reaches: [...block.reaches], scope: { ...block.scope }, where: '', sections: [sectionKey], retention, rules, items })
+        byHash.set(hash, { hash, text: piece.text, layer: PLACEMENT_LAYER[block.placement], placement: block.placement, sources: [source], blocks: [block.id], files: [block.file], reaches: [...block.reaches], scope: { ...block.scope }, where: '', previousSources: block.previousSources, sections: [sectionKey], retention, rules, items })
         continue
       }
       existing.retention?.push(...retention)
       existing.sections = [...new Set([...existing.sections ?? [], sectionKey])]
+      if (block.previousSources?.length) existing.previousSources = [...new Set([...(existing.previousSources ?? []), ...block.previousSources])]
       existing.rules?.push(...rules.filter(rule => !existing.rules?.some(old => old.text === rule.text && old.source === rule.source)))
       existing.items?.push(...items.filter(item => !existing.items?.some(old => old.text === item.text && old.source === item.source)))
       if (!existing.blocks.includes(block.id)) { existing.sources.push(source); existing.blocks.push(block.id); existing.files.push(block.file) }
@@ -374,8 +382,8 @@ export function runBundles(blocks: CorpusBlock[], nodes: StageNodeRun[], project
       out.push(bundle('stage', [node.workflow, node.node], project, [...base('stage', project), 'system:stage', ...node.notes, `node:${node.node}:goal`, `node:${node.node}:role`]))
     }
   }
-  for (const project of [...projects, null]) out.push(bundle('chat', [], project, [...base('chat', project), 'system:chat']))
-  for (const charter of blocks.filter(block => block.kind === 'charter')) out.push(bundle('owner', [charter.id], null, [...base('owner', null), charter.id]))
+  for (const project of [...projects, null]) out.push(bundle('chat', [], project, [...base('chat', project), ...of('chat', block => block.kind === 'chat_rules')]))
+  for (const charter of blocks.filter(block => block.kind === 'charter')) out.push(bundle('owner', [charter.id], null, [...base('owner', null), ...of('chat', block => block.kind === 'chat_rules'), charter.id]))
   for (const preamble of blocks.filter(block => block.kind === 'preamble')) {
     out.push(bundle('subagent', [preamble.id], null, [...of('subagent', block => block.kind === 'global_file'), preamble.id]))
   }

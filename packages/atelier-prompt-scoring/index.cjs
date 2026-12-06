@@ -502,7 +502,8 @@ function unitsOf(blocks, repoRoot = null) {
   const byHash = /* @__PURE__ */ new Map(), files = /* @__PURE__ */ new Map(), wheres = /* @__PURE__ */ new Map();
   for (const block of blocks) {
     for (const piece of splitSections(block.rules ?? block.text)) {
-      const hash = sectionHash(piece.text, piece.section);
+      const section = [...(block.context ?? []).map((heading) => heading.text), piece.section].filter(Boolean).join(" / ");
+      const hash = sectionHash(piece.text, section);
       const entry = `${block.label}${piece.section ? ` / ${piece.section}` : ""}: ${AUDIENCE[block.kind]}`, entries = wheres.get(hash);
       if (!entries) wheres.set(hash, [entry]);
       else if (!entries.includes(entry)) entries.push(entry);
@@ -513,22 +514,23 @@ function unitsOf(blocks, repoRoot = null) {
         return code ? `${block.file}:${code}` : block.source;
       };
       const source = sourceAt(piece.line, piece.text);
-      const sectionKey = `${block.source}::${piece.section}`;
+      const sectionKey = `${block.source}::${section}`;
       const rules = piece.rules.map((rule) => ({ text: rule.text, source: sourceAt(rule.line, rule.text) }));
       const items = piece.items.map((item) => ({ text: item.text, source: sourceAt(item.line, itemText(item.text)) }));
       const retention = piece.original === void 0 ? [] : [{
         text: piece.original,
         source,
         section: sectionKey,
-        context: piece.context.map((heading) => ({ text: heading.text, source: sourceAt(heading.line, heading.text) }))
+        context: [...block.context ?? [], ...piece.context.map((heading) => ({ text: heading.text, source: sourceAt(heading.line, heading.text) }))]
       }];
       const existing = byHash.get(hash);
       if (!existing) {
-        byHash.set(hash, { hash, text: piece.text, layer: PLACEMENT_LAYER[block.placement], placement: block.placement, sources: [source], blocks: [block.id], files: [block.file], reaches: [...block.reaches], scope: { ...block.scope }, where: "", sections: [sectionKey], retention, rules, items });
+        byHash.set(hash, { hash, text: piece.text, layer: PLACEMENT_LAYER[block.placement], placement: block.placement, sources: [source], blocks: [block.id], files: [block.file], reaches: [...block.reaches], scope: { ...block.scope }, where: "", previousSources: block.previousSources, sections: [sectionKey], retention, rules, items });
         continue;
       }
       existing.retention?.push(...retention);
       existing.sections = [.../* @__PURE__ */ new Set([...existing.sections ?? [], sectionKey])];
+      if (block.previousSources?.length) existing.previousSources = [.../* @__PURE__ */ new Set([...existing.previousSources ?? [], ...block.previousSources])];
       existing.rules?.push(...rules.filter((rule) => !existing.rules?.some((old) => old.text === rule.text && old.source === rule.source)));
       existing.items?.push(...items.filter((item) => !existing.items?.some((old) => old.text === item.text && old.source === item.source)));
       if (!existing.blocks.includes(block.id)) {
@@ -575,8 +577,8 @@ function runBundles(blocks, nodes, projects) {
       out.push(bundle("stage", [node.workflow, node.node], project, [...base("stage", project), "system:stage", ...node.notes, `node:${node.node}:goal`, `node:${node.node}:role`]));
     }
   }
-  for (const project of [...projects, null]) out.push(bundle("chat", [], project, [...base("chat", project), "system:chat"]));
-  for (const charter of blocks.filter((block) => block.kind === "charter")) out.push(bundle("owner", [charter.id], null, [...base("owner", null), charter.id]));
+  for (const project of [...projects, null]) out.push(bundle("chat", [], project, [...base("chat", project), ...of("chat", (block) => block.kind === "chat_rules")]));
+  for (const charter of blocks.filter((block) => block.kind === "charter")) out.push(bundle("owner", [charter.id], null, [...base("owner", null), ...of("chat", (block) => block.kind === "chat_rules"), charter.id]));
   for (const preamble of blocks.filter((block) => block.kind === "preamble")) {
     out.push(bundle("subagent", [preamble.id], null, [...of("subagent", (block) => block.kind === "global_file"), preamble.id]));
   }
@@ -1512,7 +1514,7 @@ function rulesLost(previous, units) {
       group.complete = true;
       group.context = original.context?.map((heading) => ({ t: heading.text, s: heading.source })) ?? snapshotContext({ h: "", t: "", s: original.source, sections: [key] });
     } else if (!group.complete) group.text += `${group.text ? "\n" : ""}${unit.text}`;
-    group.sources.push(...unit.sources);
+    group.sources.push(...unit.sources, ...unit.previousSources ?? []);
     sections.set(key, group);
   }
   const findings = [];

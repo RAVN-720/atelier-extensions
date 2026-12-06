@@ -1051,7 +1051,7 @@ export function rulesLost(previous: RuleSnapshot[] | null, units: CorpusUnit[]):
       group.text = original.text; group.complete = true
       group.context = original.context?.map(heading => ({ t: heading.text, s: heading.source })) ?? snapshotContext({ h: '', t: '', s: original.source, sections: [key] })
     } else if (!group.complete) group.text += `${group.text ? '\n' : ''}${unit.text}`
-    group.sources.push(...unit.sources)
+    group.sources.push(...unit.sources, ...(unit.previousSources ?? []))
     sections.set(key, group)
   }
   const findings: Finding[] = []

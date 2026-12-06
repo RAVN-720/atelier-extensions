@@ -1148,7 +1148,7 @@ function rulesLost(previous, units) {
             }
             else if (!group.complete)
                 group.text += `${group.text ? '\n' : ''}${unit.text}`;
-            group.sources.push(...unit.sources);
+            group.sources.push(...unit.sources, ...(unit.previousSources ?? []));
             sections.set(key, group);
         }
     const findings = [];
