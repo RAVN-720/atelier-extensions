@@ -13,6 +13,9 @@ export interface FakeBoard {
 /** The mounted editors, newest last. */
 export const boards: FakeBoard[] = []
 
+/** The fake view sits at the origin at zoom 1. */
+export const viewportCoordsToSceneCoords = ({ clientX, clientY }: { clientX: number; clientY: number }) => ({ x: clientX, y: clientY })
+
 export const CaptureUpdateAction = { IMMEDIATELY: 'IMMEDIATELY', EVENTUALLY: 'EVENTUALLY', NEVER: 'NEVER' } as const
 
 /** Shapes with their labels as bound text, arrows bound to both ends; ids kept. */
@@ -29,7 +32,8 @@ export function Excalidraw(props: any) {
   const latest = useRef({ props, elements })
   latest.current = { props, elements }
   useEffect(() => {
-    props.excalidrawAPI?.({ updateScene: ({ elements: next }: { elements: FakeElement[] }) => setElements(next), getSceneElements: () => latest.current.elements, scrollToContent: () => {} })
+    props.excalidrawAPI?.({ updateScene: ({ elements: next }: { elements: FakeElement[] }) => setElements(next), getSceneElements: () => latest.current.elements, scrollToContent: () => {}, refresh: () => {},
+      getAppState: () => ({ viewModeEnabled: !!latest.current.props.viewModeEnabled, selectedElementIds: {}, activeTool: { type: 'selection' }, zoom: { value: 1 }, scrollX: 0, scrollY: 0, editingTextElement: null, newElement: null }) })
     const board: FakeBoard = { elements: () => latest.current.elements, viewMode: () => !!latest.current.props.viewModeEnabled, draw: change => setElements(change) }
     boards.push(board)
     return () => { boards.splice(boards.indexOf(board), 1) }
