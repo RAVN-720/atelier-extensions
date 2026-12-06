@@ -13,6 +13,7 @@ import type { ScreenCommentsApi } from '../screen-comment-store'
 export type DecisionAnswer = { ok?: boolean; error?: string; canvasChanged?: CanvasChanged[]; canvasItemsChanged?: true } | undefined
 export type DecisionLook = { canvasRevisions: Record<string, number>; canvasItems: string[] }
 const keyOf = (option: DecisionOption) => option.condition ?? ''
+const CHANGED = '畫布有更新，請先看過再決定。'
 const selectList = (state: CanvasState) => state.list
 const selectDetails = (state: CanvasState) => state.details
 const selectOps = (state: CanvasState) => state.ops
@@ -87,36 +88,32 @@ export function useCanvasDecision({ client, taskId, visitId, enabled, options, l
   }, [store, importing, active, carried, notes.comments])
   useEffect(() => () => store.release(visitId), [store, visitId])
 
-  /** `listed`: what the sheet showed, when it is pressed there. */
-  const press = (key: string | null, listed?: ReadonlySet<string>, without = false) => {
+  /**
+   * Every exit carries the comments left on the canvas (not sent to the agent) as they are on screen:
+   * no sheet asks first (docs/review-canvas.md). What stops it says why in the dock.
+   */
+  const press = (key: string | null) => {
     const option = options.find(entry => !entry.retry && keyOf(entry) === key)
-    if (locked || (key !== null && (!option || refused(key)))) return
-    void store.press(visitId, async ask => {
-      if (store.get().voice) { ask(key); return '錄音正在變成文字，請稍等一下再送出。' }
+    if (locked || key === null || !option || refused(key)) return
+    void store.press(visitId, async () => {
+      if (store.get().voice) return '錄音正在變成文字，請稍等一下再送出。'
       adopt()
-      const made = store.settleTyped()
+      store.settleTyped()
       // As it is on screen now, whatever is read while the rest is answered.
-      const canvasRevisions = store.revisions(visitId), waiting = key === null || store.openCount(visitId) > 0
+      const canvasRevisions = store.revisions(visitId)
       // This device's earlier words are part of the canvas; a decision without one does not wait for them.
       if (store.carried(visitId).length) await store.localReady()
-      // Nothing is left behind: without the canvas its words still have to go somewhere.
-      if (without && store.unsent().length) { ask(key); return store.unsentMessage() }
-      if (!without) {
-        if (!listed && (waiting || store.unsent().length)) { void store.refresh(); return ask(key) || !store.unsent().length ? '' : store.unsentMessage() }
-        await store.idleQueue()
-        if (store.unsent().length) { ask(key); return store.unsentMessage() }
-        if (store.get().changed.length) { ask(key); return '' }
-      }
+      await store.idleQueue()
+      if (store.unsent().length) return store.unsentMessage()
+      if (store.get().changed.length) return CHANGED
       if (store.decisionDraftError() || store.outcomeError()) return store.decisionDraftError() || store.outcomeError()
-      const shown = new Set(made.flatMap(entry => listed?.has(entry.key) && entry.itemId ? [entry.itemId] : []))
-      const look = without || store.get().host === 'off' ? undefined : { canvasRevisions, canvasItems: store.openIds(visitId).filter(id => listed?.has(id) || shown.has(id)) }
+      const look = store.get().host === 'off' ? undefined : { canvasRevisions, canvasItems: store.openIds(visitId) }
       // A decision without a canvas fails where it always did: in the workspace's own notice.
-      const quiet = !store.carried(visitId).length && !store.get().sheet
-      const result = await complete(option!, look).catch((caught: unknown) => { throw quiet ? new Error('') : caught })
+      const quiet = !store.carried(visitId).length
+      const result = await complete(option, look).catch((caught: unknown) => { throw quiet ? new Error('') : caught })
       if (result?.canvasChanged) {
         store.refuse(visitId, result.canvasChanged)
-        // The sheet names the pages itself.
-        return ask(key) && result.canvasChanged.length ? '' : result.error ?? ''
+        return result.error || CHANGED
       }
       if (result?.ok === false) return quiet ? '' : result.error || '決定沒有送出，請重試。'
       store.decided()
@@ -133,7 +130,7 @@ export function useCanvasDecision({ client, taskId, visitId, enabled, options, l
   useEffect(() => {
     if (!present || !active) return
     const decision = { visitId, choices, locked: lockedLook, busy: busyLook, error, feedback,
-      choose: (key: string | null) => live.current.press(key), send: (key: string, listed: ReadonlySet<string>) => live.current.press(key, listed), sendWithout: (key: string) => live.current.press(key, new Set(), true), addFeedback: (text: string) => live.current.addFeedback(text) }
+      choose: (key: string | null) => live.current.press(key), send: (key: string) => live.current.press(key), sendWithout: (key: string) => live.current.press(key), addFeedback: (text: string) => live.current.addFeedback(text) }
     own.current = decision
     store.setDecision(decision)
   }, [store, present, active, shown]) // eslint-disable-line react-hooks/exhaustive-deps

@@ -19,3 +19,6 @@ beforeEach(() => {
   } })
 })
 afterEach(async () => { await closeLocalForTests() })
+// jsdom has no canvas for Excalidraw: the view's tests draw on a stand-in.
+vi.mock('@excalidraw/excalidraw', () => import('./excalidraw-fake'))
+vi.mock('@excalidraw/excalidraw/index.css', () => ({}))

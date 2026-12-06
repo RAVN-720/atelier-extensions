@@ -83,3 +83,25 @@ Task pages of kind `blocks` (core `docs/page-blocks.md`): a layout (`longform`, 
 - Pictures are the stored copies the daemon keeps in the revision (`Img.image`), read with `canvas.asset`.
 - `view/preview/shoot.mjs` photographs every fixture page in dark and light through headless Chrome
   (`ATELIER_CHECKOUT=<core> node view/preview/shoot.mjs <out dir>`); the preview is not shipped.
+
+## 1.5.0
+
+A task's canvases are ordinary tabs (core `docs/review-canvas.md`, Canvas tab): `CanvasBoard` lays every page on one
+plane and takes comments only. Left drag pans with momentum, a pinch or the wheel zooms, a right click or a long press
+comments on a spot, a right drag or a long press and drag on a region. 「送給 agent」 posts the comment, its crop and a
+ref line to the task's step chat through the `stepMessage` host request and drops its item; unchecked it stays open
+and rides on the person's next decision. The task decision no longer opens a send sheet (removed): every exit carries
+the open items as listed. Chat, owner and matter hosts keep the viewer. The board asks the host to fill the panel with
+a `layout` event; older hosts size it to 320 px.
+
+## 1.6.0
+
+- A `diagram` block is an Excalidraw editor (`DiagramBlock.tsx`): its tools and shortcuts, zh-TW, the host's light
+  or dark theme. The page's steps and connections load as bound shapes and routed arrows (`connector` in
+  `diagram-model.ts`); after that the editor owns the drawing and saves it whole once it rests
+  (`taskPage.edit` op `{ kind: 'diagram', drawing }`, core limit 2000 elements / 160 KB). Loading, selection and
+  scrolling are not edits. Narrower than 700 px it is view-only; 全螢幕 edits at any width.
+- Pictures (`image`, `gallery`, `compare`) open full size on tap through the host's media viewer (`media.ts`).
+- A `compare` block switches between the drag slider and side by side (對照方式).
+- `view/bundle-options.mjs` holds the esbuild options the build and the preview share; it stubs Excalidraw's
+  mermaid import, fonts and locales other than en and zh-TW to stay under the 2 MiB script limit.
