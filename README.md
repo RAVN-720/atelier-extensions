@@ -112,5 +112,4 @@ npm run -s call -- extensions.trustSource '{"id":"<source>"}'
 
 ## Reviews
 
-Changes reach `main` by pull request with an approving review from the repository owner. Only the `dist`
-workflow writes `dist`.
+Only the `dist` workflow writes `dist`.
