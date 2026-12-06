@@ -2,7 +2,8 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { createRoot } from 'react-dom/client'
 import { bridge, hostRequest } from './bridge'
 import { HostCanvases, type PageTab } from './src/client/screens/canvas/HostCanvases'
-import { pageFull } from './src/client/screens/pages/TaskPage'
+import { pageFull } from './src/client/screens/pages/page-full'
+import { setMediaOpener } from './src/client/screens/pages/blocks/media'
 import { LooseWords, canvasCases } from './src/client/screens/canvas/TaskCanvases'
 import { useCanvasDecision } from './src/client/screens/canvas/useCanvasDecision'
 import { canvasStore } from './src/client/canvas/canvas-store'
@@ -16,6 +17,7 @@ const client = { connection: { url: '' }, watch: async () => {}, async call<T>(p
 } }
 let state: any = null
 const subscribers = new Set<() => void>()
+setMediaOpener(request => bridge.openMedia(request))
 bridge.onState((next: any) => { state = next; for (const fn of subscribers) fn() })
 const subscribe = (fn: () => void) => { subscribers.add(fn); return () => { subscribers.delete(fn) } }
 const output = { count: 0, decisions: {} as Record<string, unknown>, cases: {} as Record<string, number>, caseLinks: {} as Record<string, boolean>, pages: [] as PageTab[], pagesSettled: false }
@@ -70,7 +72,8 @@ function Review({ state }: { state: any }) {
   const host: CanvasHost = JSON.parse(state.params.host), store = canvasStore(client, host)
   const full = useCanvasState(store, value => value)
   const htmlFull = useSyncExternalStore(pageFull.subscribe, pageFull.get)
-  const expanded = !!full.view || !!full.sheet || full.voice || htmlFull
+  // A task's canvases are tabs with no viewer or sheet of their own.
+  const expanded = (host.kind !== 'task' && (!!full.view || !!full.sheet)) || full.voice || htmlFull
   useEffect(() => { void bridge.setExpanded(expanded).catch(() => {}) }, [expanded])
   useEffect(() => { output.count = full.host === 'off' ? 0 : full.list?.canvases.length ?? 0; publish() }, [full])
   return <><HostCanvases client={client} host={host} revision={state.revision} active={state.active} showList={state.params.showList !== 'false'}

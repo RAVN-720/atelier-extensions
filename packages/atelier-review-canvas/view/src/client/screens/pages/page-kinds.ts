@@ -1,5 +1,5 @@
 import { createContext } from 'react'
-import { CodeXml, FileText, FlaskConical, Images, Puzzle, ScrollText, type LucideIcon } from 'lucide-react'
+import { CodeXml, FileText, FlaskConical, Images, LayoutTemplate, Puzzle, ScrollText, type LucideIcon } from 'lucide-react'
 import type { CanvasDetail, CanvasSummary, TaskPageKind } from '../../../shared/contracts/canvas'
 import { isWaiting, roundItems, updatedPages } from '../../canvas/canvas-model'
 import { formatDecisionTime } from '../../../shared/stage-decision'
@@ -13,17 +13,18 @@ export const TaskPageHost = createContext<{ allowScripts: boolean }>({ allowScri
 
 /** Older daemons send no kind: their pages are canvases. */
 export const pageKind = (page: Pick<CanvasSummary, 'kind'>): TaskPageKind => page.kind ?? 'canvas'
-export type PageView = 'canvas' | 'doc' | 'html' | 'ext'
-export const pageView = (page: Pick<CanvasSummary, 'kind'>): PageView => { const kind = pageKind(page); return kind === 'canvas' || kind === 'doc' || kind === 'html' ? kind : 'ext' }
-/** The page id a doc, html or ext page is marked seen under. */
+export type PageView = 'canvas' | 'doc' | 'html' | 'blocks' | 'ext'
+export const pageView = (page: Pick<CanvasSummary, 'kind'>): PageView => { const kind = pageKind(page); return kind === 'canvas' || kind === 'doc' || kind === 'html' || kind === 'blocks' ? kind : 'ext' }
+/** The page id a doc, html, blocks or ext page is marked seen under. */
 export const BODY_PAGE = 'body'
 
-const KIND_LABEL: Record<PageView, string> = { canvas: '畫布', doc: '文件', html: 'HTML', ext: '擴充' }
+const KIND_LABEL: Record<PageView, string> = { canvas: '畫布', doc: '文件', html: 'HTML', blocks: '版面', ext: '擴充' }
 export const kindLabel = (page: Pick<CanvasSummary, 'kind'>) => KIND_LABEL[pageView(page)]
 export function pageIcon(page: Pick<CanvasSummary, 'kind' | 'key'>): LucideIcon {
   const view = pageView(page)
   if (view === 'canvas') return page.key === TEST_REPORT_KEY ? FlaskConical : Images
   if (view === 'doc') return page.key === SUMMARY_KEY ? ScrollText : FileText
+  if (view === 'blocks') return LayoutTemplate
   return view === 'html' ? CodeXml : Puzzle
 }
 
@@ -38,9 +39,10 @@ export const unreadReplies = (page: CanvasSummary, detail?: CanvasDetail) => (de
 /** Items an earlier round sent that wait on the person: reported, or still with the stage. */
 export const waitingItems = (page: CanvasSummary, detail?: CanvasDetail) => detail ? roundItems(detail).filter(({ item }) => isWaiting(item)).length : page.counts.sent + page.counts.done + page.counts.not_done
 
-/** The page bar's facts: `2 則新回覆 · 6 頁 · 第 2 版 · 上一輪的意見 3 · Agent UAT · 12/3` for a canvas, `Dev · 12/3 14:20` for the rest. */
+/** The page bar's facts: `2 則新回覆 · 6 頁 · 第 2 版 · 上一輪的意見 3 · Agent UAT · 12/3` for a canvas, `規格 · 第 3 版 · 12/3 14:20` for blocks, `Dev · 12/3 14:20` for the rest. */
 export function pageFacts(page: CanvasSummary, detail?: CanvasDetail): string {
   const view = pageView(page), date = new Date(page.updatedAt)
+  if (view === 'blocks') return [producerName(page), page.rev > 1 ? `第 ${page.rev} 版` : '', formatDecisionTime(page.updatedAt)].filter(Boolean).join(' · ')
   if (view !== 'canvas') return [producerName(page), formatDecisionTime(page.updatedAt)].filter(Boolean).join(' · ')
   const unread = unreadReplies(page, detail), waiting = waitingItems(page, detail)
   return [unread ? `${unread} 則新回覆` : '', `${page.pageCount} 頁`, page.rev > 1 ? `第 ${page.rev} 版` : '', waiting ? `上一輪的意見 ${waiting}` : '',

@@ -1,4 +1,4 @@
-/* 畫布: full-screen review of a task's pages, its send sheet and the panel's cards.
+/* 畫布: the full-screen viewer of chat, owner and matter canvases and the panel's cards (a task shows its canvases as tabs, pages.css).
    Extends the test report viewer's frame, colors and composer (test-report.css). */
 
 /* Status inks read on the viewer's plates in every month, light or dark. */
@@ -230,14 +230,6 @@
 
 .cv.cv-overlay { z-index: calc(var(--z-popover) + 12); background: none; transform: none; }
 .cv-scrim { position: absolute; inset: 0; border: 0; padding: 0; background: color-mix(in oklch, black 50%, transparent); cursor: default; }
-.cv-sheet { position: absolute; top: 40px; right: 24px; bottom: 24px; display: flex; flex-direction: column; gap: 12px; width: min(560px, calc(100% - 48px)); box-sizing: border-box; padding: 20px 24px; border-radius: 24px;
-  background: var(--trv-pop); box-shadow: inset 0 0 0 1px var(--trv-edge), var(--shadow-raised); transition: transform var(--t-med) var(--ease); }
-@starting-style { .cv-sheet { transform: translateX(32px); } }
-.cv-overlay[data-closing] > .cv-sheet { transform: translateX(32px); }
-.cv-sheet > header { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.cv-sheet h2 { margin: 0; font-size: var(--text-xl); font-weight: 650; }
-.cv-sheet h3 { margin: 8px 0 0; font-size: var(--text-sm); font-weight: 650; font-variant-numeric: tabular-nums; color: var(--trv-ink-2); }
-.cv-sheet-body { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; overflow-y: auto; overscroll-behavior: contain; }
 .cv-warn { display: flex; align-items: center; gap: 10px; padding: 8px 8px 8px 14px; border-radius: 16px; font-size: var(--text-sm); line-height: 1.5; color: var(--cv-butter); box-shadow: inset 0 0 0 1px var(--clay-butter); }
 .cv-warn > svg { flex: none; }
 .cv-warn > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
@@ -259,9 +251,6 @@
 .cv-x { flex: none; display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: var(--r-full); cursor: pointer; color: var(--trv-ink-2); background: none; transition: background-color var(--t-fast) var(--ease); }
 .cv-x:hover { color: var(--trv-ink); background: var(--trv-plate-hover); }
 .cv-p { margin: 0; font-size: var(--text-md); line-height: 1.6; white-space: pre-line; overflow-wrap: anywhere; }
-.cv-sheet > footer { flex: none; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 12px; }
-.cv-sheet > footer > button { height: 44px; padding: 0 22px; }
-.cv-sheet > footer > .cv-act { background: var(--trv-plate-hover); }
 
 /* ---- panel cards -------------------------------------------------------------------- */
 
@@ -319,8 +308,6 @@
   transition: transform 100ms var(--ease); }
 .cv-pill[data-main] { font-weight: 600; color: var(--hud-well-solid); background: var(--trv-ink); }
 .cv-pill:active { transform: scale(.97); }
-.cv-sheet-scrim { position: absolute; inset: 0; z-index: 4; border: 0; padding: 0; background: color-mix(in oklch, black 28%, transparent); transition: opacity var(--t-fast) var(--ease); }
-@starting-style { .cv-sheet-scrim { opacity: 0; } }
 .cv-psheet { position: absolute; right: 0; bottom: 0; left: 0; z-index: 5; display: flex; flex-direction: column; gap: 12px; max-height: 66%; box-sizing: border-box; padding: 0 12px max(16px, env(safe-area-inset-bottom)); border-radius: 24px 24px 0 0;
   background: var(--trv-pop); box-shadow: inset 0 1px 0 var(--trv-edge), var(--shadow-raised); }
 /* Room below for a pull past the top edge. */
@@ -343,12 +330,6 @@
 .cv-pwrite[hidden] { display: none; }
 
 @media (max-width: 719px) {
-  .cv-sheet { top: auto; right: 0; bottom: 0; width: 100%; max-height: calc(var(--mobile-viewport-height, 100dvh) - 48px); padding: 16px 16px max(16px, env(safe-area-inset-bottom)); border-radius: 24px 24px 0 0; }
-  @starting-style { .cv-sheet { transform: translateY(48px); } }
-  .cv-overlay[data-closing] > .cv-sheet { transform: translateY(48px); }
-  .cv-sheet > footer > button { flex: 1 1 auto; height: 48px; font-size: var(--text-md); }
-  .cv-sheet > footer[data-many] { flex-direction: column; flex-wrap: nowrap; }
-  .cv-sheet > footer[data-many] > button { flex: none; width: 100%; }
   .cv-x { width: var(--touch-target); height: var(--touch-target); margin: -8px -8px -8px 0; }
   .cv .test-report-note-actions > button { width: var(--touch-target); height: var(--touch-target); }
 }
@@ -364,8 +345,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .cv-sheet, .cv-overlay[data-closing] > .cv-sheet, .cv-menu { transform: none; transition: opacity var(--t-fast) linear; }
-  @starting-style { .cv-sheet { transform: none; } }
   .cv-menu { transform: translateX(-50%); }
   .cv-history > svg, .cv-thumb > .cv-face, .cv-dots > i, .cv-pill, .cv-answer, .cv-opt, .cv-act { transition: none; }
 }

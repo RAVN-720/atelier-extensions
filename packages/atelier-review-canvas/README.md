@@ -59,3 +59,49 @@ appearance remain unverified under this task's static-only acceptance.
 The vendored core contracts in `view/src/shared` follow the core rename of the
 user owner (owner scope `user`, `user_*` metric keys and run kinds, usage kind
 `user_chat`, `owners.userDay`). The built entry and view are unchanged.
+
+## 1.4.0
+
+Task pages of kind `blocks` (core `docs/page-blocks.md`): a layout (`longform`, `dashboard`, `slides`,
+`columns`) of typed blocks, drawn by `view/src/client/screens/pages/blocks/` in the app's tokens only.
+
+- Layouts switch on the page's own width: the long-form table of contents from 960 px; dashboard spans,
+  aligned columns and the diagram editor from 700 px (below it blocks stack, columns become cards and a
+  diagram is view-only). Slides scale a 960×540 slide to the room and open large with 全螢幕.
+- Chart series and the info hue are `--page-series-1..4` and `--page-info` in `blocks.css`, built from
+  existing tokens; a theme overrides those variables. An `ext:<extId>/<name>` block shows its `data`
+  in the generic output view.
+- The person writes through three procedures the view's manifest now lists: `taskPage.edit` (a checklist
+  tick, or the whole diagram after each completed gesture, on the newest revision known; a `changed`
+  answer re-reads the page and replays the pending operations, naming the ones that no longer apply; a
+  refused save is dropped and the diagram goes back to what was saved), `taskPage.answer` (an `ask`
+  choice with the question and label `seen`; an unposted message is offered again) and
+  `taskPage.sendEdits` (交給 agent; offered for local edits or the host's `handover` count). Only a write
+  that made the next revision itself moves other diagrams forward; any other answer waits for the read.
+  Writes show at once and are keyed for retries (`page-edits.ts`). A diagram holds at most 200 steps and
+  400 connections.
+- Pictures are the stored copies the daemon keeps in the revision (`Img.image`), read with `canvas.asset`.
+- `view/preview/shoot.mjs` photographs every fixture page in dark and light through headless Chrome
+  (`ATELIER_CHECKOUT=<core> node view/preview/shoot.mjs <out dir>`); the preview is not shipped.
+
+## 1.5.0
+
+A task's canvases are ordinary tabs (core `docs/review-canvas.md`, Canvas tab): `CanvasBoard` lays every page on one
+plane and takes comments only. Left drag pans with momentum, a pinch or the wheel zooms, a right click or a long press
+comments on a spot, a right drag or a long press and drag on a region. 「送給 agent」 posts the comment, its crop and a
+ref line to the task's step chat through the `stepMessage` host request and drops its item; unchecked it stays open
+and rides on the person's next decision. The task decision no longer opens a send sheet (removed): every exit carries
+the open items as listed. Chat, owner and matter hosts keep the viewer. The board asks the host to fill the panel with
+a `layout` event; older hosts size it to 320 px.
+
+## 1.6.0
+
+- A `diagram` block is an Excalidraw editor (`DiagramBlock.tsx`): its tools and shortcuts, zh-TW, the host's light
+  or dark theme. The page's steps and connections load as bound shapes and routed arrows (`connector` in
+  `diagram-model.ts`); after that the editor owns the drawing and saves it whole once it rests
+  (`taskPage.edit` op `{ kind: 'diagram', drawing }`, core limit 2000 elements / 160 KB). Loading, selection and
+  scrolling are not edits. Narrower than 700 px it is view-only; 全螢幕 edits at any width.
+- Pictures (`image`, `gallery`, `compare`) open full size on tap through the host's media viewer (`media.ts`).
+- A `compare` block switches between the drag slider and side by side (對照方式).
+- `view/bundle-options.mjs` holds the esbuild options the build and the preview share; it stubs Excalidraw's
+  mermaid import, fonts and locales other than en and zh-TW to stay under the 2 MiB script limit.

@@ -32,7 +32,6 @@ src/client/screens/canvas/CanvasPageRail.tsx
 src/client/screens/canvas/CanvasProposals.tsx
 src/client/screens/canvas/CanvasReview.test.tsx
 src/client/screens/canvas/CanvasRound.tsx
-src/client/screens/canvas/CanvasSendSheet.tsx
 src/client/screens/canvas/CanvasShot.tsx
 src/client/screens/canvas/CanvasStage.tsx
 src/client/screens/canvas/CanvasSurface.tsx
@@ -128,6 +127,7 @@ src/shared/localized-text.ts
 src/shared/model-runtime.ts
 src/shared/model-settings.ts
 src/shared/owner-mentions.ts
+src/shared/page-blocks.ts
 src/shared/prompt-keys.ts
 src/shared/provider-accounts.ts
 src/shared/quota-reset.ts

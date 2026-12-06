@@ -101,3 +101,29 @@ export async function prepareScreenNotes(client: WorkspaceClient, report: TestRe
   }
   return { block: feedbackBlock(groups, figures), attachments, sent: groups.flatMap(group => group.comments) }
 }
+
+/**
+ * The part of a picture a canvas comment is about, as a PNG: a region with a margin around it, or a
+ * spot with the area around it, the region outlined or the spot marked. Coordinates are 0..1 of the picture.
+ */
+export async function renderCrop(src: string, shape: { kind: 'region'; rect: { x: number; y: number; w: number; h: number } } | { kind: 'point'; x: number; y: number }): Promise<Blob> {
+  const image = await decode(src)
+  const W = image.naturalWidth || 1, H = image.naturalHeight || 1
+  const box = shape.kind === 'region' ? { x: shape.rect.x * W, y: shape.rect.y * H, w: shape.rect.w * W, h: shape.rect.h * H } : { x: shape.x * W, y: shape.y * H, w: 0, h: 0 }
+  // At least a readable patch around a spot; a region gets a fifth of its size on each side.
+  const width = Math.min(W, Math.max(box.w * 1.4, Math.min(W, 560))), height = Math.min(H, Math.max(box.h * 1.4, Math.min(H, 360)))
+  const left = Math.min(Math.max(0, box.x + box.w / 2 - width / 2), W - width), top = Math.min(Math.max(0, box.y + box.h / 2 - height / 2), H - height)
+  const scale = Math.min(1, MAX_EDGE / Math.max(width, height))
+  const canvas = document.createElement('canvas')
+  canvas.width = Math.max(1, Math.round(width * scale)); canvas.height = Math.max(1, Math.round(height * scale))
+  const context = canvas.getContext('2d')
+  if (!context) throw new Error('無法產生附圖')
+  context.drawImage(image, left, top, width, height, 0, 0, canvas.width, canvas.height)
+  const butter = cssColor('--clay-butter', '#e3c27d', context)
+  context.strokeStyle = butter; context.fillStyle = butter
+  const line = Math.max(2, Math.round(Math.min(canvas.width, 1600) * 0.004))
+  context.lineWidth = line
+  if (shape.kind === 'region') context.strokeRect((box.x - left) * scale, (box.y - top) * scale, box.w * scale, box.h * scale)
+  else { context.beginPath(); context.arc((box.x - left) * scale, (box.y - top) * scale, line * 3, 0, Math.PI * 2); context.fill() }
+  return new Promise((resolve, reject) => canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error('無法產生附圖')), 'image/png'))
+}
