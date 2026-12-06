@@ -36,8 +36,9 @@ index.json                {"extensions": ["<id>", ...]}, sorted; SDK and managed
 3. Set `files` to the runtime files only: the entry, built view assets and `README.md`. Sources, tests and configs stay out.
 4. For SDK types, add `"@atelier/extension-sdk": "file:../../vendor/atelier-extension-sdk-<version>.tgz"` to
    `devDependencies`. Type-only imports do not ship the SDK.
-5. Add `build` and `test` scripts. `test` runs without an Atelier core checkout; suites that load core modules or fixtures
-   are `test:integration` (or `test:view`) and CI does not run them. Bundle every npm dependency into the shipped files:
+5. Add `build` and `test` scripts. `test` passes without an Atelier core checkout; suites that load core modules or fixtures
+   are `test:integration` (or `test:view`) and CI does not run them. `test` may also run such a suite when `ATELIER_CHECKOUT`
+   is set, as `atelier-review-canvas` does with its view suite. Bundle every npm dependency into the shipped files:
    shipped code may load only `node:` builtins (`require("node:fs")`, not `require("fs")`) and files inside its own package.
 6. From the repository root:
 

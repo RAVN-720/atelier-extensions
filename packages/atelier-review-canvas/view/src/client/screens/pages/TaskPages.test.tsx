@@ -78,7 +78,8 @@ describe('task pages', () => {
     expect(await within(screen.getByRole('tabpanel')).findByText('檔案內容')).toBeVisible()
   })
 
-  it('names new replies and the last round\'s waiting items on a canvas, with an attention dot on its tab, and failures on the test report\'s tab', async () => {
+  // A canvas tab is a board since 1.5.0: what changed is on its tab; the panel has no facts bar.
+  it('names new replies on a canvas\'s tab with an attention dot, and failures on the test report\'s tab', async () => {
     const replied = thread(1, 'p-1', '標題用「建立」', 'done', { seenAt: 1 })
     replied.messages.push({ id: 'agent-1', threadId: replied.id, author: { kind: 'agent' }, body: '改好了', createdAt: 5, editedAt: null })
     const canvas = secondRound({ decisionVisitId: merge.stage.visitId, producer: { nodeId: 'uat', name: 'Agent UAT' }, threads: [replied, ...secondRound().threads.slice(1)] })
@@ -87,7 +88,6 @@ describe('task pages', () => {
     await waitFor(() => expect(selected()).toHaveAccessibleName('測試結果 1 失敗'))
     await waitFor(() => expect(selected()).toHaveAccessibleDescription('1 則新回覆'))
     expect(selected().querySelector('.task-tab-dot')).toHaveAttribute('data-tone', 'attention')
-    expect(await within(screen.getByRole('tabpanel')).findByText(/^1 則新回覆 · 3 頁 · 第 2 版 · 上一輪的意見 3 · Agent UAT/)).toBeVisible()
   })
 
   it('shows a doc page the send sheet asks for in its tab', async () => {

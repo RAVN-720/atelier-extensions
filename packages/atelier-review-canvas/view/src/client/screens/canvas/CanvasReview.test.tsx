@@ -11,9 +11,11 @@ import { canvasStore, resetCanvasStoresForTests } from '../../canvas/canvas-stor
 import { resetCanvasImagesForTests } from '../../canvas/canvas-images'
 import { canvasHost, groupedDoc, repaint, sourceCanvas, reviewCanvas, reviewDoc, secondRound, thread, type CanvasHost } from '../../test-fixtures/review-canvas'
 import { regroup, type MockCanvas } from '../../canvas/canvas-mock'
-import { CallError, type WorkspaceAction } from '../../transport'
+import type { WorkspaceAction } from '../../transport'
 import { resetScreenCommentsForTest, useScreenComments } from '../screen-comment-store'
 import { TaskDetail } from '@atelier-host/src/client/screens/WorkDetail'
+import type { CanvasHost as Host } from '../../../shared/contracts/canvas'
+import { HostCanvases } from './HostCanvases'
 
 vi.mock('../../canvas/canvas-crop', () => ({ uploadCrop: vi.fn(async () => null) }))
 vi.mock('../screen-comment-send', async original => ({ ...await original<typeof import('../screen-comment-send')>(), prepareScreenNotes: vi.fn(async (_client: unknown, _report: unknown, sent: unknown) => ({ block: '畫面意見', attachments: ['/store/note.png'], sent })) }))
@@ -40,7 +42,7 @@ const merge = mergeTestReport({ structured: true })
 const report = stageReviewContent(merge).testReport!
 const taskId = merge.task.id, visit = merge.stage.visitId
 /** The merge decision's task, its canvases answered by the mock (whose task is this one). */
-function setup(canvases: MockCanvas[] = [reviewCanvas()], arrange: (host: CanvasHost) => void = () => {}): CanvasHost & { action: ReturnType<typeof vi.fn>; view: ReturnType<typeof render>; refresh: () => Promise<void>; store: () => ReturnType<typeof canvasStore> } {
+function taskSetup(canvases: MockCanvas[] = [reviewCanvas()], arrange: (host: CanvasHost) => void = () => {}): CanvasHost & { action: ReturnType<typeof vi.fn>; view: ReturnType<typeof render>; refresh: () => Promise<void>; store: () => ReturnType<typeof canvasStore> } {
   for (const canvas of canvases) if (canvas.decisionVisitId === 'visit') {
     canvas.decisionVisitId = visit
     canvas.revisions = canvas.revisions.map(revision => revision.visitId === 'visit' ? { ...revision, visitId: visit, recordId: report.recordId! } : revision)
@@ -56,11 +58,29 @@ function setup(canvases: MockCanvas[] = [reviewCanvas()], arrange: (host: Canvas
   const view = render(element())
   return { ...host, action, view, store: () => canvasStore(host.client, taskId), refresh: async () => { sampledAt++; await act(async () => { view.rerender(element()); await canvasStore(host.client, taskId).reread() }) } }
 }
-/** A canvas is a page of the task: its tab, then 全螢幕. */
+// Since 1.5.0 a task's canvases are comment-only board tabs with no viewer or send sheet. Chat, owner and matter canvases
+// keep the viewer, so the viewer's cases run on a chat; what a task decision does is in canvas-decision-screen.test.tsx.
+const CHAT: Host = { kind: 'chat', id: 'chat-1' }
+type ChatHost = CanvasHost & { view: ReturnType<typeof render>; refresh: () => Promise<void>; store: () => ReturnType<typeof canvasStore> }
+/** A chat's canvases in the viewer, answered by the mock. */
+function setup(canvases: MockCanvas[] = [reviewCanvas()], arrange: (host: CanvasHost) => void = () => {}): ChatHost {
+  for (const canvas of canvases) Object.assign(canvas, { host: CHAT, decisionVisitId: null })
+  const host = canvasHost(canvases, path => path === 'task.readOutputFile' ? { path: '', name: 'shot.png', size: 4, kind: 'image', mimeType: 'image/png', dataBase64: 'AAAA' } : null)
+  arrange(host)
+  let revision = 1
+  const element = () => <HostCanvases client={host.client} host={CHAT} revision={revision}/>
+  const view = render(element())
+  const store = () => canvasStore(host.client, CHAT)
+  return { ...host, view, store, refresh: async () => { revision++; await act(async () => { view.rerender(element()); await store().reread() }) } }
+}
+/** A chat's canvas card opens the viewer. */
 async function card(title = '測試結果') {
-  const tab = await screen.findByRole('tab', { name: new RegExp(`^${title}`) })
-  if (tab.getAttribute('aria-selected') !== 'true') fireEvent.click(tab)
-  return within(document.getElementById(tab.getAttribute('aria-controls')!)!).findByRole('button', { name: '全螢幕' })
+  return within(await screen.findByRole('region', { name: '畫布' })).findByRole('button', { name: new RegExp(`^${title}`) })
+}
+/** A decision press as a task's card makes it (useCanvasDecision): the store's gates, then the work that would complete the stage. */
+function decider(host: ChatHost) {
+  const work = vi.fn(async () => '')
+  return { work, press: () => act(async () => { await host.store().press('visit', work) }) }
 }
 async function openViewer(title?: string) {
   fireEvent.click(await card(title))
@@ -248,72 +268,108 @@ describe('the last round', () => {
     await waitFor(() => expect(threadsOf(host)[1].items.map(item => item.state)).toEqual(['reopened', 'open']))
     expect(host.calls('canvas.reopenItem')).toMatchObject([{ itemId: 'i2', body: '先拿掉結束日期' }])
     expect(within(list).getByRole('img', { name: '還要改' })).toBeInTheDocument()
-    // A step that reported nothing: the waiting decision still answers.
-    fireEvent.click(within(viewer).getByRole('button', { name: '可以' }))
-    await waitFor(() => expect(threadsOf(host)[2].items[0].state).toBe('verified'))
+    // A step that reported nothing is answered in a task decision's round; a chat has no decision, so it waits.
+    expect(within(viewer).getByRole('region', { name: '你當時看到的' })).toHaveTextContent('出價要顯示原值')
+    expect(within(viewer).queryByRole('button', { name: '可以' })).toBeNull()
+    expect(threadsOf(host)[2].items[0].state).toBe('sent')
   })
 
 })
 
-describe('the decision', () => {
-  const back = () => screen.findByRole('button', { name: /^退回審查 · \d+ 項/ })
-  it('sends back first while items wait: the sheet lists them all, 拿掉 takes one out, and the revisions looked at go along', async () => {
-    const host = setup([reviewCanvas({ threads: [thread(1, 'p-1', '太擠'), thread(2, 'p-2', '字太小')] }), reviewCanvas({ id: 'c2', key: 'design', title: '設計', threads: [{ ...thread(1, 'p-1', '補一張圖'), id: 'dt', items: [{ ...thread(1, 'p-1', '補一張圖').items[0], id: 'di', threadId: 'dt' }] }] })])
-    const option = await back()
-    expect(option).toHaveTextContent('退回審查 · 3 項')
+// A task decision since 1.5.0: no send sheet asks first, every exit carries the open items as they are, and what holds a
+// press says why in the card (useCanvasDecision). The sheet's own cases (listing, 拿掉, 看更新, 不帶畫布意見送出, refused or
+// locked choices in the sheet, its rows' actions) went with it; the daemon's refusals are in canvas-decision-screen.test.tsx.
+describe('a task decision', () => {
+  const back = () => screen.findByRole('button', { name: /^退回審查/ })
+  const ready = async (button: HTMLElement) => { await waitFor(() => expect(button).not.toHaveAttribute('aria-disabled')); return button }
+  const click = (element: HTMLElement) => act(async () => { fireEvent.click(element); await new Promise(resolve => setTimeout(resolve, 5)) })
+  const merged = async () => ready(await screen.findByRole('button', { name: /^已合併/ }))
+  const words = (pageId: string, text: string): CanvasDraft => ({ id: `draft-${pageId}`, slot: pageSlot(pageId), text, target: { kind: 'new', anchor: pageAnchor(pageId), anchorRev: 1, image: null }, live: true })
+  const type = (host: ReturnType<typeof taskSetup>, pageId: string, text: string) => act(() => { const { slot, target } = words(pageId, text); host.store().type('c1', slot, target, text) })
+  const detailRead = (host: ReturnType<typeof taskSetup>) => waitFor(() => expect(host.store().get().details.c1).toBeTruthy())
+  const decided = (host: ReturnType<typeof taskSetup>) => host.action.mock.calls.filter(([path]) => path === 'task.completeStage').map(([, input]) => input as Record<string, unknown>)
+
+  it('every exit carries the open items of every canvas as they are, with the feedback', async () => {
+    const host = taskSetup([reviewCanvas({ threads: [thread(1, 'p-1', '太擠'), thread(2, 'p-2', '字太小')] }), reviewCanvas({ id: 'c2', key: 'design', title: '設計', threads: [{ ...thread(1, 'p-1', '補一張圖'), id: 'dt', items: [{ ...thread(1, 'p-1', '補一張圖').items[0], id: 'di', threadId: 'dt' }] }] })])
+    const option = await ready(await back())
     expect(option).toHaveAttribute('data-tone', 'primary')
-    await waitFor(() => expect(option).not.toHaveAttribute('aria-disabled'))
     fireEvent.change(screen.getByRole('textbox', { name: '補充回饋' }), { target: { value: '其他都可以' } })
-    await act(async () => { fireEvent.click(option) })
-    const sheet = await screen.findByRole('dialog', { name: '退回審查' })
-    expect(await within(sheet).findByRole('heading', { name: '要改 3 項' })).toBeInTheDocument()
-    expect(within(sheet).getByText('測試結果 · 修改貨架分組')).toBeInTheDocument()
-    expect(within(sheet).getByText('其他都可以')).toBeInTheDocument()
-    fireEvent.click(within(sheet).getByRole('button', { name: '拿掉意見 2' }))
-    expect(within(sheet).getByRole('heading', { name: '要改 2 項' })).toBeInTheDocument()
-    expect(within(sheet).getByRole('button', { name: '放回意見 2' })).toBeInTheDocument()
+    await click(option)
+    await waitFor(() => expect(host.action).toHaveBeenCalledWith('task.completeStage', { taskId, visitId: visit, condition: 'return_to_review', feedback: '其他都可以', canvasRevisions: { c1: 1, c2: 1 }, canvasItems: ['i1', 'i2', 'di'] }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(host.mock.canvases.map(canvas => canvas.threads.map(entry => entry.items[0].state))).toEqual([['sent', 'sent'], ['sent']])
+    await waitFor(() => expect(screen.getByRole('textbox', { name: '補充回饋' })).toHaveValue(''))
+  })
+
+  it('a recording on the canvas holds the decision until its words are in', async () => {
+    const host = taskSetup([reviewCanvas({ threads: [thread(1, 'p-1', '太擠')] })]); await detailRead(host)
+    act(() => host.store().setVoice(true))
+    await click(await merged())
+    await waitFor(() => expect(host.store().get().press.error).toBe('錄音正在變成文字，請稍等一下再送出。'))
     expect(host.action).not.toHaveBeenCalled()
-    await act(async () => { fireEvent.click(within(sheet).getByRole('button', { name: '退回審查' })) })
-    await waitFor(() => expect(host.action).toHaveBeenCalledWith('task.completeStage', { taskId, visitId: visit, condition: 'return_to_review', feedback: '其他都可以', canvasRevisions: { c1: 1, c2: 1 }, canvasItems: ['i1', 'di'] }))
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-    expect(host.mock.canvases.map(canvas => canvas.threads.map(entry => entry.items[0].state))).toEqual([['sent', 'dropped'], ['sent']])
-    expect(screen.getByRole('textbox', { name: '補充回饋' })).toHaveValue('')
+    act(() => host.store().setVoice(false))
+    await click(await merged())
+    await waitFor(() => expect(threadsOf(host)[0].items[0].state).toBe('sent'))
   })
 
-  it('a changed canvas sends nothing, names the pages and keeps everything until one was looked at', async () => {
-    const host = setup([reviewCanvas({ threads: [thread(1, 'p-1', '太擠')] })])
-    const option = await back()
-    await waitFor(() => expect(option).not.toHaveAttribute('aria-disabled'))
-    await openViewer(); key('Escape'); await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-    fireEvent.change(screen.getByRole('textbox', { name: '補充回饋' }), { target: { value: '其他都可以' } })
-    host.mock.publish('c1', repaint('p-2'))
-    await act(async () => { fireEvent.click(option) })
-    const sheet = await screen.findByRole('dialog', { name: '退回審查' })
-    await act(async () => { fireEvent.click(within(sheet).getByRole('button', { name: '退回審查' })) })
-    expect(await within(sheet).findByText(/你看過之後「測試結果」第 2 頁更新了/)).toBeInTheDocument()
-    expect(within(sheet).getByRole('button', { name: '退回審查' })).toBeDisabled()
-    expect(within(sheet).getByText('太擠')).toBeInTheDocument()
-    expect(threadsOf(host)[0].items[0].state).toBe('open')
-    expect(screen.getByRole('textbox', { name: '補充回饋', hidden: true })).toHaveValue('其他都可以')
-    await act(async () => { fireEvent.click(within(sheet).getByRole('button', { name: '看更新' })) })
-    const viewer = await screen.findByRole('dialog', { name: '測試結果：修改貨架分組' })
-    await waitFor(() => expect(host.store().get().changed).toEqual([]))
-    await act(async () => { fireEvent.click(within(viewer).getByRole('button', { name: /^退回審查/ })) })
-    const again = await screen.findByRole('dialog', { name: '退回審查' })
-    await act(async () => { fireEvent.click(within(again).getByRole('button', { name: '退回審查' })) })
-    await waitFor(() => expect(host.action).toHaveBeenLastCalledWith('task.completeStage', expect.objectContaining({ feedback: '其他都可以', canvasRevisions: { c1: 2 } })))
-    expect(threadsOf(host)[0].items[0].state).toBe('sent')
+  it('text left from before is never posted unasked and holds the decision', async () => {
+    vi.stubGlobal('indexedDB', indexedDB); vi.stubGlobal('IDBKeyRange', IDBKeyRange)
+    const host = taskSetup([reviewCanvas()], created => {
+      const key = (id: string) => [JSON.stringify([created.client.connection.url, taskId]), 'c1', id]
+      void writeLocal(['p-1', 'p-2'].map(page => ({ key: key(`draft-${page}`), row: { canvasId: 'c1', draft: { id: `draft-${page}`, slot: pageSlot(page), text: `上次 ${page}`, target: words(page, '').target } } })), [])
+    })
+    await detailRead(host); await waitFor(() => expect(host.store().unsent()).toHaveLength(2))
+    await click(await merged())
+    await waitFor(() => expect(host.store().get().press.error).toMatch(/^有 2 則意見沒有送到主機/))
+    expect(host.action).not.toHaveBeenCalled()
+    expect(threadsOf(host)).toEqual([])
+    host.view.unmount(); await new Promise(resolve => setTimeout(resolve, 20))
+    expect(threadsOf(host)).toEqual([])
   })
 
+  it('deciding takes the old report viewer\'s comments, the one being typed too, to the canvas that appeared meanwhile', async () => {
+    const host = taskSetup([]); await host.refresh()
+    const row = await waitFor(() => { const found = document.querySelector<HTMLElement>('[data-test-case="case-1"]'); if (!found) throw new Error('row not shown yet'); return found })
+    fireEvent.click(row)
+    const viewer = await screen.findByRole('dialog', { name: /^測試案例/ })
+    fireEvent.change(within(viewer).getByRole('textbox'), { target: { value: '已經加入的' } }); fireEvent.keyDown(within(viewer).getByRole('textbox'), { key: 'Enter' })
+    host.mock.canvases.push(reviewCanvas({ decisionVisitId: visit, revisions: [{ rev: 1, visitId: visit, recordId: report.recordId!, createdAt: 1 }] }))
+    host.mock.publish('c1', doc => doc); await host.refresh(); await detailRead(host)
+    await act(async () => { host.store().get().decision!.choose('return_to_review'); await new Promise(resolve => setTimeout(resolve, 5)) })
+    await waitFor(() => expect(threadsOf(host).map(entry => entry.messages[0].body)).toEqual(['已經加入的']))
+    await waitFor(() => expect(decided(host)).toEqual([expect.objectContaining({ condition: 'return_to_review', canvasItems: [threadsOf(host)[0].items[0].id] })]))
+  })
+
+  it('the host switching canvases off leaves the words on the panel, and they can go with the feedback', async () => {
+    const host = taskSetup(); await detailRead(host)
+    host.mock.off = true; type(host, 'p-1', '寫到一半'); act(() => { host.store().settleTyped() })
+    await waitFor(() => expect(host.store().unsent()[0]?.error).toBe('畫布已關閉。'))
+    await host.refresh()
+    const loose = within(await screen.findByRole('region', { name: '其他意見' }))
+    await click(await merged())
+    expect(host.action).not.toHaveBeenCalled()
+    await click(loose.getByRole('button', { name: '放進補充回饋' }))
+    expect(screen.getByRole('textbox', { name: '補充回饋' })).toHaveValue('寫到一半')
+    await click(await merged())
+    await waitFor(() => expect(host.action).toHaveBeenCalledWith('task.completeStage', { taskId, visitId: visit, condition: 'merged', feedback: '寫到一半', ...NOTHING_SEEN }))
+  })
+
+  it('two presses before the screen follows send once', async () => {
+    const host = taskSetup(); await detailRead(host)
+    const option = await merged()
+    await act(async () => { fireEvent.click(option); fireEvent.click(option); await new Promise(resolve => setTimeout(resolve, 30)) })
+    await waitFor(() => expect(host.store().get().press.busy).toBe(false))
+    expect(host.action).toHaveBeenCalledTimes(1)
+  })
 })
 
-describe('the panel', () => {
-
+describe('the task panel', () => {
   it('a case without a page opens the report viewer, which then takes no local comments', async () => {
-    setup()
-    await card()
-    const row = await waitFor(() => { const found = document.querySelector<HTMLElement>('[data-test-case="case-5"]'); if (!found) throw new Error('row not shown yet'); return found })
+    const host = taskSetup()
+    // The rows are drawn again once the canvas is read: click the one on screen then.
+    await waitFor(() => expect(host.store().get().details.c1).toBeTruthy())
     await waitFor(() => expect(screen.queryByRole('button', { name: /畫面意見/ })).toBeNull())
+    const row = await waitFor(() => { const found = document.querySelector<HTMLElement>('[data-test-case="case-5"]'); if (!found) throw new Error('row not shown yet'); return found })
     fireEvent.click(row)
     const viewer = await screen.findByRole('dialog', { name: /^測試案例/ })
     expect(within(viewer).queryByRole('textbox')).toBeNull()
@@ -342,221 +398,31 @@ describe('the panel', () => {
   })
 })
 
-describe('every word is accounted for', () => {
-  const back = () => screen.findByRole('button', { name: /^退回審查/ })
-  const ready = async (button: HTMLElement) => { await waitFor(() => expect(button).not.toHaveAttribute('aria-disabled')); return button }
-  const click = (element: HTMLElement) => act(async () => { fireEvent.click(element); await new Promise(resolve => setTimeout(resolve, 5)) })
-  const merged = async () => ready(await screen.findByRole('button', { name: /^已合併/ }))
-  const words = (pageId: string, text: string): CanvasDraft => ({ id: `draft-${pageId}`, slot: pageSlot(pageId), text, target: { kind: 'new', anchor: pageAnchor(pageId), anchorRev: 1, image: null }, live: true })
-  const type = (host: ReturnType<typeof setup>, pageId: string, text: string) => act(() => { const { slot, target } = words(pageId, text); host.store().type('c1', slot, target, text) })
-  const detailRead = (host: ReturnType<typeof setup>) => waitFor(() => expect(host.store().get().details.c1).toBeTruthy())
-  const inSheet = async (name = '退回審查') => within(await screen.findByRole('dialog', { name }))
-  const local = async (host: CanvasHost, comments: Array<{ id: string; caseId?: string }>) => {
-    let api!: ReturnType<typeof useScreenComments>
-    function Seed() { api = useScreenComments(host.client, taskId, visit); return null }
-    const seed = render(<Seed/>)
-    await waitFor(() => expect(api.ready).toBe(true))
-    act(() => comments.forEach(({ id, caseId = 'case-1' }, index) => api.add({ id, caseId, side: 'after', shape: { kind: 'point', point: { x: 0.5, y: 0.5 } }, text: `舊意見${id}`, createdAt: index })))
-    seed.unmount()
-    return () => api.current().map(comment => comment.id)
+describe('one chat in two places', () => {
+  const both = async () => {
+    const canvases = [reviewCanvas({ threads: [thread(1, 'p-1', '太擠')] })]
+    for (const canvas of canvases) Object.assign(canvas, { host: CHAT, decisionVisitId: null })
+    const host = canvasHost(canvases), store = canvasStore(host.client, CHAT)
+    const place = (active: boolean) => <HostCanvases client={host.client} host={CHAT} active={active}/>
+    // A panel stays mounted under a full page, as in WorkspacePanel.
+    const page = (panel: boolean, full: boolean) => <><div data-testid="panel" inert={full || undefined}>{panel && place(!full)}</div><div data-testid="full">{full && place(true)}</div></>
+    const view = render(page(true, true))
+    await waitFor(() => expect(store.get().details.c1).toBeTruthy())
+    return { host, store, show: (panel: boolean, full: boolean) => act(async () => { view.rerender(page(panel, full)); await new Promise(resolve => setTimeout(resolve, 5)) }) }
   }
+  // The viewer is drawn over the page, outside either place: count them all.
+  const opened = () => document.querySelectorAll('.test-report-viewer.cv:not(.cv-overlay)').length
 
-  const offline = new CallError('連線逾時，稍後會重新連線。', false)
-  const decided = (host: ReturnType<typeof setup>) => host.action.mock.calls.filter(([path]) => path === 'task.completeStage').map(([, input]) => input as Record<string, unknown>)
-
-  it('a canvas the person never saw refuses; when it cannot be read the sheet says why, can try again, or go without it', async () => {
-    const host = setup([reviewCanvas({ threads: [thread(1, 'p-1', '昨天寫的')] })], created => created.fail.set('canvas.list', offline))
-    await click(await ready(await back()))
-    const sheet = await inSheet()
-    expect(decided(host)).toEqual([expect.objectContaining(NOTHING_SEEN)])
-    expect(threadsOf(host)[0].items[0].state).toBe('open')
-    expect(await sheet.findByText(/讀不到畫布：連線逾時/)).toBeInTheDocument()
-    expect(sheet.getByText('意見會留在畫布上')).toBeInTheDocument()
-    expect(sheet.getByRole('button', { name: '退回審查' })).toBeDisabled()
-    await click(sheet.getByRole('button', { name: '重試' }))
-    expect(sheet.getByRole('button', { name: '不帶畫布意見送出' })).toBeEnabled()
-    await click(sheet.getByRole('button', { name: '不帶畫布意見送出' }))
-    await waitFor(() => expect(decided(host)).toHaveLength(2))
-    expect(decided(host)[1]).toEqual({ taskId, visitId: visit, condition: 'return_to_review', feedback: '' })
-    expect(threadsOf(host)[0].items[0].state).toBe('open')
+  it('one viewer, of the one on top; the panel has it again once the full page closes', async () => {
+    const s = await both()
+    act(() => s.store.openView({ canvasId: 'c1', pageId: null, mode: 'auto', from: null }))
+    await waitFor(() => expect(opened()).toBe(1))
+    await s.show(true, false)
+    expect(s.store.get()).toMatchObject({ view: null })
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    act(() => s.store.openView({ canvasId: 'c1', pageId: null, mode: 'auto', from: null }))
+    await waitFor(() => expect(opened()).toBe(1))
   })
-
-  it('what the sheet shows is never blanked by reading it again, and a refused decision that cannot be read again has the same way out', async () => {
-    const host = setup([reviewCanvas({ threads: [thread(1, 'p-1', '太擠')] })]); await detailRead(host)
-    await click(await ready(await back()))
-    const sheet = await inSheet()
-    host.mock.call('canvas.comment', { id: 'x', messageId: 'xm', itemId: 'xi', canvasId: 'c1', anchor: pageAnchor('p-1'), anchorRev: 1, body: '手機剛寫的' })
-    host.fail.set('canvas.get', offline); host.hold.set('canvas.list', new Promise(resolve => setTimeout(resolve, 60)))
-    await click(sheet.getByRole('button', { name: '退回審查' }))
-    expect(sheet.getByText('太擠')).toBeInTheDocument()
-    expect(document.querySelector('.cv-sheet .loading-skeleton')).toBeNull()
-    expect(await sheet.findByText(/讀不到畫布：連線逾時/)).toBeInTheDocument()
-    expect(sheet.getByRole('button', { name: '不帶畫布意見送出' })).toBeEnabled()
-    expect(sheet.getByRole('button', { name: '退回審查' })).toBeDisabled()
-    expect(sheet.getByText('太擠')).toBeInTheDocument()
-  })
-
-  it('an item written elsewhere that the person was not shown refuses the choice, approving too, and is listed', async () => {
-    const host = setup(); await detailRead(host)
-    host.mock.call('canvas.comment', { id: 'x', messageId: 'xm', itemId: 'xi', canvasId: 'c1', anchor: pageAnchor('p-1'), anchorRev: 1, body: '手機剛寫的' })
-    await click(await merged())
-    await waitFor(() => expect(decided(host)).toEqual([expect.objectContaining({ condition: 'merged', canvasRevisions: { c1: 1 }, canvasItems: [] })]))
-    expect(await (await inSheet('已合併')).findByText('手機剛寫的')).toBeInTheDocument()
-    expect(await (await inSheet('已合併')).findByText('有新的意見，請看過再送出。')).toBeInTheDocument()
-    // And again while the sheet is open.
-    host.mock.call('canvas.comment', { id: 'y', messageId: 'ym', itemId: 'yi', canvasId: 'c1', anchor: pageAnchor('p-2'), anchorRev: 1, body: '又一則' })
-    await click((await inSheet('已合併')).getByRole('button', { name: '已合併' }))
-    const sheet = await inSheet('已合併')
-    expect(await sheet.findByText('又一則')).toBeInTheDocument()
-    expect(threadsOf(host).map(entry => entry.items[0].state)).toEqual(['open', 'open'])
-    await click(sheet.getByRole('button', { name: '已合併' }))
-    await waitFor(() => expect(threadsOf(host).map(entry => entry.items[0].state)).toEqual(['sent', 'sent']))
-    expect(decided(host).at(-1)).toMatchObject({ canvasRevisions: { c1: 1 }, canvasItems: ['xi', 'yi'] })
-  })
-
-  it('a recording on the canvas is unsent: card, viewer and sheet wait for its words', async () => {
-    const host = setup([reviewCanvas({ threads: [thread(1, 'p-1', '太擠')] })]); await detailRead(host)
-    act(() => host.store().setVoice(true))
-    await click(await merged())
-    expect(await (await inSheet('已合併')).findByText('錄音正在變成文字，請稍等一下再送出。')).toBeInTheDocument()
-    await click((await inSheet('已合併')).getByRole('button', { name: '已合併' })); expect(host.action).not.toHaveBeenCalled()
-    key('Escape'); await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-    const viewer = await openViewer()
-    await click(within(viewer).getByRole('button', { name: /^退回審查/ }))
-    await click((await inSheet()).getByRole('button', { name: '退回審查' }))
-    expect(host.action).not.toHaveBeenCalled()
-    act(() => host.store().setVoice(false))
-    await click((await inSheet()).getByRole('button', { name: '退回審查' }))
-    await waitFor(() => expect(threadsOf(host)[0].items[0].state).toBe('sent'))
-  })
-
-  it('text left from before is listed, never posted unasked, and holds the decision until it is added or given up', async () => {
-    vi.stubGlobal('indexedDB', indexedDB); vi.stubGlobal('IDBKeyRange', IDBKeyRange)
-    const host = setup([reviewCanvas()], created => {
-      const key = (id: string) => [JSON.stringify([created.client.connection.url, taskId]), 'c1', id]
-      void writeLocal(['p-1', 'p-2'].map(page => ({ key: key(`draft-${page}`), row: { canvasId: 'c1', draft: { id: `draft-${page}`, slot: pageSlot(page), text: `上次 ${page}`, target: words(page, '').target } } })), [])
-    })
-    await detailRead(host); await waitFor(() => expect(host.store().unsent()).toHaveLength(2))
-    const viewer = await openViewer(); key('ArrowRight'); key('ArrowLeft'); key('Escape'); await waitFor(() => expect(viewer).not.toBeInTheDocument())
-    expect(threadsOf(host)).toEqual([])
-    await click(await merged())
-    let sheet = await inSheet('已合併')
-    expect(sheet.getByRole('heading', { name: '先處理 2 則' })).toBeInTheDocument()
-    await click(sheet.getByRole('button', { name: '已合併' }))
-    expect(await sheet.findByText(/則意見沒有送到主機/)).toBeInTheDocument()
-    expect(host.action).not.toHaveBeenCalled()
-    await click(sheet.getAllByRole('button', { name: '加入' })[0]); await click(sheet.getByRole('button', { name: '捨棄' }))
-    sheet = await inSheet('已合併')
-    expect(sheet.queryByRole('heading', { name: /先處理/ })).toBeNull()
-    await waitFor(() => expect(threadsOf(host).map(entry => entry.messages[0].body)).toEqual(['上次 p-1']))
-    host.view.unmount(); await new Promise(resolve => setTimeout(resolve, 20))
-    expect(threadsOf(host)).toHaveLength(1)
-  })
-
-  it('deciding from the old viewer takes its comments, the one being typed too, to the canvas that appeared meanwhile', async () => {
-    const host = setup([]); await host.refresh()
-    const row = await waitFor(() => { const found = document.querySelector<HTMLElement>('[data-test-case="case-1"]'); if (!found) throw new Error('row not shown yet'); return found })
-    fireEvent.click(row)
-    const viewer = await screen.findByRole('dialog', { name: /^測試案例/ })
-    fireEvent.change(within(viewer).getByRole('textbox'), { target: { value: '已經加入的' } }); fireEvent.keyDown(within(viewer).getByRole('textbox'), { key: 'Enter' })
-    host.mock.canvases.push(reviewCanvas({ decisionVisitId: visit, revisions: [{ rev: 1, visitId: visit, recordId: report.recordId!, createdAt: 1 }] }))
-    host.mock.publish('c1', doc => doc); await host.refresh(); await detailRead(host)
-    // Whatever decides while it is open: its own footer, or the card's keys.
-    await act(async () => { host.store().get().decision!.choose('return_to_review'); await new Promise(resolve => setTimeout(resolve, 5)) })
-    expect((await inSheet()).getByText('已經加入的')).toBeInTheDocument()
-    expect(decided(host)).toEqual([])
-    await waitFor(() => expect(threadsOf(host).map(entry => entry.messages[0].body)).toEqual(['已經加入的']))
-  })
-
-  it('words refused where they were said can become a comment of their own, go with the feedback, or be given up', async () => {
-    const host = setup([reviewCanvas({ threads: [thread(1, 'p-1', '太擠')] })]); await detailRead(host)
-    host.fail.set('canvas.editMessage', new CallError('這則意見已送出，不能再改；可以另外回一則。', true, 'canvas_item_sent'))
-    const refuse = async (text: string) => {
-      act(() => { host.store().type('c1', pageSlot('p-1'), { kind: 'edit', threadId: 't1', messageId: 'm1', expected: '太擠' }, text); host.store().settleTyped() })
-      await waitFor(() => expect(host.store().unsent()[0]?.error).toBe('這則意見已送出，不能再改；可以另外回一則。'))
-    }
-    await refuse('換個說法')
-    await click(await ready(await back()))
-    const sheet = await inSheet(), row = () => within(sheet.getByText('換個說法').closest('li')!)
-    expect(row().getAllByRole('button').map(button => button.textContent)).toEqual(['改成新意見', '放進補充回饋', '捨棄'])
-    await click(row().getByRole('button', { name: '改成新意見' }))
-    await waitFor(() => expect(threadsOf(host).map(entry => entry.messages[0].body)).toEqual(['太擠', '換個說法']))
-    key('Escape'); await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-    await refuse('又一個說法')
-    const viewer = await openViewer()
-    await click(within(viewer).getByRole('button', { name: '放進補充回饋' }))
-    expect(host.store().unsent()).toEqual([])
-    key('Escape'); await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-    expect(screen.getByRole('textbox', { name: '補充回饋' })).toHaveValue('又一個說法')
-  })
-
-  it('the host switching canvases off leaves the words on the panel, and they can go with the feedback', async () => {
-    const host = setup(); await detailRead(host)
-    host.mock.off = true; type(host, 'p-1', '寫到一半'); act(() => { host.store().settleTyped() })
-    await waitFor(() => expect(host.store().unsent()[0]?.error).toBe('畫布已關閉。'))
-    await host.refresh()
-    const loose = within(await screen.findByRole('region', { name: '其他意見' }))
-    await click(await merged())
-    expect(host.action).not.toHaveBeenCalled()
-    await click((await inSheet('已合併')).getByRole('button', { name: '關閉（Esc）' }))
-    await click(loose.getByRole('button', { name: '放進補充回饋' }))
-    expect(screen.getByRole('textbox', { name: '補充回饋' })).toHaveValue('寫到一半')
-    await click(await merged())
-    await waitFor(() => expect(host.action).toHaveBeenCalledWith('task.completeStage', { taskId, visitId: visit, condition: 'merged', feedback: '寫到一半', ...NOTHING_SEEN }))
-  })
-
-  it('two presses before the screen follows send once', async () => {
-    const host = setup(); await card(); await detailRead(host)
-    const option = await merged()
-    await act(async () => { fireEvent.click(option); fireEvent.click(option); await new Promise(resolve => setTimeout(resolve, 30)) })
-    await waitFor(() => expect(host.store().get().press.busy).toBe(false))
-    expect(host.action).toHaveBeenCalledTimes(1)
-  })
-
-  it('a choice the workflow refuses, or a decision that is locked, cannot be sent from the sheet', async () => {
-    const host = setup([reviewCanvas({ threads: [thread(1, 'p-1', '太擠')] })]); await detailRead(host)
-    await click(await ready(await back()))
-    const { decision } = host.store().get()
-    act(() => host.store().setDecision({ ...decision!, choices: decision!.choices.map(choice => ({ ...choice, refused: true })) }))
-    expect((await inSheet()).getByRole('button', { name: '退回審查' })).toBeDisabled()
-    act(() => host.store().setDecision({ ...decision!, locked: true })); expect((await inSheet()).getByRole('button', { name: '退回審查' })).toBeDisabled()
-    act(() => host.store().setDecision({ ...decision!, busy: true })); expect((await inSheet()).getByRole('button', { name: '退回審查' })).toBeDisabled()
-    act(() => { host.store().refuse(visit, [{ canvasId: 'c1', title: '測試結果', rev: 9, pages: [{ id: 'p-1', title: 'x' }] }]); host.store().setDecision(decision!) })
-    expect((await inSheet()).getByRole('button', { name: '退回審查' })).toBeDisabled()
-  })
-
-  describe('one task in two details', () => {
-    const both = async (canvases = [reviewCanvas({ decisionVisitId: visit, threads: [thread(1, 'p-1', '太擠')] })]) => {
-      const host = canvasHost(canvases, path => path === 'task.workflowState' ? { activeStages: [merge.stage], records: merge.records } : null, taskId)
-      const action = vi.fn(async (_: string, input: { visitId: string; canvasRevisions: Record<string, number>; canvasItems: string[] }) => host.mock.complete(input.visitId, input.canvasRevisions, input.canvasItems) as unknown)
-      const detail = (active: boolean) => <TaskDetail active={active} task={merge.task as Task} client={host.client} action={action as unknown as WorkspaceAction} sampledAt={1} disabled={false} onAsk={() => {}}/>
-      // The timeline's panel stays mounted under the full page, as in WorkspacePanel.
-      const page = (panel: boolean, full: boolean) => <><div data-testid="panel" inert={full || undefined}>{panel && detail(!full)}</div><div data-testid="full">{full && detail(true)}</div></>
-      const view = render(page(true, true)), store = canvasStore(host.client, taskId)
-      await waitFor(() => expect(store.get().details.c1).toBeTruthy()); await waitFor(() => expect(store.get().decision).not.toBeNull())
-      return { host, action, store, show: (panel: boolean, full: boolean) => act(async () => { view.rerender(page(panel, full)); await new Promise(resolve => setTimeout(resolve, 5)) }) }
-    }
-    const opened = () => document.querySelectorAll('.test-report-viewer.cv:not(.cv-overlay)').length
-
-    it('one viewer and one sheet, of the one on top; the panel has them again once the full page closes', async () => {
-      const s = await both()
-      act(() => s.store.openView({ canvasId: 'c1', pageId: null, mode: 'auto', from: null }))
-      await waitFor(() => expect(opened()).toBe(1))
-      await act(async () => { s.store.get().decision!.choose('return_to_review') })
-      await waitFor(() => expect(document.querySelectorAll('.cv-overlay')).toHaveLength(1))
-      await s.show(true, false)
-      expect(s.store.get()).toMatchObject({ view: null, sheet: null })
-      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-      await waitFor(() => expect(s.store.get().decision).not.toBeNull())
-      await click(await ready(await back()))
-      await waitFor(() => expect(document.querySelectorAll('.cv-overlay')).toHaveLength(1))
-      await click((await inSheet()).getByRole('button', { name: '退回審查' }))
-      await waitFor(() => expect(threadsOf(s.host)[0].items[0].state).toBe('sent'))
-    })
-
-  })
-
 })
 
 describe('on the phone', () => {
@@ -633,7 +499,7 @@ describe('a page of several things', () => {
     fireEvent.click(within(viewer).getByRole('button', { name: '看這一頁' }))
     expect(title(viewer)).toBe(first ? '測試結果：修改貨架分組' : '測試結果：一起看')
     await waitFor(() => expect(within(viewer).getByText('還有這裡')).toBeInTheDocument())
-    expect(host.store().openIds(visit)).toEqual(expect.arrayContaining(['i5']))
+    expect(host.store().openIds('visit')).toEqual(expect.arrayContaining(['i5']))
     expect(within(viewer).queryByText('已經拿掉的頁')).toBeNull()
   })
 
@@ -830,9 +696,9 @@ describe('canvas agent replies', () => {
     expect(within(viewer).getByRole('textbox')).toHaveValue('Local draft')
     if (remote === 'updated') expect(within(viewer).getByText(/目前的決定：Remote decision/)).toBeInTheDocument()
     else expect(within(viewer).getByText('這個決定已在其他裝置刪除')).toBeInTheDocument()
-    const choice = host.store().get().decision!.choices.find(option => option.returns)!.key
-    await act(async () => host.store().get().decision!.send(choice, new Set()))
-    expect(host.action).not.toHaveBeenCalled()
+    const decide = decider(host)
+    await decide.press()
+    expect(decide.work).not.toHaveBeenCalled()
     expect(host.store().get().press.error).toContain('Local draft')
     fireEvent.click(within(viewer).getByRole('button', { name: '返回任務（Esc）' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
@@ -843,8 +709,8 @@ describe('canvas agent replies', () => {
     await waitFor(() => expect(host.store().decisionDraftError()).toBe(''))
     expect(host.mock.canvases[0].decisions?.filter(entry => !entry.supersededBy).map(entry => entry.text))
       .toEqual(action === 'save' ? ['Local draft'] : remote !== 'updated' ? [] : ['Remote decision'])
-    await act(async () => host.store().get().decision!.send(choice, new Set()))
-    await waitFor(() => expect(host.action).toHaveBeenCalled())
+    await decide.press()
+    await waitFor(() => expect(decide.work).toHaveBeenCalled())
   })
 
   it.each([false, true])('holds gate submission for delayed outcome choices and retains failures for retry (phone=%s)', async narrow => {
@@ -858,12 +724,10 @@ describe('canvas agent replies', () => {
     openThread(viewer)
     fireEvent.click(within(viewer).getByRole('button', { name: '放在標題下' }))
     await waitFor(() => expect(host.calls('canvas.resolveOutcome')).toHaveLength(1))
-    const choice = host.store().get().decision!.choices.find(option => option.returns)!.key
-    for (const send of [() => host.store().get().decision!.choose(choice), () => host.store().get().decision!.send(choice, new Set(['i1'])), () => host.store().get().decision!.sendWithout(choice)]) {
-      await act(async () => send())
-      expect(host.action).not.toHaveBeenCalled()
-      expect(host.store().get().press.error).toContain('放在標題下')
-    }
+    const decide = decider(host)
+    await decide.press()
+    expect(decide.work).not.toHaveBeenCalled()
+    expect(host.store().get().press.error).toContain('放在標題下')
     await act(async () => { delayed.reject(new Error('Connection interrupted')); await host.store().idleQueue() })
     expect(host.store().unsent().map(word => word.text)).toContain('放在標題下')
     fireEvent.click(within(viewer).getByRole('button', { name: '返回任務（Esc）' }))
@@ -877,8 +741,8 @@ describe('canvas agent replies', () => {
     await waitFor(() => expect(host.store().unsent()).toEqual([]))
     expect(host.calls('canvas.resolveOutcome')).toHaveLength(2)
     expect(within(viewer).getByText('你的決定：放在標題下')).toBeInTheDocument()
-    await act(async () => host.store().get().decision!.send(choice, new Set(['i1'])))
-    await waitFor(() => expect(host.action).toHaveBeenCalled())
+    await decide.press()
+    await waitFor(() => expect(decide.work).toHaveBeenCalled())
   })
 
   it('edits the decision while preserving the host-recorded original quote', async () => {
@@ -894,12 +758,10 @@ describe('canvas agent replies', () => {
     expect(within(viewer).getByRole('textbox', { name: '決定內容' })).toHaveValue('所有文字都要清楚')
     await host.refresh()
     expect(within(viewer).getByRole('textbox', { name: '決定內容' })).toHaveValue('所有文字都要清楚')
-    const choice = host.store().get().decision!.choices.find(option => option.returns)!.key
-    for (const send of [() => host.store().get().decision!.choose(null), () => host.store().get().decision!.send(choice, new Set()), () => host.store().get().decision!.sendWithout(choice)]) {
-      act(send)
-      await waitFor(() => expect(host.store().get().press.error).toContain('決定紀錄'))
-      expect(host.action).not.toHaveBeenCalled()
-    }
+    const decide = decider(host)
+    await decide.press()
+    expect(host.store().get().press.error).toContain('決定紀錄')
+    expect(decide.work).not.toHaveBeenCalled()
     fireEvent.click(within(viewer).getByRole('button', { name: '返回任務（Esc）' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
     viewer = await openViewer()

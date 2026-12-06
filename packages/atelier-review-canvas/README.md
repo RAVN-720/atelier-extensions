@@ -24,6 +24,11 @@ with a compatible checkout and Node runtime matching its SQLite module.
 The integration suite mounts the actual extension in a temporary data
 directory and replaces the native Codex runner with test fixtures.
 
+The view suite (`vitest.view.config.mts`) needs a current core checkout: `ATELIER_CHECKOUT=/path/to/atelier npm run test:view`.
+`view/test-view.mjs` runs it on that checkout's Electron as Node, whose ABI core's better-sqlite3 is built for, and pins React
+to this package's copy. `npm test` runs it too when `ATELIER_CHECKOUT` is set and says it skipped it otherwise. Viewer cases
+mount a chat's `HostCanvases` (a task's canvases have no viewer since 1.5.0); task decision cases mount core's `TaskDetail`.
+
 ## Review workbench (1.2.0)
 
 The complete former `src/client/canvas` and `src/client/screens/canvas` workbench

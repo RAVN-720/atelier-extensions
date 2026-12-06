@@ -5,7 +5,7 @@ import { readLocal, writeLocal, hasLocal, closeLocalForTests } from '@atelier-ho
 beforeEach(() => {
   if (typeof globalThis.indexedDB === 'undefined') { vi.stubGlobal('indexedDB', indexedDB); vi.stubGlobal('IDBKeyRange', IDBKeyRange) }
   if (typeof globalThis.localStorage === 'undefined') { const rows = new Map<string, string>(); vi.stubGlobal('localStorage', { getItem: (key: string) => rows.get(key) ?? null, setItem: (key: string, value: string) => rows.set(key, value), removeItem: (key: string) => rows.delete(key), clear: () => rows.clear() }) }
-  vi.stubGlobal('atelierView', { closeLocalForTests, getDrafts: async () => ({}), setDrafts: async () => {}, async requestHost(name: string, value: any) {
+  vi.stubGlobal('atelierView', { closeLocalForTests, getDrafts: async () => ({}), setDrafts: async () => {}, emit: () => {}, async requestHost(name: string, value: any) {
     if (name === 'localRead') return readLocal(value)
     if (name === 'localWrite') return writeLocal(value.puts, value.deletes)
     if (name === 'localHas') return hasLocal(value)
