@@ -29,3 +29,6 @@
 .mobile-copy-block > button { position: absolute; top: 0; right: 4px; }
 .mobile-copy-block blockquote { border-left: 2px solid var(--hairline); padding: 12px; }
 .mobile-copy-block pre { background: transparent; }
+
+/* Inline Markdown in a line of text (MobileInlineMarkdown): no block layout, so it flows with its neighbours. */
+.mobile-markdown.md-inline { display: inline; line-height: inherit; }

@@ -1,18 +1,18 @@
 import { Check, ExternalLink, FileText, Info, TriangleAlert } from 'lucide-react'
-import { MobileMarkdown } from '../../MobileConversation'
+import { MobileInlineMarkdown as Inline, MobileMarkdown } from '../../MobileConversation'
 import type { BlockOf } from '../../../../shared/page-blocks'
 
-/** Markdown in a block: the package's renderer, paragraphs without outer margins. */
-export function Md({ text, rich = false }: { text: string; rich?: boolean }) {
-  return <div className="bk-md"><MobileMarkdown tone={rich ? 'rich' : undefined}>{text}</MobileMarkdown></div>
+/** Markdown in a block: the package's renderer in the rich tone (the task description's colours), paragraphs without outer margins. */
+export function Md({ text }: { text: string }) {
+  return <div className="bk-md"><MobileMarkdown tone="rich">{text}</MobileMarkdown></div>
 }
 
 export function HeadingBlock({ block }: { block: BlockOf<'heading'> }) {
-  return <header className="bk-heading"><h2>{block.text}</h2>{block.lead && <p>{block.lead}</p>}</header>
+  return <header className="bk-heading"><h2>{block.text}</h2>{block.lead && <p><Inline>{block.lead}</Inline></p>}</header>
 }
 
 export function TextBlock({ block }: { block: BlockOf<'text'> }) {
-  return <Md text={block.markdown} rich/>
+  return <Md text={block.markdown}/>
 }
 
 const CALLOUT = { conclusion: { title: '結論', Icon: Check }, warning: { title: '注意', Icon: TriangleAlert }, info: { title: '資訊', Icon: Info } } as const
@@ -29,7 +29,7 @@ export function FactsBlock({ block }: { block: BlockOf<'facts'> }) {
 }
 
 export function QuoteBlock({ block }: { block: BlockOf<'quote'> }) {
-  return <figure className="bk-quote"><blockquote>{block.text}</blockquote>{block.source && <figcaption>{block.source}</figcaption>}</figure>
+  return <figure className="bk-quote"><blockquote><Md text={block.text}/></blockquote>{block.source && <figcaption>{block.source}</figcaption>}</figure>
 }
 
 export function ListBlock({ block }: { block: BlockOf<'list'> }) {

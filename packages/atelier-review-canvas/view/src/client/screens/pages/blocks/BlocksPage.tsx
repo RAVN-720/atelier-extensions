@@ -49,8 +49,11 @@ export function BlockView({ block }: { block: Block }) {
   }
 }
 
+/** A block laid out across three or more columns, which may widen past the reading measure. */
+const isWide = (block: Block) => block.type === 'table' || block.type === 'kanban' ? block.columns.length >= 3 : block.type === 'options' ? block.items.length >= 3 : false
+
 function Blocks({ blocks, dashboard = false }: { blocks: Block[]; dashboard?: boolean }) {
-  return <>{blocks.map((block, index) => <div key={block.id ?? index} className="bk-block" data-type={block.type.startsWith('ext:') ? 'ext' : block.type} data-block={block.id}
+  return <>{blocks.map((block, index) => <div key={block.id ?? index} className="bk-block" data-type={block.type.startsWith('ext:') ? 'ext' : block.type} data-block={block.id} data-wide={isWide(block) || undefined}
     style={dashboard ? { gridColumn: `span ${[3, 4, 6, 8, 12].includes(block.span ?? 12) ? block.span ?? 12 : 12}` } : undefined}><BlockView block={block}/></div>)}</>
 }
 
@@ -156,7 +159,7 @@ export function BlocksPage({ store, detail, onFile, slide, onSlide }: { store: C
   const env: BlocksEnv = useMemo(() => ({ store, canvasId, edits, rev, size, onFile }), [store, canvasId, edits, rev, size, onFile])
   const doc = detail.doc.blocks
   return <BlocksContext.Provider value={env}>
-    <div ref={page} className="bk-page" data-layout={doc?.layout} data-size={size}>
+    <div ref={page} className="bk-page rich-markdown" data-layout={doc?.layout} data-size={size}>
       {!doc ? null
         : doc.layout === 'columns' ? <Columns doc={doc}/>
           : doc.layout === 'dashboard' ? <Dashboard sections={doc.sections ?? []}/>
@@ -172,5 +175,5 @@ export function BlocksFull({ store, detail, onFile, slide, onSlide }: { store: C
   const env: BlocksEnv = useMemo(() => ({ store, canvasId, edits, rev: detail.canvas.rev, size: 'wide', onFile }), [store, canvasId, edits, detail.canvas.rev, onFile])
   const doc = detail.doc.blocks
   if (!doc || doc.layout !== 'slides') return null
-  return <BlocksContext.Provider value={env}><div className="bk-page bk-page-full" data-layout="slides" data-size="wide"><Slides sections={doc.sections ?? []} index={slide} onIndex={onSlide} full/></div></BlocksContext.Provider>
+  return <BlocksContext.Provider value={env}><div className="bk-page bk-page-full rich-markdown" data-layout="slides" data-size="wide"><Slides sections={doc.sections ?? []} index={slide} onIndex={onSlide} full/></div></BlocksContext.Provider>
 }

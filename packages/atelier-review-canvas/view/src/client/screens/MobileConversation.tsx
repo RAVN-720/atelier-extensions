@@ -75,3 +75,25 @@ export function MobileMarkdown({ children, mentions, tone, canvasReferences, onC
     {rendered}
   </div></CanvasMarkdownContext.Provider>
 }
+
+// One line of text (a table cell, a card): inline Markdown only, so block syntax shows as typed.
+const inlineMarkdownComponents: Components = { ...richMarkdownComponents, p: ({ children }) => <>{children}</> }
+const INLINE_ELEMENTS = ['p', 'a', 'code', 'em', 'strong', 'del', 'br', 'span']
+const inlinePlugins = [remarkGfm]
+
+/** Escapes what would start a block (heading, list, quote, rule, indented code), so "1. foo" or "# 3" stay as typed. */
+export const inlineOnly = (text: string) => text
+  .replace(/^[ \t]+/gm, '')
+  .replace(/^([-=_*]{3,})[ \t]*$/gm, '\\$1')
+  .replace(/^(#{1,6})(?=[ \t]|$)/gm, '\\$1')
+  .replace(/^([>+\-*])(?=[ \t]|$)/gm, '\\$1')
+  .replace(/^>/gm, '\\>')
+  .replace(/^(\d{1,9})([.)])(?=[ \t]|$)/gm, '$1\\$2')
+
+/** Inline Markdown (`code`, **bold**, *emphasis*, links, ~~strike~~) in the rich tone, laid out as a span. */
+export function MobileInlineMarkdown({ children }: { children: string }) {
+  const rendered = useMemo(() => <ReactMarkdown urlTransform={markdownUrl} remarkPlugins={inlinePlugins} components={inlineMarkdownComponents}
+    allowedElements={INLINE_ELEMENTS} unwrapDisallowed>{inlineOnly(children)}</ReactMarkdown>, [children])
+  // The inner span: the rich rules style descendants (`:not(pre) > code`), not the container's own children.
+  return <span className="mobile-markdown rich-markdown md-inline"><span>{rendered}</span></span>
+}

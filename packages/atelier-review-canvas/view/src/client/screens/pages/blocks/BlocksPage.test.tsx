@@ -39,6 +39,31 @@ const page = () => document.querySelector('.bk-page') as HTMLElement
 const types = () => [...document.querySelectorAll('.bk-block')].map(block => block.getAttribute('data-type'))
 
 describe('blocks page', () => {
+  it('renders inline Markdown in cells, cards and leads, and widens blocks of three or more columns', async () => {
+    const doc = { layout: 'longform', sections: [{ title: '一節', blocks: [
+      { type: 'heading', text: '標題', lead: 'Uses `scorer_version` **now**' },
+      { type: 'table', columns: [{ key: 'a', label: 'A' }, { key: 'b', label: 'B' }, { key: 'c', label: 'C' }], rows: [{ cells: { a: '`evals/run.py`', b: { text: '**bold**', status: 'pass' }, c: '# not a heading\n1. kept\n---' } }] },
+      { type: 'table', columns: [{ key: 'a', label: 'A' }, { key: 'b', label: 'B' }], rows: [{ cells: { a: 'x', b: 'y' } }] },
+      { type: 'options', items: [{ title: '`A`', pros: ['*fast*'], cons: [] }, { title: 'B', pros: [], cons: ['slow'] }] },
+      { type: 'kanban', columns: [{ title: 'K', cards: ['`card`'] }] }
+    ] }] }
+    mount('inline', 1000, blocksDaemon([{ key: 'inline', title: '行內', doc: doc as never }]))
+    await waitFor(() => expect(page()).toBeTruthy())
+    const [wide, narrow] = [...document.querySelectorAll('.bk-block[data-type="table"]')]
+    expect(wide.querySelector('code')).toHaveTextContent('evals/run.py')
+    expect(wide.querySelector('strong')).toHaveTextContent('bold')
+    expect(wide).toHaveTextContent('# not a heading 1. kept ---')
+    expect(wide.querySelector('ol, hr')).toBeNull()
+    expect(wide.querySelector('h1')).toBeNull()
+    expect(wide).toHaveAttribute('data-wide')
+    expect(narrow).not.toHaveAttribute('data-wide')
+    expect(document.querySelector('.bk-heading p code')).toHaveTextContent('scorer_version')
+    expect(document.querySelector('.bk-options h3 code')).toHaveTextContent('A')
+    expect(document.querySelector('.bk-options em')).toHaveTextContent('fast')
+    expect(document.querySelector('.bk-kanban li code')).toHaveTextContent('card')
+    expect(document.querySelector('.bk-page')).toHaveClass('rich-markdown')
+  })
+
   it('renders every block type from the fixtures, each with its own view', async () => {
     const seen = new Set<string | null>()
     for (const fixture of FIXTURE_PAGES) {
