@@ -22,7 +22,7 @@ export function blocksDaemon(pages: { key: string; title: string; doc: BlocksDoc
     if (!found) throw new Error(`no page ${canvasId}`)
     return found
   }
-  const bump = (entry: (typeof rows)[number], producer: { nodeId: string | null; name: string } = { nodeId: null, name: 'Ray' }) => {
+  const bump = (entry: (typeof rows)[number], producer: { nodeId: string | null; name: string } = { nodeId: null, name: '使用者' }) => {
     entry.summary = { ...entry.summary, rev: entry.summary.rev + 1, version: (entry.summary.version ?? entry.summary.rev) + 1, producer, updatedAt: entry.summary.updatedAt + 60_000 }
     listRevision++
   }
