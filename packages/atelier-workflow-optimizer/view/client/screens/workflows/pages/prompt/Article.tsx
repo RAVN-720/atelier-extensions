@@ -32,7 +32,7 @@ const flatten = (blocks: readonly Block[]): Block[] => blocks.reduce<Block[]>((o
   return [...out.slice(0, -1), { ...last, items: [...last.items, ...list.items], marks: [...last.marks, ...list.marks], hard: [...last.hard, ...list.hard] }]
 }, [])
 
-const MARKS = '.wfp-mark[role]'
+const MARKS = '.pe-mark[role]'
 /** Findings are stops of the Tab key; among the other sentences one is, and the arrow keys move it. */
 function travel(event: KeyboardEvent<HTMLElement>) {
   const mark = (event.target as Element).closest<HTMLElement>(MARKS), article = event.currentTarget
@@ -40,7 +40,7 @@ function travel(event: KeyboardEvent<HTMLElement>) {
   const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1, Home: -Infinity, End: Infinity }[event.key]
   if (!step) return
   if (event.shiftKey) {
-    const selection = getSelection(), words = mark.closest('.wfp-words')
+    const selection = getSelection(), words = mark.closest('.pe-words')
     // The first press takes the sentence; the next ones are the browser's own.
     if (!selection || !words || !Number.isFinite(step) || (!selection.isCollapsed && article.contains(selection.anchorNode))) return
     event.preventDefault()
@@ -105,10 +105,10 @@ export const Article = memo(forwardRef<HTMLElement, ArticleProps>(function Artic
         : change && outcomeOf(view, index) ? { onMouseEnter: () => onPeek(placeOf(view, index, null)), onMouseLeave: onLeave } : {})
     }
     const body = <>
-      <span className="wfp-words">{parts.map((part, at) => {
+      <span className="pe-words">{parts.map((part, at) => {
         if (!part.mark) return <Fragment key={at}>{words(part.text)}</Fragment>
         const about = placeOf(view, index, part.issue), key = placeKey(view, about), opens = on && (editable || !!part.issue)
-        return <span key={at} role="button" tabIndex={!opens ? undefined : part.issue || index === stop ? 0 : -1} className="wfp-mark" data-kind={part.issue?.kind ?? 'plain'} data-m={key} data-sel={flag(shown === key)} aria-haspopup="dialog" aria-expanded={shown === key}
+        return <span key={at} role="button" tabIndex={!opens ? undefined : part.issue || index === stop ? 0 : -1} className="pe-mark" data-kind={part.issue?.kind ?? 'plain'} data-m={key} data-sel={flag(shown === key)} aria-haspopup="dialog" aria-expanded={shown === key}
           onClick={(event: MouseEvent<HTMLElement>) => { if (event.detail && getSelection()?.isCollapsed !== false) event.currentTarget.focus({ preventScroll: true }); onMark(about, event) }} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onMark(about, null) } }}
           onMouseEnter={part.issue && part.issue !== first ? () => onPeek(about) : undefined} onFocus={part.issue ? () => onPeek(about) : undefined} onBlur={onLeave}>{words(part.text)}</span>
       })}</span><i className="wfp-badge"/><ins className="wfp-new">{fresh}</ins>
@@ -119,7 +119,7 @@ export const Article = memo(forwardRef<HTMLElement, ArticleProps>(function Artic
   /** What was written beside the sentences: shown where it goes, as the sentences are. */
   const raw = (block: { type: string; text: string; start: number }, widths?: readonly number[]) => {
     const change = changes ? changes.raw.get(block.start) : draft.raw.get(block.start), Tag = block.type === 'heading' ? 'h2' : block.type === 'code' ? 'pre' : 'p'
-    return <Fragment key={`raw:${block.start}`}><Tag data-raw={block.start} data-change={change?.kind}>{change ? <span className="wfp-words">{block.text}</span> : widths ? cells(block.text, widths, { column: -1, used: 0 }) : block.text}</Tag>{change?.kind === 'swap' && <Tag><ins className="wfp-added">{change.text}</ins></Tag>}</Fragment>
+    return <Fragment key={`raw:${block.start}`}><Tag data-raw={block.start} data-change={change?.kind}>{change ? <span className="pe-words">{block.text}</span> : widths ? cells(block.text, widths, { column: -1, used: 0 }) : block.text}</Tag>{change?.kind === 'swap' && <Tag><ins className="wfp-added">{change.text}</ins></Tag>}</Fragment>
   }
   const rawAdded = (after: number): ReactNode[] => changes ? [] : draft.rawAdded.filter(item => item.after === after).map((item, at) => {
     const Tag = item.type === 'heading' ? 'h2' : item.type === 'code' ? 'pre' : 'p'
@@ -140,7 +140,7 @@ export const Article = memo(forwardRef<HTMLElement, ArticleProps>(function Artic
     })}</ul>
     return <p key={key} data-quote={flag(block.type === 'quote')} data-hard={flag(block.hard)}>{block.items.map((index, at) => {
       const { attributes, body } = sentence(index)
-      return <Fragment key={index}>{at > 0 && (block.breaks[at] ? '\n' : !isCjk(sentenceText(view, index - 1, language)) ? ' ' : '')}<span className="wfp-sentence" {...attributes}>{body}</span>{added(index).map((row, order) => <Fragment key={order}> {row}</Fragment>)}</Fragment>
+      return <Fragment key={index}>{at > 0 && (block.breaks[at] ? '\n' : !isCjk(sentenceText(view, index - 1, language)) ? ' ' : '')}<span className="pe-sentence" {...attributes}>{body}</span>{added(index).map((row, order) => <Fragment key={order}> {row}</Fragment>)}</Fragment>
     })}</p>
   }
   return <article ref={ref} className={className} data-language={language} data-in={flag(on)} inert={!on || undefined} style={style} onKeyDown={travel} onFocus={rove} onMouseDown={press}>

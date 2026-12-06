@@ -1,8 +1,8 @@
 import type { PromptSpan } from '../../../../../shared/contracts/workflow-prompts'
 
-/** Between the article on screen and the sentences it shows. A sentence's words are in `.wfp-words`, and only they count. */
+/** Between the article on screen and the sentences it shows. A sentence's words are in `.pe-words`, and only they count. */
 
-const wordsOf = (article: Element, sentence: number) => article.querySelector(`[data-i="${sentence}"] > .wfp-words`)
+const wordsOf = (article: Element, sentence: number) => article.querySelector(`[data-i="${sentence}"] > .pe-words`)
 const point = (words: Element, offset: number): [Node, number] | null => {
   const walker = document.createTreeWalker(words, NodeFilter.SHOW_TEXT)
   let left = offset, last: Node | null = null
@@ -28,7 +28,7 @@ export function rangeOf(article: Element, span: Pick<PromptSpan, 'from' | 'to'>)
 /** The sentences a range covers, with the offsets at both ends; what lies between sentences is skipped. */
 export function pointsOf(article: Element, range: Range): Pick<PromptSpan, 'from' | 'to'> | null {
   let from: PromptSpan['from'] | null = null, to: PromptSpan['to'] | null = null
-  for (const words of article.querySelectorAll('[data-i] > .wfp-words')) {
+  for (const words of article.querySelectorAll('[data-i] > .pe-words')) {
     if (!range.intersectsNode(words)) continue
     const sentence = Number((words.parentElement as HTMLElement).dataset.i), length = words.textContent!.length
     const lead = document.createRange()
@@ -46,7 +46,7 @@ export function pointsOf(article: Element, range: Range): Pick<PromptSpan, 'from
 /** Where a click landed, as a place in a sentence. */
 export function placeAt(article: Element, x: number, y: number): PromptSpan['from'] | null {
   const caret = document.caretRangeFromPoint?.(x, y)
-  const words = caret && (caret.startContainer.parentElement?.closest('.wfp-words') ?? null)
+  const words = caret && (caret.startContainer.parentElement?.closest('.pe-words') ?? null)
   if (!caret || !words || !article.contains(words)) return null
   const lead = document.createRange()
   lead.selectNodeContents(words)

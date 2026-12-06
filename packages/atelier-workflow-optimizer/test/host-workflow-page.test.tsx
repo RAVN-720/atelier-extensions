@@ -45,7 +45,7 @@ const openSkill = async (name: RegExp) => {
   fireEvent.click(await screen.findByRole('button', { name }))
   await waitFor(() => expect(pane().querySelector('.wfp-article')).not.toBeNull())
 }
-const mark = (index: number) => pane().querySelector<HTMLElement>(`.wfp-article[data-in]:not(.wfp-editor) [data-i="${index}"] .wfp-mark`)!
+const mark = (index: number) => pane().querySelector<HTMLElement>(`.wfp-article[data-in]:not(.wfp-editor) [data-i="${index}"] .pe-mark`)!
 const note = () => pane().querySelector<HTMLElement>('.wfp-note[data-on]')
 const plan = () => pane().querySelector('.wfp-plan')!.textContent
 
@@ -223,7 +223,7 @@ it('edits the page itself: reads it after a pause, never while composing', async
   await openSkill(/^驗證與交付/)
   fireEvent.click(pane().querySelector('.wfp-edit')!)
   const editor = within(pane()).getByRole('textbox', { name: '編輯提示詞' }), row = editor.querySelector('[data-i="3"]')!
-  expect(editor.querySelectorAll('.wfp-mark:not([data-kind="plain"])')).toHaveLength(5)
+  expect(editor.querySelectorAll('.pe-mark:not([data-kind="plain"])')).toHaveLength(5)
   fireEvent.compositionStart(editor)
   row.append(' 只看')
   fireEvent.input(editor)
@@ -297,7 +297,7 @@ it('half-composed words are saved when the page goes away', async () => {
   edit()
   typeAt(3, '')
   fireEvent.compositionStart(editor())
-  editor().querySelector('[data-i="3"] .wfp-mark')!.append('測試')
+  editor().querySelector('[data-i="3"] .pe-mark')!.append('測試')
   cleanup()
   await pause(0)
   expect(saved(calls)[0].text).toContain('修正所有錯誤。測試')
@@ -407,8 +407,8 @@ it('a sheet on a narrow page leaves nothing behind it to reach, and gives the fo
   setup()
   fireEvent.click(await emblem('開發'))
   fireEvent.click(await screen.findByRole('button', { name: /^驗證與交付/ }))
-  await waitFor(() => expect(document.querySelector('.wfp-phone-article [data-i="3"] .wfp-mark')).not.toBeNull())
-  const words = document.querySelector<HTMLElement>('.wfp-phone-article [data-i="3"] .wfp-mark')!
+  await waitFor(() => expect(document.querySelector('.wfp-phone-article [data-i="3"] .pe-mark')).not.toBeNull())
+  const words = document.querySelector<HTMLElement>('.wfp-phone-article [data-i="3"] .pe-mark')!
   act(() => words.focus())
   fireEvent.click(words)
   expect(document.querySelector('.wfp-sheet')).toHaveFocus()

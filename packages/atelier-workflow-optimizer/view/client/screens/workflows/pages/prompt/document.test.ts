@@ -1,8 +1,11 @@
-import { describe, expect, it } from 'vitest'
+import { createElement } from 'react'
+import { fireEvent, render } from '@testing-library/react'
+import { Editor } from './Editor'
+import { describe, expect, it, vi } from 'vitest'
 import type { PromptIssue, PromptView } from '../../../../../shared/contracts/workflow-prompts'
 import { promptSentences } from '../../../../../shared/prompt-text'
 import { draftSentences, planCount, promptBlocks, proposalChanges, segments, spanFrom, withDecision, withDraft } from './document'
-import { bodyOf, deleteRange, insertText, type EditDoc } from './edit-model'
+import { bodyOf, deleteRange, insertText, type EditDoc } from '@atelier/prompt-editor'
 import { follow, sentencesOf, type Place } from './align'
 import { openPage, savePage, type EditPage } from './page'
 
@@ -135,4 +138,27 @@ it.each([
   const base = { text: original, translated: text, sentences: shown }
   const edited = withDraft(current, { text, locale: 'zh-TW', baseRev: current.rev - 1, base })
   expect(draftSentences(edited).pieces.map(piece => [piece.sentence, piece.same])).toEqual(expected)
+})
+
+describe('shared editor wiring', () => {
+  it.each([false, true])('edits and saves annotated prompts across a layout change with flat=%s', flat => {
+    const base = view(), sentence = base.sentences[0]
+    const decided = withDecision(base, { issueId: null, span: spanFrom(base, 'o', { sentence: 0, offset: 0 }, { sentence: 0, offset: sentence.end - sentence.start }), choice: { kind: 'delete' } })
+    const page = openPage(decided, 'o')!, onSave = vi.fn()
+    const ui = render(createElement(Editor, { page, title: 'Ship', label: 'Prompt', flat, article: () => null, onSave }))
+    const editor = ui.getByRole('textbox'), struck = editor.querySelector('[data-decision="delete"]')!
+    expect(editor.querySelector('[data-title]')).toHaveTextContent('Ship')
+    expect(struck).toHaveTextContent('First do the work.')
+    const words = struck.querySelector('span')?.firstChild ?? struck.firstChild!
+    const caret = document.createRange(); caret.setStart(words, 0); caret.collapse(true)
+    getSelection()!.removeAllRanges(); getSelection()!.addRange(caret)
+    editor.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertText', data: 'Now ', bubbles: true, cancelable: true }))
+    ui.rerender(createElement(Editor, { page, title: 'Ship updated', label: 'Prompt', flat: !flat, article: () => null, onSave }))
+    expect(editor).toHaveTextContent('Now First do the work.')
+    fireEvent.blur(editor)
+    expect(onSave).toHaveBeenCalledTimes(1)
+    expect(onSave.mock.calls[0][0]).toBe(page)
+    expect(onSave.mock.calls[0][1]).toMatchObject({ text: expect.stringContaining('Now First do the work.'), reopened: [expect.objectContaining({ choice: { kind: 'delete' } })] })
+    ui.unmount()
+  })
 })
