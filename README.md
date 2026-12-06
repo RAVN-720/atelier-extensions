@@ -1,7 +1,7 @@
 # Atelier extensions
 
-Source for Atelier extension packages. Every push to `main` builds the packages and appends the result to the `dist`
-branch. An Atelier daemon adds this repository as a Git extension source on `dist` and installs packages from it.
+Source for Atelier extension packages. After a merge to `main`, the Atelier dist publisher on the Mac mini builds
+and checks the packages, then appends changed output to the `dist` branch. Publishing does not use GitHub Actions. An Atelier daemon adds this repository as a Git extension source on `dist` and installs packages from it.
 
 `main` holds sources; `dist` holds only what the daemon installs. Never edit `dist` by hand.
 
@@ -15,7 +15,6 @@ tools/verify-dist.mjs     checks out/ against the daemon's install rules
 tools/content-sha.mjs     the content hash the daemon records for installed packages
 tools/workspaces.mjs      runs an npm script in every package that defines it
 tools/test/               tests for the tools (node --test)
-.github/workflows/        dist.yml publishes dist
 ```
 
 `dist` layout:
@@ -37,7 +36,7 @@ index.json                {"extensions": ["<id>", ...]}, sorted; SDK and managed
 4. For SDK types, add `"@atelier/extension-sdk": "file:../../vendor/atelier-extension-sdk-<version>.tgz"` to
    `devDependencies`. Type-only imports do not ship the SDK.
 5. Add `build` and `test` scripts. `test` passes without an Atelier core checkout; suites that load core modules or fixtures
-   are `test:integration` (or `test:view`) and CI does not run them. `test` may also run such a suite when `ATELIER_CHECKOUT`
+   are `test:integration` (or `test:view`) and the dist publisher does not run them. `test` may also run such a suite when `ATELIER_CHECKOUT`
    is set, as `atelier-review-canvas` does with its view suite. Bundle every npm dependency into the shipped files:
    shipped code may load only `node:` builtins (`require("node:fs")`, not `require("fs")`) and files inside its own package.
 6. From the repository root:
@@ -73,7 +72,7 @@ Each file must ship and hold a JSON object; such a package needs no `main`.
 
 - Any change to a package's shipped files needs a higher `version`. This includes build output that changes because a
   source, a dependency or the bundler changed.
-- A version that is already on `dist` cannot be published again with other bytes; CI fails and publishes nothing.
+- A version that is already on `dist` cannot be published again with other bytes; the dist publisher fails and publishes nothing.
 - Versions never go down. To undo a release, publish the old content under a new, higher version.
 - Changes to sources, tests or tooling that leave the shipped bytes identical need no bump.
 
@@ -93,7 +92,9 @@ Replace the tarball in `vendor/` with the new one, update the `file:` specs in `
 
 ## How Atelier installs from this repository
 
-The daemon reads `dist` as a Git source:
+The daemon reads `dist` as a Git source. For the one-time host setup (backup, adoption and automatic code updates),
+run `npm run -s extensions -- setup-dist-source` in the Atelier core repository. See its `docs/extensions.md`,
+"Local dist publisher", for the trigger, credential-vault term list, status and rollback. The underlying source calls are:
 
 ```sh
 npm run -s call -- extensions.addSource '{"id":"<source>","kind":"git","url":"https://github.com/<owner>/<repo>.git","branch":"dist","auth":"gh"}'
@@ -112,4 +113,7 @@ npm run -s call -- extensions.trustSource '{"id":"<source>"}'
 
 ## Reviews
 
-Only the `dist` workflow writes `dist`.
+Only the Atelier dist publisher on the Mac mini writes `dist` (core `docs/extensions.md`, "Local dist publisher").
+It runs `npm ci`, build, test, stage, the host-side forbidden-term check, and `verify-dist` before a non-force push.
+The term check runs in Atelier with the credential-vault `FORBIDDEN_TERMS` value before publishing; this repository
+does not store that list or run a publishing workflow. Identical staged output produces no commit.
