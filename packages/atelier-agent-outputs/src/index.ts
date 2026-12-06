@@ -139,7 +139,7 @@ function createArchiveService<Admission extends object, Refs extends AgentOutput
       // Disabled and preflight-failure reports may precede home inspection.
       const homes = report.homes ?? [], removedDirectories = report.removedDirectories ?? []
       if (domain === 'codex-sessions' && (!Array.isArray(homes) || !homes.every(home =>
-        home && typeof home.lane === 'string' && typeof home.home === 'string' && count(home.bytesBefore) && count(home.bytesAfter)
+        home && typeof home.lane === 'string' && typeof home.home === 'string' && count(home.filesBefore) && count(home.bytesBefore) && count(home.bytesAfter)
         && (home.skipped === undefined || typeof home.skipped === 'string'))
         || !Array.isArray(removedDirectories) || !removedDirectories.every(path => typeof path === 'string'))) {
         throw new Error('Invalid Codex sessions report')

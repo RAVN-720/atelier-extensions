@@ -146,7 +146,7 @@ function createArchiveService(host, spec) {
       const failure = result.status === "failed" || result.reason === "upload-failed" || !!report.error;
       const failures = failure ? { [domain]: result.reason ?? "archive-failed" } : void 0;
       const homes = report.homes ?? [], removedDirectories = report.removedDirectories ?? [];
-      if (domain === "codex-sessions" && (!Array.isArray(homes) || !homes.every((home) => home && typeof home.lane === "string" && typeof home.home === "string" && count(home.bytesBefore) && count(home.bytesAfter) && (home.skipped === void 0 || typeof home.skipped === "string")) || !Array.isArray(removedDirectories) || !removedDirectories.every((path) => typeof path === "string"))) {
+      if (domain === "codex-sessions" && (!Array.isArray(homes) || !homes.every((home) => home && typeof home.lane === "string" && typeof home.home === "string" && count(home.filesBefore) && count(home.bytesBefore) && count(home.bytesAfter) && (home.skipped === void 0 || typeof home.skipped === "string")) || !Array.isArray(removedDirectories) || !removedDirectories.every((path) => typeof path === "string"))) {
         throw new Error("Invalid Codex sessions report");
       }
       const summary = {

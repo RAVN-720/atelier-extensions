@@ -102,7 +102,7 @@ function prepare({ deps, refs, report }) {
     const home = resolve(ref.home)
     if (seen.has(home)) continue
     seen.add(home)
-    const record = { lane: ref.lane, home, bytesBefore: 0, bytesAfter: 0 }
+    const record = { lane: ref.lane, home, filesBefore: 0, bytesBefore: 0, bytesAfter: 0 }
     report.homes.push(record)
     try {
       const stat = lstatSync(home)
@@ -135,7 +135,8 @@ function collect({ root, prepared, refs, result, started, keep, scan, entryPaths
         if (child.isDirectory() && stat.isDirectory() && !stat.isSymbolicLink()) { stack.push(path); continue }
         result.entries++
         if (!stat.isFile() || stat.isSymbolicLink()) { keep(name, 'not-regular'); continue }
-        home.bytesBefore += stat.size; home.bytesAfter += stat.size
+        home.filesBefore++
+        home.bytesBefore += stat.blocks * 512; home.bytesAfter += stat.blocks * 512
         if (!/^\d{4}\/\d{2}\/\d{2}$/.test(relative(sessions, directory))) { keep(name, 'unexpected-path'); continue }
         const match = ROLLOUT.exec(child.name)
         if (!match) { keep(name, 'unexpected-name'); continue }
@@ -216,7 +217,7 @@ const sessionsSpec = {
           let stat
           try { stat = lstatSync(path) } catch (error) { if (missing(error)) continue; throw error }
           if (child.isDirectory() && stat.isDirectory()) stack.push(path)
-          else if (stat.isFile()) bytes += stat.size
+          else if (stat.isFile()) bytes += stat.blocks * 512
         }
       }
       home.bytesAfter = bytes

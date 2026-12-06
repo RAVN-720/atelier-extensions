@@ -57,12 +57,13 @@ describe('Codex session archive policy', () => {
     const path = setup(), report = await run()
     expect(existsSync(path)).toBe(true)
     expect(domain(report).keptReasons[reason]).toBe(1)
+    expect(report.homes[0]).toMatchObject({ filesBefore: lstatSync(path).isFile() ? 1 : 0, bytesBefore: lstatSync(path).isFile() ? lstatSync(path).blocks * 512 : 0 })
     expect(uploaded()).not.toContain(relative(root, path))
     expect(domain(report).deleted).toEqual([])
   })
 
   it.each([
-    ['changed-after-manifest', path => { deps.uploadArchive.mockImplementation(async ({ prefix }) => { appendFileSync(path, 'new data\n'); return { objectName: `${prefix}/archive.tar.zst`, bytes: 10 } }) }],
+    ['changed-after-manifest', path => { deps.uploadArchive.mockImplementation(async ({ prefix }) => { appendFileSync(path, 'new data\n'.repeat(8192)); return { objectName: `${prefix}/archive.tar.zst`, bytes: 10 } }) }],
     ['changed-after-manifest', path => { deps.refreshRefs.mockImplementation(async () => { appendFileSync(path, 'new data during refresh\n'); return refs() }) }],
     ['upload-failed', () => deps.uploadArchive.mockRejectedValue(new Error('completion upload failed'))],
     ['refs-refresh-failed', () => deps.refreshRefs.mockRejectedValue(new Error('daemon stopped'))],
@@ -76,7 +77,7 @@ describe('Codex session archive policy', () => {
     const report = await run()
     expect(existsSync(path)).toBe(true)
     expect(domain(report).keptReasons[reason]).toBe(1)
-    expect(report.homes[0].bytesAfter).toBe(lstatSync(path).size)
+    expect(report.homes[0].bytesAfter).toBe(lstatSync(path).blocks * 512)
     expect(domain(report).deleted).toEqual([])
     expect(existsSync(retention('codex-sessions-run.json'))).toBe(false)
   })
@@ -99,11 +100,27 @@ describe('Codex session archive policy', () => {
     expect(domain(report).keptReasons).toEqual({ [reason]: 1 })
   })
 
-  it('archives both homes, then deletes only session members and empty date directories', async () => {
+  it.each(['regular', 'sparse'])('archives %s files in both homes, then deletes only session members and empty date directories', async kind => {
     const first = entry(1, { age: 30 * DAY }), second = entry(2, { home: homes[1].home }), kept = entry(3, { day: '2033/01/03', age: DAY })
+    if (kind === 'sparse') for (const path of [first, second, kept]) {
+      const age = lstatSync(path).mtime
+      truncateSync(path, 1024 * 1024)
+      utimesSync(path, age, age)
+      expect(lstatSync(path).blocks * 512).toBeLessThan(lstatSync(path).size)
+    }
+    const allocated = path => lstatSync(path).blocks * 512
+    const before = [allocated(first) + allocated(kept), allocated(second)]
+    const freed = allocated(first) + allocated(second)
+    const logicalBytes = lstatSync(first).size + lstatSync(second).size
+    const dry = await run({ dryRun: true })
+    expect(dry.homes).toEqual(homes.map((home, i) => ({ ...home, filesBefore: i === 0 ? 2 : 1, bytesBefore: before[i], bytesAfter: before[i] })))
+    expect(domain(dry).plannedBytes).toBe(logicalBytes)
+    expect(dry.freedBytes).toBe(0)
     for (const { home } of homes) for (const file of ['auth.json', 'config.toml', 'state_5.sqlite']) writeFileSync(join(home, file), 'untouched')
     const report = await run({ prefix: 'wrong/atelier-agent-outputs' })
     expect(uploaded().sort()).toEqual([first, second].map(path => relative(root, path)).sort())
+    const manifest = deps.uploadArchive.mock.calls[0][0].manifest.toString('utf8').trim().split('\n').map(JSON.parse)
+    expect(manifest.reduce((sum, file) => sum + file.size, 0)).toBe(logicalBytes)
     expect(domain(report).archive.prefix).toBe('host-a/atelier-codex-sessions/20330518T033320Z')
     expect(domain(report).deletedCount).toBe(2)
     expect([first, second].every(path => !existsSync(path))).toBe(true)
@@ -113,8 +130,10 @@ describe('Codex session archive policy', () => {
       expect(existsSync(join(home, 'sessions'))).toBe(true)
       for (const file of ['auth.json', 'config.toml', 'state_5.sqlite']) expect(readFileSync(join(home, file), 'utf8')).toBe('untouched')
     }
-    expect(report.homes.every(home => home.bytesAfter < home.bytesBefore)).toBe(true)
-    expect(report.homes[0].bytesAfter).toBe(lstatSync(kept).size)
+    expect(report.homes).toEqual(homes.map((home, i) => ({ ...home, filesBefore: i === 0 ? 2 : 1, bytesBefore: before[i], bytesAfter: i === 0 ? allocated(kept) : 0 })))
+    expect(report.freedBytes).toBe(freed)
+    expect(report.homes.reduce((sum, home) => sum + home.bytesBefore - home.bytesAfter, 0)).toBe(freed)
+    expect(report.homes[0].bytesAfter).toBe(lstatSync(kept).blocks * 512)
     expect(report.removedDirectories).toContain('.codex-atelier-2/sessions/2033')
     expect(JSON.parse(readFileSync(retention('history.jsonl'), 'utf8').trim())).toMatchObject({ domain: 'codex-sessions', deletedCount: 2, archive: { prefix: domain(report).archive.prefix } })
   })
@@ -204,6 +223,7 @@ describe('Codex session archive policy', () => {
     if (kind === 'sessions-absent') { renameSync(join(original, 'sessions'), join(root, 'outside')) }
     const report = await run()
     expect(report.homes[0].skipped).toBe({ symlink: 'home-not-direct-child', nested: 'home-not-direct-child', 'sessions-symlink': 'sessions-not-directory', absent: 'absent', 'sessions-absent': 'sessions-absent' }[kind])
+    expect(report.homes[0]).toMatchObject({ filesBefore: 0, bytesBefore: 0, bytesAfter: 0 })
     expect(domain(report).deleted).toEqual([]); expect(deps.uploadArchive).not.toHaveBeenCalled()
     if (kind === 'symlink' || kind === 'sessions-symlink' || kind === 'absent') expect(existsSync(path)).toBe(true)
   })

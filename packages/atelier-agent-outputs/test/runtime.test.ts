@@ -355,7 +355,7 @@ it('refreshes Codex references after local or external writes and reads managed 
 })
 
 const sessionReport = () => ({ ...report(), domains: { 'codex-sessions': report().domains['agent-outputs'] },
-  homes: [{ lane: 'codex1', home: '/home/me/.codex-atelier-1', bytesBefore: 8192, bytesAfter: 0 }],
+  homes: [{ lane: 'codex1', home: '/home/me/.codex-atelier-1', filesBefore: 1, bytesBefore: 8192, bytesAfter: 0 }],
   removedDirectories: ['.codex-atelier-1/sessions/2026/01/01'] })
 it('registers both features and runs the Codex worker with its own references, IPC and marker', async () => {
   sessionSchema()
@@ -391,4 +391,17 @@ it('registers both features and runs the Codex worker with its own references, I
   expect(sessions.marker()).toBe(join(host.data, 'artifact-retention/codex-sessions-last-run.json'))
   expect(existsSync(agentOutputsMarkerPath())).toBe(false)
   for (const dispose of disposals) dispose()
+})
+
+// Invalid accounting must not become a successful host summary or daily marker.
+it.each(['filesBefore', 'bytesBefore', 'bytesAfter'].flatMap(field =>
+  [undefined, -1, 0.5, '1', null].map(value => ({ field, value }))
+))('rejects invalid session accounting $field=$value', async ({ field, value }) => {
+  sessionSchema()
+  const invalid = sessionReport()
+  Object.assign(invalid.homes[0], { [field]: value })
+  host.output = JSON.stringify(invalid)
+  const sessions = createCodexSessionsService({ ...dependencies, readRefs: codexSessionsRefsReader }, host.script)
+  await expect(sessions.run({ source: 'host' })).resolves.toBeNull()
+  expect(existsSync(sessions.marker())).toBe(false)
 })

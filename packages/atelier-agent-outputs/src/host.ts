@@ -54,6 +54,8 @@ export interface CodexSessionsRefs {
 export interface CodexSessionHomeSummary {
   lane: string
   home: string
+  filesBefore: number
+  /** Allocated file bytes (st_blocks * 512), matching freedBytes. */
   bytesBefore: number
   bytesAfter: number
   skipped?: string
