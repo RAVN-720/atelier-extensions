@@ -265,7 +265,7 @@ describe('diagram editor', () => {
     expect(sent).toMatchObject({ canvasId: 'p-diagram', baseRev: 3, blockId: 'flow', op: { kind: 'diagram' } })
     expect(drawingOf(sent).find(element => element.id === 'n7')).toMatchObject({ x: was + 48 })
     await waitFor(() => expect(daemon.rev('diagram')).toBe(4))
-    expect(flow(daemon.doc('diagram')).nodes.find((entry: any) => entry.id === 'n7')).toMatchObject({ label: 'Ray 檢視頁面', x: was + 48 })
+    expect(flow(daemon.doc('diagram')).nodes.find((entry: any) => entry.id === 'n7')).toMatchObject({ label: '使用者檢視頁面', x: was + 48 })
   })
 
   it('on a newer drawing written meanwhile, lays the person\'s change on it and shows both', async () => {

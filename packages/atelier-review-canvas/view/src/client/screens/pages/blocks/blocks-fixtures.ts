@@ -12,7 +12,7 @@ export const DIAGRAM_NODES = [
   { id: 'n4', shape: 'diamond' as const, label: '版本相符？' },
   { id: 'n5', shape: 'box' as const, label: '存成新版本' },
   { id: 'n6', shape: 'box' as const, label: '重新讀取並合併' },
-  { id: 'n7', shape: 'box' as const, label: 'Ray 檢視頁面' },
+  { id: 'n7', shape: 'box' as const, label: '使用者檢視頁面' },
   { id: 'n8', shape: 'diamond' as const, label: '有意見？' },
   { id: 'n9', shape: 'box' as const, label: '留言給 agent' },
   { id: 'n10', shape: 'pill' as const, label: '完成' }
@@ -39,7 +39,7 @@ export const LONGFORM: BlocksDoc = { layout: 'longform', sections: [
       { cells: { name: 'C 自繪', theme: { mark: 'yes', text: '只換 token' }, lanes: { mark: 'partial', text: '自己排欄' }, cjk: { mark: 'yes' }, live: { mark: 'yes' } } },
       { cells: { name: 'E 草圖', theme: { mark: 'yes' }, lanes: { mark: 'partial', text: '同 C' }, cjk: { mark: 'yes' }, live: { mark: 'yes' } } }
     ] },
-    { type: 'quote', text: '顏色不重要，套用色票讓 extension 可以擴充就好。', source: 'Ray · 12/05 對話' },
+    { type: 'quote', text: '顏色不重要，套用色票讓 extension 可以擴充就好。', source: '使用者 · 12/05 對話' },
     { type: 'list', items: ['對話、說明固定', '其餘頁面依建立順序', '有更新的頁籤加一個點'] },
     { type: 'list', ordered: true, items: ['agent 寫頁面', '你打開頁籤', '標記已讀'] }
   ] },
