@@ -1,0 +1,43 @@
+name: dist
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: dist
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  dist:
+    if: >-
+      github.repository == 'RIDCorix/atelier-extensions' &&
+      github.event.repository.private == true &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: [self-hosted, macOS, ARM64, atelier-extensions-dist]
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - name: Check publishing ownership
+        run: node tools/ci-policy.mjs
+      - name: Install
+        run: ~/.local/bin/agent-resource-guard run -- npm ci
+      - name: Build
+        run: ~/.local/bin/agent-resource-guard run -- npm run build
+      - name: Test
+        run: ~/.local/bin/agent-resource-guard run -- npm test
+      - name: Stage
+        run: ~/.local/bin/agent-resource-guard run -- npm run stage
+      - name: Scan tracked sources and staged output
+        run: ~/.local/bin/agent-resource-guard run -- "$HOME/atelier/node_modules/.bin/tsx" tools/ci-scan.mjs
+      - name: Verify and append dist
+        run: ~/.local/bin/agent-resource-guard run -- node tools/ci-publish.mjs
