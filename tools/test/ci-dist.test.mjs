@@ -1,0 +1,123 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { assertTrustedJob, publisherConfig, repository } from '../ci-policy.mjs'
+import { publishDist } from '../ci-publish.mjs'
+import { scanDist } from '../ci-scan.mjs'
+import { manifest, rootWithVendor, tempDir, writeTree } from './helpers.mjs'
+
+test('runner admission only accepts the private main dist push or manual run', () => {
+  const env = { GITHUB_ACTIONS: 'true', GITHUB_REPOSITORY: repository, GITHUB_REF: 'refs/heads/main',
+    GITHUB_WORKFLOW_REF: `${repository}/.github/workflows/dist.yml@refs/heads/main`, GITHUB_EVENT_NAME: 'push' }
+  const event = { repository: { full_name: repository, private: true, fork: false } }
+  for (const name of ['push', 'workflow_dispatch']) assert.doesNotThrow(() => assertTrustedJob({ ...env, GITHUB_EVENT_NAME: name }, event))
+  for (const change of [
+    { GITHUB_ACTIONS: 'false' }, { GITHUB_REPOSITORY: 'other/repo' }, { GITHUB_REF: 'refs/heads/topic' },
+    { GITHUB_REF: 'refs/tags/main' }, { GITHUB_WORKFLOW_REF: `${repository}/.github/workflows/test.yml@refs/heads/main` },
+    { GITHUB_EVENT_NAME: 'pull_request' }, { GITHUB_EVENT_NAME: 'pull_request_target' }, { GITHUB_EVENT_NAME: 'workflow_run' },
+  ]) assert.throws(() => assertTrustedJob({ ...env, ...change }, event))
+  for (const change of [{ private: false }, { fork: true }, { full_name: 'other/repo' }, { private: undefined }]) {
+    assert.throws(() => assertTrustedJob(env, { repository: { ...event.repository, ...change } }))
+  }
+  assert.throws(() => assertTrustedJob(env, { ...event, pull_request: {} }))
+  assert.throws(() => assertTrustedJob(env, { ...event, deleted: true }))
+})
+
+test('CI refuses an enabled or unreadable local publisher and retains host scan exceptions', t => {
+  const data = tempDir(t), path = join(data, 'extensions-dist/config.json')
+  assert.deepEqual(publisherConfig(data), {})
+  mkdirSync(join(data, 'extensions-dist'))
+  const config = { enabled: false, repository: `https://github.com/${repository}.git`, allow: ['sample.txt:2'] }
+  writeFileSync(path, JSON.stringify(config))
+  assert.deepEqual(publisherConfig(data).allow, ['sample.txt:2'])
+  for (const content of [JSON.stringify({ ...config, enabled: true }), JSON.stringify({ ...config, enabled: null }), '{',
+    JSON.stringify({ ...config, repository: 'other' }), JSON.stringify({ ...config, allow: [3] })]) {
+    writeFileSync(path, content)
+    assert.throws(() => publisherConfig(data))
+  }
+})
+
+function fixture(t) {
+  const root = rootWithVendor(t), remote = join(tempDir(t), 'remote.git')
+  const git = (args, cwd = root) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: 'pipe' }).trim()
+  git(['init', '--bare', remote])
+  git(['init', '-b', 'main'])
+  git(['config', 'user.name', 'CI test']); git(['config', 'user.email', 'ci@example.invalid'])
+  git(['config', 'commit.gpgsign', 'false'])
+  writeTree(root, { 'source.txt': 'source', '.gitignore': 'out/\n' })
+  git(['add', '.']); git(['commit', '-qm', 'source']); git(['remote', 'add', 'origin', remote]); git(['push', 'origin', 'main'])
+  const sourceSha = git(['rev-parse', 'HEAD'])
+  const stage = (version = '1.0.0', text = 'module.exports = {}\n') => writeTree(join(root, 'out'), {
+    'index.json': { extensions: ['demo'] }, 'demo/package.json': manifest('demo', { version }), 'demo/index.cjs': text,
+  })
+  stage()
+  return { root, git, sourceSha, stage, head: () => git(['rev-parse', 'refs/heads/dist'], remote) }
+}
+
+test('publication creates an orphan dist, reruns without changes, and appends with provenance', t => {
+  const f = fixture(t)
+  const first = publishDist(f)
+  assert.equal(first.status, 'published')
+  assert.equal(f.head(), first.distSha)
+  assert.equal(f.git(['rev-list', '--count', first.distSha]), '1')
+  assert.match(f.git(['show', '-s', '--format=%B', first.distSha]), new RegExp(`Source-Commit: ${f.sourceSha}`))
+  assert.deepEqual(f.git(['ls-tree', '--name-only', first.distSha]).split('\n'), ['demo', 'index.json'])
+  assert.equal(publishDist(f).status, 'unchanged')
+  assert.equal(f.head(), first.distSha)
+  f.stage('1.0.1')
+  const second = publishDist(f)
+  assert.equal(f.git(['rev-parse', `${second.distSha}^`]), first.distSha)
+  assert.equal(f.git(['worktree', 'list', '--porcelain']).match(/^worktree /gm).length, 1)
+  assert.equal(f.git(['branch', '--list', 'ci-dist-*']), '')
+})
+
+test('failed verification, interruption and competing writer never overwrite dist; rerun recovers', t => {
+  const f = fixture(t), first = publishDist(f)
+  f.stage('1.0.0', 'module.exports = { changed: true }\n')
+  assert.throws(() => publishDist(f))
+  assert.equal(f.head(), first.distSha)
+  f.stage('1.0.1')
+  assert.throws(() => publishDist({ ...f, beforePush: () => { throw new Error('interrupted') } }))
+  assert.equal(f.head(), first.distSha)
+  let competitor
+  assert.throws(() => publishDist({ ...f, beforePush: () => { competitor = publishDist(f) } }))
+  assert.equal(f.head(), competitor.distSha)
+  assert.equal(f.git(['rev-parse', `${f.head()}^`]), first.distSha)
+  assert.equal(publishDist(f).status, 'unchanged')
+  assert.equal(f.git(['worktree', 'list', '--porcelain']).match(/^worktree /gm).length, 1)
+  assert.throws(() => publishDist({ ...f, sourceSha: 'a'.repeat(40) }))
+  f.git(['remote', 'set-url', 'origin', join(f.root, 'unavailable.git')])
+  assert.throws(() => publishDist(f))
+})
+
+test('host scan gates publication on clean sources and out; missing terms, failures and hangs fail closed', async t => {
+  const core = tempDir(t), root = tempDir(t), data = tempDir(t)
+  writeTree(core, {
+    'package.json': { type: 'module' },
+    'scripts/extensions-dist.ts': 'export async function readTerms() { return "private-test-pattern" }; export function sanitizedEnv() { return {} }',
+    'scripts/lib/forbidden-terms.mjs': 'export function parseTerms(text) { if (!text) throw new Error(); return [new RegExp(text)] }',
+    'scripts/lib/extensions-dist-scan-worker.mjs': `import { parentPort, workerData } from 'node:worker_threads';
+      import { readFileSync } from 'node:fs'; import { join } from 'node:path';
+      parentPort.on('message', ({ id, input }) => {
+        if (!input.tracked || input.dirs.join() !== 'out' || Object.keys(process.env).length) throw new Error();
+        const mode = readFileSync(join(input.root, 'mode'), 'utf8');
+        if (mode === 'hang') return;
+        if (mode === 'crash') throw new Error('private-test-pattern');
+        if (mode === 'exit') process.exit(0);
+        parentPort.postMessage({ id, value: workerData.terms[0].test(mode) ? ['withheld'] : [] });
+      })`,
+  })
+  for (const mode of ['clean', 'private-test-pattern', 'crash', 'exit', 'hang']) {
+    writeFileSync(join(root, 'mode'), mode)
+    const check = scanDist({ root, core, data, timeoutMs: mode === 'hang' ? 100 : 5000 })
+    if (mode === 'clean') await check
+    else await assert.rejects(check, error => !error.message.includes('private-test-pattern'))
+  }
+  // A separate module path avoids import-cache masking a missing vault value.
+  const missing = tempDir(t)
+  writeTree(missing, { 'package.json': { type: 'module' }, 'scripts/extensions-dist.ts': 'export async function readTerms() { throw new Error("unavailable") }',
+    'scripts/lib/forbidden-terms.mjs': 'export function parseTerms() {}' })
+  await assert.rejects(scanDist({ root, core: missing, data }))
+})
