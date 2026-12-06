@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { assertTrustedJob, publisherConfig, repository } from '../ci-policy.mjs'
 import { publishDist } from '../ci-publish.mjs'
@@ -89,7 +89,7 @@ test('failed verification, interruption and competing writer never overwrite dis
   assert.equal(child.signal, 'SIGKILL')
   assert.equal(f.head(), first.distSha)
   const abandoned = f.git(['worktree', 'list', '--porcelain']).split('\n').filter(line => line.startsWith('worktree '))
-    .map(line => line.slice(9)).filter(path => path !== f.root)
+    .map(line => line.slice(9)).filter(path => realpathSync(path) !== realpathSync(f.root))
   assert.equal(abandoned.length, 1)
   t.after(() => { for (const path of abandoned) rmSync(dirname(path), { recursive: true, force: true }) })
   let competitor
