@@ -1,11 +1,12 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { chmodSync, cpSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { auditRequires, moduleSpecifiers, verify, VIEW_LIMITS } from '../verify-dist.mjs'
 import { assertPackageEntries } from '../lib/rules.mjs'
 import { vendoredSdkVersion } from '../lib/manifest.mjs'
-import { manifest, rootWithVendor, writeTree } from './helpers.mjs'
+import { manifest, REPO, rootWithVendor, tempDir, writeTree } from './helpers.mjs'
 
 const MiB = 1024 * 1024
 const view = { id: 'demo.panel', script: './dist/panel.js', style: './dist/panel.css', procedures: ['demo.read'] }
@@ -31,9 +32,29 @@ test('a valid package passes', t => {
   assert.deepEqual(failures(t), [])
 })
 
-test('vendored SDK version is read from the tarball', () => {
-  assert.match(vendoredSdkVersion(new URL('../..', import.meta.url).pathname), /^\d+\.\d+\.\d+$/)
-})
+for (const directory of [null, 'Application Support', 'encoded # % 中文']) {
+  test(`vendored SDK version is read from the tarball (${directory ?? 'current checkout'})`, t => {
+    if (directory === null) {
+      assert.match(vendoredSdkVersion(REPO), /^\d+\.\d+\.\d+$/)
+      return
+    }
+    // Load the real test module from a relocated checkout, so import.meta.url
+    // includes escaped characters even when the developer's checkout does not.
+    const root = join(tempDir(t), directory)
+    for (const entry of ['tools', 'vendor']) {
+      cpSync(join(REPO, entry), join(root, entry), { recursive: true })
+    }
+    const result = spawnSync(process.execPath, [
+      '--test', '--test-name-pattern', '^vendored SDK version is read from the tarball \\(current checkout\\)$',
+      join(root, 'tools/test/verify-dist.test.mjs')
+    ], {
+      cwd: root, encoding: 'utf8', timeout: 30_000,
+      // The nested runner needs its own test context to report failures by exit code.
+      env: { ...process.env, NODE_TEST_CONTEXT: undefined }
+    })
+    assert.equal(result.status, 0, result.error?.message ?? `${result.stdout}\n${result.stderr}`)
+  })
+}
 
 test('limits: 500 files, 5 MiB per file, 20 MiB per package, 64 KiB index', t => {
   const many = Object.fromEntries(Array.from({ length: 495 }, (_, i) => [`demo/many/f${i}.txt`, 'x']))
