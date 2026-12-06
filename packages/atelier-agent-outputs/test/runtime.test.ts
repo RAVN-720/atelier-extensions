@@ -3,20 +3,23 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import Database from 'better-sqlite3'
 import { EventEmitter } from 'node:events'
 import { PassThrough } from 'node:stream'
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 
 const host = vi.hoisted(() => ({ script: '', data: '', db: null as Database.Database | null,
+  homes: [{ lane: 'codex1', home: '/home/me/.codex-atelier-1' }, { lane: 'codex2', home: '/home/me/.codex-atelier-2' }],
   output: '', error: null as Error | null, fork: vi.fn() }))
 vi.mock('node:child_process', async original => ({ ...await original<typeof import('node:child_process')>(), fork: host.fork }))
 vi.mock('@atelier-main/paths', () => ({ dataDir: () => host.data }))
 vi.mock('@atelier-main/db', () => ({ getDb: () => ({ $client: host.db }) }))
+vi.mock('@atelier-main/execution-settings', () => ({ codexAccountHomes: () => host.homes }))
+import { buildCodexSessionsRefs, codexSessionsRefsReader } from '@atelier-main/codex-sessions'
 import { agentOutputsRefsReader, buildAgentOutputsRefs } from '@atelier-main/agent-outputs'
 import { forwardScrubbed } from '@atelier-main/credential-vault-redaction'
 import { retentionDir, writePrivateJson } from '@atelier-main/retention-storage'
 import { UpdateGate, UpdateAdmissionError, UpdatePausedError, UpdateBusyError, updateGate, withAdmissionHandle } from '@atelier-main/update-gate'
-import { AGENT_OUTPUTS_CHILD_TIMEOUT_MS, AGENT_OUTPUTS_STOP_GRACE_MS, createAgentOutputsService, profileArgs } from '../src/index'
+import { AGENT_OUTPUTS_CHILD_TIMEOUT_MS, AGENT_OUTPUTS_STOP_GRACE_MS, activate, createAgentOutputsService, createCodexSessionsService, profileArgs } from '../src/index'
 
 const dependencies = {
   dataPath: () => host.data,
@@ -283,4 +286,109 @@ it.each(['idle', 'before fork', 'SIGTERM', 'SIGKILL'] as const)('stops for a man
   await stopAgentOutputsArchiveForUpdate()
   host.fork.mockImplementation(() => { const child = new FakeChild(); queueMicrotask(() => child.finish()); return child })
   await expect(runAgentOutputsArchive({ source: 'daily' })).resolves.toMatchObject({ deleted: 1 })
+})
+
+
+const SESSION_ID = '01234567-89ab-cdef-0123-456789abcdef'
+function sessionSchema() {
+  host.db!.exec(`
+    CREATE TABLE conversations(id TEXT PRIMARY KEY, cli_session_id TEXT, archived INTEGER);
+    CREATE TABLE chat_turns(id TEXT PRIMARY KEY, conversation_id TEXT, session_id TEXT);
+    CREATE TABLE canvas_sessions(session_id TEXT);
+    ALTER TABLE task_stage_records ADD COLUMN id TEXT;
+    ALTER TABLE task_stage_records ADD COLUMN session_id TEXT;
+    ALTER TABLE subagent_runs ADD COLUMN vendor TEXT;
+    ALTER TABLE subagent_runs ADD COLUMN session_id TEXT;
+    ALTER TABLE subagent_runs ADD COLUMN pending_message TEXT;
+    ALTER TABLE subagent_runs ADD COLUMN parent_kind TEXT;
+    ALTER TABLE subagent_runs ADD COLUMN parent_id TEXT;
+    INSERT INTO tasks(id,status) VALUES('open','in_progress'),('done','done'),('canceled','canceled');
+    INSERT INTO task_stage_records(id,task_id) VALUES('open-stage','open'),('done-stage','done'),('canceled-stage','canceled');
+    INSERT INTO conversations(id,archived) VALUES('chat',1);
+    INSERT INTO chat_turns(id,conversation_id) VALUES('turn','chat');
+  `)
+}
+it.each([
+  ['archived conversation', "UPDATE conversations SET cli_session_id=?", 'chat'],
+  ['chat turn', "UPDATE chat_turns SET session_id=?", 'chat'],
+  ['canvas session', "INSERT INTO canvas_sessions(session_id) VALUES(?)", 'chat'],
+  ['unfinished stage', "UPDATE task_stage_records SET session_id=? WHERE id='open-stage'", 'task'],
+  ['finished stage', "UPDATE task_stage_records SET session_id=? WHERE id='done-stage'", null],
+  ['canceled stage', "UPDATE task_stage_records SET session_id=? WHERE id='canceled-stage'", null],
+  ['queued subagent', "INSERT INTO subagent_runs(session_id,vendor,status) VALUES(?,'codex','queued')", 'subagent'],
+  ['running subagent', "INSERT INTO subagent_runs(session_id,vendor,status) VALUES(?,'codex','running')", 'subagent'],
+  ['pending-message subagent', "INSERT INTO subagent_runs(session_id,vendor,status,pending_message) VALUES(?,'codex','done','resume')", 'subagent'],
+  ['chat-parent subagent', "INSERT INTO subagent_runs(session_id,vendor,status,parent_kind,parent_id) VALUES(?,'codex','done','chat','turn')", 'subagent'],
+  ['missing-chat subagent', "INSERT INTO subagent_runs(session_id,vendor,status,parent_kind,parent_id) VALUES(?,'codex','done','chat','missing')", null],
+  ['unfinished-stage subagent', "INSERT INTO subagent_runs(session_id,vendor,status,parent_kind,parent_id) VALUES(?,'codex','done','stage','open-stage')", 'subagent'],
+  ['finished-stage subagent', "INSERT INTO subagent_runs(session_id,vendor,status,parent_kind,parent_id) VALUES(?,'codex','done','stage','done-stage')", null],
+  ['canceled-stage subagent', "INSERT INTO subagent_runs(session_id,vendor,status,parent_kind,parent_id) VALUES(?,'codex','done','stage','canceled-stage')", null],
+  ['other-vendor subagent', "INSERT INTO subagent_runs(session_id,vendor,status) VALUES(?,'claude','running')", null]
+] as const)('collects resumable Codex references: %s', (_name, sql, kind) => {
+  sessionSchema()
+  host.db!.prepare(sql).run(SESSION_ID)
+  expect(buildCodexSessionsRefs(500)).toEqual({ version: 1, generatedAt: 500, dataDir: host.data,
+    homes: host.homes, threads: kind ? [{ id: SESSION_ID, kind }] : [] })
+})
+
+it('ignores malformed session IDs and fails closed when a Codex reference table is missing', () => {
+  sessionSchema()
+  host.db!.prepare('UPDATE conversations SET cli_session_id=?').run('not-a-thread')
+  expect(buildCodexSessionsRefs().threads).toEqual([])
+  host.db!.exec('DROP TABLE canvas_sessions')
+  expect(() => buildCodexSessionsRefs()).toThrow()
+})
+
+it('refreshes Codex references after local or external writes and reads managed homes on every snapshot', () => {
+  host.db!.close(); host.db = new Database(join(directory, 'sessions.db')); host.db.exec(SCHEMA); sessionSchema()
+  const other = new Database(join(directory, 'sessions.db'))
+  const originalHomes = host.homes
+  try {
+    const read = codexSessionsRefsReader()
+    expect(read().threads).toEqual([])
+    other.prepare('UPDATE conversations SET cli_session_id=?').run(SESSION_ID)
+    expect(read().threads).toEqual([{ id: SESSION_ID, kind: 'chat' }])
+    host.db!.prepare('UPDATE conversations SET cli_session_id=NULL').run()
+    host.homes = [...originalHomes, { lane: 'codex-removed', home: '/home/me/.codex-atelier-deadbeef' }]
+    expect(read()).toMatchObject({ threads: [], homes: host.homes })
+  } finally { other.close(); host.homes = originalHomes }
+})
+
+const sessionReport = () => ({ ...report(), domains: { 'codex-sessions': report().domains['agent-outputs'] },
+  homes: [{ lane: 'codex1', home: '/home/me/.codex-atelier-1', bytesBefore: 8192, bytesAfter: 0 }],
+  removedDirectories: ['.codex-atelier-1/sessions/2026/01/01'] })
+it('registers both features and runs the Codex worker with its own references, IPC and marker', async () => {
+  sessionSchema()
+  type Feature = { createService(host: unknown): ReturnType<typeof createCodexSessionsService> }
+  const features = new Map<string, Feature>()
+  const disposals: Array<() => void> = []
+  activate({ features: { register: (id, implementation) => features.set(id, implementation as Feature) },
+    onDispose: dispose => disposals.push(dispose), profile: () => ({ hostLabel: 'machine', protectedNames: ['outputs-only'] }) })
+  expect([...features.keys()]).toEqual(['agent-outputs', 'codex-sessions'])
+  const registered = features.get('codex-sessions')!.createService({ ...dependencies, readRefs: codexSessionsRefsReader })
+  expect(registered.marker()).toBe(join(host.data, 'artifact-retention/codex-sessions-last-run.json'))
+  // The service adapter uses the same child lifecycle as activation; a fixture
+  // script lets this source-level test run before the bundle is generated.
+  host.script = join(directory, 'bin/codex-sessions.mjs'); mkdirSync(join(directory, 'bin')); writeFileSync(host.script, '// fixture')
+  const sessions = createCodexSessionsService({ ...dependencies, readRefs: codexSessionsRefsReader }, host.script,
+    () => ({ hostLabel: 'machine', protectedNames: ['outputs-only'] }))
+  holdChild()
+  const pending = sessions.run({ source: 'host' })
+  await vi.waitFor(() => expect(children).toHaveLength(1))
+  const file = join(host.data, 'artifact-retention/codex-sessions-refs.json')
+  expect(host.fork.mock.calls[0][0]).toBe(host.script)
+  expect(host.fork.mock.calls[0][1]).toEqual(['--json', '--data', host.data, '--refs-file', file, '--host-label', 'machine'])
+  expect(JSON.parse(readFileSync(file, 'utf8'))).toMatchObject({ homes: host.homes, threads: [] })
+  host.db!.prepare('UPDATE conversations SET cli_session_id=?').run(SESSION_ID)
+  children[0].emit('message', { type: 'agent-outputs-refs-request', id: 'wrong-channel' })
+  expect(children[0].sent).toEqual([])
+  children[0].emit('message', { type: 'codex-sessions-refs-request', id: 'refresh' })
+  expect(children[0].sent).toEqual([{ type: 'codex-sessions-refs', id: 'refresh', refs: expect.objectContaining({ threads: [{ id: SESSION_ID, kind: 'chat' }] }) }])
+  children[0].finish(null, JSON.stringify(sessionReport()))
+  await expect(pending).resolves.toMatchObject({ deleted: 1, homes: sessionReport().homes, removedDirectories: sessionReport().removedDirectories,
+    reportPath: join(host.data, 'artifact-retention/codex-sessions-latest.json') })
+  expect(JSON.parse(readFileSync(sessions.marker(), 'utf8'))).toMatchObject({ source: 'host', freedBytes: 8192 })
+  expect(sessions.marker()).toBe(join(host.data, 'artifact-retention/codex-sessions-last-run.json'))
+  expect(existsSync(agentOutputsMarkerPath())).toBe(false)
+  for (const dispose of disposals) dispose()
 })

@@ -25,6 +25,7 @@ __export(index_exports, {
   AGENT_OUTPUTS_STOP_GRACE_MS: () => AGENT_OUTPUTS_STOP_GRACE_MS,
   activate: () => activate,
   createAgentOutputsService: () => createAgentOutputsService,
+  createCodexSessionsService: () => createCodexSessionsService,
   profileArgs: () => profileArgs
 });
 module.exports = __toCommonJS(index_exports);
@@ -44,7 +45,9 @@ function profileArgs(profile) {
   }
   return args;
 }
-function createAgentOutputsService(host, script, profile = () => ({})) {
+function createArchiveService(host, spec) {
+  const { domain, script } = spec;
+  const label = domain === "codex-sessions" ? "Codex sessions" : "Agent outputs";
   let stopRequested = false;
   let activeChild = null;
   function runChild(script2, args, readRefs) {
@@ -66,18 +69,18 @@ function createAgentOutputsService(host, script, profile = () => ({})) {
       child.stdout.setEncoding("utf8").on("data", (chunk) => {
         bytes += Buffer.byteLength(chunk);
         if (bytes > AGENT_OUTPUTS_MAX_STDOUT) {
-          failure ??= new Error("Agent outputs report too large");
+          failure ??= new Error(`${label} report too large`);
           child.kill();
         } else stdout += chunk;
       });
       child.on("message", (message) => {
-        if (message?.type !== "agent-outputs-refs-request" || typeof message.id !== "string") return;
+        if (message?.type !== `${domain}-refs-request` || typeof message.id !== "string") return;
         let reply;
         try {
-          reply = { type: "agent-outputs-refs", id: message.id, refs: readRefs() };
+          reply = { type: `${domain}-refs`, id: message.id, refs: readRefs() };
         } catch (error) {
           logError(error);
-          reply = { type: "agent-outputs-refs", id: message.id, error: "Reference refresh failed" };
+          reply = { type: `${domain}-refs`, id: message.id, error: "Reference refresh failed" };
         }
         try {
           child.send(reply, (error) => {
@@ -93,7 +96,7 @@ function createAgentOutputsService(host, script, profile = () => ({})) {
       child.on("close", (code, signal) => {
         if (failure) reject(failure);
         else if (code === 0 || code === 1) resolvePromise({ stdout, exitCode: code });
-        else reject(new Error(`Agent outputs child exited with ${signal ?? code}`));
+        else reject(new Error(`${label} child exited with ${signal ?? code}`));
       });
     });
   }
@@ -102,10 +105,10 @@ function createAgentOutputsService(host, script, profile = () => ({})) {
     const message = error instanceof Error ? error.message : String(error);
     if (!errors.has(message)) {
       errors.add(message);
-      console.warn("[agent-outputs]", message);
+      console.warn(`[${domain}]`, message);
     }
   }
-  const marker = () => (0, import_node_path.join)(host.retentionDirectory(), "agent-outputs-last-run.json");
+  const marker = () => (0, import_node_path.join)(host.retentionDirectory(), `${domain}-last-run.json`);
   async function admitArchive() {
     const deadline = Date.now() + AGENT_OUTPUTS_ADMISSION_WAIT_MS;
     for (; ; ) {
@@ -121,9 +124,9 @@ function createAgentOutputsService(host, script, profile = () => ({})) {
   async function archive(options) {
     const handle = options.dryRun ? null : await admitArchive();
     const work = async () => {
-      if (stopRequested) throw new Error("Agent outputs archive stopped for update");
-      if (!(0, import_node_fs.existsSync)(script)) throw new Error("Agent outputs script unavailable");
-      const file = (0, import_node_path.join)(host.retentionDirectory(), "agent-outputs-refs.json");
+      if (stopRequested) throw new Error(`${label} archive stopped for update`);
+      if (!(0, import_node_fs.existsSync)(script)) throw new Error(`${label} script unavailable`);
+      const file = (0, import_node_path.join)(host.retentionDirectory(), `${domain}-refs.json`);
       const readRefs = host.readRefs();
       host.writePrivateJson(file, readRefs());
       const { stdout, exitCode } = await runChild(script, [
@@ -133,29 +136,34 @@ function createAgentOutputsService(host, script, profile = () => ({})) {
         "--refs-file",
         file,
         ...options.dryRun ? ["--dry-run"] : [],
-        ...profileArgs(profile())
+        ...spec.profileArgs()
       ], readRefs);
       const report = JSON.parse(stdout.trim().split("\n").at(-1) ?? "");
-      const domain = report.domains?.["agent-outputs"];
-      const archived = domain?.archive;
-      if (!Number.isFinite(report.freedBytes) || report.freedBytes < 0 || !domain || !["archived", "skipped", "failed"].includes(domain.status) || ![domain.deleted, domain.planned, domain.failed, domain.kept].every(Array.isArray) || domain.deletedCount !== void 0 && !count(domain.deletedCount, domain.deleted.length) || domain.keptCount !== void 0 && !count(domain.keptCount, domain.kept.length) || archived != null && (typeof archived.prefix !== "string" || typeof archived.objectName !== "string" || !count(archived.bytes)) || ![report.availableBefore, report.availableAfter].every((value) => Number.isFinite(value) && value >= 0)) throw new Error("Invalid agent outputs report");
-      if (exitCode !== 0 && !report.error) throw new Error(`Agent outputs child exited with ${exitCode}`);
-      const failure = domain.status === "failed" || domain.reason === "upload-failed" || !!report.error;
-      const failures = failure ? { "agent-outputs": domain.reason ?? "archive-failed" } : void 0;
+      const result = report.domains?.[domain];
+      const archived = result?.archive;
+      if (!Number.isFinite(report.freedBytes) || report.freedBytes < 0 || !result || !["archived", "skipped", "failed"].includes(result.status) || ![result.deleted, result.planned, result.failed, result.kept].every(Array.isArray) || result.deletedCount !== void 0 && !count(result.deletedCount, result.deleted.length) || result.keptCount !== void 0 && !count(result.keptCount, result.kept.length) || archived != null && (typeof archived.prefix !== "string" || typeof archived.objectName !== "string" || !count(archived.bytes)) || ![report.availableBefore, report.availableAfter].every((value) => Number.isFinite(value) && value >= 0)) throw new Error(`Invalid ${domain} report`);
+      if (exitCode !== 0 && !report.error) throw new Error(`${label} child exited with ${exitCode}`);
+      const failure = result.status === "failed" || result.reason === "upload-failed" || !!report.error;
+      const failures = failure ? { [domain]: result.reason ?? "archive-failed" } : void 0;
+      const homes = report.homes ?? [], removedDirectories = report.removedDirectories ?? [];
+      if (domain === "codex-sessions" && (!Array.isArray(homes) || !homes.every((home) => home && typeof home.lane === "string" && typeof home.home === "string" && count(home.bytesBefore) && count(home.bytesAfter) && (home.skipped === void 0 || typeof home.skipped === "string")) || !Array.isArray(removedDirectories) || !removedDirectories.every((path) => typeof path === "string"))) {
+        throw new Error("Invalid Codex sessions report");
+      }
       const summary = {
+        ...domain === "codex-sessions" ? { homes, removedDirectories } : {},
         freedBytes: report.freedBytes,
-        deleted: domain.deletedCount ?? domain.deleted.length,
-        skipped: !failure && domain.reason ? { "agent-outputs": domain.reason } : {},
+        deleted: result.deletedCount ?? result.deleted.length,
+        skipped: !failure && result.reason ? { [domain]: result.reason } : {},
         ...failures ? { failures } : {},
         availableBefore: report.availableBefore,
         availableAfter: report.availableAfter,
         dryRun: !!options.dryRun,
-        reportPath: options.dryRun || report.disabled ? null : (0, import_node_path.join)(host.retentionDirectory(), "agent-outputs-latest.json"),
-        planned: domain.planned.length,
-        plannedBytes: count(domain.plannedBytes) ? domain.plannedBytes : 0,
-        kept: domain.keptCount ?? domain.kept.length,
-        deferred: count(domain.deferred) ? domain.deferred : 0,
-        failed: domain.failed.length,
+        reportPath: options.dryRun || report.disabled ? null : (0, import_node_path.join)(host.retentionDirectory(), `${domain}-latest.json`),
+        planned: result.planned.length,
+        plannedBytes: count(result.plannedBytes) ? result.plannedBytes : 0,
+        kept: result.keptCount ?? result.kept.length,
+        deferred: count(result.deferred) ? result.deferred : 0,
+        failed: result.failed.length,
         archive: archived ? { bucket: archived.bucket, prefix: archived.prefix, objectName: archived.objectName, bytes: archived.bytes } : null
       };
       if (!options.dryRun && !report.disabled) {
@@ -165,8 +173,8 @@ function createAgentOutputsService(host, script, profile = () => ({})) {
           logError(error);
         }
       }
-      if (failures) logError(`Archive failed: ${failures["agent-outputs"]}`);
-      console.info(`[agent-outputs] source=${options.source} freed=${(summary.freedBytes / 1e9).toFixed(2)}GB deleted=${summary.deleted} prefix=${summary.archive?.prefix ?? "-"} failed=${failures?.["agent-outputs"] ?? "-"} skipped=${summary.skipped["agent-outputs"] ?? "-"} available ${summary.availableBefore} \u2192 ${summary.availableAfter}`);
+      if (failures) logError(`Archive failed: ${failures[domain]}`);
+      console.info(`[${domain}] source=${options.source} freed=${(summary.freedBytes / 1e9).toFixed(2)}GB deleted=${summary.deleted} prefix=${summary.archive?.prefix ?? "-"} failed=${failures?.[domain] ?? "-"} skipped=${summary.skipped[domain] ?? "-"} available ${summary.availableBefore} \u2192 ${summary.availableAfter}`);
       return summary;
     };
     try {
@@ -219,11 +227,29 @@ function createAgentOutputsService(host, script, profile = () => ({})) {
   }
   return { marker, run, stopForUpdate };
 }
+function createAgentOutputsService(host, script, profile = () => ({})) {
+  return createArchiveService(host, { domain: "agent-outputs", script, profileArgs: () => profileArgs(profile()) });
+}
+function createCodexSessionsService(host, script, profile = () => ({})) {
+  const service = createArchiveService(host, {
+    domain: "codex-sessions",
+    script,
+    profileArgs: () => profileArgs({ hostLabel: profile().hostLabel })
+  });
+  return { ...service, run: service.run };
+}
 function activate(context) {
   const running = /* @__PURE__ */ new Set();
   context.features.register("agent-outputs", {
     createService(host) {
       const service = createAgentOutputsService(host, (0, import_node_path.join)(__dirname, "bin", "agent-outputs.mjs"), () => context.profile?.() ?? {});
+      running.add(service.stopForUpdate);
+      return service;
+    }
+  });
+  context.features.register("codex-sessions", {
+    createService(host) {
+      const service = createCodexSessionsService(host, (0, import_node_path.join)(__dirname, "bin", "codex-sessions.mjs"), () => context.profile?.() ?? {});
       running.add(service.stopForUpdate);
       return service;
     }
@@ -241,5 +267,6 @@ function activate(context) {
   AGENT_OUTPUTS_STOP_GRACE_MS,
   activate,
   createAgentOutputsService,
+  createCodexSessionsService,
   profileArgs
 });

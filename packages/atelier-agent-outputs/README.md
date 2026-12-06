@@ -11,5 +11,22 @@ The npm-linked `atelier-agent-outputs` command accepts a current `--refs-file`, 
 Build the bundled entry with `npm run build`. The migrated suites use the Atelier checkout's Vitest, SQLite, Electron and isolation harness:
 
 ```sh
-ATELIER_CORE_ROOT="$PWD" npm test -- --run --config "$HOME/.codex/local-extensions/atelier-agent-outputs/vitest.config.mjs" test/
+cd <core-worktree>
+ATELIER_CORE_ROOT="$PWD" npm test -- --run --config <extensions-worktree>/packages/atelier-agent-outputs/vitest.config.mjs test/
 ```
+
+## Codex session transcripts (1.2.0)
+
+The `codex-sessions` feature shares the archive engine, uploader, reports and update admission with agent outputs. Core supplies every managed account home and resumable thread reference; personal Codex homes are excluded. Only regular `sessions/YYYY/MM/DD/rollout-*.jsonl` files with mtime at least 30 days old qualify. Symlinks, malformed headers, chat/task/subagent thread families, open files and running threads stay local. Unfinished tasks and every chat (including archived conversations) retain their threads; finished task stage threads may be archived.
+
+Daily retention and the existing disk-pressure trigger run this source after outputs. Archives contain `manifest.jsonl`, `archive.tar.zst`, `SHA256SUMS` and `completion.json` under `<host>/atelier-codex-sessions/<stamp>/`. This source ignores `atelierPrefix` and arbitrary prefix overrides. Caps are 20,000 files / 8 GiB, oldest first. After completion acceptance, each day-grouped chunk (up to 500 files) gets fresh processes, manifest comparison and live references before synchronous deletion. Empty date directories are removed, but `sessions/` remains.
+
+`artifact-retention/codex-sessions.disabled` stops just this feature; `disabled` stops both. State uses `codex-sessions.lock`, `codex-sessions-run.json`, `codex-sessions-run-deleted.jsonl`, `codex-sessions-refs.json`, `codex-sessions-last-run.json` and `codex-sessions-latest.json`. Shared history records the domain and object for every deletion. Interrupted jobs recover the journal before planning another archive. The host-only procedure is `diskCleanup.archiveCodexSessions {"dryRun":true}` (omit `dryRun` for a real run).
+
+To restore, use the latest report/history to find the prefix, download all four objects through the B2 console or an environment-only credential wrapper, verify `shasum -a 256 -c SHA256SUMS`, then extract the required member:
+
+```sh
+zstd -dc archive.tar.zst | tar -xpf - -C "$HOME" '.codex-atelier-1/sessions/YYYY/MM/DD/rollout-…-<uuid>.jsonl'
+```
+
+Keep existing files intact when restoring. Core `docs/codex-sessions-retention.md` gives the full operator procedure. No credentials, configs, SQLite databases, memories or goals are changed.
