@@ -129,7 +129,7 @@ test('declares the standard feature and creates one project, folder and monitor 
   const manifest = require('../package.json')
   let registration
   activate({ features: { register: (...args) => { registration = args } } })
-  assert.equal(manifest.engines.atelier, '^1.17.0')
+  assert.equal(manifest.engines.atelier, '^1.18.0')
   assert.deepEqual(manifest.contributes.features, ['matters'])
   assert.deepEqual(registration, ['matters', { createMatterService, createMatterStore, migrateMatters }])
 
