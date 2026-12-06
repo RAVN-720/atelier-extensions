@@ -49,6 +49,27 @@ reads `使用者確認結案`. Logs written before close markers may name the us
 instead; they count as closed only when a profile package contributes
 `{"userName": "<name>"}` for `atelier-matters`.
 
+## Monitor policy
+
+Read the matter folder's `AGENTS.md` for the matter, identifiers, sources,
+done condition and notify rule. Read the recent entries in `log.md` too.
+
+- `matter.notify` takes `{projectId, title, message}`. Real changes include
+  approval, closure, a deadline, an amount change or a received reply.
+  Use a short title; the message says what changed or what the user must do.
+  A run with no real change or needed decision/action stays quiet and only logs.
+- When the done condition looks met, `matter.proposeClose` takes
+  `{projectId, reason}`. The user's answer resumes the monitor session.
+  Call `matter.close` with `{projectId, interactionId}` only after they choose
+  結案; use the answered interaction's ID.
+- Always finish with `matter.scheduleNext` using `{projectId, runAt, reason}`.
+  `runAt` is epoch milliseconds, clamped to 15 minutes through 7 days.
+  Choose the interval from the sources, including promises such as "within 15 days":
+  - 1–4 hours after an action expecting a reply, or near a stated deadline.
+  - 12–24 hours while waiting on a slow party.
+  - 3–7 days when the other side gave a far date.
+  If the call is omitted, Atelier re-arms the check at +24 hours.
+
 ## Browser view
 
 The manifest registers `atelier-matters.panel`. The browser script and stylesheet
