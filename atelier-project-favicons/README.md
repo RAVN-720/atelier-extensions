@@ -1,0 +1,35 @@
+# Atelier Project Favicons extension
+
+Discovers and refreshes project artwork in the background. The standard
+CommonJS entry registers `project-favicons` with Atelier Extension API 1.9.0.
+The package has no runtime npm dependencies.
+
+```sh
+npm run build
+npm test
+npm pack --offline
+```
+
+The host supplies project/resource reads, cached icon writes and invalidation,
+change events, native icon search and decoding, and the existing Pixel and
+monogram rules. The extension owns source selection, remote discovery,
+address pinning, redirect and body limits, stale-result guards, and the
+scheduled daemon refresh. The native decoder checks remote bytes before the
+extension caches them. Direct manual icon selection and renderer display are
+owned by Atelier.
+
+The extension retains the same source order: an explicit native pin, a
+checkout logo, the project site, a lesser native icon, the code host owner's
+avatar, then a generated mark. The Pixel exception stays with the host's
+identity rules. A successful cache entry is refreshed after seven days and a
+miss after one day. The loop batches sequentially and invalidation fences
+older asynchronous work.
+
+Every requested URL and redirect is checked before connecting. The transport
+uses the exact addresses permitted for that hop and keeps the original
+hostname for HTTP and TLS. Reads have deadlines and byte limits. The feature
+stops its timers and discards pending writes when Atelier disposes it.
+
+The tests use in-memory host capabilities, fake fetch and DNS, and optional
+loopback-only fixtures for the HTTP and TLS transport. Native file-root and
+decoder coverage remains in the Atelier host.

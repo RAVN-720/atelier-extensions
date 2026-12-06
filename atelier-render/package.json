@@ -1,0 +1,14 @@
+{
+  "name": "atelier-render",
+  "version": "1.0.1",
+  "description": "Render deployment verifier for Atelier",
+  "main": "./index.cjs",
+  "engines": {
+    "atelier": "1.1.0"
+  },
+  "contributes": {
+    "deploymentVerifiers": [
+      "render"
+    ]
+  }
+}

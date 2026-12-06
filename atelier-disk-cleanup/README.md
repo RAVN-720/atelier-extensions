@@ -1,0 +1,22 @@
+# Atelier Automatic Disk Cleanup
+
+This local extension provides Atelier's disk-pressure sampler, automatic cleanup task lifecycle, and persistent attention notices. It requires Atelier Extension SDK 1.12. The existing `diskCleanup.status`, `diskCleanup.saveSettings` and host-only `diskCleanup.check` procedures use it when enabled. A new installation begins with the automatic cleanup setting turned off. Existing installations resume the saved setting and history when the extension loads.
+
+The five-minute monitor and manual check share one in-process guard. SQLite serializes cleanup task creation across processes and preserves the run and notice history. A simulated disk check uses the normal task lifecycle and skips automated file pruning. The extension delegates task creation, pickup, closure, and notifications to the host.
+
+Daily and host-triggered artifact retention, worktree retention and agent output archiving have their own independent entry points. The disk-pressure monitor can run those same retention paths before opening a cleanup task.
+
+The extension contributes `atelier-disk-cleanup.settings` to the mobile
+settings slot. The sandbox view reads the current measurement and cleanup
+history, saves the automatic cleanup setting, and requests task navigation
+through the host. It retains confirmed data during refresh and retries an
+uncertain save with the same request identifier and payload.
+
+Build the daemon and view entries with `npm run build`. With development
+dependencies available, `npm run test:view` runs the view tests and
+`npm run preview:view` opens a local preview using synthetic data only.
+Append `?theme=dark` to the preview URL to inspect the dark palette. To run the migrated regression tests from an Atelier checkout, set `ATELIER_CORE_ROOT` to that checkout and use its Vitest and SQLite runtime:
+
+```sh
+ATELIER_CORE_ROOT="$PWD" npm test -- --run --config "$HOME/.codex/local-extensions/atelier-disk-cleanup/vitest.config.mjs" test/
+```

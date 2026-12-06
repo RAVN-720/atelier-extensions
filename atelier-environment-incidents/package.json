@@ -1,0 +1,14 @@
+{
+  "name": "atelier-environment-incidents",
+  "version": "1.0.2",
+  "description": "Optional environment incident observer for Atelier: transcript collection, evidence gate and model triage.",
+  "main": "./index.cjs",
+  "engines": {
+    "atelier": "1.9.0"
+  },
+  "contributes": {
+    "features": [
+      "environment-incidents"
+    ]
+  }
+}

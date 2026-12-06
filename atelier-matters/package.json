@@ -1,0 +1,32 @@
+{
+  "name": "atelier-matters",
+  "displayName": "Matters",
+  "version": "1.2.2",
+  "description": "Temporary monitored projects, notices, and matter timelines for Atelier",
+  "type": "commonjs",
+  "main": "./index.cjs",
+  "engines": {
+    "node": ">=22.13.0",
+    "atelier": "^1.18.0"
+  },
+  "contributes": {
+    "features": [
+      "matters"
+    ],
+    "chatInstructions": [
+      "- When this chat’s work ends waiting on an outside party, open a matter with `matter.create` so Atelier keeps checking, and name it in the reply. See docs/matters.md."
+    ],
+    "views": [
+      {
+        "id": "atelier-matters.panel",
+        "script": "./dist/matters-view.js",
+        "style": "./dist/matters-view.css",
+        "procedures": [
+          "matter.list",
+          "matter.get",
+          "matter.markSeen"
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,11 @@
+# atelier-release-lifecycle
+
+Release lifecycle engine for pinned release graphs (core `docs/release-verification.md`): merge-evidence handoffs, production and observation rounds, tracker effects (through `releaseTrackerProviders` such as `atelier-linear-release`), completion readback and rollout control. Requires an Atelier SDK 1.16 host.
+
+Contributes the `release-lifecycle` feature (contract version 1). Core keeps the `release_*`, `workflow_replacements` and `workflow_replacement_audit` tables, the `releasePolicy` hook, the replacement guard, the procedure names and the evidence readers (`src/main/release-feature.ts`, `src/main/release-lifecycle-host.ts`). The engine runs only while a release policy is registered as well.
+
+Without this package a registered policy serves nothing: its pinned graphs are unserved (no binding, results or completion), stage results cannot submit `releaseWait`, a task an earlier engine enrolled stays held, the lifecycle procedures refuse, and registered screenshots stay readable. Removing it deletes no data.
+
+- `src/host.ts` binds the daemon's own database, error identities and deployment proof; nothing is bundled from core.
+- Build: `npm run build` (bundles `src/index.ts` to a self-contained `index.cjs` requiring only Node built-ins).
+- Test: `ATELIER_CORE_ROOT=<core checkout> vitest run` with the core's Electron runner (better-sqlite3). `test/release-policy.ts` serves the core synthetic policy with this engine.

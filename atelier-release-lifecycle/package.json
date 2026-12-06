@@ -1,0 +1,18 @@
+{
+  "name": "atelier-release-lifecycle",
+  "displayName": "發布驗證",
+  "version": "1.1.0",
+  "description": "Release lifecycle engine for pinned release graphs: merge evidence, production rounds, tracker effects and rollout control",
+  "type": "commonjs",
+  "main": "./index.cjs",
+  "engines": {
+    "node": ">=22.13.0",
+    "atelier": "1.16.0"
+  },
+  "category": "workflow",
+  "contributes": {
+    "features": [
+      "release-lifecycle"
+    ]
+  }
+}

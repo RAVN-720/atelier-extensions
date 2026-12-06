@@ -1,0 +1,31 @@
+{
+  "name": "atelier-owner-metrics",
+  "displayName": "指標",
+  "version": "1.1.1",
+  "description": "Optional owner metrics, scoring, work assessment and analytics views",
+  "type": "commonjs",
+  "main": "./index.cjs",
+  "engines": {
+    "node": ">=22.13.0",
+    "atelier": "^1.18.0"
+  },
+  "contributes": {
+    "features": [
+      "owner-metrics"
+    ],
+    "views": [
+      {
+        "id": "atelier-owner-metrics.panel",
+        "title": "指標",
+        "script": "./dist/metrics-view.js",
+        "style": "./dist/metrics-view.css",
+        "procedures": [
+          "owners.userDay",
+          "owner.scoreboard",
+          "owners.get",
+          "interaction.get"
+        ]
+      }
+    ]
+  }
+}

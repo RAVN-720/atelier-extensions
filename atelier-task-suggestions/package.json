@@ -1,0 +1,16 @@
+{
+  "name": "atelier-task-suggestions",
+  "displayName": "Task Suggestions",
+  "version": "1.0.1",
+  "description": "Optional image and text processing for mobile task suggestions",
+  "main": "./dist/index.cjs",
+  "engines": {
+    "node": ">=22",
+    "atelier": "1.9.0"
+  },
+  "contributes": {
+    "features": [
+      "task-suggestions"
+    ]
+  }
+}

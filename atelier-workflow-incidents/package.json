@@ -1,0 +1,14 @@
+{
+  "name": "atelier-workflow-incidents",
+  "version": "1.2.0",
+  "description": "Optional workflow incident detector for Atelier: native rollout discovery, evidence decoding and Jev assessment into Owner signals.",
+  "main": "./index.cjs",
+  "engines": {
+    "atelier": "1.9.0"
+  },
+  "contributes": {
+    "features": [
+      "workflow-incidents"
+    ]
+  }
+}

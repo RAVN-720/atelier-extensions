@@ -1,0 +1,14 @@
+{
+  "name": "atelier-jev-routing",
+  "version": "1.1.1",
+  "description": "Optional TypeSafe Jev decision transport and credential resolution for Atelier.",
+  "main": "./index.cjs",
+  "engines": {
+    "atelier": "1.14.0"
+  },
+  "contributes": {
+    "features": [
+      "jev-routing"
+    ]
+  }
+}

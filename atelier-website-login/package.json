@@ -1,0 +1,16 @@
+{
+  "name": "atelier-website-login",
+  "displayName": "Website Login",
+  "version": "1.0.1",
+  "description": "Optional website sign-in orchestration through request-scoped secret-free host capabilities",
+  "main": "./dist/index.cjs",
+  "engines": {
+    "node": ">=22",
+    "atelier": "1.13.0"
+  },
+  "contributes": {
+    "features": [
+      "website-login"
+    ]
+  }
+}

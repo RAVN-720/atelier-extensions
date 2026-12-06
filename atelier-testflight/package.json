@@ -1,0 +1,14 @@
+{
+  "name": "atelier-testflight",
+  "version": "1.0.0",
+  "description": "Read-only TestFlight build verification for Atelier",
+  "main": "./index.cjs",
+  "engines": {
+    "atelier": "1.2.0"
+  },
+  "contributes": {
+    "deploymentVerifiers": [
+      "testflight"
+    ]
+  }
+}

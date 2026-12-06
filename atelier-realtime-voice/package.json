@@ -1,0 +1,16 @@
+{
+  "name": "atelier-realtime-voice",
+  "displayName": "Realtime Voice",
+  "version": "1.0.1",
+  "description": "Optional realtime voice signaling, transcript and usage protocol adapter",
+  "main": "./dist/index.cjs",
+  "engines": {
+    "node": ">=22",
+    "atelier": "1.14.0"
+  },
+  "contributes": {
+    "features": [
+      "realtime-voice"
+    ]
+  }
+}

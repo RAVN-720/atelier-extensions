@@ -1,0 +1,27 @@
+{
+  "name": "atelier-inspiration",
+  "displayName": "Inspiration",
+  "version": "1.0.1",
+  "description": "A desktop utility that draws small chores between work sessions",
+  "engines": {
+    "atelier": "1.12.0"
+  },
+  "contributes": {
+    "views": [
+      {
+        "id": "atelier-inspiration.trigger",
+        "slot": "overlay.utility-trigger",
+        "title": "靈感",
+        "script": "./dist/trigger.js",
+        "style": "./dist/trigger.css"
+      },
+      {
+        "id": "atelier-inspiration.panel",
+        "slot": "overlay.utility-panel",
+        "title": "靈感抽選",
+        "script": "./dist/panel.js",
+        "style": "./dist/panel.css"
+      }
+    ]
+  }
+}

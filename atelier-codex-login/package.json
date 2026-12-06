@@ -1,0 +1,16 @@
+{
+  "name": "atelier-codex-login",
+  "displayName": "Codex sign-in",
+  "version": "1.0.1",
+  "description": "Codex interactive sign-in driver for Atelier",
+  "main": "./index.cjs",
+  "engines": {
+    "atelier": "1.6.0",
+    "node": ">=18.19.0"
+  },
+  "contributes": {
+    "accountLoginDrivers": [
+      "codex"
+    ]
+  }
+}

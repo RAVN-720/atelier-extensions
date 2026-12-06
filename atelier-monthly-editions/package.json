@@ -1,0 +1,24 @@
+{
+  "name": "atelier-monthly-editions",
+  "version": "1.0.1",
+  "main": "./dist/index.cjs",
+  "engines": {
+    "node": ">=22",
+    "atelier": "1.15.0"
+  },
+  "contributes": {
+    "features": [
+      "monthly-editions"
+    ],
+    "views": [
+      {
+        "id": "atelier-monthly-editions.settings",
+        "slot": "settings.page",
+        "title": "每月外觀",
+        "script": "./dist/view.js",
+        "style": "./dist/view.css",
+        "procedures": []
+      }
+    ]
+  }
+}

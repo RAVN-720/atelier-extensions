@@ -1,0 +1,115 @@
+# Atelier Review Canvas replies
+
+This extension projects waiting test reports and agent source canvases into
+Review Canvas pages (`review-canvas-materializer`), and runs the reply queue,
+per-canvas turns, owner recipients and image preparation (`review-canvas`). The Atelier daemon retains its Canvas
+document and workflow state, review decisions, SQLite tables, the Codex and
+Claude runtimes, each turn's canvas tools and MCP endpoint, project credentials
+and producer inputs. The extension has no runtime npm dependencies.
+
+Unpack the archive into `<dataDir>/extensions/atelier-review-canvas/` and add
+`atelier-review-canvas` to `enabled` in `<dataDir>/extensions.json`. This package
+uses the feature API from Atelier SDK 1.9. Existing jobs retain their IDs,
+original user messages, responders, session generations and queue state.
+Disabling the extension stops page publication and reply work; canvases
+already published keep their pages, threads, decisions and attachments. Manual review and its current
+revocation rules remain available. A mention entered with replies disabled
+is recorded as a comment.
+
+`npm run build` creates the CommonJS entry and the view; the package ships
+`index.cjs`, `dist/` and this README. `npm test` exercises the worker
+against a private SQLite fixture with scripted replies and images. For the
+original daemon integration scenarios, use `ATELIER_CHECKOUT=/path/to/atelier npm run test:integration`
+with a compatible checkout and Node runtime matching its SQLite module.
+The integration suite mounts the actual extension in a temporary data
+directory and replaces the native Codex runner with test fixtures.
+
+The view suite (`vitest.view.config.mts`) needs a current core checkout: `ATELIER_CHECKOUT=/path/to/atelier npm run test:view`.
+`view/test-view.mjs` runs it on that checkout's Electron as Node, whose ABI core's better-sqlite3 is built for, and pins React
+to this package's copy. `npm test` runs it too when `ATELIER_CHECKOUT` is set and says it skipped it otherwise. Viewer cases
+mount a chat's `HostCanvases` (a task's canvases have no viewer since 1.5.0); task decision cases mount core's `TaskDetail`.
+
+## Review workbench (1.2.0)
+
+The complete former `src/client/canvas` and `src/client/screens/canvas` workbench
+ships in `view/src`. `view/index.tsx` adapts the package store to SDK 1.16 host
+requests, events and workspace procedures. `view/SOURCE-MAP.txt` records the original
+source ownership. No production import points at an Atelier checkout.
+
+- Task pages (docs/task-pages.md): the view's snapshot reports every page of a task (name, kind,
+  new replies, changed) for the host's tab strip, and `params.page` shows that page (canvas grid,
+  Markdown doc, sandboxed HTML, extension data) in place of the list. `openPage` and `file` events
+  ask the host to select a page's tab or open a file on that page.
+- Task detail and task decision cards share a mount-scoped channel. Chat, owner,
+  matter, timeline and mobile workspace entry points use the same contribution.
+- The package owns drafts/outbox projection, viewer, crops, feedback, round and
+  decision-sheet rules. Core retains canonical decisions and transaction receipts.
+- Legacy IndexedDB/localStorage keys remain host-owned. Reads are awaited before
+  decision-draft writes; failed restores block writes and decisions. Individual
+  draft patches preserve concurrent windows' unrelated records.
+- Fullscreen uses the existing iframe; microphone controls and durable transcript
+  recovery belong to the host. The iframe receives confirmed text only.
+- `view/test-setup.ts` supplies host storage to migrated store test sources.
+  `vitest.view.config.mts` selects migrated store, screen and daemon integration
+  sources. `view/ui-harness.tsx` mounts the package view/store against the real
+  host task card in-process; host bridge isolation has separate source guards. No test execution or test discovery formed migration evidence.
+
+Offline artifact procedure: compile backend and view with esbuild; emit the SDK
+with TypeScript `--noCheck` (not typecheck); use `npm pack --ignore-scripts` and compare
+all tar member bytes to the local package. Native fullscreen, audio, focus and phone
+appearance remain unverified under this task's static-only acceptance.
+
+## 1.3.0
+
+The vendored core contracts in `view/src/shared` follow the core rename of the
+user owner (owner scope `user`, `user_*` metric keys and run kinds, usage kind
+`user_chat`, `owners.userDay`). The built entry and view are unchanged.
+
+## 1.4.0
+
+Task pages of kind `blocks` (core `docs/page-blocks.md`): a layout (`longform`, `dashboard`, `slides`,
+`columns`) of typed blocks, drawn by `view/src/client/screens/pages/blocks/` in the app's tokens only.
+
+- Layouts switch on the page's own width: the long-form table of contents from 960 px; dashboard spans,
+  aligned columns and the diagram editor from 700 px (below it blocks stack, columns become cards and a
+  diagram is view-only). Slides scale a 960×540 slide to the room and open large with 全螢幕.
+- Chart series and the info hue are `--page-series-1..4` and `--page-info` in `blocks.css`, built from
+  existing tokens; a theme overrides those variables. An `ext:<extId>/<name>` block shows its `data`
+  in the generic output view.
+- The person writes through three procedures the view's manifest now lists: `taskPage.edit` (a checklist
+  tick, or the whole diagram after each completed gesture, on the newest revision known; a `changed`
+  answer re-reads the page and replays the pending operations, naming the ones that no longer apply; a
+  refused save is dropped and the diagram goes back to what was saved), `taskPage.answer` (an `ask`
+  choice with the question and label `seen`; an unposted message is offered again) and
+  `taskPage.sendEdits` (交給 agent; offered for local edits or the host's `handover` count). Only a write
+  that made the next revision itself moves other diagrams forward; any other answer waits for the read.
+  Writes show at once and are keyed for retries (`page-edits.ts`). A diagram holds at most 200 steps and
+  400 connections.
+- Pictures are the stored copies the daemon keeps in the revision (`Img.image`), read with `canvas.asset`.
+- `view/preview/shoot.mjs` photographs every fixture page in dark and light through headless Chrome
+  (`ATELIER_CHECKOUT=<core> node view/preview/shoot.mjs <out dir>`); the preview is not shipped.
+
+## 1.5.0
+
+A task's canvases are ordinary tabs (core `docs/review-canvas.md`, Canvas tab): `CanvasBoard` lays every page on one
+plane and takes comments only. Left drag pans with momentum, a pinch or the wheel zooms, a right click or a long press
+comments on a spot, a right drag or a long press and drag on a region. 「送給 agent」 posts the comment, its crop and a
+ref line to the task's step chat through the `stepMessage` host request and drops its item; unchecked it stays open
+and rides on the person's next decision. The task decision no longer opens a send sheet (removed): every exit carries
+the open items as listed. Chat, owner and matter hosts keep the viewer. The board asks the host to fill the panel with
+a `layout` event; older hosts size it to 320 px.
+
+## 1.6.0
+
+- A `diagram` block is an Excalidraw editor (`DiagramBlock.tsx`): its tools and shortcuts, zh-TW, the host's light
+  or dark theme. The page's steps and connections load as bound shapes and routed arrows (`connector` in
+  `diagram-model.ts`); after that the editor owns the drawing and saves it whole once it rests
+  (`taskPage.edit` op `{ kind: 'diagram', drawing }`, core limit 2000 elements / 160 KB). Loading, selection and
+  scrolling are not edits. Narrower than 700 px it is view-only; 全螢幕 edits at any width.
+- With a mouse, dragging empty canvas (or anything while Space is held) moves the view and Shift+drag draws a
+  selection box (`diagram-pan.ts`); Space over the drawing never scrolls the page. 全螢幕 moves the one editor
+  into a fixed layer and back, keeping its view, selection and undo; Esc closes it when nothing is selected.
+- Pictures (`image`, `gallery`, `compare`) open full size on tap through the host's media viewer (`media.ts`).
+- A `compare` block switches between the drag slider and side by side (對照方式).
+- `view/bundle-options.mjs` holds the esbuild options the build and the preview share; it stubs Excalidraw's
+  mermaid import, fonts and locales other than en and zh-TW to stay under the 2 MiB script limit.

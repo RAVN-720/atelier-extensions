@@ -1,0 +1,14 @@
+{
+  "name": "atelier-linear-status",
+  "version": "1.0.0",
+  "description": "Read-only Linear badge status provider for Atelier",
+  "main": "./index.cjs",
+  "engines": {
+    "atelier": "1.4.0"
+  },
+  "contributes": {
+    "quickLinkStatusProviders": [
+      "linear"
+    ]
+  }
+}

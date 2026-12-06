@@ -1,0 +1,58 @@
+{
+  "name": "atelier-timebox",
+  "version": "1.2.1",
+  "description": "Timebox planning, scheduling, day plans and calendar synchronization for Atelier.",
+  "main": "./index.cjs",
+  "engines": {
+    "atelier": "^1.18.0"
+  },
+  "contributes": {
+    "features": [
+      "timebox"
+    ],
+    "views": [
+      {
+        "id": "atelier-timebox.panel",
+        "script": "./dist/timebox-panel.js",
+        "style": "./dist/timebox-panel.css",
+        "procedures": [
+          "timebox.now",
+          "timebox.day",
+          "timebox.dayView",
+          "timebox.planningDraft",
+          "timebox.commitPlan",
+          "timebox.report",
+          "timebox.extend",
+          "timebox.applyReplan",
+          "timebox.discardReplan",
+          "timebox.guessItem",
+          "timebox.addItem",
+          "timebox.resizeBlock",
+          "timebox.removeBlock",
+          "timebox.calendarSources",
+          "timebox.selectCalendars",
+          "timebox.googleAuthStart",
+          "timebox.googleAuthFinish",
+          "timebox.scheduleRules",
+          "timebox.saveScheduleRule",
+          "timebox.removeScheduleRule",
+          "routine.today"
+        ],
+        "externalUrls": [
+          "https://accounts.google.com/o/oauth2/v2/auth"
+        ]
+      },
+      {
+        "id": "atelier-timebox.badge",
+        "script": "./dist/timebox-badge.js",
+        "style": "./dist/timebox-badge.css",
+        "procedures": [
+          "timebox.now",
+          "timebox.complete",
+          "timebox.startNext",
+          "timebox.pullFragment"
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,37 @@
+{
+  "name": "atelier-usage-analytics",
+  "displayName": "Usage Analytics",
+  "version": "1.3.1",
+  "description": "Atelier usage ranking, quota pacing, and token efficiency reports",
+  "main": "./index.cjs",
+  "engines": {
+    "node": ">=22.13.0",
+    "atelier": "^1.18.0"
+  },
+  "contributes": {
+    "features": [
+      "usage-analytics"
+    ],
+    "views": [
+      {
+        "id": "atelier-usage-analytics.panel",
+        "script": "./dist/usage-analytics-view.js",
+        "style": "./dist/usage-analytics-view.css",
+        "procedures": [
+          "system.usageRanking",
+          "system.quotaPacing",
+          "providerAccount.list"
+        ]
+      },
+      {
+        "id": "atelier-usage-analytics.efficiency",
+        "script": "./dist/efficiency-view.js",
+        "style": "./dist/efficiency-view.css",
+        "procedures": [
+          "efficiency.tokens",
+          "providerAccount.list"
+        ]
+      }
+    ]
+  }
+}

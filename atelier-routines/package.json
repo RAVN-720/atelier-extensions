@@ -1,0 +1,47 @@
+{
+  "name": "atelier-routines",
+  "displayName": "Routines",
+  "version": "1.3.1",
+  "description": "Routine schedules, checklists, and run history for Atelier",
+  "type": "commonjs",
+  "main": "./index.cjs",
+  "engines": {
+    "node": ">=22.13.0",
+    "atelier": "^1.18.0"
+  },
+  "contributes": {
+    "features": [
+      "routines"
+    ],
+    "chatInstructions": [
+      "- A habit the user wants to repeat on schedule becomes a routine. Propose it with `routine.save` and set `sourceChatId` to `$ATELIER_CONVERSATION_ID` so they can accept it from this chat. See docs/routines.md."
+    ],
+    "views": [
+      {
+        "id": "atelier-routines.run",
+        "title": "例行",
+        "script": "./dist/views/run.js",
+        "style": "./dist/views/run.css",
+        "procedures": [
+          "routine.day",
+          "routine.check",
+          "routine.finishStep",
+          "routine.skipStep",
+          "routine.complete",
+          "routine.rateEnergy"
+        ]
+      },
+      {
+        "id": "atelier-routines.proposals",
+        "title": "例行提案",
+        "slot": "chat.footer",
+        "script": "./dist/views/proposals.js",
+        "style": "./dist/views/proposals.css",
+        "procedures": [
+          "routine.list",
+          "routine.accept"
+        ]
+      }
+    ]
+  }
+}

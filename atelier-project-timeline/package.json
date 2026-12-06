@@ -1,0 +1,22 @@
+{
+  "name": "atelier-project-timeline",
+  "displayName": "Project Timeline",
+  "version": "1.0.1",
+  "description": "The Projects page timeline workbench: filters, sort, zoom, layout, digest and hidden-project tray",
+  "engines": {
+    "atelier": "1.12.0"
+  },
+  "contributes": {
+    "views": [
+      {
+        "id": "atelier-project-timeline.workbench",
+        "title": "專案時間軸",
+        "script": "./dist/project-timeline-view.js",
+        "style": "./dist/project-timeline-view.css",
+        "procedures": [
+          "projectTimeline.read"
+        ]
+      }
+    ]
+  }
+}

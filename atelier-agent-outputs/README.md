@@ -1,0 +1,32 @@
+# Atelier Agent Output Archive
+
+This local extension archives finished agent output to B2 and removes eligible local copies. It requires Atelier Extension SDK 1.17. Enable it on the daemon host for the daily job and the private `diskCleanup.archiveAgentOutputs` procedure. The daemon's existing references, update admission and stop-for-update path remain authoritative. An existing last-run marker, report, history and interrupted journal are reused.
+
+The worker takes a reference snapshot before planning. Every local deletion requires a completed archive, a fresh process and content check, and a fresh reference answer from the daemon. The existing `artifact-retention/agent-outputs.disabled` and `artifact-retention/disabled` files stop the job.
+
+Archives go to `<hostLabel>/atelier-agent-outputs/<stamp>` and record `hostLabel` as their source host; the B2 `archive.json` keys `atelierPrefix` and `atelierHost` still override both. A profile package sets the per-host values for `atelier-agent-outputs`: `{"hostLabel": "<label>", "protectedNames": ["<top-level output name>"]}`. Without one the label is the machine's hostname and only the built-in names are protected. The daemon reads the profile on each run and passes it to the script as `--host-label` and `--protect`.
+
+The npm-linked `atelier-agent-outputs` command accepts a current `--refs-file`, plus optional `--data`, `--dry-run`, `--json`, `--host-label <label>` and repeatable `--protect <name>`. A direct run does not read the profile, so pass the same values it holds. In a directly unpacked extension, use `node <extension-directory>/bin/agent-outputs.mjs` with the same arguments. An independent real CLI run can upload an archive but retains the sources because there is no live daemon reference channel. A dry run skips B2.
+
+Build the bundled entry with `npm run build`. The migrated suites use the Atelier checkout's Vitest, SQLite, Electron and isolation harness:
+
+```sh
+cd <core-worktree>
+ATELIER_CORE_ROOT="$PWD" npm test -- --run --config <extensions-worktree>/packages/atelier-agent-outputs/vitest.config.mjs test/
+```
+
+## Codex session transcripts (1.2.0)
+
+The `codex-sessions` feature shares the archive engine, uploader, reports and update admission with agent outputs. Core supplies every managed account home and resumable thread reference; personal Codex homes are excluded. Only regular `sessions/YYYY/MM/DD/rollout-*.jsonl` files with mtime at least 30 days old qualify. Symlinks, malformed headers, chat/task/subagent thread families, open files and running threads stay local. Unfinished tasks and every chat (including archived conversations) retain their threads; finished task stage threads may be archived.
+
+Daily retention and the existing disk-pressure trigger run this source after outputs. Archives contain `manifest.jsonl`, `archive.tar.zst`, `SHA256SUMS` and `completion.json` under `<host>/atelier-codex-sessions/<stamp>/`. This source ignores `atelierPrefix` and arbitrary prefix overrides. Caps are 20,000 files / 8 GiB, oldest first. After completion acceptance, each day-grouped chunk (up to 500 files) gets fresh processes, manifest comparison and live references before synchronous deletion. Empty date directories are removed, but `sessions/` remains.
+
+`artifact-retention/codex-sessions.disabled` stops just this feature; `disabled` stops both. State uses `codex-sessions.lock`, `codex-sessions-run.json`, `codex-sessions-run-deleted.jsonl`, `codex-sessions-refs.json`, `codex-sessions-last-run.json` and `codex-sessions-latest.json`. Shared history records the domain and object for every deletion. Interrupted jobs recover the journal before planning another archive. The host-only procedure is `diskCleanup.archiveCodexSessions {"dryRun":true}` (omit `dryRun` for a real run).
+
+To restore, use the latest report/history to find the prefix, download all four objects through the B2 console or an environment-only credential wrapper, verify `shasum -a 256 -c SHA256SUMS`, then extract the required member:
+
+```sh
+zstd -dc archive.tar.zst | tar -xpf - -C "$HOME" '.codex-atelier-1/sessions/YYYY/MM/DD/rollout-…-<uuid>.jsonl'
+```
+
+Keep existing files intact when restoring. Core `docs/codex-sessions-retention.md` gives the full operator procedure. No credentials, configs, SQLite databases, memories or goals are changed.

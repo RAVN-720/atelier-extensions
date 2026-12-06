@@ -1,0 +1,14 @@
+{
+  "name": "atelier-linear-release",
+  "version": "1.0.0",
+  "description": "Scoped Linear release transport for Atelier",
+  "main": "./index.cjs",
+  "engines": {
+    "atelier": "1.5.0"
+  },
+  "contributes": {
+    "releaseTrackerProviders": [
+      "linear"
+    ]
+  }
+}

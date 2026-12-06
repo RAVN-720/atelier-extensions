@@ -1,0 +1,32 @@
+{
+  "name": "atelier-workflow-growth",
+  "displayName": "Workflow Growth",
+  "version": "1.0.1",
+  "description": "Optional workflow evidence grading, attention budgets and optimization proposal policy",
+  "main": "./dist/index.cjs",
+  "engines": {
+    "atelier": "1.15.0",
+    "node": ">=22"
+  },
+  "contributes": {
+    "features": [
+      "workflow-growth"
+    ],
+    "views": [
+      {
+        "id": "atelier-workflow-growth.panel",
+        "title": "流程成效",
+        "script": "./dist/growth-view.js",
+        "style": "./dist/growth-view.css",
+        "procedures": [
+          "workflow.skillSummaries",
+          "workflow.growth",
+          "workflow.attentionBudget",
+          "workflow.optimize",
+          "workflow.optimizationReceipt",
+          "workflow.cancelOptimization"
+        ]
+      }
+    ]
+  }
+}

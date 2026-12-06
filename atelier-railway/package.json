@@ -1,0 +1,14 @@
+{
+  "name": "atelier-railway",
+  "version": "1.0.0",
+  "description": "Railway deployment verification for Atelier",
+  "main": "./index.cjs",
+  "engines": {
+    "atelier": "1.1.0"
+  },
+  "contributes": {
+    "deploymentVerifiers": [
+      "railway"
+    ]
+  }
+}

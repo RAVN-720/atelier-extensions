@@ -1,0 +1,14 @@
+{
+  "name": "atelier-claude-login",
+  "version": "1.0.1",
+  "description": "Interactive Claude account login driver for Atelier",
+  "main": "./index.cjs",
+  "engines": {
+    "atelier": "1.6.0"
+  },
+  "contributes": {
+    "accountLoginDrivers": [
+      "claude"
+    ]
+  }
+}

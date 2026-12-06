@@ -1,0 +1,17 @@
+{
+  "name": "atelier-project-favicons",
+  "displayName": "Project favicons",
+  "version": "1.0.1",
+  "description": "Automatic project favicon discovery and refresh for Atelier",
+  "type": "commonjs",
+  "main": "./index.cjs",
+  "engines": {
+    "node": ">=22.13.0",
+    "atelier": "1.9.0"
+  },
+  "contributes": {
+    "features": [
+      "project-favicons"
+    ]
+  }
+}

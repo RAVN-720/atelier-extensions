@@ -1,0 +1,29 @@
+{
+  "name": "atelier-quota-policy",
+  "version": "1.0.1",
+  "description": "Optional automatic quota sprint, pacing, reminders and controls",
+  "main": "./dist/index.cjs",
+  "engines": {
+    "atelier": "1.15.0",
+    "node": ">=22"
+  },
+  "contributes": {
+    "features": [
+      "quota-policy"
+    ],
+    "views": [
+      {
+        "id": "atelier-quota-policy.controls",
+        "title": "額度政策",
+        "script": "./dist/view.js",
+        "style": "./dist/view.css",
+        "procedures": [
+          "system.budget",
+          "system.setQuotaSprint",
+          "system.quotaSettings",
+          "system.saveQuotaSettings"
+        ]
+      }
+    ]
+  }
+}

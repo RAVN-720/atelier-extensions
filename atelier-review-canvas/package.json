@@ -1,0 +1,62 @@
+{
+  "name": "atelier-review-canvas",
+  "version": "1.6.3",
+  "description": "Optional Review Canvas projection, task and non-task review workbench, feedback and reply policy.",
+  "main": "./index.cjs",
+  "engines": {
+    "atelier": "1.16.0"
+  },
+  "contributes": {
+    "features": [
+      "review-canvas",
+      "review-canvas-materializer"
+    ],
+    "views": [
+      {
+        "id": "atelier-review-canvas.host-list",
+        "slot": "review.host-list",
+        "title": "畫布",
+        "script": "./dist/review-view.js",
+        "style": "./dist/review-view.css",
+        "procedures": [
+          "canvas.asset",
+          "canvas.choose",
+          "canvas.comment",
+          "canvas.dropItem",
+          "canvas.editMessage",
+          "canvas.get",
+          "canvas.list",
+          "canvas.markSeen",
+          "canvas.markThreadSeen",
+          "canvas.removeThread",
+          "canvas.reopenItem",
+          "canvas.reply",
+          "canvas.resolveOutcome",
+          "canvas.restoreEdit",
+          "canvas.restoreItem",
+          "canvas.retryAgent",
+          "canvas.updateDecision",
+          "canvas.verifyItem",
+          "chat.saveAttachment",
+          "taskPage.answer",
+          "taskPage.edit",
+          "taskPage.sendEdits"
+        ],
+        "hostRequests": [
+          "localRead",
+          "localWrite",
+          "localHas",
+          "decisionDraftsRead",
+          "decisionDraftsWrite",
+          "decision",
+          "commandAck",
+          "stepMessage"
+        ],
+        "capabilities": [
+          "fullscreen",
+          "dictation"
+        ]
+      }
+    ]
+  }
+}
