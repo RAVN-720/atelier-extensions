@@ -312,8 +312,12 @@
 .bk-diagram:not([data-editable]) .bk-dg-stage { height: 360px; }
 .bk-dg-stage .excalidraw { --zIndex-modal: 70; font-family: inherit; }
 .bk-dg-away { display: flex; align-items: center; justify-content: center; height: 100%; color: var(--ink-3); font-size: var(--text-sm); background: var(--page-well); }
-.bk-dg-full { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 8px; }
-.bk-dg-full .bk-dg-stage { flex: 1 1 auto; height: auto; }
+.bk-dg-stage.bk-dg-full { flex: 1 1 auto; height: auto; min-height: 0; }
+.bk-dg-board, .bk-dg-editor { position: absolute; inset: 0; }
+/* Dragging empty canvas moves the view (diagram-pan.ts); the cursor says so over Excalidraw's own. */
+.bk-dg-board[data-pan='hover'] canvas.interactive { cursor: grab !important; }
+.bk-dg-board[data-pan='drag'] canvas.interactive { cursor: grabbing !important; }
+.bk-dg-editor[data-idle] .HintViewer { display: none; }
 
 /* Pictures on a slide stay inside it: a 16:10 screenshot gets the room left under the title. */
 .bk-slide :is(.bk-compare, .bk-annotated-image) { width: 100%; max-width: 528px; margin-inline: auto; }
