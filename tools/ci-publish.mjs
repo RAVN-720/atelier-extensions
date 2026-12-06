@@ -10,7 +10,7 @@ export function publishDist({ root, sourceSha, beforePush = () => {} }) {
   const git = (args, cwd = root) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 60_000 }).trim()
   if (!/^[a-f0-9]{40}$/.test(sourceSha) || git(['rev-parse', 'HEAD']) !== sourceSha) throw new Error('Source commit mismatch')
   // Unique worktrees tolerate interruption and a persistent runner workspace.
-  const temp = mkdtempSync(join(tmpdir(), 'atelier-ci-dist-'))
+  const temp = mkdtempSync(join(process.env.RUNNER_TEMP || tmpdir(), 'atelier-ci-dist-'))
   const candidate = join(temp, 'dist')
   const branch = `ci-dist-${temp.split('/').at(-1)}`
   try {

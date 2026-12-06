@@ -1,8 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
-import { mkdirSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { assertTrustedJob, publisherConfig, repository } from '../ci-policy.mjs'
 import { publishDist } from '../ci-publish.mjs'
 import { scanDist } from '../ci-scan.mjs'
@@ -81,11 +81,24 @@ test('failed verification, interruption and competing writer never overwrite dis
   f.stage('1.0.1')
   assert.throws(() => publishDist({ ...f, beforePush: () => { throw new Error('interrupted') } }))
   assert.equal(f.head(), first.distSha)
+  // A killed process cannot run finally. Its leftover worktree must not poison the next attempt.
+  const child = spawnSync(process.execPath, ['--input-type=module', '-e',
+    `import { publishDist } from ${JSON.stringify(new URL('../ci-publish.mjs', import.meta.url).href)};
+     publishDist({ root: process.argv[1], sourceSha: process.argv[2], beforePush: () => process.kill(process.pid, 'SIGKILL') })`,
+    f.root, f.sourceSha], { encoding: 'utf8' })
+  assert.equal(child.signal, 'SIGKILL')
+  assert.equal(f.head(), first.distSha)
+  const abandoned = f.git(['worktree', 'list', '--porcelain']).split('\n').filter(line => line.startsWith('worktree '))
+    .map(line => line.slice(9)).filter(path => path !== f.root)
+  assert.equal(abandoned.length, 1)
+  t.after(() => { for (const path of abandoned) rmSync(dirname(path), { recursive: true, force: true }) })
   let competitor
   assert.throws(() => publishDist({ ...f, beforePush: () => { competitor = publishDist(f) } }))
   assert.equal(f.head(), competitor.distSha)
   assert.equal(f.git(['rev-parse', `${f.head()}^`]), first.distSha)
   assert.equal(publishDist(f).status, 'unchanged')
+  // Remove only this test's deliberately abandoned worktree, after proving recovery.
+  for (const path of abandoned) f.git(['worktree', 'remove', '--force', path])
   assert.equal(f.git(['worktree', 'list', '--porcelain']).match(/^worktree /gm).length, 1)
   assert.throws(() => publishDist({ ...f, sourceSha: 'a'.repeat(40) }))
   f.git(['remote', 'set-url', 'origin', join(f.root, 'unavailable.git')])
