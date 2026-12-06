@@ -1,8 +1,8 @@
 {
   "name": "atelier-agent-outputs",
-  "version": "1.1.1",
+  "version": "1.2.0",
   "displayName": "Agent Output Archive",
-  "description": "Reference-aware archive and retention of finished agent outputs for Atelier",
+  "description": "Reference-aware B2 archive of agent outputs and managed Codex session transcripts",
   "private": true,
   "main": "./index.cjs",
   "bin": {
@@ -14,7 +14,8 @@
   },
   "contributes": {
     "features": [
-      "agent-outputs"
+      "agent-outputs",
+      "codex-sessions"
     ]
   },
   "files": [

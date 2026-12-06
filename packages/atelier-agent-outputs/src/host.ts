@@ -43,3 +43,27 @@ export interface AgentOutputsHost<Admission extends object> {
    */
   forwardDiagnostics?(stream: NodeJS.ReadableStream): void
 }
+
+export interface CodexSessionsRefs {
+  version: 1
+  generatedAt: number
+  dataDir: string
+  homes: Array<{ lane: string; home: string }>
+  threads: Array<{ id: string; kind: 'chat' | 'task' | 'subagent' }>
+}
+export interface CodexSessionHomeSummary {
+  lane: string
+  home: string
+  filesBefore: number
+  /** Allocated file bytes (st_blocks * 512), matching freedBytes. */
+  bytesBefore: number
+  bytesAfter: number
+  skipped?: string
+}
+export interface CodexSessionsSummary extends AgentOutputsSummary {
+  homes: CodexSessionHomeSummary[]
+  removedDirectories: string[]
+}
+export interface CodexSessionsHost<Admission extends object> extends Omit<AgentOutputsHost<Admission>, 'readRefs'> {
+  readRefs(): () => CodexSessionsRefs
+}

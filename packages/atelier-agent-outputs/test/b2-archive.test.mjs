@@ -164,3 +164,21 @@ it.skipIf(!ZSTD).each([
   expect(client.objects.has('p/completion.json')).toBe(false)
   if (client.startLargeFile.mock.calls.length) expect(client.cancelLargeFile).toHaveBeenCalledWith('large-1')
 })
+
+
+it('refuses production after manifest acceptance when the source recheck fails', async () => {
+  const outputs = fixtureTree(), members = ['report', 'shot.png'], client = fakeClient(), spawn = vi.fn()
+  const manifest = encodeManifest(scanManifest(outputs, members))
+  const beforeProduce = vi.fn(() => {
+    expect(client.objects.get('p/manifest.jsonl')).toEqual(manifest)
+    throw new Error('Source changed during manifest upload')
+  })
+  await expect(uploadArchive({ root: outputs, members, manifest, prefix: 'p', bucketId: 'b', client, spawn, beforeProduce }))
+    .rejects.toThrow('Source changed during manifest upload')
+  expect(beforeProduce).toHaveBeenCalledOnce()
+  expect(spawn).not.toHaveBeenCalled()
+  expect([...client.objects.keys()]).toEqual(['p/manifest.jsonl'])
+  expect(client.startLargeFile).not.toHaveBeenCalled()
+  expect(client.finishLargeFile).not.toHaveBeenCalled()
+  expect(readFileSync(join(outputs, 'shot.png'), 'utf8')).toBe('png')
+})

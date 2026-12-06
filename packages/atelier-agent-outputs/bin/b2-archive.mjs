@@ -146,11 +146,14 @@ function producer(root, members, spawn, zstd) {
  * unfinished large file. `onLargeFile` receives the file id as soon as one
  * exists so an interrupted run can cancel it later.
  */
-export async function uploadArchive({ root, members, manifest, prefix, bucketId, client, spawn = nodeSpawn, zstd = '/opt/homebrew/bin/zstd', partBytes = B2_ARCHIVE.partBytes, host = 'host', onLargeFile = () => {}, now = Date.now }) {
+export async function uploadArchive({ root, members, manifest, prefix, bucketId, client, spawn = nodeSpawn, zstd = '/opt/homebrew/bin/zstd', partBytes = B2_ARCHIVE.partBytes, host = 'host', onLargeFile = () => {}, beforeProduce = () => {}, now = Date.now }) {
   if (!members.length) throw new Error('Nothing to archive')
   const manifestSha256 = createHash('sha256').update(manifest).digest('hex')
   const objectName = `${prefix}/archive.tar.zst`, info = { source_host: host, manifest_sha256: manifestSha256 }
   await client.uploadFile(bucketId, `${prefix}/manifest.jsonl`, manifest, { contentType: 'application/x-ndjson' })
+  // A source may revalidate paths after the network wait, before tar resolves
+  // them. Keep this hook synchronous: no await separates it from production.
+  beforeProduce()
   const output = producer(root, members, spawn, zstd), digest = createHash('sha256'), hashes = []
   let large = null, pending = [], pendingBytes = 0, first = null, total = 0
   const flush = async bytes => {
