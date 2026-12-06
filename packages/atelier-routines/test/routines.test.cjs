@@ -129,7 +129,7 @@ test('declares and registers the daemon feature with the standard manifest', () 
   const manifest = require('../package.json')
   const registrations = []
   activate({ features: { register: (...args) => registrations.push(args) } })
-  assert.equal(manifest.engines.atelier, '^1.17.0')
+  assert.equal(manifest.engines.atelier, '^1.18.0')
   assert.equal(time.timeZone(), null)
   assert.deepEqual(manifest.contributes.features, ['routines'])
   assert.deepEqual(registrations, [[
