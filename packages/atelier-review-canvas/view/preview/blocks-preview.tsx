@@ -40,7 +40,7 @@ ${[0, 1, 2, 3].map(i => `<rect x="${w * 0.33}" y="${h * 0.52 + i * 44}" width="$
 
 const daemon = blocksDaemon(FIXTURE_PAGES, { asset: picture })
 ;(window as any).__daemon = daemon
-;(globalThis as any).atelierView = { requestHost: async (name: string) => name === 'decisionDraftsRead' ? '{}' : name === 'localHas' ? false : name === 'localRead' ? [] : undefined }
+;(globalThis as any).atelierView = { emit: () => {}, requestHost: async (name: string) => name === 'decisionDraftsRead' ? '{}' : name === 'localHas' ? false : name === 'localRead' ? [] : undefined }
 
 function Preview() {
   const store = canvasStore(daemon.client, 'task')

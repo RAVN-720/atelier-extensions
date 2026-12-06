@@ -4,6 +4,7 @@ import type { CanvasDetail } from '../../../../shared/contracts/canvas'
 import type { Block, BlocksDoc, BlocksSection } from '../../../../shared/page-blocks'
 import type { CanvasStore } from '../../../canvas/canvas-store'
 import { OutputValue } from '../../OutputValue'
+import { bridge } from '../../../../../bridge'
 import { BlocksContext, sizeOf, useBlocksEnv, useWidth, type BlocksEnv, type PageSize } from './blocks-env'
 import { pageEdits } from './page-edits'
 import { CalloutBlock, CodeBlock, FactsBlock, HeadingBlock, LinksBlock, ListBlock, QuestionsBlock, QuoteBlock, TextBlock } from './text-blocks'
@@ -64,8 +65,34 @@ function Longform({ sections }: { sections: BlocksSection[] }) {
   const { canvasId, size } = useBlocksEnv()
   const [current, setCurrent] = useState<number | null>(null)
   const toc = sections.map((section, index) => ({ index, title: section.title })).filter(entry => entry.title)
+  const withToc = size === 'wide' && toc.length > 1
+  // With a table of contents the page scrolls inside its own frame (as a canvas does), so the contents can stay on screen.
+  useEffect(() => {
+    if (!withToc) return
+    bridge.emit('layout', { fill: true })
+    return () => bridge.emit('layout', { fill: false })
+  }, [withToc])
+  // The contents mark the section being read: the last one whose title has reached the top quarter of the frame.
+  useEffect(() => {
+    if (!withToc) return
+    let frame = 0
+    const read = () => {
+      frame = 0
+      const line = window.innerHeight / 4
+      let reading: number | null = null
+      for (const entry of toc) {
+        const element = document.getElementById(sectionId(canvasId, entry.index))
+        if (element && element.getBoundingClientRect().top <= line) reading = entry.index
+      }
+      setCurrent(reading ?? toc[0]?.index ?? null)
+    }
+    const onScroll = () => { if (!frame) frame = requestAnimationFrame(read) }
+    read()
+    window.addEventListener('scroll', onScroll, { passive: true })
+    return () => { window.removeEventListener('scroll', onScroll); if (frame) cancelAnimationFrame(frame) }
+  }, [withToc, canvasId, toc.map(entry => entry.index).join(',')])
   return <div className="bk-longform">
-    {size === 'wide' && toc.length > 1 && <nav className="bk-toc" aria-label="目錄"><ol>{toc.map(entry => <li key={entry.index}>
+    {withToc && <nav className="bk-toc" aria-label="目錄"><ol>{toc.map(entry => <li key={entry.index}>
       <button type="button" aria-current={current === entry.index ? 'location' : undefined}
         onClick={() => { setCurrent(entry.index); document.getElementById(sectionId(canvasId, entry.index))?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }}>{entry.title}</button>
     </li>)}</ol></nav>}

@@ -62,7 +62,7 @@ async function settle() {
 async function shoot(name, { full = true } = {}) {
   const metrics = await send('Page.getLayoutMetrics')
   const width = Math.ceil(metrics.cssContentSize.width), height = full ? Math.ceil(metrics.cssContentSize.height) : Math.ceil(metrics.cssLayoutViewport.clientHeight)
-  const { data } = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: full, clip: { x: 0, y: 0, width, height, scale: 1 } })
+  const { data } = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: full, clip: { x: 0, y: full ? 0 : metrics.cssVisualViewport.pageY, width, height, scale: 1 } })
   writeFileSync(join(out, `${name}.png`), Buffer.from(data, 'base64'))
   console.log(`${name}.png  ${width}×${height}`)
 }
@@ -84,6 +84,13 @@ try {
   for (const page of ['longform', 'dashboard', 'slides', 'columns', 'diagram']) for (const theme of ['dark', 'light']) for (const width of [900, 1400]) {
     await open({ page, theme, width })
     await shoot(`${page}-${theme}-${width}`)
+  }
+  // Long form scrolled: the contents stay at the top of the page and mark the section being read.
+  for (const theme of ['dark', 'light']) {
+    await open({ page: 'longform', theme, width: 1400, height: 800 })
+    await evaluate('window.scrollTo(0, document.documentElement.scrollHeight * 0.55)')
+    await sleep(400)
+    await shoot(`longform-scrolled-${theme}-1400`, { full: false })
   }
   // Narrow pages: stacked dashboard and columns, view-only diagram.
   for (const page of ['dashboard', 'columns', 'diagram']) { await open({ page, theme: 'dark', width: 600 }); await shoot(`${page}-dark-600`) }

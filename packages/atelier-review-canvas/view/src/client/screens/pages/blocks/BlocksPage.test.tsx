@@ -123,6 +123,20 @@ describe('layouts switch at the page width', () => {
     expect(screen.queryByRole('navigation', { name: '目錄' })).toBeNull()
   })
 
+  it('long form with contents: fills its tab so the contents stay on screen, and marks the section being read', async () => {
+    const emit = vi.spyOn((globalThis as unknown as { atelierView: { emit: (name: string, value: unknown) => void } }).atelierView, 'emit')
+    mount('longform', 1000)
+    const toc = await screen.findByRole('navigation', { name: '目錄' })
+    expect(emit).toHaveBeenCalledWith('layout', { fill: true })
+    const sections = [...document.querySelectorAll('.bk-flow > .bk-section')] as HTMLElement[]
+    sections.forEach((section, index) => { section.getBoundingClientRect = () => ({ top: index < 2 ? -100 : 900 }) as DOMRect })
+    await act(async () => { window.dispatchEvent(new Event('scroll')); await new Promise(resolve => requestAnimationFrame(() => resolve(null))) })
+    const marked = within(toc).getAllByRole('button').find(button => button.getAttribute('aria-current') === 'location')
+    expect(marked?.textContent).toBe(sections[1].getAttribute('aria-label'))
+    cleanup()
+    expect(emit).toHaveBeenLastCalledWith('layout', { fill: false })
+  })
+
   it('dashboard: block spans from 700 px, full width below', async () => {
     mount('dashboard', 900)
     await waitFor(() => expect(page()).toHaveAttribute('data-size', 'mid'))
