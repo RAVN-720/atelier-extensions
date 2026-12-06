@@ -1,6 +1,6 @@
 {
   "name": "atelier-review-canvas",
-  "version": "1.6.0",
+  "version": "1.6.1",
   "private": true,
   "description": "Optional Review Canvas projection, task and non-task review workbench, feedback and reply policy.",
   "main": "./index.cjs",
@@ -68,10 +68,10 @@
   "scripts": {
     "build": "esbuild src/index.ts --bundle --platform=node --target=node22 --format=cjs --outfile=index.cjs && npm run build:view",
     "prepack": "npm run build",
-    "test": "vitest run 'test/canvas-replies.test.ts'",
+    "test": "vitest run 'test/canvas-replies.test.ts' && node view/test-view.mjs --if-checkout",
     "test:integration": "vitest run --config vitest.integration.config.mts",
     "build:view": "node view/build.mjs",
-    "test:view": "vitest run --config vitest.view.config.mts"
+    "test:view": "node view/test-view.mjs"
   },
   "devDependencies": {
     "@testing-library/react": "^16.3.3",

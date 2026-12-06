@@ -267,8 +267,18 @@ test('invalid create projections leave the host receipt, folders, and schedules 
 })
 
 // Moved from core's agent-call-marker test: the monitor prompt teaches raw calls, so it must say an agent run is calling.
-test('the monitor prompt marks every call it teaches as an agent run', () => {
-  const prompt = createMatterStore({ database: () => { throw new Error('unused') }, dataDir: () => tmpdir() }).matterMonitorPrompt({ id: 'p', name: 'Matter' })
+for (const project of [
+  { id: 'p', name: 'Matter' },
+  { id: '0e6c1437-e321-492a-a06a-a5650813fc2c', name: '等待退款確認與客服回覆' }
+]) test(`the monitor prompt stays within budget, links shipped policy and marks agent calls (${project.name})`, () => {
+  const prompt = createMatterStore({ database: () => { throw new Error('unused') }, dataDir: () => tmpdir() }).matterMonitorPrompt(project)
+  assert.ok(prompt.length <= 1500, `monitor prompt is ${prompt.length} characters`)
+  for (const procedure of ['matter.notify', 'matter.proposeClose', 'matter.close', 'matter.scheduleNext']) {
+    assert.ok(prompt.includes('`' + procedure + '`'), `missing ${procedure}`)
+  }
+  const policyPath = prompt.match(/^Read (.+) \(Monitor policy\)/m)?.[1]
+  assert.ok(policyPath, 'monitor policy must be reachable from the matter folder')
+  assert.match(readFileSync(policyPath, 'utf8'), /## Monitor policy/)
   const calls = prompt.split('\n').filter(line => /POST[^\n]{0,60}\/call\b/.test(line))
   assert.ok(calls.length > 0)
   for (const line of calls) assert.match(line.toLowerCase(), /x-atelier-agent-run/)

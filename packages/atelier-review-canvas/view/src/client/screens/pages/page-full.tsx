@@ -18,6 +18,20 @@ export function usePageFull({ escape = true }: { /** Esc closes it; off when the
   const [layer, setLayer] = useState<Element | null>(null)
   const open = useCallback((from: HTMLElement) => { setLayer(from.closest('.mobile-shell') ?? document.body); setFull(from) }, [])
   const close = useCallback(() => { setFull(from => { if (from?.isConnected) from.focus({ preventScroll: true }); return null }) }, [])
+  // Over the whole document the page under the layer keeps its place: it does not scroll meanwhile, and
+  // closing returns to where the reader was even after the host has resized the view back.
+  useEffect(() => {
+    if (!full || layer !== document.body) return
+    const root = document.documentElement, overflow = root.style.overflow, at = window.scrollY
+    root.style.overflow = 'hidden'
+    return () => {
+      root.style.overflow = overflow
+      const back = () => window.scrollTo(0, at)
+      back()
+      window.addEventListener('resize', back)
+      setTimeout(() => window.removeEventListener('resize', back), 1500)
+    }
+  }, [full, layer])
   useEffect(() => {
     if (!full || !escape) return
     const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') { event.stopPropagation(); close() } }
@@ -26,11 +40,18 @@ export function usePageFull({ escape = true }: { /** Esc closes it; off when the
   }, [full, close, escape])
   return { isOpen: !!full && !!layer, layer, open, close }
 }
-export function FullLayer({ title, layer, onClose, children, escape = true }: { title: string; layer: Element; onClose: () => void; children: ReactNode; escape?: boolean }) {
-  return createPortal(<div className="task-page-full" role="dialog" aria-modal="true" aria-label={title}>
+export function FullLayer({ title, layer, onClose, children, escape = true, actions, focusClose = true }: {
+  title: string; layer: Element; onClose: () => void; children: ReactNode; escape?: boolean
+  /** Controls beside the title (a diagram's 交給 agent). */
+  actions?: ReactNode
+  /** The close button takes focus on open; off when the content takes it (the drawing editor). */
+  focusClose?: boolean
+}) {
+  return createPortal(<div className="task-page-full" data-whole={layer === document.body || undefined} role="dialog" aria-modal="true" aria-label={title}>
     <header className="task-page-full-head">
       <h2>{title}</h2>
-      <button type="button" className="btn icon-btn" aria-label="關閉全螢幕" title={escape ? '關閉全螢幕（Esc）' : '關閉全螢幕'} autoFocus onClick={onClose}><X size={18}/></button>
+      {actions}
+      <button type="button" className="btn icon-btn" aria-label="關閉全螢幕" title={escape ? '關閉全螢幕（Esc）' : '關閉全螢幕'} autoFocus={focusClose} onClick={onClose}><X size={18}/></button>
     </header>
     {children}
   </div>, layer)

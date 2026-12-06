@@ -50,7 +50,8 @@ async function screen() {
   return { ...seeded, store, view, press, send, item, stored, read: () => act(async () => { await store.reread() }) }
 }
 
-it('an item that came between what was shown and the press refuses it, approving or not; listed, it goes', async () => {
+// Since 1.5.0 no send sheet asks first: a refused press says why where it was made, and the next press carries what was read.
+it('an item that came between what was shown and the press refuses it, approving or not; read, the next press carries it', async () => {
   for (const condition of ['approve', 'changes']) {
     const s = await screen(), late = `late-${condition}`; await s.read()
     await s.item(late); calls.length = 0
@@ -58,21 +59,26 @@ it('an item that came between what was shown and the press refuses it, approving
     // Nothing is read before it.
     expect(calls[0]).toBe('task.completeStage')
     expect(s.stored()).toEqual({ visit: 'active', items: [`${late}i open`] })
-    expect(s.store.get()).toMatchObject({ sheet: { key: condition }, press: { error: '有新的意見，請看過再送出。' } })
+    expect(s.store.get()).toMatchObject({ sheet: null, press: { error: '有新的意見，請看過再送出。' } })
+    await s.read()
     await waitFor(() => expect(s.store.openIds(s.visitId)).toEqual([`${late}i`]))
     // Sending back would start the next stage here.
-    if (condition === 'approve') await s.send(condition, [`${late}i`])
-    expect(s.stored()).toEqual(condition === 'approve' ? { visit: 'done', items: [`${late}i sent`] } : { visit: 'active', items: [`${late}i open`] })
+    if (condition === 'approve') {
+      await s.press(condition)
+      expect(s.stored()).toEqual({ visit: 'done', items: [`${late}i sent`] })
+    }
     cleanup()
   }
 })
 
-it('never read: the daemon refuses, and 不帶畫布意見送出 completes it with the items left open', async () => {
+it('never read: the daemon refuses and the item stays open; once the canvas reads, the press carries it', async () => {
   const s = await screen(); await s.item('kept'); cut.add('canvas.list')
   await s.press('approve')
   expect(s.stored()).toEqual({ visit: 'active', items: ['kepti open'] })
   await waitFor(() => expect(s.store.unreadable(s.visitId)).toEqual({ reason: '連線逾時' }))
-  await waitFor(() => expect(s.store.get().decision).not.toBeNull())
-  await act(async () => { s.store.get().decision!.sendWithout('approve'); await Promise.resolve() })
-  await waitFor(() => expect(s.stored()).toEqual({ visit: 'done', items: ['kepti open'] }))
+  // The refusal names the canvas; its tab on screen marks every page shown, as CanvasBoard does.
+  cut.clear(); await s.read()
+  act(() => { for (const page of s.doc.pages) s.store.markShown(s.canvasId, 1, page.id) })
+  await s.press('approve')
+  await waitFor(() => expect(s.stored()).toEqual({ visit: 'done', items: ['kepti sent'] }))
 })

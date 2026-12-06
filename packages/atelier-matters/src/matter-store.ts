@@ -41,15 +41,16 @@ export function lastMatterLogLine(directory: string | null): string | null {
 
 /** The fixed monitor prompt; every firing reads the current text from code. */
 export function matterMonitorPrompt(project: { id: string; name: string }): string {
-  return `Matter monitor run: "${project.name}" (projectId \`${project.id}\`). This is a scheduled, unattended check; your working directory is the matter folder.
-1. Read AGENTS.md (the matter, its identifiers, sources, done condition and notify rule) and the last entries of log.md.
-2. Check every source, read-only. Sending a reply, submitting a form or paying needs the user's approval of that exact action first: ask instead of acting.
-3. Append one entry to log.md in Traditional Chinese under a \`## YYYY-MM-DD HH:mm\` heading in ${matterTimeZone()} time: what you checked, what you found, what changed, and the next check and why. Sanitized evidence goes under evidence/; never store secrets.
-4. Notify only on a real change (approval, closure, deadline, amount change, reply received) or when the user must decide or act: call \`matter.notify\` {"projectId","title","message"} with a short title and what changed or what they must do. Otherwise stay quiet: a quiet run only writes the log.
-5. When the done condition looks met, call \`matter.proposeClose\` {"projectId","reason"}. The user's answer resumes this session; if they pick 結案, call \`matter.close\` {"projectId","interactionId"}. Never close without their answer.
-6. Always finish with \`matter.scheduleNext\` {"projectId","runAt","reason"} (runAt in epoch ms, clamped to 15 minutes … 7 days): 1–4 h right after an action that expects a reply or near a stated deadline, 12–24 h while waiting on a slow party, 3–7 days when the other side gave a far date; follow what you read (for example "within 15 days"). Without it Atelier re-arms the check at +24 h.
-Call procedures with \`curl -s -X POST "$ATELIER_URL/call" -H 'content-type: application/json' -H 'x-atelier-agent-run: 1' -d '{"path":"<procedure>","input":{...}}'\` (add \`-H "Authorization: Bearer $ATELIER_TOKEN"\` when it is set).
-Reply in one or two sentences of Traditional Chinese: what you checked and when the next check is.`
+  return `A scheduled, unattended check for "${project.name}" (projectId \`${project.id}\`) in the matter folder.
+Read ${join(__dirname, '../README.md')} (Monitor policy) for call fields and timing.
+1. Read AGENTS.md and recent log.md entries.
+2. Check every source read-only. Ask approval for the exact reply, form submission or payment before acting.
+3. Append a Traditional Chinese log.md entry: \`## YYYY-MM-DD HH:mm\` (${matterTimeZone()}). Record checks, findings, changes, next check and why. Save sanitized evidence in evidence/; never store secrets.
+4. Call \`matter.notify\` only for a real change or a needed user decision/action. Otherwise stay quiet and only log.
+5. If the done condition looks met, call \`matter.proposeClose\`. The answer resumes this session. Call \`matter.close\` only after the user chooses 結案.
+6. Always finish with \`matter.scheduleNext\`. Omission re-arms at +24 h.
+Call with \`curl -s -X POST "$ATELIER_URL/call" -H 'content-type: application/json' -H 'x-atelier-agent-run: 1' -d '{"path":"<procedure>","input":{...}}'\`. Add \`-H "Authorization: Bearer $ATELIER_TOKEN"\` when set.
+Reply in 1–2 Traditional Chinese sentences: what you checked and when the next check is.`
 }
 
 export interface MatterRow {

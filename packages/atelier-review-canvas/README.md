@@ -24,6 +24,11 @@ with a compatible checkout and Node runtime matching its SQLite module.
 The integration suite mounts the actual extension in a temporary data
 directory and replaces the native Codex runner with test fixtures.
 
+The view suite (`vitest.view.config.mts`) needs a current core checkout: `ATELIER_CHECKOUT=/path/to/atelier npm run test:view`.
+`view/test-view.mjs` runs it on that checkout's Electron as Node, whose ABI core's better-sqlite3 is built for, and pins React
+to this package's copy. `npm test` runs it too when `ATELIER_CHECKOUT` is set and says it skipped it otherwise. Viewer cases
+mount a chat's `HostCanvases` (a task's canvases have no viewer since 1.5.0); task decision cases mount core's `TaskDetail`.
+
 ## Review workbench (1.2.0)
 
 The complete former `src/client/canvas` and `src/client/screens/canvas` workbench
@@ -101,6 +106,9 @@ a `layout` event; older hosts size it to 320 px.
   `diagram-model.ts`); after that the editor owns the drawing and saves it whole once it rests
   (`taskPage.edit` op `{ kind: 'diagram', drawing }`, core limit 2000 elements / 160 KB). Loading, selection and
   scrolling are not edits. Narrower than 700 px it is view-only; 全螢幕 edits at any width.
+- With a mouse, dragging empty canvas (or anything while Space is held) moves the view and Shift+drag draws a
+  selection box (`diagram-pan.ts`); Space over the drawing never scrolls the page. 全螢幕 moves the one editor
+  into a fixed layer and back, keeping its view, selection and undo; Esc closes it when nothing is selected.
 - Pictures (`image`, `gallery`, `compare`) open full size on tap through the host's media viewer (`media.ts`).
 - A `compare` block switches between the drag slider and side by side (對照方式).
 - `view/bundle-options.mjs` holds the esbuild options the build and the preview share; it stubs Excalidraw's
