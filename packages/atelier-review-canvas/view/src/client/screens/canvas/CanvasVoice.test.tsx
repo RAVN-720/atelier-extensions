@@ -1,15 +1,12 @@
 import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { ReactNode } from 'react'
-import type { Task } from '../../../shared/types'
-import { mergeTestReport } from '@atelier-host/src/shared/fixtures/merge-test-report'
 import { pageSlot, reopenSlot } from '../../canvas/canvas-model'
 import type { MockCanvas } from '../../canvas/canvas-mock'
 import { canvasStore, resetCanvasStoresForTests } from '../../canvas/canvas-store'
 import { resetCanvasImagesForTests } from '../../canvas/canvas-images'
 import { canvasHost, groupedDoc, reviewCanvas, reviewDoc, secondRound, thread } from '../../test-fixtures/review-canvas'
-import type { WorkspaceAction } from '../../transport'
-import { TaskDetail } from '@atelier-host/src/client/screens/WorkDetail'
+import type { CanvasHost } from '../../../shared/contracts/canvas'
+import { HostCanvases } from './HostCanvases'
 
 /** Recording in one composer, the one with this label; its words come when the test says so. */
 const voice = vi.hoisted(() => ({ phase: 'idle', label: '', deliver: (_: string) => {}, disabled: [] as boolean[], mounted: new Set<string>(), force: new Set<() => void>() }))
@@ -25,7 +22,6 @@ vi.mock('../NoteComposer', async () => {
   } }
 })
 vi.mock('../../canvas/canvas-crop', () => ({ uploadCrop: vi.fn(async () => null) }))
-vi.mock('@atelier-host/src/client/screens/MobileWorkflowDetail', () => ({ MobileWorkflowDetail: ({ aboveComposer }: { aboveComposer?: ReactNode }) => <section>{aboveComposer}</section> }))
 configure({ asyncUtilTimeout: 15000, defaultHidden: true })
 let reduced = true, phone = false
 beforeEach(() => {
@@ -35,21 +31,19 @@ beforeEach(() => {
 })
 afterEach(() => { cleanup(); Object.assign(voice, { phase: 'idle', label: '', disabled: [] }); resetCanvasStoresForTests(); resetCanvasImagesForTests(); vi.unstubAllGlobals() })
 
-const merge = mergeTestReport({ structured: true }), taskId = merge.task.id, visit = merge.stage.visitId
+// Since 1.5.0 a task's canvases are board tabs with no viewer; a chat's canvases keep the viewer, so these run on a chat.
+const CHAT: CanvasHost = { kind: 'chat', id: 'chat-1' }
 const speak = (label: string, phase = 'transcribing') => act(() => { voice.label = label; voice.phase = phase; for (const again of voice.force) again() })
 const spoken = (text?: string) => act(() => { if (text) voice.deliver(text); voice.phase = 'idle'; for (const again of voice.force) again() })
 function setup(canvases: MockCanvas[] = [reviewCanvas()]) {
-  for (const canvas of canvases) if (canvas.decisionVisitId === 'visit') canvas.decisionVisitId = visit
-  const host = canvasHost(canvases, path => path === 'task.workflowState' ? { activeStages: [merge.stage], records: merge.records } : path === 'workflow.get' ? { id: 'wf', nodes: [], edges: [] } : null, taskId)
-  const action = vi.fn(async (_: string, input: { visitId: string; canvasRevisions: Record<string, number>; canvasItems: string[] }) => host.mock.complete(input.visitId, input.canvasRevisions, input.canvasItems))
-  const view = render(<TaskDetail task={merge.task as Task} client={host.client} action={action as unknown as WorkspaceAction} sampledAt={1} disabled={false} onAsk={() => {}}/>)
-  return { ...host, action, view, store: canvasStore(host.client, taskId) }
+  for (const canvas of canvases) Object.assign(canvas, { host: CHAT, decisionVisitId: null })
+  const host = canvasHost(canvases)
+  const view = render(<HostCanvases client={host.client} host={CHAT}/>)
+  return { ...host, view, store: canvasStore(host.client, CHAT) }
 }
-/** A canvas is a page of the task: its tab, then 全螢幕. */
+/** A chat's canvas card opens the viewer. */
 async function card(title = '測試結果') {
-  const tab = await screen.findByRole('tab', { name: new RegExp(`^${title}`) })
-  if (tab.getAttribute('aria-selected') !== 'true') fireEvent.click(tab)
-  return within(document.getElementById(tab.getAttribute('aria-controls')!)!).findByRole('button', { name: '全螢幕' })
+  return within(await screen.findByRole('region', { name: '畫布' })).findByRole('button', { name: new RegExp(`^${title}`) })
 }
 async function open(name?: string) {
   fireEvent.click(await card(name))
@@ -79,39 +73,36 @@ describe('closing the viewer while a recording becomes words', () => {
     window.addEventListener('keydown', listen); for (const name of ['ArrowRight', 'Tab', '9']) expect(key(name, document.body)).toBe(true)
     window.removeEventListener('keydown', listen)
     expect(seen).toEqual(['ArrowRight', 'Tab', '9'])
-    const dock = screen.getByRole('textbox', { name: '補充回饋' }); dock.focus()
     expect(voice.mounted).toEqual(new Set(['對這一頁留言']))
     spoken('說的話'); await settle()
     expect(viewer).not.toBeInTheDocument()
-    expect(dock).toHaveFocus()
+    expect(from).toHaveFocus()
     expect(host.store.unsent()).toMatchObject([{ text: '說的話', draft: { slot: pageSlot('p-1') } }])
   })
 
-  it('the screen is given back during the way out too; its digits still reach nothing', async () => {
+  it('the screen is given back during the way out too', async () => {
     reduced = false
-    const host = setup([reviewCanvas({ threads: [thread(1, 'p-1', '太擠')] })]), viewer = await open()
-    await waitFor(() => expect(host.store.get().decision).not.toBeNull())
+    setup([reviewCanvas({ threads: [thread(1, 'p-1', '太擠')] })]); const viewer = await open()
     key('Escape')
     expect(viewer).toHaveAttribute('data-closing')
     expect(document.querySelector('[data-overlay-interactive-rect]')).toBeNull()
     expect(document.body.style.overflow).toBe('')
     expect(viewer.contains(document.activeElement)).toBe(false)
-    key('1', document.body); await settle()
-    expect(host.store.get().sheet).toBeNull()
   })
 
   it('opened again before the words are in, it is whole again, and returns the focus to what opened it', async () => {
     const host = setup(), viewer = await open(); speak('對這一頁留言')
     key('Escape'); await settle()
     // From somewhere else this time.
-    const from = screen.getByRole('textbox', { name: '補充回饋' })
-    act(() => canvasStore(host.client, taskId).openView({ canvasId: 'c1', pageId: null, mode: 'auto', from }))
+    const from = document.body.appendChild(document.createElement('button'))
+    act(() => host.store.openView({ canvasId: 'c1', pageId: null, mode: 'auto', from }))
     await waitFor(() => expect(viewer).toBeVisible())
     expect(viewer).toHaveAttribute('data-overlay-interactive-rect')
     expect(document.body.style.overflow).toBe('hidden')
     expect(viewer.contains(document.activeElement)).toBe(true)
     spoken(); key('Escape'); await waitFor(() => expect(viewer).not.toBeInTheDocument())
     expect(from).toHaveFocus()
+    from.remove()
   })
 
   it('ending a transcription moves no focus while the viewer stays open either', async () => {
@@ -122,7 +113,7 @@ describe('closing the viewer while a recording becomes words', () => {
 })
 
 describe('a recording ends in the composer it was started in', () => {
-  const gone = () => reviewCanvas({ docs: [reviewDoc(), { ...reviewDoc(2), pages: reviewDoc(2).pages.slice(0, 2) }], revisions: [{ rev: 1, visitId: visit, recordId: 'r1', createdAt: 1 }, { rev: 2, visitId: visit, recordId: 'r2', createdAt: 2 }], threads: [thread(1, 'p-3', '頁不在了')] })
+  const gone = () => reviewCanvas({ docs: [reviewDoc(), { ...reviewDoc(2), pages: reviewDoc(2).pages.slice(0, 2) }], revisions: [{ rev: 1, visitId: 'visit', recordId: 'r1', createdAt: 1 }, { rev: 2, visitId: 'visit', recordId: 'r2', createdAt: 2 }], threads: [thread(1, 'p-3', '頁不在了')] })
   const still = (label: string) => expect(voice.mounted).toEqual(new Set([label]))
 
   it('turning to the pages that left waits for it; turning between pages does not', async () => {
@@ -145,18 +136,15 @@ describe('a recording ends in the composer it was started in', () => {
     expect(host.store.unsent().map(word => [word.text, word.draft?.slot])).toEqual([['先說的', pageSlot('a-1', 'p-5')], ['打的', pageSlot('a-1', 'p-4')]])
   })
 
-  it('another canvas, from its tab, a key or a row of the sheet, waits for it', async () => {
-    const c2 = reviewCanvas({ id: 'c2', title: '設計', decisionVisitId: null, threads: [{ ...thread(1, 'p-2', '補一張圖'), id: 'dt', items: [{ ...thread(1, 'p-2', '補一張圖').items[0], id: 'di', threadId: 'dt' }] }] })
+  it('another canvas, from its tab or a key, waits for it', async () => {
+    const c2 = reviewCanvas({ id: 'c2', title: '設計', threads: [{ ...thread(1, 'p-2', '補一張圖'), id: 'dt', items: [{ ...thread(1, 'p-2', '補一張圖').items[0], id: 'di', threadId: 'dt' }] }] })
     const host = setup([reviewCanvas(), c2]), viewer = await open()
     speak('對這一頁留言')
-    fireEvent.click(within(viewer).getByRole('button', { name: /^設計/ })); key(']'); still('對這一頁留言')
-    await waitFor(() => expect(host.store.get().decision).not.toBeNull())
-    act(() => host.store.openSheet('return_to_review'))
-    fireEvent.click(within(await screen.findByRole('dialog', { name: '退回審查' })).getByText('補一張圖')); await settle()
+    fireEvent.click(within(viewer).getByRole('button', { name: /^設計/ })); key(']'); still('對這一頁留言'); await settle()
     still('對這一頁留言')
     expect(viewer).toHaveAccessibleName('測試結果：調整售價')
     spoken('說的話')
-    await waitFor(() => expect(screen.getByRole('dialog')).toHaveAccessibleName('設計：修改貨架分組'))
+    await waitFor(() => expect(screen.getByRole('dialog')).toHaveAccessibleName('設計：調整售價'))
     expect(host.store.unsent()).toMatchObject([{ text: '說的話', canvasId: 'c1' }])
   })
 
@@ -188,18 +176,4 @@ describe('a recording ends in the composer it was started in', () => {
     spoken('還是不對')
     expect(host.store.draft('c1', reopenSlot('i1'))?.text).toBe('還是不對')
   })
-})
-
-it('the card’s own recording survives a press that only opens the sheet, or fails', async () => {
-  const host = setup([reviewCanvas({ threads: [thread(1, 'p-1', '太擠')] })])
-  await waitFor(() => expect(host.store.get().details.c1).toBeTruthy())
-  const option = await screen.findByRole('button', { name: /^退回審查 · / }); await waitFor(() => expect(option).not.toHaveAttribute('aria-disabled'))
-  speak('補充回饋', 'recording'); voice.disabled = []
-  await act(async () => { fireEvent.click(option) })
-  const sheet = within(await screen.findByRole('dialog', { name: '退回審查' }))
-  host.action.mockRejectedValue(new Error('連線逾時'))
-  await act(async () => { fireEvent.click(sheet.getByRole('button', { name: '退回審查' })) })
-  expect(await sheet.findByText('連線逾時')).toBeInTheDocument()
-  expect(voice.disabled).not.toContain(true)
-  expect(voice.mounted).toEqual(new Set(['補充回饋']))
 })
