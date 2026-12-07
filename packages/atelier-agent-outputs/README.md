@@ -2,7 +2,7 @@
 
 This local extension archives finished agent output to B2 and removes eligible local copies. It requires Atelier Extension SDK 1.17. Enable it on the daemon host for the daily job and the private `diskCleanup.archiveAgentOutputs` procedure. The daemon's existing references, update admission and stop-for-update path remain authoritative. An existing last-run marker, report, history and interrupted journal are reused.
 
-The worker takes a reference snapshot before planning. Every local deletion requires a completed archive, a fresh process and content check, and a fresh reference answer from the daemon. The existing `artifact-retention/agent-outputs.disabled` and `artifact-retention/disabled` files stop the job.
+An output entry is eligible only when its newest descendant (including the entry itself) is at least 7 days old. The worker takes a reference snapshot before planning. Every local deletion requires a completed archive, a fresh process and content check, and a fresh reference answer from the daemon. The existing `artifact-retention/agent-outputs.disabled` and `artifact-retention/disabled` files stop the job.
 
 Archives go to `<hostLabel>/atelier-agent-outputs/<stamp>` and record `hostLabel` as their source host; the B2 `archive.json` keys `atelierPrefix` and `atelierHost` still override both. A profile package sets the per-host values for `atelier-agent-outputs`: `{"hostLabel": "<label>", "protectedNames": ["<top-level output name>"]}`. Without one the label is the machine's hostname and only the built-in names are protected. The daemon reads the profile on each run and passes it to the script as `--host-label` and `--protect`.
 

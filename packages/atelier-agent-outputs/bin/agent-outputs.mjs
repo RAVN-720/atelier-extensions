@@ -10,7 +10,7 @@ export { LOCK_PERL, acquireRunLock, defaultHostLabel } from './archive-job.mjs'
 // deleted locally (docs/agent-outputs-retention.md). The daemon supplies the
 // references it can see (open tasks, active visits, chat, configuration) in a
 // fresh refs file; this script owns every filesystem and B2 decision.
-export const AGENT_OUTPUTS = Object.freeze({ minAgeMs: 14 * 86400_000, refsMaxAgeMs: 10 * 60_000, refsRequestTimeoutMs: 60_000, maxEntries: 5000, maxBatchBytes: 8 * 1024 ** 3, maxWalkEntries: 200_000, maxReported: 2000, prefixName: 'atelier-agent-outputs', zstd: '/opt/homebrew/bin/zstd' })
+export const AGENT_OUTPUTS = Object.freeze({ minAgeMs: 7 * 86400_000, refsMaxAgeMs: 10 * 60_000, refsRequestTimeoutMs: 60_000, maxEntries: 5000, maxBatchBytes: 8 * 1024 ** 3, maxWalkEntries: 200_000, maxReported: 2000, prefixName: 'atelier-agent-outputs', zstd: '/opt/homebrew/bin/zstd' })
 export const REF_KINDS = Object.freeze(['task', 'visit', 'chat', 'config'])
 // Shared tool state and evidence other mechanisms own; never archived here.
 // A host adds its own names with `--protect` (the daemon passes the profile's `protectedNames`).

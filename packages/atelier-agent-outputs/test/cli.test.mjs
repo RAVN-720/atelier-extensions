@@ -55,9 +55,11 @@ describe('agent outputs archive', () => {
     }
   })
 
-  it('archives finished entries, then records the B2 object and bytes without touching anything outside outputs', async () => {
+  it.each([15, 8, 7])('archives entries whose newest descendant is %i days old, then records the B2 object and bytes without touching anything outside outputs', async ageDays => {
     const outside = join(root, 'outside'); mkdirSync(outside); writeFileSync(join(outside, 'safe'), 'safe')
-    entry('newer', { age: 15 * DAY }); entry('older', { age: 30 * DAY }); symlinkSync(outside, join(outputs, 'link')); old(join(outputs, 'link'), 20 * DAY)
+    entry('newer'); old(join(outputs, 'newer/nested/shot.png'), ageDays * DAY)
+    entry('recent'); old(join(outputs, 'recent/nested/shot.png'), 6 * DAY)
+    entry('older', { age: 30 * DAY }); symlinkSync(outside, join(outputs, 'link')); old(join(outputs, 'link'), 20 * DAY)
     writeFileSync(join(data, 'agent/notes.md'), 'keep'); old(join(data, 'agent/notes.md'))
     const report = await run()
     const result = report.domains['agent-outputs']
@@ -67,7 +69,9 @@ describe('agent outputs archive', () => {
     expect(result.deleted.map(e => e.name).sort()).toEqual(['link', 'newer', 'older'])
     expect(result.deleted.every(e => e.object === `${PREFIX}/archive.tar.zst` && Number.isSafeInteger(e.bytes))).toBe(true)
     expect(report.freedBytes).toBe(result.deleted.reduce((sum, e) => sum + e.bytes, 0))
-    expect(readdirSync(outputs)).toEqual([])
+    expect(outcome(report).kept).toEqual({ recent: 'recent' })
+    expect(readdirSync(outputs)).toEqual(['recent'])
+    expect(readFileSync(join(outputs, 'recent/nested/shot.png'), 'utf8')).toBe('evidence')
     expect(readFileSync(join(outside, 'safe'), 'utf8')).toBe('safe'); expect(readFileSync(join(data, 'agent/notes.md'), 'utf8')).toBe('keep')
     expect(JSON.parse(readFileSync(retention('agent-outputs-latest.json'), 'utf8')).domains['agent-outputs'].archive.prefix).toBe(PREFIX)
     expect(history().at(-1)).toMatchObject({ domain: 'agent-outputs', deletedCount: 3, archive: { prefix: PREFIX, objectName: `${PREFIX}/archive.tar.zst`, bytes: 321 },
@@ -156,9 +160,11 @@ describe('agent outputs archive', () => {
   })
 
   it('dry run plans without locking, uploading or writing', async () => {
-    entry('target'); entry('recent', { age: DAY })
+    entry('target'); old(join(outputs, 'target/nested/shot.png'), 8 * DAY)
+    entry('recent'); old(join(outputs, 'recent/nested/shot.png'), 6 * DAY)
     const before = snapshot(root), report = await run({ dryRun: true })
     expect(report.domains['agent-outputs']).toMatchObject({ status: 'archived', planned: ['target'], deleted: [] })
+    expect(outcome(report).kept).toEqual({ recent: 'recent' })
     expect(agentDeps.lock).not.toHaveBeenCalled(); expect(agentDeps.uploadArchive).not.toHaveBeenCalled()
     expect(snapshot(root)).toEqual(before)
   })
