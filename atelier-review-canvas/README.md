@@ -113,3 +113,14 @@ a `layout` event; older hosts size it to 320 px.
 - A `compare` block switches between the drag slider and side by side (對照方式).
 - `view/bundle-options.mjs` holds the esbuild options the build and the preview share; it stubs Excalidraw's
   mermaid import, fonts and locales other than en and zh-TW to stay under the 2 MiB script limit.
+
+## 1.6.4
+
+- Canvas pages may carry a `frame {x, y, w?}` (core `CanvasFrame`, world pixels; `w` 200..4000, default 1000): `boardLayout`
+  draws a framed page there at its own width (pictures scale to it, words wrap at it); the other pages keep the grid,
+  counted over them only, below the framed pages from their left edge. The plane is shifted to start at 0,0 and the
+  camera follows that shift. Overlap is allowed; later pages draw on top and are hit first.
+- On a canvas page's newest revision the page name drags its board (snapped to 8 px) and the handle on its right edge
+  sets its width; release saves with `taskPage.arrange`, now in the view's procedures. The board stays where it was
+  put until a read at or after the saved revision arrives; a refusal or a failed call puts it back with 「沒有存到位置」.
+- `view/preview/shoot.mjs <out> board` photographs an 11-row canvas placed by frames (`view/preview/board-preview.tsx`).
