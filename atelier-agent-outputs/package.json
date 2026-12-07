@@ -1,7 +1,7 @@
 {
   "name": "atelier-agent-outputs",
   "displayName": "Agent Output Archive",
-  "version": "1.2.2",
+  "version": "1.2.3",
   "description": "Reference-aware B2 archive of agent outputs and managed Codex session transcripts",
   "main": "./index.cjs",
   "engines": {

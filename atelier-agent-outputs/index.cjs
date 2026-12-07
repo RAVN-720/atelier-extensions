@@ -50,7 +50,7 @@ function createArchiveService(host, spec) {
   const label = domain === "codex-sessions" ? "Codex sessions" : "Agent outputs";
   let stopRequested = false;
   let activeChild = null;
-  function runChild(script2, args, readRefs) {
+  function runChild(script2, args, replies) {
     return new Promise((resolvePromise, reject) => {
       const forward = host.forwardDiagnostics;
       const child = (0, import_node_child_process.fork)(script2, args, {
@@ -74,14 +74,23 @@ function createArchiveService(host, spec) {
         } else stdout += chunk;
       });
       child.on("message", (message) => {
-        if (message?.type !== `${domain}-refs-request` || typeof message.id !== "string") return;
+        if (typeof message?.id !== "string") return;
         let reply;
-        try {
-          reply = { type: `${domain}-refs`, id: message.id, refs: readRefs() };
-        } catch (error) {
-          logError(error);
-          reply = { type: `${domain}-refs`, id: message.id, error: "Reference refresh failed" };
-        }
+        if (message.type === `${domain}-refs-request`) {
+          try {
+            reply = { type: `${domain}-refs`, id: message.id, refs: replies.readRefs() };
+          } catch (error) {
+            logError(error);
+            reply = { type: `${domain}-refs`, id: message.id, error: "Reference refresh failed" };
+          }
+        } else if (message.type === `${domain}-homes-request` && replies.readHomes) {
+          try {
+            reply = { type: `${domain}-homes`, id: message.id, homes: replies.readHomes() };
+          } catch (error) {
+            logError(error);
+            reply = { type: `${domain}-homes`, id: message.id, error: "Homes request failed" };
+          }
+        } else return;
         try {
           child.send(reply, (error) => {
             if (error) logError(error);
@@ -126,18 +135,34 @@ function createArchiveService(host, spec) {
     const work = async () => {
       if (stopRequested) throw new Error(`${label} archive stopped for update`);
       if (!(0, import_node_fs.existsSync)(script)) throw new Error(`${label} script unavailable`);
+      const source = host.refsSource?.();
+      const local = source && (!spec.homes || typeof host.readHomes === "function") ? source : void 0;
       const file = (0, import_node_path.join)(host.retentionDirectory(), `${domain}-refs.json`);
-      const readRefs = host.readRefs();
-      host.writePrivateJson(file, readRefs());
+      let refsArgs;
+      let replies;
+      if (local) {
+        (0, import_node_fs.rmSync)(file, { force: true });
+        refsArgs = ["--refs-source", local.module, "--database", local.database];
+        replies = {
+          readRefs: () => {
+            throw new Error("References come from the local source");
+          },
+          readHomes: spec.homes ? () => host.readHomes() : void 0
+        };
+      } else {
+        const readRefs = host.readRefs();
+        host.writePrivateJson(file, readRefs());
+        refsArgs = ["--refs-file", file];
+        replies = { readRefs };
+      }
       const { stdout, exitCode } = await runChild(script, [
         "--json",
         "--data",
         host.dataPath(),
-        "--refs-file",
-        file,
+        ...refsArgs,
         ...options.dryRun ? ["--dry-run"] : [],
         ...spec.profileArgs()
-      ], readRefs);
+      ], replies);
       const report = JSON.parse(stdout.trim().split("\n").at(-1) ?? "");
       const result = report.domains?.[domain];
       const archived = result?.archive;
@@ -258,6 +283,7 @@ function createCodexSessionsService(host, script, profile = () => ({})) {
   const service = createArchiveService(host, {
     domain: "codex-sessions",
     script,
+    homes: true,
     profileArgs: () => profileArgs({ hostLabel: profile().hostLabel })
   });
   return { ...service, run: service.run };
