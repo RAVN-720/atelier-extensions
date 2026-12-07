@@ -75,10 +75,10 @@ export function canvasPageImageChange(before: CanvasPage, after: CanvasPage): 'n
 }
 
 interface Thing { id: string; page: CanvasPage; content: string; group: string | undefined }
-/** The things on a page, as they read wherever they are put. */
+/** The things on a page, as they read wherever they are put: a page moved on the plane (`frame`) has not changed. */
 function things(page: CanvasPage): Thing[] {
   if (!page.sections) {
-    const { id, group, sourceCaseId: _case, sections: _sections, ...content } = page
+    const { id, group, sourceCaseId: _case, sections: _sections, frame: _frame, ...content } = page
     return [{ id, page, group, content: JSON.stringify(sorted(content)) }]
   }
   return page.sections.map(({ id, sourceCaseId: _case, blocks, ...content }) => ({ id, page, group: undefined,
