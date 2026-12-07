@@ -1,7 +1,8 @@
 # Atelier extensions
 
-Source for Atelier extension packages. After a merge to `main`, the Atelier dist publisher on the Mac mini builds
-and checks the packages, then appends changed output to the `dist` branch. Publishing does not use GitHub Actions. An Atelier daemon adds this repository as a Git extension source on `dist` and installs packages from it.
+Source for Atelier extension packages. After a merge to `main`, the `dist` GitHub Actions workflow runs on a dedicated
+Mac mini runner, builds and checks the packages, then appends changed output to the `dist` branch. An Atelier daemon
+adds this repository as a Git extension source on `dist` and installs packages from it.
 
 `main` holds sources; `dist` holds only what the daemon installs. Never edit `dist` by hand.
 
@@ -93,8 +94,9 @@ Replace the tarball in `vendor/` with the new one, update the `file:` specs in `
 ## How Atelier installs from this repository
 
 The daemon reads `dist` as a Git source. For the one-time host setup (backup, adoption and automatic code updates),
-run `npm run -s extensions -- setup-dist-source` in the Atelier core repository. See its `docs/extensions.md`,
-"Local dist publisher", for the trigger, credential-vault term list, status and rollback. The underlying source calls are:
+follow the source trust and adoption steps in the core repository's `docs/extensions.md`. Keep the legacy local
+publisher disabled: `setup-dist-source` also enables that publisher, so do not run that combined setup command for
+this repository. Installation and trust remain separate from CI publication. The underlying source calls are:
 
 ```sh
 npm run -s call -- extensions.addSource '{"id":"<source>","kind":"git","url":"https://github.com/<owner>/<repo>.git","branch":"dist","auth":"gh"}'
@@ -113,7 +115,7 @@ npm run -s call -- extensions.trustSource '{"id":"<source>"}'
 
 ## Reviews
 
-Only the Atelier dist publisher on the Mac mini writes `dist` (core `docs/extensions.md`, "Local dist publisher").
-It runs `npm ci`, build, test, stage, the host-side forbidden-term check, and `verify-dist` before a non-force push.
-The term check runs in Atelier with the credential-vault `FORBIDDEN_TERMS` value before publishing; this repository
-does not store that list or run a publishing workflow. Identical staged output produces no commit.
+Only `.github/workflows/dist.yml` writes `dist`. Review opens and merges source PRs into `main`.
+The workflow runs `npm ci`, build, test, stage, the host-side forbidden-term check, and `verify-dist` before a non-force
+push. Identical staged output produces no commit. See [Mac mini CI](docs/mac-mini-ci.md) for runner setup, ownership,
+recovery and release evidence.
