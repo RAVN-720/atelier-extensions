@@ -1,5 +1,5 @@
 import { fork, type ChildProcess } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { existsSync, statfsSync } from 'node:fs'
 import { join } from 'node:path'
 import type { AgentOutputsHost, AgentOutputsRefs, AgentOutputsSummary, ArchiveOptions, CodexSessionsHost, CodexSessionsRefs, CodexSessionsSummary, CodexSessionHomeSummary } from './host'
 
@@ -166,6 +166,13 @@ function createArchiveService<Admission extends object, Refs extends AgentOutput
     try { return await (handle ? host.withAdmission(handle, work) : work()) }
     catch (error) { logError(error); return null }
   }
+  /** An update refusal is a deferral, not an archive failure: sources stay and the next schedule retries. */
+  function updateSkip(options: ArchiveOptions): AgentOutputsSummary {
+    let available = 0
+    try { const stats = statfsSync(host.dataPath()); available = stats.bavail * stats.bsize } catch { /* Report zero when unmeasurable. */ }
+    return { ...(domain === 'codex-sessions' ? { homes: [], removedDirectories: [] } : {}), freedBytes: 0, deleted: 0, skipped: { [domain]: 'updater-busy' }, availableBefore: available, availableAfter: available,
+      dryRun: !!options.dryRun, reportPath: null, planned: 0, plannedBytes: 0, kept: 0, deferred: 0, failed: 0, archive: null }
+  }
   let inFlight: { dryRun: boolean; promise: Promise<AgentOutputsSummary | null> } | null = null
   async function run(options: ArchiveOptions): Promise<AgentOutputsSummary | null> {
     const dryRun = !!options.dryRun
@@ -187,7 +194,7 @@ function createArchiveService<Admission extends object, Refs extends AgentOutput
       // Shared admission still preserves each caller's refusal contract.
       if (!host.isUpdateAdmissionError(error) || options.source === 'host') throw error
       logError('skipped: update in progress')
-      return null
+      return updateSkip(options)
     }
   }
 

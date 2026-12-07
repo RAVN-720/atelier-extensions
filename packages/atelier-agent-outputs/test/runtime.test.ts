@@ -232,6 +232,8 @@ it.each([false, true])('protects the archive until child close, dryRun=%s', asyn
   await expect(pending).resolves.toMatchObject({ dryRun, deleted: 1 })
   prepareBothModes(false)
 })
+// Disk pressure reports must not call a deferred archive a failure.
+const updateSkipped = { freedBytes: 0, deleted: 0, skipped: { 'agent-outputs': 'updater-busy' } }
 it.each([
   { source: 'daily', dryRun: false }, { source: 'disk-check', dryRun: false },
   { source: 'host', dryRun: false }, { source: 'host', dryRun: true },
@@ -243,10 +245,10 @@ it.each([
   // Admission is shared, but each caller must keep its own refusal contract.
   const joined = options.dryRun ? null : runAgentOutputsArchive({ source: options.source === 'host' ? 'daily' : 'host' })
   const joiningOutcome = !joined ? null : options.source === 'host'
-    ? expect(joined).resolves.toBeNull() : expect(joined).rejects.toBeInstanceOf(UpdatePausedError)
+    ? expect(joined).resolves.toMatchObject(updateSkipped) : expect(joined).rejects.toBeInstanceOf(UpdatePausedError)
   if (options.dryRun) await expect(pending).resolves.toMatchObject({ dryRun: true })
   else if (options.source === 'host') await expect(pending).rejects.toBeInstanceOf(UpdatePausedError)
-  else await expect(pending).resolves.toBeNull()
+  else await expect(pending).resolves.toMatchObject(updateSkipped)
   await joiningOutcome
   await refused
   expect(host.fork).toHaveBeenCalledTimes(options.dryRun ? 1 : 0)
@@ -372,6 +374,14 @@ it('registers both features and runs the Codex worker with its own references, I
   host.script = join(directory, 'bin/codex-sessions.mjs'); mkdirSync(join(directory, 'bin')); writeFileSync(host.script, '// fixture')
   const sessions = createCodexSessionsService({ ...dependencies, readRefs: codexSessionsRefsReader }, host.script,
     () => ({ hostLabel: 'machine', protectedNames: ['outputs-only'] }))
+  const lease = gate().beginDrain(target)
+  await expect(sessions.run({ source: 'disk-check' })).resolves.toMatchObject({
+    freedBytes: 0, deleted: 0, failed: 0, skipped: { 'codex-sessions': 'updater-busy' },
+    homes: [], removedDirectories: [], archive: null
+  })
+  expect(host.fork).not.toHaveBeenCalled()
+  expect(existsSync(sessions.marker())).toBe(false)
+  gate().release(lease.token)
   holdChild()
   const pending = sessions.run({ source: 'host' })
   await vi.waitFor(() => expect(children).toHaveLength(1))
