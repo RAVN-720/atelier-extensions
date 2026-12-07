@@ -184,6 +184,30 @@ function createArchiveService(host, spec) {
       return null;
     }
   }
+  function updateSkip(options) {
+    let available = 0;
+    try {
+      const stats = (0, import_node_fs.statfsSync)(host.dataPath());
+      available = stats.bavail * stats.bsize;
+    } catch {
+    }
+    return {
+      ...domain === "codex-sessions" ? { homes: [], removedDirectories: [] } : {},
+      freedBytes: 0,
+      deleted: 0,
+      skipped: { [domain]: "updater-busy" },
+      availableBefore: available,
+      availableAfter: available,
+      dryRun: !!options.dryRun,
+      reportPath: null,
+      planned: 0,
+      plannedBytes: 0,
+      kept: 0,
+      deferred: 0,
+      failed: 0,
+      archive: null
+    };
+  }
   let inFlight = null;
   async function run(options) {
     const dryRun = !!options.dryRun;
@@ -206,7 +230,7 @@ function createArchiveService(host, spec) {
     } catch (error) {
       if (!host.isUpdateAdmissionError(error) || options.source === "host") throw error;
       logError("skipped: update in progress");
-      return null;
+      return updateSkip(options);
     }
   }
   async function stopForUpdate() {
