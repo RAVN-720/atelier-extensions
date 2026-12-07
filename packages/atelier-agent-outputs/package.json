@@ -1,6 +1,6 @@
 {
   "name": "atelier-agent-outputs",
-  "version": "1.2.2",
+  "version": "1.2.3",
   "displayName": "Agent Output Archive",
   "description": "Reference-aware B2 archive of agent outputs and managed Codex session transcripts",
   "private": true,

@@ -8,8 +8,8 @@ import { runArchiveJob, defaultHostLabel, requestRefs as requestArchiveRefs } fr
 export { LOCK_PERL, acquireRunLock, defaultHostLabel } from './archive-job.mjs'
 // Finished evidence under agent/outputs is archived to B2 and only then
 // deleted locally (docs/agent-outputs-retention.md). The daemon supplies the
-// references it can see (open tasks, active visits, chat, configuration) in a
-// fresh refs file; this script owns every filesystem and B2 decision.
+// references it can see (open tasks, active visits, chat, configuration) through
+// a local read-only source or a legacy refs file and IPC; this script owns every filesystem and B2 decision.
 export const AGENT_OUTPUTS = Object.freeze({ minAgeMs: 7 * 86400_000, refsMaxAgeMs: 10 * 60_000, refsRequestTimeoutMs: 60_000, maxEntries: 5000, maxBatchBytes: 8 * 1024 ** 3, maxWalkEntries: 200_000, maxReported: 2000, prefixName: 'atelier-agent-outputs', zstd: '/opt/homebrew/bin/zstd' })
 export const REF_KINDS = Object.freeze(['task', 'visit', 'chat', 'config'])
 // Shared tool state and evidence other mechanisms own; never archived here.
@@ -72,6 +72,7 @@ function inspectEntry(path, cutoff) {
 
 const outputsSpec = {
   domain: 'agent-outputs', caps: AGENT_OUTPUTS, validateRefs,
+  localRefs: ({ reader, deps }) => reader.read(deps.now()),
   latestName: 'agent-outputs-latest.json', lockName: 'agent-outputs.lock', journalName: 'agent-outputs-run.json', deletionsName: 'agent-outputs-run-deleted.jsonl',
   disableNames: ['disabled', 'agent-outputs.disabled'],
   prefixFor: (options, config, hostLabel) => options.prefix || config.prefix || `${hostLabel}/${AGENT_OUTPUTS.prefixName}`,
@@ -117,9 +118,9 @@ async function cli() {
   let hostLabel
   for (let i = 0; i < args.length; i++) {
     const option = args[i]
-    if (!['--refs-file', '--data', '--dry-run', '--json', '--host-label', '--protect'].includes(option) || (option !== '--protect' && seen.has(option))) { console.error('Invalid arguments'); process.exitCode = 1; return }
+    if (!['--refs-file', '--refs-source', '--database', '--data', '--dry-run', '--json', '--host-label', '--protect'].includes(option) || (option !== '--protect' && seen.has(option))) { console.error('Invalid arguments'); process.exitCode = 1; return }
     seen.add(option)
-    if (['--refs-file', '--data', '--host-label', '--protect'].includes(option)) {
+    if (['--refs-file', '--refs-source', '--database', '--data', '--host-label', '--protect'].includes(option)) {
       if (!args[i + 1] || args[i + 1].startsWith('--')) { console.error('Option value required'); process.exitCode = 1; return }
       i++
       if (option === '--host-label') {
@@ -129,8 +130,11 @@ async function cli() {
     }
   }
   const file = args.indexOf('--refs-file'), data = args.indexOf('--data')
-  if (file < 0) { console.error('Refs file required'); process.exitCode = 1; return }
-  const report = await archiveAgentOutputs({ data: data < 0 ? process.env.ATELIER_DATA || join(homedir(), 'Library/Application Support/atelier') : args[data + 1], refsFile: args[file + 1], dryRun: args.includes('--dry-run'), hostLabel, protectedNames })
+  const source = args.indexOf('--refs-source'), database = args.indexOf('--database')
+  if ((file >= 0 && source >= 0) || (database >= 0 && source < 0)) { console.error('Invalid arguments'); process.exitCode = 1; return }
+  if (source >= 0 && database < 0) { console.error('Database required'); process.exitCode = 1; return }
+  if (file < 0 && source < 0) { console.error('Refs file or source required'); process.exitCode = 1; return }
+  const report = await archiveAgentOutputs({ data: data < 0 ? process.env.ATELIER_DATA || join(homedir(), 'Library/Application Support/atelier') : args[data + 1], refsFile: file >= 0 ? args[file + 1] : undefined, refsSource: source >= 0 ? { module: args[source + 1], database: args[database + 1] } : undefined, dryRun: args.includes('--dry-run'), hostLabel, protectedNames })
   console.log(args.includes('--json') ? JSON.stringify(report) : summaryLine(report))
   if (report.error) process.exitCode = 1
 }

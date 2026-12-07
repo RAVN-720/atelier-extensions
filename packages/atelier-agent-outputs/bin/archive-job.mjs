@@ -2,7 +2,8 @@
 import { execFileSync } from 'node:child_process'
 import { accessSync, appendFileSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, statfsSync, unlinkSync, writeFileSync } from 'node:fs'
 import { hostname } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { createRequire } from 'node:module'
 import { randomUUID } from 'node:crypto'
 import { errorText, lexicalExists, removeEntry, scanProcesses, summaryLine, writeRetentionReport } from './retention-primitives.mjs'
 import { createB2Client, encodeManifest, loadB2Config, scanManifest, uploadArchive } from './b2-archive.mjs'
@@ -54,6 +55,41 @@ export function requestRefs(domain, timeoutMs = 60_000) {
   })
 }
 
+/** Homes are host configuration; fetch them before the synchronous local read. */
+export function requestHomes(domain, timeoutMs = 60_000) {
+  if (typeof process.send !== 'function') return Promise.reject(new Error('No homes source'))
+  const id = randomUUID()
+  return new Promise((resolvePromise, reject) => {
+    const finish = () => { clearTimeout(timer); process.off('message', onMessage) }
+    const onMessage = message => {
+      if (message?.type !== `${domain}-homes` || message.id !== id) return
+      finish(); if (message.error) reject(new Error(String(message.error))); else resolvePromise(message.homes)
+    }
+    const timer = setTimeout(() => { finish(); reject(new Error('Homes request timed out')) }, timeoutMs)
+    process.on('message', onMessage)
+    // A daemon restart can close IPC before send or while its callback is pending.
+    try { process.send({ type: `${domain}-homes-request`, id }, error => { if (error) { finish(); reject(error) } }) }
+    catch (error) { finish(); reject(error) }
+  })
+}
+
+export function openRefsSource(domain, { module, database, dataDir }) {
+  if (typeof module !== 'string' || !isAbsolute(module) || !module.endsWith('.cjs')) throw new Error('Reference source must be a regular .cjs file')
+  const sourceStat = lstatSync(module)
+  if (!sourceStat.isFile() || sourceStat.isSymbolicLink()) throw new Error('Reference source must be a regular .cjs file')
+  if (typeof database !== 'string' || !isAbsolute(database)) throw new Error('Reference database must be the data directory database')
+  const databaseStat = lstatSync(database)
+  if (!databaseStat.isFile() || databaseStat.isSymbolicLink() || realpathSync(dirname(database)) !== dataDir) throw new Error('Reference database must be the data directory database')
+  const source = createRequire(import.meta.url)(module)
+  if (typeof source?.openArchiveRefs !== 'function') throw new Error('Reference source must export openArchiveRefs')
+  const reader = source.openArchiveRefs(domain, { database, dataDir })
+  if (typeof reader?.read !== 'function' || typeof reader?.close !== 'function') {
+    if (typeof reader?.close === 'function') reader.close()
+    throw new Error('Reference reader must provide read and close')
+  }
+  return reader
+}
+
 /**
  * A run was killed after its upload was accepted. The journal lists every
  * member with its object; the deletion log says which deletions started and
@@ -95,9 +131,9 @@ function recordInterruptedDeletions(spec, data, root, previous, deletions) {
 export async function runArchiveJob(spec, options, injected = {}) {
   const result = { status: 'skipped', entries: 0, kept: [], keptReasons: {}, planned: [], deleted: [], partial: [], failed: [], deferred: 0, archive: null }
   const report = { at: new Date().toISOString(), dryRun: !!options?.dryRun, availableBefore: 0, availableAfter: 0, freedBytes: 0, domains: { [spec.domain]: result } }
-  const deps = { now: Date.now, scan: scanProcesses, refreshRefs: () => requestRefs(spec.domain), statfs: statfsSync, removeEntry, uploadArchive, scanManifest, lock: acquireRunLock, loadConfig: loadB2Config, client: null, zstd: spec.caps.zstd, ...injected }
+  const deps = { now: Date.now, scan: scanProcesses, refreshRefs: () => requestRefs(spec.domain), openRefsSource, requestHomes: () => requestHomes(spec.domain), statfs: statfsSync, removeEntry, uploadArchive, scanManifest, lock: acquireRunLock, loadConfig: loadB2Config, client: null, zstd: spec.caps.zstd, ...injected }
   const log = line => { try { (injected.log || (line => console.error(`[artifact-retention] ${spec.domain}: ${line}`)))(line) } catch {} }
-  let context, data, lock, journal, deletions, uploaded = false, keptCount = 0
+  let context, data, lock, journal, deletions, reader, uploaded = false, keptCount = 0
   const hostLabel = typeof options?.hostLabel === 'string' && LABEL.test(options.hostLabel) ? options.hostLabel : defaultHostLabel()
   const keep = (name, reason) => {
     keptCount++; result.keptReasons[reason] = (result.keptReasons[reason] || 0) + 1
@@ -110,12 +146,16 @@ export async function runArchiveJob(spec, options, injected = {}) {
     if (spec.disableNames.some(name => lexicalExists(join(retention, name)))) { report.disabled = true; return report }
     let refs = options.refs
     try {
-      if (!refs) {
+      if (!refs && options.refsSource) {
+        reader = deps.openRefsSource(spec.domain, { ...options.refsSource, dataDir: data })
+        const preparedRefs = spec.prepareLocalRefs ? await spec.prepareLocalRefs({ deps }) : undefined
+        refs = spec.localRefs({ reader, deps, data, preparedRefs })
+      } else if (!refs) {
         const stat = lstatSync(options.refsFile)
         if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('Refs file must be regular')
         refs = JSON.parse(readFileSync(options.refsFile, 'utf8'))
       }
-    } catch { result.reason = 'refs-invalid'; return report }
+    } catch (error) { result.reason = 'refs-invalid'; log(`reference source failed: ${errorText(error)}`); return report }
     const invalid = spec.validateRefs(refs, data, started)
     if (invalid) { result.reason = invalid; return report }
     const prepared = spec.prepare({ options, deps, refs, report, result })
@@ -222,7 +262,10 @@ export async function runArchiveJob(spec, options, injected = {}) {
       if (!unchanged.length) continue
       let fresh
       try {
-        fresh = await deps.refreshRefs()
+        if (reader) {
+          const preparedRefs = spec.prepareLocalRefs ? await spec.prepareLocalRefs({ deps }) : undefined
+          fresh = spec.localRefs({ reader, deps, data, preparedRefs })
+        } else fresh = await deps.refreshRefs()
         if (spec.validateRefs(fresh, data, deps.now())) throw new Error('Invalid refreshed references')
       } catch (error) {
         result.reason = 'refs-refresh-failed'; log(`reference refresh failed: ${errorText(error)}`)
@@ -230,7 +273,8 @@ export async function runArchiveJob(spec, options, injected = {}) {
         break
       }
       // No await after this reference answer until every member in the chunk
-      // has been rechecked and synchronously deleted or kept.
+      // has been rechecked and synchronously deleted or kept. Local preparation
+      // is awaited before the synchronous read, never after it (even a microtask).
       for (const name of unchanged) {
         const reason = spec.recheck({ ...context, name, scan, refs: fresh, entryPaths, expected: lines.get(name) })
         if (reason) { keep(name, reason); continue }
@@ -251,6 +295,7 @@ export async function runArchiveJob(spec, options, injected = {}) {
   } catch (error) { report.error = errorText(error); result.reason ||= 'inspection-failed'; log(report.error) }
   finally {
     if (context) try { spec.finish?.(context) } catch (error) { report.error ||= errorText(error) }
+    if (reader) try { reader.close() } catch (error) { log(`reference source close failed: ${errorText(error)}`) }
     if (data && report.availableBefore) try { report.availableAfter = freeBytes(deps.statfs, data) } catch {}
     result.keptCount = keptCount
     result.deletedCount = result.deleted.length

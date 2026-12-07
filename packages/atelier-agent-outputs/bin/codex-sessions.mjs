@@ -166,6 +166,12 @@ function chunks(members) {
   })
 }
 const sessionsSpec = {
+  // Complete IPC preparation first; archive-job calls localRefs synchronously.
+  prepareLocalRefs: ({ deps }) => deps.requestHomes(),
+  localRefs: ({ reader, deps, data, preparedRefs: homes }) => {
+    const now = deps.now()
+    return { version: 1, generatedAt: now, dataDir: data, homes, threads: reader.read(now).threads }
+  },
   domain: 'codex-sessions', caps: CODEX_SESSIONS, validateRefs: validateSessionRefs,
   latestName: 'codex-sessions-latest.json', lockName: 'codex-sessions.lock', journalName: 'codex-sessions-run.json', deletionsName: 'codex-sessions-run-deleted.jsonl',
   disableNames: ['disabled', 'codex-sessions.disabled'],
@@ -230,16 +236,18 @@ async function cli() {
   const args = process.argv.slice(2), values = {}, seen = new Set()
   for (let i = 0; i < args.length; i++) {
     const flag = args[i]
-    if (!['--refs-file', '--data', '--dry-run', '--json', '--host-label'].includes(flag) || seen.has(flag)) throw new Error('Invalid arguments')
+    if (!['--refs-file', '--refs-source', '--database', '--data', '--dry-run', '--json', '--host-label'].includes(flag) || seen.has(flag)) throw new Error('Invalid arguments')
     seen.add(flag)
-    if (['--refs-file', '--data', '--host-label'].includes(flag)) {
+    if (['--refs-file', '--refs-source', '--database', '--data', '--host-label'].includes(flag)) {
       if (!args[i + 1] || args[i + 1].startsWith('--')) throw new Error('Option value required')
       values[flag] = args[++i]
     }
   }
-  if (!values['--refs-file']) throw new Error('Refs file required')
+  if ((values['--refs-file'] && values['--refs-source']) || (values['--database'] && !values['--refs-source'])) throw new Error('Invalid arguments')
+  if (values['--refs-source'] && !values['--database']) throw new Error('Database required')
+  if (!values['--refs-file'] && !values['--refs-source']) throw new Error('Refs file or source required')
   const report = await archiveCodexSessions({ data: values['--data'] || process.env.ATELIER_DATA || join(homedir(), 'Library/Application Support/atelier'),
-    refsFile: values['--refs-file'], hostLabel: values['--host-label'], dryRun: seen.has('--dry-run') })
+    refsFile: values['--refs-file'], refsSource: values['--refs-source'] ? { module: values['--refs-source'], database: values['--database'] } : undefined, hostLabel: values['--host-label'], dryRun: seen.has('--dry-run') })
   console.log(seen.has('--json') ? JSON.stringify(report) : summaryLine(report))
   if (report.error) process.exitCode = 1
 }

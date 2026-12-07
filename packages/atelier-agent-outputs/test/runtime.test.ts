@@ -42,6 +42,7 @@ let directory: string
 let warn: ReturnType<typeof vi.spyOn>
 let info: ReturnType<typeof vi.spyOn>
 const refsFile = () => join(host.data, 'artifact-retention/agent-outputs-refs.json')
+const localSource = () => ({ module: join(directory, 'archive-refs.cjs'), database: join(host.data, 'atelier.db') })
 const archive = { bucket: 'bucket', prefix: 'host-a/atelier-agent-outputs/20261124T000000Z', objectName: 'host-a/atelier-agent-outputs/20261124T000000Z/archive.tar.zst', bytes: 4096 }
 const report = (domain: Record<string, unknown> = {}) => ({ freedBytes: 8192, availableBefore: 100, availableAfter: 8292,
   domains: { 'agent-outputs': { status: 'archived', deleted: [{ name: 'old', bytes: 8192 }], planned: [], failed: [], kept: [{ name: 'new', reason: 'recent' }], deferred: 2, archive, ...domain } } })
@@ -150,6 +151,48 @@ it('writes private references and launches a bounded child with argument arrays'
   expect(JSON.parse(readFileSync(agentOutputsMarkerPath(), 'utf8'))).toMatchObject({ source: 'host', freedBytes: 8192, prefix: archive.prefix })
 })
 
+it.each([false, true])('uses the local source without building or persisting references, dryRun=%s', async dryRun => {
+  const readRefs = vi.fn(dependencies.readRefs), writeJson = vi.fn(writePrivateJson), refsSource = vi.fn(localSource)
+  service = createAgentOutputsService({ ...dependencies, readRefs, writePrivateJson: writeJson, refsSource }, host.script,
+    () => ({ hostLabel: 'machine', protectedNames: ['tool-locks'] }))
+  writePrivateJson(refsFile(), { obsolete: true })
+  holdChild()
+  const pending = runAgentOutputsArchive({ source: 'host', dryRun })
+  await vi.waitFor(() => expect(children).toHaveLength(1))
+  expect(host.fork.mock.calls[0][1]).toEqual(['--json', '--data', host.data, '--refs-source', localSource().module,
+    '--database', localSource().database, ...(dryRun ? ['--dry-run'] : []), '--host-label', 'machine', '--protect', 'tool-locks'])
+  expect(refsSource).toHaveBeenCalledOnce()
+  expect(readRefs).not.toHaveBeenCalled()
+  expect(writeJson).not.toHaveBeenCalled()
+  expect(existsSync(refsFile())).toBe(false)
+  // No later message can make this run fall back to the daemon's references.
+  children[0].emit('message', { type: 'agent-outputs-refs-request', id: 'stray' })
+  expect(children[0].sent).toEqual([{ type: 'agent-outputs-refs', id: 'stray', error: 'Reference refresh failed' }])
+  children[0].emit('message', { type: 'agent-outputs-homes-request', id: 'unsupported' })
+  children[0].emit('message', { type: 'agent-outputs-refs-request', id: 1 })
+  children[0].emit('message', { type: 'codex-sessions-refs-request', id: 'wrong-domain' })
+  expect(children[0].sent).toHaveLength(1)
+  children[0].finish()
+  await expect(pending).resolves.toMatchObject({ dryRun, deleted: 1 })
+  expect(readRefs).not.toHaveBeenCalled()
+  expect(writeJson.mock.calls.every(([file]) => file !== refsFile())).toBe(true)
+  expect(existsSync(refsFile())).toBe(false)
+})
+
+it('keeps a failed source lookup from falling back and allows the next run to recover', async () => {
+  const readRefs = vi.fn(dependencies.readRefs)
+  const refsSource = vi.fn(localSource).mockImplementationOnce(() => { throw new Error('Source unavailable') })
+  service = createAgentOutputsService({ ...dependencies, readRefs, refsSource }, host.script)
+  await expect(runAgentOutputsArchive({ source: 'host' })).resolves.toBeNull()
+  expect(host.fork).not.toHaveBeenCalled()
+  expect(readRefs).not.toHaveBeenCalled()
+  expect(existsSync(refsFile())).toBe(false)
+  prepareBothModes(false)
+  await expect(runAgentOutputsArchive({ source: 'daily' })).resolves.toMatchObject({ deleted: 1 })
+  expect(host.fork).toHaveBeenCalledOnce()
+  expect(readRefs).not.toHaveBeenCalled()
+})
+
 it('passes the profile host label and protected names to the child, dropping values it would refuse', async () => {
   const profile = { hostLabel: 'host-a', protectedNames: ['tool-locks', '--json', 'a/b', 7] }
   service = createAgentOutputsService(dependencies, host.script, () => profile)
@@ -193,7 +236,8 @@ it('rebuilds references only when the database changed, by this connection or an
   } finally { other.close() }
 })
 
-it.each([false, true])('single-flights equal-mode callers and serializes the other mode: first dryRun=%s', async dryRun => {
+it.each([false, true].flatMap(dryRun => [false, true].map(local => ({ dryRun, local }))))('single-flights equal-mode callers and serializes the other mode: first dryRun=$dryRun, local=$local', async ({ dryRun, local }) => {
+  if (local) service = createAgentOutputsService({ ...dependencies, refsSource: localSource }, host.script)
   host.fork.mockImplementation(() => { const child = new FakeChild(); children.push(child); return child })
   const a = runAgentOutputsArchive({ source: 'daily', dryRun }), b = runAgentOutputsArchive({ source: 'disk-check', dryRun }), other = runAgentOutputsArchive({ source: 'host', dryRun: !dryRun })
   await vi.waitFor(() => expect(children).toHaveLength(1))
@@ -258,7 +302,8 @@ it.each([
   // A skipped schedule must be able to retry after the update.
   await expect(runAgentOutputsArchive({ source: 'daily' })).resolves.toMatchObject({ deleted: 1 })
 })
-it.each(['idle', 'before fork', 'SIGTERM', 'SIGKILL'] as const)('stops for a manual update and frees admission: %s', async scenario => {
+it.each((['idle', 'before fork', 'SIGTERM', 'SIGKILL'] as const).flatMap(scenario => [false, true].map(local => ({ scenario, local }))))('stops for a manual update and frees admission: $scenario, local=$local', async ({ scenario, local }) => {
+  if (local) service = createAgentOutputsService({ ...dependencies, refsSource: localSource }, host.script)
   holdChild()
   const pending = scenario === 'idle' ? null : runAgentOutputsArchive({ source: 'host' })
   if (scenario !== 'idle' && scenario !== 'before fork') await vi.waitFor(() => expect(children).toHaveLength(1))
@@ -359,6 +404,69 @@ it('refreshes Codex references after local or external writes and reads managed 
 const sessionReport = () => ({ ...report(), domains: { 'codex-sessions': report().domains['agent-outputs'] },
   homes: [{ lane: 'codex1', home: '/home/me/.codex-atelier-1', filesBefore: 1, bytesBefore: 8192, bytesAfter: 0 }],
   removedDirectories: ['.codex-atelier-1/sessions/2026/01/01'] })
+it('answers only Codex homes requests in source mode and preserves request failures', async () => {
+  const readRefs = vi.fn(codexSessionsRefsReader), readHomes = vi.fn(() => host.homes), refsSource = vi.fn(localSource)
+  const writeJson = vi.fn(writePrivateJson)
+  const sessions = createCodexSessionsService({ ...dependencies, readRefs, readHomes, refsSource, writePrivateJson: writeJson }, host.script,
+    () => ({ hostLabel: 'machine', protectedNames: ['outputs-only'] }))
+  const file = join(host.data, 'artifact-retention/codex-sessions-refs.json')
+  writePrivateJson(file, { obsolete: true })
+  holdChild()
+  const pending = sessions.run({ source: 'host' })
+  await vi.waitFor(() => expect(children).toHaveLength(1))
+  expect(host.fork.mock.calls[0][1]).toEqual(['--json', '--data', host.data, '--refs-source', localSource().module,
+    '--database', localSource().database, '--host-label', 'machine'])
+  expect(existsSync(file)).toBe(false)
+  expect(readRefs).not.toHaveBeenCalled()
+  expect(writeJson).not.toHaveBeenCalled()
+  expect(refsSource).toHaveBeenCalledOnce()
+  children[0].emit('message', { type: 'agent-outputs-homes-request', id: 'wrong-domain' })
+  children[0].emit('message', { type: 'codex-sessions-homes-request', id: null })
+  expect(children[0].sent).toEqual([])
+  children[0].emit('message', { type: 'codex-sessions-homes-request', id: 'homes' })
+  expect(children[0].sent).toEqual([{ type: 'codex-sessions-homes', id: 'homes', homes: host.homes }])
+  readHomes.mockImplementationOnce(() => { throw new Error('Homes unavailable') })
+  children[0].emit('message', { type: 'codex-sessions-homes-request', id: 'failed' })
+  expect(children[0].sent[1]).toEqual({ type: 'codex-sessions-homes', id: 'failed', error: 'Homes request failed' })
+  children[0].emit('message', { type: 'codex-sessions-refs-request', id: 'stray' })
+  expect(children[0].sent[2]).toEqual({ type: 'codex-sessions-refs', id: 'stray', error: 'Reference refresh failed' })
+  expect(readHomes).toHaveBeenCalledTimes(2)
+  expect(readRefs).not.toHaveBeenCalled()
+  children[0].finish(null, JSON.stringify(sessionReport()))
+  await expect(pending).resolves.toMatchObject({ deleted: 1, homes: sessionReport().homes })
+  expect(existsSync(file)).toBe(false)
+  expect(writeJson.mock.calls.every(([path]) => path !== file)).toBe(true)
+})
+
+it.each([
+  { domain: 'agent-outputs', availableSource: false, homes: false },
+  { domain: 'codex-sessions', availableSource: false, homes: true },
+  { domain: 'codex-sessions', availableSource: true, homes: false }
+] as const)('keeps IPC compatibility: $domain, source=$availableSource, homes=$homes', async ({ domain, availableSource, homes }) => {
+  sessionSchema()
+  const refsSource = vi.fn(() => availableSource ? localSource() : undefined), readHomes = vi.fn(() => host.homes)
+  const readRefs = vi.fn(domain === 'agent-outputs' ? agentOutputsRefsReader : codexSessionsRefsReader)
+  const shared = { ...dependencies, refsSource, ...(homes ? { readHomes } : {}) }
+  const current = domain === 'agent-outputs'
+    ? createAgentOutputsService({ ...shared, readRefs: readRefs as typeof agentOutputsRefsReader }, host.script)
+    : createCodexSessionsService({ ...shared, readRefs: readRefs as typeof codexSessionsRefsReader }, host.script)
+  holdChild()
+  const pending = current.run({ source: 'host', dryRun: true })
+  await vi.waitFor(() => expect(children).toHaveLength(1))
+  const file = join(host.data, `artifact-retention/${domain}-refs.json`)
+  expect(host.fork.mock.calls[0][1]).toEqual(['--json', '--data', host.data, '--refs-file', file, '--dry-run'])
+  expect(JSON.parse(readFileSync(file, 'utf8'))).toMatchObject({ version: 1, dataDir: host.data })
+  expect(readRefs).toHaveBeenCalledOnce()
+  expect(readHomes).not.toHaveBeenCalled()
+  children[0].emit('message', { type: `${domain}-refs-request`, id: 'refresh' })
+  expect(children[0].sent).toEqual([{ type: `${domain}-refs`, id: 'refresh', refs: expect.objectContaining({ version: 1, dataDir: host.data }) }])
+  children[0].emit('message', { type: `${domain}-homes-request`, id: 'unsupported' })
+  expect(children[0].sent).toHaveLength(1)
+  children[0].finish(null, JSON.stringify(domain === 'agent-outputs' ? report() : sessionReport()))
+  await expect(pending).resolves.toMatchObject({ deleted: 1, dryRun: true })
+  expect(existsSync(file)).toBe(true)
+})
+
 it('registers both features and runs the Codex worker with its own references, IPC and marker', async () => {
   sessionSchema()
   type Feature = { createService(host: unknown): ReturnType<typeof createCodexSessionsService> }

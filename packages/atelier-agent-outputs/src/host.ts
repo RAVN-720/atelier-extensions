@@ -33,6 +33,8 @@ export interface AgentOutputsHost<Admission extends object> {
   retentionDirectory(): string
   writePrivateJson(path: string, value: unknown): void
   readRefs(): () => AgentOutputsRefs
+  /** Standalone read-only reference reader; absent on older hosts. */
+  refsSource?(): { module: string; database: string } | undefined
   reserveScript(): Admission
   withAdmission<T>(handle: Admission, work: () => Promise<T>): Promise<T>
   isUpdateAdmissionError(error: unknown): boolean
@@ -66,4 +68,5 @@ export interface CodexSessionsSummary extends AgentOutputsSummary {
 }
 export interface CodexSessionsHost<Admission extends object> extends Omit<AgentOutputsHost<Admission>, 'readRefs'> {
   readRefs(): () => CodexSessionsRefs
+  readHomes?(): CodexSessionsRefs['homes']
 }

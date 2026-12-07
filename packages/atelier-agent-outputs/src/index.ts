@@ -1,5 +1,5 @@
 import { fork, type ChildProcess } from 'node:child_process'
-import { existsSync, statfsSync } from 'node:fs'
+import { existsSync, rmSync, statfsSync } from 'node:fs'
 import { join } from 'node:path'
 import type { AgentOutputsHost, AgentOutputsRefs, AgentOutputsSummary, ArchiveOptions, CodexSessionsHost, CodexSessionsRefs, CodexSessionsSummary, CodexSessionHomeSummary } from './host'
 
@@ -47,12 +47,13 @@ export function profileArgs(profile: AgentOutputsProfile): string[] {
 interface ArchiveServiceSpec {
   domain: 'agent-outputs' | 'codex-sessions'
   script: string
+  homes?: boolean
   profileArgs(): string[]
 }
 
 /** The two sources share process lifetime and update admission, but no mutable run state. */
 function createArchiveService<Admission extends object, Refs extends AgentOutputsRefs | CodexSessionsRefs>(
-  host: Omit<AgentOutputsHost<Admission>, 'readRefs'> & { readRefs(): () => Refs }, spec: ArchiveServiceSpec
+  host: Omit<AgentOutputsHost<Admission>, 'readRefs'> & { readRefs(): () => Refs; readHomes?(): CodexSessionsRefs['homes'] }, spec: ArchiveServiceSpec
 ) {
   const { domain, script } = spec
   const label = domain === 'codex-sessions' ? 'Codex sessions' : 'Agent outputs'
@@ -61,10 +62,10 @@ function createArchiveService<Admission extends object, Refs extends AgentOutput
 
   /**
    * Runs the script with an IPC channel. Right before each deletion the child
-   * asks for references again, and the daemon answers from the database, so a
-   * reference made during the run still keeps its entry.
+   * asks the daemon (IPC path) or reads its local source, so a reference made
+   * during the run still keeps its entry.
    */
-  function runChild(script: string, args: string[], readRefs: () => Refs): Promise<{ stdout: string; exitCode: number }> {
+  function runChild(script: string, args: string[], replies: { readRefs: () => Refs; readHomes?: () => unknown }): Promise<{ stdout: string; exitCode: number }> {
     return new Promise((resolvePromise, reject) => {
       const forward = host.forwardDiagnostics
       const child = fork(script, args, { execPath: process.execPath, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
@@ -81,10 +82,15 @@ function createArchiveService<Admission extends object, Refs extends AgentOutput
         if (bytes > AGENT_OUTPUTS_MAX_STDOUT) { failure ??= new Error(`${label} report too large`); child.kill() } else stdout += chunk
       })
       child.on('message', (message: { type?: unknown; id?: unknown }) => {
-        if (message?.type !== `${domain}-refs-request` || typeof message.id !== 'string') return
+        if (typeof message?.id !== 'string') return
         let reply: Record<string, unknown>
-        try { reply = { type: `${domain}-refs`, id: message.id, refs: readRefs() } }
-        catch (error) { logError(error); reply = { type: `${domain}-refs`, id: message.id, error: 'Reference refresh failed' } }
+        if (message.type === `${domain}-refs-request`) {
+          try { reply = { type: `${domain}-refs`, id: message.id, refs: replies.readRefs() } }
+          catch (error) { logError(error); reply = { type: `${domain}-refs`, id: message.id, error: 'Reference refresh failed' } }
+        } else if (message.type === `${domain}-homes-request` && replies.readHomes) {
+          try { reply = { type: `${domain}-homes`, id: message.id, homes: replies.readHomes() } }
+          catch (error) { logError(error); reply = { type: `${domain}-homes`, id: message.id, error: 'Homes request failed' } }
+        } else return
         try { child.send(reply, error => { if (error) logError(error) }) } catch (error) { logError(error) }
       })
       child.on('error', error => { failure ??= error })
@@ -118,11 +124,25 @@ function createArchiveService<Admission extends object, Refs extends AgentOutput
       // A manual stop can arrive after admission but before the first fork.
       if (stopRequested) throw new Error(`${label} archive stopped for update`)
       if (!existsSync(script)) throw new Error(`${label} script unavailable`)
+      const source = host.refsSource?.()
+      const local = source && (!spec.homes || typeof host.readHomes === 'function') ? source : undefined
       const file = join(host.retentionDirectory(), `${domain}-refs.json`)
-      const readRefs = host.readRefs()
-      host.writePrivateJson(file, readRefs())
-      const { stdout, exitCode } = await runChild(script, ['--json', '--data', host.dataPath(), '--refs-file', file,
-        ...(options.dryRun ? ['--dry-run'] : []), ...spec.profileArgs()], readRefs)
+      let refsArgs: string[]
+      let replies: { readRefs: () => Refs; readHomes?: () => unknown }
+      if (local) {
+        // A stale snapshot must not look authoritative during a source-mode run.
+        rmSync(file, { force: true })
+        refsArgs = ['--refs-source', local.module, '--database', local.database]
+        replies = { readRefs: () => { throw new Error('References come from the local source') },
+          readHomes: spec.homes ? () => host.readHomes!() : undefined }
+      } else {
+        const readRefs = host.readRefs()
+        host.writePrivateJson(file, readRefs())
+        refsArgs = ['--refs-file', file]
+        replies = { readRefs }
+      }
+      const { stdout, exitCode } = await runChild(script, ['--json', '--data', host.dataPath(), ...refsArgs,
+        ...(options.dryRun ? ['--dry-run'] : []), ...spec.profileArgs()], replies)
       const report = JSON.parse(stdout.trim().split('\n').at(-1) ?? '') as ChildReport
       const result = report.domains?.[domain]
       const archived = result?.archive
@@ -224,7 +244,7 @@ export function createAgentOutputsService<Admission extends object>(host: AgentO
 }
 
 export function createCodexSessionsService<Admission extends object>(host: CodexSessionsHost<Admission>, script: string, profile: () => AgentOutputsProfile = () => ({})) {
-  const service = createArchiveService(host, { domain: 'codex-sessions', script,
+  const service = createArchiveService(host, { domain: 'codex-sessions', script, homes: true,
     profileArgs: () => profileArgs({ hostLabel: profile().hostLabel }) })
   return { ...service, run: service.run as (options: ArchiveOptions) => Promise<CodexSessionsSummary | null> }
 }

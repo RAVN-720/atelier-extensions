@@ -2,6 +2,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { existsSync, lstatSync, lutimesSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { execFileSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
+import { requestHomes } from '../bin/archive-job.mjs'
 import { tmpdir } from 'node:os'
 import { registerFixtureCommand } from '@atelier-test/isolation-fixtures'
 import { LOCK_PERL, acquireRunLock, archiveAgentOutputs, defaultHostLabel } from '../bin/agent-outputs.mjs'
@@ -94,14 +97,108 @@ describe('agent outputs archive', () => {
 
   it.each([
   ['the reference refresh fails', () => agentDeps.refreshRefs.mockRejectedValue(new Error('daemon gone')), 'refs-refresh-failed'],
-  ['the refreshed references are stale', () => agentDeps.refreshRefs.mockResolvedValue(refs([], { generatedAt: NOW - 11 * 60000 })), 'refs-refresh-failed']
+  ['the refreshed references are stale', () => agentDeps.refreshRefs.mockResolvedValue(refs([], { generatedAt: NOW - 11 * 60000 })), 'refs-refresh-failed'],
+  ...['throw', 'stale', 'invalid'].map(failure => [`the local source refresh is ${failure}`, () => {
+    const read = vi.fn().mockReturnValueOnce(refs()).mockImplementation(() => {
+      if (failure === 'throw') throw new Error('database unavailable')
+      return failure === 'stale' ? refs([], { generatedAt: NOW - 11 * 60000 }) : refs([], { refs: null })
+    })
+    agentDeps.openRefsSource = vi.fn(() => ({ read, close: vi.fn() }))
+    return { refs: undefined, refsSource: {} }
+  }, 'refs-refresh-failed'])
 ])('keeps every uploaded source when %s', async (_name, setup, reason) => {
-    entry('target'); entry('control'); setup()
-    const report = await run()
+    entry('target'); entry('control'); const options = setup()
+    const report = await run(options?.refsSource ? options : {})
+    if (options?.refsSource) expect(agentDeps.refreshRefs).not.toHaveBeenCalled()
     expect(outcome(report)).toEqual({ deleted: [], kept: { control: reason, target: reason } })
     expect(report.domains['agent-outputs']).toMatchObject({ reason, archive: { prefix: PREFIX } })
     expect(readdirSync(outputs).sort()).toEqual(['control', 'target'])
     expect(history().at(-1)).toMatchObject({ archive: { prefix: PREFIX }, archived: [], skipped: { 'agent-outputs': reason } })
+  })
+
+  it('reads initial and every chunk locally without yielding between the read and deletion', async () => {
+    entry('target', { age: 30 * DAY }); entry('control')
+    const observations = [], read = vi.fn(() => {
+      if (read.mock.calls.length > 1) queueMicrotask(() => observations.push(readdirSync(outputs).sort()))
+      return refs(read.mock.calls.length === 2 ? [{ kind: 'task', segment: 'target' }] : [])
+    }), close = vi.fn()
+    const report = await run({ refs: undefined, refsSource: {} }, { openRefsSource: () => ({ read, close }) })
+    expect(outcome(report)).toEqual({ deleted: ['control'], kept: { target: 'task' } })
+    expect(read).toHaveBeenCalledTimes(3)
+    expect(observations).toEqual([['control', 'target'], ['target']])
+    expect(agentDeps.refreshRefs).not.toHaveBeenCalled(); expect(close).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the failed local chunk and every later chunk after an earlier deletion', async () => {
+    entry('first', { age: 40 * DAY }); entry('second', { age: 30 * DAY }); entry('third')
+    const read = vi.fn().mockReturnValueOnce(refs()).mockReturnValueOnce(refs()).mockImplementation(() => { throw new Error('table disappeared') })
+    const close = vi.fn()
+    const report = await run({ refs: undefined, refsSource: {} }, { openRefsSource: () => ({ read, close }) })
+    expect(outcome(report)).toEqual({ deleted: ['first'], kept: { second: 'refs-refresh-failed', third: 'refs-refresh-failed' } })
+    expect(readdirSync(outputs).sort()).toEqual(['second', 'third'])
+    expect(read).toHaveBeenCalledTimes(3); expect(close).toHaveBeenCalledTimes(1)
+    expect(agentDeps.refreshRefs).not.toHaveBeenCalled()
+  })
+
+  it.each(['success', 'keep', 'upload error', 'initial read error', 'invalid refs', 'scan error', 'already running', 'dry run', 'close error'])('closes the local reader on %s before releasing the lock', async mode => {
+    entry('target')
+    const order = [], read = vi.fn(() => {
+      if (mode === 'initial read error') throw new Error('ABI mismatch')
+      return mode === 'invalid refs' ? null : refs(mode === 'keep' ? [{ kind: 'task', segment: 'target' }] : [])
+    })
+    const close = vi.fn(() => { order.push('close'); if (mode === 'close error') throw new Error('close failed') })
+    if (mode === 'upload error') agentDeps.uploadArchive.mockRejectedValue(new Error('upload failed'))
+    if (mode === 'scan error') agentDeps.scan.mockRejectedValue(new Error('scan failed'))
+    const report = await run({ refs: undefined, refsSource: {}, dryRun: mode === 'dry run' }, {
+      openRefsSource: () => ({ read, close }), lock: () => mode === 'already running' ? null : { release: () => order.push('release') }
+    })
+    expect(close).toHaveBeenCalledTimes(1); expect(order[0]).toBe('close')
+    if (['success', 'close error'].includes(mode)) expect(outcome(report).deleted).toEqual(['target'])
+    else expect(existsSync(join(outputs, 'target'))).toBe(true)
+    expect(agentDeps.refreshRefs).not.toHaveBeenCalled()
+    if (mode === 'initial read error') expect(report.domains['agent-outputs'].reason).toBe('refs-invalid')
+  })
+
+  it.each(['relative module', 'js module', 'linked module', 'missing module', 'module directory', 'no export', 'null export', 'no close', 'no read', 'open error', 'read error', 'relative database', 'outside database', 'linked database', 'missing database', 'database directory'])('keeps all sources with %s', async mode => {
+    entry('target')
+    const closed = join(root, 'closed'), opened = join(root, 'opened')
+    let module = join(root, 'reader.cjs'), database = join(data, 'atelier.db')
+    writeFileSync(database, '')
+    const closeCode = `close() { require('node:fs').appendFileSync(${JSON.stringify(closed)}, 'closed\\n') }`
+    let body = `exports.openArchiveRefs = () => { require('node:fs').writeFileSync(${JSON.stringify(opened)}, ''); return {read() { return ${JSON.stringify(refs())} }, ${closeCode}} }`
+    if (mode === 'no export') body = 'exports.other = () => {}'
+    if (mode === 'null export') body = 'module.exports = null'
+    if (mode === 'no close') body = 'exports.openArchiveRefs = () => ({ read() {} })'
+    if (mode === 'no read') body = `exports.openArchiveRefs = () => ({ ${closeCode} })`
+    if (mode === 'open error') body = "exports.openArchiveRefs = () => { throw new Error('ABI mismatch') }"
+    if (mode === 'read error') body = `exports.openArchiveRefs = () => ({ read() { throw new Error('table missing') }, ${closeCode} })`
+    writeFileSync(module, body)
+    if (mode === 'relative module') module = 'reader.cjs'
+    if (mode === 'js module') { module = join(root, 'reader.js'); writeFileSync(module, body) }
+    if (mode === 'linked module') { const link = join(root, 'linked.cjs'); symlinkSync(module, link); module = link }
+    if (mode === 'missing module') module = join(root, 'missing.cjs')
+    if (mode === 'module directory') { module = join(root, 'directory.cjs'); mkdirSync(module) }
+    if (mode === 'relative database') database = 'atelier.db'
+    if (mode === 'outside database') { database = join(root, 'other.db'); writeFileSync(database, '') }
+    if (mode === 'linked database') { const link = join(data, 'linked.db'); symlinkSync(database, link); database = link }
+    if (mode === 'missing database') database = join(data, 'missing.db')
+    if (mode === 'database directory') { database = join(data, 'directory.db'); mkdirSync(database) }
+    const report = await run({ refs: undefined, refsSource: { module, database } })
+    expect(report.domains['agent-outputs'].reason).toBe('refs-invalid')
+    expect(existsSync(join(outputs, 'target'))).toBe(true)
+    expect(agentDeps.uploadArchive).not.toHaveBeenCalled(); expect(agentDeps.refreshRefs).not.toHaveBeenCalled()
+    if (['no read', 'read error'].includes(mode)) expect(readFileSync(closed, 'utf8')).toBe('closed\n')
+    else expect(existsSync(closed)).toBe(false)
+    if (mode.includes('database')) expect(existsSync(opened)).toBe(false)
+  })
+
+  it('prefers supplied refs over a local source and a local source over the legacy snapshot', async () => {
+    entry('target')
+    const openRefsSource = vi.fn(() => ({ read: () => refs(), close: vi.fn() }))
+    expect((await run({ dryRun: true, refsSource: {}, refsFile: '/missing' }, { openRefsSource })).domains['agent-outputs'].planned).toEqual(['target'])
+    expect(openRefsSource).not.toHaveBeenCalled()
+    expect((await run({ dryRun: true, refs: undefined, refsSource: {}, refsFile: '/missing' }, { openRefsSource })).domains['agent-outputs'].planned).toEqual(['target'])
+    expect(openRefsSource).toHaveBeenCalledTimes(1)
   })
 
   it('keeps the extra protected names it is given and labels archives with the hostname by default', async () => {
@@ -187,5 +284,68 @@ describe('agent outputs archive', () => {
       first.release()
       const again = acquireRunLock(retention('agent-outputs.lock')); expect(again).not.toBeNull(); again.release()
     } finally { revoke() }
+  })
+})
+
+
+describe('local source CLI', () => {
+  const script = fileURLToPath(new URL('../bin/agent-outputs.mjs', import.meta.url))
+  const invoke = flags => {
+    const args = [script, ...flags], revoke = registerFixtureCommand(process.execPath, args)
+    try { return { status: 0, stdout: execFileSync(process.execPath, args, { encoding: 'utf8', env: { ...process.env, ATELIER_DATA: data }, stdio: ['ignore', 'pipe', 'pipe'] }) } }
+    catch (error) { return { status: error.status, stderr: String(error.stderr), stdout: String(error.stdout) } }
+    finally { revoke() }
+  }
+  it.each([
+    [['--refs-file', 'old.json', '--refs-source', 'source.cjs', '--database', 'db'], 'Invalid arguments'],
+    [[], 'Refs file or source required'],
+    [['--database', 'db'], 'Invalid arguments'],
+    [['--refs-source', 'source.cjs'], 'Database required'],
+    [['--refs-source'], 'Option value required'],
+    [['--refs-source', 'one', '--refs-source', 'two'], 'Invalid arguments'],
+    [['--refs-source', 'one', '--database'], 'Option value required'],
+    [['--refs-source', 'one', '--database', 'db', '--database', 'db'], 'Invalid arguments']
+  ])('rejects %j before writing a report', (flags, message) => {
+    expect(invoke(flags)).toMatchObject({ status: 1, stderr: expect.stringContaining(message) })
+    expect(existsSync(join(data, 'artifact-retention'))).toBe(false)
+  })
+  it('loads a real fixture module with source flags and no refs file', () => {
+    const module = join(root, 'source.cjs'), database = join(data, 'atelier.db'), closed = join(root, 'closed')
+    writeFileSync(database, '')
+    writeFileSync(module, `exports.openArchiveRefs = (domain, {dataDir}) => ({ read(now) { if (domain !== 'agent-outputs') throw new Error('wrong domain'); return {version:1,generatedAt:now,dataDir,refs:[]} }, close() { require('node:fs').appendFileSync(${JSON.stringify(closed)}, 'closed') } })`)
+    const result = invoke(['--refs-source', module, '--database', database, '--dry-run', '--json'])
+    expect(result.status).toBe(0)
+    expect(JSON.parse(result.stdout)).toMatchObject({ dryRun: true, domains: { 'agent-outputs': { reason: 'absent' } } })
+    expect(readFileSync(closed, 'utf8')).toBe('closed')
+    expect(existsSync(join(data, 'artifact-retention'))).toBe(false)
+  })
+})
+
+describe('homes IPC transport', () => {
+  it.each(['reply', 'error reply', 'timeout', 'send throws', 'send callback error', 'no channel'])('settles and releases the listener after %s', async mode => {
+    vi.useFakeTimers()
+    const original = Object.getOwnPropertyDescriptor(process, 'send'), listeners = process.listenerCount('message')
+    let request
+    Object.defineProperty(process, 'send', { configurable: true, value: mode === 'no channel' ? undefined : (message, callback) => {
+      request = message
+      if (mode === 'send throws') throw new Error('disconnected')
+      if (mode === 'send callback error') callback(new Error('closed channel'))
+    } })
+    try {
+      const pending = requestHomes('codex-sessions')
+      const settled = pending.then(homes => ({ homes }), error => ({ error: error.message }))
+      if (['reply', 'error reply'].includes(mode)) {
+        process.emit('message', { type: 'agent-outputs-homes', id: request.id, homes: ['ignored'] })
+        process.emit('message', { type: 'codex-sessions-homes', id: 'other', homes: ['ignored'] })
+        process.emit('message', { type: 'codex-sessions-homes', id: request.id, ...(mode === 'reply' ? { homes: [] } : { error: 'homes unavailable' }) })
+      } else if (mode === 'timeout') await vi.advanceTimersByTimeAsync(60_000)
+      expect(await settled).toEqual(mode === 'reply' ? { homes: [] } : { error: expect.any(String) })
+      expect(process.listenerCount('message')).toBe(listeners)
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      if (original) Object.defineProperty(process, 'send', original)
+      else delete process.send
+      vi.useRealTimers()
+    }
   })
 })
