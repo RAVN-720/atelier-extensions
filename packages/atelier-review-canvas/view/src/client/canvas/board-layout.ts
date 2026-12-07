@@ -1,59 +1,97 @@
-import type { CanvasAnchor, CanvasBlock, CanvasPage, CanvasRect, CanvasShape, CanvasThread } from '../../shared/contracts/canvas'
+import type { CanvasAnchor, CanvasBlock, CanvasFrame, CanvasPage, CanvasRect, CanvasShape, CanvasThread } from '../../shared/contracts/canvas'
 import { canvasPlace } from '../../shared/canvas-doc'
 import { openItem, pageLines, rectOf } from './canvas-model'
 
 /**
- * A canvas tab lays every page out on one plane (docs/review-canvas.md): a grid of boards in the
- * pages' order, the page name above each. Units are world pixels; a board is BOARD wide.
+ * A canvas tab lays every page out on one plane (docs/review-canvas.md). A page with a `frame` sits there at its
+ * own width; the others fill a grid in the pages' order below the placed ones. The page name sits above each board.
+ * Units are world pixels; a board is BOARD wide unless its frame says otherwise.
  */
 export const BOARD = 1000
 /** Room above a captioned picture: the caption keeps a readable size on screen, like the page name. */
 export const CAPTION = 112
-const GAP_X = 96, GAP_Y = 200, BETWEEN = 28, TEXT_LINE = 42, TEXT_CHARS = 34
+export const GAP_X = 96, GAP_Y = 200
+const BETWEEN = 28, TEXT_LINE = 42, TEXT_CHARS = 34
+/** The ranges a frame may hold (the host refuses others). */
+export const FRAME_LIMITS = { xy: 100_000, minW: 200, maxW: 4000 } as const
 
 export interface BoardBlock { block: CanvasBlock; x: number; y: number; w: number; h: number; kind: 'image' | 'text'; caption: string }
-export interface Board { page: CanvasPage; x: number; y: number; w: number; h: number; blocks: BoardBlock[] }
-export interface BoardLayout { boards: Board[]; width: number; height: number }
+export interface Board { page: CanvasPage; x: number; y: number; w: number; h: number; blocks: BoardBlock[]; /** Sits at its page's frame. */ framed: boolean }
+/**
+ * Boards in drawing order (later ones on top), shifted so the plane's bounding box starts at 0,0.
+ * `origin` is that shift: a board's frame is its x, y plus `origin`.
+ */
+export interface BoardLayout { boards: Board[]; width: number; height: number; origin: { x: number; y: number } }
 
 export const boardColumns = (count: number) => count <= 1 ? 1 : count <= 4 ? 2 : 3
-const textHeight = (text: string) => Math.max(1, text.split('\n').reduce((lines, line) => lines + Math.max(1, Math.ceil(line.length / TEXT_CHARS)), 0)) * TEXT_LINE + 24
-
-/** Pictures in their order at the board's width; a page without pictures shows its words. */
-export function boardLayout(pages: readonly CanvasPage[]): BoardLayout {
-  const columns = boardColumns(pages.length)
-  const stacks = pages.map(page => {
-    const blocks: BoardBlock[] = []
-    let y = 0
-    for (const block of page.blocks) {
-      if (!block.image) continue
-      const caption = block.label?.trim() ?? ''
-      if (caption) y += CAPTION
-      const h = Math.round(BOARD * block.image.height / Math.max(1, block.image.width))
-      blocks.push({ block, x: 0, y, w: BOARD, h, kind: 'image', caption })
-      y += h + BETWEEN
-    }
-    if (!blocks.length) {
-      const text = pageLines(page).join('\n') || page.title
-      const h = textHeight(text)
-      blocks.push({ block: { id: '', nature: 'evidence', text }, x: 0, y: 0, w: BOARD, h, kind: 'text', caption: '' })
-      y = h + BETWEEN
-    }
-    return { page, blocks, h: Math.max(1, y - BETWEEN) }
-  })
-  const rows: number[] = []
-  stacks.forEach((stack, index) => { const row = Math.floor(index / columns); rows[row] = Math.max(rows[row] ?? 0, stack.h) })
-  const tops: number[] = []
-  rows.reduce((top, height, row) => { tops[row] = top; return top + height + GAP_Y }, 0)
-  const boards = stacks.map((stack, index): Board => {
-    const x = (index % columns) * (BOARD + GAP_X), y = tops[Math.floor(index / columns)]
-    return { page: stack.page, x, y, w: BOARD, h: stack.h, blocks: stack.blocks.map(entry => ({ ...entry, x: x + entry.x, y: y + entry.y })) }
-  })
-  return { boards, width: Math.min(pages.length, columns) * (BOARD + GAP_X) - GAP_X, height: rows.reduce((sum, height) => sum + height + GAP_Y, 0) - GAP_Y }
+const textHeight = (text: string, w: number) => {
+  const chars = Math.max(4, Math.floor(TEXT_CHARS * w / BOARD))
+  return Math.max(1, text.split('\n').reduce((lines, line) => lines + Math.max(1, Math.ceil(line.length / chars)), 0)) * TEXT_LINE + 24
+}
+const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
+/** A page's frame when it holds one the plane can draw; a width out of range falls back to BOARD. */
+export function frameOf(page: CanvasPage): Required<CanvasFrame> | null {
+  const frame = page.frame
+  if (!frame || !finite(frame.x) || !finite(frame.y)) return null
+  const w = finite(frame.w) && frame.w >= FRAME_LIMITS.minW && frame.w <= FRAME_LIMITS.maxW ? frame.w : BOARD
+  return { x: frame.x, y: frame.y, w }
 }
 
-/** What a point on the plane is on: a picture (with where on it, 0..1), else a page's board, else nothing. */
+/** Pictures in their order at the board's width; a page without pictures shows its words, wrapped at that width. */
+function stackOf(page: CanvasPage, w: number) {
+  const blocks: BoardBlock[] = []
+  let y = 0
+  for (const block of page.blocks) {
+    if (!block.image) continue
+    const caption = block.label?.trim() ?? ''
+    if (caption) y += CAPTION
+    const h = Math.round(w * block.image.height / Math.max(1, block.image.width))
+    blocks.push({ block, x: 0, y, w, h, kind: 'image', caption })
+    y += h + BETWEEN
+  }
+  if (!blocks.length) {
+    const text = pageLines(page).join('\n') || page.title
+    const h = textHeight(text, w)
+    blocks.push({ block: { id: '', nature: 'evidence', text }, x: 0, y: 0, w, h, kind: 'text', caption: '' })
+    y = h + BETWEEN
+  }
+  return { blocks, h: Math.max(1, y - BETWEEN) }
+}
+
+export function boardLayout(pages: readonly CanvasPage[]): BoardLayout {
+  const placed: Array<Board | null> = pages.map(page => {
+    const frame = frameOf(page)
+    if (!frame) return null
+    const stack = stackOf(page, frame.w)
+    return { page, x: frame.x, y: frame.y, w: frame.w, h: stack.h, blocks: stack.blocks, framed: true }
+  })
+  const framed = placed.filter((board): board is Board => !!board)
+  const left = framed.length ? Math.min(...framed.map(board => board.x)) : 0
+  const below = framed.length ? Math.max(...framed.map(board => board.y + board.h)) + GAP_Y : 0
+  // The rest: today's grid, counted over the unplaced pages only.
+  const loose = pages.flatMap((page, index) => placed[index] ? [] : [{ index, page, ...stackOf(page, BOARD) }])
+  const columns = boardColumns(loose.length)
+  const rows: number[] = []
+  loose.forEach((stack, at) => { const row = Math.floor(at / columns); rows[row] = Math.max(rows[row] ?? 0, stack.h) })
+  const tops: number[] = []
+  rows.reduce((top, height, row) => { tops[row] = top; return top + height + GAP_Y }, below)
+  loose.forEach((stack, at) => {
+    placed[stack.index] = { page: stack.page, x: left + (at % columns) * (BOARD + GAP_X), y: tops[Math.floor(at / columns)], w: BOARD, h: stack.h, blocks: stack.blocks, framed: false }
+  })
+  const all = placed as Board[]
+  if (!all.length) return { boards: [], width: 0, height: 0, origin: { x: 0, y: 0 } }
+  const origin = { x: Math.min(...all.map(board => board.x)), y: Math.min(...all.map(board => board.y)) }
+  const boards = all.map(board => {
+    const x = board.x - origin.x, y = board.y - origin.y
+    return { ...board, x, y, blocks: board.blocks.map(entry => ({ ...entry, x: x + entry.x, y: y + entry.y })) }
+  })
+  return { boards, origin, width: Math.max(...boards.map(board => board.x + board.w)), height: Math.max(...boards.map(board => board.y + board.h)) }
+}
+
+/** What a point on the plane is on, topmost board first: a picture (with where on it, 0..1), else a page's board, else nothing. */
 export function hitBoard(layout: BoardLayout, at: { x: number; y: number }): { board: Board; block: BoardBlock | null; u: number; v: number } | null {
-  for (const board of layout.boards) {
+  for (let index = layout.boards.length - 1; index >= 0; index--) {
+    const board = layout.boards[index]
     if (at.x < board.x || at.x > board.x + board.w || at.y < board.y || at.y > board.y + board.h) continue
     const block = board.blocks.find(entry => entry.kind === 'image' && at.y >= entry.y && at.y <= entry.y + entry.h) ?? null
     return { board, block, u: block ? (at.x - block.x) / block.w : 0, v: block ? (at.y - block.y) / block.h : 0 }

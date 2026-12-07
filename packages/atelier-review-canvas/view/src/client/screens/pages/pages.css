@@ -49,9 +49,19 @@
 .cv-board[data-marking] { cursor: crosshair; }
 .cv-board-world { position: absolute; left: 0; top: 0; transform-origin: 0 0; will-change: transform; --z: 1; }
 .cv-board-label { position: absolute; height: 0; }
-.cv-board-label > span { position: absolute; left: 0; bottom: 0; display: flex; align-items: center; gap: 6px; max-width: max(calc(1000px * var(--z)), calc(1000px / 7)); padding-bottom: 6px;
+.cv-board-label > span { position: absolute; left: 0; bottom: 0; display: flex; align-items: center; gap: 6px; max-width: max(calc(var(--w, 1000px) * var(--z)), calc(var(--w, 1000px) / 7)); padding-bottom: 6px;
   transform: scale(min(calc(1 / var(--z)), 7)); transform-origin: 0 100%; color: var(--ink-2); font-size: var(--text-xs); line-height: 1.3; white-space: nowrap; }
 .cv-board-title { overflow: hidden; text-overflow: ellipsis; }
+/* On the newest revision a page's name drags its board, and the handle on its right edge sets its width. */
+.cv-board-label > span[data-move] { cursor: grab; }
+.cv-board-label > span[data-move]::before { content: ''; position: absolute; inset: -8px -10px 0; }
+.cv-board[data-dragging='move'], .cv-board[data-dragging='move'] * { cursor: grabbing; }
+.cv-board[data-dragging='resize'], .cv-board[data-dragging='resize'] * { cursor: ew-resize; }
+.cv-board-resize { position: absolute; width: calc(16px / var(--z)); margin-left: calc(-8px / var(--z)); cursor: ew-resize; opacity: 0; transition: opacity var(--t-fast) var(--ease); }
+.cv-board-resize:hover, .cv-board-resize[data-shown] { opacity: 1; }
+.cv-board-resize::before, .cv-board-resize::after { content: ''; position: absolute; left: 50%; transform: translateX(-50%); background: var(--accent); }
+.cv-board-resize::before { top: 0; bottom: 0; width: calc(2px / var(--z)); opacity: 0.45; }
+.cv-board-resize::after { top: 50%; width: calc(6px / var(--z)); height: min(100%, calc(40px / var(--z))); margin-top: calc(-20px / var(--z)); border-radius: calc(3px / var(--z)); }
 .cv-board-result, .cv-board-updated { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--clay-sage); }
 .cv-board-result[data-result='fail'] { background: var(--danger); }
 .cv-board-result[data-result='not_run'] { background: var(--clay-butter); }
@@ -59,7 +69,7 @@
 .cv-board-image { position: absolute; display: block; border-radius: calc(4px / var(--z)); box-shadow: 0 0 0 calc(1px / var(--z)) var(--hairline); -webkit-user-drag: none; pointer-events: none; }
 .cv-board-image[data-loading] { background: color-mix(in oklch, var(--ink) 6%, transparent); }
 .cv-board-caption { position: absolute; height: 0; }
-.cv-board-caption > span { position: absolute; left: 0; bottom: 0; max-width: max(calc(1000px * var(--z)), calc(1000px / 4.5)); padding-bottom: 6px; overflow: hidden; text-overflow: ellipsis;
+.cv-board-caption > span { position: absolute; left: 0; bottom: 0; max-width: max(calc(var(--w, 1000px) * var(--z)), calc(var(--w, 1000px) / 4.5)); padding-bottom: 6px; overflow: hidden; text-overflow: ellipsis;
   transform: scale(min(calc(1 / var(--z)), 4.5)); transform-origin: 0 100%; color: var(--ink-3); font-size: var(--text-xs); line-height: 1.3; white-space: nowrap; }
 .cv-board-text { position: absolute; box-sizing: border-box; padding: 12px 0; overflow: hidden; color: var(--ink-2); font-size: 28px; line-height: 42px; white-space: pre-wrap; }
 .cv-board-region { position: absolute; box-sizing: border-box; border: calc(1.5px / var(--z)) solid var(--clay-butter); border-radius: calc(2px / var(--z)); background: color-mix(in oklch, var(--clay-butter) 14%, transparent); pointer-events: none; }
@@ -94,5 +104,7 @@
 .cv-board-hint, .cv-board-status { position: absolute; left: 12px; bottom: 10px; margin: 0; padding: 0 10px; line-height: 32px; border-radius: 8px; background: var(--surface); box-shadow: 0 0 0 1px var(--hairline), 0 4px 12px rgb(0 0 0 / 0.18); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: calc(100% - 200px); color: var(--ink-3); font-size: var(--text-xs); pointer-events: none; }
 .cv-board-status { display: flex; align-items: center; gap: 8px; color: var(--danger); pointer-events: auto; }
 .cv-board-status button { padding: 2px 6px; border: 0; border-radius: 6px; background: transparent; color: var(--ink); font: inherit; text-decoration: underline; cursor: pointer; }
-@media (pointer: coarse) { .cv-board-controls button { width: 40px; height: 40px; } .cv-board-hint { bottom: 20px; } }
+@media (pointer: coarse) { .cv-board-controls button { width: 40px; height: 40px; } .cv-board-hint { bottom: 20px; }
+  .cv-board-resize { width: calc(32px / var(--z)); margin-left: calc(-16px / var(--z)); opacity: 1; }
+  .cv-board-label > span[data-move]::before { inset: -16px -12px -4px; } }
 @media (prefers-reduced-motion: reduce) { .cv-board-world { will-change: auto; } }

@@ -1,6 +1,6 @@
 {
   "name": "atelier-review-canvas",
-  "version": "1.6.3",
+  "version": "1.6.4",
   "private": true,
   "description": "Optional Review Canvas projection, task and non-task review workbench, feedback and reply policy.",
   "main": "./index.cjs",
@@ -40,6 +40,7 @@
           "canvas.verifyItem",
           "chat.saveAttachment",
           "taskPage.answer",
+          "taskPage.arrange",
           "taskPage.edit",
           "taskPage.sendEdits"
         ],

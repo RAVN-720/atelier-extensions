@@ -1,7 +1,9 @@
 // Visual proof for blocks pages: builds view/preview/blocks-preview.tsx and photographs every fixture page
 // in dark and light at 900 and 1400 px page widths through headless Chrome (DevTools protocol), plus the
 // slides at full screen, the diagram editor mid-edit and the narrow layouts.
-// ATELIER_CHECKOUT=/path/to/atelier node view/preview/shoot.mjs <out dir>   (run from the package folder)
+// `board` photographs a canvas page placed by frames instead (view/preview/board-preview.tsx): the whole plane,
+// a row read closely, a board being moved and one being resized, in dark and light.
+// ATELIER_CHECKOUT=/path/to/atelier node view/preview/shoot.mjs <out dir> [blocks|board]   (run from the package folder)
 import { spawn } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -13,17 +15,18 @@ import { viewBundle } from '../bundle-options.mjs'
 const checkout = process.env.ATELIER_CHECKOUT
 if (!checkout) throw new Error('Set ATELIER_CHECKOUT to the core checkout whose tokens to use')
 const out = resolve(process.argv[2] ?? 'preview-shots')
+const mode = process.argv[3] ?? 'blocks'
 const chrome = process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
 const work = mkdtempSync(join(tmpdir(), 'blocks-preview-'))
 mkdirSync(out, { recursive: true })
 
-await build({ ...viewBundle, entryPoints: [resolve('view/preview/blocks-preview.tsx')], outfile: join(work, 'preview.js'), target: 'chrome120' })
+await build({ ...viewBundle, entryPoints: [resolve(`view/preview/${mode}-preview.tsx`)], outfile: join(work, 'preview.js'), target: 'chrome120' })
 const styles = join(checkout, 'src/renderer/styles')
 const css = (variant) => ['domains/foundation.css', 'domains/theme-dark.css', ...(variant === 'wuwa' ? ['themes/glass.css', 'themes/wuwa.css'] : [])]
 for (const variant of ['', 'wuwa']) writeFileSync(join(work, `index${variant ? `-${variant}` : ''}.html`), `<!doctype html><html lang="zh-Hant"${variant ? ` data-ui-style="glass" data-ui-variant="${variant}"` : ''}><head><meta charset="utf-8">
 ${css(variant).map(file => `<link rel="stylesheet" data-host-css href="${pathToFileURL(join(styles, file))}">`).join('\n')}
 <link rel="stylesheet" href="preview.css">
-<style>html,body{margin:0;background:var(--canvas);font-family:var(--font-reading, var(--font));} .preview-frame{box-sizing:content-box;padding:24px;}</style>
+<style>html,body{margin:0;background:var(--canvas);font-family:var(--font-reading, var(--font));} .preview-frame{box-sizing:content-box;padding:24px;} .preview-frame > .task-page.task-page{height:100%;}</style>
 </head><body><div id="host-probe"></div><div id="root"></div><script>
 const theme = new URLSearchParams(location.search).get('theme'); document.getElementById('host-probe').setAttribute('data-theme', theme === 'light' ? 'light' : 'dark')
 </script><script src="preview.js"></script></body></html>`)
@@ -80,11 +83,63 @@ async function drag(selector, dx, dy) {
 async function type(text) { await send('Input.insertText', { text }); await sleep(80) }
 async function key(name, code = name) { await send('Input.dispatchKeyEvent', { type: 'keyDown', key: name, code, windowsVirtualKeyCode: name === 'Enter' ? 13 : 0 }); await send('Input.dispatchKeyEvent', { type: 'keyUp', key: name, code }) ; await sleep(80) }
 
+async function shootBoard() {
+  const press = async (x, y, type) => send('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1 })
+  const dragBy = async (x, y, dx, dy, release) => {
+    await press(x, y, 'mousePressed')
+    for (let step = 1; step <= 10; step++) await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x + dx * step / 10, y: y + dy * step / 10, button: 'left', buttons: 1 })
+    if (release) await press(x + dx, y + dy, 'mouseReleased')
+    await sleep(250)
+  }
+  const openBoard = async theme => {
+    await open({ page: 'board', theme, width: 1400, height: 948 })
+    for (let attempt = 0; attempt < 50; attempt++) { await sleep(100); if (await evaluate("!document.querySelector('.cv-board-image[data-loading]')")) break }
+    await sleep(200)
+  }
+  const keyOn = async name => { await evaluate("document.querySelector('.cv-board').focus()"); await key(name, name === '0' ? 'Digit0' : name) }
+  for (const theme of ['dark', 'light']) {
+    // The whole plane, then the opening look (the plane's width), then a row read closely.
+    await openBoard(theme)
+    await keyOn('0'); await sleep(900)
+    await shoot(`board-all-${theme}`)
+    await openBoard(theme)
+    await shoot(`board-open-${theme}`)
+    for (let step = 0; step < 4; step++) { await send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 40, y: 60, deltaX: 0, deltaY: -40, modifiers: 2 }); await sleep(60) }
+    await sleep(400)
+    await shoot(`board-row-${theme}`)
+    // Moving a board by its name (mid-drag), then resizing one by its right edge (hovered, then saved).
+    await openBoard(theme)
+    const name = await center('.cv-board-label[data-page="screen-1-2"] [data-move]')
+    await dragBy(name.x, name.y, 60, 140, false)
+    await shoot(`board-moving-${theme}`)
+    await press(name.x + 60, name.y + 140, 'mouseReleased'); await sleep(400)
+    const edge = await evaluate(`(() => { const r = document.querySelector('[data-resize="screen-1-1"]').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })()`)
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: edge.x - 20, y: edge.y })
+    await sleep(250)
+    await shoot(`board-hover-${theme}`)
+    await dragBy(edge.x, edge.y, 80, 0, true)
+    await sleep(400)
+    await shoot(`board-resized-${theme}`)
+    const saves = await evaluate("JSON.stringify(window.__daemon.calls.filter(call => call.path === 'taskPage.arrange').map(call => call.input.frames))")
+    console.log(`${theme}: arrange ${saves}`)
+  }
+}
+
 try {
-  for (const page of ['longform', 'dashboard', 'slides', 'columns', 'diagram']) for (const theme of ['dark', 'light']) for (const width of [900, 1400]) {
+  if (mode === 'board') await shootBoard()
+  else for (const page of ['longform', 'dashboard', 'slides', 'columns', 'diagram']) for (const theme of ['dark', 'light']) for (const width of [900, 1400]) {
     await open({ page, theme, width })
     await shoot(`${page}-${theme}-${width}`)
   }
+  if (mode === 'blocks') await shootBlocks()
+} finally {
+  socket.close()
+  browser.kill()
+  await sleep(300)
+  rmSync(work, { recursive: true, force: true })
+}
+
+async function shootBlocks() {
   // Long form scrolled: the contents stay at the top of the page and mark the section being read.
   for (const theme of ['dark', 'light']) {
     await open({ page: 'longform', theme, width: 1400, height: 800 })
@@ -131,9 +186,4 @@ try {
   await shoot('compare-side-dark-1400')
   // A month's edition: the same page under the 鳴潮 tokens.
   for (const theme of ['dark', 'light']) { await open({ page: 'longform', theme, width: 900, variant: 'wuwa' }); await shoot(`longform-wuwa-${theme}-900`) }
-} finally {
-  socket.close()
-  browser.kill()
-  await sleep(300)
-  rmSync(work, { recursive: true, force: true })
 }

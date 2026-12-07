@@ -45,7 +45,11 @@ export interface CanvasPage {
   sections?: CanvasSection[]
   /** The test report case this page was made from; lets a device import its old local comments. */
   sourceCaseId?: string
+  /** Where the page sits on the canvas plane; absent = the automatic grid below the placed pages. */
+  frame?: CanvasFrame
 }
+/** World pixels on the canvas plane, integers: `x`, `y` in -100000..100000, `w` in 200..4000 (default 1000). Height follows the content. */
+export interface CanvasFrame { x: number; y: number; w?: number }
 export interface CanvasProposal { id: string; title: string; options: Array<{ id: string; label: string }>; multiple?: boolean }
 export interface CanvasSelection { id: string; proposalId: string; optionIds: string[]; labels: string[]; rev: number; createdAt: number }
 export interface CanvasChooseInput { id: string; canvasId: string; proposalId: string; optionIds: string[]; canvasRevisions: Record<string, number>; canvasItems: string[]; canvasVersion: number }
@@ -88,6 +92,9 @@ export interface TaskPagePutInput {
   producer?: TaskPageProducer
 }
 export type TaskPagePutResult = { ok: true; canvasId: string; rev: number; changed: boolean } | { ok: false; error: string; currentRev?: number }
+/** `taskPage.arrange` (person only, kind `canvas`): frames written onto the current revision; `null` puts a page back in the grid. */
+export interface TaskPageArrangeInput { canvasId: string; frames: Record<string, CanvasFrame | null> }
+export type TaskPageArrangeResult = { ok: true; rev: number; wrote: boolean } | { ok: false; error?: string }
 export interface CanvasRevision { rev: number; visitId: string | null; recordId: string | null; createdAt: number }
 
 export interface CanvasRect { x: number; y: number; w: number; h: number }

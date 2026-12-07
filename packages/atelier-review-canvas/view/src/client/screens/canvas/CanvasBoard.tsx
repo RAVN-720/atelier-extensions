@@ -1,13 +1,14 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { Maximize, Minus, Plus } from 'lucide-react'
-import type { CanvasAnchor, CanvasDetail, CanvasSummary } from '../../../shared/contracts/canvas'
+import type { CanvasAnchor, CanvasDetail, CanvasFrame, CanvasSummary, TaskPageArrangeResult } from '../../../shared/contracts/canvas'
 import { bridge, hostRequest } from '../../../../bridge'
 import { anchorImage, MAX_BODY, openItem, isCurrent, isPlaced } from '../../canvas/canvas-model'
 import { uploadCrop } from '../../canvas/canvas-crop'
 import { useCanvasImage } from '../../canvas/canvas-images'
 import type { CanvasState, CanvasStore } from '../../canvas/canvas-store'
 import { useCanvasState } from '../../canvas/useCanvases'
-import { BOARD, boardLayout, boardMarks, commentAnchor, type Board, type BoardLayout, type BoardMark } from '../../canvas/board-layout'
+import { BOARD, boardLayout, boardMarks, commentAnchor, FRAME_LIMITS, hitBoard, type Board, type BoardLayout, type BoardMark } from '../../canvas/board-layout'
+import { CallError, type WorkspaceClient } from '../../transport'
 import { RESULT_LABEL } from './canvas-ui'
 import { boardFocus } from './board-focus'
 
@@ -15,12 +16,13 @@ import { boardFocus } from './board-focus'
  * A canvas tab (docs/review-canvas.md): every page on one plane, comments only. Left drag (one finger)
  * pans with momentum, a pinch or the wheel zooms, a right click (a long press) leaves a comment on a spot
  * and a right drag (a long press, then a drag) on a region. A comment either goes to the agent now, as a
- * message in the step's chat, or stays on the canvas until the person decides the step.
+ * message in the step's chat, or stays on the canvas until the person decides the step. On the newest revision
+ * a page's name drags its board and the handle on its right edge sets its width (`taskPage.arrange`).
  */
 interface Camera { x: number; y: number; z: number }
 const MIN_ZOOM = 0.04, MAX_ZOOM = 3
-/** Where each canvas was left; until the person moves it, it follows the board's size. */
-const cameras = new Map<string, Camera & { moved?: boolean }>()
+/** Where each canvas was left (and the plane's origin then); until the person moves it, it follows the board's size. */
+const cameras = new Map<string, Camera & { moved?: boolean; origin?: { x: number; y: number } }>()
 const SEND_KEY = 'sendToAgent'
 const clampZoom = (z: number) => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, z))
 const reducedMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
@@ -31,11 +33,43 @@ const placeLabel = (anchor: CanvasAnchor) => anchor.shape.kind === 'region' ? '�
 type Note = { anchor: CanvasAnchor; at: { x: number; y: number } }
 /** A press that may become a comment: where it began and, once it moved, where it is now. */
 type Marking = { from: { x: number; y: number }; to: { x: number; y: number } | null }
+/**
+ * A board the person is moving or resizing, or whose new place is on its way to the host: drawn there
+ * until a read at or after the revision that holds it (`rev`) comes in, whatever the reads in between say.
+ */
+type Placing = { frame: CanvasFrame; phase: 'drag' | 'save' | 'wait'; rev?: number }
+/** What a drag on a page's name or edge started from. */
+type Arranging = { pageId: string; from: CanvasFrame; w: number; prior: Placing | undefined; moved: boolean }
+const SNAP = 8
+const snap = (value: number) => Math.round(value / SNAP) * SNAP
+const clampXY = (value: number) => Math.min(FRAME_LIMITS.xy, Math.max(-FRAME_LIMITS.xy, value))
+const clampW = (value: number) => Math.min(FRAME_LIMITS.maxW, Math.max(FRAME_LIMITS.minW, value))
+const hitBoardId = (layout: BoardLayout, at: { x: number; y: number }) => hitBoard(layout, at)?.board.page.id ?? null
+const sameFrame = (a: CanvasFrame, b: CanvasFrame) => a.x === b.x && a.y === b.y && (a.w ?? BOARD) === (b.w ?? BOARD)
+const RETRIES = [1000, 3000]
+/** A keyed call: a lost answer is asked again with the same key, so the host applies it once. */
+async function keyedCall<T>(client: WorkspaceClient, path: string, input: unknown, key: string): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try { return await client.call<T>(path, input, key) } catch (error) {
+      if ((error instanceof CallError && error.definitive) || attempt >= RETRIES.length) throw error
+      await new Promise(resolve => setTimeout(resolve, RETRIES[attempt]))
+    }
+  }
+}
 
 export function CanvasBoard({ store, canvas, detail, shown }: { store: CanvasStore; canvas: CanvasSummary; detail: CanvasDetail; shown: boolean }) {
   const surface = useRef<HTMLDivElement>(null), world = useRef<HTMLDivElement>(null)
-  const layout = useMemo(() => boardLayout(detail.doc.pages), [detail.doc.pages])
+  const rev = detail.canvas.rev
+  // Boards placed here but not read back yet are drawn where the person put them.
+  const [placing, setPlacingState] = useState<Record<string, Placing>>({})
+  const placingRef = useRef(placing)
+  const setPlacing = (update: (current: Record<string, Placing>) => Record<string, Placing>) => { placingRef.current = update(placingRef.current); setPlacingState(placingRef.current) }
+  const pages = useMemo(() => Object.keys(placing).length ? detail.doc.pages.map(page => placing[page.id] ? { ...page, frame: placing[page.id].frame } : page) : detail.doc.pages, [detail.doc.pages, placing])
+  const layout = useMemo(() => boardLayout(pages), [pages])
+  // Only the newest revision of a canvas page is arranged; the host refuses the rest (a canceled task).
+  const editable = (canvas.kind ?? 'canvas') === 'canvas' && detail.revisions.every(entry => entry.rev <= rev)
   const camera = useRef<Camera>(cameras.get(canvas.id) ?? { x: 0, y: 0, z: 0 })
+  const origin = useRef(cameras.get(canvas.id)?.origin ?? layout.origin)
   const [zoom, setZoom] = useState(camera.current.z)
   const [full, setFull] = useState(false)
   const motion = useRef(0)
@@ -43,7 +77,7 @@ export function CanvasBoard({ store, canvas, detail, shown }: { store: CanvasSto
 
   const apply = useCallback(() => {
     const { x, y, z } = camera.current, el = world.current
-    cameras.set(canvas.id, camera.current)
+    cameras.set(canvas.id, { ...camera.current, origin: origin.current })
     if (el) { el.style.transform = `translate3d(${x}px, ${y}px, 0) scale(${z})`; el.style.setProperty('--z', String(z)) }
     setZoom(z)
     // Small copies while the boards are small on screen; whole pictures once they are read closely.
@@ -86,6 +120,16 @@ export function CanvasBoard({ store, canvas, detail, shown }: { store: CanvasSto
   }
   const center = () => { const { w, h } = size(); return { x: w / 2, y: h / 2 } }
 
+  // The plane's top left corner moved (a board placed further up or left): the camera follows, so nothing else moves on screen.
+  useLayoutEffect(() => {
+    const before = origin.current, after = layout.origin
+    origin.current = after
+    const c = camera.current
+    if (!c.z || (before.x === after.x && before.y === after.y)) return
+    camera.current = { ...c, x: c.x + (after.x - before.x) * c.z, y: c.y + (after.y - before.y) * c.z }
+    apply()
+  }, [layout.origin.x, layout.origin.y]) // eslint-disable-line react-hooks/exhaustive-deps
+
   // The first look: the width of the grid; later the camera it was left at.
   useLayoutEffect(() => {
     if (!camera.current.z) camera.current = fit(false)
@@ -109,7 +153,6 @@ export function CanvasBoard({ store, canvas, detail, shown }: { store: CanvasSto
   }, [focus, shown, layout]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // On screen, every page counts as looked at.
-  const rev = detail.canvas.rev
   useEffect(() => {
     if (!shown) return
     for (const page of detail.doc.pages) { store.markSeen(canvas.id, page.id, rev); store.markShown(canvas.id, rev, page.id) }
@@ -139,9 +182,55 @@ export function CanvasBoard({ store, canvas, detail, shown }: { store: CanvasSto
     setOpen(null); setError(''); setNote({ anchor, at })
   }
 
+  // ---- arranging boards ------------------------------------------------------------
+  const revRef = useRef(rev)
+  revRef.current = rev
+  // A read that holds the person's placement (or anything newer) takes over from it.
+  useEffect(() => {
+    const done = Object.entries(placingRef.current).filter(([, entry]) => entry.phase === 'wait' && (entry.rev ?? Infinity) <= rev)
+    if (done.length) setPlacing(current => { const next = { ...current }; for (const [id, entry] of done) if (next[id] === entry) delete next[id]; return next })
+  }, [rev]) // eslint-disable-line react-hooks/exhaustive-deps
+  const unplace = (pageId: string, entry: Placing, prior?: Placing) => setPlacing(current => {
+    if (current[pageId] !== entry) return current
+    const next = { ...current }
+    if (prior) next[pageId] = prior; else delete next[pageId]
+    return next
+  })
+  const saves = useRef<Promise<void>>(Promise.resolve())
+  /** Saved one after another: a board moved twice lands where it was put last. */
+  const arrange = (pageId: string, frame: CanvasFrame) => {
+    const entry: Placing = { frame, phase: 'save' }
+    setPlacing(current => ({ ...current, [pageId]: entry }))
+    const key = crypto.randomUUID()
+    saves.current = saves.current.then(async () => {
+      try {
+        const result = await keyedCall<TaskPageArrangeResult>(store.client, 'taskPage.arrange', { canvasId: canvas.id, frames: { [pageId]: frame } }, key)
+        if (!result?.ok) throw new Error(result?.error ?? '')
+        setPlacing(current => {
+          if (current[pageId] !== entry) return current
+          const next = { ...current }
+          if (revRef.current >= result.rev) delete next[pageId]; else next[pageId] = { ...entry, phase: 'wait', rev: result.rev }
+          return next
+        })
+        if (result.wrote) void store.refresh()
+      } catch {
+        unplace(pageId, entry)
+        setError('沒有存到位置')
+      }
+    })
+  }
+  const [hover, setHover] = useState<string | null>(null)
+  const [dragging, setDragging] = useState<'move' | 'resize' | null>(null)
+
   // ---- gestures -----------------------------------------------------------------
   const pointers = useRef(new Map<number, { x: number; y: number }>())
-  const gesture = useRef<{ kind: 'pan' | 'mark' | 'press' | 'pinch'; start: { x: number; y: number }; last: { x: number; y: number }; samples: Array<{ x: number; y: number; t: number }>; timer?: number; pinch?: { distance: number; mid: { x: number; y: number } } } | null>(null)
+  const gesture = useRef<{ kind: 'pan' | 'mark' | 'press' | 'pinch' | 'move' | 'resize'; start: { x: number; y: number }; last: { x: number; y: number }; samples: Array<{ x: number; y: number; t: number }>; timer?: number; pinch?: { distance: number; mid: { x: number; y: number } }; arranging?: Arranging } | null>(null)
+  /** A move or resize that will not be saved: the board goes back to where it was. */
+  const dropArranging = () => {
+    const arranging = gesture.current?.arranging, entry = arranging && placingRef.current[arranging.pageId]
+    if (arranging && entry?.phase === 'drag') unplace(arranging.pageId, entry, arranging.prior)
+    setDragging(null)
+  }
   const local = (event: { clientX: number; clientY: number }) => { const rect = surface.current!.getBoundingClientRect(); return { x: event.clientX - rect.left, y: event.clientY - rect.top } }
   const pinchOf = () => {
     const [a, b] = [...pointers.current.values()]
@@ -154,9 +243,20 @@ export function CanvasBoard({ store, canvas, detail, shown }: { store: CanvasSto
     pointers.current.set(event.pointerId, at)
     surface.current?.setPointerCapture?.(event.pointerId)
     clearTimeout(gesture.current?.timer)
-    if (pointers.current.size === 2) { gesture.current = { kind: 'pinch', start: at, last: at, samples: [], pinch: pinchOf() }; setMarking(null); return }
+    if (pointers.current.size === 2) { dropArranging(); gesture.current = { kind: 'pinch', start: at, last: at, samples: [], pinch: pinchOf() }; setMarking(null); return }
     if (pointers.current.size > 2) return
     const touch = event.pointerType === 'touch'
+    // A page's name moves its board; the handle on its right edge sets its width.
+    const handle = editable && (touch || event.button === 0) ? (event.target as HTMLElement).closest<HTMLElement>('[data-move], [data-resize]') : null
+    const board = handle && layout.boards.find(entry => entry.page.id === (handle.dataset.move ?? handle.dataset.resize))
+    if (handle && board) {
+      const from: CanvasFrame = board.framed && board.page.frame ? { ...board.page.frame } : { x: board.x + layout.origin.x, y: board.y + layout.origin.y }
+      const kind = handle.dataset.move !== undefined ? 'move' : 'resize'
+      gesture.current = { kind, start: at, last: at, samples: [], arranging: { pageId: board.page.id, from, w: board.w, prior: placingRef.current[board.page.id], moved: false } }
+      setDragging(kind)
+      if (kind === 'move') setHover(null)
+      return
+    }
     if (!touch && event.button === 2) { event.preventDefault(); gesture.current = { kind: 'mark', start: at, last: at, samples: [] }; setMarking({ from: worldAt(event), to: null }); return }
     if (!touch && event.button !== 0) return
     gesture.current = { kind: touch ? 'press' : 'pan', start: at, last: at, samples: [{ ...at, t: event.timeStamp }] }
@@ -168,9 +268,24 @@ export function CanvasBoard({ store, canvas, detail, shown }: { store: CanvasSto
   }
   const onPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
     const current = gesture.current
+    // A mouse over a board shows its width handle.
+    if (!current && editable && event.pointerType === 'mouse') {
+      const over = (event.target as HTMLElement).closest<HTMLElement>('[data-resize]')?.dataset.resize ?? hitBoardId(layout, worldAt(event))
+      if (over !== hover) setHover(over)
+    }
     if (!pointers.current.has(event.pointerId) || !current) return
     const at = local(event)
     pointers.current.set(event.pointerId, at)
+    if (current.arranging) {
+      const arranging = current.arranging
+      if (!arranging.moved && Math.hypot(at.x - current.start.x, at.y - current.start.y) < 3) return
+      arranging.moved = true
+      const z = camera.current.z || 1, dx = (at.x - current.start.x) / z, dy = (at.y - current.start.y) / z, from = arranging.from
+      const frame: CanvasFrame = current.kind === 'move' ? { ...from, x: clampXY(snap(from.x + dx)), y: clampXY(snap(from.y + dy)) } : { ...from, w: clampW(snap(arranging.w + dx)) }
+      setPlacing(placed => ({ ...placed, [arranging.pageId]: { frame, phase: 'drag' } }))
+      current.last = at
+      return
+    }
     if (current.kind === 'pinch' && pointers.current.size >= 2) {
       const next = pinchOf(), before = current.pinch!
       const c = camera.current, z = clampZoom(c.z * next.distance / before.distance), k = z / c.z
@@ -193,6 +308,15 @@ export function CanvasBoard({ store, canvas, detail, shown }: { store: CanvasSto
     if (!current) return
     if (current.kind === 'pinch') { if (pointers.current.size < 2) gesture.current = null; return }
     clearTimeout(current.timer)
+    if (current.arranging) {
+      const { pageId, from, prior } = current.arranging, entry = placingRef.current[pageId]
+      setDragging(null)
+      gesture.current = null
+      if (entry?.phase !== 'drag') return
+      if (event.type === 'pointerup' && !sameFrame(entry.frame, from)) arrange(pageId, entry.frame)
+      else unplace(pageId, entry, prior)
+      return
+    }
     gesture.current = null
     if (current.kind === 'mark') { const mark = markingRef.current; setMarking(null); if (mark && event.type === 'pointerup') startNote(mark); return }
     if (current.kind === 'press') { if (note || open) { setNote(null); setOpen(null) }; return }
@@ -234,7 +358,8 @@ export function CanvasBoard({ store, canvas, detail, shown }: { store: CanvasSto
   const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if ((event.target as HTMLElement).closest('.cv-board-note')) return
     const c = camera.current, step = 80
-    if (event.key === 'Escape' && (note || open || marking)) { setNote(null); setOpen(null); setMarking(null); gesture.current = null }
+    if (event.key === 'Escape' && gesture.current?.arranging) { dropArranging(); gesture.current = null }
+    else if (event.key === 'Escape' && (note || open || marking)) { setNote(null); setOpen(null); setMarking(null); gesture.current = null }
     else if (event.key === '+' || event.key === '=') zoomAt(1.25, center(), true)
     else if (event.key === '-') zoomAt(0.8, center(), true)
     else if (event.key === '0') glide(fit(true))
@@ -290,11 +415,12 @@ export function CanvasBoard({ store, canvas, detail, shown }: { store: CanvasSto
     return { x: (sx - c.x) / z, y: (Math.max(8, top) - c.y) / z }
   }
   const touch = coarse()
-  return <div ref={surface} className="cv-board" tabIndex={0} aria-label={`${canvas.title}：${detail.doc.pages.length} 頁`} data-marking={marking ? '' : undefined}
+  return <div ref={surface} className="cv-board" tabIndex={0} aria-label={`${canvas.title}：${detail.doc.pages.length} 頁`} data-marking={marking ? '' : undefined} data-dragging={dragging ?? undefined}
     onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp} onLostPointerCapture={event => { if (pointers.current.has(event.pointerId)) onPointerUp(event) }}
-    onContextMenu={event => event.preventDefault()} onKeyDown={onKeyDown}>
+    onPointerLeave={() => setHover(null)} onContextMenu={event => event.preventDefault()} onKeyDown={onKeyDown}>
     <div ref={world} className="cv-board-world">
-      {layout.boards.map(board => <BoardPage key={board.page.id} store={store} canvasId={canvas.id} board={board} full={full} updated={(detail.seen[board.page.id] ?? rev) < rev && detail.changedPages.includes(board.page.id)}/>)}
+      {layout.boards.map(board => <BoardPage key={board.page.id} store={store} canvasId={canvas.id} board={board} full={full} updated={(detail.seen[board.page.id] ?? rev) < rev && detail.changedPages.includes(board.page.id)}
+        editable={editable} handle={hover === board.page.id || (dragging === 'resize' && placing[board.page.id]?.phase === 'drag')}/>)}
       {marks.map(mark => <MarkView key={mark.thread.id} mark={mark} sent={!mark.unsent || sending.has(mark.thread.id)} open={open === mark.thread.id}
         onOpen={() => { setNote(null); setOpen(value => value === mark.thread.id ? null : mark.thread.id) }}/>)}
       {marking && <MarkingView marking={marking} layout={layout}/>}
@@ -322,11 +448,13 @@ export function CanvasBoard({ store, canvas, detail, shown }: { store: CanvasSto
   </div>
 }
 
-function BoardPage({ store, canvasId, board, full, updated }: { store: CanvasStore; canvasId: string; board: Board; full: boolean; updated: boolean }) {
+type BoardPageProps = { store: CanvasStore; canvasId: string; board: Board; full: boolean; updated: boolean; editable: boolean; handle: boolean }
+/** Redrawn only when its own board changed: a drag redraws the board it moves, not every page. */
+const BoardPage = memo(function BoardPage({ store, canvasId, board, full, updated, editable, handle }: BoardPageProps) {
   const { page } = board
   return <>
-    <div className="cv-board-label" style={{ left: board.x, top: board.y, width: board.w }} data-page={page.id}>
-      <span>
+    <div className="cv-board-label" style={{ left: board.x, top: board.y, width: board.w, '--w': `${board.w}px` } as CSSProperties} data-page={page.id}>
+      <span data-move={editable ? page.id : undefined}>
         {page.result && <i className="cv-board-result" data-result={page.result} role="img" aria-label={RESULT_LABEL[page.result]}/>}
         <span className="cv-board-title">{page.title}</span>
         {updated && <i className="cv-board-updated" role="img" aria-label="有更新"/>}
@@ -335,13 +463,15 @@ function BoardPage({ store, canvasId, board, full, updated }: { store: CanvasSto
     {board.blocks.map(entry => entry.kind === 'image'
       ? <BoardImage key={entry.block.id} store={store} canvasId={canvasId} entry={entry} full={full}/>
       : <div key="text" className="cv-board-text" style={{ left: entry.x, top: entry.y, width: entry.w, height: entry.h }}>{entry.block.text}</div>)}
+    {editable && <div className="cv-board-resize" data-resize={page.id} data-shown={handle ? '' : undefined} aria-hidden="true" style={{ left: board.x + board.w, top: board.y, height: board.h }}/>}
   </>
-}
+}, (a, b) => a.store === b.store && a.canvasId === b.canvasId && a.full === b.full && a.updated === b.updated && a.editable === b.editable && a.handle === b.handle
+  && a.board.page === b.board.page && a.board.x === b.board.x && a.board.y === b.board.y && a.board.w === b.board.w && a.board.h === b.board.h)
 
 function BoardImage({ store, canvasId, entry, full }: { store: CanvasStore; canvasId: string; entry: Board['blocks'][number]; full: boolean }) {
   const { src } = useCanvasImage(store.client, canvasId, entry.block.image, full ? 'full' : 'preview')
   return <>
-    {entry.caption && <div className="cv-board-caption" style={{ left: entry.x, top: entry.y, width: entry.w }}><span>{entry.caption}</span></div>}
+    {entry.caption && <div className="cv-board-caption" style={{ left: entry.x, top: entry.y, width: entry.w, '--w': `${entry.w}px` } as CSSProperties}><span>{entry.caption}</span></div>}
     {src ? <img className="cv-board-image" src={src} alt={entry.caption || ''} draggable={false} style={{ left: entry.x, top: entry.y, width: entry.w, height: entry.h }}/>
       : <div className="cv-board-image" data-loading="" style={{ left: entry.x, top: entry.y, width: entry.w, height: entry.h }}/>}
   </>
