@@ -2,7 +2,7 @@
 
 This local extension archives finished agent output to B2 and removes eligible local copies. It requires Atelier Extension SDK 1.17. Enable it on the daemon host for the daily job and the private `diskCleanup.archiveAgentOutputs` procedure. The daemon's existing references, update admission and stop-for-update path remain authoritative. An existing last-run marker, report, history and interrupted journal are reused.
 
-An output entry is eligible only when its newest descendant (including the entry itself) is at least 7 days old. The worker takes a reference snapshot before planning. Every local deletion requires a completed archive, a fresh process and content check, and fresh references from its local read-only source (or the daemon on older hosts). The existing `artifact-retention/agent-outputs.disabled` and `artifact-retention/disabled` files stop the job.
+An ordinary output entry is eligible only when its newest descendant (including the entry itself) is at least 7 days old. The worker takes a reference snapshot before planning. Every archive deletion requires a completed archive, a fresh process and content check, and fresh references from its local read-only source (or the daemon on older hosts). The existing `artifact-retention/agent-outputs.disabled` and `artifact-retention/disabled` files stop the job.
 
 Archives go to `<hostLabel>/atelier-agent-outputs/<stamp>` and record `hostLabel` as their source host; the B2 `archive.json` keys `atelierPrefix` and `atelierHost` still override both. A profile package sets the per-host values for `atelier-agent-outputs`: `{"hostLabel": "<label>", "protectedNames": ["<top-level output name>"]}`. Without one the label is the machine's hostname and only the built-in names are protected. The daemon reads the profile on each run and passes it to the script as `--host-label` and `--protect`.
 
@@ -14,6 +14,10 @@ Build the bundled entry with `npm run build`. The migrated suites use the Atelie
 cd <core-worktree>
 ATELIER_CORE_ROOT="$PWD" npm test -- --run --config <extensions-worktree>/packages/atelier-agent-outputs/vitest.config.mjs test/
 ```
+
+## Marker-proven capture directories (1.3.0)
+
+A capture directory at any depth in an output entry, including the entry itself, can be deleted locally without B2 or the 7-day wait. Its regular, non-symlinked `CACHEDIR.TAG` (at most 4 KiB, opened without following links) must begin with `Signature: 8a477f597d28d172789f06886806bc55` followed by a newline and contain a line matching `^# atelier-regenerable: [a-z0-9-]{1,64}$`; a standard cache tag alone is insufficient. Every descendant must be a real directory or a regular `png`, `jpg`, `jpeg`, `webp`, `gz`, `txt`, `json`, `jsonl`, `log` file or the marker, readable and at least one hour quiet. Credential-like names, symlinks, special files, unexpected file types, hidden/unsafe/protected entry names, current references and process use all prevent pruning. Fresh process and reference checks precede each entry's synchronous recheck and deletion. The job uses the existing triggers and lock, considers at most 200,000 descendants per entry, and prunes at most 5,000 directories per run. Other files retain the archive policy. Pruning still runs if zstd or B2 configuration prevents archiving. `artifact-retention/agent-outputs-prune.disabled` stops only pruning; the existing whole-job switches stop both phases. Reports separate `pruned` paths/bytes and dry-run `prunePlanned` from archive-only `deleted`; `freedBytes` includes both. Producer layout and compressed style-dump instructions are in `~/atelier-private/plan/theme-checks/README.md`. Existing unmarked captures are not retroactively marked.
 
 ## Codex session transcripts (1.2.0)
 
