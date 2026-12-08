@@ -58,6 +58,168 @@ describe('agent outputs archive', () => {
     }
   })
 
+  const VALID_TAG = 'Signature: 8a477f597d28d172789f06886806bc55\n# atelier-regenerable: theme-pixel-capture\n# This directory holds regenerable screenshots; see https://bford.info/cachedir/\n'
+  function capture(path = join(outputs, 'theme-tokens/captures/run-a'), { tag = VALID_TAG, age = 2 * DAY } = {}) {
+    mkdirSync(path, { recursive: true })
+    for (const name of ['one.png', 'two.png', 'one.styles.txt.gz']) writeFileSync(join(path, name), 'capture')
+    if (tag !== null) writeFileSync(join(path, 'CACHEDIR.TAG'), tag)
+    old(join(outputs, path.slice(outputs.length + 1).split('/')[0]), age)
+    return path
+  }
+
+  it.each(['nested', 'top-level'])('removes a marker-proven capture under a finished entry: %s', async layout => {
+    const path = capture(join(outputs, layout === 'nested' ? 'theme-tokens/captures/run-a' : 'theme-tokens'))
+    if (layout === 'nested') { writeFileSync(join(outputs, 'theme-tokens/report.md'), 'report'); old(join(outputs, 'theme-tokens'), 2 * DAY) }
+    const report = await run(), result = report.domains['agent-outputs']
+    expect(existsSync(path)).toBe(false)
+    if (layout === 'nested') {
+      expect(readFileSync(join(outputs, 'theme-tokens/report.md'), 'utf8')).toBe('report')
+      expect(outcome(report).kept['theme-tokens']).toBe('recent')
+    }
+    expect(result.prunedCount).toBe(1); expect(result.prunedBytes).toBeGreaterThan(0)
+    expect(report.freedBytes).toBe(result.prunedBytes); expect(result.deleted).toEqual([])
+    expect(agentDeps.uploadArchive).not.toHaveBeenCalled()
+    expect(history().at(-1)).toMatchObject({ pruned: result.pruned, prunedCount: 1, prunedBytes: result.prunedBytes })
+  })
+
+  it.each(['task', 'fresh task', 'visit', 'chat', 'config', 'in-use', 'fresh in-use', 'command'])('keeps a marker-proven capture under a referenced entry: %s', async mode => {
+    const path = capture(), kind = mode === 'fresh task' ? 'task' : mode
+    let options = {}
+    if (['task', 'visit', 'chat', 'config'].includes(mode)) options = { refs: refs([{ kind, segment: 'theme-tokens/captures/run-a/one.png' }]) }
+    if (mode === 'fresh task') agentDeps.refreshRefs.mockResolvedValue(refs([{ kind: 'task', segment: 'theme-tokens' }]))
+    if (mode === 'in-use') agentDeps.scan.mockResolvedValue({ commands: [], openPaths: [join(path, 'CACHEDIR.TAG')] })
+    if (mode === 'fresh in-use') agentDeps.scan.mockResolvedValueOnce({ commands: [], openPaths: [] }).mockResolvedValue({ commands: [], openPaths: [join(path, 'CACHEDIR.TAG')] })
+    if (mode === 'command') agentDeps.scan.mockResolvedValue({ commands: [`node shots.mjs ${path}`], openPaths: [] })
+    const report = await run(options), result = report.domains['agent-outputs']
+    expect(existsSync(path)).toBe(true); expect(result.pruned).toEqual([])
+    const expected = ['in-use', 'fresh in-use', 'command'].includes(mode) ? 'in-use' : kind
+    expect([...result.kept, ...result.pruneKept].some(row => row.reason === expected)).toBe(true)
+    expect(agentDeps.uploadArchive).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['absent', null], ['standard', VALID_TAG.split('\n')[0] + '\n'], ['wrong', 'wrong\n# atelier-regenerable: capture\n'],
+    ['directory', null], ['fifo', null], ['oversized', VALID_TAG + 'a'.repeat(4096)], ['notes.md', VALID_TAG, 'capture-unexpected-file'],
+    ['api-key.txt', VALID_TAG, 'credential-like'], ['recent', VALID_TAG, 'recent'], ['symlink', VALID_TAG, 'capture-symlink'], ['special', VALID_TAG, 'special-file']
+  ])('keeps a capture without valid proof or safe contents: %s', async (mode, tag, reason) => {
+    const path = capture(undefined, { tag })
+    if (mode === 'directory') mkdirSync(join(path, 'CACHEDIR.TAG'))
+    if (mode === 'fifo' || mode === 'special') {
+      const args = [join(path, mode === 'fifo' ? 'CACHEDIR.TAG' : 'pipe.txt')], revoke = registerFixtureCommand('/usr/bin/mkfifo', args)
+      try { execFileSync('/usr/bin/mkfifo', args) } finally { revoke() }
+    }
+    if (mode === 'notes.md' || mode === 'api-key.txt') writeFileSync(join(path, mode), 'keep')
+    if (mode === 'symlink') symlinkSync(join(path, 'one.png'), join(path, 'linked.png'))
+    old(join(outputs, 'theme-tokens'), 2 * DAY)
+    if (mode === 'recent') old(join(path, 'one.png'), 10 * 60000)
+    const report = await run(), result = report.domains['agent-outputs']
+    expect(existsSync(path)).toBe(true); expect(result.pruned).toEqual([])
+    if (reason) expect(result.pruneKept).toContainEqual({ path: 'theme-tokens/captures/run-a', reason })
+    expect(agentDeps.uploadArchive).not.toHaveBeenCalled()
+  })
+
+  it.each(['marker', 'parent'])('a symlinked %s does not authorize deletion', async mode => {
+    const outside = join(root, 'outside'); mkdirSync(outside)
+    writeFileSync(join(outside, 'CACHEDIR.TAG'), VALID_TAG); writeFileSync(join(outside, 'one.png'), 'outside')
+    const path = capture(undefined, { tag: mode === 'marker' ? null : VALID_TAG })
+    if (mode === 'marker') symlinkSync(join(outside, 'CACHEDIR.TAG'), join(path, 'CACHEDIR.TAG'))
+    else { rmSync(join(outputs, 'theme-tokens/captures'), { recursive: true }); symlinkSync(outside, join(outputs, 'theme-tokens/captures')) }
+    old(join(outputs, 'theme-tokens'), 2 * DAY)
+    const report = await run()
+    expect(report.domains['agent-outputs'].pruned).toEqual([])
+    expect(readFileSync(join(outside, 'one.png'), 'utf8')).toBe('outside')
+    expect(readFileSync(join(outside, 'CACHEDIR.TAG'), 'utf8')).toBe(VALID_TAG)
+    expect(existsSync(join(outputs, 'theme-tokens/captures'))).toBe(true)
+  })
+
+  it.each(['zstd-missing', 'b2-config-invalid'])('prunes while archive is blocked by %s, preserving recovery journals', async reason => {
+    const path = capture()
+    mkdirSync(retention(''), { recursive: true })
+    json(retention('agent-outputs-run.json'), { state: 'uploading', fileId: 'prior' })
+    writeFileSync(retention('agent-outputs-run-deleted.jsonl'), 'prior\n')
+    const overrides = reason === 'zstd-missing' ? { zstd: join(root, 'missing') } : { loadConfig: () => { throw Error('invalid config') } }
+    const report = await run({}, overrides)
+    expect(existsSync(path)).toBe(false); expect(report.domains['agent-outputs'].reason).toBe(reason)
+    expect(readFileSync(retention('agent-outputs-run-deleted.jsonl'), 'utf8')).toBe('prior\n')
+    expect(JSON.parse(readFileSync(retention('agent-outputs-run.json'), 'utf8')).fileId).toBe('prior')
+    expect(agentDeps.client.cancelLargeFile).not.toHaveBeenCalled(); expect(agentDeps.uploadArchive).not.toHaveBeenCalled()
+  })
+
+  it('plans capture prune in a dry run without locking, writing, or deleting', async () => {
+    const path = capture(), report = await run({ dryRun: true }), result = report.domains['agent-outputs']
+    expect(existsSync(path)).toBe(true); expect(result.prunePlanned).toEqual(['theme-tokens/captures/run-a'])
+    expect(result.prunePlannedBytes).toBeGreaterThan(0); expect(report.freedBytes).toBe(0)
+    expect(existsSync(retention(''))).toBe(false)
+    expect(agentDeps.lock).not.toHaveBeenCalled(); expect(agentDeps.uploadArchive).not.toHaveBeenCalled()
+  })
+
+  it.each(['agent-outputs-prune.disabled', 'agent-outputs.disabled', 'disabled'])('honors %s', async name => {
+    const path = capture(); entry('old-report')
+    mkdirSync(retention(''), { recursive: true }); writeFileSync(retention(name), '')
+    const report = await run()
+    expect(existsSync(path)).toBe(true)
+    expect(report.domains['agent-outputs'].pruned).toBeUndefined()
+    expect(existsSync(join(outputs, 'old-report'))).toBe(name !== 'agent-outputs-prune.disabled')
+  })
+
+  it.each(['refs', 'scan', 'invalid refs'])('keeps remaining captures when fresh %s fails', async mode => {
+    const paths = [capture(join(outputs, 'a/run')), capture(join(outputs, 'b/run'))]
+    if (mode === 'refs') agentDeps.refreshRefs.mockRejectedValue(Error('daemon restart'))
+    if (mode === 'invalid refs') agentDeps.refreshRefs.mockResolvedValue(refs([], { generatedAt: 1 }))
+    if (mode === 'scan') agentDeps.scan.mockResolvedValueOnce({ commands: [], openPaths: [] }).mockRejectedValue(Error('scan failed'))
+    const report = await run(), result = report.domains['agent-outputs']
+    expect(paths.every(existsSync)).toBe(true); expect(result.pruned).toEqual([])
+    expect(result.pruneKept).toEqual(paths.map(path => ({ path: path.slice(outputs.length + 1), reason: mode === 'scan' ? 'process-scan-failed' : 'refs-refresh-failed' })))
+  })
+
+  it('reads local references without yielding before all capture deletions in the entry', async () => {
+    const paths = [capture(join(outputs, 'a/run-1')), capture(join(outputs, 'a/run-2'))], observations = []
+    writeFileSync(join(outputs, 'a/report.md'), 'preserve'); old(join(outputs, 'a/report.md'), 2 * DAY)
+    const read = vi.fn(() => {
+      if (read.mock.calls.length > 1) queueMicrotask(() => observations.push(paths.map(existsSync)))
+      return refs()
+    })
+    await run({ refs: undefined, refsSource: {} }, { openRefsSource: () => ({ read, close() {} }) })
+    expect(read).toHaveBeenCalledTimes(2); expect(observations).toEqual([[false, false]])
+  })
+
+  it.each(['hidden', 'unsafe', 'protected', 'extra protected', 'credential ancestor'])('keeps captures under a %s entry', async mode => {
+    const name = { hidden: '.hidden', unsafe: '-unsafe', protected: 'attachments', 'extra protected': 'custom', 'credential ancestor': 'theme-tokens/secrets' }[mode]
+    const path = capture(join(outputs, name, 'run'))
+    const report = await run({ protectedNames: ['custom'] })
+    expect(existsSync(path)).toBe(true); expect(report.domains['agent-outputs'].pruned).toEqual([])
+  })
+
+  it.each(['marker', 'report', 'parent'])('revalidates a %s changed during the fresh reference request', async mode => {
+    const path = capture(), outside = join(root, 'outside')
+    mkdirSync(outside); writeFileSync(join(outside, 'one.png'), 'outside')
+    agentDeps.refreshRefs.mockImplementation(async () => {
+      if (mode === 'marker') writeFileSync(join(path, 'CACHEDIR.TAG'), 'invalid')
+      if (mode === 'report') { writeFileSync(join(path, 'report.md'), 'preserve'); old(path, 2 * DAY) }
+      if (mode === 'parent') { rmSync(path, { recursive: true }); symlinkSync(outside, path) }
+      return refs()
+    })
+    const report = await run()
+    expect(existsSync(path)).toBe(true); expect(report.domains['agent-outputs'].pruned).toEqual([])
+    expect(readFileSync(join(outside, 'one.png'), 'utf8')).toBe('outside')
+  })
+
+  it('resumes a partial capture deletion with its marker intact on the next run', async () => {
+    const path = capture()
+    const first = await run({}, { removeEntry: target => { rmSync(join(target, 'one.png')); return { bytes: 4096, error: 'interrupted' } } })
+    expect(existsSync(join(path, 'CACHEDIR.TAG'))).toBe(true)
+    expect(first.domains['agent-outputs'].pruneFailed).toHaveLength(1); expect(first.freedBytes).toBe(4096)
+    old(path, 2 * DAY)
+    const second = await run()
+    expect(existsSync(path)).toBe(false); expect(second.domains['agent-outputs'].prunedCount).toBe(1)
+  })
+
+  it('keeps captures when another run holds the lock', async () => {
+    const path = capture(), report = await run({}, { lock: () => null })
+    expect(existsSync(path)).toBe(true); expect(report.domains['agent-outputs'].reason).toBe('already-running')
+    expect(agentDeps.scan).not.toHaveBeenCalled()
+  })
+
   it.each([15, 8, 7])('archives entries whose newest descendant is %i days old, then records the B2 object and bytes without touching anything outside outputs', async ageDays => {
     const outside = join(root, 'outside'); mkdirSync(outside); writeFileSync(join(outside, 'safe'), 'safe')
     entry('newer'); old(join(outputs, 'newer/nested/shot.png'), ageDays * DAY)

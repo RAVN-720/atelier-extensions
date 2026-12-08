@@ -50,7 +50,7 @@ function createArchiveService(host, spec) {
   const label = domain === "codex-sessions" ? "Codex sessions" : "Agent outputs";
   let stopRequested = false;
   let activeChild = null;
-  function runChild(script2, args, readRefs) {
+  function runChild(script2, args, replies) {
     return new Promise((resolvePromise, reject) => {
       const forward = host.forwardDiagnostics;
       const child = (0, import_node_child_process.fork)(script2, args, {
@@ -74,14 +74,23 @@ function createArchiveService(host, spec) {
         } else stdout += chunk;
       });
       child.on("message", (message) => {
-        if (message?.type !== `${domain}-refs-request` || typeof message.id !== "string") return;
+        if (typeof message?.id !== "string") return;
         let reply;
-        try {
-          reply = { type: `${domain}-refs`, id: message.id, refs: readRefs() };
-        } catch (error) {
-          logError(error);
-          reply = { type: `${domain}-refs`, id: message.id, error: "Reference refresh failed" };
-        }
+        if (message.type === `${domain}-refs-request`) {
+          try {
+            reply = { type: `${domain}-refs`, id: message.id, refs: replies.readRefs() };
+          } catch (error) {
+            logError(error);
+            reply = { type: `${domain}-refs`, id: message.id, error: "Reference refresh failed" };
+          }
+        } else if (message.type === `${domain}-homes-request` && replies.readHomes) {
+          try {
+            reply = { type: `${domain}-homes`, id: message.id, homes: replies.readHomes() };
+          } catch (error) {
+            logError(error);
+            reply = { type: `${domain}-homes`, id: message.id, error: "Homes request failed" };
+          }
+        } else return;
         try {
           child.send(reply, (error) => {
             if (error) logError(error);
@@ -126,22 +135,39 @@ function createArchiveService(host, spec) {
     const work = async () => {
       if (stopRequested) throw new Error(`${label} archive stopped for update`);
       if (!(0, import_node_fs.existsSync)(script)) throw new Error(`${label} script unavailable`);
+      const source = host.refsSource?.();
+      const local = source && (!spec.homes || typeof host.readHomes === "function") ? source : void 0;
       const file = (0, import_node_path.join)(host.retentionDirectory(), `${domain}-refs.json`);
-      const readRefs = host.readRefs();
-      host.writePrivateJson(file, readRefs());
+      let refsArgs;
+      let replies;
+      if (local) {
+        (0, import_node_fs.rmSync)(file, { force: true });
+        refsArgs = ["--refs-source", local.module, "--database", local.database];
+        replies = {
+          readRefs: () => {
+            throw new Error("References come from the local source");
+          },
+          readHomes: spec.homes ? () => host.readHomes() : void 0
+        };
+      } else {
+        const readRefs = host.readRefs();
+        host.writePrivateJson(file, readRefs());
+        refsArgs = ["--refs-file", file];
+        replies = { readRefs };
+      }
       const { stdout, exitCode } = await runChild(script, [
         "--json",
         "--data",
         host.dataPath(),
-        "--refs-file",
-        file,
+        ...refsArgs,
         ...options.dryRun ? ["--dry-run"] : [],
         ...spec.profileArgs()
-      ], readRefs);
+      ], replies);
       const report = JSON.parse(stdout.trim().split("\n").at(-1) ?? "");
       const result = report.domains?.[domain];
       const archived = result?.archive;
       if (!Number.isFinite(report.freedBytes) || report.freedBytes < 0 || !result || !["archived", "skipped", "failed"].includes(result.status) || ![result.deleted, result.planned, result.failed, result.kept].every(Array.isArray) || result.deletedCount !== void 0 && !count(result.deletedCount, result.deleted.length) || result.keptCount !== void 0 && !count(result.keptCount, result.kept.length) || archived != null && (typeof archived.prefix !== "string" || typeof archived.objectName !== "string" || !count(archived.bytes)) || ![report.availableBefore, report.availableAfter].every((value) => Number.isFinite(value) && value >= 0)) throw new Error(`Invalid ${domain} report`);
+      if (domain === "agent-outputs" && (result.pruned !== void 0 && !Array.isArray(result.pruned) || result.prunePlanned !== void 0 && !Array.isArray(result.prunePlanned) || result.prunedCount !== void 0 && !count(result.prunedCount, result.pruned?.length ?? 0) || result.prunedBytes !== void 0 && !count(result.prunedBytes) || result.prunePlannedBytes !== void 0 && !count(result.prunePlannedBytes))) throw new Error("Invalid agent-outputs prune report");
       if (exitCode !== 0 && !report.error) throw new Error(`${label} child exited with ${exitCode}`);
       const failure = result.status === "failed" || result.reason === "upload-failed" || !!report.error;
       const failures = failure ? { [domain]: result.reason ?? "archive-failed" } : void 0;
@@ -151,6 +177,12 @@ function createArchiveService(host, spec) {
       }
       const summary = {
         ...domain === "codex-sessions" ? { homes, removedDirectories } : {},
+        ...domain === "agent-outputs" && (result.pruned !== void 0 || result.prunePlanned !== void 0) ? { pruned: {
+          count: result.prunedCount ?? result.pruned?.length ?? 0,
+          bytes: result.prunedBytes ?? 0,
+          planned: result.prunePlanned?.length ?? 0,
+          plannedBytes: result.prunePlannedBytes ?? 0
+        } } : {},
         freedBytes: report.freedBytes,
         deleted: result.deletedCount ?? result.deleted.length,
         skipped: !failure && result.reason ? { [domain]: result.reason } : {},
@@ -174,7 +206,7 @@ function createArchiveService(host, spec) {
         }
       }
       if (failures) logError(`Archive failed: ${failures[domain]}`);
-      console.info(`[${domain}] source=${options.source} freed=${(summary.freedBytes / 1e9).toFixed(2)}GB deleted=${summary.deleted} prefix=${summary.archive?.prefix ?? "-"} failed=${failures?.[domain] ?? "-"} skipped=${summary.skipped[domain] ?? "-"} available ${summary.availableBefore} \u2192 ${summary.availableAfter}`);
+      console.info(`[${domain}] source=${options.source} freed=${(summary.freedBytes / 1e9).toFixed(2)}GB deleted=${summary.deleted}${summary.pruned ? ` pruned=${summary.pruned.count}/${(summary.pruned.bytes / 1e9).toFixed(2)}GB` : ""} prefix=${summary.archive?.prefix ?? "-"} failed=${failures?.[domain] ?? "-"} skipped=${summary.skipped[domain] ?? "-"} available ${summary.availableBefore} \u2192 ${summary.availableAfter}`);
       return summary;
     };
     try {
@@ -183,6 +215,30 @@ function createArchiveService(host, spec) {
       logError(error);
       return null;
     }
+  }
+  function updateSkip(options) {
+    let available = 0;
+    try {
+      const stats = (0, import_node_fs.statfsSync)(host.dataPath());
+      available = stats.bavail * stats.bsize;
+    } catch {
+    }
+    return {
+      ...domain === "codex-sessions" ? { homes: [], removedDirectories: [] } : {},
+      freedBytes: 0,
+      deleted: 0,
+      skipped: { [domain]: "updater-busy" },
+      availableBefore: available,
+      availableAfter: available,
+      dryRun: !!options.dryRun,
+      reportPath: null,
+      planned: 0,
+      plannedBytes: 0,
+      kept: 0,
+      deferred: 0,
+      failed: 0,
+      archive: null
+    };
   }
   let inFlight = null;
   async function run(options) {
@@ -206,7 +262,7 @@ function createArchiveService(host, spec) {
     } catch (error) {
       if (!host.isUpdateAdmissionError(error) || options.source === "host") throw error;
       logError("skipped: update in progress");
-      return null;
+      return updateSkip(options);
     }
   }
   async function stopForUpdate() {
@@ -234,6 +290,7 @@ function createCodexSessionsService(host, script, profile = () => ({})) {
   const service = createArchiveService(host, {
     domain: "codex-sessions",
     script,
+    homes: true,
     profileArgs: () => profileArgs({ hostLabel: profile().hostLabel })
   });
   return { ...service, run: service.run };

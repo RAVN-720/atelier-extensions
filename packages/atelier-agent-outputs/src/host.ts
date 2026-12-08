@@ -22,6 +22,8 @@ export interface AgentOutputsSummary extends ArtifactPruneSummary {
   kept: number
   deferred: number
   failed: number
+  /** Marker-proven capture directories deleted without archive; bytes are also in freedBytes. */
+  pruned?: { count: number; bytes: number; planned: number; plannedBytes: number }
   /** Where this run's archive went; null when nothing was uploaded. */
   archive: { bucket: string; prefix: string; objectName: string; bytes: number } | null
 }

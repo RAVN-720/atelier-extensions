@@ -164,30 +164,44 @@ export async function runArchiveJob(spec, options, injected = {}) {
     context = { options, deps, refs, report, result, root, typedRoot, started, keep, prepared }
     report.availableBefore = report.availableAfter = freeBytes(deps.statfs, data)
 
-    let client, config
+    // Preparation may yield, but the returned read/validation must run in the
+    // caller's synchronous deletion section (including for local SQLite refs).
+    async function freshRefs() {
+      const preparedRefs = reader && spec.prepareLocalRefs ? await spec.prepareLocalRefs({ deps }) : undefined
+      const remote = reader ? undefined : await deps.refreshRefs()
+      return () => {
+        const fresh = reader ? spec.localRefs({ reader, deps, data, preparedRefs }) : remote
+        if (spec.validateRefs(fresh, data, deps.now())) throw new Error('Invalid refreshed references')
+        return fresh
+      }
+    }
+    let client, config, archiveBlocked
     if (!options.dryRun) {
       mkdirSync(retention, { recursive: true, mode: 0o700 })
       if (!lstatSync(retention).isDirectory()) throw new Error('Report directory is not a directory')
       lock = deps.lock(join(retention, spec.lockName))
       if (!lock) { result.reason = 'already-running'; return report }
-      try { accessSync(deps.zstd, constants.X_OK) } catch { result.reason = 'zstd-missing'; return report }
-      try { config = deps.loadConfig(); client = deps.client || createB2Client() } catch (error) { result.reason = 'b2-config-invalid'; log(errorText(error)); return report }
-      // An earlier run stopped mid-upload or mid-delete. Its sources that still
-      // exist are archived again under a new prefix; an unfinished large file
-      // is canceled so it stops costing storage.
-      journal = join(retention, spec.journalName); deletions = join(retention, spec.deletionsName)
-      if (lexicalExists(journal)) {
-        let previous = null
-        try { previous = JSON.parse(readFileSync(journal, 'utf8')) } catch {}
-        result.recovered = { state: previous?.state ?? 'unknown', prefix: previous?.prefix ?? null }
-        if (previous?.state === 'uploading' && typeof previous.fileId === 'string') {
-          try { await client.cancelLargeFile(previous.fileId); result.recovered.canceled = true }
-          catch (error) { result.recovered.canceled = false; log(`cancel of unfinished upload failed: ${errorText(error)}`) }
+      try { accessSync(deps.zstd, constants.X_OK) } catch { archiveBlocked = 'zstd-missing' }
+      if (!archiveBlocked) try { config = deps.loadConfig(); client = deps.client || createB2Client() } catch (error) { archiveBlocked = 'b2-config-invalid'; log(errorText(error)) }
+      if (archiveBlocked && !spec.prune) { result.reason = archiveBlocked; return report }
+      if (!archiveBlocked) {
+        // An earlier run stopped mid-upload or mid-delete. Its sources that still
+        // exist are archived again under a new prefix; an unfinished large file
+        // is canceled so it stops costing storage.
+        journal = join(retention, spec.journalName); deletions = join(retention, spec.deletionsName)
+        if (lexicalExists(journal)) {
+          let previous = null
+          try { previous = JSON.parse(readFileSync(journal, 'utf8')) } catch {}
+          result.recovered = { state: previous?.state ?? 'unknown', prefix: previous?.prefix ?? null }
+          if (previous?.state === 'uploading' && typeof previous.fileId === 'string') {
+            try { await client.cancelLargeFile(previous.fileId); result.recovered.canceled = true }
+            catch (error) { result.recovered.canceled = false; log(`cancel of unfinished upload failed: ${errorText(error)}`) }
+          }
+          if (previous?.state === 'uploaded') Object.assign(result.recovered, recordInterruptedDeletions(spec, data, root, previous, deletions))
+          removeFile(journal)
         }
-        if (previous?.state === 'uploaded') Object.assign(result.recovered, recordInterruptedDeletions(spec, data, root, previous, deletions))
-        removeFile(journal)
+        removeFile(deletions)
       }
-      removeFile(deletions)
     }
 
     let scan
@@ -198,6 +212,10 @@ export async function runArchiveJob(spec, options, injected = {}) {
     }
     try { await refreshScan() } catch { result.reason = 'process-scan-failed'; return report }
     const entryPaths = name => ({ path: join(root, name), typedPath: resolve(typedRoot, name) })
+
+    if (spec.prune && !spec.pruneDisableNames.some(name => lexicalExists(join(retention, name))))
+      await spec.prune({ ...context, scan, entryPaths, refreshScan, getScan: () => scan, freshRefs })
+    if (archiveBlocked) { result.reason = archiveBlocked; return report }
 
     const candidates = spec.collect({ ...context, scan, entryPaths })
     candidates.sort((a, b) => a.newest - b.newest || a.name.localeCompare(b.name))
@@ -262,11 +280,7 @@ export async function runArchiveJob(spec, options, injected = {}) {
       if (!unchanged.length) continue
       let fresh
       try {
-        if (reader) {
-          const preparedRefs = spec.prepareLocalRefs ? await spec.prepareLocalRefs({ deps }) : undefined
-          fresh = spec.localRefs({ reader, deps, data, preparedRefs })
-        } else fresh = await deps.refreshRefs()
-        if (spec.validateRefs(fresh, data, deps.now())) throw new Error('Invalid refreshed references')
+        fresh = (await freshRefs())()
       } catch (error) {
         result.reason = 'refs-refresh-failed'; log(`reference refresh failed: ${errorText(error)}`)
         for (const rest of [...unchanged, ...chunks.slice(index + 1).flat()]) keep(rest, 'refs-refresh-failed')
@@ -301,7 +315,7 @@ export async function runArchiveJob(spec, options, injected = {}) {
     result.deletedCount = result.deleted.length
     if (!options?.dryRun && data && !report.disabled) try {
       writeRetentionReport(data, report, { latestName: spec.latestName, domainTag: spec.domain,
-        extra: { archive: result.archive && { prefix: result.archive.prefix, objectName: result.archive.objectName, bytes: result.archive.bytes, sha256: result.archive.sha256 },
+        extra: { ...(spec.prune ? { pruned: (result.pruned || []).slice(0, 200).map(({ path, bytes }) => ({ path, bytes })), prunedCount: result.prunedCount ?? 0, prunedBytes: result.prunedBytes ?? 0 } : {}), archive: result.archive && { prefix: result.archive.prefix, objectName: result.archive.objectName, bytes: result.archive.bytes, sha256: result.archive.sha256 },
           archived: result.deleted.map(({ name, bytes }) => ({ name, bytes })), partial: result.partial.map(({ name, bytes }) => ({ name, bytes })) } })
       // The history now holds this run's deletions; until then the journal
       // lets the next run record them.
