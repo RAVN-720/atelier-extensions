@@ -591,6 +591,8 @@ export class PageEdits {
     const drawio = this.drawios.get(blockId), file = drawioOf(xml)
     if (!drawio || file === null) return false
     for (const key of drawioMoved(drawio.local ?? drawio.base, file)) drawio.changed.add(key)
+    // The file replaces the whole diagram, a held one with it.
+    drawio.held = drawio.heldFrom = null
     if (drawio.ready) this.load(drawio, file)
     // An editor that loads the imported file merges newer versions into it from the saved file.
     drawio.shownFrom = drawio.base

@@ -836,13 +836,14 @@ describe('draw.io editor', () => {
     }, 40_000)
 
     const overPages = (xml: string) => xml.replace('</mxfile>', `${Array.from({ length: 40 }, (_, n) => blankPage(n)).join('')}</mxfile>`)
-    it.each<[string, 'opened again' | 'reloaded' | 'kept open', boolean]>([
-      ['opened again', 'opened again', false],
-      ['reloaded', 'reloaded', false],
-      ['opened again, with a newer version arriving while it is held', 'opened again', true],
-      ['reloaded, with a newer version arriving while it is held', 'reloaded', true],
-      ['kept open, with a newer version the editor fails to merge', 'kept open', true]
-    ])('a file over a limit, %s, stays held; corrected, it is saved on the newest version and later changes are too', async (_name, how, newer) => {
+    it.each<[string, 'opened again' | 'reloaded' | 'kept open', boolean, 'in the editor' | 'by importing a file']>([
+      ['opened again', 'opened again', false, 'in the editor'],
+      ['reloaded', 'reloaded', false, 'in the editor'],
+      ['reloaded, corrected by importing a file', 'reloaded', false, 'by importing a file'],
+      ['opened again, with a newer version arriving while it is held', 'opened again', true, 'in the editor'],
+      ['reloaded, with a newer version arriving while it is held', 'reloaded', true, 'in the editor'],
+      ['kept open, with a newer version the editor fails to merge', 'kept open', true, 'in the editor']
+    ])('a file over a limit, %s, stays held; corrected, it is saved on the newest version and later changes are too', async (_name, how, newer, fix) => {
       const daemon = blocksDaemon(FIXTURE_PAGES)
       const before = hostWindow(), first = await editor(daemon)
       first.drawio.held = overPages(first.drawio.held)
@@ -865,9 +866,16 @@ describe('draw.io editor', () => {
         expect(drawioEdits(daemon)).toHaveLength(0)
         drawio.failMerge = false
       }
-      // The person deletes the extra pages and changes a cell: the file can be saved again.
-      drawio.held = normalizeDrawio(DRAWIO_XML).replace('value="開始"', 'value="開始（改）"')
-      await drawio.tell({ event: 'autosave', xml: drawio.held })
+      // The person deletes the extra pages and changes a cell (or imports a file made so): the file can be saved again.
+      const corrected = normalizeDrawio(DRAWIO_XML).replace('value="開始"', 'value="開始（改）"')
+      if (fix === 'by importing a file') {
+        const picked = Object.assign(new File([corrected], 'fixed.drawio'), { text: async () => corrected })
+        await act(async () => { fireEvent.change(document.querySelector('input[type="file"]')!, { target: { files: [picked] } }) })
+        await waitFor(() => expect(drawio.loads().at(-1)?.xml).toContain('開始（改）'))
+      } else {
+        drawio.held = corrected
+        await drawio.tell({ event: 'autosave', xml: drawio.held })
+      }
       expect(screen.queryByRole('alert')).toBeNull()
       const rev = newer ? 5 : 4
       expect(await screen.findByText(`已儲存 · 第 ${rev} 版`, undefined, { timeout: SAVE_AFTER_MS + 2000 })).toBeVisible()
