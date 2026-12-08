@@ -167,8 +167,21 @@ class Drawio {
   local: string | null = null
   /** What the editor holds when it is no file the page can take (unreadable, over a limit); `failure` says why. */
   held: string | null = null
-  /** The draft last written to the device's storage (null: none); undefined until this device wrote one. */
-  kept: string | null | undefined = undefined
+  /** The saved file a held draft of a closed view was made on; null when the held file is on `base`. */
+  heldFrom: string | null = null
+  /** This view's own draft is kept under its own key, so a draft of another view is never overwritten or cleared. */
+  readonly session = crypto.randomUUID()
+  /** The draft this view should keep in the device's storage, and the one storage confirmed (null: none). */
+  keep: string | null = null
+  kept: string | null = null
+  persisting = false
+  /** Storage refused the draft: the unsaved changes are only in this view until a retry keeps them. */
+  keepFailure: WriteFailure | null = null
+  /** Drafts of closed views taken over, not laid onto the file yet; and those laid on, still to be removed from storage. */
+  pending: [string, string][] = []
+  absorbed: string[] = []
+  /** Settles once the drafts of closed views were taken over; the editor loads the file after that. */
+  adopted: Promise<void> = Promise.resolve()
   /** The pages and cells changed since the last handover. */
   changed = new Set<string>()
   timer: ReturnType<typeof setTimeout> | null = null
@@ -198,7 +211,8 @@ class Drawio {
   }
   project(): DrawioSession {
     const draft = this.held ?? this.local
-    return this.view = { xml: draft ?? this.base, rev: this.baseRev, saving: this.saving || !!draft, unsaved: !!this.failure && draft !== null, unsent: this.changed.size, sending: this.sending, sent: this.sent, update: this.update, notice: this.notice, failure: this.failure, holder: this.holder }
+    const failure = draft !== null && this.keepFailure ? this.keepFailure : this.failure
+    return this.view = { xml: draft ?? this.base, rev: this.baseRev, saving: this.saving || !!draft, unsaved: !!failure && draft !== null, unsent: this.changed.size, sending: this.sending, sent: this.sent, update: this.update, notice: this.notice, failure, holder: this.holder }
   }
 }
 
@@ -215,9 +229,8 @@ export class PageEdits {
   private readonly diagrams = new Map<string, Diagram>()
   private readonly drawios = new Map<string, Drawio>()
   private readonly failures = new Map<string, WriteFailure>()
-  /** The package's device drafts, read once: draw.io files not saved before the view was reloaded. */
-  private drafts: Promise<Record<string, string>> | null = null
-  private draftWrites: Promise<unknown> = Promise.resolve()
+  /** This view's window in the device's drafts: its drafts are its own while it is open. */
+  private window: Promise<string> | null = null
   /** The newest revision a write of this device was answered with. */
   private ackRev = 0
   version = 0
@@ -490,8 +503,7 @@ export class PageEdits {
     if (!drawio) {
       const made = drawio = new Drawio(block, rev)
       this.drawios.set(block.id, made)
-      this.drafts ??= Promise.resolve().then(() => bridge.getDrafts()).then((value: unknown) => value && typeof value === 'object' ? value as Record<string, string> : {}, () => ({}))
-      void this.drafts.then(drafts => this.recover(made, drafts[this.draftKey(block.id)]))
+      made.adopted = this.adopt(made)
     }
     return drawio.view
   }
@@ -515,15 +527,18 @@ export class PageEdits {
     drawio.project()
     this.changed()
   }
-  /** The holder's editor started: it loads the file with this device's unsaved changes. */
-  drawioReady(blockId: string, port: DrawioPort) {
+  /** The holder's editor started: once the drafts of closed views are taken over, it loads the file with this device's unsaved changes. */
+  async drawioReady(blockId: string, port: DrawioPort) {
     const drawio = this.drawios.get(blockId)
     if (!drawio || drawio.holder !== port) return
+    await drawio.adopted
+    if (drawio.holder !== port) return
     drawio.ready = port
     this.load(drawio, drawio.held ?? drawio.local ?? drawio.base)
   }
+  /** The editor loads `xml`; what it holds is compared with the last file the page can take, never a held one. */
   private load(drawio: Drawio, xml: string) {
-    drawio.shown = drawio.known = xml
+    drawio.shown = drawio.known = xml === drawio.held ? drawio.local ?? drawio.base : xml
     drawio.shownFrom = drawio.base
     drawio.merging = false
     drawio.ready?.load(xml)
@@ -536,13 +551,18 @@ export class PageEdits {
     if (file === null) return this.hold(drawio, xml)
     if (file === drawio.known) {
       // Undone back to what was last taken: nothing is held any more.
-      if (drawio.held !== null) { drawio.held = null; drawio.failure = null; this.keepDrawio(drawio); drawio.project(); this.changed() }
+      if (drawio.held !== null) { drawio.held = drawio.heldFrom = null; drawio.failure = null; this.keepDrawio(drawio); drawio.project(); this.changed(); this.absorb(drawio) }
       return
     }
-    drawio.held = null
-    for (const key of drawioMoved(drawio.known, file)) drawio.changed.add(key)
+    // A held draft of a closed view, corrected: laid onto the saved file it was not made on.
+    const from = drawio.heldFrom
+    const next = from === null || from === drawio.base ? file : mergeDrawio(from, file, drawio.base)
+    for (const key of drawioMoved(drawio.known, next)) drawio.changed.add(key)
     drawio.known = file
-    this.drawioChanged(blockId, drawio, file)
+    drawio.held = drawio.heldFrom = null
+    if (next !== file) this.load(drawio, next)
+    this.drawioChanged(blockId, drawio, next)
+    this.absorb(drawio)
   }
   /** A `.drawio` file chosen by the person (compressed pages already expanded) becomes the diagram. */
   importDrawio(blockId: string, xml: string): boolean {
@@ -665,6 +685,7 @@ export class PageEdits {
         this.keepDrawio(drawio)
         drawio.project()
         this.changed()
+        this.absorb(drawio)
       }
     })
   }
@@ -673,42 +694,93 @@ export class PageEdits {
     const drawio = this.drawios.get(blockId)
     if (!drawio || drawio.saving) return
     if (drawio.timer) { clearTimeout(drawio.timer); drawio.timer = null }
-    drawio.local = drawio.held = null
+    drawio.local = drawio.held = drawio.heldFrom = null
     drawio.failure = null
     drawio.changed.clear()
     this.load(drawio, drawio.base)
     this.keepDrawio(drawio)
     drawio.project()
     this.changed()
+    this.absorb(drawio)
   }
-  private draftKey(blockId: string) { return `drawio:${this.canvasId}/${blockId}` }
-  /** What this device has not saved is kept in its storage, so a reload of the view finds it again. */
+  /** Drafts of one diagram, by view: `prefix + window + '/' + session`, the form the host takes over from closed views. */
+  private draftPrefix(blockId: string) { return `drawio:${encodeURIComponent(this.canvasId)}/${encodeURIComponent(blockId)}/` }
+  /** What this view has not saved is kept in the device's storage under its own key, so a reload finds it and another view's draft stays. */
   private keepDrawio(drawio: Drawio) {
     const xml = drawio.held ?? drawio.local
-    const value = xml === null ? null : JSON.stringify({ baseRev: drawio.baseRev, base: drawio.base, xml })
-    // Nothing kept and nothing to keep: a draft from before a reload stays until it is recovered.
-    if (value === drawio.kept || (value === null && drawio.kept === undefined)) return
-    drawio.kept = value
-    const key = this.draftKey(drawio.id)
-    this.draftWrites = this.draftWrites.then(() => bridge.setDrafts({ [key]: value })).catch(() => {})
+    drawio.keep = xml === null ? null : JSON.stringify({ baseRev: drawio.baseRev, base: drawio.held !== null ? drawio.heldFrom ?? drawio.base : drawio.base, xml })
+    void this.persist(drawio)
   }
-  /** A draft kept before a reload comes back: laid onto the saved file as the person's side, then saved; one that cannot be saved is held again. */
-  private recover(drawio: Drawio, raw: string | undefined) {
-    if (!raw || drawio.kept !== undefined || drawio.local !== null || drawio.held !== null) return
-    let stored: { base?: unknown; xml?: unknown }
-    try { stored = JSON.parse(raw) } catch { return }
-    if (typeof stored.xml !== 'string' || typeof stored.base !== 'string') return
-    drawio.kept = raw
-    const file = drawioOf(stored.xml), from = drawioOf(stored.base)
-    if (file === null) {
-      if (drawio.ready) this.load(drawio, stored.xml)
-      return this.hold(drawio, stored.xml)
+  /**
+   * Writes the draft until storage holds the newest one, removing the drafts of closed views it took in with
+   * the same write. Only a confirmed write counts as kept; a refused one is shown, and a retry (or the next
+   * change) writes again.
+   */
+  private async persist(drawio: Drawio) {
+    if (drawio.persisting) return
+    drawio.persisting = true
+    const before = drawio.keepFailure
+    try {
+      while (drawio.keep !== drawio.kept || drawio.absorbed.length) {
+        const value = drawio.keep, gone = [...drawio.absorbed]
+        this.window ??= Promise.resolve().then(() => bridge.draftWindow()).then((window: { id: string }) => window.id)
+        const key = this.draftPrefix(drawio.id) + await this.window.catch(error => { this.window = null; throw error }) + '/' + drawio.session
+        await bridge.setDrafts({ ...Object.fromEntries(gone.map(name => [name, null])), [key]: value })
+        drawio.kept = value
+        drawio.absorbed = drawio.absorbed.filter(name => !gone.includes(name))
+      }
+      drawio.keepFailure = null
+    } catch (error) {
+      const retry = drawio.failure?.retry
+      drawio.keepFailure = {
+        message: `這台裝置沒有存下還沒儲存的改動（${error instanceof Error ? error.message : String(error)}），重新整理前請再試一次。`,
+        retry: () => { void this.persist(drawio); retry?.() }
+      }
+    } finally {
+      drawio.persisting = false
+      if (drawio.keepFailure !== before) { drawio.project(); this.changed() }
     }
-    const local = from === null || from === drawio.base ? file : mergeDrawio(from, file, drawio.base)
-    for (const key of drawioMoved(drawio.base, local)) drawio.changed.add(key)
-    if (drawio.ready) this.load(drawio, local)
-    drawio.known = local
-    this.drawioChanged(drawio.id, drawio, local)
+  }
+  /** Takes over the drafts closed views left of this diagram; a draft of a view still open stays that view's. */
+  private async adopt(drawio: Drawio) {
+    try {
+      const found: unknown = await bridge.takeDrafts(this.draftPrefix(drawio.id))
+      if (found && typeof found === 'object') for (const [key, raw] of Object.entries(found)) if (typeof raw === 'string') drawio.pending.push([key, raw])
+    } catch { /* Not taken over: the drafts stay in storage for the next view. */ }
+    this.absorb(drawio)
+  }
+  /**
+   * Lays the drafts taken over onto the file one by one, as the person's side, then saves. One that cannot be
+   * saved is held once nothing else here is unsaved; the others wait until it is corrected or discarded.
+   */
+  private absorb(drawio: Drawio) {
+    let took = false
+    while (drawio.held === null && drawio.pending.length) {
+      const [key, raw] = drawio.pending[0]
+      let stored: { base?: unknown; xml?: unknown } | null = null
+      try { stored = JSON.parse(raw) } catch { /* unreadable: dropped below */ }
+      const xml = stored?.xml, from = typeof stored?.base === 'string' ? drawioOf(stored.base) : null
+      const file = typeof xml === 'string' ? drawioOf(xml) : null
+      if (typeof xml === 'string' && file === null && drawio.local !== null) break
+      drawio.pending.shift()
+      drawio.absorbed.push(key)
+      took = true
+      if (typeof xml !== 'string') continue
+      if (file === null) {
+        drawio.heldFrom = from
+        this.hold(drawio, xml)
+        if (drawio.ready) this.load(drawio, xml)
+        return
+      }
+      const now = drawio.local ?? drawio.base
+      const next = from === now ? file : mergeDrawio(from ?? drawio.base, file, now)
+      if (next === now) continue
+      for (const moved of drawioMoved(now, next)) drawio.changed.add(moved)
+      if (drawio.ready) this.load(drawio, next)
+      drawio.known = next
+      this.drawioChanged(drawio.id, drawio, next)
+    }
+    if (took) this.keepDrawio(drawio)
   }
   /** Moves a draw.io diagram onto the newest read. True when it moved. */
   private bringIn(blockId: string, drawio: Drawio): boolean {

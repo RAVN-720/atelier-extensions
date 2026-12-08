@@ -33,15 +33,16 @@ function DrawioFrame({ url, blockId, edits, port, sender, title, onEscape }: { u
       if (!frame.current || event.source !== frame.current.contentWindow || typeof event.data !== 'string') return
       let message: { event?: string; xml?: unknown; error?: unknown }
       try { message = JSON.parse(event.data) } catch { return }
+      // One message that fails to be handled does not stop the ones after it.
       queue = queue.then(async () => {
-        if (message.event === 'init') edits.drawioReady(blockId, port)
+        if (message.event === 'init') await edits.drawioReady(blockId, port)
         else if (message.event === 'autosave' && typeof message.xml === 'string') {
           // A file that cannot be expanded still reaches the session, which keeps it and says it is not saved.
           const raw = message.xml
           edits.drawioAutosave(blockId, port, await expandedDrawio(raw).catch(() => raw))
         } else if (message.event === 'merge') edits.drawioMerged(blockId, port, !!message.error)
         else if (message.event === 'atelier-escape') escape.current?.()
-      })
+      }).catch(() => {})
     }
     window.addEventListener('message', onMessage)
     return () => { window.removeEventListener('message', onMessage); sender.current = null }

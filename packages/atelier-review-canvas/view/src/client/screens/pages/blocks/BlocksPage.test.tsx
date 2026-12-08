@@ -12,6 +12,7 @@ import { fakeDrawio } from '../../../../../drawio-fake'
 import { setDrawioUrl } from './drawio-url'
 import { normalizeDrawio, parseDrawio } from '../../../../shared/drawio-xml'
 import { deflateRawSync } from 'node:zlib'
+import { createViewDrafts, readViewDrafts } from '@atelier-host/src/client/extension-view-drafts'
 
 let width = 1000
 beforeEach(() => {
@@ -566,29 +567,155 @@ describe('draw.io editor', () => {
     expect(arch(daemon.doc('drawio')).xml).toContain('開始（改）')
   })
 
-  it('a change not saved before the view reloads comes back from the device, merged with a newer version, and is saved', async () => {
-    const drafts = new Map<string, string>()
-    vi.stubGlobal('atelierView', { ...(globalThis as any).atelierView, getDrafts: async () => Object.fromEntries(drafts),
-      setDrafts: async (rows: Record<string, string | null>) => { for (const [key, value] of Object.entries(rows)) if (value === null) drafts.delete(key); else drafts.set(key, value) } })
-    const daemon = blocksDaemon(FIXTURE_PAGES)
-    let down = true
-    daemon.hooks.before = path => path === 'taskPage.edit' && down ? Promise.reject(new Error('connect ECONNREFUSED')) : undefined
-    const before = await editor(daemon)
-    await before.drawio.change('value="開始"', 'value="開始（改）"')
-    await waitFor(() => expect(drafts.size).toBe(1))
-    // The view reloads (nothing kept in memory); meanwhile the agent wrote a newer version and the host is back.
-    before.view.unmount()
-    resetCanvasStoresForTests()
-    daemon.agentWrite('drawio', doc => { arch(doc).xml = addBox(arch(doc).xml) })
-    down = false
-    const { drawio } = await editor(daemon)
-    await waitFor(() => expect(drawio.loads().at(-1)?.xml).toContain('開始（改）'))
-    expect(drawio.loads().at(-1)?.xml).toContain('agent-box')
-    expect(await screen.findByText('已儲存 · 第 5 版', undefined, { timeout: SAVE_AFTER_MS + 2000 })).toBeVisible()
-    const stored = arch(daemon.doc('drawio')).xml
-    expect(stored).toContain('開始（改）')
-    expect(stored).toContain('agent-box')
-    await waitFor(() => expect(drafts.size).toBe(0))
+  describe('drafts on the device', () => {
+    // The host's drafts for this view: each window keeps its drafts under its own id while it is open.
+    const held = new Set<string>(), tails = new Map<string, Promise<unknown>>()
+    const windows: ReturnType<typeof createViewDrafts>[] = []
+    beforeEach(() => {
+      localStorage.clear(); held.clear(); tails.clear()
+      Object.defineProperty(navigator, 'locks', { configurable: true, value: {
+        query: async () => ({ held: [...held].map(name => ({ name })) }),
+        request: (name: string, call: () => unknown) => {
+          const promise = (tails.get(name) ?? Promise.resolve()).catch(() => {}).then(async () => { held.add(name); try { return await call() } finally { held.delete(name) } })
+          tails.set(name, promise)
+          return promise
+        }
+      } })
+    })
+    afterEach(() => { for (const window of windows.splice(0)) window.dispose(); delete (navigator as any).locks })
+    /** The view opens in a window of its own (a reload is a new window); the page reads everything anew. */
+    function hostWindow() {
+      const host = createViewDrafts('atelier-review-canvas', 'https://host', () => {})
+      windows.push(host)
+      vi.stubGlobal('atelierView', { ...(globalThis as any).atelierView,
+        getDrafts: () => host.receive('draft-read', undefined), setDrafts: (changes: unknown) => host.receive('draft-write', changes),
+        draftWindow: () => host.receive('draft-window', undefined), takeDrafts: (prefix: string) => host.receive('draft-take', prefix) })
+      return host
+    }
+    const closed = async (view: { unmount(): void }, host?: ReturnType<typeof createViewDrafts>) => {
+      view.unmount(); resetCanvasStoresForTests(); host?.dispose()
+      await act(() => new Promise(resolve => setTimeout(resolve, 0)))
+    }
+    const stored = () => Object.values(readViewDrafts('atelier-review-canvas', 'https://host')).map(raw => JSON.parse(raw).xml as string)
+    const hostDown = (daemon: ReturnType<typeof blocksDaemon>) => {
+      const state = { down: true }
+      daemon.hooks.before = path => path === 'taskPage.edit' && state.down ? Promise.reject(new Error('connect ECONNREFUSED')) : undefined
+      return state
+    }
+    const failed = () => screen.findByRole('alert', undefined, { timeout: SAVE_AFTER_MS + 8000 })
+
+    it('a change not saved before the view reloads comes back from the device, merged with a newer version, and is saved', async () => {
+      const daemon = blocksDaemon(FIXTURE_PAGES), host = hostDown(daemon)
+      const before = hostWindow(), first = await editor(daemon)
+      await first.drawio.change('value="開始"', 'value="開始（改）"')
+      await waitFor(() => expect(stored()).toHaveLength(1))
+      await failed()
+      await closed(first.view, before)
+      daemon.agentWrite('drawio', doc => { arch(doc).xml = addBox(arch(doc).xml) })
+      host.down = false
+      hostWindow()
+      const { drawio } = await editor(daemon)
+      expect(drawio.loads()).toHaveLength(1)
+      expect(drawio.loads()[0].xml).toContain('開始（改）')
+      expect(drawio.loads()[0].xml).toContain('agent-box')
+      expect(await screen.findByText('已儲存 · 第 5 版', undefined, { timeout: SAVE_AFTER_MS + 2000 })).toBeVisible()
+      const saved = arch(daemon.doc('drawio')).xml
+      expect(saved).toContain('開始（改）')
+      expect(saved).toContain('agent-box')
+      await waitFor(() => expect(stored()).toEqual([]))
+    }, 20_000)
+
+    it('each open view keeps its own draft: another view neither takes it nor clears it by saving or discarding, and a later view merges every draft left', async () => {
+      const daemon = blocksDaemon(FIXTURE_PAGES), host = hostDown(daemon)
+      const a = hostWindow(), first = await editor(daemon)
+      await first.drawio.change('value="開始"', 'value="開始（甲）"')
+      await failed()
+      // The first view's window stays open; a second view opens beside it.
+      await closed(first.view)
+      const b = hostWindow(), second = await editor(daemon)
+      expect(second.drawio.loads()[0].xml).not.toContain('開始（甲）')
+      expect(stored()).toEqual([expect.stringContaining('開始（甲）')])
+      await second.drawio.change('value="版本相符？"', 'value="版本相符？（乙）"')
+      await waitFor(() => expect(stored()).toHaveLength(2))
+      await failed()
+      fireEvent.click(screen.getByRole('button', { name: '改回上次存下的' }))
+      await waitFor(() => expect(stored()).toEqual([expect.stringContaining('開始（甲）')]))
+      host.down = false
+      await second.drawio.change('value="版本相符？"', 'value="版本相符？（丙）"')
+      expect(await screen.findByText('已儲存 · 第 4 版', undefined, { timeout: SAVE_AFTER_MS + 2000 })).toBeVisible()
+      expect(stored()).toEqual([expect.stringContaining('開始（甲）')])
+      host.down = true
+      await second.drawio.change('value="由 agent 維護"', 'value="由 agent 維護（丁）"')
+      await waitFor(() => expect(stored()).toHaveLength(2))
+      await failed()
+      // Both windows close; the next view takes both drafts over and saves them on the newest version.
+      a.dispose()
+      await closed(second.view, b)
+      host.down = false
+      hostWindow()
+      const third = await editor(daemon)
+      for (const change of ['開始（甲）', '版本相符？（丙）', '由 agent 維護（丁）']) expect(third.drawio.loads()[0].xml).toContain(change)
+      expect(await screen.findByText('已儲存 · 第 5 版', undefined, { timeout: SAVE_AFTER_MS + 2000 })).toBeVisible()
+      const saved = arch(daemon.doc('drawio')).xml
+      for (const change of ['開始（甲）', '版本相符？（丙）', '由 agent 維護（丁）']) expect(saved).toContain(change)
+      await waitFor(() => expect(stored()).toEqual([]))
+    }, 40_000)
+
+    it('a draft the device refuses to store is shown as 未儲存 with 再試一次, which stores the same change', async () => {
+      const daemon = blocksDaemon(FIXTURE_PAGES), host = hostDown(daemon)
+      const before = hostWindow()
+      const setItem = Storage.prototype.setItem
+      const full = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, key: string, value: string) {
+        if (key.startsWith('atelier.extensionView.drafts.v1/')) throw new Error('裝置空間已滿')
+        return setItem.call(this, key, value)
+      })
+      const { view, drawio } = await editor(daemon)
+      await drawio.change('value="開始"', 'value="開始（改）"')
+      const alert = await screen.findByRole('alert')
+      expect(alert).toHaveTextContent('這台裝置沒有存下還沒儲存的改動（裝置空間已滿）')
+      expect(screen.getByText('未儲存')).toBeVisible()
+      expect(stored()).toEqual([])
+      // The save fails too; the refused draft still says so first.
+      await rest(); await rest()
+      expect(screen.getByRole('alert')).toHaveTextContent('這台裝置沒有存下')
+      full.mockRestore()
+      fireEvent.click(within(screen.getByRole('alert')).getByRole('button', { name: '再試一次' }))
+      await waitFor(() => expect(stored()).toEqual([expect.stringContaining('開始（改）')]))
+      await waitFor(() => expect(screen.getByRole('alert')).not.toHaveTextContent('這台裝置沒有存下'))
+      expect(screen.getByText('未儲存')).toBeVisible()
+      // What was stored is the change: the next view saves it.
+      await closed(view, before)
+      host.down = false
+      hostWindow()
+      await editor(daemon)
+      expect(await screen.findByText('已儲存 · 第 4 版', undefined, { timeout: SAVE_AFTER_MS + 2000 })).toBeVisible()
+      expect(arch(daemon.doc('drawio')).xml).toContain('開始（改）')
+    }, 30_000)
+
+    const overPages = (xml: string) => xml.replace('</mxfile>', `${Array.from({ length: 40 }, (_, n) => blankPage(n)).join('')}</mxfile>`)
+    it.each([['opened again', false], ['reloaded', true]])('a file over a limit, %s, comes back held; corrected, it is saved and later changes are too', async (_name, reload) => {
+      const daemon = blocksDaemon(FIXTURE_PAGES)
+      const before = hostWindow(), first = await editor(daemon)
+      await first.drawio.tell({ event: 'autosave', xml: overPages(first.drawio.held) })
+      await waitFor(() => expect(stored()).toHaveLength(1))
+      if (reload) { await closed(first.view, before); hostWindow() } else first.view.unmount()
+      const { drawio } = await editor(daemon)
+      expect(drawio.loads().at(-1)?.xml).toContain('頁 39')
+      expect(await screen.findByRole('alert')).toHaveTextContent('這張圖超過 40 頁的上限')
+      expect(screen.getByText('未儲存')).toBeVisible()
+      // The person deletes the extra pages and changes a cell: the file can be saved again.
+      drawio.held = normalizeDrawio(DRAWIO_XML).replace('value="開始"', 'value="開始（改）"')
+      await drawio.tell({ event: 'autosave', xml: drawio.held })
+      expect(screen.queryByRole('alert')).toBeNull()
+      expect(await screen.findByText('已儲存 · 第 4 版', undefined, { timeout: SAVE_AFTER_MS + 2000 })).toBeVisible()
+      await drawio.change('value="版本相符？"', 'value="版本相符？（改）"')
+      expect(await screen.findByText('已儲存 · 第 5 版', undefined, { timeout: SAVE_AFTER_MS + 2000 })).toBeVisible()
+      const saved = arch(daemon.doc('drawio')).xml
+      expect(saved).toContain('開始（改）')
+      expect(saved).toContain('版本相符？（改）')
+      expect(saved).not.toContain('頁 39')
+      await waitFor(() => expect(stored()).toEqual([]))
+    }, 20_000)
   })
 
   it('Esc in the editor closes full screen without reloading the editor', async () => {
