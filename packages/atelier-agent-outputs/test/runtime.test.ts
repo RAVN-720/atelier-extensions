@@ -16,6 +16,7 @@ vi.mock('@atelier-main/db', () => ({ getDb: () => ({ $client: host.db }) }))
 vi.mock('@atelier-main/execution-settings', () => ({ codexAccountHomes: () => host.homes }))
 import { buildCodexSessionsRefs, codexSessionsRefsReader } from '@atelier-main/codex-sessions'
 import { agentOutputsRefsReader, buildAgentOutputsRefs } from '@atelier-main/agent-outputs'
+import { migrateAgentOutputRefs } from '@atelier-main/db/agent-output-refs'
 import { forwardScrubbed } from '@atelier-main/credential-vault-redaction'
 import { retentionDir, writePrivateJson } from '@atelier-main/retention-storage'
 import { UpdateGate, UpdateAdmissionError, UpdatePausedError, UpdateBusyError, updateGate, withAdmissionHandle } from '@atelier-main/update-gate'
@@ -61,7 +62,7 @@ beforeEach(() => {
   host.script = join(directory, 'agent-outputs.mjs')
   writeFileSync(host.script, '// fixture only\n')
   service = createAgentOutputsService(dependencies, host.script)
-  host.db = new Database(':memory:'); host.db.exec(SCHEMA)
+  host.db = new Database(':memory:'); host.db.exec(SCHEMA); migrateAgentOutputRefs(host.db)
   host.output = JSON.stringify(report()) + '\n'; host.error = null
   children.length = 0
   host.fork.mockReset().mockImplementation(() => {
@@ -151,6 +152,26 @@ it('writes private references and launches a bounded child with argument arrays'
   expect(JSON.parse(readFileSync(agentOutputsMarkerPath(), 'utf8'))).toMatchObject({ source: 'host', freedBytes: 8192, prefix: archive.prefix })
 })
 
+it('reports capture pruning separately from archived deletions without counting freed bytes twice', async () => {
+  host.output = JSON.stringify(report({
+    pruned: [{ path: 'theme/captures/base', bytes: 4096 }, { path: 'theme/captures/after', bytes: 2048 }],
+    prunedCount: 2, prunedBytes: 6144, prunePlanned: ['next/captures/base'], prunePlannedBytes: 1024
+  }))
+  await expect(runAgentOutputsArchive({ source: 'host' })).resolves.toMatchObject({
+    freedBytes: 8192, deleted: 1, pruned: { count: 2, bytes: 6144, planned: 1, plannedBytes: 1024 }
+  })
+})
+
+it.each([
+  ...['prunedCount', 'prunedBytes', 'prunePlannedBytes'].flatMap(field => [-1, 0.5, '1'].map(value => ({ field, value }))),
+  ...['pruned', 'prunePlanned'].flatMap(field => [null, {}, '1'].map(value => ({ field, value })))
+])('rejects invalid capture prune accounting $field=$value', async ({ field, value }) => {
+  host.output = JSON.stringify(report({ [field]: value }))
+  await expect(runAgentOutputsArchive({ source: 'host' })).resolves.toBeNull()
+  expect(existsSync(agentOutputsMarkerPath())).toBe(false)
+  expect(host.fork).toHaveBeenCalledOnce()
+})
+
 it.each([false, true])('uses the local source without building or persisting references, dryRun=%s', async dryRun => {
   const readRefs = vi.fn(dependencies.readRefs), writeJson = vi.fn(writePrivateJson), refsSource = vi.fn(localSource)
   service = createAgentOutputsService({ ...dependencies, readRefs, writePrivateJson: writeJson, refsSource }, host.script,
@@ -221,7 +242,7 @@ it.each([
 })
 
 it('rebuilds references only when the database changed, by this connection or another process', () => {
-  host.db!.close(); host.db = new Database(join(directory, 'atelier.db')); host.db.exec(SCHEMA)
+  host.db!.close(); host.db = new Database(join(directory, 'atelier.db')); host.db.exec(SCHEMA); migrateAgentOutputRefs(host.db)
   const other = new Database(join(directory, 'atelier.db'))
   try {
     const read = agentOutputsRefsReader(), segments = () => read().refs.map(ref => ref.segment)
@@ -387,7 +408,7 @@ it('ignores malformed session IDs and fails closed when a Codex reference table 
 })
 
 it('refreshes Codex references after local or external writes and reads managed homes on every snapshot', () => {
-  host.db!.close(); host.db = new Database(join(directory, 'sessions.db')); host.db.exec(SCHEMA); sessionSchema()
+  host.db!.close(); host.db = new Database(join(directory, 'sessions.db')); host.db.exec(SCHEMA); migrateAgentOutputRefs(host.db); sessionSchema()
   const other = new Database(join(directory, 'sessions.db'))
   const originalHomes = host.homes
   try {

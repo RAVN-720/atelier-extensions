@@ -21,6 +21,7 @@ interface ChildReport {
   domains: Record<string, {
     status: 'archived' | 'skipped' | 'failed'; reason?: string; deleted: unknown[]; planned: unknown[]; failed: unknown[]; kept: unknown[]
     deletedCount?: number; keptCount?: number; plannedBytes?: number; deferred?: number
+    pruned?: unknown[]; prunePlanned?: unknown[]; prunedCount?: number; prunedBytes?: number; prunePlannedBytes?: number
     archive: { bucket: string; prefix: string; objectName: string; bytes: number } | null
   }>
 }
@@ -152,6 +153,12 @@ function createArchiveService<Admission extends object, Refs extends AgentOutput
         || (result.keptCount !== undefined && !count(result.keptCount, result.kept.length))
         || (archived != null && (typeof archived.prefix !== 'string' || typeof archived.objectName !== 'string' || !count(archived.bytes)))
         || ![report.availableBefore, report.availableAfter].every(value => Number.isFinite(value) && value >= 0)) throw new Error(`Invalid ${domain} report`)
+      if (domain === 'agent-outputs' && (
+        (result.pruned !== undefined && !Array.isArray(result.pruned))
+        || (result.prunePlanned !== undefined && !Array.isArray(result.prunePlanned))
+        || (result.prunedCount !== undefined && !count(result.prunedCount, result.pruned?.length ?? 0))
+        || (result.prunedBytes !== undefined && !count(result.prunedBytes))
+        || (result.prunePlannedBytes !== undefined && !count(result.prunePlannedBytes)))) throw new Error('Invalid agent-outputs prune report')
       if (exitCode !== 0 && !report.error) throw new Error(`${label} child exited with ${exitCode}`)
       // Older installed scripts reported upload failures as skips.
       const failure = result.status === 'failed' || result.reason === 'upload-failed' || !!report.error
@@ -166,6 +173,10 @@ function createArchiveService<Admission extends object, Refs extends AgentOutput
       }
       const summary: AgentOutputsSummary | CodexSessionsSummary = {
         ...(domain === 'codex-sessions' ? { homes, removedDirectories } : {}),
+        ...(domain === 'agent-outputs' && (result.pruned !== undefined || result.prunePlanned !== undefined) ? { pruned: {
+          count: result.prunedCount ?? result.pruned?.length ?? 0, bytes: result.prunedBytes ?? 0,
+          planned: result.prunePlanned?.length ?? 0, plannedBytes: result.prunePlannedBytes ?? 0
+        } } : {}),
         freedBytes: report.freedBytes, deleted: result.deletedCount ?? result.deleted.length,
         skipped: !failure && result.reason ? { [domain]: result.reason } : {},
         ...(failures ? { failures } : {}),
@@ -180,7 +191,7 @@ function createArchiveService<Admission extends object, Refs extends AgentOutput
         catch (error) { logError(error) }
       }
       if (failures) logError(`Archive failed: ${failures[domain]}`)
-      console.info(`[${domain}] source=${options.source} freed=${(summary.freedBytes / 1e9).toFixed(2)}GB deleted=${summary.deleted} prefix=${summary.archive?.prefix ?? '-'} failed=${failures?.[domain] ?? '-'} skipped=${summary.skipped[domain] ?? '-'} available ${summary.availableBefore} → ${summary.availableAfter}`)
+      console.info(`[${domain}] source=${options.source} freed=${(summary.freedBytes / 1e9).toFixed(2)}GB deleted=${summary.deleted}${summary.pruned ? ` pruned=${summary.pruned.count}/${(summary.pruned.bytes / 1e9).toFixed(2)}GB` : ''} prefix=${summary.archive?.prefix ?? '-'} failed=${failures?.[domain] ?? '-'} skipped=${summary.skipped[domain] ?? '-'} available ${summary.availableBefore} → ${summary.availableAfter}`)
       return summary
     }
     try { return await (handle ? host.withAdmission(handle, work) : work()) }
