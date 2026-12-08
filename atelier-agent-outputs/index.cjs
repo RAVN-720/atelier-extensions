@@ -167,6 +167,7 @@ function createArchiveService(host, spec) {
       const result = report.domains?.[domain];
       const archived = result?.archive;
       if (!Number.isFinite(report.freedBytes) || report.freedBytes < 0 || !result || !["archived", "skipped", "failed"].includes(result.status) || ![result.deleted, result.planned, result.failed, result.kept].every(Array.isArray) || result.deletedCount !== void 0 && !count(result.deletedCount, result.deleted.length) || result.keptCount !== void 0 && !count(result.keptCount, result.kept.length) || archived != null && (typeof archived.prefix !== "string" || typeof archived.objectName !== "string" || !count(archived.bytes)) || ![report.availableBefore, report.availableAfter].every((value) => Number.isFinite(value) && value >= 0)) throw new Error(`Invalid ${domain} report`);
+      if (domain === "agent-outputs" && (result.pruned !== void 0 && !Array.isArray(result.pruned) || result.prunePlanned !== void 0 && !Array.isArray(result.prunePlanned) || result.prunedCount !== void 0 && !count(result.prunedCount, result.pruned?.length ?? 0) || result.prunedBytes !== void 0 && !count(result.prunedBytes) || result.prunePlannedBytes !== void 0 && !count(result.prunePlannedBytes))) throw new Error("Invalid agent-outputs prune report");
       if (exitCode !== 0 && !report.error) throw new Error(`${label} child exited with ${exitCode}`);
       const failure = result.status === "failed" || result.reason === "upload-failed" || !!report.error;
       const failures = failure ? { [domain]: result.reason ?? "archive-failed" } : void 0;
@@ -176,6 +177,12 @@ function createArchiveService(host, spec) {
       }
       const summary = {
         ...domain === "codex-sessions" ? { homes, removedDirectories } : {},
+        ...domain === "agent-outputs" && (result.pruned !== void 0 || result.prunePlanned !== void 0) ? { pruned: {
+          count: result.prunedCount ?? result.pruned?.length ?? 0,
+          bytes: result.prunedBytes ?? 0,
+          planned: result.prunePlanned?.length ?? 0,
+          plannedBytes: result.prunePlannedBytes ?? 0
+        } } : {},
         freedBytes: report.freedBytes,
         deleted: result.deletedCount ?? result.deleted.length,
         skipped: !failure && result.reason ? { [domain]: result.reason } : {},
@@ -199,7 +206,7 @@ function createArchiveService(host, spec) {
         }
       }
       if (failures) logError(`Archive failed: ${failures[domain]}`);
-      console.info(`[${domain}] source=${options.source} freed=${(summary.freedBytes / 1e9).toFixed(2)}GB deleted=${summary.deleted} prefix=${summary.archive?.prefix ?? "-"} failed=${failures?.[domain] ?? "-"} skipped=${summary.skipped[domain] ?? "-"} available ${summary.availableBefore} \u2192 ${summary.availableAfter}`);
+      console.info(`[${domain}] source=${options.source} freed=${(summary.freedBytes / 1e9).toFixed(2)}GB deleted=${summary.deleted}${summary.pruned ? ` pruned=${summary.pruned.count}/${(summary.pruned.bytes / 1e9).toFixed(2)}GB` : ""} prefix=${summary.archive?.prefix ?? "-"} failed=${failures?.[domain] ?? "-"} skipped=${summary.skipped[domain] ?? "-"} available ${summary.availableBefore} \u2192 ${summary.availableAfter}`);
       return summary;
     };
     try {
