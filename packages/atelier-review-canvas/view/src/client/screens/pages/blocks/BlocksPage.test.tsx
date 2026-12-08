@@ -729,6 +729,112 @@ describe('draw.io editor', () => {
       await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
     }, 20_000)
 
+    /** The device refuses to store drafts while `when` says so. */
+    const refuse = (when: () => boolean = () => true) => {
+      const setItem = Storage.prototype.setItem
+      return vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, key: string, value: string) {
+        if (key.startsWith('atelier.extensionView.drafts.v1/') && when()) throw new Error('裝置空間已滿')
+        return setItem.call(this, key, value)
+      })
+    }
+    /** A view's change left on the device by a closed view, while the host was down. */
+    const leftBehind = async (daemon: ReturnType<typeof blocksDaemon>) => {
+      const host = hostDown(daemon)
+      const before = hostWindow(), first = await editor(daemon)
+      await first.drawio.change('value="開始"', 'value="開始（改）"')
+      await waitFor(() => expect(stored()).toHaveLength(1))
+      await failed()
+      await closed(first.view, before)
+      host.down = false
+    }
+
+    it('drafts of closed views the device refuses to hand over stay there as 未儲存 with 再試一次, which takes them onto the newest version and saves them', async () => {
+      const daemon = blocksDaemon(FIXTURE_PAGES)
+      await leftBehind(daemon)
+      const full = refuse()
+      hostWindow()
+      const { drawio, store } = await editor(daemon)
+      const alert = await screen.findByRole('alert')
+      expect(alert).toHaveTextContent('這次沒能接手（裝置空間已滿）')
+      expect(screen.getByText('未儲存')).toBeVisible()
+      // Nothing of this view's own to drop: only a retry is offered.
+      expect(screen.queryByRole('button', { name: '改回上次存下的' })).toBeNull()
+      expect(drawio.loads()[0].xml).toBe(normalizeDrawio(DRAWIO_XML))
+      expect(stored()).toEqual([expect.stringContaining('開始（改）')])
+      // A newer version arrives before the retry: the draft is laid onto it.
+      daemon.agentWrite('drawio', doc => { arch(doc).xml = addBox(arch(doc).xml) })
+      await act(() => store.refresh())
+      await waitFor(() => expect(drawio.held).toContain('agent-box'))
+      full.mockRestore()
+      fireEvent.click(within(alert).getByRole('button', { name: '再試一次' }))
+      expect(await screen.findByText('已儲存 · 第 5 版', undefined, { timeout: SAVE_AFTER_MS + 2000 })).toBeVisible()
+      for (const xml of [drawio.held, arch(daemon.doc('drawio')).xml]) { expect(xml).toContain('開始（改）'); expect(xml).toContain('agent-box') }
+      await waitFor(() => expect(stored()).toEqual([]))
+      expect(screen.queryByRole('alert')).toBeNull()
+    }, 20_000)
+
+    it('a draft taken over whose write the device refuses stays in storage: the next view takes it again and saves it', async () => {
+      const daemon = blocksDaemon(FIXTURE_PAGES)
+      await leftBehind(daemon)
+      const down = hostDown(daemon)
+      // The take is written; the write that keeps the draft as this view's (and removes the source) is refused.
+      let writes = 0
+      const full = refuse(() => ++writes > 1)
+      const later = hostWindow(), { view } = await editor(daemon)
+      expect(await screen.findByRole('alert')).toHaveTextContent('這台裝置沒有存下還沒儲存的改動（裝置空間已滿）')
+      await rest()
+      expect(stored()).toEqual([expect.stringContaining('開始（改）')])
+      full.mockRestore()
+      await closed(view, later)
+      down.down = false
+      hostWindow()
+      await editor(daemon)
+      expect(await screen.findByText('已儲存 · 第 4 版', undefined, { timeout: SAVE_AFTER_MS + 2000 })).toBeVisible()
+      expect(arch(daemon.doc('drawio')).xml).toContain('開始（改）')
+      await waitFor(() => expect(stored()).toEqual([]))
+    }, 30_000)
+
+    const boxes = (tag: string, count: number) => (xml: string) => xml.replace('<mxCell id="note"', `${Array.from({ length: count }, (_, n) => `<mxCell id="${tag}-${n}" vertex="1" parent="1"/>`).join('')}<mxCell id="note"`)
+    it('two drafts that together pass the cell limit are both kept and held, also after a reload; corrected, the result is saved', async () => {
+      const daemon = blocksDaemon(FIXTURE_PAGES), host = hostDown(daemon)
+      const a = hostWindow(), first = await editor(daemon)
+      first.drawio.held = boxes('甲', 2100)(first.drawio.held)
+      await first.drawio.tell({ event: 'autosave', xml: first.drawio.held })
+      await waitFor(() => expect(stored()).toHaveLength(1))
+      await failed()
+      await closed(first.view)
+      const b = hostWindow(), second = await editor(daemon)
+      second.drawio.held = boxes('乙', 2100)(second.drawio.held)
+      await second.drawio.tell({ event: 'autosave', xml: second.drawio.held })
+      await waitFor(() => expect(stored()).toHaveLength(2))
+      await failed()
+      a.dispose()
+      await closed(second.view, b)
+      host.down = false
+      const both = (xml: string) => { expect(xml).toContain('甲-2099'); expect(xml).toContain('乙-2099') }
+      const c = hostWindow(), third = await editor(daemon)
+      expect(await screen.findByRole('alert')).toHaveTextContent('這張圖超過 4000 個圖形的上限')
+      both(third.drawio.held)
+      // Both live on in one draft, which this view wrote before the two were removed.
+      await waitFor(() => expect(stored()).toHaveLength(1))
+      both(stored()[0])
+      await closed(third.view, c)
+      hostWindow()
+      const fourth = await editor(daemon)
+      expect(await screen.findByRole('alert')).toHaveTextContent('這張圖超過 4000 個圖形的上限')
+      both(fourth.drawio.held)
+      expect(daemon.rev('drawio')).toBe(3)
+      // The person deletes half of one draft's boxes: the rest is saved.
+      fourth.drawio.held = fourth.drawio.held.replace(/<mxCell id="乙-(?:1\d{3}|20\d\d)"[^>]*?(?:\/>|><\/mxCell>)/g, '')
+      expect(fourth.drawio.held).not.toContain('乙-2099')
+      await fourth.drawio.tell({ event: 'autosave', xml: fourth.drawio.held })
+      expect(await screen.findByText('已儲存 · 第 4 版', undefined, { timeout: SAVE_AFTER_MS + 2000 })).toBeVisible()
+      const saved = arch(daemon.doc('drawio')).xml
+      for (const kept of ['甲-2099', '乙-999']) expect(saved).toContain(kept)
+      expect(saved).not.toContain('乙-1000')
+      await waitFor(() => expect(stored()).toEqual([]))
+    }, 40_000)
+
     const overPages = (xml: string) => xml.replace('</mxfile>', `${Array.from({ length: 40 }, (_, n) => blankPage(n)).join('')}</mxfile>`)
     it.each<[string, 'opened again' | 'reloaded' | 'kept open', boolean]>([
       ['opened again', 'opened again', false],

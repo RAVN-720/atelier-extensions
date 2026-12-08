@@ -98,7 +98,7 @@ export function DrawioStatus({ edits, blockId, session }: { edits: PageEdits; bl
   return <>
     {session.notice && <p className="bk-dg-notice" role="status">{session.notice}</p>}
     <FailureLine failure={session.failure}/>
-    {session.unsaved && <p className="bk-drawio-discard">
+    {session.unsaved && session.draft && <p className="bk-drawio-discard">
       <button type="button" className="btn bk-small-btn" onClick={() => edits.discardDrawio(blockId)}>改回上次存下的</button>
     </p>}
   </>

@@ -270,6 +270,29 @@ describe('draw.io cards', () => {
     expect((findBlock(blocks.doc('drawio'), 'arch') as { xml: string }).xml).toContain('開始（改）')
   }, 20_000)
 
+  it('when the device refuses to hand over a closed view\'s draft, the card says so; 再試一次 takes it and saves it', async () => {
+    const draft = JSON.stringify({ baseRev: 3, base: normalizeDrawio(DRAWIO_XML), xml: normalizeDrawio(DRAWIO_XML).replace('value="開始"', 'value="開始（改）"') })
+    let refused = true
+    vi.stubGlobal('atelierView', { ...(globalThis as any).atelierView, takeDrafts: async (prefix: string) => {
+      if (refused) throw new Error('裝置空間已滿')
+      return { [`${prefix}w/closed`]: draft }
+    } })
+    const { blocks } = mountCard()
+    await (await inCard()).findByRole('img', { name: '送出流程' })
+    fireEvent.doubleClick(surface(), CARD)
+    await waitFor(() => expect(cardFrame()).toBeTruthy())
+    const drawio = fakeDrawio(cardFrame()!)
+    await drawio.tell({ event: 'init' })
+    const alert = await within(card()).findByRole('alert')
+    expect(alert).toHaveTextContent('這次沒能接手（裝置空間已滿）')
+    expect(within(card()).getByText('未儲存')).toBeVisible()
+    refused = false
+    fireEvent.click(within(alert).getByRole('button', { name: '再試一次' }))
+    expect(await within(card()).findByText('已儲存 · 第 4 版', undefined, { timeout: SAVE_AFTER_MS + 2000 })).toBeVisible()
+    expect(drawio.held).toContain('開始（改）')
+    expect((findBlock(blocks.doc('drawio'), 'arch') as { xml: string }).xml).toContain('開始（改）')
+  }, 20_000)
+
   it.each([
     ['without the bundled editor (the phone)', null, 'arch', async () => (await inCard()).findByRole('img', { name: '送出流程' })],
     ['for a diagram its page no longer has', 'atelier-drawio://app/index.html', 'gone', async () => (await inCard()).findByText('找不到這張 draw.io 圖')]
