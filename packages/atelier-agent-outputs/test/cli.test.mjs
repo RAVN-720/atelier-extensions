@@ -172,15 +172,27 @@ describe('agent outputs archive', () => {
     expect(result.pruneKept).toEqual(paths.map(path => ({ path: path.slice(outputs.length + 1), reason: mode === 'scan' ? 'process-scan-failed' : 'refs-refresh-failed' })))
   })
 
-  it('reads local references without yielding before all capture deletions in the entry', async () => {
+  it.each(['local', 'IPC'])('reads %s references without an extra yield before all capture deletions in the entry', async mode => {
     const paths = [capture(join(outputs, 'a/run-1')), capture(join(outputs, 'a/run-2'))], observations = []
     writeFileSync(join(outputs, 'a/report.md'), 'preserve'); old(join(outputs, 'a/report.md'), 2 * DAY)
     const read = vi.fn(() => {
       if (read.mock.calls.length > 1) queueMicrotask(() => observations.push(paths.map(existsSync)))
       return refs()
     })
-    await run({ refs: undefined, refsSource: {} }, { openRefsSource: () => ({ read, close() {} }) })
-    expect(read).toHaveBeenCalledTimes(2); expect(observations).toEqual([[false, false]])
+    const refreshRefs = vi.fn(() => Promise.resolve().then(() => {
+      // One microtask is the original IPC await; a second wrapper await would
+      // let this observation run before the synchronous deletion section.
+      queueMicrotask(() => queueMicrotask(() => observations.push(paths.map(existsSync))))
+      return refs()
+    }))
+    if (mode === 'local') {
+      await run({ refs: undefined, refsSource: {} }, { openRefsSource: () => ({ read, close() {} }) })
+      expect(read).toHaveBeenCalledTimes(2)
+    } else {
+      await run({}, { refreshRefs })
+      expect(refreshRefs).toHaveBeenCalledOnce()
+    }
+    expect(observations).toEqual([[false, false]])
   })
 
   it.each(['hidden', 'unsafe', 'protected', 'extra protected', 'credential ancestor'])('keeps captures under a %s entry', async mode => {

@@ -164,15 +164,16 @@ export async function runArchiveJob(spec, options, injected = {}) {
     context = { options, deps, refs, report, result, root, typedRoot, started, keep, prepared }
     report.availableBefore = report.availableAfter = freeBytes(deps.statfs, data)
 
-    // Preparation may yield, but the returned read/validation must run in the
-    // caller's synchronous deletion section (including for local SQLite refs).
-    async function freshRefs() {
-      const preparedRefs = reader && spec.prepareLocalRefs ? await spec.prepareLocalRefs({ deps }) : undefined
-      const remote = reader ? undefined : await deps.refreshRefs()
-      return () => {
-        const fresh = reader ? spec.localRefs({ reader, deps, data, preparedRefs }) : remote
-        if (spec.validateRefs(fresh, data, deps.now())) throw new Error('Invalid refreshed references')
-        return fresh
+    // Await only preparation (local) or the original IPC promise. Reading and
+    // validating the answer stays in the caller's synchronous deletion section.
+    function freshRefs() {
+      return {
+        ready: reader ? spec.prepareLocalRefs?.({ deps }) : deps.refreshRefs(),
+        read(answer) {
+          const fresh = reader ? spec.localRefs({ reader, deps, data, preparedRefs: answer }) : answer
+          if (spec.validateRefs(fresh, data, deps.now())) throw new Error('Invalid refreshed references')
+          return fresh
+        }
       }
     }
     let client, config, archiveBlocked
@@ -280,7 +281,8 @@ export async function runArchiveJob(spec, options, injected = {}) {
       if (!unchanged.length) continue
       let fresh
       try {
-        fresh = (await freshRefs())()
+        const refresh = freshRefs()
+        fresh = refresh.read(await refresh.ready)
       } catch (error) {
         result.reason = 'refs-refresh-failed'; log(`reference refresh failed: ${errorText(error)}`)
         for (const rest of [...unchanged, ...chunks.slice(index + 1).flat()]) keep(rest, 'refs-refresh-failed')

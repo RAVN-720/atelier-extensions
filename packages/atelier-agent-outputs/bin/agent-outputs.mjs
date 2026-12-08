@@ -166,7 +166,10 @@ async function pruneCaptures(ctx) {
     try { await refreshScan() } catch { keepRemaining('process-scan-failed'); break }
     if (inUse(entryPaths(name), getScan())) { for (const { path } of captures) keep(path, 'in-use'); continue }
     let fresh
-    try { fresh = (await freshRefs())() } catch { keepRemaining('refs-refresh-failed'); break }
+    try {
+      const refresh = freshRefs()
+      fresh = refresh.read(await refresh.ready)
+    } catch { keepRemaining('refs-refresh-failed'); break }
     // No await after the reference read until all deletions in this entry finish.
     const kinds = referencedNames(fresh.refs, [name]).get(nameKey(name))
     if (kinds) { for (const { path } of captures) keep(path, REF_KINDS.find(kind => kinds.has(kind))); continue }
