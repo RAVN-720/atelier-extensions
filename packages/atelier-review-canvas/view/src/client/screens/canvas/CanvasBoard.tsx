@@ -11,7 +11,7 @@ import { BOARD, boardLayout, boardMarks, commentAnchor, FRAME_LIMITS, hitBoard, 
 import { CallError, type WorkspaceClient } from '../../transport'
 import { findBlock, type DrawioBlock } from '../../../shared/page-blocks'
 import { pageEdits, type PageEdits } from '../pages/blocks/page-edits'
-import { DrawioEditor, savedText } from '../pages/blocks/DrawioBlock'
+import { DrawioEditor, DrawioStatus, savedText } from '../pages/blocks/DrawioBlock'
 import { DrawioPreview } from '../pages/blocks/drawio-preview'
 import { drawioUrl } from '../pages/blocks/drawio-url'
 import { RESULT_LABEL } from './canvas-ui'
@@ -555,8 +555,9 @@ function DrawioCard({ edits, detail, block, title, editing, onEnd }: { edits: Pa
       <button type="button" className="cv-board-drawio-badge" title="結束編輯（Esc）" onClick={onEnd}>編輯中 · Esc 結束</button>
       <span role="status">{savedText(session)}</span>
     </div>
+    <div className="cv-board-drawio-status"><DrawioStatus edits={edits} blockId={block.id} session={session}/></div>
     <div className="cv-board-drawio-stage">
-      <DrawioEditor edits={edits} block={block} session={session} title={title} claim/>
+      <DrawioEditor edits={edits} block={block} session={session} title={title} claim onEscape={onEnd}/>
     </div>
   </div>
 }

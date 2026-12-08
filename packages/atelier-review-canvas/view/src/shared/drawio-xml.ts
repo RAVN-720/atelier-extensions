@@ -15,7 +15,10 @@ export interface DrawioCell { id: string; xml: string }
 export interface DrawioPage { id: string; name: string; attrs: [string, string][]; model: [string, string][]; cells: DrawioCell[] }
 export interface DrawioFile { attrs: [string, string][]; pages: DrawioPage[] }
 
-export class DrawioError extends Error {}
+/** `limit`: the file is readable but holds more than `DRAWIO_LIMITS` allows of it. */
+export class DrawioError extends Error {
+  constructor(message: string, readonly limit?: 'pages' | 'cells') { super(message) }
+}
 
 const NAME = /^[A-Za-z_][\w.:-]*/
 const ENTITIES: Record<string, string> = { lt: '<', gt: '>', amp: '&', quot: '"', apos: "'" }
@@ -102,6 +105,9 @@ function writeXml(node: XmlNode): string {
   return node.children.length ? `<${node.name}${writeAttrs(node.attrs)}>${node.children.map(writeXml).join('')}</${node.name}>` : `<${node.name}${writeAttrs(node.attrs)}/>`
 }
 const attr = (element: XmlElement, key: string): string | undefined => element.attrs.find(([name]) => name === key)?.[1]
+const sameOrder = (a: string[], b: string[]) => a.length === b.length && a.every((id, index) => id === b[index])
+/** The ids `items` shares with `other`, in `items`' order: what a reorder is judged by. */
+const sharedOrder = (items: { id: string }[], other: Set<string>) => items.map(item => item.id).filter(id => other.has(id))
 const elements = (element: XmlElement): XmlElement[] => element.children.filter((child): child is XmlElement => typeof child !== 'string')
 
 /** A bare `<mxGraphModel>` (what some tools save) becomes a one-page file. */
@@ -120,7 +126,7 @@ export function parseDrawio(source: string): DrawioFile {
   const file = fileOf(source)
   const pages = elements(file).filter(child => child.name === 'diagram')
   if (!pages.length) throw new DrawioError('not a draw.io file: it has no <diagram> page')
-  if (pages.length > DRAWIO_LIMITS.pages) throw new DrawioError(`a file holds at most ${DRAWIO_LIMITS.pages} pages`)
+  if (pages.length > DRAWIO_LIMITS.pages) throw new DrawioError(`a file holds at most ${DRAWIO_LIMITS.pages} pages`, 'pages')
   const pageIds = new Set<string>()
   let total = 0
   return { attrs: keep(file.attrs, VOLATILE.file), pages: pages.map((page, index) => {
@@ -140,7 +146,7 @@ export function parseDrawio(source: string): DrawioFile {
       return { id: cellId, xml: writeXml(cell) }
     })
     total += cells.length
-    if (total > DRAWIO_LIMITS.cells) throw new DrawioError(`a file holds at most ${DRAWIO_LIMITS.cells} cells`)
+    if (total > DRAWIO_LIMITS.cells) throw new DrawioError(`a file holds at most ${DRAWIO_LIMITS.cells} cells`, 'cells')
     return { id, name, attrs: page.attrs.some(([key]) => key === 'id') ? page.attrs : inKeyOrder([['id', id], ...page.attrs]), model: keep(model.attrs, VOLATILE.model), cells }
   }) }
 }
@@ -207,7 +213,8 @@ export function outlineDrawio(source: string): DrawioOutline {
 /**
  * What changed between two versions of a file, by page and cell id, for the hand-over message and the
  * editor's counts. A connector is named by its text, else by its ends' text (`A → B`). `changed` counts
- * cells whose text stayed but whose place, size or style moved, plus layer and page-setting changes.
+ * cells whose text stayed but whose place, size or style moved, plus layer and page-setting changes, a
+ * page whose cells were restacked and pages put in another order.
  */
 export interface DrawioDiff {
   pagesAdded: string[]; pagesRemoved: string[]; pagesRenamed: Array<{ from: string; to: string }>
@@ -244,8 +251,10 @@ export function diffDrawio(beforeXml: string, afterXml: string): DrawioDiff {
     }
     const now = new Set(page.cells.map(cell => cell.id))
     for (const cell of was.cells) if (!now.has(cell.id)) { if (a.infos.get(cell.id)!.kind === 'other') diff.changed++; else diff.removed.push(a.name(cell.id)) }
+    if (!sameOrder(sharedOrder(was.cells, now), sharedOrder(page.cells, new Set(wasCells.keys())))) diff.changed++
   }
   for (const page of old.values()) diff.pagesRemoved.push(page.name)
+  if (!sameOrder(sharedOrder(before.pages, new Set(after.pages.map(page => page.id))), sharedOrder(after.pages, new Set(before.pages.map(page => page.id))))) diff.changed++
   return diff
 }
 export const drawioChangeCount = (diff: DrawioDiff): number =>
@@ -271,13 +280,19 @@ export function mergeDrawio(baseXml: string, localXml: string, freshXml: string)
   return writeDrawio({ attrs: pick(base.attrs, local.attrs, fresh.attrs) ?? local.attrs, pages: pages.map(([, page]) => page) })
 }
 
-/** Merges two ordered lists keyed by id: fresh's order, with what only local added placed after its local predecessor. */
+/**
+ * Merges two ordered lists keyed by id (a page's cells are its z-order, a file's pages its tabs). The order
+ * follows local when it rearranged what it shares with base, else fresh; what only the other side
+ * added goes after its predecessor there, and an item one side deleted but the other kept takes its place there.
+ */
 function mergeOrdered<T, R>(base: T[], local: T[], fresh: T[], key: (item: T) => string, merge: (b: T | undefined, l: T | undefined, f: T | undefined) => R | undefined): [string, R][] {
   const byKey = (items: T[]) => new Map(items.map(item => [key(item), item]))
   const b = byKey(base), l = byKey(local), f = byKey(fresh)
-  const order = fresh.map(key)
+  const reordered = (side: T[], has: Map<string, T>) => !sameOrder(base.map(key).filter(id => has.has(id)), side.map(key).filter(id => b.has(id)))
+  const [lead, follow, followHas] = reordered(local, l) ? [local, fresh, f] : [fresh, local, l]
+  const order = lead.map(key)
   let after = -1
-  for (const item of local) {
+  for (const item of follow) {
     const id = key(item)
     const index = order.indexOf(id)
     if (index >= 0) { after = index; continue }
@@ -285,7 +300,11 @@ function mergeOrdered<T, R>(base: T[], local: T[], fresh: T[], key: (item: T) =>
     order.splice(after + 1, 0, id)
     after++
   }
-  for (const item of base) if (!order.includes(key(item)) && l.has(key(item))) order.splice(Math.min(local.findIndex(entry => key(entry) === key(item)), order.length), 0, key(item))
+  for (const item of base) {
+    const id = key(item)
+    if (order.includes(id) || !followHas.has(id)) continue
+    order.splice(Math.min(follow.findIndex(entry => key(entry) === id), order.length), 0, id)
+  }
   const merged: [string, R][] = []
   for (const id of order) { const value = merge(b.get(id), l.get(id), f.get(id)); if (value !== undefined) merged.push([id, value]) }
   return merged

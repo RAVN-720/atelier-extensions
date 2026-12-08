@@ -14,15 +14,20 @@ type Send = (message: object) => void
 
 /**
  * The bundled draw.io editor in a frame, speaking draw.io's JSON embed protocol: it asks for the file
- * (`init`), reports every change (`autosave`) and answers a merge (`merge`). Messages are handled in the
- * order they came, since a compressed file is expanded before it is passed on.
+ * (`init`), reports every change (`autosave`) and answers a merge (`merge`); Atelier's script in the
+ * bundle adds `atelier-escape`, Esc pressed in the editor with nothing of its own open. Messages are
+ * handled in the order they came, since a compressed file is expanded before it is passed on.
  */
-function DrawioFrame({ url, blockId, edits, port, sender, title }: { url: string; blockId: string; edits: PageEdits; port: DrawioPort; sender: { current: Send | null }; title: string }) {
+function DrawioFrame({ url, blockId, edits, port, sender, title, onEscape }: { url: string; blockId: string; edits: PageEdits; port: DrawioPort; sender: { current: Send | null }; title: string; onEscape?: () => void }) {
   const frame = useRef<HTMLIFrameElement>(null)
   const src = drawioFrameSrc(url, useTheme() === 'dark')
+  const escape = useRef(onEscape)
+  escape.current = onEscape
   useEffect(() => {
-    const origin = new URL(src, location.href).origin
-    sender.current = message => frame.current?.contentWindow?.postMessage(JSON.stringify(message), origin === 'null' ? '*' : origin)
+    // This view runs in a sandbox without an origin of its own, so the editor's origin reads as opaque
+    // whatever the bundle's address: no target origin can name it. Messages go to this frame's own
+    // window only, and the frame can load nothing but the bundle (the view's frame-src).
+    sender.current = message => frame.current?.contentWindow?.postMessage(JSON.stringify(message), '*')
     let queue = Promise.resolve()
     const onMessage = (event: MessageEvent) => {
       if (!frame.current || event.source !== frame.current.contentWindow || typeof event.data !== 'string') return
@@ -31,9 +36,11 @@ function DrawioFrame({ url, blockId, edits, port, sender, title }: { url: string
       queue = queue.then(async () => {
         if (message.event === 'init') edits.drawioReady(blockId, port)
         else if (message.event === 'autosave' && typeof message.xml === 'string') {
-          const xml = await expandedDrawio(message.xml).catch(() => null)
-          if (xml !== null) edits.drawioAutosave(blockId, port, xml)
+          // A file that cannot be expanded still reaches the session, which keeps it and says it is not saved.
+          const raw = message.xml
+          edits.drawioAutosave(blockId, port, await expandedDrawio(raw).catch(() => raw))
         } else if (message.event === 'merge') edits.drawioMerged(blockId, port, !!message.error)
+        else if (message.event === 'atelier-escape') escape.current?.()
       })
     }
     window.addEventListener('message', onMessage)
@@ -48,7 +55,7 @@ function DrawioFrame({ url, blockId, edits, port, sender, title }: { url: string
  * bundled editor (the phone) the diagram shows read-only. `claim` takes the editing over on opening (a
  * canvas card the person chose to edit).
  */
-export function DrawioEditor({ edits, block, session, title, claim = false }: { edits: PageEdits; block: DrawioBlock; session: DrawioSession; title: string; claim?: boolean }) {
+export function DrawioEditor({ edits, block, session, title, claim = false, onEscape }: { edits: PageEdits; block: DrawioBlock; session: DrawioSession; title: string; claim?: boolean; onEscape?: () => void }) {
   const url = useSyncExternalStore(drawioUrl.subscribe, drawioUrl.get)
   const sender = useRef<Send | null>(null)
   const port = useMemo<DrawioPort>(() => ({
@@ -64,7 +71,7 @@ export function DrawioEditor({ edits, block, session, title, claim = false }: { 
     <p>這張圖正在另一處編輯</p>
     <button type="button" className="btn bk-small-btn" onClick={() => edits.attachDrawio(block.id, port, true)}>在這裡編輯</button>
   </div>
-  return <DrawioFrame url={url} blockId={block.id} edits={edits} port={port} sender={sender} title={title}/>
+  return <DrawioFrame url={url} blockId={block.id} edits={edits} port={port} sender={sender} title={title} onEscape={onEscape}/>
 }
 
 /** What a newer version brought into the open editor: how many shapes, and what they were on request. */
@@ -79,8 +86,22 @@ export function DrawioUpdate({ session, onDismiss }: { session: DrawioSession; o
   </div>
 }
 
-/** 已儲存 · 第 N 版, or 儲存中… while the latest change is on its way. */
-export const savedText = (session: DrawioSession) => session.saving ? '儲存中…' : `已儲存 · 第 ${session.rev} 版`
+/** 已儲存 · 第 N 版, 儲存中… while the latest change is on its way, or 未儲存 when it could not be saved. */
+export const savedText = (session: DrawioSession) => session.unsaved ? '未儲存' : session.saving ? '儲存中…' : `已儲存 · 第 ${session.rev} 版`
+
+/**
+ * Why the latest change is not saved, wherever the diagram is edited: the change stays on this device,
+ * and the person can try again or go back to the saved file.
+ */
+export function DrawioStatus({ edits, blockId, session }: { edits: PageEdits; blockId: string; session: DrawioSession }) {
+  return <>
+    {session.notice && <p className="bk-dg-notice" role="status">{session.notice}</p>}
+    <FailureLine failure={session.failure}/>
+    {session.unsaved && <p className="bk-drawio-discard">
+      <button type="button" className="btn bk-small-btn" onClick={() => edits.discardDrawio(blockId)}>改回上次存下的</button>
+    </p>}
+  </>
+}
 
 /**
  * A draw.io diagram on a blocks page, edited in place in the bundled draw.io editor. Each change is saved
@@ -127,11 +148,10 @@ export function DrawioBlockView({ block }: { block: DrawioBlock }) {
     </header>
     {!url && <p className="bk-dg-hint">這裡只能看；在電腦上的 Atelier 可以編輯這張圖。</p>}
     <DrawioUpdate session={session} onDismiss={() => edits.dismissDrawioUpdate(block.id)}/>
-    {session.notice && <p className="bk-dg-notice" role="status">{session.notice}</p>}
     {importError && <p className="bk-dg-notice" role="alert">{importError}</p>}
-    <FailureLine failure={session.failure}/>
+    <DrawioStatus edits={edits} blockId={block.id} session={session}/>
     <div className="bk-dg-stage bk-drawio-stage">
-      <DrawioEditor edits={edits} block={block} session={session} title={title}/>
+      <DrawioEditor edits={edits} block={block} session={session} title={title} onEscape={full.isOpen ? full.close : undefined}/>
     </div>
   </section>
 }

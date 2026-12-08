@@ -1,6 +1,7 @@
 import type { CanvasStore } from '../../../canvas/canvas-store'
 import { CallError, plainFailure } from '../../../transport'
-import { DRAWIO_LIMITS, diffDrawio, drawioChangeCount, mergeDrawio, normalizeDrawio, parseDrawio } from '../../../../shared/drawio-xml'
+import { bridge } from '../../../../../bridge'
+import { DRAWIO_LIMITS, DrawioError, diffDrawio, drawioChangeCount, mergeDrawio, normalizeDrawio, parseDrawio } from '../../../../shared/drawio-xml'
 import { DRAWING_LIMITS, DRAWING_TYPES, describeDrawioDiff, findBlock, type DEdge, type DNode, type DiagramBlock, type DrawingElement, type DrawioBlock, type TaskPageAnswerResult, type TaskPageEditOp, type TaskPageEditResult, type TaskPageSendEditsResult } from '../../../../shared/page-blocks'
 
 /**
@@ -108,12 +109,14 @@ export interface DrawioPort {
 }
 
 export interface DrawioSession {
-  /** The file as this device has it: the saved one with the person's changes not saved yet. */
+  /** The file as this device has it: the saved one with the person's changes not saved yet, also one that cannot be saved. */
   xml: string
   /** The page revision the saved file is from. */
   rev: number
   /** Changes not saved yet, or a save on its way. */
   saving: boolean
+  /** The latest change could not be saved (`failure` says why): it stays on this device until it is saved or discarded. */
+  unsaved: boolean
   /** Shapes, connectors and pages changed on this device not handed to the agent yet. */
   unsent: number
   sending: boolean
@@ -128,11 +131,24 @@ export interface DrawioSession {
 
 /** The file in the form the page stores, or null when it is no draw.io file (or is compressed). */
 const drawioOf = (xml: string): string | null => { try { return normalizeDrawio(xml) } catch { return null } }
-/** Each page's settings and each cell, by key, as a file holds them. */
+const OVER = '，最近的改動沒有存下；刪掉一些後會自動儲存。'
+/** Why the editor's file cannot be saved, in the person's words; '' when it can. */
+function drawioTrouble(xml: string): string {
+  try { parseDrawio(xml) } catch (error) {
+    const limit = error instanceof DrawioError ? error.limit : undefined
+    if (limit === 'pages') return `這張圖超過 ${DRAWIO_LIMITS.pages} 頁的上限${OVER}`
+    if (limit === 'cells') return `這張圖超過 ${DRAWIO_LIMITS.cells} 個圖形的上限${OVER}`
+    return '編輯器傳來的內容讀不懂，最近的改動沒有存下。'
+  }
+  return new TextEncoder().encode(xml).length > DRAWIO_LIMITS.bytes ? `這張圖超過 ${DRAWIO_LIMITS.bytes / 1024} KB 的上限${OVER}` : ''
+}
+/** Each page's settings, cells and stacking order, and the order of the pages, by key, as a file holds them. */
 function drawioParts(xml: string): Map<string, string> {
-  const parts = new Map<string, string>()
-  for (const page of parseDrawio(xml).pages) {
+  const parts = new Map<string, string>(), pages = parseDrawio(xml).pages
+  parts.set('#pages', JSON.stringify(pages.map(page => page.id)))
+  for (const page of pages) {
     parts.set(page.id, JSON.stringify([page.attrs, page.model]))
+    parts.set(`${page.id}#order`, JSON.stringify(page.cells.map(cell => cell.id)))
     for (const cell of page.cells) parts.set(`${page.id}/${cell.id}`, cell.xml)
   }
   return parts
@@ -144,10 +160,15 @@ function drawioMoved(before: string, after: string): string[] {
 }
 
 class Drawio {
+  readonly id: string
   /** The file the page holds at `baseRev`. */
   base: string
   baseRev: number
   local: string | null = null
+  /** What the editor holds when it is no file the page can take (unreadable, over a limit); `failure` says why. */
+  held: string | null = null
+  /** The draft last written to the device's storage (null: none); undefined until this device wrote one. */
+  kept: string | null | undefined = undefined
   /** The pages and cells changed since the last handover. */
   changed = new Set<string>()
   timer: ReturnType<typeof setTimeout> | null = null
@@ -170,12 +191,14 @@ class Drawio {
   merging = false
   view: DrawioSession
   constructor(block: DrawioBlock, rev: number) {
+    this.id = block.id
     this.base = drawioOf(block.xml) ?? block.xml
     this.baseRev = rev
     this.view = this.project()
   }
   project(): DrawioSession {
-    return this.view = { xml: this.local ?? this.base, rev: this.baseRev, saving: this.saving || !!this.local, unsent: this.changed.size, sending: this.sending, sent: this.sent, update: this.update, notice: this.notice, failure: this.failure, holder: this.holder }
+    const draft = this.held ?? this.local
+    return this.view = { xml: draft ?? this.base, rev: this.baseRev, saving: this.saving || !!draft, unsaved: !!this.failure && draft !== null, unsent: this.changed.size, sending: this.sending, sent: this.sent, update: this.update, notice: this.notice, failure: this.failure, holder: this.holder }
   }
 }
 
@@ -192,6 +215,9 @@ export class PageEdits {
   private readonly diagrams = new Map<string, Diagram>()
   private readonly drawios = new Map<string, Drawio>()
   private readonly failures = new Map<string, WriteFailure>()
+  /** The package's device drafts, read once: draw.io files not saved before the view was reloaded. */
+  private drafts: Promise<Record<string, string>> | null = null
+  private draftWrites: Promise<unknown> = Promise.resolve()
   /** The newest revision a write of this device was answered with. */
   private ackRev = 0
   version = 0
@@ -461,7 +487,12 @@ export class PageEdits {
 
   drawio(block: DrawioBlock, rev: number): DrawioSession {
     let drawio = this.drawios.get(block.id)
-    if (!drawio) { drawio = new Drawio(block, rev); this.drawios.set(block.id, drawio) }
+    if (!drawio) {
+      const made = drawio = new Drawio(block, rev)
+      this.drawios.set(block.id, made)
+      this.drafts ??= Promise.resolve().then(() => bridge.getDrafts()).then((value: unknown) => value && typeof value === 'object' ? value as Record<string, string> : {}, () => ({}))
+      void this.drafts.then(drafts => this.recover(made, drafts[this.draftKey(block.id)]))
+    }
     return drawio.view
   }
   /** One editor per diagram on this device: the first to attach holds it, another place shows it is edited there. */
@@ -489,7 +520,7 @@ export class PageEdits {
     const drawio = this.drawios.get(blockId)
     if (!drawio || drawio.holder !== port) return
     drawio.ready = port
-    this.load(drawio, drawio.local ?? drawio.base)
+    this.load(drawio, drawio.held ?? drawio.local ?? drawio.base)
   }
   private load(drawio: Drawio, xml: string) {
     drawio.shown = drawio.known = xml
@@ -502,7 +533,13 @@ export class PageEdits {
     const drawio = this.drawios.get(blockId)
     if (!drawio || drawio.ready !== port) return
     const file = drawioOf(xml)
-    if (file === null || file === drawio.known) return
+    if (file === null) return this.hold(drawio, xml)
+    if (file === drawio.known) {
+      // Undone back to what was last taken: nothing is held any more.
+      if (drawio.held !== null) { drawio.held = null; drawio.failure = null; this.keepDrawio(drawio); drawio.project(); this.changed() }
+      return
+    }
+    drawio.held = null
     for (const key of drawioMoved(drawio.known, file)) drawio.changed.add(key)
     drawio.known = file
     this.drawioChanged(blockId, drawio, file)
@@ -519,10 +556,22 @@ export class PageEdits {
     this.drawioChanged(blockId, drawio, file)
     return true
   }
+  /** The editor holds what the page cannot take: it stays here, shown as not saved and why, until changed into a file it can take or discarded. */
+  private hold(drawio: Drawio, xml: string) {
+    if (xml === drawio.held) return
+    if (drawio.timer) { clearTimeout(drawio.timer); drawio.timer = null }
+    drawio.held = xml
+    drawio.failure = { message: drawioTrouble(xml) || '編輯器傳來的內容讀不懂，最近的改動沒有存下。', retry: null }
+    this.keepDrawio(drawio)
+    drawio.project()
+    this.changed()
+  }
   private drawioChanged(blockId: string, drawio: Drawio, file: string) {
     drawio.local = file === drawio.base ? null : file
     drawio.sent = false
     drawio.notice = ''
+    drawio.failure = null
+    this.keepDrawio(drawio)
     if (drawio.timer) clearTimeout(drawio.timer)
     drawio.timer = setTimeout(() => { drawio.timer = null; this.saveDrawio(blockId, drawio) }, SAVE_AFTER_MS)
     drawio.project()
@@ -575,9 +624,11 @@ export class PageEdits {
     drawio.failure = null
     void this.run(async () => {
       if (!drawio.local) return
-      if (new TextEncoder().encode(drawio.local).length > DRAWIO_LIMITS.bytes) {
-        drawio.notice = `這張圖太大了（最多 ${DRAWIO_LIMITS.bytes / 1024} KB），最近的改動沒有存下。`
-        this.restoreDrawio(drawio)
+      const trouble = drawioTrouble(drawio.local)
+      if (trouble) {
+        drawio.failure = { message: trouble, retry: null }
+        drawio.project()
+        this.changed()
         return
       }
       drawio.saving = true
@@ -605,24 +656,59 @@ export class PageEdits {
         }
         throw new CallError('頁面一直在更新，變更還在這台裝置上', false)
       } catch (error) {
-        if (error instanceof CallError && error.definitive) {
-          drawio.notice = `主機沒有收下最近的改動（${error.message}），已回到上次存下的樣子。`
-          this.restoreDrawio(drawio)
-        } else drawio.failure = { message: failureText(error), retry: () => { this.saveDrawio(blockId, drawio); drawio.project(); this.changed() } }
+        const retry = () => { this.saveDrawio(blockId, drawio); drawio.project(); this.changed() }
+        drawio.failure = error instanceof CallError && error.definitive
+          ? { message: `主機沒有收下最近的改動（${error.message}），改動還在這台裝置上。`, retry }
+          : { message: failureText(error), retry }
       } finally {
         drawio.saving = false
+        this.keepDrawio(drawio)
         drawio.project()
         this.changed()
       }
     })
   }
-  /** Drops the unsaved file and has the editor load the saved one. */
-  private restoreDrawio(drawio: Drawio) {
-    drawio.local = null
+  /** 改回上次存下的: drops what this device could not save and has the editor load the saved file. */
+  discardDrawio(blockId: string) {
+    const drawio = this.drawios.get(blockId)
+    if (!drawio || drawio.saving) return
+    if (drawio.timer) { clearTimeout(drawio.timer); drawio.timer = null }
+    drawio.local = drawio.held = null
+    drawio.failure = null
     drawio.changed.clear()
     this.load(drawio, drawio.base)
+    this.keepDrawio(drawio)
     drawio.project()
     this.changed()
+  }
+  private draftKey(blockId: string) { return `drawio:${this.canvasId}/${blockId}` }
+  /** What this device has not saved is kept in its storage, so a reload of the view finds it again. */
+  private keepDrawio(drawio: Drawio) {
+    const xml = drawio.held ?? drawio.local
+    const value = xml === null ? null : JSON.stringify({ baseRev: drawio.baseRev, base: drawio.base, xml })
+    // Nothing kept and nothing to keep: a draft from before a reload stays until it is recovered.
+    if (value === drawio.kept || (value === null && drawio.kept === undefined)) return
+    drawio.kept = value
+    const key = this.draftKey(drawio.id)
+    this.draftWrites = this.draftWrites.then(() => bridge.setDrafts({ [key]: value })).catch(() => {})
+  }
+  /** A draft kept before a reload comes back: laid onto the saved file as the person's side, then saved; one that cannot be saved is held again. */
+  private recover(drawio: Drawio, raw: string | undefined) {
+    if (!raw || drawio.kept !== undefined || drawio.local !== null || drawio.held !== null) return
+    let stored: { base?: unknown; xml?: unknown }
+    try { stored = JSON.parse(raw) } catch { return }
+    if (typeof stored.xml !== 'string' || typeof stored.base !== 'string') return
+    drawio.kept = raw
+    const file = drawioOf(stored.xml), from = drawioOf(stored.base)
+    if (file === null) {
+      if (drawio.ready) this.load(drawio, stored.xml)
+      return this.hold(drawio, stored.xml)
+    }
+    const local = from === null || from === drawio.base ? file : mergeDrawio(from, file, drawio.base)
+    for (const key of drawioMoved(drawio.base, local)) drawio.changed.add(key)
+    if (drawio.ready) this.load(drawio, local)
+    drawio.known = local
+    this.drawioChanged(drawio.id, drawio, local)
   }
   /** Moves a draw.io diagram onto the newest read. True when it moved. */
   private bringIn(blockId: string, drawio: Drawio): boolean {
@@ -632,6 +718,7 @@ export class PageEdits {
     const fresh = block?.type === 'drawio' ? drawioOf(block.xml) : null
     if (fresh === null) return false
     this.arrived(drawio, drawio.base, fresh, detail.canvas.rev)
+    this.keepDrawio(drawio)
     drawio.project()
     return true
   }

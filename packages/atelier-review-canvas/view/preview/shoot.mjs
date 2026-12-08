@@ -351,7 +351,6 @@ async function checkDrawio() {
   assert(boxMoved.y > 40, `the card drag is stored on the same page (agent box y 40 → ${boxMoved.y})`)
   assert(JSON.stringify(await cell('check')) === JSON.stringify(checkStart), 'the card edit keeps the other shapes')
   await shoot('drawio-5-card-editing', { full: false })
-  await evaluate(`document.querySelector('.cv-board').focus()`)
   await key('Escape')
   await until(`!document.querySelector('${CARD} iframe')`, 'Esc to end the card editing')
   assert(await evaluate(`!!document.querySelector('${CARD} svg[role="img"]')`), 'the card shows the diagram again after Esc')

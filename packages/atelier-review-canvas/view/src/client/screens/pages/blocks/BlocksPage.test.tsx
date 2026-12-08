@@ -409,6 +409,8 @@ describe('draw.io editor', () => {
   it('loads the page\'s file into the editor; a change is saved once it rests, on the page\'s revision, keeping every other cell as it was', async () => {
     const { daemon, drawio } = await editor()
     expect(drawio.told).toEqual([{ action: 'load', xml: normalizeDrawio(DRAWIO_XML), autosave: 1 }])
+    // The sandboxed view cannot name the editor's opaque origin: the message goes to that frame's window.
+    expect(vi.mocked(frame()!.contentWindow!.postMessage).mock.calls.map(call => call[1])).toEqual(['*'])
     expect(frame()!.src).toContain('offline=1')
     // An autosave of the same file (selecting, scrolling) is no change.
     await drawio.tell({ event: 'autosave', xml: drawio.held })
@@ -523,17 +525,79 @@ describe('draw.io editor', () => {
     expect(screen.getByText('你改了 1 處')).toBeVisible()
   })
 
-  it('a save the host refuses goes back to the saved file in the editor and says why', async () => {
+  it('a save the host refuses stays on the device as 未儲存 and says why; 再試一次 sends it again, 改回上次存下的 drops it', async () => {
     const daemon = blocksDaemon(FIXTURE_PAGES)
     daemon.hooks.before = path => path === 'taskPage.edit' ? { ok: false, error: '圖形太多' } : undefined
     const { drawio } = await editor(daemon)
     await drawio.change('value="開始"', 'value="開始（改）"')
-    expect(await screen.findByText('主機沒有收下最近的改動（圖形太多），已回到上次存下的樣子。', undefined, { timeout: SAVE_AFTER_MS + 2000 })).toBeVisible()
+    const alert = await screen.findByRole('alert', undefined, { timeout: SAVE_AFTER_MS + 2000 })
+    expect(alert).toHaveTextContent('主機沒有收下最近的改動（圖形太多），改動還在這台裝置上。')
+    expect(screen.getByText('未儲存')).toBeVisible()
+    expect(screen.getByText('你改了 1 處')).toBeVisible()
+    expect(drawio.loads()).toHaveLength(1)
+    fireEvent.click(within(alert).getByRole('button', { name: '再試一次' }))
+    await waitFor(() => expect(drawioEdits(daemon)).toHaveLength(2))
+    fireEvent.click(await screen.findByRole('button', { name: '改回上次存下的' }))
     expect(drawio.loads()).toHaveLength(2)
     expect(drawio.loads()[1].xml).toBe(normalizeDrawio(DRAWIO_XML))
+    expect(screen.getByText('已儲存 · 第 3 版')).toBeVisible()
+    expect(screen.queryByRole('alert')).toBeNull()
     expect(screen.queryByText(/你改了/)).toBeNull()
     await rest()
-    expect(drawioEdits(daemon)).toHaveLength(1)
+    expect(drawioEdits(daemon)).toHaveLength(2)
+  })
+
+  const blankPage = (n: number) => `<diagram id="extra-${n}" name="頁 ${n}"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/></root></mxGraphModel></diagram>`
+  it.each<[string, (xml: string) => string, string]>([
+    ['with more pages than a file may hold', xml => xml.replace('</mxfile>', `${Array.from({ length: 40 }, (_, n) => blankPage(n)).join('')}</mxfile>`), '這張圖超過 40 頁的上限，最近的改動沒有存下；刪掉一些後會自動儲存。'],
+    ['larger than a file may be', xml => xml.replace('value="開始"', `value="${'長'.repeat(70_000)}"`), '這張圖超過 192 KB 的上限，最近的改動沒有存下；刪掉一些後會自動儲存。'],
+    ['the page cannot read', () => '<mxfile><diagram id="broken"', '編輯器傳來的內容讀不懂，最近的改動沒有存下。']
+  ])('an editor file %s is not saved: it stays in the editor as 未儲存 and says why; the next good change is saved', async (_name, make, message) => {
+    const { daemon, drawio } = await editor()
+    await drawio.tell({ event: 'autosave', xml: make(drawio.held) })
+    expect(await screen.findByRole('alert', undefined, { timeout: SAVE_AFTER_MS + 2000 })).toHaveTextContent(message)
+    expect(screen.getByText('未儲存')).toBeVisible()
+    await rest()
+    expect(drawioEdits(daemon)).toHaveLength(0)
+    expect(drawio.loads()).toHaveLength(1)
+    await drawio.change('value="開始"', 'value="開始（改）"')
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(await screen.findByText('已儲存 · 第 4 版', undefined, { timeout: SAVE_AFTER_MS + 2000 })).toBeVisible()
+    expect(arch(daemon.doc('drawio')).xml).toContain('開始（改）')
+  })
+
+  it('a change not saved before the view reloads comes back from the device, merged with a newer version, and is saved', async () => {
+    const drafts = new Map<string, string>()
+    vi.stubGlobal('atelierView', { ...(globalThis as any).atelierView, getDrafts: async () => Object.fromEntries(drafts),
+      setDrafts: async (rows: Record<string, string | null>) => { for (const [key, value] of Object.entries(rows)) if (value === null) drafts.delete(key); else drafts.set(key, value) } })
+    const daemon = blocksDaemon(FIXTURE_PAGES)
+    let down = true
+    daemon.hooks.before = path => path === 'taskPage.edit' && down ? Promise.reject(new Error('connect ECONNREFUSED')) : undefined
+    const before = await editor(daemon)
+    await before.drawio.change('value="開始"', 'value="開始（改）"')
+    await waitFor(() => expect(drafts.size).toBe(1))
+    // The view reloads (nothing kept in memory); meanwhile the agent wrote a newer version and the host is back.
+    before.view.unmount()
+    resetCanvasStoresForTests()
+    daemon.agentWrite('drawio', doc => { arch(doc).xml = addBox(arch(doc).xml) })
+    down = false
+    const { drawio } = await editor(daemon)
+    await waitFor(() => expect(drawio.loads().at(-1)?.xml).toContain('開始（改）'))
+    expect(drawio.loads().at(-1)?.xml).toContain('agent-box')
+    expect(await screen.findByText('已儲存 · 第 5 版', undefined, { timeout: SAVE_AFTER_MS + 2000 })).toBeVisible()
+    const stored = arch(daemon.doc('drawio')).xml
+    expect(stored).toContain('開始（改）')
+    expect(stored).toContain('agent-box')
+    await waitFor(() => expect(drafts.size).toBe(0))
+  })
+
+  it('Esc in the editor closes full screen without reloading the editor', async () => {
+    const { drawio } = await editor()
+    fireEvent.click(screen.getByRole('button', { name: '全螢幕' }))
+    expect(screen.getByRole('button', { name: '關閉全螢幕' })).toBeVisible()
+    await drawio.tell({ event: 'atelier-escape' })
+    expect(screen.queryByRole('button', { name: '關閉全螢幕' })).toBeNull()
+    expect(drawio.loads()).toHaveLength(1)
   })
 
   it('匯入 .drawio expands a compressed file, loads it and saves it; an unreadable file is refused; 匯出 downloads the file as it is', async () => {

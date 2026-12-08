@@ -191,7 +191,7 @@ describe('draw.io cards', () => {
     return { blocks }
   }
 
-  it('a double click edits the diagram in its card, the rest dimmed; a change is saved to its page; Esc ends it', async () => {
+  it('a double click edits the diagram in its card, the rest dimmed; a change is saved to its page; Esc in the editor ends it', async () => {
     const { blocks } = mountCard()
     await (await inCard()).findByRole('img', { name: '送出流程' })
     fireEvent.doubleClick(surface(), CARD)
@@ -206,7 +206,8 @@ describe('draw.io cards', () => {
     await saved(() => expect(drawioEdits(blocks)).toHaveLength(1))
     expect(drawioEdits(blocks)[0].input).toMatchObject({ canvasId: 'p-drawio', blockId: 'arch', baseRev: 3, op: { kind: 'drawio' } })
     expect(await within(card()).findByText('已儲存 · 第 4 版')).toBeVisible()
-    fireEvent.keyDown(surface(), { key: 'Escape' })
+    // Focus is in the editor's frame, so the board sees no key: the editor tells the view instead.
+    await drawio.tell({ event: 'atelier-escape' })
     await waitFor(() => expect(cardFrame()).toBeNull())
     expect(surface()).not.toHaveAttribute('data-editing')
     expect(within(card()).getByText('開始（改）')).toBeTruthy()
@@ -246,6 +247,28 @@ describe('draw.io cards', () => {
     expect(drawioEdits(blocks)).toHaveLength(1)
     expect((findBlock(blocks.doc('drawio'), 'arch') as { xml: string }).xml).toContain('開始（改）')
   })
+
+  it.each<[string, (path: string) => unknown]>([
+    ['the host refuses', path => path === 'taskPage.edit' ? { ok: false, error: '圖形太多' } : undefined],
+    ['the host is down', path => path === 'taskPage.edit' ? Promise.reject(new Error('connect ECONNREFUSED')) : undefined]
+  ])('when %s, the card says the change is not saved and why, and 再試一次 saves it', async (_name, before) => {
+    const { blocks } = mountCard()
+    let failing = true
+    blocks.hooks.before = path => failing ? before(path) : undefined
+    await (await inCard()).findByRole('img', { name: '送出流程' })
+    fireEvent.doubleClick(surface(), CARD)
+    await waitFor(() => expect(cardFrame()).toBeTruthy())
+    const drawio = fakeDrawio(cardFrame()!)
+    await drawio.tell({ event: 'init' })
+    await drawio.change('value="開始"', 'value="開始（改）"')
+    const alert = await within(card()).findByRole('alert', undefined, { timeout: SAVE_AFTER_MS + 8000 })
+    expect(within(card()).getByText('未儲存')).toBeVisible()
+    expect(within(card()).getByRole('button', { name: '改回上次存下的' })).toBeVisible()
+    failing = false
+    fireEvent.click(within(alert).getByRole('button', { name: '再試一次' }))
+    expect(await within(card()).findByText('已儲存 · 第 4 版')).toBeVisible()
+    expect((findBlock(blocks.doc('drawio'), 'arch') as { xml: string }).xml).toContain('開始（改）')
+  }, 20_000)
 
   it.each([
     ['without the bundled editor (the phone)', null, 'arch', async () => (await inCard()).findByRole('img', { name: '送出流程' })],
