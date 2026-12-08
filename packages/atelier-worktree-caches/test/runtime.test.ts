@@ -1,11 +1,12 @@
 // @vitest-environment node
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import Database from 'better-sqlite3'
+import { DatabaseSync } from 'node:sqlite'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 
-const host = vi.hoisted(() => ({ repo: null as string | null, home: '', data: '', script: '', db: null as Database.Database | null,
+const host = vi.hoisted(() => ({ repo: null as string | null, home: '', data: '', script: '', db: null as (DatabaseSync & { name: string }) | null,
   output: '', error: null as Error | null, execFile: vi.fn() }))
 vi.mock('node:child_process', async original => {
   const real = await original<typeof import('node:child_process')>()
@@ -19,7 +20,8 @@ vi.mock('@atelier-main/paths', () => ({ dataDir: () => host.data }))
 import { retentionDir, writePrivateJson } from '@atelier-main/retention-storage'
 import { startDailyRetentionSchedule, RETENTION_STARTUP_DELAY_MS, RETENTION_CHECK_MS,
   type DailyRetentionJob } from '@atelier-main/retention-schedule'
-import { buildWorktreeOwnersManifest as buildManifest, createWorktreeCacheService,
+import { buildWorktreeOwnersManifest as buildSnapshot } from '../bin/worktree-owners.mjs'
+import { createWorktreeCacheService,
   WORKTREE_CHILD_TIMEOUT_MS } from '../src/index'
 
 const dependencies = {
@@ -31,6 +33,7 @@ const dependencies = {
   writePrivateJson
 }
 let service: ReturnType<typeof createWorktreeCacheService>
+const buildManifest = (_host: unknown, now?: number, profile: { excludedRoots?: unknown } = {}) => buildSnapshot({ database: host.db!.name, home: host.home, source: host.repo, ...profile }, host.data, now)
 const buildWorktreeOwnersManifest = (now?: number) => buildManifest(dependencies, now)
 const runWorktreeCachePrune: typeof service.run = options => service.run(options)
 const startWorktreeCacheSchedule = (jobs: DailyRetentionJob[] = []) =>
@@ -49,7 +52,8 @@ beforeEach(() => {
   host.script = join(directory, 'worktree-caches.mjs')
   writeFileSync(host.script, '// fixture only\n')
   service = createWorktreeCacheService(dependencies, host.script)
-  host.db = new Database(':memory:')
+  host.db = Object.assign(new DatabaseSync(join(directory, 'ownership.sqlite')), { name: join(directory, 'ownership.sqlite') })
+  host.db.exec('PRAGMA journal_mode=WAL')
   host.db.exec(`CREATE TABLE projects(directory TEXT); CREATE TABLE project_resources(kind TEXT,path TEXT);
     CREATE TABLE tasks(id TEXT PRIMARY KEY,status TEXT,completed_at INTEGER,updated_at INTEGER);
     CREATE TABLE task_stage_records(task_id TEXT,output TEXT); CREATE TABLE task_node_visits(task_id TEXT,status TEXT);`)
@@ -102,8 +106,7 @@ it('adds the profile\'s excluded roots to the manifest, keeping only absolute or
 it('fails closed on malformed legacy ownership output instead of treating it as unowned', async () => {
   task('legacy', 'in_progress', {})
   host.db!.prepare('UPDATE task_stage_records SET output=?').run('not-json')
-  await expect(runWorktreeCachePrune({ source: 'host' })).resolves.toBeNull()
-  expect(host.execFile).not.toHaveBeenCalled()
+  expect(() => buildWorktreeOwnersManifest()).toThrow('Invalid legacy worktree ownership record')
 })
 it('aggregates co-ownership conservatively and rejects invalid timestamps as active', () => {
   task('done', 'done', { worktreePath: '~/coowned' })
@@ -111,20 +114,21 @@ it('aggregates co-ownership conservatively and rejects invalid timestamps as act
   task('invalid', 'done', { worktreePath: '~/invalid' }, null, Number.NaN)
   expect(buildWorktreeOwnersManifest().owned.every(x => x.state === 'active')).toBe(true)
 })
-it('writes a private atomic manifest and launches an asynchronous bounded child with argument arrays', async () => {
+it('writes a private request without querying ownership and launches an asynchronous bounded child with argument arrays', async () => {
   host.output = `diagnostic\n${host.output}`
   const pending = runWorktreeCachePrune({ source: 'host' })
   expect(host.execFile).toHaveBeenCalledOnce()
   const [command, args, options] = host.execFile.mock.calls[0]
-  const ownersFile = join(host.data, 'artifact-retention/worktree-owners.json')
+  const ownersFile = args[args.indexOf('--owners-request') + 1]
   expect(command).toBe(process.execPath)
-  expect(args).toEqual([host.script, '--json', '--data', host.data, '--owners-file', ownersFile])
+  expect(args).toEqual([host.script, '--json', '--data', host.data, '--owners-request', ownersFile])
   expect(options).toMatchObject({ env: { ELECTRON_RUN_AS_NODE: '1' }, timeout: WORKTREE_CHILD_TIMEOUT_MS, maxBuffer: 64 * 1024 ** 2 })
   expect(options).not.toHaveProperty('shell')
   expect(statSync(ownersFile).mode & 0o777).toBe(0o600)
   expect(statSync(join(host.data, 'artifact-retention')).mode & 0o777).toBe(0o700)
-  expect(JSON.parse(readFileSync(ownersFile, 'utf8'))).toMatchObject({ version: 1, home: host.home })
+  expect(JSON.parse(readFileSync(ownersFile, 'utf8'))).toMatchObject({ database: host.db!.name, home: host.home, source: host.repo })
   await expect(pending).resolves.toMatchObject({ freedBytes: 8192, deleted: 1, skipped: {}, availableBefore: 100, availableAfter: 8292, dryRun: false, planned: 0 })
+  expect(existsSync(ownersFile)).toBe(false)
   expect(statSync(marker()).mode & 0o777).toBe(0o600)
   expect(JSON.parse(readFileSync(marker(), 'utf8'))).toMatchObject({ source: 'host', freedBytes: 8192 })
 })
@@ -240,3 +244,83 @@ it('runs extra daily jobs after the built-in prune and honors each job marker', 
   expect(skipped).not.toHaveBeenCalled()
   stop()
 })
+
+it('never reads stage output on the host connection and keeps simultaneous service requests distinct', async () => {
+  const prepare = vi.spyOn(host.db!, 'prepare').mockImplementation(() => { throw new Error('Host SQL forbidden') })
+  const callbacks: Array<() => void> = []
+  host.execFile.mockImplementation((_command, _args, _options, callback) => { callbacks.push(() => callback(null, host.output, '')) })
+  const other = createWorktreeCacheService(dependencies, host.script)
+  const first = service.run({ source: 'host' }), second = other.run({ source: 'daily' })
+  const files = host.execFile.mock.calls.map(call => call[1][call[1].indexOf('--owners-request') + 1])
+  expect(new Set(files).size).toBe(2)
+  expect(files.every(existsSync)).toBe(true)
+  expect(prepare).not.toHaveBeenCalled()
+  callbacks.forEach(done => done())
+  await Promise.all([first, second])
+  expect(files.some(existsSync)).toBe(false)
+})
+it.each(['cleanup-busy', 'owners-invalid', 'owners-stale', 'inspection-failed'])('does not mark an incomplete %s run as completed', async reason => {
+  host.output = JSON.stringify({ ...report(), domains: { 'worktree-caches': { status: 'skipped', reason, deleted: [], planned: [] } } })
+  await expect(service.run({ source: 'daily' })).resolves.toMatchObject({ skipped: { 'worktree-caches': reason }, reportPath: null })
+  expect(existsSync(marker())).toBe(false)
+})
+it('cleans failed requests and a recreated service reads fresh request settings', async () => {
+  host.error = new Error('Interrupted child')
+  await service.run({ source: 'daily' })
+  const first = host.execFile.mock.calls[0][1][5]
+  expect(existsSync(first)).toBe(false)
+  host.error = null
+  const restarted = createWorktreeCacheService(dependencies, host.script, () => ({ excludedRoots: ['~/protected'] }))
+  const pending = restarted.run({ source: 'daily' })
+  const next = host.execFile.mock.calls[1][1][5]
+  expect(next).not.toBe(first)
+  expect(JSON.parse(readFileSync(next, 'utf8')).excludedRoots).toEqual(['~/protected'])
+  await expect(pending).resolves.toMatchObject({ deleted: 1 })
+})
+it('keeps the host responsive while a real child reads a large history and returns every owner', async () => {
+  const { execFile } = await vi.importActual<typeof import('node:child_process')>('node:child_process')
+  host.execFile.mockImplementation(execFile)
+  {
+    host.db!.exec('BEGIN')
+    const insert = host.db!.prepare('INSERT INTO task_stage_records VALUES(?,?)')
+    host.db!.prepare('INSERT INTO tasks VALUES(?,?,?,?)').run('history', 'done', 100, 200)
+    for (let i = 0; i < 12000; i++) insert.run('history', JSON.stringify({ worktreePath: join(host.home, `history-${i}`), detail: 'x'.repeat(4096) }))
+    host.db!.exec('COMMIT')
+  }
+  const snapshotModule = new URL('../bin/worktree-owners.mjs', import.meta.url).href
+  const evidence = join(directory, 'observed.json')
+  writeFileSync(host.script, `import { readFileSync, writeFileSync } from 'node:fs';
+    import { buildWorktreeOwnersManifest } from ${JSON.stringify(snapshotModule)};
+    const args = process.argv.slice(2);
+    const request = JSON.parse(readFileSync(args[args.indexOf('--owners-request') + 1], 'utf8'));
+    const manifest = buildWorktreeOwnersManifest(request, args[args.indexOf('--data') + 1]);
+    writeFileSync(${JSON.stringify(evidence)}, JSON.stringify(manifest));
+    console.log(${JSON.stringify(JSON.stringify(report()))});`)
+  const prepare = vi.spyOn(host.db!, 'prepare').mockImplementation(() => { throw new Error('Host SQL forbidden') })
+  let ticks = 0
+  const heartbeat = setInterval(() => ticks++, 1)
+  try {
+    await expect(service.run({ source: 'host' })).resolves.toMatchObject({ deleted: 1 })
+    expect(ticks).toBeGreaterThan(0)
+    expect(prepare).not.toHaveBeenCalled()
+    const manifest = JSON.parse(readFileSync(evidence, 'utf8'))
+    expect(manifest.owned).toHaveLength(12000)
+    expect(manifest.owned.some((owner: { path: string }) => owner.path === join(host.home, 'history-11999'))).toBe(true)
+  } finally { clearInterval(heartbeat) }
+}, 30000)
+it.each([false, true])('runs the shipped CLI request path with invalid legacy output=%s', async invalid => {
+  const { execFile } = await vi.importActual<typeof import('node:child_process')>('node:child_process')
+  host.execFile.mockImplementation(execFile)
+  task('live', 'in_progress', { worktreePath: join(host.home, 'worktree') })
+  if (invalid) host.db!.prepare('UPDATE task_stage_records SET output=?').run('invalid')
+  const realService = createWorktreeCacheService(dependencies, new URL('../bin/worktree-caches.mjs', import.meta.url).pathname)
+  const prepare = vi.spyOn(host.db!, 'prepare').mockImplementation(() => { throw new Error('Host SQL forbidden') })
+  const isolation = createRequire(import.meta.url)(join(process.env.ATELIER_CORE_ROOT!, 'scripts/test-isolation-preload.cjs'))
+  const release = isolation.registerCommand('/usr/sbin/lsof', ['-nP', '-Fpn'])
+  let result
+  try { result = await realService.run({ source: 'host', dryRun: true }) } finally { release() }
+  expect(result).toMatchObject({ deleted: 0, planned: 0, dryRun: true })
+  expect(result?.skipped).toEqual(invalid ? { 'worktree-caches': 'owners-invalid' } : {})
+  expect(prepare).not.toHaveBeenCalled()
+  expect(existsSync(marker())).toBe(false)
+}, 30000)

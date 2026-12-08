@@ -3,7 +3,10 @@ import { afterEach,beforeEach,expect,it,vi } from 'vitest'
 import { copyFileSync,existsSync,lstatSync,lutimesSync,mkdirSync,mkdtempSync,readFileSync,readdirSync,realpathSync,renameSync,rmSync,symlinkSync,unlinkSync,utimesSync,writeFileSync } from 'node:fs'
 import { dirname,join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { execFileSync } from 'node:child_process'
+import { DatabaseSync } from 'node:sqlite'
+import { acquireCleanupLock } from '../bin/worktree-lock.mjs'
+import { buildWorktreeOwnersManifest } from '../bin/worktree-owners.mjs'
+import { execFile, execFileSync, spawn } from 'node:child_process'
 import { createRequire } from 'node:module'
 import { CACHE_NAMES,matchCacheEntry,pruneWorktreeCaches,WORKTREE_CACHES } from '../bin/worktree-caches.mjs'
 const DAY = 86400000, HOUR = DAY / 24, NOW = 2_000_000_000_000
@@ -147,8 +150,9 @@ it('records a deletion failure and continues to the next directory', async () =>
   expect(deleted(report)).toContain(join(path, 'pkg/__pycache__'))
 })
 it('dry run writes no report and plans exactly what a real run deletes', async () => {
-  fixture(); const before = snapshot(root), dry = await prune({ dryRun: true })
-  expect(snapshot(root)).toEqual(before); expect(deleted(dry)).toEqual([])
+  fixture(); const before = snapshot(home), dry = await prune({ dryRun: true })
+  expect(snapshot(home)).toEqual(before); expect(deleted(dry)).toEqual([])
+  expect(readdirSync(join(data, 'artifact-retention'))).toEqual(['worktree-caches.lock.sqlite'])
   const real = await prune()
   expect(domain(dry).planned.sort()).toEqual(deleted(real))
 })
@@ -465,13 +469,14 @@ it.each(['cache deletion', 'target preflight'])('refreshes process evidence afte
   const report = await prune({}, injected)
   expect(domain(report).deleted).toHaveLength(slow === 'cache deletion' ? 1 : 0); expect(domain(report).worktrees[0].reason).toBe('in-use')
 })
-it('stops starting new worktrees when its runtime budget is exhausted', async () => {
+it('keeps all remaining worktrees when a proof outlives both ownership and runtime budgets', async () => {
   const a = worktree('a'), b = worktree('b'); let now = NOW
   deps.now = () => now
   const original = deps.git
   deps.git = async (...args) => { const answer = await original(...args); if (args[0][0] === 'ls-files') now += WORKTREE_CACHES.runBudgetMs; return answer }
   const report = await prune()
-  expect(deleted(report)).toEqual([join(a, 'node_modules')]); expect(domain(report).deferred).toBe(1); expect(existsSync(join(b, 'node_modules'))).toBe(true)
+  expect(deleted(report)).toEqual([]); expect(domain(report).reason).toBe('owners-stale'); expect(domain(report).deferred).toBe(2)
+  for (const path of [a, b]) expect(existsSync(join(path, 'node_modules'))).toBe(true)
 })
 it('keeps a worktree when source traversal exceeds the depth bound', async () => {
   const path = worktree('deep'); file(join(path, ...Array(WORKTREE_CACHES.maxWalkDepth + 2).fill('deep'), 'source.ts')); age(path)
@@ -621,10 +626,11 @@ it.each([null, '.venv/lib/python3.12/site-packages/pkg/outputs/index.py'])('prov
   age(realRepo); age(path)
   const run = dryRun => pruneWorktreeCaches({ data, owners, dryRun }, realDeps())
   const expected = ['.venv', '.mypy_cache', 'pkg/__pycache__', 'we:ird* [x]/.mypy_cache', 'empty/node_modules'].map(name => join(path, name)).sort()
-  const before = snapshot(path), dataBefore = snapshot(data)
+  const before = snapshot(path)
   const dry = await run(true)
   expect(domain(dry).planned.sort()).toEqual(expected)
-  expect(snapshot(path)).toEqual(before); expect(snapshot(data)).toEqual(dataBefore)
+  expect(snapshot(path)).toEqual(before)
+  expect(readdirSync(join(data, 'artifact-retention'))).toEqual(['worktree-caches.lock.sqlite'])
   let completed = []
   if (interrupted) {
     const partial = await pruneWorktreeCaches({ data, owners }, { ...realDeps(), unlink: entry => {
@@ -643,7 +649,7 @@ it.each([null, '.venv/lib/python3.12/site-packages/pkg/outputs/index.py'])('prov
   expect(deleted(await run(false))).toEqual([])
 })
 
-it('prunes real ASAR dependencies in the deployed Electron child runtime', () => {
+it('prunes real ASAR dependencies through the Electron host and standalone Node child', () => {
   const { path, realRepo } = realWorktree('electron-child', 'node_modules/\n')
   const electron = createRequire(join(process.env.ATELIER_CORE_ROOT ?? process.cwd(), 'package.json'))('electron')
   const archive = join(path, 'node_modules/electron/dist/default_app.asar')
@@ -652,28 +658,39 @@ it('prunes real ASAR dependencies in the deployed Electron child runtime', () =>
   const copyArchive = process.versions.electron ? createRequire(import.meta.url)('original-fs').copyFileSync : copyFileSync
   copyArchive(join(dirname(electron), '../Resources/default_app.asar'), archive)
   age(realRepo); age(path)
+  const { sql, request } = ownershipDatabase()
+  sql.prepare('INSERT INTO projects VALUES(?)').run(realRepo)
+  sql.prepare('INSERT INTO tasks VALUES(?,?,?,?)').run('asar', 'done', NOW - 60 * HOUR, NOW)
+  sql.prepare('INSERT INTO task_stage_records VALUES(?,?)').run('asar', JSON.stringify({ worktreePath: path }))
+  sql.close()
+  const script = join(root, 'child.mjs')
+  file(script, `
+    import { pruneWorktreeCaches } from ${JSON.stringify(new URL('../bin/worktree-caches.mjs', import.meta.url).href)};
+    const args = process.argv.slice(2);
+    const options = { data: ${JSON.stringify(data)}, ownersRequest: args[args.indexOf('--owners-request') + 1], dryRun: args.includes('--dry-run') };
+    console.log(JSON.stringify(await pruneWorktreeCaches(options, { now: () => ${NOW}, scan: async () => ({ commands: [], openPaths: [] }), log: () => {} })));
+  `)
   const driver = `
-    import { existsSync, lstatSync } from 'node:fs';
+    import { existsSync, lstatSync, mkdirSync, writeFileSync } from 'node:fs';
     const archive = ${JSON.stringify(archive)};
     if (!process.versions.electron || (existsSync(archive) && !lstatSync(archive).isDirectory())) throw new Error('ASAR view must be active before import');
-    const { pruneWorktreeCaches } = await import(${JSON.stringify(new URL('../bin/worktree-caches.mjs', import.meta.url).href)});
-    const options = ${JSON.stringify({ data, owners })};
-    const deps = { now: () => ${NOW}, scan: async () => ({ commands: [], openPaths: [] }), log: () => {} };
-    console.log(JSON.stringify(await pruneWorktreeCaches({ ...options, dryRun: process.argv[1] === 'dry' }, deps)));
+    const { createWorktreeCacheService } = await import(${JSON.stringify(new URL('../index.cjs', import.meta.url).href)});
+    const retention = ${JSON.stringify(join(data, 'artifact-retention'))};
+    const host = { db: () => ({ name: ${JSON.stringify(request.database)}, prepare: () => { throw new Error('Host SQL forbidden') } }),
+      home: () => ${JSON.stringify(home)}, dataPath: () => ${JSON.stringify(data)}, sourceRepository: () => ${JSON.stringify(owners.stableCheckout)},
+      retentionDirectory: () => retention, writePrivateJson: (path, value) => { mkdirSync(retention, { recursive: true, mode: 0o700 }); writeFileSync(path, JSON.stringify(value), { mode: 0o600 }) } };
+    console.log(JSON.stringify(await createWorktreeCacheService(host, ${JSON.stringify(script)}).run({ source: 'host', dryRun: process.argv[1] === 'dry' })));
   `
   const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1' }
   delete env.ELECTRON_NO_ASAR
-  const run = mode => JSON.parse(execFileSync(electron, ['--input-type=module', '--eval', driver, mode], { encoding: 'utf8', env, timeout: 30_000 }))
-  const before = snapshot(data)
-  const dry = run('dry')
-  expect(domain(dry).planned).toEqual([join(path, 'node_modules')])
-  expect(existsSync(archive)).toBe(true); expect(snapshot(data)).toEqual(before)
-  const report = run('apply')
-  expect(domain(report).failedCount).toBe(0)
-  expect(deleted(report)).toEqual([join(path, 'node_modules')])
+  const run = mode => JSON.parse(execFileSync(electron, ['--input-type=module', '--eval', driver, mode], { encoding: 'utf8', env, timeout: 30_000 }).trim().split('\n').at(-1))
+  expect(run('dry')).toMatchObject({ planned: 1, deleted: 0, dryRun: true })
+  expect(existsSync(archive)).toBe(true)
+  expect(readdirSync(join(data, 'artifact-retention'))).toEqual(['worktree-caches.lock.sqlite'])
+  expect(run('apply')).toMatchObject({ deleted: 1, dryRun: false })
   expect(existsSync(join(path, 'node_modules'))).toBe(false)
   expect(readFileSync(join(path, 'src/a.py'), 'utf8')).toBe('uncommitted source')
-  expect(deleted(run('apply'))).toEqual([])
+  expect(run('apply').deleted).toBe(0)
 })
 
 it.each(['ancestor', 'case', 'unicode', 'failure'])('fails closed on ambiguous or unavailable ignore proof: %s', async kind => {
@@ -811,6 +828,10 @@ it.each([
   ['detached commit created during fetch', during('fetch', 1, detachedCommit), 'changed-during-check'],
   ['backdated detached commit created during fetch', during('fetch', 1, detachedCommit, 8 * 24), 'unpushed-commits'],
   ['change between the proof and removal', during('status', 2, envFile, 8 * 24), 'changed-during-check'],
+  ['ownership expiring during fetch', () => {
+    let now = NOW
+    return { now: () => now, git: async (args, cwd) => { const result = await gitRun(args, cwd); if (args[0] === 'fetch') now += WORKTREE_CACHES.manifestMaxAgeMs + 1; return result } }
+  }, 'owners-stale'],
   ['process starting during fetch', ({ path }) => {
     let fetched = false
     return { git: async (args, cwd) => { if (args[0] === 'fetch') fetched = true; return gitRun(args, cwd) }, scan: async () => ({ commands: [], openPaths: fetched ? [path] : [] }) }
@@ -840,4 +861,106 @@ it.each([['main checkout'], ['excluded root']])('never removes a %s', async kind
   const report = await runReal(), target = kind === 'main checkout' ? realRepo : path
   expect(removal(report).deleted.map(entry => entry.name)).not.toContain(target); expect(recordFor(report, target).reason).toBe('excluded')
   expect(existsSync(join(target, '.git'))).toBe(true)
+})
+
+function ownershipDatabase() {
+  const database = join(root, 'ownership.sqlite')
+  const sql = new DatabaseSync(database)
+  sql.exec(`PRAGMA journal_mode=WAL;
+    CREATE TABLE projects(directory TEXT); CREATE TABLE project_resources(kind TEXT,path TEXT);
+    CREATE TABLE tasks(id TEXT PRIMARY KEY,status TEXT,completed_at INTEGER,updated_at INTEGER);
+    CREATE TABLE task_stage_records(task_id TEXT,output TEXT); CREATE TABLE task_node_visits(task_id TEXT,status TEXT);`)
+  const request = { database, home, source: owners.stableCheckout, excludedRoots: [join(home, 'protected')] }
+  const requestFile = join(root, 'request.json')
+  file(requestFile, JSON.stringify(request))
+  return { sql, request, requestFile }
+}
+it('keeps every historical owner beyond report limits, including old rows and late active visits, without writing the database', () => {
+  const { sql, request } = ownershipDatabase()
+  try {
+    sql.exec('BEGIN')
+    const task = sql.prepare('INSERT INTO tasks VALUES(?,?,?,?)'), output = sql.prepare('INSERT INTO task_stage_records VALUES(?,?)')
+    for (let i = 0; i < 12000; i++) {
+      task.run(String(i), 'done', 100, 200)
+      output.run(String(i), JSON.stringify({ worktreePath: join(home, `w-${i}`), repositoryPath: join(home, 'shared'), detail: 'x'.repeat(4096) }))
+    }
+    sql.prepare('INSERT INTO task_node_visits VALUES(?,?)').run('11999', 'active')
+    sql.exec('COMMIT')
+    const before = sql.prepare('PRAGMA data_version').get().data_version
+    const manifest = buildWorktreeOwnersManifest(request, data, NOW)
+    expect(manifest.owned).toHaveLength(12001)
+    expect(manifest.owned.find(row => row.path === join(home, 'shared'))).toMatchObject({ state: 'active', finishedAt: 100 })
+    expect(manifest.owned.find(row => row.path === join(home, 'shared')).taskIds).toHaveLength(12000)
+    for (const i of [0, 11999]) expect(manifest.owned.find(row => row.path === join(home, `w-${i}`))).toMatchObject({ state: i ? 'active' : 'finished' })
+    expect(manifest.extraExcludedRoots).toEqual(request.excludedRoots)
+    expect(sql.prepare('PRAGMA data_version').get().data_version).toBe(before)
+  } finally { sql.close() }
+})
+it.each(['invalid JSON', 'missing database', 'missing schema'])('fails closed for %s even with a previous valid manifest, then recovers from fresh committed data', async failure => {
+  const path = worktree('owned', { owner: null })
+  const { sql, request, requestFile } = ownershipDatabase()
+  sql.prepare('INSERT INTO tasks VALUES(?,?,?,?)').run('owner', 'done', NOW - 60 * HOUR, NOW)
+  sql.prepare('INSERT INTO task_stage_records VALUES(?,?)').run('owner', JSON.stringify({ worktreePath: path }))
+  file(join(data, 'artifact-retention/worktree-owners.json'), JSON.stringify(owners))
+  if (failure === 'invalid JSON') sql.prepare('UPDATE task_stage_records SET output=?').run('{invalid')
+  else if (failure === 'missing schema') sql.exec('DROP TABLE task_node_visits')
+  else file(requestFile, JSON.stringify({ ...request, database: join(root, 'missing.sqlite') }))
+  try {
+    const failed = await prune({ ownersRequest: requestFile })
+    expect(domain(failed).reason).toBe('owners-invalid')
+    expect(deleted(failed)).toEqual([])
+    expect(existsSync(join(path, 'node_modules'))).toBe(true)
+    if (failure === 'missing schema') sql.exec('CREATE TABLE task_node_visits(task_id TEXT,status TEXT)')
+    sql.prepare('UPDATE task_stage_records SET output=?').run(JSON.stringify({ worktreePath: path }))
+    sql.prepare('INSERT INTO task_node_visits VALUES(?,?)').run('owner', 'active')
+    file(requestFile, JSON.stringify(request))
+    const recovered = await prune({ ownersRequest: requestFile })
+    expect(domain(recovered).worktrees.find(row => row.path === path).reason).toBe('task-active')
+    expect(deleted(recovered)).toEqual([])
+    expect(existsSync(join(root, 'missing.sqlite'))).toBe(false)
+  } finally { sql.close() }
+})
+it('excludes overlapping cleanup before ownership reads and preserves the running report', async () => {
+  const path = fixture()
+  let resume
+  const pending = prune({}, { scan: () => new Promise(resolve => { resume = () => resolve({ commands: [], openPaths: [] }) }) })
+  await vi.waitFor(() => expect(resume).toBeTypeOf('function'))
+  const second = await prune({ ownersRequest: join(root, 'not-readable.json') })
+  expect(domain(second).reason).toBe('cleanup-busy')
+  expect(existsSync(join(data, 'artifact-retention/worktree-caches-latest.json'))).toBe(false)
+  expect(existsSync(join(path, 'node_modules'))).toBe(true)
+  resume()
+  const first = await pending
+  expect(deleted(first)).toContain(join(path, 'node_modules'))
+  expect(JSON.parse(readFileSync(join(data, 'artifact-retention/worktree-caches-latest.json'), 'utf8')).freedBytes).toBe(first.freedBytes)
+})
+it('releases the process lock after interruption and uses fresh ownership on restart', async () => {
+  const path = worktree('restart', { owner: null })
+  const { sql, requestFile } = ownershipDatabase()
+  const module = new URL('../bin/worktree-lock.mjs', import.meta.url).href
+  const child = spawn(process.execPath, ['--input-type=module', '-e', `import { acquireCleanupLock } from ${JSON.stringify(module)}; const release = acquireCleanupLock(process.argv[1]); if (!release) throw new Error('Lock unavailable'); console.log('locked'); setInterval(() => { if (!release) process.exit(1) }, 1000)`, data], { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, stdio: ['ignore', 'pipe', 'pipe'] })
+  const closed = new Promise(resolve => child.once('close', resolve))
+  try {
+    await new Promise((resolve, reject) => { child.stdout.once('data', resolve); child.once('error', reject); child.once('exit', () => reject(new Error('Lock child exited early'))) })
+    expect(domain(await prune({ ownersRequest: requestFile })).reason).toBe('cleanup-busy')
+    sql.prepare('INSERT INTO tasks VALUES(?,?,?,?)').run('new', 'in_progress', null, NOW)
+    sql.prepare('INSERT INTO task_stage_records VALUES(?,?)').run('new', JSON.stringify({ repositoryPath: path }))
+    child.kill('SIGKILL'); await closed
+    const restarted = await prune({ ownersRequest: requestFile })
+    expect(domain(restarted).worktrees.find(row => row.path === path).reason).toBe('task-active')
+    expect(existsSync(join(path, 'node_modules'))).toBe(true)
+  } finally { child.kill('SIGKILL'); await closed; sql.close() }
+})
+it('stops deletion if ownership expires during an asynchronous proof', async () => {
+  const path = fixture()
+  let now = NOW
+  const git = async (...args) => {
+    const result = await deps.git(...args)
+    if (args[0][0] === 'ls-files') now += WORKTREE_CACHES.manifestMaxAgeMs + 1
+    return result
+  }
+  const report = await prune({}, { git, now: () => now })
+  expect(domain(report).reason).toBe('owners-stale')
+  expect(deleted(report)).toEqual([])
+  expect(existsSync(join(path, 'node_modules'))).toBe(true)
 })
