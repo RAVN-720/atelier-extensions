@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { Check, ChevronLeft, ChevronRight, ChevronsUpDown, MessageCircle, Minus, X, ZoomIn } from 'lucide-react'
+import { Check, ChevronLeft, ChevronRight, ChevronsUpDown, MessageCircle, Minus, X } from 'lucide-react'
 import type { CanvasDetail, CanvasShape, CanvasSummary } from '../../../shared/contracts/canvas'
 import { LoadingSkeleton } from '../../../renderer/components/LoadingSkeleton'
 import { formatDecisionTime, textLang } from '../../../shared/stage-decision'
@@ -12,7 +12,6 @@ import { useCanvas } from '../../canvas/useCanvas'
 import { useCanvasState } from '../../canvas/useCanvases'
 import { useSustained } from '../../useSustained'
 import { reducedMotion } from '../viewer-springs'
-import type { ShotControl } from './CanvasShot'
 import { CanvasPageRail } from './CanvasPageRail'
 import { CanvasRoundItem, CanvasRoundList, roundStats } from './CanvasRound'
 import { CanvasPhoneStage, CanvasStage, PhoneSheet } from './CanvasStage'
@@ -80,7 +79,7 @@ function Viewer({ store, view, closing, parked }: { store: CanvasStore; view: Ca
   const shownPage = useRef('')
   const busyDraft = drafts.some(draft => (slotPage(draft.slot) === shownPage.current || draft.slot === reopenSlot(place.itemId ?? '')) && (hasDraftBody(draft) || (draft.target.kind === 'new' && !isPageAnchor(draft.target.anchor))))
   const detail = useHeldDoc(fresh, drawing || busyDraft)
-  const rootRef = useRef<HTMLDivElement>(null), closeRef = useRef<HTMLButtonElement>(null), zoom = useRef<ShotControl>(null)
+  const rootRef = useRef<HTMLDivElement>(null), closeRef = useRef<HTMLButtonElement>(null)
   const opener = () => view.from ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null)
   const returnFocus = useRef(opener()), returnSeq = useRef(view.seq)
   if (returnSeq.current !== view.seq) {
@@ -243,8 +242,6 @@ function Viewer({ store, view, closing, parked }: { store: CanvasStore; view: Ca
       if (event.key === ']') { handled(); now.goCanvas(1) }
       else if (event.key === '[') { handled(); now.goCanvas(-1) }
       else if ((event.key === 'c' || event.key === 'C') && !now.round && now.commentable) { handled(); now.startPage(); now.write() }
-      else if (event.key === '+' || event.key === '=') { handled(); zoom.current?.zoom(1) }
-      else if (event.key === '-' || event.key === '0') { handled(); zoom.current?.zoom(0) }
     }
     document.addEventListener('keydown', onKey, true)
     return () => document.removeEventListener('keydown', onKey, true)
@@ -331,9 +328,9 @@ function Viewer({ store, view, closing, parked }: { store: CanvasStore; view: Ca
             <CanvasPageRail client={store.client} detail={detail} pages={pages} pageId={page?.id ?? ''} round={items.length ? { answered: items.filter(({ item }) => !isWaiting(item)).length, total: items.length } : null}
               onPick={goPage} onRound={() => { if (voice) return; leave(); setPlace({ ...place, mode: 'round', itemId: null }) }}/>
             <section className="cv-center">
-              {page && <CanvasStage key={page.id} sectionId={section} show={show} onComment={commentOn} page={page} client={store.client} detail={detail} threads={threads} draft={stageDraft} activeId={activeId} onShape={draw} onPick={pick} onDrawing={setDrawing} control={zoom}/>}
+              {page && <CanvasStage key={page.id} sectionId={section} show={show} onComment={commentOn} page={page} client={store.client} detail={detail} threads={threads} draft={stageDraft} activeId={activeId} onShape={draw} onPick={pick} onDrawing={setDrawing}/>}
               <div className="cv-under"><span>第 {roundOf(detail, detail.canvas.rev)} 輪{detail.doc.completedAt ? ` · ${formatDecisionTime(detail.doc.completedAt)}` : ''}</span>
-                {!isList(page) && page?.blocks.some(block => block.image) && <button type="button" className="cv-link" title="放大（+）" onClick={() => zoom.current?.zoom(-1)}><ZoomIn size={15} aria-hidden="true"/>放大</button>}</div>
+              </div>
             </section>
             <aside className="cv-side" aria-label="這一頁的意見">
               {(decisionsOpen || !openThread) && <div className="test-report-column-head"><h3>{decisionsOpen ? '決定紀錄' : '對話串'}</h3>{!decisionsOpen && shownThreads.length > 0 && <small>這一頁 {shownThreads.length} 則</small>}

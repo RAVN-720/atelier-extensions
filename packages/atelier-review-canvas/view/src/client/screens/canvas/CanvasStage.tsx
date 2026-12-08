@@ -1,5 +1,5 @@
-import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode, type Ref, type RefObject } from 'react'
-import { MessageCirclePlus, ZoomIn } from 'lucide-react'
+import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react'
+import { MessageCirclePlus } from 'lucide-react'
 import type { CanvasBlock, CanvasDetail, CanvasImage, CanvasPage, CanvasShape, CanvasThread } from '../../../shared/contracts/canvas'
 import { textLang } from '../../../shared/stage-decision'
 import { canvasPlace, ownText } from '../../../shared/canvas-doc'
@@ -7,7 +7,7 @@ import { blockMarks, isCurrent, isList, isPageAnchor, mainBlock, onlySection, pa
 import type { WorkspaceClient } from '../../transport'
 import { project, reducedMotion, rubberband, Springs } from '../viewer-springs'
 import { ResultMark, useFocusInside } from './canvas-ui'
-import { CanvasShot, type ShotControl, type SwipeHandlers } from './CanvasShot'
+import { CanvasShot, type SwipeHandlers } from './CanvasShot'
 
 export interface StageDraft { blockId: string; shape: CanvasShape; number: number }
 interface Props {
@@ -19,7 +19,6 @@ interface Props {
   onShape: (blockId: string, shape: CanvasShape, sectionId: string | null) => void
   onPick: (id: string) => void
   onDrawing: (drawing: boolean) => void
-  control?: Ref<ShotControl>
 }
 /** What only a page of several things needs. */
 interface ListProps {
@@ -31,9 +30,9 @@ interface ListProps {
 }
 
 /** A page on a wide screen: its blocks side by side, the last one (the newest) largest. Several things are read as a list. */
-export function CanvasStage({ page, client, detail, threads, draft, activeId, onShape, onPick, onDrawing, control, ...list }: Props & ListProps & { page: CanvasPage }) {
-  if (isSourcePage(page)) return <CanvasSourceSlide page={page} client={client} detail={detail} threads={threads} draft={draft} activeId={activeId} onShape={onShape} onPick={onPick} onDrawing={onDrawing} control={control}/>
-  if (isList(page)) return <CanvasSections page={page} client={client} detail={detail} threads={threads} draft={draft} activeId={activeId} onShape={onShape} onPick={onPick} onDrawing={onDrawing} control={control} {...list}/>
+export function CanvasStage({ page, client, detail, threads, draft, activeId, onShape, onPick, onDrawing, ...list }: Props & ListProps & { page: CanvasPage }) {
+  if (isSourcePage(page)) return <CanvasSourceSlide page={page} client={client} detail={detail} threads={threads} draft={draft} activeId={activeId} onShape={onShape} onPick={onPick} onDrawing={onDrawing}/>
+  if (isList(page)) return <CanvasSections page={page} client={client} detail={detail} threads={threads} draft={draft} activeId={activeId} onShape={onShape} onPick={onPick} onDrawing={onDrawing} {...list}/>
   const one = onlySection(page), thing = one ?? page, main = mainBlock(thing)
   const lines = pageLines(page), bare = !lines.length && !pageImage(thing)
   const textOf = (block: CanvasBlock) => bare && block === main ? page.title
@@ -46,7 +45,7 @@ export function CanvasStage({ page, client, detail, threads, draft, activeId, on
         {text && <p className="test-report-behavior" lang={textLang(text)}>{text}</p>}
         {block.image && <CanvasShot key={block.image.sha256} client={client} canvasId={detail.canvas.id} image={block.image} alt={`${page.title} ${block.label ?? '畫面'}`}
           marks={blockMarks(threads, block.id, detail)} draft={draft?.blockId === block.id ? draft : null} activeId={activeId}
-          onShape={shape => onShape(block.id, shape, one?.id ?? null)} onPick={onPick} onDrawing={onDrawing} ref={block === main ? control : undefined}/>}
+          onShape={shape => onShape(block.id, shape, one?.id ?? null)} onPick={onPick} onDrawing={onDrawing}/>}
       </section>
     })}
     {thing.blocks.length === 0 && <p className="test-report-behavior" lang={textLang(lines.join('\n') || page.title)}>{lines.join('\n') || page.title}</p>}
@@ -54,7 +53,7 @@ export function CanvasStage({ page, client, detail, threads, draft, activeId, on
 }
 
 /** The things the agent put together, in its order, as one column to read. Each can be commented on, its pictures as anywhere. */
-function CanvasSections({ page, client, detail, threads, draft, activeId, onShape, onPick, onDrawing, control, sectionId, show, onComment, swipe }: Props & ListProps & { page: CanvasPage; swipe?: SwipeHandlers }) {
+function CanvasSections({ page, client, detail, threads, draft, activeId, onShape, onPick, onDrawing, sectionId, show, onComment, swipe }: Props & ListProps & { page: CanvasPage; swipe?: SwipeHandlers }) {
   const ref = useRef<HTMLDivElement>(null)
   const reveal = (id: string | null | undefined, block: ScrollLogicalPosition) => {
     const section = id ? [...ref.current?.querySelectorAll<HTMLElement>('.cv-section') ?? []].find(entry => entry.dataset.section === id) : null
@@ -64,9 +63,9 @@ function CanvasSections({ page, client, detail, threads, draft, activeId, onShap
   useEffect(() => reveal(show?.id, 'start'), [show]) // eslint-disable-line react-hooks/exhaustive-deps
   const active = threads.find(thread => thread.id === activeId), about = active ? canvasPlace(detail.doc, active.anchor)?.section?.id : sectionId
   useEffect(() => reveal(about, 'nearest'), [about, activeId]) // eslint-disable-line react-hooks/exhaustive-deps
-  const sections = page.sections ?? [], zoomed = sections.find(section => section.id === sectionId && pageImage(section)) ?? sections.find(section => pageImage(section))
+  const sections = page.sections ?? []
   const body = sections.map(section => {
-    const here = sectionThreads(detail.doc, threads, section.id).filter(thread => isCurrent(thread, detail.canvas.rev)), main = mainBlock(section)
+    const here = sectionThreads(detail.doc, threads, section.id).filter(thread => isCurrent(thread, detail.canvas.rev))
     return <section key={section.id} className="cv-section" data-section={section.id} data-current={section.id === sectionId || undefined} aria-label={section.title}>
       <header>
         {section.result && <ResultMark result={section.result}/>}
@@ -82,7 +81,7 @@ function CanvasSections({ page, client, detail, threads, draft, activeId, onShap
           {text && <p lang={textLang(text)}>{text}</p>}
           {block.provenance && <small lang={textLang(block.provenance)}>{block.provenance}</small>}
           {block.image && <SectionShot block={block} image={block.image} title={section.title} client={client} detail={detail} threads={threads} draft={draft} activeId={activeId} swipe={swipe}
-            onShape={onComment && (shape => onShape(block.id, shape, section.id))} onPick={onPick} onDrawing={onDrawing} control={section === zoomed && block === main ? control : undefined}/>}
+            onShape={onComment && (shape => onShape(block.id, shape, section.id))} onPick={onPick} onDrawing={onDrawing}/>}
         </div>
       })}</div>
     </section>
@@ -90,15 +89,12 @@ function CanvasSections({ page, client, detail, threads, draft, activeId, onShap
   return swipe ? <Swipeable className="cv-sections" swipe={swipe} boxRef={ref}>{body}</Swipeable> : <div ref={ref} className="cv-sections">{body}</div>
 }
 
-function SectionShot({ block, image, title, client, detail, threads, draft, activeId, onShape, onPick, onDrawing, control, swipe }: Omit<Props, 'onShape'> & {
+function SectionShot({ block, image, title, client, detail, threads, draft, activeId, onShape, onPick, onDrawing, swipe }: Omit<Props, 'onShape'> & {
   block: CanvasBlock; image: CanvasImage; title: string; onShape?: (shape: CanvasShape) => void; swipe?: SwipeHandlers
 }) {
-  const zoom = useRef<ShotControl>(null)
-  useImperativeHandle(control, () => ({ zoom: step => zoom.current?.zoom(step) }), [])
   return <div className="cv-section-shot" style={{ aspectRatio: `${image.width || 1} / ${image.height || 1}` }}>
     <CanvasShot key={image.sha256} client={client} canvasId={detail.canvas.id} image={image} alt={`${title} ${block.label ?? '畫面'}`} inline swipe={swipe}
-      marks={blockMarks(threads, block.id, detail)} draft={draft?.blockId === block.id ? draft : null} activeId={activeId} onShape={onShape} onPick={onPick} onDrawing={onDrawing} ref={zoom}/>
-    {!swipe && <button type="button" className="cv-x cv-section-zoom" aria-label={`放大「${title}」的畫面`} title="放大" onClick={() => zoom.current?.zoom(1)}><ZoomIn size={16} aria-hidden="true"/></button>}
+      marks={blockMarks(threads, block.id, detail)} draft={draft?.blockId === block.id ? draft : null} activeId={activeId} onShape={onShape} onPick={onPick} onDrawing={onDrawing}/>
   </div>
 }
 
