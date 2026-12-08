@@ -171,19 +171,21 @@ function timelineData(value: unknown): TimelineData | null {
  * on screen while a new one loads, the newest request wins, and a failed read
  * is retried on the next revision.
  */
-function useTimelineData(host: ViewBridge, state: ViewState): { data: TimelineData | null; completed: TimelineTaskInput[]; failed: boolean } {
+function useTimelineData(host: ViewBridge, state: ViewState): { data: TimelineData | null; completed: TimelineTaskInput[]; failed: boolean; isSettled: () => boolean } {
   const [data, setData] = useState<TimelineData | null>(null)
   const [completed, setCompleted] = useState<TimelineTaskInput[]>([])
   const [failed, setFailed] = useState(false)
-  const track = useRef<{ key?: string; loaded?: string; serial: number }>({ serial: 0 })
+  const track = useRef<{ key?: string; loaded?: string; serial: number; settled?: boolean }>({ serial: 0 })
   const deleted = state.params.deleted ?? ''
   const completedRevision = state.params.completedRevision ?? ''
+  const key = `${state.revision ?? ''}\n${deleted}\n${completedRevision}`
+  const [loadedKey, setLoadedKey] = useState<string | null>(null)
   useEffect(() => {
     const current = track.current
-    const key = `${state.revision ?? ''}\n${deleted}\n${completedRevision}`
     // Calls are refused while the view is inactive; the same key is tried again once it is active.
     if (!state.active || current.key === key) return
     current.key = key
+    current.settled = false
     const serial = ++current.serial
     const withCompleted = current.loaded !== completedRevision
     const input: { completed?: true; deleted: string[] } = { deleted: parseIds(deleted) }
@@ -193,10 +195,13 @@ function useTimelineData(host: ViewBridge, state: ViewState): { data: TimelineDa
       const next = timelineData(result)
       if (!next) { current.key = undefined; setFailed(true); return }
       if (withCompleted && next.completed) { current.loaded = completedRevision; setCompleted(next.completed) }
-      setData(next); setFailed(false)
+      current.settled = true
+      setData(next); setLoadedKey(key); setFailed(false)
     }, () => { if (serial === current.serial) { current.key = undefined; setFailed(true) } })
-  }, [host, state.active, state.revision, deleted, completedRevision])
-  return { data, completed, failed }
+    return () => { current.serial++; current.key = undefined; current.settled = false }
+  }, [host, state.active, key, deleted, completedRevision])
+  const isSettled = useCallback(() => loadedKey === key && !failed && track.current.settled === true, [loadedKey, key, failed])
+  return { data, completed, failed, isSettled }
 }
 
 /** A project's mark: its favicon when the board sent one as a data URL, else its initial. */
@@ -666,14 +671,29 @@ export function ProjectsWorkbench({ host, state, now: fixedNow }: {
   now?: number
 }) {
   const { active, params } = state
-  const { data, completed, failed } = useTimelineData(host, state)
+  const { data, completed, failed, isSettled } = useTimelineData(host, state)
   const [mountedAt] = useState(() => Date.now())
   const now = fixedNow ?? data?.sampledAt ?? mountedAt
   const send = useCallback((name: string, value?: unknown) => { try { host.emit(name, value ?? null) } catch { /* the host is gone */ } }, [host])
 
   const [prefs, update] = useLayoutPrefs(host)
   const hidden = useMemo<ReadonlySet<string>>(() => new Set(prefs.hidden ?? []), [prefs.hidden])
-  const setHidden = useCallback((next: Iterable<string>) => update(current => ({ ...current, hidden: [...next] })), [update])
+  const applyHidden = useCallback((next: Iterable<string>) => update(current => ({ ...current, hidden: [...next] })), [update])
+  const projectId = validId(params.projectId), projectRequestId = validId(params.projectRequestId)
+  const requestKey = projectId && projectRequestId ? JSON.stringify([projectId, projectRequestId]) : null
+  const handledRequest = useRef<string | null>(null)
+  const [revealedClosed, setRevealedClosed] = useState<ReadonlySet<string>>(new Set())
+  const [selectedProject, setSelectedProject] = useState<string | null>(null)
+  const [projectError, setProjectError] = useState<string | null>(null)
+  const [positionRequest, setPositionRequest] = useState<string | null>(null)
+  // Manual project choices supersede a pending search, including while a read is in flight.
+  const setHidden = (next: Iterable<string>) => {
+    handledRequest.current = requestKey
+    setPositionRequest(null)
+    setProjectError(null)
+    setSelectedProject(null)
+    applyHidden(next)
+  }
   // The task the host shows over the right panel; this page asks for one and marks its pill.
   const openTask = validId(params.openTask)
   const setOpenTask = useCallback((id: string) => send('openTask', id), [send])
@@ -698,12 +718,13 @@ export function ProjectsWorkbench({ host, state, now: fixedNow }: {
     if (!data) return []
     const gone = new Set(deletedIds), live = new Set(data.tasks.map(task => task.id))
     const tasks = [...completed.filter(task => !live.has(task.id)), ...data.tasks].filter(task => !gone.has(task.id))
-    return buildTimeline({ projects: data.projects.filter(project => project.status !== 'closed'), tasks, items: data.items.filter(item => !gone.has(item.id)), now })
-  }, [data, completed, deletedIds, now])
+    return buildTimeline({ projects: data.projects.filter(project => project.status !== 'closed' || revealedClosed.has(project.id)), tasks, items: data.items.filter(item => !gone.has(item.id)), now })
+  }, [data, completed, deletedIds, now, revealedClosed])
   const pending = useMemo(() => new Map(Object.entries(data?.pending ?? {}).filter(([, count]) => typeof count === 'number')), [data])
   const allIds = timeline.map(entry => entry.project.id)
-  const chosen = useMemo(() => timeline.filter(entry => !hidden.has(entry.project.id)), [timeline, hidden])
-  const hiddenEntries = useMemo(() => timeline.filter(entry => hidden.has(entry.project.id)), [timeline, hidden])
+  const chosen = useMemo(() => timeline.filter(entry => selectedProject ? entry.project.id === selectedProject : !hidden.has(entry.project.id)), [timeline, hidden, selectedProject])
+  const hiddenEntries = useMemo(() => timeline.filter(entry => selectedProject ? entry.project.id !== selectedProject : hidden.has(entry.project.id)), [timeline, hidden, selectedProject])
+  const effectiveHidden = useMemo(() => new Set(hiddenEntries.map(entry => entry.project.id)), [hiddenEntries])
   const shown = useMemo(() => chosen.map(entry => ({ ...entry, tasks: viewTasks(entry.tasks, { statuses, attention, hideDone, showMinor, sort }) })), [chosen, statuses, attention, hideDone, showMinor, sort])
   const stats = useMemo(() => new Map(timeline.map(entry => {
     const tasks = flatTasks(entry.tasks)
@@ -714,16 +735,43 @@ export function ProjectsWorkbench({ host, state, now: fixedNow }: {
   const summed = showMinor ? chosen : chosen.map(entry => ({ ...entry, tasks: entry.tasks.filter(task => !task.minor) }))
   const waiting = attentionCount(chosen)
   // Focused: the user narrowed the page to exactly one project.
-  const focused = hiddenEntries.length > 0 && chosen.length === 1 ? chosen[0].project.id : null
+  const focused = chosen.length === 1 && (hiddenEntries.length > 0 || selectedProject === chosen[0].project.id) ? chosen[0].project.id : null
   // The host picks the owner from `focus` (that project's, or Atelier's with several shown) and passes what the button shows.
   useEffect(() => { if (active) send('focus', focused) }, [active, focused, send])
   const agentName = params.agentName || null
   const agentUnread = Math.max(0, Math.floor(Number(params.agentUnread ?? 0)) || 0)
   const agentAsk = params.agentAsk === 'true'
 
-  const focusProject = (id: string) => setHidden(focused === id ? [] : allIds.filter(other => other !== id))
-  const hideProject = (id: string) => setHidden([...hidden, id])
-  const showProject = (id: string) => setHidden([...hidden].filter(other => other !== id))
+  const selectProject = useCallback((id: string, ids: string[]) => {
+    setSelectedProject(id)
+    applyHidden(ids.filter(other => other !== id))
+  }, [applyHidden])
+  const focusProject = (id: string) => {
+    handledRequest.current = requestKey
+    setPositionRequest(null)
+    setProjectError(null)
+    if (focused === id) { setSelectedProject(null); applyHidden([]) }
+    else selectProject(id, allIds)
+  }
+  useEffect(() => {
+    if (!active || !requestKey || handledRequest.current === requestKey || !isSettled() || !data || !projectId) return
+    handledRequest.current = requestKey
+    const project = data.projects.find(project => project.id === projectId)
+    if (!project) {
+      setProjectError('找不到搜尋指定的專案，專案可能已刪除。請重新搜尋。')
+      setPositionRequest(null)
+      return
+    }
+    setProjectError(null)
+    if (project.status === 'closed') setRevealedClosed(current => new Set([...current, projectId]))
+    selectProject(projectId, data.projects.filter(project => project.status !== 'closed' || revealedClosed.has(project.id) || project.id === projectId).map(project => project.id))
+    setFolded(current => new Set([...current].filter(id => id !== projectId)))
+    setStatuses(new Set()); setAttention(false); setHideDone(false); setShowMinor(true)
+    setMenu(null)
+    setPositionRequest(requestKey)
+  }, [active, requestKey, projectId, isSettled, data, selectProject, revealedClosed])
+  const hideProject = (id: string) => setHidden([...effectiveHidden, id])
+  const showProject = (id: string) => setHidden([...effectiveHidden].filter(other => other !== id))
 
   // Layout by the page's own width (spec §5, §7).
   const { ref: pageRef, width } = useWidth<HTMLDivElement>()
@@ -886,17 +934,21 @@ export function ProjectsWorkbench({ host, state, now: fixedNow }: {
     } else if (before !== range.from) element.scrollLeft = lastScroll.current + (before - range.from) / DAY_MS * dayPx
   }, [dayPx, range.from, labelW, scroller])
   /** The zoom that fits every task, minor ones too while they show, in the view. */
-  const fitAll = () => {
-    const tasks = shown.flatMap(entry => flatTasks(entry.tasks))
+  const fitTasks = (tasks: TimelineTask[], includeToday = true) => {
     const element = scroller.current
     if (!tasks.length || !element) return
-    const from = Math.min(now, ...tasks.map(task => task.start)), to = Math.max(now, ...tasks.map(task => task.end))
-    const next = clampZoom((element.clientWidth - labelW - 48) / ((to - from) / DAY_MS) / DAY_PX)
-    const held = { time: from + (to - from) / 2, offset: labelW + (element.clientWidth - labelW) / 2 }
+    const from = Math.min(...(includeToday ? [now] : []), ...tasks.map(task => task.start)), to = Math.max(...(includeToday ? [now] : []), ...tasks.map(task => task.end))
+    const fitting = (element.clientWidth - labelW - 48) / ((to - from) / DAY_MS) / DAY_PX
+    const next = clampZoom(fitting)
+    // Sparse history may exceed the minimum zoom. Land on actual work instead of an empty midpoint.
+    const held = !includeToday && fitting < ZOOM_MIN
+      ? { time: from, offset: labelW + 24 }
+      : { time: from + (to - from) / 2, offset: labelW + (element.clientWidth - labelW) / 2 }
     // Same zoom: no render follows, so centre now instead of leaving an anchor for a later one.
     if (next === zoom) element.scrollLeft = labelW + (held.time - range.from) / DAY_MS * dayPx - held.offset
     else { anchor.current = held; setZoom(next) }
   }
+  const fitAll = () => fitTasks(shown.flatMap(entry => flatTasks(entry.tasks)))
   const zoomRef = useRef(zoomTo); zoomRef.current = zoomTo
   const zoomValue = useRef(zoom); zoomValue.current = zoom
   useEffect(() => {
@@ -980,6 +1032,17 @@ export function ProjectsWorkbench({ host, state, now: fixedNow }: {
     placed.current = true
     scrollToToday(false, Number.isFinite(openSince) ? openSince : undefined)
   }, [scrollToToday, openSince, chartWidth, scroller])
+  useLayoutEffect(() => {
+    if (!active || !positionRequest || positionRequest !== requestKey || !scroller.current || chartWidth <= labelW) return
+    const entry = shown.find(entry => entry.project.id === projectId)
+    if (!entry || shown.length !== 1 || folded.has(entry.project.id)) return
+    const tasks = flatTasks(entry.tasks)
+    if (tasks.length) fitTasks(tasks, false)
+    else scrollToToday(false)
+    scroller.current.scrollTop = 0
+    placed.current = true
+    setPositionRequest(null)
+  })
   const zoomKey = (event: React.KeyboardEvent) => {
     if (event.target !== event.currentTarget || event.metaKey || event.ctrlKey || event.altKey) return
     if (event.key === '+' || event.key === '=') zoomTo(zoom * 1.25)
@@ -1038,7 +1101,7 @@ export function ProjectsWorkbench({ host, state, now: fixedNow }: {
           <span className="projects-check-icon"><Layers size={15} aria-hidden="true"/></span>全部
         </label>
         {timeline.map(({ project }) => <label key={project.id} className="projects-check">
-          <input type="checkbox" checked={!hidden.has(project.id)} onChange={() => hidden.has(project.id) ? showProject(project.id) : hideProject(project.id)}/>
+          <input type="checkbox" checked={!effectiveHidden.has(project.id)} onChange={() => effectiveHidden.has(project.id) ? showProject(project.id) : hideProject(project.id)}/>
           <span className="projects-check-icon"><ProjectIcon project={project} size={15}/></span>{project.name}
         </label>)}
       </Popover>}
@@ -1107,6 +1170,8 @@ export function ProjectsWorkbench({ host, state, now: fixedNow }: {
   return <div ref={pageRef} className="projects-page" data-density={density} data-col={mode} data-side={sideOpen ? docked ? 'docked' : 'drawer' : undefined}
     style={{ '--side-w': `${panelW}px`, height: pageHeight } as CSSProperties}>
     {toolbar}
+    {projectError && <p className="projects-empty" role="alert">{projectError}</p>}
+    {requestKey && handledRequest.current !== requestKey && failed && data && <p className="projects-empty" role="alert">暫時無法讀取指定專案，連線恢復後會再試。</p>}
     <div className="projects-body">
       <div ref={stage} className="projects-stage" style={{ '--label-w': `${labelW}px` } as CSSProperties}>
         <div ref={scroller} className="projects-chart" role="region" tabIndex={0} aria-label="專案時間軸" aria-keyshortcuts="+ - 0" onKeyDown={zoomKey}
