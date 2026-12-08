@@ -1,14 +1,19 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { Maximize, Minus, Plus } from 'lucide-react'
-import type { CanvasAnchor, CanvasDetail, CanvasFrame, CanvasSummary, TaskPageArrangeResult } from '../../../shared/contracts/canvas'
+import type { CanvasAnchor, CanvasDetail, CanvasDrawioRef, CanvasFrame, CanvasSummary, TaskPageArrangeResult } from '../../../shared/contracts/canvas'
 import { bridge, hostRequest } from '../../../../bridge'
 import { anchorImage, MAX_BODY, openItem, isCurrent, isPlaced } from '../../canvas/canvas-model'
 import { uploadCrop } from '../../canvas/canvas-crop'
 import { useCanvasImage } from '../../canvas/canvas-images'
 import type { CanvasState, CanvasStore } from '../../canvas/canvas-store'
 import { useCanvasState } from '../../canvas/useCanvases'
-import { BOARD, boardLayout, boardMarks, commentAnchor, FRAME_LIMITS, hitBoard, type Board, type BoardLayout, type BoardMark } from '../../canvas/board-layout'
+import { BOARD, boardLayout, boardMarks, commentAnchor, FRAME_LIMITS, hitBoard, hitDrawio, type Board, type BoardBlock, type BoardLayout, type BoardMark } from '../../canvas/board-layout'
 import { CallError, type WorkspaceClient } from '../../transport'
+import { findBlock, type DrawioBlock } from '../../../shared/page-blocks'
+import { pageEdits, type PageEdits } from '../pages/blocks/page-edits'
+import { DrawioEditor, savedText } from '../pages/blocks/DrawioBlock'
+import { DrawioPreview } from '../pages/blocks/drawio-preview'
+import { drawioUrl } from '../pages/blocks/drawio-url'
 import { RESULT_LABEL } from './canvas-ui'
 import { boardFocus } from './board-focus'
 
@@ -18,6 +23,8 @@ import { boardFocus } from './board-focus'
  * and a right drag (a long press, then a drag) on a region. A comment either goes to the agent now, as a
  * message in the step's chat, or stays on the canvas until the person decides the step. On the newest revision
  * a page's name drags its board and the handle on its right edge sets its width (`taskPage.arrange`).
+ * A draw.io card is edited in place on a double click, the rest of the plane dimmed, until Esc or a click
+ * outside it.
  */
 interface Camera { x: number; y: number; z: number }
 const MIN_ZOOM = 0.04, MAX_ZOOM = 3
@@ -38,6 +45,8 @@ type Marking = { from: { x: number; y: number }; to: { x: number; y: number } | 
  * until a read at or after the revision that holds it (`rev`) comes in, whatever the reads in between say.
  */
 type Placing = { frame: CanvasFrame; phase: 'drag' | 'save' | 'wait'; rev?: number }
+/** The draw.io card being edited in place. */
+type Editing = { pageId: string; blockId: string }
 /** What a drag on a page's name or edge started from. */
 type Arranging = { pageId: string; from: CanvasFrame; w: number; prior: Placing | undefined; moved: boolean }
 const SNAP = 8
@@ -222,6 +231,29 @@ export function CanvasBoard({ store, canvas, detail, shown }: { store: CanvasSto
   const [hover, setHover] = useState<string | null>(null)
   const [dragging, setDragging] = useState<'move' | 'resize' | null>(null)
 
+  // ---- editing a draw.io card --------------------------------------------------------
+  const [editing, setEditing] = useState<Editing | null>(null)
+  /** Opens the card's editor and brings the card to fill the screen, no larger than its own size. */
+  const editCard = (board: Board, entry: BoardBlock) => {
+    setNote(null); setOpen(null); setHover(null)
+    setEditing({ pageId: board.page.id, blockId: entry.block.id })
+    const { w, h } = size(), z = clampZoom(Math.min((w - 56) / entry.w, (h - 80) / entry.h, 1))
+    glide({ z, x: (w - entry.w * z) / 2 - entry.x * z, y: Math.max(28, (h - entry.h * z) / 2) - entry.y * z })
+  }
+  const endEditing = useCallback(() => { setEditing(null); surface.current?.focus({ preventScroll: true }) }, [])
+  const onDoubleClick = (event: ReactMouseEvent<HTMLDivElement>) => {
+    if (editing || !drawioUrl.get() || (event.target as HTMLElement).closest('.cv-board-note, .cv-board-pin, .cv-board-controls')) return
+    const hit = hitDrawio(layout, worldAt(event))
+    if (!hit) return
+    // Only a diagram there is to edit: not one still loading, nor one its page no longer has.
+    const state = store.get(), target = drawioPage(state, hit.block.block.drawio!)
+    if (target && drawioBlock(state.details[target.id], hit.block.block.drawio!)) editCard(hit.board, hit.block)
+  }
+  // The card left the plane (a revision without it): nothing is edited any more.
+  useEffect(() => {
+    if (editing && !layout.boards.some(board => board.page.id === editing.pageId && board.blocks.some(entry => entry.kind === 'drawio' && entry.block.id === editing.blockId))) setEditing(null)
+  }, [layout, editing])
+
   // ---- gestures -----------------------------------------------------------------
   const pointers = useRef(new Map<number, { x: number; y: number }>())
   const gesture = useRef<{ kind: 'pan' | 'mark' | 'press' | 'pinch' | 'move' | 'resize'; start: { x: number; y: number }; last: { x: number; y: number }; samples: Array<{ x: number; y: number; t: number }>; timer?: number; pinch?: { distance: number; mid: { x: number; y: number } }; arranging?: Arranging } | null>(null)
@@ -237,7 +269,9 @@ export function CanvasBoard({ store, canvas, detail, shown }: { store: CanvasSto
     return { distance: Math.hypot(a.x - b.x, a.y - b.y) || 1, mid: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } }
   }
   const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if ((event.target as HTMLElement).closest('.cv-board-note, .cv-board-pin, .cv-board-controls')) return
+    if ((event.target as HTMLElement).closest('.cv-board-note, .cv-board-pin, .cv-board-controls, .cv-board-drawio[data-editing]')) return
+    // A press outside the card being edited ends its editing, and does nothing else.
+    if (editing) { endEditing(); return }
     stopMotion()
     const at = local(event)
     pointers.current.set(event.pointerId, at)
@@ -340,7 +374,7 @@ export function CanvasBoard({ store, canvas, detail, shown }: { store: CanvasSto
     const el = surface.current
     if (!el) return
     const wheel = (event: WheelEvent) => {
-      if ((event.target as HTMLElement).closest('.cv-board-note')) return
+      if ((event.target as HTMLElement).closest('.cv-board-note, .cv-board-drawio[data-editing]')) return
       event.preventDefault(); stopMotion()
       const mouse = event.deltaMode === 1 || (event.deltaX === 0 && Math.abs(event.deltaY) >= 40 && Number.isInteger(event.deltaY))
       if (event.ctrlKey || event.metaKey || mouse) zoomAt(Math.exp(-event.deltaY * (Math.abs(event.deltaY) < 40 ? 0.01 : 0.0025)), local(event))
@@ -358,7 +392,8 @@ export function CanvasBoard({ store, canvas, detail, shown }: { store: CanvasSto
   const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if ((event.target as HTMLElement).closest('.cv-board-note')) return
     const c = camera.current, step = 80
-    if (event.key === 'Escape' && gesture.current?.arranging) { dropArranging(); gesture.current = null }
+    if (event.key === 'Escape' && editing) endEditing()
+    else if (event.key === 'Escape' && gesture.current?.arranging) { dropArranging(); gesture.current = null }
     else if (event.key === 'Escape' && (note || open || marking)) { setNote(null); setOpen(null); setMarking(null); gesture.current = null }
     else if (event.key === '+' || event.key === '=') zoomAt(1.25, center(), true)
     else if (event.key === '-') zoomAt(0.8, center(), true)
@@ -415,12 +450,13 @@ export function CanvasBoard({ store, canvas, detail, shown }: { store: CanvasSto
     return { x: (sx - c.x) / z, y: (Math.max(8, top) - c.y) / z }
   }
   const touch = coarse()
-  return <div ref={surface} className="cv-board" tabIndex={0} aria-label={`${canvas.title}：${detail.doc.pages.length} 頁`} data-marking={marking ? '' : undefined} data-dragging={dragging ?? undefined}
+  return <div ref={surface} className="cv-board" tabIndex={0} aria-label={`${canvas.title}：${detail.doc.pages.length} 頁`} data-marking={marking ? '' : undefined} data-dragging={dragging ?? undefined} data-editing={editing ? '' : undefined}
     onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp} onLostPointerCapture={event => { if (pointers.current.has(event.pointerId)) onPointerUp(event) }}
-    onPointerLeave={() => setHover(null)} onContextMenu={event => event.preventDefault()} onKeyDown={onKeyDown}>
+    onPointerLeave={() => setHover(null)} onContextMenu={event => event.preventDefault()} onKeyDown={onKeyDown} onDoubleClick={onDoubleClick}>
     <div ref={world} className="cv-board-world">
       {layout.boards.map(board => <BoardPage key={board.page.id} store={store} canvasId={canvas.id} board={board} full={full} updated={(detail.seen[board.page.id] ?? rev) < rev && detail.changedPages.includes(board.page.id)}
-        editable={editable} handle={hover === board.page.id || (dragging === 'resize' && placing[board.page.id]?.phase === 'drag')}/>)}
+        editable={editable} handle={hover === board.page.id || (dragging === 'resize' && placing[board.page.id]?.phase === 'drag')}
+        editing={editing?.pageId === board.page.id ? editing.blockId : null} onEnd={endEditing}/>)}
       {marks.map(mark => <MarkView key={mark.thread.id} mark={mark} sent={!mark.unsent || sending.has(mark.thread.id)} open={open === mark.thread.id}
         onOpen={() => { setNote(null); setOpen(value => value === mark.thread.id ? null : mark.thread.id) }}/>)}
       {marking && <MarkingView marking={marking} layout={layout}/>}
@@ -444,13 +480,13 @@ export function CanvasBoard({ store, canvas, detail, shown }: { store: CanvasSto
       {error || `${failed.length} 則留言沒有存到主機。`}
       {failed.length > 0 && <button type="button" onClick={() => { setError(''); for (const op of failed) store.retry(canvas.id, op.key) }}>重試</button>}
       {error && !failed.length && <button type="button" onClick={() => setError('')}>知道了</button>}
-    </p> : <p className="cv-board-hint">{touch ? '拖曳移動 · 長按留言 · 長按後拖曳圈選' : '拖曳移動 · 右鍵留言 · 右鍵拖曳圈選'}</p>}
+    </p> : <p className="cv-board-hint">{touch ? '拖曳移動 · 長按留言 · 長按後拖曳圈選' : editing ? '點圖外或按 Esc 結束編輯' : '拖曳移動 · 右鍵留言 · 右鍵拖曳圈選'}</p>}
   </div>
 }
 
-type BoardPageProps = { store: CanvasStore; canvasId: string; board: Board; full: boolean; updated: boolean; editable: boolean; handle: boolean }
+type BoardPageProps = { store: CanvasStore; canvasId: string; board: Board; full: boolean; updated: boolean; editable: boolean; handle: boolean; editing: string | null; onEnd: () => void }
 /** Redrawn only when its own board changed: a drag redraws the board it moves, not every page. */
-const BoardPage = memo(function BoardPage({ store, canvasId, board, full, updated, editable, handle }: BoardPageProps) {
+const BoardPage = memo(function BoardPage({ store, canvasId, board, full, updated, editable, handle, editing, onEnd }: BoardPageProps) {
   const { page } = board
   return <>
     <div className="cv-board-label" style={{ left: board.x, top: board.y, width: board.w, '--w': `${board.w}px` } as CSSProperties} data-page={page.id}>
@@ -462,10 +498,11 @@ const BoardPage = memo(function BoardPage({ store, canvasId, board, full, update
     </div>
     {board.blocks.map(entry => entry.kind === 'image'
       ? <BoardImage key={entry.block.id} store={store} canvasId={canvasId} entry={entry} full={full}/>
+      : entry.kind === 'drawio' ? <BoardDrawio key={entry.block.id} store={store} entry={entry} editing={editing === entry.block.id} onEnd={onEnd}/>
       : <div key="text" className="cv-board-text" style={{ left: entry.x, top: entry.y, width: entry.w, height: entry.h }}>{entry.block.text}</div>)}
     {editable && <div className="cv-board-resize" data-resize={page.id} data-shown={handle ? '' : undefined} aria-hidden="true" style={{ left: board.x + board.w, top: board.y, height: board.h }}/>}
   </>
-}, (a, b) => a.store === b.store && a.canvasId === b.canvasId && a.full === b.full && a.updated === b.updated && a.editable === b.editable && a.handle === b.handle
+}, (a, b) => a.store === b.store && a.canvasId === b.canvasId && a.full === b.full && a.updated === b.updated && a.editable === b.editable && a.handle === b.handle && a.editing === b.editing
   && a.board.page === b.board.page && a.board.x === b.board.x && a.board.y === b.board.y && a.board.w === b.board.w && a.board.h === b.board.h)
 
 function BoardImage({ store, canvasId, entry, full }: { store: CanvasStore; canvasId: string; entry: Board['blocks'][number]; full: boolean }) {
@@ -475,6 +512,53 @@ function BoardImage({ store, canvasId, entry, full }: { store: CanvasStore; canv
     {src ? <img className="cv-board-image" src={src} alt={entry.caption || ''} draggable={false} style={{ left: entry.x, top: entry.y, width: entry.w, height: entry.h }}/>
       : <div className="cv-board-image" data-loading="" style={{ left: entry.x, top: entry.y, width: entry.w, height: entry.h }}/>}
   </>
+}
+
+/** The blocks page a card's diagram lives on: undefined until the task's pages are listed, null when none is. */
+const drawioPage = (state: CanvasState, ref: CanvasDrawioRef) => state.list ? state.list.canvases.find(canvas => canvas.key === ref.page && canvas.kind === 'blocks') ?? null : undefined
+/** The diagram a card shows, once its page is read. */
+function drawioBlock(detail: CanvasDetail | null | undefined, ref: CanvasDrawioRef): DrawioBlock | null {
+  const found = detail ? findBlock(detail.doc.blocks, ref.block) : undefined
+  return found?.type === 'drawio' ? found : null
+}
+
+/**
+ * A draw.io card: the `drawio` block of a blocks page of the same task (docs/review-canvas.md), the document
+ * that page edits. A picture of it until it is edited here; then the editor itself.
+ */
+function BoardDrawio({ store, entry, editing, onEnd }: { store: CanvasStore; entry: BoardBlock; editing: boolean; onEnd: () => void }) {
+  const ref = entry.block.drawio!
+  const target = useCanvasState(store, useCallback((state: CanvasState) => drawioPage(state, ref), [ref.page]))
+  const targetId = target?.id ?? null
+  useEffect(() => { if (targetId) store.open(targetId) }, [store, targetId])
+  const detail = useCanvasState(store, useCallback((state: CanvasState) => targetId ? state.details[targetId] ?? null : null, [targetId]))
+  const block = drawioBlock(detail, ref)
+  const title = entry.caption || block?.title || 'draw.io 圖'
+  return <>
+    {entry.caption && <div className="cv-board-caption" data-editing={editing ? '' : undefined} style={{ left: entry.x, top: entry.y, width: entry.w, '--w': `${entry.w}px` } as CSSProperties}><span>{entry.caption}</span></div>}
+    <div className="cv-board-drawio" data-editing={editing && block ? '' : undefined} style={{ left: entry.x, top: entry.y, width: entry.w, height: entry.h }} aria-label={title}>
+      {block && detail ? <DrawioCard edits={pageEdits(store, detail.canvas.id)} detail={detail} block={block} title={title} editing={editing} onEnd={onEnd}/>
+        : <p className="bk-drawio-empty">{target === undefined || (target && !detail) ? '讀取中…' : '找不到這張 draw.io 圖'}</p>}
+    </div>
+  </>
+}
+
+function DrawioCard({ edits, detail, block, title, editing, onEnd }: { edits: PageEdits; detail: CanvasDetail; block: DrawioBlock; title: string; editing: boolean; onEnd: () => void }) {
+  useSyncExternalStore(edits.subscribe, edits.getVersion)
+  // The page may be open in its own tab too: every read settles the edits both places share.
+  useEffect(() => { edits.settle() }, [edits, detail])
+  const session = edits.drawio(block, detail.canvas.rev)
+  if (!editing) return <div className="cv-board-drawio-still" title={drawioUrl.get() ? '雙擊編輯' : undefined}><DrawioPreview xml={session.xml} title={title}/></div>
+  // At the screen's own scale, whatever the zoom: the editor's menus and text stay their usual size.
+  return <div className="cv-board-drawio-screen">
+    <div className="cv-board-drawio-head">
+      <button type="button" className="cv-board-drawio-badge" title="結束編輯（Esc）" onClick={onEnd}>編輯中 · Esc 結束</button>
+      <span role="status">{savedText(session)}</span>
+    </div>
+    <div className="cv-board-drawio-stage">
+      <DrawioEditor edits={edits} block={block} session={session} title={title} claim/>
+    </div>
+  </div>
 }
 
 function MarkView({ mark, sent, open, onOpen }: { mark: BoardMark; sent: boolean; open: boolean; onOpen: () => void }) {

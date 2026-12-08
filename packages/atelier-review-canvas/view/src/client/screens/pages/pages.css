@@ -71,6 +71,18 @@
 .cv-board-caption { position: absolute; height: 0; }
 .cv-board-caption > span { position: absolute; left: 0; bottom: 0; max-width: max(calc(var(--w, 1000px) * var(--z)), calc(var(--w, 1000px) / 4.5)); padding-bottom: 6px; overflow: hidden; text-overflow: ellipsis;
   transform: scale(min(calc(1 / var(--z)), 4.5)); transform-origin: 0 100%; color: var(--ink-3); font-size: var(--text-xs); line-height: 1.3; white-space: nowrap; }
+.cv-board-drawio { position: absolute; box-sizing: border-box; display: flex; overflow: hidden; border-radius: calc(4px / var(--z)); background: #fff; box-shadow: 0 0 0 calc(1px / var(--z)) var(--hairline); }
+.cv-board-drawio > .bk-drawio-empty { margin: auto; font-size: 24px; }
+.cv-board-drawio-still { flex: 1 1 auto; display: flex; min-width: 0; padding: 16px; }
+.cv-board-drawio-still > .bk-drawio-preview { width: 100%; height: 100%; max-height: none; }
+/* Edited in place: an accent outline, the rest of the plane dimmed, the editor at the screen's scale. */
+.cv-board-drawio[data-editing] { z-index: 1; background: var(--surface); box-shadow: 0 0 0 calc(2px / var(--z)) var(--accent); cursor: auto; user-select: text; -webkit-user-select: text; }
+.cv-board[data-editing] .cv-board-world > :not([data-editing]) { opacity: 0.35; transition: opacity var(--t-fast) var(--ease); }
+.cv-board-drawio-screen { position: absolute; left: 0; top: 0; display: flex; flex-direction: column; width: calc(100% * var(--z)); height: calc(100% * var(--z)); transform: scale(calc(1 / var(--z))); transform-origin: 0 0; }
+.cv-board-drawio-head { flex: none; display: flex; align-items: center; gap: 12px; padding: 8px 10px; color: var(--ink-3); font-size: var(--text-xs); }
+.cv-board-drawio-badge { padding: 4px 12px; border: 0; border-radius: 999px; background: var(--accent); color: var(--surface); font: 600 var(--text-sm)/1.4 var(--font-reading, inherit); cursor: pointer; }
+.cv-board-drawio-badge:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.cv-board-drawio-stage { position: relative; flex: 1 1 auto; min-height: 0; background: var(--page-well, var(--surface)); }
 .cv-board-text { position: absolute; box-sizing: border-box; padding: 12px 0; overflow: hidden; color: var(--ink-2); font-size: 28px; line-height: 42px; white-space: pre-wrap; }
 .cv-board-region { position: absolute; box-sizing: border-box; border: calc(1.5px / var(--z)) solid var(--clay-butter); border-radius: calc(2px / var(--z)); background: color-mix(in oklch, var(--clay-butter) 14%, transparent); pointer-events: none; }
 .cv-board-region[data-state='unsent'] { border-style: dashed; background: transparent; }

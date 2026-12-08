@@ -113,12 +113,27 @@ export const DIAGRAM_PAGE: BlocksDoc = { layout: 'longform', sections: [
   ] }
 ] }
 
+/** A native draw.io file: two pages; shapes, a text and a connector on the first. */
+export const DRAWIO_XML = '<mxfile host="atelier"><diagram id="pg-flow" name="流程"><mxGraphModel dx="800" dy="600" grid="1"><root>'
+  + '<mxCell id="0"/><mxCell id="1" parent="0"/>'
+  + '<mxCell id="start" value="開始" style="rounded=1;whiteSpace=wrap;" vertex="1" parent="1"><mxGeometry x="40" y="40" width="120" height="60" as="geometry"/></mxCell>'
+  + '<mxCell id="check" value="版本相符？" style="rhombus;whiteSpace=wrap;" vertex="1" parent="1"><mxGeometry x="240" y="30" width="120" height="80" as="geometry"/></mxCell>'
+  + '<mxCell id="link" value="送出" style="endArrow=classic;" edge="1" parent="1" source="start" target="check"><mxGeometry relative="1" as="geometry"/></mxCell>'
+  + '<mxCell id="note" value="由 agent 維護" style="text;" vertex="1" parent="1"><mxGeometry x="40" y="140" width="120" height="30" as="geometry"/></mxCell>'
+  + '</root></mxGraphModel></diagram><diagram id="pg-arch" name="架構"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>'
+  + '<mxCell id="db" value="資料庫" style="shape=cylinder3;" vertex="1" parent="1"><mxGeometry x="40" y="40" width="80" height="100" as="geometry"/></mxCell>'
+  + '</root></mxGraphModel></diagram></mxfile>'
+export const DRAWIO_PAGE: BlocksDoc = { layout: 'longform', sections: [
+  { title: '架構', blocks: [{ id: 'arch', type: 'drawio', title: '送出流程', xml: DRAWIO_XML }] }
+] }
+
 export const FIXTURE_PAGES: { key: string; title: string; doc: BlocksDoc }[] = [
   { key: 'longform', title: '流程圖畫法比較', doc: LONGFORM },
   { key: 'dashboard', title: '量測儀表', doc: DASHBOARD },
   { key: 'slides', title: '簡報：選定畫法', doc: SLIDES },
   { key: 'columns', title: '並排比較', doc: COLUMNS },
-  { key: 'diagram', title: '流程圖', doc: DIAGRAM_PAGE }
+  { key: 'diagram', title: '流程圖', doc: DIAGRAM_PAGE },
+  { key: 'drawio', title: 'draw.io 圖', doc: DRAWIO_PAGE }
 ]
 
 export function blocksSummary(id: string, title: string, rev = 3, over: Partial<CanvasSummary> = {}): CanvasSummary {

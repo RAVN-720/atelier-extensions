@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { CanvasPage, CanvasThread } from '../../shared/contracts/canvas'
-import { BOARD, boardLayout, boardMarks, commentAnchor, hitBoard, CAPTION, GAP_X, GAP_Y } from './board-layout'
+import { BOARD, boardLayout, boardMarks, commentAnchor, hitBoard, hitDrawio, CAPTION, DRAWIO_RATIO, GAP_X, GAP_Y } from './board-layout'
 
 const image = (width: number, height: number) => ({ sha256: `${width}x${height}`, mime: 'image/png' as const, width, height, bytes: 1 })
 const page = (id: string, blocks: CanvasPage['blocks'], extra: Partial<CanvasPage> = {}): CanvasPage => ({ id, title: id, blocks, ...extra })
@@ -32,6 +32,16 @@ it('turns a press into a spot, a drag into a region on that picture, and a press
   expect(commentAnchor(layout, { x: layout.boards[2].x + 10, y: layout.boards[2].y + 10 }, null)).toEqual({ pageId: 'c', blockId: null, shape: { kind: 'page' } })
   expect(commentAnchor(layout, { x: -50, y: -50 }, null)).toBeNull()
   expect(hitBoard(layout, { x: BOARD + 40, y: 10 })).toBeNull()
+})
+
+it('lays a draw.io card out at the board width beside the pictures, and finds it under a point', () => {
+  const layout = boardLayout([page('d', [{ id: 'shot', nature: 'evidence', image: image(1000, 500) }, { id: 'chart', nature: 'evidence', label: '流程', drawio: { page: 'flow', block: 'arch' } }])])
+  const [shot, chart] = layout.boards[0].blocks
+  const top = 500 + 28 + CAPTION
+  expect(chart).toMatchObject({ kind: 'drawio', y: top, w: BOARD, h: Math.round(BOARD * DRAWIO_RATIO), caption: '流程' })
+  expect(hitDrawio(layout, { x: 500, y: top + 10 })?.block).toBe(chart)
+  expect(hitDrawio(layout, { x: 500, y: shot.y + 10 })).toBeNull()
+  expect(hitDrawio(layout, { x: BOARD + 40, y: top + 10 })).toBeNull()
 })
 
 it('draws an open comment as unsent and one sent to the agent as sent, each where it was made', () => {

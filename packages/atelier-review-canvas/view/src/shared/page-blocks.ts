@@ -3,6 +3,7 @@
  * a layout of sections (or columns × rows) holding typed blocks. Types and the drawing reader only; the daemon validates.
  */
 import type { CanvasImage } from './contracts/canvas'
+import type { DrawioDiff } from './drawio-xml'
 
 export type BlocksLayout = 'longform' | 'dashboard' | 'slides' | 'columns'
 export type BlocksDoc =
@@ -49,18 +50,25 @@ export type BlockBody =
   | { type: 'ask'; id: string; question: string; choices: { id: string; label: string }[]; answer?: string }
   | { type: 'questions'; items: string[] }
   | { type: 'diagram'; id: string; title?: string; nodes: DNode[]; edges: DEdge[]; /** When present, what the editor shows; nodes and edges are read from it. */ drawing?: DrawingElement[] }
+  /** A native draw.io file (`<mxfile>`, uncompressed), edited in place in the bundled draw.io editor and by agents (drawio-xml.ts). */
+  | { type: 'drawio'; id: string; title?: string; xml: string }
 /** An extension's block: `ext:<extId>/<name>`; a client without its renderer shows `data` in the generic output view. */
 export interface ExtBlock { type: `ext:${string}`; data: Record<string, unknown> }
 /** span: dashboard only, default 12. */
 export type Block = { id?: string; span?: 3 | 4 | 6 | 8 | 12 } & (BlockBody | ExtBlock)
 export type BlockOf<T extends BlockBody['type']> = { id?: string; span?: 3 | 4 | 6 | 8 | 12 } & Extract<BlockBody, { type: T }>
 export type DiagramBlock = BlockOf<'diagram'>
+export type DrawioBlock = BlockOf<'drawio'>
 
-/** Person edits (`taskPage.edit`). The whole drawing (the host reads nodes and edges from it), the whole diagram content, or one checklist item. */
-export type TaskPageEditOp = { kind: 'diagram'; drawing: DrawingElement[] } | { kind: 'diagram'; nodes: DNode[]; edges: DEdge[] } | { kind: 'check'; itemId: string; checked: boolean }
+/** Person edits (`taskPage.edit`). The whole drawing (the host reads nodes and edges from it), the whole diagram content, one checklist item, or the whole `.drawio` file. */
+export type TaskPageEditOp = { kind: 'diagram'; drawing: DrawingElement[] } | { kind: 'diagram'; nodes: DNode[]; edges: DEdge[] } | { kind: 'check'; itemId: string; checked: boolean } | { kind: 'drawio'; xml: string }
 export interface TaskPageEditInput { canvasId: string; baseRev: number; blockId: string; op: TaskPageEditOp }
-/** `wrote: false`: the page already held this content at `rev` (nothing was written). */
-export type TaskPageEditResult = { ok: true; rev: number; wrote: boolean } | { ok: false; changed: true; rev: number } | { ok: false; changed?: false; error: string }
+/**
+ * `wrote: false`: the page already held this content at `rev` (nothing was written). A `drawio` op is never refused
+ * for a stale base: the host merges it by cell with what changed since `baseRev` (the person's version of a cell both
+ * changed wins) and `merged` is the file it stored then.
+ */
+export type TaskPageEditResult = { ok: true; rev: number; wrote: boolean; merged?: string } | { ok: false; changed: true; rev: number } | { ok: false; changed?: false; error: string }
 /** `seen`: the question and the choice's words as they were on screen; the host refuses (`changed`) when the block says otherwise. */
 export interface TaskPageAnswerInput { canvasId: string; blockId: string; choiceId: string; seen: { question: string; label: string } }
 /** `posted: false`: the answer is recorded but its message in the task's conversation is still owed (answering again retries it). */
@@ -121,4 +129,19 @@ export function drawingGraph(drawing: DrawingElement[]): { nodes: DNode[]; edges
     edges.push({ id: element.id, from, to, ...(text ? { label: text } : {}) })
   }
   return { nodes, edges }
+}
+
+const quoted = (value: string) => `「${clip(value, 60)}」`
+/** A draw.io diagram's changes as short phrases (the core's `describeDrawioDiff`). */
+export function describeDrawioDiff(diff: DrawioDiff, limit = 24): string[] {
+  const parts = [
+    ...diff.pagesAdded.map(name => `新增分頁${quoted(name)}`),
+    ...diff.pagesRenamed.map(change => `分頁${quoted(change.from)}改名為${quoted(change.to)}`),
+    ...diff.pagesRemoved.map(name => `刪除分頁${quoted(name)}`),
+    ...diff.added.map(name => `新增${quoted(name)}`),
+    ...diff.renamed.map(change => `${quoted(change.from)}改成${quoted(change.to)}`),
+    ...diff.removed.map(name => `刪除${quoted(name)}`)
+  ]
+  const listed = parts.length > limit ? [...parts.slice(0, limit), `另有 ${parts.length - limit} 處`] : parts
+  return diff.changed ? [...listed, `移動或調整了 ${diff.changed} 個圖形`] : listed
 }

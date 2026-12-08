@@ -3,11 +3,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useSyncExternalStore } from 'react'
 import { canvasStore, resetCanvasStoresForTests } from '../../../canvas/canvas-store'
 import { TaskPage } from '../TaskPage'
-import { FIXTURE_PAGES } from './blocks-fixtures'
+import { DRAWIO_XML, FIXTURE_PAGES } from './blocks-fixtures'
 import { blocksDaemon } from './blocks-mock'
 import { setMediaOpener, type MediaRequest } from './media'
 import { SAVE_AFTER_MS } from './page-edits'
 import { boards, type FakeElement } from '../../../../../excalidraw-fake'
+import { fakeDrawio } from '../../../../../drawio-fake'
+import { setDrawioUrl } from './drawio-url'
+import { normalizeDrawio, parseDrawio } from '../../../../shared/drawio-xml'
+import { deflateRawSync } from 'node:zlib'
 
 let width = 1000
 beforeEach(() => {
@@ -73,7 +77,7 @@ describe('blocks page', () => {
       for (const type of types()) seen.add(type)
       view.unmount(); resetCanvasStoresForTests()
     }
-    expect([...seen].sort()).toEqual(['annotated', 'ask', 'bars', 'callout', 'checklist', 'code', 'compare', 'delta', 'diagram', 'ext', 'facts', 'gallery', 'heading', 'kanban',
+    expect([...seen].sort()).toEqual(['annotated', 'ask', 'bars', 'callout', 'checklist', 'code', 'compare', 'delta', 'diagram', 'drawio', 'ext', 'facts', 'gallery', 'heading', 'kanban',
       'line', 'links', 'list', 'metrics', 'options', 'questions', 'quote', 'share', 'stepper', 'table', 'text', 'timeline'].sort())
   })
 
@@ -370,6 +374,209 @@ describe('diagram editor', () => {
     // The reload drew the saved drawing, not a new one.
     await rest()
     expect(diagramEdits(daemon)).toHaveLength(1)
+  })
+})
+
+describe('draw.io editor', () => {
+  beforeEach(() => setDrawioUrl('atelier-drawio://app/index.html'))
+  afterEach(() => setDrawioUrl(null))
+  const frame = () => document.querySelector('iframe.bk-drawio-frame') as HTMLIFrameElement | null
+  const drawioEdits = (daemon: ReturnType<typeof blocksDaemon>) => daemon.calls.filter(call => call.path === 'taskPage.edit' && call.input.op.kind === 'drawio')
+  const arch = (doc: any) => doc.sections[0].blocks[0] as { xml: string }
+  const cells = (xml: string) => new Map(parseDrawio(xml).pages.flatMap(page => page.cells.map(cell => [`${page.id}/${cell.id}`, cell.xml] as const)))
+  const addBox = (xml: string) => xml.replace('<mxCell id="note"', '<mxCell id="agent-box" value="人工驗收" style="rounded=0;" vertex="1" parent="1"><mxGeometry x="240" y="140" width="120" height="40" as="geometry"/></mxCell><mxCell id="note"')
+  const rested = (check: () => void) => waitFor(check, { timeout: SAVE_AFTER_MS + 2000 })
+  const rest = () => act(() => new Promise(resolve => setTimeout(resolve, SAVE_AFTER_MS + 200)))
+
+  async function editor(daemon = blocksDaemon(FIXTURE_PAGES)) {
+    const mounted = mount('drawio', 1000, daemon)
+    await waitFor(() => expect(frame()).toBeTruthy())
+    const drawio = fakeDrawio(frame()!)
+    await drawio.tell({ event: 'init' })
+    return { ...mounted, drawio }
+  }
+
+  it('without the bundled editor (the phone) shows the diagram read-only', async () => {
+    setDrawioUrl(null)
+    mount('drawio')
+    const picture = await screen.findByRole('img', { name: '送出流程' })
+    expect(within(picture as unknown as HTMLElement).getByText('版本相符？')).toBeTruthy()
+    expect(screen.getByText('這裡只能看；在電腦上的 Atelier 可以編輯這張圖。')).toBeVisible()
+    expect(screen.queryByRole('button', { name: /匯入/ })).toBeNull()
+    expect(frame()).toBeNull()
+  })
+
+  it('loads the page\'s file into the editor; a change is saved once it rests, on the page\'s revision, keeping every other cell as it was', async () => {
+    const { daemon, drawio } = await editor()
+    expect(drawio.told).toEqual([{ action: 'load', xml: normalizeDrawio(DRAWIO_XML), autosave: 1 }])
+    expect(frame()!.src).toContain('offline=1')
+    // An autosave of the same file (selecting, scrolling) is no change.
+    await drawio.tell({ event: 'autosave', xml: drawio.held })
+    await rest()
+    expect(drawioEdits(daemon)).toHaveLength(0)
+    expect(screen.getByText('已儲存 · 第 3 版')).toBeVisible()
+    await drawio.change('value="開始"', 'value="開始（改）"')
+    expect(screen.getByText('你改了 1 處')).toBeVisible()
+    expect(screen.getByText('儲存中…')).toBeVisible()
+    await rested(() => expect(drawioEdits(daemon)).toHaveLength(1))
+    expect(drawioEdits(daemon)[0].input).toMatchObject({ canvasId: 'p-drawio', baseRev: 3, blockId: 'arch', op: { kind: 'drawio' } })
+    expect(await screen.findByText('已儲存 · 第 4 版')).toBeVisible()
+    const before = cells(normalizeDrawio(DRAWIO_XML)), after = cells(arch(daemon.doc('drawio')).xml)
+    expect(after.get('pg-flow/start')).toContain('開始（改）')
+    expect([...after.keys()]).toEqual([...before.keys()])
+    for (const [key, cell] of before) if (key !== 'pg-flow/start') expect(after.get(key)).toBe(cell)
+    expect(drawio.loads()).toHaveLength(1)
+  })
+
+  it('an agent\'s update is merged into the open editor, not reloaded, and says what it brought', async () => {
+    const { daemon, store, drawio } = await editor()
+    daemon.agentWrite('drawio', doc => { arch(doc).xml = addBox(arch(doc).xml) })
+    await act(() => store.refresh())
+    await waitFor(() => expect(drawio.held).toContain('agent-box'))
+    expect(drawio.loads()).toHaveLength(1)
+    expect(drawio.told.at(-1)).toMatchObject({ action: 'merge' })
+    expect(await screen.findByText('agent 剛更新了 1 個圖形，已併入編輯器')).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: '查看' }))
+    expect(screen.getByText(/新增.*人工驗收/)).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: '關閉通知' }))
+    expect(screen.queryByText(/agent 剛更新了/)).toBeNull()
+    // The merge is the agent's change, not the person's: nothing to save or hand over, also once draw.io
+    // saves the agent's cell back with its attributes in draw.io's own order.
+    expect(screen.getByText('已儲存 · 第 4 版')).toBeVisible()
+    await drawio.tell({ event: 'autosave', xml: drawio.held.replace(/<mxCell id="agent-box".*?<\/mxCell>/, '<mxCell id="agent-box" parent="1" style="rounded=0;" value="人工驗收" vertex="1"><mxGeometry height="40" width="120" x="240" y="140" as="geometry"/></mxCell>') })
+    await rest()
+    expect(drawioEdits(daemon)).toHaveLength(0)
+    expect(screen.queryByText(/你改了/)).toBeNull()
+  })
+
+  it('a change saved on an older revision is merged with the agent\'s newer one: both stay, the person\'s cell wins', async () => {
+    const daemon = blocksDaemon(FIXTURE_PAGES)
+    const { drawio } = await editor(daemon)
+    await drawio.change('value="開始"', 'value="開始（人）"')
+    daemon.agentWrite('drawio', doc => { arch(doc).xml = addBox(arch(doc).xml.replace('value="開始"', 'value="開始（agent）"')) })
+    await rested(() => expect(drawioEdits(daemon)).toHaveLength(1))
+    expect(drawioEdits(daemon)[0].input.baseRev).toBe(3)
+    expect(daemon.rev('drawio')).toBe(5)
+    const stored = cells(arch(daemon.doc('drawio')).xml)
+    expect(stored.get('pg-flow/start')).toContain('開始（人）')
+    expect(stored.has('pg-flow/agent-box')).toBe(true)
+    // The open editor gets the agent's box without losing what the person typed, and is not reloaded.
+    await waitFor(() => expect(drawio.held).toContain('agent-box'))
+    expect(drawio.held).toContain('開始（人）')
+    expect(drawio.loads()).toHaveLength(1)
+    expect(await screen.findByText('已儲存 · 第 5 版')).toBeVisible()
+    expect(screen.getByText('agent 剛更新了 1 個圖形，已併入編輯器')).toBeVisible()
+    await rest()
+    expect(drawioEdits(daemon)).toHaveLength(1)
+  })
+
+  it('a save whose answer was lost (the host restarted) is sent again and found stored: one revision, nothing lost', async () => {
+    const daemon = blocksDaemon(FIXTURE_PAGES)
+    let lose = true
+    daemon.hooks.before = (path, input, key) => {
+      if (path !== 'taskPage.edit' || !lose) return undefined
+      lose = false
+      return daemon.client.call(path, input, key).then(() => { throw new Error('socket hang up') })
+    }
+    const { drawio } = await editor(daemon)
+    await drawio.change('value="開始"', 'value="開始（改）"')
+    expect(await screen.findByText('已儲存 · 第 4 版', undefined, { timeout: SAVE_AFTER_MS + 3000 })).toBeVisible()
+    expect(daemon.rev('drawio')).toBe(4)
+    expect(arch(daemon.doc('drawio')).xml).toContain('開始（改）')
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('while the host is down the change stays on the device with 再試一次, and is saved once it is back', async () => {
+    const daemon = blocksDaemon(FIXTURE_PAGES)
+    let down = true
+    daemon.hooks.before = path => path === 'taskPage.edit' && down ? Promise.reject(new Error('connect ECONNREFUSED')) : undefined
+    const { drawio } = await editor(daemon)
+    await drawio.change('value="開始"', 'value="開始（改）"')
+    const alert = await screen.findByRole('alert', undefined, { timeout: SAVE_AFTER_MS + 8000 })
+    expect(screen.getByText('你改了 1 處')).toBeVisible()
+    expect(daemon.rev('drawio')).toBe(3)
+    expect(drawio.loads()).toHaveLength(1)
+    down = false
+    fireEvent.click(within(alert).getByRole('button', { name: '再試一次' }))
+    expect(await screen.findByText('已儲存 · 第 4 版')).toBeVisible()
+    expect(arch(daemon.doc('drawio')).xml).toContain('開始（改）')
+  }, 20_000)
+
+  it('a change not saved yet is what the editor loads when the page is opened again', async () => {
+    const daemon = blocksDaemon(FIXTURE_PAGES)
+    daemon.hooks.before = path => path === 'taskPage.edit' ? Promise.reject(new Error('connect ECONNREFUSED')) : undefined
+    const { store, view, drawio } = await editor(daemon)
+    await drawio.change('value="開始"', 'value="開始（改）"')
+    view.unmount()
+    // The tab is shown again on the same store: the editor asks for the file anew.
+    function Page() {
+      const state = useSyncExternalStore(store.subscribe, store.get)
+      const page = state.list?.canvases.find(entry => entry.id === 'p-drawio')
+      return page ? <TaskPage store={store} page={page} shown onFile={() => {}}/> : null
+    }
+    render(<Page/>)
+    await waitFor(() => expect(frame()).toBeTruthy())
+    const again = fakeDrawio(frame()!)
+    await again.tell({ event: 'init' })
+    expect(again.loads()).toHaveLength(1)
+    expect(again.loads()[0].xml).toContain('開始（改）')
+    expect(screen.getByText('你改了 1 處')).toBeVisible()
+  })
+
+  it('a save the host refuses goes back to the saved file in the editor and says why', async () => {
+    const daemon = blocksDaemon(FIXTURE_PAGES)
+    daemon.hooks.before = path => path === 'taskPage.edit' ? { ok: false, error: '圖形太多' } : undefined
+    const { drawio } = await editor(daemon)
+    await drawio.change('value="開始"', 'value="開始（改）"')
+    expect(await screen.findByText('主機沒有收下最近的改動（圖形太多），已回到上次存下的樣子。', undefined, { timeout: SAVE_AFTER_MS + 2000 })).toBeVisible()
+    expect(drawio.loads()).toHaveLength(2)
+    expect(drawio.loads()[1].xml).toBe(normalizeDrawio(DRAWIO_XML))
+    expect(screen.queryByText(/你改了/)).toBeNull()
+    await rest()
+    expect(drawioEdits(daemon)).toHaveLength(1)
+  })
+
+  it('匯入 .drawio expands a compressed file, loads it and saves it; an unreadable file is refused; 匯出 downloads the file as it is', async () => {
+    const { daemon, drawio } = await editor()
+    const model = '<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="imported" value="匯入的圖形" style="ellipse;" vertex="1" parent="1"><mxGeometry x="0" y="0" width="80" height="80" as="geometry"/></mxCell></root></mxGraphModel>'
+    const packed = deflateRawSync(Buffer.from(encodeURIComponent(model))).toString('base64')
+    const file = `<mxfile host="app.diagrams.net"><diagram id="pg-new" name="新頁">${packed}</diagram></mxfile>`
+    const picker = document.querySelector('input[type="file"]') as HTMLInputElement
+    // jsdom's files cannot be read as text: the picked file says what it holds.
+    const picked = (text: string, name: string) => Object.assign(new File([text], name), { text: async () => text })
+    await act(async () => { fireEvent.change(picker, { target: { files: [picked(file, 'flow.drawio')] } }) })
+    await waitFor(() => expect(drawio.loads()).toHaveLength(2))
+    expect(drawio.loads()[1].xml).toContain('匯入的圖形')
+    await rested(() => expect(drawioEdits(daemon)).toHaveLength(1))
+    const saved = parseDrawio(drawioEdits(daemon)[0].input.op.xml)
+    expect(saved.pages.map(page => page.name)).toEqual(['新頁'])
+    expect(saved.pages[0].cells.map(cell => cell.id)).toContain('imported')
+    await act(async () => { fireEvent.change(picker, { target: { files: [picked('not a diagram', 'notes.drawio')] } }) })
+    expect(await screen.findByRole('alert')).toHaveTextContent('這不是能讀的 .drawio 檔')
+    expect(drawio.loads()).toHaveLength(2)
+
+    // jsdom makes no object URLs: the download is caught at the link.
+    let blob: Blob | null = null, name = ''
+    const { createObjectURL, revokeObjectURL } = URL
+    Object.assign(URL, { createObjectURL: (value: Blob) => { blob = value; return 'blob:drawio' }, revokeObjectURL: () => {} })
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) { name = this.download })
+    try {
+      fireEvent.click(screen.getByRole('button', { name: '匯出 .drawio' }))
+      await act(() => new Promise(resolve => setTimeout(resolve, 0)))
+    } finally { Object.assign(URL, { createObjectURL, revokeObjectURL }) }
+    expect(name).toBe('送出流程.drawio')
+    const text = await new Promise<string>(resolve => { const reader = new FileReader(); reader.onload = () => resolve(reader.result as string); reader.readAsText(blob!) })
+    expect(parseDrawio(text).pages[0].cells.map(cell => cell.id)).toContain('imported')
+  })
+
+  it('交給 agent saves what is still resting, then hands the changes over and says so', async () => {
+    const { daemon, drawio } = await editor()
+    await drawio.change('value="開始"', 'value="開始（改）"')
+    fireEvent.click(screen.getByRole('button', { name: '交給 agent' }))
+    await waitFor(() => expect(daemon.calls.find(call => call.path === 'taskPage.sendEdits')?.input).toEqual({ canvasId: 'p-drawio', blockId: 'arch' }))
+    expect(drawioEdits(daemon)).toHaveLength(1)
+    expect(daemon.calls.findIndex(call => call.path === 'taskPage.edit')).toBeLessThan(daemon.calls.findIndex(call => call.path === 'taskPage.sendEdits'))
+    expect(await screen.findByText('已交給 agent')).toBeVisible()
   })
 })
 

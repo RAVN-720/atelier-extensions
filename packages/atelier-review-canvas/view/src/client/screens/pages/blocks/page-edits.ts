@@ -1,9 +1,10 @@
 import type { CanvasStore } from '../../../canvas/canvas-store'
 import { CallError, plainFailure } from '../../../transport'
-import { DRAWING_LIMITS, DRAWING_TYPES, findBlock, type DEdge, type DNode, type DiagramBlock, type DrawingElement, type TaskPageAnswerResult, type TaskPageEditOp, type TaskPageEditResult, type TaskPageSendEditsResult } from '../../../../shared/page-blocks'
+import { DRAWIO_LIMITS, diffDrawio, drawioChangeCount, mergeDrawio, normalizeDrawio, parseDrawio } from '../../../../shared/drawio-xml'
+import { DRAWING_LIMITS, DRAWING_TYPES, describeDrawioDiff, findBlock, type DEdge, type DNode, type DiagramBlock, type DrawingElement, type DrawioBlock, type TaskPageAnswerResult, type TaskPageEditOp, type TaskPageEditResult, type TaskPageSendEditsResult } from '../../../../shared/page-blocks'
 
 /**
- * The person's writes on one blocks page (docs/page-blocks.md): ticks, answers and diagram edits.
+ * The person's writes on one blocks page (docs/page-blocks.md): ticks, answers, diagram and draw.io edits.
  * Every write shows at once and stays shown until a read confirms it or the host refuses it;
  * they go one at a time, each on the newest revision this device knows. Lives outside React,
  * so leaving the page and coming back keeps what is on its way.
@@ -98,6 +99,86 @@ class Diagram {
   }
 }
 
+/** What one mounted draw.io editor is told; the frame posts it into the editor (DrawioFrame). */
+export interface DrawioPort {
+  /** Replaces what the editor holds (its undo history and its own base included). */
+  load(xml: string): void
+  /** draw.io's own merge: the editor applies what changed from its base to `xml` and keeps what the person changed meanwhile. */
+  merge(xml: string): void
+}
+
+export interface DrawioSession {
+  /** The file as this device has it: the saved one with the person's changes not saved yet. */
+  xml: string
+  /** The page revision the saved file is from. */
+  rev: number
+  /** Changes not saved yet, or a save on its way. */
+  saving: boolean
+  /** Shapes, connectors and pages changed on this device not handed to the agent yet. */
+  unsent: number
+  sending: boolean
+  sent: boolean
+  /** What a newer version brought into the open editor, until dismissed. */
+  update: { count: number; lines: string[] } | null
+  notice: string
+  failure: WriteFailure | null
+  /** The editor that edits this diagram on this device; any other place shows that it is edited there. */
+  holder: DrawioPort | null
+}
+
+/** The file in the form the page stores, or null when it is no draw.io file (or is compressed). */
+const drawioOf = (xml: string): string | null => { try { return normalizeDrawio(xml) } catch { return null } }
+/** Each page's settings and each cell, by key, as a file holds them. */
+function drawioParts(xml: string): Map<string, string> {
+  const parts = new Map<string, string>()
+  for (const page of parseDrawio(xml).pages) {
+    parts.set(page.id, JSON.stringify([page.attrs, page.model]))
+    for (const cell of page.cells) parts.set(`${page.id}/${cell.id}`, cell.xml)
+  }
+  return parts
+}
+/** The pages and cells that differ between two versions: what the person changed in one autosave. */
+function drawioMoved(before: string, after: string): string[] {
+  const a = drawioParts(before), b = drawioParts(after)
+  return [...new Set([...a.keys(), ...b.keys()])].filter(key => a.get(key) !== b.get(key))
+}
+
+class Drawio {
+  /** The file the page holds at `baseRev`. */
+  base: string
+  baseRev: number
+  local: string | null = null
+  /** The pages and cells changed since the last handover. */
+  changed = new Set<string>()
+  timer: ReturnType<typeof setTimeout> | null = null
+  sent = false
+  sentRev: number | null = null
+  sending = false
+  saving = false
+  notice = ''
+  failure: WriteFailure | null = null
+  update: DrawioSession['update'] = null
+  holder: DrawioPort | null = null
+  /** The holder once its editor asked for the file; null until then. */
+  ready: DrawioPort | null = null
+  /** What the editor merges from: the file it loaded or last merged. */
+  shown = ''
+  /** The saved file `shown` was made from; differs from `shown` when the editor loaded unsaved changes. */
+  shownFrom = ''
+  /** What the editor holds as far as this device knows: its last autosave, or the expected result of a merge. */
+  known = ''
+  merging = false
+  view: DrawioSession
+  constructor(block: DrawioBlock, rev: number) {
+    this.base = drawioOf(block.xml) ?? block.xml
+    this.baseRev = rev
+    this.view = this.project()
+  }
+  project(): DrawioSession {
+    return this.view = { xml: this.local ?? this.base, rev: this.baseRev, saving: this.saving || !!this.local, unsent: this.changed.size, sending: this.sending, sent: this.sent, update: this.update, notice: this.notice, failure: this.failure, holder: this.holder }
+  }
+}
+
 const failureText = (error: unknown) => error instanceof CallError && error.definitive ? error.message : plainFailure(error)
 const refusal = (result: unknown, fallback: string) => new CallError(result && typeof result === 'object' && 'error' in result && typeof result.error === 'string' ? result.error : fallback, true)
 
@@ -109,6 +190,7 @@ export class PageEdits {
   /** Answers whose message in the conversation is still owed (`posted: false`, or the call failed). */
   private readonly owed = new Set<string>()
   private readonly diagrams = new Map<string, Diagram>()
+  private readonly drawios = new Map<string, Drawio>()
   private readonly failures = new Map<string, WriteFailure>()
   /** The newest revision a write of this device was answered with. */
   private ackRev = 0
@@ -143,8 +225,8 @@ export class PageEdits {
    * nothing else changed: then a diagram on `baseRev` is on `rev` too. Any other answer can hide someone
    * else's writes, so the diagrams stay where they are and the read that follows moves them (settle → rebase).
    */
-  private acked(baseRev: number | null, rev: number, wrote: boolean, except?: Diagram) {
-    if (baseRev !== null && wrote && rev === baseRev + 1) for (const diagram of this.diagrams.values()) if (diagram !== except && diagram.baseRev === baseRev) diagram.baseRev = rev
+  private acked(baseRev: number | null, rev: number, wrote: boolean, except?: Diagram | Drawio) {
+    if (baseRev !== null && wrote && rev === baseRev + 1) for (const diagram of [...this.diagrams.values(), ...this.drawios.values()]) if (diagram !== except && diagram.baseRev === baseRev) diagram.baseRev = rev
     this.ackRev = Math.max(this.ackRev, rev)
     void this.store.reread()
   }
@@ -248,6 +330,7 @@ export class PageEdits {
       this.answers.delete(blockId); changed = true
     }
     for (const [blockId, diagram] of this.diagrams) if (!diagram.saving && detail.canvas.rev > diagram.baseRev) changed = this.rebase(blockId, diagram) || changed
+    for (const [blockId, drawio] of this.drawios) if (!drawio.saving && detail.canvas.rev > drawio.baseRev) changed = this.bringIn(blockId, drawio) || changed
     if (changed) this.changed()
   }
 
@@ -374,12 +457,194 @@ export class PageEdits {
     return true
   }
 
+  // ---- draw.io -----------------------------------------------------------------
+
+  drawio(block: DrawioBlock, rev: number): DrawioSession {
+    let drawio = this.drawios.get(block.id)
+    if (!drawio) { drawio = new Drawio(block, rev); this.drawios.set(block.id, drawio) }
+    return drawio.view
+  }
+  /** One editor per diagram on this device: the first to attach holds it, another place shows it is edited there. */
+  attachDrawio(blockId: string, port: DrawioPort, take = false): boolean {
+    const drawio = this.drawios.get(blockId)
+    if (!drawio) return false
+    if (drawio.holder === port) return true
+    if (drawio.holder && !take) return false
+    drawio.holder = port
+    drawio.ready = null
+    drawio.project()
+    this.changed()
+    return true
+  }
+  detachDrawio(blockId: string, port: DrawioPort) {
+    const drawio = this.drawios.get(blockId)
+    if (!drawio || drawio.holder !== port) return
+    drawio.holder = null
+    drawio.ready = null
+    drawio.project()
+    this.changed()
+  }
+  /** The holder's editor started: it loads the file with this device's unsaved changes. */
+  drawioReady(blockId: string, port: DrawioPort) {
+    const drawio = this.drawios.get(blockId)
+    if (!drawio || drawio.holder !== port) return
+    drawio.ready = port
+    this.load(drawio, drawio.local ?? drawio.base)
+  }
+  private load(drawio: Drawio, xml: string) {
+    drawio.shown = drawio.known = xml
+    drawio.shownFrom = drawio.base
+    drawio.merging = false
+    drawio.ready?.load(xml)
+  }
+  /** The editor's file after any change; saved once it rests. A save that only scrolled equals the saved file and saves nothing. */
+  drawioAutosave(blockId: string, port: DrawioPort, xml: string) {
+    const drawio = this.drawios.get(blockId)
+    if (!drawio || drawio.ready !== port) return
+    const file = drawioOf(xml)
+    if (file === null || file === drawio.known) return
+    for (const key of drawioMoved(drawio.known, file)) drawio.changed.add(key)
+    drawio.known = file
+    this.drawioChanged(blockId, drawio, file)
+  }
+  /** A `.drawio` file chosen by the person (compressed pages already expanded) becomes the diagram. */
+  importDrawio(blockId: string, xml: string): boolean {
+    const drawio = this.drawios.get(blockId), file = drawioOf(xml)
+    if (!drawio || file === null) return false
+    for (const key of drawioMoved(drawio.local ?? drawio.base, file)) drawio.changed.add(key)
+    if (drawio.ready) this.load(drawio, file)
+    // An editor that loads the imported file merges newer versions into it from the saved file.
+    drawio.shownFrom = drawio.base
+    drawio.known = file
+    this.drawioChanged(blockId, drawio, file)
+    return true
+  }
+  private drawioChanged(blockId: string, drawio: Drawio, file: string) {
+    drawio.local = file === drawio.base ? null : file
+    drawio.sent = false
+    drawio.notice = ''
+    if (drawio.timer) clearTimeout(drawio.timer)
+    drawio.timer = setTimeout(() => { drawio.timer = null; this.saveDrawio(blockId, drawio) }, SAVE_AFTER_MS)
+    drawio.project()
+    this.changed()
+  }
+  /** draw.io finished a merge (or could not merge, and the editor loads the file anew). */
+  drawioMerged(blockId: string, port: DrawioPort, failed: boolean) {
+    const drawio = this.drawios.get(blockId)
+    if (!drawio || drawio.ready !== port || !drawio.merging) return
+    drawio.merging = false
+    if (failed) this.load(drawio, drawio.local ?? drawio.base)
+    else if (drawio.shownFrom !== drawio.base) this.toEditor(drawio)
+  }
+  /**
+   * Brings the saved file into the open editor with draw.io's own merge, one merge at a time. The editor
+   * keeps what the person changed since its base, so it is sent the new file with the changes that editor
+   * loaded unsaved laid on top; a cell both changed stays the person's.
+   */
+  private toEditor(drawio: Drawio) {
+    if (!drawio.ready || drawio.merging || drawio.shownFrom === drawio.base) return
+    const incoming = drawio.shown === drawio.shownFrom ? drawio.base : mergeDrawio(drawio.shownFrom, drawio.shown, drawio.base)
+    drawio.known = mergeDrawio(drawio.shown, drawio.known, incoming)
+    drawio.shown = incoming
+    drawio.shownFrom = drawio.base
+    drawio.merging = true
+    drawio.ready.merge(incoming)
+  }
+  /** A newer file came in: it shows in the editor with this device's unsaved changes kept, and the notice says what it changed. */
+  private arrived(drawio: Drawio, before: string, fresh: string, rev: number) {
+    drawio.baseRev = rev
+    if (fresh === drawio.base) return
+    const diff = diffDrawio(before, fresh), count = drawioChangeCount(diff)
+    if (drawio.local) {
+      drawio.local = mergeDrawio(drawio.base, drawio.local, fresh)
+      if (drawio.local === fresh) drawio.local = null
+    }
+    drawio.base = fresh
+    if (count) drawio.update = { count, lines: describeDrawioDiff(diff) }
+    this.toEditor(drawio)
+  }
+  dismissDrawioUpdate(blockId: string) {
+    const drawio = this.drawios.get(blockId)
+    if (!drawio?.update) return
+    drawio.update = null
+    drawio.project()
+    this.changed()
+  }
+  /** Saves the file as it is when its turn comes; the host merges it with versions written meanwhile. */
+  private saveDrawio(blockId: string, drawio: Drawio) {
+    drawio.failure = null
+    void this.run(async () => {
+      if (!drawio.local) return
+      if (new TextEncoder().encode(drawio.local).length > DRAWIO_LIMITS.bytes) {
+        drawio.notice = `這張圖太大了（最多 ${DRAWIO_LIMITS.bytes / 1024} KB），最近的改動沒有存下。`
+        this.restoreDrawio(drawio)
+        return
+      }
+      drawio.saving = true
+      drawio.project()
+      this.changed()
+      const key = crypto.randomUUID()
+      try {
+        for (let attempt = 0; attempt < 4; attempt++) {
+          const sending = drawio.local!, baseRev = drawio.baseRev
+          const result = await this.call<TaskPageEditResult>('taskPage.edit', { canvasId: this.canvasId, baseRev, blockId, op: { kind: 'drawio', xml: sending } }, attempt ? crypto.randomUUID() : key)
+          if (result?.ok) {
+            // The page holds `merged` (this file merged with versions written since `baseRev`), else exactly this file.
+            const stored = result.merged === undefined ? sending : drawioOf(result.merged) ?? sending
+            if (drawio.local === sending) drawio.local = null
+            drawio.base = sending
+            this.arrived(drawio, sending, stored, result.rev)
+            this.acked(baseRev, result.rev, result.wrote, drawio)
+            return
+          }
+          if (!(result && 'changed' in result && result.changed)) throw refusal(result, '主機沒有存下這個變更')
+          // The page no longer holds this diagram at that revision: read the newest and save on it.
+          await this.readAtLeast(result.rev)
+          if (!this.bringIn(blockId, drawio)) throw new CallError('讀不到新版本，變更還在這台裝置上', false)
+          if (!drawio.local) return
+        }
+        throw new CallError('頁面一直在更新，變更還在這台裝置上', false)
+      } catch (error) {
+        if (error instanceof CallError && error.definitive) {
+          drawio.notice = `主機沒有收下最近的改動（${error.message}），已回到上次存下的樣子。`
+          this.restoreDrawio(drawio)
+        } else drawio.failure = { message: failureText(error), retry: () => { this.saveDrawio(blockId, drawio); drawio.project(); this.changed() } }
+      } finally {
+        drawio.saving = false
+        drawio.project()
+        this.changed()
+      }
+    })
+  }
+  /** Drops the unsaved file and has the editor load the saved one. */
+  private restoreDrawio(drawio: Drawio) {
+    drawio.local = null
+    drawio.changed.clear()
+    this.load(drawio, drawio.base)
+    drawio.project()
+    this.changed()
+  }
+  /** Moves a draw.io diagram onto the newest read. True when it moved. */
+  private bringIn(blockId: string, drawio: Drawio): boolean {
+    const detail = this.detail()
+    if (!detail || detail.canvas.rev <= drawio.baseRev) return false
+    const block = findBlock(detail.doc.blocks, blockId)
+    const fresh = block?.type === 'drawio' ? drawioOf(block.xml) : null
+    if (fresh === null) return false
+    this.arrived(drawio, drawio.base, fresh, detail.canvas.rev)
+    drawio.project()
+    return true
+  }
+
+  // ---- handover ----------------------------------------------------------------
+
+  private edited(blockId: string): Diagram | Drawio | undefined { return this.diagrams.get(blockId) ?? this.drawios.get(blockId) }
   /**
    * 交給 agent is offered while this device has edits not handed over, or the host counts revisions of
    * the person not handed over (after a reload, or from another device) newer than the last handover here.
    */
   handover(blockId: string): number {
-    const diagram = this.diagrams.get(blockId), detail = this.detail()
+    const diagram = this.edited(blockId), detail = this.detail()
     if (!diagram) return 0
     if (diagram.changed.size) return diagram.changed.size
     const covered = diagram.sentRev !== null && (detail?.canvas.rev ?? 0) <= diagram.sentRev
@@ -387,15 +652,19 @@ export class PageEdits {
   }
   /** Once the saves are in, the host posts one message in the task's conversation with what the person changed. */
   async sendEdits(blockId: string) {
-    const diagram = this.diagrams.get(blockId)
+    const diagram = this.edited(blockId)
     if (!diagram || diagram.sending) return
     diagram.sending = true
     diagram.failure = null
     diagram.project()
     this.changed()
     try {
-      // A drawing still resting is saved now.
-      if (diagram.timer) { clearTimeout(diagram.timer); diagram.timer = null; this.save(blockId, diagram) }
+      // A change still resting is saved now.
+      if (diagram.timer) {
+        clearTimeout(diagram.timer); diagram.timer = null
+        if (diagram instanceof Drawio) this.saveDrawio(blockId, diagram)
+        else this.save(blockId, diagram)
+      }
       await this.flushed()
       if (diagram.failure || diagram.local) return
       const handed = new Set(diagram.changed)

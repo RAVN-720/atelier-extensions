@@ -124,3 +124,22 @@ a `layout` event; older hosts size it to 320 px.
   sets its width; release saves with `taskPage.arrange`, now in the view's procedures. The board stays where it was
   put until a read at or after the saved revision arrives; a refusal or a failed call puts it back with 「沒有存到位置」.
 - `view/preview/shoot.mjs <out> board` photographs an 11-row canvas placed by frames (`view/preview/board-preview.tsx`).
+
+## 1.7.0
+
+- Needs Atelier SDK 1.19.0: the view declares the `drawio` capability, and the host passes the bundled draw.io
+  editor's address in `state.drawio.url` (`drawio-url.ts`). Hosts without it (the phone) show the diagram read-only
+  (`drawio-preview.tsx`, shapes, text and connectors of the first page).
+- A `drawio` block on a blocks page is the bundled draw.io editor in a frame (`DrawioBlock.tsx`), spoken to over its
+  JSON embed protocol (`init` → `load`, `autosave`, `merge`). Each change is saved `SAVE_AFTER_MS` after it rests
+  (`taskPage.edit` op `{ kind: 'drawio', xml }`, retried after 1 s and 3 s); the host merges a stale base by cell and
+  answers with the merged file, which goes back into the editor with draw.io's own `merge`. An agent's newer version
+  is merged into the open editor the same way, keeping the cells the person is changing, and 「agent 剛更新了 N 個圖形」
+  lists what came in. 匯入 / 匯出 .drawio read native files (compressed pages are expanded, `drawio-file.ts`) and
+  save the file through the browser; 交給 agent hands the changes over (`taskPage.sendEdits`).
+- A canvas board item `drawio: {page, block}` shows that block as a card at the board width (`boardLayout`,
+  `hitDrawio`). A double click edits it in place in the same editor (「編輯中 · Esc 結束」, other boards dim);
+  Esc on the board, the badge or a click outside ends it. Esc typed inside the editor frame stays in draw.io.
+- The page and the card share one session per diagram (`pageEdits(store, canvasId)`): one place edits at a time,
+  the other says 「這張圖正在另一處編輯」 with 在這裡編輯, and a save still waiting when an editor closes is sent.
+- `view/drawio-fake.ts` stands in for the editor frame in the view's tests.

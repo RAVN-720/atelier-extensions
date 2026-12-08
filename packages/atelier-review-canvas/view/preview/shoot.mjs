@@ -3,9 +3,14 @@
 // slides at full screen, the diagram editor mid-edit and the narrow layouts.
 // `board` photographs a canvas page placed by frames instead (view/preview/board-preview.tsx): the whole plane,
 // a row read closely, a board being moved and one being resized, in dark and light.
-// ATELIER_CHECKOUT=/path/to/atelier node view/preview/shoot.mjs <out dir> [blocks|board]   (run from the package folder)
+// `drawio` drives a draw.io diagram for real (view/preview/drawio-preview.tsx): the bundled editor from the core's
+// out/drawio, served from its own origin with the core's rules (src/main/drawio-protocol.ts), edited with the mouse
+// on the page's tab and in its canvas card; every step is checked against what the daemon stored and photographed.
+// ATELIER_CHECKOUT=/path/to/atelier node view/preview/shoot.mjs <out dir> [blocks|board|drawio]   (run from the package folder)
 import { spawn } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
+import { deflateRawSync } from 'node:zlib'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -24,12 +29,35 @@ await build({ ...viewBundle, entryPoints: [resolve(`view/preview/${mode}-preview
 const styles = join(checkout, 'src/renderer/styles')
 const css = (variant) => ['domains/foundation.css', 'domains/theme-dark.css', ...(variant === 'wuwa' ? ['themes/glass.css', 'themes/wuwa.css'] : [])]
 for (const variant of ['', 'wuwa']) writeFileSync(join(work, `index${variant ? `-${variant}` : ''}.html`), `<!doctype html><html lang="zh-Hant"${variant ? ` data-ui-style="glass" data-ui-variant="${variant}"` : ''}><head><meta charset="utf-8">
-${css(variant).map(file => `<link rel="stylesheet" data-host-css href="${pathToFileURL(join(styles, file))}">`).join('\n')}
+${css(variant).map(file => `<link rel="stylesheet" data-host-css href="${mode === 'drawio' ? `/styles/${file}` : pathToFileURL(join(styles, file))}">`).join('\n')}
 <link rel="stylesheet" href="preview.css">
 <style>html,body{margin:0;background:var(--canvas);font-family:var(--font-reading, var(--font));} .preview-frame{box-sizing:content-box;padding:24px;} .preview-frame > .task-page.task-page{height:100%;}</style>
 </head><body><div id="host-probe"></div><div id="root"></div><script>
 const theme = new URLSearchParams(location.search).get('theme'); document.getElementById('host-probe').setAttribute('data-theme', theme === 'light' ? 'light' : 'dark')
 </script><script src="preview.js"></script></body></html>`)
+
+// ---- The draw.io check is served over http: the page from one origin, the editor from another ------------------
+const servers = []
+let pageOrigin = '', editorOrigin = ''
+if (mode === 'drawio') {
+  const drawioRoot = join(checkout, 'out/drawio')
+  if (!existsSync(join(drawioRoot, 'index.html'))) throw new Error('Build the core\'s draw.io bundle first (npm run build:drawio in the checkout)')
+  await build({ entryPoints: [join(checkout, 'src/main/drawio-protocol.ts')], bundle: true, platform: 'node', format: 'esm', outfile: join(work, 'drawio-protocol.mjs'), logLevel: 'warning' })
+  const { resolveDrawioAsset, drawioAssetHeaders } = await import(pathToFileURL(join(work, 'drawio-protocol.mjs')).href)
+  const listen = handler => new Promise(done => { const server = createServer(handler).listen(0, '127.0.0.1', () => { servers.push(server); done(`http://127.0.0.1:${server.address().port}`) }) })
+  const reply = (response, status, body, headers = {}) => { response.writeHead(status, headers); response.end(body) }
+  editorOrigin = await listen((request, response) => {
+    const asset = resolveDrawioAsset(drawioRoot, new URL(request.url, 'http://x').pathname)
+    if ('status' in asset) return reply(response, asset.status, String(asset.status))
+    reply(response, 200, readFileSync(asset.file), drawioAssetHeaders(asset.file))
+  })
+  pageOrigin = await listen((request, response) => {
+    const path = new URL(request.url, 'http://x').pathname
+    const file = path.startsWith('/styles/') ? join(styles, path.slice(8)) : join(work, path.slice(1))
+    if (path.includes('..') || !existsSync(file)) return reply(response, 404, 'not found')
+    reply(response, 200, readFileSync(file), { 'content-type': file.endsWith('.css') ? 'text/css' : file.endsWith('.js') ? 'text/javascript' : 'text/html; charset=utf-8' })
+  })
+}
 
 // ---- Chrome over the DevTools protocol ------------------------------------------------
 const port = 9300 + Math.floor(Math.random() * 500)
@@ -45,15 +73,20 @@ const socket = new WebSocket(target.webSocketDebuggerUrl)
 await new Promise((done, fail) => { socket.onopen = done; socket.onerror = fail })
 let next = 0
 const pending = new Map()
-socket.onmessage = message => { const data = JSON.parse(message.data); if (data.id && pending.has(data.id)) { pending.get(data.id)(data); pending.delete(data.id) } }
+socket.onmessage = message => {
+  const data = JSON.parse(message.data)
+  if (data.id && pending.has(data.id)) { pending.get(data.id)(data); pending.delete(data.id) }
+  if (data.method === 'Runtime.exceptionThrown') console.log(`page error: ${data.params.exceptionDetails.exception?.description ?? data.params.exceptionDetails.text}`)
+}
 const send = (method, params = {}) => new Promise((done, fail) => { const id = ++next; pending.set(id, data => data.error ? fail(new Error(`${method}: ${data.error.message}`)) : done(data.result)); socket.send(JSON.stringify({ id, method, params })) })
 const evaluate = async expression => (await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })).result.value
 await send('Page.enable')
 await send('Runtime.enable')
 
-async function open({ page, theme, width, variant = '', height = 900 }) {
+async function open({ page, theme, width, variant = '', height = 900, query = '' }) {
   await send('Emulation.setDeviceMetricsOverride', { width: width + 48, height, deviceScaleFactor: 1, mobile: false })
-  await send('Page.navigate', { url: `${pathToFileURL(join(work, `index${variant ? `-${variant}` : ''}.html`))}?page=${page}&width=${width}&theme=${theme}` })
+  const index = `index${variant ? `-${variant}` : ''}.html`
+  await send('Page.navigate', { url: `${pageOrigin ? `${pageOrigin}/${index}` : pathToFileURL(join(work, index))}?page=${page}&width=${width}&theme=${theme}${query}` })
   for (let attempt = 0; attempt < 100; attempt++) { await sleep(100); if (await evaluate('window.__ready === true')) break }
   await settle()
 }
@@ -127,6 +160,7 @@ async function shootBoard() {
 
 try {
   if (mode === 'board') await shootBoard()
+  else if (mode === 'drawio') await checkDrawio()
   else for (const page of ['longform', 'dashboard', 'slides', 'columns', 'diagram']) for (const theme of ['dark', 'light']) for (const width of [900, 1400]) {
     await open({ page, theme, width })
     await shoot(`${page}-${theme}-${width}`)
@@ -135,6 +169,7 @@ try {
 } finally {
   socket.close()
   browser.kill()
+  for (const server of servers) server.close()
   await sleep(300)
   rmSync(work, { recursive: true, force: true })
 }
@@ -186,4 +221,174 @@ async function shootBlocks() {
   await shoot('compare-side-dark-1400')
   // A month's edition: the same page under the 鳴潮 tokens.
   for (const theme of ['dark', 'light']) { await open({ page: 'longform', theme, width: 900, variant: 'wuwa' }); await shoot(`longform-wuwa-${theme}-900`) }
+}
+
+async function checkDrawio() {
+  const assert = (ok, what) => { if (!ok) throw new Error(`draw.io check: ${what}`); console.log(`ok  ${what}`) }
+  const until = async (expression, what, timeout = 15000) => {
+    for (let waited = 0; waited < timeout; waited += 150) { if (await evaluate(expression)) return; await sleep(150) }
+    throw new Error(`draw.io check: timed out waiting for ${what}`)
+  }
+  const edits = "window.__daemon.calls.filter(call => call.path === 'taskPage.edit' && call.input.op.kind === 'drawio')"
+  const stored = "window.__daemon.doc('drawio').sections[0].blocks[0].xml"
+  /** A cell of the stored file, by id, on the diagram's first page. */
+  const cell = id => evaluate(`(() => { const doc = new DOMParser().parseFromString(${stored}, 'application/xml'); const c = doc.getElementsByTagName('diagram')[0].querySelector('[id="${id}"]'); if (!c) return null; const g = c.querySelector('mxGeometry'); return { value: c.getAttribute('value'), x: Number(g?.getAttribute('x') ?? 0), y: Number(g?.getAttribute('y') ?? 0) } })()`)
+  const firstPageIds = () => evaluate(`[...new DOMParser().parseFromString(${stored}, 'application/xml').getElementsByTagName('diagram')[0].querySelectorAll('mxCell')].map(c => c.getAttribute('id')).join(',')`)
+
+  // The editor's frame (one at a time: the other place says it is being edited elsewhere), evaluated in its own world.
+  const inEditor = async expression => {
+    const { frameTree } = await send('Page.getFrameTree')
+    const frame = (frameTree.childFrames ?? []).map(child => child.frame).find(entry => entry.url.startsWith(editorOrigin))
+    if (!frame) return undefined
+    const { executionContextId } = await send('Page.createIsolatedWorld', { frameId: frame.id, worldName: 'check' })
+    return (await send('Runtime.evaluate', { expression, contextId: executionContextId, returnByValue: true })).result.value
+  }
+  /** Where a shape's label is on the screen: its place in the editor plus the editor frame's place on the page. */
+  const labelAt = async (label, place) => {
+    const inner = await inEditor(`(() => { const el = [...document.querySelectorAll('.geDiagramContainer div, .geDiagramContainer text')].filter(el => el.textContent.trim() === ${JSON.stringify(label)} && !el.querySelector('div')).at(-1); if (!el) return null; const r = el.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })()`)
+    const outer = await evaluate(`(() => { const f = document.querySelector('${place} iframe'); if (!f) return null; const r = f.getBoundingClientRect(); return { x: r.x + f.clientLeft, y: r.y + f.clientTop } })()`)
+    return inner && outer ? { x: outer.x + inner.x, y: outer.y + inner.y } : null
+  }
+  const editorShows = async (label, place) => {
+    for (let waited = 0; waited < 20000; waited += 200) { if (await labelAt(label, place)) return; await sleep(200) }
+    await shoot('drawio-failed', { full: false })
+    console.log(JSON.stringify((await send('Page.getFrameTree')).frameTree.childFrames?.map(child => child.frame.url)))
+    console.log(await inEditor(`document.body.innerHTML.slice(0, 1500)`))
+    throw new Error(`draw.io check: the editor in ${place} never showed ${label}`)
+  }
+  const dragShape = async (label, place, dx, dy) => {
+    const at = await labelAt(label, place)
+    await mouse('mousePressed', at.x, at.y)
+    for (let step = 1; step <= 12; step++) { await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: at.x + dx * step / 12, y: at.y + dy * step / 12, button: 'left', buttons: 1 }); await sleep(30) }
+    await mouse('mouseReleased', at.x + dx, at.y + dy)
+    await sleep(200)
+  }
+  const reveal = async selector => { await evaluate(`document.querySelector(${JSON.stringify(selector)}).scrollIntoView({ block: 'start' })`); await sleep(300) }
+  const pageText = text => evaluate(`document.body.innerText.includes(${JSON.stringify(text)})`)
+  const TAB = '[data-pane="tab"]', CARD = '.cv-board-drawio'
+
+  await open({ page: 'drawio', theme: 'dark', width: 1400, height: 1000, query: `&drawio=${encodeURIComponent(`${editorOrigin}/index.html`)}` })
+
+  // 1. The tab: the bundled editor opens the stored diagram; opening it saves nothing.
+  await reveal(TAB)
+  await editorShows('開始', TAB)
+  await sleep(1500)
+  assert(await evaluate(`${edits}.length`) === 0, 'opening the diagram on its tab saves nothing')
+  assert(await pageText('已儲存 · 第 3 版'), 'the tab says 已儲存 · 第 3 版')
+  await shoot('drawio-1-tab-open', { full: false })
+
+  // 2. Dragging a shape with the mouse saves once, as a new version, keeping every cell's id.
+  const idsBefore = await firstPageIds(), checkBefore = await cell('check'), startBefore = await cell('start')
+  await dragShape('開始', TAB, 160, 120)
+  await until(`${edits}.length === 1`, 'the drag to be saved')
+  await sleep(1200)
+  assert(await evaluate(`${edits}.length`) === 1, 'the drag is saved once')
+  const startAfter = await cell('start')
+  assert(startAfter.x > startBefore.x && startAfter.y > startBefore.y, `the shape moved in the stored file (${startBefore.x},${startBefore.y} → ${startAfter.x},${startAfter.y})`)
+  assert(await firstPageIds() === idsBefore, 'every cell keeps its id')
+  assert(JSON.stringify(await cell('check')) === JSON.stringify(checkBefore), 'the shapes not touched keep their place')
+  await until(`document.body.innerText.includes('已儲存 · 第 4 版')`, 'the tab to say 第 4 版')
+  const handover = () => evaluate(`document.querySelector('.bk-dg-changes')?.textContent ?? ''`)
+  const handoverBefore = await handover()
+  assert(/你改了 \d+ 處/.test(handoverBefore), `the tab counts the person's change for 交給 agent (${handoverBefore})`)
+  await shoot('drawio-2-tab-dragged', { full: false })
+
+  // 3. The agent changes a label and adds a box: merged into the open editor (not reloaded), the person's move kept.
+  await inEditor(`document.body.dataset.checkMark = 'kept'`)
+  await evaluate(`(() => {
+    window.__daemon.agentWrite('drawio', doc => {
+      const block = doc.sections[0].blocks[0], file = new DOMParser().parseFromString(block.xml, 'application/xml')
+      const page = file.getElementsByTagName('diagram')[0], root = page.getElementsByTagName('root')[0]
+      page.querySelector('[id="check"]').setAttribute('value', '版本相符？（agent 改）')
+      const box = new DOMParser().parseFromString('<mxCell id="agent-box" value="人工驗收" style="rounded=0;whiteSpace=wrap;" vertex="1" parent="1"><mxGeometry x="440" y="40" width="120" height="60" as="geometry"/></mxCell>', 'application/xml').documentElement
+      root.appendChild(file.importNode(box, true))
+      block.xml = new XMLSerializer().serializeToString(file)
+    })
+    return window.__store.refresh().then(() => true)
+  })()`)
+  await until(`document.body.innerText.includes('agent 剛更新了')`, 'the agent-update notice')
+  await editorShows('人工驗收', TAB)
+  await editorShows('版本相符？（agent 改）', TAB)
+  assert(await inEditor(`document.body.dataset.checkMark`) === 'kept', 'the editor was merged into, not reloaded')
+  // The agent's change is not the person's: once draw.io saves the merged file back, nothing new is saved.
+  await sleep(2000)
+  assert(await evaluate(`${edits}.length`) === 1, 'the merged update saves nothing more')
+  assert(await handover() === handoverBefore, 'the handover still counts only the person\'s change')
+  const startMerged = await cell('start')
+  assert(startMerged.x === startAfter.x && startMerged.y === startAfter.y, 'the person\'s move survives the agent\'s update')
+  assert((await cell('agent-box'))?.value === '人工驗收', 'the agent\'s box is in the stored file')
+  await click('.bk-drawio-more')
+  await shoot('drawio-3-tab-agent-merged', { full: false })
+  await click('.bk-drawio-dismiss')
+
+  // 4. Closing and reopening the task: the editor opens the stored version with both changes.
+  const revBefore = await evaluate(`window.__daemon.rev('drawio')`)
+  await evaluate('window.__reopen()')
+  await sleep(800)
+  await until(`!!document.querySelector('${TAB} iframe')`, 'the tab to open again')
+  await editorShows('人工驗收', TAB)
+  assert(await pageText(`已儲存 · 第 ${revBefore} 版`), `reopened at 第 ${revBefore} 版`)
+  const reopenedAt = await labelAt('開始', TAB), checkAt = await labelAt('人工驗收', TAB)
+  assert(reopenedAt && checkAt, 'the reopened editor shows the moved shape and the agent\'s box')
+  await shoot('drawio-4-tab-reopened', { full: false })
+
+  // 5. The canvas card: a double click edits the same diagram in place (the tab steps aside), a drag saves, Esc ends it.
+  await reveal('[data-pane="canvas"]')
+  await until(`!!document.querySelector('${CARD} svg[role="img"]')`, 'the card preview')
+  const savesBefore = await evaluate(`${edits}.length`), checkStart = await cell('check')
+  const middle = await center(CARD)
+  for (const clickCount of [1, 2]) {
+    await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: middle.x, y: middle.y, button: 'left', buttons: 1, clickCount })
+    await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: middle.x, y: middle.y, button: 'left', buttons: 0, clickCount })
+  }
+  await until(`!!document.querySelector('${CARD} iframe')`, 'the card editor')
+  await editorShows('人工驗收', CARD)
+  assert(await pageText('編輯中 · Esc 結束'), 'the card says 編輯中 · Esc 結束')
+  assert(await pageText('這張圖正在另一處編輯'), 'the tab says the diagram is being edited elsewhere')
+  await dragShape('人工驗收', CARD, 0, 140)
+  await until(`${edits}.length === ${savesBefore + 1}`, 'the card drag to be saved')
+  const boxMoved = await cell('agent-box')
+  assert(boxMoved.y > 40, `the card drag is stored on the same page (agent box y 40 → ${boxMoved.y})`)
+  assert(JSON.stringify(await cell('check')) === JSON.stringify(checkStart), 'the card edit keeps the other shapes')
+  await shoot('drawio-5-card-editing', { full: false })
+  await evaluate(`document.querySelector('.cv-board').focus()`)
+  await key('Escape')
+  await until(`!document.querySelector('${CARD} iframe')`, 'Esc to end the card editing')
+  assert(await evaluate(`!!document.querySelector('${CARD} svg[role="img"]')`), 'the card shows the diagram again after Esc')
+  await shoot('drawio-6-card-done', { full: false })
+
+  // 6. Back on the tab: 在這裡編輯 takes the editing back and shows the card's change.
+  await reveal(TAB)
+  if (await pageText('在這裡編輯')) await click(`${TAB} .bk-drawio-away button`)
+  await editorShows('人工驗收', TAB)
+  assert(await evaluate(`${edits}.length`) === savesBefore + 1, 'taking the editing back saves nothing more')
+  await shoot('drawio-7-tab-after-card', { full: false })
+
+  // 7. Export writes the stored file; a native compressed .drawio imports, stays editable and is saved expanded.
+  const downloads = join(out, 'downloads')
+  rmSync(downloads, { recursive: true, force: true })
+  mkdirSync(downloads, { recursive: true })
+  await send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: downloads })
+  await evaluate(`[...document.querySelectorAll('${TAB} button')].find(b => b.textContent.includes('匯出 .drawio')).click()`)
+  const exported = join(downloads, '送出流程.drawio')
+  for (let waited = 0; waited < 5000 && !existsSync(exported); waited += 200) await sleep(200)
+  const exportedText = existsSync(exported) ? readFileSync(exported, 'utf8') : ''
+  assert(exportedText.startsWith('<mxfile') && exportedText.includes('id="agent-box"') && exportedText.includes('id="start"'), 'export writes the stored .drawio file')
+  const model = '<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="imp-a" value="匯入的步驟" style="rounded=1;whiteSpace=wrap;" vertex="1" parent="1"><mxGeometry x="40" y="40" width="140" height="60" as="geometry"/></mxCell><mxCell id="imp-b" value="匯入的結果" style="ellipse;whiteSpace=wrap;" vertex="1" parent="1"><mxGeometry x="260" y="40" width="120" height="60" as="geometry"/></mxCell><mxCell id="imp-e" edge="1" parent="1" source="imp-a" target="imp-b" style="endArrow=classic;"><mxGeometry relative="1" as="geometry"/></mxCell></root></mxGraphModel>'
+  const native = join(work, 'native.drawio')
+  writeFileSync(native, `<mxfile host="app.diagrams.net"><diagram id="imp" name="匯入">${deflateRawSync(Buffer.from(encodeURIComponent(model))).toString('base64')}</diagram></mxfile>`)
+  const { root } = await send('DOM.getDocument', { depth: -1, pierce: false })
+  const { nodeId } = await send('DOM.querySelector', { nodeId: root.nodeId, selector: `${TAB} input[type="file"]` })
+  const importsBefore = await evaluate(`${edits}.length`)
+  await send('DOM.setFileInputFiles', { nodeId, files: [native] })
+  await editorShows('匯入的步驟', TAB)
+  await until(`${edits}.length > ${importsBefore}`, 'the import to be saved')
+  assert(await evaluate(`${stored}.includes('id="imp-a"') && ${stored}.includes('匯入的結果')`), 'the imported compressed file is stored expanded')
+  await dragShape('匯入的步驟', TAB, 0, 120)
+  await until(`${edits}.length > ${importsBefore + 1}`, 'an edit of the imported diagram to be saved')
+  assert((await cell('imp-a')).y > 40, 'the imported diagram stays editable')
+  await shoot('drawio-8-tab-imported', { full: false })
+  await evaluate(`[...document.querySelectorAll('${TAB} button')].find(b => b.textContent.includes('匯出 .drawio')).click()`)
+  await sleep(1500)
+  console.log(`saves: ${JSON.stringify(await evaluate(`${edits}.map(call => ({ baseRev: call.input.baseRev }))`))}`)
 }
