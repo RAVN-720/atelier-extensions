@@ -1,10 +1,10 @@
 {
   "name": "atelier-review-canvas",
-  "version": "1.6.5",
+  "version": "1.7.0",
   "description": "Optional Review Canvas projection, task and non-task review workbench, feedback and reply policy.",
   "main": "./index.cjs",
   "engines": {
-    "atelier": "1.16.0"
+    "atelier": "1.19.0"
   },
   "contributes": {
     "features": [
@@ -55,7 +55,8 @@
         ],
         "capabilities": [
           "fullscreen",
-          "dictation"
+          "dictation",
+          "drawio"
         ]
       }
     ]
