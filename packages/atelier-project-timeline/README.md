@@ -31,6 +31,7 @@ clipboard and task deletion. It passes string params:
 
 | Param | Meaning |
 | --- | --- |
+| `projectId`, `projectRequestId` | Search target and unique request nonce; both must be nonempty strings. Each new nonce selects, unfolds and positions the project, including hidden/closed projects. Reads may finish later; manual selection supersedes pending or applied requests. Missing params preserve the normal view. |
 | `openTask` | The task the host shows in its panel |
 | `deleted` | JSON array of task ids deleted on this client, not yet read back |
 | `completedRevision` | Changes when the finished history changes; the view reads it again |

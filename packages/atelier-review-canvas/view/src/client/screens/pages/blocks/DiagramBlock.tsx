@@ -12,6 +12,7 @@ import { FailureLine } from './answer-blocks'
 import type { DiagramSession } from './page-edits'
 import { connector, nodeSize, placeNodes } from './diagram-model'
 import { keepCenter, panByDrag } from './diagram-pan'
+import { useTheme } from './use-theme'
 
 const SHAPE = { box: 'rectangle', diamond: 'diamond', pill: 'ellipse' } as const
 
@@ -34,18 +35,6 @@ function drawnFrom(nodes: DNode[], edges: DEdge[]): DrawingElement[] {
   return convertToExcalidrawElements(skeletons, { regenerateIds: false }) as unknown as DrawingElement[]
 }
 const sceneOf = (session: DiagramSession) => session.scene ?? drawnFrom(session.nodes, session.edges)
-
-/** The host page's light or dark theme, followed while it changes. */
-function useTheme(): 'light' | 'dark' {
-  const read = (): 'light' | 'dark' => document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light'
-  const [theme, setTheme] = useState(read)
-  useEffect(() => {
-    const observer = new MutationObserver(() => setTheme(read()))
-    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
-    return () => observer.disconnect()
-  }, [])
-  return theme
-}
 
 /**
  * A flowchart the person draws in Excalidraw, with its tools and shortcuts. The drawing is saved

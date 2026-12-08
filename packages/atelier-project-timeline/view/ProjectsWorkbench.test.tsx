@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
+import { StrictMode } from 'react'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { ProjectsWorkbench, normalizeLayout, type TimelineData } from './ProjectsWorkbench'
@@ -355,4 +356,159 @@ it('hands a pill’s title to the host to copy, and says so when the board canno
   cleanup()
   await page({ read: () => Promise.reject(new Error('offline')) })
   expect(await screen.findByText('暫時無法讀取專案，稍後會再試。')).toBeVisible()
+})
+
+
+it.each([
+  ['p1', '首頁改版', ['寫規格', '等你看稿', '卡住的匯入']],
+  ['p2', '更新與重啟', ['重啟流程']],
+] as const)('selects search target %s, reveals hidden/folded content and consumes each request once', async (projectId, name, expected) => {
+  const { rerender } = await page()
+  // Fold the target and enable a filter that would otherwise conceal its content.
+  fireEvent.click(screen.getByRole('button', { name: `收合「${name}」` }))
+  fireEvent.click(screen.getByRole('button', { name: '隱藏已完成' }))
+  const request = { projectId, projectRequestId: 'search-1' }
+  rerender({ params: request })
+  await waitFor(() => expect(blocks()).toEqual([name]))
+  expect(pills()).toEqual(expected)
+  // Manual show-all wins over snapshot refresh, including the same request params.
+  fireEvent.click(screen.getByRole('button', { name }))
+  expect(blocks()).toEqual(['首頁改版', '更新與重啟'])
+  rerender({ revision: 2, params: request })
+  await act(async () => {})
+  expect(blocks()).toEqual(['首頁改版', '更新與重啟'])
+  // The same project with a new nonce is a fresh selection, never a toggle.
+  rerender({ revision: 2, params: { ...request, projectRequestId: 'search-2' } })
+  await waitFor(() => expect(blocks()).toEqual([name]))
+  rerender({ revision: 2, params: { ...request, projectRequestId: 'search-3' } })
+  expect(blocks()).toEqual([name])
+})
+
+it.each(['hidden', 'closed', 'missing', 'empty'] as const)('handles a %s search target without changing the normal initial view', async kind => {
+  const projects = [...board.projects, { id: 'p3', name: '封存專案', faviconUrl: null, status: kind === 'closed' ? 'closed' : 'active' }]
+  const data = { ...board, projects, completed: kind === 'empty' ? [] : [task('歷史工作', 'p3', { status: 'done', completedAt: NOW - 30 * DAY_MS, createdAt: NOW - 40 * DAY_MS })] }
+  const { rerender } = await page({ data, stored: { hidden: ['p2', 'p3'] } })
+  expect(blocks()).toEqual(['首頁改版'])
+  const projectId = kind === 'missing' ? 'unknown' : kind === 'hidden' ? 'p2' : 'p3'
+  rerender({ revision: 2, params: { projectId, projectRequestId: 'lookup' } })
+  if (kind === 'missing') {
+    await screen.findByRole('alert')
+    expect(blocks()).toEqual(['首頁改版'])
+  } else {
+    await waitFor(() => expect(blocks()).toEqual([kind === 'hidden' ? '更新與重啟' : '封存專案']))
+    if (kind === 'closed') expect(pills()).toEqual(['歷史工作'])
+    if (kind === 'empty') expect(pills()).toEqual([])
+  }
+})
+
+it.each([{}, { projectId: 'p2' }, { projectRequestId: 'search' }, { projectId: null, projectRequestId: null }])('preserves the original selection for absent search params %j', async params => {
+  await page({ params })
+  expect(blocks()).toEqual(['首頁改版', '更新與重啟'])
+})
+
+it.each(['resolve', 'reject', 'manual', 'inactive'] as const)('keeps the newest search intent while reads %s, without replaying old requests', async mode => {
+  const reads: Array<{ resolve: (value: unknown) => void; reject: (error: Error) => void }> = []
+  const read = () => new Promise<unknown>((resolve, reject) => reads.push({ resolve, reject }))
+  const { rerender } = await page({ read, params: { projectId: 'p1', projectRequestId: 'first' } })
+  expect(screen.queryByRole('alert')).toBeNull()
+  rerender({ revision: 2, params: { projectId: 'p2', projectRequestId: 'second' } })
+  await act(async () => reads[0].resolve(board))
+  expect(blocks()).toEqual([])
+  if (mode === 'reject') {
+    await act(async () => reads[1].reject(new Error('offline')))
+    expect(screen.queryByRole('alert')).toBeNull() // Read error, never false "not found".
+    rerender({ revision: 3, params: { projectId: 'p2', projectRequestId: 'second' } })
+    await act(async () => reads[2].resolve(board))
+  } else if (mode === 'inactive') {
+    rerender({ active: false, revision: 2, params: { projectId: 'p2', projectRequestId: 'second' } })
+    await act(async () => reads[1].resolve(board))
+    expect(blocks()).toEqual([])
+    rerender({ revision: 2, params: { projectId: 'p2', projectRequestId: 'second' } })
+    await act(async () => reads[2].resolve(board))
+  } else await act(async () => reads[1].resolve(board))
+  expect(blocks()).toEqual(['更新與重啟'])
+  const pending = { projectId: 'p1', projectRequestId: 'third' }
+  const index = reads.length
+  rerender({ revision: 4, params: pending })
+  if (mode === 'manual') fireEvent.click(screen.getByRole('button', { name: '更新與重啟' }))
+  await act(async () => reads[index].resolve(board))
+  expect(blocks()).toEqual(mode === 'manual' ? ['首頁改版', '更新與重啟'] : ['首頁改版'])
+})
+
+it('waits for a refreshed project list before reporting a missing target and recovers across StrictMode remounts', async () => {
+  const reads: Array<(value: unknown) => void> = []
+  const fake = fakeHost(() => new Promise(resolve => reads.push(resolve)))
+  const view = (revision: number, params = {}) => <StrictMode><ProjectsWorkbench host={fake.host} now={NOW} state={{ active: true, revision, params }}/></StrictMode>
+  const { rerender, unmount } = render(view(1))
+  await act(async () => reads.at(-1)!({ ...board, projects: [board.projects[0]] }))
+  rerender(view(2, { projectId: 'p2', projectRequestId: 'new-project' }))
+  expect(screen.queryByRole('alert')).toBeNull()
+  await act(async () => reads.at(-1)!(board))
+  expect(blocks()).toEqual(['更新與重啟'])
+  rerender(view(3, { projectId: 'p1', projectRequestId: 'interrupted' }))
+  unmount()
+  await act(async () => reads.at(-1)!(board))
+  render(view(3, { projectId: 'p1', projectRequestId: 'interrupted' }))
+  await act(async () => reads.at(-1)!(board))
+  expect(blocks()).toEqual(['首頁改版'])
+})
+
+
+it('reports a search selection to the host even when it is the only project', async () => {
+  const { rerender, events } = await page({ data: { ...board, projects: [board.projects[0]] } })
+  rerender({ params: { projectId: 'p1', projectRequestId: 'only' } })
+  expect(events('focus').at(-1)).toBe('p1')
+  fireEvent.click(screen.getByRole('button', { name: '首頁改版' }))
+  expect(events('focus').at(-1)).toBe(null)
+})
+
+
+it('focuses a search target beyond the stored hidden-id limit, including many closed projects', async () => {
+  const projects = [...board.projects, ...Array.from({ length: 110 }, (_, i) => ({ id: `closed-${i}`, name: `Archived ${i}`, faviconUrl: null, status: 'closed' })), { id: 'last', name: '最後專案', faviconUrl: null }]
+  const { rerender } = await page({ data: { ...board, projects } })
+  rerender({ params: { projectId: 'p1', projectRequestId: 'large-board' } })
+  expect(blocks()).toEqual(['首頁改版'])
+  fireEvent.click(screen.getByRole('button', { name: '首頁改版' }))
+  expect(blocks()).toEqual(['首頁改版', '更新與重啟', '最後專案'])
+  rerender({ params: { projectId: 'p1', projectRequestId: 'large-board-again' } })
+  fireEvent.click(screen.getByRole('button', { name: /顯示的專案/ }))
+  const last = screen.getByRole('checkbox', { name: '最後專案' })
+  expect(last).not.toBeChecked()
+  fireEvent.click(last)
+  expect(blocks()).toEqual(['首頁改版', '最後專案'])
+})
+
+
+it('waits for a fresh read on reactivation even when the snapshot revision is unchanged', async () => {
+  const reads: Array<(value: unknown) => void> = []
+  const { rerender } = await page({ read: () => new Promise(resolve => reads.push(resolve)) })
+  await act(async () => reads[0]({ ...board, projects: [board.projects[0]] }))
+  rerender({ active: false })
+  rerender({ params: { projectId: 'p2', projectRequestId: 'after-return' } })
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(blocks()).toEqual(['首頁改版'])
+  await act(async () => reads[1](board))
+  expect(blocks()).toEqual(['更新與重啟'])
+})
+
+it.each([5, 5000])('positions real content and repositions the same project across a %s-day history', async days => {
+  const restore = stubWidth(1700)
+  const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1700)
+  try {
+    const data = { ...board, tasks: [task('最早工作', 'p1', { createdAt: NOW - days * DAY_MS, status: 'done', completedAt: NOW - days * DAY_MS + DAY_MS }), task('最近工作', 'p1')] }
+    const { rerender } = await page({ data })
+    const chart = screen.getByRole('region', { name: '專案時間軸' })
+    chart.scrollLeft = 99999
+    chart.scrollTop = 500
+    rerender({ params: { projectId: 'p1', projectRequestId: 'position-1' } })
+    await waitFor(() => expect(chart.scrollLeft).toBeLessThan(99999))
+    expect(chart.scrollTop).toBe(0)
+    expect(pills()).toEqual(['最早工作', '最近工作'])
+    const position = chart.scrollLeft
+    chart.scrollLeft = 99999
+    chart.scrollTop = 500
+    rerender({ params: { projectId: 'p1', projectRequestId: 'position-2' } })
+    await waitFor(() => expect(chart.scrollLeft).toBeCloseTo(position))
+    expect(chart.scrollTop).toBe(0)
+  } finally { restore(); width.mockRestore() }
 })

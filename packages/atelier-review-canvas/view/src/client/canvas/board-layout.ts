@@ -12,10 +12,12 @@ export const BOARD = 1000
 export const CAPTION = 112
 export const GAP_X = 96, GAP_Y = 200
 const BETWEEN = 28, TEXT_LINE = 42, TEXT_CHARS = 34
+/** A draw.io card's height for its width: room for the editor's toolbar and a diagram beneath it. */
+export const DRAWIO_RATIO = 0.62
 /** The ranges a frame may hold (the host refuses others). */
 export const FRAME_LIMITS = { xy: 100_000, minW: 200, maxW: 4000 } as const
 
-export interface BoardBlock { block: CanvasBlock; x: number; y: number; w: number; h: number; kind: 'image' | 'text'; caption: string }
+export interface BoardBlock { block: CanvasBlock; x: number; y: number; w: number; h: number; kind: 'image' | 'text' | 'drawio'; caption: string }
 export interface Board { page: CanvasPage; x: number; y: number; w: number; h: number; blocks: BoardBlock[]; /** Sits at its page's frame. */ framed: boolean }
 /**
  * Boards in drawing order (later ones on top), shifted so the plane's bounding box starts at 0,0.
@@ -37,16 +39,16 @@ export function frameOf(page: CanvasPage): Required<CanvasFrame> | null {
   return { x: frame.x, y: frame.y, w }
 }
 
-/** Pictures in their order at the board's width; a page without pictures shows its words, wrapped at that width. */
+/** Pictures and draw.io cards in their order at the board's width; a page without either shows its words, wrapped at that width. */
 function stackOf(page: CanvasPage, w: number) {
   const blocks: BoardBlock[] = []
   let y = 0
   for (const block of page.blocks) {
-    if (!block.image) continue
+    if (!block.image && !block.drawio) continue
     const caption = block.label?.trim() ?? ''
     if (caption) y += CAPTION
-    const h = Math.round(w * block.image.height / Math.max(1, block.image.width))
-    blocks.push({ block, x: 0, y, w, h, kind: 'image', caption })
+    const h = block.image ? Math.round(w * block.image.height / Math.max(1, block.image.width)) : Math.round(w * DRAWIO_RATIO)
+    blocks.push({ block, x: 0, y, w, h, kind: block.image ? 'image' : 'drawio', caption })
     y += h + BETWEEN
   }
   if (!blocks.length) {
@@ -97,6 +99,13 @@ export function hitBoard(layout: BoardLayout, at: { x: number; y: number }): { b
     return { board, block, u: block ? (at.x - block.x) / block.w : 0, v: block ? (at.y - block.y) / block.h : 0 }
   }
   return null
+}
+
+/** The draw.io card under a point on the plane, topmost board first (a comment there is on the page as a whole). */
+export function hitDrawio(layout: BoardLayout, at: { x: number; y: number }): { board: Board; block: BoardBlock } | null {
+  const hit = hitBoard(layout, at)
+  const block = hit?.board.blocks.find(entry => entry.kind === 'drawio' && at.x >= entry.x && at.x <= entry.x + entry.w && at.y >= entry.y && at.y <= entry.y + entry.h)
+  return hit && block ? { board: hit.board, block } : null
 }
 
 /** The comment a press (and a drag from it) makes: on one picture a spot or a region, otherwise the page as a whole. */
