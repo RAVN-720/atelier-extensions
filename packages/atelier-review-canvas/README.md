@@ -124,3 +124,11 @@ a `layout` event; older hosts size it to 320 px.
   sets its width; release saves with `taskPage.arrange`, now in the view's procedures. The board stays where it was
   put until a read at or after the saved revision arrives; a refusal or a failed call puts it back with 「沒有存到位置」.
 - `view/preview/shoot.mjs <out> board` photographs an 11-row canvas placed by frames (`view/preview/board-preview.tsx`).
+
+## 1.6.5
+
+- Canvas viewer pictures stay fitted to their container. Individual zoom buttons, keyboard shortcuts,
+  modified-wheel zoom and pinch zoom are removed from evidence, grouped and source pages.
+- A second pointer cancels drawing or page swiping without posting a comment. A later single-pointer
+  gesture works normally; tall phone pictures still pan vertically and pages still swipe horizontally.
+- Board navigation and the host media viewer keep their existing controls.

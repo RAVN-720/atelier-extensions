@@ -16,6 +16,7 @@ import { resetScreenCommentsForTest, useScreenComments } from '../screen-comment
 import { TaskDetail } from '@atelier-host/src/client/screens/WorkDetail'
 import type { CanvasHost as Host } from '../../../shared/contracts/canvas'
 import { HostCanvases } from './HostCanvases'
+import { CanvasShot } from './CanvasShot'
 
 vi.mock('../../canvas/canvas-crop', () => ({ uploadCrop: vi.fn(async () => null) }))
 vi.mock('../screen-comment-send', async original => ({ ...await original<typeof import('../screen-comment-send')>(), prepareScreenNotes: vi.fn(async (_client: unknown, _report: unknown, sent: unknown) => ({ block: '畫面意見', attachments: ['/store/note.png'], sent })) }))
@@ -111,6 +112,56 @@ function later<T>() {
   return { promise, resolve, reject }
 }
 const threadsOf = (host: CanvasHost) => host.mock.canvases[0].threads
+
+describe('canvas pictures without individual zoom', () => {
+  it.each([
+    ['evidence', () => reviewCanvas()],
+    ['sections', () => reviewCanvas({ docs: [groupedDoc()] })],
+    ['source', () => sourceCanvas()],
+  ] as const)('removes picture controls and releases zoom keys in the %s viewer', async (_kind, fixture) => {
+    const canvas = fixture()
+    setup([canvas])
+    const viewer = await openViewer(canvas.title)
+    await waitFor(() => expect(viewer.querySelector('.cv-shot img')).not.toBeNull())
+    expect(within(viewer).queryByRole('button', { name: /放大|縮小/ })).toBeNull()
+    for (const key of ['+', '=', '-', '0']) {
+      const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
+      fireEvent(viewer, event)
+      expect(event.defaultPrevented).toBe(false)
+    }
+  })
+
+  it.each([
+    [false, 'pointerUp'], [false, 'pointerCancel'], [false, 'lostPointerCapture'],
+    [true, 'pointerUp'], [true, 'pointerCancel'], [true, 'lostPointerCapture'],
+  ] as const)('cancels multi-touch without a comment and accepts the next gesture (phone=%s, %s)', async (mobile, end) => {
+    const host = canvasHost([reviewCanvas()]), onShape = vi.fn(), onDrawing = vi.fn()
+    const swipe = mobile ? { start: vi.fn(), move: vi.fn(), end: vi.fn() } : undefined
+    const image = reviewDoc().pages[0].blocks[0].image!
+    render(<CanvasShot client={host.client} canvasId="c1" image={image} alt="Picture" onShape={onShape} onDrawing={onDrawing} swipe={swipe}/>)
+    const canvas = (await screen.findByAltText('Picture')).parentElement!
+    vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue({ left: 0, top: 0, width: 400, height: 200 } as DOMRect)
+    const at = (id: number, x: number, y = 40) => ({ pointerId: id, pointerType: 'touch', clientX: x, clientY: y })
+    fireEvent.pointerDown(canvas, at(1, 40))
+    fireEvent.pointerMove(canvas, at(1, 60))
+    fireEvent.pointerDown(canvas, at(2, 120))
+    fireEvent.pointerMove(canvas, at(2, 240))
+    fireEvent[end](canvas, at(2, 240))
+    fireEvent.pointerMove(canvas, at(1, 100, 100))
+    fireEvent[end](canvas, at(1, 100, 100))
+    expect(onShape).not.toHaveBeenCalled()
+    if (swipe) expect(swipe.end).toHaveBeenCalledWith(0, 0)
+    else expect(onDrawing).toHaveBeenLastCalledWith(false)
+    fireEvent.pointerDown(canvas, at(3, 80, 60))
+    fireEvent.pointerUp(canvas, at(3, 80, 60))
+    expect(onShape).toHaveBeenCalledExactlyOnceWith({ kind: 'point', x: 0.2, y: 0.3 })
+    for (const modifier of ['ctrlKey', 'metaKey']) {
+      const event = new WheelEvent('wheel', { [modifier]: true, deltaY: -80, bubbles: true, cancelable: true })
+      fireEvent(canvas, event)
+      expect(event.defaultPrevented).toBe(false)
+    }
+  })
+})
 
 describe('writing a comment', () => {
   it('drag, type, Enter: the region is drawn, the composer takes focus and Enter posts it', async () => {
