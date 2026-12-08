@@ -92,7 +92,7 @@ Task pages of kind `blocks` (core `docs/page-blocks.md`): a layout (`longform`, 
 ## 1.5.0
 
 A task's canvases are ordinary tabs (core `docs/review-canvas.md`, Canvas tab): `CanvasBoard` lays every page on one
-plane and takes comments only. Left drag pans with momentum, a pinch or the wheel zooms, a right click or a long press
+plane and takes comments only. Left drag pans with momentum, ordinary wheel/trackpad scrolling pans, Cmd/Ctrl + wheel or a pinch zooms, a right click or a long press
 comments on a spot, a right drag or a long press and drag on a region. 「送給 agent」 posts the comment, its crop and a
 ref line to the task's step chat through the `stepMessage` host request and drops its item; unchecked it stays open
 and rides on the person's next decision. The task decision no longer opens a send sheet (removed): every exit carries
@@ -124,3 +124,7 @@ a `layout` event; older hosts size it to 320 px.
   sets its width; release saves with `taskPage.arrange`, now in the view's procedures. The board stays where it was
   put until a read at or after the saved revision arrives; a refusal or a failed call puts it back with 「沒有存到位置」.
 - `view/preview/shoot.mjs <out> board` photographs an 11-row canvas placed by frames (`view/preview/board-preview.tsx`).
+
+## 1.6.5
+
+Canvas wheel navigation uses explicit modifiers instead of guessing the device from scroll magnitude. Ordinary wheel and trackpad scrolling always pan (pixel, line and page units); Cmd/Ctrl + wheel and pinch keep zooming at the pointer.
