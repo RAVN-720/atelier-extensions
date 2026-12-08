@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import { buildWorktreeOwnersManifest } from './worktree-owners.mjs'
+import { acquireCleanupLock } from './worktree-lock.mjs'
 import { execFile } from 'node:child_process'
 import { lstatSync, readFileSync, readdirSync, realpathSync, statfsSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
@@ -431,13 +433,19 @@ export async function pruneWorktreeCaches(options, injected = {}) {
   const report = { at: new Date().toISOString(), dryRun: !!options?.dryRun, availableBefore: 0, availableAfter: 0, freedBytes: 0, domains: { 'worktree-caches': result, 'worktree-removal': removal } }
   const deps = { now: Date.now, scan: scanProcesses, git, statfs: statfsSync, removeEntry, inspectTarget, ...injected }
   const log = line => { try { (injected.log || (line => console.error(`[artifact-retention] worktree-caches: ${line}`)))(line) } catch {} }
-  let data
+  let data, releaseLock
   try {
     data = realpathSync(options.data)
     const started = deps.now(); report.at = new Date(started).toISOString()
     if (['disabled', 'worktree-caches.disabled'].some(name => lexicalExists(join(data, 'artifact-retention', name)))) { report.disabled = true; return report }
+    releaseLock = acquireCleanupLock(data)
+    if (!releaseLock) { result.reason = 'cleanup-busy'; return report }
     let manifest = options.owners
     try {
+      if (options.ownersRequest) {
+        if (!lstatSync(options.ownersRequest).isFile() || lstatSync(options.ownersRequest).isSymbolicLink()) throw new Error('Owners request must be regular')
+        manifest = buildWorktreeOwnersManifest(JSON.parse(readFileSync(options.ownersRequest, 'utf8')), data, started)
+      }
       if (!manifest) {
         if (!lstatSync(options.ownersFile).isFile() || lstatSync(options.ownersFile).isSymbolicLink()) throw new Error('Owners file must be regular')
         manifest = JSON.parse(readFileSync(options.ownersFile, 'utf8'))
@@ -454,6 +462,12 @@ export async function pruneWorktreeCaches(options, injected = {}) {
     result.discoveryErrors = discoveryErrors
     for (const failure of discoveryErrors) log(`discovery skipped ${failure.name}: ${failure.error}`)
     const excluded = entry => entry.path === '/' || entry.key === identity(canonical(manifest.home)) || main.has(entry.key) || excludedRoots.some(root => protectedInside(entry.path, root))
+    const ownersExpired = () => {
+      const now = deps.now()
+      if (now - manifest.generatedAt <= WORKTREE_CACHES.manifestMaxAgeMs && now >= manifest.generatedAt) return false
+      result.status = 'skipped'; result.reason = 'owners-stale'
+      return true
+    }
     const owners = manifest.owned.map(owner => ({ ...owner, ancestors: ancestorIdentities(canonical(owner.path)) }))
     let scan, scannedAt
     const refreshScan = async () => {
@@ -466,6 +480,7 @@ export async function pruneWorktreeCaches(options, injected = {}) {
     let processed = 0
     const repositories = new Map()
     worktrees: for (let index = 0; index < candidates.length; index++) {
+      if (ownersExpired()) { result.deferred += candidates.length - index; break }
       const entry = candidates[index]
       const owning = owners.filter(owner => owner.ancestors.has(entry.key))
       const record = { path: entry.path, owner: owning.some(owner => owner.state === 'active') ? 'active' : owning.length ? 'finished' : 'unowned', taskIds: [...new Set(owning.flatMap(owner => owner.taskIds))], activityAt: 0, decision: 'kept', reason: '' }
@@ -526,6 +541,7 @@ export async function pruneWorktreeCaches(options, injected = {}) {
         }
         let plan
         try { plan = await linkedRepository(entry.path, deps) } catch { plan = { reason: 'git-check-failed' } }
+        if (ownersExpired()) { record.reason = record.removal = 'owners-stale'; result.deferred += candidates.length - index; break }
         if (!plan.reason) {
           // Remote I/O comes first. The process scan, source walk and Git proof
           // below all follow its wait, so a change made meanwhile retains.
@@ -552,6 +568,7 @@ export async function pruneWorktreeCaches(options, injected = {}) {
         }
         record.removal = plan.reason || (options.dryRun ? 'planned' : 'removed')
         if (plan.blocking) { record.blocking = plan.blocking.slice(0, 20); for (const name of plan.blocking) removal.ignoredBlocking[name] = (removal.ignoredBlocking[name] || 0) + 1 }
+        if (ownersExpired()) { record.reason = record.removal = 'owners-stale'; result.deferred += candidates.length - index; break }
         if (!plan.reason) {
           if (options.dryRun) { removal.planned.push(entry.path); record.decision = 'planned'; record.reason = 'idle'; continue }
           const { bytes } = plan
@@ -572,9 +589,11 @@ export async function pruneWorktreeCaches(options, injected = {}) {
         if (!safeTarget(target, entry.path, walked.fileTargets.has(target))) { result.kept.push({ name: target, reason: 'path-changed' }); continue }
         const protectedReason = inspect(target)
         if (protectedReason) { result.kept.push({ name: target, reason: protectedReason }); continue }
+        if (ownersExpired()) { result.deferred += candidates.length - index; break worktrees }
         if (options.dryRun) { result.planned.push(target); continue }
         try { if (deps.now() - scannedAt >= WORKTREE_CACHES.scanMaxAgeMs) await refreshScan() }
         catch { result.status = 'skipped'; result.reason = 'process-scan-failed'; record.reason = 'process-scan-failed'; result.deferred += candidates.length - index - 1; break worktrees }
+        if (ownersExpired()) { result.deferred += candidates.length - index; break worktrees }
         if (worktreeInUse(entry, scan)) { record.decision = 'kept'; record.reason = 'in-use'; break }
         if (!safeTarget(target, entry.path, walked.fileTargets.has(target))) { result.kept.push({ name: target, reason: 'path-changed' }); continue }
         let removed
@@ -596,7 +615,8 @@ export async function pruneWorktreeCaches(options, injected = {}) {
       domain[`${key}Count`] = domain[key].length
       domain[key] = domain[key].slice(0, WORKTREE_CACHES.maxReportedPaths)
     }
-    if (!options?.dryRun && data && !report.disabled) try { writeRetentionReport(data, report, { latestName: 'worktree-caches-latest.json', domainTag: 'worktree-caches' }) } catch (error) { log(`Report write failed: ${errorText(error)}`) }
+    if (!options?.dryRun && data && releaseLock && !report.disabled) try { writeRetentionReport(data, report, { latestName: 'worktree-caches-latest.json', domainTag: 'worktree-caches' }) } catch (error) { log(`Report write failed: ${errorText(error)}`) }
+    releaseLock?.()
     log(summaryLine(report))
   }
   return report
@@ -605,16 +625,16 @@ async function cli() {
   const args = process.argv.slice(2), seen = new Set()
   for (let i = 0; i < args.length; i++) {
     const option = args[i]
-    if (!['--owners-file', '--data', '--dry-run', '--json'].includes(option) || seen.has(option)) { console.error('Invalid arguments'); process.exitCode = 1; return }
+    if (!['--owners-file', '--owners-request', '--data', '--dry-run', '--json'].includes(option) || seen.has(option)) { console.error('Invalid arguments'); process.exitCode = 1; return }
     seen.add(option)
-    if (option === '--owners-file' || option === '--data') {
+    if (option === '--owners-file' || option === '--owners-request' || option === '--data') {
       if (!args[i + 1] || args[i + 1].startsWith('--')) { console.error('Option value required'); process.exitCode = 1; return }
       i++
     }
   }
-  const file = args.indexOf('--owners-file'), data = args.indexOf('--data')
-  if (file < 0) { console.error('Owners manifest required'); process.exitCode = 1; return }
-  const report = await pruneWorktreeCaches({ data: data < 0 ? process.env.ATELIER_DATA || join(homedir(), 'Library/Application Support/atelier') : args[data + 1], ownersFile: args[file + 1], dryRun: args.includes('--dry-run') })
+  const request = args.indexOf('--owners-request'), file = args.indexOf('--owners-file'), data = args.indexOf('--data')
+  if ((file < 0) === (request < 0)) { console.error('Owners manifest required'); process.exitCode = 1; return }
+  const report = await pruneWorktreeCaches({ data: data < 0 ? process.env.ATELIER_DATA || join(homedir(), 'Library/Application Support/atelier') : args[data + 1], ownersFile: file < 0 ? undefined : args[file + 1], ownersRequest: request < 0 ? undefined : args[request + 1], dryRun: args.includes('--dry-run') })
   console.log(args.includes('--json') ? JSON.stringify(report) : summaryLine(report))
 }
 function calledDirectly() {
