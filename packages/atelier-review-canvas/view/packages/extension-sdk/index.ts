@@ -18,7 +18,7 @@ export interface ExtensionViewContribution {
   procedures?: string[]
   /** Narrow mount-specific requests; never workspace procedures. */
   hostRequests?: string[]
-  capabilities?: Array<'fullscreen' | 'dictation'>
+  capabilities?: Array<'fullscreen' | 'dictation' | 'drawio'>
   /** Exact HTTPS origins and paths the view may open in the system browser. */
   externalUrls?: string[]
   /** A shell slot that discovers the view automatically. */
@@ -37,6 +37,12 @@ export interface ExtensionViewState {
   theme?: Record<string, string>
   /** Serializable data supplied by the mounting shell. */
   data?: unknown
+  /**
+   * The bundled draw.io editor, for views with the 'drawio' capability on a client that serves it
+   * (desktop and the browser preview). `url` is the embed page to open in a nested iframe with the
+   * embed parameters appended. Absent elsewhere: show the diagram read-only instead.
+   */
+  drawio?: { url: string }
 }
 
 /** Available as globalThis.atelierView inside an extension view. */

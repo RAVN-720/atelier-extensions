@@ -13,6 +13,9 @@ export type CanvasImageMime = 'image/png' | 'image/jpeg' | 'image/webp'
 
 export interface CanvasImage { sha256: string; mime: CanvasImageMime; width: number; height: number; bytes: number }
 
+/** A draw.io diagram shown on the canvas: the `drawio` block `block` of the same task's blocks page `page`, one document edited from either place. */
+export interface CanvasDrawioRef { page: string; block: string }
+
 /** One piece of a page. `id` is stable across revisions of the same page. */
 export interface CanvasBlock {
   id: string
@@ -22,6 +25,7 @@ export interface CanvasBlock {
   text?: string
   provenance?: string
   image?: CanvasImage
+  drawio?: CanvasDrawioRef
 }
 /** One thing on a page the agent formed. Its id is the one its own page would have, its blocks are `<id>/<block>`. */
 export interface CanvasSection {

@@ -126,6 +126,10 @@ test('manifest parity: engines newer than the vendored SDK, unknown contribution
   assert.ok(failures(t, { 'demo/package.json': manifest('demo', { main: './missing.cjs' }) }).some(f => /main .* is not shipped/.test(f)))
   assert.ok(failures(t, { 'demo/package.json': manifest('demo', { name: 'other' }) }).some(f => /folder name/.test(f)))
   assert.ok(failures(t, { 'demo/package.json': { name: 'demo', version: '1.0.0' } }).some(f => /neither engines.atelier nor contributes/.test(f)))
+  for (const [capabilities, ok] of [[['fullscreen', 'dictation', 'drawio'], true], [['camera'], false], [['drawio', 'drawio'], false]]) {
+    const found = failures(t, { 'demo/package.json': manifest('demo', { contributes: { features: ['demo'], views: [{ ...view, capabilities }] } }) })
+    assert.equal(!found.some(f => /invalid view capabilities/.test(f)), ok, `view capabilities ${capabilities}`)
+  }
 })
 
 test('package.json must be normalized and alone as a manifest format', t => {

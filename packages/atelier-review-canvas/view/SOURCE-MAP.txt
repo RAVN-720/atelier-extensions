@@ -121,6 +121,7 @@ src/shared/contracts/workflow-execution.ts
 src/shared/contracts/workflow-prompts.ts
 src/shared/contracts/workflows.ts
 src/shared/creation.ts
+src/shared/drawio-xml.ts
 src/shared/environment-incidents.ts
 src/shared/execution-activity.ts
 src/shared/localized-text.ts

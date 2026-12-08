@@ -8,6 +8,8 @@ import { compareVersions, EXTENSION_ID } from './rules.mjs'
 const VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
 const PROVIDER_ID = /^[a-z][a-z0-9-]{0,63}$/
 export const CATEGORIES = ['skillset', 'feature', 'workflow', 'integration']
+/** Host features a view may opt into (core packages/extension-sdk extensionViewCapabilities). */
+export const VIEW_CAPABILITIES = ['fullscreen', 'dictation', 'drawio']
 export const EXECUTABLE_KEYS = ['deploymentVerifiers', 'previewStatusProviders', 'calendarProviders', 'quickLinkStatusProviders',
   'pullRequestStatusProviders', 'repositoryPublicationProviders', 'releaseTrackerProviders', 'accountLoginDrivers', 'features']
 const CONTRIBUTION_KEYS = new Set([...EXECUTABLE_KEYS, 'commands', 'chatInstructions', 'skills', 'views', 'profiles'])
@@ -49,7 +51,7 @@ function views(value, id) {
     const hostRequests = view.hostRequests ?? []
     if (!Array.isArray(hostRequests) || hostRequests.length > 32 || !hostRequests.every(n => typeof n === 'string' && /^[a-z][a-zA-Z-]{0,63}$/.test(n)) || !unique(hostRequests)) invalid('invalid host requests')
     const capabilities = view.capabilities ?? []
-    if (!Array.isArray(capabilities) || !capabilities.every(c => c === 'fullscreen' || c === 'dictation') || !unique(capabilities)) invalid('invalid view capabilities')
+    if (!Array.isArray(capabilities) || !capabilities.every(c => VIEW_CAPABILITIES.includes(c)) || !unique(capabilities)) invalid('invalid view capabilities')
     const urls = view.externalUrls
     if (urls !== undefined && (!Array.isArray(urls) || urls.length > 16 || !unique(urls) || !urls.every(u => {
       if (typeof u !== 'string' || u.length > 512) return false

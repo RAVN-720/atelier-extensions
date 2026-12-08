@@ -13,6 +13,7 @@ import { KanbanBlock, OptionsBlock, StepperBlock, TableBlock, TimelineBlock } fr
 import { AnnotatedBlock, CompareBlock, GalleryBlock } from './image-blocks'
 import { AskBlock, ChecklistBlock } from './answer-blocks'
 import { DiagramBlockView } from './DiagramBlock'
+import { DrawioBlockView } from './DrawioBlock'
 import './blocks.css'
 
 export const LAYOUT_LABEL: Record<BlocksDoc['layout'], string> = { longform: '長文', dashboard: '儀表', slides: '簡報', columns: '並排' }
@@ -46,6 +47,7 @@ export function BlockView({ block }: { block: Block }) {
     case 'ask': return <AskBlock block={block}/>
     case 'questions': return <QuestionsBlock block={block}/>
     case 'diagram': return <DiagramBlockView block={block}/>
+    case 'drawio': return <DrawioBlockView block={block}/>
     default: return <div className="bk-ext"><OutputValue value={'data' in block ? block.data : block} onFile={onFile}/></div>
   }
 }

@@ -1,6 +1,7 @@
 // An in-memory daemon for blocks pages: canvas.list/get/markSeen/asset and the person's taskPage.* writes,
 // with revisions, conflicts and keyed retries as the core describes them. Used by the view tests and view/preview.
 import type { CanvasAssetImage, CanvasList } from '../../../../shared/contracts/canvas'
+import { mergeDrawio, normalizeDrawio } from '../../../../shared/drawio-xml'
 import { drawingGraph, findBlock, type BlocksDoc, type TaskPageAnswerInput, type TaskPageEditInput, type TaskPageSendEditsInput } from '../../../../shared/page-blocks'
 import type { WorkspaceClient } from '../../../transport'
 import { blocksDetail, blocksSummary } from './blocks-fixtures'
@@ -8,6 +9,8 @@ import { blocksDetail, blocksSummary } from './blocks-fixtures'
 export interface MockCall { path: string; input: any; key?: string }
 export function blocksDaemon(pages: { key: string; title: string; doc: BlocksDoc }[], options: { asset?: (sha256: string) => Pick<CanvasAssetImage, 'mimeType' | 'dataBase64'> } = {}) {
   const rows = pages.map(page => ({ summary: blocksSummary(`p-${page.key}`, page.title), doc: structuredClone(page.doc) }))
+  /** Each page as it was at each revision, for merging a draw.io file saved from an older one. */
+  const history = new Map(rows.map(entry => [`${entry.summary.id}@${entry.summary.rev}`, structuredClone(entry.doc)]))
   const calls: MockCall[] = []
   const answered = new Map<string, unknown>()
   let listRevision = 1
@@ -24,6 +27,7 @@ export function blocksDaemon(pages: { key: string; title: string; doc: BlocksDoc
   }
   const bump = (entry: (typeof rows)[number], producer: { nodeId: string | null; name: string } = { nodeId: null, name: '使用者' }) => {
     entry.summary = { ...entry.summary, rev: entry.summary.rev + 1, version: (entry.summary.version ?? entry.summary.rev) + 1, producer, updatedAt: entry.summary.updatedAt + 60_000 }
+    history.set(`${entry.summary.id}@${entry.summary.rev}`, structuredClone(entry.doc))
     listRevision++
   }
   const keyed = (key: string | undefined, run: () => unknown) => {
@@ -46,6 +50,24 @@ export function blocksDaemon(pages: { key: string; title: string; doc: BlocksDoc
       const block = findBlock(entry.doc, input.blockId)
       if (!block) return { ok: false, error: `沒有這個積木：${input.blockId}` }
       const op = input.op
+      if (op.kind === 'drawio') {
+        if (block.type !== 'drawio') return { ok: false, error: '積木種類不符' }
+        let xml = normalizeDrawio(op.xml), merged = false
+        const rev = entry.summary.rev
+        if (xml === block.xml) return { ok: true, rev, wrote: false }
+        // A file from an older revision is merged by cell with the block as it is now (the person's cell wins).
+        if (input.baseRev !== rev) {
+          const was = input.baseRev < rev ? findBlock(history.get(`${input.canvasId}@${input.baseRev}`), input.blockId) : null
+          if (was?.type !== 'drawio') return { ok: false, changed: true, rev }
+          xml = mergeDrawio(was.xml, xml, block.xml)
+          if (xml === block.xml) return { ok: true, rev, wrote: false, merged: block.xml }
+          merged = true
+        }
+        block.xml = xml
+        pending.set(`${input.canvasId}/${input.blockId}`, (pending.get(`${input.canvasId}/${input.blockId}`) ?? 0) + 1)
+        bump(entry)
+        return { ok: true, rev: entry.summary.rev, wrote: true, ...(merged ? { merged: xml } : {}) }
+      }
       if (op.kind === 'diagram' ? block.type !== 'diagram' : block.type !== 'checklist') return { ok: false, error: '積木種類不符' }
       // Identical content writes nothing, whatever revision the caller started from.
       const same = block.type === 'diagram' && op.kind === 'diagram'

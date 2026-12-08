@@ -325,6 +325,25 @@
 .bk-dg-board[data-pan='drag'] canvas.interactive { cursor: grabbing !important; }
 .bk-dg-editor[data-idle] .HintViewer { display: none; }
 
+/* ---- draw.io ---------------------------------------------------------------------------- */
+.bk-drawio-saved { color: var(--ink-3); font-size: var(--text-sm); }
+.bk-drawio-stage { background: var(--page-well); }
+.bk-diagram.bk-drawio:not([data-editable]) .bk-dg-stage { height: auto; min-height: 200px; }
+.bk-drawio-frame { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+.bk-drawio-still { display: flex; padding: 12px; background: #fff; border-radius: inherit; }
+.bk-drawio-preview { display: block; width: 100%; height: auto; max-height: 520px; }
+.bk-drawio-empty { padding: 24px; color: var(--ink-3); font-size: var(--text-sm); text-align: center; }
+.bk-drawio-away { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; height: 100%; color: var(--ink-3); font-size: var(--text-sm); }
+.bk-drawio-update { padding: 8px 8px 8px 12px; border-radius: var(--r-card); background: var(--page-tint-accent); color: var(--ink); font-size: var(--text-sm); }
+.bk-drawio-update > p { display: flex; align-items: center; gap: 8px; }
+.bk-drawio-update > p > span { flex: 0 1 auto; min-width: 0; }
+.bk-drawio-more { flex: none; padding: 0; border: 0; background: none; color: var(--page-accent-ink); font: inherit; text-decoration: underline; cursor: pointer; }
+.bk-drawio-dismiss { margin-left: auto; }
+.bk-drawio-update > ul { margin: 6px 0 2px 23px; padding: 0; color: var(--ink-2); }
+/* Full screen restyles the section in place, so the editor frame is not reloaded. */
+.bk-diagram.bk-drawio[data-full] { position: fixed; inset: 0; z-index: 60; padding: 12px 16px 16px; background: var(--canvas); }
+.bk-diagram.bk-drawio[data-full] .bk-dg-stage { flex: 1 1 auto; height: auto; min-height: 0; }
+
 /* Pictures on a slide stay inside it: a 16:10 screenshot gets the room left under the title. */
 .bk-slide :is(.bk-compare, .bk-annotated-image) { width: 100%; max-width: 528px; margin-inline: auto; }
 .bk-slide .bk-gallery .bk-picture { max-height: 300px; }
