@@ -92,7 +92,7 @@ Task pages of kind `blocks` (core `docs/page-blocks.md`): a layout (`longform`, 
 ## 1.5.0
 
 A task's canvases are ordinary tabs (core `docs/review-canvas.md`, Canvas tab): `CanvasBoard` lays every page on one
-plane and takes comments only. Left drag pans with momentum, a pinch or the wheel zooms, a right click or a long press
+plane and takes comments only. Left drag pans with momentum, ordinary wheel/trackpad scrolling pans, Cmd/Ctrl + wheel or a pinch zooms, a right click or a long press
 comments on a spot, a right drag or a long press and drag on a region. 「送給 agent」 posts the comment, its crop and a
 ref line to the task's step chat through the `stepMessage` host request and drops its item; unchecked it stays open
 and rides on the person's next decision. The task decision no longer opens a send sheet (removed): every exit carries
@@ -125,6 +125,10 @@ a `layout` event; older hosts size it to 320 px.
   put until a read at or after the saved revision arrives; a refusal or a failed call puts it back with 「沒有存到位置」.
 - `view/preview/shoot.mjs <out> board` photographs an 11-row canvas placed by frames (`view/preview/board-preview.tsx`).
 
+## 1.6.5
+
+Canvas wheel navigation uses explicit modifiers instead of guessing the device from scroll magnitude. Ordinary wheel and trackpad scrolling always pan (pixel, line and page units); Cmd/Ctrl + wheel and pinch keep zooming at the pointer.
+
 ## 1.7.0
 
 - Needs Atelier SDK 1.19.0: the view declares the `drawio` capability, and the host passes the bundled draw.io
@@ -142,4 +146,9 @@ a `layout` event; older hosts size it to 320 px.
   Esc on the board, the badge or a click outside ends it. Esc typed inside the editor frame stays in draw.io.
 - The page and the card share one session per diagram (`pageEdits(store, canvasId)`): one place edits at a time,
   the other says 「這張圖正在另一處編輯」 with 在這裡編輯, and a save still waiting when an editor closes is sent.
+- A change not yet saved is kept on the device under the view's own window (`setDrafts`, key
+  `drawio:<canvas>/<block>/<window>/<session>`) and counts as kept only once the write resolves; a refused write shows
+  未儲存 with 再試一次, which writes the same change again. A reloaded or newly opened view takes over the drafts of
+  closed windows (`draftWindow`, `takeDrafts`) and merges them by cell; a held file over a limit stays out of the
+  editor's comparison baseline until it is corrected.
 - `view/drawio-fake.ts` stands in for the editor frame in the view's tests.

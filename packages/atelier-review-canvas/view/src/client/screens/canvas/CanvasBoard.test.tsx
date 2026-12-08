@@ -283,3 +283,72 @@ describe('draw.io cards', () => {
     expect(cardFrame()).toBeNull()
   })
 })
+
+describe('canvas wheel navigation', () => {
+  const zoom = () => Number(document.querySelector('.cv-board-controls output')!.textContent!.replace('%', ''))
+  async function commentAt(store: ReturnType<typeof canvasStore>, x: number, y: number) {
+    const write = vi.spyOn(store, 'write').mockReturnValue({ key: 'wheel-note' } as ReturnType<typeof store.write>)
+    fireEvent.pointerDown(surface(), { button: 2, clientX: x, clientY: y })
+    fireEvent.pointerUp(surface(), { button: 2, clientX: x, clientY: y })
+    fireEvent.change(screen.getByRole('textbox', { name: '留言內容' }), { target: { value: 'Here' } })
+    const send = screen.getByRole('checkbox', { name: '送給 agent' }) as HTMLInputElement
+    if (send.checked) fireEvent.click(send)
+    fireEvent.click(screen.getByRole('button', { name: '儲存留言' }))
+    const operation = write.mock.calls[0][1]
+    if (operation.kind !== 'comment') throw new Error('Expected a comment')
+    return operation.anchor
+  }
+
+  it.each([
+    { name: 'small pixel scroll', events: [{ deltaY: 12.5 }], dx: 0, dy: 12.5 },
+    { name: 'large integer scroll', events: [{ deltaY: 120 }], dx: 0, dy: 120 },
+    { name: 'trackpad acceleration and reversal', events: [12.5, 40, 120, -80, 3.5].map(deltaY => ({ deltaY })), dx: 0, dy: 96 },
+    { name: 'diagonal scroll', events: [{ deltaX: 30, deltaY: 60 }], dx: 30, dy: 60 },
+    { name: 'horizontal scroll', events: [{ deltaX: 50, deltaY: 0 }], dx: 50, dy: 0 },
+    { name: 'line scroll', events: [{ deltaMode: 1, deltaY: 3 }], dx: 0, dy: 48 },
+    { name: 'page scroll', events: [{ deltaMode: 2, deltaY: 0.25 }], dx: 0, dy: 200 },
+  ])('pans without zooming for $name and keeps comment placement accurate', async ({ events, dx, dy }) => {
+    const { store, arranges } = mount()
+    await waitFor(() => expect(label('a')).toBeTruthy())
+    const before = zoom()
+    for (const event of events) {
+      fireEvent.wheel(surface(), { ...event, clientX: 180, clientY: 248 })
+      expect(zoom()).toBe(before)
+    }
+    const anchor = await commentAt(store, 180, 248)
+    expect(anchor).toMatchObject({ pageId: 'a', blockId: 'shot', shape: { kind: 'point' } })
+    if (anchor.shape.kind !== 'point') throw new Error('Expected a point')
+    expect(anchor.shape.x).toBeCloseTo((100 + dx) / 390)
+    expect(anchor.shape.y).toBeCloseTo((200 + dy) / 844)
+    expect(arranges()).toEqual([])
+  })
+
+  it.each(['metaKey', 'ctrlKey'])('zooms at the pointer with %s and resumes panning on release', async modifier => {
+    const { store } = mount()
+    await waitFor(() => expect(label('a')).toBeTruthy())
+    fireEvent.wheel(surface(), { deltaY: -40, [modifier]: true, clientX: 180, clientY: 248 })
+    expect(zoom()).toBeGreaterThan(100)
+    const after = zoom()
+    fireEvent.wheel(surface(), { deltaY: 80, clientX: 180, clientY: 248 })
+    expect(zoom()).toBe(after)
+    const anchor = await commentAt(store, 180, 168)
+    if (anchor.shape.kind !== 'point') throw new Error('Expected a point')
+    expect(anchor.shape.x).toBeCloseTo(100 / 390)
+    expect(anchor.shape.y).toBeCloseTo(200 / 844)
+  })
+
+  it('leaves wheel input inside a comment with the comment editor', async () => {
+    const { store } = mount()
+    await waitFor(() => expect(label('a')).toBeTruthy())
+    fireEvent.pointerDown(surface(), { button: 2, clientX: 180, clientY: 248 })
+    fireEvent.pointerUp(surface(), { button: 2, clientX: 180, clientY: 248 })
+    const editor = screen.getByRole('textbox', { name: '留言內容' })
+    expect(fireEvent.wheel(editor, { deltaY: 120, metaKey: true })).toBe(true)
+    expect(zoom()).toBe(100)
+    fireEvent.keyDown(editor, { key: 'Escape' })
+    const anchor = await commentAt(store, 180, 248)
+    if (anchor.shape.kind !== 'point') throw new Error('Expected a point')
+    expect(anchor.shape.x).toBeCloseTo(100 / 390)
+    expect(anchor.shape.y).toBeCloseTo(200 / 844)
+  })
+})

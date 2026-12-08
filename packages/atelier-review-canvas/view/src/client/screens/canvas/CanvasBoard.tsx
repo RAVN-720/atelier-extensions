@@ -19,7 +19,7 @@ import { boardFocus } from './board-focus'
 
 /**
  * A canvas tab (docs/review-canvas.md): every page on one plane, comments only. Left drag (one finger)
- * pans with momentum, a pinch or the wheel zooms, a right click (a long press) leaves a comment on a spot
+ * pans with momentum, scrolling pans, and a pinch or Cmd/Ctrl + wheel zooms. A right click (a long press) comments on a spot
  * and a right drag (a long press, then a drag) on a region. A comment either goes to the agent now, as a
  * message in the step's chat, or stays on the canvas until the person decides the step. On the newest revision
  * a page's name drags its board and the handle on its right edge sets its width (`taskPage.arrange`).
@@ -369,16 +369,20 @@ export function CanvasBoard({ store, canvas, detail, shown }: { store: CanvasSto
     }
     motion.current = requestAnimationFrame(step)
   }
-  // A pinch on a trackpad (or ctrl and the wheel, or a mouse wheel) zooms where the pointer is; two fingers scrolling pan.
+  // Only an explicit zoom gesture changes scale; scroll deltas cannot identify the input device.
   useEffect(() => {
     const el = surface.current
     if (!el) return
     const wheel = (event: WheelEvent) => {
       if ((event.target as HTMLElement).closest('.cv-board-note, .cv-board-drawio[data-editing]')) return
       event.preventDefault(); stopMotion()
-      const mouse = event.deltaMode === 1 || (event.deltaX === 0 && Math.abs(event.deltaY) >= 40 && Number.isInteger(event.deltaY))
-      if (event.ctrlKey || event.metaKey || mouse) zoomAt(Math.exp(-event.deltaY * (Math.abs(event.deltaY) < 40 ? 0.01 : 0.0025)), local(event))
-      else { const c = camera.current; set({ ...c, x: c.x - event.deltaX, y: c.y - event.deltaY }) }
+      if (event.ctrlKey || event.metaKey) zoomAt(Math.exp(-event.deltaY * (Math.abs(event.deltaY) < 40 ? 0.01 : 0.0025)), local(event))
+      else {
+        const c = camera.current, { w, h } = size()
+        const unitX = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? w : 1
+        const unitY = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? h : 1
+        set({ ...c, x: c.x - event.deltaX * unitX, y: c.y - event.deltaY * unitY })
+      }
     }
     // Safari's own pinch.
     let gestureScale = 1
