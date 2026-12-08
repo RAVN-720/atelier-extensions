@@ -152,3 +152,11 @@ Canvas wheel navigation uses explicit modifiers instead of guessing the device f
   closed windows (`draftWindow`, `takeDrafts`) and merges them by cell; a held file over a limit stays out of the
   editor's comparison baseline until it is corrected.
 - `view/drawio-fake.ts` stands in for the editor frame in the view's tests.
+
+## 1.7.1
+
+- Canvas viewer pictures stay fitted to their container. Individual zoom buttons, keyboard shortcuts,
+  modified-wheel zoom and pinch zoom are removed from evidence, grouped and source pages.
+- A second pointer cancels drawing or page swiping without posting a comment. A later single-pointer
+  gesture works normally; tall phone pictures still pan vertically and pages still swipe horizontally.
+- Board navigation and the host media viewer keep their existing controls.
