@@ -42,7 +42,7 @@ function DrawioFrame({ url, blockId, edits, port, sender, title, onEscape }: { u
           edits.drawioAutosave(blockId, port, await expandedDrawio(raw).catch(() => raw))
         } else if (message.event === 'merge') edits.drawioMerged(blockId, port, !!message.error)
         else if (message.event === 'atelier-escape') escape.current?.()
-      }).catch(() => {})
+      }).catch(error => edits.drawioBroken(blockId, port, error))
     }
     window.addEventListener('message', onMessage)
     return () => { window.removeEventListener('message', onMessage); sender.current = null }
@@ -80,7 +80,7 @@ export function DrawioUpdate({ session, onDismiss }: { session: DrawioSession; o
   const [open, setOpen] = useState(false)
   if (!session.update) return null
   return <div className="bk-drawio-update" role="status">
-    <p><Info size={15} aria-hidden="true"/><span>agent 剛更新了 {session.update.count} 個圖形，已併入編輯器</span>
+    <p><Info size={15} aria-hidden="true"/><span>agent 剛更新了 {session.update.count} 個圖形，{session.update.waiting ? '上面的問題處理好後會併入編輯器' : '已併入編輯器'}</span>
       {session.update.lines.length > 0 && <button type="button" className="bk-drawio-more" aria-expanded={open} onClick={() => setOpen(value => !value)}>{open ? '收起' : '查看'}</button>}
       <button type="button" className="bk-icon-btn bk-drawio-dismiss" aria-label="關閉通知" onClick={onDismiss}><X size={15}/></button></p>
     {open && <ul>{session.update.lines.map((line, index) => <li key={index}>{line}</li>)}</ul>}

@@ -121,8 +121,8 @@ export interface DrawioSession {
   unsent: number
   sending: boolean
   sent: boolean
-  /** What a newer version brought into the open editor, until dismissed. */
-  update: { count: number; lines: string[] } | null
+  /** What a newer version brought, until dismissed; `waiting`: it reaches the editor once the held file is corrected. */
+  update: { count: number; lines: string[]; waiting: boolean } | null
   notice: string
   failure: WriteFailure | null
   /** The editor that edits this diagram on this device; any other place shows that it is edited there. */
@@ -167,8 +167,13 @@ class Drawio {
   local: string | null = null
   /** What the editor holds when it is no file the page can take (unreadable, over a limit); `failure` says why. */
   held: string | null = null
-  /** The saved file a held draft of a closed view was made on; null when the held file is on `base`. */
+  /** The saved file the held file was made on; null when the held file is on `base`. */
   heldFrom: string | null = null
+  /**
+   * The editor loaded the held file, so draw.io merges from that file: a newer version merged in would undo
+   * what is held. Newer versions wait and are laid on the held file once it is corrected.
+   */
+  heldLoaded = false
   /** This view's own draft is kept under its own key, so a draft of another view is never overwritten or cleared. */
   readonly session = crypto.randomUUID()
   /** The draft this view should keep in the device's storage, and the one storage confirmed (null: none). */
@@ -202,6 +207,8 @@ class Drawio {
   /** What the editor holds as far as this device knows: its last autosave, or the expected result of a merge. */
   known = ''
   merging = false
+  /** `shownFrom` before the merge on its way: what the editor's file was made on if draw.io cannot apply it. */
+  mergingFrom = ''
   view: DrawioSession
   constructor(block: DrawioBlock, rev: number) {
     this.id = block.id
@@ -211,7 +218,8 @@ class Drawio {
   }
   project(): DrawioSession {
     const draft = this.held ?? this.local
-    const failure = draft !== null && this.keepFailure ? this.keepFailure : this.failure
+    // A write storage refused shows first: what a reload would find is not what this view shows.
+    const failure = this.keepFailure ?? this.failure
     return this.view = { xml: draft ?? this.base, rev: this.baseRev, saving: this.saving || !!draft, unsaved: !!failure && draft !== null, unsent: this.changed.size, sending: this.sending, sent: this.sent, update: this.update, notice: this.notice, failure, holder: this.holder }
   }
 }
@@ -538,7 +546,11 @@ export class PageEdits {
   }
   /** The editor loads `xml`; what it holds is compared with the last file the page can take, never a held one. */
   private load(drawio: Drawio, xml: string) {
-    drawio.shown = drawio.known = xml === drawio.held ? drawio.local ?? drawio.base : xml
+    drawio.heldLoaded = xml === drawio.held
+    // The held file was made in an editor on `shownFrom`: once corrected it is laid onto the newest saved file.
+    if (drawio.heldLoaded) drawio.heldFrom ??= drawio.shownFrom || drawio.base
+    else if (drawio.update?.waiting) drawio.update = { ...drawio.update, waiting: false }
+    drawio.shown = drawio.known = drawio.heldLoaded ? drawio.local ?? drawio.base : xml
     drawio.shownFrom = drawio.base
     drawio.merging = false
     drawio.ready?.load(xml)
@@ -551,16 +563,22 @@ export class PageEdits {
     if (file === null) return this.hold(drawio, xml)
     if (file === drawio.known) {
       // Undone back to what was last taken: nothing is held any more.
-      if (drawio.held !== null) { drawio.held = drawio.heldFrom = null; drawio.failure = null; this.keepDrawio(drawio); drawio.project(); this.changed(); this.absorb(drawio) }
+      if (drawio.held !== null) {
+        drawio.held = drawio.heldFrom = null
+        drawio.failure = null
+        if (drawio.heldLoaded) this.load(drawio, drawio.local ?? drawio.base)
+        this.keepDrawio(drawio); drawio.project(); this.changed(); this.absorb(drawio)
+      }
       return
     }
-    // A held draft of a closed view, corrected: laid onto the saved file it was not made on.
-    const from = drawio.heldFrom
+    // A held file corrected: laid onto the saved file it was not made on. An editor that loaded the held file
+    // loads the result, so it merges from a file the page knows again.
+    const from = drawio.heldFrom, reload = drawio.heldLoaded
     const next = from === null || from === drawio.base ? file : mergeDrawio(from, file, drawio.base)
     for (const key of drawioMoved(drawio.known, next)) drawio.changed.add(key)
     drawio.known = file
     drawio.held = drawio.heldFrom = null
-    if (next !== file) this.load(drawio, next)
+    if (next !== file || reload) this.load(drawio, next)
     this.drawioChanged(blockId, drawio, next)
     this.absorb(drawio)
   }
@@ -597,13 +615,27 @@ export class PageEdits {
     drawio.project()
     this.changed()
   }
+  /** A message of the editor could not be handled: it says so; the editor's next change brings the whole file again. */
+  drawioBroken(blockId: string, port: DrawioPort, error: unknown) {
+    const drawio = this.drawios.get(blockId)
+    if (!drawio || drawio.holder !== port) return
+    drawio.failure = { message: `編輯器的一次改動沒有處理好（${error instanceof Error ? error.message : String(error)}），可能沒有存下；再改一下會整份重新儲存。`, retry: null }
+    drawio.project()
+    this.changed()
+  }
   /** draw.io finished a merge (or could not merge, and the editor loads the file anew). */
   drawioMerged(blockId: string, port: DrawioPort, failed: boolean) {
     const drawio = this.drawios.get(blockId)
     if (!drawio || drawio.ready !== port || !drawio.merging) return
     drawio.merging = false
-    if (failed) this.load(drawio, drawio.local ?? drawio.base)
-    else if (drawio.shownFrom !== drawio.base) this.toEditor(drawio)
+    if (failed) {
+      // A held file stays in the editor, made on the file before this merge; it waits for its correction.
+      if (drawio.held !== null) {
+        drawio.heldFrom ??= drawio.mergingFrom
+        if (drawio.update) drawio.update = { ...drawio.update, waiting: true }
+      }
+      this.load(drawio, drawio.held ?? drawio.local ?? drawio.base)
+    } else if (drawio.shownFrom !== drawio.base) this.toEditor(drawio)
   }
   /**
    * Brings the saved file into the open editor with draw.io's own merge, one merge at a time. The editor
@@ -611,7 +643,8 @@ export class PageEdits {
    * loaded unsaved laid on top; a cell both changed stays the person's.
    */
   private toEditor(drawio: Drawio) {
-    if (!drawio.ready || drawio.merging || drawio.shownFrom === drawio.base) return
+    if (!drawio.ready || drawio.merging || drawio.heldLoaded || drawio.shownFrom === drawio.base) return
+    drawio.mergingFrom = drawio.shownFrom
     const incoming = drawio.shown === drawio.shownFrom ? drawio.base : mergeDrawio(drawio.shownFrom, drawio.shown, drawio.base)
     drawio.known = mergeDrawio(drawio.shown, drawio.known, incoming)
     drawio.shown = incoming
@@ -629,7 +662,7 @@ export class PageEdits {
       if (drawio.local === fresh) drawio.local = null
     }
     drawio.base = fresh
-    if (count) drawio.update = { count, lines: describeDrawioDiff(diff) }
+    if (count) drawio.update = { count, lines: describeDrawioDiff(diff), waiting: drawio.heldLoaded }
     this.toEditor(drawio)
   }
   dismissDrawioUpdate(blockId: string) {
@@ -731,9 +764,11 @@ export class PageEdits {
       }
       drawio.keepFailure = null
     } catch (error) {
-      const retry = drawio.failure?.retry
+      const retry = drawio.failure?.retry, reason = error instanceof Error ? error.message : String(error)
       drawio.keepFailure = {
-        message: `這台裝置沒有存下還沒儲存的改動（${error instanceof Error ? error.message : String(error)}），重新整理前請再試一次。`,
+        message: drawio.keep === null
+          ? `這台裝置沒有刪掉已不需要的改動（${reason}），重新整理前請再試一次，否則下次開啟時它會回來。`
+          : `這台裝置沒有存下還沒儲存的改動（${reason}），重新整理前請再試一次。`,
         retry: () => { void this.persist(drawio); retry?.() }
       }
     } finally {

@@ -6,7 +6,7 @@ import { TaskPage } from '../TaskPage'
 import { DRAWIO_XML, FIXTURE_PAGES } from './blocks-fixtures'
 import { blocksDaemon } from './blocks-mock'
 import { setMediaOpener, type MediaRequest } from './media'
-import { SAVE_AFTER_MS } from './page-edits'
+import { PageEdits, SAVE_AFTER_MS } from './page-edits'
 import { boards, type FakeElement } from '../../../../../excalidraw-fake'
 import { fakeDrawio } from '../../../../../drawio-fake'
 import { setDrawioUrl } from './drawio-url'
@@ -548,6 +548,21 @@ describe('draw.io editor', () => {
     expect(drawioEdits(daemon)).toHaveLength(2)
   })
 
+  it('a change the page fails to take in says so, and the editor\'s next change is still saved', async () => {
+    const daemon = blocksDaemon(FIXTURE_PAGES)
+    const { drawio } = await editor(daemon)
+    const broken = vi.spyOn(PageEdits.prototype, 'drawioAutosave').mockImplementationOnce(() => { throw new Error('讀不懂') })
+    await drawio.change('value="開始"', 'value="開始（改）"')
+    expect(await screen.findByRole('alert')).toHaveTextContent('編輯器的一次改動沒有處理好（讀不懂）')
+    broken.mockRestore()
+    await drawio.change('value="版本相符？"', 'value="版本相符？（改）"')
+    expect(await screen.findByText('已儲存 · 第 4 版', undefined, { timeout: SAVE_AFTER_MS + 2000 })).toBeVisible()
+    expect(screen.queryByRole('alert')).toBeNull()
+    const saved = arch(daemon.doc('drawio')).xml
+    expect(saved).toContain('開始（改）')
+    expect(saved).toContain('版本相符？（改）')
+  })
+
   const blankPage = (n: number) => `<diagram id="extra-${n}" name="頁 ${n}"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/></root></mxGraphModel></diagram>`
   it.each<[string, (xml: string) => string, string]>([
     ['with more pages than a file may hold', xml => xml.replace('</mxfile>', `${Array.from({ length: 40 }, (_, n) => blankPage(n)).join('')}</mxfile>`), '這張圖超過 40 頁的上限，最近的改動沒有存下；刪掉一些後會自動儲存。'],
@@ -692,28 +707,72 @@ describe('draw.io editor', () => {
       expect(arch(daemon.doc('drawio')).xml).toContain('開始（改）')
     }, 30_000)
 
+    it('a discard the device refuses to store is shown with 再試一次, which removes the draft', async () => {
+      const daemon = blocksDaemon(FIXTURE_PAGES)
+      hostDown(daemon)
+      hostWindow()
+      const { drawio } = await editor(daemon)
+      await drawio.change('value="開始"', 'value="開始（改）"')
+      await waitFor(() => expect(stored()).toHaveLength(1))
+      await failed()
+      const setItem = Storage.prototype.setItem
+      const full = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, key: string, value: string) {
+        if (key.startsWith('atelier.extensionView.drafts.v1/')) throw new Error('裝置空間已滿')
+        return setItem.call(this, key, value)
+      })
+      fireEvent.click(screen.getByRole('button', { name: '改回上次存下的' }))
+      expect(await screen.findByRole('alert')).toHaveTextContent('這台裝置沒有刪掉已不需要的改動（裝置空間已滿）')
+      expect(stored()).toEqual([expect.stringContaining('開始（改）')])
+      full.mockRestore()
+      fireEvent.click(within(screen.getByRole('alert')).getByRole('button', { name: '再試一次' }))
+      await waitFor(() => expect(stored()).toEqual([]))
+      await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+    }, 20_000)
+
     const overPages = (xml: string) => xml.replace('</mxfile>', `${Array.from({ length: 40 }, (_, n) => blankPage(n)).join('')}</mxfile>`)
-    it.each([['opened again', false], ['reloaded', true]])('a file over a limit, %s, comes back held; corrected, it is saved and later changes are too', async (_name, reload) => {
+    it.each<[string, 'opened again' | 'reloaded' | 'kept open', boolean]>([
+      ['opened again', 'opened again', false],
+      ['reloaded', 'reloaded', false],
+      ['opened again, with a newer version arriving while it is held', 'opened again', true],
+      ['reloaded, with a newer version arriving while it is held', 'reloaded', true],
+      ['kept open, with a newer version the editor fails to merge', 'kept open', true]
+    ])('a file over a limit, %s, stays held; corrected, it is saved on the newest version and later changes are too', async (_name, how, newer) => {
       const daemon = blocksDaemon(FIXTURE_PAGES)
       const before = hostWindow(), first = await editor(daemon)
-      await first.drawio.tell({ event: 'autosave', xml: overPages(first.drawio.held) })
+      first.drawio.held = overPages(first.drawio.held)
+      await first.drawio.tell({ event: 'autosave', xml: first.drawio.held })
       await waitFor(() => expect(stored()).toHaveLength(1))
-      if (reload) { await closed(first.view, before); hostWindow() } else first.view.unmount()
-      const { drawio } = await editor(daemon)
-      expect(drawio.loads().at(-1)?.xml).toContain('頁 39')
+      if (how === 'reloaded') { await closed(first.view, before); hostWindow() } else if (how === 'opened again') first.view.unmount()
+      const { drawio, store } = how === 'kept open' ? first : await editor(daemon)
+      expect(drawio.held).toContain('頁 39')
       expect(await screen.findByRole('alert')).toHaveTextContent('這張圖超過 40 頁的上限')
       expect(screen.getByText('未儲存')).toBeVisible()
+      if (newer) {
+        drawio.failMerge = how === 'kept open'
+        daemon.agentWrite('drawio', doc => { arch(doc).xml = addBox(arch(doc).xml) })
+        await act(() => store.refresh())
+        await rest()
+        // The held file stays in the editor and on the device; the newer version waits for the correction.
+        expect(drawio.held).toContain('頁 39')
+        expect(stored()).toEqual([expect.stringContaining('頁 39')])
+        expect(screen.getByRole('alert')).toHaveTextContent('這張圖超過 40 頁的上限')
+        expect(drawioEdits(daemon)).toHaveLength(0)
+        drawio.failMerge = false
+      }
       // The person deletes the extra pages and changes a cell: the file can be saved again.
       drawio.held = normalizeDrawio(DRAWIO_XML).replace('value="開始"', 'value="開始（改）"')
       await drawio.tell({ event: 'autosave', xml: drawio.held })
       expect(screen.queryByRole('alert')).toBeNull()
-      expect(await screen.findByText('已儲存 · 第 4 版', undefined, { timeout: SAVE_AFTER_MS + 2000 })).toBeVisible()
+      const rev = newer ? 5 : 4
+      expect(await screen.findByText(`已儲存 · 第 ${rev} 版`, undefined, { timeout: SAVE_AFTER_MS + 2000 })).toBeVisible()
+      if (newer) expect(drawio.held).toContain('agent-box')
       await drawio.change('value="版本相符？"', 'value="版本相符？（改）"')
-      expect(await screen.findByText('已儲存 · 第 5 版', undefined, { timeout: SAVE_AFTER_MS + 2000 })).toBeVisible()
+      expect(await screen.findByText(`已儲存 · 第 ${rev + 1} 版`, undefined, { timeout: SAVE_AFTER_MS + 2000 })).toBeVisible()
       const saved = arch(daemon.doc('drawio')).xml
       expect(saved).toContain('開始（改）')
       expect(saved).toContain('版本相符？（改）')
       expect(saved).not.toContain('頁 39')
+      if (newer) expect(saved).toContain('agent-box')
       await waitFor(() => expect(stored()).toEqual([]))
     }, 20_000)
   })

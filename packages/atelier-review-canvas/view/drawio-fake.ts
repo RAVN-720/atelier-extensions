@@ -10,14 +10,17 @@ import { mergeDrawio } from './src/shared/drawio-xml'
  */
 export function fakeDrawio(frame: HTMLIFrameElement) {
   const win = frame.contentWindow!
-  const editor = { told: [] as any[], held: '', from: '' }
+  const editor = { told: [] as any[], held: '', from: '', failMerge: false }
   const say = (message: object) => window.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(message), source: win }))
   vi.spyOn(win, 'postMessage').mockImplementation(((data: string) => {
     const message = JSON.parse(data)
     editor.told.push(message)
     if (message.action === 'load') editor.held = editor.from = message.xml
     if (message.action === 'merge') setTimeout(() => {
-      editor.held = mergeDrawio(editor.from, editor.held, message.xml)
+      // A merge draw.io cannot apply leaves what the editor holds as it was.
+      if (editor.failMerge) return say({ event: 'merge', error: 'merge failed' })
+      // Unchanged since its last file, the editor takes the new one whole, also over the page's limits.
+      editor.held = editor.held === editor.from ? message.xml : mergeDrawio(editor.from, editor.held, message.xml)
       editor.from = message.xml
       say({ event: 'merge' })
       say({ event: 'autosave', xml: editor.held })
