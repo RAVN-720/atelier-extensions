@@ -3,6 +3,7 @@
     "atelier-activity-history",
     "atelier-agent-outputs",
     "atelier-artifact-retention",
+    "atelier-asana-status",
     "atelier-asana-sync",
     "atelier-claude-login",
     "atelier-codex-login",
