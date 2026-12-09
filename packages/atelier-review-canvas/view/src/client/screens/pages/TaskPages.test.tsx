@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ReactNode } from 'react'
+import { TaskPage } from './TaskPage'
 import { TaskDetail } from '@atelier-host/src/client/screens/WorkDetail'
 import { mergeTestReport } from '@atelier-host/src/shared/fixtures/merge-test-report'
 import type { Task } from '../../../shared/types'
@@ -42,6 +43,21 @@ describe('task pages', () => {
       return null
     }), connection: { url: 'mock://test' } } as unknown as WorkspaceClient
   }
+
+  it('requests the panel height for an HTML page and releases it when showing a document', async () => {
+    const emit = vi.spyOn((globalThis as unknown as { atelierView: { emit(name: string, value: unknown): void } }).atelierView, 'emit')
+    const html = summary('h1', 'slides', '提案簡報', 'html')
+    const doc = summary('d1', 'notes', '筆記', 'doc')
+    const client = pagesClient(() => ({}), [detailOf(html, { html: '<p>Slides</p>' }), detailOf(doc, { markdown: 'Notes' })])
+    const store = canvasStore(client, 'task')
+    const show = (page: CanvasSummary) => <TaskPage store={store} page={page} shown onFile={() => {}}/>
+    const { rerender } = render(show(html))
+    await screen.findByTitle(html.title)
+    expect(emit).toHaveBeenLastCalledWith('layout', { fill: true })
+    rerender(show(doc))
+    await screen.findByText('Notes')
+    expect(emit).toHaveBeenLastCalledWith('layout', { fill: false })
+  })
 
   it('opens a closed task on its 總結 page, rendered as Markdown', async () => {
     const page = summary('s1', 'summary', '總結', 'doc', { createdAt: 3 })

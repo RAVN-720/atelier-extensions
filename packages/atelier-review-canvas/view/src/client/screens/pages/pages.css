@@ -1,6 +1,7 @@
 /* Task pages (docs/task-pages.md): a canvas grid, a Markdown doc, a sandboxed HTML document, an extension's data. */
 .task-page { display: flex; flex-direction: column; gap: 10px; min-width: 0; container: task-page / inline-size; }
-.task-page[data-kind='html'] { flex: 1 0 auto; }
+.task-page[data-kind='html'] { box-sizing: border-box; height: 100vh; padding: 12px 16px 16px; }
+.task-page[data-kind='html'] > .task-page-bar { flex: none; }
 
 /* kind · facts · 全螢幕 */
 .task-page-bar { display: flex; align-items: center; gap: 8px; min-height: 32px; min-width: 0; color: var(--ink-2); }
@@ -28,7 +29,7 @@
 .task-page-doc .mobile-markdown.rich-markdown > :is(h2, h3):first-child { margin-top: 4px; }
 
 /* An HTML page: the agent's own document, in its own light colours. */
-.task-page-frame { display: block; flex: 1 0 auto; width: 100%; min-height: 360px; border: 0; border-radius: var(--r-card); box-shadow: 0 0 0 1px var(--hairline); color-scheme: light; background: Canvas; }
+.task-page-frame { display: block; flex: 1 1 0; width: 100%; min-height: 0; border: 0; border-radius: var(--r-card); box-shadow: 0 0 0 1px var(--hairline); color-scheme: light; background: Canvas; }
 .task-page-data { min-width: 0; }
 
 /* 全螢幕: the same document over the panel. */
