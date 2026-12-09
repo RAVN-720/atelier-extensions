@@ -1,9 +1,9 @@
 {
   "id": "atelier-asana-sync",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "engine": { "api": 2 },
   "name": "Asana Sync",
-  "description": "Import assigned Asana tasks on a five-minute interval and monitor the configured sync.",
+  "description": "Import assigned Asana tasks every five minutes into a single-agent project workflow.",
   "category": "integration",
   "permissions": ["network", "files:extension-data", "procedures", "hooks:handlers", "hooks:start"],
   "server": { "api": 1, "main": "index.cjs" }
