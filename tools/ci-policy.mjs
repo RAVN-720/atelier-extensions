@@ -3,7 +3,8 @@ import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-export const repository = 'RIDCorix/atelier-extensions'
+export const repository = 'RAVN-720/atelier-extensions'
+const repositoryId = 1484715650
 export const dataDir = join(homedir(), 'Library/Application Support/atelier')
 
 export function assertTrustedJob(env, event) {
@@ -11,7 +12,7 @@ export function assertTrustedJob(env, event) {
       env.GITHUB_REF !== 'refs/heads/main' ||
       env.GITHUB_WORKFLOW_REF !== `${repository}/.github/workflows/dist.yml@refs/heads/main` ||
       !['push', 'workflow_dispatch'].includes(env.GITHUB_EVENT_NAME) ||
-      event.repository?.full_name !== repository || event.repository?.private !== true ||
+      event.repository?.id !== repositoryId || event.repository.full_name !== repository || event.repository.private !== true ||
       event.repository?.fork !== false || event.pull_request || event.deleted === true) {
     throw new Error('Only the private repository main dist workflow may use this runner')
   }

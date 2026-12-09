@@ -1,6 +1,6 @@
 # Mac mini CI
 
-The private `RIDCorix/atelier-extensions` repository uses its own runner, `youngray-atelier-extensions-dist`, with
+The private `RAVN-720/atelier-extensions` repository uses its own runner, `youngray-atelier-extensions-dist`, with
 labels `self-hosted`, `macOS`, `ARM64`, `atelier-extensions-dist`. The existing TestFlight runners are separate services
 and workspaces. This runner accepts only the `dist.yml` workflow on `main`, triggered by push or workflow_dispatch.
 PRs, fork repositories, public repositories, other workflows and dispatches on other refs are refused before checkout

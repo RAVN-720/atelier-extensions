@@ -15,7 +15,8 @@ permissions:
 jobs:
   dist:
     if: >-
-      github.repository == 'RIDCorix/atelier-extensions' &&
+      github.repository == 'RAVN-720/atelier-extensions' &&
+      github.repository_id == '1484715650' &&
       github.event.repository.private == true &&
       github.ref == 'refs/heads/main' &&
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
