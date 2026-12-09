@@ -32,6 +32,12 @@ export function TaskPage({ store, page, shown, head, onFile, file }: {
   const detail = useCanvasState(store, useCallback((state: CanvasState) => state.details[page.id], [page.id]))
   const error = useCanvasState(store, useCallback((state: CanvasState) => state.detailErrors[page.id] ?? '', [page.id]))
   const view = pageView(page)
+  const fill = view === 'canvas' || view === 'html'
+  useEffect(() => {
+    if (!fill) return
+    bridge.emit('layout', { fill: true })
+    return () => bridge.emit('layout', { fill: false })
+  }, [fill])
   useEffect(() => { store.open(page.id) }, [store, page.id])
   const rev = detail?.canvas.rev
   // On screen it counts as looked at: seen, and no longer named by a refused decision.
@@ -40,7 +46,7 @@ export function TaskPage({ store, page, shown, head, onFile, file }: {
   const waiting = !detail && (error ? <p className="mobile-error" role="alert">{error}</p> : <LoadingSkeleton label={page.title}/>)
   return <section className="task-page" data-kind={view} aria-label={page.title}>
     {head}
-    {view === 'canvas' ? <CanvasPageView>{waiting || <CanvasBoard store={store} canvas={page} detail={detail!} shown={shown}/>}</CanvasPageView> : view === 'doc' ? <article className="task-page-doc"><p className="task-page-meta">{pageFacts(page)}</p>{waiting || <MobileMarkdown tone="rich">{detail!.doc.markdown ?? ''}</MobileMarkdown>}</article>
+    {view === 'canvas' ? <div className="task-page-board">{waiting || <CanvasBoard store={store} canvas={page} detail={detail!} shown={shown}/>}</div> : view === 'doc' ? <article className="task-page-doc"><p className="task-page-meta">{pageFacts(page)}</p>{waiting || <MobileMarkdown tone="rich">{detail!.doc.markdown ?? ''}</MobileMarkdown>}</article>
       : view === 'html' ? <HtmlPage page={page} html={detail?.doc.html ?? null} waiting={waiting}/>
         : view === 'blocks' ? <BlocksView store={store} page={page} detail={detail} waiting={waiting} onFile={onFile}/>
         : <><PageBar page={page}/>{waiting || <div className="task-page-data"><OutputValue value={detail!.doc.data} onFile={onFile}/></div>}{file}</>}
@@ -54,12 +60,6 @@ function PageBar({ page, detail, onFull, kind }: { page: CanvasSummary; detail?:
     <small>{pageFacts(page, detail)}</small>
     {onFull && <button type="button" className="btn task-page-full-button" onClick={event => onFull(event.currentTarget)}><Maximize2 size={14} aria-hidden="true"/>全螢幕</button>}
   </div>
-}
-
-/** A canvas fills its tab: the host gives the view the panel's height while this is on screen. */
-function CanvasPageView({ children }: { children: ReactNode }) {
-  useEffect(() => { bridge.emit('layout', { fill: true }); return () => bridge.emit('layout', { fill: false }) }, [])
-  return <div className="task-page-board">{children}</div>
 }
 
 /** The agent's document, sandboxed: scripts only where the host allows them, never the app's origin. */
