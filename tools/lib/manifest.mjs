@@ -38,7 +38,8 @@ function profiles(value) {
   return value
 }
 
-function views(value, id) {
+/** contributes.views of either manifest format (core manifest.ts viewList). */
+export function viewList(value, id) {
   if (value === undefined) return
   if (!Array.isArray(value)) invalid('views must be a list')
   const seen = new Set(), prefix = `${id}.`
@@ -84,7 +85,7 @@ export function parseManifest(value, id, hostVersion) {
   if (raw.chatInstructions !== undefined && (!Array.isArray(raw.chatInstructions) || !raw.chatInstructions.every(t => typeof t === 'string' && t.trim()))) invalid('chat instructions must be nonempty text')
   if (raw.skills !== undefined && (!Array.isArray(raw.skills) || !raw.skills.every(s => record(s) && typeof s.key === 'string' && PROVIDER_ID.test(s.key)
     && typeof s.slug === 'string' && typeof s.text === 'string' && (s.icon === undefined || typeof s.icon === 'string')) || !unique(raw.skills.map(s => s.key)))) invalid('skill contributions must have unique keys, slugs and source text')
-  views(raw.views, id)
+  viewList(raw.views, id)
   profiles(raw.profiles)
   for (const key of EXECUTABLE_KEYS) ids(raw[key])
   const main = value.main

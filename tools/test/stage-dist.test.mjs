@@ -65,8 +65,11 @@ test('stage ships a managed extension.json package: pack files plus manifest ref
     'package.json': { name: 'ws', private: true, workspaces: ['packages/*'] },
     'packages/kit/package.json': { name: 'kit', version: '1.0.0', private: true, files: ['docs', 'README.md'], scripts: { build: 'true' } },
     'packages/kit/extension.json': { id: 'kit', version: '1.0.0', engine: { api: 2 }, name: 'Kit', description: 'Kit', readme: 'README.md',
-      server: { api: 1, main: 'index.cjs' }, permissions: ['hooks:handlers'], skills: [{ key: 'guide', slug: 'guide', file: 'skills/guide/SKILL.md' }] },
+      server: { api: 1, main: 'index.cjs' }, permissions: ['hooks:handlers'], skills: [{ key: 'guide', slug: 'guide', file: 'skills/guide/SKILL.md' }],
+      contributes: { views: [{ id: 'kit.panel', script: './dist/panel.js', style: './dist/panel.css' }] } },
     'packages/kit/index.cjs': 'module.exports = {}\n',
+    'packages/kit/dist/panel.js': '(()=>{})()\n',
+    'packages/kit/dist/panel.css': 'body{}\n',
     'packages/kit/README.md': '# Kit\n',
     'packages/kit/docs/usage.md': '# Usage\n',
     'packages/kit/skills/guide/SKILL.md': '# Guide\n',
@@ -85,7 +88,7 @@ test('stage ships a managed extension.json package: pack files plus manifest ref
   assert.deepEqual(ids, ['data-only', 'kit', 'sdk-ext'])
   assert.deepEqual(JSON.parse(readFileSync(join(out, 'index.json'), 'utf8')), { extensions: ['data-only', 'kit', 'sdk-ext'] })
   const listing = id => listFiles(join(out, id))
-  assert.deepEqual(listing('kit'), ['README.md', 'docs/usage.md', 'extension.json', 'index.cjs', 'skills/guide/SKILL.md', 'skills/guide/refs/table.csv'])
+  assert.deepEqual(listing('kit'), ['README.md', 'dist/panel.css', 'dist/panel.js', 'docs/usage.md', 'extension.json', 'index.cjs', 'skills/guide/SKILL.md', 'skills/guide/refs/table.csv'])
   assert.deepEqual(listing('data-only'), ['README.md', 'extension.json'])
   assert.equal(readFileSync(join(out, 'kit/extension.json'), 'utf8'), readFileSync(join(root, 'packages/kit/extension.json'), 'utf8'), 'extension.json is copied byte for byte')
   assert.equal(statSync(join(out, 'kit/extension.json')).mode & 0o777, 0o644)

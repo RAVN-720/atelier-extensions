@@ -1,0 +1,87 @@
+import type { Account, Failure, Rule, SyncView } from './contracts'
+import { nextId } from './useAsanaSync'
+
+/** The status picker's "every status" choice; it excludes the named statuses. */
+export const ALL = '__all__'
+export const ALL_LABEL = '全部狀態'
+export const limits = { assignees: 50, sections: 50, workflows: 10 }
+
+export function blankRule(accounts: Account[]): Rule {
+  const account = accounts.find(row => row.connected) ?? accounts[0]
+  return {
+    id: nextId(), name: '', enabled: true, accountId: account?.id ?? '', workspaceGid: account?.workspaces?.[0]?.gid ?? '',
+    projectGid: null, assigneeGids: [], statusMode: 'all', sectionGids: [], atelierProjectId: '', workflowIds: [],
+    writeback: false, limit: 20, labels: { project: null, atelierProject: null, assignees: {}, sections: {}, workflows: {} }
+  }
+}
+
+/** Only the migrated first rule may cover a whole workspace; every other rule names its project. */
+export const workspaceWide = (rule: Rule, saved: Rule[]) => rule.projectGid === null && saved.some(row => row.id === rule.id && row.projectGid === null)
+
+export function ruleTitle(rule: Rule, saved: Rule[]): string {
+  if (workspaceWide(rule, saved)) return rule.name || '整個工作區'
+  return rule.labels.project ?? (rule.name || '新規則')
+}
+
+const names = (ids: string[], labels: Record<string, string>) => ids.map(id => labels[id] ?? '未知').join('、')
+export const assigneeText = (rule: Rule) => names(rule.assigneeGids, rule.labels.assignees)
+export const statusText = (rule: Rule) => rule.statusMode === 'all' ? ALL_LABEL : names(rule.sectionGids, rule.labels.sections)
+export const directionText = (rule: Rule) => rule.writeback ? '匯入並回寫' : '只匯入'
+
+export function routeText(rule: Rule): string {
+  if (!rule.workflowIds.length) return '選一個就直接使用。選多個時，由 Jev 為每張任務選一個。'
+  if (rule.workflowIds.length === 1) return `直接使用「${rule.labels.workflows[rule.workflowIds[0]] ?? '選取的流程'}」處理匯入的任務。`
+  return `每張匯入的任務，由 Jev 從這 ${rule.workflowIds.length} 個工作流程中選擇一個。`
+}
+
+/** Edits that change what the rule does; display labels follow from them. */
+const behavior = ({ labels: _labels, name: _name, ...rest }: Rule) => JSON.stringify(rest)
+export const sameRule = (a: Rule, b: Rule) => behavior(a) === behavior(b)
+
+/** The first choice a rule still needs before it can be previewed or saved. */
+export function missingChoice(rule: Rule, saved: Rule[]): string | null {
+  if (!rule.accountId) return '請先連結 Asana 帳號。'
+  if (!rule.workspaceGid) return '請選 Asana 工作區。'
+  if (rule.projectGid === null && !workspaceWide(rule, saved)) return '請選 Asana 專案。'
+  if (!rule.assigneeGids.length) return '請選要匯入誰的任務。'
+  if (rule.statusMode === 'sections' && !rule.sectionGids.length) return '請選「全部狀態」或至少一個狀態。'
+  if (!rule.atelierProjectId) return '請選 Atelier 專案。'
+  if (!rule.workflowIds.length) return '請選至少一個工作流程。'
+  return null
+}
+
+/** The list the server saves: saved rules in order, with the draft in its place or appended. */
+export function withDraft(saved: Rule[], draft: Rule): Rule[] {
+  const named = { ...draft, name: ruleTitle(draft, saved).slice(0, 80) }
+  return saved.some(row => row.id === draft.id) ? saved.map(row => row.id === draft.id ? named : row) : [...saved, named]
+}
+
+const failures: Record<Failure, string> = {
+  account: 'Asana 帳號需要重新連結',
+  asana: 'Asana 讀取失敗',
+  atelier: 'Atelier 建立任務失敗，下一輪會再試',
+  atelier_outdated: '這版 Atelier 不支援，請先更新 Atelier',
+  workflow: '流程無法自動開始，請重新選流程',
+  jev: 'Jev 無法選流程，請確認 Jev 選路擴充已啟用',
+  routing: 'Jev 沒有從這條規則的流程中選出一個',
+  verify: '沒有確認任務已建立，下一輪會再試'
+}
+export function failureText(failure: Failure | undefined, httpStatus?: number): string | null {
+  if (!failure) return null
+  return failure === 'asana' && httpStatus ? `${failures.asana}（HTTP ${httpStatus}）` : failures[failure] ?? '同步沒有完成'
+}
+
+export function accountLabel(account: Account): string {
+  if (account.kind === 'legacy' && !account.name) return '原本的 Asana 連線'
+  return account.name ?? account.email ?? 'Asana 帳號'
+}
+
+export function heroSubtitle(data: SyncView): string {
+  const { accounts } = data
+  if (!accounts.length) return '尚未連結 Asana'
+  const attention = accounts.some(row => row.needsReconnect || !row.connected) ? ' · 需要重新連結' : ''
+  if (accounts.length > 1) return `${accounts.length} 個 Asana 帳號${attention}`
+  const [account] = accounts
+  const workspaces = account.workspaces?.map(row => row.name).filter(Boolean).join('、')
+  return [accountLabel(account), workspaces].filter(Boolean).join(' · ') + attention
+}

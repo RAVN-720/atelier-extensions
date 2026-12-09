@@ -1,7 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { asanaClient, daemonClient } from '../client.mjs'
-import { runSync } from '../sync.mjs'
 
 test('follows opaque offsets only on the original endpoint', async () => {
   const pages = [], token = 'fixture'
@@ -23,13 +22,15 @@ test('refuses repeated pagination cursors and incomplete responses', async () =>
   await assert.rejects(asanaClient('fixture', async () => Response.json({})).get('/users/me'), /response/)
 })
 
-test('validates account and workspace before calling the planner', async () => {
-  const config = { workspaceGid: '10', assigneeEmail: 'owner@example.org' }
-  for (const user of [{ gid: '20', email: 'other@example.org', workspaces: [{ gid: '10' }] },
-    { gid: '20', email: config.assigneeEmail, workspaces: [{ gid: '11' }] }]) {
-    await assert.rejects(runSync({ config, token: 'fixture', network: async () => Response.json({ data: user }),
-      call() { assert.fail('scope mismatch must stop before reading the planner') } }), /does not match/)
-  }
+test('a token provider renews once after a 401; a fixed token does not retry', async () => {
+  const asked = []
+  const provider = async options => { asked.push(options?.refresh === true); return asked.length === 1 ? 'old' : 'new' }
+  const network = async (url, options) => options.headers.authorization === 'Bearer new' ? Response.json({ data: { gid: '1' } }) : new Response('', { status: 401 })
+  assert.deepEqual(await asanaClient(provider, network).get('/users/me'), { gid: '1' })
+  assert.deepEqual(asked, [false, true])
+  let sent = 0
+  await assert.rejects(asanaClient('old', async (...args) => { sent++; return network(...args) }).get('/users/me'), error => error.status === 401)
+  assert.equal(sent, 1)
 })
 
 test('keeps the daemon bearer on loopback', () => {

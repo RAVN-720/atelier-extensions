@@ -1,10 +1,35 @@
 {
   "id": "atelier-asana-sync",
-  "version": "1.1.0",
+  "version": "2.0.0",
   "engine": { "api": 2 },
   "name": "Asana Sync",
-  "description": "Import assigned Asana tasks every five minutes into a single-agent project workflow.",
+  "description": "Import Asana tasks into Atelier by rules: each rule picks an Asana project, assignees and statuses, a destination project and its workflows, and may complete the original Asana task when the Atelier task is done.",
   "category": "integration",
+  "readme": "README.md",
+  "changelog": "CHANGELOG.md",
   "permissions": ["network", "files:extension-data", "procedures", "hooks:handlers", "hooks:start"],
-  "server": { "api": 1, "main": "index.cjs" }
+  "server": { "api": 1, "main": "index.cjs" },
+  "contributes": {
+    "views": [
+      {
+        "id": "atelier-asana-sync.settings",
+        "slot": "settings.page",
+        "title": "Asana 同步",
+        "script": "./dist/asana-sync-view.js",
+        "style": "./dist/asana-sync-view.css",
+        "procedures": [
+          "atelier-asana-sync.state",
+          "atelier-asana-sync.saveApp",
+          "atelier-asana-sync.startConnect",
+          "atelier-asana-sync.finishConnect",
+          "atelier-asana-sync.disconnect",
+          "atelier-asana-sync.options",
+          "atelier-asana-sync.preview",
+          "atelier-asana-sync.saveRules",
+          "atelier-asana-sync.runNow"
+        ],
+        "externalUrls": ["https://app.asana.com/-/oauth_authorize"]
+      }
+    ]
+  }
 }

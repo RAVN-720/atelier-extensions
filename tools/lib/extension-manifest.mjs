@@ -145,8 +145,8 @@ export function parseExtensionManifest(input, packagePaths) {
 }
 
 /**
- * Package files a raw manifest names, for staging: server entry, readme, changelog, emblem, workflows and each skill's
- * whole folder (the daemon hands a skill its folder). Reads the raw object without validating it; parse validates later.
+ * Package files a raw manifest names, for staging: server entry, readme, changelog, emblem, workflows, view assets and
+ * each skill's whole folder (the daemon hands a skill its folder). Reads the raw object without validating it; parse validates later.
  * `exists(path)` and `listDir(path)` read the source package.
  */
 export function manifestReferences(raw, { exists, listDir }) {
@@ -155,6 +155,7 @@ export function manifestReferences(raw, { exists, listDir }) {
   if (raw && typeof raw === 'object') {
     add(raw.server?.main); add(raw.readme); add(raw.changelog); add(raw.emblem)
     for (const workflow of Array.isArray(raw.workflows) ? raw.workflows : []) add(workflow)
+    for (const view of Array.isArray(raw.contributes?.views) ? raw.contributes.views : []) { add(view?.script); add(view?.style) }
     for (const skill of Array.isArray(raw.skills) ? raw.skills : []) {
       const path = clean(skill?.file)
       if (!path) continue

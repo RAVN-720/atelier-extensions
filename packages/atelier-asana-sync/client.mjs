@@ -1,29 +1,40 @@
 const api = 'https://app.asana.com/api/1.0'
 
+/**
+ * `token` is a fixed token or an async provider. A provider is asked again with
+ * `{ refresh: true }` once when Asana answers 401, so an expired OAuth access
+ * token renews mid-run.
+ */
 export function asanaClient(token, network = fetch) {
-  if (!token) throw new Error('Missing project Asana credential')
-  async function read(path, query) {
+  if (!token) throw new Error('Missing Asana credential')
+  const provide = typeof token === 'function' ? token : async () => token
+  async function request(method, path, query, body) {
     if (!/^\/[a-zA-Z0-9/_-]+$/.test(path)) throw new Error('Invalid Asana API path')
     const url = new URL(api + path)
     for (const [key, value] of Object.entries(query ?? {})) {
       if (value != null) url.searchParams.set(key, String(value))
     }
-    const response = await network(url, {
-      redirect: 'error', signal: AbortSignal.timeout(30_000),
-      headers: { authorization: `Bearer ${token}` }
+    const send = async refresh => network(url, {
+      method, redirect: 'error', signal: AbortSignal.timeout(30_000),
+      headers: { authorization: `Bearer ${await provide(refresh ? { refresh: true } : undefined)}`,
+        ...(body ? { 'content-type': 'application/json' } : {}) },
+      ...(body ? { body: JSON.stringify({ data: body }) } : {})
     })
-    if (!response.ok) throw Object.assign(new Error(`Asana GET returned HTTP ${response.status}`), { status: response.status })
-    const body = await response.json()
-    if (!body || !Object.hasOwn(body, 'data')) throw new Error('Invalid Asana response')
-    return body
+    let response = await send(false)
+    if (response.status === 401 && typeof token === 'function') response = await send(true)
+    if (!response.ok) throw Object.assign(new Error(`Asana ${method} returned HTTP ${response.status}`), { status: response.status })
+    const parsed = await response.json()
+    if (!parsed || !Object.hasOwn(parsed, 'data')) throw new Error('Invalid Asana response')
+    return parsed
   }
   return {
-    get: async (path, query) => (await read(path, query)).data,
+    get: async (path, query) => (await request('GET', path, query)).data,
+    put: async (path, data, query) => (await request('PUT', path, query, data)).data,
     async list(path, query) {
       const items = [], offsets = new Set()
       let offset
       do {
-        const page = await read(path, { limit: 100, ...query, offset })
+        const page = await request('GET', path, { limit: 100, ...query, offset })
         if (!Array.isArray(page.data)) throw new Error('Invalid Asana page')
         items.push(...page.data)
         if (page.next_page == null) break
@@ -51,9 +62,10 @@ export function daemonClient(env, network = fetch) {
       },
       body: JSON.stringify({ path, input })
     })
-    if (!response.ok) throw new Error(`Atelier ${path} returned HTTP ${response.status}`)
+    if (!response.ok) throw Object.assign(new Error(`Atelier ${path} returned HTTP ${response.status}`), { status: response.status })
     const body = await response.json()
-    if (body.ok !== true) throw new Error(`Atelier ${path} failed`)
+    // The code classifies the refusal; the message can quote task content and stays out.
+    if (body.ok !== true) throw Object.assign(new Error(`Atelier ${path} failed`), typeof body.code === 'string' ? { code: body.code } : {})
     return body.result
   }
 }

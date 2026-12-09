@@ -197,6 +197,17 @@ test('managed: a server package passes with index.cjs and permissions; its code 
   assert.ok(verify(managed(t, server, { 'kit/index.cjs': 'require("lodash")\n' })).some(f => /requires lodash/.test(f)))
 })
 
+test('managed: contributes.views are checked like SDK views; their scripts are not audited as server code', t => {
+  const panel = { contributes: { views: [{ ...view, id: 'kit.panel' }] }, ...server }
+  const files = { 'kit/index.cjs': '', 'kit/dist/panel.js': '(()=>{require("browser-only")})()\n', 'kit/dist/panel.css': 'body{}\n' }
+  assert.deepEqual(verify(managed(t, panel, files)), [])
+  const { root, out } = managed(t, panel, files)
+  rmSync(join(out, 'kit/dist/panel.css'))
+  assert.ok(verify({ root, out }).some(f => /panel.css is not shipped/.test(f)))
+  assert.ok(verify(managed(t, panel, { ...files, 'kit/dist/panel.js': '' })).some(f => /script 0 bytes violates/.test(f)))
+  assert.ok(verify(managed(t, { ...panel, contributes: { views: [{ ...view }] } }, files)).some(f => /package-prefixed view ID/.test(f)))
+})
+
 test('managed: core parseExtensionManifest rules', t => {
   const fails = (extension, files) => verify(managed(t, extension, files))
   assert.ok(fails({}, { 'kit/index.cjs': '' }).some(f => /undeclared executable code/.test(f)))

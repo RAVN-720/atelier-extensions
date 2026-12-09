@@ -8,7 +8,7 @@ import { dirname, join, posix, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { contentSha } from './content-sha.mjs'
 import { assertDistPath, assertPackageEntries, EXTENSION_ID, inventory, LIMITS, packagePathKey, readFiles } from './lib/rules.mjs'
-import { NORMALIZED_FIELDS, parseManifest, vendoredSdkVersion } from './lib/manifest.mjs'
+import { NORMALIZED_FIELDS, parseManifest, vendoredSdkVersion, viewList } from './lib/manifest.mjs'
 import { compareManifestVersions, MANIFEST_FILE, parseExtensionManifest } from './lib/extension-manifest.mjs'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -85,7 +85,7 @@ export function checkProfiles(manifest, byPath) {
 }
 
 /** A managed extension.json package (core parseExtensionManifest plus the loader's package.json rule). */
-function verifyManaged(id, contents, byPath) {
+function verifyManaged(id, files, contents, byPath) {
   const problems = []
   let metadata
   if (byPath.has('package.json')) {
@@ -97,7 +97,11 @@ function verifyManaged(id, contents, byPath) {
   try { manifest = parseExtensionManifest(decode(byPath.get(MANIFEST_FILE)), contents.map(file => file.path)) } catch (error) { problems.push(error.message) }
   if (!manifest) return { problems }
   if (manifest.id !== id) problems.push(`extension.json id ${manifest.id} does not match its folder`)
-  problems.push(...auditRequires(contents, new Set(), metadata?.type))
+  let views = []
+  try { views = viewList(manifest.contributes.views, id) ?? [] } catch (error) { problems.push(error.message) }
+  problems.push(...checkViewAssets({ contributes: { views } }, files))
+  // View scripts run in the browser frame, not in the server's require graph.
+  problems.push(...auditRequires(contents, new Set(views.map(view => view.script.replace(/^\.\//, ''))), metadata?.type))
   let sha
   try { sha = contentSha(contents) } catch (error) { problems.push(error.message) }
   return { problems, version: manifest.version, sha, format: 'manifest' }
@@ -113,7 +117,7 @@ export function verifyPackage(dir, id, sdkVersion) {
   if (problems.length) return { problems }
   const contents = readFiles(files)
   const byPath = new Map(contents.map(file => [file.path, file.bytes]))
-  if (byPath.has(MANIFEST_FILE)) return verifyManaged(id, contents, byPath)
+  if (byPath.has(MANIFEST_FILE)) return verifyManaged(id, files, contents, byPath)
   if (!byPath.has('package.json')) return { problems: ['neither package.json nor extension.json is present'] }
   let metadata
   try { metadata = JSON.parse(decode(byPath.get('package.json'))) } catch { return { problems: ['package.json is not UTF-8 JSON'] } }
