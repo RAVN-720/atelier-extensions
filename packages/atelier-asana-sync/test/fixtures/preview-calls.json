@@ -27,7 +27,7 @@
   "rules": [
    {
     "id": "rule-a",
-    "name": "Ray 的工作",
+    "name": "課程營運",
     "enabled": true,
     "accountId": "acct-ray",
     "workspaceGid": "w1",
@@ -57,7 +57,7 @@
    },
    {
     "id": "rule-b",
-    "name": "進行中與審查",
+    "name": "新課上架",
     "enabled": true,
     "accountId": "acct-ray",
     "workspaceGid": "w1",
@@ -243,7 +243,7 @@
     "assignee": "Ray",
     "section": "Doing",
     "status": "higher",
-    "owner": "Ray 的工作"
+    "owner": "課程營運"
    }
   ]
  },
@@ -275,7 +275,7 @@
   "rules": [
    {
     "id": "rule-a",
-    "name": "Ray 的工作",
+    "name": "課程營運",
     "enabled": true,
     "accountId": "acct-ray",
     "workspaceGid": "w1",
@@ -305,7 +305,7 @@
    },
    {
     "id": "rule-b",
-    "name": "進行中與審查",
+    "name": "新課上架",
     "enabled": true,
     "accountId": "acct-ray",
     "workspaceGid": "w1",
@@ -406,7 +406,7 @@
   "rules": [
    {
     "id": "rule-a",
-    "name": "Ray 的工作",
+    "name": "課程營運",
     "enabled": true,
     "accountId": "acct-ray",
     "workspaceGid": "w1",
@@ -436,7 +436,7 @@
    },
    {
     "id": "rule-b",
-    "name": "進行中與審查",
+    "name": "新課上架",
     "enabled": true,
     "accountId": "acct-ray",
     "workspaceGid": "w1",
