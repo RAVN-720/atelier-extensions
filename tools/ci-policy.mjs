@@ -3,15 +3,19 @@ import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-export const repository = 'RIDCorix/atelier-extensions'
+const repositoryId = 1484715650
+const ownerId = 96278763
+const publisherRepositories = new Set(['https://github.com/RIDCorix/atelier-extensions.git', 'https://github.com/RAVN-720/atelier-extensions.git'])
 export const dataDir = join(homedir(), 'Library/Application Support/atelier')
 
 export function assertTrustedJob(env, event) {
-  if (env.GITHUB_ACTIONS !== 'true' || env.GITHUB_REPOSITORY !== repository ||
+  if (env.GITHUB_ACTIONS !== 'true' || env.GITHUB_REPOSITORY_ID !== String(repositoryId) ||
+      env.GITHUB_REPOSITORY_OWNER_ID !== String(ownerId) ||
       env.GITHUB_REF !== 'refs/heads/main' ||
-      env.GITHUB_WORKFLOW_REF !== `${repository}/.github/workflows/dist.yml@refs/heads/main` ||
+      env.GITHUB_WORKFLOW_REF !== `${env.GITHUB_REPOSITORY}/.github/workflows/dist.yml@refs/heads/main` ||
       !['push', 'workflow_dispatch'].includes(env.GITHUB_EVENT_NAME) ||
-      event.repository?.full_name !== repository || event.repository?.private !== true ||
+      event.repository?.id !== repositoryId || event.repository?.owner?.id !== ownerId ||
+      event.repository?.full_name !== env.GITHUB_REPOSITORY || event.repository?.private !== true ||
       event.repository?.fork !== false || event.pull_request || event.deleted === true) {
     throw new Error('Only the private repository main dist workflow may use this runner')
   }
@@ -22,7 +26,7 @@ export function publisherConfig(data = dataDir) {
   try { config = JSON.parse(readFileSync(join(data, 'extensions-dist/config.json'), 'utf8')) }
   catch (error) { if (error.code === 'ENOENT') return {}; throw new Error('Unreadable local publisher configuration') }
   if (config.enabled !== false) throw new Error('Disable the local dist publisher before using CI')
-  if (config.repository !== `https://github.com/${repository}.git`) throw new Error('Unexpected publisher repository')
+  if (!publisherRepositories.has(config.repository)) throw new Error('Unexpected publisher repository')
   if (!Array.isArray(config.allow ?? []) || (config.allow ?? []).some(value => typeof value !== 'string')) {
     throw new Error('Invalid host scan allow list')
   }

@@ -3,22 +3,24 @@ import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { assertTrustedJob, publisherConfig, repository } from '../ci-policy.mjs'
+import { assertTrustedJob, publisherConfig } from '../ci-policy.mjs'
 import { publishDist } from '../ci-publish.mjs'
 import { scanDist } from '../ci-scan.mjs'
 import { manifest, rootWithVendor, tempDir, writeTree } from './helpers.mjs'
 
+const repository = 'RAVN-720/atelier-extensions'
+
 test('runner admission only accepts the private main dist push or manual run', () => {
-  const env = { GITHUB_ACTIONS: 'true', GITHUB_REPOSITORY: repository, GITHUB_REF: 'refs/heads/main',
+  const env = { GITHUB_ACTIONS: 'true', GITHUB_REPOSITORY_ID: '1484715650', GITHUB_REPOSITORY_OWNER_ID: '96278763', GITHUB_REPOSITORY: repository, GITHUB_REF: 'refs/heads/main',
     GITHUB_WORKFLOW_REF: `${repository}/.github/workflows/dist.yml@refs/heads/main`, GITHUB_EVENT_NAME: 'push' }
-  const event = { repository: { full_name: repository, private: true, fork: false } }
+  const event = { repository: { id: 1484715650, owner: { id: 96278763 }, full_name: repository, private: true, fork: false } }
   for (const name of ['push', 'workflow_dispatch']) assert.doesNotThrow(() => assertTrustedJob({ ...env, GITHUB_EVENT_NAME: name }, event))
   for (const change of [
-    { GITHUB_ACTIONS: 'false' }, { GITHUB_REPOSITORY: 'other/repo' }, { GITHUB_REF: 'refs/heads/topic' },
+    { GITHUB_ACTIONS: 'false' }, { GITHUB_REPOSITORY_ID: '1' }, { GITHUB_REPOSITORY_OWNER_ID: '2' }, { GITHUB_REPOSITORY: 'other/repo' }, { GITHUB_REF: 'refs/heads/topic' },
     { GITHUB_REF: 'refs/tags/main' }, { GITHUB_WORKFLOW_REF: `${repository}/.github/workflows/test.yml@refs/heads/main` },
     { GITHUB_EVENT_NAME: 'pull_request' }, { GITHUB_EVENT_NAME: 'pull_request_target' }, { GITHUB_EVENT_NAME: 'workflow_run' },
   ]) assert.throws(() => assertTrustedJob({ ...env, ...change }, event))
-  for (const change of [{ private: false }, { fork: true }, { full_name: 'other/repo' }, { private: undefined }]) {
+  for (const change of [{ id: 1 }, { owner: { id: 2 } }, { private: false }, { fork: true }, { full_name: 'other/repo' }, { private: undefined }]) {
     assert.throws(() => assertTrustedJob(env, { repository: { ...event.repository, ...change } }))
   }
   assert.throws(() => assertTrustedJob(env, { ...event, pull_request: {} }))
