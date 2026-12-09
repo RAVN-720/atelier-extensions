@@ -71,7 +71,7 @@ function register(host) {
       const result = await runSync({ config, call: daemonClient(process.env), stateDir, token, dryRun })
       const summary = {
         import: counts(result.import, ['fetched', 'eligible', 'alreadyLinked', 'scopeChanged', 'planned', 'imported', 'unavailable', 'failed',
-          'relationsRead', 'blockerEdges', 'parentEdges', 'relationsUnavailable', 'unresolvedBlockers', 'unresolvedParents', 'parentConflicts'])
+          'relationsRead', 'blockerEdges', 'parentEdges', 'relationsUnavailable', 'overBlockerLimit', 'unresolvedBlockers', 'unresolvedParents', 'parentConflicts'])
       }
       if (!dryRun) lastScheduled = { at: Date.now(), ok: !summary.import.failed && !summary.import.parentConflicts, ...summary }
       return summary

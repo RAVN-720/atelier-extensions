@@ -4,7 +4,7 @@ Every five minutes the daemon imports open Asana tasks assigned to the configure
 
 Every run refreshes dependencies and parents for previously linked tasks in the configured Atelier project, including completed and reassigned tasks. Dependencies hold the local workflow until its prerequisites finish. A blocker can be tracked through Asana before it has a local task. Parent links form a native task hierarchy when both tasks have local bindings in the same project. An unimported parent remains accessible from its source link. Reading a relative never creates work for another assignee.
 
-The importer reads the full prerequisite list before publishing changes. A verified empty list or null parent removes an imported relationship. An inaccessible task keeps its last known relationships and increments the unavailable count. Manual Atelier parent assignments are preserved and conflicts are reported.
+The importer reads the full prerequisite list before publishing changes. A verified empty list or null parent removes an imported relationship. An inaccessible task keeps its last known relationships and increments the unavailable count. Atelier accepts up to 20 distinct prerequisites per task. A larger set increments both the failed count and `overBlockerLimit`. The importer skips that task until its complete set fits, preserving previously synchronized relationships and continuing with other tasks. Manual Atelier parent assignments are preserved and conflicts are reported.
 
 ## Configure the host
 

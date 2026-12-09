@@ -233,3 +233,22 @@ test('dry run previews relationship counts without publishing snapshots; old dae
   await assert.rejects(importAssigned(legacy), /Asana relationship synchronization support/)
   assert.equal(legacy.writes.length, 0)
 })
+
+test('isolates oversized prerequisite sets on existing and new issues and accepts exactly 20 distinct blockers', async () => {
+  const refs = Array.from({ length: 21 }, (_, i) => ({ gid: String(100 + i) }))
+  const env = fixture([
+    task('1', { dependencies: refs, parent: { gid: '9' } }), task('2', { dependencies: refs }),
+    task('3', { dependencies: [...refs.slice(0, 20), refs[0]] }), task('4')
+  ], { links: [taskLink('1'), taskLink('3')] })
+  for (const dryRun of [true, false]) {
+    const result = await importAssigned({ ...env, dryRun })
+    assert.equal(result.failed, 2)
+    assert.equal(result.overBlockerLimit, 2)
+    assert.equal(result.relationsRead, 2)
+    assert.equal(result.blockerEdges, 20)
+    if (dryRun) assert.equal(env.writes.length, 0)
+  }
+  assert.deepEqual(env.created.map(row => row.externalSource.externalId), ['4'])
+  assert.deepEqual(env.writes.flatMap(row => row.input.dependencies ?? []).map(row => row.externalId), ['3', '4'])
+  assert.deepEqual(env.writes.flatMap(row => row.input.parents ?? []).map(row => row.externalId), ['3', '4'])
+})

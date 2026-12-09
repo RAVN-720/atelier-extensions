@@ -1,5 +1,6 @@
 const SOURCE = 'asana'
-const gid = value => typeof value === 'string' && /^\d+$/.test(value)
+const gid = value => typeof value === 'string' && /^\d{1,200}$/.test(value)
+const maxBlockers = 20
 const scopeFields = 'gid,workspace.gid,assignee.gid,completed,created_at'
 const relationFields = 'gid,workspace.gid,completed,name,parent,parent.name'
 const taskFields = `${relationFields},assignee.gid,notes,permalink_url,due_on,due_at`
@@ -24,6 +25,7 @@ async function checkAgentWorkflow(call, { workflowId, atelierProjectId }) {
 }
 
 class InvalidTask extends Error {}
+class TooManyBlockers extends InvalidTask {}
 
 // Keep the imported fields editable through the workspace client's limits.
 function shorten(text, maxLength) {
@@ -98,12 +100,15 @@ async function readRelations(asana, task, workspaceGid) {
   // This endpoint supplies complete, paginated prerequisites including unassigned and completed ones.
   const blockers = await asana.list(`/tasks/${task.gid}/dependencies`, { opt_fields: 'gid,workspace.gid,name,completed' })
   const states = blockers.map(blocker => issueState(blocker, workspaceGid))
+  const blockerExternalIds = [...new Set(states.map(row => row.externalId))]
+  if (blockerExternalIds.length > maxBlockers) throw new TooManyBlockers()
+  if (blockerExternalIds.includes(task.gid)) throw new InvalidTask('Asana task depends on itself')
   const parent = { externalId: task.gid, parentExternalId: task.parent?.gid ?? null }
   if (task.parent) {
     parent.parentUrl = `https://app.asana.com/0/0/${task.parent.gid}`
     if (typeof task.parent.name === 'string' && task.parent.name.trim()) parent.parentTitle = shorten(task.parent.name.trim(), 500)
   }
-  return { dependency: { externalId: task.gid, blockerExternalIds: [...new Set(states.map(row => row.externalId))] },
+  return { dependency: { externalId: task.gid, blockerExternalIds },
     states: [state, ...states], parent }
 }
 
@@ -136,7 +141,13 @@ export async function importAssigned({ asana, call, config, dryRun = false, limi
   const linked = new Set(links.map(link => link.externalId))
   const summary = { fetched: tasks.length, eligible: sorted.length, alreadyLinked: sorted.filter(task => linked.has(task.gid)).length,
     scopeChanged: 0, unavailable: 0, failed: 0, planned: 0, imported: 0, relationsRead: 0, blockerEdges: 0, parentEdges: 0,
-    relationsUnavailable: 0, parentConflicts: 0, unresolvedParents: 0 }
+    relationsUnavailable: 0, overBlockerLimit: 0, parentConflicts: 0, unresolvedParents: 0 }
+  function countSkipped(error, unavailableCounter) {
+    if (unavailable(error)) { summary[unavailableCounter]++; return }
+    if (!(error instanceof InvalidTask)) throw error
+    summary.failed++
+    if (error instanceof TooManyBlockers) summary.overBlockerLimit++
+  }
   const parents = []
   function observed(snapshot) {
     parents.push(snapshot.parent)
@@ -157,9 +168,7 @@ export async function importAssigned({ asana, call, config, dryRun = false, limi
       existing.push(snapshot)
       observed(snapshot)
     } catch (error) {
-      if (unavailable(error)) summary.relationsUnavailable++
-      else if (error instanceof InvalidTask) summary.failed++
-      else throw error
+      countSkipped(error, 'relationsUnavailable')
     }
   }
   if (!dryRun) {
@@ -184,9 +193,7 @@ export async function importAssigned({ asana, call, config, dryRun = false, limi
       summary[outcome]++
       observed(snapshot)
     } catch (error) {
-      if (unavailable(error)) summary.unavailable++
-      else if (error instanceof InvalidTask) summary.failed++
-      else throw error
+      countSkipped(error, 'unavailable')
     }
   }
   // Recount after binding: pre-staged blockers had no dependent task when they were first written.
