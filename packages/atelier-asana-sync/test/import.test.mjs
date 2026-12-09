@@ -8,13 +8,18 @@ const workflow = { id: 'agent-workflow', status: 'active', projectIds: ['target-
   edges: [{ fromNodeId: 's', toNodeId: 'a', label: null, conditionField: null }, { fromNodeId: 'a', toNodeId: 'e', label: null, conditionField: null }] }
 function task(gid, overrides = {}) {
   return { gid, name: `Title ${gid}`, notes: 'Private text', created_at: '2026-01-01', completed: false, workspace: { gid: '10' },
-    assignee: { gid: '20' }, dependencies: [], ...overrides }
+    assignee: { gid: '20' }, parent: null, dependencies: [], ...overrides }
 }
 function fixture(tasks, options = {}) {
   const links = new Map((options.links ?? []).map(link => [link.externalId, link]))
-  const created = [], lists = [], rows = new Map()
+  const created = [], lists = [], writes = [], rows = new Map()
   const asana = {
-    async list(path, query) { assert.equal(path, '/tasks'); lists.push(query); return tasks },
+    async list(path, query) {
+      if (path === '/tasks') { lists.push(query); return tasks }
+      assert.match(path, /^\/tasks\/\d+\/dependencies$/)
+      const id = path.split('/')[2]
+      return options.blockers?.(id) ?? tasks.find(t => t.gid === id).dependencies.map(ref => task(ref.gid, ref))
+    },
     async get(path) {
       const id = path.split('/').at(-1)
       return options.refresh?.(id) ?? tasks.find(task => task.gid === id)
@@ -23,8 +28,15 @@ function fixture(tasks, options = {}) {
   async function call(name, input) {
     if (name === 'workflow.get') { assert.equal(input.id, 'agent-workflow'); return { ...workflow, ...options.workflow } }
     if (name === 'workflowReplacement.resolve') { assert.deepEqual(input.ids, ['agent-workflow']); return [options.replacement ?? 'agent-workflow'] }
-    if (name === 'external.links') { assert.equal(input.source, 'asana'); return input.externalIds.flatMap(id => links.has(id) ? [links.get(id)] : []) }
+    if (name === 'external.capabilities') return { trackerAsanaRelations: options.capability ?? 1 }
+    if (name === 'external.links') {
+      assert.equal(input.source, 'asana')
+      return input.externalIds ? input.externalIds.flatMap(id => links.has(id) ? [links.get(id)] : []) : [...links.values()]
+    }
     if (name === 'task.get') return rows.get(input.id)
+    writes.push({ name, input })
+    if (name === 'external.syncDependencies') return { unresolvedCount: 0 }
+    if (name === 'external.syncParents') return { unresolved: 0, conflicts: 0 }
     assert.equal(name, 'task.create')
     created.push(input)
     const externalId = input.externalSource.externalId, id = `local-${externalId}`
@@ -34,7 +46,7 @@ function fixture(tasks, options = {}) {
     if (options.afterBind) return options.afterBind(links, externalId, row)
     return row
   }
-  return { config, asana, call, lists, created }
+  return { config, asana, call, lists, created, writes }
 }
 
 test('imports only assigned open workspace tasks, across projects, de-duplicating pages and existing links', async () => {
@@ -59,7 +71,8 @@ test('creates linked agent tasks oldest first and verifies exactly-once binding 
   assert.equal(input.projectId, 'target-project')
   assert.equal(input.workflowId, 'agent-workflow')
   assert.match(input.notes, /Private text/)
-  assert.match(input.notes, /https:\/\/app\.asana\.com\/0\/0\/100/)
+  assert.equal(env.writes[0].name, 'external.syncDependencies')
+  assert.deepEqual(env.writes[0].input.dependencies, [{ externalId: '2', blockerExternalIds: ['100'] }])
   assert.equal(input.dueDate, '2027-01-01')
   assert.equal(input.externalSource.source, 'asana')
   assert.equal((await importAssigned(env)).imported, 1)
@@ -154,4 +167,69 @@ test('request throttling stops the run and retries after the last durably bound 
   assert.equal(retry.imported, 2)
   assert.equal(retry.alreadyLinked, 1)
   assert.equal(env.created.length, 3)
+})
+
+const taskLink = (externalId, projectId = config.atelierProjectId) => ({ externalId, outcome: 'task', taskId: `local-${externalId}`, projectId })
+
+test('backfills closed or reassigned bindings, tracking complete blocker and parent snapshots across edits', async () => {
+  const child = task('1', { completed: true, assignee: null, parent: { gid: '2', name: 'Program' } })
+  const assignedElsewhere = task('3', { assignee: { gid: '99' } })
+  const tracked = task('4', { parent: { gid: '5' } })
+  const env = fixture([child, assignedElsewhere, tracked], { links: [taskLink('1'), taskLink('3', 'other-project')] })
+  child.dependencies.push(assignedElsewhere)
+  const run = await importAssigned(env)
+  assert.equal(run.relationsRead, 2)
+  assert.equal(run.imported, 1)
+  assert.equal(run.parentEdges, 2)
+  assert.equal(run.blockerEdges, 1)
+  assert.deepEqual(env.created.map(row => row.externalSource.externalId), ['4'])
+  const existing = env.writes[0].input
+  assert.deepEqual(existing.dependencies, [{ externalId: '1', blockerExternalIds: ['3'] }])
+  assert.deepEqual(existing.externalStates, [
+    { externalId: '1', completed: true, title: 'Title 1' }, { externalId: '3', completed: false, title: 'Title 3' }
+  ])
+  assert.deepEqual(env.writes.at(-1).input, { source: 'asana', projectId: config.atelierProjectId, parents: [
+    { externalId: '1', parentExternalId: '2', parentUrl: 'https://app.asana.com/0/0/2', parentTitle: 'Program' },
+    { externalId: '4', parentExternalId: '5', parentUrl: 'https://app.asana.com/0/0/5' }
+  ] })
+  child.parent = null
+  assignedElsewhere.completed = true
+  env.writes.length = 0
+  await importAssigned(env)
+  assert.equal(env.writes[0].input.externalStates.find(x => x.externalId === '3').completed, true)
+  assert.deepEqual(env.writes.at(-1).input.parents[0], { externalId: '1', parentExternalId: null })
+  assignedElsewhere.completed = false
+  await importAssigned(env)
+  assert.equal(env.writes.at(-2).input.externalStates.find(x => x.externalId === '3').completed, false)
+  child.dependencies = []
+  await importAssigned(env)
+  assert.deepEqual(env.writes.at(-2).input.dependencies[0], { externalId: '1', blockerExternalIds: [] })
+  assert.equal(env.created.length, 1)
+})
+
+test('skips inaccessible or malformed relationship snapshots, preserves prior edges and does not start unverified work', async () => {
+  const env = fixture([task('1'), task('2', { parent: undefined }), task('3'), task('4')], {
+    links: [taskLink('1'), taskLink('2')], blockers(id) {
+      if (id === '1') throw Object.assign(new Error('Unavailable'), { status: 403 })
+      if (id === '3') return [task('5', { completed: undefined })]
+      return []
+    }
+  })
+  const result = await importAssigned(env)
+  assert.equal(result.failed, 2)
+  assert.equal(result.relationsUnavailable, 1)
+  assert.equal(result.relationsRead, 1)
+  assert.deepEqual(env.created.map(row => row.externalSource.externalId), ['4'])
+  assert.deepEqual(env.writes.flatMap(row => row.input.parents ?? []).map(row => row.externalId), ['4'])
+  assert.deepEqual(env.writes.flatMap(row => row.input.dependencies ?? []).map(row => row.externalId), ['4'])
+})
+
+test('dry run previews relationship counts without publishing snapshots; old daemons cannot launch unguarded work', async () => {
+  const env = fixture([task('1', { parent: { gid: '2' }, dependencies: [{ gid: '3' }] })], { links: [taskLink('1')] })
+  const result = await importAssigned({ ...env, dryRun: true })
+  assert.deepEqual([result.relationsRead, result.parentEdges, result.blockerEdges], [1, 1, 1])
+  assert.equal(env.writes.length, 0)
+  const legacy = fixture([task('1')], { capability: 0 })
+  await assert.rejects(importAssigned(legacy), /Asana relationship synchronization support/)
+  assert.equal(legacy.writes.length, 0)
 })
