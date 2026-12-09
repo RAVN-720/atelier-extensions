@@ -2,9 +2,9 @@
   "name": "atelier-asana-sync",
   "displayName": "Asana Sync",
   "category": "integration",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
-  "description": "Sync assigned Asana tasks with a scoped Atelier project",
+  "description": "Sync assigned Asana tasks with a single-agent project workflow",
   "engines": {
     "node": ">=22.13.0"
   },

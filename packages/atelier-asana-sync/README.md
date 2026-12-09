@@ -1,16 +1,16 @@
 # Asana Sync
 
-Every five minutes the daemon imports open Asana tasks assigned to the configured account into a project's single human-review step. It copies the title, description, due date, and source and dependency links at intake. The binding uses the Asana task GID so later imports leave the reviewer's existing task alone. Asana access is read-only.
+Every five minutes the daemon imports open Asana tasks assigned to the configured account into a project-specific workflow with a single Codex or Claude step. It copies the title, description, due date, and source and dependency links at intake. The binding uses the Asana task GID to prevent duplicate work on subsequent imports. Asana access is read-only.
 
 ## Configure the host
 
-Create a project-specific, active workflow with one human stage between start and end. In the daemon user's private data directory, create `extension-data/atelier-asana-sync/config.json` with these values:
+Create an active workflow scoped to the target project. Connect start to one Codex or Claude stage, then connect that stage to end. Use unconditional edges. Set the stage goal to start the work described in the Asana task and ask the user only when a required decision or missing information prevents progress. Task creation queues the stage through the normal Atelier scheduler. In the daemon user's private data directory, create `extension-data/atelier-asana-sync/config.json` with these values:
 
 ```json
 {
   "enabled": false,
   "atelierProjectId": "<Atelier project ID>",
-  "workflowId": "<human review workflow ID>",
+  "workflowId": "<single-agent workflow ID>",
   "workspaceGid": "<Asana workspace GID>",
   "assigneeEmail": "owner@example.org",
   "credentialName": "ASANA_TOKEN",

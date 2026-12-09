@@ -7,19 +7,19 @@ function matchesScope(task, config) {
   return gid(task?.gid) && task.workspace?.gid === config.workspaceGid && task.assignee?.gid === config.assigneeGid && task.completed === false
 }
 
-async function checkReviewWorkflow(call, { workflowId, atelierProjectId }) {
+async function checkAgentWorkflow(call, { workflowId, atelierProjectId }) {
   const workflow = await call('workflow.get', { id: workflowId })
   const nodes = workflow?.nodes ?? [], edges = workflow?.edges ?? []
   const start = nodes.find(node => node.kind === 'start'), end = nodes.find(node => node.kind === 'end')
-  const review = nodes.find(node => node.kind === 'stage' && node.assigneeType === 'human')
+  const agent = nodes.find(node => node.kind === 'stage' && ['codex', 'claude'].includes(node.assigneeType))
   const connected = (from, to) => edges.some(edge => edge.fromNodeId === from.id && edge.toNodeId === to.id && !edge.label && !edge.conditionField)
   if (workflow?.id !== workflowId || workflow.status !== 'active' || workflow.appliesToAllProjects !== false
     || workflow.projectIds?.length !== 1 || workflow.projectIds[0] !== atelierProjectId || nodes.length !== 3 || edges.length !== 2
-    || !start?.id || !review?.id || !end?.id || !connected(start, review) || !connected(review, end)) {
-    throw new Error('Asana import requires an active project-specific workflow with one human review step')
+    || !start?.id || !agent?.id || !end?.id || !connected(start, agent) || !connected(agent, end)) {
+    throw new Error('Asana import requires an active project-specific workflow with one Codex or Claude step')
   }
   const resolved = await call('workflowReplacement.resolve', { ids: [workflowId], projectId: atelierProjectId })
-  if (resolved.length !== 1 || resolved[0] !== workflowId) throw new Error('The configured Asana review workflow was replaced')
+  if (resolved.length !== 1 || resolved[0] !== workflowId) throw new Error('The configured Asana agent workflow was replaced')
 }
 
 class InvalidTask extends Error {}
@@ -56,10 +56,10 @@ function createInput(task, { atelierProjectId, workflowId }) {
     externalSource: { source: SOURCE, externalId: task.gid, externalKey: task.gid, title: name, url } }
 }
 
-async function createReviewTask(call, task, config) {
+async function createAgentTask(call, task, config) {
   const readLink = async () => (await call('external.links', { source: SOURCE, externalIds: [task.gid] }))
     .find(link => link.externalId === task.gid)
-  const matchesReview = row => row?.projectId === config.atelierProjectId && row.workflowId === config.workflowId
+  const matchesWorkflow = row => row?.projectId === config.atelierProjectId && row.workflowId === config.workflowId
   const input = createInput(task, config)
   let created
   try {
@@ -68,15 +68,15 @@ async function createReviewTask(call, task, config) {
   } catch (error) {
     // A concurrent create or lost response can already have committed this same task.
     const link = await readLink()
-    if (matchesReview(link) && link.outcome === 'task' && link.taskId) {
+    if (matchesWorkflow(link) && link.outcome === 'task' && link.taskId) {
       const existing = await call('task.get', { id: link.taskId })
-      if (existing?.id === link.taskId && matchesReview(existing)) return 'alreadyLinked'
+      if (existing?.id === link.taskId && matchesWorkflow(existing)) return 'alreadyLinked'
     }
     throw error
   }
-  if (!created?.id || !matchesReview(created)) throw new Error(`Cannot verify the review workflow for Asana task ${task.gid}`)
+  if (!created?.id || !matchesWorkflow(created)) throw new Error(`Cannot verify the agent workflow for Asana task ${task.gid}`)
   const link = await readLink()
-  if (!matchesReview(link) || link.outcome !== 'task' || link.taskId !== created.id) {
+  if (!matchesWorkflow(link) || link.outcome !== 'task' || link.taskId !== created.id) {
     throw new Error(`Cannot verify the Atelier binding for Asana task ${task.gid}`)
   }
   return 'imported'
@@ -85,7 +85,7 @@ async function createReviewTask(call, task, config) {
 export async function importAssigned({ asana, call, config, dryRun = false, limit = Infinity }) {
   if (!gid(config.workspaceGid) || !gid(config.assigneeGid) || !config.atelierProjectId || !config.workflowId) throw new Error('Incomplete Asana import scope')
   if (limit !== Infinity && (!Number.isSafeInteger(limit) || limit < 0)) throw new Error('Invalid Asana import limit')
-  await checkReviewWorkflow(call, config)
+  await checkAgentWorkflow(call, config)
   const tasks = await asana.list('/tasks', { workspace: config.workspaceGid, assignee: config.assigneeGid,
     completed_since: new Date().toISOString(), opt_fields: scopeFields })
   const candidates = new Map(tasks.filter(task => matchesScope(task, config)).map(task => [task.gid, task]))
@@ -112,7 +112,7 @@ export async function importAssigned({ asana, call, config, dryRun = false, limi
     if (task?.gid !== candidate.gid) throw new Error(`Asana returned a different task for ${candidate.gid}`)
     if (!matchesScope(task, config)) { summary.scopeChanged++; continue }
     try {
-      const outcome = await createReviewTask(call, task, config)
+      const outcome = await createAgentTask(call, task, config)
       summary[outcome]++
     } catch (error) {
       if (!(error instanceof InvalidTask)) throw error
