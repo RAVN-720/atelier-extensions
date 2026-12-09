@@ -1,0 +1,20 @@
+{
+  "name": "atelier-asana-sync",
+  "displayName": "Asana Sync",
+  "category": "integration",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Sync assigned Asana tasks with a scoped Atelier project",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "files": [
+    "index.cjs",
+    "*.mjs",
+    "extension.json",
+    "README.md"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.mjs test/*.test.cjs"
+  }
+}
