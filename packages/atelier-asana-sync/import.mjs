@@ -134,6 +134,17 @@ export async function readRuleTasks(asana, rule) {
   return new Map(tasks.filter(task => gid(task?.gid)).map(task => [task.gid, task]))
 }
 
+/**
+ * The task as each rule's account sees it, for `ownerOf`: rules on the reading
+ * rule's account use the given, freshest copy; other accounts' rules use the
+ * copy their own read returned.
+ */
+export const copiesFor = (fetched, reader) => (other, task) => {
+  const read = fetched.get(other.id)
+  if (!read) return null
+  return other.accountId === reader.accountId ? task : read.get(task.gid)
+}
+
 export const linkMatches = (link, projectId) => link?.outcome === 'task' && typeof link.taskId === 'string' && link.taskId && link.projectId === projectId
 
 /**
@@ -143,7 +154,7 @@ export const linkMatches = (link, projectId) => link?.outcome === 'task' && type
  */
 export async function importRule({ rule, rules, fetched, asana, call, store, links, counts }) {
   const allowed = await eligibleWorkflows(call, rule)
-  const visible = (other, taskGid) => fetched.get(other.id) ? fetched.get(other.id).has(taskGid) : null
+  const copyOf = copiesFor(fetched, rule)
   const { ownership } = await store.read()
   const candidates = [...fetched.get(rule.id).values()]
     .filter(task => matchesRule(task, rule) && !links.has(task.gid) && !ownership[task.gid])
@@ -151,14 +162,14 @@ export async function importRule({ rule, rules, fetched, asana, call, store, lin
   counts.eligible = candidates.length
   const parents = []
   for (const candidate of candidates) {
-    const owner = ownerOf(candidate, rules, visible)
+    const owner = ownerOf(candidate, rules, copyOf)
     if (owner?.rule.id !== rule.id) { counts[owner?.deferred ? 'deferred' : 'claimedByHigher']++; continue }
     if (counts.imported >= rule.limit) break
     let task
     try {
       task = await asana.get(`/tasks/${candidate.gid}`, { opt_fields: taskFields })
       if (task?.gid !== candidate.gid) throw new Error('Asana returned a different task')
-      const current = ownerOf(task, rules, visible)
+      const current = ownerOf(task, rules, copyOf)
       if (current?.rule.id !== rule.id) { counts.scopeChanged++; continue }
       const input = routeInput(task, rule)
       const snapshot = await readRelations(asana, task, rule.workspaceGid)

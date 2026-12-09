@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { AsanaSyncSettings } from './AsanaSyncSettings'
 import type { ViewBridge } from './bridge'
 import type { Account, Options, Preview, Rule, SyncView } from './contracts'
+import { migrateLegacy } from '../store.mjs'
 
 afterEach(cleanup)
 
@@ -277,4 +278,13 @@ it('reads the last run and starts a sync on request', async () => {
   fireEvent.click(screen.getByRole('button', { name: '立即同步' }))
   expect(await screen.findByText('正在同步…')).toBeInTheDocument()
   expect(call).toHaveBeenCalledWith('atelier-asana-sync.runNow', {}, expect.any(String))
+})
+
+it('opens the rule migrated from version 1 for editing', async () => {
+  const migrated = migrateLegacy({ enabled: true, atelierProjectId: 'ap1', credentialName: 'ASANA_TOKEN', workspaceGid: '10', assigneeGid: '900', workflowId: 'wf-dev' }, [])
+  const legacy: Account = { id: migrated.accounts[0].id, kind: 'legacy', name: null, email: null, workspaces: [{ gid: '10', name: null }], connected: true, needsReconnect: false }
+  const { call } = host(view({ accounts: [legacy], rules: migrated.rules as Rule[] }))
+  mount(call)
+  expect(await screen.findByRole('button', { name: '儲存規則' })).toBeInTheDocument()
+  expect(screen.getAllByText('指派給我的工作').length).toBeGreaterThan(0)
 })

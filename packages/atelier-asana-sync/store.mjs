@@ -117,7 +117,7 @@ export function migrateLegacy(config, links) {
     workspaceGid: config.workspaceGid, projectGid: null, assigneeGids: userGid ? [userGid] : [], statusMode: 'all', sectionGids: [],
     atelierProjectId: config.atelierProjectId, workflowIds: [config.workflowId], writeback: false,
     limit: Number.isSafeInteger(config.limit) && config.limit > 0 ? Math.min(config.limit, 100) : 20,
-    labels: { project: null, assignees: {}, sections: {} }
+    labels: { project: null, atelierProject: null, assignees: {}, sections: {}, workflows: {} }
   })
   for (const link of links) {
     if (link.outcome !== 'task' || !link.taskId || link.projectId !== config.atelierProjectId || !/^\d{1,30}$/.test(link.externalId)) continue

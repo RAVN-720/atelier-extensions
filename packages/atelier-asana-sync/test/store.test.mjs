@@ -4,6 +4,7 @@ import { chmod, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createStore, migrateLegacy } from '../store.mjs'
+import { normalizeRules } from '../rules.mjs'
 
 async function directory(t) {
   const dir = await mkdtemp(join(tmpdir(), 'asana-store-'))
@@ -44,6 +45,8 @@ test('version 1 becomes one import-only rule that keeps the tasks it imported in
   ]
   const state = migrateLegacy(config, links)
   assert.deepEqual(state.rules.map(rule => [rule.enabled, rule.projectGid, rule.assigneeGids, rule.writeback, rule.limit]), [[true, null, ['900'], false, 100]])
+  // The settings page reads the migrated rule in the same shape as a rule it saved.
+  assert.deepEqual(normalizeRules(state.rules, state.accounts, state.rules), state.rules)
   assert.deepEqual(Object.keys(state.ownership), ['1'])
   assert.equal(state.accounts[0].credentialName, 'COURSE_ASANA_TOKEN')
   for (const broken of [{ credentialName: 'OTHER' }, { workspaceGid: 'w' }, { atelierProjectId: ' ' }]) {

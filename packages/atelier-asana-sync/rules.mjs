@@ -79,16 +79,19 @@ export function matchesRule(task, rule) {
 
 /**
  * Picks the rule that owns a task: the first enabled rule, in the user's
- * order, that matches it and whose account can see it. `visible(rule, gid)`
- * answers true, false, or null when that rule's read failed this round; an
- * unknown higher rule defers the task instead of letting a lower rule take it.
+ * order, that matches the task as that rule's own account read it, since
+ * accounts see different project memberships. `copyOf(rule, task)` returns
+ * that copy, undefined when the account cannot see the task, or null when the
+ * rule's read failed this round; an unread higher rule the task appears to
+ * match defers the task instead of letting a lower rule take it.
  */
-export function ownerOf(task, rules, visible) {
+export function ownerOf(task, rules, copyOf) {
   for (const rule of rules) {
-    if (!rule.enabled || !matchesRule(task, rule)) continue
-    const seen = visible(rule, task.gid)
-    if (seen === null) return { deferred: true, rule }
-    if (seen) return { rule }
+    if (!rule.enabled) continue
+    const copy = copyOf(rule, task)
+    if (copy === null) {
+      if (matchesRule(task, rule)) return { deferred: true, rule }
+    } else if (copy && matchesRule(copy, rule)) return { rule }
   }
   return null
 }

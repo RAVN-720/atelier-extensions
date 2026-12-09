@@ -3,7 +3,7 @@ import { asanaClient } from './client.mjs'
 import { beginAuthorization, exchangeCode, refreshTokens, rejectedGrant, revokeGrant, PENDING_TTL_MS, REDIRECT_URI } from './oauth.mjs'
 import { createStore, migrateLegacy, readLegacyConfig } from './store.mjs'
 import { UserError, gid, matchesRule, normalizeRules, ownerOf } from './rules.mjs'
-import { SOURCE, RuleStopped, agentWorkflowFor, eligibleWorkflows, importRule, readRuleTasks, refreshRelations, settlePending, syncParents, taskUrl } from './import.mjs'
+import { SOURCE, RuleStopped, agentWorkflowFor, copiesFor, eligibleWorkflows, importRule, readRuleTasks, refreshRelations, settlePending, syncParents, taskUrl } from './import.mjs'
 import { writeBack } from './writeback.mjs'
 
 const refreshMarginMs = 60_000
@@ -378,11 +378,11 @@ export function createEngine({ dir, secrets, legacyToken, call, network = fetch,
       }
     }
     if (!fetched.get(rule.id)) throw new UserError('這個 Asana 帳號需要重新連結。')
-    const visible = (row, taskGid) => fetched.get(row.id) ? fetched.get(row.id).has(taskGid) : null
+    const copyOf = copiesFor(fetched, rule)
     const matches = [...fetched.get(rule.id).values()].filter(task => matchesRule(task, rule))
     const linked = new Set(matches.length ? (await call('external.links', { source: SOURCE, externalIds: matches.map(task => task.gid) })).map(link => link.externalId) : [])
     const tasks = matches.map(task => {
-      const owner = ownerOf(task, ruleset, visible)
+      const owner = ownerOf(task, ruleset, copyOf)
       const status = linked.has(task.gid) || state.ownership[task.gid] ? 'linked'
         : owner?.rule.id !== rule.id ? (owner?.deferred ? 'deferred' : 'higher') : 'new'
       const section = task.memberships?.find(row => row?.project?.gid === rule.projectGid)?.section

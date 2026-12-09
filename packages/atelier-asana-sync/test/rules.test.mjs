@@ -56,12 +56,18 @@ test('a task matches when any chosen assignee AND any chosen status match', () =
   assert.equal(matchesRule(asanaTask('9', USERS.ray, '299'), a), true)
 })
 
-test('the first enabled matching rule owns a task; an unread higher rule defers it', () => {
+test('the first enabled rule matching its own account\'s copy owns a task; an unread higher rule defers it', () => {
   const task = asanaTask('1', USERS.ray, SECTIONS.doing)
-  const seen = () => true
-  assert.equal(ownerOf(task, [b, a], seen).rule, b)
-  assert.equal(ownerOf(task, [{ ...b, enabled: false }, a], seen).rule, a)
-  assert.equal(ownerOf(task, [b, a], rule => rule === a).rule, a)
-  assert.deepEqual(ownerOf(task, [b, a], rule => rule === b ? null : true), { deferred: true, rule: b })
-  assert.equal(ownerOf(asanaTask('2', USERS.other, SECTIONS.doing), [b, a], seen), null)
+  const same = (rule, latest) => latest
+  assert.equal(ownerOf(task, [b, a], same).rule, b)
+  assert.equal(ownerOf(task, [{ ...b, enabled: false }, a], same).rule, a)
+  assert.equal(ownerOf(task, [b, a], (rule, latest) => rule === a ? latest : undefined).rule, a)
+  assert.deepEqual(ownerOf(task, [b, a], (rule, latest) => rule === b ? null : latest), { deferred: true, rule: b })
+  assert.equal(ownerOf(asanaTask('2', USERS.other, SECTIONS.doing), [b, a], same), null)
+  // Rule A's account cannot see the other project, so its copy lacks that membership; rule B's own copy decides.
+  const higher = { ...b, projectGid: OTHER_PROJECT }
+  const theirs = asanaTask('3', USERS.ray, SECTIONS.doing, { memberships: [...task.memberships, { project: { gid: OTHER_PROJECT }, section: { gid: SECTIONS.doing } }] })
+  const ours = asanaTask('3', USERS.ray, SECTIONS.doing)
+  assert.equal(ownerOf(ours, [higher, a], (rule, latest) => rule === higher ? theirs : latest).rule, higher)
+  assert.equal(ownerOf(ours, [higher, a], (rule, latest) => rule === higher ? undefined : latest).rule, a)
 })
