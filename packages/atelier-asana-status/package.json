@@ -1,0 +1,13 @@
+{
+  "name": "atelier-asana-status",
+  "displayName": "Asana task status",
+  "version": "1.0.0",
+  "description": "Read completion and blocking dependencies for Asana reference badges",
+  "category": "integration",
+  "private": true,
+  "main": "./index.cjs",
+  "engines": { "atelier": "1.21.0" },
+  "contributes": { "quickLinkStatusProviders": ["asana"] },
+  "files": ["index.cjs", "README.md"],
+  "scripts": { "test": "node --test *.test.cjs" }
+}
