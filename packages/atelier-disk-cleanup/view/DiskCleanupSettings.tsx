@@ -8,7 +8,7 @@ import './disk-cleanup.css'
 const date = new Intl.DateTimeFormat('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }).format
 
 function diskRecordResult(record: DiskCleanupRecord): string {
-  if (record.status === 'open') return record.chatFailed ? '對話失敗，需要查看' : '進行中'
+  if (record.status === 'open') return record.chatWait ? '在等可用帳號' : record.chatFailed ? '對話失敗，需要查看' : '進行中'
   if (record.outcome === 'freed') return `釋出 ${((record.freedBytes ?? 0) / 1e9).toFixed(1)} GB`
   if (record.outcome === 'below_threshold') return `使用率降到 ${Math.round(record.finalUsedPercent ?? record.usedPercent)}%`
   if (record.outcome === 'canceled') return '已取消'
@@ -37,7 +37,7 @@ export function DiskCleanupSettings({ view }: { view: ViewBridge }) {
       <h2 className="mobile-settings-group-label">最近紀錄</h2>
       {status.records.length ? <div className="mobile-settings-topic-list">{status.records.map(record => {
         const title = record.kind === 'notice'
-          ? record.outcome === 'cap' ? '已通知：今日次數已滿' : '已通知：清理沒有釋出空間'
+          ? record.outcome === 'cap' ? '已通知：今日次數已滿' : record.outcome === 'waiting_account' ? '已通知：在等可用帳號' : '已通知：清理沒有釋出空間'
           : `開清理任務 · ${Math.round(record.usedPercent)}%`
         const content = <><span className="mobile-settings-topic-copy">
           <strong>{title}{record.simulated ? '（模擬）' : ''}</strong>

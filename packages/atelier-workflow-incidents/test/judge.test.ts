@@ -10,7 +10,7 @@ import { migrateWorkflowIncidents } from '@atelier-main/db/workflow-incidents'
 import { redactIncidentText } from '@atelier-main/workflow-incident-evidence'
 import { saveIncident } from '@atelier-main/workflow-incident-store'
 import { configureWorkflowIncidents } from '@atelier-main/workflow-incident-policy'
-import { judgeIncident } from '../src/judge'
+import { judgeIncident, estimateTokens, JUDGE_TOKEN_BUDGET } from '../src/judge'
 import { parseIncidentResolution } from '@atelier-main/workflow-incident-resolution'
 import { prepareIncidentHandoff, reportedIncidentError } from '@atelier-main/workflow-incident-handoff'
 import type { IncidentEnd, WorkflowIncident } from '@atelier-main/workflow-incident-types'
@@ -51,6 +51,19 @@ it('asks whether a question to the user was avoidable only for ends that stopped
     'avoidable_repeat', 'legitimate_decision', 'credential_or_permission', 'unsure'])
   decide.mockResolvedValue({ verdict: 'none', existing: 'new', ask: 'whatever' })
   await expect(judgeIncident(asked, [], decide)).rejects.toThrow('Invalid ask class')
+})
+
+it('keeps every judge request inside the Jev size limit however many large signals are open', async () => {
+  const decide = vi.fn().mockResolvedValue({ verdict: 'environment', existing: 'i0', ask: 'legitimate_decision' })
+  const signals: WorkflowIncident[] = Array.from({ length: 40 }, (_, n) => ({ id: `signal-${n}`, host: 'host', kind: 'environment',
+    sourceId: `source-${n}`, summary: `工作階段證據 ${n} `.repeat(800), error: 'x'.repeat(4000), status: 'open', createdAt: n, updatedAt: n }))
+  const evidence = `TASK START ${'任務內容'.repeat(4000)} FINAL OUTCOME`
+  await expect(judgeIncident({ ...end, outcome: 'awaiting_user', evidence }, signals, decide))
+    .resolves.toMatchObject({ verdict: 'environment', existingId: 'signal-0' })
+  const request = decide.mock.calls[0][0]
+  expect(estimateTokens(JSON.stringify(request))).toBeLessThanOrEqual(JUDGE_TOKEN_BUDGET)
+  expect(request.state.end.evidence).toMatch(/^TASK START[\s\S]*FINAL OUTCOME$/)
+  expect(request.state.existingIncidents[0]).toEqual({ id: 'signal-0', sourceId: 'source-0' })
 })
 
 const chatEnd: IncidentEnd = { id: 'source', host: 'host', source: 'atelier-chat', sessionId: 'session', turnId: 'turn', endedAt: 1,

@@ -4,6 +4,8 @@ This local extension provides Atelier's disk-pressure sampler, automatic cleanup
 
 The five-minute monitor and manual check share one in-process guard. SQLite serializes cleanup task creation across processes and preserves the run and notice history. A simulated disk check uses the normal task lifecycle and skips automated file pruning. The extension delegates task creation, pickup, closure, and notifications to the host.
 
+An open run exposes `chatWait` when its chat is waiting for account quota. It records when the wait began, account display names, and the next known reset. The monitor emits one notice when a wait starts and clears the state when the host reports an available account. Existing quota admission resumes the chat. A host with no current quota information preserves the stored wait across restarts.
+
 Daily and host-triggered artifact retention, worktree retention and agent output archiving have their own independent entry points. The disk-pressure monitor can run those same retention paths before opening a cleanup task.
 
 The extension contributes `atelier-disk-cleanup.settings` to the mobile
