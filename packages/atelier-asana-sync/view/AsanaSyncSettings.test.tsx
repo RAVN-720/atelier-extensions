@@ -66,7 +66,8 @@ const editor = () => screen.getByRole('button', { name: '儲存規則' }).closes
 const saveCalls = (call: ReturnType<typeof host>['call']) => call.mock.calls.filter(([path]) => path === 'atelier-asana-sync.saveRules')
 
 async function choose(label: string, option: string) {
-  const select = within(editor()).getByRole('combobox', { name: label })
+  // A field can appear only once the options load (the workspace field needs two workspaces).
+  const select = await within(editor()).findByRole('combobox', { name: label })
   await within(select).findByRole('option', { name: option })
   fireEvent.change(select, { target: { value: within(select).getByRole('option', { name: option }).getAttribute('value') } })
 }
