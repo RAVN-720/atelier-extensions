@@ -4,6 +4,9 @@ import { nextId } from './useAsanaSync'
 /** The status picker's "every status" choice; it excludes the named statuses. */
 export const ALL = '__all__'
 export const ALL_LABEL = '全部狀態'
+/** The workflow picker's "let Atelier choose" choice; a rule saves it as no workflow. */
+export const AUTO = '__auto__'
+export const AUTO_LABEL = '自動選擇'
 export const limits = { assignees: 50, sections: 50, workflows: 10 }
 
 export function blankRule(accounts: Account[]): Rule {
@@ -29,7 +32,7 @@ export const statusText = (rule: Rule) => rule.statusMode === 'all' ? ALL_LABEL 
 export const directionText = (rule: Rule) => rule.writeback ? '匯入並回寫' : '只匯入'
 
 export function routeText(rule: Rule): string {
-  if (!rule.workflowIds.length) return '選一個就直接使用。選多個時，由 Jev 為每張任務選一個。'
+  if (!rule.workflowIds.length) return '由 Atelier 從這個專案的流程中自動選一個，和一般新任務相同；沒有合適的流程時，任務先不套流程。'
   if (rule.workflowIds.length === 1) return `直接使用「${rule.labels.workflows[rule.workflowIds[0]] ?? '選取的流程'}」處理匯入的任務。`
   return `每張匯入的任務，由 Jev 從這 ${rule.workflowIds.length} 個工作流程中選擇一個。`
 }
@@ -46,7 +49,6 @@ export function missingChoice(rule: Rule, saved: Rule[]): string | null {
   if (!rule.assigneeGids.length) return '請選要匯入誰的任務。'
   if (rule.statusMode === 'sections' && !rule.sectionGids.length) return '請選「全部狀態」或至少一個狀態。'
   if (!rule.atelierProjectId) return '請選 Atelier 專案。'
-  if (!rule.workflowIds.length) return '請選至少一個工作流程。'
   return null
 }
 

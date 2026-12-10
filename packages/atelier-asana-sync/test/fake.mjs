@@ -106,11 +106,13 @@ const stage = (assigneeType) => ({
 /**
  * The daemon procedures the sync calls. `chat.routeInitial` creates the task
  * and its link the way the core router does; `pick(input)` plays Jev when a
- * rule allows several workflows, and `beforeRoute` / `afterRoute` inject failures.
+ * rule allows several workflows, `autoRoute(input)` plays `task.createRouted`'s
+ * choice among all workflows (null for none), and `beforeRoute` / `afterRoute`
+ * inject failures. Both record their input in `routes`.
  */
 export function fakeAtelier() {
   const atelier = {
-    capabilities: { workflowOnlyRouting: 1, trackerAsanaRelations: 1 },
+    capabilities: { workflowOnlyRouting: 1, trackerAsanaRelations: 1, trackerAutoRoute: 1 },
     workflows: new Map([
       ['wf-a', { id: 'wf-a', name: 'Course build', ...stage('codex') }],
       ['wf-b1', { id: 'wf-b1', name: 'Quick fix', ...stage('claude') }],
@@ -118,9 +120,16 @@ export function fakeAtelier() {
       ['wf-human', { id: 'wf-human', name: 'Manual', ...stage('human') }]
     ]),
     links: new Map(), tasks: new Map(), routes: [], calls: [], dependencySyncs: [], parentSyncs: [],
-    pick: input => input.allowedWorkflowIds.at(-1), beforeRoute: () => {}, afterRoute: () => {}
+    pick: input => input.allowedWorkflowIds.at(-1), autoRoute: () => 'wf-human', beforeRoute: () => {}, afterRoute: () => {}
   }
   let next = 0
+  function createTask(input, projectId, workflowId) {
+    const task = { id: `task-${++next}`, projectId, workflowId, status: 'in_progress', title: input.title }
+    atelier.tasks.set(task.id, task)
+    const { source, externalId } = input.externalSource
+    atelier.links.set(externalId, { source, externalId, outcome: 'task', taskId: task.id, projectId })
+    return task
+  }
   atelier.call = async (path, input) => {
     atelier.calls.push(path)
     switch (path) {
@@ -141,12 +150,16 @@ export function fakeAtelier() {
         atelier.routes.push(input)
         atelier.beforeRoute(input)
         const workflowId = input.allowedWorkflowIds.length === 1 ? input.allowedWorkflowIds[0] : atelier.pick(input)
-        const task = { id: `task-${++next}`, projectId: input.allowedProjectIds[0], workflowId, status: 'in_progress', title: input.title }
-        atelier.tasks.set(task.id, task)
-        const { source, externalId } = input.externalSource
-        atelier.links.set(externalId, { source, externalId, outcome: 'task', taskId: task.id, projectId: task.projectId })
+        const task = createTask(input, input.allowedProjectIds[0], workflowId)
         atelier.afterRoute(input)
         return { kind: 'task', task: { id: task.id }, workflowId }
+      }
+      case 'task.createRouted': {
+        atelier.routes.push(input)
+        atelier.beforeRoute(input)
+        const task = createTask(input, input.projectId, atelier.autoRoute(input))
+        atelier.afterRoute(input)
+        return { task: { ...task }, routing: task.workflowId ? 'routed' : 'unrouted' }
       }
       default: throw new Error(`Unexpected daemon call ${path}`)
     }

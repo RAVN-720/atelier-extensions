@@ -23,7 +23,7 @@ A rule imports the open tasks that match all of these:
 - assigned to any of its chosen assignees,
 - in any of its chosen statuses (Asana sections), or in any status.
 
-Each matching task becomes one Atelier task in the rule's destination project, through one of the rule's workflows. Every workflow must be active for that project and start with a Codex or Claude step, so the work starts without asking anyone. With one workflow the task uses it; with several, Jev picks one of them. The task then waits for the normal scheduler.
+Each matching task becomes one Atelier task in the rule's destination project, through one of the rule's workflows. Every workflow must be active for that project and start with a Codex or Claude step, so the work starts without asking anyone. With one workflow the task uses it; with several, Jev picks one of them. A rule with no chosen workflow (「自動選擇」) lets Atelier route each task the way it routes any new task, among all the project's active workflows; when routing picks none or fails, the task is created without a workflow and counts as `unrouted`. The task then waits for the normal scheduler.
 
 Rules are ordered. When a task matches several enabled rules, the top rule owns it for both import and writeback. If a higher rule could not read Asana this round, the task waits for it rather than going to a lower rule. 「預覽符合任務」 shows which tasks a rule would import, which are already linked and which a higher rule owns, without importing anything.
 
@@ -39,10 +39,10 @@ Every run refreshes Asana blockers and parents for imported tasks, including com
 
 ## Upgrading from version 1
 
-The version 1 configuration becomes one import-only rule named 「指派給我的工作」, which keeps reading the project's `ASANA_TOKEN` from the vault. Tasks it already imported stay linked and are not imported again. Connect an Asana account and edit or replace the rule when ready.
+The version 1 configuration becomes one import-only rule named 「指派給我的工作」 with no chosen workflow, so Atelier keeps choosing each task's workflow as version 1.2 did. The rule keeps reading the project's `ASANA_TOKEN` from the vault. Tasks it already imported stay linked and are not imported again. Connect an Asana account and edit or replace the rule when ready.
 
 ## Requirements
 
-The daemon must advertise `external.capabilities.workflowOnlyRouting` and `trackerAsanaRelations` version 1, and support extension settings pages and extension secrets. On an older daemon, runs stop without routing any task.
+The daemon must advertise `external.capabilities.workflowOnlyRouting` and `trackerAsanaRelations` version 1, and support extension settings pages and extension secrets. A rule with no chosen workflow also needs `trackerAutoRoute` version 1; without it that rule stops before routing and the other rules still run. On an older daemon, runs stop without routing any task.
 
 `asanaSync.status` takes no arguments and reports whether rules exist and are enabled, whether a run is active, and the last run's counts.

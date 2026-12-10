@@ -119,6 +119,17 @@ it('builds rule A (one assignee, all statuses, one workflow, import only) and ru
   expect(screen.getByText('同一張任務符合多條規則時，採用最上方的規則。')).toBeInTheDocument()
 })
 
+it('lets Atelier choose the workflow when a rule picks none', async () => {
+  const { call, current } = host(view({ rules: [rule('rule-a')] }))
+  mount(call)
+  expect(await screen.findByRole('button', { name: /^工作流程/ })).toHaveTextContent('Code change')
+  await pick(/^工作流程/, [/^自動選擇/])
+  expect(within(editor()).getByRole('button', { name: /^工作流程/ })).toHaveTextContent('自動選擇')
+  expect(screen.getByText('由 Atelier 從這個專案的流程中自動選一個，和一般新任務相同；沒有合適的流程時，任務先不套流程。')).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: '儲存規則' }))
+  await waitFor(() => expect(current().rules[0]).toMatchObject({ atelierProjectId: 'ap1', workflowIds: [] }))
+})
+
 it('previews a rule with the rules above it and names the rule that owns an overlapping task', async () => {
   const a = rule('rule-a'), b = rule('rule-b', { projectGid: 'p2', statusMode: 'sections', sectionGids: ['s-doing'], writeback: true,
     labels: { ...rule('x').labels, project: 'Launch', sections: { 's-doing': 'Doing' } } })
@@ -303,4 +314,5 @@ it('opens the rule migrated from version 1 for editing', async () => {
   mount(call)
   expect(await screen.findByRole('button', { name: '儲存規則' })).toBeInTheDocument()
   expect(screen.getAllByText('指派給我的工作').length).toBeGreaterThan(0)
+  expect(within(editor()).getByRole('button', { name: /^工作流程/ })).toHaveTextContent('自動選擇')
 })

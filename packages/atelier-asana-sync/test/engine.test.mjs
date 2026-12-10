@@ -176,6 +176,27 @@ test('an Atelier without workflow-only routing is refused before any task is rou
   assert.equal(env.atelier.routes.length, 0)
 })
 
+test('a rule without chosen workflows lets Atelier route each task; an Atelier without that routing stops only that rule', async t => {
+  const env = await withRules(t, id => [{ ...ruleA(id), workflowIds: [] }, ruleB(id)])
+  const [auto, b] = env.rules
+  env.atelier.capabilities = { workflowOnlyRouting: 1, trackerAsanaRelations: 1 }
+  await assert.rejects(env.engine.saveRules({ rules: env.rules }), /第 1 條規則要由 Atelier 自動選流程，這版 Atelier 不支援/)
+  const old = await env.engine.run('manual')
+  assert.deepEqual([old.rules[auto.id].failure, old.rules[auto.id].imported, old.rules[b.id].imported], ['atelier_outdated', 0, 1])
+  assert.deepEqual(env.atelier.routes.map(route => route.externalSource.externalId), ['3'])
+
+  env.atelier.capabilities.trackerAutoRoute = 1
+  // Routing may pick any workflow of the project, including one that waits for a person, or none.
+  env.atelier.autoRoute = input => input.externalSource.externalId === '1' ? 'wf-human' : null
+  const run = await env.engine.run('manual')
+  assert.deepEqual([run.ok, run.rules[auto.id].imported, run.rules[auto.id].unrouted], [true, 2, 1])
+  const routed = env.atelier.routes.filter(route => route.projectId)
+  assert.deepEqual(routed.map(route => [route.externalSource.externalId, route.projectId, 'allowedWorkflowIds' in route, 'workflowId' in route]),
+    [['1', 'atelier-a', false, false], ['2', 'atelier-a', false, false]])
+  assert.deepEqual(['1', '2'].map(gid => env.atelier.taskFor(gid).workflowId), ['wf-human', null])
+  assert.deepEqual(await owners(env.engine), { 1: auto.id, 2: auto.id, 3: b.id })
+})
+
 test('imports oldest first up to the limit; unreadable or malformed tasks do not block newer ones', async t => {
   const env = await installation(t)
   env.asana.add(...['1', '2', '3', '4', '5'].map(gid => asanaTask(gid, USERS.ray, SECTIONS.todo)))
@@ -339,7 +360,8 @@ test('version 1 upgrades to one import-only rule and keeps its links without imp
   const run = await env.engine.run('scheduled')
   assert.equal(run.ok, true)
   // The workspace-wide rule reads Ray's tasks outside projects too; task 1 stays with its version 1 import.
-  assert.deepEqual(env.atelier.routes.map(route => route.externalSource.externalId), ['2'])
+  // Version 1.2 ignored the configured workflow, so Atelier keeps choosing each task's workflow.
+  assert.deepEqual(env.atelier.routes.map(route => [route.externalSource.externalId, route.projectId]), [['2', 'atelier-a']])
   const view = await env.engine.view()
   assert.deepEqual(view.rules.map(rule => [rule.name, rule.projectGid, rule.writeback, rule.assigneeGids]), [['指派給我的工作', null, false, [USERS.ray]]])
   assert.deepEqual(view.accounts.map(row => [row.kind, row.connected]), [['legacy', true]])

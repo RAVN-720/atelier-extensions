@@ -42,6 +42,8 @@ export interface RuleRun {
   fetched: number
   eligible: number
   imported: number
+  /** Imported by a rule without chosen workflows, where Atelier chose none or routing failed. */
+  unrouted: number
   alreadyLinked: number
   claimedByHigher: number
   deferred: number

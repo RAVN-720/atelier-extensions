@@ -17,8 +17,8 @@ function labels(raw, keys) {
   return Object.fromEntries(keys.map(key => [key, label(source[key])]).filter(([, value]) => value))
 }
 
-function ids(raw, check, max, what) {
-  if (!Array.isArray(raw) || !raw.length || raw.length > max || !raw.every(check)) throw new UserError(`${what}請選 1 到 ${max} 個。`)
+function ids(raw, check, max, what, min = 1) {
+  if (!Array.isArray(raw) || raw.length < min || raw.length > max || !raw.every(check)) throw new UserError(min ? `${what}請選 ${min} 到 ${max} 個。` : `${what}最多選 ${max} 個。`)
   if (new Set(raw).size !== raw.length) throw new UserError(`${what}有重複的選項。`)
   return [...raw]
 }
@@ -50,7 +50,8 @@ export function normalizeRules(input, accounts, previous = []) {
     const sectionGids = statusMode === 'all' ? [] : ids(raw.sectionGids, gid, 50, `${position}的狀態`)
     const assigneeGids = ids(raw.assigneeGids, gid, 50, `${position}的負責人`)
     if (!atelierId(raw.atelierProjectId)) throw new UserError(`${position}請選 Atelier 專案。`)
-    const workflowIds = ids(raw.workflowIds, atelierId, 10, `${position}的流程`)
+    // No chosen workflow: Atelier routes each task among the project's workflows, as for any new task.
+    const workflowIds = ids(raw.workflowIds ?? [], atelierId, 10, `${position}的流程`, 0)
     const limit = raw.limit == null ? 20 : raw.limit
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new UserError(`${position}每輪匯入上限需介於 1 到 100。`)
     const rawLabels = plainObject(raw.labels) ? raw.labels : {}

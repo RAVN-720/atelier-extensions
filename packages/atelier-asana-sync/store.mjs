@@ -96,15 +96,16 @@ export const LEGACY_RULE_ID = 'legacy'
 
 /**
  * Turns a version 1 configuration into the version 2 state: one account that
- * still reads the project vault token and one rule with writeback off. Tasks
- * the old importer bound in its project stay owned by that rule, so they are
- * neither imported again nor written back.
+ * still reads the project vault token and one rule with writeback off and no
+ * chosen workflow, since version 1.2 let Atelier route every task and ignored
+ * a configured `workflowId`. Tasks the old importer bound in its project stay
+ * owned by that rule, so they are neither imported again nor written back.
  */
 export function migrateLegacy(config, links) {
   const state = emptyState()
   const valid = config && typeof config.atelierProjectId === 'string' && config.atelierProjectId.trim()
     && typeof config.credentialName === 'string' && /^(?:[A-Z][A-Z0-9_]*_)?ASANA_TOKEN$/.test(config.credentialName)
-    && typeof config.workspaceGid === 'string' && /^\d{1,30}$/.test(config.workspaceGid) && typeof config.workflowId === 'string'
+    && typeof config.workspaceGid === 'string' && /^\d{1,30}$/.test(config.workspaceGid)
   if (!valid) return state
   const userGid = typeof config.assigneeGid === 'string' && /^\d{1,30}$/.test(config.assigneeGid) ? config.assigneeGid : null
   state.accounts.push({
@@ -115,7 +116,7 @@ export function migrateLegacy(config, links) {
   state.rules.push({
     id: LEGACY_RULE_ID, name: '指派給我的工作', enabled: config.enabled === true, accountId: LEGACY_ACCOUNT_ID,
     workspaceGid: config.workspaceGid, projectGid: null, assigneeGids: userGid ? [userGid] : [], statusMode: 'all', sectionGids: [],
-    atelierProjectId: config.atelierProjectId, workflowIds: [config.workflowId], writeback: false,
+    atelierProjectId: config.atelierProjectId, workflowIds: [], writeback: false,
     limit: Number.isSafeInteger(config.limit) && config.limit > 0 ? Math.min(config.limit, 100) : 20,
     labels: { project: null, atelierProject: null, assignees: {}, sections: {}, workflows: {} }
   })

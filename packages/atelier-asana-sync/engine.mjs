@@ -11,7 +11,7 @@ const optionLimit = 2000
 const previewLimit = 50
 
 const ruleCounts = () => ({ fetched: 0, eligible: 0, imported: 0, alreadyLinked: 0, claimedByHigher: 0, deferred: 0,
-  scopeChanged: 0, unavailable: 0, failed: 0, overBlockerLimit: 0 })
+  scopeChanged: 0, unavailable: 0, failed: 0, overBlockerLimit: 0, unrouted: 0 })
 const runCounts = () => ({ imported: 0, relationsRead: 0, relationsUnavailable: 0, overBlockerLimit: 0,
   unresolvedBlockers: 0, unresolvedParents: 0, parentConflicts: 0 })
 const writebackCounts = () => ({ checked: 0, completed: 0, alreadyComplete: 0, outOfScope: 0, unavailable: 0, failed: 0 })
@@ -400,6 +400,7 @@ export function createEngine({ dir, secrets, legacyToken, call, network = fetch,
     for (const [index, rule] of rules.entries()) {
       if (!rule.enabled) continue
       try { await eligibleWorkflows(call, rule) } catch (error) {
+        if (error instanceof RuleStopped && error.failure === 'atelier_outdated') throw new UserError(`第 ${index + 1} 條規則要由 Atelier 自動選流程，這版 Atelier 不支援，請先更新 Atelier 或選流程。`)
         if (error instanceof RuleStopped) throw new UserError(`第 ${index + 1} 條規則的流程無法自動開始，請選第一步由 Codex 或 Claude 執行、且套用到這個 Atelier 專案的流程。`)
         throw error
       }
