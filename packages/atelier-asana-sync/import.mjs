@@ -1,4 +1,6 @@
 const SOURCE = 'asana'
+// task.createRouted outcomes, each counted in the summary.
+const routingOutcomes = new Map([['routed', 'routed'], ['unrouted', 'unrouted'], ['failed', 'routingFailed']])
 const gid = value => typeof value === 'string' && /^\d{1,200}$/.test(value)
 const maxBlockers = 20
 const scopeFields = 'gid,workspace.gid,assignee.gid,completed,created_at'
@@ -7,21 +9,6 @@ const taskFields = `${relationFields},assignee.gid,notes,permalink_url,due_on,du
 
 function matchesScope(task, config) {
   return gid(task?.gid) && task.workspace?.gid === config.workspaceGid && task.assignee?.gid === config.assigneeGid && task.completed === false
-}
-
-async function checkAgentWorkflow(call, { workflowId, atelierProjectId }) {
-  const workflow = await call('workflow.get', { id: workflowId })
-  const nodes = workflow?.nodes ?? [], edges = workflow?.edges ?? []
-  const start = nodes.find(node => node.kind === 'start'), end = nodes.find(node => node.kind === 'end')
-  const agent = nodes.find(node => node.kind === 'stage' && ['codex', 'claude'].includes(node.assigneeType))
-  const connected = (from, to) => edges.some(edge => edge.fromNodeId === from.id && edge.toNodeId === to.id && !edge.label && !edge.conditionField)
-  if (workflow?.id !== workflowId || workflow.status !== 'active' || workflow.appliesToAllProjects !== false
-    || workflow.projectIds?.length !== 1 || workflow.projectIds[0] !== atelierProjectId || nodes.length !== 3 || edges.length !== 2
-    || !start?.id || !agent?.id || !end?.id || !connected(start, agent) || !connected(agent, end)) {
-    throw new Error('Asana import requires an active project-specific workflow with one Codex or Claude step')
-  }
-  const resolved = await call('workflowReplacement.resolve', { ids: [workflowId], projectId: atelierProjectId })
-  if (resolved.length !== 1 || resolved[0] !== workflowId) throw new Error('The configured Asana agent workflow was replaced')
 }
 
 class InvalidTask extends Error {}
@@ -47,39 +34,42 @@ function localDueDate(task) {
   return new Intl.DateTimeFormat('sv-SE', { year: 'numeric', month: '2-digit', day: '2-digit' }).format(time)
 }
 
-function createInput(task, { atelierProjectId, workflowId }) {
+function createInput(task, { atelierProjectId }) {
   if (typeof task.name !== 'string' || (task.notes != null && typeof task.notes !== 'string')) throw new InvalidTask()
   const name = task.name.trim() || `Asana ${task.gid}`
   const title = shorten(name, 500)
   const url = task.permalink_url || `https://app.asana.com/0/0/${task.gid}`
   const notes = [title !== name && name, task.notes, task.due_at && `Asana 截止時間：${task.due_at}`].filter(Boolean).join('\n\n')
-  return { projectId: atelierProjectId, workflowId, title, notes: shorten(notes, 100_000), dueDate: localDueDate(task),
+  return { projectId: atelierProjectId, title, notes: shorten(notes, 100_000), dueDate: localDueDate(task),
     externalSource: { source: SOURCE, externalId: task.gid, externalKey: task.gid, title: name, url } }
 }
 
-async function createAgentTask(call, task, config, input) {
+// The daemon picks the workflow as it does for any new task; none is a valid outcome.
+async function createRoutedTask(call, task, config, input) {
   const readLink = async () => (await call('external.links', { source: SOURCE, externalIds: [task.gid] }))
     .find(link => link.externalId === task.gid)
-  const matchesWorkflow = row => row?.projectId === config.atelierProjectId && row.workflowId === config.workflowId
+  const inProject = row => row?.projectId === config.atelierProjectId
   let created
   try {
-    // task.create writes the task, workflow and external identity in one transaction.
-    created = await call('task.create', input)
+    // task.createRouted writes the task, its routed workflow and the external identity in one transaction.
+    created = await call('task.createRouted', input)
   } catch (error) {
     // A concurrent create or lost response can already have committed this same task.
     const link = await readLink()
-    if (matchesWorkflow(link) && link.outcome === 'task' && link.taskId) {
+    if (inProject(link) && link.outcome === 'task' && link.taskId) {
       const existing = await call('task.get', { id: link.taskId })
-      if (existing?.id === link.taskId && matchesWorkflow(existing)) return 'alreadyLinked'
+      if (existing?.id === link.taskId && inProject(existing)) return 'alreadyLinked'
     }
     throw error
   }
-  if (!created?.id || !matchesWorkflow(created)) throw new Error(`Cannot verify the agent workflow for Asana task ${task.gid}`)
+  if (!created?.task?.id || !inProject(created.task) || !routingOutcomes.has(created.routing)) {
+    throw new Error(`Cannot verify the Atelier task for Asana task ${task.gid}`)
+  }
   const link = await readLink()
-  if (!matchesWorkflow(link) || link.outcome !== 'task' || link.taskId !== created.id) {
+  if (!inProject(link) || link.outcome !== 'task' || link.taskId !== created.task.id) {
     throw new Error(`Cannot verify the Atelier binding for Asana task ${task.gid}`)
   }
-  return 'imported'
+  return created.routing
 }
 
 const unavailable = error => [403, 404, 410].includes(error?.status)
@@ -128,11 +118,14 @@ async function syncBlockers(call, snapshots) {
 }
 
 export async function importAssigned({ asana, call, config, dryRun = false, limit = Infinity }) {
-  if (!gid(config.workspaceGid) || !gid(config.assigneeGid) || !config.atelierProjectId || !config.workflowId) throw new Error('Incomplete Asana import scope')
+  // A configured workflowId from older versions is ignored: the daemon routes each new task.
+  if (!gid(config.workspaceGid) || !gid(config.assigneeGid) || !config.atelierProjectId) throw new Error('Incomplete Asana import scope')
   if (limit !== Infinity && (!Number.isSafeInteger(limit) || limit < 0)) throw new Error('Invalid Asana import limit')
-  await checkAgentWorkflow(call, config)
   const capabilities = await call('external.capabilities')
-  if (capabilities?.trackerAsanaRelations !== 1) throw new Error('Atelier needs Asana relationship synchronization support')
+  // `daemonCapability` lets the host report which daemon update is missing without exposing other error text.
+  const missing = (capability, message) => Object.assign(new Error(message), { daemonCapability: capability })
+  if (capabilities?.trackerAsanaRelations !== 1) throw missing('trackerAsanaRelations', 'Atelier needs Asana relationship synchronization support')
+  if (capabilities?.trackerAutoRoute !== 1) throw missing('trackerAutoRoute', 'Atelier needs automatic workflow routing for imports (external.capabilities.trackerAutoRoute); update the daemon')
   const tasks = await asana.list('/tasks', { workspace: config.workspaceGid, assignee: config.assigneeGid,
     completed_since: new Date().toISOString(), opt_fields: scopeFields })
   const candidates = new Map(tasks.filter(task => matchesScope(task, config)).map(task => [task.gid, task]))
@@ -140,7 +133,7 @@ export async function importAssigned({ asana, call, config, dryRun = false, limi
   const links = await call('external.links', { source: SOURCE })
   const linked = new Set(links.map(link => link.externalId))
   const summary = { fetched: tasks.length, eligible: sorted.length, alreadyLinked: sorted.filter(task => linked.has(task.gid)).length,
-    scopeChanged: 0, unavailable: 0, failed: 0, planned: 0, imported: 0, relationsRead: 0, blockerEdges: 0, parentEdges: 0,
+    scopeChanged: 0, unavailable: 0, failed: 0, planned: 0, imported: 0, routed: 0, unrouted: 0, routingFailed: 0, relationsRead: 0, blockerEdges: 0, parentEdges: 0,
     relationsUnavailable: 0, overBlockerLimit: 0, parentConflicts: 0, unresolvedParents: 0 }
   function countSkipped(error, unavailableCounter) {
     if (unavailable(error)) { summary[unavailableCounter]++; return }
@@ -187,10 +180,11 @@ export async function importAssigned({ asana, call, config, dryRun = false, limi
       const input = createInput(task, config)
       const snapshot = await readRelations(asana, task, config.workspaceGid)
       if (dryRun) { observed(snapshot); summary.planned++; continue }
-      // Pre-stage blockers: task.create immediately admits runnable workflows after binding.
+      // Pre-stage blockers: task.createRouted immediately admits a routed workflow after binding.
       summary.unresolvedBlockers = await syncBlockers(call, [snapshot])
-      const outcome = await createAgentTask(call, task, config, input)
-      summary[outcome]++
+      const outcome = await createRoutedTask(call, task, config, input)
+      if (outcome === 'alreadyLinked') summary.alreadyLinked++
+      else { summary.imported++; summary[routingOutcomes.get(outcome)]++ }
       observed(snapshot)
     } catch (error) {
       countSkipped(error, 'unavailable')

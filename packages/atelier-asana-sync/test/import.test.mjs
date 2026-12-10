@@ -2,10 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { importAssigned } from '../import.mjs'
 
-const config = { workspaceGid: '10', assigneeGid: '20', atelierProjectId: 'target-project', workflowId: 'agent-workflow' }
-const workflow = { id: 'agent-workflow', status: 'active', projectIds: ['target-project'], appliesToAllProjects: false,
-  nodes: [{ id: 's', kind: 'start' }, { id: 'a', kind: 'stage', assigneeType: 'codex' }, { id: 'e', kind: 'end' }],
-  edges: [{ fromNodeId: 's', toNodeId: 'a', label: null, conditionField: null }, { fromNodeId: 'a', toNodeId: 'e', label: null, conditionField: null }] }
+const config = { workspaceGid: '10', assigneeGid: '20', atelierProjectId: 'target-project' }
 function task(gid, overrides = {}) {
   return { gid, name: `Title ${gid}`, notes: 'Private text', created_at: '2026-01-01', completed: false, workspace: { gid: '10' },
     assignee: { gid: '20' }, parent: null, dependencies: [], ...overrides }
@@ -26,9 +23,7 @@ function fixture(tasks, options = {}) {
     }
   }
   async function call(name, input) {
-    if (name === 'workflow.get') { assert.equal(input.id, 'agent-workflow'); return { ...workflow, ...options.workflow } }
-    if (name === 'workflowReplacement.resolve') { assert.deepEqual(input.ids, ['agent-workflow']); return [options.replacement ?? 'agent-workflow'] }
-    if (name === 'external.capabilities') return { trackerAsanaRelations: options.capability ?? 1 }
+    if (name === 'external.capabilities') return { trackerAsanaRelations: options.capability ?? 1, trackerAutoRoute: options.autoRoute ?? 1 }
     if (name === 'external.links') {
       assert.equal(input.source, 'asana')
       return input.externalIds ? input.externalIds.flatMap(id => links.has(id) ? [links.get(id)] : []) : [...links.values()]
@@ -37,14 +32,17 @@ function fixture(tasks, options = {}) {
     writes.push({ name, input })
     if (name === 'external.syncDependencies') return { unresolvedCount: 0 }
     if (name === 'external.syncParents') return { unresolved: 0, conflicts: 0 }
-    assert.equal(name, 'task.create')
+    assert.equal(name, 'task.createRouted')
     created.push(input)
     const externalId = input.externalSource.externalId, id = `local-${externalId}`
-    const row = { id, projectId: input.projectId, workflowId: input.workflowId }
+    // The daemon routes: each Asana gid may name the routing outcome the fixture daemon reports.
+    const routing = options.routing?.(externalId) ?? 'routed'
+    const workflowId = routing === 'routed' ? 'routed-workflow' : null
+    const row = { id, projectId: input.projectId, workflowId }
     rows.set(id, row)
-    links.set(externalId, { source: 'asana', externalId, outcome: 'task', taskId: id, projectId: input.projectId, workflowId: input.workflowId })
+    links.set(externalId, { source: 'asana', externalId, outcome: 'task', taskId: id, projectId: input.projectId, workflowId })
     if (options.afterBind) return options.afterBind(links, externalId, row)
-    return row
+    return { task: row, routing }
   }
   return { config, asana, call, lists, created, writes }
 }
@@ -63,13 +61,13 @@ test('imports only assigned open workspace tasks, across projects, de-duplicatin
   assert.doesNotMatch(JSON.stringify(summary), /Private text|Title/)
 })
 
-test('creates linked agent tasks oldest first and verifies exactly-once binding across runs', async () => {
+test('creates linked tasks oldest first in the configured project, leaves the workflow to the daemon, and binds exactly once', async () => {
   const env = fixture([task('1'), task('2', { created_at: '2025-01-01', due_on: '2027-01-01', dependencies: [{ gid: '100' }] })])
   assert.equal((await importAssigned({ ...env, limit: 1 })).imported, 1)
   const input = env.created[0]
   assert.equal(input.externalSource.externalId, '2')
   assert.equal(input.projectId, 'target-project')
-  assert.equal(input.workflowId, 'agent-workflow')
+  assert.equal('workflowId' in input, false)
   assert.match(input.notes, /Private text/)
   assert.equal(env.writes[0].name, 'external.syncDependencies')
   assert.deepEqual(env.writes[0].input.dependencies, [{ externalId: '2', blockerExternalIds: ['100'] }])
@@ -86,22 +84,33 @@ test('rechecks live scope and avoids creating a reassigned task', async () => {
   assert.equal(env.created.length, 0)
 })
 
-test('accepts a project workflow with a single Claude stage', async () => {
-  const nodes = workflow.nodes.map(node => node.kind === 'stage' ? { ...node, assigneeType: 'claude' } : node)
-  const env = fixture([task('1')], { workflow: { nodes } })
-  assert.equal((await importAssigned(env)).imported, 1)
-  assert.equal(env.created[0].workflowId, workflow.id)
+test('counts each routing outcome; routing that chooses nothing or fails still imports the task unbound', async () => {
+  const outcomes = { 1: 'routed', 2: 'unrouted', 3: 'failed', 4: 'routed' }
+  const env = fixture(['1', '2', '3', '4'].map(id => task(id)), { routing: id => outcomes[id] })
+  const summary = await importAssigned(env)
+  assert.deepEqual([summary.imported, summary.routed, summary.unrouted, summary.routingFailed, summary.failed], [4, 2, 1, 1, 0])
+  const again = await importAssigned(env)
+  assert.deepEqual([again.imported, again.alreadyLinked], [0, 4])
+  assert.equal(env.created.length, 4)
 })
 
-test('requires the exact active project-specific start→agent→end workflow before even reading Asana tasks', async () => {
-  for (const change of [{ status: 'archived' }, { appliesToAllProjects: true }, { projectIds: ['other-project'] }, { projectIds: ['target-project', 'other-project'] },
-    ...['human', 'script'].map(assigneeType => ({ nodes: workflow.nodes.map(node => ({ ...node, assigneeType })) })), { nodes: [...workflow.nodes, { id: 'extra', kind: 'stage' }] },
-    { edges: [{ fromNodeId: 's', toNodeId: 'e' }, workflow.edges[1]] }, { edges: [{ ...workflow.edges[0], label: 'sometimes' }, workflow.edges[1]] }]) {
-    const env = fixture([task('1')], { workflow: change })
-    await assert.rejects(importAssigned(env), /one Codex or Claude step/)
-    assert.equal(env.lists.length, 0)
-  }
-  await assert.rejects(importAssigned(fixture([task('1')], { replacement: 'new' })), /replaced/)
+test('ignores a workflowId left in an older configuration', async () => {
+  const env = fixture([task('1')])
+  const summary = await importAssigned({ ...env, config: { ...config, workflowId: 'single-agent-workflow' } })
+  assert.equal(summary.imported, 1)
+  assert.equal('workflowId' in env.created[0], false)
+})
+
+test('requires daemon-side routing before reading Asana tasks; a dry run never routes', async () => {
+  const legacy = fixture([task('1')], { autoRoute: 0 })
+  await assert.rejects(importAssigned(legacy), /automatic workflow routing/)
+  assert.equal(legacy.lists.length, 0)
+  assert.equal(legacy.writes.length, 0)
+  const env = fixture([task('1'), task('2')])
+  const summary = await importAssigned({ ...env, dryRun: true })
+  assert.deepEqual([summary.planned, summary.imported, summary.routed], [2, 0, 0])
+  assert.equal(env.created.length, 0)
+  assert.equal(env.writes.length, 0)
 })
 
 test('recovers from a concurrent creation or lost response only after checking the actual bound agent task', async () => {
@@ -113,10 +122,14 @@ test('recovers from a concurrent creation or lost response only after checking t
   await assert.rejects(importAssigned(missing), /Uncertain creation/)
 })
 
-test('rejects a different workflow or missing external binding after creating a task', async () => {
-  const misplaced = fixture([task('1')], { afterBind(_, __, row) { return { ...row, workflowId: 'other' } } })
-  await assert.rejects(importAssigned(misplaced), /Cannot verify the agent workflow/)
-  const unbound = fixture([task('1')], { afterBind(links, key, row) { links.delete(key); return row } })
+test('rejects a task in another project, an unknown routing outcome or a missing external binding after creation', async () => {
+  const misplaced = fixture([task('1')], { afterBind(_, __, row) { return { task: { ...row, projectId: 'other' }, routing: 'routed' } } })
+  await assert.rejects(importAssigned(misplaced), /Cannot verify the Atelier task/)
+  const unknown = fixture([task('1')], { afterBind(_, __, row) { return { task: row, routing: 'maybe' } } })
+  await assert.rejects(importAssigned(unknown), /Cannot verify the Atelier task/)
+  const legacyShape = fixture([task('1')], { afterBind(_, __, row) { return row } })
+  await assert.rejects(importAssigned(legacyShape), /Cannot verify the Atelier task/)
+  const unbound = fixture([task('1')], { afterBind(links, key, row) { links.delete(key); return { task: row, routing: 'routed' } } })
   await assert.rejects(importAssigned(unbound), /Cannot verify the Atelier binding/)
 })
 
