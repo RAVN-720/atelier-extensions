@@ -33,4 +33,6 @@ export function migrateDiskCleanup(sqlite: Database.Database): void {
     UPDATE disk_cleanup_runs SET outcome='below_threshold'
       WHERE kind='task' AND status='closed' AND outcome='nothing_freed' AND final_used_percent IS NOT NULL AND final_used_percent < 90;
   `)
+  const columns = sqlite.prepare('PRAGMA table_info(disk_cleanup_runs)').all() as Array<{ name: string }>
+  if (!columns.some(column => column.name === 'chat_wait')) sqlite.exec('ALTER TABLE disk_cleanup_runs ADD COLUMN chat_wait TEXT')
 }

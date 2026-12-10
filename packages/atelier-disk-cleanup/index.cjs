@@ -73,6 +73,8 @@ function migrateDiskCleanup(sqlite) {
     UPDATE disk_cleanup_runs SET outcome='below_threshold'
       WHERE kind='task' AND status='closed' AND outcome='nothing_freed' AND final_used_percent IS NOT NULL AND final_used_percent < 90;
   `);
+  const columns = sqlite.prepare("PRAGMA table_info(disk_cleanup_runs)").all();
+  if (!columns.some((column) => column.name === "chat_wait")) sqlite.exec("ALTER TABLE disk_cleanup_runs ADD COLUMN chat_wait TEXT");
 }
 
 // src/index.ts
@@ -98,6 +100,7 @@ var record = (r) => ({
   finishedAt: r.finished_at,
   freedBytes: r.freed_bytes,
   finalUsedPercent: r.final_used_percent,
+  chatWait: r.kind === "task" && r.status === "open" && r.chat_wait ? JSON.parse(r.chat_wait) : null,
   chatFailed: !!r.chat_failed,
   simulated: !!r.simulated
 });
@@ -152,6 +155,10 @@ function validateSimulation(value) {
   if (value !== void 0 && (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 100)) throw new TypeError("\u6A21\u64EC\u4F7F\u7528\u7387\u5FC5\u9808\u4ECB\u65BC 0 \u5230 100\u3002");
 }
 function noticeText(r) {
+  if (r.outcome === "waiting_account") {
+    const wait = r.chat_wait ? JSON.parse(r.chat_wait) : null;
+    return { title: "\u78C1\u789F\u6E05\u7406\u5728\u7B49\u53EF\u7528\u5E33\u865F", message: `\u6E05\u7406\u5C0D\u8A71\u6B63\u5728\u7B49\u5F85\u53EF\u7528\u984D\u5EA6\uFF0C\u7B49 ${wait?.accounts.join("\u3001") || "\u5E33\u865F"} \u6709\u984D\u5EA6\u5F8C\u6703\u81EA\u52D5\u7E7C\u7E8C${wait?.resumeAt != null ? `\uFF08\u7D04 ${time(wait.resumeAt)}\uFF09` : ""}\u3002` };
+  }
   return r.outcome === "cap" ? { title: "\u78C1\u789F\u6E05\u7406\u5DF2\u9054\u4ECA\u65E5\u4E0A\u9650", message: `24 \u5C0F\u6642\u5167\u5DF2\u958B 4 \u6B21\u6E05\u7406\u4EFB\u52D9\uFF0C\u4F7F\u7528\u7387\u4ECD ${Math.round(r.used_percent)}%\u3002\u66AB\u505C\u81EA\u52D5\u6E05\u7406\uFF0C\u8ACB\u67E5\u770B\u6700\u8FD1\u4E00\u6B21\u7684\u6E05\u7406\u7D50\u679C\u3002` } : { title: "\u78C1\u789F\u6E05\u7406\u6C92\u6709\u91CB\u51FA\u7A7A\u9593", message: `\u4F7F\u7528\u7387 ${Math.round(r.used_percent)}%\uFF0C\u5269 ${gb(r.available_bytes)} GB\u3002\u4E0A\u6B21\u6E05\u7406\u627E\u4E0D\u5230\u53EF\u5B89\u5168\u522A\u9664\u7684\u8CC7\u6599\uFF0C\u66AB\u4E0D\u518D\u81EA\u52D5\u958B\u6E05\u7406\u4EFB\u52D9\uFF1B\u51B7\u537B 6 \u5C0F\u6642\u5F8C\uFF0C\u4F7F\u7528\u7387\u964D\u56DE 90% \u4EE5\u4E0B\u518D\u5347\u9AD8\u3001\u6216\u518D\u5347\u9AD8 3 \u500B\u767E\u5206\u9EDE\u6642\u6703\u518D\u8A66\u3002` };
 }
 function measured(run, sample) {
@@ -249,8 +256,14 @@ function createDiskCleanupService(host) {
     const last = latestTask();
     if (!last) return null;
     const notice = sql().prepare("SELECT rowid,* FROM disk_cleanup_runs WHERE kind='notice' AND rowid>? ORDER BY rowid DESC LIMIT 1").get(last.rowid);
+    if (notice?.outcome === "waiting_account" && (last.status !== "open" || !last.chat_wait)) return null;
     if (!notice || s.last_below_at != null && s.last_below_at >= notice.triggered_at) return null;
-    return { key: `disk-cleanup:${notice.id}`, version: "v1", taskId: notice.task_id, ...noticeText(notice) };
+    return {
+      key: `disk-cleanup:${notice.id}`,
+      version: "v1",
+      taskId: notice.task_id,
+      ...noticeText(notice.outcome === "waiting_account" ? { ...notice, chat_wait: last.chat_wait } : notice)
+    };
   }
   function finish(run, sample, outcome) {
     sql().prepare(`UPDATE disk_cleanup_runs SET status='closed',outcome=?,finished_at=?,final_available_bytes=?,final_used_percent=?,freed_bytes=? WHERE id=? AND status='open'`).run(outcome, sample.at, sample.availableBytes, sample.usedPercent, measured(run, sample).freed, run.id);
@@ -326,8 +339,23 @@ function createDiskCleanupService(host) {
               sql().transaction(() => finish(open, sample, result.outcome))();
               log(result.outcome, sample, open);
             } else {
-              let updated = false;
+              let updated = false, waitChanged = false, waitCleared = false, notice2;
               sql().transaction(() => {
+                const current = sql().prepare("SELECT chat_wait FROM disk_cleanup_runs WHERE id=?").get(open.id);
+                const wait = host.chatQuotaWait?.(task.id);
+                if (wait !== void 0) {
+                  const stored = wait === null ? null : JSON.stringify(wait);
+                  if (stored !== current.chat_wait) {
+                    sql().prepare("UPDATE disk_cleanup_runs SET chat_wait=? WHERE id=?").run(stored, open.id);
+                    waitChanged = true;
+                    waitCleared = wait === null;
+                    if (!current.chat_wait && wait !== null) {
+                      notice2 = insertRun("notice", task.id, sample, "waiting_account");
+                      sql().prepare("UPDATE disk_cleanup_runs SET chat_wait=? WHERE id=?").run(stored, notice2.id);
+                      notice2.chat_wait = stored;
+                    }
+                  }
+                }
                 if (!turns?.count) sql().prepare("UPDATE disk_cleanup_runs SET baseline_available_bytes=? WHERE id=?").run(sample.availableBytes, open.id);
                 sql().prepare("UPDATE disk_cleanup_runs SET latest_at=?,latest_available_bytes=?,latest_used_percent=? WHERE id=?").run(sample.at, sample.availableBytes, sample.usedPercent, open.id);
                 if (Math.round(sample.usedPercent) !== Math.round(open.latest_used_percent ?? open.used_percent)) {
@@ -340,10 +368,13 @@ function createDiskCleanupService(host) {
                   updated = true;
                 }
               })();
-              if (updated) {
-                host.taskUpdated(task.id);
-                log("updated", sample, open);
-              }
+              if (updated || waitChanged) host.taskUpdated(task.id);
+              if (updated) log("updated", sample, open);
+              if (notice2) {
+                const text = noticeText(notice2);
+                deps.notify(record(notice2), text.title, text.message);
+                log("waiting_account", sample, notice2);
+              } else if (waitCleared) log("account_available", sample, open);
               return getDiskCleanupStatus();
             }
           }
@@ -379,7 +410,7 @@ function createDiskCleanupService(host) {
             const last = latestTask();
             let shouldOpen = !last;
             if (last) {
-              const notices = sql().prepare("SELECT rowid,* FROM disk_cleanup_runs WHERE kind='notice' AND rowid>? ORDER BY rowid DESC").all(last.rowid);
+              const notices = sql().prepare("SELECT rowid,* FROM disk_cleanup_runs WHERE kind='notice' AND outcome!='waiting_account' AND rowid>? ORDER BY rowid DESC").all(last.rowid);
               const continuous = s.last_below_at == null || s.last_below_at < last.triggered_at;
               const cooled = sample.at - (last.finished_at ?? sample.at) >= COOLDOWN_MS;
               if (last.outcome === "freed") shouldOpen = continuous || cooled;
