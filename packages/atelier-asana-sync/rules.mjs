@@ -67,10 +67,19 @@ export function normalizeRules(input, accounts, previous = []) {
   })
 }
 
+/**
+ * The part of a rule match every account reads alike: the task is open, in the
+ * rule's workspace and assigned to a chosen person. Project memberships, and
+ * so statuses, depend on which projects the reading account can see.
+ */
+export function mayMatchRule(task, rule) {
+  return Boolean(gid(task?.gid)) && task.completed === false && task.workspace?.gid === rule.workspaceGid &&
+    rule.assigneeGids.includes(task.assignee?.gid)
+}
+
 /** Rule match on Asana's own fields: any selected assignee AND any selected status. */
 export function matchesRule(task, rule) {
-  if (!gid(task?.gid) || task.completed !== false || task.workspace?.gid !== rule.workspaceGid) return false
-  if (!rule.assigneeGids.includes(task.assignee?.gid)) return false
+  if (!mayMatchRule(task, rule)) return false
   if (rule.projectGid == null) return true
   const memberships = Array.isArray(task.memberships) ? task.memberships.filter(row => row?.project?.gid === rule.projectGid) : []
   if (!memberships.length) return false
@@ -82,15 +91,18 @@ export function matchesRule(task, rule) {
  * order, that matches the task as that rule's own account read it, since
  * accounts see different project memberships. `copyOf(rule, task)` returns
  * that copy, undefined when the account cannot see the task, or null when the
- * rule's read failed this round; an unread higher rule the task appears to
- * match defers the task instead of letting a lower rule take it.
+ * rule's read failed this round. An unread higher rule the task could match
+ * defers it instead of letting a lower rule take it: `task` (read by
+ * `readerAccountId`) settles that fully for a rule on the same account, and
+ * for another account only the fields every account reads alike can rule it out.
  */
-export function ownerOf(task, rules, copyOf) {
+export function ownerOf(task, rules, copyOf, readerAccountId) {
   for (const rule of rules) {
     if (!rule.enabled) continue
     const copy = copyOf(rule, task)
     if (copy === null) {
-      if (matchesRule(task, rule)) return { deferred: true, rule }
+      const couldMatch = rule.accountId === readerAccountId ? matchesRule(task, rule) : mayMatchRule(task, rule)
+      if (couldMatch) return { deferred: true, rule }
     } else if (copy && matchesRule(copy, rule)) return { rule }
   }
   return null

@@ -162,14 +162,14 @@ export async function importRule({ rule, rules, fetched, asana, call, store, lin
   counts.eligible = candidates.length
   const parents = []
   for (const candidate of candidates) {
-    const owner = ownerOf(candidate, rules, copyOf)
+    const owner = ownerOf(candidate, rules, copyOf, rule.accountId)
     if (owner?.rule.id !== rule.id) { counts[owner?.deferred ? 'deferred' : 'claimedByHigher']++; continue }
     if (counts.imported >= rule.limit) break
     let task
     try {
       task = await asana.get(`/tasks/${candidate.gid}`, { opt_fields: taskFields })
       if (task?.gid !== candidate.gid) throw new Error('Asana returned a different task')
-      const current = ownerOf(task, rules, copyOf)
+      const current = ownerOf(task, rules, copyOf, rule.accountId)
       if (current?.rule.id !== rule.id) { counts.scopeChanged++; continue }
       const input = routeInput(task, rule)
       const snapshot = await readRelations(asana, task, rule.workspaceGid)

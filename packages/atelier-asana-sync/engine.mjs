@@ -382,7 +382,7 @@ export function createEngine({ dir, secrets, legacyToken, call, network = fetch,
     const matches = [...fetched.get(rule.id).values()].filter(task => matchesRule(task, rule))
     const linked = new Set(matches.length ? (await call('external.links', { source: SOURCE, externalIds: matches.map(task => task.gid) })).map(link => link.externalId) : [])
     const tasks = matches.map(task => {
-      const owner = ownerOf(task, ruleset, copyOf)
+      const owner = ownerOf(task, ruleset, copyOf, rule.accountId)
       const status = linked.has(task.gid) || state.ownership[task.gid] ? 'linked'
         : owner?.rule.id !== rule.id ? (owner?.deferred ? 'deferred' : 'higher') : 'new'
       const section = task.memberships?.find(row => row?.project?.gid === rule.projectGid)?.section

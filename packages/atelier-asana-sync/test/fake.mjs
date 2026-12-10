@@ -24,12 +24,14 @@ export function asanaTask(gid, assignee, section, overrides = {}) {
 /**
  * Asana behind `network`: OAuth endpoints, the read paths the sync uses and
  * completing a task. `fail(method, path)` may answer an HTTP status to inject.
+ * A token belongs to `me` as of its issue; `access` may limit a person's
+ * account (by user gid) to some projects, as Asana does.
  */
 export function fakeAsana() {
   const world = {
     me: { gid: USERS.ray, name: 'Ray', email: 'ray@example.org', workspaces: [{ gid: WORKSPACE, name: 'Work' }] },
     tasks: new Map(), dependencies: new Map(), valid: new Set(['legacy-token']), issued: 0, puts: [], revoked: [],
-    tokenRequests: [], requests: [], fail: () => undefined
+    tokenRequests: [], requests: [], fail: () => undefined, owners: new Map(), access: new Map()
   }
   const answer = (body, status = 200) => Response.json(body, { status })
   const issue = () => `access-${++world.issued}`
@@ -43,6 +45,7 @@ export function fakeAsana() {
       if (injected) return answer({ error: 'invalid_grant' }, injected)
       const accessToken = issue()
       world.valid.add(accessToken)
+      world.owners.set(accessToken, structuredClone(world.me))
       if (form.get('grant_type') === 'authorization_code') {
         if (form.get('code') !== 'good-code' || !form.get('code_verifier')) return answer({ error: 'invalid_grant' }, 400)
         const { gid, name, email } = world.me
@@ -53,17 +56,21 @@ export function fakeAsana() {
     if (url.pathname === '/-/oauth_revoke') { world.revoked.push(new URLSearchParams(init.body).get('token')); return answer({}) }
     const path = url.pathname.replace('/api/1.0', '')
     world.requests.push({ method, path, query: Object.fromEntries(url.searchParams) })
-    if (!world.valid.has(init.headers?.authorization?.replace('Bearer ', ''))) return answer({ errors: [] }, 401)
+    const token = init.headers?.authorization?.replace('Bearer ', '')
+    if (!world.valid.has(token)) return answer({ errors: [] }, 401)
+    const me = world.owners.get(token) ?? world.me
+    const sees = world.access.get(me.gid)
     const injected = world.fail(method, path, url.searchParams)
     if (injected) return answer({ errors: [] }, injected)
-    const visible = task => !task.hidden
+    const seen = task => sees ? { ...task, memberships: task.memberships.filter(row => sees.has(row.project.gid)) } : task
+    const visible = task => !task.hidden && (!sees || seen(task).memberships.length > 0)
     const query = url.searchParams
-    if (path === '/users/me') return answer({ data: world.me })
+    if (path === '/users/me') return answer({ data: me })
     if (path === '/tasks') {
       const rows = [...world.tasks.values()].filter(task => visible(task) && !task.completed && (query.get('project')
-        ? task.memberships.some(row => row.project.gid === query.get('project'))
+        ? seen(task).memberships.some(row => row.project.gid === query.get('project'))
         : task.workspace.gid === query.get('workspace') && task.assignee?.gid === query.get('assignee')))
-      return answer({ data: rows.map(row => structuredClone(row)), next_page: null })
+      return answer({ data: rows.map(row => structuredClone(seen(row))), next_page: null })
     }
     const dependencies = path.match(/^\/tasks\/(\d+)\/dependencies$/)
     if (dependencies) {
@@ -79,7 +86,7 @@ export function fakeAsana() {
         world.puts.push({ gid: task.gid, data })
         Object.assign(task, data)
       }
-      return answer({ data: structuredClone(task) })
+      return answer({ data: structuredClone(seen(task)) })
     }
     if (path === '/projects') return answer({ data: [{ gid: PROJECT, name: 'Course Ops' }, { gid: OTHER_PROJECT, name: 'Marketing' }], next_page: null })
     if (path === '/users') return answer({ data: Object.entries(userNames).map(([gid, name]) => ({ gid, name, email: `${name.toLowerCase()}@example.org` })), next_page: null })

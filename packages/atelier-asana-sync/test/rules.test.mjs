@@ -70,4 +70,17 @@ test('the first enabled rule matching its own account\'s copy owns a task; an un
   const ours = asanaTask('3', USERS.ray, SECTIONS.doing)
   assert.equal(ownerOf(ours, [higher, a], (rule, latest) => rule === higher ? theirs : latest).rule, higher)
   assert.equal(ownerOf(ours, [higher, a], (rule, latest) => rule === higher ? undefined : latest).rule, a)
+  // An unread higher rule defers the task unless rule A's copy (project 100 only) rules it out.
+  const unread = higher => (rule, latest) => rule === higher ? null : latest
+  const cases = [
+    ['same account, task outside its project', { ...b, projectGid: OTHER_PROJECT }, 'a'],
+    ['same account, task inside its scope', b, 'deferred'],
+    ['other account, memberships it may see are unknown', { ...b, accountId: 'acct-2', projectGid: OTHER_PROJECT }, 'deferred'],
+    ['other account, assignee not chosen', { ...b, accountId: 'acct-2', projectGid: OTHER_PROJECT, assigneeGids: [USERS.mina] }, 'a'],
+    ['other account, another workspace', { ...b, accountId: 'acct-2', projectGid: OTHER_PROJECT, workspaceGid: '11' }, 'a']
+  ]
+  for (const [name, higher, expected] of cases) {
+    const owner = ownerOf(ours, [higher, a], unread(higher), a.accountId)
+    assert.equal(owner?.deferred ? 'deferred' : owner?.rule === a ? 'a' : owner, expected, name)
+  }
 })

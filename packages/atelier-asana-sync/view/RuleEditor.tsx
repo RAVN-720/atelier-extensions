@@ -72,7 +72,10 @@ export function RuleEditor({ sync, accounts, saved, draft, isNew, dirty, title, 
   const sections = asana.key === asanaKey ? asana.value?.sections ?? [] : []
   const workflows = atelier.key === draft.atelierProjectId ? atelier.value?.workflows ?? [] : []
   const atelierProjects = atelier.value?.atelierProjects ?? []
-  const workspaces = account?.workspaces ?? []
+  // The account's workspaces as read now, else as of its login; the chosen one stays listed.
+  const knownWorkspaces = (asana.key.startsWith(`${draft.accountId}|`) ? asana.value?.workspaces : undefined) ?? account?.workspaces ?? []
+  const workspaces = draft.workspaceGid && !knownWorkspaces.some(row => row.gid === draft.workspaceGid)
+    ? [...knownWorkspaces, { gid: draft.workspaceGid, name: null }] : knownWorkspaces
 
   const edit = (patch: Partial<Rule>) => { setNote(null); setJustSaved(false); onChange({ ...draft, ...patch, labels: { ...draft.labels, ...patch.labels } }) }
   const labelsFor = (ids: string[], choices: Choice[], fallback: Record<string, string>) =>

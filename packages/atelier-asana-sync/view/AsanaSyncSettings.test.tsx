@@ -268,6 +268,22 @@ it('shows only the newest option answer, and keeps a saved choice the account no
   expect(within(screen.getByRole('dialog')).getByRole('checkbox', { name: /^Former member 目前無法選用/ })).toBeChecked()
 })
 
+it('offers a workspace the account joined after it connected, from the live options', async () => {
+  const { call, current } = host(view({ rules: [rule('rule-a')] }), {
+    options: input => input.accountId
+      ? { ...asanaOptions[''], workspaces: [{ gid: 'w1', name: 'Studio' }, { gid: 'w2', name: 'Marketing' }], ...(input.projectGid ? asanaOptions[input.projectGid] : {}), atelierProjects }
+      : { atelierProjects, ...(input.atelierProjectId ? { workflows: workflows[input.atelierProjectId] } : {}) }
+  })
+  mount(call)
+  await screen.findByRole('heading', { name: 'Course Ops' })
+  await choose('Asana 工作區', 'Marketing')
+  await waitFor(() => expect(call.mock.calls.some(([path, input]) => path === 'atelier-asana-sync.options' && input?.workspaceGid === 'w2')).toBe(true))
+  await choose('Asana 專案', 'Launch')
+  await pick(/^指派給/, [/^Ray/])
+  fireEvent.click(screen.getByRole('button', { name: '儲存規則' }))
+  await waitFor(() => expect(current().rules[0]).toMatchObject({ workspaceGid: 'w2', projectGid: 'p2', assigneeGids: ['u-ray'] }))
+})
+
 it('reads the last run and starts a sync on request', async () => {
   const lastRun = { at: Date.UTC(2026, 11, 9, 2, 5), trigger: 'schedule', ok: false, failure: 'jev' as const, rules: { 'rule-a': { fetched: 2, eligible: 2, imported: 1, alreadyLinked: 1, claimedByHigher: 0, deferred: 0, failed: 1, failure: 'jev' as const } },
     totals: { imported: 1 }, writeback: { completed: 2, failed: 0 } }

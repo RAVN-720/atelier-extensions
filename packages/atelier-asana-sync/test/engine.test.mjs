@@ -88,6 +88,35 @@ test('a higher rule whose read failed defers the tasks it could own', async t =>
   assert.equal(env.atelier.routes.length, 0)
 })
 
+test('a higher rule on another account whose read failed defers a task the lower account sees only in part', async t => {
+  const env = await installation(t)
+  const both = asanaTask('1', USERS.ray, SECTIONS.doing, { memberships: [
+    { project: { gid: PROJECT }, section: { gid: SECTIONS.doing } }, { project: { gid: OTHER_PROJECT }, section: { gid: '299' } }] })
+  env.asana.add(both)
+  env.asana.access.set(USERS.ray, new Set([PROJECT]))
+  const rayAccount = await env.connect()
+  env.asana.me = { ...env.asana.me, gid: USERS.mina, name: 'Mina', email: 'mina@example.org' }
+  env.asana.access.set(USERS.mina, new Set([OTHER_PROJECT]))
+  const minaAccount = await env.connect()
+  const all = { statusMode: 'all', sectionGids: [], assigneeGids: [USERS.ray] }
+  await env.engine.saveRules({ rules: [{ ...ruleA(rayAccount), ...all, name: 'Ray 的帳號' },
+    { ...ruleA(minaAccount), ...all, name: 'Mina 的帳號', projectGid: OTHER_PROJECT, atelierProjectId: 'atelier-b', workflowIds: ['wf-b1'] }] })
+  const [higher, lower] = (await env.engine.view()).rules
+  env.asana.fail = (method, path, query) => path === '/tasks' && query.get('project') === PROJECT ? 500 : undefined
+
+  const run = await env.engine.run('manual')
+  assert.equal(run.rules[higher.id].failure, 'asana')
+  assert.deepEqual([run.rules[lower.id].imported, run.rules[lower.id].deferred], [0, 1])
+  assert.equal(env.atelier.routes.length, 0)
+  const preview = await env.engine.preview({ rules: [higher, lower], index: 1 })
+  assert.deepEqual(preview.tasks.map(row => [row.gid, row.status]), [['1', 'deferred']])
+
+  env.asana.fail = () => undefined
+  await env.engine.run('manual')
+  assert.deepEqual(await owners(env.engine), { 1: higher.id })
+  assert.equal(env.atelier.taskFor('1').projectId, 'atelier-a')
+})
+
 test('Jev being unavailable stops the rule without a task, and the next run imports once', async t => {
   const env = await withRules(t, id => [ruleB(id)])
   const [b] = env.rules
