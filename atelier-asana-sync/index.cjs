@@ -70,13 +70,15 @@ function register(host) {
       const { daemonClient } = await import('./client.mjs')
       const result = await runSync({ config, call: daemonClient(process.env), stateDir, token, dryRun })
       const summary = {
-        import: counts(result.import, ['fetched', 'eligible', 'alreadyLinked', 'scopeChanged', 'planned', 'imported', 'unavailable', 'failed',
+        import: counts(result.import, ['fetched', 'eligible', 'alreadyLinked', 'scopeChanged', 'planned', 'imported', 'routed', 'unrouted', 'routingFailed', 'unavailable', 'failed',
           'relationsRead', 'blockerEdges', 'parentEdges', 'relationsUnavailable', 'overBlockerLimit', 'unresolvedBlockers', 'unresolvedParents', 'parentConflicts'])
       }
       if (!dryRun) lastScheduled = { at: Date.now(), ok: !summary.import.failed && !summary.import.parentConflicts, ...summary }
       return summary
     } catch (error) {
       const httpStatus = Number.isInteger(error?.status) && error.status >= 400 && error.status <= 599 ? error.status : null
+      // A missing daemon capability is a fixed name, safe to report: the daemon needs an update.
+      if (['trackerAsanaRelations', 'trackerAutoRoute'].includes(error?.daemonCapability)) failure = 'daemon update required: ' + error.daemonCapability
       if (!dryRun) lastScheduled = { at: Date.now(), ok: false, failure, httpStatus }
       // API response bodies and arbitrary thrown text can contain workspace data.
       if (dryRun) throw new Error('Asana dry run failed (' + failure + (httpStatus ? ', HTTP ' + httpStatus : '') + ')')
