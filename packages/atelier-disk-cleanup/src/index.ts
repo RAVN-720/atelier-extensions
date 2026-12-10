@@ -3,7 +3,7 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
-import type { ArtifactPruneSummary, DiskCleanupHost, DiskCleanupRecord, DiskCleanupStatus, DiskSample, DiskCleanupOutcome } from './host'
+import type { ArtifactPruneSummary, DiskCleanupHost, DiskCleanupChatWait, DiskCleanupRecord, DiskCleanupStatus, DiskSample, DiskCleanupOutcome } from './host'
 import { migrateDiskCleanup } from './migration'
 
 export type { ArtifactPruneSummary, DiskCleanupHost } from './host'
@@ -36,11 +36,12 @@ interface Run {
   rowid: number; id: string; kind: 'task' | 'notice'; task_id: string | null; triggered_at: number; path: string
   total_bytes: number; available_bytes: number; used_percent: number; baseline_available_bytes: number | null
   latest_used_percent: number | null; status: 'open' | 'closed'; outcome: DiskCleanupOutcome | null
-  finished_at: number | null; freed_bytes: number | null; final_used_percent: number | null; simulated: number; chat_failed?: number
+  finished_at: number | null; freed_bytes: number | null; final_used_percent: number | null; simulated: number; chat_failed?: number; chat_wait: string | null
 }
 const record = (r: Run): DiskCleanupRecord => ({ id: r.id, kind: r.kind, taskId: r.task_id, triggeredAt: r.triggered_at,
   usedPercent: r.used_percent, availableBytes: r.available_bytes, totalBytes: r.total_bytes, status: r.status,
   outcome: r.outcome, finishedAt: r.finished_at, freedBytes: r.freed_bytes, finalUsedPercent: r.final_used_percent,
+  chatWait: r.kind === 'task' && r.status === 'open' && r.chat_wait ? JSON.parse(r.chat_wait) as DiskCleanupChatWait : null,
   chatFailed: !!r.chat_failed, simulated: !!r.simulated })
 const gb = (bytes: number) => (bytes / 1e9).toFixed(1)
 const time = (at: number) => new Date(at).toLocaleString('zh-TW', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false })
@@ -88,7 +89,11 @@ export function sampleDisk(deps: Pick<DiskCleanupDeps, 'statfs' | 'path' | 'now'
 function validateSimulation(value?: number): void {
   if (value !== undefined && (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > 100)) throw new TypeError('模擬使用率必須介於 0 到 100。')
 }
-function noticeText(r: Pick<Run, 'outcome' | 'used_percent' | 'available_bytes'>): { title: string; message: string } {
+function noticeText(r: Pick<Run, 'outcome' | 'used_percent' | 'available_bytes' | 'chat_wait'>): { title: string; message: string } {
+  if (r.outcome === 'waiting_account') {
+    const wait = r.chat_wait ? JSON.parse(r.chat_wait) as DiskCleanupChatWait : null
+    return { title: '磁碟清理在等可用帳號', message: `清理對話正在等待可用額度，等 ${wait?.accounts.join('、') || '帳號'} 有額度後會自動繼續${wait?.resumeAt != null ? `（約 ${time(wait.resumeAt)}）` : ''}。` }
+  }
   return r.outcome === 'cap' ? { title: '磁碟清理已達今日上限', message: `24 小時內已開 4 次清理任務，使用率仍 ${Math.round(r.used_percent)}%。暫停自動清理，請查看最近一次的清理結果。` }
     : { title: '磁碟清理沒有釋出空間', message: `使用率 ${Math.round(r.used_percent)}%，剩 ${gb(r.available_bytes)} GB。上次清理找不到可安全刪除的資料，暫不再自動開清理任務；冷卻 6 小時後，使用率降回 90% 以下再升高、或再升高 3 個百分點時會再試。` }
 }
@@ -179,8 +184,10 @@ export function createDiskCleanupService(host: DiskCleanupHost) {
     const last = latestTask()
     if (!last) return null
     const notice = sql().prepare("SELECT rowid,* FROM disk_cleanup_runs WHERE kind='notice' AND rowid>? ORDER BY rowid DESC LIMIT 1").get(last.rowid) as Run | undefined
+    if (notice?.outcome === 'waiting_account' && (last.status !== 'open' || !last.chat_wait)) return null
     if (!notice || (s.last_below_at != null && s.last_below_at >= notice.triggered_at)) return null
-    return { key: `disk-cleanup:${notice.id}`, version: 'v1', taskId: notice.task_id, ...noticeText(notice) }
+    return { key: `disk-cleanup:${notice.id}`, version: 'v1', taskId: notice.task_id,
+      ...noticeText(notice.outcome === 'waiting_account' ? { ...notice, chat_wait: last.chat_wait } : notice) }
   }
   function finish(run: Run, sample: DiskSample, outcome: DiskCleanupOutcome): void {
     sql().prepare(`UPDATE disk_cleanup_runs SET status='closed',outcome=?,finished_at=?,final_available_bytes=?,final_used_percent=?,freed_bytes=? WHERE id=? AND status='open'`)
@@ -240,8 +247,23 @@ export function createDiskCleanupService(host: DiskCleanupHost) {
               sql().transaction(() => finish(open, sample, result.outcome))()
               log(result.outcome, sample, open)
             } else {
-              let updated = false
+              let updated = false, waitChanged = false, waitCleared = false, notice: Run | undefined
               sql().transaction(() => {
+                const current = sql().prepare('SELECT chat_wait FROM disk_cleanup_runs WHERE id=?').get(open.id) as Pick<Run, 'chat_wait'>
+                const wait = host.chatQuotaWait?.(task.id)
+                if (wait !== undefined) {
+                  const stored = wait === null ? null : JSON.stringify(wait)
+                  if (stored !== current.chat_wait) {
+                    sql().prepare('UPDATE disk_cleanup_runs SET chat_wait=? WHERE id=?').run(stored, open.id)
+                    waitChanged = true
+                    waitCleared = wait === null
+                    if (!current.chat_wait && wait !== null) {
+                      notice = insertRun('notice', task.id, sample, 'waiting_account')
+                      sql().prepare('UPDATE disk_cleanup_runs SET chat_wait=? WHERE id=?').run(stored, notice.id)
+                      notice.chat_wait = stored
+                    }
+                  }
+                }
                 // Keep the latest pre-execution reading; never credit space freed before dispatch.
                 if (!turns?.count) sql().prepare('UPDATE disk_cleanup_runs SET baseline_available_bytes=? WHERE id=?').run(sample.availableBytes, open.id)
                 sql().prepare('UPDATE disk_cleanup_runs SET latest_at=?,latest_available_bytes=?,latest_used_percent=? WHERE id=?').run(sample.at, sample.availableBytes, sample.usedPercent, open.id)
@@ -255,7 +277,10 @@ export function createDiskCleanupService(host: DiskCleanupHost) {
                   updated = true
                 }
               })()
-              if (updated) { host.taskUpdated(task.id); log('updated', sample, open) }
+              if (updated || waitChanged) host.taskUpdated(task.id)
+              if (updated) log('updated', sample, open)
+              if (notice) { const text = noticeText(notice); deps.notify(record(notice), text.title, text.message); log('waiting_account', sample, notice) }
+              else if (waitCleared) log('account_available', sample, open)
               return getDiskCleanupStatus()
             }
           }
@@ -286,7 +311,7 @@ export function createDiskCleanupService(host: DiskCleanupHost) {
           const last = latestTask()
           let shouldOpen = !last
           if (last) {
-            const notices = sql().prepare("SELECT rowid,* FROM disk_cleanup_runs WHERE kind='notice' AND rowid>? ORDER BY rowid DESC").all(last.rowid) as Run[]
+            const notices = sql().prepare("SELECT rowid,* FROM disk_cleanup_runs WHERE kind='notice' AND outcome!='waiting_account' AND rowid>? ORDER BY rowid DESC").all(last.rowid) as Run[]
             // Dips during an open run also break the episode; using finish time loses them.
             const continuous = s.last_below_at == null || s.last_below_at < last.triggered_at
             const cooled = sample.at - (last.finished_at ?? sample.at) >= COOLDOWN_MS

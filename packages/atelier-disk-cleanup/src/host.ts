@@ -7,7 +7,13 @@ export interface DiskSample {
   simulated?: boolean
 }
 
-export type DiskCleanupOutcome = 'freed' | 'below_threshold' | 'nothing_freed' | 'canceled' | 'deleted' | 'cap'
+export type DiskCleanupOutcome = 'freed' | 'below_threshold' | 'nothing_freed' | 'canceled' | 'deleted' | 'cap' | 'waiting_account'
+
+export interface DiskCleanupChatWait {
+  since: number
+  accounts: string[]
+  resumeAt: number | null
+}
 
 export interface DiskCleanupRecord {
   id: string
@@ -22,6 +28,7 @@ export interface DiskCleanupRecord {
   finishedAt: number | null
   freedBytes: number | null
   finalUsedPercent: number | null
+  chatWait: DiskCleanupChatWait | null
   chatFailed: boolean
   simulated: boolean
 }
@@ -54,6 +61,8 @@ export interface DiskCleanupHost {
   scheduleTask(id: string, title: string): void
   closeTask(id: string, summary: string): void
   taskUpdated(id: string): void
+  /** undefined keeps the last known wait; null clears it. */
+  chatQuotaWait?(taskId: string): DiskCleanupChatWait | null | undefined
   hasPendingChatMessages(conversationId: string): boolean
   notify(record: DiskCleanupRecord, title: string, message: string): void
   pruneWorktrees(): Promise<ArtifactPruneSummary | null>

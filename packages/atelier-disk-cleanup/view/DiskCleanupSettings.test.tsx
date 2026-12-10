@@ -28,6 +28,8 @@ const diskStatus = (): DiskCleanupStatus => ({
   lastSample: { at: 1793678700000, path: '/data', totalBytes: 500e9, availableBytes: 35e9, usedPercent: 93 },
   records: [
     { id: 'open', taskId: 'task-open', kind: 'task', status: 'open', outcome: null, freedBytes: null, chatFailed: false },
+    { id: 'waiting', taskId: 'task-waiting', kind: 'task', status: 'open', outcome: null, freedBytes: null, chatFailed: true, chatWait: { since: 1793678700000, accounts: ['Claude'], resumeAt: null } },
+    { id: 'wait-notice', taskId: 'task-waiting', kind: 'notice', status: 'closed', outcome: 'waiting_account', freedBytes: null, chatFailed: false },
     { id: 'freed', taskId: 'task-freed', kind: 'task', status: 'closed', outcome: 'freed', freedBytes: 22.4e9, chatFailed: false },
     { id: 'below', taskId: 'task-below', kind: 'task', status: 'closed', outcome: 'below_threshold', freedBytes: -0.55e9, finalUsedPercent: 81.5, chatFailed: false },
     { id: 'nothing', taskId: 'task-nothing', kind: 'task', status: 'closed', outcome: 'nothing_freed', freedBytes: 0, chatFailed: false },
@@ -35,7 +37,7 @@ const diskStatus = (): DiskCleanupStatus => ({
     { id: 'cap', taskId: null, kind: 'notice', status: 'closed', outcome: 'cap', freedBytes: null, chatFailed: false },
     { id: 'canceled', taskId: 'task-canceled', kind: 'task', status: 'closed', outcome: 'canceled', freedBytes: null, chatFailed: false },
     { id: 'deleted', taskId: null, kind: 'task', status: 'closed', outcome: 'deleted', freedBytes: null, chatFailed: false }
-  ].map(record => ({ triggeredAt: 1793678700000, usedPercent: 93, availableBytes: 35e9, totalBytes: 500e9, finishedAt: null, finalUsedPercent: null, simulated: false, ...record })) as DiskCleanupRecord[]
+  ].map(record => ({ triggeredAt: 1793678700000, usedPercent: 93, availableBytes: 35e9, totalBytes: 500e9, finishedAt: null, finalUsedPercent: null, simulated: false, chatWait: null, ...record })) as DiskCleanupRecord[]
 })
 it('shows disk cleanup readings, all results, and opens the selected task', async () => {
   const { emit, call } = mount(vi.fn(async () => diskStatus()))
@@ -45,6 +47,10 @@ it('shows disk cleanup readings, all results, and opens the selected task', asyn
   for (const text of ['進行中', '釋出 22.4 GB', '使用率降到 82%', '沒有釋出空間', '已取消', '已刪除']) expect(screen.getByText(new RegExp(` · ${text}$`))).toBeInTheDocument()
   expect(screen.getByText('已通知：清理沒有釋出空間')).toBeInTheDocument()
   expect(screen.getByText('已通知：今日次數已滿')).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: / · 在等可用帳號$/ }))
+  expect(emit).toHaveBeenCalledWith('openTask', 'task-waiting')
+  fireEvent.click(screen.getByRole('button', { name: /已通知：在等可用帳號/ }))
+  expect(emit).toHaveBeenLastCalledWith('openTask', 'task-waiting')
   fireEvent.click(screen.getByRole('button', { name: /釋出 22.4 GB/ }))
   expect(emit).toHaveBeenCalledWith('openTask', 'task-freed')
 })

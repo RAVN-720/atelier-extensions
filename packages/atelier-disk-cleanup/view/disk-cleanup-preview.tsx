@@ -8,7 +8,7 @@ import { DiskCleanupSettings } from './DiskCleanupSettings'
 const at = Date.UTC(2026, 10, 3, 6, 5)
 const row: DiskCleanupRecord = { id: 'open', kind: 'task', taskId: 'cleanup-open', triggeredAt: at, usedPercent: 93,
   availableBytes: 35e9, totalBytes: 500e9, status: 'open', outcome: null, finishedAt: null,
-  freedBytes: null, finalUsedPercent: null, chatFailed: false, simulated: false }
+  freedBytes: null, finalUsedPercent: null, chatWait: null, chatFailed: false, simulated: false }
 let status: DiskCleanupStatus = { enabled: true, thresholdPercent: 90,
   lastSample: { at, path: '/preview', totalBytes: 500e9, availableBytes: 35e9, usedPercent: 93 },
   records: [row,

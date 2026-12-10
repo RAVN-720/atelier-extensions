@@ -9,8 +9,8 @@ import { initDb, getDb } from '@atelier-main/db'
 import { tasks } from '@atelier-main/db/schema'
 import { taskChatDispatch } from '@atelier-main/task-chat'
 import { pendingTaskPriorities } from '@atelier-main/task-start'
-import { diskCleanupHost } from '@atelier-main/disk-cleanup'
-import { createDiskCleanupService, sampleDisk, COOLDOWN_MS, SETTLE_GRACE_MS, PRUNE_INTERVAL_MS, SKILL_PATH, type ArtifactPruneSummary, type DiskCleanupDeps } from '../src'
+import { diskCleanupHost, hostAgentDiskCleanupHost, syncHostDiskCleanup } from '@atelier-main/disk-cleanup'
+import { createDiskCleanupService, sampleDisk, COOLDOWN_MS, SETTLE_GRACE_MS, PRUNE_INTERVAL_MS, SKILL_PATH, type ArtifactPruneSummary, type DiskCleanupDeps, type DiskCleanupHost } from '../src'
 import { migrateDiskCleanup } from '../src/migration'
 
 const { createMonitor: createDiskCleanupMonitor, status: getDiskCleanupStatus, saveSettings: saveDiskCleanupSettings,
@@ -104,6 +104,80 @@ it.each(settleHolds)('keeps cleanup open while it has %s and closes it once rele
   await tick()
   expect(task(id).status).toBe('done'); expect(taskRuns()[0].status).toBe('closed')
 })
+it.each(['unknown after restart', 'older host without the hook'] as const)('preserves an account wait with %s and clears it when quota returns', async mode => {
+  let wait: ReturnType<NonNullable<DiskCleanupHost['chatQuotaWait']>> = null
+  let service = createDiskCleanupService({ ...diskCleanupHost, chatQuotaWait: () => wait })
+  tick = service.createMonitor(deps())
+  await tick(); const id = open().taskId!
+  chat(null)
+  expect(open().chatWait).toBeNull()
+  wait = { since: now - 1000, accounts: ['Claude 工作帳號', 'Codex 工作帳號'], resumeAt: now + 3_600_000 }
+  const firstWait = wait
+  await tick(); now += 100; await tick()
+  expect(open()).toMatchObject({ taskId: id, status: 'open', chatWait: firstWait })
+  expect(taskRuns()).toHaveLength(1)
+  expect(status().records.filter(row => row.outcome === 'waiting_account')).toHaveLength(1)
+  expect(notify).toHaveBeenCalledTimes(1)
+  expect(service.attention()).toMatchObject({ taskId: id })
+  wait = undefined
+  service = createDiskCleanupService({ ...diskCleanupHost, chatQuotaWait: mode === 'older host without the hook' ? undefined : () => wait })
+  tick = service.createMonitor(deps()); await tick()
+  expect(open().chatWait).toEqual(firstWait)
+  expect(notify).toHaveBeenCalledTimes(1)
+  service = createDiskCleanupService({ ...diskCleanupHost, chatQuotaWait: () => wait })
+  tick = service.createMonitor(deps())
+  for (const updated of [
+    { ...firstWait, resumeAt: firstWait.resumeAt! + 1000 },
+    { ...firstWait, accounts: ['另一個工作帳號'] },
+    { ...firstWait, since: now }
+  ]) {
+    wait = updated
+    await tick()
+    expect(open().chatWait).toEqual(updated)
+    expect(notify).toHaveBeenCalledTimes(1)
+    expect(status().records.filter(row => row.outcome === 'waiting_account')).toHaveLength(1)
+  }
+  wait = null
+  await tick()
+  expect(open()).toMatchObject({ status: 'open', chatWait: null })
+  expect(service.attention()).toBeNull()
+  expect(notify).toHaveBeenCalledTimes(1)
+  expect(status().records.filter(row => row.outcome === 'waiting_account')).toHaveLength(1)
+  wait = { ...firstWait, since: now, resumeAt: null }
+  await Promise.all([tick(), service.createMonitor(deps())()])
+  expect(open().chatWait).toEqual(wait)
+  expect(notify).toHaveBeenCalledTimes(2)
+  expect(status().records.filter(row => row.outcome === 'waiting_account')).toHaveLength(2)
+  sql().prepare("UPDATE tasks SET status='canceled' WHERE id=?").run(id)
+  used = 80; await tick()
+  expect(taskRuns().find(row => row.taskId === id)).toMatchObject({ status: 'closed', outcome: 'canceled', chatWait: null })
+  expect(service.attention()).toBeNull()
+})
+
+it.each(['waiting_account', 'in_progress'] as const)('applies a received %s update on the next sample after recreating the worker monitor', async receivedStatus => {
+  let service = createDiskCleanupService(hostAgentDiskCleanupHost)
+  tick = service.createMonitor(deps())
+  await tick(); const id = open().taskId!
+  chat(null)
+  const chatWait = { since: now, accounts: ['工作帳號'], resumeAt: now + 1000 }
+  if (receivedStatus === 'in_progress') {
+    await syncHostDiskCleanup({ tasks: [{ id, status: 'waiting_account', chatWait }] })
+    await tick()
+    expect(open().chatWait).toEqual(chatWait)
+  }
+  await syncHostDiskCleanup({ tasks: [{ id, status: receivedStatus, chatWait }] })
+  // The sync is acknowledged before the monitor consumes the state. A new monitor must still see it.
+  service = createDiskCleanupService(hostAgentDiskCleanupHost)
+  tick = service.createMonitor(deps())
+  await tick()
+  expect(open()).toMatchObject({ taskId: id, status: 'open', chatWait: receivedStatus === 'waiting_account' ? chatWait : null })
+  await syncHostDiskCleanup({ tasks: [{ id, status: receivedStatus, chatWait }] })
+  await tick()
+  expect(notify).toHaveBeenCalledTimes(1)
+  if (receivedStatus === 'waiting_account') expect(service.attention()).toMatchObject({ taskId: id })
+  else expect(service.attention()).toBeNull()
+  expect(status().records.filter(row => row.outcome === 'waiting_account')).toHaveLength(1)
+})
 it.each([
   [96, 93, 'freed', 30_000_000_000],
   [81, 81.5, 'below_threshold', -5_000_000_000]
@@ -127,6 +201,20 @@ it('notifies once on nothing freed across monitor restarts, hides it while disab
   used = 85; await tick(); expect(diskCleanupAttention()).toBeNull()
   used = 92; now += COOLDOWN_MS; await tick(); expect(taskRuns()).toHaveLength(2)
   expect(diskCleanupAttention()).toBeNull()
+})
+it('keeps the cooldown measured from closure when the task previously waited for an account', async () => {
+  const wait = { since: now, accounts: ['Claude'], resumeAt: null }
+  const service = createDiskCleanupService({ ...diskCleanupHost, chatQuotaWait: () => wait })
+  tick = service.createMonitor(deps())
+  await tick(); const id = open().taskId!
+  chat(null); await tick()
+  now += COOLDOWN_MS
+  sql().prepare("UPDATE tasks SET status='canceled' WHERE id=?").run(id)
+  await tick()
+  used += 3; await tick()
+  expect(taskRuns()).toHaveLength(1)
+  now += COOLDOWN_MS; await tick()
+  expect(taskRuns()).toHaveLength(2)
 })
 it('caps four tasks per rolling day and records only one cap notification', async () => {
   used = 99; await tick()
