@@ -9,7 +9,7 @@ import { initDb, getDb } from '@atelier-main/db'
 import { tasks } from '@atelier-main/db/schema'
 import { taskChatDispatch } from '@atelier-main/task-chat'
 import { pendingTaskPriorities } from '@atelier-main/task-start'
-import { diskCleanupHost } from '@atelier-main/disk-cleanup'
+import { diskCleanupHost, hostAgentDiskCleanupHost, syncHostDiskCleanup } from '@atelier-main/disk-cleanup'
 import { createDiskCleanupService, sampleDisk, COOLDOWN_MS, SETTLE_GRACE_MS, PRUNE_INTERVAL_MS, SKILL_PATH, type ArtifactPruneSummary, type DiskCleanupDeps, type DiskCleanupHost } from '../src'
 import { migrateDiskCleanup } from '../src/migration'
 
@@ -124,11 +124,19 @@ it.each(['unknown after restart', 'older host without the hook'] as const)('pres
   tick = service.createMonitor(deps()); await tick()
   expect(open().chatWait).toEqual(firstWait)
   expect(notify).toHaveBeenCalledTimes(1)
-  wait = { ...firstWait, resumeAt: firstWait.resumeAt! + 1000 }
   service = createDiskCleanupService({ ...diskCleanupHost, chatQuotaWait: () => wait })
-  tick = service.createMonitor(deps()); await tick()
-  expect(open().chatWait).toEqual(wait)
-  expect(notify).toHaveBeenCalledTimes(1)
+  tick = service.createMonitor(deps())
+  for (const updated of [
+    { ...firstWait, resumeAt: firstWait.resumeAt! + 1000 },
+    { ...firstWait, accounts: ['另一個工作帳號'] },
+    { ...firstWait, since: now }
+  ]) {
+    wait = updated
+    await tick()
+    expect(open().chatWait).toEqual(updated)
+    expect(notify).toHaveBeenCalledTimes(1)
+    expect(status().records.filter(row => row.outcome === 'waiting_account')).toHaveLength(1)
+  }
   wait = null
   await tick()
   expect(open()).toMatchObject({ status: 'open', chatWait: null })
@@ -144,6 +152,31 @@ it.each(['unknown after restart', 'older host without the hook'] as const)('pres
   used = 80; await tick()
   expect(taskRuns().find(row => row.taskId === id)).toMatchObject({ status: 'closed', outcome: 'canceled', chatWait: null })
   expect(service.attention()).toBeNull()
+})
+
+it.each(['waiting_account', 'in_progress'] as const)('applies a received %s update on the next sample after recreating the worker monitor', async receivedStatus => {
+  let service = createDiskCleanupService(hostAgentDiskCleanupHost)
+  tick = service.createMonitor(deps())
+  await tick(); const id = open().taskId!
+  chat(null)
+  const chatWait = { since: now, accounts: ['工作帳號'], resumeAt: now + 1000 }
+  if (receivedStatus === 'in_progress') {
+    await syncHostDiskCleanup({ tasks: [{ id, status: 'waiting_account', chatWait }] })
+    await tick()
+    expect(open().chatWait).toEqual(chatWait)
+  }
+  await syncHostDiskCleanup({ tasks: [{ id, status: receivedStatus, chatWait }] })
+  // The sync is acknowledged before the monitor consumes the state. A new monitor must still see it.
+  service = createDiskCleanupService(hostAgentDiskCleanupHost)
+  tick = service.createMonitor(deps())
+  await tick()
+  expect(open()).toMatchObject({ taskId: id, status: 'open', chatWait: receivedStatus === 'waiting_account' ? chatWait : null })
+  await syncHostDiskCleanup({ tasks: [{ id, status: receivedStatus, chatWait }] })
+  await tick()
+  expect(notify).toHaveBeenCalledTimes(1)
+  if (receivedStatus === 'waiting_account') expect(service.attention()).toMatchObject({ taskId: id })
+  else expect(service.attention()).toBeNull()
+  expect(status().records.filter(row => row.outcome === 'waiting_account')).toHaveLength(1)
 })
 it.each([
   [96, 93, 'freed', 30_000_000_000],
