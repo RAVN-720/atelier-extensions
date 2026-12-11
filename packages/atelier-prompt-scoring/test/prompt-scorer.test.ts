@@ -5,7 +5,7 @@ import { basename, join } from 'node:path'
 import { CALIBRATION_FIXTURES, calibrationCorpus, calibrationExpectations, runCalibration } from '../src/prompt-calibration'
 import { hashText, sectionHash, normalizeUnit, runBundles, splitUnits, unitsOf, type Corpus, type CorpusBlock, type StageNodeRun } from '../src/prompt-corpus'
 import {
-  buildRequest, clarityQuestion, clarityQuestions, roleOnly, ROUTING_CLARITY, routingClarityQuestion, candidatePairs, CURRENT_PLACEMENT, estimateTokens, layerCriteria, memoryTokenLimit, pairQuestion, parseConfirmReply, PROMPT_SCORE_LIMITS, QUESTIONS, repoPointerChecks, rulesLost, snapshotRules, scoreCorpus, unitClarity,
+  sourceKey, originOf, heldRules, brokenPointers, pointerPaths, buildRequest, clarityQuestion, clarityQuestions, roleOnly, ROUTING_CLARITY, routingClarityQuestion, candidatePairs, CURRENT_PLACEMENT, estimateTokens, layerCriteria, memoryTokenLimit, pairQuestion, parseConfirmReply, PROMPT_SCORE_LIMITS, QUESTIONS, repoPointerChecks, rulesLost, snapshotRules, scoreCorpus, unitClarity,
   type ConfirmJudge, type JudgementCache, type PointerChecks, type QuestionKind, type ScoreInput
 } from '../src/prompt-scorer'
 import type { Decide } from '../src/contracts'
@@ -603,6 +603,8 @@ describe('deterministic checks', () => {
     { name: 'reworded or moved', old: 'Data reads show skeletons only; keep confirmed content visible during refresh.', source: 'old:2', blocks: calibrationCorpus().blocks, lost: false },
     { name: 'vanished', old: 'Wait for every subagent and background command you started to finish before ending your turn.', source: 'old:1', blocks: calibrationCorpus().blocks, lost: true },
     { name: 'two parts in one file', blocks: [sourceBlock(file, halves)], lost: false },
+    { name: 'legacy global file gains a worker prefix', blocks: [sourceBlock(`Mac mini:${file}`, halves)], lost: false },
+    { name: 'worker renamed', source: `Old worker:${file}:3`, blocks: [sourceBlock(`New worker:${file}`, halves)], lost: false },
     { name: 'two parts in one DB column', source: 'db:workflow_nodes/n.goal', blocks: [sourceBlock('db:workflow_nodes/n.goal', halves)], lost: false },
     { name: 'three parts in one file', old: thirds.join(' '), blocks: [sourceBlock(file, thirds)], lost: false },
     { name: 'does not combine different code constants', source: 'src/main/agent-instructions.ts#CORE', blocks: [sourceBlock('src/main/agent-instructions.ts', [halves[0]]), sourceBlock('src/main/agent-instructions.ts#STAGE', [halves[1]])], lost: true },
@@ -972,5 +974,38 @@ describe('section scoring and preservation', () => {
     const pending = await scoreCorpus(input({ corpus, decide: null, confirm: null }))
     expect(pending.stats.pendingContradictionQuestions).toBeGreaterThan(0)
     expect(pending.scores.contradiction).toBeNull()
+  })
+})
+
+
+describe('source availability and worker pointers', () => {
+  it.each([
+    ['AGENTS.md:12', 'AGENTS.md', 'repo'], ['apps/mobile/AGENTS.md:5', 'apps/mobile/AGENTS.md', 'repo'],
+    ['docs/recovery.md#Checks', 'docs/recovery.md', 'repo'], ['~/.codex/AGENTS.md:3', '~/.codex/AGENTS.md', 'global'],
+    ['Mac mini:~/.claude/CLAUDE.md:8', '~/.claude/CLAUDE.md', 'global'],
+    ['src/main/agent-instructions.ts#CORE', 'src/main/agent-instructions.ts', null], ['db:projects/p.instructions', 'db:projects/p.instructions', null],
+    ['extension:fixture/rules.md', 'extension:fixture/rules.md', null], ['project:rules.md', 'project:rules.md', null]
+  ])('classifies legacy and current snapshot source %s', (source, key, origin) => {
+    expect(sourceKey(source)).toBe(key)
+    expect(originOf(source)).toBe(origin)
+  })
+
+  it('pointer unavailability holds no rules and file-level unavailability holds only its source', () => {
+    const previous = ['docs/a.md:1', 'Mac mini:~/.codex/AGENTS.md:3', '~/.claude/CLAUDE.md:1', 'db:projects/p.instructions'].map(s => ({ s, h: s, t: s }))
+    expect(heldRules(previous, [{ key: 'pointers', label: 'paths', reason: 'offline' }])).toEqual({ held: [], compared: previous })
+    expect(heldRules(previous, [{ key: 'global', label: 'global', reason: 'too_large', sources: ['~/.codex/AGENTS.md'] }])).toEqual({ held: [previous[1]], compared: [previous[0], previous[2], previous[3]] })
+    expect(heldRules(null, [{ key: 'repo', label: 'repo', reason: 'offline' }])).toEqual({ held: [], compared: null })
+  })
+
+  it('checks paths per unit and strips the host for an older pointer host', () => {
+    const block: CorpusBlock = { ...GLOBAL_BLOCK, id: 'global', label: 'global', source: 'Mac mini:~/.codex/AGENTS.md', file: 'Mac mini:~/.codex/AGENTS.md', text: '- Read `docs/sources.md` before writing the report.' }
+    const unit = unitsOf([block])[0]
+    expect(pointerPaths(unit)).toEqual(['docs/sources.md'])
+    const existsFor = vi.fn(() => true), exists = vi.fn(() => false)
+    expect(brokenPointers(unit, { ...noPointers, exists, existsFor })).toEqual([])
+    expect(existsFor).toHaveBeenCalledWith('docs/sources.md', unit)
+    expect(exists).not.toHaveBeenCalled()
+    expect(brokenPointers(unit, { ...noPointers, exists })).toEqual(['docs/sources.md'])
+    expect(exists).toHaveBeenCalledWith('docs/sources.md', '~/.codex/AGENTS.md')
   })
 })

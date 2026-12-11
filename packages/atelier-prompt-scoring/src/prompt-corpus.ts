@@ -93,7 +93,12 @@ export interface CorpusUnit {
 export interface StageNodeRun { workflow: string; node: string; projects?: readonly string[]; notes: string[] }
 /** The blocks one run receives together (block ids); contradictions are searched within these. */
 export interface RunBundle { id: string; kind: RunKind; project: string | null; blocks: string[] }
-export interface Corpus { blocks: CorpusBlock[]; units: CorpusUnit[]; globalHashes: Record<string, string>; bundles: RunBundle[] }
+export interface UnavailableSource {
+  key: 'repo' | 'global' | 'pointers'; label: string; reason: string; host?: string
+  /** Omitted for a whole origin; otherwise the source files whose rules must be held. */
+  sources?: string[]
+}
+export interface Corpus { unavailable?: UnavailableSource[]; blocks: CorpusBlock[]; units: CorpusUnit[]; globalHashes: Record<string, string>; bundles: RunBundle[] }
 
 export const hashText = (text: string) => createHash('sha256').update(text).digest('hex').slice(0, 24)
 export const sectionHash = (text: string, heading: string) => hashText(heading ? `${heading}\n${text}` : text)

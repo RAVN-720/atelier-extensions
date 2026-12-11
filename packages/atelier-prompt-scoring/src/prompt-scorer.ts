@@ -1,6 +1,6 @@
 import { homedir } from 'node:os'
 import { dirname, join, normalize as normalizePath } from 'node:path'
-import { hashText, itemText, normalizeUnit, splitUnits, SECTION_CHAR_BUDGET, PLACEMENT_LAYER, PROJECT_DESCRIPTION_BLOCK, sameRun, type BlockKind, type Corpus, type CorpusBlock, type CorpusUnit, type Placement } from './prompt-corpus'
+import { hashText, itemText, normalizeUnit, splitUnits, SECTION_CHAR_BUDGET, PLACEMENT_LAYER, PROJECT_DESCRIPTION_BLOCK, sameRun, type BlockKind, type Corpus, type CorpusBlock, type CorpusUnit, type Placement, type UnavailableSource } from './prompt-corpus'
 import type { Decide } from './contracts'
 import { lastJsonValue } from './model-json'
 const WORKFLOW_PROMPT_BUDGETS = { workflow_prompt: 1500, skill: 6000 } as const
@@ -163,7 +163,7 @@ export const VERDICT_VERSIONS: Record<CacheKind, string> = {
 }
 
 export interface Finding {
-  dimension: PromptDimension | 'rules_lost'
+  dimension: PromptDimension | 'rules_lost' | 'source_unavailable'
   source: string; quote: string
   other?: { source: string; quote: string }
   target?: string; fix: string
@@ -177,7 +177,7 @@ export interface ConfirmPair { id: string; a: string; b: string }
 export interface ConfirmVerdict { verdict: 'contradicts' | 'compatible'; step: string }
 /** Judges a batch; a pair missing from the result stays unconfirmed (declined, failed or unparsed). */
 export type ConfirmJudge = (pairs: ConfirmPair[]) => Promise<Record<string, ConfirmVerdict>>
-export interface PointerChecks { exists(path: string, fromFile: string | null): boolean; npmScript(name: string): boolean; procedures: ReadonlySet<string> | null }
+export interface PointerChecks { existsFor?(path: string, unit: CorpusUnit): boolean; exists(path: string, fromFile: string | null): boolean; npmScript(name: string): boolean; procedures: ReadonlySet<string> | null }
 
 export interface ScoreInput {
   corpus: Corpus
@@ -197,7 +197,7 @@ export interface ScoreInput {
  * judge, and the second judge's calls this pass.
  */
 export interface SearchStats { pendingContradictionQuestions: number; unjudgeableSearches: number; tokenLimit: number; pendingConfirmations: number; confirmCalls: number }
-export interface ScoreResult { scores: PromptScores; findings: Finding[]; partial: boolean; requests: number; pending: number; rulesLost: number; stats: SearchStats }
+export interface ScoreResult { scores: PromptScores; findings: Finding[]; partial: boolean; requests: number; pending: number; rulesLost: number; held: RuleSnapshot[]; stats: SearchStats }
 
 const clip = (text: string, limit: number) => text.length > limit ? `${text.slice(0, limit)}…` : text
 const clamp = (value: number) => Math.max(0, Math.min(100, Math.round(value)))
@@ -293,24 +293,29 @@ const DELIMITED_DOC_PATH = /`((?:~\/|\/)[^`\n]*?\.md)(?:#[^`\n]*)?`|<((?:~\/|\/)
 /** A short unit naming an existing doc is already the on-demand form: a one-line pointer. */
 function pointsToDoc(unit: CorpusUnit, pointers: PointerChecks): boolean {
   if (longText(unit.text)) return false
-  const file = unit.files.find(Boolean) ?? null
+  const file = unit.files.find(Boolean)?.replace(/^[^:\n]+:(?=~\/)/, '') ?? null
   const paths = [
     ...[...unit.text.matchAll(DOC_PATH)].map(match => match[1]),
     ...[...unit.text.matchAll(DELIMITED_DOC_PATH)].map(match => match[1] ?? match[2])
   ]
-  return paths.some(path => pointers.exists(path, file))
+  return paths.some(path => pointers.existsFor ? pointers.existsFor(path, unit) : pointers.exists(path, file))
 }
 
-/** Paths, npm scripts and procedures a unit names that do not exist. */
-export function brokenPointers(unit: CorpusUnit, pointers: PointerChecks): string[] {
-  const broken: string[] = [], file = unit.files.find(Boolean) ?? null
+/** File paths named in a unit, independent of the host that checks them. */
+export function pointerPaths(unit: CorpusUnit): string[] {
   const paths = new Set<string>()
   for (const match of unit.text.matchAll(/(?<!!)\[[^\]]*\]\(([^)\s#<$]+)(?:#[^)]*)?\)/g)) if (!/^[a-z]+:/i.test(match[1]) && !match[1].startsWith('/')) paths.add(match[1])
   for (const match of unit.text.matchAll(/`([^`\n]+)`/g)) {
     const token = match[1].replace(/[),.;:]+$/, '')
     if (/^(?:~\/|\.{1,2}\/)?(?:docs|src|scripts|apps|references|\.config)\/[\w./-]*[\w-]\.(?:md|ts|tsx|mjs|js|json|sh|ya?ml)$/.test(token) || /^~\/[^`\n]+\.(?:md|json|sh)$/.test(token)) paths.add(token)
   }
-  for (const path of paths) if (!pointers.exists(path, file)) broken.push(path)
+  return [...paths]
+}
+
+/** Paths, npm scripts and procedures a unit names that do not exist. */
+export function brokenPointers(unit: CorpusUnit, pointers: PointerChecks): string[] {
+  const broken: string[] = [], file = unit.files.find(Boolean)?.replace(/^[^:\n]+:(?=~\/)/, '') ?? null
+  for (const path of pointerPaths(unit)) if (!(pointers.existsFor ? pointers.existsFor(path, unit) : pointers.exists(path, file))) broken.push(path)
   const repoCode = unit.layer === 'system' || unit.sources.some(source => /^(?:docs\/|AGENTS\.md|DESIGN\.md|apps\/|src\/)/.test(source))
   if (repoCode) for (const match of unit.text.matchAll(/npm run(?: -s)? ([\w:.-]+)/g)) if (!pointers.npmScript(match[1])) broken.push(`npm run ${match[1]}`)
   if (pointers.procedures) {
@@ -815,10 +820,14 @@ export async function scoreCorpus(input: ScoreInput): Promise<ScoreResult> {
   const weight = weighted.reduce((sum, dimension) => sum + DIMENSION_WEIGHTS[dimension], 0)
   scores.score = weight ? clamp(weighted.reduce((sum, dimension) => sum + DIMENSION_WEIGHTS[dimension] * (scores[dimension] as number), 0) / weight) : null
 
-  const lost = rulesLost(input.previous?.units ?? null, corpus.units)
+  const { held, compared } = heldRules(input.previous?.units ?? null, corpus.unavailable)
+  const lost = rulesLost(compared, corpus.units)
   findings.push(...lost)
+  const unavailable = new Map((corpus.unavailable ?? []).map(entry => [JSON.stringify([entry.key, entry.host, entry.sources?.slice().sort()]), entry]))
+  for (const entry of unavailable.values()) findings.push({ dimension: 'source_unavailable', source: entry.label, quote: entry.reason,
+    fix: 'Restore access to this source; its rules are kept and compared when it returns.' })
   const pending = pendingContradiction + pendingConfirm + questions.filter(question => input.cache.get(question.kind, question.key) === undefined).length
-  return { scores, findings, partial: pending > 0, requests, pending, rulesLost: lost.length,
+  return { scores, findings, partial: pending > 0, requests, pending, rulesLost: lost.length, held,
     stats: { pendingContradictionQuestions: pendingContradiction, unjudgeableSearches: search.unjudgeable(), tokenLimit: tokens.get(), pendingConfirmations: pendingConfirm, confirmCalls: confirmation.calls } }
 }
 
@@ -847,7 +856,27 @@ async function confirmPairs(pairs: Array<readonly [string, readonly [CorpusUnit,
 }
 
 /** A unit's file, DB column or code file without its line or constant. */
-const sourceKey = (source: string) => source.replace(/#.*$/, '').replace(/:\d+$/, '')
+export const sourceKey = (source: string) => source.replace(/^[^:\n]+:(?=~\/)/, '').replace(/#.*$/, '').replace(/:\d+$/, '')
+
+/** Snapshot source patterns also classify snapshots written before host reporting. */
+export function originOf(source: string): 'repo' | 'global' | null {
+  const key = sourceKey(source)
+  if (key === '~/.codex/AGENTS.md' || key === '~/.claude/CLAUDE.md') return 'global'
+  return /^[\w.-]+(?:\/[\w.-]+)*\.md$/.test(key) ? 'repo' : null
+}
+
+/** Keep unreadable sources in the persisted baseline until they can be compared again. */
+export function heldRules(previous: RuleSnapshot[] | null, unavailable: UnavailableSource[] = []): { held: RuleSnapshot[]; compared: RuleSnapshot[] | null } {
+  if (!previous) return { held: [], compared: null }
+  const held: RuleSnapshot[] = [], compared: RuleSnapshot[] = []
+  for (const rule of previous) {
+    const unavailableRule = unavailable.some(entry => entry.key === originOf(rule.s)
+      && (!entry.sources || entry.sources.some(source => sourceKey(source) === sourceKey(rule.s))))
+    if (unavailableRule) held.push(rule)
+    else compared.push(rule)
+  }
+  return { held, compared }
+}
 
 export interface RuleSnapshot { h: string; t: string; s: string; sections?: string[]; context?: Array<{ t: string; s: string }>; rules?: Array<{ t: string; s: string }> }
 

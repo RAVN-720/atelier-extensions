@@ -1,4 +1,4 @@
-import { type BlockKind, type Corpus, type CorpusUnit, type Placement } from './prompt-corpus';
+import { type BlockKind, type Corpus, type CorpusUnit, type Placement, type UnavailableSource } from './prompt-corpus';
 import type { Decide } from './contracts';
 /**
  * Scores the instruction corpus (docs/prompts-owner.md). Deterministic checks run in
@@ -129,7 +129,7 @@ export type CacheKind = QuestionKind | 'conflict_covered' | 'confirm';
  */
 export declare const VERDICT_VERSIONS: Record<CacheKind, string>;
 export interface Finding {
-    dimension: PromptDimension | 'rules_lost';
+    dimension: PromptDimension | 'rules_lost' | 'source_unavailable';
     source: string;
     quote: string;
     other?: {
@@ -161,6 +161,7 @@ export interface ConfirmVerdict {
 /** Judges a batch; a pair missing from the result stays unconfirmed (declined, failed or unparsed). */
 export type ConfirmJudge = (pairs: ConfirmPair[]) => Promise<Record<string, ConfirmVerdict>>;
 export interface PointerChecks {
+    existsFor?(path: string, unit: CorpusUnit): boolean;
     exists(path: string, fromFile: string | null): boolean;
     npmScript(name: string): boolean;
     procedures: ReadonlySet<string> | null;
@@ -199,6 +200,7 @@ export interface ScoreResult {
     requests: number;
     pending: number;
     rulesLost: number;
+    held: RuleSnapshot[];
     stats: SearchStats;
 }
 export declare const pairKey: (a: string, b: string) => string;
@@ -229,6 +231,8 @@ export declare function clarityQuestions(unit: CorpusUnit): ClarityItem[];
 /** The first clarity question of a unit; units without items have exactly one. */
 export declare const clarityQuestion: (unit: CorpusUnit) => Question | null;
 export declare function unitClarity(unit: CorpusUnit, pointers: PointerChecks): UnitClarity;
+/** File paths named in a unit, independent of the host that checks them. */
+export declare function pointerPaths(unit: CorpusUnit): string[];
 /** Paths, npm scripts and procedures a unit names that do not exist. */
 export declare function brokenPointers(unit: CorpusUnit, pointers: PointerChecks): string[];
 /** Default pointer checks against a source checkout. */
@@ -279,6 +283,15 @@ export declare function conflictQuestion(rule: CorpusUnit, remainder: CorpusUnit
 /** Candidates (in hash order) split greedily into questions within Jev's criteria cap and the token limit. */
 export declare function conflictChunks(rule: CorpusUnit, candidates: CorpusUnit[], limit: number): CorpusUnit[][];
 export declare function scoreCorpus(input: ScoreInput): Promise<ScoreResult>;
+/** A unit's file, DB column or code file without its line or constant. */
+export declare const sourceKey: (source: string) => string;
+/** Snapshot source patterns also classify snapshots written before host reporting. */
+export declare function originOf(source: string): 'repo' | 'global' | null;
+/** Keep unreadable sources in the persisted baseline until they can be compared again. */
+export declare function heldRules(previous: RuleSnapshot[] | null, unavailable?: UnavailableSource[]): {
+    held: RuleSnapshot[];
+    compared: RuleSnapshot[] | null;
+};
 export interface RuleSnapshot {
     h: string;
     t: string;
