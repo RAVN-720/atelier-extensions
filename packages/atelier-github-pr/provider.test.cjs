@@ -39,7 +39,8 @@ function registered() {
     features: { register(id, feature) {
       assert.equal(id, 'github-pr-events')
       events = feature
-    } }
+    } },
+    deployments: { helpers: {}, registerVerifier(id) { assert.equal(id, 'github-commit-status') } }
   })
   assert.equal(typeof provider, 'function')
   assert.equal(events.contractVersion, 1)

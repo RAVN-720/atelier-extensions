@@ -1,6 +1,6 @@
 {
   "name": "atelier-github-pr",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "GitHub pull request status, Preview and review event provider for Atelier",
   "private": true,
   "main": "./index.cjs",
@@ -13,13 +13,18 @@
     ],
     "features": [
       "github-pr-events"
+    ],
+    "deploymentVerifiers": [
+      "github-commit-status"
     ]
   },
   "files": [
-    "index.cjs",
-    "README.md"
+    "README.md",
+    "commit-status.cjs",
+    "index.cjs"
   ],
   "scripts": {
-    "test": "node --test *.test.cjs"
+    "test": "node --test *.test.cjs",
+    "test:pack": "node --test pack-smoke.cjs"
   }
 }

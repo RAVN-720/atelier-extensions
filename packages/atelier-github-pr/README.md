@@ -40,3 +40,26 @@ newest publish time seen and the event ids at that instant. Review comments use
 skipped. Reviews that only wrap inline comments are left out. It reads the
 latest 100 reviews and comments and the first 100 threads with their latest 50
 comments each. Atelier owns credentials, polling, budget and the stored cursor.
+
+Version 1.3 adds the `github-commit-status` deployment verifier. It proves a
+merged version is deployed when a CI job reports a GitHub commit status context
+as `success`, using only the `gh` command Atelier passes in (one GraphQL request
+per target plus at most three `compare` requests). Declare it in the Review's
+`deploymentTargets`:
+
+```json
+{"provider": "github-commit-status", "label": "staging",
+ "identity": {"statusContext": "ci/circleci: apply-staging-all"}}
+```
+
+`statusContext` is the exact status name. Without `releaseCommit`, the status
+must be on the merged commit, or on one of the newest 20 default-branch commits
+that contains it (GitHub compare reports `ahead` or `identical`). With
+`"repository": "owner/name", "releaseCommit": "contains-merged-sha"`, the status
+is read in that other repository instead: on a default-branch commit whose
+message contains the full merged SHA, or on a later commit of the same release
+line that bumps a newer version containing it. A missing, pending or
+not-yet-approved status keeps the target pending; `failure` or `error` on the
+newest matching commit fails verification with the job and its link. Only the
+`statusContext`, `repository` and `releaseCommit` keys are accepted; `context`
+is reserved by Atelier for provider identities.
