@@ -114,23 +114,53 @@ it('aggregates co-ownership conservatively and rejects invalid timestamps as act
   task('invalid', 'done', { worktreePath: '~/invalid' }, null, Number.NaN)
   expect(buildWorktreeOwnersManifest().owned.every(x => x.state === 'active')).toBe(true)
 })
-it('writes a private request without querying ownership and launches an asynchronous bounded child with argument arrays', async () => {
+it.each(['legacy', 'coordinator'])('writes private %s ownership and launches an asynchronous bounded child with argument arrays', async mode => {
+  const snapshot = buildWorktreeOwnersManifest(500)
+  const db = vi.fn(() => { throw new Error('Worker database forbidden') })
+  if (mode === 'coordinator') service = createWorktreeCacheService({ ...dependencies, db, worktreeOwners: async () => snapshot }, host.script)
   host.output = `diagnostic\n${host.output}`
+  let finish: () => void
+  host.execFile.mockImplementation((_command, _args, _options, callback) => { finish = () => callback(host.error, host.output, '') })
   const pending = runWorktreeCachePrune({ source: 'host' })
-  expect(host.execFile).toHaveBeenCalledOnce()
+  await vi.waitFor(() => expect(host.execFile).toHaveBeenCalledOnce())
   const [command, args, options] = host.execFile.mock.calls[0]
-  const ownersFile = args[args.indexOf('--owners-request') + 1]
+  const argument = mode === 'coordinator' ? '--owners-file' : '--owners-request'
+  const ownersFile = args[args.indexOf(argument) + 1]
   expect(command).toBe(process.execPath)
-  expect(args).toEqual([host.script, '--json', '--data', host.data, '--owners-request', ownersFile])
+  expect(args).toEqual([host.script, '--json', '--data', host.data, argument, ownersFile])
   expect(options).toMatchObject({ env: { ELECTRON_RUN_AS_NODE: '1' }, timeout: WORKTREE_CHILD_TIMEOUT_MS, maxBuffer: 64 * 1024 ** 2 })
   expect(options).not.toHaveProperty('shell')
   expect(statSync(ownersFile).mode & 0o777).toBe(0o600)
   expect(statSync(join(host.data, 'artifact-retention')).mode & 0o777).toBe(0o700)
-  expect(JSON.parse(readFileSync(ownersFile, 'utf8'))).toMatchObject({ database: host.db!.name, home: host.home, source: host.repo })
+  expect(JSON.parse(readFileSync(ownersFile, 'utf8'))).toMatchObject(mode === 'coordinator' ? snapshot : { database: host.db!.name, home: host.home, source: host.repo })
+  expect(db).not.toHaveBeenCalled()
+  finish!()
   await expect(pending).resolves.toMatchObject({ freedBytes: 8192, deleted: 1, skipped: {}, availableBefore: 100, availableAfter: 8292, dryRun: false, planned: 0 })
   expect(existsSync(ownersFile)).toBe(false)
   expect(statSync(marker()).mode & 0o777).toBe(0o600)
   expect(JSON.parse(readFileSync(marker(), 'utf8'))).toMatchObject({ source: 'host', freedBytes: 8192 })
+})
+it.each(['unavailable', 'request-failure', 'child-failure'])('leaves no marker and cleans private files after coordinator %s', async failure => {
+  const db = vi.fn(() => { throw new Error('Worker database forbidden') })
+  const write = vi.fn(writePrivateJson)
+  service = createWorktreeCacheService({ ...dependencies, db, writePrivateJson: write, worktreeOwners: async () => {
+    if (failure === 'request-failure') throw new Error('Coordinator unavailable')
+    return failure === 'unavailable' ? null : buildWorktreeOwnersManifest()
+  } }, host.script)
+  host.error = new Error('Child interrupted')
+  const result = await service.run({ source: 'host' })
+  if (failure === 'unavailable') expect(result).toMatchObject({ freedBytes: 0, deleted: 0,
+    skipped: { 'worktree-caches': 'refs-unavailable' }, reportPath: null })
+  else expect(result).toBeNull()
+  if (failure === 'child-failure') {
+    expect(host.execFile).toHaveBeenCalledOnce()
+    expect(existsSync(write.mock.calls[0][0])).toBe(false)
+  } else {
+    expect(host.execFile).not.toHaveBeenCalled()
+    expect(write).not.toHaveBeenCalled()
+  }
+  expect(db).not.toHaveBeenCalled()
+  expect(existsSync(marker())).toBe(false)
 })
 it('retains total counts when report path arrays are capped', async () => {
   const value = report()
@@ -245,13 +275,18 @@ it('runs extra daily jobs after the built-in prune and honors each job marker', 
   stop()
 })
 
-it('never reads stage output on the host connection and keeps simultaneous service requests distinct', async () => {
+it.each(['legacy', 'coordinator'])('never reads host SQL and keeps simultaneous %s ownership requests distinct', async mode => {
+  const snapshot = buildWorktreeOwnersManifest()
+  const deps = mode === 'coordinator' ? { ...dependencies, worktreeOwners: async () => snapshot } : dependencies
+  service = createWorktreeCacheService(deps, host.script)
   const prepare = vi.spyOn(host.db!, 'prepare').mockImplementation(() => { throw new Error('Host SQL forbidden') })
   const callbacks: Array<() => void> = []
   host.execFile.mockImplementation((_command, _args, _options, callback) => { callbacks.push(() => callback(null, host.output, '')) })
-  const other = createWorktreeCacheService(dependencies, host.script)
+  const other = createWorktreeCacheService(deps, host.script)
   const first = service.run({ source: 'host' }), second = other.run({ source: 'daily' })
-  const files = host.execFile.mock.calls.map(call => call[1][call[1].indexOf('--owners-request') + 1])
+  await vi.waitFor(() => expect(host.execFile).toHaveBeenCalledTimes(2))
+  const argument = mode === 'coordinator' ? '--owners-file' : '--owners-request'
+  const files = host.execFile.mock.calls.map(call => call[1][call[1].indexOf(argument) + 1])
   expect(new Set(files).size).toBe(2)
   expect(files.every(existsSync)).toBe(true)
   expect(prepare).not.toHaveBeenCalled()
@@ -264,17 +299,25 @@ it.each(['cleanup-busy', 'owners-invalid', 'owners-stale', 'inspection-failed'])
   await expect(service.run({ source: 'daily' })).resolves.toMatchObject({ skipped: { 'worktree-caches': reason }, reportPath: null })
   expect(existsSync(marker())).toBe(false)
 })
-it('cleans failed requests and a recreated service reads fresh request settings', async () => {
+it.each(['legacy', 'coordinator'])('cleans failed %s requests and a recreated service reads fresh request settings', async mode => {
+  const snapshot = buildWorktreeOwnersManifest()
+  const deps = mode === 'coordinator' ? { ...dependencies, worktreeOwners: async () => snapshot } : dependencies
+  service = createWorktreeCacheService(deps, host.script)
   host.error = new Error('Interrupted child')
   await service.run({ source: 'daily' })
   const first = host.execFile.mock.calls[0][1][5]
   expect(existsSync(first)).toBe(false)
   host.error = null
-  const restarted = createWorktreeCacheService(dependencies, host.script, () => ({ excludedRoots: ['~/protected'] }))
+  const restarted = createWorktreeCacheService(deps, host.script, () => ({ excludedRoots: ['~/protected'] }))
+  let finish: () => void
+  host.execFile.mockImplementation((_command, _args, _options, callback) => { finish = () => callback(null, host.output, '') })
   const pending = restarted.run({ source: 'daily' })
+  await vi.waitFor(() => expect(host.execFile).toHaveBeenCalledTimes(2))
   const next = host.execFile.mock.calls[1][1][5]
   expect(next).not.toBe(first)
-  expect(JSON.parse(readFileSync(next, 'utf8')).excludedRoots).toEqual(['~/protected'])
+  const request = JSON.parse(readFileSync(next, 'utf8'))
+  expect(mode === 'coordinator' ? request.extraExcludedRoots : request.excludedRoots).toEqual(mode === 'coordinator' ? [join(host.home, 'protected')] : ['~/protected'])
+  finish!()
   await expect(pending).resolves.toMatchObject({ deleted: 1 })
 })
 it('keeps the host responsive while a real child reads a large history and returns every owner', async () => {

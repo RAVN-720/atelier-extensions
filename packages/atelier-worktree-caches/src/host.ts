@@ -8,6 +8,7 @@ export interface ArtifactPruneSummary {
 }
 
 export interface WorktreeCacheHost {
+  worktreeOwners?(): Promise<WorktreeOwnersRefs | null>
   db(): Database.Database
   home(): string
   dataPath(): string
@@ -18,16 +19,19 @@ export interface WorktreeCacheHost {
 
 export type WorktreePruneOptions = { source: 'daily' | 'disk-check' | 'host'; dryRun?: boolean }
 
-export interface WorktreeOwnersManifest {
+export interface WorktreeOwnersRefs {
   version: 1
   generatedAt: number
+  repositories: string[]
+  owned: Array<{ path: string; state: 'active' | 'finished'; finishedAt: number | null; taskIds: string[] }>
+}
+
+export interface WorktreeOwnersManifest extends WorktreeOwnersRefs {
   home: string
   dataDir: string
   stableCheckout: string
-  repositories: string[]
   /** Directories from the host profile whose worktrees the job never touches. */
   extraExcludedRoots?: string[]
-  owned: Array<{ path: string; state: 'active' | 'finished'; finishedAt: number | null; taskIds: string[] }>
 }
 export interface WorktreeCacheSummary extends ArtifactPruneSummary {
   availableBefore: number
