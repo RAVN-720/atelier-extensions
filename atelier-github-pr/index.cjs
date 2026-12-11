@@ -1,3 +1,5 @@
+const { createVerifier } = require('./commit-status.cjs')
+
 const BATCH_SIZE = 20
 const CONCURRENCY = 4
 const PREVIEW_FIELDS = ' headRefOid commits(last:1){nodes{commit{oid status{contexts{context state description targetUrl}} deployments(first:10,orderBy:{field:CREATED_AT,direction:DESC}){nodes{environment createdAt latestStatus{state environmentUrl logUrl description}}}}}}'
@@ -210,6 +212,7 @@ async function readEvents({ url, cursor, readGraphql, onRateLimit }) {
 function activate(context) {
   context.pullRequests.registerStatusProvider('github', readPullRequests)
   context.features.register('github-pr-events', { contractVersion: 1, readEvents })
+  context.deployments.registerVerifier('github-commit-status', createVerifier(context.deployments.helpers))
 }
 
 module.exports = { activate }
