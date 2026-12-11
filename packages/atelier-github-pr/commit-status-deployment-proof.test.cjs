@@ -57,28 +57,39 @@ const bumpOid = sha('f')
 const mergedAt = '2026-12-01T00:00:00Z'
 const laterAt = '2026-12-02T00:00:00Z'
 const workflow = 'https://app.circleci.com/pipelines/github/example/infra/1/workflows/w'
-const status = (state, id = 'SC_' + state) => ({ status: { context: { id, state, targetUrl: workflow, description: '', createdAt: laterAt } } })
+const directContext = 'ci/circleci: apply-staging-all'
+const releaseContext = 'ci/circleci: apply-staging-application'
+// A status entry for one context, or for both declared contexts by default.
+const status = (state, id = 'SC_' + state, contexts = [directContext, releaseContext]) => ({ status: { contexts: [contexts].flat().map(context => ({
+  id, context, state, targetUrl: workflow, description: '', createdAt: laterAt
+})) } })
 const node = (oid, committedDate, extra = {}, message = 'change') => ({
   oid, committedDate, message, url: `https://github.com/example/repo/commit/${oid}`, status: null, ...extra
 })
 const reply = (source, history) => JSON.stringify({ data: {
   source: { object: source },
-  target: { nameWithOwner: 'example/repo', defaultBranchRef: { name: 'master', target: { history: { nodes: history } } } }
+  target: { ref: { target: { history: { nodes: history } } }, defaultBranchRef: { target: { history: { nodes: history } } } }
 } })
 
-const direct = { provider: 'github-commit-status', label: 'staging-all', metadata: { identity: { statusContext: 'ci/circleci: apply-staging-all' } } }
+const direct = { provider: 'github-commit-status', label: 'staging-all', metadata: { identity: { statusContext: directContext } } }
 const release = { provider: 'github-commit-status', label: 'staging-application', metadata: { identity: {
-  statusContext: 'ci/circleci: apply-staging-application', repository: 'example/infra', releaseCommit: 'contains-merged-sha'
+  statusContext: releaseContext, repository: 'example/infra', releaseCommit: 'contains-merged-sha'
 } } }
 
-function fixture({ target = direct, canonicalRepo = 'github.com/example/infra', graphql, compare = {}, runError } = {}) {
+function memoryCache() {
+  const pages = new Map()
+  return { pages, read: key => structuredClone(pages.get(key)), write: (key, page) => pages.set(key, structuredClone(page)) }
+}
+
+function fixture({ target = direct, targets = [target], canonicalRepo = 'github.com/example/infra', proof: overrides = {}, cache = memoryCache(), graphql, compare = {}, runError } = {}) {
   const calls = []
+  const counted = { requests: 0 }
   const proof = { repo: '/repo', canonicalRepo, defaultBranch: 'master', kind: 'pull_request', commit: merged, reviewedCommit: sha('1'),
-    pullRequestUrl: `https://${canonicalRepo}/pull/1`, publicationMethod: 'pull_request', targetDigest: 'x' }
-  return { calls, input: {
-    proof, targets: [structuredClone(target)], options: { env: {} }, signal: new AbortController().signal,
+    pullRequestUrl: `https://${canonicalRepo}/pull/1`, publicationMethod: 'pull_request', targetDigest: 'x', ...overrides }
+  return { calls, counted, cache, input: {
+    proof, targets: structuredClone(targets), options: { env: {} }, signal: new AbortController().signal, cache,
     publication: { repository: canonicalRepo, reviewedCommit: proof.reviewedCommit, pullRequestUrl: proof.pullRequestUrl },
-    countRequest() {}, api() { throw new Error('unused') }, list() { throw new Error('unused') },
+    countRequest() { counted.requests++ }, api() { throw new Error('unused') }, list() { throw new Error('unused') },
     async run(repo, program, args, scope) {
       calls.push(args)
       assert.equal(repo, '/repo')
@@ -99,7 +110,8 @@ const variables = args => Object.fromEntries(args.flatMap((arg, index) => args[i
 
 test('direct: success status on the merged commit is evidence', async () => {
   const { input, calls } = fixture({ graphql: args => {
-    assert.deepEqual(variables(args), { owner: 'example', name: 'infra', sourceOwner: 'example', sourceName: 'infra', oid: merged, context: 'ci/circleci: apply-staging-all' })
+    assert.deepEqual(variables(args), { owner: 'example', name: 'infra', sourceOwner: 'example', sourceName: 'infra', oid: merged, ref: 'refs/heads/master' })
+    assert.match(args.find(arg => arg.startsWith('query=')), /ref\(qualifiedName:\$ref\)/)
     return reply(node(merged, mergedAt, status('SUCCESS', 'SC_1')), [node(merged, mergedAt, status('SUCCESS', 'SC_1'))])
   } })
   const { evidence, pending, manual } = await verifier.verifyTargets(input)
@@ -131,7 +143,8 @@ test('direct: a later default-branch commit that contains the merge proves it', 
 
 test('release: success on the release commit naming the merged SHA is evidence', async () => {
   const { input } = fixture({ target: release, canonicalRepo: 'github.com/example/app', graphql: args => {
-    assert.deepEqual(variables(args), { owner: 'example', name: 'infra', sourceOwner: 'example', sourceName: 'app', oid: merged, context: 'ci/circleci: apply-staging-application' })
+    assert.deepEqual(variables(args), { owner: 'example', name: 'infra', sourceOwner: 'example', sourceName: 'app', oid: merged })
+    assert.match(args.find(arg => arg.startsWith('query=')), /defaultBranchRef/)
     return reply(node(merged, mergedAt), [
       node(sha('9'), laterAt, {}, `release(alpha): bump app_version to ${merged}`),
       node(releaseOid, laterAt, status('SUCCESS', 'SC_r'), `release(staging): bump app_version to ${merged}`)
@@ -157,6 +170,115 @@ test('release: a later bump of a newer version that contains the merge proves it
   assert.equal(evidence[0].liveCommit, newerApp)
   assert.deepEqual(calls.slice(1).map(args => args[1]), [`repos/example/app/compare/${merged}...${newerApp}`])
 })
+
+// Review fix 1: the newest containing commit with the status decides, even
+// when an older one succeeded.
+for (const [description, failing, options] of [
+  ['direct: a newer containing failure beats an older success on the merged commit', later, {
+    graphql: () => reply(node(merged, mergedAt, status('SUCCESS')), [node(later, laterAt, status('FAILURE')), node(merged, mergedAt, status('SUCCESS'))]),
+    compare: { [`example/infra:${later}`]: 'ahead' }
+  }],
+  ['release: a newer containing bump failure beats an older release success', bumpOid, { target: release, canonicalRepo: 'github.com/example/app',
+    graphql: () => reply(node(merged, mergedAt), [
+      node(bumpOid, laterAt, status('FAILURE'), `release(staging): bump app_version to ${newerApp}`),
+      node(releaseOid, laterAt, status('SUCCESS'), `release(staging): bump app_version to ${merged}`)
+    ]),
+    compare: { [`example/app:${newerApp}`]: 'ahead' } }]
+]) {
+  test(`${description}`, async () => {
+    const { input } = fixture(options)
+    await assert.rejects(verifier.verifyTargets(input), error => error instanceof InvalidDeployment && error.message.includes(`@${failing.slice(0, 7)}`))
+  })
+}
+
+// Review fix 2: later bumps follow the release line that reports this
+// target's context, not the oldest commit naming the SHA (an alpha line).
+test('release: the template comes from the release line with this status context', async () => {
+  const { input } = fixture({ target: release, canonicalRepo: 'github.com/example/app',
+    graphql: () => reply(node(merged, mergedAt), [
+      node(bumpOid, laterAt, status('SUCCESS', 'SC_s', releaseContext), `release(staging): bump app_version to ${newerApp}`),
+      node(releaseOid, laterAt, status('FAILURE', 'SC_x', releaseContext), `release(staging): bump app_version to ${merged}`),
+      node(sha('9'), laterAt, status('SUCCESS', 'SC_a', 'ci/circleci: apply-alpha-application'), `release(alpha): bump app_version to ${merged}`)
+    ]),
+    compare: { [`example/app:${newerApp}`]: 'ahead' } })
+  const { evidence } = await verifier.verifyTargets(input)
+  assert.equal(evidence[0].releaseCommit, bumpOid)
+  assert.equal(evidence[0].statusId, 'SC_s')
+})
+
+// Review fix 3: direct statuses are read on the branch the PR merged into.
+for (const [description, proof, ref] of [
+  ['the PR target branch', { targetBranch: 'release/v2' }, 'refs/heads/release/v2'],
+  ['the default branch when the target branch is unknown', { targetBranch: undefined, defaultBranch: 'main' }, 'refs/heads/main']
+]) {
+  test(`direct: history is read on ${description}`, async () => {
+    const { input } = fixture({ proof, graphql: args => {
+      assert.equal(variables(args).ref, ref)
+      return reply(node(merged, mergedAt, status('SUCCESS')), [node(merged, mergedAt, status('SUCCESS'))])
+    } })
+    assert.equal((await verifier.verifyTargets(input)).evidence.length, 1)
+  })
+}
+
+test('direct: a missing target branch ref is an invalid deployment', async () => {
+  const body = JSON.stringify({ data: { source: { object: node(merged, mergedAt) }, target: { ref: null } } })
+  const { input } = fixture({ proof: { targetBranch: 'gone' }, graphql: () => body })
+  await assert.rejects(verifier.verifyTargets(input), error => error instanceof InvalidDeployment && error.message.includes('gone'))
+})
+
+for (const branch of ['-x', 'a..b', 'a b', 'feature/', null]) {
+  test(`direct: target branch ${JSON.stringify(branch)} is rejected before any GitHub request`, async () => {
+    const { input, calls } = fixture({ proof: { targetBranch: branch ?? undefined, defaultBranch: branch }, graphql: () => assert.fail('no request expected') })
+    await assert.rejects(verifier.verifyTargets(input), InvalidDeployment)
+    assert.equal(calls.length, 0)
+  })
+}
+
+// Review fix 4: ten targets on one branch share one history read and the
+// containment checks, stay under the request cap, and resume from the cache.
+test('ten targets share one branch read and resume containment from the cache', async () => {
+  const contexts = Array.from({ length: 10 }, (_, index) => `ci/circleci: apply-${index}`)
+  const targets = contexts.map((statusContext, index) => ({ provider: 'github-commit-status', label: `env-${index}`, metadata: { identity: { statusContext } } }))
+  const newer = Array.from({ length: 19 }, (_, index) => (index + 1).toString(16).padStart(40, '0'))
+  const history = [...newer.map(oid => node(oid, laterAt, status('SUCCESS', 'SC_n', contexts))), node(merged, mergedAt, status('SUCCESS', 'SC_m', contexts))]
+  const compare = Object.fromEntries(newer.map(oid => [`example/infra:${oid}`, 'diverged']))
+  const cache = memoryCache()
+  const probe = () => fixture({ targets, cache, graphql: () => reply(history[history.length - 1], history), compare })
+
+  const first = probe()
+  const pending = await verifier.verifyTargets(first.input)
+  assert.ok(first.calls.length <= 14, `first probe used ${first.calls.length}`)
+  assert.equal(first.counted.requests, first.calls.length)
+  assert.equal(first.calls.filter(args => args[1] === 'graphql').length, 1)
+  assert.deepEqual([pending.evidence.length, pending.pending.length], [0, 10])
+
+  const second = probe()
+  const done = await verifier.verifyTargets(second.input)
+  assert.ok(second.calls.length <= 14, `second probe used ${second.calls.length}`)
+  assert.equal(second.calls.filter(args => args[1] === 'graphql').length, 1)
+  assert.deepEqual(done.evidence.map(item => [item.label, item.statusCommit]), targets.map(target => [target.label, merged]))
+  // Every containment check ran exactly once across both probes.
+  const compared = [...first.calls, ...second.calls].filter(args => args[1] !== 'graphql').map(args => args[1])
+  assert.equal(compared.length, newer.length)
+  assert.equal(new Set(compared).size, newer.length)
+})
+
+// Review fix 5: GraphQL errors are classified before data is read.
+const graphqlFailure = body => () => { throw Object.assign(new Error('gh: GraphQL error'), { code: 1, stderr: 'gh: GraphQL error', stdout: JSON.stringify(body) }) }
+for (const [description, graphql, ErrorType] of [
+  ['data null with an INTERNAL error', graphqlFailure({ data: null, errors: [{ type: 'INTERNAL', message: 'Something went wrong' }] }), DeploymentTransportError],
+  ['data null without errors', () => JSON.stringify({ data: null }), DeploymentTransportError],
+  ['a SERVICE_UNAVAILABLE error beside partial data', graphqlFailure({ data: { source: { object: node(merged, mergedAt) }, target: null }, errors: [{ type: 'SERVICE_UNAVAILABLE', path: ['target'] }] }), DeploymentTransportError],
+  ['a timeout message without a type', graphqlFailure({ data: null, errors: [{ message: 'Timeout on validation of query' }] }), DeploymentTransportError],
+  ['a RATE_LIMITED error', graphqlFailure({ data: null, errors: [{ type: 'RATE_LIMITED', message: 'API rate limit exceeded' }] }), DeploymentTransportError],
+  ['a NOT_FOUND error on the merged repository', graphqlFailure({ data: { source: null, target: null }, errors: [{ type: 'NOT_FOUND', path: ['source'] }] }), InvalidDeployment],
+  ['a FORBIDDEN error', graphqlFailure({ data: null, errors: [{ type: 'FORBIDDEN', path: ['target'] }] }), InvalidDeployment]
+]) {
+  test(`GraphQL ${description} maps to ${ErrorType.name}`, async () => {
+    const { input } = fixture({ graphql })
+    await assert.rejects(verifier.verifyTargets(input), ErrorType)
+  })
+}
 
 for (const [description, options] of [
   ['direct: the apply job awaits approval', { graphql: () => reply(node(merged, mergedAt), [node(merged, mergedAt)]) }],

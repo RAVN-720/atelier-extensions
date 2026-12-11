@@ -2,24 +2,31 @@
 
 // Deployment verifier: a merged version counts as deployed when a CI job
 // reports the declared GitHub commit status context as success on a
-// default-branch commit that contains it. Release mode follows a bot commit
+// commit on the merged branch that contains it. Release mode follows a bot commit
 // in another repository whose message names the merged SHA.
 
 const PROVIDER = 'github-commit-status'
 const RELEASE_MODE = 'contains-merged-sha'
 const SHA = /^[0-9a-f]{40}$/
 const REPOSITORY = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9_.-]{1,100}$/
+const BRANCH = /^(?!-)(?!.*\.\.)(?!.*\/\/)[A-Za-z0-9._\/-]{1,200}(?<![/.])$/
 const IDENTITY_KEYS = new Set(['statusContext', 'repository', 'releaseCommit'])
-// Newest default-branch commits read per probe; one GraphQL request.
+// Newest commits read per status repository and branch; one GraphQL request
+// serves every target on that branch.
 const HISTORY = 20
-// Containment checks per target; the probe shares a 20-request cap.
-const MAX_COMPARES = 3
+// Own requests per probe (branch reads plus containment checks), below the
+// host's 20-request cap. Containment results persist in the probe cache, so a
+// probe that runs out of checks continues where it stopped.
+const REQUEST_BUDGET = 14
+const CONTAINMENT_KEY = 'containment'
+const TRANSIENT = 'GitHub 狀態查詢暫時失敗，請稍後重試。'
 
-const statusFields = 'status { context(name:$context){ id state targetUrl description createdAt } }'
-const query = 'query($owner:String!,$name:String!,$sourceOwner:String!,$sourceName:String!,$oid:GitObjectID!,$context:String!){'
-  + ` source: repository(owner:$sourceOwner,name:$sourceName){ object(oid:$oid){ ... on Commit { oid committedDate url ${statusFields} } } }`
-  + ` target: repository(owner:$owner,name:$name){ nameWithOwner defaultBranchRef { name target { ... on Commit { history(first:${HISTORY}){ nodes { oid committedDate message url ${statusFields} } } } } } }`
-  + ' }'
+const commitFields = 'oid committedDate url message status { contexts { id context state targetUrl description createdAt } }'
+const history = `... on Commit { history(first:${HISTORY}){ nodes { ${commitFields} } } }`
+const sourceField = `source: repository(owner:$sourceOwner,name:$sourceName){ object(oid:$oid){ ... on Commit { ${commitFields} } } }`
+const variables = '$owner:String!,$name:String!,$sourceOwner:String!,$sourceName:String!,$oid:GitObjectID!'
+const branchQuery = `query(${variables},$ref:String!){ ${sourceField} target: repository(owner:$owner,name:$name){ ref(qualifiedName:$ref){ target { ${history} } } } }`
+const defaultBranchQuery = `query(${variables}){ ${sourceField} target: repository(owner:$owner,name:$name){ defaultBranchRef { target { ${history} } } } }`
 
 function createVerifier({ InvalidDeployment, PendingDeployment, DeploymentTransportError, parseHttpsUrl }) {
   function invalid(target, detail) {
@@ -77,36 +84,64 @@ function createVerifier({ InvalidDeployment, PendingDeployment, DeploymentTransp
     }
   }
 
-  async function readCommits(input, target, statusRepo, sourceRepo, statusContext) {
+  // One request per status repository and branch, carrying every status
+  // context, so all targets on that branch share it.
+  async function readBranch(input, { statusRepo, sourceRepo, branch }) {
     const [owner, name] = statusRepo.split('/')
     const [sourceOwner, sourceName] = sourceRepo.split('/')
-    const { output } = await gh(input, ['api', 'graphql', '-f', `query=${query}`,
+    const { output } = await gh(input, ['api', 'graphql', '-f', `query=${branch ? branchQuery : defaultBranchQuery}`,
       '-f', `owner=${owner}`, '-f', `name=${name}`, '-f', `sourceOwner=${sourceOwner}`, '-f', `sourceName=${sourceName}`,
-      '-f', `oid=${input.proof.commit}`, '-f', `context=${statusContext}`])
+      '-f', `oid=${input.proof.commit}`, ...(branch ? ['-f', `ref=refs/heads/${branch}`] : [])])
     let response
     try { response = JSON.parse(output) }
     catch { throw new DeploymentTransportError('GitHub 狀態查詢回應格式錯誤，請稍後重試。') }
+    // Classify errors before reading data: only a missing repository or a
+    // refused access is a declaration problem; anything else is transient.
     const errors = Array.isArray(response?.errors) ? response.errors : []
-    if (errors.some(error => /rate.?limit/i.test(`${error?.type} ${error?.message}`))) throw new DeploymentTransportError('GitHub 狀態查詢被限流。', true)
+    const kind = error => String(error?.type ?? error?.extensions?.code ?? '').toUpperCase()
+    if (errors.some(error => kind(error) === 'RATE_LIMITED' || /rate.?limit/i.test(String(error?.message)))) {
+      throw new DeploymentTransportError('GitHub 狀態查詢被限流。', true)
+    }
+    if (errors.some(error => ['FORBIDDEN', 'UNAUTHORIZED'].includes(kind(error)))) {
+      throw new InvalidDeployment('GitHub 狀態查詢缺少認證或存取權限，請修復後重試部署驗證。')
+    }
+    for (const [alias, repository] of [['source', sourceRepo], ['target', statusRepo]]) {
+      if (errors.some(error => kind(error) === 'NOT_FOUND' && error?.path?.[0] === alias)) {
+        throw new InvalidDeployment(`無法讀取 ${repository}，請確認儲存庫名稱與存取權限。`)
+      }
+    }
     const data = response?.data
-    if (!data?.source || errors.some(error => error?.path?.[0] === 'source')) throw new InvalidDeployment(`${target.label}：無法讀取 ${sourceRepo}，請確認儲存庫與存取權限。`)
-    if (!data.target || errors.some(error => error?.path?.[0] === 'target')) throw new InvalidDeployment(`${target.label}：無法讀取 ${statusRepo}，請確認 identity.repository 與存取權限。`)
-    if (errors.length) throw new DeploymentTransportError('GitHub 狀態查詢回應不完整，請稍後重試。')
+    if (errors.length || !data?.source || !data.target) throw new DeploymentTransportError(TRANSIENT)
     const merged = data.source.object
-    if (!merged || merged.oid !== input.proof.commit) throw new InvalidDeployment(`${target.label}：${sourceRepo} 找不到合併版本 ${input.proof.commit.slice(0, 7)}。`)
-    const nodes = data.target.defaultBranchRef?.target?.history?.nodes
-    if (!Array.isArray(nodes)) throw new InvalidDeployment(`${target.label}：無法讀取 ${statusRepo} 的預設分支。`)
+    if (!merged || merged.oid !== input.proof.commit) throw new InvalidDeployment(`${sourceRepo} 找不到合併版本 ${input.proof.commit.slice(0, 7)}。`)
+    const ref = branch ? data.target.ref : data.target.defaultBranchRef
+    if (!ref) throw new InvalidDeployment(`${statusRepo} 找不到${branch ? `分支 ${branch}` : '預設分支'}。`)
+    const nodes = ref.target?.history?.nodes
+    if (!Array.isArray(nodes)) throw new DeploymentTransportError(TRANSIENT)
     return { merged, nodes: nodes.filter(node => SHA.test(node?.oid ?? '')) }
   }
 
-  async function contains(input, repository, base, head) {
-    if (base === head) return true
-    const { output, notFound } = await gh(input, ['api', `repos/${repository}/compare/${base}...${head}`, '--jq', '.status'], { notFound: true })
-    if (notFound) return false
-    const status = String(output).trim()
-    if (['ahead', 'identical'].includes(status)) return true
-    if (['behind', 'diverged'].includes(status)) return false
-    throw new DeploymentTransportError('GitHub 版本比較回應格式錯誤，請稍後重試。')
+  // Containment of one commit in another never changes, so results are kept in
+  // the restart-safe probe cache and shared by every target.
+  function containment(input, maxCompares) {
+    const page = input.cache?.read(CONTAINMENT_KEY)
+    const known = new Map((Array.isArray(page?.items) ? page.items : [])
+      .filter(item => typeof item?.key === 'string' && typeof item.contains === 'boolean').map(item => [item.key, item.contains]))
+    let compares = 0
+    return async (repository, head) => {
+      const base = input.proof.commit
+      if (base === head) return true
+      const key = `${repository}:${base}...${head}`
+      if (known.has(key)) return known.get(key)
+      if (compares >= maxCompares) return null
+      compares++
+      const { output, notFound } = await gh(input, ['api', `repos/${repository}/compare/${base}...${head}`, '--jq', '.status'], { notFound: true })
+      const status = notFound ? 'missing' : String(output).trim()
+      if (!['ahead', 'identical', 'behind', 'diverged', 'missing'].includes(status)) throw new DeploymentTransportError('GitHub 版本比較回應格式錯誤，請稍後重試。')
+      known.set(key, status === 'ahead' || status === 'identical')
+      input.cache?.write(CONTAINMENT_KEY, { items: [...known].map(([key, contains]) => ({ key, contains })), nextPage: 0, complete: true, head: '' })
+      return known.get(key)
+    }
   }
 
   function after(node, mergedDate) {
@@ -114,123 +149,114 @@ function createVerifier({ InvalidDeployment, PendingDeployment, DeploymentTransp
     return Number.isFinite(date) && date >= mergedDate
   }
 
-  // Newest first. `version` is the merged-repo commit the candidate deploys;
-  // `contains` is true when that version is known to include the merged commit.
-  function candidates(proof, statusRepo, sourceRepo, mode, merged, nodes) {
-    const mergedDate = Date.parse(merged.committedDate)
-    if (!mode.release) {
-      const list = nodes.filter(node => node.oid !== proof.commit && after(node, mergedDate))
-        .map(node => ({ node, version: node.oid, contains: null, compareRepo: statusRepo }))
-      list.push({ node: { ...merged, message: '' }, version: merged.oid, contains: true, compareRepo: statusRepo })
-      return list
-    }
-    const exact = new RegExp(`(?<![0-9a-f])${proof.commit}(?![0-9a-f])`)
-    const direct = nodes.filter(node => exact.test(node.message ?? ''))
-    // A later bump of the same release line deploys a newer version.
-    const template = direct.length ? firstLine(direct[direct.length - 1].message).replace(exact, '\0') : null
-    return nodes.flatMap(node => {
-      if (direct.includes(node)) return [{ node, version: proof.commit, contains: true, compareRepo: sourceRepo }]
-      if (!after(node, mergedDate)) return []
-      const versions = [...new Set((node.message ?? '').toLowerCase().match(/(?<![0-9a-f])[0-9a-f]{40}(?![0-9a-f])/g) ?? [])]
-      if (versions.length !== 1) return []
-      if (template !== null && firstLine(node.message).toLowerCase().replace(versions[0], '\0') !== template.toLowerCase()) return []
-      return [{ node, version: versions[0], contains: null, compareRepo: sourceRepo }]
-    })
+  function statusOf(node, statusContext) {
+    const contexts = node.status?.contexts
+    return Array.isArray(contexts) ? contexts.find(context => context?.context === statusContext) ?? null : null
   }
 
   function firstLine(message) {
     return String(message ?? '').split('\n')[0].trim()
   }
 
-  function stateOf(candidate) {
-    return candidate.node.status?.context?.state ?? null
+  // Newest first. `version` is the merged-repository commit the candidate
+  // deploys and `compareRepo` where its containment is checked.
+  function candidates(proof, plan, merged, nodes) {
+    const mergedDate = Date.parse(merged.committedDate)
+    const withStatus = node => ({ node, status: statusOf(node, plan.statusContext) })
+    if (!plan.release) {
+      return [...nodes.filter(node => node.oid !== proof.commit && after(node, mergedDate)), merged]
+        .map(node => ({ ...withStatus(node), version: node.oid, compareRepo: plan.statusRepo }))
+    }
+    const exact = new RegExp(`(?<![0-9a-f])${proof.commit}(?![0-9a-f])`)
+    const direct = nodes.filter(node => exact.test(node.message ?? ''))
+    // Later bumps count only on the release line that reports this target's
+    // status (staging, not an alpha line naming the same SHA).
+    const line = direct.find(node => statusOf(node, plan.statusContext))
+    const template = line ? firstLine(line.message).toLowerCase().replace(exact, '\0') : null
+    return nodes.flatMap(node => {
+      if (direct.includes(node)) return [{ ...withStatus(node), version: proof.commit, compareRepo: plan.sourceRepo }]
+      if (!after(node, mergedDate)) return []
+      const versions = [...new Set((node.message ?? '').toLowerCase().match(/(?<![0-9a-f])[0-9a-f]{40}(?![0-9a-f])/g) ?? [])]
+      if (versions.length !== 1) return []
+      if (template !== null && firstLine(node.message).toLowerCase().replace(versions[0], '\0') !== template) return []
+      return [{ ...withStatus(node), version: versions[0], compareRepo: plan.sourceRepo }]
+    })
   }
 
-  async function decide(input, target, mode, list) {
-    let compares = 0
-    let unresolved = false
-    const check = async candidate => {
-      if (candidate.contains !== null) return candidate.contains
-      if (compares >= MAX_COMPARES) { unresolved = true; return null }
-      compares++
-      candidate.contains = await contains(input, candidate.compareRepo, input.proof.commit, candidate.version)
-      return candidate.contains
-    }
+  // The newest commit that reports the context and contains the merge decides.
+  async function decide(plan, list, contains) {
     for (const candidate of list) {
-      if (stateOf(candidate) === 'SUCCESS' && await check(candidate)) return { success: candidate }
+      if (!candidate.status) continue
+      const included = await contains(candidate.compareRepo, candidate.version)
+      if (included === null) return { pending: '版本比對尚未完成，下一輪繼續' }
+      if (!included) continue
+      const state = candidate.status.state
+      if (state === 'SUCCESS') return { success: candidate }
+      if (state === 'FAILURE' || state === 'ERROR') return { failure: candidate }
+      return { pending: '狀態仍在執行' }
     }
-    const known = list.filter(candidate => candidate.contains === true)
-    if (!known.length) {
-      return { pending: mode.release ? '尚未找到包含此合併版本的 release commit' : '尚未在預設分支找到包含此合併版本的狀態' }
-    }
-    if (unresolved) return { pending: '較新的成功狀態尚待比對' }
-    // Other release lines (e.g. alpha) may name the same SHA without this context.
-    const decisive = known.find(candidate => stateOf(candidate)) ?? known[0]
-    const state = stateOf(decisive)
-    if (state === 'FAILURE' || state === 'ERROR') {
-      const index = list.indexOf(decisive)
-      for (const newer of list.slice(0, index)) {
-        if (['PENDING', 'EXPECTED'].includes(stateOf(newer)) && await check(newer)) return { pending: '較新的版本仍在執行' }
-      }
-      return { failure: decisive }
-    }
-    return { pending: state ? '狀態仍在執行或等待核准' : '尚未回報狀態（可能等待核准）' }
+    return { pending: plan.release ? '尚未在包含此合併版本的 release commit 上回報狀態（可能等待核准）' : '尚未在包含此合併版本的提交上回報狀態（可能等待核准）' }
   }
 
-  function describe(statusRepo, candidate) {
-    return `${statusRepo}@${candidate.node.oid.slice(0, 7)}`
-  }
-
-  async function verifyTarget(input, target) {
-    const { proof } = input
+  function planTarget(proof, target) {
     const mode = parseIdentity(target)
-    const sourceRepo = ownerName(proof.canonicalRepo)
-    const statusRepo = mode.repository ?? sourceRepo.toLowerCase()
-    if (mode.release && statusRepo === sourceRepo.toLowerCase()) {
-      throw invalid(target, 'releaseCommit 的 identity.repository 必須是另一個儲存庫。')
+    const sourceRepo = ownerName(proof.canonicalRepo).toLowerCase()
+    const statusRepo = mode.repository ?? sourceRepo
+    if (mode.release && statusRepo === sourceRepo) throw invalid(target, 'releaseCommit 的 identity.repository 必須是另一個儲存庫。')
+    if (!mode.release && statusRepo !== sourceRepo) throw invalid(target, `狀態在 ${statusRepo}，與合併的 ${sourceRepo} 不同；請改用 releaseCommit。`)
+    // Direct statuses live on the branch the PR merged into; a release
+    // repository is read on its default branch.
+    let branch = null
+    if (!mode.release) {
+      branch = proof.targetBranch ?? proof.defaultBranch
+      if (typeof branch !== 'string' || !BRANCH.test(branch)) throw new InvalidDeployment(`${target.label}：無法確認 ${proof.canonicalRepo} 的目標分支。`)
     }
-    if (!mode.release && statusRepo !== sourceRepo.toLowerCase()) {
-      throw invalid(target, `狀態在 ${statusRepo}，與合併的 ${sourceRepo} 不同；請改用 releaseCommit。`)
-    }
-    const { merged, nodes } = await readCommits(input, target, statusRepo, sourceRepo, mode.statusContext)
-    const result = await decide(input, target, mode, candidates(proof, statusRepo, sourceRepo, mode, merged, nodes))
-    if (result.pending) return { pending: { provider: target.provider, label: target.label, reason: `${target.label}：${mode.statusContext} ${result.pending}。` } }
-    if (result.failure) {
-      const status = result.failure.node.status.context
-      const link = parseHttpsUrl(status.targetUrl)?.href ?? result.failure.node.url
-      throw new InvalidDeployment(`${target.label}：${mode.statusContext} 在 ${describe(statusRepo, result.failure)} 執行失敗（${link}）。`)
-    }
-    const { node, version } = result.success
-    const status = node.status.context
+    return { ...mode, target, sourceRepo, statusRepo, branch }
+  }
+
+  function evidenceFor(input, plan, { node, status, version }) {
+    const { proof } = input
     const statusUrl = parseHttpsUrl(status.targetUrl)?.href
-    return { evidence: {
+    return {
       ...input.publication,
-      provider: target.provider,
-      label: target.label,
+      provider: plan.target.provider,
+      label: plan.target.label,
       status: 'success',
-      identity: { context: mode.statusContext, environment: target.label, creator: PROVIDER, project: `github.com/${statusRepo}` },
+      identity: { context: plan.statusContext, environment: plan.target.label, creator: PROVIDER, project: `github.com/${plan.statusRepo}` },
       deploymentId: node.oid,
       deploymentStatusId: status.id,
       statusId: status.id,
       commit: proof.commit,
       repository: proof.canonicalRepo,
       liveCommit: version,
-      statusRepository: `github.com/${statusRepo}`,
+      statusRepository: `github.com/${plan.statusRepo}`,
       statusCommit: node.oid,
       ...(parseHttpsUrl(node.url) ? { statusCommitUrl: node.url } : {}),
-      ...(mode.release ? { releaseCommit: node.oid } : {}),
+      ...(plan.release ? { releaseCommit: node.oid } : {}),
       ...(statusUrl ? { statusUrl } : {}),
       ...(typeof status.createdAt === 'string' ? { statusCreatedAt: status.createdAt } : {}),
-      ...(parseHttpsUrl(target.url) ? { url: target.url } : {})
-    } }
+      ...(parseHttpsUrl(plan.target.url) ? { url: plan.target.url } : {})
+    }
   }
 
   async function verifyTargets(input) {
+    const plans = input.targets.map(target => planTarget(input.proof, target))
+    const branches = new Map()
+    const groups = new Set(plans.map(plan => `${plan.statusRepo}\0${plan.branch ?? ''}`))
+    const contains = containment(input, Math.max(1, REQUEST_BUDGET - groups.size))
     const evidence = [], pending = []
-    for (const target of input.targets) {
-      const outcome = await verifyTarget(input, target)
-      if (outcome.evidence) evidence.push(outcome.evidence)
-      else pending.push(outcome.pending)
+    for (const plan of plans) {
+      const key = `${plan.statusRepo}\0${plan.branch ?? ''}`
+      if (!branches.has(key)) branches.set(key, await readBranch(input, plan))
+      const { merged, nodes } = branches.get(key)
+      const result = await decide(plan, candidates(input.proof, plan, merged, nodes), contains)
+      if (result.failure) {
+        const { node, status } = result.failure
+        const link = parseHttpsUrl(status.targetUrl)?.href ?? node.url
+        throw new InvalidDeployment(`${plan.target.label}：${plan.statusContext} 在 ${plan.statusRepo}@${node.oid.slice(0, 7)} 執行失敗（${link}）。`)
+      }
+      if (result.success) evidence.push(evidenceFor(input, plan, result.success))
+      else pending.push({ provider: plan.target.provider, label: plan.target.label, reason: `${plan.target.label}：${plan.statusContext} ${result.pending}。` })
     }
     return { evidence, pending, manual: [] }
   }

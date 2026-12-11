@@ -43,8 +43,10 @@ comments each. Atelier owns credentials, polling, budget and the stored cursor.
 
 Version 1.3 adds the `github-commit-status` deployment verifier. It proves a
 merged version is deployed when a CI job reports a GitHub commit status context
-as `success`, using only the `gh` command Atelier passes in (one GraphQL request
-per target plus at most three `compare` requests). Declare it in the Review's
+as `success`, using only the `gh` command Atelier passes in. All targets on one repository
+and branch share one GraphQL request, and `compare` results are kept in the
+probe cache, so a probe stays within 14 requests and the next probe continues
+where it stopped. Declare it in the Review's
 `deploymentTargets`:
 
 ```json
@@ -53,13 +55,13 @@ per target plus at most three `compare` requests). Declare it in the Review's
 ```
 
 `statusContext` is the exact status name. Without `releaseCommit`, the status
-must be on the merged commit, or on one of the newest 20 default-branch commits
-that contains it (GitHub compare reports `ahead` or `identical`). With
+must be on the merged commit, or on one of the newest 20 commits of the branch
+the PR merged into that contains it (GitHub compare reports `ahead` or `identical`). With
 `"repository": "owner/name", "releaseCommit": "contains-merged-sha"`, the status
-is read in that other repository instead: on a default-branch commit whose
-message contains the full merged SHA, or on a later commit of the same release
-line that bumps a newer version containing it. A missing, pending or
+is read on that other repository's default branch instead: on a commit whose
+message contains the full merged SHA, or on a later commit of the release line
+that reports this `statusContext` and bumps a newer version containing it. A missing, pending or
 not-yet-approved status keeps the target pending; `failure` or `error` on the
-newest matching commit fails verification with the job and its link. Only the
+newest commit that contains the merge and reports the context fails verification with the job and its link. Only the
 `statusContext`, `repository` and `releaseCommit` keys are accepted; `context`
 is reserved by Atelier for provider identities.
