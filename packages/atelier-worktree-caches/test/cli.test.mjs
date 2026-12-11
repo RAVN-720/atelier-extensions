@@ -59,14 +59,33 @@ beforeEach(() => {
 })
 afterEach(() => rmSync(root, { recursive: true, force: true }))
 
-it('folds coordinator ownership after expanding this worker home and preserves all co-owners', () => {
-  const manifest = manifestFromOwners({ repositories: ['~/project', repo, 'relative', null], owned: [
+it.each(['coordinator', 'legacy'])('folds %s ownership after expanding this worker home and preserves all co-owners', source => {
+  const coordinator = manifestFromOwners({ repositories: ['~/project', repo, 'relative', null], owned: [
     { path: '~/atelier-worktrees/task', state: 'finished', finishedAt: 300, taskIds: ['done'] },
     { path: join(home, 'atelier-worktrees/task'), state: 'active', finishedAt: null, taskIds: ['live', 'done'] },
     { path: '~/atelier-worktrees/task', state: 'finished', finishedAt: 200, taskIds: ['older'] },
     { path: 'relative', state: 'active', finishedAt: null, taskIds: ['invalid'] }
   ] }, { home, source: owners.stableCheckout, dataDir: data, excludedRoots: ['~/excluded', 'relative'], generatedAt: NOW })
-  expect(manifest).toMatchObject({ version: 1, generatedAt: NOW, home, dataDir: data, stableCheckout: owners.stableCheckout,
+  const { sql, request } = ownershipDatabase()
+  let legacy
+  try {
+    sql.prepare('INSERT INTO projects VALUES(?)').run('~/project')
+    for (const path of [repo, 'relative', null]) sql.prepare('INSERT INTO project_resources VALUES(?,?)').run('repo', path)
+    for (const [id, status, path, at] of [
+      ['done', 'done', '~/atelier-worktrees/task', 300],
+      ['live', 'in_progress', join(home, 'atelier-worktrees/task'), null],
+      ['older', 'done', '~/atelier-worktrees/task', 200],
+      ['invalid', 'in_progress', 'relative', null]
+    ]) {
+      sql.prepare('INSERT INTO tasks VALUES(?,?,?,?)').run(id, status, at, at)
+      sql.prepare('INSERT INTO task_stage_records VALUES(?,?)').run(id, JSON.stringify({ worktreePath: path }))
+    }
+    legacy = buildWorktreeOwnersManifest({ ...request, excludedRoots: ['~/excluded', 'relative'] }, data, NOW)
+  } finally { sql.close() }
+  // Task IDs are a set; SQL folds raw paths before worker-local path aliases merge.
+  const canonical = manifest => ({ ...manifest, owned: manifest.owned.map(owner => ({ ...owner, taskIds: [...owner.taskIds].sort() })) })
+  expect(canonical(coordinator)).toEqual(canonical(legacy))
+  expect(canonical(source === 'coordinator' ? coordinator : legacy)).toMatchObject({ version: 1, generatedAt: NOW, home, dataDir: data, stableCheckout: owners.stableCheckout,
     repositories: [owners.stableCheckout, repo].sort(), extraExcludedRoots: [join(home, 'excluded')],
     owned: [{ path: join(home, 'atelier-worktrees/task'), state: 'active', finishedAt: 300, taskIds: ['done', 'live', 'older'] }] })
 })
