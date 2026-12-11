@@ -88,6 +88,72 @@ describe('triggers', () => {
 })
 
 describe('manual runs', () => {
+  it.each(['repo', 'global'] as const)('holds %s rules across repeated outages and a reopened database, then compares the return', async key => {
+    const source = key === 'repo' ? 'docs/recovery.md' : '~/.codex/AGENTS.md'
+    const make = (state: 'available' | 'unavailable' | 'removed', renamed = false): Corpus => {
+      const file = renamed && key === 'global' ? `Mac mini:${source}` : source
+      const block: CorpusBlock = { id: 'rules', kind: key === 'repo' ? 'doc' : 'global_file', label: file, source: file, file,
+        text: `## Recovery\n- Run the regression tests before publishing.\n${state === 'removed' ? '' : '- Save a timestamped backup before changing the configuration.'}`,
+        placement: key === 'repo' ? 'doc' : 'global_always', reaches: ['stage'], scope: {} }
+      return { blocks: state === 'unavailable' ? [] : [block], units: state === 'unavailable' ? [] : unitsOf([block]), bundles: [],
+        globalHashes: key === 'global' ? { [source]: state === 'unavailable' ? 'unavailable' : state === 'removed' ? 'changed' : 'original' } : {},
+        unavailable: state === 'unavailable' ? [{ key, label: source, reason: 'host_unreachable' }] : [] }
+    }
+    let hour = 8
+    const run = (value: Corpus) => runPromptScoreNow(db, `run-${hour}`, utc8(`${String(hour++).padStart(2, '0')}:00`), { ...deps(), corpus: async () => value })
+    expect((await run(make('available'))).rulesLost).toBe(0)
+    for (let cycle = 0; cycle < 2; cycle++) {
+      const missing = await run(make('unavailable'))
+      expect(missing.rulesLost).toBe(0)
+      expect(missing.trigger).toBe('manual')
+      expect(missing.findings.filter(row => row.dimension === 'source_unavailable')).toHaveLength(1)
+      const row = db.prepare('SELECT units_json FROM prompt_score_runs WHERE id=?').get(missing.id) as { units_json: string }
+      expect(JSON.parse(row.units_json)).toEqual(expect.arrayContaining([expect.objectContaining({ s: expect.stringContaining(source), t: expect.stringContaining('timestamped backup') })]))
+      const persisted = snapshotMemoryDb(db)
+      db.close()
+      db = new Database(persisted)
+    }
+    const returned = await run(make('available', true))
+    expect(returned.rulesLost).toBe(0)
+    expect(returned.trigger).toBe('manual')
+    await run(make('unavailable'))
+    const removed = await run(make('removed', true))
+    expect(removed.rulesLost).toBe(1)
+    expect(removed.findings).toContainEqual(expect.objectContaining({ dimension: 'rules_lost', source: `${key === 'global' ? 'Mac mini:' : ''}${source}:3` }))
+    expect((await run(make('removed', true))).rulesLost).toBe(0)
+  })
+
+  it('holds an unreadable global file while counting a different file actually removed on the worker', async () => {
+    const files = ['~/.codex/AGENTS.md', '~/.claude/CLAUDE.md']
+    const blocks: CorpusBlock[] = files.map((file, i) => ({ id: file, kind: 'global_file', label: file, source: file, file,
+      text: i ? '- Save a timestamped backup before changing configuration.' : '- Run regression tests before publishing a release.', placement: 'global_always', reaches: ['stage'], scope: {} }))
+    await runPromptScoreNow(db, 'files', utc8('08:00'), { ...deps(), corpus: async () => ({ blocks, units: unitsOf(blocks), bundles: [], globalHashes: Object.fromEntries(files.map(file => [file, 'hash'])) }) })
+    const result = await runPromptScoreNow(db, 'too-large', utc8('09:00'), { ...deps(), corpus: async () => ({ blocks: [], units: [], bundles: [],
+      globalHashes: { [files[0]]: 'unavailable', [files[1]]: 'missing' }, unavailable: [{ key: 'global', label: files[0], reason: 'too_large', sources: [files[0]] }] }) })
+    expect(result.rulesLost).toBe(1)
+    expect(result.findings.filter(row => row.dimension === 'rules_lost')[0].source).toBe(`${files[1]}:1`)
+    expect(result.trigger).toBe('manual,global_files')
+  })
+
+  it.each([
+    { name: 'legacy host identity', workerIds: [undefined], count: 1 },
+    { name: 'distinct workers sharing a name', workerIds: ['worker-a', 'worker-b'], count: 2 },
+    { name: 'duplicate reports from one worker', workerIds: ['worker-a', 'worker-a'], count: 1 }
+  ])('includes unavailable pointer sources added before scoring: $name', async ({ workerIds, count }) => {
+    const empty: Corpus = { blocks: [], units: [], bundles: [], globalHashes: {} }
+    const host = fixtureHost(() => db, { corpus: async () => empty, pointers, quotaBlocked: () => false })
+    host.pointers = async value => {
+      expect(value).toBe(empty)
+      value!.unavailable = workerIds.map(workerId => ({ key: 'pointers', label: 'Mac mini paths', reason: 'host_unreachable', host: 'Mac mini', workerId }))
+      return pointers
+    }
+    const service = createPromptScoreService(host)
+    const result = await service.runPromptScoreNow(db, 'pointer-outage', utc8('08:00'), { decide: null, confirm: null })
+    expect(result.findings.filter(row => row.dimension === 'source_unavailable')).toHaveLength(count)
+    expect(result.rulesLost).toBe(0)
+    expect(result.scores).not.toHaveProperty('source_unavailable')
+  })
+
   it.each(['before', 'during'] as const)('keeps stored scoring history when policy becomes unavailable %s reading the corpus', async mode => {
     if (mode === 'before') vi.stubEnv('ATELIER_PROMPT_SCORE', 'off')
     await expect(runPromptScoreNow(db, 'removed-policy', utc8('08:00'), { ...deps(), corpus: async () => {

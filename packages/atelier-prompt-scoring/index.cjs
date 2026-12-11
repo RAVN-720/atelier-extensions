@@ -833,26 +833,31 @@ function longText(text) {
   const cjk = (text.match(/[㐀-鿿]/g) ?? []).length;
   return cjk > text.length * 0.3 ? cjk > 150 : text.split(/\s+/).length > 45;
 }
-var DOC_PATH = /(?<=^|[\s(\[`'"<])((?:~\/|\/|\.{1,2}\/)?(?:\.?[\w-]+\/)+[\w.-]+\.md)(?=[\s)\]`'">#.,;:]|$)/g;
-var DELIMITED_DOC_PATH = /`((?:~\/|\/)[^`\n]*?\.md)(?:#[^`\n]*)?`|<((?:~\/|\/)[^>\n]*?\.md)(?:#[^>\n]*)?>/g;
 function pointsToDoc(unit, pointers) {
   if (longText(unit.text)) return false;
-  const file = unit.files.find(Boolean) ?? null;
-  const paths = [
-    ...[...unit.text.matchAll(DOC_PATH)].map((match) => match[1]),
-    ...[...unit.text.matchAll(DELIMITED_DOC_PATH)].map((match) => match[1] ?? match[2])
-  ];
-  return paths.some((path) => pointers.exists(path, file));
+  const file = unit.files.find(Boolean)?.replace(/^[^:\n]+:(?=~\/)/, "") ?? null;
+  return docPaths(unit.text).some((path) => pointers.existsFor ? pointers.existsFor(path, unit) : pointers.exists(path, file));
 }
-function brokenPointers(unit, pointers) {
-  const broken = [], file = unit.files.find(Boolean) ?? null;
+function explicitPointerPaths(unit) {
   const paths = /* @__PURE__ */ new Set();
   for (const match of unit.text.matchAll(/(?<!!)\[[^\]]*\]\(([^)\s#<$]+)(?:#[^)]*)?\)/g)) if (!/^[a-z]+:/i.test(match[1]) && !match[1].startsWith("/")) paths.add(match[1]);
   for (const match of unit.text.matchAll(/`([^`\n]+)`/g)) {
     const token = match[1].replace(/[),.;:]+$/, "");
     if (/^(?:~\/|\.{1,2}\/)?(?:docs|src|scripts|apps|references|\.config)\/[\w./-]*[\w-]\.(?:md|ts|tsx|mjs|js|json|sh|ya?ml)$/.test(token) || /^~\/[^`\n]+\.(?:md|json|sh)$/.test(token)) paths.add(token);
   }
-  for (const path of paths) if (!pointers.exists(path, file)) broken.push(path);
+  return [...paths];
+}
+var DOC_PATH = /(?<=^|[\s(\[`'"<])((?:~\/|\/|\.{1,2}\/)?(?:\.?[\w-]+\/)+[\w.-]+\.md)(?=[\s)\]`'">#.,;:]|$)/g;
+var DELIMITED_DOC_PATH = /`((?:~\/|\/)[^`\n]*?\.md)(?:#[^`\n]*)?`|<((?:~\/|\/)[^>\n]*?\.md)(?:#[^>\n]*)?>/g;
+function docPaths(text) {
+  return [
+    ...[...text.matchAll(DOC_PATH)].map((match) => match[1]),
+    ...[...text.matchAll(DELIMITED_DOC_PATH)].map((match) => match[1] ?? match[2])
+  ];
+}
+function brokenPointers(unit, pointers) {
+  const broken = [], file = unit.files.find(Boolean)?.replace(/^[^:\n]+:(?=~\/)/, "") ?? null;
+  for (const path of explicitPointerPaths(unit)) if (!(pointers.existsFor ? pointers.existsFor(path, unit) : pointers.exists(path, file))) broken.push(path);
   const repoCode = unit.layer === "system" || unit.sources.some((source) => /^(?:docs\/|AGENTS\.md|DESIGN\.md|apps\/|src\/)/.test(source));
   if (repoCode) {
     for (const match of unit.text.matchAll(/npm run(?: -s)? ([\w:.-]+)/g)) if (!pointers.npmScript(match[1])) broken.push(`npm run ${match[1]}`);
@@ -1317,8 +1322,16 @@ async function scoreCorpus(input) {
   const weighted = PROMPT_DIMENSIONS.filter((dimension) => scores[dimension] !== null);
   const weight = weighted.reduce((sum, dimension) => sum + DIMENSION_WEIGHTS[dimension], 0);
   scores.score = weight ? clamp(weighted.reduce((sum, dimension) => sum + DIMENSION_WEIGHTS[dimension] * scores[dimension], 0) / weight) : null;
-  const lost = rulesLost(input.previous?.units ?? null, corpus.units);
+  const { held, compared } = heldRules(input.previous?.units ?? null, corpus.unavailable);
+  const lost = rulesLost(compared, corpus.units);
   findings.push(...lost);
+  const unavailable = new Map((corpus.unavailable ?? []).map((entry) => [JSON.stringify([entry.key, entry.workerId ?? entry.host, entry.sources?.slice().sort()]), entry]));
+  for (const entry of unavailable.values()) findings.push({
+    dimension: "source_unavailable",
+    source: entry.label,
+    quote: entry.reason,
+    fix: "Restore access to this source; its rules are kept and compared when it returns."
+  });
   const pending = pendingContradiction + pendingConfirm + questions.filter((question) => input.cache.get(question.kind, question.key) === void 0).length;
   return {
     scores,
@@ -1327,6 +1340,7 @@ async function scoreCorpus(input) {
     requests,
     pending,
     rulesLost: lost.length,
+    held,
     stats: { pendingContradictionQuestions: pendingContradiction, unjudgeableSearches: search.unjudgeable(), tokenLimit: tokens.get(), pendingConfirmations: pendingConfirm, confirmCalls: confirmation.calls }
   };
 }
@@ -1349,7 +1363,22 @@ async function confirmPairs(pairs, input) {
   }
   return { answered, calls };
 }
-var sourceKey = (source) => source.replace(/#.*$/, "").replace(/:\d+$/, "");
+var sourceKey = (source) => source.replace(/^[^:\n]+:(?=~\/)/, "").replace(/#.*$/, "").replace(/:\d+$/, "");
+function originOf(source) {
+  const key = sourceKey(source);
+  if (key === "~/.codex/AGENTS.md" || key === "~/.claude/CLAUDE.md") return "global";
+  return /^[\w.-]+(?:\/[\w.-]+)*\.md$/.test(key) ? "repo" : null;
+}
+function heldRules(previous, unavailable = []) {
+  if (!previous) return { held: [], compared: null };
+  const held = [], compared = [];
+  for (const rule of previous) {
+    const unavailableRule = unavailable.some((entry) => entry.key === originOf(rule.s) && (!entry.sources || entry.sources.some((source) => sourceKey(source) === sourceKey(rule.s))));
+    if (unavailableRule) held.push(rule);
+    else compared.push(rule);
+  }
+  return { held, compared };
+}
 function snapshotRules(units) {
   const snapshots = /* @__PURE__ */ new Map();
   for (const unit of units) for (const entry of unit.retention ?? [{ text: unit.text, source: first(unit), section: unit.sections?.[0] ?? sourceKey(first(unit)) }]) {
@@ -2720,6 +2749,7 @@ function createPromptScoreService(host, options = {}) {
       current();
       return value;
     } : null;
+    const pointers = deps.pointers ?? await host.pointers(corpus);
     const result = await scoreCorpus({
       corpus,
       decide: guardedDecide,
@@ -2727,11 +2757,11 @@ function createPromptScoreService(host, options = {}) {
       cache: judgementCache(db),
       budget: requestBudget(db, now, JEV_BUDGET),
       tokens: tokenLimit(db),
-      pointers: deps.pointers ?? await host.pointers(),
+      pointers,
       previous: previous ? { scores: previous.scorerVersion === SCORER_VERSION ? previous.scores : {}, units: previousUnits ? JSON.parse(previousUnits) : null } : null
     });
     const reasons = trigger.split(",");
-    if (previous && Object.keys(corpus.globalHashes).some((path) => previous.globalHashes[path] !== corpus.globalHashes[path])) reasons.push("global_files");
+    if (previous && Object.keys(corpus.globalHashes).some((path) => previous.globalHashes[path] !== "unavailable" && corpus.globalHashes[path] !== "unavailable" && previous.globalHashes[path] !== corpus.globalHashes[path])) reasons.push("global_files");
     const id = (0, import_node_crypto2.randomUUID)(), finishedAt = now + Math.max(0, Date.now() - wallStart);
     current();
     host.writeRun(db, {
@@ -2741,7 +2771,7 @@ function createPromptScoreService(host, options = {}) {
       date: host.ownerDateOf(finishedAt),
       scores: { ...result.scores, contradictionSearch: result.stats },
       findings: result.findings,
-      unitsJson: JSON.stringify(snapshotRules(corpus.units)),
+      unitsJson: JSON.stringify([...snapshotRules(corpus.units), ...result.held]),
       globalHashes: corpus.globalHashes,
       rulesLost: result.rulesLost,
       partial: result.partial,
