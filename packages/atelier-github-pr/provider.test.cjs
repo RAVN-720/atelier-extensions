@@ -29,16 +29,23 @@ const reply = (...pulls) => JSON.stringify({
 })
 
 function registered() {
-  let provider
-  activate({ pullRequests: { registerStatusProvider(name, callback) {
-    assert.equal(name, 'github')
-    assert.equal(provider, undefined)
-    provider = callback
-  } } })
+  let provider, events
+  activate({
+    pullRequests: { registerStatusProvider(name, callback) {
+      assert.equal(name, 'github')
+      assert.equal(provider, undefined)
+      provider = callback
+    } },
+    features: { register(id, feature) {
+      assert.equal(id, 'github-pr-events')
+      events = feature
+    } }
+  })
   assert.equal(typeof provider, 'function')
-  return provider
+  assert.equal(events.contractVersion, 1)
+  return { provider, events }
 }
-const read = registered()
+const { provider: read, events: eventsFeature } = registered()
 const defaults = {
   targets: [target()],
   trackPreviews: true,
@@ -326,3 +333,74 @@ for (const [name, readGraphql] of [
     assert.deepEqual([...results.values()], [{ error: 'rate_limited' }, { error: 'rate_limited' }])
   })
 }
+
+const PULL = 'https://github.com/example-co/shop_backend/pull/7'
+const by = (login, viewer = false) => ({ author: { login }, viewerDidAuthor: viewer })
+const eventsReply = (pullRequest, rateLimit = { remaining: 4000, resetAt: '2026-12-11T05:00:00Z' }) =>
+  JSON.stringify({ data: { rateLimit, repository: { pullRequest } } })
+const reviewedPull = (extraComments = []) => ({
+  state: 'OPEN', mergedAt: null, closedAt: null,
+  reviewRequests: { nodes: [{ requestedReviewer: { login: 'anthony' } }, { requestedReviewer: { name: 'platform' } }] },
+  reviews: { nodes: [
+    { id: 'R1', state: 'COMMENTED', body: '', submittedAt: '2026-12-11T04:31:05Z', ...by('anthony') },
+    { id: 'R2', state: 'CHANGES_REQUESTED', body: 'Please fix', submittedAt: '2026-12-11T04:32:00Z', ...by('anthony') }
+  ] },
+  comments: { nodes: [
+    { id: 'C1', publishedAt: '2026-12-11T04:23:40Z', body: 'What comes next?', ...by('anthony') },
+    { id: 'C2', publishedAt: '2026-12-11T04:40:00Z', body: 'Answered', ...by('ray', true) },
+    ...extraComments
+  ] },
+  reviewThreads: { nodes: [{ id: 'T1', path: 'main.tf', line: 152, comments: { nodes: [
+    // Drafted earlier, published with the review: publishedAt orders it.
+    { id: 'RC1', createdAt: '2026-12-11T04:10:00Z', publishedAt: '2026-12-11T04:31:05Z', line: null, originalLine: 150, replyTo: null, body: 'Why not?', ...by('anthony') }
+  ] } }] }
+})
+const readEvents = (pull, cursor = null, options = {}) =>
+  eventsFeature.readEvents({ url: PULL, cursor, onRateLimit() {}, readGraphql: async () => eventsReply(pull), ...options })
+
+test('reads pull request events after the cursor, oldest first, and moves the cursor past them', async () => {
+  const queries = [], budgets = []
+  const first = await readEvents(reviewedPull(), null, { onRateLimit: budget => budgets.push(budget), readGraphql: async query => { queries.push(query); return eventsReply(reviewedPull()) } })
+  assert.match(queries[0], /repository\(owner:"example-co",name:"shop_backend"\)\{pullRequest\(number:7\)/)
+  assert.deepEqual(budgets, [{ remaining: 4000, resetAt: Date.parse('2026-12-11T05:00:00Z') }])
+  assert.deepEqual(first.waitingOn, ['anthony', 'platform'])
+  assert.deepEqual(first.events.map(({ id, kind, byViewer }) => [id, kind, byViewer]), [
+    ['C1', 'comment', false], ['RC1', 'review_comment', false], ['R2', 'review', false], ['C2', 'comment', true]
+  ])
+  assert.deepEqual(first.events[1], {
+    id: 'RC1', kind: 'review_comment', at: '2026-12-11T04:31:05Z', author: 'anthony', byViewer: false, body: 'Why not?',
+    url: null, path: 'main.tf', line: 150, threadId: 'T1', replyTo: null
+  })
+  assert.deepEqual((await readEvents(reviewedPull(), first.cursor)).events, [])
+  const sameInstant = { id: 'C3', publishedAt: '2026-12-11T04:40:00Z', body: 'Same second', ...by('anthony') }
+  const later = await readEvents(reviewedPull([sameInstant]), first.cursor)
+  assert.deepEqual(later.events.map(event => event.id), ['C3'])
+  assert.deepEqual((await readEvents(reviewedPull([sameInstant]), later.cursor)).events, [])
+})
+
+for (const [name, change, expected] of [
+  ['merge', { state: 'MERGED', mergedAt: '2026-12-12T01:00:00Z', closedAt: '2026-12-12T01:00:00Z' }, ['merged:2026-12-12T01:00:00Z', 'merged']],
+  ['close', { state: 'CLOSED', closedAt: '2026-12-12T02:00:00Z' }, ['closed:2026-12-12T02:00:00Z', 'closed']]
+]) {
+  test(`reports a ${name} once`, async () => {
+    const quiet = await readEvents(reviewedPull())
+    const ended = await readEvents({ ...reviewedPull(), ...change }, quiet.cursor)
+    assert.deepEqual(ended.events.map(event => [event.id, event.kind]), [expected])
+    assert.deepEqual((await readEvents({ ...reviewedPull(), ...change }, ended.cursor)).events, [])
+  })
+}
+
+for (const [name, readGraphql, error] of [
+  ['a rate limit', async () => { throw Object.assign(new Error('command failed'), { stderr: 'HTTP 403 rate limit' }) }, 'rate_limited'],
+  ['a missing pull request', async () => eventsReply(null), 'not_found']
+]) {
+  test(`fails the events read on ${name}`, async () => {
+    const budgets = []
+    await assert.rejects(readEvents(null, null, { readGraphql, onRateLimit: budget => budgets.push(budget) }), { message: error })
+    assert.equal(budgets.includes(null), error === 'rate_limited')
+  })
+}
+
+test('refuses a target that is not a GitHub pull request URL', async () => {
+  await assert.rejects(eventsFeature.readEvents({ url: 'https://github.com/a/b/issues/1', cursor: null, onRateLimit() {}, readGraphql: () => assert.fail('no read') }), { message: 'invalid_target' })
+})

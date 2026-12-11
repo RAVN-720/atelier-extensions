@@ -1,7 +1,8 @@
 # Atelier GitHub PR status
 
-A GitHub pull request and Preview reader for Atelier extension API 1.7.0. The
-package registers the `github` pull request status provider. Atelier supplies
+A GitHub pull request, Preview and review event reader for Atelier extension
+API 1.9.0. The package registers the `github` pull request status provider and
+the `github-pr-events` feature. Atelier supplies
 the GraphQL transport, commit status matcher, and rate limit callback.
 
 The driver reads up to 20 pull requests per GraphQL request with at most four
@@ -27,3 +28,15 @@ Version 1.1 owns native CLI failure classification as well as GraphQL decoding.
 The host forwards native failures only to this backend provider; the provider returns
 fixed badge error codes without stderr. Core retains shared polling admission, concurrent
 request dedupe, credential selection and previous-ready cache projection.
+
+Version 1.2 adds the `github-pr-events` feature (contract version 1) behind
+Atelier's `wait-external` stage wait. `readEvents({url, cursor, readGraphql,
+onRateLimit})` reads one pull request and returns the reviews, issue comments,
+review comments (file, line, thread, reply target), merge and close after the
+cursor, oldest first, with `byViewer` marking events the reading identity wrote
+and `waitingOn` listing pending reviewers. The cursor is JSON `{at, ids}`: the
+newest publish time seen and the event ids at that instant. Review comments use
+`publishedAt`, so comments drafted before a review was submitted are not
+skipped. Reviews that only wrap inline comments are left out. It reads the
+latest 100 reviews and comments and the first 100 threads with their latest 50
+comments each. Atelier owns credentials, polling, budget and the stored cursor.

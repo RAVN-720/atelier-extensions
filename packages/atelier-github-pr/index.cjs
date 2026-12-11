@@ -131,8 +131,85 @@ async function readPullRequests(input) {
   return reads
 }
 
+const PULL_URL = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+)$/
+const AUTHORED = 'author{login} viewerDidAuthor url body'
+const eventsQuery = (owner, repo, number) => `query{rateLimit{remaining resetAt} repository(owner:${JSON.stringify(owner)},name:${JSON.stringify(repo)}){pullRequest(number:${number}){
+state mergedAt closedAt reviewRequests(first:20){nodes{requestedReviewer{... on User{login} ... on Team{name} ... on Bot{login}}}}
+reviews(last:100){nodes{id state submittedAt ${AUTHORED}}}
+comments(last:100){nodes{id publishedAt createdAt ${AUTHORED}}}
+reviewThreads(first:100){nodes{id path line originalLine comments(last:50){nodes{id publishedAt createdAt replyTo{id} line originalLine ${AUTHORED}}}}}}}}`
+
+/** Opaque to Atelier: the newest timestamp seen and the ids seen at that instant. */
+function parseCursor(value) {
+  try {
+    const cursor = JSON.parse(value)
+    if (typeof cursor?.at === 'string' && Array.isArray(cursor.ids)) return cursor
+  } catch {}
+  return { at: '', ids: [] }
+}
+
+const nodes = connection => Array.isArray(connection?.nodes) ? connection.nodes.filter(Boolean) : []
+const authored = (node, kind, at, extra = {}) => ({
+  id: node.id, kind, at, author: node.author?.login ?? null, byViewer: node.viewerDidAuthor === true,
+  body: typeof node.body === 'string' ? node.body : '', url: node.url ?? null, ...extra
+})
+
+function pullRequestEvents(pr) {
+  const events = []
+  // A review that only wraps inline comments says nothing of its own.
+  for (const review of nodes(pr.reviews)) {
+    if (review.submittedAt && (review.state !== 'COMMENTED' || review.body)) events.push(authored(review, 'review', review.submittedAt, { state: review.state }))
+  }
+  for (const comment of nodes(pr.comments)) events.push(authored(comment, 'comment', comment.publishedAt ?? comment.createdAt))
+  for (const thread of nodes(pr.reviewThreads)) {
+    for (const comment of nodes(thread.comments)) {
+      // Draft review comments surface when the review is submitted, so publishedAt orders them.
+      const at = comment.publishedAt ?? comment.createdAt
+      if (at) events.push(authored(comment, 'review_comment', at, {
+        path: thread.path ?? null, line: comment.line ?? comment.originalLine ?? thread.line ?? thread.originalLine ?? null,
+        threadId: thread.id, replyTo: comment.replyTo?.id ?? null
+      }))
+    }
+  }
+  if (pr.mergedAt) events.push({ id: `merged:${pr.mergedAt}`, kind: 'merged', at: pr.mergedAt, author: null, byViewer: false, state: 'MERGED' })
+  else if (pr.state === 'CLOSED' && pr.closedAt) events.push({ id: `closed:${pr.closedAt}`, kind: 'closed', at: pr.closedAt, author: null, byViewer: false, state: 'CLOSED' })
+  return events.filter(event => typeof event.id === 'string' && typeof event.at === 'string')
+    .sort((left, right) => left.at.localeCompare(right.at) || left.id.localeCompare(right.id))
+}
+
+/** Feature `github-pr-events` v1: everything on one pull request after the cursor, oldest first. */
+async function readEvents({ url, cursor, readGraphql, onRateLimit }) {
+  const match = PULL_URL.exec(url)
+  if (!match) throw new Error('invalid_target')
+  const [, owner, repo, number] = match
+  let payload
+  try {
+    const stdout = await readGraphql(eventsQuery(owner, repo, Number(number)))
+    if (/API rate limit exceeded/i.test(stdout)) throw new Error('rate_limited')
+    payload = JSON.parse(stdout)
+    if (payload.errors?.some(isRateLimited)) throw new Error('rate_limited')
+  } catch (error) {
+    if (error instanceof Error && (error.message === 'rate_limited' || /rate limit|HTTP (?:403|429)/i.test(String(error.stderr ?? error.message)))) {
+      onRateLimit(null)
+      throw new Error('rate_limited')
+    }
+    throw error
+  }
+  if (typeof payload.data?.rateLimit?.remaining === 'number') onRateLimit({ remaining: payload.data.rateLimit.remaining, resetAt: Date.parse(payload.data.rateLimit.resetAt) })
+  const pr = payload.data?.repository?.pullRequest
+  if (!pr) throw new Error(payload.errors?.length ? 'graphql_error' : 'not_found')
+  const seen = parseCursor(cursor)
+  const all = pullRequestEvents(pr)
+  const events = all.filter(event => event.at > seen.at || (event.at === seen.at && !seen.ids.includes(event.id)))
+  const at = all.reduce((latest, event) => event.at > latest ? event.at : latest, seen.at)
+  const ids = [...new Set([...(at === seen.at ? seen.ids : []), ...all.filter(event => event.at === at).map(event => event.id)])]
+  const waitingOn = nodes(pr.reviewRequests).map(request => request.requestedReviewer?.login ?? request.requestedReviewer?.name).filter(name => typeof name === 'string')
+  return { cursor: at ? JSON.stringify({ at, ids }) : null, events, waitingOn }
+}
+
 function activate(context) {
   context.pullRequests.registerStatusProvider('github', readPullRequests)
+  context.features.register('github-pr-events', { contractVersion: 1, readEvents })
 }
 
 module.exports = { activate }
