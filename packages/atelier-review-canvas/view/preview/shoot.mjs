@@ -274,6 +274,9 @@ async function checkDrawio() {
   await editorShows('開始', TAB)
   await sleep(1500)
   assert(await evaluate(`${edits}.length`) === 0, 'opening the diagram on its tab saves nothing')
+  // The editor takes the page's whole column and most of the window, not the text's reading width.
+  const stage = await evaluate(`(() => { const box = document.querySelector('${TAB} .bk-dg-stage').getBoundingClientRect(), column = document.querySelector('${TAB} .bk-flow').getBoundingClientRect(); return { w: box.width, column: column.width, h: box.height, window: innerHeight } })()`)
+  assert(stage.w >= stage.column - 1 && stage.h >= stage.window * 0.6, `the editor fills the column and most of the window (${Math.round(stage.w)}/${Math.round(stage.column)} × ${Math.round(stage.h)}/${stage.window})`)
   assert(await pageText('已儲存 · 第 3 版'), 'the tab says 已儲存 · 第 3 版')
   await shoot('drawio-1-tab-open', { full: false })
 
