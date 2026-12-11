@@ -340,19 +340,19 @@ const eventsReply = (pullRequest, rateLimit = { remaining: 4000, resetAt: '2026-
   JSON.stringify({ data: { rateLimit, repository: { pullRequest } } })
 const reviewedPull = (extraComments = []) => ({
   state: 'OPEN', mergedAt: null, closedAt: null,
-  reviewRequests: { nodes: [{ requestedReviewer: { login: 'anthony' } }, { requestedReviewer: { name: 'platform' } }] },
+  reviewRequests: { nodes: [{ requestedReviewer: { login: 'reviewer' } }, { requestedReviewer: { name: 'platform' } }] },
   reviews: { nodes: [
-    { id: 'R1', state: 'COMMENTED', body: '', submittedAt: '2026-12-11T04:31:05Z', ...by('anthony') },
-    { id: 'R2', state: 'CHANGES_REQUESTED', body: 'Please fix', submittedAt: '2026-12-11T04:32:00Z', ...by('anthony') }
+    { id: 'R1', state: 'COMMENTED', body: '', submittedAt: '2026-12-11T04:31:05Z', ...by('reviewer') },
+    { id: 'R2', state: 'CHANGES_REQUESTED', body: 'Please fix', submittedAt: '2026-12-11T04:32:00Z', ...by('reviewer') }
   ] },
   comments: { nodes: [
-    { id: 'C1', publishedAt: '2026-12-11T04:23:40Z', body: 'What comes next?', ...by('anthony') },
-    { id: 'C2', publishedAt: '2026-12-11T04:40:00Z', body: 'Answered', ...by('ray', true) },
+    { id: 'C1', publishedAt: '2026-12-11T04:23:40Z', body: 'What comes next?', ...by('reviewer') },
+    { id: 'C2', publishedAt: '2026-12-11T04:40:00Z', body: 'Answered', ...by('author', true) },
     ...extraComments
   ] },
   reviewThreads: { nodes: [{ id: 'T1', path: 'main.tf', line: 152, comments: { nodes: [
     // Drafted earlier, published with the review: publishedAt orders it.
-    { id: 'RC1', createdAt: '2026-12-11T04:10:00Z', publishedAt: '2026-12-11T04:31:05Z', line: null, originalLine: 150, replyTo: null, body: 'Why not?', ...by('anthony') }
+    { id: 'RC1', createdAt: '2026-12-11T04:10:00Z', publishedAt: '2026-12-11T04:31:05Z', line: null, originalLine: 150, replyTo: null, body: 'Why not?', ...by('reviewer') }
   ] } }] }
 })
 const readEvents = (pull, cursor = null, options = {}) =>
@@ -363,16 +363,16 @@ test('reads pull request events after the cursor, oldest first, and moves the cu
   const first = await readEvents(reviewedPull(), null, { onRateLimit: budget => budgets.push(budget), readGraphql: async query => { queries.push(query); return eventsReply(reviewedPull()) } })
   assert.match(queries[0], /repository\(owner:"example-co",name:"shop_backend"\)\{pullRequest\(number:7\)/)
   assert.deepEqual(budgets, [{ remaining: 4000, resetAt: Date.parse('2026-12-11T05:00:00Z') }])
-  assert.deepEqual(first.waitingOn, ['anthony', 'platform'])
+  assert.deepEqual(first.waitingOn, ['reviewer', 'platform'])
   assert.deepEqual(first.events.map(({ id, kind, byViewer }) => [id, kind, byViewer]), [
     ['C1', 'comment', false], ['RC1', 'review_comment', false], ['R2', 'review', false], ['C2', 'comment', true]
   ])
   assert.deepEqual(first.events[1], {
-    id: 'RC1', kind: 'review_comment', at: '2026-12-11T04:31:05Z', author: 'anthony', byViewer: false, body: 'Why not?',
+    id: 'RC1', kind: 'review_comment', at: '2026-12-11T04:31:05Z', author: 'reviewer', byViewer: false, body: 'Why not?',
     url: null, path: 'main.tf', line: 150, threadId: 'T1', replyTo: null
   })
   assert.deepEqual((await readEvents(reviewedPull(), first.cursor)).events, [])
-  const sameInstant = { id: 'C3', publishedAt: '2026-12-11T04:40:00Z', body: 'Same second', ...by('anthony') }
+  const sameInstant = { id: 'C3', publishedAt: '2026-12-11T04:40:00Z', body: 'Same second', ...by('reviewer') }
   const later = await readEvents(reviewedPull([sameInstant]), first.cursor)
   assert.deepEqual(later.events.map(event => event.id), ['C3'])
   assert.deepEqual((await readEvents(reviewedPull([sameInstant]), later.cursor)).events, [])
