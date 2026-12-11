@@ -3,6 +3,7 @@ import { existsSync, rmSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { isAbsolute, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
+import { manifestFromOwners } from '../bin/worktree-owners.mjs'
 import type { WorktreeCacheHost, WorktreeCacheSummary, WorktreePruneOptions } from './host'
 
 export type { WorktreeCacheHost, WorktreeCacheSummary, WorktreePruneOptions } from './host'
@@ -53,15 +54,29 @@ export function createWorktreeCacheService(host: WorktreeCacheHost, script: stri
     let requestFile: string | undefined
     try {
       if (!existsSync(script)) throw new Error('Worktree cache script unavailable')
-      const source = normalized(host.sourceRepository(), host.home())
-      if (!source) throw new Error('Stable checkout unavailable')
-      const database = host.db().name
-      if (!database || database === ':memory:') throw new Error('File-backed ownership database required')
-      requestFile = join(host.retentionDirectory(), `worktree-owners-${randomUUID()}.request.json`)
-      host.writePrivateJson(requestFile, { database: resolve(database), home: host.home(), source,
-        excludedRoots: profile().excludedRoots })
+      let ownersArgument: '--owners-file' | '--owners-request'
+      if (typeof host.worktreeOwners === 'function') {
+        const owners = await host.worktreeOwners()
+        if (!owners) return { freedBytes: 0, deleted: 0, skipped: { 'worktree-caches': 'refs-unavailable' },
+          availableBefore: 0, availableAfter: 0, dryRun: !!options.dryRun, reportPath: null,
+          planned: 0, removedWorktrees: 0, plannedWorktrees: 0 }
+        const manifest = manifestFromOwners(owners, { home: host.home(), source: host.sourceRepository(),
+          dataDir: host.dataPath(), excludedRoots: profile().excludedRoots, generatedAt: owners.generatedAt })
+        requestFile = join(host.retentionDirectory(), `worktree-owners-${randomUUID()}.json`)
+        host.writePrivateJson(requestFile, manifest)
+        ownersArgument = '--owners-file'
+      } else {
+        const source = normalized(host.sourceRepository(), host.home())
+        if (!source) throw new Error('Stable checkout unavailable')
+        const database = host.db().name
+        if (!database || database === ':memory:') throw new Error('File-backed ownership database required')
+        requestFile = join(host.retentionDirectory(), `worktree-owners-${randomUUID()}.request.json`)
+        host.writePrivateJson(requestFile, { database: resolve(database), home: host.home(), source,
+          excludedRoots: profile().excludedRoots })
+        ownersArgument = '--owners-request'
+      }
       // Electron omits node:sqlite; use the supported standalone Node runtime there.
-      const { stdout } = await runChild(process.versions.electron ? 'node' : process.execPath, [script, '--json', '--data', host.dataPath(), '--owners-request', requestFile,
+      const { stdout } = await runChild(process.versions.electron ? 'node' : process.execPath, [script, '--json', '--data', host.dataPath(), ownersArgument, requestFile,
         ...(options.dryRun ? ['--dry-run'] : [])], {
         env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, timeout: WORKTREE_CHILD_TIMEOUT_MS, maxBuffer: 64 * 1024 ** 2
       })

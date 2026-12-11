@@ -5,7 +5,7 @@ import { dirname,join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { DatabaseSync } from 'node:sqlite'
 import { acquireCleanupLock } from '../bin/worktree-lock.mjs'
-import { buildWorktreeOwnersManifest } from '../bin/worktree-owners.mjs'
+import { buildWorktreeOwnersManifest, manifestFromOwners } from '../bin/worktree-owners.mjs'
 import { execFile, execFileSync, spawn } from 'node:child_process'
 import { createRequire } from 'node:module'
 import { CACHE_NAMES,matchCacheEntry,pruneWorktreeCaches,WORKTREE_CACHES } from '../bin/worktree-caches.mjs'
@@ -59,6 +59,36 @@ beforeEach(() => {
 })
 afterEach(() => rmSync(root, { recursive: true, force: true }))
 
+it.each(['coordinator', 'legacy'])('folds %s ownership after expanding this worker home and preserves all co-owners', source => {
+  const coordinator = manifestFromOwners({ repositories: ['~/project', repo, 'relative', null], owned: [
+    { path: '~/atelier-worktrees/task', state: 'finished', finishedAt: 300, taskIds: ['done'] },
+    { path: join(home, 'atelier-worktrees/task'), state: 'active', finishedAt: null, taskIds: ['live', 'done'] },
+    { path: '~/atelier-worktrees/task', state: 'finished', finishedAt: 200, taskIds: ['older'] },
+    { path: 'relative', state: 'active', finishedAt: null, taskIds: ['invalid'] }
+  ] }, { home, source: owners.stableCheckout, dataDir: data, excludedRoots: ['~/excluded', 'relative'], generatedAt: NOW })
+  const { sql, request } = ownershipDatabase()
+  let legacy
+  try {
+    sql.prepare('INSERT INTO projects VALUES(?)').run('~/project')
+    for (const path of [repo, 'relative', null]) sql.prepare('INSERT INTO project_resources VALUES(?,?)').run('repo', path)
+    for (const [id, status, path, at] of [
+      ['done', 'done', '~/atelier-worktrees/task', 300],
+      ['live', 'in_progress', join(home, 'atelier-worktrees/task'), null],
+      ['older', 'done', '~/atelier-worktrees/task', 200],
+      ['invalid', 'in_progress', 'relative', null]
+    ]) {
+      sql.prepare('INSERT INTO tasks VALUES(?,?,?,?)').run(id, status, at, at)
+      sql.prepare('INSERT INTO task_stage_records VALUES(?,?)').run(id, JSON.stringify({ worktreePath: path }))
+    }
+    legacy = buildWorktreeOwnersManifest({ ...request, excludedRoots: ['~/excluded', 'relative'] }, data, NOW)
+  } finally { sql.close() }
+  // Task IDs are a set; SQL folds raw paths before worker-local path aliases merge.
+  const canonical = manifest => ({ ...manifest, owned: manifest.owned.map(owner => ({ ...owner, taskIds: [...owner.taskIds].sort() })) })
+  expect(canonical(coordinator)).toEqual(canonical(legacy))
+  expect(canonical(source === 'coordinator' ? coordinator : legacy)).toMatchObject({ version: 1, generatedAt: NOW, home, dataDir: data, stableCheckout: owners.stableCheckout,
+    repositories: [owners.stableCheckout, repo].sort(), extraExcludedRoots: [join(home, 'excluded')],
+    owned: [{ path: join(home, 'atelier-worktrees/task'), state: 'active', finishedAt: 300, taskIds: ['done', 'live', 'older'] }] })
+})
 it('prunes only rebuildable ignored directories of a finished, idle task and is idempotent', async () => {
   const path = fixture(), before = ['src/a.ts', '.env', 'outputs/evidence.json', '.git', 'build/DerivedData/Logs/a', 'build/DerivedData/record.txt'].map(name => [name, readFileSync(join(path, name), 'utf8')])
   const report = await prune()
@@ -68,10 +98,12 @@ it('prunes only rebuildable ignored directories of a finished, idle task and is 
   const first = snapshot(path), second = await prune()
   expect(deleted(second)).toEqual([]); expect(second.freedBytes).toBe(0); expect(snapshot(path)).toEqual(first)
 })
-it.each(['active', 'co-owned'])('keeps an %s task, including unfinished co-owners', async state => {
-  const path = worktree('active', { owner: state === 'active' ? 'active' : 'finished' })
+it.each(['active', 'co-owned', 'coordinator-file'])('keeps an %s task, including unfinished co-owners', async state => {
+  const path = worktree('active', { owner: state === 'co-owned' ? 'finished' : 'active' })
   if (state === 'co-owned') owners.owned.push({ path: join(path, 'src'), state: 'active', finishedAt: null, taskIds: ['second'] })
-  const report = await prune()
+  const ownersFile = join(root, 'coordinator-owners.json')
+  file(ownersFile, JSON.stringify(manifestFromOwners(owners, { home, source: owners.stableCheckout, dataDir: data, generatedAt: NOW })))
+  const report = await prune(state === 'coordinator-file' ? { owners: undefined, ownersFile } : {})
   expect(deleted(report)).toEqual([]); expect(domain(report).worktrees[0].reason).toBe('task-active')
 })
 it.each([['file', true], ['cwd', false], ['command', false]])('keeps a worktree used by a process through %s (alternate path casing=%s)', async (type, upper) => {
@@ -649,7 +681,7 @@ it.each([null, '.venv/lib/python3.12/site-packages/pkg/outputs/index.py'])('prov
   expect(deleted(await run(false))).toEqual([])
 })
 
-it('prunes real ASAR dependencies through the Electron host and standalone Node child', () => {
+it.each(['legacy', 'coordinator'])('prunes real ASAR dependencies through the Electron host and standalone Node child with %s ownership', mode => {
   const { path, realRepo } = realWorktree('electron-child', 'node_modules/\n')
   const electron = createRequire(join(process.env.ATELIER_CORE_ROOT ?? process.cwd(), 'package.json'))('electron')
   const archive = join(path, 'node_modules/electron/dist/default_app.asar')
@@ -667,7 +699,7 @@ it('prunes real ASAR dependencies through the Electron host and standalone Node 
   file(script, `
     import { pruneWorktreeCaches } from ${JSON.stringify(new URL('../bin/worktree-caches.mjs', import.meta.url).href)};
     const args = process.argv.slice(2);
-    const options = { data: ${JSON.stringify(data)}, ownersRequest: args[args.indexOf('--owners-request') + 1], dryRun: args.includes('--dry-run') };
+    const options = { data: ${JSON.stringify(data)}, ...(args.includes('--owners-file') ? { ownersFile: args[args.indexOf('--owners-file') + 1] } : { ownersRequest: args[args.indexOf('--owners-request') + 1] }), dryRun: args.includes('--dry-run') };
     console.log(JSON.stringify(await pruneWorktreeCaches(options, { now: () => ${NOW}, scan: async () => ({ commands: [], openPaths: [] }), log: () => {} })));
   `)
   const driver = `
@@ -676,7 +708,7 @@ it('prunes real ASAR dependencies through the Electron host and standalone Node 
     if (!process.versions.electron || (existsSync(archive) && !lstatSync(archive).isDirectory())) throw new Error('ASAR view must be active before import');
     const { createWorktreeCacheService } = await import(${JSON.stringify(new URL('../index.cjs', import.meta.url).href)});
     const retention = ${JSON.stringify(join(data, 'artifact-retention'))};
-    const host = { db: () => ({ name: ${JSON.stringify(request.database)}, prepare: () => { throw new Error('Host SQL forbidden') } }),
+    const host = { ${mode === 'coordinator' ? `worktreeOwners: async () => (${JSON.stringify(owners)}),` : ''} db: () => ({ name: ${JSON.stringify(request.database)}, prepare: () => { throw new Error('Host SQL forbidden') } }),
       home: () => ${JSON.stringify(home)}, dataPath: () => ${JSON.stringify(data)}, sourceRepository: () => ${JSON.stringify(owners.stableCheckout)},
       retentionDirectory: () => retention, writePrivateJson: (path, value) => { mkdirSync(retention, { recursive: true, mode: 0o700 }); writeFileSync(path, JSON.stringify(value), { mode: 0o600 }) } };
     console.log(JSON.stringify(await createWorktreeCacheService(host, ${JSON.stringify(script)}).run({ source: 'host', dryRun: process.argv[1] === 'dry' })));
@@ -791,13 +823,16 @@ it.each([
   expect(deleted(second)).toEqual([join(path, target)])
   expect(deleted(await runReal())).toEqual([]); expect(readFileSync(join(path, '.env'), 'utf8')).toBe('safe')
 })
-it.each([['finished'], [null]])('removes a clean, pushed, idle worktree (owner=%s) through git and keeps its branch', async owner => {
+it.each([['finished', 'memory'], [null, 'memory'], [null, 'coordinator-file']])('removes a clean, pushed, idle worktree (owner=%s, source=%s) through git and keeps its branch', async (owner, source) => {
   const { path, realRepo } = pushedWorktree('pushed', { owner }), outside = join(home, 'shared-deps')
   file(join(outside, 'sentinel'), 'safe'); mkdirSync(join(path, 'apps')); symlinkSync(outside, join(path, 'apps/node_modules'))
   idle(realRepo, path)
-  const before = snapshot(path), dry = await runReal({ dryRun: true })
+  const ownersFile = join(root, 'coordinator-owners.json')
+  file(ownersFile, JSON.stringify(manifestFromOwners(owners, { home, source: owners.stableCheckout, dataDir: data, generatedAt: NOW })))
+  const options = source === 'coordinator-file' ? { owners: undefined, ownersFile } : {}
+  const before = snapshot(path), dry = await runReal({ ...options, dryRun: true })
   expect(removal(dry).planned).toEqual([path]); expect(snapshot(path)).toEqual(before)
-  const report = await runReal()
+  const report = await runReal(options)
   expect(removal(report).deleted).toEqual([expect.objectContaining({ name: path, proof: 'remote-verified' })])
   expect(removal(report).deleted[0].bytes).toBeGreaterThan(0); expect(report.freedBytes).toBeGreaterThanOrEqual(removal(report).deleted[0].bytes)
   expect(existsSync(path)).toBe(false); expect(readFileSync(join(outside, 'sentinel'), 'utf8')).toBe('safe')
@@ -805,7 +840,7 @@ it.each([['finished'], [null]])('removes a clean, pushed, idle worktree (owner=%
   expect(sh(realRepo, 'rev-parse', '--verify', 'refs/heads/pushed').trim()).toBe(sh(realRepo, 'rev-parse', 'origin/main').trim())
   const history = JSON.parse(readFileSync(join(data, 'artifact-retention/history.jsonl'), 'utf8').trim())
   expect(history.deleted['worktree-removal']).toEqual([path]); expect(history.deletedCount).toBe(1)
-  expect(removal(await runReal()).deleted).toEqual([])
+  expect(removal(await runReal(options)).deleted).toEqual([])
 })
 it.each([
   ['tracked modification', ({ path }) => file(join(path, 'src/a.ts'), 'edited'), 'uncommitted-changes'],
