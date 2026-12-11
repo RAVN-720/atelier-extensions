@@ -94,7 +94,7 @@ export interface StageNodeRun { workflow: string; node: string; projects?: reado
 /** The blocks one run receives together (block ids); contradictions are searched within these. */
 export interface RunBundle { id: string; kind: RunKind; project: string | null; blocks: string[] }
 export interface UnavailableSource {
-  key: 'repo' | 'global' | 'pointers'; label: string; reason: string; host?: string
+  key: 'repo' | 'global' | 'pointers'; label: string; reason: string; host?: string; workerId?: string
   /** Omitted for a whole origin; otherwise the source files whose rules must be held. */
   sources?: string[]
 }

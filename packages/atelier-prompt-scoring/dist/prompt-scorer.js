@@ -893,7 +893,7 @@ async function scoreCorpus(input) {
     const { held, compared } = heldRules(input.previous?.units ?? null, corpus.unavailable);
     const lost = rulesLost(compared, corpus.units);
     findings.push(...lost);
-    const unavailable = new Map((corpus.unavailable ?? []).map(entry => [JSON.stringify([entry.key, entry.host, entry.sources?.slice().sort()]), entry]));
+    const unavailable = new Map((corpus.unavailable ?? []).map(entry => [JSON.stringify([entry.key, entry.workerId ?? entry.host, entry.sources?.slice().sort()]), entry]));
     for (const entry of unavailable.values())
         findings.push({ dimension: 'source_unavailable', source: entry.label, quote: entry.reason,
             fix: 'Restore access to this source; its rules are kept and compared when it returns.' });

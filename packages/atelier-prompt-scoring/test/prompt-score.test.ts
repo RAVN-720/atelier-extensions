@@ -135,17 +135,21 @@ describe('manual runs', () => {
     expect(result.trigger).toBe('manual,global_files')
   })
 
-  it('includes unavailable pointer sources added by the host before scoring', async () => {
+  it.each([
+    { name: 'legacy host identity', workerIds: [undefined], count: 1 },
+    { name: 'distinct workers sharing a name', workerIds: ['worker-a', 'worker-b'], count: 2 },
+    { name: 'duplicate reports from one worker', workerIds: ['worker-a', 'worker-a'], count: 1 }
+  ])('includes unavailable pointer sources added before scoring: $name', async ({ workerIds, count }) => {
     const empty: Corpus = { blocks: [], units: [], bundles: [], globalHashes: {} }
     const host = fixtureHost(() => db, { corpus: async () => empty, pointers, quotaBlocked: () => false })
     host.pointers = async value => {
       expect(value).toBe(empty)
-      value!.unavailable = [{ key: 'pointers', label: 'Mac mini paths', reason: 'host_unreachable', host: 'Mac mini' }]
+      value!.unavailable = workerIds.map(workerId => ({ key: 'pointers', label: 'Mac mini paths', reason: 'host_unreachable', host: 'Mac mini', workerId }))
       return pointers
     }
     const service = createPromptScoreService(host)
     const result = await service.runPromptScoreNow(db, 'pointer-outage', utc8('08:00'), { decide: null, confirm: null })
-    expect(result.findings.filter(row => row.dimension === 'source_unavailable')).toHaveLength(1)
+    expect(result.findings.filter(row => row.dimension === 'source_unavailable')).toHaveLength(count)
     expect(result.rulesLost).toBe(0)
     expect(result.scores).not.toHaveProperty('source_unavailable')
   })

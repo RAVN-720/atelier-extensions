@@ -123,6 +123,7 @@ export interface UnavailableSource {
     label: string;
     reason: string;
     host?: string;
+    workerId?: string;
     /** Omitted for a whole origin; otherwise the source files whose rules must be held. */
     sources?: string[];
 }
