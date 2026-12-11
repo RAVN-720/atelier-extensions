@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.confirmPrompt = exports.pairQuestion = exports.scopedText = exports.isInvalidChoice = exports.isMaxTokensExceeded = exports.clarityQuestion = exports.routesOnly = exports.pairKey = exports.VERDICT_VERSIONS = exports.ROUTING_CLARITY = exports.QUESTIONS = exports.NARROWER = exports.CURRENT_PLACEMENT = exports.LAYER_CHOICES = exports.RUN_BUDGETS = exports.BLOCK_BUDGETS = exports.shrunkTokenLimit = exports.PROMPT_SCORE_LIMITS = exports.DIMENSION_WEIGHTS = exports.PROMPT_DIMENSIONS = exports.SCORER_VERSION = void 0;
+exports.sourceKey = exports.confirmPrompt = exports.pairQuestion = exports.scopedText = exports.isInvalidChoice = exports.isMaxTokensExceeded = exports.clarityQuestion = exports.routesOnly = exports.pairKey = exports.VERDICT_VERSIONS = exports.ROUTING_CLARITY = exports.QUESTIONS = exports.NARROWER = exports.CURRENT_PLACEMENT = exports.LAYER_CHOICES = exports.RUN_BUDGETS = exports.BLOCK_BUDGETS = exports.shrunkTokenLimit = exports.PROMPT_SCORE_LIMITS = exports.DIMENSION_WEIGHTS = exports.PROMPT_DIMENSIONS = exports.SCORER_VERSION = void 0;
 exports.estimateTokens = estimateTokens;
 exports.memoryTokenLimit = memoryTokenLimit;
 exports.layerCriteria = layerCriteria;
@@ -11,6 +11,7 @@ exports.roleOnly = roleOnly;
 exports.routingClarityQuestion = routingClarityQuestion;
 exports.clarityQuestions = clarityQuestions;
 exports.unitClarity = unitClarity;
+exports.pointerPaths = pointerPaths;
 exports.brokenPointers = brokenPointers;
 exports.repoPointerChecks = repoPointerChecks;
 exports.candidatePairs = candidatePairs;
@@ -20,6 +21,8 @@ exports.bundleMates = bundleMates;
 exports.conflictQuestion = conflictQuestion;
 exports.conflictChunks = conflictChunks;
 exports.scoreCorpus = scoreCorpus;
+exports.originOf = originOf;
+exports.heldRules = heldRules;
 exports.snapshotRules = snapshotRules;
 exports.retainsRule = retainsRule;
 exports.rulesLost = rulesLost;
@@ -261,23 +264,15 @@ function longText(text) {
     const cjk = (text.match(/[㐀-鿿]/g) ?? []).length;
     return cjk > text.length * 0.3 ? cjk > 150 : text.split(/\s+/).length > 45;
 }
-const DOC_PATH = /(?<=^|[\s(\[`'"<])((?:~\/|\/|\.{1,2}\/)?(?:\.?[\w-]+\/)+[\w.-]+\.md)(?=[\s)\]`'">#.,;:]|$)/g;
-// A code or angle span may hold an absolute or home path with spaces (Application Support).
-const DELIMITED_DOC_PATH = /`((?:~\/|\/)[^`\n]*?\.md)(?:#[^`\n]*)?`|<((?:~\/|\/)[^>\n]*?\.md)(?:#[^>\n]*)?>/g;
 /** A short unit naming an existing doc is already the on-demand form: a one-line pointer. */
 function pointsToDoc(unit, pointers) {
     if (longText(unit.text))
         return false;
-    const file = unit.files.find(Boolean) ?? null;
-    const paths = [
-        ...[...unit.text.matchAll(DOC_PATH)].map(match => match[1]),
-        ...[...unit.text.matchAll(DELIMITED_DOC_PATH)].map(match => match[1] ?? match[2])
-    ];
-    return paths.some(path => pointers.exists(path, file));
+    const file = unit.files.find(Boolean)?.replace(/^[^:\n]+:(?=~\/)/, '') ?? null;
+    return docPaths(unit.text).some(path => pointers.existsFor ? pointers.existsFor(path, unit) : pointers.exists(path, file));
 }
-/** Paths, npm scripts and procedures a unit names that do not exist. */
-function brokenPointers(unit, pointers) {
-    const broken = [], file = unit.files.find(Boolean) ?? null;
+/** File paths named in a unit, independent of the host that checks them. */
+function explicitPointerPaths(unit) {
     const paths = new Set();
     for (const match of unit.text.matchAll(/(?<!!)\[[^\]]*\]\(([^)\s#<$]+)(?:#[^)]*)?\)/g))
         if (!/^[a-z]+:/i.test(match[1]) && !match[1].startsWith('/'))
@@ -287,8 +282,28 @@ function brokenPointers(unit, pointers) {
         if (/^(?:~\/|\.{1,2}\/)?(?:docs|src|scripts|apps|references|\.config)\/[\w./-]*[\w-]\.(?:md|ts|tsx|mjs|js|json|sh|ya?ml)$/.test(token) || /^~\/[^`\n]+\.(?:md|json|sh)$/.test(token))
             paths.add(token);
     }
-    for (const path of paths)
-        if (!pointers.exists(path, file))
+    return [...paths];
+}
+const DOC_PATH = /(?<=^|[\s(\[`'"<])((?:~\/|\/|\.{1,2}\/)?(?:\.?[\w-]+\/)+[\w.-]+\.md)(?=[\s)\]`'">#.,;:]|$)/g;
+// A code or angle span may hold an absolute or home path with spaces (Application Support).
+const DELIMITED_DOC_PATH = /`((?:~\/|\/)[^`\n]*?\.md)(?:#[^`\n]*)?`|<((?:~\/|\/)[^>\n]*?\.md)(?:#[^>\n]*)?>/g;
+function docPaths(text) {
+    return [
+        ...[...text.matchAll(DOC_PATH)].map(match => match[1]),
+        ...[...text.matchAll(DELIMITED_DOC_PATH)].map(match => match[1] ?? match[2])
+    ];
+}
+/** Prefetch every path used by clarity or layering, including original rules in a section. */
+function pointerPaths(unit) {
+    return [...new Set([unit.text, ...(unit.rules ?? []).map(rule => rule.text)].flatMap(text => [
+            ...explicitPointerPaths({ ...unit, text }), ...docPaths(text)
+        ]))];
+}
+/** Paths, npm scripts and procedures a unit names that do not exist. */
+function brokenPointers(unit, pointers) {
+    const broken = [], file = unit.files.find(Boolean)?.replace(/^[^:\n]+:(?=~\/)/, '') ?? null;
+    for (const path of explicitPointerPaths(unit))
+        if (!(pointers.existsFor ? pointers.existsFor(path, unit) : pointers.exists(path, file)))
             broken.push(path);
     const repoCode = unit.layer === 'system' || unit.sources.some(source => /^(?:docs\/|AGENTS\.md|DESIGN\.md|apps\/|src\/)/.test(source));
     if (repoCode)
@@ -883,10 +898,15 @@ async function scoreCorpus(input) {
     const weighted = exports.PROMPT_DIMENSIONS.filter(dimension => scores[dimension] !== null);
     const weight = weighted.reduce((sum, dimension) => sum + exports.DIMENSION_WEIGHTS[dimension], 0);
     scores.score = weight ? clamp(weighted.reduce((sum, dimension) => sum + exports.DIMENSION_WEIGHTS[dimension] * scores[dimension], 0) / weight) : null;
-    const lost = rulesLost(input.previous?.units ?? null, corpus.units);
+    const { held, compared } = heldRules(input.previous?.units ?? null, corpus.unavailable);
+    const lost = rulesLost(compared, corpus.units);
     findings.push(...lost);
+    const unavailable = new Map((corpus.unavailable ?? []).map(entry => [JSON.stringify([entry.key, entry.workerId ?? entry.host, entry.sources?.slice().sort()]), entry]));
+    for (const entry of unavailable.values())
+        findings.push({ dimension: 'source_unavailable', source: entry.label, quote: entry.reason,
+            fix: 'Restore access to this source; its rules are kept and compared when it returns.' });
     const pending = pendingContradiction + pendingConfirm + questions.filter(question => input.cache.get(question.kind, question.key) === undefined).length;
-    return { scores, findings, partial: pending > 0, requests, pending, rulesLost: lost.length,
+    return { scores, findings, partial: pending > 0, requests, pending, rulesLost: lost.length, held,
         stats: { pendingContradictionQuestions: pendingContradiction, unjudgeableSearches: search.unjudgeable(), tokenLimit: tokens.get(), pendingConfirmations: pendingConfirm, confirmCalls: confirmation.calls } };
 }
 /**
@@ -916,12 +936,35 @@ async function confirmPairs(pairs, input) {
     return { answered, calls };
 }
 /** A unit's file, DB column or code file without its line or constant. */
-const sourceKey = (source) => source.replace(/#.*$/, '').replace(/:\d+$/, '');
+const sourceKey = (source) => source.replace(/^[^:\n]+:(?=~\/)/, '').replace(/#.*$/, '').replace(/:\d+$/, '');
+exports.sourceKey = sourceKey;
+/** Snapshot source patterns also classify snapshots written before host reporting. */
+function originOf(source) {
+    const key = (0, exports.sourceKey)(source);
+    if (key === '~/.codex/AGENTS.md' || key === '~/.claude/CLAUDE.md')
+        return 'global';
+    return /^[\w.-]+(?:\/[\w.-]+)*\.md$/.test(key) ? 'repo' : null;
+}
+/** Keep unreadable sources in the persisted baseline until they can be compared again. */
+function heldRules(previous, unavailable = []) {
+    if (!previous)
+        return { held: [], compared: null };
+    const held = [], compared = [];
+    for (const rule of previous) {
+        const unavailableRule = unavailable.some(entry => entry.key === originOf(rule.s)
+            && (!entry.sources || entry.sources.some(source => (0, exports.sourceKey)(source) === (0, exports.sourceKey)(rule.s))));
+        if (unavailableRule)
+            held.push(rule);
+        else
+            compared.push(rule);
+    }
+    return { held, compared };
+}
 /** Persist complete local rules, with the section home independent of budget chunk boundaries. */
 function snapshotRules(units) {
     const snapshots = new Map();
     for (const unit of units)
-        for (const entry of unit.retention ?? [{ text: unit.text, source: first(unit), section: unit.sections?.[0] ?? sourceKey(first(unit)) }]) {
+        for (const entry of unit.retention ?? [{ text: unit.text, source: first(unit), section: unit.sections?.[0] ?? (0, exports.sourceKey)(first(unit)) }]) {
             if (!entry.text.trim())
                 continue;
             const rules = units.filter(other => other.sections?.includes(entry.section)).flatMap(other => other.rules ?? []);
@@ -1138,7 +1181,7 @@ function rulesLost(previous, units) {
         return [];
     const sections = new Map();
     for (const unit of units)
-        for (const key of unit.sections ?? unit.sources.map(sourceKey)) {
+        for (const key of unit.sections ?? unit.sources.map(exports.sourceKey)) {
             const group = sections.get(key) ?? { text: '', sources: [], context: [], complete: false };
             const original = unit.retention?.find(entry => entry.section === key);
             if (original) {
@@ -1157,7 +1200,7 @@ function rulesLost(previous, units) {
         const context = snapshotContext(old);
         // A renamed/moved heading can match a complete body elsewhere, but cannot shed its conditions.
         const candidates = [...sections.entries()].filter(([key, group]) => old.sections?.includes(key)
-            || group.sources.some(source => sourceKey(source) === sourceKey(old.s)) || group.text === oldText).map(([, group]) => group);
+            || group.sources.some(source => (0, exports.sourceKey)(source) === (0, exports.sourceKey)(old.s)) || group.text === oldText).map(([, group]) => group);
         const scoped = candidates.filter(group => context.every(heading => group.context.some(current => retainedRequirement(heading.t, current.t))));
         const kept = scoped.some(group => retained(oldText, group.text))
             || (!old.sections?.length && units.some(unit => (unit.rules ?? [{ text: unit.text }]).some(rule => retainsRule(oldText, rule.text))));

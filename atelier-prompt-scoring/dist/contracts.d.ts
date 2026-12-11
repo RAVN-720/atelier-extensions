@@ -76,7 +76,7 @@ export interface PromptScoreHost<DB extends object> {
     confirmAllowed(now: number): boolean;
     confirm(prompt: string): Promise<string>;
     corpus(db: DB): Promise<Corpus>;
-    pointers(): Promise<PointerChecks>;
+    pointers(corpus?: Corpus): Promise<PointerChecks>;
     readState<T>(db: DB, key: string): T | null;
     writeState(db: DB, key: string, value: unknown): void;
     getRun(db: DB, id: string): PromptScoreRun | null;
