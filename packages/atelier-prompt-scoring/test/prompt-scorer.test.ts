@@ -561,7 +561,7 @@ describe('deterministic checks', () => {
     expect(unitClarity(unit('Read `~/missing dir/x.md`.'), pointers).broken).toEqual(['~/missing dir/x.md'])
   })
 
-  it.each([
+  it.each(([
     ['a pointer bullet to an existing doc', 'on_demand_doc', 'UI or design work: read [the layer map](docs/agent-instructions.md) first.', []],
     ['an absolute path to an existing doc', 'on_demand_doc', `Experiments: \`${root}/docs/experiments.md\`; read it before queueing one.`, []],
     ...(['absolute', 'home'] as const).flatMap(kind => {
@@ -575,16 +575,20 @@ describe('deterministic checks', () => {
         ] as const
       })
     }),
+    ['a plain pointer to a missing doc', 'on_demand_doc', 'Read docs/no-such-page.md before planning.', ['on_demand_doc']],
+    ['a plain pointer to an existing doc', 'on_demand_doc', 'Read docs/agent-instructions.md before planning.', []],
     ['the same rule without the pointer', 'on_demand_doc', 'UI or design work: compose from the design tokens first.', ['on_demand_doc']],
     ['a pointer to a missing doc', 'on_demand_doc', 'UI or design work: read [the guide](docs/no-such-page.md) first.', ['on_demand_doc']],
     ['a pointer bullet judged project-only', 'project', 'UI or design work: read [the layer map](docs/agent-instructions.md) first.', ['project']]
-  ] as const)('counts a layering verdict on %s', async (_name, verdict, rule, expected) => {
+  ] as const).flatMap(row => [false, true].map(remote => [...row, remote] as const)))('counts a layering verdict on %s (%s, %s, %s, remote=%s)', async (_name, verdict, rule, expected, remote) => {
     const decide = vi.fn<Decide>(async ({ questions }) => Object.fromEntries(Object.entries(questions).map(([id, question]) => {
       const criteria = Object.keys(question.criteria)
       return [id, criteria.includes('on_demand_doc') ? verdict : criteria.includes('vague') ? 'clear' : criteria.includes('contradicts') ? 'consistent' : 'none']
     })))
     const pointers = repoPointerChecks(root, { home: tmpdir(), scripts: {}, procedures: null, exists: existsSync })
-    const result = await scoreCorpus(input({ corpus: corpusOf([{ ...GLOBAL_BLOCK, rules: [rule] }]), decide, pointers }))
+    const corpus = corpusOf([{ ...GLOBAL_BLOCK, rules: [rule] }])
+    const prepared = new Map(corpus.units.flatMap(unit => pointerPaths(unit).map(path => [path, pointers.exists(path, unit.files[0])] as const)))
+    const result = await scoreCorpus(input({ corpus, decide, pointers: remote ? { ...pointers, existsFor: path => prepared.get(path) ?? true } : pointers }))
     expect(result.findings.filter(finding => finding.dimension === 'layering').map(finding => finding.target)).toEqual(expected)
   })
 

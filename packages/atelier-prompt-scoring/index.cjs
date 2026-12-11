@@ -833,18 +833,12 @@ function longText(text) {
   const cjk = (text.match(/[㐀-鿿]/g) ?? []).length;
   return cjk > text.length * 0.3 ? cjk > 150 : text.split(/\s+/).length > 45;
 }
-var DOC_PATH = /(?<=^|[\s(\[`'"<])((?:~\/|\/|\.{1,2}\/)?(?:\.?[\w-]+\/)+[\w.-]+\.md)(?=[\s)\]`'">#.,;:]|$)/g;
-var DELIMITED_DOC_PATH = /`((?:~\/|\/)[^`\n]*?\.md)(?:#[^`\n]*)?`|<((?:~\/|\/)[^>\n]*?\.md)(?:#[^>\n]*)?>/g;
 function pointsToDoc(unit, pointers) {
   if (longText(unit.text)) return false;
   const file = unit.files.find(Boolean)?.replace(/^[^:\n]+:(?=~\/)/, "") ?? null;
-  const paths = [
-    ...[...unit.text.matchAll(DOC_PATH)].map((match) => match[1]),
-    ...[...unit.text.matchAll(DELIMITED_DOC_PATH)].map((match) => match[1] ?? match[2])
-  ];
-  return paths.some((path) => pointers.existsFor ? pointers.existsFor(path, unit) : pointers.exists(path, file));
+  return docPaths(unit.text).some((path) => pointers.existsFor ? pointers.existsFor(path, unit) : pointers.exists(path, file));
 }
-function pointerPaths(unit) {
+function explicitPointerPaths(unit) {
   const paths = /* @__PURE__ */ new Set();
   for (const match of unit.text.matchAll(/(?<!!)\[[^\]]*\]\(([^)\s#<$]+)(?:#[^)]*)?\)/g)) if (!/^[a-z]+:/i.test(match[1]) && !match[1].startsWith("/")) paths.add(match[1]);
   for (const match of unit.text.matchAll(/`([^`\n]+)`/g)) {
@@ -853,9 +847,17 @@ function pointerPaths(unit) {
   }
   return [...paths];
 }
+var DOC_PATH = /(?<=^|[\s(\[`'"<])((?:~\/|\/|\.{1,2}\/)?(?:\.?[\w-]+\/)+[\w.-]+\.md)(?=[\s)\]`'">#.,;:]|$)/g;
+var DELIMITED_DOC_PATH = /`((?:~\/|\/)[^`\n]*?\.md)(?:#[^`\n]*)?`|<((?:~\/|\/)[^>\n]*?\.md)(?:#[^>\n]*)?>/g;
+function docPaths(text) {
+  return [
+    ...[...text.matchAll(DOC_PATH)].map((match) => match[1]),
+    ...[...text.matchAll(DELIMITED_DOC_PATH)].map((match) => match[1] ?? match[2])
+  ];
+}
 function brokenPointers(unit, pointers) {
   const broken = [], file = unit.files.find(Boolean)?.replace(/^[^:\n]+:(?=~\/)/, "") ?? null;
-  for (const path of pointerPaths(unit)) if (!(pointers.existsFor ? pointers.existsFor(path, unit) : pointers.exists(path, file))) broken.push(path);
+  for (const path of explicitPointerPaths(unit)) if (!(pointers.existsFor ? pointers.existsFor(path, unit) : pointers.exists(path, file))) broken.push(path);
   const repoCode = unit.layer === "system" || unit.sources.some((source) => /^(?:docs\/|AGENTS\.md|DESIGN\.md|apps\/|src\/)/.test(source));
   if (repoCode) {
     for (const match of unit.text.matchAll(/npm run(?: -s)? ([\w:.-]+)/g)) if (!pointers.npmScript(match[1])) broken.push(`npm run ${match[1]}`);

@@ -231,7 +231,7 @@ export declare function clarityQuestions(unit: CorpusUnit): ClarityItem[];
 /** The first clarity question of a unit; units without items have exactly one. */
 export declare const clarityQuestion: (unit: CorpusUnit) => Question | null;
 export declare function unitClarity(unit: CorpusUnit, pointers: PointerChecks): UnitClarity;
-/** File paths named in a unit, independent of the host that checks them. */
+/** Prefetch every path used by clarity or layering, including original rules in a section. */
 export declare function pointerPaths(unit: CorpusUnit): string[];
 /** Paths, npm scripts and procedures a unit names that do not exist. */
 export declare function brokenPointers(unit: CorpusUnit, pointers: PointerChecks): string[];

@@ -287,22 +287,15 @@ function longText(text: string): boolean {
   return cjk > text.length * 0.3 ? cjk > 150 : text.split(/\s+/).length > 45
 }
 
-const DOC_PATH = /(?<=^|[\s(\[`'"<])((?:~\/|\/|\.{1,2}\/)?(?:\.?[\w-]+\/)+[\w.-]+\.md)(?=[\s)\]`'">#.,;:]|$)/g
-// A code or angle span may hold an absolute or home path with spaces (Application Support).
-const DELIMITED_DOC_PATH = /`((?:~\/|\/)[^`\n]*?\.md)(?:#[^`\n]*)?`|<((?:~\/|\/)[^>\n]*?\.md)(?:#[^>\n]*)?>/g
 /** A short unit naming an existing doc is already the on-demand form: a one-line pointer. */
 function pointsToDoc(unit: CorpusUnit, pointers: PointerChecks): boolean {
   if (longText(unit.text)) return false
   const file = unit.files.find(Boolean)?.replace(/^[^:\n]+:(?=~\/)/, '') ?? null
-  const paths = [
-    ...[...unit.text.matchAll(DOC_PATH)].map(match => match[1]),
-    ...[...unit.text.matchAll(DELIMITED_DOC_PATH)].map(match => match[1] ?? match[2])
-  ]
-  return paths.some(path => pointers.existsFor ? pointers.existsFor(path, unit) : pointers.exists(path, file))
+  return docPaths(unit.text).some(path => pointers.existsFor ? pointers.existsFor(path, unit) : pointers.exists(path, file))
 }
 
 /** File paths named in a unit, independent of the host that checks them. */
-export function pointerPaths(unit: CorpusUnit): string[] {
+function explicitPointerPaths(unit: CorpusUnit): string[] {
   const paths = new Set<string>()
   for (const match of unit.text.matchAll(/(?<!!)\[[^\]]*\]\(([^)\s#<$]+)(?:#[^)]*)?\)/g)) if (!/^[a-z]+:/i.test(match[1]) && !match[1].startsWith('/')) paths.add(match[1])
   for (const match of unit.text.matchAll(/`([^`\n]+)`/g)) {
@@ -312,10 +305,27 @@ export function pointerPaths(unit: CorpusUnit): string[] {
   return [...paths]
 }
 
+const DOC_PATH = /(?<=^|[\s(\[`'"<])((?:~\/|\/|\.{1,2}\/)?(?:\.?[\w-]+\/)+[\w.-]+\.md)(?=[\s)\]`'">#.,;:]|$)/g
+// A code or angle span may hold an absolute or home path with spaces (Application Support).
+const DELIMITED_DOC_PATH = /`((?:~\/|\/)[^`\n]*?\.md)(?:#[^`\n]*)?`|<((?:~\/|\/)[^>\n]*?\.md)(?:#[^>\n]*)?>/g
+function docPaths(text: string): string[] {
+  return [
+    ...[...text.matchAll(DOC_PATH)].map(match => match[1]),
+    ...[...text.matchAll(DELIMITED_DOC_PATH)].map(match => match[1] ?? match[2])
+  ]
+}
+
+/** Prefetch every path used by clarity or layering, including original rules in a section. */
+export function pointerPaths(unit: CorpusUnit): string[] {
+  return [...new Set([unit.text, ...(unit.rules ?? []).map(rule => rule.text)].flatMap(text => [
+    ...explicitPointerPaths({ ...unit, text }), ...docPaths(text)
+  ]))]
+}
+
 /** Paths, npm scripts and procedures a unit names that do not exist. */
 export function brokenPointers(unit: CorpusUnit, pointers: PointerChecks): string[] {
   const broken: string[] = [], file = unit.files.find(Boolean)?.replace(/^[^:\n]+:(?=~\/)/, '') ?? null
-  for (const path of pointerPaths(unit)) if (!(pointers.existsFor ? pointers.existsFor(path, unit) : pointers.exists(path, file))) broken.push(path)
+  for (const path of explicitPointerPaths(unit)) if (!(pointers.existsFor ? pointers.existsFor(path, unit) : pointers.exists(path, file))) broken.push(path)
   const repoCode = unit.layer === 'system' || unit.sources.some(source => /^(?:docs\/|AGENTS\.md|DESIGN\.md|apps\/|src\/)/.test(source))
   if (repoCode) for (const match of unit.text.matchAll(/npm run(?: -s)? ([\w:.-]+)/g)) if (!pointers.npmScript(match[1])) broken.push(`npm run ${match[1]}`)
   if (pointers.procedures) {
