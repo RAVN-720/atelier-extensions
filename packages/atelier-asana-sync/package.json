@@ -2,19 +2,42 @@
   "name": "atelier-asana-sync",
   "displayName": "Asana Sync",
   "category": "integration",
-  "version": "1.2.0",
+  "version": "2.0.0",
   "private": true,
-  "description": "Sync assigned Asana tasks into a project with automatic workflow routing",
+  "description": "Import Asana tasks into Atelier by rules, with optional writeback of completion",
   "engines": {
     "node": ">=22.13.0"
   },
   "files": [
     "index.cjs",
-    "*.mjs",
+    "client.mjs",
+    "engine.mjs",
+    "import.mjs",
+    "oauth.mjs",
+    "rules.mjs",
+    "store.mjs",
+    "writeback.mjs",
     "extension.json",
-    "README.md"
+    "dist/asana-sync-view.js",
+    "dist/asana-sync-view.css",
+    "README.md",
+    "CHANGELOG.md"
   ],
   "scripts": {
-    "test": "node --test test/*.test.mjs test/*.test.cjs"
+    "build": "npm run build:view",
+    "build:view": "esbuild view/index.tsx --bundle --platform=browser --format=iife --target=safari15 --jsx=automatic --preserve-symlinks --minify --legal-comments=eof --outfile=dist/asana-sync-view.js",
+    "test": "node --test test/*.test.mjs test/*.test.cjs && npm run test:view",
+    "test:view": "vitest run --config vitest.view.config.mjs"
+  },
+  "devDependencies": {
+    "@testing-library/dom": "^10.4.1",
+    "@testing-library/jest-dom": "^6.8.0",
+    "@testing-library/react": "^16.3.3",
+    "esbuild": "^0.25.12",
+    "jsdom": "^26.1.0",
+    "lucide-react": "^0.577.0",
+    "react": "^19.2.8",
+    "react-dom": "^19.2.8",
+    "vitest": "^4.1.11"
   }
 }

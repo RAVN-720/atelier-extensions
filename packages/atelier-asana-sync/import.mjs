@@ -1,18 +1,25 @@
-const SOURCE = 'asana'
-// task.createRouted outcomes, each counted in the summary.
-const routingOutcomes = new Map([['routed', 'routed'], ['unrouted', 'unrouted'], ['failed', 'routingFailed']])
-const gid = value => typeof value === 'string' && /^\d{1,200}$/.test(value)
-const maxBlockers = 20
-const scopeFields = 'gid,workspace.gid,assignee.gid,completed,created_at'
-const relationFields = 'gid,workspace.gid,completed,name,parent,parent.name'
-const taskFields = `${relationFields},assignee.gid,notes,permalink_url,due_on,due_at`
+import { gid, matchesRule, ownerOf } from './rules.mjs'
 
-function matchesScope(task, config) {
-  return gid(task?.gid) && task.workspace?.gid === config.workspaceGid && task.assignee?.gid === config.assigneeGid && task.completed === false
+export const SOURCE = 'asana'
+const maxBlockers = 20
+const routeContentLimit = 8000
+export const scopeFields = 'gid,workspace.gid,assignee.gid,assignee.name,completed,created_at,name,permalink_url,memberships.project.gid,memberships.section.gid,memberships.section.name'
+const relationFields = 'gid,workspace.gid,completed,name,parent,parent.name'
+const taskFields = `${relationFields},assignee.gid,created_at,notes,permalink_url,due_on,due_at,memberships.project.gid,memberships.section.gid`
+
+export class InvalidTask extends Error {}
+class TooManyBlockers extends InvalidTask {}
+
+/** A rule-level stop; `failure` names the cause for the settings page. */
+export class RuleStopped extends Error {
+  constructor(failure, cause) {
+    super(`Asana rule stopped (${failure})`)
+    this.failure = failure
+    if (Number.isInteger(cause?.status)) this.status = cause.status
+  }
 }
 
-class InvalidTask extends Error {}
-class TooManyBlockers extends InvalidTask {}
+export const unavailable = error => [403, 404, 410].includes(error?.status)
 
 // Keep the imported fields editable through the workspace client's limits.
 function shorten(text, maxLength) {
@@ -34,45 +41,47 @@ function localDueDate(task) {
   return new Intl.DateTimeFormat('sv-SE', { year: 'numeric', month: '2-digit', day: '2-digit' }).format(time)
 }
 
-function createInput(task, { atelierProjectId }) {
+export function taskUrl(task) {
+  return typeof task.permalink_url === 'string' && task.permalink_url.startsWith('https://app.asana.com/')
+    ? task.permalink_url : `https://app.asana.com/0/0/${task.gid}`
+}
+
+export function routeInput(task, rule) {
   if (typeof task.name !== 'string' || (task.notes != null && typeof task.notes !== 'string')) throw new InvalidTask()
   const name = task.name.trim() || `Asana ${task.gid}`
   const title = shorten(name, 500)
-  const url = task.permalink_url || `https://app.asana.com/0/0/${task.gid}`
   const notes = [title !== name && name, task.notes, task.due_at && `Asana 截止時間：${task.due_at}`].filter(Boolean).join('\n\n')
-  return { projectId: atelierProjectId, title, notes: shorten(notes, 100_000), dueDate: localDueDate(task),
-    externalSource: { source: SOURCE, externalId: task.gid, externalKey: task.gid, title: name, url } }
+  const dueDate = localDueDate(task)
+  return {
+    content: shorten([name, task.notes].filter(Boolean).join('\n\n'), routeContentLimit),
+    title, notes: shorten(notes, 100_000), ...(dueDate ? { dueDate } : {}),
+    allowedProjectIds: [rule.atelierProjectId], allowedWorkflowIds: [...rule.workflowIds], workflowOnly: true,
+    externalSource: { source: SOURCE, externalId: task.gid, externalKey: task.gid, title: name, url: taskUrl(task) }
+  }
 }
 
-// The daemon picks the workflow as it does for any new task; none is a valid outcome.
-async function createRoutedTask(call, task, config, input) {
-  const readLink = async () => (await call('external.links', { source: SOURCE, externalIds: [task.gid] }))
-    .find(link => link.externalId === task.gid)
-  const inProject = row => row?.projectId === config.atelierProjectId
-  let created
-  try {
-    // task.createRouted writes the task, its routed workflow and the external identity in one transaction.
-    created = await call('task.createRouted', input)
-  } catch (error) {
-    // A concurrent create or lost response can already have committed this same task.
-    const link = await readLink()
-    if (inProject(link) && link.outcome === 'task' && link.taskId) {
-      const existing = await call('task.get', { id: link.taskId })
-      if (existing?.id === link.taskId && inProject(existing)) return 'alreadyLinked'
-    }
-    throw error
+/**
+ * The rule's workflows, after replacements, must be active, apply to its
+ * project and open on a Codex or Claude step so the import starts work
+ * without a person. Returns the workflow ids routing may answer with.
+ */
+export async function eligibleWorkflows(call, rule) {
+  if (!Array.isArray(rule.workflowIds) || !rule.workflowIds.length) throw new RuleStopped('workflow')
+  const resolved = await call('workflowReplacement.resolve', { ids: rule.workflowIds, projectId: rule.atelierProjectId })
+  if (!Array.isArray(resolved) || !resolved.length) throw new RuleStopped('workflow')
+  for (const id of resolved) {
+    if (!agentWorkflowFor(await call('workflow.get', { id }), rule.atelierProjectId)) throw new RuleStopped('workflow')
   }
-  if (!created?.task?.id || !inProject(created.task) || !routingOutcomes.has(created.routing)) {
-    throw new Error(`Cannot verify the Atelier task for Asana task ${task.gid}`)
-  }
-  const link = await readLink()
-  if (!inProject(link) || link.outcome !== 'task' || link.taskId !== created.task.id) {
-    throw new Error(`Cannot verify the Atelier binding for Asana task ${task.gid}`)
-  }
-  return created.routing
+  return new Set(resolved)
 }
 
-const unavailable = error => [403, 404, 410].includes(error?.status)
+export function agentWorkflowFor(workflow, projectId) {
+  if (!workflow?.id || workflow.status !== 'active' || !(workflow.appliesToAllProjects || workflow.projectIds?.includes(projectId))) return false
+  const nodes = workflow.nodes ?? [], edges = workflow.edges ?? []
+  const start = nodes.find(node => node.kind === 'start')
+  const first = edges.filter(edge => edge.fromNodeId === start?.id).map(edge => nodes.find(node => node.id === edge.toNodeId))
+  return first.length > 0 && first.every(node => node?.kind === 'stage' && ['codex', 'claude'].includes(node.assigneeType))
+}
 
 function issueState(task, workspaceGid) {
   if (!gid(task?.gid) || task.workspace?.gid !== workspaceGid || typeof task.completed !== 'boolean') {
@@ -117,89 +126,161 @@ async function syncBlockers(call, snapshots) {
   return result.unresolvedCount
 }
 
-export async function importAssigned({ asana, call, config, dryRun = false, limit = Infinity }) {
-  // A configured workflowId from older versions is ignored: the daemon routes each new task.
-  if (!gid(config.workspaceGid) || !gid(config.assigneeGid) || !config.atelierProjectId) throw new Error('Incomplete Asana import scope')
-  if (limit !== Infinity && (!Number.isSafeInteger(limit) || limit < 0)) throw new Error('Invalid Asana import limit')
-  const capabilities = await call('external.capabilities')
-  // `daemonCapability` lets the host report which daemon update is missing without exposing other error text.
-  const missing = (capability, message) => Object.assign(new Error(message), { daemonCapability: capability })
-  if (capabilities?.trackerAsanaRelations !== 1) throw missing('trackerAsanaRelations', 'Atelier needs Asana relationship synchronization support')
-  if (capabilities?.trackerAutoRoute !== 1) throw missing('trackerAutoRoute', 'Atelier needs automatic workflow routing for imports (external.capabilities.trackerAutoRoute); update the daemon')
-  const tasks = await asana.list('/tasks', { workspace: config.workspaceGid, assignee: config.assigneeGid,
-    completed_since: new Date().toISOString(), opt_fields: scopeFields })
-  const candidates = new Map(tasks.filter(task => matchesScope(task, config)).map(task => [task.gid, task]))
-  const sorted = [...candidates.values()].sort((a, b) => String(a.created_at ?? '').localeCompare(String(b.created_at ?? '')) || a.gid.localeCompare(b.gid))
-  const links = await call('external.links', { source: SOURCE })
-  const linked = new Set(links.map(link => link.externalId))
-  const summary = { fetched: tasks.length, eligible: sorted.length, alreadyLinked: sorted.filter(task => linked.has(task.gid)).length,
-    scopeChanged: 0, unavailable: 0, failed: 0, planned: 0, imported: 0, routed: 0, unrouted: 0, routingFailed: 0, relationsRead: 0, blockerEdges: 0, parentEdges: 0,
-    relationsUnavailable: 0, overBlockerLimit: 0, parentConflicts: 0, unresolvedParents: 0 }
-  function countSkipped(error, unavailableCounter) {
-    if (unavailable(error)) { summary[unavailableCounter]++; return }
-    if (!(error instanceof InvalidTask)) throw error
-    summary.failed++
-    if (error instanceof TooManyBlockers) summary.overBlockerLimit++
-  }
+/** Open tasks a rule's account can see in the rule's scope; the workspace-wide legacy scope reads per assignee. */
+export async function readRuleTasks(asana, rule) {
+  const query = { completed_since: 'now', opt_fields: scopeFields }
+  const tasks = rule.projectGid
+    ? await asana.list('/tasks', { ...query, project: rule.projectGid })
+    : (await Promise.all(rule.assigneeGids.map(assignee => asana.list('/tasks', { ...query, workspace: rule.workspaceGid, assignee })))).flat()
+  return new Map(tasks.filter(task => gid(task?.gid)).map(task => [task.gid, task]))
+}
+
+/**
+ * The task as each rule's account sees it, for `ownerOf`: rules on the reading
+ * rule's account use the given, freshest copy; other accounts' rules use the
+ * copy their own read returned.
+ */
+export const copiesFor = (fetched, reader) => (other, task) => {
+  const read = fetched.get(other.id)
+  if (!read) return null
+  return other.accountId === reader.accountId ? task : read.get(task.gid)
+}
+
+export const linkMatches = (link, projectId) => link?.outcome === 'task' && typeof link.taskId === 'string' && link.taskId && link.projectId === projectId
+
+/**
+ * Imports the open tasks a rule owns. The ownership record is written before
+ * routing and confirmed after, so a crash, restart or lost response is settled
+ * from the Atelier link on the next run and never imports the task twice.
+ */
+export async function importRule({ rule, rules, fetched, asana, call, store, links, counts }) {
+  const allowed = await eligibleWorkflows(call, rule)
+  const copyOf = copiesFor(fetched, rule)
+  const { ownership } = await store.read()
+  const candidates = [...fetched.get(rule.id).values()]
+    .filter(task => matchesRule(task, rule) && !links.has(task.gid) && !ownership[task.gid])
+    .sort((a, b) => String(a.created_at ?? '').localeCompare(String(b.created_at ?? '')) || a.gid.localeCompare(b.gid))
+  counts.eligible = candidates.length
   const parents = []
-  function observed(snapshot) {
-    parents.push(snapshot.parent)
-    summary.relationsRead++
-    summary.blockerEdges += snapshot.dependency.blockerExternalIds.length
-    if (snapshot.parent.parentExternalId) summary.parentEdges++
-  }
-
-  // Existing bindings remain in scope for relationship refresh after completion or reassignment.
-  // Reads that fail never become empty snapshots (an empty snapshot removes prior edges).
-  const existing = []
-  for (const link of links) {
-    if (link.projectId !== config.atelierProjectId || link.outcome !== 'task' || !link.taskId || !gid(link.externalId)) continue
+  for (const candidate of candidates) {
+    const owner = ownerOf(candidate, rules, copyOf, rule.accountId)
+    if (owner?.rule.id !== rule.id) { counts[owner?.deferred ? 'deferred' : 'claimedByHigher']++; continue }
+    if (counts.imported >= rule.limit) break
+    let task
     try {
-      const task = await asana.get(`/tasks/${link.externalId}`, { opt_fields: relationFields })
-      if (task?.gid !== link.externalId) throw new Error('Asana returned a different linked task')
-      const snapshot = await readRelations(asana, task, config.workspaceGid)
-      existing.push(snapshot)
-      observed(snapshot)
+      task = await asana.get(`/tasks/${candidate.gid}`, { opt_fields: taskFields })
+      if (task?.gid !== candidate.gid) throw new Error('Asana returned a different task')
+      const current = ownerOf(task, rules, copyOf, rule.accountId)
+      if (current?.rule.id !== rule.id) { counts.scopeChanged++; continue }
+      const input = routeInput(task, rule)
+      const snapshot = await readRelations(asana, task, rule.workspaceGid)
+      // Pre-stage blockers: routing admits a runnable workflow as soon as the task exists.
+      counts.unresolvedBlockers = await syncBlockers(call, [snapshot])
+      const claimed = await store.update(state => {
+        if (state.ownership[task.gid]) return false
+        state.ownership[task.gid] = { accountId: rule.accountId, ruleId: rule.id, workspaceGid: rule.workspaceGid,
+          atelierProjectId: rule.atelierProjectId, pending: true, startedAt: Date.now() }
+        return true
+      })
+      if (!claimed) { counts.alreadyLinked++; continue }
+      await routeOwned({ task, rule, input, allowed, call, store })
+      counts.imported++
+      parents.push(snapshot.parent)
     } catch (error) {
-      countSkipped(error, 'relationsUnavailable')
+      if (error instanceof RuleStopped) throw error
+      if (unavailable(error)) { counts.unavailable++; continue }
+      if (error instanceof InvalidTask) { counts.failed++; if (error instanceof TooManyBlockers) counts.overBlockerLimit++; continue }
+      throw error
     }
   }
-  if (!dryRun) {
-    for (let offset = 0; offset < existing.length; offset += 1000) {
-      summary.unresolvedBlockers = await syncBlockers(call, existing.slice(offset, offset + 1000))
-    }
-  }
+  return parents
+}
 
-  for (const candidate of sorted) {
-    if (linked.has(candidate.gid)) continue
-    if (summary.planned + summary.imported >= limit) break
+async function routeOwned({ task, rule, input, allowed, call, store }) {
+  const readLink = async () => (await call('external.links', { source: SOURCE, externalIds: [task.gid] })).find(link => link.externalId === task.gid)
+  let routed, routeError
+  try {
+    routed = await call('chat.routeInitial', input)
+  } catch (error) {
+    routeError = error
+  }
+  let link
+  try {
+    link = await readLink()
+  } catch (error) {
+    // Unknown outcome: the pending record stays and the next run settles it from the link.
+    throw new RuleStopped('atelier', error)
+  }
+  const verified = linkMatches(link, rule.atelierProjectId)
+    && (routeError || (routed?.kind === 'task' && routed.task?.id === link.taskId && allowed.has(routed.workflowId)))
+  await store.update(state => {
+    const entry = state.ownership[task.gid]
+    if (!entry?.pending) return
+    if (verified) {
+      state.ownership[task.gid] = { accountId: entry.accountId, ruleId: entry.ruleId, workspaceGid: entry.workspaceGid,
+        atelierProjectId: entry.atelierProjectId, taskId: link.taskId }
+    } else delete state.ownership[task.gid]
+  })
+  // A lost response whose task did land is a success; anything else stops this rule for the round.
+  if (verified) return
+  if (routeError?.code === 'jev_extension_unavailable') throw new RuleStopped('jev', routeError)
+  throw new RuleStopped(routeError ? 'routing' : 'verify', routeError)
+}
+
+/** Settles ownership a crash left pending: kept when Atelier holds the link, dropped otherwise. */
+export async function settlePending(store, links) {
+  return store.update(state => {
+    let settled = 0
+    for (const [taskGid, entry] of Object.entries(state.ownership)) {
+      if (!entry.pending) continue
+      const link = links.get(taskGid)
+      if (linkMatches(link, entry.atelierProjectId)) {
+        state.ownership[taskGid] = { accountId: entry.accountId, ruleId: entry.ruleId, workspaceGid: entry.workspaceGid,
+          atelierProjectId: entry.atelierProjectId, taskId: link.taskId }
+      } else delete state.ownership[taskGid]
+      settled++
+    }
+    return settled
+  })
+}
+
+/**
+ * Refreshes blockers and parents for the tasks an account's rules imported,
+ * including completed or reassigned ones. A read that fails never becomes an
+ * empty snapshot, which would remove the task's prior edges.
+ */
+export async function refreshRelations({ asana, call, entries, counts }) {
+  const snapshots = [], parents = []
+  for (const [taskGid, entry] of entries) {
     try {
-      const task = await asana.get(`/tasks/${candidate.gid}`, { opt_fields: taskFields })
-      if (task?.gid !== candidate.gid) throw new Error(`Asana returned a different task for ${candidate.gid}`)
-      if (!matchesScope(task, config)) { summary.scopeChanged++; continue }
-      const input = createInput(task, config)
-      const snapshot = await readRelations(asana, task, config.workspaceGid)
-      if (dryRun) { observed(snapshot); summary.planned++; continue }
-      // Pre-stage blockers: task.createRouted immediately admits a routed workflow after binding.
-      summary.unresolvedBlockers = await syncBlockers(call, [snapshot])
-      const outcome = await createRoutedTask(call, task, config, input)
-      if (outcome === 'alreadyLinked') summary.alreadyLinked++
-      else { summary.imported++; summary[routingOutcomes.get(outcome)]++ }
-      observed(snapshot)
+      const task = await asana.get(`/tasks/${taskGid}`, { opt_fields: relationFields })
+      if (task?.gid !== taskGid) throw new Error('Asana returned a different linked task')
+      const snapshot = await readRelations(asana, task, entry.workspaceGid)
+      snapshots.push(snapshot)
+      parents.push({ projectId: entry.atelierProjectId, parent: snapshot.parent })
     } catch (error) {
-      countSkipped(error, 'unavailable')
+      if (!unavailable(error) && !(error instanceof InvalidTask)) throw error
+      counts.relationsUnavailable++
+      if (error instanceof TooManyBlockers) counts.overBlockerLimit++
     }
   }
-  // Recount after binding: pre-staged blockers had no dependent task when they were first written.
-  if (summary.imported > 0) summary.unresolvedBlockers = await syncBlockers(call, [])
-  // Both parent and child may have been imported in this run, in either order.
-  if (!dryRun) {
-    for (let offset = 0; offset < parents.length; offset += 1000) {
-      const result = await call('external.syncParents', { source: SOURCE, projectId: config.atelierProjectId,
-        parents: parents.slice(offset, offset + 1000) })
-      summary.parentConflicts += result.conflicts
-      summary.unresolvedParents += result.unresolved
+  for (let offset = 0; offset < snapshots.length; offset += 1000) {
+    counts.unresolvedBlockers = await syncBlockers(call, snapshots.slice(offset, offset + 1000))
+  }
+  counts.relationsRead += snapshots.length
+  return parents
+}
+
+/** Recounts blockers after binding, then links parents and children imported in either order. */
+export async function syncParents(call, parents, counts) {
+  if (counts.imported > 0) counts.unresolvedBlockers = await syncBlockers(call, [])
+  const byProject = new Map()
+  for (const { projectId, parent } of parents) byProject.set(projectId, [...(byProject.get(projectId) ?? []), parent])
+  for (const [projectId, rows] of byProject) {
+    for (let offset = 0; offset < rows.length; offset += 1000) {
+      const result = await call('external.syncParents', { source: SOURCE, projectId, parents: rows.slice(offset, offset + 1000) })
+      counts.parentConflicts += result.conflicts
+      counts.unresolvedParents += result.unresolved
     }
   }
-  return summary
 }

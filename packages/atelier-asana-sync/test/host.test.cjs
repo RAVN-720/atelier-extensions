@@ -2,129 +2,117 @@
 
 const { test } = require('node:test')
 const assert = require('node:assert/strict')
-const { mkdtemp, mkdir, writeFile, copyFile, rm } = require('node:fs/promises')
+const { mkdtemp, writeFile, copyFile, rm } = require('node:fs/promises')
 const { tmpdir } = require('node:os')
 const { join } = require('node:path')
 const { pathToFileURL } = require('node:url')
+const manifest = require('../extension.json')
 
+/** The real entry point against a stub engine that records what the host asks of it. */
 async function fixture(t) {
   const dir = await mkdtemp(join(tmpdir(), 'asana-sync-host-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
-  for (const file of ['index.cjs', 'extension.json']) await copyFile(join(__dirname, '..', file), join(dir, file))
+  for (const file of ['index.cjs', 'extension.json', 'rules.mjs']) await copyFile(join(__dirname, '..', file), join(dir, file))
   await writeFile(join(dir, 'client.mjs'), 'export const daemonClient = () => () => {}')
-  await writeFile(join(dir, 'sync.mjs'), `
+  await writeFile(join(dir, 'engine.mjs'), `
     export const calls = []
-    let block
-    let complete
-    export const setResult = action => { complete = action }
-    export const waitForCall = () => new Promise(resolve => { block = resolve })
-    export async function runSync(options) {
-      calls.push(options)
-      if (block) { block(); block = null }
-      return complete()
+    export const options = []
+    export const behavior = { state: null, fail: null }
+    export function createEngine(input) {
+      options.push(input)
+      const act = name => async arg => {
+        calls.push([name, arg])
+        if (behavior.fail) throw behavior.fail
+        return { from: name }
+      }
+      return {
+        store: { read: async () => behavior.state },
+        isRunning: () => false,
+        view: act('view'), saveApp: act('saveApp'), startConnect: act('startConnect'), finishConnect: act('finishConnect'),
+        disconnect: act('disconnect'), options: act('options'), preview: act('preview'), saveRules: act('saveRules'),
+        run: act('run'), writebackOnly: act('writebackOnly')
+      }
     }`)
-  const stub = await import(pathToFileURL(join(dir, 'sync.mjs')))
-  const stateDir = join(dir, 'extension-data', 'atelier-asana-sync')
-  await mkdir(stateDir, { recursive: true })
-  let handlers, start, tick
-  const projectsRead = []
-  const projectId = 'configured-project'
-  require(join(dir, 'index.cjs')).register({
+  const stub = await import(pathToFileURL(join(dir, 'engine.mjs')))
+  const { UserError } = await import(pathToFileURL(join(dir, 'rules.mjs')))
+  class ValidationError extends Error {}
+  const host = {
+    caller: { view: true, fromOwnView() { return this.view } },
     paths: { dataDir: () => dir },
-    projects: { loadProjectEnvironment(id) { projectsRead.push(id); return { ASANA_TOKEN: 'fake-token' } } },
-    hooks: { handlers(group) { handlers = group }, start(fn) { start = fn } }
-  })
-  const interval = t.mock.method(global, 'setInterval', (fn, ms) => {
-    assert.equal(ms, 300_000)
-    tick = fn
-    return { unref() {} }
-  })
-  start()
-  start()
-  assert.equal(interval.mock.callCount(), 1)
-  const write = config => writeFile(join(stateDir, 'config.json'), JSON.stringify(config))
-  const configure = enabled => write({ enabled, atelierProjectId: projectId, credentialName: 'ASANA_TOKEN' })
-  return { stub, projectsRead, configure, write, tick, stateDir, status: handlers['asanaSync.status'], dryRun: handlers['asanaSync.dryRun'] }
+    errors: { ValidationError },
+    secrets: { read() {}, write() {}, remove() {} },
+    projects: { loadProjectEnvironment: id => ({ ASANA_TOKEN: `token-of-${id}` }) },
+    events: { listeners: [], onEvent(listener) { this.listeners.push(listener) } },
+    hooks: { handlers(group) { host.handlers = group }, start(fn) { host.start = fn } }
+  }
+  require(join(dir, 'index.cjs')).register(host)
+  return { host, stub, UserError, ValidationError, call: (name, input) => host.handlers[name](input) }
 }
 
-async function waitUntilIdle(h) {
-  for (let i = 0; i < 100; i++) {
-    if (!(await h.status()).running) return
-    await new Promise(resolve => setImmediate(resolve))
+test('the settings procedures answer only the extension\'s own settings page', async t => {
+  const h = await fixture(t)
+  const [view] = manifest.contributes.views
+  assert.deepEqual(Object.keys(h.host.handlers).filter(name => name !== 'asanaSync.status').sort(), [...view.procedures].sort())
+  h.host.caller.view = false
+  for (const name of view.procedures) await assert.rejects(h.call(name, {}), /只能從 Asana 同步的設定頁操作/)
+  assert.deepEqual(h.stub.calls, [])
+  h.host.caller.view = true
+  assert.deepEqual(await h.call(`${manifest.id}.saveRules`, { rules: [] }), { from: 'saveRules' })
+  assert.deepEqual(await h.call(`${manifest.id}.runNow`), { from: 'view' })
+  assert.deepEqual(h.stub.calls.map(([name]) => name), ['saveRules', 'run', 'view'])
+  assert.equal(h.stub.calls[1][1], 'manual')
+})
+
+test('the page sees plain refusals; Asana or Atelier error text never reaches it', async t => {
+  const h = await fixture(t)
+  const cases = [
+    [new h.UserError('第 1 條規則請選工作區。'), '第 1 條規則請選工作區。'],
+    [Object.assign(new Error('Asana GET returned HTTP 429: secret project name'), { status: 429 }), 'Asana 同步沒有完成（HTTP 429），請稍後再試。'],
+    [Object.assign(new Error('token for ray@example.org expired'), { account: true }), '這個 Asana 帳號需要重新連結。'],
+    [new Error('Course Ops / secret task'), 'Asana 同步沒有完成，請稍後再試。']
+  ]
+  for (const [error, message] of cases) {
+    h.stub.behavior.fail = error
+    const refused = await h.call(`${manifest.id}.options`, {}).catch(error => error)
+    assert.ok(refused instanceof h.ValidationError)
+    assert.equal(refused.message, message)
   }
-  assert.fail('host did not finish its tick')
-}
-
-test('missing and disabled configurations never access the vault on a scheduled tick', async t => {
-  const h = await fixture(t)
-  h.tick()
-  await waitUntilIdle(h)
-  assert.equal((await h.status()).configured, false)
-  for (const value of [false, 'true']) {
-    await h.configure(value)
-    h.tick()
-    await waitUntilIdle(h)
-    assert.equal((await h.status()).enabled, false)
-  }
-  assert.deepEqual(h.projectsRead, [])
 })
 
-test('a dry run uses only local configuration, returns counts, and holds the scheduled writer out', async t => {
+test('the status procedure takes no arguments and reports counts, not rule content', async t => {
   const h = await fixture(t)
-  await h.configure(false)
-  let release
-  h.stub.setResult(() => new Promise(resolve => { release = resolve }))
-  assert.throws(() => h.dryRun({ enabled: true }), /no arguments/)
-  const started = h.stub.waitForCall()
-  const done = h.dryRun()
-  await started
-  const [options] = h.stub.calls
-  assert.equal(options.dryRun, true)
-  assert.equal(options.token, 'fake-token')
-  assert.equal(options.stateDir, h.stateDir)
-  assert.deepEqual(h.projectsRead, ['configured-project'])
-  await h.configure(true)
-  h.tick()
-  await assert.rejects(h.dryRun(), /busy/)
-  assert.equal(h.stub.calls.length, 1)
-  release({ import: { fetched: 5, imported: -1, notes: 'do not expose' } })
-  assert.deepEqual(await done, { import: { fetched: 5 } })
-  assert.equal((await h.status()).lastScheduled, null)
+  await assert.rejects(h.call('asanaSync.status', { verbose: true }), /no arguments/)
+  assert.deepEqual(await h.call('asanaSync.status'), { configured: false, enabled: false, intervalMs: 300_000, running: false, lastScheduled: null })
+  h.stub.behavior.state = { rules: [{ name: 'Course Ops', enabled: false }], lastRun: { ok: true } }
+  const status = await h.call('asanaSync.status', {})
+  assert.deepEqual([status.configured, status.enabled, status.lastScheduled], [true, false, { ok: true }])
+  assert.doesNotMatch(JSON.stringify(status), /Course Ops/)
 })
 
-test('enabled ticks record a sanitized error and recover on the next interval', async t => {
+test('the schedule starts once, and finished tasks trigger one writeback within seconds', async t => {
   const h = await fixture(t)
-  await h.configure(true)
-  h.stub.setResult(() => { throw Object.assign(new Error('private error text'), { status: 429 }) })
-  h.tick()
-  await waitUntilIdle(h)
-  const failure = (await h.status()).lastScheduled
-  assert.equal(failure.ok, false)
-  assert.equal(failure.httpStatus, 429)
-  assert.doesNotMatch(JSON.stringify(failure), /private error text/)
-  h.stub.setResult(() => ({ import: { imported: 1 } }))
-  h.tick()
-  await waitUntilIdle(h)
-  assert.equal(h.stub.calls[1].dryRun, false)
-  assert.deepEqual((await h.status()).lastScheduled.import, { imported: 1 })
+  t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] })
+  h.host.start()
+  h.host.start()
+  assert.equal(h.host.events.listeners.length, 1)
+  const settle = () => new Promise(resolve => setImmediate(resolve))
+  t.mock.timers.tick(300_000)
+  await settle()
+  assert.deepEqual(h.stub.calls, [['run', 'scheduled']])
+
+  const [listener] = h.host.events.listeners
+  listener({ channel: 'task:updated' })
+  listener({ channel: 'task:workflow_update' })
+  listener({ channel: 'task:workflow_update' })
+  t.mock.timers.tick(10_000)
+  await settle()
+  assert.deepEqual(h.stub.calls.map(([name]) => name), ['run', 'writebackOnly'])
 })
 
-test('a daemon without import routing reports which capability is missing, and routing counts are kept', async t => {
+test('a version 1 account still reads its token from the project vault', async t => {
   const h = await fixture(t)
-  await h.configure(false)
-  h.stub.setResult(() => { throw Object.assign(new Error('private error text'), { daemonCapability: 'trackerAutoRoute' }) })
-  await assert.rejects(h.dryRun(), error => error.message === 'Asana dry run failed (daemon update required: trackerAutoRoute)')
-  await h.configure(true)
-  h.tick()
-  await waitUntilIdle(h)
-  assert.equal((await h.status()).lastScheduled.failure, 'daemon update required: trackerAutoRoute')
-  h.stub.setResult(() => { throw Object.assign(new Error('private error text'), { daemonCapability: 'private value' }) })
-  h.tick()
-  await waitUntilIdle(h)
-  assert.equal((await h.status()).lastScheduled.failure, 'sync')
-  h.stub.setResult(() => ({ import: { imported: 3, routed: 1, unrouted: 1, routingFailed: 1 } }))
-  h.tick()
-  await waitUntilIdle(h)
-  assert.deepEqual((await h.status()).lastScheduled.import, { imported: 3, routed: 1, unrouted: 1, routingFailed: 1 })
-  assert.equal((await h.status()).lastScheduled.ok, true)
+  await h.call(`${manifest.id}.state`)
+  const [options] = h.stub.options
+  assert.equal(options.secrets, h.host.secrets)
+  assert.equal(options.legacyToken({ atelierProjectId: 'course', credentialName: 'ASANA_TOKEN' }), 'token-of-course')
 })

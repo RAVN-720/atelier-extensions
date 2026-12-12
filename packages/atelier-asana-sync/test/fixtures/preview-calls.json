@@ -1,0 +1,512 @@
+{
+ "atelier-asana-sync.state": {
+  "supported": {
+   "oauth": true
+  },
+  "redirectUri": "urn:ietf:wg:oauth:2.0:oob",
+  "app": {
+   "clientId": "preview-client",
+   "scopeMode": "scoped"
+  },
+  "accounts": [
+   {
+    "id": "acct-ray",
+    "kind": "oauth",
+    "name": "Ray",
+    "email": "ray@example.com",
+    "workspaces": [
+     {
+      "gid": "w1",
+      "name": "示範工作區"
+     }
+    ],
+    "connected": true,
+    "needsReconnect": false
+   }
+  ],
+  "rules": [
+   {
+    "id": "rule-a",
+    "name": "課程營運",
+    "enabled": true,
+    "accountId": "acct-ray",
+    "workspaceGid": "w1",
+    "projectGid": "p-ops",
+    "assigneeGids": [
+     "u-ray"
+    ],
+    "statusMode": "all",
+    "sectionGids": [],
+    "atelierProjectId": "ap-courses",
+    "workflowIds": [
+     "wf-dev"
+    ],
+    "writeback": false,
+    "limit": 20,
+    "labels": {
+     "project": "課程營運",
+     "atelierProject": "課程",
+     "assignees": {
+      "u-ray": "Ray"
+     },
+     "sections": {},
+     "workflows": {
+      "wf-dev": "程式修改"
+     }
+    }
+   },
+   {
+    "id": "rule-b",
+    "name": "新課上架",
+    "enabled": true,
+    "accountId": "acct-ray",
+    "workspaceGid": "w1",
+    "projectGid": "p-launch",
+    "assigneeGids": [
+     "u-ray",
+     "u-mina"
+    ],
+    "statusMode": "sections",
+    "sectionGids": [
+     "s-doing",
+     "s-review"
+    ],
+    "atelierProjectId": "ap-growth",
+    "workflowIds": [
+     "wf-copy",
+     "wf-research"
+    ],
+    "writeback": true,
+    "limit": 20,
+    "labels": {
+     "project": "新課上架",
+     "atelierProject": "成長",
+     "assignees": {
+      "u-ray": "Ray",
+      "u-mina": "Mina"
+     },
+     "sections": {
+      "s-doing": "Doing",
+      "s-review": "Review"
+     },
+     "workflows": {
+      "wf-copy": "文案撰寫",
+      "wf-research": "研究整理"
+     }
+    }
+   }
+  ],
+  "lastRun": {
+   "at": 1765400400000,
+   "trigger": "schedule",
+   "ok": true,
+   "rules": {
+    "rule-a": {
+     "fetched": 6,
+     "eligible": 6,
+     "imported": 2,
+     "alreadyLinked": 4,
+     "claimedByHigher": 0,
+     "deferred": 0,
+     "failed": 0
+    },
+    "rule-b": {
+     "fetched": 5,
+     "eligible": 3,
+     "imported": 1,
+     "alreadyLinked": 1,
+     "claimedByHigher": 1,
+     "deferred": 0,
+     "failed": 0
+    }
+   },
+   "totals": {
+    "imported": 3
+   },
+   "writeback": {
+    "completed": 1,
+    "failed": 0
+   }
+  },
+  "running": false
+ },
+ "atelier-asana-sync.options": {
+  "atelierProjects": [
+   {
+    "id": "ap-courses",
+    "name": "課程"
+   },
+   {
+    "id": "ap-growth",
+    "name": "成長"
+   }
+  ],
+  "workflows": [
+   {
+    "id": "wf-copy",
+    "name": "文案撰寫"
+   },
+   {
+    "id": "wf-research",
+    "name": "研究整理"
+   },
+   {
+    "id": "wf-dev",
+    "name": "程式修改"
+   }
+  ],
+  "workspaces": [
+   {
+    "gid": "w1",
+    "name": "示範工作區"
+   }
+  ],
+  "projects": [
+   {
+    "gid": "p-ops",
+    "name": "課程營運"
+   },
+   {
+    "gid": "p-launch",
+    "name": "新課上架"
+   }
+  ],
+  "users": [
+   {
+    "gid": "u-ray",
+    "name": "Ray",
+    "email": "ray@example.com"
+   },
+   {
+    "gid": "u-mina",
+    "name": "Mina",
+    "email": "mina@example.com"
+   },
+   {
+    "gid": "u-kai",
+    "name": "Kai",
+    "email": null
+   }
+  ],
+  "sections": [
+   {
+    "gid": "s-todo",
+    "name": "To do"
+   },
+   {
+    "gid": "s-doing",
+    "name": "Doing"
+   },
+   {
+    "gid": "s-review",
+    "name": "Review"
+   },
+   {
+    "gid": "s-done",
+    "name": "Done"
+   }
+  ]
+ },
+ "atelier-asana-sync.preview": {
+  "total": 4,
+  "counts": {
+   "new": 2,
+   "linked": 1,
+   "higher": 1,
+   "deferred": 0
+  },
+  "tasks": [
+   {
+    "gid": "t1",
+    "name": "更新課程頁的退費說明",
+    "assignee": "Ray",
+    "section": "Doing",
+    "status": "new"
+   },
+   {
+    "gid": "t2",
+    "name": "整理講師訪談重點",
+    "assignee": "Mina",
+    "section": "Review",
+    "status": "new"
+   },
+   {
+    "gid": "t3",
+    "name": "上架檢查清單",
+    "assignee": "Ray",
+    "section": "Review",
+    "status": "linked"
+   },
+   {
+    "gid": "t4",
+    "name": "修正結帳頁錯字",
+    "assignee": "Ray",
+    "section": "Doing",
+    "status": "higher",
+    "owner": "課程營運"
+   }
+  ]
+ },
+ "atelier-asana-sync.saveRules": {
+  "supported": {
+   "oauth": true
+  },
+  "redirectUri": "urn:ietf:wg:oauth:2.0:oob",
+  "app": {
+   "clientId": "preview-client",
+   "scopeMode": "scoped"
+  },
+  "accounts": [
+   {
+    "id": "acct-ray",
+    "kind": "oauth",
+    "name": "Ray",
+    "email": "ray@example.com",
+    "workspaces": [
+     {
+      "gid": "w1",
+      "name": "示範工作區"
+     }
+    ],
+    "connected": true,
+    "needsReconnect": false
+   }
+  ],
+  "rules": [
+   {
+    "id": "rule-a",
+    "name": "課程營運",
+    "enabled": true,
+    "accountId": "acct-ray",
+    "workspaceGid": "w1",
+    "projectGid": "p-ops",
+    "assigneeGids": [
+     "u-ray"
+    ],
+    "statusMode": "all",
+    "sectionGids": [],
+    "atelierProjectId": "ap-courses",
+    "workflowIds": [
+     "wf-dev"
+    ],
+    "writeback": false,
+    "limit": 20,
+    "labels": {
+     "project": "課程營運",
+     "atelierProject": "課程",
+     "assignees": {
+      "u-ray": "Ray"
+     },
+     "sections": {},
+     "workflows": {
+      "wf-dev": "程式修改"
+     }
+    }
+   },
+   {
+    "id": "rule-b",
+    "name": "新課上架",
+    "enabled": true,
+    "accountId": "acct-ray",
+    "workspaceGid": "w1",
+    "projectGid": "p-launch",
+    "assigneeGids": [
+     "u-ray",
+     "u-mina"
+    ],
+    "statusMode": "sections",
+    "sectionGids": [
+     "s-doing",
+     "s-review"
+    ],
+    "atelierProjectId": "ap-growth",
+    "workflowIds": [
+     "wf-copy",
+     "wf-research"
+    ],
+    "writeback": true,
+    "limit": 20,
+    "labels": {
+     "project": "新課上架",
+     "atelierProject": "成長",
+     "assignees": {
+      "u-ray": "Ray",
+      "u-mina": "Mina"
+     },
+     "sections": {
+      "s-doing": "Doing",
+      "s-review": "Review"
+     },
+     "workflows": {
+      "wf-copy": "文案撰寫",
+      "wf-research": "研究整理"
+     }
+    }
+   }
+  ],
+  "lastRun": {
+   "at": 1765400400000,
+   "trigger": "schedule",
+   "ok": true,
+   "rules": {
+    "rule-a": {
+     "fetched": 6,
+     "eligible": 6,
+     "imported": 2,
+     "alreadyLinked": 4,
+     "claimedByHigher": 0,
+     "deferred": 0,
+     "failed": 0
+    },
+    "rule-b": {
+     "fetched": 5,
+     "eligible": 3,
+     "imported": 1,
+     "alreadyLinked": 1,
+     "claimedByHigher": 1,
+     "deferred": 0,
+     "failed": 0
+    }
+   },
+   "totals": {
+    "imported": 3
+   },
+   "writeback": {
+    "completed": 1,
+    "failed": 0
+   }
+  },
+  "running": false
+ },
+ "atelier-asana-sync.runNow": {
+  "supported": {
+   "oauth": true
+  },
+  "redirectUri": "urn:ietf:wg:oauth:2.0:oob",
+  "app": {
+   "clientId": "preview-client",
+   "scopeMode": "scoped"
+  },
+  "accounts": [
+   {
+    "id": "acct-ray",
+    "kind": "oauth",
+    "name": "Ray",
+    "email": "ray@example.com",
+    "workspaces": [
+     {
+      "gid": "w1",
+      "name": "示範工作區"
+     }
+    ],
+    "connected": true,
+    "needsReconnect": false
+   }
+  ],
+  "rules": [
+   {
+    "id": "rule-a",
+    "name": "課程營運",
+    "enabled": true,
+    "accountId": "acct-ray",
+    "workspaceGid": "w1",
+    "projectGid": "p-ops",
+    "assigneeGids": [
+     "u-ray"
+    ],
+    "statusMode": "all",
+    "sectionGids": [],
+    "atelierProjectId": "ap-courses",
+    "workflowIds": [
+     "wf-dev"
+    ],
+    "writeback": false,
+    "limit": 20,
+    "labels": {
+     "project": "課程營運",
+     "atelierProject": "課程",
+     "assignees": {
+      "u-ray": "Ray"
+     },
+     "sections": {},
+     "workflows": {
+      "wf-dev": "程式修改"
+     }
+    }
+   },
+   {
+    "id": "rule-b",
+    "name": "新課上架",
+    "enabled": true,
+    "accountId": "acct-ray",
+    "workspaceGid": "w1",
+    "projectGid": "p-launch",
+    "assigneeGids": [
+     "u-ray",
+     "u-mina"
+    ],
+    "statusMode": "sections",
+    "sectionGids": [
+     "s-doing",
+     "s-review"
+    ],
+    "atelierProjectId": "ap-growth",
+    "workflowIds": [
+     "wf-copy",
+     "wf-research"
+    ],
+    "writeback": true,
+    "limit": 20,
+    "labels": {
+     "project": "新課上架",
+     "atelierProject": "成長",
+     "assignees": {
+      "u-ray": "Ray",
+      "u-mina": "Mina"
+     },
+     "sections": {
+      "s-doing": "Doing",
+      "s-review": "Review"
+     },
+     "workflows": {
+      "wf-copy": "文案撰寫",
+      "wf-research": "研究整理"
+     }
+    }
+   }
+  ],
+  "lastRun": {
+   "at": 1765400400000,
+   "trigger": "schedule",
+   "ok": true,
+   "rules": {
+    "rule-a": {
+     "fetched": 6,
+     "eligible": 6,
+     "imported": 2,
+     "alreadyLinked": 4,
+     "claimedByHigher": 0,
+     "deferred": 0,
+     "failed": 0
+    },
+    "rule-b": {
+     "fetched": 5,
+     "eligible": 3,
+     "imported": 1,
+     "alreadyLinked": 1,
+     "claimedByHigher": 1,
+     "deferred": 0,
+     "failed": 0
+    }
+   },
+   "totals": {
+    "imported": 3
+   },
+   "writeback": {
+    "completed": 1,
+    "failed": 0
+   }
+  },
+  "running": false
+ }
+}
