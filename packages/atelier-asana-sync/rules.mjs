@@ -23,6 +23,20 @@ function ids(raw, check, max, what) {
   return [...raw]
 }
 
+const sameIds = (a = [], b = []) => a.length === b.length && a.every(value => b.includes(value))
+
+/**
+ * Whether saving `rule` must prove its workflows can start agent work: a new
+ * rule, a changed workflow or Atelier project, or a paused rule switched back
+ * on. A stored rule left as it was may be saved even if its workflow has since
+ * become ineligible, so other rules stay independently editable; its imports
+ * still stop at the workflow check until someone repairs it.
+ */
+export function needsWorkflowCheck(rule, previous) {
+  return !previous || !sameIds(rule.workflowIds, previous.workflowIds) || rule.atelierProjectId !== previous.atelierProjectId
+    || (rule.enabled && !previous.enabled)
+}
+
 /**
  * Validates the rules the settings page saves, in priority order. Only the
  * migrated version 1 rule may keep a workspace-wide scope (no project), and
@@ -50,7 +64,9 @@ export function normalizeRules(input, accounts, previous = []) {
     const sectionGids = statusMode === 'all' ? [] : ids(raw.sectionGids, gid, 50, `${position}的狀態`)
     const assigneeGids = ids(raw.assigneeGids, gid, 50, `${position}的負責人`)
     if (!atelierId(raw.atelierProjectId)) throw new UserError(`${position}請選 Atelier 專案。`)
-    const workflowIds = ids(raw.workflowIds, atelierId, 10, `${position}的流程`)
+    // A stored rule with no workflow (a migrated version 1 rule) may stay as it is; picking one repairs it.
+    const keepsEmpty = Array.isArray(raw.workflowIds) && !raw.workflowIds.length && known.get(id)?.workflowIds?.length === 0
+    const workflowIds = keepsEmpty ? [] : ids(raw.workflowIds, atelierId, 10, `${position}的流程`)
     const limit = raw.limit == null ? 20 : raw.limit
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new UserError(`${position}每輪匯入上限需介於 1 到 100。`)
     const rawLabels = plainObject(raw.labels) ? raw.labels : {}

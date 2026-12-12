@@ -341,3 +341,22 @@ it.each(['wf-dev', undefined])('opens a migrated rule with workflow %s and saves
   await waitFor(() => expect(saveCalls(call)).toHaveLength(1))
   expect(current().rules[0]).toMatchObject({ id: migrated.rules[0].id, workflowIds: ['wf-dev'], writeback: false })
 })
+
+it('pauses a migrated rule that has no workflow without picking one; preview and switching it back on still ask for one', async () => {
+  const migrated = migrateLegacy({ enabled: true, atelierProjectId: 'ap1', credentialName: 'ASANA_TOKEN', workspaceGid: '10', assigneeGid: '900' }, [])
+  const legacy: Account = { id: migrated.accounts[0].id, kind: 'legacy', name: null, email: null, workspaces: [{ gid: '10', name: null }], connected: true, needsReconnect: false }
+  const { call, current } = host(view({ accounts: [legacy], rules: migrated.rules as Rule[] }))
+  mount(call)
+  fireEvent.click(await screen.findByRole('switch', { name: '啟用這條規則' }))
+  fireEvent.click(screen.getByRole('button', { name: '預覽符合任務' }))
+  expect(await screen.findByText('請至少選一個工作流程。')).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: '儲存規則' }))
+  await waitFor(() => expect(saveCalls(call)).toHaveLength(1))
+  expect(current().rules[0]).toMatchObject({ id: migrated.rules[0].id, enabled: false, workflowIds: [] })
+  expect(await within(editor()).findByText('已儲存')).toBeInTheDocument()
+
+  fireEvent.click(screen.getByRole('switch', { name: '啟用這條規則' }))
+  fireEvent.click(screen.getByRole('button', { name: '儲存規則' }))
+  expect(await screen.findByText('請至少選一個工作流程。')).toBeInTheDocument()
+  expect(saveCalls(call)).toHaveLength(1)
+})

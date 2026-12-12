@@ -327,6 +327,39 @@ test('preview and save require an eligible selection on both new and edited rule
   assert.equal(env.atelier.tasks.size, 0)
 })
 
+test('a rule whose workflow became ineligible stays as stored while the others are edited, reordered and paused', async t => {
+  for (const enabled of [false, true]) {
+    const env = await withRules(t, id => [{ ...ruleA(id), enabled }, ruleB(id)])
+    const [a, b] = env.rules
+    env.atelier.workflows.delete('wf-a')
+    await env.engine.saveRules({ rules: [a, { ...b, writeback: false }] })
+    await env.engine.saveRules({ rules: [{ ...b, writeback: false, enabled: false }, a] })
+    const reloaded = await installation(t, env)
+    assert.deepEqual((await reloaded.engine.view()).rules.map(rule => [rule.id, rule.enabled, rule.writeback]),
+      [[b.id, false, false], [a.id, enabled, false]])
+
+    // Switching the stale rule on, or changing its workflows or project, still needs an eligible workflow.
+    const stored = (await reloaded.engine.view()).rules
+    for (const change of [...(enabled ? [] : [{ enabled: true }]), { workflowIds: ['wf-gone'] }, { workflowIds: ['wf-human'] }, { atelierProjectId: 'atelier-b' }]) {
+      await assert.rejects(reloaded.engine.saveRules({ rules: [stored[0], { ...stored[1], ...change }] }), UserError)
+    }
+    assert.deepEqual((await reloaded.engine.view()).rules, stored)
+
+    // The stale rule imports nothing and hands nothing down; B, switched back on, imports its own tasks.
+    await reloaded.engine.saveRules({ rules: [{ ...stored[0], enabled: true }, stored[1]] })
+    const run = await reloaded.engine.run('manual')
+    assert.deepEqual(await owners(reloaded.engine), { 2: b.id, 3: b.id })
+    if (enabled) assert.equal(run.rules[a.id].failure, 'workflow')
+    assert.equal(env.atelier.taskFor('1'), undefined)
+
+    // Repairing the rule resumes it without importing anything twice.
+    await reloaded.engine.saveRules({ rules: [{ ...stored[0], enabled: true }, { ...stored[1], enabled: true, workflowIds: ['wf-b1'] }] })
+    assert.equal((await reloaded.engine.run('manual')).totals.imported, 1)
+    assert.deepEqual(await owners(reloaded.engine), { 1: a.id, 2: b.id, 3: b.id })
+    assert.equal(env.atelier.routes.length, 3)
+  }
+})
+
 test('options read live choices; workflows that start with a person are left out', async t => {
   const env = await installation(t)
   const accountId = await env.connect()
@@ -374,6 +407,9 @@ test('version 1 preserves links and resumes new imports only with an eligible wo
       // A restart must preserve both the old link and the need to choose an eligible workflow.
       const { engine } = await installation(t, env)
       assert.equal((await engine.run('scheduled')).rules[rule.id].failure, 'workflow')
+      // The stored rule can be paused as it is, but switching it back on needs an eligible workflow.
+      await engine.saveRules({ rules: [{ ...rule, enabled: false }] })
+      await assert.rejects(engine.saveRules({ rules: [rule] }), UserError)
       await engine.saveRules({ rules: [{ ...rule, workflowIds: ['wf-a'] }] })
       assert.equal((await engine.run('manual')).totals.imported, 1)
     } else {

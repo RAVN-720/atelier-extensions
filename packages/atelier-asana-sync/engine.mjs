@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { asanaClient } from './client.mjs'
 import { beginAuthorization, exchangeCode, refreshTokens, rejectedGrant, revokeGrant, PENDING_TTL_MS, REDIRECT_URI } from './oauth.mjs'
 import { createStore, migrateLegacy, readLegacyConfig } from './store.mjs'
-import { UserError, gid, matchesRule, normalizeRules, ownerOf } from './rules.mjs'
+import { UserError, gid, matchesRule, needsWorkflowCheck, normalizeRules, ownerOf } from './rules.mjs'
 import { SOURCE, RuleStopped, agentWorkflowFor, copiesFor, eligibleWorkflows, importRule, readRuleTasks, refreshRelations, settlePending, syncParents, taskUrl } from './import.mjs'
 import { writeBack } from './writeback.mjs'
 
@@ -405,9 +405,17 @@ export function createEngine({ dir, secrets, legacyToken, call, network = fetch,
   async function saveRules(input) {
     const state = await resolveLegacyUsers(await load())
     const rules = normalizeRules(input?.rules, state.accounts, state.rules)
-    for (const [index, rule] of rules.entries()) await validateWorkflows(rule, index)
+    const previous = new Map(state.rules.map(rule => [rule.id, rule]))
+    for (const [index, rule] of rules.entries()) {
+      if (needsWorkflowCheck(rule, previous.get(rule.id))) await validateWorkflows(rule, index)
+    }
     await store.update(current => {
       // Validate against the accounts as they are now, then keep the person's order.
+      const latest = new Map(current.rules.map(rule => [rule.id, rule]))
+      // A rule kept unchecked because it matched what was read must still match what is stored now.
+      if (rules.some(rule => needsWorkflowCheck(rule, latest.get(rule.id)) && !needsWorkflowCheck(rule, previous.get(rule.id)))) {
+        throw new UserError('規則剛被其他操作更新，請重新開啟設定後再儲存。')
+      }
       current.rules = normalizeRules(rules, current.accounts, current.rules)
     })
     return view()

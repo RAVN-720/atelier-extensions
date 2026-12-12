@@ -38,15 +38,22 @@ export function routeText(names: string[]): string {
 const behavior = ({ labels: _labels, name: _name, ...rest }: Rule) => JSON.stringify(rest)
 export const sameRule = (a: Rule, b: Rule) => behavior(a) === behavior(b)
 
-/** The first choice a rule still needs before it can be previewed or saved. */
-export function missingChoice(rule: Rule, saved: Rule[]): string | null {
+/**
+ * A stored rule without a workflow (migrated from version 1) may be saved as
+ * it is, e.g. paused; switching it on or changing its project needs a workflow.
+ */
+const keepsEmptyWorkflows = (rule: Rule, saved: Rule[]) => !rule.workflowIds.length && saved.some(row => row.id === rule.id
+  && !row.workflowIds.length && row.atelierProjectId === rule.atelierProjectId && (row.enabled || !rule.enabled))
+
+/** The first choice a rule still needs before it can be previewed (`forPreview`) or saved. */
+export function missingChoice(rule: Rule, saved: Rule[], forPreview = false): string | null {
   if (!rule.accountId) return '請先連結 Asana 帳號。'
   if (!rule.workspaceGid) return '請選 Asana 工作區。'
   if (rule.projectGid === null && !workspaceWide(rule, saved)) return '請選 Asana 專案。'
   if (!rule.assigneeGids.length) return '請選要匯入誰的任務。'
   if (rule.statusMode === 'sections' && !rule.sectionGids.length) return '請選「全部狀態」或至少一個狀態。'
   if (!rule.atelierProjectId) return '請選 Atelier 專案。'
-  if (!rule.workflowIds.length) return '請至少選一個工作流程。'
+  if (!rule.workflowIds.length && (forPreview || !keepsEmptyWorkflows(rule, saved))) return '請至少選一個工作流程。'
   return null
 }
 

@@ -97,11 +97,12 @@ export function RuleEditor({ sync, accounts, saved, draft, isNew, dirty, title, 
   const save = async () => {
     if (busy) return
     const missing = missingChoice(draft, saved)
-    if (missing) { setNote(missing); return }
+    setNote(missing)
+    if (missing) return
     if (await sync.write('saveRules', { rules: withDraft(saved, draft) })) { setJustSaved(true) }
   }
   const runPreview = async () => {
-    const missing = missingChoice(draft, saved)
+    const missing = missingChoice(draft, saved, true)
     if (missing) { setNote(missing); return }
     const rules = withDraft(saved, draft)
     const index = rules.findIndex(row => row.id === draft.id)
