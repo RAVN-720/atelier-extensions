@@ -2,7 +2,7 @@ import { ArrowLeftRight, ChevronDown, ListFilter, ScanSearch, Workflow } from 'l
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { Account, Choice, Options, Preview, Rule } from './contracts'
 import { MultiField, Picker } from './Picker'
-import { ALL, ALL_LABEL, AUTO, AUTO_LABEL, assigneeText, directionText, limits, missingChoice, routeText, statusText, withDraft, workspaceWide } from './rule-model'
+import { ALL, ALL_LABEL, assigneeText, directionText, limits, missingChoice, routeText, statusText, withDraft, workspaceWide } from './rule-model'
 import { message, type AsanaSync } from './useAsanaSync'
 
 type Loaded = { key: string; value: Options | null; error: string | null; loading: boolean }
@@ -86,6 +86,9 @@ export function RuleEditor({ sync, accounts, saved, draft, isNew, dirty, title, 
     draft.assigneeGids, draft.labels.assignees, asana.loading)
   const statusChoices = [{ id: ALL, name: ALL_LABEL }, ...withSelected(sections.map(row => ({ id: row.gid, name: row.name })), draft.sectionGids, draft.labels.sections, asana.loading)]
   const workflowChoices = withSelected(workflows.map(row => ({ id: row.id, name: row.name })), draft.workflowIds, draft.labels.workflows, atelier.loading)
+  const workflowNames = draft.workflowIds.map(id => workflowChoices.find(row => row.id === id)?.name ?? '未知')
+  const unavailable = atelier.key === draft.atelierProjectId && !!atelier.value?.workflows &&
+    draft.workflowIds.some(id => !workflows.some(row => row.id === id))
   const projectChoices = draft.projectGid && !projects.some(row => row.gid === draft.projectGid)
     ? [...projects, { gid: draft.projectGid, name: draft.labels.project ?? '未知' }] : projects
   const atelierChoices = draft.atelierProjectId && !atelierProjects.some(row => row.id === draft.atelierProjectId)
@@ -199,19 +202,17 @@ export function RuleEditor({ sync, accounts, saved, draft, isNew, dirty, title, 
           {!draft.atelierProjectId && <option value="" disabled>{atelier.loading && !atelierProjects.length ? '正在讀取專案…' : '請選擇'}</option>}
           {atelierChoices.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}
         </Select>
-        <MultiField label="工作流程" values={!draft.atelierProjectId ? [] : draft.workflowIds.length ? draft.workflowIds.map(id => draft.labels.workflows[id] ?? '未知') : [AUTO_LABEL]} open={open === 'workflows'}
+        <MultiField label="工作流程" values={workflowNames} open={open === 'workflows'}
           disabled={!draft.atelierProjectId} onOpen={() => setOpen(open === 'workflows' ? null : 'workflows')}/>
       </div>
       {atelier.error && <OptionsError text={atelier.error} onRetry={atelier.retry}/>}
-      {open === 'workflows' && <Picker title="工作流程" note="「自動選擇」由 Atelier 從這個專案的所有流程中選。選一個就直接使用；選多個時，由 Jev 為每張任務選一個，只列出第一步由代理執行、套用到這個專案的流程。"
-        choices={[{ id: AUTO, name: AUTO_LABEL }, ...workflowChoices]} selected={draft.workflowIds.length ? draft.workflowIds : [AUTO]}
-        exclusive={AUTO} max={limits.workflows} loading={atelier.loading}
-        onCancel={() => setOpen(null)} onApply={values => {
+      {open === 'workflows' && <Picker title="工作流程" note="選一個就直接使用。選多個時，Jev 會為每張任務選一個。可選流程的第一步由 Codex 或 Claude 執行。"
+        choices={workflowChoices} selected={draft.workflowIds} max={limits.workflows} loading={atelier.loading}
+        onCancel={() => setOpen(null)} onApply={ids => {
           setOpen(null)
-          const ids = values.filter(id => id !== AUTO)
           edit({ workflowIds: ids, labels: { ...draft.labels, workflows: labelsFor(ids, workflowChoices, draft.labels.workflows) } })
         }}/>}
-      {draft.atelierProjectId && <p className="hint">{routeText(draft)}</p>}
+      {draft.atelierProjectId && <p className="hint">{unavailable ? '請取消勾選無法使用的流程，並選擇至少一個可用流程。' : routeText(workflowNames)}</p>}
     </section>
 
     <section className="form-section" aria-labelledby="as-writeback">

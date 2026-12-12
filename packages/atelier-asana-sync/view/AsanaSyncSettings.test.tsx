@@ -120,15 +120,24 @@ it('builds rule A (one assignee, all statuses, one workflow, import only) and ru
   expect(screen.getByText('同一張任務符合多條規則時，採用最上方的規則。')).toBeInTheDocument()
 })
 
-it('lets Atelier choose the workflow when a rule picks none', async () => {
+it('requires another workflow after switching projects and prevents clearing the last choice', async () => {
   const { call, current } = host(view({ rules: [rule('rule-a')] }))
   mount(call)
-  expect(await screen.findByRole('button', { name: /^工作流程/ })).toHaveTextContent('Code change')
-  await pick(/^工作流程/, [/^自動選擇/])
-  expect(within(editor()).getByRole('button', { name: /^工作流程/ })).toHaveTextContent('自動選擇')
-  expect(screen.getByText('由 Atelier 從這個專案的流程中自動選一個，和一般新任務相同；沒有合適的流程時，任務先不套流程。')).toBeInTheDocument()
+  fireEvent.click(await screen.findByRole('button', { name: /^工作流程/ }))
+  const picker = within(screen.getByRole('dialog'))
+  const selected = await picker.findByRole('checkbox', { name: 'Code change' })
+  expect(picker.getAllByRole('checkbox')).toEqual([selected])
+  fireEvent.click(selected)
+  expect(picker.getByRole('button', { name: '套用' })).toBeDisabled()
+  fireEvent.click(picker.getByRole('button', { name: '取消' }))
+  await choose('Atelier 專案', 'Growth')
+  fireEvent.click(screen.getByRole('button', { name: '預覽符合任務' }))
   fireEvent.click(screen.getByRole('button', { name: '儲存規則' }))
-  await waitFor(() => expect(current().rules[0]).toMatchObject({ atelierProjectId: 'ap1', workflowIds: [] }))
+  expect(call.mock.calls.some(([path]) => path === 'atelier-asana-sync.preview')).toBe(false)
+  expect(saveCalls(call)).toHaveLength(0)
+  await pick(/^工作流程/, [/^Research/])
+  fireEvent.click(screen.getByRole('button', { name: '儲存規則' }))
+  await waitFor(() => expect(current().rules[0]).toMatchObject({ atelierProjectId: 'ap2', workflowIds: ['wf-research'] }))
 })
 
 it('previews a rule with the rules above it and names the rule that owns an overlapping task', async () => {
@@ -308,12 +317,27 @@ it('reads the last run and starts a sync on request', async () => {
   expect(call).toHaveBeenCalledWith('atelier-asana-sync.runNow', {}, expect.any(String))
 })
 
-it('opens the rule migrated from version 1 for editing', async () => {
-  const migrated = migrateLegacy({ enabled: true, atelierProjectId: 'ap1', credentialName: 'ASANA_TOKEN', workspaceGid: '10', assigneeGid: '900', workflowId: 'wf-dev' }, [])
+it.each(['wf-dev', undefined])('opens a migrated rule with workflow %s and saves an eligible choice', async workflowId => {
+  const migrated = migrateLegacy({ enabled: true, atelierProjectId: 'ap1', credentialName: 'ASANA_TOKEN', workspaceGid: '10', assigneeGid: '900', workflowId }, [])
   const legacy: Account = { id: migrated.accounts[0].id, kind: 'legacy', name: null, email: null, workspaces: [{ gid: '10', name: null }], connected: true, needsReconnect: false }
-  const { call } = host(view({ accounts: [legacy], rules: migrated.rules as Rule[] }))
+  const { call, current } = host(view({ accounts: [legacy], rules: migrated.rules as Rule[] }))
   mount(call)
   expect(await screen.findByRole('button', { name: '儲存規則' })).toBeInTheDocument()
   expect(screen.getAllByText('指派給我的工作').length).toBeGreaterThan(0)
-  expect(within(editor()).getByRole('button', { name: /^工作流程/ })).toHaveTextContent('自動選擇')
+  fireEvent.click(within(editor()).getByRole('button', { name: /^工作流程/ }))
+  const picker = within(screen.getByRole('dialog'))
+  const option = await picker.findByRole('checkbox', { name: 'Code change' })
+  if (workflowId) {
+    expect(option).toBeChecked()
+    fireEvent.click(picker.getByRole('button', { name: '取消' }))
+    fireEvent.click(screen.getByRole('switch', { name: '啟用這條規則' }))
+  } else {
+    expect(option).not.toBeChecked()
+    expect(picker.getByRole('button', { name: '套用' })).toBeDisabled()
+    fireEvent.click(option)
+    fireEvent.click(picker.getByRole('button', { name: '套用' }))
+  }
+  fireEvent.click(screen.getByRole('button', { name: '儲存規則' }))
+  await waitFor(() => expect(saveCalls(call)).toHaveLength(1))
+  expect(current().rules[0]).toMatchObject({ id: migrated.rules[0].id, workflowIds: ['wf-dev'], writeback: false })
 })
