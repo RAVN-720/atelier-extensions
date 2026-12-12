@@ -15,7 +15,9 @@ test('normalizeRules refuses an invalid rule with a message naming its position'
     [{ statusMode: 'sections', sectionGids: [] }, /的狀態請選 1 到 50 個/],
     [{ assigneeGids: [USERS.ray, USERS.ray] }, /負責人有重複/],
     [{ assigneeGids: ['ray'] }, /負責人請選/],
-    [{ workflowIds: Array.from({ length: 11 }, (_, i) => `wf-${i}`) }, /流程最多選 10 個/],
+    [{ workflowIds: [] }, /流程請選 1 到 10 個/],
+    [{ workflowIds: undefined }, /流程請選 1 到 10 個/],
+    [{ workflowIds: Array.from({ length: 11 }, (_, i) => `wf-${i}`) }, /流程請選 1 到 10 個/],
     [{ statusMode: 'some' }, /全部狀態/],
     [{ limit: 0 }, /上限/],
     [{ id: 'same' }, /識別碼/]

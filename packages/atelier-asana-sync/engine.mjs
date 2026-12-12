@@ -11,7 +11,7 @@ const optionLimit = 2000
 const previewLimit = 50
 
 const ruleCounts = () => ({ fetched: 0, eligible: 0, imported: 0, alreadyLinked: 0, claimedByHigher: 0, deferred: 0,
-  scopeChanged: 0, unavailable: 0, failed: 0, overBlockerLimit: 0, unrouted: 0 })
+  scopeChanged: 0, unavailable: 0, failed: 0, overBlockerLimit: 0 })
 const runCounts = () => ({ imported: 0, relationsRead: 0, relationsUnavailable: 0, overBlockerLimit: 0,
   unresolvedBlockers: 0, unresolvedParents: 0, parentConflicts: 0 })
 const writebackCounts = () => ({ checked: 0, completed: 0, alreadyComplete: 0, outOfScope: 0, unavailable: 0, failed: 0 })
@@ -357,6 +357,13 @@ export function createEngine({ dir, secrets, legacyToken, call, network = fetch,
     return result
   }
 
+  async function validateWorkflows(rule, index) {
+    try { await eligibleWorkflows(call, rule) } catch (error) {
+      if (error instanceof RuleStopped) throw new UserError(`第 ${index + 1} 條規則的流程無法自動開始，請選第一步由 Codex 或 Claude 執行、且套用到這個 Atelier 專案的流程。`)
+      throw error
+    }
+  }
+
   /**
    * What a draft rule would import now, read live with the rules above it, so
    * the person sees overlaps before saving. Nothing is written.
@@ -367,6 +374,7 @@ export function createEngine({ dir, secrets, legacyToken, call, network = fetch,
     const index = input?.index
     if (!Number.isSafeInteger(index) || !drafts[index]) throw new UserError('找不到要預覽的規則。')
     const rule = { ...drafts[index], enabled: true }
+    await validateWorkflows(rule, index)
     const ruleset = drafts.map((row, position) => position === index ? rule : row).slice(0, index + 1)
     const fetched = new Map()
     for (const row of ruleset) {
@@ -397,14 +405,7 @@ export function createEngine({ dir, secrets, legacyToken, call, network = fetch,
   async function saveRules(input) {
     const state = await resolveLegacyUsers(await load())
     const rules = normalizeRules(input?.rules, state.accounts, state.rules)
-    for (const [index, rule] of rules.entries()) {
-      if (!rule.enabled) continue
-      try { await eligibleWorkflows(call, rule) } catch (error) {
-        if (error instanceof RuleStopped && error.failure === 'atelier_outdated') throw new UserError(`第 ${index + 1} 條規則要由 Atelier 自動選流程，這版 Atelier 不支援，請先更新 Atelier 或選流程。`)
-        if (error instanceof RuleStopped) throw new UserError(`第 ${index + 1} 條規則的流程無法自動開始，請選第一步由 Codex 或 Claude 執行、且套用到這個 Atelier 專案的流程。`)
-        throw error
-      }
-    }
+    for (const [index, rule] of rules.entries()) await validateWorkflows(rule, index)
     await store.update(current => {
       // Validate against the accounts as they are now, then keep the person's order.
       current.rules = normalizeRules(rules, current.accounts, current.rules)

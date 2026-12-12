@@ -44,10 +44,12 @@ test('version 1 becomes one import-only rule that keeps the tasks it imported in
     { outcome: 'chat', projectId: 'atelier-a', externalId: '3' }
   ]
   const state = migrateLegacy(config, links)
-  // Version 1.2 routed every task and ignored `workflowId`, so the rule chooses no workflow, with or without one configured.
-  assert.deepEqual(state.rules.map(rule => [rule.enabled, rule.projectGid, rule.assigneeGids, rule.writeback, rule.limit, rule.workflowIds]), [[true, null, ['900'], false, 100, []]])
-  const { workflowId: _ignored, ...latest } = config
-  assert.deepEqual(migrateLegacy(latest, links), state)
+  assert.deepEqual(state.rules.map(rule => [rule.enabled, rule.projectGid, rule.assigneeGids, rule.writeback, rule.limit, rule.workflowIds]), [[true, null, ['900'], false, 100, ['wf-a']]])
+  for (const workflowId of [undefined, '', 'bad id']) {
+    const unconfigured = migrateLegacy({ ...config, workflowId }, links)
+    assert.deepEqual(unconfigured.rules, [{ ...state.rules[0], workflowIds: [] }])
+    assert.deepEqual(unconfigured.ownership, state.ownership)
+  }
   // The settings page reads the migrated rule in the same shape as a rule it saved.
   assert.deepEqual(normalizeRules(state.rules, state.accounts, state.rules), state.rules)
   assert.deepEqual(Object.keys(state.ownership), ['1'])

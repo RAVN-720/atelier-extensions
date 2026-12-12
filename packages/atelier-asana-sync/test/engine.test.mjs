@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createEngine } from '../engine.mjs'
+import { UserError } from '../rules.mjs'
 import { OTHER_PROJECT, PROJECT, SECTIONS, USERS, WORKSPACE, asanaTask, installation, ruleA, ruleB } from './fake.mjs'
 
 /** The acceptance board: what rules A and B should and should not take. */
@@ -176,25 +177,21 @@ test('an Atelier without workflow-only routing is refused before any task is rou
   assert.equal(env.atelier.routes.length, 0)
 })
 
-test('a rule without chosen workflows lets Atelier route each task; an Atelier without that routing stops only that rule', async t => {
-  const env = await withRules(t, id => [{ ...ruleA(id), workflowIds: [] }, ruleB(id)])
-  const [auto, b] = env.rules
-  env.atelier.capabilities = { workflowOnlyRouting: 1, trackerAsanaRelations: 1 }
-  await assert.rejects(env.engine.saveRules({ rules: env.rules }), /第 1 條規則要由 Atelier 自動選流程，這版 Atelier 不支援/)
-  const old = await env.engine.run('manual')
-  assert.deepEqual([old.rules[auto.id].failure, old.rules[auto.id].imported, old.rules[b.id].imported], ['atelier_outdated', 0, 1])
-  assert.deepEqual(env.atelier.routes.map(route => route.externalSource.externalId), ['3'])
-
+test('a stored empty selection cannot import or give its tasks to a lower rule, even on a host with generic routing', async t => {
+  const env = await withRules(t, id => [ruleA(id), ruleB(id)])
+  const [a, b] = env.rules
   env.atelier.capabilities.trackerAutoRoute = 1
-  // Routing may pick any workflow of the project, including one that waits for a person, or none.
-  env.atelier.autoRoute = input => input.externalSource.externalId === '1' ? 'wf-human' : null
-  const run = await env.engine.run('manual')
-  assert.deepEqual([run.ok, run.rules[auto.id].imported, run.rules[auto.id].unrouted], [true, 2, 1])
-  const routed = env.atelier.routes.filter(route => route.projectId)
-  assert.deepEqual(routed.map(route => [route.externalSource.externalId, route.projectId, 'allowedWorkflowIds' in route, 'workflowId' in route]),
-    [['1', 'atelier-a', false, false], ['2', 'atelier-a', false, false]])
-  assert.deepEqual(['1', '2'].map(gid => env.atelier.taskFor(gid).workflowId), ['wf-human', null])
-  assert.deepEqual(await owners(env.engine), { 1: auto.id, 2: auto.id, 3: b.id })
+  await env.engine.store.update(state => { state.rules[0].workflowIds = [] })
+  const run = await env.engine.run('scheduled')
+  assert.deepEqual([run.rules[a.id].failure, run.rules[a.id].imported, run.rules[b.id].imported], ['workflow', 0, 1])
+  assert.deepEqual(await owners(env.engine), { 3: b.id })
+  assert.equal(env.atelier.calls.includes('task.createRouted'), false)
+
+  await env.engine.saveRules({ rules: env.rules })
+  assert.equal((await env.engine.run('manual')).totals.imported, 2)
+  assert.deepEqual(await owners(env.engine), { 1: a.id, 2: a.id, 3: b.id })
+  assert.equal(env.atelier.taskFor('2').workflowId, 'wf-a')
+  assert.equal(env.atelier.routes.length, 3)
 })
 
 test('imports oldest first up to the limit; unreadable or malformed tasks do not block newer ones', async t => {
@@ -316,12 +313,18 @@ test('an authorization code expires after ten minutes and works only once', asyn
   await assert.rejects(env.engine.finishConnect({ code: 'good-code' }), /逾時/)
 })
 
-test('saving rules refuses a workflow that would wait for a person', async t => {
-  const env = await installation(t)
-  const accountId = await env.connect()
-  await assert.rejects(env.engine.saveRules({ rules: [{ ...ruleA(accountId), workflowIds: ['wf-human'] }] }), /第 1 條規則的流程無法自動開始/)
-  await env.engine.saveRules({ rules: [{ ...ruleA(accountId), workflowIds: ['wf-human'], enabled: false }] })
-  assert.equal((await env.engine.view()).rules[0].enabled, false)
+test('preview and save require an eligible selection on both new and edited rules', async t => {
+  const env = await withRules(t, id => [ruleA(id)])
+  for (const rule of [ruleA(env.accountId), env.rules[0]]) {
+    for (const change of [{ workflowIds: [] }, { workflowIds: ['wf-human'] }, { workflowIds: ['wf-a', 'wf-human'] },
+      { workflowIds: ['wf-missing'] }, { workflowIds: ['wf-human'], enabled: false }]) {
+      const rules = [{ ...rule, ...change }]
+      await assert.rejects(env.engine.preview({ rules, index: 0 }), UserError)
+      await assert.rejects(env.engine.saveRules({ rules }), UserError)
+    }
+  }
+  assert.deepEqual((await env.engine.view()).rules, env.rules)
+  assert.equal(env.atelier.tasks.size, 0)
 })
 
 test('options read live choices; workflows that start with a person are left out', async t => {
@@ -349,27 +352,42 @@ test('preview counts new, already linked and higher-rule tasks without writing a
   assert.equal(env.atelier.routes.length, 0)
 })
 
-test('version 1 upgrades to one import-only rule and keeps its links without importing them again', async t => {
-  const env = await installation(t)
-  await writeFile(join(env.dir, 'config.json'), JSON.stringify({ enabled: true, atelierProjectId: 'atelier-a', credentialName: 'ASANA_TOKEN',
-    workspaceGid: WORKSPACE, assigneeEmail: 'ray@example.org', workflowId: 'wf-a', limit: 5 }), { mode: 0o600 })
-  env.asana.add(asanaTask('1', USERS.ray, SECTIONS.todo), asanaTask('2', USERS.ray, SECTIONS.doing, { memberships: [] }))
-  env.atelier.links.set('1', { source: 'asana', externalId: '1', outcome: 'task', taskId: 'old-1', projectId: 'atelier-a' })
-  env.atelier.tasks.set('old-1', { id: 'old-1', status: 'done' })
+test('version 1 preserves links and resumes new imports only with an eligible workflow', async t => {
+  for (const workflowId of ['wf-a', undefined, 'wf-human', 'wf-gone']) {
+    const env = await installation(t)
+    await writeFile(join(env.dir, 'config.json'), JSON.stringify({ enabled: true, atelierProjectId: 'atelier-a', credentialName: 'ASANA_TOKEN',
+      workspaceGid: WORKSPACE, assigneeEmail: 'ray@example.org', workflowId, limit: 5 }), { mode: 0o600 })
+    env.asana.add(asanaTask('1', USERS.ray, SECTIONS.todo), asanaTask('2', USERS.ray, SECTIONS.doing, { memberships: [] }))
+    env.atelier.links.set('1', { source: 'asana', externalId: '1', outcome: 'task', taskId: 'old-1', projectId: 'atelier-a' })
+    env.atelier.tasks.set('old-1', { id: 'old-1', status: 'done' })
 
-  const run = await env.engine.run('scheduled')
-  assert.equal(run.ok, true)
-  // The workspace-wide rule reads Ray's tasks outside projects too; task 1 stays with its version 1 import.
-  // Version 1.2 ignored the configured workflow, so Atelier keeps choosing each task's workflow.
-  assert.deepEqual(env.atelier.routes.map(route => [route.externalSource.externalId, route.projectId]), [['2', 'atelier-a']])
-  const view = await env.engine.view()
-  assert.deepEqual(view.rules.map(rule => [rule.name, rule.projectGid, rule.writeback, rule.assigneeGids]), [['指派給我的工作', null, false, [USERS.ray]]])
-  assert.deepEqual(view.accounts.map(row => [row.kind, row.connected]), [['legacy', true]])
-  assert.equal((await env.engine.writebackOnly()).checked, 0)
-  assert.equal((await env.engine.run('manual')).totals.imported, 0)
-  // The migrated rule keeps its workspace-wide scope through a save.
-  await env.engine.saveRules({ rules: view.rules })
-  assert.equal((await env.engine.view()).rules[0].projectGid, null)
+    const run = await env.engine.run('scheduled')
+    const view = await env.engine.view()
+    const [rule] = view.rules
+    assert.deepEqual(view.rules.map(rule => [rule.name, rule.projectGid, rule.writeback, rule.assigneeGids]), [['指派給我的工作', null, false, [USERS.ray]]])
+    assert.deepEqual(view.accounts.map(row => [row.kind, row.connected]), [['legacy', true]])
+    assert.equal((await env.engine.store.read()).ownership['1'].taskId, 'old-1')
+    if (workflowId !== 'wf-a') {
+      assert.equal(run.rules[rule.id].failure, 'workflow')
+      assert.equal(env.atelier.routes.length, 0)
+      assert.equal(env.atelier.calls.includes('task.createRouted'), false)
+      // A restart must preserve both the old link and the need to choose an eligible workflow.
+      const { engine } = await installation(t, env)
+      assert.equal((await engine.run('scheduled')).rules[rule.id].failure, 'workflow')
+      await engine.saveRules({ rules: [{ ...rule, workflowIds: ['wf-a'] }] })
+      assert.equal((await engine.run('manual')).totals.imported, 1)
+    } else {
+      assert.equal(run.ok, true)
+      await env.engine.saveRules({ rules: view.rules })
+    }
+    // The workspace-wide rule also reads tasks outside projects. Task 1 stays with its old import.
+    assert.deepEqual(env.atelier.routes.map(route => [route.externalSource.externalId, route.allowedProjectIds, route.allowedWorkflowIds, route.workflowOnly]),
+      [['2', ['atelier-a'], ['wf-a'], true]])
+    assert.equal((await env.engine.view()).rules[0].projectGid, null)
+    assert.equal((await env.engine.writebackOnly()).checked, 0)
+    assert.equal((await env.engine.run('manual')).totals.imported, 0)
+    assert.deepEqual(await owners(env.engine), { 1: rule.id, 2: rule.id })
+  }
 })
 
 test('version 1 with a token for another person stops at reconnect instead of importing their tasks', async t => {

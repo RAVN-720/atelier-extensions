@@ -3,8 +3,6 @@ import { gid, matchesRule, ownerOf } from './rules.mjs'
 export const SOURCE = 'asana'
 const maxBlockers = 20
 const routeContentLimit = 8000
-// task.createRouted outcomes for a rule without chosen workflows.
-const routingOutcomes = new Set(['routed', 'unrouted', 'failed'])
 export const scopeFields = 'gid,workspace.gid,assignee.gid,assignee.name,completed,created_at,name,permalink_url,memberships.project.gid,memberships.section.gid,memberships.section.name'
 const relationFields = 'gid,workspace.gid,completed,name,parent,parent.name'
 const taskFields = `${relationFields},assignee.gid,created_at,notes,permalink_url,due_on,due_at,memberships.project.gid,memberships.section.gid`
@@ -54,25 +52,21 @@ export function routeInput(task, rule) {
   const title = shorten(name, 500)
   const notes = [title !== name && name, task.notes, task.due_at && `Asana 截止時間：${task.due_at}`].filter(Boolean).join('\n\n')
   const dueDate = localDueDate(task)
-  const fields = { title, notes: shorten(notes, 100_000), ...(dueDate ? { dueDate } : {}),
-    externalSource: { source: SOURCE, externalId: task.gid, externalKey: task.gid, title: name, url: taskUrl(task) } }
-  // task.createRouted input: the project is pinned and routing may pick any of its workflows, or none.
-  if (!rule.workflowIds.length) return { projectId: rule.atelierProjectId, ...fields }
-  return { content: shorten([name, task.notes].filter(Boolean).join('\n\n'), routeContentLimit), ...fields,
-    allowedProjectIds: [rule.atelierProjectId], allowedWorkflowIds: [...rule.workflowIds], workflowOnly: true }
+  return {
+    content: shorten([name, task.notes].filter(Boolean).join('\n\n'), routeContentLimit),
+    title, notes: shorten(notes, 100_000), ...(dueDate ? { dueDate } : {}),
+    allowedProjectIds: [rule.atelierProjectId], allowedWorkflowIds: [...rule.workflowIds], workflowOnly: true,
+    externalSource: { source: SOURCE, externalId: task.gid, externalKey: task.gid, title: name, url: taskUrl(task) }
+  }
 }
 
 /**
  * The rule's workflows, after replacements, must be active, apply to its
  * project and open on a Codex or Claude step so the import starts work
- * without a person. Returns the workflow ids routing may answer with, or null
- * for a rule without chosen workflows, which Atelier routes as any new task.
+ * without a person. Returns the workflow ids routing may answer with.
  */
 export async function eligibleWorkflows(call, rule) {
-  if (!rule.workflowIds.length) {
-    if ((await call('external.capabilities'))?.trackerAutoRoute !== 1) throw new RuleStopped('atelier_outdated')
-    return null
-  }
+  if (!Array.isArray(rule.workflowIds) || !rule.workflowIds.length) throw new RuleStopped('workflow')
   const resolved = await call('workflowReplacement.resolve', { ids: rule.workflowIds, projectId: rule.atelierProjectId })
   if (!Array.isArray(resolved) || !resolved.length) throw new RuleStopped('workflow')
   for (const id of resolved) {
@@ -189,9 +183,8 @@ export async function importRule({ rule, rules, fetched, asana, call, store, lin
         return true
       })
       if (!claimed) { counts.alreadyLinked++; continue }
-      const routing = await routeOwned({ task, rule, input, allowed, call, store })
+      await routeOwned({ task, rule, input, allowed, call, store })
       counts.imported++
-      if (routing === 'unrouted' || routing === 'failed') counts.unrouted++
       parents.push(snapshot.parent)
     } catch (error) {
       if (error instanceof RuleStopped) throw error
@@ -207,7 +200,7 @@ async function routeOwned({ task, rule, input, allowed, call, store }) {
   const readLink = async () => (await call('external.links', { source: SOURCE, externalIds: [task.gid] })).find(link => link.externalId === task.gid)
   let routed, routeError
   try {
-    routed = await call(allowed ? 'chat.routeInitial' : 'task.createRouted', input)
+    routed = await call('chat.routeInitial', input)
   } catch (error) {
     routeError = error
   }
@@ -218,8 +211,8 @@ async function routeOwned({ task, rule, input, allowed, call, store }) {
     // Unknown outcome: the pending record stays and the next run settles it from the link.
     throw new RuleStopped('atelier', error)
   }
-  const landed = allowed ? routed?.kind === 'task' && allowed.has(routed.workflowId) : routingOutcomes.has(routed?.routing)
-  const verified = linkMatches(link, rule.atelierProjectId) && (routeError || (landed && routed.task?.id === link.taskId))
+  const verified = linkMatches(link, rule.atelierProjectId)
+    && (routeError || (routed?.kind === 'task' && routed.task?.id === link.taskId && allowed.has(routed.workflowId)))
   await store.update(state => {
     const entry = state.ownership[task.gid]
     if (!entry?.pending) return
@@ -229,7 +222,7 @@ async function routeOwned({ task, rule, input, allowed, call, store }) {
     } else delete state.ownership[task.gid]
   })
   // A lost response whose task did land is a success; anything else stops this rule for the round.
-  if (verified) return routed?.routing
+  if (verified) return
   if (routeError?.code === 'jev_extension_unavailable') throw new RuleStopped('jev', routeError)
   throw new RuleStopped(routeError ? 'routing' : 'verify', routeError)
 }

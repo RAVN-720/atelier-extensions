@@ -2,6 +2,7 @@ import { mkdir, open, rename, rm } from 'node:fs/promises'
 import { constants } from 'node:fs'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
+import { atelierId } from './rules.mjs'
 
 const maxStateBytes = 4 * 1024 * 1024
 
@@ -95,11 +96,9 @@ export const LEGACY_ACCOUNT_ID = 'legacy'
 export const LEGACY_RULE_ID = 'legacy'
 
 /**
- * Turns a version 1 configuration into the version 2 state: one account that
- * still reads the project vault token and one rule with writeback off and no
- * chosen workflow, since version 1.2 let Atelier route every task and ignored
- * a configured `workflowId`. Tasks the old importer bound in its project stay
- * owned by that rule, so they are neither imported again nor written back.
+ * Preserve the version 1 account, import-only rule and task links even when
+ * version 1.2 stored no workflow. Without a selection the rule stops at the
+ * workflow check until someone picks an eligible workflow in settings.
  */
 export function migrateLegacy(config, links) {
   const state = emptyState()
@@ -116,7 +115,7 @@ export function migrateLegacy(config, links) {
   state.rules.push({
     id: LEGACY_RULE_ID, name: '指派給我的工作', enabled: config.enabled === true, accountId: LEGACY_ACCOUNT_ID,
     workspaceGid: config.workspaceGid, projectGid: null, assigneeGids: userGid ? [userGid] : [], statusMode: 'all', sectionGids: [],
-    atelierProjectId: config.atelierProjectId, workflowIds: [], writeback: false,
+    atelierProjectId: config.atelierProjectId, workflowIds: atelierId(config.workflowId) ? [config.workflowId] : [], writeback: false,
     limit: Number.isSafeInteger(config.limit) && config.limit > 0 ? Math.min(config.limit, 100) : 20,
     labels: { project: null, atelierProject: null, assignees: {}, sections: {}, workflows: {} }
   })
