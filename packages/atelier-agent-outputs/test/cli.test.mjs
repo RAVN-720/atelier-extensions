@@ -232,13 +232,24 @@ describe('agent outputs archive', () => {
     expect(agentDeps.scan).not.toHaveBeenCalled()
   })
 
-  it.each([15, 8, 7])('archives entries whose newest descendant is %i days old, then records the B2 object and bytes without touching anything outside outputs', async ageDays => {
+  it.each([[15, false], [8, false], [7, false], [8, true]])('archives entries whose newest descendant is %i days old (coordinator refs=%s), then records the B2 object and bytes without touching anything outside outputs', async (ageDays, coordinatorRefs) => {
     const outside = join(root, 'outside'); mkdirSync(outside); writeFileSync(join(outside, 'safe'), 'safe')
     entry('newer'); old(join(outputs, 'newer/nested/shot.png'), ageDays * DAY)
     entry('recent'); old(join(outputs, 'recent/nested/shot.png'), 6 * DAY)
     entry('older', { age: 30 * DAY }); symlinkSync(outside, join(outputs, 'link')); old(join(outputs, 'link'), 20 * DAY)
     writeFileSync(join(data, 'agent/notes.md'), 'keep'); old(join(data, 'agent/notes.md'))
-    const report = await run()
+    const snapshot = refs(coordinatorRefs ? [{ kind: 'task', segment: 'task-owned' }] : [])
+    if (coordinatorRefs) {
+      entry('task-owned', { age: ageDays * DAY })
+      agentDeps.refreshRefs.mockResolvedValue(snapshot)
+      const upload = agentDeps.uploadArchive.getMockImplementation()
+      agentDeps.uploadArchive.mockImplementation(async options => {
+        expect(existsSync(join(outputs, 'newer'))).toBe(true)
+        expect(existsSync(join(outputs, 'task-owned'))).toBe(true)
+        return upload(options)
+      })
+    }
+    const report = await run({ refs: snapshot })
     const result = report.domains['agent-outputs']
     expect(result.status).toBe('archived')
     expect(agentDeps.uploadArchive.mock.calls[0][0]).toMatchObject({ root: outputs, members: ['older', 'link', 'newer'], prefix: PREFIX, bucketId: 'bucket-id', host: 'host-a' })
@@ -246,8 +257,8 @@ describe('agent outputs archive', () => {
     expect(result.deleted.map(e => e.name).sort()).toEqual(['link', 'newer', 'older'])
     expect(result.deleted.every(e => e.object === `${PREFIX}/archive.tar.zst` && Number.isSafeInteger(e.bytes))).toBe(true)
     expect(report.freedBytes).toBe(result.deleted.reduce((sum, e) => sum + e.bytes, 0))
-    expect(outcome(report).kept).toEqual({ recent: 'recent' })
-    expect(readdirSync(outputs)).toEqual(['recent'])
+    expect(outcome(report).kept).toEqual({ recent: 'recent', ...(coordinatorRefs ? { 'task-owned': 'task' } : {}) })
+    expect(readdirSync(outputs).sort()).toEqual(coordinatorRefs ? ['recent', 'task-owned'] : ['recent'])
     expect(readFileSync(join(outputs, 'recent/nested/shot.png'), 'utf8')).toBe('evidence')
     expect(readFileSync(join(outside, 'safe'), 'utf8')).toBe('safe'); expect(readFileSync(join(data, 'agent/notes.md'), 'utf8')).toBe('keep')
     expect(JSON.parse(readFileSync(retention('agent-outputs-latest.json'), 'utf8')).domains['agent-outputs'].archive.prefix).toBe(PREFIX)
@@ -256,13 +267,17 @@ describe('agent outputs archive', () => {
     expect(existsSync(retention('agent-outputs-run.json'))).toBe(false)
   })
 
-  it('keeps every source when the upload fails', async () => {
-    entry('target')
-    agentDeps.uploadArchive.mockRejectedValue(new Error('B2 upload HTTP 503: service_unavailable'))
-    const report = await run()
-    expect(outcome(report)).toEqual({ deleted: [], kept: { target: 'upload-failed' } })
+  it.each(['upload failure', 'coordinator refs and checksum failure'])('keeps every source after %s', async mode => {
+    entry('target', { age: 8 * DAY })
+    const coordinatorRefs = mode === 'coordinator refs and checksum failure'
+    const snapshot = refs(coordinatorRefs ? [{ kind: 'task', segment: 'task-owned' }] : [])
+    if (coordinatorRefs) entry('task-owned', { age: 8 * DAY })
+    const error = coordinatorRefs ? 'checksum_mismatch' : 'B2 upload HTTP 503: service_unavailable'
+    agentDeps.uploadArchive.mockRejectedValue(new Error(error))
+    const report = await run({ refs: snapshot })
+    expect(outcome(report)).toEqual({ deleted: [], kept: { target: 'upload-failed', ...(coordinatorRefs ? { 'task-owned': 'task' } : {}) } })
     expect(report.domains['agent-outputs']).toMatchObject({ status: 'failed', reason: 'upload-failed', archive: null })
-    expect(report.error).toBe('B2 upload HTTP 503: service_unavailable')
+    expect(report.error).toBe(error)
     expect(JSON.parse(readFileSync(retention('agent-outputs-latest.json'), 'utf8'))).toMatchObject({ error: report.error, domains: { 'agent-outputs': { status: 'failed' } } })
     expect(report.freedBytes).toBe(0); expect(existsSync(join(outputs, 'target/nested/shot.png'))).toBe(true)
     expect(existsSync(retention('agent-outputs-run.json'))).toBe(false)

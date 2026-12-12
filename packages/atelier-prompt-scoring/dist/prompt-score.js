@@ -100,6 +100,7 @@ function createPromptScoreService(host, options = {}) {
         const previousUnits = previous ? host.previousUnits(db, previous.id) : null;
         const selectedDecide = deps.decide !== undefined ? deps.decide : host.defaultDecide();
         const guardedDecide = selectedDecide ? async (...args) => { current(); const value = await selectedDecide(...args); current(); return value; } : null;
+        const pointers = deps.pointers ?? await host.pointers(corpus);
         const result = await (0, prompt_scorer_1.scoreCorpus)({
             corpus,
             decide: guardedDecide,
@@ -107,19 +108,19 @@ function createPromptScoreService(host, options = {}) {
             cache: judgementCache(db),
             budget: requestBudget(db, now, JEV_BUDGET),
             tokens: tokenLimit(db),
-            pointers: deps.pointers ?? await host.pointers(),
+            pointers,
             previous: previous ? { scores: (previous.scorerVersion === prompt_scorer_1.SCORER_VERSION ? previous.scores : {}), units: previousUnits ? JSON.parse(previousUnits) : null } : null
         });
         // The daily run is where a change to the user's global files is seen.
         const reasons = trigger.split(',');
-        if (previous && Object.keys(corpus.globalHashes).some(path => previous.globalHashes[path] !== corpus.globalHashes[path]))
+        if (previous && Object.keys(corpus.globalHashes).some(path => previous.globalHashes[path] !== 'unavailable' && corpus.globalHashes[path] !== 'unavailable' && previous.globalHashes[path] !== corpus.globalHashes[path]))
             reasons.push('global_files');
         const id = (0, node_crypto_1.randomUUID)(), finishedAt = now + Math.max(0, Date.now() - wallStart);
         current();
         host.writeRun(db, {
             id, trigger: [...new Set(reasons)].join(','), scorerVersion: prompt_scorer_1.SCORER_VERSION, date: host.ownerDateOf(finishedAt),
             scores: { ...result.scores, contradictionSearch: result.stats }, findings: result.findings,
-            unitsJson: JSON.stringify((0, prompt_scorer_1.snapshotRules)(corpus.units)), globalHashes: corpus.globalHashes,
+            unitsJson: JSON.stringify([...(0, prompt_scorer_1.snapshotRules)(corpus.units), ...result.held]), globalHashes: corpus.globalHashes,
             rulesLost: result.rulesLost, partial: result.partial, requests: result.requests,
             startedAt: now, finishedAt, keepUnitsRuns: exports.PROMPT_SCORE_TIMING.keepUnitsRuns
         });

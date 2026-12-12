@@ -3,6 +3,8 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { instructionCorpus, PLACEMENT_LAYER, PROMPT_LAYERS, unitsOf } from '@atelier-main/prompt-corpus'
 import { clarityQuestions, LAYER_CHOICES, NARROWER, QUESTIONS, repoPointerChecks, roleOnly, unitClarity, type QuestionKind } from '../src/prompt-scorer'
+import { pointerPaths as corePointerPaths } from '@atelier-main/prompt-scorer'
+import { pointerPaths } from '../src/prompt-scorer'
 import { migratedMemoryDb } from '@atelier-test/migrated-db'
 
 const root = resolve(process.env.ATELIER_CHECKOUT ?? process.env.ATELIER_CORE_CHECKOUT ?? '../../core')
@@ -43,4 +45,16 @@ for (const text of texts) {
     for (const rule of piece.rules ?? [{ text: piece.text }]) expect(unitClarity({ ...piece, text: rule.text }, pointers), rule.text).toEqual({ emphatic: 0, long: false, negativeOnly: false, broken: [] })
   }
 }
+})
+
+// Both sides must prepare all paths the extension can ask about, including rule copies.
+it.each([
+  'Read docs/sources.md before planning.',
+  'Read [guide](docs/guide.md#checks) and `scripts/check.ts`.',
+  'Read `~/Application Support/guide.md#checks` before planning.',
+  'Read </Users/worker/Application Support/guide.md#checks> before planning.'
+])('prefetches the same pointer set in core and extension: %s', text => {
+  const unit = unitsOf([{ id: 'p', kind: 'project_rules', label: 'project', source: 'db:projects/p.rules', file: null, text, placement: 'project', reaches: ['stage'], scope: { project: 'p' } }])[0]
+  expect(corePointerPaths(unit)).toEqual(pointerPaths(unit))
+  expect(corePointerPaths({ ...unit, text: 'Section summary.' })).toEqual(pointerPaths(unit))
 })

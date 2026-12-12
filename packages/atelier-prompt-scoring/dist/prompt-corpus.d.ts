@@ -118,7 +118,17 @@ export interface RunBundle {
     project: string | null;
     blocks: string[];
 }
+export interface UnavailableSource {
+    key: 'repo' | 'global' | 'pointers';
+    label: string;
+    reason: string;
+    host?: string;
+    workerId?: string;
+    /** Omitted for a whole origin; otherwise the source files whose rules must be held. */
+    sources?: string[];
+}
 export interface Corpus {
+    unavailable?: UnavailableSource[];
     blocks: CorpusBlock[];
     units: CorpusUnit[];
     globalHashes: Record<string, string>;

@@ -1,4 +1,4 @@
-import { DatabaseSync } from 'node:sqlite'
+import { createRequire } from 'node:module'
 import { isAbsolute, join, resolve } from 'node:path'
 
 function normalized(value, home) {
@@ -7,19 +7,44 @@ function normalized(value, home) {
   return isAbsolute(expanded) ? resolve(expanded) : null
 }
 
-/** Run only in the cleanup child. No ownership row or historical output crosses IPC. */
+/** Normalize coordinator paths using this host's home before folding co-ownership. */
+export function manifestFromOwners(owners, { home, source, dataDir, excludedRoots, generatedAt }) {
+  const stableCheckout = normalized(source, home)
+  if (!stableCheckout) throw new Error('Stable checkout unavailable')
+  if (!isAbsolute(home)) throw new Error('Absolute ownership paths required')
+  const repositories = [...new Set([...owners.repositories.map(path => normalized(path, home)), stableCheckout]
+    .filter(path => path !== null))].sort()
+  const owned = new Map()
+  for (const owner of owners.owned) {
+    const path = normalized(owner.path, home)
+    if (!path) continue
+    const current = owned.get(path) ?? { path, state: 'finished', finishedAt: null, taskIds: new Set() }
+    if (owner.state === 'active') current.state = 'active'
+    if (Number.isFinite(owner.finishedAt)) current.finishedAt = Math.max(current.finishedAt ?? owner.finishedAt, owner.finishedAt)
+    for (const taskId of owner.taskIds) current.taskIds.add(taskId)
+    owned.set(path, current)
+  }
+  const extraExcludedRoots = [...new Set((Array.isArray(excludedRoots) ? excludedRoots : [])
+    .map(path => normalized(path, home)).filter(path => path !== null))].sort()
+  return { version: 1, generatedAt, home, dataDir: resolve(dataDir), stableCheckout, repositories,
+    ...(extraExcludedRoots.length ? { extraExcludedRoots } : {}),
+    owned: [...owned.values()].map(owner => ({ ...owner, taskIds: [...owner.taskIds] })).sort((a, b) => a.path.localeCompare(b.path)) }
+}
+
+/** Legacy cores request this read-only snapshot in the standalone cleanup child. */
 export function buildWorktreeOwnersManifest({ database, home, source, excludedRoots }, dataDir, now = Date.now()) {
   const stableCheckout = normalized(source, home)
   if (!stableCheckout) throw new Error('Stable checkout unavailable')
   if (!isAbsolute(database) || !isAbsolute(home)) throw new Error('Absolute ownership paths required')
+  // Loading this module in Electron must not require its unavailable node:sqlite builtin.
+  const { DatabaseSync } = createRequire(join(process.cwd(), 'package.json'))('node:sqlite')
   const sql = new DatabaseSync(database, { readOnly: true, enableDoubleQuotedStringLiterals: false })
   try {
     // One committed snapshot: legacy validation, visits and outputs cannot disagree.
     sql.exec('BEGIN')
     const repoRows = sql.prepare(`SELECT directory AS path FROM projects WHERE directory IS NOT NULL
       UNION SELECT path FROM project_resources WHERE kind='repo'`).all()
-    const repositories = [...new Set([...repoRows.map(row => normalized(row.path, home)), stableCheckout]
-      .filter(path => path !== null))].sort()
+    const repositories = repoRows.map(row => row.path)
     if (sql.prepare(`SELECT 1 FROM task_stage_records r JOIN tasks t ON t.id=r.task_id
       WHERE r.output IS NOT NULL AND NOT json_valid(r.output) LIMIT 1`).get()) {
       throw new Error('Invalid legacy worktree ownership record')
@@ -32,8 +57,8 @@ export function buildWorktreeOwnersManifest({ database, home, source, excludedRo
     const owned = new Map()
     for (const row of rows) {
       for (const value of [row.w, row.p]) {
-        const path = normalized(value, home)
-        if (!path) continue
+        if (typeof value !== 'string') continue
+        const path = value
         const active = !['done', 'canceled'].includes(row.status) || activeTasks.has(row.task_id)
         const at = row.completed_at ?? row.updated_at
         const finished = Number.isFinite(at) && at >= 0
@@ -44,10 +69,8 @@ export function buildWorktreeOwnersManifest({ database, home, source, excludedRo
         owned.set(path, current)
       }
     }
-    const extraExcludedRoots = [...new Set((Array.isArray(excludedRoots) ? excludedRoots : [])
-      .map(path => normalized(path, home)).filter(path => path !== null))].sort()
-    return { version: 1, generatedAt: now, home, dataDir: resolve(dataDir), stableCheckout, repositories,
-      ...(extraExcludedRoots.length ? { extraExcludedRoots } : {}),
-      owned: [...owned.values()].map(owner => ({ ...owner, taskIds: [...owner.taskIds] })).sort((a, b) => a.path.localeCompare(b.path)) }
+    return manifestFromOwners({ repositories,
+      owned: [...owned.values()].map(owner => ({ ...owner, taskIds: [...owner.taskIds] })) },
+    { home, source, dataDir, excludedRoots, generatedAt: now })
   } finally { sql.close() }
 }
