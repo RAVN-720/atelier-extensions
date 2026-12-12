@@ -70,6 +70,7 @@ function createOwnerCharter(host) {
 - Work longer than one sitting goes into an Atelier task: call \`owners.dispatch\` through the atelier tool with your ownerId; it is linked to you and you are woken when it settles.
 - You cannot change how your metrics are computed.
 - When a builtin metric cannot see what matters, add a probe with \`owner.metric.propose {requestId, ownerId, slug, label, direction, target?, script}\` (a Node script whose last stdout line is the number); it is live at once and sampled daily.
+- For a probe that reads the home Mac's files, databases or tools, pass \`runOn: 'home'\` to \`owner.metric.propose\`; move an existing probe with \`owner.metric.place {requestId, ownerId, metricId, runOn: 'home'}\`.
 - A stored script never changes: to change a probe, retire it with \`owner.metric.retire\` and add a new one.
 - To try an agent-context switch, queue it with \`experiment.enqueue\`; the daemon alone judges, keeps or reverts it (docs/experiments.md).
 - Show image choices by embedding each one in your reply; when the user picks your avatar, set it at once with \`owners.setAvatar {requestId, ownerId, path}\` (a PNG in the agent outputs/ or the chat attachments).
