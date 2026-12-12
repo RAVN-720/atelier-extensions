@@ -603,12 +603,26 @@ function createOwnerMetrics(host, modules) {
   }
   const sha256Hex = (text) => (0, import_node_crypto.createHash)("sha256").update(text).digest("hex");
   const run = (0, import_node_util.promisify)(import_node_child_process.execFile);
+  function probeErrorText(stderr, message, raw) {
+    const lines = (typeof stderr === "string" ? stderr.split("\n") : []).filter((line) => line.trim() && !/^\s*Node\.js v\S+\s*$/.test(line) && !/^\s*\(Use [`']?node --trace-uncaught/.test(line));
+    const frame = lines.findIndex((line) => /^\s+at /.test(line));
+    const cause = [];
+    if (frame >= 0) {
+      for (let index = frame - 1; index >= 0; index--) {
+        const line = lines[index].trim();
+        if (/^\^+$/.test(line) || /^throw\b/.test(line)) break;
+        cause.unshift(line);
+      }
+    }
+    return (cause.join(" ") || lines.map((line) => line.trim()).filter(Boolean).pop() || message || String(raw)).slice(0, ERROR_CHARS);
+  }
   async function runProbe(metric, opts = {}) {
     if (sha256Hex(metric.script) !== metric.scriptSha256) return { value: null, error: "\u8173\u672C\u5167\u5BB9\u8207\u6838\u51C6\u7248\u672C\u4E0D\u7B26" };
     const dir = (0, import_node_path.join)(agentDir(), "owner-probes", metric.id), file = (0, import_node_path.join)(dir, "probe.mjs");
     try {
       await (0, import_promises.mkdir)(dir, { recursive: true });
       await (0, import_promises.writeFile)(file, metric.script, "utf8");
+      if (opts.canLaunch && !opts.canLaunch()) return { value: null, skipped: true };
       const { stdout } = await run(process.execPath, [file], {
         cwd: dir,
         timeout: opts.timeoutMs ?? PROBE_TIMEOUT_MS,
@@ -622,8 +636,7 @@ function createOwnerMetrics(host, modules) {
     } catch (raw) {
       const error = raw;
       if (error.killed || error.signal === "SIGTERM") return { value: null, error: "\u63A2\u91DD\u57F7\u884C\u903E\u6642" };
-      const detail = (typeof error.stderr === "string" && error.stderr.trim() ? error.stderr.trim().split("\n").pop() : error.message) ?? String(raw);
-      return { value: null, error: String(detail).slice(0, ERROR_CHARS) };
+      return { value: null, error: probeErrorText(error.stderr, error.message, raw) };
     }
   }
   const SAMPLE_ERROR_CHARS = 300;
@@ -643,7 +656,9 @@ function createOwnerMetrics(host, modules) {
     }
     if (!host.isCurrent()) return;
     const noonReached = now >= dayStart(date) + 12 * HOUR_MS;
-    const rows = db.prepare(`SELECT m.id, m.owner_id AS ownerId, o.scope AS ownerScope, o.created_at AS ownerCreatedAt, m.kind, m.key, m.script, m.script_sha256 AS scriptSha256 FROM owner_metrics m
+    const placed = !!db.prepare("SELECT 1 FROM pragma_table_info('owner_metrics') WHERE name='run_on'").get();
+    const homeResults = placed && db.prepare("SELECT 1 FROM pragma_table_info('owner_probe_results') WHERE name='final'").get() ? db.prepare("SELECT value, error, measured_at FROM owner_probe_results WHERE metric_id=? AND date=? AND final=1") : null;
+    const rows = db.prepare(`SELECT ${placed ? "m.run_on" : "'coordinator'"} AS runOn, m.id, m.owner_id AS ownerId, o.scope AS ownerScope, o.created_at AS ownerCreatedAt, m.kind, m.key, m.script, m.script_sha256 AS scriptSha256 FROM owner_metrics m
     JOIN owners o ON o.id=m.owner_id WHERE m.status='active' AND o.status='active' AND o.kind='loop' ORDER BY m.created_at, m.id`).all();
     const moodDone = !rows.some((metric) => isUserBuiltin(metric.key)) || userMoodDone(db, yesterday);
     const has = db.prepare("SELECT 1 FROM owner_metric_samples WHERE metric_id=? AND date=?");
@@ -653,13 +668,20 @@ function createOwnerMetrics(host, modules) {
       if (result.changes) host.recordSampleIdentity(db, metricId, date2);
       return result;
     }) };
+    const activeProbe = db.prepare(`SELECT 1 FROM owner_metrics m JOIN owners o ON o.id=m.owner_id
+    WHERE m.id=? AND m.kind='probe' AND m.status='active' AND o.kind='loop' AND o.status='active'
+      AND ${placed ? "m.run_on" : "'coordinator'"}=?`);
+    const currentProbe = (metric) => host.isCurrent() && !!activeProbe.get(metric.id, metric.runOn);
+    const putProbe = db.transaction((metric, value, error) => {
+      if (currentProbe(metric)) put.run(metric.id, date, value, error, now);
+    });
     const update = db.prepare("UPDATE owner_metric_samples SET value=?, error=?, measured_at=? WHERE metric_id=? AND date=?");
     const revise = { run: db.transaction((value, error, at, metricId, date2) => {
       const result = update.run(value, error, at, metricId, date2);
       if (result.changes) host.recordSampleIdentity(db, metricId, date2);
       return result;
     }) };
-    const failed = (metricId, day, error) => put.run(metricId, day, null, (error instanceof Error ? error.message : String(error)).slice(0, SAMPLE_ERROR_CHARS) || "\u6E2C\u91CF\u5931\u6557", now);
+    const sampleError = (error) => (error instanceof Error ? error.message : String(error)).slice(0, SAMPLE_ERROR_CHARS) || "\u6E2C\u91CF\u5931\u6557";
     await withEfficiencyMetricCache(async () => {
       for (const metric of rows) {
         if (metric.kind === "builtin" && isBuiltinMetric(metric.key)) {
@@ -688,17 +710,25 @@ function createOwnerMetrics(host, modules) {
             }
             put.run(metric.id, yesterday, value, error, now);
           } catch (error) {
-            failed(metric.id, yesterday, error);
+            put.run(metric.id, yesterday, null, sampleError(error), now);
           }
         } else if (metric.kind === "probe" && metric.script && metric.scriptSha256) {
-          if (has.get(metric.id, date)) continue;
+          if (has.get(metric.id, date) || !currentProbe(metric)) continue;
           try {
-            const result = await runProbe({ id: metric.id, script: metric.script, scriptSha256: metric.scriptSha256 });
+            if (metric.runOn === "home") {
+              const result2 = homeResults?.get(metric.id, date);
+              if (result2) putProbe(metric, result2.value, result2.error);
+              continue;
+            }
+            const result = await runProbe(
+              { id: metric.id, script: metric.script, scriptSha256: metric.scriptSha256 },
+              { canLaunch: () => currentProbe(metric) }
+            );
             if (!host.isCurrent()) return;
-            put.run(metric.id, date, result.value, result.error ?? null, now);
+            if (!result.skipped) putProbe(metric, result.value, result.error ?? null);
           } catch (error) {
             if (!host.isCurrent()) return;
-            failed(metric.id, date, error);
+            putProbe(metric, null, sampleError(error));
           }
         }
       }
