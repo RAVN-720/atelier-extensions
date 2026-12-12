@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 
 /** A refusal whose message is plain Traditional Chinese the settings page may show as is. */
 export class UserError extends Error {}
@@ -62,6 +63,13 @@ export function normalizeRules(input, accounts, previous = []) {
     const statusMode = raw.statusMode === 'sections' ? 'sections' : raw.statusMode === 'all' ? 'all' : null
     if (!statusMode || (workspaceWide && statusMode !== 'all')) throw new UserError(`${position}請選「全部狀態」或至少一個狀態。`)
     const sectionGids = statusMode === 'all' ? [] : ids(raw.sectionGids, gid, 50, `${position}的狀態`)
+    // Before the first successful account lookup a migrated rule can have no
+    // assignee. Keep that exact rule (or pause it) without blocking other edits.
+    const stored = known.get(id)
+    if (workspaceWide && stored.assigneeGids?.length === 0 && (!raw.enabled || stored.enabled)
+        && isDeepStrictEqual(raw, { ...stored, enabled: raw.enabled === true })) {
+      return { ...stored, enabled: raw.enabled }
+    }
     const assigneeGids = ids(raw.assigneeGids, gid, 50, `${position}的負責人`)
     if (!atelierId(raw.atelierProjectId)) throw new UserError(`${position}請選 Atelier 專案。`)
     // A stored rule with no workflow (a migrated version 1 rule) may stay as it is; picking one repairs it.

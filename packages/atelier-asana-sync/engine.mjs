@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import { asanaClient } from './client.mjs'
 import { beginAuthorization, exchangeCode, refreshTokens, rejectedGrant, revokeGrant, PENDING_TTL_MS, REDIRECT_URI } from './oauth.mjs'
 import { createStore, migrateLegacy, readLegacyConfig } from './store.mjs'
@@ -369,11 +370,18 @@ export function createEngine({ dir, secrets, legacyToken, call, network = fetch,
    * the person sees overlaps before saving. Nothing is written.
    */
   async function preview(input) {
-    const state = await resolveLegacyUsers(await load())
-    const drafts = normalizeRules(input?.rules, state.accounts, state.rules)
+    const saved = await load()
+    const drafts = normalizeRules(input?.rules, saved.accounts, saved.rules)
+    const state = await resolveLegacyUsers(saved)
+    for (const draft of drafts) {
+      if (draft.assigneeGids.length) continue
+      const resolved = state.rules.find(row => row.id === draft.id && row.accountId === draft.accountId && row.workspaceGid === draft.workspaceGid)
+      if (resolved) draft.assigneeGids = resolved.assigneeGids
+    }
     const index = input?.index
     if (!Number.isSafeInteger(index) || !drafts[index]) throw new UserError('找不到要預覽的規則。')
     const rule = { ...drafts[index], enabled: true }
+    if (!rule.assigneeGids.length) throw new UserError('請先選擇負責人。')
     await validateWorkflows(rule, index)
     const ruleset = drafts.map((row, position) => position === index ? rule : row).slice(0, index + 1)
     const fetched = new Map()
@@ -403,17 +411,15 @@ export function createEngine({ dir, secrets, legacyToken, call, network = fetch,
   }
 
   async function saveRules(input) {
-    const state = await resolveLegacyUsers(await load())
+    const state = await load()
     const rules = normalizeRules(input?.rules, state.accounts, state.rules)
     const previous = new Map(state.rules.map(rule => [rule.id, rule]))
     for (const [index, rule] of rules.entries()) {
       if (needsWorkflowCheck(rule, previous.get(rule.id))) await validateWorkflows(rule, index)
     }
     await store.update(current => {
-      // Validate against the accounts as they are now, then keep the person's order.
-      const latest = new Map(current.rules.map(rule => [rule.id, rule]))
-      // A rule kept unchecked because it matched what was read must still match what is stored now.
-      if (rules.some(rule => needsWorkflowCheck(rule, latest.get(rule.id)) && !needsWorkflowCheck(rule, previous.get(rule.id)))) {
+      // Validation can wait on the host. Never overwrite a newer switch, order or repair.
+      if (!isDeepStrictEqual(current.rules, state.rules)) {
         throw new UserError('規則剛被其他操作更新，請重新開啟設定後再儲存。')
       }
       current.rules = normalizeRules(rules, current.accounts, current.rules)

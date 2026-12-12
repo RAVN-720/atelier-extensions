@@ -4,7 +4,7 @@ import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createEngine } from '../engine.mjs'
 import { UserError } from '../rules.mjs'
-import { OTHER_PROJECT, PROJECT, SECTIONS, USERS, WORKSPACE, asanaTask, installation, ruleA, ruleB } from './fake.mjs'
+import { OTHER_PROJECT, PROJECT, SECTIONS, USERS, WORKSPACE, asanaTask, fakeAtelier, installation, ruleA, ruleB } from './fake.mjs'
 
 /** The acceptance board: what rules A and B should and should not take. */
 function board(asana) {
@@ -360,6 +360,34 @@ test('a rule whose workflow became ineligible stays as stored while the others a
   }
 })
 
+test('a slow workflow repair cannot restore writeback switched off during validation', async t => {
+  const atelier = fakeAtelier()
+  const call = atelier.call
+  let duringValidation
+  atelier.call = async (path, input) => {
+    if (path === 'workflow.get' && duringValidation) {
+      const save = duringValidation
+      duringValidation = null
+      await save()
+    }
+    return call(path, input)
+  }
+  const env = await withRules(t, id => [ruleA(id), ruleB(id)], { atelier })
+  const [a, b] = env.rules
+  atelier.workflows.delete('wf-a')
+  const readOnly = { ...b, writeback: false }
+  const repaired = { ...a, workflowIds: ['wf-b1'] }
+  duringValidation = () => env.engine.saveRules({ rules: [a, readOnly] })
+  await assert.rejects(env.engine.saveRules({ rules: [repaired, b] }), UserError)
+  const { engine } = await installation(t, env)
+  assert.deepEqual((await engine.view()).rules, [a, readOnly])
+  await engine.saveRules({ rules: [repaired, readOnly] })
+  await engine.run('scheduled')
+  atelier.taskFor('3').status = 'done'
+  await engine.writebackOnly()
+  assert.deepEqual(env.asana.puts, [])
+})
+
 test('options read live choices; workflows that start with a person are left out', async t => {
   const env = await installation(t)
   const accountId = await env.connect()
@@ -394,6 +422,10 @@ test('version 1 preserves links and resumes new imports only with an eligible wo
     env.atelier.links.set('1', { source: 'asana', externalId: '1', outcome: 'task', taskId: 'old-1', projectId: 'atelier-a' })
     env.atelier.tasks.set('old-1', { id: 'old-1', status: 'done' })
 
+    if (workflowId === 'wf-a') {
+      const { rules } = await env.engine.view()
+      assert.equal((await env.engine.preview({ rules, index: 0 })).counts.new, 1)
+    }
     const run = await env.engine.run('scheduled')
     const view = await env.engine.view()
     const [rule] = view.rules
@@ -435,6 +467,19 @@ test('version 1 with a token for another person stops at reconnect instead of im
   assert.equal(Object.values(run.rules)[0].failure, 'account')
   assert.equal(env.atelier.routes.length, 0)
   assert.equal((await env.engine.view()).accounts[0].needsReconnect, true)
+
+  // The unresolved legacy assignee must not block another account's settings.
+  const id = await env.connect()
+  const [legacy] = (await env.engine.view()).rules
+  const paused = { ...legacy, enabled: false }
+  const { rules } = await env.engine.saveRules({ rules: [legacy, ruleB(id)] })
+  const readOnly = { ...rules[1], writeback: false }
+  await env.engine.saveRules({ rules: [readOnly, paused] })
+  const { engine } = await installation(t, env)
+  assert.deepEqual((await engine.view()).rules, [readOnly, paused])
+  await assert.rejects(engine.saveRules({ rules: [readOnly, legacy] }), UserError)
+  await assert.rejects(engine.preview({ rules: [readOnly, paused], index: 1 }), UserError)
+  assert.equal((await engine.preview({ rules: [readOnly, paused], index: 0 })).total, 0)
 })
 
 test('a host without extension secrets keeps version 1 running and refuses to connect', async t => {

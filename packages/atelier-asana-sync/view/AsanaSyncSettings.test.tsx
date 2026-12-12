@@ -342,21 +342,21 @@ it.each(['wf-dev', undefined])('opens a migrated rule with workflow %s and saves
   expect(current().rules[0]).toMatchObject({ id: migrated.rules[0].id, workflowIds: ['wf-dev'], writeback: false })
 })
 
-it('pauses a migrated rule that has no workflow without picking one; preview and switching it back on still ask for one', async () => {
-  const migrated = migrateLegacy({ enabled: true, atelierProjectId: 'ap1', credentialName: 'ASANA_TOKEN', workspaceGid: '10', assigneeGid: '900' }, [])
+it.each(['900', undefined])('pauses a migrated rule without a workflow (assignee %s) but blocks preview and reactivation', async assigneeGid => {
+  const migrated = migrateLegacy({ enabled: true, atelierProjectId: 'ap1', credentialName: 'ASANA_TOKEN', workspaceGid: '10', assigneeGid }, [])
   const legacy: Account = { id: migrated.accounts[0].id, kind: 'legacy', name: null, email: null, workspaces: [{ gid: '10', name: null }], connected: true, needsReconnect: false }
   const { call, current } = host(view({ accounts: [legacy], rules: migrated.rules as Rule[] }))
   mount(call)
   fireEvent.click(await screen.findByRole('switch', { name: '啟用這條規則' }))
   fireEvent.click(screen.getByRole('button', { name: '預覽符合任務' }))
-  expect(await screen.findByText('請至少選一個工作流程。')).toBeInTheDocument()
+  expect(call).not.toHaveBeenCalledWith('atelier-asana-sync.preview', expect.anything(), expect.anything())
   fireEvent.click(screen.getByRole('button', { name: '儲存規則' }))
   await waitFor(() => expect(saveCalls(call)).toHaveLength(1))
   expect(current().rules[0]).toMatchObject({ id: migrated.rules[0].id, enabled: false, workflowIds: [] })
-  expect(await within(editor()).findByText('已儲存')).toBeInTheDocument()
+  await waitFor(() => expect(screen.getByRole('button', { name: '儲存規則' })).toBeDisabled())
 
   fireEvent.click(screen.getByRole('switch', { name: '啟用這條規則' }))
   fireEvent.click(screen.getByRole('button', { name: '儲存規則' }))
-  expect(await screen.findByText('請至少選一個工作流程。')).toBeInTheDocument()
+  expect(current().rules[0].enabled).toBe(false)
   expect(saveCalls(call)).toHaveLength(1)
 })

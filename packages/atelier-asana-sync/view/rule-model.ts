@@ -50,6 +50,9 @@ export function missingChoice(rule: Rule, saved: Rule[], forPreview = false): st
   if (!rule.accountId) return '請先連結 Asana 帳號。'
   if (!rule.workspaceGid) return '請選 Asana 工作區。'
   if (rule.projectGid === null && !workspaceWide(rule, saved)) return '請選 Asana 專案。'
+  // A legacy account may need to reconnect before its assignee is known.
+  if (!forPreview && !rule.enabled && workspaceWide(rule, saved)
+      && saved.some(row => row.id === rule.id && sameRule(rule, { ...row, enabled: false }))) return null
   if (!rule.assigneeGids.length) return '請選要匯入誰的任務。'
   if (rule.statusMode === 'sections' && !rule.sectionGids.length) return '請選「全部狀態」或至少一個狀態。'
   if (!rule.atelierProjectId) return '請選 Atelier 專案。'
