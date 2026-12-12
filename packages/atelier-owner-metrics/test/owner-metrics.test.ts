@@ -2,7 +2,7 @@ import {beforeEach as beforeMetrics} from 'vitest'
 import {fixtureIdentity, registerOwnerMetrics} from './extension'
 beforeMetrics(registerOwnerMetrics)
 // @vitest-environment node
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import Database from 'better-sqlite3'
@@ -133,6 +133,58 @@ describe('sampleOwnerMetrics', () => {
     await sampleOwnerMetrics(db, D)
     expect(db.prepare('SELECT count(*) AS n FROM owner_metric_samples').get()).toEqual({ n: 0 })
   })
+  function ensurePlacementSchema() {
+    if (!db.prepare("SELECT 1 FROM pragma_table_info('owner_metrics') WHERE name='run_on'").get()) {
+      db.exec("ALTER TABLE owner_metrics ADD COLUMN run_on TEXT NOT NULL DEFAULT 'coordinator'")
+    }
+    db.exec(`CREATE TABLE IF NOT EXISTS owner_probe_results (
+      metric_id TEXT NOT NULL, date TEXT NOT NULL, value REAL, error TEXT, measured_at INTEGER,
+      final INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (metric_id, date))`)
+  }
+  it.each([
+    { change: 'move', when: 'queued', output: 'value' },
+    { change: 'move', when: 'running', output: 'value' },
+    { change: 'move', when: 'running', output: 'error' },
+    { change: 'retire', when: 'queued', output: 'value' },
+    { change: 'retire', when: 'running', output: 'error' },
+    { change: 'archive', when: 'running', output: 'value' }
+  ])('discards coordinator $output after $change while $when', async ({ change, when, output }) => {
+    addOwner()
+    ensurePlacementSchema()
+    const addProbe = (id: string, script: string, created: number) => {
+      db.prepare(`INSERT INTO owner_metrics (id, owner_id, kind, key, label, direction, status, script, script_sha256, created_at)
+        VALUES (?, 'o1', 'probe', ?, 'P', 'up', 'active', ?, ?, ?)`).run(id, id, script, sha256Hex(script), created)
+    }
+    // Hold a real child until the change commits, without relying on process startup time.
+    const gate = `import { existsSync, writeFileSync } from 'node:fs'
+      writeFileSync('started', '')
+      const deadline = Date.now() + 12_000
+      while (!existsSync('resume') && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 10))
+    `
+    if (when === 'queued') addProbe('first', gate + 'console.log(1)', 0)
+    addProbe('target', (when === 'running' ? gate : '') +
+      (output === 'error' ? 'throw new Error("wrong host")' : 'console.log(99)'), 1)
+    const dir = join(mocks.dir, 'owner-probes', when === 'queued' ? 'first' : 'target')
+    const pass = sampleOwnerMetrics(db, D)
+    try {
+      await vi.waitFor(() => expect(existsSync(join(dir, 'started'))).toBe(true), { timeout: 10_000 })
+      if (change === 'move') db.exec("UPDATE owner_metrics SET run_on='home' WHERE id='target'")
+      if (change === 'retire') db.exec("UPDATE owner_metrics SET status='retired' WHERE id='target'")
+      if (change === 'archive') db.exec("UPDATE owners SET status='archived' WHERE id='o1'")
+    } finally {
+      if (existsSync(dir)) writeFileSync(join(dir, 'resume'), '')
+      await pass
+    }
+    const samples = () => db.prepare("SELECT date,value,error FROM owner_metric_samples WHERE metric_id='target'").all()
+    expect(samples()).toEqual([])
+    if (when === 'queued') expect(existsSync(join(mocks.dir, 'owner-probes', 'target'))).toBe(false)
+    if (change === 'move') {
+      db.prepare("INSERT INTO owner_probe_results (metric_id,date,value,measured_at,final) VALUES ('target',?,1.3,?,1)").run(D, at(D))
+      await sampleOwnerMetrics(db, D)
+      expect(samples()).toEqual([{ date: D, value: 1.3, error: null }])
+      expect(readOwnerState(db, `owner-metric-policy:target:${D}`)).toEqual(fixtureIdentity)
+    }
+  }, 20_000)
   it.each([
     { result: 'value', value: 1.3, error: null, final: 1 },
     { result: 'error', value: null, error: 'miner script hash changed', final: 1 },
@@ -141,12 +193,7 @@ describe('sampleOwnerMetrics', () => {
     { result: 'missing table', value: null, error: null, final: 0 }
   ])('consumes a home probe $result without executing it locally', async ({ result, value, error, final }) => {
     addOwner()
-    if (!db.prepare("SELECT 1 FROM pragma_table_info('owner_metrics') WHERE name='run_on'").get()) {
-      db.exec("ALTER TABLE owner_metrics ADD COLUMN run_on TEXT NOT NULL DEFAULT 'coordinator'")
-    }
-    db.exec(`CREATE TABLE IF NOT EXISTS owner_probe_results (
-      metric_id TEXT NOT NULL, date TEXT NOT NULL, value REAL, error TEXT, measured_at INTEGER,
-      final INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (metric_id, date))`)
+    ensurePlacementSchema()
     const script = 'throw new Error("must never execute on coordinator")'
     db.prepare("INSERT INTO owner_metrics (id, owner_id, kind, key, label, direction, status, script, script_sha256, run_on, created_at) VALUES ('home', 'o1', 'probe', 'p', 'P', 'up', 'active', ?, ?, 'home', 0)").run(script, sha256Hex(script))
     if (result === 'missing table') db.exec('DROP TABLE owner_probe_results')

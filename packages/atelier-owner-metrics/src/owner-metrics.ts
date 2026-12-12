@@ -133,12 +133,14 @@ function probeErrorText(stderr: unknown, message: string | undefined, raw: unkno
 
 /** Runs a probe whose script still matches its pinned hash: cwd is the probe's own directory, 120 s timeout, capped output.
  * The last non-empty stdout line must be a finite number. */
-async function runProbe(metric: { id: string; script: string; scriptSha256: string }, opts: { timeoutMs?: number } = {}): Promise<{ value: number | null; error?: string }> {
+async function runProbe(metric: { id: string; script: string; scriptSha256: string }, opts: { timeoutMs?: number; canLaunch?: () => boolean } = {}): Promise<{ value: number | null; error?: string; skipped?: true }> {
   if (sha256Hex(metric.script) !== metric.scriptSha256) return { value: null, error: '腳本內容與核准版本不符' }
   const dir = join(agentDir(), 'owner-probes', metric.id), file = join(dir, 'probe.mjs')
   try {
     await mkdir(dir, { recursive: true })
     await writeFile(file, metric.script, 'utf8')
+    // Placement may have changed during asynchronous file preparation.
+    if (opts.canLaunch && !opts.canLaunch()) return { value: null, skipped: true }
     const { stdout } = await run(process.execPath, [file], {
       cwd: dir, timeout: opts.timeoutMs ?? PROBE_TIMEOUT_MS, maxBuffer: PROBE_MAX_BUFFER, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }
     })
@@ -185,11 +187,19 @@ async function sampleOwnerMetricsPass(db: Database.Database, date: string, now =
   const has = db.prepare('SELECT 1 FROM owner_metric_samples WHERE metric_id=? AND date=?')
   const insert = db.prepare('INSERT OR IGNORE INTO owner_metric_samples (metric_id, date, value, error, measured_at) VALUES (?, ?, ?, ?, ?)')
   const put = {run:db.transaction((metricId:string,date:string,value:number|null,error:string|null,at:number)=>{const result=insert.run(metricId,date,value,error,at);if(result.changes)host.recordSampleIdentity(db,metricId,date);return result})}
+  // A sweep may spend minutes awaiting other probes. Match the original route again
+  // before launch and in the same transaction as the sample and identity stamp.
+  const activeProbe = db.prepare(`SELECT 1 FROM owner_metrics m JOIN owners o ON o.id=m.owner_id
+    WHERE m.id=? AND m.kind='probe' AND m.status='active' AND o.kind='loop' AND o.status='active'
+      AND ${placed ? 'm.run_on' : "'coordinator'"}=?`)
+  const currentProbe = (metric: MetricRow) => host.isCurrent() && !!activeProbe.get(metric.id, metric.runOn)
+  const putProbe = db.transaction((metric: MetricRow, value: number | null, error: string | null) => {
+    if (currentProbe(metric)) put.run(metric.id, date, value, error, now)
+  })
   const update = db.prepare('UPDATE owner_metric_samples SET value=?, error=?, measured_at=? WHERE metric_id=? AND date=?')
   const revise = {run:db.transaction((value:number|null,error:string|null,at:number,metricId:string,date:string)=>{const result=update.run(value,error,at,metricId,date);if(result.changes)host.recordSampleIdentity(db,metricId,date);return result})}
   // One metric that throws stores an error sample for its date; the others are still measured.
-  const failed = (metricId: string, day: string, error: unknown) =>
-    put.run(metricId, day, null, (error instanceof Error ? error.message : String(error)).slice(0, SAMPLE_ERROR_CHARS) || '測量失敗', now)
+  const sampleError = (error: unknown) => (error instanceof Error ? error.message : String(error)).slice(0, SAMPLE_ERROR_CHARS) || '測量失敗'
   await withEfficiencyMetricCache(async () => {
   for (const metric of rows) {
     if (metric.kind === 'builtin' && isBuiltinMetric(metric.key)) {
@@ -215,19 +225,20 @@ async function sampleOwnerMetricsPass(db: Database.Database, date: string, now =
         }
         put.run(metric.id, yesterday, value, error, now)
       }
-      catch (error) { failed(metric.id, yesterday, error) }
+      catch (error) { put.run(metric.id, yesterday, null, sampleError(error), now) }
     } else if (metric.kind === 'probe' && metric.script && metric.scriptSha256) {
-      if (has.get(metric.id, date)) continue
+      if (has.get(metric.id, date) || !currentProbe(metric)) continue
       try {
         if (metric.runOn === 'home') {
           const result = homeResults?.get(metric.id, date) as { value: number | null; error: string | null; measured_at: number } | undefined
-          if (result) put.run(metric.id, date, result.value, result.error, now)
+          if (result) putProbe(metric, result.value, result.error)
           continue
         }
-        const result = await runProbe({ id: metric.id, script: metric.script, scriptSha256: metric.scriptSha256 })
+        const result = await runProbe({ id: metric.id, script: metric.script, scriptSha256: metric.scriptSha256 },
+          { canLaunch: () => currentProbe(metric) })
         if (!host.isCurrent()) return
-        put.run(metric.id, date, result.value, result.error ?? null, now)
-      } catch (error) { if(!host.isCurrent())return; failed(metric.id, date, error) }
+        if (!result.skipped) putProbe(metric, result.value, result.error ?? null)
+      } catch (error) { if (!host.isCurrent()) return; putProbe(metric, null, sampleError(error)) }
     }
   }
   })

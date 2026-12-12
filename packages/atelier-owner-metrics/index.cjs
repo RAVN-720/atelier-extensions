@@ -622,6 +622,7 @@ function createOwnerMetrics(host, modules) {
     try {
       await (0, import_promises.mkdir)(dir, { recursive: true });
       await (0, import_promises.writeFile)(file, metric.script, "utf8");
+      if (opts.canLaunch && !opts.canLaunch()) return { value: null, skipped: true };
       const { stdout } = await run(process.execPath, [file], {
         cwd: dir,
         timeout: opts.timeoutMs ?? PROBE_TIMEOUT_MS,
@@ -667,13 +668,20 @@ function createOwnerMetrics(host, modules) {
       if (result.changes) host.recordSampleIdentity(db, metricId, date2);
       return result;
     }) };
+    const activeProbe = db.prepare(`SELECT 1 FROM owner_metrics m JOIN owners o ON o.id=m.owner_id
+    WHERE m.id=? AND m.kind='probe' AND m.status='active' AND o.kind='loop' AND o.status='active'
+      AND ${placed ? "m.run_on" : "'coordinator'"}=?`);
+    const currentProbe = (metric) => host.isCurrent() && !!activeProbe.get(metric.id, metric.runOn);
+    const putProbe = db.transaction((metric, value, error) => {
+      if (currentProbe(metric)) put.run(metric.id, date, value, error, now);
+    });
     const update = db.prepare("UPDATE owner_metric_samples SET value=?, error=?, measured_at=? WHERE metric_id=? AND date=?");
     const revise = { run: db.transaction((value, error, at, metricId, date2) => {
       const result = update.run(value, error, at, metricId, date2);
       if (result.changes) host.recordSampleIdentity(db, metricId, date2);
       return result;
     }) };
-    const failed = (metricId, day, error) => put.run(metricId, day, null, (error instanceof Error ? error.message : String(error)).slice(0, SAMPLE_ERROR_CHARS) || "\u6E2C\u91CF\u5931\u6557", now);
+    const sampleError = (error) => (error instanceof Error ? error.message : String(error)).slice(0, SAMPLE_ERROR_CHARS) || "\u6E2C\u91CF\u5931\u6557";
     await withEfficiencyMetricCache(async () => {
       for (const metric of rows) {
         if (metric.kind === "builtin" && isBuiltinMetric(metric.key)) {
@@ -702,22 +710,25 @@ function createOwnerMetrics(host, modules) {
             }
             put.run(metric.id, yesterday, value, error, now);
           } catch (error) {
-            failed(metric.id, yesterday, error);
+            put.run(metric.id, yesterday, null, sampleError(error), now);
           }
         } else if (metric.kind === "probe" && metric.script && metric.scriptSha256) {
-          if (has.get(metric.id, date)) continue;
+          if (has.get(metric.id, date) || !currentProbe(metric)) continue;
           try {
             if (metric.runOn === "home") {
               const result2 = homeResults?.get(metric.id, date);
-              if (result2) put.run(metric.id, date, result2.value, result2.error, now);
+              if (result2) putProbe(metric, result2.value, result2.error);
               continue;
             }
-            const result = await runProbe({ id: metric.id, script: metric.script, scriptSha256: metric.scriptSha256 });
+            const result = await runProbe(
+              { id: metric.id, script: metric.script, scriptSha256: metric.scriptSha256 },
+              { canLaunch: () => currentProbe(metric) }
+            );
             if (!host.isCurrent()) return;
-            put.run(metric.id, date, result.value, result.error ?? null, now);
+            if (!result.skipped) putProbe(metric, result.value, result.error ?? null);
           } catch (error) {
             if (!host.isCurrent()) return;
-            failed(metric.id, date, error);
+            putProbe(metric, null, sampleError(error));
           }
         }
       }
