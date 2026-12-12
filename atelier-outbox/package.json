@@ -1,0 +1,17 @@
+{
+  "name": "atelier-outbox",
+  "displayName": "待發送匣",
+  "version": "1.0.0",
+  "description": "將核准的內容送到 GitHub 或 Asana，並讀回核對。",
+  "main": "./index.cjs",
+  "engines": {
+    "atelier": "1.9.0"
+  },
+  "category": "integration",
+  "contributes": {
+    "features": [
+      "github-outbox",
+      "asana-outbox"
+    ]
+  }
+}
