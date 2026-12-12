@@ -1,8 +1,8 @@
 import {beforeEach as beforeMetrics} from 'vitest'
-import {registerOwnerMetrics} from './extension'
+import {fixtureIdentity, registerOwnerMetrics} from './extension'
 beforeMetrics(registerOwnerMetrics)
 // @vitest-environment node
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import Database from 'better-sqlite3'
@@ -29,6 +29,7 @@ import { dayStart } from './modules/atelier-owner-scoreboard'
 import { COUNTER_PATHS, MEASUREMENT_PATHS, OWNER_METRIC_PATHS } from '@atelier-main/measurement-commit'
 import { ownersHandlers } from '@atelier-main/owners-handlers'
 import { ValidationError } from '@atelier-main/validation'
+import { readOwnerState } from '@atelier-main/atelier-owner-store'
 
 const HOUR = 3_600_000
 const D = '2026-10-20'
@@ -132,6 +133,42 @@ describe('sampleOwnerMetrics', () => {
     await sampleOwnerMetrics(db, D)
     expect(db.prepare('SELECT count(*) AS n FROM owner_metric_samples').get()).toEqual({ n: 0 })
   })
+  it.each([
+    { result: 'value', value: 1.3, error: null, final: 1 },
+    { result: 'error', value: null, error: 'miner script hash changed', final: 1 },
+    { result: 'pending', value: null, error: null, final: 0 },
+    { result: 'missing', value: null, error: null, final: 0 },
+    { result: 'missing table', value: null, error: null, final: 0 }
+  ])('consumes a home probe $result without executing it locally', async ({ result, value, error, final }) => {
+    addOwner()
+    if (!db.prepare("SELECT 1 FROM pragma_table_info('owner_metrics') WHERE name='run_on'").get()) {
+      db.exec("ALTER TABLE owner_metrics ADD COLUMN run_on TEXT NOT NULL DEFAULT 'coordinator'")
+    }
+    db.exec(`CREATE TABLE IF NOT EXISTS owner_probe_results (
+      metric_id TEXT NOT NULL, date TEXT NOT NULL, value REAL, error TEXT, measured_at INTEGER,
+      final INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (metric_id, date))`)
+    const script = 'throw new Error("must never execute on coordinator")'
+    db.prepare("INSERT INTO owner_metrics (id, owner_id, kind, key, label, direction, status, script, script_sha256, run_on, created_at) VALUES ('home', 'o1', 'probe', 'p', 'P', 'up', 'active', ?, ?, 'home', 0)").run(script, sha256Hex(script))
+    if (result === 'missing table') db.exec('DROP TABLE owner_probe_results')
+    else if (result !== 'missing') db.prepare('INSERT INTO owner_probe_results (metric_id,date,value,error,measured_at,final) VALUES (?,?,?,?,?,?)').run('home', D, value, error, at(D, 9), final)
+    await Promise.all([sampleOwnerMetrics(db, D, at(D)), sampleOwnerMetrics(db, D, at(D))])
+    await sampleOwnerMetrics(db, D, at(D, 13))
+    expect(existsSync(join(mocks.dir, 'owner-probes', 'home'))).toBe(false)
+    const rows = db.prepare('SELECT date,value,error,measured_at FROM owner_metric_samples').all()
+    expect(rows).toEqual(final ? [{ date: D, value, error, measured_at: at(D) }] : [])
+    if (final) expect(readOwnerState(db, `owner-metric-policy:home:${D}`)).toEqual(fixtureIdentity)
+  })
+  it.each(['legacy', 'coordinator'])('runs a %s probe on the sampling host', async placement => {
+    addOwner()
+    const placed = db.prepare("SELECT 1 FROM pragma_table_info('owner_metrics') WHERE name='run_on'").get()
+    if (placement === 'legacy' && placed) db.exec('ALTER TABLE owner_metrics DROP COLUMN run_on')
+    if (placement === 'coordinator' && !placed) db.exec("ALTER TABLE owner_metrics ADD COLUMN run_on TEXT NOT NULL DEFAULT 'coordinator'")
+    const script = 'console.log(17)'
+    db.prepare("INSERT INTO owner_metrics (id, owner_id, kind, key, label, direction, status, script, script_sha256, created_at) VALUES ('local', 'o1', 'probe', 'p', 'P', 'up', 'active', ?, ?, 0)").run(script, sha256Hex(script))
+    await sampleOwnerMetrics(db, D)
+    expect(db.prepare('SELECT date,value,error FROM owner_metric_samples').all()).toEqual([{ date: D, value: 17, error: null }])
+    expect(existsSync(join(mocks.dir, 'owner-probes', 'local', 'probe.mjs'))).toBe(true)
+  }, 20_000)
   it('stores an approved probe\'s value once per date and an error as an error row', async () => {
     addOwner()
     const script = 'console.log("noise"); console.log("42")'
@@ -156,6 +193,20 @@ describe('runProbe', () => {
     const result = await runProbe(probe('import { writeFileSync } from "node:fs"; writeFileSync("cwd.txt", process.cwd()); console.log("x"); console.log("42"); console.log("")'))
     expect(result).toEqual({ value: 42 })
     expect(readFileSync(join(mocks.dir, 'owner-probes', 'pid', 'cwd.txt'), 'utf8')).toMatch(/owner-probes\/pid$/)
+  }, 20_000)
+  it.each([
+    { label: 'uncaught throw', script: "throw new Error('miner script hash changed')", cause: 'Error: miner script hash changed' },
+    { label: 'stderr exit', script: "console.error('bad'); process.exit(2)", cause: 'bad' },
+    { label: 'empty stderr exit', script: 'process.exit(2)', cause: 'Command failed:' },
+    { label: 'child failure', script: "import { execFileSync } from 'node:child_process'; execFileSync(process.execPath, ['-e', 'process.exit(2)'])", cause: 'Error: Command failed:' },
+    { label: 'multiline throw', script: "throw new Error('miner script hash changed\\n\\nexpected approved hash')", cause: 'Error: miner script hash changed expected approved hash' },
+    { label: 'long cause', script: "throw new Error('x'.repeat(400))", cause: 'Error: xxx' }
+  ])('keeps the cause of $label', async ({ script, cause }) => {
+    const result = await runProbe(probe(script))
+    expect(result.value).toBeNull()
+    expect(result.error).toContain(cause)
+    expect(result.error).not.toMatch(/Node\.js v|at file:\/\//)
+    expect(result.error!.length).toBeLessThanOrEqual(300)
   }, 20_000)
   it('reports non-numeric output, a failing script and a timeout as errors', async () => {
     expect((await runProbe(probe('console.log("hello")'))).error).toContain('不是數字')

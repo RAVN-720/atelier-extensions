@@ -603,6 +603,19 @@ function createOwnerMetrics(host, modules) {
   }
   const sha256Hex = (text) => (0, import_node_crypto.createHash)("sha256").update(text).digest("hex");
   const run = (0, import_node_util.promisify)(import_node_child_process.execFile);
+  function probeErrorText(stderr, message, raw) {
+    const lines = (typeof stderr === "string" ? stderr.split("\n") : []).filter((line) => line.trim() && !/^\s*Node\.js v\S+\s*$/.test(line) && !/^\s*\(Use [`']?node --trace-uncaught/.test(line));
+    const frame = lines.findIndex((line) => /^\s+at /.test(line));
+    const cause = [];
+    if (frame >= 0) {
+      for (let index = frame - 1; index >= 0; index--) {
+        const line = lines[index].trim();
+        if (/^\^+$/.test(line) || /^throw\b/.test(line)) break;
+        cause.unshift(line);
+      }
+    }
+    return (cause.join(" ") || lines.map((line) => line.trim()).filter(Boolean).pop() || message || String(raw)).slice(0, ERROR_CHARS);
+  }
   async function runProbe(metric, opts = {}) {
     if (sha256Hex(metric.script) !== metric.scriptSha256) return { value: null, error: "\u8173\u672C\u5167\u5BB9\u8207\u6838\u51C6\u7248\u672C\u4E0D\u7B26" };
     const dir = (0, import_node_path.join)(agentDir(), "owner-probes", metric.id), file = (0, import_node_path.join)(dir, "probe.mjs");
@@ -622,8 +635,7 @@ function createOwnerMetrics(host, modules) {
     } catch (raw) {
       const error = raw;
       if (error.killed || error.signal === "SIGTERM") return { value: null, error: "\u63A2\u91DD\u57F7\u884C\u903E\u6642" };
-      const detail = (typeof error.stderr === "string" && error.stderr.trim() ? error.stderr.trim().split("\n").pop() : error.message) ?? String(raw);
-      return { value: null, error: String(detail).slice(0, ERROR_CHARS) };
+      return { value: null, error: probeErrorText(error.stderr, error.message, raw) };
     }
   }
   const SAMPLE_ERROR_CHARS = 300;
@@ -643,7 +655,9 @@ function createOwnerMetrics(host, modules) {
     }
     if (!host.isCurrent()) return;
     const noonReached = now >= dayStart(date) + 12 * HOUR_MS;
-    const rows = db.prepare(`SELECT m.id, m.owner_id AS ownerId, o.scope AS ownerScope, o.created_at AS ownerCreatedAt, m.kind, m.key, m.script, m.script_sha256 AS scriptSha256 FROM owner_metrics m
+    const placed = !!db.prepare("SELECT 1 FROM pragma_table_info('owner_metrics') WHERE name='run_on'").get();
+    const homeResults = placed && db.prepare("SELECT 1 FROM pragma_table_info('owner_probe_results') WHERE name='final'").get() ? db.prepare("SELECT value, error, measured_at FROM owner_probe_results WHERE metric_id=? AND date=? AND final=1") : null;
+    const rows = db.prepare(`SELECT ${placed ? "m.run_on" : "'coordinator'"} AS runOn, m.id, m.owner_id AS ownerId, o.scope AS ownerScope, o.created_at AS ownerCreatedAt, m.kind, m.key, m.script, m.script_sha256 AS scriptSha256 FROM owner_metrics m
     JOIN owners o ON o.id=m.owner_id WHERE m.status='active' AND o.status='active' AND o.kind='loop' ORDER BY m.created_at, m.id`).all();
     const moodDone = !rows.some((metric) => isUserBuiltin(metric.key)) || userMoodDone(db, yesterday);
     const has = db.prepare("SELECT 1 FROM owner_metric_samples WHERE metric_id=? AND date=?");
@@ -693,6 +707,11 @@ function createOwnerMetrics(host, modules) {
         } else if (metric.kind === "probe" && metric.script && metric.scriptSha256) {
           if (has.get(metric.id, date)) continue;
           try {
+            if (metric.runOn === "home") {
+              const result2 = homeResults?.get(metric.id, date);
+              if (result2) put.run(metric.id, date, result2.value, result2.error, now);
+              continue;
+            }
             const result = await runProbe({ id: metric.id, script: metric.script, scriptSha256: metric.scriptSha256 });
             if (!host.isCurrent()) return;
             put.run(metric.id, date, result.value, result.error ?? null, now);
