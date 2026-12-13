@@ -33,7 +33,23 @@ export interface WorktreeOwnersManifest extends WorktreeOwnersRefs {
   /** Directories from the host profile whose worktrees the job never touches. */
   extraExcludedRoots?: string[]
 }
+export interface WorktreePressureSummary {
+  mode: 'off' | 'preview' | 'apply'
+  reason: string
+  considered: number
+  planned: number
+  deleted: number
+  deferred: number
+  failed: number
+  allocatedBytes: number
+  availableBefore: number | null
+  availableAfter: number | null
+  deltaBytes: number | null
+}
+
 export interface WorktreeCacheSummary extends ArtifactPruneSummary {
+  /** Early subset, already counted in the overall cache totals. */
+  pressure?: WorktreePressureSummary
   availableBefore: number
   availableAfter: number
   dryRun: boolean
