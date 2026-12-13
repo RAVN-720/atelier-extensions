@@ -17,8 +17,8 @@ test('authorization uses PKCE and names scopes only for a scoped app', () => {
 test('a code exchange needs the Asana user; a renewal keeps the refresh token Asana did not replace', async () => {
   const body = { access_token: 'a1', refresh_token: 'r1', expires_in: 3600 }
   await assert.rejects(exchangeCode(app, { verifier: 'v' }, 'c', answering(body)), /Invalid Asana token response/)
-  const done = await exchangeCode(app, { verifier: 'v' }, 'c', answering({ ...body, data: { gid: '900', name: 'Ray' } }), 0)
-  assert.deepEqual(done, { tokens: { accessToken: 'a1', refreshToken: 'r1', expiresAt: 3600_000 }, user: { gid: '900', name: 'Ray', email: null } })
+  const done = await exchangeCode(app, { verifier: 'v' }, 'c', answering({ ...body, data: { gid: '900', name: 'Alex' } }), 0)
+  assert.deepEqual(done, { tokens: { accessToken: 'a1', refreshToken: 'r1', expiresAt: 3600_000 }, user: { gid: '900', name: 'Alex', email: null } })
   assert.equal((await refreshTokens(app, 'r1', answering({ access_token: 'a2', expires_in: 60 }), 0)).refreshToken, 'r1')
 })
 
