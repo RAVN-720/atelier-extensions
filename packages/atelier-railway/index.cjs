@@ -196,7 +196,7 @@ function createVerifier({ InvalidDeployment, PendingDeployment, DeploymentTransp
     return { id: current.id, commit: liveCommit }
   }
 
-  function resolveStatus(proof, target, statuses) {
+  function resolveIdentity(proof, target, statuses) {
     const identities = new Map()
     for (const status of statuses) {
       const identity = statusIdentity(target, status)
@@ -207,7 +207,11 @@ function createVerifier({ InvalidDeployment, PendingDeployment, DeploymentTransp
       if (providerStatusPending(statuses)) throw new PendingDeployment(`${target.label} 的 ${target.provider} 部署尚未完成，等待部署狀態（${proof.canonicalRepo}）。`)
       throw new InvalidDeployment(`無法將 ${target.provider} 目標 ${target.label} 對應至此版本的部署狀態；請確認 Review 宣告的目標網址或身分（${proof.canonicalRepo}）。`)
     }
-    const [identity] = identities.values()
+    return identities.values().next().value
+  }
+
+  function resolveStatus(proof, target, statuses) {
+    const identity = resolveIdentity(proof, target, statuses)
     const status = newest(statuses.filter(item => statusIdentity({ ...target, identity }, item)))
     // Newer states with the same context must still identify their target.
     const ambiguousNewer = statuses.some(item => item.context === identity.context && item.id !== status.id
@@ -224,18 +228,14 @@ function createVerifier({ InvalidDeployment, PendingDeployment, DeploymentTransp
   }
 
   // A previous deployment can identify a service, never prove what is live.
-  // Railway may reactivate an older GitHub deployment after a later one went inactive.
+  // A newer attempt in the same environment may lack the hostname of the live deployment.
   async function discoverService(input, target, recent, statusesFor) {
-    const seen = new Set()
     for (const item of recent) {
       if (item.creator?.login !== 'railway-app[bot]' || typeof item.environment !== 'string' || !item.environment.endsWith(' / production')
         || typeof item.sha !== 'string' || !SHA.test(item.sha) || item.sha === input.proof.commit) continue
-      const key = JSON.stringify([item.environment, item.payload?.environmentId])
-      if (seen.has(key)) continue
-      seen.add(key)
       const statuses = await statusesFor(item.sha)
       if (!statuses.some(status => status.creator?.login === 'railway-app[bot]' && statusIdentity(target, status))) continue
-      const { identity } = resolveStatus(input.proof, target, statuses)
+      const identity = resolveIdentity(input.proof, target, statuses)
       if (identity.environment === item.environment && identity.environmentId === item.payload?.environmentId) return identity
     }
     throw new PendingDeployment(`${target.label} 等待可核對的 Railway 正式服務紀錄。`)

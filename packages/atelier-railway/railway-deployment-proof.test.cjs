@@ -222,7 +222,8 @@ function missingPublication() {
   const liveStatus = { ...matchingStatus, creator, target_url: matchingStatus.target_url.replace(publishedId, activeId) }
   const liveReceipt = { ...historicalSuccess, creator }
   const live = { ...f.deployments[0], sha: liveCommit }
-  // The most recently created GitHub deployment is no longer active.
+  // The most recently created GitHub deployment is not the active one.
+  const newerStatus = { ...matchingStatus, creator }
   const recent = [{ ...live, id: 7, sha: reviewedCommit }, live]
   f.statuses = [{ context: 'Vercel', state: 'success', target_url: 'https://vercel.com/example/app' }]
   f.deployments = [{ id: 1, sha: commit, creator: { login: 'vercel[bot]' }, environment: 'Production' }]
@@ -231,18 +232,26 @@ function missingPublication() {
   const statuses = [liveStatus]
   f.context.list = async path => {
     if (path === 'deployments') return recent
-    if (path === 'commits/' + reviewedCommit + '/statuses') return [{ ...matchingStatus, creator }]
+    if (path === 'commits/' + reviewedCommit + '/statuses') return [newerStatus]
     if (path === 'commits/' + liveCommit + '/statuses') return statuses
     if (path === 'deployments?sha=' + liveCommit) return [live]
     return list(path)
   }
   f.cliResponse = () => JSON.stringify({ data: { environment, serviceInstance: f.instance } })
-  return Object.assign(f, { live, liveStatus, liveReceipt, environment, recent, liveStatuses: statuses })
+  return Object.assign(f, { live, liveStatus, liveReceipt, environment, recent, newerStatus, liveStatuses: statuses })
 }
 
-for (const binding of ['hostname', 'explicit identity']) {
-  test('proves a missing publication by ' + binding + ' and records the actual live receipt', async () => {
+for (const [binding, newerStatus] of [
+  ['hostname'],
+  ['explicit identity'],
+  ['hostname', { state: 'pending', description: 'Queued' }],
+  ['hostname', { state: 'failure', description: 'Deployment failed' }],
+  ['explicit identity', { state: 'failure', description: 'Deployment failed' }]
+]) {
+  const scenario = newerStatus ? ' with a newer attempt in state ' + newerStatus.state : ''
+  test('proves a missing publication by ' + binding + scenario + ' and records the actual live receipt', async () => {
     const f = missingPublication()
+    if (newerStatus) Object.assign(f.newerStatus, newerStatus)
     if (binding === 'explicit identity') {
       delete f.target.url
       f.target.identity = identity
