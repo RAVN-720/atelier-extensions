@@ -1585,7 +1585,10 @@ it.each(['active backend', 'worker layout', 'active last', 'active frontend', 'a
   if (kind === 'locked last') sh(modules[2], 'worktree', 'lock', last)
   if (kind === 'recent peer') owners.owned[3].finishedAt = NOW - HOUR
   if (kind === 'fresh cache') age(join(caches[2], '3.12/a.meta.json'), 1)
-  if (kind === 'failed fetch') sh(modules[0], 'remote', 'add', 'origin', join(root, 'remote.git'))
+  // Trigger the edit on the first fetch regardless of module path ordering.
+  if (kind === 'failed fetch') {
+    for (const dir of modules) sh(dir, 'remote', 'add', 'origin', join(root, 'remote.git'))
+  }
   let fetches = 0, reads = 0
   const injected = {
     maxWorktrees: kind === 'group budget' ? 2 : undefined,
@@ -1601,7 +1604,7 @@ it.each(['active backend', 'worker layout', 'active last', 'active frontend', 'a
       if (kind === 'broken sibling' && cwd === modules[1] && args[0] === 'worktree') throw new Error('failed discovery')
       if (kind === 'failed fetch' && args[0] === 'fetch') {
         fetches++
-        file(join(last, 'edit.txt'))
+        file(join(cwd === front ? last : front, 'edit.txt'))
         throw new Error('offline')
       }
       return gitRun(args, cwd)
