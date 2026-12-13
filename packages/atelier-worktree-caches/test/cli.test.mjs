@@ -1523,12 +1523,12 @@ it.each(['worktree-caches-latest.json', 'history.jsonl'])('releases the lock aft
 
 // Real module gitdirs, separate registrations and no declaration of the parent.
 function supplyGroup(hours, mixed = false, classic = false) {
-  const project = join(home, 'atelier-work/buff'), leaf = mixed ? 'eng-café' : 'eng-3701-supply'
+  const project = join(home, 'atelier-work/supply-desk'), leaf = mixed ? 'eng-café' : 'eng-3701-supply'
   const { path: independent, realRepo } = pushedWorktree(leaf)
   owners.generatedAt = NOW - 1
   owners.owned[0].finishedAt = NOW - 30 * HOUR
   idle(independent, realRepo)
-  const modules = ['buff_frontend', 'service_backend', 'supabase'].map(name => join(project, name))
+  const modules = ['web_frontend', 'service_backend', 'supabase'].map(name => join(project, name))
   const trees = [join(modules[0], '.worktrees', leaf), join(modules[1] + '-worktrees', mixed ? leaf.toUpperCase().normalize('NFD') : leaf), join(project, leaf)]
   if (classic) for (const [i, dir] of modules.entries()) trees[i] = join(dir, '.worktrees', leaf)
   mkdirSync(project, { recursive: true })

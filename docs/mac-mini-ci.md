@@ -45,6 +45,8 @@ The scan adapter reuses the installed core's `readTerms`, `parseTerms` and worke
 and staged `out`, preserving any host-configured line exceptions. `FORBIDDEN_TERMS` comes from the Atelier project's
 vault (global fallback), stays in memory, and never enters arguments, environments or logs. Missing/unreadable/empty
 terms, a hit, worker failure or timeout stop publication. CI reports a generic failure, not matching text or filenames.
+After staging and before merging, run `npm run scan` locally to see the same adapter's `--report` output
+(`file:line: forbidden term #N`), which hides the filename if the name itself matches a term.
 Keep the installed core scanner available when updating the daemon; there is no bypass if it is absent.
 
 ## Publication and recovery
