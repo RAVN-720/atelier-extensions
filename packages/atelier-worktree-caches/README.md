@@ -25,3 +25,36 @@ Build the bundled entry with `npm run build`. The integration tests use the Atel
 ```sh
 ATELIER_CORE_ROOT="$HOME/atelier" node "$HOME/atelier/node_modules/vitest/vitest.mjs" run --config packages/atelier-worktree-caches/vitest.config.mjs
 ```
+
+## What version 1.4 protects
+
+Before planning or deleting a cache or a whole worktree, the runner checks other worktrees with the same job name in the same project. It matches Git registrations, submodule checkouts and the project's on-disk layouts. A peer can block deletion but cannot supply ownership. The report uses `sibling-veto` for a group with an active, locked, excluded, dirty, busy, unowned or unverifiable peer. Unrelated projects can reuse the same name.
+
+Ordinary retention waits 24 hours after the later of completion or source/Git activity. A lone unowned worktree needs 48 hours. Removing a complete worktree still requires seven days and Git proof that the remote can restore it.
+
+| Caller | Ordinary cleanup | Early cleanup |
+| --- | --- | --- |
+| Real disk check with coordinator ownership | Apply | Apply when still at least 90% used |
+| Host dry run with coordinator ownership | Preview | Preview at the same threshold |
+| Host apply, daily job, standalone CLI or legacy SQL | Existing mode | Off |
+| Simulated disk check | Existing simulation | Off |
+
+The worker checks its data volume after ordinary cleanup and before and after each early target. With pressure and candidates remaining it requests one more coordinator snapshot. Both snapshots must be current and agree on the group. Only directly finished worktrees idle for at least 12 hours and still below the ordinary deadline can qualify. The runner checks at most eight root caches, oldest first. A rejected inspection uses a slot. A preview leaves files and retention records alone. An actual run can stop sooner when usage drops below 90%.
+
+Early recovery requires clean Git state, quiet peers and caches, ignored content on the data volume and a verified local inventory. Missing proof keeps the target. The cleaner never runs a project's rebuild commands.
+
+| Root | Evidence | Rebuild from the worktree |
+| --- | --- | --- |
+| `.venv` | Tracked Python project and uv lock, uv metadata and installed distribution records | `uv sync --frozen` |
+| `.mypy_cache` | Tracked Python project, mypy tag and recognized JSON or SQLite cache | Run the project's mypy check |
+| `node_modules` | Tracked npm manifest and lock, installed lock, matching package archives and bins | `npm ci` |
+
+## Inspect a run or stop early cleanup
+
+Use the worker data directory's `artifact-retention/worktree-caches-latest.json`, `history.jsonl` and `worktree-caches-last-run.json`. Check the loaded package version and match the host log and marker to a real disk check. The optional `pressure` summary describes a subset of the sweep. The total already includes its deletions and allocated-byte estimate. Compare signed available-space changes separately for each interval. A null pressure reading means unknown. APFS shared extents and concurrent writers can make these changes differ from allocated bytes. The 90% trigger is independent of the health target of at least 30 GiB or 15% free, whichever is higher.
+
+Create `artifact-retention/worktree-pressure.disabled` to stop early cleanup while keeping the ordinary rules and sibling protection. Either shared disable file above stops both passes. Remove the corresponding file to resume. A failed refresh, interruption, partial removal or report failure leaves the successful marker unchanged. The next run checks remaining files again under the same lock. It gives no credit for earlier unlinks. Rebuild missing caches as needed. There is no automatic restore or database migration.
+
+For rollback, keep sibling protection, review the revert in a PR and publish the bundle and scripts together under a higher unused version through the normal dist workflow.
+
+The offline rebuild tests also need npm, python3, uv and uvx with Python 3.12 and mypy 1.19.1 available offline, plus the system SQLite CLI on macOS.
