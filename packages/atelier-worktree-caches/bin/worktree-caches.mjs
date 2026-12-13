@@ -32,15 +32,20 @@ const protectionKey = value => value.normalize('NFD').toLowerCase()
 const protectedName = name => ['.git', 'outputs'].includes(protectionKey(name)) || protectionKey(name).startsWith('.env')
 const protectedInside = (path, parent) => inside(protectionKey(path), protectionKey(parent))
 const identity = path => { const stat = lstatSync(path, { bigint: true }); return `${stat.dev}:${stat.ino}` }
-function ancestorIdentities(path) {
-  const identities = new Set()
+function ownerLocation(path) {
   // Resolve the deepest existing ownership ancestor before ascending. A missing
   // child below a symlinked owner root must still identify the real worktree.
   let current = resolve(path)
   for (;;) {
-    try { current = realpathSync(current); break } catch (error) { if (!missing(error)) throw error }
+    try {
+      const ancestor = realpathSync(current)
+      return { ancestor, resolved: join(ancestor, relative(current, path)) }
+    } catch (error) { if (!missing(error) || current === dirname(current)) throw error }
     current = dirname(current)
   }
+}
+function ancestorIdentities(current) {
+  const identities = new Set()
   for (;; current = dirname(current)) {
     identities.add(identity(current))
     if (current === dirname(current)) return identities
@@ -335,8 +340,9 @@ function bindPeers(manifest, candidates, repos, main, failedRoots, unresolved, r
   }
   const owners = new Map(), exclusions = excludedPaths(manifest)
   const homeIdentity = identity(canonical(manifest.home))
-  for (const owner of manifest.owned) {
-    for (const id of ancestorIdentities(owner.path)) {
+  const locations = new Map(manifest.owned.map(owner => [owner, ownerLocation(owner.path)]))
+  for (const [owner, { ancestor }] of locations) {
+    for (const id of ancestorIdentities(ancestor)) {
       const entry = candidates.get(id)
       if (!entry) continue
       if (!owners.has(id)) owners.set(id, [])
@@ -375,11 +381,15 @@ function bindPeers(manifest, candidates, repos, main, failedRoots, unresolved, r
       layoutIndex.get(key).add(p)
     }
   }
-  for (const owner of manifest.owned) {
-    for (let path = owner.path; path !== dirname(path); path = dirname(path)) {
+  for (const [owner, { resolved }] of locations) {
+    const ancestors = new Set()
+    for (let path of [owner.path, resolved]) {
+      for (; path !== dirname(path) && !ancestors.has(path); path = dirname(path)) ancestors.add(path)
+    }
+    for (const path of ancestors) {
       const parent = dirname(path), keys = [parent]
-      if (basename(parent) === '.worktrees') keys.push(dirname(dirname(parent)))
-      if (parent.endsWith('-worktrees')) keys.push(dirname(parent))
+      if (protectionKey(basename(parent)) === '.worktrees') keys.push(dirname(dirname(parent)))
+      if (protectionKey(parent).endsWith('-worktrees')) keys.push(dirname(parent))
       for (const key of keys) for (const p of layoutIndex.get(protectionKey(key)) || []) {
         const g = groups.get(p.key + '/' + protectionKey(basename(path)))
         if (g && !g.members.some(m => m.owners.includes(owner))) g.unsafe = 'unresolved-owner'
@@ -551,18 +561,23 @@ function walkWorktree(path, limits = {}) {
     }
   }
   walk(path, 0)
+  const admin = unlockedAdmin(path)
+  // These metadata paths are expressly resolved for activity, never deletion.
+  for (const name of ['HEAD', 'index', 'logs/HEAD']) if (lexicalExists(join(admin, name))) observe(lstatSync(join(admin, name)))
+  return { targets, fileTargets, activityAt, nested, admin }
+}
+
+// Ordinary singleton caches may coexist with edits. Recheck the live lock
+// separately from the stricter clean-worktree proof after the last inspection.
+function unlockedAdmin(path) {
   const dotgit = join(path, '.git')
-  if (lexicalExists(dotgit)) {
-    const stat = lstatSync(dotgit)
-    if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('Not a linked worktree')
-    const match = /^gitdir: (.+)$/.exec(readFileSync(dotgit, 'utf8').trim())
-    if (!match) throw new Error('Invalid git pointer')
-    const admin = resolve(path, match[1])
-    // These metadata paths are expressly resolved for activity, never deletion.
-    for (const name of ['HEAD', 'index', 'logs/HEAD']) if (lexicalExists(join(admin, name))) observe(lstatSync(join(admin, name)))
-    if (lexicalExists(join(admin, 'locked'))) throw Object.assign(new Error('Locked worktree'), { reason: 'git-locked' })
-  }
-  return { targets, fileTargets, activityAt, nested }
+  if (!regularFile(lstatSync(dotgit))) throw new Error('Not a linked worktree')
+  const match = /^gitdir: (.+)$/.exec(readFileSync(dotgit, 'utf8').trim())
+  if (!match) throw new Error('Invalid git pointer')
+  const admin = resolve(path, match[1])
+  if (!realDir(lstatSync(admin))) throw new Error('Missing git directory')
+  if (lexicalExists(join(admin, 'locked'))) throw Object.assign(new Error('Locked worktree'), { reason: 'git-locked' })
+  return admin
 }
 function safeTarget(path, root, file = false) {
   if (path === root || !inside(path, root)) return false
@@ -785,9 +800,7 @@ async function pressurePass({ data, deps, manifest, report, result, started, que
   }
   const sample = initial => {
     const value = sampleVolume(data, deps)
-    p.availableAfter = value?.available ?? null
-    if (initial) p.availableBefore = p.availableAfter
-    p.deltaBytes = p.availableBefore === null || p.availableAfter === null ? null : p.availableAfter - p.availableBefore
+    if (initial) p.availableBefore = value?.available ?? null
     if (!value) return stop('invalid-volume', true)
     return value.high || stop(initial ? 'below-threshold' : 'relief')
   }
@@ -871,8 +884,7 @@ async function pressurePass({ data, deps, manifest, report, result, started, que
         }
         if (!reason) {
           const walk = walkWorktree(entry.path, deps)
-          const eligibility = classifyWorktree({ owners: entry.owners, activityAt: walk.activityAt, now: deps.now() })
-          if (eligibility.qualifies || eligibility.idleMs < WORKTREE_CACHES.pressureIdleMs || walk.activityAt !== record.activityAt ||
+          if (walk.activityAt !== record.activityAt ||
               walk.nested || !pressureTargets(entry, walk).includes(path) || item.admin !== adminState(entry)) reason = 'activity-changed'
           for (const peer of entry.group.members) {
             for (const target of pressureTargets(peer, walkWorktree(peer.path, deps))) {
@@ -883,6 +895,11 @@ async function pressurePass({ data, deps, manifest, report, result, started, que
         if (!reason) {
           if (!canMutate() || !sample(false) || !canMutate()) return
           if (!membershipIntact(entry.group) || item.admin !== adminState(entry) || item.project !== projectEvidence(entry.path) || !safeTarget(path, entry.path) || item.key !== identity(path)) reason = 'path-changed'
+        }
+        if (!reason) {
+          // The final inspection and volume sample can cross the ordinary deadline.
+          const eligibility = classifyWorktree({ owners: entry.owners, activityAt: record.activityAt, now: deps.now() })
+          if (eligibility.qualifies || eligibility.idleMs < WORKTREE_CACHES.pressureIdleMs) reason = 'activity-changed'
         }
         if (!reason) {
           p.planned++
@@ -898,7 +915,6 @@ async function pressurePass({ data, deps, manifest, report, result, started, que
               p.failed++
               p.deferred--
               decide(item, 'partial-failure')
-              sample(false)
               return stop('partial-failure', true)
             }
             result.deleted.push({ name: path, bytes: removed.bytes })
@@ -911,7 +927,6 @@ async function pressurePass({ data, deps, manifest, report, result, started, que
         if (!['external-link', 'cross-device', 'special-file', 'invalid-activity'].includes(reason)) {
           if (inspected.has(path)) { p.failed++; p.deferred-- }
           decide(item, reason)
-          sample(false)
           return stop(reason, true)
         }
       }
@@ -929,6 +944,13 @@ async function pressurePass({ data, deps, manifest, report, result, started, que
     if (active) decide(active, 'inspection-failed')
     stop('inspection-failed', true)
   } finally {
+    // A failed relay or scan can take time too. Measure the interval on every
+    // exit without letting the reporting sample overwrite the stop reason.
+    if (p.availableBefore !== null) {
+      p.availableAfter = sampleVolume(data, deps)?.available ?? null
+      if (p.availableAfter === null) report.incomplete = true
+      else p.deltaBytes = p.availableAfter - p.availableBefore
+    }
     for (const item of queue) if (!item.record.pressure?.some(row => row.name === item.path)) decide(item, p.reason)
   }
 }
@@ -1030,6 +1052,19 @@ export async function pruneWorktreeCaches(options, injected = {}) {
       let walked
       try { walked = walkWorktree(entry.path, deps); record.activityAt = walked.activityAt }
       catch (error) { record.reason = error.reason || 'walk-failed'; report.incomplete = true; continue }
+      const stillUnlocked = () => {
+        try {
+          if (unlockedAdmin(entry.path) !== walked.admin) throw new Error('Git directory changed')
+          for (const peer of entry.group.members) if (peer !== entry) unlockedAdmin(peer.path)
+          return true
+        } catch (error) {
+          entry.group.unsafe = error.reason || 'inspection-failed'
+          if (!error.reason) report.incomplete = true
+          record.reason = entry.group.members.length === 1 ? entry.group.unsafe : 'sibling-veto'
+          record.decision = 'kept'
+          return false
+        }
+      }
       const eligibility = classifyWorktree({ owners: owning, activityAt: walked.activityAt, now: deps.now() })
       if (!eligibility.qualifies) {
         record.reason = eligibility.reason
@@ -1089,7 +1124,7 @@ export async function pruneWorktreeCaches(options, injected = {}) {
         if (plan.blocking) { record.blocking = plan.blocking.slice(0, 20); for (const name of plan.blocking) removal.ignoredBlocking[name] = (removal.ignoredBlocking[name] || 0) + 1 }
         if (ownersExpired()) { record.reason = record.removal = 'owners-stale'; result.deferred += candidates.length - index; break }
         if (!plan.reason) {
-          if (!await admit()) { record.removal = record.reason; continue }
+          if (!await admit() || !stillUnlocked()) { record.removal = record.reason; continue }
           if (options.dryRun) { removal.planned.push(entry.path); record.decision = 'planned'; record.reason = 'idle'; continue }
           const { bytes } = plan
           try {
@@ -1120,6 +1155,7 @@ export async function pruneWorktreeCaches(options, injected = {}) {
           if (!await admit() || !safeTarget(target, entry.path, walked.fileTargets.has(target)) || inspect(target)) break
           if (deps.now() - scannedAt >= WORKTREE_CACHES.scanMaxAgeMs || !enabled(data) || ownersExpired()) { report.incomplete = true; break }
         }
+        if (!stillUnlocked()) break
         if (options.dryRun) { result.planned.push(target); continue }
         let removed
         try { removed = deps.removeEntry(target, deps.unlink) } catch (error) { removed = { bytes: 0, error: errorText(error) } }
@@ -1350,8 +1386,26 @@ function wheelRow(line) {
   return fields
 }
 
+// Generated from a clean offline uv 0.11.29 sync. Each pair is a byte offset
+// in the template and the exact field inserted there. Replace only those
+// fields with one NUL each, then verify every other byte, including newlines.
+// Unknown templates must be reviewed against a fresh sync before adding them.
+const uvBootstrap = [
+  ['bin/activate', '7d56983cb95798a97be0d6287efaaf14b4fa5dc0d9dc837ecea6f0744a764dcb', [2779, 'target'], [3323, 'prompt'], [3364, 'prompt']],
+  ['bin/activate.bat', '44d5992f229f8604fb689bd1f8b6186b0b95c33807f05049a342f67df420fba2', [1489, 'target'], [1549, 'prompt']],
+  ['bin/activate.csh', '1e52efc2c2d0088faf7ce967d4472df8ff722ef2e2e646fe398173c388203210', [1704, 'target'], [1789, 'prompt'], [1835, 'prompt']],
+  ['bin/activate.fish', '6c7da88ad39fce6b9febaf62ea9c888f9248282824e27939cd877be51c581000', [3063, 'target'], [3552, 'prompt'], [3587, 'prompt']],
+  ['bin/activate.nu', 'd10bc4635aaf0ee95ca5c059a7ef75c746b7e379635f87f238bbb305391b16da', [2488, 'target'], [2730, 'prompt'], [2808, 'prompt']],
+  ['bin/activate.ps1', 'fa747a7dc43c6be8f65ce44ea2922a598fb67086d62d27828daa55e5edea86e8', [2139, 'prompt'], [2183, 'prompt']],
+  ['bin/activate_this.py', '6a92ae08b9d39a35339886c5aa6fd37ba62e65a013ae718d8a8e2fc058e27353', [1976, 'prompt'], [2142, 'site']],
+  ['bin/deactivate.bat', '13ea86073a9ee43a66e3549312599dd47ff315758b4ca5a0406faf041fb82300'],
+  ['bin/pydoc.bat', '09f9608d478fa48a9e49af8f413cfeaab47773effd185433088b7688ce75890e'],
+  ['_virtualenv.pth', '69ac3d8f27e679c81b94ab30b3b56e9cd138219b1ba94a1fa3606d5a76a1433d'],
+  ['_virtualenv.py', 'cfb3db86aaa53bb62b5ff764970bec2d71c9228590a0ebec57f6ec926cc0bf1a']
+]
+
 function proveUv({ target, entries, known, project, accept, content, text, requireProof }) {
-  requireProof(project('pyproject.toml').trim())
+  const pyproject = project('pyproject.toml')
   const lock = project('uv.lock')
   requireProof(/^version = \d+$/m.test(lock))
   const config = text('pyvenv.cfg')
@@ -1368,13 +1422,22 @@ function proveUv({ target, entries, known, project, accept, content, text, requi
   for (const key of ['bin/python3', 'bin/python' + version]) {
     if (entries.has(key)) requireProof(accept(key, 'link').link === 'python')
   }
-  for (const key of entries.keys()) {
-    if (/^bin\/(?:activate(?:\.(?:bat|csh|fish|nu|ps1))?|activate_this\.py|deactivate\.bat|pydoc\.bat)$/.test(key)) {
-      requireProof(content(key, 128 * 1024).toString().split('\n', 1)[0].includes('The virtualenv developers'))
+  const section = pyproject.split(/^\[project\]\s*$/m)[1]?.split(/^\s*\[/m, 1)[0]
+  const prompt = /^\s*name\s*=\s*["']([-\w.]+)["']\s*$/m.exec(section || '')?.[1]
+  requireProof(prompt && config.split(/\r?\n/).includes('prompt = ' + prompt))
+  const fields = { target, prompt, site }
+  for (const [name, digest, ...slots] of uvBootstrap) {
+    const key = name.startsWith('bin/') ? name : site + '/' + name
+    if (name.startsWith('bin/') && !entries.has(key)) continue
+    let bytes = content(key, 128 * 1024)
+    for (const [offset, field] of slots) {
+      const expected = Buffer.from(fields[field])
+      const end = offset + expected.length
+      requireProof(bytes.subarray(offset, end).equals(expected))
+      bytes = Buffer.concat([bytes.subarray(0, offset), Buffer.alloc(1), bytes.subarray(end)])
     }
+    requireProof(proofHash('sha256').update(bytes).digest('hex') === digest)
   }
-  requireProof(text(site + '/_virtualenv.pth').trim() === 'import _virtualenv' &&
-    text(site + '/_virtualenv.py').startsWith('"""Patches that are applied at runtime to the virtual environment.'))
   const normalize = value => value.toLowerCase().replace(/[-_.]+/g, '-')
   const packages = new Set()
   for (const block of lock.split(/^\[\[package\]\]$/m).slice(1)) {

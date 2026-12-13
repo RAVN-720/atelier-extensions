@@ -45,7 +45,7 @@ Early recovery requires clean Git state, quiet peers and caches, ignored content
 
 | Root | Evidence | Rebuild from the worktree |
 | --- | --- | --- |
-| `.venv` | Tracked Python project and uv lock, uv metadata and installed distribution records | `uv sync --frozen` |
+| `.venv` | Tracked Python project and uv lock, uv metadata, installed distribution records and complete bootstrap scripts matching known uv templates (unknown or edited scripts keep the environment) | `uv sync --frozen` |
 | `.mypy_cache` | Tracked Python project, mypy tag and recognized JSON or SQLite cache | Run the project's mypy check |
 | `node_modules` | Tracked npm manifest and lock, installed lock, matching package archives and bins | `npm ci` |
 
