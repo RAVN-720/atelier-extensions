@@ -1,0 +1,5 @@
+# atelier-extensions
+
+- Before submitting or merging a PR, run `npm ci`, `npm run build`, `npm test`, `npm run stage`, `npm run scan` and `npm run verify` from the repository root on the Mac mini. The scan runs the `dist.yml` check and shows the location and term number without the term. If the scan is unavailable, tell the reviewer in the submission notes. Merge only after it passes on the final commit.
+- Use fictional people, accounts, companies and directory names in fixtures, test data, examples and docs. For a hit, replace the matching data in the source and repeat the checks. Keep the allow list unchanged.
+- Confirm delivery once the merge commit’s `dist` run passes and the daemon installs the new version. See [Mac mini CI](docs/mac-mini-ci.md).

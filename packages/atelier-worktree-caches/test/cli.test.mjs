@@ -1523,12 +1523,12 @@ it.each(['worktree-caches-latest.json', 'history.jsonl'])('releases the lock aft
 
 // Real module gitdirs, separate registrations and no declaration of the parent.
 function supplyGroup(hours, mixed = false, classic = false) {
-  const project = join(home, 'atelier-work/buff'), leaf = mixed ? 'eng-café' : 'eng-3701-supply'
+  const project = join(home, 'atelier-work/supply-desk'), leaf = mixed ? 'eng-café' : 'eng-3701-supply'
   const { path: independent, realRepo } = pushedWorktree(leaf)
   owners.generatedAt = NOW - 1
   owners.owned[0].finishedAt = NOW - 30 * HOUR
   idle(independent, realRepo)
-  const modules = ['buff_frontend', 'service_backend', 'supabase'].map(name => join(project, name))
+  const modules = ['web_frontend', 'service_backend', 'supabase'].map(name => join(project, name))
   const trees = [join(modules[0], '.worktrees', leaf), join(modules[1] + '-worktrees', mixed ? leaf.toUpperCase().normalize('NFD') : leaf), join(project, leaf)]
   if (classic) for (const [i, dir] of modules.entries()) trees[i] = join(dir, '.worktrees', leaf)
   mkdirSync(project, { recursive: true })
@@ -1585,7 +1585,10 @@ it.each(['active backend', 'worker layout', 'active last', 'active frontend', 'a
   if (kind === 'locked last') sh(modules[2], 'worktree', 'lock', last)
   if (kind === 'recent peer') owners.owned[3].finishedAt = NOW - HOUR
   if (kind === 'fresh cache') age(join(caches[2], '3.12/a.meta.json'), 1)
-  if (kind === 'failed fetch') sh(modules[0], 'remote', 'add', 'origin', join(root, 'remote.git'))
+  // Trigger the edit on the first fetch regardless of module path ordering.
+  if (kind === 'failed fetch') {
+    for (const dir of modules) sh(dir, 'remote', 'add', 'origin', join(root, 'remote.git'))
+  }
   let fetches = 0, reads = 0
   const injected = {
     maxWorktrees: kind === 'group budget' ? 2 : undefined,
@@ -1601,7 +1604,7 @@ it.each(['active backend', 'worker layout', 'active last', 'active frontend', 'a
       if (kind === 'broken sibling' && cwd === modules[1] && args[0] === 'worktree') throw new Error('failed discovery')
       if (kind === 'failed fetch' && args[0] === 'fetch') {
         fetches++
-        file(join(last, 'edit.txt'))
+        file(join(cwd === front ? last : front, 'edit.txt'))
         throw new Error('offline')
       }
       return gitRun(args, cwd)

@@ -1,11 +1,11 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { assertTrustedJob, publisherConfig } from '../ci-policy.mjs'
 import { publishDist } from '../ci-publish.mjs'
-import { scanDist } from '../ci-scan.mjs'
+import { runScan, scanDist } from '../ci-scan.mjs'
 import { manifest, rootWithVendor, tempDir, writeTree } from './helpers.mjs'
 
 const repository = 'RAVN-720/atelier-extensions'
@@ -107,32 +107,84 @@ test('failed verification, interruption and competing writer never overwrite dis
   assert.throws(() => publishDist(f))
 })
 
-test('host scan gates publication on clean sources and out; missing terms, failures and hangs fail closed', async t => {
+function scanFixture(t, hits = ['withheld']) {
   const core = tempDir(t), root = tempDir(t), data = tempDir(t)
   writeTree(core, {
     'package.json': { type: 'module' },
-    'scripts/extensions-dist.ts': 'export async function readTerms() { return "private-test-pattern" }; export function sanitizedEnv() { return {} }',
+    'scripts/extensions-dist.ts': `import { existsSync } from 'node:fs'; import { join } from 'node:path';
+      export async function readTerms(data) {
+        if (existsSync(join(data, 'unreadable'))) {
+          throw Object.assign(new Error('private-test-pattern'), { hits: ['private-test-pattern'] })
+        }
+        return 'private-test-pattern'
+      }
+      export function sanitizedEnv() { return {} }`,
     'scripts/lib/forbidden-terms.mjs': 'export function parseTerms(text) { if (!text) throw new Error(); return [new RegExp(text)] }',
     'scripts/lib/extensions-dist-scan-worker.mjs': `import { parentPort, workerData } from 'node:worker_threads';
-      import { readFileSync } from 'node:fs'; import { join } from 'node:path';
+      import { readFileSync, writeFileSync } from 'node:fs'; import { join } from 'node:path';
+      writeFileSync(new URL('../../started', import.meta.url), '');
       parentPort.on('message', ({ id, input }) => {
         if (!input.tracked || input.dirs.join() !== 'out' || Object.keys(process.env).length) throw new Error();
         const mode = readFileSync(join(input.root, 'mode'), 'utf8');
         if (mode === 'hang') return;
         if (mode === 'crash') throw new Error('private-test-pattern');
         if (mode === 'exit') process.exit(0);
-        parentPort.postMessage({ id, value: workerData.terms[0].test(mode) ? ['withheld'] : [] });
+        parentPort.postMessage({ id, value: workerData.terms[0].test(mode) ? ${JSON.stringify(hits)} : [] });
       })`,
   })
+  return { core, root, data }
+}
+
+test('host scan gates publication on clean sources and out; missing terms, failures and hangs fail closed', async t => {
+  const { core, root, data } = scanFixture(t)
   for (const mode of ['clean', 'private-test-pattern', 'crash', 'exit', 'hang']) {
     writeFileSync(join(root, 'mode'), mode)
     const check = scanDist({ root, core, data, timeoutMs: mode === 'hang' ? 100 : 5000 })
     if (mode === 'clean') await check
-    else await assert.rejects(check, error => !error.message.includes('private-test-pattern'))
+    else await assert.rejects(check, error => {
+      assert.ok(!error.message.includes('private-test-pattern'))
+      assert.deepEqual(error.hits, mode === 'private-test-pattern' ? ['withheld'] : undefined)
+      return true
+    })
   }
-  // A separate module path avoids import-cache masking a missing vault value.
-  const missing = tempDir(t)
-  writeTree(missing, { 'package.json': { type: 'module' }, 'scripts/extensions-dist.ts': 'export async function readTerms() { throw new Error("unavailable") }',
-    'scripts/lib/forbidden-terms.mjs': 'export function parseTerms() {}' })
-  await assert.rejects(scanDist({ root, core: missing, data }))
+  writeFileSync(join(data, 'unreadable'), '')
+  await assert.rejects(scanDist({ root, core, data }))
+})
+
+test('local report names hit locations without term text; CI output stays generic', async t => {
+  const hit = 'packages/x/test/a.mjs:3: forbidden term #1'
+  const { core, root, data } = scanFixture(t, [hit])
+  const started = join(core, 'started')
+  const passed = 'Forbidden-term scan passed'
+  const stopped = 'Forbidden-term scan failed or unavailable; publication stopped'
+  const unavailable = 'Forbidden-term scan unavailable (terms, scanner or timeout); nothing was checked'
+
+  async function check(argv, code, ...expected) {
+    const stdout = [], stderr = []
+    const status = await runScan({ argv, root, core, data, out: line => stdout.push(line), err: line => stderr.push(line) })
+    assert.equal(status, code)
+    assert.ok(![...stdout, ...stderr].join('\n').includes('private-test-pattern'))
+    assert.deepEqual(stdout, code === 0 ? expected : [])
+    assert.deepEqual(stderr, code === 1 ? expected : [])
+  }
+
+  const report = ['--report']
+  await check(report, 1, 'No staged output: run npm run stage first')
+  assert.equal(existsSync(started), false)
+  mkdirSync(join(root, 'out'))
+  writeFileSync(join(root, 'mode'), 'clean')
+  await check(report, 0, passed)
+  assert.equal(existsSync(started), true)
+  await check([], 0, passed)
+
+  writeFileSync(join(root, 'mode'), 'private-test-pattern')
+  await check(report, 1, 'Forbidden-term scan: 1 hit(s)', hit,
+    'Replace the matching text with fictional data; do not add allow-list exceptions for it')
+  await check([], 1, stopped)
+  writeFileSync(join(root, 'mode'), 'crash')
+  await check(report, 1, unavailable)
+
+  writeFileSync(join(data, 'unreadable'), '')
+  await check(report, 1, unavailable)
+  await check([], 1, stopped)
 })

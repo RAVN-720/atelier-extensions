@@ -47,6 +47,7 @@ index.json                {"extensions": ["<id>", ...]}, sorted; SDK and managed
    npm run build
    npm test
    npm run stage
+   npm run scan        # Run the dist forbidden-term check on the Mac mini after staging.
    npm run verify
    ```
 
@@ -116,6 +117,8 @@ npm run -s call -- extensions.trustSource '{"id":"<source>"}'
 ## Reviews
 
 Only `.github/workflows/dist.yml` writes `dist`. Review opens and merges source PRs into `main`.
+For PR checks, install from the lockfile with `npm ci` and run `npm run scan` after staging and before merging
+to locate hits locally, since the workflow deliberately reports a generic failure.
 The workflow runs `npm ci`, build, test, stage, the host-side forbidden-term check, and `verify-dist` before a non-force
 push. Identical staged output produces no commit. See [Mac mini CI](docs/mac-mini-ci.md) for runner setup, ownership,
 recovery and release evidence.
