@@ -29,8 +29,8 @@ the daemon and check `/health.extensions`.
 
 Use the same provider credentials and Railway CLI configured for the project
 on the daemon host. The normal GitHub receipt check uses Atelier's project
-context. An inactive GitHub deployment needs a Railway CLI lookup of the
-production service currently running.
+context. Inactive or missing GitHub deployments require the Railway CLI to
+look up the production service currently running.
 
 ## Deployment evidence
 
@@ -49,3 +49,17 @@ and include the reviewed publication commit in its Git history. A newer
 deployment that is still building can keep the same visit waiting. Railway
 targets on non-default PR bases are blocked. Atelier owns request budgets,
 the pending visit and completion receipts.
+
+When the publication has neither a Railway commit status nor a Railway
+deployment, the verifier uses the repository's Railway production history
+to identify the service. It checks the single active deployment directly
+with Railway, including the project, production environment, service,
+repository, default branch and successful state. Git must prove that the
+live commit descends from the publication. The live commit's Railway bot
+status and production receipt must also confirm success for the same target.
+The evidence keeps the original merge in `commit` and records the running
+version in `liveCommit` and `liveDeployment`.
+
+Partial or failing evidence on the original commit retains its existing
+handling. For multi-repository publications, the original commit statuses
+must still identify one repository before verification.
