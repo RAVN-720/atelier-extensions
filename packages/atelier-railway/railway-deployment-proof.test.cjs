@@ -215,6 +215,106 @@ test('requires one matching repository for companion targets', async () => {
   await assert.rejects(f.bind([[{ ...matchingStatus, description: 'Waiting', state: 'pending' }], []]), PendingDeployment)
 })
 
+function missingPublication() {
+  const f = fixture()
+  const creator = { login: identity.creator }
+  const environment = { id: environmentId, projectId, name: 'production' }
+  const liveStatus = { ...matchingStatus, creator, target_url: matchingStatus.target_url.replace(publishedId, activeId) }
+  const liveReceipt = { ...historicalSuccess, creator }
+  const live = { ...f.deployments[0], sha: liveCommit }
+  // The most recently created GitHub deployment is not the active one.
+  const newerStatus = { ...matchingStatus, creator }
+  const recent = [{ ...live, id: 7, sha: reviewedCommit }, live]
+  f.statuses = [{ context: 'Vercel', state: 'success', target_url: 'https://vercel.com/example/app' }]
+  f.deployments = [{ id: 1, sha: commit, creator: { login: 'vercel[bot]' }, environment: 'Production' }]
+  f.hist[6] = [liveReceipt]
+  const list = f.context.list
+  const statuses = [liveStatus]
+  f.context.list = async path => {
+    if (path === 'deployments') return recent
+    if (path === 'commits/' + reviewedCommit + '/statuses') return [newerStatus]
+    if (path === 'commits/' + liveCommit + '/statuses') return statuses
+    if (path === 'deployments?sha=' + liveCommit) return [live]
+    return list(path)
+  }
+  f.cliResponse = () => JSON.stringify({ data: { environment, serviceInstance: f.instance } })
+  return Object.assign(f, { live, liveStatus, liveReceipt, environment, recent, newerStatus, liveStatuses: statuses })
+}
+
+for (const [binding, newerStatus] of [
+  ['hostname'],
+  ['explicit identity'],
+  ['hostname', { state: 'pending', description: 'Queued' }],
+  ['hostname', { state: 'failure', description: 'Deployment failed' }],
+  ['explicit identity', { state: 'failure', description: 'Deployment failed' }]
+]) {
+  const scenario = newerStatus ? ' with a newer attempt in state ' + newerStatus.state : ''
+  test('proves a missing publication by ' + binding + scenario + ' and records the actual live receipt', async () => {
+    const f = missingPublication()
+    if (newerStatus) Object.assign(f.newerStatus, newerStatus)
+    if (binding === 'explicit identity') {
+      delete f.target.url
+      f.target.identity = identity
+      f.statuses = f.deployments = []
+    }
+    const [result] = await f.verify()
+    assert.deepEqual(result, {
+      ...f.context.publication, ...f.target, identity, status: 'success', commit, liveCommit,
+      liveDeployment: { id: activeId, commit: liveCommit }, deploymentId: f.live.id,
+      deploymentStatusId: f.liveReceipt.id, statusId: f.liveStatus.id
+    })
+    assert.equal(f.reads, 1)
+    assert.deepEqual(f.calls.at(-1).args, ['merge-base', '--is-ancestor', commit, liveCommit])
+  })
+}
+
+for (const [reason, change, ErrorType = InvalidDeployment] of [
+  ['no Railway history', f => { f.recent.length = 0 }, PendingDeployment],
+  ['partial original receipt', f => { f.deployments.push({ ...f.live, sha: commit }) }, PendingDeployment],
+  ['original failed status', f => { f.statuses.push({ ...matchingStatus, state: 'failure' }) }],
+  ['original pending status', f => { f.statuses.push({ ...matchingStatus, state: 'pending' }) }, PendingDeployment],
+  ['unidentified original Railway status', f => { f.statuses.push({ creator: f.live.creator, state: 'error' }) }, PendingDeployment],
+  ['preview environment', f => { f.environment.name = 'preview' }],
+  ...['projectId', 'id'].map(key => ['wrong environment ' + key, f => { f.environment[key] = otherId }]),
+  ['different hostname', f => { f.liveStatus.description = 'Success - another.railway.app' }],
+  ['wrong live deployment ID', f => { f.liveStatus.target_url = matchingStatus.target_url }],
+  ['ambiguous target', f => { f.liveStatuses.push({ ...f.liveStatus, target_url: f.liveStatus.target_url.replace(serviceId, otherId) }) }],
+  ['spoofed status', f => { f.liveStatus.creator = { login: 'other' } }],
+  ['failed live status', f => { f.liveStatus.state = 'failure' }],
+  ['newer pending status', f => { f.liveStatuses.push({ ...f.liveStatus, id: 99, state: 'pending' }) }, PendingDeployment],
+  ['wrong SHA on live receipt', f => { f.live.sha = reviewedCommit }, PendingDeployment],
+  ['wrong production environment ID', f => { f.live.payload = { environmentId: otherId } }, PendingDeployment],
+  ['wrong deployment creator', f => { f.live.creator = { login: 'other' } }, PendingDeployment],
+  ['inactive receipt', f => { f.hist[6].push(inactive) }, PendingDeployment],
+  ['latest receipt failed', f => { f.hist[6].push({ ...inactive, state: 'failure' }) }],
+  ['spoofed receipt', f => { f.liveReceipt.creator = { login: 'other' } }, PendingDeployment],
+  ['exact SHA without receipt', f => { f.active.meta.commitHash = commit }, PendingDeployment],
+  ['unrelated active version', f => { f.ancestry = async () => { throw Object.assign(new Error(), { code: 1 }) } }, PendingDeployment],
+  ['unknown ancestor', f => { f.ancestry = async () => { throw Object.assign(new Error(), { code: 128 }) } }, PendingDeployment]
+]) {
+  test('refuses missing publication proof with ' + reason, async () => {
+    const f = missingPublication()
+    change(f)
+    await assert.rejects(f.verify(), ErrorType)
+  })
+}
+
+test('concurrent checks and a retry after interruption read independent live deployments', async () => {
+  const f = missingPublication()
+  const verifier = registeredVerifier()
+  const controller = new AbortController()
+  const interrupted = { ...f.context, signal: controller.signal, run: async () => {
+    controller.abort()
+    controller.signal.throwIfAborted()
+  } }
+  await Promise.all([
+    assert.rejects(verifier.verifyTargets(interrupted), { name: 'AbortError' }),
+    verifier.verifyTargets(f.context).then(([result]) => assert.equal(result.liveCommit, liveCommit))
+  ])
+  f.active.status = 'FAILED'
+  await assert.rejects(registeredVerifier().verifyTargets(f.context), InvalidDeployment)
+})
+
 test('checks the active successor and accounts for the CLI read using the remote HTTP scope', async () => {
   const f = fixture().supersede()
   const [result] = await f.verify()
@@ -251,26 +351,36 @@ for (const [description, mutate] of [
   })
 }
 
-for (const [description, mutate, ErrorType] of [
-  ...['projectId', 'serviceId', 'environmentId'].flatMap(key => [
-    ['wrong active ' + key, f => { f.active[key] = otherId }, InvalidDeployment],
-    ['wrong historical ' + key, f => { f.publication[key] = otherId }, InvalidDeployment]
-  ]),
-  ['wrong historical ID', f => { f.publication.id = otherId }, InvalidDeployment],
-  ['wrong historical SHA', f => { f.publication.meta.commitHash = liveCommit }, InvalidDeployment],
-  ['wrong historical repository', f => { f.publication.meta.repo = 'Example/Other' }, InvalidDeployment],
+const activeFailures = [
+  ...['projectId', 'serviceId', 'environmentId'].map(key =>
+    ['wrong active ' + key, f => { f.active[key] = otherId }, InvalidDeployment]),
   ['wrong active repository', f => { f.active.meta.repo = 'Example/Other' }, InvalidDeployment],
   ['wrong active branch', f => { f.active.meta.branch = 'preview' }, InvalidDeployment],
   ['invalid active SHA', f => { f.active.meta.commitHash = 'invalid' }, InvalidDeployment],
   ['wrong instance service', f => { f.instance.serviceId = otherId }, InvalidDeployment],
-  ['historical failed', f => { f.publication.status = 'FAILED' }, InvalidDeployment],
-  ['historical unknown status', f => { f.publication.status = 'UNKNOWN' }, PendingDeployment],
   ['active failed', f => { f.active.status = 'FAILED' }, InvalidDeployment],
   ['active removed', f => { f.active.status = 'REMOVED' }, InvalidDeployment],
   ['active building', f => { f.active.status = 'BUILDING' }, PendingDeployment],
   ['active unknown', f => { f.active.status = 'UNKNOWN' }, PendingDeployment],
   ['no active deployment', f => { f.instance.activeDeployments = [] }, PendingDeployment],
   ['ambiguous active deployments', f => { f.instance.activeDeployments.push({ ...f.active, id: otherId }) }, PendingDeployment],
+]
+for (const [description, mutate, ErrorType] of activeFailures) {
+  test('refuses missing publication proof with ' + description, async () => {
+    const f = missingPublication()
+    mutate(f)
+    await assert.rejects(f.verify(), ErrorType)
+  })
+}
+for (const [description, mutate, ErrorType] of [
+  ...activeFailures,
+  ...['projectId', 'serviceId', 'environmentId'].map(key =>
+    ['wrong historical ' + key, f => { f.publication[key] = otherId }, InvalidDeployment]),
+  ['wrong historical ID', f => { f.publication.id = otherId }, InvalidDeployment],
+  ['wrong historical SHA', f => { f.publication.meta.commitHash = liveCommit }, InvalidDeployment],
+  ['wrong historical repository', f => { f.publication.meta.repo = 'Example/Other' }, InvalidDeployment],
+  ['historical failed', f => { f.publication.status = 'FAILED' }, InvalidDeployment],
+  ['historical unknown status', f => { f.publication.status = 'UNKNOWN' }, PendingDeployment],
   ['unrelated live version', f => { f.ancestry = async () => { throw Object.assign(new Error('ancestry'), { code: 1 }) } }, InvalidDeployment],
   ['not-yet-fetched live version', f => { f.ancestry = async () => { throw Object.assign(new Error('unknown commit'), { code: 128 }) } }, PendingDeployment]
 ]) {

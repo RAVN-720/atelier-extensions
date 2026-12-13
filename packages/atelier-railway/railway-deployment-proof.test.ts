@@ -156,6 +156,33 @@ describe('superseded Railway deploys', () => {
     f.run.mockImplementation(async (repo, program, args, signal) => program === 'railway' ? JSON.stringify(response) : original(repo, program, args, signal))
     return { f, input, proof, active, response, verify: () => verifyRepositoryTargets(proof, input, f.options) }
   }
+  it('preserves the reviewed merge and UAT gate when only the live descendant has Railway evidence', async () => {
+    const s = await superseded()
+    const original = s.f.run.getMockImplementation()!
+    const creator = { login: 'railway-app[bot]' }
+    const status = { ...statusFixture[0], creator, target_url: statusFixture[0].target_url.replace(s.response.data.deployment.id, liveId) }
+    const deployment = { ...deploymentFixture[0], sha: live }
+    const environment = { id: s.active.environmentId, name: 'production', projectId: s.active.projectId }
+    s.f.run.mockImplementation(async (repo, program, args, signal) => {
+      if (program === 'railway') return JSON.stringify({ data: { environment, serviceInstance: s.response.data.serviceInstance } })
+      if (program === 'gh' && args[0] === 'api') {
+        if (args[1].includes(commit)) return '[]'
+        if (args[1].includes(`commits/${live}/statuses`)) return JSON.stringify([status])
+        if (args[1].includes('deployments?')) return JSON.stringify([deployment])
+        if (args[1].includes(`deployments/${deployment.id}/statuses`)) return JSON.stringify([{ ...receiptsFixture['7410088417'][0], creator }])
+      }
+      return original(repo, program, args, signal)
+    })
+    const input = { ...s.input, mandatoryUat: true }
+    const snapshot: RepositoryEvidenceSnapshot = {}
+    const probe = () => verifyRepositoryTargets(s.proof, input, { ...s.f.options, snapshot })
+    await expect(probe()).resolves.toMatchObject({ state: 'success', output: {
+      condition: 'deployed_needs_uat', mergedCommitSha: commit, reviewedCommitSha: reviewed,
+      deployments: [{ mergedCommitSha: commit, liveCommitSha: live, liveDeployment: { id: liveId, commit: live } }]
+    } })
+    s.active.status = 'REMOVED'
+    await expect(probe()).rejects.toBeInstanceOf(InvalidDeployment)
+  })
   it('accepts historical success then inactive only when the current scoped deployment contains the pinned merge', async () => {
     const s = await superseded()
     await expect(s.verify()).resolves.toMatchObject({ state: 'success', output: { commitSha: commit }, evidence: [{ commit, liveCommit: live, repository: 'github.com/acmecorp/trip-planner', pullRequestUrl: pr, reviewedCommit: reviewed,
