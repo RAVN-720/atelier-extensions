@@ -6,6 +6,8 @@ const { version } = require('./package.json')
 function createVerifier(helpers) {
   const { InvalidDeployment, PendingDeployment, DeploymentTransportError, canonicalGithubRepo, parseHttpsUrl, minimatch } = helpers
 
+  const missingDeployment = Symbol('missingDeployment')
+
   function vercelReader(options, signal, count, scope) {
     return async (path, missing) => {
       const key = options.env?.VERCEL_TOKEN ?? process.env.VERCEL_TOKEN
@@ -22,7 +24,10 @@ function createVerifier(helpers) {
         throw new DeploymentTransportError('Vercel 部署證據查詢被限流。', true, retry > 0 ? retry * 1000 : undefined)
       }
       if (response.status === 401 || response.status === 403) throw new InvalidDeployment('Vercel 部署證據缺少存取權限，請修復後重試。')
-      if (response.status === 404 || response.status === 410) throw new InvalidDeployment(missing)
+      if (response.status === 404 || response.status === 410) {
+        if (missing === missingDeployment) return missingDeployment
+        throw new InvalidDeployment(missing)
+      }
       if (!response.ok) throw new DeploymentTransportError(`Vercel 部署證據查詢失敗（HTTP ${response.status}）。`)
       try { return await response.json() } catch { throw new InvalidDeployment('Vercel 部署證據回應格式錯誤。') }
     }
@@ -177,12 +182,15 @@ function createVerifier(helpers) {
       .filter(item => item.identity !== null && /^Vercel(?: – .+)?$/.test(item.status.context))
   }
 
+  function isProjectHostname(url, project) {
+    return parseHttpsUrl(url)?.hostname === `${project}.vercel.app`
+  }
+
   function statusIdentity(target, status) {
     const identity = providerStatusIdentity(status)
     if (!identity) return null
     if (target.identity) return Object.entries(target.identity).every(([key, value]) => identity[key] === value) ? identity : null
-    const site = parseHttpsUrl(target.url)
-    return status.context === 'Vercel' && site?.hostname === `${identity.project.split('/')[1]}.vercel.app` ? identity : null
+    return status.context === 'Vercel' && isProjectHostname(target.url, identity.project.split('/')[1]) ? identity : null
   }
 
   function statusDeploymentId(status) {
@@ -225,19 +233,9 @@ function createVerifier(helpers) {
     return matches.length ? { matches } : null
   }
 
-  async function readProductionDeployment(proof, target, status, identity, alias, read, githubApi) {
-    const [team, project] = identity.project.split('/')
-    const deploymentId = statusDeploymentId(status)
-    if (alias && alias.deploymentId !== deploymentId) {
-      if (status.state === 'pending') throw new PendingDeployment(`${target.label} 的 Vercel 最新部署仍在進行，等待正式網域切換。`)
-      throw new InvalidDeployment(`${target.label} 的 Vercel 網域與最新部署狀態不一致。`)
-    }
-    const deployment = await read(`v13/deployments/${encodeURIComponent(deploymentId)}?slug=${encodeURIComponent(team)}&withGitRepoInfo=true`,
-      'Vercel 找不到此狀態指向的 deployment（已刪除或金鑰無權讀取）；請確認後重試。')
-    if (alias && ((deployment.projectId ?? deployment.project?.id) !== alias.projectId
-      || (deployment.project?.id && deployment.project.id !== alias.projectId))) throw new InvalidDeployment(`${target.label} 的 Vercel alias 與 deployment project 不一致。`)
-    if (deployment.id !== deploymentId || deployment.name !== project || deployment.team?.slug !== team
-      || deployment.gitSource?.type !== 'github' || deployment.gitSource?.sha !== proof.commit || deployment.target !== 'production') {
+  async function assertProductionDeployment(proof, target, deployment, deploymentId, team, project, sha, githubApi) {
+    if (deployment?.id !== deploymentId || deployment.name !== project || deployment.team?.slug !== team
+      || deployment.gitSource?.type !== 'github' || deployment.gitSource?.sha !== sha || deployment.target !== 'production') {
       throw new InvalidDeployment(`${target.label} 的 Vercel deployment 的 project、team、SHA 或 production 身分與發布目標不符（${proof.canonicalRepo}）。`)
     }
     const source = deployment.gitSource
@@ -249,7 +247,47 @@ function createVerifier(helpers) {
       if (!repository || String(repository.id) !== String(source.repoId) || `github.com/${String(repository.full_name).toLowerCase()}` !== proof.canonicalRepo) throw new InvalidDeployment(`${target.label} 的 Vercel deployment 缺少相符的 GitHub repository 身分（實際 ${repository?.full_name ?? '無法確認的儲存庫'}，宣告 ${proof.canonicalRepo}）。`)
     }
     if (['ERROR', 'CANCELED'].includes(deployment.readyState) || deployment.deletedAt || deployment.aliasError) throw new InvalidDeployment(`${target.label} 的 Vercel 最新部署失敗、已刪除或 production alias 發布失敗（${proof.canonicalRepo}）。`)
-    return deployment
+  }
+
+  // Vercel deletes superseded production deployments under the project's retention policy.
+  // The project's current production deployment then proves publication if it contains the merged commit.
+  async function currentProductionContaining(proof, target, team, project, read, run, githubApi) {
+    const unconfirmed = `${target.label} 的舊部署查不到，也無法確認目前的正式版本。`
+    const settings = await read(`v9/projects/${encodeURIComponent(project)}?slug=${encodeURIComponent(team)}`, unconfirmed)
+    const currentId = settings?.targets?.production?.id
+    if (settings?.name !== project || !settings.id || typeof currentId !== 'string' || !/^dpl_[a-zA-Z0-9]+$/.test(currentId)) throw new InvalidDeployment(unconfirmed)
+    const deployment = await read(`v13/deployments/${encodeURIComponent(currentId)}?slug=${encodeURIComponent(team)}&withGitRepoInfo=true`, unconfirmed)
+    const liveCommit = deployment?.gitSource?.sha
+    if (typeof liveCommit !== 'string' || !/^[0-9a-f]{40}$/.test(liveCommit)
+      || (deployment.projectId ?? deployment.project?.id) !== settings.id
+      || (deployment.project?.id && deployment.project.id !== settings.id)) throw new InvalidDeployment(unconfirmed)
+    await assertProductionDeployment(proof, target, deployment, currentId, team, project, liveCommit, githubApi)
+    try { await run(proof.repo, 'git', ['merge-base', '--is-ancestor', proof.commit, liveCommit]) }
+    catch (error) {
+      if (error.code === 1) throw new InvalidDeployment(`${target.label} 目前正式環境的 Vercel 版本不包含此合併版本（可能已回滾或部署其他版本）；請確認後重試部署驗證（${proof.canonicalRepo}）。`)
+      if (error.code === 128) throw new PendingDeployment(`${target.label} 目前正式環境的 Vercel 版本尚未同步到本機，下一輪再確認（${proof.canonicalRepo}）。`)
+      throw error
+    }
+    return { deployment, liveCommit }
+  }
+
+  async function readProductionDeployment(proof, target, status, identity, alias, read, run, githubApi) {
+    const [team, project] = identity.project.split('/')
+    const deploymentId = statusDeploymentId(status)
+    if (alias && alias.deploymentId !== deploymentId) {
+      if (status.state === 'pending') throw new PendingDeployment(`${target.label} 的 Vercel 最新部署仍在進行，等待正式網域切換。`)
+      throw new InvalidDeployment(`${target.label} 的 Vercel 網域與最新部署狀態不一致。`)
+    }
+    const missing = 'Vercel 找不到此狀態指向的 deployment（已刪除或金鑰無權讀取）；請確認後重試。'
+    // Explicit project identity can bypass alias lookup even when the target declares a custom hostname.
+    const allowSuccessor = status.state === 'success' && !alias && (!target.url || isProjectHostname(target.url, project))
+    const deployment = await read(`v13/deployments/${encodeURIComponent(deploymentId)}?slug=${encodeURIComponent(team)}&withGitRepoInfo=true`,
+      allowSuccessor ? missingDeployment : missing)
+    if (deployment === missingDeployment) return currentProductionContaining(proof, target, team, project, read, run, githubApi)
+    if (alias && ((deployment.projectId ?? deployment.project?.id) !== alias.projectId
+      || (deployment.project?.id && deployment.project.id !== alias.projectId))) throw new InvalidDeployment(`${target.label} 的 Vercel alias 與 deployment project 不一致。`)
+    await assertProductionDeployment(proof, target, deployment, deploymentId, team, project, proof.commit, githubApi)
+    return { deployment, liveCommit: proof.commit }
   }
 
   async function verifyTargets({ proof, targets, options, signal, publication, run, api, list, countRequest }) {
@@ -292,13 +330,14 @@ function createVerifier(helpers) {
         && newest([item, status]) === item && !providerStatusIdentity(item))
       if (ambiguousNewer) throw new InvalidDeployment(`${target.label} 的較新狀態缺少可核對的目標身分（${proof.canonicalRepo}）。`)
       if (['failure', 'error', 'inactive'].includes(status.state)) throw new InvalidDeployment(`${target.label} 的最新部署失敗或已停用（${proof.canonicalRepo}）。`)
-      const deployment = await readProductionDeployment(proof, target, status, identity, domainAlias, read, api)
+      const { deployment, liveCommit } = await readProductionDeployment(proof, target, status, identity, domainAlias, read, run, api)
       const published = status.state === 'success' && deployment.readyState === 'READY' && deployment.aliasAssigned === true
         && (deployment.readySubstate == null || deployment.readySubstate === 'PROMOTED')
       evidence.push({
         ...publication, provider: target.provider, label: target.label, status: published ? 'success' : 'pending',
         identity, ...(domainAlias ? { domainAlias } : {}), deploymentId: deployment.id, deploymentStatusId: deployment.id, statusId: status.id,
-        commit: proof.commit, ...(published ? { liveCommit: proof.commit } : {}), ...(target.url ? { url: target.url } : {})
+        ...(deployment.id !== statusDeploymentId(status) ? { supersededDeploymentId: statusDeploymentId(status) } : {}),
+        commit: proof.commit, ...(published ? { liveCommit } : {}), ...(target.url ? { url: target.url } : {})
       })
     }
     return evidence
