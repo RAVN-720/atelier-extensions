@@ -10,10 +10,10 @@
   },
   "accounts": [
    {
-    "id": "acct-ray",
+    "id": "acct-alex",
     "kind": "oauth",
-    "name": "Ray",
-    "email": "ray@example.com",
+    "name": "Alex",
+    "email": "alex@example.com",
     "workspaces": [
      {
       "gid": "w1",
@@ -29,11 +29,11 @@
     "id": "rule-a",
     "name": "課程營運",
     "enabled": true,
-    "accountId": "acct-ray",
+    "accountId": "acct-alex",
     "workspaceGid": "w1",
     "projectGid": "p-ops",
     "assigneeGids": [
-     "u-ray"
+     "u-alex"
     ],
     "statusMode": "all",
     "sectionGids": [],
@@ -47,7 +47,7 @@
      "project": "課程營運",
      "atelierProject": "課程",
      "assignees": {
-      "u-ray": "Ray"
+      "u-alex": "Alex"
      },
      "sections": {},
      "workflows": {
@@ -59,11 +59,11 @@
     "id": "rule-b",
     "name": "新課上架",
     "enabled": true,
-    "accountId": "acct-ray",
+    "accountId": "acct-alex",
     "workspaceGid": "w1",
     "projectGid": "p-launch",
     "assigneeGids": [
-     "u-ray",
+     "u-alex",
      "u-mina"
     ],
     "statusMode": "sections",
@@ -82,7 +82,7 @@
      "project": "新課上架",
      "atelierProject": "成長",
      "assignees": {
-      "u-ray": "Ray",
+      "u-alex": "Alex",
       "u-mina": "Mina"
      },
      "sections": {
@@ -173,9 +173,9 @@
   ],
   "users": [
    {
-    "gid": "u-ray",
-    "name": "Ray",
-    "email": "ray@example.com"
+    "gid": "u-alex",
+    "name": "Alex",
+    "email": "alex@example.com"
    },
    {
     "gid": "u-mina",
@@ -219,7 +219,7 @@
    {
     "gid": "t1",
     "name": "更新課程頁的退費說明",
-    "assignee": "Ray",
+    "assignee": "Alex",
     "section": "Doing",
     "status": "new"
    },
@@ -233,14 +233,14 @@
    {
     "gid": "t3",
     "name": "上架檢查清單",
-    "assignee": "Ray",
+    "assignee": "Alex",
     "section": "Review",
     "status": "linked"
    },
    {
     "gid": "t4",
     "name": "修正結帳頁錯字",
-    "assignee": "Ray",
+    "assignee": "Alex",
     "section": "Doing",
     "status": "higher",
     "owner": "課程營運"
@@ -258,10 +258,10 @@
   },
   "accounts": [
    {
-    "id": "acct-ray",
+    "id": "acct-alex",
     "kind": "oauth",
-    "name": "Ray",
-    "email": "ray@example.com",
+    "name": "Alex",
+    "email": "alex@example.com",
     "workspaces": [
      {
       "gid": "w1",
@@ -277,11 +277,11 @@
     "id": "rule-a",
     "name": "課程營運",
     "enabled": true,
-    "accountId": "acct-ray",
+    "accountId": "acct-alex",
     "workspaceGid": "w1",
     "projectGid": "p-ops",
     "assigneeGids": [
-     "u-ray"
+     "u-alex"
     ],
     "statusMode": "all",
     "sectionGids": [],
@@ -295,7 +295,7 @@
      "project": "課程營運",
      "atelierProject": "課程",
      "assignees": {
-      "u-ray": "Ray"
+      "u-alex": "Alex"
      },
      "sections": {},
      "workflows": {
@@ -307,11 +307,11 @@
     "id": "rule-b",
     "name": "新課上架",
     "enabled": true,
-    "accountId": "acct-ray",
+    "accountId": "acct-alex",
     "workspaceGid": "w1",
     "projectGid": "p-launch",
     "assigneeGids": [
-     "u-ray",
+     "u-alex",
      "u-mina"
     ],
     "statusMode": "sections",
@@ -330,7 +330,7 @@
      "project": "新課上架",
      "atelierProject": "成長",
      "assignees": {
-      "u-ray": "Ray",
+      "u-alex": "Alex",
       "u-mina": "Mina"
      },
      "sections": {
@@ -389,10 +389,10 @@
   },
   "accounts": [
    {
-    "id": "acct-ray",
+    "id": "acct-alex",
     "kind": "oauth",
-    "name": "Ray",
-    "email": "ray@example.com",
+    "name": "Alex",
+    "email": "alex@example.com",
     "workspaces": [
      {
       "gid": "w1",
@@ -408,11 +408,11 @@
     "id": "rule-a",
     "name": "課程營運",
     "enabled": true,
-    "accountId": "acct-ray",
+    "accountId": "acct-alex",
     "workspaceGid": "w1",
     "projectGid": "p-ops",
     "assigneeGids": [
-     "u-ray"
+     "u-alex"
     ],
     "statusMode": "all",
     "sectionGids": [],
@@ -426,7 +426,7 @@
      "project": "課程營運",
      "atelierProject": "課程",
      "assignees": {
-      "u-ray": "Ray"
+      "u-alex": "Alex"
      },
      "sections": {},
      "workflows": {
@@ -438,11 +438,11 @@
     "id": "rule-b",
     "name": "新課上架",
     "enabled": true,
-    "accountId": "acct-ray",
+    "accountId": "acct-alex",
     "workspaceGid": "w1",
     "projectGid": "p-launch",
     "assigneeGids": [
-     "u-ray",
+     "u-alex",
      "u-mina"
     ],
     "statusMode": "sections",
@@ -461,7 +461,7 @@
      "project": "新課上架",
      "atelierProject": "成長",
      "assignees": {
-      "u-ray": "Ray",
+      "u-alex": "Alex",
       "u-mina": "Mina"
      },
      "sections": {

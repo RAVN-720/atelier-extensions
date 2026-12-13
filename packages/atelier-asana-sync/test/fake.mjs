@@ -7,9 +7,9 @@ export const WORKSPACE = '10'
 export const PROJECT = '100'
 export const OTHER_PROJECT = '101'
 export const SECTIONS = { todo: '201', doing: '202', review: '203' }
-export const USERS = { ray: '900', mina: '901', other: '902' }
+export const USERS = { alex: '900', mina: '901', other: '902' }
 const sectionNames = { [SECTIONS.todo]: 'To do', [SECTIONS.doing]: 'Doing', [SECTIONS.review]: 'Review' }
-const userNames = { [USERS.ray]: 'Ray', [USERS.mina]: 'Mina', [USERS.other]: 'Kai' }
+const userNames = { [USERS.alex]: 'Alex', [USERS.mina]: 'Mina', [USERS.other]: 'Kai' }
 
 /** An open task assigned to `assignee`, in `section` of the main project unless overridden. */
 export function asanaTask(gid, assignee, section, overrides = {}) {
@@ -29,7 +29,7 @@ export function asanaTask(gid, assignee, section, overrides = {}) {
  */
 export function fakeAsana() {
   const world = {
-    me: { gid: USERS.ray, name: 'Ray', email: 'ray@example.org', workspaces: [{ gid: WORKSPACE, name: 'Work' }] },
+    me: { gid: USERS.alex, name: 'Alex', email: 'alex@example.org', workspaces: [{ gid: WORKSPACE, name: 'Work' }] },
     tasks: new Map(), dependencies: new Map(), valid: new Set(['legacy-token']), issued: 0, puts: [], revoked: [],
     tokenRequests: [], requests: [], fail: () => undefined, owners: new Map(), access: new Map()
   }
@@ -166,7 +166,7 @@ export function fakeSecrets() {
   }
 }
 
-/** A fresh installation in a temporary directory; `connect()` links Ray's account through OAuth. */
+/** A fresh installation in a temporary directory; `connect()` links Alex's account through OAuth. */
 export async function installation(t, options = {}) {
   const dir = options.dir ?? await mkdtemp(join(tmpdir(), 'asana-sync-'))
   if (!options.dir) t.after(() => rm(dir, { recursive: true, force: true }))
@@ -185,11 +185,11 @@ export async function installation(t, options = {}) {
   return { dir, asana, atelier, secrets, clock, engine, connect }
 }
 
-/** Rule A: Ray, every status, one workflow, import only. */
-export const ruleA = accountId => ({ name: 'Ray 全部', enabled: true, accountId, workspaceGid: WORKSPACE, projectGid: PROJECT,
-  assigneeGids: [USERS.ray], statusMode: 'all', sectionGids: [], atelierProjectId: 'atelier-a', workflowIds: ['wf-a'], writeback: false })
+/** Rule A: Alex, every status, one workflow, import only. */
+export const ruleA = accountId => ({ name: 'Alex 全部', enabled: true, accountId, workspaceGid: WORKSPACE, projectGid: PROJECT,
+  assigneeGids: [USERS.alex], statusMode: 'all', sectionGids: [], atelierProjectId: 'atelier-a', workflowIds: ['wf-a'], writeback: false })
 
-/** Rule B: Ray or Mina AND Doing or Review, two workflows Jev chooses from, writeback on. */
+/** Rule B: Alex or Mina AND Doing or Review, two workflows Jev chooses from, writeback on. */
 export const ruleB = accountId => ({ name: 'Course Ops', enabled: true, accountId, workspaceGid: WORKSPACE, projectGid: PROJECT,
-  assigneeGids: [USERS.ray, USERS.mina], statusMode: 'sections', sectionGids: [SECTIONS.doing, SECTIONS.review],
+  assigneeGids: [USERS.alex, USERS.mina], statusMode: 'sections', sectionGids: [SECTIONS.doing, SECTIONS.review],
   atelierProjectId: 'atelier-b', workflowIds: ['wf-b1', 'wf-b2'], writeback: true })
