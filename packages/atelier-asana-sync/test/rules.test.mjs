@@ -13,8 +13,8 @@ test('normalizeRules refuses an invalid rule with a message naming its position'
     [{ accountId: 'gone' }, /帳號已不存在/],
     [{ projectGid: null }, /請選 Asana 專案/],
     [{ statusMode: 'sections', sectionGids: [] }, /的狀態請選 1 到 50 個/],
-    [{ assigneeGids: [USERS.ray, USERS.ray] }, /負責人有重複/],
-    [{ assigneeGids: ['ray'] }, /負責人請選/],
+    [{ assigneeGids: [USERS.alex, USERS.alex] }, /負責人有重複/],
+    [{ assigneeGids: ['alex'] }, /負責人請選/],
     [{ workflowIds: [] }, /流程請選 1 到 10 個/],
     [{ workflowIds: undefined }, /流程請選 1 到 10 個/],
     [{ workflowIds: Array.from({ length: 11 }, (_, i) => `wf-${i}`) }, /流程請選 1 到 10 個/],
@@ -30,9 +30,9 @@ test('normalizeRules refuses an invalid rule with a message naming its position'
 })
 
 test('normalizeRules keeps only what a rule needs, and all statuses drops chosen sections', () => {
-  const [rule] = normalizeRules([{ ...ruleA('acct'), sectionGids: [SECTIONS.doing], extra: 'x', labels: { project: ' Course Ops ', assignees: { [USERS.ray]: 'Ray', 1: 'stale' } } }], accounts)
+  const [rule] = normalizeRules([{ ...ruleA('acct'), sectionGids: [SECTIONS.doing], extra: 'x', labels: { project: ' Course Ops ', assignees: { [USERS.alex]: 'Alex', 1: 'stale' } } }], accounts)
   assert.match(rule.id, /^[0-9a-f-]{36}$/)
-  assert.deepEqual([rule.sectionGids, rule.limit, rule.labels.project, rule.labels.assignees, 'extra' in rule], [[], 20, 'Course Ops', { [USERS.ray]: 'Ray' }, false])
+  assert.deepEqual([rule.sectionGids, rule.limit, rule.labels.project, rule.labels.assignees, 'extra' in rule], [[], 20, 'Course Ops', { [USERS.alex]: 'Alex' }, false])
 })
 
 test('only a rule that was already workspace-wide may stay without a project', () => {
@@ -45,21 +45,21 @@ test('only a rule that was already workspace-wide may stay without a project', (
 
 test('a task matches when any chosen assignee AND any chosen status match', () => {
   const cases = [
-    [asanaTask('1', USERS.ray, SECTIONS.doing), true],
+    [asanaTask('1', USERS.alex, SECTIONS.doing), true],
     [asanaTask('2', USERS.mina, SECTIONS.review), true],
     [asanaTask('3', USERS.mina, SECTIONS.todo), false],
     [asanaTask('4', USERS.other, SECTIONS.doing), false],
     [asanaTask('5', null, SECTIONS.doing), false],
-    [asanaTask('6', USERS.ray, SECTIONS.doing, { completed: true }), false],
-    [asanaTask('7', USERS.ray, SECTIONS.doing, { workspace: { gid: '11' } }), false],
-    [asanaTask('8', USERS.ray, SECTIONS.doing, { memberships: [{ project: { gid: OTHER_PROJECT }, section: { gid: SECTIONS.doing } }] }), false]
+    [asanaTask('6', USERS.alex, SECTIONS.doing, { completed: true }), false],
+    [asanaTask('7', USERS.alex, SECTIONS.doing, { workspace: { gid: '11' } }), false],
+    [asanaTask('8', USERS.alex, SECTIONS.doing, { memberships: [{ project: { gid: OTHER_PROJECT }, section: { gid: SECTIONS.doing } }] }), false]
   ]
   for (const [task, expected] of cases) assert.equal(matchesRule(task, b), expected, task.gid)
-  assert.equal(matchesRule(asanaTask('9', USERS.ray, '299'), a), true)
+  assert.equal(matchesRule(asanaTask('9', USERS.alex, '299'), a), true)
 })
 
 test('the first enabled rule matching its own account\'s copy owns a task; an unread higher rule defers it', () => {
-  const task = asanaTask('1', USERS.ray, SECTIONS.doing)
+  const task = asanaTask('1', USERS.alex, SECTIONS.doing)
   const same = (rule, latest) => latest
   assert.equal(ownerOf(task, [b, a], same).rule, b)
   assert.equal(ownerOf(task, [{ ...b, enabled: false }, a], same).rule, a)
@@ -68,8 +68,8 @@ test('the first enabled rule matching its own account\'s copy owns a task; an un
   assert.equal(ownerOf(asanaTask('2', USERS.other, SECTIONS.doing), [b, a], same), null)
   // Rule A's account cannot see the other project, so its copy lacks that membership; rule B's own copy decides.
   const higher = { ...b, projectGid: OTHER_PROJECT }
-  const theirs = asanaTask('3', USERS.ray, SECTIONS.doing, { memberships: [...task.memberships, { project: { gid: OTHER_PROJECT }, section: { gid: SECTIONS.doing } }] })
-  const ours = asanaTask('3', USERS.ray, SECTIONS.doing)
+  const theirs = asanaTask('3', USERS.alex, SECTIONS.doing, { memberships: [...task.memberships, { project: { gid: OTHER_PROJECT }, section: { gid: SECTIONS.doing } }] })
+  const ours = asanaTask('3', USERS.alex, SECTIONS.doing)
   assert.equal(ownerOf(ours, [higher, a], (rule, latest) => rule === higher ? theirs : latest).rule, higher)
   assert.equal(ownerOf(ours, [higher, a], (rule, latest) => rule === higher ? undefined : latest).rule, a)
   // An unread higher rule defers the task unless rule A's copy (project 100 only) rules it out.

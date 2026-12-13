@@ -9,10 +9,10 @@ import { migrateLegacy } from '../store.mjs'
 afterEach(cleanup)
 
 type Handler = (input: any, requestId?: string) => unknown
-const account: Account = { id: 'acct-1', kind: 'oauth', name: 'Ray', email: 'ray@example.com', workspaces: [{ gid: 'w1', name: 'Studio' }], connected: true, needsReconnect: false }
+const account: Account = { id: 'acct-1', kind: 'oauth', name: 'Alex', email: 'alex@example.com', workspaces: [{ gid: 'w1', name: 'Studio' }], connected: true, needsReconnect: false }
 const asanaOptions: Record<string, Options> = {
   '': { atelierProjects: [], workspaces: [{ gid: 'w1', name: 'Studio' }], projects: [{ gid: 'p1', name: 'Course Ops' }, { gid: 'p2', name: 'Launch' }],
-    users: [{ gid: 'u-ray', name: 'Ray', email: 'ray@example.com' }, { gid: 'u-mina', name: 'Mina', email: 'mina@example.com' }, { gid: 'u-kai', name: 'Kai', email: null }] },
+    users: [{ gid: 'u-alex', name: 'Alex', email: 'alex@example.com' }, { gid: 'u-mina', name: 'Mina', email: 'mina@example.com' }, { gid: 'u-kai', name: 'Kai', email: null }] },
   p1: { atelierProjects: [], sections: [{ gid: 's-todo', name: 'To do' }] },
   p2: { atelierProjects: [], sections: [{ gid: 's-doing', name: 'Doing' }, { gid: 's-review', name: 'Review' }, { gid: 's-done', name: 'Done' }] }
 }
@@ -29,9 +29,9 @@ const view = (patch: Partial<SyncView> = {}): SyncView => ({
 
 function rule(id: string, patch: Partial<Rule> = {}): Rule {
   return {
-    id, name: '', enabled: true, accountId: 'acct-1', workspaceGid: 'w1', projectGid: 'p1', assigneeGids: ['u-ray'], statusMode: 'all', sectionGids: [],
+    id, name: '', enabled: true, accountId: 'acct-1', workspaceGid: 'w1', projectGid: 'p1', assigneeGids: ['u-alex'], statusMode: 'all', sectionGids: [],
     atelierProjectId: 'ap1', workflowIds: ['wf-dev'], writeback: false, limit: 20,
-    labels: { project: 'Course Ops', atelierProject: 'Courses', assignees: { 'u-ray': 'Ray' }, sections: {}, workflows: { 'wf-dev': 'Code change' } }, ...patch
+    labels: { project: 'Course Ops', atelierProject: 'Courses', assignees: { 'u-alex': 'Alex' }, sections: {}, workflows: { 'wf-dev': 'Code change' } }, ...patch
   }
 }
 
@@ -85,7 +85,7 @@ it('builds rule A (one assignee, all statuses, one workflow, import only) and ru
   expect(await screen.findByRole('heading', { name: '新增規則' })).toBeInTheDocument()
 
   await choose('Asana 專案', 'Course Ops')
-  await pick(/^指派給/, [/^Ray（我）/])
+  await pick(/^指派給/, [/^Alex（我）/])
   expect(within(editor()).getByRole('button', { name: /^Asana 狀態/ })).toHaveTextContent('全部狀態')
   await choose('Atelier 專案', 'Courses')
   await pick(/^工作流程/, [/^Code change/])
@@ -95,13 +95,13 @@ it('builds rule A (one assignee, all statuses, one workflow, import only) and ru
   fireEvent.click(screen.getByRole('button', { name: '儲存規則' }))
   await waitFor(() => expect(current().rules).toHaveLength(1))
   expect(saveCalls(call)[0]).toEqual(['atelier-asana-sync.saveRules', { rules: [expect.objectContaining({
-    projectGid: 'p1', assigneeGids: ['u-ray'], statusMode: 'all', sectionGids: [], atelierProjectId: 'ap1', workflowIds: ['wf-dev'], writeback: false, enabled: true, name: 'Course Ops'
+    projectGid: 'p1', assigneeGids: ['u-alex'], statusMode: 'all', sectionGids: [], atelierProjectId: 'ap1', workflowIds: ['wf-dev'], writeback: false, enabled: true, name: 'Course Ops'
   })] }, expect.any(String)])
   expect(await screen.findByText('已儲存')).toBeInTheDocument()
 
   fireEvent.click(screen.getByRole('button', { name: '新增' }))
   await choose('Asana 專案', 'Launch')
-  await pick(/^指派給/, [/^Ray（我）/, /^Mina/])
+  await pick(/^指派給/, [/^Alex（我）/, /^Mina/])
   await pick(/^Asana 狀態/, [/^Doing/, /^Review/])
   await choose('Atelier 專案', 'Growth')
   await pick(/^工作流程/, [/^Copywriting/, /^Research/])
@@ -113,7 +113,7 @@ it('builds rule A (one assignee, all statuses, one workflow, import only) and ru
   const [first, second] = current().rules
   expect(first.projectGid).toBe('p1')
   expect(second).toEqual(expect.objectContaining({
-    projectGid: 'p2', assigneeGids: ['u-ray', 'u-mina'], statusMode: 'sections', sectionGids: ['s-doing', 's-review'],
+    projectGid: 'p2', assigneeGids: ['u-alex', 'u-mina'], statusMode: 'sections', sectionGids: ['s-doing', 's-review'],
     atelierProjectId: 'ap2', workflowIds: ['wf-copy', 'wf-research'], writeback: true
   }))
   expect(second.labels.sections).toEqual({ 's-doing': 'Doing', 's-review': 'Review' })
@@ -145,9 +145,9 @@ it('previews a rule with the rules above it and names the rule that owns an over
     labels: { ...rule('x').labels, project: 'Launch', sections: { 's-doing': 'Doing' } } })
   let previews = 0
   const preview: Preview = { total: 3, counts: { new: 1, linked: 1, higher: 1, deferred: 0 }, tasks: [
-    { gid: 't1', name: 'Write outline', assignee: 'Ray', section: 'Doing', status: 'new' },
-    { gid: 't2', name: 'Record intro', assignee: 'Ray', section: 'Doing', status: 'linked' },
-    { gid: 't3', name: 'Edit video', assignee: 'Ray', section: 'Doing', status: 'higher', owner: 'Course Ops' }
+    { gid: 't1', name: 'Write outline', assignee: 'Alex', section: 'Doing', status: 'new' },
+    { gid: 't2', name: 'Record intro', assignee: 'Alex', section: 'Doing', status: 'linked' },
+    { gid: 't3', name: 'Edit video', assignee: 'Alex', section: 'Doing', status: 'higher', owner: 'Course Ops' }
   ] }
   const { call } = host(view({ rules: [a, b] }), { preview: () => { if (++previews === 1) throw new Error('Asana 讀取失敗，請稍後再試。'); return preview } })
   mount(call)
@@ -220,11 +220,11 @@ it('disconnects only after a confirmation that names the consequence', async () 
   fireEvent.click(await screen.findByRole('button', { name: '連線設定' }))
   expect(screen.getByText('中斷後這個帳號的規則停止同步，已匯入的任務保留。')).toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: '中斷連結' }))
-  const confirm = screen.getByRole('alertdialog', { name: '中斷「Ray」？' })
+  const confirm = screen.getByRole('alertdialog', { name: '中斷「Alex」？' })
   expect(call).not.toHaveBeenCalledWith('atelier-asana-sync.disconnect', expect.anything(), expect.anything())
   fireEvent.click(within(confirm).getByRole('button', { name: '中斷連結' }))
   await waitFor(() => expect(call).toHaveBeenCalledWith('atelier-asana-sync.disconnect', { accountId: 'acct-1' }, expect.any(String)))
-  expect(await screen.findByText('ray@example.com · 已中斷連結')).toBeInTheDocument()
+  expect(await screen.findByText('alex@example.com · 已中斷連結')).toBeInTheDocument()
 })
 
 it('retries a save whose answer was lost as the same request, and a refused save can be dismissed', async () => {
@@ -262,7 +262,7 @@ it('retries a save whose answer was lost as the same request, and a refused save
 it('shows only the newest option answer, and keeps a saved choice the account no longer offers', async () => {
   const held: Array<() => void> = []
   let firstProjectRead = true
-  const { call } = host(view({ rules: [rule('rule-a', { assigneeGids: ['u-ray', 'u-gone'], labels: { ...rule('x').labels, assignees: { 'u-ray': 'Ray', 'u-gone': 'Former member' } } })] }), {
+  const { call } = host(view({ rules: [rule('rule-a', { assigneeGids: ['u-alex', 'u-gone'], labels: { ...rule('x').labels, assignees: { 'u-alex': 'Alex', 'u-gone': 'Former member' } } })] }), {
     options: input => {
       if (!input.accountId) return { atelierProjects, ...(input.atelierProjectId ? { workflows: workflows[input.atelierProjectId] } : {}) }
       const answer = { ...asanaOptions[''], ...(input.projectGid ? asanaOptions[input.projectGid] : {}), atelierProjects }
@@ -300,9 +300,9 @@ it('offers a workspace the account joined after it connected, from the live opti
   await choose('Asana 工作區', 'Marketing')
   await waitFor(() => expect(call.mock.calls.some(([path, input]) => path === 'atelier-asana-sync.options' && input?.workspaceGid === 'w2')).toBe(true))
   await choose('Asana 專案', 'Launch')
-  await pick(/^指派給/, [/^Ray/])
+  await pick(/^指派給/, [/^Alex/])
   fireEvent.click(screen.getByRole('button', { name: '儲存規則' }))
-  await waitFor(() => expect(current().rules[0]).toMatchObject({ workspaceGid: 'w2', projectGid: 'p2', assigneeGids: ['u-ray'] }))
+  await waitFor(() => expect(current().rules[0]).toMatchObject({ workspaceGid: 'w2', projectGid: 'p2', assigneeGids: ['u-alex'] }))
 })
 
 it('reads the last run and starts a sync on request', async () => {

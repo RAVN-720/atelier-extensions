@@ -68,7 +68,7 @@ test('the page sees plain refusals; Asana or Atelier error text never reaches it
   const cases = [
     [new h.UserError('第 1 條規則請選工作區。'), '第 1 條規則請選工作區。'],
     [Object.assign(new Error('Asana GET returned HTTP 429: secret project name'), { status: 429 }), 'Asana 同步沒有完成（HTTP 429），請稍後再試。'],
-    [Object.assign(new Error('token for ray@example.org expired'), { account: true }), '這個 Asana 帳號需要重新連結。'],
+    [Object.assign(new Error('token for alex@example.org expired'), { account: true }), '這個 Asana 帳號需要重新連結。'],
     [new Error('Course Ops / secret task'), 'Asana 同步沒有完成，請稍後再試。']
   ]
   for (const [error, message] of cases) {

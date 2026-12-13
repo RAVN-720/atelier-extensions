@@ -9,13 +9,13 @@ import { OTHER_PROJECT, PROJECT, SECTIONS, USERS, WORKSPACE, asanaTask, fakeAtel
 /** The acceptance board: what rules A and B should and should not take. */
 function board(asana) {
   asana.add(
-    asanaTask('1', USERS.ray, SECTIONS.todo),
-    asanaTask('2', USERS.ray, SECTIONS.doing),
+    asanaTask('1', USERS.alex, SECTIONS.todo),
+    asanaTask('2', USERS.alex, SECTIONS.doing),
     asanaTask('3', USERS.mina, SECTIONS.review),
     asanaTask('4', USERS.mina, SECTIONS.todo),
     asanaTask('5', USERS.other, SECTIONS.doing),
-    asanaTask('6', USERS.ray, SECTIONS.doing, { completed: true }),
-    asanaTask('7', USERS.ray, SECTIONS.doing, { memberships: [{ project: { gid: OTHER_PROJECT }, section: { gid: '299' } }] })
+    asanaTask('6', USERS.alex, SECTIONS.doing, { completed: true }),
+    asanaTask('7', USERS.alex, SECTIONS.doing, { memberships: [{ project: { gid: OTHER_PROJECT }, section: { gid: '299' } }] })
   )
 }
 
@@ -51,7 +51,7 @@ test('rules A and B import each matching task once, into their own project and w
   assert.equal((await env.engine.view()).lastRun.trigger, 'scheduled')
 })
 
-test('the order of rules decides the owner: rule A above B takes all of Ray\'s tasks', async t => {
+test('the order of rules decides the owner: rule A above B takes all of Alex\'s tasks', async t => {
   const env = await withRules(t, id => [ruleA(id), ruleB(id)])
   const [a, b] = env.rules
   await env.engine.run('manual')
@@ -71,7 +71,7 @@ test('a rule that cannot run stops alone; the others still import', async t => {
 
   env.atelier.workflows.get('wf-a').nodes[1].assigneeType = 'human'
   env.asana.fail = () => undefined
-  env.asana.add(asanaTask('8', USERS.ray, SECTIONS.todo))
+  env.asana.add(asanaTask('8', USERS.alex, SECTIONS.todo))
   const second = await env.engine.run('manual')
   assert.equal(second.rules[a.id].failure, 'workflow')
   assert.equal(second.rules[other.id].imported, 1)
@@ -79,7 +79,7 @@ test('a rule that cannot run stops alone; the others still import', async t => {
 })
 
 test('a higher rule whose read failed defers the tasks it could own', async t => {
-  const env = await withRules(t, id => [{ ...ruleB(id), statusMode: 'all', sectionGids: [], assigneeGids: [USERS.ray] }, ruleA(id)])
+  const env = await withRules(t, id => [{ ...ruleB(id), statusMode: 'all', sectionGids: [], assigneeGids: [USERS.alex] }, ruleA(id)])
   const [b, a] = env.rules
   let reads = 0
   env.asana.fail = (method, path) => path === '/tasks' && ++reads === 1 ? 500 : undefined
@@ -91,16 +91,16 @@ test('a higher rule whose read failed defers the tasks it could own', async t =>
 
 test('a higher rule on another account whose read failed defers a task the lower account sees only in part', async t => {
   const env = await installation(t)
-  const both = asanaTask('1', USERS.ray, SECTIONS.doing, { memberships: [
+  const both = asanaTask('1', USERS.alex, SECTIONS.doing, { memberships: [
     { project: { gid: PROJECT }, section: { gid: SECTIONS.doing } }, { project: { gid: OTHER_PROJECT }, section: { gid: '299' } }] })
   env.asana.add(both)
-  env.asana.access.set(USERS.ray, new Set([PROJECT]))
-  const rayAccount = await env.connect()
+  env.asana.access.set(USERS.alex, new Set([PROJECT]))
+  const alexAccount = await env.connect()
   env.asana.me = { ...env.asana.me, gid: USERS.mina, name: 'Mina', email: 'mina@example.org' }
   env.asana.access.set(USERS.mina, new Set([OTHER_PROJECT]))
   const minaAccount = await env.connect()
-  const all = { statusMode: 'all', sectionGids: [], assigneeGids: [USERS.ray] }
-  await env.engine.saveRules({ rules: [{ ...ruleA(rayAccount), ...all, name: 'Ray 的帳號' },
+  const all = { statusMode: 'all', sectionGids: [], assigneeGids: [USERS.alex] }
+  await env.engine.saveRules({ rules: [{ ...ruleA(alexAccount), ...all, name: 'Alex 的帳號' },
     { ...ruleA(minaAccount), ...all, name: 'Mina 的帳號', projectGid: OTHER_PROJECT, atelierProjectId: 'atelier-b', workflowIds: ['wf-b1'] }] })
   const [higher, lower] = (await env.engine.view()).rules
   env.asana.fail = (method, path, query) => path === '/tasks' && query.get('project') === PROJECT ? 500 : undefined
@@ -196,7 +196,7 @@ test('a stored empty selection cannot import or give its tasks to a lower rule, 
 
 test('imports oldest first up to the limit; unreadable or malformed tasks do not block newer ones', async t => {
   const env = await installation(t)
-  env.asana.add(...['1', '2', '3', '4', '5'].map(gid => asanaTask(gid, USERS.ray, SECTIONS.todo)))
+  env.asana.add(...['1', '2', '3', '4', '5'].map(gid => asanaTask(gid, USERS.alex, SECTIONS.todo)))
   env.asana.tasks.get('3').due_on = '2026-02-30'
   env.asana.tasks.get('4').notes = {}
   const accountId = await env.connect()
@@ -396,7 +396,7 @@ test('options read live choices; workflows that start with a person are left out
   assert.deepEqual(options.workflows.map(row => row.id), ['wf-a', 'wf-b1', 'wf-b2'])
   assert.deepEqual(options.workspaces, [{ gid: WORKSPACE, name: 'Work' }])
   assert.deepEqual(options.projects.map(row => row.gid), [PROJECT, OTHER_PROJECT])
-  assert.deepEqual(options.users.map(row => row.gid), [USERS.ray, USERS.mina, USERS.other])
+  assert.deepEqual(options.users.map(row => row.gid), [USERS.alex, USERS.mina, USERS.other])
   assert.deepEqual(options.sections.map(row => row.name), ['To do', 'Doing', 'Review'])
 })
 
@@ -406,7 +406,7 @@ test('preview counts new, already linked and higher-rule tasks without writing a
   const before = JSON.stringify(await env.engine.store.read())
   const preview = await env.engine.preview({ rules: [...env.rules, ruleB(env.accountId)], index: 1 })
   assert.deepEqual(preview.counts, { new: 1, linked: 0, higher: 1, deferred: 0 })
-  assert.deepEqual(preview.tasks.map(row => [row.gid, row.status, row.owner ?? null]), [['2', 'higher', 'Ray 全部'], ['3', 'new', null]])
+  assert.deepEqual(preview.tasks.map(row => [row.gid, row.status, row.owner ?? null]), [['2', 'higher', 'Alex 全部'], ['3', 'new', null]])
   const own = await env.engine.preview({ rules: env.rules, index: 0 })
   assert.deepEqual(own.counts, { new: 1, linked: 1, higher: 0, deferred: 0 })
   assert.equal(JSON.stringify(await env.engine.store.read()), before)
@@ -417,8 +417,8 @@ test('version 1 preserves links and resumes new imports only with an eligible wo
   for (const workflowId of ['wf-a', undefined, 'wf-human', 'wf-gone']) {
     const env = await installation(t)
     await writeFile(join(env.dir, 'config.json'), JSON.stringify({ enabled: true, atelierProjectId: 'atelier-a', credentialName: 'ASANA_TOKEN',
-      workspaceGid: WORKSPACE, assigneeEmail: 'ray@example.org', workflowId, limit: 5 }), { mode: 0o600 })
-    env.asana.add(asanaTask('1', USERS.ray, SECTIONS.todo), asanaTask('2', USERS.ray, SECTIONS.doing, { memberships: [] }))
+      workspaceGid: WORKSPACE, assigneeEmail: 'alex@example.org', workflowId, limit: 5 }), { mode: 0o600 })
+    env.asana.add(asanaTask('1', USERS.alex, SECTIONS.todo), asanaTask('2', USERS.alex, SECTIONS.doing, { memberships: [] }))
     env.atelier.links.set('1', { source: 'asana', externalId: '1', outcome: 'task', taskId: 'old-1', projectId: 'atelier-a' })
     env.atelier.tasks.set('old-1', { id: 'old-1', status: 'done' })
 
@@ -429,7 +429,7 @@ test('version 1 preserves links and resumes new imports only with an eligible wo
     const run = await env.engine.run('scheduled')
     const view = await env.engine.view()
     const [rule] = view.rules
-    assert.deepEqual(view.rules.map(rule => [rule.name, rule.projectGid, rule.writeback, rule.assigneeGids]), [['指派給我的工作', null, false, [USERS.ray]]])
+    assert.deepEqual(view.rules.map(rule => [rule.name, rule.projectGid, rule.writeback, rule.assigneeGids]), [['指派給我的工作', null, false, [USERS.alex]]])
     assert.deepEqual(view.accounts.map(row => [row.kind, row.connected]), [['legacy', true]])
     assert.equal((await env.engine.store.read()).ownership['1'].taskId, 'old-1')
     if (workflowId !== 'wf-a') {
@@ -462,7 +462,7 @@ test('version 1 with a token for another person stops at reconnect instead of im
   const env = await installation(t, { legacyToken: () => 'legacy-token' })
   await writeFile(join(env.dir, 'config.json'), JSON.stringify({ enabled: true, atelierProjectId: 'atelier-a', credentialName: 'ASANA_TOKEN',
     workspaceGid: WORKSPACE, assigneeEmail: 'mina@example.org', workflowId: 'wf-a' }), { mode: 0o600 })
-  env.asana.add(asanaTask('1', USERS.ray, SECTIONS.todo))
+  env.asana.add(asanaTask('1', USERS.alex, SECTIONS.todo))
   const run = await env.engine.run('scheduled')
   assert.equal(Object.values(run.rules)[0].failure, 'account')
   assert.equal(env.atelier.routes.length, 0)
