@@ -8,7 +8,26 @@ function normalized(value, home) {
 }
 
 /** Normalize coordinator paths using this host's home before folding co-ownership. */
-export function manifestFromOwners(owners, { home, source, dataDir, excludedRoots, generatedAt }) {
+export function manifestFromOwners(owners, settings) {
+  // Validate contributors before aliases are combined. Dropping even a single
+  // malformed active row could make a co-owned worktree appear finished.
+  const { home, dataDir, generatedAt } = settings
+  const timestamp = value => Number.isFinite(value) && value >= 0
+  const absolute = value => typeof value === 'string' && isAbsolute(value) && !value.includes('\0')
+  const portable = value => normalized(value, home) !== null
+  if (!absolute(home) || !absolute(dataDir) || owners?.version !== 1 ||
+      !timestamp(owners.generatedAt) || owners.generatedAt !== generatedAt ||
+      !Array.isArray(owners.repositories) || !owners.repositories.every(portable) ||
+      !Array.isArray(owners.owned) || !owners.owned.every(row =>
+        row && portable(row.path) && ['active', 'finished'].includes(row.state) &&
+        (row.state === 'active' && row.finishedAt === null || timestamp(row.finishedAt) && row.finishedAt <= generatedAt) &&
+        Array.isArray(row.taskIds) && row.taskIds.length && row.taskIds.every(id => typeof id === 'string' && id.trim()))) {
+    throw new Error('Invalid coordinator ownership snapshot')
+  }
+  return foldOwners(owners, settings)
+}
+
+function foldOwners(owners, { home, source, dataDir, excludedRoots, generatedAt }) {
   const stableCheckout = normalized(source, home)
   if (!stableCheckout) throw new Error('Stable checkout unavailable')
   if (!isAbsolute(home)) throw new Error('Absolute ownership paths required')
@@ -69,7 +88,7 @@ export function buildWorktreeOwnersManifest({ database, home, source, excludedRo
         owned.set(path, current)
       }
     }
-    return manifestFromOwners({ repositories,
+    return foldOwners({ repositories,
       owned: [...owned.values()].map(owner => ({ ...owner, taskIds: [...owner.taskIds] })) },
     { home, source, dataDir, excludedRoots, generatedAt: now })
   } finally { sql.close() }

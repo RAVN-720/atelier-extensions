@@ -1,9 +1,9 @@
 // Retention filesystem and report helpers shared with Atelier's artifact retention CLI.
 import { execFile } from 'node:child_process'
-import { appendFileSync, lstatSync, mkdirSync, readdirSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs'
-import { isAbsolute, join, sep } from 'node:path'
+import { appendFileSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readlinkSync, readSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs'
+import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 
 // Under Electron-as-Node, treat ASAR dependencies as ordinary archived files.
 process.noAsar = true
@@ -40,9 +40,200 @@ export async function scanProcesses(execute = run) {
   return { commands, openPaths }
 }
 
+// A pressure candidate is one deletion unit. An outside hard link disqualifies
+// the entire unit. The normal retention path keeps its own idempotent semantics.
+const recoveryFiles = new Set(['RECORD', 'PKG-INFO', '.package-lock.json', 'CACHEDIR.TAG', 'pyvenv.cfg', '.gitignore'])
+function requireGuard(condition, reason = 'path-changed') {
+  if (!condition) throw Object.assign(new Error(reason), { reason })
+}
+const statOf = path => lstatSync(path, { bigint: true })
+const sameNode = (a, b) => a.dev === b.dev && a.ino === b.ino && a.mode === b.mode
+const sameVersion = (a, b) => sameNode(a, b) && a.size === b.size && a.nlink === b.nlink && a.mtimeNs === b.mtimeNs && a.ctimeNs === b.ctimeNs && a.link === b.link && a.digest === b.digest
+
+function markerDigest(path, stat) {
+  requireGuard(stat.size <= 16n * 1024n ** 2n, 'walk-limit')
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+  try {
+    requireGuard(sameVersion(stat, fstatSync(fd, { bigint: true })))
+    const buffer = Buffer.alloc(Number(stat.size))
+    let offset = 0
+    while (offset < buffer.length) {
+      const length = readSync(fd, buffer, offset, buffer.length - offset)
+      requireGuard(length > 0)
+      offset += length
+    }
+    requireGuard(sameVersion(stat, fstatSync(fd, { bigint: true })))
+    return createHash('sha256').update(buffer).digest('hex')
+  } finally { closeSync(fd) }
+}
+
+function inspectNode(path, device) {
+  const stat = statOf(path)
+  requireGuard(stat.dev === device, 'cross-device')
+  const type = stat.isFile() ? 'file' : stat.isDirectory() ? 'dir' : stat.isSymbolicLink() ? 'link' : null
+  requireGuard(type, 'special-file')
+  const { dev, ino, mode, nlink, size, mtimeNs, ctimeNs } = stat
+  requireGuard(mtimeNs >= 0n && Number.isSafeInteger(Number(mtimeNs / 1000000n)), 'invalid-activity')
+  requireGuard(Number.isSafeInteger(Number(size)) && size >= 0n && nlink > 0n)
+  const entry = { dev, ino, mode, nlink, type, size: Number(size), mtimeNs, ctimeNs }
+  if (type === 'link') {
+    requireGuard(nlink === 1n, 'external-link')
+    entry.link = readlinkSync(path)
+    requireGuard(!entry.link.includes('\uFFFD'))
+  }
+  if (type === 'file' && recoveryFiles.has(basename(path))) entry.digest = markerDigest(path, stat)
+  return entry
+}
+
+export function inspectGuard(path, device, enabled = () => true, maxEntries = 3_000_000) {
+  const limit = Math.min(maxEntries, 3_000_000)
+  requireGuard(path === resolve(path) && path !== sep)
+  requireGuard(enabled(), 'disabled')
+  const ancestors = new Map(), entries = new Map(), links = new Map()
+  let current = sep, activityAt = 0
+  // Guard directory identities above the cache, without tying the decision to
+  // unrelated writes elsewhere in a shared workspace or temporary directory.
+  for (const segment of dirname(path).split(sep).filter(Boolean)) {
+    current = join(current, segment)
+    const stat = statOf(current)
+    requireGuard(stat.isDirectory())
+    ancestors.set(current, stat)
+  }
+  function visit(name, depth) {
+    requireGuard(depth <= 100 && entries.size <= limit, 'walk-limit')
+    if (entries.size % 256 === 0) requireGuard(enabled(), 'disabled')
+    const full = join(path, name), entry = inspectNode(full, device)
+    if (!name) requireGuard(entry.type === 'dir' && ancestors.get(dirname(path))?.dev === device)
+    entries.set(name, entry)
+    activityAt = Math.max(activityAt, Number(entry.mtimeNs / 1000000n) + Number(entry.mtimeNs % 1000000n) / 1e6)
+    if (entry.type === 'dir') {
+      entry.children = new Set(readdirSync(full))
+      requireGuard(entries.size + entry.children.size <= limit + 1, 'walk-limit')
+      for (const child of entry.children) {
+        requireGuard(!child.includes('\uFFFD'))
+        visit(join(name, child), depth + 1)
+      }
+      requireGuard(sameVersion(entry, inspectNode(full, device)))
+    } else if (entry.nlink > 1n) {
+      const names = links.get(entry.ino) ?? new Set()
+      names.add(name)
+      links.set(entry.ino, names)
+    }
+  }
+  visit('', 0)
+  for (const names of links.values()) {
+    for (const name of names) requireGuard(entries.get(name).nlink === BigInt(names.size), 'external-link')
+  }
+  return { path, entries, activityAt, ancestors, enabled, links, device }
+}
+
+export function sameGuard(a, b) {
+  if (a.path !== b.path || a.device !== b.device || a.entries.size !== b.entries.size || a.ancestors.size !== b.ancestors.size) return false
+  for (const [path, stat] of a.ancestors) if (!b.ancestors.has(path) || !sameNode(stat, b.ancestors.get(path))) return false
+  // The relative keys of a complete walk encode every directory's membership.
+  for (const [name, entry] of a.entries) if (!b.entries.has(name) || !sameVersion(entry, b.entries.get(name))) return false
+  return true
+}
+
+function removeGuarded(path, unlink, guard) {
+  let bytes = 0
+  const { ancestors, entries, links, device, enabled } = guard
+  const linkUpdates = new Map()
+  const checkParents = () => {
+    for (const [dir, stat] of ancestors) requireGuard(sameNode(stat, statOf(dir)))
+  }
+  const checkChildren = (dir, children) => {
+    const names = readdirSync(dir)
+    requireGuard(names.length === children.size && names.every(name => children.has(name)))
+  }
+  const check = name => {
+    const entry = entries.get(name)
+    if (entry.nlink > 1n && entry.type === 'file') Object.assign(entry, linkUpdates.get(entry.ino))
+    requireGuard(sameVersion(entry, inspectNode(join(path, name), device)))
+    return entry
+  }
+  const parentOf = name => dirname(name) === '.' ? '' : dirname(name)
+  function checkAncestors(name) {
+    requireGuard(enabled(), 'disabled')
+    checkParents()
+    const parents = []
+    for (let current = name; current; ) {
+      current = parentOf(current)
+      parents.push(current)
+    }
+    for (let i = parents.length - 1; i >= 0; i--) check(parents[i])
+  }
+  function remove(name) {
+    checkAncestors(name)
+    const entry = check(name), full = join(path, name)
+    if (entry.type === 'dir') {
+      requireGuard(!entry.children.size)
+      rmdirSync(full)
+    } else {
+      const stat = statOf(full)
+      requireGuard(sameNode(entry, stat) && entry.nlink === stat.nlink && entry.ctimeNs === stat.ctimeNs)
+      unlink(full)
+      if (entry.type === 'file' && entry.nlink === 1n) bytes += Number(stat.blocks * 512n)
+    }
+    entries.delete(name)
+    if (!name) return
+
+    // Advance just the affected directory. APFS counts each directory entry
+    // as a link. Check that delta in O(1), and verify exact sets at phase
+    // boundaries and on filesystems without that invariant.
+    const parent = parentOf(name), dir = join(path, parent), expected = entries.get(parent)
+    const next = inspectNode(dir, device)
+    requireGuard(sameNode(expected, next))
+    const counted = process.platform === 'darwin' && expected.nlink === BigInt(expected.children.size + 2)
+    requireGuard(expected.children.delete(basename(name)))
+    if (counted) requireGuard(next.nlink === expected.nlink - 1n)
+    else checkChildren(dir, expected.children)
+    Object.assign(expected, next)
+
+    // The remaining names of a hard-linked inode share the unlink's new
+    // ctime. Their identity, size and mtime must stay unchanged.
+    if (entry.type === 'file' && entry.nlink > 1n) {
+      const names = links.get(entry.ino)
+      names.delete(name)
+      const remaining = names.values().next().value
+      checkAncestors(remaining)
+      const peer = inspectNode(join(path, remaining), device)
+      requireGuard(sameNode(entry, peer) && entry.size === peer.size && entry.mtimeNs === peer.mtimeNs && peer.nlink === entry.nlink - 1n)
+      linkUpdates.set(entry.ino, { nlink: peer.nlink, ctimeNs: peer.ctimeNs })
+    }
+  }
+  function verifyRemaining() {
+    checkParents()
+    for (const [name, entry] of entries) {
+      check(name)
+      if (entry.children) checkChildren(join(path, name), entry.children)
+    }
+  }
+  try {
+    requireGuard(path === guard.path && !guard.consumed && entries.has(''))
+    guard.consumed = true
+    requireGuard(enabled(), 'disabled')
+    verifyRemaining()
+    const directories = [], markers = []
+    for (const [name, entry] of entries) {
+      if (entry.type === 'dir') directories.push(name)
+      else if (recoveryFiles.has(basename(name))) markers.push(name)
+      else remove(name)
+    }
+    // RECORDs can describe files outside their own directory. Keep every
+    // recovery marker until all payloads in the deletion unit are gone.
+    verifyRemaining()
+    for (const name of markers) if (basename(name) !== '.gitignore') remove(name)
+    for (const name of markers) if (basename(name) === '.gitignore') remove(name)
+    for (const name of directories.reverse()) remove(name)
+    return { bytes }
+  } catch (error) { return { bytes, error: errorText(error) } }
+}
+
 /** lstat on every child: symlinks are unlinked, never traversed. Partial bytes
  * count only successful unlinks, so a failed attempt can safely be retried. */
-export function removeEntry(path, unlink = unlinkSync) {
+export function removeEntry(path, unlink = unlinkSync, guard) {
+  if (guard) return removeGuarded(path, unlink, guard)
   let bytes = 0
   function walk(current) {
     let stat
