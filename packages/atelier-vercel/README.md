@@ -71,8 +71,8 @@ When a successful status points to a missing deployment (404 or 410), a
 project-bound target can use the project's current production deployment.
 It must pass the same identity and publication checks and Git must prove
 that its commit contains the merge. The receipt records both deployment
-IDs and the live commit. Permission errors and alias-bound targets still
-require the original deployment.
+IDs and the live commit. Permission errors stop verification. A custom
+hostname requires the original deployment even with an explicit project identity.
 
 For a legacy Vercel target declared only by its public hostname, a fresh exact
 alias lookup binds that hostname to the deployment ID and project ID. Candidate

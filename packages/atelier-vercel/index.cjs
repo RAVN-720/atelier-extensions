@@ -182,12 +182,15 @@ function createVerifier(helpers) {
       .filter(item => item.identity !== null && /^Vercel(?: – .+)?$/.test(item.status.context))
   }
 
+  function isProjectHostname(url, project) {
+    return parseHttpsUrl(url)?.hostname === `${project}.vercel.app`
+  }
+
   function statusIdentity(target, status) {
     const identity = providerStatusIdentity(status)
     if (!identity) return null
     if (target.identity) return Object.entries(target.identity).every(([key, value]) => identity[key] === value) ? identity : null
-    const site = parseHttpsUrl(target.url)
-    return status.context === 'Vercel' && site?.hostname === `${identity.project.split('/')[1]}.vercel.app` ? identity : null
+    return status.context === 'Vercel' && isProjectHostname(target.url, identity.project.split('/')[1]) ? identity : null
   }
 
   function statusDeploymentId(status) {
@@ -276,8 +279,10 @@ function createVerifier(helpers) {
       throw new InvalidDeployment(`${target.label} 的 Vercel 網域與最新部署狀態不一致。`)
     }
     const missing = 'Vercel 找不到此狀態指向的 deployment（已刪除或金鑰無權讀取）；請確認後重試。'
+    // Explicit project identity can bypass alias lookup even when the target declares a custom hostname.
+    const allowSuccessor = status.state === 'success' && !alias && (!target.url || isProjectHostname(target.url, project))
     const deployment = await read(`v13/deployments/${encodeURIComponent(deploymentId)}?slug=${encodeURIComponent(team)}&withGitRepoInfo=true`,
-      alias || status.state !== 'success' ? missing : missingDeployment)
+      allowSuccessor ? missingDeployment : missing)
     if (deployment === missingDeployment) return currentProductionContaining(proof, target, team, project, read, run, githubApi)
     if (alias && ((deployment.projectId ?? deployment.project?.id) !== alias.projectId
       || (deployment.project?.id && deployment.project.id !== alias.projectId))) throw new InvalidDeployment(`${target.label} 的 Vercel alias 與 deployment project 不一致。`)
