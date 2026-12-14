@@ -1,0 +1,41 @@
+{
+  "name": "atelier-team-timeline",
+  "displayName": "Team Timeline",
+  "category": "integration",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Read-only Asana timeline grouped by person and sprint",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "files": [
+    "index.cjs",
+    "data.cjs",
+    "schedule.cjs",
+    "extension.json",
+    "dist/timeline.js",
+    "dist/timeline.css",
+    "README.md",
+    "CHANGELOG.md"
+  ],
+  "scripts": {
+    "build": "npm run build:view",
+    "build:view": "esbuild view/index.tsx --bundle --platform=browser --format=iife --target=safari15 --jsx=automatic --preserve-symlinks --minify --legal-comments=eof --outfile=dist/timeline.js",
+    "test": "node --test test/*.test.cjs && npm run test:view",
+    "test:view": "vitest run --environment jsdom view/"
+  },
+  "devDependencies": {
+    "@testing-library/dom": "^10.4.1",
+    "@testing-library/jest-dom": "^6.8.0",
+    "@testing-library/react": "^16.3.3",
+    "esbuild": "^0.25.12",
+    "jsdom": "^26.1.0",
+    "lucide-react": "^0.577.0",
+    "react": "^19.2.8",
+    "react-dom": "^19.2.8",
+    "vitest": "^4.1.11",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "typescript": "^5.9.3"
+  }
+}

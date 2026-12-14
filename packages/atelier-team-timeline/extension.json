@@ -1,0 +1,35 @@
+{
+  "id": "atelier-team-timeline",
+  "version": "1.0.0",
+  "engine": {
+    "api": 2
+  },
+  "name": "Team Timeline",
+  "description": "Read-only Asana timeline grouped by person and sprint",
+  "category": "integration",
+  "readme": "README.md",
+  "changelog": "CHANGELOG.md",
+  "permissions": [
+    "network",
+    "files:extension-data",
+    "procedures",
+    "hooks:handlers"
+  ],
+  "server": {
+    "api": 1,
+    "main": "index.cjs"
+  },
+  "contributes": {
+    "views": [
+      {
+        "id": "atelier-team-timeline.workbench",
+        "title": "團隊時間軸",
+        "script": "./dist/timeline.js",
+        "style": "./dist/timeline.css",
+        "procedures": [
+          "atelier-team-timeline.read"
+        ]
+      }
+    ]
+  }
+}
