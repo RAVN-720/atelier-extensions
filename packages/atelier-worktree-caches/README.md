@@ -26,9 +26,11 @@ Build the bundled entry with `npm run build`. The integration tests use the Atel
 ATELIER_CORE_ROOT="$HOME/atelier" node "$HOME/atelier/node_modules/vitest/vitest.mjs" run --config packages/atelier-worktree-caches/vitest.config.mjs
 ```
 
-## What version 1.4 protects
+## What version 1.4.1 protects
 
 Before planning or deleting a cache or a whole worktree, the runner checks other worktrees with the same job name in the same project. It matches Git registrations, submodule checkouts and the project's on-disk layouts. A peer can block deletion but cannot supply ownership. The report uses `sibling-veto` for a group with an active, locked, excluded, dirty, busy, unowned or unverifiable peer. Unrelated projects can reuse the same name.
+
+The runner identifies main checkouts before walking source files. A main checkout remains protected even when it appears only in an ownership record. An external linked checkout with a missing common Git directory stays protected along with every related layout and alias. The runner can continue elsewhere only when it can verify the missing directory and bound the affected paths. Unreadable ownership or an unknown alias boundary stops all deletion. An incomplete repository list blocks early cleanup across the host. Independent ordinary cleanup can continue if the affected paths are known.
 
 Ordinary retention waits 24 hours after the later of completion or source/Git activity. A lone unowned worktree needs 48 hours. Removing a complete worktree still requires seven days and Git proof that the remote can restore it.
 
@@ -52,6 +54,17 @@ Early recovery requires clean Git state, quiet peers and caches, ignored content
 ## Inspect a run or stop early cleanup
 
 Use the worker data directory's `artifact-retention/worktree-caches-latest.json`, `history.jsonl` and `worktree-caches-last-run.json`. Check the loaded package version and match the host log and marker to a real disk check. The optional `pressure` summary describes a subset of the sweep. The total already includes its deletions and allocated-byte estimate. Compare signed available-space changes separately for each interval. A null pressure reading means unknown. APFS shared extents and concurrent writers can make these changes differ from allocated bytes. The 90% trigger is independent of the health target of at least 30 GiB or 15% free, whichever is higher.
+
+Match the UTC `at` value in the latest report with a `worktree-caches` history entry. Check `incomplete` first. A partial sweep can have successful deletions and zero failed unlinks. The host summary and history flag a partial pruned run with `failures["worktree-caches"] = "scan-incomplete"`. Skipped runs keep their skip reason. If writing history fails, the latest file can exist without a matching history entry. Check the host log and the previous success marker in that case.
+
+| Field | Unit and meaning |
+| --- | --- |
+| `scan.exclusions` | Distinct checkout identities kept in the first inventory. Each appears once under `stale-gitdir`, `main-checkout` or `protected-group`, in that order of precedence. |
+| `scan.blockers` | Failure events by phase. For example, `discovery` means an incomplete inventory and `source-walk` means a failed source inspection. Any blocker prevents a new success marker. |
+| `scan.queued` | Shortlisted root caches before the eight-slot limit. |
+| `pressure.considered`, `planned`, `deleted` | Root caches inspected, proven eligible, and fully removed. Preview records eligible roots without deleting them. |
+
+For example, ten queued roots can yield eight inspections. Check the remaining roots against `pressure.deferred` and the private worktree rows. A zero plan with `ordinary-incomplete` requires checking the blockers. A zero plan with `below-threshold` means the volume had enough free space. Compare `availableBefore` and `availableAfter` in GiB by dividing bytes by 1,073,741,824. Count `pressure.allocatedBytes` once within `freedBytes`.
 
 Create `artifact-retention/worktree-pressure.disabled` to stop early cleanup while keeping the ordinary rules and sibling protection. Either shared disable file above stops both passes. Remove the corresponding file to resume. A failed refresh, interruption, partial removal or report failure leaves the successful marker unchanged. The next run checks remaining files again under the same lock. It gives no credit for earlier unlinks. Rebuild missing caches as needed. There is no automatic restore or database migration.
 
