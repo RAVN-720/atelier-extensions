@@ -1,15 +1,15 @@
 import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
-import { CalendarDays, Check, ChevronDown, ChevronRight, CircleCheckBig, Diamond, Layers, Minus, Plus, Search, UserRound } from 'lucide-react'
+import { ChartLine, CalendarDays, Check, ChevronDown, ChevronRight, CircleCheckBig, Diamond, Layers, Minus, Plus, Search, UserRound } from 'lucide-react'
 import { DAY_MS, textWidth } from '../../atelier-project-timeline/view/project-timeline'
 import './timeline.css'
 
 export type Sprint = { gid: string; name: string; start: string; end: string }
 export type Task = {
-  gid: string; name: string; assignee: { gid: string; name: string } | null
+  gid: string; name: string; parentGid?: string | null; assignee: { gid: string; name: string } | null
   start: string | null; due: string | null; sprints: string[]; team: string
   cost: number | null; estimate: number | null; url: string; completed: boolean; section: string
 }
-type Props = { sprints: Sprint[]; tasks: Task[]; open: (url: string) => void }
+type Props = { showMetrics: () => void; sprints: Sprint[]; tasks: Task[]; open: (url: string) => void }
 const day = (iso: string) => Date.parse(iso.slice(0, 10)) / DAY_MS
 const dateLabel = (n: number) => {
   const date = new Date(n * DAY_MS)
@@ -20,6 +20,20 @@ const person = (t: Task) => t.assignee?.name || '未指派'
 const teamName = (t: Task) => t.team || '未分類'
 const tones = ['active', 'waiting', 'done', 'review', 'blocked']
 const count = (n: number) => String(Math.round(n * 100) / 100)
+
+// Only explicit workflow states establish demand. Review is team work,
+// not an estimate of time remaining for the author.
+function workStage(task: Task) {
+  if (task.completed) return ''
+  switch (task.section.trim().toLowerCase()) {
+    case 'developing': return 'dev'
+    case 'ready for review':
+    case 'in review': return 'review'
+    case 'estimation':
+    case 'bugs': return 'potential'
+    default: return ''
+  }
+}
 
 function effort(tasks: Task[]) {
   const fields = (['cost', 'estimate'] as const).map(key => {
@@ -43,7 +57,7 @@ function place(task: Task, sprints: Sprint[]) {
   const end = outside ? sprint?.end : date || sprint?.end
   const when = range ? `${task.start} – ${task.due}` : task.due ? `${task.due} 截止` : task.start ? `${task.start} 開始` : sprint ? '日期未定' : '未排程'
   const tip = [task.name, [person(task), teamName(task), task.section, task.completed && '已完成'].filter(Boolean).join(' · '),
-    sprints.filter(s => task.sprints.includes(s.gid)).map(s => s.name).join(' → '), when, effort([task])].filter(Boolean).join('\n')
+    sprints.filter(s => task.sprints.includes(s.gid)).map(s => s.name).join(' → '), when, workStage(task) === 'review' ? '待審或審查中' : effort([task])].filter(Boolean).join('\n')
   return { task, sprint, kind, tip, when, outside, from: start ? day(start) : NaN, to: end ? day(end) + 1 : NaN }
 }
 type Entry = ReturnType<typeof place>
@@ -69,9 +83,10 @@ function pack(entries: Entry[], x: (day: number) => number, first: number, last:
   return { pills, rows: ends.length }
 }
 
-export default function Timeline({ sprints: input, tasks, open }: Props) {
+export default function Timeline({ sprints: input, tasks, open, showMetrics }: Props) {
   const [query, setQuery] = useState('')
   const [team, setTeam] = useState('')
+  const [work, setWork] = useState('')
   const [done, setDone] = useState(false)
   const [carry, setCarry] = useState(false)
   const [unassigned, setUnassigned] = useState(false)
@@ -114,7 +129,13 @@ export default function Timeline({ sprints: input, tasks, open }: Props) {
   const teams = [...new Set(tasks.map(teamName))].sort()
   const tone = (task: Task) => task.team ? tones[teams.indexOf(task.team) % tones.length] : 'idle'
   const needle = query.trim().toLowerCase()
-  const results = tasks.filter(t => (done || !t.completed) && (!team || teamName(t) === team)
+  const parents = new Set(tasks.map(t => t.parentGid).filter(Boolean))
+  const results = tasks.filter(t => {
+    if (!work) return done || !t.completed
+    if (parents.has(t.gid)) return false
+    const stage = workStage(t)
+    return work === 'engineering' ? stage === 'dev' || stage === 'review' : stage === work
+  }).filter(t => (!team || teamName(t) === team)
     && (!unassigned || !t.assignee) && (!carry || t.sprints.length > 1)
     && [t.name, person(t), t.section, teamName(t)].some(v => v?.toLowerCase().includes(needle))).map(t => place(t, sprints))
   const onChart = (e: Entry) => e.to > first && e.from < last
@@ -134,14 +155,22 @@ export default function Timeline({ sprints: input, tasks, open }: Props) {
   const inRange = today >= first && today < last
   return <div className="projects-page team-timeline">
     <div className="projects-toolbar">
+      <button className="projects-icon-btn" onClick={showMetrics}><ChartLine size={15}/>每月 KPI</button>
       <label className="team-search"><Search size={15}/><input type="search" aria-label="搜尋成員或任務" placeholder="搜尋成員或任務" value={query} onChange={e => setQuery(e.target.value)}/></label>
       <select className="projects-icon-btn" aria-label="團隊" value={team} onChange={e => setTeam(e.target.value)}>
         <option value="">所有團隊</option>
         {teams.map(t => <option key={t}>{t}</option>)}
       </select>
+      <select className="projects-icon-btn" aria-label="工程投入" value={work} onChange={e => setWork(e.target.value)}>
+        <option value="">全部工作</option>
+        <option value="engineering">需工程投入</option>
+        <option value="dev">開發中</option>
+        <option value="review">程式碼審查</option>
+        <option value="potential">估算與 Bug</option>
+      </select>
       <button className="projects-icon-btn" aria-pressed={unassigned} onClick={() => setUnassigned(!unassigned)}><UserRound size={15}/>未指派</button>
       <button className="projects-icon-btn" aria-pressed={carry} onClick={() => setCarry(!carry)}><Layers size={15}/>跨 Sprint</button>
-      <button className="projects-icon-btn" aria-pressed={done} onClick={() => setDone(!done)}><CircleCheckBig size={15}/>含已完成</button>
+      {!work && <button className="projects-icon-btn" aria-pressed={done} onClick={() => setDone(!done)}><CircleCheckBig size={15}/>含已完成</button>}
       <button className="projects-icon-btn" aria-pressed={list} onClick={() => setList(!list)}>{list ? '返回時間軸' : `未排程與期間外 · ${backlog.length}`}</button>
       <span className="projects-toolbar-gap"/>
       {!list && <>
@@ -199,7 +228,8 @@ export default function Timeline({ sprints: input, tasks, open }: Props) {
                 {sprints.map(s => {
                   const active = entries.filter(e => e.sprint?.gid === s.gid && !e.task.completed).map(e => e.task)
                   if (!active.length) return null
-                  const summary = `${active.length} 件 · ${effort(active)}`
+                  const reviews = work ? active.filter(t => workStage(t) === 'review').length : 0
+                  const summary = [`${active.length} 件`, reviews && `審查 ${reviews}`, effort(reviews ? active.filter(t => workStage(t) !== 'review') : active)].filter(Boolean).join(' · ')
                   return <span className="team-effort" key={s.gid} title={summary} style={{ left:x(day(s.start))+4, width:(day(s.end)+1-day(s.start))*px-8 }}>{summary}</span>
                 })}
                 {!closed && pills.map(({task, kind, tip, outside, left, row, bar, reach, reverse}) =>
