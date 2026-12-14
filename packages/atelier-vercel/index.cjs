@@ -177,9 +177,39 @@ function createVerifier(helpers) {
     return latest.size === 0 || [...latest.values()].some(status => status.state === 'pending')
   }
 
+  function isVercelContext(context) {
+    return /^Vercel(?: – .+)?$/.test(context)
+  }
+
   function vercelCandidates(statuses) {
     return statuses.map(status => ({ status, identity: providerStatusIdentity(status) }))
-      .filter(item => item.identity !== null && /^Vercel(?: – .+)?$/.test(item.status.context))
+      .filter(item => item.identity !== null && isVercelContext(item.status.context))
+  }
+
+  // A pinned context selects the target, but Vercel can rename it between attempts.
+  function latestProjectStatus(proof, target, identity, statuses) {
+    const candidates = []
+    const unknown = []
+    for (const status of statuses) {
+      if (status.context !== identity.context && !isVercelContext(status.context)) continue
+      const owner = providerStatusIdentity(status)
+      if (owner && owner.project !== identity.project) continue
+      if (!Number.isSafeInteger(status.id) || status.id <= 0 || typeof status.created_at !== 'string' || !Number.isFinite(Date.parse(status.created_at))) {
+        throw new InvalidDeployment(`${target.label} 無法確認 Vercel 部署狀態的先後順序。`)
+      }
+      if (owner) candidates.push(status)
+      else unknown.push(status)
+    }
+    const status = newest(candidates)
+    if (unknown.some(item => newest([item, status]) === item) || candidates.some(item => item !== status && item.id === status.id)) {
+      throw new InvalidDeployment(`${target.label} 無法確認 Vercel 最新部署狀態的身分（${proof.canonicalRepo}）。`)
+    }
+    if (['failure', 'error', 'inactive'].includes(status.state)) throw new InvalidDeployment(`${target.label} 的最新部署失敗或已停用（${proof.canonicalRepo}）。`)
+    if (status.context !== identity.context) {
+      if (status.state === 'pending') throw new PendingDeployment(`${target.label} 的 Vercel 最新部署仍在進行。`)
+      throw new InvalidDeployment(`${target.label} 的 Vercel 最新部署狀態與指定身分不符。`)
+    }
+    return status
   }
 
   function isProjectHostname(url, project) {
@@ -275,12 +305,14 @@ function createVerifier(helpers) {
     const unconfirmed = `${target.label} 無法確認 Vercel 專案目前的正式版本。`
     const currentId = settings?.targets?.production?.id
     if (settings?.name !== project || !settings.id || typeof currentId !== 'string' || !/^dpl_[a-zA-Z0-9]+$/.test(currentId)) throw new InvalidDeployment(unconfirmed)
+    const teamId = settings.accountId
+    if (typeof teamId !== 'string' || !teamId.trim() || (original && original.team?.id !== teamId)) throw new InvalidDeployment(unconfirmed)
     const deployment = await read(`v13/deployments/${encodeURIComponent(currentId)}?slug=${encodeURIComponent(team)}&withGitRepoInfo=true`, unconfirmed)
     const liveCommit = deployment?.gitSource?.sha
     if (typeof liveCommit !== 'string' || !/^[0-9a-f]{40}$/.test(liveCommit)
       || !belongsToProject(deployment, settings.id)
-      || (original && liveCommit === proof.commit)
-      || (original?.team.id && deployment.team?.id && original.team.id !== deployment.team.id)) throw new InvalidDeployment(unconfirmed)
+      || deployment.team?.id !== teamId
+      || (original && liveCommit === proof.commit)) throw new InvalidDeployment(unconfirmed)
     if (original && Number.isFinite(original.createdAt) && Number.isFinite(deployment.createdAt) && deployment.createdAt <= original.createdAt) {
       throw new InvalidDeployment(`${target.label} 的網域指向較早的正式部署。`)
     }
@@ -301,7 +333,6 @@ function createVerifier(helpers) {
       if (status.state === 'pending') throw new PendingDeployment(`${target.label} 的 Vercel 最新部署仍在進行，等待正式網域切換。`)
       // An alias matching an older status for this merge is not a successor.
       if (successor?.targets?.production?.id !== domainAlias.deploymentId || status.state !== 'success'
-        || !Number.isSafeInteger(status.id) || status.id <= 0 || !Number.isFinite(Date.parse(status.created_at))
         || (status.creator != null && status.creator.login !== 'vercel[bot]') || !/^dpl_[a-zA-Z0-9]+$/.test(deploymentId)) {
         throw new InvalidDeployment(`${target.label} 的 Vercel 網域與最新部署狀態不一致。`)
       }
@@ -369,12 +400,7 @@ function createVerifier(helpers) {
         throw new InvalidDeployment(`無法將 ${target.provider} 目標 ${target.label} 對應至此版本的部署狀態；請確認 Review 宣告的目標網址或身分（${proof.canonicalRepo}）。`)
       }
       const { identity } = matches[0]
-      const status = newest(statuses.filter(item => statusIdentity({ ...target, identity }, item)))
-      // A newer same-context status must identify this target or a distinct one.
-      const ambiguousNewer = statuses.some(item => item.context === identity.context && item.id !== status.id
-        && newest([item, status]) === item && !providerStatusIdentity(item))
-      if (ambiguousNewer) throw new InvalidDeployment(`${target.label} 的較新狀態缺少可核對的目標身分（${proof.canonicalRepo}）。`)
-      if (['failure', 'error', 'inactive'].includes(status.state)) throw new InvalidDeployment(`${target.label} 的最新部署失敗或已停用（${proof.canonicalRepo}）。`)
+      const status = latestProjectStatus(proof, target, identity, statuses)
       const { deployment, liveCommit } = await readProductionDeployment(proof, target, status, identity, resolved, read, run, readRepository)
       const published = status.state === 'success' && isPublished(deployment)
       evidence.push({

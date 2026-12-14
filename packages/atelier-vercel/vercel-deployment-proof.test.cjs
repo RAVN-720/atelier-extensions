@@ -70,7 +70,7 @@ function fixture(t) {
     target: { ...productionTarget },
     statuses: [{ ...newest }],
     production: {
-      id: 'dpl_exact', name: 'web', team: { slug: 'team' }, gitSource: { type: 'github', org: 'example', repo: 'web', sha: commit },
+      id: 'dpl_exact', name: 'web', team: { slug: 'team', id: 'team_id' }, gitSource: { type: 'github', org: 'example', repo: 'web', sha: commit },
       target: 'production', readyState: 'READY', readySubstate: 'PROMOTED', aliasAssigned: true, projectId: 'project'
     },
     alias: { alias: 'site.example.test', uid: 'alias_id', projectId: 'project', deploymentId: 'dpl_exact', deployment: { id: 'dpl_exact' } },
@@ -323,6 +323,7 @@ for (const [label, code, kind] of [['not containing the merge', 1, InvalidDeploy
 
 for (const [label, update] of [
   ['other team', f => { f.current.team = { slug: 'other' } }],
+  ['a different project owner', f => { f.project.accountId = 'team_other' }],
   ['other repository', f => { f.current.gitSource.repo = 'other' }],
   ['conflicting project', f => { f.current.project = { id: 'other' } }],
   ['other project', f => { f.current.projectId = 'other' }],
@@ -365,6 +366,10 @@ for (const identity of [undefined, projectIdentity]) {
     f.production.gitSource = { type: 'github', repoId: 1, sha: commit }
     useDomainSuccessor(f)
     f.statuses.push({ ...newest, id: 43, context: 'Vercel – admin', target_url: 'https://vercel.com/team/admin/failed', state: 'failure' })
+    if (identity) {
+      f.statuses.push({ ...newest, id: 44, target_url: 'https://vercel.com/other/web/failed', state: 'failure' })
+      f.statuses.unshift({ ...newest, id: 41, context: 'Vercel – web', state: 'pending', created_at: '2026-01-01T00:00:00Z' })
+    }
     const [item] = await f.verify()
     assert.deepEqual(item, {
       repository, reviewedCommit, pullRequestUrl, provider: 'vercel', label: 'Site', status: 'success',
@@ -379,8 +384,33 @@ for (const identity of [undefined, projectIdentity]) {
   })
 }
 
+for (const [label, state, kind] of [
+  ['failed', 'failure', InvalidDeployment],
+  ['pending', 'pending', PendingDeployment],
+  ['ambiguous successful', 'success', InvalidDeployment]
+]) {
+  test('a pinned project cannot use stale success after a newer ' + label + ' status under another Vercel context', async t => {
+    const f = fixture(t)
+    f.target.identity = projectIdentity
+    useDomainSuccessor(f)
+    f.statuses.push({ ...newest, id: 43, context: 'Vercel – web', state,
+      created_at: '2026-01-03T00:00:00Z', target_url: 'https://vercel.com/team/web/newer' })
+    await assert.rejects(f.verify(), kind)
+    f.alias.deploymentId = f.alias.deployment.id = f.production.id
+    await assert.rejects(f.verify(), kind)
+    f.target.url = productionTarget.url
+    await assert.rejects(f.verify(), kind)
+  })
+}
+
 for (const [label, update, kind = InvalidDeployment] of [
   ['an older success followed by failure', f => { f.statuses.push({ ...newest, id: 43, state: 'failure' }) }],
+  ['a conflicting state under the same status ID', f => { f.statuses.push({ ...newest, state: 'failure' }) }],
+  ['a failure with no ordering data', f => { f.statuses.push({ ...newest, id: 41, created_at: null, state: 'failure' }) }],
+  ['a newer Vercel status without a project URL', f => {
+    f.target.identity = projectIdentity
+    f.statuses.push({ ...newest, id: 43, context: 'Vercel – web', target_url: '' })
+  }],
   ['missing success status ID', f => { delete f.statuses[0].id }],
   ['a conflicting status creator', f => { f.statuses[0].creator = { login: 'other' } }],
   ['an older deployment timestamp', f => { f.current.createdAt = 1; f.production.createdAt = 2 }],
@@ -394,7 +424,12 @@ for (const [label, update, kind = InvalidDeployment] of [
   ['an original deployment from another repository', f => { f.production.gitSource.repo = 'other' }],
   ['an original deployment for another commit', f => { f.production.gitSource.sha = reviewedCommit }],
   ['an unpublished original deployment', f => { f.production.aliasAssigned = false }],
-  ['a conflicting team ID', f => { f.production.team.id = 'team_id'; f.current.team.id = 'other' }],
+  ['a project owned by another team', f => { f.current.team.id = f.production.team.id = 'team_other' }],
+  ['a conflicting current team ID', f => { f.current.team.id = 'other' }],
+  ['a conflicting original team ID', f => { f.production.team.id = 'other' }],
+  ['a missing project owner', f => { delete f.project.accountId }],
+  ['a missing original team ID', f => { delete f.production.team.id }],
+  ['a missing current team ID', f => { delete f.current.team.id }],
   ['a conflicting live repository ID', f => { f.current.gitSource.repoId = 2 }],
   ['a different live ID', f => { f.current.id = 'dpl_wrong' }],
   ['a previous deployment of the same commit', f => { f.current.gitSource.sha = commit }]

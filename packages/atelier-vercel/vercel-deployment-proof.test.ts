@@ -221,9 +221,9 @@ function customVercelFixture() {
     target_url: 'https://vercel.com/acmecorps-projects/trip-system-refactor/failed-refactor' })
   const input = { ...review(), deploymentTargets: [{ provider: 'vercel', label: 'Production website', url: 'https://www.example.com/' }] }
   const alias: Record<string, unknown> = { alias: 'www.example.com', deploymentId: f.vercel.id, projectId: 'prj_example', uid: 'alias_example', deployment: { id: f.vercel.id } }
-  const deployment: Record<string, unknown> = { ...f.vercel, projectId: 'prj_example' }
+  const deployment: Record<string, unknown> = { ...f.vercel, projectId: 'prj_example', team: { ...f.vercel.team, id: 'team_example' } }
   const current = { ...deployment, id: 'dpl_current', gitSource: { ...f.vercel.gitSource, sha: 'c'.repeat(40) } }
-  const project = { id: 'prj_example', name: f.vercel.name, targets: { production: { id: current.id } } }
+  const project = { id: 'prj_example', name: f.vercel.name, accountId: 'team_example', targets: { production: { id: current.id } } }
   const provider = vi.fn(async (url: string) => {
     if (url === 'https://api.vercel.com/v4/aliases/www.example.com?slug=acmecorps-projects') return { ok: true, status: 200, json: async () => structuredClone(alias) }
     if (url === 'https://api.vercel.com/v9/projects/prj_example?slug=acmecorps-projects') return { ok: true, status: 200, json: async () => structuredClone(project) }

@@ -64,8 +64,10 @@ target, with a published ready state. Generated hostname prefixes cannot prove
 project identity. GitHub-only historical Vercel receipts are insufficient for
 activation; obtain a fresh provider receipt during shadow verification. This
 direct lookup avoids scanning unrelated same-SHA deployments and shares the
-existing request/deadline limits. A newer same-context status with incomplete
-target identity holds verification instead of falling back to old success.
+existing request/deadline limits. Even with a pinned status context, the
+verifier checks the latest Vercel status for the same team and project across
+context names. A newer failure, pending attempt or ambiguous identity blocks
+an older success. Statuses for other identified projects are independent.
 
 When a successful status points to a missing deployment (404 or 410), a
 project-bound target can use the project's current production deployment.
@@ -82,7 +84,8 @@ If the alias has moved, the verifier looks up the project by the alias's
 project ID. Its production target must match the alias. The latest status for
 the selected project on the merge commit must be successful, and the original
 deployment must still be readable and published. Both deployments must have
-the same team, project ID and GitHub repository. The new deployment must be
+the same project ID and GitHub repository. Each deployment's team ID must
+match the project owner's account ID. The new deployment must be
 published to production at a descendant of the merge commit. The verifier
 reads the alias again after the Git check and retries if the binding changed.
 The receipt preserves the original status and deployment IDs, the live
