@@ -16,3 +16,9 @@ Create a private `extension-data/atelier-team-timeline/config.json` under the co
 ```
 
 Use an anchor at least one sprint before today. Active projects named like `Sprint 7 1201-1220` are ordered by number, starting in the anchor year. Include the previous, current and next two sprints when present. For other naming schemes supply an explicit `sprints` array of objects with gid, name, start and end (ISO dates). Optional projects add open backlog tasks unless lookupOnly is set. Team labels use the first matching project, then the parent’s memberships. Optional people is a list of assignee IDs. Only individually scheduled subtasks appear. Unrecorded work and missing estimates cannot be inferred.
+
+## Monthly metrics
+
+Place a private metrics.json beside config.json. The file contains title, pointsProjectId (a product backlog project ID) and metrics. Each metric has a lowercase id, name, unit, numeric target, note and optional integer or quarter flags. The reserved points and billing series read completed Asana Cost and AWS Cost Explorer USD UnblendedCost respectively. Use the existing project vault for AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY. The billing reference is configured in USD. A quarterly points goal is divided by three for its monthly guide. A quarterly count uses a running total within each quarter. Missing months break the line.
+
+Manual observations are kept in monthly-values.json in this extension's private data directory. The editor validates previous values before replacing a month field. It does not change external services. A missing observation is distinct from zero.

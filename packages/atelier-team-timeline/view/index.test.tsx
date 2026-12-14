@@ -60,3 +60,24 @@ it('separates review, development and potential work without counting parent or 
   change('')
   expect(screen.getByText('10 件 · Cost 20')).toBeTruthy()
 })
+it('keeps the timeline filter, shows gaps and records an explicit zero for the selected month',async()=>{
+  vi.stubGlobal('React',React)
+  const report={today:'2026-12-14',title:'Monthly',metrics:[{id:'checks',name:'Checks',target:1,unit:'件',integer:true}],values:{},points:[],billing:[]}
+  const call=vi.fn(async(path:string,input?:any)=>{
+    if(path.endsWith('.monthly'))return report
+    if(path.endsWith('.record'))return report.values={[input.month]:{checks:input.changes[0].value}}
+    return {tasks:[],sprints:[]}
+  })
+  await act(async()=>{render(<App host={{call:call as any,emit:vi.fn(),onState:cb=>{cb({active:true,params:{}});return ()=>{}}}}/>)})
+  fireEvent.change(screen.getByLabelText('工程投入'),{target:{value:'dev'}})
+  fireEvent.click(screen.getByText('每月 KPI'))
+  expect(await screen.findByText('尚無實績')).toBeTruthy()
+  fireEvent.change(screen.getByLabelText('檢視月份'),{target:{value:'2026-11'}})
+  fireEvent.click(screen.getByText('記錄實績'))
+  fireEvent.change(screen.getByRole('spinbutton'),{target:{value:'0'}})
+  fireEvent.click(screen.getByText('儲存'))
+  expect(await screen.findByText('0件')).toBeTruthy()
+  expect(call).toHaveBeenCalledWith('atelier-team-timeline.record',{month:'2026-11',changes:[{id:'checks',value:0,previous:null}]})
+  fireEvent.click(screen.getByText('團隊時間軸'))
+  expect((screen.getByLabelText('工程投入') as HTMLSelectElement).value).toBe('dev')
+})
