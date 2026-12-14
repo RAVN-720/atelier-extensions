@@ -1,6 +1,6 @@
 {
   "id": "atelier-team-timeline",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "engine": {
     "api": 2
   },
@@ -27,7 +27,9 @@
         "script": "./dist/timeline.js",
         "style": "./dist/timeline.css",
         "procedures": [
-          "atelier-team-timeline.read"
+          "atelier-team-timeline.read",
+          "atelier-team-timeline.monthly",
+          "atelier-team-timeline.record"
         ]
       }
     ]

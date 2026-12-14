@@ -1,6 +1,6 @@
 'use strict'
 const { readFile } = require('node:fs/promises')
-const { join } = require('node:path')
+const { join, dirname } = require('node:path')
 const { id, version } = require('./extension.json')
 const { discover } = require('./schedule.cjs')
 const { loadTimeline } = require('./data.cjs')
@@ -16,6 +16,8 @@ function register(host) {
     return loadTimeline({ ...config, sprints }, token)
   }
   host.hooks.handlers({
+    [id + '.record']: require('./metrics.cjs').recorder(host, dirname(path)),
+    [id + '.monthly']: require('./metrics.cjs').monthly(host, dirname(path)),
     [id + '.read']: async () => {
       if (!host.caller?.fromOwnView()) throw new ValidationError('只能從團隊時間軸讀取。')
       const today = new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Taipei'}).format(new Date())
