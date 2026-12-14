@@ -972,6 +972,11 @@ async function linkedRepository(entry, deps) {
   }
   return { common: entry.meta.common }
 }
+
+async function hasWorktreeRefs(path, deps) {
+  return (await deps.git(['for-each-ref', '--format=%(refname)', 'refs/worktree', 'refs/bisect', 'refs/rewritten'], path)) !== ''
+}
+
 /** Local Git reads only; the caller fetches `remote` first. Resolves to a
  * removal plan only when Git proves the whole worktree can be recreated from
  * its remote; otherwise to the first retain reason. */
@@ -992,7 +997,7 @@ async function localPlan(entry, walked, allowed, deps, common, strict) {
   if (blocking.length) return { reason: 'ignored-content', blocking }
   // Assume-unchanged and skip-worktree entries hide edits from git status.
   if ((await deps.git(['ls-files', '-v', '-z'], entry.path)).split('\0').some(line => /^[a-zS]/.test(line))) return { reason: 'hidden-index-flags' }
-  if ((await deps.git(['for-each-ref', '--format=%(refname)', 'refs/worktree', 'refs/bisect', 'refs/rewritten'], entry.path)).trim()) return { reason: 'worktree-refs' }
+  if (await hasWorktreeRefs(entry.path, deps)) return { reason: 'worktree-refs' }
   const head = (await deps.git(['rev-parse', '--verify', 'HEAD'], entry.path)).trim(), branch = (await deps.git(['rev-parse', '--abbrev-ref', 'HEAD'], entry.path)).trim()
   const label = branch === 'HEAD' ? '(no branch)' : branch
   // refs/stash is shared by all worktrees; a stash on this branch or HEAD belongs here.
@@ -1018,7 +1023,7 @@ async function proveReconstructible(entry, walked, allowed, deps, common, remote
       if ((await deps.git(['rev-parse', '--is-shallow-repository'], entry.path)).trim() !== 'false' ||
           (await deps.git(['rev-parse', '--verify', tracking], entry.path)).trim() !== tip) return { reason: 'remote-unverified' }
       await deps.git(['merge-base', '--is-ancestor', head, tip], entry.path)
-      return { ...plan, proof: 'remote-default', ref, tip }
+      return { ...plan, proof: 'remote-default', ref, tracking, tip }
     } catch (error) { return { reason: error.code === 1 || error.status === 1 ? 'not-merged' : 'remote-unverified' } }
   }
   const containing = (await deps.git(['for-each-ref', '--contains', head, '--format=%(refname)%09%(objectname)', 'refs/remotes'], entry.path)).split('\n').filter(Boolean).map(line => line.split('\t'))
@@ -1282,7 +1287,6 @@ function unchangedGroup(group, state, deps) {
 
 async function proveGroup(group, state, deps, device, current) {
   const plans = []
-  let index
   for (const peer of group.members) {
     const { remote } = state.peers.get(peer.key)
     if (!remote?.live) return { reason: 'remote-unverified' }
@@ -1291,13 +1295,26 @@ async function proveGroup(group, state, deps, device, current) {
     const plan = await proveReconstructible(peer, walk, () => !state.whole, deps, common, remote, true)
     if (plan.reason) return plan
     if (state.whole) {
-      index = await deps.git(['ls-files', '--stage', '-z'], peer.path)
+      const index = await deps.git(['ls-files', '--stage', '-z'], peer.path)
       plan.snapshot = trackedTree(peer, index, device, current)
       if (walk.targets.length || !plan.snapshot) return { reason: 'protected-content' }
     }
     plans.push(plan)
   }
-  return { plans, index, token: JSON.stringify(plans) }
+  return { plans, token: JSON.stringify(plans) }
+}
+
+// A shared branch can move without touching the linked HEAD file. Creating a
+// private ref under an existing directory can also leave the admin stamp intact.
+async function refsUnchanged(plans, deps, current) {
+  for (const { path, branch, head, tracking, tip } of plans) {
+    if (!current() || await hasWorktreeRefs(path, deps)) return false
+    const ref = 'refs/heads/' + branch
+    if ((await deps.git(['symbolic-ref', '-q', 'HEAD'], path)).trim() !== ref) return false
+    const ids = await deps.git(['rev-parse', '--revs-only', '--end-of-options', 'HEAD', ref, tracking], path)
+    if (ids !== [head, head, tip, ''].join('\n')) return false
+  }
+  return true
 }
 
 async function removeCheckout(plan, deps) {
@@ -1451,8 +1468,10 @@ async function pressurePass({ data, deps, repositories, manifest, report, result
         if (!reason) {
           if (!initial.intact() || !inventory.intact()) return stop('refresh-error', true)
           if (!canMutate() || !sample(false) || !canMutate()) return
-          if (!unchangedGroup(entry.group, state, deps) ||
-              (whole && trackedTree(entry, first.index, device, canMutate) !== first.plans[0].snapshot)) reason = 'changed-during-check'
+          const index = whole && await deps.git(['ls-files', '--stage', '-z'], entry.path)
+          if ((kind !== 'cache' && !await refsUnchanged(first.plans, deps, canMutate)) ||
+              !unchangedGroup(entry.group, state, deps) ||
+              (whole && trackedTree(entry, index, device, canMutate) !== first.plans[0].snapshot)) reason = 'changed-during-check'
           if (!canMutate()) return
           const { idleMs } = classifyWorktree({ owners: entry.owners, activityAt: record.activityAt, now: deps.now() })
           const { pressureIdleMs, finishedIdleMs, removeIdleMs } = WORKTREE_CACHES

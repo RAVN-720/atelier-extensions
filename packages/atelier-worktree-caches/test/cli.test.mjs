@@ -282,9 +282,23 @@ it('keeps legacy database calls ordinary and accepts a canceled task in a refres
 }, 15000)
 
 it.each(['local only', 'feature only', 'squash', 'moved default', 'no origin', 'two remotes', 'shallow', 'ambiguous default',
-  'mismatched tip', 'tracking drift', 'fetch timeout', '429', 'process during fetch', 'new HEAD', 'late ignored file', 'late empty directory', 'crossed seven days'])(
+  'mismatched tip', 'tracking drift', 'fetch timeout', '429', 'process during fetch', 'new HEAD', 'late ignored file', 'late empty directory',
+  'late branch', 'late webpack branch', 'late worktree ref', 'late tracking ref', 'crossed seven days'])(
   'requires current remote ancestry and stable local evidence for %s', async kind => {
-    const { realRepo, path, remote, owner } = mergedTree('reviewed', 25, [])
+    const { realRepo, path, remote, owner } = kind === 'late webpack branch' ? mergedTree('reviewed') : mergedTree('reviewed', 25, [])
+    const lateRef = {
+      'late branch': 'refs/heads/reviewed',
+      'late webpack branch': 'refs/heads/reviewed',
+      'late tracking ref': 'refs/remotes/origin/main',
+      'late worktree ref': 'refs/worktree/saved'
+    }[kind]
+    let unsent, before
+    if (lateRef) {
+      // Same tree, different commit. Neither the checkout nor its HEAD file changes.
+      sh(realRepo, 'commit', '--allow-empty', '-qm', 'Unsent')
+      unsent = sh(realRepo, 'rev-parse', 'HEAD').trim()
+      mkdirSync(join(adminOf(path), 'refs/worktree'), { recursive: true })
+    }
     const change = (dir, message) => { file(join(dir, 'src/page.js'), 'export default 200\n'); sh(dir, 'commit', '-qam', message) }
     if (['local only', 'feature only', 'squash', 'moved default'].includes(kind)) {
       change(path, 'Feature')
@@ -310,7 +324,10 @@ it.each(['local only', 'feature only', 'squash', 'moved default', 'no origin', '
       now: () => now,
       statfs: () => {
         if (proofs === 2 && !changed && kind.startsWith('late ')) {
-          if (kind === 'late ignored file') file(join(path, '.hooks/check'), 'save')
+          if (lateRef) {
+            before = snapshot(path)
+            sh(kind === 'late worktree ref' ? path : realRepo, 'update-ref', lateRef, unsent)
+          } else if (kind === 'late ignored file') file(join(path, '.hooks/check'), 'save')
           else mkdirSync(join(path, 'empty'))
           changed = true
         }
@@ -357,11 +374,21 @@ it.each(['local only', 'feature only', 'squash', 'moved default', 'no origin', '
     expect(sh(realRepo, 'worktree', 'list', '--porcelain')).toContain('worktree ' + path + '\n')
     if (kind === 'late ignored file') expect(readFileSync(join(path, '.hooks/check'), 'utf8')).toBe('save')
     if (kind === 'late empty directory') expect(readdirSync(join(path, 'empty'))).toEqual([])
-    if (kind === 'new HEAD') expect(sh(path, 'rev-parse', 'HEAD')).not.toBe(original)
+    if (lateRef) {
+      expect(snapshot(path)).toEqual(before)
+      expect(sh(path, 'rev-parse', '--verify', lateRef).trim()).toBe(unsent)
+      expect(sh(path, 'symbolic-ref', 'HEAD').trim()).toBe('refs/heads/reviewed')
+      expect(sh(path, 'rev-parse', 'HEAD').trim()).toBe(lateRef === 'refs/heads/reviewed' ? unsent : original.trim())
+      expect(domain(report).pressure).toMatchObject({ planned: 0, deleted: 0, allocatedBytes: 0 })
+      const { merged } = removal(report)
+      expect(merged).toMatchObject({ planned: 0, deleted: 0 })
+      expect(kind === 'late webpack branch' ? merged.cacheReasons : merged.reasons).toEqual({ 'changed-during-check': 1 })
+      expect(report.freedBytes).toBe(0)
+    } else if (kind === 'new HEAD') expect(sh(path, 'rev-parse', 'HEAD')).not.toBe(original)
     else expect(sh(path, 'rev-parse', 'HEAD')).toBe(original)
   }, 15000)
 
-it.each(['verified', 'missing', 'co-owned', 'dirty', 'locked', 'reopened', 'changed task', 'unmerged', 'new target', 'checkout'])(
+it.each(['verified', 'missing', 'co-owned', 'dirty', 'locked', 'reopened', 'changed task', 'unmerged', 'new target', 'late peer ref', 'checkout'])(
   'rechecks every submodule before processing a group with a %s third peer', async kind => {
     const checkout = kind === 'checkout'
     const { modules, trees, caches, sentinel } = supplyGroup(checkout ? 25 : 13, false, true)
@@ -385,8 +412,24 @@ it.each(['verified', 'missing', 'co-owned', 'dirty', 'locked', 'reopened', 'chan
     if (kind === 'locked') sh(modules[2], 'worktree', 'lock', last)
     if (kind === 'unmerged') sh(last, 'commit', '--allow-empty', '-qm', 'Unsent')
     for (const path of trees) idle(path, adminOf(path))
-    let refreshes = 0
+    let refreshes = 0, proofs = 0, saved
+    if (kind === 'late peer ref') mkdirSync(join(adminOf(last), 'refs/worktree'), { recursive: true })
+    const latePeer = {
+      git: async (args, cwd) => {
+        const output = gitRun(args, cwd)
+        if (args[0] === 'merge-base' && cwd === last) proofs++
+        return output
+      },
+      statfs: () => {
+        if (proofs === 2 && !saved) {
+          saved = sh(last, 'rev-parse', 'HEAD').trim()
+          sh(last, 'update-ref', 'refs/worktree/saved', saved)
+        }
+        return volume()
+      }
+    }
     const report = await pressureRun(false, {
+      ...(kind === 'late peer ref' ? latePeer : {}),
       refreshOwners: async () => {
         refreshes++
         const next = { ...structuredClone(owners), generatedAt: NOW }
@@ -396,6 +439,11 @@ it.each(['verified', 'missing', 'co-owned', 'dirty', 'locked', 'reopened', 'chan
         return next
       }
     })
+    if (kind === 'late peer ref') {
+      expect(saved).toBeTruthy()
+      expect(sh(last, 'rev-parse', '--verify', 'refs/worktree/saved').trim()).toBe(saved)
+      expect(removal(report).merged.cacheReasons).toEqual({ 'changed-during-check': 1 })
+    }
     if (['verified', 'reopened', 'changed task', 'new target'].includes(kind)) expect(refreshes).toBe(1)
     expect(existsSync(target)).toBe(kind !== 'verified')
     expect(domain(report).pressure.deleted).toBe(kind === 'verified' ? 1 : 0)
