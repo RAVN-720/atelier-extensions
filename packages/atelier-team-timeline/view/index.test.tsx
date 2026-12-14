@@ -40,3 +40,23 @@ it('counts out-of-window deadlines in the assigned sprint and opens large teams 
   expect(screen.getByText('到期 3/15')).toBeTruthy()
   expect(screen.getByRole('button',{name:/2026-03-15 截止/})).toBeTruthy()
 })
+it('separates review, development and potential work without counting parent or review estimates', async () => {
+  vi.stubGlobal('React', React)
+  const tasks = ['Developing','In Review','Ready for Review','Bugs','Estimation','Pending','Merged','Ready for QA','Developing','Developing','User Story'].map((section,i)=>({
+    gid:String(i), name:'Item '+i, section, assignee:{gid:'1',name:'Aster'}, sprints:['7'],
+    parentGid:i===0?'9':null, start:null, due:null, cost:2, estimate:null, completed:i===8, url:'', team:'Web'
+  }))
+  const call=vi.fn().mockResolvedValue({tasks,sprints:[{gid:'7',name:'Sprint 7',start:'2026-01-01',end:'2026-01-14'}]})
+  await act(async()=>{render(<App host={{call,emit:vi.fn(),onState:cb=>{cb({active:true,params:{}});return ()=>{}}}}/>)})
+  const change=(value:string)=>fireEvent.change(screen.getByLabelText('工程投入'),{target:{value}})
+  change('engineering')
+  expect(screen.getByText('3 件 · 審查 2 · Cost 2')).toBeTruthy()
+  change('review')
+  expect(screen.getByText('2 件 · 審查 2')).toBeTruthy()
+  change('dev')
+  expect(screen.getByText('1 件 · Cost 2')).toBeTruthy()
+  change('potential')
+  expect(screen.getByText('2 件 · Cost 4')).toBeTruthy()
+  change('')
+  expect(screen.getByText('10 件 · Cost 20')).toBeTruthy()
+})
