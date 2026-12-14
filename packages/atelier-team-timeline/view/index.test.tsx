@@ -26,3 +26,17 @@ it('keeps task controls through failures and refreshes in place', async () => {
   fireEvent.click(screen.getByText('全部收合'))
   expect(screen.queryByRole('button',{name:/Prepare report/})).toBeNull()
 })
+it('counts out-of-window deadlines in the assigned sprint and opens large teams in summary', async () => {
+  vi.stubGlobal('React', React)
+  const tasks = Array.from({length:5}, (_,i) => ({
+    gid:String(i), name:'Write notes', assignee:{gid:String(i),name:'Person '+i}, sprints:['7'],
+    start:null, due:'2026-03-15', cost:3, estimate:null, section:'', completed:false, url:'', team:'Web'
+  }))
+  const call=vi.fn().mockResolvedValue({ tasks, sprints:[{gid:'7',name:'Sprint 7',start:'2026-01-01',end:'2026-01-14'}] })
+  await act(async()=>{render(<App host={{call,emit:vi.fn(),onState:cb=>{cb({active:true,params:{}});return ()=>{}}}}/>)})
+  expect(screen.getAllByText('1 件 · Cost 3')).toHaveLength(5)
+  expect(screen.queryByText('Write notes')).toBeNull()
+  fireEvent.click(screen.getByText('Person 1'))
+  expect(screen.getByText('到期 3/15')).toBeTruthy()
+  expect(screen.getByRole('button',{name:/2026-03-15 截止/})).toBeTruthy()
+})

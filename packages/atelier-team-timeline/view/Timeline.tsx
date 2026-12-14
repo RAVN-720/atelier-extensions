@@ -37,13 +37,14 @@ function place(task: Task, sprints: Sprint[]) {
   const sprint = sprints.filter(s => task.sprints.includes(s.gid)).at(-1)
     ?? sprints.find(s => date && s.start <= date && date <= s.end)
   const range = task.start && task.due && task.start <= task.due
-  const kind = range ? 'range' : date ? 'marker' : sprint ? 'sprint' : 'backlog'
-  const start = range ? task.start : date || sprint?.start
-  const end = date || sprint?.end
-  const when = range ? `${start} – ${end}` : task.due ? `${task.due} 截止` : task.start ? `${task.start} 開始` : sprint ? '日期未定' : '未排程'
+  const outside = Boolean(sprint && date && (date < sprints[0].start || (range ? task.start! : date) > sprints.at(-1)!.end))
+  const kind = outside ? 'sprint' : range ? 'range' : date ? 'marker' : sprint ? 'sprint' : 'backlog'
+  const start = outside ? sprint?.start : range ? task.start : date || sprint?.start
+  const end = outside ? sprint?.end : date || sprint?.end
+  const when = range ? `${task.start} – ${task.due}` : task.due ? `${task.due} 截止` : task.start ? `${task.start} 開始` : sprint ? '日期未定' : '未排程'
   const tip = [task.name, [person(task), teamName(task), task.section, task.completed && '已完成'].filter(Boolean).join(' · '),
     sprints.filter(s => task.sprints.includes(s.gid)).map(s => s.name).join(' → '), when, effort([task])].filter(Boolean).join('\n')
-  return { task, sprint, kind, tip, when, from: start ? day(start) : NaN, to: end ? day(end) + 1 : NaN }
+  return { task, sprint, kind, tip, when, outside, from: start ? day(start) : NaN, to: end ? day(end) + 1 : NaN }
 }
 type Entry = ReturnType<typeof place>
 
@@ -75,7 +76,10 @@ export default function Timeline({ sprints: input, tasks, open }: Props) {
   const [carry, setCarry] = useState(false)
   const [unassigned, setUnassigned] = useState(false)
   const [list, setList] = useState(false)
-  const [folded, setFolded] = useState<Set<string>>(new Set())
+  const [folded, setFolded] = useState<Set<string>>(() => {
+    const ids = new Set(tasks.map(t => t.assignee?.gid || ''))
+    return ids.size > 4 ? ids : new Set<string>()
+  })
   const [zoom, setZoom] = useState(1)
   const [width, setWidth] = useState(0)
   const chart = useRef<HTMLDivElement>(null)
@@ -198,7 +202,7 @@ export default function Timeline({ sprints: input, tasks, open }: Props) {
                   const summary = `${active.length} 件 · ${effort(active)}`
                   return <span className="team-effort" key={s.gid} title={summary} style={{ left:x(day(s.start))+4, width:(day(s.end)+1-day(s.start))*px-8 }}>{summary}</span>
                 })}
-                {!closed && pills.map(({task, kind, tip, left, row, bar, reach, reverse}) =>
+                {!closed && pills.map(({task, kind, tip, outside, left, row, bar, reach, reverse}) =>
                   <div key={task.gid} className="projects-slot" style={{ left, top:46+34*row, width:reach }}>
                     <div className="projects-pill" data-status={tone(task)} data-kind={kind} data-reverse={reverse || undefined} data-label={bar < reach ? 'overflow' : 'inside'}
                       style={css({'--bar-w':bar+'px','--pill-x':left+'px','--shift-max':Math.max(0,bar-400)+'px'})}>
@@ -206,6 +210,7 @@ export default function Timeline({ sprints: input, tasks, open }: Props) {
                       <button className="projects-pill-main" title={tip} aria-label={tip} onClick={() => open(task.url)}>
                         <span className="projects-pill-label">
                           <span className="projects-pill-glyph">{task.completed ? <Check/> : kind === 'marker' ? <Diamond/> : <CalendarDays/>}</span>
+                          {outside && <small>{task.due ? '到期' : '開始'} {dateLabel(day((task.due || task.start)!))}</small>}
                           <strong>{teamName(task)}</strong>
                           {task.sprints.length > 1 && <small>跨 Sprint</small>}
                           <span className="projects-pill-title">{task.completed ? <s>{task.name}</s> : task.name}</span>
@@ -219,6 +224,6 @@ export default function Timeline({ sprints: input, tasks, open }: Props) {
         </div>
       </div>}
     </div>
-    {!list && <div className="team-key"><span><i/>僅排 Sprint</span><span><Diamond size={12}/>單一日期</span>工作量只計未完成任務，跨 Sprint 只計入最後一個 Sprint。</div>}
+    {!list && <div className="team-key"><span><i/>依 Sprint 顯示</span><span><Diamond size={12}/>單一日期</span>工作量只計未完成任務，跨 Sprint 只計入最後一個 Sprint。</div>}
   </div>
 }
