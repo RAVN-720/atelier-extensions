@@ -85,6 +85,12 @@ export function startAtLabel(startAt: number, now: number): string {
  */
 
 export const DAY_MS = 24 * 60 * 60_000
+// Far-future holds (for example year 9999) are valid schedules. Keep the
+// actual dates for sorting and details, but never build a calendar to them.
+const horizon = (now: number) => now + 5 * 366 * DAY_MS
+export function chartTime(time: number, range: { from: number; to: number }) {
+  return Math.min(range.to, Math.max(range.from, time))
+}
 
 /**
  * Priority order: a done task is done; otherwise what stops it beats what moves it.
@@ -210,7 +216,7 @@ export function buildTimeline({ projects, tasks, items, now }: { projects: Proje
     if (!task.children.length) return
     task.tally = { done: task.children.filter(child => child.status === 'done').length, total: task.children.length }
     task.start = Math.min(task.start, ...task.children.map(child => child.start))
-    task.end = Math.max(task.end, ...task.children.map(child => child.end))
+    task.end = Math.max(task.end, ...task.children.map(child => child.end).filter(end => end <= horizon(now)))
     if (task.status !== 'done') task.progress = mean(task.children.map(child => child.progress))
   }
   roots.forEach(settle)
@@ -442,12 +448,14 @@ export interface Ticks {
 
 /** The scale for a day width: days from 36px a day, weeks while a week keeps 44px, months below that. */
 export function timeTicks(range: { from: number; to: number }, dayPx: number): Ticks {
+  // Bound iteration independently of chartRange, including direct callers.
+  const until = Math.min(range.to, range.from + 8 * 366 * DAY_MS)
   const unit: TickUnit = dayPx >= 36 ? 'day' : dayPx * 7 >= 44 ? 'week' : 'month'
   const ticks: Ticks['ticks'] = [], groups: Ticks['groups'] = []
   const md = (time: number) => { const date = new Date(time); return `${date.getMonth() + 1}/${date.getDate()}` }
   if (unit === 'month') {
     // Ticks only on real month starts; the year label starts at the left edge.
-    for (const date = new Date(range.from); date.getTime() < range.to; date.setMonth(date.getMonth() + 1, 1)) {
+    for (const date = new Date(range.from); date.getTime() < until; date.setMonth(date.getMonth() + 1, 1)) {
       const start = new Date(date.getFullYear(), date.getMonth(), 1).getTime()
       if (start >= range.from) ticks.push({ time: start, label: `${date.getMonth() + 1}月` })
       if (date.getMonth() === 0 || !groups.length) groups.push({ time: Math.max(range.from, start), label: `${date.getFullYear()}年` })
@@ -455,8 +463,8 @@ export function timeTicks(range: { from: number; to: number }, dayPx: number): T
     return { unit, ticks, groups }
   }
   const step = unit === 'day' ? 1 : 7
-  for (let date = new Date(range.from); date.getTime() < range.to; date = new Date(date.getFullYear(), date.getMonth(), date.getDate() + step)) ticks.push({ time: date.getTime(), label: md(date.getTime()) })
-  for (const date = new Date(range.from); date.getTime() < range.to; date.setMonth(date.getMonth() + 1, 1)) {
+  for (let date = new Date(range.from); date.getTime() < until; date = new Date(date.getFullYear(), date.getMonth(), date.getDate() + step)) ticks.push({ time: date.getTime(), label: md(date.getTime()) })
+  for (const date = new Date(range.from); date.getTime() < until; date.setMonth(date.getMonth() + 1, 1)) {
     groups.push({ time: Math.max(range.from, new Date(date.getFullYear(), date.getMonth(), 1).getTime()), label: `${date.getMonth() + 1}月` })
   }
   return { unit, ticks, groups }
@@ -478,7 +486,8 @@ export function weekStart(time: number): number {
  */
 export function chartRange(projects: TimelineProject[], now: number, { withMinor = true, minDays = 0 }: { withMinor?: boolean; minDays?: number } = {}): { from: number; to: number } {
   const all = projects.flatMap(project => flatTasks(project.tasks.filter(task => withMinor || !task.minor)))
+  minDays = Math.min(minDays, 5 * 366)
   const earliest = Math.max(now - 365 * DAY_MS, Math.min(now - 14 * DAY_MS, now - minDays * 0.4 * DAY_MS, ...all.map(task => task.start)))
-  const latest = Math.max(now + 42 * DAY_MS, now + minDays * 0.6 * DAY_MS, ...all.map(task => task.end))
+  const latest = Math.max(now + 42 * DAY_MS, now + minDays * 0.6 * DAY_MS, ...all.flatMap(task => [task.start, task.end]).filter(time => time <= horizon(now)))
   return { from: weekStart(earliest), to: weekStart(latest) + 7 * DAY_MS }
 }

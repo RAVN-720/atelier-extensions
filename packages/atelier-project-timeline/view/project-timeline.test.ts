@@ -170,3 +170,19 @@ it('widens to the view when zoomed out, today two-fifths in, and leaves minor ta
   expect(chartRange(projects, NOW).from).toBe(weekStart(NOW - 90 * DAY_MS))
   expect(chartRange(projects, NOW, { withMinor: false }).from).toBe(weekStart(NOW - 14 * DAY_MS))
 })
+
+it('keeps distant holds and deadlines without extending a parent or rendering millennia', () => {
+  const far = new Date(9999, 0, 1).getTime()
+  const projects = buildTimeline({projects:[project('p')], items:[], now:NOW, tasks:[
+    task('parent'), task('child',{startAt:far, parentTaskId:'parent'}), task('later',{dueDate:'9999-12-31'})
+  ]})
+  const parent = projects[0].tasks[0]
+  expect(parent.children[0]).toMatchObject({start:far, heldUntil:far, status:'scheduled'})
+  expect(parent.end).toBe(NOW + 7 * DAY_MS)
+  const range = chartRange(projects,NOW)
+  expect(range.to).toBe(weekStart(NOW + 42 * DAY_MS) + 7 * DAY_MS)
+  for (const px of [2,16,96]) {
+    expect(timeTicks(range,px).ticks.length).toBeLessThan(80)
+    expect(timeTicks({...range,to:far},px).ticks.length).toBeLessThan(3000)
+  }
+})
