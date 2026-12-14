@@ -39,8 +39,12 @@ function ownerLocation(path) {
   for (;;) {
     try {
       const ancestor = realpathSync(current)
-      return { ancestor, resolved: join(ancestor, relative(current, path)) }
-    } catch (error) { if (!missing(error) || current === dirname(current)) throw error }
+      return { prefix: current, ancestor, resolved: join(ancestor, relative(current, path)) }
+    } catch (error) {
+      if (error.code !== 'ENOENT' || current === dirname(current)) throw error
+      // A dangling link has no trustworthy physical boundary.
+      if (lexicalExists(current)) throw error
+    }
     current = dirname(current)
   }
 }
@@ -200,107 +204,284 @@ function git(args, cwd, { timeout = 30000 } = {}) {
   })
 }
 function porcelain(stdout) {
-  const records = []; let current
-  for (const field of stdout.split('\0')) {
-    if (!field) { current = undefined; continue }
-    if (field.startsWith('worktree ')) { current = { path: field.slice(9) }; records.push(current) }
-    else if (current) current[field.split(' ')[0]] = true
-  }
-  return records
+  const invalid = () => { throw new Error('Invalid worktree registration') }
+  if (typeof stdout !== 'string' || !stdout.endsWith('\0\0') || stdout.includes('\ufffd')) invalid()
+  return stdout.slice(0, -2).split('\0\0').map(block => {
+    const [first, ...fields] = block.split('\0')
+    const path = first.slice(9)
+    if (!first.startsWith('worktree ') || !absolute(path) || resolve(path) !== path) invalid()
+    const record = { path }
+    for (const field of fields) {
+      const name = field.split(' ')[0]
+      if (!/^(HEAD (?:[0-9a-f]{40}|[0-9a-f]{64})|branch refs\/.+|detached|bare|(?:locked|prunable)(?: .*)?)$/s.test(field) || record[name]) invalid()
+      record[name] = true
+    }
+    if (record.bare ? record.HEAD || record.branch || record.detached : !record.HEAD || !!record.branch === !!record.detached) invalid()
+    return record
+  })
 }
+
+function metadataLine(path) {
+  const stamp = s => [s.dev, s.ino, s.size, s.mtimeNs, s.ctimeNs].join(':')
+  const before = lstatSync(path, { bigint: true })
+  if (!regularFile(before) || before.size > READ_LIMIT) throw new Error('Invalid metadata')
+  const fd = openProof(path, proofFlags.O_RDONLY | proofFlags.O_NOFOLLOW | proofFlags.O_NONBLOCK)
+  try {
+    const token = stamp(before)
+    const bytes = Buffer.alloc(Number(before.size) + 1)
+    if (stamp(proofStat(fd, { bigint: true })) !== token || readProof(fd, bytes) !== bytes.length - 1 ||
+        stamp(proofStat(fd, { bigint: true })) !== token || stamp(lstatSync(path, { bigint: true })) !== token) throw new Error('Unstable metadata')
+    const value = bytes.toString('utf8', 0, bytes.length - 1).replace(/\r?\n$/, '')
+    if (!value || /[\r\n\0\ufffd]/.test(value)) throw new Error('Invalid metadata line')
+    return { value, token }
+  } finally { closeProof(fd) }
+}
+
+function directoryKey(path) {
+  if (!realDir(lstatSync(path)) || realpathSync(path) !== path) throw new Error('Invalid repository directory')
+  return identity(path)
+}
+
+// Only ENOENT below a real, stable ancestor proves absence. Never follow a
+// symlink or fold a non-directory, permission error or loop into this case.
+function missingBoundary(path) {
+  const { ancestor, resolved } = ownerLocation(path)
+  if (resolved !== path || ancestor === path) throw new Error('Uncertain missing repository')
+  const key = directoryKey(ancestor)
+  try { lstatSync(path) } catch (error) {
+    if (error.code === 'ENOENT' && directoryKey(ancestor) === key) return [ancestor, key, relative(ancestor, path)]
+    throw error
+  }
+  throw new Error('Repository appeared')
+}
+
+// Git resolves each path component before applying '..'. A lexical
+// normalization alone could skip a symlink or a non-directory.
+function metadataPath(base, value) {
+  let current = isAbsolute(value) ? sep : base
+  for (const part of value.split(sep)) {
+    if (part === '..') directoryKey(current)
+    current = resolve(current, part)
+  }
+  return current
+}
+
+function checkout(path) {
+  const key = directoryKey(path), pointer = join(path, '.git')
+  const observe = (kind, admin, common, evidence) => {
+    if (directoryKey(path) !== key) throw new Error('Checkout changed')
+    return { key, kind, admin, common, token: JSON.stringify([key, kind, admin, common, ...evidence]) }
+  }
+  if (realDir(lstatSync(pointer))) return observe('main-checkout', pointer, pointer, [directoryKey(pointer)])
+  const line = metadataLine(pointer)
+  const match = /^gitdir: (.+)$/.exec(line.value)
+  if (!match) throw new Error('Invalid repository pointer')
+  const admin = metadataPath(path, match[1])
+  const common = dirname(dirname(admin)), linkedShape = basename(dirname(admin)) === 'worktrees'
+  let adminKey
+  try { adminKey = directoryKey(admin) } catch (error) {
+    if (error.code !== 'ENOENT') throw error
+    const absent = linkedShape ? common : admin
+    return observe(linkedShape ? 'stale-gitdir' : 'missing-admin', admin, absent, [line.token, missingBoundary(absent)])
+  }
+  const shared = join(admin, 'commondir'), back = join(admin, 'gitdir')
+  if (!lexicalExists(shared)) {
+    if (linkedShape || lexicalExists(back) || !regularFile(lstatSync(join(admin, 'HEAD'))) ||
+        !realDir(lstatSync(join(admin, 'objects'))) || !realDir(lstatSync(join(admin, 'refs')))) throw new Error('Missing common directory')
+    return observe('main-checkout', admin, admin, [line.token, adminKey])
+  }
+  const commonLine = metadataLine(shared), backLine = metadataLine(back)
+  if (!linkedShape || metadataPath(admin, commonLine.value) !== common || metadataPath(admin, backLine.value) !== pointer) throw new Error('Conflicting repository pointer')
+  return observe('linked', admin, common, [line.token, adminKey, directoryKey(common), commonLine.token, backLine.token])
+}
+
 async function discover(manifest, deps) {
-  const candidates = new Map(), main = new Set(), repos = new Map(), discoveryErrors = [], failedRoots = []
+  const candidates = new Map(), main = new Set(), repos = new Set(), discoveryErrors = [], failedRoots = []
+  const unresolved = [], repositoryRoots = new Map(), mains = new Map(), boundaries = new Map()
+  const declared = new Set(), aliases = new Map()
+  // A path that is absent today can become an alias of any checkout.
+  // Index the deepest existing prefix once and probe the first missing
+  // component. Even a link with a still-missing descendant changes ownership.
+  const anchors = new Map()
+  const locate = (path, active = false) => {
+    const location = ownerLocation(path)
+    const { prefix, ancestor, resolved } = location
+    if (active || resolved !== ancestor) {
+      const key = identity(ancestor)
+      if (!anchors.has(prefix)) anchors.set(prefix, { ancestor, key, missing: new Set() })
+      const anchor = anchors.get(prefix)
+      if (anchor.ancestor !== ancestor || anchor.key !== key) throw new Error('Changed ownership boundary')
+      if (resolved !== ancestor) anchor.missing.add(join(ancestor, relative(ancestor, resolved).split(sep)[0]))
+    }
+    return location
+  }
+  let unbounded = false
+  const fail = (path, error, fatal = false) => {
+    unbounded ||= fatal
+    if (failedRoots.includes(path)) return
+    failedRoots.push(path)
+    discoveryErrors.push({ name: path, error: errorText(error) })
+  }
   const add = (typedPath, source, locked = false, repo) => {
-    if (!lexicalExists(typedPath)) return
-    const path = canonical(typedPath), key = identity(path)
-    const prior = candidates.get(key)
-    const entry = prior || { path, typedPath, key, aliases: new Set(), registrations: new Set(), sources: new Set(), locked }
+    const path = realpathSync(typedPath), key = directoryKey(path)
+    let entry = candidates.get(key)
+    if (!entry) {
+      entry = { path, key, aliases: new Set([path]), registrations: new Map(), sources: new Set(), locked }
+      candidates.set(key, entry)
+      try {
+        entry.meta = checkout(path)
+        const { kind } = entry.meta
+        if (kind === 'main-checkout') main.add(key)
+        if (kind === 'stale-gitdir' || kind === 'missing-admin') boundaries.set(path, entry)
+      } catch (error) {
+        fail(path, error, true)
+      }
+    }
     entry.aliases.add(typedPath)
-    if (repo) entry.registrations.add(repo)
+    if (repo) {
+      if (!entry.registrations.has(repo)) entry.registrations.set(repo, new Set())
+      entry.registrations.get(repo).add(typedPath)
+      if (typedPath !== path) aliases.set(typedPath, path)
+    }
     entry.sources.add(source)
     entry.locked ||= locked
-    candidates.set(key, entry)
+    return entry
+  }
+  const repository = typed => {
+    const entry = add(typed, 'repository')
+    repos.add(entry.path)
+    if (entry.meta?.kind === 'main-checkout') {
+      const prior = mains.get(entry.meta.common)
+      if (prior && prior !== entry.path) fail(entry.path, new Error('Conflicting main checkouts'), true)
+      mains.set(entry.meta.common, entry.path)
+    }
   }
   for (const root of manifest.repositories) {
-    if (!lexicalExists(root) || !realDir(lstatSync(canonical(root)))) continue
-    main.add(identity(canonical(root)))
-    if (lexicalExists(join(root, '.git'))) repos.set(identity(canonical(root)), canonical(root))
+    const { ancestor, resolved } = locate(root)
+    if (ancestor !== resolved) { fail(root, new Error('Missing repository')); continue }
+    directoryKey(resolved)
+    if (resolved !== root) aliases.set(root, resolved)
+    declared.add(resolved)
+    main.add(identity(resolved))
+    if (lexicalExists(join(root, '.git'))) repository(root)
     for (const child of readdirSync(root)) {
       const path = join(root, child)
-      if (realDir(lstatSync(path)) && lexicalExists(join(path, '.git'))) repos.set(identity(canonical(path)), canonical(path))
+      if (realDir(lstatSync(path)) && lexicalExists(join(path, '.git'))) repository(path)
     }
   }
-  // When the parent itself is declared, a direct linked checkout may be
-  // discovered before its module's main. Resolve both through the common dir.
-  const mains = new Map()
-  const commonOf = repo => {
-    const pointer = join(repo, '.git')
-    if (realDir(lstatSync(pointer))) return pointer
-    if (!regularFile(lstatSync(pointer))) throw new Error('Invalid repository pointer')
-    const match = /^gitdir: ([^\r\n]+)\n?$/.exec(readFileSync(pointer, 'utf8'))
-    if (!match) throw new Error('Invalid repository pointer')
-    return realpathSync(resolve(repo, match[1]))
-  }
-  for (const repo of repos.values()) {
+  for (const repo of repos) {
+    const entry = candidates.get(identity(repo)), meta = entry.meta
+    if (!meta || meta.kind === 'stale-gitdir' || meta.kind === 'missing-admin') {
+      repositoryRoots.set(entry.key, repo)
+      continue
+    }
     try {
-      const admin = commonOf(repo)
-      if (!lexicalExists(join(admin, 'commondir'))) mains.set(admin, repo)
-    } catch { /* Record the local failure during discovery below. */ }
-  }
-  const unresolved = []
-  const repositoryRoots = new Map()
-  for (const repo of repos.values()) {
-    try {
-      const raw = await deps.git(['worktree', 'list', '--porcelain', '-z'], repo)
-      if (!raw.endsWith('\0\0') || raw.includes('\ufffd')) throw new Error('Incomplete worktree registration')
-      const records = porcelain(raw)
-      if (!records.length || !absolute(records[0].path)) throw new Error('Unknown git worktree registration')
-      const admin = commonOf(repo)
-      const linked = join(admin, 'commondir')
-      const common = lexicalExists(linked) ? realpathSync(resolve(admin, readFileSync(linked, 'utf8').trim())) : admin
-      const root = mains.get(common) ?? canonical(records[0].path)
+      const records = porcelain(await deps.git(['worktree', 'list', '--porcelain', '-z'], repo))
+      const root = mains.get(meta.common) ?? realpathSync(records[0].path)
+      const first = realpathSync(records[0].path)
+      if ((first !== root && first !== meta.common) || records[0].prunable) throw new Error('Conflicting main registration')
+      if (first !== meta.common) {
+        const primary = checkout(root)
+        if (primary.kind !== 'main-checkout' || primary.common !== meta.common) throw new Error('Unknown main registration')
+      }
+      if (meta.kind === 'linked' && !records.slice(1).some(r => !r.prunable && canonical(r.path) === repo)) {
+        throw new Error('Missing checkout registration')
+      }
+      if (checkout(repo).token !== meta.token) throw new Error('Changed repository')
+      if (root !== meta.common) add(root, 'primary')
       main.add(identity(root))
       repositoryRoots.set(identity(root), root)
+      const listed = new Set()
       for (const record of records.slice(1)) {
-        if (!absolute(record.path)) throw new Error('Invalid worktree path')
-        if (record.prunable || record.bare || !lexicalExists(record.path)) unresolved.push({ path: record.path, root })
-        else add(record.path, 'registered', !!record.locked, root)
+        const { path } = record
+        if (record.prunable || record.bare || !lexicalExists(path)) unresolved.push({ path, root })
+        else {
+          const linked = add(path, 'registered', !!record.locked, root)
+          if (listed.has(linked.key) || linked.meta?.common !== meta.common || linked.meta.kind !== 'linked') linked.conflict = true
+          listed.add(linked.key)
+        }
       }
     } catch (error) {
-      // One stale project checkout must not disable cleanup of every other
-      // project. Its subtree stays protected; independently discovered linked
-      // worktrees must still pass their own metadata and git guards.
-      repositoryRoots.set(identity(repo), repo)
-      main.add(identity(repo))
-      failedRoots.push(repo); discoveryErrors.push({ name: repo, error: errorText(error) })
+      repositoryRoots.set(entry.key, repo)
+      main.add(entry.key)
+      fail(repo, error)
+      // Retain aliases even when Git did not return a usable list. If any
+      // administrative record cannot be bounded, no independent work is safe.
+      const folder = join(meta.common, 'worktrees')
+      if (lexicalExists(folder)) {
+        directoryKey(folder)
+        for (const name of readdirSync(folder)) {
+          const admin = join(folder, name)
+          directoryKey(admin)
+          const back = metadataPath(admin, metadataLine(join(admin, 'gitdir')).value)
+          if (basename(back) !== '.git') throw new Error('Unknown registration boundary')
+          unresolved.push({ path: dirname(back), root: repo })
+        }
+      }
     }
   }
-  const roots = new Set([join(manifest.home, 'atelier-worktrees'), join(manifest.home, 'worktrees'), join(manifest.home, 'atelier-work')])
-  for (const repo of repos.values()) { roots.add(join(repo, '.worktrees')); roots.add(join(dirname(repo), `${basename(repo)}-worktrees`)) }
-  const atelierWork = join(manifest.home, 'atelier-work')
-  if (lexicalExists(atelierWork) && realDir(lstatSync(atelierWork))) for (const child of readdirSync(atelierWork)) {
-    const path = join(atelierWork, child)
-    if (realDir(lstatSync(path)) && main.has(identity(canonical(path)))) roots.add(path)
-  }
+  const fixed = ['atelier-work', 'worktrees', 'atelier-worktrees'].map(name => join(manifest.home, name))
+  const roots = new Set(fixed)
+  for (const repo of repos) { roots.add(join(repo, '.worktrees')); roots.add(repo + '-worktrees') }
   for (const root of roots) {
     if (!lexicalExists(root)) continue
-    const resolved = canonical(root)
-    if (!realDir(lstatSync(resolved))) continue
+    const resolved = realpathSync(root)
+    directoryKey(resolved)
     for (const child of readdirSync(resolved)) {
-      const path = join(resolved, child), dotgit = join(path, '.git')
-      if (realDir(lstatSync(path)) && lexicalExists(dotgit) && lstatSync(dotgit).isFile()) add(path, 'root')
+      const path = join(root, child), stat = lstatSync(path)
+      if (stat.isSymbolicLink()) { aliases.set(path, realpathSync(path)); continue }
+      if (!realDir(stat)) continue
+      if (lexicalExists(join(path, '.git'))) add(path, 'root')
+      if (root === fixed[0] && main.has(identity(path))) roots.add(path)
     }
   }
   for (const owner of manifest.owned) if (lexicalExists(join(owner.path, '.git'))) add(owner.path, 'owned')
-  bindPeers(manifest, candidates, repositoryRoots, main, failedRoots, unresolved, [join(manifest.home, 'atelier-work'), join(manifest.home, 'worktrees'), join(manifest.home, 'atelier-worktrees')])
-  return { byIdentity: candidates, candidates: [...candidates.values()].sort((a, b) => a.path.localeCompare(b.path)), main, discoveryErrors, failedRoots }
+  const stale = new Set()
+  const excluded = excludedPaths(manifest)
+  for (const entry of boundaries.values()) {
+    const { path, meta } = entry
+    // An owner-only link and its missing common repository may both be
+    // contained in the same protected output tree. Index its aliases too.
+    const enclosed = excluded.some(root => inside(path, root) && inside(meta.common, root) &&
+      lexicalExists(root) && directoryKey(root))
+    const bounded = !declared.has(path) && (enclosed || declared.has(dirname(path)) || entry.registrations.size ||
+      [...repos].some(root => protectedInside(path, root) || protectedInside(path, root + '-worktrees')))
+    if (!bounded || meta.kind !== 'stale-gitdir') fail(path, new Error('Missing Git directory'), !bounded)
+    else { stale.add(entry); failedRoots.push(path) }
+  }
+  // Validate every observation again after asynchronous enumeration. Later
+  // checks touch only missing boundaries and the current group's dependencies.
+  const intact = () => {
+    for (const [prefix, { ancestor, key, missing }] of anchors) {
+      if (realpathSync(prefix) !== ancestor || identity(ancestor) !== key) return false
+      for (const path of missing) if (lstatSync(path, { throwIfNoEntry: false })) return false
+    }
+    for (const [alias, resolved] of aliases) if (realpathSync(alias) !== resolved) return false
+    for (const entry of boundaries.values()) {
+      if (checkout(entry.path).token !== entry.meta.token || [...entry.aliases].some(alias => realpathSync(alias) !== entry.path)) return false
+    }
+    return true
+  }
+  for (const entry of candidates.values()) {
+    if (entry.meta && checkout(entry.path).token !== entry.meta.token) fail(entry.path, new Error('Changed checkout'), true)
+  }
+  bindPeers(manifest, candidates, repositoryRoots, main, failedRoots, unresolved, fixed, aliases, locate)
+  const list = [...candidates.values()].sort((a, b) => Number(a.excluded) - Number(b.excluded) || a.path.localeCompare(b.path))
+  const exclusions = {}
+  for (const entry of list) {
+    entry.exclusion = stale.has(entry) ? 'stale-gitdir' : entry.meta?.kind === 'main-checkout' ? 'main-checkout' :
+      entry.excluded || entry.failed || entry.locked || entry.group.unsafe ? 'protected-group' : null
+    if (entry.exclusion) increment(exclusions, entry.exclusion)
+  }
+  return { byIdentity: candidates, candidates: list, discoveryErrors, exclusions, unbounded, intact,
+    boundary: JSON.stringify([...boundaries.values()].map(e => [e.path, e.meta.token, [...e.aliases].sort()]).sort()) }
 }
 // The inventory is a veto index. Only an actual ancestor identity can confer
 // ownership. Missing descendants and uncertain registrations may only retain.
-function bindPeers(manifest, candidates, repos, main, failedRoots, unresolved, roots) {
+function bindPeers(manifest, candidates, repos, main, failedRoots, unresolved, roots, links, locate) {
   const broad = new Set([manifest.home, ...roots].map(canonical))
   const projects = new Map(), groups = new Map()
-  const aliases = manifest.repositories.map(path => [path, canonical(path)])
+  const aliases = manifest.repositories.map(path => [path, ownerLocation(path).resolved])
   const declarations = new Set(aliases.map(([, path]) => path))
   const projectFor = repo => {
     const parent = dirname(repo)
@@ -340,8 +521,9 @@ function bindPeers(manifest, candidates, repos, main, failedRoots, unresolved, r
   }
   const owners = new Map(), exclusions = excludedPaths(manifest)
   const homeIdentity = identity(canonical(manifest.home))
-  const locations = new Map(manifest.owned.map(owner => [owner, ownerLocation(owner.path)]))
-  for (const [owner, { ancestor }] of locations) {
+  const locations = new Map(manifest.owned.map(owner => [owner, locate(owner.path, owner.state === 'active')]))
+  for (const [owner, { prefix, ancestor, resolved }] of locations) {
+    if (owner.path !== resolved) links.set(prefix, ancestor)
     for (const id of ancestorIdentities(ancestor)) {
       const entry = candidates.get(id)
       if (!entry) continue
@@ -352,62 +534,136 @@ function bindPeers(manifest, candidates, repos, main, failedRoots, unresolved, r
       }
     }
   }
+  // Resolve layouts in both directions. An alias discovered outside the
+  // registration list can veto a peer but never grant it an owner.
+  const layoutIndex = new Map()
+  const index = (path, p) => {
+    const key = protectionKey(path)
+    if (!layoutIndex.has(key)) layoutIndex.set(key, new Set())
+    layoutIndex.get(key).add(p)
+  }
+  for (const p of projects.values()) for (const layout of p.layouts) {
+    index(layout, p)
+    const { resolved, ancestor } = ownerLocation(layout)
+    index(resolved, p)
+    if (ancestor !== resolved) continue
+    for (const name of readdirSync(resolved)) {
+      const path = join(layout, name)
+      if (lstatSync(path).isSymbolicLink()) links.set(path, realpathSync(path))
+    }
+  }
+  for (const [typed, resolved] of links) {
+    for (const id of ancestorIdentities(resolved)) {
+      const entry = candidates.get(id)
+      if (!entry) continue
+      if (entry.path === resolved) entry.aliases.add(typed)
+      else if (!owners.get(id)?.some(owner => inside(owner.path, typed))) entry.conflict = true
+    }
+  }
+  function matching(path, visit) {
+    const parent = dirname(path), keys = [parent]
+    if (protectionKey(basename(parent)) === '.worktrees') keys.push(dirname(dirname(parent)))
+    if (protectionKey(parent).endsWith('-worktrees')) keys.push(dirname(parent))
+    for (const key of keys) for (const p of layoutIndex.get(protectionKey(key)) || []) visit(p, basename(path))
+  }
+  const pathsOf = path => new Set([path, locate(path).resolved])
+  const failed = new Set()
+  for (const root of failedRoots) {
+    for (const alias of pathsOf(root)) failed.add(alias)
+    for (const entry of candidates.values()) if (entry.path === root) {
+      for (const alias of entry.aliases) failed.add(alias)
+    }
+  }
+  const sharedLayouts = new Set(roots.map(canonical))
+  // A missing declared checkout can share a layout name with a global
+  // worktree root. Only independent Git registrations disambiguate that case.
+  const sharedMissing = new Set([...failed].filter(root => sharedLayouts.has(root + '-worktrees') && !lexicalExists(root)))
+  const affected = (entry, root) => [...entry.aliases].some(path => protectedInside(path, root) ||
+    ((!sharedMissing.has(root) || !entry.registrations.size) && protectedInside(path, root + '-worktrees')))
   for (const entry of candidates.values()) {
     entry.owners = owners.get(entry.key) || []
     for (const [typed, resolved] of aliases) {
       if (typed !== resolved && inside(entry.path, resolved)) entry.aliases.add(join(typed, relative(resolved, entry.path)))
     }
-    const matches = new Set([...entry.registrations].map(repo => repoProjects.get(repo)).filter(Boolean))
-    const physical = [...projects.values()].filter(p => p.layouts.has(dirname(entry.path)))
-    for (const p of physical) if (!main.has(entry.key)) matches.add(p)
-    if (!matches.size) matches.add(project(entry.path))
-    for (const p of matches) {
-      const g = group(p, basename(entry.path))
-      if (matches.size > 1) g.unsafe = 'conflicting-registration'
-      g.members.push(entry)
-      entry.group = g
+    const matches = new Set()
+    const include = (p, leaf) => matches.add(group(p, leaf))
+    // A registration outside any known layout still names a peer in the
+    // declaring project. Keep each spelling paired with its own repository.
+    for (const [repo, paths] of entry.registrations) {
+      const p = repoProjects.get(repo)
+      include(p, basename(entry.path))
+      for (const path of paths) include(p, basename(path))
     }
-    entry.failed = failedRoots.some(root => protectedInside(entry.path, root) || protectedInside(entry.path, root + '-worktrees'))
+    for (const path of entry.aliases) matching(path, include)
+    if (!matches.size) include(project(entry.path), basename(entry.path))
+    entry.registration = [...entry.registrations].map(([root, paths]) => {
+      const source = candidates.get(identity(root))
+      return [root, source?.meta?.token ?? checkout(root).token, [...paths].sort()]
+    }).sort()
+    entry.groups = matches
+    entry.group = [...matches].sort((a, b) => a.id.localeCompare(b.id))[0]
+    entry.failed = [...failed].some(root => affected(entry, root))
     entry.excluded = entry.path === '/' || entry.key === homeIdentity || main.has(entry.key) ||
-      exclusions.some(root => protectedInside(entry.path, root))
-  }
-  // Resolve missing peer references against layout prefixes, including
-  // descendants of a checkout absent from the current Git list.
-  const layoutIndex = new Map()
-  for (const p of projects.values()) {
-    for (const layout of p.layouts) {
-      const key = protectionKey(layout)
-      if (!layoutIndex.has(key)) layoutIndex.set(key, new Set())
-      layoutIndex.get(key).add(p)
+      exclusions.some(root => [...entry.aliases].some(path => protectedInside(path, root)))
+    for (const g of matches) {
+      if (matches.size > 1 || entry.conflict || entry.registrations.size > 1) g.unsafe = 'conflicting-registration'
+      g.members.push(entry)
     }
   }
-  for (const [owner, { resolved }] of locations) {
-    const ancestors = new Set()
-    for (let path of [owner.path, resolved]) {
-      for (; path !== dirname(path) && !ancestors.has(path); path = dirname(path)) ancestors.add(path)
-    }
-    for (const path of ancestors) {
-      const parent = dirname(path), keys = [parent]
-      if (protectionKey(basename(parent)) === '.worktrees') keys.push(dirname(dirname(parent)))
-      if (protectionKey(parent).endsWith('-worktrees')) keys.push(dirname(parent))
-      for (const key of keys) for (const p of layoutIndex.get(protectionKey(key)) || []) {
-        const g = groups.get(p.key + '/' + protectionKey(basename(path)))
-        if (g && !g.members.some(m => m.owners.includes(owner))) g.unsafe = 'unresolved-owner'
+
+  function related(path, visit) {
+    for (const alias of pathsOf(path)) {
+      for (let current = alias; current !== dirname(current); current = dirname(current)) {
+        matching(current, (p, leaf) => {
+          const g = groups.get(p.key + '/' + protectionKey(leaf))
+          if (g) visit(g)
+        })
+      }
+      for (const key of ancestorIdentities(ownerLocation(alias).ancestor)) {
+        for (const g of candidates.get(key)?.groups || []) visit(g)
       }
     }
   }
+  for (const owner of locations.keys()) related(owner.path, g => {
+    if (!g.members.some(m => m.owners.includes(owner))) g.unsafe = 'unresolved-owner'
+  })
   for (const { root, path } of unresolved) {
-    const g = groups.get(repoProjects.get(root)?.key + '/' + protectionKey(basename(path)))
-    if (g) g.unsafe = 'unresolved-registration'
+    related(path, g => { g.unsafe = 'unresolved-registration' })
+    for (const alias of pathsOf(path)) {
+      const g = groups.get(repoProjects.get(root)?.key + '/' + protectionKey(basename(alias)))
+      if (g) g.unsafe = 'unresolved-registration'
+    }
+  }
+  for (const root of failed) {
+    related(root, g => { g.unsafe = 'discovery-failed' })
+    for (const path of [root, join(root, '.worktrees'), root + '-worktrees']) {
+      if (!lexicalExists(path)) continue
+      for (const p of layoutIndex.get(protectionKey(realpathSync(path))) || []) {
+        if (p.root === root || p.repositories.has(root)) continue
+        for (const g of groups.values()) if (g.project === p) g.unsafe = 'discovery-failed'
+      }
+    }
   }
   for (const g of groups.values()) {
     const p = g.project
     if (g.members.length > 1 && g.members.some(m => m.registrations.size !== 1)) g.unsafe ||= 'unregistered-sibling'
-    if (failedRoots.some(root => root === p.root || p.repositories.has(root) &&
-        g.members.some(m => protectedInside(m.path, p.root) || protectedInside(m.path, root + '-worktrees') ||
-          [...m.registrations].some(repo => repo !== p.root)))) g.unsafe ||= 'discovery-failed'
-    g.fingerprint = JSON.stringify([g.id, g.unsafe, g.members.map(m => [m.key, m.path, m.locked, m.excluded, m.failed,
-      [...m.registrations].sort(), m.owners.map(o => [o.path, o.state, o.finishedAt, [...o.taskIds].sort()]).sort()]).sort()])
+    if ([...failed].some(root => root === p.root || p.repositories.has(root) &&
+        g.members.some(m => [...m.aliases].some(path => protectedInside(path, p.root) || protectedInside(path, root + '-worktrees')) ||
+          [...m.registrations.keys()].some(repo => repo !== p.root)))) g.unsafe ||= 'discovery-failed'
+    if (g.members.some(m => m.failed || m.excluded || m.locked)) g.unsafe ||= 'protected'
+    if (g.members.some(m => m.owners.some(o => o.state === 'active'))) g.unsafe ||= 'ownership'
+  }
+  // Propagate vetoes over every shared identity, independent of list order.
+  const pending = [...groups.values()].filter(g => g.unsafe)
+  for (const g of pending) for (const m of g.members) for (const other of m.groups) {
+    if (!other.unsafe) { other.unsafe = g.unsafe; pending.push(other) }
+  }
+  for (const g of groups.values()) {
+    g.fingerprint = JSON.stringify([g.id, g.unsafe, [...g.project.layouts].sort(), g.members.map(m => [
+      m.key, m.path, m.locked, m.excluded, m.failed, m.meta?.token, [...m.aliases].sort(),
+      [...m.groups].map(group => group.id).sort(), [...m.registration],
+      m.owners.map(o => [o.path, o.state, o.finishedAt, [...o.taskIds].sort()]).sort()
+    ]).sort()])
   }
 }
 
@@ -433,7 +689,8 @@ function membershipIntact(group) {
       if (!members.some(m => m.key === identity(path))) return false
     }
   }
-  return members.every(m => identity(m.path) === m.key && realpathSync(m.path) === m.path)
+  return members.every(m => identity(m.path) === m.key && realpathSync(m.path) === m.path &&
+    [...m.aliases].every(alias => realpathSync(alias) === m.path))
 }
 
 function nulFields(out) {
@@ -443,21 +700,11 @@ function nulFields(out) {
 
 function adminState(entry) {
   const pointer = join(entry.path, '.git')
-  if (!regularFile(lstatSync(pointer))) return null
-  const match = /^gitdir: ([^\r\n]+)\n?$/.exec(readFileSync(pointer, 'utf8'))
-  if (!match || entry.registrations.size !== 1) return null
-  const admin = resolve(entry.path, match[1]), common = dirname(dirname(admin))
-  if (basename(dirname(admin)) !== 'worktrees' || realpathSync(admin) !== admin) return null
+  const { admin, common, token } = checkout(entry.path)
+  if (entry.registrations.size !== 1 || token !== entry.meta.token) return null
   if (['locked', 'index.lock', 'MERGE_HEAD', 'REBASE_HEAD', 'rebase-apply', 'rebase-merge', 'CHERRY_PICK_HEAD', 'sequencer'].some(name => lexicalExists(join(admin, name)))) return null
-  const read = name => {
-    const path = join(admin, name)
-    if (!regularFile(lstatSync(path))) throw new Error('Invalid administrative file')
-    return readFileSync(path, 'utf8').trim()
-  }
-  const dotGit = join([...entry.registrations][0], '.git')
-  const repoCommon = realDir(lstatSync(dotGit)) ? dotGit : resolve(dirname(dotGit), readFileSync(dotGit, 'utf8').trim().replace(/^gitdir: /, ''))
-  if (identity(realpathSync(repoCommon)) !== identity(common) || resolve(admin, read('commondir')) !== common ||
-      resolve(admin, read('gitdir')) !== pointer || !['HEAD', 'index'].every(name => regularFile(lstatSync(join(admin, name))))) return null
+  const [repo] = entry.registrations.keys(), dotGit = join(repo, '.git')
+  if (checkout(repo).common !== common || !['HEAD', 'index'].every(name => regularFile(lstatSync(join(admin, name))))) return null
   const metadata = [pointer, common, admin, dotGit, ...['index', 'HEAD', 'commondir', 'gitdir'].map(name => join(admin, name))]
   const log = join(admin, 'logs/HEAD')
   if (lexicalExists(log)) metadata.push(log)
@@ -488,21 +735,23 @@ async function checkPeers(entry, deps, scan, early = false) {
       if (worktreeInUse(peer, scan)) return 'in-use'
       if (!early && group.members.length === 1) continue
       if (!peer.owners.length || peer.owners.some(o => o.state !== 'finished')) return 'ownership'
-      const walk = walkWorktree(peer.path, deps)
+      const walk = walkWorktree(peer, deps)
       evidence.set(peer, [adminState(peer), walk.activityAt])
       if (walk.nested || !await cleanGit(peer, deps)) return 'unsafe-git'
       if (early && classifyWorktree({ owners: peer.owners, activityAt: walk.activityAt, now: deps.now() }).idleMs < WORKTREE_CACHES.pressureIdleMs) return 'recent-peer'
     }
     for (const [peer, [admin, activity]] of evidence) {
-      const latest = walkWorktree(peer.path, deps)
+      const latest = walkWorktree(peer, deps)
       if (!admin || adminState(peer) !== admin || latest.activityAt !== activity || latest.nested) return 'peer-changed'
     }
     if (!membershipIntact(group)) return 'membership-changed'
-  } catch { return 'inspection-failed' }
+  } catch (error) { return error.reason || 'inspection-failed' }
   return null
 }
 
-function walkWorktree(path, limits = {}) {
+function walkWorktree(entry, limits = {}) {
+  const { path } = entry
+  const admin = unlockedAdmin(entry)
   let count = 0, activityAt = 0, nested = false
   const targets = [], fileTargets = new Set()
   const observe = stat => {
@@ -561,7 +810,7 @@ function walkWorktree(path, limits = {}) {
     }
   }
   walk(path, 0)
-  const admin = unlockedAdmin(path)
+  unlockedAdmin(entry)
   // These metadata paths are expressly resolved for activity, never deletion.
   for (const name of ['HEAD', 'index', 'logs/HEAD']) if (lexicalExists(join(admin, name))) observe(lstatSync(join(admin, name)))
   return { targets, fileTargets, activityAt, nested, admin }
@@ -569,15 +818,14 @@ function walkWorktree(path, limits = {}) {
 
 // Ordinary singleton caches may coexist with edits. Recheck the live lock
 // separately from the stricter clean-worktree proof after the last inspection.
-function unlockedAdmin(path) {
-  const dotgit = join(path, '.git')
-  if (!regularFile(lstatSync(dotgit))) throw new Error('Not a linked worktree')
-  const match = /^gitdir: (.+)$/.exec(readFileSync(dotgit, 'utf8').trim())
-  if (!match) throw new Error('Invalid git pointer')
-  const admin = resolve(path, match[1])
-  if (!realDir(lstatSync(admin))) throw new Error('Missing git directory')
-  if (lexicalExists(join(admin, 'locked'))) throw Object.assign(new Error('Locked worktree'), { reason: 'git-locked' })
-  return admin
+function unlockedAdmin(entry) {
+  try {
+    const { admin, token, kind } = checkout(entry.path)
+    if (kind !== 'linked' || entry.meta.token !== token ||
+        entry.registration.some(([root, expected]) => checkout(root).token !== expected)) throw new Error('Changed Git directory')
+    if (lexicalExists(join(admin, 'locked'))) throw Object.assign(new Error('Locked worktree'), { reason: 'git-locked' })
+    return admin
+  } catch (error) { throw Object.assign(error, { phase: 'admin' }) }
 }
 function safeTarget(path, root, file = false) {
   if (path === root || !inside(path, root)) return false
@@ -678,9 +926,12 @@ function repositoryState(common, cwd, deps, cache, removal) {
   })())
   return cache.get(common)
 }
-async function linkedRepository(path, deps) {
-  const [common, gitDir] = (await deps.git(['rev-parse', '--path-format=absolute', '--git-common-dir', '--git-dir'], path)).trim().split('\n')
-  return [common, gitDir].every(absolute) && canonical(common) !== canonical(gitDir) ? { common: canonical(common) } : { reason: 'not-linked' }
+async function linkedRepository(entry, deps) {
+  const [common, gitDir] = (await deps.git(['rev-parse', '--path-format=absolute', '--git-common-dir', '--git-dir'], entry.path)).trim().split('\n')
+  if (![common, gitDir].every(absolute) || canonical(common) !== entry.meta.common || canonical(gitDir) !== unlockedAdmin(entry)) {
+    throw new Error('Conflicting repository identity')
+  }
+  return { common: entry.meta.common }
 }
 /** Local Git reads only; the caller fetches `remote` first. Resolves to a
  * removal plan only when Git proves the whole worktree can be recreated from
@@ -783,19 +1034,28 @@ function protectedPayload(entries) {
   return false
 }
 
+function increment(counts, code) {
+  counts[code] = (counts[code] || 0) + 1
+}
+
+const pressureBlocker = {
+  'invalid-volume': 'volume', 'owners-stale': 'ownership', budget: 'budget', disabled: 'interrupted',
+  'process-expired': 'process', 'process-scan-failed': 'process', 'refresh-error': 'refresh', 'partial-failure': 'deletion'
+}
+
 function pressureSummary(mode) {
   return { mode, reason: mode === 'off' ? 'caller-excluded' : 'no-candidates', considered: 0, planned: 0, deleted: 0,
     deferred: 0, failed: 0, allocatedBytes: 0, availableBefore: null, availableAfter: null, deltaBytes: null }
 }
 
-async function pressurePass({ data, deps, manifest, report, result, started, queue, refreshScan, scanState }) {
+async function pressurePass({ data, deps, manifest, report, result, started, queue, refreshScan, scanState, initial, markIncomplete }) {
   const p = result.pressure
   if (p.mode === 'off') return
   queue.sort((a, b) => a.last - b.last || a.path.localeCompare(b.path))
   p.deferred = queue.length
   const stop = (reason, failed = false) => {
     p.reason = reason
-    if (failed) report.incomplete = true
+    if (failed) markIncomplete(pressureBlocker[reason] || 'pressure-inspection')
     return false
   }
   const sample = initial => {
@@ -826,7 +1086,8 @@ async function pressurePass({ data, deps, manifest, report, result, started, que
   let active
   try {
     if (!enabled(data, true)) return stop('disabled', true)
-    if (report.incomplete || result.status !== 'pruned' || result.deferred || result.failed.length || report.domains['worktree-removal'].failed.length) return stop('ordinary-incomplete', true)
+    if (report.availableBefore === null) return stop('invalid-volume')
+    if (report.incomplete || result.status !== 'pruned' || result.deferred || result.failed.length || report.domains['worktree-removal'].failed.length) return stop('ordinary-incomplete')
     if (!sample(true) || !current() || !queue.length) return
     const requestAt = deps.now()
     let inventory
@@ -837,6 +1098,8 @@ async function pressurePass({ data, deps, manifest, report, result, started, que
           refreshed.generatedAt <= manifest.generatedAt || rootsOf(refreshed) !== rootsOf(manifest)) return stop('refresh-error', true)
       if (!current()) return
       inventory = await discover(refreshed, deps)
+      if (inventory.unbounded || inventory.discoveryErrors.length || inventory.boundary !== initial.boundary ||
+          !initial.intact() || !inventory.intact()) return stop('refresh-error', true)
     } catch { return stop('refresh-error', true) }
     try { await refreshScan() } catch { return stop('process-scan-failed', true) }
     const device = lstatSync(data, { bigint: true }).dev
@@ -847,7 +1110,7 @@ async function pressurePass({ data, deps, manifest, report, result, started, que
     // A peer's activity proof consumes its own slot. Never walk an extra
     // subtree for a group spanning the cap, or replace a rejected slot.
     const inspectGroup = entry => {
-      const paths = entry.group.members.flatMap(peer => pressureTargets(peer, walkWorktree(peer.path, deps)))
+      const paths = entry.group.members.flatMap(peer => pressureTargets(peer, walkWorktree(peer, deps)))
       if (paths.some(path => !slots.some(item => item.path === path))) return 'peer-deferred'
       for (const path of paths) {
         if (!inspected.has(path)) {
@@ -867,7 +1130,8 @@ async function pressurePass({ data, deps, manifest, report, result, started, que
       const { path, record } = item, entry = inventory.byIdentity.get(item.entry.key)
       let reason
       try {
-        if (!entry || entry.group.fingerprint !== item.entry.group.fingerprint || !item.admin || item.admin !== adminState(entry) || item.project !== projectEvidence(entry.path) ||
+        if (!initial.intact() || !inventory.intact()) return stop('refresh-error', true)
+        if (!entry || entry.group.unsafe || entry.group.fingerprint !== item.entry.group.fingerprint || !item.admin || item.admin !== adminState(entry) || item.project !== projectEvidence(entry.path) ||
             !safeTarget(path, entry.path) || item.key !== identity(path)) reason = 'ownership-changed'
         if (!reason) reason = inspectGroup(entry)
         if (report.incomplete) return
@@ -880,20 +1144,21 @@ async function pressurePass({ data, deps, manifest, report, result, started, que
         if (!reason) {
           try { await refreshScan() } catch { return stop('process-scan-failed', true) }
           reason = await checkPeers(entry, deps, scanState().scan, true)
-          if (reason === 'inspection-failed') throw new Error('Peer inspection failed')
+          if (reason === 'inspection-failed' || reason === 'walk-limit') throw new Error('Peer inspection failed')
         }
         if (!reason) {
-          const walk = walkWorktree(entry.path, deps)
+          const walk = walkWorktree(entry, deps)
           if (walk.activityAt !== record.activityAt ||
               walk.nested || !pressureTargets(entry, walk).includes(path) || item.admin !== adminState(entry)) reason = 'activity-changed'
           for (const peer of entry.group.members) {
-            for (const target of pressureTargets(peer, walkWorktree(peer.path, deps))) {
+            for (const target of pressureTargets(peer, walkWorktree(peer, deps))) {
               if (!inspected.get(target) || !safeTarget(target, peer.path) || !sameGuard(inspected.get(target), inspect(target))) reason = 'path-changed'
             }
           }
         }
         if (!reason) {
           if (!canMutate() || !sample(false) || !canMutate()) return
+          for (const peer of entry.group.members) unlockedAdmin(peer)
           if (!membershipIntact(entry.group) || item.admin !== adminState(entry) || item.project !== projectEvidence(entry.path) || !safeTarget(path, entry.path) || item.key !== identity(path)) reason = 'path-changed'
         }
         if (!reason) {
@@ -902,6 +1167,7 @@ async function pressurePass({ data, deps, manifest, report, result, started, que
           if (eligibility.qualifies || eligibility.idleMs < WORKTREE_CACHES.pressureIdleMs) reason = 'activity-changed'
         }
         if (!reason) {
+          if (!initial.intact() || !inventory.intact()) return stop('refresh-error', true)
           p.planned++
           if (report.dryRun) {
             result.planned.push(path)
@@ -948,7 +1214,7 @@ async function pressurePass({ data, deps, manifest, report, result, started, que
     // exit without letting the reporting sample overwrite the stop reason.
     if (p.availableBefore !== null) {
       p.availableAfter = sampleVolume(data, deps)?.available ?? null
-      if (p.availableAfter === null) report.incomplete = true
+      if (p.availableAfter === null) markIncomplete('volume')
       else p.deltaBytes = p.availableAfter - p.availableBefore
     }
     for (const item of queue) if (!item.record.pressure?.some(row => row.name === item.path)) decide(item, p.reason)
@@ -961,12 +1227,23 @@ export async function pruneWorktreeCaches(options, injected = {}) {
   const result = { status: 'skipped', worktrees: [], planned: [], deleted: [], failed: [], kept: [], deferred: 0 }
   // Whole worktrees that Git proves reconstructible from their remote.
   const removal = { status: 'skipped', planned: [], deleted: [], failed: [], reasons: {}, ignoredBlocking: {}, fetchErrors: [] }
-  const report = { at: new Date().toISOString(), dryRun: !!options?.dryRun, availableBefore: 0, availableAfter: 0, freedBytes: 0, domains: { 'worktree-caches': result, 'worktree-removal': removal } }
+  const scanCounts = { exclusions: {}, blockers: {}, queued: 0 }
+  const markIncomplete = code => {
+    report.incomplete = true
+    increment(scanCounts.blockers, code)
+  }
+  const report = { scan: scanCounts, incomplete: false, at: new Date().toISOString(), dryRun: !!options?.dryRun, availableBefore: 0, availableAfter: 0, freedBytes: 0, domains: { 'worktree-caches': result, 'worktree-removal': removal } }
   const deps = { now: Date.now, scan: scanProcesses, git, statfs: statfsSync, removeEntry, inspectTarget, ...injected }
   result.pressure = pressureSummary(deps.refreshOwners && !options.ownersRequest ? options.dryRun ? 'preview' : 'apply' : 'off')
   const queue = []
   const log = line => { try { (injected.log || (line => console.error(`[artifact-retention] worktree-caches: ${line}`)))(line) } catch {} }
-  let data, releaseLock
+  let data, releaseLock, inventory
+  const skip = (reason, phase) => {
+    if (phase) markIncomplete(phase)
+    if (report.incomplete && result.pressure.mode !== 'off') result.pressure.reason = 'ordinary-incomplete'
+    result.reason = reason
+    return report
+  }
   try {
     data = realpathSync(options.data)
     const started = deps.now(); report.at = new Date(started).toISOString()
@@ -985,19 +1262,33 @@ export async function pruneWorktreeCaches(options, injected = {}) {
         if (!lstatSync(options.ownersFile).isFile() || lstatSync(options.ownersFile).isSymbolicLink()) throw new Error('Owners file must be regular')
         manifest = JSON.parse(readFileSync(options.ownersFile, 'utf8'))
       }
-    } catch { result.reason = 'owners-invalid'; return report }
+    } catch { return skip('owners-invalid', 'ownership') }
     const invalid = validateManifest(manifest, started)
-    if (invalid) { result.reason = invalid; return report }
-    if (identity(canonical(manifest.dataDir)) !== identity(data)) { result.reason = 'owners-invalid'; return report }
+    if (invalid) { return skip(invalid, 'ownership') }
+    if (identity(canonical(manifest.dataDir)) !== identity(data)) { return skip('owners-invalid', 'ownership') }
     report.availableBefore = freeBytes(data, deps)
     report.availableAfter = report.availableBefore
-    const { candidates, discoveryErrors } = await discover(manifest, deps)
-    result.discoveryErrors = discoveryErrors
-    for (const failure of discoveryErrors) log(`discovery skipped ${failure.name}: ${failure.error}`)
+    if (report.availableBefore === null) markIncomplete('volume')
+    try { inventory = await discover(manifest, deps) }
+    catch { return skip('inspection-failed', 'discovery') }
+    const { candidates, discoveryErrors } = inventory
+    scanCounts.exclusions = inventory.exclusions
+    result.discoveryErrors = discoveryErrors.slice(0, WORKTREE_CACHES.maxReportedPaths)
+    for (let i = 0; i < discoveryErrors.length; i++) markIncomplete('discovery')
+    if (inventory.unbounded) {
+      for (const { path, meta } of candidates) if (!meta) result.worktrees.push({ path, decision: 'kept', reason: 'walk-failed' })
+      return skip('inspection-failed')
+    }
+    const checkBoundary = () => {
+      try { if (inventory.intact()) return true } catch { /* Lost boundary. */ }
+      result.status = 'skipped'
+      skip('inspection-failed', 'discovery')
+      return false
+    }
     const ownersExpired = () => {
       const now = deps.now()
       if (now - manifest.generatedAt < WORKTREE_CACHES.manifestMaxAgeMs && now >= started) return false
-      result.status = 'skipped'; result.reason = 'owners-stale'
+      result.status = 'skipped'; skip('owners-stale', 'ownership')
       return true
     }
     let scan, scannedAt
@@ -1008,58 +1299,66 @@ export async function pruneWorktreeCaches(options, injected = {}) {
       if (!value || ![value.commands, value.openPaths].every(list => Array.isArray(list) && list.every(path => typeof path === 'string'))) throw new Error('Invalid process scan')
       scan = { openPaths: value.openPaths.map(protectionKey), commands: value.commands.map(protectionKey) }; scannedAt = at
     }
-    try { await refreshScan() } catch { result.reason = 'process-scan-failed'; return report }
+    try { await refreshScan() } catch { return skip('process-scan-failed', 'process') }
     result.status = 'pruned'
+    const actionable = candidates.filter(entry => !entry.excluded).length
+    const remaining = index => Math.max(0, actionable - index)
     const processed = new Set()
     const repositories = new Map()
     worktrees: for (let index = 0; index < candidates.length; index++) {
-      if (ownersExpired()) { result.deferred += candidates.length - index; break }
+      if (result.status !== 'pruned' || ownersExpired()) { result.deferred += remaining(index); break }
       const entry = candidates[index]
       const owning = entry.owners
       const record = { path: entry.path, owner: owning.some(owner => owner.state === 'active') ? 'active' : owning.length ? 'finished' : 'unowned', taskIds: [...new Set(owning.flatMap(owner => owner.taskIds))], activityAt: 0, decision: 'kept', reason: '' }
       result.worktrees.push(record)
       if (entry.excluded) { record.reason = 'excluded'; continue }
+      if (record.owner === 'active') { record.reason = 'task-active'; continue }
       if (entry.locked) { record.reason = 'git-locked'; continue }
       if (entry.failed) { record.reason = 'git-check-failed'; continue }
       const unseen = entry.group.members.filter(peer => !processed.has(peer.key))
-      if (processed.size + unseen.length > Math.min(deps.maxWorktrees ?? Infinity, WORKTREE_CACHES.maxWorktrees) || deps.now() - started >= WORKTREE_CACHES.runBudgetMs) { record.reason = 'deferred'; result.deferred++; continue }
+      if (processed.size + unseen.length > Math.min(deps.maxWorktrees ?? Infinity, WORKTREE_CACHES.maxWorktrees) || deps.now() - started >= WORKTREE_CACHES.runBudgetMs) { record.reason = 'deferred'; markIncomplete('budget'); result.deferred++; continue }
       for (const peer of unseen) processed.add(peer.key)
-      if (owning.some(owner => owner.state === 'active')) { record.reason = 'task-active'; continue }
       const admit = async (renewed = false) => {
-        if (result.status !== 'pruned' || !enabled(data)) { report.incomplete = true; record.reason = 'interrupted'; return false }
+        if (result.status !== 'pruned' || !enabled(data)) { markIncomplete('interrupted'); record.reason = 'interrupted'; return false }
+        if (!checkBoundary()) return false
+        const prior = entry.group.unsafe
         const cause = await checkPeers(entry, deps, scan)
+        if (!checkBoundary()) return false
         if (cause) {
           entry.group.unsafe = cause
           record.decision = 'kept'
           record.reason = cause === 'in-use' && entry.group.members.length === 1 ? 'in-use' : 'sibling-veto'
           record.veto = cause
-          if (cause === 'inspection-failed' || cause === 'walk-limit') report.incomplete = true
+          if (cause === 'inspection-failed' || cause === 'walk-limit') {
+            if (!prior) markIncomplete('peer')
+          } else if (!entry.exclusion) { entry.exclusion = 'protected-group'; increment(scanCounts.exclusions, entry.exclusion) }
           return false
         }
         if (!enabled(data) || ownersExpired() || deps.now() - started >= WORKTREE_CACHES.runBudgetMs) {
-          report.incomplete = true
+          if (!result.reason) markIncomplete(enabled(data) ? 'budget' : 'interrupted')
           record.reason = result.reason || 'interrupted'
           return false
         }
         if (deps.now() - scannedAt >= WORKTREE_CACHES.scanMaxAgeMs) {
-          try { await refreshScan() } catch { result.status = 'skipped'; result.reason = 'process-scan-failed'; report.incomplete = true; return false }
-          if (renewed) { report.incomplete = true; record.reason = 'process-scan-failed'; return false }
+          try { await refreshScan() } catch { result.status = 'skipped'; skip('process-scan-failed', 'process'); return false }
+          if (renewed) { markIncomplete('process'); record.reason = 'process-scan-failed'; return false }
           return admit(true)
         }
         return true
       }
       if (!await admit()) continue
       let walked
-      try { walked = walkWorktree(entry.path, deps); record.activityAt = walked.activityAt }
-      catch (error) { record.reason = error.reason || 'walk-failed'; report.incomplete = true; continue }
+      try { walked = walkWorktree(entry, deps); record.activityAt = walked.activityAt }
+      catch (error) { record.reason = error.reason || 'walk-failed'; if (error.reason !== 'git-locked') markIncomplete(error.phase || 'source-walk'); continue }
       const stillUnlocked = () => {
         try {
-          if (unlockedAdmin(entry.path) !== walked.admin) throw new Error('Git directory changed')
-          for (const peer of entry.group.members) if (peer !== entry) unlockedAdmin(peer.path)
+          if (!checkBoundary()) return false
+          if (unlockedAdmin(entry) !== walked.admin) throw new Error('Git directory changed')
+          for (const peer of entry.group.members) if (peer !== entry) unlockedAdmin(peer)
           return true
         } catch (error) {
           entry.group.unsafe = error.reason || 'inspection-failed'
-          if (!error.reason) report.incomplete = true
+          if (!error.reason) markIncomplete('admin')
           record.reason = entry.group.members.length === 1 ? entry.group.unsafe : 'sibling-veto'
           record.decision = 'kept'
           return false
@@ -1070,19 +1369,23 @@ export async function pruneWorktreeCaches(options, injected = {}) {
         record.reason = eligibility.reason
         if (pressureEnabled && eligibility.reason === 'recent-activity') {
           try { collectPressure(entry, walked, record, eligibility.idleMs, queue, deps.now()) }
-          catch { report.incomplete = true }
+          catch { markIncomplete('collection') }
         }
         continue
       }
       let targets
       try {
         ;({ targets } = await ignoredTargets(entry, walked.targets, deps, result))
-      } catch { record.reason = 'git-check-failed'; report.incomplete = true; continue }
+      } catch { record.reason = 'git-check-failed'; markIncomplete('git-proof'); continue }
       try { if (deps.now() - scannedAt >= WORKTREE_CACHES.scanMaxAgeMs) await refreshScan() }
-      catch { result.status = 'skipped'; result.reason = 'process-scan-failed'; record.reason = 'process-scan-failed'; result.deferred += candidates.length - index - 1; break }
+      catch { result.status = 'skipped'; skip('process-scan-failed', 'process'); record.reason = 'process-scan-failed'; result.deferred += remaining(index + 1); break }
       if (worktreeInUse(entry, scan)) { record.reason = 'in-use'; continue }
       const inspect = target => {
-        try { return deps.inspectTarget(target) } catch { report.incomplete = true; return 'walk-failed' }
+        try {
+          const reason = deps.inspectTarget(target)
+          if (reason === 'walk-limit' || reason === 'walk-failed') markIncomplete('target-walk')
+          return reason
+        } catch { markIncomplete('target-walk'); return 'walk-failed' }
       }
       if (eligibility.idleMs < WORKTREE_CACHES.removeIdleMs) record.removal = 'recent-activity'
       else {
@@ -1093,27 +1396,27 @@ export async function pruneWorktreeCaches(options, injected = {}) {
           try { return lstatSync(path).isSymbolicLink() && CACHE_LINK_NAMES.has(basename(path)) } catch { return false }
         }
         let plan
-        try { plan = await linkedRepository(entry.path, deps) } catch { plan = { reason: 'git-check-failed' } }
-        if (ownersExpired()) { record.reason = record.removal = 'owners-stale'; result.deferred += candidates.length - index; break }
+        try { plan = await linkedRepository(entry, deps) } catch { markIncomplete('git-proof'); plan = { reason: 'git-check-failed' } }
+        if (ownersExpired()) { record.reason = record.removal = 'owners-stale'; result.deferred += remaining(index); break }
         if (!plan.reason) {
           // Remote I/O comes first. The process scan, source walk and Git proof
           // below all follow its wait, so a change made meanwhile retains.
           const { common } = plan, fetched = !repositories.has(common)
           const remote = await repositoryState(common, entry.path, deps, repositories, removal)
           try { if (fetched || deps.now() - scannedAt >= WORKTREE_CACHES.scanMaxAgeMs) await refreshScan() }
-          catch { result.status = 'skipped'; result.reason = 'process-scan-failed'; record.reason = record.removal = 'process-scan-failed'; result.deferred += candidates.length - index - 1; break }
+          catch { result.status = 'skipped'; skip('process-scan-failed', 'process'); record.reason = record.removal = 'process-scan-failed'; result.deferred += remaining(index + 1); break }
           if (!await admit()) continue
           let current
-          try { current = walkWorktree(entry.path, deps) } catch (error) { current = { reason: error.reason || 'walk-failed' } }
+          try { current = walkWorktree(entry, deps) } catch (error) { if (error.reason !== 'git-locked') markIncomplete(error.phase || 'source-walk'); current = { reason: error.reason || 'walk-failed' } }
           const changed = worktreeInUse(entry, scan) ? 'in-use' : current.reason || (current.activityAt !== walked.activityAt ? 'changed-during-check' : '')
           if (changed) { record.reason = record.removal = changed; continue }
-          const prove = check => proveReconstructible(entry, current, allowedBy(check), deps, common, remote).catch(() => ({ reason: 'git-check-failed' }))
+          const prove = check => proveReconstructible(entry, current, allowedBy(check), deps, common, remote).catch(() => { markIncomplete('git-proof'); return { reason: 'git-check-failed' } })
           plan = await prove(inspect)
           if (!plan.reason && !options.dryRun) {
             try { if (deps.now() - scannedAt >= WORKTREE_CACHES.scanMaxAgeMs) await refreshScan() }
-            catch { result.status = 'skipped'; result.reason = 'process-scan-failed'; record.reason = record.removal = 'process-scan-failed'; result.deferred += candidates.length - index - 1; break }
+            catch { result.status = 'skipped'; skip('process-scan-failed', 'process'); record.reason = record.removal = 'process-scan-failed'; result.deferred += remaining(index + 1); break }
             if (worktreeInUse(entry, scan)) { record.reason = record.removal = 'in-use'; continue }
-            try { if (identity(entry.path) !== entry.key) throw new Error('Worktree replaced'); plan.bytes = measureTree(entry.path) } catch { record.removal = 'path-changed'; continue }
+            try { if (identity(entry.path) !== entry.key) throw new Error('Worktree replaced'); plan.bytes = measureTree(entry.path) } catch { markIncomplete('target-walk'); record.removal = 'path-changed'; continue }
             // Measuring takes time, so the proof is repeated with fresh cache
             // inspection directly before removal; any difference retains.
             const final = await prove(inspect)
@@ -1122,7 +1425,7 @@ export async function pruneWorktreeCaches(options, injected = {}) {
         }
         record.removal = plan.reason || (options.dryRun ? 'planned' : 'removed')
         if (plan.blocking) { record.blocking = plan.blocking.slice(0, 20); for (const name of plan.blocking) removal.ignoredBlocking[name] = (removal.ignoredBlocking[name] || 0) + 1 }
-        if (ownersExpired()) { record.reason = record.removal = 'owners-stale'; result.deferred += candidates.length - index; break }
+        if (ownersExpired()) { record.reason = record.removal = 'owners-stale'; result.deferred += remaining(index); break }
         if (!plan.reason) {
           if (!await admit() || !stillUnlocked()) { record.removal = record.reason; continue }
           if (options.dryRun) { removal.planned.push(entry.path); record.decision = 'planned'; record.reason = 'idle'; continue }
@@ -1131,7 +1434,7 @@ export async function pruneWorktreeCaches(options, injected = {}) {
             // Git rechecks cleanliness and keeps the branch; prune tidies metadata.
             await deps.git(['worktree', 'remove', plan.path], plan.common)
             if (lexicalExists(entry.path)) throw new Error('Worktree directory remains')
-          } catch (error) { record.removal = 'remove-failed'; removal.failed.push({ name: entry.path, error: errorText(error) }); log(`failed to remove worktree ${entry.path}: ${errorText(error)}`); continue }
+          } catch (error) { markIncomplete('deletion'); record.removal = 'remove-failed'; removal.failed.push({ name: entry.path, error: errorText(error) }); log(`failed to remove worktree ${entry.path}: ${errorText(error)}`); continue }
           try { await deps.git(['worktree', 'prune'], plan.common) } catch (error) { log(`worktree prune failed for ${plan.common}: ${errorText(error)}`) }
           report.freedBytes += bytes; removal.deleted.push({ name: entry.path, bytes, proof: plan.proof })
           record.decision = 'removed'; record.reason = 'idle'
@@ -1142,35 +1445,36 @@ export async function pruneWorktreeCaches(options, injected = {}) {
       record.decision = options.dryRun ? 'planned' : 'pruned'; record.reason = 'idle'
       for (const target of targets) {
         if (!safeTarget(target, entry.path, walked.fileTargets.has(target))) { result.kept.push({ name: target, reason: 'path-changed' }); continue }
-        if (ownersExpired()) { result.deferred += candidates.length - index; break worktrees }
+        if (result.status !== 'pruned' || ownersExpired()) { result.deferred += remaining(index); break worktrees }
         if (!await admit()) break
         if (!safeTarget(target, entry.path, walked.fileTargets.has(target))) { result.kept.push({ name: target, reason: 'path-changed' }); continue }
         // A peer Git check or renewed process scan can outlive a previous inspection.
         const changed = inspect(target)
         if (changed) { result.kept.push({ name: target, reason: changed }); continue }
-        if (!enabled(data) || ownersExpired() || deps.now() - started >= WORKTREE_CACHES.runBudgetMs) { report.incomplete = true; break }
+        if (!enabled(data) || ownersExpired() || deps.now() - started >= WORKTREE_CACHES.runBudgetMs) { if (!result.reason) markIncomplete(!enabled(data) ? 'interrupted' : deps.now() - started >= WORKTREE_CACHES.runBudgetMs ? 'budget' : 'process'); break }
         if (deps.now() - scannedAt >= WORKTREE_CACHES.scanMaxAgeMs) {
           try { await refreshScan() }
-          catch { result.status = 'skipped'; result.reason = 'process-scan-failed'; report.incomplete = true; break worktrees }
+          catch { result.status = 'skipped'; skip('process-scan-failed', 'process'); break worktrees }
           if (!await admit() || !safeTarget(target, entry.path, walked.fileTargets.has(target)) || inspect(target)) break
-          if (deps.now() - scannedAt >= WORKTREE_CACHES.scanMaxAgeMs || !enabled(data) || ownersExpired()) { report.incomplete = true; break }
+          if (deps.now() - scannedAt >= WORKTREE_CACHES.scanMaxAgeMs || !enabled(data) || ownersExpired()) { if (!result.reason) markIncomplete(!enabled(data) ? 'interrupted' : deps.now() - started >= WORKTREE_CACHES.runBudgetMs ? 'budget' : 'process'); break }
         }
         if (!stillUnlocked()) break
         if (options.dryRun) { result.planned.push(target); continue }
         let removed
         try { removed = deps.removeEntry(target, deps.unlink) } catch (error) { removed = { bytes: 0, error: errorText(error) } }
         report.freedBytes += removed.bytes || 0
-        if (removed.error) { result.failed.push({ name: target, error: removed.error }); log(`failed ${target}: ${removed.error}`) }
+        if (removed.error) { markIncomplete('deletion'); result.failed.push({ name: target, error: removed.error }); log(`failed ${target}: ${removed.error}`) }
         else { result.deleted.push({ name: target, bytes: removed.bytes }); log(`deleted ${target} ${(removed.bytes / 1024 ** 3).toFixed(2)} GB`) }
       }
     }
-    if (result.kept.some(row => ['walk-limit', 'walk-failed'].includes(row.reason))) report.incomplete = true
-    if (!enabled(data) || (pressureEnabled && !enabled(data, true)) || ownersExpired() ||
-        result.worktrees.some(row => row.removal === 'git-check-failed')) report.incomplete = true
-    await pressurePass({ data, deps, manifest, report, result, started, queue, refreshScan, scanState: () => ({ scan, at: scannedAt }) })
-  } catch (error) { report.error = errorText(error); result.reason ||= 'inspection-failed'; log(report.error) }
+    if (!scanCounts.blockers.interrupted && (!enabled(data) || (pressureEnabled && !enabled(data, true)))) markIncomplete('interrupted')
+    if (result.status === 'pruned' && checkBoundary()) ownersExpired()
+    await pressurePass({ data, deps, manifest, report, result, started, queue, refreshScan, scanState: () => ({ scan, at: scannedAt }), initial: inventory, markIncomplete })
+  } catch (error) { markIncomplete('internal'); report.error = errorText(error); result.reason ||= 'inspection-failed'; log(report.error) }
   finally {
     if (data && releaseLock && !report.disabled) report.availableAfter = freeBytes(data, deps)
+    scanCounts.queued = queue.length
+    if (report.availableAfter === null) markIncomplete('volume')
     removal.status = result.status
     for (const record of result.worktrees) { const reason = record.removal || record.reason; removal.reasons[reason] = (removal.reasons[reason] || 0) + 1 }
     removal.ignoredBlocking = Object.fromEntries(Object.entries(removal.ignoredBlocking).sort((a, b) => b[1] - a[1]).slice(0, 50))
@@ -1182,9 +1486,12 @@ export async function pruneWorktreeCaches(options, injected = {}) {
     if (report.availableBefore === null || report.availableAfter === null || report.error || result.status !== 'pruned' || result.failedCount || removal.failedCount || result.deferred) report.incomplete = true
     try {
       if (!options?.dryRun && data && releaseLock && !report.disabled) writeRetentionReport(data, report, {
-        latestName: 'worktree-caches-latest.json', domainTag: 'worktree-caches', extra: { pressure: result.pressure }
+        latestName: 'worktree-caches-latest.json', domainTag: 'worktree-caches', extra: {
+          pressure: result.pressure, scan: scanCounts, incomplete: report.incomplete,
+          ...(report.incomplete && result.status === 'pruned' && { failures: { 'worktree-caches': 'scan-incomplete' } })
+        }
       })
-    } catch { report.incomplete = true; log('Report write failed') }
+    } catch { markIncomplete('report-write'); log('Report write failed') }
     finally { releaseLock?.() }
     log(summaryLine(report))
   }
