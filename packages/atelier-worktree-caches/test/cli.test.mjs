@@ -1,13 +1,14 @@
 // @vitest-environment node
 import { afterEach,beforeEach,expect,it,vi } from 'vitest'
 import { chmodSync,copyFileSync,existsSync,lstatSync,lutimesSync,mkdirSync,mkdtempSync,readFileSync,readdirSync,realpathSync,renameSync,rmSync,symlinkSync,unlinkSync,utimesSync,writeFileSync } from 'node:fs'
+import fs, { truncateSync } from 'node:fs'
 import { dirname,join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { DatabaseSync } from 'node:sqlite'
 import { acquireCleanupLock } from '../bin/worktree-lock.mjs'
 import { buildWorktreeOwnersManifest, manifestFromOwners } from '../bin/worktree-owners.mjs'
 import { execFile, execFileSync, spawn } from 'node:child_process'
-import { createRequire } from 'node:module'
+import { createRequire, syncBuiltinESMExports } from 'node:module'
 import { mypyQuery, CACHE_NAMES,matchCacheEntry,pruneWorktreeCaches,WORKTREE_CACHES } from '../bin/worktree-caches.mjs'
 const DAY = 86400000, HOUR = DAY / 24, NOW = 2_000_000_000_000
 let root, home, data, repo, owners, deps, registered, tracked, unignored
@@ -59,6 +60,409 @@ beforeEach(() => {
   }) }
 })
 afterEach(() => rmSync(root, { recursive: true, force: true }))
+
+function nextInputs(dir) {
+  const manifest = { name: 'fixture', version: '1.0.0', scripts: { build: 'if [ "$MODE" = release ]; then export FLAGS="build $FLAGS"; fi; next build' }, dependencies: { next: '15.5.28' } }
+  file(join(dir, 'package.json'), JSON.stringify(manifest))
+  file(join(dir, 'package-lock.json'), JSON.stringify({
+    name: 'fixture', version: '1.0.0', lockfileVersion: 3, packages: { '': manifest, 'node_modules/next': { version: '15.5.28' } }
+  }))
+}
+
+function compilerFiles(path, name, payload) {
+  const target = join(path, '.next/cache/webpack', name)
+  for (const [fileName, bytes] of Object.entries(webpackFixtureFiles(payload))) file(join(target, fileName), bytes)
+  return target
+}
+
+function mergedTree(name = 'example', hours = 13, compilers = ['client-production']) {
+  const realRepo = join(home, 'storefront'), remote = join(root, 'storefront.git'), path = join(realRepo, '.worktrees', name)
+  if (!existsSync(realRepo)) {
+    mkdirSync(realRepo)
+    sh(realRepo, 'init', '-q', '-b', 'main')
+    sh(realRepo, 'init', '-q', '--bare', '-b', 'main', remote)
+    sh(realRepo, 'remote', 'add', 'origin', remote)
+    file(join(realRepo, '.gitignore'), '.worktrees/\n.next/\nnode_modules/\n.hooks/\n')
+    nextInputs(realRepo)
+    file(join(realRepo, 'src/page.js'), 'export default 1\n')
+    sh(realRepo, 'add', '.')
+    sh(realRepo, 'commit', '-qm', 'Storefront')
+    sh(realRepo, 'push', '-q', 'origin', 'main')
+    owners.repositories = [realRepo]
+    owners.generatedAt = NOW - 1
+  }
+  sh(realRepo, 'worktree', 'add', '-qb', name, path, 'origin/main')
+  const targets = compilers.map(compiler => compilerFiles(path, compiler))
+  const owner = { path, state: 'finished', finishedAt: NOW - hours * HOUR, taskIds: [name] }
+  owners.owned.push(owner)
+  idle(path, adminOf(path))
+  return { realRepo, remote, path, targets, owner }
+}
+
+it('previews and removes just the three merged production builds beside a protected install', async () => {
+  const { path, targets, remote, realRepo } = mergedTree('release', 13, ['client-production', 'server-production', 'edge-server-production'])
+  // An older HEAD contained by a non-main live default is sufficient.
+  sh(realRepo, 'commit', '--allow-empty', '-qm', 'Next release')
+  sh(realRepo, 'push', '-q', 'origin', 'HEAD:stable')
+  sh(remote, 'symbolic-ref', 'HEAD', 'refs/heads/stable')
+  const key = join(path, 'node_modules/tool/key.pem'), other = compilerFiles(path, 'client-development')
+  file(key, 'keep')
+  file(join(path, '.next/server/pages.js'), 'output')
+  idle(path)
+  const before = snapshot(path)
+  const dry = await pressureRun(true)
+  expect(domain(dry).planned.sort()).toEqual([...targets].sort())
+  expect(domain(dry).pressure).toMatchObject({ considered: 4, planned: 3, deleted: 0 })
+  expect(snapshot(path)).toEqual(before)
+  for (const name of ['worktree-caches-latest.json', 'history.jsonl', 'worktree-caches-last-run.json'])
+    expect(existsSync(join(data, 'artifact-retention', name))).toBe(false)
+  const report = await pressureRun()
+  expect(deleted(report)).toEqual([...targets].sort())
+  expect(domain(report).pressure).toMatchObject({ planned: 3, deleted: 3, allocatedBytes: report.freedBytes })
+  expect(removal(report).merged.cacheReasons).toEqual({ deleted: 3, 'protected-content': 1 })
+  expect(targets.some(existsSync)).toBe(false)
+  expect(readFileSync(key, 'utf8')).toBe('keep')
+  expect(existsSync(join(other, 'index.pack'))).toBe(true)
+  expect(readFileSync(join(path, '.next/server/pages.js'), 'utf8')).toBe('output')
+  expect((await pressureRun()).freedBytes).toBe(0)
+}, 30000)
+
+it('rebuilds the day-old checkout from the saved branch and lock without pruning unrelated registrations', async () => {
+  const { path, realRepo } = mergedTree('retained', 24, [])
+  const { rebuild, status } = localFixture(path, 'node_modules', false, 'orchard')
+  sh(path, 'push', '-q', 'origin', 'HEAD:main')
+  const sha = sh(path, 'rev-parse', 'HEAD'), stale = join(home, 'obsolete')
+  sh(realRepo, 'worktree', 'add', '-qb', 'obsolete', stale)
+  const registration = join(adminOf(stale), 'gitdir')
+  rmSync(stale, { recursive: true })
+  idle(path, adminOf(path))
+  const preview = await pressureRun(true)
+  expect(domain(preview).planned).toEqual([join(path, 'node_modules')])
+  expect(removal(preview).planned).toEqual([])
+  const report = await pressureRun()
+  expect(deleted(report)).toEqual([join(path, 'node_modules')])
+  expect(removal(report).deleted.map(row => row.name)).toEqual([path])
+  expect(removal(report).merged).toMatchObject({ considered: 1, planned: 1, deleted: 1, failed: 0, deferred: 0 })
+  expect(report.freedBytes).toBe(domain(report).deleted[0].bytes + removal(report).deleted[0].bytes)
+  expect(domain(report).pressure).toMatchObject({ considered: 0, deleted: 0, allocatedBytes: 0 })
+  expect(report.scan.queued).toBe(0)
+  expect(existsSync(path)).toBe(false)
+  expect(sh(realRepo, 'worktree', 'list', '--porcelain')).not.toContain(path)
+  expect(readFileSync(registration, 'utf8').trim()).toBe(join(stale, '.git'))
+  expect(sh(realRepo, 'rev-parse', 'refs/heads/retained')).toBe(sha)
+  expect((await pressureRun()).freedBytes).toBe(0)
+  sh(realRepo, 'worktree', 'add', '-q', path, 'retained')
+  expect(sh(path, 'rev-parse', 'HEAD')).toBe(sha)
+  rebuild()
+  expect(status()).toBe('')
+}, 60000)
+
+it.each([12 * HOUR - 1, 12 * HOUR, DAY - 1, DAY])('applies the correct build cache rule after %i ms', async elapsed => {
+  const { path, targets, owner } = mergedTree()
+  owner.finishedAt = NOW - elapsed
+  const report = await pressureRun()
+  expect(deleted(report)).toEqual(elapsed < 12 * HOUR ? [] : elapsed < DAY ? targets : [join(path, '.next')])
+  expect(domain(report).pressure.deleted).toBe(elapsed >= 12 * HOUR && elapsed < DAY ? 1 : 0)
+  expect(existsSync(targets[0])).toBe(elapsed < 12 * HOUR)
+})
+
+it.each([DAY - 1, DAY, 7 * DAY - 1, 7 * DAY])('uses the merged checkout rule from one day until day seven (%i ms)', async elapsed => {
+  const { path, owner } = mergedTree('limit', 24, [])
+  owner.finishedAt = NOW - elapsed
+  const dry = await pressureRun(true)
+  expect(removal(dry).planned).toEqual(elapsed >= DAY ? [path] : [])
+  expect(existsSync(path)).toBe(true)
+  const report = await pressureRun()
+  expect(removal(report).merged.deleted).toBe(elapsed >= DAY && elapsed < 7 * DAY ? 1 : 0)
+  expect(existsSync(path)).toBe(elapsed < DAY)
+  expect(domain(report).pressure.deleted).toBe(0)
+}, 15000)
+
+it.each(['secret across chunks', 'hard link', 'fifo', 'extra directory', 'nested Git', 'tracked pack', 'negated ignore',
+  'untracked lock', 'different lock', 'no Next build', 'dirty inputs', 'replaced ancestor', 'replaced pack', 'recent pack'])(
+  'keeps the build when the proof encounters %s', async kind => {
+    const { path, targets: [target], realRepo } = mergedTree()
+    const pack = join(target, '0.pack'), index = join(target, 'index.pack'), lock = join(path, 'package-lock.json')
+    if (kind === 'secret across chunks') {
+      const payload = Buffer.concat([Buffer.alloc(1024 * 1024 - 16), Buffer.from(':_auth' + 'Token=fixture')])
+      compilerFiles(path, 'client-production', payload)
+    }
+    if (kind === 'hard link') createGuardLink(pack, join(home, 'duplicate'))
+    if (kind === 'fifo') offlineTool('mkfifo', [join(target, 'pipe')])
+    if (kind === 'extra directory') mkdirSync(join(target, 'empty'))
+    if (kind === 'nested Git') file(join(dirname(target), '.git/HEAD'), 'contents')
+    if (kind === 'tracked pack') sh(path, 'add', '-f', pack)
+    if (kind === 'negated ignore') file(join(path, '.gitignore'), '*.pack\n!0.pack\n')
+    if (kind === 'untracked lock') {
+      unlinkSync(lock)
+      file(join(path, '.gitignore'), '.next/\npackage-lock.json\n')
+    }
+    if (kind === 'different lock') {
+      const value = JSON.parse(readFileSync(lock, 'utf8'))
+      value.packages[''].dependencies.next = '14.0.0'
+      file(lock, JSON.stringify(value))
+    }
+    if (kind === 'no Next build') {
+      const manifest = join(path, 'package.json')
+      file(manifest, readFileSync(manifest, 'utf8').replace('next build', 'echo next build'))
+    }
+    if (['tracked pack', 'negated ignore', 'untracked lock', 'different lock', 'no Next build'].includes(kind)) {
+      sh(path, 'commit', '-qam', 'Alternate build')
+      sh(path, 'push', '-q', 'origin', 'HEAD:main')
+    }
+    if (kind === 'untracked lock') copyFileSync(join(realRepo, 'package-lock.json'), lock)
+    if (kind === 'dirty inputs') file(lock, readFileSync(lock, 'utf8') + '\n')
+    idle(path, adminOf(path))
+    if (kind === 'recent pack') age(pack, 1)
+    const bytes = readFileSync(pack), descriptor = readFileSync(index)
+    let swapped = false
+    const report = await pressureRun(false, {
+      refreshOwners: async () => {
+        if (kind.startsWith('replaced ')) {
+          const original = kind === 'replaced ancestor' ? dirname(target) : pack
+          const saved = join(home, 'preserve')
+          renameSync(original, saved)
+          symlinkSync(saved, original)
+          swapped = true
+        }
+        return { ...structuredClone(owners), generatedAt: NOW }
+      }
+    })
+    expect(swapped).toBe(kind.startsWith('replaced '))
+    expect(deleted(report)).toEqual([])
+    expect(readFileSync(index)).toEqual(descriptor)
+    expect(readFileSync(pack).equals(bytes)).toBe(true)
+  }, 15000)
+
+it.each(['active', 'active co-owner', 'unowned', 'descendant', 'excluded', 'excluded child', 'empty directory', 'ignored hook',
+  'stash', 'per-worktree ref', 'detached', 'assume-unchanged', 'skip-worktree', 'hardlinked source', 'dirty', 'untracked'])(
+  'keeps the linked checkout and Git state with %s', async kind => {
+    const { realRepo, path, owner } = mergedTree('protected', 25, [])
+    const source = join(path, 'src/page.js')
+    if (kind === 'active') owner.state = 'active'
+    if (kind === 'active co-owner') owners.owned.push({ ...owner, state: 'active', taskIds: ['busy'] })
+    if (kind === 'unowned') owners.owned = []
+    if (kind === 'descendant') owner.path = join(path, 'src')
+    if (kind === 'excluded') owners.extraExcludedRoots = [path]
+    if (kind === 'excluded child') owners.extraExcludedRoots = [join(path, 'src')]
+    if (kind === 'empty directory') mkdirSync(join(path, 'empty'))
+    if (kind === 'ignored hook') file(join(path, '.hooks/check'))
+    if (kind === 'stash') { file(source, 'private edit'); sh(path, 'stash', 'push', '-q') }
+    if (kind === 'per-worktree ref') sh(path, 'update-ref', 'refs/worktree/saved', 'HEAD')
+    if (kind === 'detached') sh(path, 'checkout', '-q', '--detach')
+    if (kind === 'assume-unchanged' || kind === 'skip-worktree') sh(path, 'update-index', '--' + kind, 'src/page.js')
+    if (['dirty', 'assume-unchanged', 'skip-worktree'].includes(kind)) file(source, 'private edit')
+    if (kind === 'untracked') file(join(path, 'notes.txt'))
+    if (kind === 'hardlinked source') createGuardLink(source, join(root, 'source'))
+    age(path, 25); age(adminOf(path), 25)
+    const localRefs = () => sh(path, 'show-ref').split('\n').filter(line => !line.includes(' refs/remotes/'))
+    const before = snapshot(path), refs = localRefs()
+    const report = await pressureRun()
+    expect(removal(report).deleted).toEqual([])
+    expect(sh(realRepo, 'worktree', 'list', '--porcelain')).toContain('worktree ' + path + '\n')
+    expect(localRefs()).toEqual(refs)
+    expect(snapshot(path)).toEqual(before)
+  }, 15000)
+
+it('keeps legacy database calls ordinary and accepts a canceled task in a refreshed coordinator snapshot', async () => {
+  const { path, realRepo } = mergedTree('canceled', 25, [])
+  const { request, requestFile, sql } = ownershipDatabase()
+  mkdirSync(request.source)
+  try {
+    sql.prepare('INSERT INTO projects VALUES(?)').run(realRepo)
+    sql.prepare('INSERT INTO tasks VALUES(?,?,?,?)').run('retired', 'canceled', NOW - 25 * HOUR, NOW - 25 * HOUR)
+    sql.prepare('INSERT INTO task_stage_records VALUES(?,?)').run('retired', JSON.stringify({ worktreePath: path }))
+    const { owned } = buildWorktreeOwnersManifest(request, data, NOW - 1)
+    owners.owned = owned
+  } finally { sql.close() }
+  const legacy = await runReal({ ownersRequest: requestFile }, { statfs: () => volume(), refreshOwners: async () => owners })
+  expect(domain(legacy).pressure.mode).toBe('off')
+  expect(existsSync(path)).toBe(true)
+  expect(removal(await pressureRun()).deleted.map(row => row.name)).toEqual([path])
+}, 15000)
+
+it.each(['local only', 'feature only', 'squash', 'moved default', 'no origin', 'two remotes', 'shallow', 'ambiguous default',
+  'mismatched tip', 'tracking drift', 'fetch timeout', '429', 'process during fetch', 'new HEAD', 'late ignored file', 'late empty directory',
+  'late branch', 'late webpack branch', 'late worktree ref', 'late tracking ref', 'crossed seven days'])(
+  'requires current remote ancestry and stable local evidence for %s', async kind => {
+    const { realRepo, path, remote, owner } = kind === 'late webpack branch' ? mergedTree('reviewed') : mergedTree('reviewed', 25, [])
+    const lateRef = {
+      'late branch': 'refs/heads/reviewed',
+      'late webpack branch': 'refs/heads/reviewed',
+      'late tracking ref': 'refs/remotes/origin/main',
+      'late worktree ref': 'refs/worktree/saved'
+    }[kind]
+    let unsent, before
+    if (lateRef) {
+      // Same tree, different commit. Neither the checkout nor its HEAD file changes.
+      sh(realRepo, 'commit', '--allow-empty', '-qm', 'Unsent')
+      unsent = sh(realRepo, 'rev-parse', 'HEAD').trim()
+      mkdirSync(join(adminOf(path), 'refs/worktree'), { recursive: true })
+    }
+    const change = (dir, message) => { file(join(dir, 'src/page.js'), 'export default 200\n'); sh(dir, 'commit', '-qam', message) }
+    if (['local only', 'feature only', 'squash', 'moved default'].includes(kind)) {
+      change(path, 'Feature')
+      if (kind !== 'local only') sh(path, 'push', '-q', 'origin', 'HEAD:topic')
+      if (kind === 'squash') {
+        change(realRepo, 'Squashed feature')
+        sh(realRepo, 'push', '-q', 'origin', 'main')
+        expect(sh(path, 'rev-parse', 'HEAD^{tree}')).toBe(sh(realRepo, 'rev-parse', 'HEAD^{tree}'))
+      }
+      if (kind === 'moved default') {
+        sh(path, 'push', '-q', 'origin', 'origin/main:refs/heads/stable')
+        sh(path, 'push', '-q', 'origin', 'HEAD:main')
+        sh(remote, 'symbolic-ref', 'HEAD', 'refs/heads/stable')
+      }
+    }
+    if (kind === 'no origin') sh(path, 'remote', 'rename', 'origin', 'elsewhere')
+    if (kind === 'two remotes') sh(path, 'remote', 'add', 'also', remote)
+    if (kind === 'crossed seven days') owner.finishedAt = NOW - 7 * DAY + 1
+    idle(path, adminOf(path))
+    let now = NOW, fetches = 0, advertisements = 0, proofs = 0, changed = false
+    const original = sh(path, 'rev-parse', 'HEAD')
+    const report = await pressureRun(false, {
+      now: () => now,
+      statfs: () => {
+        if (proofs === 2 && !changed && kind.startsWith('late ')) {
+          if (lateRef) {
+            before = snapshot(path)
+            sh(kind === 'late worktree ref' ? path : realRepo, 'update-ref', lateRef, unsent)
+          } else if (kind === 'late ignored file') file(join(path, '.hooks/check'), 'save')
+          else mkdirSync(join(path, 'empty'))
+          changed = true
+        }
+        return volume(10)
+      },
+      refreshOwners: async () => ({ ...structuredClone(owners), generatedAt: now }),
+      scan: async () => ({ commands: [], openPaths: kind === 'process during fetch' && fetches ? [join(path, 'src/page.js')] : [] }),
+      git: async (args, cwd) => {
+        if (args[0] === 'fetch') {
+          fetches++
+          if (kind === 'fetch timeout') throw new Error('timed out')
+          if (kind === 'crossed seven days') now++
+        }
+        if (args[0] === 'ls-remote') {
+          advertisements++
+          if (kind === '429') throw new Error('429 private-server-details')
+        }
+        const output = gitRun(args, cwd)
+        if (args[0] === 'ls-remote') {
+          if (kind === 'ambiguous default') return output + 'ref: refs/heads/main\tHEAD\n'
+          if (kind === 'mismatched tip') return output.replace(/^[0-9a-f]+\tHEAD$/m, 'a'.repeat(40) + '\tHEAD')
+          if (kind === 'tracking drift') sh(path, 'update-ref', '-d', 'refs/remotes/origin/main')
+        }
+        if (kind === 'shallow' && args.includes('--is-shallow-repository')) return 'true\n'
+        if (args[0] === 'merge-base') proofs++
+        if (kind === 'new HEAD' && args[0] === 'merge-base' && !changed) {
+          change(path, 'New unsent work')
+          changed = true
+          idle(path, adminOf(path))
+        }
+        return output
+      }
+    })
+    expect(fetches).toBe(['no origin', 'two remotes'].includes(kind) ? 0 : 1)
+    expect(advertisements).toBeLessThanOrEqual(1)
+    if (kind === '429') {
+      expect(advertisements).toBe(1)
+      expect(JSON.stringify(report)).not.toContain('private-server-details')
+    }
+    expect(changed).toBe(kind === 'new HEAD' || kind.startsWith('late '))
+    if (kind === '429' || kind === 'fetch timeout') expect(report.incomplete).toBe(true)
+    expect(removal(report).deleted).toEqual([])
+    expect(existsSync(join(path, '.git'))).toBe(true)
+    expect(sh(realRepo, 'worktree', 'list', '--porcelain')).toContain('worktree ' + path + '\n')
+    if (kind === 'late ignored file') expect(readFileSync(join(path, '.hooks/check'), 'utf8')).toBe('save')
+    if (kind === 'late empty directory') expect(readdirSync(join(path, 'empty'))).toEqual([])
+    if (lateRef) {
+      expect(snapshot(path)).toEqual(before)
+      expect(sh(path, 'rev-parse', '--verify', lateRef).trim()).toBe(unsent)
+      expect(sh(path, 'symbolic-ref', 'HEAD').trim()).toBe('refs/heads/reviewed')
+      expect(sh(path, 'rev-parse', 'HEAD').trim()).toBe(lateRef === 'refs/heads/reviewed' ? unsent : original.trim())
+      expect(domain(report).pressure).toMatchObject({ planned: 0, deleted: 0, allocatedBytes: 0 })
+      const { merged } = removal(report)
+      expect(merged).toMatchObject({ planned: 0, deleted: 0 })
+      expect(kind === 'late webpack branch' ? merged.cacheReasons : merged.reasons).toEqual({ 'changed-during-check': 1 })
+      expect(report.freedBytes).toBe(0)
+    } else if (kind === 'new HEAD') expect(sh(path, 'rev-parse', 'HEAD')).not.toBe(original)
+    else expect(sh(path, 'rev-parse', 'HEAD')).toBe(original)
+  }, 15000)
+
+it.each(['verified', 'missing', 'co-owned', 'dirty', 'locked', 'reopened', 'changed task', 'unmerged', 'new target', 'late peer ref', 'checkout'])(
+  'rechecks every submodule before processing a group with a %s third peer', async kind => {
+    const checkout = kind === 'checkout'
+    const { modules, trees, caches, sentinel } = supplyGroup(checkout ? 25 : 13, false, true)
+    for (const cache of caches) rmSync(cache, { recursive: true })
+    rmSync(join(trees[0], '.next'), { recursive: true })
+    nextInputs(trees[0])
+    sh(trees[0], 'add', '.')
+    sh(trees[0], 'commit', '-qm', 'Frontend build')
+    for (const [i, dir] of modules.entries()) {
+      const remote = join(root, 'module-' + i + '.git')
+      sh(dir, 'init', '-q', '--bare', '-b', 'main', remote)
+      sh(dir, 'remote', 'add', 'origin', remote)
+      sh(trees[i], 'push', '-q', 'origin', 'HEAD:main')
+    }
+    const target = checkout ? trees[0] : compilerFiles(trees[0], 'server-production')
+    if (!checkout) file(sentinel, 'other output')
+    const last = trees[2]
+    if (kind === 'missing') owners.owned.pop()
+    if (kind === 'co-owned') owners.owned.push({ path: last, state: 'active', finishedAt: null, taskIds: ['busy'] })
+    if (kind === 'dirty') file(join(last, 'src/a.py'), 'changed')
+    if (kind === 'locked') sh(modules[2], 'worktree', 'lock', last)
+    if (kind === 'unmerged') sh(last, 'commit', '--allow-empty', '-qm', 'Unsent')
+    for (const path of trees) idle(path, adminOf(path))
+    let refreshes = 0, proofs = 0, saved
+    if (kind === 'late peer ref') mkdirSync(join(adminOf(last), 'refs/worktree'), { recursive: true })
+    const latePeer = {
+      git: async (args, cwd) => {
+        const output = gitRun(args, cwd)
+        if (args[0] === 'merge-base' && cwd === last) proofs++
+        return output
+      },
+      statfs: () => {
+        if (proofs === 2 && !saved) {
+          saved = sh(last, 'rev-parse', 'HEAD').trim()
+          sh(last, 'update-ref', 'refs/worktree/saved', saved)
+        }
+        return volume()
+      }
+    }
+    const report = await pressureRun(false, {
+      ...(kind === 'late peer ref' ? latePeer : {}),
+      refreshOwners: async () => {
+        refreshes++
+        const next = { ...structuredClone(owners), generatedAt: NOW }
+        if (kind === 'reopened') next.owned[3].state = 'active'
+        if (kind === 'changed task') next.owned[3].taskIds = ['replacement']
+        if (kind === 'new target') compilerFiles(last, 'client-production')
+        return next
+      }
+    })
+    if (kind === 'late peer ref') {
+      expect(saved).toBeTruthy()
+      expect(sh(last, 'rev-parse', '--verify', 'refs/worktree/saved').trim()).toBe(saved)
+      expect(removal(report).merged.cacheReasons).toEqual({ 'changed-during-check': 1 })
+    }
+    if (['verified', 'reopened', 'changed task', 'new target'].includes(kind)) expect(refreshes).toBe(1)
+    expect(existsSync(target)).toBe(kind !== 'verified')
+    expect(domain(report).pressure.deleted).toBe(kind === 'verified' ? 1 : 0)
+    expect(trees.every(path => existsSync(join(path, '.git')))).toBe(true)
+    if (!checkout) expect(readFileSync(sentinel, 'utf8')).toBe('other output')
+  }, 30000)
+
+it('retains an otherwise valid sparse pack beyond the compiler proof budget', async () => {
+  const { targets: [target] } = mergedTree()
+  const pack = join(target, '0.pack'), size = 4096 * 1024 ** 2 + 20
+  const header = Buffer.alloc(20)
+  ;[0x01637077, 3, 0x7fffffff, 0x7fffffff, 2].forEach((n, i) => header.writeUInt32LE(n, i * 4))
+  file(pack, header)
+  truncateSync(pack, size)
+  file(join(target, 'index.pack'), webpackFixturePack(webpackFixtureMarker, { stem: '0', size }))
+  idle(target)
+  expect(deleted(await pressureRun())).toEqual([])
+  expect(lstatSync(pack).size).toBe(size)
+}, 15000)
 
 it.each([
   { path: 'relative' }, { path: '/bad\0path' }, { state: 'unknown' }, { taskIds: [] }, { taskIds: ['live', ' '] },
@@ -853,6 +1257,11 @@ it.each([
 })
 it.each([['finished', 'memory'], [null, 'memory'], [null, 'coordinator-file']])('removes a clean, pushed, idle worktree (owner=%s, source=%s) through git and keeps its branch', async (owner, source) => {
   const { path, realRepo } = pushedWorktree('pushed', { owner }), outside = join(home, 'shared-deps')
+  const stale = join(home, 'offline')
+  sh(realRepo, 'worktree', 'add', '-qb', 'offline', stale)
+  const registration = join(adminOf(stale), 'gitdir')
+  rmSync(stale, { recursive: true })
+  sh(realRepo, 'config', 'gc.worktreePruneExpire', 'now')
   file(join(outside, 'sentinel'), 'safe'); mkdirSync(join(path, 'apps')); symlinkSync(outside, join(path, 'apps/node_modules'))
   idle(realRepo, path)
   const ownersFile = join(root, 'coordinator-owners.json')
@@ -868,6 +1277,7 @@ it.each([['finished', 'memory'], [null, 'memory'], [null, 'coordinator-file']])(
   expect(sh(realRepo, 'rev-parse', '--verify', 'refs/heads/pushed').trim()).toBe(sh(realRepo, 'rev-parse', 'origin/main').trim())
   const history = JSON.parse(readFileSync(join(data, 'artifact-retention/history.jsonl'), 'utf8').trim())
   expect(history.deleted['worktree-removal']).toEqual([path]); expect(history.deletedCount).toBe(1)
+  expect(readFileSync(registration, 'utf8').trim()).toBe(join(stale, '.git'))
   expect(removal(await runReal(options)).deleted).toEqual([])
 })
 it.each([
@@ -1194,20 +1604,20 @@ with zipfile.ZipFile('proof_fixture-1.0.0-py3-none-any.whl', 'w') as wheel:
         record += f'"{name}",sha256={digest},{len(data)}\n'
     wheel.writestr(info + 'RECORD', record + info + 'RECORD,,\n')
 `
-function localFixture(path, name, sqlite = false) {
+function localFixture(path, name, sqlite = false, dependency = 'outputs') {
   const run = (tool, ...args) => offlineTool(tool, args, { cwd: path, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
     env: { ...process.env, UV_OFFLINE: '1', UV_LINK_MODE: 'copy', UV_PYTHON_DOWNLOADS: 'never', npm_config_offline: 'true',
       npm_config_audit: 'false', npm_config_ignore_scripts: 'true', npm_config_fund: 'false' } })
   let rebuild
   if (name === 'node_modules') {
-    file(join(path, 'dep/package.json'), JSON.stringify({ name: 'outputs', version: '1.0.0', bin: { helper: 'index.js' } }))
+    file(join(path, 'dep/package.json'), JSON.stringify({ name: dependency, version: '1.0.0', bin: { helper: 'index.js' } }))
     file(join(path, 'dep/index.js'), 'module.exports = 42\n')
     run('npm', 'pack', './dep')
-    file(join(path, 'package.json'), JSON.stringify({ name: 'fixture', version: '1.0.0', dependencies: { outputs: 'file:outputs-1.0.0.tgz' } }))
+    file(join(path, 'package.json'), JSON.stringify({ name: 'fixture', version: '1.0.0', dependencies: { [dependency]: 'file:' + dependency + '-1.0.0.tgz' } }))
     run('npm', 'install', '--package-lock-only')
     rebuild = () => {
       run('npm', 'ci')
-      expect(run(process.execPath, '-p', 'require("outputs")').trim()).toBe('42')
+      expect(run(process.execPath, '-p', 'require(' + JSON.stringify(dependency) + ')').trim()).toBe('42')
     }
   } else if (name === '.venv') {
     file(join(path, 'pyproject.toml'), pythonFixture + 'dependencies = ["proof-fixture"]\n[tool.uv.sources]\nproof-fixture = { path = "proof_fixture-1.0.0-py3-none-any.whl" }\n')
@@ -2116,3 +2526,244 @@ it('bounds missing Git metadata within a single excluded output directory', asyn
   expect(deleted(report)).toEqual([early])
   expect(snapshot(path)).toEqual(before)
 })
+
+import { proveWebpackPacks } from '../bin/webpack-packs.mjs'
+
+const webpackFixtureMarker = Buffer.concat([
+  Buffer.from([2, 16, 167]), Buffer.from('webpack/lib/cache/PackFileCacheStrategy'),
+  Buffer.from([141]), Buffer.from('PackContainer')
+])
+function webpackFixturePack(...sections) {
+  const header = Buffer.alloc(8 + 4 * sections.length)
+  header.writeUInt32LE(0x01637077)
+  header.writeUInt32LE(sections.length, 4)
+  const payloads = sections.map((section, i) => {
+    if (Buffer.isBuffer(section)) {
+      header.writeInt32LE(section.length, 8 + i * 4)
+      return section
+    }
+    const ref = Buffer.concat([Buffer.alloc(8), Buffer.from(section.stem, 'latin1')])
+    ref.writeBigUInt64LE(BigInt(section.size))
+    header.writeInt32LE(-ref.length, 8 + i * 4)
+    return ref
+  })
+  return Buffer.concat([header, ...payloads])
+}
+
+function webpackFixtureFiles(payload = Buffer.from('fixture')) {
+  const pack = webpackFixturePack(payload)
+  return {
+    'index.pack': webpackFixturePack(webpackFixtureMarker, { stem: '0', size: pack.length }, Buffer.from('end')),
+    '0.pack': pack
+  }
+}
+
+function inspectWebpackFixture(files, overrides = {}) {
+  const entries = new Map([['', { type: 'dir' }]])
+  for (const [name, file] of Object.entries(files)) {
+    entries.set(name, { type: 'file', nlink: 1n, size: file.length, ...overrides[name] })
+  }
+  const scanned = []
+  proveWebpackPacks({
+    entries,
+    readRange: (name, offset, length) => files[name].subarray(offset, offset + length),
+    scanFile: name => scanned.push(name),
+    requireProof: ok => { if (!ok) throw new Error('retained') }
+  })
+  return scanned
+}
+
+it('scans every referenced webpack pack, including multi-section files and multi-digit stems', () => {
+  const files = webpackFixtureFiles()
+  files['12.pack'] = webpackFixturePack(Buffer.from('first'), Buffer.from('second'))
+  files['index.pack'] = webpackFixturePack(webpackFixtureMarker, { stem: '12', size: files['12.pack'].length },
+    Buffer.from('more'), { stem: '0', size: files['0.pack'].length })
+  expect(inspectWebpackFixture(files).sort()).toEqual(['0.pack', '12.pack', 'index.pack'])
+})
+
+it.each([
+  ['wrong magic', f => { f['0.pack'][0] = 0 }],
+  ['missing sections', f => { f['index.pack'].writeUInt32LE(0, 4) }],
+  ['excessive sections', f => { f['index.pack'].writeUInt32LE(4097, 4) }],
+  ['zero length', f => { f['0.pack'].writeInt32LE(0, 8) }],
+  ['truncated header', f => { f['index.pack'] = f['index.pack'].subarray(0, 6) }],
+  ['trailing bytes', f => { f['index.pack'] = Buffer.concat([f['index.pack'], Buffer.alloc(1)]) }],
+  ['payload overrun', f => { f['0.pack'].writeInt32LE(2147483647, 8) }],
+  ['forged container', f => { f['index.pack'][30] = 0 }],
+  ['no reference', f => { f['index.pack'] = webpackFixturePack(webpackFixtureMarker) }],
+  ['size mismatch', f => { f['index.pack'] = webpackFixturePack(webpackFixtureMarker, { stem: '0', size: 1 }) }],
+  ['truncated reference', f => { f['index.pack'].writeInt32LE(-7, 12) }],
+  ['duplicate reference', f => {
+    const ref = { stem: '0', size: f['0.pack'].length }
+    f['index.pack'] = webpackFixturePack(webpackFixtureMarker, ref, ref)
+  }],
+  ['negative data section', f => { f['0.pack'].writeInt32LE(-7, 8) }],
+  ['missing pack', f => { delete f['0.pack'] }],
+  ['unexpected pack', f => { f['1.pack'] = f['0.pack'] }],
+  ['noncanonical stem', f => {
+    f['00.pack'] = f['0.pack']
+    delete f['0.pack']
+    f['index.pack'] = webpackFixturePack(webpackFixtureMarker, { stem: '00', size: f['00.pack'].length })
+  }],
+  ['high-bit stem', f => { f['index.pack'] = webpackFixturePack(webpackFixtureMarker, { stem: '\xb0', size: f['0.pack'].length }) }],
+  ['compressed file', f => { f['0.pack.gz'] = f['0.pack'] }],
+  ['old pack', f => { f['index.pack.old'] = f['index.pack'] }],
+  ['extra file', f => { f['notes.txt'] = Buffer.from('keep') }],
+  ['extra directory', f => { f['other'] = Buffer.alloc(0) }, { other: { type: 'dir' } }],
+  ['device', () => {}, { '0.pack': { type: 'device' } }],
+  ['symlink', () => {}, { '0.pack': { type: 'link' } }],
+  ['hardlink', () => {}, { '0.pack': { nlink: 2n } }]
+])('retains a compiler directory with %s', (_reason, change, metadata) => {
+  const files = webpackFixtureFiles()
+  change(files)
+  expect(() => inspectWebpackFixture(files, metadata)).toThrow('retained')
+})
+
+it('rotates nine mixed targets without refilling a rejected slot or repeating remote work', async () => {
+  const { path } = mergedTree('oldest', 25, [])
+  const targets = Array.from({ length: 8 }, (_, i) => mergedTree('build-' + i).targets[0])
+  file(join(targets[0], 'extra'))
+  idle(targets[0])
+  const epoch = 30 * 60_000
+  const start = Math.ceil(NOW / (9 * epoch)) * 9 * epoch
+  async function preview(now) {
+    let fetches = 0, ads = 0, refreshes = 0
+    owners.generatedAt = now - 1
+    const report = await pressureRun(true, {
+      now: () => now,
+      refreshOwners: async () => { refreshes++; return { ...owners, generatedAt: now } },
+      git: async (args, cwd) => {
+        if (args[0] === 'fetch') fetches++
+        if (args[0] === 'ls-remote') ads++
+        return gitRun(args, cwd)
+      }
+    })
+    expect([fetches, ads, refreshes]).toEqual([1, 1, 1])
+    expect(domain(report).pressure.considered + removal(report).merged.considered).toBe(8)
+    expect(report.scan.queued).toBe(8)
+    return report
+  }
+  const first = await preview(start)
+  expect(removal(first).planned).toEqual([path])
+  expect(domain(first).planned).toEqual(targets.slice(1, 7))
+  expect(domain(first).pressure.deferred).toBe(1)
+  const next = await preview(start + epoch)
+  expect(removal(next).merged.deferred).toBe(1)
+  expect(domain(next).planned).toEqual(targets.slice(1))
+  expect([path, ...targets].every(existsSync)).toBe(true)
+}, 60000)
+
+it('defers a nine-slot peer group as a unit before fetching', async () => {
+  const { trees, caches } = supplyGroup(13, false, true)
+  const targets = []
+  for (const [i, path] of trees.entries()) {
+    rmSync(caches[i], { recursive: true })
+    for (const name of ['client-production', 'server-production', 'edge-server-production']) targets.push(compilerFiles(path, name))
+    idle(path)
+  }
+  const git = vi.fn(gitRun)
+  const report = await pressureRun(true, { git })
+  expect(git.mock.calls.some(([args]) => args[0] === 'fetch')).toBe(false)
+  expect(domain(report).pressure).toMatchObject({ considered: 0, deferred: 9, planned: 0 })
+  expect(domain(report).kept.filter(row => row.reason === 'peer-deferred')).toHaveLength(9)
+  expect(targets.every(existsSync)).toBe(true)
+}, 15000)
+
+it.each(['disable', 'scan expiry', 'replaced pack'])('stops a streamed proof on %s before mutation', async kind => {
+  const { path, targets: [target] } = mergedTree()
+  compilerFiles(path, 'client-production', Buffer.alloc(2 * 1024 * 1024))
+  idle(target)
+  const pack = join(target, '0.pack'), original = readFileSync(pack)
+  let now = NOW, reached = false
+  const read = fs.readSync
+  const spy = vi.spyOn(fs, 'readSync').mockImplementation((...args) => {
+    const n = read(...args)
+    if (!reached && n === 1024 * 1024) {
+      reached = true
+      if (kind === 'disable') file(join(data, 'artifact-retention/worktree-pressure.disabled'))
+      if (kind === 'scan expiry') now += WORKTREE_CACHES.scanMaxAgeMs
+      if (kind === 'replaced pack') {
+        const destination = join(home, 'external')
+        renameSync(pack, destination)
+        symlinkSync(destination, pack)
+      }
+    }
+    return n
+  })
+  syncBuiltinESMExports()
+  try {
+    const report = await pressureRun(false, { now: () => now })
+    expect(reached).toBe(true)
+    expect(report.freedBytes).toBe(0)
+    expect(existsSync(join(target, 'index.pack'))).toBe(true)
+    expect(readFileSync(pack).equals(original)).toBe(true)
+    if (kind !== 'replaced pack') expect(report.incomplete).toBe(true)
+  } finally { spy.mockRestore(); syncBuiltinESMExports() }
+}, 15000)
+
+it('stops after interrupted pack deletion and rebuilds evidence for remaining compilers on restart', async () => {
+  const { targets } = mergedTree('interrupted', 13, ['client-production', 'server-production'])
+  let credited
+  const first = await pressureRun(false, { unlink: path => {
+    if (credited !== undefined) throw new Error('interrupted')
+    credited = lstatSync(path).blocks * 512
+    unlinkSync(path)
+  } })
+  expect(first.incomplete).toBe(true)
+  expect(first.freedBytes).toBe(credited)
+  expect(domain(first).pressure).toMatchObject({ failed: 1, deleted: 0, deferred: 1 })
+  const remaining = readdirSync(targets[0])
+  expect(remaining).toHaveLength(1)
+  const bytes = readdirSync(targets[1]).reduce((sum, name) => sum + lstatSync(join(targets[1], name)).blocks * 512, 0)
+  const restart = await pressureRun()
+  expect(deleted(restart)).toEqual([targets[1]])
+  expect(restart.freedBytes).toBe(bytes)
+  expect(readdirSync(targets[0])).toEqual(remaining)
+  expect((await pressureRun()).freedBytes).toBe(0)
+}, 15000)
+
+it.each(['relief', 'Git failure', 'lost response', 'reopened', 'concurrent'])('accounts for checkout-only %s during apply', async kind => {
+  const { path, realRepo } = mergedTree('first', 26, [])
+  const second = mergedTree('second', 25, []).path
+  const head = sh(realRepo, 'rev-parse', 'first')
+  // Start at the first group in a two-group rotation.
+  const start = Math.ceil(NOW / HOUR) * HOUR
+  owners.generatedAt = start - 1
+  let busy
+  const report = await pressureRun(false, {
+    now: () => start,
+    statfs: () => volume(kind === 'relief' && !existsSync(path) ? 11 : 10),
+    refreshOwners: async () => {
+      if (kind === 'concurrent') busy = await pressureRun(true)
+      const next = { ...structuredClone(owners), generatedAt: start }
+      if (kind === 'reopened') next.owned[0].state = 'active'
+      return next
+    },
+    git: async (args, cwd) => {
+      const removing = args[0] === 'worktree' && args[1] === 'remove'
+      if (removing && kind === 'Git failure') throw new Error('unavailable')
+      const out = gitRun(args, cwd)
+      if (removing && kind === 'lost response') throw new Error('interrupted')
+      return out
+    }
+  })
+  const failed = kind === 'Git failure' || kind === 'lost response'
+  const removed = failed ? 0 : kind === 'concurrent' ? 2 : 1
+  expect(removal(report).merged).toMatchObject({ deleted: removed, failed: Number(failed) })
+  expect(domain(report).pressure.considered).toBe(0)
+  expect(report.scan.queued).toBe(0)
+  expect(existsSync(path)).toBe(kind === 'Git failure' || kind === 'reopened')
+  expect(existsSync(second)).toBe(failed || kind === 'relief')
+  expect(sh(realRepo, 'rev-parse', 'first')).toBe(head)
+  expect(JSON.parse(readFileSync(join(data, 'artifact-retention/history.jsonl'))).merged).toEqual(removal(report).merged)
+  if (failed) {
+    expect(report.incomplete).toBe(true)
+    expect(report.freedBytes).toBe(0)
+    expect(removal(report).failed[0]).toMatchObject({ absent: kind === 'lost response', registered: kind === 'Git failure' })
+    const retry = await pressureRun(false, {
+      now: () => start + 1, refreshOwners: async () => ({ ...owners, generatedAt: start + 1 })
+    })
+    expect(removal(retry).deleted).toHaveLength(kind === 'lost response' ? 1 : 2)
+  }
+  if (kind === 'concurrent') expect(domain(busy).reason).toBe('cleanup-busy')
+}, 30000)
