@@ -215,13 +215,12 @@ test('uses the newest status and refreshes the exact deployment on every probe',
 
 const liveCommit = 'c'.repeat(40)
 
-function useDeletedExactDeployment(f, { ancestry = 0, status = 404 } = {}) {
-  const current = { ...f.production, id: 'dpl_current', gitSource: { ...f.production.gitSource, sha: liveCommit } }
-  f.current = current
+function useCurrentProduction(f, { ancestry = 0, status } = {}) {
+  f.current = { ...structuredClone(f.production), id: 'dpl_current', gitSource: { ...f.production.gitSource, sha: liveCommit } }
+  f.project.targets = { production: { id: f.current.id } }
   const respond = f.respond
   f.respond = url => {
-    if (url.pathname === '/v13/deployments/dpl_exact') return new Response('gone', { status })
-    if (url.pathname === '/v9/projects/web') return Response.json({ id: 'project', name: 'web', targets: { production: { id: 'dpl_current' } } })
+    if (status && url.pathname === '/v13/deployments/dpl_exact') return new Response('gone', { status })
     if (url.pathname === '/v13/deployments/dpl_current') return Response.json(f.current)
     return respond(url)
   }
@@ -231,6 +230,16 @@ function useDeletedExactDeployment(f, { ancestry = 0, status = 404 } = {}) {
     if (ancestry) throw Object.assign(new Error('git'), { code: ancestry })
     return ''
   }
+}
+
+function useDeletedExactDeployment(f, options) {
+  useCurrentProduction(f, { status: 404, ...options })
+}
+
+function useDomainSuccessor(f, options) {
+  f.useCustomDomain()
+  useCurrentProduction(f, options)
+  f.alias.deploymentId = f.alias.deployment.id = f.current.id
 }
 
 test('accepts the current production deployment that contains a deleted exact deployment', async t => {
@@ -281,17 +290,28 @@ test('a 410 can be verified again after interruption through the legacy registra
   assert.equal(item.liveCommit, liveCommit)
 })
 
-test('concurrent checks keep independent Git ancestry results', async t => {
-  const f = fixture(t)
-  useDeletedExactDeployment(f)
-  const rollback = async () => { throw Object.assign(new Error('git'), { code: 1 }) }
-  const [items] = await Promise.all([
-    f.verify(),
-    assert.rejects(f.verifier.verifyTargets({ ...f.context, targets: [f.target], run: rollback }), InvalidDeployment)
-  ])
-  assert.equal(items[0].status, 'success')
-  assert.equal(items[0].liveCommit, liveCommit)
-})
+for (const [label, setup] of [['custom domain successor', useDomainSuccessor], ['deleted original deployment', useDeletedExactDeployment]]) {
+  test(label + ' keeps concurrent Git ancestry results independent', async t => {
+    const f = fixture(t)
+    setup(f)
+    const rollback = async () => { throw Object.assign(new Error('git'), { code: 1 }) }
+    const [items] = await Promise.all([
+      f.verify(),
+      assert.rejects(f.verifier.verifyTargets({ ...f.context, targets: [f.target], run: rollback }), InvalidDeployment)
+    ])
+    assert.equal(items[0].status, 'success')
+    assert.equal(items[0].liveCommit, liveCommit)
+  })
+
+  test(label + ' awaiting promotion cannot prove publication', async t => {
+    const f = fixture(t)
+    setup(f)
+    f.current.aliasAssigned = false
+    const [item] = await f.verify()
+    assert.equal(item.status, 'pending')
+    assert.equal(item.liveCommit, undefined)
+  })
+}
 
 for (const [label, code, kind] of [['not containing the merge', 1, InvalidDeployment], ['not fetched locally', 128, PendingDeployment]]) {
   test('deleted exact deployment with current production ' + label, async t => {
@@ -330,21 +350,85 @@ for (const response of [401, 403, 200]) {
   })
 }
 
-test('a successor awaiting promotion cannot prove publication', async t => {
-  const f = fixture(t)
-  useDeletedExactDeployment(f)
-  f.current.aliasAssigned = false
-  const [item] = await f.verify()
-  assert.equal(item.status, 'pending')
-  assert.equal(item.liveCommit, undefined)
-})
-
 test('deleted exact deployment behind a pending status stays a missing-deployment error', async t => {
   const f = fixture(t)
   useDeletedExactDeployment(f)
   f.statuses[0].state = 'pending'
   await assert.rejects(f.verify(), InvalidDeployment)
   assert.equal(f.http.length, 1)
+})
+
+for (const identity of [undefined, projectIdentity]) {
+  test('verifies the deployment serving a custom domain ' + (identity ? 'with a pinned identity' : 'from legacy URL data'), async t => {
+    const f = fixture(t)
+    if (identity) f.target.identity = identity
+    f.production.gitSource = { type: 'github', repoId: 1, sha: commit }
+    useDomainSuccessor(f)
+    f.statuses.push({ ...newest, id: 43, context: 'Vercel – admin', target_url: 'https://vercel.com/team/admin/failed', state: 'failure' })
+    const [item] = await f.verify()
+    assert.deepEqual(item, {
+      repository, reviewedCommit, pullRequestUrl, provider: 'vercel', label: 'Site', status: 'success',
+      identity: projectIdentity, statusId: 42, commit, liveCommit, url: f.target.url,
+      deploymentId: 'dpl_current', deploymentStatusId: 'dpl_current', supersededDeploymentId: 'dpl_exact',
+      domainAlias: { hostname: f.alias.alias, aliasId: 'alias_id', projectId: 'project', deploymentId: 'dpl_current' }
+    })
+    assert.deepEqual(f.commands, [['/web', 'git', ['merge-base', '--is-ancestor', commit, liveCommit]]])
+    assert.ok(f.http.every(url => url.searchParams.get('slug') === 'team'))
+    f.alias.alias = 'other.example.test'
+    await assert.rejects(f.verify(), InvalidDeployment)
+  })
+}
+
+for (const [label, update, kind = InvalidDeployment] of [
+  ['an older success followed by failure', f => { f.statuses.push({ ...newest, id: 43, state: 'failure' }) }],
+  ['missing success status ID', f => { delete f.statuses[0].id }],
+  ['a conflicting status creator', f => { f.statuses[0].creator = { login: 'other' } }],
+  ['an older deployment timestamp', f => { f.current.createdAt = 1; f.production.createdAt = 2 }],
+  ['an incomplete newer status', f => { f.statuses.push({ ...newest, id: 43, target_url: '' }) }],
+  ['a pending status', f => { f.statuses[0].state = 'pending' }, PendingDeployment],
+  ['a missing production target', f => { delete f.project.targets }],
+  ['a different project on the alias', f => { f.project.id = 'other' }],
+  ['a different production deployment', f => { f.project.targets.production.id = 'dpl_unbound' }],
+  ['an ambiguous project status', f => { f.statuses.push({ ...newest, id: 43, context: 'Vercel – web' }) }],
+  ['an original deployment from another project', f => { f.production.projectId = 'other' }],
+  ['an original deployment from another repository', f => { f.production.gitSource.repo = 'other' }],
+  ['an original deployment for another commit', f => { f.production.gitSource.sha = reviewedCommit }],
+  ['an unpublished original deployment', f => { f.production.aliasAssigned = false }],
+  ['a conflicting team ID', f => { f.production.team.id = 'team_id'; f.current.team.id = 'other' }],
+  ['a conflicting live repository ID', f => { f.current.gitSource.repoId = 2 }],
+  ['a different live ID', f => { f.current.id = 'dpl_wrong' }],
+  ['a previous deployment of the same commit', f => { f.current.gitSource.sha = commit }]
+]) {
+  test('custom domain successor rejects ' + label, async t => {
+    const f = fixture(t)
+    useDomainSuccessor(f)
+    update(f)
+    await assert.rejects(f.verify(), kind)
+    assert.equal(f.commands.length, 0)
+  })
+}
+
+for (const status of [403, 404, 410]) {
+  test('custom domain successor requires original deployment evidence on HTTP ' + status, async t => {
+    const f = fixture(t)
+    useDomainSuccessor(f, { status })
+    await assert.rejects(f.verify(), InvalidDeployment)
+  })
+}
+
+test('a domain switch during ancestry verification requires fresh evidence after restart', async t => {
+  const f = fixture(t)
+  useDomainSuccessor(f)
+  const run = f.context.run
+  f.context.run = async (...args) => {
+    await run(...args)
+    f.alias.deploymentId = f.alias.deployment.id = 'dpl_exact'
+  }
+  await assert.rejects(f.verify(), PendingDeployment)
+  const [item] = await activateVerifier().verifyTargets({ ...f.context, targets: [f.target] })
+  assert.equal(item.status, 'success')
+  assert.equal(item.liveCommit, commit)
+  assert.equal(item.domainAlias.deploymentId, 'dpl_exact')
 })
 
 test('selects an exact fresh custom alias independently of an unrelated failed sibling', async t => {
@@ -359,12 +443,12 @@ test('selects an exact fresh custom alias independently of an unrelated failed s
   assert.doesNotMatch(JSON.stringify(item), /private-alias/)
   f.alias.deploymentId = f.alias.deployment.id = 'dpl_previous'
   await assert.rejects(f.verify(), InvalidDeployment)
-  assert.equal(f.http.length, 3)
+  assert.equal(f.http.filter(url => url.pathname.startsWith('/v4/aliases/')).length, 2)
 })
 
 for (const [label, changes] of [
   ['wrong hostname', { alias: 'wrong.example.test' }],
-  ['wrong deployment', { deploymentId: 'dpl_other', deployment: { id: 'dpl_other' } }],
+  ['invalid deployment ID', { deploymentId: 'dpl_', deployment: { id: 'dpl_' } }],
   ['conflicting deployment IDs', { deployment: { id: 'dpl_other' } }],
   ['empty deployment ID', { deploymentId: undefined }],
   ['empty project ID', { projectId: undefined }],
@@ -402,7 +486,7 @@ test('alias already assigned to older deploy is pending only when newest relevan
   await assert.rejects(f.verify(), PendingDeployment)
   f.statuses.at(-1).state = 'success'
   await assert.rejects(f.verify(), InvalidDeployment)
-  assert.equal(f.http.length, 4)
+  assert.equal(f.http.filter(url => url.pathname.startsWith('/v4/aliases/')).length, 4)
 })
 
 test('ambiguous teams or unnamed targets are rejected before any provider read', async t => {

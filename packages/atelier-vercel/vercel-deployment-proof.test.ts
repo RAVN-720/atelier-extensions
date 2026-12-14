@@ -222,13 +222,17 @@ function customVercelFixture() {
   const input = { ...review(), deploymentTargets: [{ provider: 'vercel', label: 'Production website', url: 'https://www.example.com/' }] }
   const alias: Record<string, unknown> = { alias: 'www.example.com', deploymentId: f.vercel.id, projectId: 'prj_example', uid: 'alias_example', deployment: { id: f.vercel.id } }
   const deployment: Record<string, unknown> = { ...f.vercel, projectId: 'prj_example' }
+  const current = { ...deployment, id: 'dpl_current', gitSource: { ...f.vercel.gitSource, sha: 'c'.repeat(40) } }
+  const project = { id: 'prj_example', name: f.vercel.name, targets: { production: { id: current.id } } }
   const provider = vi.fn(async (url: string) => {
     if (url === 'https://api.vercel.com/v4/aliases/www.example.com?slug=acmecorps-projects') return { ok: true, status: 200, json: async () => structuredClone(alias) }
+    if (url === 'https://api.vercel.com/v9/projects/prj_example?slug=acmecorps-projects') return { ok: true, status: 200, json: async () => structuredClone(project) }
+    if (url === `https://api.vercel.com/v13/deployments/${current.id}?slug=acmecorps-projects&withGitRepoInfo=true`) return { ok: true, status: 200, json: async () => structuredClone(current) }
     if (url === `https://api.vercel.com/v13/deployments/${f.vercel.id}?slug=acmecorps-projects&withGitRepoInfo=true`) return { ok: true, status: 200, json: async () => structuredClone(deployment) }
     throw new Error(`Unexpected provider URL ${url}`)
   })
   vi.stubGlobal('fetch', provider)
-  return { ...f, input, alias, deployment, provider }
+  return { ...f, input, alias, deployment, current, provider }
 }
 
 describe('Vercel custom-domain publication identity', () => {
@@ -242,12 +246,20 @@ describe('Vercel custom-domain publication identity', () => {
     expect(f.provider).toHaveBeenCalledTimes(2)
     expect(f.input).toEqual(original)
   })
+  it('keeps the reviewed merge and routes the live deployment through the custom domain', async () => {
+    const f = customVercelFixture(), proof = await verifyRepositoryDeployment(f.input, f.options)
+    Object.assign(f.alias, { deploymentId: f.current.id, deployment: { id: f.current.id } })
+    const result = await verifyRepositoryTargets(proof, f.input, f.options)
+    expect(result.state).toBe('success')
+    expect(result.evidence).toMatchObject([{ commit, liveCommit: f.current.gitSource.sha, statusId: f.statuses[0].id,
+      supersededDeploymentId: f.vercel.id, deploymentId: f.current.id, domainAlias: { hostname: f.alias.alias, deploymentId: f.current.id } }])
+  })
   type Custom = ReturnType<typeof customVercelFixture>
   const aliasChange = (changes: Record<string, unknown>) => (f: Custom) => { Object.assign(f.alias, changes) }
   const newerStatus = (changes: { state?: string }) => (f: Custom) => {
     f.statuses.push({ ...f.statuses[0], id: 58300420532, created_at: '2026-10-29T11:12:00Z', target_url: f.statuses[0].target_url.replace('DGzF2OnUuyDG2zJbYo3OOdgUaVNj', 'newer-deploy'), ...changes })
   }
-  const olderCommitOnDomain = aliasChange({ deploymentId: 'dpl_previous_commit', deployment: { id: 'dpl_previous_commit' } })
+  const olderCommitOnDomain = aliasChange({ deploymentId: 'dpl_previous', deployment: { id: 'dpl_previous' } })
   it.each<[string, (f: Custom) => void, typeof InvalidDeployment | typeof PendingDeployment]>([
     ['wrong hostname', aliasChange({ alias: 'another.example.com' }), InvalidDeployment],
     ['wrong deployment', aliasChange({ deploymentId: 'dpl_other' }), InvalidDeployment],
@@ -263,11 +275,11 @@ describe('Vercel custom-domain publication identity', () => {
     ['an obsolete pending status', f => { f.statuses.push({ ...f.statuses[0], state: 'pending', id: 1, created_at: '2026-10-27T10:00:00Z' }); olderCommitOnDomain(f) }, InvalidDeployment],
     ['a pending merge deploy while the domain serves an older commit', f => { f.statuses[0].state = 'pending'; olderCommitOnDomain(f) }, PendingDeployment],
     ['a newer pending deploy of the same commit', newerStatus({ state: 'pending' }), PendingDeployment]
-  ])('refuses %s after one alias read and no deployment scan', async (_name, mutate, kind) => {
+  ])('refuses %s without scanning unrelated deployments', async (_name, mutate, kind) => {
     const f = customVercelFixture(), proof = await verifyRepositoryDeployment(f.input, f.options)
     mutate(f)
     await expect(verifyRepositoryTargets(proof, f.input, f.options)).rejects.toBeInstanceOf(kind)
-    expect(f.provider).toHaveBeenCalledTimes(1)
+    expect(f.provider.mock.calls.every(([url]) => /^\/v(?:4\/aliases|9\/projects)\//.test(new URL(url).pathname))).toBe(true)
   })
   it('requires the alias project to equal the independently read deployment project', async () => {
     const f = customVercelFixture(), proof = await verifyRepositoryDeployment(f.input, f.options)
