@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { afterEach,beforeEach,expect,it,vi } from 'vitest'
-import { copyFileSync,existsSync,lstatSync,lutimesSync,mkdirSync,mkdtempSync,readFileSync,readdirSync,realpathSync,renameSync,rmSync,symlinkSync,unlinkSync,utimesSync,writeFileSync } from 'node:fs'
+import { chmodSync,copyFileSync,existsSync,lstatSync,lutimesSync,mkdirSync,mkdtempSync,readFileSync,readdirSync,realpathSync,renameSync,rmSync,symlinkSync,unlinkSync,utimesSync,writeFileSync } from 'node:fs'
 import { dirname,join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { DatabaseSync } from 'node:sqlite'
@@ -22,6 +22,7 @@ function worktree(name, options = {}) {
   const path = options.path || join(home, 'atelier-worktrees', name)
   const admin = join(repo, '.git/worktrees', name)
   file(join(admin, 'HEAD')); file(join(admin, 'index')); file(join(admin, 'logs/HEAD'))
+  file(join(admin, 'commondir'), '../..\n'); file(join(admin, 'gitdir'), join(path, '.git') + '\n')
   file(join(path, '.git'), `gitdir: ${admin}\n`)
   file(join(path, 'node_modules/lib/a.js'))
   file(join(path, 'src/a.ts')); file(join(path, '.env'), 'SECRET'); file(join(path, 'outputs/evidence.json'))
@@ -48,7 +49,7 @@ beforeEach(() => {
   registered = []; tracked = []; unignored = new Set()
   owners = { version: 1, generatedAt: NOW, home, dataDir: data, stableCheckout: join(home, 'atelier'), repositories: [repo], owned: [] }
   deps = { now: () => NOW, statfs: () => ({ bavail: 1024, bsize: 4096 }), scan: vi.fn(async () => ({ commands: [], openPaths: [] })), log: vi.fn(), git: vi.fn(async (args, cwd) => {
-    if (args[0] === 'worktree') return `worktree ${repo}\0HEAD abc\0\0` + registered.map(entry => `worktree ${entry.path}\0HEAD abc\0${entry.locked ? 'locked\0' : ''}\0`).join('')
+    if (args[0] === 'worktree') return `worktree ${repo}\0HEAD aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\0detached\0\0` + registered.map(entry => `worktree ${entry.path}\0HEAD aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\0detached\0${entry.locked ? 'locked\0' : ''}\0`).join('')
     if (args[0] === 'ls-files') {
       if (!args.includes('--others')) return tracked.join('\0') + '\0'
       const specs = args.slice(args.indexOf('--') + 1).map(spec => spec.slice(':(literal)'.length))
@@ -494,7 +495,10 @@ it('isolates a broken legacy repository while pruning a healthy worktree', async
   const healthy = worktree('healthy'), original = deps.git
   deps.git = async (...args) => { if (args[0][0] === 'worktree' && args[1] === broken) throw new Error('not a git repository'); return original(...args) }
   const report = await prune()
-  expect(deleted(report)).toEqual([join(healthy, 'node_modules')]); expect(domain(report).discoveryErrors).toEqual([{ name: broken, error: 'not a git repository' }])
+  expect(deleted(report)).toEqual([join(healthy, 'node_modules')]); expect(domain(report).discoveryErrors.map(row => row.name)).toContain(broken)
+  expect(report.scan.blockers.discovery).toBeGreaterThan(0)
+  expect(domain(report).pressure).toMatchObject({ mode: 'off', reason: 'caller-excluded', considered: 0 })
+  expect(report.incomplete).toBe(true)
   expect(existsSync(join(broken, '.worktrees/child/node_modules/a'))).toBe(true)
 })
 it.each([
@@ -615,7 +619,7 @@ it('deduplicates filesystem aliases and retains the active owner across path spe
   if (!existsSync(alias)) { context.skip(); return }
   owners.owned = [{ path: join(alias, 'src/missing'), state: 'active', finishedAt: null, taskIds: ['active-alias'] }, { path: alias, state: 'finished', finishedAt: NOW - 60 * HOUR, taskIds: ['finished-alias'] }]
   const report = await prune({ dryRun: true })
-  expect(domain(report).worktrees).toHaveLength(1)
+  expect(domain(report).worktrees.filter(row => row.reason !== 'excluded')).toHaveLength(1)
   expect(domain(report).worktrees[0].reason).toBe('task-active'); expect(domain(report).planned).toEqual([])
 })
 it('retains a main checkout discovered through another case spelling', async context => {
@@ -807,7 +811,11 @@ const unreachable = async (args, cwd) => {
 const during = (command, nth, change, hours = 0) => fixture => {
   let calls = 0
   return { git: async (args, cwd) => {
-    if (args[0] === command && ++calls === nth) { change(fixture); for (const path of [fixture.realRepo, ...readdirSync(fixture.path).filter(name => name !== 'src').map(name => join(fixture.path, name))]) age(path, hours) }
+    if (args[0] === command && ++calls === nth) {
+      change(fixture)
+      for (const name of ['HEAD', 'index', 'logs/HEAD']) age(join(adminOf(fixture.path), name), hours)
+      for (const name of readdirSync(fixture.path)) if (!['src', '.git'].includes(name)) age(join(fixture.path, name), hours)
+    }
     return gitRun(args, cwd)
   } }
 }
@@ -1389,6 +1397,7 @@ it('orders equal ages by path, spends a failed slot, caps preview and stops appl
   file(join(caches[8], '3.12/notes.ipynb'))
   age(caches[8])
   const dry = await pressureRun(true)
+  expect(dry.scan.queued).toBe(9)
   expect(domain(dry).pressure).toMatchObject({ considered: 8, planned: 7, deferred: 1, deleted: 0, allocatedBytes: 0 })
   expect(domain(dry).planned).toEqual(caches.slice(0, 7))
   const apply = await pressureRun(false, { statfs: () => volume(existsSync(caches[0]) ? 10 : 11) })
@@ -1557,10 +1566,13 @@ function supplyGroup(hours, mixed = false, classic = false) {
 }
 
 it.each(['active backend', 'worker layout', 'active last', 'active frontend', 'active co-owner', 'missing descendant', 'unicode', 'unowned', 'dirty last',
-  'busy last', 'locked last', 'excluded', 'broken sibling', 'unresolved', 'missing alias', 'early missing alias', 'unknown registration', 'failed fetch', 'group budget',
-  'reopened peer', 'recent peer', 'fresh cache', 'added sibling'])('vetoes all supply peers with %s while preserving independent cleanup', async kind => {
-  const early = ['early missing alias', 'reopened peer', 'recent peer', 'fresh cache', 'added sibling'].includes(kind)
-  const { project, modules, trees, caches, sentinel, independent } = supplyGroup(early ? 13 : 192, kind === 'unicode', kind === 'worker layout')
+  'busy last', 'locked last', 'excluded', 'broken sibling', 'unresolved', 'missing alias', 'early missing alias', 'unknown registration', 'duplicate registration', 'external first', 'external last', 'failed fetch', 'group budget',
+  'reopened peer', 'recent peer', 'fresh cache', 'added sibling'].flatMap(kind => {
+    const early = ['early missing alias', 'reopened peer', 'recent peer', 'fresh cache', 'added sibling'].includes(kind)
+    const ages = ['active last', 'dirty last', 'busy last', 'external first', 'external last'].includes(kind) ? [13, 30, 192] : [early ? 13 : 192]
+    return ages.map(hours => [kind, hours])
+  }))('vetoes all supply peers with %s at %i hours while preserving independent cleanup', async (kind, hours) => {
+  const { project, modules, trees, caches, sentinel, independent } = supplyGroup(hours, kind === 'unicode', kind === 'worker layout')
   const [front, backend, last] = trees
   const active = path => ({ path, state: 'active', finishedAt: null, taskIds: ['other'] })
   if (['active backend', 'worker layout'].includes(kind)) owners.owned = [owners.owned[0], active(backend)]
@@ -1577,6 +1589,14 @@ it.each(['active backend', 'worker layout', 'active last', 'active frontend', 'a
     const prefix = kind === 'unresolved' ? project : join(home, 'project-alias')
     if (prefix !== project) symlinkSync(project, prefix)
     owners.owned.push(active(join(prefix, 'other/.worktrees/eng-3701-supply/src')))
+  }
+  const external = join(home, 'external/eng-3701-supply'), busy = join(home, 'external/busy')
+  if (kind.startsWith('external ')) {
+    sh(modules[1], 'worktree', 'add', '-qb', 'busy', busy)
+    symlinkSync(busy, external)
+    owners.owned.push(active(busy))
+    idle(busy, modules[1])
+    if (kind === 'external first') { owners.repositories.reverse(); owners.owned.reverse() }
   }
   if (kind === 'unknown registration') owners.repositories.pop()
   if (kind === 'unowned') owners.owned.pop()
@@ -1601,6 +1621,15 @@ it.each(['active backend', 'worker layout', 'active last', 'active frontend', 'a
       return next
     },
     git: async (args, cwd) => {
+      if (kind.startsWith('external ') && cwd === modules[1] && args[0] === 'worktree') {
+        const raw = gitRun(args, cwd), start = raw.indexOf('\0\0') + 2
+        const record = 'worktree ' + external + '\0HEAD ' + 'a'.repeat(40) + '\0detached\0\0'
+        return kind === 'external first' ? raw.slice(0, start) + record + raw.slice(start) : raw + record
+      }
+      if (kind === 'duplicate registration' && cwd === modules[1] && args[0] === 'worktree') {
+        const raw = gitRun(args, cwd)
+        return raw + raw.slice(raw.indexOf('\0\0') + 2)
+      }
       if (kind === 'broken sibling' && cwd === modules[1] && args[0] === 'worktree') throw new Error('failed discovery')
       if (kind === 'failed fetch' && args[0] === 'fetch') {
         fetches++
@@ -1612,6 +1641,12 @@ it.each(['active backend', 'worker layout', 'active last', 'active frontend', 'a
   }
   for (const preview of [true, false]) {
     const report = await pressureRun(preview, injected)
+    if (kind.startsWith('external ')) {
+      expect(report.incomplete).toBe(false)
+      expect(realpathSync(external)).toBe(busy)
+      expect(recordFor(report, busy).owner).toBe('active')
+      expect(recordFor(report, front).reason).toBe('sibling-veto')
+    }
     if (kind.endsWith('missing alias')) {
       expect(recordFor(report, front)).toMatchObject({ owner: 'finished', veto: 'unresolved-owner' })
       expect(domain(report).pressure.considered).toBe(0)
@@ -1732,7 +1767,7 @@ it.each([
   expect(existsSync(cache)).toBe(true)
 })
 
-it.each(['pressure opt out', 'ordinary relief', 'failed refresh', 'unknown final volume'])('retains ordinary results after %s', async kind => {
+it.each(['pressure opt out', 'ordinary relief', 'failed refresh', 'unknown final volume', 'unknown sweep end'])('retains ordinary results after %s', async kind => {
   const [normal, early] = rankedTrees(2)
   owners.owned[0].finishedAt = NOW - DAY
   if (kind === 'pressure opt out') file(join(data, 'artifact-retention/worktree-pressure.disabled'))
@@ -1741,12 +1776,343 @@ it.each(['pressure opt out', 'ordinary relief', 'failed refresh', 'unknown final
     return { ...owners, generatedAt: NOW }
   })
   const report = await pressureRun(false, { refreshOwners, statfs: (_, options) => {
+    if (kind === 'unknown sweep end' && !options?.bigint && !existsSync(early)) throw new Error('lost volume')
     if (kind === 'unknown final volume' && !existsSync(early) && options?.bigint) throw new Error('lost volume')
     return volume(kind === 'ordinary relief' && !existsSync(normal) ? 11 : 10)
   } })
-  const attempted = ['failed refresh', 'unknown final volume'].includes(kind)
+  const attempted = ['failed refresh', 'unknown final volume', 'unknown sweep end'].includes(kind)
   expect(refreshOwners).toHaveBeenCalledTimes(attempted ? 1 : 0)
   expect(!!report.incomplete).toBe(attempted)
-  expect(deleted(report)).toEqual(kind === 'unknown final volume' ? [normal, early] : [normal])
+  expect(deleted(report)).toEqual(kind.startsWith('unknown') ? [normal, early] : [normal])
+  if (kind === 'unknown sweep end') {
+    expect(report).toMatchObject({ availableBefore: 40960, availableAfter: null, scan: { blockers: { volume: 1 } } })
+    const history = JSON.parse(readFileSync(join(data, 'artifact-retention/history.jsonl')))
+    expect(history).toMatchObject({ availableAfter: null, deletedCount: 2, freedBytes: report.freedBytes,
+      incomplete: true, failures: { 'worktree-caches': 'scan-incomplete' } })
+  }
   if (kind === 'unknown final volume') expect(domain(report).pressure).toMatchObject({ availableAfter: null, deltaBytes: null, deleted: 1 })
+})
+
+function externalLink() {
+  const parent = join(home, 'archive'), dead = join(parent, 'old'), common = join(home, 'absent/repo.git')
+  mkdirSync(parent)
+  sh(parent, 'init', '-q')
+  owners.repositories.push(parent)
+  file(join(dead, '.git'), 'gitdir: ../../absent/repo.git/worktrees/old\n')
+  file(join(dead, 'node_modules/keep'))
+  return { parent, dead, common }
+}
+
+it('isolates five undeclared mains and a stale external checkout without losing pressure cleanup', async () => {
+  const [early, normal] = rankedTrees(2)
+  owners.owned[1].finishedAt = NOW - 30 * HOUR
+  const { parent, dead } = externalLink()
+  const mains = Array.from({ length: 6 }, (_, i) => {
+    const path = join(home, 'clone-' + i)
+    mkdirSync(path)
+    sh(path, 'init', '-q', ...(i === 5 ? ['--separate-git-dir', join(root, 'metadata')] : []))
+    if (!i) {
+      sh(path, 'commit', '--allow-empty', '-qm', 'base')
+      sh(path, 'worktree', 'add', '-qb', 'sibling', join(path, '.worktrees/child'))
+    }
+    file(join(path, ...Array(34).fill('deep'), 'source'))
+    file(join(path, 'node_modules/keep'))
+    owners.owned.push({ ...owners.owned[1], path })
+    return path
+  })
+  const protectedState = () => [parent, ...mains, join(root, 'metadata')].map(snapshot)
+  const before = protectedState(), git = vi.fn(gitRun)
+  const preview = await pressureRun(true, { git })
+  expect(domain(preview).pressure).toMatchObject({ reason: 'completed', considered: 1, planned: 1, deleted: 0 })
+  expect(domain(preview).planned).toEqual([normal, early])
+  expect([normal, early].every(path => existsSync(path))).toBe(true)
+  const dir = join(data, 'artifact-retention')
+  expect(readdirSync(dir)).toEqual(['worktree-caches.lock.sqlite'])
+  const report = await pressureRun(false, { git })
+  expect(report).toMatchObject({ incomplete: false, scan: { queued: 1, exclusions: { 'stale-gitdir': 1 }, blockers: {} } })
+  expect(report.scan.exclusions['main-checkout']).toBeGreaterThanOrEqual(6)
+  expect(domain(report).pressure).toMatchObject({ considered: 1, planned: 1, deleted: 1 })
+  expect(deleted(report)).toEqual([early, normal])
+  expect(JSON.parse(readFileSync(join(dir, 'worktree-caches-latest.json')))).toEqual(report)
+  expect(JSON.parse(readFileSync(join(dir, 'history.jsonl')))).toMatchObject({ scan: report.scan, incomplete: false, failures: {}, pressure: domain(report).pressure })
+  expect(deleted(await pressureRun(false, { git }))).toEqual([])
+  expect(git.mock.calls.some(([, cwd]) => cwd === dead || mains.includes(cwd))).toBe(false)
+  expect(protectedState()).toEqual(before)
+})
+
+it.each(['malformed', 'symlink', 'ambiguous parent', 'non-directory', 'permission', 'live common', 'owner loop', 'dangling owner',
+  'unbounded owner', 'declared missing'])('rejects an uncertain discovery boundary with %s', async kind => {
+  const [early, normal] = rankedTrees(2)
+  owners.owned[1].finishedAt = NOW - 30 * HOUR
+  const { dead, common } = externalLink(), pointer = join(dead, '.git')
+  if (kind === 'malformed') file(pointer, 'gitdir: ../other\ngitdir: /missing\n')
+  if (kind === 'symlink') { renameSync(pointer, join(dead, 'pointer')); symlinkSync('pointer', pointer) }
+  if (kind === 'ambiguous parent') {
+    symlinkSync(home, join(dead, 'alias'))
+    file(pointer, 'gitdir: alias/../absent/repo.git/worktrees/task\n')
+  }
+  if (kind === 'non-directory') file(dirname(common))
+  if (kind === 'live common') mkdirSync(common, { recursive: true })
+  if (kind === 'permission') chmodSync(pointer, 0)
+  if (kind === 'declared missing') owners.repositories.push(dead)
+  if (kind === 'unbounded owner') {
+    const path = join(home, 'unrelated')
+    file(join(path, '.git'), 'gitdir: ../absent/repo.git/worktrees/other\n')
+    owners.owned.push({ ...owners.owned[0], path })
+  }
+  if (kind === 'dangling owner' || kind === 'owner loop') {
+    const alias = join(home, 'unknown')
+    symlinkSync(kind === 'owner loop' ? alias : join(home, 'gone'), alias)
+    owners.owned.push({ path: join(alias, 'child'), taskIds: ['live'], state: 'active', finishedAt: null })
+  }
+  const refreshOwners = vi.fn()
+  let report
+  try { report = await pressureRun(false, { refreshOwners }) }
+  finally { if (kind === 'permission') chmodSync(pointer, 0o600) }
+  expect(report.scan.blockers.discovery).toBeGreaterThan(0)
+  expect(domain(report).pressure.reason).toBe('ordinary-incomplete')
+  expect(report.incomplete).toBe(true)
+  expect(domain(report).pressure.considered).toBe(0)
+  expect(refreshOwners).not.toHaveBeenCalled()
+  expect([early, normal].every(path => existsSync(path))).toBe(true)
+})
+
+it.each(['list failure', 'truncated', 'bad tail', 'refresh failure', 'revived common', 'replaced pointer'])(
+  'stops early inspection when discovery changes with %s', async kind => {
+    const [cache] = rankedTrees()
+    const { parent, dead, common } = externalLink()
+    let refreshed = false
+    const report = await pressureRun(false, {
+      refreshOwners: async () => {
+        refreshed = true
+        if (kind === 'revived common') mkdirSync(common, { recursive: true })
+        if (kind === 'replaced pointer') file(join(dead, '.git'), 'gitdir: ../../absent/repo.git/worktrees/new\n')
+        return { ...owners, generatedAt: NOW }
+      },
+      git: async (args, cwd) => {
+        const raw = gitRun(args, cwd)
+        if (cwd === parent && args[0] === 'worktree') {
+          if (kind === 'list failure' || kind === 'refresh failure' && refreshed) throw new Error('unavailable')
+          if (kind === 'truncated') return raw.slice(0, -1)
+          if (kind === 'bad tail') return raw + 'worktree ' + dirname(cache) + '\0unknown\0\0'
+        }
+        return raw
+      }
+    })
+    const late = ['refresh failure', 'revived common', 'replaced pointer'].includes(kind)
+    expect(refreshed).toBe(late)
+    expect(report.scan.blockers[late ? 'refresh' : 'discovery']).toBeGreaterThan(0)
+    expect(domain(report).pressure).toMatchObject({ considered: 0, deleted: 0, reason: late ? 'refresh-error' : 'ordinary-incomplete' })
+    expect(existsSync(cache)).toBe(true)
+  })
+
+it.each([
+  ['source depth', 'source-walk'], ['target limit', 'target-walk'], ['collection', 'collection'],
+  ['ignore proof', 'git-proof'], ['process', 'process'], ['deferred', 'budget'], ['partial', 'deletion'],
+  ['unknown initial', 'volume'], ['late pointer', 'admin']
+])('preserves ordinary credit and stops early work after %s', async (kind, blocker) => {
+  const [normal, early, failing] = rankedTrees(3)
+  owners.owned[0].finishedAt = NOW - DAY
+  if (kind !== 'collection') owners.owned[2].finishedAt = NOW - DAY
+  if (kind === 'source depth') file(join(dirname(failing), ...Array(34).fill('d'), 'source'))
+  if (kind === 'collection') unlinkSync(join(adminOf(dirname(failing)), 'index'))
+  let now = NOW, scans = 0, samples = 0
+  const refreshOwners = vi.fn()
+  const report = await pressureRun(false, {
+    refreshOwners, now: () => now, maxWorktrees: kind === 'deferred' ? 2 : undefined,
+    statfs: () => kind === 'unknown initial' && !samples++ ? {} : volume(),
+    scan: async () => {
+      if (kind === 'process' && scans++) throw new Error('scan lost')
+      return { commands: [], openPaths: [] }
+    },
+    git: async (args, cwd) => {
+      const answer = gitRun(args, cwd)
+      if (cwd === dirname(failing) && args.includes('--others')) {
+        if (kind === 'ignore proof') throw new Error('unavailable')
+        if (kind === 'process') now += WORKTREE_CACHES.scanMaxAgeMs
+        if (kind === 'late pointer') { unlinkSync(join(cwd, '.git')); mkdirSync(join(cwd, '.git')) }
+      }
+      return answer
+    },
+    inspectTarget: path => kind === 'target limit' && path === failing ? 'walk-limit' : null,
+    unlink: path => {
+      if (kind === 'partial' && path.startsWith(failing + '/')) throw new Error('partial')
+      unlinkSync(path)
+    }
+  })
+  expect(report.incomplete).toBe(true)
+  expect(report.scan.blockers[blocker], JSON.stringify(report.scan)).toBeGreaterThan(0)
+  expect(report.freedBytes).toBeGreaterThan(0)
+  expect(existsSync(normal)).toBe(false)
+  expect(existsSync(early)).toBe(true)
+  expect(domain(report).pressure.considered).toBe(0)
+  expect(refreshOwners).not.toHaveBeenCalled()
+  const history = JSON.parse(readFileSync(join(data, 'artifact-retention/history.jsonl')))
+  expect(history).toMatchObject({ incomplete: true, freedBytes: report.freedBytes, scan: report.scan })
+  if (kind !== 'process') expect(history.failures).toEqual({ 'worktree-caches': 'scan-incomplete' })
+})
+
+it.each(['latest', 'history'])('preserves credit and releases the lock on %s write failure', async kind => {
+  const [cache] = rankedTrees()
+  const dir = join(data, 'artifact-retention')
+  const latest = join(dir, 'worktree-caches-latest.json'), history = join(dir, 'history.jsonl')
+  const blocked = kind === 'latest' ? latest : history
+  mkdirSync(blocked, { recursive: true })
+  const first = await pressureRun()
+  expect(first.scan.blockers).toEqual({ 'report-write': 1 })
+  expect(first.incomplete).toBe(true)
+  expect(first.freedBytes).toBeGreaterThan(0)
+  expect(deleted(first)).toEqual([cache])
+  if (kind === 'latest') expect(existsSync(history)).toBe(false)
+  else expect(JSON.parse(readFileSync(latest)).freedBytes).toBe(first.freedBytes)
+  rmSync(blocked, { recursive: true })
+  const next = await pressureRun()
+  expect(next.incomplete).toBe(false)
+  expect(next.freedBytes).toBe(0)
+  expect(JSON.parse(readFileSync(history)).incomplete).toBe(false)
+})
+
+it.each([13, 30, 192].flatMap(hours => ['alias', 'alias owner', 'registration', 'prunable', 'main peer', 'stale overlap']
+  .map((kind, i) => [hours, kind, (hours + i) % 2 === 0])))(
+  'keeps all groups at %i hours on %s (reverse=%s)', async (hours, kind, reverse) => {
+    const { trees, project, caches, sentinel, independent } = supplyGroup(hours)
+    const [front] = trees, leaf = 'eng-3701-supply'
+    const other = join(home, 'other'), alias = join(other, leaf)
+    const peer = join(other, '.worktrees', leaf), extra = join(peer, 'node_modules')
+    mkdirSync(other)
+    sh(other, 'init', '-q')
+    file(join(other, '.gitignore'), 'node_modules/\n')
+    sh(other, 'add', '.'); sh(other, 'commit', '-qm', 'base')
+    sh(other, 'worktree', 'add', '-qb', 'other', peer)
+    file(join(extra, 'dep/index.js'))
+    owners.repositories.push(other)
+    owners.owned.push({ ...owners.owned[1], path: peer })
+    if (kind.startsWith('alias')) {
+      symlinkSync(front, alias)
+      if (kind === 'alias owner') owners.owned.push({ path: join(alias, 'missing/child'), state: 'active', finishedAt: null, taskIds: ['busy'] })
+    }
+    if (kind === 'main peer') {
+      const path = join(project, 'other-worktrees', leaf)
+      mkdirSync(path, { recursive: true }); sh(path, 'init', '-q')
+      owners.owned.push({ ...owners.owned[1], path })
+      symlinkSync(path, alias)
+    }
+    if (kind === 'stale overlap') {
+      const { dead } = externalLink()
+      symlinkSync(dead, alias)
+      symlinkSync(dirname(front), join(dead, '.worktrees'))
+    }
+    if (reverse) { owners.repositories.reverse(); owners.owned.reverse() }
+    idle(other)
+    const before = [front, peer].map(snapshot)
+    const report = await pressureRun(false, { git: (args, cwd) => {
+      const raw = gitRun(args, cwd)
+      if (cwd !== other || args[0] !== 'worktree' || !['registration', 'prunable'].includes(kind)) return raw
+      return raw + 'worktree ' + front + '\0HEAD ' + 'a'.repeat(40) + '\0detached\0' + (kind === 'prunable' ? 'prunable missing\0' : '') + '\0'
+    } })
+    expect(deleted(report), JSON.stringify(report.scan)).toEqual([independent])
+    expect(removal(report).deleted).toEqual([])
+    expect([front, peer].map(snapshot)).toEqual(before)
+    expect([...trees, ...caches, extra, sentinel].every(path => existsSync(path))).toBe(true)
+    expect(domain(report).pressure.considered).toBe(0)
+    expect(report.incomplete).toBe(false)
+  }, 30000)
+
+it.each(['ordinary', 'whole tree', 'cache fallback', 'pressure', 'missing leaf', 'changed ancestor', 'refresh'])(
+  'stops on a changed owner boundary during %s', async phase => {
+    const early = phase === 'pressure' || phase === 'refresh'
+    const cache = early ? rankedTrees()[0] : join(pushedWorktree().path, 'node_modules')
+    const path = dirname(cache), prefix = join(home, 'outside'), alias = join(prefix, 'active')
+    mkdirSync(prefix)
+    const ownerPath = join(alias, phase === 'missing leaf' ? 'missing/src' : 'src')
+    owners.owned.push({ path: ownerPath, state: 'active', finishedAt: null, taskIds: ['live'] })
+    if (!early) {
+      if (phase === 'cache fallback') file(join(path, 'src/a.ts'), 'local edits')
+      else if (phase !== 'whole tree') owners.owned[0].finishedAt = NOW - 30 * HOUR
+      idle(path, owners.repositories[0])
+    }
+    const before = snapshot(path)
+    for (const dryRun of [true, false]) {
+      let changed = false, proofs = 0
+      const change = () => {
+        if (changed) return
+        changed = true
+        if (phase === 'changed ancestor') {
+          renameSync(prefix, join(home, 'old'))
+          mkdirSync(prefix)
+        } else symlinkSync(path, alias)
+      }
+      const report = await pressureRun(dryRun, {
+        refreshOwners: async () => {
+          if (phase === 'refresh') change()
+          return { ...structuredClone(owners), generatedAt: NOW }
+        },
+        git: (args, cwd) => {
+          const raw = gitRun(args, cwd)
+          if (phase === 'whole tree') {
+            if (args.includes('--contains') && ++proofs === (dryRun ? 1 : 2)) change()
+          } else if (phase === 'cache fallback') {
+            if (args[0] === 'status') change()
+          } else if (phase !== 'refresh' && args[0] === 'ls-files') change()
+          return raw
+        }
+      })
+      expect(changed).toBe(true)
+      expect(report.incomplete).toBe(true)
+      expect(report.scan.blockers[early ? 'refresh' : 'discovery']).toBeGreaterThan(0)
+      for (const result of [domain(report), removal(report)]) {
+        expect(result.planned).toEqual([])
+        expect(result.deleted).toEqual([])
+      }
+      expect(snapshot(path)).toEqual(before)
+      expect(existsSync(cache)).toBe(true)
+      if (phase === 'changed ancestor') {
+        rmSync(prefix, { recursive: true })
+        renameSync(join(home, 'old'), prefix)
+      } else unlinkSync(alias)
+    }
+  }, 30000)
+
+it.each(['fetch pointer', 'fetch revived', 'late revived', 'late alias', 'post-fetch depth', 'final proof'])(
+  'rechecks authority before any mutation on %s', async kind => {
+    const { path, realRepo } = pushedWorktree()
+    const { common, dead } = externalLink()
+    const cache = join(path, 'node_modules'), pointer = join(path, '.git')
+    idle(realRepo, path)
+    let checked = 0
+    const report = await runReal({}, { git: async (args, cwd) => {
+      const raw = gitRun(args, cwd)
+      if (args[0] === 'fetch') {
+        if (kind === 'fetch pointer') {
+          renameSync(pointer, join(root, 'saved'))
+          file(pointer, readFileSync(join(root, 'saved')))
+        }
+        if (kind === 'fetch revived') mkdirSync(common, { recursive: true })
+        if (kind === 'post-fetch depth') file(join(path, ...Array(34).fill('d'), 'source'))
+      }
+      if (args.includes('--contains') && ++checked === 2) {
+        if (kind === 'late revived') mkdirSync(common, { recursive: true })
+        if (kind === 'late alias') symlinkSync(dead, join(realRepo, 'pushed'))
+        if (kind === 'final proof') throw new Error('lost proof')
+      }
+      return raw
+    } })
+    expect(removal(report).deleted).toEqual([])
+    expect(deleted(report)).toEqual([])
+    expect(existsSync(cache)).toBe(true)
+    expect(existsSync(pointer)).toBe(true)
+    if (kind !== 'late alias') expect(report.incomplete).toBe(true)
+  })
+
+it('bounds missing Git metadata within a single excluded output directory', async () => {
+  const [early] = rankedTrees()
+  const path = join(home, 'Library/outputs/checkout')
+  file(join(path, '.git'), 'gitdir: ../old/.git/worktrees/checkout\n')
+  file(join(path, 'node_modules/saved'))
+  owners.owned.push({ ...owners.owned[0], path })
+  const before = snapshot(path)
+  const report = await pressureRun()
+  expect(report.scan.exclusions['stale-gitdir']).toBe(1)
+  expect(deleted(report)).toEqual([early])
+  expect(snapshot(path)).toEqual(before)
 })

@@ -34,10 +34,16 @@ interface ChildDomain {
   failedCount?: number
   pressure?: WorktreePressureSummary
 }
+interface ChildScan {
+  exclusions: Record<string, number>
+  blockers: Record<string, number>
+  queued: number
+}
 interface ChildReport {
+  scan?: ChildScan
   freedBytes: number
-  availableBefore: number
-  availableAfter: number
+  availableBefore: number | null
+  availableAfter: number | null
   disabled?: boolean
   incomplete?: boolean
   error?: string
@@ -48,6 +54,32 @@ const validDomain = (domain: ChildDomain | undefined): domain is ChildDomain => 
   && Array.isArray(domain.planned) && ['pruned', 'skipped'].includes(domain.status)
   && [[domain.deletedCount, domain.deleted], [domain.plannedCount, domain.planned]].every(([count, paths]) =>
     count === undefined || (Number.isSafeInteger(count) && (count as number) >= (paths as unknown[]).length))
+
+const exclusions = new Set(['stale-gitdir', 'main-checkout', 'protected-group'])
+const blockers = new Set(['discovery', 'ownership', 'process', 'budget', 'interrupted', 'peer', 'source-walk',
+  'admin', 'collection', 'target-walk', 'git-proof', 'deletion', 'volume', 'refresh', 'pressure-inspection',
+  'report-write', 'internal'])
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  !!value && typeof value === 'object' && !Array.isArray(value)
+const count = (n: unknown) => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0
+const validCounts = (values: unknown, codes: Set<string>) =>
+  isRecord(values) && Object.entries(values).every(([key, value]) => codes.has(key) && count(value))
+const validScan = (scan: unknown): scan is ChildScan =>
+  isRecord(scan) && Object.keys(scan).length === 3 && count(scan.queued) &&
+  validCounts(scan.exclusions, exclusions) && validCounts(scan.blockers, blockers)
+
+// A missing volume sample is valid only on an explicitly partial sweep.
+function validAvailability(report: ChildReport) {
+  const volumeFailure = report.incomplete === true && (report.scan?.blockers.volume ?? 0) > 0
+  return [report.availableBefore, report.availableAfter].every(value => count(value) || (value === null && volumeFailure))
+}
+
+// The child can send free-form diagnostics. Only known codes belong in the host log.
+const logReasons = new Set(['cleanup-busy', 'owners-invalid', 'owners-stale', 'inspection-failed',
+  'process-scan-failed', 'caller-excluded', 'no-candidates', 'disabled', 'ordinary-incomplete', 'invalid-volume',
+  'below-threshold', 'relief', 'budget', 'process-expired', 'refresh-error', 'partial-failure', 'walk-limit',
+  'target-cap', 'completed', 'proof-rejected'])
+const logReason = (reason?: string) => reason && logReasons.has(reason) ? reason : '-'
 
 const CONTROL = 'ATELIER_REFRESH_OWNERS_V1'
 const MAX_OWNER_AGE = 10 * 60_000
@@ -126,7 +158,6 @@ function relay(child: ChildProcess, initial: WorktreeOwnersManifest, started: nu
 }
 
 function validPressure(p: WorktreePressureSummary, domain: ChildDomain, freedBytes: number, dryRun: boolean, early: boolean) {
-  const count = (n: number) => Number.isSafeInteger(n) && n >= 0
   if (!p || !['off', ...(early ? [dryRun ? 'preview' : 'apply'] : [])].includes(p.mode) ||
       typeof p.reason !== 'string' || !/^[a-z0-9-]{1,80}$/.test(p.reason) ||
       ![p.considered, p.planned, p.deleted, p.failed, p.deferred, p.allocatedBytes].every(count) ||
@@ -199,13 +230,14 @@ export function createWorktreeCacheService(host: WorktreeCacheHost, script: stri
       } finally { relaySucceeded = finish() }
       const domain = report.domains?.['worktree-caches'], removal = report.domains?.['worktree-removal']
       if (!Number.isFinite(report.freedBytes) || report.freedBytes < 0 || !validDomain(domain)
+        || (report.scan !== undefined && !validScan(report.scan))
         || (report.incomplete !== undefined && typeof report.incomplete !== 'boolean')
         || (domain.pressure !== undefined && !validPressure(domain.pressure, domain, report.freedBytes, !!options.dryRun, early))
         || (removal !== undefined && !validDomain(removal))
-        || !Number.isFinite(report.availableBefore) || !Number.isFinite(report.availableAfter)
-        || report.availableBefore < 0 || report.availableAfter < 0) throw new Error('Invalid worktree cache report')
+        || !validAvailability(report)) throw new Error('Invalid worktree cache report')
       if (report.error) throw new Error('Child reported failure')
-      const incomplete = !relaySucceeded || report.incomplete || !!domain.pressure?.failed ||
+      const causes = Object.entries(report.scan?.blockers ?? {})
+      const incomplete = !relaySucceeded || causes.length > 0 || report.incomplete || !!domain.pressure?.failed ||
         [domain, removal].some(d => d && (d.failed?.length || d.failedCount ||
           ['cleanup-busy', 'owners-invalid', 'owners-stale', 'inspection-failed', 'process-scan-failed'].includes(d.reason ?? '')))
       const removedWorktrees = removal ? removal.deletedCount ?? removal.deleted.length : 0
@@ -213,6 +245,7 @@ export function createWorktreeCacheService(host: WorktreeCacheHost, script: stri
       const summary: WorktreeCacheSummary = {
         freedBytes: report.freedBytes, deleted: (domain.deletedCount ?? domain.deleted.length) + removedWorktrees,
         skipped: domain.status === 'skipped' ? { 'worktree-caches': domain.reason ?? 'unknown' } : {},
+        ...(domain.status === 'pruned' && incomplete && { failures: { 'worktree-caches': 'scan-incomplete' } }),
         availableBefore: report.availableBefore, availableAfter: report.availableAfter, dryRun: !!options.dryRun,
         reportPath: options.dryRun || report.disabled || incomplete ? null : join(host.retentionDirectory(), 'worktree-caches-latest.json'),
         ...(domain.pressure && { pressure: domain.pressure }),
@@ -222,8 +255,11 @@ export function createWorktreeCacheService(host: WorktreeCacheHost, script: stri
         try { host.writePrivateJson(markerPath(), { at: Date.now(), source: options.source, freedBytes: report.freedBytes }) }
         catch { logError('Could not persist the completion marker') }
       }
-      const reason = domain.reason && /^[a-z0-9-]{1,80}$/.test(domain.reason) ? domain.reason : '-'
-      console.info(`[worktree-caches] source=${options.source} freed=${(summary.freedBytes / 1e9).toFixed(2)}GB deleted=${summary.deleted} worktrees=${removedWorktrees} skipped=${reason} available ${summary.availableBefore} → ${summary.availableAfter}`)
+      const scan = causes.map(([code, n]) => `${code}=${n}`).join(',') ||
+        (!relaySucceeded ? 'refresh=1' : incomplete ? 'incomplete' : 'complete')
+      const p = domain.pressure
+      console.info(`[worktree-caches] source=${options.source} freed=${(summary.freedBytes / 1e9).toFixed(2)}GB deleted=${summary.deleted} worktrees=${removedWorktrees} skipped=${logReason(domain.reason)}` +
+        ` scan=${scan} queued=${report.scan?.queued ?? '-'} pressure=${logReason(p?.reason)} considered=${p?.considered ?? '-'} planned=${p?.planned ?? '-'} available ${summary.availableBefore ?? 'unknown'} → ${summary.availableAfter ?? 'unknown'}`)
       return summary
     } catch { logError('Worktree cleanup or ownership validation failed'); return null }
     finally { if (requestFile) { try { rmSync(requestFile, { force: true }) } catch { logError('Could not remove the private request') } } }
