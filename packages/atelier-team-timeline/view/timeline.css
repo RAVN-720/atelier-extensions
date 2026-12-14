@@ -1,0 +1,70 @@
+@import '../../atelier-project-timeline/view/project-timeline-view.css';
+
+.team-timeline .projects-toolbar { flex-wrap: wrap; row-gap: 4px; }
+.team-timeline .projects-icon-btn:disabled { opacity: .45; cursor: default; }
+.team-timeline select { max-width: 160px; }
+.team-search {
+  display: inline-flex; align-items: center; gap: 6px; padding: 0 8px; height: 30px;
+  color: var(--ink-3); background: var(--surface); border: 1px solid var(--hairline); border-radius: var(--r-control);
+}
+.team-search:focus-within { outline: 2px solid var(--accent); }
+.team-search input { color: var(--ink); background: transparent; font: inherit; border: none; outline: none; width: 134px; }
+.team-timeline .projects-time-corner {
+  flex-direction: column; align-items: start; justify-content: center; gap: 3px; color: var(--ink-3); font-size: var(--text-xs);
+}
+.team-timeline .projects-time-corner span { padding-left: 8px; }
+.team-timeline .projects-time-scale { cursor: default; }
+.team-timeline .projects-month {
+  overflow: hidden; text-overflow: ellipsis;
+  left: clamp(var(--at), calc(var(--scroll-x, 0px) + 8px), calc(var(--next) - var(--title-w) - 4px));
+  max-width: var(--title-w); font-size: var(--text-md);
+}
+.team-timeline .projects-week { top: 39px; }
+.team-timeline .projects-today-label { top: 39px; }
+.team-timeline .projects-block-label { padding: 0; }
+.team-person {
+  position: sticky; top: 70px; display: flex; height: 46px; gap: 6px; align-items: center; width: 100%; padding: 0 12px;
+  background: var(--surface); color: var(--ink-2); border: none; font: inherit; cursor: pointer;
+}
+.team-person:hover { background: var(--surface-hover); }
+.team-person svg { flex: none; }
+.team-person .projects-block-count { margin-left: auto; font-size: var(--text-xs); }
+.team-effort {
+  position: absolute; top: 12px; height: 24px; line-height: 24px; padding-inline: 4px;
+  color: var(--ink-2); font-size: 12px; font-weight: 550; font-variant-numeric: tabular-nums;
+  text-shadow: 0 0 3px var(--surface); overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+}
+.team-timeline [data-kind='sprint'] .projects-pill-bar {
+  border: 1px dashed var(--tone-text); background: color-mix(in oklab, var(--tint) 65%, var(--surface));
+  mask-image: none; -webkit-mask-image: none;
+}
+.team-timeline .projects-pill-label { width: min(100%, 400px); min-width: 0; max-width: 100%; }
+.team-timeline .projects-pill-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; line-height: 1.4; }
+.team-timeline strong, .team-timeline small {
+  font-size: var(--text-xs); font-weight: 650; color: var(--tone-text); max-width: 80px; overflow: hidden; text-overflow: ellipsis;
+}
+.team-timeline small { color: var(--ink-2); }
+.team-key, .team-key span { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.team-key { gap: 16px; padding: 0 4px; color: var(--ink-2); font-size: var(--text-xs); }
+.team-key i { width: 26px; height: 11px; border: 1px dashed currentColor; border-radius: var(--r-full); }
+.team-backlog button {
+  display: grid; grid-template-columns: 18% 12% 1fr auto; gap: 12px; align-items: center; padding: 12px 16px;
+  width: 100%; text-align: left; font: inherit; border: none; border-bottom: 1px solid var(--hairline);
+  color: var(--ink); background: var(--surface); cursor: pointer; overflow-wrap: anywhere;
+}
+.team-backlog button:hover { background: var(--surface-hover); }
+.team-backlog button span:last-child { color: var(--ink-3); font-size: var(--text-xs); }
+@media (max-width: 560px) {
+  .team-backlog button { grid-template-columns: 1fr 1fr; gap: 6px; }
+  .team-backlog button span:nth-child(3) { grid-column: 1 / -1; }
+}
+
+.team-timeline [data-reverse] .projects-pill-bar { left: auto; right: 0; }
+.team-timeline [data-reverse] .projects-pill-label { padding-inline: 6px 2px; }
+.team-timeline [data-reverse] .projects-pill-glyph { order: 1; }
+.team-timeline [data-reverse] .projects-pill-title { flex: 0 1 auto; }
+.team-timeline [data-reverse] strong { margin-left: auto; }
+@media (max-width: 480px) {
+  .team-person { padding: 0 4px; gap: 3px; }
+  .team-timeline .projects-time-corner { padding-inline: 2px; }
+}
