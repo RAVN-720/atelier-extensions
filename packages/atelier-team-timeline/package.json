@@ -2,7 +2,7 @@
   "name": "atelier-team-timeline",
   "displayName": "Team Timeline",
   "category": "integration",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
   "description": "Read-only Asana timeline grouped by person and sprint",
   "engines": {
@@ -11,6 +11,9 @@
   "files": [
     "index.cjs",
     "data.cjs",
+    "metrics.cjs",
+    "billing.cjs",
+    "points.cjs",
     "schedule.cjs",
     "extension.json",
     "dist/timeline.js",

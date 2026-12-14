@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
-import { CalendarDays, Check, ChevronDown, ChevronRight, CircleCheckBig, Diamond, Layers, Minus, Plus, Search, UserRound } from 'lucide-react'
+import { ChartLine, CalendarDays, Check, ChevronDown, ChevronRight, CircleCheckBig, Diamond, Layers, Minus, Plus, Search, UserRound } from 'lucide-react'
 import { DAY_MS, textWidth } from '../../atelier-project-timeline/view/project-timeline'
 import './timeline.css'
 
@@ -9,7 +9,7 @@ export type Task = {
   start: string | null; due: string | null; sprints: string[]; team: string
   cost: number | null; estimate: number | null; url: string; completed: boolean; section: string
 }
-type Props = { sprints: Sprint[]; tasks: Task[]; open: (url: string) => void }
+type Props = { showMetrics: () => void; sprints: Sprint[]; tasks: Task[]; open: (url: string) => void }
 const day = (iso: string) => Date.parse(iso.slice(0, 10)) / DAY_MS
 const dateLabel = (n: number) => {
   const date = new Date(n * DAY_MS)
@@ -83,7 +83,7 @@ function pack(entries: Entry[], x: (day: number) => number, first: number, last:
   return { pills, rows: ends.length }
 }
 
-export default function Timeline({ sprints: input, tasks, open }: Props) {
+export default function Timeline({ sprints: input, tasks, open, showMetrics }: Props) {
   const [query, setQuery] = useState('')
   const [team, setTeam] = useState('')
   const [work, setWork] = useState('')
@@ -155,6 +155,7 @@ export default function Timeline({ sprints: input, tasks, open }: Props) {
   const inRange = today >= first && today < last
   return <div className="projects-page team-timeline">
     <div className="projects-toolbar">
+      <button className="projects-icon-btn" onClick={showMetrics}><ChartLine size={15}/>每月 KPI</button>
       <label className="team-search"><Search size={15}/><input type="search" aria-label="搜尋成員或任務" placeholder="搜尋成員或任務" value={query} onChange={e => setQuery(e.target.value)}/></label>
       <select className="projects-icon-btn" aria-label="團隊" value={team} onChange={e => setTeam(e.target.value)}>
         <option value="">所有團隊</option>

@@ -1,16 +1,21 @@
 import { createRoot } from 'react-dom/client'
 import { useEffect, useState } from 'react'
 import Timeline, { type Sprint, type Task } from './Timeline'
+import Monthly, { type Report } from './Monthly'
 import './shell.css'
 
 type Snapshot = { sprints: Sprint[]; tasks: Task[] }
 type Host = {
   onState(cb: (state: { active: boolean; params: { height?: string } }) => void): () => void
-  call(path: string): Promise<Snapshot>
+  call(path: 'atelier-team-timeline.read'): Promise<Snapshot>
+  call(path: 'atelier-team-timeline.monthly'): Promise<Report>
+  call(path: 'atelier-team-timeline.record', input: unknown): Promise<Report['values']>
   emit(name: string, url: string): void
 }
 
 export function App({ host }: { host: Host }) {
+  const [monthly, setMonthly] = useState(false)
+  const [activeView, setActive] = useState(false)
   const [data, setData] = useState<Snapshot>()
   const [error, setError] = useState('')
   const [attempt, retry] = useState(0)
@@ -43,14 +48,18 @@ export function App({ host }: { host: Host }) {
       html.style.setProperty('--team-height', height > 0 ? height + 'px' : '100vh')
       if (active === state.active) return
       active = state.active
+      setActive(active)
       clearTimeout(timer)
       if (active) void read()
     })
     return () => { disposed = true; clearTimeout(timer); unsubscribe() }
   }, [host, attempt])
   return <>
+    {monthly && <Monthly host={host} active={activeView} back={() => setMonthly(false)}/>}
+    <div style={{display:monthly ? "none" : "contents"}}>
     {error && <div className="team-warning" role="status">{error}{data && ' 顯示上次讀取的資料。'} <button onClick={() => retry(n => n + 1)}>重試</button></div>}
-    {data ? <Timeline {...data} open={url => host.emit('openAsana', url)}/> : !error && <div className="team-first" role="status" aria-label="讀取團隊時間軸"/>}
+    {data ? <Timeline showMetrics={() => setMonthly(true)} {...data} open={url => host.emit('openAsana', url)}/> : !error && <div className="team-first" role="status" aria-label="讀取團隊時間軸"/>}
+    </div>
   </>
 }
 const root = document.getElementById('root')
