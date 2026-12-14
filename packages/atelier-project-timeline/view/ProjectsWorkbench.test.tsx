@@ -512,3 +512,15 @@ it.each([5, 5000])('positions real content and repositions the same project acro
     expect(chart.scrollTop).toBe(0)
   } finally { restore(); width.mockRestore() }
 })
+
+it('keeps a far future child reachable on the chart without oversized coordinates', async () => {
+  await page({data:{...board,tasks:[task('Parent','p1'),task('Child','p1',{parentTaskId:'Parent',startAt:new Date(9999,0,1).getTime()})]}})
+  const toggle = screen.getByRole('button',{name:/「Parent」的子任務/})
+  if (toggle.getAttribute('aria-expanded') !== 'true') fireEvent.click(toggle)
+  const dot = screen.getByRole('button',{name:/Child，排定/})
+  const left = (dot.closest('.projects-dots') as HTMLElement).style.left
+  expect(parseFloat(left)).toBeLessThan(5000)
+  expect(document.querySelectorAll('.projects-week').length).toBeLessThan(100)
+  fireEvent.pointerEnter(dot)
+  expect(await screen.findByText(/開始時間 9999/)).toBeInTheDocument()
+})

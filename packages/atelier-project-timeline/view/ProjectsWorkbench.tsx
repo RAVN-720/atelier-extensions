@@ -4,7 +4,7 @@ import {
   List, ListFilter, Lock, MessageSquare, Pause, Play, TriangleAlert, UserRound, X
 } from 'lucide-react'
 import {
-  DAY_MS, attentionCount, buildTimeline, chartRange, packRows, flatTasks, labelLayout, leafTasks, needsUser, startAtLabel, timeTicks, viewTasks,
+  DAY_MS, attentionCount, buildTimeline, chartRange, chartTime, packRows, flatTasks, labelLayout, leafTasks, needsUser, startAtLabel, timeTicks, viewTasks,
   type PillMetrics, type PlacedDots, type PlacedPill, type StatusFilter, type TreeParent, type TimelineItemInput, type TimelineProject, type TimelineProjectInput, type TimelineSort, type TimelineStatus,
   type TimelineTask, type TimelineTaskInput
 } from './project-timeline'
@@ -131,7 +131,7 @@ export function StatusGlyph({ status, size = 14 }: { status: TimelineStatus | 'a
 }
 
 const percent = (value: number) => `${Math.round(value * 100)}%`
-const monthDay = (time: number) => { const date = new Date(time); return `${date.getMonth() + 1}/${date.getDate()}` }
+const monthDay = (time: number, now: number) => { const date = new Date(time); return `${date.getFullYear() === new Date(now).getFullYear() ? '' : date.getFullYear() + '/'}${date.getMonth() + 1}/${date.getDate()}` }
 /** Keyboard focus shows the task card at once; a click's focus does not. */
 const focusVisible = (element: Element) => { try { return element.matches(':focus-visible') } catch { return true } }
 export const TASK_CARD_ID = 'projects-task-card'
@@ -455,7 +455,7 @@ const NO_STATS: ProjectStats = { pending: 0, blocked: 0, unread: 0 }
 const rowsDown = (rows: number) => `${rows} * (var(--pill-h) + var(--row-gap))`
 
 function Chart({ projects, range, now, dayPx, labelW, mode, density, folded, expanded, focused, stats, tipId, handlers, onToggleTask, onOpenTask, onOpenFull, onTaskMenu, openTaskId, cardTaskId, onTaskTip, corner }: ChartProps) {
-  const x = useCallback((time: number) => Math.max(0, (time - range.from) / DAY_MS * dayPx), [range.from, dayPx])
+  const x = useCallback((time: number) => (chartTime(time, range) - range.from) / DAY_MS * dayPx, [range.from, range.to, dayPx])
   const width = x(range.to)
   const { unit, ticks, groups } = useMemo(() => timeTicks(range, dayPx), [range, dayPx])
   // Packing is the costly part of a render; a zoom step or a menu toggle repacks only when its inputs move.
@@ -634,7 +634,7 @@ function TaskCard({ task, now, box }: { task: TimelineTask; now: number; box: Re
     <span className="projects-task-card-status">
       <span className="projects-pill-icon"><StatusGlyph status={task.status} size={11}/></span>{STATUS_LABEL[task.status]}<span className="projects-task-card-pct">{percent(task.progress)}</span>
     </span>
-    <span className="projects-task-card-dates">{monthDay(task.start)} → {monthDay(task.end)}</span>
+    <span className="projects-task-card-dates">{monthDay(task.start, now)} → {monthDay(task.end, now)}</span>
     {task.heldUntil != null && <span className="projects-task-card-dates">開始時間 {startAtLabel(task.heldUntil, now)}</span>}
   </div>
 }
@@ -937,7 +937,7 @@ export function ProjectsWorkbench({ host, state, now: fixedNow }: {
   const fitTasks = (tasks: TimelineTask[], includeToday = true) => {
     const element = scroller.current
     if (!tasks.length || !element) return
-    const from = Math.min(...(includeToday ? [now] : []), ...tasks.map(task => task.start)), to = Math.max(...(includeToday ? [now] : []), ...tasks.map(task => task.end))
+    const from = Math.min(...(includeToday ? [now] : []), ...tasks.map(task => chartTime(task.start, range))), to = Math.max(...(includeToday ? [now] : []), ...tasks.map(task => chartTime(task.end, range)))
     const fitting = (element.clientWidth - labelW - 48) / ((to - from) / DAY_MS) / DAY_PX
     const next = clampZoom(fitting)
     // Sparse history may exceed the minimum zoom. Land on actual work instead of an empty midpoint.
