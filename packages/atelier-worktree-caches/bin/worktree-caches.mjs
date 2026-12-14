@@ -39,7 +39,7 @@ function ownerLocation(path) {
   for (;;) {
     try {
       const ancestor = realpathSync(current)
-      return { ancestor, resolved: join(ancestor, relative(current, path)) }
+      return { prefix: current, ancestor, resolved: join(ancestor, relative(current, path)) }
     } catch (error) {
       if (error.code !== 'ENOENT' || current === dirname(current)) throw error
       // A dangling link has no trustworthy physical boundary.
@@ -299,6 +299,22 @@ async function discover(manifest, deps) {
   const candidates = new Map(), main = new Set(), repos = new Set(), discoveryErrors = [], failedRoots = []
   const unresolved = [], repositoryRoots = new Map(), mains = new Map(), boundaries = new Map()
   const declared = new Set(), aliases = new Map()
+  // A path that is absent today can become an alias of any checkout.
+  // Index the deepest existing prefix once and probe the first missing
+  // component. Even a link with a still-missing descendant changes ownership.
+  const anchors = new Map()
+  const locate = (path, active = false) => {
+    const location = ownerLocation(path)
+    const { prefix, ancestor, resolved } = location
+    if (active || resolved !== ancestor) {
+      const key = identity(ancestor)
+      if (!anchors.has(prefix)) anchors.set(prefix, { ancestor, key, missing: new Set() })
+      const anchor = anchors.get(prefix)
+      if (anchor.ancestor !== ancestor || anchor.key !== key) throw new Error('Changed ownership boundary')
+      if (resolved !== ancestor) anchor.missing.add(join(ancestor, relative(ancestor, resolved).split(sep)[0]))
+    }
+    return location
+  }
   let unbounded = false
   const fail = (path, error, fatal = false) => {
     unbounded ||= fatal
@@ -310,7 +326,7 @@ async function discover(manifest, deps) {
     const path = realpathSync(typedPath), key = directoryKey(path)
     let entry = candidates.get(key)
     if (!entry) {
-      entry = { path, key, aliases: new Set([path]), registrations: new Set(), sources: new Set(), locked }
+      entry = { path, key, aliases: new Set([path]), registrations: new Map(), sources: new Set(), locked }
       candidates.set(key, entry)
       try {
         entry.meta = checkout(path)
@@ -322,7 +338,11 @@ async function discover(manifest, deps) {
       }
     }
     entry.aliases.add(typedPath)
-    if (repo) entry.registrations.add(repo)
+    if (repo) {
+      if (!entry.registrations.has(repo)) entry.registrations.set(repo, new Set())
+      entry.registrations.get(repo).add(typedPath)
+      if (typedPath !== path) aliases.set(typedPath, path)
+    }
     entry.sources.add(source)
     entry.locked ||= locked
     return entry
@@ -337,7 +357,7 @@ async function discover(manifest, deps) {
     }
   }
   for (const root of manifest.repositories) {
-    const { ancestor, resolved } = ownerLocation(root)
+    const { ancestor, resolved } = locate(root)
     if (ancestor !== resolved) { fail(root, new Error('Missing repository')); continue }
     directoryKey(resolved)
     if (resolved !== root) aliases.set(root, resolved)
@@ -432,6 +452,10 @@ async function discover(manifest, deps) {
   // Validate every observation again after asynchronous enumeration. Later
   // checks touch only missing boundaries and the current group's dependencies.
   const intact = () => {
+    for (const [prefix, { ancestor, key, missing }] of anchors) {
+      if (realpathSync(prefix) !== ancestor || identity(ancestor) !== key) return false
+      for (const path of missing) if (lstatSync(path, { throwIfNoEntry: false })) return false
+    }
     for (const [alias, resolved] of aliases) if (realpathSync(alias) !== resolved) return false
     for (const entry of boundaries.values()) {
       if (checkout(entry.path).token !== entry.meta.token || [...entry.aliases].some(alias => realpathSync(alias) !== entry.path)) return false
@@ -441,7 +465,7 @@ async function discover(manifest, deps) {
   for (const entry of candidates.values()) {
     if (entry.meta && checkout(entry.path).token !== entry.meta.token) fail(entry.path, new Error('Changed checkout'), true)
   }
-  bindPeers(manifest, candidates, repositoryRoots, main, failedRoots, unresolved, fixed, aliases)
+  bindPeers(manifest, candidates, repositoryRoots, main, failedRoots, unresolved, fixed, aliases, locate)
   const list = [...candidates.values()].sort((a, b) => Number(a.excluded) - Number(b.excluded) || a.path.localeCompare(b.path))
   const exclusions = {}
   for (const entry of list) {
@@ -454,7 +478,7 @@ async function discover(manifest, deps) {
 }
 // The inventory is a veto index. Only an actual ancestor identity can confer
 // ownership. Missing descendants and uncertain registrations may only retain.
-function bindPeers(manifest, candidates, repos, main, failedRoots, unresolved, roots, links) {
+function bindPeers(manifest, candidates, repos, main, failedRoots, unresolved, roots, links, locate) {
   const broad = new Set([manifest.home, ...roots].map(canonical))
   const projects = new Map(), groups = new Map()
   const aliases = manifest.repositories.map(path => [path, ownerLocation(path).resolved])
@@ -497,13 +521,9 @@ function bindPeers(manifest, candidates, repos, main, failedRoots, unresolved, r
   }
   const owners = new Map(), exclusions = excludedPaths(manifest)
   const homeIdentity = identity(canonical(manifest.home))
-  const locations = new Map(manifest.owned.map(owner => [owner, ownerLocation(owner.path)]))
-  for (const [owner, { ancestor, resolved }] of locations) {
-    if (owner.path !== resolved) {
-      let prefix = owner.path
-      while (!lexicalExists(prefix)) prefix = dirname(prefix)
-      links.set(prefix, ancestor)
-    }
+  const locations = new Map(manifest.owned.map(owner => [owner, locate(owner.path, owner.state === 'active')]))
+  for (const [owner, { prefix, ancestor, resolved }] of locations) {
+    if (owner.path !== resolved) links.set(prefix, ancestor)
     for (const id of ancestorIdentities(ancestor)) {
       const entry = candidates.get(id)
       if (!entry) continue
@@ -546,7 +566,7 @@ function bindPeers(manifest, candidates, repos, main, failedRoots, unresolved, r
     if (protectionKey(parent).endsWith('-worktrees')) keys.push(dirname(parent))
     for (const key of keys) for (const p of layoutIndex.get(protectionKey(key)) || []) visit(p, basename(path))
   }
-  const pathsOf = path => new Set([path, ownerLocation(path).resolved])
+  const pathsOf = path => new Set([path, locate(path).resolved])
   const failed = new Set()
   for (const root of failedRoots) {
     for (const alias of pathsOf(root)) failed.add(alias)
@@ -567,12 +587,18 @@ function bindPeers(manifest, candidates, repos, main, failedRoots, unresolved, r
     }
     const matches = new Set()
     const include = (p, leaf) => matches.add(group(p, leaf))
-    for (const repo of entry.registrations) include(repoProjects.get(repo), basename(entry.path))
+    // A registration outside any known layout still names a peer in the
+    // declaring project. Keep each spelling paired with its own repository.
+    for (const [repo, paths] of entry.registrations) {
+      const p = repoProjects.get(repo)
+      include(p, basename(entry.path))
+      for (const path of paths) include(p, basename(path))
+    }
     for (const path of entry.aliases) matching(path, include)
     if (!matches.size) include(project(entry.path), basename(entry.path))
-    entry.registration = [...entry.registrations].map(root => {
+    entry.registration = [...entry.registrations].map(([root, paths]) => {
       const source = candidates.get(identity(root))
-      return [root, source?.meta?.token ?? checkout(root).token]
+      return [root, source?.meta?.token ?? checkout(root).token, [...paths].sort()]
     }).sort()
     entry.groups = matches
     entry.group = [...matches].sort((a, b) => a.id.localeCompare(b.id))[0]
@@ -623,7 +649,7 @@ function bindPeers(manifest, candidates, repos, main, failedRoots, unresolved, r
     if (g.members.length > 1 && g.members.some(m => m.registrations.size !== 1)) g.unsafe ||= 'unregistered-sibling'
     if ([...failed].some(root => root === p.root || p.repositories.has(root) &&
         g.members.some(m => [...m.aliases].some(path => protectedInside(path, p.root) || protectedInside(path, root + '-worktrees')) ||
-          [...m.registrations].some(repo => repo !== p.root)))) g.unsafe ||= 'discovery-failed'
+          [...m.registrations.keys()].some(repo => repo !== p.root)))) g.unsafe ||= 'discovery-failed'
     if (g.members.some(m => m.failed || m.excluded || m.locked)) g.unsafe ||= 'protected'
     if (g.members.some(m => m.owners.some(o => o.state === 'active'))) g.unsafe ||= 'ownership'
   }
@@ -677,7 +703,7 @@ function adminState(entry) {
   const { admin, common, token } = checkout(entry.path)
   if (entry.registrations.size !== 1 || token !== entry.meta.token) return null
   if (['locked', 'index.lock', 'MERGE_HEAD', 'REBASE_HEAD', 'rebase-apply', 'rebase-merge', 'CHERRY_PICK_HEAD', 'sequencer'].some(name => lexicalExists(join(admin, name)))) return null
-  const [repo] = entry.registrations, dotGit = join(repo, '.git')
+  const [repo] = entry.registrations.keys(), dotGit = join(repo, '.git')
   if (checkout(repo).common !== common || !['HEAD', 'index'].every(name => regularFile(lstatSync(join(admin, name))))) return null
   const metadata = [pointer, common, admin, dotGit, ...['index', 'HEAD', 'commondir', 'gitdir'].map(name => join(admin, name))]
   const log = join(admin, 'logs/HEAD')
@@ -1104,7 +1130,7 @@ async function pressurePass({ data, deps, manifest, report, result, started, que
       const { path, record } = item, entry = inventory.byIdentity.get(item.entry.key)
       let reason
       try {
-        if (!inventory.intact()) return stop('refresh-error', true)
+        if (!initial.intact() || !inventory.intact()) return stop('refresh-error', true)
         if (!entry || entry.group.unsafe || entry.group.fingerprint !== item.entry.group.fingerprint || !item.admin || item.admin !== adminState(entry) || item.project !== projectEvidence(entry.path) ||
             !safeTarget(path, entry.path) || item.key !== identity(path)) reason = 'ownership-changed'
         if (!reason) reason = inspectGroup(entry)
@@ -1132,7 +1158,6 @@ async function pressurePass({ data, deps, manifest, report, result, started, que
         }
         if (!reason) {
           if (!canMutate() || !sample(false) || !canMutate()) return
-          if (!inventory.intact()) return stop('refresh-error', true)
           for (const peer of entry.group.members) unlockedAdmin(peer)
           if (!membershipIntact(entry.group) || item.admin !== adminState(entry) || item.project !== projectEvidence(entry.path) || !safeTarget(path, entry.path) || item.key !== identity(path)) reason = 'path-changed'
         }
@@ -1142,6 +1167,7 @@ async function pressurePass({ data, deps, manifest, report, result, started, que
           if (eligibility.qualifies || eligibility.idleMs < WORKTREE_CACHES.pressureIdleMs) reason = 'activity-changed'
         }
         if (!reason) {
+          if (!initial.intact() || !inventory.intact()) return stop('refresh-error', true)
           p.planned++
           if (report.dryRun) {
             result.planned.push(path)

@@ -50,8 +50,8 @@ export interface WorktreePressureSummary {
 export interface WorktreeCacheSummary extends ArtifactPruneSummary {
   /** Early subset, already counted in the overall cache totals. */
   pressure?: WorktreePressureSummary
-  availableBefore: number
-  availableAfter: number
+  availableBefore: number | null
+  availableAfter: number | null
   dryRun: boolean
   reportPath: string | null
   planned: number

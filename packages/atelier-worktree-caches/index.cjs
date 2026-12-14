@@ -108,6 +108,10 @@ var isRecord = (value) => !!value && typeof value === "object" && !Array.isArray
 var count = (n) => typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
 var validCounts = (values, codes) => isRecord(values) && Object.entries(values).every(([key, value]) => codes.has(key) && count(value));
 var validScan = (scan) => isRecord(scan) && Object.keys(scan).length === 3 && count(scan.queued) && validCounts(scan.exclusions, exclusions) && validCounts(scan.blockers, blockers);
+function validAvailability(report) {
+  const volumeFailure = report.incomplete === true && (report.scan?.blockers.volume ?? 0) > 0;
+  return [report.availableBefore, report.availableAfter].every((value) => count(value) || value === null && volumeFailure);
+}
 var logReasons = /* @__PURE__ */ new Set([
   "cleanup-busy",
   "owners-invalid",
@@ -287,7 +291,7 @@ function createWorktreeCacheService(host, script, profile = () => ({})) {
         relaySucceeded = finish();
       }
       const domain = report.domains?.["worktree-caches"], removal = report.domains?.["worktree-removal"];
-      if (!Number.isFinite(report.freedBytes) || report.freedBytes < 0 || !validDomain(domain) || report.scan !== void 0 && !validScan(report.scan) || report.incomplete !== void 0 && typeof report.incomplete !== "boolean" || domain.pressure !== void 0 && !validPressure(domain.pressure, domain, report.freedBytes, !!options.dryRun, early) || removal !== void 0 && !validDomain(removal) || !Number.isFinite(report.availableBefore) || !Number.isFinite(report.availableAfter) || report.availableBefore < 0 || report.availableAfter < 0) throw new Error("Invalid worktree cache report");
+      if (!Number.isFinite(report.freedBytes) || report.freedBytes < 0 || !validDomain(domain) || report.scan !== void 0 && !validScan(report.scan) || report.incomplete !== void 0 && typeof report.incomplete !== "boolean" || domain.pressure !== void 0 && !validPressure(domain.pressure, domain, report.freedBytes, !!options.dryRun, early) || removal !== void 0 && !validDomain(removal) || !validAvailability(report)) throw new Error("Invalid worktree cache report");
       if (report.error) throw new Error("Child reported failure");
       const causes = Object.entries(report.scan?.blockers ?? {});
       const incomplete = !relaySucceeded || causes.length > 0 || report.incomplete || !!domain.pressure?.failed || [domain, removal].some((d) => d && (d.failed?.length || d.failedCount || ["cleanup-busy", "owners-invalid", "owners-stale", "inspection-failed", "process-scan-failed"].includes(d.reason ?? "")));
@@ -316,7 +320,7 @@ function createWorktreeCacheService(host, script, profile = () => ({})) {
       }
       const scan = causes.map(([code, n]) => `${code}=${n}`).join(",") || (!relaySucceeded ? "refresh=1" : incomplete ? "incomplete" : "complete");
       const p = domain.pressure;
-      console.info(`[worktree-caches] source=${options.source} freed=${(summary.freedBytes / 1e9).toFixed(2)}GB deleted=${summary.deleted} worktrees=${removedWorktrees} skipped=${logReason(domain.reason)} scan=${scan} queued=${report.scan?.queued ?? "-"} pressure=${logReason(p?.reason)} considered=${p?.considered ?? "-"} planned=${p?.planned ?? "-"} available ${summary.availableBefore} \u2192 ${summary.availableAfter}`);
+      console.info(`[worktree-caches] source=${options.source} freed=${(summary.freedBytes / 1e9).toFixed(2)}GB deleted=${summary.deleted} worktrees=${removedWorktrees} skipped=${logReason(domain.reason)} scan=${scan} queued=${report.scan?.queued ?? "-"} pressure=${logReason(p?.reason)} considered=${p?.considered ?? "-"} planned=${p?.planned ?? "-"} available ${summary.availableBefore ?? "unknown"} \u2192 ${summary.availableAfter ?? "unknown"}`);
       return summary;
     } catch {
       logError("Worktree cleanup or ownership validation failed");

@@ -1566,10 +1566,10 @@ function supplyGroup(hours, mixed = false, classic = false) {
 }
 
 it.each(['active backend', 'worker layout', 'active last', 'active frontend', 'active co-owner', 'missing descendant', 'unicode', 'unowned', 'dirty last',
-  'busy last', 'locked last', 'excluded', 'broken sibling', 'unresolved', 'missing alias', 'early missing alias', 'unknown registration', 'duplicate registration', 'failed fetch', 'group budget',
+  'busy last', 'locked last', 'excluded', 'broken sibling', 'unresolved', 'missing alias', 'early missing alias', 'unknown registration', 'duplicate registration', 'external first', 'external last', 'failed fetch', 'group budget',
   'reopened peer', 'recent peer', 'fresh cache', 'added sibling'].flatMap(kind => {
     const early = ['early missing alias', 'reopened peer', 'recent peer', 'fresh cache', 'added sibling'].includes(kind)
-    const ages = ['active last', 'dirty last', 'busy last'].includes(kind) ? [13, 30, 192] : [early ? 13 : 192]
+    const ages = ['active last', 'dirty last', 'busy last', 'external first', 'external last'].includes(kind) ? [13, 30, 192] : [early ? 13 : 192]
     return ages.map(hours => [kind, hours])
   }))('vetoes all supply peers with %s at %i hours while preserving independent cleanup', async (kind, hours) => {
   const { project, modules, trees, caches, sentinel, independent } = supplyGroup(hours, kind === 'unicode', kind === 'worker layout')
@@ -1589,6 +1589,14 @@ it.each(['active backend', 'worker layout', 'active last', 'active frontend', 'a
     const prefix = kind === 'unresolved' ? project : join(home, 'project-alias')
     if (prefix !== project) symlinkSync(project, prefix)
     owners.owned.push(active(join(prefix, 'other/.worktrees/eng-3701-supply/src')))
+  }
+  const external = join(home, 'external/eng-3701-supply'), busy = join(home, 'external/busy')
+  if (kind.startsWith('external ')) {
+    sh(modules[1], 'worktree', 'add', '-qb', 'busy', busy)
+    symlinkSync(busy, external)
+    owners.owned.push(active(busy))
+    idle(busy, modules[1])
+    if (kind === 'external first') { owners.repositories.reverse(); owners.owned.reverse() }
   }
   if (kind === 'unknown registration') owners.repositories.pop()
   if (kind === 'unowned') owners.owned.pop()
@@ -1613,6 +1621,11 @@ it.each(['active backend', 'worker layout', 'active last', 'active frontend', 'a
       return next
     },
     git: async (args, cwd) => {
+      if (kind.startsWith('external ') && cwd === modules[1] && args[0] === 'worktree') {
+        const raw = gitRun(args, cwd), start = raw.indexOf('\0\0') + 2
+        const record = 'worktree ' + external + '\0HEAD ' + 'a'.repeat(40) + '\0detached\0\0'
+        return kind === 'external first' ? raw.slice(0, start) + record + raw.slice(start) : raw + record
+      }
       if (kind === 'duplicate registration' && cwd === modules[1] && args[0] === 'worktree') {
         const raw = gitRun(args, cwd)
         return raw + raw.slice(raw.indexOf('\0\0') + 2)
@@ -1628,6 +1641,12 @@ it.each(['active backend', 'worker layout', 'active last', 'active frontend', 'a
   }
   for (const preview of [true, false]) {
     const report = await pressureRun(preview, injected)
+    if (kind.startsWith('external ')) {
+      expect(report.incomplete).toBe(false)
+      expect(realpathSync(external)).toBe(busy)
+      expect(recordFor(report, busy).owner).toBe('active')
+      expect(recordFor(report, front).reason).toBe('sibling-veto')
+    }
     if (kind.endsWith('missing alias')) {
       expect(recordFor(report, front)).toMatchObject({ owner: 'finished', veto: 'unresolved-owner' })
       expect(domain(report).pressure.considered).toBe(0)
@@ -1748,7 +1767,7 @@ it.each([
   expect(existsSync(cache)).toBe(true)
 })
 
-it.each(['pressure opt out', 'ordinary relief', 'failed refresh', 'unknown final volume'])('retains ordinary results after %s', async kind => {
+it.each(['pressure opt out', 'ordinary relief', 'failed refresh', 'unknown final volume', 'unknown sweep end'])('retains ordinary results after %s', async kind => {
   const [normal, early] = rankedTrees(2)
   owners.owned[0].finishedAt = NOW - DAY
   if (kind === 'pressure opt out') file(join(data, 'artifact-retention/worktree-pressure.disabled'))
@@ -1757,13 +1776,20 @@ it.each(['pressure opt out', 'ordinary relief', 'failed refresh', 'unknown final
     return { ...owners, generatedAt: NOW }
   })
   const report = await pressureRun(false, { refreshOwners, statfs: (_, options) => {
+    if (kind === 'unknown sweep end' && !options?.bigint && !existsSync(early)) throw new Error('lost volume')
     if (kind === 'unknown final volume' && !existsSync(early) && options?.bigint) throw new Error('lost volume')
     return volume(kind === 'ordinary relief' && !existsSync(normal) ? 11 : 10)
   } })
-  const attempted = ['failed refresh', 'unknown final volume'].includes(kind)
+  const attempted = ['failed refresh', 'unknown final volume', 'unknown sweep end'].includes(kind)
   expect(refreshOwners).toHaveBeenCalledTimes(attempted ? 1 : 0)
   expect(!!report.incomplete).toBe(attempted)
-  expect(deleted(report)).toEqual(kind === 'unknown final volume' ? [normal, early] : [normal])
+  expect(deleted(report)).toEqual(kind.startsWith('unknown') ? [normal, early] : [normal])
+  if (kind === 'unknown sweep end') {
+    expect(report).toMatchObject({ availableBefore: 40960, availableAfter: null, scan: { blockers: { volume: 1 } } })
+    const history = JSON.parse(readFileSync(join(data, 'artifact-retention/history.jsonl')))
+    expect(history).toMatchObject({ availableAfter: null, deletedCount: 2, freedBytes: report.freedBytes,
+      incomplete: true, failures: { 'worktree-caches': 'scan-incomplete' } })
+  }
   if (kind === 'unknown final volume') expect(domain(report).pressure).toMatchObject({ availableAfter: null, deltaBytes: null, deleted: 1 })
 })
 
@@ -1990,6 +2016,61 @@ it.each([13, 30, 192].flatMap(hours => ['alias', 'alias owner', 'registration', 
     expect([...trees, ...caches, extra, sentinel].every(path => existsSync(path))).toBe(true)
     expect(domain(report).pressure.considered).toBe(0)
     expect(report.incomplete).toBe(false)
+  }, 30000)
+
+it.each(['ordinary', 'whole tree', 'cache fallback', 'pressure', 'missing leaf', 'changed ancestor', 'refresh'])(
+  'stops on a changed owner boundary during %s', async phase => {
+    const early = phase === 'pressure' || phase === 'refresh'
+    const cache = early ? rankedTrees()[0] : join(pushedWorktree().path, 'node_modules')
+    const path = dirname(cache), prefix = join(home, 'outside'), alias = join(prefix, 'active')
+    mkdirSync(prefix)
+    const ownerPath = join(alias, phase === 'missing leaf' ? 'missing/src' : 'src')
+    owners.owned.push({ path: ownerPath, state: 'active', finishedAt: null, taskIds: ['live'] })
+    if (!early) {
+      if (phase === 'cache fallback') file(join(path, 'src/a.ts'), 'local edits')
+      else if (phase !== 'whole tree') owners.owned[0].finishedAt = NOW - 30 * HOUR
+      idle(path, owners.repositories[0])
+    }
+    const before = snapshot(path)
+    for (const dryRun of [true, false]) {
+      let changed = false, proofs = 0
+      const change = () => {
+        if (changed) return
+        changed = true
+        if (phase === 'changed ancestor') {
+          renameSync(prefix, join(home, 'old'))
+          mkdirSync(prefix)
+        } else symlinkSync(path, alias)
+      }
+      const report = await pressureRun(dryRun, {
+        refreshOwners: async () => {
+          if (phase === 'refresh') change()
+          return { ...structuredClone(owners), generatedAt: NOW }
+        },
+        git: (args, cwd) => {
+          const raw = gitRun(args, cwd)
+          if (phase === 'whole tree') {
+            if (args.includes('--contains') && ++proofs === (dryRun ? 1 : 2)) change()
+          } else if (phase === 'cache fallback') {
+            if (args[0] === 'status') change()
+          } else if (phase !== 'refresh' && args[0] === 'ls-files') change()
+          return raw
+        }
+      })
+      expect(changed).toBe(true)
+      expect(report.incomplete).toBe(true)
+      expect(report.scan.blockers[early ? 'refresh' : 'discovery']).toBeGreaterThan(0)
+      for (const result of [domain(report), removal(report)]) {
+        expect(result.planned).toEqual([])
+        expect(result.deleted).toEqual([])
+      }
+      expect(snapshot(path)).toEqual(before)
+      expect(existsSync(cache)).toBe(true)
+      if (phase === 'changed ancestor') {
+        rmSync(prefix, { recursive: true })
+        renameSync(join(home, 'old'), prefix)
+      } else unlinkSync(alias)
+    }
   }, 30000)
 
 it.each(['fetch pointer', 'fetch revived', 'late revived', 'late alias', 'post-fetch depth', 'final proof'])(

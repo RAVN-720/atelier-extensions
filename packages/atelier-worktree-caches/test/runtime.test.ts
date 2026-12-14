@@ -234,6 +234,14 @@ it.each(['not-json', JSON.stringify({ ...report(), freedBytes: -1 }), JSON.strin
     { ...completeScan, exclusions: { 'main-checkout': 0.5 } }, { ...completeScan, exclusions: { ownership: 1 } },
     { ...completeScan, blockers: [] }, { ...completeScan, blockers: { 'main-checkout': 1 } },
     { ...completeScan, blockers: { admin: '1' } }].map(scan => JSON.stringify({ ...report(), scan })),
+  JSON.stringify({ ...report(), availableBefore: null, incomplete: true }),
+  ...[{}, { volume: 0 }, { admin: 1 }].map(blockers => JSON.stringify({
+    ...report(), incomplete: true, availableAfter: null, scan: { ...completeScan, blockers }
+  })),
+  ...[{ incomplete: false, availableAfter: null }, { availableBefore: '0' }, { availableAfter: undefined },
+    { availableAfter: -1 }, { availableBefore: 0.25 }].map(fields => JSON.stringify({
+    ...report(), incomplete: true, scan: { ...completeScan, blockers: { volume: 1 } }, ...fields
+  })),
   JSON.stringify({ ...report(), availableBefore: -1 }), JSON.stringify({ ...report(), domains: { 'worktree-caches': null } }),
   JSON.stringify({ ...report(), domains: { ...report().domains, 'worktree-removal': { status: 'pruned', deleted: null, planned: [] } } })])('fails closed on malformed output %s', async output => {
   host.output = output
@@ -520,7 +528,7 @@ it.each(['invalid', 'stale', 'future'])('refuses %s initial authority even when 
   expect(host.execFile).not.toHaveBeenCalled()
   expect(readdirSync(retentionDir())).toEqual(['worktree-owners-old.json'])
 })
-it.each(['cache', 'tree', 'legacy flag', 'source walk', 'publication', 'marker'])('preserves last successful marker after %s failure and recovers', async failure => {
+it.each(['cache', 'tree', 'legacy flag', 'source walk', 'publication', 'initial volume', 'final volume', 'both volumes', 'marker'])('preserves last successful marker after %s failure and recovers', async failure => {
   writePrivateJson(marker(), { at: 1 })
   const write = vi.fn((path: string, value: unknown) => {
     if (failure === 'marker' && path === marker()) throw new Error('marker unavailable')
@@ -538,11 +546,17 @@ it.each(['cache', 'tree', 'legacy flag', 'source walk', 'publication', 'marker']
   if (failure === 'publication') host.output = JSON.stringify({
     ...value, incomplete: true, scan: { ...completeScan, blockers: { 'report-write': 1 } }
   })
+  const availableBefore = ['initial volume', 'both volumes'].includes(failure) ? null : value.availableBefore
+  const availableAfter = ['final volume', 'both volumes'].includes(failure) ? null : value.availableAfter
+  if (availableBefore === null || availableAfter === null) host.output = JSON.stringify({
+    ...value, incomplete: true, availableBefore, availableAfter,
+    scan: { ...completeScan, blockers: { volume: failure === 'both volumes' ? 2 : 1 } }
+  })
   const first = service.run({ source: 'daily' }), duplicate = service.run({ source: 'daily' })
   const result = await first
   expect(await duplicate).toEqual(result)
   expect(host.execFile).toHaveBeenCalledOnce()
-  expect(result).toMatchObject({ deleted: 1, freedBytes: 8192, skipped: {} })
+  expect(result).toMatchObject({ deleted: 1, freedBytes: 8192, skipped: {}, availableBefore, availableAfter })
   if (failure !== 'marker') expect(result).toMatchObject({ failures: incompleteFailures, reportPath: null })
   expect(JSON.parse(readFileSync(marker(), 'utf8'))).toEqual({ at: 1 })
   expect(write.mock.calls.filter(([path]) => path === marker())).toHaveLength(failure === 'marker' ? 1 : 0)

@@ -32,6 +32,8 @@ Before planning or deleting a cache or a whole worktree, the runner checks other
 
 The runner identifies main checkouts before walking source files. A main checkout remains protected even when it appears only in an ownership record. An external linked checkout with a missing common Git directory stays protected along with every related layout and alias. The runner can continue elsewhere only when it can verify the missing directory and bound the affected paths. Unreadable ownership or an unknown alias boundary stops all deletion. An incomplete repository list blocks early cleanup across the host. Independent ordinary cleanup can continue if the affected paths are known.
 
+Git registrations protect peers under both the registered name and the physical directory name within the declaring project. For missing owner paths, the runner rechecks the existing ancestor and the first missing component before planning or deleting anything. A new alias can change ownership anywhere on the host, so the runner stops and requires a fresh scan.
+
 Ordinary retention waits 24 hours after the later of completion or source/Git activity. A lone unowned worktree needs 48 hours. Removing a complete worktree still requires seven days and Git proof that the remote can restore it.
 
 | Caller | Ordinary cleanup | Early cleanup |
@@ -53,7 +55,7 @@ Early recovery requires clean Git state, quiet peers and caches, ignored content
 
 ## Inspect a run or stop early cleanup
 
-Use the worker data directory's `artifact-retention/worktree-caches-latest.json`, `history.jsonl` and `worktree-caches-last-run.json`. Check the loaded package version and match the host log and marker to a real disk check. The optional `pressure` summary describes a subset of the sweep. The total already includes its deletions and allocated-byte estimate. Compare signed available-space changes separately for each interval. A null pressure reading means unknown. APFS shared extents and concurrent writers can make these changes differ from allocated bytes. The 90% trigger is independent of the health target of at least 30 GiB or 15% free, whichever is higher.
+Use the worker data directory's `artifact-retention/worktree-caches-latest.json`, `history.jsonl` and `worktree-caches-last-run.json`. Check the loaded package version and match the host log and marker to a real disk check. The optional `pressure` summary describes a subset of the sweep. The total already includes its deletions and allocated-byte estimate. Compare signed available-space changes separately for each interval. A null space reading means unknown. If the initial or final reading is missing, the runner records a `volume` blocker and retains the completed deletion totals. Compute a change in free space only when both readings are present. APFS shared extents and concurrent writers can make these changes differ from allocated bytes. The 90% trigger is independent of the health target of at least 30 GiB or 15% free, whichever is higher.
 
 Match the UTC `at` value in the latest report with a `worktree-caches` history entry. Check `incomplete` first. A partial sweep can have successful deletions and zero failed unlinks. The host summary and history flag a partial pruned run with `failures["worktree-caches"] = "scan-incomplete"`. Skipped runs keep their skip reason. If writing history fails, the latest file can exist without a matching history entry. Check the host log and the previous success marker in that case.
 
