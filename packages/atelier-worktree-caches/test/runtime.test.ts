@@ -423,6 +423,8 @@ it.each([
 })
 
 it.each([
+  [{ source: 'host', dryRun: true }, { source: 'disk-check' }],
+  [{ source: 'disk-check' }, { source: 'host', dryRun: true }],
   [{ source: 'daily' }, { source: 'disk-check' }],
   [{ source: 'disk-check' }, { source: 'daily' }],
   [{ source: 'host', dryRun: true }, { source: 'host' }],
@@ -445,7 +447,27 @@ it.each([
     [first, next].map(call => call.source === 'disk-check' || ('dryRun' in call && call.dryRun)))
 })
 
-it.each(['success', 'missing', '429', 'oversize', 'duplicate', 'roots', 'profile', 'stale', 'same', 'future',
+function mergedReport(preview: boolean, checkoutOnly: boolean, failed: boolean) {
+  const caches = checkoutOnly ? 0 : 1
+  const removed = preview || failed ? 0 : 1
+  const pressure = { ...sample(), mode: preview ? 'preview' : 'apply', reason: checkoutOnly ? 'no-candidates' : 'completed',
+    considered: caches, planned: caches, deleted: preview ? 0 : caches, allocatedBytes: preview ? 0 : caches * 4096, deferred: 0 }
+  const merged = { considered: 1, planned: 1, deleted: removed, failed: Number(failed), deferred: 0,
+    reasons: { [failed ? 'partial-failure' : preview ? 'planned' : 'deleted']: 1 } }
+  return JSON.stringify({
+    ...report(), freedBytes: pressure.allocatedBytes + removed * 8192, incomplete: failed,
+    scan: { ...completeScan, queued: caches, blockers: failed ? { deletion: 1 } : {} },
+    domains: {
+      'worktree-caches': { status: 'pruned', pressure, planned: preview && caches ? ['packs'] : [],
+        deleted: pressure.deleted ? [{ name: 'packs', bytes: 4096 }] : [] },
+      'worktree-removal': { status: 'pruned', merged, planned: preview ? ['orchard'] : [],
+        deleted: removed ? [{ name: 'orchard', bytes: 8192 }] : [], failed: failed ? [{ name: 'orchard' }] : [] }
+    }
+  })
+}
+
+it.each(['success', 'mixed preview', 'mixed apply', 'mixed failure', 'checkout only',
+  'missing', '429', 'oversize', 'duplicate', 'roots', 'profile', 'stale', 'same', 'future',
   'malformed', 'EPIPE', 'timeout', 'child-exit'])('frames a split request and settles %s without reusing ownership', async scenario => {
   vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
   const at = Date.now()
@@ -463,6 +485,9 @@ it.each(['success', 'missing', '429', 'oversize', 'duplicate', 'roots', 'profile
   })
   const profile = () => ({ excludedRoots: scenario === 'profile' && worktreeOwners.mock.calls.length > 1 ? ['~/new'] : [] })
   service = createWorktreeCacheService({ ...dependencies, worktreeOwners }, host.script, profile)
+  const preview = scenario === 'mixed preview', checkoutOnly = scenario === 'checkout only'
+  const mixed = checkoutOnly || scenario.startsWith('mixed '), partial = scenario === 'mixed failure'
+  if (mixed) host.output = mergedReport(preview, checkoutOnly, partial)
   const stdin = new PassThrough(), stdout = new PassThrough()
   let response = ''
   stdin.on('data', chunk => { response += chunk })
@@ -478,23 +503,34 @@ it.each(['success', 'missing', '429', 'oversize', 'duplicate', 'roots', 'profile
     })
     return { stdin, stdout }
   })
-  const pending = service.run({ source: 'disk-check' })
+  const pending = service.run(preview ? { source: 'host', dryRun: true } : { source: 'disk-check' })
   await vi.advanceTimersByTimeAsync(0)
   if (scenario === 'timeout') await vi.advanceTimersByTimeAsync(90_001)
   const result = await pending
   if (scenario === 'timeout' || scenario === 'child-exit') rejectLate!(new Error('late rejection'))
   expect(worktreeOwners).toHaveBeenCalledTimes(2)
-  expect(result).toMatchObject({ freedBytes: 8192, deleted: 1 })
-  if (scenario === 'success') {
+  const refreshed = mixed || scenario === 'success'
+  if (refreshed) {
     expect(response.split('\n')).toHaveLength(2)
     expect(JSON.parse(response)).toMatchObject({ generatedAt: at, owned: [{ path: join(host.home, 'work'), taskIds: ['id'] }] })
-    expect(result?.pressure).toEqual(sample())
-    expect(result).not.toHaveProperty('failures')
+  } else expect(response).toBe('')
+  if (mixed) {
+    const caches = checkoutOnly || preview ? 0 : 1
+    const removed = partial || preview ? 0 : 1
+    expect(result).toMatchObject({
+      dryRun: preview, deleted: caches + removed, freedBytes: caches * 4096 + removed * 8192,
+      planned: preview ? 2 : 0, plannedWorktrees: preview ? 1 : 0, removedWorktrees: removed,
+      pressure: { considered: checkoutOnly ? 0 : 1, deleted: caches, allocatedBytes: caches * 4096 }
+    })
+    expect(result).not.toHaveProperty('merged')
+    if (preview) expect(result?.reportPath).toBeNull()
   } else {
-    expect(response).toBe('')
-    expect(result).toMatchObject({ failures: incompleteFailures, reportPath: null })
+    expect(result).toMatchObject({ freedBytes: 8192, deleted: 1, removedWorktrees: 0, plannedWorktrees: 0 })
+    if (scenario === 'success') expect(result?.pressure).toEqual(sample())
   }
-  expect(existsSync(marker())).toBe(scenario === 'success')
+  if (refreshed && !partial) expect(result).not.toHaveProperty('failures')
+  else expect(result).toMatchObject({ failures: incompleteFailures, reportPath: null })
+  expect(existsSync(marker())).toBe(refreshed && !preview && !partial)
   expect(existsSync(host.execFile.mock.calls[0][1][5])).toBe(false)
   expect(stdout.listenerCount('data')).toBe(0)
   expect(stdin.listenerCount('error')).toBe(0)
