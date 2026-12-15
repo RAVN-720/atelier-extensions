@@ -34,7 +34,7 @@
   border-radius: var(--field-radius, var(--r-control));
   padding: 8px 10px;
 }
-:where([data-control].btn) {
+:where([data-control]).btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -47,15 +47,15 @@
   color: var(--btn-ink, var(--ink));
   font-weight: var(--btn-weight, 550);
 }
-:where([data-control].btn.primary) {
+:where([data-control].primary).btn {
   background: var(--btn-primary-bg, var(--accent));
   color: var(--btn-primary-control-ink, var(--btn-primary-ink, var(--surface)));
 }
-:where([data-control].btn.danger) {
+:where([data-control].danger).btn {
   background: var(--danger-tint);
   color: var(--danger);
 }
-:where([data-control].btn.icon-btn) {
+:where([data-control].icon-btn).btn {
   padding: 0;
   min-width: var(--touch-target, 44px);
   background: transparent;
@@ -64,6 +64,56 @@
   :where([data-control=input]:not([type=file]), [data-control=textarea]) {
     min-height: 48px;
     font-size: var(--text-lg);
+  }
+}
+@media (forced-colors: none) {
+  input[data-control=choice] {
+    -webkit-appearance: none;
+    appearance: none;
+    box-sizing: border-box;
+    display: inline-grid;
+    place-items: center;
+    vertical-align: middle;
+    border: 1px solid var(--ink-3);
+    border-radius: var(--r-icon);
+    background: var(--field-bg, var(--surface));
+    padding: 0;
+  }
+  input[data-control=choice]:enabled {
+    cursor: pointer;
+  }
+  input[data-control=choice][type=radio] {
+    border-radius: var(--r-full);
+  }
+  input[data-control=choice]:is(:checked, [type=checkbox]:indeterminate) {
+    background: var(--interaction-choice-ink, var(--accent));
+    border-color: transparent;
+    color: var(--btn-primary-control-ink, var(--btn-primary-ink, var(--surface)));
+  }
+  input[data-control=choice]:checked::after {
+    content: "";
+    box-sizing: border-box;
+    width: 35%;
+    height: 64%;
+    border: solid currentColor;
+    border-width: 0 2px 2px 0;
+    transform: translateY(-10%) rotate(45deg);
+  }
+  input[data-control=choice][type=radio]:checked::after {
+    width: 48%;
+    height: 48%;
+    border: 0;
+    border-radius: var(--r-full);
+    background: currentColor;
+    transform: none;
+  }
+  input[data-control=choice][type=checkbox]:indeterminate::after {
+    content: "";
+    width: 64%;
+    height: 2px;
+    border: 0;
+    background: currentColor;
+    transform: none;
   }
 }
 
