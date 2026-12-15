@@ -21812,9 +21812,12 @@
       }
     );
   }
+  function Input(props) {
+    return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { "data-part": "input", ...props, "data-control": "input" });
+  }
 
   // view/GrowthView.tsx
-  var import_react97 = __toESM(require_react());
+  var import_react101 = __toESM(require_react());
 
   // ../../view-ui/LoadingSkeleton.tsx
   var import_jsx_runtime2 = __toESM(require_jsx_runtime(), 1);
@@ -21943,8 +21946,15 @@
   var __iconNode2 = [["path", { d: "m6 9 6 6 6-6", key: "qrunsl" }]];
   var ChevronDown = createLucideIcon("chevron-down", __iconNode2);
 
-  // ../../node_modules/lucide-react/dist/esm/icons/wand-sparkles.js
+  // ../../node_modules/lucide-react/dist/esm/icons/gauge.js
   var __iconNode3 = [
+    ["path", { d: "m12 14 4-4", key: "9kzdfg" }],
+    ["path", { d: "M3.34 19a10 10 0 1 1 17.32 0", key: "19p75a" }]
+  ];
+  var Gauge = createLucideIcon("gauge", __iconNode3);
+
+  // ../../node_modules/lucide-react/dist/esm/icons/wand-sparkles.js
+  var __iconNode4 = [
     [
       "path",
       {
@@ -21960,14 +21970,14 @@
     ["path", { d: "M21 16h-4", key: "1cnmox" }],
     ["path", { d: "M11 3H9", key: "1obp7u" }]
   ];
-  var WandSparkles = createLucideIcon("wand-sparkles", __iconNode3);
+  var WandSparkles = createLucideIcon("wand-sparkles", __iconNode4);
 
   // ../../node_modules/lucide-react/dist/esm/icons/x.js
-  var __iconNode4 = [
+  var __iconNode5 = [
     ["path", { d: "M18 6 6 18", key: "1bl5f8" }],
     ["path", { d: "m6 6 12 12", key: "d8bk6v" }]
   ];
-  var X = createLucideIcon("x", __iconNode4);
+  var X = createLucideIcon("x", __iconNode5);
 
   // view/context.tsx
   var import_react3 = __toESM(require_react());
@@ -21992,42 +22002,8 @@
     return /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Tag, { "data-part": "empty-state", className, ...props });
   }
 
-  // view/StageSkillPanel.tsx
-  var import_react93 = __toESM(require_react());
-
-  // view/useAsyncAction.ts
-  var import_react4 = __toESM(require_react());
-  function useAsyncAction() {
-    const mounted = (0, import_react4.useRef)(false);
-    const locked = (0, import_react4.useRef)(false);
-    const [busy, setBusy] = (0, import_react4.useState)(false);
-    const [error, setError] = (0, import_react4.useState)(null);
-    (0, import_react4.useLayoutEffect)(() => {
-      mounted.current = true;
-      return () => {
-        mounted.current = false;
-      };
-    }, []);
-    const run = async (action, onSuccess) => {
-      if (locked.current || !mounted.current) return;
-      locked.current = true;
-      setBusy(true);
-      setError(null);
-      try {
-        const result = await action();
-        if (mounted.current) onSuccess?.(result);
-      } catch (error2) {
-        if (mounted.current) setError(error2 instanceof Error ? error2.message : String(error2));
-      } finally {
-        locked.current = false;
-        if (mounted.current) setBusy(false);
-      }
-    };
-    return { run, busy, error, clearError: () => setError(null) };
-  }
-
-  // ../../view-ui/TextField.tsx
-  var import_react91 = __toESM(require_react(), 1);
+  // ../../view-ui/Properties.tsx
+  var import_react94 = __toESM(require_react(), 1);
 
   // ../../node_modules/react-aria/dist/private/utils/chain.mjs
   function $a4e76a5424781910$export$e08e3b67e392101e(...callbacks) {
@@ -22037,27 +22013,27 @@
   }
 
   // ../../node_modules/react-aria/dist/private/utils/useLayoutEffect.mjs
-  var import_react5 = __toESM(require_react(), 1);
-  var $c4867b2f328c2698$export$e5c5a5f917a5871c = typeof document !== "undefined" ? (0, import_react5.default).useLayoutEffect : () => {
+  var import_react4 = __toESM(require_react(), 1);
+  var $c4867b2f328c2698$export$e5c5a5f917a5871c = typeof document !== "undefined" ? (0, import_react4.default).useLayoutEffect : () => {
   };
 
   // ../../node_modules/react-aria/dist/private/ssr/SSRProvider.mjs
-  var import_react6 = __toESM(require_react(), 1);
+  var import_react5 = __toESM(require_react(), 1);
   var $c7eafbbe1ea5834e$var$defaultContext = {
     prefix: String(Math.round(Math.random() * 1e10)),
     current: 0
   };
-  var $c7eafbbe1ea5834e$var$SSRContext = /* @__PURE__ */ (0, import_react6.default).createContext($c7eafbbe1ea5834e$var$defaultContext);
-  var $c7eafbbe1ea5834e$var$IsSSRContext = /* @__PURE__ */ (0, import_react6.default).createContext(false);
+  var $c7eafbbe1ea5834e$var$SSRContext = /* @__PURE__ */ (0, import_react5.default).createContext($c7eafbbe1ea5834e$var$defaultContext);
+  var $c7eafbbe1ea5834e$var$IsSSRContext = /* @__PURE__ */ (0, import_react5.default).createContext(false);
   var $c7eafbbe1ea5834e$var$canUseDOM = Boolean(typeof window !== "undefined" && window.document && window.document.createElement);
   var $c7eafbbe1ea5834e$var$componentIds = /* @__PURE__ */ new WeakMap();
   function $c7eafbbe1ea5834e$var$useCounter(isDisabled = false) {
-    let ctx = (0, import_react6.useContext)($c7eafbbe1ea5834e$var$SSRContext);
-    let ref = (0, import_react6.useRef)(null);
+    let ctx = (0, import_react5.useContext)($c7eafbbe1ea5834e$var$SSRContext);
+    let ref = (0, import_react5.useRef)(null);
     if (ref.current === null && !isDisabled) {
       let currentOwner = (
         // @ts-ignore
-        (0, import_react6.default).__SECRET_INTERNALS_DO_NOT_USE_OR_YOU_WILL_BE_FIRED?.ReactCurrentOwner?.current
+        (0, import_react5.default).__SECRET_INTERNALS_DO_NOT_USE_OR_YOU_WILL_BE_FIRED?.ReactCurrentOwner?.current
       );
       if (currentOwner) {
         let prevComponentValue = $c7eafbbe1ea5834e$var$componentIds.get(currentOwner);
@@ -22076,19 +22052,19 @@
     return ref.current;
   }
   function $c7eafbbe1ea5834e$var$useLegacySSRSafeId(defaultId) {
-    let ctx = (0, import_react6.useContext)($c7eafbbe1ea5834e$var$SSRContext);
+    let ctx = (0, import_react5.useContext)($c7eafbbe1ea5834e$var$SSRContext);
     if (ctx === $c7eafbbe1ea5834e$var$defaultContext && !$c7eafbbe1ea5834e$var$canUseDOM && true) console.warn("When server rendering, you must wrap your application in an <SSRProvider> to ensure consistent ids are generated between the client and server.");
     let counter = $c7eafbbe1ea5834e$var$useCounter(!!defaultId);
     let prefix = ctx === $c7eafbbe1ea5834e$var$defaultContext && false ? "react-aria" : `react-aria${ctx.prefix}`;
     return defaultId || `${prefix}-${counter}`;
   }
   function $c7eafbbe1ea5834e$var$useModernSSRSafeId(defaultId) {
-    let id = (0, import_react6.default).useId();
-    let [didSSR] = (0, import_react6.useState)($c7eafbbe1ea5834e$export$535bd6ca7f90a273());
+    let id = (0, import_react5.default).useId();
+    let [didSSR] = (0, import_react5.useState)($c7eafbbe1ea5834e$export$535bd6ca7f90a273());
     let prefix = didSSR || false ? "react-aria" : `react-aria${$c7eafbbe1ea5834e$var$defaultContext.prefix}`;
     return defaultId || `${prefix}-${id}`;
   }
-  var $c7eafbbe1ea5834e$export$619500959fc48b26 = typeof (0, import_react6.default)["useId"] === "function" ? $c7eafbbe1ea5834e$var$useModernSSRSafeId : $c7eafbbe1ea5834e$var$useLegacySSRSafeId;
+  var $c7eafbbe1ea5834e$export$619500959fc48b26 = typeof (0, import_react5.default)["useId"] === "function" ? $c7eafbbe1ea5834e$var$useModernSSRSafeId : $c7eafbbe1ea5834e$var$useLegacySSRSafeId;
   function $c7eafbbe1ea5834e$var$getSnapshot() {
     return false;
   }
@@ -22100,18 +22076,18 @@
     };
   }
   function $c7eafbbe1ea5834e$export$535bd6ca7f90a273() {
-    if (typeof (0, import_react6.default)["useSyncExternalStore"] === "function")
-      return (0, import_react6.default)["useSyncExternalStore"]($c7eafbbe1ea5834e$var$subscribe, $c7eafbbe1ea5834e$var$getSnapshot, $c7eafbbe1ea5834e$var$getServerSnapshot);
-    return (0, import_react6.useContext)($c7eafbbe1ea5834e$var$IsSSRContext);
+    if (typeof (0, import_react5.default)["useSyncExternalStore"] === "function")
+      return (0, import_react5.default)["useSyncExternalStore"]($c7eafbbe1ea5834e$var$subscribe, $c7eafbbe1ea5834e$var$getSnapshot, $c7eafbbe1ea5834e$var$getServerSnapshot);
+    return (0, import_react5.useContext)($c7eafbbe1ea5834e$var$IsSSRContext);
   }
 
   // ../../node_modules/react-aria/dist/private/utils/useValueEffect.mjs
-  var import_react7 = __toESM(require_react(), 1);
+  var import_react6 = __toESM(require_react(), 1);
   function $1a716630a9e3a599$export$14d238f342723f25(defaultValue) {
-    let [value, setValue] = (0, import_react7.useState)(defaultValue);
-    let currValue = (0, import_react7.useRef)(value);
-    let effect = (0, import_react7.useRef)(null);
-    let nextRef = (0, import_react7.useRef)(() => {
+    let [value, setValue] = (0, import_react6.useState)(defaultValue);
+    let currValue = (0, import_react6.useRef)(value);
+    let effect = (0, import_react6.useRef)(null);
+    let nextRef = (0, import_react6.useRef)(() => {
       if (!effect.current) return;
       let newValue = effect.current.next();
       if (newValue.done) {
@@ -22125,7 +22101,7 @@
       currValue.current = value;
       if (effect.current) nextRef.current();
     });
-    let queue = (0, import_react7.useCallback)((fn) => {
+    let queue = (0, import_react6.useCallback)((fn) => {
       effect.current = fn(currValue.current);
       nextRef.current();
     }, [
@@ -22138,7 +22114,7 @@
   }
 
   // ../../node_modules/react-aria/dist/private/utils/useId.mjs
-  var import_react8 = __toESM(require_react(), 1);
+  var import_react7 = __toESM(require_react(), 1);
   var $390e54f620492c70$var$canUseDOM = Boolean(typeof window !== "undefined" && window.document && window.document.createElement);
   var $390e54f620492c70$export$d41a04c74483c6ef = /* @__PURE__ */ new Map();
   var $390e54f620492c70$var$registry;
@@ -22147,10 +22123,10 @@
   });
   var $390e54f620492c70$var$registeredIds = /* @__PURE__ */ new WeakMap();
   function $390e54f620492c70$export$f680877a34711e37(defaultId) {
-    let [value, setValue] = (0, import_react8.useState)(defaultId);
-    let nextId = (0, import_react8.useRef)(null);
+    let [value, setValue] = (0, import_react7.useState)(defaultId);
+    let nextId = (0, import_react7.useRef)(null);
     let res = (0, $c7eafbbe1ea5834e$export$619500959fc48b26)(value);
-    let cleanupRef = (0, import_react8.useRef)(null);
+    let cleanupRef = (0, import_react7.useRef)(null);
     let registeredId = $390e54f620492c70$var$registeredIds.get(cleanupRef);
     if ($390e54f620492c70$var$registry && registeredId !== res) {
       if (registeredId != null)
@@ -22179,7 +22155,7 @@
     }, [
       res
     ]);
-    (0, import_react8.useEffect)(() => {
+    (0, import_react7.useEffect)(() => {
       let newId = nextId.current;
       if (newId) setValue(newId);
       return () => {
@@ -22205,7 +22181,7 @@
   function $390e54f620492c70$export$b4cc09c592e8fdb8(depArray = []) {
     let id = $390e54f620492c70$export$f680877a34711e37();
     let [resolvedId, setResolvedId] = (0, $1a716630a9e3a599$export$14d238f342723f25)(id);
-    let updateId = (0, import_react8.useCallback)(() => {
+    let updateId = (0, import_react7.useCallback)(() => {
       setResolvedId(function* () {
         yield id;
         yield document.getElementById(id) ? id : void 0;
@@ -22285,14 +22261,14 @@
   }
 
   // ../../node_modules/react-aria-components/dist/private/utils.mjs
-  var import_react10 = __toESM(require_react(), 1);
+  var import_react9 = __toESM(require_react(), 1);
 
   // ../../node_modules/react-aria/dist/private/utils/useObjectRef.mjs
-  var import_react9 = __toESM(require_react(), 1);
+  var import_react8 = __toESM(require_react(), 1);
   function $03e8ab2d84d7657a$export$4338b53315abf666(ref) {
-    const objRef = (0, import_react9.useRef)(null);
-    const cleanupRef = (0, import_react9.useRef)(void 0);
-    const refEffect = (0, import_react9.useCallback)((instance) => {
+    const objRef = (0, import_react8.useRef)(null);
+    const cleanupRef = (0, import_react8.useRef)(void 0);
+    const refEffect = (0, import_react8.useCallback)((instance) => {
       if (typeof ref === "function") {
         const refCallback = ref;
         const refCleanup = refCallback(instance);
@@ -22309,7 +22285,7 @@
     }, [
       ref
     ]);
-    return (0, import_react9.useMemo)(
+    return (0, import_react8.useMemo)(
       () => ({
         get current() {
           return objRef.current;
@@ -22334,14 +22310,14 @@
   var $7230ffa83bc0c2cf$export$c62b8e45d58ddad9 = Symbol("default");
   function $7230ffa83bc0c2cf$export$2881499e37b75b9a({ values, children }) {
     for (let [Context, value] of values)
-      children = /* @__PURE__ */ (0, import_react10.default).createElement(Context.Provider, {
+      children = /* @__PURE__ */ (0, import_react9.default).createElement(Context.Provider, {
         value
       }, children);
     return children;
   }
   function $7230ffa83bc0c2cf$export$4d86445c2cf5e3(props) {
     let { className, style, children, defaultClassName, defaultChildren, defaultStyle, values, render } = props;
-    return (0, import_react10.useMemo)(() => {
+    return (0, import_react9.useMemo)(() => {
       let computedClassName;
       let computedStyle;
       let computedChildren;
@@ -22383,7 +22359,7 @@
     ]);
   }
   function $7230ffa83bc0c2cf$export$fabf2dc03a41866e(context, slot) {
-    let ctx = (0, import_react10.useContext)(context);
+    let ctx = (0, import_react9.useContext)(context);
     if (slot === null)
       return null;
     if (ctx && typeof ctx === "object" && "slots" in ctx && ctx.slots) {
@@ -22400,7 +22376,7 @@
   function $7230ffa83bc0c2cf$export$29f1550f4b0d4415(props, ref, context) {
     let ctx = $7230ffa83bc0c2cf$export$fabf2dc03a41866e(context, props.slot) || {};
     let { ref: contextRef, ...contextProps } = ctx;
-    let mergedRef = (0, $03e8ab2d84d7657a$export$4338b53315abf666)((0, import_react10.useMemo)(() => (0, $4064df0d6f9620e1$export$c9058316764c140e)(ref, contextRef), [
+    let mergedRef = (0, $03e8ab2d84d7657a$export$4338b53315abf666)((0, import_react9.useMemo)(() => (0, $4064df0d6f9620e1$export$c9058316764c140e)(ref, contextRef), [
       ref,
       contextRef
     ]));
@@ -22434,9 +22410,9 @@
     ];
   }
   function $7230ffa83bc0c2cf$export$9d4c57ee4c6ffdd8(initialState = true) {
-    let [hasSlot, setHasSlot] = (0, import_react10.useState)(initialState);
-    let hasRun = (0, import_react10.useRef)(false);
-    let ref = (0, import_react10.useCallback)((el) => {
+    let [hasSlot, setHasSlot] = (0, import_react9.useState)(initialState);
+    let hasRun = (0, import_react9.useRef)(false);
+    let ref = (0, import_react9.useCallback)((el) => {
       hasRun.current = true;
       setHasSlot(!!el);
     }, []);
@@ -22456,8 +22432,8 @@
   }
   function $7230ffa83bc0c2cf$var$DOMElement(ElementType, props, forwardedRef) {
     let { render, ...otherProps } = props;
-    let elementRef = (0, import_react10.useRef)(null);
-    let ref = (0, import_react10.useMemo)(() => (0, $4064df0d6f9620e1$export$c9058316764c140e)(forwardedRef, elementRef), [
+    let elementRef = (0, import_react9.useRef)(null);
+    let ref = (0, import_react9.useMemo)(() => (0, $4064df0d6f9620e1$export$c9058316764c140e)(forwardedRef, elementRef), [
       forwardedRef,
       elementRef
     ]);
@@ -22475,7 +22451,7 @@
       ref
     };
     if (render) return render(domProps, void 0);
-    return /* @__PURE__ */ (0, import_react10.default).createElement(ElementType, domProps);
+    return /* @__PURE__ */ (0, import_react9.default).createElement(ElementType, domProps);
   }
   var $7230ffa83bc0c2cf$var$domComponentCache = {};
   var $7230ffa83bc0c2cf$export$df3a06d6289f983e = new Proxy({}, {
@@ -22483,7 +22459,7 @@
       if (typeof elementType !== "string") return void 0;
       let res = $7230ffa83bc0c2cf$var$domComponentCache[elementType];
       if (!res) {
-        res = /* @__PURE__ */ (0, import_react10.forwardRef)($7230ffa83bc0c2cf$var$DOMElement.bind(null, elementType));
+        res = /* @__PURE__ */ (0, import_react9.forwardRef)($7230ffa83bc0c2cf$var$DOMElement.bind(null, elementType));
         $7230ffa83bc0c2cf$var$domComponentCache[elementType] = res;
       }
       return res;
@@ -22739,7 +22715,7 @@
   }
 
   // ../../node_modules/react-aria/dist/private/interactions/utils.mjs
-  var import_react11 = __toESM(require_react(), 1);
+  var import_react10 = __toESM(require_react(), 1);
   function $a92dc41f639950be$export$525bc4921d56d4a(nativeEvent) {
     let event = nativeEvent;
     event.nativeEvent = nativeEvent;
@@ -22758,7 +22734,7 @@
     });
   }
   function $a92dc41f639950be$export$715c682d09d639cc(onBlur) {
-    let stateRef = (0, import_react11.useRef)({
+    let stateRef = (0, import_react10.useRef)({
       isFocused: false,
       observer: null
     });
@@ -22771,7 +22747,7 @@
         }
       };
     }, []);
-    return (0, import_react11.useCallback)((e) => {
+    return (0, import_react10.useCallback)((e) => {
       let eventTarget = (0, $23f2114a1b82827e$export$e58f029f0fbfdb29)(e);
       if (eventTarget instanceof HTMLButtonElement || eventTarget instanceof HTMLInputElement || eventTarget instanceof HTMLTextAreaElement || eventTarget instanceof HTMLSelectElement) {
         stateRef.current.isFocused = true;
@@ -22931,14 +22907,14 @@
   }
 
   // ../../node_modules/react-aria/dist/private/utils/openLink.mjs
-  var import_react12 = __toESM(require_react(), 1);
-  var $caaf0dd3060ed57c$var$RouterContext = /* @__PURE__ */ (0, import_react12.createContext)({
+  var import_react11 = __toESM(require_react(), 1);
+  var $caaf0dd3060ed57c$var$RouterContext = /* @__PURE__ */ (0, import_react11.createContext)({
     isNative: true,
     open: $caaf0dd3060ed57c$var$openSyntheticLink,
     useHref: (href) => href
   });
   function $caaf0dd3060ed57c$export$9a302a45f65d0572() {
-    return (0, import_react12.useContext)($caaf0dd3060ed57c$var$RouterContext);
+    return (0, import_react11.useContext)($caaf0dd3060ed57c$var$RouterContext);
   }
   function $caaf0dd3060ed57c$export$95185d699e05d4d7(target, modifiers, setOpening = true) {
     let { metaKey, ctrlKey, altKey, shiftKey } = modifiers;
@@ -22999,7 +22975,7 @@
   }
 
   // ../../node_modules/react-aria/dist/private/interactions/useFocusVisible.mjs
-  var import_react13 = __toESM(require_react(), 1);
+  var import_react12 = __toESM(require_react(), 1);
   var $8f5a2122b0992be3$var$currentModality = null;
   var $8f5a2122b0992be3$var$currentPointerType = "keyboard";
   var $8f5a2122b0992be3$export$901e90a13c50a14e = /* @__PURE__ */ new Set();
@@ -23182,7 +23158,7 @@
   }
   function $8f5a2122b0992be3$export$ec71b4b83ac08ec3(fn, deps, opts) {
     $8f5a2122b0992be3$var$setupGlobalFocusEvents();
-    (0, import_react13.useEffect)(() => {
+    (0, import_react12.useEffect)(() => {
       if (opts?.enabled === false) return;
       let handler = (modality, e) => {
         if (!$8f5a2122b0992be3$var$isKeyboardFocusEvent(!!opts?.isTextInput, modality, e)) return;
@@ -23385,27 +23361,27 @@
   }
 
   // ../../node_modules/react-aria/dist/private/utils/useEffectEvent.mjs
-  var import_react14 = __toESM(require_react(), 1);
-  var $fe16bffc7a557bf0$var$useEarlyEffect = (0, import_react14.default)["useInsertionEffect"] ?? (0, $c4867b2f328c2698$export$e5c5a5f917a5871c);
+  var import_react13 = __toESM(require_react(), 1);
+  var $fe16bffc7a557bf0$var$useEarlyEffect = (0, import_react13.default)["useInsertionEffect"] ?? (0, $c4867b2f328c2698$export$e5c5a5f917a5871c);
   function $fe16bffc7a557bf0$export$7f54fc3180508a52(fn) {
-    const ref = (0, import_react14.useRef)(null);
+    const ref = (0, import_react13.useRef)(null);
     $fe16bffc7a557bf0$var$useEarlyEffect(() => {
       ref.current = fn;
     }, [
       fn
     ]);
-    return (0, import_react14.useCallback)((...args) => {
+    return (0, import_react13.useCallback)((...args) => {
       const f = ref.current;
       return f?.(...args);
     }, []);
   }
 
   // ../../node_modules/react-aria/dist/private/utils/useEvent.mjs
-  var import_react15 = __toESM(require_react(), 1);
+  var import_react14 = __toESM(require_react(), 1);
   function $600b3cf69ae46262$export$90fc3a17d93f704c(ref, event, listener, options) {
     let handleEvent = (0, $fe16bffc7a557bf0$export$7f54fc3180508a52)(listener);
     let isDisabled = listener == null;
-    (0, import_react15.useEffect)(() => {
+    (0, import_react14.useEffect)(() => {
       if (isDisabled || ref.current == null) return;
       return (0, $d447af545b77c9f1$export$f531f92e2a15358f)(ref.current, event, handleEvent, options);
     }, [
@@ -23486,7 +23462,7 @@
   }
 
   // ../../node_modules/react-aria/dist/private/i18n/useDefaultLocale.mjs
-  var import_react16 = __toESM(require_react(), 1);
+  var import_react15 = __toESM(require_react(), 1);
   var $520a025cdb0d710d$var$localeSymbol = Symbol.for("react-aria.i18n.locale");
   function $520a025cdb0d710d$export$f09106e7c6677ec5() {
     let locale = typeof window !== "undefined" && window[$520a025cdb0d710d$var$localeSymbol] || // @ts-ignore
@@ -23511,8 +23487,8 @@
   }
   function $520a025cdb0d710d$export$188ec29ebc2bdc3a() {
     let isSSR = (0, $c7eafbbe1ea5834e$export$535bd6ca7f90a273)();
-    let [defaultLocale, setDefaultLocale] = (0, import_react16.useState)($520a025cdb0d710d$var$currentLocale);
-    (0, import_react16.useEffect)(() => {
+    let [defaultLocale, setDefaultLocale] = (0, import_react15.useState)($520a025cdb0d710d$var$currentLocale);
+    (0, import_react15.useEffect)(() => {
       if ($520a025cdb0d710d$var$listeners.size === 0) window.addEventListener("languagechange", $520a025cdb0d710d$var$updateLocale);
       $520a025cdb0d710d$var$listeners.add(setDefaultLocale);
       return () => {
@@ -23531,11 +23507,11 @@
   }
 
   // ../../node_modules/react-aria/dist/private/i18n/I18nProvider.mjs
-  var import_react17 = __toESM(require_react(), 1);
-  var $2eb8e6d23f3d0cb0$var$I18nContext = /* @__PURE__ */ (0, import_react17.default).createContext(null);
+  var import_react16 = __toESM(require_react(), 1);
+  var $2eb8e6d23f3d0cb0$var$I18nContext = /* @__PURE__ */ (0, import_react16.default).createContext(null);
   function $2eb8e6d23f3d0cb0$export$43bb16f9c6d9e3f7() {
     let defaultLocale = (0, $520a025cdb0d710d$export$188ec29ebc2bdc3a)();
-    let context = (0, import_react17.useContext)($2eb8e6d23f3d0cb0$var$I18nContext);
+    let context = (0, import_react16.useContext)($2eb8e6d23f3d0cb0$var$I18nContext);
     return context || defaultLocale;
   }
 
@@ -23645,7 +23621,7 @@
   };
 
   // ../../node_modules/react-aria/dist/private/i18n/useLocalizedStringFormatter.mjs
-  var import_react18 = __toESM(require_react(), 1);
+  var import_react17 = __toESM(require_react(), 1);
   var $cf2482eff2eeeec2$var$cache = /* @__PURE__ */ new WeakMap();
   function $cf2482eff2eeeec2$var$getCachedDictionary(strings) {
     let dictionary = $cf2482eff2eeeec2$var$cache.get(strings);
@@ -23661,22 +23637,22 @@
   function $cf2482eff2eeeec2$export$f12b703ca79dfbb1(strings, packageName) {
     let { locale } = (0, $2eb8e6d23f3d0cb0$export$43bb16f9c6d9e3f7)();
     let dictionary = $cf2482eff2eeeec2$export$87b761675e8eaa10(strings, packageName);
-    return (0, import_react18.useMemo)(() => new (0, $b27c684a33948c64$export$2f817fcdc4b89ae0)(locale, dictionary), [
+    return (0, import_react17.useMemo)(() => new (0, $b27c684a33948c64$export$2f817fcdc4b89ae0)(locale, dictionary), [
       locale,
       dictionary
     ]);
   }
 
   // ../../node_modules/react-stately/dist/private/utils/useControlledState.mjs
-  var import_react19 = __toESM(require_react(), 1);
-  var $3e6197669829fe11$var$useEarlyEffect = typeof document !== "undefined" || parseInt((0, import_react19.default).version, 10) >= 19 ? (0, import_react19.default)["useInsertionEffect"] ?? (0, import_react19.default).useLayoutEffect : () => {
+  var import_react18 = __toESM(require_react(), 1);
+  var $3e6197669829fe11$var$useEarlyEffect = typeof document !== "undefined" || parseInt((0, import_react18.default).version, 10) >= 19 ? (0, import_react18.default)["useInsertionEffect"] ?? (0, import_react18.default).useLayoutEffect : () => {
   };
   function $3e6197669829fe11$export$40bfa8c7b0832715(value, defaultValue, onChange) {
-    let [stateValue, setStateValue] = (0, import_react19.useState)(value || defaultValue);
-    let valueRef = (0, import_react19.useRef)(stateValue);
-    let isControlledRef = (0, import_react19.useRef)(value !== void 0);
+    let [stateValue, setStateValue] = (0, import_react18.useState)(value || defaultValue);
+    let valueRef = (0, import_react18.useRef)(stateValue);
+    let isControlledRef = (0, import_react18.useRef)(value !== void 0);
     let isControlled = value !== void 0;
-    (0, import_react19.useEffect)(() => {
+    (0, import_react18.useEffect)(() => {
       let wasControlled = isControlledRef.current;
       if (wasControlled !== isControlled && true) console.warn(`WARN: A component changed from ${wasControlled ? "controlled" : "uncontrolled"} to ${isControlled ? "controlled" : "uncontrolled"}.`);
       isControlledRef.current = isControlled;
@@ -23687,8 +23663,8 @@
     $3e6197669829fe11$var$useEarlyEffect(() => {
       valueRef.current = currentValue;
     });
-    let [, forceUpdate] = (0, import_react19.useReducer)(() => ({}), {});
-    let setValue = (0, import_react19.useCallback)((value2, ...args) => {
+    let [, forceUpdate] = (0, import_react18.useReducer)(() => ({}), {});
+    let setValue = (0, import_react18.useCallback)((value2, ...args) => {
       let newValue = typeof value2 === "function" ? value2(valueRef.current) : value2;
       if (!Object.is(valueRef.current, newValue)) {
         valueRef.current = newValue;
@@ -23706,9 +23682,9 @@
   }
 
   // ../../node_modules/react-aria-components/dist/private/Autocomplete.mjs
-  var import_react20 = __toESM(require_react(), 1);
-  var $4b38b5b75ecc6208$export$b0d3ecf7112093a7 = /* @__PURE__ */ (0, import_react20.createContext)(null);
-  var $4b38b5b75ecc6208$export$698f465ec27e93df = /* @__PURE__ */ (0, import_react20.createContext)(null);
+  var import_react19 = __toESM(require_react(), 1);
+  var $4b38b5b75ecc6208$export$b0d3ecf7112093a7 = /* @__PURE__ */ (0, import_react19.createContext)(null);
+  var $4b38b5b75ecc6208$export$698f465ec27e93df = /* @__PURE__ */ (0, import_react19.createContext)(null);
 
   // ../../node_modules/react-aria/dist/private/collections/BaseCollection.mjs
   var $6f0c29017aeec335$export$d68d59712b04d9d1 = class {
@@ -24275,17 +24251,17 @@
   };
 
   // ../../node_modules/react-aria/dist/private/collections/useCachedChildren.mjs
-  var import_react21 = __toESM(require_react(), 1);
+  var import_react20 = __toESM(require_react(), 1);
   function $a80bd3e9349588e7$export$727c8fc270210f13(props) {
     let { children, items, idScope, addIdAndValue, dependencies = [] } = props;
-    let childrenString = (0, import_react21.useMemo)(() => typeof children === "function" ? children.toString() : void 0, [
+    let childrenString = (0, import_react20.useMemo)(() => typeof children === "function" ? children.toString() : void 0, [
       children
     ]);
-    let cache = (0, import_react21.useMemo)(() => /* @__PURE__ */ new WeakMap(), [
+    let cache = (0, import_react20.useMemo)(() => /* @__PURE__ */ new WeakMap(), [
       ...dependencies,
       childrenString
     ]);
-    return (0, import_react21.useMemo)(() => {
+    return (0, import_react20.useMemo)(() => {
       if (items && typeof children === "function") {
         let res = [];
         for (let item of items) {
@@ -24296,7 +24272,7 @@
             let id = rendered.props.id ?? item?.key ?? item?.id;
             if (idScope != null && rendered.props.id == null && id != null) id = idScope + ":" + id;
             let key = id ?? res.length;
-            rendered = (0, import_react21.cloneElement)(rendered, addIdAndValue ? {
+            rendered = (0, import_react20.cloneElement)(rendered, addIdAndValue ? {
               key,
               id,
               value: item
@@ -24399,10 +24375,10 @@
   }
 
   // ../../node_modules/react-aria/dist/private/interactions/useFocus.mjs
-  var import_react22 = __toESM(require_react(), 1);
+  var import_react21 = __toESM(require_react(), 1);
   function $1e74c67db218ce67$export$f8168d8dd8fd66e6(props) {
     let { isDisabled, onFocus: onFocusProp, onBlur: onBlurProp, onFocusChange } = props;
-    const onBlur = (0, import_react22.useCallback)((e) => {
+    const onBlur = (0, import_react21.useCallback)((e) => {
       if ((0, $23f2114a1b82827e$export$e58f029f0fbfdb29)(e) === e.currentTarget) {
         if (onBlurProp) onBlurProp(e);
         if (onFocusChange) onFocusChange(false);
@@ -24413,7 +24389,7 @@
       onFocusChange
     ]);
     const onSyntheticFocus = (0, $a92dc41f639950be$export$715c682d09d639cc)(onBlur);
-    const onFocus = (0, import_react22.useCallback)((e) => {
+    const onFocus = (0, import_react21.useCallback)((e) => {
       let eventTarget = (0, $23f2114a1b82827e$export$e58f029f0fbfdb29)(e);
       const ownerDocument = (0, $d447af545b77c9f1$export$b204af158042fbac)(eventTarget);
       const activeElement = ownerDocument ? (0, $23f2114a1b82827e$export$cd4e5573fbe2b576)(ownerDocument) : (0, $23f2114a1b82827e$export$cd4e5573fbe2b576)();
@@ -24633,10 +24609,10 @@
   }
 
   // ../../node_modules/react-aria/dist/private/interactions/useFocusable.mjs
-  var import_react23 = __toESM(require_react(), 1);
-  var $d1116acdf220c2da$export$f9762fab77588ecb = /* @__PURE__ */ (0, import_react23.default).createContext(null);
+  var import_react22 = __toESM(require_react(), 1);
+  var $d1116acdf220c2da$export$f9762fab77588ecb = /* @__PURE__ */ (0, import_react22.default).createContext(null);
   function $d1116acdf220c2da$var$useFocusableContext(ref) {
-    let context = (0, import_react23.useContext)($d1116acdf220c2da$export$f9762fab77588ecb) || {};
+    let context = (0, import_react22.useContext)($d1116acdf220c2da$export$f9762fab77588ecb) || {};
     (0, $b7115c395c64f7b5$export$4debdb1a3f0fa79e)(context, ref);
     let { ref: _, ...otherProps } = context;
     return otherProps;
@@ -24647,8 +24623,8 @@
     let interactions = (0, $bbaa08b3cd72f041$export$9d1611c77c2fe928)(focusProps, keyboardProps);
     let domProps = $d1116acdf220c2da$var$useFocusableContext(domRef);
     let interactionProps = props.isDisabled ? {} : domProps;
-    let autoFocusRef = (0, import_react23.useRef)(props.autoFocus);
-    (0, import_react23.useEffect)(() => {
+    let autoFocusRef = (0, import_react22.useRef)(props.autoFocus);
+    (0, import_react22.useEffect)(() => {
       if (autoFocusRef.current && domRef.current) (0, $f192c2f16961cbe0$export$80f3e147d781571c)(domRef.current);
       autoFocusRef.current = false;
     }, [
@@ -24665,7 +24641,7 @@
   }
 
   // ../../node_modules/react-aria/dist/private/collections/Hidden.mjs
-  var import_react24 = __toESM(require_react(), 1);
+  var import_react23 = __toESM(require_react(), 1);
   if (typeof HTMLTemplateElement !== "undefined") {
     Object.defineProperty(HTMLTemplateElement.prototype, "firstChild", {
       configurable: true,
@@ -24696,43 +24672,43 @@
       }
     });
   }
-  var $d7f64c32b702fe2c$export$94b6d0abf7d33e8c = /* @__PURE__ */ (0, import_react24.createContext)(false);
+  var $d7f64c32b702fe2c$export$94b6d0abf7d33e8c = /* @__PURE__ */ (0, import_react23.createContext)(false);
   function $d7f64c32b702fe2c$export$8dc98ba7eadeaa56(props) {
-    let isHidden = (0, import_react24.useContext)($d7f64c32b702fe2c$export$94b6d0abf7d33e8c);
+    let isHidden = (0, import_react23.useContext)($d7f64c32b702fe2c$export$94b6d0abf7d33e8c);
     if (isHidden)
-      return /* @__PURE__ */ (0, import_react24.default).createElement((0, import_react24.default).Fragment, null, props.children);
-    let children = /* @__PURE__ */ (0, import_react24.default).createElement($d7f64c32b702fe2c$export$94b6d0abf7d33e8c.Provider, {
+      return /* @__PURE__ */ (0, import_react23.default).createElement((0, import_react23.default).Fragment, null, props.children);
+    let children = /* @__PURE__ */ (0, import_react23.default).createElement($d7f64c32b702fe2c$export$94b6d0abf7d33e8c.Provider, {
       value: true
     }, props.children);
-    return /* @__PURE__ */ (0, import_react24.default).createElement("template", null, children);
+    return /* @__PURE__ */ (0, import_react23.default).createElement("template", null, children);
   }
   function $d7f64c32b702fe2c$export$86427a43e3e48ebb(fn) {
     let Wrapper = (props, ref) => {
-      let isHidden = (0, import_react24.useContext)($d7f64c32b702fe2c$export$94b6d0abf7d33e8c);
+      let isHidden = (0, import_react23.useContext)($d7f64c32b702fe2c$export$94b6d0abf7d33e8c);
       if (isHidden) return null;
       return fn(props, ref);
     };
     Wrapper.displayName = fn.displayName || fn.name;
-    return (0, import_react24.forwardRef)(Wrapper);
+    return (0, import_react23.forwardRef)(Wrapper);
   }
   function $d7f64c32b702fe2c$export$b5d7cc18bb8d2b59() {
-    return (0, import_react24.useContext)($d7f64c32b702fe2c$export$94b6d0abf7d33e8c);
+    return (0, import_react23.useContext)($d7f64c32b702fe2c$export$94b6d0abf7d33e8c);
   }
 
   // ../../node_modules/react-aria/dist/private/collections/CollectionBuilder.mjs
   var import_react_dom = __toESM(require_react_dom(), 1);
-  var import_react25 = __toESM(require_react(), 1);
+  var import_react24 = __toESM(require_react(), 1);
   var import_shim = __toESM(require_shim(), 1);
-  var $42ceafc619f9c3ba$var$ShallowRenderContext = /* @__PURE__ */ (0, import_react25.createContext)(false);
-  var $42ceafc619f9c3ba$var$CollectionDocumentContext = /* @__PURE__ */ (0, import_react25.createContext)(null);
+  var $42ceafc619f9c3ba$var$ShallowRenderContext = /* @__PURE__ */ (0, import_react24.createContext)(false);
+  var $42ceafc619f9c3ba$var$CollectionDocumentContext = /* @__PURE__ */ (0, import_react24.createContext)(null);
   function $42ceafc619f9c3ba$export$bf788dd355e3a401(props) {
-    let doc = (0, import_react25.useContext)($42ceafc619f9c3ba$var$CollectionDocumentContext);
+    let doc = (0, import_react24.useContext)($42ceafc619f9c3ba$var$CollectionDocumentContext);
     if (doc)
       return props.content;
     let { collection, document: document2 } = $42ceafc619f9c3ba$var$useCollectionDocument(props.createCollection);
-    return /* @__PURE__ */ (0, import_react25.default).createElement((0, import_react25.default).Fragment, null, /* @__PURE__ */ (0, import_react25.default).createElement((0, $d7f64c32b702fe2c$export$8dc98ba7eadeaa56), null, /* @__PURE__ */ (0, import_react25.default).createElement($42ceafc619f9c3ba$var$CollectionDocumentContext.Provider, {
+    return /* @__PURE__ */ (0, import_react24.default).createElement((0, import_react24.default).Fragment, null, /* @__PURE__ */ (0, import_react24.default).createElement((0, $d7f64c32b702fe2c$export$8dc98ba7eadeaa56), null, /* @__PURE__ */ (0, import_react24.default).createElement($42ceafc619f9c3ba$var$CollectionDocumentContext.Provider, {
       value: document2
-    }, props.content)), /* @__PURE__ */ (0, import_react25.default).createElement($42ceafc619f9c3ba$var$CollectionInner, {
+    }, props.content)), /* @__PURE__ */ (0, import_react24.default).createElement($42ceafc619f9c3ba$var$CollectionInner, {
       render: props.children,
       collection
     }));
@@ -24742,9 +24718,9 @@
   }
   function $42ceafc619f9c3ba$var$useSyncExternalStoreFallback(subscribe, getSnapshot, getServerSnapshot) {
     let isSSR = (0, $c7eafbbe1ea5834e$export$535bd6ca7f90a273)();
-    let isSSRRef = (0, import_react25.useRef)(isSSR);
+    let isSSRRef = (0, import_react24.useRef)(isSSR);
     isSSRRef.current = isSSR;
-    let getSnapshotWrapper = (0, import_react25.useCallback)(() => {
+    let getSnapshotWrapper = (0, import_react24.useCallback)(() => {
       return isSSRRef.current ? getServerSnapshot() : getSnapshot();
     }, [
       getSnapshot,
@@ -24752,13 +24728,13 @@
     ]);
     return (0, import_shim.useSyncExternalStore)(subscribe, getSnapshotWrapper);
   }
-  var $42ceafc619f9c3ba$var$useSyncExternalStore = typeof (0, import_react25.default)["useSyncExternalStore"] === "function" ? (0, import_react25.default)["useSyncExternalStore"] : $42ceafc619f9c3ba$var$useSyncExternalStoreFallback;
+  var $42ceafc619f9c3ba$var$useSyncExternalStore = typeof (0, import_react24.default)["useSyncExternalStore"] === "function" ? (0, import_react24.default)["useSyncExternalStore"] : $42ceafc619f9c3ba$var$useSyncExternalStoreFallback;
   function $42ceafc619f9c3ba$var$useCollectionDocument(createCollection) {
-    let [document2] = (0, import_react25.useState)(() => new (0, $96ead35620b8fd36$export$b34a105447964f9f)(createCollection?.() || new (0, $6f0c29017aeec335$export$408d25a4e12db025)()));
-    let subscribe = (0, import_react25.useCallback)((fn) => document2.subscribe(fn), [
+    let [document2] = (0, import_react24.useState)(() => new (0, $96ead35620b8fd36$export$b34a105447964f9f)(createCollection?.() || new (0, $6f0c29017aeec335$export$408d25a4e12db025)()));
+    let subscribe = (0, import_react24.useCallback)((fn) => document2.subscribe(fn), [
       document2
     ]);
-    let getSnapshot = (0, import_react25.useCallback)(() => {
+    let getSnapshot = (0, import_react24.useCallback)(() => {
       let collection2 = document2.getCollection();
       if (document2.isSSR)
         document2.resetAfterSSR();
@@ -24766,7 +24742,7 @@
     }, [
       document2
     ]);
-    let getServerSnapshot = (0, import_react25.useCallback)(() => {
+    let getServerSnapshot = (0, import_react24.useCallback)(() => {
       document2.isSSR = true;
       return document2.getCollection();
     }, [
@@ -24778,7 +24754,7 @@
       document: document2
     };
   }
-  var $42ceafc619f9c3ba$var$SSRContext = /* @__PURE__ */ (0, import_react25.createContext)(null);
+  var $42ceafc619f9c3ba$var$SSRContext = /* @__PURE__ */ (0, import_react24.createContext)(null);
   function $42ceafc619f9c3ba$var$createCollectionNodeClass(type) {
     var _a;
     let NodeClass = (_a = class extends (0, $6f0c29017aeec335$export$d68d59712b04d9d1) {
@@ -24788,7 +24764,7 @@
   function $42ceafc619f9c3ba$var$useSSRCollectionNode(CollectionNodeClass, props, ref, rendered, children, render) {
     if (typeof CollectionNodeClass === "string")
       CollectionNodeClass = $42ceafc619f9c3ba$var$createCollectionNodeClass(CollectionNodeClass);
-    let itemRef = (0, import_react25.useCallback)((element) => {
+    let itemRef = (0, import_react24.useCallback)((element) => {
       element?.setProps(props, ref, CollectionNodeClass, rendered, render);
     }, [
       props,
@@ -24797,7 +24773,7 @@
       render,
       CollectionNodeClass
     ]);
-    let parentNode = (0, import_react25.useContext)($42ceafc619f9c3ba$var$SSRContext);
+    let parentNode = (0, import_react24.useContext)($42ceafc619f9c3ba$var$SSRContext);
     if (parentNode) {
       let element = parentNode.ownerDocument.nodesByProps.get(props);
       if (!element) {
@@ -24807,28 +24783,28 @@
         parentNode.ownerDocument.updateCollection();
         parentNode.ownerDocument.nodesByProps.set(props, element);
       }
-      return children ? /* @__PURE__ */ (0, import_react25.default).createElement($42ceafc619f9c3ba$var$SSRContext.Provider, {
+      return children ? /* @__PURE__ */ (0, import_react24.default).createElement($42ceafc619f9c3ba$var$SSRContext.Provider, {
         value: element
       }, children) : null;
     }
-    return /* @__PURE__ */ (0, import_react25.default).createElement(CollectionNodeClass.type, {
+    return /* @__PURE__ */ (0, import_react24.default).createElement(CollectionNodeClass.type, {
       ref: itemRef
     }, children);
   }
   function $42ceafc619f9c3ba$export$18af5c7a9e9b3664(CollectionNodeClass, render) {
     let Component = ({ node }) => render(node.props, node.props.ref, node);
-    let Result = (0, import_react25.forwardRef)((props, ref) => {
-      let focusableProps = (0, import_react25.useContext)((0, $d1116acdf220c2da$export$f9762fab77588ecb));
-      let isShallow = (0, import_react25.useContext)($42ceafc619f9c3ba$var$ShallowRenderContext);
+    let Result = (0, import_react24.forwardRef)((props, ref) => {
+      let focusableProps = (0, import_react24.useContext)((0, $d1116acdf220c2da$export$f9762fab77588ecb));
+      let isShallow = (0, import_react24.useContext)($42ceafc619f9c3ba$var$ShallowRenderContext);
       if (!isShallow) {
         if (render.length >= 3) throw new Error(render.name + " cannot be rendered outside a collection.");
         return render(props, ref);
       }
       return $42ceafc619f9c3ba$var$useSSRCollectionNode(CollectionNodeClass, props, ref, "children" in props ? props.children : null, null, (node) => (
         // Forward FocusableContext to real DOM tree so tooltips work.
-        /* @__PURE__ */ (0, import_react25.default).createElement((0, $d1116acdf220c2da$export$f9762fab77588ecb).Provider, {
+        /* @__PURE__ */ (0, import_react24.default).createElement((0, $d1116acdf220c2da$export$f9762fab77588ecb).Provider, {
           value: focusableProps
-        }, /* @__PURE__ */ (0, import_react25.default).createElement(Component, {
+        }, /* @__PURE__ */ (0, import_react24.default).createElement(Component, {
           node
         }))
       ));
@@ -24842,9 +24818,9 @@
       addIdAndValue: true
     });
   }
-  var $42ceafc619f9c3ba$var$CollectionContext = /* @__PURE__ */ (0, import_react25.createContext)(null);
+  var $42ceafc619f9c3ba$var$CollectionContext = /* @__PURE__ */ (0, import_react24.createContext)(null);
   function $42ceafc619f9c3ba$export$fb8073518f34e6ec(props) {
-    let ctx = (0, import_react25.useContext)($42ceafc619f9c3ba$var$CollectionContext);
+    let ctx = (0, import_react24.useContext)($42ceafc619f9c3ba$var$CollectionContext);
     let dependencies = (ctx?.dependencies || []).concat(props.dependencies);
     let idScope = props.idScope ?? ctx?.idScope;
     let children = $42ceafc619f9c3ba$var$useCollectionChildren({
@@ -24852,9 +24828,9 @@
       idScope,
       dependencies
     });
-    let doc = (0, import_react25.useContext)($42ceafc619f9c3ba$var$CollectionDocumentContext);
-    if (doc) children = /* @__PURE__ */ (0, import_react25.default).createElement($42ceafc619f9c3ba$var$CollectionRoot, null, children);
-    ctx = (0, import_react25.useMemo)(
+    let doc = (0, import_react24.useContext)($42ceafc619f9c3ba$var$CollectionDocumentContext);
+    if (doc) children = /* @__PURE__ */ (0, import_react24.default).createElement($42ceafc619f9c3ba$var$CollectionRoot, null, children);
+    ctx = (0, import_react24.useMemo)(
       () => ({
         dependencies: (
           // oxlint-disable-next-line react-hooks/exhaustive-deps
@@ -24869,27 +24845,27 @@
         ...dependencies
       ]
     );
-    return /* @__PURE__ */ (0, import_react25.default).createElement($42ceafc619f9c3ba$var$CollectionContext.Provider, {
+    return /* @__PURE__ */ (0, import_react24.default).createElement($42ceafc619f9c3ba$var$CollectionContext.Provider, {
       value: ctx
     }, children);
   }
   function $42ceafc619f9c3ba$var$CollectionRoot({ children }) {
-    let doc = (0, import_react25.useContext)($42ceafc619f9c3ba$var$CollectionDocumentContext);
-    let wrappedChildren = (0, import_react25.useMemo)(() => /* @__PURE__ */ (0, import_react25.default).createElement($42ceafc619f9c3ba$var$CollectionDocumentContext.Provider, {
+    let doc = (0, import_react24.useContext)($42ceafc619f9c3ba$var$CollectionDocumentContext);
+    let wrappedChildren = (0, import_react24.useMemo)(() => /* @__PURE__ */ (0, import_react24.default).createElement($42ceafc619f9c3ba$var$CollectionDocumentContext.Provider, {
       value: null
-    }, /* @__PURE__ */ (0, import_react25.default).createElement($42ceafc619f9c3ba$var$ShallowRenderContext.Provider, {
+    }, /* @__PURE__ */ (0, import_react24.default).createElement($42ceafc619f9c3ba$var$ShallowRenderContext.Provider, {
       value: true
     }, children)), [
       children
     ]);
-    return (0, $c7eafbbe1ea5834e$export$535bd6ca7f90a273)() ? /* @__PURE__ */ (0, import_react25.default).createElement($42ceafc619f9c3ba$var$SSRContext.Provider, {
+    return (0, $c7eafbbe1ea5834e$export$535bd6ca7f90a273)() ? /* @__PURE__ */ (0, import_react24.default).createElement($42ceafc619f9c3ba$var$SSRContext.Provider, {
       value: doc
     }, wrappedChildren) : /* @__PURE__ */ (0, import_react_dom.createPortal)(wrappedChildren, doc);
   }
 
   // ../../node_modules/react-aria-components/dist/private/Collection.mjs
-  var import_react26 = __toESM(require_react(), 1);
-  var $263ab7fc0f95ccdb$export$d40e14dec8b060a8 = /* @__PURE__ */ (0, import_react26.createContext)(null);
+  var import_react25 = __toESM(require_react(), 1);
+  var $263ab7fc0f95ccdb$export$d40e14dec8b060a8 = /* @__PURE__ */ (0, import_react25.createContext)(null);
   var $263ab7fc0f95ccdb$export$a164736487e3f0ae = {
     CollectionRoot({ collection, renderDropIndicator }) {
       return $263ab7fc0f95ccdb$var$useCollectionRender(collection, null, renderDropIndicator);
@@ -24905,10 +24881,10 @@
         renderDropIndicator
       ],
       children(node) {
-        if (node.type === "content") return /* @__PURE__ */ (0, import_react26.default).createElement((0, import_react26.default).Fragment, null);
+        if (node.type === "content") return /* @__PURE__ */ (0, import_react25.default).createElement((0, import_react25.default).Fragment, null);
         let rendered = node.render(node);
         if (!renderDropIndicator || node.type !== "item") return rendered;
-        return /* @__PURE__ */ (0, import_react26.default).createElement((0, import_react26.default).Fragment, null, renderDropIndicator({
+        return /* @__PURE__ */ (0, import_react25.default).createElement((0, import_react25.default).Fragment, null, renderDropIndicator({
           type: "item",
           key: node.key,
           dropPosition: "before"
@@ -24935,7 +24911,7 @@
           key: current.key,
           dropPosition: "after"
         });
-        if (/* @__PURE__ */ (0, import_react26.isValidElement)(indicator)) afterIndicators.push(/* @__PURE__ */ (0, import_react26.cloneElement)(indicator, {
+        if (/* @__PURE__ */ (0, import_react25.isValidElement)(indicator)) afterIndicators.push(/* @__PURE__ */ (0, import_react25.cloneElement)(indicator, {
           key: `${current.key}-after`
         }));
         current = current.parentKey != null ? collection.getItem(current.parentKey) : null;
@@ -24943,7 +24919,7 @@
     }
     return afterIndicators;
   }
-  var $263ab7fc0f95ccdb$export$4feb769f8ddf26c5 = /* @__PURE__ */ (0, import_react26.createContext)($263ab7fc0f95ccdb$export$a164736487e3f0ae);
+  var $263ab7fc0f95ccdb$export$4feb769f8ddf26c5 = /* @__PURE__ */ (0, import_react25.createContext)($263ab7fc0f95ccdb$export$a164736487e3f0ae);
 
   // ../../node_modules/react-aria/dist/private/utils/filterDOMProps.mjs
   var $8e9d2fae0ecb9001$var$DOMPropNames = /* @__PURE__ */ new Set([
@@ -25070,18 +25046,18 @@
   }
 
   // ../../node_modules/react-aria/dist/private/interactions/context.mjs
-  var import_react27 = __toESM(require_react(), 1);
-  var $24f9a20f226ad820$export$5165eccb35aaadb5 = (0, import_react27.default).createContext({
+  var import_react26 = __toESM(require_react(), 1);
+  var $24f9a20f226ad820$export$5165eccb35aaadb5 = (0, import_react26.default).createContext({
     register: () => {
     }
   });
   $24f9a20f226ad820$export$5165eccb35aaadb5.displayName = "PressResponderContext";
 
   // ../../node_modules/react-aria/dist/private/utils/useGlobalListeners.mjs
-  var import_react28 = __toESM(require_react(), 1);
+  var import_react27 = __toESM(require_react(), 1);
   function $48a7d519b337145d$export$4eaf04e54aa8eed6() {
-    let globalListeners = (0, import_react28.useRef)(/* @__PURE__ */ new Map());
-    let addGlobalListener = (0, import_react28.useCallback)((eventTarget, type, listener, options) => {
+    let globalListeners = (0, import_react27.useRef)(/* @__PURE__ */ new Map());
+    let addGlobalListener = (0, import_react27.useCallback)((eventTarget, type, listener, options) => {
       let fn = options?.once ? (...args) => {
         globalListeners.current.delete(listener);
         listener(...args);
@@ -25094,19 +25070,19 @@
       });
       eventTarget.addEventListener(type, fn, options);
     }, []);
-    let removeGlobalListener = (0, import_react28.useCallback)((eventTarget, type, listener, options) => {
+    let removeGlobalListener = (0, import_react27.useCallback)((eventTarget, type, listener, options) => {
       let fn = globalListeners.current.get(listener)?.fn || listener;
       eventTarget.removeEventListener(type, fn, options);
       globalListeners.current.delete(listener);
     }, []);
-    let removeAllGlobalListeners = (0, import_react28.useCallback)(() => {
+    let removeAllGlobalListeners = (0, import_react27.useCallback)(() => {
       globalListeners.current.forEach((value, key) => {
         removeGlobalListener(value.eventTarget, value.type, key, value.options);
       });
     }, [
       removeGlobalListener
     ]);
-    (0, import_react28.useEffect)(() => {
+    (0, import_react27.useEffect)(() => {
       return removeAllGlobalListeners;
     }, [
       removeAllGlobalListeners
@@ -25120,9 +25096,9 @@
 
   // ../../node_modules/react-aria/dist/private/interactions/usePress.mjs
   var import_react_dom2 = __toESM(require_react_dom(), 1);
-  var import_react29 = __toESM(require_react(), 1);
+  var import_react28 = __toESM(require_react(), 1);
   function $d27d541f9569d26d$var$usePressResponderContext(props) {
-    let context = (0, import_react29.useContext)((0, $24f9a20f226ad820$export$5165eccb35aaadb5));
+    let context = (0, import_react28.useContext)((0, $24f9a20f226ad820$export$5165eccb35aaadb5));
     if (context) {
       let { register, ref, ...contextProps } = context;
       props = (0, $bbaa08b3cd72f041$export$9d1611c77c2fe928)(contextProps, props);
@@ -25175,8 +25151,8 @@
   var $d27d541f9569d26d$var$PRESSABLE_ATTRIBUTE = "data-react-aria-pressable";
   function $d27d541f9569d26d$export$45712eceda6fad21(props) {
     let { onPress, onPressChange, onPressStart, onPressEnd, onPressUp, onClick, isDisabled, isPressed: isPressedProp, preventFocusOnPress, shouldCancelOnPointerExit, allowTextSelectionOnPress, ref: domRef, ...domProps } = $d27d541f9569d26d$var$usePressResponderContext(props);
-    let [isPressed, setPressed] = (0, import_react29.useState)(false);
-    let ref = (0, import_react29.useRef)({
+    let [isPressed, setPressed] = (0, import_react28.useState)(false);
+    let ref = (0, import_react28.useRef)({
       isPressed: false,
       ignoreEmulatedMouseEvents: false,
       didFirePressStart: false,
@@ -25189,7 +25165,7 @@
       defaultKeyboardClickEvent: null
     });
     let { addGlobalListener, removeAllGlobalListeners } = (0, $48a7d519b337145d$export$4eaf04e54aa8eed6)();
-    let triggerPressStart = (0, import_react29.useCallback)((originalEvent, pointerType) => {
+    let triggerPressStart = (0, import_react28.useCallback)((originalEvent, pointerType) => {
       let state = ref.current;
       if (isDisabled || state.didFirePressStart) return false;
       let shouldStopPropagation = true;
@@ -25209,7 +25185,7 @@
       onPressStart,
       onPressChange
     ]);
-    let triggerPressEnd = (0, import_react29.useCallback)((originalEvent, pointerType, wasPressed = true) => {
+    let triggerPressEnd = (0, import_react28.useCallback)((originalEvent, pointerType, wasPressed = true) => {
       let state = ref.current;
       if (!state.didFirePressStart) return false;
       state.didFirePressStart = false;
@@ -25236,7 +25212,7 @@
       onPress
     ]);
     let triggerPressEndEvent = (0, $fe16bffc7a557bf0$export$7f54fc3180508a52)(triggerPressEnd);
-    let triggerPressUp = (0, import_react29.useCallback)((originalEvent, pointerType) => {
+    let triggerPressUp = (0, import_react28.useCallback)((originalEvent, pointerType) => {
       let state = ref.current;
       if (isDisabled) return false;
       if (onPressUp) {
@@ -25252,7 +25228,7 @@
       onPressUp
     ]);
     let triggerPressUpEvent = (0, $fe16bffc7a557bf0$export$7f54fc3180508a52)(triggerPressUp);
-    let cancel = (0, import_react29.useCallback)((e) => {
+    let cancel = (0, import_react28.useCallback)((e) => {
       let state = ref.current;
       if (state.isPressed && state.target) {
         if (state.didFirePressStart && state.pointerType != null) triggerPressEnd($d27d541f9569d26d$var$createEvent(state.target, e), state.pointerType, false);
@@ -25271,7 +25247,7 @@
       triggerPressEnd
     ]);
     let cancelEvent = (0, $fe16bffc7a557bf0$export$7f54fc3180508a52)(cancel);
-    (0, import_react29.useEffect)(() => {
+    (0, import_react28.useEffect)(() => {
       if (isDisabled && ref.current.isPressed) cancelEvent({
         currentTarget: ref.current.target,
         shiftKey: false,
@@ -25282,20 +25258,20 @@
     }, [
       isDisabled
     ]);
-    let cancelOnPointerExit = (0, import_react29.useCallback)((e) => {
+    let cancelOnPointerExit = (0, import_react28.useCallback)((e) => {
       if (shouldCancelOnPointerExit) cancel(e);
     }, [
       shouldCancelOnPointerExit,
       cancel
     ]);
-    let triggerClick = (0, import_react29.useCallback)((e) => {
+    let triggerClick = (0, import_react28.useCallback)((e) => {
       if (isDisabled) return;
       onClick?.(e);
     }, [
       isDisabled,
       onClick
     ]);
-    let triggerSyntheticClick = (0, import_react29.useCallback)((e, target) => {
+    let triggerSyntheticClick = (0, import_react28.useCallback)((e, target) => {
       if (isDisabled) return;
       if (onClick) {
         let event = new MouseEvent("click", e);
@@ -25306,7 +25282,7 @@
       isDisabled,
       onClick
     ]);
-    let pressProps = (0, import_react29.useMemo)(() => {
+    let pressProps = (0, import_react28.useMemo)(() => {
       let state = ref.current;
       let pressProps2 = {
         onKeyDown(e) {
@@ -25596,7 +25572,7 @@
       triggerClick,
       triggerSyntheticClick
     ]);
-    (0, import_react29.useEffect)(() => {
+    (0, import_react28.useEffect)(() => {
       if (!domRef || false) return;
       const ownerDocument = (0, $d447af545b77c9f1$export$b204af158042fbac)(domRef.current);
       if (!ownerDocument || !ownerDocument.head || ownerDocument.getElementById($d27d541f9569d26d$var$STYLE_ID)) return;
@@ -25615,7 +25591,7 @@
     }, [
       domRef
     ]);
-    (0, import_react29.useEffect)(() => {
+    (0, import_react28.useEffect)(() => {
       let state = ref.current;
       return () => {
         if (!allowTextSelectionOnPress) (0, $cbf007e418543821$export$b0d6fa1ab32e3295)(state.target ?? void 0);
@@ -25689,14 +25665,14 @@
   }
 
   // ../../node_modules/react-aria/dist/private/interactions/useFocusWithin.mjs
-  var import_react30 = __toESM(require_react(), 1);
+  var import_react29 = __toESM(require_react(), 1);
   function $2c9edc598a03d523$export$420e68273165f4ec(props) {
     let { isDisabled, onBlurWithin, onFocusWithin, onFocusWithinChange } = props;
-    let state = (0, import_react30.useRef)({
+    let state = (0, import_react29.useRef)({
       isFocusWithin: false
     });
     let { addGlobalListener, removeAllGlobalListeners } = (0, $48a7d519b337145d$export$4eaf04e54aa8eed6)();
-    let onBlur = (0, import_react30.useCallback)((e) => {
+    let onBlur = (0, import_react29.useCallback)((e) => {
       if (!(0, $23f2114a1b82827e$export$4282f70798064fe0)(e.currentTarget, (0, $23f2114a1b82827e$export$e58f029f0fbfdb29)(e))) return;
       if (state.current.isFocusWithin && !(0, $23f2114a1b82827e$export$4282f70798064fe0)(e.currentTarget, e.relatedTarget)) {
         state.current.isFocusWithin = false;
@@ -25711,7 +25687,7 @@
       removeAllGlobalListeners
     ]);
     let onSyntheticFocus = (0, $a92dc41f639950be$export$715c682d09d639cc)(onBlur);
-    let onFocus = (0, import_react30.useCallback)((e) => {
+    let onFocus = (0, import_react29.useCallback)((e) => {
       if (!(0, $23f2114a1b82827e$export$4282f70798064fe0)(e.currentTarget, (0, $23f2114a1b82827e$export$e58f029f0fbfdb29)(e))) return;
       let eventTarget = (0, $23f2114a1b82827e$export$e58f029f0fbfdb29)(e);
       const ownerDocument = (0, $d447af545b77c9f1$export$b204af158042fbac)(eventTarget);
@@ -25759,20 +25735,20 @@
   }
 
   // ../../node_modules/react-aria/dist/private/focus/useFocusRing.mjs
-  var import_react31 = __toESM(require_react(), 1);
+  var import_react30 = __toESM(require_react(), 1);
   function $0c4a58759813079a$export$4e328f61c538687f(props = {}) {
     let { autoFocus = false, isTextInput, within } = props;
-    let state = (0, import_react31.useRef)({
+    let state = (0, import_react30.useRef)({
       isFocused: false,
       isFocusVisible: autoFocus || (0, $8f5a2122b0992be3$export$b9b3dfddab17db27)()
     });
-    let [isFocused, setFocused] = (0, import_react31.useState)(false);
-    let [isFocusVisibleState, setFocusVisible] = (0, import_react31.useState)(
+    let [isFocused, setFocused] = (0, import_react30.useState)(false);
+    let [isFocusVisibleState, setFocusVisible] = (0, import_react30.useState)(
       // oxlint-disable-next-line react/react-compiler
       () => state.current.isFocused && state.current.isFocusVisible
     );
-    let updateState = (0, import_react31.useCallback)(() => setFocusVisible(state.current.isFocused && state.current.isFocusVisible), []);
-    let onFocusChange = (0, import_react31.useCallback)((isFocused2) => {
+    let updateState = (0, import_react30.useCallback)(() => setFocusVisible(state.current.isFocused && state.current.isFocusVisible), []);
+    let onFocusChange = (0, import_react30.useCallback)((isFocused2) => {
       state.current.isFocused = isFocused2;
       state.current.isFocusVisible = (0, $8f5a2122b0992be3$export$b9b3dfddab17db27)();
       setFocused(isFocused2);
@@ -25806,7 +25782,7 @@
   }
 
   // ../../node_modules/react-aria/dist/private/interactions/useHover.mjs
-  var import_react32 = __toESM(require_react(), 1);
+  var import_react31 = __toESM(require_react(), 1);
   var $e969f22b6713ca4a$var$globalIgnoreEmulatedMouseEvents = false;
   var $e969f22b6713ca4a$var$globalIgnoreEmulatedMouseEventsTimeout = null;
   var $e969f22b6713ca4a$var$hoverCount = 0;
@@ -25838,16 +25814,16 @@
   }
   function $e969f22b6713ca4a$export$ae780daf29e6d456(props) {
     let { onHoverStart, onHoverChange, onHoverEnd, isDisabled } = props;
-    let [isHovered, setHovered] = (0, import_react32.useState)(false);
-    let state = (0, import_react32.useRef)({
+    let [isHovered, setHovered] = (0, import_react31.useState)(false);
+    let state = (0, import_react31.useRef)({
       isHovered: false,
       ignoreEmulatedMouseEvents: false,
       pointerType: "",
       target: null
     }).current;
-    (0, import_react32.useEffect)($e969f22b6713ca4a$var$setupGlobalTouchEvents, []);
+    (0, import_react31.useEffect)($e969f22b6713ca4a$var$setupGlobalTouchEvents, []);
     let { addGlobalListener, removeAllGlobalListeners } = (0, $48a7d519b337145d$export$4eaf04e54aa8eed6)();
-    let { hoverProps, triggerHoverEnd } = (0, import_react32.useMemo)(() => {
+    let { hoverProps, triggerHoverEnd } = (0, import_react31.useMemo)(() => {
       let triggerHoverStart = (event, pointerType) => {
         if (isDisabled || pointerType === "touch" || state.isHovered || !(0, $23f2114a1b82827e$export$4282f70798064fe0)(event.currentTarget, (0, $23f2114a1b82827e$export$e58f029f0fbfdb29)(event))) return;
         state.pointerType = pointerType;
@@ -25917,7 +25893,7 @@
       addGlobalListener,
       removeAllGlobalListeners
     ]);
-    (0, import_react32.useEffect)(() => {
+    (0, import_react31.useEffect)(() => {
       if (isDisabled) triggerHoverEnd({
         currentTarget: state.target
       }, state.pointerType);
@@ -25931,13 +25907,13 @@
   }
 
   // ../../node_modules/react-aria-components/dist/private/Label.mjs
-  var import_react33 = __toESM(require_react(), 1);
-  var $43a3b93638fe5db9$export$75b6ee27786ba447 = /* @__PURE__ */ (0, import_react33.createContext)({});
+  var import_react32 = __toESM(require_react(), 1);
+  var $43a3b93638fe5db9$export$75b6ee27786ba447 = /* @__PURE__ */ (0, import_react32.createContext)({});
   var $43a3b93638fe5db9$export$b04be29aa201d4f5 = /* @__PURE__ */ (0, $d7f64c32b702fe2c$export$86427a43e3e48ebb)(function Label(props, ref) {
     [props, ref] = (0, $7230ffa83bc0c2cf$export$29f1550f4b0d4415)(props, ref, $43a3b93638fe5db9$export$75b6ee27786ba447);
     let { elementType = "label", ...labelProps } = props;
     let ElementType = (0, $7230ffa83bc0c2cf$export$df3a06d6289f983e)[elementType];
-    return /* @__PURE__ */ (0, import_react33.default).createElement(ElementType, {
+    return /* @__PURE__ */ (0, import_react32.default).createElement(ElementType, {
       className: "react-aria-Label",
       ...labelProps,
       ref
@@ -25975,8 +25951,8 @@
   }
 
   // ../../node_modules/react-aria-components/dist/private/ProgressBar.mjs
-  var import_react34 = __toESM(require_react(), 1);
-  var $6c0095e7e99364f2$export$e9f3bf65a26ce129 = /* @__PURE__ */ (0, import_react34.createContext)(null);
+  var import_react33 = __toESM(require_react(), 1);
+  var $6c0095e7e99364f2$export$e9f3bf65a26ce129 = /* @__PURE__ */ (0, import_react33.createContext)(null);
 
   // ../../node_modules/react-aria/dist/private/live-announcer/LiveAnnouncer.mjs
   var $a46cf152bb926da5$var$LIVEREGION_TIMEOUT_DELAY = 7e3;
@@ -26111,8 +26087,8 @@
   }
 
   // ../../node_modules/react-aria-components/dist/private/Button.mjs
-  var import_react35 = __toESM(require_react(), 1);
-  var $7705c033048f6da7$export$24d547caef80ccd1 = /* @__PURE__ */ (0, import_react35.createContext)({});
+  var import_react34 = __toESM(require_react(), 1);
+  var $7705c033048f6da7$export$24d547caef80ccd1 = /* @__PURE__ */ (0, import_react34.createContext)({});
   var $7705c033048f6da7$export$353f5b6fc5456de1 = /* @__PURE__ */ (0, $d7f64c32b702fe2c$export$86427a43e3e48ebb)(function Button(props, ref) {
     [props, ref] = (0, $7230ffa83bc0c2cf$export$29f1550f4b0d4415)(props, ref, $7705c033048f6da7$export$24d547caef80ccd1);
     let ctx = props;
@@ -26144,8 +26120,8 @@
       if (ariaLabelledby) ariaLabelledby = `${ariaLabelledby} ${progressId}`;
       else if (buttonProps["aria-label"]) ariaLabelledby = `${buttonId} ${progressId}`;
     }
-    let wasPending = (0, import_react35.useRef)(isPending);
-    (0, import_react35.useEffect)(() => {
+    let wasPending = (0, import_react34.useRef)(isPending);
+    (0, import_react34.useEffect)(() => {
       let message = {
         "aria-labelledby": ariaLabelledby || buttonId
       };
@@ -26162,7 +26138,7 @@
       global: true
     });
     delete DOMProps.onClick;
-    return /* @__PURE__ */ (0, import_react35.default).createElement((0, $7230ffa83bc0c2cf$export$df3a06d6289f983e).button, {
+    return /* @__PURE__ */ (0, import_react34.default).createElement((0, $7230ffa83bc0c2cf$export$df3a06d6289f983e).button, {
       ...(0, $bbaa08b3cd72f041$export$9d1611c77c2fe928)(DOMProps, ctx.nativeDragProps, renderProps, buttonProps, focusProps, hoverProps),
       // When the button is in a pending state, we want to stop implicit form submission (ie. when the user presses enter on a text input).
       // We do this by changing the button's type to button.
@@ -26178,7 +26154,7 @@
       "data-focused": isFocused || void 0,
       "data-pending": isPending || void 0,
       "data-focus-visible": isFocusVisible || void 0
-    }, /* @__PURE__ */ (0, import_react35.default).createElement((0, $6c0095e7e99364f2$export$e9f3bf65a26ce129).Provider, {
+    }, /* @__PURE__ */ (0, import_react34.default).createElement((0, $6c0095e7e99364f2$export$e9f3bf65a26ce129).Provider, {
       value: {
         id: progressId
       }
@@ -26193,6 +26169,10 @@
     }
     return props;
   }
+
+  // ../../node_modules/react-aria-components/dist/private/Heading.mjs
+  var import_react35 = __toESM(require_react(), 1);
+  var $2ec61d1d4f780267$export$d688439359537581 = /* @__PURE__ */ (0, import_react35.createContext)({});
 
   // ../../node_modules/react-aria-components/dist/private/Text.mjs
   var import_react36 = __toESM(require_react(), 1);
@@ -26760,7 +26740,7 @@
     let { onHoverStart, onHoverChange, onHoverEnd, ...otherProps } = props;
     return otherProps;
   };
-  var $41fb335299a4a39e$export$f5b8910cec6cf069 = /* @__PURE__ */ (0, $d7f64c32b702fe2c$export$86427a43e3e48ebb)(function Input(props, ref) {
+  var $41fb335299a4a39e$export$f5b8910cec6cf069 = /* @__PURE__ */ (0, $d7f64c32b702fe2c$export$86427a43e3e48ebb)(function Input2(props, ref) {
     [props, ref] = (0, $7230ffa83bc0c2cf$export$29f1550f4b0d4415)(props, ref, $41fb335299a4a39e$export$37fb8590cf2c088c);
     let { hoverProps, isHovered } = (0, $e969f22b6713ca4a$export$ae780daf29e6d456)({
       ...props,
@@ -32095,6 +32075,28 @@
 
   // ../../node_modules/react-aria/dist/private/interactions/PressResponder.mjs
   var import_react74 = __toESM(require_react(), 1);
+  var $0d47b37c475c5231$export$3351871ee4b288b8 = /* @__PURE__ */ (0, import_react74.default).forwardRef(({ children, ...props }, ref) => {
+    let isRegistered = (0, import_react74.useRef)(false);
+    let prevContext = (0, import_react74.useContext)((0, $24f9a20f226ad820$export$5165eccb35aaadb5));
+    let context = (0, $bbaa08b3cd72f041$export$9d1611c77c2fe928)(prevContext || {}, {
+      ...props,
+      register() {
+        isRegistered.current = true;
+        if (prevContext) prevContext.register();
+      }
+    });
+    context.ref = (0, $03e8ab2d84d7657a$export$4338b53315abf666)(ref || prevContext?.ref);
+    (0, $b7115c395c64f7b5$export$4debdb1a3f0fa79e)(prevContext, context.ref);
+    (0, import_react74.useEffect)(() => {
+      if (!isRegistered.current) {
+        if (true) console.warn("A PressResponder was rendered without a pressable child. Either call the usePress hook, or wrap your DOM node with <Pressable> component.");
+        isRegistered.current = true;
+      }
+    }, []);
+    return /* @__PURE__ */ (0, import_react74.default).createElement((0, $24f9a20f226ad820$export$5165eccb35aaadb5).Provider, {
+      value: context
+    }, children);
+  });
   function $0d47b37c475c5231$export$cf75428e0b9ed1ea({ children }) {
     let context = (0, import_react74.useMemo)(() => ({
       register: () => {
@@ -32141,6 +32143,15 @@
       value: null
     }, contents)));
     return /* @__PURE__ */ (0, import_react_dom5.default).createPortal(contents, portalContainer);
+  }
+  function $d7a937236970dc7f$export$14c98a7594375490() {
+    let ctx = (0, import_react76.useContext)($d7a937236970dc7f$export$a2200b96afd16271);
+    let setContain = ctx?.setContain;
+    (0, $c4867b2f328c2698$export$e5c5a5f917a5871c)(() => {
+      setContain?.(true);
+    }, [
+      setContain
+    ]);
   }
 
   // ../../node_modules/react-stately/dist/private/overlays/useOverlayTriggerState.mjs
@@ -32885,22 +32896,315 @@
     };
   }
 
-  // ../../node_modules/react-aria-components/dist/private/Dialog.mjs
+  // ../../node_modules/react-stately/dist/private/menu/useMenuTriggerState.mjs
   var import_react83 = __toESM(require_react(), 1);
-  var $f2ff30fde7b014be$export$d2f961adcb0afbe = /* @__PURE__ */ (0, import_react83.createContext)(null);
+  function $e3403870bfb691da$export$79fefeb1c2091ac3(props) {
+    let overlayTriggerState = (0, $f11fb0bcf1b2687a$export$61c6a8c84e605fb6)(props);
+    let [focusStrategy, setFocusStrategy] = (0, import_react83.useState)(null);
+    let [expandedKeysStack, setExpandedKeysStack] = (0, import_react83.useState)([]);
+    let closeAll = () => {
+      setExpandedKeysStack([]);
+      overlayTriggerState.close();
+    };
+    let openSubmenu = (triggerKey, level) => {
+      setExpandedKeysStack((oldStack) => {
+        if (level > oldStack.length) return oldStack;
+        return [
+          ...oldStack.slice(0, level),
+          triggerKey
+        ];
+      });
+    };
+    let closeSubmenu = (triggerKey, level) => {
+      setExpandedKeysStack((oldStack) => {
+        let key = oldStack[level];
+        if (key === triggerKey) return oldStack.slice(0, level);
+        else return oldStack;
+      });
+    };
+    return {
+      focusStrategy,
+      ...overlayTriggerState,
+      open(focusStrategy2 = null) {
+        setFocusStrategy(focusStrategy2);
+        overlayTriggerState.open();
+      },
+      toggle(focusStrategy2 = null) {
+        setFocusStrategy(focusStrategy2);
+        overlayTriggerState.toggle();
+      },
+      close() {
+        closeAll();
+      },
+      expandedKeysStack,
+      openSubmenu,
+      closeSubmenu
+    };
+  }
+
+  // ../../node_modules/react-aria-components/dist/private/Menu.mjs
+  var import_react84 = __toESM(require_react(), 1);
+  var $49319ee1285aa241$export$24aad8519b95b41b = /* @__PURE__ */ (0, import_react84.createContext)(null);
+  var $49319ee1285aa241$export$795aec4671cbae19 = /* @__PURE__ */ (0, import_react84.createContext)(null);
+  var _$49319ee1285aa241$var$SubmenuTriggerNode = class _$49319ee1285aa241$var$SubmenuTriggerNode extends (0, $6f0c29017aeec335$export$d68d59712b04d9d1) {
+    filter(collection, newCollection, filterFn) {
+      let triggerNode = collection.getItem(this.firstChildKey);
+      if (triggerNode && filterFn(triggerNode.textValue, this)) {
+        let clone = this.clone();
+        newCollection.addDescendants(clone, collection);
+        return clone;
+      }
+      return null;
+    }
+  };
+  _$49319ee1285aa241$var$SubmenuTriggerNode.type = "submenutrigger";
+  var $49319ee1285aa241$var$SubmenuTriggerNode = _$49319ee1285aa241$var$SubmenuTriggerNode;
+  var $49319ee1285aa241$export$93aba29d3a678058 = (0, $42ceafc619f9c3ba$export$18af5c7a9e9b3664)((0, $6f0c29017aeec335$export$8258a0665a675899), function MenuLoadingIndicator(props, ref, item) {
+    let state = (0, import_react84.useContext)($49319ee1285aa241$export$24aad8519b95b41b);
+    let { isLoading, onLoadMore, scrollOffset, ...otherProps } = props;
+    let sentinelRef = (0, import_react84.useRef)(null);
+    let memoedLoadMoreProps = (0, import_react84.useMemo)(() => ({
+      onLoadMore,
+      collection: state?.collection,
+      sentinelRef,
+      scrollOffset
+    }), [
+      onLoadMore,
+      scrollOffset,
+      state?.collection
+    ]);
+    (0, $0407362eaf54473e$export$ccaea96c28e8b9e7)(memoedLoadMoreProps, sentinelRef);
+    let renderProps = (0, $7230ffa83bc0c2cf$export$4d86445c2cf5e3)({
+      ...otherProps,
+      id: void 0,
+      children: item.rendered,
+      defaultClassName: "react-aria-MenuLoadingIndicator",
+      values: void 0
+    });
+    let itemProps = {
+      // For Android talkback
+      tabIndex: -1
+    };
+    return /* @__PURE__ */ (0, import_react84.default).createElement((0, import_react84.default).Fragment, null, /* @__PURE__ */ (0, import_react84.default).createElement("div", {
+      style: {
+        position: "relative",
+        width: 0,
+        height: 0
+      },
+      inert: (0, $b24d1bc31a0f941d$export$a9d04c5684123369)(true)
+    }, /* @__PURE__ */ (0, import_react84.default).createElement("div", {
+      "data-testid": "loadMoreSentinel",
+      ref: sentinelRef,
+      style: {
+        position: "absolute",
+        height: 1,
+        width: 1
+      }
+    })), isLoading && renderProps.children && /* @__PURE__ */ (0, import_react84.default).createElement((0, import_react84.default).Fragment, null, /* @__PURE__ */ (0, import_react84.default).createElement((0, $7230ffa83bc0c2cf$export$df3a06d6289f983e).div, {
+      ...(0, $bbaa08b3cd72f041$export$9d1611c77c2fe928)((0, $8e9d2fae0ecb9001$export$457c3d6518dd4c6f)(props, {
+        global: true
+      }), itemProps),
+      ...renderProps,
+      role: "menuitem",
+      ref
+    }, renderProps.children)));
+  });
+
+  // ../../node_modules/react-aria/dist/private/dialog/useDialog.mjs
+  var import_react85 = __toESM(require_react(), 1);
+  function $13150e6629d46e45$export$d55e7ee900f34e93(props, ref) {
+    let { role = "dialog", isEntering } = props;
+    let titleId = (0, $390e54f620492c70$export$b4cc09c592e8fdb8)();
+    titleId = props["aria-label"] ? void 0 : titleId;
+    let contentId = (0, $390e54f620492c70$export$b4cc09c592e8fdb8)();
+    contentId = role === "alertdialog" && !props["aria-describedby"] ? contentId : void 0;
+    let isRefocusing = (0, import_react85.useRef)(false);
+    (0, import_react85.useEffect)(() => {
+      if (!isEntering && ref.current && !(0, $23f2114a1b82827e$export$b4f377a2b6254582)(ref.current)) {
+        (0, $f192c2f16961cbe0$export$80f3e147d781571c)(ref.current);
+        let timeout = setTimeout(() => {
+          if ((0, $23f2114a1b82827e$export$cd4e5573fbe2b576)() === ref.current || (0, $23f2114a1b82827e$export$cd4e5573fbe2b576)() === document.body) {
+            isRefocusing.current = true;
+            if (ref.current) {
+              ref.current.blur();
+              (0, $f192c2f16961cbe0$export$80f3e147d781571c)(ref.current);
+            }
+            isRefocusing.current = false;
+          }
+        }, 500);
+        return () => {
+          clearTimeout(timeout);
+        };
+      }
+    }, [
+      ref,
+      isEntering
+    ]);
+    (0, $d7a937236970dc7f$export$14c98a7594375490)();
+    let hasWarned = (0, import_react85.useRef)(false);
+    (0, import_react85.useEffect)(() => {
+      if (!hasWarned.current && ref.current) {
+        let el = ref.current;
+        let hasAriaLabel = el.hasAttribute("aria-label");
+        let hasAriaLabelledby = el.hasAttribute("aria-labelledby");
+        if (!hasAriaLabel && !hasAriaLabelledby) {
+          console.warn("A dialog must have a title for accessibility. Either provide an aria-label or aria-labelledby prop, or render a heading element inside the dialog.");
+          hasWarned.current = true;
+        }
+      }
+    });
+    let ariaDescribedby = props["aria-describedby"] ?? contentId;
+    return {
+      dialogProps: {
+        ...(0, $8e9d2fae0ecb9001$export$457c3d6518dd4c6f)(props, {
+          labelable: true
+        }),
+        role,
+        tabIndex: -1,
+        "aria-labelledby": props["aria-labelledby"] ?? titleId,
+        "aria-describedby": ariaDescribedby,
+        // Prevent blur events from reaching useOverlay, which may cause
+        // popovers to close. Since focus is contained within the dialog,
+        // we don't want this to occur due to the above useEffect.
+        onBlur: (e) => {
+          if (isRefocusing.current) e.stopPropagation();
+        }
+      },
+      titleProps: {
+        id: titleId
+      },
+      contentProps: {
+        id: contentId
+      }
+    };
+  }
+
+  // ../../node_modules/react-aria-components/dist/private/Dialog.mjs
+  var import_react86 = __toESM(require_react(), 1);
+  var $f2ff30fde7b014be$export$8b93a07348a7730c = /* @__PURE__ */ (0, import_react86.createContext)(null);
+  var $f2ff30fde7b014be$export$d2f961adcb0afbe = /* @__PURE__ */ (0, import_react86.createContext)(null);
+  function $f2ff30fde7b014be$export$2e1e1122cf0cba88(props) {
+    let state = (0, $e3403870bfb691da$export$79fefeb1c2091ac3)(props);
+    let buttonRef = (0, import_react86.useRef)(null);
+    let { triggerProps, overlayProps } = (0, $f282e36c29c025e8$export$f9d5c8beee7d008d)({
+      type: "dialog"
+    }, state, buttonRef);
+    triggerProps.id = (0, $390e54f620492c70$export$f680877a34711e37)();
+    overlayProps["aria-labelledby"] = triggerProps.id;
+    let isHidden = (0, $d7f64c32b702fe2c$export$b5d7cc18bb8d2b59)();
+    if (isHidden) return null;
+    return /* @__PURE__ */ (0, import_react86.default).createElement((0, $7230ffa83bc0c2cf$export$2881499e37b75b9a), {
+      values: [
+        [
+          $f2ff30fde7b014be$export$d2f961adcb0afbe,
+          state
+        ],
+        [
+          (0, $49319ee1285aa241$export$795aec4671cbae19),
+          state
+        ],
+        [
+          $f2ff30fde7b014be$export$8b93a07348a7730c,
+          overlayProps
+        ],
+        [
+          (0, $542a13ca2fa5b484$export$9b9a0cd73afb7ca4),
+          {
+            trigger: "DialogTrigger",
+            triggerRef: buttonRef,
+            id: overlayProps.id,
+            "aria-labelledby": overlayProps["aria-labelledby"]
+          }
+        ]
+      ]
+    }, /* @__PURE__ */ (0, import_react86.default).createElement((0, $0d47b37c475c5231$export$3351871ee4b288b8), {
+      ...triggerProps,
+      ref: buttonRef,
+      isPressed: state.isOpen
+    }, props.children));
+  }
+  var $f2ff30fde7b014be$export$3ddf2d174ce01153 = /* @__PURE__ */ (0, import_react86.forwardRef)(function Dialog(props, ref) {
+    let originalAriaLabelledby = props["aria-labelledby"];
+    [props, ref] = (0, $7230ffa83bc0c2cf$export$29f1550f4b0d4415)(props, ref, $f2ff30fde7b014be$export$8b93a07348a7730c);
+    let { dialogProps, titleProps, contentProps } = (0, $13150e6629d46e45$export$d55e7ee900f34e93)({
+      ...props,
+      // Only pass aria-labelledby from props, not context.
+      // Context is used as a fallback below.
+      "aria-labelledby": originalAriaLabelledby
+    }, ref);
+    let state = (0, import_react86.useContext)($f2ff30fde7b014be$export$d2f961adcb0afbe);
+    if (!dialogProps["aria-label"] && !dialogProps["aria-labelledby"]) {
+      if (props["aria-labelledby"]) dialogProps["aria-labelledby"] = props["aria-labelledby"];
+      else if (true) console.warn('If a Dialog does not contain a <Heading slot="title">, it must have an aria-label or aria-labelledby attribute for accessibility.');
+    }
+    let renderProps = (0, $7230ffa83bc0c2cf$export$4d86445c2cf5e3)({
+      defaultClassName: "react-aria-Dialog",
+      className: props.className,
+      style: props.style,
+      children: props.children,
+      values: {
+        close: state?.close || (() => {
+        })
+      }
+    });
+    let DOMProps = (0, $8e9d2fae0ecb9001$export$457c3d6518dd4c6f)(props, {
+      global: true
+    });
+    return /* @__PURE__ */ (0, import_react86.default).createElement((0, $7230ffa83bc0c2cf$export$df3a06d6289f983e).section, {
+      ...(0, $bbaa08b3cd72f041$export$9d1611c77c2fe928)(DOMProps, renderProps, dialogProps),
+      render: props.render,
+      ref,
+      slot: props.slot || void 0
+    }, /* @__PURE__ */ (0, import_react86.default).createElement((0, $7230ffa83bc0c2cf$export$2881499e37b75b9a), {
+      values: [
+        [
+          (0, $2ec61d1d4f780267$export$d688439359537581),
+          {
+            slots: {
+              [(0, $7230ffa83bc0c2cf$export$c62b8e45d58ddad9)]: {},
+              title: {
+                ...titleProps,
+                level: 2
+              }
+            }
+          }
+        ],
+        [
+          (0, $efe09c6d1c304b50$export$9afb8bc826b033ea),
+          {
+            slots: {
+              [(0, $7230ffa83bc0c2cf$export$c62b8e45d58ddad9)]: {},
+              description: contentProps
+            }
+          }
+        ],
+        [
+          (0, $7705c033048f6da7$export$24d547caef80ccd1),
+          {
+            slots: {
+              [(0, $7230ffa83bc0c2cf$export$c62b8e45d58ddad9)]: {},
+              close: {
+                onPress: () => state?.close()
+              }
+            }
+          }
+        ]
+      ]
+    }, renderProps.children));
+  });
 
   // ../../node_modules/react-aria/dist/private/i18n/useListFormatter.mjs
-  var import_react84 = __toESM(require_react(), 1);
+  var import_react87 = __toESM(require_react(), 1);
   function $b4eb6eb8d15fb21e$export$a2f47a3d2973640(options = {}) {
     let { locale } = (0, $2eb8e6d23f3d0cb0$export$43bb16f9c6d9e3f7)();
-    return (0, import_react84.useMemo)(() => new Intl.ListFormat(locale, options), [
+    return (0, import_react87.useMemo)(() => new Intl.ListFormat(locale, options), [
       locale,
       options
     ]);
   }
 
   // ../../node_modules/react-aria/dist/private/select/useSelect.mjs
-  var import_react85 = __toESM(require_react(), 1);
+  var import_react88 = __toESM(require_react(), 1);
   var $c0a45cd074520508$export$703601b7e90536f8 = /* @__PURE__ */ new WeakMap();
   function $c0a45cd074520508$export$e64b2f635402ca43(props, state, ref) {
     let { keyboardDelegate, isDisabled, isRequired, name, form, validationBehavior = "aria" } = props;
@@ -32908,7 +33212,7 @@
       usage: "search",
       sensitivity: "base"
     });
-    let delegate = (0, import_react85.useMemo)(() => keyboardDelegate || new (0, $ae8f8d98b2b18f2f$export$a05409b8bb224a5a)(state.collection, state.disabledKeys, ref, collator), [
+    let delegate = (0, import_react88.useMemo)(() => keyboardDelegate || new (0, $ae8f8d98b2b18f2f$export$a05409b8bb224a5a)(state.collection, state.disabledKeys, ref, collator), [
       keyboardDelegate,
       state.collection,
       state.disabledKeys,
@@ -33035,7 +33339,7 @@
   }
 
   // ../../node_modules/react-aria/dist/private/select/HiddenSelect.mjs
-  var import_react86 = __toESM(require_react(), 1);
+  var import_react89 = __toESM(require_react(), 1);
   function $b046d185a4525d56$export$f809e80f58e251d1(props, state, triggerRef) {
     let data = (0, $c0a45cd074520508$export$703601b7e90536f8).get(state) || {};
     let { autoComplete, name = data.name, form = data.form, isDisabled = data.isDisabled } = props;
@@ -33054,7 +33358,7 @@
       focus: () => triggerRef.current?.focus()
     }, state, props.selectRef);
     let setValue = state.setValue;
-    let onChange = (0, import_react86.useCallback)((e) => {
+    let onChange = (0, import_react89.useCallback)((e) => {
       let eventTarget = (0, $23f2114a1b82827e$export$e58f029f0fbfdb29)(e);
       if (eventTarget.multiple) setValue(Array.from(eventTarget.selectedOptions, (option) => option.value));
       else setValue(e.currentTarget.value);
@@ -33091,8 +33395,8 @@
   }
   function $b046d185a4525d56$export$cbd84cdb2e668835(props) {
     let { state, triggerRef, label, name, form, isDisabled } = props;
-    let selectRef = (0, import_react86.useRef)(null);
-    let inputRef = (0, import_react86.useRef)(null);
+    let selectRef = (0, import_react89.useRef)(null);
+    let inputRef = (0, import_react89.useRef)(null);
     let { containerProps, selectProps } = $b046d185a4525d56$export$f809e80f58e251d1({
       ...props,
       selectRef: state.collection.size <= 300 ? selectRef : inputRef
@@ -33100,24 +33404,24 @@
     let values = Array.isArray(state.value) ? state.value : [
       state.value
     ];
-    if (state.collection.size <= 300) return /* @__PURE__ */ (0, import_react86.default).createElement("div", {
+    if (state.collection.size <= 300) return /* @__PURE__ */ (0, import_react89.default).createElement("div", {
       ...containerProps,
       "data-testid": "hidden-select-container"
-    }, /* @__PURE__ */ (0, import_react86.default).createElement("label", null, label, /* @__PURE__ */ (0, import_react86.default).createElement("select", {
+    }, /* @__PURE__ */ (0, import_react89.default).createElement("label", null, label, /* @__PURE__ */ (0, import_react89.default).createElement("select", {
       ...selectProps,
       ref: selectRef
-    }, /* @__PURE__ */ (0, import_react86.default).createElement("option", {
+    }, /* @__PURE__ */ (0, import_react89.default).createElement("option", {
       value: "",
       label: "\xA0"
     }, "\xA0"), [
       ...state.collection.getKeys()
     ].map((key) => {
       let item = state.collection.getItem(key);
-      if (item && item.type === "item") return /* @__PURE__ */ (0, import_react86.default).createElement("option", {
+      if (item && item.type === "item") return /* @__PURE__ */ (0, import_react89.default).createElement("option", {
         key: item.key,
         value: item.key
       }, item.textValue);
-    }), state.collection.size === 0 && name && values.map((value, i) => /* @__PURE__ */ (0, import_react86.default).createElement("option", {
+    }), state.collection.size === 0 && name && values.map((value, i) => /* @__PURE__ */ (0, import_react89.default).createElement("option", {
       key: i,
       value: value ?? ""
     })))));
@@ -33137,7 +33441,7 @@
           value: value ?? ""
         };
         if (validationBehavior === "native")
-          return /* @__PURE__ */ (0, import_react86.default).createElement("input", {
+          return /* @__PURE__ */ (0, import_react89.default).createElement("input", {
             key: i,
             ...inputProps,
             ref: i === 0 ? inputRef : null,
@@ -33149,33 +33453,33 @@
             onChange: () => {
             }
           });
-        return /* @__PURE__ */ (0, import_react86.default).createElement("input", {
+        return /* @__PURE__ */ (0, import_react89.default).createElement("input", {
           key: i,
           ...inputProps,
           ref: i === 0 ? inputRef : null
         });
       });
-      return /* @__PURE__ */ (0, import_react86.default).createElement((0, import_react86.default).Fragment, null, res);
+      return /* @__PURE__ */ (0, import_react89.default).createElement((0, import_react89.default).Fragment, null, res);
     }
   }
 
   // ../../node_modules/react-aria-components/dist/private/Select.mjs
-  var import_react88 = __toESM(require_react(), 1);
+  var import_react91 = __toESM(require_react(), 1);
 
   // ../../node_modules/react-stately/dist/private/select/useSelectState.mjs
-  var import_react87 = __toESM(require_react(), 1);
+  var import_react90 = __toESM(require_react(), 1);
   function $29256f53a2edafe9$export$5159ec8b34d4ec12(props) {
     let { selectionMode = "single", shouldCloseOnSelect = selectionMode === "single" } = props;
     let triggerState = (0, $f11fb0bcf1b2687a$export$61c6a8c84e605fb6)(props);
-    let [focusStrategy, setFocusStrategy] = (0, import_react87.useState)(null);
-    let defaultValue = (0, import_react87.useMemo)(() => {
+    let [focusStrategy, setFocusStrategy] = (0, import_react90.useState)(null);
+    let defaultValue = (0, import_react90.useMemo)(() => {
       return props.defaultValue !== void 0 ? props.defaultValue : selectionMode === "single" ? props.defaultSelectedKey ?? null : [];
     }, [
       props.defaultValue,
       props.defaultSelectedKey,
       selectionMode
     ]);
-    let value = (0, import_react87.useMemo)(() => {
+    let value = (0, import_react90.useMemo)(() => {
       return props.value !== void 0 ? props.value : selectionMode === "single" ? props.selectedKey : void 0;
     }, [
       props.value,
@@ -33203,7 +33507,7 @@
       selectionMode,
       disallowEmptySelection: selectionMode === "single",
       allowDuplicateSelectionEvents: true,
-      selectedKeys: (0, import_react87.useMemo)(() => $29256f53a2edafe9$var$convertValue(displayValue), [
+      selectedKeys: (0, import_react90.useMemo)(() => $29256f53a2edafe9$var$convertValue(displayValue), [
         displayValue
       ]),
       onSelectionChange: (keys) => {
@@ -33219,7 +33523,7 @@
       }
     });
     let selectedKey = listState.selectionManager.firstSelectedKey;
-    let selectedItems = (0, import_react87.useMemo)(() => {
+    let selectedItems = (0, import_react90.useMemo)(() => {
       return [
         ...listState.selectionManager.selectedKeys
       ].map((key) => listState.collection.getItem(key)).filter((item) => item != null);
@@ -33231,8 +33535,8 @@
       ...props,
       value: Array.isArray(displayValue) && displayValue.length === 0 ? null : displayValue
     });
-    let [isFocused, setFocused] = (0, import_react87.useState)(false);
-    let [initialValue] = (0, import_react87.useState)(displayValue);
+    let [isFocused, setFocused] = (0, import_react90.useState)(false);
+    let [initialValue] = (0, import_react90.useState)(displayValue);
     return {
       ...validationState,
       ...listState,
@@ -33274,12 +33578,12 @@
   function $parcel$interopDefault3(a) {
     return a && a.__esModule ? a.default : a;
   }
-  var $c8bb816105474884$export$7540cee5be7dc19b = /* @__PURE__ */ (0, import_react88.createContext)(null);
-  var $c8bb816105474884$export$ef445b55be0601bd = /* @__PURE__ */ (0, import_react88.createContext)(null);
+  var $c8bb816105474884$export$7540cee5be7dc19b = /* @__PURE__ */ (0, import_react91.createContext)(null);
+  var $c8bb816105474884$export$ef445b55be0601bd = /* @__PURE__ */ (0, import_react91.createContext)(null);
   var $c8bb816105474884$export$ef9b1a59e592288f = /* @__PURE__ */ (0, $d7f64c32b702fe2c$export$86427a43e3e48ebb)(function Select(props, ref) {
     [props, ref] = (0, $7230ffa83bc0c2cf$export$29f1550f4b0d4415)(props, ref, $c8bb816105474884$export$7540cee5be7dc19b);
     let { children, isDisabled = false, isInvalid = false, isRequired = false } = props;
-    let content = (0, import_react88.useMemo)(() => typeof children === "function" ? children({
+    let content = (0, import_react91.useMemo)(() => typeof children === "function" ? children({
       isOpen: false,
       isDisabled,
       isInvalid,
@@ -33293,9 +33597,9 @@
       isInvalid,
       isRequired
     ]);
-    return /* @__PURE__ */ (0, import_react88.default).createElement((0, $42ceafc619f9c3ba$export$bf788dd355e3a401), {
+    return /* @__PURE__ */ (0, import_react91.default).createElement((0, $42ceafc619f9c3ba$export$bf788dd355e3a401), {
       content
-    }, (collection) => /* @__PURE__ */ (0, import_react88.default).createElement($c8bb816105474884$var$SelectInner, {
+    }, (collection) => /* @__PURE__ */ (0, import_react91.default).createElement($c8bb816105474884$var$SelectInner, {
       props,
       collection,
       selectRef: ref
@@ -33318,14 +33622,14 @@
     let { isFocusVisible, focusProps } = (0, $0c4a58759813079a$export$4e328f61c538687f)({
       within: true
     });
-    let buttonRef = (0, import_react88.useRef)(null);
+    let buttonRef = (0, import_react91.useRef)(null);
     let [labelRef, label] = (0, $7230ffa83bc0c2cf$export$9d4c57ee4c6ffdd8)(!props["aria-label"] && !props["aria-labelledby"]);
     let { labelProps, triggerProps, valueProps, menuProps, descriptionProps, errorMessageProps, hiddenSelectProps, ...validation } = (0, $c0a45cd074520508$export$e64b2f635402ca43)({
       ...(0, $7230ffa83bc0c2cf$export$ef03459518577ad4)(props),
       label,
       validationBehavior
     }, state, buttonRef);
-    let renderPropsState = (0, import_react88.useMemo)(() => ({
+    let renderPropsState = (0, import_react91.useMemo)(() => ({
       isOpen: state.isOpen,
       isFocused: state.isFocused,
       isFocusVisible,
@@ -33349,8 +33653,8 @@
       global: true
     });
     delete DOMProps.id;
-    let scrollRef = (0, import_react88.useRef)(null);
-    return /* @__PURE__ */ (0, import_react88.default).createElement((0, $7230ffa83bc0c2cf$export$2881499e37b75b9a), {
+    let scrollRef = (0, import_react91.useRef)(null);
+    return /* @__PURE__ */ (0, import_react91.default).createElement((0, $7230ffa83bc0c2cf$export$2881499e37b75b9a), {
       values: [
         [
           $c8bb816105474884$export$7540cee5be7dc19b,
@@ -33421,7 +33725,7 @@
           validation
         ]
       ]
-    }, /* @__PURE__ */ (0, import_react88.default).createElement((0, $7230ffa83bc0c2cf$export$df3a06d6289f983e).div, {
+    }, /* @__PURE__ */ (0, import_react91.default).createElement((0, $7230ffa83bc0c2cf$export$df3a06d6289f983e).div, {
       ...(0, $bbaa08b3cd72f041$export$9d1611c77c2fe928)(DOMProps, renderProps, focusProps),
       ref,
       slot: props.slot || void 0,
@@ -33431,15 +33735,15 @@
       "data-disabled": props.isDisabled || void 0,
       "data-invalid": validation.isInvalid || void 0,
       "data-required": props.isRequired || void 0
-    }, renderProps.children, /* @__PURE__ */ (0, import_react88.default).createElement((0, $b046d185a4525d56$export$cbd84cdb2e668835), {
+    }, renderProps.children, /* @__PURE__ */ (0, import_react91.default).createElement((0, $b046d185a4525d56$export$cbd84cdb2e668835), {
       ...hiddenSelectProps,
       autoComplete: props.autoComplete
     })));
   }
-  var $c8bb816105474884$export$f8f745c04421623f = /* @__PURE__ */ (0, import_react88.createContext)(null);
+  var $c8bb816105474884$export$f8f745c04421623f = /* @__PURE__ */ (0, import_react91.createContext)(null);
   var $c8bb816105474884$export$e288731fd71264f0 = /* @__PURE__ */ (0, $d7f64c32b702fe2c$export$86427a43e3e48ebb)(function SelectValue(props, ref) {
     [props, ref] = (0, $7230ffa83bc0c2cf$export$29f1550f4b0d4415)(props, ref, $c8bb816105474884$export$f8f745c04421623f);
-    let state = (0, import_react88.useContext)($c8bb816105474884$export$ef445b55be0601bd);
+    let state = (0, import_react91.useContext)($c8bb816105474884$export$ef445b55be0601bd);
     let { placeholder } = (0, $7230ffa83bc0c2cf$export$fabf2dc03a41866e)($c8bb816105474884$export$7540cee5be7dc19b);
     let rendered = state.selectedItems.map((item) => {
       let rendered2 = item.props?.children;
@@ -33459,22 +33763,22 @@
       return rendered2;
     });
     let formatter = (0, $b4eb6eb8d15fb21e$export$a2f47a3d2973640)();
-    let textValue = (0, import_react88.useMemo)(() => state.selectedItems.map((item) => item?.textValue), [
+    let textValue = (0, import_react91.useMemo)(() => state.selectedItems.map((item) => item?.textValue), [
       state.selectedItems
     ]);
     let selectionMode = state.selectionManager.selectionMode;
-    let selectedText = (0, import_react88.useMemo)(() => selectionMode === "single" ? textValue[0] ?? "" : formatter.format(textValue), [
+    let selectedText = (0, import_react91.useMemo)(() => selectionMode === "single" ? textValue[0] ?? "" : formatter.format(textValue), [
       selectionMode,
       formatter,
       textValue
     ]);
-    let defaultChildren = (0, import_react88.useMemo)(() => {
+    let defaultChildren = (0, import_react91.useMemo)(() => {
       if (selectionMode === "single") return rendered[0];
       let parts = formatter.formatToParts(textValue);
       if (parts.length === 0) return null;
       let index = 0;
       return parts.map((part) => {
-        if (part.type === "element") return /* @__PURE__ */ (0, import_react88.default).createElement((0, import_react88.Fragment), {
+        if (part.type === "element") return /* @__PURE__ */ (0, import_react91.default).createElement((0, import_react91.Fragment), {
           key: index
         }, rendered[index++]);
         else return part.value;
@@ -33492,7 +33796,7 @@
       defaultClassName: "react-aria-SelectValue",
       values: {
         selectedItem: state.selectedItems[0]?.value ?? null,
-        selectedItems: (0, import_react88.useMemo)(() => state.selectedItems.map((item) => item.value ?? null), [
+        selectedItems: (0, import_react91.useMemo)(() => state.selectedItems.map((item) => item.value ?? null), [
           state.selectedItems
         ]),
         selectedText,
@@ -33503,24 +33807,24 @@
     let DOMProps = (0, $8e9d2fae0ecb9001$export$457c3d6518dd4c6f)(props, {
       global: true
     });
-    return /* @__PURE__ */ (0, import_react88.default).createElement((0, $7230ffa83bc0c2cf$export$df3a06d6289f983e).span, {
+    return /* @__PURE__ */ (0, import_react91.default).createElement((0, $7230ffa83bc0c2cf$export$df3a06d6289f983e).span, {
       ref,
       ...DOMProps,
       ...renderProps,
       "data-placeholder": state.selectedItems.length === 0 || void 0
-    }, /* @__PURE__ */ (0, import_react88.default).createElement((0, $efe09c6d1c304b50$export$9afb8bc826b033ea).Provider, {
+    }, /* @__PURE__ */ (0, import_react91.default).createElement((0, $efe09c6d1c304b50$export$9afb8bc826b033ea).Provider, {
       value: void 0
     }, renderProps.children));
   });
 
   // ../../node_modules/react-aria-components/dist/private/TextArea.mjs
-  var import_react89 = __toESM(require_react(), 1);
-  var $bd263d78e9bf3c56$export$2dc6166a7e65358c = /* @__PURE__ */ (0, import_react89.createContext)({});
+  var import_react92 = __toESM(require_react(), 1);
+  var $bd263d78e9bf3c56$export$2dc6166a7e65358c = /* @__PURE__ */ (0, import_react92.createContext)({});
   var $bd263d78e9bf3c56$var$filterHoverProps = (props) => {
     let { onHoverStart, onHoverChange, onHoverEnd, ...otherProps } = props;
     return otherProps;
   };
-  var $bd263d78e9bf3c56$export$f5c9f3c2c4054eec = /* @__PURE__ */ (0, import_react89.forwardRef)(function TextArea(props, ref) {
+  var $bd263d78e9bf3c56$export$f5c9f3c2c4054eec = /* @__PURE__ */ (0, import_react92.forwardRef)(function TextArea(props, ref) {
     [props, ref] = (0, $7230ffa83bc0c2cf$export$29f1550f4b0d4415)(props, ref, $bd263d78e9bf3c56$export$2dc6166a7e65358c);
     let { hoverProps, isHovered } = (0, $e969f22b6713ca4a$export$ae780daf29e6d456)(props);
     let { isFocused, isFocusVisible, focusProps } = (0, $0c4a58759813079a$export$4e328f61c538687f)({
@@ -33539,7 +33843,7 @@
       },
       defaultClassName: "react-aria-TextArea"
     });
-    return /* @__PURE__ */ (0, import_react89.default).createElement((0, $7230ffa83bc0c2cf$export$df3a06d6289f983e).textarea, {
+    return /* @__PURE__ */ (0, import_react92.default).createElement((0, $7230ffa83bc0c2cf$export$df3a06d6289f983e).textarea, {
       ...(0, $bbaa08b3cd72f041$export$9d1611c77c2fe928)($bd263d78e9bf3c56$var$filterHoverProps(props), focusProps, hoverProps),
       ...renderProps,
       ref,
@@ -33552,23 +33856,23 @@
   });
 
   // ../../node_modules/react-aria-components/dist/private/TextField.mjs
-  var import_react90 = __toESM(require_react(), 1);
-  var $b8dcdc58eeae0d40$export$2129e27b3ef0d483 = /* @__PURE__ */ (0, import_react90.createContext)(null);
+  var import_react93 = __toESM(require_react(), 1);
+  var $b8dcdc58eeae0d40$export$2129e27b3ef0d483 = /* @__PURE__ */ (0, import_react93.createContext)(null);
   var $b8dcdc58eeae0d40$export$2c73285ae9390cec = /* @__PURE__ */ (0, $d7f64c32b702fe2c$export$86427a43e3e48ebb)(function TextField(props, ref) {
     [props, ref] = (0, $7230ffa83bc0c2cf$export$29f1550f4b0d4415)(props, ref, $b8dcdc58eeae0d40$export$2129e27b3ef0d483);
     let { validationBehavior: formValidationBehavior } = (0, $7230ffa83bc0c2cf$export$fabf2dc03a41866e)((0, $cdaed739b1139372$export$c24727297075ec6a)) || {};
     let validationBehavior = props.validationBehavior ?? formValidationBehavior ?? "native";
-    let inputRef = (0, import_react90.useRef)(null);
+    let inputRef = (0, import_react93.useRef)(null);
     [props, inputRef] = (0, $7230ffa83bc0c2cf$export$29f1550f4b0d4415)(props, inputRef, (0, $4b38b5b75ecc6208$export$698f465ec27e93df));
     let [labelRef, label] = (0, $7230ffa83bc0c2cf$export$9d4c57ee4c6ffdd8)(!props["aria-label"] && !props["aria-labelledby"]);
-    let [inputElementType, setInputElementType] = (0, import_react90.useState)("input");
+    let [inputElementType, setInputElementType] = (0, import_react93.useState)("input");
     let { labelProps, inputProps, descriptionProps, errorMessageProps, ...validation } = (0, $054f71d2330da2e3$export$712718f7aec83d5)({
       ...(0, $7230ffa83bc0c2cf$export$ef03459518577ad4)(props),
       inputElementType,
       label,
       validationBehavior
     }, inputRef);
-    let inputOrTextAreaRef = (0, import_react90.useCallback)((el) => {
+    let inputOrTextAreaRef = (0, import_react93.useCallback)((el) => {
       inputRef.current = el;
       if (el) setInputElementType(el instanceof HTMLTextAreaElement ? "textarea" : "input");
     }, [
@@ -33588,7 +33892,7 @@
       global: true
     });
     delete DOMProps.id;
-    return /* @__PURE__ */ (0, import_react90.default).createElement((0, $7230ffa83bc0c2cf$export$df3a06d6289f983e).div, {
+    return /* @__PURE__ */ (0, import_react93.default).createElement((0, $7230ffa83bc0c2cf$export$df3a06d6289f983e).div, {
       ...DOMProps,
       ...renderProps,
       ref,
@@ -33597,7 +33901,7 @@
       "data-invalid": validation.isInvalid || void 0,
       "data-readonly": props.isReadOnly || void 0,
       "data-required": props.isRequired || void 0
-    }, /* @__PURE__ */ (0, import_react90.default).createElement((0, $7230ffa83bc0c2cf$export$2881499e37b75b9a), {
+    }, /* @__PURE__ */ (0, import_react93.default).createElement((0, $7230ffa83bc0c2cf$export$2881499e37b75b9a), {
       values: [
         [
           (0, $43a3b93638fe5db9$export$75b6ee27786ba447),
@@ -33663,9 +33967,351 @@
     ] });
   }
 
-  // ../../view-ui/TextField.tsx
+  // ../../view-ui/SelectField.tsx
   var import_jsx_runtime5 = __toESM(require_jsx_runtime(), 1);
-  var TextField2 = (0, import_react91.forwardRef)(function TextField3({
+  var EMPTY_KEY = "__atelier_empty__";
+  function SelectField({
+    portalContainer,
+    placement = "bottom start",
+    maxHeight,
+    value,
+    onChange,
+    options,
+    placeholder,
+    label,
+    description,
+    errorMessage,
+    icon,
+    triggerPrefix,
+    renderOption,
+    size = "standard",
+    variant = "filled",
+    className,
+    controlClassName: controlClassName2,
+    isDisabled,
+    isInvalid = Boolean(errorMessage),
+    isRequired,
+    name,
+    "aria-label": ariaLabel
+  }) {
+    const items = options.map((option) => ({ ...option, id: option.value === "" ? EMPTY_KEY : option.value }));
+    const hasEmptyOption = options.some((option) => option.value === "");
+    const selectedKey = value === "" ? hasEmptyOption ? EMPTY_KEY : null : value;
+    return /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(
+      $c8bb816105474884$export$ef9b1a59e592288f,
+      {
+        "data-part": "select",
+        className: fieldClassName(className),
+        "data-size": size,
+        "data-variant": variant,
+        selectedKey,
+        onSelectionChange: (key) => onChange(key === EMPTY_KEY || key == null ? "" : String(key)),
+        isDisabled,
+        isInvalid,
+        isRequired,
+        "aria-label": ariaLabel,
+        name,
+        placeholder,
+        children: [
+          /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(FieldLabel, { children: label }),
+          /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)($7705c033048f6da7$export$353f5b6fc5456de1, { className: ["atelier-select-trigger", controlClassName2].filter(Boolean).join(" "), children: [
+            icon ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "atelier-control-icon", "aria-hidden": "true", children: icon }) : null,
+            triggerPrefix ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "atelier-control-prefix", children: triggerPrefix }) : null,
+            /* @__PURE__ */ (0, import_jsx_runtime5.jsx)($c8bb816105474884$export$e288731fd71264f0, { className: "atelier-select-value", children: renderOption ? ({ defaultChildren, selectedItem }) => selectedItem ? renderOption(selectedItem) : defaultChildren : void 0 }),
+            /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(ChevronDown, { className: "atelier-select-chevron", size: 14, "aria-hidden": "true" })
+          ] }),
+          /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(FieldMessages, { description, errorMessage }),
+          /* @__PURE__ */ (0, import_jsx_runtime5.jsx)($542a13ca2fa5b484$export$5b6b19405a83ff9d, { UNSTABLE_portalContainer: portalContainer, className: "atelier-popover atelier-select-popup", placement, maxHeight, children: /* @__PURE__ */ (0, import_jsx_runtime5.jsx)($928221da08ecbc62$export$41f133550aa26f48, { className: "atelier-listbox", items, children: (option) => /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(
+            $928221da08ecbc62$export$a11e76429ed99b4,
+            {
+              id: option.id,
+              textValue: option.label,
+              isDisabled: option.disabled,
+              className: "atelier-listbox-item",
+              children: ({ isSelected }) => /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(import_jsx_runtime5.Fragment, { children: [
+                /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { children: renderOption ? renderOption(option) : option.label }),
+                isSelected ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Check, { size: 13, strokeWidth: 2.5, "aria-hidden": "true" }) : null
+              ] })
+            }
+          ) }) })
+        ]
+      }
+    );
+  }
+
+  // ../../view-ui/Properties.tsx
+  var import_jsx_runtime6 = __toESM(require_jsx_runtime(), 1);
+  function PropertyBar({ name, children }) {
+    return /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("div", { className: "prop-bar", "data-part": "property-bar", role: "group", "aria-label": name, children });
+  }
+  function Disc({ Icon: Icon2 }) {
+    return /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "prop-disc", "aria-hidden": "true", children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Icon2, { size: 12, strokeWidth: 2.25, focusable: "false" }) });
+  }
+  function PopoverSegment({ name, Icon: Icon2, value, disabled, children, portal, onOpenChange }) {
+    const [open, setOpen] = (0, import_react94.useState)(false);
+    const change = (next) => {
+      setOpen(next);
+      onOpenChange?.(next);
+    };
+    return /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)($f2ff30fde7b014be$export$2e1e1122cf0cba88, { isOpen: open, onOpenChange: change, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)($7705c033048f6da7$export$353f5b6fc5456de1, { className: "prop-seg", "aria-label": name + "\uFF1A" + value, isDisabled: disabled, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Disc, { Icon: Icon2 }),
+        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "prop-seg-value", children: value })
+      ] }),
+      /* @__PURE__ */ (0, import_jsx_runtime6.jsx)($542a13ca2fa5b484$export$5b6b19405a83ff9d, { className: "atelier-popover prop-popover", UNSTABLE_portalContainer: portal ?? void 0, placement: "bottom start", offset: 6, children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)($f2ff30fde7b014be$export$3ddf2d174ce01153, { className: "prop-dialog", "aria-label": name, children: children(() => change(false)) }) })
+    ] });
+  }
+  function PropertyNumber({ name, Icon: Icon2, value, display, max, integer, disabled, onCommit }) {
+    const [error, setError] = (0, import_react94.useState)("");
+    const draft = (0, import_react94.useRef)(null);
+    const commit = () => {
+      if (draft.current === null) return;
+      const text = draft.current.trim();
+      draft.current = null;
+      const next = Number(text);
+      if (!text || !Number.isFinite(next) || integer && !Number.isInteger(next) || next < 0 || next > max) {
+        setError(name + " \u8ACB\u8F38\u5165 0 \u5230 " + max + (integer ? " \u4E4B\u9593\u7684\u6574\u6578\u3002" : " \u4E4B\u9593\u7684\u6578\u5B57\u3002"));
+      } else if (next !== value) onCommit(next);
+    };
+    return /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(import_jsx_runtime6.Fragment, { children: [
+      /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+        PopoverSegment,
+        {
+          name,
+          value: display,
+          Icon: Icon2,
+          disabled,
+          onOpenChange: (open) => {
+            if (open) setError("");
+            else commit();
+          },
+          children: (close) => /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("label", { className: "prop-number", children: [
+            name,
+            /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+              Input,
+              {
+                inputMode: integer ? "numeric" : "decimal",
+                defaultValue: value,
+                autoFocus: true,
+                onFocus: (event) => event.currentTarget.select(),
+                onChange: (event) => {
+                  draft.current = event.target.value;
+                },
+                onBlur: close,
+                onKeyDown: (event) => {
+                  if (event.nativeEvent.isComposing || event.key !== "Enter" && event.key !== "Escape") return;
+                  event.preventDefault();
+                  event.stopPropagation();
+                  if (event.key === "Escape") draft.current = null;
+                  close();
+                }
+              }
+            )
+          ] })
+        }
+      ),
+      error && /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "prop-range-error", role: "alert", children: error })
+    ] });
+  }
+
+  // view/useAsyncAction.ts
+  var import_react95 = __toESM(require_react());
+  function useAsyncAction() {
+    const mounted = (0, import_react95.useRef)(false);
+    const locked = (0, import_react95.useRef)(false);
+    const [busy, setBusy] = (0, import_react95.useState)(false);
+    const [error, setError] = (0, import_react95.useState)(null);
+    (0, import_react95.useLayoutEffect)(() => {
+      mounted.current = true;
+      return () => {
+        mounted.current = false;
+      };
+    }, []);
+    const run = async (action, onSuccess) => {
+      if (locked.current || !mounted.current) return;
+      locked.current = true;
+      setBusy(true);
+      setError(null);
+      try {
+        const result = await action();
+        if (mounted.current) onSuccess?.(result);
+      } catch (error2) {
+        if (mounted.current) setError(error2 instanceof Error ? error2.message : String(error2));
+      } finally {
+        locked.current = false;
+        if (mounted.current) setBusy(false);
+      }
+    };
+    return { run, busy, error, clearError: () => setError(null) };
+  }
+
+  // view/StageSkillPanel.tsx
+  var import_jsx_runtime7 = __toESM(require_jsx_runtime());
+  function scoreLabel(score) {
+    return score === null ? "\u5C1A\u7121\u8A55\u5206" : `${score} / 100`;
+  }
+  function StageSkillPanel({
+    nodeId,
+    growth,
+    onOptimize,
+    refresh,
+    canOptimize = true
+  }) {
+    const { api } = useWorkflowEnvironment();
+    const stage = growth.stages.find((s) => s.nodeId === nodeId);
+    const action = useAsyncAction();
+    if (!stage) return null;
+    const records = growth.evaluations.filter((e) => e.nodeId === nodeId).slice(-20).reverse(), latest = records[0];
+    return /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("section", { className: "stage-skill-panel", "aria-label": "\u6B65\u9A5F\u6210\u6548", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("h3", { className: "stage-skill-heading", children: [
+        "\u6B65\u9A5F\u6210\u6548 ",
+        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { className: "workflow-disclosure-value", children: scoreLabel(stage.score) })
+      ] }),
+      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { className: "skill-inline", children: /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("span", { children: [
+        "\u6700\u8FD1 ",
+        stage.samples,
+        " \u7B46\u6709\u6548\u6A23\u672C"
+      ] }) }),
+      latest ? /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(import_jsx_runtime7.Fragment, { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("dl", { className: "skill-score-list", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { children: [
+            /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("dt", { children: "\u6548\u7387 \xB7 \u5468\u8F49\u6642\u9593" }),
+            /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("dd", { children: latest.efficiency ?? "\u672A\u91CF\u6E2C" })
+          ] }),
+          /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { children: [
+            /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("dt", { children: "\u6CE8\u610F\u529B \xB7 \u4ECB\u5165\u6B21\u6578" }),
+            /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("dd", { children: latest.attention ?? "\u672A\u91CF\u6E2C" })
+          ] }),
+          /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { children: [
+            /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("dt", { children: "\u9806\u66A2\u5EA6" }),
+            /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("dd", { children: latest.smoothness ?? "\u672A\u91CF\u6E2C" })
+          ] }),
+          /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { children: [
+            /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("dt", { children: "\u6700\u8FD1\u7D00\u9304\u8986\u84CB\u7387" }),
+            /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("dd", { children: [
+              latest.coverage,
+              "%"
+            ] })
+          ] })
+        ] }),
+        latest.missing.map((reason) => /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("p", { className: "skill-note", children: reason }, reason))
+      ] }) : /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(EmptyState, { className: "skill-note", children: "\u5C1A\u7121\u8A55\u5206\u3002\u5B8C\u6210\u6B65\u9A5F\u5F8C\u6703\u7559\u4E0B\u53EF\u8FFD\u6EAF\u7D00\u9304\u3002" }),
+      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(PropertyBar, { name: "\u8A55\u5206\u8A2D\u5B9A", children: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+        PropertyNumber,
+        {
+          name: "\u6BCF\u6B21\u6B65\u9A5F\u7684\u4ECB\u5165\u9810\u7B97",
+          Icon: Gauge,
+          value: stage.budget,
+          max: 100,
+          integer: true,
+          display: `\u4ECB\u5165\u9810\u7B97 ${stage.budget} \u6B21`,
+          disabled: action.busy,
+          onCommit: (budget) => void action.run(async () => {
+            if (!api.workflow.attentionBudget) throw new Error("\u8ACB\u66F4\u65B0 daemon");
+            await api.workflow.attentionBudget({ nodeId, budget });
+          }, refresh)
+        }
+      ) }),
+      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("p", { className: "skill-note", children: "\u4F9D\u4EBA\u5DE5\u6C7A\u7B56\u548C\u586B\u5BEB\u8868\u55AE\u7684\u6B21\u6578\u8A08\u7B97\uFF0C\u53EA\u5F71\u97FF\u4E4B\u5F8C\u7684\u8A55\u5206\u3002" }),
+      action.error && /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("p", { role: "alert", children: action.error }),
+      /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(Pressable, { className: "wf-retry-btn", disabled: !canOptimize, onClick: () => onOptimize(nodeId), children: [
+        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(WandSparkles, { size: 15, "aria-hidden": "true" }),
+        " \u512A\u5316\u6B64\u6B65\u9A5F"
+      ] })
+    ] });
+  }
+
+  // view/PerformanceTab.tsx
+  var import_jsx_runtime8 = __toESM(require_jsx_runtime());
+  var flag = (on) => on ? "" : void 0;
+  function scoreLine(growth, nodeId) {
+    const scores = (growth?.evaluations ?? []).filter((item) => item.nodeId === nodeId && item.score !== null).slice(-20).map((item) => item.score);
+    return scores.length < 2 ? "" : `M${scores.map((score, index) => `${+(380 * index / (scores.length - 1)).toFixed(1)} ${+(120 - score * 0.9).toFixed(1)}`).join(" ")}`;
+  }
+  function PerformanceTab({ on, growth, step, text }) {
+    const stage = growth?.stages.find((item) => item.nodeId === step.id), line = scoreLine(growth, step.id);
+    const figures = [[stage?.score, text.thisStep], [growth?.progress.score, text.wholeWorkflow], [stage?.score === null ? null : stage?.samples, text.samples]];
+    return /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("section", { className: "wfp-tab", "data-in": flag(on), inert: !on || void 0, "aria-label": text.performance, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("h2", { children: text.performance }),
+      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("div", { className: "wfp-figures", children: figures.map(([value, name]) => value !== null && value !== void 0 && /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("b", { children: value }),
+        /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("small", { children: name })
+      ] }, name)) }),
+      line && /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("svg", { viewBox: "0 0 380 150", preserveAspectRatio: "none", className: "wfp-chart", "aria-hidden": "true", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("g", { children: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("path", { d: "M0 30H380M0 75H380M0 120H380" }) }),
+        /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("path", { className: "wfp-chart-line", pathLength: 1, d: line })
+      ] })
+    ] });
+  }
+
+  // ../../view-ui/Overlay.tsx
+  var import_react96 = __toESM(require_react(), 1);
+  var import_jsx_runtime9 = __toESM(require_jsx_runtime(), 1);
+  function Dialog2(props) {
+    const { as: Tag = "div", onEscape, onKeyDown, role = "dialog", ...rest } = props;
+    return (0, import_react96.createElement)(Tag, { role, "data-part": "dialog", ...rest, onKeyDown: onEscape ? (event) => {
+      onKeyDown?.(event);
+      if (event.key === "Escape" && !event.defaultPrevented && !event.nativeEvent.isComposing) {
+        event.preventDefault();
+        event.stopPropagation();
+        onEscape();
+      }
+    } : onKeyDown });
+  }
+
+  // view/OptimizationDialog.tsx
+  var import_react100 = __toESM(require_react());
+
+  // view/ClaySprite.tsx
+  var import_react97 = __toESM(require_react());
+  var import_jsx_runtime10 = __toESM(require_jsx_runtime());
+  function ClaySprite({ mood = "idle", size = 40 }) {
+    const maskId = (0, import_react97.useId)();
+    return /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(
+      "svg",
+      {
+        className: "sprite",
+        "data-mood": mood,
+        width: size,
+        height: size,
+        viewBox: "0 0 48 48",
+        "aria-hidden": "true",
+        children: [
+          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("defs", { children: /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("mask", { id: maskId, maskUnits: "userSpaceOnUse", x: "0", y: "0", width: "48", height: "48", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("rect", { width: "48", height: "48", fill: "white" }),
+            /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("g", { className: "sprite-eyes", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("rect", { className: "sprite-eye", x: "19.6", y: "14.6", width: "4.6", height: "9.6", rx: "2.3", transform: "rotate(7 21.9 19.4)", fill: "black" }),
+              /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("rect", { className: "sprite-eye", x: "29", y: "13.4", width: "4.6", height: "9.6", rx: "2.3", transform: "rotate(7 31.3 18.2)", fill: "black" })
+            ] }),
+            /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("g", { className: "sprite-eyes-happy", stroke: "black", strokeWidth: "3.4", strokeLinecap: "round", fill: "none", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("path", { d: "M15.5 22 Q19 17.8 22.5 22" }),
+              /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("path", { d: "M25.5 21.2 Q29 17 32.5 21.2" })
+            ] }),
+            /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("ellipse", { className: "sprite-mouth sprite-mouth-happy", cx: "24", cy: "30", rx: "4.4", ry: "3.4", fill: "black" }),
+            /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("circle", { className: "sprite-mouth sprite-mouth-o", cx: "24.5", cy: "29.5", r: "2.1", fill: "black" }),
+            /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("ellipse", { className: "sprite-mouth sprite-mouth-talk", cx: "24", cy: "30", rx: "3.4", ry: "2.6", fill: "black" }),
+            /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("path", { className: "sprite-mouth sprite-mouth-sad", d: "M20.5 31.5 Q24 28.5 27.5 31.5", stroke: "black", strokeWidth: "2.6", strokeLinecap: "round", fill: "none" })
+          ] }) }),
+          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("g", { className: "sprite-body", children: /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("g", { fill: "currentColor", mask: `url(#${maskId})`, children: [
+            /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("circle", { cx: "17", cy: "20.5", r: "10.5" }),
+            /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("circle", { cx: "30", cy: "17.5", r: "9.5" }),
+            /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("circle", { cx: "37", cy: "27", r: "8" }),
+            /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("circle", { cx: "24", cy: "30", r: "13" }),
+            /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("circle", { cx: "12", cy: "30", r: "9" })
+          ] }) }),
+          /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("g", { className: "sprite-thoughts", fill: "currentColor", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("circle", { className: "sprite-thought t1", cx: "41", cy: "10", r: "1.5" }),
+            /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("circle", { className: "sprite-thought t2", cx: "44.5", cy: "5.5", r: "2.1" })
+          ] })
+        ]
+      }
+    );
+  }
+
+  // ../../view-ui/TextField.tsx
+  var import_react98 = __toESM(require_react(), 1);
+  var import_jsx_runtime11 = __toESM(require_jsx_runtime(), 1);
+  var TextField2 = (0, import_react98.forwardRef)(function TextField3({
     value,
     onChange,
     label,
@@ -33697,7 +34343,7 @@
     "aria-expanded": ariaExpanded,
     "aria-activedescendant": ariaActiveDescendant
   }, ref) {
-    return /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(
+    return /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(
       $b8dcdc58eeae0d40$export$2c73285ae9390cec,
       {
         className: fieldClassName(className),
@@ -33711,11 +34357,11 @@
         "aria-label": ariaLabel,
         name,
         children: [
-          /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(FieldLabel, { children: label }),
-          /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { className: "atelier-control-shell", children: [
-            icon ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "atelier-control-icon", "aria-hidden": "true", children: icon }) : null,
-            prefix ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "atelier-control-prefix", children: prefix }) : null,
-            /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(FieldLabel, { children: label }),
+          /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { className: "atelier-control-shell", children: [
+            icon ? /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { className: "atelier-control-icon", "aria-hidden": "true", children: icon }) : null,
+            prefix ? /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { className: "atelier-control-prefix", children: prefix }) : null,
+            /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
               $41fb335299a4a39e$export$f5b8910cec6cf069,
               {
                 role,
@@ -33735,18 +34381,18 @@
                 onKeyDown
               }
             ),
-            suffix ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "atelier-control-suffix", children: suffix }) : null
+            suffix ? /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { className: "atelier-control-suffix", children: suffix }) : null
           ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(FieldMessages, { description, errorMessage })
+          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(FieldMessages, { description, errorMessage })
         ]
       }
     );
   });
 
   // ../../view-ui/TextArea.tsx
-  var import_react92 = __toESM(require_react(), 1);
-  var import_jsx_runtime6 = __toESM(require_jsx_runtime(), 1);
-  var TextArea2 = (0, import_react92.forwardRef)(function TextArea3({
+  var import_react99 = __toESM(require_react(), 1);
+  var import_jsx_runtime12 = __toESM(require_jsx_runtime(), 1);
+  var TextArea2 = (0, import_react99.forwardRef)(function TextArea3({
     value,
     onChange,
     label,
@@ -33773,7 +34419,7 @@
     "aria-label": ariaLabel,
     ...popup
   }, ref) {
-    return /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(
+    return /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(
       $b8dcdc58eeae0d40$export$2c73285ae9390cec,
       {
         className: fieldClassName(className),
@@ -33787,8 +34433,8 @@
         "aria-label": ariaLabel,
         name,
         children: [
-          /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(FieldLabel, { children: label }),
-          /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(FieldLabel, { children: label }),
+          /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
             $bd263d78e9bf3c56$export$f5c9f3c2c4054eec,
             {
               ref,
@@ -33806,255 +34452,14 @@
               ...popup
             }
           ),
-          /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(FieldMessages, { description, errorMessage })
+          /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(FieldMessages, { description, errorMessage })
         ]
       }
     );
   });
 
-  // ../../view-ui/SelectField.tsx
-  var import_jsx_runtime7 = __toESM(require_jsx_runtime(), 1);
-  var EMPTY_KEY = "__atelier_empty__";
-  function SelectField({
-    portalContainer,
-    placement = "bottom start",
-    maxHeight,
-    value,
-    onChange,
-    options,
-    placeholder,
-    label,
-    description,
-    errorMessage,
-    icon,
-    triggerPrefix,
-    renderOption,
-    size = "standard",
-    variant = "filled",
-    className,
-    controlClassName: controlClassName2,
-    isDisabled,
-    isInvalid = Boolean(errorMessage),
-    isRequired,
-    name,
-    "aria-label": ariaLabel
-  }) {
-    const items = options.map((option) => ({ ...option, id: option.value === "" ? EMPTY_KEY : option.value }));
-    const hasEmptyOption = options.some((option) => option.value === "");
-    const selectedKey = value === "" ? hasEmptyOption ? EMPTY_KEY : null : value;
-    return /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(
-      $c8bb816105474884$export$ef9b1a59e592288f,
-      {
-        "data-part": "select",
-        className: fieldClassName(className),
-        "data-size": size,
-        "data-variant": variant,
-        selectedKey,
-        onSelectionChange: (key) => onChange(key === EMPTY_KEY || key == null ? "" : String(key)),
-        isDisabled,
-        isInvalid,
-        isRequired,
-        "aria-label": ariaLabel,
-        name,
-        placeholder,
-        children: [
-          /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(FieldLabel, { children: label }),
-          /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)($7705c033048f6da7$export$353f5b6fc5456de1, { className: ["atelier-select-trigger", controlClassName2].filter(Boolean).join(" "), children: [
-            icon ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { className: "atelier-control-icon", "aria-hidden": "true", children: icon }) : null,
-            triggerPrefix ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { className: "atelier-control-prefix", children: triggerPrefix }) : null,
-            /* @__PURE__ */ (0, import_jsx_runtime7.jsx)($c8bb816105474884$export$e288731fd71264f0, { className: "atelier-select-value", children: renderOption ? ({ defaultChildren, selectedItem }) => selectedItem ? renderOption(selectedItem) : defaultChildren : void 0 }),
-            /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(ChevronDown, { className: "atelier-select-chevron", size: 14, "aria-hidden": "true" })
-          ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(FieldMessages, { description, errorMessage }),
-          /* @__PURE__ */ (0, import_jsx_runtime7.jsx)($542a13ca2fa5b484$export$5b6b19405a83ff9d, { UNSTABLE_portalContainer: portalContainer, className: "atelier-popover atelier-select-popup", placement, maxHeight, children: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)($928221da08ecbc62$export$41f133550aa26f48, { className: "atelier-listbox", items, children: (option) => /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
-            $928221da08ecbc62$export$a11e76429ed99b4,
-            {
-              id: option.id,
-              textValue: option.label,
-              isDisabled: option.disabled,
-              className: "atelier-listbox-item",
-              children: ({ isSelected }) => /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(import_jsx_runtime7.Fragment, { children: [
-                /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { children: renderOption ? renderOption(option) : option.label }),
-                isSelected ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Check, { size: 13, strokeWidth: 2.5, "aria-hidden": "true" }) : null
-              ] })
-            }
-          ) }) })
-        ]
-      }
-    );
-  }
-
-  // view/StageSkillPanel.tsx
-  var import_jsx_runtime8 = __toESM(require_jsx_runtime());
-  function scoreLabel(score) {
-    return score === null ? "\u5C1A\u7121\u8A55\u5206" : `${score} / 100`;
-  }
-  function StageSkillPanel({
-    nodeId,
-    growth,
-    onOptimize,
-    refresh,
-    canOptimize = true
-  }) {
-    const { api } = useWorkflowEnvironment();
-    const stage = growth.stages.find((s) => s.nodeId === nodeId);
-    const [budget, setBudget] = (0, import_react93.useState)(String(stage?.budget ?? 1));
-    const action = useAsyncAction();
-    if (!stage) return null;
-    const records = growth.evaluations.filter((e) => e.nodeId === nodeId).slice(-20).reverse(), latest = records[0];
-    return /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("section", { className: "stage-skill-panel", "aria-label": "\u6B65\u9A5F\u6210\u6548", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("h3", { className: "stage-skill-heading", children: [
-        "\u6B65\u9A5F\u6210\u6548 ",
-        /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "workflow-disclosure-value", children: scoreLabel(stage.score) })
-      ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("div", { className: "skill-inline", children: /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("span", { children: [
-        "\u6700\u8FD1 ",
-        stage.samples,
-        " \u7B46\u6709\u6548\u6A23\u672C"
-      ] }) }),
-      latest ? /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(import_jsx_runtime8.Fragment, { children: [
-        /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("dl", { className: "skill-score-list", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { children: [
-            /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("dt", { children: "\u6548\u7387 \xB7 \u5468\u8F49\u6642\u9593" }),
-            /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("dd", { children: latest.efficiency ?? "\u672A\u91CF\u6E2C" })
-          ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { children: [
-            /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("dt", { children: "\u6CE8\u610F\u529B \xB7 \u4ECB\u5165\u6B21\u6578" }),
-            /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("dd", { children: latest.attention ?? "\u672A\u91CF\u6E2C" })
-          ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { children: [
-            /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("dt", { children: "\u9806\u66A2\u5EA6" }),
-            /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("dd", { children: latest.smoothness ?? "\u672A\u91CF\u6E2C" })
-          ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { children: [
-            /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("dt", { children: "\u6700\u8FD1\u7D00\u9304\u8986\u84CB\u7387" }),
-            /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("dd", { children: [
-              latest.coverage,
-              "%"
-            ] })
-          ] })
-        ] }),
-        latest.missing.map((reason) => /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("p", { className: "skill-note", children: reason }, reason))
-      ] }) : /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(EmptyState, { className: "skill-note", children: "\u5C1A\u7121\u8A55\u5206\u3002\u5B8C\u6210\u6B65\u9A5F\u5F8C\u6703\u7559\u4E0B\u53EF\u8FFD\u6EAF\u7D00\u9304\u3002" }),
-      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
-        TextField2,
-        {
-          label: "\u6BCF\u6B21\u6B65\u9A5F\u7684\u4ECB\u5165\u9810\u7B97",
-          inputMode: "numeric",
-          value: budget,
-          onChange: setBudget,
-          description: "\u6CE8\u610F\u529B\u4EE5\u4EBA\u985E\u6C7A\u7B56\u8207\u8868\u55AE\u4ECB\u5165\u6B21\u6578\u4EE3\u7406\uFF0C\u975E\u5206\u9418\uFF1B\u53EA\u5F71\u97FF\u4E4B\u5F8C\u7684\u8A55\u5206\u3002"
-        }
-      ),
-      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
-        Pressable,
-        {
-          className: "wf-retry-btn",
-          disabled: action.busy,
-          onClick: () => void action.run(async () => {
-            if (!api.workflow.attentionBudget) throw new Error("\u8ACB\u66F4\u65B0 daemon");
-            await api.workflow.attentionBudget({ nodeId, budget: Number(budget) });
-          }, refresh),
-          children: "\u5132\u5B58\u9810\u7B97"
-        }
-      ),
-      action.error && /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("p", { role: "alert", children: action.error }),
-      /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(Pressable, { className: "wf-retry-btn", disabled: !canOptimize, onClick: () => onOptimize(nodeId), children: [
-        /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(WandSparkles, { size: 15, "aria-hidden": "true" }),
-        " \u512A\u5316\u6B64\u6B65\u9A5F"
-      ] })
-    ] });
-  }
-
-  // view/PerformanceTab.tsx
-  var import_jsx_runtime9 = __toESM(require_jsx_runtime());
-  var flag = (on) => on ? "" : void 0;
-  function scoreLine(growth, nodeId) {
-    const scores = (growth?.evaluations ?? []).filter((item) => item.nodeId === nodeId && item.score !== null).slice(-20).map((item) => item.score);
-    return scores.length < 2 ? "" : `M${scores.map((score, index) => `${+(380 * index / (scores.length - 1)).toFixed(1)} ${+(120 - score * 0.9).toFixed(1)}`).join(" ")}`;
-  }
-  function PerformanceTab({ on, growth, step, text }) {
-    const stage = growth?.stages.find((item) => item.nodeId === step.id), line = scoreLine(growth, step.id);
-    const figures = [[stage?.score, text.thisStep], [growth?.progress.score, text.wholeWorkflow], [stage?.score === null ? null : stage?.samples, text.samples]];
-    return /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("section", { className: "wfp-tab", "data-in": flag(on), inert: !on || void 0, "aria-label": text.performance, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("h2", { children: text.performance }),
-      /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("div", { className: "wfp-figures", children: figures.map(([value, name]) => value !== null && value !== void 0 && /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { children: [
-        /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("b", { children: value }),
-        /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("small", { children: name })
-      ] }, name)) }),
-      line && /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("svg", { viewBox: "0 0 380 150", preserveAspectRatio: "none", className: "wfp-chart", "aria-hidden": "true", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("g", { children: /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("path", { d: "M0 30H380M0 75H380M0 120H380" }) }),
-        /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("path", { className: "wfp-chart-line", pathLength: 1, d: line })
-      ] })
-    ] });
-  }
-
-  // ../../view-ui/Overlay.tsx
-  var import_react94 = __toESM(require_react(), 1);
-  var import_jsx_runtime10 = __toESM(require_jsx_runtime(), 1);
-  function Dialog(props) {
-    const { as: Tag = "div", onEscape, onKeyDown, role = "dialog", ...rest } = props;
-    return (0, import_react94.createElement)(Tag, { role, "data-part": "dialog", ...rest, onKeyDown: onEscape ? (event) => {
-      onKeyDown?.(event);
-      if (event.key === "Escape" && !event.defaultPrevented && !event.nativeEvent.isComposing) {
-        event.preventDefault();
-        event.stopPropagation();
-        onEscape();
-      }
-    } : onKeyDown });
-  }
-
   // view/OptimizationDialog.tsx
-  var import_react96 = __toESM(require_react());
-
-  // view/ClaySprite.tsx
-  var import_react95 = __toESM(require_react());
-  var import_jsx_runtime11 = __toESM(require_jsx_runtime());
-  function ClaySprite({ mood = "idle", size = 40 }) {
-    const maskId = (0, import_react95.useId)();
-    return /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(
-      "svg",
-      {
-        className: "sprite",
-        "data-mood": mood,
-        width: size,
-        height: size,
-        viewBox: "0 0 48 48",
-        "aria-hidden": "true",
-        children: [
-          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("defs", { children: /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("mask", { id: maskId, maskUnits: "userSpaceOnUse", x: "0", y: "0", width: "48", height: "48", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("rect", { width: "48", height: "48", fill: "white" }),
-            /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("g", { className: "sprite-eyes", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("rect", { className: "sprite-eye", x: "19.6", y: "14.6", width: "4.6", height: "9.6", rx: "2.3", transform: "rotate(7 21.9 19.4)", fill: "black" }),
-              /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("rect", { className: "sprite-eye", x: "29", y: "13.4", width: "4.6", height: "9.6", rx: "2.3", transform: "rotate(7 31.3 18.2)", fill: "black" })
-            ] }),
-            /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("g", { className: "sprite-eyes-happy", stroke: "black", strokeWidth: "3.4", strokeLinecap: "round", fill: "none", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("path", { d: "M15.5 22 Q19 17.8 22.5 22" }),
-              /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("path", { d: "M25.5 21.2 Q29 17 32.5 21.2" })
-            ] }),
-            /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("ellipse", { className: "sprite-mouth sprite-mouth-happy", cx: "24", cy: "30", rx: "4.4", ry: "3.4", fill: "black" }),
-            /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("circle", { className: "sprite-mouth sprite-mouth-o", cx: "24.5", cy: "29.5", r: "2.1", fill: "black" }),
-            /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("ellipse", { className: "sprite-mouth sprite-mouth-talk", cx: "24", cy: "30", rx: "3.4", ry: "2.6", fill: "black" }),
-            /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("path", { className: "sprite-mouth sprite-mouth-sad", d: "M20.5 31.5 Q24 28.5 27.5 31.5", stroke: "black", strokeWidth: "2.6", strokeLinecap: "round", fill: "none" })
-          ] }) }),
-          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("g", { className: "sprite-body", children: /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("g", { fill: "currentColor", mask: `url(#${maskId})`, children: [
-            /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("circle", { cx: "17", cy: "20.5", r: "10.5" }),
-            /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("circle", { cx: "30", cy: "17.5", r: "9.5" }),
-            /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("circle", { cx: "37", cy: "27", r: "8" }),
-            /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("circle", { cx: "24", cy: "30", r: "13" }),
-            /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("circle", { cx: "12", cy: "30", r: "9" })
-          ] }) }),
-          /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("g", { className: "sprite-thoughts", fill: "currentColor", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("circle", { className: "sprite-thought t1", cx: "41", cy: "10", r: "1.5" }),
-            /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("circle", { className: "sprite-thought t2", cx: "44.5", cy: "5.5", r: "2.1" })
-          ] })
-        ]
-      }
-    );
-  }
-
-  // view/OptimizationDialog.tsx
-  var import_jsx_runtime12 = __toESM(require_jsx_runtime());
+  var import_jsx_runtime13 = __toESM(require_jsx_runtime());
   var unavailable = () => new Error("\u6B64 daemon \u5C1A\u672A\u652F\u63F4\u6D41\u7A0B\u990A\u6210\uFF0C\u8ACB\u66F4\u65B0\u5F8C\u91CD\u8A66\u3002");
   function OptimizationDialog({
     active,
@@ -34067,7 +34472,7 @@
     onAccepted
   }) {
     const { api, openTask, pendingPrefix, view, session } = useWorkflowEnvironment();
-    const [seed] = (0, import_react96.useState)(() => {
+    const [seed] = (0, import_react100.useState)(() => {
       try {
         const data = JSON.parse(session ?? "{}");
         return { goal: typeof data.goal === "string" ? data.goal : "", taskId: typeof data.taskId === "string" ? data.taskId : "" };
@@ -34075,12 +34480,12 @@
         return { goal: "", taskId: "" };
       }
     });
-    const [goal, setGoal] = (0, import_react96.useState)(pending?.goal ?? seed.goal), [taskId, setTaskId] = (0, import_react96.useState)(pending?.taskId ?? seed.taskId);
+    const [goal, setGoal] = (0, import_react100.useState)(pending?.goal ?? seed.goal), [taskId, setTaskId] = (0, import_react100.useState)(pending?.taskId ?? seed.taskId);
     const saveSession = (nextGoal, nextTask) => view.emit("session", JSON.stringify({ goal: nextGoal, taskId: nextTask }));
-    const [intent, setIntent] = (0, import_react96.useState)(pending), [receipt, setReceipt] = (0, import_react96.useState)(null);
-    const [busy, setBusy] = (0, import_react96.useState)(false), [error, setError] = (0, import_react96.useState)(null), [checkedAbsent, setCheckedAbsent] = (0, import_react96.useState)(false);
-    const mounted = (0, import_react96.useRef)(false), admitted = (0, import_react96.useRef)(false);
-    (0, import_react96.useEffect)(() => {
+    const [intent, setIntent] = (0, import_react100.useState)(pending), [receipt, setReceipt] = (0, import_react100.useState)(null);
+    const [busy, setBusy] = (0, import_react100.useState)(false), [error, setError] = (0, import_react100.useState)(null), [checkedAbsent, setCheckedAbsent] = (0, import_react100.useState)(false);
+    const mounted = (0, import_react100.useRef)(false), admitted = (0, import_react100.useRef)(false);
+    (0, import_react100.useEffect)(() => {
       mounted.current = true;
       return () => {
         mounted.current = false;
@@ -34150,16 +34555,16 @@
     };
     const source = library?.skills.find((s) => s.workflow.id === target.workflowId);
     if (!active) return null;
-    return /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(Dialog, { className: "optimization-dialog", "aria-label": "\u512A\u5316\u6D41\u7A0B", onEscape: onClose, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("div", { className: "skill-inline", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("h2", { children: "\u512A\u5316\u6D41\u7A0B" }),
-        /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Pressable, { className: "icon-btn", "aria-label": "\u95DC\u9589", onClick: onClose, children: /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(X, { size: 18 }) })
+    return /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(Dialog2, { className: "optimization-dialog", "aria-label": "\u512A\u5316\u6D41\u7A0B", onEscape: onClose, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "skill-inline", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("h2", { children: "\u512A\u5316\u6D41\u7A0B" }),
+        /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Pressable, { className: "icon-btn", "aria-label": "\u95DC\u9589", onClick: onClose, children: /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(X, { size: 18 }) })
       ] }),
-      receipt ? /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("div", { role: "status", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(ClaySprite, { mood: "happy" }),
-        /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("h3", { children: "\u5DF2\u5EFA\u7ACB\u512A\u5316\u4EFB\u52D9" }),
-        /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("p", { children: "\u4EFB\u52D9\u5DF2\u52A0\u5165\u5F85\u8FA6\uFF0C\u7531\u6392\u7A0B\u5668\u63A5\u624B\u3002" }),
-        /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
+      receipt ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { role: "status", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(ClaySprite, { mood: "happy" }),
+        /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("h3", { children: "\u5DF2\u5EFA\u7ACB\u512A\u5316\u4EFB\u52D9" }),
+        /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("p", { children: "\u4EFB\u52D9\u5DF2\u52A0\u5165\u5F85\u8FA6\uFF0C\u7531\u6392\u7A0B\u5668\u63A5\u624B\u3002" }),
+        /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
           Pressable,
           {
             className: "wf-add-btn",
@@ -34170,12 +34575,12 @@
             children: "\u67E5\u770B\u4EFB\u52D9"
           }
         )
-      ] }) : /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(import_jsx_runtime12.Fragment, { children: [
-        /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("p", { children: [
+      ] }) : /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(import_jsx_runtime13.Fragment, { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("p", { children: [
           source?.workflow.name ?? target.workflowId,
           target.nodeId ? ` \u203A ${target.nodeName ?? target.nodeId}` : ""
         ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
+        /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
           SelectField,
           {
             label: "\u6307\u5B9A\u4EFB\u52D9\uFF08\u53EF\u9078\uFF09",
@@ -34191,7 +34596,7 @@
             ]
           }
         ),
-        /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
+        /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
           TextArea2,
           {
             label: "\u6539\u5584\u76EE\u6A19",
@@ -34204,11 +34609,11 @@
             placeholder: "\u4F8B\u5982\uFF1A\u6E1B\u5C11\u958B\u767C\u968E\u6BB5\u7684\u53CD\u8986\u78BA\u8A8D"
           }
         ),
-        /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("p", { className: "skill-note", children: "\u5EFA\u7ACB\u5F85\u8FA6\u512A\u5316\u4EFB\u52D9\uFF0C\u7522\u51FA\u5206\u6790\u3001\u6539\u5584\u8207\u9A57\u8B49\u65B9\u6848\u3002\u539F\u6D41\u7A0B\u8B8A\u66F4\u53E6\u5F85\u6279\u51C6\u3002" }),
-        busy && /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(LoadingSkeleton, { label: "\u512A\u5316\u8ACB\u6C42\u7D50\u679C", compact: true }),
-        error && /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("p", { role: "alert", children: error }),
-        intent ? /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(import_jsx_runtime12.Fragment, { children: [
-          /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
+        /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("p", { className: "skill-note", children: "\u5EFA\u7ACB\u5F85\u8FA6\u512A\u5316\u4EFB\u52D9\uFF0C\u7522\u51FA\u5206\u6790\u3001\u6539\u5584\u8207\u9A57\u8B49\u65B9\u6848\u3002\u539F\u6D41\u7A0B\u8B8A\u66F4\u53E6\u5F85\u6279\u51C6\u3002" }),
+        busy && /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(LoadingSkeleton, { label: "\u512A\u5316\u8ACB\u6C42\u7D50\u679C", compact: true }),
+        error && /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("p", { role: "alert", children: error }),
+        intent ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(import_jsx_runtime13.Fragment, { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
             Pressable,
             {
               className: "wf-retry-btn",
@@ -34217,10 +34622,10 @@
               children: "\u53D6\u6D88\u672A\u63A5\u53D7\u7684\u8ACB\u6C42"
             }
           ),
-          /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("p", { className: "skill-note", children: "\u539F\u8ACB\u6C42\u5DF2\u4FDD\u5B58\uFF1B\u95DC\u9589\u5F8C\u4ECD\u53EF\u78BA\u8A8D\uFF0C\u4E0D\u6703\u91CD\u8907\u5EFA\u7ACB\u4EFB\u52D9\u3002" }),
-          /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Pressable, { className: "wf-retry-btn", disabled: busy, onClick: () => void submit(true), children: "\u78BA\u8A8D\u539F\u8ACB\u6C42\u7D50\u679C" }),
-          checkedAbsent && /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Pressable, { className: "wf-add-btn", disabled: busy, onClick: () => void submit(), children: "\u4EE5\u539F\u8ACB\u6C42\u91CD\u8A66" })
-        ] }) : /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(import_jsx_runtime12.Fragment, { children: /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("p", { className: "skill-note", children: "\u539F\u8ACB\u6C42\u5DF2\u4FDD\u5B58\uFF1B\u95DC\u9589\u5F8C\u4ECD\u53EF\u78BA\u8A8D\uFF0C\u4E0D\u6703\u91CD\u8907\u5EFA\u7ACB\u4EFB\u52D9\u3002" }),
+          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Pressable, { className: "wf-retry-btn", disabled: busy, onClick: () => void submit(true), children: "\u78BA\u8A8D\u539F\u8ACB\u6C42\u7D50\u679C" }),
+          checkedAbsent && /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Pressable, { className: "wf-add-btn", disabled: busy, onClick: () => void submit(), children: "\u4EE5\u539F\u8ACB\u6C42\u91CD\u8A66" })
+        ] }) : /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(import_jsx_runtime13.Fragment, { children: /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
           Pressable,
           {
             className: "wf-add-btn",
@@ -34234,7 +34639,7 @@
   }
 
   // view/GrowthView.tsx
-  var import_jsx_runtime13 = __toESM(require_jsx_runtime());
+  var import_jsx_runtime14 = __toESM(require_jsx_runtime());
   function pendingIntent(drafts, prefix) {
     const key = Object.keys(drafts).filter((key2) => key2.startsWith(prefix)).sort()[0];
     if (!key) return null;
@@ -34243,13 +34648,13 @@
     return input;
   }
   function GrowthView({ view }) {
-    const [state, setState] = (0, import_react97.useState)({ active: false, params: {} });
-    const [data, setData] = (0, import_react97.useState)(null);
-    const [drafts, setDrafts] = (0, import_react97.useState)(null), [error, setError] = (0, import_react97.useState)(""), [attempt, retry] = (0, import_react97.useState)(0);
-    const [draftError, setDraftError] = (0, import_react97.useState)("");
-    const epoch = (0, import_react97.useRef)(0);
-    (0, import_react97.useEffect)(() => view.onState(setState), [view]);
-    (0, import_react97.useEffect)(() => {
+    const [state, setState] = (0, import_react101.useState)({ active: false, params: {} });
+    const [data, setData] = (0, import_react101.useState)(null);
+    const [drafts, setDrafts] = (0, import_react101.useState)(null), [error, setError] = (0, import_react101.useState)(""), [attempt, retry] = (0, import_react101.useState)(0);
+    const [draftError, setDraftError] = (0, import_react101.useState)("");
+    const epoch = (0, import_react101.useRef)(0);
+    (0, import_react101.useEffect)(() => view.onState(setState), [view]);
+    (0, import_react101.useEffect)(() => {
       let live = true, changed = false;
       const unsubscribe = view.onDrafts((value) => {
         changed = true;
@@ -34269,7 +34674,7 @@
       };
     }, [view, attempt]);
     const { workflowId = "", nodeId = "", nodeName = "", mode = "summary", pendingPrefix = "" } = state.params;
-    const recovered = (0, import_react97.useMemo)(() => {
+    const recovered = (0, import_react101.useMemo)(() => {
       try {
         return { pending: drafts && pendingPrefix ? pendingIntent(drafts, pendingPrefix) : null, error: "" };
       } catch (e) {
@@ -34277,7 +34682,7 @@
       }
     }, [drafts, pendingPrefix]);
     const pending = recovered.pending;
-    (0, import_react97.useEffect)(() => {
+    (0, import_react101.useEffect)(() => {
       if (!state.active) return;
       const turn = ++epoch.current;
       let live = true;
@@ -34300,38 +34705,38 @@
       retry((n) => n + 1);
       view.emit("changed");
     };
-    if (mode === "recovery") return /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(import_jsx_runtime13.Fragment, { children: [
-      (error || draftError || recovered.error) && /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("p", { role: "alert", children: error || draftError || recovered.error }),
-      pending && /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Pressable, { className: "wf-retry-btn", onClick: () => open(pending), children: "\u78BA\u8A8D\u4E0A\u6B21\u512A\u5316\u8ACB\u6C42" })
+    if (mode === "recovery") return /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(import_jsx_runtime14.Fragment, { children: [
+      (error || draftError || recovered.error) && /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("p", { role: "alert", children: error || draftError || recovered.error }),
+      pending && /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Pressable, { className: "wf-retry-btn", onClick: () => open(pending), children: "\u78BA\u8A8D\u4E0A\u6B21\u512A\u5316\u8ACB\u6C42" })
     ] });
-    if (!current) return /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(import_jsx_runtime13.Fragment, { children: error ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("p", { role: "alert", children: [
+    if (!current) return /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(import_jsx_runtime14.Fragment, { children: error ? /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("p", { role: "alert", children: [
       error,
       " ",
-      /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Pressable, { onClick: () => retry((n) => n + 1), children: "\u91CD\u8A66" })
-    ] }) : /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(LoadingSkeleton, { label: "\u6D41\u7A0B\u6210\u6548" }) });
-    return /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(Environment.Provider, { value: environment(view, pendingPrefix ?? "", state.params.session), children: [
-      (error || draftError || recovered.error) && /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("p", { role: "alert", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Pressable, { onClick: () => retry((n) => n + 1), children: "\u91CD\u8A66" })
+    ] }) : /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(LoadingSkeleton, { label: "\u6D41\u7A0B\u6210\u6548" }) });
+    return /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(Environment.Provider, { value: environment(view, pendingPrefix ?? "", state.params.session), children: [
+      (error || draftError || recovered.error) && /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("p", { role: "alert", children: [
         error || draftError || recovered.error,
         " ",
-        /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Pressable, { onClick: () => retry((n) => n + 1), children: "\u91CD\u8A66" })
+        /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Pressable, { onClick: () => retry((n) => n + 1), children: "\u91CD\u8A66" })
       ] }),
-      mode === "summary" && current.detail?.available && /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "skill-inline", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { "aria-label": "\u6D41\u7A0B\u6210\u6548", children: scoreLabel(current.detail.progress.score) }),
-        /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(Pressable, { className: "wf-add-btn", disabled: !drafts || !!error || !!recovered.error, onClick: () => open(target), children: [
-          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(WandSparkles, { size: 16 }),
+      mode === "summary" && current.detail?.available && /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { className: "skill-inline", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("span", { "aria-label": "\u6D41\u7A0B\u6210\u6548", children: scoreLabel(current.detail.progress.score) }),
+        /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(Pressable, { className: "wf-add-btn", disabled: !drafts || !!error || !!recovered.error, onClick: () => open(target), children: [
+          /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(WandSparkles, { size: 16 }),
           " \u512A\u5316\u6D41\u7A0B"
         ] })
       ] }),
-      mode === "stage" && current.detail?.available && nodeId && /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(StageSkillPanel, { nodeId, growth: current.detail, canOptimize: !!drafts && !draftError && !recovered.error, onOptimize: () => open(target), refresh }, nodeId),
-      mode === "performance" && /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(PerformanceTab, { on: true, growth: current.detail, step: { id: nodeId ?? "" }, text: state.params.text ? JSON.parse(state.params.text) : { performance: "\u6210\u6548", thisStep: "\u6B64\u6B65\u9A5F", wholeWorkflow: "\u6574\u500B\u6D41\u7A0B", samples: "\u6A23\u672C" } }),
-      mode === "dialog" && drafts && !recovered.error && /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(OptimizationDialog, { active: state.active, target: pending ?? target, library: current.library, detail: current.detail, pending, onCaptured: () => {
+      mode === "stage" && current.detail?.available && nodeId && /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(StageSkillPanel, { nodeId, growth: current.detail, canOptimize: !!drafts && !draftError && !recovered.error, onOptimize: () => open(target), refresh }, nodeId),
+      mode === "performance" && /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(PerformanceTab, { on: true, growth: current.detail, step: { id: nodeId ?? "" }, text: state.params.text ? JSON.parse(state.params.text) : { performance: "\u6210\u6548", thisStep: "\u6B64\u6B65\u9A5F", wholeWorkflow: "\u6574\u500B\u6D41\u7A0B", samples: "\u6A23\u672C" } }),
+      mode === "dialog" && drafts && !recovered.error && /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(OptimizationDialog, { active: state.active, target: pending ?? target, library: current.library, detail: current.detail, pending, onCaptured: () => {
       }, onClose: () => view.emit("close"), onAccepted: refresh }, `${workflowId}:${nodeId}`)
     ] });
   }
 
   // view/index.tsx
-  var import_jsx_runtime14 = __toESM(require_jsx_runtime());
-  (0, import_client.createRoot)(document.getElementById("root") ?? document.body.appendChild(document.createElement("div"))).render(/* @__PURE__ */ (0, import_jsx_runtime14.jsx)(GrowthView, { view: globalThis.atelierView }));
+  var import_jsx_runtime15 = __toESM(require_jsx_runtime());
+  (0, import_client.createRoot)(document.getElementById("root") ?? document.body.appendChild(document.createElement("div"))).render(/* @__PURE__ */ (0, import_jsx_runtime15.jsx)(GrowthView, { view: globalThis.atelierView }));
 })();
 /*! Bundled license information:
 
@@ -34411,6 +34816,7 @@ lucide-react/dist/esm/Icon.js:
 lucide-react/dist/esm/createLucideIcon.js:
 lucide-react/dist/esm/icons/check.js:
 lucide-react/dist/esm/icons/chevron-down.js:
+lucide-react/dist/esm/icons/gauge.js:
 lucide-react/dist/esm/icons/wand-sparkles.js:
 lucide-react/dist/esm/icons/x.js:
 lucide-react/dist/esm/lucide-react.js:

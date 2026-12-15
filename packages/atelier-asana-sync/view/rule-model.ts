@@ -19,8 +19,7 @@ export function blankRule(accounts: Account[]): Rule {
 export const workspaceWide = (rule: Rule, saved: Rule[]) => rule.projectGid === null && saved.some(row => row.id === rule.id && row.projectGid === null)
 
 export function ruleTitle(rule: Rule, saved: Rule[]): string {
-  if (workspaceWide(rule, saved)) return rule.name || '整個工作區'
-  return rule.labels.project ?? (rule.name || '新規則')
+  return rule.name || (workspaceWide(rule, saved) ? '整個工作區' : rule.labels.project ?? '新規則')
 }
 
 const names = (ids: string[], labels: Record<string, string>) => ids.map(id => labels[id] ?? '未知').join('、')
@@ -35,7 +34,7 @@ export function routeText(names: string[]): string {
 }
 
 /** Edits that change what the rule does; display labels follow from them. */
-const behavior = ({ labels: _labels, name: _name, ...rest }: Rule) => JSON.stringify(rest)
+const behavior = ({ labels, name, ...rest }: Rule) => JSON.stringify({ ...rest, name: (name || labels.project || '').slice(0, 80) })
 export const sameRule = (a: Rule, b: Rule) => behavior(a) === behavior(b)
 
 /**

@@ -55,14 +55,15 @@ it('a new rule with projects and days is saved as the user\'s and followed; one 
 
 it('refuses a rule with no days before sending, and edits and deletes a rule in place', async () => {
   const t = await openRules()
-  fireEvent.click(screen.getByRole('button', { name: /^編輯「/ }))
+  expect(screen.queryByRole('button', { name: /^編輯/ })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: /^專案與日期/ }))
   for (const day of ['週一', '週二', '週三', '週四', '週五']) fireEvent.click(screen.getByRole('button', { name: day }))
   fireEvent.click(screen.getByRole('button', { name: '儲存' }))
   expect(screen.getByRole('alert').textContent).toBe('要選至少一天。')
   expect(t.called('timebox.saveScheduleRule')).toHaveLength(0)
   fireEvent.click(screen.getByRole('button', { name: '週二' }))
   fireEvent.click(screen.getByRole('button', { name: '儲存' }))
-  await waitFor(() => expect(screen.queryByRole('form', { name: '編輯規則' })).toBeNull())
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: '專案與日期' })).toBeNull())
   expect(rows()[0].textContent).toContain('照做中Shop 只排在週二')
   expect(t.called('timebox.saveScheduleRule')[0].input).toMatchObject({ id: 'rule-shop-weekdays', author: 'user' })
 
@@ -70,4 +71,21 @@ it('refuses a rule with no days before sending, and edits and deletes a rule in 
   fireEvent.click(screen.getByRole('button', { name: '確定刪除' }))
   await screen.findByText('還沒有規則。')
   expect(t.called('timebox.removeScheduleRule')[0].input).toEqual({ id: 'rule-shop-weekdays' })
+})
+
+it('edits the sentence in place while keeping its schedule, with Escape scoped to the input', async () => {
+  const t = await openRules()
+  const input = screen.getByRole('textbox', { name: '排程規則名稱' }) as HTMLInputElement
+  const original = input.value
+  input.focus()
+  fireEvent.change(input, { target: { value: '暫存' } })
+  fireEvent.keyDown(input, { key: 'Escape' })
+  expect(input.value).toBe(original)
+  expect(t.called('timebox.saveScheduleRule')).toHaveLength(0)
+  input.focus()
+  fireEvent.change(input, { target: { value: '工作日處理 Shop' } })
+  fireEvent.keyDown(input, { key: 'Enter' })
+  await waitFor(() => expect(input.value).toBe('工作日處理 Shop'))
+  expect(t.called('timebox.saveScheduleRule')[0].input).toMatchObject({ id: 'rule-shop-weekdays', text: input.value, effect: { weekdays: [1, 2, 3, 4, 5] } })
+  expect(t.called('timebox.saveScheduleRule')).toHaveLength(1)
 })

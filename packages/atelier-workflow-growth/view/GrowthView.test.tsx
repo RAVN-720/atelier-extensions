@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import '../../../view-ui/test-setup'
 import { act,cleanup,fireEvent,render,screen,waitFor } from '@testing-library/react'
 import { afterEach,expect,it,vi } from 'vitest'
 import { GrowthView,pendingIntent } from './GrowthView'
@@ -14,7 +15,7 @@ function setup(mode='summary'){
  const save=vi.fn(async(value:Record<string,string|null>)=>{for(const[k,v]of Object.entries(value))if(v===null)delete drafts[k];else drafts[k]=v;changed?.({...drafts})})
  const bridge:GrowthBridge={call,onState:fn=>{state=fn;return()=>{}},onDrafts:fn=>{changed=fn;return()=>{}},getDrafts:async()=>({...drafts}),setDrafts:save,emit:vi.fn()}
  const rendered=render(<GrowthView view={bridge}/> )
- const update=(id='a',active=true)=>act(()=>state({active,params:{mode,workflowId:id,pendingPrefix:prefix}}))
+ const update=(id='a',active=true)=>act(()=>state({active,params:{mode,workflowId:id,nodeId:mode==='stage'?'step':'',pendingPrefix:prefix}}))
  update();return {call,save,bridge,update,rendered,drafts:()=>drafts}
 }
 it('retires old detail reads when selecting another workflow',async()=>{
@@ -42,4 +43,28 @@ it.each([false,true])('persists before dispatch and preserves receipt identity a
 it('rejects mismatched persisted key and keeps the original bytes',()=>{
  const saved={requestId:'original',authority:'host',workflowId:'a',goal:'goal'},drafts={[prefix+'different']:JSON.stringify(saved)}
  expect(()=>pendingIntent(drafts,prefix)).toThrow();expect(drafts[prefix+'different']).toBe(JSON.stringify(saved))
+})
+
+it('updates the intervention budget from a badge and rejects fractional counts', async () => {
+  const view = setup('stage')
+  const original = view.call.getMockImplementation()!
+  view.call.mockImplementation(async (path, input) => path === 'workflow.growth'
+    ? { ...detail(input.id, 70), stages: [{ nodeId: 'step', budget: 3, score: 70, samples: 1 }] }
+    : original(path, input))
+  view.update('a', false)
+  view.update('a')
+  const badge = await screen.findByRole('button', { name: /每次步驟的介入預算/ })
+  expect(badge.textContent).toContain('3 次')
+  expect(screen.queryByRole('textbox')).toBeNull()
+  const enter = (value: string) => {
+    fireEvent.click(badge)
+    const field = screen.getByRole('textbox', { name: '每次步驟的介入預算' })
+    fireEvent.change(field, { target: { value } })
+    fireEvent.keyDown(field, { key: 'Enter' })
+  }
+  enter('2.5')
+  expect(screen.getByRole('alert').textContent).toContain('整數')
+  expect(view.call.mock.calls.some(([path]) => path === 'workflow.attentionBudget')).toBe(false)
+  enter('4')
+  await waitFor(() => expect(view.call).toHaveBeenCalledWith('workflow.attentionBudget', { nodeId: 'step', budget: 4 }))
 })

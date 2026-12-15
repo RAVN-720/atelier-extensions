@@ -139,7 +139,7 @@ export const TimeboxDayPanel = forwardRef<HTMLElement, Props>(function TimeboxDa
   if (flow.view === 'replan' && flow.proposal) body = <TimeboxReplan client={client} proposal={flow.proposal} plan={todayPlan ?? null} at={at} commands={commands} flow={flow} headerEnd={close}/>
   else if (flow.view === 'report' && todayPlan) body = <TimeboxReport client={client} plan={todayPlan} now={now} at={at} commands={commands} flow={flow} onBack={flow.close} headerEnd={close}/>
   else if (side === 'calendars') body = <TimeboxCalendars client={client} onBack={closeSide} headerEnd={close} onOpenAuth={onOpenCalendarAuth}/>
-  else if (side === 'rules') body = <TimeboxScheduleRules client={client} onBack={closeSide} headerEnd={close}/>
+  else if (side === 'rules') body = <TimeboxScheduleRules client={client} portal={element} onBack={closeSide} headerEnd={close}/>
   // Planning reads the meetings and follows the rules: its header reaches both views.
   else if (isToday && todayPlan === null) body = <TimeboxPlanning client={client} date={today} commands={commands} at={at} headerEnd={<span className="tbh-head-actions">{sideButtonsShown}{close}</span>} portalContainer={element ?? undefined}/>
   else body = null

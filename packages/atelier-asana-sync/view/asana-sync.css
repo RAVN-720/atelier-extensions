@@ -68,7 +68,7 @@ html[data-theme='dark'] .asana-sync {
 .as-btn.primary { background: var(--as-accent); border-color: var(--as-accent); color: var(--as-on-accent); }
 .as-btn.danger { border-color: var(--danger); color: var(--danger); }
 .as-btn:hover:not(:disabled) { filter: brightness(.96); }
-.as-btn:disabled, .priority-controls button:disabled, .toggle:disabled, .multi-btn:disabled { opacity: .42; cursor: default; }
+.as-btn:disabled, .priority-controls button:disabled, .toggle:disabled { opacity: .42; cursor: default; }
 .as-btn[aria-disabled='true'] { cursor: progress; }
 .as-link { padding: 0; border: 0; background: none; color: var(--as-accent); font: inherit; font-size: 13px; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
 .as-link.danger { color: var(--danger); }
@@ -155,18 +155,8 @@ html[data-theme='dark'] .toggle[aria-checked='true'] .track i { background: #242
 .preview-item small { color: var(--as-muted); font-size: 13px; }
 .preview-item > small { flex-shrink: 0; text-align: end; }
 
-.multi-field { display: grid; gap: 6px; min-width: 0; color: var(--as-muted); font-size: 13px; }
-.multi-btn {
-  display: flex; align-items: center; justify-content: space-between; gap: 6px; min-height: 39px; padding: 5px 8px;
-  border: 1px solid var(--as-line); border-radius: var(--as-radius); background: var(--as-paper); color: var(--as-text); font: inherit; text-align: start; cursor: pointer;
-}
-.multi-btn svg { width: 14px; height: 14px; color: var(--as-muted); }
-.multi-btn[aria-expanded='true'] { border-color: var(--as-accent); }
-.tokens { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
-.token { padding: 2px 6px; border: 1px solid var(--as-line); border-radius: 3px; background: var(--accent-tint); color: var(--as-text); font-size: 14px; overflow-wrap: anywhere; }
-html[data-theme='dark'] .token { background: #263143; border-color: #53607185; }
-.more, .placeholder { color: var(--as-muted); font-size: 14px; }
-.picker { margin-top: 12px; padding: 14px 16px; border: 1px solid var(--as-line); background: var(--as-paper); }
+.edit-head h2 { flex: 1; min-width: 0; }
+.picker { width: min(332px, calc(100vw - 56px)); }
 .picker .hint { margin: 4px 0 8px; }
 .asana-sync .choice-search { margin: 2px 0 10px; padding: 8px 12px; }
 .check-options { max-height: 270px; margin-bottom: 16px; overflow-y: auto; }

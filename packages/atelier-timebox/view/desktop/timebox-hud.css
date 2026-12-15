@@ -455,10 +455,9 @@ html[data-ui-style] .tbh-composer-field .atelier-control, .tbh-composer-field .a
 .tbh-rule-list { margin: 0; padding: 0; list-style: none; }
 .tbh-rule-row { display: block; padding: 10px 0; }
 .tbh-rule { display: flex; align-items: flex-start; gap: 8px; }
-.tbh-rule-text { font-size: var(--text-md); font-weight: 500; line-height: 1.45; overflow-wrap: anywhere; }
-.tbh-rule-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: var(--text-sm); color: var(--ink-2); }
-.tbh-rule-tag { flex: none; padding: 1px 8px; border-radius: var(--r-full); background: var(--canvas-deep); color: var(--ink-2); font-size: var(--text-xs); font-weight: 600; }
-.tbh-rule-tag[data-enforced] { background: var(--accent-tint); color: var(--accent-text); }
+.tbh-rule .prop-name { font-size: var(--text-md); line-height: 1.45; font-weight: 550; }
+.tbh-panel .prop-popover { width: min(326px, calc(100% - 28px)); }
+.prop-dialog .tbh-rule-form { padding: 0; background: transparent; }
 .tbh-rule-actions { flex: none; display: flex; gap: 4px; }
 .tbh-rule-actions .tb-text-button { font-size: var(--text-sm); }
 .tbh-rule-actions .tb-text-button[data-tone='danger'] { color: var(--danger); }

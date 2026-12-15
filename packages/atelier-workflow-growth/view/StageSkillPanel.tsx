@@ -1,11 +1,10 @@
 import { EmptyState } from '../../../view-ui/Layout'
 import { Pressable } from '../../../view-ui/Controls'
-import { useState } from 'react'
-import { WandSparkles } from 'lucide-react'
+import { PropertyBar, PropertyNumber } from '../../../view-ui/Properties'
+import { Gauge, WandSparkles } from 'lucide-react'
 import type { WorkflowGrowthDetail } from './types'
 import { useWorkflowEnvironment } from './context'
 import { useAsyncAction } from './useAsyncAction'
-import { TextField } from './ui'
 
 export function scoreLabel(score: number | null) {
   return score === null ? '尚無評分' : `${score} / 100`
@@ -25,7 +24,6 @@ export function StageSkillPanel({
 }) {
   const { api } = useWorkflowEnvironment()
   const stage = growth.stages.find((s) => s.nodeId === nodeId)
-  const [budget, setBudget] = useState(String(stage?.budget ?? 1))
   const action = useAsyncAction()
   if (!stage) return null
   const records = growth.evaluations
@@ -68,25 +66,15 @@ export function StageSkillPanel({
       ) : (
         <EmptyState className="skill-note">尚無評分。完成步驟後會留下可追溯紀錄。</EmptyState>
       )}
-      <TextField
-        label="每次步驟的介入預算"
-        inputMode="numeric"
-        value={budget}
-        onChange={setBudget}
-        description="注意力以人類決策與表單介入次數代理，非分鐘；只影響之後的評分。"
-      />
-      <Pressable
-        className="wf-retry-btn"
-        disabled={action.busy}
-        onClick={() =>
-          void action.run(async () => {
+      <PropertyBar name="評分設定">
+        <PropertyNumber name="每次步驟的介入預算" Icon={Gauge} value={stage.budget} max={100} integer
+          display={`介入預算 ${stage.budget} 次`} disabled={action.busy}
+          onCommit={budget => void action.run(async () => {
             if (!api.workflow.attentionBudget) throw new Error('請更新 daemon')
-            await api.workflow.attentionBudget({ nodeId, budget: Number(budget) })
-          }, refresh)
-        }
-      >
-        儲存預算
-      </Pressable>
+            await api.workflow.attentionBudget({ nodeId, budget })
+          }, refresh)}/>
+      </PropertyBar>
+      <p className="skill-note">依人工決策和填寫表單的次數計算，只影響之後的評分。</p>
       {action.error && <p role="alert">{action.error}</p>}
       <Pressable className="wf-retry-btn" disabled={!canOptimize} onClick={() => onOptimize(nodeId)}>
         <WandSparkles size={15} aria-hidden="true" /> 優化此步驟

@@ -98,6 +98,7 @@
 .tb-legend span { display: inline-flex; align-items: center; gap: 5px; }
 .tb-legend i { width: 8px; height: 8px; border-radius: var(--r-full); }
 .tb-focus-row { min-height: 58px; }
+.tb-focus-row .prop-bar { flex: none; }
 .tb-focus-row input[type='checkbox'] { flex: none; width: 22px; height: 22px; margin: 0; accent-color: var(--accent); }
 .tb-focus-row .tb-row-main { cursor: pointer; }
 .tb-estimate { flex: none; width: auto; }

@@ -8,13 +8,39 @@ import { DEFAULT_QUOTA_SETTINGS, mergeQuotaSettings } from '../src/shared/quota'
 import { StrictMode, useState } from 'react'
 import type { BudgetSnapshot } from '../src/shared/contracts/system'
 afterEach(cleanup)
+const thresholdInput = async () => {
+  fireEvent.click(await screen.findByRole('button', { name: /^剩餘低於/ }))
+  return screen.findByRole('textbox', { name: '剩餘低於（%）' })
+}
+const saveThreshold = async () => {
+  const input = await thresholdInput()
+  fireEvent.change(input, { target: { value: '15' } })
+  fireEvent.keyDown(input, { key: 'Enter' })
+}
+it('edits thresholds in a popover, cancels on Escape and saves only the changed field on blur', async () => {
+  const call = vi.fn().mockResolvedValue(DEFAULT_QUOTA_SETTINGS)
+  render(<QuotaReminders client={{ call }}/>)
+  await screen.findByRole('button', { name: /^剩餘低於/ })
+  expect(screen.queryByRole('textbox')).toBeNull()
+  const input = await thresholdInput()
+  fireEvent.change(input, { target: { value: '15' } })
+  fireEvent.keyDown(input, { key: 'Escape' })
+  expect(screen.queryByRole('textbox')).toBeNull()
+  const retry = await thresholdInput()
+  expect((retry as HTMLInputElement).value).toBe('20')
+  fireEvent.change(retry, { target: { value: '19' } })
+  fireEvent.blur(retry)
+  await waitFor(() => expect(call).toHaveBeenCalledWith('system.saveQuotaSettings', expect.objectContaining({ lowRemainingPercent: 19, patchKeys: ['lowRemainingPercent'] }), expect.any(String)))
+  expect(call.mock.calls.filter(([path]) => path === 'system.saveQuotaSettings')).toHaveLength(1)
+})
+
 it('notification save preserves the account source changed on another client while the form was open', async () => {
   let stored = { ...DEFAULT_QUOTA_SETTINGS }
   const call = vi.fn(async (path: string, value?: unknown) => path === 'system.quotaSettings' ? { ...stored } : (stored = mergeQuotaSettings(value as never, () => stored)))
   render(<MobileQuotaPreferences client={{ call }}/>)
-  const threshold = await screen.findByRole('textbox', { name: '剩餘低於（%）' })
+  const threshold = await thresholdInput()
   stored = { ...stored, secondaryHome: '/synthetic/changed-on-desktop' }
-  fireEvent.change(threshold, { target: { value: '15' } }); fireEvent.click(screen.getByRole('button', { name: '儲存額度提醒' }))
+  fireEvent.change(threshold, { target: { value: '15' } }); fireEvent.keyDown(threshold, { key: 'Enter' })
   await screen.findByText('已儲存')
   expect(stored).toMatchObject({ secondaryHome: '/synthetic/changed-on-desktop', lowRemainingPercent: 15 })
 })
@@ -25,10 +51,10 @@ it.each([false, true])('retries an uncertain save with the same receipt and payl
     .mockRejectedValueOnce(Object.assign(new Error('offline'), { definitive }))
     .mockResolvedValueOnce(DEFAULT_QUOTA_SETTINGS)
   render(<MobileQuotaPreferences client={{ call }}/>)
-  await screen.findByRole('button', { name: '儲存額度提醒' })
-  fireEvent.click(screen.getByRole('button', { name: '儲存額度提醒' }))
+  await saveThreshold()
   await screen.findByRole('alert')
-  fireEvent.click(screen.getByRole('button', { name: definitive ? '儲存額度提醒' : '確認上次變更' }))
+  if (definitive) await saveThreshold()
+  else fireEvent.click(screen.getByRole('button', { name: '確認上次變更' }))
   await screen.findByText('已儲存')
   const writes = call.mock.calls.filter(([path]) => path === 'system.saveQuotaSettings')
   expect(writes).toHaveLength(2)
@@ -92,9 +118,9 @@ it('keeps confirmed quota reminders when returning before the host responds', as
   const call = vi.fn(async (path: string) => path === 'system.quotaSettings' && pending ? new Promise(() => {}) : { ...DEFAULT_QUOTA_SETTINGS })
   const client = { call } as never
   const view = render(<QuotaReminders client={client}/>)
-  await screen.findByRole('textbox', { name: '重設前幾小時提醒' })
+  await screen.findByRole('button', { name: /^重設前幾小時提醒/ })
   view.unmount()
   pending = true
   render(<QuotaReminders client={client}/>)
-  expect(screen.getByRole('textbox', { name: '重設前幾小時提醒' })).toBeTruthy()
+  expect(screen.getByRole('button', { name: /^重設前幾小時提醒/ })).toBeTruthy()
 })
