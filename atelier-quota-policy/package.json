@@ -1,6 +1,6 @@
 {
   "name": "atelier-quota-policy",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "Optional automatic quota sprint, pacing, reminders and controls",
   "main": "./dist/index.cjs",
   "engines": {

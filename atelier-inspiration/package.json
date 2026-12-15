@@ -1,7 +1,7 @@
 {
   "name": "atelier-inspiration",
   "displayName": "Inspiration",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "A desktop utility that draws small chores between work sessions",
   "engines": {
     "atelier": "1.12.0"
