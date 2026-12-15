@@ -48,3 +48,16 @@ input.prop-name:focus { outline: none; box-shadow: inset 0 -2px var(--accent); }
 .prop-number { display: grid; gap: 6px; color: var(--ink-2); }
 .prop-number input { width: 9em; color: var(--ink); }
 .prop-range-error { color: var(--danger); padding: 0 8px; font-size: var(--text-sm); }
+
+/* Keep text behind translucent property menus from competing with their values. */
+.prop-popover, .atelier-select-popup {
+  -webkit-backdrop-filter: var(--popover-backdrop, blur(16px));
+  backdrop-filter: var(--popover-backdrop, blur(16px));
+}
+@media (prefers-reduced-transparency: reduce) {
+  .prop-popover, .atelier-select-popup {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    background: var(--hud-well-solid, Canvas);
+  }
+}

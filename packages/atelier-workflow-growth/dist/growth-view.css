@@ -446,6 +446,19 @@ input.prop-name:focus {
   padding: 0 8px;
   font-size: var(--text-sm);
 }
+.prop-popover,
+.atelier-select-popup {
+  -webkit-backdrop-filter: var(--popover-backdrop, blur(16px));
+  backdrop-filter: var(--popover-backdrop, blur(16px));
+}
+@media (prefers-reduced-transparency: reduce) {
+  .prop-popover,
+  .atelier-select-popup {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    background: var(--hud-well-solid, Canvas);
+  }
+}
 
 /* view/sprite.css */
 .sprite {
