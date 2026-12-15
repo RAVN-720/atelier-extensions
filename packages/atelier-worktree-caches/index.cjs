@@ -135,6 +135,28 @@ var logReasons = /* @__PURE__ */ new Set([
   "proof-rejected"
 ]);
 var logReason = (reason) => reason && logReasons.has(reason) ? reason : "-";
+function runEvidence(report, home, started, dryRun, relaySucceeded) {
+  const domain = report.domains["worktree-caches"], removal = report.domains["worktree-removal"];
+  const { discoveryErrors, pressure } = domain;
+  const stamp = report.at;
+  const time = typeof stamp === "string" && stamp.length === 24 ? Date.parse(stamp) : NaN;
+  const at = time >= started && time <= Date.now() && new Date(time).toISOString() === stamp ? stamp : void 0;
+  const cacheOnly = typeof domain.cacheOnly === "boolean" ? domain.cacheOnly : void 0;
+  const pairs = count(domain.matchedCasePairs) ? domain.matchedCasePairs : void 0;
+  const total = report.scan ? report.scan.blockers.discovery ?? 0 : void 0;
+  const digests = [];
+  if (Array.isArray(discoveryErrors)) {
+    for (const entry of discoveryErrors.slice(0, 4)) {
+      const path = entry?.name;
+      if (typeof path !== "string" || path.length > 4096 || !(0, import_node_path2.isAbsolute)(path) || path.includes("\0")) continue;
+      const name = path === home || path.startsWith(home + "/") ? "~" + path.slice(home.length) : path;
+      digests.push((0, import_node_crypto.createHash)("sha256").update(name, "utf8").digest("hex").slice(0, 16));
+    }
+  }
+  const exact = (part) => part?.status === "pruned" && !part.reason && part.deletedCount === part.deleted.length && part.plannedCount === part.planned.length && part.failedCount === 0 && Array.isArray(part.failed) && part.failed.length === 0;
+  const complete = relaySucceeded && at && report.dryRun === dryRun && !report.disabled && cacheOnly !== void 0 && pairs !== void 0 && (cacheOnly || pairs === 0) && exact(domain) && exact(removal) && domain.deferred === 0 && pressure?.failed === 0 && logReasons.has(pressure.reason) && pressure.reason !== "disabled" && (pressure.deferred === 0 || ["below-threshold", "relief", "ordinary-incomplete"].includes(pressure.reason)) && report.scan && Object.keys(report.scan.blockers).every((code) => code === "discovery") && Array.isArray(discoveryErrors) && total === discoveryErrors.length && total === digests.length && report.incomplete === total > 0;
+  return `at=${at ?? "-"} dryRun=${dryRun} cacheOnly=${cacheOnly ?? "-"} matchedCasePairs=${pairs ?? "-"} plannedCaches=${domain.plannedCount ?? "-"} plannedWorktrees=${removal?.plannedCount ?? "-"} discoveryErrors=${total ?? "-"} errorDigests=${digests.join(",") || "-"} evidence=${complete ? "complete" : "incomplete"}`;
+}
 var CONTROL = "ATELIER_REFRESH_OWNERS_V1";
 var MAX_OWNER_AGE = 10 * 6e4;
 var MAX_REFRESH_BYTES = 16 * 1024 ** 2;
@@ -253,15 +275,15 @@ function createWorktreeCacheService(host, script, profile = () => ({})) {
         host.writePrivateJson(requestFile, manifest);
         ownersArgument = "--owners-file";
       } else {
-        const source = normalized2(host.sourceRepository(), host.home());
-        if (!source) throw new Error("Stable checkout unavailable");
+        const source2 = normalized2(host.sourceRepository(), host.home());
+        if (!source2) throw new Error("Stable checkout unavailable");
         const database = host.db().name;
         if (!database || database === ":memory:") throw new Error("File-backed ownership database required");
         requestFile = (0, import_node_path2.join)(host.retentionDirectory(), `worktree-owners-${(0, import_node_crypto.randomUUID)()}.request.json`);
         host.writePrivateJson(requestFile, {
           database: (0, import_node_path2.resolve)(database),
           home: host.home(),
-          source,
+          source: source2,
           excludedRoots: profile().excludedRoots
         });
         ownersArgument = "--owners-request";
@@ -294,12 +316,17 @@ function createWorktreeCacheService(host, script, profile = () => ({})) {
       if (!Number.isFinite(report.freedBytes) || report.freedBytes < 0 || !validDomain(domain) || report.scan !== void 0 && !validScan(report.scan) || report.incomplete !== void 0 && typeof report.incomplete !== "boolean" || domain.pressure !== void 0 && !validPressure(domain.pressure, domain, report.freedBytes, !!options.dryRun, early) || removal !== void 0 && !validDomain(removal) || !validAvailability(report)) throw new Error("Invalid worktree cache report");
       if (report.error) throw new Error("Child reported failure");
       const causes = Object.entries(report.scan?.blockers ?? {});
-      const incomplete = !relaySucceeded || causes.length > 0 || report.incomplete || !!domain.pressure?.failed || [domain, removal].some((d) => d && (d.failed?.length || d.failedCount || ["cleanup-busy", "owners-invalid", "owners-stale", "inspection-failed", "process-scan-failed"].includes(d.reason ?? "")));
+      const incomplete = !relaySucceeded || causes.length > 0 || report.incomplete || !!domain.deferred || !!domain.pressure?.failed || [domain, removal].some((d) => d && (d.failed?.length || d.failedCount || ["cleanup-busy", "owners-invalid", "owners-stale", "inspection-failed", "process-scan-failed"].includes(d.reason ?? "")));
       const removedWorktrees = removal ? removal.deletedCount ?? removal.deleted.length : 0;
       const plannedWorktrees = removal ? removal.plannedCount ?? removal.planned.length : 0;
+      const deleted = (domain.deletedCount ?? domain.deleted.length) + removedWorktrees;
+      if (report.dryRun !== void 0 && report.dryRun !== !!options.dryRun || report.dryRun && (deleted || report.freedBytes) || domain.cacheOnly === true && (!removal || plannedWorktrees || removedWorktrees)) {
+        throw new Error("Inconsistent worktree cache report");
+      }
+      const evidence = runEvidence(report, host.home(), started, !!options.dryRun, relaySucceeded);
       const summary = {
         freedBytes: report.freedBytes,
-        deleted: (domain.deletedCount ?? domain.deleted.length) + removedWorktrees,
+        deleted,
         skipped: domain.status === "skipped" ? { "worktree-caches": domain.reason ?? "unknown" } : {},
         ...domain.status === "pruned" && incomplete && { failures: { "worktree-caches": "scan-incomplete" } },
         availableBefore: report.availableBefore,
@@ -320,7 +347,8 @@ function createWorktreeCacheService(host, script, profile = () => ({})) {
       }
       const scan = causes.map(([code, n]) => `${code}=${n}`).join(",") || (!relaySucceeded ? "refresh=1" : incomplete ? "incomplete" : "complete");
       const p = domain.pressure;
-      console.info(`[worktree-caches] source=${options.source} freed=${(summary.freedBytes / 1e9).toFixed(2)}GB deleted=${summary.deleted} worktrees=${removedWorktrees} skipped=${logReason(domain.reason)} scan=${scan} queued=${report.scan?.queued ?? "-"} pressure=${logReason(p?.reason)} considered=${p?.considered ?? "-"} planned=${p?.planned ?? "-"} available ${summary.availableBefore ?? "unknown"} \u2192 ${summary.availableAfter ?? "unknown"}`);
+      const source = ["daily", "host", "disk-check"].includes(options.source) ? options.source : "-";
+      console.info(`[worktree-caches] source=${source} freed=${(summary.freedBytes / 1e9).toFixed(2)}GB deleted=${summary.deleted} worktrees=${removedWorktrees} skipped=${logReason(domain.reason)} scan=${scan} queued=${report.scan?.queued ?? "-"} pressure=${logReason(p?.reason)} considered=${p?.considered ?? "-"} planned=${p?.planned ?? "-"} available ${summary.availableBefore ?? "unknown"} \u2192 ${summary.availableAfter ?? "unknown"} ${evidence}`);
       return summary;
     } catch {
       logError("Worktree cleanup or ownership validation failed");

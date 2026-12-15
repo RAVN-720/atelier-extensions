@@ -9,7 +9,7 @@ import { acquireCleanupLock } from '../bin/worktree-lock.mjs'
 import { buildWorktreeOwnersManifest, manifestFromOwners } from '../bin/worktree-owners.mjs'
 import { execFile, execFileSync, spawn } from 'node:child_process'
 import { createRequire, syncBuiltinESMExports } from 'node:module'
-import { mypyQuery, CACHE_NAMES,matchCacheEntry,pruneWorktreeCaches,WORKTREE_CACHES } from '../bin/worktree-caches.mjs'
+import { auditCacheActions, mypyQuery, CACHE_NAMES,matchCacheEntry,pruneWorktreeCaches,WORKTREE_CACHES } from '../bin/worktree-caches.mjs'
 const DAY = 86400000, HOUR = DAY / 24, NOW = 2_000_000_000_000
 let root, home, data, repo, owners, deps, registered, tracked, unignored
 function file(path, contents = 'fixture'.repeat(100)) { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, contents) }
@@ -2767,3 +2767,580 @@ it.each(['relief', 'Git failure', 'lost response', 'reopened', 'concurrent'])('a
   }
   if (kind === 'concurrent') expect(domain(busy).reason).toBe('cleanup-busy')
 }, 30000)
+
+// The six first records fail before Git can contribute any of the linked
+// checkouts. Their independent local layout must still expose all 53 pointers.
+it('isolates four real discovery failures among 63 mixed registrations', async context => {
+  const project = join(home, 'orchard'), alternate = join(home, 'Orchard')
+  mkdirSync(project)
+  if (!existsSync(alternate)) return context.skip()
+  const { path, realRepo } = pressureTree('independent', 'node_modules/\n')
+  const cache = join(path, 'node_modules')
+  const inputs = localFixture(path, 'node_modules', false, 'citrus')
+  owners.owned[0].finishedAt = NOW - 8 * DAY
+  idle(path, realRepo)
+  const roots = [project, ...Array.from({ length: 5 }, (_, i) => join(project, 'module-' + i))]
+  const missing = ['missing-red', 'missing-amber', 'missing-blue'].map(name => join(home, name))
+  const nested = join(project, 'nested')
+  for (const directory of roots) {
+    mkdirSync(directory, { recursive: true })
+    sh(directory, 'init', '-q')
+    file(join(directory, 'source.txt'), 'keep')
+    sh(directory, 'add', 'source.txt')
+    sh(directory, 'commit', '-qm', 'Source')
+    if (directory === project) continue
+    const common = join(project, '.git/modules', directory.slice(project.length + 1))
+    mkdirSync(dirname(common), { recursive: true })
+    sh(directory, 'config', 'core.worktree', directory)
+    renameSync(join(directory, '.git'), common)
+    file(join(directory, '.git'), 'gitdir: ' + common + '\n')
+  }
+  const trees = Array.from({ length: 53 }, (_, i) => {
+    const name = 'row-' + i, linked = join(project + '-worktrees', name)
+    sh(project, 'worktree', 'add', '-qb', name, linked)
+    file(join(project, '.git/worktrees', name, 'gitdir'), join(alternate + '-worktrees', name, '.git') + '\n')
+    owners.owned.push({ path: linked, state: 'active', finishedAt: null, taskIds: [name] })
+    return linked
+  })
+  file(join(nested, '.git/gk/config'), 'keep')
+  owners.repositories.push(project, ...missing)
+  const git = (args, cwd) => {
+    const listing = gitRun(args, cwd)
+    if (args[0] !== 'worktree' || !roots.includes(cwd)) return listing
+    // Present the alternate spelling of the first record and the enumerated
+    // directory spellings of the other records, preserving real Git fields.
+    return listing.replaceAll(alternate + '-worktrees/', project + '-worktrees/').replace(project, alternate)
+  }
+  const preview = await pressureRun(true, { git })
+  const errors = domain(preview).discoveryErrors.map(row => row.name)
+  const count = paths => errors.filter(name => paths.includes(name)).length
+  expect({ total: errors.length, pointers: count(trees), mains: count(roots), missing: count(missing), nested: count([nested]) })
+    .toEqual({ total: 4, pointers: 0, mains: 0, missing: 3, nested: 1 })
+  expect(domain(preview)).toMatchObject({ cacheOnly: true, matchedCasePairs: 59, planned: [cache], deleted: [], pressure: { considered: 0 } })
+  expect(existsSync(cache)).toBe(true)
+  const report = await pressureRun(false, { git })
+  expect(report.incomplete).toBe(true)
+  expect(deleted(report)).toEqual([cache])
+  expect(removal(report)).toMatchObject({ planned: [], deleted: [] })
+  expect(trees.every(dir => readFileSync(join(dir, 'source.txt'), 'utf8') === 'keep')).toBe(true)
+  expect(sh(project, 'worktree', 'list', '--porcelain').match(/^worktree /gm)).toHaveLength(54)
+  expect(readFileSync(join(nested, '.git/gk/config'), 'utf8')).toBe('keep')
+  expect(existsSync(join(data, 'artifact-retention/worktree-caches-last-run.json'))).toBe(false)
+  expect(existsSync(cache)).toBe(false)
+  expect(deleted(await pressureRun(false, { git }))).toEqual([])
+  inputs.rebuild()
+  expect(inputs.status()).toBe('')
+}, 60000)
+
+import { gzipSync } from 'node:zlib'
+import { proveDevelopmentPacks } from '../bin/webpack-packs.mjs'
+
+function developmentFiles(payload) {
+  const raw = webpackFixtureFiles(payload)
+  return { '0.pack.gz': gzipSync(raw['0.pack']), 'index.pack.gz': gzipSync(raw['index.pack']) }
+}
+
+function developmentCompiler(path, name = 'client-development', payload) {
+  const target = join(path, '.next/cache/webpack', name)
+  for (const [fileName, bytes] of Object.entries(developmentFiles(payload))) file(join(target, fileName), bytes)
+  return target
+}
+
+function developmentManifest(path, command = 'next dev') {
+  const packagePath = join(path, 'package.json')
+  const manifest = JSON.parse(readFileSync(packagePath, 'utf8'))
+  manifest.scripts.dev = command
+  file(packagePath, JSON.stringify(manifest))
+}
+
+function inspectDevelopment(files, budget) {
+  const entries = new Map([['', { type: 'dir' }]])
+  for (const [name, file] of Object.entries(files)) entries.set(name, { type: 'file', nlink: 1n, size: file.length })
+  return proveDevelopmentPacks({
+    entries, budget, current: () => true, requireProof: ok => { if (!ok) throw new Error('retained') },
+    *open(name) {
+      const bytes = files[name]
+      for (let start = 0; start < bytes.length; start += 7) yield bytes.subarray(start, start + 7)
+    }
+  })
+}
+
+it('accepts a complete current development index and an older index referencing a valid subset', async () => {
+  const files = developmentFiles(), raw = webpackFixtureFiles()
+  const extra = webpackFixturePack(Buffer.alloc(84_000), Buffer.from('end'))
+  files['index.pack.gz.old'] = files['index.pack.gz']
+  files['12.pack.gz'] = gzipSync(extra)
+  files['index.pack.gz'] = gzipSync(webpackFixturePack(webpackFixtureMarker, { stem: '12', size: extra.length },
+    Buffer.alloc(65_440), { stem: '0', size: raw['0.pack'].length }))
+  await inspectDevelopment(files)
+})
+
+it.each([
+  ['missing sibling', f => { delete f['0.pack.gz'] }],
+  ['unreferenced sibling', f => { f['1.pack.gz'] = f['0.pack.gz'] }],
+  ['extra file', f => { f['settings.json'] = Buffer.from('{}') }],
+  ['old index missing sibling', f => { f['index.pack.gz.old'] = gzipSync(webpackFixturePack(webpackFixtureMarker, { stem: '4', size: 19 })) }],
+  ['old index wrong size', f => { f['index.pack.gz.old'] = gzipSync(webpackFixturePack(webpackFixtureMarker, { stem: '0', size: 79_846_994 })) }],
+  ['compressed size', f => { f['index.pack.gz'] = gzipSync(webpackFixturePack(webpackFixtureMarker, { stem: '0', size: f['0.pack.gz'].length })) }],
+  ['damaged CRC', f => { f['0.pack.gz'][f['0.pack.gz'].length - 8] ^= 1 }],
+  ['old CRC', f => { f['index.pack.gz.old'] = Buffer.from(f['index.pack.gz']); f['index.pack.gz.old'][f['index.pack.gz.old'].length - 8] ^= 1 }],
+  ['missing trailer', f => { f['0.pack.gz'] = f['0.pack.gz'].subarray(0, -8) }],
+  ['trailing garbage', f => { f['0.pack.gz'] = Buffer.concat([f['0.pack.gz'], Buffer.alloc(1)]) }],
+  ['concatenated member', f => { f['0.pack.gz'] = Buffer.concat([gzipSync(Buffer.alloc(0)), f['0.pack.gz']]) }],
+  ['unknown header', f => { f['0.pack.gz'][3] = 4 }],
+  ['compressed limit', () => {}, 50],
+  ['expansion limit', f => Object.assign(f, developmentFiles(Buffer.alloc(2 ** 20))), 2048],
+  ['split secret', f => Object.assign(f, developmentFiles(Buffer.concat([Buffer.alloc(65536 - 16), Buffer.from(':_authToken=fixture')])))],
+  ['truncated pack', f => { f['0.pack.gz'] = gzipSync(Buffer.alloc(1)) }]
+])('rejects compressed development packs with %s', async (_name, mutate, budget) => {
+  const files = developmentFiles()
+  mutate(files)
+  await expect(inspectDevelopment(files, budget)).rejects.toThrow()
+})
+
+function developmentPolicy(mode = 'cache-only') {
+  const path = join(data, 'artifact-retention/worktree-caches.policy')
+  file(path, mode)
+  chmodSync(path, 0o600)
+  return path
+}
+
+it.each([
+  ['valid', '  next dev  '], ['missing lock'], ['tracked pack'], ['recent'], ['active'],
+  ['argument', 'next dev --turbo'], ['environment', 'MODE=x next dev'], ['wrapper', 'npm run serve'],
+  ['extra command', 'next dev && exit'], ['too young for ordinary retention']
+])('requires a tracked, clean and idle development project (%s)', async (kind, command) => {
+  const { path, owner } = mergedTree('example', kind === 'too young for ordinary retention' ? 13 : 25, [])
+  const target = developmentCompiler(path)
+  const server = developmentCompiler(path, 'server-development')
+  file(join(server, 'index.pack.gz.old'), gzipSync(webpackFixturePack(webpackFixtureMarker, { stem: '0', size: 79_846_994 })))
+  const settings = join(path, '.next/cache/next-devtools-config.json')
+  file(settings, '{}')
+  developmentManifest(path, command)
+  if (kind === 'missing lock') unlinkSync(join(path, 'package-lock.json'))
+  if (kind === 'active') owner.state = 'active'
+  if (kind === 'tracked pack') sh(path, 'add', '-f', join(target, '0.pack.gz'))
+  sh(path, 'add', '-u')
+  sh(path, 'commit', '-qm', 'Development project')
+  idle(path, adminOf(path))
+  if (kind === 'recent') age(join(target, '0.pack.gz'), 1)
+  developmentPolicy()
+  const report = kind === 'too young for ordinary retention' ? await pressureRun() : await runReal()
+  expect(deleted(report)).toEqual(kind === 'valid' ? [target] : [])
+  expect(existsSync(target)).toBe(kind !== 'valid')
+  expect(existsSync(join(server, 'index.pack.gz.old'))).toBe(true)
+  expect(readFileSync(settings, 'utf8')).toBe('{}')
+  expect(existsSync(join(path, 'package.json'))).toBe(true)
+}, 20_000)
+
+it.each(['replaced', 'disabled', 'expired'])('stops when a development proof is %s during streaming', async kind => {
+  const { path } = mergedTree('development', 25, [])
+  const target = developmentCompiler(path, 'edge-server-development', Buffer.from('ordinary'))
+  const pack = join(target, '0.pack.gz')
+  developmentManifest(path)
+  sh(path, 'add', '.')
+  sh(path, 'commit', '-qm', 'Development project')
+  idle(path, adminOf(path))
+  developmentPolicy()
+  const read = fs.readSync, size = lstatSync(pack).size
+  let now = NOW, replaced = false
+  const spy = vi.spyOn(fs, 'readSync').mockImplementation((...args) => {
+    const n = read(...args)
+    if (!replaced && n === size && args[1][0] === 0x1f && args[1][1] === 0x8b) {
+      replaced = true
+      if (kind === 'disabled') file(join(data, 'artifact-retention/worktree-caches.disabled'))
+      if (kind === 'expired') now += WORKTREE_CACHES.runBudgetMs
+      if (kind === 'replaced') {
+        renameSync(pack, join(home, 'original'))
+        file(pack, 'replacement')
+      }
+    }
+    return n
+  })
+  syncBuiltinESMExports()
+  try {
+    const report = await runReal({}, { now: () => now })
+    expect(replaced).toBe(true)
+    expect(deleted(report)).toEqual([])
+    expect(existsSync(join(target, 'index.pack.gz'))).toBe(true)
+    if (kind === 'replaced') expect(readFileSync(pack, 'utf8')).toBe('replacement')
+    else expect(report.incomplete).toBe(true)
+  } finally { spy.mockRestore(); syncBuiltinESMExports() }
+}, 20_000)
+
+function caseInventory() {
+  const [cache] = rankedTrees(), path = dirname(cache)
+  const alias = join(dirname(path), 'Tree-0')
+  const primary = owners.repositories[0], admin = adminOf(path)
+  const back = join(admin, 'gitdir'), pointer = join(path, '.git')
+  file(join(path, 'uv.lock'), 'version = 1\n')
+  sh(path, 'add', 'uv.lock'); sh(path, 'commit', '-qm', 'Frozen project')
+  owners.owned[0].finishedAt = NOW - 8 * DAY
+  const listing = gitRun(['worktree', 'list', '--porcelain', '-z'], primary)
+  file(back, join(alias, '.git') + '\n')
+  idle(path, primary)
+  const git = (args, cwd) => args[0] === 'worktree' && cwd === primary ? listing : gitRun(args, cwd)
+  return { path, alias, primary, admin, pointer, back, cache, git, listing }
+}
+
+it.each(['dev', 'ino', 'native', 'multi-link', 'symlink-dotdot', 'permission', 'different checkout', 'unicode'])(
+  'retains when case evidence fails on %s', async kind => {
+    const { alias, pointer, back, git, cache, path } = caseInventory()
+    const alternate = join(alias, '.git')
+    if (kind === 'multi-link') createGuardLink(pointer, join(home, 'copy'))
+    if (kind === 'symlink-dotdot') {
+      const link = join(dirname(path), 'jump')
+      symlinkSync(path, link)
+      file(back, link + '/../Tree-0/.git\n')
+    }
+    if (kind === 'different checkout') file(back, join(home, 'real-repo/.git') + '\n')
+    if (kind === 'unicode') file(back, pointer.replace('tree-0', 'trée-0') + '\n')
+    const stat = fs.lstatSync, native = fs.realpathSync.native
+    let observed = false
+    const probe = vi.spyOn(fs, 'lstatSync').mockImplementation((name, options) => {
+      const result = stat(name, options)
+      if (name === alternate && options?.bigint) {
+        observed = true
+        if (kind === 'dev' || kind === 'ino') result[kind] += 1n
+        if (kind === 'permission') throw Object.assign(new Error('Denied'), { code: 'EACCES' })
+      }
+      return result
+    })
+    const physical = vi.spyOn(fs.realpathSync, 'native').mockImplementation(name =>
+      name === alternate && kind === 'native' ? name : native(name))
+    syncBuiltinESMExports()
+    try {
+      const report = await pressureRun(false, { git })
+      if (['dev', 'ino', 'permission', 'native'].includes(kind) && existsSync(alias)) expect(observed).toBe(true)
+      expect(report.incomplete).toBe(true)
+      expect(deleted(report)).toEqual([])
+      expect(existsSync(cache)).toBe(true)
+      expect(existsSync(pointer)).toBe(true)
+    } finally {
+      physical.mockRestore(); probe.mockRestore(); syncBuiltinESMExports()
+    }
+  })
+
+it.each(['back', 'common', 'listed', 'active owner', 'duplicate', 'registered symlink', 'ordinary dot git',
+  'pointer replaced', 'added missing root', 'refresh'])(
+  'preserves registration and rechecks case evidence for %s', async (kind, context) => {
+    const { path, alias, primary, admin, back, cache, git, listing } = caseInventory()
+    if (!existsSync(alias)) return context.skip()
+    const absent = join(home, 'missing-holder')
+    if (kind === 'registered symlink') symlinkSync(path, join(home, 'linked-alias'))
+    if (kind === 'common') file(join(admin, 'commondir'), join(home, 'Real-repo/.git') + '\n')
+    if (kind === 'active owner') owners.owned.push({ path: join(alias, 'src/unknown'), taskIds: ['live'], state: 'active', finishedAt: null })
+    if (kind === 'added missing root') owners.repositories.push(absent)
+    if (kind === 'refresh') owners.owned[0].finishedAt = NOW - 13 * HOUR
+    const replace = () => {
+      renameSync(back, join(home, 'saved'))
+      file(back, join(alias, '.git') + '\n')
+    }
+    let changed = false
+    const report = await pressureRun(false, {
+      git(args, cwd) {
+        const result = git(args, cwd)
+        if (args[0] === 'worktree' && cwd === primary) {
+          if (kind === 'listed') return listing.replace(path, alias)
+          if (kind === 'registered symlink') return listing.replace(path, join(home, 'linked-alias'))
+          if (kind === 'ordinary dot git') return listing.replace(primary, join(primary, '.git'))
+          if (kind === 'duplicate') return listing + listing.slice(listing.indexOf('worktree ' + path)).replace(path, alias)
+        }
+        if (cwd === path && !changed && args[0] === 'ls-files') {
+          if (kind === 'pointer replaced') { replace(); changed = true }
+          if (kind === 'added missing root') { mkdirSync(absent); changed = true }
+        }
+        return result
+      },
+      refreshOwners: async () => {
+        if (kind === 'refresh') { replace(); changed = true }
+        return { ...structuredClone(owners), generatedAt: NOW }
+      }
+    })
+    const allowed = ['back', 'common', 'listed'].includes(kind)
+    expect(domain(report).cacheOnly).toBe(true)
+    const nativeTarget = name => join(realpathSync.native(dirname(name)), name.slice(dirname(name).length + 1))
+    expect(deleted(report).map(nativeTarget)).toEqual(allowed ? [nativeTarget(cache)] : [])
+    expect(existsSync(cache)).toBe(!allowed)
+    expect(existsSync(path)).toBe(true)
+    expect(removal(report)).toMatchObject({ planned: [], deleted: [] })
+    if (['pointer replaced', 'added missing root', 'refresh'].includes(kind)) {
+      expect(changed).toBe(true)
+      expect(report.incomplete).toBe(true)
+    }
+  })
+
+// Pinned, integrity-checked tarballs for the offline Apple Silicon fixture.
+// Keep dependencies above the linked checkout so the compiler is the sole target.
+function installDevelopmentFixture(path) {
+  const pins = [
+    ['next', '15.5.28', 'JjhLBBY1PNnuwPtcZ7t8yxVeJVYvD2Jyp633J+gRCNbzSt7N0E+xqCf6uQiff3+3qmUkwcF/ksfSsK1xsZ76Tw=='],
+    ['@next/env', '15.5.28', 'xxW5EBI8fMPuVTPBW7LL980IRbuDXlbkUAwp9DDhtb4Lnich3nJ13uYpvrX4VE74hWPf6AvHHAMmGCidcHjbfg=='],
+    ['@next/swc-darwin-arm64', '15.5.28', 'dPoQYXcfSIqx5o+TOXVXO7kONK5qbtNRDeiTfII0bT3puGIT6VF5e0QwmxNZfEZ5Zety5f3m9P/p4xqwfiLlPg=='],
+    ['@swc/helpers', '0.5.15', 'JQ5TuMi45Owi4/BIMAJBoSQoOJu12oOk/gADqlcUL9JEdHB8vyjUSsxqeNXnmXHjYKMi2WcYtezGEEhqUI/E2g=='],
+    ['caniuse-lite', '1.0.30001820', 'gfWD6MxqVCqAOwmODfZf7DchWvlrA+SRdNX7ceLfg3xRqe5ssjjpF7EgslC/0tiLiNTajdaNN/q8c/5u/7Gz8w=='],
+    ['client-only', '0.0.1', 'IV3Ou0jSMzZrd3pZ48nLkT9DA7Ag1pnPzaiQhpW7c3RbcqqzvzzVu+L8gfqMp/8IM2MQtSiqaCxrrcfu8I8rMA=='],
+    ['nanoid', '3.3.20', 'uKdg2G3GNCKQn9byYOpxbGqrT2fGO5KRt5J/8b3pok8rT6qxGWF6hxMyJiEYtAf+FVyYuD9hRaDqX5uPFYJ4ZQ=='],
+    ['picocolors', '1.1.1', 'xceH2snhtb5M9liqDsmEw56le376mTZkEX/jEb/RxNFyegNul7eNslCXP9FDj/Lcu0X8KEyMceP2ntpaHrDEVA=='],
+    ['postcss', '8.5.32', 'LJlKCCAUFKOuZxipUdYw1NzIITEsPcgyOG9LkvRJvuKj/bRzbuRY0ARXvL0pWGpsZvn8jku+LMep2eU0seHp8g=='],
+    ['react', '19.1.0', 'FS+XFBNvn3GTAWq26joslQgWNoFu08F4kl0J4CgdNKADkdSGXQyTCnKteIAJy96Br6YbpEU1LSzV5dYtjMkMDg=='],
+    ['react-dom', '19.1.0', 'Xs1hdnE+DyKgeHJeJznQmYMIBG3TKIHJJT95Q58nHLSrElKlGQqDTR2HQ9fx5CN/Gk6Vh/kupBTDLU11/nDk/g=='],
+    ['scheduler', '0.26.0', 'NlHwttCI/l5gCPR3D1nNXtWABUmBwvZpEQiD4IXSbIDq8BzLIK/7Ir5gTFSGZDUu37K5cMNp0hFtzO38sC7gWA=='],
+    ['source-map-js', '1.2.2', 'KGj/8Y43x35aZVDtt+J4mK1hoLGHULMYfSkODJNQjNDC3oW1PqPoxMwo0pLUsWM/UEGzON/NxeHywEfNXNP3Vw=='],
+    ['styled-jsx', '5.1.6', 'qSVyDTeMotdvQYoHWLNGwRFJHC+i+ZvdBRYosOFgC+Wg1vx4frN2/RG/NA7SYqqvKNLf39P2LSRA2pu6n0XYZA=='],
+    ['tslib', '2.8.1', 'oJFu94HQb+KVduSUQL7wnpmqnfmLsOA/nAh6b6EH0wCEoK0/mPeXU6c3wKDV83MkOuHPRHtSXKKU99IBazS/2w==']
+  ]
+  const manifest = { name: 'orchard', private: true, scripts: { dev: 'next dev' }, dependencies: Object.fromEntries(pins.map(([name, version]) => [name, version])) }
+  const packages = { '': manifest }
+  for (const [name, version, integrity] of pins) {
+    const resolved = 'https://registry.npmjs.org/' + name + '/-/' + name.split('/').at(-1) + '-' + version + '.tgz'
+    packages['node_modules/' + name] = { version, resolved, integrity: 'sha512-' + integrity }
+  }
+  for (const dir of [home, path]) {
+    file(join(dir, 'package.json'), JSON.stringify(manifest))
+    file(join(dir, 'package-lock.json'), JSON.stringify({ name: manifest.name, lockfileVersion: 3, packages }))
+  }
+  offlineTool('npm', ['ci', '--ignore-scripts', '--offline', '--no-fund', '--no-audit'], { cwd: home, timeout: 30_000 })
+  file(join(path, 'pages/index.js'), 'export default function Page() { return <main>Orchard fixture</main> }')
+  // Next checks npm for newer versions during startup, even with telemetry off.
+  file(join(path, 'next.config.js'), `
+    const local = global.fetch
+    global.fetch = (url, options) => String(url).startsWith('https://registry.npmjs.org/')
+      ? Promise.resolve(new Response(null, { status: 503 })) : local(url, options)
+    module.exports = {}
+  `)
+  sh(path, 'add', '.')
+  sh(path, 'commit', '-qm', 'Offline development fixture')
+}
+
+async function requestDevelopmentPage(path, target) {
+  const child = spawn(process.execPath, [join(home, 'node_modules/next/dist/bin/next'), 'dev', '-H', '127.0.0.1', '-p', '0'], {
+    cwd: path, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, CI: '1', NODE_ENV: 'development',
+      NEXT_TELEMETRY_DISABLED: '1', NEXT_IGNORE_INCORRECT_LOCKFILE: '1', NEXT_DISABLE_SWC_WASM: '1', NO_COLOR: '1' }
+  })
+  let output = '', done = false
+  const closed = new Promise(resolve => child.once('close', () => { done = true; resolve() }))
+  const collect = chunk => { output = (output + chunk).slice(-8192) }
+  child.stdout.on('data', collect)
+  child.stderr.on('data', collect)
+  const waitFor = async condition => {
+    const deadline = Date.now() + 25_000
+    while (Date.now() < deadline && !done) {
+      if (condition()) return
+      await new Promise(resolve => setTimeout(resolve, 100))
+    }
+    throw new Error('Next development fixture failed: ' + output)
+  }
+  try {
+    const local = /http:\/\/127\.0\.0\.1:[1-9]\d+/
+    await waitFor(() => local.test(output) && /Ready in/.test(output))
+    const response = await fetch(output.match(local)[0], { signal: AbortSignal.timeout(20_000) })
+    expect(response.status, output).toBe(200)
+    expect(await response.text()).toContain('Orchard fixture')
+    await waitFor(() => existsSync(join(target, 'index.pack.gz')))
+  } finally {
+    if (!done) child.kill('SIGTERM')
+    await closed
+  }
+}
+
+it('serves the same local page and regenerates a proven development compiler after cleanup', async () => {
+  const { path } = mergedTree('orchard', 25, [])
+  installDevelopmentFixture(path)
+  developmentPolicy()
+  const target = join(path, '.next/cache/webpack/client-development')
+  for (let pass = 0; pass < 2; pass++) {
+    await requestDevelopmentPage(path, target)
+    idle(path, adminOf(path))
+    const preview = await runReal({ dryRun: true })
+    expect(domain(preview).planned, JSON.stringify(domain(preview).kept)).toContain(target)
+    expect(existsSync(join(target, 'index.pack.gz'))).toBe(true)
+    if (pass === 0) {
+      expect(deleted(await runReal())).toContain(target)
+      expect(existsSync(target)).toBe(false)
+    }
+  }
+}, 200_000)
+
+it.each(['sibling', 'through alias', 'same name', 'nested worktrees', 'late sibling'])(
+  'protects a related registered tree across the four bounded failures via %s', async (kind, context) => {
+    const { path, alias, primary, cache, git } = caseInventory()
+    if (!existsSync(alias)) return context.skip()
+    const nested = join(primary, 'legacy')
+    file(join(nested, '.git/gk/config'), 'preserved')
+    const holder = join(home, 'holder'), alternate = join(home, 'holder-link')
+    mkdirSync(holder)
+    symlinkSync(holder, alternate)
+    const missing = [join(home, 'absent'), join(alternate, 'gone'), join(primary, '.worktrees', kind === 'same name' ? 'TREE-0' : 'other')]
+    owners.repositories.push(...missing)
+    if (kind === 'sibling') symlinkSync(dirname(path), missing[0] + '-worktrees')
+    if (kind === 'through alias') symlinkSync(dirname(path), join(holder, 'gone-worktrees'))
+    if (kind === 'nested worktrees') symlinkSync(dirname(path), join(nested, '.worktrees'))
+    let changed = false
+    const report = await pressureRun(false, { git(args, cwd) {
+      const result = git(args, cwd)
+      if (kind === 'late sibling' && !changed && args[0] === 'ls-files' && cwd === path) {
+        symlinkSync(dirname(path), missing[0] + '-worktrees')
+        changed = true
+      }
+      return result
+    } })
+    expect(domain(report).discoveryErrors.map(row => row.name).sort()).toEqual([...missing, nested].sort())
+    expect(domain(report).pressure.considered).toBe(0)
+    expect(report.incomplete).toBe(true)
+    expect(deleted(report)).toEqual([])
+    expect(existsSync(cache)).toBe(true)
+    expect(readFileSync(join(nested, '.git/gk/config'), 'utf8')).toBe('preserved')
+    if (kind === 'late sibling') expect(changed).toBe(true)
+  })
+
+function restrictedTree(hours = 24) {
+  const [cache] = rankedTrees(), path = dirname(cache)
+  file(join(path, 'uv.lock'), 'version = 1\n')
+  sh(path, 'add', 'uv.lock'); sh(path, 'commit', '-qm', 'Frozen inputs')
+  idle(path, adminOf(path))
+  owners.owned[0].finishedAt = NOW - hours * HOUR
+  return { path, cache, policy: developmentPolicy() }
+}
+
+it.each([
+  [11, false, false, false], [12, false, true, true], [24, false, true, false],
+  [47, true, false, false], [48, true, true, false], [168, false, true, false]
+])('limits cache-only retention at %i hours (unowned %s)', async (hours, unowned, eligible, early) => {
+  const { path, cache } = restrictedTree(hours)
+  if (unowned) { owners.owned = []; age(cache, hours) }
+  for (const dryRun of [true, false]) {
+    const report = await pressureRun(dryRun)
+    expect(report.error).toBeUndefined()
+    expect(domain(report).cacheOnly).toBe(true)
+    expect(dryRun ? domain(report).planned : deleted(report)).toEqual(eligible ? [cache] : [])
+    expect(domain(report).pressure.planned).toBe(Number(early))
+    expect(removal(report)).toMatchObject({ plannedCount: 0, deletedCount: 0 })
+    expect(existsSync(cache)).toBe(dryRun || !eligible)
+    expect(existsSync(join(path, 'src/a.py'))).toBe(true)
+  }
+})
+
+it.each([24, 168])('does not plan a restorable checkout at %i hours under host protection', async hours => {
+  const { path } = mergedTree('restorable', hours, [])
+  developmentPolicy()
+  for (const dryRun of [true, false]) {
+    const report = await pressureRun(dryRun)
+    expect(report.incomplete).toBe(false)
+    expect(removal(report)).toMatchObject({ plannedCount: 0, deletedCount: 0, merged: { considered: 0 } })
+    expect(existsSync(join(path, '.git'))).toBe(true)
+  }
+})
+
+it.each(['replace policy', 'remove policy', 'add policy', 'in use', 'dirty', 'locked', 'missing owner with bounded errors'])(
+  'retains the cache on a last-minute change (%s)', async kind => {
+    const { path, cache, policy } = restrictedTree()
+    if (kind === 'add policy') unlinkSync(policy)
+    if (kind === 'missing owner with bounded errors') { owners.owned = []; owners.repositories.push(join(home, 'missing')) }
+    let scans = 0
+    const report = await runReal({}, { scan: async () => {
+      scans++
+      if (scans === 1 && kind === 'add policy') developmentPolicy('preview')
+      if (scans === 2) {
+        if (kind === 'replace policy') { renameSync(policy, policy + '.prior'); developmentPolicy() }
+        if (kind === 'remove policy') unlinkSync(policy)
+        if (kind === 'locked') file(join(adminOf(path), 'locked'))
+        if (kind === 'dirty') file(join(path, 'src/a.py'), 'edited')
+      }
+      return { commands: [], openPaths: scans === 2 && kind === 'in use' ? [join(path, 'src/a.py')] : [] }
+    } })
+    if (kind.includes('policy') || kind.includes('errors')) expect(report.incomplete).toBe(true)
+    else expect(scans).toBeGreaterThanOrEqual(2)
+    expect(deleted(report)).toEqual([])
+    expect(existsSync(cache)).toBe(true)
+  }
+)
+
+it('rejects unproven, repeated and whole-worktree plans before report truncation', async () => {
+  const { path, cache } = restrictedTree()
+  const report = await runReal({ dryRun: true })
+  const actions = new Set([cache])
+  expect(domain(report).planned).toEqual([cache])
+  auditCacheActions(report, actions)
+  for (const extra of [join(path, '.env'), cache, path]) {
+    const changed = structuredClone(report)
+    if (extra === path) removal(changed).planned.push(extra)
+    else domain(changed).planned.push(extra)
+    expect(() => auditCacheActions(changed, actions)).toThrow()
+  }
+})
+
+it('rechecks an interrupted cache and counts each removed file only once', async () => {
+  const { path, cache } = restrictedTree()
+  file(join(cache, '3.12/b.meta.json'), JSON.stringify({ id: 'b', version_id: '1.19.1', hash: 'abc', dependencies: [] }))
+  idle(path)
+  let removed = 0
+  const first = await runReal({}, { unlink: file => {
+    if (removed++) throw new Error('interrupted')
+    unlinkSync(file)
+  } })
+  expect(first.incomplete).toBe(true)
+  expect(domain(first).failedCount).toBe(1)
+  expect(removed).toBe(2)
+  expect(deleted(first)).toEqual([])
+  idle(path)
+  const retry = await runReal()
+  expect(deleted(retry)).toEqual([cache])
+  expect((await runReal()).freedBytes).toBe(0)
+  expect(existsSync(path)).toBe(true)
+})
+
+it('rotates the eight development checks without advancing a deferred round', async () => {
+  const targets = []
+  for (let index = 0; index < 3; index++) {
+    const { path } = mergedTree('preview-' + index, 25, [])
+    developmentManifest(path)
+    sh(path, 'add', '-u'); sh(path, 'commit', '-qm', 'Development project')
+    for (const name of ['client', 'server', 'edge-server']) targets.push(developmentCompiler(path, name + '-development'))
+    idle(path, adminOf(path))
+  }
+  developmentPolicy('preview')
+  const seen = new Set()
+  for (const now of [NOW, NOW + 1800000]) {
+    owners.generatedAt = now - 1
+    const report = await runReal({ dryRun: true }, { now: () => now })
+    expect(report.incomplete).toBe(true)
+    expect(domain(report)).toMatchObject({ deferred: 1, plannedCount: 8 })
+    for (const path of domain(report).planned) seen.add(path)
+  }
+  expect(seen).toEqual(new Set(targets))
+}, 30000)
+
+it.each(['hard link', 'oversize', 'directory', 'public', 'unreadable', 'invalid marker', 'disabled'])(
+  'blocks both passes before scanning an unsafe host policy (%s)', async kind => {
+    const policy = developmentPolicy()
+    if (kind === 'hard link') createGuardLink(policy, join(home, 'policy-alias'))
+    if (kind === 'oversize') file(policy, 'x'.repeat(33))
+    if (kind === 'directory') { unlinkSync(policy); mkdirSync(policy) }
+    if (kind === 'public') chmodSync(policy, 0o644)
+    if (kind === 'unreadable') chmodSync(policy, 0)
+    if (kind === 'invalid marker') { file(policy + '-required', '1'); chmodSync(policy + '-required', 0o600) }
+    if (kind === 'disabled') file(join(dirname(policy), 'worktree-caches.disabled'), '')
+    for (const dryRun of [true, false]) {
+      const report = await pressureRun(dryRun)
+      expect(report.disabled).toBe(true)
+      expect(deps.scan).not.toHaveBeenCalled()
+      expect(existsSync(policy)).toBe(true)
+    }
+  }
+)
+
+it.each([12, 24])('revalidates a policy at guarded removal after %i hours', async hours => {
+  const { cache, policy } = restrictedTree(hours)
+  const removeEntry = vi.fn((path, unlink, guard) => {
+    renameSync(policy, policy + '.saved')
+    developmentPolicy('preview')
+    return removeInspected(path, unlink, guard)
+  })
+  const report = await pressureRun(false, { removeEntry })
+  expect(removeEntry).toHaveBeenCalledTimes(1)
+  expect(report.incomplete).toBe(true)
+  expect(report.freedBytes).toBe(0)
+  expect(deleted(report)).toEqual([])
+  expect(existsSync(join(cache, '3.12/a.meta.json'))).toBe(true)
+})

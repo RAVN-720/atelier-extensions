@@ -26,6 +26,44 @@ Build the bundled entry with `npm run build`. The integration tests use the Atel
 ATELIER_CORE_ROOT="$HOME/atelier" node "$HOME/atelier/node_modules/vitest/vitest.mjs" run --config packages/atelier-worktree-caches/vitest.config.mjs
 ```
 
+## 1.5.1 如何限制主機只回收快取
+
+**要保留所有工作目錄，請先暫停回收，再設定預覽。** 以下檔案都放在主機資料目錄的 `artifact-retention/`。主機設定優先於下方的一般與提前回收規則。
+
+工作主機預設資料目錄是 `~/.atelier-worker/host-data`。若執行帳號或資料目錄有覆寫，先依執行中主機的設定確認位置。必須使用主機執行帳號。政策由外掛 1.5.1 的執行檔判讀，單看核心版本無法確認支援。
+
+1. 先確認原有停用狀態。用 `worktree-caches.disabled` 暫停兩種回收，等正在執行的舊版結束。可用 `lsof worktree-caches.lock.sqlite` 在回收目錄查是否仍有使用者，切勿移除鎖檔。保留他人設定的限制。有衝突就維持暫停。
+2. 先放空白的 `worktree-caches.policy-required`，再放內容為 `preview` 的 `worktree-caches.policy`。兩者都是目前使用者擁有、權限 0600 的獨立普通檔。更新時在同目錄準備新檔再原子替換。值後可加一個換行。設定遺失但保護檔仍在、格式不明、檔案有連結或讀取失敗，兩種回收都會停用。執行中換檔也會中止該輪。
+3. 確認主機已載入支援設定的版本及隨附腳本，再核對並只解除自己建立的暫停檔。用下方協調端的 `dryRun` 呼叫預覽。`preview` 會拒絕實際移除。核對主機紀錄的時間、可用量和規劃數，應有唯一一筆 `dryRun=true`、`cacheOnly=true`、`evidence=complete`，規劃及移除的工作目錄與實刪快取均為零。紀錄包含 `matchedCasePairs` 和最多四個錯誤路徑摘要。證據完整仍可能有已界定範圍的登記問題，須逐筆確認。未能確認就維持預覽。
+4. 通過後把政策換成 `cache-only`，保留空白保護檔。等下一次既有喚醒，依同輪紀錄和報表核對結果。兩種模式都禁止規劃或移除整個工作目錄，包括已閒置七天的目錄。若只需暫停提前回收，使用 `worktree-pressure.disabled`。
+
+重新安裝、重建資料目錄或回退前先暫停兩種回收。舊版不認得政策。回退要用更高版號發布修正，確認支援限制並恢復兩個檔案後才能解除暫停。只有在暫停期間另行確認可恢復整個工作目錄移除權限，才可撤除兩個設定檔。兩檔都不存在時主機使用原規則。
+
+### 如何核對安裝與預覽
+
+主線合併後等待 `dist` 工作成功及主機自動更新。解除暫停前，在 `~/.atelier-worker/host/host-agent.log` 找最後一次 `[extensions] loaded atelier-worktree-caches`，確認為預期版本。進入資料目錄的 `extensions/atelier-worktree-caches/`，核對 `package.json` 版本，並將 `shasum -a 256 index.cjs bin/*.mjs` 與對應發版的同名檔比對。應包含入口、worktree-caches、worktree-lock、worktree-owners、webpack-packs 和 retention-primitives。未更新或不符時維持暫停，查主機的更新與載入紀錄。
+
+在協調端先以 `workerHosts.list` 取得目標主機代號。將下例的 `example-worker` 換成該代號，記下請求起訖時間。
+
+```sh
+curl -fsS "$ATELIER_URL/call" -H 'content-type: application/json' -H 'x-atelier-agent-run: 1' \
+  -d '{"path":"diskCleanup.pruneWorktreeCaches","input":{"workerId":"example-worker","dryRun":true}}'
+```
+
+在上述主機日誌篩選這段時間的 `[worktree-caches]`。將回應的 `planned`、`availableBefore`、`availableAfter` 對照日誌的 `plannedCaches` 與 `available` 前後兩值。預覽不另存報表。若 `scan` 有阻擋原因，僅接受事先逐筆界定的 `discovery` 問題。將本機已知錯誤路徑的家目錄前綴換成 `~`，保留大小寫，以 UTF-8、不加換行計算 SHA-256 前 16 個十六進位字元，逐項核對 `errorDigests` 和錯誤總數。超過四筆或缺證據都維持預覽。若出現工作目錄移除計畫，立即暫停兩種回收並查明原因。
+
+可用空間超過 10% 或有已界定的登記問題時，預覽僅能驗證一般回收。提前回收仍須遵守下方觸發條件，只允許已驗證的三類根快取與正式建置的 webpack 編譯器目錄。無論哪一輪，限快取時下方整個工作目錄移除規則一律不適用。
+
+### 哪些項目可以回收
+
+Git 登記只有 ASCII 字母大小寫不同時，掃描器逐層核對裝置、inode 和原生實體路徑，重驗指標及反向指標。只要有一組靠此證據通過，整輪即使沒有主機設定也只處理快取。無法界定影響範圍就停止。已界定的衝突仍保護相關工作群組，只允許有明確已結束歸屬的獨立一般快取，不更新成功時間。
+
+限快取的一般回收從最後一次完成、來源、Git 和快取活動中最晚的時間起算，至少等 24 小時。完整清單中確認無主且單獨的目錄要等 48 小時。同組必須閒置、乾淨、無鎖且沒有人使用。只處理通過內容與專案鎖檔檢查的根目錄 `node_modules`、`.venv`、`.mypy_cache` 及下列開發快取。移除後沒有備份，由專案下次安裝、建置或開發重建。
+
+只有受 Git 追蹤且版本相符的 npm 清單和鎖檔、開發指令恰為 `next dev`，才檢查 `.next/cache/webpack/` 下的 `client-development`、`server-development`、`edge-server-development`。掃描器不執行專案指令。每輪最多深查八個目錄，每半小時輪換起點，壓縮與解壓各限每目標 4 GiB。現行索引必須涵蓋全部編號檔。舊索引若指向長度已變的檔案，或檔案損壞、夾雜其他內容，就保留該編譯器目錄。上層目錄和設定均保留。開發快取不進提前回收。
+
+重建測試需要 Apple Silicon、離線 npm 快取內的 Next.js 15.5.28 與測試鎖定的相依套件。測試在臨時專案啟動兩次開發伺服器，分別在回收前後請求同一頁並確認快取通過檢查。
+
 ## What version 1.5.0 protects
 
 Before planning or deleting a cache or a whole worktree, the runner checks other worktrees with the same job name in the same project. It matches Git registrations, submodule checkouts and the project's on-disk layouts. A peer can block deletion but cannot supply ownership. The report uses `sibling-veto` for a group with an active, locked, excluded, dirty, busy, unowned or unverifiable peer. Unrelated projects can reuse the same name.
