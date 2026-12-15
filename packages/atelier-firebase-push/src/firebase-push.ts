@@ -10,6 +10,8 @@ interface MobileNotificationTarget {
   routineId?: string
   workspace?: string
   endpoint?: string
+  memberId?: string
+  deviceId?: string
 }
 
 export function mobilePushConfigured() {
@@ -18,7 +20,7 @@ export function mobilePushConfigured() {
 }
 export function pushMessage(token: string, target: MobileNotificationTarget, body: string, title = 'Atelier'): Message {
   const data: Record<string, string> = {}
-  for (const key of ['taskId', 'conversationId', 'interactionId', 'interactionAuthority', 'notice', 'ownerId', 'routineId', 'workspace', 'endpoint'] as const) {
+  for (const key of ['taskId', 'conversationId', 'interactionId', 'interactionAuthority', 'notice', 'ownerId', 'routineId', 'workspace', 'endpoint', 'memberId', 'deviceId'] as const) {
     if (target[key]) data[key] = target[key]!
   }
   return { token, data, notification: { title, body }, apns: {
