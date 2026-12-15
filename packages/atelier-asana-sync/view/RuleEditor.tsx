@@ -3,11 +3,11 @@ import { Pressable } from '../../../view-ui/Controls'
 import { Switch } from '../../../view-ui/Switch'
 import { List, ListItem } from '../../../view-ui/Layout'
 import { Dialog } from '../../../view-ui/Overlay'
-import { SelectField } from '../../../view-ui/SelectField'
-import { ArrowLeftRight, ListFilter, ScanSearch, Workflow } from 'lucide-react'
+import { InlineName, PropertyBar, PropertySelect } from '../../../view-ui/Properties'
+import { ArrowLeftRight, Building2, CircleUser, Folder, FolderInput, ListChecks, ListFilter, ScanSearch, Users, Workflow } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { Account, Choice, Options, Preview, Rule } from './contracts'
-import { MultiField, Picker } from './Picker'
+import { Picker } from './Picker'
 import { ALL, ALL_LABEL, assigneeText, directionText, limits, missingChoice, routeText, statusText, withDraft, workspaceWide } from './rule-model'
 import { message, type AsanaSync } from './useAsanaSync'
 
@@ -44,13 +44,11 @@ export function Toggle({ label, on, onText, offText, disabled, onChange }: { lab
   </Switch>
 }
 
-type Open = 'assignees' | 'status' | 'workflows' | null
-
 export function RuleEditor({ sync, accounts, saved, draft, isNew, dirty, title, notice, onChange }: {
   sync: AsanaSync; accounts: Account[]; saved: Rule[]; draft: Rule; isNew: boolean; dirty: boolean; title: string; notice?: ReactNode
   onChange: (rule: Rule) => void
 }) {
-  const [open, setOpen] = useState<Open>(null)
+  const [portal, setPortal] = useState<HTMLDivElement | null>(null)
   const [note, setNote] = useState<string | null>(null)
   const [justSaved, setJustSaved] = useState(false)
   const [preview, setPreview] = useState<{ result: Preview | null; error: string | null; rules: Rule[]; index: number } | null>(null)
@@ -91,6 +89,11 @@ export function RuleEditor({ sync, accounts, saved, draft, isNew, dirty, title, 
   const atelierChoices = draft.atelierProjectId && !atelierProjects.some(row => row.id === draft.atelierProjectId)
     ? [...atelierProjects, { id: draft.atelierProjectId, name: draft.labels.atelierProject ?? '未知' }] : atelierProjects
 
+  // The host replaces the complete rule set. Renaming must never activate a pending policy change.
+  const rename = (name: string) => {
+    edit({ name })
+    if (!isNew && !dirty && !busy) void sync.write('saveRules', { rules: withDraft(saved, { ...draft, name }) })
+  }
   const save = async () => {
     if (busy) return
     const missing = missingChoice(draft, saved)
@@ -140,73 +143,65 @@ export function RuleEditor({ sync, accounts, saved, draft, isNew, dirty, title, 
   </div>
 
   const wide = workspaceWide(draft, saved)
-  return <div className="editor">
+  return <div className="editor" ref={setPortal}>
     {notice}
     <div className="edit-head">
-      <h2>{isNew ? '新增規則' : title}</h2>
+      <h2 aria-label={isNew ? '新增規則' : title}>
+        <InlineName name="規則名稱" value={isNew && !draft.name && !draft.labels.project ? '新增規則' : title} onCommit={rename} maxLength={80} disabled={lock}/>
+      </h2>
       <Toggle label="啟用這條規則" on={draft.enabled} onText="已啟用" offText="已暫停" onChange={enabled => edit({ enabled })}/>
     </div>
 
     <section className="form-section" aria-labelledby="as-match">
       <h3 className="form-title" id="as-match"><ListFilter aria-hidden="true"/>匯入條件</h3>
-      {(accounts.length > 1 || workspaces.length > 1) && <div className="fields two">
-        {accounts.length > 1 && <SelectField label="Asana 帳號" value={draft.accountId}
+      <PropertyBar name="Asana 匯入條件">
+        {accounts.length > 1 && <PropertySelect name="Asana 帳號" Icon={CircleUser} value={draft.accountId}
           options={accounts.map(row => ({ value: row.id, label: row.name ?? row.email ?? 'Asana 帳號' }))}
           onChange={accountId => {
             const next = accounts.find(row => row.id === accountId)
             edit({ accountId, workspaceGid: next?.workspaces?.[0]?.gid ?? '', projectGid: null, assigneeGids: [], sectionGids: [],
               labels: { ...draft.labels, project: null, assignees: {}, sections: {} } })
           }}/>}
-        {workspaces.length > 1 && <SelectField label="Asana 工作區" value={draft.workspaceGid}
+        {workspaces.length > 1 && <PropertySelect name="Asana 工作區" Icon={Building2} value={draft.workspaceGid}
           options={workspaces.map(row => ({ value: row.gid, label: row.name ?? '工作區' }))}
           onChange={workspaceGid => edit({ workspaceGid, projectGid: null, assigneeGids: [], sectionGids: [], labels: { ...draft.labels, project: null, assignees: {}, sections: {} } })}/>}
-      </div>}
-      <div className="fields">
-        <SelectField label="Asana 專案" value={draft.projectGid ?? ''} isDisabled={!draft.accountId} placeholder="請選擇"
+
+        <PropertySelect name="Asana 專案" Icon={Folder} value={draft.projectGid ?? ''} isDisabled={!draft.accountId} placeholder="Asana 專案"
           options={[...(wide ? [{ value: '', label: '整個工作區' }] : []), ...projectChoices.map(row => ({ value: row.gid, label: row.name }))]}
           onChange={projectGid => {
             const project = projectChoices.find(row => row.gid === projectGid)
             edit({ projectGid: projectGid || null, sectionGids: [], labels: { ...draft.labels, project: project?.name ?? null, sections: {} } })
           }}/>
-        <MultiField label="指派給" values={draft.assigneeGids.map(id => draft.labels.assignees[id] ?? '未知')} open={open === 'assignees'}
-          disabled={!draft.workspaceGid} onOpen={() => setOpen(open === 'assignees' ? null : 'assignees')}/>
-        <MultiField label="Asana 狀態" values={draft.statusMode === 'all' ? [ALL_LABEL] : draft.sectionGids.map(id => draft.labels.sections[id] ?? '未知')}
-          open={open === 'status'} disabled={!draft.projectGid} onOpen={() => setOpen(open === 'status' ? null : 'status')}/>
-      </div>
+        <Picker Icon={Users} portal={portal} disabled={!draft.workspaceGid} title="指派給" note="任務指派給任一位選取的人即符合。" choices={userChoices} selected={draft.assigneeGids}
+          max={limits.assignees} loading={asana.loading} onApply={ids => {
+            edit({ assigneeGids: ids, labels: { ...draft.labels, assignees: labelsFor(ids, users.map(user => ({ id: user.gid, name: user.name })), draft.labels.assignees) } })
+          }}/>
+        <Picker Icon={ListChecks} portal={portal} disabled={!draft.projectGid} title="Asana 狀態" note="選取全部狀態，或指定一個以上的狀態。" choices={statusChoices}
+          selected={draft.statusMode === 'all' ? [ALL] : draft.sectionGids} max={limits.sections} exclusive={ALL} loading={asana.loading}
+          onApply={ids => {
+            if (ids.includes(ALL)) edit({ statusMode: 'all', sectionGids: [], labels: { ...draft.labels, sections: {} } })
+            else edit({ statusMode: 'sections', sectionGids: ids, labels: { ...draft.labels, sections: labelsFor(ids, statusChoices, draft.labels.sections) } })
+          }}/>
+      </PropertyBar>
       {asana.error && <OptionsError text={asana.error} onRetry={asana.retry}/>}
-      {open === 'assignees' && <Picker title="指派給" note="任務指派給任一位選取的人即符合。" choices={userChoices} selected={draft.assigneeGids}
-        max={limits.assignees} loading={asana.loading} onCancel={() => setOpen(null)} onApply={ids => {
-          setOpen(null)
-          edit({ assigneeGids: ids, labels: { ...draft.labels, assignees: labelsFor(ids, users.map(user => ({ id: user.gid, name: user.name })), draft.labels.assignees) } })
-        }}/>}
-      {open === 'status' && <Picker title="Asana 狀態" note="選取全部狀態，或指定一個以上的狀態。" choices={statusChoices}
-        selected={draft.statusMode === 'all' ? [ALL] : draft.sectionGids} max={limits.sections} exclusive={ALL} loading={asana.loading}
-        onCancel={() => setOpen(null)} onApply={ids => {
-          setOpen(null)
-          if (ids.includes(ALL)) edit({ statusMode: 'all', sectionGids: [], labels: { ...draft.labels, sections: {} } })
-          else edit({ statusMode: 'sections', sectionGids: ids, labels: { ...draft.labels, sections: labelsFor(ids, statusChoices, draft.labels.sections) } })
-        }}/>}
     </section>
 
     <section className="form-section" aria-labelledby="as-target">
       <h3 className="form-title" id="as-target"><Workflow aria-hidden="true"/>在 Atelier 建立任務</h3>
-      <div className="fields two">
-        <SelectField label="Atelier 專案" value={draft.atelierProjectId} placeholder="請選擇"
+      <PropertyBar name="Atelier 任務">
+        <PropertySelect name="Atelier 專案" Icon={FolderInput} value={draft.atelierProjectId} placeholder="Atelier 專案"
           options={atelierChoices.map(row => ({ value: row.id, label: row.name }))}
           onChange={atelierProjectId => {
             const project = atelierChoices.find(row => row.id === atelierProjectId)
             edit({ atelierProjectId, workflowIds: [], labels: { ...draft.labels, atelierProject: project?.name ?? null, workflows: {} } })
           }}/>
-        <MultiField label="工作流程" values={workflowNames} open={open === 'workflows'}
-          disabled={!draft.atelierProjectId} onOpen={() => setOpen(open === 'workflows' ? null : 'workflows')}/>
-      </div>
+        <Picker Icon={Workflow} portal={portal} disabled={!draft.atelierProjectId} title="工作流程" note="選一個就直接使用。選多個時，Jev 會為每張任務選一個。可選流程的第一步由 Codex 或 Claude 執行。"
+          choices={workflowChoices} selected={draft.workflowIds} max={limits.workflows} loading={atelier.loading}
+          onApply={ids => {
+            edit({ workflowIds: ids, labels: { ...draft.labels, workflows: labelsFor(ids, workflowChoices, draft.labels.workflows) } })
+          }}/>
+      </PropertyBar>
       {atelier.error && <OptionsError text={atelier.error} onRetry={atelier.retry}/>}
-      {open === 'workflows' && <Picker title="工作流程" note="選一個就直接使用。選多個時，Jev 會為每張任務選一個。可選流程的第一步由 Codex 或 Claude 執行。"
-        choices={workflowChoices} selected={draft.workflowIds} max={limits.workflows} loading={atelier.loading}
-        onCancel={() => setOpen(null)} onApply={ids => {
-          setOpen(null)
-          edit({ workflowIds: ids, labels: { ...draft.labels, workflows: labelsFor(ids, workflowChoices, draft.labels.workflows) } })
-        }}/>}
       {draft.atelierProjectId && <p className="hint">{unavailable ? '請取消勾選無法使用的流程，並選擇至少一個可用流程。' : routeText(workflowNames)}</p>}
     </section>
 

@@ -144,5 +144,6 @@ html[data-ui-style='clay'][data-theme='dark'] .set-plate { --ink-3: oklch(68% .0
 .set-phone-detail .set-swatches { --sw: 44px; }
 .set-connected { display: flex; flex-direction: column; gap: 16px; margin: 0; }
 .set-connected .set-foot-note { text-align: start; }
-.set-number { --set-field: 56px; }
+.quota-properties { display: grid; gap: 20px; min-width: 0; color: var(--ink); }
+.quota-properties .section-label { margin: 0; font-size: var(--text-md); }
 .set-layer-host:empty { display: none; }

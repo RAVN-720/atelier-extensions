@@ -1,7 +1,7 @@
 import { Pressable, Button } from '../../../view-ui/Controls'
 import { EmptyState, SettingRow } from '../../../view-ui/Layout'
-import { SelectField } from '../../../view-ui/SelectField'
-import { ChevronRight } from 'lucide-react'
+import { PropertyBar, PropertySelect } from '../../../view-ui/Properties'
+import { ChevronRight, HardDrive } from 'lucide-react'
 import type { ViewBridge } from './bridge'
 import type { DiskCleanupRecord } from './contracts'
 import { LoadingSkeleton } from './LoadingSkeleton'
@@ -24,9 +24,9 @@ export function DiskCleanupSettings({ view }: { view: ViewBridge }) {
   return <section className="disk-cleanup" aria-label="磁碟清理設定" aria-busy={!status && !readError} inert={!active || undefined}>
     {status?.available === false && <p className="page-subtitle">請先在主機啟用磁碟清理擴充。</p>}
     {status && status.available !== false && <>
-      <SelectField label="自動清理" value={status.enabled ? 'on' : 'off'} isDisabled={lockedLook || uncertain}
+      <PropertyBar name="磁碟清理"><PropertySelect name="自動清理" Icon={HardDrive} prefix="自動清理" value={status.enabled ? 'on' : 'off'} isDisabled={lockedLook || uncertain}
         options={[{ value: 'on', label: '開啟' }, { value: 'off', label: '關閉' }]}
-        onChange={value => { if (!writing && !uncertain) void settings.save(value === 'on') }}/>
+        onChange={value => { if (!writing && !uncertain) void settings.save(value === 'on') }}/></PropertyBar>
       <p className="page-subtitle">{status.lastSample
         ? `目前使用率 ${Math.round(status.lastSample.usedPercent)}%，剩 ${(status.lastSample.availableBytes / 1e9).toFixed(1)} GB · ${date(status.lastSample.at)} 量測`
         : '尚未量測'}</p>

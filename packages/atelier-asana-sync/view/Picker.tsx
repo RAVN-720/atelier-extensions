@@ -1,37 +1,28 @@
 import { LoadingSkeleton } from '../../../view-ui/LoadingSkeleton'
 import { EmptyState } from '../../../view-ui/Layout'
 import { Pressable, Input, Checkbox } from '../../../view-ui/Controls'
-import { Dialog } from '../../../view-ui/Overlay'
-import { ChevronDown } from 'lucide-react'
-import { useId, useState } from 'react'
+import { PopoverSegment } from '../../../view-ui/Properties'
+import type { LucideIcon } from 'lucide-react'
+import { useState } from 'react'
 import type { Choice } from './contracts'
 
-/** The closed field: the first two choices as chips, then a count of the rest. */
-export function MultiField({ label, values, open, disabled, onOpen }: { label: string; values: string[]; open: boolean; disabled?: boolean; onOpen: () => void }) {
-  const id = useId()
-  return <div className="multi-field">
-    <span id={`${id}-label`}>{label}</span>
-    <Pressable type="button" className="multi-btn" aria-haspopup="dialog" aria-expanded={open} aria-labelledby={`${id}-label ${id}-values`} disabled={disabled} onClick={onOpen}>
-      <span className="tokens" id={`${id}-values`}>
-        {values.slice(0, 2).map((value, index) => <span className="token" key={index}>{value}</span>)}
-        {values.length > 2 && <span className="more">+{values.length - 2}</span>}
-        {!values.length && <span className="placeholder">請選擇</span>}
-      </span>
-      <ChevronDown aria-hidden="true"/>
-    </Pressable>
-  </div>
+type PickerProps = {
+  title: string; note: string; choices: Choice[]; selected: string[]; max: number; exclusive?: string; loading?: boolean
+  onApply: (values: string[]) => void
 }
 
-/**
- * Picks several choices in place, under the fields: the view's frame grows
- * with its content, so a floating dialog would be clipped. `exclusive` is a
- * choice that clears the others and is cleared by them.
- */
-export function Picker({ title, note, choices, selected, max, exclusive, loading, onApply, onCancel }: {
-  title: string; note: string; choices: Choice[]; selected: string[]; max: number; exclusive?: string; loading?: boolean
-  onApply: (values: string[]) => void; onCancel: () => void
+/** Treat the selected set as one property; don't expose intermediate invalid sets. */
+export function Picker({ Icon, disabled, portal, ...props }: PickerProps & {
+  Icon: LucideIcon; disabled?: boolean; portal: HTMLElement | null
 }) {
-  const id = useId()
+  const names = props.selected.map(id => props.choices.find(choice => choice.id === id)?.name ?? '未知')
+  const value = names.length > 1 ? names[0] + ' +' + (names.length - 1) : names[0] ?? props.title
+  return <PopoverSegment name={props.title} value={value} Icon={Icon} portal={portal} disabled={disabled}>
+    {close => <Choices {...props} onCancel={close} onApply={ids => { props.onApply(ids); close() }}/>}
+  </PopoverSegment>
+}
+
+function Choices({ title, note, choices, selected, max, exclusive, loading, onApply, onCancel }: PickerProps & { onCancel: () => void }) {
   const [values, setValues] = useState(selected)
   const [query, setQuery] = useState('')
   const needle = query.trim().toLowerCase()
@@ -45,8 +36,8 @@ export function Picker({ title, note, choices, selected, max, exclusive, loading
   }
   const count = !values.length ? '請至少選一項' : exclusive && values.includes(exclusive) ? choices.find(row => row.id === exclusive)?.name
     : values.length > max ? `最多 ${max} 項，已選 ${values.length} 項` : `已選 ${values.length} 項`
-  return <Dialog className="picker" aria-labelledby={`${id}-title`} onEscape={onCancel}>
-    <h3 id={`${id}-title`}>{title}</h3>
+  return <div className="picker">
+    <h3>{title}</h3>
     <p className="hint">{note}</p>
     <Input type="search" className="choice-search" aria-label="搜尋選項" placeholder={`搜尋${title}`} value={query} autoFocus onChange={event => setQuery(event.currentTarget.value)}/>
     <div className="check-options">
@@ -61,5 +52,5 @@ export function Picker({ title, note, choices, selected, max, exclusive, loading
       <Pressable type="button" className="as-btn" onClick={onCancel}>取消</Pressable>
       <Pressable type="button" className="as-btn primary" disabled={!values.length || values.length > max} onClick={() => onApply(values)}>套用</Pressable>
     </div>
-  </Dialog>
+  </div>
 }

@@ -1,7 +1,8 @@
 import { Pressable, Checkbox } from '../../../../view-ui/Controls'
+import { PropertyBar, PropertySelect } from '../../../../view-ui/Properties'
 import { EmptyState, PageHeader } from '../../../../view-ui/Layout'
 import { useState, type ReactNode } from 'react'
-import { Plus } from 'lucide-react'
+import { Clock3, Plus } from 'lucide-react'
 import type { FragmentItem, PlanningDraft } from '../../src/shared/contracts/timebox'
 import { LoadingSkeleton } from '../controls/LoadingSkeleton'
 import { SelectField } from '../controls/SelectField'
@@ -119,8 +120,10 @@ function PlanningBody({ client, draft, edits, setEdits, commands, at, headerEnd,
             <span className="tb-row-meta">{focusReason(item)}{item.selected && out.has(item.id) && <span className="tb-stale" data-tone="light">排不進</span>}</span>
             {item.estimateNote && <span className="tb-row-note">{item.estimateNote}</span>}
           </label>
-          <SelectField className="tb-estimate" size="compact" aria-label={`${item.title} 的預估時間`} portalContainer={portalContainer}
-            value={String(item.estimateMinutes)} options={estimateOptions(item.estimateMinutes)} onChange={value => setFocus(item.id, { estimateMinutes: Number(value) })}/>
+          <PropertyBar name="預估時間">
+            <PropertySelect Icon={Clock3} name={`${item.title} 的預估時間`} portalContainer={portalContainer}
+              value={String(item.estimateMinutes)} options={estimateOptions(item.estimateMinutes)} onChange={value => setFocus(item.id, { estimateMinutes: Number(value) })}/>
+          </PropertyBar>
         </div>
       })}
       {adding && <form className="tb-row tb-add-row" onSubmit={event => { event.preventDefault(); add() }}>
