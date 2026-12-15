@@ -421,8 +421,7 @@
 .cv-edit-actions { display: flex; gap: 8px 12px; align-items: center; flex-wrap: wrap; }
 .cv-edit-actions > span { flex: 1; min-width: 92px; }
 .cv-comparison { padding-top: 12px; }
-.cv-comparison label { display: flex; align-items: center; gap: 12px; }
-.cv-comparison select { max-width: 100%; background: var(--trv-plate); color: var(--trv-ink); border: 1px solid var(--trv-edge); border-radius: var(--r-md); padding: 6px; }
+.cv-comparison .cv-edit-actions > span { text-align: center; }
 .cv-compare-pages { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 .cv-compare-pages section { min-width: 0; }
 .cv-compare-pages h3, .cv-compare-pages h4 { color: var(--trv-ink); }

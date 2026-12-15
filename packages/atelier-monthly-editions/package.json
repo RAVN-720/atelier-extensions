@@ -1,6 +1,6 @@
 {
   "name": "atelier-monthly-editions",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "private": true,
   "main": "./dist/index.cjs",
   "engines": {
@@ -30,7 +30,8 @@
   ],
   "scripts": {
     "build": "esbuild src/index.ts --bundle --platform=node --format=cjs --target=node22 --preserve-symlinks --outfile=dist/index.cjs && npm run build:view",
-    "build:view": "esbuild view/index.tsx --bundle --platform=browser --format=iife --target=safari15 --jsx=automatic --preserve-symlinks --outfile=dist/view.js"
+    "build:view": "esbuild view/index.tsx --bundle --platform=browser --format=iife --target=safari15 --jsx=automatic --preserve-symlinks --minify --legal-comments=eof --outfile=dist/view.js",
+    "test": "vitest run --environment jsdom"
   },
   "devDependencies": {
     "@testing-library/dom": "^10.4.1",
@@ -39,6 +40,7 @@
     "jsdom": "^26.1.0",
     "react": "19.2.8",
     "react-dom": "19.2.8",
-    "vitest": "^4.1.11"
+    "vitest": "^4.1.11",
+    "@testing-library/user-event": "^14.6.1"
   }
 }

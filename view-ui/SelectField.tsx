@@ -1,3 +1,4 @@
+import "./select.css"
 import type { ReactNode } from 'react'
 import { Check, ChevronDown } from 'lucide-react'
 import {
@@ -72,7 +73,7 @@ export function SelectField({
   const selectedKey = value === '' ? (hasEmptyOption ? EMPTY_KEY : null) : value
 
   return (
-    <Select
+    <Select data-part="select"
       className={fieldClassName(className)}
       data-size={size}
       data-variant={variant}
@@ -93,7 +94,7 @@ export function SelectField({
         <ChevronDown className="atelier-select-chevron" size={14} aria-hidden="true" />
       </Button>
       <FieldMessages description={description} errorMessage={errorMessage} />
-      <Popover UNSTABLE_portalContainer={portalContainer} className="atelier-popover" placement={placement} maxHeight={maxHeight}>
+      <Popover UNSTABLE_portalContainer={portalContainer} className="atelier-popover atelier-select-popup" placement={placement} maxHeight={maxHeight}>
         <ListBox className="atelier-listbox" items={items}>
           {(option) => (
             <ListBoxItem

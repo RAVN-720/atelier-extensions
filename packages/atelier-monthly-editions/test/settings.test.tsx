@@ -1,0 +1,32 @@
+import React from "react"
+import { expect, it, vi } from 'vitest'
+import { screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import '../../../view-ui/test-setup'
+
+it('keeps a month or resumes the calendar through the shared listboxes', async () => {
+  vi.stubGlobal('React', React)
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+  document.body.innerHTML = '<div id="root"></div>'
+  const emit = vi.fn()
+  vi.stubGlobal('atelierView', { emit, onState: (receive: Function) => {
+    receive({ params: { appearanceMonth: '10', appearancePinned: '10' } })
+    return () => {}
+  } })
+  const user = userEvent.setup()
+  await import('../view/index')
+  await screen.findByText('11 月 · 墨林', { selector: 'h2' })
+  const trigger = screen.getByRole('button', { name: /外觀更新/ })
+  await user.click(trigger)
+  expect(screen.getByRole('option', { name: '保留目前外觀' }).getAttribute('aria-selected')).toBe('true')
+  await user.keyboard('{Escape}')
+  expect(emit).not.toHaveBeenCalled()
+  await user.click(trigger)
+  await user.click(screen.getByRole('option', { name: '每月自動更換' }))
+  expect(emit).toHaveBeenCalledWith('selectAppearance', null)
+  await user.click(screen.getByRole('button', { name: /選擇月份/ }))
+  expect(screen.getAllByRole('option')).toHaveLength(12)
+  await user.keyboard('{Home}{Enter}')
+  expect(emit).toHaveBeenLastCalledWith('selectAppearance', 0)
+  vi.unstubAllGlobals()
+})

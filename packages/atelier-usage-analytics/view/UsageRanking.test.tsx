@@ -52,9 +52,9 @@ it('filters kind locally and window and account on the host', async () => {
   expect(within(panel).getByText('Discord 搬遷')).toBeInTheDocument()
   fireEvent.click(within(panel).getByRole('button', { name: '24 小時' }))
   await waitFor(() => expect(call).toHaveBeenCalledWith('system.usageRanking', { days: 1 }))
-  const account = within(panel).getByRole('combobox', { name: '帳號' })
-  expect(within(account).getByRole('option', { name: 'Former account' })).toBeInTheDocument()
-  fireEvent.change(account, { target: { value: 'codex2' } })
+  fireEvent.click(within(panel).getByRole('button', { name: /帳號/ }))
+  expect(await screen.findByRole('option', { name: 'Former account' })).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('option', { name: 'Codex Main' }))
   await waitFor(() => expect(call).toHaveBeenCalledWith('system.usageRanking', { days: 1, account: 'codex2' }))
 })
 

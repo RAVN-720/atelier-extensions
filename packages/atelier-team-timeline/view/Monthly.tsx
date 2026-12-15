@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { ArrowLeft, PencilLine } from 'lucide-react'
+import { SelectField } from '../../../view-ui/SelectField'
 import './monthly.css'
 
 type Metric = { id:string; name:string; unit:string; target:number; note:string; quarter?:boolean; integer?:boolean }
@@ -141,7 +142,8 @@ export default function Monthly({host,active,back}:{host:Host;active:boolean;bac
     <div className="k-toolbar">
       <button className="btn" onClick={back}><ArrowLeft size={15}/>團隊時間軸</button>
       <h2>{report?.title??'每月 KPI'}</h2>
-      {report&&<><select className="btn" aria-label="檢視月份" value={month} onChange={e=>select(e.target.value)}>{[...months].reverse().map(v=><option key={v} value={v}>{monthName(v)}</option>)}</select>
+      {report&&<><SelectField size="compact" aria-label="檢視月份" value={month} onChange={select}
+        options={[...months].reverse().map(value => ({ value, label: monthName(value) }))}/>
       {!report.snapshot&&!editing&&<button className="btn" onClick={()=>edit(month)}><PencilLine size={14}/>記錄實績</button>}</>}
     </div>
     {error&&<div className="team-warning" role="alert">無法更新每月 KPI。<button onClick={()=>retry(n=>n+1)}>重試</button></div>}

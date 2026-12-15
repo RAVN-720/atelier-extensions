@@ -7,6 +7,11 @@ import type { QuotaPacing as Pacing, QuotaPacingInput } from './contracts'
 import { accounts } from './test-fixtures'
 afterEach(cleanup)
 
+async function chooseAccount(name: string) {
+  fireEvent.click(screen.getByRole('button', { name: /節奏帳號/ }))
+  fireEvent.click(await screen.findByRole('option', { name }))
+}
+
 const HOUR = 3_600_000, END = Date.UTC(2026, 10, 12, 13)
 const testView = (call: ViewBridge['call']): ViewBridge => ({ call, onState: () => () => {}, emit: vi.fn() })
 // The 11-12 shape: 2%/h for most of the day, 10%/h for the last four hours, alarm from five hours ago.
@@ -70,7 +75,7 @@ it('keeps the account it opened with when routing moves on, and the chart while 
   inUse = 'codex1'
   rerender(<QuotaPacing view={view} active list={accountList()} listError={null}/>)
   expect(read()).toEqual(['codex2'])
-  fireEvent.change(screen.getByRole('combobox', { name: '節奏帳號' }), { target: { value: 'claude' } })
+  await chooseAccount('Claude 1')
   await waitFor(() => expect(answer).not.toBeNull())
   expect(screen.getByRole('table', { name: '每小時額度節奏' })).toBeInTheDocument()
   expect(screen.queryByRole('status', { name: '額度消耗節奏' })).toBeNull()
@@ -84,7 +89,7 @@ it.each(['account', 'range'])('shows the failure of the chosen %s, and nobody el
   render(<QuotaPacing view={testView(call)} active list={list} listError={null}/>)
   await screen.findByRole('table', { name: '每小時額度節奏' })
   if (what === 'range') fireEvent.click(screen.getByRole('button', { name: '7 天' }))
-  else fireEvent.change(screen.getByRole('combobox', { name: '節奏帳號' }), { target: { value: 'claude' } })
+  else await chooseAccount('Claude 1')
   expect(await screen.findByRole('alert')).toHaveTextContent('讀不到額度節奏：讀取失敗')
   expect(screen.queryByRole('table', { name: '每小時額度節奏' })).toBeNull()
 })
@@ -98,9 +103,9 @@ it('returns to the confirmed account after another account could not be read', a
   })
   render(<QuotaPacing view={testView(call)} active list={accounts} listError={null}/>)
   await screen.findByRole('table', { name: '每小時額度節奏' })
-  fireEvent.change(screen.getByRole('combobox', { name: '節奏帳號' }), { target: { value: 'claude' } })
+  await chooseAccount('Claude 1')
   await screen.findByRole('alert')
-  fireEvent.change(screen.getByRole('combobox', { name: '節奏帳號' }), { target: { value: 'codex2' } })
+  await chooseAccount('Codex Main')
   await waitFor(() => expect(answer).toBeTruthy())
   expect(screen.queryByRole('alert')).toBeNull()
   expect(screen.getByRole('table', { name: '每小時額度節奏' })).toBeInTheDocument()

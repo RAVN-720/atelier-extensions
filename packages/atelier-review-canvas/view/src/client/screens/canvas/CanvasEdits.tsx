@@ -41,6 +41,7 @@ export function CanvasEdits({ store, detail, pageId, editIds }: { store: CanvasS
   const edits = detail.edits?.filter(edit => editIds ? editIds.includes(edit.id) : edit.pageId === pageId) ?? []
   if (!edits.length || !detail.pageVersions) return null
   const edit = edits.find(entry => entry.id === selected) ?? edits.at(-1)!
+  const index = edits.indexOf(edit)
   const pending = ops?.find(op => op.kind === 'restoreEdit' && op.editId === edit.id)
   const version = detail.pageVersions[edit.pageId]
   const current = detail.doc.pages.find(page => page.id === edit.pageId)
@@ -51,7 +52,11 @@ export function CanvasEdits({ store, detail, pageId, editIds }: { store: CanvasS
       <button type="button" className="cv-act" disabled={!!edit.restoredBy || !canRestore || !!pending || pressing} onClick={() => store.restoreEdit(detail.canvas.id, edit.id, version)}>還原這次修改</button>
     </div>
     {expanded && <div id={id} className="cv-comparison">
-      {edits.length > 1 && <label>修改紀錄<select value={edit.id} onChange={event => setSelected(event.target.value)}>{edits.map((entry, index) => <option key={entry.id} value={entry.id}>第 {index + 1} 次修改{entry.restoredBy ? '（已還原）' : ''}</option>)}</select></label>}
+      {edits.length > 1 && <div className="cv-edit-actions" role="group" aria-label="修改紀錄">
+        <button type="button" className="cv-act" disabled={index === 0} onClick={() => setSelected(edits[index - 1].id)}>上一次</button>
+        <span aria-live="polite">第 {index + 1} / {edits.length} 次修改{edit.restoredBy ? '（已還原）' : ''}</span>
+        <button type="button" className="cv-act" disabled={index === edits.length - 1} onClick={() => setSelected(edits[index + 1].id)}>下一次</button>
+      </div>}
       {!canRestore && !edit.restoredBy && <p>這頁後來又有修改，請先還原較新的修改。</p>}
       <div className="cv-compare-pages"><Snapshot store={store} canvasId={detail.canvas.id} page={edit.before} label="修改前"/><Snapshot store={store} canvasId={detail.canvas.id} page={edit.after} label="修改後"/></div>
     </div>}

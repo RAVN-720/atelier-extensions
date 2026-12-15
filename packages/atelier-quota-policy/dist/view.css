@@ -26,6 +26,139 @@
   vertical-align: middle;
 }
 
+/* ../../view-ui/select.css */
+.atelier-field[data-part=select] {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 5px;
+  color: var(--ink);
+}
+[data-part=select] > .atelier-field-label {
+  color: var(--ink-2);
+  font-size: var(--text-xs);
+  line-height: 1.4;
+  font-weight: 550;
+}
+.atelier-select-trigger {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  text-align: start;
+  min-width: 0;
+  min-height: 38px;
+  width: 100%;
+  gap: 7px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--field-radius, var(--r-control));
+  background: var(--field-bg, var(--canvas, var(--surface)));
+  box-shadow: var(--field-shadow, inset 0 0 0 1px var(--hairline));
+  color: var(--field-ink, var(--ink));
+  font: inherit;
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+[data-size=compact] .atelier-select-trigger {
+  min-height: 32px;
+}
+.atelier-select-value {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.atelier-select-chevron {
+  flex: none;
+  color: var(--ink-3);
+}
+.atelier-select-trigger[data-pressed] .atelier-select-chevron {
+  transform: rotate(180deg);
+}
+.atelier-select-trigger[data-hovered] {
+  background: var(--field-hover-bg, var(--canvas-deep));
+}
+.atelier-select-trigger[data-focus-visible] {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.atelier-select-trigger[data-disabled],
+.atelier-select-popup [data-disabled] {
+  opacity: var(--disabled-opacity);
+  cursor: default;
+}
+.atelier-select-popup {
+  box-sizing: border-box;
+  z-index: var(--z-popover);
+  min-width: min(var(--trigger-width), calc(100vw - 24px));
+  max-width: min(320px, calc(100vw - 24px));
+  padding: 5px;
+  border: 1px solid var(--popover-border-color, var(--hairline));
+  border-radius: var(--popover-radius, var(--r-control));
+  background: var(--popover-bg, var(--surface));
+  box-shadow: var(--popover-shadow, var(--shadow-raised));
+  color: var(--popover-ink, var(--ink));
+  font: var(--text-sm)/1.35 var(--font-reading, sans-serif);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.atelier-select-popup .atelier-listbox {
+  outline: none;
+}
+.atelier-select-popup .atelier-listbox-item {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 32px;
+  padding: 6px 9px;
+  border-radius: var(--option-menu-radius, var(--r-control));
+  outline: none;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.atelier-listbox-item > svg {
+  flex: none;
+}
+.atelier-select-popup [data-hovered],
+.atelier-select-popup [data-focused] {
+  background: var(--surface-hover);
+}
+.atelier-select-popup [data-selected] {
+  color: var(--field-selected-ink, var(--accent-text));
+  background: var(--field-selected-bg, var(--accent-tint));
+  font-weight: 550;
+}
+@media (pointer: coarse) {
+  [data-part=select] .atelier-select-trigger,
+  .atelier-select-popup .atelier-listbox-item {
+    min-height: 44px;
+    font-size: var(--text-lg);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .atelier-select-chevron {
+    transition: transform var(--t-fast) var(--ease);
+  }
+  .atelier-select-popup[data-entering] {
+    animation: select-fade var(--t-fast) var(--ease);
+  }
+  .atelier-select-popup[data-exiting] {
+    animation: select-fade var(--t-fast) var(--ease) reverse;
+    pointer-events: none;
+  }
+  @keyframes select-fade {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+}
+
 /* view/quota-sprint.css */
 .quota-sprint-controls {
   display: grid;
