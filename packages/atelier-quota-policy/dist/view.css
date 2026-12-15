@@ -100,10 +100,14 @@
   box-shadow: var(--popover-shadow, var(--shadow-raised));
   color: var(--popover-ink, var(--ink));
   font: var(--text-sm)/1.35 var(--font-reading, sans-serif);
-  overflow: auto;
-  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
 }
 .atelier-select-popup .atelier-listbox {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   outline: none;
 }
 .atelier-select-popup .atelier-listbox-item {
