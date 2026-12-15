@@ -596,7 +596,7 @@ it.each(['invalid', 'stale', 'future'])('refuses %s initial authority even when 
   expect(host.execFile).not.toHaveBeenCalled()
   expect(readdirSync(retentionDir())).toEqual(['worktree-owners-old.json'])
 })
-it.each(['cache', 'tree', 'deferred', 'legacy flag', 'source walk', 'publication', 'initial volume', 'final volume', 'both volumes', 'marker'])('preserves last successful marker after %s failure and recovers', async failure => {
+it.each(['cache', 'tree', 'deferred', 'legacy flag', 'registration', 'source walk', 'publication', 'initial volume', 'final volume', 'both volumes', 'marker'])('preserves last successful marker after %s failure and recovers', async failure => {
   writePrivateJson(marker(), { at: 1 })
   const write = vi.fn((path: string, value: unknown) => {
     if (failure === 'marker' && path === marker()) throw new Error('marker unavailable')
@@ -609,6 +609,10 @@ it.each(['cache', 'tree', 'deferred', 'legacy flag', 'source walk', 'publication
   if (failure === 'deferred') host.output = output({ deferred: 1 })
   if (failure === 'tree') host.output = JSON.stringify({ ...value, domains: { ...value.domains, 'worktree-removal': failed } })
   if (failure === 'legacy flag') host.output = JSON.stringify({ ...value, incomplete: true })
+  if (failure === 'registration') host.output = JSON.stringify({
+    ...value, incomplete: true, scan: { ...completeScan, blockers: { discovery: 1 } },
+    domains: { 'worktree-caches': { ...value.domains['worktree-caches'], discoveryErrors: [{ name: 'duplicate', error: 'conflict' }] } }
+  })
   if (failure === 'source walk') host.output = JSON.stringify({
     ...value, incomplete: false, scan: { ...completeScan, blockers: { 'source-walk': 1 } }
   })
