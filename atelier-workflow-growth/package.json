@@ -1,7 +1,7 @@
 {
   "name": "atelier-workflow-growth",
   "displayName": "Workflow Growth",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "description": "Optional workflow evidence grading, attention budgets and optimization proposal policy",
   "main": "./dist/index.cjs",
   "engines": {
