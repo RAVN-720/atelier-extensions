@@ -2,7 +2,7 @@
 
 .team-timeline .projects-toolbar { flex-wrap: wrap; row-gap: 4px; }
 .team-timeline .projects-icon-btn:disabled { opacity: .45; cursor: default; }
-.team-timeline select { max-width: 160px; }
+.team-timeline .atelier-field { max-width: 160px; }
 .team-search {
   display: inline-flex; align-items: center; gap: 6px; padding: 0 8px; height: 30px;
   color: var(--ink-3); background: var(--surface); border: 1px solid var(--hairline); border-radius: var(--r-control);

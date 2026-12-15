@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { ChartLine, CalendarDays, Check, ChevronDown, ChevronRight, CircleCheckBig, Diamond, Layers, Minus, Plus, Search, UserRound } from 'lucide-react'
 import { DAY_MS, textWidth } from '../../atelier-project-timeline/view/project-timeline'
+import { SelectField } from '../../../view-ui/SelectField'
 import './timeline.css'
 
 export type Sprint = { gid: string; name: string; start: string; end: string }
@@ -157,17 +158,15 @@ export default function Timeline({ sprints: input, tasks, open, showMetrics }: P
     <div className="projects-toolbar">
       <button className="projects-icon-btn" onClick={showMetrics}><ChartLine size={15}/>每月 KPI</button>
       <label className="team-search"><Search size={15}/><input type="search" aria-label="搜尋成員或任務" placeholder="搜尋成員或任務" value={query} onChange={e => setQuery(e.target.value)}/></label>
-      <select className="projects-icon-btn" aria-label="團隊" value={team} onChange={e => setTeam(e.target.value)}>
-        <option value="">所有團隊</option>
-        {teams.map(t => <option key={t}>{t}</option>)}
-      </select>
-      <select className="projects-icon-btn" aria-label="工程投入" value={work} onChange={e => setWork(e.target.value)}>
-        <option value="">全部工作</option>
-        <option value="engineering">需工程投入</option>
-        <option value="dev">開發中</option>
-        <option value="review">程式碼審查</option>
-        <option value="potential">估算與 Bug</option>
-      </select>
+      <SelectField size="compact" variant="quiet" aria-label="團隊" value={team} onChange={setTeam}
+        options={[{ value: '', label: '所有團隊' }, ...teams.map(value => ({ value, label: value }))]}/>
+      <SelectField size="compact" variant="quiet" aria-label="工程投入" value={work} onChange={setWork} options={[
+        { value: '', label: '全部工作' },
+        { value: 'engineering', label: '需工程投入' },
+        { value: 'dev', label: '開發中' },
+        { value: 'review', label: '程式碼審查' },
+        { value: 'potential', label: '估算與 Bug' }
+      ]}/>
       <button className="projects-icon-btn" aria-pressed={unassigned} onClick={() => setUnassigned(!unassigned)}><UserRound size={15}/>未指派</button>
       <button className="projects-icon-btn" aria-pressed={carry} onClick={() => setCarry(!carry)}><Layers size={15}/>跨 Sprint</button>
       {!work && <button className="projects-icon-btn" aria-pressed={done} onClick={() => setDone(!done)}><CircleCheckBig size={15}/>含已完成</button>}

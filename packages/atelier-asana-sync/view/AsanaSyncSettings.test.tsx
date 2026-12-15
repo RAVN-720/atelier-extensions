@@ -67,9 +67,8 @@ const saveCalls = (call: ReturnType<typeof host>['call']) => call.mock.calls.fil
 
 async function choose(label: string, option: string) {
   // A field can appear only once the options load (the workspace field needs two workspaces).
-  const select = await within(editor()).findByRole('combobox', { name: label })
-  await within(select).findByRole('option', { name: option })
-  fireEvent.change(select, { target: { value: within(select).getByRole('option', { name: option }).getAttribute('value') } })
+  fireEvent.click(await within(editor()).findByRole('button', { name: new RegExp(label) }))
+  fireEvent.click(await screen.findByRole('option', { name: option }))
 }
 
 async function pick(field: RegExp, choices: RegExp[]) {
@@ -200,8 +199,10 @@ it('connects an account: saves the Asana app, opens consent in the browser, then
   expect(screen.getByText(/urn:ietf:wg:oauth:2.0:oob/)).toBeInTheDocument()
   fireEvent.change(screen.getByRole('textbox', { name: '用戶端 ID' }), { target: { value: 'client-1' } })
   fireEvent.change(screen.getByLabelText('用戶端密鑰'), { target: { value: 'secret-1' } })
+  fireEvent.click(screen.getByRole('button', { name: /授權範圍/ }))
+  fireEvent.click(await screen.findByRole('option', { name: '完整權限（舊應用程式）' }))
   fireEvent.click(screen.getByRole('button', { name: '儲存應用程式設定' }))
-  await waitFor(() => expect(call).toHaveBeenCalledWith('atelier-asana-sync.saveApp', { clientId: 'client-1', clientSecret: 'secret-1', scopeMode: 'scoped' }, expect.any(String)))
+  await waitFor(() => expect(call).toHaveBeenCalledWith('atelier-asana-sync.saveApp', { clientId: 'client-1', clientSecret: 'secret-1', scopeMode: 'full' }, expect.any(String)))
 
   fireEvent.click(await screen.findByRole('button', { name: '連結 Asana' }))
   await waitFor(() => expect(openExternal).toHaveBeenCalledWith('https://app.asana.com/-/oauth_authorize?client_id=client&state=s1'))
@@ -211,7 +212,8 @@ it('connects an account: saves the Asana app, opens consent in the browser, then
   // Once an account is connected the panel closes and a new rule starts on that account.
   await waitFor(() => expect(screen.queryByRole('heading', { name: 'Asana 連線' })).not.toBeInTheDocument())
   expect(screen.getByRole('heading', { name: '新增規則' })).toBeInTheDocument()
-  expect(await screen.findByRole('option', { name: 'Course Ops' })).toBeInTheDocument()
+  await choose('Asana 專案', 'Course Ops')
+  expect(within(editor()).getByRole('button', { name: /Asana 專案/ })).toHaveTextContent('Course Ops')
 })
 
 it('disconnects only after a confirmation that names the consequence', async () => {

@@ -122,3 +122,11 @@ to locate hits locally, since the workflow deliberately reports a generic failur
 The workflow runs `npm ci`, build, test, stage, the host-side forbidden-term check, and `verify-dist` before a non-force
 push. Identical staged output produces no commit. See [Mac mini CI](docs/mac-mini-ci.md) for runner setup, ownership,
 recovery and release evidence.
+
+## View controls
+
+Import `SelectField` from `view-ui/SelectField.tsx` for a single choice. Supply a visible
+`label` or an `aria-label`, a string `value`, `options` with stable values and labels, and
+`onChange(value)`. The component bundles its CSS and uses Atelier theme tokens in the
+sandbox. Keep layout in the view. Use `placement="top start"` near the bottom of a panel.
+When changing shared controls, rebuild and bump each package whose shipped bytes change.

@@ -33771,8 +33771,23 @@
     );
   });
 
-  // view/ui/SelectField.tsx
-  var import_jsx_runtime5 = __toESM(require_jsx_runtime());
+  // ../../view-ui/Field.tsx
+  var import_jsx_runtime5 = __toESM(require_jsx_runtime(), 1);
+  function fieldClassName2(className) {
+    return ["atelier-field", className].filter(Boolean).join(" ");
+  }
+  function FieldLabel2({ children }) {
+    return children ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)($43a3b93638fe5db9$export$b04be29aa201d4f5, { className: "atelier-field-label", children }) : null;
+  }
+  function FieldMessages2({ description, errorMessage }) {
+    return /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(import_jsx_runtime5.Fragment, { children: [
+      description ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)($efe09c6d1c304b50$export$5f1af8db9871e1d6, { slot: "description", className: "atelier-field-description", children: description }) : null,
+      errorMessage ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)($1f3c3b1a70cec653$export$f551688fc98f2e09, { className: "atelier-field-error", children: errorMessage }) : null
+    ] });
+  }
+
+  // ../../view-ui/SelectField.tsx
+  var import_jsx_runtime6 = __toESM(require_jsx_runtime(), 1);
   var EMPTY_KEY = "__atelier_empty__";
   function SelectField({
     portalContainer,
@@ -33801,10 +33816,11 @@
     const items = options.map((option) => ({ ...option, id: option.value === "" ? EMPTY_KEY : option.value }));
     const hasEmptyOption = options.some((option) => option.value === "");
     const selectedKey = value === "" ? hasEmptyOption ? EMPTY_KEY : null : value;
-    return /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(
+    return /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(
       $c8bb816105474884$export$ef9b1a59e592288f,
       {
-        className: fieldClassName(className),
+        "data-part": "select",
+        className: fieldClassName2(className),
         "data-size": size,
         "data-variant": variant,
         selectedKey,
@@ -33816,24 +33832,24 @@
         name,
         placeholder,
         children: [
-          /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(FieldLabel, { children: label }),
-          /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)($7705c033048f6da7$export$353f5b6fc5456de1, { className: ["atelier-select-trigger", controlClassName2].filter(Boolean).join(" "), children: [
-            icon ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "atelier-control-icon", "aria-hidden": "true", children: icon }) : null,
-            triggerPrefix ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "atelier-control-prefix", children: triggerPrefix }) : null,
-            /* @__PURE__ */ (0, import_jsx_runtime5.jsx)($c8bb816105474884$export$e288731fd71264f0, { className: "atelier-select-value", children: renderOption ? ({ defaultChildren, selectedItem }) => selectedItem ? renderOption(selectedItem) : defaultChildren : void 0 }),
-            /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(ChevronDown, { className: "atelier-select-chevron", size: 14, "aria-hidden": "true" })
+          /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(FieldLabel2, { children: label }),
+          /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)($7705c033048f6da7$export$353f5b6fc5456de1, { className: ["atelier-select-trigger", controlClassName2].filter(Boolean).join(" "), children: [
+            icon ? /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "atelier-control-icon", "aria-hidden": "true", children: icon }) : null,
+            triggerPrefix ? /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "atelier-control-prefix", children: triggerPrefix }) : null,
+            /* @__PURE__ */ (0, import_jsx_runtime6.jsx)($c8bb816105474884$export$e288731fd71264f0, { className: "atelier-select-value", children: renderOption ? ({ defaultChildren, selectedItem }) => selectedItem ? renderOption(selectedItem) : defaultChildren : void 0 }),
+            /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(ChevronDown, { className: "atelier-select-chevron", size: 14, "aria-hidden": "true" })
           ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(FieldMessages, { description, errorMessage }),
-          /* @__PURE__ */ (0, import_jsx_runtime5.jsx)($542a13ca2fa5b484$export$5b6b19405a83ff9d, { UNSTABLE_portalContainer: portalContainer, className: "atelier-popover", placement, maxHeight, children: /* @__PURE__ */ (0, import_jsx_runtime5.jsx)($928221da08ecbc62$export$41f133550aa26f48, { className: "atelier-listbox", items, children: (option) => /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(FieldMessages2, { description, errorMessage }),
+          /* @__PURE__ */ (0, import_jsx_runtime6.jsx)($542a13ca2fa5b484$export$5b6b19405a83ff9d, { UNSTABLE_portalContainer: portalContainer, className: "atelier-popover atelier-select-popup", placement, maxHeight, children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)($928221da08ecbc62$export$41f133550aa26f48, { className: "atelier-listbox", items, children: (option) => /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
             $928221da08ecbc62$export$a11e76429ed99b4,
             {
               id: option.id,
               textValue: option.label,
               isDisabled: option.disabled,
               className: "atelier-listbox-item",
-              children: ({ isSelected }) => /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(import_jsx_runtime5.Fragment, { children: [
-                /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { children: renderOption ? renderOption(option) : option.label }),
-                isSelected ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Check, { size: 13, strokeWidth: 2.5, "aria-hidden": "true" }) : null
+              children: ({ isSelected }) => /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(import_jsx_runtime6.Fragment, { children: [
+                /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { children: renderOption ? renderOption(option) : option.label }),
+                isSelected ? /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Check, { size: 13, strokeWidth: 2.5, "aria-hidden": "true" }) : null
               ] })
             }
           ) }) })
@@ -33843,7 +33859,7 @@
   }
 
   // view/StageSkillPanel.tsx
-  var import_jsx_runtime6 = __toESM(require_jsx_runtime());
+  var import_jsx_runtime7 = __toESM(require_jsx_runtime());
   function scoreLabel(score) {
     return score === null ? "\u5C1A\u7121\u8A55\u5206" : `${score} / 100`;
   }
@@ -33860,41 +33876,41 @@
     const action = useAsyncAction();
     if (!stage) return null;
     const records = growth.evaluations.filter((e) => e.nodeId === nodeId).slice(-20).reverse(), latest = records[0];
-    return /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("section", { className: "stage-skill-panel", "aria-label": "\u6B65\u9A5F\u6210\u6548", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("h3", { className: "stage-skill-heading", children: [
+    return /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("section", { className: "stage-skill-panel", "aria-label": "\u6B65\u9A5F\u6210\u6548", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("h3", { className: "stage-skill-heading", children: [
         "\u6B65\u9A5F\u6210\u6548 ",
-        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "workflow-disclosure-value", children: scoreLabel(stage.score) })
+        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { className: "workflow-disclosure-value", children: scoreLabel(stage.score) })
       ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("div", { className: "skill-inline", children: /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("span", { children: [
+      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { className: "skill-inline", children: /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("span", { children: [
         "\u6700\u8FD1 ",
         stage.samples,
         " \u7B46\u6709\u6548\u6A23\u672C"
       ] }) }),
-      latest ? /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(import_jsx_runtime6.Fragment, { children: [
-        /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("dl", { className: "skill-score-list", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { children: [
-            /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("dt", { children: "\u6548\u7387 \xB7 \u5468\u8F49\u6642\u9593" }),
-            /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("dd", { children: latest.efficiency ?? "\u672A\u91CF\u6E2C" })
+      latest ? /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(import_jsx_runtime7.Fragment, { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("dl", { className: "skill-score-list", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { children: [
+            /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("dt", { children: "\u6548\u7387 \xB7 \u5468\u8F49\u6642\u9593" }),
+            /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("dd", { children: latest.efficiency ?? "\u672A\u91CF\u6E2C" })
           ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { children: [
-            /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("dt", { children: "\u6CE8\u610F\u529B \xB7 \u4ECB\u5165\u6B21\u6578" }),
-            /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("dd", { children: latest.attention ?? "\u672A\u91CF\u6E2C" })
+          /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { children: [
+            /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("dt", { children: "\u6CE8\u610F\u529B \xB7 \u4ECB\u5165\u6B21\u6578" }),
+            /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("dd", { children: latest.attention ?? "\u672A\u91CF\u6E2C" })
           ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { children: [
-            /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("dt", { children: "\u9806\u66A2\u5EA6" }),
-            /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("dd", { children: latest.smoothness ?? "\u672A\u91CF\u6E2C" })
+          /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { children: [
+            /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("dt", { children: "\u9806\u66A2\u5EA6" }),
+            /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("dd", { children: latest.smoothness ?? "\u672A\u91CF\u6E2C" })
           ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { children: [
-            /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("dt", { children: "\u6700\u8FD1\u7D00\u9304\u8986\u84CB\u7387" }),
-            /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("dd", { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { children: [
+            /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("dt", { children: "\u6700\u8FD1\u7D00\u9304\u8986\u84CB\u7387" }),
+            /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("dd", { children: [
               latest.coverage,
               "%"
             ] })
           ] })
         ] }),
-        latest.missing.map((reason) => /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("p", { className: "skill-note", children: reason }, reason))
-      ] }) : /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("p", { className: "skill-note", children: "\u5C1A\u7121\u8A55\u5206\u3002\u5B8C\u6210\u6B65\u9A5F\u5F8C\u6703\u7559\u4E0B\u53EF\u8FFD\u6EAF\u7D00\u9304\u3002" }),
-      /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+        latest.missing.map((reason) => /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("p", { className: "skill-note", children: reason }, reason))
+      ] }) : /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("p", { className: "skill-note", children: "\u5C1A\u7121\u8A55\u5206\u3002\u5B8C\u6210\u6B65\u9A5F\u5F8C\u6703\u7559\u4E0B\u53EF\u8FFD\u6EAF\u7D00\u9304\u3002" }),
+      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
         TextField2,
         {
           label: "\u6BCF\u6B21\u6B65\u9A5F\u7684\u4ECB\u5165\u9810\u7B97",
@@ -33904,7 +33920,7 @@
           description: "\u6CE8\u610F\u529B\u4EE5\u4EBA\u985E\u6C7A\u7B56\u8207\u8868\u55AE\u4ECB\u5165\u6B21\u6578\u4EE3\u7406\uFF0C\u975E\u5206\u9418\uFF1B\u53EA\u5F71\u97FF\u4E4B\u5F8C\u7684\u8A55\u5206\u3002"
         }
       ),
-      /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
         "button",
         {
           className: "wf-retry-btn",
@@ -33916,16 +33932,16 @@
           children: "\u5132\u5B58\u9810\u7B97"
         }
       ),
-      action.error && /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("p", { role: "alert", children: action.error }),
-      /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("button", { className: "wf-retry-btn", disabled: !canOptimize, onClick: () => onOptimize(nodeId), children: [
-        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(WandSparkles, { size: 15, "aria-hidden": "true" }),
+      action.error && /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("p", { role: "alert", children: action.error }),
+      /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("button", { className: "wf-retry-btn", disabled: !canOptimize, onClick: () => onOptimize(nodeId), children: [
+        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(WandSparkles, { size: 15, "aria-hidden": "true" }),
         " \u512A\u5316\u6B64\u6B65\u9A5F"
       ] })
     ] });
   }
 
   // view/PerformanceTab.tsx
-  var import_jsx_runtime7 = __toESM(require_jsx_runtime());
+  var import_jsx_runtime8 = __toESM(require_jsx_runtime());
   var flag = (on) => on ? "" : void 0;
   function scoreLine(growth, nodeId) {
     const scores = (growth?.evaluations ?? []).filter((item) => item.nodeId === nodeId && item.score !== null).slice(-20).map((item) => item.score);
@@ -33934,15 +33950,15 @@
   function PerformanceTab({ on, growth, step, text }) {
     const stage = growth?.stages.find((item) => item.nodeId === step.id), line = scoreLine(growth, step.id);
     const figures = [[stage?.score, text.thisStep], [growth?.progress.score, text.wholeWorkflow], [stage?.score === null ? null : stage?.samples, text.samples]];
-    return /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("section", { className: "wfp-tab", "data-in": flag(on), inert: !on || void 0, "aria-label": text.performance, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("h2", { children: text.performance }),
-      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { className: "wfp-figures", children: figures.map(([value, name]) => value !== null && value !== void 0 && /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { children: [
-        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("b", { children: value }),
-        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("small", { children: name })
+    return /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("section", { className: "wfp-tab", "data-in": flag(on), inert: !on || void 0, "aria-label": text.performance, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("h2", { children: text.performance }),
+      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("div", { className: "wfp-figures", children: figures.map(([value, name]) => value !== null && value !== void 0 && /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("b", { children: value }),
+        /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("small", { children: name })
       ] }, name)) }),
-      line && /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("svg", { viewBox: "0 0 380 150", preserveAspectRatio: "none", className: "wfp-chart", "aria-hidden": "true", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("g", { children: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("path", { d: "M0 30H380M0 75H380M0 120H380" }) }),
-        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("path", { className: "wfp-chart-line", pathLength: 1, d: line })
+      line && /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("svg", { viewBox: "0 0 380 150", preserveAspectRatio: "none", className: "wfp-chart", "aria-hidden": "true", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("g", { children: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("path", { d: "M0 30H380M0 75H380M0 120H380" }) }),
+        /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("path", { className: "wfp-chart-line", pathLength: 1, d: line })
       ] })
     ] });
   }
@@ -33952,10 +33968,10 @@
 
   // view/ClaySprite.tsx
   var import_react94 = __toESM(require_react());
-  var import_jsx_runtime8 = __toESM(require_jsx_runtime());
+  var import_jsx_runtime9 = __toESM(require_jsx_runtime());
   function ClaySprite({ mood = "idle", size = 40 }) {
     const maskId = (0, import_react94.useId)();
-    return /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(
+    return /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(
       "svg",
       {
         className: "sprite",
@@ -33965,31 +33981,31 @@
         viewBox: "0 0 48 48",
         "aria-hidden": "true",
         children: [
-          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("defs", { children: /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("mask", { id: maskId, maskUnits: "userSpaceOnUse", x: "0", y: "0", width: "48", height: "48", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("rect", { width: "48", height: "48", fill: "white" }),
-            /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("g", { className: "sprite-eyes", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("rect", { className: "sprite-eye", x: "19.6", y: "14.6", width: "4.6", height: "9.6", rx: "2.3", transform: "rotate(7 21.9 19.4)", fill: "black" }),
-              /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("rect", { className: "sprite-eye", x: "29", y: "13.4", width: "4.6", height: "9.6", rx: "2.3", transform: "rotate(7 31.3 18.2)", fill: "black" })
+          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("defs", { children: /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("mask", { id: maskId, maskUnits: "userSpaceOnUse", x: "0", y: "0", width: "48", height: "48", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("rect", { width: "48", height: "48", fill: "white" }),
+            /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("g", { className: "sprite-eyes", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("rect", { className: "sprite-eye", x: "19.6", y: "14.6", width: "4.6", height: "9.6", rx: "2.3", transform: "rotate(7 21.9 19.4)", fill: "black" }),
+              /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("rect", { className: "sprite-eye", x: "29", y: "13.4", width: "4.6", height: "9.6", rx: "2.3", transform: "rotate(7 31.3 18.2)", fill: "black" })
             ] }),
-            /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("g", { className: "sprite-eyes-happy", stroke: "black", strokeWidth: "3.4", strokeLinecap: "round", fill: "none", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("path", { d: "M15.5 22 Q19 17.8 22.5 22" }),
-              /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("path", { d: "M25.5 21.2 Q29 17 32.5 21.2" })
+            /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("g", { className: "sprite-eyes-happy", stroke: "black", strokeWidth: "3.4", strokeLinecap: "round", fill: "none", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("path", { d: "M15.5 22 Q19 17.8 22.5 22" }),
+              /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("path", { d: "M25.5 21.2 Q29 17 32.5 21.2" })
             ] }),
-            /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("ellipse", { className: "sprite-mouth sprite-mouth-happy", cx: "24", cy: "30", rx: "4.4", ry: "3.4", fill: "black" }),
-            /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("circle", { className: "sprite-mouth sprite-mouth-o", cx: "24.5", cy: "29.5", r: "2.1", fill: "black" }),
-            /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("ellipse", { className: "sprite-mouth sprite-mouth-talk", cx: "24", cy: "30", rx: "3.4", ry: "2.6", fill: "black" }),
-            /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("path", { className: "sprite-mouth sprite-mouth-sad", d: "M20.5 31.5 Q24 28.5 27.5 31.5", stroke: "black", strokeWidth: "2.6", strokeLinecap: "round", fill: "none" })
+            /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("ellipse", { className: "sprite-mouth sprite-mouth-happy", cx: "24", cy: "30", rx: "4.4", ry: "3.4", fill: "black" }),
+            /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("circle", { className: "sprite-mouth sprite-mouth-o", cx: "24.5", cy: "29.5", r: "2.1", fill: "black" }),
+            /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("ellipse", { className: "sprite-mouth sprite-mouth-talk", cx: "24", cy: "30", rx: "3.4", ry: "2.6", fill: "black" }),
+            /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("path", { className: "sprite-mouth sprite-mouth-sad", d: "M20.5 31.5 Q24 28.5 27.5 31.5", stroke: "black", strokeWidth: "2.6", strokeLinecap: "round", fill: "none" })
           ] }) }),
-          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("g", { className: "sprite-body", children: /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("g", { fill: "currentColor", mask: `url(#${maskId})`, children: [
-            /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("circle", { cx: "17", cy: "20.5", r: "10.5" }),
-            /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("circle", { cx: "30", cy: "17.5", r: "9.5" }),
-            /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("circle", { cx: "37", cy: "27", r: "8" }),
-            /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("circle", { cx: "24", cy: "30", r: "13" }),
-            /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("circle", { cx: "12", cy: "30", r: "9" })
+          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("g", { className: "sprite-body", children: /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("g", { fill: "currentColor", mask: `url(#${maskId})`, children: [
+            /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("circle", { cx: "17", cy: "20.5", r: "10.5" }),
+            /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("circle", { cx: "30", cy: "17.5", r: "9.5" }),
+            /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("circle", { cx: "37", cy: "27", r: "8" }),
+            /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("circle", { cx: "24", cy: "30", r: "13" }),
+            /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("circle", { cx: "12", cy: "30", r: "9" })
           ] }) }),
-          /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("g", { className: "sprite-thoughts", fill: "currentColor", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("circle", { className: "sprite-thought t1", cx: "41", cy: "10", r: "1.5" }),
-            /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("circle", { className: "sprite-thought t2", cx: "44.5", cy: "5.5", r: "2.1" })
+          /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("g", { className: "sprite-thoughts", fill: "currentColor", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("circle", { className: "sprite-thought t1", cx: "41", cy: "10", r: "1.5" }),
+            /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("circle", { className: "sprite-thought t2", cx: "44.5", cy: "5.5", r: "2.1" })
           ] })
         ]
       }
@@ -33997,7 +34013,7 @@
   }
 
   // view/OptimizationDialog.tsx
-  var import_jsx_runtime9 = __toESM(require_jsx_runtime());
+  var import_jsx_runtime10 = __toESM(require_jsx_runtime());
   var unavailable = () => new Error("\u6B64 daemon \u5C1A\u672A\u652F\u63F4\u6D41\u7A0B\u990A\u6210\uFF0C\u8ACB\u66F4\u65B0\u5F8C\u91CD\u8A66\u3002");
   function OptimizationDialog({
     active,
@@ -34093,16 +34109,16 @@
     };
     const source = library?.skills.find((s) => s.workflow.id === target.workflowId);
     if (!active) return null;
-    return /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { className: "optimization-dialog", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { className: "skill-inline", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("h2", { children: "\u512A\u5316\u6D41\u7A0B" }),
-        /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("button", { className: "icon-btn", "aria-label": "\u95DC\u9589", onClick: onClose, children: /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(X, { size: 18 }) })
+    return /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { className: "optimization-dialog", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { className: "skill-inline", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("h2", { children: "\u512A\u5316\u6D41\u7A0B" }),
+        /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("button", { className: "icon-btn", "aria-label": "\u95DC\u9589", onClick: onClose, children: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(X, { size: 18 }) })
       ] }),
-      receipt ? /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { role: "status", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(ClaySprite, { mood: "happy" }),
-        /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("h3", { children: "\u5DF2\u5EFA\u7ACB\u512A\u5316\u4EFB\u52D9" }),
-        /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("p", { children: "\u4EFB\u52D9\u5DF2\u52A0\u5165\u5F85\u8FA6\uFF0C\u7531\u6392\u7A0B\u5668\u63A5\u624B\u3002" }),
-        /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
+      receipt ? /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { role: "status", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(ClaySprite, { mood: "happy" }),
+        /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("h3", { children: "\u5DF2\u5EFA\u7ACB\u512A\u5316\u4EFB\u52D9" }),
+        /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("p", { children: "\u4EFB\u52D9\u5DF2\u52A0\u5165\u5F85\u8FA6\uFF0C\u7531\u6392\u7A0B\u5668\u63A5\u624B\u3002" }),
+        /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
           "button",
           {
             className: "wf-add-btn",
@@ -34113,12 +34129,12 @@
             children: "\u67E5\u770B\u4EFB\u52D9"
           }
         )
-      ] }) : /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(import_jsx_runtime9.Fragment, { children: [
-        /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("p", { children: [
+      ] }) : /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(import_jsx_runtime10.Fragment, { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("p", { children: [
           source?.workflow.name ?? target.workflowId,
           target.nodeId ? ` \u203A ${target.nodeName ?? target.nodeId}` : ""
         ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
+        /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
           SelectField,
           {
             label: "\u6307\u5B9A\u4EFB\u52D9\uFF08\u53EF\u9078\uFF09",
@@ -34134,7 +34150,7 @@
             ]
           }
         ),
-        /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
+        /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
           TextArea2,
           {
             label: "\u6539\u5584\u76EE\u6A19",
@@ -34147,11 +34163,11 @@
             placeholder: "\u4F8B\u5982\uFF1A\u6E1B\u5C11\u958B\u767C\u968E\u6BB5\u7684\u53CD\u8986\u78BA\u8A8D"
           }
         ),
-        /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("p", { className: "skill-note", children: "\u5EFA\u7ACB\u5F85\u8FA6\u512A\u5316\u4EFB\u52D9\uFF0C\u7522\u51FA\u5206\u6790\u3001\u6539\u5584\u8207\u9A57\u8B49\u65B9\u6848\u3002\u539F\u6D41\u7A0B\u8B8A\u66F4\u53E6\u5F85\u6279\u51C6\u3002" }),
-        busy && /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(LoadingSkeleton, { label: "\u512A\u5316\u8ACB\u6C42\u7D50\u679C", compact: true }),
-        error && /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("p", { role: "alert", children: error }),
-        intent ? /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(import_jsx_runtime9.Fragment, { children: [
-          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
+        /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("p", { className: "skill-note", children: "\u5EFA\u7ACB\u5F85\u8FA6\u512A\u5316\u4EFB\u52D9\uFF0C\u7522\u51FA\u5206\u6790\u3001\u6539\u5584\u8207\u9A57\u8B49\u65B9\u6848\u3002\u539F\u6D41\u7A0B\u8B8A\u66F4\u53E6\u5F85\u6279\u51C6\u3002" }),
+        busy && /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(LoadingSkeleton, { label: "\u512A\u5316\u8ACB\u6C42\u7D50\u679C", compact: true }),
+        error && /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("p", { role: "alert", children: error }),
+        intent ? /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(import_jsx_runtime10.Fragment, { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
             "button",
             {
               className: "wf-retry-btn",
@@ -34160,10 +34176,10 @@
               children: "\u53D6\u6D88\u672A\u63A5\u53D7\u7684\u8ACB\u6C42"
             }
           ),
-          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("p", { className: "skill-note", children: "\u539F\u8ACB\u6C42\u5DF2\u4FDD\u5B58\uFF1B\u95DC\u9589\u5F8C\u4ECD\u53EF\u78BA\u8A8D\uFF0C\u4E0D\u6703\u91CD\u8907\u5EFA\u7ACB\u4EFB\u52D9\u3002" }),
-          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("button", { className: "wf-retry-btn", disabled: busy, onClick: () => void submit(true), children: "\u78BA\u8A8D\u539F\u8ACB\u6C42\u7D50\u679C" }),
-          checkedAbsent && /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("button", { className: "wf-add-btn", disabled: busy, onClick: () => void submit(), children: "\u4EE5\u539F\u8ACB\u6C42\u91CD\u8A66" })
-        ] }) : /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(import_jsx_runtime9.Fragment, { children: /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("p", { className: "skill-note", children: "\u539F\u8ACB\u6C42\u5DF2\u4FDD\u5B58\uFF1B\u95DC\u9589\u5F8C\u4ECD\u53EF\u78BA\u8A8D\uFF0C\u4E0D\u6703\u91CD\u8907\u5EFA\u7ACB\u4EFB\u52D9\u3002" }),
+          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("button", { className: "wf-retry-btn", disabled: busy, onClick: () => void submit(true), children: "\u78BA\u8A8D\u539F\u8ACB\u6C42\u7D50\u679C" }),
+          checkedAbsent && /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("button", { className: "wf-add-btn", disabled: busy, onClick: () => void submit(), children: "\u4EE5\u539F\u8ACB\u6C42\u91CD\u8A66" })
+        ] }) : /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(import_jsx_runtime10.Fragment, { children: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
           "button",
           {
             className: "wf-add-btn",
@@ -34177,7 +34193,7 @@
   }
 
   // view/GrowthView.tsx
-  var import_jsx_runtime10 = __toESM(require_jsx_runtime());
+  var import_jsx_runtime11 = __toESM(require_jsx_runtime());
   function pendingIntent(drafts, prefix) {
     const key = Object.keys(drafts).filter((key2) => key2.startsWith(prefix)).sort()[0];
     if (!key) return null;
@@ -34243,38 +34259,38 @@
       retry((n) => n + 1);
       view.emit("changed");
     };
-    if (mode === "recovery") return /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(import_jsx_runtime10.Fragment, { children: [
-      (error || draftError || recovered.error) && /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("p", { role: "alert", children: error || draftError || recovered.error }),
-      pending && /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("button", { className: "wf-retry-btn", onClick: () => open(pending), children: "\u78BA\u8A8D\u4E0A\u6B21\u512A\u5316\u8ACB\u6C42" })
+    if (mode === "recovery") return /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(import_jsx_runtime11.Fragment, { children: [
+      (error || draftError || recovered.error) && /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("p", { role: "alert", children: error || draftError || recovered.error }),
+      pending && /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("button", { className: "wf-retry-btn", onClick: () => open(pending), children: "\u78BA\u8A8D\u4E0A\u6B21\u512A\u5316\u8ACB\u6C42" })
     ] });
-    if (!current) return /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(import_jsx_runtime10.Fragment, { children: error ? /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("p", { role: "alert", children: [
+    if (!current) return /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(import_jsx_runtime11.Fragment, { children: error ? /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("p", { role: "alert", children: [
       error,
       " ",
-      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("button", { onClick: () => retry((n) => n + 1), children: "\u91CD\u8A66" })
-    ] }) : /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(LoadingSkeleton, { label: "\u6D41\u7A0B\u6210\u6548" }) });
-    return /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(Environment.Provider, { value: environment(view, pendingPrefix ?? "", state.params.session), children: [
-      (error || draftError || recovered.error) && /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("p", { role: "alert", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("button", { onClick: () => retry((n) => n + 1), children: "\u91CD\u8A66" })
+    ] }) : /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(LoadingSkeleton, { label: "\u6D41\u7A0B\u6210\u6548" }) });
+    return /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(Environment.Provider, { value: environment(view, pendingPrefix ?? "", state.params.session), children: [
+      (error || draftError || recovered.error) && /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("p", { role: "alert", children: [
         error || draftError || recovered.error,
         " ",
-        /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("button", { onClick: () => retry((n) => n + 1), children: "\u91CD\u8A66" })
+        /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("button", { onClick: () => retry((n) => n + 1), children: "\u91CD\u8A66" })
       ] }),
-      mode === "summary" && current.detail?.available && /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { className: "skill-inline", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { "aria-label": "\u6D41\u7A0B\u6210\u6548", children: scoreLabel(current.detail.progress.score) }),
-        /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("button", { className: "wf-add-btn", disabled: !drafts || !!error || !!recovered.error, onClick: () => open(target), children: [
-          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(WandSparkles, { size: 16 }),
+      mode === "summary" && current.detail?.available && /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { className: "skill-inline", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { "aria-label": "\u6D41\u7A0B\u6210\u6548", children: scoreLabel(current.detail.progress.score) }),
+        /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("button", { className: "wf-add-btn", disabled: !drafts || !!error || !!recovered.error, onClick: () => open(target), children: [
+          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(WandSparkles, { size: 16 }),
           " \u512A\u5316\u6D41\u7A0B"
         ] })
       ] }),
-      mode === "stage" && current.detail?.available && nodeId && /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(StageSkillPanel, { nodeId, growth: current.detail, canOptimize: !!drafts && !draftError && !recovered.error, onOptimize: () => open(target), refresh }, nodeId),
-      mode === "performance" && /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(PerformanceTab, { on: true, growth: current.detail, step: { id: nodeId ?? "" }, text: state.params.text ? JSON.parse(state.params.text) : { performance: "\u6210\u6548", thisStep: "\u6B64\u6B65\u9A5F", wholeWorkflow: "\u6574\u500B\u6D41\u7A0B", samples: "\u6A23\u672C" } }),
-      mode === "dialog" && drafts && !recovered.error && /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(OptimizationDialog, { active: state.active, target: pending ?? target, library: current.library, detail: current.detail, pending, onCaptured: () => {
+      mode === "stage" && current.detail?.available && nodeId && /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(StageSkillPanel, { nodeId, growth: current.detail, canOptimize: !!drafts && !draftError && !recovered.error, onOptimize: () => open(target), refresh }, nodeId),
+      mode === "performance" && /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(PerformanceTab, { on: true, growth: current.detail, step: { id: nodeId ?? "" }, text: state.params.text ? JSON.parse(state.params.text) : { performance: "\u6210\u6548", thisStep: "\u6B64\u6B65\u9A5F", wholeWorkflow: "\u6574\u500B\u6D41\u7A0B", samples: "\u6A23\u672C" } }),
+      mode === "dialog" && drafts && !recovered.error && /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(OptimizationDialog, { active: state.active, target: pending ?? target, library: current.library, detail: current.detail, pending, onCaptured: () => {
       }, onClose: () => view.emit("close"), onAccepted: refresh }, `${workflowId}:${nodeId}`)
     ] });
   }
 
   // view/index.tsx
-  var import_jsx_runtime11 = __toESM(require_jsx_runtime());
-  (0, import_client.createRoot)(document.getElementById("root") ?? document.body.appendChild(document.createElement("div"))).render(/* @__PURE__ */ (0, import_jsx_runtime11.jsx)(GrowthView, { view: globalThis.atelierView }));
+  var import_jsx_runtime12 = __toESM(require_jsx_runtime());
+  (0, import_client.createRoot)(document.getElementById("root") ?? document.body.appendChild(document.createElement("div"))).render(/* @__PURE__ */ (0, import_jsx_runtime12.jsx)(GrowthView, { view: globalThis.atelierView }));
 })();
 /*! Bundled license information:
 

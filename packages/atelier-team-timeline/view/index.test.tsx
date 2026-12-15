@@ -1,8 +1,18 @@
 import React from 'react'
+import userEvent from '@testing-library/user-event'
 import { render, screen, fireEvent, act, cleanup } from '@testing-library/react'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { App } from './index'
 
+beforeEach(() => {
+  vi.stubGlobal('CSS', { escape: String })
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+})
+async function choose(field: string, option: string) {
+  const user = userEvent.setup()
+  await user.click(screen.getByRole('button', { name: new RegExp(field) }))
+  await user.click(screen.getByRole('option', { name: option }))
+}
 afterEach(()=>{cleanup();vi.useRealTimers();vi.unstubAllGlobals()})
 it('keeps task controls through failures and refreshes in place', async () => {
   vi.stubGlobal('React', React)
@@ -48,16 +58,16 @@ it('separates review, development and potential work without counting parent or 
   }))
   const call=vi.fn().mockResolvedValue({tasks,sprints:[{gid:'7',name:'Sprint 7',start:'2026-01-01',end:'2026-01-14'}]})
   await act(async()=>{render(<App host={{call,emit:vi.fn(),onState:cb=>{cb({active:true,params:{}});return ()=>{}}}}/>)})
-  const change=(value:string)=>fireEvent.change(screen.getByLabelText('工程投入'),{target:{value}})
-  change('engineering')
+  await choose('團隊', 'Web')
+  await choose('工程投入', '需工程投入')
   expect(screen.getByText('3 件 · 審查 2 · Cost 2')).toBeTruthy()
-  change('review')
+  await choose('工程投入', '程式碼審查')
   expect(screen.getByText('2 件 · 審查 2')).toBeTruthy()
-  change('dev')
+  await choose('工程投入', '開發中')
   expect(screen.getByText('1 件 · Cost 2')).toBeTruthy()
-  change('potential')
+  await choose('工程投入', '估算與 Bug')
   expect(screen.getByText('2 件 · Cost 4')).toBeTruthy()
-  change('')
+  await choose('工程投入', '全部工作')
   expect(screen.getByText('10 件 · Cost 20')).toBeTruthy()
 })
 it('keeps the timeline filter, shows gaps and records an explicit zero for the selected month',async()=>{
@@ -69,15 +79,15 @@ it('keeps the timeline filter, shows gaps and records an explicit zero for the s
     return {tasks:[],sprints:[]}
   })
   await act(async()=>{render(<App host={{call:call as any,emit:vi.fn(),onState:cb=>{cb({active:true,params:{}});return ()=>{}}}}/>)})
-  fireEvent.change(screen.getByLabelText('工程投入'),{target:{value:'dev'}})
+  await choose('工程投入', '開發中')
   fireEvent.click(screen.getByText('每月 KPI'))
   expect(await screen.findByText('尚無實績')).toBeTruthy()
-  fireEvent.change(screen.getByLabelText('檢視月份'),{target:{value:'2026-11'}})
+  await choose('檢視月份', '2026 年 11 月')
   fireEvent.click(screen.getByText('記錄實績'))
   fireEvent.change(screen.getByRole('spinbutton'),{target:{value:'0'}})
   fireEvent.click(screen.getByText('儲存'))
   expect(await screen.findByText('0件')).toBeTruthy()
   expect(call).toHaveBeenCalledWith('atelier-team-timeline.record',{month:'2026-11',changes:[{id:'checks',value:0,previous:null}]})
   fireEvent.click(screen.getByText('團隊時間軸'))
-  expect((screen.getByLabelText('工程投入') as HTMLSelectElement).value).toBe('dev')
+  expect(screen.getByRole('button',{name:/工程投入/}).textContent).toContain('開發中')
 })

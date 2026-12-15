@@ -1,4 +1,5 @@
-import { ArrowLeftRight, ChevronDown, ListFilter, ScanSearch, Workflow } from 'lucide-react'
+import { SelectField } from '../../../view-ui/SelectField'
+import { ArrowLeftRight, ListFilter, ScanSearch, Workflow } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { Account, Choice, Options, Preview, Rule } from './contracts'
 import { MultiField, Picker } from './Picker'
@@ -30,15 +31,6 @@ function withSelected(choices: Choice[], ids: string[], labels: Record<string, s
   const missing = ids.filter(id => !choices.some(choice => choice.id === id))
     .map(id => ({ id, name: labels[id] ?? '未知', detail: loading ? null : '目前無法選用' }))
   return [...choices, ...missing]
-}
-
-function Select({ label, value, children, disabled, onChange }: { label: string; value: string; children: ReactNode; disabled?: boolean; onChange: (value: string) => void }) {
-  return <label>{label}
-    <span className="field">
-      <select value={value} disabled={disabled} onChange={event => onChange(event.currentTarget.value)}>{children}</select>
-      <ChevronDown aria-hidden="true"/>
-    </span>
-  </label>
 }
 
 export function Toggle({ label, on, onText, offText, disabled, onChange }: { label: string; on: boolean; onText: string; offText: string; disabled?: boolean; onChange: (on: boolean) => void }) {
@@ -153,26 +145,24 @@ export function RuleEditor({ sync, accounts, saved, draft, isNew, dirty, title, 
     <section className="form-section" aria-labelledby="as-match">
       <h3 className="form-title" id="as-match"><ListFilter aria-hidden="true"/>匯入條件</h3>
       {(accounts.length > 1 || workspaces.length > 1) && <div className="fields two">
-        {accounts.length > 1 && <Select label="Asana 帳號" value={draft.accountId} onChange={accountId => {
-          const next = accounts.find(row => row.id === accountId)
-          edit({ accountId, workspaceGid: next?.workspaces?.[0]?.gid ?? '', projectGid: null, assigneeGids: [], sectionGids: [],
-            labels: { ...draft.labels, project: null, assignees: {}, sections: {} } })
-        }}>
-          {accounts.map(row => <option key={row.id} value={row.id}>{row.name ?? row.email ?? 'Asana 帳號'}</option>)}
-        </Select>}
-        {workspaces.length > 1 && <Select label="Asana 工作區" value={draft.workspaceGid} onChange={workspaceGid =>
-          edit({ workspaceGid, projectGid: null, assigneeGids: [], sectionGids: [], labels: { ...draft.labels, project: null, assignees: {}, sections: {} } })}>
-          {workspaces.map(row => <option key={row.gid} value={row.gid}>{row.name ?? '工作區'}</option>)}
-        </Select>}
+        {accounts.length > 1 && <SelectField label="Asana 帳號" value={draft.accountId}
+          options={accounts.map(row => ({ value: row.id, label: row.name ?? row.email ?? 'Asana 帳號' }))}
+          onChange={accountId => {
+            const next = accounts.find(row => row.id === accountId)
+            edit({ accountId, workspaceGid: next?.workspaces?.[0]?.gid ?? '', projectGid: null, assigneeGids: [], sectionGids: [],
+              labels: { ...draft.labels, project: null, assignees: {}, sections: {} } })
+          }}/>}
+        {workspaces.length > 1 && <SelectField label="Asana 工作區" value={draft.workspaceGid}
+          options={workspaces.map(row => ({ value: row.gid, label: row.name ?? '工作區' }))}
+          onChange={workspaceGid => edit({ workspaceGid, projectGid: null, assigneeGids: [], sectionGids: [], labels: { ...draft.labels, project: null, assignees: {}, sections: {} } })}/>}
       </div>}
       <div className="fields">
-        <Select label="Asana 專案" value={draft.projectGid ?? ''} disabled={!draft.accountId} onChange={projectGid => {
-          const project = projectChoices.find(row => row.gid === projectGid)
-          edit({ projectGid: projectGid || null, sectionGids: [], labels: { ...draft.labels, project: project?.name ?? null, sections: {} } })
-        }}>
-          {wide ? <option value="">整個工作區</option> : !draft.projectGid && <option value="" disabled>{asana.loading && !projects.length ? '正在讀取專案…' : '請選擇'}</option>}
-          {projectChoices.map(row => <option key={row.gid} value={row.gid}>{row.name}</option>)}
-        </Select>
+        <SelectField label="Asana 專案" value={draft.projectGid ?? ''} isDisabled={!draft.accountId} placeholder="請選擇"
+          options={[...(wide ? [{ value: '', label: '整個工作區' }] : []), ...projectChoices.map(row => ({ value: row.gid, label: row.name }))]}
+          onChange={projectGid => {
+            const project = projectChoices.find(row => row.gid === projectGid)
+            edit({ projectGid: projectGid || null, sectionGids: [], labels: { ...draft.labels, project: project?.name ?? null, sections: {} } })
+          }}/>
         <MultiField label="指派給" values={draft.assigneeGids.map(id => draft.labels.assignees[id] ?? '未知')} open={open === 'assignees'}
           disabled={!draft.workspaceGid} onOpen={() => setOpen(open === 'assignees' ? null : 'assignees')}/>
         <MultiField label="Asana 狀態" values={draft.statusMode === 'all' ? [ALL_LABEL] : draft.sectionGids.map(id => draft.labels.sections[id] ?? '未知')}
@@ -196,13 +186,12 @@ export function RuleEditor({ sync, accounts, saved, draft, isNew, dirty, title, 
     <section className="form-section" aria-labelledby="as-target">
       <h3 className="form-title" id="as-target"><Workflow aria-hidden="true"/>在 Atelier 建立任務</h3>
       <div className="fields two">
-        <Select label="Atelier 專案" value={draft.atelierProjectId} onChange={atelierProjectId => {
-          const project = atelierChoices.find(row => row.id === atelierProjectId)
-          edit({ atelierProjectId, workflowIds: [], labels: { ...draft.labels, atelierProject: project?.name ?? null, workflows: {} } })
-        }}>
-          {!draft.atelierProjectId && <option value="" disabled>{atelier.loading && !atelierProjects.length ? '正在讀取專案…' : '請選擇'}</option>}
-          {atelierChoices.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}
-        </Select>
+        <SelectField label="Atelier 專案" value={draft.atelierProjectId} placeholder="請選擇"
+          options={atelierChoices.map(row => ({ value: row.id, label: row.name }))}
+          onChange={atelierProjectId => {
+            const project = atelierChoices.find(row => row.id === atelierProjectId)
+            edit({ atelierProjectId, workflowIds: [], labels: { ...draft.labels, atelierProject: project?.name ?? null, workflows: {} } })
+          }}/>
         <MultiField label="工作流程" values={workflowNames} open={open === 'workflows'}
           disabled={!draft.atelierProjectId} onOpen={() => setOpen(open === 'workflows' ? null : 'workflows')}/>
       </div>

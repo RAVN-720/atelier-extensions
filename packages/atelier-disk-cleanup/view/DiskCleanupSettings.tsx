@@ -1,4 +1,5 @@
-import { ChevronDown, ChevronRight } from 'lucide-react'
+import { SelectField } from '../../../view-ui/SelectField'
+import { ChevronRight } from 'lucide-react'
 import type { ViewBridge } from './bridge'
 import type { DiskCleanupRecord } from './contracts'
 import { LoadingSkeleton } from './LoadingSkeleton'
@@ -21,16 +22,9 @@ export function DiskCleanupSettings({ view }: { view: ViewBridge }) {
   return <section className="disk-cleanup" aria-label="磁碟清理設定" aria-busy={!status && !readError} inert={!active || undefined}>
     {status?.available === false && <p className="page-subtitle">請先在主機啟用磁碟清理擴充。</p>}
     {status && status.available !== false && <>
-      <label className="disk-cleanup-field">自動清理
-        <span className="disk-cleanup-select">
-          <select value={status.enabled ? 'on' : 'off'} disabled={lockedLook || uncertain} aria-disabled={writing || undefined}
-            onChange={event => { if (!writing && !uncertain) void settings.save(event.currentTarget.value === 'on') }}>
-            <option value="on">開啟</option>
-            <option value="off">關閉</option>
-          </select>
-          <ChevronDown size={16} aria-hidden="true"/>
-        </span>
-      </label>
+      <SelectField label="自動清理" value={status.enabled ? 'on' : 'off'} isDisabled={lockedLook || uncertain}
+        options={[{ value: 'on', label: '開啟' }, { value: 'off', label: '關閉' }]}
+        onChange={value => { if (!writing && !uncertain) void settings.save(value === 'on') }}/>
       <p className="page-subtitle">{status.lastSample
         ? `目前使用率 ${Math.round(status.lastSample.usedPercent)}%，剩 ${(status.lastSample.availableBytes / 1e9).toFixed(1)} GB · ${date(status.lastSample.at)} 量測`
         : '尚未量測'}</p>

@@ -1,3 +1,4 @@
+import { SelectField } from '../../../view-ui/SelectField'
 import { useState } from 'react'
 import type { Account } from './contracts'
 import { accountLabel } from './rule-model'
@@ -106,12 +107,8 @@ export function ConnectionPanel({ sync, onClose }: { sync: AsanaSync; onClose: (
         <label>用戶端密鑰
           <input type="password" value={clientSecret} autoComplete="off" placeholder={app ? '留空沿用已儲存的密鑰' : ''} onChange={event => setClientSecret(event.currentTarget.value)}/>
         </label>
-        <label>授權範圍
-          <select value={scopeMode} onChange={event => setScopeMode(event.currentTarget.value as 'scoped' | 'full')}>
-            <option value="scoped">指定權限（新應用程式）</option>
-            <option value="full">完整權限（舊應用程式）</option>
-          </select>
-        </label>
+        <SelectField label="授權範圍" value={scopeMode} onChange={value => setScopeMode(value === 'full' ? 'full' : 'scoped')}
+          options={[{ value: 'scoped', label: '指定權限（新應用程式）' }, { value: 'full', label: '完整權限（舊應用程式）' }]}/>
       </div>
       <div className="actions">
         {app && <button type="button" className="as-btn" onClick={() => { setEditingApp(false); setClientId(app.clientId); setClientSecret(''); setScopeMode(app.scopeMode) }}>取消</button>}

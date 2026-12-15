@@ -1,4 +1,4 @@
-import { ChevronDown } from 'lucide-react'
+import { SelectField } from '../../../view-ui/SelectField'
 import type { CSSProperties } from 'react'
 import type { AccountColor, ProviderAccountList, UsageAccount } from './contracts'
 
@@ -42,12 +42,6 @@ export function AccountSelect({ label, value, options, onChange }: {
   onChange(value: string): void
 }) {
   const color = options.find(option => option.value === value)?.color
-  return <div className="analytics-account-field" style={color ? accountStyle(color) : undefined}>
-    {color && <i aria-hidden="true"/>}
-    <select aria-label={label} value={value} onChange={event => onChange(event.currentTarget.value)}>
-      {value === '' && <option value="" disabled>帳號</option>}
-      {options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-    </select>
-    <ChevronDown size={16} aria-hidden="true"/>
-  </div>
+  return <SelectField className="analytics-account-field" aria-label={label} value={value} onChange={onChange}
+    placeholder="帳號" options={options} icon={color && <i style={accountStyle(color)} aria-hidden="true"/>}/>
 }

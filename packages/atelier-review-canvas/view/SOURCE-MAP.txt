@@ -76,7 +76,6 @@ src/renderer/components/ui/DatePickerField.tsx
 src/renderer/components/ui/Field.tsx
 src/renderer/components/ui/Glisse.tsx
 src/renderer/components/ui/LazyBoundary.tsx
-src/renderer/components/ui/SelectField.tsx
 src/renderer/components/ui/TextArea.tsx
 src/renderer/components/ui/TextField.tsx
 src/renderer/components/ui/TimeField.tsx
