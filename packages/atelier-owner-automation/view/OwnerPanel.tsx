@@ -1,3 +1,5 @@
+import { Button } from '../../../view-ui/Controls'
+import { EmptyState, List, ListItem, PageHeader } from '../../../view-ui/Layout'
 import { useEffect, useRef, useState } from 'react'
 import { Bot, MessageSquare } from 'lucide-react'
 import { LoadingSkeleton } from './LoadingSkeleton'
@@ -44,24 +46,24 @@ export function OwnerPanel({ owner, disabled, revision, onOpenChat }: { owner: O
   const ended = status.bets.filter(b => !ACTIVE.has(b.status)).sort((a, b) => (b.closedAt ?? b.openedAt) - (a.closedAt ?? a.openedAt))
   const canChat = !!onOpenChat && (settings.enabled || Boolean(status.conversationId))
   return <section className="owner-panel" aria-label="Owner">
-    <header className="owner-panel-head">
+    <PageHeader className="owner-panel-head">
       <h3><Bot size={20} aria-hidden="true"/>Owner</h3>
-      {canChat && <button className="btn" disabled={disabled || opening} onClick={() => void openChat()}><MessageSquare size={18} aria-hidden="true"/>Owner 對話</button>}
+      {canChat && <Button disabled={disabled || opening} onClick={() => void openChat()}><MessageSquare size={18} aria-hidden="true"/>Owner 對話</Button>}
       <p className="page-subtitle">目標：KPI 持續提升</p>
-    </header>
+    </PageHeader>
     {openError && <p role="alert">{openError}</p>}
     {staleError && <p role="status" className="owner-note">Owner 狀態暫時無法讀取：{staleError}。以下是上次讀到的內容。</p>}
-    {settings.enabled ? <ul className="owner-facts" aria-label="Owner 狀態">
-      <li><span>今日喚醒</span><strong>{status.wakesToday}/{settings.maxDailyWakes}</strong></li>
-      <li><span>上次喚醒</span><strong>{lastWake ? `${ownerDateTime(lastWake.at)} · ${label(ownerWakeReasonLabels, lastWake.reason)}${lastWake.outcome === 'sent' ? '' : ` · ${label(ownerWakeOutcomeLabels, lastWake.outcome)}`}` : '尚未喚醒'}</strong></li>
-      <li><span>未處理訊號</span><strong>{status.openSignals}</strong></li>
-      {status.ownerAsks > 0 && <li><span>Owner 工作的提問</span><strong>{status.ownerAsks}</strong></li>}
-    </ul> : <p className="owner-note">Owner 未啟用，不會自動喚醒。</p>}
+    {settings.enabled ? <List className="owner-facts" aria-label="Owner 狀態">
+      <ListItem><span>今日喚醒</span><strong>{status.wakesToday}/{settings.maxDailyWakes}</strong></ListItem>
+      <ListItem><span>上次喚醒</span><strong>{lastWake ? `${ownerDateTime(lastWake.at)} · ${label(ownerWakeReasonLabels, lastWake.reason)}${lastWake.outcome === 'sent' ? '' : ` · ${label(ownerWakeOutcomeLabels, lastWake.outcome)}`}` : '尚未喚醒'}</strong></ListItem>
+      <ListItem><span>未處理訊號</span><strong>{status.openSignals}</strong></ListItem>
+      {status.ownerAsks > 0 && <ListItem><span>Owner 工作的提問</span><strong>{status.ownerAsks}</strong></ListItem>}
+    </List> : <p className="owner-note">Owner 未啟用，不會自動喚醒。</p>}
     {settings.enabled && lastWake?.outcome === 'failed' && lastWake.error && <p role="alert">上次喚醒失敗：{lastWake.error}</p>}
     {(settings.enabled || status.bets.length > 0) && <>
       <h4 className="owner-bets-label">改善項目</h4>
-      {status.bets.length === 0 ? <p className="owner-note">目前沒有改善項目。</p> : <>
-        <ul className="owner-bets">{[...active, ...ended.slice(0, RECENT_ENDED)].map(bet => <OwnerBetRow key={bet.id} bet={bet}/>)}</ul>
+      {status.bets.length === 0 ? <EmptyState className="owner-note">目前沒有改善項目。</EmptyState> : <>
+        <List className="owner-bets">{[...active, ...ended.slice(0, RECENT_ENDED)].map(bet => <OwnerBetRow key={bet.id} bet={bet}/>)}</List>
       </>}
     </>}
     {status.counterCommit && <p className="owner-commit">量測版本 <code>{status.counterCommit.slice(0, 7)}</code></p>}
@@ -72,12 +74,12 @@ function OwnerBetRow({ bet }: { bet: OwnerBet }) {
   const measurement = bet.measurement
   const verdict = measurement ? ownerVerdicts[measurement.verdict] : undefined
   const counter = label(ownerBetTargetLabels, bet.counter)
-  return <li className="owner-bet" aria-label={`改善項目：${bet.title}`}>
+  return <ListItem className="owner-bet" aria-label={`改善項目：${bet.title}`}>
     <div className="owner-bet-head">
       <span className="owner-bet-title">{bet.title}</span>
       {verdict && <span className="owner-verdict" data-tone={verdict.tone}><verdict.Icon size={14} aria-hidden="true"/>{verdict.label}</span>}
     </div>
     <p className="owner-bet-meta">{counter} · {label(ownerBetStatusLabels, bet.status)}{bet.checkAt ? ` · 驗收日 ${ownerDate(bet.checkAt)}` : ''}</p>
     {measurement && <p className="owner-bet-rates"><span>上線前 {measurement.before.days} 天 {formatOwnerRate(measurement.counter, measurement.before)}</span> <span>→ 上線後 {measurement.after.days} 天 {formatOwnerRate(measurement.counter, measurement.after)}</span></p>}
-  </li>
+  </ListItem>
 }

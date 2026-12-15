@@ -1,3 +1,4 @@
+import { Pressable, Radio } from '../../../../view-ui/Controls'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
 import { AlarmClock, ArrowUp, CalendarDays, Clock, Pin, Repeat, Sparkles } from 'lucide-react'
 import type { ItemComplexity, ItemDeadline, ItemPriority, NewItem, RepeatRule, Weekday } from '../../src/shared/contracts/timebox'
@@ -135,9 +136,9 @@ export function TimeboxComposer({ draft, date, today = true, past = false, minut
 
   const attr = (name: MenuName, field: ItemField, label: string, valueText: string, content: ReactNode, muted = false, needed = false) =>
     <span className="tbh-attr-wrap">
-      <button ref={triggers[name]} type="button" className="tbh-attr" data-tone={needed ? 'needed' : muted ? 'muted' : tone(field)}
+      <Pressable ref={triggers[name]} type="button" className="tbh-attr" data-tone={needed ? 'needed' : muted ? 'muted' : tone(field)}
         aria-label={`${label} ${valueText}`} title={label} aria-haspopup="menu" aria-expanded={menu === name}
-        onClick={() => { setCustom(null); setMenu(current => current === name ? null : name) }}>{content}</button>
+        onClick={() => { setCustom(null); setMenu(current => current === name ? null : name) }}>{content}</Pressable>
       {menu === name && <ChoiceMenu label={label} items={menus[name]} trigger={triggers[name]} onClose={refocus => closeMenu(refocus, name)}
         align={name === 'repeat' || name === 'time' ? 'end' : 'start'}/>}
     </span>
@@ -148,7 +149,7 @@ export function TimeboxComposer({ draft, date, today = true, past = false, minut
     <div className="tbh-composer-row">
       <TextField ref={input} aria-label="要做什麼" placeholder="要做什麼？" value={draft.text} className="tbh-composer-field"
         onChange={value => { draft.setText(value); if (error) setError('') }}/>
-      <button type="submit" className="tbh-composer-send" aria-label={send} title={`${send}（Enter）`} aria-disabled={sending || undefined}><ArrowUp size={18} strokeWidth={2.2} aria-hidden="true"/></button>
+      <Pressable type="submit" className="tbh-composer-send" aria-label={send} title={`${send}（Enter）`} aria-disabled={sending || undefined}><ArrowUp size={18} strokeWidth={2.2} aria-hidden="true"/></Pressable>
     </div>
     <div className="tbh-attrs" role="group" aria-label="時長、優先、截止、複雜度、時間、重複">
       {attr('duration', 'estimateMinutes', '時長', minutesLabel(fields.estimateMinutes), <><Clock size={16} aria-hidden="true"/>{minutesLabel(fields.estimateMinutes)}</>)}
@@ -206,21 +207,21 @@ function CustomRepeat({ value, date, portalContainer, onChange, onCancel, onDone
     {value.freq === 'weekly' && <div className="tbh-custom-row">
       <span className="tbh-custom-label">週幾</span>
       <div className="tbh-weekdays">
-        {WEEKDAYS.map(day => <button key={day} type="button" className="tbh-weekday" aria-pressed={days.includes(day)} aria-label={WEEKDAY_NAMES[day]}
-          onClick={() => { toggle(day); setError('') }}>{weekdayChar(day)}</button>)}
+        {WEEKDAYS.map(day => <Pressable key={day} type="button" className="tbh-weekday" aria-pressed={days.includes(day)} aria-label={WEEKDAY_NAMES[day]}
+          onClick={() => { toggle(day); setError('') }}>{weekdayChar(day)}</Pressable>)}
       </div>
     </div>}
     <div className="tbh-custom-row" data-align="start">
       <span className="tbh-custom-label">結束</span>
       <div className="tbh-ends" role="radiogroup" aria-label="結束">
-        <label className="tbh-end"><input type="radio" name="tbh-repeat-ends" checked={ends === 'never'} onChange={() => setEnds('never')}/>永不</label>
+        <label className="tbh-end"><Radio name="tbh-repeat-ends" checked={ends === 'never'} onChange={() => setEnds('never')}/>永不</label>
         <div className="tbh-end">
-          <label><input type="radio" name="tbh-repeat-ends" checked={ends === 'on'} onChange={() => setEnds('on')}/>日期</label>
+          <label><Radio name="tbh-repeat-ends" checked={ends === 'on'} onChange={() => setEnds('on')}/>日期</label>
           <DatePickerField aria-label="結束日期" size="compact" portalContainer={portalContainer} value={until} minValue={date}
             onChange={next => { if (next) { setUntil(next); onChange({ ...value, ends: { kind: 'on', date: next } }) } }}/>
         </div>
         <div className="tbh-end">
-          <label><input type="radio" name="tbh-repeat-ends" checked={ends === 'after'} onChange={() => setEnds('after')}/>重複</label>
+          <label><Radio name="tbh-repeat-ends" checked={ends === 'after'} onChange={() => setEnds('after')}/>重複</label>
           <TextField aria-label="重複次數" size="compact" inputMode="numeric" className="tbh-custom-number" value={count}
             onChange={next => { const digits = next.replace(/\D/g, ''); setCount(digits); onChange({ ...value, ends: { kind: 'after', count: Number(digits) } }); setError('') }}/>
           <span>次</span>
@@ -229,8 +230,8 @@ function CustomRepeat({ value, date, portalContainer, onChange, onCancel, onDone
     </div>
     {error && <p className="tbh-composer-error" role="alert">{error}</p>}
     <div className="tbh-custom-actions">
-      <button type="button" className="tbh-text-action" onClick={onCancel}>返回</button>
-      <button type="button" className="tbh-solid-action" onClick={done}>完成</button>
+      <Pressable type="button" className="tbh-text-action" onClick={onCancel}>返回</Pressable>
+      <Pressable type="button" className="tbh-solid-action" onClick={done}>完成</Pressable>
     </div>
   </div>
 }

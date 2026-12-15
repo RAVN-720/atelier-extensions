@@ -1,3 +1,4 @@
+import { Pressable } from '../../../view-ui/Controls'
 import { useCallback, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { MobileQuotaPreferences } from './MobileQuotaPreferences'
@@ -19,7 +20,7 @@ function Sprint({ state }: { state: ViewState }) {
     commit(() => saved); view.emit('changed')
   }
   return value ? <QuotaSprintControls snapshot={{ ...value, providers: value.accounts ?? value.providers }} scope={view} provider={state.params.provider === 'codex' || state.params.provider === 'claude' ? state.params.provider : undefined} onChange={choose}/>
-    : error ? <p role="alert">{error}<button onClick={refresh}>重試</button></p> : <LoadingSkeleton label="額度"/>
+    : error ? <p role="alert">{error}<Pressable onClick={refresh}>重試</Pressable></p> : <LoadingSkeleton label="額度"/>
 }
 function App() {
   const [state, setState] = useState<ViewState>({ active: false, params: {} })

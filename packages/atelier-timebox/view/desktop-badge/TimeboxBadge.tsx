@@ -1,3 +1,4 @@
+import { Pressable } from '../../../../view-ui/Controls'
 import { forwardRef, useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react'
 import { ArrowUp, Check, Timer } from 'lucide-react'
 import type { DayBlock, FragmentItem, TimeboxNow } from '../../src/shared/contracts/timebox'
@@ -51,8 +52,8 @@ export function TimeboxBadge(props: Props) {
   if (mode === 'report') return <ReportCard ref={card} {...props} onKeyDown={escape}/>
   if (mode === 'extend' && focusBlock) return <Card ref={card} tone="accent" label="還要多久" onKeyDown={escape} wide>
     <span className="tbh-eyebrow">{blockTitle(focusBlock)} · 還要多久？</span>
-    <div className="tbh-actions">{EXTEND_CHOICES.map(minutes => <button key={minutes} type="button" className="tbh-action" aria-disabled={Boolean(commands.busy) || undefined} onClick={() => { if (!commands.busy) props.onExtend(focusBlock, minutes) }}>{minutes} 分</button>)}
-      <button type="button" className="tbh-action" data-quiet onClick={() => onMode('auto')}>取消</button></div>
+    <div className="tbh-actions">{EXTEND_CHOICES.map(minutes => <Pressable key={minutes} type="button" className="tbh-action" aria-disabled={Boolean(commands.busy) || undefined} onClick={() => { if (!commands.busy) props.onExtend(focusBlock, minutes) }}>{minutes} 分</Pressable>)}
+      <Pressable type="button" className="tbh-action" data-quiet onClick={() => onMode('auto')}>取消</Pressable></div>
     <Busy commands={commands} path="timebox.extend" text="正在重排今天剩下的時間…"/>
   </Card>
 
@@ -62,19 +63,19 @@ export function TimeboxBadge(props: Props) {
     return <Card ref={card} tone={over ? 'butter' : now.state === 'timeUp' ? 'accent' : 'quiet'} label={label ?? `${blockTitle(focusBlock)}，${leftText(now)}`} onKeyDown={escape}>
       {label ? <strong className="tbh-card-title">{label}</strong> : <div className="tbh-line"><strong>{blockTitle(focusBlock)}</strong><i aria-hidden="true"/><b data-tone={over ? 'butter' : undefined}>{leftText(now)}</b>{now.heldFragmentCount > 0 && <em aria-label={`${now.heldFragmentCount} 件零碎工作在等`}>{now.heldFragmentCount}</em>}</div>}
       <div className="tbh-actions">
-        <button type="button" className="tbh-action" data-primary aria-disabled={Boolean(commands.busy) || undefined} onClick={() => { if (!commands.busy) props.onComplete(focusBlock) }}>完成</button>
-        <button type="button" className="tbh-action" onClick={() => onMode('extend')}>還要多久</button>
-        {!over && <button type="button" className="tbh-action" data-quiet onClick={() => onMode('report')}>回報</button>}
+        <Pressable type="button" className="tbh-action" data-primary aria-disabled={Boolean(commands.busy) || undefined} onClick={() => { if (!commands.busy) props.onComplete(focusBlock) }}>完成</Pressable>
+        <Pressable type="button" className="tbh-action" onClick={() => onMode('extend')}>還要多久</Pressable>
+        {!over && <Pressable type="button" className="tbh-action" data-quiet onClick={() => onMode('report')}>回報</Pressable>}
       </div>
       <Busy commands={commands} path="timebox.complete" text="正在記下完成…"/>
     </Card>
   }
 
-  if (focusBlock && now.state === 'headsUp') return <button type="button" className="tbh-card" data-work-hit data-tone="accent" aria-expanded={false}
+  if (focusBlock && now.state === 'headsUp') return <Pressable type="button" className="tbh-card" data-work-hit data-tone="accent" aria-expanded={false}
     aria-label={`${blockTitle(focusBlock)}，剩 ${now.minutesLeft ?? 0} 分${now.next ? `，接著 ${clock(now.next.start)} ${nextLabel(now.next)}` : ''}`} onClick={() => onMode('actions')}>
     <span className="tbh-line"><Timer size={16} aria-hidden="true" className="tbh-icon"/><strong>{blockTitle(focusBlock)}</strong><i aria-hidden="true"/><b data-tone="accent">{leftText(now)}</b></span>
     {now.next && <span className="tbh-indent">接著 {clock(now.next.start)} {nextLabel(now.next)}</span>}
-  </button>
+  </Pressable>
 
   if (now.state === 'earlyDone' && block) return <EarlyCard ref={card} {...props} block={block} onKeyDown={escape}/>
 
@@ -82,26 +83,26 @@ export function TimeboxBadge(props: Props) {
     const elapsed = Math.min(1, Math.max(0, (minuteOfDay(props.at) - focusBlock.start) / Math.max(1, focusBlock.end - focusBlock.start)))
     const held = now.heldFragmentCount
     // Like every other pill it opens today's calendar; the block's own actions open beside it.
-    return <button type="button" className="tbh-pill" data-work-hit data-state="focus" aria-expanded={props.calendarOpen}
+    return <Pressable type="button" className="tbh-pill" data-work-hit data-state="focus" aria-expanded={props.calendarOpen}
       aria-label={`專注中：${blockTitle(focusBlock)}，${leftText(now)}${held > 0 ? `，${held} 件零碎工作在等` : ''}，打開今天的行事曆`} onClick={() => { onMode('actions'); if (!props.calendarOpen) props.onOpenCalendar() }}>
       <Timer size={16} aria-hidden="true" className="tbh-icon"/><strong>{blockTitle(focusBlock)}</strong><i aria-hidden="true"/><b>{leftText(now)}</b>
       {held > 0 && <em aria-hidden="true">{held}</em>}
       <span className="tbh-pill-progress" aria-hidden="true" style={{ width: `${Math.round(elapsed * 100)}%` }}/>
-    </button>
+    </Pressable>
   }
 
-  if (now.state === 'none') return <button type="button" className="tbh-pill" data-work-hit data-state="none" aria-label="今天還沒排時間，打開今天的規劃" aria-expanded={props.calendarOpen} onClick={props.onOpenCalendar}>
+  if (now.state === 'none') return <Pressable type="button" className="tbh-pill" data-work-hit data-state="none" aria-label="今天還沒排時間，打開今天的規劃" aria-expanded={props.calendarOpen} onClick={props.onOpenCalendar}>
     <Timer size={16} aria-hidden="true"/><span>今天還沒排時間</span>
-  </button>
+  </Pressable>
 
   const next = now.next
   const current = block && block.status === 'current' && block.kind !== 'free' ? block : null
-  return <button type="button" className="tbh-pill" data-work-hit data-state="free" aria-expanded={props.calendarOpen}
+  return <Pressable type="button" className="tbh-pill" data-work-hit data-state="free" aria-expanded={props.calendarOpen}
     aria-label={current ? `現在是${blockTitle(current)}，到 ${clock(current.end)}${next ? `，接著 ${clock(next.start)} ${nextLabel(next)}` : ''}` : `現在是空檔${next ? `，${clock(next.start)} ${next.kind === 'fragment' ? `零碎工作 ${next.fragmentIds.length} 件` : nextLabel(next)}` : ''}`}
     onClick={props.onOpenCalendar}>
     <Timer size={16} aria-hidden="true"/><span>{current ? blockTitle(current) : '空檔'}</span>
     {next && <><i aria-hidden="true"/><span>{clock(next.start)} {nextLabel(next)}</span></>}
-  </button>
+  </Pressable>
 }
 
 function leftText(now: TimeboxNow): string {
@@ -129,8 +130,8 @@ const EarlyCard = forwardRef<HTMLElement, Part>(function EarlyCard({ now, at, bl
     <div className="tbh-line"><Check size={16} strokeWidth={2.4} role="img" aria-label="完成" className="tbh-sage"/><strong>{blockName(block)} · 提早 {block.earlyMinutes ?? 0} 分完成</strong></div>
     {now.freeUntil !== null && <span className="tbh-indent">空檔到 {clock(now.freeUntil)}。不選就是休息。</span>}
     {(next || stale) && <div className="tbh-actions tbh-indent">
-      {next && <button type="button" className="tbh-action" aria-disabled={Boolean(commands.busy) || undefined} onClick={() => { if (!commands.busy) onStartNext() }}>{sameJob ? `提前開始 ${next.part!.index}/${next.part!.count}` : '提前開始下一盒'}</button>}
-      {stale && <button type="button" className="tbh-action" aria-label={`清一件零碎：${stale.title}，${staleness(stale.waitingSince, at).label}`} aria-disabled={Boolean(commands.busy) || undefined} onClick={() => { if (!commands.busy) onPullFragment(stale) }}>清一件零碎<HudStale since={stale.waitingSince} at={at} chipsOnly/></button>}
+      {next && <Pressable type="button" className="tbh-action" aria-disabled={Boolean(commands.busy) || undefined} onClick={() => { if (!commands.busy) onStartNext() }}>{sameJob ? `提前開始 ${next.part!.index}/${next.part!.count}` : '提前開始下一盒'}</Pressable>}
+      {stale && <Pressable type="button" className="tbh-action" aria-label={`清一件零碎：${stale.title}，${staleness(stale.waitingSince, at).label}`} aria-disabled={Boolean(commands.busy) || undefined} onClick={() => { if (!commands.busy) onPullFragment(stale) }}>清一件零碎<HudStale since={stale.waitingSince} at={at} chipsOnly/></Pressable>}
     </div>}
     <Busy commands={commands} path={commands.busy ?? ''} text="正在送出…"/>
   </section>
@@ -146,9 +147,9 @@ const ReportCard = forwardRef<HTMLElement, Props & { onKeyDown: (event: Keyboard
   return <section ref={ref} className="tbh-card tbh-report" data-work-hit data-tone="quiet" role="group" aria-label="回報" onKeyDown={onKeyDown}>
     <form className="tbh-report-row" onSubmit={event => { event.preventDefault(); void send() }}>
       <TextField className="tbh-report-field" label="發生什麼事？" size="compact" value={text} placeholder="例如：晚 20 分、插一件事 1 小時" onChange={setText}/>
-      <button type="submit" className="tbh-action tbh-send" data-primary aria-label="送出回報" title="送出回報" aria-disabled={!text.trim() || Boolean(commands.busy) || undefined}><ArrowUp size={18} strokeWidth={2.2} aria-hidden="true"/></button>
+      <Pressable type="submit" className="tbh-action tbh-send" data-primary aria-label="送出回報" title="送出回報" aria-disabled={!text.trim() || Boolean(commands.busy) || undefined}><ArrowUp size={18} strokeWidth={2.2} aria-hidden="true"/></Pressable>
     </form>
-    <div className="tbh-report-foot"><Busy commands={commands} path="timebox.report" text="正在重排今天剩下的時間…"/><button type="button" className="tbh-link" onClick={() => onMode('auto')}>取消</button></div>
+    <div className="tbh-report-foot"><Busy commands={commands} path="timebox.report" text="正在重排今天剩下的時間…"/><Pressable type="button" className="tbh-link" onClick={() => onMode('auto')}>取消</Pressable></div>
   </section>
 })
 

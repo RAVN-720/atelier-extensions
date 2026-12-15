@@ -1,3 +1,6 @@
+import { Pressable } from '../../../view-ui/Controls'
+import { LoadingSkeleton } from '../../../view-ui/LoadingSkeleton'
+import { List, ListItem } from '../../../view-ui/Layout'
 import { useEffect, useRef, useState } from 'react'
 import { ImageOff } from 'lucide-react'
 import type { DesignMockList, DesignMockView } from '../src/contracts'
@@ -65,12 +68,6 @@ export function designMockMedia(taskId: string, list: DesignMockList, openId: st
   }
 }
 
-function LoadingSkeleton({ label }: { label: string }) {
-  return <span className="loading-skeleton" role="status" aria-label={label} aria-busy="true">
-    <span aria-hidden="true"/><span aria-hidden="true"/>
-  </span>
-}
-
 function useViewState(view: ViewBridge) {
   const [state, setState] = useState<ViewState | null>(null)
   useEffect(() => view.onState(setState), [view])
@@ -125,11 +122,11 @@ export function DesignMocksPanel({ view }: { view: ViewBridge }) {
       const mocks = [...(page.current ? [page.current] : []), ...page.candidates]
       return <div className="design-mocks-page" key={page.page} role="group" aria-label={page.page}>
         <h3 className="design-mocks-page-name">{page.page}</h3>
-        <ul className="design-mocks-strip">
-          {mocks.map(mock => <li key={mock.id}>
+        <List className="design-mocks-strip">
+          {mocks.map(mock => <ListItem key={mock.id}>
             <DesignMockThumb view={view} taskId={taskId} mock={mock} page={page.page} retryKey={revision} onOpen={target => open(mock, target)}/>
-          </li>)}
-        </ul>
+          </ListItem>)}
+        </List>
       </div>
     })}
     {stale && <p className="design-mocks-stale" role="status">設計稿暫時無法更新</p>}
@@ -141,16 +138,16 @@ function DesignMockThumb({ view, taskId, mock, page, retryKey, onOpen }: { view:
   const candidate = mock.status === 'candidate'
   const name = designMockName({ page, mock })
   const ratio = mock.width > 0 && mock.height > 0 ? `${mock.width} / ${mock.height}` : undefined
-  return <button type="button" className="design-mocks-thumb" data-status={mock.status} aria-label={`查看設計稿：${name}`} title={mock.caption ?? undefined}
+  return <Pressable type="button" className="design-mocks-thumb" data-status={mock.status} aria-label={`查看設計稿：${name}`} title={mock.caption ?? undefined}
     onClick={event => onOpen(event.currentTarget)}>
     <span className="design-mocks-frame" data-design-mock-thumb={mock.id} style={ratio ? { aspectRatio: ratio } : undefined}>
       {src ? <img src={src} alt="" draggable={false}/>
         : failed ? <span className="design-mocks-missing"><ImageOff size={18} aria-hidden="true"/><span>無法顯示</span></span>
-        : <LoadingSkeleton label={`${name} 縮圖`}/>}
+        : <LoadingSkeleton lines={2} label={`${name} 縮圖`}/>}
     </span>
     {(mock.label || candidate) && <span className="design-mocks-tags">
       {mock.label && <span className="design-mocks-label">{mock.label}</span>}
       {candidate && <span className="design-mocks-pending">待選</span>}
     </span>}
-  </button>
+  </Pressable>
 }

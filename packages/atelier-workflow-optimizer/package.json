@@ -3,7 +3,7 @@
   "displayName": "Workflow Optimizer",
   "description": "Propose workflow prompt changes from held edits and AI model answers",
   "private": true,
-  "version": "1.1.3",
+  "version": "1.1.4",
   "type": "commonjs",
   "main": "./index.cjs",
   "engines": {

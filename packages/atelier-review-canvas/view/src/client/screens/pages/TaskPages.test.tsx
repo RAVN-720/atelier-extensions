@@ -65,7 +65,7 @@ describe('task pages', () => {
       detailOf(summary('h1', 'score', '評分紀錄', 'html', { createdAt: 2 }), { html: '<p>x</p>' }), detailOf(page, { markdown: '### 做了什麼\n\n- 改用交付證據' })])
     render(<TaskDetail task={{ ...base, status: 'done' }} client={client} action={action} disabled={false} onAsk={() => {}}/>)
     await waitFor(() => expect(selected()).toHaveAccessibleName('總結'))
-    expect(screen.getAllByRole('tab').map(item => item.textContent)).toEqual(['對話', '說明', '評分紀錄', '總結'])
+    expect(screen.getAllByRole('tab').map(item => item.textContent)).toEqual(['對話', '說明', '流程', '評分紀錄', '總結'])
     const panel = screen.getByRole('tabpanel')
     expect(await within(panel).findByRole('heading', { name: '做了什麼' })).toBeVisible()
     expect(within(panel).getByText('改用交付證據')).toBeVisible()

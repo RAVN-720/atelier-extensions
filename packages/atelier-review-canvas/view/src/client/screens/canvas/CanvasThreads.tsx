@@ -1,3 +1,5 @@
+import { Pressable } from '../../../../../../../view-ui/Controls'
+import { List, ListItem } from '../../../../../../../view-ui/Layout'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Bot, ChevronDown, ChevronLeft, ChevronRight, MessageCirclePlus, Pencil, RotateCcw, Trash2, X } from 'lucide-react'
 import type { CanvasDetail, CanvasMessage, CanvasThread } from '../../../shared/contracts/canvas'
@@ -35,10 +37,10 @@ export function CanvasThreads({ store, detail, ops, pageId, activeId, openId, on
   const current = all.filter(thread => isCurrent(thread, detail.canvas.rev)), history = all.filter(thread => !current.includes(thread))
   const card = (thread: CanvasThread) => <ThreadCard key={thread.id} store={store} detail={detail} thread={thread} ops={ops} active={thread.id === activeId} onPick={onPick} onOpen={onOpen} onWrite={onWrite} pageId={pageId}/>
   return <div className="cv-threads">
-    {current.length > 0 && <ol className="cv-thread-list">{current.map(card)}</ol>}
+    {current.length > 0 && <List ordered className="cv-thread-list">{current.map(card)}</List>}
     {history.length > 0 && <>
-      <button type="button" className="cv-history" aria-expanded={historyOpen} onClick={() => setHistoryOpen(value => !value)}><ChevronDown size={15} aria-hidden="true"/>之前的 {history.length} 則</button>
-      {historyOpen && <ol className="cv-thread-list">{history.map(card)}</ol>}
+      <Pressable type="button" className="cv-history" aria-expanded={historyOpen} onClick={() => setHistoryOpen(value => !value)}><ChevronDown size={15} aria-hidden="true"/>之前的 {history.length} 則</Pressable>
+      {historyOpen && <List ordered className="cv-thread-list">{history.map(card)}</List>}
     </>}
   </div>
 }
@@ -75,10 +77,10 @@ function threadParts(store: CanvasStore, detail: CanvasDetail, thread: CanvasThr
   </>
   const chip = item && !item.handledByAgent && item.state !== 'open' ? <span className="cv-chip" data-state={item.state}>{ITEM_LABEL[item.state]}</span> : null
   const actions = (reply: (() => void) | null) => <>
-    {item && withdrawn(item) && <button type="button" aria-label={`放回意見 ${thread.number}`} title="放回" onClick={() => store.write(canvasId, { kind: 'restore', threadId: thread.id, itemId: item.id })}><RotateCcw size={16} aria-hidden="true"/></button>}
-    {message && <button type="button" aria-label={`編輯意見 ${thread.number}`} title="編輯" onClick={() => write({ kind: 'edit', threadId: thread.id, messageId: message.id, expected: message.body }, message.body)}><Pencil size={16} aria-hidden="true"/></button>}
-    {reply && <button type="button" aria-label={`接著說意見 ${thread.number}`} title="回覆" onClick={reply}><MessageCirclePlus size={16} aria-hidden="true"/></button>}
-    {removable(thread) && <button type="button" aria-label={`刪除意見 ${thread.number}`} title="刪除" onClick={event => { event.stopPropagation(); store.write(canvasId, { kind: 'remove', threadId: thread.id }) }}><Trash2 size={16} aria-hidden="true"/></button>}
+    {item && withdrawn(item) && <Pressable type="button" aria-label={`放回意見 ${thread.number}`} title="放回" onClick={() => store.write(canvasId, { kind: 'restore', threadId: thread.id, itemId: item.id })}><RotateCcw size={16} aria-hidden="true"/></Pressable>}
+    {message && <Pressable type="button" aria-label={`編輯意見 ${thread.number}`} title="編輯" onClick={() => write({ kind: 'edit', threadId: thread.id, messageId: message.id, expected: message.body }, message.body)}><Pencil size={16} aria-hidden="true"/></Pressable>}
+    {reply && <Pressable type="button" aria-label={`接著說意見 ${thread.number}`} title="回覆" onClick={reply}><MessageCirclePlus size={16} aria-hidden="true"/></Pressable>}
+    {removable(thread) && <Pressable type="button" aria-label={`刪除意見 ${thread.number}`} title="刪除" onClick={event => { event.stopPropagation(); store.write(canvasId, { kind: 'remove', threadId: thread.id }) }}><Trash2 size={16} aria-hidden="true"/></Pressable>}
   </>
   return { item, write, where, standing, chip, actions }
 }
@@ -90,20 +92,20 @@ function ThreadCard({ store, detail, thread, ops, active, pageId, onPick, onOpen
   const { item, where, standing, chip, actions } = threadParts(store, detail, thread, ops, pageId, onWrite)
   const [first, ...replies] = thread.messages
   const unread = unreadReplies(thread), start = replyStart(thread, detail.canvas.id, ops)
-  return <li className="cv-thread" data-active={active || undefined} data-state={item?.handledByAgent ? undefined : item?.state} onClick={() => onPick(thread.id)}>
+  return <ListItem className="cv-thread" data-active={active || undefined} data-state={item?.handledByAgent ? undefined : item?.state} onClick={() => onPick(thread.id)}>
     <MessageAvatar message={first}/>
     <div className="cv-thread-body">
       <MessageHead message={first} number={thread.number} screen={isPageAnchor(thread.anchor)}>{chip}</MessageHead>
       {where}
       {first && <MessageBody store={store} detail={detail} message={first}/>}
       {standing}
-      {replies.length > 0 && <button type="button" className="cv-view-thread" data-unread={unread > 0 || undefined} onClick={event => { event.stopPropagation(); onOpen(thread.id) }}>
+      {replies.length > 0 && <Pressable type="button" className="cv-view-thread" data-unread={unread > 0 || undefined} onClick={event => { event.stopPropagation(); onOpen(thread.id) }}>
         <span>{unread > 0 ? `查看對話串 · ${unread} 則新回覆` : '查看對話串'}</span>
         <small>{replies.length} 則回覆<ChevronRight size={15} aria-hidden="true"/></small>
-      </button>}
+      </Pressable>}
     </div>
     <span className="test-report-note-actions">{actions(start === null ? null : () => { onOpen(thread.id); onWrite() })}</span>
-  </li>
+  </ListItem>
 }
 
 /** One thread in full: its first words, the replies under their count, and a line where the unread ones begin. */
@@ -129,28 +131,28 @@ function ThreadDetail({ store, detail, thread, ops, pageId, onBack, onWrite }: {
   }, [])
   return <div className="cv-thread-open" role="region" aria-label={`意見 ${thread.number} 的對話串`}>
     <div className="cv-thread-head">
-      <button ref={backRef} type="button" className="cv-back" aria-label="回到這一頁的意見" title="回到這一頁的意見" onClick={onBack}><ChevronLeft size={18} aria-hidden="true"/></button>
+      <Pressable ref={backRef} type="button" className="cv-back" aria-label="回到這一頁的意見" title="回到這一頁的意見" onClick={onBack}><ChevronLeft size={18} aria-hidden="true"/></Pressable>
       <h3>對話串<small>第 {thread.number} 則 · {canvasPlace(detail.doc, thread.anchor)?.section?.title ?? '這一頁'}</small></h3>
       <span className="test-report-note-actions">{actions(null)}</span>
     </div>
-    <div ref={listRef} className="cv-threads"><ol className="cv-messages">
-      <li className="cv-message" data-state={thread.items.at(-1)?.handledByAgent ? undefined : thread.items.at(-1)?.state}>
+    <div ref={listRef} className="cv-threads"><List ordered className="cv-messages">
+      <ListItem className="cv-message" data-state={thread.items.at(-1)?.handledByAgent ? undefined : thread.items.at(-1)?.state}>
         <MessageAvatar message={first}/>
         <div className="cv-thread-body">
           <MessageHead message={first} number={thread.number} screen={isPageAnchor(thread.anchor)}>{chip}</MessageHead>
           {where}
           {first && <MessageBody store={store} detail={detail} message={first}/>}
         </div>
-      </li>
-      {replies.length > 0 && <li className="cv-rule" role="separator"><span>{replies.length} 則回覆</span></li>}
+      </ListItem>
+      {replies.length > 0 && <ListItem className="cv-rule" role="separator"><span>{replies.length} 則回覆</span></ListItem>}
       {replies.map((message, index) => [
-        index === fresh && <li key="new" className="cv-rule cv-new-line" role="separator"><span>以下是新回覆</span></li>,
-        <li key={message.id} className="cv-message">
+        index === fresh && <ListItem key="new" className="cv-rule cv-new-line" role="separator"><span>以下是新回覆</span></ListItem>,
+        <ListItem key={message.id} className="cv-message">
           <MessageAvatar message={message}/>
           <div className="cv-thread-body"><MessageHead message={message}/><MessageBody store={store} detail={detail} message={message}/></div>
-        </li>,
+        </ListItem>,
       ])}
-    </ol>
+    </List>
     <div className="cv-thread-foot">{standing}</div></div>
   </div>
 }
@@ -212,7 +214,7 @@ export function CanvasComposer({ store, detail, pageId, sectionId = null, openId
     onEscape={() => { if (hasDraftBody(draft)) onDone(); else cancel() }}
     onSubmit={() => { store.settle(canvasId, slot); onPage?.(); onDone() }}
     before={<>{!mentions.length && (target.kind === 'reply' || target.kind === 'reopen') && !!thread?.autoReply?.length && <span className="note-composer-status">會請 {thread.autoReply.map(handle => `@${handle}`).join('、')} 回覆</span>}{whole || inThread ? null : <span className="cv-target" data-section={section ? true : undefined}>{page ? <b lang={textLang(section!.title)}>{section!.title}</b> : <PinBadge number={number} screen={!!thread && isPageAnchor(thread.anchor)}/>}
-      <button type="button" aria-label="取消" title="取消" onClick={cancel}><X size={14} aria-hidden="true"/></button></span>}</>}/>
+      <Pressable type="button" aria-label="取消" title="取消" onClick={cancel}><X size={14} aria-hidden="true"/></Pressable></span>}</>}/>
 }
 /** One message holds this much. */
 export const LengthNote = ({ text }: { text: string }) => tooLong(text) ? <p className="note-composer-status" role="alert">最多 {MAX_BODY} 字，現在 {text.trim().length} 字</p> : null

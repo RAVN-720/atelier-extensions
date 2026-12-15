@@ -1,3 +1,5 @@
+import { Pressable } from '../../../view-ui/Controls'
+import { Dialog } from '../../../view-ui/Overlay'
 import { useEffect,useRef,useState } from 'react'
 import { LoadingSkeleton } from './LoadingSkeleton'
 import { ClaySprite } from './ClaySprite'
@@ -109,19 +111,19 @@ export function OptimizationDialog({
   const source = library?.skills.find((s) => s.workflow.id === target.workflowId)
   if (!active) return null
   return (
-    <div className="optimization-dialog">
+    <Dialog className="optimization-dialog" aria-label="優化流程" onEscape={onClose}>
       <div className="skill-inline">
         <h2>優化流程</h2>
-        <button className="icon-btn" aria-label="關閉" onClick={onClose}>
+        <Pressable className="icon-btn" aria-label="關閉" onClick={onClose}>
           <X size={18} />
-        </button>
+        </Pressable>
       </div>
       {receipt ? (
         <div role="status">
           <ClaySprite mood="happy"/>
           <h3>已建立優化任務</h3>
           <p>任務已加入待辦，由排程器接手。</p>
-          <button
+          <Pressable
             className="wf-add-btn"
             onClick={() => {
               openTask(receipt.taskId)
@@ -129,7 +131,7 @@ export function OptimizationDialog({
             }}
           >
             查看任務
-          </button>
+          </Pressable>
         </div>
       ) : (
         <>
@@ -163,36 +165,36 @@ export function OptimizationDialog({
           {error && <p role="alert">{error}</p>}
           {intent ? (
             <>
-              <button
+              <Pressable
                 className="wf-retry-btn"
                 disabled={busy || !api.workflow.cancelOptimization}
                 onClick={() => void cancel()}
               >
                 取消未接受的請求
-              </button>
+              </Pressable>
               <p className="skill-note">原請求已保存；關閉後仍可確認，不會重複建立任務。</p>
-              <button className="wf-retry-btn" disabled={busy} onClick={() => void submit(true)}>
+              <Pressable className="wf-retry-btn" disabled={busy} onClick={() => void submit(true)}>
                 確認原請求結果
-              </button>
+              </Pressable>
               {checkedAbsent && (
-                <button className="wf-add-btn" disabled={busy} onClick={() => void submit()}>
+                <Pressable className="wf-add-btn" disabled={busy} onClick={() => void submit()}>
                   以原請求重試
-                </button>
+                </Pressable>
               )}
             </>
           ) : (
             <>
-              <button
+              <Pressable
                 className="wf-add-btn"
                 disabled={busy || !goal.trim() || goal.length > 2000 || !library}
                 onClick={() => void submit()}
               >
                 建立優化任務
-              </button>
+              </Pressable>
             </>
           )}
         </>
       )}
-    </div>
+    </Dialog>
   )
 }

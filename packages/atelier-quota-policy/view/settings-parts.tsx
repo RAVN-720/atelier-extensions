@@ -1,3 +1,4 @@
+import { Button } from '../../../view-ui/Controls'
 import { useId, type ReactNode } from 'react'
 import { LoadingSkeleton } from './LoadingSkeleton'
 export const errorText = (error: unknown) => error instanceof Error ? error.message : String(error)
@@ -15,6 +16,6 @@ export function FirstRead({ label }: { label: string }) {
 
 export function Notice({ tone, icon, children, onRetry, busy }: { tone?: 'bad'; icon?: ReactNode; children: ReactNode; onRetry?: () => void; busy?: boolean }) {
   return <div className="set-notice" data-tone={tone} role={tone === 'bad' ? 'alert' : 'status'}>{icon}<span>{children}</span>
-    {onRetry && <button type="button" className="btn" aria-disabled={busy || undefined} onClick={() => { if (!busy) onRetry() }}>重試</button>}</div>
+    {onRetry && <Button type="button" aria-disabled={busy || undefined} onClick={() => { if (!busy) onRetry() }}>重試</Button>}</div>
 }
 

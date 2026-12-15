@@ -1,3 +1,5 @@
+import { Button } from '../../../../../../../../view-ui/Controls'
+import { PageHeader } from '../../../../../../../../view-ui/Layout'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type MutableRefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { Maximize2 } from 'lucide-react'
@@ -84,7 +86,7 @@ export function DiagramBlockView({ block }: { block: DiagramBlock }) {
   const status = <>
     {handover > 0 ? <>
       <span className="bk-dg-changes">你改了 {handover} 處</span>
-      <button type="button" className="btn bk-primary bk-small-btn" disabled={session.sending} onClick={() => void edits.sendEdits(block.id)}>交給 agent</button>
+      <Button type="button" className="bk-primary bk-small-btn" disabled={session.sending} onClick={() => void edits.sendEdits(block.id)}>交給 agent</Button>
     </> : session.sent && <span className="bk-dg-sent" role="status">已交給 agent</span>}
   </>
   const lines = <>
@@ -92,12 +94,12 @@ export function DiagramBlockView({ block }: { block: DiagramBlock }) {
     <FailureLine failure={session.failure}/>
   </>
   return <section className="bk-diagram" data-editable={size !== 'narrow' || undefined} data-size={size} aria-label={title}>
-    <header className="bk-dg-head">
+    <PageHeader className="bk-dg-head">
       {block.title && <h3>{block.title}</h3>}
       <span className="bk-dg-spacer"/>
       {status}
-      <button type="button" className="btn bk-small-btn" onClick={event => full.open(event.currentTarget)}><Maximize2 size={15} aria-hidden="true"/>全螢幕</button>
-    </header>
+      <Button type="button" className="bk-small-btn" onClick={event => full.open(event.currentTarget)}><Maximize2 size={15} aria-hidden="true"/>全螢幕</Button>
+    </PageHeader>
     {!full.isOpen && lines}
     <div className="bk-dg-stage" ref={pageSlot}>
       {full.isOpen && <p className="bk-dg-away">正在全螢幕編輯</p>}

@@ -1,3 +1,5 @@
+import { Pressable, Button } from '../../../../../../view-ui/Controls'
+import { PageHeader } from '../../../../../../view-ui/Layout'
 import { AgentWorking } from '../screens/AgentWorking'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { OwnerMention, OwnerSummary } from '../../shared/contracts/owners'
@@ -19,12 +21,12 @@ const clock = (at: number) => new Date(at).toLocaleTimeString('zh-TW', { hour: '
 /** Avatar, name and time above a message an owner wrote. */
 export function OwnerAuthorHeader({ owner, createdAt, onOpenOwner }: { owner: OwnerSummary; createdAt: number; onOpenOwner?: (ownerId: string) => void }) {
   const who = <><OwnerAvatar owner={owner} size={24}/><strong>{owner.name}</strong></>
-  return <header className="owner-author">
+  return <PageHeader className="owner-author">
     {onOpenOwner
-      ? <button type="button" className="owner-author-who" aria-label={owner.name} onClick={() => onOpenOwner(owner.id)}>{who}</button>
+      ? <Pressable type="button" className="owner-author-who" aria-label={owner.name} onClick={() => onOpenOwner(owner.id)}>{who}</Pressable>
       : <span className="owner-author-who">{who}</span>}
     <time dateTime={new Date(createdAt).toISOString()}>{clock(createdAt)}</time>
-  </header>
+  </PageHeader>
 }
 
 /** Under the user's message: who was asked and whether they are answering. Replied mentions show nothing; the reply is in the chat. */
@@ -57,12 +59,12 @@ function MentionRow({ mention, owner, onRetry, disabled }: { mention: OwnerMenti
   const avatar = owner ? <OwnerAvatar owner={owner} size={16}/> : null
   if (mention.status === 'failed') return <p className="owner-mention-state" data-state="failed">
     {avatar}<span><strong>{name}</strong> 沒有回覆：{error || mention.error || '原因不明'}</span>
-    <button type="button" className="btn" disabled={disabled || retrying} onClick={() => {
+    <Button type="button" disabled={disabled || retrying} onClick={() => {
       if (retrying) return
       requestId.current ??= newRequestId()
       setRetrying(true); setError('')
       void onRetry(mention, requestId.current).then(() => { requestId.current = null }, e => { setRetrying(false); setError(e instanceof Error ? e.message : String(e)) })
-    }}>{retrying ? '重試中' : '重試'}</button>
+    }}>{retrying ? '重試中' : '重試'}</Button>
   </p>
   const thinking = mention.status === 'thinking'
   const status = thinking ? '回覆中' : `等待回覆${mention.error ? `：${mention.error}` : ''}`

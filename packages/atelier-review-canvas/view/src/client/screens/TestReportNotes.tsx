@@ -1,3 +1,6 @@
+import { Pressable } from '../../../../../../view-ui/Controls'
+import { Drawer } from '../../../../../../view-ui/Overlay'
+import { List, ListItem } from '../../../../../../view-ui/Layout'
 import { bridge } from '../../../bridge'
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { MessageCircle, Pencil, Trash2 } from 'lucide-react'
@@ -202,8 +205,8 @@ export function ShotCanvas({ src, alt, notes, draft, activeId, drawable, hint, o
           const pin = pinOf(shape)
           if (!pin) return null
           const place = { left: `${pin.x * 100}%`, top: `${pin.y * 100}%` }
-          return id ? <button key={id} type="button" className="test-report-pin" style={place} data-active={active || undefined}
-            aria-label={`意見 ${number}`} title={`意見 ${number}`} onClick={() => onPick(id)}>{number}</button>
+          return id ? <Pressable key={id} type="button" className="test-report-pin" style={place} data-active={active || undefined}
+            aria-label={`意見 ${number}`} title={`意見 ${number}`} onClick={() => onPick(id)}>{number}</Pressable>
             : <span key="draft" className="test-report-pin" style={place} data-active="true" aria-hidden="true">{number}</span>
         })}
       </div>
@@ -221,20 +224,20 @@ export function NotesRail({ notes, activeId, onEdit, onRemove, composer }: {
   onRemove: (id: string) => void
   composer: ReactNode
 }) {
-  return <aside className="test-report-notes" aria-label="這個畫面的意見">
+  return <Drawer as="aside" className="test-report-notes" aria-label="這個畫面的意見">
     <div className="test-report-column-head"><h3>意見</h3>{notes.length > 0 && <small>{notes.length}</small>}</div>
-    {notes.length > 0 && <ol className="test-report-note-list">
-      {notes.map(note => <li key={note.id} className="test-report-note" data-active={note.id === activeId || undefined}>
+    {notes.length > 0 && <List ordered className="test-report-note-list">
+      {notes.map(note => <ListItem key={note.id} className="test-report-note" data-active={note.id === activeId || undefined}>
         <PinBadge number={note.number} screen={note.side === 'screen'}/>
         <div className="test-report-note-text">
           {note.text && <span lang={textLang(note.text)}>{note.text}</span>}
         </div>
         <span className="test-report-note-actions">
-          <button type="button" aria-label={`編輯意見 ${note.number}`} title="編輯" onClick={() => onEdit(note.id)}><Pencil size={16} aria-hidden="true"/></button>
-          <button type="button" aria-label={`刪除意見 ${note.number}`} title="刪除" onClick={() => onRemove(note.id)}><Trash2 size={16} aria-hidden="true"/></button>
+          <Pressable type="button" aria-label={`編輯意見 ${note.number}`} title="編輯" onClick={() => onEdit(note.id)}><Pencil size={16} aria-hidden="true"/></Pressable>
+          <Pressable type="button" aria-label={`刪除意見 ${note.number}`} title="刪除" onClick={() => onRemove(note.id)}><Trash2 size={16} aria-hidden="true"/></Pressable>
         </span>
-      </li>)}
-    </ol>}
+      </ListItem>)}
+    </List>}
     <div className="test-report-notes-composer">{composer}</div>
-  </aside>
+  </Drawer>
 }

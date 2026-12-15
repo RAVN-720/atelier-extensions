@@ -1,3 +1,4 @@
+import { EmptyState } from '../../../../../../../../view-ui/Layout'
 import { useMemo } from 'react'
 
 interface Box { x: number; y: number; w: number; h: number }
@@ -110,7 +111,7 @@ export function DrawioPreview({ xml, page = 0, title }: { xml: string; page?: nu
   const drawing = useMemo(() => pageDrawing(xml, page), [xml, page])
   if (!drawing) return <p className="bk-drawio-empty">這張圖讀不出來</p>
   const { shapes, lines, bounds } = drawing, pad = 16
-  if (!shapes.length && !lines.length) return <p className="bk-drawio-empty">這張圖還沒有內容</p>
+  if (!shapes.length && !lines.length) return <EmptyState className="bk-drawio-empty">這張圖還沒有內容</EmptyState>
   return <svg className="bk-drawio-preview" role="img" aria-label={title} viewBox={`${bounds.x - pad} ${bounds.y - pad} ${bounds.w + pad * 2} ${bounds.h + pad * 2}`} preserveAspectRatio="xMidYMid meet">
     <defs><marker id="bk-drawio-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="context-stroke"/></marker></defs>
     {shapes.map(shape => {

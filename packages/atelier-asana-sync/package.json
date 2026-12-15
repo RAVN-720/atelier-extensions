@@ -2,7 +2,7 @@
   "name": "atelier-asana-sync",
   "displayName": "Asana Sync",
   "category": "integration",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "private": true,
   "description": "Import Asana tasks into Atelier by rules, with optional writeback of completion",
   "engines": {

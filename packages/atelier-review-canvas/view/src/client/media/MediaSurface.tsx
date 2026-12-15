@@ -1,3 +1,6 @@
+import { Pressable } from '../../../../../../view-ui/Controls'
+import { Dialog } from '../../../../../../view-ui/Overlay'
+import { PageHeader } from '../../../../../../view-ui/Layout'
 import { useEffect, useRef, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { ChevronLeft, ChevronRight, X } from 'lucide-react'
@@ -68,8 +71,8 @@ export function MediaSurface({ children, rootRef, closeRef, label, className, cl
       callbacks.current.onLayoutChange?.()
     }
   }, [hidden, closing, rootRef, closeRef])
-  const body = <div ref={rootRef} className={className} tabIndex={-1} data-media-surface="true" data-overlay-interactive-rect={closing || hidden ? undefined : 'true'}
-    data-closing={closing || undefined} data-phone={phone || undefined} hidden={hidden} style={style} onClick={event => event.stopPropagation()} role="dialog" aria-modal="true" aria-label={label}>{children}</div>
+  const body = <Dialog ref={rootRef} className={className} tabIndex={-1} data-media-surface="true" data-overlay-interactive-rect={closing || hidden ? undefined : 'true'}
+    data-closing={closing || undefined} data-phone={phone || undefined} hidden={hidden} style={style} onClick={event => event.stopPropagation()} aria-modal="true" aria-label={label}>{children}</Dialog>
   return portal ? createPortal(body, document.body) : body
 }
 
@@ -87,13 +90,13 @@ export function MediaHeader({ closeRef, onClose, closeLabel, title, subtitle, in
   nextLabel?: string
   children?: ReactNode
 }) {
-  return <header className="test-report-viewer-head">
-    <button ref={closeRef} type="button" className="test-report-viewer-btn" aria-label={closeLabel} title={closeLabel} onClick={onClose}><X size={18}/></button>
+  return <PageHeader className="test-report-viewer-head">
+    <Pressable ref={closeRef} type="button" className="test-report-viewer-btn" aria-label={closeLabel} title={closeLabel} onClick={onClose}><X size={18}/></Pressable>
     <span className="test-report-viewer-divider" aria-hidden="true"/>
     <div className="test-report-viewer-heading">{subtitle && <small>{subtitle}</small>}<h2>{title}</h2></div>
     {count > 1 && <><span className="test-report-viewer-count" aria-label={`第 ${index + 1} 個，共 ${count} 個`}>{index + 1} / {count}</span>
-      <button type="button" className="test-report-viewer-btn" aria-label={previousLabel} title={previousLabel} disabled={index <= 0} onClick={() => onGo(-1)}><ChevronLeft size={18}/></button>
-      <button type="button" className="test-report-viewer-btn" aria-label={nextLabel} title={nextLabel} disabled={index >= count - 1} onClick={() => onGo(1)}><ChevronRight size={18}/></button></>}
+      <Pressable type="button" className="test-report-viewer-btn" aria-label={previousLabel} title={previousLabel} disabled={index <= 0} onClick={() => onGo(-1)}><ChevronLeft size={18}/></Pressable>
+      <Pressable type="button" className="test-report-viewer-btn" aria-label={nextLabel} title={nextLabel} disabled={index >= count - 1} onClick={() => onGo(1)}><ChevronRight size={18}/></Pressable></>}
     {children}
-  </header>
+  </PageHeader>
 }

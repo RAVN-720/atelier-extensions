@@ -1,3 +1,4 @@
+import { List, ListItem, PageHeader } from '../../../../../../../../view-ui/Layout'
 import { Check, ExternalLink, FileText, Info, TriangleAlert } from 'lucide-react'
 import { MobileInlineMarkdown as Inline, MobileMarkdown } from '../../MobileConversation'
 import type { BlockOf } from '../../../../shared/page-blocks'
@@ -8,7 +9,7 @@ export function Md({ text }: { text: string }) {
 }
 
 export function HeadingBlock({ block }: { block: BlockOf<'heading'> }) {
-  return <header className="bk-heading"><h2>{block.text}</h2>{block.lead && <p><Inline>{block.lead}</Inline></p>}</header>
+  return <PageHeader className="bk-heading"><h2>{block.text}</h2>{block.lead && <p><Inline>{block.lead}</Inline></p>}</PageHeader>
 }
 
 export function TextBlock({ block }: { block: BlockOf<'text'> }) {
@@ -33,8 +34,8 @@ export function QuoteBlock({ block }: { block: BlockOf<'quote'> }) {
 }
 
 export function ListBlock({ block }: { block: BlockOf<'list'> }) {
-  const items = block.items.map((item, index) => <li key={index}><Md text={item}/></li>)
-  return block.ordered ? <ol className="bk-list">{items}</ol> : <ul className="bk-list">{items}</ul>
+  const items = block.items.map((item, index) => <ListItem key={index}><Md text={item}/></ListItem>)
+  return block.ordered ? <List ordered className="bk-list">{items}</List> : <List className="bk-list">{items}</List>
 }
 
 /** Fenced so the renderer's copy button comes with it; the fence outgrows any backticks inside. */
@@ -44,13 +45,13 @@ export function CodeBlock({ block }: { block: BlockOf<'code'> }) {
 }
 
 export function QuestionsBlock({ block }: { block: BlockOf<'questions'> }) {
-  return <ol className="bk-questions">{block.items.map((item, index) => <li key={index}><span aria-hidden="true">Q{index + 1}</span><Md text={item}/></li>)}</ol>
+  return <List ordered className="bk-questions">{block.items.map((item, index) => <ListItem key={index}><span aria-hidden="true">Q{index + 1}</span><Md text={item}/></ListItem>)}</List>
 }
 
 const safeUrl = (url: string | undefined) => url && /^https?:\/\//i.test(url) ? url : null
 export function LinksBlock({ block }: { block: BlockOf<'links'> }) {
-  return <ul className="bk-links">{block.items.map((item, index) => {
+  return <List className="bk-links">{block.items.map((item, index) => {
     const url = safeUrl(item.url), body = <>{url ? <ExternalLink size={16} aria-hidden="true"/> : <FileText size={16} aria-hidden="true"/>}<span className="bk-link-label">{item.label}</span>{item.meta && <span className="bk-link-meta">{item.meta}</span>}</>
-    return <li key={index}>{url ? <a href={url} target="_blank" rel="noreferrer">{body}</a> : <div>{body}</div>}</li>
-  })}</ul>
+    return <ListItem key={index}>{url ? <a href={url} target="_blank" rel="noreferrer">{body}</a> : <div>{body}</div>}</ListItem>
+  })}</List>
 }

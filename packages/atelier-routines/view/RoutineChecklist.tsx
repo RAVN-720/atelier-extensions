@@ -1,3 +1,5 @@
+import { Pressable } from '../../../view-ui/Controls'
+import { List, ListItem, PageHeader } from '../../../view-ui/Layout'
 import { Check, ChevronLeft, Info, Play, Smartphone } from 'lucide-react'
 import type { RoutineDay, RoutineItem, RoutineRun, RoutineStep } from '../src/contracts/routines'
 import { clock, longDate, minuteOfDay, weekday } from './schedule-format'
@@ -50,13 +52,13 @@ export function RoutineChecklist({ day, at, stale, writeError, onBack, onCheck, 
     for (const id of tickIds(current)) if (!checked.has(id)) onCheck(id, true)
   }
   return <section className="rt-flow rt-list" aria-label={routine.title}>
-    <header className="rt-head">
-      <button type="button" className="rt-icon" aria-label="回到行事曆" title="回到行事曆" onClick={onBack}><ChevronLeft size={20} aria-hidden="true"/></button>
+    <PageHeader className="rt-head">
+      <Pressable type="button" className="rt-icon" aria-label="回到行事曆" title="回到行事曆" onClick={onBack}><ChevronLeft size={20} aria-hidden="true"/></Pressable>
       <div className="rt-head-text">
         <h1>{routine.title}</h1>
         <p>{longDate(run.date)} {weekday(run.date)} · {clock(routine.startMinute)} 開始 · 第 {run.week} 週</p>
       </div>
-    </header>
+    </PageHeader>
     <section className="rt-progress" aria-label="進度">
       <div className="rt-progress-line">
         <strong>{handledCount(run)} / {run.steps.length} 步</strong>
@@ -72,10 +74,10 @@ export function RoutineChecklist({ day, at, stale, writeError, onBack, onCheck, 
       {run.steps.map(step => <StepSection key={step.id} run={run} step={step} checked={checked} onCheck={onCheck}/>)}
     </div>
     <footer className="rt-foot">
-      <button type="button" className="rt-primary" onClick={runPrimary}>
+      <Pressable type="button" className="rt-primary" onClick={runPrimary}>
         {train && <Play size={16} fill="currentColor" aria-hidden="true"/>}{primary}
-      </button>
-      {current && <button type="button" className="rt-secondary" onClick={() => onSkip(current)}>跳過這步</button>}
+      </Pressable>
+      {current && <Pressable type="button" className="rt-secondary" onClick={() => onSkip(current)}>跳過這步</Pressable>}
       {writeError && <p className="rt-error" role="alert">沒有存到：{writeError}</p>}
     </footer>
   </section>
@@ -97,19 +99,19 @@ function StepSection({ run, step, checked, onCheck }: { run: RoutineRun; step: R
   const interval = step.kind === 'interval' ? step.interval : undefined
   return <section className="rt-step" data-state={state} aria-label={step.title}>
     {itemless
-      ? <button type="button" className="rt-marker-button" aria-pressed={ticked} aria-label={`${step.title}做完了`} title={ticked ? '取消勾選' : '做完了'} onClick={() => onCheck(step.id, !ticked)}>
+      ? <Pressable type="button" className="rt-marker-button" aria-pressed={ticked} aria-label={`${step.title}做完了`} title={ticked ? '取消勾選' : '做完了'} onClick={() => onCheck(step.id, !ticked)}>
         <StepMarker state={state} decorative/>
-      </button>
+      </Pressable>
       : <StepMarker state={state}/>}
     <div className="rt-step-main">
       <div className="rt-step-top"><h2>{step.title}</h2><span>{stepMeta(run, step)}</span></div>
       {interval && <p className="rt-step-note">{intervalSentence(interval)}</p>}
       {step.note && <p className="rt-step-note">{step.note}</p>}
-      {interval && <ol className="rt-moves" aria-label="動作">
-        {interval.moves.map((move, i) => <li key={`${move}-${i}`}>
+      {interval && <List ordered className="rt-moves" aria-label="動作">
+        {interval.moves.map((move, i) => <ListItem key={`${move}-${i}`}>
           <span aria-hidden="true">{i + 1}</span><span>{moveInfo(move).name}</span><span className="rt-move-time">{interval.workSeconds} 秒 × {interval.rounds}</span>
-        </li>)}
-      </ol>}
+        </ListItem>)}
+      </List>}
       {step.items.length > 0 && <div className="rt-items">
         {step.items.map(item => <ItemRow key={item.id} item={item} done={checked.has(item.id)} onToggle={() => onCheck(item.id, !checked.has(item.id))}/>)}
       </div>}
@@ -118,9 +120,9 @@ function StepSection({ run, step, checked, onCheck }: { run: RoutineRun; step: R
 }
 
 function ItemRow({ item, done, onToggle }: { item: RoutineItem; done: boolean; onToggle: () => void }) {
-  return <button type="button" className="rt-tick" aria-pressed={done} onClick={onToggle}>
+  return <Pressable type="button" className="rt-tick" aria-pressed={done} onClick={onToggle}>
     <span className="rt-box" aria-hidden="true">{done && <Check size={12} strokeWidth={3.5}/>}</span>
     <span className="rt-tick-title">{item.title}</span>
     {item.seconds !== null && <span className="rt-tick-time">{secondsLabel(item.seconds)}</span>}
-  </button>
+  </Pressable>
 }

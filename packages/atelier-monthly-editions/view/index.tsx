@@ -1,3 +1,4 @@
+import { Button } from '../../../view-ui/Controls'
 import { createRoot } from 'react-dom/client'
 import { useEffect, useState } from 'react'
 import { EDITIONS, EDITION_STYLE_LABELS, editionStyle } from '../src/editions'
@@ -15,7 +16,7 @@ function Settings() {
     <SelectField label="選擇月份（選擇後保留）" value={String(month)} placement="top start"
       options={EDITIONS.map((edition, index) => ({ value: String(index), label: `${index + 1} 月 · ${edition.name}` }))}
       onChange={value => select(Number(value))}/>
-    <div className="appearance-actions"><button onClick={() => select((month + 1) % 12)}>預覽下一版</button><button onClick={() => select((month + 1 + Math.floor(Math.random() * 11)) % 12)}>隨機換裝</button></div>
+    <div className="appearance-actions"><Button onClick={() => select((month + 1) % 12)}>預覽下一版</Button><Button onClick={() => select((month + 1 + Math.floor(Math.random() * 11)) % 12)}>隨機換裝</Button></div>
   </section>
 }
 createRoot(document.getElementById('root')!).render(<Settings/>)

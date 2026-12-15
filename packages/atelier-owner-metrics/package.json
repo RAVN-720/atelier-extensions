@@ -1,7 +1,7 @@
 {
   "name": "atelier-owner-metrics",
   "displayName": "指標",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Optional owner metrics, scoring, work assessment and analytics views",
   "private": true,
   "type": "commonjs",
@@ -35,7 +35,7 @@
     "README.md"
   ],
   "scripts": {
-    "build": "esbuild src/index.ts --bundle --platform=node --target=node22 --format=cjs --outfile=index.cjs",
+    "build": "esbuild src/index.ts --bundle --platform=node --target=node22 --format=cjs --outfile=index.cjs && npm run build:view",
     "build:view": "esbuild view/index.tsx --bundle --platform=browser --format=iife --target=safari15 --jsx=automatic --minify --legal-comments=eof --outfile=dist/metrics-view.js",
     "test:integration": "vitest run"
   },

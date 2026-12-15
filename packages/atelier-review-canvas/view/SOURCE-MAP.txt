@@ -71,7 +71,6 @@ src/main/canvas-client.test.ts
 src/main/canvas-decision-screen.test.tsx
 src/renderer/components/ClaySprite.tsx
 src/renderer/components/LoadingSkeleton.tsx
-src/renderer/components/loading-skeleton.css
 src/renderer/components/ui/DatePickerField.tsx
 src/renderer/components/ui/Field.tsx
 src/renderer/components/ui/Glisse.tsx

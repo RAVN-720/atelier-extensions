@@ -1,3 +1,5 @@
+import { Pressable } from '../../../../view-ui/Controls'
+import { EmptyState } from '../../../../view-ui/Layout'
 import { useRef, type KeyboardEvent, type ReactNode } from 'react'
 import { ArrowUp } from 'lucide-react'
 import type { DayBlock, DayPlan, TimeboxNow } from '../../src/shared/contracts/timebox'
@@ -43,7 +45,7 @@ export function TimeboxReport({ client, plan, now, at, commands, flow, onBack, h
     </div>
     <div className="tb-list">
       <span className="tb-section-label tb-list-label">今天剩下</span>
-      {rest.length === 0 && <p className="tb-empty">今天沒有排定的事了。</p>}
+      {rest.length === 0 && <EmptyState className="tb-empty">今天沒有排定的事了。</EmptyState>}
       {rest.map(block => <div key={block.id} className="tb-row tb-rest-row">
         <span className="tb-rest-time">{clockRange(block.start, block.end)}</span>
         <span data-quiet={block.kind === 'meeting' || block.kind === 'break' || block.kind === 'free' || undefined}>{restLabel(block)}</span>
@@ -76,7 +78,7 @@ export function ReportComposer({ client, commands, flow }: { client: WorkspaceCl
     <span className="tb-composer-label" aria-hidden="true">發生什麼事？</span>
     <div className="tb-composer">
       <TextArea aria-label="發生什麼事？" variant="quiet" rows={2} value={text} onChange={setText} onKeyDown={keyDown} placeholder={REPORT_PLACEHOLDER}/>
-      <button type="submit" className="tb-send" aria-label="送出回報" title="送出回報" aria-disabled={!text.trim() || Boolean(commands.busy) || undefined}><ArrowUp size={20} strokeWidth={2.2} aria-hidden="true"/></button>
+      <Pressable type="submit" className="tb-send" aria-label="送出回報" title="送出回報" aria-disabled={!text.trim() || Boolean(commands.busy) || undefined}><ArrowUp size={20} strokeWidth={2.2} aria-hidden="true"/></Pressable>
     </div>
     <CommandError error={commands.busy === 'timebox.report' ? '' : commands.error}/>
     <p className="tb-hint" data-align="start">{commands.busy === 'timebox.report' ? '正在重排今天剩下的時間…' : '送出後會先給你看重排結果，按「套用」才會改行事曆。'}</p>

@@ -1,3 +1,5 @@
+import { Button, Pressable } from '../../../view-ui/Controls'
+import { EmptyState, List, ListItem } from '../../../view-ui/Layout'
 import { useCallback, useRef, useState } from 'react'
 import { Bot, ClipboardList, MessageCircle, UserRound } from 'lucide-react'
 import { LoadingSkeleton } from './LoadingSkeleton'
@@ -49,22 +51,22 @@ export function UsageRanking({ view, active, revision, list, openTask, openChat 
   const open = (entry: UsageRankEntry) => entry.kind === 'task' ? openTask(entry.id) : openChat(entry.id)
   return <section className="mobile-stack usage-ranking" aria-label="用量排行" aria-busy={!ranking && !error}>
     <div className="usage-ranking-controls">
-      <div className="usage-ranking-segment" role="group" aria-label="時間範圍">{WINDOWS.map(window => <button key={window.days} type="button" className="btn" aria-pressed={days === window.days} onClick={() => setDays(window.days)}>{window.label}</button>)}</div>
+      <div className="usage-ranking-segment" role="group" aria-label="時間範圍">{WINDOWS.map(window => <Button key={window.days} type="button" aria-pressed={days === window.days} onClick={() => setDays(window.days)}>{window.label}</Button>)}</div>
       <AccountSelect label="帳號" value={account} onChange={value => setAccount(value as UsageAccount | 'all')} options={[{ value: 'all', label: '全部帳號' }, ...accountChoices(list)]}/>
     </div>
     {!ranking && error && <p className="mobile-error" role="alert">讀不到用量：{error}</p>}
     {!ranking && !error && <LoadingSkeleton label="用量排行"/>}
     {ranking && <>
       {shownError && <p className="mobile-error" role="alert">最新用量讀取失敗，顯示的是上次結果：{shownError}</p>}
-      {accountRows.length > 1 && <ul className="usage-ranking-accounts" aria-label="各帳號用量">{accountRows.map(row => <li key={row.account} style={accountStyle(label(row.account).color)}>
+      {accountRows.length > 1 && <List className="usage-ranking-accounts" aria-label="各帳號用量">{accountRows.map(row => <ListItem key={row.account} style={accountStyle(label(row.account).color)}>
         <AccountName {...label(row.account)}/><meter min={0} max={100} value={row.share} aria-label={`${label(row.account).name} 佔 ${row.share}%`}/><strong>{formatTokens(row.weightedTokens)}</strong><small>{row.share}%</small>
-      </li>)}</ul>}
-      <div className="usage-ranking-segment" role="group" aria-label="類別">{KINDS.map(option => <button key={option.id} type="button" className="btn" aria-pressed={kind === option.id} onClick={() => setKind(option.id)}>{option.label}</button>)}</div>
+      </ListItem>)}</List>}
+      <div className="usage-ranking-segment" role="group" aria-label="類別">{KINDS.map(option => <Button key={option.id} type="button" aria-pressed={kind === option.id} onClick={() => setKind(option.id)}>{option.label}</Button>)}</div>
       {entries.length === 0
-        ? <p className="empty">這段時間沒有{kind === 'all' ? '' : KINDS.find(option => option.id === kind)!.label}用量紀錄。</p>
-        : <ol className="usage-ranking-list" aria-label="用量排行清單">{entries.map((entry, index) => <li key={`${entry.kind}:${entry.id}`}>
+        ? <EmptyState className="empty">這段時間沒有{kind === 'all' ? '' : KINDS.find(option => option.id === kind)!.label}用量紀錄。</EmptyState>
+        : <List ordered className="usage-ranking-list" aria-label="用量排行清單">{entries.map((entry, index) => <ListItem key={`${entry.kind}:${entry.id}`}>
           <UsageRow entry={entry} rank={index + 1} label={label} onOpen={entry.openable ? () => open(entry) : undefined}/>
-        </li>)}</ol>}
+        </ListItem>)}</List>}
       <p className="page-subtitle usage-ranking-note">排序依加權 token：快取輸入 ×0.1、輸出 ×8（Codex）或 ×5（Claude），接近供應商的計價比例。標「估算」的紀錄缺少快取資料，數字偏高。</p>
     </>}
   </section>
@@ -88,6 +90,6 @@ function UsageRow({ entry, rank, label, onOpen }: { entry: UsageRankEntry; rank:
     <span className="usage-ranking-amount"><strong>{formatTokens(entry.weightedTokens)}</strong><small>{entry.share}%</small></span>
   </>
   return onOpen
-    ? <button type="button" className="usage-ranking-row" onClick={onOpen} aria-label={`${entry.label}，加權 ${formatTokens(entry.weightedTokens)}，佔 ${entry.share}%`}>{body}</button>
+    ? <Pressable type="button" className="usage-ranking-row" onClick={onOpen} aria-label={`${entry.label}，加權 ${formatTokens(entry.weightedTokens)}，佔 ${entry.share}%`}>{body}</Pressable>
     : <div className="usage-ranking-row">{body}</div>
 }

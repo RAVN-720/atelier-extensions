@@ -1,3 +1,4 @@
+import { Pressable } from '../../../../view-ui/Controls'
 import { useEffect, useRef, useState } from 'react'
 import { Calendar } from 'lucide-react'
 import type { ViewBridge } from '../bridge'
@@ -40,6 +41,6 @@ export function TimeboxBadgeView({ view }: { view: ViewBridge }) {
       onStartNext={() => { void commands.run('timebox.startNext', undefined) }}
       onPullFragment={fragment => { void commands.run('timebox.pullFragment', { fragmentId: fragment.id }) }}
       onOpenCalendar={calendar} calendarOpen={open}/> :
-      <button type="button" className="tbh-pill" aria-expanded={open} aria-label="今天的行事曆" data-offline={Boolean(error) || undefined} onClick={calendar}><Calendar size={16} aria-hidden="true"/><span>{error ? '連不上主機' : '今天的行事曆'}</span></button>}
+      <Pressable type="button" className="tbh-pill" aria-expanded={open} aria-label="今天的行事曆" data-offline={Boolean(error) || undefined} onClick={calendar}><Calendar size={16} aria-hidden="true"/><span>{error ? '連不上主機' : '今天的行事曆'}</span></Pressable>}
   </div>
 }

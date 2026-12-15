@@ -1,3 +1,6 @@
+import { LoadingSkeleton } from '../../../../../../../view-ui/LoadingSkeleton'
+import { Pressable, MultilineInput, Checkbox } from '../../../../../../../view-ui/Controls'
+import { Dialog } from '../../../../../../../view-ui/Overlay'
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { Maximize, Minus, Plus } from 'lucide-react'
 import type { CanvasAnchor, CanvasDetail, CanvasDrawioRef, CanvasFrame, CanvasSummary, TaskPageArrangeResult } from '../../../shared/contracts/canvas'
@@ -474,16 +477,16 @@ export function CanvasBoard({ store, canvas, detail, shown }: { store: CanvasSto
         onClose={() => setOpen(null)}/>}
     </div>
     <div className="cv-board-controls" role="group" aria-label="縮放">
-      <button type="button" aria-label="縮小" title="縮小" onClick={() => zoomAt(0.8, center(), true)}><Minus size={14} aria-hidden="true"/></button>
+      <Pressable type="button" aria-label="縮小" title="縮小" onClick={() => zoomAt(0.8, center(), true)}><Minus size={14} aria-hidden="true"/></Pressable>
       <output aria-live="off">{Math.round(zoom * 100)}%</output>
-      <button type="button" aria-label="放大" title="放大" onClick={() => zoomAt(1.25, center(), true)}><Plus size={14} aria-hidden="true"/></button>
+      <Pressable type="button" aria-label="放大" title="放大" onClick={() => zoomAt(1.25, center(), true)}><Plus size={14} aria-hidden="true"/></Pressable>
       <i aria-hidden="true"/>
-      <button type="button" aria-label="符合畫面" title="符合畫面" onClick={() => glide(fit(true))}><Maximize size={14} aria-hidden="true"/></button>
+      <Pressable type="button" aria-label="符合畫面" title="符合畫面" onClick={() => glide(fit(true))}><Maximize size={14} aria-hidden="true"/></Pressable>
     </div>
     {(error || failed.length > 0) ? <p className="cv-board-status" role="alert">
       {error || `${failed.length} 則留言沒有存到主機。`}
-      {failed.length > 0 && <button type="button" onClick={() => { setError(''); for (const op of failed) store.retry(canvas.id, op.key) }}>重試</button>}
-      {error && !failed.length && <button type="button" onClick={() => setError('')}>知道了</button>}
+      {failed.length > 0 && <Pressable type="button" onClick={() => { setError(''); for (const op of failed) store.retry(canvas.id, op.key) }}>重試</Pressable>}
+      {error && !failed.length && <Pressable type="button" onClick={() => setError('')}>知道了</Pressable>}
     </p> : <p className="cv-board-hint">{touch ? '拖曳移動 · 長按留言 · 長按後拖曳圈選' : editing ? '點圖外或按 Esc 結束編輯' : '拖曳移動 · 右鍵留言 · 右鍵拖曳圈選'}</p>}
   </div>
 }
@@ -542,7 +545,7 @@ function BoardDrawio({ store, entry, editing, onEnd }: { store: CanvasStore; ent
     {entry.caption && <div className="cv-board-caption" data-editing={editing ? '' : undefined} style={{ left: entry.x, top: entry.y, width: entry.w, '--w': `${entry.w}px` } as CSSProperties}><span>{entry.caption}</span></div>}
     <div className="cv-board-drawio" data-editing={editing && block ? '' : undefined} style={{ left: entry.x, top: entry.y, width: entry.w, height: entry.h }} aria-label={title}>
       {block && detail ? <DrawioCard edits={pageEdits(store, detail.canvas.id)} detail={detail} block={block} title={title} editing={editing} onEnd={onEnd}/>
-        : <p className="bk-drawio-empty">{target === undefined || (target && !detail) ? '讀取中…' : '找不到這張 draw.io 圖'}</p>}
+        : target === undefined || (target && !detail) ? <LoadingSkeleton label={title}/> : <p className="bk-drawio-empty">找不到這張 draw.io 圖</p>}
     </div>
   </>
 }
@@ -556,7 +559,7 @@ function DrawioCard({ edits, detail, block, title, editing, onEnd }: { edits: Pa
   // At the screen's own scale, whatever the zoom: the editor's menus and text stay their usual size.
   return <div className="cv-board-drawio-screen">
     <div className="cv-board-drawio-head">
-      <button type="button" className="cv-board-drawio-badge" title="結束編輯（Esc）" onClick={onEnd}>編輯中 · Esc 結束</button>
+      <Pressable type="button" className="cv-board-drawio-badge" title="結束編輯（Esc）" onClick={onEnd}>編輯中 · Esc 結束</Pressable>
       <span role="status">{savedText(session)}</span>
     </div>
     <div className="cv-board-drawio-status"><DrawioStatus edits={edits} blockId={block.id} session={session}/></div>
@@ -570,8 +573,8 @@ function MarkView({ mark, sent, open, onOpen }: { mark: BoardMark; sent: boolean
   const state = sent ? 'sent' : 'unsent'
   return <>
     {mark.rect && <div className="cv-board-region" data-state={state} style={{ left: mark.rect.x, top: mark.rect.y, width: mark.rect.w, height: mark.rect.h }}/>}
-    <button type="button" className="cv-board-pin" data-state={state} aria-expanded={open} style={{ left: mark.at.x, top: mark.at.y }}
-      aria-label={`留言 ${mark.thread.number}${sent ? '，已送到對話' : '，退回時一起帶'}`} onClick={onOpen}>{mark.thread.number}</button>
+    <Pressable type="button" className="cv-board-pin" data-state={state} aria-expanded={open} style={{ left: mark.at.x, top: mark.at.y }}
+      aria-label={`留言 ${mark.thread.number}${sent ? '，已送到對話' : '，退回時一起帶'}`} onClick={onOpen}>{mark.thread.number}</Pressable>
   </>
 }
 
@@ -601,16 +604,16 @@ function NoteForm({ note, at, title, send: initial, onSave, onCancel }: { note: 
   const submit = (event?: FormEvent) => { event?.preventDefault(); if (text.trim()) onSave(text, send) }
   return <form className="cv-board-note" style={{ left: at.x, top: at.y }} onSubmit={submit} onPointerDown={event => event.stopPropagation()} aria-label="留言">
     <div className="cv-board-note-ref">{[title, place].filter(Boolean).join(' · ')}</div>
-    <textarea autoFocus rows={2} value={text} maxLength={MAX_BODY} aria-label="留言內容" placeholder="留言"
+    <MultilineInput autoFocus rows={2} value={text} maxLength={MAX_BODY} aria-label="留言內容" placeholder="留言"
       onChange={event => setText(event.target.value)}
       onKeyDown={event => {
         if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); onCancel() }
         else if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); submit() }
       }}/>
     <div className="cv-board-note-foot">
-      <label className="cv-board-send"><input type="checkbox" checked={send} onChange={event => setSend(event.target.checked)}/>送給 agent</label>
+      <label className="cv-board-send"><Checkbox checked={send} onChange={event => setSend(event.target.checked)}/>送給 agent</label>
       <span>{send ? '送到這一步的對話' : '留在畫布，退回時一起帶'}</span>
-      <button type="submit" className="cv-board-save" disabled={!text.trim()} aria-label="儲存留言" title="儲存（↵）"><kbd>↵</kbd></button>
+      <Pressable type="submit" className="cv-board-save" disabled={!text.trim()} aria-label="儲存留言" title="儲存（↵）"><kbd>↵</kbd></Pressable>
     </div>
   </form>
 }
@@ -618,16 +621,16 @@ function NoteForm({ note, at, title, send: initial, onSave, onCancel }: { note: 
 function ThreadCard({ mark, at, title, sending, onSend, onRemove, onClose }: { mark: BoardMark; at: { x: number; y: number }; title: string; sending: boolean; onSend: () => void; onRemove: () => void; onClose: () => void }) {
   const { thread } = mark, words = thread.messages.filter(message => message.author.kind === 'user')
   const unsent = mark.unsent && !sending
-  return <div className="cv-board-note" role="dialog" aria-label={`留言 ${thread.number}`} style={{ left: at.x, top: at.y }} onPointerDown={event => event.stopPropagation()}
+  return <Dialog className="cv-board-note" aria-label={`留言 ${thread.number}`} style={{ left: at.x, top: at.y }} onPointerDown={event => event.stopPropagation()}
     onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); onClose() } }}>
     <div className="cv-board-note-ref">{[`${thread.number}`, title, placeLabel(thread.anchor)].filter(Boolean).join(' · ')}</div>
     {words.map(message => <p key={message.id} className="cv-board-note-text">{message.body}</p>)}
     <div className="cv-board-note-foot">
       <span>{unsent ? '留在畫布，退回時一起帶' : '已送到這一步的對話'}</span>
-      {unsent && <button type="button" onClick={onRemove}>刪除</button>}
-      {unsent && <button type="button" data-primary="" autoFocus onClick={onSend}>送給 agent</button>}
+      {unsent && <Pressable type="button" onClick={onRemove}>刪除</Pressable>}
+      {unsent && <Pressable type="button" data-primary="" autoFocus onClick={onSend}>送給 agent</Pressable>}
     </div>
-  </div>
+  </Dialog>
 }
 
 /** Comments on their way to the chat look sent already. */

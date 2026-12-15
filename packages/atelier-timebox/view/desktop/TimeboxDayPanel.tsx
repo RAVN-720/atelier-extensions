@@ -1,3 +1,6 @@
+import { Pressable } from '../../../../view-ui/Controls'
+import { Dialog } from '../../../../view-ui/Overlay'
+import { List, ListItem, PageHeader } from '../../../../view-ui/Layout'
 import { forwardRef, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { ArrowRight, CalendarCog, ListChecks, ChevronLeft, ChevronRight, CirclePlus, Minus, Plus, RefreshCw, Repeat, Trash2, TriangleAlert, Undo2, X } from 'lucide-react'
 import type { DayBlock, DayPlan, DayView, NewItem, RepeatScope, TimeboxNow, UnplacedItem } from '../../src/shared/contracts/timebox'
@@ -125,11 +128,11 @@ export const TimeboxDayPanel = forwardRef<HTMLElement, Props>(function TimeboxDa
     else { event.preventDefault(); onClose() }
   }
 
-  const close = <button type="button" className="tbh-panel-icon" aria-label="關閉行事曆" title="關閉行事曆" onClick={onClose}><X size={18} aria-hidden="true"/></button>
+  const close = <Pressable type="button" className="tbh-panel-icon" aria-label="關閉行事曆" title="關閉行事曆" onClick={onClose}><X size={18} aria-hidden="true"/></Pressable>
   const label = `${longDate(date)}的行事曆`
-  const sideButton = (view: SideView) => <button ref={sideButtons[view]} type="button" className="tbh-panel-icon"
+  const sideButton = (view: SideView) => <Pressable ref={sideButtons[view]} type="button" className="tbh-panel-icon"
     aria-label={SIDE_LABEL[view]} title={SIDE_LABEL[view]} aria-disabled={Boolean(preview) || undefined} onClick={() => openSide(view)}>
-    {view === 'calendars' ? <CalendarCog size={18} aria-hidden="true"/> : <ListChecks size={18} aria-hidden="true"/>}</button>
+    {view === 'calendars' ? <CalendarCog size={18} aria-hidden="true"/> : <ListChecks size={18} aria-hidden="true"/>}</Pressable>
   const sideButtonsShown = <>{sideButton('rules')}{sideButton('calendars')}</>
 
   let body: ReactNode
@@ -148,12 +151,12 @@ export const TimeboxDayPanel = forwardRef<HTMLElement, Props>(function TimeboxDa
     ? { start: pinned, minutes: draft.fields.estimateMinutes, title: typed && draft.guessedTitle ? draft.guessedTitle : typed } : null
   const shownPlan = !view ? undefined : !preview ? view.plan : dayPlan ? previewPlan(dayPlan, preview.proposal) : preview.proposal.preview ?? view.plan
 
-  return <section ref={own} className="tbh-panel" role="dialog" aria-label={side ? SIDE_LABEL[side] : body ? '今天的時間' : preview ? `${label}，預覽` : label} onKeyDown={keyDown}>
+  return <Dialog as="section" ref={own} className="tbh-panel" aria-label={side ? SIDE_LABEL[side] : body ? '今天的時間' : preview ? `${label}，預覽` : label} onKeyDown={keyDown}>
     {body ? <div className="tbh-panel-screen">{body}</div> : <>
-      <header className="tbh-panel-head">
-        <button type="button" className="tbh-day" data-today={isToday || undefined} aria-label={isToday ? '今天' : '回到今天'} title={isToday ? undefined : '回到今天'} onClick={() => setOffset(0)} disabled={isToday}>
+      <PageHeader className="tbh-panel-head">
+        <Pressable type="button" className="tbh-day" data-today={isToday || undefined} aria-label={isToday ? '今天' : '回到今天'} title={isToday ? undefined : '回到今天'} onClick={() => setOffset(0)} disabled={isToday}>
           <span>{weekday(date)}</span><b>{dayOfMonth(date)}</b>
-        </button>
+        </Pressable>
         <div className="tbh-day-text">
           <strong>{longDate(date)}</strong>
           {preview ? <span className="tbh-preview-sub">預覽 · 還沒套用</span>
@@ -161,14 +164,14 @@ export const TimeboxDayPanel = forwardRef<HTMLElement, Props>(function TimeboxDa
               : view && !view.planned && <span>{pastDay ? '沒有排計畫' : '還沒排計畫'}</span>}
         </div>
         <div className="tbh-head-actions">
-          <button ref={plus} type="button" className="tbh-panel-plus" aria-label="新增一件事" title="新增一件事" aria-pressed={composing}
-            aria-disabled={Boolean(preview) || undefined} onClick={() => { if (preview) return; if (composing) closeComposer(true); else openComposer() }}><Plus size={18} strokeWidth={2.4} aria-hidden="true"/></button>
+          <Pressable ref={plus} type="button" className="tbh-panel-plus" aria-label="新增一件事" title="新增一件事" aria-pressed={composing}
+            aria-disabled={Boolean(preview) || undefined} onClick={() => { if (preview) return; if (composing) closeComposer(true); else openComposer() }}><Plus size={18} strokeWidth={2.4} aria-hidden="true"/></Pressable>
           {sideButtonsShown}
-          <button type="button" className="tbh-panel-icon" aria-label="前一天" title="前一天" aria-disabled={Boolean(preview) || undefined} onClick={() => { if (!preview) setOffset(value => value - 1) }}><ChevronLeft size={18} aria-hidden="true"/></button>
-          <button type="button" className="tbh-panel-icon" aria-label="後一天" title="後一天" aria-disabled={Boolean(preview) || undefined} onClick={() => { if (!preview) setOffset(value => value + 1) }}><ChevronRight size={18} aria-hidden="true"/></button>
+          <Pressable type="button" className="tbh-panel-icon" aria-label="前一天" title="前一天" aria-disabled={Boolean(preview) || undefined} onClick={() => { if (!preview) setOffset(value => value - 1) }}><ChevronLeft size={18} aria-hidden="true"/></Pressable>
+          <Pressable type="button" className="tbh-panel-icon" aria-label="後一天" title="後一天" aria-disabled={Boolean(preview) || undefined} onClick={() => { if (!preview) setOffset(value => value + 1) }}><ChevronRight size={18} aria-hidden="true"/></Pressable>
           {close}
         </div>
-      </header>
+      </PageHeader>
       {composing && canEdit && <TimeboxComposer draft={draft} date={date} today={isToday} past={pastDay} minute={isToday ? minute : view?.plan.workStart ?? 9 * 60}
         onSubmit={submitItem} onClose={() => closeComposer(true)} onLayoutChange={onLayoutChange} portalContainer={element ?? undefined} focusToken={focusToken}/>}
       {inProgress.map(day => <div key={day.routine.id} className="tbh-routine-now"><RoutineNowCard day={day} onOpen={entry => openRoutine(entry.routine.id, entry.run.date)}/></div>)}
@@ -183,11 +186,11 @@ export const TimeboxDayPanel = forwardRef<HTMLElement, Props>(function TimeboxDa
           {edit.note ? <p className="tbh-foot-note" role={edit.note.tone === 'error' ? 'alert' : 'status'} data-tone={edit.note.tone}>{edit.note.text}</p>
             : hint ? <p className="tbh-foot-note">{hint}</p>
               : <div className="tbh-legend">{LEGEND.map(item => <span key={item.kind}><i data-kind={item.kind} aria-hidden="true"/>{item.label}</span>)}</div>}
-          {isToday && todayPlan && <button type="button" className="tbh-panel-report" onClick={flow.openReport}>回報延誤</button>}
+          {isToday && todayPlan && <Pressable type="button" className="tbh-panel-report" onClick={flow.openReport}>回報延誤</Pressable>}
         </>}
       </footer>
     </>}
-  </section>
+  </Dialog>
 })
 
 /** 「排計畫時放進去」: items saved for a day not planned yet that have no set time; planning places them. Shown directly, each with 刪除. */
@@ -200,19 +203,19 @@ function Unplaced({ items, onRemove }: { items: UnplacedItem[]; onRemove: (item:
   })
   return <section ref={root} className="tbh-unplaced" aria-label="排計畫時放進去">
     <span className="tbh-unplaced-label">排計畫時放進去</span>
-    <ul>
-      {items.map(item => <li key={item.id} className="tbh-unplaced-row">
+    <List>
+      {items.map(item => <ListItem key={item.id} className="tbh-unplaced-row">
         <strong>{item.title}</strong>
         <span>{item.estimateMinutes} 分</span>
         {item.repeat && <span className="tbh-unplaced-repeat"><Repeat size={12} aria-hidden="true"/>{repeatLabel(item.repeat)}</span>}
-        <button type="button" className="tbh-panel-icon tbh-unplaced-remove" data-item={item.id} aria-label={`刪除${item.title}`} title="刪除"
+        <Pressable type="button" className="tbh-panel-icon tbh-unplaced-remove" data-item={item.id} aria-label={`刪除${item.title}`} title="刪除"
           aria-expanded={item.seriesId ? asking === item.id : undefined} onClick={() => { if (item.seriesId) setAsking(open => open === item.id ? null : item.id); else void onRemove(item) }}>
           <Trash2 size={16} aria-hidden="true"/>
-        </button>
+        </Pressable>
         {asking === item.id && <ScopeQuestion kind="remove" detail={null}
           onAnswer={scope => { setAsking(null); void onRemove(item, scope) }} onCancel={() => { setAsking(null); refocus(item.id) }}/>}
-      </li>)}
-    </ul>
+      </ListItem>)}
+    </List>
   </section>
 }
 
@@ -298,7 +301,7 @@ function PreviewFooter({ preview, plan, edit }: { preview: EditPreview; plan: Da
       {counts.moved > 0 && <span title="移動"><Undo2 size={13} strokeWidth={2.2} aria-hidden="true"/>{counts.moved}</span>}
       {counts.tomorrow > 0 && <span title="移到明天"><ArrowRight size={14} aria-hidden="true"/>明天 {counts.tomorrow}</span>}
     </span>
-    <button type="button" className="tbh-panel-report" onClick={() => void edit.discard()}>取消</button>
-    <button ref={apply} type="button" className="tbh-panel-apply" aria-disabled={edit.applying || undefined} onClick={() => void edit.apply()}>套用</button>
+    <Pressable type="button" className="tbh-panel-report" onClick={() => void edit.discard()}>取消</Pressable>
+    <Pressable ref={apply} type="button" className="tbh-panel-apply" aria-disabled={edit.applying || undefined} onClick={() => void edit.apply()}>套用</Pressable>
   </>
 }

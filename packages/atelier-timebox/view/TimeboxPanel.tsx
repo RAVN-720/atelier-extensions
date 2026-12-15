@@ -1,3 +1,6 @@
+import { Pressable } from '../../../view-ui/Controls'
+import { Dialog } from '../../../view-ui/Overlay'
+import { PageHeader } from '../../../view-ui/Layout'
 import { useEffect, useRef, type CSSProperties } from 'react'
 import { RefreshCw, X } from 'lucide-react'
 import type { ViewBridge, ViewState } from './bridge'
@@ -50,21 +53,21 @@ function DesktopPanel({ active, client, params, view }: { active: boolean; clien
     {now ? <TimeboxDayPanel client={client} now={now} at={clock} today={timeboxToday(now, clock)} commands={commands} flow={flow}
       onClose={close} onOpenCalendarAuth={url => view.openExternal(url)}
       onOpenRoutine={params.routines === 'true' ? event => view.emit('openRoutine', event) : undefined}/>
-      : <section className="tbh-panel" role="dialog" aria-label="今天的行事曆" onKeyDown={event => {
+      : <Dialog as="section" className="tbh-panel" aria-label="今天的行事曆" onKeyDown={event => {
         if (event.key === 'Escape' && !event.nativeEvent.isComposing) { event.preventDefault(); close() }
       }}>
-        <header className="tbh-panel-head tbh-waiting-head">
+        <PageHeader className="tbh-panel-head tbh-waiting-head">
           <strong>今天的行事曆</strong>
-          <button type="button" className="tbh-panel-icon" aria-label="關閉行事曆" onClick={close}><X size={18} aria-hidden="true"/></button>
-        </header>
+          <Pressable type="button" className="tbh-panel-icon" aria-label="關閉行事曆" onClick={close}><X size={18} aria-hidden="true"/></Pressable>
+        </PageHeader>
         <div className="tbh-panel-screen tbh-waiting">
           {!error ? <LoadingSkeleton label="行事曆"/> : <>
             <p className="tb-error" role="alert">連不上主機，連線恢復後會自動顯示行事曆。</p>
             <p className="tb-quiet">{error}</p>
-            <button type="button" className="tb-button" onClick={reload}><RefreshCw size={16} aria-hidden="true"/>重試</button>
+            <Pressable type="button" className="tb-button" onClick={reload}><RefreshCw size={16} aria-hidden="true"/>重試</Pressable>
           </>}
         </div>
-      </section>}
+      </Dialog>}
   </main>
 }
 

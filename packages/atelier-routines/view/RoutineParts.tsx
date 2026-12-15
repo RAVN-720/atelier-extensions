@@ -1,3 +1,5 @@
+import { Pressable } from '../../../view-ui/Controls'
+import { List, ListItem } from '../../../view-ui/Layout'
 import { Check, ListChecks, Minus } from 'lucide-react'
 import type { RoutineBlock } from '../src/projections'
 import type { RoutineDay, RoutineStepState } from '../src/contracts/routines'
@@ -41,7 +43,7 @@ export function RoutineBlockContent({ block, onOpen }: { block: DayBlock; onOpen
     {progress && <span className="tb-pips" aria-hidden="true">{pipStates(progress).map((state, i) => <i key={i} data-state={state}/>)}</span>}
   </>
   return onOpen && block.routineId
-    ? <button type="button" className="tb-routine" aria-label={routineBlockLabel(block)} onClick={() => onOpen(block)}>{inner}</button>
+    ? <Pressable type="button" className="tb-routine" aria-label={routineBlockLabel(block)} onClick={() => onOpen(block)}>{inner}</Pressable>
     : <span className="tb-routine" aria-label={routineBlockLabel(block)}>{inner}</span>
 }
 
@@ -66,12 +68,12 @@ export function RoutineNowCard({ day, onOpen }: { day: RoutineDay; onOpen: (day:
       </div>
       <span className="rt-now-count" aria-label={`完成 ${handledCount(run)} 步，共 ${run.steps.length} 步`}>{handledCount(run)} / {run.steps.length}</span>
     </div>
-    <ol className="rt-now-steps">
-      {run.steps.map(step => <li key={step.id} data-state={stepState(run, step.id)}><i aria-hidden="true"/>{step.title}</li>)}
-    </ol>
+    <List ordered className="rt-now-steps">
+      {run.steps.map(step => <ListItem key={step.id} data-state={stepState(run, step.id)}><i aria-hidden="true"/>{step.title}</ListItem>)}
+    </List>
     <div className="rt-now-foot">
       <span>{next ? `下一步：${next.title} ${next.minutes} 分` : '每一步都做了'}</span>
-      <button type="button" className="rt-now-go" onClick={() => onOpen(day)}>{started ? '繼續' : '開始'}</button>
+      <Pressable type="button" className="rt-now-go" onClick={() => onOpen(day)}>{started ? '繼續' : '開始'}</Pressable>
     </div>
   </section>
 }

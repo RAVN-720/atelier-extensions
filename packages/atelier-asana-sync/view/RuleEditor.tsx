@@ -1,3 +1,8 @@
+import { LoadingSkeleton } from '../../../view-ui/LoadingSkeleton'
+import { Pressable } from '../../../view-ui/Controls'
+import { Switch } from '../../../view-ui/Switch'
+import { List, ListItem } from '../../../view-ui/Layout'
+import { Dialog } from '../../../view-ui/Overlay'
 import { SelectField } from '../../../view-ui/SelectField'
 import { ArrowLeftRight, ListFilter, ScanSearch, Workflow } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
@@ -34,9 +39,9 @@ function withSelected(choices: Choice[], ids: string[], labels: Record<string, s
 }
 
 export function Toggle({ label, on, onText, offText, disabled, onChange }: { label: string; on: boolean; onText: string; offText: string; disabled?: boolean; onChange: (on: boolean) => void }) {
-  return <button type="button" role="switch" className="toggle" aria-checked={on} aria-label={label} disabled={disabled} onClick={() => onChange(!on)}>
+  return <Switch className="toggle" checked={on} aria-label={label} disabled={disabled} onClick={() => onChange(!on)}>
     <span className="track" aria-hidden="true"><i/></span>{on ? onText : offText}
-  </button>
+  </Switch>
 }
 
 type Open = 'assignees' | 'status' | 'workflows' | null
@@ -117,20 +122,20 @@ export function RuleEditor({ sync, accounts, saved, draft, isNew, dirty, title, 
     {preview.result ? <>
       <p className="preview-total" role="status">{preview.result.total} 張符合匯入條件</p>
       <PreviewCounts preview={preview.result}/>
-      <ul className="preview-list">
-        {preview.result.tasks.map(task => <li className="preview-item" key={task.gid}>
+      <List className="preview-list">
+        {preview.result.tasks.map(task => <ListItem className="preview-item" key={task.gid}>
           <span>{task.name || '（沒有標題）'}{task.assignee && <small>{task.assignee}</small>}</span>
           <small>{previewStatus(task.status, task.section, task.owner)}</small>
-        </li>)}
-      </ul>
+        </ListItem>)}
+      </List>
       {preview.result.total > preview.result.tasks.length && <p className="hint">列出前 {preview.result.tasks.length} 張。</p>}
       <p className="hint">目的地為「{draft.labels.atelierProject ?? '選取的專案'}」，{directionText(draft)}。</p>
     </> : preview.error
       ? <p className="as-error" role="alert">預覽沒有完成：{preview.error}</p>
-      : <p className="hint" role="status">正在讀取 Asana 任務…</p>}
+      : <LoadingSkeleton label="Asana 任務"/>}
     <div className="actions">
-      {preview.error && <button type="button" className="as-btn" onClick={() => void runPreview()}>重試預覽</button>}
-      <button type="button" className="as-btn primary" onClick={() => setPreview(null)}>返回規則</button>
+      {preview.error && <Pressable type="button" className="as-btn" onClick={() => void runPreview()}>重試預覽</Pressable>}
+      <Pressable type="button" className="as-btn primary" onClick={() => setPreview(null)}>返回規則</Pressable>
     </div>
   </div>
 
@@ -218,20 +223,20 @@ export function RuleEditor({ sync, accounts, saved, draft, isNew, dirty, title, 
 
     <div className="actions">
       <span className="msg" role="status">{note ?? (sync.writing === 'atelier-asana-sync.saveRules' ? '正在儲存…' : justSaved && !dirty ? '已儲存' : dirty ? '有尚未儲存的變更' : '')}</span>
-      <button type="button" className="as-btn" onClick={() => void runPreview()}><ScanSearch aria-hidden="true"/>預覽符合任務</button>
-      <button type="button" className="as-btn primary" disabled={lock || (!dirty && !isNew)} aria-disabled={busy || undefined} onClick={() => void save()}>儲存規則</button>
+      <Pressable type="button" className="as-btn" onClick={() => void runPreview()}><ScanSearch aria-hidden="true"/>預覽符合任務</Pressable>
+      <Pressable type="button" className="as-btn primary" disabled={lock || (!dirty && !isNew)} aria-disabled={busy || undefined} onClick={() => void save()}>儲存規則</Pressable>
     </div>
 
     {!isNew && <div className="delete">
-      {confirmDelete ? <div className="confirm" role="alertdialog" aria-labelledby="as-delete">
+      {confirmDelete ? <Dialog onEscape={() => setConfirmDelete(false)} className="confirm" role="alertdialog" aria-labelledby="as-delete">
         <strong id="as-delete">刪除「{title}」？</strong>
         <p className="hint">已匯入的任務會留在 Atelier，但這條規則不再匯入或回寫。</p>
         <div className="actions">
-          <button type="button" className="as-btn" onClick={() => setConfirmDelete(false)}>取消</button>
-          <button type="button" className="as-btn danger" disabled={lock} aria-disabled={busy || undefined} onClick={() => void remove()}>刪除規則</button>
+          <Pressable type="button" className="as-btn" onClick={() => setConfirmDelete(false)}>取消</Pressable>
+          <Pressable type="button" className="as-btn danger" disabled={lock} aria-disabled={busy || undefined} onClick={() => void remove()}>刪除規則</Pressable>
         </div>
-      </div> : <>
-        <button type="button" className="as-link danger" onClick={() => setConfirmDelete(true)}>刪除規則</button>
+      </Dialog> : <>
+        <Pressable type="button" className="as-link danger" onClick={() => setConfirmDelete(true)}>刪除規則</Pressable>
         <p className="hint">已匯入的任務會留在 Atelier，但這條規則不再匯入或回寫。</p>
       </>}
     </div>}
@@ -239,7 +244,7 @@ export function RuleEditor({ sync, accounts, saved, draft, isNew, dirty, title, 
 }
 
 function OptionsError({ text, onRetry }: { text: string; onRetry: () => void }) {
-  return <p className="as-error" role="alert">讀不到選項：{text} <button type="button" className="as-link" onClick={onRetry}>重試</button></p>
+  return <p className="as-error" role="alert">讀不到選項：{text} <Pressable type="button" className="as-link" onClick={onRetry}>重試</Pressable></p>
 }
 
 function previewStatus(status: string, section: string | null, owner?: string | null): string {

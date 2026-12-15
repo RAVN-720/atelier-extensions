@@ -1,3 +1,4 @@
+import { Button } from '../../../../../../view-ui/Controls'
 import { Mic, Square } from 'lucide-react'
 
 /** Which transcriber an explicit recording uses; a retry keeps its recording's own provider. */
@@ -15,13 +16,13 @@ export function VoiceProviderButtons({ phase, disabled, onPress }: {
   onPress: (provider: DictationProvider) => void
 }) {
   return <div className="voice-provider-buttons" role="group" aria-label="錄音">
-    <button type="button" className="btn icon-btn voice-provider-button"
+    <Button variant="icon" type="button" className="voice-provider-button"
       aria-label={action[phase]} title={action[phase]} aria-pressed={phase === 'recording'}
       disabled={disabled || phase === 'starting' || phase === 'transcribing'}
       onClick={() => onPress('hex')} onContextMenu={e => e.preventDefault()}
       onKeyDown={e => { if (e.repeat && [' ', 'Enter'].includes(e.key)) e.preventDefault() }}>
       {phase === 'recording' ? <Square size={18} aria-hidden="true"/> : <Mic size={18} aria-hidden="true"/>}
-    </button>
+    </Button>
   </div>
 }
 

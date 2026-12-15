@@ -1,3 +1,4 @@
+import { SettingRow } from '../../../view-ui/Layout'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { SelectField } from './ui/SelectField'
 import { TextField } from './ui/TextField'
@@ -41,13 +42,13 @@ export function QuotaReminders({ client }: { client: WorkspaceClient }) {
     {failed && <Notice tone="bad" onRetry={failed.retry}>{`額度提醒沒有存到：${failed.reason}`}</Notice>}
     <SettingsSection title="自動衝刺"><div className="set-plate">{QUOTA_SPRINT_AUTO_KEYS.map(key => {
       const label = `${key === 'sprintAutoCodexEnabled' ? 'Codex' : 'Claude'} 重置前 4 小時自動衝刺`
-      return <div key={key} className="set-row" data-slim=""><span className="set-name">{label}</span><SelectField aria-label={label} value={shown[key] ? 'on' : 'off'} options={onOff} onChange={next => save({ [key]: next === 'on' })}/></div>
+      return <SettingRow key={key} className="set-row" data-slim="" label={label}><SelectField aria-label={label} value={shown[key] ? 'on' : 'off'} options={onOff} onChange={next => save({ [key]: next === 'on' })}/></SettingRow>
     })}</div></SettingsSection>
     <SettingsSection title="提醒"><div className="set-plate">
-      {QUOTA_RULES.map(rule => <div key={rule.enabled} className="set-row" data-slim=""><span className="set-name">{`${rule.title}：${rule.label}`}</span>
+      {QUOTA_RULES.map(rule => <SettingRow key={rule.enabled} className="set-row" data-slim="" label={`${rule.title}：${rule.label}`}>
         {number(rule.percent, `${rule.title}：${rule.label}`)}
-        <SelectField aria-label={rule.title} value={shown[rule.enabled] ? 'on' : 'off'} options={onOff} onChange={next => save({ [rule.enabled]: next === 'on' })}/></div>)}
-      <div className="set-row" data-slim=""><span className="set-name">重設前幾小時提醒</span>{number('leadHours', '重設前幾小時提醒')}</div>
+        <SelectField aria-label={rule.title} value={shown[rule.enabled] ? 'on' : 'off'} options={onOff} onChange={next => save({ [rule.enabled]: next === 'on' })}/></SettingRow>)}
+      <SettingRow className="set-row" data-slim="" label="重設前幾小時提醒">{number('leadHours', '重設前幾小時提醒')}</SettingRow>
     </div></SettingsSection>
   </>
 }

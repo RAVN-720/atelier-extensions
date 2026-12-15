@@ -1,3 +1,4 @@
+import { Pressable } from '../../../../view-ui/Controls'
 import { useEffect, useRef, useState } from 'react'
 import { Rotate3d } from 'lucide-react'
 import type { MoveId } from '../../src/contracts/routines'
@@ -329,7 +330,7 @@ export function RoutineHologram({ move, mode, label, className }: Props) {
 
   return <div ref={wrap} className={className ? `rt-holo ${className}` : 'rt-holo'}>
     <canvas ref={canvas} role="img" aria-label={label} aria-description={HINT} tabIndex={0}/>
-    <button type="button" className="rt-holo-reset" data-rotated={rotated || undefined} aria-label="回到預設視角" title="拖曳可旋轉；點這裡回到預設視角"
-      onClick={() => resetView.current()}><span><Rotate3d size={14} aria-hidden="true"/></span></button>
+    <Pressable type="button" className="rt-holo-reset" data-rotated={rotated || undefined} aria-label="回到預設視角" title="拖曳可旋轉；點這裡回到預設視角"
+      onClick={() => resetView.current()}><span><Rotate3d size={14} aria-hidden="true"/></span></Pressable>
   </div>
 }

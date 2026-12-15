@@ -1,3 +1,5 @@
+import { Pressable } from '../../../../../../../view-ui/Controls'
+import { List } from '../../../../../../../view-ui/Layout'
 import { useEffect, useState } from 'react'
 import type { CanvasSummary } from '../../../shared/contracts/canvas'
 import { openItems, pageThreads, sectionThreads, roundItems, isWaiting, updatedPages } from '../../canvas/canvas-model'
@@ -21,12 +23,12 @@ export function TaskCanvases({ store, canvases }: { store: CanvasStore; canvases
       const waiting = detail ? roundItems(detail).filter(({ item }) => isWaiting(item)).length : canvas.counts.sent + canvas.counts.done + canvas.counts.not_done
       const unread = (detail?.canvas ?? canvas).counts.unread ?? 0
       const facts = [unread ? `${unread} 則新回覆` : '', `${canvas.pageCount} 頁`, canvas.rev > 1 ? `第 ${canvas.rev} 版` : '', waiting ? `上一輪的意見 ${waiting}` : ''].filter(Boolean)
-      return <button type="button" key={canvas.id} className="card cv-card" data-canvas-card={canvas.id}
+      return <Pressable type="button" key={canvas.id} className="card cv-card" data-canvas-card={canvas.id}
         onClick={event => store.openView({ canvasId: canvas.id, pageId: null, mode: 'auto', from: event.currentTarget })}>
         <span className="cv-card-head"><CanvasIcon size={18}/><b>{canvas.title}</b>{detail && updatedPages(detail).length > 0 && <i className="cv-new">有更新</i>}<CountBadge count={open} label={detail?.threads.some(thread => thread.items.some(item => item.pendingReply)) ? `意見 ${open} 則` : undefined}/></span>
         {canvas.thumbs.length > 0 && <span className="cv-strip">{canvas.thumbs.slice(0, 4).map((image, index) => <ImageFace key={`${index}:${image.sha256}`} client={store.client} canvasId={canvas.id} image={image}/>)}</span>}
         <small>{facts.join(' · ')}</small>
-      </button>
+      </Pressable>
     })}
   </section>
 }
@@ -77,6 +79,6 @@ export function LooseWords({ store, addFeedback }: { store: CanvasStore; addFeed
   if (!words.length) return null
   return <section className="card task-decision-section cv-stray" aria-label="其他意見">
     <h3>其他意見<small>{words.length}</small></h3>
-    <ul className="cv-items">{words.map(word => <UnsentRow key={word.key} store={store} state={state} word={word} addFeedback={addFeedback}/>)}</ul>
+    <List className="cv-items">{words.map(word => <UnsentRow key={word.key} store={store} state={state} word={word} addFeedback={addFeedback}/>)}</List>
   </section>
 }

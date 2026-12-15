@@ -1,3 +1,4 @@
+import { Pressable } from '../../../../../../../../view-ui/Controls'
 import { Ring } from '../../../../../renderer/components/scene/icons'
 import type { CSSProperties } from 'react'
 import type { PromptView } from '../../../../../shared/contracts/workflow-prompts'
@@ -79,9 +80,9 @@ export function ScoreColumn({ document, on, disabled, text, onPress, onDismiss, 
     <ScoreRing view={view} on={on} text={text}/>
     <Dimensions view={view} done={state === 'done'} text={text}/>
     {offered && <div className="wfp-optimize">
-      <button type="button" className="wfp-cta" data-state={state} data-blocked={flag(optimizeBlocked(document))} aria-disabled={disabled || state === 'run' || state === 'done' || optimizeBlocked(document) || undefined} onClick={onPress}><Ripple/><span>{optimizeLabel(document, text)}</span><u/></button>
+      <Pressable type="button" className="wfp-cta" data-state={state} data-blocked={flag(optimizeBlocked(document))} aria-disabled={disabled || state === 'run' || state === 'done' || optimizeBlocked(document) || undefined} onClick={onPress}><Ripple/><span>{optimizeLabel(document, text)}</span><u/></Pressable>
       <div className="wfp-plan" data-stacked={flag(behind && !action)}>{problem ? <span role="alert">{problem}</span> : <span aria-live="polite">{line}</span>}
-        {action ? <button type="button" aria-disabled={disabled || undefined} onClick={() => { if (!disabled) action.run() }}>{action.label}</button> : behind && <div><button type="button" onClick={onKeep}>{text.keepEdit}</button><button type="button" onClick={store.discardDraft}>{text.discardEdit}</button></div>}</div>
+        {action ? <Pressable type="button" aria-disabled={disabled || undefined} onClick={() => { if (!disabled) action.run() }}>{action.label}</Pressable> : behind && <div><Pressable type="button" onClick={onKeep}>{text.keepEdit}</Pressable><Pressable type="button" onClick={store.discardDraft}>{text.discardEdit}</Pressable></div>}</div>
     </div>}
   </div>
 }

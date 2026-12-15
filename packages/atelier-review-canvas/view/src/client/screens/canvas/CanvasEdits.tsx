@@ -1,3 +1,4 @@
+import { Pressable } from '../../../../../../../view-ui/Controls'
 import { canvasPageImageChange } from '../../../shared/canvas-doc'
 import { useId, useState } from 'react'
 import type { CanvasDetail, CanvasEdit, CanvasImage, CanvasPage } from '../../../shared/contracts/canvas'
@@ -23,7 +24,7 @@ function editSummary({ before, after, restoredBy }: CanvasEdit) {
 /** Read-only snapshots: a comparison never changes what page was seen or where a comment belongs. */
 function SnapshotImage({ store, canvasId, image, label }: { store: CanvasStore; canvasId: string; image: CanvasImage; label: string }) {
   const { src, failed, retry } = useCanvasImage(store.client, canvasId, image, 'full')
-  return src ? <img src={src} alt={label}/> : failed ? <button type="button" className="cv-act" onClick={retry}>圖片讀取失敗，重試</button> : <LoadingSkeleton label={label}/>
+  return src ? <img src={src} alt={label}/> : failed ? <Pressable type="button" className="cv-act" onClick={retry}>圖片讀取失敗，重試</Pressable> : <LoadingSkeleton label={label}/>
 }
 function Snapshot({ store, canvasId, page, label }: { store: CanvasStore; canvasId: string; page: CanvasPage; label: string }) {
   return <section aria-label={label}><h3>{label}</h3><h4 lang={textLang(page.title)}>{page.title}</h4>{page.reason && <p>{page.reason}</p>}
@@ -48,20 +49,20 @@ export function CanvasEdits({ store, detail, pageId, editIds }: { store: CanvasS
   const canRestore = !!version && JSON.stringify(current) === JSON.stringify(edit.after)
   return <section className="cv-edits" aria-label="畫布修改紀錄" onClick={event => event.stopPropagation()}>
     <div className="cv-edit-actions"><span>{editSummary(edit)}</span>
-      <button type="button" className="cv-act" aria-expanded={expanded} aria-controls={id} onClick={() => setExpanded(!expanded)}>{expanded ? '收起對照' : '看改前改後'}</button>
-      <button type="button" className="cv-act" disabled={!!edit.restoredBy || !canRestore || !!pending || pressing} onClick={() => store.restoreEdit(detail.canvas.id, edit.id, version)}>還原這次修改</button>
+      <Pressable type="button" className="cv-act" aria-expanded={expanded} aria-controls={id} onClick={() => setExpanded(!expanded)}>{expanded ? '收起對照' : '看改前改後'}</Pressable>
+      <Pressable type="button" className="cv-act" disabled={!!edit.restoredBy || !canRestore || !!pending || pressing} onClick={() => store.restoreEdit(detail.canvas.id, edit.id, version)}>還原這次修改</Pressable>
     </div>
     {expanded && <div id={id} className="cv-comparison">
       {edits.length > 1 && <div className="cv-edit-actions" role="group" aria-label="修改紀錄">
-        <button type="button" className="cv-act" disabled={index === 0} onClick={() => setSelected(edits[index - 1].id)}>上一次</button>
+        <Pressable type="button" className="cv-act" disabled={index === 0} onClick={() => setSelected(edits[index - 1].id)}>上一次</Pressable>
         <span aria-live="polite">第 {index + 1} / {edits.length} 次修改{edit.restoredBy ? '（已還原）' : ''}</span>
-        <button type="button" className="cv-act" disabled={index === edits.length - 1} onClick={() => setSelected(edits[index + 1].id)}>下一次</button>
+        <Pressable type="button" className="cv-act" disabled={index === edits.length - 1} onClick={() => setSelected(edits[index + 1].id)}>下一次</Pressable>
       </div>}
       {!canRestore && !edit.restoredBy && <p>這頁後來又有修改，請先還原較新的修改。</p>}
       <div className="cv-compare-pages"><Snapshot store={store} canvasId={detail.canvas.id} page={edit.before} label="修改前"/><Snapshot store={store} canvasId={detail.canvas.id} page={edit.after} label="修改後"/></div>
     </div>}
     {pending && <div className="cv-edit-actions"><p role={pending.state === 'failed' ? 'alert' : 'status'}>{pending.state === 'failed' ? pending.error || '還原尚未確認送達。' : '正在確認還原結果。'}</p>
-      {pending.state === 'failed' && <><button type="button" className="cv-act" onClick={() => store.retry(detail.canvas.id, pending.key)}>重試</button><button type="button" className="cv-act" onClick={() => store.discard(detail.canvas.id, pending.key)}>捨棄</button></>}
+      {pending.state === 'failed' && <><Pressable type="button" className="cv-act" onClick={() => store.retry(detail.canvas.id, pending.key)}>重試</Pressable><Pressable type="button" className="cv-act" onClick={() => store.discard(detail.canvas.id, pending.key)}>捨棄</Pressable></>}
     </div>}
   </section>
 }

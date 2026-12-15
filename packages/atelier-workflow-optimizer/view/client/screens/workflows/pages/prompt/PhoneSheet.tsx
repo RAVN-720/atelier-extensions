@@ -1,3 +1,6 @@
+import { Pressable } from '../../../../../../../../view-ui/Controls'
+import { Drawer } from '../../../../../../../../view-ui/Overlay'
+import { List, ListItem } from '../../../../../../../../view-ui/Layout'
 import { useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react'
 import { Pencil, Trash2 } from 'lucide-react'
 import type { PromptDestination, PromptLayerKey, PromptTargetKind } from '../../../../../shared/contracts/workflow-prompts'
@@ -58,8 +61,8 @@ export function SheetLayer({ label, kind = 'plain', editing = false, onEscape, o
     else event.currentTarget.style.transform = ''
   }
   return <div ref={layerNode} className="wfp-sheet-layer" data-leaving={flag(leaving)}>
-    <button type="button" className="wfp-scrim" aria-label={text.closeSheet} onClick={leave}/>
-    <div ref={sheet} className="wfp-sheet" data-kind={kind} data-editing={flag(editing)} role="dialog" aria-modal="true" aria-label={label} tabIndex={-1}
+    <Pressable type="button" className="wfp-scrim" aria-label={text.closeSheet} onClick={leave}/>
+    <Drawer ref={sheet} className="wfp-sheet" data-kind={kind} data-editing={flag(editing)} aria-modal="true" aria-label={label} tabIndex={-1}
       onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onKeyDown={event => {
         if (event.key !== 'Tab') return
         const list = [...event.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled), input, textarea')].filter(control => control.getClientRects().length), at = list.indexOf(document.activeElement as HTMLElement)
@@ -67,7 +70,7 @@ export function SheetLayer({ label, kind = 'plain', editing = false, onEscape, o
       }}>
       <i className="wfp-grabber"/>
       {children(leave)}
-    </div>
+    </Drawer>
   </div>
 }
 
@@ -96,17 +99,17 @@ function SheetNote({ quote, layer, leave, onRewrite, ...props }: NoteProps & { q
       <p className="wfp-quote">{quote}</p>
       {note.editing !== null ? <Rewrite note={note} text={text} label={text.editSentence}/> : <>
         {editable && <><h3>{text.whichLayer}</h3>
-          <ul className="wfp-layers">{LAYERS.filter(key => key === layer || places(key).length).map(key => {
+          <List className="wfp-layers">{LAYERS.filter(key => key === layer || places(key).length).map(key => {
             const Icon = LAYER_ICONS[key], options = places(key), open = picked === key && options.length > 1
-            return [<li key={key} data-current={flag(key === layer)} data-picked={flag(picked === key)}><button type="button" aria-pressed={picked === key} disabled={!options.length} onClick={() => pick(key)}><Icon size={17} strokeWidth={1.7} {...SHARP}/><span>{text.layer[key]}</span>{key === layer && picked !== key && <small>{text.here}</small>}</button></li>,
-              ...(open && !(issue && suggested) ? options.map(option => <li key={`${key}:${option.id ?? ''}`} className="wfp-layer-place" data-picked={flag(sameDestination(option, place))}><button type="button" aria-pressed={sameDestination(option, place)} onClick={() => setPlace(option)}><span>{placeName(option, locales, text)}</span></button></li>) : [])]
-          })}</ul></>}
+            return [<ListItem key={key} data-current={flag(key === layer)} data-picked={flag(picked === key)}><Pressable type="button" aria-pressed={picked === key} disabled={!options.length} onClick={() => pick(key)}><Icon size={17} strokeWidth={1.7} {...SHARP}/><span>{text.layer[key]}</span>{key === layer && picked !== key && <small>{text.here}</small>}</Pressable></ListItem>,
+              ...(open && !(issue && suggested) ? options.map(option => <ListItem key={`${key}:${option.id ?? ''}`} className="wfp-layer-place" data-picked={flag(sameDestination(option, place))}><Pressable type="button" aria-pressed={sameDestination(option, place)} onClick={() => setPlace(option)}><span>{placeName(option, locales, text)}</span></Pressable></ListItem>) : [])]
+          })}</List></>}
         {(issue || props.skipped || props.outcome) && <p className="wfp-why">{props.skipped ?? props.outcome ?? issue!.reason}</p>}
         {name && <b className="wfp-own">{name}</b>}
         {editable && <>
-          <div className="wfp-sheet-actions">{issue ? <button type="button" className="wfp-ghost" data-on={flag(choice?.kind === 'keep')} onClick={() => { note.toggle('keep'); leave() }}>{text.keepHere}</button> : <button type="button" className="wfp-ghost" onClick={leave}>{text.cancel}</button>}
-            <button type="button" className="wfp-cta wfp-cta-framed" aria-disabled={!(place || suggested) || undefined} onClick={apply}><Ripple/><span>{text.moveThere}</span></button></div>
-          <div className="wfp-sheet-more"><button type="button" data-on={flag(choice?.kind === 'edit')} onClick={note.edit}><Pencil size={17} strokeWidth={1.7} {...SHARP}/><span>{text.edit}</span></button><button type="button" data-on={flag(choice?.kind === 'delete')} onClick={() => { note.toggle('delete'); leave() }}><Trash2 size={17} strokeWidth={1.7} {...SHARP}/><span>{text.remove}</span></button></div>
+          <div className="wfp-sheet-actions">{issue ? <Pressable type="button" className="wfp-ghost" data-on={flag(choice?.kind === 'keep')} onClick={() => { note.toggle('keep'); leave() }}>{text.keepHere}</Pressable> : <Pressable type="button" className="wfp-ghost" onClick={leave}>{text.cancel}</Pressable>}
+            <Pressable type="button" className="wfp-cta wfp-cta-framed" aria-disabled={!(place || suggested) || undefined} onClick={apply}><Ripple/><span>{text.moveThere}</span></Pressable></div>
+          <div className="wfp-sheet-more"><Pressable type="button" data-on={flag(choice?.kind === 'edit')} onClick={note.edit}><Pencil size={17} strokeWidth={1.7} {...SHARP}/><span>{text.edit}</span></Pressable><Pressable type="button" data-on={flag(choice?.kind === 'delete')} onClick={() => { note.toggle('delete'); leave() }}><Trash2 size={17} strokeWidth={1.7} {...SHARP}/><span>{text.remove}</span></Pressable></div>
           <AskField value={note.askValue} placeholder={text.askHow} label={text.askSentence} sendLabel={text.sendToAgent} on={choice?.kind === 'instruct'} disabled={props.disabled} onChange={note.setAsk} onSend={() => { note.send(); leave() }}/>
         </>}
       </>}

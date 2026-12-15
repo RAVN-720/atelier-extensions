@@ -1009,6 +1009,275 @@
     }
   });
 
+  // ../../node_modules/react/cjs/react-jsx-runtime.development.js
+  var require_react_jsx_runtime_development = __commonJS({
+    "../../node_modules/react/cjs/react-jsx-runtime.development.js"(exports) {
+      "use strict";
+      (function() {
+        function getComponentNameFromType(type) {
+          if (null == type) return null;
+          if ("function" === typeof type)
+            return type.$$typeof === REACT_CLIENT_REFERENCE ? null : type.displayName || type.name || null;
+          if ("string" === typeof type) return type;
+          switch (type) {
+            case REACT_FRAGMENT_TYPE:
+              return "Fragment";
+            case REACT_PROFILER_TYPE:
+              return "Profiler";
+            case REACT_STRICT_MODE_TYPE:
+              return "StrictMode";
+            case REACT_SUSPENSE_TYPE:
+              return "Suspense";
+            case REACT_SUSPENSE_LIST_TYPE:
+              return "SuspenseList";
+            case REACT_ACTIVITY_TYPE:
+              return "Activity";
+          }
+          if ("object" === typeof type)
+            switch ("number" === typeof type.tag && console.error(
+              "Received an unexpected object in getComponentNameFromType(). This is likely a bug in React. Please file an issue."
+            ), type.$$typeof) {
+              case REACT_PORTAL_TYPE:
+                return "Portal";
+              case REACT_CONTEXT_TYPE:
+                return type.displayName || "Context";
+              case REACT_CONSUMER_TYPE:
+                return (type._context.displayName || "Context") + ".Consumer";
+              case REACT_FORWARD_REF_TYPE:
+                var innerType = type.render;
+                type = type.displayName;
+                type || (type = innerType.displayName || innerType.name || "", type = "" !== type ? "ForwardRef(" + type + ")" : "ForwardRef");
+                return type;
+              case REACT_MEMO_TYPE:
+                return innerType = type.displayName || null, null !== innerType ? innerType : getComponentNameFromType(type.type) || "Memo";
+              case REACT_LAZY_TYPE:
+                innerType = type._payload;
+                type = type._init;
+                try {
+                  return getComponentNameFromType(type(innerType));
+                } catch (x) {
+                }
+            }
+          return null;
+        }
+        function testStringCoercion(value) {
+          return "" + value;
+        }
+        function checkKeyStringCoercion(value) {
+          try {
+            testStringCoercion(value);
+            var JSCompiler_inline_result = false;
+          } catch (e) {
+            JSCompiler_inline_result = true;
+          }
+          if (JSCompiler_inline_result) {
+            JSCompiler_inline_result = console;
+            var JSCompiler_temp_const = JSCompiler_inline_result.error;
+            var JSCompiler_inline_result$jscomp$0 = "function" === typeof Symbol && Symbol.toStringTag && value[Symbol.toStringTag] || value.constructor.name || "Object";
+            JSCompiler_temp_const.call(
+              JSCompiler_inline_result,
+              "The provided key is an unsupported type %s. This value must be coerced to a string before using it here.",
+              JSCompiler_inline_result$jscomp$0
+            );
+            return testStringCoercion(value);
+          }
+        }
+        function getTaskName(type) {
+          if (type === REACT_FRAGMENT_TYPE) return "<>";
+          if ("object" === typeof type && null !== type && type.$$typeof === REACT_LAZY_TYPE)
+            return "<...>";
+          try {
+            var name = getComponentNameFromType(type);
+            return name ? "<" + name + ">" : "<...>";
+          } catch (x) {
+            return "<...>";
+          }
+        }
+        function getOwner() {
+          var dispatcher = ReactSharedInternals.A;
+          return null === dispatcher ? null : dispatcher.getOwner();
+        }
+        function UnknownOwner() {
+          return Error("react-stack-top-frame");
+        }
+        function hasValidKey(config) {
+          if (hasOwnProperty.call(config, "key")) {
+            var getter = Object.getOwnPropertyDescriptor(config, "key").get;
+            if (getter && getter.isReactWarning) return false;
+          }
+          return void 0 !== config.key;
+        }
+        function defineKeyPropWarningGetter(props, displayName) {
+          function warnAboutAccessingKey() {
+            specialPropKeyWarningShown || (specialPropKeyWarningShown = true, console.error(
+              "%s: `key` is not a prop. Trying to access it will result in `undefined` being returned. If you need to access the same value within the child component, you should pass it as a different prop. (https://react.dev/link/special-props)",
+              displayName
+            ));
+          }
+          warnAboutAccessingKey.isReactWarning = true;
+          Object.defineProperty(props, "key", {
+            get: warnAboutAccessingKey,
+            configurable: true
+          });
+        }
+        function elementRefGetterWithDeprecationWarning() {
+          var componentName = getComponentNameFromType(this.type);
+          didWarnAboutElementRef[componentName] || (didWarnAboutElementRef[componentName] = true, console.error(
+            "Accessing element.ref was removed in React 19. ref is now a regular prop. It will be removed from the JSX Element type in a future release."
+          ));
+          componentName = this.props.ref;
+          return void 0 !== componentName ? componentName : null;
+        }
+        function ReactElement(type, key, props, owner, debugStack, debugTask) {
+          var refProp = props.ref;
+          type = {
+            $$typeof: REACT_ELEMENT_TYPE,
+            type,
+            key,
+            props,
+            _owner: owner
+          };
+          null !== (void 0 !== refProp ? refProp : null) ? Object.defineProperty(type, "ref", {
+            enumerable: false,
+            get: elementRefGetterWithDeprecationWarning
+          }) : Object.defineProperty(type, "ref", { enumerable: false, value: null });
+          type._store = {};
+          Object.defineProperty(type._store, "validated", {
+            configurable: false,
+            enumerable: false,
+            writable: true,
+            value: 0
+          });
+          Object.defineProperty(type, "_debugInfo", {
+            configurable: false,
+            enumerable: false,
+            writable: true,
+            value: null
+          });
+          Object.defineProperty(type, "_debugStack", {
+            configurable: false,
+            enumerable: false,
+            writable: true,
+            value: debugStack
+          });
+          Object.defineProperty(type, "_debugTask", {
+            configurable: false,
+            enumerable: false,
+            writable: true,
+            value: debugTask
+          });
+          Object.freeze && (Object.freeze(type.props), Object.freeze(type));
+          return type;
+        }
+        function jsxDEVImpl(type, config, maybeKey, isStaticChildren, debugStack, debugTask) {
+          var children = config.children;
+          if (void 0 !== children)
+            if (isStaticChildren)
+              if (isArrayImpl(children)) {
+                for (isStaticChildren = 0; isStaticChildren < children.length; isStaticChildren++)
+                  validateChildKeys(children[isStaticChildren]);
+                Object.freeze && Object.freeze(children);
+              } else
+                console.error(
+                  "React.jsx: Static children should always be an array. You are likely explicitly calling React.jsxs or React.jsxDEV. Use the Babel transform instead."
+                );
+            else validateChildKeys(children);
+          if (hasOwnProperty.call(config, "key")) {
+            children = getComponentNameFromType(type);
+            var keys = Object.keys(config).filter(function(k) {
+              return "key" !== k;
+            });
+            isStaticChildren = 0 < keys.length ? "{key: someKey, " + keys.join(": ..., ") + ": ...}" : "{key: someKey}";
+            didWarnAboutKeySpread[children + isStaticChildren] || (keys = 0 < keys.length ? "{" + keys.join(": ..., ") + ": ...}" : "{}", console.error(
+              'A props object containing a "key" prop is being spread into JSX:\n  let props = %s;\n  <%s {...props} />\nReact keys must be passed directly to JSX without using spread:\n  let props = %s;\n  <%s key={someKey} {...props} />',
+              isStaticChildren,
+              children,
+              keys,
+              children
+            ), didWarnAboutKeySpread[children + isStaticChildren] = true);
+          }
+          children = null;
+          void 0 !== maybeKey && (checkKeyStringCoercion(maybeKey), children = "" + maybeKey);
+          hasValidKey(config) && (checkKeyStringCoercion(config.key), children = "" + config.key);
+          if ("key" in config) {
+            maybeKey = {};
+            for (var propName in config)
+              "key" !== propName && (maybeKey[propName] = config[propName]);
+          } else maybeKey = config;
+          children && defineKeyPropWarningGetter(
+            maybeKey,
+            "function" === typeof type ? type.displayName || type.name || "Unknown" : type
+          );
+          return ReactElement(
+            type,
+            children,
+            maybeKey,
+            getOwner(),
+            debugStack,
+            debugTask
+          );
+        }
+        function validateChildKeys(node) {
+          isValidElement(node) ? node._store && (node._store.validated = 1) : "object" === typeof node && null !== node && node.$$typeof === REACT_LAZY_TYPE && ("fulfilled" === node._payload.status ? isValidElement(node._payload.value) && node._payload.value._store && (node._payload.value._store.validated = 1) : node._store && (node._store.validated = 1));
+        }
+        function isValidElement(object) {
+          return "object" === typeof object && null !== object && object.$$typeof === REACT_ELEMENT_TYPE;
+        }
+        var React = require_react(), REACT_ELEMENT_TYPE = Symbol.for("react.transitional.element"), REACT_PORTAL_TYPE = Symbol.for("react.portal"), REACT_FRAGMENT_TYPE = Symbol.for("react.fragment"), REACT_STRICT_MODE_TYPE = Symbol.for("react.strict_mode"), REACT_PROFILER_TYPE = Symbol.for("react.profiler"), REACT_CONSUMER_TYPE = Symbol.for("react.consumer"), REACT_CONTEXT_TYPE = Symbol.for("react.context"), REACT_FORWARD_REF_TYPE = Symbol.for("react.forward_ref"), REACT_SUSPENSE_TYPE = Symbol.for("react.suspense"), REACT_SUSPENSE_LIST_TYPE = Symbol.for("react.suspense_list"), REACT_MEMO_TYPE = Symbol.for("react.memo"), REACT_LAZY_TYPE = Symbol.for("react.lazy"), REACT_ACTIVITY_TYPE = Symbol.for("react.activity"), REACT_CLIENT_REFERENCE = Symbol.for("react.client.reference"), ReactSharedInternals = React.__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE, hasOwnProperty = Object.prototype.hasOwnProperty, isArrayImpl = Array.isArray, createTask = console.createTask ? console.createTask : function() {
+          return null;
+        };
+        React = {
+          react_stack_bottom_frame: function(callStackForError) {
+            return callStackForError();
+          }
+        };
+        var specialPropKeyWarningShown;
+        var didWarnAboutElementRef = {};
+        var unknownOwnerDebugStack = React.react_stack_bottom_frame.bind(
+          React,
+          UnknownOwner
+        )();
+        var unknownOwnerDebugTask = createTask(getTaskName(UnknownOwner));
+        var didWarnAboutKeySpread = {};
+        exports.Fragment = REACT_FRAGMENT_TYPE;
+        exports.jsx = function(type, config, maybeKey) {
+          var trackActualOwner = 1e4 > ReactSharedInternals.recentlyCreatedOwnerStacks++;
+          return jsxDEVImpl(
+            type,
+            config,
+            maybeKey,
+            false,
+            trackActualOwner ? Error("react-stack-top-frame") : unknownOwnerDebugStack,
+            trackActualOwner ? createTask(getTaskName(type)) : unknownOwnerDebugTask
+          );
+        };
+        exports.jsxs = function(type, config, maybeKey) {
+          var trackActualOwner = 1e4 > ReactSharedInternals.recentlyCreatedOwnerStacks++;
+          return jsxDEVImpl(
+            type,
+            config,
+            maybeKey,
+            true,
+            trackActualOwner ? Error("react-stack-top-frame") : unknownOwnerDebugStack,
+            trackActualOwner ? createTask(getTaskName(type)) : unknownOwnerDebugTask
+          );
+        };
+      })();
+    }
+  });
+
+  // ../../node_modules/react/jsx-runtime.js
+  var require_jsx_runtime = __commonJS({
+    "../../node_modules/react/jsx-runtime.js"(exports, module) {
+      "use strict";
+      if (false) {
+        module.exports = null;
+      } else {
+        module.exports = require_react_jsx_runtime_development();
+      }
+    }
+  });
+
   // ../../node_modules/scheduler/cjs/scheduler.development.js
   var require_scheduler_development = __commonJS({
     "../../node_modules/scheduler/cjs/scheduler.development.js"(exports) {
@@ -21449,275 +21718,6 @@
     }
   });
 
-  // ../../node_modules/react/cjs/react-jsx-runtime.development.js
-  var require_react_jsx_runtime_development = __commonJS({
-    "../../node_modules/react/cjs/react-jsx-runtime.development.js"(exports) {
-      "use strict";
-      (function() {
-        function getComponentNameFromType(type) {
-          if (null == type) return null;
-          if ("function" === typeof type)
-            return type.$$typeof === REACT_CLIENT_REFERENCE ? null : type.displayName || type.name || null;
-          if ("string" === typeof type) return type;
-          switch (type) {
-            case REACT_FRAGMENT_TYPE:
-              return "Fragment";
-            case REACT_PROFILER_TYPE:
-              return "Profiler";
-            case REACT_STRICT_MODE_TYPE:
-              return "StrictMode";
-            case REACT_SUSPENSE_TYPE:
-              return "Suspense";
-            case REACT_SUSPENSE_LIST_TYPE:
-              return "SuspenseList";
-            case REACT_ACTIVITY_TYPE:
-              return "Activity";
-          }
-          if ("object" === typeof type)
-            switch ("number" === typeof type.tag && console.error(
-              "Received an unexpected object in getComponentNameFromType(). This is likely a bug in React. Please file an issue."
-            ), type.$$typeof) {
-              case REACT_PORTAL_TYPE:
-                return "Portal";
-              case REACT_CONTEXT_TYPE:
-                return type.displayName || "Context";
-              case REACT_CONSUMER_TYPE:
-                return (type._context.displayName || "Context") + ".Consumer";
-              case REACT_FORWARD_REF_TYPE:
-                var innerType = type.render;
-                type = type.displayName;
-                type || (type = innerType.displayName || innerType.name || "", type = "" !== type ? "ForwardRef(" + type + ")" : "ForwardRef");
-                return type;
-              case REACT_MEMO_TYPE:
-                return innerType = type.displayName || null, null !== innerType ? innerType : getComponentNameFromType(type.type) || "Memo";
-              case REACT_LAZY_TYPE:
-                innerType = type._payload;
-                type = type._init;
-                try {
-                  return getComponentNameFromType(type(innerType));
-                } catch (x) {
-                }
-            }
-          return null;
-        }
-        function testStringCoercion(value) {
-          return "" + value;
-        }
-        function checkKeyStringCoercion(value) {
-          try {
-            testStringCoercion(value);
-            var JSCompiler_inline_result = false;
-          } catch (e) {
-            JSCompiler_inline_result = true;
-          }
-          if (JSCompiler_inline_result) {
-            JSCompiler_inline_result = console;
-            var JSCompiler_temp_const = JSCompiler_inline_result.error;
-            var JSCompiler_inline_result$jscomp$0 = "function" === typeof Symbol && Symbol.toStringTag && value[Symbol.toStringTag] || value.constructor.name || "Object";
-            JSCompiler_temp_const.call(
-              JSCompiler_inline_result,
-              "The provided key is an unsupported type %s. This value must be coerced to a string before using it here.",
-              JSCompiler_inline_result$jscomp$0
-            );
-            return testStringCoercion(value);
-          }
-        }
-        function getTaskName(type) {
-          if (type === REACT_FRAGMENT_TYPE) return "<>";
-          if ("object" === typeof type && null !== type && type.$$typeof === REACT_LAZY_TYPE)
-            return "<...>";
-          try {
-            var name = getComponentNameFromType(type);
-            return name ? "<" + name + ">" : "<...>";
-          } catch (x) {
-            return "<...>";
-          }
-        }
-        function getOwner() {
-          var dispatcher = ReactSharedInternals.A;
-          return null === dispatcher ? null : dispatcher.getOwner();
-        }
-        function UnknownOwner() {
-          return Error("react-stack-top-frame");
-        }
-        function hasValidKey(config) {
-          if (hasOwnProperty.call(config, "key")) {
-            var getter = Object.getOwnPropertyDescriptor(config, "key").get;
-            if (getter && getter.isReactWarning) return false;
-          }
-          return void 0 !== config.key;
-        }
-        function defineKeyPropWarningGetter(props, displayName) {
-          function warnAboutAccessingKey() {
-            specialPropKeyWarningShown || (specialPropKeyWarningShown = true, console.error(
-              "%s: `key` is not a prop. Trying to access it will result in `undefined` being returned. If you need to access the same value within the child component, you should pass it as a different prop. (https://react.dev/link/special-props)",
-              displayName
-            ));
-          }
-          warnAboutAccessingKey.isReactWarning = true;
-          Object.defineProperty(props, "key", {
-            get: warnAboutAccessingKey,
-            configurable: true
-          });
-        }
-        function elementRefGetterWithDeprecationWarning() {
-          var componentName = getComponentNameFromType(this.type);
-          didWarnAboutElementRef[componentName] || (didWarnAboutElementRef[componentName] = true, console.error(
-            "Accessing element.ref was removed in React 19. ref is now a regular prop. It will be removed from the JSX Element type in a future release."
-          ));
-          componentName = this.props.ref;
-          return void 0 !== componentName ? componentName : null;
-        }
-        function ReactElement(type, key, props, owner, debugStack, debugTask) {
-          var refProp = props.ref;
-          type = {
-            $$typeof: REACT_ELEMENT_TYPE,
-            type,
-            key,
-            props,
-            _owner: owner
-          };
-          null !== (void 0 !== refProp ? refProp : null) ? Object.defineProperty(type, "ref", {
-            enumerable: false,
-            get: elementRefGetterWithDeprecationWarning
-          }) : Object.defineProperty(type, "ref", { enumerable: false, value: null });
-          type._store = {};
-          Object.defineProperty(type._store, "validated", {
-            configurable: false,
-            enumerable: false,
-            writable: true,
-            value: 0
-          });
-          Object.defineProperty(type, "_debugInfo", {
-            configurable: false,
-            enumerable: false,
-            writable: true,
-            value: null
-          });
-          Object.defineProperty(type, "_debugStack", {
-            configurable: false,
-            enumerable: false,
-            writable: true,
-            value: debugStack
-          });
-          Object.defineProperty(type, "_debugTask", {
-            configurable: false,
-            enumerable: false,
-            writable: true,
-            value: debugTask
-          });
-          Object.freeze && (Object.freeze(type.props), Object.freeze(type));
-          return type;
-        }
-        function jsxDEVImpl(type, config, maybeKey, isStaticChildren, debugStack, debugTask) {
-          var children = config.children;
-          if (void 0 !== children)
-            if (isStaticChildren)
-              if (isArrayImpl(children)) {
-                for (isStaticChildren = 0; isStaticChildren < children.length; isStaticChildren++)
-                  validateChildKeys(children[isStaticChildren]);
-                Object.freeze && Object.freeze(children);
-              } else
-                console.error(
-                  "React.jsx: Static children should always be an array. You are likely explicitly calling React.jsxs or React.jsxDEV. Use the Babel transform instead."
-                );
-            else validateChildKeys(children);
-          if (hasOwnProperty.call(config, "key")) {
-            children = getComponentNameFromType(type);
-            var keys = Object.keys(config).filter(function(k) {
-              return "key" !== k;
-            });
-            isStaticChildren = 0 < keys.length ? "{key: someKey, " + keys.join(": ..., ") + ": ...}" : "{key: someKey}";
-            didWarnAboutKeySpread[children + isStaticChildren] || (keys = 0 < keys.length ? "{" + keys.join(": ..., ") + ": ...}" : "{}", console.error(
-              'A props object containing a "key" prop is being spread into JSX:\n  let props = %s;\n  <%s {...props} />\nReact keys must be passed directly to JSX without using spread:\n  let props = %s;\n  <%s key={someKey} {...props} />',
-              isStaticChildren,
-              children,
-              keys,
-              children
-            ), didWarnAboutKeySpread[children + isStaticChildren] = true);
-          }
-          children = null;
-          void 0 !== maybeKey && (checkKeyStringCoercion(maybeKey), children = "" + maybeKey);
-          hasValidKey(config) && (checkKeyStringCoercion(config.key), children = "" + config.key);
-          if ("key" in config) {
-            maybeKey = {};
-            for (var propName in config)
-              "key" !== propName && (maybeKey[propName] = config[propName]);
-          } else maybeKey = config;
-          children && defineKeyPropWarningGetter(
-            maybeKey,
-            "function" === typeof type ? type.displayName || type.name || "Unknown" : type
-          );
-          return ReactElement(
-            type,
-            children,
-            maybeKey,
-            getOwner(),
-            debugStack,
-            debugTask
-          );
-        }
-        function validateChildKeys(node) {
-          isValidElement(node) ? node._store && (node._store.validated = 1) : "object" === typeof node && null !== node && node.$$typeof === REACT_LAZY_TYPE && ("fulfilled" === node._payload.status ? isValidElement(node._payload.value) && node._payload.value._store && (node._payload.value._store.validated = 1) : node._store && (node._store.validated = 1));
-        }
-        function isValidElement(object) {
-          return "object" === typeof object && null !== object && object.$$typeof === REACT_ELEMENT_TYPE;
-        }
-        var React = require_react(), REACT_ELEMENT_TYPE = Symbol.for("react.transitional.element"), REACT_PORTAL_TYPE = Symbol.for("react.portal"), REACT_FRAGMENT_TYPE = Symbol.for("react.fragment"), REACT_STRICT_MODE_TYPE = Symbol.for("react.strict_mode"), REACT_PROFILER_TYPE = Symbol.for("react.profiler"), REACT_CONSUMER_TYPE = Symbol.for("react.consumer"), REACT_CONTEXT_TYPE = Symbol.for("react.context"), REACT_FORWARD_REF_TYPE = Symbol.for("react.forward_ref"), REACT_SUSPENSE_TYPE = Symbol.for("react.suspense"), REACT_SUSPENSE_LIST_TYPE = Symbol.for("react.suspense_list"), REACT_MEMO_TYPE = Symbol.for("react.memo"), REACT_LAZY_TYPE = Symbol.for("react.lazy"), REACT_ACTIVITY_TYPE = Symbol.for("react.activity"), REACT_CLIENT_REFERENCE = Symbol.for("react.client.reference"), ReactSharedInternals = React.__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE, hasOwnProperty = Object.prototype.hasOwnProperty, isArrayImpl = Array.isArray, createTask = console.createTask ? console.createTask : function() {
-          return null;
-        };
-        React = {
-          react_stack_bottom_frame: function(callStackForError) {
-            return callStackForError();
-          }
-        };
-        var specialPropKeyWarningShown;
-        var didWarnAboutElementRef = {};
-        var unknownOwnerDebugStack = React.react_stack_bottom_frame.bind(
-          React,
-          UnknownOwner
-        )();
-        var unknownOwnerDebugTask = createTask(getTaskName(UnknownOwner));
-        var didWarnAboutKeySpread = {};
-        exports.Fragment = REACT_FRAGMENT_TYPE;
-        exports.jsx = function(type, config, maybeKey) {
-          var trackActualOwner = 1e4 > ReactSharedInternals.recentlyCreatedOwnerStacks++;
-          return jsxDEVImpl(
-            type,
-            config,
-            maybeKey,
-            false,
-            trackActualOwner ? Error("react-stack-top-frame") : unknownOwnerDebugStack,
-            trackActualOwner ? createTask(getTaskName(type)) : unknownOwnerDebugTask
-          );
-        };
-        exports.jsxs = function(type, config, maybeKey) {
-          var trackActualOwner = 1e4 > ReactSharedInternals.recentlyCreatedOwnerStacks++;
-          return jsxDEVImpl(
-            type,
-            config,
-            maybeKey,
-            true,
-            trackActualOwner ? Error("react-stack-top-frame") : unknownOwnerDebugStack,
-            trackActualOwner ? createTask(getTaskName(type)) : unknownOwnerDebugTask
-          );
-        };
-      })();
-    }
-  });
-
-  // ../../node_modules/react/jsx-runtime.js
-  var require_jsx_runtime = __commonJS({
-    "../../node_modules/react/jsx-runtime.js"(exports, module) {
-      "use strict";
-      if (false) {
-        module.exports = null;
-      } else {
-        module.exports = require_react_jsx_runtime_development();
-      }
-    }
-  });
-
   // ../../node_modules/use-sync-external-store/cjs/use-sync-external-store-shim.development.js
   var require_use_sync_external_store_shim_development = __commonJS({
     "../../node_modules/use-sync-external-store/cjs/use-sync-external-store-shim.development.js"(exports) {
@@ -21794,27 +21794,73 @@
     }
   });
 
+  // ../../view-ui/Controls.tsx
+  var import_jsx_runtime = __toESM(require_jsx_runtime(), 1);
+  function Pressable({ type = "button", onClick, ...props }) {
+    const blocked = props.disabled || props["aria-disabled"] === true || props["aria-disabled"] === "true";
+    return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+      "button",
+      {
+        "data-part": "pressable",
+        ...props,
+        type,
+        "data-control": "pressable",
+        onClick: blocked ? (event) => event.preventDefault() : onClick
+      }
+    );
+  }
+  function Button({ variant = "secondary", className, ...props }) {
+    const style = variant === "icon" ? "icon-btn" : variant === "secondary" ? "" : variant;
+    return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+      Pressable,
+      {
+        "data-part": "button",
+        ...props,
+        "data-variant": variant,
+        className: ["btn", style, className].filter(Boolean).join(" ")
+      }
+    );
+  }
+
   // view/index.tsx
   var import_react95 = __toESM(require_react());
   var import_client = __toESM(require_client());
 
-  // view/MobileQuotaPreferences.tsx
-  var import_react90 = __toESM(require_react());
-
-  // view/LoadingSkeleton.tsx
-  var import_jsx_runtime = __toESM(require_jsx_runtime());
-  function LoadingSkeleton({ label = "\u5167\u5BB9", compact = false }) {
-    return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { className: "loading-skeleton", "data-compact": compact || void 0, role: "status", "aria-label": label, "aria-busy": "true", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { "aria-hidden": "true" }),
-      !compact && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { "aria-hidden": "true" }),
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { "aria-hidden": "true" })
-      ] })
+  // ../../view-ui/Layout.tsx
+  var import_jsx_runtime2 = __toESM(require_jsx_runtime(), 1);
+  function SettingRow({ label, children, ...props }) {
+    return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { "data-part": "settings-row", ...props, children: [
+      label != null && /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: "set-name", "data-part": "setting-label", children: label }),
+      children
     ] });
   }
 
-  // view/ui/TextField.tsx
-  var import_react87 = __toESM(require_react());
+  // view/MobileQuotaPreferences.tsx
+  var import_react90 = __toESM(require_react());
+
+  // ../../view-ui/LoadingSkeleton.tsx
+  var import_jsx_runtime3 = __toESM(require_jsx_runtime(), 1);
+  function LoadingSkeleton({ label = "\u5167\u5BB9", compact = false, lines = 3, className }) {
+    return /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(
+      "span",
+      {
+        className: className ? "loading-skeleton " + className : "loading-skeleton",
+        "data-part": "loading-skeleton",
+        "data-compact": compact || void 0,
+        role: "status",
+        "aria-label": label,
+        "aria-busy": "true",
+        children: [
+          /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { "aria-hidden": "true" }),
+          !compact && /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { "aria-hidden": "true" }),
+          !compact && lines === 3 && /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { "aria-hidden": "true" })
+        ]
+      }
+    );
+  }
+
+  // ../../view-ui/TextField.tsx
+  var import_react87 = __toESM(require_react(), 1);
 
   // ../../node_modules/react-aria/dist/private/utils/chain.mjs
   function $a4e76a5424781910$export$e08e3b67e392101e(...callbacks) {
@@ -25900,7 +25946,7 @@
   // ../../node_modules/react-aria-components/dist/private/Button.mjs
   var import_react31 = __toESM(require_react(), 1);
   var $7705c033048f6da7$export$24d547caef80ccd1 = /* @__PURE__ */ (0, import_react31.createContext)({});
-  var $7705c033048f6da7$export$353f5b6fc5456de1 = /* @__PURE__ */ (0, $d7f64c32b702fe2c$export$86427a43e3e48ebb)(function Button(props, ref) {
+  var $7705c033048f6da7$export$353f5b6fc5456de1 = /* @__PURE__ */ (0, $d7f64c32b702fe2c$export$86427a43e3e48ebb)(function Button2(props, ref) {
     [props, ref] = (0, $7230ffa83bc0c2cf$export$29f1550f4b0d4415)(props, ref, $7705c033048f6da7$export$24d547caef80ccd1);
     let ctx = props;
     let { isPending } = ctx;
@@ -33398,8 +33444,8 @@
     }, renderProps.children));
   });
 
-  // view/ui/Field.tsx
-  var import_jsx_runtime2 = __toESM(require_jsx_runtime());
+  // ../../view-ui/Field.tsx
+  var import_jsx_runtime4 = __toESM(require_jsx_runtime(), 1);
   function fieldClassName(className) {
     return ["atelier-field", className].filter(Boolean).join(" ");
   }
@@ -33407,17 +33453,17 @@
     return ["atelier-control", className].filter(Boolean).join(" ");
   }
   function FieldLabel({ children }) {
-    return children ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)($43a3b93638fe5db9$export$b04be29aa201d4f5, { className: "atelier-field-label", children }) : null;
+    return children ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)($43a3b93638fe5db9$export$b04be29aa201d4f5, { className: "atelier-field-label", children }) : null;
   }
   function FieldMessages({ description, errorMessage }) {
-    return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(import_jsx_runtime2.Fragment, { children: [
-      description ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)($efe09c6d1c304b50$export$5f1af8db9871e1d6, { slot: "description", className: "atelier-field-description", children: description }) : null,
-      errorMessage ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)($1f3c3b1a70cec653$export$f551688fc98f2e09, { className: "atelier-field-error", children: errorMessage }) : null
+    return /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(import_jsx_runtime4.Fragment, { children: [
+      description ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)($efe09c6d1c304b50$export$5f1af8db9871e1d6, { slot: "description", className: "atelier-field-description", children: description }) : null,
+      errorMessage ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)($1f3c3b1a70cec653$export$f551688fc98f2e09, { className: "atelier-field-error", children: errorMessage }) : null
     ] });
   }
 
-  // view/ui/TextField.tsx
-  var import_jsx_runtime3 = __toESM(require_jsx_runtime());
+  // ../../view-ui/TextField.tsx
+  var import_jsx_runtime5 = __toESM(require_jsx_runtime(), 1);
   var TextField2 = (0, import_react87.forwardRef)(function TextField3({
     value,
     onChange,
@@ -33443,9 +33489,14 @@
     onBlur,
     onFocus,
     onKeyDown,
-    "aria-label": ariaLabel
+    "aria-label": ariaLabel,
+    role,
+    "aria-autocomplete": ariaAutocomplete,
+    "aria-controls": ariaControls,
+    "aria-expanded": ariaExpanded,
+    "aria-activedescendant": ariaActiveDescendant
   }, ref) {
-    return /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(
+    return /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(
       $b8dcdc58eeae0d40$export$2c73285ae9390cec,
       {
         className: fieldClassName(className),
@@ -33459,13 +33510,18 @@
         "aria-label": ariaLabel,
         name,
         children: [
-          /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(FieldLabel, { children: label }),
-          /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { className: "atelier-control-shell", children: [
-            icon ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: "atelier-control-icon", "aria-hidden": "true", children: icon }) : null,
-            prefix ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: "atelier-control-prefix", children: prefix }) : null,
-            /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(FieldLabel, { children: label }),
+          /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { className: "atelier-control-shell", children: [
+            icon ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "atelier-control-icon", "aria-hidden": "true", children: icon }) : null,
+            prefix ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "atelier-control-prefix", children: prefix }) : null,
+            /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(
               $41fb335299a4a39e$export$f5b8910cec6cf069,
               {
+                role,
+                "aria-autocomplete": ariaAutocomplete,
+                "aria-controls": ariaControls,
+                "aria-expanded": ariaExpanded,
+                "aria-activedescendant": ariaActiveDescendant,
                 ref,
                 className: controlClassName(controlClass),
                 placeholder,
@@ -33478,9 +33534,9 @@
                 onKeyDown
               }
             ),
-            suffix ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: "atelier-control-suffix", children: suffix }) : null
+            suffix ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "atelier-control-suffix", children: suffix }) : null
           ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(FieldMessages, { description, errorMessage })
+          /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(FieldMessages, { description, errorMessage })
         ]
       }
     );
@@ -33592,23 +33648,8 @@
   var __iconNode2 = [["path", { d: "m6 9 6 6 6-6", key: "qrunsl" }]];
   var ChevronDown = createLucideIcon("chevron-down", __iconNode2);
 
-  // ../../view-ui/Field.tsx
-  var import_jsx_runtime4 = __toESM(require_jsx_runtime(), 1);
-  function fieldClassName2(className) {
-    return ["atelier-field", className].filter(Boolean).join(" ");
-  }
-  function FieldLabel2({ children }) {
-    return children ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)($43a3b93638fe5db9$export$b04be29aa201d4f5, { className: "atelier-field-label", children }) : null;
-  }
-  function FieldMessages2({ description, errorMessage }) {
-    return /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(import_jsx_runtime4.Fragment, { children: [
-      description ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)($efe09c6d1c304b50$export$5f1af8db9871e1d6, { slot: "description", className: "atelier-field-description", children: description }) : null,
-      errorMessage ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)($1f3c3b1a70cec653$export$f551688fc98f2e09, { className: "atelier-field-error", children: errorMessage }) : null
-    ] });
-  }
-
   // ../../view-ui/SelectField.tsx
-  var import_jsx_runtime5 = __toESM(require_jsx_runtime(), 1);
+  var import_jsx_runtime6 = __toESM(require_jsx_runtime(), 1);
   var EMPTY_KEY = "__atelier_empty__";
   function SelectField({
     portalContainer,
@@ -33637,11 +33678,11 @@
     const items = options.map((option) => ({ ...option, id: option.value === "" ? EMPTY_KEY : option.value }));
     const hasEmptyOption = options.some((option) => option.value === "");
     const selectedKey = value === "" ? hasEmptyOption ? EMPTY_KEY : null : value;
-    return /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(
+    return /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(
       $c8bb816105474884$export$ef9b1a59e592288f,
       {
         "data-part": "select",
-        className: fieldClassName2(className),
+        className: fieldClassName(className),
         "data-size": size,
         "data-variant": variant,
         selectedKey,
@@ -33653,24 +33694,24 @@
         name,
         placeholder,
         children: [
-          /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(FieldLabel2, { children: label }),
-          /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)($7705c033048f6da7$export$353f5b6fc5456de1, { className: ["atelier-select-trigger", controlClassName2].filter(Boolean).join(" "), children: [
-            icon ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "atelier-control-icon", "aria-hidden": "true", children: icon }) : null,
-            triggerPrefix ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "atelier-control-prefix", children: triggerPrefix }) : null,
-            /* @__PURE__ */ (0, import_jsx_runtime5.jsx)($c8bb816105474884$export$e288731fd71264f0, { className: "atelier-select-value", children: renderOption ? ({ defaultChildren, selectedItem }) => selectedItem ? renderOption(selectedItem) : defaultChildren : void 0 }),
-            /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(ChevronDown, { className: "atelier-select-chevron", size: 14, "aria-hidden": "true" })
+          /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(FieldLabel, { children: label }),
+          /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)($7705c033048f6da7$export$353f5b6fc5456de1, { className: ["atelier-select-trigger", controlClassName2].filter(Boolean).join(" "), children: [
+            icon ? /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "atelier-control-icon", "aria-hidden": "true", children: icon }) : null,
+            triggerPrefix ? /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "atelier-control-prefix", children: triggerPrefix }) : null,
+            /* @__PURE__ */ (0, import_jsx_runtime6.jsx)($c8bb816105474884$export$e288731fd71264f0, { className: "atelier-select-value", children: renderOption ? ({ defaultChildren, selectedItem }) => selectedItem ? renderOption(selectedItem) : defaultChildren : void 0 }),
+            /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(ChevronDown, { className: "atelier-select-chevron", size: 14, "aria-hidden": "true" })
           ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(FieldMessages2, { description, errorMessage }),
-          /* @__PURE__ */ (0, import_jsx_runtime5.jsx)($542a13ca2fa5b484$export$5b6b19405a83ff9d, { UNSTABLE_portalContainer: portalContainer, className: "atelier-popover atelier-select-popup", placement, maxHeight, children: /* @__PURE__ */ (0, import_jsx_runtime5.jsx)($928221da08ecbc62$export$41f133550aa26f48, { className: "atelier-listbox", items, children: (option) => /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(FieldMessages, { description, errorMessage }),
+          /* @__PURE__ */ (0, import_jsx_runtime6.jsx)($542a13ca2fa5b484$export$5b6b19405a83ff9d, { UNSTABLE_portalContainer: portalContainer, className: "atelier-popover atelier-select-popup", placement, maxHeight, children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)($928221da08ecbc62$export$41f133550aa26f48, { className: "atelier-listbox", items, children: (option) => /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
             $928221da08ecbc62$export$a11e76429ed99b4,
             {
               id: option.id,
               textValue: option.label,
               isDisabled: option.disabled,
               className: "atelier-listbox-item",
-              children: ({ isSelected }) => /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(import_jsx_runtime5.Fragment, { children: [
-                /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { children: renderOption ? renderOption(option) : option.label }),
-                isSelected ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Check, { size: 13, strokeWidth: 2.5, "aria-hidden": "true" }) : null
+              children: ({ isSelected }) => /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(import_jsx_runtime6.Fragment, { children: [
+                /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { children: renderOption ? renderOption(option) : option.label }),
+                isSelected ? /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Check, { size: 13, strokeWidth: 2.5, "aria-hidden": "true" }) : null
               ] })
             }
           ) }) })
@@ -33729,7 +33770,7 @@
   }
 
   // view/MobileQuotaPreferences.tsx
-  var import_jsx_runtime6 = __toESM(require_jsx_runtime());
+  var import_jsx_runtime7 = __toESM(require_jsx_runtime());
   var message = (error) => error instanceof Error ? error.message : String(error);
   function useSettings(client, read, write) {
     const [value, setValue] = (0, import_react90.useState)(null);
@@ -33792,21 +33833,21 @@
         }
       }
     }
-    const feedback = /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(import_jsx_runtime6.Fragment, { children: [
-      error && /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("p", { className: "mobile-error", role: "alert", children: error }),
-      uncertain && /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(import_jsx_runtime6.Fragment, { children: [
-        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("p", { children: "\u4E3B\u6A5F\u53EF\u80FD\u5DF2\u6536\u5230\u8B8A\u66F4\u3002\u8ACB\u91CD\u8A66\u78BA\u8A8D\u7D50\u679C\u3002" }),
-        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("button", { className: "btn", disabled: busy, onClick: () => pending.current && void save(pending.current.value), children: "\u78BA\u8A8D\u4E0A\u6B21\u8B8A\u66F4" })
+    const feedback = /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(import_jsx_runtime7.Fragment, { children: [
+      error && /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("p", { className: "mobile-error", role: "alert", children: error }),
+      uncertain && /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(import_jsx_runtime7.Fragment, { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("p", { children: "\u4E3B\u6A5F\u53EF\u80FD\u5DF2\u6536\u5230\u8B8A\u66F4\u3002\u8ACB\u91CD\u8A66\u78BA\u8A8D\u7D50\u679C\u3002" }),
+        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Button, { disabled: busy, onClick: () => pending.current && void save(pending.current.value), children: "\u78BA\u8A8D\u4E0A\u6B21\u8B8A\u66F4" })
       ] }),
-      !value && !busy && /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("button", { className: "btn", onClick: () => setRetry((value2) => value2 + 1), children: "\u91CD\u8A66\u8B80\u53D6" }),
-      busy && !value ? /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(LoadingSkeleton, { label: "\u8A2D\u5B9A" }) : (busy || saved) && /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("p", { className: "page-subtitle", role: "status", children: busy ? "\u6B63\u5728\u5132\u5B58\u2026" : "\u5DF2\u5132\u5B58" })
+      !value && !busy && /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Button, { onClick: () => setRetry((value2) => value2 + 1), children: "\u91CD\u8A66\u8B80\u53D6" }),
+      busy && !value ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(LoadingSkeleton, { label: "\u8A2D\u5B9A" }) : (busy || saved) && /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("p", { className: "page-subtitle", role: "status", children: busy ? "\u6B63\u5728\u5132\u5B58\u2026" : "\u5DF2\u5132\u5B58" })
     ] });
     return { value, setValue, busy: busy || uncertain, save, feedback };
   }
   function MobileQuotaPreferences({ client }) {
     const settings = useSettings(client, "system.quotaSettings", "system.saveQuotaSettings");
-    return /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("section", { className: "mobile-stack mobile-settings-section", children: [
-      settings.value && /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(QuotaForm, { initial: settings.value, disabled: settings.busy, save: settings.save }, JSON.stringify(settings.value)),
+    return /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("section", { className: "mobile-stack mobile-settings-section", children: [
+      settings.value && /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(QuotaForm, { initial: settings.value, disabled: settings.busy, save: settings.save }, JSON.stringify(settings.value)),
       " ",
       settings.feedback
     ] });
@@ -33820,7 +33861,7 @@
     const [value, setValue] = (0, import_react90.useState)(initial);
     const [numbers, setNumbers] = (0, import_react90.useState)({ lowUsagePercent: String(initial.lowUsagePercent), lowRemainingPercent: String(initial.lowRemainingPercent), surplusPercent: String(initial.surplusPercent), leadHours: String(initial.leadHours) });
     const [error, setError] = (0, import_react90.useState)("");
-    return /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("form", { className: "mobile-stack", onSubmit: (event) => {
+    return /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("form", { className: "mobile-stack", onSubmit: (event) => {
       event.preventDefault();
       setError("");
       try {
@@ -33831,15 +33872,15 @@
         setError(message(error2));
       }
     }, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("p", { className: "page-subtitle", children: "\u6BCF 5 \u5206\u9418\u6AA2\u67E5\u9031\u984D\u5EA6\uFF0C\u6BCF\u500B\u5E33\u865F\u3001\u9031\u671F\u8207\u898F\u5247\u63D0\u9192\u4E00\u6B21\u3002\u8ACB\u5728\u300C\u5DE5\u4F5C\u901A\u77E5\u300D\u555F\u7528\u624B\u6A5F\u63A8\u64AD\u3002" }),
-      QUOTA_SPRINT_AUTO_KEYS.map((key) => /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(SelectField, { label: `${key === "sprintAutoCodexEnabled" ? "Codex" : "Claude"} \u91CD\u7F6E\u524D 4 \u5C0F\u6642\u81EA\u52D5\u885D\u523A`, value: value[key] ? "on" : "off", isDisabled: disabled, options: [{ value: "on", label: "\u958B\u555F" }, { value: "off", label: "\u95DC\u9589" }], onChange: (next) => setValue({ ...value, [key]: next === "on" }) }, key)),
-      rules.map((rule) => /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { className: "mobile-quota-rule", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(SelectField, { label: rule.title, value: value[rule.enabled] ? "on" : "off", isDisabled: disabled, options: [{ value: "on", label: "\u958B\u555F" }, { value: "off", label: "\u95DC\u9589" }], onChange: (next) => setValue({ ...value, [rule.enabled]: next === "on" }) }),
-        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(TextField2, { label: rule.label, inputMode: "decimal", value: numbers[rule.percent], isDisabled: disabled, onChange: (next) => setNumbers({ ...numbers, [rule.percent]: next }) })
+      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("p", { className: "page-subtitle", children: "\u6BCF 5 \u5206\u9418\u6AA2\u67E5\u9031\u984D\u5EA6\uFF0C\u6BCF\u500B\u5E33\u865F\u3001\u9031\u671F\u8207\u898F\u5247\u63D0\u9192\u4E00\u6B21\u3002\u8ACB\u5728\u300C\u5DE5\u4F5C\u901A\u77E5\u300D\u555F\u7528\u624B\u6A5F\u63A8\u64AD\u3002" }),
+      QUOTA_SPRINT_AUTO_KEYS.map((key) => /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(SelectField, { label: `${key === "sprintAutoCodexEnabled" ? "Codex" : "Claude"} \u91CD\u7F6E\u524D 4 \u5C0F\u6642\u81EA\u52D5\u885D\u523A`, value: value[key] ? "on" : "off", isDisabled: disabled, options: [{ value: "on", label: "\u958B\u555F" }, { value: "off", label: "\u95DC\u9589" }], onChange: (next) => setValue({ ...value, [key]: next === "on" }) }, key)),
+      rules.map((rule) => /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(SettingRow, { className: "mobile-quota-rule", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(SelectField, { label: rule.title, value: value[rule.enabled] ? "on" : "off", isDisabled: disabled, options: [{ value: "on", label: "\u958B\u555F" }, { value: "off", label: "\u95DC\u9589" }], onChange: (next) => setValue({ ...value, [rule.enabled]: next === "on" }) }),
+        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(TextField2, { label: rule.label, inputMode: "decimal", value: numbers[rule.percent], isDisabled: disabled, onChange: (next) => setNumbers({ ...numbers, [rule.percent]: next }) })
       ] }, rule.enabled)),
-      /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(TextField2, { label: "\u91CD\u8A2D\u524D\u5E7E\u5C0F\u6642\u63D0\u9192\uFF080\u2013168\uFF09", inputMode: "decimal", value: numbers.leadHours, isDisabled: disabled, onChange: (leadHours) => setNumbers({ ...numbers, leadHours }) }),
-      error && /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("p", { className: "mobile-error", role: "alert", children: error }),
-      /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("button", { className: "btn primary", disabled, type: "submit", children: "\u5132\u5B58\u984D\u5EA6\u63D0\u9192" })
+      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(TextField2, { label: "\u91CD\u8A2D\u524D\u5E7E\u5C0F\u6642\u63D0\u9192\uFF080\u2013168\uFF09", inputMode: "decimal", value: numbers.leadHours, isDisabled: disabled, onChange: (leadHours) => setNumbers({ ...numbers, leadHours }) }),
+      error && /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("p", { className: "mobile-error", role: "alert", children: error }),
+      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Button, { variant: "primary", disabled, type: "submit", children: "\u5132\u5B58\u984D\u5EA6\u63D0\u9192" })
     ] });
   }
 
@@ -34111,33 +34152,33 @@
 
   // view/settings-parts.tsx
   var import_react92 = __toESM(require_react());
-  var import_jsx_runtime7 = __toESM(require_jsx_runtime());
+  var import_jsx_runtime8 = __toESM(require_jsx_runtime());
   var errorText = (error) => error instanceof Error ? error.message : String(error);
   function SettingsSection({ title, action, children }) {
     const id = (0, import_react92.useId)();
-    return /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("section", { className: "set-sec", "aria-labelledby": id, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { className: "set-head", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("h2", { className: "section-label", id, children: title }),
+    return /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("section", { className: "set-sec", "aria-labelledby": id, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "set-head", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("h2", { className: "section-label", id, children: title }),
         action
       ] }),
       children
     ] });
   }
   function FirstRead({ label }) {
-    return /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { style: { padding: "4px 8px" }, children: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(LoadingSkeleton, { label }) });
+    return /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("div", { style: { padding: "4px 8px" }, children: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(LoadingSkeleton, { label }) });
   }
   function Notice({ tone, icon, children, onRetry, busy }) {
-    return /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { className: "set-notice", "data-tone": tone, role: tone === "bad" ? "alert" : "status", children: [
+    return /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "set-notice", "data-tone": tone, role: tone === "bad" ? "alert" : "status", children: [
       icon,
-      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { children }),
-      onRetry && /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("button", { type: "button", className: "btn", "aria-disabled": busy || void 0, onClick: () => {
+      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { children }),
+      onRetry && /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Button, { type: "button", "aria-disabled": busy || void 0, onClick: () => {
         if (!busy) onRetry();
       }, children: "\u91CD\u8A66" })
     ] });
   }
 
   // view/QuotaReminders.tsx
-  var import_jsx_runtime8 = __toESM(require_jsx_runtime());
+  var import_jsx_runtime9 = __toESM(require_jsx_runtime());
   var QUOTA_RULES = [
     { enabled: "lowUsageEnabled", percent: "lowUsagePercent", title: "\u4F4E\u7528\u91CF\u63D0\u9192", label: "\u5DF2\u4F7F\u7528\u4F4E\u65BC\uFF08%\uFF09" },
     { enabled: "lowRemainingEnabled", percent: "lowRemainingPercent", title: "\u4F4E\u5269\u9918\u63D0\u9192", label: "\u5269\u9918\u4F4E\u65BC\uFF08%\uFF09" },
@@ -34165,28 +34206,21 @@
         }
       });
     };
-    if (!value) return error ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Notice, { tone: "bad", onRetry: refresh, children: `\u8B80\u4E0D\u5230\u984D\u5EA6\u63D0\u9192\uFF1A${error}` }) : /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(FirstRead, { label: "\u984D\u5EA6\u63D0\u9192" });
+    if (!value) return error ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Notice, { tone: "bad", onRetry: refresh, children: `\u8B80\u4E0D\u5230\u984D\u5EA6\u63D0\u9192\uFF1A${error}` }) : /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(FirstRead, { label: "\u984D\u5EA6\u63D0\u9192" });
     const shown = { ...value, ...pending };
-    const number = (key, label) => /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(NumberField, { label, value: shown[key], onCommit: (next) => save({ [key]: next }) }, key);
-    return /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(import_jsx_runtime8.Fragment, { children: [
-      failed && /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Notice, { tone: "bad", onRetry: failed.retry, children: `\u984D\u5EA6\u63D0\u9192\u6C92\u6709\u5B58\u5230\uFF1A${failed.reason}` }),
-      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(SettingsSection, { title: "\u81EA\u52D5\u885D\u523A", children: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("div", { className: "set-plate", children: QUOTA_SPRINT_AUTO_KEYS.map((key) => {
+    const number = (key, label) => /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(NumberField, { label, value: shown[key], onCommit: (next) => save({ [key]: next }) }, key);
+    return /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(import_jsx_runtime9.Fragment, { children: [
+      failed && /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Notice, { tone: "bad", onRetry: failed.retry, children: `\u984D\u5EA6\u63D0\u9192\u6C92\u6709\u5B58\u5230\uFF1A${failed.reason}` }),
+      /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(SettingsSection, { title: "\u81EA\u52D5\u885D\u523A", children: /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("div", { className: "set-plate", children: QUOTA_SPRINT_AUTO_KEYS.map((key) => {
         const label = `${key === "sprintAutoCodexEnabled" ? "Codex" : "Claude"} \u91CD\u7F6E\u524D 4 \u5C0F\u6642\u81EA\u52D5\u885D\u523A`;
-        return /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "set-row", "data-slim": "", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "set-name", children: label }),
-          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(SelectField, { "aria-label": label, value: shown[key] ? "on" : "off", options: onOff, onChange: (next) => save({ [key]: next === "on" }) })
-        ] }, key);
+        return /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(SettingRow, { className: "set-row", "data-slim": "", label, children: /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(SelectField, { "aria-label": label, value: shown[key] ? "on" : "off", options: onOff, onChange: (next) => save({ [key]: next === "on" }) }) }, key);
       }) }) }),
-      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(SettingsSection, { title: "\u63D0\u9192", children: /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "set-plate", children: [
-        QUOTA_RULES.map((rule) => /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "set-row", "data-slim": "", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "set-name", children: `${rule.title}\uFF1A${rule.label}` }),
+      /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(SettingsSection, { title: "\u63D0\u9192", children: /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { className: "set-plate", children: [
+        QUOTA_RULES.map((rule) => /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(SettingRow, { className: "set-row", "data-slim": "", label: `${rule.title}\uFF1A${rule.label}`, children: [
           number(rule.percent, `${rule.title}\uFF1A${rule.label}`),
-          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(SelectField, { "aria-label": rule.title, value: shown[rule.enabled] ? "on" : "off", options: onOff, onChange: (next) => save({ [rule.enabled]: next === "on" }) })
+          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(SelectField, { "aria-label": rule.title, value: shown[rule.enabled] ? "on" : "off", options: onOff, onChange: (next) => save({ [rule.enabled]: next === "on" }) })
         ] }, rule.enabled)),
-        /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "set-row", "data-slim": "", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "set-name", children: "\u91CD\u8A2D\u524D\u5E7E\u5C0F\u6642\u63D0\u9192" }),
-          number("leadHours", "\u91CD\u8A2D\u524D\u5E7E\u5C0F\u6642\u63D0\u9192")
-        ] })
+        /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(SettingRow, { className: "set-row", "data-slim": "", label: "\u91CD\u8A2D\u524D\u5E7E\u5C0F\u6642\u63D0\u9192", children: number("leadHours", "\u91CD\u8A2D\u524D\u5E7E\u5C0F\u6642\u63D0\u9192") })
       ] }) })
     ] });
   }
@@ -34198,7 +34232,7 @@
       if (Number.isFinite(next) && next !== value) onCommit(next);
       else setDraft(null);
     };
-    return /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+    return /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
       TextField2,
       {
         className: "set-number",
@@ -34234,7 +34268,7 @@
   }
 
   // view/QuotaSprintControls.tsx
-  var import_jsx_runtime9 = __toESM(require_jsx_runtime());
+  var import_jsx_runtime10 = __toESM(require_jsx_runtime());
   function QuotaSprintControls({ snapshot, scope, provider, onChange }) {
     const [busy, setBusy] = (0, import_react94.useState)(false);
     const [error, setError] = (0, import_react94.useState)("");
@@ -34266,19 +34300,19 @@
         }
       }
     }
-    return /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("section", { className: "quota-sprint-controls", "aria-label": "\u885D\u523A\u6A21\u5F0F", children: [
+    return /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("section", { className: "quota-sprint-controls", "aria-label": "\u885D\u523A\u6A21\u5F0F", children: [
       (provider ? [provider] : ["codex", "claude"]).map((selected) => {
         const providers = snapshot.providers.filter((account) => quotaSprintProvider(account.id) === selected);
         if (!providers.length) return null;
         const name = selected === "codex" ? "Codex" : "Claude";
         const current = snapshot.sprintModes?.[selected] ?? snapshot.sprintMode ?? "auto";
-        return /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("section", { className: "quota-sprint-provider", "aria-label": `${name} \u885D\u523A\u6A21\u5F0F`, children: [
-          /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("h2", { children: [
+        return /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("section", { className: "quota-sprint-provider", "aria-label": `${name} \u885D\u523A\u6A21\u5F0F`, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("h2", { children: [
             name,
             " \u885D\u523A\u6A21\u5F0F"
           ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("div", { className: "quota-sprint-choices", role: "group", "aria-label": `${name} \u885D\u523A\u6A21\u5F0F\u9078\u64C7`, children: [["auto", "\u81EA\u52D5"], ["on", "\u958B\u555F"], ["off", "\u95DC\u9589"]].map(([mode, label]) => /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
-            "button",
+          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("div", { className: "quota-sprint-choices", role: "group", "aria-label": `${name} \u885D\u523A\u6A21\u5F0F\u9078\u64C7`, children: [["auto", "\u81EA\u52D5"], ["on", "\u958B\u555F"], ["off", "\u95DC\u9589"]].map(([mode, label]) => /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
+            Pressable,
             {
               className: `btn ${current === mode ? "primary" : ""}`,
               "aria-pressed": current === mode,
@@ -34288,17 +34322,17 @@
             },
             mode
           )) }),
-          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("div", { className: "quota-sprint-status", "aria-live": "polite", children: providers.map((account) => /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("p", { children: quotaSprintLabel(account) }, account.id)) })
+          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("div", { className: "quota-sprint-status", "aria-live": "polite", children: providers.map((account) => /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("p", { children: quotaSprintLabel(account) }, account.id)) })
         ] }, selected);
       }),
-      /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("p", { className: "page-subtitle", children: "\u958B\u555F\u5F8C\u53EF\u8D85\u904E\u4E00\u822C\u984D\u5EA6\u4E0A\u9650\uFF0C\u76F4\u5230\u5E33\u865F\u91CD\u7F6E\u3002\u95DC\u9589\u6703\u6062\u5FA9\u4E00\u822C\u9650\u5236\uFF0C\u5305\u542B\u6D88\u8017\u904E\u5FEB\u715E\u8ECA\u3002" }),
-      busy && /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("p", { role: "status", className: "page-subtitle", children: "\u6B63\u5728\u5132\u5B58\u2026" }),
-      error && /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("p", { role: "alert", children: error })
+      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("p", { className: "page-subtitle", children: "\u958B\u555F\u5F8C\u53EF\u8D85\u904E\u4E00\u822C\u984D\u5EA6\u4E0A\u9650\uFF0C\u76F4\u5230\u5E33\u865F\u91CD\u7F6E\u3002\u95DC\u9589\u6703\u6062\u5FA9\u4E00\u822C\u9650\u5236\uFF0C\u5305\u542B\u6D88\u8017\u904E\u5FEB\u715E\u8ECA\u3002" }),
+      busy && /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("p", { role: "status", className: "page-subtitle", children: "\u6B63\u5728\u5132\u5B58\u2026" }),
+      error && /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("p", { role: "alert", children: error })
     ] });
   }
 
   // view/index.tsx
-  var import_jsx_runtime10 = __toESM(require_jsx_runtime());
+  var import_jsx_runtime11 = __toESM(require_jsx_runtime());
   var view = globalThis.atelierView;
   function Sprint({ state }) {
     const read = (0, import_react95.useCallback)(() => view.call("system.budget"), []);
@@ -34311,17 +34345,17 @@
       commit(() => saved);
       view.emit("changed");
     };
-    return value ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(QuotaSprintControls, { snapshot: { ...value, providers: value.accounts ?? value.providers }, scope: view, provider: state.params.provider === "codex" || state.params.provider === "claude" ? state.params.provider : void 0, onChange: choose }) : error ? /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("p", { role: "alert", children: [
+    return value ? /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(QuotaSprintControls, { snapshot: { ...value, providers: value.accounts ?? value.providers }, scope: view, provider: state.params.provider === "codex" || state.params.provider === "claude" ? state.params.provider : void 0, onChange: choose }) : error ? /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("p", { role: "alert", children: [
       error,
-      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("button", { onClick: refresh, children: "\u91CD\u8A66" })
-    ] }) : /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(LoadingSkeleton, { label: "\u984D\u5EA6" });
+      /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Pressable, { onClick: refresh, children: "\u91CD\u8A66" })
+    ] }) : /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(LoadingSkeleton, { label: "\u984D\u5EA6" });
   }
   function App() {
     const [state, setState] = (0, import_react95.useState)({ active: false, params: {} });
     (0, import_react95.useEffect)(() => view.onState(setState), []);
-    return state.params.panel === "sprint" ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Sprint, { state }) : state.active ? state.params.panel === "mobile-reminders" ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(MobileQuotaPreferences, { client: view }) : /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(QuotaReminders, { client: view }) : null;
+    return state.params.panel === "sprint" ? /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Sprint, { state }) : state.active ? state.params.panel === "mobile-reminders" ? /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(MobileQuotaPreferences, { client: view }) : /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(QuotaReminders, { client: view }) : null;
   }
-  (0, import_client.createRoot)(document.getElementById("root") ?? document.body.appendChild(document.createElement("div"))).render(/* @__PURE__ */ (0, import_jsx_runtime10.jsx)(App, {}));
+  (0, import_client.createRoot)(document.getElementById("root") ?? document.body.appendChild(document.createElement("div"))).render(/* @__PURE__ */ (0, import_jsx_runtime11.jsx)(App, {}));
 })();
 /*! Bundled license information:
 
@@ -34329,6 +34363,17 @@ react/cjs/react.development.js:
   (**
    * @license React
    * react.development.js
+   *
+   * Copyright (c) Meta Platforms, Inc. and affiliates.
+   *
+   * This source code is licensed under the MIT license found in the
+   * LICENSE file in the root directory of this source tree.
+   *)
+
+react/cjs/react-jsx-runtime.development.js:
+  (**
+   * @license React
+   * react-jsx-runtime.development.js
    *
    * Copyright (c) Meta Platforms, Inc. and affiliates.
    *
@@ -34362,17 +34407,6 @@ react-dom/cjs/react-dom-client.development.js:
   (**
    * @license React
    * react-dom-client.development.js
-   *
-   * Copyright (c) Meta Platforms, Inc. and affiliates.
-   *
-   * This source code is licensed under the MIT license found in the
-   * LICENSE file in the root directory of this source tree.
-   *)
-
-react/cjs/react-jsx-runtime.development.js:
-  (**
-   * @license React
-   * react-jsx-runtime.development.js
    *
    * Copyright (c) Meta Platforms, Inc. and affiliates.
    *

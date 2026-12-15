@@ -1,3 +1,5 @@
+import { Pressable } from '../../../../../../../view-ui/Controls'
+import { EmptyState, List, ListItem } from '../../../../../../../view-ui/Layout'
 import { MobileMarkdown } from '../MobileConversation'
 import { canvasReferenceParts } from '../../owners/mention-pill'
 import { AgentWorking } from '../AgentWorking'
@@ -34,9 +36,9 @@ function openReference(store: CanvasStore, canvasId: string, pageId: string | nu
 /** Only known canvas names become links; all other user text stays literal. */
 export function CanvasMessageText({ store, text }: { store: CanvasStore; text: string }) {
   const parts = canvasReferenceParts(text, store.get().list?.canvases ?? [])
-  return <>{parts.map((part, index) => typeof part === 'string' ? <Fragment key={index}>{part}</Fragment> : <button type="button" className="cv-reference" key={index} onClick={event => { event.stopPropagation(); void (async () => {
+  return <>{parts.map((part, index) => typeof part === 'string' ? <Fragment key={index}>{part}</Fragment> : <Pressable type="button" className="cv-reference" key={index} onClick={event => { event.stopPropagation(); void (async () => {
     await openNumberReference(store, part.canvasId, part.pageNumber)
-  })() }}>{part.text}</button>)}</>
+  })() }}>{part.text}</Pressable>)}</>
 }
 
 async function openNumberReference(store: CanvasStore, canvasId: string, pageNumber: number | null) {
@@ -69,15 +71,15 @@ export function CanvasAgentMessage({ store, message, detail }: { store: CanvasSt
         <b>{RESULT_LABEL[result.kind]}</b>
         <CanvasAgentMarkdown store={store} text={result.text}/>
         {result.kind === 'applied' && result.editIds?.length ? <CanvasEdits store={store} detail={detail} editIds={result.editIds}/> : null}
-        {result.locations?.length ? <ul>{result.locations.map((location, index) => <li key={index} lang={textLang(location)}>{location}</li>)}</ul> : null}
-        {!!result.related?.length && <div className="cv-related"><b>也影響</b><ul>{result.related.map((target, index) => {
+        {result.locations?.length ? <List>{result.locations.map((location, index) => <ListItem key={index} lang={textLang(location)}>{location}</ListItem>)}</List> : null}
+        {!!result.related?.length && <div className="cv-related"><b>也影響</b><List>{result.related.map((target, index) => {
           const canvas = store.get().list?.canvases.find(entry => entry.id === target.canvasId)
           const page = store.get().details[target.canvasId]?.doc.pages.findIndex(entry => entry.id === target.pageId) ?? -1
-          return <li key={index}><button type="button" className="cv-reference" onClick={event => { event.stopPropagation(); openReference(store, target.canvasId, target.pageId) }}>#{canvas?.title ?? '相關畫布'}{page >= 0 ? `/${page + 1}` : ''}</button>：{target.text}</li>
-        })}</ul><button type="button" className="cv-act" disabled={busy || result.relatedResolution} onClick={() => store.chooseOutcome(message.id, result.id, '一併處理')}>{result.relatedResolution ? '已請對方處理' : '一併處理'}</button></div>}
+          return <ListItem key={index}><Pressable type="button" className="cv-reference" onClick={event => { event.stopPropagation(); openReference(store, target.canvasId, target.pageId) }}>#{canvas?.title ?? '相關畫布'}{page >= 0 ? `/${page + 1}` : ''}</Pressable>：{target.text}</ListItem>
+        })}</List><Pressable type="button" className="cv-act" disabled={busy || result.relatedResolution} onClick={() => store.chooseOutcome(message.id, result.id, '一併處理')}>{result.relatedResolution ? '已請對方處理' : '一併處理'}</Pressable></div>}
         {result.kind === 'requirement'  && <dl><dt>原本</dt><dd>{result.before}</dd><dt>改為</dt><dd>{result.after}</dd></dl>}
         {result.resolution ? <p className="cv-agent-resolution">你的決定：{result.resolution}</p> : choices.length > 0 && <div className="cv-agent-choices">{choices.map(choice =>
-          <button type="button" className="cv-act" key={choice} disabled={busy} onClick={() => store.chooseOutcome(message.id, result.id, choice)}>{choice}</button>)}</div>}
+          <Pressable type="button" className="cv-act" key={choice} disabled={busy} onClick={() => store.chooseOutcome(message.id, result.id, choice)}>{choice}</Pressable>)}</div>}
         {selection?.kind === 'outcome' && <p className="cv-agent-status" role="status">已選擇「{selection.body}」，{selection.state === 'failed' ? '尚未送達，可在下方重試或捨棄。' : '正在確認送達。'}</p>}
       </section>
     })}
@@ -90,7 +92,7 @@ export function CanvasAgentStatus({ store, thread }: { store: CanvasStore; threa
   if (!agent) return null
   return <div className="cv-agent-status" role={agent.status === 'failed' || agent.status === 'disabled' ? 'alert' : undefined}>
     {agent.status === 'queued' || agent.status === 'running' ? <AgentWorking label={agent.status === 'queued' ? '等待回覆' : '正在回覆'}/> : <span>{agent.error || (agent.status === 'disabled' ? '這個畫布尚未開放 agent 回覆' : '回覆失敗')}</span>}
-    {agent.status === 'failed' && <button type="button" className="cv-act" disabled={busy} onClick={() => void run('canvas.retryAgent', { threadId: thread.id })}>重試回覆</button>}
+    {agent.status === 'failed' && <Pressable type="button" className="cv-act" disabled={busy} onClick={() => void run('canvas.retryAgent', { threadId: thread.id })}>重試回覆</Pressable>}
     {error && <p className="cv-failed" role="alert">{error}</p>}
   </div>
 }
@@ -103,7 +105,7 @@ export function CanvasDecisions({ store, detail }: { store: CanvasStore; detail:
   return <section className="cv-decisions" aria-label="決定紀錄">
     {drafts.map(draft => <Decision key={draft.id} store={store} id={draft.id} restoreId={draft.restoreId} original={draft.original} decision={draft.current}/>)}
     {decisions.map(decision => <Decision key={decision.id} store={store} id={decision.id} original={decision} decision={decision}/>)}
-    {!drafts.length && !decisions.length && <p>還沒有決定紀錄</p>}
+    {!drafts.length && !decisions.length && <EmptyState className="cv-agent-status">還沒有決定紀錄</EmptyState>}
   </section>
 }
 function Decision({ store, id, restoreId = id, original, decision }: { store: CanvasStore; id: string; restoreId?: string; original?: CanvasTaskDecision; decision: CanvasTaskDecision | null }) {
@@ -122,14 +124,14 @@ function Decision({ store, id, restoreId = id, original, decision }: { store: Ca
   return <article className="cv-decision">
     <div className="cv-agent-author"><b>{(original ?? decision)?.scope === 'canvas' ? '這個畫布' : store.canvasHost.kind === 'task' ? '整個任務' : '整個主體'}</b>
       {!editing && decision && <>
-        <button type="button" className="cv-x" aria-label={`修改決定：${decision.text}`} disabled={busy} onClick={() => { change(decision.text); setEditing(true) }}><Pencil size={15}/></button>
-        <button type="button" className="cv-x" aria-label={`刪除決定：${decision.text}`} disabled={busy} onClick={() => void run('canvas.updateDecision', { id: decision.id, remove: true })}><Trash2 size={15}/></button>
+        <Pressable type="button" className="cv-x" aria-label={`修改決定：${decision.text}`} disabled={busy} onClick={() => { change(decision.text); setEditing(true) }}><Pencil size={15}/></Pressable>
+        <Pressable type="button" className="cv-x" aria-label={`刪除決定：${decision.text}`} disabled={busy} onClick={() => void run('canvas.updateDecision', { id: decision.id, remove: true })}><Trash2 size={15}/></Pressable>
       </>}
     </div>
     {editing || store.decisionDraft(id) !== null ? <form onSubmit={event => { event.preventDefault(); submit() }}>
       {conflict && <div role="status"><b>{decision ? '其他裝置已更新這個決定' : '這個決定已在其他裝置刪除'}</b>{decision && <p lang={textLang(decision.text)}>目前的決定：{decision.text}</p>}</div>}
       <TextArea label={conflict ? '你的決定草稿' : '決定內容'} value={text} onChange={change}/><p className="cv-agent-status">尚未儲存的修改會留在這部裝置；儲存後才供 agent 參考。</p>
-      <div className="cv-agent-choices"><button type="submit" className="cv-act" disabled={!text.trim() || busy}>{!decision ? '另存為新決定' : conflict ? '以草稿取代目前決定' : '儲存決定'}</button><button type="button" className="cv-act" disabled={busy} onClick={saved}>{conflict ? '捨棄草稿' : '取消'}</button></div>
+      <div className="cv-agent-choices"><Pressable type="submit" className="cv-act" disabled={!text.trim() || busy}>{!decision ? '另存為新決定' : conflict ? '以草稿取代目前決定' : '儲存決定'}</Pressable><Pressable type="button" className="cv-act" disabled={busy} onClick={saved}>{conflict ? '捨棄草稿' : '取消'}</Pressable></div>
     </form> : <p lang={textLang(decision?.text ?? '')}>{decision?.text}</p>}
     {(original ?? decision)?.quote && <blockquote lang={textLang((original ?? decision)!.quote)}>{(original ?? decision)!.quote}</blockquote>}
     {error && <p className="cv-failed" role="alert">{error}</p>}

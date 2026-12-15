@@ -1,3 +1,5 @@
+import { Pressable } from '../../../../view-ui/Controls'
+import { Dialog } from '../../../../view-ui/Overlay'
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type RefObject } from 'react'
 import { CirclePlus, Plus, Repeat, Trash2, Undo2, X } from 'lucide-react'
 import type { DayBlock, DayPlan, RepeatScope, ReplanProposal, TimeboxNow } from '../../src/shared/contracts/timebox'
@@ -248,7 +250,7 @@ export function TimeboxEditAxis({ plan, minute, at, now, pastDay = false, planne
     if (!editable) return badge ? { badge } : undefined
     const resizable = canResize(block) && (planned || block.own === true)
     const extra = <>
-      {block.own && <button type="button" className="tbh-block-hit" data-block={block.id} aria-label={`${blockTitle(block)}，${calendarRange(block.start, block.end)}`}
+      {block.own && <Pressable type="button" className="tbh-block-hit" data-block={block.id} aria-label={`${blockTitle(block)}，${calendarRange(block.start, block.end)}`}
         aria-haspopup="dialog" aria-expanded={card === block.id} onClick={() => setCard(open => open === block.id ? null : block.id)}/>}
       {resizable && canMoveStart(block) && handle(block, 'start')}
       {resizable && handle(block, 'end')}
@@ -336,18 +338,18 @@ function BlockCard({ block, top, above, onClose, onDelete }: { block: DayBlock; 
     root.current?.scrollIntoView?.({ block: 'nearest' })
   }, [])
   const title = blockTitle(block)
-  return <div ref={root} className="tbh-pop tbh-block-card" role="dialog" aria-label={title} data-above={above || undefined} style={{ top }} onKeyDown={keyDown}>
+  return <Dialog ref={root} className="tbh-pop tbh-block-card" aria-label={title} data-above={above || undefined} style={{ top }} onKeyDown={keyDown}>
     <div className="tbh-pop-head">
       <strong>{title}</strong>
-      <button type="button" className="tbh-pop-close" aria-label="關閉" title="關閉" onClick={() => onClose(true)}><X size={16} aria-hidden="true"/></button>
+      <Pressable type="button" className="tbh-pop-close" aria-label="關閉" title="關閉" onClick={() => onClose(true)}><X size={16} aria-hidden="true"/></Pressable>
     </div>
     <span className="tbh-pop-line">{calendarRange(block.start, block.end)} · {block.end - block.start} 分</span>
     {block.repeat && <span className="tbh-pop-line"><Repeat size={14} aria-hidden="true"/>{repeatSentence(block.repeat)}</span>}
     <ItemMeta block={block}/>
     {block.status !== 'done' && <div className="tbh-pop-actions">
-      <button type="button" className="tbh-danger-action" onClick={onDelete}><Trash2 size={16} aria-hidden="true"/>刪除</button>
+      <Pressable type="button" className="tbh-danger-action" onClick={onDelete}><Trash2 size={16} aria-hidden="true"/>刪除</Pressable>
     </div>}
-  </div>
+  </Dialog>
 }
 
 const SCOPES: Array<[RepeatScope, string]> = [['one', '只有這次'], ['following', '這次和之後'], ['all', '全部']]
@@ -373,10 +375,10 @@ export function ScopeQuestion({ kind, detail, top, above = false, onAnswer, onCa
     dismiss(event)
   }
   const question = kind === 'resize' ? '重複的時間盒，要改哪幾次？' : '重複的時間盒，要刪除哪幾次？'
-  return <div ref={root} className="tbh-pop tbh-scope" role="dialog" aria-label={kind === 'resize' ? '要改哪幾次' : '要刪除哪幾次'} data-above={above || undefined} style={{ top }} onKeyDown={keyDown}>
+  return <Dialog ref={root} className="tbh-pop tbh-scope" aria-label={kind === 'resize' ? '要改哪幾次' : '要刪除哪幾次'} data-above={above || undefined} style={{ top }} onKeyDown={keyDown}>
     <strong>{question}</strong>
     {detail && <span className="tbh-pop-sub">{detail}</span>}
-    {SCOPES.map(([scope, label]) => <button key={scope} type="button" className="tbh-scope-option" onClick={() => onAnswer(scope)}>{label}</button>)}
-    <div className="tbh-pop-actions"><button type="button" className="tbh-text-action" onClick={onCancel}>取消</button></div>
-  </div>
+    {SCOPES.map(([scope, label]) => <Pressable key={scope} type="button" className="tbh-scope-option" onClick={() => onAnswer(scope)}>{label}</Pressable>)}
+    <div className="tbh-pop-actions"><Pressable type="button" className="tbh-text-action" onClick={onCancel}>取消</Pressable></div>
+  </Dialog>
 }

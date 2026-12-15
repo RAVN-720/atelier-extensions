@@ -1,15 +1,12 @@
+import { Button, Pressable } from '../../../view-ui/Controls'
+import { LoadingSkeleton } from '../../../view-ui/LoadingSkeleton'
+import { EmptyState, List, ListItem, PageHeader } from '../../../view-ui/Layout'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ArrowLeft, BellRing, CircleCheck, Clock, Flag, MessageCircle, MessageCircleQuestion, RotateCcw, RotateCw, Search, type LucideIcon } from 'lucide-react'
 import type { MatterDetail, MatterSummary, MatterTimelineEntry, MatterTimelineKind } from '../src/contracts'
 import type { ViewBridge, ViewState } from './bridge'
 import { useMatterResource, useSustainedText } from './useMatterResource'
 import './matters.css'
-
-function LoadingSkeleton({ label }: { label: string }) {
-  return <span className="loading-skeleton" role="status" aria-label={label} aria-busy="true">
-    <span aria-hidden="true"/><span aria-hidden="true"/><span aria-hidden="true"/>
-  </span>
-}
 
 const DAY = 24 * 60 * 60_000
 const clock = (at: number) => new Intl.DateTimeFormat('zh-TW', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(at)
@@ -50,26 +47,26 @@ function Matters({ view, state }: { view: ViewBridge; state: ViewState }) {
   const rows = (matters ?? []).filter(matter => matter.status === status)
   const closedCount = (matters ?? []).filter(matter => matter.status === 'closed').length
   return <section className="mobile-stack matters" aria-label="臨時事項" aria-busy={!matters && !error}>
-    <header className="matters-head">
+    <PageHeader className="matters-head">
       <div className="matters-segment" role="group" aria-label="臨時事項狀態">
-        <button type="button" className="btn" aria-pressed={status === 'active'} onClick={() => setStatus('active')}>進行中</button>
-        <button type="button" className="btn" aria-pressed={status === 'closed'} onClick={() => setStatus('closed')}>已結束{closedCount ? ` ${closedCount}` : ''}</button>
+        <Button type="button" aria-pressed={status === 'active'} onClick={() => setStatus('active')}>進行中</Button>
+        <Button type="button" aria-pressed={status === 'closed'} onClick={() => setStatus('closed')}>已結束{closedCount ? ` ${closedCount}` : ''}</Button>
       </div>
-    </header>
+    </PageHeader>
     {!matters && error && <p className="mobile-error" role="alert">讀不到臨時事項：{error}</p>}
     {!matters && !error && <LoadingSkeleton label="臨時事項"/>}
     {matters && <>
       {shownError && <p className="mobile-error" role="alert">最新狀態讀取失敗，顯示的是上次結果：{shownError}</p>}
       {rows.length === 0
-        ? <p className="empty">{status === 'active' ? '目前沒有在追蹤的事情。對話裡遇到要等外部回覆的事，agent 會自動開一個。' : '還沒有結束的臨時事項。'}</p>
-        : <ul className="matters-list">{rows.map(matter => {
+        ? <EmptyState className="empty">{status === 'active' ? '目前沒有在追蹤的事情。對話裡遇到要等外部回覆的事，agent 會自動開一個。' : '還沒有結束的臨時事項。'}</EmptyState>
+        : <List className="matters-list">{rows.map(matter => {
           const Icon = matter.status === 'closed' ? CircleCheck : Clock
-          return <li key={matter.projectId}><button type="button" className="matters-row" data-unread={unread(matter) || undefined} onClick={() => view.emit('select', matter.projectId)}>
+          return <ListItem key={matter.projectId}><Pressable type="button" className="matters-row" data-unread={unread(matter) || undefined} onClick={() => view.emit('select', matter.projectId)}>
             <span className="matters-row-icon" aria-hidden="true"><Icon size={16}/></span>
             <span className="matters-row-text"><strong>{matter.title}</strong>{matter.lastLogLine && <span>{matter.lastLogLine.replace(/^-\s*/, '')}</span>}</span>
             <span className="matters-row-when">{unread(matter) && <UnreadDot/>}{rowWhen(matter)}</span>
-          </button></li>
-        })}</ul>}
+          </Pressable></ListItem>
+        })}</List>}
     </>}
   </section>
 }
@@ -115,11 +112,11 @@ function MatterView({ active, view, projectId, revision, onBack, onSeen }: {
   const openChat = (id: string) => view.emit('openChat', id)
   const chat = matter?.conversationId ?? null
   return <section className="mobile-stack matters matter-view" aria-label={matter ? `${matter.title} 時間軸` : '臨時事項時間軸'} aria-busy={!matter && !error}>
-    <header className="matter-view-head">
-      <button type="button" className="btn icon-btn" aria-label="返回臨時事項" title="返回臨時事項" onClick={onBack}><ArrowLeft size={20}/></button>
+    <PageHeader className="matter-view-head">
+      <Button variant="icon" type="button" aria-label="返回臨時事項" title="返回臨時事項" onClick={onBack}><ArrowLeft size={20}/></Button>
       <h2>{matter?.title ?? '臨時事項'}</h2>
-      {chat && <button type="button" className="btn icon-btn" aria-label="開啟監看對話" title="開啟監看對話" onClick={() => openChat(chat)}><MessageCircle size={20}/></button>}
-    </header>
+      {chat && <Button variant="icon" type="button" aria-label="開啟監看對話" title="開啟監看對話" onClick={() => openChat(chat)}><MessageCircle size={20}/></Button>}
+    </PageHeader>
     {!matter && error && <p className="mobile-error" role="alert">讀不到這件事：{error}</p>}
     {!matter && !error && <LoadingSkeleton label="臨時事項時間軸"/>}
     {matter && <>
@@ -130,7 +127,7 @@ function MatterView({ active, view, projectId, revision, onBack, onSeen }: {
         {Object.entries(matter.identifiers).map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
       </dl>
       <h3 className="section-label">時間軸</h3>
-      <ol className="matter-timeline">{matter.timeline.map((entry, index) => <TimelineEntry key={`${entry.at}:${index}`} entry={entry} unread={entry.unread === true || arrivedUnread.current?.has(entryKey(entry)) === true}/>)}</ol>
+      <List ordered className="matter-timeline">{matter.timeline.map((entry, index) => <TimelineEntry key={`${entry.at}:${index}`} entry={entry} unread={entry.unread === true || arrivedUnread.current?.has(entryKey(entry)) === true}/>)}</List>
     </>}
   </section>
 }
@@ -140,7 +137,7 @@ function MatterStatus({ matter, openChat }: { matter: MatterDetail; openChat: (i
   if (matter.status === 'closed') return <p className="matter-status"><CircleCheck size={16} aria-hidden="true"/>{matter.closedAt ? `${matterTime(matter.closedAt)} 結案` : '已結案'}</p>
   return <>
     {matter.nextCheckAt && <p className="matter-status"><Clock size={16} aria-hidden="true"/>下次檢查 {matterTime(matter.nextCheckAt)}{matter.nextReason && <span className="matter-reason">{matter.nextReason}</span>}</p>}
-    {chat && matter.attention === 'close' && <button type="button" className="btn primary matter-action" onClick={() => openChat(chat)}>回覆結案確認</button>}
+    {chat && matter.attention === 'close' && <Button variant="primary" type="button" className="matter-action" onClick={() => openChat(chat)}>回覆結案確認</Button>}
   </>
 }
 
@@ -149,12 +146,12 @@ const entryKey = (entry: MatterTimelineEntry) => `${entry.at}:${entry.kind}`
 function TimelineEntry({ entry, unread }: { entry: MatterTimelineEntry; unread: boolean }) {
   const kind = KIND[entry.kind]
   const Icon = kind.icon
-  return <li className="matter-entry" data-kind={entry.kind}>
+  return <ListItem className="matter-entry" data-kind={entry.kind}>
     <span className="matter-entry-icon" aria-hidden="true"><Icon size={14}/></span>
     <div className="matter-entry-body">
       <p className="matter-entry-head"><time dateTime={new Date(entry.at).toISOString()}>{matterTime(entry.at)}</time><span>{kind.label}</span>{unread && <UnreadDot/>}</p>
       {entry.notice && <p className="matter-entry-notice">{entry.notice.title}</p>}
-      <ul>{entry.lines.map((line, index) => <li key={index}>{line}</li>)}</ul>
+      <List>{entry.lines.map((line, index) => <ListItem key={index}>{line}</ListItem>)}</List>
     </div>
-  </li>
+  </ListItem>
 }

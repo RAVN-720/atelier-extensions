@@ -1,3 +1,5 @@
+import { Pressable } from '../../../../../../../../view-ui/Controls'
+import { List, ListItem } from '../../../../../../../../view-ui/Layout'
 import { Button } from '../../../../../renderer/components/scene/controls'
 import { useState } from 'react'
 import type { WorkflowPageMessages } from '../messages'
@@ -16,8 +18,8 @@ export function Merging({ merge, text, onDone, onCancel }: { merge: Merge; text:
   }
   return <section className="wfp-merging" aria-label={text.bothChanged}>
     <h2>{text.bothChanged}</h2>
-    <ol>{merge.conflicts.map((conflict, index) => <li key={index}>{(['theirs', 'mine', ...(conflict.current !== undefined ? ['current'] : [])] as MergeSide[]).map(side => <button key={side} type="button" data-side={side} data-on={flag(sides[index] === side)} aria-pressed={sides[index] === side} onClick={() => setSides(sides.map((now, at) => at === index ? side : now))}>
-      <small>{side === 'mine' ? text.mineHere : side === 'current' ? text.currentHere : text.theirsHere}</small><span>{choice(index, side)}</span></button>)}</li>)}</ol>
+    <List ordered>{merge.conflicts.map((conflict, index) => <ListItem key={index}>{(['theirs', 'mine', ...(conflict.current !== undefined ? ['current'] : [])] as MergeSide[]).map(side => <Pressable key={side} type="button" data-side={side} data-on={flag(sides[index] === side)} aria-pressed={sides[index] === side} onClick={() => setSides(sides.map((now, at) => at === index ? side : now))}>
+      <small>{side === 'mine' ? text.mineHere : side === 'current' ? text.currentHere : text.theirsHere}</small><span>{choice(index, side)}</span></Pressable>)}</ListItem>)}</List>
     <footer><Button type="button" aria-disabled={!ready || undefined} onClick={() => { if (ready) onDone(settle(merge, index => sides[index]!)) }}>{text.done}</Button><Button type="button" data-quiet="" onClick={onCancel}>{text.cancel}</Button></footer>
   </section>
 }

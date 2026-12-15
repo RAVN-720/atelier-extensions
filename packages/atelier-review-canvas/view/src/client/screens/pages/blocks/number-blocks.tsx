@@ -1,3 +1,4 @@
+import { List, ListItem } from '../../../../../../../../view-ui/Layout'
 import { ArrowRight, TrendingDown, TrendingUp } from 'lucide-react'
 import type { BlockOf } from '../../../../shared/page-blocks'
 import { HIDDEN } from './blocks-env'
@@ -6,11 +7,11 @@ const formatValue = (value: string | number) => typeof value === 'number' ? valu
 const numeric = (value: string | number) => typeof value === 'number' ? value : Number(String(value).replace(/[,%\s]/g, ''))
 
 export function MetricsBlock({ block }: { block: BlockOf<'metrics'> }) {
-  return <ul className="bk-metrics">{block.items.slice(0, 6).map((item, index) => <li key={index}>
+  return <List className="bk-metrics">{block.items.slice(0, 6).map((item, index) => <ListItem key={index}>
     <span className="bk-metric-label">{item.label}</span>
     <span className="bk-metric-value">{formatValue(item.value)}{item.unit && <small> {item.unit}</small>}</span>
     {item.note && <span className="bk-metric-note">{item.note}</span>}
-  </li>)}</ul>
+  </ListItem>)}</List>
 }
 
 /** Before → after. Direction is an arrow; better or worse is the pill's colour and its word, never colour alone. */
@@ -38,17 +39,17 @@ export function BarsBlock({ block }: { block: BlockOf<'bars'> }) {
   const items = block.items.slice(0, 30), max = block.max ?? Math.max(0, ...items.map(item => item.value))
   return <figure className="bk-chart bk-bars">
     {block.title && <figcaption>{block.title}</figcaption>}
-    <ul>{items.map((item, index) => {
+    <List>{items.map((item, index) => {
       const share = max > 0 ? Math.max(0, Math.min(1, item.value / max)) : 0
-      return <li key={index}>
+      return <ListItem key={index}>
         <span className="bk-bar-label">{item.label}</span>
         <svg className="bk-bar" role="img" aria-label={`${item.label} ${formatValue(item.value)}${block.unit ?? ''}`} width="100%" height="18" preserveAspectRatio="none">
           <rect className="bk-track" width="100%" height="18" rx="4"/>
           {share > 0 && <rect className="bk-fill" width={`${share * 100}%`} height="18" rx="4"/>}
         </svg>
         <span className="bk-bar-value">{formatValue(item.value)}{block.unit && <small>{block.unit}</small>}</span>
-      </li>
-    })}</ul>
+      </ListItem>
+    })}</List>
   </figure>
 }
 
@@ -83,7 +84,7 @@ export function LineBlock({ block }: { block: BlockOf<'line'> }) {
   const labels = block.x.slice(0, points), every = Math.max(1, Math.ceil(labels.length / 8))
   return <figure className="bk-chart bk-line">
     {block.title && <figcaption>{block.title}</figcaption>}
-    {series.length > 1 && <ul className="bk-legend">{series.map((entry, index) => <li key={index} data-series={index + 1}>{entry.name}</li>)}</ul>}
+    {series.length > 1 && <List className="bk-legend">{series.map((entry, index) => <ListItem key={index} data-series={index + 1}>{entry.name}</ListItem>)}</List>}
     <div className="bk-line-plot">
       <div className="bk-line-y" aria-hidden="true">{[...ticks].reverse().map(tick => <span key={tick}>{formatValue(tick)}</span>)}</div>
       <svg role="img" aria-label={`${block.title ?? '折線圖'}：${series.map(entry => entry.name).join('、')}，${labels[0] ?? ''} 到 ${labels[labels.length - 1] ?? ''}`} viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none">

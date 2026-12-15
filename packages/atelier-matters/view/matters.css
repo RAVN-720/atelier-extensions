@@ -92,14 +92,9 @@ body { margin: 0; font: var(--text-md)/1.5 var(--font-reading); color: var(--ink
 .matters-segment .btn { padding-inline: 12px; }
 .matters-segment .btn[aria-pressed='true'] { background: var(--accent-tint); color: var(--accent-text); }
 
-.empty { margin: 0; padding: 36px 20px; text-align: center; color: var(--ink-2); font-size: var(--text-sm); }
 .section-label { margin: 0 2px; font-size: var(--text-sm); font-weight: 550; color: var(--ink-2); }
 .unread-dot { flex: none; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
 .mobile-error { margin: 0; padding: 14px; border-radius: var(--r-control); overflow-wrap: anywhere; font-size: var(--text-sm); background: var(--danger-tint); color: var(--danger); }
-.loading-skeleton { display: grid; gap: 10px; width: 100%; min-width: 0; padding: 12px 0; }
-.loading-skeleton > span { display: block; height: var(--text-xs); background: var(--canvas-deep); border-radius: var(--r-control); }
-.loading-skeleton > span:nth-child(2) { width: 85%; }
-.loading-skeleton > span:nth-child(3) { width: 55%; }
 @media (prefers-reduced-motion: reduce) {
   .matters-row, .btn { transition: none; }
 }

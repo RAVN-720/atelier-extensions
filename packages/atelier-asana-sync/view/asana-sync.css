@@ -177,10 +177,6 @@ html[data-theme='dark'] .token { background: #263143; border-color: #53607185; }
 .check-row small { color: var(--as-muted); font-size: 13px; overflow-wrap: anywhere; }
 .count { margin-right: auto; color: var(--as-muted); font-size: 13px; }
 
-.loading-skeleton { display: grid; gap: 10px; width: 100%; min-width: 0; padding: 24px 0; }
-.loading-skeleton > span { height: var(--text-xs); background: var(--canvas-deep); border-radius: var(--r-control); }
-.loading-skeleton > span:nth-child(2) { width: 85%; }
-.loading-skeleton > span:nth-child(3) { width: 55%; }
 
 @media (max-width: 980px) {
   .asana-sync { padding: 14px 12px; }
@@ -198,3 +194,4 @@ html[data-theme='dark'] .token { background: #263143; border-color: #53607185; }
   .hero { flex-wrap: wrap; }
   .asana-sync h1 { font-size: 20px; }
 }
+.loading-skeleton { padding-block: 24px; }

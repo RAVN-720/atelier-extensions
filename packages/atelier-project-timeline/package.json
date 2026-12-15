@@ -1,7 +1,7 @@
 {
   "name": "atelier-project-timeline",
   "displayName": "Project Timeline",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "description": "The Projects page timeline workbench: filters, sort, zoom, layout, digest and hidden-project tray",
   "private": true,
   "engines": {
@@ -26,6 +26,7 @@
     ]
   },
   "scripts": {
+    "build": "npm run build:view",
     "build:view": "esbuild view/index.tsx --bundle --platform=browser --format=iife --target=safari15 --jsx=automatic --minify --legal-comments=eof --outfile=dist/project-timeline-view.js",
     "test:view": "vitest run view/"
   },

@@ -1,3 +1,5 @@
+import { Pressable, Checkbox } from '../../../../view-ui/Controls'
+import { EmptyState, PageHeader } from '../../../../view-ui/Layout'
 import { useState, type ReactNode } from 'react'
 import { Plus } from 'lucide-react'
 import type { FragmentItem, PlanningDraft } from '../../src/shared/contracts/timebox'
@@ -40,10 +42,10 @@ export function TimeboxPlanning({ client, date, commands, at, headerEnd, portalC
 }
 
 function PlanningHead({ date, subtitle, end }: { date: string; subtitle: string | null; end?: ReactNode }) {
-  return <header className="tb-head">
+  return <PageHeader className="tb-head">
     <div className="tb-title-row"><h1>今天要做什麼</h1><span className="tb-date">{dateLabel(date)}</span>{end}</div>
     {subtitle && <p className="tb-sub">{subtitle}</p>}
-  </header>
+  </PageHeader>
 }
 
 function PlanningBody({ client, draft, edits, setEdits, commands, at, headerEnd, portalContainer, stale }: {
@@ -106,12 +108,12 @@ function PlanningBody({ client, draft, edits, setEdits, commands, at, headerEnd,
 
     <div className="tb-list">
       <div className="tb-list-head"><span className="tb-section-label">專注工作 · 要你整段在場</span>
-        {!adding && <button type="button" className="tb-text-button" onClick={() => setAdding(true)}>新增一件</button>}</div>
-      {items.length === 0 && !adding && <p className="tb-empty">沒有建議的專注工作。今天要整段做的事可以自己加。</p>}
+        {!adding && <Pressable type="button" className="tb-text-button" onClick={() => setAdding(true)}>新增一件</Pressable>}</div>
+      {items.length === 0 && !adding && <EmptyState className="tb-empty">沒有建議的專注工作。今天要整段做的事可以自己加。</EmptyState>}
       {items.map(item => {
         const id = `tb-focus-${item.id}`
         return <div key={item.id} className="tb-row tb-focus-row">
-          <input type="checkbox" id={id} checked={item.selected} onChange={event => setFocus(item.id, { selected: event.target.checked })}/>
+          <Checkbox id={id} checked={item.selected} onChange={event => setFocus(item.id, { selected: event.target.checked })}/>
           <label htmlFor={id} className="tb-row-main">
             <span className="tb-row-title">{item.title}</span>
             <span className="tb-row-meta">{focusReason(item)}{item.selected && out.has(item.id) && <span className="tb-stale" data-tone="light">排不進</span>}</span>
@@ -125,15 +127,15 @@ function PlanningBody({ client, draft, edits, setEdits, commands, at, headerEnd,
         <TextField className="tb-add-title" aria-label="要整段做的事" placeholder="要整段做的事" value={title} onChange={setTitle} autoFocus/>
         <SelectField className="tb-estimate" size="compact" aria-label="預估時間" portalContainer={portalContainer} value={estimate} options={estimateOptions(Number(estimate))} onChange={setEstimate}/>
         <div className="tb-add-actions">
-          <button type="submit" className="tb-button" data-primary disabled={!title.trim()}><Plus size={16} aria-hidden="true"/>加入</button>
-          <button type="button" className="tb-button" data-quiet onClick={() => { setAdding(false); setTitle('') }}>取消</button>
+          <Pressable type="submit" className="tb-button" data-primary disabled={!title.trim()}><Plus size={16} aria-hidden="true"/>加入</Pressable>
+          <Pressable type="button" className="tb-button" data-quiet onClick={() => { setAdding(false); setTitle('') }}>取消</Pressable>
         </div>
       </form>}
     </div>
 
     <div className="tb-list">
       <span className="tb-section-label tb-list-label">零碎工作 · AI 做完等你看</span>
-      {draft.fragments.length === 0 && <p className="tb-empty">沒有等你處理的零碎工作。</p>}
+      {draft.fragments.length === 0 && <EmptyState className="tb-empty">沒有等你處理的零碎工作。</EmptyState>}
       {groups.map(group => {
         const fragments = draft.fragments.filter(item => item.due === group.due)
         if (!fragments.length) return null
@@ -162,7 +164,7 @@ function PlanningBody({ client, draft, edits, setEdits, commands, at, headerEnd,
 
     <div className="tb-footer">
       <CommandError error={commands.error}/>
-      <button type="button" className="tb-button" data-primary data-block aria-disabled={Boolean(commands.busy) || undefined} onClick={() => { if (!commands.busy) void commit() }}>{committing ? '正在排進今天…' : '排進今天'}</button>
+      <Pressable type="button" className="tb-button" data-primary data-block aria-disabled={Boolean(commands.busy) || undefined} onClick={() => { if (!commands.busy) void commit() }}>{committing ? '正在排進今天…' : '排進今天'}</Pressable>
       <p className="tb-hint">零碎工作先排在期限前，專注工作排進剩下的空檔</p>
     </div>
   </section>

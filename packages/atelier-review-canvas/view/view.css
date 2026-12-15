@@ -1,5 +1,4 @@
 @import './src/client/screens/canvas/canvas.css';
-@import './src/client/media/media-gallery.css';
 @import './src/client/screens/note-composer.css';
 html,body { font-family:var(--font-reading); color:var(--ink); font-size:var(--text-md); }
 button,input,textarea { font:inherit; }

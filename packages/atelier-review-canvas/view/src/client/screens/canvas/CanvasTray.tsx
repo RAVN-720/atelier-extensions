@@ -1,3 +1,5 @@
+import { Pressable } from '../../../../../../../view-ui/Controls'
+import { Drawer } from '../../../../../../../view-ui/Overlay'
 import { useEffect, useId, useRef, useState } from 'react'
 import type { CanvasDetail } from '../../../shared/contracts/canvas'
 import type { CanvasStore } from '../../canvas/canvas-store'
@@ -30,14 +32,14 @@ export function CanvasTray({ store, detail, pageId, open, onOpen }: { store: Can
     <div className="cv-tray-summary" data-unseen={seen !== fingerprint || undefined}>
       {!!edits.length && <span>agent 改了這頁</span>}{!!pending.length && <span>{pending.length} 個提案待選</span>}
       {!pending.length && !!proposals.length && <span>已選擇 {proposals.length} 個提案</span>}
-      <button ref={button} type="button" className="cv-act" aria-expanded={open} aria-controls={id} onClick={() => onOpen(!open)}>{open ? '收合' : '展開'}</button>
+      <Pressable ref={button} type="button" className="cv-act" aria-expanded={open} aria-controls={id} onClick={() => onOpen(!open)}>{open ? '收合' : '展開'}</Pressable>
     </div>
-    {open && <><button type="button" className="cv-tray-scrim" tabIndex={-1} aria-label="收合畫布修改與提案" onClick={close}/>
+    {open && <><Pressable type="button" className="cv-tray-scrim" tabIndex={-1} aria-label="收合畫布修改與提案" onClick={close}/>
       <TrayPanel id={id} onClose={close}><CanvasEdits store={store} detail={detail} pageId={pageId}/><CanvasProposals store={store} detail={detail}/></TrayPanel></>}
   </section>
 }
 function TrayPanel({ id, onClose, children }: { id: string; onClose: () => void; children: React.ReactNode }) {
   const root = useRef<HTMLDivElement>(null)
   useFocusInside(root)
-  return <div ref={root} id={id} role="dialog" aria-modal="true" aria-label="畫布修改與提案" className="cv-tray-panel"><button type="button" className="cv-act" onClick={onClose}>收合</button>{children}</div>
+  return <Drawer ref={root} id={id} aria-modal="true" aria-label="畫布修改與提案" className="cv-tray-panel"><Pressable type="button" className="cv-act" onClick={onClose}>收合</Pressable>{children}</Drawer>
 }

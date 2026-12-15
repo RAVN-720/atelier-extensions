@@ -1,3 +1,6 @@
+import { Pressable } from '../../../view-ui/Controls'
+import { List, ListItem, PageHeader } from '../../../view-ui/Layout'
+import { Dialog } from '../../../view-ui/Overlay'
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import { Check, RotateCcw, Sparkles, X } from 'lucide-react'
 import { drawInspirationChore, INSPIRATION_BANDS, inspirationTicker, type InspirationChore } from './pool'
@@ -45,10 +48,10 @@ function DrawReel({ result, decoys }: { result: InspirationChore; decoys: Inspir
   } as CSSProperties
   return <div className="inspiration-reel" aria-hidden="true" style={style}>
     <span className="inspiration-reel-window" />
-    <ul className="inspiration-reel-track">
-      {decoys.map((chore, index) => <li key={`${chore.id}-${index}`}>{chore.label}</li>)}
-      <li data-result>{result.label}</li>
-    </ul>
+    <List className="inspiration-reel-track">
+      {decoys.map((chore, index) => <ListItem key={`${chore.id}-${index}`}>{chore.label}</ListItem>)}
+      <ListItem data-result>{result.label}</ListItem>
+    </List>
   </div>
 }
 
@@ -118,21 +121,16 @@ export function InspirationRound({ host, state: viewState, now = Date.now, rando
   }
   const band = chore ? INSPIRATION_BANDS[chore.band] : null
   const rerollsLeft = INSPIRATION_MAX_REROLLS - rerolls
-  return <section className="inspiration-panel" data-placement={viewState.params.placement}
-    role="dialog" aria-label="靈感抽選" onKeyDown={event => {
-      if (event.key === 'Escape' && !event.defaultPrevented && !event.nativeEvent.isComposing) {
-        event.preventDefault()
-        dismiss()
-      }
-    }}>
-      <header className="inspiration-header">
+  return <Dialog as="section" className="inspiration-panel" data-placement={viewState.params.placement}
+    aria-label="靈感抽選" onEscape={dismiss}>
+      <PageHeader className="inspiration-header">
         <div>
           <span><Sparkles size={14} /> 靈感</span>
           <h2>{phase === 'drawing' ? '來抽一件小事' : '這件如何？'}</h2>
           <p>{state.doneCount > 0 ? `今天已經做掉 ${state.doneCount} 件。` : '不適用的話，可以再抽一次。'}</p>
         </div>
-        <button ref={close} data-atelier-view-autofocus className="inspiration-close" type="button" aria-label="關閉靈感" onClick={dismiss}><X size={16} /></button>
-      </header>
+        <Pressable ref={close} data-atelier-view-autofocus className="inspiration-close" type="button" aria-label="關閉靈感" onClick={dismiss}><X size={16} /></Pressable>
+      </PageHeader>
 
       <div className="inspiration-stage" aria-busy={phase === 'drawing'}>
         {phase === 'drawing' && chore ? <>
@@ -145,7 +143,7 @@ export function InspirationRound({ host, state: viewState, now = Date.now, rando
             <p>{band.blurb}</p>
           </article>
           <div className="inspiration-actions">
-            <button
+            <Pressable
               className="inspiration-reroll"
               type="button"
               disabled={rerollsLeft <= 0}
@@ -153,17 +151,17 @@ export function InspirationRound({ host, state: viewState, now = Date.now, rando
               onClick={reroll}
             >
               <RotateCcw size={14} /> 換一個
-            </button>
-            <button className="inspiration-accept" type="button" onClick={() => finish(now() + ROUND_COOLDOWN_MS, true)}>
+            </Pressable>
+            <Pressable className="inspiration-accept" type="button" onClick={() => finish(now() + ROUND_COOLDOWN_MS, true)}>
               <Check size={14} /> 好，我做這個
-            </button>
+            </Pressable>
           </div>
           <div className="inspiration-foot">
             <span>{rerolls > 0 ? `已重抽 ${rerolls} 次，還剩 ${rerollsLeft} 次` : `可以換 ${rerollsLeft} 次`}</span>
-            <button className="inspiration-snooze" type="button" onClick={() => finish(endOfLocalDay(now()), false)}>今天先不要</button>
+            <Pressable className="inspiration-snooze" type="button" onClick={() => finish(endOfLocalDay(now()), false)}>今天先不要</Pressable>
           </div>
         </>}
       </div>
     {error && <p className="inspiration-error" role="alert">{error}</p>}
-  </section>
+  </Dialog>
 }

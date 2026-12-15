@@ -1,3 +1,5 @@
+import { Pressable, Input, Button } from '../../../view-ui/Controls'
+import { EmptyState } from '../../../view-ui/Layout'
 import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { ChartLine, CalendarDays, Check, ChevronDown, ChevronRight, CircleCheckBig, Diamond, Layers, Minus, Plus, Search, UserRound } from 'lucide-react'
 import { DAY_MS, textWidth } from '../../atelier-project-timeline/view/project-timeline'
@@ -156,8 +158,8 @@ export default function Timeline({ sprints: input, tasks, open, showMetrics }: P
   const inRange = today >= first && today < last
   return <div className="projects-page team-timeline">
     <div className="projects-toolbar">
-      <button className="projects-icon-btn" onClick={showMetrics}><ChartLine size={15}/>每月 KPI</button>
-      <label className="team-search"><Search size={15}/><input type="search" aria-label="搜尋成員或任務" placeholder="搜尋成員或任務" value={query} onChange={e => setQuery(e.target.value)}/></label>
+      <Pressable className="projects-icon-btn" onClick={showMetrics}><ChartLine size={15}/>每月 KPI</Pressable>
+      <label className="team-search"><Search size={15}/><Input type="search" aria-label="搜尋成員或任務" placeholder="搜尋成員或任務" value={query} onChange={e => setQuery(e.target.value)}/></label>
       <SelectField size="compact" variant="quiet" aria-label="團隊" value={team} onChange={setTeam}
         options={[{ value: '', label: '所有團隊' }, ...teams.map(value => ({ value, label: value }))]}/>
       <SelectField size="compact" variant="quiet" aria-label="工程投入" value={work} onChange={setWork} options={[
@@ -167,33 +169,33 @@ export default function Timeline({ sprints: input, tasks, open, showMetrics }: P
         { value: 'review', label: '程式碼審查' },
         { value: 'potential', label: '估算與 Bug' }
       ]}/>
-      <button className="projects-icon-btn" aria-pressed={unassigned} onClick={() => setUnassigned(!unassigned)}><UserRound size={15}/>未指派</button>
-      <button className="projects-icon-btn" aria-pressed={carry} onClick={() => setCarry(!carry)}><Layers size={15}/>跨 Sprint</button>
-      {!work && <button className="projects-icon-btn" aria-pressed={done} onClick={() => setDone(!done)}><CircleCheckBig size={15}/>含已完成</button>}
-      <button className="projects-icon-btn" aria-pressed={list} onClick={() => setList(!list)}>{list ? '返回時間軸' : `未排程與期間外 · ${backlog.length}`}</button>
+      <Pressable className="projects-icon-btn" aria-pressed={unassigned} onClick={() => setUnassigned(!unassigned)}><UserRound size={15}/>未指派</Pressable>
+      <Pressable className="projects-icon-btn" aria-pressed={carry} onClick={() => setCarry(!carry)}><Layers size={15}/>跨 Sprint</Pressable>
+      {!work && <Pressable className="projects-icon-btn" aria-pressed={done} onClick={() => setDone(!done)}><CircleCheckBig size={15}/>含已完成</Pressable>}
+      <Pressable className="projects-icon-btn" aria-pressed={list} onClick={() => setList(!list)}>{list ? '返回時間軸' : `未排程與期間外 · ${backlog.length}`}</Pressable>
       <span className="projects-toolbar-gap"/>
       {!list && <>
-        {inRange && <button className="projects-icon-btn" onClick={centerToday}><CalendarDays size={15}/>今天</button>}
-        <button className="projects-icon-btn" aria-label="縮小" disabled={zoom <= .5} onClick={() => setZoom(zoom / 2)}><Minus size={15}/></button>
-        <button className="projects-icon-btn projects-zoom" title="重設縮放" onClick={() => setZoom(1)}>{zoom * 100}%</button>
-        <button className="projects-icon-btn" aria-label="放大" disabled={zoom >= 4} onClick={() => setZoom(zoom * 2)}><Plus size={15}/></button>
+        {inRange && <Pressable className="projects-icon-btn" onClick={centerToday}><CalendarDays size={15}/>今天</Pressable>}
+        <Pressable className="projects-icon-btn" aria-label="縮小" disabled={zoom <= .5} onClick={() => setZoom(zoom / 2)}><Minus size={15}/></Pressable>
+        <Pressable className="projects-icon-btn projects-zoom" title="重設縮放" onClick={() => setZoom(1)}>{zoom * 100}%</Pressable>
+        <Pressable className="projects-icon-btn" aria-label="放大" disabled={zoom >= 4} onClick={() => setZoom(zoom * 2)}><Plus size={15}/></Pressable>
       </>}
     </div>
     <div className="projects-chart" ref={chart} tabIndex={0} aria-label={list ? '未排程與期間外' : '團隊時間軸'}
       onScroll={e => e.currentTarget.style.setProperty('--scroll-x', e.currentTarget.scrollLeft + 'px')}>
       {list ? <div className="team-backlog">
-        {!backlog.length && <div className="projects-empty">沒有未排程或期間外的任務</div>}
-        {backlog.map(({task, tip, when}) => <button key={task.gid} title={tip} data-status={tone(task)} onClick={() => open(task.url)}>
+        {!backlog.length && <EmptyState as="div" className="projects-empty">沒有未排程或期間外的任務</EmptyState>}
+        {backlog.map(({task, tip, when}) => <Pressable key={task.gid} title={tip} data-status={tone(task)} onClick={() => open(task.url)}>
           <span>{person(task)}</span><strong>{teamName(task)}</strong><span>{task.completed && '✓ '}{task.name}</span><span>{when}</span>
-        </button>)}
-      </div> : !people.length ? <div className="projects-empty">這段期間沒有符合條件的任務
-        {!!backlog.length && <button className="btn" onClick={() => setList(true)}>查看未排程與期間外的 {backlog.length} 件任務</button>}
-      </div> : <div className="projects-grid" style={css({'--label-w': col + 'px', '--chart-w': chartWidth + 'px'})}>
+        </Pressable>)}
+      </div> : !people.length ? <EmptyState as="div" className="projects-empty">這段期間沒有符合條件的任務
+        {!!backlog.length && <Button onClick={() => setList(true)}>查看未排程與期間外的 {backlog.length} 件任務</Button>}
+      </EmptyState> : <div className="projects-grid" style={css({'--label-w': col + 'px', '--chart-w': chartWidth + 'px'})}>
         <div className="projects-time">
           <div className="projects-time-corner">
-            <button className="projects-icon-btn" onClick={() => setFolded(foldedAll ? new Set() : new Set(people.map(p => p.id)))}>
+            <Pressable className="projects-icon-btn" onClick={() => setFolded(foldedAll ? new Set() : new Set(people.map(p => p.id)))}>
               {foldedAll ? <ChevronRight size={15}/> : <ChevronDown size={15}/>}{foldedAll ? '全部展開' : '全部收合'}
-            </button>
+            </Pressable>
             <span>{people.filter(p => p.id).length} 人 · {results.length - backlog.length} 件</span>
           </div>
           <div className="projects-time-scale">
@@ -212,7 +214,7 @@ export default function Timeline({ sprints: input, tasks, open, showMetrics }: P
             const closed = folded.has(id)
             return <div key={id} className="projects-block" style={css({'--rows': closed ? 1 : rows + 1})}>
               <div className="projects-block-label">
-                <button className="team-person" aria-expanded={!closed} title={name} onClick={() => {
+                <Pressable className="team-person" aria-expanded={!closed} title={name} onClick={() => {
                   const next = new Set(folded)
                   if (closed) next.delete(id)
                   else next.add(id)
@@ -221,7 +223,7 @@ export default function Timeline({ sprints: input, tasks, open, showMetrics }: P
                   {closed ? <ChevronRight size={14}/> : <ChevronDown size={14}/>}
                   <span className="projects-block-name">{name}</span>
                   <span className="projects-block-count">{entries.length}</span>
-                </button>
+                </Pressable>
               </div>
               <div className="projects-track">
                 {sprints.map(s => {
@@ -236,7 +238,7 @@ export default function Timeline({ sprints: input, tasks, open, showMetrics }: P
                     <div className="projects-pill" data-status={tone(task)} data-kind={kind} data-reverse={reverse || undefined} data-label={bar < reach ? 'overflow' : 'inside'}
                       style={css({'--bar-w':bar+'px','--pill-x':left+'px','--shift-max':Math.max(0,bar-400)+'px'})}>
                       <span className="projects-pill-bar"/>
-                      <button className="projects-pill-main" title={tip} aria-label={tip} onClick={() => open(task.url)}>
+                      <Pressable className="projects-pill-main" title={tip} aria-label={tip} onClick={() => open(task.url)}>
                         <span className="projects-pill-label">
                           <span className="projects-pill-glyph">{task.completed ? <Check/> : kind === 'marker' ? <Diamond/> : <CalendarDays/>}</span>
                           {outside && <small>{task.due ? '到期' : '開始'} {dateLabel(day((task.due || task.start)!))}</small>}
@@ -244,7 +246,7 @@ export default function Timeline({ sprints: input, tasks, open, showMetrics }: P
                           {task.sprints.length > 1 && <small>跨 Sprint</small>}
                           <span className="projects-pill-title">{task.completed ? <s>{task.name}</s> : task.name}</span>
                         </span>
-                      </button>
+                      </Pressable>
                     </div>
                   </div>)}
               </div>

@@ -1,4 +1,95 @@
-/* view/loading-skeleton.css */
+/* ../../view-ui/controls.css */
+:where([data-control]) {
+  font: inherit;
+  color: var(--ink);
+}
+:where([data-control=pressable]) {
+  cursor: pointer;
+  touch-action: manipulation;
+}
+:where([data-control]:focus-visible) {
+  outline: 2px solid var(--interaction-focus-ink, var(--accent));
+  outline-offset: 2px;
+}
+:where([data-control]:disabled) {
+  cursor: default;
+  opacity: var(--disabled-opacity, .55);
+}
+:where([data-control=pressable]:active:enabled:not([aria-disabled=true])) {
+  filter: brightness(.93);
+}
+:where([data-control=choice]) {
+  flex: none;
+  width: 1.15em;
+  height: 1.15em;
+  margin: 0;
+  accent-color: var(--accent);
+}
+:where([data-control=input]:not([type=file]), [data-control=textarea]) {
+  box-sizing: border-box;
+  min-width: 0;
+  background: var(--field-bg, var(--surface));
+  color: var(--field-ink, var(--ink));
+  border: 1px solid var(--hairline);
+  border-radius: var(--field-radius, var(--r-control));
+  padding: 8px 10px;
+}
+:where([data-control].btn) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: var(--touch-target, 44px);
+  padding: 8px 14px;
+  border: 0;
+  border-radius: var(--btn-radius, var(--r-control));
+  background: var(--btn-bg, var(--surface));
+  color: var(--btn-ink, var(--ink));
+  font-weight: var(--btn-weight, 550);
+}
+:where([data-control].btn.primary) {
+  background: var(--btn-primary-bg, var(--accent));
+  color: var(--btn-primary-control-ink, var(--btn-primary-ink, var(--surface)));
+}
+:where([data-control].btn.danger) {
+  background: var(--danger-tint);
+  color: var(--danger);
+}
+:where([data-control].btn.icon-btn) {
+  padding: 0;
+  min-width: var(--touch-target, 44px);
+  background: transparent;
+}
+@media (pointer: coarse) {
+  :where([data-control=input]:not([type=file]), [data-control=textarea]) {
+    min-height: 48px;
+    font-size: var(--text-lg);
+  }
+}
+
+/* ../../view-ui/layout.css */
+:where([data-part=page-header], [data-part=settings-row], [data-part=item-list], [data-part=list-item]) {
+  min-width: 0;
+}
+:where([data-part=settings-row]) {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+:where([data-part=setting-label]) {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+:where([data-part=empty-state].empty) {
+  margin: 0;
+  padding: 36px 20px;
+  text-align: center;
+  color: var(--ink-2);
+  font-size: var(--text-sm);
+}
+
+/* ../../view-ui/loading-skeleton.css */
 .loading-skeleton {
   display: grid;
   gap: 10px;

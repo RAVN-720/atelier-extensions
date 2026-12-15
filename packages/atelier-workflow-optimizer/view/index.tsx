@@ -1,3 +1,4 @@
+import { Pressable } from '../../../view-ui/Controls'
 import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { PromptPane } from './client/screens/workflows/pages/prompt/PromptPane'
@@ -21,6 +22,6 @@ function App(){
  const api:any={url:p.url,view:(target:unknown)=>bridge.call('workflowPrompt.view',{target,locales})}
  for(const name of ['decide','saveDraft','discardDraft','optimize','applyProposal','dismissProposal','seeDropped','undo'])api[name]=(input:object,id?:string)=>write('workflowPrompt.'+name,input,id)
  const props={...p,api,text:pageMessages(locales),on:state.active,wanted:state.active,onChanged:()=>bridge.emit('changed'),onLanguage:(value:string)=>bridge.emit('language',value)}
- return <div ref={root} className={`ui-surface wfp ${p.phone ? "wfp-phone-skill" : "wfp-pane"}`} data-in="" data-device={p.phone?'phone':'desktop'}>{error&&<p role="alert">{error}<button onClick={()=>void flushDrafts().then(()=>{setError(null);if(!ready)void initializeDrafts().then(()=>setReady(true))},e=>setError(e.message))}>重試儲存</button></p>}{ready&&(p.phone?<PhonePrompt {...props}/>:<PromptPane {...props}/>)}</div>
+ return <div ref={root} className={`ui-surface wfp ${p.phone ? "wfp-phone-skill" : "wfp-pane"}`} data-in="" data-device={p.phone?'phone':'desktop'}>{error&&<p role="alert">{error}<Pressable onClick={()=>void flushDrafts().then(()=>{setError(null);if(!ready)void initializeDrafts().then(()=>setReady(true))},e=>setError(e.message))}>重試儲存</Pressable></p>}{ready&&(p.phone?<PhonePrompt {...props}/>:<PromptPane {...props}/>)}</div>
 }
 createRoot(document.getElementById('root')!).render(<App/>)

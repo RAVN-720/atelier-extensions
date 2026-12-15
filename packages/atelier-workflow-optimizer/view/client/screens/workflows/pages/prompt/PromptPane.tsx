@@ -1,3 +1,5 @@
+import { Pressable } from '../../../../../../../../view-ui/Controls'
+import { Dialog } from '../../../../../../../../view-ui/Overlay'
 import { Button } from '../../../../../renderer/components/scene/controls'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { Pencil } from 'lucide-react'
@@ -276,9 +278,9 @@ export function PromptPane({ api, target, on, wanted, covered = false, titles, l
         else root.current?.querySelector<HTMLInputElement>('.wfp-compose .wfp-ask input')?.focus()
       }}/>
     {both && <div className="wfp-language" role="group" aria-label={text.language} data-off={flag(covered)}>
-      {(['p', 'o'] as const).map(item => <button key={item} type="button" data-on={flag(language === item)} aria-pressed={language === item} onClick={() => switchTo(item)}>{languageName(item === 'p' ? view.translation!.locale : view.originalLocale)}{item === 'o' && <small>{text.original}</small>}</button>)}
+      {(['p', 'o'] as const).map(item => <Pressable key={item} type="button" data-on={flag(language === item)} aria-pressed={language === item} onClick={() => switchTo(item)}>{languageName(item === 'p' ? view.translation!.locale : view.originalLocale)}{item === 'o' && <small>{text.original}</small>}</Pressable>)}
     </div>}
-    {editable && <button type="button" className="wfp-edit" aria-label={text.edit} data-off={flag(covered)} data-on={flag(editing)} aria-pressed={editing} aria-disabled={state === 'run' || undefined} onClick={toggleEditing}><Pencil size={17} strokeWidth={1.8} {...SHARP}/></button>}
+    {editable && <Pressable type="button" className="wfp-edit" aria-label={text.edit} data-off={flag(covered)} data-on={flag(editing)} aria-pressed={editing} aria-disabled={state === 'run' || undefined} onClick={toggleEditing}><Pencil size={17} strokeWidth={1.8} {...SHARP}/></Pressable>}
     {(both ? ['o', 'p'] as const : ['o'] as const).map(item => <Article key={item} ref={refs[item]} view={view} language={item} title={titles ? titles[both ? item : 'p'] : null} on={!covered && !editing && language === item} shown={shown} draft={draft!} changes={changes?.[item] ?? null} editable={editable} onMark={onMark} onPeek={onPeek} onLeave={onLeave}/>)}
     {editable && <div className="wfp-compose" data-off={flag(covered)}>
       <WholeInstructions view={view} text={text} onTakeOff={store.takeOff}/>
@@ -289,7 +291,7 @@ export function PromptPane({ api, target, on, wanted, covered = false, titles, l
       {cards.map(({ key, index, issue, place }) => <NoteCard key={`${ids[index]}:${issue ? `${issue.kind}:${place.kind === 'sentence' ? place.issue!.nth : 0}` : ''}`} {...common} {...typedIn(place)} on={shown === key} issue={issue} choice={decisionOf(view, index, issue)?.choice ?? null} skipped={skippedReason(view, issue, decisionOf(view, index, issue))} outcome={outcome(index)} source={sentenceText(view, index, language)} onPin={() => pin(place)} onChoose={(choice, part) => choose(place, choice, part)}
         onEditing={value => { setRewriting(value); pin(place) }} onEnter={() => { if (issue && peekAt.place) onPeek(place); else clearTimeout(timer.current) }} onLeave={onLeave}/>)}
       {selected && span && <div className="wfp-selection"><NoteCard key={selected.id} {...common} {...typedIn({ kind: 'span', span })} on={reading} selection issue={null} choice={chosen?.choice ?? null} skipped={skippedReason(view, null, chosen || null)} source={span.quote} locale={span.locale} onPin={() => {}} onChoose={(choice, part) => choose({ kind: 'span', span }, choice, part)}/></div>}
-      {lost && <div className="wfp-selection"><div className="wfp-note" data-kind="plain" data-on="" data-lost="" role="dialog" aria-label={text.lostWords}><LostWords items={lost} quote={lost[0].quote} store={store} text={text} onDone={settle}/></div></div>}
+      {lost && <div className="wfp-selection"><Dialog className="wfp-note" data-kind="plain" data-on="" data-lost="" aria-label={text.lostWords}><LostWords items={lost} quote={lost[0].quote} store={store} text={text} onDone={settle}/></Dialog></div>}
     </div>
     {merging && <Merging merge={merging} text={text} onCancel={() => setMerging(null)} onDone={merged => { setMerging(null); store.keepDraft(merged) }}/>}
   </div>
