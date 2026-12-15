@@ -5,6 +5,17 @@ import type { OwnerAutomationHost } from '@atelier-main/owner-automation-host'
 import type { Delivery, MonitorCreateInput, OwnerMonitor, ScriptTarget, TaskTarget } from '@atelier-main/owner-monitors'
 import type { OwnerTaskState } from '@atelier-main/owner-task-state'
 
+// Older hosts would kill an unlimited script on the first tick.
+export function scriptTimeout(value: unknown, limits: { minTimeoutMinutes?: number; timeoutMinutes: number }, ErrorType: new (message: string) => Error): number {
+  const min = limits.minTimeoutMinutes ?? 1
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < min || value > limits.timeoutMinutes) {
+    throw new ErrorType(min === 0
+      ? 'script.timeoutMinutes must be a positive safe integer or 0 for no timeout'
+      : `script.timeoutMinutes must be a whole number from ${min} to ${limits.timeoutMinutes}`)
+  }
+  return value
+}
+
 /** A persisted task or script monitor advances its trigger cursor before dispatching any effect. */
 export function createMonitors(host: OwnerAutomationHost['monitors']) {
   const { client, ValidationError, ownerReceipt, requestIdOf,
@@ -28,10 +39,7 @@ export function createMonitors(host: OwnerAutomationHost['monitors']) {
     let directory = false
     try { directory = isAbsolute(cwd) && statSync(cwd).isDirectory() } catch { /* reported below */ }
     if (!directory) throw new ValidationError('script.cwd must be an absolute path to an existing directory')
-    const timeoutMinutes = input.timeoutMinutes
-    if (typeof timeoutMinutes !== 'number' || !Number.isInteger(timeoutMinutes) || timeoutMinutes < 1 || timeoutMinutes > OWNER_MONITOR_LIMITS.timeoutMinutes) {
-      throw new ValidationError(`script.timeoutMinutes must be a whole number from 1 to ${OWNER_MONITOR_LIMITS.timeoutMinutes}`)
-    }
+    const timeoutMinutes = scriptTimeout(input.timeoutMinutes, OWNER_MONITOR_LIMITS, ValidationError)
     const on = input.on ?? 'exit'
     if (on !== 'exit' && on !== 'success' && on !== 'failure') throw new ValidationError('script.on must be exit, success or failure')
     return { kind: 'script', command: text(input.command, 'script.command', OWNER_MONITOR_LIMITS.command), cwd, timeoutMinutes, on }
