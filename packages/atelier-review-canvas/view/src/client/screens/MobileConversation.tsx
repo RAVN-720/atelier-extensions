@@ -1,3 +1,4 @@
+import { Button, Pressable, Input } from '../../../../../../view-ui/Controls'
 // Vendored subset of the host's src/client/screens/MobileConversation.tsx: the Markdown
 // renderer canvas replies and task pages use (canvas references, links, tables, copyable code and quotes).
 // Local reply images are not shown here; an image renders as its alt text.
@@ -15,9 +16,8 @@ function CopyBlock({ children, quote = false }: { children: ReactNode; quote?: b
   const [status, setStatus] = useState('')
   return (
     <div className="mobile-copy-block" ref={ref}>
-      <button
+      <Button variant="icon"
         type="button"
-        className="btn icon-btn"
         aria-label={quote ? '複製引用' : '複製程式碼'}
         onClick={() => {
           const text = ref.current?.querySelector(quote ? 'blockquote' : 'pre')?.textContent ?? ''
@@ -28,7 +28,7 @@ function CopyBlock({ children, quote = false }: { children: ReactNode; quote?: b
         }}
       >
         <Copy size={16} />
-      </button>
+      </Button>
       {children}
       {status && <small role="status">{status}</small>}
     </div>
@@ -49,7 +49,7 @@ const markdownComponents: Components = {
     const match = /^canvas:([^/]+)\/(\d*)$/.exec(href ?? '')
     let canvasId = ''
     try { canvasId = match ? decodeURIComponent(match[1]) : '' } catch { /* Invalid links stay text. */ }
-    if (match && onCanvasReference && canvasReferences?.some(canvas => canvas.id === canvasId)) return <button type="button" className="cv-reference" onClick={event => { event.stopPropagation(); onCanvasReference(canvasId, match[2] ? Number(match[2]) : null) }}>{children}</button>
+    if (match && onCanvasReference && canvasReferences?.some(canvas => canvas.id === canvasId)) return <Pressable type="button" className="cv-reference" onClick={event => { event.stopPropagation(); onCanvasReference(canvasId, match[2] ? Number(match[2]) : null) }}>{children}</Pressable>
     return /^https?:\/\//.test(href ?? '') ? <a href={href} target="_blank" rel="noreferrer">{children}</a> : <span>{children}</span>
   },
   img: ({ alt }) => <span>{alt || '圖片附件'}</span>
@@ -62,7 +62,7 @@ const richMarkdownComponents: Components = {
   blockquote: ({ children }) => <blockquote>{children}</blockquote>,
   input: ({ type, checked }) => type === 'checkbox'
     ? <span className="rich-check" data-checked={checked || undefined} role="img" aria-label={checked ? '已完成' : '未完成'}>{checked && <Check size={12} strokeWidth={3} aria-hidden="true"/>}</span>
-    : <input type={type} disabled/>
+    : <Input type={type} disabled/>
 }
 
 /** `mentions`: handles of known owners; their `@handle` renders as a pill. `tone="rich"`: coloured headings and check marks. */

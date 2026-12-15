@@ -1,3 +1,5 @@
+import { Button } from '../../../../view-ui/Controls'
+import { EmptyState } from '../../../../view-ui/Layout'
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { LoadingSkeleton } from '../LoadingSkeleton'
 import { AccountName, accountLabel } from '../accounts'
@@ -41,18 +43,18 @@ export function EfficiencyReport({ view }: { view: ViewBridge }) {
   const report = current ?? shown
   const shownError = useSustainedText(report ? error : null)
   return <section className="mobile-stack efficiency-report" data-mode={params.mode ?? 'desktop'} aria-label="效率" aria-busy={!report && !error}>
-    <div className="usage-ranking-segment" role="group" aria-label="時間範圍">{WINDOWS.map(window => <button key={window.days} type="button" className="btn" aria-pressed={days === window.days} onClick={() => setDays(window.days)}>{window.label}</button>)}</div>
+    <div className="usage-ranking-segment" role="group" aria-label="時間範圍">{WINDOWS.map(window => <Button key={window.days} type="button" aria-pressed={days === window.days} onClick={() => setDays(window.days)}>{window.label}</Button>)}</div>
     {!report && error && <p className="mobile-error" role="alert">讀不到效率資料：{error}</p>}
     {!report && !error && <LoadingSkeleton label="效率"/>}
     {report && <>
       {shownError && <p className="mobile-error" role="alert">最新效率資料讀取失敗，顯示的是上次結果：{shownError}</p>}
       {report.totals.tasksDelivered === 0
-        ? <p className="empty">這段時間沒有交付的任務</p>
+        ? <EmptyState className="empty">這段時間沒有交付的任務</EmptyState>
         : <>
           <p className="efficiency-totals">交付 {report.totals.tasksDelivered} 件 · 完成 {trim(report.totals.creditedPoints, 1)} 點 · 每件 {tokens(report.totals.headlinePerTask)} token（未快取輸入＋輸出）· 每百萬 token {ratio(report.totals.pointsPerMTok)} 點</p>
           <p className="page-subtitle">快取輸入 {tokens(report.totals.tokens.cachedInput)}（另計）· 重做 {share(report.totals.reworkTokenShare)} · 重試 {share(report.totals.retryTokenShare)} · 固定開銷 {share(report.totals.overheadTokenShare)}{report.totals.unclassifiedTokenShare > 0 && <> · 未分類 {share(report.totals.unclassifiedTokenShare)}（缺少歷史重做紀錄）</>}</p>
           <h3 className="section-label">分組效率</h3>
-          <div className="usage-ranking-segment" role="group" aria-label="分組方式">{DIMENSIONS.map(option => <button key={option.id} type="button" className="btn" aria-pressed={dimension === option.id} onClick={() => setDimension(option.id)}>{option.label}</button>)}</div>
+          <div className="usage-ranking-segment" role="group" aria-label="分組方式">{DIMENSIONS.map(option => <Button key={option.id} type="button" aria-pressed={dimension === option.id} onClick={() => setDimension(option.id)}>{option.label}</Button>)}</div>
           <Table label="分組效率" head={['項目', '件數', '點數', '每件 token', '每百萬 token 點數', '快取輸入']} rows={thinLast(report.groups.filter(group => group.dimension === dimension)).map(group => ({
             key: group.key, thin: group.thin, label: group.dimension === 'lane' && isAccountId(group.key) ? <AccountName {...account(group.key)}/> : group.label,
             cells: [group.tasks, trim(group.points, 1), tokens(group.headlinePerTask), ratio(group.pointsPerMTok), tokens(group.tokens.cachedInput)]

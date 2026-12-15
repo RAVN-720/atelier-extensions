@@ -1,9 +1,10 @@
+import { Button } from '../../../../../../view-ui/Controls'
 import { MobileMarkdown } from './MobileConversation'
 
 /** A stage output (or any JSON) as the generic view: file paths open, links link, text renders as Markdown, objects list their keys. */
 export function OutputValue({ value, onFile }: { value: unknown; onFile: (path: string) => void }) {
   if (typeof value === 'string') {
-    if (/^(\/|\.\.?\/)[^\n]+\.(md|txt|json|png|jpe?g|webp|svg)$/i.test(value)) return <button className="btn mobile-wrap" onClick={() => onFile(value)}>{value.split('/').pop()}</button>
+    if (/^(\/|\.\.?\/)[^\n]+\.(md|txt|json|png|jpe?g|webp|svg)$/i.test(value)) return <Button className="mobile-wrap" onClick={() => onFile(value)}>{value.split('/').pop()}</Button>
     if (/^https?:\/\/\S+$/.test(value)) return <a href={value} target="_blank" rel="noreferrer">{value}</a>
     return <MobileMarkdown>{value}</MobileMarkdown>
   }

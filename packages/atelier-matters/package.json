@@ -1,7 +1,7 @@
 {
   "name": "atelier-matters",
   "displayName": "Matters",
-  "version": "1.2.2",
+  "version": "1.2.3",
   "description": "Temporary monitored projects, notices, and matter timelines for Atelier",
   "private": true,
   "type": "commonjs",

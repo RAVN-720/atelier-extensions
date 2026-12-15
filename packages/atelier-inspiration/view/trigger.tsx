@@ -1,3 +1,4 @@
+import { Pressable } from '../../../view-ui/Controls'
 import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Sparkles } from 'lucide-react'
@@ -25,7 +26,7 @@ export function Trigger({ host, state, now = Date.now }: { host: ViewBridge; sta
   }, [host, open, ready, available])
   if (!ready || !available || closing || settling) return null
   const label = '靈感：抽一件現在可以做的小事'
-  return <button type="button" className="inspiration-trigger" data-active={open || undefined}
+  return <Pressable type="button" className="inspiration-trigger" data-active={open || undefined}
     aria-expanded={open} aria-label={label} title={label}
     onClick={() => host.emit(open ? 'dismiss' : 'open')}
     onKeyDown={event => {
@@ -36,7 +37,7 @@ export function Trigger({ host, state, now = Date.now }: { host: ViewBridge; sta
     }}>
     <Sparkles size={15} aria-hidden="true"/>
     {!open && <i className="inspiration-badge" aria-hidden="true"/>}
-  </button>
+  </Pressable>
 }
 
 const target = document.getElementById('root')

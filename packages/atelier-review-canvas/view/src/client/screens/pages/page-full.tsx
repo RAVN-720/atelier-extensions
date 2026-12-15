@@ -1,3 +1,6 @@
+import { Button } from '../../../../../../../view-ui/Controls'
+import { Dialog } from '../../../../../../../view-ui/Overlay'
+import { PageHeader } from '../../../../../../../view-ui/Layout'
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { X } from 'lucide-react'
@@ -47,12 +50,12 @@ export function FullLayer({ title, layer, onClose, children, escape = true, acti
   /** The close button takes focus on open; off when the content takes it (the drawing editor). */
   focusClose?: boolean
 }) {
-  return createPortal(<div className="task-page-full" data-whole={layer === document.body || undefined} role="dialog" aria-modal="true" aria-label={title}>
-    <header className="task-page-full-head">
+  return createPortal(<Dialog className="task-page-full" data-whole={layer === document.body || undefined} aria-modal="true" aria-label={title}>
+    <PageHeader className="task-page-full-head">
       <h2>{title}</h2>
       {actions}
-      <button type="button" className="btn icon-btn" aria-label="關閉全螢幕" title={escape ? '關閉全螢幕（Esc）' : '關閉全螢幕'} autoFocus={focusClose} onClick={onClose}><X size={18}/></button>
-    </header>
+      <Button variant="icon" type="button" aria-label="關閉全螢幕" title={escape ? '關閉全螢幕（Esc）' : '關閉全螢幕'} autoFocus={focusClose} onClick={onClose}><X size={18}/></Button>
+    </PageHeader>
     {children}
-  </div>, layer)
+  </Dialog>, layer)
 }

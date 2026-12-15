@@ -1,3 +1,5 @@
+import { Pressable } from '../../../view-ui/Controls'
+import { List, ListItem } from '../../../view-ui/Layout'
 import { useState } from 'react'
 import { Activity, CircleCheck, ListChecks, SquareCheck, Timer } from 'lucide-react'
 import type { Routine, RoutineStep } from '../src/contracts/routines'
@@ -21,15 +23,15 @@ export function RoutineProposalCard({ routine, pending, error, onAccept }: { rou
       <span className="rt-proposal-icon"><ListChecks size={18} aria-hidden="true"/></span>
       <div className="rt-proposal-title"><strong>{routine.title}</strong><span>{scheduleLine(routine)}</span></div>
     </div>
-    <ol className="rt-proposal-steps">
+    <List ordered className="rt-proposal-steps">
       {routine.steps.map(step => {
         const { icon: Icon, label } = KIND_ICON[step.kind]
-        return <li key={step.id} data-kind={step.kind}><Icon size={16} role="img" aria-label={label}/><span>{stepListLabel(step)}</span><span>{step.minutes} 分</span></li>
+        return <ListItem key={step.id} data-kind={step.kind}><Icon size={16} role="img" aria-label={label}/><span>{stepListLabel(step)}</span><span>{step.minutes} 分</span></ListItem>
       })}
-    </ol>
+    </List>
     {progressionLines(routine).map(line => <p key={line} className="rt-proposal-note">{line}</p>)}
     <div className="rt-proposal-actions">
-      <button type="button" className="rt-primary" aria-disabled={pending || undefined} onClick={() => { if (!pending) onAccept() }}>加入例行</button>
+      <Pressable type="button" className="rt-primary" aria-disabled={pending || undefined} onClick={() => { if (!pending) onAccept() }}>加入例行</Pressable>
     </div>
     <p className="rt-proposal-hint">想改時間或動作，直接在這裡跟我說。</p>
     {error && <p className="rt-error" role="alert">沒有加入：{error}</p>}

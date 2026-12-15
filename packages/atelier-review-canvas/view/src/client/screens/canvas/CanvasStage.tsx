@@ -1,3 +1,6 @@
+import { Pressable } from '../../../../../../../view-ui/Controls'
+import { PageHeader } from '../../../../../../../view-ui/Layout'
+import { Drawer } from '../../../../../../../view-ui/Overlay'
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react'
 import { MessageCirclePlus } from 'lucide-react'
 import type { CanvasBlock, CanvasDetail, CanvasImage, CanvasPage, CanvasShape, CanvasThread } from '../../../shared/contracts/canvas'
@@ -67,12 +70,12 @@ function CanvasSections({ page, client, detail, threads, draft, activeId, onShap
   const body = sections.map(section => {
     const here = sectionThreads(detail.doc, threads, section.id).filter(thread => isCurrent(thread, detail.canvas.rev))
     return <section key={section.id} className="cv-section" data-section={section.id} data-current={section.id === sectionId || undefined} aria-label={section.title}>
-      <header>
+      <PageHeader>
         {section.result && <ResultMark result={section.result}/>}
         <h3 lang={textLang(section.title)}>{section.title}</h3>
-        {here.map(thread => <button key={thread.id} type="button" className="test-report-pin-badge" data-screen={isPageAnchor(thread.anchor) || undefined} data-active={thread.id === activeId || undefined} aria-label={`意見 ${thread.number}`} title={`意見 ${thread.number}`} onClick={() => onPick(thread.id)}>{thread.number}</button>)}
-        {onComment && <button type="button" className="cv-x cv-section-comment" aria-label={`對「${section.title}」留言`} title="留言" onClick={() => onComment(section.id)}><MessageCirclePlus size={17} aria-hidden="true"/></button>}
-      </header>
+        {here.map(thread => <Pressable key={thread.id} type="button" className="test-report-pin-badge" data-screen={isPageAnchor(thread.anchor) || undefined} data-active={thread.id === activeId || undefined} aria-label={`意見 ${thread.number}`} title={`意見 ${thread.number}`} onClick={() => onPick(thread.id)}>{thread.number}</Pressable>)}
+        {onComment && <Pressable type="button" className="cv-x cv-section-comment" aria-label={`對「${section.title}」留言`} title="留言" onClick={() => onComment(section.id)}><MessageCirclePlus size={17} aria-hidden="true"/></Pressable>}
+      </PageHeader>
       {section.reason && <p lang={textLang(section.reason)}>{section.reason}</p>}
       <div className="cv-section-blocks" data-blocks={section.blocks.filter(block => block.image).length}>{section.blocks.map(block => {
         const text = ownText(section.title, block.text)
@@ -184,7 +187,7 @@ export function CanvasPhoneStage({ pages, index, blockId, onBlock, onGo, client,
       const text = said || (pageLines(page).length || pageImage(thing) ? '' : page.title)
       return <section key={page.id} className="cv-page" {...frame}>
         {thing.blocks.length > 1 && <div className="cv-seg" role="group" aria-label="修改前後">{thing.blocks.map(entry =>
-          <button key={entry.id} type="button" aria-pressed={entry === block} onClick={() => onBlock(entry.id)}>{entry.label ?? page.title}</button>)}</div>}
+          <Pressable key={entry.id} type="button" aria-pressed={entry === block} onClick={() => onBlock(entry.id)}>{entry.label ?? page.title}</Pressable>)}</div>}
         {block?.image ? <CanvasShot key={block.image.sha256} client={client} canvasId={detail.canvas.id} image={block.image} alt={`${page.title} ${block.label ?? '畫面'}`} swipe={swipe}
           marks={current ? blockMarks(threads, block.id, detail) : []} draft={current && draft?.blockId === block.id ? draft : null} activeId={activeId}
           onShape={current ? shape => onShape(block.id, shape, one?.id ?? null) : undefined} onPick={onPick} onDrawing={onDrawing}/>
@@ -245,9 +248,9 @@ export function PhoneSheet({ label, onClose, children }: { label: string; onClos
   const dragged = useRef(false)
   const drag = useRef<{ y: number; y0: number; samples: Array<{ t: number; x: number; y: number }> } | null>(null)
   return <>
-    <button type="button" className="cv-sheet-scrim" aria-hidden="true" tabIndex={-1} onClick={() => dismiss()}/>
-    <section ref={ref} className="cv-psheet" role="dialog" aria-modal="true" aria-label={label}>
-      <button type="button" className="cv-grab" aria-label="收合"
+    <Pressable type="button" className="cv-sheet-scrim" aria-hidden="true" tabIndex={-1} onClick={() => dismiss()}/>
+    <Drawer as="section" ref={ref} className="cv-psheet" aria-modal="true" aria-label={label}>
+      <Pressable type="button" className="cv-grab" aria-label="收合"
         onClick={() => { if (!dragged.current) dismiss() }}
         onPointerDown={event => { closing.current = false; dragged.current = false; springs.stop('y'); drag.current = { y: event.clientY, y0: springs.get('y'), samples: [] }; try { event.currentTarget.setPointerCapture(event.pointerId) } catch { /* gone */ } }}
         onPointerMove={event => {
@@ -267,8 +270,8 @@ export function PhoneSheet({ label, onClose, children }: { label: string; onClos
           if (springs.get('y') + project(velocity, 0.99) > (ref.current?.offsetHeight ?? 400) * 0.4) dismiss(velocity)
           else springs.to('y', 0, undefined, velocity)
         }}
-        onPointerCancel={() => { drag.current = null; springs.to('y', 0) }}><i/></button>
+        onPointerCancel={() => { drag.current = null; springs.to('y', 0) }}><i/></Pressable>
       {children}
-    </section>
+    </Drawer>
   </>
 }

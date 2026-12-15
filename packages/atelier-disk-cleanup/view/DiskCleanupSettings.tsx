@@ -1,3 +1,5 @@
+import { Pressable, Button } from '../../../view-ui/Controls'
+import { EmptyState, SettingRow } from '../../../view-ui/Layout'
 import { SelectField } from '../../../view-ui/SelectField'
 import { ChevronRight } from 'lucide-react'
 import type { ViewBridge } from './bridge'
@@ -38,18 +40,18 @@ export function DiskCleanupSettings({ view }: { view: ViewBridge }) {
           <small>{date(record.triggeredAt)}{record.kind === 'task' ? ` · ${diskRecordResult(record)}` : ''}</small>
         </span>{record.taskId && <ChevronRight size={16} aria-hidden="true"/>}</>
         return record.taskId
-          ? <button className="mobile-settings-topic" key={record.id} onClick={() => view.emit('openTask', record.taskId)}>{content}</button>
-          : <div className="mobile-settings-topic" key={record.id}>{content}</div>
-      })}</div> : <p className="page-subtitle">還沒有觸發過</p>}
+          ? <Pressable className="mobile-settings-topic" key={record.id} onClick={() => view.emit('openTask', record.taskId)}>{content}</Pressable>
+          : <SettingRow className="mobile-settings-topic" key={record.id}>{content}</SettingRow>
+      })}</div> : <EmptyState className="page-subtitle">還沒有觸發過</EmptyState>}
     </>}
     {!status && (readError
-      ? <><p className="mobile-error" role="alert">讀不到磁碟清理設定：{readError}</p><button type="button" className="btn" onClick={settings.retryRead}>重試讀取</button></>
+      ? <><p className="mobile-error" role="alert">讀不到磁碟清理設定：{readError}</p><Button type="button" onClick={settings.retryRead}>重試讀取</Button></>
       : <LoadingSkeleton label="磁碟清理設定"/>)}
     {staleError && <p className="mobile-error" role="alert">最新磁碟清理資料讀取失敗，顯示的是上次結果：{staleError}</p>}
     {writeError && <p className="mobile-error" role="alert">{writeError}</p>}
     {uncertain && <>
       <p className="page-subtitle">主機可能已收到變更。請重試確認結果。</p>
-      <button type="button" className="btn" disabled={writing} onClick={settings.retryWrite}>確認上次變更</button>
+      <Button type="button" disabled={writing} onClick={settings.retryWrite}>確認上次變更</Button>
     </>}
     {(writing || settings.saved) && <p className="page-subtitle" role="status">{writing ? '正在儲存…' : '已儲存'}</p>}
   </section>

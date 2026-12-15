@@ -1,3 +1,5 @@
+import { Button } from '../../../view-ui/Controls'
+import { EmptyState } from '../../../view-ui/Layout'
 import { useCallback, useRef, useState } from 'react'
 import { AlertTriangle } from 'lucide-react'
 import { LoadingSkeleton } from './LoadingSkeleton'
@@ -64,7 +66,7 @@ export function QuotaPacing({ view, active, revision, list, listError }: {
   const shownValue = (series: PacingSeries, hour: QuotaPacingHour | null) => { const v = hour ? series.value(hour) : null; return v === null ? '—' : series.format(v) }
   return <section className="mobile-stack quota-pacing" aria-label="額度消耗節奏" aria-busy={!pacing && !error}>
     <div className="usage-ranking-controls">
-      <div className="usage-ranking-segment" role="group" aria-label="節奏時間範圍">{WINDOWS.map(window => <button key={window.days} type="button" className="btn" aria-pressed={days === window.days} onClick={() => { setDays(window.days); setHovered(null) }}>{window.label}</button>)}</div>
+      <div className="usage-ranking-segment" role="group" aria-label="節奏時間範圍">{WINDOWS.map(window => <Button key={window.days} type="button" aria-pressed={days === window.days} onClick={() => { setDays(window.days); setHovered(null) }}>{window.label}</Button>)}</div>
       <AccountSelect label="節奏帳號" value={account ?? ''} onChange={next => { setPicked(next as UsageAccount); setHovered(null) }} options={accountChoices(list)}/>
     </div>
     {!pacing && error && <p className="mobile-error" role="alert">讀不到額度節奏：{error}</p>}
@@ -73,7 +75,7 @@ export function QuotaPacing({ view, active, revision, list, listError }: {
       {shownError && <p className="mobile-error" role="alert">最新節奏讀取失敗，顯示的是上次結果：{shownError}</p>}
       {pacing.alarmSince !== null && <p className="quota-pacing-alarm" role="status"><AlertTriangle size={16} aria-hidden="true"/>{hourTime(pacing.alarmSince, withDay)} 起消耗過快，新的自動工作暫停中</p>}
       {latest < 0
-        ? <p className="empty">這段時間沒有 {accountLabel(list, pacing.account).name} 的額度紀錄。</p>
+        ? <EmptyState className="empty">這段時間沒有 {accountLabel(list, pacing.account).name} 的額度紀錄。</EmptyState>
         : <div className="quota-pacing-charts">
           <p className="quota-pacing-hour" aria-hidden="true">{shownHour ? hourTime(shownHour.at, withDay) : ''}{hovered === null ? '（最近一小時）' : ''}</p>
           {SERIES.map((series, index) => <div key={series.id} className="quota-pacing-panel" data-series={series.id}>

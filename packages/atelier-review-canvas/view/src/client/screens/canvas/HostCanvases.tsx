@@ -1,3 +1,4 @@
+import { List, ListItem } from '../../../../../../../view-ui/Layout'
 import { useEffect, useMemo } from 'react'
 import type { CanvasHost } from '../../../shared/contracts/canvas'
 import type { CanvasState } from '../../canvas/canvas-store'
@@ -58,8 +59,8 @@ export function HostCanvases({ client, host, revision, active = true, showList =
   const loose = store.unsent().filter(word => !canvases.some(canvas => canvas.id === word.canvasId))
   return <TaskPageHost.Provider value={{ allowScripts }}>
     <div hidden={!showList || !!shownPage}><TaskCanvases store={store} canvases={canvases}/>
-    {!!results.length && <ul className="cv-host-choices" aria-label="已選定的提案">{results.map(({ canvas, choice }) => <li key={choice.id}><strong>{canvas.title}</strong>：{choice.labels.join('、')}</li>)}</ul>}
-    {!!loose.length && <ul className="cv-items" aria-label="尚未送出">{loose.map(word => <UnsentRow key={word.key} store={store} state={state} word={word}/>)}</ul>}
+    {!!results.length && <List className="cv-host-choices" aria-label="已選定的提案">{results.map(({ canvas, choice }) => <ListItem key={choice.id}><strong>{canvas.title}</strong>：{choice.labels.join('、')}</ListItem>)}</List>}
+    {!!loose.length && <List className="cv-items" aria-label="尚未送出">{loose.map(word => <UnsentRow key={word.key} store={store} state={state} word={word}/>)}</List>}
     </div>
     {shownPage && <TaskPage key={shownPage.id} store={store} page={shownPage} shown={active} onFile={path => onFile?.(path, shownPage.id)}/>}
     {!task && <TaskCanvasHost store={store} active={active}/>}

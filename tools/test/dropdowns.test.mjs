@@ -16,3 +16,14 @@ test('extension views use the shared SelectField for dropdowns', () => {
   }
   assert.deepEqual(violations, [], 'Use view-ui/SelectField.tsx in ' + violations.join(', '))
 })
+
+test('all shipped views use shared controls and overlay primitives', () => {
+  const root = resolve(import.meta.dirname, '../../packages')
+  const violations = []
+  for (const file of readdirSync(root, { recursive: true })) {
+    if (!file.includes('/view/') || !/\.[jt]sx$/.test(file) || /\/(?:node_modules|test|tests)\/|\.(?:spec|test)\./.test(file)) continue
+    const code = readFileSync(resolve(root, file), 'utf8')
+    if (/<(?:button|input|textarea|dialog)\b|<\w+\b[^>]*\brole=["']switch["']/.test(code)) violations.push(file)
+  }
+  assert.deepEqual(violations, [], 'Use the controls in view-ui for ' + violations.join(', '))
+})

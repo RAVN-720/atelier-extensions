@@ -70,6 +70,26 @@ function stubWidth(width: number): () => void {
   return () => { globalThis.ResizeObserver = original }
 }
 
+it('moves through the shared menu and restores its trigger without closing the workspace', async () => {
+  const { events } = await page()
+  const trigger = screen.getByRole('button', { name: '排序' })
+  fireEvent.click(trigger)
+  const menu = screen.getByRole('menu', { name: '排序' })
+  const options = within(menu).getAllByRole('menuitemradio')
+  expect(document.activeElement).toHaveAttribute('aria-checked', 'true')
+  fireEvent.keyDown(menu, { key: 'End' })
+  expect(options.at(-1)).toHaveFocus()
+  fireEvent.keyDown(menu, { key: 'ArrowDown' })
+  expect(options[0]).toHaveFocus()
+  fireEvent.keyDown(menu, { key: 'Escape' })
+  expect(trigger).toHaveFocus()
+  expect(screen.queryByRole('menu')).toBeNull()
+  expect(events('escape')).toEqual([])
+  fireEvent.click(trigger)
+  fireEvent.pointerDown(document.body)
+  expect(screen.queryByRole('menu')).toBeNull()
+})
+
 it('asks the host to open a task, marks the one it shows, and hands Escape back layer by layer', async () => {
   const { events, rerender, host } = await page()
   expect(host.call).toHaveBeenCalledWith('projectTimeline.read', { deleted: [], completed: true })

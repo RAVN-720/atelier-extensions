@@ -1,0 +1,5 @@
+/* Each view may arrange its own toolbar and rows without restyling their contents. */
+:where([data-part="page-header"], [data-part="settings-row"], [data-part="item-list"], [data-part="list-item"]) { min-width: 0; }
+:where([data-part="settings-row"]) { display: flex; align-items: center; gap: 12px; }
+:where([data-part="setting-label"]) { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+:where([data-part="empty-state"].empty) { margin: 0; padding: 36px 20px; text-align: center; color: var(--ink-2); font-size: var(--text-sm); }

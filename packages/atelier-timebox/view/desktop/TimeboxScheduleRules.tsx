@@ -1,3 +1,5 @@
+import { Pressable, Checkbox } from '../../../../view-ui/Controls'
+import { EmptyState, List, ListItem } from '../../../../view-ui/Layout'
 import { useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Plus } from 'lucide-react'
 import type { ScheduleRule, ScheduleRuleEffect, ScheduleRules, Weekday } from '../../src/shared/contracts/timebox'
@@ -33,16 +35,16 @@ function RuleList({ read, rules }: { read: ScheduleRulesRead; rules: ScheduleRul
   const names = new Map(rules.projects.map(project => [project.id, project.name]))
   return <>
     <p className="tb-quiet">排計畫時照這些規則做；已經排好的日子不會跟著改，下次排或改的時候才照新規則。</p>
-    {rules.rules.length === 0 && editing !== 'new' && <p className="tb-empty">還沒有規則。</p>}
-    {rules.rules.length > 0 && <ul className="tb-list tbh-rule-list" aria-label="規則">
-      {rules.rules.map(rule => <li key={rule.id} className="tb-row tbh-rule-row">
+    {rules.rules.length === 0 && editing !== 'new' && <EmptyState className="tb-empty">還沒有規則。</EmptyState>}
+    {rules.rules.length > 0 && <List className="tb-list tbh-rule-list" aria-label="規則">
+      {rules.rules.map(rule => <ListItem key={rule.id} className="tb-row tbh-rule-row">
         {editing === rule.id
           ? <RuleForm read={read} rules={rules} rule={rule} onDone={() => setEditing(null)}/>
           : <RuleRow read={read} rule={rule} summary={ruleSummary(rule.effect, names)} onEdit={() => setEditing(rule.id)}/>}
-      </li>)}
-    </ul>}
+      </ListItem>)}
+    </List>}
     {editing === 'new' ? <RuleForm read={read} rules={rules} onDone={() => setEditing(null)}/>
-      : <button type="button" className="tb-button tbh-rule-add" onClick={() => setEditing('new')}><Plus size={16} aria-hidden="true"/>新增規則</button>}
+      : <Pressable type="button" className="tb-button tbh-rule-add" onClick={() => setEditing('new')}><Plus size={16} aria-hidden="true"/>新增規則</Pressable>}
   </>
 }
 
@@ -70,11 +72,11 @@ function RuleRow({ read, rule, summary, onEdit }: { read: ScheduleRulesRead; rul
     </div>
     <div className="tbh-rule-actions">
       {asking ? <>
-        <button type="button" className="tb-text-button" data-tone="danger" onClick={() => void remove()}>確定刪除</button>
-        <button type="button" className="tb-text-button" onClick={() => setAsking(false)}>不要刪</button>
+        <Pressable type="button" className="tb-text-button" data-tone="danger" onClick={() => void remove()}>確定刪除</Pressable>
+        <Pressable type="button" className="tb-text-button" onClick={() => setAsking(false)}>不要刪</Pressable>
       </> : <>
-        <button type="button" className="tb-text-button" aria-label={`編輯「${rule.text}」`} onClick={onEdit}>編輯</button>
-        <button type="button" className="tb-text-button" aria-label={`刪除「${rule.text}」`} onClick={() => setAsking(true)}>刪除</button>
+        <Pressable type="button" className="tb-text-button" aria-label={`編輯「${rule.text}」`} onClick={onEdit}>編輯</Pressable>
+        <Pressable type="button" className="tb-text-button" aria-label={`刪除「${rule.text}」`} onClick={() => setAsking(true)}>刪除</Pressable>
       </>}
     </div>
   </div>
@@ -118,7 +120,7 @@ function RuleForm({ read, rules, rule, onDone }: { read: ScheduleRulesRead; rule
         {projects.map(project => {
           const id = `${base}-p-${project.id}`
           return <span key={project.id} className="tbh-rule-choice">
-            <input type="checkbox" id={id} checked={projectIds.includes(project.id)} onChange={event => setProjectIds(list => toggle(list, project.id, event.target.checked))}/>
+            <Checkbox id={id} checked={projectIds.includes(project.id)} onChange={event => setProjectIds(list => toggle(list, project.id, event.target.checked))}/>
             <label htmlFor={id}>{project.name}</label>
           </span>
         })}
@@ -127,15 +129,15 @@ function RuleForm({ read, rules, rule, onDone }: { read: ScheduleRulesRead; rule
     {effect && <fieldset className="tbh-rule-field">
       <legend className="tb-section-label">只排在這幾天</legend>
       <div className="tbh-weekdays">
-        {WEEK.map(day => <button key={day} type="button" className="tbh-weekday" aria-pressed={weekdays.includes(day)} aria-label={`週${weekdayName(day)}`}
-          onClick={() => setWeekdays(list => toggle(list, day, !list.includes(day)))}>{weekdayName(day)}</button>)}
+        {WEEK.map(day => <Pressable key={day} type="button" className="tbh-weekday" aria-pressed={weekdays.includes(day)} aria-label={`週${weekdayName(day)}`}
+          onClick={() => setWeekdays(list => toggle(list, day, !list.includes(day)))}>{weekdayName(day)}</Pressable>)}
       </div>
     </fieldset>}
     <p className="tb-quiet" role="status">{ruleSummary(effect, names)}</p>
     {failure && <p className="tb-error" role="alert">{failure}</p>}
     <div className="tbh-rule-form-actions">
-      <button type="submit" className="tb-button" data-primary aria-disabled={saving || undefined}>{saving ? '正在儲存…' : '儲存'}</button>
-      <button type="button" className="tb-button" data-quiet onClick={onDone}>取消</button>
+      <Pressable type="submit" className="tb-button" data-primary aria-disabled={saving || undefined}>{saving ? '正在儲存…' : '儲存'}</Pressable>
+      <Pressable type="button" className="tb-button" data-quiet onClick={onDone}>取消</Pressable>
     </div>
   </form>
 }

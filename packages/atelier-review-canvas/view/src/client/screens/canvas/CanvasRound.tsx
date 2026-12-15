@@ -1,3 +1,4 @@
+import { Pressable } from '../../../../../../../view-ui/Controls'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Check, LayoutGrid, RotateCcw, X } from 'lucide-react'
 import type { CanvasDetail, CanvasItem } from '../../../shared/contracts/canvas'
@@ -24,12 +25,12 @@ export function CanvasRoundList({ items, itemId, onPick, onPages, pageCount }: {
     if (list && current && typeof list.scrollTo === 'function') list.scrollTo({ top: current.offsetTop - (list.clientHeight - current.offsetHeight) / 2, behavior: reducedMotion() ? 'auto' : 'smooth' })
   }, [itemId])
   return <nav ref={ref} className="cv-rail cv-list" aria-label="上一輪的意見">
-    <button type="button" className="cv-round-link" onClick={onPages}><LayoutGrid size={15} aria-hidden="true"/><span>全部 {pageCount} 頁</span></button>
-    {items.map(entry => <button key={entry.item.id} type="button" className="cv-li" aria-current={entry.item.id === itemId || undefined} data-state={entry.item.state} onClick={() => onPick(entry.item.id)}>
+    <Pressable type="button" className="cv-round-link" onClick={onPages}><LayoutGrid size={15} aria-hidden="true"/><span>全部 {pageCount} 頁</span></Pressable>
+    {items.map(entry => <Pressable key={entry.item.id} type="button" className="cv-li" aria-current={entry.item.id === itemId || undefined} data-state={entry.item.state} onClick={() => onPick(entry.item.id)}>
       <PinBadge number={entry.thread.number} screen={isPageAnchor(entry.thread.anchor)}/>
       <span><b lang={textLang(wordsOf(entry))}>{firstLine(wordsOf(entry))}</b>{(entry.section ?? entry.page) && <small lang={textLang((entry.section ?? entry.page)!.title)}>{(entry.section ?? entry.page)!.title}</small>}</span>
       <ItemMark item={entry.item}/>
-    </button>)}
+    </Pressable>)}
   </nav>
 }
 
@@ -87,19 +88,19 @@ export function CanvasRoundItem({ store, detail, entry, ops, phone, onAnswered, 
       dictation={() => text => store.dictate(canvasId, slot, target, text)} onVoice={busy => { setVoice(busy); store.setVoice(busy) }}
       onEscape={() => { if (draft?.text.trim()) (document.activeElement as HTMLElement | null)?.blur(); else store.clearDraft(canvasId, slot) }}
       onSubmit={() => { store.settle(canvasId, slot); onAnswered() }}/>
-      <button type="button" className="test-report-viewer-btn" aria-label="取消" title="取消" onClick={() => store.clearDraft(canvasId, slot)}><X size={17} aria-hidden="true"/></button></div>}
+      <Pressable type="button" className="test-report-viewer-btn" aria-label="取消" title="取消" onClick={() => store.clearDraft(canvasId, slot)}><X size={17} aria-hidden="true"/></Pressable></div>}
     {draft ? null
       : can ? <>
-        <button type="button" className="cv-answer" data-main="true" onClick={() => { store.write(canvasId, { kind: 'verify', threadId: thread.id, itemId: item.id }); onAnswered() }}><Check size={17} aria-hidden="true"/>可以</button>
-        <button type="button" className="cv-answer" onClick={reopen}>還要改</button>
+        <Pressable type="button" className="cv-answer" data-main="true" onClick={() => { store.write(canvasId, { kind: 'verify', threadId: thread.id, itemId: item.id }); onAnswered() }}><Check size={17} aria-hidden="true"/>可以</Pressable>
+        <Pressable type="button" className="cv-answer" onClick={reopen}>還要改</Pressable>
       </> : item.state === 'verified' || item.state === 'reopened' ? <p className="cv-answered" data-state={item.state}><ItemMark item={item}/><b>{ITEM_LABEL[item.state]}</b>{followUp.map(message => message.body).join('\n')}</p> : null}
-    {!phone && page && !draft && <button type="button" className="cv-link" onClick={() => onOpenPage(page.id, section?.id ?? null)}>看這一頁</button>}
+    {!phone && page && !draft && <Pressable type="button" className="cv-link" onClick={() => onOpenPage(page.id, section?.id ?? null)}>看這一頁</Pressable>}
   </div>
   if (phone) return <div className="cv-round-phone">
     <Words list={words.length ? words : [wordsOf(entry)]}/>
     {thread.crop && <div className="cv-seg" role="group" aria-label="當時和現在">
-      <button type="button" aria-pressed={side === 'then'} onClick={() => setSide('then')}>當時</button>
-      <button type="button" aria-pressed={side === 'now'} onClick={() => setSide('now')}>現在</button>
+      <Pressable type="button" aria-pressed={side === 'then'} onClick={() => setSide('then')}>當時</Pressable>
+      <Pressable type="button" aria-pressed={side === 'now'} onClick={() => setSide('now')}>現在</Pressable>
     </div>}
     {then}{now}
     <Report item={item}/>

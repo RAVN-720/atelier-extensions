@@ -1,3 +1,5 @@
+import { Checkbox, Pressable } from '../../../../view-ui/Controls'
+import { EmptyState, List, ListItem } from '../../../../view-ui/Layout'
 import { useId, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react'
 import { ExternalLink } from 'lucide-react'
 import type { CalendarOption, CalendarSources } from '../../src/shared/contracts/timebox'
@@ -30,12 +32,12 @@ function CalendarList({ read, calendars }: { read: CalendarSourcesRead; calendar
   const base = useId()
   return <>
     <p className="tb-quiet">會議從勾選的日曆讀取</p>
-    {calendars.length === 0 ? <p className="tb-empty">Google 上沒有可以選的日曆。</p>
-      : <ul className="tb-list tbh-cal-list" aria-label="Google 日曆">
+    {calendars.length === 0 ? <EmptyState className="tb-empty">Google 上沒有可以選的日曆。</EmptyState>
+      : <List className="tb-list tbh-cal-list" aria-label="Google 日曆">
         {calendars.map(entry => {
           const id = `${base}-${entry.id}`
-          return <li key={entry.id} className="tb-row tbh-cal-row">
-            <input type="checkbox" id={id} checked={read.checked(entry.id)} onChange={event => read.toggle(entry.id, event.target.checked)}/>
+          return <ListItem key={entry.id} className="tb-row tbh-cal-row">
+            <Checkbox id={id} checked={read.checked(entry.id)} onChange={event => read.toggle(entry.id, event.target.checked)}/>
             <label htmlFor={id} className="tbh-cal-label">
               <i className="tbh-cal-dot" style={entry.color ? { '--tbh-cal-color': entry.color } as CSSProperties : undefined} aria-hidden="true"/>
               <span className="tb-row-main">
@@ -43,9 +45,9 @@ function CalendarList({ read, calendars }: { read: CalendarSourcesRead; calendar
                 {entry.busyOnly && <span className="tb-row-note">只看得到忙碌時段</span>}
               </span>
             </label>
-          </li>
+          </ListItem>
         })}
-      </ul>}
+      </List>}
     {read.saveError && <p className="tb-error" role="alert">沒有存到：{read.saveError}</p>}
   </>
 }
@@ -87,25 +89,25 @@ function Reconnect({ read, sources, onOpenAuth }: { read: CalendarSourcesRead; s
 
   return <>
     <p className="tb-summary">{line}</p>
-    <ol className="tbh-cal-steps">
-      <li>
+    <List ordered className="tbh-cal-steps">
+      <ListItem>
         <span className="tbh-cal-step" aria-hidden="true">1</span>
         <div className="tbh-cal-step-body">
-          <button type="button" className="tb-button" onClick={() => void start()}><ExternalLink size={16} aria-hidden="true"/>在瀏覽器打開授權頁</button>
-          {url && <button type="button" className="tbh-cal-link" onClick={() => onOpenAuth?.(url)}>瀏覽器沒有打開的話，按這裡</button>}
+          <Pressable type="button" className="tb-button" onClick={() => void start()}><ExternalLink size={16} aria-hidden="true"/>在瀏覽器打開授權頁</Pressable>
+          {url && <Pressable type="button" className="tbh-cal-link" onClick={() => onOpenAuth?.(url)}>瀏覽器沒有打開的話，按這裡</Pressable>}
         </div>
-      </li>
-      <li>
+      </ListItem>
+      <ListItem>
         <span className="tbh-cal-step" aria-hidden="true">2</span>
         <form className="tbh-cal-step-body" onSubmit={event => void finish(event)}>
           <p className="tb-quiet">授權後瀏覽器會停在打不開的頁面，這是正常的；複製網址列的整串網址。</p>
           <div className="tbh-cal-paste">
             <TextField className="tbh-cal-field" label="貼上瀏覽器停住的網址" placeholder="http://127.0.0.1:8765/?…" value={address} onChange={setAddress}/>
-            <button type="submit" className="tb-button" data-primary aria-disabled={!address.trim() || finishing || undefined}>連線</button>
+            <Pressable type="submit" className="tb-button" data-primary aria-disabled={!address.trim() || finishing || undefined}>連線</Pressable>
           </div>
         </form>
-      </li>
-    </ol>
+      </ListItem>
+    </List>
     {failure && <p className="tb-error" role="alert">{failure}</p>}
   </>
 }

@@ -1,3 +1,6 @@
+import { Button } from '../../../view-ui/Controls'
+import { Drawer } from '../../../view-ui/Overlay'
+import { EmptyState, List, ListItem, PageHeader } from '../../../view-ui/Layout'
 import { useEffect, useRef, useState } from 'react'
 import { ArrowLeft, X } from 'lucide-react'
 import { LoadingSkeleton } from './LoadingSkeleton'
@@ -29,34 +32,34 @@ export function OwnerKpi({ client, owner, variant, onClose }: {
   const series = atelier ? board.value && scoreboardKpiSeries(board.value) : profile && metricKpiSeries(profile.metrics)
   const error = atelier ? board.error : profileError
   const close = variant === 'panel'
-    ? <button type="button" className="btn icon-btn" aria-label="關閉 KPI 趨勢" onClick={onClose}><X size={18}/></button>
-    : <button type="button" className="btn icon-btn" aria-label="返回對話" onClick={onClose}><ArrowLeft size={20}/></button>
-  return <aside className="owner-kpi" data-variant={variant} data-tint={ownerAvatarColor(owner.handle).tint} aria-label={`${owner.name} KPI 趨勢`}>
-    <header className="owner-kpi-head">
+    ? <Button variant="icon" type="button" aria-label="關閉 KPI 趨勢" onClick={onClose}><X size={18}/></Button>
+    : <Button variant="icon" type="button" aria-label="返回對話" onClick={onClose}><ArrowLeft size={20}/></Button>
+  return <Drawer as="aside" className="owner-kpi" data-variant={variant} data-tint={ownerAvatarColor(owner.handle).tint} aria-label={`${owner.name} KPI 趨勢`}>
+    <PageHeader className="owner-kpi-head">
       {variant === 'page' && close}
       <OwnerAvatar owner={owner} size={40}/>
       <div className="owner-chat-title"><h2>KPI 趨勢</h2><small>{owner.name} · 近 {KPI_DAYS} 天</small></div>
       {variant === 'panel' && close}
-    </header>
+    </PageHeader>
     {error && series && <p className="owner-chat-stale" role="status">暫時無法更新：{error}。以下是上次讀到的內容。</p>}
     <div className="owner-kpi-body" aria-busy={!series}>
       {!series && (error ? <p role="alert" className="mobile-error">{error}</p> : <LoadingSkeleton label="KPI 趨勢"/>)}
-      {series && !series.length && <p className="empty owner-chat-empty">{owner.name} 還沒有指標。</p>}
-      {series && series.length > 0 && <ul className="owner-kpi-list" aria-label="KPI">{series.map(item => <KpiCard key={item.id} series={item}/>)}</ul>}
+      {series && !series.length && <EmptyState className="empty owner-chat-empty">{owner.name} 還沒有指標。</EmptyState>}
+      {series && series.length > 0 && <List className="owner-kpi-list" aria-label="KPI">{series.map(item => <KpiCard key={item.id} series={item}/>)}</List>}
       {atelier && board.value?.kpi && <AtelierNotes board={board.value}/>}
     </div>
-  </aside>
+  </Drawer>
 }
 
 function KpiCard({ series }: { series: KpiSeries }) {
   const known = series.points.filter(point => point.value !== null).length
   const { latest } = series
   const today = series.points.at(-1)?.date
-  return <li className="owner-kpi-card" aria-label={series.label}>
-    <header>
+  return <ListItem className="owner-kpi-card" aria-label={series.label}>
+    <PageHeader>
       <h3>{series.label}</h3>
       {latest ? <strong>{formatKpi(latest.value)}{series.unit && <small>{series.unit}</small>}{latest.date !== today && <small>{shortDate(latest.date)}</small>}</strong> : <strong data-state="empty">尚無資料</strong>}
-    </header>
+    </PageHeader>
     <p className="owner-kpi-meta">
       <span>{series.direction === 'up' ? '越高越好' : '越低越好'}</span>
       {series.weeks && <span>近 7 天滾動</span>}
@@ -67,7 +70,7 @@ function KpiCard({ series }: { series: KpiSeries }) {
     </p>
     {known > 0 && <KpiChart series={series}/>}
     {series.breakdown?.map(line => <p key={line} className="owner-kpi-breakdown">{line}</p>)}
-  </li>
+  </ListItem>
 }
 
 /** Below the Atelier Owner's KPI: work still being scored or failing to be. */

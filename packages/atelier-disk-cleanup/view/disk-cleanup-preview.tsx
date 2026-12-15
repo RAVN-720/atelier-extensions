@@ -1,3 +1,4 @@
+import { Button } from '../../../view-ui/Controls'
 // This preview uses the actual sandbox view with a synthetic bridge.
 import { useMemo, useState } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -37,7 +38,7 @@ function Preview() {
     emit(name, value) { if (name === 'openTask' && typeof value === 'string') setOpened(value) }
   }), [])
   return <main style={{ maxWidth: 430, margin: '0 auto', padding: 20 }}>
-    {opened ? <><button className="btn" onClick={() => setOpened(null)}>返回設定</button><h1>磁碟清理任務</h1><p>已開啟紀錄的任務。</p></>
+    {opened ? <><Button onClick={() => setOpened(null)}>返回設定</Button><h1>磁碟清理任務</h1><p>已開啟紀錄的任務。</p></>
       : <><h1>磁碟清理</h1><DiskCleanupSettings view={view}/></>}
   </main>
 }

@@ -1,3 +1,5 @@
+import { Pressable } from '../../../view-ui/Controls'
+import { PageHeader } from '../../../view-ui/Layout'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Check, ChevronLeft, Pause, Play, SkipForward, Square } from 'lucide-react'
 import type { Routine, RoutineRun, RoutineStep } from '../src/contracts/routines'
@@ -126,14 +128,14 @@ export function RoutineTraining({ routine, run, step, onBack, onFinished, onItem
     : guided ? `${step.items.length} 個動作${skippedItems.size ? `，跳過 ${skippedItems.size} 個` : ''}。` : ''
 
   return <section className="rt-flow rt-train" aria-label={`${step.title}跟練`}>
-    <header className="rt-head">
-      <button type="button" className="rt-icon" aria-label="回到清單" title="回到清單" onClick={onBack}><ChevronLeft size={20} aria-hidden="true"/></button>
+    <PageHeader className="rt-head">
+      <Pressable type="button" className="rt-icon" aria-label="回到清單" title="回到清單" onClick={onBack}><ChevronLeft size={20} aria-hidden="true"/></Pressable>
       <div className="rt-head-text">
         <h1>{step.title}</h1>
         <p>{routine.title} · 第 {run.week} 週{interval ? ` · ${interval.rounds} 輪` : ''}</p>
       </div>
       <span className="rt-head-end">剩 {countdownLabel(remaining)}</span>
-    </header>
+    </PageHeader>
     {interval && <div className="rt-pills" role="img" aria-label={`已完成 ${doneWorks} / ${works.length} 個動作`}>
       {Array.from({ length: interval.rounds }, (_, round) => <div key={round} className="rt-pill-round">
         {works.filter(({ entry }) => entry.round === round).map(({ entry, i }) =>
@@ -150,11 +152,11 @@ export function RoutineTraining({ routine, run, step, onBack, onFinished, onItem
       ? <>
         <Countdown segment={segment} left={left} interval={interval} guided={guided} step={step} segments={segments} index={index}/>
         <div className="rt-controls">
-          <button type="button" className="rt-secondary" onClick={skip}><SkipForward size={16} aria-hidden="true"/>跳過</button>
-          <button type="button" className="rt-primary" onClick={clockState.togglePause}>
+          <Pressable type="button" className="rt-secondary" onClick={skip}><SkipForward size={16} aria-hidden="true"/>跳過</Pressable>
+          <Pressable type="button" className="rt-primary" onClick={clockState.togglePause}>
             {paused ? <Play size={18} fill="currentColor" aria-hidden="true"/> : <Pause size={18} fill="currentColor" aria-hidden="true"/>}{paused ? '繼續' : '暫停'}
-          </button>
-          <button type="button" className="rt-secondary" onClick={onBack}><Square size={14} aria-hidden="true"/>結束</button>
+          </Pressable>
+          <Pressable type="button" className="rt-secondary" onClick={onBack}><Square size={14} aria-hidden="true"/>結束</Pressable>
         </div>
       </>
       : <section className="rt-finished" aria-live="polite">
@@ -162,11 +164,11 @@ export function RoutineTraining({ routine, run, step, onBack, onFinished, onItem
         <h2>{step.title}做完了</h2>
         <p>{summary}{next ? `下一步：${next.title} ${next.minutes} 分。` : skippedItems.size ? '' : '每一步都做了。'}</p>
         <div className="rt-finished-actions">
-          <button type="button" className="rt-secondary" onClick={restart}>重來</button>
+          <Pressable type="button" className="rt-secondary" onClick={restart}>重來</Pressable>
           {/* An item skipped leaves the step open: back to the list, where it can be ticked or the step skipped. */}
           {skippedItems.size
-            ? <button type="button" className="rt-primary" onClick={onBack}>回到清單</button>
-            : <button type="button" className="rt-primary" onClick={onContinue}>{next ? `繼續：${next.title}` : '看今天的結果'}</button>}
+            ? <Pressable type="button" className="rt-primary" onClick={onBack}>回到清單</Pressable>
+            : <Pressable type="button" className="rt-primary" onClick={onContinue}>{next ? `繼續：${next.title}` : '看今天的結果'}</Pressable>}
         </div>
       </section>}
   </section>

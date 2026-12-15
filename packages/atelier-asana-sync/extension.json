@@ -1,6 +1,6 @@
 {
   "id": "atelier-asana-sync",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "engine": { "api": 2 },
   "name": "Asana Sync",
   "description": "Import Asana tasks into Atelier by rules: each rule picks an Asana project, assignees and statuses, a destination project and its workflows, and may complete the original Asana task when the Atelier task is done.",

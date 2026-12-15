@@ -1,3 +1,4 @@
+import { List, ListItem, PageHeader } from '../../../../../../../../view-ui/Layout'
 import { Check, Minus } from 'lucide-react'
 import type { BlockOf, Cell } from '../../../../shared/page-blocks'
 import { HIDDEN } from './blocks-env'
@@ -32,32 +33,32 @@ export function TableBlock({ block }: { block: BlockOf<'table'> }) {
 
 const STEP = { done: '已完成', current: '目前', todo: '未開始' } as const
 export function StepperBlock({ block }: { block: BlockOf<'stepper'> }) {
-  return <ol className="bk-stepper">{block.steps.map((step, index) => <li key={index} data-state={step.state} aria-current={step.state === 'current' ? 'step' : undefined}>
+  return <List ordered className="bk-stepper">{block.steps.map((step, index) => <ListItem key={index} data-state={step.state} aria-current={step.state === 'current' ? 'step' : undefined}>
     <span className="bk-step-bar" aria-hidden="true"/>
     <span className="bk-step-label">{step.label}<span className={HIDDEN}>（{STEP[step.state] ?? ''}）</span></span>
-  </li>)}</ol>
+  </ListItem>)}</List>
 }
 
 export function TimelineBlock({ block }: { block: BlockOf<'timeline'> }) {
-  return <ol className="bk-timeline">{block.items.map((item, index) => <li key={index} data-state={item.state}>
+  return <List ordered className="bk-timeline">{block.items.map((item, index) => <ListItem key={index} data-state={item.state}>
     <span className="bk-when">{item.when}</span>
     <span className="bk-dot" aria-hidden="true"/>
     <div><b><Inline>{item.title}</Inline></b>{item.state && <span className={HIDDEN}>（{item.state === 'done' ? '完成' : '下一步'}）</span>}{item.text && <span><Inline>{item.text}</Inline></span>}</div>
-  </li>)}</ol>
+  </ListItem>)}</List>
 }
 
 export function KanbanBlock({ block }: { block: BlockOf<'kanban'> }) {
   return <div className="bk-kanban" style={{ ['--bk-cols' as string]: Math.max(1, block.columns.length) }}>{block.columns.map((column, index) => <section key={index} aria-label={column.title}>
     <h3>{column.title} · {column.cards.length}</h3>
-    <ul>{column.cards.map((card, at) => <li key={at}><Inline>{card}</Inline></li>)}</ul>
+    <List>{column.cards.map((card, at) => <ListItem key={at}><Inline>{card}</Inline></ListItem>)}</List>
   </section>)}</div>
 }
 
 export function OptionsBlock({ block }: { block: BlockOf<'options'> }) {
-  return <ul className="bk-options">{block.items.map((item, index) => <li key={index} data-recommended={item.recommended || undefined}>
-    <header><h3><Inline>{item.title}</Inline></h3>{item.recommended && <span className="bk-badge">建議</span>}</header>
-    {!!item.pros.length && <div className="bk-option-side" data-side="pros"><span><Check size={13} strokeWidth={3} aria-hidden="true"/>好處</span><ul>{item.pros.map((pro, at) => <li key={at}><Inline>{pro}</Inline></li>)}</ul></div>}
-    {!!item.cons.length && <div className="bk-option-side" data-side="cons"><span><Minus size={13} strokeWidth={3} aria-hidden="true"/>代價</span><ul>{item.cons.map((con, at) => <li key={at}><Inline>{con}</Inline></li>)}</ul></div>}
-  </li>)}</ul>
+  return <List className="bk-options">{block.items.map((item, index) => <ListItem key={index} data-recommended={item.recommended || undefined}>
+    <PageHeader><h3><Inline>{item.title}</Inline></h3>{item.recommended && <span className="bk-badge">建議</span>}</PageHeader>
+    {!!item.pros.length && <div className="bk-option-side" data-side="pros"><span><Check size={13} strokeWidth={3} aria-hidden="true"/>好處</span><List>{item.pros.map((pro, at) => <ListItem key={at}><Inline>{pro}</Inline></ListItem>)}</List></div>}
+    {!!item.cons.length && <div className="bk-option-side" data-side="cons"><span><Minus size={13} strokeWidth={3} aria-hidden="true"/>代價</span><List>{item.cons.map((con, at) => <ListItem key={at}><Inline>{con}</Inline></ListItem>)}</List></div>}
+  </ListItem>)}</List>
 }
 

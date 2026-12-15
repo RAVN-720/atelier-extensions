@@ -1,3 +1,5 @@
+import { Pressable } from '../../../../../../view-ui/Controls'
+import { PageHeader } from '../../../../../../view-ui/Layout'
 import { type ButtonHTMLAttributes, type CSSProperties, type HTMLAttributes, type ReactNode, type Ref } from 'react'
 import { Search } from 'lucide-react'
 import { TextField, type TextFieldProps } from '../ui/TextField'
@@ -13,11 +15,11 @@ export function Surface({ className, ...props }: HTMLAttributes<HTMLDivElement> 
 }
 
 export function Button({ className, type = 'button', ...props }: ButtonProps) {
-  return <button type={type} className={classes('ui-button', className)} {...props}/>
+  return <Pressable type={type} className={classes('ui-button', className)} {...props}/>
 }
 
 export function IconButton({ className, type = 'button', ...props }: ButtonProps) {
-  return <button type={type} className={classes('ui-icon-button', className)} {...props}/>
+  return <Pressable type={type} className={classes('ui-icon-button', className)} {...props}/>
 }
 
 export function SearchField({ className, ...props }: TextFieldProps) {
@@ -49,9 +51,9 @@ export function Rail({ label, on = true, items, value, onChange }: {
     event.preventDefault(); buttons[next].focus(); onChange(next)
   }} aria-label={label} data-in={flag(on)} inert={!on || undefined}>
     <span className="ui-rail-line" style={{ transform: `translate3d(0, calc(${value} * var(--ui-rail-pitch)), 0)` }}/>
-    {items.map((item, index) => <button key={item.key ?? item.label} type="button" title={item.label} tabIndex={index === value ? 0 : -1} data-on={flag(index === value)} aria-current={index === value ? 'page' : undefined} onClick={() => onChange(index)}>
+    {items.map((item, index) => <Pressable key={item.key ?? item.label} type="button" title={item.label} tabIndex={index === value ? 0 : -1} data-on={flag(index === value)} aria-current={index === value ? 'page' : undefined} onClick={() => onChange(index)}>
       {item.icon}<small>{item.label}</small>
-    </button>)}
+    </Pressable>)}
   </nav>
 }
 
@@ -62,7 +64,7 @@ export function ScoreRing({ score, children, size = 'row', tone }: {
 }
 
 export function ListRow({ className, type = 'button', ...props }: ButtonProps) {
-  return <button type={type} className={classes('ui-list-row', className)} {...props}/>
+  return <Pressable type={type} className={classes('ui-list-row', className)} {...props}/>
 }
 
 export function Scene({ style, variant }: { style?: CSSProperties; variant?: 'graph' }) {
@@ -70,7 +72,7 @@ export function Scene({ style, variant }: { style?: CSSProperties; variant?: 'gr
 }
 
 export function PhoneHeader({ className, ...props }: HTMLAttributes<HTMLElement>) {
-  return <header className={classes('ui-phone-header', className)} {...props}/>
+  return <PageHeader className={classes('ui-phone-header', className)} {...props}/>
 }
 
 export function EmblemStrip({ className, ...props }: HTMLAttributes<HTMLElement> & { ref?: Ref<HTMLElement> }) {

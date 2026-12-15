@@ -50,7 +50,8 @@ button { font: inherit; }
   box-shadow: inset 0 0 0 1px var(--hairline);
 }
 .design-mocks-frame > img { display: block; width: 100%; height: 100%; object-fit: contain; -webkit-user-drag: none; user-select: none; }
-.design-mocks-frame > .loading-skeleton { width: 70%; }
+.design-mocks-frame > .loading-skeleton { width: 70%; padding: 0; gap: 8px; }
+.design-mocks-frame > .loading-skeleton > span:nth-child(2) { width: 60%; }
 .design-mocks-thumb[data-status='candidate'] .design-mocks-frame { box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--clay-butter-text) 45%, transparent); }
 .design-mocks-missing { display: grid; justify-items: center; gap: 4px; padding: 8px; color: var(--ink-3); font-size: var(--text-xs); }
 
@@ -70,9 +71,6 @@ button { font: inherit; }
 .design-mocks-pending { color: var(--clay-butter-text); background: var(--clay-butter-tint); }
 .design-mocks-stale { margin: 0; color: var(--ink-3); font-size: var(--text-xs); }
 
-.loading-skeleton { display: grid; gap: 8px; width: 100%; min-width: 0; }
-.loading-skeleton > span { display: block; height: var(--text-xs); background: var(--canvas-deep); border-radius: var(--r-control); }
-.loading-skeleton > span:nth-child(2) { width: 60%; }
 
 @media (prefers-reduced-motion: reduce) {
   .design-mocks-thumb { transition: none; }

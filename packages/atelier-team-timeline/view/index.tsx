@@ -1,3 +1,5 @@
+import { Pressable } from '../../../view-ui/Controls'
+import { LoadingSkeleton } from '../../../view-ui/LoadingSkeleton'
 import { createRoot } from 'react-dom/client'
 import { useEffect, useState } from 'react'
 import Timeline, { type Sprint, type Task } from './Timeline'
@@ -57,8 +59,8 @@ export function App({ host }: { host: Host }) {
   return <>
     {monthly && <Monthly host={host} active={activeView} back={() => setMonthly(false)}/>}
     <div style={{display:monthly ? "none" : "contents"}}>
-    {error && <div className="team-warning" role="status">{error}{data && ' 顯示上次讀取的資料。'} <button onClick={() => retry(n => n + 1)}>重試</button></div>}
-    {data ? <Timeline showMetrics={() => setMonthly(true)} {...data} open={url => host.emit('openAsana', url)}/> : !error && <div className="team-first" role="status" aria-label="讀取團隊時間軸"/>}
+    {error && <div className="team-warning" role="status">{error}{data && ' 顯示上次讀取的資料。'} <Pressable onClick={() => retry(n => n + 1)}>重試</Pressable></div>}
+    {data ? <Timeline showMetrics={() => setMonthly(true)} {...data} open={url => host.emit('openAsana', url)}/> : !error && <LoadingSkeleton className="team-first" label="讀取團隊時間軸"/>}
     </div>
   </>
 }

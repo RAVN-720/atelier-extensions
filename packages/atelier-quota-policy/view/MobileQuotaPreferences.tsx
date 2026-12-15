@@ -1,3 +1,5 @@
+import { Button } from '../../../view-ui/Controls'
+import { SettingRow } from '../../../view-ui/Layout'
 import { useEffect, useRef, useState } from 'react'
 import { LoadingSkeleton } from './LoadingSkeleton'
 import { TextField } from './ui/TextField'
@@ -48,8 +50,8 @@ function useSettings<T, Input = T>(client: SettingsHost, read: string, write: st
   }
   const feedback = <>
     {error && <p className="mobile-error" role="alert">{error}</p>}
-    {uncertain && <><p>主機可能已收到變更。請重試確認結果。</p><button className="btn" disabled={busy} onClick={() => pending.current && void save(pending.current.value)}>確認上次變更</button></>}
-    {!value && !busy && <button className="btn" onClick={() => setRetry(value => value + 1)}>重試讀取</button>}
+    {uncertain && <><p>主機可能已收到變更。請重試確認結果。</p><Button disabled={busy} onClick={() => pending.current && void save(pending.current.value)}>確認上次變更</Button></>}
+    {!value && !busy && <Button onClick={() => setRetry(value => value + 1)}>重試讀取</Button>}
     {busy && !value ? <LoadingSkeleton label="設定"/> : (busy || saved) && <p className="page-subtitle" role="status">{busy ? '正在儲存…' : '已儲存'}</p>}
   </>
   return { value, setValue, busy: busy || uncertain, save, feedback }
@@ -77,9 +79,9 @@ function QuotaForm({ initial, disabled, save }: { initial: QuotaSettings; disabl
   }}>
     <p className="page-subtitle">每 5 分鐘檢查週額度，每個帳號、週期與規則提醒一次。請在「工作通知」啟用手機推播。</p>
     {QUOTA_SPRINT_AUTO_KEYS.map(key => <SelectField key={key} label={`${key === 'sprintAutoCodexEnabled' ? 'Codex' : 'Claude'} 重置前 4 小時自動衝刺`} value={value[key] ? 'on' : 'off'} isDisabled={disabled} options={[{ value: 'on', label: '開啟' }, { value: 'off', label: '關閉' }]} onChange={next => setValue({ ...value, [key]: next === 'on' })}/>)}
-    {rules.map(rule => <div className="mobile-quota-rule" key={rule.enabled}><SelectField label={rule.title} value={value[rule.enabled] ? 'on' : 'off'} isDisabled={disabled} options={[{ value: 'on', label: '開啟' }, { value: 'off', label: '關閉' }]} onChange={next => setValue({ ...value, [rule.enabled]: next === 'on' })}/><TextField label={rule.label} inputMode="decimal" value={numbers[rule.percent]} isDisabled={disabled} onChange={next => setNumbers({ ...numbers, [rule.percent]: next })}/></div>)}
+    {rules.map(rule => <SettingRow className="mobile-quota-rule" key={rule.enabled}><SelectField label={rule.title} value={value[rule.enabled] ? 'on' : 'off'} isDisabled={disabled} options={[{ value: 'on', label: '開啟' }, { value: 'off', label: '關閉' }]} onChange={next => setValue({ ...value, [rule.enabled]: next === 'on' })}/><TextField label={rule.label} inputMode="decimal" value={numbers[rule.percent]} isDisabled={disabled} onChange={next => setNumbers({ ...numbers, [rule.percent]: next })}/></SettingRow>)}
     <TextField label="重設前幾小時提醒（0–168）" inputMode="decimal" value={numbers.leadHours} isDisabled={disabled} onChange={leadHours => setNumbers({ ...numbers, leadHours })}/>
     {error && <p className="mobile-error" role="alert">{error}</p>}
-    <button className="btn primary" disabled={disabled} type="submit">儲存額度提醒</button>
+    <Button variant="primary" disabled={disabled} type="submit">儲存額度提醒</Button>
   </form>
 }

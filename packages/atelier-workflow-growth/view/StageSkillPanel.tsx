@@ -1,3 +1,5 @@
+import { EmptyState } from '../../../view-ui/Layout'
+import { Pressable } from '../../../view-ui/Controls'
 import { useState } from 'react'
 import { WandSparkles } from 'lucide-react'
 import type { WorkflowGrowthDetail } from './types'
@@ -64,7 +66,7 @@ export function StageSkillPanel({
           ))}
         </>
       ) : (
-        <p className="skill-note">尚無評分。完成步驟後會留下可追溯紀錄。</p>
+        <EmptyState className="skill-note">尚無評分。完成步驟後會留下可追溯紀錄。</EmptyState>
       )}
       <TextField
         label="每次步驟的介入預算"
@@ -73,7 +75,7 @@ export function StageSkillPanel({
         onChange={setBudget}
         description="注意力以人類決策與表單介入次數代理，非分鐘；只影響之後的評分。"
       />
-      <button
+      <Pressable
         className="wf-retry-btn"
         disabled={action.busy}
         onClick={() =>
@@ -84,11 +86,11 @@ export function StageSkillPanel({
         }
       >
         儲存預算
-      </button>
+      </Pressable>
       {action.error && <p role="alert">{action.error}</p>}
-      <button className="wf-retry-btn" disabled={!canOptimize} onClick={() => onOptimize(nodeId)}>
+      <Pressable className="wf-retry-btn" disabled={!canOptimize} onClick={() => onOptimize(nodeId)}>
         <WandSparkles size={15} aria-hidden="true" /> 優化此步驟
-      </button>
+      </Pressable>
     </section>
   )
 }

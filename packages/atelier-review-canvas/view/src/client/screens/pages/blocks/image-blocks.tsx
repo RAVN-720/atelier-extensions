@@ -1,3 +1,5 @@
+import { Pressable, Button } from '../../../../../../../../view-ui/Controls'
+import { List, ListItem } from '../../../../../../../../view-ui/Layout'
 import { useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
 import { ChevronsLeftRight, Columns2, Maximize2, SplitSquareHorizontal } from 'lucide-react'
 import type { BlockOf, Img } from '../../../../shared/page-blocks'
@@ -17,7 +19,7 @@ function Picture({ img, size = 'preview', natural = true, zoom }: { img: Img; si
   const name = img.caption ?? img.label ?? ''
   const content = src ? <img src={src} alt={name} draggable={false}/> : img.image && !failed ? <LoadingSkeleton compact label={name || '圖片'}/> : null
   return zoom && img.image
-    ? <button type="button" className="bk-picture bk-picture-zoom" style={ratio ? { aspectRatio: ratio } : undefined} aria-label={`放大看${name ? `：${name}` : '圖片'}`} onClick={zoom}>{content}</button>
+    ? <Pressable type="button" className="bk-picture bk-picture-zoom" style={ratio ? { aspectRatio: ratio } : undefined} aria-label={`放大看${name ? `：${name}` : '圖片'}`} onClick={zoom}>{content}</Pressable>
     : <span className="bk-picture" style={ratio ? { aspectRatio: ratio } : undefined}>{content}</span>
 }
 /** Opens these pictures of the block full size, starting at `at`. */
@@ -28,10 +30,10 @@ function useZoom(title: string, images: readonly Img[]) {
 
 export function GalleryBlock({ block }: { block: BlockOf<'gallery'> }) {
   const images = block.images.slice(0, 24), zoom = useZoom('圖片', images)
-  return <ul className="bk-gallery">{images.map((img, index) => <li key={index}><figure>
+  return <List className="bk-gallery">{images.map((img, index) => <ListItem key={index}><figure>
     <Picture img={img} natural={false} zoom={zoom(index)}/>
     {(img.caption ?? img.label) && <figcaption>{img.caption ?? img.label}</figcaption>}
-  </figure></li>)}</ul>
+  </figure></ListItem>)}</List>
 }
 
 /**
@@ -65,8 +67,8 @@ export function CompareBlock({ block }: { block: BlockOf<'compare'> }) {
   const zoom = useZoom(`${before} / ${after}`, pair)
   return <figure className="bk-compare" data-mode={mode}>
     <div className="bk-compare-modes" role="group" aria-label="對照方式">
-      <button type="button" className="btn bk-small-btn" aria-pressed={mode === 'slider'} onClick={() => setMode('slider')}><SplitSquareHorizontal size={15} aria-hidden="true"/>拖曳對照</button>
-      <button type="button" className="btn bk-small-btn" aria-pressed={mode === 'side'} onClick={() => setMode('side')}><Columns2 size={15} aria-hidden="true"/>並排</button>
+      <Button type="button" className="bk-small-btn" aria-pressed={mode === 'slider'} onClick={() => setMode('slider')}><SplitSquareHorizontal size={15} aria-hidden="true"/>拖曳對照</Button>
+      <Button type="button" className="bk-small-btn" aria-pressed={mode === 'side'} onClick={() => setMode('side')}><Columns2 size={15} aria-hidden="true"/>並排</Button>
     </div>
     {mode === 'side' ? <div className="bk-compare-side">
       {pair.map((img, index) => <figure key={index}><Picture img={img} size="full" zoom={zoom(index)}/><figcaption>{img.label}</figcaption></figure>)}
@@ -78,7 +80,7 @@ export function CompareBlock({ block }: { block: BlockOf<'compare'> }) {
       <span className="bk-compare-line" aria-hidden="true"/>
       <span className="bk-compare-handle" role="slider" tabIndex={0} aria-label={`${before}與${after}的分界`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(at)}
         aria-valuetext={`${before} ${Math.round(at)}%`} onKeyDown={key}><ChevronsLeftRight size={20} aria-hidden="true"/></span>
-      {block.before.image && <button type="button" className="bk-compare-zoom" aria-label="放大看" title="放大看" onPointerDown={event => event.stopPropagation()} onClick={zoom(at >= 50 ? 0 : 1)}><Maximize2 size={16} aria-hidden="true"/></button>}
+      {block.before.image && <Pressable type="button" className="bk-compare-zoom" aria-label="放大看" title="放大看" onPointerDown={event => event.stopPropagation()} onClick={zoom(at >= 50 ? 0 : 1)}><Maximize2 size={16} aria-hidden="true"/></Pressable>}
     </div>}
     {(block.before.caption || block.after.caption) && <figcaption>{[block.before.caption, block.after.caption].filter(Boolean).join(' → ')}</figcaption>}
   </figure>
@@ -94,8 +96,8 @@ export function AnnotatedBlock({ block }: { block: BlockOf<'annotated'> }) {
       {pins.map((pin, index) => <span key={index} className="bk-pin" data-tone={pin.tone} aria-hidden="true"
         style={{ left: `${Math.max(0, Math.min(1, pin.x)) * 100}%`, top: `${Math.max(0, Math.min(1, pin.y)) * 100}%` }}>{index + 1}</span>)}
     </div>
-    <ol className="bk-pin-legend">{pins.map((pin, index) => <li key={index} data-tone={pin.tone}><span className="bk-pin" data-tone={pin.tone} aria-hidden="true">{index + 1}</span>
-      <span>{pin.tone === 'warning' && <span className={HIDDEN}>注意：</span>}{pin.text}</span></li>)}</ol>
+    <List ordered className="bk-pin-legend">{pins.map((pin, index) => <ListItem key={index} data-tone={pin.tone}><span className="bk-pin" data-tone={pin.tone} aria-hidden="true">{index + 1}</span>
+      <span>{pin.tone === 'warning' && <span className={HIDDEN}>注意：</span>}{pin.text}</span></ListItem>)}</List>
     {block.image.caption && <figcaption>{block.image.caption}</figcaption>}
   </figure>
 }

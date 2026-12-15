@@ -2,4 +2,4 @@ html,body,#root { margin:0; height:var(--team-height,100vh); overflow:hidden }
 #root { display:flex; flex-direction:column }
 .team-warning { padding:10px 16px; color:var(--atelier-fg,inherit); font-size:14px }
 .team-warning button { cursor:pointer; color:inherit; background:transparent; border:0; text-decoration:underline }
-.team-first { margin:20px; height:330px; opacity:.08; background:repeating-linear-gradient(currentColor 0 24px,transparent 24px 48px); border-radius:8px }
+.team-first { box-sizing: border-box; padding: 20px; }

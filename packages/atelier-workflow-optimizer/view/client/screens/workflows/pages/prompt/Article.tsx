@@ -1,3 +1,4 @@
+import { List, ListItem } from '../../../../../../../../view-ui/Layout'
 import { forwardRef, Fragment, memo, type CSSProperties, type FocusEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import { placeKey, placeOf, type Place } from './align'
 import type { PromptView } from '../../../../../shared/contracts/workflow-prompts'
@@ -134,10 +135,10 @@ export const Article = memo(forwardRef<HTMLElement, ArticleProps>(function Artic
     })}</div>
     if (!('items' in block)) return raw(block)
     const key = `block:${block.items[0]}`
-    if (block.type === 'ul') return <ul key={key}>{block.items.map((index, at) => {
+    if (block.type === 'ul') return <List key={key}>{block.items.map((index, at) => {
       const { attributes, body } = sentence(index), { depth, number } = block.marks[at]
-      return <Fragment key={index}><li {...attributes} data-depth={depth || undefined} data-number={number ?? undefined} data-hard={flag(block.hard[at])}>{body}</li>{added(index).map((row, order) => <li key={order} data-depth={depth || undefined}>{row}</li>)}</Fragment>
-    })}</ul>
+      return <Fragment key={index}><ListItem {...attributes} data-depth={depth || undefined} data-number={number ?? undefined} data-hard={flag(block.hard[at])}>{body}</ListItem>{added(index).map((row, order) => <ListItem key={order} data-depth={depth || undefined}>{row}</ListItem>)}</Fragment>
+    })}</List>
     return <p key={key} data-quote={flag(block.type === 'quote')} data-hard={flag(block.hard)}>{block.items.map((index, at) => {
       const { attributes, body } = sentence(index)
       return <Fragment key={index}>{at > 0 && (block.breaks[at] ? '\n' : !isCjk(sentenceText(view, index - 1, language)) ? ' ' : '')}<span className="pe-sentence" {...attributes}>{body}</span>{added(index).map((row, order) => <Fragment key={order}> {row}</Fragment>)}</Fragment>

@@ -1,3 +1,4 @@
+import { List, ListItem } from '../../../../../../view-ui/Layout'
 import { useEffect, useRef } from 'react'
 import type { OwnerSummary } from '../../shared/contracts/owners'
 import { OwnerAvatar } from './OwnerAuthor'
@@ -11,8 +12,8 @@ export function MentionPicker({ id, matches, active, onHighlight, onChoose }: {
 }) {
   const list = useRef<HTMLUListElement>(null)
   useEffect(() => { list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: 'nearest' }) }, [active])
-  return <ul ref={list} id={id} className="owner-mention-picker" role="listbox" aria-label="提及 owner">
-    {matches.map((owner, index) => <li
+  return <List ref={list} id={id} className="owner-mention-picker" role="listbox" aria-label="提及 owner">
+    {matches.map((owner, index) => <ListItem
       key={owner.id}
       id={mentionOptionId(id, index)}
       role="option"
@@ -26,6 +27,6 @@ export function MentionPicker({ id, matches, active, onHighlight, onChoose }: {
       <OwnerAvatar owner={owner} size={24}/>
       <span className="owner-mention-name">{owner.name}</span>
       <span className="owner-mention-handle">@{owner.handle}</span>
-    </li>)}
-  </ul>
+    </ListItem>)}
+  </List>
 }

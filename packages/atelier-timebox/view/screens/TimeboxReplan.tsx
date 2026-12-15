@@ -1,3 +1,4 @@
+import { Pressable } from '../../../../view-ui/Controls'
 import type { ReactNode } from 'react'
 import { ArrowRight, Calendar } from 'lucide-react'
 import type { DayBlock, DayPlan, ReplanChange, ReplanProposal } from '../../src/shared/contracts/timebox'
@@ -57,8 +58,8 @@ export function TimeboxReplan({ client, proposal, plan, at, commands, flow, head
     </div>}
     <div className="tb-footer">
       <CommandError error={commands.error}/>
-      <button type="button" className="tb-button" data-primary data-block aria-disabled={Boolean(commands.busy) || undefined} onClick={() => void apply()}>{applying ? '正在套用…' : '套用'}</button>
-      <button type="button" className="tb-button" data-quiet data-block aria-disabled={Boolean(commands.busy) || undefined} onClick={() => { if (!commands.busy) void flow.discard('main') }}>不要改</button>
+      <Pressable type="button" className="tb-button" data-primary data-block aria-disabled={Boolean(commands.busy) || undefined} onClick={() => void apply()}>{applying ? '正在套用…' : '套用'}</Pressable>
+      <Pressable type="button" className="tb-button" data-quiet data-block aria-disabled={Boolean(commands.busy) || undefined} onClick={() => { if (!commands.busy) void flow.discard('main') }}>不要改</Pressable>
       <p className="tb-hint">{synced ? '套用後同步到 Google 行事曆' : '套用後才會改今天的時間'}</p>
     </div>
   </section>

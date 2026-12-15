@@ -1,3 +1,4 @@
+import { Pressable } from '../../../view-ui/Controls'
 import { useEffect, useRef, useState } from 'react'
 import type { BudgetSnapshot, QuotaSprintMode, QuotaSprintProvider } from '../src/shared/contracts/system'
 import { quotaSprintProvider } from '../src/shared/quota'
@@ -33,9 +34,9 @@ export function QuotaSprintControls({ snapshot, scope, provider, onChange }: {
       return <section key={selected} className="quota-sprint-provider" aria-label={`${name} 衝刺模式`}>
         <h2>{name} 衝刺模式</h2>
         <div className="quota-sprint-choices" role="group" aria-label={`${name} 衝刺模式選擇`}>
-          {([['auto', '自動'], ['on', '開啟'], ['off', '關閉']] as const).map(([mode, label]) => <button key={mode}
+          {([['auto', '自動'], ['on', '開啟'], ['off', '關閉']] as const).map(([mode, label]) => <Pressable key={mode}
             className={`btn ${current === mode ? 'primary' : ''}`} aria-pressed={current === mode}
-            disabled={busy} onClick={() => void choose(mode, selected)}>{label}</button>)}
+            disabled={busy} onClick={() => void choose(mode, selected)}>{label}</Pressable>)}
         </div>
         <div className="quota-sprint-status" aria-live="polite">{providers.map(account => <p key={account.id}>{quotaSprintLabel(account)}</p>)}</div>
       </section>

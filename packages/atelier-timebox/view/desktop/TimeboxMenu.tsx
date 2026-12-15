@@ -1,4 +1,6 @@
-import { useEffect, useLayoutEffect, useRef, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
+import { Pressable } from '../../../../view-ui/Controls'
+import { Popover } from '../../../../view-ui/Overlay'
+import type { ReactNode, RefObject } from 'react'
 import { AlarmClock, Check, Flag } from 'lucide-react'
 import type { DayBlock, ItemComplexity, ItemPriority } from '../../src/shared/contracts/timebox'
 import { COMPLEXITY_LABEL, PRIORITY_LABEL, deadlineLabel } from '../client/timebox-edit'
@@ -46,46 +48,13 @@ export interface ChoiceItem {
   disabled?: boolean
 }
 
-const ITEMS = '[role^="menuitem"]'
-
 /** A small menu of radio choices: arrow keys, Home/End, Enter, Esc (focus back to the trigger), closes on an outside click or Tab.
  * It renders inside the day panel, so the panel's hit rect covers it. */
 export function ChoiceMenu({ label, items, trigger, onClose, align = 'start' }: {
   label: string; items: ChoiceItem[]; trigger: RefObject<HTMLElement | null>; onClose: (refocus: boolean) => void; align?: 'start' | 'end'
 }) {
-  const menu = useRef<HTMLDivElement>(null)
-  const closeRef = useRef(onClose); closeRef.current = onClose
-  useLayoutEffect(() => {
-    const rows = [...menu.current?.querySelectorAll<HTMLElement>(ITEMS) ?? []]
-    ;(rows.find(row => row.getAttribute('aria-checked') === 'true') ?? rows.find(row => row.getAttribute('aria-disabled') !== 'true') ?? rows[0])?.focus({ preventScroll: true })
-  }, [])
-  useEffect(() => {
-    const outside = (event: PointerEvent) => {
-      const target = event.target as Node | null
-      if (!target || menu.current?.contains(target) || trigger.current?.contains(target)) return
-      // A field's own popover (a date picker) lives outside the menu.
-      if (target instanceof Element && target.closest('.react-aria-Popover, [data-rac][role="dialog"]')) return
-      closeRef.current(false)
-    }
-    document.addEventListener('pointerdown', outside, true)
-    return () => document.removeEventListener('pointerdown', outside, true)
-  }, [trigger])
   const choose = (item: ChoiceItem) => { if (item.disabled) return; item.onSelect(); if (!item.keepOpen) onClose(true) }
-  const keyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.nativeEvent.isComposing) return
-    const inField = (event.target as Element).closest('.atelier-field')
-    if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); onClose(true); return }
-    if (event.key === 'Tab') { onClose(false); return }
-    if (inField) return
-    const rows = [...menu.current?.querySelectorAll<HTMLElement>(ITEMS) ?? []]
-    const index = rows.indexOf(document.activeElement as HTMLElement)
-    const move = (next: number) => { event.preventDefault(); rows[(next + rows.length) % rows.length]?.focus() }
-    if (event.key === 'ArrowDown') move(index + 1)
-    else if (event.key === 'ArrowUp') move(index < 0 ? rows.length - 1 : index - 1)
-    else if (event.key === 'Home') move(0)
-    else if (event.key === 'End') move(rows.length - 1)
-  }
-  return <div ref={menu} role="menu" aria-label={label} className="tbh-menu" data-align={align} onKeyDown={keyDown}>
+  return <Popover role="menu" label={label} trigger={trigger} onClose={onClose} className="tbh-menu" align={align}>
     {items.map(item => {
       const content = <>
         {item.icon && <span className="tbh-menu-icon">{item.icon}</span>}
@@ -94,7 +63,7 @@ export function ChoiceMenu({ label, items, trigger, onClose, align = 'start' }: 
         <span className="tbh-menu-check">{item.checked && <Check size={16} strokeWidth={2.4} aria-hidden="true"/>}</span>
       </>
       if (!item.field) {
-        return <button key={item.key} type="button" role="menuitemradio" aria-checked={item.checked} aria-label={item.name} aria-disabled={item.disabled || undefined} tabIndex={-1} className="tbh-menu-item" onClick={() => choose(item)}>{content}</button>
+        return <Pressable key={item.key} type="button" role="menuitemradio" aria-checked={item.checked} aria-label={item.name} aria-disabled={item.disabled || undefined} tabIndex={-1} className="tbh-menu-item" onClick={() => choose(item)}>{content}</Pressable>
       }
       // A row with its own control: the row chooses; the control keeps its clicks and keys, and Enter in it closes the menu.
       return <div key={item.key} role="menuitemradio" aria-checked={item.checked} aria-label={item.name} tabIndex={-1} className="tbh-menu-item" data-field
@@ -105,5 +74,5 @@ export function ChoiceMenu({ label, items, trigger, onClose, align = 'start' }: 
           event.preventDefault(); choose(item)
         }}>{content}</div>
     })}
-  </div>
+  </Popover>
 }

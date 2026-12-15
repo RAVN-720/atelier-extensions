@@ -1,4 +1,8 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { Pressable, Checkbox, Button } from '../../../view-ui/Controls'
+import { Drawer, Popover, Tooltip } from '../../../view-ui/Overlay'
+import { LoadingSkeleton } from '../../../view-ui/LoadingSkeleton'
+import { EmptyState, List as ViewList, ListItem, PageHeader } from '../../../view-ui/Layout'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode } from 'react'
 import {
   ArrowDownUp, CalendarDays, Check, ChevronDown, ChevronRight, ChevronsLeft, ChevronsRight, Circle, CircleCheckBig, Diamond, Ellipsis, ExternalLink, Eye, EyeOff, Layers,
   List, ListFilter, Lock, MessageSquare, Pause, Play, TriangleAlert, UserRound, X
@@ -234,40 +238,14 @@ function useWidth<T extends HTMLElement>() {
   return { ref, width }
 }
 
-/** A popover in the page itself (so the panel's hit rect covers it): closes on an outside press, Escape (focus back to the trigger) and Tab out. */
-function Popover({ label, trigger, onClose, align = 'start', role = 'dialog', children, className, style }: {
-  label: string; trigger: React.RefObject<HTMLElement | null>; onClose: (refocus: boolean) => void; align?: 'start' | 'end'; role?: 'dialog' | 'menu'; children: ReactNode; className?: string
-  /** A context menu sits at the pointer instead of under its trigger. */
-  style?: CSSProperties
-}) {
-  const box = useRef<HTMLDivElement>(null)
-  const close = useRef(onClose); close.current = onClose
-  useLayoutEffect(() => { box.current?.querySelector<HTMLElement>('[aria-checked="true"], button:not(:disabled), [role^="menuitem"]:not(:disabled)')?.focus({ preventScroll: true }) }, [])
-  useEffect(() => {
-    const outside = (event: PointerEvent) => {
-      const target = event.target as Node | null
-      if (target && !box.current?.contains(target) && !trigger.current?.contains(target)) close.current(false)
-    }
-    document.addEventListener('pointerdown', outside, true)
-    return () => document.removeEventListener('pointerdown', outside, true)
-  }, [trigger])
-  return <div ref={box} role={role} aria-label={label} className={`atelier-popover projects-popover${className ? ` ${className}` : ''}`} data-align={align} style={style}
-    onContextMenu={event => event.preventDefault()}
-    onKeyDown={event => {
-      if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); onClose(true) }
-      else if (event.key === 'Tab' && role === 'menu') onClose(false)
-      else if (role === 'menu' && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
-        const rows = [...box.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]:not(:disabled)') ?? []]
-        const index = rows.indexOf(document.activeElement as HTMLElement)
-        event.preventDefault(); rows[(index + (event.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length]?.focus()
-      }
-    }}>{children}</div>
+function ProjectPopover({ className, ...props }: ComponentProps<typeof Popover>) {
+  return <Popover {...props} className={`atelier-popover projects-popover${className ? ` ${className}` : ''}`} onContextMenu={event => event.preventDefault()}/>
 }
 
 function MenuItem({ checked, onSelect, children, kind = 'radio', disabled }: { checked: boolean; onSelect: () => void; children: ReactNode; kind?: 'radio' | 'checkbox' | 'plain'; disabled?: boolean }) {
-  return <button type="button" role={kind === 'plain' ? 'menuitem' : kind === 'radio' ? 'menuitemradio' : 'menuitemcheckbox'} aria-checked={kind === 'plain' ? undefined : checked} tabIndex={-1} className="projects-menu-item" disabled={disabled} onClick={onSelect}>
+  return <Pressable type="button" role={kind === 'plain' ? 'menuitem' : kind === 'radio' ? 'menuitemradio' : 'menuitemcheckbox'} aria-checked={kind === 'plain' ? undefined : checked} tabIndex={-1} className="projects-menu-item" disabled={disabled} onClick={onSelect}>
     <span>{children}</span>{kind !== 'plain' && <span className="projects-menu-check">{checked && <Check size={15} strokeWidth={2.4} aria-hidden="true"/>}</span>}
-  </button>
+  </Pressable>
 }
 
 function ProgressRing({ value, size = 22 }: { value: number; size?: number }) {
@@ -338,10 +316,10 @@ function Pill({ pill, expanded, open, described, onToggle, onOpen, onOpenFull, o
     style={{ '--fill': percent(fill), '--progress': percent(task.progress) } as CSSProperties}
     onPointerEnter={event => onTip(task, event.currentTarget)} onPointerLeave={() => onTip(null)} onPointerDown={() => onTip(null)}>
     <span className="projects-pill-bar" aria-hidden="true">{fill > 0 && <span className="projects-pill-fill"/>}</span>
-    {parent && onToggle && <button type="button" className="projects-pill-toggle" aria-expanded={expanded} aria-label={`${expanded ? '收合' : '展開'}「${task.title}」的子任務`} onClick={onToggle}>
+    {parent && onToggle && <Pressable type="button" className="projects-pill-toggle" aria-expanded={expanded} aria-label={`${expanded ? '收合' : '展開'}「${task.title}」的子任務`} onClick={onToggle}>
       {expanded ? <ChevronDown size={15} strokeWidth={2.4} aria-hidden="true"/> : <ChevronRight size={15} strokeWidth={2.4} aria-hidden="true"/>}
-    </button>}
-    <button type="button" className="projects-pill-main" aria-describedby={described ? TASK_CARD_ID : undefined}
+    </Pressable>}
+    <Pressable type="button" className="projects-pill-main" aria-describedby={described ? TASK_CARD_ID : undefined}
       aria-label={`${name}，${STATUS_LABEL[task.status]}，${percent(task.progress)}`} aria-current={open || undefined} onClick={onOpen}
       onFocus={event => { if (focusVisible(event.currentTarget)) onTip(task, event.currentTarget.parentElement, true) }} onBlur={() => onTip(null)}>
       {parent
@@ -351,12 +329,12 @@ function Pill({ pill, expanded, open, described, onToggle, onOpen, onOpenFull, o
             <span className="projects-pill-title">{task.title}</span>
             {label !== 'minimal' && showsPercent(task) && <span className="projects-pill-pct">{percent(task.progress)}</span>}
           </span>}
-    </button>
+    </Pressable>
     {parent && <span className="projects-pill-line" aria-hidden="true"><span/></span>}
     {task.unread && <span className="projects-pill-dot" role="img" aria-label="有新進度"/>}
     <span className="projects-pill-actions">
-      <button type="button" className="projects-pill-action" aria-label={`在完整頁面開啟「${task.title}」`} title="在完整頁面開啟" onClick={onOpenFull}><ExternalLink size={12} strokeWidth={2.2} aria-hidden="true"/></button>
-      <button type="button" className="projects-pill-action" aria-haspopup="menu" aria-label={`「${task.title}」的更多操作`} title="更多" onClick={event => onMenu(event.currentTarget)}><Ellipsis size={13} strokeWidth={2.4} aria-hidden="true"/></button>
+      <Pressable type="button" className="projects-pill-action" aria-label={`在完整頁面開啟「${task.title}」`} title="在完整頁面開啟" onClick={onOpenFull}><ExternalLink size={12} strokeWidth={2.2} aria-hidden="true"/></Pressable>
+      <Pressable type="button" className="projects-pill-action" aria-haspopup="menu" aria-label={`「${task.title}」的更多操作`} title="更多" onClick={event => onMenu(event.currentTarget)}><Ellipsis size={13} strokeWidth={2.4} aria-hidden="true"/></Pressable>
     </span>
   </div>
 }
@@ -398,17 +376,17 @@ function ProjectLabel({ entry, shownCount, folded, mode, focused, stats, tipId, 
   const count = pending > 0 ? `，${pending} 項待處理` : ''
   return <div className="projects-block-label">
     {canFold
-      ? <button type="button" className="projects-logo" aria-expanded={!folded} aria-label={`${folded ? '展開' : '收合'}「${project.name}」${count}`}
+      ? <Pressable type="button" className="projects-logo" aria-expanded={!folded} aria-label={`${folded ? '展開' : '收合'}「${project.name}」${count}`}
           onClick={() => handlers.onFold(project.id)} onContextMenu={context} onKeyDown={keys} {...tip}>
           {icon}<span className="projects-logo-fold" aria-hidden="true">{folded ? <ChevronRight size={16} strokeWidth={2.4}/> : <ChevronDown size={16} strokeWidth={2.4}/>}</span>
           {pending > 0 && <CornerCount count={pending}/>}
-        </button>
+        </Pressable>
       : <span className="projects-logo" role="img" aria-label={`${project.name}${count}`} tabIndex={mode === 'collapsed' ? 0 : undefined} onContextMenu={context} onKeyDown={keys} {...tip}>
           {icon}{pending > 0 && <CornerCount count={pending}/>}
         </span>}
     {mode !== 'collapsed' && <span className="projects-block-text">
-      <button type="button" className="projects-block-name" aria-pressed={focused} title={`${project.name} · ${focused ? '顯示全部專案' : '只顯示此專案'}`}
-        onClick={() => handlers.onFocusProject(project.id)} onContextMenu={context} onKeyDown={keys}>{project.name}</button>
+      <Pressable type="button" className="projects-block-name" aria-pressed={focused} title={`${project.name} · ${focused ? '顯示全部專案' : '只顯示此專案'}`}
+        onClick={() => handlers.onFocusProject(project.id)} onContextMenu={context} onKeyDown={keys}>{project.name}</Pressable>
       <span className="projects-block-meta">
         {mode === 'expanded'
           ? <><span className="projects-block-progress" aria-label={`進度 ${percent(progress)}`}><ProgressRing value={progress} size={14}/>{percent(progress)}</span><span className="projects-block-count">{shownCount} 項</span></>
@@ -491,7 +469,7 @@ function Chart({ projects, range, now, dayPx, labelW, mode, density, folded, exp
           <ProjectLabel entry={entry} shownCount={leafTasks(tasks).length} folded={isFolded} mode={mode} focused={focused === project.id}
             stats={stats.get(project.id) ?? NO_STATS} tipId={tipId} handlers={handlers}/>
           <div className="projects-track" role="list">
-            {!isFolded && !tasks.length && <p className="projects-track-empty">沒有符合的任務</p>}
+            {!isFolded && !tasks.length && <EmptyState className="projects-track-empty">沒有符合的任務</EmptyState>}
             {trees([...pills, ...dots]).map(({ parent, last }) => <span key={`tree:${parent.id}`} className="projects-tree" aria-hidden="true"
               style={{ left: parent.left + TREE_X, top: `calc(var(--block-pad) + ${rowsDown(parent.row)} + var(--pill-h))`, height: `calc(${rowsDown(last - parent.row)} - var(--pill-h) / 2)` }}/>)}
             {pills.map(pill => <div key={pill.task.id} role="listitem" className="projects-slot" data-child={pill.parent ? true : undefined}
@@ -528,13 +506,13 @@ function Dots({ row, openTaskId, cardTaskId, onOpen, onTip }: {
 }) {
   return <div role="listitem" className="projects-dots" data-child
     style={{ left: row.left, top: `calc(var(--block-pad) + ${rowsDown(row.row)})`, width: row.reach, '--branch': branch(row) } as CSSProperties}>
-    {row.dots.map(({ task, at }) => <button key={task.id} type="button" className="projects-dot" data-status={task.status} data-open={task.id === openTaskId || undefined}
+    {row.dots.map(({ task, at }) => <Pressable key={task.id} type="button" className="projects-dot" data-status={task.status} data-open={task.id === openTaskId || undefined}
       style={{ left: at - row.left }} aria-label={`${task.title}，${STATUS_LABEL[task.status]}，${percent(task.progress)}${task.unread ? '，有新進度' : ''}`} aria-current={task.id === openTaskId || undefined}
       aria-describedby={task.id === cardTaskId ? TASK_CARD_ID : undefined} onClick={() => onOpen(task.id)}
       onPointerEnter={event => onTip(task, event.currentTarget, true)} onPointerLeave={() => onTip(null)} onPointerDown={() => onTip(null)}
       onFocus={event => { if (focusVisible(event.currentTarget)) onTip(task, event.currentTarget, true) }} onBlur={() => onTip(null)}>
       {task.unread && <span className="projects-dot-unread" aria-hidden="true"/>}
-    </button>)}
+    </Pressable>)}
   </div>
 }
 
@@ -547,7 +525,7 @@ function HiddenTray({ entries, width, mode, onShow, onContext, onManage }: {
   onShow: (id: string) => void; onContext: LabelHandlers['onContext']; onManage: () => void
 }) {
   if (mode === 'collapsed') return <div className="projects-tray" role="group" aria-label="已隱藏的專案">
-    <button type="button" className="projects-tray-count" aria-label={`已隱藏 ${entries.length} 個專案`} title="已隱藏的專案" onClick={onManage}><EyeOff size={15} aria-hidden="true"/>{entries.length}</button>
+    <Pressable type="button" className="projects-tray-count" aria-label={`已隱藏 ${entries.length} 個專案`} title="已隱藏的專案" onClick={onManage}><EyeOff size={15} aria-hidden="true"/>{entries.length}</Pressable>
   </div>
   // Padding 10 each side, the EyeOff mark 16 + gap 6, then 24px logos 6 apart.
   const fit = Math.max(1, Math.floor((width - 20 - 22 + 6) / 30))
@@ -555,12 +533,12 @@ function HiddenTray({ entries, width, mode, onShow, onContext, onManage }: {
   const shown = overflow ? entries.slice(0, fit - 1) : entries
   return <div className="projects-tray" role="group" aria-label="已隱藏的專案">
     <EyeOff className="projects-tray-mark" size={16} aria-hidden="true"/>
-    {shown.map(({ project }) => <button key={project.id} type="button" className="projects-tray-logo" aria-label={`顯示「${project.name}」`} title={`顯示「${project.name}」`}
+    {shown.map(({ project }) => <Pressable key={project.id} type="button" className="projects-tray-logo" aria-label={`顯示「${project.name}」`} title={`顯示「${project.name}」`}
       onClick={() => onShow(project.id)} onContextMenu={event => { event.preventDefault(); onContext(project.id, event.currentTarget, { x: event.clientX, y: event.clientY }) }}
       onKeyDown={contextKeys(element => onContext(project.id, element))}>
       <ProjectIcon project={project} size={24}/>
-    </button>)}
-    {overflow && <button type="button" className="projects-tray-more" aria-label={`另有 ${entries.length - shown.length} 個隱藏的專案`} onClick={onManage}>+{entries.length - shown.length}</button>}
+    </Pressable>)}
+    {overflow && <Pressable type="button" className="projects-tray-more" aria-label={`另有 ${entries.length - shown.length} 個隱藏的專案`} onClick={onManage}>+{entries.length - shown.length}</Pressable>}
   </div>
 }
 
@@ -588,8 +566,8 @@ function Digest({ projects }: { projects: TimelineProject[] }) {
   const total = projects.reduce((sum, project) => sum + leafTasks(project.tasks).length, 0)
   return <div className="projects-digest">
     <p className="projects-digest-lead">{projects.length} 個專案、{total} 項任務：</p>
-    <ul aria-label="任務狀態摘要">
-    {DIGEST.filter(row => row.key !== 'waiting' || digest.waiting.length > 0).map(({ key, label, status }) => <li key={key} className="projects-digest-row" data-status={status}>
+    <ViewList aria-label="任務狀態摘要">
+    {DIGEST.filter(row => row.key !== 'waiting' || digest.waiting.length > 0).map(({ key, label, status }) => <ListItem key={key} className="projects-digest-row" data-status={status}>
       <span className="projects-pill-icon"><StatusGlyph status={status} size={11}/></span>
       <div className="projects-digest-text">
         <strong>{label}<span className="projects-digest-count">（{digest[key].length}）</span></strong>
@@ -597,13 +575,13 @@ function Digest({ projects }: { projects: TimelineProject[] }) {
           {digest[key].slice(0, 3).map(task => task.title).join('、')}{digest[key].length > 3 && `，還有 ${digest[key].length - 3} 項`}
         </p>}
       </div>
-    </li>)}
-    </ul>
+    </ListItem>)}
+    </ViewList>
   </div>
 }
 
 function CloseButton({ label, onClose }: { label: string; onClose: () => void }) {
-  return <button type="button" className="projects-side-close" aria-label={label} title="關閉" onClick={onClose}><X size={18} aria-hidden="true"/></button>
+  return <Pressable type="button" className="projects-side-close" aria-label={label} title="關閉" onClick={onClose}><X size={18} aria-hidden="true"/></Pressable>
 }
 
 function TaskList({ tasks, projects, openTask, covered, cardTaskId, onOpen, onClose, onTip }: {
@@ -612,31 +590,31 @@ function TaskList({ tasks, projects, openTask, covered, cardTaskId, onOpen, onCl
   projects: TimelineProject[]
   openTask: string | null; covered: boolean; cardTaskId: string | null; onOpen: (id: string) => void; onClose: () => void; onTip: TaskTip
 }) {
-  return <aside className="projects-list projects-side-panel" aria-label="任務清單" hidden={covered}>
-    <header className="projects-side-head"><h2>任務清單</h2><CloseButton label="關閉任務清單" onClose={onClose}/></header>
+  return <Drawer as="aside" className="projects-list projects-side-panel" aria-label="任務清單" hidden={covered}>
+    <PageHeader className="projects-side-head"><h2>任務清單</h2><CloseButton label="關閉任務清單" onClose={onClose}/></PageHeader>
     <Digest projects={projects}/>
-    {!tasks.length ? <p className="projects-list-empty">沒有符合的任務</p>
-    : <ul onScroll={() => onTip(null)}>{tasks.map(task => <li key={task.id} data-status={task.status}>
-      <button type="button" aria-current={task.id === openTask || undefined} aria-describedby={task.id === cardTaskId ? TASK_CARD_ID : undefined} onClick={() => onOpen(task.id)}
+    {!tasks.length ? <EmptyState className="projects-list-empty">沒有符合的任務</EmptyState>
+    : <ViewList onScroll={() => onTip(null)}>{tasks.map(task => <ListItem key={task.id} data-status={task.status}>
+      <Pressable type="button" aria-current={task.id === openTask || undefined} aria-describedby={task.id === cardTaskId ? TASK_CARD_ID : undefined} onClick={() => onOpen(task.id)}
         onPointerEnter={event => onTip(task, event.currentTarget)} onPointerLeave={() => onTip(null)} onPointerDown={() => onTip(null)}
         onFocus={event => { if (focusVisible(event.currentTarget)) onTip(task, event.currentTarget, true) }} onBlur={() => onTip(null)}>
         <span className="projects-pill-icon"><StatusGlyph status={task.status} size={11}/></span>
         <span className="projects-list-title">{task.title}</span>{task.unread && <span className="projects-list-dot" role="img" aria-label="有新進度"/>}<span className="projects-list-pct">{percent(task.progress)}</span>
-      </button>
-    </li>)}</ul>}
-  </aside>
+      </Pressable>
+    </ListItem>)}</ViewList>}
+  </Drawer>
 }
 
 /** A task's full name and where it stands: the card a pill or a list row shows on hover or keyboard focus. */
 function TaskCard({ task, now, box }: { task: TimelineTask; now: number; box: React.RefObject<HTMLDivElement | null> }) {
-  return <div ref={box} id={TASK_CARD_ID} role="tooltip" className="projects-task-card" data-status={task.status}>
+  return <Tooltip ref={box} id={TASK_CARD_ID} className="projects-task-card" data-status={task.status}>
     <strong>{task.title}{task.children.length > 0 && <span className="projects-task-card-sub">（含 {task.children.length} 項子任務）</span>}</strong>
     <span className="projects-task-card-status">
       <span className="projects-pill-icon"><StatusGlyph status={task.status} size={11}/></span>{STATUS_LABEL[task.status]}<span className="projects-task-card-pct">{percent(task.progress)}</span>
     </span>
     <span className="projects-task-card-dates">{monthDay(task.start, now)} → {monthDay(task.end, now)}</span>
     {task.heldUntil != null && <span className="projects-task-card-dates">開始時間 {startAtLabel(task.heldUntil, now)}</span>}
-  </div>
+  </Tooltip>
 }
 
 /** The page's height when the host has not said: the host passes the room it has as `height`. */
@@ -1089,54 +1067,54 @@ export function ProjectsWorkbench({ host, state, now: fixedNow }: {
 
   const toolbar = <div className="projects-toolbar" role="toolbar" aria-label="專案工具列">
     <div className="projects-tool">
-      <button ref={triggers.projects} type="button" className="projects-icon-btn" aria-haspopup="dialog" aria-expanded={menu === 'projects'} data-active={hiddenEntries.length > 0 || undefined}
+      <Pressable ref={triggers.projects} type="button" className="projects-icon-btn" aria-haspopup="dialog" aria-expanded={menu === 'projects'} data-active={hiddenEntries.length > 0 || undefined}
         aria-label={`顯示的專案 ${chosen.length}/${timeline.length}`} title="顯示的專案" onClick={() => toggleMenu('projects')}>
         <Layers size={16} aria-hidden="true"/><span className="projects-tool-value">{chosen.length}/{timeline.length}</span>
-      </button>
-      {menu === 'projects' && <Popover label="選擇專案" trigger={triggers.projects} onClose={closeMenu} className="projects-picker">
-        <header><strong>選擇專案</strong><button type="button" className="projects-link" onClick={() => setHidden([])}>全選</button></header>
+      </Pressable>
+      {menu === 'projects' && <ProjectPopover label="選擇專案" trigger={triggers.projects} onClose={closeMenu} className="projects-picker">
+        <PageHeader><strong>選擇專案</strong><Pressable type="button" className="projects-link" onClick={() => setHidden([])}>全選</Pressable></PageHeader>
         <label className="projects-check">
-          <input type="checkbox" checked={hiddenEntries.length === 0} ref={element => { if (element) element.indeterminate = hiddenEntries.length > 0 && chosen.length > 0 }}
+          <Checkbox checked={hiddenEntries.length === 0} ref={element => { if (element) element.indeterminate = hiddenEntries.length > 0 && chosen.length > 0 }}
             onChange={event => setHidden(event.target.checked ? [] : allIds)}/>
           <span className="projects-check-icon"><Layers size={15} aria-hidden="true"/></span>全部
         </label>
         {timeline.map(({ project }) => <label key={project.id} className="projects-check">
-          <input type="checkbox" checked={!effectiveHidden.has(project.id)} onChange={() => effectiveHidden.has(project.id) ? showProject(project.id) : hideProject(project.id)}/>
+          <Checkbox checked={!effectiveHidden.has(project.id)} onChange={() => effectiveHidden.has(project.id) ? showProject(project.id) : hideProject(project.id)}/>
           <span className="projects-check-icon"><ProjectIcon project={project} size={15}/></span>{project.name}
         </label>)}
-      </Popover>}
+      </ProjectPopover>}
     </div>
     <div className="projects-tool">
-      <button ref={triggers.status} type="button" className="projects-icon-btn" aria-haspopup="dialog" aria-expanded={menu === 'status'} data-active={statuses.size > 0 || undefined}
+      <Pressable ref={triggers.status} type="button" className="projects-icon-btn" aria-haspopup="dialog" aria-expanded={menu === 'status'} data-active={statuses.size > 0 || undefined}
         aria-label={`狀態篩選${statuses.size ? `，${statuses.size} 項` : ''}`} title="狀態篩選" onClick={() => toggleMenu('status')}>
         <ListFilter size={16} aria-hidden="true"/>{statuses.size > 0 && <span className="projects-chip-count">{statuses.size}</span>}
-      </button>
-      {menu === 'status' && <Popover label="任務狀態篩選" trigger={triggers.status} onClose={closeMenu} className="projects-status-menu">
-        <header><strong>任務狀態篩選</strong><button type="button" className="projects-link" onClick={() => setStatuses(new Set())}>清除</button></header>
+      </Pressable>
+      {menu === 'status' && <ProjectPopover label="任務狀態篩選" trigger={triggers.status} onClose={closeMenu} className="projects-status-menu">
+        <PageHeader><strong>任務狀態篩選</strong><Pressable type="button" className="projects-link" onClick={() => setStatuses(new Set())}>清除</Pressable></PageHeader>
         <div className="projects-status-chips">
           {FILTERS.map(filter => {
             const on = filter.key === 'all' ? statuses.size === 0 : statuses.has(filter.key)
-            return <button key={filter.key} type="button" className="projects-status-chip" data-status={filter.key} aria-pressed={on}
+            return <Pressable key={filter.key} type="button" className="projects-status-chip" data-status={filter.key} aria-pressed={on}
               onClick={() => setStatuses(current => filter.key === 'all' ? new Set() : toggle(current, filter.key as StatusFilter))}>
               <span className="projects-pill-icon"><StatusGlyph status={filter.key === 'all' ? 'all' : filter.key} size={12}/></span>{filter.label}
-            </button>
+            </Pressable>
           })}
         </div>
-      </Popover>}
+      </ProjectPopover>}
     </div>
     <div className="projects-tool">
-      <button ref={triggers.sort} type="button" className="projects-icon-btn" aria-haspopup="menu" aria-expanded={menu === 'sort'} title="排序" aria-label="排序" onClick={() => toggleMenu('sort')}><ArrowDownUp size={16} aria-hidden="true"/></button>
-      {menu === 'sort' && <Popover role="menu" label="排序" trigger={triggers.sort} onClose={closeMenu}>
+      <Pressable ref={triggers.sort} type="button" className="projects-icon-btn" aria-haspopup="menu" aria-expanded={menu === 'sort'} title="排序" aria-label="排序" onClick={() => toggleMenu('sort')}><ArrowDownUp size={16} aria-hidden="true"/></Pressable>
+      {menu === 'sort' && <ProjectPopover role="menu" label="排序" trigger={triggers.sort} onClose={closeMenu}>
         {SORTS.map(option => <MenuItem key={option.key} checked={sort === option.key} onSelect={() => { setSort(option.key); closeMenu(true) }}>{option.label}</MenuItem>)}
-      </Popover>}
+      </ProjectPopover>}
     </div>
-    <button type="button" className="projects-icon-btn" aria-pressed={hideDone} title={hideDone ? '顯示已完成' : '隱藏已完成'} aria-label="隱藏已完成" onClick={() => setHideDone(on => !on)}><CircleCheckBig size={16} aria-hidden="true"/></button>
-    <button type="button" className="projects-icon-btn projects-attention" aria-pressed={attention} title="需處理：只列出輪到你、或有表單等你回答的任務" aria-label={`僅顯示需使用者處理，${waiting} 項`} onClick={() => setAttention(on => !on)}>
+    <Pressable type="button" className="projects-icon-btn" aria-pressed={hideDone} title={hideDone ? '顯示已完成' : '隱藏已完成'} aria-label="隱藏已完成" onClick={() => setHideDone(on => !on)}><CircleCheckBig size={16} aria-hidden="true"/></Pressable>
+    <Pressable type="button" className="projects-icon-btn projects-attention" aria-pressed={attention} title="需處理：只列出輪到你、或有表單等你回答的任務" aria-label={`僅顯示需使用者處理，${waiting} 項`} onClick={() => setAttention(on => !on)}>
       <TriangleAlert size={16} aria-hidden="true"/>{waiting > 0 && <span className="projects-tool-value">{waiting}</span>}
-    </button>
+    </Pressable>
     <div className="projects-tool">
-      <button ref={triggers.more} type="button" className="projects-icon-btn" aria-haspopup="menu" aria-expanded={menu === 'more'} title="更多" aria-label="更多" onClick={() => toggleMenu('more')}><Ellipsis size={16} aria-hidden="true"/></button>
-      {menu === 'more' && <Popover role="menu" label="更多" trigger={triggers.more} onClose={closeMenu}>
+      <Pressable ref={triggers.more} type="button" className="projects-icon-btn" aria-haspopup="menu" aria-expanded={menu === 'more'} title="更多" aria-label="更多" onClick={() => toggleMenu('more')}><Ellipsis size={16} aria-hidden="true"/></Pressable>
+      {menu === 'more' && <ProjectPopover role="menu" label="更多" trigger={triggers.more} onClose={closeMenu}>
         <MenuItem kind="plain" checked={false} onSelect={() => { setExpanded(new Set(parents)); setFolded(new Set()); closeMenu(true) }}>全部展開</MenuItem>
         <MenuItem kind="plain" checked={false} onSelect={() => { setExpanded(new Set()); closeMenu(true) }}>全部收合</MenuItem>
         <MenuItem kind="checkbox" checked={showMinor} onSelect={() => setShowMinor(on => !on)}>顯示零碎任務（{minorCount}）</MenuItem>
@@ -1144,26 +1122,26 @@ export function ProjectsWorkbench({ host, state, now: fixedNow }: {
           <MenuItem checked={density === 'comfortable'} onSelect={() => { update(current => ({ ...current, density: 'comfortable' })); closeMenu(true) }}>舒適</MenuItem>
           <MenuItem checked={density === 'compact'} onSelect={() => { update(current => ({ ...current, density: 'compact' })); closeMenu(true) }}>緊湊</MenuItem>
         </div>
-      </Popover>}
+      </ProjectPopover>}
     </div>
     <span className="projects-toolbar-gap"/>
     <div className="projects-tool">
-      <button ref={triggers.zoom} type="button" className="projects-icon-btn projects-zoom" aria-haspopup="menu" aria-expanded={menu === 'zoom'} aria-label={`縮放 ${zoomPct}`}
-        title={`縮放：${IS_MAC ? '⌘' : 'Ctrl'}＋滾輪、雙指縮放，或在時間軸上按 + − 0`} onClick={() => toggleMenu('zoom')}>{zoomPct}</button>
-      {menu === 'zoom' && <Popover role="menu" align="end" label="縮放" trigger={triggers.zoom} onClose={closeMenu}>
+      <Pressable ref={triggers.zoom} type="button" className="projects-icon-btn projects-zoom" aria-haspopup="menu" aria-expanded={menu === 'zoom'} aria-label={`縮放 ${zoomPct}`}
+        title={`縮放：${IS_MAC ? '⌘' : 'Ctrl'}＋滾輪、雙指縮放，或在時間軸上按 + − 0`} onClick={() => toggleMenu('zoom')}>{zoomPct}</Pressable>
+      {menu === 'zoom' && <ProjectPopover role="menu" align="end" label="縮放" trigger={triggers.zoom} onClose={closeMenu}>
         {ZOOMS.map(level => <MenuItem key={level} checked={Math.abs(zoom - level) < 0.001} onSelect={() => { zoomTo(level); closeMenu(true) }}>{level * 100}%</MenuItem>)}
         <MenuItem kind="plain" checked={false} onSelect={() => { fitAll(); closeMenu(true) }}>顯示全部時間</MenuItem>
         <MenuItem kind="plain" checked={false} onSelect={() => { scrollToToday(true); closeMenu(true) }}>回到今天</MenuItem>
-      </Popover>}
+      </ProjectPopover>}
     </div>
     <span className="projects-toolbar-divider" aria-hidden="true"/>
-    <button type="button" className="projects-icon-btn" aria-pressed={side === 'list'} aria-label="任務清單" title="任務清單" onClick={() => pressSide('list')}><List size={17} aria-hidden="true"/></button>
-    <button type="button" className="projects-icon-btn projects-agent-btn" aria-pressed={side === 'agent'} title={agentName ? `Agent 對話：${agentName}` : 'Agent 對話'}
+    <Pressable type="button" className="projects-icon-btn" aria-pressed={side === 'list'} aria-label="任務清單" title="任務清單" onClick={() => pressSide('list')}><List size={17} aria-hidden="true"/></Pressable>
+    <Pressable type="button" className="projects-icon-btn projects-agent-btn" aria-pressed={side === 'agent'} title={agentName ? `Agent 對話：${agentName}` : 'Agent 對話'}
       aria-label={`Agent 對話${agentUnread ? `，${agentUnread} 則未讀` : ''}${agentAsk ? '，有問題等你回答' : ''}`} onClick={() => pressSide('agent')}>
       <MessageSquare size={16} aria-hidden="true"/>
       {agentUnread > 0 && <span className="projects-badge" aria-hidden="true">{agentUnread > 9 ? '9+' : agentUnread}</span>}
       {agentAsk && <span className="projects-badge-dot" aria-hidden="true"/>}
-    </button>
+    </Pressable>
   </div>
 
   const pageHeight = clamp(Math.round(Number(params.height)) || PAGE_HEIGHT, 240, 12000)
@@ -1176,27 +1154,27 @@ export function ProjectsWorkbench({ host, state, now: fixedNow }: {
       <div ref={stage} className="projects-stage" style={{ '--label-w': `${labelW}px` } as CSSProperties}>
         <div ref={scroller} className="projects-chart" role="region" tabIndex={0} aria-label="專案時間軸" aria-keyshortcuts="+ - 0" onKeyDown={zoomKey}
           onScroll={event => { lastScroll.current = event.currentTarget.scrollLeft; event.currentTarget.style.setProperty('--scroll-x', `${event.currentTarget.scrollLeft}px`); if (card) hideCard() }}>
-          {!data ? <p className="projects-empty">{failed ? '暫時無法讀取專案，稍後會再試。' : '載入中…'}</p>
-          : !timeline.length ? <p className="projects-empty">還沒有專案。</p>
-          : !chosen.length ? <p className="projects-empty">沒有顯示的專案。<button type="button" className="btn" onClick={() => setHidden([])}>全部顯示</button></p>
+          {!data ? failed ? <p className="projects-empty" role="status">暫時無法讀取專案，稍後會再試。</p> : <LoadingSkeleton label="專案時間軸"/>
+          : !timeline.length ? <EmptyState className="projects-empty">還沒有專案。</EmptyState>
+          : !chosen.length ? <EmptyState className="projects-empty">沒有顯示的專案。<Button type="button" onClick={() => setHidden([])}>全部顯示</Button></EmptyState>
           : <Chart projects={shown} range={range} now={now} dayPx={dayPx} labelW={labelW} mode={mode} density={density} folded={folded} expanded={expanded}
             focused={focused} stats={stats} tipId={tip?.id ?? null} handlers={handlers} onToggleTask={id => setExpanded(current => toggle(current, id))} onOpenTask={setOpenTask} openTaskId={openTask}
             onOpenFull={openFull} onTaskMenu={(task, element) => { hideCard(); onTaskMenu(task, element) }}
             cardTaskId={card?.task.id ?? null} onTaskTip={onTaskTip}
-            corner={<button type="button" className="projects-column-toggle" aria-label={labelW > COL_MIN ? '收合專案欄' : '展開專案欄'} title={squeezed ? '時間軸太窄，專案欄先收合' : labelW > COL_MIN ? '收合專案欄' : '展開專案欄'}
-              disabled={squeezed} onClick={toggleColumn}>{labelW > COL_MIN ? <ChevronsLeft size={16} aria-hidden="true"/> : <ChevronsRight size={16} aria-hidden="true"/>}</button>}/>}
+            corner={<Pressable type="button" className="projects-column-toggle" aria-label={labelW > COL_MIN ? '收合專案欄' : '展開專案欄'} title={squeezed ? '時間軸太窄，專案欄先收合' : labelW > COL_MIN ? '收合專案欄' : '展開專案欄'}
+              disabled={squeezed} onClick={toggleColumn}>{labelW > COL_MIN ? <ChevronsLeft size={16} aria-hidden="true"/> : <ChevronsRight size={16} aria-hidden="true"/>}</Pressable>}/>}
           {hiddenEntries.length > 0 && <HiddenTray entries={hiddenEntries} width={labelW} mode={mode} onShow={showProject} onContext={onContext} onManage={() => setMenu('projects')}/>}
         </div>
         {chosen.length > 0 && <Separator className="projects-column-resize" label="調整專案欄寬度（雙擊還原）" value={labelW} min={COL_MIN} max={COL_MAX}
           onDrag={(start, dx) => setColumn(snapColumn(start + dx))} onStep={direction => setColumn(stepColumn(labelW, direction))}
           onReset={() => update(current => ({ ...current, columnWidth: undefined, columnRestore: undefined }))}/>}
-        {tip && tipEntry && <div id="projects-tip" role="tooltip" className="projects-tip" style={{ top: tip.top }}>
+        {tip && tipEntry && <Tooltip id="projects-tip" className="projects-tip" style={{ top: tip.top }}>
           <strong>{tipEntry.project.name}</strong>
           <span>進度 {percent(tipEntry.progress)}</span>
           {tipStats.blocked > 0 && <span data-status="blocked">受阻 {tipStats.blocked}</span>}
           {tipStats.pending > 0 && <span>待處理 {tipStats.pending}</span>}
           {tipStats.unread > 0 && <span>未讀 {tipStats.unread}</span>}
-        </div>}
+        </Tooltip>}
       </div>
       {sideOpen && <div className="projects-side" data-mode={docked ? 'docked' : 'drawer'}>
         <Separator className="projects-side-resize" label="調整右側面板寬度（雙擊還原）" value={panelW} min={PANEL_MIN} max={PANEL_MAX}
@@ -1207,18 +1185,18 @@ export function ProjectsWorkbench({ host, state, now: fixedNow }: {
       </div>}
     </div>
     {card && <TaskCard task={card.task} now={now} box={cardBox}/>}
-    {pillMenu && <Popover role="menu" label={`「${pillMenu.task.title}」`} trigger={pillMenuTrigger} onClose={closePillMenu} className="projects-context-menu projects-pill-menu" style={{ left: pillMenu.x, top: pillMenu.y }}>
+    {pillMenu && <ProjectPopover role="menu" label={`「${pillMenu.task.title}」`} trigger={pillMenuTrigger} onClose={closePillMenu} className="projects-context-menu projects-pill-menu" style={{ left: pillMenu.x, top: pillMenu.y }}>
       <MenuItem kind="plain" checked={false} onSelect={() => { setOpenTask(pillMenu.task.id); closePillMenu(false) }}>在任務面板開啟</MenuItem>
       <MenuItem kind="plain" checked={false} onSelect={() => { openFull(pillMenu.task.id); closePillMenu(false) }}>在完整頁面開啟</MenuItem>
       <MenuItem kind="plain" checked={false} onSelect={() => { copyTitle(pillMenu.task.title); closePillMenu(true) }}>複製標題</MenuItem>
-    </Popover>}
-    {context && contextEntry && <Popover role="menu" label={`「${contextEntry.project.name}」`} trigger={contextTrigger} onClose={closeContext} className="projects-context-menu" style={{ left: context.x, top: context.y }}>
+    </ProjectPopover>}
+    {context && contextEntry && <ProjectPopover role="menu" label={`「${contextEntry.project.name}」`} trigger={contextTrigger} onClose={closeContext} className="projects-context-menu" style={{ left: context.x, top: context.y }}>
       {context.tray
         ? <MenuItem kind="plain" checked={false} onSelect={() => { showProject(context.id); closeContext(false) }}>顯示專案</MenuItem>
         : <MenuItem kind="plain" checked={false} onSelect={() => { hideProject(context.id); closeContext(false); scroller.current?.focus({ preventScroll: true }) }}>隱藏專案</MenuItem>}
       <MenuItem kind="plain" checked={false} onSelect={() => { setHidden(allIds.filter(other => other !== context.id)); closeContext(false) }}>只顯示此專案</MenuItem>
       <MenuItem kind="plain" checked={false} disabled={hiddenEntries.length === 0} onSelect={() => { setHidden([]); closeContext(false) }}>顯示全部專案</MenuItem>
-    </Popover>}
+    </ProjectPopover>}
   </div>
 }
 

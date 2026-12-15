@@ -1,3 +1,5 @@
+import { Pressable } from '../../../../view-ui/Controls'
+import { PageHeader } from '../../../../view-ui/Layout'
 import type { ReactNode } from 'react'
 import { ChevronLeft } from 'lucide-react'
 import { staleness } from '../client/timebox-format'
@@ -12,11 +14,11 @@ export function StaleMark({ since, now, chipsOnly = false }: { since: number | n
 
 /** Back arrow + title; `end` holds host chrome such as the overlay panel's close button. */
 export function ScreenHeader({ title, backLabel, onBack, end }: { title: string; backLabel: string; onBack: () => void; end?: ReactNode }) {
-  return <header className="tb-nav-head">
-    <button type="button" className="tb-icon-button tb-back" aria-label={backLabel} title={backLabel} onClick={onBack}><ChevronLeft size={22} aria-hidden="true"/></button>
+  return <PageHeader className="tb-nav-head">
+    <Pressable type="button" className="tb-icon-button tb-back" aria-label={backLabel} title={backLabel} onClick={onBack}><ChevronLeft size={22} aria-hidden="true"/></Pressable>
     <h1>{title}</h1>
     {end}
-  </header>
+  </PageHeader>
 }
 
 /** Elapsed share of a block; `track` picks the plate it sits on. */

@@ -1,3 +1,5 @@
+import { Pressable } from '../../../../../../../../view-ui/Controls'
+import { List, ListItem } from '../../../../../../../../view-ui/Layout'
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 import type { CanvasDetail } from '../../../../shared/contracts/canvas'
@@ -94,10 +96,10 @@ function Longform({ sections }: { sections: BlocksSection[] }) {
     return () => { window.removeEventListener('scroll', onScroll); if (frame) cancelAnimationFrame(frame) }
   }, [withToc, canvasId, toc.map(entry => entry.index).join(',')])
   return <div className="bk-longform">
-    {withToc && <nav className="bk-toc" aria-label="目錄"><ol>{toc.map(entry => <li key={entry.index}>
-      <button type="button" aria-current={current === entry.index ? 'location' : undefined}
-        onClick={() => { setCurrent(entry.index); document.getElementById(sectionId(canvasId, entry.index))?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }}>{entry.title}</button>
-    </li>)}</ol></nav>}
+    {withToc && <nav className="bk-toc" aria-label="目錄"><List ordered>{toc.map(entry => <ListItem key={entry.index}>
+      <Pressable type="button" aria-current={current === entry.index ? 'location' : undefined}
+        onClick={() => { setCurrent(entry.index); document.getElementById(sectionId(canvasId, entry.index))?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }}>{entry.title}</Pressable>
+    </ListItem>)}</List></nav>}
     <div className="bk-flow">{sections.map((section, index) => <section key={section.id ?? index} id={sectionId(canvasId, index)} className="bk-section" aria-label={section.title}>
       {section.title && <h2 className="bk-section-title">{section.title}</h2>}
       <Blocks blocks={section.blocks ?? []}/>
@@ -138,7 +140,7 @@ export function Slides({ sections, index, onIndex, full = false }: { sections: B
   if (!section) return null
   return <div className="bk-slides" data-full={full || undefined}>
     <div className="bk-slide-row">
-      <button type="button" className="bk-slide-nav" aria-label="上一張" disabled={at === 0} onClick={() => go(at - 1)}><ChevronLeft size={20} aria-hidden="true"/></button>
+      <Pressable type="button" className="bk-slide-nav" aria-label="上一張" disabled={at === 0} onClick={() => go(at - 1)}><ChevronLeft size={20} aria-hidden="true"/></Pressable>
       <div ref={area} className="bk-slide-area" tabIndex={0} role="region" aria-roledescription="投影片" aria-label={`${section.title ?? '投影片'}（${at + 1} / ${count}）`} onKeyDown={key}>
         <div className="bk-slide-box" style={{ width: SLIDE_W * scale, height: SLIDE_H * scale }}>
           <section key={at} className="bk-slide" style={{ width: SLIDE_W, height: SLIDE_H, transform: `scale(${scale})` }}>
@@ -147,13 +149,13 @@ export function Slides({ sections, index, onIndex, full = false }: { sections: B
           </section>
         </div>
       </div>
-      <button type="button" className="bk-slide-nav" aria-label="下一張" disabled={at >= count - 1} onClick={() => go(at + 1)}><ChevronRight size={20} aria-hidden="true"/></button>
+      <Pressable type="button" className="bk-slide-nav" aria-label="下一張" disabled={at >= count - 1} onClick={() => go(at + 1)}><ChevronRight size={20} aria-hidden="true"/></Pressable>
     </div>
     <nav className="bk-slide-thumbs" aria-label="投影片">
       <span className="bk-slide-count">{at + 1} / {count}</span>
-      {sections.map((entry, number) => <button key={entry.id ?? number} type="button" aria-label={`第 ${number + 1} 張${entry.title ? `：${entry.title}` : ''}`} aria-current={number === at || undefined} onClick={() => go(number)}>
+      {sections.map((entry, number) => <Pressable key={entry.id ?? number} type="button" aria-label={`第 ${number + 1} 張${entry.title ? `：${entry.title}` : ''}`} aria-current={number === at || undefined} onClick={() => go(number)}>
         <span>{entry.title ?? number + 1}</span>
-      </button>)}
+      </Pressable>)}
     </nav>
   </div>
 }

@@ -1,3 +1,5 @@
+import { Pressable } from '../../../view-ui/Controls'
+import { PageHeader } from '../../../view-ui/Layout'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { ChevronLeft } from 'lucide-react'
 import type { RoutineStep } from '../src/contracts/routines'
@@ -58,10 +60,10 @@ export function RoutineFlow({ client, routineId, date, today, at, onClose }: Pro
   let body: ReactNode
   if (!day || !view) {
     body = <section className="rt-flow" aria-label="例行">
-      <header className="rt-head">
-        <button type="button" className="rt-icon" aria-label="回到行事曆" title="回到行事曆" onClick={onClose}><ChevronLeft size={20} aria-hidden="true"/></button>
+      <PageHeader className="rt-head">
+        <Pressable type="button" className="rt-icon" aria-label="回到行事曆" title="回到行事曆" onClick={onClose}><ChevronLeft size={20} aria-hidden="true"/></Pressable>
         <div className="rt-head-text"/>
-        </header>
+        </PageHeader>
       <div className="rt-body" aria-busy={!routine.error || undefined}>
         {routine.error && !day ? <p className="rt-error" role="alert">讀不到這個例行：{routine.error}</p> : <LoadingSkeleton label="例行清單"/>}
       </div>

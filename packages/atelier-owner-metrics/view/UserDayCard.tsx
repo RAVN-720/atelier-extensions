@@ -1,3 +1,5 @@
+import { Pressable } from '../../../view-ui/Controls'
+import { EmptyState, List, ListItem } from '../../../view-ui/Layout'
 import { useEffect, useRef, useState } from 'react'
 import { ChevronRight } from 'lucide-react'
 import type { AgentInteractionRequest, AgentInteractionSummary } from '@atelier-shared/contracts/interactions'
@@ -44,12 +46,12 @@ export function UserDayCard({ client, onOpenTask, onOpenChat, onAsk }: {
     {today && <>
       <p className="user-day-parts">使用 {today.sessions} 次 · 投入 {today.actions} · 處理 {today.responseHours === null ? '尚無資料' : `${today.responseHours} 小時`} · 心情 {today.mood ?? '尚無資料'}</p>
       {today.moodPending > 0 && <p className="owner-profile-note">{today.moodPending} 則訊息還在判斷心情</p>}
-      {today.deductions.length ? <ul className="user-deductions" aria-label="今天的扣分原因">{today.deductions.map((row, index) => {
+      {today.deductions.length ? <List className="user-deductions" aria-label="今天的扣分原因">{today.deductions.map((row, index) => {
         const body = <><span className="user-deduction-detail"><span>{row.label}</span><small>{row.at !== null && <time dateTime={new Date(row.at).toISOString()}>{time(row.at)}</time>}{!today.final && (row.kind === 'frequency' || row.kind === 'effort') && <span>尚未結算</span>}</small></span><strong>−{row.points}</strong></>
-        return <li key={`${row.kind}:${row.at}:${index}`}>{canOpen(row.ref)
-          ? <button type="button" className="user-deduction" onClick={() => void open(row.ref!)}>{body}<ChevronRight size={16} aria-hidden="true"/></button>
-          : <div className="user-deduction">{body}</div>}</li>
-      })}</ul> : <p className="owner-profile-note">今天還沒有扣分</p>}
+        return <ListItem key={`${row.kind}:${row.at}:${index}`}>{canOpen(row.ref)
+          ? <Pressable type="button" className="user-deduction" onClick={() => void open(row.ref!)}>{body}<ChevronRight size={16} aria-hidden="true"/></Pressable>
+          : <div className="user-deduction">{body}</div>}</ListItem>
+      })}</List> : <EmptyState className="owner-profile-note">今天還沒有扣分</EmptyState>}
     </>}
     {(error || yesterdayError) && <p className="owner-profile-note" role="status">暫時無法更新分數：{error || yesterdayError}</p>}
     {openError && <p className="mobile-error" role="alert">{openError}</p>}

@@ -1,3 +1,5 @@
+import { Input, Pressable, MultilineInput } from '../../../../../../../../view-ui/Controls'
+import { Dialog } from '../../../../../../../../view-ui/Overlay'
 import { Button } from '../../../../../renderer/components/scene/controls'
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type Ref } from 'react'
 import { ArrowRight, ArrowUp, Boxes, Braces, Check, ChevronDown, CircleDot, FileText, Folder, Globe, Pencil, Plus, Route, Sparkles, Ticket, Trash2, Workflow, type LucideIcon } from 'lucide-react'
@@ -106,24 +108,24 @@ export function AskField({ value, placeholder, label, on, disabled, onChange, on
   const composing = useRef(false)
   const key = (event: KeyboardEvent) => { if (event.key === 'Enter' && !composing.current && !event.nativeEvent.isComposing) { event.preventDefault(); onSend() } }
   return <div className="wfp-ask" data-on={flag(on)}>
-    <input type="text" aria-label={label} placeholder={placeholder} value={value} readOnly={disabled} onChange={event => onChange(event.target.value)} onKeyDown={key} onFocus={onFocus} onCompositionStart={() => { composing.current = true }} onCompositionEnd={() => { composing.current = false }}/>
-    <button type="button" aria-label={sendLabel} onClick={onSend}><ArrowUp size={16} strokeWidth={2} {...SHARP}/></button>
+    <Input type="text" aria-label={label} placeholder={placeholder} value={value} readOnly={disabled} onChange={event => onChange(event.target.value)} onKeyDown={key} onFocus={onFocus} onCompositionStart={() => { composing.current = true }} onCompositionEnd={() => { composing.current = false }}/>
+    <Pressable type="button" aria-label={sendLabel} onClick={onSend}><ArrowUp size={16} strokeWidth={2} {...SHARP}/></Pressable>
   </div>
 }
 
 function ChoiceButton({ icon: Icon, on, onClick, children, label }: { icon: LucideIcon; on: boolean; onClick: () => void; children: ReactNode; label?: string }) {
-  return <button type="button" data-on={flag(on)} aria-pressed={on} aria-label={label} onClick={onClick}><Icon size={15} strokeWidth={1.8} {...SHARP}/><span>{children}</span></button>
+  return <Pressable type="button" data-on={flag(on)} aria-pressed={on} aria-label={label} onClick={onClick}><Icon size={15} strokeWidth={1.8} {...SHARP}/><span>{children}</span></Pressable>
 }
 
 export function PlaceList({ note, text, locales, open }: { note: ReturnType<typeof useNote>; text: WorkflowPageMessages; locales: readonly string[]; open: boolean }) {
   return <div className="wfp-places" data-in={flag(open)}>{open && note.places.map(place => {
     const Icon = place.layer === 'skill' && !place.id ? Plus : LAYER_ICONS[place.layer], name = placeName(place, locales, text)
-    return <button key={`${place.layer}:${place.id ?? ''}`} type="button" data-on={flag(sameDestination(note.moveTo, place))} onClick={() => note.moveHere(place)}><Icon size={15} strokeWidth={1.7} {...SHARP}/><span>{text.layer[place.layer]}</span>{name && <b>{name}</b>}</button>
+    return <Pressable key={`${place.layer}:${place.id ?? ''}`} type="button" data-on={flag(sameDestination(note.moveTo, place))} onClick={() => note.moveHere(place)}><Icon size={15} strokeWidth={1.7} {...SHARP}/><span>{text.layer[place.layer]}</span>{name && <b>{name}</b>}</Pressable>
   })}</div>
 }
 
 export function Rewrite({ note, text, label }: { note: ReturnType<typeof useNote>; text: WorkflowPageMessages; label: string }) {
-  return <div className="wfp-rewrite"><textarea aria-label={label} value={note.editing ?? ''} onChange={event => note.type(event.target.value)}/><footer><Button type="button" onClick={note.finish}>{text.done}</Button><Button type="button" data-quiet="" onClick={note.cancel}>{text.cancel}</Button></footer></div>
+  return <div className="wfp-rewrite"><MultilineInput aria-label={label} value={note.editing ?? ''} onChange={event => note.type(event.target.value)}/><footer><Button type="button" onClick={note.finish}>{text.done}</Button><Button type="button" data-quiet="" onClick={note.cancel}>{text.cancel}</Button></footer></div>
 }
 
 const MARKED: ReadonlySet<PromptIssueKind> = new Set(['layering', 'contradiction'])
@@ -135,11 +137,11 @@ export function NoteCard({ on, selection, cardRef, onEnter, onLeave, ...props }:
   const about = issue ? text.issue[issue.kind] : selection ? text.selection : text.sentence
   useEscape(ESCAPE.rewrite, on && (note.editing !== null || note.listing), () => { if (note.editing !== null) note.setEditing(false); else note.setListing(false) })
   const words = typeof moving === 'string' ? moving : <>{moving.layer}{moving.name && <b>{moving.name}</b>}</>
-  return <div ref={cardRef} className="wfp-note" data-kind={issue?.kind ?? 'plain'} data-on={flag(on)} data-editing={flag(note.editing !== null)} data-listing={flag(note.listing)} role="dialog" aria-label={about} inert={!on || undefined} onMouseEnter={onEnter} onMouseLeave={onLeave} style={{} as CSSProperties}>
+  return <Dialog ref={cardRef} className="wfp-note" data-kind={issue?.kind ?? 'plain'} data-on={flag(on)} data-editing={flag(note.editing !== null)} data-listing={flag(note.listing)} aria-label={about} inert={!on || undefined} onMouseEnter={onEnter} onMouseLeave={onLeave} style={{} as CSSProperties}>
     {(issue || props.skipped || props.outcome) && <p className="wfp-reason"><b>{about}</b><span>{props.skipped ?? props.outcome ?? issue!.reason}</span></p>}
     {editable && <>
       <div className="wfp-choices">
-        {can ? <span className="wfp-split"><ChoiceButton icon={ArrowRight} on={choice?.kind === 'move'} onClick={() => note.toggle('move')}>{words}</ChoiceButton><button type="button" className="wfp-chevron" aria-label={text.otherLayers} aria-expanded={note.listing} onClick={note.openList}><ChevronDown size={15} strokeWidth={2} {...SHARP}/></button></span>
+        {can ? <span className="wfp-split"><ChoiceButton icon={ArrowRight} on={choice?.kind === 'move'} onClick={() => note.toggle('move')}>{words}</ChoiceButton><Pressable type="button" className="wfp-chevron" aria-label={text.otherLayers} aria-expanded={note.listing} onClick={note.openList}><ChevronDown size={15} strokeWidth={2} {...SHARP}/></Pressable></span>
           : <ChoiceButton icon={ArrowRight} on={choice?.kind === 'move'} onClick={note.openList}>{choice?.kind === 'move' && typeof moving !== 'string' ? `${moving.layer}${moving.name ? ` ${moving.name}` : ''}` : text.moveTo('')}</ChoiceButton>}
         {issue && <ChoiceButton icon={Check} on={choice?.kind === 'keep'} onClick={() => note.toggle('keep')}>{text.keep}</ChoiceButton>}
         <ChoiceButton icon={Pencil} on={choice?.kind === 'edit'} onClick={note.edit}>{text.edit}</ChoiceButton>
@@ -149,5 +151,5 @@ export function NoteCard({ on, selection, cardRef, onEnter, onLeave, ...props }:
       <PlaceList note={note} text={text} locales={locales} open={note.listing}/>
       <Rewrite note={note} text={text} label={selection ? text.editSelection : text.editSentence}/>
     </>}
-  </div>
+  </Dialog>
 }

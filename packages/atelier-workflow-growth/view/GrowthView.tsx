@@ -1,3 +1,4 @@
+import { Pressable } from '../../../view-ui/Controls'
 import { useEffect,useRef,useState,useMemo } from 'react'
 import { LoadingSkeleton } from './LoadingSkeleton'
 import { WandSparkles } from 'lucide-react'
@@ -33,11 +34,11 @@ export function GrowthView({view}:{view:GrowthBridge}) {
  const target:Target={workflowId:workflowId??'',nodeId:nodeId||undefined,nodeName:nodeName||undefined}
  const open=(value:Target)=>view.emit('optimize',pending??value)
  const refresh=()=>{retry(n=>n+1);view.emit('changed')}
- if(mode==='recovery')return <>{(error||draftError||recovered.error)&&<p role="alert">{error||draftError||recovered.error}</p>}{pending&&<button className="wf-retry-btn" onClick={()=>open(pending)}>確認上次優化請求</button>}</>
- if(!current)return <>{error?<p role="alert">{error} <button onClick={()=>retry(n=>n+1)}>重試</button></p>:<LoadingSkeleton label="流程成效"/>}</>
+ if(mode==='recovery')return <>{(error||draftError||recovered.error)&&<p role="alert">{error||draftError||recovered.error}</p>}{pending&&<Pressable className="wf-retry-btn" onClick={()=>open(pending)}>確認上次優化請求</Pressable>}</>
+ if(!current)return <>{error?<p role="alert">{error} <Pressable onClick={()=>retry(n=>n+1)}>重試</Pressable></p>:<LoadingSkeleton label="流程成效"/>}</>
  return <Environment.Provider value={environment(view,pendingPrefix??'',state.params.session)}>
- {(error||draftError||recovered.error)&&<p role="alert">{error||draftError||recovered.error} <button onClick={()=>retry(n=>n+1)}>重試</button></p>}
- {mode==='summary'&&current.detail?.available&&<div className="skill-inline"><span aria-label="流程成效">{scoreLabel(current.detail.progress.score)}</span><button className="wf-add-btn" disabled={!drafts||!!error||!!recovered.error} onClick={()=>open(target)}><WandSparkles size={16}/> 優化流程</button></div>}
+ {(error||draftError||recovered.error)&&<p role="alert">{error||draftError||recovered.error} <Pressable onClick={()=>retry(n=>n+1)}>重試</Pressable></p>}
+ {mode==='summary'&&current.detail?.available&&<div className="skill-inline"><span aria-label="流程成效">{scoreLabel(current.detail.progress.score)}</span><Pressable className="wf-add-btn" disabled={!drafts||!!error||!!recovered.error} onClick={()=>open(target)}><WandSparkles size={16}/> 優化流程</Pressable></div>}
  {mode==='stage'&&current.detail?.available&&nodeId&&<StageSkillPanel key={nodeId} nodeId={nodeId} growth={current.detail} canOptimize={!!drafts&&!draftError&&!recovered.error} onOptimize={()=>open(target)} refresh={refresh}/>}
  {mode==='performance'&&<PerformanceTab on growth={current.detail} step={{id:nodeId??''}} text={state.params.text?JSON.parse(state.params.text):{performance:'成效',thisStep:'此步驟',wholeWorkflow:'整個流程',samples:'樣本'}}/>}
  {mode==='dialog'&&drafts&&!recovered.error&&<OptimizationDialog key={`${workflowId}:${nodeId}`} active={state.active} target={pending??target} library={current.library} detail={current.detail} pending={pending} onCaptured={()=>{}} onClose={()=>view.emit('close')} onAccepted={refresh}/>}

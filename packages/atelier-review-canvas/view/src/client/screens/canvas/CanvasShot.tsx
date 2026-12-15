@@ -1,3 +1,4 @@
+import { Pressable } from '../../../../../../../view-ui/Controls'
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react'
 import { ImageOff } from 'lucide-react'
 import type { CanvasImage, CanvasShape } from '../../../shared/contracts/canvas'
@@ -262,12 +263,12 @@ export function CanvasShot({ client, canvasId, image, alt, marks = [], draft = n
       </svg>
       {marks.map(mark => {
         const pin = pinAt(mark.shape)
-        return pin && <button key={mark.id} type="button" className="test-report-pin" style={{ left: `${pin.x * 100}%`, top: `${pin.y * 100}%` }} data-active={mark.id === activeId || undefined}
-          aria-label={`意見 ${mark.number}`} title={`意見 ${mark.number}`} onClick={() => onPick?.(mark.id)}>{mark.number}</button>
+        return pin && <Pressable key={mark.id} type="button" className="test-report-pin" style={{ left: `${pin.x * 100}%`, top: `${pin.y * 100}%` }} data-active={mark.id === activeId || undefined}
+          aria-label={`意見 ${mark.number}`} title={`意見 ${mark.number}`} onClick={() => onPick?.(mark.id)}>{mark.number}</Pressable>
       })}
       {draft && pinAt(draft.shape) && <span className="test-report-pin" style={{ left: `${pinAt(draft.shape)!.x * 100}%`, top: `${pinAt(draft.shape)!.y * 100}%` }} data-active="true" aria-hidden="true">{draft.number}</span>}
     </div>
-      : failed ? <div className="cv-shot-failed" role="alert"><ImageOff size={18} aria-hidden="true"/>無法讀取截圖<button type="button" className="cv-act" onClick={retry}>重試</button></div>
+      : failed ? <div className="cv-shot-failed" role="alert"><ImageOff size={18} aria-hidden="true"/>無法讀取截圖<Pressable type="button" className="cv-act" onClick={retry}>重試</Pressable></div>
         : <LoadingSkeleton label={alt}/>}
   </div>
 }

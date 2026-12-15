@@ -1,3 +1,4 @@
+import { Button } from '../../../../../../view-ui/Controls'
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { ArrowUp, Mic } from 'lucide-react'
 import { TextArea } from '../../renderer/components/ui'
@@ -38,6 +39,6 @@ export function NoteComposer({ value, onChange, onSubmit, onEscape, label, place
       aria-autocomplete={mentionOwners ? 'list' : undefined} aria-expanded={mentionOwners ? mention.open : undefined}
       aria-controls={mention.open ? menuId : undefined} aria-activedescendant={mention.open ? mentionOptionId(menuId, mention.active) : undefined}
       onKeyDown={event => { const picked = mention.onKeyDown(event); if (picked.handled) { if (picked.next) chooseMention(picked.next); return }; if (event.nativeEvent.isComposing || event.keyCode === 229) return; if (event.key === 'Escape' && onEscape) { event.preventDefault(); event.stopPropagation(); onEscape() }; if (event.key === 'Enter' && !event.shiftKey && onSubmit) { event.preventDefault(); if (!event.repeat) form.current?.requestSubmit() } }}/>
-    <div className="mobile-actions"><button type="button" className="btn icon-btn" aria-label="語音輸入" disabled={busy || disabled} onClick={() => void record()}><Mic size={20}/></button>{onSubmit && <button className="btn icon-btn" aria-label={sendLabel} disabled={!ready}><ArrowUp size={20}/></button>}</div>
+    <div className="mobile-actions"><Button variant="icon" type="button" aria-label="語音輸入" disabled={busy || disabled} onClick={() => void record()}><Mic size={20}/></Button>{onSubmit && <Button variant="icon" type="submit" aria-label={sendLabel} disabled={!ready}><ArrowUp size={20}/></Button>}</div>
   </form>{error && <p role="alert">{error}</p>}{after}</div>
 }

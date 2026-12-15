@@ -1,3 +1,4 @@
+import { Button } from '../../../../../../../view-ui/Controls'
 import { useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Maximize2 } from 'lucide-react'
 import type { CanvasDetail, CanvasSummary } from '../../../shared/contracts/canvas'
@@ -58,7 +59,7 @@ function PageBar({ page, detail, onFull, kind }: { page: CanvasSummary; detail?:
   return <div className="task-page-bar">
     <span className="task-page-kind"><Icon size={14} aria-hidden="true"/>{kind ?? kindLabel(page)}</span>
     <small>{pageFacts(page, detail)}</small>
-    {onFull && <button type="button" className="btn task-page-full-button" onClick={event => onFull(event.currentTarget)}><Maximize2 size={14} aria-hidden="true"/>全螢幕</button>}
+    {onFull && <Button type="button" className="task-page-full-button" onClick={event => onFull(event.currentTarget)}><Maximize2 size={14} aria-hidden="true"/>全螢幕</Button>}
   </div>
 }
 

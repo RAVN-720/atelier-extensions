@@ -12,10 +12,8 @@
 .appearance-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .appearance-actions button {
   flex: auto;
-  min-height: 44px;
   padding: 0 8px;
   border: 1px solid var(--hairline);
-  border-radius: var(--r-control);
   color: var(--ink);
   background: var(--surface);
   font: inherit;

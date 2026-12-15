@@ -1,3 +1,5 @@
+import { Pressable } from '../../../view-ui/Controls'
+import { List, ListItem, PageHeader } from '../../../view-ui/Layout'
 import { Check, X } from 'lucide-react'
 import type { RoutineDay } from '../src/contracts/routines'
 import { longDate } from './schedule-format'
@@ -26,10 +28,10 @@ export function RoutineDone({ day, today, writeError, onRate, onBack }: Props) {
       : run.energy !== null ? `記下了。滿兩週後這裡會畫出每天的精神變化；兩週都在 ${LOW} 分以下時會提醒你。`
         : '每天按一下，兩週後看完成後的精神有沒有變好。'
   return <section className="rt-flow rt-done" aria-label={`${routine.title}完成`}>
-    <header className="rt-head" data-plain>
+    <PageHeader className="rt-head" data-plain>
       <div className="rt-head-text"><h1>{routine.title}</h1></div>
-      <button type="button" className="rt-icon" aria-label="關閉" title="關閉" onClick={onBack}><X size={18} aria-hidden="true"/></button>
-    </header>
+      <Pressable type="button" className="rt-icon" aria-label="關閉" title="關閉" onClick={onBack}><X size={18} aria-hidden="true"/></Pressable>
+    </PageHeader>
     <div className="rt-body rt-done-body">
       <section className="rt-summary">
         <span className="rt-badge" data-size="large"><Check size={24} strokeWidth={3} aria-hidden="true"/></span>
@@ -38,22 +40,22 @@ export function RoutineDone({ day, today, writeError, onRate, onBack }: Props) {
       </section>
       <section className="rt-section" aria-label="這週">
         <div className="rt-section-head"><h3>這週</h3>{streak > 0 && <span>連續 {streak} 天</span>}</div>
-        <ol className="rt-week">
+        <List ordered className="rt-week">
           {week.map(entry => {
             const isToday = entry.date === run.date
             const name = isToday ? '今天' : `週${weekdayChar(entry.date)}`
             const kind = !entry.occurs ? 'off' : entry.done === true ? 'done' : entry.done === false ? 'missed' : 'future'
             const said = kind === 'done' ? '做完' : kind === 'missed' ? '沒做' : kind === 'off' ? '不用做' : '還沒到'
-            return <li key={entry.date} data-today={isToday || undefined}>
+            return <ListItem key={entry.date} data-today={isToday || undefined}>
               {weekdayChar(entry.date)}<span role="img" aria-label={`${name} ${said}`} data-day={kind}/>
-            </li>
+            </ListItem>
           })}
-        </ol>
+        </List>
       </section>
       <section className="rt-section" aria-label="精神紀錄">
         <h3>現在精神如何？</h3>
         <div className="rt-energy" role="group" aria-label="精神分數 1 到 5">
-          {SCORES.map(score => <button key={score} type="button" aria-pressed={run.energy === score} onClick={() => onRate(score)}>{score}</button>)}
+          {SCORES.map(score => <Pressable key={score} type="button" aria-pressed={run.energy === score} onClick={() => onRate(score)}>{score}</Pressable>)}
         </div>
         <div className="rt-energy-scale"><span>很累</span><span>很有精神</span></div>
         {twoWeeks && <EnergyLine values={answered.slice(-14).map(entry => entry.energy)}/>}
@@ -66,7 +68,7 @@ export function RoutineDone({ day, today, writeError, onRate, onBack }: Props) {
       </section>}
     </div>
     <footer className="rt-foot">
-      <button type="button" className="rt-primary" onClick={onBack}>回到今天的行事曆</button>
+      <Pressable type="button" className="rt-primary" onClick={onBack}>回到今天的行事曆</Pressable>
     </footer>
   </section>
 }

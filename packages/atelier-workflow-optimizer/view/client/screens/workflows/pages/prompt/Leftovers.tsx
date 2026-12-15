@@ -1,3 +1,4 @@
+import { Pressable, MultilineInput } from '../../../../../../../../view-ui/Controls'
 import { useEffect, useState } from 'react'
 import { X } from 'lucide-react'
 import type { PromptView } from '../../../../../shared/contracts/workflow-prompts'
@@ -33,10 +34,10 @@ function useDropped(view: PromptView, store: PromptStore, on: boolean): [PromptV
 export function Settle({ id, why, spots, spoken, store, text, onDone }: { id: string; why: Why; spots: readonly number[]; /** There are words to hand on. */ spoken: boolean; store: PromptStore; text: WorkflowPageMessages; onDone?: () => void }) {
   const act = (run: () => void) => () => { run(); onDone?.() }
   return <div className="wfp-settle">
-    {why === 'unsure' && spots.map(spot => <button key={spot} type="button" onClick={act(() => store.settleAt(id, spot))}>{text.nthSentence(spot + 1)}</button>)}
-    {why === 'other' && <button type="button" onClick={act(() => store.insist(id))}>{text.keepEdit}</button>}
-    {spoken && <button type="button" onClick={act(() => store.rescue(id, text.rescue))}>{text.toWhole}</button>}
-    <button type="button" onClick={act(() => { store.drop(id); store.dropHeld(id) })}>{text.throwAway}</button>
+    {why === 'unsure' && spots.map(spot => <Pressable key={spot} type="button" onClick={act(() => store.settleAt(id, spot))}>{text.nthSentence(spot + 1)}</Pressable>)}
+    {why === 'other' && <Pressable type="button" onClick={act(() => store.insist(id))}>{text.keepEdit}</Pressable>}
+    {spoken && <Pressable type="button" onClick={act(() => store.rescue(id, text.rescue))}>{text.toWhole}</Pressable>}
+    <Pressable type="button" onClick={act(() => { store.drop(id); store.dropHeld(id) })}>{text.throwAway}</Pressable>
   </div>
 }
 const reason = (why: Why | null, text: WorkflowPageMessages) => why === 'gone' ? text.sentenceChanged : why === 'unsure' ? text.sentenceUnsure : why === 'other' ? text.decidedElsewhere : text.choiceRefused
@@ -55,13 +56,13 @@ export function Leftovers({ view, prompt, on, hidden, onOpen, text, className }:
     {dropped.map(item => <p key={item.id}>{text.dropped(choiceName(item.choice, text), item.quote, item.reason)}</p>)}
     {clash && <div className="wfp-leftover"><p><small>{text.mineKept}</small></p>{(mine.length ? mine : [clash.text.slice(0, 400)]).map((line, index) => <p key={index}>{line}</p>)}</div>}
     {words.map(item => <div key={item.id} className="wfp-leftover"><p>{item.quote && <q>{item.quote}</q>}{(item.why || !item.place) && <small>{reason(item.why ?? 'gone', text)}</small>}</p><p>{item.value}</p>
-      {item.why || !item.place ? <Settle id={item.id} why={item.why ?? 'gone'} spots={item.spots} spoken store={store} text={text}/> : <div className="wfp-settle"><button type="button" onClick={() => onOpen(item)}>{text.goOn}</button><button type="button" onClick={() => store.drop(item.id)}>{text.throwAway}</button></div>}
+      {item.why || !item.place ? <Settle id={item.id} why={item.why ?? 'gone'} spots={item.spots} spoken store={store} text={text}/> : <div className="wfp-settle"><Pressable type="button" onClick={() => onOpen(item)}>{text.goOn}</Pressable><Pressable type="button" onClick={() => store.drop(item.id)}>{text.throwAway}</Pressable></div>}
     </div>)}
     {held.map(item => <div key={item.id} className="wfp-leftover"><p>{choiceName(item.choice, text)}{item.quote && <q>{item.quote}</q>}<small>{reason(item.why, text)}</small></p>{choiceWords(item.choice) && <p>{choiceWords(item.choice)}</p>}
       <Settle id={item.id} why={item.why} spots={item.spots} spoken={!!choiceWords(item.choice)} store={store} text={text}/>
     </div>)}
     {unread > 0 && <p>{text.unread(unread)}</p>}
-    {(dropped.length > 0 || unread > 0) && <button type="button" className="wfp-dropped-close" aria-label={text.close} onClick={() => { forget(); store.readUnread() }}><X size={14} strokeWidth={2} {...SHARP}/></button>}
+    {(dropped.length > 0 || unread > 0) && <Pressable type="button" className="wfp-dropped-close" aria-label={text.close} onClick={() => { forget(); store.readUnread() }}><X size={14} strokeWidth={2} {...SHARP}/></Pressable>}
   </div>
 }
 /** The sentences of an edit that its base does not have. */
@@ -74,7 +75,7 @@ export function LostWords({ items, quote, store, text, onDone }: { items: readon
   return <>
     <p className="wfp-reason"><b>{reason(items[0]?.why ?? 'gone', text)}</b><span>{quote}</span></p>
     {items.map(item => <div key={item.id} className="wfp-lost-words">
-      <textarea aria-label={text.lostWords} value={item.value} onChange={event => store.retype(item.id, event.target.value)}/>
+      <MultilineInput aria-label={text.lostWords} value={item.value} onChange={event => store.retype(item.id, event.target.value)}/>
       <Settle id={item.id} why={item.why ?? 'gone'} spots={item.spots} spoken store={store} text={text} onDone={items.length > 1 ? undefined : onDone}/>
     </div>)}
   </>

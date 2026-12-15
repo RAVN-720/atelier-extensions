@@ -1,0 +1,28 @@
+/* Request feedback preserves the action's label and layout in every skin. */
+/* A default containing block; caller positioning wins regardless of load order. */
+:where(.action-button) { position: relative; }
+/* Request feedback wins over every skin's disabled paint; extensions customize the token. */
+:where(.action-button[data-pending]) {
+  opacity: var(--btn-pending-opacity, 1) !important;
+  cursor: progress !important;
+}
+.action-button > .action-button-progress {
+  position: absolute;
+  inset: auto 6px 3px;
+  height: 2px;
+  overflow: hidden;
+  pointer-events: none;
+  background: var(--btn-pending-track, color-mix(in oklch, currentColor 20%, transparent));
+  border-radius: var(--r-full);
+}
+.action-button > .action-button-progress > span {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: var(--btn-pending-indicator, currentColor);
+  animation: button-request-pulse var(--btn-pending-duration, 1s) ease-in-out infinite alternate;
+}
+@keyframes button-request-pulse { from { opacity: .3; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  .action-button > .action-button-progress > span { animation: none; opacity: 1; }
+}
