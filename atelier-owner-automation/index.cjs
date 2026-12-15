@@ -578,6 +578,13 @@ function createAtelierOwnerSchedule(host) {
 // src/monitors.ts
 var import_node_fs2 = require("node:fs");
 var import_node_path2 = require("node:path");
+function scriptTimeout(value, limits, ErrorType) {
+  const min = limits.minTimeoutMinutes ?? 1;
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < min || value > limits.timeoutMinutes) {
+    throw new ErrorType(min === 0 ? "script.timeoutMinutes must be a positive safe integer or 0 for no timeout" : `script.timeoutMinutes must be a whole number from ${min} to ${limits.timeoutMinutes}`);
+  }
+  return value;
+}
 function createMonitors(host) {
   const {
     client,
@@ -617,10 +624,7 @@ function createMonitors(host) {
     } catch {
     }
     if (!directory) throw new ValidationError("script.cwd must be an absolute path to an existing directory");
-    const timeoutMinutes = input.timeoutMinutes;
-    if (typeof timeoutMinutes !== "number" || !Number.isInteger(timeoutMinutes) || timeoutMinutes < 1 || timeoutMinutes > OWNER_MONITOR_LIMITS.timeoutMinutes) {
-      throw new ValidationError(`script.timeoutMinutes must be a whole number from 1 to ${OWNER_MONITOR_LIMITS.timeoutMinutes}`);
-    }
+    const timeoutMinutes = scriptTimeout(input.timeoutMinutes, OWNER_MONITOR_LIMITS, ValidationError);
     const on = input.on ?? "exit";
     if (on !== "exit" && on !== "success" && on !== "failure") throw new ValidationError("script.on must be exit, success or failure");
     return { kind: "script", command: text(input.command, "script.command", OWNER_MONITOR_LIMITS.command), cwd, timeoutMinutes, on };
