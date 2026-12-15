@@ -33592,8 +33592,23 @@
   var __iconNode2 = [["path", { d: "m6 9 6 6 6-6", key: "qrunsl" }]];
   var ChevronDown = createLucideIcon("chevron-down", __iconNode2);
 
-  // view/ui/SelectField.tsx
-  var import_jsx_runtime4 = __toESM(require_jsx_runtime());
+  // ../../view-ui/Field.tsx
+  var import_jsx_runtime4 = __toESM(require_jsx_runtime(), 1);
+  function fieldClassName2(className) {
+    return ["atelier-field", className].filter(Boolean).join(" ");
+  }
+  function FieldLabel2({ children }) {
+    return children ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)($43a3b93638fe5db9$export$b04be29aa201d4f5, { className: "atelier-field-label", children }) : null;
+  }
+  function FieldMessages2({ description, errorMessage }) {
+    return /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(import_jsx_runtime4.Fragment, { children: [
+      description ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)($efe09c6d1c304b50$export$5f1af8db9871e1d6, { slot: "description", className: "atelier-field-description", children: description }) : null,
+      errorMessage ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)($1f3c3b1a70cec653$export$f551688fc98f2e09, { className: "atelier-field-error", children: errorMessage }) : null
+    ] });
+  }
+
+  // ../../view-ui/SelectField.tsx
+  var import_jsx_runtime5 = __toESM(require_jsx_runtime(), 1);
   var EMPTY_KEY = "__atelier_empty__";
   function SelectField({
     portalContainer,
@@ -33622,10 +33637,11 @@
     const items = options.map((option) => ({ ...option, id: option.value === "" ? EMPTY_KEY : option.value }));
     const hasEmptyOption = options.some((option) => option.value === "");
     const selectedKey = value === "" ? hasEmptyOption ? EMPTY_KEY : null : value;
-    return /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(
+    return /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(
       $c8bb816105474884$export$ef9b1a59e592288f,
       {
-        className: fieldClassName(className),
+        "data-part": "select",
+        className: fieldClassName2(className),
         "data-size": size,
         "data-variant": variant,
         selectedKey,
@@ -33637,24 +33653,24 @@
         name,
         placeholder,
         children: [
-          /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(FieldLabel, { children: label }),
-          /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)($7705c033048f6da7$export$353f5b6fc5456de1, { className: ["atelier-select-trigger", controlClassName2].filter(Boolean).join(" "), children: [
-            icon ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: "atelier-control-icon", "aria-hidden": "true", children: icon }) : null,
-            triggerPrefix ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: "atelier-control-prefix", children: triggerPrefix }) : null,
-            /* @__PURE__ */ (0, import_jsx_runtime4.jsx)($c8bb816105474884$export$e288731fd71264f0, { className: "atelier-select-value", children: renderOption ? ({ defaultChildren, selectedItem }) => selectedItem ? renderOption(selectedItem) : defaultChildren : void 0 }),
-            /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(ChevronDown, { className: "atelier-select-chevron", size: 14, "aria-hidden": "true" })
+          /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(FieldLabel2, { children: label }),
+          /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)($7705c033048f6da7$export$353f5b6fc5456de1, { className: ["atelier-select-trigger", controlClassName2].filter(Boolean).join(" "), children: [
+            icon ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "atelier-control-icon", "aria-hidden": "true", children: icon }) : null,
+            triggerPrefix ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "atelier-control-prefix", children: triggerPrefix }) : null,
+            /* @__PURE__ */ (0, import_jsx_runtime5.jsx)($c8bb816105474884$export$e288731fd71264f0, { className: "atelier-select-value", children: renderOption ? ({ defaultChildren, selectedItem }) => selectedItem ? renderOption(selectedItem) : defaultChildren : void 0 }),
+            /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(ChevronDown, { className: "atelier-select-chevron", size: 14, "aria-hidden": "true" })
           ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(FieldMessages, { description, errorMessage }),
-          /* @__PURE__ */ (0, import_jsx_runtime4.jsx)($542a13ca2fa5b484$export$5b6b19405a83ff9d, { UNSTABLE_portalContainer: portalContainer, className: "atelier-popover", placement, maxHeight, children: /* @__PURE__ */ (0, import_jsx_runtime4.jsx)($928221da08ecbc62$export$41f133550aa26f48, { className: "atelier-listbox", items, children: (option) => /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(FieldMessages2, { description, errorMessage }),
+          /* @__PURE__ */ (0, import_jsx_runtime5.jsx)($542a13ca2fa5b484$export$5b6b19405a83ff9d, { UNSTABLE_portalContainer: portalContainer, className: "atelier-popover atelier-select-popup", placement, maxHeight, children: /* @__PURE__ */ (0, import_jsx_runtime5.jsx)($928221da08ecbc62$export$41f133550aa26f48, { className: "atelier-listbox", items, children: (option) => /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(
             $928221da08ecbc62$export$a11e76429ed99b4,
             {
               id: option.id,
               textValue: option.label,
               isDisabled: option.disabled,
               className: "atelier-listbox-item",
-              children: ({ isSelected }) => /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(import_jsx_runtime4.Fragment, { children: [
-                /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { children: renderOption ? renderOption(option) : option.label }),
-                isSelected ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(Check, { size: 13, strokeWidth: 2.5, "aria-hidden": "true" }) : null
+              children: ({ isSelected }) => /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(import_jsx_runtime5.Fragment, { children: [
+                /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { children: renderOption ? renderOption(option) : option.label }),
+                isSelected ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Check, { size: 13, strokeWidth: 2.5, "aria-hidden": "true" }) : null
               ] })
             }
           ) }) })
@@ -33713,7 +33729,7 @@
   }
 
   // view/MobileQuotaPreferences.tsx
-  var import_jsx_runtime5 = __toESM(require_jsx_runtime());
+  var import_jsx_runtime6 = __toESM(require_jsx_runtime());
   var message = (error) => error instanceof Error ? error.message : String(error);
   function useSettings(client, read, write) {
     const [value, setValue] = (0, import_react90.useState)(null);
@@ -33776,21 +33792,21 @@
         }
       }
     }
-    const feedback = /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(import_jsx_runtime5.Fragment, { children: [
-      error && /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("p", { className: "mobile-error", role: "alert", children: error }),
-      uncertain && /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(import_jsx_runtime5.Fragment, { children: [
-        /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("p", { children: "\u4E3B\u6A5F\u53EF\u80FD\u5DF2\u6536\u5230\u8B8A\u66F4\u3002\u8ACB\u91CD\u8A66\u78BA\u8A8D\u7D50\u679C\u3002" }),
-        /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("button", { className: "btn", disabled: busy, onClick: () => pending.current && void save(pending.current.value), children: "\u78BA\u8A8D\u4E0A\u6B21\u8B8A\u66F4" })
+    const feedback = /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(import_jsx_runtime6.Fragment, { children: [
+      error && /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("p", { className: "mobile-error", role: "alert", children: error }),
+      uncertain && /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(import_jsx_runtime6.Fragment, { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("p", { children: "\u4E3B\u6A5F\u53EF\u80FD\u5DF2\u6536\u5230\u8B8A\u66F4\u3002\u8ACB\u91CD\u8A66\u78BA\u8A8D\u7D50\u679C\u3002" }),
+        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("button", { className: "btn", disabled: busy, onClick: () => pending.current && void save(pending.current.value), children: "\u78BA\u8A8D\u4E0A\u6B21\u8B8A\u66F4" })
       ] }),
-      !value && !busy && /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("button", { className: "btn", onClick: () => setRetry((value2) => value2 + 1), children: "\u91CD\u8A66\u8B80\u53D6" }),
-      busy && !value ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(LoadingSkeleton, { label: "\u8A2D\u5B9A" }) : (busy || saved) && /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("p", { className: "page-subtitle", role: "status", children: busy ? "\u6B63\u5728\u5132\u5B58\u2026" : "\u5DF2\u5132\u5B58" })
+      !value && !busy && /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("button", { className: "btn", onClick: () => setRetry((value2) => value2 + 1), children: "\u91CD\u8A66\u8B80\u53D6" }),
+      busy && !value ? /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(LoadingSkeleton, { label: "\u8A2D\u5B9A" }) : (busy || saved) && /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("p", { className: "page-subtitle", role: "status", children: busy ? "\u6B63\u5728\u5132\u5B58\u2026" : "\u5DF2\u5132\u5B58" })
     ] });
     return { value, setValue, busy: busy || uncertain, save, feedback };
   }
   function MobileQuotaPreferences({ client }) {
     const settings = useSettings(client, "system.quotaSettings", "system.saveQuotaSettings");
-    return /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("section", { className: "mobile-stack mobile-settings-section", children: [
-      settings.value && /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(QuotaForm, { initial: settings.value, disabled: settings.busy, save: settings.save }, JSON.stringify(settings.value)),
+    return /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("section", { className: "mobile-stack mobile-settings-section", children: [
+      settings.value && /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(QuotaForm, { initial: settings.value, disabled: settings.busy, save: settings.save }, JSON.stringify(settings.value)),
       " ",
       settings.feedback
     ] });
@@ -33804,7 +33820,7 @@
     const [value, setValue] = (0, import_react90.useState)(initial);
     const [numbers, setNumbers] = (0, import_react90.useState)({ lowUsagePercent: String(initial.lowUsagePercent), lowRemainingPercent: String(initial.lowRemainingPercent), surplusPercent: String(initial.surplusPercent), leadHours: String(initial.leadHours) });
     const [error, setError] = (0, import_react90.useState)("");
-    return /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("form", { className: "mobile-stack", onSubmit: (event) => {
+    return /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("form", { className: "mobile-stack", onSubmit: (event) => {
       event.preventDefault();
       setError("");
       try {
@@ -33815,15 +33831,15 @@
         setError(message(error2));
       }
     }, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("p", { className: "page-subtitle", children: "\u6BCF 5 \u5206\u9418\u6AA2\u67E5\u9031\u984D\u5EA6\uFF0C\u6BCF\u500B\u5E33\u865F\u3001\u9031\u671F\u8207\u898F\u5247\u63D0\u9192\u4E00\u6B21\u3002\u8ACB\u5728\u300C\u5DE5\u4F5C\u901A\u77E5\u300D\u555F\u7528\u624B\u6A5F\u63A8\u64AD\u3002" }),
-      QUOTA_SPRINT_AUTO_KEYS.map((key) => /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(SelectField, { label: `${key === "sprintAutoCodexEnabled" ? "Codex" : "Claude"} \u91CD\u7F6E\u524D 4 \u5C0F\u6642\u81EA\u52D5\u885D\u523A`, value: value[key] ? "on" : "off", isDisabled: disabled, options: [{ value: "on", label: "\u958B\u555F" }, { value: "off", label: "\u95DC\u9589" }], onChange: (next) => setValue({ ...value, [key]: next === "on" }) }, key)),
-      rules.map((rule) => /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { className: "mobile-quota-rule", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(SelectField, { label: rule.title, value: value[rule.enabled] ? "on" : "off", isDisabled: disabled, options: [{ value: "on", label: "\u958B\u555F" }, { value: "off", label: "\u95DC\u9589" }], onChange: (next) => setValue({ ...value, [rule.enabled]: next === "on" }) }),
-        /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(TextField2, { label: rule.label, inputMode: "decimal", value: numbers[rule.percent], isDisabled: disabled, onChange: (next) => setNumbers({ ...numbers, [rule.percent]: next }) })
+      /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("p", { className: "page-subtitle", children: "\u6BCF 5 \u5206\u9418\u6AA2\u67E5\u9031\u984D\u5EA6\uFF0C\u6BCF\u500B\u5E33\u865F\u3001\u9031\u671F\u8207\u898F\u5247\u63D0\u9192\u4E00\u6B21\u3002\u8ACB\u5728\u300C\u5DE5\u4F5C\u901A\u77E5\u300D\u555F\u7528\u624B\u6A5F\u63A8\u64AD\u3002" }),
+      QUOTA_SPRINT_AUTO_KEYS.map((key) => /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(SelectField, { label: `${key === "sprintAutoCodexEnabled" ? "Codex" : "Claude"} \u91CD\u7F6E\u524D 4 \u5C0F\u6642\u81EA\u52D5\u885D\u523A`, value: value[key] ? "on" : "off", isDisabled: disabled, options: [{ value: "on", label: "\u958B\u555F" }, { value: "off", label: "\u95DC\u9589" }], onChange: (next) => setValue({ ...value, [key]: next === "on" }) }, key)),
+      rules.map((rule) => /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { className: "mobile-quota-rule", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(SelectField, { label: rule.title, value: value[rule.enabled] ? "on" : "off", isDisabled: disabled, options: [{ value: "on", label: "\u958B\u555F" }, { value: "off", label: "\u95DC\u9589" }], onChange: (next) => setValue({ ...value, [rule.enabled]: next === "on" }) }),
+        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(TextField2, { label: rule.label, inputMode: "decimal", value: numbers[rule.percent], isDisabled: disabled, onChange: (next) => setNumbers({ ...numbers, [rule.percent]: next }) })
       ] }, rule.enabled)),
-      /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(TextField2, { label: "\u91CD\u8A2D\u524D\u5E7E\u5C0F\u6642\u63D0\u9192\uFF080\u2013168\uFF09", inputMode: "decimal", value: numbers.leadHours, isDisabled: disabled, onChange: (leadHours) => setNumbers({ ...numbers, leadHours }) }),
-      error && /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("p", { className: "mobile-error", role: "alert", children: error }),
-      /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("button", { className: "btn primary", disabled, type: "submit", children: "\u5132\u5B58\u984D\u5EA6\u63D0\u9192" })
+      /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(TextField2, { label: "\u91CD\u8A2D\u524D\u5E7E\u5C0F\u6642\u63D0\u9192\uFF080\u2013168\uFF09", inputMode: "decimal", value: numbers.leadHours, isDisabled: disabled, onChange: (leadHours) => setNumbers({ ...numbers, leadHours }) }),
+      error && /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("p", { className: "mobile-error", role: "alert", children: error }),
+      /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("button", { className: "btn primary", disabled, type: "submit", children: "\u5132\u5B58\u984D\u5EA6\u63D0\u9192" })
     ] });
   }
 
@@ -34095,33 +34111,33 @@
 
   // view/settings-parts.tsx
   var import_react92 = __toESM(require_react());
-  var import_jsx_runtime6 = __toESM(require_jsx_runtime());
+  var import_jsx_runtime7 = __toESM(require_jsx_runtime());
   var errorText = (error) => error instanceof Error ? error.message : String(error);
   function SettingsSection({ title, action, children }) {
     const id = (0, import_react92.useId)();
-    return /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("section", { className: "set-sec", "aria-labelledby": id, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { className: "set-head", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("h2", { className: "section-label", id, children: title }),
+    return /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("section", { className: "set-sec", "aria-labelledby": id, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { className: "set-head", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("h2", { className: "section-label", id, children: title }),
         action
       ] }),
       children
     ] });
   }
   function FirstRead({ label }) {
-    return /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("div", { style: { padding: "4px 8px" }, children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(LoadingSkeleton, { label }) });
+    return /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { style: { padding: "4px 8px" }, children: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(LoadingSkeleton, { label }) });
   }
   function Notice({ tone, icon, children, onRetry, busy }) {
-    return /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { className: "set-notice", "data-tone": tone, role: tone === "bad" ? "alert" : "status", children: [
+    return /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { className: "set-notice", "data-tone": tone, role: tone === "bad" ? "alert" : "status", children: [
       icon,
-      /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { children }),
-      onRetry && /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("button", { type: "button", className: "btn", "aria-disabled": busy || void 0, onClick: () => {
+      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { children }),
+      onRetry && /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("button", { type: "button", className: "btn", "aria-disabled": busy || void 0, onClick: () => {
         if (!busy) onRetry();
       }, children: "\u91CD\u8A66" })
     ] });
   }
 
   // view/QuotaReminders.tsx
-  var import_jsx_runtime7 = __toESM(require_jsx_runtime());
+  var import_jsx_runtime8 = __toESM(require_jsx_runtime());
   var QUOTA_RULES = [
     { enabled: "lowUsageEnabled", percent: "lowUsagePercent", title: "\u4F4E\u7528\u91CF\u63D0\u9192", label: "\u5DF2\u4F7F\u7528\u4F4E\u65BC\uFF08%\uFF09" },
     { enabled: "lowRemainingEnabled", percent: "lowRemainingPercent", title: "\u4F4E\u5269\u9918\u63D0\u9192", label: "\u5269\u9918\u4F4E\u65BC\uFF08%\uFF09" },
@@ -34149,26 +34165,26 @@
         }
       });
     };
-    if (!value) return error ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Notice, { tone: "bad", onRetry: refresh, children: `\u8B80\u4E0D\u5230\u984D\u5EA6\u63D0\u9192\uFF1A${error}` }) : /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(FirstRead, { label: "\u984D\u5EA6\u63D0\u9192" });
+    if (!value) return error ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Notice, { tone: "bad", onRetry: refresh, children: `\u8B80\u4E0D\u5230\u984D\u5EA6\u63D0\u9192\uFF1A${error}` }) : /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(FirstRead, { label: "\u984D\u5EA6\u63D0\u9192" });
     const shown = { ...value, ...pending };
-    const number = (key, label) => /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(NumberField, { label, value: shown[key], onCommit: (next) => save({ [key]: next }) }, key);
-    return /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(import_jsx_runtime7.Fragment, { children: [
-      failed && /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Notice, { tone: "bad", onRetry: failed.retry, children: `\u984D\u5EA6\u63D0\u9192\u6C92\u6709\u5B58\u5230\uFF1A${failed.reason}` }),
-      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(SettingsSection, { title: "\u81EA\u52D5\u885D\u523A", children: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { className: "set-plate", children: QUOTA_SPRINT_AUTO_KEYS.map((key) => {
+    const number = (key, label) => /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(NumberField, { label, value: shown[key], onCommit: (next) => save({ [key]: next }) }, key);
+    return /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(import_jsx_runtime8.Fragment, { children: [
+      failed && /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Notice, { tone: "bad", onRetry: failed.retry, children: `\u984D\u5EA6\u63D0\u9192\u6C92\u6709\u5B58\u5230\uFF1A${failed.reason}` }),
+      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(SettingsSection, { title: "\u81EA\u52D5\u885D\u523A", children: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("div", { className: "set-plate", children: QUOTA_SPRINT_AUTO_KEYS.map((key) => {
         const label = `${key === "sprintAutoCodexEnabled" ? "Codex" : "Claude"} \u91CD\u7F6E\u524D 4 \u5C0F\u6642\u81EA\u52D5\u885D\u523A`;
-        return /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { className: "set-row", "data-slim": "", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { className: "set-name", children: label }),
-          /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(SelectField, { "aria-label": label, value: shown[key] ? "on" : "off", options: onOff, onChange: (next) => save({ [key]: next === "on" }) })
+        return /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "set-row", "data-slim": "", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "set-name", children: label }),
+          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(SelectField, { "aria-label": label, value: shown[key] ? "on" : "off", options: onOff, onChange: (next) => save({ [key]: next === "on" }) })
         ] }, key);
       }) }) }),
-      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(SettingsSection, { title: "\u63D0\u9192", children: /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { className: "set-plate", children: [
-        QUOTA_RULES.map((rule) => /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { className: "set-row", "data-slim": "", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { className: "set-name", children: `${rule.title}\uFF1A${rule.label}` }),
+      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(SettingsSection, { title: "\u63D0\u9192", children: /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "set-plate", children: [
+        QUOTA_RULES.map((rule) => /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "set-row", "data-slim": "", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "set-name", children: `${rule.title}\uFF1A${rule.label}` }),
           number(rule.percent, `${rule.title}\uFF1A${rule.label}`),
-          /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(SelectField, { "aria-label": rule.title, value: shown[rule.enabled] ? "on" : "off", options: onOff, onChange: (next) => save({ [rule.enabled]: next === "on" }) })
+          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(SelectField, { "aria-label": rule.title, value: shown[rule.enabled] ? "on" : "off", options: onOff, onChange: (next) => save({ [rule.enabled]: next === "on" }) })
         ] }, rule.enabled)),
-        /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { className: "set-row", "data-slim": "", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { className: "set-name", children: "\u91CD\u8A2D\u524D\u5E7E\u5C0F\u6642\u63D0\u9192" }),
+        /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "set-row", "data-slim": "", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "set-name", children: "\u91CD\u8A2D\u524D\u5E7E\u5C0F\u6642\u63D0\u9192" }),
           number("leadHours", "\u91CD\u8A2D\u524D\u5E7E\u5C0F\u6642\u63D0\u9192")
         ] })
       ] }) })
@@ -34182,7 +34198,7 @@
       if (Number.isFinite(next) && next !== value) onCommit(next);
       else setDraft(null);
     };
-    return /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+    return /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
       TextField2,
       {
         className: "set-number",
@@ -34218,7 +34234,7 @@
   }
 
   // view/QuotaSprintControls.tsx
-  var import_jsx_runtime8 = __toESM(require_jsx_runtime());
+  var import_jsx_runtime9 = __toESM(require_jsx_runtime());
   function QuotaSprintControls({ snapshot, scope, provider, onChange }) {
     const [busy, setBusy] = (0, import_react94.useState)(false);
     const [error, setError] = (0, import_react94.useState)("");
@@ -34250,18 +34266,18 @@
         }
       }
     }
-    return /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("section", { className: "quota-sprint-controls", "aria-label": "\u885D\u523A\u6A21\u5F0F", children: [
+    return /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("section", { className: "quota-sprint-controls", "aria-label": "\u885D\u523A\u6A21\u5F0F", children: [
       (provider ? [provider] : ["codex", "claude"]).map((selected) => {
         const providers = snapshot.providers.filter((account) => quotaSprintProvider(account.id) === selected);
         if (!providers.length) return null;
         const name = selected === "codex" ? "Codex" : "Claude";
         const current = snapshot.sprintModes?.[selected] ?? snapshot.sprintMode ?? "auto";
-        return /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("section", { className: "quota-sprint-provider", "aria-label": `${name} \u885D\u523A\u6A21\u5F0F`, children: [
-          /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("h2", { children: [
+        return /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("section", { className: "quota-sprint-provider", "aria-label": `${name} \u885D\u523A\u6A21\u5F0F`, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("h2", { children: [
             name,
             " \u885D\u523A\u6A21\u5F0F"
           ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("div", { className: "quota-sprint-choices", role: "group", "aria-label": `${name} \u885D\u523A\u6A21\u5F0F\u9078\u64C7`, children: [["auto", "\u81EA\u52D5"], ["on", "\u958B\u555F"], ["off", "\u95DC\u9589"]].map(([mode, label]) => /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("div", { className: "quota-sprint-choices", role: "group", "aria-label": `${name} \u885D\u523A\u6A21\u5F0F\u9078\u64C7`, children: [["auto", "\u81EA\u52D5"], ["on", "\u958B\u555F"], ["off", "\u95DC\u9589"]].map(([mode, label]) => /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
             "button",
             {
               className: `btn ${current === mode ? "primary" : ""}`,
@@ -34272,17 +34288,17 @@
             },
             mode
           )) }),
-          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("div", { className: "quota-sprint-status", "aria-live": "polite", children: providers.map((account) => /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("p", { children: quotaSprintLabel(account) }, account.id)) })
+          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("div", { className: "quota-sprint-status", "aria-live": "polite", children: providers.map((account) => /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("p", { children: quotaSprintLabel(account) }, account.id)) })
         ] }, selected);
       }),
-      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("p", { className: "page-subtitle", children: "\u958B\u555F\u5F8C\u53EF\u8D85\u904E\u4E00\u822C\u984D\u5EA6\u4E0A\u9650\uFF0C\u76F4\u5230\u5E33\u865F\u91CD\u7F6E\u3002\u95DC\u9589\u6703\u6062\u5FA9\u4E00\u822C\u9650\u5236\uFF0C\u5305\u542B\u6D88\u8017\u904E\u5FEB\u715E\u8ECA\u3002" }),
-      busy && /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("p", { role: "status", className: "page-subtitle", children: "\u6B63\u5728\u5132\u5B58\u2026" }),
-      error && /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("p", { role: "alert", children: error })
+      /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("p", { className: "page-subtitle", children: "\u958B\u555F\u5F8C\u53EF\u8D85\u904E\u4E00\u822C\u984D\u5EA6\u4E0A\u9650\uFF0C\u76F4\u5230\u5E33\u865F\u91CD\u7F6E\u3002\u95DC\u9589\u6703\u6062\u5FA9\u4E00\u822C\u9650\u5236\uFF0C\u5305\u542B\u6D88\u8017\u904E\u5FEB\u715E\u8ECA\u3002" }),
+      busy && /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("p", { role: "status", className: "page-subtitle", children: "\u6B63\u5728\u5132\u5B58\u2026" }),
+      error && /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("p", { role: "alert", children: error })
     ] });
   }
 
   // view/index.tsx
-  var import_jsx_runtime9 = __toESM(require_jsx_runtime());
+  var import_jsx_runtime10 = __toESM(require_jsx_runtime());
   var view = globalThis.atelierView;
   function Sprint({ state }) {
     const read = (0, import_react95.useCallback)(() => view.call("system.budget"), []);
@@ -34295,17 +34311,17 @@
       commit(() => saved);
       view.emit("changed");
     };
-    return value ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(QuotaSprintControls, { snapshot: { ...value, providers: value.accounts ?? value.providers }, scope: view, provider: state.params.provider === "codex" || state.params.provider === "claude" ? state.params.provider : void 0, onChange: choose }) : error ? /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("p", { role: "alert", children: [
+    return value ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(QuotaSprintControls, { snapshot: { ...value, providers: value.accounts ?? value.providers }, scope: view, provider: state.params.provider === "codex" || state.params.provider === "claude" ? state.params.provider : void 0, onChange: choose }) : error ? /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("p", { role: "alert", children: [
       error,
-      /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("button", { onClick: refresh, children: "\u91CD\u8A66" })
-    ] }) : /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(LoadingSkeleton, { label: "\u984D\u5EA6" });
+      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("button", { onClick: refresh, children: "\u91CD\u8A66" })
+    ] }) : /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(LoadingSkeleton, { label: "\u984D\u5EA6" });
   }
   function App() {
     const [state, setState] = (0, import_react95.useState)({ active: false, params: {} });
     (0, import_react95.useEffect)(() => view.onState(setState), []);
-    return state.params.panel === "sprint" ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Sprint, { state }) : state.active ? state.params.panel === "mobile-reminders" ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(MobileQuotaPreferences, { client: view }) : /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(QuotaReminders, { client: view }) : null;
+    return state.params.panel === "sprint" ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Sprint, { state }) : state.active ? state.params.panel === "mobile-reminders" ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(MobileQuotaPreferences, { client: view }) : /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(QuotaReminders, { client: view }) : null;
   }
-  (0, import_client.createRoot)(document.getElementById("root") ?? document.body.appendChild(document.createElement("div"))).render(/* @__PURE__ */ (0, import_jsx_runtime9.jsx)(App, {}));
+  (0, import_client.createRoot)(document.getElementById("root") ?? document.body.appendChild(document.createElement("div"))).render(/* @__PURE__ */ (0, import_jsx_runtime10.jsx)(App, {}));
 })();
 /*! Bundled license information:
 

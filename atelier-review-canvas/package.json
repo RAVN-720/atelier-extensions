@@ -1,6 +1,6 @@
 {
   "name": "atelier-review-canvas",
-  "version": "1.7.3",
+  "version": "1.7.4",
   "description": "Optional Review Canvas projection, task and non-task review workbench, feedback and reply policy.",
   "main": "./index.cjs",
   "engines": {
