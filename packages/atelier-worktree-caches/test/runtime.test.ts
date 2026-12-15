@@ -149,10 +149,11 @@ it.each(['legacy', 'coordinator'])('writes private %s ownership and launches an 
   expect(statSync(marker()).mode & 0o777).toBe(0o600)
   expect(JSON.parse(readFileSync(marker(), 'utf8'))).toMatchObject({ source: 'host', freedBytes: 8192 })
 })
-it.each(['unavailable', 'request-failure', 'child-failure'])('leaves no marker and cleans private files after coordinator %s', async failure => {
+it.each(['unavailable', 'request-failure', '429', 'child-failure'])('leaves no marker and cleans private files after coordinator %s', async failure => {
   const db = vi.fn(() => { throw new Error('Worker database forbidden') })
   const write = vi.fn(writePrivateJson)
   service = createWorktreeCacheService({ ...dependencies, db, writePrivateJson: write, worktreeOwners: async () => {
+    if (failure === '429') throw new Error('429')
     if (failure === 'request-failure') throw new Error('Coordinator unavailable')
     return failure === 'unavailable' ? null : buildWorktreeOwnersManifest()
   } }, host.script)
@@ -203,6 +204,28 @@ it('passes dry run and creates no daily marker or report path', async () => {
   expect(host.execFile.mock.calls[0][1]).toContain('--dry-run')
   expect(existsSync(marker())).toBe(false)
 })
+it.each(['bounded', 'oversize', 'malformed'])('keeps %s discovery details private and returns the aggregate preview', async mode => {
+  const path = join(host.home, 'Project', 'missing')
+  const errors = Array.from({ length: mode === 'oversize' ? 5 : 4 }, (_, i) => ({ name: path + i, error: path }))
+  const part = { status: 'pruned', planned: [], deleted: [], failed: [], plannedCount: 0, deletedCount: 0, failedCount: 0 }
+  host.execFile.mockImplementation((_cmd, _args, _opts, done) => {
+    const fields = mode === 'malformed'
+      ? { at: path, cacheOnly: path, matchedCasePairs: path }
+      : { at: new Date().toISOString(), cacheOnly: true, matchedCasePairs: 1 }
+    const { at, ...flags } = fields
+    const result = { ...report(), dryRun: true, incomplete: true, at, freedBytes: 0,
+      scan: { ...completeScan, blockers: { discovery: errors.length } }, domains: {
+        'worktree-caches': { ...part, ...flags, discoveryErrors: errors, plannedCount: 1, planned: [path], deferred: 0,
+          pressure: { ...sample(), mode: 'off', reason: 'caller-excluded', considered: 0, planned: 0, deleted: 0, deferred: 0, allocatedBytes: 0 } },
+        'worktree-removal': part
+      } }
+    done(null, JSON.stringify(result), '')
+  })
+  const result = await service.run({ source: 'host', dryRun: true })
+  expect(result).toMatchObject({ dryRun: true, deleted: 0, planned: 1, plannedWorktrees: 0, reportPath: null, failures: incompleteFailures })
+  expect(JSON.stringify([result, info.mock.calls, warn.mock.calls])).not.toContain(host.home)
+  expect(existsSync(marker())).toBe(false)
+})
 it('maps skipped reports but leaves disabled runs without a marker', async () => {
   host.output = JSON.stringify({ ...report(), disabled: true, domains: { 'worktree-caches': { status: 'skipped', reason: 'disabled', deleted: [], planned: [] } } })
   await expect(runWorktreeCachePrune({ source: 'daily' })).resolves.toMatchObject({ deleted: 0, skipped: { 'worktree-caches': 'disabled' }, reportPath: null })
@@ -228,7 +251,13 @@ it.each([false, true])('serializes mixed modes without changing the requested dr
   await expect(b).resolves.toMatchObject({ dryRun: !dryRun })
   expect(host.execFile.mock.calls[1][1].includes('--dry-run')).toBe(!dryRun)
 })
-it.each(['not-json', JSON.stringify({ ...report(), freedBytes: -1 }), JSON.stringify({ freedBytes: 0, domains: {} }),
+it.each(['not-json', JSON.stringify({ ...report(), freedBytes: -1 }),
+  JSON.stringify({ ...report(), dryRun: true }),
+  ...[{ planned: ['tree'], deleted: [] }, { planned: [], deleted: ['tree'] }, { planned: [], deleted: [], plannedCount: 1 }]
+    .map(removal => JSON.stringify({ ...report(), domains: {
+      'worktree-caches': { ...report().domains['worktree-caches'], cacheOnly: true },
+      'worktree-removal': { status: 'pruned', ...removal }
+    } })), JSON.stringify({ freedBytes: 0, domains: {} }),
   ...[null, [], { blockers: {}, queued: 0 }, { ...completeScan, extra: 1 }, { ...completeScan, queued: -1 },
     { ...completeScan, queued: Number.MAX_SAFE_INTEGER + 1 }, { ...completeScan, exclusions: [] },
     { ...completeScan, exclusions: { 'main-checkout': 0.5 } }, { ...completeScan, exclusions: { ownership: 1 } },
@@ -340,6 +369,7 @@ it.each(['legacy', 'coordinator'])('cleans failed %s requests and a recreated se
   await service.run({ source: 'daily' })
   const first = host.execFile.mock.calls[0][1][5]
   expect(existsSync(first)).toBe(false)
+  expect(existsSync(marker())).toBe(false)
   host.error = null
   const restarted = createWorktreeCacheService(deps, host.script, () => ({ excludedRoots: ['~/protected'] }))
   let finish: () => void
@@ -550,6 +580,8 @@ it('accepts unknown samples and rejects deletions in preview', async () => {
   service = createWorktreeCacheService({ ...dependencies, worktreeOwners: async () => refs() }, host.script)
   host.output = output({ pressure: { ...sample(), availableBefore: null, deltaBytes: null } })
   await expect(service.run({ source: 'disk-check' })).resolves.toMatchObject({ pressure: { deltaBytes: null } })
+  host.output = JSON.stringify({ ...report(), dryRun: true })
+  await expect(service.run({ source: 'host', dryRun: true })).resolves.toBeNull()
   host.output = output({ pressure: { ...sample(), mode: 'preview' }, planned: ['path'] })
   await expect(service.run({ source: 'host', dryRun: true })).resolves.toBeNull()
 })
@@ -564,7 +596,7 @@ it.each(['invalid', 'stale', 'future'])('refuses %s initial authority even when 
   expect(host.execFile).not.toHaveBeenCalled()
   expect(readdirSync(retentionDir())).toEqual(['worktree-owners-old.json'])
 })
-it.each(['cache', 'tree', 'legacy flag', 'source walk', 'publication', 'initial volume', 'final volume', 'both volumes', 'marker'])('preserves last successful marker after %s failure and recovers', async failure => {
+it.each(['cache', 'tree', 'deferred', 'legacy flag', 'registration', 'source walk', 'publication', 'initial volume', 'final volume', 'both volumes', 'marker'])('preserves last successful marker after %s failure and recovers', async failure => {
   writePrivateJson(marker(), { at: 1 })
   const write = vi.fn((path: string, value: unknown) => {
     if (failure === 'marker' && path === marker()) throw new Error('marker unavailable')
@@ -574,8 +606,13 @@ it.each(['cache', 'tree', 'legacy flag', 'source walk', 'publication', 'initial 
   const value = report()
   const failed = { status: 'pruned', planned: [], deleted: [], failed: [{ name: 'partial' }] }
   if (failure === 'cache') host.output = output({ failed: failed.failed })
+  if (failure === 'deferred') host.output = output({ deferred: 1 })
   if (failure === 'tree') host.output = JSON.stringify({ ...value, domains: { ...value.domains, 'worktree-removal': failed } })
   if (failure === 'legacy flag') host.output = JSON.stringify({ ...value, incomplete: true })
+  if (failure === 'registration') host.output = JSON.stringify({
+    ...value, incomplete: true, scan: { ...completeScan, blockers: { discovery: 1 } },
+    domains: { 'worktree-caches': { ...value.domains['worktree-caches'], discoveryErrors: [{ name: 'duplicate', error: 'conflict' }] } }
+  })
   if (failure === 'source walk') host.output = JSON.stringify({
     ...value, incomplete: false, scan: { ...completeScan, blockers: { 'source-walk': 1 } }
   })
@@ -603,7 +640,33 @@ it.each(['cache', 'tree', 'legacy flag', 'source walk', 'publication', 'initial 
   expect(JSON.parse(readFileSync(marker(), 'utf8')).at).toBeGreaterThan(1)
 })
 
-it.each([false, true])('exchanges a fresh snapshot through the release bundle, shared lock and shipped child with blocked history=%s', async blocked => {
+it.each([
+  ['preview', 'daily', false, false], ['preview', 'disk-check', false, true], ['preview', 'host', false, true],
+  ['missing', 'host', true, true], ['malformed', 'disk-check', false, true], ['link', 'host', true, false]
+] as const)('keeps prior completion and rejects a %s policy for %s dryRun=%s coordinator=%s', async (state, source, dryRun, coordinator) => {
+  const { execFile } = await vi.importActual<typeof import('node:child_process')>('node:child_process')
+  host.execFile.mockImplementation(execFile)
+  writePrivateJson(marker(), { at: 1 })
+  const policy = join(retentionDir(), 'worktree-caches.policy')
+  writeFileSync(policy + '-required', '', { mode: 0o600 })
+  if (state === 'link') {
+    writeFileSync(policy + '.target', 'cache-only', { mode: 0o600 })
+    symlinkSync(policy + '.target', policy)
+  } else if (state !== 'missing') {
+    writeFileSync(policy, state === 'preview' ? state : 'cache-only\n\n', { mode: 0o600 })
+  }
+  const deps = coordinator ? { ...dependencies, worktreeOwners: async () => refs() } : dependencies
+  const realService = createWorktreeCacheService(deps, new URL('../bin/worktree-caches.mjs', import.meta.url).pathname)
+  const result = await realService.run({ source, dryRun })
+  expect(result).toMatchObject({ dryRun, deleted: 0, planned: 0, removedWorktrees: 0, plannedWorktrees: 0, reportPath: null })
+  expect(result?.skipped).toHaveProperty('worktree-caches')
+  expect(JSON.parse(readFileSync(marker(), 'utf8'))).toEqual({ at: 1 })
+  expect(existsSync(join(retentionDir(), 'history.jsonl'))).toBe(false)
+  expect(existsSync(join(retentionDir(), 'worktree-caches-latest.json'))).toBe(false)
+  expect(existsSync(policy + '-required')).toBe(true)
+}, 30_000)
+
+it.each([[false, false], [true, false], [false, true]])('exchanges a fresh snapshot through the release bundle, shared lock and shipped child with blocked history=%s policy=%s', async (blocked, guarded) => {
   const require = createRequire(import.meta.url)
   const { activate } = require('../index.cjs')
   const { execFileSync } = require('node:child_process')
@@ -621,6 +684,7 @@ it.each([false, true])('exchanges a fresh snapshot through the release bundle, s
     mkdirSync(join(repo, 'src'), { recursive: true })
     git('init', '-q')
     writeFileSync(join(repo, 'pyproject.toml'), '[project]\nname = "fixture"\nversion = "0.1.0"\n')
+    if (guarded) writeFileSync(join(repo, 'uv.lock'), 'version = 1\n')
     writeFileSync(join(repo, 'src/a.py'), 'x: int = 1\n')
     writeFileSync(join(repo, '.gitignore'), '.mypy_cache/\n.worktrees/\n')
     git('add', '.')
@@ -662,11 +726,30 @@ it.each([false, true])('exchanges a fresh snapshot through the release bundle, s
     } finally { unlock() }
     expect(worktreeOwners).toHaveBeenCalledOnce()
     worktreeOwners.mockClear()
+    const policy = join(retentionDir(), 'worktree-caches.policy')
+    const setPolicy = (mode: string) => {
+      writeFileSync(policy + '.next', mode + '\n', { mode: 0o600 })
+      renameSync(policy + '.next', policy)
+    }
+    if (guarded) {
+      writeFileSync(policy + '-required', '', { mode: 0o600 })
+      setPolicy('preview')
+    }
     const preview = await service.run({ source: 'host', dryRun: true })
+    expect(preview).toMatchObject({ dryRun: true, planned: 1, deleted: 0, plannedWorktrees: 0, removedWorktrees: 0 })
     expect(preview?.pressure).toMatchObject({ mode: 'preview', considered: 1, planned: 1, deleted: 0 })
     expect(worktreeOwners).toHaveBeenCalledTimes(2)
     expect(existsSync(cache)).toBe(true)
     expect([latest, history, marker()].some(existsSync)).toBe(false)
+    if (guarded) {
+      rmSync(policy)
+      const disabled = await service.run({ source: 'disk-check' })
+      expect(disabled).toMatchObject({ deleted: 0, planned: 0, reportPath: null })
+      expect(disabled?.skipped).toHaveProperty('worktree-caches')
+      expect(existsSync(cache)).toBe(true)
+      expect([latest, history, marker()].some(existsSync)).toBe(false)
+      setPolicy('cache-only')
+    }
     worktreeOwners.mockClear()
     // A failed second read closes stdin. The real child must settle on EOF
     // without falling back to the first request or crediting a deletion.
@@ -684,6 +767,20 @@ it.each([false, true])('exchanges a fresh snapshot through the release bundle, s
       at: partial.at, incomplete: true, failures: incompleteFailures, scan: partial.scan, pressure: refused?.pressure
     })
     worktreeOwners.mockClear()
+    if (guarded) {
+      // Identical content in a different inode still invalidates every plan.
+      worktreeOwners.mockImplementationOnce(read).mockImplementationOnce(async () => {
+        setPolicy('cache-only')
+        return read()
+      })
+      const changed = await service.run({ source: 'disk-check' })
+      expect(changed).toMatchObject({ deleted: 0, planned: 0, reportPath: null })
+      expect(worktreeOwners).toHaveBeenCalledTimes(2)
+      expect(existsSync(cache)).toBe(true)
+      expect(existsSync(marker())).toBe(false)
+      expect(JSON.parse(readFileSync(latest, 'utf8'))).toMatchObject({ incomplete: true })
+      worktreeOwners.mockClear()
+    }
     if (blocked) {
       renameSync(history, history + '.saved')
       mkdirSync(history)
@@ -694,6 +791,13 @@ it.each([false, true])('exchanges a fresh snapshot through the release bundle, s
     expect(existsSync(cache)).toBe(false)
     expect(statSync(join(clone, '.git')).isDirectory()).toBe(true)
     const published = JSON.parse(readFileSync(latest, 'utf8'))
+    if (guarded) {
+      expect(published.domains['worktree-caches']).toMatchObject({ cacheOnly: true, matchedCasePairs: 0 })
+      expect(applied).toMatchObject({ plannedWorktrees: 0, removedWorktrees: 0 })
+      expect(existsSync(join(tree, 'src/a.py'))).toBe(true)
+      expect(existsSync(join(tree, '.git'))).toBe(true)
+      expect(existsSync(policy + '-required') && existsSync(policy)).toBe(true)
+    }
     expect(published.scan.exclusions['main-checkout']).toBeGreaterThan(0)
     expect(published.freedBytes).toBeGreaterThan(0)
     expect(applied?.freedBytes).toBe(published.freedBytes)
