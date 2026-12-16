@@ -1,0 +1,66 @@
+{
+  "name": "atelier-slack-triage",
+  "version": "1.0.0",
+  "displayName": "Slack 回饋",
+  "category": "integration",
+  "description": "追蹤 Slack 問題，核對工單、建立任務並接續後續回饋。",
+  "private": true,
+  "main": "./index.cjs",
+  "engines": {
+    "atelier": "^1.23.0",
+    "node": ">=22.13.0"
+  },
+  "contributes": {
+    "background": true,
+    "commands": [
+      "atelier-slack-triage.list",
+      "atelier-slack-triage.route",
+      "atelier-slack-triage.sync",
+      "atelier-slack-triage.connect",
+      "atelier-slack-triage.decide"
+    ],
+    "views": [
+      {
+        "script": "./dist/view.js",
+        "style": "./dist/view.css",
+        "id": "atelier-slack-triage.panel",
+        "slot": "workspace.page",
+        "title": "Slack 回饋",
+        "procedures": [
+          "atelier-slack-triage.list",
+          "atelier-slack-triage.route",
+          "atelier-slack-triage.sync",
+          "atelier-slack-triage.connect",
+          "atelier-slack-triage.decide"
+        ]
+      },
+      {
+        "script": "./dist/view.js",
+        "style": "./dist/view.css",
+        "id": "atelier-slack-triage.task",
+        "slot": "task.detail",
+        "title": "Slack 回饋",
+        "procedures": [
+          "atelier-slack-triage.list"
+        ]
+      }
+    ]
+  },
+  "files": [
+    "index.cjs",
+    "triage.cjs",
+    "linear.cjs",
+    "slack.cjs",
+    "dist/view.js",
+    "dist/view.css",
+    "README.md"
+  ],
+  "scripts": {
+    "test": "node --test *.test.cjs",
+    "build": "esbuild view.jsx --bundle --platform=browser --format=iife --target=safari15 --jsx=automatic --minify --legal-comments=eof --outfile=dist/view.js"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.12",
+    "jsdom": "^26.1.0"
+  }
+}
