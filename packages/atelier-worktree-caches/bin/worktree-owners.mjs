@@ -45,7 +45,7 @@ function foldOwners(owners, { home, source, dataDir, excludedRoots, generatedAt 
   }
   const extraExcludedRoots = [...new Set((Array.isArray(excludedRoots) ? excludedRoots : [])
     .map(path => normalized(path, home)).filter(path => path !== null))].sort()
-  return { version: 1, generatedAt, home, dataDir: resolve(dataDir), stableCheckout, repositories,
+  return { version: /** @type {const} */ (1), generatedAt, home, dataDir: resolve(dataDir), stableCheckout, repositories,
     ...(extraExcludedRoots.length ? { extraExcludedRoots } : {}),
     owned: [...owned.values()].map(owner => ({ ...owner, taskIds: [...owner.taskIds] })).sort((a, b) => a.path.localeCompare(b.path)) }
 }
