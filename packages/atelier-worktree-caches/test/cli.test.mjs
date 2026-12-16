@@ -4,6 +4,7 @@ import { chmodSync,copyFileSync,existsSync,lstatSync,lutimesSync,mkdirSync,mkdte
 import fs, { truncateSync } from 'node:fs'
 import { dirname,join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { registerFixtureCommand } from '@atelier-test/isolation-fixtures'
 import { DatabaseSync } from 'node:sqlite'
 import { acquireCleanupLock } from '../bin/worktree-lock.mjs'
 import { buildWorktreeOwnersManifest, manifestFromOwners } from '../bin/worktree-owners.mjs'
@@ -1154,7 +1155,13 @@ it.each(['legacy', 'coordinator'])('prunes real ASAR dependencies through the El
   `
   const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1' }
   delete env.ELECTRON_NO_ASAR
-  const run = mode => JSON.parse(execFileSync(electron, ['--input-type=module', '--eval', driver, mode], { encoding: 'utf8', env, timeout: 30_000 }).trim().split('\n').at(-1))
+  const run = mode => {
+    const args = ['--input-type=module', '--eval', driver, mode]
+    const revoke = registerFixtureCommand(electron, args)
+    try {
+      return JSON.parse(execFileSync(electron, args, { encoding: 'utf8', env, timeout: 30_000 }).trim().split('\n').at(-1))
+    } finally { revoke() }
+  }
   expect(run('dry')).toMatchObject({ planned: 1, deleted: 0, dryRun: true })
   expect(existsSync(archive)).toBe(true)
   expect(readdirSync(join(data, 'artifact-retention'))).toEqual(['worktree-caches.lock.sqlite'])

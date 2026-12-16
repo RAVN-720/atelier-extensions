@@ -10,6 +10,7 @@ export default {
   root: extensionRoot,
   resolve: {
     alias: [
+      { find: '@atelier-test', replacement: resolve(coreRoot, 'src/test') },
       { find: '@atelier-main', replacement: resolve(coreRoot, 'src/main') },
       { find: /^vitest$/, replacement: require.resolve('vitest/package.json').replace(/package\.json$/, 'dist/index.js') },
       { find: /^better-sqlite3$/, replacement: require.resolve('better-sqlite3') },
