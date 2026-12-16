@@ -1,13 +1,76 @@
 {
   "name": "atelier-outbox",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "displayName": "待發送匣",
   "category": "integration",
-  "description": "將核准的內容送到 GitHub 或 Asana，並讀回核對。",
+  "description": "依專案與任務確認草稿、附件及排程，由原任務的 Agent 代送，或直接回覆 GitHub 與 Asana。",
   "private": true,
   "main": "./index.cjs",
-  "engines": { "atelier": "1.9.0" },
-  "contributes": { "features": ["github-outbox", "asana-outbox"] },
-  "files": ["index.cjs", "README.md"],
-  "scripts": { "test": "node --test *.test.cjs" }
+  "engines": {
+    "atelier": "^1.22.0",
+    "node": ">=22.13.0"
+  },
+  "contributes": {
+    "features": [
+      "github-outbox",
+      "asana-outbox"
+    ],
+    "background": true,
+    "commands": [
+      "atelier-outbox.list",
+      "atelier-outbox.file",
+      "atelier-outbox.save",
+      "atelier-outbox.decide",
+      "atelier-outbox.connections",
+      "atelier-outbox.connect",
+      "atelier-outbox.agent.propose",
+      "atelier-outbox.agent.claim",
+      "atelier-outbox.agent.report",
+      "atelier-outbox.agent.status"
+    ],
+    "views": [
+      {
+        "id": "atelier-outbox.panel",
+        "slot": "workspace.page",
+        "title": "待發送匣",
+        "script": "./dist/view.js",
+        "style": "./dist/view.css",
+        "procedures": [
+          "atelier-outbox.list",
+          "atelier-outbox.file",
+          "atelier-outbox.save",
+          "atelier-outbox.decide",
+          "atelier-outbox.connections",
+          "atelier-outbox.connect"
+        ]
+      }
+    ],
+    "chatInstructions": [
+      "For a requested external reply that needs approval or scheduling, prepare it with node \"$ATELIER_TASK_HELPER\" extension atelier-outbox.agent.propose @draft.json in the originating task. Supply JSON {key,service,recipient,title,target,context,body,attachments?:[{name,mimeType,dataBase64}],mode?:'agent'|'direct'}. Use a stable key per reply, exact destination and account, original thread link and latest message ID, safe attachments and plain text. Default to agent, including Slack threads and uploads. Direct only for configured GitHub PR or Asana task text comments. A proposal is not a send. Report its id for review in 待發送匣. Never send a second copy or route internal tool operations through this queue. For a delivery wake, follow the one-time claim instructions."
+    ],
+    "skills": [
+      {
+        "key": "outbox",
+        "slug": "outbox",
+        "text": "---\nname: outbox\ndescription: Prepare external messages for human approval or scheduled delivery.\n---\n\nFor a requested external reply that needs approval or scheduling, prepare it with node \"$ATELIER_TASK_HELPER\" extension atelier-outbox.agent.propose @draft.json in the originating task. Supply JSON {key,service,recipient,title,target,context,body,attachments?:[{name,mimeType,dataBase64}],mode?:'agent'|'direct'}. Use a stable key per reply, exact destination and account, original thread link and latest message ID, safe attachments and plain text. Default to agent, including Slack threads and uploads. Direct only for configured GitHub PR or Asana task text comments. A proposal is not a send. Report its id for review in 待發送匣. Never send a second copy or route internal tool operations through this queue. For a delivery wake, follow the one-time claim instructions.\n"
+      }
+    ]
+  },
+  "files": [
+    "index.cjs",
+    "queue.cjs",
+    "direct.cjs",
+    "workspace.cjs",
+    "dist/view.js",
+    "dist/view.css",
+    "README.md"
+  ],
+  "scripts": {
+    "test": "node --test *.test.cjs",
+    "build": "esbuild view.jsx --bundle --platform=browser --format=iife --target=safari15 --jsx=automatic --minify --legal-comments=eof --outfile=dist/view.js"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.12",
+    "jsdom": "^26.1.0"
+  }
 }

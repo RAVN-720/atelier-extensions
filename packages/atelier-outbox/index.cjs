@@ -135,4 +135,5 @@ async function asana(input) {
 exports.activate = context => {
   context.features.register('github-outbox', { contractVersion: 1, execute: github })
   context.features.register('asana-outbox', { contractVersion: 1, execute: asana })
+  if (context.workspace) require('./workspace.cjs').activateWorkspace(context, { github, asana })
 }
