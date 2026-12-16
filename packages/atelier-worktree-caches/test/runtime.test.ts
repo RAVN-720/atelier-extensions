@@ -124,7 +124,11 @@ it('aggregates co-ownership conservatively and rejects invalid timestamps as act
   expect(buildWorktreeOwnersManifest().owned.every(x => x.state === 'active')).toBe(true)
 })
 it.each(['legacy', 'coordinator'])('writes private %s ownership and launches an asynchronous bounded child with argument arrays', async mode => {
-  const snapshot = buildWorktreeOwnersManifest()
+  const snapshot = { ...buildWorktreeOwnersManifest(), runsStatus: 'ok' as const, runs: {
+    complete: true, from: null, marginMs: 120000,
+    tasks: { sample: { state: 'active' as const, finishedAt: null, repositories: [host.repo!] } },
+    windows: [{ taskId: 'sample', startedAt: 1, endedAt: null }]
+  } }
   const db = vi.fn(() => { throw new Error('Worker database forbidden') })
   if (mode === 'coordinator') service = createWorktreeCacheService({ ...dependencies, db, worktreeOwners: async () => snapshot }, host.script)
   host.output = `diagnostic\n${host.output}`

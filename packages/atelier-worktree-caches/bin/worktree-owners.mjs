@@ -7,6 +7,34 @@ function normalized(value, home) {
   return isAbsolute(expanded) ? resolve(expanded) : null
 }
 
+// Keep optional evidence atomic. A partial set could omit an active co-owner.
+export function normalizeRuns({ runs, runsStatus, generatedAt }, home, disabled = false) {
+  const invalid = { runs: null, runsStatus: 'invalid' }
+  if (disabled || runsStatus === 'disabled') return { runs: null, runsStatus: 'disabled' }
+  if (runs == null && (runsStatus === 'absent' || runsStatus === undefined && runs === undefined)) {
+    return { runs: null, runsStatus: 'absent' }
+  }
+  const time = value => Number.isFinite(value) && value >= 0
+  if (!runs || (runsStatus !== undefined && runsStatus !== 'ok') ||
+      typeof runs.complete !== 'boolean' || (runs.complete ? runs.from !== null : !time(runs.from)) ||
+      !time(runs.marginMs) || runs.marginMs > 120000 ||
+      !runs.tasks || typeof runs.tasks !== 'object' || Array.isArray(runs.tasks) ||
+      !Array.isArray(runs.windows) || runs.windows.length > 20000) return invalid
+  const tasks = Object.create(null)
+  for (const [id, task] of Object.entries(runs.tasks)) {
+    if (!id.trim() || !task || !['active', 'finished'].includes(task.state) ||
+        !(task.state === 'active' && task.finishedAt === null || time(task.finishedAt) &&
+          (task.state === 'active' || task.finishedAt <= generatedAt)) ||
+        !Array.isArray(task.repositories) || !task.repositories.length) return invalid
+    const repositories = task.repositories.map(path => normalized(path, home))
+    if (repositories.includes(null)) return invalid
+    tasks[id] = { state: task.state, finishedAt: task.finishedAt, repositories }
+  }
+  if (!runs.windows.every(w => w && typeof w.taskId === 'string' && Object.hasOwn(tasks, w.taskId) &&
+      time(w.startedAt) && (w.endedAt === null || time(w.endedAt) && w.endedAt >= w.startedAt))) return invalid
+  return { runs: { ...runs, tasks }, runsStatus: 'ok' }
+}
+
 /** Normalize coordinator paths using this host's home before folding co-ownership. */
 export function manifestFromOwners(owners, settings) {
   // Validate contributors before aliases are combined. Dropping even a single
@@ -46,6 +74,7 @@ function foldOwners(owners, { home, source, dataDir, excludedRoots, generatedAt 
   const extraExcludedRoots = [...new Set((Array.isArray(excludedRoots) ? excludedRoots : [])
     .map(path => normalized(path, home)).filter(path => path !== null))].sort()
   return { version: 1, generatedAt, home, dataDir: resolve(dataDir), stableCheckout, repositories,
+    ...normalizeRuns(owners, home),
     ...(extraExcludedRoots.length ? { extraExcludedRoots } : {}),
     owned: [...owned.values()].map(owner => ({ ...owner, taskIds: [...owner.taskIds] })).sort((a, b) => a.path.localeCompare(b.path)) }
 }

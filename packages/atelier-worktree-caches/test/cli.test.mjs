@@ -75,10 +75,10 @@ function compilerFiles(path, name, payload) {
   return target
 }
 
-function mergedTree(name = 'example', hours = 13, compilers = ['client-production']) {
-  const realRepo = join(home, 'storefront'), remote = join(root, 'storefront.git'), path = join(realRepo, '.worktrees', name)
+function mergedTree(name = 'example', hours = 13, compilers = ['client-production'], realRepo = join(home, 'storefront')) {
+  const remote = join(root, 'storefront.git'), path = join(home, 'storefront', '.worktrees', name)
   if (!existsSync(realRepo)) {
-    mkdirSync(realRepo)
+    mkdirSync(realRepo, { recursive: true })
     sh(realRepo, 'init', '-q', '-b', 'main')
     sh(realRepo, 'init', '-q', '--bare', '-b', 'main', remote)
     sh(realRepo, 'remote', 'add', 'origin', remote)
@@ -419,6 +419,8 @@ it.each(['verified', 'missing', 'co-owned', 'dirty', 'locked', 'reopened', 'chan
     if (kind === 'locked') sh(modules[2], 'worktree', 'lock', last)
     if (kind === 'unmerged') sh(last, 'commit', '--allow-empty', '-qm', 'Unsent')
     for (const path of trees) idle(path, adminOf(path))
+    // Exercise the early veto without qualifying the unowned checkout for ordinary removal.
+    if (kind === 'missing') { age(last, 48); age(adminOf(last), 48) }
     let refreshes = 0, proofs = 0, saved
     if (kind === 'late peer ref') mkdirSync(join(adminOf(last), 'refs/worktree'), { recursive: true })
     const latePeer = {
@@ -1996,10 +1998,10 @@ function supplyGroup(hours, mixed = false, classic = false, restricted = false) 
   return { project, modules, trees, caches, sentinel, independent: join(independent, 'node_modules') }
 }
 
-it.each(['active backend', 'worker layout', 'active last', 'active frontend', 'active co-owner', 'missing descendant', 'unicode', 'unowned', 'dirty last',
+it.each(['active backend', 'worker layout', 'active last', 'active frontend', 'active co-owner', 'missing descendant', 'unicode', 'truncated history', 'unowned', 'unowned early', 'unowned nested', 'dirty last',
   'busy last', 'locked last', 'excluded', 'broken sibling', 'unresolved', 'missing alias', 'early missing alias', 'unknown registration', 'duplicate registration', 'external first', 'external last', 'failed fetch', 'group budget',
   'reopened peer', 'recent peer', 'fresh cache', 'unknown cache time', 'added sibling'].flatMap(kind => {
-    const early = ['early missing alias', 'reopened peer', 'recent peer', 'added sibling'].includes(kind)
+    const early = ['unowned early', 'early missing alias', 'reopened peer', 'recent peer', 'added sibling'].includes(kind)
     if (kind === 'unknown cache time') return [[kind, 30]]
     const ages = kind === 'fresh cache' ? [13, 30] :
       ['active last', 'dirty last', 'busy last', 'external first', 'external last'].includes(kind) ? [13, 30, 192] : [early ? 13 : 192]
@@ -2033,7 +2035,16 @@ it.each(['active backend', 'worker layout', 'active last', 'active frontend', 'a
     if (kind === 'external first') { owners.repositories.reverse(); owners.owned.reverse() }
   }
   if (kind === 'unknown registration') owners.repositories.pop()
-  if (kind === 'unowned') owners.owned.pop()
+  if (['unowned', 'unowned early', 'unowned nested', 'dirty last', 'busy last', 'locked last'].includes(kind)) owners.owned.pop()
+  if (kind === 'truncated history') {
+    owners.owned.pop()
+    const born = runWindows(last, modules[2], hours)
+    Object.assign(owners.runs, { complete: false, from: born + 1 })
+  }
+  if (kind === 'unowned') age(last, 47)
+  // Leave the old peer without an ordinary target so only the early pass is tested.
+  if (kind === 'unowned early') { rmSync(caches.pop(), { recursive: true }); age(last, 48); age(adminOf(last), 48) }
+  if (kind === 'unowned nested') { file(join(last, 'nested/.git/HEAD')); idle(last) }
   if (kind === 'excluded') owners.extraExcludedRoots = [last]
   if (kind === 'dirty last') file(join(last, 'src/a.py'), 'dirty')
   if (kind === 'locked last') sh(modules[2], 'worktree', 'lock', last)
@@ -3054,7 +3065,7 @@ it.each(['dev', 'ino', 'native', 'multi-link', 'symlink-dotdot', 'permission', '
   })
 
 it.each(['duplicate', 'missing path', 'different common'])(
-  'limits ordinary cleanup to independent finished owners on a %s registration', async (kind, context) => {
+  'allows independent idle checkouts on a bounded %s registration', async (kind, context) => {
     const { path, alias, primary, cache, git, listing } = caseInventory()
     if (!existsSync(alias)) return context.skip()
     const other = join(home, 'orchard')
@@ -3088,10 +3099,11 @@ it.each(['duplicate', 'missing path', 'different common'])(
       expect(report.scan.blockers.discovery).toBeGreaterThan(0)
       expect(domain(report).discoveryErrors.length).toBeGreaterThan(0)
       expect(domain(report)).toMatchObject({ cacheOnly: true, pressure: { considered: 0, planned: 0, deleted: 0, reason: 'ordinary-incomplete' } })
-      expect(domain(report).planned).toEqual(dryRun ? [ordinary] : [])
-      expect(deleted(report)).toEqual(dryRun ? [] : [ordinary])
-      expect(existsSync(ordinary)).toBe(dryRun)
-      expect([cache, early, unowned].every(target => existsSync(target))).toBe(true)
+      const eligible = [ordinary, unowned].sort()
+      expect(domain(report).planned.sort()).toEqual(dryRun ? eligible : [])
+      expect(deleted(report)).toEqual(dryRun ? [] : eligible)
+      for (const target of eligible) expect(existsSync(target)).toBe(dryRun)
+      expect([cache, early].every(target => existsSync(target))).toBe(true)
       expect(removal(report)).toMatchObject({ planned: [], deleted: [] })
     }
   }, 30000)
@@ -3334,11 +3346,10 @@ it.each([24, 168])('does not plan a restorable checkout at %i hours under host p
   }
 })
 
-it.each(['replace policy', 'remove policy', 'add policy', 'in use', 'dirty', 'locked', 'missing owner with bounded errors'])(
+it.each(['replace policy', 'remove policy', 'add policy', 'in use', 'dirty', 'locked'])(
   'retains the cache on a last-minute change (%s)', async kind => {
     const { path, cache, policy } = restrictedTree()
     if (kind === 'add policy') unlinkSync(policy)
-    if (kind === 'missing owner with bounded errors') { owners.owned = []; owners.repositories.push(join(home, 'missing')) }
     let scans = 0
     const report = await runReal({}, { scan: async () => {
       scans++
@@ -3351,7 +3362,7 @@ it.each(['replace policy', 'remove policy', 'add policy', 'in use', 'dirty', 'lo
       }
       return { commands: [], openPaths: scans === 2 && kind === 'in use' ? [join(path, 'src/a.py')] : [] }
     } })
-    if (kind.includes('policy') || kind.includes('errors')) expect(report.incomplete).toBe(true)
+    if (kind.includes('policy')) expect(report.incomplete).toBe(true)
     else expect(scans).toBeGreaterThanOrEqual(2)
     expect(deleted(report)).toEqual([])
     expect(existsSync(cache)).toBe(true)
@@ -3470,3 +3481,190 @@ it.each([12, 24])('revalidates a policy at guarded removal after %i hours', asyn
   expect(deleted(report)).toEqual([])
   expect(existsSync(join(cache, '3.12/a.meta.json'))).toBe(true)
 })
+
+function runWindows(path, repository, hours = 30) {
+  const born = Number(lstatSync(adminOf(path), { bigint: true }).birthtimeMs)
+  owners.runs = { complete: true, from: null, marginMs: 120000,
+    tasks: { first: { state: 'finished', finishedAt: NOW - hours * HOUR, repositories: [repository] } },
+    windows: [{ taskId: 'first', startedAt: born + 120000, endedAt: born + 120001 }] }
+  return born
+}
+
+it.each(['finished', 'active', 'overlap', 'other project', 'outside', 'before', 'zero', 'future', 'absent',
+  'disabled', 'invalid', 'declared', 'early', 'dirty', 'credentials', 'personal', 'interrupted'])(
+  'applies ordinary retention with %s run evidence', async kind => {
+    const { path, realRepo } = mergedTree('sample', 30, [])
+    const cache = join(path, 'node_modules')
+    file(join(cache, 'pkg/index.js'))
+    age(path, 30)
+    if (kind !== 'declared') owners.owned = []
+    const born = runWindows(path, '~/storefront', kind === 'early' ? 13 : 24)
+    const { tasks, windows } = owners.runs
+    const marker = join(data, 'artifact-retention/worktree-caches.run-owners.disabled')
+    if (kind === 'active' || kind === 'declared') tasks.first.state = 'active'
+    if (kind === 'overlap') {
+      tasks.second = { ...tasks.first, state: 'active', finishedAt: null }
+      windows.push({ ...windows[0] }, { taskId: 'second', startedAt: born, endedAt: null })
+    }
+    if (kind === 'credentials') file(join(cache, 'pkg/.ssh/id_rsa'), 'fixture')
+    if (kind === 'personal') {
+      const worker = join(home, 'atelier-work/Storefront')
+      mkdirSync(worker, { recursive: true })
+      owners.repositories.push(worker)
+    }
+    if (kind === 'other project') tasks.first.repositories = [repo]
+    if (kind === 'outside') windows[0].startedAt++
+    if (kind === 'before') Object.assign(owners.runs, { complete: false, from: born + 1 })
+    if (kind === 'absent') delete owners.runs
+    if (kind === 'invalid') windows.push({ ...windows[0], taskId: 'unknown' })
+    if (kind === 'disabled') file(marker, '')
+    if (kind === 'dirty') { file(join(path, 'src/page.js'), 'edit'); age(path, 30) }
+    const injected = {}
+    if (kind === 'zero' || kind === 'future') injected.adminBirth = () => kind === 'zero' ? 0n : BigInt(NOW + 1)
+    if (kind === 'interrupted') injected.scan = async () => { file(marker, ''); return { openPaths: [], commands: [] } }
+    const report = await pressureRun(false, injected)
+    const record = recordFor(report, path)
+    const counter = { zero: 'noBirthTime', future: 'noBirthTime', outside: 'outsideWindows',
+      before: 'beforeFrom', 'other project': 'repoMismatch' }[kind]
+    if (counter) expect(domain(report).attribution[counter]).toBe(1)
+    if (['disabled', 'absent', 'invalid'].includes(kind)) expect(domain(report).runsStatus).toBe(kind)
+    if (counter || ['disabled', 'absent', 'invalid'].includes(kind)) {
+      expect(record).toMatchObject({ owner: 'unowned', decision: 'kept', reason: kind === 'before' ? 'incomplete-history' : 'recent-activity' })
+    } else if (kind === 'declared') {
+      expect(record.taskIds).toEqual(['sample'])
+      expect(record.ownerSource).toBeUndefined()
+    } else {
+      const active = kind === 'active' || kind === 'overlap'
+      expect(record).toMatchObject({ owner: active ? 'active' : 'finished', ownerSource: 'run-window' })
+      if (active) expect(record.reason).toBe('task-active')
+      if (kind === 'overlap') {
+        expect(record.taskIds).toEqual(['first', 'second'])
+        expect(domain(report).attribution.coOwned).toBe(1)
+      }
+    }
+    const removable = ['finished', 'declared'].includes(kind)
+    expect(deleted(report)).toEqual(removable ? [cache] : [])
+    expect(existsSync(cache)).toBe(!removable)
+    expect(existsSync(realRepo)).toBe(true)
+    expect(domain(report).pressure.deleted).toBe(0)
+    if (kind === 'finished') {
+      const history = JSON.parse(readFileSync(join(data, 'artifact-retention/history.jsonl'), 'utf8').trim())
+      expect(history.attribution).toMatchObject({ matched: 1, coOwned: 0 })
+    }
+    if (kind === 'interrupted') {
+      expect(report.scan.blockers.interrupted).toBeGreaterThan(0)
+      unlinkSync(marker)
+      tasks.first.state = 'active'
+      expect(recordFor(await runReal(), path).reason).toBe('task-active')
+      expect(existsSync(cache)).toBe(true)
+    }
+  })
+
+it.each([
+  ['omitted co-owner', 30], ['omitted co-owner', 192], ['unknown birth', 192],
+  ['excluded cache', 30], ['excluded cache', 192], ['excluded source', 192],
+  ['personal', 30], ['personal', 192], ['nested worker repo', 192]
+])('keeps a merged checkout and its cache for %s at %ih in preview and on disk', async (kind, hours) => {
+  const worker = join(home, 'atelier-work/Storefront')
+  const repoPath = kind === 'personal' ? worker : kind === 'nested worker repo' ? join(worker, 'web') : undefined
+  const { path, realRepo } = mergedTree('protected', hours, [], repoPath)
+  owners.owned = []
+  const cache = join(path, 'node_modules')
+  file(join(cache, 'pkg/index.js'))
+  age(path, hours); age(adminOf(path), hours)
+  const born = runWindows(path, realRepo, hours)
+  const truncated = kind === 'omitted co-owner' || kind === 'unknown birth'
+  if (truncated) Object.assign(owners.runs, { complete: false, from: born + 1 })
+  if (kind === 'excluded cache') owners.extraExcludedRoots = [cache]
+  if (kind === 'excluded source') owners.extraExcludedRoots = [join(path, 'src')]
+  const injected = kind === 'unknown birth' ? { adminBirth: () => 0n } : {}
+  const before = snapshot(path)
+  for (const dryRun of [true, false]) {
+    const report = await runReal({ dryRun }, injected)
+    expect(recordFor(report, path)).toMatchObject({ owner: truncated ? 'unowned' : 'finished',
+      decision: 'kept', reason: truncated ? 'incomplete-history' : 'excluded' })
+    expect(domain(report).planned).toEqual([])
+    expect(deleted(report)).toEqual([])
+    expect(removal(report).planned).toEqual([])
+    expect(removal(report).deleted).toEqual([])
+    expect(snapshot(path)).toEqual(before)
+    expect(sh(realRepo, 'worktree', 'list', '--porcelain')).toContain('worktree ' + path + '\n')
+  }
+})
+
+it.each(['merged', 'covered cutoff', 'too young', 'offline', 'unmerged', 'local', 'detached'])(
+  'requires seven idle days and a live merge for a %s inferred checkout', async kind => {
+    const { path } = mergedTree('example', 192, [])
+    owners.owned = []
+    if (kind === 'detached') sh(path, 'checkout', '-q', '--detach')
+    if (kind === 'local' || kind === 'unmerged') {
+      sh(path, 'commit', '--allow-empty', '-qm', 'topic')
+      if (kind === 'unmerged') sh(path, 'push', '-q', 'origin', 'HEAD:topic')
+    }
+    idle(path, adminOf(path))
+    const born = runWindows(path, '~/storefront', kind === 'too young' ? 167 : 168)
+    if (kind === 'covered cutoff') Object.assign(owners.runs, { complete: false, from: born })
+    const report = await runReal({}, kind === 'offline' ? { git: unreachable } : {})
+    const removed = ['merged', 'detached', 'covered cutoff'].includes(kind)
+    expect(recordFor(report, path).ownerSource).toBe('run-window')
+    expect(removal(report).deleted.map(entry => entry.name)).toEqual(removed ? [path] : [])
+    expect(existsSync(path)).toBe(!removed)
+  })
+
+it.each(['inferred', 'idle unowned'])('allows a clean %s submodule sibling at its idle threshold', async kind => {
+  const { trees, caches, modules } = supplyGroup(30)
+  owners.owned.pop()
+  if (kind === 'inferred') runWindows(trees[2], modules[2])
+  else { age(trees[2], 48); age(adminOf(trees[2]), 48) }
+  const report = await runReal()
+  expect(deleted(report)).toContain(caches[0])
+  const last = recordFor(report, trees[2])
+  if (kind === 'inferred') expect(last).toMatchObject({ owner: 'finished', ownerSource: 'run-window' })
+  else expect(last.owner).toBe('unowned')
+}, 30000)
+
+it('allows ordinary cache-only cleanup despite unrelated missing registrations', async () => {
+  const { path, cache } = restrictedTree()
+  owners.owned = []
+  owners.repositories.push(join(home, 'missing'))
+  const report = await runReal()
+  expect(report.incomplete).toBe(true)
+  expect(deleted(report)).toEqual([cache])
+  expect(existsSync(cache)).toBe(false)
+  expect(existsSync(join(path, '.git'))).toBe(true)
+})
+
+it.each(['independent', 'registration', 'unbounded'])('bounds %s discovery failures for idle unowned caches', async kind => {
+  const { path, realRepo } = pushedWorktree('ready', { owner: null })
+  age(path, 48); age(adminOf(path), 48)
+  if (kind === 'independent') owners.repositories.push(join(home, 'missing'))
+  if (kind === 'unbounded') file(join(home, 'atelier-worktrees/broken/.git'), 'invalid')
+  const report = await runReal({}, { git(args, cwd) {
+    if (kind === 'registration' && cwd === realRepo && args[0] === 'worktree') throw new Error('registration failed')
+    return gitRun(args, cwd)
+  } })
+  expect(report.scan.blockers.discovery).toBeGreaterThan(0)
+  expect(report.incomplete).toBe(true)
+  expect(existsSync(join(path, 'node_modules'))).toBe(kind !== 'independent')
+})
+
+it.each(['unknown task', 'end', 'start', 'timestamp', 'repository', 'state', 'margin', 'from'])(
+  'discards the entire malformed window set for %s while preserving declared owners', kind => {
+    worktree('declared')
+    const task = { state: 'finished', finishedAt: NOW, repositories: ['~/project'] }
+    const row = { taskId: 'first', startedAt: 10, endedAt: 11 }
+    const runs = { complete: true, from: null, marginMs: 120000, tasks: { first: task }, windows: [row] }
+    const fold = refs => manifestFromOwners(refs, { home, source: owners.stableCheckout, dataDir: data, generatedAt: NOW })
+    const legacy = fold(owners)
+    expect(fold({ ...owners, runs })).toMatchObject({ ...legacy, runsStatus: 'ok',
+      runs: { tasks: { first: { repositories: [repo] } } } })
+    if (kind === 'unknown task') row.taskId = 'toString'
+    if (kind === 'end') row.endedAt = 9
+    if (kind === 'start') row.startedAt = -1
+    if (kind === 'timestamp') task.finishedAt++
+    if (kind === 'repository') task.repositories.push('relative')
+    if (kind === 'state') task.state = 'unknown'
+    if (kind === 'margin') runs.marginMs++
+    if (kind === 'from') runs.complete = false
+    expect(fold({ ...owners, runs })).toEqual({ ...legacy, runsStatus: 'invalid' })
+  })
