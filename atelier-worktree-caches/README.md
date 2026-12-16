@@ -72,13 +72,14 @@ curl -fsS "$ATELIER_URL/call" -H 'content-type: application/json' -H 'x-atelier-
 
 #### 依任務執行時間判斷歸屬（Run-window ownership）
 
-外掛 1.6.0 會替沒有登記任務的工作目錄比對這台主機的任務紀錄。Git 為該工作目錄建立管理目錄（`git rev-parse --absolute-git-dir` 指向的位置）的時間，須落在執行期間前後各放寬兩分鐘的範圍內。登記該工作目錄的儲存庫也須位於任務的專案目錄或專案列出的儲存庫內。符合多項任務時，等全部結束後才開始計算閒置時間。已有明確歸屬的目錄沿用原紀錄。登記 `~/atelier-work` 下的專案或其儲存庫後，家目錄下的同名個人副本也受保護。排除工作目錄內的任一子目錄，就會保留該工作目錄和所有快取。
+外掛會替沒有登記任務的工作目錄比對這台主機的任務紀錄。Git 為該工作目錄建立管理目錄（`git rev-parse --absolute-git-dir` 指向的位置）的時間，須落在執行期間前後各放寬兩分鐘的範圍內。登記該工作目錄的儲存庫也須位於任務的專案目錄或專案列出的儲存庫內。一般情況下，所有推定任務都結束後才開始計算閒置時間。已有明確歸屬的目錄沿用原紀錄。登記 `~/atelier-work` 下的專案或其儲存庫後，家目錄下的同名個人副本也受保護。排除工作目錄內的任一子目錄，就會保留該工作目錄和所有快取。
 
 主機最多收到最近開始的兩萬筆執行紀錄。更早的任務可能跨過分界，系統會等到所有省略的執行時段結束並超過兩分鐘，才採信之後建立的目錄。若紀錄遭截斷且無法排除共同任務，會保留該目錄和同組目錄，並在該目錄記下 `incomplete-history`。
 
-- **推定歸屬的目錄**只適用一般回收。閒置滿 24 小時可回收通過檢查的快取。若主機允許移除整個工作目錄，還須閒置滿七天、Git 狀態乾淨，且連線確認遠端預設分支已包含該提交。
+- **一般回收**時，推定歸屬的目錄閒置滿 24 小時可回收通過檢查的快取。若主機允許移除整個工作目錄，還須閒置滿七天、Git 狀態乾淨，且連線確認遠端預設分支已包含該提交。
 - **同一專案有同名工作目錄**時，如果其中一個找不到所屬任務，須等它閒置滿 48 小時、Git 乾淨、無鎖、無巢狀儲存庫且無人使用，其他成員才能進行一般回收。掃描錯誤只阻擋相關群組的一般回收，無法界定範圍時保留全部。
-- **空間不足時的提前回收**要求整組都有明確歸屬。有推定歸屬或無主目錄時保留整組。
+- **磁碟用量達 90% 時**，從 1.7.3 起，若工作目錄沒有同組成員，也沒有任務直接登記，系統會依最後一次檔案或 Git 活動，以及推定任務中最晚的結束時間，取較晚者計算閒置時間。推定任務仍在執行時，報告保留原歸屬，並以 `release: "pressure"` 標示已改用此規則。只有 `decision` 為 `removed` 才表示目錄已移除。
+- **提前移除整個目錄**須閒置滿 24 小時、無人使用、Git 乾淨，且已合併到遠端預設分支。兩次任務紀錄都確認無主的單一目錄也適用。推定或無主目錄不適用 12 小時的快取回收。限快取模式或停用提前回收時，沿用一般規則。
 
 依上方步驟預覽。實際執行後，在主機資料目錄（預設 `~/.atelier-worker/host-data`）的 `artifact-retention/worktree-caches-latest.json` 查看 `domains["worktree-caches"]`。逐筆看 `worktrees` 的 `ownerSource` 是否為 `run-window`，再看 `attribution` 的比對統計。若 `runsStatus` 為 `absent`、`invalid` 或 `disabled`，表示缺少紀錄、格式錯誤或已停用推定。這時仍按原有歸屬及無主規則處理。
 
@@ -115,7 +116,7 @@ Ordinary cache cleanup waits 24 hours after the later of task completion or sour
 
 To preview both passes on a worker, use the coordinator’s private `diskCleanup.pruneWorktreeCaches` call with `{"workerId":"example-worker","dryRun":true}`, replacing the example with the ID from `workerHosts.list`. On the worker itself, omit `workerId`. The host supplies the ownership snapshots. Preview can fetch tracking refs. The next real disk check decides eligibility again.
 
-An incomplete ordinary sweep blocks all early cleanup. The worker checks its data volume again before and after each early target. It stops when free space rises above 10%. Both the initial coordinator snapshot and one refresh must be current and agree on the group. Each task must be finished or canceled. A reopened task, a busy checkout or conflicting ownership keeps the group. Preview leaves the worktrees and retention records alone.
+An incomplete ordinary sweep blocks all early cleanup. The worker checks its data volume again before and after each early target. It stops when free space rises above 10%. Both the initial coordinator snapshot and one refresh must be current and agree on the group. Directly registered tasks must be finished or canceled. A reopened registered task, a busy checkout or conflicting ownership keeps the group. Preview leaves the worktrees and retention records alone.
 
 The runner has eight inspection slots per run. Each root cache, compiler directory and checkout counts separately, including required peer inspections and rejected targets. When the queue includes a webpack directory or a checkout, the runner orders groups by oldest activity and path, rotates the starting group every 30 minutes and defers groups that cannot fit in full. A run with only the original cache types keeps the oldest-first order.
 
@@ -135,9 +136,19 @@ The runner can also remove one verified compiler directory at a time under `.nex
 
 ### Early checkout removal after 24 idle hours and before seven days
 
-Ordinary cleanup checks dependencies and build caches first. The runner then considers removing the checkout if it has no same-job peers, cache targets, local changes, ignored files or extra directories. A preview that plans cache removal leaves the checkout for another pass. A merged checkout may contain tracked symbolic links. The runner checks the exact bytes of each link against its Git blob and never follows the link. Git removes an eligible checkout without force and keeps its branch.
+Ordinary cleanup checks dependencies and build caches first. The runner then considers removing the checkout if it has no same-job peers, cache targets, local changes, unverified ignored files or extra directories. A preview that plans cache removal leaves the checkout for another pass. A merged checkout may contain tracked symbolic links. The runner checks the exact bytes of each link against its Git blob and never follows the link. Git removes an eligible checkout without force and keeps its branch.
 
-For both webpack and checkout removal, the repository must register the checkout directly inside its real `.worktrees` directory. The ownership snapshots must link the checkout itself to a finished or canceled task. Each checkout and peer needs a local branch. The runner fetches from `origin`, checks the remote's current default branch and verifies that its history contains each exact commit. An offline remote, a feature branch alone or a squash with different ancestry leaves the target in place.
+For both webpack and checkout removal, the repository must register the checkout directly inside its real `.worktrees` directory. Webpack cleanup requires both snapshots to link the checkout itself to a finished or canceled task. Each checkout and peer needs a local branch. The runner fetches from `origin`, checks the remote's current default branch and verifies that its history contains each exact commit. An offline remote, a feature branch alone or a squash with different ancestry leaves the target in place.
+
+When a run starts at 90% usage or higher and permits whole checkout removal, a lone checkout with inferred owners can qualify even while their tasks run. The runner waits 24 hours after the latest source or Git activity and any recorded task completion. A lone unowned checkout also qualifies for early removal if both snapshots contain sufficient run history to establish that no task matches. Ordinary cache cleanup for unowned checkouts keeps its 48-hour minimum.
+
+Both ordinary and early checkout removal accept generated Husky stubs in `.husky/_` for a project declaring Husky. Edited hooks, unknown helpers and symlinks in tool output keep the checkout in place.
+
+For Terraform projects, both passes check each download against checksums committed alongside the configuration.
+
+- A provider package must match its address, version and `h1` checksum in the committed `.terraform.lock.hcl`. The checksum covers the filenames and bytes of the binary and optional license.
+- A module download requires a committed `SHA256SUMS` listing exactly the files under `.terraform/modules/`, including `modules.json`. Each line contains the SHA-256 digest, two spaces and the path relative to the configuration directory.
+- A generated ignored lock file can pass on its own. It cannot verify a provider. Missing or mismatched checksums, extra files, Terraform state and credentials keep the checkout in place.
 
 ## Inspect a run or stop early cleanup
 
