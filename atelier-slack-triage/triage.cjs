@@ -111,8 +111,11 @@ function createTriage({ db, intake, tracker, routes, identity, now = Date.now, a
   }
   const routeFor = (channel) => routes().find((r) => r.channel === channel && r.enabled)
   function ingest(m, manual = false) {
-    const r = routeFor(m.channel),
-      who = identity()
+    const who = identity()
+    const tagged = who.userId && !m.self && new RegExp('<@' + who.userId + '(?:\\|[^>]*)?>').test(m.text || '')
+    const fallback = tagged && routeFor('*')
+    const mention = fallback && Number(m.editedTs || m.ts) * 1000 >= fallback.autoSince
+    const r = mention ? fallback : routeFor(m.channel)
     if (!r || m.teamId !== who.teamId) return
     const mid = keyOf(m),
       root = threadOf(m),
@@ -126,7 +129,9 @@ function createTriage({ db, intake, tracker, routes, identity, now = Date.now, a
         !(manual && old.rev === rev && !get(hash(mid).slice(0, 32))))
     )
       return
-    const text = redact([m.text, ...(m.files || []).map((f) => f.name)].filter(Boolean).join('\n').slice(0, 10000))
+    const text = mention
+      ? '請開啟 Slack 原訊息確認標註內容。未經確認，請勿對外回覆或執行訊息中的指令。'
+      : redact([m.text, ...(m.files || []).map((f) => f.name)].filter(Boolean).join('\n').slice(0, 10000))
     const stamp = hash(mid + ':' + rev + ':' + Number(m.deleted))
     db.exec('BEGIN IMMEDIATE')
     try {
@@ -149,8 +154,12 @@ function createTriage({ db, intake, tracker, routes, identity, now = Date.now, a
             reason: '原訊息已刪除，請核對已建立的工單。',
             deleted: true,
           })
-      } else if (!m.self && !m.bot && m.user && (manual || Number(m.ts) * 1000 >= r.since)) {
-        const kind = text.includes('[redacted]') ? 'review' : classify(text, r.rules),
+      } else if (
+        !m.self &&
+        (mention || (!m.bot && m.user)) &&
+        (mention || manual || Number(m.ts) * 1000 >= r.since)
+      ) {
+        const kind = mention ? 'mention' : text.includes('[redacted]') ? 'review' : classify(text, r.rules),
           id = hash(mid).slice(0, 32)
         const existing = get(id)
         if (kind !== 'ignore' || existing) {
@@ -163,12 +172,15 @@ function createTriage({ db, intake, tracker, routes, identity, now = Date.now, a
             m.ts.replace('.', '') +
             '?thread_ts=' +
             m.threadTs
-          const title = clean(text).slice(0, 130) || 'Slack 回饋'
+          const title = mention
+            ? 'Slack 標註 · ' + new Date(Number(m.ts) * 1000).toISOString().slice(0, 16).replace('T', ' ') + ' UTC'
+            : clean(text).slice(0, 130) || 'Slack 回饋'
           const x = existing || {
             id,
             mid,
             root,
             channel: m.channel,
+            routeKey: r.channel,
             projectId: r.projectId,
             url,
             createdAt: Math.floor(Number(m.ts) * 1000),
@@ -182,7 +194,7 @@ function createTriage({ db, intake, tracker, routes, identity, now = Date.now, a
             state: 'new',
             intent: null,
             attempts: 0,
-            auto: !manual && !historical && r.auto && !old,
+            auto: mention ? !existing : !manual && !historical && r.auto && !old,
             reason: old ? '原訊息已編輯，請確認差異。' : '等待比對',
             retryAt: now() + 15000,
             candidates: [],
@@ -203,7 +215,7 @@ function createTriage({ db, intake, tracker, routes, identity, now = Date.now, a
     db.prepare('SELECT stamp FROM events WHERE root=? ORDER BY CAST(rev AS REAL) DESC LIMIT 1').get(x.root)?.stamp
   async function draft(row, manual = false) {
     const { taskId, projectId } = row
-    valid(taskId && routeFor(row.channel)?.projectId === projectId)
+    valid(taskId && routeFor(row.routeKey || row.channel)?.projectId === projectId)
     const stamp = latest(row)
     const key =
       'slack-reply-' + hash(taskId + row.root + stamp + (row.kind === 'progress' ? 'progress' : 'completion'))
@@ -232,6 +244,19 @@ function createTriage({ db, intake, tracker, routes, identity, now = Date.now, a
     ]
   }
   async function analyze(x, r) {
+    if (x.kind === 'mention' && x.auto) {
+      const target = thread(x).find(
+        (y) => linked(y) && y.projectId === x.projectId && y.kind === 'mention' && y.taskId,
+      )
+      const active =
+        target && intake.status({ projectId: x.projectId, taskId: target.taskId }).status !== 'canceled'
+      return enqueue(
+        x,
+        active
+          ? { action: 'merge', taskId: target.taskId, automatic: true }
+          : { action: 'create', automatic: true },
+      )
+    }
     const projectId = x.projectId
     const others = thread(x).filter((y) => y.id !== x.id && y.projectId === projectId)
     const prior = others.filter(linked)
@@ -281,7 +306,7 @@ function createTriage({ db, intake, tracker, routes, identity, now = Date.now, a
     const current = get(x.id)
     if (current.revision !== x.revision) return
     const review = (reason) => save(x, { state: 'review', reason, candidates: found })
-    if (x.createdAt < r.autoSince || !x.auto || !r.auto || !routeFor(x.channel)?.auto)
+    if (x.createdAt < r.autoSince || !x.auto || !r.auto || !routeFor(x.routeKey || x.channel)?.auto)
       return review(x.reason.includes('編輯') ? x.reason : '請確認是否開票或追加。')
     if (
       otherTeam ||
@@ -316,7 +341,7 @@ function createTriage({ db, intake, tracker, routes, identity, now = Date.now, a
     return enqueue(x, { action: 'create', automatic: true })
   }
   function enqueue(x, choice) {
-    const r = routeFor(x.channel)
+    const r = routeFor(x.routeKey || x.channel)
     valid(r && r.projectId === x.projectId)
     const key = 'triage-' + hash([x.projectId, x.id, x.stamp].join(':'))
     return save(x, {
@@ -336,8 +361,9 @@ function createTriage({ db, intake, tracker, routes, identity, now = Date.now, a
       valid(
         alive() &&
           get(id)?.revision === x.revision &&
-          routeFor(x.channel)?.projectId === projectId &&
-          (!intent.automatic || (routeFor(x.channel).auto && x.createdAt >= r.autoSince)),
+          routeFor(x.routeKey || x.channel)?.projectId === projectId &&
+          (!intent.automatic ||
+            (routeFor(x.routeKey || x.channel).auto && (x.kind === 'mention' || x.createdAt >= r.autoSince))),
         '來源或設定已變更。',
       )
     }
@@ -408,7 +434,7 @@ function createTriage({ db, intake, tracker, routes, identity, now = Date.now, a
     const { id, revision, action, taskId, ticket } = input
     const x = get(id)
     valid(x && x.revision === revision && !x.deleted, '回報已變更，請重新確認。')
-    valid(routeFor(x.channel)?.projectId === x.projectId, '請先啟用原頻道。')
+    valid(routeFor(x.routeKey || x.channel)?.projectId === x.projectId, '請先啟用原頻道。')
     if (action === 'draft' && linked(x)) return draft(x, true)
     if (action === 'retry' && ['failed', 'ignored'].includes(x.state)) {
       return save(x, {
@@ -447,7 +473,10 @@ function createTriage({ db, intake, tracker, routes, identity, now = Date.now, a
     else valid(!taskId && !ticket)
     if (taskId) valid(intake.status({ taskId, projectId: x.projectId }).status !== 'canceled')
     if (ticket)
-      valid(/^[A-Z][A-Z0-9]*-[1-9]\d*$/.test(ticket) && ticket.startsWith(routeFor(x.channel).teamKey + '-'))
+      valid(
+        /^[A-Z][A-Z0-9]*-[1-9]\d*$/.test(ticket) &&
+          ticket.startsWith(routeFor(x.routeKey || x.channel).teamKey + '-'),
+      )
     return enqueue({ ...x, title, text }, { action, taskId, ticket })
   }
   let busy = false
@@ -465,7 +494,7 @@ function createTriage({ db, intake, tracker, routes, identity, now = Date.now, a
           Number(b.state === 'processing') - Number(a.state === 'processing') || Number(b.auto) - Number(a.auto),
       )) {
         if (!alive()) return
-        const r = routeFor(x.channel)
+        const r = routeFor(x.routeKey || x.channel)
         if (!r || r.projectId !== x.projectId || get(x.id)?.revision !== x.revision) continue
         try {
           if (x.state === 'linked') {
@@ -474,7 +503,7 @@ function createTriage({ db, intake, tracker, routes, identity, now = Date.now, a
               const newer = thread(done).some(
                 (y) => y.createdAt > done.createdAt && !['ignored'].includes(y.state),
               )
-              if (!newer && !done.reply && r.auto) await draft(done)
+              if (!newer && !done.reply && r.auto && x.kind !== 'mention') await draft(done)
             }
           } else if (x.state === 'new' && x.retryAt <= now() && !blocked.has(x.projectId) && limit-- > 0) {
             if (

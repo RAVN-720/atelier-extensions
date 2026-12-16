@@ -42,7 +42,7 @@ async function identify(userToken, request = globalThis.fetch) {
   return { teamId, userId, url }
 }
 
-function createSlack({db,teamId,userId,userToken,appToken,channels,days=30,daysByChannel={},onMessage,
+function createSlack({db,teamId,userId,userToken,appToken,channels,mentions=false,days=30,daysByChannel={},onMessage,
   fetch: request=globalThis.fetch, WebSocket: Socket=globalThis.WebSocket, now=Date.now}) {
   if (!Array.isArray(channels) || !channels.every(allowedChannel) || !Number.isInteger(days) || days < 1 || days > 365
       || !/^T[A-Z0-9]+$/.test(teamId) || !/^[UW][A-Z0-9]+$/.test(userId)) throw new SlackError('invalid_settings')
@@ -112,18 +112,19 @@ function createSlack({db,teamId,userId,userToken,appToken,channels,days=30,daysB
       error, gap: !connected || !ready || !!error}
   }
   async function deliver(channel, raw, eventId = null, manual = false) {
-    if (signal.aborted || !scope.has(channel) || raw.type !== 'message' || raw.subtype === 'message_replied') return
+    if (signal.aborted || (!scope.has(channel)&&!mentions) || raw.type !== 'message' || raw.subtype === 'message_replied') return
     const deleted = raw.subtype === 'message_deleted' || raw.subtype === 'tombstone'
     const m = raw.subtype === 'message_changed' ? raw.message : deleted ? raw.previous_message || raw : raw
     const ts = deleted ? raw.deleted_ts || m.ts : m.ts
     const threadTs = m.thread_ts || ts
     if (!stamp(ts) || !stamp(threadTs)) throw new SlackError('invalid_message')
     const user = m.user || ''
+    if(!scope.has(channel)&&!m.text?.includes("<@"+userId+">")&&!m.text?.includes("<@"+userId+"|"))return
     await onMessage({teamId,channel,ts,threadTs,user, text: deleted ? '' : m.text || '',
       bot: !!m.bot_id || m.subtype === 'bot_message', self: user === userId, deleted, manual,
       editedTs: m.edited?.ts || null, eventId,
       files: deleted ? [] : (m.files || []).map(f => ({id:f.id, name:f.name || f.title || ''}))})
-    if (signal.aborted) return
+    if (signal.aborted || !scope.has(channel)) return
     if (deleted && threadTs === ts) forget.run(owner,channel,ts)
     else if (!deleted && (user || m.bot_id || m.reply_count)) remember(channel,threadTs)
   }
@@ -223,7 +224,7 @@ function createSlack({db,teamId,userId,userToken,appToken,channels,days=30,daysB
           }
           const p = envelope.payload
           if (envelope.type === 'events_api' && p?.team_id === teamId && p.event?.type === 'message'
-            && scope.has(p.event.channel) && !accepted.get(owner,p.event_id)) {
+            && (scope.has(p.event.channel)||(mentions&&/^[CGD][A-Z0-9]+$/.test(p.event.channel))) && !accepted.get(owner,p.event_id)) {
             await deliver(p.event.channel,p.event,p.event_id)
             if (!signal.aborted) accept.run(owner,p.event_id,now())
           }
@@ -247,7 +248,7 @@ function createSlack({db,teamId,userId,userToken,appToken,channels,days=30,daysB
     timer = setInterval(startPoll,60000)
     timer.unref()
     startPoll()
-    if (appToken && scope.size) void connect()
+    if (appToken && (scope.size||mentions)) void connect()
   }
   function stop() {
     controller.abort()

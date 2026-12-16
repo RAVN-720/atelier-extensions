@@ -10,3 +10,9 @@ An administrator connects a Slack **user** token in Slack 回饋, maps selected 
 - Disable a channel to stop collection. Disabling the last channel for a project revokes this extension's intake authorization for that project.
 
 Build with npm run build and run npm test from the package directory.
+
+## Direct mentions
+
+Choose 設定所有直接標註 and select a destination project. Each new direct mention from another sender, including an acknowledgement, creates a task or follows up on a linked task in the same thread. This rule takes precedence over channel classification and stores a source link and timestamp instead of copying conversation text into the task. No Linear writes or automatic drafts on this route. The project must be suitable for links to private conversations.
+
+Use a Slack user token with search:read. Search is subject to indexing delay, user filters and grouping. For live coverage also subscribe to the user message events for accessible channel types and supply a Socket Mode app token. Repeated delivery uses the same message identity. Disabling and re-enabling starts a new collection window.
