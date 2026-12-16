@@ -39,6 +39,7 @@ function Credentials({connection:c,run,busy}) {
 function Route({initial,projects,busy,run,close,connected}) {
   const [row,set]=useState(initial)
   const change = fields => set(prev=>({...prev,...fields}))
+  const direct=row.channel==='*'
   const workflows=projects.find(x=>x.id===row.projectId)?.workflows || []
   const field = (key,title,props={}) => <label>{title}<Input value={row[key]??''} onChange={e=>change({[key]:e.target.value})} {...props}/></label>
   const flag = (key,title) => <label className="line"><Checkbox checked={row[key]} onChange={e=>change({[key]:e.target.checked})}/>{title}</label>
@@ -47,24 +48,29 @@ function Route({initial,projects,busy,run,close,connected}) {
     run('route',{...payload,days:Number(row.days)}, close)
   }
   return <section className="stack panel">
-    <h3 className="line">{initial.channel?'# '+initial.channel:'新增頻道'}<Button variant="icon" className="end" aria-label="關閉頻道設定" onClick={close}><X/></Button></h3>
+    <h3 className="line">{direct?'所有直接標註':initial.channel?'# '+initial.channel:'新增頻道'}<Button variant="icon" className="end" aria-label="關閉頻道設定" onClick={close}><X/></Button></h3>
     <div className="pair">
-      {field('channel','Slack 頻道 ID',{readOnly:!!initial.channel})}
+      {!direct&&<> {field('channel','Slack 頻道 ID',{readOnly:!!initial.channel})}
       {field('days','首次回補天數（1–365）',{type:'number',min:1,max:365,readOnly:!!initial.channel})}
-      <label>專案<select disabled={!!initial.channel} value={row.projectId} onChange={e=>change({projectId:e.target.value,workflowId:''})}>
+      </>}<label>專案<select disabled={!!initial.projectId} value={row.projectId} onChange={e=>change({projectId:e.target.value,workflowId:''})}>
         <option value="">選擇專案</option>{projects.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}
       </select></label>
       <label>工作流程<select value={row.workflowId} onChange={e=>change({workflowId:e.target.value})}>
         <option value="">預設</option>{workflows.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}
       </select></label>
-      {field('teamKey','Linear 團隊代號',{placeholder:'留空只建立 Atelier 任務'})}
-      {field('owner','Linear 負責人 UUID',{placeholder:'選填'})}
+      {!direct&&<> {field('teamKey','Linear 團隊代號',{placeholder:'留空只建立 Atelier 任務'})}
+      {field('owner','Linear 負責人 UUID',{placeholder:'選填'})}</>}
     </div>
-    <label>分類規則<MultilineInput maxLength={4096} rows={3} value={row.rules} onChange={e=>change({rules:e.target.value})}/></label>
+    {!direct&&<> <label>分類規則<MultilineInput maxLength={4096} rows={3} value={row.rules} onChange={e=>change({rules:e.target.value})}/></label>
     <small>每行一條。完全符合的訊息會略過，在關鍵字前加 + 可標記新問題。</small>
     {flag('enabled','接收這個頻道的訊息')}
     {flag('auto','自動建立任務與追加後續工作')}
     {row.enabled&&row.auto&&<p className="attention">啟用前的舊訊息只會交由人工確認。啟用後，符合條件的新訊息可直接建立或追加工作{row.teamKey?'，並寫入 Linear':''}。不會自動傳送 Slack 訊息。</p>}
+    </>}
+    {direct&&<>
+      {flag('enabled','自動處理所有直接標註我的新訊息')}
+      <p>含可搜尋的私訊與私密頻道。任務只記錄時間和連結，同一串會追加到原任務。需 Slack 使用者權限 search:read。</p>
+    </>}
     {!connected&&<p>請先連接 Slack。</p>}
     <Button variant="primary" disabled={busy||!connected||!row.projectId||!row.channel.trim()||!Number.isInteger(Number(row.days))||Number(row.days)<1||Number(row.days)>365} onClick={save}>儲存頻道設定</Button>
   </section>
@@ -76,9 +82,10 @@ function Settings({data,run,busy}) {
     <div className="stack"><Credentials connection={data.connection} run={run} busy={busy}/><ImportThread routes={data.routes} run={run} busy={busy}/></div>
     <div className="stack">
       <section className="panel stack">
+        {!data.routes.some(r=>r.channel==='*')&&<Button onClick={()=>select({...emptyRoute,channel:'*',auto:true})}>設定所有直接標註</Button>}
         <div className="line"><h3>接收頻道</h3><Button className="end" onClick={()=>select(emptyRoute)}><Plus/>新增頻道</Button></div>
         {data.routes.map(route=><Pressable className="line route" aria-pressed={target?.channel===route.channel} key={route.channel} onClick={()=>select(route)}>
-          <Hash/>{route.channel}<strong>{nameOf(data.projects,route.projectId)}</strong>
+          <Hash/>{route.channel==='*'?'所有直接標註':route.channel}<strong>{nameOf(data.projects,route.projectId)}</strong>
           <small className="end">{!route.enabled?'已暫停':route.auto?'自動處理':'人工確認'}</small>
         </Pressable>)}
         {!data.routes.length&&<p>尚未指定頻道</p>}
@@ -208,7 +215,7 @@ function InboxPanel({data,run,busy,settings}) {
         {!cur&&<div className="stack empty"><Inbox/>{query?'找不到符合的回報':'目前沒有'+groups[tab]+'的回報'}
           {!data.routes.length&&<Button onClick={settings}>設定接收頻道</Button>}</div>}
       </aside>
-      {cur?<Detail route={data.routes.find(r=>r.channel===cur.channel&&r.projectId===cur.projectId)} key={cur.id} item={cur} project={byProject(cur)} draft={drafts[cur.id]} change={v=>setDrafts(old=>({...old,[cur.id]:v}))} run={run} busy={busy} back={()=>expand(false)}/>
+      {cur?<Detail route={data.routes.find(r=>r.channel===(cur.routeKey||cur.channel)&&r.projectId===cur.projectId)} key={cur.id} item={cur} project={byProject(cur)} draft={drafts[cur.id]} change={v=>setDrafts(old=>({...old,[cur.id]:v}))} run={run} busy={busy} back={()=>expand(false)}/>
         :<div className="empty nothing"><MessagesSquare/></div>}
     </main>
   </>
