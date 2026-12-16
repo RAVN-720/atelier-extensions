@@ -76,12 +76,12 @@ function compilerFiles(path, name, payload) {
   return target
 }
 
-function mergedTree(name = 'example', hours = 13, compilers = ['client-production'], realRepo = join(home, 'storefront')) {
+function mergedTree(name = 'example', hours = 13, compilers = ['client-production'], realRepo = join(home, 'storefront'), format = 'sha1') {
   const remote = join(root, 'storefront.git'), path = join(home, 'storefront', '.worktrees', name)
   if (!existsSync(realRepo)) {
     mkdirSync(realRepo, { recursive: true })
-    sh(realRepo, 'init', '-q', '-b', 'main')
-    sh(realRepo, 'init', '-q', '--bare', '-b', 'main', remote)
+    sh(realRepo, 'init', '-q', '-b', 'main', '--object-format=' + format)
+    sh(realRepo, 'init', '-q', '--bare', '-b', 'main', '--object-format=' + format, remote)
     sh(realRepo, 'remote', 'add', 'origin', remote)
     file(join(realRepo, '.gitignore'), '.worktrees/\n.next/\nnode_modules/\n.hooks/\n')
     nextInputs(realRepo)
@@ -188,6 +188,48 @@ it.each([DAY - 1, DAY, 7 * DAY - 1, 7 * DAY])('uses the merged checkout rule fro
   expect(domain(report).pressure.deleted).toBe(0)
 }, 15000)
 
+function commitLinks(path, directory = false) {
+  if (directory) {
+    file(join(path, 'skills/a.md'))
+    mkdirSync(join(path, '.tools'))
+    symlinkSync('../skills', join(path, '.tools/skills'))
+    const shared = join(home, 'shared-notes')
+    file(join(shared, 'memo'), 'outside')
+    symlinkSync(shared, join(path, 'external'))
+  } else {
+    file(join(path, 'README.md'))
+    symlinkSync('README.md', join(path, 'guide.md'))
+  }
+  sh(path, 'add', '.')
+  sh(path, 'commit', '-qm', 'Track links')
+  sh(path, 'push', '-q', 'origin', 'HEAD:main')
+  age(path, 25); age(adminOf(path), 25)
+}
+
+it.each([['file link', 'sha1'], ['directory link', 'sha1'], ['file link', 'sha256']])('removes a merged checkout with a verified %s (%s)', async (kind, format) => {
+  const { path } = mergedTree('guides', 25, [], undefined, format)
+  commitLinks(path, kind === 'directory link')
+  expect(removal(await pressureRun(true)).planned).toEqual([path])
+  const report = await pressureRun()
+  expect(removal(report).deleted.map(row => row.name)).toEqual([path])
+  expect(removal(report).merged.considered).toBe(1)
+  expect(report.freedBytes).toBeGreaterThan(0)
+  expect(existsSync(path)).toBe(false)
+  if (kind === 'directory link') expect(readFileSync(join(home, 'shared-notes/memo'), 'utf8')).toBe('outside')
+}, 30000)
+
+it('rejects a different link blob even when Git reports a clean checkout', async () => {
+  const { path } = mergedTree('link-proof', 25, [])
+  commitLinks(path)
+  const report = await pressureRun(false, { git(args, cwd) {
+    const output = gitRun(args, cwd)
+    if (cwd === path && args.includes('--stage')) return output.replace(/120000 [a-f0-9]+ /, '120000 ' + '0'.repeat(40) + ' ')
+    return output
+  } })
+  expect(removal(report).merged.reasons).toEqual({ 'protected-content': 1 })
+  expect(fs.readlinkSync(join(path, 'guide.md'))).toBe('README.md')
+}, 15000)
+
 it.each(['secret across chunks', 'hard link', 'fifo', 'extra directory', 'nested Git', 'tracked pack', 'negated ignore',
   'untracked lock', 'different lock', 'no Next build', 'dirty inputs', 'replaced ancestor', 'replaced pack', 'recent pack'])(
   'keeps the build when the proof encounters %s', async kind => {
@@ -245,7 +287,8 @@ it.each(['secret across chunks', 'hard link', 'fifo', 'extra directory', 'nested
   }, 15000)
 
 it.each(['active', 'active co-owner', 'unowned', 'descendant', 'excluded', 'excluded child', 'empty directory', 'ignored hook',
-  'stash', 'per-worktree ref', 'detached', 'assume-unchanged', 'skip-worktree', 'hardlinked source', 'dirty', 'untracked'])(
+  'stash', 'per-worktree ref', 'detached', 'assume-unchanged', 'skip-worktree', 'hardlinked source', 'dirty', 'untracked',
+  'retargeted link', 'link replaced by file', 'file replaced by link', 'untracked link', 'gitlink'])(
   'keeps the linked checkout and Git state with %s', async kind => {
     const { realRepo, path, owner } = mergedTree('protected', 25, [])
     const source = join(path, 'src/page.js')
@@ -263,6 +306,21 @@ it.each(['active', 'active co-owner', 'unowned', 'descendant', 'excluded', 'excl
     if (kind === 'assume-unchanged' || kind === 'skip-worktree') sh(path, 'update-index', '--' + kind, 'src/page.js')
     if (['dirty', 'assume-unchanged', 'skip-worktree'].includes(kind)) file(source, 'private edit')
     if (kind === 'untracked') file(join(path, 'notes.txt'))
+    if (kind === 'retargeted link' || kind === 'link replaced by file') {
+      commitLinks(path)
+      const guide = join(path, 'guide.md')
+      unlinkSync(guide)
+      if (kind === 'retargeted link') symlinkSync('src/page.js', guide)
+      else file(guide, 'README.md')
+    }
+    if (kind === 'file replaced by link') { unlinkSync(source); symlinkSync('../package.json', source) }
+    if (kind === 'untracked link') symlinkSync('src/page.js', join(path, 'guide.md'))
+    if (kind === 'gitlink') {
+      mkdirSync(join(path, 'vendor/mod'), { recursive: true })
+      sh(path, 'update-index', '--add', '--cacheinfo', '160000,' + sh(path, 'rev-parse', 'HEAD').trim() + ',vendor/mod')
+      sh(path, 'commit', '-qm', 'Track module')
+      sh(path, 'push', '-q', 'origin', 'HEAD:main')
+    }
     if (kind === 'hardlinked source') createGuardLink(source, join(root, 'source'))
     age(path, 25); age(adminOf(path), 25)
     const localRefs = () => sh(path, 'show-ref').split('\n').filter(line => !line.includes(' refs/remotes/'))
@@ -292,10 +350,11 @@ it('keeps legacy database calls ordinary and accepts a canceled task in a refres
 }, 15000)
 
 it.each(['local only', 'feature only', 'squash', 'moved default', 'no origin', 'two remotes', 'shallow', 'ambiguous default',
-  'mismatched tip', 'tracking drift', 'fetch timeout', '429', 'process during fetch', 'new HEAD', 'late ignored file', 'late empty directory',
+  'mismatched tip', 'tracking drift', 'fetch timeout', '429', 'process during fetch', 'new HEAD', 'late ignored file', 'late empty directory', 'late retargeted link',
   'late branch', 'late webpack branch', 'late worktree ref', 'late tracking ref', 'crossed seven days'])(
   'requires current remote ancestry and stable local evidence for %s', async kind => {
     const { realRepo, path, remote, owner } = kind === 'late webpack branch' ? mergedTree('reviewed') : mergedTree('reviewed', 25, [])
+    if (kind === 'late retargeted link') commitLinks(path)
     const lateRef = {
       'late branch': 'refs/heads/reviewed',
       'late webpack branch': 'refs/heads/reviewed',
@@ -338,6 +397,10 @@ it.each(['local only', 'feature only', 'squash', 'moved default', 'no origin', '
             before = snapshot(path)
             sh(kind === 'late worktree ref' ? path : realRepo, 'update-ref', lateRef, unsent)
           } else if (kind === 'late ignored file') file(join(path, '.hooks/check'), 'save')
+          else if (kind === 'late retargeted link') {
+            unlinkSync(join(path, 'guide.md'))
+            symlinkSync('src/page.js', join(path, 'guide.md'))
+          }
           else mkdirSync(join(path, 'empty'))
           changed = true
         }
@@ -383,6 +446,10 @@ it.each(['local only', 'feature only', 'squash', 'moved default', 'no origin', '
     expect(existsSync(join(path, '.git'))).toBe(true)
     expect(sh(realRepo, 'worktree', 'list', '--porcelain')).toContain('worktree ' + path + '\n')
     if (kind === 'late ignored file') expect(readFileSync(join(path, '.hooks/check'), 'utf8')).toBe('save')
+    if (kind === 'late retargeted link') {
+      expect(removal(report).merged.reasons).toEqual({ 'changed-during-check': 1 })
+      expect(fs.readlinkSync(join(path, 'guide.md'))).toBe('src/page.js')
+    }
     if (kind === 'late empty directory') expect(readdirSync(join(path, 'empty'))).toEqual([])
     if (lateRef) {
       expect(snapshot(path)).toEqual(before)
@@ -1690,7 +1757,7 @@ it('gives zero credit to an interrupted first hard-link unlink and rechecks the 
 // The uv project depends on a tiny frozen wheel, the npm project on a tarball.
 const pythonFixture = '[project]\nname = "fixture"\nversion = "1.0.0"\nrequires-python = ">=3.12"\n'
 const wheelFixture = String.raw`
-import base64, hashlib, zipfile
+import base64, hashlib, json, sys, zipfile
 info = 'proof_fixture-1.0.0.dist-info/'
 items = {
     'proof_fixture/__init__.py': 'answer = 42\n',
@@ -1698,6 +1765,8 @@ items = {
     info + 'WHEEL': 'Wheel-Version: 1.0\nGenerator: fixture\nRoot-Is-Purelib: true\nTag: py3-none-any\n',
     info + 'METADATA': 'Metadata-Version: 2.1\nName: proof-fixture\nVersion: 1.0.0\n',
 }
+for extra in json.loads(sys.argv[1]):
+    items['proof_fixture/' + extra] = 'package data'
 with zipfile.ZipFile('proof_fixture-1.0.0-py3-none-any.whl', 'w') as wheel:
     record = ''
     for name, data in items.items():
@@ -1706,7 +1775,7 @@ with zipfile.ZipFile('proof_fixture-1.0.0-py3-none-any.whl', 'w') as wheel:
         record += f'"{name}",sha256={digest},{len(data)}\n'
     wheel.writestr(info + 'RECORD', record + info + 'RECORD,,\n')
 `
-function localFixture(path, name, sqlite = false, dependency = 'outputs') {
+function localFixture(path, name, sqlite = false, dependency = 'orchard', extra = []) {
   const run = (tool, ...args) => offlineTool(tool, args, { cwd: path, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
     env: { ...process.env, UV_OFFLINE: '1', UV_LINK_MODE: 'copy', UV_PYTHON_DOWNLOADS: 'never', npm_config_offline: 'true',
       npm_config_audit: 'false', npm_config_ignore_scripts: 'true', npm_config_fund: 'false' } })
@@ -1723,7 +1792,7 @@ function localFixture(path, name, sqlite = false, dependency = 'outputs') {
     }
   } else if (name === '.venv') {
     file(join(path, 'pyproject.toml'), pythonFixture + 'dependencies = ["proof-fixture"]\n[tool.uv.sources]\nproof-fixture = { path = "proof_fixture-1.0.0-py3-none-any.whl" }\n')
-    run('python3', '-c', wheelFixture)
+    run('python3', '-c', wheelFixture, JSON.stringify(extra))
     run('uv', 'lock', '--python', '3.12')
     rebuild = () => {
       run('uv', 'sync', '--frozen', '--python', '3.12')
@@ -1762,12 +1831,64 @@ it.each([['.venv', false], ['node_modules', false], ['.mypy_cache', false], ['.m
     } finally { if (release) release() }
   }, 60000)
 
+const wheelNames = ['certs/cacert.pem', 'credentials.py', 'secrets/__init__.py', 'outputs/item.py']
+it.each([
+  [13, null], [13, '.env'], [13, 'outputs/x.json'], [13, 'cacert.pem'],
+  [13, 'extra/id.pem'], [13, 'credentials.py'], [30, null], [30, '.env'], [30, 'extra/id.pem']
+])('checks deep wheel names at %i hours with local addition %s', async (hours, addition) => {
+  const { path, realRepo } = pressureTree('wheel')
+  const { rebuild, status } = localFixture(path, '.venv', false, undefined, wheelNames)
+  const cache = join(path, '.venv'), pkg = join(cache, 'lib/python3.12/site-packages/proof_fixture')
+  const ordinary = hours === 30
+  if (ordinary) developmentPolicy()
+  owners.owned[0].finishedAt = NOW - hours * HOUR
+  const changed = addition && join(['extra/id.pem', 'credentials.py'].includes(addition) ? pkg : cache, addition)
+  if (changed) file(changed, 'local change')
+  age(path); age(realRepo)
+  expect(status()).toBe('')
+  expect(domain(await pressureRun(true)).planned).toEqual(changed ? [] : [cache])
+  expect(existsSync(cache)).toBe(true)
+  const report = await pressureRun()
+  if (ordinary) expect(domain(report).cacheOnly).toBe(true)
+  expect(deleted(report)).toEqual(changed ? [] : [cache])
+  if (changed) {
+    expect(domain(report).kept).toContainEqual({ name: cache, reason: 'protected-content' })
+    expect(readFileSync(changed, 'utf8')).toBe('local change')
+  } else {
+    expect(domain(report).pressure.considered).toBe(ordinary ? 0 : 1)
+    expect(report.freedBytes).toBeGreaterThan(0)
+    expect(existsSync(cache)).toBe(false)
+    rebuild()
+    for (const name of wheelNames) expect(readFileSync(join(pkg, name), 'utf8')).toBe('package data')
+  }
+  expect(status()).toBe('')
+}, 60000)
+
+it.each(['.ENV.local', '.ssh/config', '.npmrc', 'id_rsa', 'id_ed25519', '.git/config'])(
+  'keeps a recorded credential or repository path %s even in a verified wheel', async name => {
+    const { path, realRepo } = pressureTree('protected-wheel')
+    localFixture(path, '.venv', false, undefined, [name])
+    age(path); age(realRepo)
+    const report = await pressureRun()
+    expect(deleted(report)).toEqual([])
+    expect(readFileSync(join(path, '.venv/lib/python3.12/site-packages/proof_fixture', name), 'utf8')).toBe('package data')
+  }, 30000)
+
+it('keeps root outputs even when a locked dependency supplies it', async () => {
+  const { path, realRepo } = pressureTree('root-evidence', 'node_modules/\n')
+  localFixture(path, 'node_modules', false, 'outputs')
+  age(path); age(realRepo)
+  const report = await pressureRun()
+  expect(removal(report).merged.cacheReasons).toEqual({ 'protected-content': 1 })
+  expect(existsSync(join(path, 'node_modules/outputs/index.js'))).toBe(true)
+}, 30000)
+
 it.each([
   ['.venv', ['lib/python3.12/site-packages/loose.py', 'lib/python3.12/site-packages/__editable__.pkg.pth',
-    'lib/python3.12/site-packages/proof_fixture-1.0.0.dist-info/RECORD', 'pyvenv.cfg', 'bin/.env.local',
+    'lib/python3.12/site-packages/proof_fixture-1.0.0.dist-info/RECORD', 'pyvenv.cfg', 'bin/.env.local', 'lib/python3.12/site-packages/proof_fixture/extra/id.pem',
     'bin/activate', 'bin/activate.fish', 'bin/activate_this.py', 'lib/python3.12/site-packages/_virtualenv.py']],
-  ['.mypy_cache', ['3.12/notes.ipynb', '3.12/fake.data.json', '3.12/access.key', '3.12/backup.zip', 'CACHEDIR.TAG', '3.12/.npmrc']],
-  ['node_modules', ['undeclared/package.json', 'outputs/extra.js', 'outputs/.git/config', '.package-lock.json', 'outputs/index.js']]
+  ['.mypy_cache', ['3.12/vault/credentials', '3.12/notes.ipynb', '3.12/fake.data.json', '3.12/access.key', '3.12/backup.zip', 'CACHEDIR.TAG', '3.12/.npmrc']],
+  ['node_modules', ['undeclared/package.json', 'orchard/extra.js', 'orchard/.git/config', '.package-lock.json', 'orchard/index.js']]
 ])('keeps unexplained, sensitive, visible and tracked additions to %s', async (name, additions) => {
   const { path, realRepo } = pressureTree('reject', name === 'node_modules' ? 'node_modules/\n' : '')
   localFixture(path, name)
@@ -1795,7 +1916,7 @@ it.each([
     }
     if (key === '.package-lock.json') {
       const hidden = JSON.parse(old)
-      hidden.packages['node_modules/outputs'].version = '2.0.0'
+      hidden.packages['node_modules/orchard'].version = '2.0.0'
       file(entry, JSON.stringify(hidden))
     } else file(entry, key.endsWith('RECORD') ? '../../../outside,,\n' : '{}')
     await check(key)
@@ -1812,7 +1933,7 @@ it.each([
     unlinkSync(bin); symlinkSync(destination, bin)
     await check('unexpected bin link')
     expect(readFileSync(destination, 'utf8')).toBe('preserved')
-    unlinkSync(bin); symlinkSync('../outputs/index.js', bin)
+    unlinkSync(bin); symlinkSync('../orchard/index.js', bin)
   }
   const marker = join(cache, name === '.venv' ? 'pyvenv.cfg' : name === '.mypy_cache' ? 'CACHEDIR.TAG' : '.package-lock.json')
   const original = readFileSync(marker)
@@ -2919,6 +3040,25 @@ it.each([
   change(files)
   expect(() => inspectWebpackFixture(files, metadata)).toThrow('retained')
 })
+
+it('reclaims verified checkouts when all eight slots precede five deferred caches', async () => {
+  const { path } = mergedTree('guide-0', 25, [])
+  commitLinks(path)
+  for (let i = 1; i < 26; i++) mergedTree('guide-' + i, 25, [])
+  const builds = Array.from({ length: 4 }, (_, i) => mergedTree('build-' + i, 13,
+    i ? ['client-production'] : ['client-production', 'server-production']).targets).flat()
+  const round = 30 * 30 * 60_000
+  const now = Math.floor(NOW / round) * round
+  owners.generatedAt = now - 1
+  const report = await pressureRun(false, {
+    now: () => now, refreshOwners: async () => ({ ...structuredClone(owners), generatedAt: now })
+  })
+  expect(domain(report).pressure).toMatchObject({ reason: 'target-cap', considered: 0, deferred: 5 })
+  expect(removal(report).merged).toMatchObject({ considered: 8, deleted: 8, deferred: 18,
+    cacheReasons: { 'target-cap': 3, 'peer-deferred': 2 } })
+  expect(report.freedBytes).toBeGreaterThan(0)
+  expect(builds.every(existsSync)).toBe(true)
+}, 60000)
 
 it('rotates nine mixed targets without refilling a rejected slot or repeating remote work', async () => {
   const { path } = mergedTree('oldest', 25, [])
