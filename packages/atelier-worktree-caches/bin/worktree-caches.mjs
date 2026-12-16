@@ -2305,7 +2305,8 @@ export function watchCleanup(parentPid, deadline) {
     controller.abort('signal')
   }
   process.on('SIGTERM', onSignal).on('SIGINT', onSignal)
-  const timer = setInterval(stopReason, 5000).unref()
+  // Reserve one second of the five-second shutdown window for history and lock release.
+  const timer = setInterval(stopReason, 4000).unref()
   return { signal, stopReason, close() {
     clearInterval(timer)
     process.off('SIGTERM', onSignal).off('SIGINT', onSignal)
