@@ -1,0 +1,253 @@
+'use strict'
+
+const { createHash, randomUUID, randomBytes } = require('node:crypto')
+
+const MiB = 1024 * 1024
+const minute = 60_000
+const hash = value => createHash('sha256').update(value).digest('hex')
+
+function check(condition, message = '請確認輸入內容。') {
+  if (!condition) throw new Error(message)
+}
+function text(value, max = 500, optional = false) {
+  if (optional && value == null) return ''
+  check(typeof value === 'string' && value.length <= max && (optional || value.trim()) && !value.includes('\0'))
+  return value
+}
+
+function readFiles(input, existing = []) {
+  check(Array.isArray(input) && input.length <= 8, '每則訊息最多附加 8 個檔案。')
+  let size = 0
+  const ids = new Set()
+  return input.map(file => {
+    check(file && typeof file === 'object')
+    let result
+    if (file.id !== undefined) {
+      result = existing.find(entry => entry.id === file.id)
+      check(result && !ids.has(result.id) && file.dataBase64 === undefined, '附件已變更，請重新整理。')
+    } else {
+      const name = text(file.name, 255)
+      check(!/[\\/\x00-\x1f\x7f]/.test(name) && name !== '.' && name !== '..')
+      const mimeType = text(file.mimeType || 'application/octet-stream', 120)
+      check(/^[\w.+-]+\/[\w.+-]+$/.test(mimeType))
+      const data = Buffer.from(text(file.dataBase64, 4 * MiB), 'base64')
+      check(data.length && data.toString('base64') === file.dataBase64, '附件內容不完整。')
+      result = { id: randomUUID(), name, mimeType, size: data.length, data }
+    }
+    ids.add(result.id)
+    size += result.size
+    check(size <= 3 * MiB, '附件合計不能超過 3 MB。')
+    return result
+  })
+}
+
+function createQueue({ db, now = Date.now, dispatch, validate }) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS outbox_items (
+      id TEXT PRIMARY KEY, project_id TEXT NOT NULL, task_id TEXT NOT NULL, proposal_key TEXT NOT NULL,
+      fingerprint TEXT NOT NULL, origin TEXT NOT NULL, payload TEXT NOT NULL,
+      revision INTEGER NOT NULL, state TEXT NOT NULL, created_at INTEGER NOT NULL,
+      due INTEGER, attempted INTEGER, token_hash TEXT, claimed INTEGER, connection_id TEXT,
+      reason TEXT NOT NULL DEFAULT '', receipt TEXT NOT NULL DEFAULT '',
+      UNIQUE(project_id,task_id,proposal_key)
+    );
+    CREATE INDEX IF NOT EXISTS outbox_due ON outbox_items(state,due);
+    CREATE TABLE IF NOT EXISTS outbox_files (
+      item TEXT NOT NULL, id TEXT NOT NULL, data BLOB NOT NULL, PRIMARY KEY(item,id)
+    );
+  `)
+  function transact(fn) {
+    db.exec('BEGIN IMMEDIATE')
+    try {
+      const result = fn()
+      db.exec('COMMIT')
+      return result
+    } catch (err) {
+      db.exec('ROLLBACK')
+      throw err
+    }
+  }
+  function get(id) {
+    const row = db.prepare('SELECT * FROM outbox_items WHERE id=?').get(text(id))
+    check(row, '找不到訊息。')
+    return row
+  }
+  function item(row) {
+    const { project, projectId, task, taskId } = JSON.parse(row.origin)
+    return {
+      id: row.id, project, projectId, task, taskId, ...JSON.parse(row.payload),
+      revision: row.revision, state: row.state, createdAt: row.created_at,
+      sendAt: row.due, reason: row.reason, receipt: row.receipt
+    }
+  }
+  function file({ id, fileId }) {
+    const meta = item(get(id)).attachments.find(f => f.id === fileId)
+    const blob = meta && db.prepare('SELECT data FROM outbox_files WHERE item=? AND id=?').get(id, fileId)
+    check(blob && blob.data.length === meta.size, '找不到附件。')
+    return { mimeType: meta.mimeType, dataBase64: Buffer.from(blob.data).toString('base64') }
+  }
+  function attached(row) {
+    const value = item(row)
+    value.attachments = value.attachments.map(f => ({ ...f, ...file({ id: row.id, fileId: f.id }) }))
+    return value
+  }
+  function payloadFor(id, draft, files) {
+    const attachments = files.map(({ id, name, mimeType, size }) => ({ id, name, mimeType, size }))
+    const value = { ...draft, attachments }
+    if (value.mode === 'direct') {
+      check(!files.length, '直接送出僅支援文字。')
+      validate(value)
+    }
+    db.prepare('DELETE FROM outbox_files WHERE item=?').run(id)
+    for (const f of files) db.prepare('INSERT INTO outbox_files VALUES(?,?,?)').run(id, f.id, f.data)
+    return JSON.stringify(value)
+  }
+  function propose(origin, input) {
+    const source = {
+      projectId: text(origin.projectId), project: text(origin.project), taskId: text(origin.taskId),
+      task: text(origin.task, 4000), conversationId: origin.conversationId ?? null, recordId: origin.recordId ?? null
+    }
+    const key = text(input.key)
+    const draft = {
+      service: text(input.service, 100), recipient: text(input.recipient), title: text(input.title),
+      target: text(input.target, 4000), context: text(input.context, 8000, true),
+      body: text(input.body, 32000), mode: input.mode ?? 'agent'
+    }
+    check(['agent', 'direct'].includes(draft.mode))
+    const files = readFiles(input.attachments ?? [])
+    const fingerprint = hash(JSON.stringify([draft, files.map(f => [f.name, f.mimeType, hash(f.data)])]))
+    return transact(() => {
+      const prior = db.prepare('SELECT * FROM outbox_items WHERE project_id=? AND task_id=? AND proposal_key=?')
+        .get(source.projectId, source.taskId, key)
+      if (prior) {
+        check(prior.fingerprint === fingerprint, '識別碼已用於不同的草稿。')
+        return item(prior)
+      }
+      const id = randomUUID()
+      db.prepare(`INSERT INTO outbox_items
+        (id,project_id,task_id,proposal_key,fingerprint,origin,payload,revision,state,created_at)
+        VALUES(?,?,?,?,?,?,?,1,'pending',?)`).run(id, source.projectId, source.taskId, key,
+        fingerprint, JSON.stringify(source), payloadFor(id, draft, files), now())
+      return item(get(id))
+    })
+  }
+  function editable({ id, revision }, allowed) {
+    const row = get(id)
+    check(row.revision === revision && allowed.includes(row.state), '訊息已變更，請重新確認。')
+    return row
+  }
+  function save(input) {
+    return transact(() => {
+      const row = editable(input, ['pending'])
+      const draft = JSON.parse(row.payload)
+      const existing = draft.attachments.map(f => ({ ...f, data: db.prepare('SELECT data FROM outbox_files WHERE item=? AND id=?').get(row.id, f.id).data }))
+      const files = readFiles(input.attachments ?? draft.attachments, existing)
+      draft.body = text(input.body, 32000, draft.mode === 'agent')
+      const payload = payloadFor(row.id, draft, files)
+      db.prepare('UPDATE outbox_items SET payload=?,revision=revision+1 WHERE id=?').run(payload, row.id)
+      return item(get(row.id))
+    })
+  }
+  function decide({ items, action, sendAt }) {
+    return transact(() => {
+      check(Array.isArray(items) && items.length && ['schedule','send','cancel'].includes(action))
+      const at = now()
+      const due = action === 'schedule' ? sendAt : action === 'send' ? at : null
+      if (action === 'schedule') check(Number.isSafeInteger(due) && due > at && due <= 8640000000000000, '請選擇未來的時間。')
+      const seen = new Set()
+      return { items: items.map(ref => {
+        const row = editable(ref, action === 'cancel' ? ['scheduled'] : ['pending', 'scheduled'])
+        check(!seen.has(row.id))
+        seen.add(row.id)
+        if (due !== null) text(item(row).body, 32000)
+        let connection = null
+        if (due !== null && item(row).mode === 'direct') {
+          validate(item(row))
+          connection = text(ref.connectionId)
+          check(!row.connection_id || connection === row.connection_id, '服務連線已變更，請取消原排程再確認。')
+        }
+        db.prepare('UPDATE outbox_items SET state=?,due=?,connection_id=?,revision=revision+1 WHERE id=?')
+          .run(due === null ? 'pending' : 'scheduled', due, connection, row.id)
+        return item(get(row.id))
+      }) }
+    })
+  }
+  function scoped(origin, id) {
+    const row = get(id)
+    check(row.task_id === origin.taskId && row.project_id === origin.projectId, '此訊息屬於其他任務。')
+    return row
+  }
+  function authorized(origin, {id, token}) {
+    const row = scoped(origin, id)
+    check(row.token_hash && row.token_hash === hash(text(token)), '無效的發送授權。')
+    return row
+  }
+  function claim(origin, input) {
+    return transact(() => {
+      const row = authorized(origin, input)
+      check(row.state === 'sending' && row.claimed === null && now() < row.attempted + 60 * minute, '此授權已領取或逾時。')
+      db.prepare('UPDATE outbox_items SET claimed=? WHERE id=?').run(now(), row.id)
+      return attached(row)
+    })
+  }
+  function finish(id, receipt, reason) {
+    db.prepare(`UPDATE outbox_items SET state=?,receipt=?,reason=?,revision=revision+1,token_hash=NULL
+      WHERE id=? AND state IN ('sending','attention')`).run(receipt ? 'sent' : 'attention', receipt, reason, id)
+    return item(get(id))
+  }
+  function report(origin, input) {
+    return transact(() => {
+      const row = authorized(origin, input)
+      check(row.claimed !== null && Boolean(input.receipt) !== Boolean(input.reason))
+      return finish(row.id, input.receipt ? text(input.receipt, 4000) : '', input.reason ? text(input.reason, 2000) : '')
+    })
+  }
+
+  // Persist the attempt before any network action. A crash or a timeout only
+  // permits investigation, never automatic replay of a potentially visible write.
+  function take() {
+    return transact(() => {
+      const at = now()
+      db.prepare(`UPDATE outbox_items SET state='attention',revision=revision+1,reason='已錯過排程時間，未送出。'
+        WHERE state='scheduled' AND due<?`).run(at - 10 * minute)
+      db.prepare(`UPDATE outbox_items SET state='attention',revision=revision+1,reason='尚未確認送達，請先查看原討論串。'
+        WHERE state='sending' AND attempted<=?`).run(at - 60 * minute)
+      const row = db.prepare("SELECT * FROM outbox_items WHERE state='scheduled' AND due<=? ORDER BY due,created_at LIMIT 1").get(at)
+      if (!row) return
+      const token = item(row).mode === 'agent' ? randomBytes(32).toString('hex') : null
+      db.prepare("UPDATE outbox_items SET state='sending',revision=revision+1,attempted=?,token_hash=? WHERE id=?")
+        .run(at, token ? hash(token) : null, row.id)
+      return { id: row.id, token }
+    })
+  }
+  async function tick() {
+    if (!db.prepare("SELECT 1 FROM outbox_items WHERE (state='scheduled' AND due<=?) OR (state='sending' AND attempted<=?) LIMIT 1").get(now(),now()-60*minute)) return
+    for (let i = 0; i < 20; i++) {
+      const attempt = take()
+      if (!attempt) break
+      const { id, token } = attempt
+      try {
+        const row = get(id)
+        const value = attached(row)
+        if (!token) validate(value)
+        const result = await dispatch({ ...value, token, connectionId: row.connection_id, origin: JSON.parse(row.origin) })
+        if (token) check(result?.pending === true)
+        else finish(id, text(result?.receipt, 4000), '')
+      } catch {
+        // Never expose transport exceptions (which may contain credentials).
+        db.prepare(`UPDATE outbox_items SET state='attention',revision=revision+1,reason='無法確認送達，請先查看原討論串。'
+          WHERE id=? AND state='sending'`).run(id)
+      }
+    }
+  }
+  return {
+    propose, save, decide, tick, claim, report, file,
+    interrupted(id) {
+      db.prepare("UPDATE outbox_items SET state='attention',revision=revision+1,reason='無法確認原任務的執行結果，請先查看原討論串。' WHERE id=? AND state='sending'").run(id)
+    },
+    list: () => ({ items: db.prepare('SELECT * FROM outbox_items ORDER BY created_at DESC,rowid DESC').all().map(item) }),
+    status: (origin, { id }) => item(scoped(origin, id))
+  }
+}
+
+module.exports = { createQueue }
