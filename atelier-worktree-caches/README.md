@@ -26,6 +26,14 @@ Build the bundled entry with `npm run build`. The integration tests use the Atel
 ATELIER_CORE_ROOT="$HOME/atelier" node "$HOME/atelier/node_modules/vitest/vitest.mjs" run --config packages/atelier-worktree-caches/vitest.config.mjs
 ```
 
+## 1.7.1 清理期間新增工作目錄
+
+同一專案下同名的工作目錄會一起檢查。清理期間若 Git 新增工作目錄，清理程式會保留該儲存庫的工作目錄。若新目錄位於另一個工作目錄內或包含它，也會保留另一個目錄和同組項目。其他群組繼續回收。
+
+- Git 標示可清除的登記，確認目錄已消失後會記入報告並略過。清理清單中已消失的儲存庫也會記錄並略過。這兩項不會讓整次掃描被標為未完成，Git 登記會保留。
+- 磁碟空間不足而提前回收時，單一項目檢查失敗會保留該群組，其他群組繼續回收。刪除失敗會停止這輪提前回收。
+- 無法判斷新登記指向哪裡時，整台主機會停止這次清理。
+
 ## 1.7.0 磁碟不足時的回收紀錄
 
 可用空間低於 30 GiB 或總容量的 15% 時，主機會觸發一般回收。清理任務等待帳號或仍在執行時也會回收。完成後等 30 分鐘再跑，重啟後沿用相同紀錄。遇到鎖忙碌時，在下一次五分鐘檢查時重試。提前回收仍需可用空間降至 10% 以下或剛好 10%。
