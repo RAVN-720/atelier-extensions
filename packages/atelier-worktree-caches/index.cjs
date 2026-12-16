@@ -107,7 +107,10 @@ function foldOwners(owners, { home, source, dataDir, excludedRoots, generatedAt 
   }
   const extraExcludedRoots = [...new Set((Array.isArray(excludedRoots) ? excludedRoots : []).map((path) => normalized(path, home)).filter((path) => path !== null))].sort();
   return {
-    version: 1,
+    version: (
+      /** @type {const} */
+      1
+    ),
     generatedAt,
     home,
     dataDir: (0, import_node_path.resolve)(dataDir),

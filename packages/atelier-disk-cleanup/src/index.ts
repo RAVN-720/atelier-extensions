@@ -132,6 +132,7 @@ function pressureThrottle(host: DiskCleanupHost, deps: DiskCleanupDeps) {
       if (++consecutiveErrors >= 2) lastStartedAt = start
     },
     finished(start: number, summary: ArtifactPruneSummary) {
+      if (summary.failures?.['worktree-caches'] === 'no-report') return this.failed(start)
       consecutiveErrors = 0
       if (summary.skipped['worktree-caches'] === 'cleanup-busy'
         || summary.failures?.['worktree-caches'] === 'stopped') return
@@ -159,7 +160,10 @@ export function createDiskCleanupService(host: DiskCleanupHost) {
     const artifacts = await pruneArtifactRoots()
     const worktrees = await host.pruneWorktrees()
     const outputs = await host.archiveAgentOutputs()
-    return combinePruneSummaries(artifacts, worktrees, outputs)
+    const combined = combinePruneSummaries(artifacts, worktrees, outputs)
+    // An archive result cannot prove that the worktree child returned a report.
+    if (!worktrees && combined) combined.failures = { ...combined.failures, 'worktree-caches': 'no-report' }
+    return combined
   }
 
   const pruneErrors = new Set<string>()

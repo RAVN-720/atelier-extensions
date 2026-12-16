@@ -2298,8 +2298,10 @@ export function watchCleanup(parentPid, deadline) {
     if (deadline && Date.now() >= deadline) controller.abort('deadline')
     return signal.reason
   }
+  let receivedSignal = false
   const onSignal = () => {
-    if (signal.reason === 'signal') process.exit(1)
+    if (receivedSignal) process.exit(1)
+    receivedSignal = true
     controller.abort('signal')
   }
   process.on('SIGTERM', onSignal).on('SIGINT', onSignal)

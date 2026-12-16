@@ -201,6 +201,7 @@ function pressureThrottle(host, deps) {
       if (++consecutiveErrors >= 2) lastStartedAt = start;
     },
     finished(start, summary) {
+      if (summary.failures?.["worktree-caches"] === "no-report") return this.failed(start);
       consecutiveErrors = 0;
       if (summary.skipped["worktree-caches"] === "cleanup-busy" || summary.failures?.["worktree-caches"] === "stopped") return;
       const temp = marker + "." + (0, import_node_crypto.randomUUID)() + ".tmp";
@@ -231,7 +232,9 @@ function createDiskCleanupService(host) {
     const artifacts = await pruneArtifactRoots();
     const worktrees = await host.pruneWorktrees();
     const outputs = await host.archiveAgentOutputs();
-    return combinePruneSummaries(artifacts, worktrees, outputs);
+    const combined = combinePruneSummaries(artifacts, worktrees, outputs);
+    if (!worktrees && combined) combined.failures = { ...combined.failures, "worktree-caches": "no-report" };
+    return combined;
   }
   const pruneErrors = /* @__PURE__ */ new Set();
   async function pruneArtifactRoots() {

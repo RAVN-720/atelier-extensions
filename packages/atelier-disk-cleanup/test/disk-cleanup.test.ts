@@ -340,6 +340,7 @@ it.each(['{', '{"finishedAt":"broken"}', '{"finishedAt":3000000000000}'])('ignor
   expect(prune).toHaveBeenCalledOnce()
 })
 it.each([
+  { reason: 'missing child report', summary: { ...completed, failures: { 'worktree-caches': 'no-report' } } },
   { reason: 'busy', summary: { ...completed, skipped: { 'worktree-caches': 'cleanup-busy' } } },
   { reason: 'stopped', summary: { ...completed, failures: { 'worktree-caches': 'stopped' } } }
 ])('retries a $reason prune at the next poll', async ({ summary }) => {
