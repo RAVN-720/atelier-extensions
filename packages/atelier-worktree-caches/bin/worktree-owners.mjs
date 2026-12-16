@@ -9,10 +9,10 @@ function normalized(value, home) {
 
 // Keep optional evidence atomic. A partial set could omit an active co-owner.
 export function normalizeRuns({ runs, runsStatus, generatedAt }, home, disabled = false) {
-  const invalid = { runs: null, runsStatus: 'invalid' }
-  if (disabled || runsStatus === 'disabled') return { runs: null, runsStatus: 'disabled' }
+  const invalid = { runs: null, runsStatus: /** @type {const} */ ('invalid') }
+  if (disabled || runsStatus === 'disabled') return { runs: null, runsStatus: /** @type {const} */ ('disabled') }
   if (runs == null && (runsStatus === 'absent' || runsStatus === undefined && runs === undefined)) {
-    return { runs: null, runsStatus: 'absent' }
+    return { runs: null, runsStatus: /** @type {const} */ ('absent') }
   }
   const time = value => Number.isFinite(value) && value >= 0
   if (!runs || (runsStatus !== undefined && runsStatus !== 'ok') ||
@@ -32,7 +32,7 @@ export function normalizeRuns({ runs, runsStatus, generatedAt }, home, disabled 
   }
   if (!runs.windows.every(w => w && typeof w.taskId === 'string' && Object.hasOwn(tasks, w.taskId) &&
       time(w.startedAt) && (w.endedAt === null || time(w.endedAt) && w.endedAt >= w.startedAt))) return invalid
-  return { runs: { ...runs, tasks }, runsStatus: 'ok' }
+  return { runs: { ...runs, tasks }, runsStatus: /** @type {const} */ ('ok') }
 }
 
 /** Normalize coordinator paths using this host's home before folding co-ownership. */
@@ -55,7 +55,6 @@ export function manifestFromOwners(owners, settings) {
   return foldOwners(owners, settings)
 }
 
-/** @returns {import('../src/host').WorktreeOwnersManifest} */
 function foldOwners(owners, { home, source, dataDir, excludedRoots, generatedAt }) {
   const stableCheckout = normalized(source, home)
   if (!stableCheckout) throw new Error('Stable checkout unavailable')
@@ -74,7 +73,7 @@ function foldOwners(owners, { home, source, dataDir, excludedRoots, generatedAt 
   }
   const extraExcludedRoots = [...new Set((Array.isArray(excludedRoots) ? excludedRoots : [])
     .map(path => normalized(path, home)).filter(path => path !== null))].sort()
-  return { version: 1, generatedAt, home, dataDir: resolve(dataDir), stableCheckout, repositories,
+  return { version: /** @type {const} */ (1), generatedAt, home, dataDir: resolve(dataDir), stableCheckout, repositories,
     ...normalizeRuns(owners, home),
     ...(extraExcludedRoots.length ? { extraExcludedRoots } : {}),
     owned: [...owned.values()].map(owner => ({ ...owner, taskIds: [...owner.taskIds] })).sort((a, b) => a.path.localeCompare(b.path)) }
