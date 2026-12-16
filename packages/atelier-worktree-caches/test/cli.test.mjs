@@ -5,12 +5,13 @@ import fs, { truncateSync } from 'node:fs'
 import { dirname,join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { registerFixtureCommand } from '@atelier-test/isolation-fixtures'
+import { createHash } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { acquireCleanupLock } from '../bin/worktree-lock.mjs'
 import { buildWorktreeOwnersManifest, manifestFromOwners } from '../bin/worktree-owners.mjs'
 import { execFile, execFileSync, spawn } from 'node:child_process'
 import { createRequire, syncBuiltinESMExports } from 'node:module'
-import { auditCacheActions, mypyQuery, CACHE_NAMES,matchCacheEntry,pruneWorktreeCaches,WORKTREE_CACHES } from '../bin/worktree-caches.mjs'
+import { auditCacheActions, classifyWorktree, mypyQuery, CACHE_NAMES,matchCacheEntry,pruneWorktreeCaches,WORKTREE_CACHES } from '../bin/worktree-caches.mjs'
 const DAY = 86400000, HOUR = DAY / 24, NOW = 2_000_000_000_000
 let root, home, data, repo, owners, deps, registered, tracked, unignored
 function file(path, contents = 'fixture'.repeat(100)) { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, contents) }
@@ -176,8 +177,65 @@ it.each([12 * HOUR - 1, 12 * HOUR, DAY - 1, DAY])('applies the correct build cac
   expect(existsSync(targets[0])).toBe(elapsed < 12 * HOUR)
 })
 
-it.each([DAY - 1, DAY, 7 * DAY - 1, 7 * DAY])('uses the merged checkout rule from one day until day seven (%i ms)', async elapsed => {
+function pushToolInputs(path) {
+  sh(path, 'add', '.')
+  sh(path, 'commit', '-qm', 'Track tool configuration')
+  sh(path, 'push', '-q', 'origin', 'HEAD:main')
+}
+
+function generatedHooks(path, declared = true) {
+  file(join(path, 'package.json'), JSON.stringify(declared ? { scripts: { prepare: 'husky' } } : {}))
+  file(join(path, '.husky/pre-commit'), 'npm test\n')
+  pushToolInputs(path)
+  file(join(path, '.husky/_/.gitignore'), '*')
+  file(join(path, '.husky/_/pre-commit'), '#!/usr/bin/env sh\n. "$(dirname "$0")/h"')
+}
+
+const providerFile = 'infra/.terraform/providers/registry.terraform.io/example/cloud/1.0.0/darwin_arm64/terraform-provider-cloud_v1.0.0'
+const moduleManifest = 'infra/.terraform/modules/modules.json'
+function generatedTerraform(path, { lockOnly = false, ignored = lockOnly ? '.terraform.lock.hcl' : '' } = {}) {
+  file(join(path, 'infra/.gitignore'), '.terraform/\n' + (ignored ? ignored + '\n' : ''))
+  file(join(path, 'infra/main.tf'), 'module "network" {\n  source = "example/network/cloud"\n  version = "1.0.0"\n}\n')
+  file(join(path, 'infra/.terraform.lock.hcl'), [
+    '# This file is maintained automatically by "terraform init".',
+    '# Manual edits may be lost in future updates.', '',
+    'provider "registry.terraform.io/example/cloud" {', '  version = "1.0.0"',
+    '  hashes = [', '    "h1:3Fdn8bXuCMVjCxfaSInb2+2GmiXRc3Ny+EYeI6aKqx8=",', '    "zh:' + 'a'.repeat(64) + '",', '  ]', '}', ''
+  ].join('\n'))
+  if (!lockOnly) {
+    file(join(path, providerFile), 'fixture provider')
+    file(join(path, 'infra/.terraform/modules/network/main.tf'), 'terraform {}\n')
+    file(join(path, moduleManifest), JSON.stringify({
+      Modules: [{ Key: '', Source: '', Dir: '.' }, { Key: 'network', Source: 'registry.terraform.io/example/network/cloud', Version: '1.0.0', Dir: '.terraform/modules/network' }]
+    }))
+    file(join(path, 'infra/SHA256SUMS'), ['modules.json', 'network/main.tf'].map(name => {
+      const rel = '.terraform/modules/' + name
+      return createHash('sha256').update(readFileSync(join(path, 'infra', rel))).digest('hex') + '  ' + rel + '\n'
+    }).join(''))
+  }
+  pushToolInputs(path)
+}
+
+const terraformEdits = {
+  'Terraform provider draft': join(dirname(providerFile), 'terraform-provider-draft.tf'),
+  'Terraform module draft before manifest rewrite': 'infra/.terraform/modules/network/draft.tf',
+  'Terraform replaced provider': providerFile,
+  'Terraform edited module': 'infra/.terraform/modules/network/main.tf'
+}
+function editTerraform(path, kind) {
+  generatedTerraform(path)
+  file(join(path, terraformEdits[kind]), 'locals { draft = true }')
+  const manifest = join(path, moduleManifest)
+  file(manifest, readFileSync(manifest))
+}
+
+it.each([
+  [DAY - 1, 'none'], [DAY, 'none'], [7 * DAY - 1, 'none'], [7 * DAY, 'none'], [DAY, 'Husky'], [DAY, 'Terraform']
+])('uses the merged checkout rule from one day until day seven (%i ms, generated %s)', async (elapsed, tool) => {
   const { path, owner } = mergedTree('limit', 24, [])
+  if (tool === 'Husky') generatedHooks(path)
+  if (tool === 'Terraform') generatedTerraform(path)
+  if (tool !== 'none') idle(path, adminOf(path))
   owner.finishedAt = NOW - elapsed
   const dry = await pressureRun(true)
   expect(removal(dry).planned).toEqual(elapsed >= DAY ? [path] : [])
@@ -288,10 +346,36 @@ it.each(['secret across chunks', 'hard link', 'fifo', 'extra directory', 'nested
 
 it.each(['active', 'active co-owner', 'unowned', 'descendant', 'excluded', 'excluded child', 'empty directory', 'ignored hook',
   'stash', 'per-worktree ref', 'detached', 'assume-unchanged', 'skip-worktree', 'hardlinked source', 'dirty', 'untracked',
-  'retargeted link', 'link replaced by file', 'file replaced by link', 'untracked link', 'gitlink'])(
+  'retargeted link', 'link replaced by file', 'file replaced by link', 'untracked link', 'gitlink',
+  ...[...Object.keys(terraformEdits), 'untracked', 'dirty', 'unpushed', 'stash', '.env.local', 'runs/result', 'outputs/report', 'nested', 'recent',
+    'busy', 'direct active', 'direct on refresh', 'skip-worktree', 'per-worktree ref', 'late disable'].map(name => 'released ' + name)])(
   'keeps the linked checkout and Git state with %s', async kind => {
     const { realRepo, path, owner } = mergedTree('protected', 25, [])
     const source = join(path, 'src/page.js')
+    const inferred = kind.startsWith('released '), injected = {}
+    if (inferred) {
+      kind = kind.slice('released '.length)
+      runWindows(path, realRepo)
+      Object.assign(owners.runs.tasks.first, { state: 'active', finishedAt: null })
+      if (kind === 'direct active') Object.assign(owner, { state: 'active', finishedAt: null })
+      else owners.owned = []
+      if (kind === 'direct on refresh') injected.refreshOwners = async () => ({
+        ...structuredClone(owners), generatedAt: NOW, owned: [{ ...owner, state: 'active', finishedAt: null }]
+      })
+      if (kind === 'late disable') injected.scan = async () => {
+        file(join(data, 'artifact-retention/worktree-pressure.disabled'))
+        return { commands: [], openPaths: [] }
+      }
+      if (kind === 'busy') injected.scan = async () => ({ commands: [], openPaths: [path] })
+      if (terraformEdits[kind]) editTerraform(path, kind)
+      if (kind === 'unpushed') sh(path, 'commit', '--allow-empty', '-qm', 'local')
+      if (kind === 'nested') sh(path, 'init', '-q', 'nested')
+      if (['.env.local', 'runs/result', 'outputs/report'].includes(kind)) {
+        file(join(path, '.gitignore'), '.env*\nruns/\noutputs/\n')
+        pushToolInputs(path)
+        file(join(path, kind), 'keep')
+      }
+    }
     if (kind === 'active') owner.state = 'active'
     if (kind === 'active co-owner') owners.owned.push({ ...owner, state: 'active', taskIds: ['busy'] })
     if (kind === 'unowned') owners.owned = []
@@ -324,8 +408,20 @@ it.each(['active', 'active co-owner', 'unowned', 'descendant', 'excluded', 'excl
     if (kind === 'hardlinked source') createGuardLink(source, join(root, 'source'))
     age(path, 25); age(adminOf(path), 25)
     const localRefs = () => sh(path, 'show-ref').split('\n').filter(line => !line.includes(' refs/remotes/'))
+    if (kind === 'recent') age(source, 12)
     const before = snapshot(path), refs = localRefs()
-    const report = await pressureRun()
+    const report = await pressureRun(false, injected)
+    if (inferred) {
+      const record = recordFor(report, path)
+      if (kind === 'direct active') {
+        expect(record.reason).toBe('task-active')
+        expect(record.release).toBeUndefined()
+      } else expect(record).toMatchObject({ owner: 'active', ownerSource: 'run-window', release: 'pressure' })
+      if (kind === 'busy') expect(record.reason).toBe('in-use')
+      if (kind === 'recent') expect(record.reason).toBe('recent-activity')
+      if (kind === 'direct on refresh') expect(removal(report).merged.reasons).toEqual({ 'ownership-changed': 1 })
+      if (kind === 'late disable') expect(report.incomplete).toBe(true)
+    }
     expect(removal(report).deleted).toEqual([])
     expect(sh(realRepo, 'worktree', 'list', '--porcelain')).toContain('worktree ' + path + '\n')
     expect(localRefs()).toEqual(refs)
@@ -350,11 +446,12 @@ it('keeps legacy database calls ordinary and accepts a canceled task in a refres
 }, 15000)
 
 it.each(['local only', 'feature only', 'squash', 'moved default', 'no origin', 'two remotes', 'shallow', 'ambiguous default',
-  'mismatched tip', 'tracking drift', 'fetch timeout', '429', 'process during fetch', 'new HEAD', 'late ignored file', 'late empty directory', 'late retargeted link',
+  'mismatched tip', 'tracking drift', 'fetch timeout', '429', 'process during fetch', 'new HEAD', 'hook added between proofs', 'late ignored file', 'late empty directory', 'late retargeted link',
   'late branch', 'late webpack branch', 'late worktree ref', 'late tracking ref', 'crossed seven days'])(
   'requires current remote ancestry and stable local evidence for %s', async kind => {
     const { realRepo, path, remote, owner } = kind === 'late webpack branch' ? mergedTree('reviewed') : mergedTree('reviewed', 25, [])
     if (kind === 'late retargeted link') commitLinks(path)
+    if (kind === 'hook added between proofs') generatedHooks(path)
     const lateRef = {
       'late branch': 'refs/heads/reviewed',
       'late webpack branch': 'refs/heads/reviewed',
@@ -407,7 +504,14 @@ it.each(['local only', 'feature only', 'squash', 'moved default', 'no origin', '
         return volume(10)
       },
       refreshOwners: async () => ({ ...structuredClone(owners), generatedAt: now }),
-      scan: async () => ({ commands: [], openPaths: kind === 'process during fetch' && fetches ? [join(path, 'src/page.js')] : [] }),
+      scan: async () => {
+        if (kind === 'hook added between proofs' && proofs === 1 && !changed) {
+          file(join(path, '.husky/_/custom'), 'save')
+          idle(join(path, '.husky/_/custom'))
+          changed = true
+        }
+        return { commands: [], openPaths: kind === 'process during fetch' && fetches ? [join(path, 'src/page.js')] : [] }
+      },
       git: async (args, cwd) => {
         if (args[0] === 'fetch') {
           fetches++
@@ -440,7 +544,11 @@ it.each(['local only', 'feature only', 'squash', 'moved default', 'no origin', '
       expect(advertisements).toBe(1)
       expect(JSON.stringify(report)).not.toContain('private-server-details')
     }
-    expect(changed).toBe(kind === 'new HEAD' || kind.startsWith('late '))
+    expect(changed).toBe(kind === 'new HEAD' || kind === 'hook added between proofs' || kind.startsWith('late '))
+    if (kind === 'hook added between proofs') {
+      expect(removal(report).merged.reasons).toEqual({ 'changed-during-check': 1 })
+      expect(readFileSync(join(path, '.husky/_/custom'), 'utf8')).toBe('save')
+    }
     if (kind === '429' || kind === 'fetch timeout') expect(report.incomplete).toBe(true)
     expect(removal(report).deleted).toEqual([])
     expect(existsSync(join(path, '.git'))).toBe(true)
@@ -1316,12 +1424,20 @@ const envFile = ({ path }) => file(join(path, '.env.local'), 'SECRET')
 const detachedCommit = ({ path }) => { sh(path, 'checkout', '-q', '--detach'); file(join(path, 'b.ts'), 'new'); sh(path, 'add', '.'); sh(path, 'commit', '-qm', 'local') }
 const recordFor = (report, path) => domain(report).worktrees.find(entry => entry.path === path)
 
-it.each(markerCases.filter(([name]) => ['ruff ignore', 'src egg-info', 'explicit vite dist', 'tsbuildinfo'].includes(name)))('removes a pushed worktree whose only ignored content is a marker-proven %s', async (_, target, markers, children) => {
+it.each([
+  ...markerCases.filter(([name]) => ['ruff ignore', 'src egg-info', 'explicit vite dist', 'tsbuildinfo'].includes(name))
+    .map(([name, target, markers, children]) => [name, path => {
+      for (const [name, contents] of Object.entries(markers)) file(join(path, name), contents)
+      sh(path, 'add', '.'); sh(path, 'commit', '--allow-empty', '-qm', 'cache markers'); sh(path, 'push', '-q', 'origin', 'HEAD:topic')
+      createMarkerCache(path, target, {}, children)
+      if (target === '.ruff_cache' && !children['.gitignore']) file(join(path, target, '.gitignore'), '*\n')
+    }]),
+  ['Husky hook set', generatedHooks],
+  ['Terraform provider and module set', generatedTerraform],
+  ['Terraform lock', path => generatedTerraform(path, { lockOnly: true })]
+])('removes a pushed worktree whose only ignored content is a marker-proven %s', async (_, setup) => {
   const { path, realRepo } = pushedWorktree()
-  for (const [name, contents] of Object.entries(markers)) file(join(path, name), contents)
-  sh(path, 'add', '.'); sh(path, 'commit', '--allow-empty', '-qm', 'cache markers'); sh(path, 'push', '-q', 'origin', 'HEAD:topic')
-  createMarkerCache(path, target, {}, children)
-  if (target === '.ruff_cache' && !children['.gitignore']) file(join(path, target, '.gitignore'), '*\n')
+  setup(path)
   idle(realRepo, path)
   const dry = await runReal({ dryRun: true })
   expect(removal(dry).planned).toEqual([path])
@@ -1391,6 +1507,31 @@ it.each([
     file(join(path, target, 'main.js'), 'keep unproven content')
   }, 'ignored-content']),
   ['non-cache ignored .env', ({ path }) => file(join(path, '.env.local'), 'SECRET'), 'ignored-content'],
+  ['modified Husky hook', ({ path }) => { generatedHooks(path); file(join(path, '.husky/_/pre-commit'), 'npm test') }, 'ignored-content'],
+  ['modified Husky helper', ({ path }) => { generatedHooks(path); file(join(path, '.husky/_/h'), 'npm test') }, 'ignored-content'],
+  ['linked Husky hook', ({ path }) => { generatedHooks(path); symlinkSync('../pre-commit', join(path, '.husky/_/pre-push')) }, 'ignored-content'],
+  ['custom Husky file', ({ path }) => { generatedHooks(path); file(join(path, '.husky/_/notes')) }, 'ignored-content'],
+  ['Husky hook without a declared tool', ({ path }) => generatedHooks(path, false), 'ignored-content'],
+  ...[
+    'terraform.tfstate', 'environment', 'modules/network/terraform.tfstate', 'modules/network/.env.local',
+    'modules/network/credentials.json', 'providers/draft.tf'
+  ].map(name => ['Terraform cache containing ' + name, ({ path }) => {
+    generatedTerraform(path)
+    file(join(path, 'infra/.terraform', name))
+  }, 'ignored-content']),
+  ...Object.keys(terraformEdits).map(kind => [kind, ({ path }) => editTerraform(path, kind), 'ignored-content',
+    ({ path }) => age(join(path, moduleManifest), 7 * 24 + 1)]),
+  ...['SHA256SUMS', '.terraform.lock.hcl'].map(ignored => ['missing committed proof for ' + ignored + ' in Terraform',
+    ({ path }) => generatedTerraform(path, { ignored }), 'ignored-content']),
+  ['symlinked provider', ({ path }) => {
+    generatedTerraform(path)
+    unlinkSync(join(path, providerFile))
+    symlinkSync(join(path, 'src/a.ts'), join(path, providerFile))
+  }, 'ignored-content'],
+  ['custom Terraform lock', ({ path }) => {
+    generatedTerraform(path, { lockOnly: true })
+    file(join(path, 'infra/.terraform.lock.hcl'), '# manually edited')
+  }, 'ignored-content'],
   ['bin without a project file', ({ path }) => file(join(path, 'bin/app.dll')), 'ignored-content'],
   ['assume-unchanged edit', ({ path }) => { sh(path, 'update-index', '--assume-unchanged', 'src/a.ts'); file(join(path, 'src/a.ts'), 'hidden edit') }, 'hidden-index-flags'],
   ['dirty nested repository', ({ path }) => { mkdirSync(join(path, 'node_modules/../vendor/lib'), { recursive: true }); execFileSync('git', ['init', '-q', join(path, 'vendor/lib')]); file(join(path, 'vendor/lib/x'), 'dirty') }, 'nested-repository'],
@@ -1409,14 +1550,16 @@ it.each([
     let fetched = false
     return { git: async (args, cwd) => { if (args[0] === 'fetch') fetched = true; return gitRun(args, cwd) }, scan: async () => ({ commands: [], openPaths: fetched ? [path] : [] }) }
   }, 'in-use']
-])('retains a worktree with a %s', async (_, setup, reason) => {
+])('retains a worktree with a %s', async (_, setup, reason, afterIdle) => {
   const fixture = pushedWorktree(), injected = setup(fixture) || {}; idle(fixture.realRepo, fixture.path)
+  afterIdle?.(fixture)
   if (reason === 'recent-activity') age(join(fixture.path, 'src/a.ts'), 100)
   const before = snapshot(join(fixture.path, 'src'))
   const report = await runReal({}, injected)
   expect(removal(report).deleted).toEqual([]); expect(existsSync(join(fixture.path, '.git'))).toBe(true)
   expect(recordFor(report, fixture.path).removal ?? recordFor(report, fixture.path).reason).toBe(reason)
   expect(snapshot(join(fixture.path, 'src'))).toEqual(before)
+  if (terraformEdits[_]) expect(readFileSync(join(fixture.path, terraformEdits[_]), 'utf8')).toBe('locals { draft = true }')
   const unproven = unprovenBuildCases.find(([label]) => label === _)
   if (unproven) expect(readFileSync(join(fixture.path, unproven[1], 'main.js'), 'utf8')).toBe('keep unproven content')
   if (_ === 'fetch failure without proof') expect(removal(report).fetchErrorsCount).toBe(1)
@@ -2203,7 +2346,7 @@ function supplyGroup(hours, mixed = false, classic = false, restricted = false) 
   return { project, modules, trees, caches, sentinel, independent: join(independent, 'node_modules') }
 }
 
-it.each(['active backend', 'worker layout', 'active last', 'active frontend', 'active co-owner', 'missing descendant', 'unicode', 'truncated history', 'unowned', 'unowned early', 'unowned nested', 'dirty last',
+it.each(['active backend', 'inferred active sibling', 'worker layout', 'active last', 'active frontend', 'active co-owner', 'missing descendant', 'unicode', 'truncated history', 'unowned', 'unowned early', 'unowned nested', 'dirty last',
   'busy last', 'locked last', 'excluded', 'broken sibling', 'unresolved', 'missing alias', 'early missing alias', 'unknown registration', 'duplicate registration', 'external first', 'external last', 'failed fetch', 'group budget',
   'reopened peer', 'recent peer', 'fresh cache', 'unknown cache time', 'added sibling'].flatMap(kind => {
     const early = ['unowned early', 'early missing alias', 'reopened peer', 'recent peer', 'added sibling'].includes(kind)
@@ -2241,6 +2384,11 @@ it.each(['active backend', 'worker layout', 'active last', 'active frontend', 'a
   }
   if (kind === 'unknown registration') owners.repositories.pop()
   if (['unowned', 'unowned early', 'unowned nested', 'dirty last', 'busy last', 'locked last'].includes(kind)) owners.owned.pop()
+  if (kind === 'inferred active sibling') {
+    owners.owned.pop()
+    runWindows(last, modules[2], hours)
+    Object.assign(owners.runs.tasks.first, { state: 'active', finishedAt: null })
+  }
   if (kind === 'truncated history') {
     owners.owned.pop()
     const born = runWindows(last, modules[2], hours)
@@ -2313,6 +2461,10 @@ it.each(['active backend', 'worker layout', 'active last', 'active frontend', 'a
     expect(removal(report).deleted).toEqual([])
     expect(readFileSync(sentinel, 'utf8')).toBe('webpack data')
     expect([...trees, ...caches].every(p => existsSync(p))).toBe(true)
+    if (kind === 'inferred active sibling') {
+      expect(recordFor(report, last)).toMatchObject({ ownerSource: 'run-window', reason: 'task-active' })
+      expect(recordFor(report, front).reason).toBe('sibling-veto')
+    }
     if (['active backend', 'worker layout'].includes(kind)) {
       expect(recordFor(report, backend)).toMatchObject({ owner: 'active', reason: 'task-active' })
       for (const path of [front, last]) expect(recordFor(report, path)).toMatchObject({ owner: 'unowned', reason: 'sibling-veto' })
@@ -3890,7 +4042,14 @@ function runWindows(path, repository, hours = 30) {
   return born
 }
 
-it.each(['finished', 'active', 'overlap', 'other project', 'outside', 'before', 'zero', 'future', 'absent',
+it.each([[null, 30], [NOW - HOUR, 1]])('preserves completion evidence %s on a released aggregate', (finishedAt, hours) => {
+  const owners = [{ state: 'active', source: 'run-window', finishedAt }]
+  expect(classifyWorktree({ owners, activityAt: NOW - 30 * HOUR, now: NOW, release: true }))
+    .toMatchObject({ qualifies: hours >= 24, idleMs: hours * HOUR })
+})
+
+it.each(['finished', 'overlap', 'active under pressure', 'active below pressure', 'active pressure disabled',
+  'active unknown volume', 'active cache only', 'active with recent completion', 'other project', 'outside', 'before', 'zero', 'future', 'absent',
   'disabled', 'invalid', 'declared', 'early', 'dirty', 'credentials', 'personal', 'interrupted'])(
   'applies ordinary retention with %s run evidence', async kind => {
     const { path, realRepo } = mergedTree('sample', 30, [])
@@ -3901,8 +4060,14 @@ it.each(['finished', 'active', 'overlap', 'other project', 'outside', 'before', 
     const born = runWindows(path, '~/storefront', kind === 'early' ? 13 : 24)
     const { tasks, windows } = owners.runs
     const marker = join(data, 'artifact-retention/worktree-caches.run-owners.disabled')
-    if (kind === 'active' || kind === 'declared') tasks.first.state = 'active'
-    if (kind === 'overlap') {
+    if (kind.startsWith('active') || kind === 'declared') Object.assign(tasks.first, { state: 'active', finishedAt: null })
+    if (kind === 'active cache only') developmentPolicy()
+    if (kind === 'active pressure disabled') file(join(data, 'artifact-retention/worktree-pressure.disabled'))
+    if (kind === 'active with recent completion') {
+      tasks.recent = { ...tasks.first, state: 'finished', finishedAt: NOW - HOUR }
+      windows.push({ ...windows[0], taskId: 'recent' })
+    }
+    if (kind === 'overlap' || kind === 'active under pressure') {
       tasks.second = { ...tasks.first, state: 'active', finishedAt: null }
       windows.push({ ...windows[0] }, { taskId: 'second', startedAt: born, endedAt: null })
     }
@@ -3920,6 +4085,9 @@ it.each(['finished', 'active', 'overlap', 'other project', 'outside', 'before', 
     if (kind === 'disabled') file(marker, '')
     if (kind === 'dirty') { file(join(path, 'src/page.js'), 'edit'); age(path, 30) }
     const injected = {}
+    if (['overlap', 'active below pressure'].includes(kind)) injected.statfs = () => volume(50)
+    if (kind === 'active under pressure') injected.statfs = () => volume(5)
+    if (kind === 'active unknown volume') injected.statfs = () => ({ bavail: 1, bsize: 4096 })
     if (kind === 'zero' || kind === 'future') injected.adminBirth = () => kind === 'zero' ? 0n : BigInt(NOW + 1)
     if (kind === 'interrupted') injected.scan = async () => { file(marker, ''); return { openPaths: [], commands: [] } }
     const report = await pressureRun(false, injected)
@@ -3934,15 +4102,24 @@ it.each(['finished', 'active', 'overlap', 'other project', 'outside', 'before', 
       expect(record.taskIds).toEqual(['sample'])
       expect(record.ownerSource).toBeUndefined()
     } else {
-      const active = kind === 'active' || kind === 'overlap'
+      const active = kind.startsWith('active') || kind === 'overlap'
       expect(record).toMatchObject({ owner: active ? 'active' : 'finished', ownerSource: 'run-window' })
-      if (active) expect(record.reason).toBe('task-active')
-      if (kind === 'overlap') {
+      if (kind === 'active under pressure' || kind === 'finished') {
+        expect(record).toMatchObject({ release: 'pressure', decision: 'removed', reason: 'pressure' })
+        expect(removal(report).merged.deleted).toBe(1)
+        expect(existsSync(path)).toBe(false)
+      } else if (kind === 'active with recent completion') {
+        expect(record.reason).toBe('recent-activity')
+      } else if (active) {
+        expect(record.reason).toBe('task-active')
+        expect(record.release).toBeUndefined()
+      }
+      if (kind === 'overlap' || kind === 'active under pressure') {
         expect(record.taskIds).toEqual(['first', 'second'])
         expect(domain(report).attribution.coOwned).toBe(1)
       }
     }
-    const removable = ['finished', 'declared'].includes(kind)
+    const removable = ['finished', 'declared', 'active under pressure'].includes(kind)
     expect(deleted(report)).toEqual(removable ? [cache] : [])
     expect(existsSync(cache)).toBe(!removable)
     expect(existsSync(realRepo)).toBe(true)
@@ -3992,11 +4169,25 @@ it.each([
   }
 })
 
-it.each(['merged', 'covered cutoff', 'too young', 'offline', 'unmerged', 'local', 'detached'])(
+it.each([23, 24, 49])('checks a confirmed unowned checkout at %i idle hours under pressure', async hours => {
+  const { path, realRepo } = mergedTree('orchard', hours, [])
+  owners.owned = []
+  runWindows(path, realRepo)
+  owners.runs.windows[0].startedAt++
+  age(path, hours); age(adminOf(path), hours)
+  const report = await pressureRun()
+  expect(recordFor(report, path).owner).toBe('unowned')
+  expect(removal(report).merged.deleted).toBe(hours >= 24 ? 1 : 0)
+  expect(existsSync(path)).toBe(hours < 24)
+})
+
+it.each(['merged', 'active merged', 'active unmerged', 'covered cutoff', 'too young', 'offline', 'unmerged', 'local', 'detached'])(
   'requires seven idle days and a live merge for a %s inferred checkout', async kind => {
     const { path } = mergedTree('example', 192, [])
     owners.owned = []
     if (kind === 'detached') sh(path, 'checkout', '-q', '--detach')
+    const active = kind.startsWith('active ')
+    if (active) kind = kind.slice('active '.length)
     if (kind === 'local' || kind === 'unmerged') {
       sh(path, 'commit', '--allow-empty', '-qm', 'topic')
       if (kind === 'unmerged') sh(path, 'push', '-q', 'origin', 'HEAD:topic')
@@ -4004,7 +4195,13 @@ it.each(['merged', 'covered cutoff', 'too young', 'offline', 'unmerged', 'local'
     idle(path, adminOf(path))
     const born = runWindows(path, '~/storefront', kind === 'too young' ? 167 : 168)
     if (kind === 'covered cutoff') Object.assign(owners.runs, { complete: false, from: born })
-    const report = await runReal({}, kind === 'offline' ? { git: unreachable } : {})
+    if (active) Object.assign(owners.runs.tasks.first, { state: 'active', finishedAt: null })
+    const report = active ? await pressureRun() : await runReal({}, kind === 'offline' ? { git: unreachable } : {})
+    if (active) {
+      expect(recordFor(report, path)).toMatchObject({ owner: 'active', release: 'pressure', removal: kind === 'merged' ? 'removed' : 'not-merged' })
+      if (kind === 'merged') expect(removal(report).deleted[0].proof).toBe('remote-default')
+      expect(removal(report).merged.deleted).toBe(0)
+    }
     const removed = ['merged', 'detached', 'covered cutoff'].includes(kind)
     expect(recordFor(report, path).ownerSource).toBe('run-window')
     expect(removal(report).deleted.map(entry => entry.name)).toEqual(removed ? [path] : [])
