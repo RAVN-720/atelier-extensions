@@ -11,6 +11,8 @@ import { acquireCleanupLock } from './worktree-lock.mjs'
 import { execFile } from 'node:child_process'
 import { lstatSync, readFileSync, readdirSync, realpathSync, statfsSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { setImmediate as nextTurn } from 'node:timers/promises'
+import { promisify } from 'node:util'
 import { homedir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { errorText, inside, inUse, inspectGuard, sameGuard, lexicalExists, removeEntry, scanProcesses, summaryLine, writeRetentionReport } from './retention-primitives.mjs'
@@ -196,9 +198,9 @@ function validateManifest(value, now) {
   if (now - value.generatedAt >= WORKTREE_CACHES.manifestMaxAgeMs || value.generatedAt > now) return 'owners-stale'
   return null
 }
-function git(args, cwd, { timeout = 30000 } = {}) {
+function git(args, cwd, { timeout = 30000, signal } = {}) {
   return new Promise((accept, reject) => {
-    execFile('git', ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-c', 'core.untrackedCache=false', '-C', cwd, ...args], { encoding: 'utf8', env: { ...process.env, GIT_NO_REPLACE_OBJECTS: '1', GIT_OPTIONAL_LOCKS: '0', GIT_NO_LAZY_FETCH: '1', GIT_TERMINAL_PROMPT: '0' }, timeout, maxBuffer: 64 * 1024 ** 2 }, (error, stdout) => {
+    execFile('git', ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-c', 'core.untrackedCache=false', '-C', cwd, ...args], { encoding: 'utf8', env: { ...process.env, GIT_NO_REPLACE_OBJECTS: '1', GIT_OPTIONAL_LOCKS: '0', GIT_NO_LAZY_FETCH: '1', GIT_TERMINAL_PROMPT: '0' }, timeout, signal, maxBuffer: 64 * 1024 ** 2 }, (error, stdout) => {
       if (error) reject(error)
       else accept(stdout)
     })
@@ -1487,6 +1489,7 @@ async function ordinaryCachePass({ queue, deps, data, report, result, actions, r
   const start = Math.floor(Date.parse(report.at) / 1800000) % (development.length || 1)
   const selected = new Set([...development.slice(start), ...development.slice(0, start)].slice(0, WORKTREE_CACHES.maxPressureTargets))
   for (const item of queue) {
+    if (deps.stopReason?.()) return
     const { entry, record, path, stamp, project } = item
     const retain = reason => {
       if (record.decision === 'kept') record.reason = reason
@@ -1548,6 +1551,7 @@ async function ordinaryCachePass({ queue, deps, data, report, result, actions, r
         return !classifyWorktree({ owners: peer.owners, activityAt, now: deps.now() }).qualifies
       })) { retain('recent-peer'); continue }
       if (!fresh()) { retain('process-expired'); markIncomplete('process'); return }
+      if (deps.stopReason?.()) return
       guard.enabled = fresh
       const removed = executeCache({ entry, path, guard, current: () => intact() && fresh(), early: false }, deps, report, actions)
       if (!report.dryRun) {
@@ -1558,6 +1562,7 @@ async function ordinaryCachePass({ queue, deps, data, report, result, actions, r
           retain('partial-failure'); return
         }
         result.deleted.push({ name: path, bytes: removed.bytes })
+        if (deps.stopReason) await nextTurn()
       }
       record.decision = report.dryRun ? 'planned' : 'pruned'
       record.reason = 'idle'
@@ -1848,6 +1853,7 @@ async function pressurePass({ data, deps, repositories, manifest, report, result
       return null
     }
     for (const item of slots) {
+      if (deps.stopReason?.()) return stop('ordinary-incomplete')
       if (!current() || !sample(false)) return
       active = item
       const { path, record, kind } = item, entry = inventory.byIdentity.get(item.entry.key)
@@ -1910,6 +1916,7 @@ async function pressurePass({ data, deps, repositories, manifest, report, result
         }
         if (!reason) {
           if (!canMutate() || !initial.intact() || !inventory.intact() || (whole && initial.cacheOnly)) return stop('refresh-error', true)
+          if (deps.stopReason?.()) return stop('ordinary-incomplete')
           const restricted = !whole && initial.cacheOnly
           // The full source walk just ran. Revalidate the Git and project
           // evidence for each file without traversing all sources again.
@@ -1952,6 +1959,7 @@ async function pressurePass({ data, deps, repositories, manifest, report, result
             result.deleted.push({ name: path, bytes: removed.bytes })
             p.deleted++
             decide(item, 'deleted')
+            if (deps.stopReason) await nextTurn()
           }
         }
       } catch (error) {
@@ -2005,6 +2013,14 @@ export async function pruneWorktreeCaches(options, injected = {}) {
   }
   const report = { scan: scanCounts, incomplete: false, at: new Date().toISOString(), dryRun: !!options?.dryRun, availableBefore: 0, availableAfter: 0, freedBytes: 0, domains: { 'worktree-caches': result, 'worktree-removal': removal } }
   const deps = { adminBirth: path => lstatSync(path, { bigint: true }).birthtimeMs, now: Date.now, scan: scanProcesses, git, statfs: statfsSync, removeEntry, inspectTarget, ...injected }
+  const stopped = () => {
+    const reason = deps.stopReason?.()
+    if (reason && !report.stopped) {
+      report.stopped = reason
+      markIncomplete('interrupted')
+    }
+    return !!report.stopped
+  }
   result.pressure = pressureSummary(deps.refreshOwners && !options.ownersRequest ? options.dryRun ? 'preview' : 'apply' : 'off')
   const queue = [], ordinary = [], actions = { paths: new Set(), proofs: new WeakMap() }
   const log = line => { try { (injected.log || (line => console.error(`[artifact-retention] worktree-caches: ${line}`)))(line) } catch {} }
@@ -2023,6 +2039,7 @@ export async function pruneWorktreeCaches(options, injected = {}) {
     if (!pressureEnabled && result.pressure.mode !== 'off') result.pressure = { ...pressureSummary('off'), reason: 'disabled' }
     releaseLock = acquireCleanupLock(data)
     if (!releaseLock) { result.reason = 'cleanup-busy'; return report }
+    if (stopped()) return report
     const policy = readCachePolicy(data)
     if (!policy || !enabled(data) || (policy.mode === 'preview' && !report.dryRun)) {
       report.disabled = true; result.pressure.reason = 'disabled'; return report
@@ -2086,6 +2103,7 @@ export async function pruneWorktreeCaches(options, injected = {}) {
       if (!value || ![value.commands, value.openPaths].every(list => Array.isArray(list) && list.every(path => typeof path === 'string'))) throw new Error('Invalid process scan')
       scan = { openPaths: value.openPaths.map(protectionKey), commands: value.commands.map(protectionKey) }; scannedAt = at
     }
+    if (stopped()) return report
     try { await refreshScan() } catch { return skip('process-scan-failed', 'process') }
     result.status = 'pruned'
     const actionable = candidates.filter(entry => !entry.excluded).length
@@ -2093,7 +2111,7 @@ export async function pruneWorktreeCaches(options, injected = {}) {
     const processed = new Set()
     const repositories = new Map()
     worktrees: for (let index = 0; index < candidates.length; index++) {
-      if (result.status !== 'pruned' || ownersExpired()) { result.deferred += remaining(index); break }
+      if (stopped() || result.status !== 'pruned' || ownersExpired()) { result.deferred += remaining(index); break }
       const entry = candidates[index]
       const owning = entry.owners
       const record = { path: entry.path, owner: owning.some(owner => owner.state === 'active') ? 'active' : owning.length ? 'finished' : 'unowned', taskIds: [...new Set(owning.flatMap(owner => owner.taskIds))], activityAt: 0, decision: 'kept', reason: '' }
@@ -2225,7 +2243,7 @@ export async function pruneWorktreeCaches(options, injected = {}) {
         if (plan.blocking) { record.blocking = plan.blocking.slice(0, 20); for (const name of plan.blocking) removal.ignoredBlocking[name] = (removal.ignoredBlocking[name] || 0) + 1 }
         if (ownersExpired()) { record.reason = record.removal = 'owners-stale'; result.deferred += remaining(index); break }
         if (!plan.reason) {
-          if (!await admit() || !stillUnlocked()) { record.removal = record.reason; continue }
+          if (!await admit() || stopped() || !stillUnlocked()) { record.removal = record.reason; continue }
           if (options.dryRun) { removal.planned.push(entry.path); record.decision = 'planned'; record.reason = 'idle'; continue }
           const { bytes } = plan
           try {
@@ -2256,6 +2274,7 @@ export async function pruneWorktreeCaches(options, injected = {}) {
           if (!await admit() || !safeTarget(target, entry.path, walked.fileTargets.has(target)) || inspect(target)) break
           if (deps.now() - scannedAt >= WORKTREE_CACHES.scanMaxAgeMs || !enabled(data) || ownersExpired()) { if (!result.reason) markIncomplete(!enabled(data) ? 'interrupted' : deps.now() - started >= WORKTREE_CACHES.runBudgetMs ? 'budget' : 'process'); break }
         }
+        if (stopped()) break worktrees
         if (!stillUnlocked()) break
         if (options.dryRun) { result.planned.push(target); continue }
         let removed
@@ -2263,6 +2282,8 @@ export async function pruneWorktreeCaches(options, injected = {}) {
         report.freedBytes += removed.bytes || 0
         if (removed.error) { markIncomplete('deletion'); result.failed.push({ name: target, error: removed.error }); log(`failed ${target}: ${removed.error}`) }
         else { result.deleted.push({ name: target, bytes: removed.bytes }); log(`deleted ${target} ${(removed.bytes / 1024 ** 3).toFixed(2)} GB`) }
+        // Removal is synchronous. Give pending signals a turn before the next item.
+        if (deps.stopReason) await nextTurn()
       }
       if (!inventory.cacheOnly && pressureEnabled && !report.incomplete && eligibility.idleMs < WORKTREE_CACHES.removeIdleMs &&
           record.owner === 'finished' && entry.group.members.length === 1 && !entry.group.unsafe &&
@@ -2284,13 +2305,16 @@ export async function pruneWorktreeCaches(options, injected = {}) {
       }
       return true
     }
+    if (stopped()) return report
     if (inventory.cacheOnly) await ordinaryCachePass({ queue: ordinary, deps, data, report, result, actions, refreshScan, scanState, checkBoundary, current, markIncomplete })
     if (!scanCounts.blockers.interrupted && (!enabled(data) || (pressureEnabled && !enabled(data, true)))) markIncomplete('interrupted')
     if (result.status === 'pruned' && checkBoundary()) ownersExpired()
+    if (stopped()) return report
     await pressurePass({ data, deps, repositories, manifest, report, result, started, queue, refreshScan, scanState, initial: inventory, markIncomplete, policyIntact, hostRestricted, actions })
     if (inventory.cacheOnly && result.pressure.reason === 'target-cap') markIncomplete('budget')
   } catch (error) { markIncomplete('internal'); report.error = errorText(error); result.reason ||= 'inspection-failed'; log(report.error) }
   finally {
+    stopped()
     if (data && releaseLock && !report.disabled) report.availableAfter = freeBytes(data, deps)
     if (policyIntact && !scanCounts.blockers.interrupted && (!policyIntact() || !enabled(data))) markIncomplete('interrupted')
     scanCounts.queued = queue.filter(item => item.kind !== 'checkout').length
@@ -2313,6 +2337,7 @@ export async function pruneWorktreeCaches(options, injected = {}) {
         latestName: 'worktree-caches-latest.json', domainTag: 'worktree-caches', extra: {
           attribution: result.attribution, runsStatus: result.runsStatus,
           pressure: result.pressure, merged: removal.merged, scan: scanCounts, incomplete: report.incomplete,
+          ...(options.source && { source: options.source }), ...(report.stopped && { stopped: report.stopped }),
           ...(report.incomplete && result.status === 'pruned' && { failures: { 'worktree-caches': 'scan-incomplete' } })
         }
       })
@@ -2322,13 +2347,14 @@ export async function pruneWorktreeCaches(options, injected = {}) {
   }
   return report
 }
-function ownerExchange(timeout) {
+function ownerExchange(timeout, signal) {
   return new Promise((resolve, reject) => {
     const chunks = []
     let bytes = 0
     const timer = setTimeout(fail, timeout)
     function finish(value) {
       clearTimeout(timer)
+      signal.removeEventListener('abort', fail)
       process.stdin.off('data', receive).off('end', end).off('error', fail).pause()
       if (value) resolve(value)
       else reject(new Error('Ownership refresh failed'))
@@ -2346,26 +2372,73 @@ function ownerExchange(timeout) {
         finish(JSON.parse(line))
       } catch { fail() }
     }
+    if (signal.aborted) return fail()
+    signal.addEventListener('abort', fail)
     process.stdin.on('data', receive).once('end', end).once('error', fail)
     process.stdout.write('ATELIER_REFRESH_OWNERS_V1\n')
   })
+}
+
+// Stop inspections promptly on parent loss. Mutating operations finish as
+// one item and account for their bytes before the next boundary.
+export function watchCleanup(parentPid, deadline) {
+  const controller = new AbortController()
+  const { signal } = controller
+  const stopReason = () => {
+    if (parentPid && process.ppid !== parentPid) controller.abort('orphaned')
+    if (deadline && Date.now() >= deadline) controller.abort('deadline')
+    return signal.reason
+  }
+  let receivedSignal = false
+  const onSignal = () => {
+    if (receivedSignal) process.exit(1)
+    receivedSignal = true
+    controller.abort('signal')
+  }
+  process.on('SIGTERM', onSignal).on('SIGINT', onSignal)
+  // Reserve one second of the five-second shutdown window for history and lock release.
+  const timer = setInterval(stopReason, 4000).unref()
+  return { signal, stopReason, close() {
+    clearInterval(timer)
+    process.off('SIGTERM', onSignal).off('SIGINT', onSignal)
+  } }
 }
 
 async function cli() {
   const args = process.argv.slice(2), seen = new Set()
   for (let i = 0; i < args.length; i++) {
     const option = args[i]
-    if (!['--owners-file', '--owners-request', '--data', '--dry-run', '--json', '--pressure-check'].includes(option) || seen.has(option)) { console.error('Invalid arguments'); process.exitCode = 1; return }
+    if (!['--owners-file', '--owners-request', '--data', '--dry-run', '--json', '--pressure-check', '--parent-pid', '--deadline', '--source'].includes(option) || seen.has(option)) { console.error('Invalid arguments'); process.exitCode = 1; return }
     seen.add(option)
-    if (option === '--owners-file' || option === '--owners-request' || option === '--data') {
+    if (!['--json', '--pressure-check', '--dry-run'].includes(option)) {
       if (!args[i + 1] || args[i + 1].startsWith('--')) { console.error('Option value required'); process.exitCode = 1; return }
       i++
     }
   }
   const request = args.indexOf('--owners-request'), file = args.indexOf('--owners-file'), data = args.indexOf('--data')
   if ((file < 0) === (request < 0) || (seen.has('--pressure-check') && (file < 0 || !seen.has('--json')))) { console.error('Owners manifest required'); process.exitCode = 1; return }
-  const report = await pruneWorktreeCaches({ data: data < 0 ? process.env.ATELIER_DATA || join(homedir(), 'Library/Application Support/atelier') : args[data + 1], ownersFile: file < 0 ? undefined : args[file + 1], ownersRequest: request < 0 ? undefined : args[request + 1], dryRun: args.includes('--dry-run') }, seen.has('--pressure-check') ? { refreshOwners: ownerExchange } : {})
-  console.log(args.includes('--json') ? JSON.stringify(report) : summaryLine(report))
+  const value = option => seen.has(option) ? args[args.indexOf(option) + 1] : undefined
+  const parent = value('--parent-pid'), deadline = value('--deadline'), source = value('--source')
+  if ([parent, deadline].some(v => v !== undefined && (!/^[1-9][0-9]*$/.test(v) || !Number.isSafeInteger(Number(v)))) ||
+      (source !== undefined && !['daily', 'host', 'disk-check'].includes(source))) {
+    console.error('Invalid run metadata'); process.exitCode = 1; return
+  }
+  const watch = watchCleanup(Number(parent), Number(deadline))
+  // The host's output pipe closes when it dies. The history file remains authoritative.
+  process.stdout.on('error', error => { if (error.code !== 'EPIPE') throw error })
+  try {
+    const execute = promisify(execFile)
+    const report = await pruneWorktreeCaches({
+      data: data < 0 ? process.env.ATELIER_DATA || join(homedir(), 'Library/Application Support/atelier') : args[data + 1],
+      ownersFile: value('--owners-file'), ownersRequest: value('--owners-request'), dryRun: seen.has('--dry-run'), source
+    }, {
+      stopReason: watch.stopReason,
+      scan: () => scanProcesses((cmd, args, options) => execute(cmd, args, { ...options, signal: watch.signal })),
+      git: (args, cwd, options) => git(args, cwd, args[0] === 'worktree' && args[1] === 'remove' ? options : { ...options, signal: watch.signal }),
+      ...(seen.has('--pressure-check') && { refreshOwners: ms => ownerExchange(ms, watch.signal) })
+    })
+    console.log(seen.has('--json') ? JSON.stringify(report) : summaryLine(report))
+  } finally { watch.close() }
 }
 function calledDirectly() {
   try { return !!process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)) }

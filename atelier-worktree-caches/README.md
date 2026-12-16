@@ -26,6 +26,12 @@ Build the bundled entry with `npm run build`. The integration tests use the Atel
 ATELIER_CORE_ROOT="$HOME/atelier" node "$HOME/atelier/node_modules/vitest/vitest.mjs" run --config packages/atelier-worktree-caches/vitest.config.mjs
 ```
 
+## 1.7.0 磁碟不足時的回收紀錄
+
+可用空間低於 30 GiB 或總容量的 15% 時，主機會觸發一般回收。清理任務等待帳號或仍在執行時也會回收。完成後等 30 分鐘再跑，重啟後沿用相同紀錄。遇到鎖忙碌時，在下一次五分鐘檢查時重試。提前回收仍需可用空間降至 10% 以下或剛好 10%。
+
+主機停止時會要求整組回收程序結束，三秒後強制終止仍在執行的程序。若主機意外退出，子程序會自行檢查父程序和期限。正常中止會先做完當前項目，在 `history.jsonl` 留下來源（`source`）、中止原因（`stopped`）和已回收的位元組數（`freedBytes`），釋放鎖並保留上一次完整回收時間。遇到強制終止或磁碟已滿時，紀錄可能來不及寫入。
+
 ## 1.6.0 如何限制主機只回收快取
 
 **要保留所有工作目錄，請先暫停回收，再設定預覽。** 以下檔案都放在主機資料目錄的 `artifact-retention/`。主機設定優先於下方的一般與提前回收規則。
@@ -125,7 +131,7 @@ For both webpack and checkout removal, the repository must register the checkout
 
 ## Inspect a run or stop early cleanup
 
-Under the worker's data directory, open `artifact-retention/`. It holds `worktree-caches-latest.json`, `history.jsonl`, `worktree-caches-last-run.json` and the disable files. Check the loaded package version and match the host log and marker to a real disk check. In the latest report, read `domains["worktree-caches"].pressure`. In history, read `pressure`. This optional summary describes a subset of the sweep. The total already includes its deletions and allocated-byte estimate. Compare signed available-space changes separately for each interval. A null space reading means unknown. If the initial or final reading is missing, the runner records a `volume` blocker and retains the completed deletion totals. Compute a change in free space only when both readings are present. APFS shared extents and concurrent writers can make these changes differ from allocated bytes. The 90% trigger is independent of the health target of at least 30 GiB or 15% free, whichever is higher.
+Under the worker's data directory, open `artifact-retention/`. It holds `worktree-caches-latest.json`, `history.jsonl`, `worktree-caches-last-run.json` and the disable files. Check the loaded package version and match the host log and marker to a real disk check. In the latest report, read `domains["worktree-caches"].pressure`. In history, read `pressure`. This optional summary describes a subset of the sweep. The total already includes its deletions and allocated-byte estimate. Compare signed available-space changes separately for each interval. A null space reading means unknown. If the initial or final reading is missing, the runner records a `volume` blocker and retains the completed deletion totals. Compute a change in free space only when both readings are present. APFS shared extents and concurrent writers can make these changes differ from allocated bytes. Ordinary pressure cleanup uses the higher of 30 GiB and 15% free. Early cleanup requires at least 90% usage.
 
 Match the UTC `at` value in the latest report with a `worktree-caches` history entry. Check `incomplete` first. A partial sweep can have successful deletions and zero failed unlinks. The host summary and history flag a partial pruned run with `failures["worktree-caches"] = "scan-incomplete"`. Skipped runs keep their skip reason. If writing history fails, the latest file can exist without a matching history entry. Check the host log and the previous success marker in that case.
 

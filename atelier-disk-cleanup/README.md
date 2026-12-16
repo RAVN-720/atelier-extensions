@@ -6,7 +6,13 @@ The five-minute monitor and manual check share one in-process guard. SQLite seri
 
 An open run exposes `chatWait` when its chat is waiting for account quota. It records when the wait began, account display names, and the next known reset. The monitor emits one notice when a wait starts and clears the state when the host reports an available account. Existing quota admission resumes the chat. A host with no current quota information preserves the stored wait across restarts.
 
-Daily and host-triggered artifact retention, worktree retention and agent output archiving have their own independent entry points. The disk-pressure monitor can run those same retention paths before opening a cleanup task.
+Daily and host-triggered artifact retention, worktree retention and agent output archiving have their own independent entry points. The monitor runs those same paths at startup and on five-minute checks whenever free space falls below the larger of 30 GiB and 15% of capacity. Older hosts without the pressure threshold use 90% usage. Retention continues while a cleanup task is open or waiting for quota. The monitor uses the reading after retention to decide whether usage reaches 90% for opening a task. It excludes automatic gains when measuring the task's result.
+
+The monitor starts worktree retention on the same poll as release cleanup. If a release cleanup or output archive is still running at the next poll, only due worktree retention can start again. A busy lock, missing ownership data or missing extension leaves the monitor ready to retry. Ownership checks still precede every deletion.
+
+An open task stores its pre-cleanup reading and reported bytes in SQLite. After an interruption or a failed reading, the next real check reconciles those bytes with disk-check history from the same interval. It deducts at most the measured gain and consumes the pending record in the same update. A failed resample postpones closure until a new reading is available.
+
+A completed worktree pass saves its finish time in `artifact-retention/disk-pressure-prune.json`. This keeps the 30-minute interval across restarts. A busy or interrupted pass retries on the next check.
 
 The extension contributes `atelier-disk-cleanup.settings` to the mobile
 settings slot. The sandbox view reads the current measurement and cleanup
