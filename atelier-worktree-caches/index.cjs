@@ -37,6 +37,24 @@ function normalized(value, home) {
   const expanded = value.startsWith("~/") ? (0, import_node_path.join)(home, value.slice(2)) : value;
   return (0, import_node_path.isAbsolute)(expanded) ? (0, import_node_path.resolve)(expanded) : null;
 }
+function normalizeRuns({ runs, runsStatus, generatedAt }, home, disabled = false) {
+  const invalid = { runs: null, runsStatus: "invalid" };
+  if (disabled || runsStatus === "disabled") return { runs: null, runsStatus: "disabled" };
+  if (runs == null && (runsStatus === "absent" || runsStatus === void 0 && runs === void 0)) {
+    return { runs: null, runsStatus: "absent" };
+  }
+  const time = (value) => Number.isFinite(value) && value >= 0;
+  if (!runs || runsStatus !== void 0 && runsStatus !== "ok" || typeof runs.complete !== "boolean" || (runs.complete ? runs.from !== null : !time(runs.from)) || !time(runs.marginMs) || runs.marginMs > 12e4 || !runs.tasks || typeof runs.tasks !== "object" || Array.isArray(runs.tasks) || !Array.isArray(runs.windows) || runs.windows.length > 2e4) return invalid;
+  const tasks = /* @__PURE__ */ Object.create(null);
+  for (const [id, task] of Object.entries(runs.tasks)) {
+    if (!id.trim() || !task || !["active", "finished"].includes(task.state) || !(task.state === "active" && task.finishedAt === null || time(task.finishedAt) && (task.state === "active" || task.finishedAt <= generatedAt)) || !Array.isArray(task.repositories) || !task.repositories.length) return invalid;
+    const repositories = task.repositories.map((path) => normalized(path, home));
+    if (repositories.includes(null)) return invalid;
+    tasks[id] = { state: task.state, finishedAt: task.finishedAt, repositories };
+  }
+  if (!runs.windows.every((w) => w && typeof w.taskId === "string" && Object.hasOwn(tasks, w.taskId) && time(w.startedAt) && (w.endedAt === null || time(w.endedAt) && w.endedAt >= w.startedAt))) return invalid;
+  return { runs: { ...runs, tasks }, runsStatus: "ok" };
+}
 function manifestFromOwners(owners, settings) {
   const { home, dataDir, generatedAt } = settings;
   const timestamp = (value) => Number.isFinite(value) && value >= 0;
@@ -70,6 +88,7 @@ function foldOwners(owners, { home, source, dataDir, excludedRoots, generatedAt 
     dataDir: (0, import_node_path.resolve)(dataDir),
     stableCheckout,
     repositories,
+    ...normalizeRuns(owners, home),
     ...extraExcludedRoots.length ? { extraExcludedRoots } : {},
     owned: [...owned.values()].map((owner) => ({ ...owner, taskIds: [...owner.taskIds] })).sort((a, b) => a.path.localeCompare(b.path))
   };
@@ -340,7 +359,12 @@ function createWorktreeCacheService(host, script, profile = () => ({})) {
       };
       if (!options.dryRun && !report.disabled && !incomplete) {
         try {
-          host.writePrivateJson(markerPath(), { at: Date.now(), source: options.source, freedBytes: report.freedBytes });
+          host.writePrivateJson(markerPath(), {
+            at: Date.now(),
+            source: options.source,
+            freedBytes: report.freedBytes,
+            ...domain.attribution && { attribution: domain.attribution }
+          });
         } catch {
           logError("Could not persist the completion marker");
         }
