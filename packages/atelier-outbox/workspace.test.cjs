@@ -11,7 +11,7 @@ test('only the human view approves; the original task receives the revised item 
   const ctx={
     id:'atelier-outbox',features:{register(){}},timeZone:()=> 'UTC',onDispose:f=>clean.push(f),
     commands:{ValidationError:Error,register:(k,f)=>commands[k]=f},
-    workspace:{dataDirectory:()=>root,fromOwnView:()=>person,currentTask:()=>origin,
+    workspace:{openStore:()=>new (require('node:sqlite').DatabaseSync)(path.join(root,'test.sqlite')),fromOwnView:()=>person,currentTask:()=>origin,
       verify:o=>assert.equal(o.taskId,'task'),resume:async(o,content)=>calls.push({o,content})}
   }
   t.after(()=>{clean.reverse().forEach(f=>f());fs.rmSync(root,{recursive:true,force:true})})

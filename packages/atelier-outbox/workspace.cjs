@@ -1,5 +1,4 @@
 'use strict'
-const { join } = require('node:path')
 const { createQueue } = require('./queue.cjs')
 const { createDirect } = require('./direct.cjs')
 
@@ -17,8 +16,7 @@ function handoff({id, token}) {
 
 function activateWorkspace(context, providers) {
   const ws = context.workspace
-  const { DatabaseSync } = require('node:sqlite')
-  const db = new DatabaseSync(join(ws.dataDirectory(), 'queue.sqlite'))
+  const db = ws.openStore()
   let closed = false, running = false
   context.onDispose(() => { closed = true; if (!running) db.close() })
   db.exec('PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL')
