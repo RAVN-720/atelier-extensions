@@ -1333,12 +1333,14 @@ async function localPlan(entry, walked, allowed, deps, common, strict) {
   if (!record || record.prunable || record.bare) return { reason: 'not-linked' }
   if (record.locked) return { reason: 'git-locked' }
   const blocking = [], regenerable = []
-  for (const { code, name } of statusEntries(await deps.git(['status', '--porcelain=v1', '-z', '--ignored=matching', '--untracked-files=normal'], entry.path))) {
+  const status = statusEntries(await deps.git(['status', '--porcelain=v1', '-z', '--ignored=matching', '--untracked-files=normal'], entry.path))
+  const evidence = await toolEvidence(status, entry, deps)
+  for (const { code, name } of status) {
     if (code === '??') return { reason: 'untracked-files' }
     if (code !== '!!') return { reason: 'uncommitted-changes' }
     const rel = name.replace(/\/$/, ''), path = join(entry.path, rel)
     if (allowed(path)) continue
-    if (regenerableIgnored(entry.path, path)) regenerable.push(rel)
+    if (regenerableIgnored(entry.path, path, evidence)) regenerable.push(rel)
     else blocking.push(name)
   }
   if (blocking.length) return { reason: 'ignored-content', blocking }
@@ -1355,7 +1357,7 @@ async function localPlan(entry, walked, allowed, deps, common, strict) {
     if (ref !== record.branch || ref !== 'refs/heads/' + branch || head !== record.HEAD ||
         (await deps.git(['rev-parse', '--verify', ref], entry.path)).trim() !== head) return { reason: 'changed-during-check' }
   }
-  return { common, path: record.path, head, branch, regenerable: regenerable.sort() }
+  return { common, path: record.path, head, branch, evidence, regenerable: regenerable.sort() }
 }
 
 async function proveReconstructible(entry, walked, allowed, deps, common, remote, strict = false) {
@@ -1818,25 +1820,111 @@ function generatedHusky(dir, device) {
   })
 }
 
-function terraformDownloads(cache, device) {
-  let count = 0, installed
-  const modules = new Set()
+// Bind the checksum sources to committed blobs. An ignored manifest written
+// after a local edit cannot supply its own proof of what was downloaded.
+async function toolEvidence(status, entry, deps) {
+  const paths = new Set()
+  for (const { code, name } of status) {
+    if (code !== '!!') continue
+    const parts = name.split('/')
+    const pos = parts.indexOf('.terraform')
+    if (pos < 0) continue
+    for (const file of ['.terraform.lock.hcl', 'SHA256SUMS']) paths.add(join(...parts.slice(0, pos), file))
+  }
+  const evidence = Object.create(null)
+  if (!paths.size) return evidence
+  const tree = await deps.git(['ls-tree', '-z', 'HEAD', '--', ...Array.from(paths, name => ':(literal)' + name)], entry.path)
+  for (const line of nulFields(tree)) {
+    const match = /^100644 blob ([a-f0-9]{40}|[a-f0-9]{64})\t(.+)$/s.exec(line)
+    if (match && paths.has(match[2])) evidence[match[2]] = match[1]
+  }
+  return evidence
+}
+
+function terraformLock(text) {
+  const [header, ...lines] = text.split('\n')
+  if (header !== TERRAFORM_LOCK_HEADER) return null
+  if (lines[0] === '# Manual edits may be lost in future updates.') lines.shift()
+  const packages = new Map()
+  for (let i = 0; i < lines.length;) {
+    const line = lines[i++]
+    if (!line) continue
+    const provider = /^provider "([\w.-]+\/[\w-]+\/[\w-]+)" \{$/.exec(line)?.[1]
+    const version = /^  version += "(\d+\.\d+\.\d+)"$/.exec(lines[i++])?.[1]
+    if (!provider || !version || packages.has(provider)) return null
+    if (/^  constraints += "[\d., <>=~!-]+"$/.test(lines[i])) i++
+    if (lines[i++] !== '  hashes = [') return null
+    const hashes = new Set()
+    while (i < lines.length && lines[i] !== '  ]') {
+      const hash = /^    "(zh:[a-f0-9]{64}|h1:[a-zA-Z0-9+/]{43}=)",$/.exec(lines[i++])?.[1]
+      if (!hash) return null
+      hashes.add(hash)
+    }
+    if (!hashes.size || lines[i++] !== '  ]' || lines[i++] !== '}') return null
+    packages.set(provider, { version, hashes })
+  }
+  return packages
+}
+
+function terraformDownloads(root, cache, device, evidence) {
+  const committed = name => {
+    const path = join(dirname(cache), name), oid = evidence[relative(root, path)]
+    if (!oid) throw new Error('Missing committed checksum')
+    const text = toolText(path, device)
+    if (gitBlobId(Buffer.from(text), oid.length) !== oid) throw new Error('Changed checksum')
+    return text
+  }
+  const buffer = Buffer.allocUnsafe(256 * 1024)
+  let remaining = 1024 ** 3, count = 0
+  function checksum(path) {
+    const stat = lstatSync(path, { bigint: true })
+    if (!regularFile(stat) || stat.dev !== BigInt(device) || stat.nlink !== 1n ||
+        (remaining -= Number(stat.size)) < 0) throw new Error('Invalid download')
+    const fd = openProof(path, proofFlags.O_RDONLY | proofFlags.O_NOFOLLOW | proofFlags.O_NONBLOCK)
+    try {
+      const hash = proofHash('sha256'), token = metadataVersion(stat)
+      if (metadataVersion(proofStat(fd, { bigint: true })) !== token) throw new Error('Replaced download')
+      for (let left = Number(stat.size); left > 0;) {
+        const size = readProof(fd, buffer, 0, Math.min(left, buffer.length), null)
+        if (!size) throw new Error('Incomplete download')
+        hash.update(buffer.subarray(0, size))
+        left -= size
+      }
+      if (metadataVersion(proofStat(fd, { bigint: true })) !== token ||
+          metadataVersion(lstatSync(path, { bigint: true })) !== token) throw new Error('Changed download')
+      return hash.digest('hex')
+    } finally { closeProof(fd) }
+  }
+
+  // Terraform h1 covers every relative filename and its SHA-256 (Go dirhash.Hash1).
+  let providers
+  const modules = new Set(), sums = new Map()
   function visit(rel, depth) {
     if (++count > WORKTREE_CACHES.maxWalkEntries || depth > WORKTREE_CACHES.maxWalkDepth ||
         protectedPayloadPath(rel) || /(?:\.tfstate(?:\.|$)|\.tfvars(?:\.|$)|^environment$)/i.test(basename(rel))) return false
     const path = join(cache, rel), stat = lstatSync(path)
     if (stat.dev !== device || stat.isSymbolicLink()) return false
-    if (rel === 'plugin_path') {
-      const paths = JSON.parse(toolText(path, device))
-      return Array.isArray(paths) && paths.every(absolute)
-    }
-    const [area, name] = rel.split('/')
+    const parts = rel.split('/'), [area, name] = parts
     if (area !== 'providers' && area !== 'modules') return false
     if (rel === area && !realDir(stat)) return false
-    if (rel === 'modules') {
-      const manifestPath = join(path, 'modules.json')
-      installed = lstatSync(manifestPath)
-      const manifest = JSON.parse(toolText(manifestPath, device))
+    if (area === 'providers') {
+      if (!realDir(stat) || !/^[\w.-]+$/.test(basename(rel))) return false
+      providers ??= terraformLock(committed('.terraform.lock.hcl'))
+      if (!providers) return false
+      if (depth === 6) {
+        const [, host, namespace, type, version, platform] = parts
+        const pkg = providers.get([host, namespace, type].join('/'))
+        if (pkg?.version !== version || !/^[a-z0-9]+_[a-z0-9]+$/.test(platform)) return false
+        const files = readdirSync(path).sort()
+        const binaries = files.filter(file => file !== 'LICENSE.txt')
+        const binary = binaries[0]?.replace(/_x\d+$/, '')
+        if (binaries.length !== 1 || binary !== 'terraform-provider-' + type + '_v' + version) return false
+        const digest = proofHash('sha256')
+        for (const file of files) digest.update(checksum(join(path, file)) + '  ' + file + '\n')
+        return pkg.hashes.has('h1:' + digest.digest('base64'))
+      }
+    } else if (rel === 'modules') {
+      const manifest = JSON.parse(toolText(join(path, 'modules.json'), device))
       if (!Array.isArray(manifest.Modules) || Object.keys(manifest).length !== 1) return false
       for (const item of manifest.Modules) {
         if (Object.keys(item).some(key => !['Key', 'Source', 'Version', 'Dir'].includes(key))) return false
@@ -1845,24 +1933,31 @@ function terraformDownloads(cache, device) {
             !/^\d+\.\d+\.\d+$/.test(item.Version) || !/^[\w.-]+\/[\w-]+\/[\w-]+\/[\w-]+$/.test(item.Source)) return false
         modules.add(item.Key)
       }
+    } else {
+      if (name !== 'modules.json' && !modules.has(name)) return false
+      if (!realDir(stat)) {
+        if (rel !== 'modules/modules.json' && (depth < 3 || !/^(?:[\w-]+\.tf(?:\.json)?|README\.md|LICENSE(?:\.txt)?)$/i.test(basename(rel)))) return false
+        sums.set('.terraform/' + rel, checksum(path))
+        return true
+      }
+      if (!/^[\w-]+$/.test(basename(rel))) return false
     }
-    if (area === 'modules' && name && rel !== 'modules/modules.json') {
-      // Terraform writes the manifest after installation. Preserve later
-      // additions (including backdated copies) and edits to downloaded code.
-      if (!modules.has(name) || stat.mtimeMs > installed.mtimeMs || stat.birthtimeMs > installed.mtimeMs) return false
-    }
-    if (realDir(stat)) return readdirSync(path).every(child => visit(join(rel, child), depth + 1))
-    if (!regularFile(stat) || stat.nlink !== 1) return false
-    if (area === 'modules') return rel === 'modules/modules.json' ||
-      rel.split('/').length > 2 && /^(?:[\w-]+\.tf(?:\.json)?|README\.md|LICENSE(?:\.txt)?)$/i.test(basename(rel))
-    return /^providers\/[\w.-]+\/[\w-]+\/[\w-]+\/[\w.-]+\/\w+\/(?:terraform-provider-[\w.-]+|LICENSE\.txt)$/.test(rel)
+    const children = readdirSync(path)
+    return children.length > 0 && children.every(child => visit(join(rel, child), depth + 1))
   }
-  return readdirSync(cache).every(child => visit(child, 1))
+  if (!readdirSync(cache).every(child => visit(child, 1))) return false
+  // modules.json describes sources, but contains no hashes of installed files.
+  if (!sums.size) return true
+  const expected = committed('SHA256SUMS').trimEnd().split('\n')
+  return expected.every(line => {
+    const match = /^([a-f0-9]{64})  (\.terraform\/modules\/.+)$/.exec(line)
+    return match && sums.get(match[2]) === match[1] && sums.delete(match[2])
+  }) && sums.size === 0
 }
 
 // Git can emit an ignored directory or the individual paths inside it.
 // Verify the entire tool output even when only one child was reported.
-export function regenerableIgnored(root, path) {
+export function regenerableIgnored(root, path, evidence = {}) {
   try {
     const rel = relative(root, path)
     if (!inside(path, root) || rel.split('/').some(part => protectedPayloadPath(part) || protectedName(part))) return false
@@ -1874,11 +1969,8 @@ export function regenerableIgnored(root, path) {
     if (!safeTarget(tool, root, lock) || lstatSync(tool).dev !== device) return false
     if (name === '.husky/_') return !child?.includes('/') && generatedHusky(dir, device)
     if (!readdirSync(dir).some(file => file.endsWith('.tf') && regularFile(lstatSync(join(dir, file))))) return false
-    if (!lock) return terraformDownloads(tool, device)
-    if (child) return false
-    const [header, ...lines] = toolText(tool, device).split('\n')
-    return header === TERRAFORM_LOCK_HEADER && lines.every(line =>
-      /^(?:|# Manual edits may be lost in future updates\.|provider "[\w./-]+" \{|\}|  (?:version|constraints) += "[\d., <>=~!-]+"|  hashes += \[|    "(?:zh:[a-f0-9]{64}|h1:[\w+/=]+)",|  \])$/.test(line))
+    if (!lock) return terraformDownloads(root, tool, device, evidence)
+    return !child && terraformLock(toolText(tool, device)) !== null
   } catch { return false }
 }
 
@@ -2584,7 +2676,8 @@ export async function pruneWorktreeCaches(options, injected = {}) {
             // Measuring takes time, so the proof is repeated with fresh cache
             // inspection directly before removal; any difference retains.
             const final = await prove(inspect)
-            if (final.reason || final.head !== plan.head || final.branch !== plan.branch || JSON.stringify(final.regenerable) !== JSON.stringify(plan.regenerable)) { record.reason = record.removal = 'changed-during-check'; continue }
+            if (final.reason || final.head !== plan.head || final.branch !== plan.branch || JSON.stringify(final.evidence) !== JSON.stringify(plan.evidence) ||
+                JSON.stringify(final.regenerable) !== JSON.stringify(plan.regenerable)) { record.reason = record.removal = 'changed-during-check'; continue }
           }
         }
         record.removal = plan.reason || (options.dryRun ? 'planned' : 'removed')
@@ -2592,7 +2685,7 @@ export async function pruneWorktreeCaches(options, injected = {}) {
         if (ownersExpired()) { record.reason = record.removal = 'owners-stale'; result.deferred += remaining(index); break }
         if (!plan.reason) {
           if (!await admit() || stopped() || !stillUnlocked()) { record.removal = record.reason; continue }
-          if (plan.regenerable.some(name => !regenerableIgnored(entry.path, join(entry.path, name)))) {
+          if (plan.regenerable.some(name => !regenerableIgnored(entry.path, join(entry.path, name), plan.evidence))) {
             record.reason = record.removal = 'changed-during-check'
             continue
           }
@@ -2645,7 +2738,8 @@ export async function pruneWorktreeCaches(options, injected = {}) {
           const after = targets.length ? walkWorktree(entry, deps) : walked
           if (after.targets.length || after.nested || after.activityAt !== record.activityAt) continue
           const status = statusEntries(await deps.git(['status', '--porcelain=v1', '-z', '--ignored=matching', '--untracked-files=all'], entry.path))
-          if (status.some(({ code, name }) => code !== '!!' || !regenerableIgnored(entry.path, join(entry.path, name.replace(/\/$/, ''))))) continue
+          const evidence = await toolEvidence(status, entry, deps)
+          if (status.some(({ code, name }) => code !== '!!' || !regenerableIgnored(entry.path, join(entry.path, name.replace(/\/$/, '')), evidence))) continue
           collectPressure(entry, after, record, eligibility.idleMs, queue, deps.now(), inventory.cacheOnly, released)
         } catch { markIncomplete('collection') }
       }

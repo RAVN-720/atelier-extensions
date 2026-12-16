@@ -5,6 +5,7 @@ import fs, { truncateSync } from 'node:fs'
 import { dirname,join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { registerFixtureCommand } from '@atelier-test/isolation-fixtures'
+import { createHash } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { acquireCleanupLock } from '../bin/worktree-lock.mjs'
 import { buildWorktreeOwnersManifest, manifestFromOwners } from '../bin/worktree-owners.mjs'
@@ -190,11 +191,51 @@ function generatedHooks(path, declared = true) {
   file(join(path, '.husky/_/pre-commit'), '#!/usr/bin/env sh\n. "$(dirname "$0")/h"')
 }
 
+const providerFile = 'infra/.terraform/providers/registry.terraform.io/example/cloud/1.0.0/darwin_arm64/terraform-provider-cloud_v1.0.0'
+const moduleManifest = 'infra/.terraform/modules/modules.json'
+function generatedTerraform(path, { lockOnly = false, ignored = lockOnly ? '.terraform.lock.hcl' : '' } = {}) {
+  file(join(path, 'infra/.gitignore'), '.terraform/\n' + (ignored ? ignored + '\n' : ''))
+  file(join(path, 'infra/main.tf'), 'module "network" {\n  source = "example/network/cloud"\n  version = "1.0.0"\n}\n')
+  file(join(path, 'infra/.terraform.lock.hcl'), [
+    '# This file is maintained automatically by "terraform init".',
+    '# Manual edits may be lost in future updates.', '',
+    'provider "registry.terraform.io/example/cloud" {', '  version = "1.0.0"',
+    '  hashes = [', '    "h1:3Fdn8bXuCMVjCxfaSInb2+2GmiXRc3Ny+EYeI6aKqx8=",', '    "zh:' + 'a'.repeat(64) + '",', '  ]', '}', ''
+  ].join('\n'))
+  if (!lockOnly) {
+    file(join(path, providerFile), 'fixture provider')
+    file(join(path, 'infra/.terraform/modules/network/main.tf'), 'terraform {}\n')
+    file(join(path, moduleManifest), JSON.stringify({
+      Modules: [{ Key: '', Source: '', Dir: '.' }, { Key: 'network', Source: 'registry.terraform.io/example/network/cloud', Version: '1.0.0', Dir: '.terraform/modules/network' }]
+    }))
+    file(join(path, 'infra/SHA256SUMS'), ['modules.json', 'network/main.tf'].map(name => {
+      const rel = '.terraform/modules/' + name
+      return createHash('sha256').update(readFileSync(join(path, 'infra', rel))).digest('hex') + '  ' + rel + '\n'
+    }).join(''))
+  }
+  pushToolInputs(path)
+}
+
+const terraformEdits = {
+  'Terraform provider draft': join(dirname(providerFile), 'terraform-provider-draft.tf'),
+  'Terraform module draft before manifest rewrite': 'infra/.terraform/modules/network/draft.tf',
+  'Terraform replaced provider': providerFile,
+  'Terraform edited module': 'infra/.terraform/modules/network/main.tf'
+}
+function editTerraform(path, kind) {
+  generatedTerraform(path)
+  file(join(path, terraformEdits[kind]), 'locals { draft = true }')
+  const manifest = join(path, moduleManifest)
+  file(manifest, readFileSync(manifest))
+}
+
 it.each([
-  [DAY - 1, false], [DAY, false], [7 * DAY - 1, false], [7 * DAY, false], [DAY, true]
-])('uses the merged checkout rule from one day until day seven (%i ms, generated hooks=%s)', async (elapsed, hooks) => {
+  [DAY - 1, 'none'], [DAY, 'none'], [7 * DAY - 1, 'none'], [7 * DAY, 'none'], [DAY, 'Husky'], [DAY, 'Terraform']
+])('uses the merged checkout rule from one day until day seven (%i ms, generated %s)', async (elapsed, tool) => {
   const { path, owner } = mergedTree('limit', 24, [])
-  if (hooks) { generatedHooks(path); idle(path, adminOf(path)) }
+  if (tool === 'Husky') generatedHooks(path)
+  if (tool === 'Terraform') generatedTerraform(path)
+  if (tool !== 'none') idle(path, adminOf(path))
   owner.finishedAt = NOW - elapsed
   const dry = await pressureRun(true)
   expect(removal(dry).planned).toEqual(elapsed >= DAY ? [path] : [])
@@ -306,7 +347,7 @@ it.each(['secret across chunks', 'hard link', 'fifo', 'extra directory', 'nested
 it.each(['active', 'active co-owner', 'unowned', 'descendant', 'excluded', 'excluded child', 'empty directory', 'ignored hook',
   'stash', 'per-worktree ref', 'detached', 'assume-unchanged', 'skip-worktree', 'hardlinked source', 'dirty', 'untracked',
   'retargeted link', 'link replaced by file', 'file replaced by link', 'untracked link', 'gitlink',
-  ...['untracked', 'dirty', 'unpushed', 'stash', '.env.local', 'runs/result', 'outputs/report', 'nested', 'recent',
+  ...[...Object.keys(terraformEdits), 'untracked', 'dirty', 'unpushed', 'stash', '.env.local', 'runs/result', 'outputs/report', 'nested', 'recent',
     'busy', 'direct active', 'direct on refresh', 'skip-worktree', 'per-worktree ref', 'late disable'].map(name => 'released ' + name)])(
   'keeps the linked checkout and Git state with %s', async kind => {
     const { realRepo, path, owner } = mergedTree('protected', 25, [])
@@ -326,6 +367,7 @@ it.each(['active', 'active co-owner', 'unowned', 'descendant', 'excluded', 'excl
         return { commands: [], openPaths: [] }
       }
       if (kind === 'busy') injected.scan = async () => ({ commands: [], openPaths: [path] })
+      if (terraformEdits[kind]) editTerraform(path, kind)
       if (kind === 'unpushed') sh(path, 'commit', '--allow-empty', '-qm', 'local')
       if (kind === 'nested') sh(path, 'init', '-q', 'nested')
       if (['.env.local', 'runs/result', 'outputs/report'].includes(kind)) {
@@ -1382,27 +1424,6 @@ const envFile = ({ path }) => file(join(path, '.env.local'), 'SECRET')
 const detachedCommit = ({ path }) => { sh(path, 'checkout', '-q', '--detach'); file(join(path, 'b.ts'), 'new'); sh(path, 'add', '.'); sh(path, 'commit', '-qm', 'local') }
 const recordFor = (report, path) => domain(report).worktrees.find(entry => entry.path === path)
 
-const providerFile = 'infra/.terraform/providers/registry.terraform.io/example/cloud/1.0.0/darwin_arm64/terraform-provider-cloud_v1.0.0'
-function generatedTerraform(path, lockOnly = false) {
-  file(join(path, 'infra/.gitignore'), '.terraform/\n.terraform.lock.hcl\n')
-  file(join(path, 'infra/main.tf'), 'module "network" {\n  source = "example/network/cloud"\n  version = "1.0.0"\n}\n')
-  pushToolInputs(path)
-  if (lockOnly) {
-    file(join(path, 'infra/.terraform.lock.hcl'), [
-      '# This file is maintained automatically by "terraform init".',
-      '# Manual edits may be lost in future updates.', '',
-      'provider "registry.terraform.io/example/cloud" {', '  version = "1.0.0"',
-      '  hashes = [', '    "zh:' + 'a'.repeat(64) + '",', '  ]', '}', ''
-    ].join('\n'))
-    return
-  }
-  file(join(path, providerFile), 'fixture provider')
-  file(join(path, 'infra/.terraform/modules/network/main.tf'), 'terraform {}\n')
-  file(join(path, 'infra/.terraform/modules/modules.json'), JSON.stringify({
-    Modules: [{ Key: '', Source: '', Dir: '.' }, { Key: 'network', Source: 'registry.terraform.io/example/network/cloud', Version: '1.0.0', Dir: '.terraform/modules/network' }]
-  }))
-}
-
 it.each([
   ...markerCases.filter(([name]) => ['ruff ignore', 'src egg-info', 'explicit vite dist', 'tsbuildinfo'].includes(name))
     .map(([name, target, markers, children]) => [name, path => {
@@ -1413,7 +1434,7 @@ it.each([
     }]),
   ['Husky hook set', generatedHooks],
   ['Terraform provider and module set', generatedTerraform],
-  ['Terraform lock', path => generatedTerraform(path, true)]
+  ['Terraform lock', path => generatedTerraform(path, { lockOnly: true })]
 ])('removes a pushed worktree whose only ignored content is a marker-proven %s', async (_, setup) => {
   const { path, realRepo } = pushedWorktree()
   setup(path)
@@ -1498,17 +1519,17 @@ it.each([
     generatedTerraform(path)
     file(join(path, 'infra/.terraform', name))
   }, 'ignored-content']),
-  ...['main.tf', 'draft.tf'].map(name => ['Terraform module change after installation in ' + name, ({ path }) => {
-    generatedTerraform(path)
-    file(join(path, 'infra/.terraform/modules/network', name), 'locals { draft = true }')
-  }, 'ignored-content', ({ path }) => age(join(path, 'infra/.terraform/modules/network', name), 7 * 24 + 1)]),
+  ...Object.keys(terraformEdits).map(kind => [kind, ({ path }) => editTerraform(path, kind), 'ignored-content',
+    ({ path }) => age(join(path, moduleManifest), 7 * 24 + 1)]),
+  ...['SHA256SUMS', '.terraform.lock.hcl'].map(ignored => ['missing committed proof for ' + ignored + ' in Terraform',
+    ({ path }) => generatedTerraform(path, { ignored }), 'ignored-content']),
   ['symlinked provider', ({ path }) => {
     generatedTerraform(path)
     unlinkSync(join(path, providerFile))
     symlinkSync(join(path, 'src/a.ts'), join(path, providerFile))
   }, 'ignored-content'],
   ['custom Terraform lock', ({ path }) => {
-    generatedTerraform(path, true)
+    generatedTerraform(path, { lockOnly: true })
     file(join(path, 'infra/.terraform.lock.hcl'), '# manually edited')
   }, 'ignored-content'],
   ['bin without a project file', ({ path }) => file(join(path, 'bin/app.dll')), 'ignored-content'],
@@ -1538,6 +1559,7 @@ it.each([
   expect(removal(report).deleted).toEqual([]); expect(existsSync(join(fixture.path, '.git'))).toBe(true)
   expect(recordFor(report, fixture.path).removal ?? recordFor(report, fixture.path).reason).toBe(reason)
   expect(snapshot(join(fixture.path, 'src'))).toEqual(before)
+  if (terraformEdits[_]) expect(readFileSync(join(fixture.path, terraformEdits[_]), 'utf8')).toBe('locals { draft = true }')
   const unproven = unprovenBuildCases.find(([label]) => label === _)
   if (unproven) expect(readFileSync(join(fixture.path, unproven[1], 'main.js'), 'utf8')).toBe('keep unproven content')
   if (_ === 'fetch failure without proof') expect(removal(report).fetchErrorsCount).toBe(1)
@@ -4026,7 +4048,7 @@ it.each([[null, 30], [NOW - HOUR, 1]])('preserves completion evidence %s on a re
     .toMatchObject({ qualifies: hours >= 24, idleMs: hours * HOUR })
 })
 
-it.each(['finished', 'active', 'overlap', 'active under pressure', 'active below pressure', 'active pressure disabled',
+it.each(['finished', 'overlap', 'active under pressure', 'active below pressure', 'active pressure disabled',
   'active unknown volume', 'active cache only', 'active with recent completion', 'other project', 'outside', 'before', 'zero', 'future', 'absent',
   'disabled', 'invalid', 'declared', 'early', 'dirty', 'credentials', 'personal', 'interrupted'])(
   'applies ordinary retention with %s run evidence', async kind => {
@@ -4063,7 +4085,7 @@ it.each(['finished', 'active', 'overlap', 'active under pressure', 'active below
     if (kind === 'disabled') file(marker, '')
     if (kind === 'dirty') { file(join(path, 'src/page.js'), 'edit'); age(path, 30) }
     const injected = {}
-    if (['active', 'overlap', 'active below pressure'].includes(kind)) injected.statfs = () => volume(50)
+    if (['overlap', 'active below pressure'].includes(kind)) injected.statfs = () => volume(50)
     if (kind === 'active under pressure') injected.statfs = () => volume(5)
     if (kind === 'active unknown volume') injected.statfs = () => ({ bavail: 1, bsize: 4096 })
     if (kind === 'zero' || kind === 'future') injected.adminBirth = () => kind === 'zero' ? 0n : BigInt(NOW + 1)

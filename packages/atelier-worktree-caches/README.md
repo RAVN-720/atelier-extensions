@@ -142,7 +142,13 @@ For both webpack and checkout removal, the repository must register the checkout
 
 When a run starts at 90% usage or higher and permits whole checkout removal, a lone checkout with inferred owners can qualify even while their tasks run. The runner waits 24 hours after the latest source or Git activity and any recorded task completion. A lone unowned checkout also qualifies for early removal if both snapshots contain sufficient run history to establish that no task matches. Ordinary cache cleanup for unowned checkouts keeps its 48-hour minimum.
 
-Whole checkout checks accept generated Husky stubs in `.husky/_` for a project declaring Husky. They also accept recognized Terraform provider and module downloads and generated lock files beside Terraform configuration. The runner keeps the checkout if a module file is newer than the install manifest. Edited hooks, unknown helpers, symlinks in tool output, Terraform state, credentials and unrecognized files also keep it in place.
+Both ordinary and early checkout removal accept generated Husky stubs in `.husky/_` for a project declaring Husky. Edited hooks, unknown helpers and symlinks in tool output keep the checkout in place.
+
+For Terraform projects, both passes check each download against checksums committed alongside the configuration.
+
+- A provider package must match its address, version and `h1` checksum in the committed `.terraform.lock.hcl`. The checksum covers the filenames and bytes of the binary and optional license.
+- A module download requires a committed `SHA256SUMS` listing exactly the files under `.terraform/modules/`, including `modules.json`. Each line contains the SHA-256 digest, two spaces and the path relative to the configuration directory.
+- A generated ignored lock file can pass on its own. It cannot verify a provider. Missing or mismatched checksums, extra files, Terraform state and credentials keep the checkout in place.
 
 ## Inspect a run or stop early cleanup
 
