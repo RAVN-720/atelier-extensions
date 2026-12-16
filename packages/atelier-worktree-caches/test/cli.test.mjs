@@ -419,6 +419,8 @@ it.each(['verified', 'missing', 'co-owned', 'dirty', 'locked', 'reopened', 'chan
     if (kind === 'locked') sh(modules[2], 'worktree', 'lock', last)
     if (kind === 'unmerged') sh(last, 'commit', '--allow-empty', '-qm', 'Unsent')
     for (const path of trees) idle(path, adminOf(path))
+    // Exercise the early veto without qualifying the unowned checkout for ordinary removal.
+    if (kind === 'missing') { age(last, 48); age(adminOf(last), 48) }
     let refreshes = 0, proofs = 0, saved
     if (kind === 'late peer ref') mkdirSync(join(adminOf(last), 'refs/worktree'), { recursive: true })
     const latePeer = {
@@ -3339,11 +3341,10 @@ it.each([24, 168])('does not plan a restorable checkout at %i hours under host p
   }
 })
 
-it.each(['replace policy', 'remove policy', 'add policy', 'in use', 'dirty', 'locked', 'missing owner with bounded errors'])(
+it.each(['replace policy', 'remove policy', 'add policy', 'in use', 'dirty', 'locked'])(
   'retains the cache on a last-minute change (%s)', async kind => {
     const { path, cache, policy } = restrictedTree()
     if (kind === 'add policy') unlinkSync(policy)
-    if (kind === 'missing owner with bounded errors') { owners.owned = []; owners.repositories.push(join(home, 'missing')) }
     let scans = 0
     const report = await runReal({}, { scan: async () => {
       scans++
@@ -3356,7 +3357,7 @@ it.each(['replace policy', 'remove policy', 'add policy', 'in use', 'dirty', 'lo
       }
       return { commands: [], openPaths: scans === 2 && kind === 'in use' ? [join(path, 'src/a.py')] : [] }
     } })
-    if (kind.includes('policy') || kind.includes('errors')) expect(report.incomplete).toBe(true)
+    if (kind.includes('policy')) expect(report.incomplete).toBe(true)
     else expect(scans).toBeGreaterThanOrEqual(2)
     expect(deleted(report)).toEqual([])
     expect(existsSync(cache)).toBe(true)
@@ -3583,6 +3584,17 @@ it.each(['inferred', 'idle unowned'])('allows a clean %s submodule sibling at it
   if (kind === 'inferred') expect(last).toMatchObject({ owner: 'finished', ownerSource: 'run-window' })
   else expect(last.owner).toBe('unowned')
 }, 30000)
+
+it('allows ordinary cache-only cleanup despite unrelated missing registrations', async () => {
+  const { path, cache } = restrictedTree()
+  owners.owned = []
+  owners.repositories.push(join(home, 'missing'))
+  const report = await runReal()
+  expect(report.incomplete).toBe(true)
+  expect(deleted(report)).toEqual([cache])
+  expect(existsSync(cache)).toBe(false)
+  expect(existsSync(join(path, '.git'))).toBe(true)
+})
 
 it.each(['independent', 'registration', 'unbounded'])('bounds %s discovery failures for idle unowned caches', async kind => {
   const { path, realRepo } = pushedWorktree('ready', { owner: null })
