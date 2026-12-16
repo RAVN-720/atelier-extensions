@@ -1,7 +1,7 @@
-import { Button } from '../../../view-ui/Controls'
+import { Button, Pressable } from '../../../view-ui/Controls'
 import { EmptyState } from '../../../view-ui/Layout'
 import { useCallback, useRef, useState } from 'react'
-import { AlertTriangle } from 'lucide-react'
+import { AlertTriangle, ChartNoAxesCombined, Rows3 } from 'lucide-react'
 import { LoadingSkeleton } from './LoadingSkeleton'
 import { AccountSelect, accountChoices, accountLabel } from './accounts'
 import type { ViewBridge } from './bridge'
@@ -39,6 +39,8 @@ export function QuotaPacing({ view, active, revision, list, listError }: {
   /** Workspace sample time; a new one revalidates in the background. */
   revision?: number
 }) {
+  const [focus, setFocus] = useState<PacingSeries['id']>('burn')
+  const [compare, setCompare] = useState(false)
   const [days, setDays] = useState<1 | 7>(1)
   const [picked, setPicked] = useState<UsageAccount | null>(null)
   // Until one is picked: the Codex account in use when the page opened. Routing moves on; the chart being read does not.
@@ -66,6 +68,7 @@ export function QuotaPacing({ view, active, revision, list, listError }: {
   const shownValue = (series: PacingSeries, hour: QuotaPacingHour | null) => { const v = hour ? series.value(hour) : null; return v === null ? '—' : series.format(v) }
   return <section className="mobile-stack quota-pacing" aria-label="額度消耗節奏" aria-busy={!pacing && !error}>
     <div className="usage-ranking-controls">
+      <h2 className="section-label"><ChartNoAxesCombined size={17} aria-hidden="true"/>額度消耗</h2>
       <div className="usage-ranking-segment" role="group" aria-label="節奏時間範圍">{WINDOWS.map(window => <Button key={window.days} type="button" aria-pressed={days === window.days} onClick={() => { setDays(window.days); setHovered(null) }}>{window.label}</Button>)}</div>
       <AccountSelect label="節奏帳號" value={account ?? ''} onChange={next => { setPicked(next as UsageAccount); setHovered(null) }} options={accountChoices(list)}/>
     </div>
@@ -77,20 +80,32 @@ export function QuotaPacing({ view, active, revision, list, listError }: {
       {latest < 0
         ? <EmptyState className="empty">這段時間沒有 {accountLabel(list, pacing.account).name} 的額度紀錄。</EmptyState>
         : <div className="quota-pacing-charts">
-          <p className="quota-pacing-hour" aria-hidden="true">{shownHour ? hourTime(shownHour.at, withDay) : ''}{hovered === null ? '（最近一小時）' : ''}</p>
-          {SERIES.map((series, index) => <div key={series.id} className="quota-pacing-panel" data-series={series.id}>
-            <div className="quota-pacing-title"><span>{series.label}</span><strong>{shownValue(series, shownHour)}</strong></div>
-            <QuotaPacingChart series={series} hours={hours} hovered={hovered} onHover={setHovered} axis={index === SERIES.length - 1}
-              {...series.id === 'burn' ? { reference: (hour: QuotaPacingHour) => hour.sustainablePercent, alarmSince: pacing.alarmSince } : {}}/>
-            {series.id === 'burn' && sustainable !== null && <p className="quota-pacing-legend"><span aria-hidden="true"/>虛線：可持續速度 {percentPerHour(sustainable)}（上限 {pacing.cap}% 前用到重置）</p>}
-          </div>)}
+          <div className="quota-pacing-bar">
+            <p className="quota-pacing-hour">{shownHour ? hourTime(shownHour.at, withDay) : ''}{hovered === null ? ' · 最近一小時' : ''}</p>
+            <Pressable className="quota-pacing-compare" aria-pressed={compare} onClick={() => setCompare(on => !on)}>
+              <Rows3 size={14} aria-hidden="true"/>比較全部
+            </Pressable>
+          </div>
+          {!compare && <div className="quota-pacing-values" role="group" aria-label="圖表指標">
+            {SERIES.map(series => <Pressable key={series.id} className="quota-pacing-title" data-series={series.id}
+              aria-pressed={focus === series.id} onClick={() => setFocus(series.id)}>
+              <span>{series.label}</span><strong>{shownValue(series, shownHour)}</strong>
+            </Pressable>)}
+          </div>}
+          {SERIES.filter(series => compare || series.id === focus).map(series =>
+            <div key={series.id} className="quota-pacing-panel" data-series={series.id}>
+              {compare && <div className="quota-pacing-title"><span>{series.label}</span><strong>{shownValue(series, shownHour)}</strong></div>}
+              <QuotaPacingChart series={series} hours={hours} hovered={hovered} onHover={setHovered} axis={!compare || series === SERIES.at(-1)} compact={compare}
+                {...series.id === 'burn' ? { reference: (hour: QuotaPacingHour) => hour.sustainablePercent, alarmSince: pacing.alarmSince } : {}}/>
+              {series.id === 'burn' && sustainable !== null && <p className="quota-pacing-legend"><span aria-hidden="true"/>虛線：可持續速度 {percentPerHour(sustainable)}（上限 {pacing.cap}% 前用到重置）</p>}
+            </div>)}
         </div>}
-      <table className="quota-pacing-table" aria-label="每小時額度節奏">
+      <div className="quota-pacing-table"><table aria-label="每小時額度節奏">
         <thead><tr><th scope="col">時間</th><th scope="col">已用額度</th>{SERIES.map(series => <th key={series.id} scope="col">{series.label}</th>)}<th scope="col">可持續速度</th></tr></thead>
         <tbody>{hours.filter(hour => hour.usedPercent !== null || hour.tasks > 0).map(hour => <tr key={hour.at}>
           <th scope="row">{hourTime(hour.at, true)}</th><td>{hour.usedPercent === null ? '—' : `${hour.usedPercent}%`}</td>{SERIES.map(series => <td key={series.id}>{shownValue(series, hour)}</td>)}<td>{hour.sustainablePercent === null ? '—' : percentPerHour(hour.sustainablePercent)}</td>
         </tr>)}</tbody>
-      </table>
+      </table></div>
     </>}
   </section>
 }

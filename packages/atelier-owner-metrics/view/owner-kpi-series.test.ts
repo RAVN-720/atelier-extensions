@@ -45,7 +45,9 @@ it("charts the Atelier Owner's four KPIs from rolling windows, oldest first, wit
   expect(series.map(item => item.direction)).toEqual(['down', 'up', 'up', 'up'])
   // A 60-hour window switches lead time to days for the whole chart.
   expect(series[0]).toMatchObject({ unit: '天', latest: { date: '2026-11-02', value: 2.5 } })
-  expect(series[0].breakdown).toEqual(['1–3 點 0.25 天 · 5–8 點 1.25 天 · 13+ 點 —'])
+  expect(series[0].leadTimeBuckets).toEqual([
+    { label: '1–3 點', value: '0.25 天' }, { label: '5–8 點', value: '1.25 天' }, { label: '13+ 點', value: '—' }
+  ])
   expect(series[1].points).toEqual([{ date: '2026-11-01', value: null }, { date: '2026-11-02', value: 5 }])
   expect(series[2]).toMatchObject({ unit: '%', latest: { value: 50 } })
   expect(series[3].weeks).toEqual([{ label: '本週', value: 12 }, { label: '上週', value: 34 }])

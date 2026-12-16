@@ -28,9 +28,10 @@ const rowLabels = (table: HTMLElement) => within(table).getAllByRole('row').slic
 
 it('shows exact-token headlines, separate cache reads, model columns and coverage', async () => {
   const { call, accountRead } = setup()
-  expect(await screen.findByText('交付 27 件 · 完成 118.5 點 · 每件 50 萬 token（未快取輸入＋輸出）· 每百萬 token 8.78 點')).toBeInTheDocument()
+  const summary = await screen.findByLabelText('交付摘要')
+  expect(summary).toHaveTextContent('已交付27 件完成點數118.5 點每件 token50 萬每百萬 token8.78 點')
   expect(call).toHaveBeenCalledWith('efficiency.tokens', { days: 14 })
-  expect(screen.getByText('快取輸入 6750 萬（另計）· 重做 24% · 重試 4% · 固定開銷 25%')).toBeInTheDocument()
+  expect(screen.getByText('用量採未快取輸入＋輸出，快取輸入 6750 萬（另計）· 重做 24% · 重試 4% · 固定開銷 25%')).toBeInTheDocument()
   const models = screen.getByRole('table', { name: '模型用量' })
   expect(rowLabels(models)).toEqual(['gpt-6.1-sol · high', 'gpt-6-luna · medium', 'claude-opus-5-5'])
   expect(within(models).getByRole('columnheader', { name: '其中快取寫入' })).toBeInTheDocument()
@@ -73,12 +74,12 @@ it('keeps the last report on screen while another window loads, then replaces it
   expect(screen.getByRole('button', { name: '30 天' })).toHaveAttribute('aria-pressed', 'true')
   await waitFor(() => expect(call).toHaveBeenCalledWith('efficiency.tokens', { days: 30 }))
   expect(screen.getByRole('table', { name: '分組效率' })).toBeInTheDocument()
-  expect(screen.getByText(/^交付 27 件/)).toBeInTheDocument()
+  expect(screen.getByText(/^27 件$/)).toBeInTheDocument()
   expect(screen.queryByRole('status', { name: '效率' })).toBeNull()
   const fresh = efficiencyReportFixture(30)
   await act(async () => resolve30({ ...fresh, totals: { ...fresh.totals, tasksDelivered: 61 } }))
-  expect(await screen.findByText(/^交付 61 件/)).toBeInTheDocument()
-  expect(screen.queryByText(/^交付 27 件/)).toBeNull()
+  expect(await screen.findByText(/^61 件$/)).toBeInTheDocument()
+  expect(screen.queryByText(/^27 件$/)).toBeNull()
 })
 
 it('keeps the last result when a window read fails and says so once the failure lasts', async () => {

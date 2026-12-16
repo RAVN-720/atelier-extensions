@@ -81,6 +81,7 @@ export function PhonePrompt({ api, target, language: wanted, onLanguage, revisio
     const next = state === 'run' ? null : openPage(view, language)
     if (!next) return
     if (next.language !== language) onLanguage(next.language)
+    setOffered(null)
     setPage(next)
   }
   const field = store.field(WHOLE, 'ask'), whole = field?.value ?? ''
@@ -100,19 +101,21 @@ export function PhonePrompt({ api, target, language: wanted, onLanguage, revisio
           <AskField value={whole} placeholder={text.askWhole} label={text.askPrompt} sendLabel={text.sendToAgent} on={false} onChange={value => store.type(WHOLE, 'ask', value || null)} onSend={() => { const instruction = whole.trim(); if (instruction) store.decide(WHOLE, { kind: 'instruct', instruction }, field!.id) }}/></>
   return <div ref={root} className="wfp-prompt wfp-phone-prompt" data-state={state} data-unscored={flag(!view.score)} data-locked={flag(locked)}>
     {view.score && <div className="wfp-phone-score"><ScoreRing view={view} on text={text}/><Dimensions view={view} done={state === 'done'} text={text}/></div>}
+    {(both || (editable && !editing)) && <div className="wfp-phone-tools">
+      <div>
+        {both && <div className="wfp-language" role="group" aria-label={text.language}>{(['p', 'o'] as const).map(item => <Pressable key={item} type="button" data-on={flag(language === item)} aria-pressed={language === item} onClick={() => { stop(); onLanguage(item) }}>{languageName(item === 'p' ? view.translation!.locale : view.originalLocale)}{item === 'o' && <small>{text.original}</small>}</Pressable>)}</div>}
+        {editable && !editing && <Pressable type="button" className="wfp-edit" aria-label={text.edit} aria-disabled={state === 'run' || undefined} onClick={edit}><Pencil size={17} strokeWidth={1.8} {...SHARP}/>{text.edit}</Pressable>}
+      </div>
+    </div>}
     <div className="wfp-phone-doc">
       {(both ? ['o', 'p'] as const : ['o'] as const).filter(item => item === language || editing).map(item => <Article key={item} ref={refs[item]} className="wfp-article wfp-phone-article" flat={target.kind === 'skill'} view={view} language={item} title={null} on={language === item && !editing} shown={place ? placeKey(view, place) : null} draft={draft} changes={changes?.[item] ?? null} editable={editable}
         onMark={(key, event) => { const selection = getSelection(); if (event && selection && !selection.isCollapsed) return; if (state !== 'run' && (editable || (key.kind === 'sentence' && key.issue))) openSheet(key) }} onPeek={() => {}} onLeave={() => {}}/>)}
       {editable && <Editor ref={editor} className="wfp-article wfp-phone-article wfp-editor" page={page} flat={target.kind === 'skill'} title={null} label={text.editPrompt} article={article} onSave={onSave}/>}
       <Leftovers view={view} prompt={prompt} on text={text} className="wfp-dropped wfp-phone-dropped" hidden={item => !!sheetAt.lost?.some(other => other.id === item.id)} onOpen={item => { stop(); store.resumeField(item.id); if (item.place?.kind === 'whole') { setSheet(null); root.current?.querySelector<HTMLInputElement>('.wfp-ask input')?.focus() } else if (item.place) openSheet(item.place, item) }}/>
-      <div className="wfp-phone-tools">
+      {(target.kind !== 'workflow' || children) && <div className="wfp-phone-tools">
         {target.kind !== 'workflow' && wholeField}
-        <div>
-          {both && <div className="wfp-language" role="group" aria-label={text.language}>{(['p', 'o'] as const).map(item => <Pressable key={item} type="button" data-on={flag(language === item)} aria-pressed={language === item} onClick={() => { stop(); onLanguage(item) }}>{languageName(item === 'p' ? view.translation!.locale : view.originalLocale)}{item === 'o' && <small>{text.original}</small>}</Pressable>)}</div>}
-          {editable && !editing && <Pressable type="button" className="wfp-edit" aria-label={text.edit} aria-disabled={state === 'run' || undefined} onClick={edit}><Pencil size={17} strokeWidth={1.8} {...SHARP}/></Pressable>}
-        </div>
         {children}
-      </div>
+      </div>}
     </div>
     {(offer || editing || offered || problem || target.kind === 'workflow') && <div className="wfp-phone-foot">
       {target.kind === 'workflow' && wholeField}
@@ -122,7 +125,7 @@ export function PhonePrompt({ api, target, language: wanted, onLanguage, revisio
           : editing ? <Pressable type="button" className="wfp-cta wfp-cta-framed" onClick={stop}><span>{text.finishEditing}</span></Pressable>
           : offer && !behind && <Pressable type="button" className="wfp-cta wfp-cta-framed" data-state={state} data-blocked={flag(optimizeBlocked(prompt))} aria-disabled={disabled || state === 'run' || state === 'done' || optimizeBlocked(prompt) || undefined} onClick={press}><Ripple/><span>{optimizeLabel(prompt, text)}</span><u/></Pressable>}</div>
     </div>}
-    {open && place && root.current && createPortal(<PhoneSheet key={sheet!.id} resumeEdit={resuming?.part === 'edit' && resuming.place && samePlace(resuming.place, place) ? resuming.id : undefined} typed={part => store.field(place, part)?.value} onType={(part, value) => store.type(place, part, value)} quote={open.quote} layer={target.kind} issue={open.issue} choice={open.decision?.choice ?? null} skipped={skippedReason(view, open.issue, open.decision)} outcome={state === 'diff' ? outcomeText(outcomeOf(view, open.index), view.destinations, locales, text) : null} destinations={view.destinations} source={open.quote} locale={open.locale} editable={editable} disabled={false} text={text} locales={locales} onPin={() => {}} onClose={() => { setSheet(null); setResuming(null) }}
+    {open && place && root.current && createPortal(<PhoneSheet key={sheet!.id} selection={place.kind === 'span'} resumeEdit={resuming?.part === 'edit' && resuming.place && samePlace(resuming.place, place) ? resuming.id : undefined} typed={part => store.field(place, part)?.value} onType={(part, value) => store.type(place, part, value)} quote={open.quote} layer={target.kind} issue={open.issue} choice={open.decision?.choice ?? null} skipped={skippedReason(view, open.issue, open.decision)} outcome={state === 'diff' ? outcomeText(outcomeOf(view, open.index), view.destinations, locales, text) : null} destinations={view.destinations} source={open.quote} locale={open.locale} editable={editable} disabled={false} text={text} locales={locales} onPin={() => {}} onClose={() => { setSheet(null); setResuming(null) }}
       onChoose={(choice, part) => choose(place, choice, part)}/>, root.current.closest('.wfp-page') ?? root.current)}
     {sheetAt.lost && root.current && createPortal(<SheetLayer label={text.lostWords} text={text} onClose={() => { setSheet(null); setResuming(null) }}>{leave => <LostWords items={sheetAt.lost!} quote={sheetAt.lost![0].quote} store={store} text={text} onDone={leave}/>}</SheetLayer>, root.current.closest('.wfp-page') ?? root.current)}
     {merging && root.current && createPortal(<Merging merge={merging} text={text} onCancel={() => setMerging(null)} onDone={merged => { setMerging(null); store.keepDraft(merged) }}/>, root.current.closest('.wfp-page') ?? root.current)}

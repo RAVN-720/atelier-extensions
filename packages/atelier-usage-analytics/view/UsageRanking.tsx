@@ -1,7 +1,7 @@
 import { Button, Pressable } from '../../../view-ui/Controls'
 import { EmptyState, List, ListItem } from '../../../view-ui/Layout'
 import { useCallback, useRef, useState } from 'react'
-import { Bot, ClipboardList, MessageCircle, UserRound } from 'lucide-react'
+import { ChartBar, Bot, ClipboardList, MessageCircle, UserRound } from 'lucide-react'
 import { LoadingSkeleton } from './LoadingSkeleton'
 import { AccountName, AccountSelect, accountChoices, accountLabel, accountStyle, type AccountLabel } from './accounts'
 import type { ViewBridge } from './bridge'
@@ -51,6 +51,7 @@ export function UsageRanking({ view, active, revision, list, openTask, openChat 
   const open = (entry: UsageRankEntry) => entry.kind === 'task' ? openTask(entry.id) : openChat(entry.id)
   return <section className="mobile-stack usage-ranking" aria-label="用量排行" aria-busy={!ranking && !error}>
     <div className="usage-ranking-controls">
+      <h2 className="section-label"><ChartBar size={17} aria-hidden="true"/>用量排行</h2>
       <div className="usage-ranking-segment" role="group" aria-label="時間範圍">{WINDOWS.map(window => <Button key={window.days} type="button" aria-pressed={days === window.days} onClick={() => setDays(window.days)}>{window.label}</Button>)}</div>
       <AccountSelect label="帳號" value={account} onChange={value => setAccount(value as UsageAccount | 'all')} options={[{ value: 'all', label: '全部帳號' }, ...accountChoices(list)]}/>
     </div>
@@ -67,7 +68,7 @@ export function UsageRanking({ view, active, revision, list, openTask, openChat 
         : <List ordered className="usage-ranking-list" aria-label="用量排行清單">{entries.map((entry, index) => <ListItem key={`${entry.kind}:${entry.id}`}>
           <UsageRow entry={entry} rank={index + 1} label={label} onOpen={entry.openable ? () => open(entry) : undefined}/>
         </ListItem>)}</List>}
-      <p className="page-subtitle usage-ranking-note">排序依加權 token：快取輸入 ×0.1、輸出 ×8（Codex）或 ×5（Claude），接近供應商的計價比例。標「估算」的紀錄缺少快取資料，數字偏高。</p>
+      <p className="page-subtitle usage-ranking-note">依加權 token 排序。快取輸入 ×0.1，輸出依 Codex ×8、Claude ×5 計算。標示「估算」的紀錄缺少快取資料，數字偏高。</p>
     </>}
   </section>
 }

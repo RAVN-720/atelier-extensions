@@ -60,6 +60,9 @@ export function openPage(view: PromptView, reading: PromptLanguage): EditPage | 
     for (; next < pieces.length && pieces[next].start < block.end; next++) {
       const { start, end, sentence, same } = pieces[next], from = toBody(block, start), to = toBody(block, end), words = block.body.slice(from, to), gap = block.body.slice(at, from)
       // Sentences of the reader's language stand together the way they are read.
+      // Adjacent CJK sentences have no source gap. The translation may need one,
+      // just as in Article. Preserve explicit spacing when reopening a draft.
+      if (!gap && before && !view.draft && language === 'p' && !isCjk(before)) runs.push({ t: ' ', s: null, m: null })
       if (gap) runs.push({ t: language === 'p' && !gap.trim() && (soft || !gap.includes('\n')) ? isCjk(before) ? '' : ' ' : gap, s: null, m: null })
       before = words
       const parts = sentence !== null && same && words === sentenceText(view, sentence, language) ? segments(view, sentence, language) : null

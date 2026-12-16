@@ -78,6 +78,12 @@ describe('the free edit', () => {
     expect(savePage(page, rewrite(page, 3, 'Push it once.')).text).toBe(TEXT.replace('Push it.', 'Push it once.'))
     expect(savePage(page, rewrite(page, 2, '')).text).toBe(TEXT.replace('- Run ALL tests.\n', ''))
   })
+  it('retains the reading space between translated sentences with no source gap', () => {
+    const page = open(view({ originalLocale: 'zh-TW', translation: { locale: 'en-US', state: 'fresh', sentences: ['Build it.', 'Check it.'], issueRanges: {} } }, '建置。檢查。'), 'p')
+    expect(bodyOf(page.doc.blocks[0])).toBe('Build it. Check it.')
+    expect(savePage(page, page.doc).text).toBeNull()
+    expect(savePage(page, rewrite(page, 1, 'Run the tests.')).text).toBe('Build it. Run the tests.')
+  })
   it('holds an edit in the reader’s language against the same sentences', () => {
     const page = open(view(), 'p'), edited = draft(view(), page, rewrite({ ...page, doc: rewrite(page, 3, '推送。 記下來。') }, 4, ''))
     expect(edited.draft).toMatchObject({ locale: 'zh-TW', changed: [{ sentence: 3, kind: 'changed' }, { sentence: 4, kind: 'removed' }], added: 0 })

@@ -33,7 +33,7 @@ export const REPORT_HELP = '看不懂這句話。可以說「晚 20 分」「還
  */
 
 export function createTimeboxCommands(host: TimeboxHost, store: TimeboxStore, sources: TimeboxSources, calendar: TimeboxCalendar, rules: TimeboxScheduleRules) {
-  const { ValidationError, announce, completeTask, jevEnabled, routineBlocksOn, taskPriorityRank } = host
+  const { ValidationError, announce, completeTask, jevEnabled, taskPriorityRank } = host
   const now = host.now ?? Date.now
   const decide = () => host.decide
   const { readBusyEvents, scheduleCalendarSync } = calendar
@@ -44,9 +44,8 @@ export function createTimeboxCommands(host: TimeboxHost, store: TimeboxStore, so
     addFocusItem, applySeriesOps, decideProposal, insertProposal, kindOverrideCounts, listFocusItems, listSeriesFor,
     previousStoredDay, projectDay, readClassCache, readOverride, readProposal, readSeries, readStoredDay,
     readTimeboxSettings, recentActuals, recordActual, removeFocusItem, replaceFocusItems, saveOverride,
-    writeClassCache, writeStoredDay, withRoutineBlocks
+    writeClassCache, writeStoredDay
   } = store
-  const isRoutineBlockId = (id: string) => id.startsWith('routine:')
   const afterWrite = (date: string) => { announce(date); void scheduleCalendarSync(date) }
 
   const ESTIMATE_MIN = 5
@@ -233,9 +232,9 @@ export function createTimeboxCommands(host: TimeboxHost, store: TimeboxStore, so
     }))
   }
 
-  /** Set-time repeats, saved set-time items and routines a plan of `date` starts from, besides the blocks it keeps. */
+  /** Set-time repeats and saved set-time items a plan of `date` starts from, besides the blocks it keeps. */
   const fixedOwnBlocks = (date: string, kept: readonly PlanBlock[]) =>
-    withRoutineBlocks(date, [...fixedOccurrenceBlocks(date, kept), ...fixedSavedBlocks(date, kept)]).filter(block => !kept.some(other => other.id === block.id))
+    [...fixedOccurrenceBlocks(date, kept), ...fixedSavedBlocks(date, kept)].sort((a, b) => a.start - b.start || a.end - b.end).filter(block => !kept.some(other => other.id === block.id))
 
   function placementWindow(date: string, today: string, at: number, workStart: number): number {
     return date === today ? Math.max(workStart, minuteOfDay(at)) : workStart
@@ -339,11 +338,8 @@ export function createTimeboxCommands(host: TimeboxHost, store: TimeboxStore, so
     const at = now()
     const date = localDate(at)
     const day = readStoredDay(date)
-    // Before the day is planned, a routine under way still shows: state free with its block, like a meeting.
-    const routines = day ? [] : routineBlocksOn(date)
-    const inRoutine = routines.length > 0 && activeBlock(routines, minuteOfDay(at)) !== null
     return computeTimeboxNow({
-      at, date, blocks: day?.blocks ?? (inRoutine ? routines : null), workEnd: day?.workEnd ?? readTimeboxSettings().workEnd,
+      at, date, blocks: day?.blocks ?? null, workEnd: day?.workEnd ?? readTimeboxSettings().workEnd,
       fragments: fragmentsOn(date, at).fragments
     })
   }
@@ -384,7 +380,6 @@ export function createTimeboxCommands(host: TimeboxHost, store: TimeboxStore, so
     const block = day.blocks.find(candidate => candidate.id === input?.blockId)
     if (!block) throw new ValidationError('找不到這個時間盒，或它不是今天的。')
     if (block.finishedAt !== null) return { plan: projectDay(day, at, today) }
-    if (block.kind === 'routine') throw new ValidationError('例行要打開它的清單勾選完成。')
     if (!isWorkBlock(block.kind)) throw new ValidationError('會議和休息不用標記完成。')
     if (block.closedAt !== null) throw new ValidationError('這個時間盒已經停下，剩下的移到明天了。')
     const nowMinute = minuteOfDay(at)
@@ -543,7 +538,6 @@ export function createTimeboxCommands(host: TimeboxHost, store: TimeboxStore, so
   const PAST_NEEDS_TIME = '過去的日子要選時間。'
   const NOT_FOUND = '找不到這個時段，或它不是這一天的。'
   const NO_TIME_YET = '這件還沒有時間，排計畫時放進去。'
-  const ROUTINE_FIXED = '例行是固定的，不能在這裡拖動或刪除；打開它來勾選，要改請找 agent。'
 
   /** The planner's clock for a date: now on today, the end of the day before today, its start after today. */
   const clockOf = (date: string, today: string, at: number) => date === today ? minuteOfDay(at) : date < today ? DAY_MINUTES : 0
@@ -556,7 +550,6 @@ export function createTimeboxCommands(host: TimeboxHost, store: TimeboxStore, so
   /** Ids of a projected day, stable across reads: meetings by event, lunch, occurrences by series, saved items by item. Never written. */
   function stableBlockId(block: PlanBlock): string {
     if (block.kind === 'meeting') return `meeting:${block.calendarEventId}`
-    if (block.kind === 'routine') return block.id
     if (block.seriesId) return `${OCCURRENCE_PREFIX}${block.seriesId}`
     if (block.focusItemId?.startsWith('free:')) return `${SAVED_PREFIX}${block.focusItemId}`
     return 'lunch'
@@ -893,7 +886,6 @@ export function createTimeboxCommands(host: TimeboxHost, store: TimeboxStore, so
     if (typeof input?.blockId !== 'string' || !input.blockId) throw new ValidationError('要調整哪個時段？')
     if (!Number.isInteger(input.start) || !Number.isInteger(input.end)) throw new ValidationError('時間要是分鐘的整數。')
     const date = requireDate(input.date, today)
-    if (isRoutineBlockId(input.blockId)) throw new ValidationError(ROUTINE_FIXED)
     const scope = optionalScope(input.scope)
     const replaces = optionalId(input.replaces, '要取代的預覽')
     const day = readStoredDay(date)
@@ -934,7 +926,6 @@ export function createTimeboxCommands(host: TimeboxHost, store: TimeboxStore, so
     const at = now()
     const today = localDate(at)
     if (typeof input?.blockId !== 'string' || !input.blockId) throw new ValidationError('要刪除哪個時段？')
-    if (isRoutineBlockId(input.blockId)) throw new ValidationError(ROUTINE_FIXED)
     const date = requireDate(input.date, today)
     const scope = optionalScope(input.scope)
     const day = readStoredDay(date)

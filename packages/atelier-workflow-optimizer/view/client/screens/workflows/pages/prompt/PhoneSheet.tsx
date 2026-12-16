@@ -75,11 +75,11 @@ export function SheetLayer({ label, kind = 'plain', editing = false, onEscape, o
 }
 
 /** The card of a place at fault, a sentence or a selection, as a sheet. */
-export function PhoneSheet(props: NoteProps & { quote: string; /** Where the text is now. */ layer: PromptTargetKind; onClose: () => void }) {
+export function PhoneSheet(props: NoteProps & { selection?: boolean; quote: string; /** Where the text is now. */ layer: PromptTargetKind; onClose: () => void }) {
   const [editing, setEditing] = useState<(() => void) | null>(null)
-  return <SheetLayer label={props.issue ? props.text.issue[props.issue.kind] : props.text.sentence} kind={props.issue?.kind} editing={!!editing} onEscape={() => { editing?.(); return !!editing }} onClose={props.onClose} text={props.text}>{leave => <SheetNote {...props} leave={leave} onRewrite={setEditing}/>}</SheetLayer>
+  return <SheetLayer label={props.issue ? props.text.issue[props.issue.kind] : props.selection ? props.text.selection : props.text.sentence} kind={props.issue?.kind} editing={!!editing} onEscape={() => { editing?.(); return !!editing }} onClose={props.onClose} text={props.text}>{leave => <SheetNote {...props} leave={leave} onRewrite={setEditing}/>}</SheetLayer>
 }
-function SheetNote({ quote, layer, leave, onRewrite, ...props }: NoteProps & { quote: string; layer: PromptTargetKind; leave: () => void; onRewrite: (close: (() => void) | null) => void }) {
+function SheetNote({ quote, layer, leave, onRewrite, ...props }: NoteProps & { selection?: boolean; quote: string; layer: PromptTargetKind; leave: () => void; onRewrite: (close: (() => void) | null) => void }) {
   const { issue, choice, text, locales, editable } = props, note = useNote(props)
   const start = choice?.kind === 'move' ? note.moveTo : note.target
   const [picked, setPicked] = useState<PromptLayerKey | null>(start?.layer ?? null)
@@ -98,7 +98,10 @@ function SheetNote({ quote, layer, leave, onRewrite, ...props }: NoteProps & { q
   return <>
       <p className="wfp-quote">{quote}</p>
       {note.editing !== null ? <Rewrite note={note} text={text} label={text.editSentence}/> : <>
-        {editable && <><h3>{text.whichLayer}</h3>
+        {editable && <>
+          <AskField value={note.askValue} placeholder={text.askHow} label={props.selection ? text.askSelection : text.askSentence} sendLabel={text.sendToAgent} on={choice?.kind === 'instruct'} disabled={props.disabled} onChange={note.setAsk} onSend={() => { note.send(); leave() }}/>
+          <div className="wfp-sheet-more"><Pressable type="button" data-on={flag(choice?.kind === 'edit')} onClick={note.edit}><Pencil size={17} strokeWidth={1.7} {...SHARP}/><span>{text.edit}</span></Pressable><Pressable type="button" data-on={flag(choice?.kind === 'delete')} onClick={() => { note.toggle('delete'); leave() }}><Trash2 size={17} strokeWidth={1.7} {...SHARP}/><span>{text.remove}</span></Pressable></div>
+          <h3>{text.whichLayer}</h3>
           <List className="wfp-layers">{LAYERS.filter(key => key === layer || places(key).length).map(key => {
             const Icon = LAYER_ICONS[key], options = places(key), open = picked === key && options.length > 1
             return [<ListItem key={key} data-current={flag(key === layer)} data-picked={flag(picked === key)}><Pressable type="button" aria-pressed={picked === key} disabled={!options.length} onClick={() => pick(key)}><Icon size={17} strokeWidth={1.7} {...SHARP}/><span>{text.layer[key]}</span>{key === layer && picked !== key && <small>{text.here}</small>}</Pressable></ListItem>,
@@ -109,8 +112,6 @@ function SheetNote({ quote, layer, leave, onRewrite, ...props }: NoteProps & { q
         {editable && <>
           <div className="wfp-sheet-actions">{issue ? <Pressable type="button" className="wfp-ghost" data-on={flag(choice?.kind === 'keep')} onClick={() => { note.toggle('keep'); leave() }}>{text.keepHere}</Pressable> : <Pressable type="button" className="wfp-ghost" onClick={leave}>{text.cancel}</Pressable>}
             <Pressable type="button" className="wfp-cta wfp-cta-framed" aria-disabled={!(place || suggested) || undefined} onClick={apply}><Ripple/><span>{text.moveThere}</span></Pressable></div>
-          <div className="wfp-sheet-more"><Pressable type="button" data-on={flag(choice?.kind === 'edit')} onClick={note.edit}><Pencil size={17} strokeWidth={1.7} {...SHARP}/><span>{text.edit}</span></Pressable><Pressable type="button" data-on={flag(choice?.kind === 'delete')} onClick={() => { note.toggle('delete'); leave() }}><Trash2 size={17} strokeWidth={1.7} {...SHARP}/><span>{text.remove}</span></Pressable></div>
-          <AskField value={note.askValue} placeholder={text.askHow} label={text.askSentence} sendLabel={text.sendToAgent} on={choice?.kind === 'instruct'} disabled={props.disabled} onChange={note.setAsk} onSend={() => { note.send(); leave() }}/>
         </>}
       </>}
   </>

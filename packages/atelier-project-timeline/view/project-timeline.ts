@@ -244,6 +244,8 @@ export interface TimelineView {
   /** 顯示零碎任務: put minor tasks on the chart too. */
   showMinor?: boolean
   sort: TimelineSort
+  /** Search shows named sub-tasks directly, including those usually rendered as dots. */
+  query?: string
 }
 
 /** The tasks a view keeps. A parent stays when it or any child matches, and keeps only the children that match; its progress stays the mean of all of them. */
@@ -258,6 +260,11 @@ export function viewTasks(tasks: TimelineTask[], view: TimelineView): TimelineTa
     const children = visit(task.children)
     return keep(task) || children.length ? [{ ...task, children }] : []
   })
+  const query = view.query?.trim().toLowerCase()
+  if (query) {
+    const hits = flatTasks(tasks).filter(task => keep(task) && task.title.toLowerCase().includes(query))
+    return sortTasks(hits.map(task => ({ ...task, children: [], tally: undefined })), view.sort)
+  }
   return sortTasks(visit(tasks), view.sort)
 }
 

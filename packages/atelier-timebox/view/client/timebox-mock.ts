@@ -6,7 +6,6 @@ import type {
 import { checkScheduleRule, ruleSummary } from '../../src/shared/timebox-schedule-rules'
 import { SCOPE_REQUIRED, STALE_PROPOSAL, dateWeekday, shortTime } from './timebox-edit'
 import { calendarRange, calendarTime, dateLabel, dayOfMonth, shiftDate } from './timebox-format'
-import { createRoutineMock, type RoutineMock, type RoutineScenario } from '../test/routine/routine-mock'
 
 /** Moments of the canvas sample day (Monday 2026-11-09) the browser preview can show. */
 export type TimeboxScenario = 'planning' | 'free' | 'focus' | 'fragment' | 'headsUp' | 'timeUp' | 'overrun' | 'earlyDone'
@@ -29,8 +28,6 @@ export interface TimeboxMock {
   arriveFragment(): FragmentItem
   /** The 日曆 view's Google connection (default connected); a scenario switch keeps it. */
   setGoogle(state: GoogleState): void
-  /** With `routines`: the user's 晨間例行 (`routine.*`), its blocks laid on every day the timebox answers. */
-  routines: RoutineMock | null
 }
 
 export type GoogleState = CalendarSources['google']
@@ -330,8 +327,7 @@ function statusOf(block: Block, current: Block | null, nowMin: number): DayBlock
 }
 const isUpcoming = (block: Block, current: Block | null, nowMin: number) => statusOf(block, current, nowMin) === 'upcoming'
 
-/** `routines` (opt-in, the previews): the user's 晨間例行 answers `routine.*` and its `routine` blocks join each day read. */
-export function createTimeboxMock(options: { scenario?: TimeboxScenario; realNow?: () => number; routines?: RoutineScenario | true } = {}): TimeboxMock {
+export function createTimeboxMock(options: { scenario?: TimeboxScenario; realNow?: () => number } = {}): TimeboxMock {
   const realNow = options.realNow ?? (() => Date.now())
   const listeners = new Set<() => void>()
   let base = 0, realBase = 0, counter = 0
@@ -344,19 +340,6 @@ export function createTimeboxMock(options: { scenario?: TimeboxScenario; realNow
     state = buildScenario(scenario, base)
   }
   reset(options.scenario ?? 'focus')
-  const routines = options.routines ? createRoutineMock({ now, today: DATE, scenario: options.routines === true ? undefined : options.routines, emit: () => emit() }) : null
-  /** Any plan an answer carries (a day, a day view, a command's plan or preview) gets that day's routine blocks. */
-  const withRoutines = (value: unknown): unknown => {
-    if (!routines || !value || typeof value !== 'object') return value
-    const isPlan = (entry: unknown): entry is DayPlan => Boolean(entry && typeof entry === 'object' && 'blocks' in entry && 'date' in entry && 'revision' in entry)
-    const lay = (plan: DayPlan) => { plan.blocks = [...plan.blocks.filter(b => b.kind !== 'routine'), ...routines.blocksFor(plan.date)].sort(byStart) }
-    if (isPlan(value)) lay(value)
-    for (const key of ['plan', 'preview'] as const) {
-      const inner = (value as Record<string, unknown>)[key]
-      if (isPlan(inner)) lay(inner)
-    }
-    return value
-  }
   // The 排程規則 view. The preview lists and edits rules; its planning does not apply them.
   let rules: ScheduleRule[] = [{
     id: 'rule-shop-weekdays', text: '工作（Shop）只在平日做，週末留給新嘗試和個人專案。', effect: { kind: 'projectDays', projectIds: ['shop'], weekdays: [1, 2, 3, 4, 5] },
@@ -607,7 +590,7 @@ export function createTimeboxMock(options: { scenario?: TimeboxScenario; realNow
         : b.start < s.end && s.start < b.end
     }
     const live = blocks.filter(b => !removed.has(b))
-    const rank: Record<DayBlockKind, number> = { focus: 0, break: 1, fragment: 2, meeting: 3, free: 4, routine: 5 }
+    const rank: Record<DayBlockKind, number> = { focus: 0, break: 1, fragment: 2, meeting: 3, free: 4 }
     const movable = live.filter(b => !b.fixed && !changed.has(b) && b !== current && upcoming(b)).sort((a, b) => rank[a.kind] - rank[b.kind] || byStart(a, b))
     const settled = live.filter(b => !movable.includes(b))
     for (const b of movable) {
@@ -1077,9 +1060,8 @@ export function createTimeboxMock(options: { scenario?: TimeboxScenario; realNow
   }
 
   return {
-    handles: path => path.startsWith('timebox.') || Boolean(routines?.handles(path)),
-    call: async (path, input) => routines?.handles(path) ? routines.call(path, input) : withRoutines(structuredClone(answer(path, input))),
-    routines,
+    handles: path => path.startsWith('timebox.'),
+    call: async (path, input) => structuredClone(answer(path, input)),
     subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener) } },
     setScenario: scenario => { reset(scenario); emit() },
     scenario: () => state.scenario,

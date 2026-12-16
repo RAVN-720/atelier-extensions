@@ -2,7 +2,7 @@ import { Pressable } from '../../../../../../../../view-ui/Controls'
 import { Dialog } from '../../../../../../../../view-ui/Overlay'
 import { Button } from '../../../../../renderer/components/scene/controls'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
-import { Pencil } from 'lucide-react'
+import { Check, Pencil } from 'lucide-react'
 import type { PromptDecision, PromptSpan, PromptTarget } from '../../../../../shared/contracts/workflow-prompts'
 import { LoadingSkeleton } from '../../../../../renderer/components/LoadingSkeleton'
 import { useSustained } from '../../../../useSustained'
@@ -144,36 +144,54 @@ export function PromptPane({ api, target, on, wanted, covered = false, titles, l
       const range = selection.getRangeAt(0)
       if (!node.contains(range.commonAncestorContainer)) return
       const points = pointsOf(node, range), span = points && spanFrom(now.view, now.language, points.from, points.to)
-      if (!span) return
+      if (!span || (now.selected?.place.kind === 'span' && sameSpan(now.selected.place.span, span))) return
       clearTimeout(timer.current)
       setPeek(null); setOpen(null); setRewriting(false)
       setSelected({ ...opened({ kind: 'span', span }), language: now.language })
     }
+    let pending: ReturnType<typeof setTimeout> | undefined
     const down = (event: MouseEvent) => {
+      clearTimeout(pending)
       const at = event.target instanceof Element ? event.target : null
       if (at && root.current?.contains(at) && at.closest('.wfp-article:not(.wfp-editor)')) selecting.current = true
       if (live.current.selected && !at?.closest('.wfp-selection')) setSelected(null)
     }
-    const up = () => { if (selecting.current) setTimeout(grab, 0) }
-    const key = (event: globalThis.KeyboardEvent) => { if (event.shiftKey && event.key.startsWith('Arrow')) grab() }
+    const later = (delay: number) => { clearTimeout(pending); pending = setTimeout(grab, delay) }
+    const up = () => { if (selecting.current) later(0) }
+    // Keyboard and touch handles can move the range without firing a mouseup.
+    const changed = () => { if (!selecting.current && !getSelection()?.isCollapsed) later(100) }
     document.addEventListener('mousedown', down)
     document.addEventListener('mouseup', up)
-    document.addEventListener('keyup', key)
-    return () => { document.removeEventListener('mousedown', down); document.removeEventListener('mouseup', up); document.removeEventListener('keyup', key) }
+    document.addEventListener('selectionchange', changed)
+    return () => {
+      clearTimeout(pending)
+      selecting.current = false
+      document.removeEventListener('mousedown', down)
+      document.removeEventListener('mouseup', up)
+      document.removeEventListener('selectionchange', changed)
+    }
   }, [on, canEdit, opened])
 
   // The card opens under the words it is about, or above them when there is no room.
   const at = useRef<[string, string] | null>(null)
   const place = useCallback(() => {
-    const page = root.current?.closest<HTMLElement>('.wfp-page'), node = article(), card = root.current?.querySelector<HTMLElement>('.wfp-note[data-on]')
+    // The extension runs in its own document. Measure the layer that positions the card.
+    const page = root.current, node = article(), card = root.current?.querySelector<HTMLElement>('.wfp-note[data-on]')
     if (!page || !node || !card) return
     const words = selected ? span && rangeOf(node, span) : node.querySelector(`[data-m="${CSS.escape(shown ?? '')}"]`)
     const boxes = words ? [...words.getClientRects?.() ?? []].filter(box => box.width > 1) : []
-    if (!boxes.length) { if (at.current) { card.style.left = at.current[0]; card.style.top = at.current[1] } return }
+    if (!boxes.length) {
+      card.style.left = at.current?.[0] ?? `${node.offsetLeft}px`
+      card.style.top = at.current?.[1] ?? `${node.offsetTop}px`
+      return
+    }
     const box = page.getBoundingClientRect(), scale = box.width / page.offsetWidth || 1, first = boxes[0], last = boxes[boxes.length - 1], width = card.offsetWidth, height = card.offsetHeight
-    const x = Math.max(node.offsetLeft - 12, Math.min((last.left - box.left) / scale - 12, node.offsetLeft + node.offsetWidth - width)), below = (last.bottom - box.top) / scale + 8, up = below + height > page.offsetHeight - EDGE
+    const right = Math.min(node.offsetLeft + node.offsetWidth, page.offsetWidth - EDGE)
+    const x = Math.max(EDGE, Math.min((last.left - box.left) / scale - EDGE, right - width))
+    const below = (last.bottom - box.top) / scale + 8, up = below + height > page.offsetHeight - EDGE
+    const y = up ? (first.top - box.top) / scale - height - 6 : below
     card.style.left = `${x.toFixed(1)}px`
-    card.style.top = `${(up ? (first.top - box.top) / scale - height - 6 : below).toFixed(1)}px`
+    card.style.top = `${Math.max(node.offsetTop, Math.min(y, page.offsetHeight - height - EDGE)).toFixed(1)}px`
     at.current = [card.style.left, card.style.top]
     card.style.transformOrigin = `${Math.max(0, Math.min(width, ((last.left + last.right) / 2 - box.left) / scale - x)).toFixed(0)}px ${up ? '100%' : '0'}`
   }, [article, selected, span, shown])
@@ -280,7 +298,10 @@ export function PromptPane({ api, target, on, wanted, covered = false, titles, l
     {both && <div className="wfp-language" role="group" aria-label={text.language} data-off={flag(covered)}>
       {(['p', 'o'] as const).map(item => <Pressable key={item} type="button" data-on={flag(language === item)} aria-pressed={language === item} onClick={() => switchTo(item)}>{languageName(item === 'p' ? view.translation!.locale : view.originalLocale)}{item === 'o' && <small>{text.original}</small>}</Pressable>)}
     </div>}
-    {editable && <Pressable type="button" className="wfp-edit" aria-label={text.edit} data-off={flag(covered)} data-on={flag(editing)} aria-pressed={editing} aria-disabled={state === 'run' || undefined} onClick={toggleEditing}><Pencil size={17} strokeWidth={1.8} {...SHARP}/></Pressable>}
+    {editable && <Pressable type="button" className="wfp-edit" aria-label={editing ? text.finishEditing : text.edit} data-off={flag(covered)} data-on={flag(editing)} aria-pressed={editing} aria-disabled={state === 'run' || undefined} onClick={toggleEditing}>
+      {editing ? <Check size={16} {...SHARP}/> : <Pencil size={16} strokeWidth={1.8} {...SHARP}/>}
+      {editing ? text.done : text.edit}
+    </Pressable>}
     {(both ? ['o', 'p'] as const : ['o'] as const).map(item => <Article key={item} ref={refs[item]} view={view} language={item} title={titles ? titles[both ? item : 'p'] : null} on={!covered && !editing && language === item} shown={shown} draft={draft!} changes={changes?.[item] ?? null} editable={editable} onMark={onMark} onPeek={onPeek} onLeave={onLeave}/>)}
     {editable && <div className="wfp-compose" data-off={flag(covered)}>
       <WholeInstructions view={view} text={text} onTakeOff={store.takeOff}/>

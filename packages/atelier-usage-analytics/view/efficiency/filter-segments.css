@@ -1,3 +1,0 @@
-.usage-ranking-segment { display: flex; flex-wrap: wrap; gap: 4px; }
-.usage-ranking-segment .btn { min-height: 36px; padding-inline: 12px; }
-.usage-ranking-segment .btn[aria-pressed='true'] { background: var(--accent-tint); color: var(--accent-text); }

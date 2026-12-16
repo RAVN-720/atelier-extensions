@@ -144,6 +144,28 @@ html[data-ui-style='clay'][data-theme='dark'] .set-plate { --ink-3: oklch(68% .0
 .set-phone-detail .set-swatches { --sw: 44px; }
 .set-connected { display: flex; flex-direction: column; gap: 16px; margin: 0; }
 .set-connected .set-foot-note { text-align: start; }
-.quota-properties { display: grid; gap: 20px; min-width: 0; color: var(--ink); }
+.quota-properties { container: quota / inline-size; display: grid; gap: 24px; min-width: 0; color: var(--ink); }
 .quota-properties .section-label { margin: 0; font-size: var(--text-md); }
 .set-layer-host:empty { display: none; }
+
+.quota-properties .set-plate { grid-template-columns: minmax(0, 1fr); }
+.quota-rule, .quota-provider { display: grid; align-items: center; gap: 10px 14px; min-height: 62px; padding: 10px 12px; }
+.quota-rule { grid-template-columns: minmax(120px, 1fr) minmax(0, auto) auto; }
+.quota-rule + .quota-rule { border-top: 1px solid var(--hairline); }
+.quota-properties strong { font-size: var(--text-md); font-weight: 600; overflow-wrap: anywhere; }
+.quota-conditions { display: flex; flex-wrap: wrap; min-width: 0; gap: 6px; justify-content: end; }
+.quota-conditions .prop-seg { display: inline-flex; gap: 6px; align-items: center; border: 0; padding: 6px 10px; font: inherit; color: var(--ink); cursor: pointer; border-radius: var(--r-control); background: var(--hover-wash); min-height: 34px; max-width: 100%; font-variant-numeric: tabular-nums; }
+.quota-conditions .prop-seg .prop-disc { display: flex; color: var(--ink-2); }
+.quota-conditions .prop-seg:hover { background: var(--surface-hover); }
+.quota-provider { grid-template-columns: auto minmax(0,1fr) auto; }
+.quota-provider > svg { color: var(--ink-2); }
+.quota-properties .quota-providers { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.quota-provider + .quota-provider { border-inline-start: 1px solid var(--hairline); }
+@container quota (width < 500px) {
+  .quota-rule { grid-template-columns: minmax(0,1fr) auto; gap: 4px; padding: 10px 6px; }
+  .quota-rule > [role=switch] { grid-column: 2; grid-row: 1; }
+  .quota-conditions { grid-column: 1 / -1; justify-content: start; }
+  .quota-properties .quota-providers { grid-template-columns: minmax(0,1fr); }
+  .quota-provider { min-height: 52px; padding: 8px 6px; }
+  .quota-provider + .quota-provider { border-inline-start: 0; border-top: 1px solid var(--hairline); }
+}

@@ -54,6 +54,19 @@ function setup(initial: ViewState = { active: true, params: { mode: 'list' } }) 
 
 const row = (title: string) => screen.getByText(title).closest('button') as HTMLElement
 
+it('shows both totals after the list resolves and changes status without another read', async () => {
+  const { call } = setup()
+  const modes = within(screen.getByRole('group', { name: '臨時事項狀態' }))
+  const active = await modes.findByRole('button', { name: '進行中 2', pressed: true })
+  const closed = modes.getByRole('button', { name: '已結束 0', pressed: false })
+  fireEvent.click(closed)
+  expect(screen.getByText('還沒有結束的臨時事項。')).toBeInTheDocument()
+  expect(closed).toHaveAttribute('aria-pressed', 'true')
+  fireEvent.click(active)
+  expect(screen.getByText('退費')).toBeInTheDocument()
+  expect(call).toHaveBeenCalledTimes(1)
+})
+
 it('marks unread matters once and retains the timeline dot for the visit', async () => {
   const { call, emit } = setup()
   await screen.findByText('退費')

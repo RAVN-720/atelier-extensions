@@ -1,10 +1,10 @@
 /* Efficiency: token totals, compact tables and a coverage footer. */
-.efficiency-report { color: var(--ink); padding: 0 2px; }
+.efficiency-report { color: var(--ink); container-type: inline-size; }
 .efficiency-report[data-mode='mobile'] .btn { min-height: var(--touch-target); }
 .efficiency-report .page-subtitle { color: var(--ink-3); margin: 0; }
 .efficiency-report > p.page-subtitle { font-size: var(--text-sm); }
-.efficiency-report .section-label { margin: 6px 0 0; }
-.efficiency-totals { margin: 0; font-size: var(--text-md); font-weight: 550; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.efficiency-report > .section-label { margin: 8px 0 0; color: var(--ink); font-size: var(--text-lg); font-weight: 600; }
+.efficiency-totals { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; margin: 0; font-size: var(--text-md); font-weight: 550; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 
 /* Wide tables scroll inside their own container so the page never scrolls sideways. */
 .efficiency-table-scroll { max-width: 100%; overflow-x: auto; overscroll-behavior-x: contain; -webkit-overflow-scrolling: touch; }
@@ -19,3 +19,12 @@
 
 .efficiency-footer { display: grid; gap: 2px; font-size: var(--text-xs); }
 .efficiency-footer p { margin: 0; }
+
+.efficiency-totals dt { font-weight: 400; font-size: var(--text-sm); color: var(--ink-2); }
+.efficiency-totals dd { font-size: var(--text-lg); font-weight: 600; margin: 4px 0 0; }
+.efficiency-table :is(td,th):first-child { position: sticky; left: 0; background: var(--surface); }
+.efficiency-table tbody tr:hover > td { background: var(--surface-hover); }
+@container (max-width: 510px) {
+  .efficiency-totals { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .efficiency-table :is(td,th):first-child { max-width: 8em; }
+}

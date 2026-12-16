@@ -43,6 +43,12 @@ it('shows the latest hour against the sustainable rate, the brake, and the hour 
   expect(screen.getByText(/虛線：可持續速度 0\.40%／時/)).toBeInTheDocument()
   expect(within(screen.getByRole('table', { name: '每小時額度節奏' })).getAllByRole('row')).toHaveLength(25)
 
+  const graph = () => [...document.querySelectorAll('.quota-pacing-svg')].map(svg => svg.getAttribute('data-series'))
+  expect(graph()).toEqual(['burn'])
+  fireEvent.click(screen.getByRole('button', { name: /進行中任務/ }))
+  expect(graph()).toEqual(['tasks'])
+  fireEvent.click(screen.getByRole('button', { name: '比較全部' }))
+  expect(graph()).toEqual(['burn', 'tasks', 'points', 'tokensPerPoint'])
   // The first hour, read from any of the four charts.
   const charts = document.querySelectorAll('.quota-pacing-svg')
   // jsdom has no PointerEvent; a MouseEvent carries clientX under the same event name.
@@ -56,6 +62,8 @@ it('shows the latest hour against the sustainable rate, the brake, and the hour 
   fireEvent.pointerLeave(charts[2])
   expect(panelValue('每小時用掉額度')).toBe('10%／時')
 
+  fireEvent.click(screen.getByRole('button', { name: '比較全部' }))
+  expect(graph()).toEqual(['tasks'])
   fireEvent.click(screen.getByRole('button', { name: '7 天' }))
   await waitFor(() => expect(call).toHaveBeenLastCalledWith('system.quotaPacing', { days: 7, account: 'codex2' }))
   await waitFor(() => expect(within(screen.getByRole('table', { name: '每小時額度節奏' })).getAllByRole('row')).toHaveLength(169))

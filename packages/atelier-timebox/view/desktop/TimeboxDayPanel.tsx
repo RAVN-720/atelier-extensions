@@ -17,7 +17,6 @@ import { TimeboxCalendars } from './TimeboxCalendars'
 import { TimeboxScheduleRules } from './TimeboxScheduleRules'
 import { TimeboxComposer } from './TimeboxComposer'
 import { ScopeQuestion, TimeboxEditAxis, type Ghost } from './TimeboxEditAxis'
-import { RoutineNowCard, routineInProgress, useRoutineToday, type OpenRoutineEvent } from '../screens/TimeboxRoutines'
 
 type Props = {
   client: WorkspaceClient
@@ -28,7 +27,6 @@ type Props = {
   commands: TimeboxCommands
   flow: ReplanFlow
   onClose: () => void
-  onOpenRoutine?: (event: OpenRoutineEvent) => void
   onOpenCalendarAuth?: (url: string) => void
   onLayoutChange?: () => void
 }
@@ -43,7 +41,7 @@ const LEGEND = [{ kind: 'current', label: '現在' }, { kind: 'focus', label: '�
  * From here the user reaches the report flow, and planning when today has no plan.
  * Every day, past or future, is where they add and edit (screens 8–11); a day not planned yet shows its projection
  * with the items that have no time listed under the header. */
-export const TimeboxDayPanel = forwardRef<HTMLElement, Props>(function TimeboxDayPanel({ client, now, at, today, commands, flow, onClose, onOpenRoutine, onOpenCalendarAuth, onLayoutChange }, ref) {
+export const TimeboxDayPanel = forwardRef<HTMLElement, Props>(function TimeboxDayPanel({ client, now, at, today, commands, flow, onClose, onOpenCalendarAuth, onLayoutChange }, ref) {
   const [offset, setOffset] = useState(0)
   const isToday = offset === 0
   const date = isToday ? today : shiftDate(today, offset)
@@ -73,8 +71,6 @@ export const TimeboxDayPanel = forwardRef<HTMLElement, Props>(function TimeboxDa
   const plus = useRef<HTMLButtonElement>(null)
   const minute = minuteOfDay(at)
   const preview = edit.preview
-  const routineDays = useRoutineToday(onOpenRoutine ? client : null)
-  const inProgress = isToday && !preview ? routineDays.filter(day => routineInProgress(day, view?.plan.blocks)) : []
 
   const canEdit = !preview
   const openComposer = useCallback((seed?: Partial<ItemFields>) => { draft.reset(seed); setComposing(true) }, [draft.reset]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -82,15 +78,11 @@ export const TimeboxDayPanel = forwardRef<HTMLElement, Props>(function TimeboxDa
     setComposing(false); draft.reset()
     if (refocus) queueMicrotask(() => plus.current?.focus({ preventScroll: true }))
   }, [draft.reset]) // eslint-disable-line react-hooks/exhaustive-deps
-  const openRoutine = (routineId: string, on: string) => {
-    if (composing) closeComposer(false)
-    onOpenRoutine?.({ routineId, date: on, today: on === today, at })
-  }
   // The composer belongs to the day shown; another day or a preview closes it.
   useEffect(() => { if (composing && !canEdit) closeComposer(false) }, [canEdit]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (composing) closeComposer(false) }, [date]) // eslint-disable-line react-hooks/exhaustive-deps
   const unplaced = view && !view.planned && !preview ? view.unplaced : []
-  useLayoutEffect(() => { onLayoutChange?.() }, [composing, side, preview?.proposal.id, edit.note, hint, unplaced.length, date, inProgress.length, onLayoutChange])
+  useLayoutEffect(() => { onLayoutChange?.() }, [composing, side, preview?.proposal.id, edit.note, hint, unplaced.length, date, onLayoutChange])
 
   const submitItem = async (item: NewItem) => {
     const outcome = await edit.submit({ kind: 'add', item, ...(dateArg ? { date: dateArg } : {}) })
@@ -174,12 +166,11 @@ export const TimeboxDayPanel = forwardRef<HTMLElement, Props>(function TimeboxDa
       </PageHeader>
       {composing && canEdit && <TimeboxComposer draft={draft} date={date} today={isToday} past={pastDay} minute={isToday ? minute : view?.plan.workStart ?? 9 * 60}
         onSubmit={submitItem} onClose={() => closeComposer(true)} onLayoutChange={onLayoutChange} portalContainer={element ?? undefined} focusToken={focusToken}/>}
-      {inProgress.map(day => <div key={day.routine.id} className="tbh-routine-now"><RoutineNowCard day={day} onOpen={entry => openRoutine(entry.routine.id, entry.run.date)}/></div>)}
       {unplaced.length > 0 && <Unplaced items={unplaced} onRemove={removeUnplaced}/>}
       {preview && <PreviewNotes preview={preview} error={edit.previewError}/>}
       <Calendar date={date} today={isToday} pastDay={pastDay} planned={Boolean(preview) || view?.planned !== false} plan={shownPlan} error={error} now={now} at={at}
         editable={canEdit} preview={preview} ghost={ghost} onCreate={create} onGhostLength={minutes => draft.set('estimateMinutes', minutes)}
-        onResize={resize} onRemove={remove} onHint={setHint} onLayoutChange={onLayoutChange} onOpenRoutine={onOpenRoutine ? block => { if (block.routineId) openRoutine(block.routineId, date) } : undefined}/>
+        onResize={resize} onRemove={remove} onHint={setHint} onLayoutChange={onLayoutChange}/>
       {preview && <PreviewTomorrow preview={preview} plan={dayPlan}/>}
       <footer className="tbh-panel-foot">
         {preview ? <PreviewFooter preview={preview} plan={dayPlan} edit={edit}/> : <>
@@ -228,10 +219,9 @@ type CalendarProps = {
   onRemove: (block: DayBlock, scope?: RepeatScope) => Promise<unknown>
   onHint: (text: string | null) => void
   onLayoutChange?: () => void
-  onOpenRoutine?: (block: DayBlock) => void
 }
 
-function Calendar({ date, today, pastDay, planned, plan, error, now, at, editable, preview, ghost, onCreate, onGhostLength, onResize, onRemove, onHint, onLayoutChange, onOpenRoutine }: CalendarProps) {
+function Calendar({ date, today, pastDay, planned, plan, error, now, at, editable, preview, ghost, onCreate, onGhostLength, onResize, onRemove, onHint, onLayoutChange }: CalendarProps) {
   const scroller = useRef<HTMLDivElement>(null)
   const minute = today ? minuteOfDay(at) : null
   // Open like a calendar's day view: on the now line today, at the work start (or an earlier first block) on other days.
@@ -247,7 +237,7 @@ function Calendar({ date, today, pastDay, planned, plan, error, now, at, editabl
   return <div ref={scroller} className="tbh-panel-scroll" aria-busy={plan === undefined || undefined}>
     {plan ? <TimeboxEditAxis plan={plan} minute={minute} at={at} now={today ? now : undefined} pastDay={pastDay} planned={planned} label={today ? '今天的行程' : `${longDate(date)}的行程`}
       editable={editable} preview={preview?.proposal ?? null} ghost={ghost}
-      onCreate={onCreate} onGhostLength={onGhostLength} onResize={onResize} onRemove={onRemove} onHint={onHint} onLayoutChange={onLayoutChange} onOpenRoutine={onOpenRoutine}/>
+      onCreate={onCreate} onGhostLength={onGhostLength} onResize={onResize} onRemove={onRemove} onHint={onHint} onLayoutChange={onLayoutChange}/>
       : error ? <p className="tb-error" role="alert">讀不到這天的行程：{error}</p>
       : <LoadingSkeleton label="這天的行程"/>}
   </div>

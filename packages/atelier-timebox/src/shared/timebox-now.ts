@@ -48,7 +48,6 @@ export function toDayBlock(block: PlanBlock, status: DayBlockStatus): DayBlock {
   if (block.rest) view.rest = true
   if (block.own) view.own = true
   if (block.seriesId) { view.seriesId = block.seriesId; view.repeat = block.repeat ?? null }
-  if (block.routineId) { view.routineId = block.routineId; if (block.routineProgress) view.routineProgress = { ...block.routineProgress } }
   return view
 }
 

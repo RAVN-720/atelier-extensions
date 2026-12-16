@@ -67,8 +67,7 @@ export function buildReplan(input: ReplanInput): ReplanOutcome {
   const settled = (block: PlanBlock) => block.finishedAt !== null || block.closedAt !== null
   // Under way: started by the clock before now. While the user is still in an overrun block, later blocks have not begun.
   const underWay = (block: PlanBlock) => block.start < now && block.id !== activeWork?.id && (!activeWork || block.start < activeWork.start)
-  // Routine blocks are fixed like meetings (docs/routines.md).
-  const frozen = (block: PlanBlock) => settled(block) || block.kind === 'meeting' || block.kind === 'routine' || underWay(block)
+  const frozen = (block: PlanBlock) => settled(block) || block.kind === 'meeting' || underWay(block)
   const workBlock = (id: string | null | undefined): PlanBlock => {
     const block = id ? working.find(candidate => candidate.id === id) : activeWork
     if (!block || !isWorkBlock(block.kind) || settled(block)) throw new ReplanError(id ? '這個時間盒已經結束或不存在。' : '現在沒有進行中的時間盒。')

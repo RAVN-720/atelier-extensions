@@ -5,7 +5,6 @@ import type { CalendarBlockWrite, TimeboxCalendarSource } from '../src/main/time
 import type { CalendarProvider } from '../src/main/calendar-contract'
 import { taskKindKey } from '../src/shared/timebox-rules'
 import { DAY_MS, instantAt } from '../src/shared/timebox-time'
-import { newPlanBlock, type PlanBlock } from '../src/shared/timebox-placement'
 import type { NewItem, TimeboxEditResult } from '../src/shared/contracts/timebox'
 import { getDb, timeboxStorage } from './fixtures/database'
 import { INTERNAL_BLOCK_PREFIX, internalCalendarSource } from './fixtures/internal-calendar'
@@ -16,7 +15,6 @@ const hm = (text: string) => { const [h, m] = text.split(':').map(Number); retur
 let current = hm('08:30')
 const jev = vi.fn()
 let jevOn = false
-let routines: PlanBlock[] = []
 const events: Array<{ channel: string; payload: unknown }> = []
 const providers = new Map<string, CalendarProvider>()
 const resetExtensionsForTest = () => providers.clear()
@@ -40,7 +38,6 @@ const { commands, store, calendar, rules } = createTimeboxRuntime({
   completeTask: id => sql('UPDATE tasks SET status = ? WHERE id = ?', 'done', id),
   taskPriorityRank,
   ValidationError,
-  routineBlocksOn: () => routines,
   announce: date => events.push({ channel: 'timebox:changed', payload: { date } }),
   logErrorBestEffort: () => {}
 })
@@ -76,7 +73,7 @@ function interaction(id: string, createdAt: number, scope: { taskId?: string; co
 beforeEach(() => {
   current = hm('08:30')
   jev.mockReset(); jevOn = false
-  routines = []; resetExtensionsForTest()
+  resetExtensionsForTest()
   for (const table of ['timebox_days', 'timebox_blocks', 'timebox_focus_items', 'timebox_class_overrides', 'timebox_class_cache', 'timebox_actuals', 'timebox_proposals', 'timebox_rewards', 'timebox_series', 'timebox_schedule_rules',
     'agent_interactions', 'conversations', 'events', 'task_stage_records', 'task_node_visits', 'workflow_nodes', 'workflows', 'tasks', 'projects']) sql(`DELETE FROM ${table}`)
   sql(`INSERT INTO projects (id, name, created_at) VALUES ('p1', 'Atelier', ?)`, current)
@@ -702,27 +699,4 @@ describe('any day in the day panel', () => {
     current = instantAt('2026-11-11', 9 * 60)
     await expect(timeboxApplyReplan({ proposalId: later.id })).rejects.toMatchObject({ code: 'timebox_stale_proposal' })
   })
-})
-
-it('keeps routine projections fixed and updates progress without persisting a duplicate plan block', async () => {
-  const id = 'routine:legacy'
-  routines = [newPlanBlock({
-    id, kind: 'routine', title: '晨間例行', start: 570, end: 587, fixed: true, routineId: 'legacy',
-    routineProgress: { done: 0, total: 1, currentStepTitle: '開燈喝水', finished: false }
-  })]
-  expect((await timeboxDayView({ date: DATE })).plan.blocks).toContainEqual(expect.objectContaining({ id, kind: 'routine' }))
-  current = hm('09:31')
-  expect(timeboxNow()).toMatchObject({ state: 'free', block: { id, status: 'current' } })
-  current = hm('08:30')
-  const plan = await timeboxCommitPlan({ date: DATE, focus: [], addFocus: [{ title: '寫提案', estimateMinutes: 60 }] })
-  expect(plan.blocks.find(block => block.kind === 'focus')?.start).toBeGreaterThanOrEqual(597)
-  expect(getDb().$client.prepare("SELECT COUNT(*) AS n FROM timebox_blocks WHERE kind = 'routine'").get()).toEqual({ n: 0 })
-  routines = [newPlanBlock({
-    ...routines[0], finishedAt: hm('09:45'), routineProgress: { done: 1, total: 1, currentStepTitle: null, finished: true }
-  })]
-  const view = await timeboxDayView({ date: DATE })
-  expect(view.plan.revision).toBe(plan.revision)
-  expect(view.plan.blocks.find(block => block.id === id)).toMatchObject({ status: 'done', routineProgress: { finished: true } })
-  await expect(timeboxResizeBlock({ blockId: id, date: DATE, start: 570, end: 590 })).rejects.toThrow('例行是固定的')
-  await expect(timeboxRemoveBlock({ blockId: id, date: DATE })).rejects.toThrow('例行是固定的')
 })

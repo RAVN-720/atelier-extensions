@@ -1,11 +1,11 @@
-import { Pressable, Checkbox, Button } from '../../../view-ui/Controls'
+import { Pressable, Checkbox, Input, Button } from '../../../view-ui/Controls'
 import { Drawer, Popover, Tooltip } from '../../../view-ui/Overlay'
 import { LoadingSkeleton } from '../../../view-ui/LoadingSkeleton'
 import { EmptyState, List as ViewList, ListItem, PageHeader } from '../../../view-ui/Layout'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode } from 'react'
 import {
-  ArrowDownUp, CalendarDays, Check, ChevronDown, ChevronRight, ChevronsLeft, ChevronsRight, Circle, CircleCheckBig, Diamond, Ellipsis, ExternalLink, Eye, EyeOff, Layers,
-  List, ListFilter, Lock, MessageSquare, Pause, Play, TriangleAlert, UserRound, X
+  ArrowDownUp, CalendarDays, Check, ChevronDown, ChevronRight, ChevronsDownUp, ChevronsLeft, ChevronsRight, ChevronsUpDown, Circle, CircleCheckBig, Diamond, Ellipsis, ExternalLink, Eye, EyeOff, Layers,
+  List, ListFilter, Lock, MessageSquare, Pause, Play, Search, TriangleAlert, UserRound, X
 } from 'lucide-react'
 import {
   DAY_MS, attentionCount, buildTimeline, chartRange, chartTime, packRows, flatTasks, labelLayout, leafTasks, needsUser, startAtLabel, timeTicks, viewTasks,
@@ -388,7 +388,7 @@ function ProjectLabel({ entry, shownCount, folded, mode, focused, stats, tipId, 
       <Pressable type="button" className="projects-block-name" aria-pressed={focused} title={`${project.name} · ${focused ? '顯示全部專案' : '只顯示此專案'}`}
         onClick={() => handlers.onFocusProject(project.id)} onContextMenu={context} onKeyDown={keys}>{project.name}</Pressable>
       <span className="projects-block-meta">
-        {mode === 'expanded'
+        {folded ? <span>{shownCount} 項</span> : mode === 'expanded'
           ? <><span className="projects-block-progress" aria-label={`進度 ${percent(progress)}`}><ProgressRing value={progress} size={14}/>{percent(progress)}</span><span className="projects-block-count">{shownCount} 項</span></>
           : stats.blocked > 0
             ? <span className="projects-block-blocked" data-status="blocked" aria-label={`受阻 ${stats.blocked}`}><Diamond size={11} strokeWidth={2.6} aria-hidden="true"/>{stats.blocked}</span>
@@ -460,15 +460,22 @@ function Chart({ projects, range, now, dayPx, labelW, mode, density, folded, exp
       </div>
       {projects.map(entry => {
         const { project, tasks } = entry
-        const isFolded = folded.has(project.id)
+        const leaves = leafTasks(tasks)
+        const isFolded = leaves.length > 0 && folded.has(project.id)
         const { pills, dots, rows } = isFolded ? { pills: [], dots: [], rows: 0 } : packed.get(project.id)!
         // A folded or empty project is one short row; one row of compact pills is too short for two lines of label.
         const short = isFolded || rows === 0 || (density === 'compact' && rows === 1)
         return <section key={project.id} className="projects-block" aria-label={project.name} data-short={short || undefined} data-folded={isFolded || undefined}
           style={{ '--rows': Math.max(1, rows) } as CSSProperties}>
-          <ProjectLabel entry={entry} shownCount={leafTasks(tasks).length} folded={isFolded} mode={mode} focused={focused === project.id}
+          <ProjectLabel entry={entry} shownCount={leaves.length} folded={isFolded} mode={mode} focused={focused === project.id}
             stats={stats.get(project.id) ?? NO_STATS} tipId={tipId} handlers={handlers}/>
           <div className="projects-track" role="list">
+            {isFolded && <div role="listitem" className="projects-summary">
+              <Pressable type="button" aria-label={`展開「${project.name}」的 ${leaves.length} 項任務`} onClick={() => handlers.onFold(project.id)}>
+                {leaves.map(task => <span key={task.id} data-status={task.status} aria-hidden="true" title={`${STATUS_LABEL[task.status]} · ${task.title}`}
+                  style={{ left: x(task.start), width: Math.max(5, x(task.end) - x(task.start)) }}/>)}
+              </Pressable>
+            </div>}
             {!isFolded && !tasks.length && <EmptyState className="projects-track-empty">沒有符合的任務</EmptyState>}
             {trees([...pills, ...dots]).map(({ parent, last }) => <span key={`tree:${parent.id}`} className="projects-tree" aria-hidden="true"
               style={{ left: parent.left + TREE_X, top: `calc(var(--block-pad) + ${rowsDown(parent.row)} + var(--pill-h))`, height: `calc(${rowsDown(last - parent.row)} - var(--pill-h) / 2)` }}/>)}
@@ -683,7 +690,16 @@ export function ProjectsWorkbench({ host, state, now: fixedNow }: {
   const [showMinor, setShowMinor] = useState(false)
   const [sort, setSort] = useState<TimelineSort>('start')
   const [zoom, setZoom] = useState(1)
-  const [folded, setFolded] = useState<ReadonlySet<string>>(new Set())
+  const [query, setQuery] = useState('')
+  const needle = query.trim().toLowerCase()
+  const [projectFolds, setProjectFolds] = useState<ReadonlySet<string>>(new Set())
+  const [searchFolds, setSearchFolds] = useState<ReadonlySet<string>>(new Set())
+  const folded = needle ? searchFolds : projectFolds
+  const setFolded = needle ? setSearchFolds : setProjectFolds
+  const search = (value: string) => {
+    setQuery(value)
+    setSearchFolds(new Set())
+  }
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set())
   const [menu, setMenu] = useState<Menu | null>(null)
   const triggers = { projects: useRef<HTMLButtonElement>(null), status: useRef<HTMLButtonElement>(null), sort: useRef<HTMLButtonElement>(null), more: useRef<HTMLButtonElement>(null), zoom: useRef<HTMLButtonElement>(null) }
@@ -703,14 +719,18 @@ export function ProjectsWorkbench({ host, state, now: fixedNow }: {
   const chosen = useMemo(() => timeline.filter(entry => selectedProject ? entry.project.id === selectedProject : !hidden.has(entry.project.id)), [timeline, hidden, selectedProject])
   const hiddenEntries = useMemo(() => timeline.filter(entry => selectedProject ? entry.project.id !== selectedProject : hidden.has(entry.project.id)), [timeline, hidden, selectedProject])
   const effectiveHidden = useMemo(() => new Set(hiddenEntries.map(entry => entry.project.id)), [hiddenEntries])
-  const shown = useMemo(() => chosen.map(entry => ({ ...entry, tasks: viewTasks(entry.tasks, { statuses, attention, hideDone, showMinor, sort }) })), [chosen, statuses, attention, hideDone, showMinor, sort])
+  const shown = useMemo(() => chosen.flatMap(entry => {
+    const nameMatch = entry.project.name.toLowerCase().includes(needle)
+    const tasks = viewTasks(entry.tasks, { statuses, attention, hideDone, showMinor: showMinor || !!needle, sort, query: nameMatch ? '' : needle })
+    return nameMatch || tasks.length ? [{ ...entry, tasks }] : []
+  }), [chosen, statuses, attention, hideDone, showMinor, sort, needle])
   const stats = useMemo(() => new Map(timeline.map(entry => {
     const tasks = flatTasks(entry.tasks)
     return [entry.project.id, { pending: pending.get(entry.project.id) ?? 0, blocked: tasks.filter(task => task.status === 'blocked').length, unread: tasks.filter(task => task.unread).length }]
   })), [timeline, pending])
   const minorCount = chosen.reduce((sum, entry) => sum + entry.tasks.filter(task => task.minor).length, 0)
   // The digest sums up what the chart can show: minor tasks only while they are on it.
-  const summed = showMinor ? chosen : chosen.map(entry => ({ ...entry, tasks: entry.tasks.filter(task => !task.minor) }))
+  const summed = needle ? shown : showMinor ? chosen : chosen.map(entry => ({ ...entry, tasks: entry.tasks.filter(task => !task.minor) }))
   const waiting = attentionCount(chosen)
   // Focused: the user narrowed the page to exactly one project.
   const focused = chosen.length === 1 && (hiddenEntries.length > 0 || selectedProject === chosen[0].project.id) ? chosen[0].project.id : null
@@ -725,6 +745,7 @@ export function ProjectsWorkbench({ host, state, now: fixedNow }: {
     applyHidden(ids.filter(other => other !== id))
   }, [applyHidden])
   const focusProject = (id: string) => {
+    setQuery('')
     handledRequest.current = requestKey
     setPositionRequest(null)
     setProjectError(null)
@@ -743,7 +764,8 @@ export function ProjectsWorkbench({ host, state, now: fixedNow }: {
     setProjectError(null)
     if (project.status === 'closed') setRevealedClosed(current => new Set([...current, projectId]))
     selectProject(projectId, data.projects.filter(project => project.status !== 'closed' || revealedClosed.has(project.id) || project.id === projectId).map(project => project.id))
-    setFolded(current => new Set([...current].filter(id => id !== projectId)))
+    setQuery('')
+    setProjectFolds(current => new Set([...current].filter(id => id !== projectId)))
     setStatuses(new Set()); setAttention(false); setHideDone(false); setShowMinor(true)
     setMenu(null)
     setPositionRequest(requestKey)
@@ -759,7 +781,8 @@ export function ProjectsWorkbench({ host, state, now: fixedNow }: {
   const docked = width === 0 || (width >= DOCK_PAGE_MIN && width - panelW - PANEL_GAP >= DOCK_CHART_MIN)
   const side: SidePanel | null = prefs.panel === undefined ? (docked ? 'agent' : null) : prefs.panel === 'none' ? null : prefs.panel
   const sideOpen = Boolean(side || openTask)
-  const chosenColumn = prefs.columnWidth ?? defaults.column
+  const crowded = timeline.reduce((total, entry) => total + entry.tasks.length, 0) >= 18
+  const chosenColumn = prefs.columnWidth ?? (crowded && width >= 820 ? Math.max(152, defaults.column) : defaults.column)
   const chartRoom = width - (docked && sideOpen ? panelW + PANEL_GAP : 0)
   const squeezed = width > 0 && chosenColumn > COL_MIN && chartRoom - chosenColumn < CHART_WITH_COLUMN_MIN
   const labelW = squeezed ? COL_MIN : chosenColumn
@@ -887,7 +910,8 @@ export function ProjectsWorkbench({ host, state, now: fixedNow }: {
     element.style.left = `${Math.round(left)}px`; element.style.top = `${Math.round(top)}px`
   }, [card, labelW, pageRef, scroller])
   const viewDays = chartWidth > 0 ? (chartWidth - labelW) / dayPx : 0
-  const range = useMemo(() => chartRange(timeline, now, { withMinor: showMinor, minDays: Math.ceil(viewDays * 1.6) }), [timeline, now, showMinor, viewDays])
+  const withMinor = showMinor || !!needle
+  const range = useMemo(() => chartRange(timeline, now, { withMinor, minDays: Math.ceil(viewDays * 1.6) }), [timeline, now, withMinor, viewDays])
   const zoomTo = useCallback((next: number, offset?: number) => {
     const element = scroller.current
     const clamped = clampZoom(next)
@@ -1003,6 +1027,22 @@ export function ProjectsWorkbench({ host, state, now: fixedNow }: {
     if (typeof element.scrollTo === 'function') element.scrollTo({ left: Math.max(0, left), behavior: smooth ? 'smooth' : 'auto' })
     else element.scrollLeft = Math.max(0, left)
   }, [now, range.from, dayPx, labelW, scroller])
+  // Start a new search at its first rows, including work outside the current horizontal window.
+  // Polls leave the reader exactly where they were.
+  const positionedQuery = useRef('')
+  useLayoutEffect(() => {
+    const el = scroller.current
+    if (!el || positionedQuery.current === needle) return
+    positionedQuery.current = needle
+    if (!needle || !shown.length) return
+    el.scrollTop = 0
+    const first = shown.find(entry => entry.tasks.length)?.tasks[0]
+    if (!first) return
+    const at = (time: number) => (chartTime(time, range) - range.from) / DAY_MS * dayPx
+    if (at(first.end) < el.scrollLeft || at(first.start) > el.scrollLeft + el.clientWidth - labelW - 56) {
+      el.scrollLeft = Math.max(0, at(first.start) - 24)
+    }
+  }, [needle, shown, range, dayPx, labelW, scroller])
   const placed = useRef(false)
   const openSince = Math.min(...shown.flatMap(entry => flatTasks(entry.tasks)).filter(task => task.status !== 'done').map(task => task.start))
   useLayoutEffect(() => {
@@ -1060,6 +1100,8 @@ export function ProjectsWorkbench({ host, state, now: fixedNow }: {
 
   const listed = shown.flatMap(entry => flatTasks(entry.tasks))
   const parents = listed.filter(task => task.children.length).map(task => task.id)
+  const foldable = shown.filter(entry => entry.tasks.length).map(entry => entry.project.id)
+  const overview = foldable.length > 0 && foldable.every(id => folded.has(id))
   const zoomPct = `${Math.round(zoom * 100)}%`
   const contextEntry = context ? timeline.find(entry => entry.project.id === context.id) : undefined
   const tipEntry = tip ? timeline.find(entry => entry.project.id === tip.id) : undefined
@@ -1117,7 +1159,7 @@ export function ProjectsWorkbench({ host, state, now: fixedNow }: {
       {menu === 'more' && <ProjectPopover role="menu" label="更多" trigger={triggers.more} onClose={closeMenu}>
         <MenuItem kind="plain" checked={false} onSelect={() => { setExpanded(new Set(parents)); setFolded(new Set()); closeMenu(true) }}>全部展開</MenuItem>
         <MenuItem kind="plain" checked={false} onSelect={() => { setExpanded(new Set()); closeMenu(true) }}>全部收合</MenuItem>
-        <MenuItem kind="checkbox" checked={showMinor} onSelect={() => setShowMinor(on => !on)}>顯示零碎任務（{minorCount}）</MenuItem>
+        <MenuItem kind="checkbox" checked={withMinor} disabled={!!needle} onSelect={() => setShowMinor(on => !on)}>顯示零碎任務（{minorCount}）</MenuItem>
         <div className="projects-menu-group" role="group" aria-label="列高">
           <MenuItem checked={density === 'comfortable'} onSelect={() => { update(current => ({ ...current, density: 'comfortable' })); closeMenu(true) }}>舒適</MenuItem>
           <MenuItem checked={density === 'compact'} onSelect={() => { update(current => ({ ...current, density: 'compact' })); closeMenu(true) }}>緊湊</MenuItem>
@@ -1125,6 +1167,23 @@ export function ProjectsWorkbench({ host, state, now: fixedNow }: {
       </ProjectPopover>}
     </div>
     <span className="projects-toolbar-gap"/>
+    <div className="projects-search">
+      <Search size={14} aria-hidden="true"/>
+      <Input type="search" aria-label="搜尋專案或任務" placeholder="搜尋專案或任務" value={query}
+        onChange={event => search(event.target.value)}
+        onKeyDown={event => {
+          if (event.key === 'Escape' && !event.nativeEvent.isComposing && query) {
+            event.stopPropagation()
+            event.preventDefault()
+            search('')
+          }
+        }}/>
+      {query && <Pressable type="button" className="projects-icon-btn" aria-label="清除搜尋" onClick={() => search('')}><X size={14} aria-hidden="true"/></Pressable>}
+    </div>
+    <Pressable type="button" className="projects-icon-btn" aria-label="專案總覽" aria-pressed={overview} disabled={!foldable.length}
+      title={overview ? '展開各專案任務' : '每個專案顯示一行'} onClick={() => setFolded(new Set(overview ? [] : foldable))}>
+      {overview ? <ChevronsUpDown size={16} aria-hidden="true"/> : <ChevronsDownUp size={16} aria-hidden="true"/>}
+    </Pressable>
     <div className="projects-tool">
       <Pressable ref={triggers.zoom} type="button" className="projects-icon-btn projects-zoom" aria-haspopup="menu" aria-expanded={menu === 'zoom'} aria-label={`縮放 ${zoomPct}`}
         title={`縮放：${IS_MAC ? '⌘' : 'Ctrl'}＋滾輪、雙指縮放，或在時間軸上按 + − 0`} onClick={() => toggleMenu('zoom')}>{zoomPct}</Pressable>
@@ -1157,6 +1216,7 @@ export function ProjectsWorkbench({ host, state, now: fixedNow }: {
           {!data ? failed ? <p className="projects-empty" role="status">暫時無法讀取專案，稍後會再試。</p> : <LoadingSkeleton label="專案時間軸"/>
           : !timeline.length ? <EmptyState className="projects-empty">還沒有專案。</EmptyState>
           : !chosen.length ? <EmptyState className="projects-empty">沒有顯示的專案。<Button type="button" onClick={() => setHidden([])}>全部顯示</Button></EmptyState>
+          : !shown.length ? <EmptyState className="projects-empty">找不到符合的專案或任務。<Button type="button" onClick={() => search('')}>顯示全部</Button></EmptyState>
           : <Chart projects={shown} range={range} now={now} dayPx={dayPx} labelW={labelW} mode={mode} density={density} folded={folded} expanded={expanded}
             focused={focused} stats={stats} tipId={tip?.id ?? null} handlers={handlers} onToggleTask={id => setExpanded(current => toggle(current, id))} onOpenTask={setOpenTask} openTaskId={openTask}
             onOpenFull={openFull} onTaskMenu={(task, element) => { hideCard(); onTaskMenu(task, element) }}

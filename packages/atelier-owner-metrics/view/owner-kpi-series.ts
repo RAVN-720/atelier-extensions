@@ -28,7 +28,8 @@ export interface KpiSeries {
   weekBands?: boolean
   /** Weekly values beside the rolling one: this (partial) week, then last week. */
   weeks?: Array<{ label: string; value: number | null }>
-  /** Short lines under the chart (lead time by size, top projects). */
+  leadTimeBuckets?: Array<{ label: string; value: string }>
+  /** Short lines under the chart (work split, top projects). */
   breakdown?: string[]
 }
 
@@ -66,10 +67,13 @@ export function scoreboardKpiSeries(board: OwnerScoreboard): KpiSeries[] {
   const lead = (hours: number | null) => hours === null ? null : inDays ? hours / 24 : hours
   const r = kpi.rolling7, n = (value: number | null) => value === null ? '—' : formatKpi(value)
   const buckets = ([['small', '1–3 點'], ['medium', '5–8 點'], ['large', '13+ 點']] as const)
-    .map(([key, label]) => `${label} ${n(lead(r.leadTimeBuckets[key].medianHours))}${r.leadTimeBuckets[key].medianHours === null ? '' : inDays ? ' 天' : ' 小時'}`)
+    .map(([key, label]) => {
+      const hours = r.leadTimeBuckets[key].medianHours
+      return { label, value: hours === null ? '—' : `${n(lead(hours))} ${inDays ? '天' : '小時'}` }
+    })
   const projects = r.projects.slice(0, 3).map(p => `${p.projectId ? p.name : '無專案'} ${n(p.weighted)}`)
   return [
-    series('lead_time', inDays ? '天' : '小時', w => lead(w.leadTimeHours), [buckets.join(' · ')]),
+    { ...series('lead_time', inDays ? '天' : '小時', w => lead(w.leadTimeHours), []), leadTimeBuckets: buckets },
     series('points_per_attention_hour', '點', w => w.pointsPerAttentionHour, [`${r.points} 點 · 使用者注意力 ${n(r.attentionHours)} 小時`]),
     series('self_initiated_share', '%', w => w.selfShare === null ? null : w.selfShare * 100, [`自發 ${r.selfPoints} 點 · 共 ${r.points} 點`]),
     series('project_progress', '點', w => w.progress, [projects.length ? projects.join(' · ') : '近 7 天沒有交付', ...(kpi.priorities.projectIds.length ? [] : ['尚未設定專案順序，各專案同權重'])])

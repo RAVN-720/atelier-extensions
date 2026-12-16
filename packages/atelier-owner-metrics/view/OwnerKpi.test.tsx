@@ -37,3 +37,17 @@ it('shows the silhouette without a picture or when ready image bytes fail, and r
   rerender(<OwnerAvatar owner={{ ...owner, avatar: { ...owner.avatar, id: 'second', dataUrl: 'data:image/png;base64,second' } }}/>)
   expect(container.querySelector('img')).toHaveAttribute('src', 'data:image/png;base64,second')
 })
+
+it('shows the latest value of every metric while opening independent charts in place', async () => {
+  const t = ownersTestClient(), owner = ownerFixtures.owners.find(o => o.kind === 'atelier')!
+  const { container } = render(<OwnerKpi client={t.client} owner={owner} variant="panel" onClose={() => {}}/>)
+  await screen.findByRole('list', { name: 'KPI' })
+  const summaries = screen.getAllByRole('button').filter(button => button.hasAttribute('aria-expanded'))
+  expect(summaries).toHaveLength(4)
+  expect(container.querySelectorAll('.owner-kpi-svg')).toHaveLength(1)
+  fireEvent.click(summaries[1])
+  expect(summaries[1]).toHaveAttribute('aria-expanded', 'true')
+  expect(container.querySelectorAll('.owner-kpi-svg')).toHaveLength(2)
+  fireEvent.click(summaries[0])
+  expect(container.querySelectorAll('.owner-kpi-svg')).toHaveLength(1)
+})

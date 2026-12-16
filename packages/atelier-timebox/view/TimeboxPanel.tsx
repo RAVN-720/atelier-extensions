@@ -51,8 +51,7 @@ function DesktopPanel({ active, client, params, view }: { active: boolean; clien
   const height = Math.max(260, Math.min(760, Number(params.height) || 640))
   return <main className="timebox-desktop" style={{ '--timebox-panel-height': `${height}px` } as CSSProperties}>
     {now ? <TimeboxDayPanel client={client} now={now} at={clock} today={timeboxToday(now, clock)} commands={commands} flow={flow}
-      onClose={close} onOpenCalendarAuth={url => view.openExternal(url)}
-      onOpenRoutine={params.routines === 'true' ? event => view.emit('openRoutine', event) : undefined}/>
+      onClose={close} onOpenCalendarAuth={url => view.openExternal(url)}/>
       : <Dialog as="section" className="tbh-panel" aria-label="今天的行事曆" onKeyDown={event => {
         if (event.key === 'Escape' && !event.nativeEvent.isComposing) { event.preventDefault(); close() }
       }}>
@@ -77,7 +76,6 @@ export function TimeboxPanel({ view }: { view: ViewBridge }) {
   return <div inert={!active || undefined}>
     {params.mode === 'desktop'
       ? <DesktopPanel active={active} client={client} params={params} view={view}/>
-      : <main className="timebox-mobile"><TimeboxToday client={client}
-        onOpenRoutine={params.routines === 'true' ? event => view.emit('openRoutine', event) : undefined}/></main>}
+      : <main className="timebox-mobile"><TimeboxToday client={client}/></main>}
   </div>
 }

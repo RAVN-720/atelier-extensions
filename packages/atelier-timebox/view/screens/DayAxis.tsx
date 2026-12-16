@@ -4,7 +4,6 @@ import type { DayBlock, DayPlan, TimeboxNow } from '../../src/shared/contracts/t
 import { blockTitle, calendarHour, calendarRange, calendarTime, clock, clockRange, duration, fragmentCountLabel } from '../client/timebox-format'
 import { dayAxis, placeBlocks, type AxisRange, type PlacedBlock } from '../client/timebox-live'
 import { BlockProgress, StaleMark } from './TimeboxParts'
-import { RoutineBlockContent } from './TimeboxRoutines'
 import './timebox.css'
 
 /** Pixels per minute: one hour is 60px, as on the canvas. */
@@ -52,8 +51,6 @@ type Props = {
   range?: AxisRange
   /** Accessible name of the axis (default 今天的行程). */
   label?: string
-  /** Opt-in: a `routine` block becomes a button that opens its checklist. */
-  onOpenRoutine?: (block: DayBlock) => void
 }
 
 /**
@@ -61,7 +58,7 @@ type Props = {
  * Palette: current = accent tint with accent ring, upcoming focus = surface,
  * fragments = sky tint, meetings and breaks = canvas-deep, done = sage tint.
  */
-export const DayAxis = forwardRef<HTMLDivElement, Props>(function DayAxis({ plan, minute, at, now, variant, decorate, children, range = 'plan', label = '今天的行程', onOpenRoutine }, ref) {
+export const DayAxis = forwardRef<HTMLDivElement, Props>(function DayAxis({ plan, minute, at, now, variant, decorate, children, range = 'plan', label = '今天的行程' }, ref) {
   const axis = dayAxis(plan, variant === 'calendar', range)
   const hours: number[] = []
   for (let hour = axis.start / 60; hour * 60 <= axis.end; hour++) hours.push(hour)
@@ -78,7 +75,7 @@ export const DayAxis = forwardRef<HTMLDivElement, Props>(function DayAxis({ plan
         {!hidden && <span>{variant === 'calendar' ? calendarHour(hour) : clock(hour * 60)}</span>}<i/>
       </div>
     })}
-    {placed.map(entry => <AxisBlock key={entry.block.id} entry={entry} axisStart={axis.start} minute={minute} at={at} now={now} variant={variant} decoration={decorate?.(entry.block)} onOpenRoutine={onOpenRoutine}/>)}
+    {placed.map(entry => <AxisBlock key={entry.block.id} entry={entry} axisStart={axis.start} minute={minute} at={at} now={now} variant={variant} decoration={decorate?.(entry.block)}/>)}
     {showNow && <div className="tb-now" style={{ top: nowTop }} aria-hidden="true"><span>{clock(minute!)}</span><i/><b/></div>}
     {children}
   </div>
@@ -86,11 +83,10 @@ export const DayAxis = forwardRef<HTMLDivElement, Props>(function DayAxis({ plan
 
 const meetingLike = (block: DayBlock) => block.kind === 'meeting' || block.kind === 'break'
 
-function AxisBlock({ entry, axisStart, minute, at, now, variant, decoration: deco, onOpenRoutine }: { entry: PlacedBlock; axisStart: number; minute: number | null; at: number; now?: TimeboxNow; variant: AxisVariant; decoration?: AxisDecoration; onOpenRoutine?: (block: DayBlock) => void }) {
+function AxisBlock({ entry, axisStart, minute, at, now, variant, decoration: deco }: { entry: PlacedBlock; axisStart: number; minute: number | null; at: number; now?: TimeboxNow; variant: AxisVariant; decoration?: AxisDecoration }) {
   const { block, start, end, freed } = entry
   const top = (start - axisStart) * PX + 1
-  // A routine block is one row with its pips; a short routine still gets room for them.
-  const height = Math.max(deco?.minHeight ?? (block.kind === 'routine' ? 24 : 20), (end - start) * PX - 2)
+  const height = Math.max(deco?.minHeight ?? 20, (end - start) * PX - 2)
   const calendar = variant === 'calendar'
   const range = calendar ? (end - start <= 30 && block.kind === 'fragment' && block.status === 'done' ? calendarTime(start) : calendarRange(start, end)) : clockRange(start, end)
   const status = freed ? 'freed' : block.status
@@ -108,13 +104,6 @@ function AxisBlock({ entry, axisStart, minute, at, now, variant, decoration: dec
     'data-cols': columns ? columns.count : undefined, style, role: 'listitem' as const }
   const badge = deco?.badge ? <span className="tb-block-badge">{deco.badge}</span> : null
   const note = deco?.note ? <span className="tb-block-note">{deco.note}</span> : null
-
-  if (block.kind === 'routine') {
-    return <div {...common} data-tall={undefined}>
-      <RoutineBlockContent block={block} onOpen={onOpenRoutine}/>
-      {deco?.extra}
-    </div>
-  }
 
   if (current && (block.kind === 'focus' || block.kind === 'fragment')) {
     const live = now?.block?.id === block.id ? now : undefined
