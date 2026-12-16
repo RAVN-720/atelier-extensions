@@ -1,0 +1,12 @@
+# Slack Triage
+
+An administrator connects a Slack **user** token in Slack 回饋, maps selected channel IDs to Atelier projects and optionally chooses a workflow, Linear team key and assignee UUID. The host stores connection values as encrypted extension secrets. Use one workspace and identity per installation. Only route channels whose contents may be shared with everyone on the destination project and team. Review access before enabling a route. Message text, file names, source links and decisions persist in the extension store. No file bodies are downloaded. Basic redaction cannot detect all confidential content.
+
+- Grant history access for selected conversations. For live events, subscribe to message events for those conversation types, enable Socket Mode and provide an app-level token with connections:write. Without it, polling and tracked-thread reads may miss old replies, edits and deletions. Sync a specific thread to reconcile it.
+- Configure a personal Linear API key with issue and comment access for Linear routing. New issues default to the connected user. Leave the team blank for Atelier-only work.
+- Start with review. Historical imports, edits, uncertain matches and suspected multi-issue reports need a decision. In automatic mode only new requests are eligible. Rules are one literal phrase per line. Prefix a substring with + to recognize a request, or enter an exact acknowledgement to ignore. Rules do not execute scripts.
+- Review, split, create, link, skip or retry from the queue. A prior thread binding or a verified Linear attachment permits automatic matching. Similar titles are suggestions only. Check destination records before retrying a failed write. Source deletions do not undo external writes.
+- Active tasks receive follow-ups. Completed work gets a linked task for new requirements. Status requests and task completion can ask an agent for a draft. Install Outbox separately for review and delivery. This package does not post to Slack or approve messages. Recheck the original conversation before sending.
+- Disable a channel to stop collection. Disabling the last channel for a project revokes this extension's intake authorization for that project.
+
+Build with npm run build and run npm test from the package directory.
