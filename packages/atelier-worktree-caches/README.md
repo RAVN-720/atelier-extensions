@@ -26,11 +26,11 @@ Build the bundled entry with `npm run build`. The integration tests use the Atel
 ATELIER_CORE_ROOT="$HOME/atelier" node "$HOME/atelier/node_modules/vitest/vitest.mjs" run --config packages/atelier-worktree-caches/vitest.config.mjs
 ```
 
-## 1.5.1 如何限制主機只回收快取
+## 1.6.0 如何限制主機只回收快取
 
 **要保留所有工作目錄，請先暫停回收，再設定預覽。** 以下檔案都放在主機資料目錄的 `artifact-retention/`。主機設定優先於下方的一般與提前回收規則。
 
-工作主機預設資料目錄是 `~/.atelier-worker/host-data`。若執行帳號或資料目錄有覆寫，先依執行中主機的設定確認位置。必須使用主機執行帳號。政策由外掛 1.5.1 的執行檔判讀，單看核心版本無法確認支援。
+工作主機預設資料目錄是 `~/.atelier-worker/host-data`。若執行帳號或資料目錄有覆寫，先依執行中主機的設定確認位置。必須使用主機執行帳號。政策由外掛 1.5.1 以上版本的執行檔判讀，單看核心版本無法確認支援。
 
 1. 先確認原有停用狀態。用 `worktree-caches.disabled` 暫停兩種回收，等正在執行的舊版結束。可用 `lsof worktree-caches.lock.sqlite` 在回收目錄查是否仍有使用者，切勿移除鎖檔。保留他人設定的限制。有衝突就維持暫停。
 2. 先放空白的 `worktree-caches.policy-required`，再放內容為 `preview` 的 `worktree-caches.policy`。兩者都是目前使用者擁有、權限 0600 的獨立普通檔。更新時在同目錄準備新檔再原子替換。值後可加一個換行。設定遺失但保護檔仍在、格式不明、檔案有連結或讀取失敗，兩種回收都會停用。執行中換檔也會中止該輪。
@@ -56,7 +56,17 @@ curl -fsS "$ATELIER_URL/call" -H 'content-type: application/json' -H 'x-atelier-
 
 ### 哪些項目可以回收
 
-Git 登記只有 ASCII 字母大小寫不同時，掃描器逐層核對裝置、inode 和原生實體路徑，重驗指標及反向指標。只要有一組靠此證據通過，整輪即使沒有主機設定也只處理快取。無法界定影響範圍就停止。已界定的衝突仍保護相關工作群組，只允許有明確已結束歸屬的獨立一般快取，不更新成功時間。
+#### 依任務執行時間判斷歸屬（Run-window ownership）
+
+從 1.6.0 起，未登記歸屬的工作目錄會比對這台主機的任務執行紀錄。Git 管理目錄的建立時間須落在執行期間內（前後各容許兩分鐘），且登記該工作目錄的主儲存庫必須屬於該任務的專案。同時符合多項任務時，等全部結束後才開始計算閒置時間。已有明確歸屬的目錄沿用原紀錄。家目錄和 `~/atelier-work` 同時登記同名專案時，保留家目錄的個人副本。
+
+這類推定歸屬只適用一般回收。閒置滿 24 小時可回收通過檢查的快取。整個工作目錄須閒置滿七天、Git 狀態乾淨，且連線確認遠端預設分支已包含該提交。提前回收不採用推定歸屬。要停用推定，請在主機資料目錄建立 `artifact-retention/worktree-caches.run-owners.disabled`。移除此檔即可恢復。執行途中切換會停止該輪回收。
+
+無主的同組目錄閒置滿 48 小時、Git 乾淨、無鎖、無巢狀儲存庫且無人使用時，其他成員可進行一般回收。提前回收仍會保留整組。掃描錯誤只阻擋相關群組的一般回收，無法界定範圍時保留全部。最新報告的 `ownerSource` 標示 `run-window`，`attribution` 統計符合及未符合的原因。缺少紀錄、格式錯誤或停用推定時，沿用原有歸屬。
+
+#### 限快取模式
+
+Git 登記只有 ASCII 字母大小寫不同時，掃描器逐層核對裝置、inode 和原生實體路徑，重驗指標及反向指標。只要有一組靠此證據通過，整輪即使沒有主機設定也只處理快取。無法界定影響範圍就停止。已界定的衝突仍保護相關工作群組，允許獨立且符合閒置條件的目錄回收一般快取，不更新成功時間。
 
 限快取的一般回收從最後一次完成、來源、Git 和快取活動中最晚的時間起算，至少等 24 小時。完整清單中確認無主且單獨的目錄要等 48 小時。同組必須閒置、乾淨、無鎖且沒有人使用。只處理通過內容與專案鎖檔檢查的根目錄 `node_modules`、`.venv`、`.mypy_cache` 及下列開發快取。移除後沒有備份，由專案下次安裝、建置或開發重建。
 
@@ -66,7 +76,7 @@ Git 登記只有 ASCII 字母大小寫不同時，掃描器逐層核對裝置、
 
 ## What version 1.5.0 protects
 
-Before planning or deleting a cache or a whole worktree, the runner checks other worktrees with the same job name in the same project. It matches Git registrations, submodule checkouts and the project's on-disk layouts. A peer can block deletion but cannot supply ownership. The report uses `sibling-veto` for a group with an active, locked, excluded, dirty, busy, unowned or unverifiable peer. Unrelated projects can reuse the same name.
+Before planning or deleting a cache or a whole worktree, the runner checks other worktrees with the same job name in the same project. It matches Git registrations, submodule checkouts and the project's on-disk layouts. A peer can block deletion but cannot supply ownership. The report uses `sibling-veto` for a group with an active, locked, excluded, dirty, busy, recently used or unverifiable peer. Unrelated projects can reuse the same name.
 
 The runner identifies main checkouts before walking source files. A main checkout remains protected even when it appears only in an ownership record. An external linked checkout with a missing common Git directory stays protected along with every related layout and alias. The runner can continue elsewhere only when it can verify the missing directory and bound the affected paths. Unreadable ownership or an unknown alias boundary stops all deletion. An incomplete repository list blocks early cleanup across the host. Independent ordinary cleanup can continue if the affected paths are known.
 

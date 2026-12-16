@@ -23,10 +23,18 @@ export interface WorktreeOwnersRefs {
   version: 1
   generatedAt: number
   repositories: string[]
+  runs?: {
+    complete: boolean
+    from: number | null
+    marginMs: number
+    tasks: Record<string, { state: 'active' | 'finished'; finishedAt: number | null; repositories: string[] }>
+    windows: Array<{ taskId: string; startedAt: number; endedAt: number | null }>
+  } | null
   owned: Array<{ path: string; state: 'active' | 'finished'; finishedAt: number | null; taskIds: string[] }>
 }
 
 export interface WorktreeOwnersManifest extends WorktreeOwnersRefs {
+  runsStatus?: 'ok' | 'invalid' | 'absent' | 'disabled'
   home: string
   dataDir: string
   stableCheckout: string
