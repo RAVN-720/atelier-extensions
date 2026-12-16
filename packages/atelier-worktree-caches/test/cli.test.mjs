@@ -1397,10 +1397,10 @@ function generatedTerraform(path, lockOnly = false) {
     return
   }
   file(join(path, providerFile), 'fixture provider')
+  file(join(path, 'infra/.terraform/modules/network/main.tf'), 'terraform {}\n')
   file(join(path, 'infra/.terraform/modules/modules.json'), JSON.stringify({
     Modules: [{ Key: '', Source: '', Dir: '.' }, { Key: 'network', Source: 'registry.terraform.io/example/network/cloud', Version: '1.0.0', Dir: '.terraform/modules/network' }]
   }))
-  file(join(path, 'infra/.terraform/modules/network/main.tf'), 'terraform {}\n')
 }
 
 it.each([
@@ -1498,6 +1498,10 @@ it.each([
     generatedTerraform(path)
     file(join(path, 'infra/.terraform', name))
   }, 'ignored-content']),
+  ...['main.tf', 'draft.tf'].map(name => ['Terraform module change after installation in ' + name, ({ path }) => {
+    generatedTerraform(path)
+    file(join(path, 'infra/.terraform/modules/network', name), 'locals { draft = true }')
+  }, 'ignored-content', ({ path }) => age(join(path, 'infra/.terraform/modules/network', name), 7 * 24 + 1)]),
   ['symlinked provider', ({ path }) => {
     generatedTerraform(path)
     unlinkSync(join(path, providerFile))
@@ -1525,8 +1529,9 @@ it.each([
     let fetched = false
     return { git: async (args, cwd) => { if (args[0] === 'fetch') fetched = true; return gitRun(args, cwd) }, scan: async () => ({ commands: [], openPaths: fetched ? [path] : [] }) }
   }, 'in-use']
-])('retains a worktree with a %s', async (_, setup, reason) => {
+])('retains a worktree with a %s', async (_, setup, reason, afterIdle) => {
   const fixture = pushedWorktree(), injected = setup(fixture) || {}; idle(fixture.realRepo, fixture.path)
+  afterIdle?.(fixture)
   if (reason === 'recent-activity') age(join(fixture.path, 'src/a.ts'), 100)
   const before = snapshot(join(fixture.path, 'src'))
   const report = await runReal({}, injected)

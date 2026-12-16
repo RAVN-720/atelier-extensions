@@ -1819,7 +1819,7 @@ function generatedHusky(dir, device) {
 }
 
 function terraformDownloads(cache, device) {
-  let count = 0
+  let count = 0, installed
   const modules = new Set()
   function visit(rel, depth) {
     if (++count > WORKTREE_CACHES.maxWalkEntries || depth > WORKTREE_CACHES.maxWalkDepth ||
@@ -1834,13 +1834,23 @@ function terraformDownloads(cache, device) {
     if (area !== 'providers' && area !== 'modules') return false
     if (rel === area && !realDir(stat)) return false
     if (rel === 'modules') {
-      const manifest = JSON.parse(toolText(join(path, 'modules.json'), device))
-      if (!Array.isArray(manifest.Modules)) return false
+      const manifestPath = join(path, 'modules.json')
+      installed = lstatSync(manifestPath)
+      const manifest = JSON.parse(toolText(manifestPath, device))
+      if (!Array.isArray(manifest.Modules) || Object.keys(manifest).length !== 1) return false
       for (const item of manifest.Modules) {
-        if (item.Version && item.Source && /^\.terraform\/modules\/[\w.-]+$/.test(item.Dir)) modules.add(basename(item.Dir))
+        if (Object.keys(item).some(key => !['Key', 'Source', 'Version', 'Dir'].includes(key))) return false
+        if (item.Key === '' && item.Source === '' && item.Dir === '.') continue
+        if (!/^[\w-]+$/.test(item.Key) || item.Dir !== '.terraform/modules/' + item.Key ||
+            !/^\d+\.\d+\.\d+$/.test(item.Version) || !/^[\w.-]+\/[\w-]+\/[\w-]+\/[\w-]+$/.test(item.Source)) return false
+        modules.add(item.Key)
       }
     }
-    if (area === 'modules' && name && rel !== 'modules/modules.json' && !modules.has(name)) return false
+    if (area === 'modules' && name && rel !== 'modules/modules.json') {
+      // Terraform writes the manifest after installation. Preserve later
+      // additions (including backdated copies) and edits to downloaded code.
+      if (!modules.has(name) || stat.mtimeMs > installed.mtimeMs || stat.birthtimeMs > installed.mtimeMs) return false
+    }
     if (realDir(stat)) return readdirSync(path).every(child => visit(join(rel, child), depth + 1))
     if (!regularFile(stat) || stat.nlink !== 1) return false
     if (area === 'modules') return rel === 'modules/modules.json' ||
