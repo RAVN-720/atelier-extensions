@@ -2,6 +2,7 @@
 
 const { createTriage, valid } = require('./triage.cjs')
 const { identify, createSlack } = require('./slack.cjs')
+const { createMentions } = require('./mentions.cjs')
 const { linear } = require('./linear.cjs')
 
 exports.activate = (context) => {
@@ -18,6 +19,7 @@ exports.activate = (context) => {
       .map((r) => JSON.parse(r.data))
   let closed = false,
     connection = {},
+    mentions,
     transport,
     lastError = null,
     configuring = false
@@ -31,13 +33,28 @@ exports.activate = (context) => {
     alive,
   })
   function start() {
+    mentions?.stop()
+    mentions = null
     transport?.stop()
     transport = null
-    const enabled = routes().filter((r) => r.enabled)
-    if (!enabled.length || !connection.teamId || closed) return
+    const direct = routes().find((r) => r.channel === '*' && r.enabled)
+    const enabled = routes().filter((r) => r.enabled && r.channel !== '*')
+    if (direct && connection.teamId && !closed) {
+      mentions = createMentions({
+        ...connection,
+        db,
+        since: direct.autoSince,
+        onMessage: (m) => {
+          if (!closed) queue.ingest(m)
+        },
+      })
+      mentions.start()
+    }
+    if ((!enabled.length && !direct) || !connection.teamId || closed) return
     transport = createSlack({
       ...connection,
       db,
+      mentions: !!direct,
       channels: enabled.map((r) => r.channel),
       daysByChannel: Object.fromEntries(enabled.map((r) => [r.channel, r.days])),
       onMessage: (m) => queue.ingest(m, m.manual),
@@ -65,6 +82,8 @@ exports.activate = (context) => {
   context.onDispose(() => {
     closed = true
     clearInterval(timer)
+    mentions?.stop()
+    mentions = null
     transport?.stop()
     const finish = () => {
       if (queue.busy() || configuring) setTimeout(finish, 250).unref()
@@ -105,7 +124,11 @@ exports.activate = (context) => {
       teamKey = (input.teamKey || '').trim().toUpperCase()
     const owner = input.owner || '',
       rules = input.rules || ''
-    valid(connection.teamId && typeof channel === 'string' && /^[CG][A-Z0-9]{5,24}$/.test(channel))
+    valid(
+      connection.teamId &&
+        typeof channel === 'string' &&
+        (channel === '*' || /^[CG][A-Z0-9]{5,24}$/.test(channel)),
+    )
     valid(
       Number.isInteger(days) &&
         days >= 1 &&
@@ -115,6 +138,7 @@ exports.activate = (context) => {
     )
     valid(typeof rules === 'string' && rules.length <= 4096 && (!teamKey || /^[A-Z][A-Z0-9]{0,12}$/.test(teamKey)))
     valid(!owner || (teamKey && /^[a-f0-9-]{36}$/.test(owner)))
+    if (channel === '*') valid(!teamKey && !owner && !rules && auto)
     const others = routes(),
       old = others.find((r) => r.channel === channel)
     valid(!old || old.projectId === projectId, '這個頻道已有專案紀錄，請保留原專案。')
@@ -138,7 +162,7 @@ exports.activate = (context) => {
       auto,
       enabled,
       since: old?.since ?? time - days * 86400000,
-      autoSince: time,
+      autoSince: channel === '*' && old?.enabled && enabled ? old.autoSince : time,
     }
     valid(!closed)
     if (enabled) intake.authorize(projectId, true)
@@ -172,6 +196,17 @@ exports.activate = (context) => {
       gap: false,
       retryAt: null,
     }
+    const search = mentions?.status()
+    if (search) {
+      sync.lastSync = search.lastSync
+      sync.retryAt = search.retryAt || sync.retryAt
+      sync.error =
+        search.error === 'missing_scope'
+          ? '請替 Slack 使用者權杖增加 search:read 並重新授權。'
+          : search.error || sync.error
+      sync.gap =
+        search.gap || !sync.connected ? '跨頻道搜尋受 Slack 索引及搜尋篩選限制，部分標註可能延遲或遺漏。' : false
+    }
     return {
       projects: intake.projects(),
       routes: routes().map(({ since, autoSince, ...r }) => r),
@@ -195,7 +230,7 @@ exports.activate = (context) => {
   command('sync', async ({ channel, threadTs }) => {
     valid(transport, '請先連接 Slack 並啟用頻道。')
     if (channel) await transport.syncThread(channel, threadTs)
-    else await transport.poll()
+    else await Promise.all([transport.poll(), mentions?.poll()])
     pump()
     return { ok: true }
   })

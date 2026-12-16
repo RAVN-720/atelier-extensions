@@ -31,7 +31,7 @@ function fixture() {
       db,
       intake,
       routes: () => [route],
-      identity: () => ({ teamId: 'TDEMO', url: 'https://example.slack.com' }),
+      identity: () => ({ userId: 'UTARGET', teamId: 'TDEMO', url: 'https://example.slack.com' }),
       now: () => time,
     })
   let q = open()
@@ -187,4 +187,28 @@ test('Linear reconciliation after lost response and a mirrored comment', async (
     '<@UDEMO> Export fails on <https://example.com|docs>',
     'https://example.slack.com/archives/CDEMO/p100000',
   )
+})
+test('direct mentions across conversations create link-only tasks, even acknowledgements and bot mentions', async () => {
+  const f = fixture()
+  f.route.channel = '*'
+  const dm = { channel: 'DDEMO' }
+  f.send('<@UTARGET> private info', { ...dm, ts: '80.000001' })
+  f.send('<@UTARGETX> please help', dm)
+  f.send('<@UTARGET> thanks', { ...dm, self: true })
+  f.send('please help', dm)
+  await f.tick()
+  assert.equal(f.writes.length, 0)
+  f.send('<@UTARGET> thanks', dm)
+  f.restart()
+  await f.tick()
+  f.send('<@UTARGET> thanks', dm)
+  f.send('<@UTARGET|example> private info', { ...dm, ts: '101.000001' })
+  await f.tick()
+  f.send('<@UTARGET> thanks', { channel: 'GDEMO', user: '', bot: true })
+  await f.tick()
+  assert.equal(f.writes.length, 3)
+  assert.equal(f.writes[1].taskId, 'work')
+  assert.equal(f.writes[2].taskId, null)
+  assert.ok(f.writes[0].notes.includes('/archives/DDEMO/p100000001'))
+  assert.doesNotMatch(JSON.stringify([f.read(), f.writes]), /private info|thanks/)
 })
