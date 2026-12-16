@@ -34,6 +34,7 @@ interface ChildDomain {
   pressure?: WorktreePressureSummary
   cacheOnly?: boolean
   matchedCasePairs?: number
+  attribution?: Record<string, number>
   discoveryErrors?: { name: string }[]
   deferred?: number
 }
@@ -311,7 +312,8 @@ export function createWorktreeCacheService(host: WorktreeCacheHost, script: stri
         planned: (domain.plannedCount ?? domain.planned.length) + plannedWorktrees, removedWorktrees, plannedWorktrees
       }
       if (!options.dryRun && !report.disabled && !incomplete) {
-        try { host.writePrivateJson(markerPath(), { at: Date.now(), source: options.source, freedBytes: report.freedBytes }) }
+        try { host.writePrivateJson(markerPath(), { at: Date.now(), source: options.source, freedBytes: report.freedBytes,
+          ...(domain.attribution && { attribution: domain.attribution }) }) }
         catch { logError('Could not persist the completion marker') }
       }
       const scan = causes.map(([code, n]) => `${code}=${n}`).join(',') ||
