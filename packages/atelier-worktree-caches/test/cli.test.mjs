@@ -1487,6 +1487,8 @@ it.each([
   }, 'ignored-content']),
   ['non-cache ignored .env', ({ path }) => file(join(path, '.env.local'), 'SECRET'), 'ignored-content'],
   ['modified Husky hook', ({ path }) => { generatedHooks(path); file(join(path, '.husky/_/pre-commit'), 'npm test') }, 'ignored-content'],
+  ['modified Husky helper', ({ path }) => { generatedHooks(path); file(join(path, '.husky/_/h'), 'npm test') }, 'ignored-content'],
+  ['linked Husky hook', ({ path }) => { generatedHooks(path); symlinkSync('../pre-commit', join(path, '.husky/_/pre-push')) }, 'ignored-content'],
   ['custom Husky file', ({ path }) => { generatedHooks(path); file(join(path, '.husky/_/notes')) }, 'ignored-content'],
   ['Husky hook without a declared tool', ({ path }) => generatedHooks(path, false), 'ignored-content'],
   ...[
@@ -4020,7 +4022,7 @@ it.each([[null, 30], [NOW - HOUR, 1]])('preserves completion evidence %s on a re
 })
 
 it.each(['finished', 'active', 'overlap', 'active under pressure', 'active below pressure', 'active pressure disabled',
-  'active unknown volume', 'active with recent completion', 'other project', 'outside', 'before', 'zero', 'future', 'absent',
+  'active unknown volume', 'active cache only', 'active with recent completion', 'other project', 'outside', 'before', 'zero', 'future', 'absent',
   'disabled', 'invalid', 'declared', 'early', 'dirty', 'credentials', 'personal', 'interrupted'])(
   'applies ordinary retention with %s run evidence', async kind => {
     const { path, realRepo } = mergedTree('sample', 30, [])
@@ -4032,8 +4034,12 @@ it.each(['finished', 'active', 'overlap', 'active under pressure', 'active below
     const { tasks, windows } = owners.runs
     const marker = join(data, 'artifact-retention/worktree-caches.run-owners.disabled')
     if (kind.startsWith('active') || kind === 'declared') Object.assign(tasks.first, { state: 'active', finishedAt: null })
+    if (kind === 'active cache only') developmentPolicy()
     if (kind === 'active pressure disabled') file(join(data, 'artifact-retention/worktree-pressure.disabled'))
-    if (kind === 'active with recent completion') tasks.first.finishedAt = NOW - HOUR
+    if (kind === 'active with recent completion') {
+      tasks.recent = { ...tasks.first, state: 'finished', finishedAt: NOW - HOUR }
+      windows.push({ ...windows[0], taskId: 'recent' })
+    }
     if (kind === 'overlap' || kind === 'active under pressure') {
       tasks.second = { ...tasks.first, state: 'active', finishedAt: null }
       windows.push({ ...windows[0] }, { taskId: 'second', startedAt: born, endedAt: null })
@@ -4054,7 +4060,7 @@ it.each(['finished', 'active', 'overlap', 'active under pressure', 'active below
     const injected = {}
     if (['active', 'overlap', 'active below pressure'].includes(kind)) injected.statfs = () => volume(50)
     if (kind === 'active under pressure') injected.statfs = () => volume(5)
-    if (kind === 'active unknown volume') injected.statfs = () => ({})
+    if (kind === 'active unknown volume') injected.statfs = () => ({ bavail: 1, bsize: 4096 })
     if (kind === 'zero' || kind === 'future') injected.adminBirth = () => kind === 'zero' ? 0n : BigInt(NOW + 1)
     if (kind === 'interrupted') injected.scan = async () => { file(marker, ''); return { openPaths: [], commands: [] } }
     const report = await pressureRun(false, injected)
