@@ -393,8 +393,12 @@ function runAttribution(manifest, deps, locate) {
     let born
     try { born = Number(deps.adminBirth(entry.meta.admin)) } catch { /* unavailable */ }
     const now = deps.now()
-    if (!Number.isFinite(born) || born <= 0 || born > now) { counters.noBirthTime++; return }
-    if (!runs.complete && born < runs.from) { counters.beforeFrom++; return }
+    const unknown = !Number.isFinite(born) || born <= 0 || born > now
+    // An omitted co-owner can still be active. Do not fall back to the
+    // 48-hour unowned policy or let this member release a sibling.
+    entry.incompleteHistory = !runs.complete && (unknown || born < runs.from)
+    if (unknown) { counters.noBirthTime++; return }
+    if (entry.incompleteHistory) { counters.beforeFrom++; return }
     const ids = new Set()
     let inWindow = false
     for (const { taskId, startedAt, endedAt } of runs.windows) {
@@ -801,9 +805,9 @@ function bindPeers(manifest, candidates, repos, main, failedRoots, unresolved, r
     entry.groups = matches
     entry.group = [...matches].sort((a, b) => a.id.localeCompare(b.id))[0]
     entry.failed = [...failed].some(root => affected(entry, root))
-    entry.protectedDescendant = exclusions.some(root => protectedInside(root, entry.path))
+    // Both cache pruning and checkout removal can erase an excluded child.
     entry.excluded = entry.path === '/' || entry.key === homeIdentity || main.has(entry.key) ||
-      exclusions.some(root => [...entry.aliases].some(path => protectedInside(path, root)))
+      [...entry.aliases].some(path => exclusions.some(root => protectedInside(path, root) || protectedInside(root, path)))
     for (const g of matches) {
       if (matches.size > 1 || entry.conflict || entry.registrations.size > 1) g.unsafe = 'conflicting-registration'
       g.members.push(entry)
@@ -856,7 +860,7 @@ function bindPeers(manifest, candidates, repos, main, failedRoots, unresolved, r
         g.members.some(m => [...m.aliases].some(path => protectedInside(path, p.root) || protectedInside(path, root + '-worktrees')) ||
           [...m.registrations.keys()].some(repo => repo !== p.root)))) g.unsafe ||= 'discovery-failed'
     if (g.members.some(m => m.failed || m.excluded || m.locked)) g.unsafe ||= 'protected'
-    if (g.members.some(m => m.owners.some(o => o.state === 'active'))) g.unsafe ||= 'ownership'
+    if (g.members.some(m => m.incompleteHistory || m.owners.some(o => o.state === 'active'))) g.unsafe ||= 'ownership'
   }
   // Propagate vetoes over every shared identity, independent of list order.
   const pending = [...groups.values()].filter(g => g.unsafe)
@@ -875,11 +879,19 @@ function bindPeers(manifest, candidates, repos, main, failedRoots, unresolved, r
 function excludedPaths(manifest) {
   // A project migrated to the worker workspace can retain an independent
   // personal checkout in the home directory. Protect its entire local layout.
-  const workerNames = new Set(manifest.repositories.filter(path => dirname(path) === join(manifest.home, 'atelier-work'))
-    .map(path => protectionKey(basename(path))))
-  const personal = manifest.repositories.filter(path => dirname(path) === manifest.home && workerNames.has(protectionKey(basename(path))))
+  const workspace = join(manifest.home, 'atelier-work')
+  const personal = new Set()
+  for (const repo of manifest.repositories) {
+    // A nested repo can list a linked checkout under the personal project
+    // even when the coordinator has registered only the worker copy.
+    for (const path of [resolve(repo), canonical(repo)]) {
+      if (!protectedInside(path, workspace)) continue
+      const name = path.split(sep)[workspace.split(sep).length]
+      if (name) personal.add(join(manifest.home, name))
+    }
+  }
   return [...personal, join(manifest.home, 'atelier'), manifest.stableCheckout, manifest.dataDir, join(manifest.home, 'Documents/Codex'),
-    join(manifest.home, 'Library'), ...(manifest.extraExcludedRoots ?? [])].map(canonical)
+    join(manifest.home, 'Library'), ...(manifest.extraExcludedRoots ?? [])].flatMap(path => [resolve(path), canonical(path)])
 }
 
 function membershipIntact(group) {
@@ -1255,7 +1267,7 @@ const compilers = ['client-production', 'server-production', 'edge-server-produc
 
 function directLink(entry) {
   const [[repo, , paths] = []] = entry.registration
-  return !entry.protectedDescendant && entry.meta?.kind === 'linked' && entry.registration.length === 1 && paths.length === 1 && paths[0] === entry.path &&
+  return !entry.excluded && entry.meta?.kind === 'linked' && entry.registration.length === 1 && paths.length === 1 && paths[0] === entry.path &&
     entry.aliases.size === 1 && dirname(entry.path) === join(repo, '.worktrees') && directoryKey(dirname(entry.path)) &&
     entry.owners.length > 0 && entry.owners.every(owner => owner.source !== 'run-window' && owner.state === 'finished' && owner.path === entry.path) &&
     metadataLine(join(entry.meta.admin, 'HEAD')).value.startsWith('ref: refs/heads/')
@@ -1409,7 +1421,7 @@ function verifiedCacheTargets(entry, targets, record, result, queue) {
   record.removal = 'cache-only'
   record.reason = 'no-verified-cache'
   const stamp = adminState(entry)
-  if (!stamp || entry.protectedDescendant) { record.reason = 'unsafe-git'; return }
+  if (!stamp || entry.excluded) { record.reason = 'unsafe-git'; return }
   const project = projectEvidence(entry.path)
   for (const target of targets) {
     const development = target === join(entry.path, '.next')
@@ -2088,6 +2100,7 @@ export async function pruneWorktreeCaches(options, injected = {}) {
       if (owning.some(owner => owner.source === 'run-window')) record.ownerSource = 'run-window'
       result.worktrees.push(record)
       if (entry.excluded) { record.reason = 'excluded'; continue }
+      if (entry.incompleteHistory) { record.reason = 'incomplete-history'; continue }
       if (record.owner === 'active') { record.reason = 'task-active'; continue }
       if (entry.locked) { record.reason = 'git-locked'; continue }
       if (entry.failed) { record.reason = 'git-check-failed'; continue }

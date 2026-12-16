@@ -75,10 +75,10 @@ function compilerFiles(path, name, payload) {
   return target
 }
 
-function mergedTree(name = 'example', hours = 13, compilers = ['client-production']) {
-  const realRepo = join(home, 'storefront'), remote = join(root, 'storefront.git'), path = join(realRepo, '.worktrees', name)
+function mergedTree(name = 'example', hours = 13, compilers = ['client-production'], realRepo = join(home, 'storefront')) {
+  const remote = join(root, 'storefront.git'), path = join(home, 'storefront', '.worktrees', name)
   if (!existsSync(realRepo)) {
-    mkdirSync(realRepo)
+    mkdirSync(realRepo, { recursive: true })
     sh(realRepo, 'init', '-q', '-b', 'main')
     sh(realRepo, 'init', '-q', '--bare', '-b', 'main', remote)
     sh(realRepo, 'remote', 'add', 'origin', remote)
@@ -1998,7 +1998,7 @@ function supplyGroup(hours, mixed = false, classic = false, restricted = false) 
   return { project, modules, trees, caches, sentinel, independent: join(independent, 'node_modules') }
 }
 
-it.each(['active backend', 'worker layout', 'active last', 'active frontend', 'active co-owner', 'missing descendant', 'unicode', 'unowned', 'unowned early', 'unowned nested', 'dirty last',
+it.each(['active backend', 'worker layout', 'active last', 'active frontend', 'active co-owner', 'missing descendant', 'unicode', 'truncated history', 'unowned', 'unowned early', 'unowned nested', 'dirty last',
   'busy last', 'locked last', 'excluded', 'broken sibling', 'unresolved', 'missing alias', 'early missing alias', 'unknown registration', 'duplicate registration', 'external first', 'external last', 'failed fetch', 'group budget',
   'reopened peer', 'recent peer', 'fresh cache', 'unknown cache time', 'added sibling'].flatMap(kind => {
     const early = ['unowned early', 'early missing alias', 'reopened peer', 'recent peer', 'added sibling'].includes(kind)
@@ -2036,6 +2036,11 @@ it.each(['active backend', 'worker layout', 'active last', 'active frontend', 'a
   }
   if (kind === 'unknown registration') owners.repositories.pop()
   if (['unowned', 'unowned early', 'unowned nested', 'dirty last', 'busy last', 'locked last'].includes(kind)) owners.owned.pop()
+  if (kind === 'truncated history') {
+    owners.owned.pop()
+    const born = runWindows(last, modules[2], hours)
+    Object.assign(owners.runs, { complete: false, from: born + 1 })
+  }
   if (kind === 'unowned') age(last, 47)
   // Leave the old peer without an ordinary target so only the early pass is tested.
   if (kind === 'unowned early') { rmSync(caches.pop(), { recursive: true }); age(last, 48); age(adminOf(last), 48) }
@@ -3524,7 +3529,7 @@ it.each(['finished', 'active', 'overlap', 'other project', 'outside', 'before', 
     if (counter) expect(domain(report).attribution[counter]).toBe(1)
     if (['disabled', 'absent', 'invalid'].includes(kind)) expect(domain(report).runsStatus).toBe(kind)
     if (counter || ['disabled', 'absent', 'invalid'].includes(kind)) {
-      expect(record).toMatchObject({ owner: 'unowned', decision: 'kept', reason: 'recent-activity' })
+      expect(record).toMatchObject({ owner: 'unowned', decision: 'kept', reason: kind === 'before' ? 'incomplete-history' : 'recent-activity' })
     } else if (kind === 'declared') {
       expect(record.taskIds).toEqual(['sample'])
       expect(record.ownerSource).toBeUndefined()
@@ -3555,7 +3560,39 @@ it.each(['finished', 'active', 'overlap', 'other project', 'outside', 'before', 
     }
   })
 
-it.each(['merged', 'too young', 'offline', 'unmerged', 'local', 'detached'])(
+it.each([
+  ['omitted co-owner', 30], ['omitted co-owner', 192], ['unknown birth', 192],
+  ['excluded cache', 30], ['excluded cache', 192], ['excluded source', 192],
+  ['personal', 30], ['personal', 192], ['nested worker repo', 192]
+])('keeps a merged checkout and its cache for %s at %ih in preview and on disk', async (kind, hours) => {
+  const worker = join(home, 'atelier-work/Storefront')
+  const repoPath = kind === 'personal' ? worker : kind === 'nested worker repo' ? join(worker, 'web') : undefined
+  const { path, realRepo } = mergedTree('protected', hours, [], repoPath)
+  owners.owned = []
+  const cache = join(path, 'node_modules')
+  file(join(cache, 'pkg/index.js'))
+  age(path, hours); age(adminOf(path), hours)
+  const born = runWindows(path, realRepo, hours)
+  const truncated = kind === 'omitted co-owner' || kind === 'unknown birth'
+  if (truncated) Object.assign(owners.runs, { complete: false, from: born + 1 })
+  if (kind === 'excluded cache') owners.extraExcludedRoots = [cache]
+  if (kind === 'excluded source') owners.extraExcludedRoots = [join(path, 'src')]
+  const injected = kind === 'unknown birth' ? { adminBirth: () => 0n } : {}
+  const before = snapshot(path)
+  for (const dryRun of [true, false]) {
+    const report = await runReal({ dryRun }, injected)
+    expect(recordFor(report, path)).toMatchObject({ owner: truncated ? 'unowned' : 'finished',
+      decision: 'kept', reason: truncated ? 'incomplete-history' : 'excluded' })
+    expect(domain(report).planned).toEqual([])
+    expect(deleted(report)).toEqual([])
+    expect(removal(report).planned).toEqual([])
+    expect(removal(report).deleted).toEqual([])
+    expect(snapshot(path)).toEqual(before)
+    expect(sh(realRepo, 'worktree', 'list', '--porcelain')).toContain('worktree ' + path + '\n')
+  }
+})
+
+it.each(['merged', 'covered cutoff', 'too young', 'offline', 'unmerged', 'local', 'detached'])(
   'requires seven idle days and a live merge for a %s inferred checkout', async kind => {
     const { path } = mergedTree('example', 192, [])
     owners.owned = []
@@ -3565,9 +3602,10 @@ it.each(['merged', 'too young', 'offline', 'unmerged', 'local', 'detached'])(
       if (kind === 'unmerged') sh(path, 'push', '-q', 'origin', 'HEAD:topic')
     }
     idle(path, adminOf(path))
-    runWindows(path, '~/storefront', kind === 'too young' ? 167 : 168)
+    const born = runWindows(path, '~/storefront', kind === 'too young' ? 167 : 168)
+    if (kind === 'covered cutoff') Object.assign(owners.runs, { complete: false, from: born })
     const report = await runReal({}, kind === 'offline' ? { git: unreachable } : {})
-    const removed = ['merged', 'detached'].includes(kind)
+    const removed = ['merged', 'detached', 'covered cutoff'].includes(kind)
     expect(recordFor(report, path).ownerSource).toBe('run-window')
     expect(removal(report).deleted.map(entry => entry.name)).toEqual(removed ? [path] : [])
     expect(existsSync(path)).toBe(!removed)
