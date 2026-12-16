@@ -1,6 +1,6 @@
 {
   "name": "atelier-timebox",
-  "version": "1.2.4",
+  "version": "1.2.5",
   "description": "Timebox planning, scheduling, day plans and calendar synchronization for Atelier.",
   "main": "./index.cjs",
   "engines": {
@@ -35,8 +35,7 @@
           "timebox.googleAuthFinish",
           "timebox.scheduleRules",
           "timebox.saveScheduleRule",
-          "timebox.removeScheduleRule",
-          "routine.today"
+          "timebox.removeScheduleRule"
         ],
         "externalUrls": [
           "https://accounts.google.com/o/oauth2/v2/auth"

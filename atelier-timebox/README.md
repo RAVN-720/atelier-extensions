@@ -28,14 +28,11 @@ request a replan using `params.replan`, a JSON intent with a unique `id` and
 `kind` of `openReport`, `report` (with `text`), or `extend` (with
 `blockId` and `minutes`). Each intent is handled once in the panel's session.
 
-When the Routines extension is enabled, the host sets `params.routines =
-"true"`. The panel can then read `routine.today` and emits `openRoutine`
-with `{routineId, date, today, at}`. The host owns routine navigation, desktop
-panel closing, and opens the declared authorization endpoint through the view bridge.
+The host owns desktop panel closing and opens the declared authorization endpoint through the view bridge.
 
 The host supplies its own Drizzle query builder, Timebox table handles and
 operators. It also supplies read-only planning observations, task completion,
-model decisions, routine projections, calendar sources and the event bus.
+model decisions, calendar sources and the event bus.
 The extension's additive migration runs in a host transaction on first use.
 Removing it leaves the stored plans, settings, proposals and calendar links
 available for the next time it is enabled. Google authorization and calendar
@@ -57,8 +54,7 @@ directory:
 npm exec -- vite --config view/test/vite.config.mjs --host 127.0.0.1
 ```
 
-Open `/view/test/timebox-phone.html?timebox=focus&routine=progress&frame=390x844`
+Open `/view/test/timebox-phone.html?timebox=focus&frame=390x844`
 on the dev server. The fixture uses the standalone view and sample day. Use
 `theme=dark` for the dark preview or `mode=desktop&google=needs_reauth` to
-inspect the desktop calendar. `window.__atelierTimebox` and
-`window.__atelierRoutine` switch scenarios in the preview frame.
+inspect the desktop calendar. `window.__atelierTimebox` switches scenarios in the preview frame.

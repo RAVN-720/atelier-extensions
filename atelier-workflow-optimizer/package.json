@@ -1,7 +1,7 @@
 {
   "name": "atelier-workflow-optimizer",
   "displayName": "Workflow Optimizer",
-  "version": "1.1.4",
+  "version": "1.1.5",
   "description": "Propose workflow prompt changes from held edits and AI model answers",
   "type": "commonjs",
   "main": "./index.cjs",
