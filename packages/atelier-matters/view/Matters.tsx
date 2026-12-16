@@ -45,12 +45,16 @@ function Matters({ view, state }: { view: ViewBridge; state: ViewState }) {
     onSeen={listMode ? refreshAfterWrite : undefined} onBack={() => listMode ? view.emit('select', null) : view.emit('back')}/>
   if (!listMode) return null
   const rows = (matters ?? []).filter(matter => matter.status === status)
-  const closedCount = (matters ?? []).filter(matter => matter.status === 'closed').length
+  const closedCount = matters?.filter(matter => matter.status === 'closed').length
   return <section className="mobile-stack matters" aria-label="臨時事項" aria-busy={!matters && !error}>
     <PageHeader className="matters-head">
-      <div className="matters-segment" role="group" aria-label="臨時事項狀態">
-        <Button type="button" aria-pressed={status === 'active'} onClick={() => setStatus('active')}>進行中</Button>
-        <Button type="button" aria-pressed={status === 'closed'} onClick={() => setStatus('closed')}>已結束{closedCount ? ` ${closedCount}` : ''}</Button>
+      <div className="matters-segment" role="group" aria-label="臨時事項狀態" data-part="list-modes">
+        <Pressable aria-pressed={status === 'active'} onClick={() => setStatus('active')}>
+          進行中 {matters && <span>{matters.length - (closedCount ?? 0)}</span>}
+        </Pressable>
+        <Pressable aria-pressed={status === 'closed'} onClick={() => setStatus('closed')}>
+          已結束 {closedCount != null && <span>{closedCount}</span>}
+        </Pressable>
       </div>
     </PageHeader>
     {!matters && error && <p className="mobile-error" role="alert">讀不到臨時事項：{error}</p>}

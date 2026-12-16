@@ -50,8 +50,7 @@ export interface FocusCandidate {
   estimateNote: string | null
 }
 
-/** `routine`: an occurrence of one of the user's routines (docs/routines.md); fixed like a meeting, opens the routine checklist. */
-export type DayBlockKind = 'focus' | 'fragment' | 'meeting' | 'break' | 'free' | 'routine'
+export type DayBlockKind = 'focus' | 'fragment' | 'meeting' | 'break' | 'free'
 
 export type DayBlockStatus = 'upcoming' | 'current' | 'done' | 'past'
 
@@ -90,9 +89,6 @@ export interface DayBlock {
   /** An occurrence of a repeating series, with its rule for display (「每週一」). */
   seriesId?: string | null
   repeat?: RepeatRule | null
-  /** `routine` blocks: the routine and that day's progress. */
-  routineId?: string
-  routineProgress?: { done: number; total: number; currentStepTitle: string | null; finished: boolean }
 }
 
 export interface MovedItem {

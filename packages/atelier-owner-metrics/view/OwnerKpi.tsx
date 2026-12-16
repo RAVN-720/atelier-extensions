@@ -1,8 +1,8 @@
-import { Button } from '../../../view-ui/Controls'
+import { Button, Pressable } from '../../../view-ui/Controls'
 import { Drawer } from '../../../view-ui/Overlay'
 import { EmptyState, List, ListItem, PageHeader } from '../../../view-ui/Layout'
 import { useEffect, useRef, useState } from 'react'
-import { ArrowLeft, X } from 'lucide-react'
+import { ArrowDown, ArrowLeft, ArrowUp, ChevronDown, ChevronRight, X } from 'lucide-react'
 import { LoadingSkeleton } from './LoadingSkeleton'
 import type { OwnerScoreboard } from '@atelier-shared/contracts/atelier-owner'
 import type { OwnerSummary } from '@atelier-shared/contracts/owners'
@@ -45,31 +45,42 @@ export function OwnerKpi({ client, owner, variant, onClose }: {
     <div className="owner-kpi-body" aria-busy={!series}>
       {!series && (error ? <p role="alert" className="mobile-error">{error}</p> : <LoadingSkeleton label="KPI 趨勢"/>)}
       {series && !series.length && <EmptyState className="empty owner-chat-empty">{owner.name} 還沒有指標。</EmptyState>}
-      {series && series.length > 0 && <List className="owner-kpi-list" aria-label="KPI">{series.map(item => <KpiCard key={item.id} series={item}/>)}</List>}
+      {series && series.length > 0 && <List className="owner-kpi-list" aria-label="KPI">{series.map((item, index) => <KpiCard key={item.id} series={item} initiallyOpen={index === 0}/>)}</List>}
       {atelier && board.value?.kpi && <AtelierNotes board={board.value}/>}
     </div>
   </Drawer>
 }
 
-function KpiCard({ series }: { series: KpiSeries }) {
+function KpiCard({ series, initiallyOpen }: { series: KpiSeries; initiallyOpen: boolean }) {
+  const [open, setOpen] = useState(initiallyOpen)
   const known = series.points.filter(point => point.value !== null).length
   const { latest } = series
   const today = series.points.at(-1)?.date
+  const Direction = series.direction === 'up' ? ArrowUp : ArrowDown
+  const Chevron = open ? ChevronDown : ChevronRight
   return <ListItem className="owner-kpi-card" aria-label={series.label}>
-    <PageHeader>
-      <h3>{series.label}</h3>
+    <h3><Pressable className="owner-kpi-summary" aria-expanded={open} onClick={() => setOpen(value => !value)}>
+      <Chevron size={14} aria-hidden="true"/>
+      <span>{series.label}</span>
       {latest ? <strong>{formatKpi(latest.value)}{series.unit && <small>{series.unit}</small>}{latest.date !== today && <small>{shortDate(latest.date)}</small>}</strong> : <strong data-state="empty">尚無資料</strong>}
-    </PageHeader>
-    <p className="owner-kpi-meta">
-      <span>{series.direction === 'up' ? '越高越好' : '越低越好'}</span>
+    </Pressable></h3>
+    <div className="owner-kpi-meta">
+      <span><Direction size={13} aria-hidden="true"/>{series.direction === 'up' ? '越高越好' : '越低越好'}</span>
       {series.weeks && <span>近 7 天滾動</span>}
-      {series.weeks?.map(week => <span key={week.label}>{week.label} {week.value === null ? '—' : formatKpi(week.value)}</span>)}
       {series.target !== null && <span>目標 {formatKpi(series.target)}</span>}
       {!series.weeks && <span>{known ? `${KPI_DAYS} 天內 ${known} 天有資料` : `${KPI_DAYS} 天內沒有資料`}</span>}
-      {series.error && <span data-state="failed" title={series.error}>最近一次量測失敗</span>}
-    </p>
-    {known > 0 && <KpiChart series={series}/>}
-    {series.breakdown?.map(line => <p key={line} className="owner-kpi-breakdown">{line}</p>)}
+    </div>
+    {series.error && <p className="owner-kpi-note" data-state="failed" role="alert">最近一次量測失敗：{series.error}</p>}
+    {open && <>
+      {known > 0 && <KpiChart series={series}/>}
+      {series.weeks && <dl className="owner-kpi-weeks">{series.weeks.map(week =>
+        <div key={week.label}><dt>{week.label}</dt><dd>{week.value === null ? '—' : formatKpi(week.value)}</dd></div>
+      )}</dl>}
+      {series.leadTimeBuckets && <dl className="owner-kpi-buckets">{series.leadTimeBuckets.map(bucket =>
+        <div key={bucket.label}><dt>{bucket.label}</dt><dd>{bucket.value}</dd></div>
+      )}</dl>}
+      {series.breakdown?.map(line => <p key={line} className="owner-kpi-breakdown">{line}</p>)}
+    </>}
   </ListItem>
 }
 
@@ -89,7 +100,7 @@ function KpiChart({ series }: { series: KpiSeries }) {
   useEffect(() => {
     const element = svg.current
     if (!element || typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(entries => { const measured = entries[0]?.contentRect.width; if (measured > 0) setWidth(Math.max(200, measured)) })
+    const observer = new ResizeObserver(entries => { const measured = entries[0]?.contentRect.width; if (measured > 0) setWidth(measured) })
     observer.observe(element)
     return () => observer.disconnect()
   }, [])
@@ -109,7 +120,7 @@ function KpiChart({ series }: { series: KpiSeries }) {
     {[0, middle, last].map(index => <text key={index} className="owner-kpi-date" x={x(index)} y={HEIGHT - 4} textAnchor={index === 0 ? 'start' : index === last ? 'end' : 'middle'}>{shortDate(series.points[index].date)}</text>)}
     {segments.filter(segment => segment.length).map((segment, index) => <g key={index}>
       {segment.length > 1 && <polyline className="owner-kpi-line" points={segment.map(point => `${x(point.index)},${y(point.value)}`).join(' ')}/>}
-      {segment.map(point => <circle key={point.index} className="owner-kpi-point" cx={x(point.index)} cy={y(point.value)} r={point.index === last ? 3.5 : 2.5}/>)}
+      {segment.filter(point => segment.length === 1 || point.index === last).map(point => <circle key={point.index} className="owner-kpi-point" cx={x(point.index)} cy={y(point.value)} r={point.index === last ? 3.5 : 2.5}/>)}
     </g>)}
   </svg>
 }

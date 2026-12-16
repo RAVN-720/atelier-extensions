@@ -1,12 +1,11 @@
 import type { ViewBridge, ViewState } from '../bridge'
 import { createTimeboxMock, type TimeboxScenario } from '../client/timebox-mock'
-import type { RoutineScenario } from './routine/routine-mock'
 import type { WorkspaceClient } from '../client/transport'
 
-/** A workspace client whose `timebox.*` procedures answer from the canvas sample day (11/9 週一); with `routines`, `routine.*` too.
+/** A workspace client whose `timebox.*` procedures answer from the canvas sample day (11/9 週一).
  * `calls` records every request; `fail` makes the next reads of a path reject; `change()` is a workspace change event. */
-export function timeboxTestClient(scenario: TimeboxScenario = 'focus', realNow?: () => number, options: { routines?: RoutineScenario | true } = {}) {
-  const mock = createTimeboxMock({ scenario, realNow, routines: options.routines })
+export function timeboxTestClient(scenario: TimeboxScenario = 'focus', realNow?: () => number) {
+  const mock = createTimeboxMock({ scenario, realNow })
   const listeners = new Set<() => void>()
   const calls: Array<{ path: string; input: unknown; requestId?: string }> = []
   const failing = new Map<string, string>()

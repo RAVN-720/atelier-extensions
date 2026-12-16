@@ -193,9 +193,6 @@ html[data-ui-style] .tbh-report-field .atelier-control, .tbh-report-field .ateli
 .tbh-panel-report:hover { background: var(--surface-hover); }
 .tbh-panel-screen { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 12px 16px 16px; }
 .tbh-panel-screen > .tb-screen { min-height: 100%; }
-/* A routine's checklist, training and done screen bring their own header, padding and sticky footer. */
-.tbh-panel-screen[data-routine] { padding: 0; }
-.tbh-routine-now { flex: none; padding: 12px 12px 0; }
 .tbh-waiting-head { justify-content: space-between; font-size: var(--text-md); }
 .tbh-waiting { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
 .tbh-waiting > .tb-error { align-self: stretch; margin: 0; }

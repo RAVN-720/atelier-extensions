@@ -58,21 +58,16 @@ export interface StoredSeries extends SeriesFields {
 
 type SeriesRow = typeof tables.timeboxSeries.$inferSelect
 
-export function createTimeboxStore(host: Pick<TimeboxHost, 'storage' | 'routineBlocksOn'>) {
+export function createTimeboxStore(host: Pick<TimeboxHost, 'storage'>) {
   const { database: getDb, operators, tables } = host.storage
   const { and, asc, desc, eq, isNull, ne } = operators
   const {
     timeboxActuals, timeboxBlocks, timeboxClassCache, timeboxClassOverrides, timeboxDays,
     timeboxFocusItems, timeboxProposals, timeboxScheduleRules, timeboxSeries, timeboxSettings
   } = tables
-  const withRoutineBlocks = (date: string, blocks: readonly PlanBlock[]): PlanBlock[] => {
-    const present = new Set(blocks.map(block => block.id))
-    return [...blocks, ...host.routineBlocksOn(date).filter(block => !present.has(block.id))].sort((a, b) => a.start - b.start || a.end - b.end)
-  }
 
   /**
    * DB-only timebox persistence and projection. Nothing here broadcasts, calls a model or touches a calendar.
-   * Routine blocks are derived from routines on every read and never written (docs/routines.md).
    */
 
   // One settings row is shared across dates.
@@ -137,9 +132,10 @@ export function createTimeboxStore(host: Pick<TimeboxHost, 'storage' | 'routineB
     const db = getDb()
     const day = db.select().from(timeboxDays).where(eq(timeboxDays.date, date)).get()
     if (!day) return null
+    // Older stores can retain retired block kinds. Only expose supported blocks.
     const blocks = db.select().from(timeboxBlocks).where(and(eq(timeboxBlocks.date, date), isNull(timeboxBlocks.removedAt)))
-      .orderBy(asc(timeboxBlocks.start), asc(timeboxBlocks.end)).all().map(toPlanBlock).filter(block => block.kind !== 'routine')
-    return { date, workStart: day.workStart, workEnd: day.workEnd, revision: day.revision, movedToTomorrow: day.movedToTomorrow ?? [], calendarSource: day.calendarSource, blocks: withRoutineBlocks(date, blocks), updatedAt: day.updatedAt }
+      .orderBy(asc(timeboxBlocks.start), asc(timeboxBlocks.end)).all().filter(row => timeboxBlocks.kind.enumValues.includes(row.kind)).map(toPlanBlock)
+    return { date, workStart: day.workStart, workEnd: day.workEnd, revision: day.revision, movedToTomorrow: day.movedToTomorrow ?? [], calendarSource: day.calendarSource, blocks, updatedAt: day.updatedAt }
   }
 
   /** The most recent plan before `date`, for what it moved to tomorrow. */
@@ -188,8 +184,7 @@ export function createTimeboxStore(host: Pick<TimeboxHost, 'storage' | 'routineB
       } else {
         tx.insert(timeboxDays).values({ date: input.date, workStart: input.workStart, workEnd: input.workEnd, revision, movedToTomorrow: input.movedToTomorrow, calendarSource: input.calendarSource, createdAt: now, updatedAt: now }).run()
       }
-      // Routine blocks come from the routines on read; a plan never stores them.
-      const blocks = input.blocks.filter(block => block.kind !== 'routine')
+      const blocks = input.blocks
       const keep = new Set(blocks.map(block => block.id))
       const current = tx.select({ id: timeboxBlocks.id }).from(timeboxBlocks).where(and(eq(timeboxBlocks.date, input.date), isNull(timeboxBlocks.removedAt))).all()
       for (const row of current) if (!keep.has(row.id)) tx.update(timeboxBlocks).set({ removedAt: now, updatedAt: now }).where(eq(timeboxBlocks.id, row.id)).run()
@@ -354,7 +349,6 @@ export function createTimeboxStore(host: Pick<TimeboxHost, 'storage' | 'routineB
   }
 
   return {
-    withRoutineBlocks,
     readTimeboxSettings,
     saveTimeboxSettings,
     listScheduleRules,

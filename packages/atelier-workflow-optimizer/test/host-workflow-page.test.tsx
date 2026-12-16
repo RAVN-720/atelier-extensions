@@ -189,6 +189,34 @@ it('keeps what is on screen while it refreshes and while the host is away', asyn
   expect(screen.getAllByRole('status').some(status => status.textContent === '離線')).toBe(true)
 })
 
+it('anchors the selected words in an isolated prompt and sends only that span', async () => {
+  const { calls } = setup()
+  await openSkill(/^驗證與交付/)
+  // In the sandbox the host workflow page is outside the document.
+  document.querySelector('.wfp-page')?.classList.remove('wfp-page')
+  const layer = pane().querySelector<HTMLElement>('.wfp-prompt')!
+  Object.defineProperties(layer, { offsetWidth: { value: 900 }, offsetHeight: { value: 660 } })
+  const article = mark(3).closest('.wfp-article')!
+  Object.defineProperties(article, { offsetLeft: { value: 350 }, offsetWidth: { value: 500 }, offsetTop: { value: 132 } })
+  const word = document.createTreeWalker(mark(3), NodeFilter.SHOW_TEXT).nextNode()!
+  const previous = Range.prototype.getClientRects
+  Range.prototype.getClientRects = () => [new DOMRect(380, 220, 58, 24)] as unknown as DOMRectList
+  try {
+    getSelection()!.setBaseAndExtent(word, 0, word, 2)
+    fireEvent(document, new Event('selectionchange'))
+    await waitFor(() => expect(layer.querySelector('.wfp-selection .wfp-note')).toHaveStyle({ left: '368px', top: '252px' }))
+    const ask = layer.querySelector<HTMLInputElement>('.wfp-selection input')!
+    fireEvent.change(ask, { target: { value: '只改這兩個字' } })
+    fireEvent.keyDown(ask, { key: 'Enter' })
+    await waitFor(() => expect(calls.find(call => call.path === 'workflowPrompt.decide')?.input).toMatchObject({
+      choice: { kind: 'instruct', instruction: '只改這兩個字' }, span: { quote: word.textContent!.slice(0, 2) }
+    }))
+  } finally {
+    Range.prototype.getClientRects = previous
+    getSelection()?.removeAllRanges()
+  }
+})
+
 it('opens a card for any sentence, and sends an instruction with Enter but not while composing', async () => {
   const { calls } = setup()
   await openSkill(/^驗證與交付/)
@@ -598,37 +626,48 @@ const openSources = async (item: string) => {
   await waitFor(() => expect(sourcePage().querySelector('.wfs-page')).not.toBeNull())
 }
 
+// Source prompts share the in-place contenteditable editor with the optimizer.
+const typeSource = (value: string) => {
+  const field = within(sourcePage()).getByRole('textbox')
+  expect(field).toHaveAttribute('contenteditable', 'true')
+  act(() => {
+    field.focus()
+    getSelection()!.selectAllChildren(field)
+    field.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertText', data: value, bubbles: true, cancelable: true }))
+    field.blur()
+  })
+}
+
 it('keeps a provider text with revisions, and a stale save shows the newer text instead', async () => {
   const host = sourcesHost(), { calls } = setup({ reply: host.reply })
   await openSources('OpenAI / Codex')
   expect(within(sourcePage()).getByText('Codex 全域')).toBeTruthy()
-  fireEvent.click(within(sourcePage()).getByRole('button', { name: '編輯' }))
-  fireEvent.change(within(sourcePage()).getByRole('textbox'), { target: { value: 'Codex 新版' } })
+  typeSource('Codex 新版')
   fireEvent.click(within(sourcePage()).getByRole('button', { name: '儲存' }))
-  await waitFor(() => expect(within(sourcePage()).getByText('Codex 新版')).toBeTruthy())
+  await waitFor(() => expect(within(sourcePage()).queryByRole('button', { name: '儲存' })).toBeNull())
+  expect(within(sourcePage()).getByRole('textbox')).toHaveTextContent('Codex 新版')
   expect(calls.find(call => call.path === 'instructionSources.saveProviderText')!.input).toMatchObject({ vendor: 'codex', text: 'Codex 新版', expectedRev: 2 })
   host.state.stale = true
-  fireEvent.click(within(sourcePage()).getByRole('button', { name: '編輯' }))
-  fireEvent.change(within(sourcePage()).getByRole('textbox'), { target: { value: '我的版本' } })
+  typeSource('我的版本')
   fireEvent.click(within(sourcePage()).getByRole('button', { name: '儲存' }))
   expect(await within(sourcePage()).findByRole('alert')).toBeTruthy()
-  await waitFor(() => expect(within(sourcePage()).getByRole('textbox')).toHaveValue('我的版本'))
+  await waitFor(() => expect(within(sourcePage()).getByRole('textbox')).toHaveTextContent('我的版本'))
   fireEvent.click(within(sourcePage()).getByRole('button', { name: '取消' }))
   expect(within(sourcePage()).getByText('別人的版本')).toBeTruthy()
   fireEvent.click(within(sourcePage()).getByRole('button', { name: '修訂紀錄' }))
   fireEvent.click(await within(sourcePage()).findByRole('button', { name: /第一版/ }))
-  expect(within(sourcePage()).getByRole('textbox')).toHaveValue('第一版')
+  expect(within(sourcePage()).getByRole('textbox')).toHaveTextContent('第一版')
   fireEvent.click(within(screen.getByRole('navigation', { name: '指令來源' })).getByRole('button', { name: 'Anthropic / Claude' }))
-  await waitFor(() => expect(within(sourcePage()).queryByRole('textbox')).toBeNull())
+  await waitFor(() => expect(within(sourcePage()).getByRole('textbox')).not.toHaveTextContent('第一版'))
   expect(within(sourcePage()).getByRole('heading', { name: 'Anthropic 全域指令' })).toBeTruthy()
 })
 
 it('a connection override replaces its provider text and goes back to inheriting; native loading waits for 套用', async () => {
   const host = sourcesHost(), { calls } = setup({ reply: host.reply })
   await openSources('OpenAI / Codex')
-  fireEvent.click(within(sourcePage()).getByRole('radio', { name: '使用連線專屬內容' }))
+  fireEvent.click(within(sourcePage()).getByRole('button', { name: '編輯連線覆寫' }))
   await waitFor(() => expect(sourcePage().querySelector('[data-page="override"]')).not.toBeNull())
-  fireEvent.change(within(sourcePage()).getByRole('textbox', { name: '連線專屬內容' }), { target: { value: '只給 Main' } })
+  typeSource('只給 Main')
   fireEvent.click(within(sourcePage()).getByRole('switch', { name: '自動載入' }))
   expect(calls.some(call => call.path === 'instructionSources.setNativeGlobal')).toBe(false)
   fireEvent.click(within(sourcePage()).getByRole('button', { name: '套用變更' }))
@@ -677,9 +716,9 @@ it('a reader who cannot edit prompts reads the sources and changes nothing', asy
   const host = sourcesHost()
   setup({ reply: host.reply, canEditPrompts: false })
   await openSources('OpenAI / Codex')
-  expect(within(sourcePage()).getByRole('button', { name: '編輯' })).toBeDisabled()
+  expect(within(sourcePage()).getByRole('textbox')).toHaveAttribute('contenteditable', 'false')
   expect(within(sourcePage()).getByRole('switch', { name: '自動載入' })).toBeDisabled()
-  for (const radio of within(sourcePage()).getAllByRole('radio')) expect(radio).toBeDisabled()
+  expect(within(sourcePage()).getByRole('button', { name: /這個連線的內容/ })).toBeDisabled()
 })
 
 it('a narrow page reaches the sources from the prompt and goes back one page at a time', async () => {
@@ -723,14 +762,12 @@ it('a completed save on the old provider cannot discard the new provider draft',
     return host.reply(path, input, next)
   } })
   await openSources('OpenAI / Codex')
-  fireEvent.click(within(sourcePage()).getByRole('button', { name: '編輯' }))
-  fireEvent.change(within(sourcePage()).getByRole('textbox'), { target: { value: 'Codex saved' } })
+  typeSource('Codex saved')
   fireEvent.click(within(sourcePage()).getByRole('button', { name: '儲存' }))
   fireEvent.click(within(screen.getByRole('navigation', { name: '指令來源' })).getByRole('button', { name: 'Anthropic / Claude' }))
-  fireEvent.click(within(sourcePage()).getByRole('button', { name: '編輯' }))
-  fireEvent.change(within(sourcePage()).getByRole('textbox'), { target: { value: 'Claude draft' } })
+  typeSource('Claude draft')
   await act(async () => release!())
-  expect(within(sourcePage()).getByRole('textbox')).toHaveValue('Claude draft')
+  expect(within(sourcePage()).getByRole('textbox')).toHaveTextContent('Claude draft')
   expect(host.state.providers[0].text).toBe('Codex saved')
   expect(host.state.providers[1].text).toBe('')
 })
@@ -745,7 +782,7 @@ it.each(['project', 'override'] as const)('retains unsaved %s changes after a re
   await openSources(kind === 'project' ? '專案檔案' : '連線覆寫')
   if (kind === 'project') fireEvent.click(await within(sourcePage()).findByRole('checkbox', { name: 'AGENTS.md' }))
   else {
-    fireEvent.change(within(sourcePage()).getByRole('textbox'), { target: { value: 'saved override' } })
+    typeSource('saved override')
     fireEvent.click(within(sourcePage()).getByRole('switch'))
   }
   fireEvent.click(within(sourcePage()).getByRole('button', { name: '套用變更' }))
@@ -753,7 +790,7 @@ it.each(['project', 'override'] as const)('retains unsaved %s changes after a re
   await waitFor(() => expect(within(sourcePage()).getByRole('button', { name: '套用變更' })).not.toBeDisabled())
   if (kind === 'project') expect(within(sourcePage()).getByRole('checkbox', { name: 'AGENTS.md' })).not.toBeChecked()
   else {
-    expect(within(sourcePage()).getByRole('textbox')).toHaveValue('saved override')
+    expect(within(sourcePage()).getByRole('textbox')).toHaveTextContent('saved override')
     expect(within(sourcePage()).getByRole('switch')).toHaveAttribute('aria-checked', 'false')
   }
   fail = false
@@ -771,17 +808,16 @@ it('refreshes confirmed source fields without discarding unsaved choices or sile
   await waitFor(() => expect(within(sourcePage()).getByRole('checkbox', { name: 'web/CLAUDE.md' })).not.toBeChecked())
   expect(within(sourcePage()).getByRole('checkbox', { name: 'AGENTS.md' })).not.toBeChecked()
   fireEvent.click(within(screen.getByRole('navigation', { name: '指令來源' })).getByRole('button', { name: 'OpenAI / Codex' }))
-  fireEvent.click(within(sourcePage()).getByRole('button', { name: '編輯' }))
-  fireEvent.change(within(sourcePage()).getByRole('textbox'), { target: { value: '保留我的草稿' } })
+  typeSource('保留我的草稿')
   host.state.providers[0].text = '外部新版'
   host.state.providers[0].rev += 1
   page.rerender(3)
   await waitFor(() => expect(page.calls.filter(row => row.path === 'instructionSources.overview').length).toBeGreaterThan(2))
-  expect(within(sourcePage()).getByRole('textbox')).toHaveValue('保留我的草稿')
+  expect(within(sourcePage()).getByRole('textbox')).toHaveTextContent('保留我的草稿')
   fireEvent.click(within(sourcePage()).getByRole('button', { name: '儲存' }))
   expect(await within(sourcePage()).findByRole('alert')).toBeTruthy()
   expect(page.calls.find(row => row.path === 'instructionSources.saveProviderText')!.input.expectedRev).toBe(2)
-  expect(within(sourcePage()).getByRole('textbox')).toHaveValue('保留我的草稿')
+  expect(within(sourcePage()).getByRole('textbox')).toHaveTextContent('保留我的草稿')
 })
 
 it('keeps confirmed workflow content when returning before the host responds', async () => {

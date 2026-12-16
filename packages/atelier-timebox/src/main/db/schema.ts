@@ -31,7 +31,7 @@ export const timeboxDays = sqliteTable('timebox_days', {
 export const timeboxBlocks = sqliteTable('timebox_blocks', {
   id: text('id').primaryKey(),
   date: text('date').notNull(),
-  kind: text('kind', { enum: ['focus', 'fragment', 'meeting', 'break', 'free', 'routine'] }).notNull(),
+  kind: text('kind', { enum: ['focus', 'fragment', 'meeting', 'break', 'free'] }).notNull(),
   title: text('title').notNull(),
   start: integer('start_minute').notNull(),
   end: integer('end_minute').notNull(),

@@ -1,6 +1,5 @@
 import type { and, asc, desc, eq, isNull, ne } from 'drizzle-orm'
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
-import type { PlanBlock } from '../shared/timebox-placement'
 import type { CalendarProvider, CalendarSource } from './calendar-contract'
 import type * as tables from './db/schema'
 import type { TimeboxObservations } from './timebox-observations'
@@ -26,7 +25,6 @@ export interface TimeboxHost {
   jevEnabled(): boolean
   taskPriorityRank(priority?: string | null): number
   completeTask(taskId: string): unknown
-  routineBlocksOn(date: string): PlanBlock[]
   internalCalendarSource: CalendarSource
   calendarProvider(id: string): CalendarProvider | undefined
   calendarProviderIds(): string[]

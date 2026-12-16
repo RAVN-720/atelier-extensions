@@ -104,24 +104,6 @@ function useQuery<T>(client: WorkspaceTransport | null, key: string | null, read
   return { value: snapshot.value, error, receivedAt: snapshot.receivedAt, reload: query.reload, poke: query.poke }
 }
 
-/** The same shared, per-client read for another domain's procedures (routines): one owner per key,
- * confirmed values kept through remounts and failed reads, refreshed on workspace changes. */
-export function useSharedRead<T>(client: WorkspaceTransport | null, key: string | null, read: (client: WorkspaceTransport, signal: AbortSignal) => Promise<T>, intervalMs: number) {
-  return useQuery<T>(client, key, read, intervalMs)
-}
-
-/** A shared read in use, for a write that answers with its new value; null when nothing reads `key`. */
-export function sharedRead<T>(client: WorkspaceTransport, key: string): { value(): T | undefined; set(value: T): void; poke(): void } | null {
-  const query = registries.get(client)?.get(key) as Query<T> | undefined
-  return query ? { value: () => query.getSnapshot().value, set: value => query.set(value), poke: () => query.poke() } : null
-}
-
-/** Something on `date` changed outside a timebox write (a routine's block progress): its day reads and `now` are asked again. */
-export function refreshTimeboxDate(client: WorkspaceTransport, date: string) {
-  const registry = registries.get(client)
-  for (const key of [dayKey(date), dayViewKey(date), NOW_KEY]) registry?.get(key)?.poke()
-}
-
 const dayKey = (date: string) => `timebox:day:${date}`
 const DAY_VIEW = 'timebox:dayview:'
 const dayViewKey = (date: string) => `${DAY_VIEW}${date}`

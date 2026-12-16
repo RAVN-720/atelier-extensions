@@ -88,9 +88,19 @@ body { margin: 0; font: var(--text-md)/1.5 var(--font-reading); color: var(--ink
 .btn:focus-visible, .matters-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .icon-btn { width: var(--touch-target); padding: 0; flex: none; background: transparent; }
 .icon-btn:hover { background: color-mix(in oklch, var(--ink) 4%, transparent); }
-.matters-segment { display: flex; flex-wrap: wrap; gap: 4px; }
-.matters-segment .btn { padding-inline: 12px; }
-.matters-segment .btn[aria-pressed='true'] { background: var(--accent-tint); color: var(--accent-text); }
+.matters-segment { display: inline-flex; align-items: center; gap: 12px; }
+.matters-segment > button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  padding: 0 4px; min-height: var(--touch-target); border: 0; background: transparent; color: var(--ink-2);
+  font: inherit; font-size: var(--text-sm); font-weight: 550; white-space: nowrap;
+}
+.matters-segment > button > span { font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
+.matters-segment > button[aria-pressed='true'] { color: var(--ink); box-shadow: inset 0 -2px var(--accent); }
+.matters-segment > button[aria-pressed='true'] > span { color: var(--accent-text); }
+.matters-segment > button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+@media (hover: hover) {
+  .matters-segment > button:hover { color: var(--accent-text); }
+}
 
 .section-label { margin: 0 2px; font-size: var(--text-sm); font-weight: 550; color: var(--ink-2); }
 .unread-dot { flex: none; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }

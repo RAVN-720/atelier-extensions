@@ -7,7 +7,7 @@ import { bus } from '@atelier-main/bus'
 import { initDb, getDb } from '@atelier-main/db'
 import { getBudgetSnapshot } from '@atelier-main/budget'
 import { startQuotaMonitor, QUOTA_POLL_MS } from '@atelier-main/quota-monitor'
-vi.mock('@atelier-main/budget', () => ({ getBudgetSnapshot: vi.fn(), probeExpiredAccounts: vi.fn(async () => {}) }))
+vi.mock('@atelier-main/budget', () => ({ getBudgetSnapshot: vi.fn(), consumeQuotaReset: vi.fn(), retryCodexQuotaReadings: vi.fn(async () => {}), probeExpiredAccounts: vi.fn(async () => {}) }))
 vi.mock('@atelier-main/provider-models', () => ({ refreshAccountModels: vi.fn(async () => {}) }))
 afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs() })
 it('polls and emits on the daemon bus without a renderer; restart retains deduplication', async () => {

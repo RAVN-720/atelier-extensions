@@ -40,8 +40,6 @@ type Props = {
   /** Footer line while an edge is dragged over other blocks. */
   onHint: (text: string | null) => void
   onLayoutChange?: () => void
-  /** A `routine` block opens its checklist. */
-  onOpenRoutine?: (block: DayBlock) => void
 }
 
 type Adjust = { blockId: string; edge: Edge; origin: Range; range: Range; pointerId: number | null; startY: number }
@@ -65,7 +63,7 @@ const overlaps = (a: Range, b: Range) => a.start < b.end && b.start < a.end
  * - A series occurrence asks 只有這次 / 這次和之後 / 全部 first. Clicking an own block opens its card.
  * - Blocks that overlap (past items may) sit side by side.
  */
-export function TimeboxEditAxis({ plan, minute, at, now, pastDay = false, planned = true, label, editable, preview, ghost, onCreate, onGhostLength, onResize, onRemove, onHint, onLayoutChange, onOpenRoutine }: Props) {
+export function TimeboxEditAxis({ plan, minute, at, now, pastDay = false, planned = true, label, editable, preview, ghost, onCreate, onGhostLength, onResize, onRemove, onHint, onLayoutChange }: Props) {
   const axisRef = useRef<HTMLDivElement>(null)
   const [adjust, setAdjustState] = useState<Adjust | null>(null)
   const adjustRef = useRef<Adjust | null>(null)
@@ -276,7 +274,7 @@ export function TimeboxEditAxis({ plan, minute, at, now, pastDay = false, planne
 
   return <div className="tbh-axis-edit" data-editable={editable || undefined} data-creating={create ? true : undefined}
     onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={pointerCancel}>
-    <DayAxis ref={axisRef} plan={shown} minute={minute} at={at} now={now} variant="calendar" range="day" label={label} decorate={decorate} onOpenRoutine={preview ? undefined : onOpenRoutine}>
+    <DayAxis ref={axisRef} plan={shown} minute={minute} at={at} now={now} variant="calendar" range="day" label={label} decorate={decorate}>
       {shownGhost && <div ref={ghostEl} className="tb-block tbh-ghost" data-tall aria-hidden="true"
         style={{ top: shownGhost.start - axis.start + 1, height: Math.max(20, shownGhost.minutes - 2) }}>
         <span className="tb-block-title">{shownGhost.title || '新的時間盒'}</span>

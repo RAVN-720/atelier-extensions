@@ -16,6 +16,8 @@
   --text-sm: 13px;
   --text-md: 14px;
   --text-lg: 16px;
+  --text-xl: 20px;
+  --r-card: 18px;
   --r-control: 10px;
   --r-full: 999px;
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
@@ -38,7 +40,7 @@ html { overflow-x: hidden; scrollbar-width: none; }
 html::-webkit-scrollbar { display: none; }
 body { margin: 0; font: var(--text-md)/1.5 var(--font-reading); color: var(--ink); }
 #root, #atelier-extension-view { display: flow-root; }
-.usage-analytics-panel { display: grid; gap: 16px; min-width: 0; padding: 0 2px; }
+.usage-analytics-panel { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; min-width: 0; padding: 4px 2px; }
 .usage-analytics-panel[data-theme='dark'] { color-scheme: dark; }
 .usage-analytics-panel[data-mode='mobile'] .section-label { font-size: var(--text-lg); font-weight: 600; }
 .usage-analytics-panel[data-mode='mobile'] .btn { min-height: var(--touch-target); }
@@ -65,3 +67,31 @@ body { margin: 0; font: var(--text-md)/1.5 var(--font-reading); color: var(--ink
 .analytics-account-field { min-width: 0; flex: 0 1 180px; }
 .analytics-account-field i { display: block; width: 10px; height: 10px; border-radius: var(--r-full); background: var(--acct); }
 .usage-ranking-note { margin: 0; color: var(--ink-3); }
+
+.usage-analytics-panel > section, .efficiency-report {
+  grid-template-columns: minmax(0, 1fr); gap: 16px; padding: 18px 20px;
+  background: var(--surface); border-radius: var(--r-card);
+}
+.usage-ranking-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.usage-ranking-controls .section-label {
+  display: flex; align-items: center; gap: 8px; margin: 0 auto 0 0;
+  font-size: var(--text-lg); font-weight: 600; color: var(--ink);
+}
+.usage-ranking-segment {
+  display: flex; flex-wrap: wrap; width: fit-content; max-width: 100%;
+  background: var(--canvas-deep); border-radius: var(--r-control); padding: 3px;
+}
+.usage-ranking-segment .btn {
+  min-height: 30px; padding: 4px 12px; background: transparent; font-size: var(--text-sm);
+  color: var(--ink-2); border-radius: calc(var(--r-control) - 2px); box-shadow: none;
+}
+.usage-ranking-segment .btn:hover { color: var(--ink); }
+.usage-ranking-segment .btn[aria-pressed='true'] { background: var(--surface); color: var(--accent-text); }
+@container (max-width: 515px) {
+  .usage-ranking-controls .section-label { flex-basis: 100%; }
+  .usage-ranking-controls .analytics-account-field { flex: 1 1 108px; }
+  .usage-ranking-segment .btn { padding-inline: 8px; }
+}
+@media (max-width: 480px) {
+  .usage-analytics-panel > section, .efficiency-report { padding: 14px 12px; gap: 12px; }
+}

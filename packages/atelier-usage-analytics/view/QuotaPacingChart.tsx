@@ -9,7 +9,7 @@ export interface PacingSeries {
   format: (value: number) => string
 }
 
-const HEIGHT = 92, TOP = 14, BOTTOM = 22, LEFT = 4, RIGHT = 4
+const TOP = 14, BOTTOM = 22, LEFT = 4, RIGHT = 4
 const hourLabel = new Intl.DateTimeFormat('zh-TW', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format
 const dayLabel = new Intl.DateTimeFormat('zh-TW', { month: 'numeric', day: 'numeric' }).format
 const localHour = (at: number) => new Date(at).getHours()
@@ -59,7 +59,7 @@ function segments(values: Array<number | null>): Array<Array<{ index: number; va
  * hovered hour so every chart in the view draws the same crosshair. A tap
  * keeps its hour after the finger lifts (touch fires a leave on lift).
  */
-export function QuotaPacingChart({ series, hours, reference, alarmSince, hovered, onHover, axis }: {
+export function QuotaPacingChart({ series, hours, reference, alarmSince, hovered, onHover, axis, compact = false }: {
   series: PacingSeries
   hours: QuotaPacingHour[]
   /** A dashed reference line on the same axis (the sustainable rate). */
@@ -69,6 +69,7 @@ export function QuotaPacingChart({ series, hours, reference, alarmSince, hovered
   onHover: (index: number | null) => void
   /** Draws the hour labels under this chart. */
   axis: boolean
+  compact?: boolean
 }) {
   const svg = useRef<SVGSVGElement>(null)
   const [width, setWidth] = useState(360)
@@ -77,7 +78,7 @@ export function QuotaPacingChart({ series, hours, reference, alarmSince, hovered
     if (!element || typeof ResizeObserver === 'undefined') return
     const observer = new ResizeObserver(entries => {
       const measured = entries[0]?.contentRect.width
-      if (measured > 0) setWidth(Math.max(200, measured))
+      if (measured > 0) setWidth(measured)
     })
     observer.observe(element)
     return () => observer.disconnect()
@@ -85,8 +86,8 @@ export function QuotaPacingChart({ series, hours, reference, alarmSince, hovered
   const values = hours.map(series.value)
   const references = reference ? hours.map(reference) : []
   const max = niceMax(Math.max(0, ...values.map(value => value ?? 0), ...references.map(value => value ?? 0)))
-  const height = axis ? HEIGHT : HEIGHT - BOTTOM + 6
-  const plotBottom = HEIGHT - BOTTOM
+  const plotBottom = compact ? 70 : 132
+  const height = plotBottom + (axis ? BOTTOM : 6)
   const step = (width - LEFT - RIGHT) / Math.max(1, hours.length - 1)
   const x = (index: number) => LEFT + index * step
   const y = (value: number) => TOP + (1 - value / max) * (plotBottom - TOP)
@@ -113,6 +114,6 @@ export function QuotaPacingChart({ series, hours, reference, alarmSince, hovered
       : <polyline key={index} className="quota-pacing-line" points={line(points)}/>)}
     {hovered !== null && <line className="quota-pacing-crosshair" x1={x(hovered)} x2={x(hovered)} y1={TOP} y2={plotBottom}/>}
     {hovered !== null && values[hovered] !== null && <circle className="quota-pacing-hover-dot" cx={x(hovered)} cy={y(values[hovered]!)} r={4}/>}
-    {axis && ticks.map(tick => <text key={tick.x} className="quota-pacing-tick" x={tick.x} y={HEIGHT - 6} textAnchor={tick.anchor}>{tick.label}</text>)}
+    {axis && ticks.map(tick => <text key={tick.x} className="quota-pacing-tick" x={tick.x} y={height - 6} textAnchor={tick.anchor}>{tick.label}</text>)}
   </svg>
 }

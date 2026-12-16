@@ -1,28 +1,71 @@
-.k-page { --goal:#b56b22;background:var(--canvas);color:var(--ink);height:100%;overflow:auto;font-variant-numeric:tabular-nums }
-[data-theme=dark] .k-page { --goal:#f1b470 }
-.k-toolbar,.k-entry,.k-card header,.k-stat {display:flex;gap:10px;align-items:center;flex-wrap:wrap}
-.k-toolbar {position:sticky;top:0;z-index:2;padding:12px 16px;background:var(--surface);border-bottom:1px solid var(--hairline)}
-.k-toolbar h2 {font-size:17px;margin:0 auto 0 4px}
-.k-page .btn {gap:6px}
-.k-page main {max-width:1450px;margin:auto;padding:16px}
-.k-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,430px),1fr));gap:14px}
-.k-card,.k-entry {padding:18px 20px 14px;background:var(--surface);border:1px solid var(--hairline);border-radius:var(--r-card)}
-.k-card header {justify-content:space-between}
-.k-card h3 {margin:0;font-size:15px}
-.k-target {color:var(--goal);font-size:13px;font-weight:600}
-.k-stat {margin:10px 0 4px;min-height:32px}
-.k-stat b {font-size:23px;letter-spacing:-.4px}
-.k-stat small,.k-card footer,.k-missing {color:var(--ink-3);font-size:12px;line-height:1.55}
-.k-plot {height:145px;position:relative}
-.k-plot svg {width:100%;height:112px;display:block}
-.k-months {position:absolute;inset:0;display:grid;grid-template-columns:repeat(12,1fr)}
-.k-months button {display:flex;align-items:flex-end;justify-content:center;cursor:pointer;background:transparent;color:var(--ink-3);padding:0 0 7px;border:0;border-radius:6px;font:inherit;font-size:11px}
-.k-months button[aria-pressed=true],.k-months button:hover {background:color-mix(in srgb,var(--accent) 9%,transparent);color:var(--accent-text);font-weight:600}
-.k-missing {position:absolute;top:47px;left:50%;transform:translateX(-50%);background:var(--surface);padding:0 8px}
-.k-card footer {margin-top:10px}
-.k-entry {align-items:end;margin-bottom:14px}
-.k-entry b {align-self:center}
-.k-entry label {display:grid;gap:5px;font-size:12px}
-.k-entry input {width:145px;padding:7px;border:1px solid var(--hairline);border-radius:6px;background:var(--canvas);color:inherit}
-.k-page [role=alert],.k-card [role=status] {color:var(--danger)}
-@media(max-width:520px){.k-page main{padding:8px}.k-card{padding:12px}.k-months button{font-size:10px}}
+/* Keep current values in one column and align their twelve-month scales. */
+.k-page {
+  --goal: var(--ink-3); background: var(--surface); color: var(--ink);
+  height: 100%; overflow: auto; font-variant-numeric: tabular-nums;
+  border-radius: var(--r-card); container-type: inline-size;
+}
+.k-page button { cursor: pointer; }
+.k-page button:disabled { cursor: default; }
+.k-page button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.k-toolbar, .k-stat, .k-value, .k-editor { display: flex; align-items: center; gap: 8px; }
+.k-toolbar {
+  position: sticky; top: 0; z-index: 2; padding: 10px 16px; background: var(--surface);
+  border-bottom: 1px solid var(--hairline); flex-wrap: wrap;
+}
+.k-toolbar h2 { font-size: var(--text-lg); font-weight: 600; margin: 0 auto 0 0; }
+.k-toolbar .icon-btn, .k-editor button, .k-value {
+  display: inline-flex; align-items: center; justify-content: center; flex: none;
+  border: 0; background: transparent; border-radius: var(--r-control); color: var(--ink-2);
+  width: 36px; height: 36px; font: inherit; padding: 0;
+}
+.k-toolbar .icon-btn:hover, .k-editor button:hover, .k-value:hover { background: var(--surface-hover); color: var(--accent-text); }
+.k-page main { max-width: 1150px; margin: auto; padding: 0 20px; }
+.k-card {
+  display: grid; grid-template-columns: minmax(214px, 28%) minmax(0, 1fr); gap: 18px;
+  padding: 18px 0; align-items: center;
+}
+.k-card + .k-card { border-top: 1px solid var(--hairline); }
+.k-info { display: grid; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
+.k-info h3 { margin: 0; font-size: var(--text-md); font-weight: 600; }
+.k-target { color: var(--ink-2); font-size: var(--text-sm); }
+.k-stat { min-height: 36px; flex-wrap: wrap; }
+.k-stat b { font-size: var(--text-xl); font-weight: 600; }
+.k-stat .k-value { width: auto; padding-inline: 6px; margin-inline-start: -6px; color: var(--accent-text); }
+.k-info small, .k-card footer, .k-missing { color: var(--ink-3); font-size: var(--text-xs); line-height: 1.55; }
+.k-plot { position: relative; min-width: 0; }
+.k-plot svg { width: 100%; height: 88px; display: block; margin-bottom: 24px; }
+.k-months { position: absolute; inset: 0; display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); }
+.k-months button {
+  display: flex; align-items: flex-end; justify-content: center;
+  background: transparent; color: var(--ink-3); padding: 0 0 4px; border: 0;
+  border-radius: var(--r-control); font: inherit; font-size: var(--text-xs); white-space: nowrap;
+}
+.k-months button[aria-pressed=true], .k-months button:hover { background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent-text); font-weight: 600; }
+.k-missing { position: absolute; top: 40%; left: 50%; transform: translate(-50%, -50%); background: var(--surface); padding: 0 8px; }
+.k-editor { width: 100%; flex-wrap: wrap; gap: 4px; }
+.k-editor input {
+  min-width: 72px; width: 90px; flex: 1; height: 36px; padding: 4px 8px; border: 1px solid var(--hairline);
+  border-radius: var(--r-control); background: var(--canvas); color: inherit; font: inherit; font-size: var(--text-lg);
+}
+.k-editor input[type="number"] { appearance: textfield; }
+.k-editor input::-webkit-inner-spin-button, .k-editor input::-webkit-outer-spin-button { appearance: none; margin: 0; }
+.k-editor input:focus-visible { outline: 2px solid var(--accent); }
+.k-page [role=alert], .k-card [role=status] { color: var(--danger); font-size: var(--text-sm); }
+.k-editor [role=alert] { flex-basis: 100%; }
+@container (max-width: 715px) {
+  .k-card { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .k-info { grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 8px; }
+  .k-info footer, .k-info [role=status], .k-info .k-stat:has(.k-editor) { grid-column: 1 / -1; }
+  .k-stat { justify-content: end; }
+  .k-page main { padding-inline: 14px; }
+  .k-toolbar { padding-inline: 8px; }
+}
+@container (max-width: 420px) {
+  .k-months button:nth-child(even):not(:last-child) span { display: none; }
+  .k-info { grid-template-columns: minmax(0, 1fr); }
+  .k-stat { justify-content: start; }
+}
+@media (pointer: coarse) {
+  .k-editor input { height: 48px; }
+  .k-page :is(.icon-btn, .k-editor button, .k-value) { min-height: 44px; min-width: 44px; }
+}

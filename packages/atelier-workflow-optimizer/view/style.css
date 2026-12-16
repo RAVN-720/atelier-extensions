@@ -1,1 +1,51 @@
-.wfp{position:relative;min-height:680px;inset:auto;overflow:visible;color:var(--ink);font-family:var(--font)}.wfp-prompt{position:relative;min-height:inherit}body{color:var(--ink);font-family:var(--font)}button,textarea,input{font:inherit}.wfp[data-device=phone]{min-height:680px}.wfp-phone-sheet{position:fixed}
+body { color: var(--ink); font-family: var(--font); }
+button, textarea, input { font: inherit; }
+
+/* Legacy hosts measure the content. Fitted frames provide the actual viewport. */
+#root .wfp { position: relative; inset: auto; height: 680px; color: var(--ink); font-family: var(--font); }
+#root .wfp[data-fitted] { height: 100dvh; }
+#root .wfp-prompt { position: relative; height: 100%; }
+#root .wfp-edit { display: flex; align-items: center; justify-content: center; gap: 6px; width: 78px; font-size: var(--text-md); }
+#root .wfp-editor { mask: none; scroll-padding: 16px; background: color-mix(in srgb, var(--ui-plate) 25%, transparent); }
+
+#root [data-device=desktop] .wfp-prompt {
+  --start: 384px;
+  --ui-reading: min(680px, calc(100% - var(--start) - 32px));
+  --end: calc(100% - var(--start) - var(--ui-reading));
+}
+#root [data-device=desktop][data-kind=workflow] .wfp-prompt { --start: 320px; }
+#root [data-device=desktop] :is(.wfp-article, .wfp-compose) { left: var(--start); width: var(--ui-reading); }
+#root [data-device=desktop] .wfp-editor { left: calc(var(--start) - 14px); width: calc(var(--ui-reading) + 14px); }
+#root [data-device=desktop] .wfp-language { right: calc(var(--end) + 88px); }
+#root [data-device=desktop] .wfp-edit { right: var(--end); }
+#root [data-device=desktop] .wfp-note { margin: 0; max-width: calc(var(--ui-reading) + 12px); max-height: calc(100% - 144px); overflow-y: auto; }
+#root .wfp-score { width: calc(var(--start) - 128px); bottom: 20px; overflow-y: auto; }
+#root .wfp-total { width: 90px; height: 90px; }
+#root .wfp-total b { font-size: var(--text-2xl, 26px); }
+#root .wfp-dimensions div { opacity: 1; translate: none; height: 24px; grid-template-columns: 60px 1fr 30px; gap: 6px; }
+#root .wfp-dimensions i::after { transform: scaleX(calc(var(--v) / 100)); }
+#root .wfp-score[data-unscored] .wfp-optimize { margin-top: 0; }
+
+#root .wfp-phone-prompt { display: flex; flex-direction: column; gap: 8px; padding-inline: 14px; }
+#root .wfp-phone-score { flex: none; gap: 18px; }
+#root .wfp-phone-score .wfp-total { width: 72px; height: 72px; }
+#root .wfp-phone-score .wfp-dimensions div { height: 17px; }
+#root .wfp-phone-doc { flex: 1; min-height: 0; overflow: auto; }
+#root .wfp-phone-tools { flex: none; padding: 0; }
+#root .wfp-phone-tools .wfp-edit { margin-left: auto; }
+#root .wfp-phone-article.wfp-editor { padding-left: 8px; margin-left: 0; }
+#root .wfp-phone-foot { position: static; flex: none; padding-block: 6px; }
+#root .wfp-phone-foot > p { margin: 0; padding: 4px; }
+#root .wfp-sheet .wfp-quote { max-height: 24dvh; overflow-y: auto; margin-bottom: 12px; }
+#root .wfp-sheet .wfp-layers { max-height: clamp(88px, 100dvh - 365px, 264px); }
+#root [data-device=desktop] .wfp-dropped { width: calc(var(--start) - 128px); }
+@media (max-width: 980px) {
+  #root [data-kind=skill] .wfp-language button { padding-inline: 8px; }
+}
+@media (max-height: 500px) {
+  #root .wfp-phone-score .wfp-total { width: 50px; height: 50px; }
+  #root .wfp-phone-score .wfp-total b { font-size: var(--text-lg); }
+  #root .wfp-phone-score .wfp-dimensions { grid-template-columns: repeat(auto-fit, minmax(90px, 1fr)); gap: 4px 12px; }
+  #root .wfp-phone-score .wfp-dimensions div { grid-template-columns: 1fr 26px; }
+  #root .wfp-phone-score .wfp-dimensions i { display: none; }
+}

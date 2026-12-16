@@ -30,8 +30,8 @@ it('retains token/APNs routing and safe error codes through the real SDK without
   const successRows = [
     {
       token: 'device-a',
-      input: { routineId: 'r1', workspace: 'ops', endpoint: 'https://A.example:8443', memberId: 'member-a', deviceId: 'installation-a' },
-      expected: { routineId: 'r1', workspace: 'ops', endpoint: 'https://A.example:8443', memberId: 'member-a', deviceId: 'installation-a' }
+      input: { workspace: 'ops', endpoint: 'https://A.example:8443', memberId: 'member-a', deviceId: 'installation-a' },
+      expected: { workspace: 'ops', endpoint: 'https://A.example:8443', memberId: 'member-a', deviceId: 'installation-a' }
     },
     {
       token: 'device-b',

@@ -1,7 +1,7 @@
 {
   "name": "atelier-firebase-push",
   "displayName": "Firebase Push",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "description": "Firebase Cloud Messaging transport for Atelier mobile notifications",
   "private": true,
   "main": "./dist/index.cjs",

@@ -681,10 +681,6 @@ function toDayBlock(block, status) {
     view.seriesId = block.seriesId;
     view.repeat = block.repeat ?? null;
   }
-  if (block.routineId) {
-    view.routineId = block.routineId;
-    if (block.routineProgress) view.routineProgress = { ...block.routineProgress };
-  }
   return view;
 }
 var blockStartedAt = (date, block) => block.startedAt ?? instantAt(date, block.start);
@@ -760,10 +756,6 @@ function createTimeboxStore(host) {
     timeboxSeries,
     timeboxSettings
   } = tables;
-  const withRoutineBlocks = (date, blocks) => {
-    const present = new Set(blocks.map((block) => block.id));
-    return [...blocks, ...host.routineBlocksOn(date).filter((block) => !present.has(block.id))].sort((a, b) => a.start - b.start || a.end - b.end);
-  };
   const SETTINGS_ID = "default";
   function readTimeboxSettings() {
     const row = getDb().select().from(timeboxSettings).where(eq(timeboxSettings.id, SETTINGS_ID)).get();
@@ -839,8 +831,8 @@ function createTimeboxStore(host) {
     const db = getDb();
     const day = db.select().from(timeboxDays).where(eq(timeboxDays.date, date)).get();
     if (!day) return null;
-    const blocks = db.select().from(timeboxBlocks).where(and(eq(timeboxBlocks.date, date), isNull(timeboxBlocks.removedAt))).orderBy(asc(timeboxBlocks.start), asc(timeboxBlocks.end)).all().map(toPlanBlock).filter((block) => block.kind !== "routine");
-    return { date, workStart: day.workStart, workEnd: day.workEnd, revision: day.revision, movedToTomorrow: day.movedToTomorrow ?? [], calendarSource: day.calendarSource, blocks: withRoutineBlocks(date, blocks), updatedAt: day.updatedAt };
+    const blocks = db.select().from(timeboxBlocks).where(and(eq(timeboxBlocks.date, date), isNull(timeboxBlocks.removedAt))).orderBy(asc(timeboxBlocks.start), asc(timeboxBlocks.end)).all().filter((row) => timeboxBlocks.kind.enumValues.includes(row.kind)).map(toPlanBlock);
+    return { date, workStart: day.workStart, workEnd: day.workEnd, revision: day.revision, movedToTomorrow: day.movedToTomorrow ?? [], calendarSource: day.calendarSource, blocks, updatedAt: day.updatedAt };
   }
   function previousStoredDay(date) {
     const row = getDb().select({ date: timeboxDays.date }).from(timeboxDays).where(and(ne(timeboxDays.date, date))).orderBy(desc(timeboxDays.date)).all().find((candidate) => candidate.date < date);
@@ -871,7 +863,7 @@ function createTimeboxStore(host) {
       } else {
         tx.insert(timeboxDays).values({ date: input.date, workStart: input.workStart, workEnd: input.workEnd, revision, movedToTomorrow: input.movedToTomorrow, calendarSource: input.calendarSource, createdAt: now, updatedAt: now }).run();
       }
-      const blocks = input.blocks.filter((block) => block.kind !== "routine");
+      const blocks = input.blocks;
       const keep = new Set(blocks.map((block) => block.id));
       const current = tx.select({ id: timeboxBlocks.id }).from(timeboxBlocks).where(and(eq(timeboxBlocks.date, input.date), isNull(timeboxBlocks.removedAt))).all();
       for (const row of current) if (!keep.has(row.id)) tx.update(timeboxBlocks).set({ removedAt: now, updatedAt: now }).where(eq(timeboxBlocks.id, row.id)).run();
@@ -1026,7 +1018,6 @@ function createTimeboxStore(host) {
     }
   }
   return {
-    withRoutineBlocks,
     readTimeboxSettings,
     saveTimeboxSettings,
     listScheduleRules,
@@ -1227,7 +1218,7 @@ function buildReplan(input) {
   };
   const settled = (block) => block.finishedAt !== null || block.closedAt !== null;
   const underWay = (block) => block.start < now && block.id !== activeWork?.id && (!activeWork || block.start < activeWork.start);
-  const frozen = (block) => settled(block) || block.kind === "meeting" || block.kind === "routine" || underWay(block);
+  const frozen = (block) => settled(block) || block.kind === "meeting" || underWay(block);
   const workBlock = (id) => {
     const block = id ? working.find((candidate) => candidate.id === id) : activeWork;
     if (!block || !isWorkBlock(block.kind) || settled(block)) throw new ReplanError(id ? "\u9019\u500B\u6642\u9593\u76D2\u5DF2\u7D93\u7D50\u675F\u6216\u4E0D\u5B58\u5728\u3002" : "\u73FE\u5728\u6C92\u6709\u9032\u884C\u4E2D\u7684\u6642\u9593\u76D2\u3002");
@@ -2088,7 +2079,7 @@ function checkRepeatRule(value, from) {
 // src/main/timebox.ts
 var REPORT_HELP = "\u770B\u4E0D\u61C2\u9019\u53E5\u8A71\u3002\u53EF\u4EE5\u8AAA\u300C\u665A 20 \u5206\u300D\u300C\u9084\u8981 40 \u5206\u300D\u300C\u63D2\u4E00\u4EF6\u4E8B 1 \u5C0F\u6642\u300D\u6216\u300C\u9019\u4EF6\u4ECA\u5929\u505A\u4E0D\u5B8C\u300D\u3002";
 function createTimeboxCommands(host, store, sources, calendar, rules) {
-  const { ValidationError, announce, completeTask, jevEnabled, routineBlocksOn, taskPriorityRank } = host;
+  const { ValidationError, announce, completeTask, jevEnabled, taskPriorityRank } = host;
   const now = host.now ?? Date.now;
   const decide = () => host.decide;
   const { readBusyEvents, scheduleCalendarSync } = calendar;
@@ -2117,10 +2108,8 @@ function createTimeboxCommands(host, store, sources, calendar, rules) {
     replaceFocusItems,
     saveOverride,
     writeClassCache,
-    writeStoredDay,
-    withRoutineBlocks
+    writeStoredDay
   } = store;
-  const isRoutineBlockId = (id) => id.startsWith("routine:");
   const afterWrite = (date) => {
     announce(date);
     void scheduleCalendarSync(date);
@@ -2323,7 +2312,7 @@ function createTimeboxCommands(host, store, sources, calendar, rules) {
       fixed: true
     }));
   }
-  const fixedOwnBlocks = (date, kept) => withRoutineBlocks(date, [...fixedOccurrenceBlocks(date, kept), ...fixedSavedBlocks(date, kept)]).filter((block) => !kept.some((other) => other.id === block.id));
+  const fixedOwnBlocks = (date, kept) => [...fixedOccurrenceBlocks(date, kept), ...fixedSavedBlocks(date, kept)].sort((a, b) => a.start - b.start || a.end - b.end).filter((block) => !kept.some((other) => other.id === block.id));
   function placementWindow(date, today, at, workStart) {
     return date === today ? Math.max(workStart, minuteOfDay(at)) : workStart;
   }
@@ -2439,12 +2428,10 @@ function createTimeboxCommands(host, store, sources, calendar, rules) {
     const at = now();
     const date = localDate(at);
     const day = readStoredDay(date);
-    const routines = day ? [] : routineBlocksOn(date);
-    const inRoutine = routines.length > 0 && activeBlock(routines, minuteOfDay(at)) !== null;
     return computeTimeboxNow({
       at,
       date,
-      blocks: day?.blocks ?? (inRoutine ? routines : null),
+      blocks: day?.blocks ?? null,
       workEnd: day?.workEnd ?? readTimeboxSettings().workEnd,
       fragments: fragmentsOn(date, at).fragments
     });
@@ -2488,7 +2475,6 @@ function createTimeboxCommands(host, store, sources, calendar, rules) {
     const block = day.blocks.find((candidate) => candidate.id === input?.blockId);
     if (!block) throw new ValidationError("\u627E\u4E0D\u5230\u9019\u500B\u6642\u9593\u76D2\uFF0C\u6216\u5B83\u4E0D\u662F\u4ECA\u5929\u7684\u3002");
     if (block.finishedAt !== null) return { plan: projectDay(day, at, today) };
-    if (block.kind === "routine") throw new ValidationError("\u4F8B\u884C\u8981\u6253\u958B\u5B83\u7684\u6E05\u55AE\u52FE\u9078\u5B8C\u6210\u3002");
     if (!isWorkBlock(block.kind)) throw new ValidationError("\u6703\u8B70\u548C\u4F11\u606F\u4E0D\u7528\u6A19\u8A18\u5B8C\u6210\u3002");
     if (block.closedAt !== null) throw new ValidationError("\u9019\u500B\u6642\u9593\u76D2\u5DF2\u7D93\u505C\u4E0B\uFF0C\u5269\u4E0B\u7684\u79FB\u5230\u660E\u5929\u4E86\u3002");
     const nowMinute = minuteOfDay(at);
@@ -2652,13 +2638,11 @@ function createTimeboxCommands(host, store, sources, calendar, rules) {
   const PAST_NEEDS_TIME = "\u904E\u53BB\u7684\u65E5\u5B50\u8981\u9078\u6642\u9593\u3002";
   const NOT_FOUND = "\u627E\u4E0D\u5230\u9019\u500B\u6642\u6BB5\uFF0C\u6216\u5B83\u4E0D\u662F\u9019\u4E00\u5929\u7684\u3002";
   const NO_TIME_YET = "\u9019\u4EF6\u9084\u6C92\u6709\u6642\u9593\uFF0C\u6392\u8A08\u756B\u6642\u653E\u9032\u53BB\u3002";
-  const ROUTINE_FIXED = "\u4F8B\u884C\u662F\u56FA\u5B9A\u7684\uFF0C\u4E0D\u80FD\u5728\u9019\u88E1\u62D6\u52D5\u6216\u522A\u9664\uFF1B\u6253\u958B\u5B83\u4F86\u52FE\u9078\uFF0C\u8981\u6539\u8ACB\u627E agent\u3002";
   const clockOf = (date, today, at) => date === today ? minuteOfDay(at) : date < today ? DAY_MINUTES : 0;
   const monthDayText = (date) => `${Number(date.slice(5, 7))} \u6708 ${Number(date.slice(8))} \u65E5`;
   const ownLabels = (item) => ({ priority: item.priority, deadline: item.deadline, complexity: item.complexity, own: true });
   function stableBlockId(block) {
     if (block.kind === "meeting") return `meeting:${block.calendarEventId}`;
-    if (block.kind === "routine") return block.id;
     if (block.seriesId) return `${OCCURRENCE_PREFIX}${block.seriesId}`;
     if (block.focusItemId?.startsWith("free:")) return `${SAVED_PREFIX}${block.focusItemId}`;
     return "lunch";
@@ -2966,7 +2950,6 @@ function createTimeboxCommands(host, store, sources, calendar, rules) {
     if (typeof input?.blockId !== "string" || !input.blockId) throw new ValidationError("\u8981\u8ABF\u6574\u54EA\u500B\u6642\u6BB5\uFF1F");
     if (!Number.isInteger(input.start) || !Number.isInteger(input.end)) throw new ValidationError("\u6642\u9593\u8981\u662F\u5206\u9418\u7684\u6574\u6578\u3002");
     const date = requireDate(input.date, today);
-    if (isRoutineBlockId(input.blockId)) throw new ValidationError(ROUTINE_FIXED);
     const scope = optionalScope(input.scope);
     const replaces = optionalId(input.replaces, "\u8981\u53D6\u4EE3\u7684\u9810\u89BD");
     const day = readStoredDay(date);
@@ -3017,7 +3000,6 @@ function createTimeboxCommands(host, store, sources, calendar, rules) {
     const at = now();
     const today = localDate(at);
     if (typeof input?.blockId !== "string" || !input.blockId) throw new ValidationError("\u8981\u522A\u9664\u54EA\u500B\u6642\u6BB5\uFF1F");
-    if (isRoutineBlockId(input.blockId)) throw new ValidationError(ROUTINE_FIXED);
     const date = requireDate(input.date, today);
     const scope = optionalScope(input.scope);
     const day = readStoredDay(date);
