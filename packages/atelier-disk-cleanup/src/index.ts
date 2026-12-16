@@ -4,6 +4,7 @@ import { promisify } from 'node:util'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import type { ArtifactPruneSummary, DiskCleanupHost, DiskCleanupChatWait, DiskCleanupRecord, DiskCleanupStatus, DiskSample, DiskCleanupOutcome } from './host'
+import { pruneAccounting } from './prune-accounting'
 import { migrateDiskCleanup } from './migration'
 
 export type { ArtifactPruneSummary, DiskCleanupHost } from './host'
@@ -36,7 +37,7 @@ interface Run {
   rowid: number; id: string; kind: 'task' | 'notice'; task_id: string | null; triggered_at: number; path: string
   total_bytes: number; available_bytes: number; used_percent: number; baseline_available_bytes: number | null
   latest_used_percent: number | null; status: 'open' | 'closed'; outcome: DiskCleanupOutcome | null
-  finished_at: number | null; freed_bytes: number | null; final_used_percent: number | null; simulated: number; chat_failed?: number; chat_wait: string | null
+  finished_at: number | null; freed_bytes: number | null; final_used_percent: number | null; simulated: number; chat_failed?: number; chat_wait: string | null; pending_prune: string | null
 }
 const record = (r: Run): DiskCleanupRecord => ({ id: r.id, kind: r.kind, taskId: r.task_id, triggeredAt: r.triggered_at,
   usedPercent: r.used_percent, availableBytes: r.available_bytes, totalBytes: r.total_bytes, status: r.status,
@@ -134,7 +135,8 @@ function pressureThrottle(host: DiskCleanupHost, deps: DiskCleanupDeps) {
     finished(start: number, summary: ArtifactPruneSummary) {
       if (summary.failures?.['worktree-caches'] === 'no-report') return this.failed(start)
       consecutiveErrors = 0
-      if (summary.skipped['worktree-caches'] === 'cleanup-busy'
+      const skipped = summary.skipped['worktree-caches']
+      if (skipped === 'cleanup-busy' || skipped === 'refs-unavailable' || skipped === 'extension-unavailable'
         || summary.failures?.['worktree-caches'] === 'stopped') return
       const temp = marker + '.' + randomUUID() + '.tmp'
       try {
@@ -156,10 +158,20 @@ export function createDiskCleanupService(host: DiskCleanupHost) {
   const sql = host.db
   const state = () => sql().prepare('SELECT * FROM disk_cleanup_state WHERE id=1').get() as State
   const latestTask = () => sql().prepare("SELECT rowid,* FROM disk_cleanup_runs WHERE kind='task' ORDER BY rowid DESC LIMIT 1").get() as Run | undefined
-  async function pruneBeforeCleanup(): Promise<ArtifactPruneSummary | null> {
-    const artifacts = await pruneArtifactRoots()
-    const worktrees = await host.pruneWorktrees()
-    const outputs = await host.archiveAgentOutputs()
+  async function pruneBeforeCleanup(
+    prune = () => host.pruneWorktrees(),
+    saveOther = (_bytes: number) => {},
+    active = () => true
+  ): Promise<ArtifactPruneSummary | null> {
+    // Launch both independent children on the same poll. Only the archive waits.
+    const [artifacts, worktrees] = await Promise.all([
+      pruneArtifactRoots().then(result => { saveOther(result?.freedBytes ?? 0); return result }),
+      prune()
+    ])
+    const outputs = active() ? await host.archiveAgentOutputs().catch(() => ({
+      freedBytes: 0, deleted: 0, skipped: {}, failures: { 'agent-outputs': 'archive-failed' }
+    })) : null
+    saveOther(outputs?.freedBytes ?? 0)
     const combined = combinePruneSummaries(artifacts, worktrees, outputs)
     // An archive result cannot prove that the worktree child returned a report.
     if (!worktrees && combined) combined.failures = { ...combined.failures, 'worktree-caches': 'no-report' }
@@ -198,7 +210,7 @@ export function createDiskCleanupService(host: DiskCleanupHost) {
       .run(sample.at, sample.path, sample.totalBytes, sample.availableBytes, sample.usedPercent, Number(!!sample.simulated), sample.usedPercent, sample.at)
   }
   const defaults: DiskCleanupDeps = {
-    statfs: statfsSync, path: host.dataPath, now: Date.now, createTask: host.createTask, prune: pruneBeforeCleanup,
+    statfs: statfsSync, path: host.dataPath, now: Date.now, createTask: host.createTask, prune: () => host.pruneWorktrees(),
     close: host.closeTask, notify: host.notify,
     log: (message, detail) => console.info('[disk-cleanup]', message, detail ?? '')
   }
@@ -249,13 +261,73 @@ export function createDiskCleanupService(host: DiskCleanupHost) {
   /** Synchronous database decisions plus a shared guard; the partial index guards other processes too. */
   function createDiskCleanupMonitor(overrides: Partial<DiskCleanupDeps> = {}) {
     const deps = { ...defaults, ...overrides }
-    let running = false
     const throttle = pressureThrottle(host, deps)
+    const startedIn = generation
+    const active = () => startedIn === generation && !!state().enabled
+    let running = false
+    let lastOtherStart: number | undefined
+    let worktree: Promise<ArtifactPruneSummary | null> | undefined
+    let retry: ((at: number) => Promise<void>) | undefined
+    const due = (sample: DiskSample) => {
+      const line = host.pressureFreeBytes?.(sample.totalBytes)
+      return !sample.simulated && (line == null ? sample.usedPercent >= DISK_CLEANUP_THRESHOLD_PERCENT
+        : sample.availableBytes < line) && throttle.due(sample.at)
+    }
+    async function pressurePass(at: number, accounting: ReturnType<typeof pruneAccounting>) {
+      async function attempt(start: number) {
+        try {
+          const result = await deps.prune()
+          if (result) {
+            accounting?.record('worktrees', result.freedBytes)
+            if (active()) throttle.finished(start, result)
+          } else throttle.failed(start)
+          return result
+        } catch (error) {
+          throttle.failed(start)
+          deps.log('worktree prune failed', error instanceof Error ? error.message : String(error))
+          return null
+        }
+      }
+      function worktrees(start: number) {
+        worktree = attempt(start).finally(() => { worktree = undefined })
+        return worktree
+      }
+      const retries: ArtifactPruneSummary[] = []
+      retry = async start => {
+        const result = await worktrees(start)
+        if (result) retries.push(result)
+      }
+      let first: ArtifactPruneSummary | null = null
+      try {
+        const recent = lastOtherStart != null && at >= lastOtherStart && at - lastOtherStart < PRUNE_INTERVAL_MS
+        if (overrides.prune || recent) first = await worktrees(at)
+        else {
+          lastOtherStart = at
+          first = await pruneBeforeCleanup(() => worktrees(at), bytes => accounting?.record('other', bytes), active)
+        }
+      } catch (error) {
+        deps.log('artifact prune failed', error instanceof Error ? error.message : String(error))
+      } finally {
+        retry = undefined
+        if (worktree) await worktree
+      }
+      return combinePruneSummaries(first, ...retries)
+    }
     const sampleErrors = new Set<string>()
     const log = (decision: string, s: DiskSample, r: Run) => deps.log(JSON.stringify({ decision, usedPercent: s.usedPercent, availableBytes: s.availableBytes, runId: r.id, taskId: r.task_id }))
     return async (options: { simulateUsedPercent?: number } = {}): Promise<DiskCleanupStatus> => {
       validateSimulation(options.simulateUsedPercent)
-      if (running || !state().enabled) return getDiskCleanupStatus()
+      if (!active()) return getDiskCleanupStatus()
+      if (running) {
+        // A slow release cleanup or B2 upload owns task decisions, never the next lock probe.
+        if (retry && !worktree && options.simulateUsedPercent == null) {
+          try {
+            const sample = sampleDisk(deps)
+            if (due(sample)) await retry(sample.at)
+          } catch (error) { deps.log('pressure retry failed', error) }
+        }
+        return getDiskCleanupStatus()
+      }
       running = true
       try {
         let sample: DiskSample
@@ -271,37 +343,31 @@ export function createDiskCleanupService(host: DiskCleanupHost) {
           if (!diskFull(error)) throw error
           deps.log('disk full while saving sample')
         }
-        const line = host.pressureFreeBytes?.(sample.totalBytes)
-        const pressure = line == null ? sample.usedPercent >= DISK_CLEANUP_THRESHOLD_PERCENT : sample.availableBytes < line
         let pruned: ArtifactPruneSummary | null = null
-        let gain = 0
-        if (!sample.simulated && pressure && throttle.due(sample.at)) {
-          const before = sample, startedIn = generation
-          try { pruned = await deps.prune() }
-          catch (error) {
-            throttle.failed(before.at)
-            deps.log('artifact prune failed', error instanceof Error ? error.message : String(error))
-          }
+        const starting = due(sample)
+        const accounting = sample.simulated ? undefined : pruneAccounting(host, sample, starting,
+          error => deps.log('could not save retention result', (error as NodeJS.ErrnoException).code))
+        if (starting) {
+          const before = sample
+          pruned = await pressurePass(before.at, accounting)
+          if (!active()) return getDiskCleanupStatus()
           if (pruned) deps.log(pruned.failures && Object.keys(pruned.failures).length ? 'artifact prune failed' : 'artifact prune', JSON.stringify(pruned))
-          if (startedIn !== generation || !state().enabled) return getDiskCleanupStatus()
-          if (pruned) throttle.finished(before.at, pruned)
-          if (pruned && pruned.freedBytes > 0) {
-            try {
-              sample = sampleDisk(deps)
-              gain = Math.max(0, sample.availableBytes - before.availableBytes)
-              recordSample(sample)
-            } catch (error) { deps.log('sample after artifact prune failed', error instanceof Error ? error.message : String(error)) }
+          // A previous parent can die while its CLI is still writing history.
+          // Keep the old checkpoint until a check can get past its lock.
+          if (accounting?.recovering && pruned?.skipped['worktree-caches'] === 'cleanup-busy') return getDiskCleanupStatus()
+          if (pruned?.freedBytes || accounting?.recovering || deps.now() - before.at >= DISK_POLL_MS) {
+            try { sample = sampleDisk(deps) }
+            catch (error) {
+              deps.log('sample after artifact prune failed', error instanceof Error ? error.message : String(error))
+              return getDiskCleanupStatus()
+            }
+            recordSample(sample)
           }
         }
+        if (accounting && !accounting.settle(sample)) return getDiskCleanupStatus()
         const open = sql().prepare("SELECT rowid,* FROM disk_cleanup_runs WHERE status='open' AND kind='task'").get() as Run | undefined
         if (open) {
-          // A task can settle in this same check. Persist the adjusted baseline before
-          // measuring or attempting closure so a failed close cannot lose the adjustment.
-          if (gain > 0) {
-            open.baseline_available_bytes = (open.baseline_available_bytes ?? open.available_bytes) + gain
-            sql().prepare(`UPDATE disk_cleanup_runs SET baseline_available_bytes=?,latest_at=?,latest_available_bytes=?,latest_used_percent=?
-              WHERE id=? AND status='open'`).run(open.baseline_available_bytes, sample.at, sample.availableBytes, sample.usedPercent, open.id)
-          }
+          if (open.pending_prune) return getDiskCleanupStatus()
           const task = host.readTask(open.task_id!)
           if (!task || task.status === 'canceled') {
             sql().transaction(() => finish(open, sample, task ? 'canceled' : 'deleted'))()
@@ -346,8 +412,8 @@ export function createDiskCleanupService(host: DiskCleanupHost) {
                 }
                 // Keep the latest pre-execution reading; never credit space freed before dispatch.
                 if (!turns?.count) sql().prepare('UPDATE disk_cleanup_runs SET baseline_available_bytes=? WHERE id=?').run(sample.availableBytes, open.id)
-                if (!gain) sql().prepare('UPDATE disk_cleanup_runs SET latest_at=?,latest_available_bytes=?,latest_used_percent=? WHERE id=?').run(sample.at, sample.availableBytes, sample.usedPercent, open.id)
-                if (Math.round(sample.usedPercent) !== Math.round(open.latest_used_percent ?? open.used_percent)) {
+                sql().prepare('UPDATE disk_cleanup_runs SET latest_at=?,latest_available_bytes=?,latest_used_percent=? WHERE id=?').run(sample.at, sample.availableBytes, sample.usedPercent, open.id)
+                if (Math.round(sample.usedPercent) !== Math.round(accounting?.previousUsage ?? open.latest_used_percent ?? open.used_percent)) {
                   const notes = task.notes ?? '', lines = notes.split('\n')
                   let last = lines.length - 1
                   while (last >= 0 && !lines[last].startsWith('最新量測：')) last--

@@ -98,7 +98,7 @@ it('logs the same child failure once and still resolves null on repeated attempt
   expect(warn).toHaveBeenCalledOnce()
 })
 
-it('runs release retention, worktree caches and agent outputs in order and combines their summaries, or reports none', async () => {
+it('starts release and worktree retention before archiving outputs and combines their summaries, or reports none', async () => {
   runWorktreeCachePrune.mockImplementationOnce(async () => {
     expect(fixture.execFile).toHaveBeenCalledOnce()
     expect(runAgentOutputsArchive).not.toHaveBeenCalled()

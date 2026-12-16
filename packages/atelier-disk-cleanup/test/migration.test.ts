@@ -14,9 +14,9 @@ it('adds cleanup storage to existing data and preserves settings and history on 
       INSERT INTO disk_cleanup_runs (id,kind,task_id,triggered_at,path,total_bytes,available_bytes,used_percent,status)
       VALUES ('first','task','existing',1,'/data',100,9,91,'open')`)
     // Simulate a 1.1.x database with an open run.
-    sql.exec('ALTER TABLE disk_cleanup_runs DROP COLUMN chat_wait')
+    sql.exec('ALTER TABLE disk_cleanup_runs DROP COLUMN chat_wait; ALTER TABLE disk_cleanup_runs DROP COLUMN pending_prune')
     migrateDiskCleanup(sql)
-    expect(sql.prepare('SELECT chat_wait FROM disk_cleanup_runs').get()).toEqual({ chat_wait: null })
+    expect(sql.prepare('SELECT chat_wait,pending_prune FROM disk_cleanup_runs').get()).toEqual({ chat_wait: null, pending_prune: null })
     const wait = JSON.stringify({ since: 12, accounts: ['Claude'], resumeAt: 45 })
     sql.prepare('UPDATE disk_cleanup_runs SET chat_wait=? WHERE id=?').run(wait, 'first')
     migrateDiskCleanup(sql)

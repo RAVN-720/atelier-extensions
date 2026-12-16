@@ -38,6 +38,7 @@ beforeEach(async () => {
   sql().exec('DELETE FROM disk_cleanup_runs; DELETE FROM token_usage_events; DELETE FROM agent_interactions; DELETE FROM conversations; DELETE FROM tasks; DELETE FROM workflows; DELETE FROM task_chat_tombstones;')
   sql().prepare('UPDATE disk_cleanup_state SET enabled=1,last_sample_at=NULL,last_below_at=NULL').run()
   rmSync(marker, { force: true })
+  for (const file of ['history.jsonl', 'history.1.jsonl']) rmSync(join(directory, 'artifact-retention', file), { force: true })
   pendingTaskPriorities.clear()
   now = 2_000_000_000_000; used = 93
   prune = vi.fn(async () => null)
@@ -341,6 +342,7 @@ it.each(['{', '{"finishedAt":"broken"}', '{"finishedAt":3000000000000}'])('ignor
 })
 it.each([
   { reason: 'missing child report', summary: { ...completed, failures: { 'worktree-caches': 'no-report' } } },
+  { reason: 'extension unavailable', summary: { ...completed, skipped: { 'worktree-caches': 'extension-unavailable' } } },
   { reason: 'busy', summary: { ...completed, skipped: { 'worktree-caches': 'cleanup-busy' } } },
   { reason: 'stopped', summary: { ...completed, failures: { 'worktree-caches': 'stopped' } } }
 ])('retries a $reason prune at the next poll', async ({ summary }) => {
@@ -350,6 +352,70 @@ it.each([
   now += DISK_POLL_MS
   await tick()
   expect(prune).toHaveBeenCalledTimes(2)
+})
+function pressureHost() {
+  const repo = join(directory, 'fixture')
+  fs.mkdirSync(join(repo, 'scripts'), { recursive: true })
+  fs.writeFileSync(join(repo, 'scripts/artifact-retention.mjs'), '')
+  const release = vi.fn(async () => ({ stdout: JSON.stringify({ freedBytes: 0, domains: {} }) }))
+  const archive = vi.fn(async () => completed)
+  const host = { ...diskCleanupHost, sourceRepository: () => repo, bundleCommit: () => null,
+    runChild: release, pruneWorktrees: prune, archiveAgentOutputs: archive }
+  const monitor = () => createDiskCleanupService(host).createMonitor({ now: () => now, statfs, log, notify })
+  return { monitor, release, archive }
+}
+it.each([false, true])('retries when ownership becomes available on the next poll (restart=%s)', async restart => {
+  const { monitor } = pressureHost()
+  tick = monitor()
+  prune.mockResolvedValueOnce({ ...completed, skipped: { 'worktree-caches': 'refs-unavailable' } }).mockResolvedValue(completed)
+  await tick()
+  expect(fs.existsSync(marker)).toBe(false)
+  if (restart) tick = monitor()
+  now += DISK_POLL_MS
+  await tick()
+  expect(prune).toHaveBeenCalledTimes(2)
+  now += DISK_POLL_MS
+  await monitor()()
+  expect(prune).toHaveBeenCalledTimes(2)
+})
+it.each(['release', 'archive', 'archive failure'])('retries a busy lock while the %s is still running', async slow => {
+  const { monitor, release, archive } = pressureHost()
+  tick = monitor()
+  const gate = Promise.withResolvers<void>()
+  const started = Promise.withResolvers<void>()
+  const delay = async () => { started.resolve(); await gate.promise }
+  if (slow === 'release') release.mockImplementationOnce(async () => {
+    await delay()
+    return { stdout: JSON.stringify({ freedBytes: 0, domains: {} }) }
+  })
+  else archive.mockImplementationOnce(async () => {
+    await delay()
+    if (slow === 'archive failure') throw new Error('archive rejected')
+    return completed
+  })
+  prune.mockResolvedValueOnce({ ...completed, skipped: { 'worktree-caches': 'cleanup-busy' } })
+    .mockImplementationOnce(async () => { used = 89; return { ...completed, freedBytes: 40e9 } })
+    .mockResolvedValue(completed)
+  const pending = tick()
+  try {
+    await started.promise
+    expect(prune).toHaveBeenCalledOnce()
+    await new Promise(resolve => setImmediate(resolve))
+    now += DISK_POLL_MS
+    await tick({ simulateUsedPercent: 99 })
+    expect(prune).toHaveBeenCalledOnce()
+    await Promise.all([tick(), tick()])
+    expect(prune).toHaveBeenCalledTimes(2)
+    now += DISK_POLL_MS
+    await tick()
+    expect(prune).toHaveBeenCalledTimes(2)
+    now += PRUNE_INTERVAL_MS
+    await tick()
+    expect(prune).toHaveBeenCalledTimes(3)
+  } finally { gate.resolve(); await pending }
+  expect(release).toHaveBeenCalledOnce()
+  expect(archive).toHaveBeenCalledOnce()
+  expect(taskRuns()).toHaveLength(0)
 })
 it('retries a thrown prune once before backing off locally', async () => {
   prune.mockRejectedValue(new Error('prune failed'))
@@ -416,6 +482,49 @@ it.each(['settling', 'running', 'before pickup'] as const)('excludes automatic g
   }
   expect(taskRuns().find(row => row.taskId === id)).toMatchObject({ outcome: 'below_threshold', freedBytes: 0 })
 })
+it.each(['stop', 'lost parent', 'late history', 'resample', 'resample and restart', 'resample at closure'] as const)(
+  'deducts an interrupted automatic gain once from the original chat after %s', async failure => {
+    const service = createDiskCleanupService(diskCleanupHost)
+    tick = service.createMonitor(deps())
+    prune.mockResolvedValue(completed)
+    used = 93
+    await tick()
+    const id = open().taskId!
+    const conversation = chat(undefined, failure === 'resample at closure' ? 'waiting' : 'running')
+    now += PRUNE_INTERVAL_MS
+    const started = now
+    const writeHistory = () => {
+      const entry = { domain: 'worktree-caches', at: new Date(started).toISOString(), source: 'disk-check', stopped: 'orphaned', freedBytes: 20e9 }
+      const unrelated = [{ ...entry, source: 'daily' }, { ...entry, domain: 'other' }, { ...entry, at: new Date(started - 1).toISOString() }]
+      fs.writeFileSync(join(directory, 'artifact-retention', 'history.1.jsonl'), JSON.stringify(entry) + '\n')
+      fs.writeFileSync(join(directory, 'artifact-retention', 'history.jsonl'), unrelated.map(row => JSON.stringify(row)).join('\n') + '\n{')
+    }
+    prune.mockImplementationOnce(async () => {
+      used = 91
+      if (failure.startsWith('resample')) {
+        statfs.mockImplementationOnce(() => { throw new Error('volume unavailable') })
+      } else service.stop()
+      if (failure === 'lost parent') { writeHistory(); return null }
+      if (failure === 'late history') return null
+      if (failure.startsWith('resample')) return { ...completed, freedBytes: 20e9 }
+      return { freedBytes: 20e9, deleted: 1, skipped: {}, failures: { 'worktree-caches': 'stopped' } }
+    })
+    await tick()
+    expect(open().taskId).toBe(id)
+    if (failure === 'late history') {
+      prune.mockResolvedValueOnce({ ...completed, skipped: { 'worktree-caches': 'cleanup-busy' } })
+      await createDiskCleanupMonitor(deps())()
+      writeHistory()
+    }
+    used = 90 // The chat itself freed another 10 GB.
+    now += DISK_POLL_MS
+    if (failure !== 'resample') tick = createDiskCleanupMonitor(deps())
+    await tick()
+    now += DISK_POLL_MS
+    setRail(conversation, 'waiting')
+    await createDiskCleanupMonitor(deps())()
+    expect(taskRuns().find(row => row.taskId === id)).toMatchObject({ status: 'closed', outcome: 'freed', freedBytes: 10e9 })
+  })
 const slowPruneChecks: Array<[string, () => Promise<unknown>, number]> = [
   ['a restarted monitor', () => createDiskCleanupMonitor(deps())(), 1]
 ]
