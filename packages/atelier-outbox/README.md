@@ -11,8 +11,8 @@ Enable the package and open 待發送匣 in the workspace or mobile extension se
 In an active project task chat or workflow stage, run the workspace helper:
 
 ```
-node atelier-task.mjs extension atelier-outbox.agent.propose '{"key":"case-23","service":"Support","recipient":"Sample desk","target":"https://example.org/tickets/23","title":"Delivery update","context":"Last reply 12, use the project support account","body":"The replacement is ready."}'
-node atelier-task.mjs extension atelier-outbox.agent.status '{"id":"<returned id>"}'
+node "$ATELIER_TASK_HELPER" extension atelier-outbox.agent.propose '{"key":"case-23","service":"Support","recipient":"Sample desk","target":"https://example.org/tickets/23","title":"Delivery update","context":"Last reply 12, use the project support account","body":"The replacement is ready."}'
+node "$ATELIER_TASK_HELPER" extension atelier-outbox.agent.status '{"id":"<returned id>"}'
 ```
 
 Use @file.json instead of inline JSON for attachments. Supply attachments as objects with name, mimeType and dataBase64 (8 files, 3 MiB combined). Keep the same key for repeat calls. Existing proposals, including completed ones, do not send twice. Submitted drafts stay in the package data directory until managed by the operator.
