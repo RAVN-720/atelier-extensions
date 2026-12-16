@@ -62,8 +62,8 @@ const validDomain = (domain: ChildDomain | undefined): domain is ChildDomain => 
   && [[domain.deletedCount, domain.deleted], [domain.plannedCount, domain.planned]].every(([count, paths]) =>
     count === undefined || (Number.isSafeInteger(count) && (count as number) >= (paths as unknown[]).length))
 
-const exclusions = new Set(['stale-gitdir', 'main-checkout', 'protected-group'])
-const blockers = new Set(['discovery', 'ownership', 'process', 'budget', 'interrupted', 'peer', 'source-walk',
+const exclusions = new Set(['stale-gitdir', 'stale-registration', 'missing-repository', 'main-checkout', 'protected-group'])
+const blockers = new Set(['boundary-changed', 'discovery', 'ownership', 'process', 'budget', 'interrupted', 'peer', 'source-walk',
   'admin', 'collection', 'target-walk', 'git-proof', 'deletion', 'volume', 'refresh', 'pressure-inspection',
   'report-write', 'internal'])
 const isRecord = (value: unknown): value is Record<string, unknown> =>

@@ -160,8 +160,9 @@ function normalized2(value, home) {
   return (0, import_node_path2.isAbsolute)(expanded) ? (0, import_node_path2.resolve)(expanded) : null;
 }
 var validDomain = (domain) => !!domain && Array.isArray(domain.deleted) && Array.isArray(domain.planned) && ["pruned", "skipped"].includes(domain.status) && [[domain.deletedCount, domain.deleted], [domain.plannedCount, domain.planned]].every(([count2, paths]) => count2 === void 0 || Number.isSafeInteger(count2) && count2 >= paths.length);
-var exclusions = /* @__PURE__ */ new Set(["stale-gitdir", "main-checkout", "protected-group"]);
+var exclusions = /* @__PURE__ */ new Set(["stale-gitdir", "stale-registration", "missing-repository", "main-checkout", "protected-group"]);
 var blockers = /* @__PURE__ */ new Set([
+  "boundary-changed",
   "discovery",
   "ownership",
   "process",

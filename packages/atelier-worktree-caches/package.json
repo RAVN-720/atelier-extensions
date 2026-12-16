@@ -1,6 +1,6 @@
 {
   "name": "atelier-worktree-caches",
-  "version": "1.7.0",
+  "version": "1.7.1",
   "displayName": "Worktree Cache Retention",
   "description": "Ownership-aware worktree cache and idle worktree housekeeping for Atelier",
   "private": true,

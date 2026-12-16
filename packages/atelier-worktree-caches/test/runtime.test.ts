@@ -209,6 +209,15 @@ it('passes dry run and creates no daily marker or report path', async () => {
   expect(host.execFile.mock.calls[0][1]).toContain('--dry-run')
   expect(existsSync(marker())).toBe(false)
 })
+it.each([false, true])('accepts a metadata exclusion report with registration change=%s', async changed => {
+  const scan = { queued: 0, exclusions: { 'missing-repository': 1, 'stale-registration': 1 },
+    blockers: changed ? { 'boundary-changed': 1 } : {} }
+  host.output = JSON.stringify({ ...report(), scan, incomplete: changed })
+  const result = await service.run({ source: 'disk-check' })
+  expect(result).toMatchObject({ deleted: 1, freedBytes: 8192, skipped: {} })
+  expect(result?.failures).toEqual(changed ? incompleteFailures : undefined)
+  expect(existsSync(marker())).toBe(!changed)
+})
 it.each(['bounded', 'oversize', 'malformed'])('keeps %s discovery details private and returns the aggregate preview', async mode => {
   const path = join(host.home, 'Project', 'missing')
   const errors = Array.from({ length: mode === 'oversize' ? 5 : 4 }, (_, i) => ({ name: path + i, error: path }))

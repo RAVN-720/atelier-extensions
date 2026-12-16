@@ -136,6 +136,7 @@ it('rebuilds the day-old checkout from the saved branch and lock without pruning
   sh(realRepo, 'worktree', 'add', '-qb', 'obsolete', stale)
   const registration = join(adminOf(stale), 'gitdir')
   renameSync(stale, stale + '-parked')
+  file(join(stale, 'source.txt'), 'keep')
   idle(path, adminOf(path))
   const preview = await pressureRun(true)
   expect(domain(preview).planned).toEqual([join(path, 'node_modules')])
@@ -146,9 +147,10 @@ it('rebuilds the day-old checkout from the saved branch and lock without pruning
   expect(partial.freedBytes).toBe(domain(partial).deleted[0].bytes)
   expect(removal(partial).deleted).toEqual([])
   expect(readFileSync(registration, 'utf8').trim()).toBe(join(stale, '.git'))
-  renameSync(stale + '-parked', stale)
-  age(stale, 1)
+  expect(readFileSync(join(stale, 'source.txt'), 'utf8')).toBe('keep')
+  renameSync(stale, stale + '-saved')
   const report = await pressureRun()
+  expect(report.scan.exclusions['stale-registration']).toBe(1)
   expect(removal(report).deleted.map(row => row.name)).toEqual([path])
   expect(removal(report).merged).toMatchObject({ considered: 1, planned: 1, deleted: 1, failed: 0, deferred: 0 })
   expect(report.freedBytes).toBe(removal(report).deleted[0].bytes)
@@ -1289,14 +1291,16 @@ it.each([['finished', 'memory'], [null, 'memory'], [null, 'coordinator-file']])(
   file(ownersFile, JSON.stringify(manifestFromOwners(owners, { home, source: owners.stableCheckout, dataDir: data, generatedAt: NOW })))
   const options = source === 'coordinator-file' ? { owners: undefined, ownersFile } : {}
   if (!owner) {
+    file(join(stale, 'source.txt'), 'keep')
     const partial = await runReal({ ...options, dryRun: true })
     expect(partial.incomplete).toBe(true)
     expect(removal(partial).planned).toEqual([])
     expect(readFileSync(registration, 'utf8').trim()).toBe(join(stale, '.git'))
-    renameSync(stale + '-parked', stale)
-    age(stale, 1)
+    expect(readFileSync(join(stale, 'source.txt'), 'utf8')).toBe('keep')
+    renameSync(stale, stale + '-saved')
   }
   const before = snapshot(path), dry = await runReal({ ...options, dryRun: true })
+  expect(dry.scan.exclusions['stale-registration']).toBe(1)
   expect(removal(dry).planned).toEqual([path]); expect(snapshot(path)).toEqual(before)
   const report = await runReal(options)
   expect(removal(report).deleted).toEqual([expect.objectContaining({ name: path, proof: 'remote-verified' })])
@@ -2334,6 +2338,180 @@ function externalLink() {
   return { parent, dead, common }
 }
 
+function orchardRepo() {
+  const orchard = join(home, 'orchard')
+  mkdirSync(orchard)
+  sh(orchard, 'init', '-q')
+  file(join(orchard, '.gitignore'), 'node_modules/\n')
+  sh(orchard, 'add', '.')
+  sh(orchard, 'commit', '-qm', 'Base')
+  owners.repositories.push(orchard)
+  return orchard
+}
+
+it.each(['excluded', 'nested', 'malformed'])('keeps other groups when another repository registers a worktree mid-run (%s)', async kind => {
+  const { path, realRepo } = realWorktree('citrus', 'node_modules/\n')
+  const orchard = orchardRepo(), peer = join(orchard, '.worktrees/orange')
+  sh(orchard, 'worktree', 'add', '-q', '--detach', peer)
+  owners.owned.push({ ...owners.owned[0], path: peer })
+  const cache = join(path, 'node_modules'), other = join(peer, 'node_modules')
+  for (const dir of [cache, other]) file(join(dir, 'lib/a.js'))
+  idle(path, realRepo, orchard)
+  const target = join(kind === 'nested' ? path : data, 'ci-build')
+  let added = false
+  const report = await runReal({}, { git(args, cwd) {
+    if (!added && cwd === path && args[0] === 'ls-files') {
+      added = true
+      sh(orchard, 'worktree', 'add', '-q', '--detach', target)
+      if (kind === 'malformed') file(join(adminOf(target), 'gitdir'), 'garbage\n')
+    }
+    return gitRun(args, cwd)
+  } })
+  expect(added).toBe(true)
+  const result = domain(report)
+  expect(existsSync(other)).toBe(true)
+  expect(existsSync(join(orchard, '.git/worktrees/ci-build'))).toBe(true)
+  if (kind === 'malformed') {
+    expect(result).toMatchObject({ status: 'skipped', reason: 'inspection-failed' })
+    expect(existsSync(cache)).toBe(true)
+    return
+  }
+  expect(result.status).toBe('pruned')
+  expect(result.reason).not.toBe('inspection-failed')
+  expect(report.incomplete).toBe(true)
+  expect(report.scan.blockers).toEqual({ 'boundary-changed': kind === 'nested' ? 2 : 1 })
+  expect(result.worktrees.find(row => row.path === peer)).toMatchObject({ decision: 'kept', reason: 'boundary-changed' })
+  if (kind === 'nested') expect(result.worktrees.find(row => row.path === path)).toMatchObject({ decision: 'kept', reason: 'boundary-changed' })
+  expect(existsSync(cache)).toBe(kind === 'nested')
+  expect(deleted(report)).toEqual(kind === 'nested' ? [] : [cache])
+})
+
+it.each(['absent', 'source remains', 'dangling ancestor', 'dangling repository'])(
+  'reclaims caches and runs pressure beside stale registrations and a missing repository (%s)', async kind => {
+    const [cache] = rankedTrees()
+    const orchard = orchardRepo(), parent = join(home, 'old'), tree = join(parent, 'branch')
+    sh(orchard, 'worktree', 'add', '-q', '--detach', tree)
+    const admin = adminOf(tree), missing = join(home, 'gone-repo')
+    owners.repositories.push(missing)
+    if (kind === 'source remains') unlinkSync(join(tree, '.git'))
+    else rmSync(parent, { recursive: true })
+    if (kind === 'dangling ancestor') symlinkSync(join(home, 'unknown'), parent)
+    if (kind === 'dangling repository') symlinkSync(join(home, 'unknown'), missing)
+    const before = snapshot(admin)
+    const report = await pressureRun()
+    expect(snapshot(admin)).toEqual(before)
+    if (kind !== 'absent') {
+      expect(report.incomplete).toBe(true)
+      expect(report.scan.blockers.discovery).toBeGreaterThan(0)
+      expect(existsSync(cache)).toBe(true)
+      if (kind === 'source remains') expect(readFileSync(join(tree, '.gitignore'), 'utf8')).toBe('node_modules/\n')
+      return
+    }
+    expect(report.incomplete).toBe(false)
+    expect(report.scan.blockers).toEqual({})
+    expect(report.scan.exclusions).toMatchObject({ 'stale-registration': 1, 'missing-repository': 1 })
+    expect(domain(report)).toMatchObject({ discoveryErrors: [], staleRegistrations: [{ name: tree, root: orchard }],
+      staleRegistrationsCount: 1, missingRepositories: [{ name: missing }], missingRepositoriesCount: 1,
+      pressure: { considered: 1, reason: 'completed' } })
+    expect(deleted(report)).toEqual([cache])
+    expect(existsSync(cache)).toBe(false)
+  })
+
+it.each(['inspection', 'deletion'])('continues pressure in other groups after one slot fails inspection (%s)', async kind => {
+  const [first, second] = rankedTrees(2)
+  const report = await pressureRun(false, kind === 'inspection' ? { git(args, cwd) {
+    if (cwd === dirname(first) && args[0] === 'ls-files') throw new Error('Cannot inspect index')
+    return gitRun(args, cwd)
+  } } : { removeEntry() { throw new Error('Cannot remove cache') } })
+  const inspecting = kind === 'inspection'
+  const reason = inspecting ? 'inspection-failed' : 'partial-failure'
+  expect(domain(report).worktrees.find(row => row.path === dirname(first)).pressure).toContainEqual({ name: first, kind: 'cache', reason })
+  expect(report.scan.blockers).toEqual(inspecting ? { 'pressure-inspection': 1 } : { deletion: 1 })
+  expect(domain(report).pressure).toMatchObject({ reason: inspecting ? 'completed' : reason, failed: 1, deferred: inspecting ? 0 : 1 })
+  expect(existsSync(first)).toBe(true)
+  expect(existsSync(second)).toBe(!inspecting)
+  expect(deleted(report)).toEqual(inspecting ? [second] : [])
+})
+
+it.each(['ordinary', 'refresh', 'slot'])('keeps pressure running across an attributed registration change during %s', async phase => {
+  const [cache] = rankedTrees()
+  const orchard = orchardRepo(), peer = join(orchard, '.worktrees/branch')
+  sh(orchard, 'worktree', 'add', '-q', '--detach', peer)
+  owners.owned.push({ ...owners.owned[0], path: peer, finishedAt: NOW - 36 * HOUR })
+  file(join(peer, 'node_modules/lib/file'))
+  idle(orchard)
+  let added = false
+  const add = () => {
+    if (added) return
+    added = true
+    sh(orchard, 'worktree', 'add', '-q', '--detach', join(data, 'ci-build'))
+  }
+  const report = await pressureRun(false, {
+    refreshOwners: async () => {
+      if (phase === 'refresh') add()
+      return { ...owners, generatedAt: NOW }
+    },
+    git(args, cwd) {
+      if (args[0] === 'ls-files' && (phase === 'ordinary' && cwd === peer || phase === 'slot' && cwd === dirname(cache))) add()
+      return gitRun(args, cwd)
+    }
+  })
+  expect(added).toBe(true)
+  expect(domain(report).pressure).toMatchObject({ reason: 'completed', deleted: 1 })
+  expect(existsSync(cache)).toBe(false)
+  if (phase === 'ordinary') {
+    expect(report.scan.blockers).toEqual({ 'boundary-changed': 1 })
+    expect(existsSync(join(peer, 'node_modules'))).toBe(true)
+  }
+})
+
+it.each(['cache-only', 'refresh', 'slot', 'preparation'])(
+  'retains the affected group while reclaiming an independent cache during %s', async phase => {
+    const ordinary = phase === 'cache-only'
+    const { path, cache } = restrictedTree(ordinary ? 30 : 13)
+    const orchard = orchardRepo(), peer = join(home, 'citrus')
+    file(join(orchard, '.gitignore'), '.mypy_cache/\n')
+    file(join(orchard, 'pyproject.toml'), pythonFixture)
+    file(join(orchard, 'uv.lock'), 'version = 1\n')
+    file(join(orchard, 'src/a.py'), 'x = 1\n')
+    sh(orchard, 'add', '.'); sh(orchard, 'commit', '-qm', 'Python inputs')
+    sh(orchard, 'worktree', 'add', '-q', '--detach', peer)
+    owners.owned.push({ ...owners.owned[0], path: peer, taskIds: ['citrus'] })
+    const retained = mypyFixture(peer)
+    idle(peer, orchard)
+    let changed = false, lists = 0, samples = 0
+    const add = () => {
+      changed = true
+      sh(orchard, 'worktree', 'add', '-q', '--detach', join(data, 'ci-build'))
+    }
+    const report = await pressureRun(false, {
+      statfs: () => {
+        if (phase === 'preparation' && ++samples === 2) {
+          changed = true
+          file(join(adminOf(peer), 'locked'), 'busy')
+        }
+        return volume()
+      },
+      refreshOwners: async () => {
+        if (phase === 'refresh') add()
+        return { ...owners, generatedAt: NOW }
+      },
+      git(args, cwd) {
+        if (!changed && cwd === peer && args[0] === 'ls-files' && args.length === 2 &&
+            (phase === 'slot' || ordinary && ++lists === 2)) add()
+        return gitRun(args, cwd)
+      }
+    })
+    expect(changed).toBe(true)
+    expect(domain(report).status).toBe('pruned')
+    expect(deleted(report)).toEqual([cache])
+    expect(existsSync(join(path, '.git'))).toBe(true)
+    expect(existsSync(retained)).toBe(true)
+    const failed = phase === 'preparation'
+    expect(report.scan.blockers).toEqual(failed ? { 'pressure-inspection': 1 } : { 'boundary-changed': 1 })
+    expect(domain(report).kept).toContainEqual({ name: retained, reason: failed ? 'inspection-failed' : 'boundary-changed' })
+  })
+
 it('isolates five undeclared mains and a stale external checkout without losing pressure cleanup', async () => {
   const [early, normal] = rankedTrees(2)
   owners.owned[1].finishedAt = NOW - 30 * HOUR
@@ -2893,7 +3071,7 @@ it.each(['relief', 'Git failure', 'lost response', 'reopened', 'concurrent'])('a
 
 // The six first records fail before Git can contribute any of the linked
 // checkouts. Their independent local layout must still expose all 53 pointers.
-it('isolates four real discovery failures among 63 mixed registrations', async context => {
+it('isolates one real discovery failure among 63 mixed registrations', async context => {
   const project = join(home, 'orchard'), alternate = join(home, 'Orchard')
   mkdirSync(project)
   if (!existsSync(alternate)) return context.skip()
@@ -2938,7 +3116,8 @@ it('isolates four real discovery failures among 63 mixed registrations', async c
   const errors = domain(preview).discoveryErrors.map(row => row.name)
   const count = paths => errors.filter(name => paths.includes(name)).length
   expect({ total: errors.length, pointers: count(trees), mains: count(roots), missing: count(missing), nested: count([nested]) })
-    .toEqual({ total: 4, pointers: 0, mains: 0, missing: 3, nested: 1 })
+    .toEqual({ total: 1, pointers: 0, mains: 0, missing: 0, nested: 1 })
+  expect(preview.scan.exclusions['missing-repository']).toBe(3)
   expect(domain(preview)).toMatchObject({ cacheOnly: true, matchedCasePairs: 59, planned: [cache], deleted: [], pressure: { considered: 0 } })
   expect(existsSync(cache)).toBe(true)
   const report = await pressureRun(false, { git })
@@ -3357,7 +3536,7 @@ it('serves the same local page and regenerates a proven development compiler aft
 }, 200_000)
 
 it.each(['sibling', 'through alias', 'same name', 'nested worktrees', 'late sibling'])(
-  'protects a related registered tree across the four bounded failures via %s', async (kind, context) => {
+  'protects a related registered tree across three missing roots and a bounded failure via %s', async (kind, context) => {
     const { path, alias, primary, cache, git } = caseInventory()
     if (!existsSync(alias)) return context.skip()
     const nested = join(primary, 'legacy')
@@ -3379,7 +3558,8 @@ it.each(['sibling', 'through alias', 'same name', 'nested worktrees', 'late sibl
       }
       return result
     } })
-    expect(domain(report).discoveryErrors.map(row => row.name).sort()).toEqual([...missing, nested].sort())
+    expect(domain(report).discoveryErrors.map(row => row.name).sort()).toEqual([nested])
+    expect(report.scan.exclusions['missing-repository']).toBe(3)
     expect(domain(report).pressure.considered).toBe(0)
     expect(report.incomplete).toBe(true)
     expect(deleted(report)).toEqual([])
@@ -3708,7 +3888,8 @@ it('allows ordinary cache-only cleanup despite unrelated missing registrations',
   owners.owned = []
   owners.repositories.push(join(home, 'missing'))
   const report = await runReal()
-  expect(report.incomplete).toBe(true)
+  expect(report.incomplete).toBe(false)
+  expect(report.scan.exclusions['missing-repository']).toBe(1)
   expect(deleted(report)).toEqual([cache])
   expect(existsSync(cache)).toBe(false)
   expect(existsSync(join(path, '.git'))).toBe(true)
@@ -3717,10 +3898,10 @@ it('allows ordinary cache-only cleanup despite unrelated missing registrations',
 it.each(['independent', 'registration', 'unbounded'])('bounds %s discovery failures for idle unowned caches', async kind => {
   const { path, realRepo } = pushedWorktree('ready', { owner: null })
   age(path, 48); age(adminOf(path), 48)
-  if (kind === 'independent') owners.repositories.push(join(home, 'missing'))
+  const independent = kind === 'independent' && orchardRepo()
   if (kind === 'unbounded') file(join(home, 'atelier-worktrees/broken/.git'), 'invalid')
   const report = await runReal({}, { git(args, cwd) {
-    if (kind === 'registration' && cwd === realRepo && args[0] === 'worktree') throw new Error('registration failed')
+    if ((cwd === independent || kind === 'registration' && cwd === realRepo) && args[0] === 'worktree') throw new Error('registration failed')
     return gitRun(args, cwd)
   } })
   expect(report.scan.blockers.discovery).toBeGreaterThan(0)
