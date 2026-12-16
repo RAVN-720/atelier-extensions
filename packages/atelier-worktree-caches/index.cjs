@@ -81,10 +81,19 @@ function normalized(value, home) {
   return (0, import_node_path.isAbsolute)(expanded) ? (0, import_node_path.resolve)(expanded) : null;
 }
 function normalizeRuns({ runs, runsStatus, generatedAt }, home, disabled = false) {
-  const invalid = { runs: null, runsStatus: "invalid" };
-  if (disabled || runsStatus === "disabled") return { runs: null, runsStatus: "disabled" };
+  const invalid = { runs: null, runsStatus: (
+    /** @type {const} */
+    "invalid"
+  ) };
+  if (disabled || runsStatus === "disabled") return { runs: null, runsStatus: (
+    /** @type {const} */
+    "disabled"
+  ) };
   if (runs == null && (runsStatus === "absent" || runsStatus === void 0 && runs === void 0)) {
-    return { runs: null, runsStatus: "absent" };
+    return { runs: null, runsStatus: (
+      /** @type {const} */
+      "absent"
+    ) };
   }
   const time = (value) => Number.isFinite(value) && value >= 0;
   if (!runs || runsStatus !== void 0 && runsStatus !== "ok" || typeof runs.complete !== "boolean" || (runs.complete ? runs.from !== null : !time(runs.from)) || !time(runs.marginMs) || runs.marginMs > 12e4 || !runs.tasks || typeof runs.tasks !== "object" || Array.isArray(runs.tasks) || !Array.isArray(runs.windows) || runs.windows.length > 2e4) return invalid;
@@ -96,7 +105,10 @@ function normalizeRuns({ runs, runsStatus, generatedAt }, home, disabled = false
     tasks[id] = { state: task.state, finishedAt: task.finishedAt, repositories };
   }
   if (!runs.windows.every((w) => w && typeof w.taskId === "string" && Object.hasOwn(tasks, w.taskId) && time(w.startedAt) && (w.endedAt === null || time(w.endedAt) && w.endedAt >= w.startedAt))) return invalid;
-  return { runs: { ...runs, tasks }, runsStatus: "ok" };
+  return { runs: { ...runs, tasks }, runsStatus: (
+    /** @type {const} */
+    "ok"
+  ) };
 }
 function manifestFromOwners(owners, settings) {
   const { home, dataDir, generatedAt } = settings;
@@ -125,7 +137,10 @@ function foldOwners(owners, { home, source, dataDir, excludedRoots, generatedAt 
   }
   const extraExcludedRoots = [...new Set((Array.isArray(excludedRoots) ? excludedRoots : []).map((path) => normalized(path, home)).filter((path) => path !== null))].sort();
   return {
-    version: 1,
+    version: (
+      /** @type {const} */
+      1
+    ),
     generatedAt,
     home,
     dataDir: (0, import_node_path.resolve)(dataDir),
