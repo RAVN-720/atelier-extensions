@@ -4,6 +4,7 @@ import { chmodSync,copyFileSync,existsSync,lstatSync,lutimesSync,mkdirSync,mkdte
 import fs, { truncateSync } from 'node:fs'
 import { dirname,join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { registerFixtureCommand } from '@atelier-test/isolation-fixtures'
 import { DatabaseSync } from 'node:sqlite'
 import { acquireCleanupLock } from '../bin/worktree-lock.mjs'
 import { buildWorktreeOwnersManifest, manifestFromOwners } from '../bin/worktree-owners.mjs'
@@ -919,6 +920,10 @@ it.each([
   ['--unknown'],
   ['--pressure-check', '--owners-file', 'x'],
   ['--pressure-check', '--json', '--owners-request', 'x'],
+  ['--owners-file', 'x', '--parent-pid', '0'],
+  ['--owners-file', 'x', '--deadline', '1.5'],
+  ['--owners-file', 'x', '--deadline', '9007199254740992'],
+  ['--owners-file', 'x', '--source', 'unknown'],
   ['--owners-file', 'x', '--owners-file', 'y']
 ])('refuses a CLI run without one explicit owners manifest or with malformed arguments %j', (...args) => {
   const bin = join(root, 'atelier-worktree-caches')
@@ -1152,7 +1157,13 @@ it.each(['legacy', 'coordinator'])('prunes real ASAR dependencies through the El
   `
   const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1' }
   delete env.ELECTRON_NO_ASAR
-  const run = mode => JSON.parse(execFileSync(electron, ['--input-type=module', '--eval', driver, mode], { encoding: 'utf8', env, timeout: 30_000 }).trim().split('\n').at(-1))
+  const run = mode => {
+    const args = ['--input-type=module', '--eval', driver, mode]
+    const revoke = registerFixtureCommand(electron, args)
+    try {
+      return JSON.parse(execFileSync(electron, args, { encoding: 'utf8', env, timeout: 30_000 }).trim().split('\n').at(-1))
+    } finally { revoke() }
+  }
   expect(run('dry')).toMatchObject({ planned: 1, deleted: 0, dryRun: true })
   expect(existsSync(archive)).toBe(true)
   expect(readdirSync(join(data, 'artifact-retention'))).toEqual(['worktree-caches.lock.sqlite'])
@@ -1461,6 +1472,75 @@ it('excludes overlapping cleanup before ownership reads and preserves the runnin
   expect(deleted(first)).toContain(join(path, 'node_modules'))
   expect(JSON.parse(readFileSync(join(data, 'artifact-retention/worktree-caches-latest.json'), 'utf8')).freedBytes).toBe(first.freedBytes)
 })
+it.each(['signal', 'orphaned', 'deadline'])('stops between items and records the partial run on %s', async reason => {
+  const { path, realRepo } = realWorktree('interrupted', 'node_modules/\n')
+  const targets = ['one', 'two'].map(name => join(path, name, 'node_modules'))
+  for (const target of targets) file(join(target, 'index.js'), 'cache'.repeat(4096))
+  age(realRepo); age(path)
+  const script = join(root, 'run.mjs')
+  // Run the production watcher and deletion loop in their own process.
+  // Make the stop deterministic at the first successful deletion.
+  file(script, `
+    import { watchCleanup, pruneWorktreeCaches } from ${JSON.stringify(new URL('../bin/worktree-caches.mjs', import.meta.url).href)}
+    import { removeEntry as remove } from ${JSON.stringify(new URL('../bin/retention-primitives.mjs', import.meta.url).href)}
+    const reason = process.argv[2], parent = process.ppid
+    const watch = watchCleanup(parent, Date.now() + 60000)
+    try {
+      await pruneWorktreeCaches({ data: ${JSON.stringify(data)}, owners: ${JSON.stringify(owners)}, source: 'disk-check' }, {
+        now: () => ${NOW}, scan: async () => ({ commands: [], openPaths: [] }),
+        stopReason: watch.stopReason,
+        removeEntry(...args) {
+          const result = remove(...args)
+          if (reason === 'signal') process.emit('SIGTERM')
+          if (reason === 'deadline') Date.now = () => Number.MAX_SAFE_INTEGER
+          if (reason === 'orphaned') {
+            process.send('ready')
+            const limit = Date.now() + 3000
+            while (process.ppid === parent && Date.now() < limit)
+              Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5)
+          }
+          return result
+        }
+      })
+    } finally { watch.close() }
+  `)
+  const launch = reason === 'orphaned' ? ['--input-type=module', '-e', `
+    import { fork } from 'node:child_process'
+    const child = fork(process.argv[1], ['orphaned'], { execArgv: [], stdio: ['ignore', 'inherit', 'inherit', 'ipc'] })
+    child.once('message', () => process.kill(process.pid, 'SIGKILL'))
+  `, script] : [script, reason]
+  const child = spawn(process.execPath, launch, { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } })
+  let errors = ''
+  child.stderr.on('data', line => { errors += line })
+  const status = await new Promise((resolve, reject) => {
+    child.once('error', reject)
+    child.once('close', (code, signal) => resolve(signal ?? code))
+  })
+  expect(status, errors).toBe(reason === 'orphaned' ? 'SIGKILL' : 0)
+  const dir = join(data, 'artifact-retention')
+  const history = JSON.parse(readFileSync(join(dir, 'history.jsonl'), 'utf8').trim())
+  expect(history).toMatchObject({ stopped: reason, source: 'disk-check', incomplete: true, deletedCount: 1 })
+  expect(history.freedBytes).toBeGreaterThan(0)
+  const latest = JSON.parse(readFileSync(join(dir, 'worktree-caches-latest.json'), 'utf8'))
+  expect(latest).toMatchObject({ stopped: reason, incomplete: true, freedBytes: history.freedBytes })
+  expect(deleted(latest)).toEqual(targets.filter(path => !existsSync(path)))
+  expect(targets.filter(existsSync)).toHaveLength(1)
+  expect(readFileSync(join(path, 'src/a.py'), 'utf8')).toBe('uncommitted source')
+  expect(existsSync(join(dir, 'worktree-caches-last-run.json'))).toBe(false)
+  const release = acquireCleanupLock(data)
+  expect(release).toBeTypeOf('function')
+  release()
+}, 15000)
+
+it('records an already expired CLI deadline without starting deletion', () => {
+  const path = fixture(), manifest = join(root, 'owners.json')
+  file(manifest, JSON.stringify(owners))
+  const report = JSON.parse(execFileSync(process.execPath, [join(import.meta.dirname, '../bin/worktree-caches.mjs'),
+    '--data', data, '--json', '--owners-file', manifest, '--deadline', '1', '--parent-pid', String(process.pid)]))
+  expect(report).toMatchObject({ stopped: 'deadline', incomplete: true, freedBytes: 0 })
+  expect(existsSync(join(path, 'node_modules'))).toBe(true)
+})
+
 it('releases the process lock after interruption and uses fresh ownership on restart', async () => {
   const path = worktree('restart', { owner: null })
   const { sql, requestFile } = ownershipDatabase()

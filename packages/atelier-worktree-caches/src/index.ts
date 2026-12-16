@@ -1,8 +1,8 @@
-import { execFile, type ChildProcess } from 'node:child_process'
+import type { ChildProcess } from 'node:child_process'
 import { existsSync, rmSync } from 'node:fs'
 import { createHash, randomUUID } from 'node:crypto'
 import { isAbsolute, join, resolve } from 'node:path'
-import { promisify } from 'node:util'
+import { runChild } from './child'
 import { manifestFromOwners } from '../bin/worktree-owners.mjs'
 import type { WorktreeCacheHost, WorktreeCacheSummary, WorktreeOwnersManifest, WorktreePressureSummary, WorktreePruneOptions } from './host'
 
@@ -21,7 +21,6 @@ export interface WorktreeCacheProfile {
 }
 
 
-const runChild = promisify(execFile)
 
 interface ChildDomain {
   status: 'pruned' | 'skipped'
@@ -53,6 +52,7 @@ interface ChildReport {
   availableAfter: number | null
   disabled?: boolean
   incomplete?: boolean
+  stopped?: 'signal' | 'deadline' | 'orphaned'
   error?: string
   // Reports from scripts older than whole-worktree removal have no removal domain.
   domains: { 'worktree-caches': ChildDomain; 'worktree-removal'?: ChildDomain }
@@ -139,7 +139,7 @@ function sameRoots(a: WorktreeOwnersManifest, b: WorktreeOwnersManifest) {
 }
 
 /** Trusted child protocol. Frame the exact control line independently of
- * execFile's final report, retaining at most one control-line prefix. */
+ * the final report, retaining at most one control-line prefix. */
 function relay(child: ChildProcess, initial: WorktreeOwnersManifest, started: number,
   read: () => Promise<WorktreeOwnersManifest | null>) {
   if (!child?.stdin || !child.stdout) return () => false
@@ -217,6 +217,12 @@ function validPressure(p: WorktreePressureSummary, domain: ChildDomain, freedByt
 }
 
 export function createWorktreeCacheService(host: WorktreeCacheHost, script: string, profile: () => WorktreeCacheProfile = () => ({})) {
+  let live: ReturnType<typeof runChild> | undefined
+  let closing: Promise<void> | undefined
+  function stopChildren() {
+    return closing ??= live?.stop() ?? Promise.resolve()
+  }
+
   const errors = new Set<string>()
   const markerPath = () => join(host.retentionDirectory(), 'worktree-caches-last-run.json')
 
@@ -243,6 +249,7 @@ export function createWorktreeCacheService(host: WorktreeCacheHost, script: stri
       let manifest: WorktreeOwnersManifest | null = null
       if (typeof host.worktreeOwners === 'function') {
         manifest = await snapshot()
+        if (closing) return null
         if (!manifest) return { freedBytes: 0, deleted: 0, skipped: { 'worktree-caches': 'refs-unavailable' },
           availableBefore: 0, availableAfter: 0, dryRun: !!options.dryRun, reportPath: null,
           planned: 0, removedWorktrees: 0, plannedWorktrees: 0 }
@@ -261,27 +268,29 @@ export function createWorktreeCacheService(host: WorktreeCacheHost, script: stri
       }
       // Electron omits node:sqlite; use the supported standalone Node runtime there.
       const started = Date.now()
-      const pending = runChild(process.versions.electron ? 'node' : process.execPath, [script, '--json', '--data', host.dataPath(), ownersArgument, requestFile,
+      const pending = live = runChild(process.versions.electron ? 'node' : process.execPath, [script, '--json', '--data', host.dataPath(), ownersArgument, requestFile,
+        '--parent-pid', String(process.pid), '--deadline', String(started + WORKTREE_CHILD_TIMEOUT_MS - 60_000), '--source', options.source,
         ...(options.dryRun ? ['--dry-run'] : []), ...(early && manifest ? ['--pressure-check'] : [])], {
         env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, timeout: WORKTREE_CHILD_TIMEOUT_MS, maxBuffer: 64 * 1024 ** 2
       })
       const finish = early && manifest ? relay(pending.child, manifest, started, snapshot) : () => true
       let report: ChildReport, relaySucceeded: boolean
       try {
-        const { stdout } = await pending
+        const stdout = await pending.output
         const output = stdout.trimEnd()
         report = JSON.parse(output.slice(output.lastIndexOf('\n') + 1))
-      } finally { relaySucceeded = finish() }
+      } finally { live = undefined; relaySucceeded = finish() }
       const domain = report.domains?.['worktree-caches'], removal = report.domains?.['worktree-removal']
       if (!Number.isFinite(report.freedBytes) || report.freedBytes < 0 || !validDomain(domain)
         || (report.scan !== undefined && !validScan(report.scan))
+        || (report.stopped !== undefined && !['signal', 'deadline', 'orphaned'].includes(report.stopped))
         || (report.incomplete !== undefined && typeof report.incomplete !== 'boolean')
         || (domain.pressure !== undefined && !validPressure(domain.pressure, domain, report.freedBytes, !!options.dryRun, early))
         || (removal !== undefined && !validDomain(removal))
         || !validAvailability(report)) throw new Error('Invalid worktree cache report')
       if (report.error) throw new Error('Child reported failure')
       const causes = Object.entries(report.scan?.blockers ?? {})
-      const incomplete = !relaySucceeded || causes.length > 0 || report.incomplete || !!domain.deferred || !!domain.pressure?.failed ||
+      const incomplete = !!report.stopped || !relaySucceeded || causes.length > 0 || report.incomplete || !!domain.deferred || !!domain.pressure?.failed ||
         [domain, removal].some(d => d && (d.failed?.length || d.failedCount ||
           ['cleanup-busy', 'owners-invalid', 'owners-stale', 'inspection-failed', 'process-scan-failed'].includes(d.reason ?? '')))
       const removedWorktrees = removal ? removal.deletedCount ?? removal.deleted.length : 0
@@ -296,7 +305,7 @@ export function createWorktreeCacheService(host: WorktreeCacheHost, script: stri
       const summary: WorktreeCacheSummary = {
         freedBytes: report.freedBytes, deleted,
         skipped: domain.status === 'skipped' ? { 'worktree-caches': domain.reason ?? 'unknown' } : {},
-        ...(domain.status === 'pruned' && incomplete && { failures: { 'worktree-caches': 'scan-incomplete' } }),
+        ...((report.stopped || domain.status === 'pruned' && incomplete) && { failures: { 'worktree-caches': report.stopped ? 'stopped' : 'scan-incomplete' } }),
         availableBefore: report.availableBefore, availableAfter: report.availableAfter, dryRun: !!options.dryRun,
         reportPath: options.dryRun || report.disabled || incomplete ? null : join(host.retentionDirectory(), 'worktree-caches-latest.json'),
         ...(domain.pressure && { pressure: domain.pressure }),
@@ -312,7 +321,7 @@ export function createWorktreeCacheService(host: WorktreeCacheHost, script: stri
       const p = domain.pressure
       const source = ['daily', 'host', 'disk-check'].includes(options.source) ? options.source : '-'
       console.info(`[worktree-caches] source=${source} freed=${(summary.freedBytes / 1e9).toFixed(2)}GB deleted=${summary.deleted} worktrees=${removedWorktrees} skipped=${logReason(domain.reason)}` +
-        ` scan=${scan} queued=${report.scan?.queued ?? '-'} pressure=${logReason(p?.reason)} considered=${p?.considered ?? '-'} planned=${p?.planned ?? '-'} available ${summary.availableBefore ?? 'unknown'} → ${summary.availableAfter ?? 'unknown'} ${evidence}`)
+        ` scan=${scan} stopped=${report.stopped ?? '-'} queued=${report.scan?.queued ?? '-'} pressure=${logReason(p?.reason)} considered=${p?.considered ?? '-'} planned=${p?.planned ?? '-'} available ${summary.availableBefore ?? 'unknown'} → ${summary.availableAfter ?? 'unknown'} ${evidence}`)
       return summary
     } catch { logError('Worktree cleanup or ownership validation failed'); return null }
     finally { if (requestFile) { try { rmSync(requestFile, { force: true }) } catch { logError('Could not remove the private request') } } }
@@ -327,20 +336,25 @@ export function createWorktreeCacheService(host: WorktreeCacheHost, script: stri
       // A caller with a different intent needs a new snapshot after waiting.
       await inFlight.promise
     }
+    if (closing) return null
     const current = { dryRun, early, promise: prune(options, early) }
     inFlight = current
     try { return await current.promise }
     finally { if (inFlight === current) inFlight = null }
   }
 
-  return { marker: markerPath, run }
+  return { marker: markerPath, run, stopChildren }
 }
 
-export function activate(context: { features: { register(id: string, implementation: object): void }; profile?(): Readonly<Record<string, unknown>> }): void {
+export function activate(context: { features: { register(id: string, implementation: object): void }; profile?(): Readonly<Record<string, unknown>>; onDispose?(fn: () => void): void }): void {
+  const stops = new Set<() => Promise<void>>()
+  context.onDispose?.(() => { for (const stop of stops) void stop(); stops.clear() })
   context.features.register('worktree-caches', {
     createService(host: WorktreeCacheHost) {
       // Read on every run: a profile package may load after this one.
-      return createWorktreeCacheService(host, join(__dirname, 'bin', 'worktree-caches.mjs'), () => context.profile?.() ?? {})
+      const service = createWorktreeCacheService(host, join(__dirname, 'bin', 'worktree-caches.mjs'), () => context.profile?.() ?? {})
+      stops.add(service.stopChildren)
+      return service
     }
   })
 }
