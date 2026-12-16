@@ -12,8 +12,8 @@ export const CATEGORIES = ['skillset', 'feature', 'workflow', 'integration']
 export const VIEW_CAPABILITIES = ['fullscreen', 'dictation', 'drawio']
 export const EXECUTABLE_KEYS = ['deploymentVerifiers', 'previewStatusProviders', 'calendarProviders', 'quickLinkStatusProviders',
   'pullRequestStatusProviders', 'repositoryPublicationProviders', 'releaseTrackerProviders', 'accountLoginDrivers', 'features']
-const CONTRIBUTION_KEYS = new Set([...EXECUTABLE_KEYS, 'commands', 'chatInstructions', 'skills', 'views', 'profiles'])
-const SLOTS = new Set(['chat.footer', 'settings.page', 'overlay.utility-trigger', 'overlay.utility-panel', 'task.detail', 'review.host-list'])
+const CONTRIBUTION_KEYS = new Set([...EXECUTABLE_KEYS, 'background', 'commands', 'chatInstructions', 'skills', 'views', 'profiles'])
+const SLOTS = new Set(['chat.footer', 'settings.page', 'workspace.page', 'overlay.utility-trigger', 'overlay.utility-panel', 'task.detail', 'review.host-list'])
 const PACKAGE_PATH = /^(?:\.\/)?[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*$/
 /** Fields the daemon reads from an SDK package.json; stage-dist keeps exactly these. */
 export const NORMALIZED_FIELDS = ['name', 'displayName', 'version', 'description', 'type', 'main', 'engines', 'category', 'contributes']
@@ -88,6 +88,7 @@ export function parseManifest(value, id, hostVersion) {
   viewList(raw.views, id)
   profiles(raw.profiles)
   for (const key of EXECUTABLE_KEYS) ids(raw[key])
+  if (raw.background !== undefined && (typeof raw.background !== 'boolean' || !value.main)) invalid('background requires a boolean and main')
   const main = value.main
   if (main !== undefined && !packageFile(main, '.cjs')) invalid('main must be a relative .cjs path in the package')
   if (main === undefined && (raw.commands?.length || EXECUTABLE_KEYS.some(key => raw[key]?.length))) invalid('executable contributions require main')

@@ -3,3 +3,22 @@
 The daemon invokes `github-outbox` and `asana-outbox` with an approved draft and a service-scoped JSON request function. Only `send` writes. Use `read` with the receipt ID to compare the remote content and `find` after an interrupted write to look up a matching result. A missing result does not establish that a write failed. Comment lookup checks the authenticated author, time, target, thread and exact body. Resource updates compare the current field.
 
 GitHub accepts pull request URLs and review comment links ending in `#discussion_r123`. Asana accepts task links under `/0/project/task` and `/1/workspace/project/projectId/task/taskId`. Supply Asana rich text as a complete HTML body. Service-side changes to markup count as a mismatch. Attachment links are already part of the approved body.
+
+## Workspace queue (API 1.22)
+
+Enable the package and open 待發送匣 in the workspace or mobile extension settings. The queue is for administrators. Review the target, plain text and attachments, group by task or project, and approve the selected revisions for immediate delivery or a time in the workspace time zone. Cancel a scheduled item before editing. Approval belongs to that revision only.
+
+In an active project task chat or workflow stage, run the workspace helper:
+
+```
+node atelier-task.mjs extension atelier-outbox.agent.propose '{"key":"case-23","service":"Support","recipient":"Sample desk","target":"https://example.org/tickets/23","title":"Delivery update","context":"Last reply 12, use the project support account","body":"The replacement is ready."}'
+node atelier-task.mjs extension atelier-outbox.agent.status '{"id":"<returned id>"}'
+```
+
+Use @file.json instead of inline JSON for attachments. Supply attachments as objects with name, mimeType and dataBase64 (8 files, 3 MiB combined). Keep the same key for repeat calls. Existing proposals, including completed ones, do not send twice. Submitted drafts stay in the package data directory until managed by the operator.
+
+Agent delivery is the default. A due item wakes the originating chat or a follow-up on the originating workflow record, even after normal task completion. The agent claims the authorized bytes once, checks for earlier replies, sends via its authorized tools and reports a verified receipt or reason. Agents need access to the destination. Missing access, changed context or ambiguous receipt requires investigation. The extension cannot intercept unrelated API calls. Chat guidance applies on activation; bind the outbox skill to workflow steps that prepare customer messages.
+
+For direct delivery specify mode "direct" with service "GitHub" or "Asana" and a supported URL above. Supply plain text, without attachments. In the queue's connection settings, connect that project's service account before approval. Replacing its credentials invalidates a scheduled delivery. Credentials use extension-scoped encrypted storage. Existing provider API users keep the original execution contract and approval forms.
+
+A running coordinator checks due work every five seconds. A late start over ten minutes or an unverified attempt after one hour goes to 需處理. Investigate the original destination before any manual resend. Disabling the extension stops new dispatches. It cannot recall an operation already handed off.
