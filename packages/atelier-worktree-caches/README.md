@@ -129,11 +129,13 @@ The runner checks ignored caches on the data volume. It requires clean Git state
 | `.mypy_cache` | Tracked Python project, mypy tag and recognized JSON or SQLite cache | Run the project's mypy check |
 | `node_modules` | Tracked npm manifest and lock, installed lock, matching package archives and bins | `npm ci` |
 
+In version 1.7.2, early cleanup and ordinary cache-only cleanup use the same name checks. A nested file such as `certs/cacert.pem` or `package/credentials.py` can share a protected name if the runner verifies the entire cache. Protected names at the cache root, credential stores such as `.ssh` and `.env`, SSH identity keys and `.git` always keep the cache.
+
 The runner can also remove one verified compiler directory at a time under `.next/cache/webpack/`. It checks only `client-production`, `server-production` and `edge-server-production`. The tracked npm manifest and lock must agree on Next.js and the project must declare a Next build. Each index must reference the exact set of uncompressed numbered packs. A protected dependency can remain while a verified compiler directory is removed. Other builds and the parent `.next` stay in place during early cleanup.
 
-### After 24 idle hours and before seven days
+### Early checkout removal after 24 idle hours and before seven days
 
-Ordinary cleanup checks dependencies and build caches first. The runner then considers removing the checkout if it has no same-job peers, cache targets, local changes, ignored files or extra directories. A preview that plans cache removal leaves the checkout for another pass. Git removes an eligible checkout without force and keeps its branch.
+Ordinary cleanup checks dependencies and build caches first. The runner then considers removing the checkout if it has no same-job peers, cache targets, local changes, ignored files or extra directories. A preview that plans cache removal leaves the checkout for another pass. A merged checkout may contain tracked symbolic links. The runner checks the exact bytes of each link against its Git blob and never follows the link. Git removes an eligible checkout without force and keeps its branch.
 
 For both webpack and checkout removal, the repository must register the checkout directly inside its real `.worktrees` directory. The ownership snapshots must link the checkout itself to a finished or canceled task. Each checkout and peer needs a local branch. The runner fetches from `origin`, checks the remote's current default branch and verifies that its history contains each exact commit. An offline remote, a feature branch alone or a squash with different ancestry leaves the target in place.
 
@@ -152,7 +154,7 @@ Match the UTC `at` value in the latest report with a `worktree-caches` history e
 | `domains["worktree-removal"].merged` | Early checkout counts for `considered`, `planned`, `deleted`, `failed` and `deferred`, with checkout reasons in `reasons` and cache reasons in `cacheReasons`. History carries this breakdown under `merged`. |
 | `plannedWorktrees`, `removedWorktrees` | Host summary counts for whole checkouts across both passes. These already contribute to the host's overall planned and deleted counts. |
 
-For example, six compiler directories and two clean checkouts can fill one run. Check `pressure.deferred` for remaining caches and `merged.deferred` for remaining checkouts. A checkout-only run can report `no-candidates` for caches and still remove a worktree. A zero plan with `ordinary-incomplete` requires checking the blockers. A zero plan with `below-threshold` means the volume had enough free space. Compare `availableBefore` and `availableAfter` in GiB by dividing bytes by 1,073,741,824. Count `pressure.allocatedBytes` once within `freedBytes`.
+When `pressure.reason` is `target-cap` and `pressure.considered` is zero, check `merged.considered` and `merged.reasons`. Checkouts can use all eight slots before the runner inspects a cache. Check `pressure.deferred` for remaining caches and `merged.deferred` for remaining checkouts. A checkout-only run can report `no-candidates` for caches and still remove a worktree. A zero plan with `ordinary-incomplete` requires checking the blockers. A zero plan with `below-threshold` means the volume had enough free space. Compare `availableBefore` and `availableAfter` in GiB by dividing bytes by 1,073,741,824. Count `pressure.allocatedBytes` once within `freedBytes`.
 
 Create `artifact-retention/worktree-pressure.disabled` to stop early cleanup while keeping the ordinary rules and sibling protection. Either shared disable file above stops both passes. Remove the corresponding file to resume. A failed refresh, interruption, partial removal or report failure leaves the successful marker unchanged. The next run checks remaining files again under the same lock. It gives no credit for earlier unlinks. Cache contents have no backup.
 

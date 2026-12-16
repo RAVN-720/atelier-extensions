@@ -9,7 +9,7 @@ import { buildWorktreeOwnersManifest, normalizeRuns } from './worktree-owners.mj
 import { proveDevelopmentPacks, proveWebpackPacks, sentinels, overlap } from './webpack-packs.mjs'
 import { acquireCleanupLock } from './worktree-lock.mjs'
 import { execFile } from 'node:child_process'
-import { lstatSync, readFileSync, readdirSync, realpathSync, statfsSync } from 'node:fs'
+import { lstatSync, readFileSync, readdirSync, readlinkSync, realpathSync, statfsSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { setImmediate as nextTurn } from 'node:timers/promises'
 import { promisify } from 'node:util'
@@ -1227,14 +1227,15 @@ async function ignoredTargets(entry, paths, deps, result) {
   return { targets, tracked: new Set(files) }
 }
 
-function measureTree(path, current = () => true, device) {
+function measureTree(path, current = () => true, device, links = null) {
   let bytes = 0
   let count = 0
   const walk = (file, depth = 0) => {
     const stat = lstatSync(file)
     if (device !== undefined && (BigInt(stat.dev) !== device || ++count > WORKTREE_CACHES.maxWalkEntries + 1 ||
         depth > WORKTREE_CACHES.maxWalkDepth + 1 || (count % 256 === 1 && !current()) ||
-        !(realDir(stat) || (regularFile(stat) && stat.nlink === 1)))) throw new Error('Checkout inventory changed')
+        !(realDir(stat) || (regularFile(stat) && stat.nlink === 1) ||
+          (stat.isSymbolicLink() && links?.has(file))))) throw new Error('Checkout inventory changed')
     bytes += stat.blocks * 512
     if (realDir(stat)) for (const name of readdirSync(file)) walk(join(file, name), depth + 1)
   }
@@ -1393,17 +1394,26 @@ function targetIdentity(path) {
   }
 }
 
+function gitBlobId(bytes, length) {
+  return proofHash(length === 64 ? 'sha256' : 'sha1')
+    .update('blob ' + bytes.length + '\0').update(bytes).digest('hex')
+}
+
 // Git status cannot see empty directories, hard links or all nested repositories.
 // Match the complete tree against stage zero and its necessary parent directories.
 function trackedTree(entry, index, device, current) {
   const snapshot = proofHash('sha256').update(index)
   const stamp = (name, stat) => snapshot.update(JSON.stringify([name, String(stat.ino), String(stat.ctimeNs), String(stat.mtimeNs), String(stat.size)]))
   const files = new Set(['.git']), dirs = new Set(['.'])
+  const linkOids = new Map(), links = new Set()
   for (const line of nulFields(index)) {
-    const match = /^100(?:644|755) [a-f0-9]+ 0\t(.+)$/s.exec(line)
-    if (!match || isAbsolute(match[1]) || match[1].split('/').some(part => !part || part === '..' || part === '.') || files.has(match[1])) return false
-    files.add(match[1])
-    for (let dir = dirname(match[1]); !dirs.has(dir); dir = dirname(dir)) dirs.add(dir)
+    const match = /^(100644|100755|120000) ([a-f0-9]{40}|[a-f0-9]{64}) 0\t(.+)$/s.exec(line)
+    if (!match) return false
+    const [, mode, oid, path] = match
+    if (isAbsolute(path) || path.split('/').some(part => !part || part === '..' || part === '.') || files.has(path)) return false
+    files.add(path)
+    if (mode === '120000') linkOids.set(path, oid)
+    for (let dir = dirname(path); !dirs.has(dir); dir = dirname(dir)) dirs.add(dir)
     if (files.size + dirs.size > WORKTREE_CACHES.maxWalkEntries + 2) return false
   }
   if (files.size === 1) return false
@@ -1420,14 +1430,25 @@ function trackedTree(entry, index, device, current) {
         if (!visit(rel, depth + 1)) return false
       } else {
         if (!files.delete(rel)) return false
-        const file = lstatSync(join(entry.path, rel), { bigint: true })
-        if (!file.isFile() || file.dev !== device || file.nlink !== 1n) return false
+        const absolute = join(entry.path, rel)
+        const file = lstatSync(absolute, { bigint: true })
+        if (file.dev !== device || file.nlink !== 1n) return false
         stamp(rel, file)
+        const oid = linkOids.get(rel)
+        if (oid) {
+          if (!file.isSymbolicLink()) return false
+          // Git stores the link text itself. Never resolve or walk its destination.
+          const bytes = readlinkSync(absolute, { encoding: 'buffer' })
+          if (gitBlobId(bytes, oid.length) !== oid) return false
+          snapshot.update(bytes)
+          links.add(absolute)
+        } else if (!file.isFile()) return false
       }
     }
     return true
   }
-  return visit('.', 0) && !files.size && !dirs.size && snapshot.digest('hex')
+  if (!visit('.', 0) || files.size || dirs.size) return false
+  return { digest: snapshot.digest('hex'), links }
 }
 
 async function ignoredPacks(entry, path, guard, deps) {
@@ -1618,7 +1639,8 @@ async function ordinaryCachePass({ queue, deps, data, report, result, actions, r
       if (!classifyWorktree({ owners: entry.owners, activityAt: guard.activityAt, now: deps.now() }).qualifies) {
         retain('recent-cache'); continue
       }
-      if (protectedPayload(guard.entries)) { retain('protected-content'); continue }
+      const hits = payloadHits(guard.entries)
+      if (hits.hard.length) { retain('protected-content'); continue }
       const { targets, tracked } = await ignoredTargets(entry, [path], deps, { kept: [] })
       const proven = targets.length && (!item.development || await ignoredPacks(entry, path, guard, deps)) &&
         unchanged() && await proveRestrictedCache(actions, entry, path, guard, tracked, current, guardIntact)
@@ -1627,7 +1649,7 @@ async function ordinaryCachePass({ queue, deps, data, report, result, actions, r
         if (result.status !== 'pruned') return
         retain('boundary-changed'); continue
       }
-      if (!proven) { retain('proof-rejected'); continue }
+      if (!proven) { retain(hits.deep.length ? 'protected-content' : 'proof-rejected'); continue }
       // Even a singleton needs a clean index and a fresh process scan. Keep
       // peer stamps across all waits, including the process enumeration.
       const peers = entry.group.members.map(peer => [peer, adminState(peer), projectEvidence(peer.path)])
@@ -1743,6 +1765,23 @@ function protectedPayloadPath(path) {
   return false
 }
 
+// A guard key is relative to the cache. Even a package named outputs cannot
+// override root protection. Deeper package names require a complete proof.
+function hardProtectedPath(path) {
+  const name = protectionKey(basename(path))
+  return !path.includes('/') || name.startsWith('.') || name.startsWith('id_')
+}
+
+function payloadHits(entries) {
+  const hard = [], deep = []
+  for (const path of entries.keys()) {
+    if (!protectedPayloadPath(path) && path !== 'outputs') continue
+    if (hardProtectedPath(path)) hard.push(path)
+    else deep.push(path)
+  }
+  return { hard, deep }
+}
+
 function protectedPayload(entries) {
   for (const path of entries.keys()) if (protectedPayloadPath(path)) return true
   return false
@@ -1856,8 +1895,10 @@ async function proveGroup(group, state, deps, device, current) {
     if (plan.reason) return plan
     if (state.whole) {
       const index = await deps.git(['ls-files', '--stage', '-z'], peer.path)
-      plan.snapshot = trackedTree(peer, index, device, current)
-      if (walk.targets.length || !plan.snapshot) return { reason: 'protected-content' }
+      const tree = trackedTree(peer, index, device, current)
+      if (walk.targets.length || !tree) return { reason: 'protected-content' }
+      plan.snapshot = tree.digest
+      plan.links = tree.links
     }
     plans.push(plan)
   }
@@ -2012,19 +2053,21 @@ async function pressurePass({ data, deps, repositories, manifest, report, result
         if (halted) return
         const guard = inspected.get(path)
         if (!reason && !whole) {
-          if (!guard || protectedPayload(guard.entries)) reason = 'protected-content'
+          const hits = guard && payloadHits(guard.entries)
+          if (!hits || hits.hard.length) reason = 'protected-content'
           else {
             const { targets, tracked } = await ignoredTargets(entry, [path], deps, { kept: [] })
-            if (!targets.length || (kind === 'webpack' && !await ignoredPacks(entry, path, guard, deps)) ||
-                !(initial.cacheOnly ? await proveRestrictedCache(actions, entry, path, guard, tracked, canMutate)
-                  : proveCache(entry.path, relative(entry.path, path), guard.entries, tracked, canMutate))) reason = 'proof-rejected'
+            const proven = targets.length && (kind !== 'webpack' || await ignoredPacks(entry, path, guard, deps)) &&
+              (initial.cacheOnly ? await proveRestrictedCache(actions, entry, path, guard, tracked, canMutate)
+                : proveCache(entry.path, relative(entry.path, path), guard.entries, tracked, canMutate))
+            if (!proven) reason = hits.deep.length ? 'protected-content' : 'proof-rejected'
           }
         }
         if (halted) return
         if (!reason && kind !== 'cache') {
           first = await proveGroup(entry.group, state, deps, device, canMutate)
           reason = first.reason
-          if (!reason && whole) bytes = measureTree(path, canMutate, device)
+          if (!reason && whole) bytes = measureTree(path, canMutate, device, first.plans[0].links)
         }
         if (halted) return
         if (!reason) {
@@ -2049,7 +2092,7 @@ async function pressurePass({ data, deps, repositories, manifest, report, result
           const index = whole && await deps.git(['ls-files', '--stage', '-z'], entry.path)
           if ((kind !== 'cache' && !await refsUnchanged(first.plans, deps, canMutate)) ||
               !unchangedGroup(entry.group, state, deps) ||
-              (whole && trackedTree(entry, index, device, canMutate) !== first.plans[0].snapshot)) reason = 'changed-during-check'
+              (whole && trackedTree(entry, index, device, canMutate)?.digest !== first.plans[0].snapshot)) reason = 'changed-during-check'
           if (!canMutate()) return
           const { idleMs } = classifyWorktree({ owners: entry.owners, activityAt: record.activityAt, now: deps.now() })
           const { pressureIdleMs, finishedIdleMs, removeIdleMs } = WORKTREE_CACHES
