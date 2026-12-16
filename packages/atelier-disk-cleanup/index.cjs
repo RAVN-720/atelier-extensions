@@ -1,6 +1,8 @@
+var __create = Object.create;
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
 var __getOwnPropNames = Object.getOwnPropertyNames;
+var __getProtoOf = Object.getPrototypeOf;
 var __hasOwnProp = Object.prototype.hasOwnProperty;
 var __export = (target, all) => {
   for (var name in all)
@@ -14,6 +16,14 @@ var __copyProps = (to, from, except, desc) => {
   }
   return to;
 };
+var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__getProtoOf(mod)) : {}, __copyProps(
+  // If the importer is in node compatibility mode or this is not an ESM
+  // file that has been converted to a CommonJS file using a Babel-
+  // compatible transform (i.e. "__esModule" has not been set), then set
+  // "default" to the CommonJS "module.exports" for node compatibility.
+  isNodeMode || !mod || !mod.__esModule ? __defProp(target, "default", { value: mod, enumerable: true }) : target,
+  mod
+));
 var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
 
 // src/index.ts
@@ -34,7 +44,7 @@ __export(index_exports, {
   sampleDisk: () => sampleDisk
 });
 module.exports = __toCommonJS(index_exports);
-var import_node_fs = require("node:fs");
+var import_node_fs = __toESM(require("node:fs"));
 var import_node_child_process = require("node:child_process");
 var import_node_util = require("node:util");
 var import_node_path = require("node:path");
@@ -167,6 +177,52 @@ function measured(run, sample) {
   const summary = outcome === "freed" ? `\u6E05\u7406\u5B8C\u6210\uFF1A\u53EF\u7528\u7A7A\u9593 ${gb(base)} GB \u2192 ${gb(sample.availableBytes)} GB\uFF08\u91CB\u51FA ${gb(freed)} GB\uFF09\uFF0C\u4F7F\u7528\u7387 ${Math.round(100 - base / run.total_bytes * 100)}% \u2192 ${Math.round(sample.usedPercent)}%\u3002` : outcome === "below_threshold" ? `\u6E05\u7406\u7D50\u675F\uFF1A\u4F7F\u7528\u7387 ${Math.round(run.used_percent)}% \u2192 ${Math.round(sample.usedPercent)}%\uFF0C\u5DF2\u4F4E\u65BC 90% \u9580\u6ABB\uFF08\u53EF\u7528 ${gb(run.available_bytes)} GB \u2192 ${gb(sample.availableBytes)} GB\uFF09\u3002\u6E05\u7406\u5C0D\u8A71\u958B\u59CB\u5F8C\u7684\u8B8A\u5316 ${freed >= 0 ? "+" : ""}${gb(freed)} GB\u3002` : `\u6E05\u7406\u7D50\u675F\uFF0C\u4F46\u6C92\u6709\u91CB\u51FA\u660E\u986F\u7A7A\u9593\uFF08${freed >= 0 ? "+" : ""}${gb(freed)} GB\uFF09\u3002\u4F7F\u7528\u7387 ${Math.round(sample.usedPercent)}%\u3002`;
   return { freed, outcome, summary };
 }
+function diskFull(error) {
+  const code = error?.code;
+  return code === "SQLITE_FULL" || code === "ENOSPC";
+}
+function pressureThrottle(host, deps) {
+  const dir = (0, import_node_path.join)(host.dataPath(), "artifact-retention");
+  const marker = (0, import_node_path.join)(dir, "disk-pressure-prune.json");
+  let lastStartedAt;
+  let consecutiveErrors = 0;
+  let warned = false;
+  const recent = (at, time2) => time2 != null && Number.isSafeInteger(time2) && time2 > 0 && time2 <= at && at - time2 < PRUNE_INTERVAL_MS;
+  return {
+    due(at) {
+      if (recent(at, lastStartedAt)) return false;
+      try {
+        return !recent(at, JSON.parse(import_node_fs.default.readFileSync(marker, "utf8")).finishedAt);
+      } catch {
+        return true;
+      }
+    },
+    failed(start) {
+      if (++consecutiveErrors >= 2) lastStartedAt = start;
+    },
+    finished(start, summary) {
+      consecutiveErrors = 0;
+      if (summary.skipped["worktree-caches"] === "cleanup-busy" || summary.failures?.["worktree-caches"] === "stopped") return;
+      const temp = marker + "." + (0, import_node_crypto.randomUUID)() + ".tmp";
+      try {
+        import_node_fs.default.mkdirSync(dir, { recursive: true });
+        import_node_fs.default.writeFileSync(temp, JSON.stringify({ finishedAt: deps.now() }), { mode: 384, flag: "wx" });
+        import_node_fs.default.renameSync(temp, marker);
+        lastStartedAt = void 0;
+      } catch (error) {
+        try {
+          import_node_fs.default.unlinkSync(temp);
+        } catch {
+        }
+        lastStartedAt = start;
+        if (!warned) {
+          warned = true;
+          deps.log("pressure marker unavailable", error.code);
+        }
+      }
+    }
+  };
+}
 function createDiskCleanupService(host) {
   const sql = host.db;
   const state = () => sql().prepare("SELECT * FROM disk_cleanup_state WHERE id=1").get();
@@ -291,10 +347,11 @@ function createDiskCleanupService(host) {
     );
     return sql().prepare("SELECT rowid,* FROM disk_cleanup_runs WHERE id=?").get(id);
   }
+  let generation = 0;
   function createDiskCleanupMonitor(overrides = {}) {
     const deps = { ...defaults, ...overrides };
     let running = false;
-    let lastPruneAt;
+    const throttle = pressureThrottle(host, deps);
     const sampleErrors = /* @__PURE__ */ new Set();
     const log = (decision, s, r) => deps.log(JSON.stringify({ decision, usedPercent: s.usedPercent, availableBytes: s.availableBytes, runId: r.id, taskId: r.task_id }));
     return async (options = {}) => {
@@ -313,9 +370,44 @@ function createDiskCleanupService(host) {
           }
           return getDiskCleanupStatus();
         }
-        recordSample(sample);
+        try {
+          recordSample(sample);
+        } catch (error) {
+          if (!diskFull(error)) throw error;
+          deps.log("disk full while saving sample");
+        }
+        const line = host.pressureFreeBytes?.(sample.totalBytes);
+        const pressure = line == null ? sample.usedPercent >= DISK_CLEANUP_THRESHOLD_PERCENT : sample.availableBytes < line;
+        let pruned = null;
+        let gain = 0;
+        if (!sample.simulated && pressure && throttle.due(sample.at)) {
+          const before = sample, startedIn = generation;
+          try {
+            pruned = await deps.prune();
+          } catch (error) {
+            throttle.failed(before.at);
+            deps.log("artifact prune failed", error instanceof Error ? error.message : String(error));
+          }
+          if (pruned) deps.log(pruned.failures && Object.keys(pruned.failures).length ? "artifact prune failed" : "artifact prune", JSON.stringify(pruned));
+          if (startedIn !== generation || !state().enabled) return getDiskCleanupStatus();
+          if (pruned) throttle.finished(before.at, pruned);
+          if (pruned && pruned.freedBytes > 0) {
+            try {
+              sample = sampleDisk(deps);
+              gain = Math.max(0, sample.availableBytes - before.availableBytes);
+              recordSample(sample);
+            } catch (error) {
+              deps.log("sample after artifact prune failed", error instanceof Error ? error.message : String(error));
+            }
+          }
+        }
         const open = sql().prepare("SELECT rowid,* FROM disk_cleanup_runs WHERE status='open' AND kind='task'").get();
         if (open) {
+          if (gain > 0) {
+            open.baseline_available_bytes = (open.baseline_available_bytes ?? open.available_bytes) + gain;
+            sql().prepare(`UPDATE disk_cleanup_runs SET baseline_available_bytes=?,latest_at=?,latest_available_bytes=?,latest_used_percent=?
+              WHERE id=? AND status='open'`).run(open.baseline_available_bytes, sample.at, sample.availableBytes, sample.usedPercent, open.id);
+          }
           const task = host.readTask(open.task_id);
           if (!task || task.status === "canceled") {
             sql().transaction(() => finish(open, sample, task ? "canceled" : "deleted"))();
@@ -357,7 +449,7 @@ function createDiskCleanupService(host) {
                   }
                 }
                 if (!turns?.count) sql().prepare("UPDATE disk_cleanup_runs SET baseline_available_bytes=? WHERE id=?").run(sample.availableBytes, open.id);
-                sql().prepare("UPDATE disk_cleanup_runs SET latest_at=?,latest_available_bytes=?,latest_used_percent=? WHERE id=?").run(sample.at, sample.availableBytes, sample.usedPercent, open.id);
+                if (!gain) sql().prepare("UPDATE disk_cleanup_runs SET latest_at=?,latest_available_bytes=?,latest_used_percent=? WHERE id=?").run(sample.at, sample.availableBytes, sample.usedPercent, open.id);
                 if (Math.round(sample.usedPercent) !== Math.round(open.latest_used_percent ?? open.used_percent)) {
                   const notes = task.notes ?? "", lines = notes.split("\n");
                   let last = lines.length - 1;
@@ -380,26 +472,6 @@ function createDiskCleanupService(host) {
           }
         }
         if (sample.usedPercent < DISK_CLEANUP_THRESHOLD_PERCENT) return getDiskCleanupStatus();
-        let pruned = null;
-        if (options.simulateUsedPercent == null && (lastPruneAt == null || sample.at - lastPruneAt >= PRUNE_INTERVAL_MS)) {
-          lastPruneAt = sample.at;
-          try {
-            pruned = await deps.prune();
-          } catch (error) {
-            deps.log("artifact prune failed", error instanceof Error ? error.message : String(error));
-          }
-          if (pruned) deps.log(pruned.failures && Object.keys(pruned.failures).length ? "artifact prune failed" : "artifact prune", JSON.stringify(pruned));
-          if (!state().enabled) return getDiskCleanupStatus();
-          if (pruned && pruned.freedBytes > 0) {
-            try {
-              sample = sampleDisk(deps);
-              recordSample(sample);
-            } catch (error) {
-              deps.log("sample after artifact prune failed", error instanceof Error ? error.message : String(error));
-            }
-            if (sample.usedPercent < DISK_CLEANUP_THRESHOLD_PERCENT) return getDiskCleanupStatus();
-          }
-        }
         let created, notice;
         try {
           sql().transaction(() => {
@@ -444,6 +516,10 @@ function createDiskCleanupService(host) {
           log(notice.outcome, sample, notice);
         }
         return getDiskCleanupStatus();
+      } catch (error) {
+        if (!diskFull(error)) throw error;
+        deps.log("disk full while saving cleanup state");
+        return getDiskCleanupStatus();
       } finally {
         running = false;
       }
@@ -468,6 +544,8 @@ function createDiskCleanupService(host) {
     return stopDiskCleanupMonitor;
   }
   function stopDiskCleanupMonitor() {
+    generation++;
+    monitor = void 0;
     clearInterval(timer);
     timer = void 0;
   }

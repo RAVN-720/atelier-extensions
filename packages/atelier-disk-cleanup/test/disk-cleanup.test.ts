@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { afterAll, beforeAll, beforeEach, expect, it, vi, type Mock } from 'vitest'
-import { mkdtempSync, rmSync } from 'node:fs'
+import fs, { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
@@ -10,7 +10,7 @@ import { tasks } from '@atelier-main/db/schema'
 import { taskChatDispatch } from '@atelier-main/task-chat'
 import { pendingTaskPriorities } from '@atelier-main/task-start'
 import { diskCleanupHost, hostAgentDiskCleanupHost, syncHostDiskCleanup } from '@atelier-main/disk-cleanup'
-import { createDiskCleanupService, sampleDisk, COOLDOWN_MS, SETTLE_GRACE_MS, PRUNE_INTERVAL_MS, SKILL_PATH, type ArtifactPruneSummary, type DiskCleanupDeps, type DiskCleanupHost } from '../src'
+import { createDiskCleanupService, sampleDisk, DISK_POLL_MS, COOLDOWN_MS, SETTLE_GRACE_MS, PRUNE_INTERVAL_MS, SKILL_PATH, type ArtifactPruneSummary, type DiskCleanupDeps, type DiskCleanupHost } from '../src'
 import { migrateDiskCleanup } from '../src/migration'
 
 const { createMonitor: createDiskCleanupMonitor, status: getDiskCleanupStatus, saveSettings: saveDiskCleanupSettings,
@@ -19,6 +19,7 @@ const { createMonitor: createDiskCleanupMonitor, status: getDiskCleanupStatus, s
 vi.mock('@atelier-main/bus', () => ({ bus: { broadcast: vi.fn(), on: vi.fn(), off: vi.fn() } }))
 vi.mock('@atelier-main/jev-router', () => ({ decideWithJev: vi.fn(() => { throw new Error('Unexpected model call') }) }))
 const directory = mkdtempSync(join(tmpdir(), 'atelier-disk-cleanup-'))
+const marker = join(directory, 'artifact-retention', 'disk-pressure-prune.json')
 const previous = process.env.ATELIER_DATA
 const total = 1_000_000_000_000
 let now: number, used: number
@@ -36,6 +37,7 @@ beforeEach(async () => {
   await new Promise(resolve => setImmediate(resolve))
   sql().exec('DELETE FROM disk_cleanup_runs; DELETE FROM token_usage_events; DELETE FROM agent_interactions; DELETE FROM conversations; DELETE FROM tasks; DELETE FROM workflows; DELETE FROM task_chat_tombstones;')
   sql().prepare('UPDATE disk_cleanup_state SET enabled=1,last_sample_at=NULL,last_below_at=NULL').run()
+  rmSync(marker, { force: true })
   pendingTaskPriorities.clear()
   now = 2_000_000_000_000; used = 93
   prune = vi.fn(async () => null)
@@ -288,10 +290,130 @@ it('persists the new reading and opens no cleanup task when pruning takes usage 
   expect(sql().prepare('SELECT last_below_at FROM disk_cleanup_state WHERE id=1').get()).toEqual({ last_below_at: now })
   expect(sql().prepare('SELECT id FROM tasks').all()).toEqual([])
 })
-it('does not prune below the threshold or while an existing cleanup task is still open', async () => {
-  used = 89; await tick(); expect(prune).not.toHaveBeenCalled()
-  used = 93; await tick(); expect(prune).toHaveBeenCalledTimes(1)
-  now += PRUNE_INTERVAL_MS; await tick(); expect(prune).toHaveBeenCalledTimes(1)
+const completed = { freedBytes: 0, deleted: 0, skipped: {} }
+it.each([
+  { host: 'current', free: 100e9, calls: 0, tasks: 0 },
+  { host: 'current', free: 69e9, calls: 0, tasks: 0 },
+  { host: 'current', free: 60e9, calls: 1, tasks: 0 },
+  { host: 'waiting', free: 23e9, calls: 1, tasks: 1 },
+  { host: 'legacy', free: 50.6e9, calls: 0, tasks: 0 },
+  { host: 'legacy', free: 32.2e9, calls: 1, tasks: 1 }
+])('prunes under the pressure line on a $host host with $free bytes free', async row => {
+  const wait = { since: now, accounts: ['Example'], resumeAt: null }
+  tick = createDiskCleanupService({
+    ...diskCleanupHost, pressureFreeBytes: row.host === 'legacy' ? undefined : () => 69e9,
+    chatQuotaWait: () => wait
+  }).createMonitor(deps())
+  statfs.mockReturnValue({ blocks: 460e9, bsize: 1, bavail: row.free })
+  prune.mockResolvedValue(completed)
+  if (row.host === 'waiting') {
+    await tick()
+    chat(null)
+    await tick()
+    expect(open().chatWait).toEqual(wait)
+    now += PRUNE_INTERVAL_MS
+    prune.mockClear()
+  }
+  await tick()
+  expect(prune).toHaveBeenCalledTimes(row.calls)
+  expect(taskRuns()).toHaveLength(row.tasks)
+  if (row.host === 'waiting') expect(open().chatWait).toEqual(wait)
+})
+it('persists the interval from finish across restarts even after an incomplete scan', async () => {
+  prune.mockImplementationOnce(async () => {
+    now += 25 * 60_000
+    return { ...completed, failures: { 'worktree-caches': 'scan-incomplete' } }
+  })
+  await tick()
+  expect(fs.statSync(marker).mode & 0o777).toBe(0o600)
+  now += 10 * 60_000
+  await createDiskCleanupMonitor(deps())()
+  expect(prune).toHaveBeenCalledTimes(1)
+  now += 21 * 60_000
+  await createDiskCleanupMonitor(deps())()
+  expect(prune).toHaveBeenCalledTimes(2)
+})
+it.each(['{', '{"finishedAt":"broken"}', '{"finishedAt":3000000000000}'])('ignores a corrupt or future marker %s', async content => {
+  fs.mkdirSync(join(directory, 'artifact-retention'), { recursive: true })
+  fs.writeFileSync(marker, content)
+  await tick()
+  expect(prune).toHaveBeenCalledOnce()
+})
+it.each([
+  { reason: 'busy', summary: { ...completed, skipped: { 'worktree-caches': 'cleanup-busy' } } },
+  { reason: 'stopped', summary: { ...completed, failures: { 'worktree-caches': 'stopped' } } }
+])('retries a $reason prune at the next poll', async ({ summary }) => {
+  prune.mockResolvedValueOnce(summary).mockResolvedValue(completed)
+  await tick()
+  expect(fs.existsSync(marker)).toBe(false)
+  now += DISK_POLL_MS
+  await tick()
+  expect(prune).toHaveBeenCalledTimes(2)
+})
+it('retries a thrown prune once before backing off locally', async () => {
+  prune.mockRejectedValue(new Error('prune failed'))
+  await tick()
+  now += DISK_POLL_MS; await tick()
+  now += DISK_POLL_MS; await tick()
+  expect(prune).toHaveBeenCalledTimes(2)
+  expect(fs.existsSync(marker)).toBe(false)
+  now += PRUNE_INTERVAL_MS; await tick()
+  expect(prune).toHaveBeenCalledTimes(3)
+})
+it('continues pressure retention if SQLite cannot persist the initial sample', async () => {
+  const db = sql()
+  const prepare = db.prepare.bind(db)
+  const spy = vi.spyOn(db, 'prepare').mockImplementation(query => {
+    if (query.startsWith('UPDATE disk_cleanup_state')) throw Object.assign(new Error('full'), { code: 'SQLITE_FULL' })
+    return prepare(query)
+  })
+  try { await tick() } finally { spy.mockRestore() }
+  expect(status().lastSample).toBeNull()
+  expect(prune).toHaveBeenCalledOnce()
+})
+it('ignores a late completion from a stopped service and retries immediately on restart', async () => {
+  const service = createDiskCleanupService(diskCleanupHost)
+  prune.mockResolvedValue(completed)
+  const pending = service.createMonitor(deps())()
+  service.stop()
+  await pending
+  expect(fs.existsSync(marker)).toBe(false)
+  expect(taskRuns()).toHaveLength(0)
+  await createDiskCleanupMonitor(deps())()
+  expect(prune).toHaveBeenCalledTimes(2)
+  expect(taskRuns()).toHaveLength(1)
+})
+it('keeps pruning when the throttle file cannot be written', async () => {
+  prune.mockResolvedValue(completed)
+  const write = vi.spyOn(fs, 'writeFileSync').mockImplementationOnce(() => {
+    throw Object.assign(new Error('full'), { code: 'ENOSPC' })
+  })
+  try { await tick() } finally { write.mockRestore() }
+  expect(fs.existsSync(marker)).toBe(false)
+  now += DISK_POLL_MS; await tick()
+  expect(prune).toHaveBeenCalledOnce()
+  now += PRUNE_INTERVAL_MS; await tick()
+  expect(prune).toHaveBeenCalledTimes(2)
+  expect(fs.existsSync(marker)).toBe(true)
+})
+it.each(['settling', 'running', 'before pickup'] as const)('excludes automatic gains from a task %s', async phase => {
+  used = 91
+  prune.mockResolvedValue(completed)
+  await tick()
+  const id = open().taskId!
+  const conversation = phase === 'before pickup' ? null : chat(undefined, phase === 'running' ? 'running' : 'waiting')
+  now += PRUNE_INTERVAL_MS
+  prune.mockImplementationOnce(async () => {
+    used = 89
+    return { freedBytes: 20e9, deleted: 1, skipped: {} }
+  })
+  await tick()
+  if (phase !== 'settling') {
+    if (conversation) setRail(conversation, 'waiting')
+    else chat()
+    await createDiskCleanupMonitor(deps())()
+  }
+  expect(taskRuns().find(row => row.taskId === id)).toMatchObject({ outcome: 'below_threshold', freedBytes: 0 })
 })
 const slowPruneChecks: Array<[string, () => Promise<unknown>, number]> = [
   ['a restarted monitor', () => createDiskCleanupMonitor(deps())(), 1]
@@ -300,7 +422,9 @@ it.each(slowPruneChecks)('a check from %s during a slow prune leaves exactly one
   let finish!: (value: null) => void
   prune.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
   const first = tick()
+  expect(fs.existsSync(marker)).toBe(false)
   await check()
+  expect(prune).toHaveBeenCalledTimes(2)
   expect(taskRuns()).toHaveLength(during)
   finish(null); await first
   expect(taskRuns()).toHaveLength(1)

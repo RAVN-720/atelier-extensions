@@ -53,6 +53,8 @@ export interface ArtifactPruneSummary {
 export interface DiskCleanupHost {
   db(): Database.Database
   dataPath(): string
+  /** Free-space line below which pressure retention runs, matching the disk-pressure KPI. */
+  pressureFreeBytes?(totalBytes: number): number
   sourceRepository(): string | null
   bundleCommit(): string | null
   readTask(id: string): { id: string; status: string; workflowId: string | null; notes: string | null } | undefined

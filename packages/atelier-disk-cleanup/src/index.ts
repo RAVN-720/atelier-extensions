@@ -1,4 +1,4 @@
-import { existsSync, statfsSync } from 'node:fs'
+import fs, { existsSync, statfsSync } from 'node:fs'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { join } from 'node:path'
@@ -109,6 +109,47 @@ function measured(run: Run, sample: DiskSample) {
   return { freed, outcome, summary }
 }
 
+function diskFull(error: unknown) {
+  const code = (error as NodeJS.ErrnoException | null)?.code
+  return code === 'SQLITE_FULL' || code === 'ENOSPC'
+}
+
+function pressureThrottle(host: DiskCleanupHost, deps: DiskCleanupDeps) {
+  const dir = join(host.dataPath(), 'artifact-retention')
+  const marker = join(dir, 'disk-pressure-prune.json')
+  let lastStartedAt: number | undefined
+  let consecutiveErrors = 0
+  let warned = false
+  const recent = (at: number, time?: number) => time != null && Number.isSafeInteger(time) && time > 0
+    && time <= at && at - time < PRUNE_INTERVAL_MS
+  return {
+    due(at: number) {
+      if (recent(at, lastStartedAt)) return false
+      try { return !recent(at, JSON.parse(fs.readFileSync(marker, 'utf8')).finishedAt) }
+      catch { return true }
+    },
+    failed(start: number) {
+      if (++consecutiveErrors >= 2) lastStartedAt = start
+    },
+    finished(start: number, summary: ArtifactPruneSummary) {
+      consecutiveErrors = 0
+      if (summary.skipped['worktree-caches'] === 'cleanup-busy'
+        || summary.failures?.['worktree-caches'] === 'stopped') return
+      const temp = marker + '.' + randomUUID() + '.tmp'
+      try {
+        fs.mkdirSync(dir, { recursive: true })
+        fs.writeFileSync(temp, JSON.stringify({ finishedAt: deps.now() }), { mode: 0o600, flag: 'wx' })
+        fs.renameSync(temp, marker)
+        lastStartedAt = undefined
+      } catch (error) {
+        try { fs.unlinkSync(temp) } catch { /* Temp file was never created. */ }
+        lastStartedAt = start
+        if (!warned) { warned = true; deps.log('pressure marker unavailable', (error as NodeJS.ErrnoException).code) }
+      }
+    }
+  }
+}
+
 /** The host provides its existing task operations and current SQLite connection. */
 export function createDiskCleanupService(host: DiskCleanupHost) {
   const sql = host.db
@@ -200,11 +241,12 @@ export function createDiskCleanupService(host: DiskCleanupHost) {
       sample.availableBytes, sample.at, sample.availableBytes, sample.usedPercent, kind === 'task' ? 'open' : 'closed', outcome, kind === 'notice' ? sample.at : null, Number(!!sample.simulated))
     return sql().prepare('SELECT rowid,* FROM disk_cleanup_runs WHERE id=?').get(id) as Run
   }
+  let generation = 0
   /** Synchronous database decisions plus a shared guard; the partial index guards other processes too. */
   function createDiskCleanupMonitor(overrides: Partial<DiskCleanupDeps> = {}) {
     const deps = { ...defaults, ...overrides }
     let running = false
-    let lastPruneAt: number | undefined
+    const throttle = pressureThrottle(host, deps)
     const sampleErrors = new Set<string>()
     const log = (decision: string, s: DiskSample, r: Run) => deps.log(JSON.stringify({ decision, usedPercent: s.usedPercent, availableBytes: s.availableBytes, runId: r.id, taskId: r.task_id }))
     return async (options: { simulateUsedPercent?: number } = {}): Promise<DiskCleanupStatus> => {
@@ -219,9 +261,43 @@ export function createDiskCleanupService(host: DiskCleanupHost) {
           if (!sampleErrors.has(message)) { sampleErrors.add(message); deps.log('sample failed', message) }
           return getDiskCleanupStatus()
         }
-        recordSample(sample)
+        // A full database must not block the very operation that can free space.
+        try { recordSample(sample) }
+        catch (error) {
+          if (!diskFull(error)) throw error
+          deps.log('disk full while saving sample')
+        }
+        const line = host.pressureFreeBytes?.(sample.totalBytes)
+        const pressure = line == null ? sample.usedPercent >= DISK_CLEANUP_THRESHOLD_PERCENT : sample.availableBytes < line
+        let pruned: ArtifactPruneSummary | null = null
+        let gain = 0
+        if (!sample.simulated && pressure && throttle.due(sample.at)) {
+          const before = sample, startedIn = generation
+          try { pruned = await deps.prune() }
+          catch (error) {
+            throttle.failed(before.at)
+            deps.log('artifact prune failed', error instanceof Error ? error.message : String(error))
+          }
+          if (pruned) deps.log(pruned.failures && Object.keys(pruned.failures).length ? 'artifact prune failed' : 'artifact prune', JSON.stringify(pruned))
+          if (startedIn !== generation || !state().enabled) return getDiskCleanupStatus()
+          if (pruned) throttle.finished(before.at, pruned)
+          if (pruned && pruned.freedBytes > 0) {
+            try {
+              sample = sampleDisk(deps)
+              gain = Math.max(0, sample.availableBytes - before.availableBytes)
+              recordSample(sample)
+            } catch (error) { deps.log('sample after artifact prune failed', error instanceof Error ? error.message : String(error)) }
+          }
+        }
         const open = sql().prepare("SELECT rowid,* FROM disk_cleanup_runs WHERE status='open' AND kind='task'").get() as Run | undefined
         if (open) {
+          // A task can settle in this same check. Persist the adjusted baseline before
+          // measuring or attempting closure so a failed close cannot lose the adjustment.
+          if (gain > 0) {
+            open.baseline_available_bytes = (open.baseline_available_bytes ?? open.available_bytes) + gain
+            sql().prepare(`UPDATE disk_cleanup_runs SET baseline_available_bytes=?,latest_at=?,latest_available_bytes=?,latest_used_percent=?
+              WHERE id=? AND status='open'`).run(open.baseline_available_bytes, sample.at, sample.availableBytes, sample.usedPercent, open.id)
+          }
           const task = host.readTask(open.task_id!)
           if (!task || task.status === 'canceled') {
             sql().transaction(() => finish(open, sample, task ? 'canceled' : 'deleted'))()
@@ -266,7 +342,7 @@ export function createDiskCleanupService(host: DiskCleanupHost) {
                 }
                 // Keep the latest pre-execution reading; never credit space freed before dispatch.
                 if (!turns?.count) sql().prepare('UPDATE disk_cleanup_runs SET baseline_available_bytes=? WHERE id=?').run(sample.availableBytes, open.id)
-                sql().prepare('UPDATE disk_cleanup_runs SET latest_at=?,latest_available_bytes=?,latest_used_percent=? WHERE id=?').run(sample.at, sample.availableBytes, sample.usedPercent, open.id)
+                if (!gain) sql().prepare('UPDATE disk_cleanup_runs SET latest_at=?,latest_available_bytes=?,latest_used_percent=? WHERE id=?').run(sample.at, sample.availableBytes, sample.usedPercent, open.id)
                 if (Math.round(sample.usedPercent) !== Math.round(open.latest_used_percent ?? open.used_percent)) {
                   const notes = task.notes ?? '', lines = notes.split('\n')
                   let last = lines.length - 1
@@ -286,19 +362,6 @@ export function createDiskCleanupService(host: DiskCleanupHost) {
           }
         }
         if (sample.usedPercent < DISK_CLEANUP_THRESHOLD_PERCENT) return getDiskCleanupStatus()
-        let pruned: ArtifactPruneSummary | null = null
-        if (options.simulateUsedPercent == null && (lastPruneAt == null || sample.at - lastPruneAt >= PRUNE_INTERVAL_MS)) {
-          lastPruneAt = sample.at
-          try { pruned = await deps.prune() }
-          catch (error) { deps.log('artifact prune failed', error instanceof Error ? error.message : String(error)) }
-          if (pruned) deps.log(pruned.failures && Object.keys(pruned.failures).length ? 'artifact prune failed' : 'artifact prune', JSON.stringify(pruned))
-          if (!state().enabled) return getDiskCleanupStatus()
-          if (pruned && pruned.freedBytes > 0) {
-            try { sample = sampleDisk(deps); recordSample(sample) }
-            catch (error) { deps.log('sample after artifact prune failed', error instanceof Error ? error.message : String(error)) }
-            if (sample.usedPercent < DISK_CLEANUP_THRESHOLD_PERCENT) return getDiskCleanupStatus()
-          }
-        }
         // An immediate transaction serializes the decision and insertion across connections.
         let created: Run | undefined, notice: Run | undefined
         try { sql().transaction(() => {
@@ -339,6 +402,10 @@ export function createDiskCleanupService(host: DiskCleanupHost) {
         if (created) { host.scheduleTask(created.task_id!, titleFor(sample)); host.taskUpdated(created.task_id!); log('opened', sample, created) }
         if (notice) { const text = noticeText(notice); deps.notify(record(notice), text.title, text.message); log(notice.outcome!, sample, notice) }
         return getDiskCleanupStatus()
+      } catch (error) {
+        if (!diskFull(error)) throw error
+        deps.log('disk full while saving cleanup state')
+        return getDiskCleanupStatus()
       } finally { running = false }
     }
   }
@@ -359,6 +426,8 @@ export function createDiskCleanupService(host: DiskCleanupHost) {
     return stopDiskCleanupMonitor
   }
   function stopDiskCleanupMonitor(): void {
+    generation++
+    monitor = undefined
     clearInterval(timer)
     timer = undefined
   }

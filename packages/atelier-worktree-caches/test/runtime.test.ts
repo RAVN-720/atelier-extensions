@@ -10,18 +10,17 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 
 const host = vi.hoisted(() => ({ repo: null as string | null, home: '', data: '', script: '', db: null as (DatabaseSync & { name: string }) | null,
-  output: '', error: null as Error | null, execFile: vi.fn() }))
-vi.mock('node:child_process', async original => {
-  const real = await original<typeof import('node:child_process')>()
-  Object.defineProperty(host.execFile, Symbol.for('nodejs.util.promisify.custom'), { configurable: true,
-    value: (...args: unknown[]) => {
-      let child
-      const pending = new Promise((resolve, reject) => {
-        child = host.execFile(...args, (error: Error | null, stdout: string, stderr: string) => error ? reject(error) : resolve({ stdout, stderr }))
-      })
-      return Object.assign(pending, { child: child ?? { stdin: new PassThrough(), stdout: new PassThrough() } })
-    } })
-  return { ...real, execFile: host.execFile }
+  output: '', error: null as Error | null, real: false, execFile: vi.fn() }))
+vi.mock('../src/child', async original => {
+  const real = await original<typeof import('../src/child')>()
+  return { runChild: (...args: Parameters<typeof real.runChild>) => {
+    if (host.real) return real.runChild(...args)
+    let child
+    const output = new Promise<string>((resolve, reject) => {
+      child = host.execFile(...args, (error: Error | null, stdout: string) => error ? reject(error) : resolve(stdout))
+    })
+    return { output, child: child ?? { stdin: new PassThrough(), stdout: new PassThrough() } }
+  } }
 })
 vi.mock('@atelier-main/paths', () => ({ dataDir: () => host.data }))
 import { retentionDir, writePrivateJson } from '@atelier-main/retention-storage'
@@ -67,6 +66,7 @@ beforeEach(() => {
     CREATE TABLE tasks(id TEXT PRIMARY KEY,status TEXT,completed_at INTEGER,updated_at INTEGER);
     CREATE TABLE task_stage_records(task_id TEXT,output TEXT); CREATE TABLE task_node_visits(task_id TEXT,status TEXT);`)
   host.output = JSON.stringify(report()) + '\n'; host.error = null
+  host.real = false
   host.execFile.mockReset().mockImplementation((_command, _args, _options, callback) => {
     queueMicrotask(() => callback(host.error, host.output, ''))
   })
@@ -136,7 +136,8 @@ it.each(['legacy', 'coordinator'])('writes private %s ownership and launches an 
   const argument = mode === 'coordinator' ? '--owners-file' : '--owners-request'
   const ownersFile = args[args.indexOf(argument) + 1]
   expect(command).toBe(process.execPath)
-  expect(args).toEqual([host.script, '--json', '--data', host.data, argument, ownersFile])
+  expect(args).toEqual([host.script, '--json', '--data', host.data, argument, ownersFile,
+    '--parent-pid', String(process.pid), '--deadline', expect.stringMatching(/^\d+$/), '--source', 'host'])
   expect(options).toMatchObject({ env: { ELECTRON_RUN_AS_NODE: '1' }, timeout: WORKTREE_CHILD_TIMEOUT_MS, maxBuffer: 64 * 1024 ** 2 })
   expect(options).not.toHaveProperty('shell')
   expect(statSync(ownersFile).mode & 0o777).toBe(0o600)
@@ -383,9 +384,52 @@ it.each(['legacy', 'coordinator'])('cleans failed %s requests and a recreated se
   finish!()
   await expect(pending).resolves.toMatchObject({ deleted: 1 })
 })
+it('stops the current child group, releases the lock and cancels queued launches', async () => {
+  host.real = true
+  const module = new URL('../bin/worktree-lock.mjs', import.meta.url).href
+  const ready = join(directory, 'ready')
+  writeFileSync(host.script, `import { writeFileSync } from 'node:fs'
+    import { acquireCleanupLock } from ${JSON.stringify(module)}
+    const release = acquireCleanupLock(${JSON.stringify(host.data)})
+    if (!release) throw new Error('Busy')
+    process.on('SIGTERM', () => {
+      release()
+      console.log(${JSON.stringify(JSON.stringify({ ...report(), stopped: 'signal', incomplete: true }))})
+      process.exit(0)
+    })
+    writeFileSync(${JSON.stringify(ready)}, String(process.pid))
+    setInterval(() => {}, 1000)`)
+  const pending = service.run({ source: 'daily' })
+  const queued = service.run({ source: 'host', dryRun: true })
+  try {
+    await vi.waitFor(() => expect(existsSync(ready)).toBe(true), { timeout: 5000 })
+    const pid = Number(readFileSync(ready, 'utf8'))
+    expect(acquireCleanupLock(host.data)).toBeNull()
+    await Promise.all([service.stopChildren(), service.stopChildren()])
+    expect(() => process.kill(pid, 0)).toThrow()
+    expect(() => process.kill(-pid, 0)).toThrow()
+    await expect(pending).resolves.toMatchObject({ freedBytes: 8192, deleted: 1,
+      failures: { 'worktree-caches': 'stopped' }, reportPath: null })
+    await expect(queued).resolves.toBeNull()
+    expect(existsSync(marker())).toBe(false)
+    const release = acquireCleanupLock(host.data)
+    expect(release).toBeTypeOf('function')
+    release()
+  } finally { await service.stopChildren() }
+}, 15000)
+
+it('does not launch a child when stopped during the ownership request', async () => {
+  let resolve!: (snapshot: ReturnType<typeof refs>) => void
+  service = createWorktreeCacheService({ ...dependencies, worktreeOwners: () => new Promise(done => { resolve = done }) }, host.script)
+  const pending = service.run({ source: 'disk-check' })
+  await service.stopChildren()
+  resolve(refs())
+  await expect(pending).resolves.toBeNull()
+  expect(host.execFile).not.toHaveBeenCalled()
+})
+
 it('keeps the host responsive while a real child reads a large history and returns every owner', async () => {
-  const { execFile } = await vi.importActual<typeof import('node:child_process')>('node:child_process')
-  host.execFile.mockImplementation(execFile)
+  host.real = true
   {
     host.db!.exec('BEGIN')
     const insert = host.db!.prepare('INSERT INTO task_stage_records VALUES(?,?)')
@@ -415,8 +459,7 @@ it('keeps the host responsive while a real child reads a large history and retur
   } finally { clearInterval(heartbeat) }
 }, 30000)
 it.each([false, true])('runs the shipped CLI request path with invalid legacy output=%s', async invalid => {
-  const { execFile } = await vi.importActual<typeof import('node:child_process')>('node:child_process')
-  host.execFile.mockImplementation(execFile)
+  host.real = true
   task('live', 'in_progress', { worktreePath: join(host.home, 'worktree') })
   if (invalid) host.db!.prepare('UPDATE task_stage_records SET output=?').run('invalid')
   const realService = createWorktreeCacheService(dependencies, new URL('../bin/worktree-caches.mjs', import.meta.url).pathname)
@@ -644,8 +687,7 @@ it.each([
   ['preview', 'daily', false, false], ['preview', 'disk-check', false, true], ['preview', 'host', false, true],
   ['missing', 'host', true, true], ['malformed', 'disk-check', false, true], ['link', 'host', true, false]
 ] as const)('keeps prior completion and rejects a %s policy for %s dryRun=%s coordinator=%s', async (state, source, dryRun, coordinator) => {
-  const { execFile } = await vi.importActual<typeof import('node:child_process')>('node:child_process')
-  host.execFile.mockImplementation(execFile)
+  host.real = true
   writePrivateJson(marker(), { at: 1 })
   const policy = join(retentionDir(), 'worktree-caches.policy')
   writeFileSync(policy + '-required', '', { mode: 0o600 })
