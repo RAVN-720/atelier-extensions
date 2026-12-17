@@ -988,7 +988,7 @@ function bindPeers(manifest, candidates, repos, main, failedRoots, unresolved, r
   }
   for (const g of groups.values()) {
     const p = g.project
-    g.discoveryRelated ||= g.members.some(m => [...m.registrations.keys()].some(repo => incompleteRepos.has(repo)))
+    g.incompleteRegistration = g.members.some(m => [...m.registrations.keys()].some(repo => incompleteRepos.has(repo)))
     g.discoveryRelated ||= [...failed].some(root => protectedInside(p.root, root) ||
       g.members.some(m => m.failed || [...m.registrations.keys()].some(repo => protectedInside(repo, root))))
     if (g.members.length > 1 && g.members.some(m => m.registrations.size !== 1)) g.unsafe ||= 'unregistered-sibling'
@@ -2830,6 +2830,7 @@ export async function pruneWorktreeCaches(options, injected = {}) {
         continue
       }
       if (eligibility.idleMs < WORKTREE_CACHES.removeIdleMs) record.removal = 'recent-activity'
+      else if (!owning.length && entry.group.incompleteRegistration) record.removal = 'ownership'
       else {
         // localPlan checks generated tool files separately from cache targets.
         const allowedBy = check => path => {
