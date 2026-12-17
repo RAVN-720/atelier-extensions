@@ -2,6 +2,8 @@
 
 const { createHash, randomUUID, randomBytes } = require('node:crypto')
 
+const { createPolicy, knownCategory } = require('./policy.cjs')
+
 const MiB = 1024 * 1024
 const minute = 60_000
 const hash = value => createHash('sha256').update(value).digest('hex')
@@ -67,6 +69,7 @@ function createQueue({ db, now = Date.now, dispatch, validate }) {
       throw err
     }
   }
+  const policy = transact(() => createPolicy(db,now))
   function get(id) {
     const row = db.prepare('SELECT * FROM outbox_items WHERE id=?').get(text(id))
     check(row, '找不到訊息。')
@@ -75,7 +78,7 @@ function createQueue({ db, now = Date.now, dispatch, validate }) {
   function item(row) {
     const { project, projectId, task, taskId } = JSON.parse(row.origin)
     return {
-      id: row.id, project, projectId, task, taskId, ...JSON.parse(row.payload),
+      id: row.id, project, projectId, task, taskId, ...JSON.parse(row.payload), ...policy.describe(row),
       revision: row.revision, state: row.state, createdAt: row.created_at,
       sendAt: row.due, reason: row.reason, receipt: row.receipt
     }
@@ -114,6 +117,18 @@ function createQueue({ db, now = Date.now, dispatch, validate }) {
       body: text(input.body, 32000), mode: input.mode ?? 'agent'
     }
     check(['agent', 'direct'].includes(draft.mode))
+    // Keep fingerprints of existing proposals identical when classification is absent.
+    if (draft.service === 'Slack' && (input.category !== undefined || input.risk !== undefined)) {
+      draft.category = knownCategory(input.category)
+      draft.risk = input.risk === 'low' ? 'low' : 'review'
+    }
+    // Only the host can attest that an intake turn requested this exact reply.
+    // Older hosts and ordinary chats can still submit drafts for personal review.
+    if (draft.service === 'Slack' && origin.intakeProposal) {
+      const {packageId,key:proposalKey,target} = origin.intakeProposal
+      if (packageId === 'atelier-slack-triage' && proposalKey === key && target === draft.target)
+        source.intakeProposal = {packageId,key,target}
+    }
     const files = readFiles(input.attachments ?? [])
     const fingerprint = hash(JSON.stringify([draft, files.map(f => [f.name, f.mimeType, hash(f.data)])]))
     return transact(() => {
@@ -124,10 +139,13 @@ function createQueue({ db, now = Date.now, dispatch, validate }) {
         return item(prior)
       }
       const id = randomUUID()
+      const payload = payloadFor(id, draft, files)
+      const created = now()
       db.prepare(`INSERT INTO outbox_items
         (id,project_id,task_id,proposal_key,fingerprint,origin,payload,revision,state,created_at)
         VALUES(?,?,?,?,?,?,?,1,'pending',?)`).run(id, source.projectId, source.taskId, key,
-        fingerprint, JSON.stringify(source), payloadFor(id, draft, files), now())
+        fingerprint, JSON.stringify(source), payload, created)
+      policy.register(id, source.projectId, JSON.parse(payload), key, created, source.intakeProposal)
       return item(get(id))
     })
   }
@@ -145,6 +163,7 @@ function createQueue({ db, now = Date.now, dispatch, validate }) {
       draft.body = text(input.body, 32000, draft.mode === 'agent')
       const payload = payloadFor(row.id, draft, files)
       db.prepare('UPDATE outbox_items SET payload=?,revision=revision+1 WHERE id=?').run(payload, row.id)
+      policy.edited(row.id)
       return item(get(row.id))
     })
   }
@@ -155,7 +174,7 @@ function createQueue({ db, now = Date.now, dispatch, validate }) {
       const due = action === 'schedule' ? sendAt : action === 'send' ? at : null
       if (action === 'schedule') check(Number.isSafeInteger(due) && due > at && due <= 8640000000000000, '請選擇未來的時間。')
       const seen = new Set()
-      return { items: items.map(ref => {
+      const rows = items.map(ref => {
         const row = editable(ref, action === 'cancel' ? ['scheduled'] : ['pending', 'scheduled'])
         check(!seen.has(row.id))
         seen.add(row.id)
@@ -168,8 +187,10 @@ function createQueue({ db, now = Date.now, dispatch, validate }) {
         }
         db.prepare('UPDATE outbox_items SET state=?,due=?,connection_id=?,revision=revision+1 WHERE id=?')
           .run(due === null ? 'pending' : 'scheduled', due, connection, row.id)
-        return item(get(row.id))
-      }) }
+        return row
+      })
+      policy.decisions(rows, action)
+      return { items: rows.map(row => item(get(row.id))) }
     })
   }
   function scoped(origin, id) {
@@ -183,16 +204,23 @@ function createQueue({ db, now = Date.now, dispatch, validate }) {
     return row
   }
   function claim(origin, input) {
-    return transact(() => {
+    const result = transact(() => {
       const row = authorized(origin, input)
       check(row.state === 'sending' && row.claimed === null && now() < row.attempted + 60 * minute, '此授權已領取或逾時。')
+      if (!policy.authorized(row)) {
+        finish(row.id, '', '自動核准已失效，請先查看原討論串。')
+        return
+      }
       db.prepare('UPDATE outbox_items SET claimed=? WHERE id=?').run(now(), row.id)
       return attached(row)
     })
+    check(result, '自動核准已失效。')
+    return result
   }
   function finish(id, receipt, reason) {
     db.prepare(`UPDATE outbox_items SET state=?,receipt=?,reason=?,revision=revision+1,token_hash=NULL
       WHERE id=? AND state IN ('sending','attention')`).run(receipt ? 'sent' : 'attention', receipt, reason, id)
+    if (!receipt) policy.failure(id)
     return item(get(id))
   }
   function report(origin, input) {
@@ -203,15 +231,24 @@ function createQueue({ db, now = Date.now, dispatch, validate }) {
     })
   }
 
+  function interrupt(id, reason, token) {
+    transact(() => {
+      if (token && get(id).token_hash !== hash(token)) return
+      const result = db.prepare("UPDATE outbox_items SET state='attention',revision=revision+1,reason=? WHERE id=? AND state='sending'").run(reason,id)
+      if (result.changes) policy.failure(id)
+    })
+  }
+
   // Persist the attempt before any network action. A crash or a timeout only
   // permits investigation, never automatic replay of a potentially visible write.
   function take() {
     return transact(() => {
       const at = now()
-      db.prepare(`UPDATE outbox_items SET state='attention',revision=revision+1,reason='已錯過排程時間，未送出。'
-        WHERE state='scheduled' AND due<?`).run(at - 10 * minute)
-      db.prepare(`UPDATE outbox_items SET state='attention',revision=revision+1,reason='尚未確認送達，請先查看原討論串。'
-        WHERE state='sending' AND attempted<=?`).run(at - 60 * minute)
+      const expired = db.prepare(`UPDATE outbox_items SET state='attention',revision=revision+1,
+        reason=CASE state WHEN 'scheduled' THEN '已錯過排程時間，未送出。' ELSE '尚未確認送達，請先查看原討論串。' END
+        WHERE (state='scheduled' AND due<?) OR (state='sending' AND attempted<=?) RETURNING id`)
+        .all(at - 10 * minute, at - 60 * minute)
+      for (const {id} of expired) policy.failure(id)
       const row = db.prepare("SELECT * FROM outbox_items WHERE state='scheduled' AND due<=? ORDER BY due,created_at LIMIT 1").get(at)
       if (!row) return
       const token = item(row).mode === 'agent' ? randomBytes(32).toString('hex') : null
@@ -228,6 +265,7 @@ function createQueue({ db, now = Date.now, dispatch, validate }) {
       const { id, token } = attempt
       try {
         const row = get(id)
+        check(policy.authorized(row), '自動核准已失效。')
         const value = attached(row)
         if (!token) validate(value)
         const result = await dispatch({ ...value, token, connectionId: row.connection_id, origin: JSON.parse(row.origin) })
@@ -235,17 +273,17 @@ function createQueue({ db, now = Date.now, dispatch, validate }) {
         else finish(id, text(result?.receipt, 4000), '')
       } catch {
         // Never expose transport exceptions (which may contain credentials).
-        db.prepare(`UPDATE outbox_items SET state='attention',revision=revision+1,reason='無法確認送達，請先查看原討論串。'
-          WHERE id=? AND state='sending'`).run(id)
+        interrupt(id, '無法確認送達，請先查看原討論串。', token)
       }
     }
   }
   return {
     propose, save, decide, tick, claim, report, file,
-    interrupted(id) {
-      db.prepare("UPDATE outbox_items SET state='attention',revision=revision+1,reason='無法確認原任務的執行結果，請先查看原討論串。' WHERE id=? AND state='sending'").run(id)
+    interrupted(id, token) {
+      interrupt(id, '無法確認原任務的執行結果，請先查看原討論串。', token)
     },
-    list: () => ({ items: db.prepare('SELECT * FROM outbox_items ORDER BY created_at DESC,rowid DESC').all().map(item) }),
+    learning: input => transact(() => policy.learning(input)),
+    list: () => ({ learning: policy.list(), items: policy.items().map(item) }),
     status: (origin, { id }) => item(scoped(origin, id))
   }
 }
