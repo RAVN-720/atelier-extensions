@@ -103,7 +103,7 @@ export const releaseHandlers = {
   },
   'releaseLifecycle.verifyVersion': (input: Input) => {
     scoped(input, releaseRoleNames('initial', 'observation', 'finalize', 'merge'))
-    return freshReleaseVersion(input.taskId, current(input))
+    return freshReleaseVersion(input.taskId, current(input), undefined, 'verify:' + input.visitId)
   },
   'releaseLifecycle.mergedNotice': async (input: Input & { evidenceIds: string[] }) => {
     const { store } = scoped(input, releaseRoleNames('merge'))
@@ -141,9 +141,7 @@ export const releaseHandlers = {
     adoptReleaseEvidence(input.taskId, input.submission?.evidenceIds)
     for (const id of input.submission.evidenceIds) recheckReleaseEvidence(id, input.taskId)
     // Re-read actual provider state after the user-facing check, not only before it.
-    const version = await freshReleaseVersion(input.taskId, current(input))
-    if (JSON.stringify(version.actualVersionParts) !== JSON.stringify(input.submission.actualVersionParts))
-      throw new ValidationError('查驗期間上線版本已變更，需重新查驗。')
+    const version = await freshReleaseVersion(input.taskId, current(input), input.submission, 'submit:' + input.visitId)
     verifyRoundImages(
       input.taskId,
       input.submission.evidenceIds,
@@ -290,7 +288,7 @@ export const releaseHandlers = {
     const { store } = scoped(input, releaseRoleNames('finalize'))
     const report = reportText(input.report),
       subject = releaseSubject(input.taskId)
-    await freshReleaseVersion(input.taskId, current(input))
+    await freshReleaseVersion(input.taskId, current(input), undefined, 'finalize:' + input.visitId)
     const lifecycle = store.scope(input.taskId, input.expectedGeneration)
     const evidence = getDb()
       .$client.prepare('SELECT id FROM release_evidence WHERE lifecycle_id=?')

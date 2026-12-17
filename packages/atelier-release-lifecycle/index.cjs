@@ -50,6 +50,7 @@ var readDeploymentClaim;
 var deploymentTargetDigest;
 var releasePrSetDigest;
 var deploymentActor;
+var beginDeploymentRound;
 var deploymentControl;
 var reserveDeploymentProbe;
 var reserveDeploymentRemote;
@@ -75,7 +76,7 @@ var retainedEvidenceBytes;
 var bound;
 function bindReleaseHost(host) {
   bound = host;
-  ({ getDb, ValidationError, ReleaseRemoteError, ReleaseTrackerUnavailable, ReleaseInvariantError, ReleaseWait, isReleaseRole, RELEASE_ROLE_KEYS, registeredReleasePolicy, releaseGraphMatches, releaseRoleNames, releaseTrackerProvider, releaseTrackerProviderIds, RELEASE_POLICY_MISSING, releaseReplacement, releaseRoleForVisit, setReleaseWorkflowMode, unservedReplacement, assertStageAttemptCapability, hasPendingAgentInteraction, incidentCompletionAllowed, readDeploymentClaim, deploymentTargetDigest, releasePrSetDigest, deploymentActor, deploymentControl, reserveDeploymentProbe, reserveDeploymentRemote, companionPullRequests, companionReview, verifyPublicationTargets, verifyRepositoryDeployment, verifyRepositoryTargets, deployedDaemonBundle, resolveSourceRepo, loadProjectEnvironment, resolveRunningCommit, hostOperatorSecret, isDeploymentProviderId, agentDir, decodeImageBytes, decodeImageFormat, EVIDENCE_MAX_BYTES, evidenceText, failEvidence, readVerifiedEvidence, retainedEvidenceBytes } = host);
+  ({ getDb, ValidationError, ReleaseRemoteError, ReleaseTrackerUnavailable, ReleaseInvariantError, ReleaseWait, isReleaseRole, RELEASE_ROLE_KEYS, registeredReleasePolicy, releaseGraphMatches, releaseRoleNames, releaseTrackerProvider, releaseTrackerProviderIds, RELEASE_POLICY_MISSING, releaseReplacement, releaseRoleForVisit, setReleaseWorkflowMode, unservedReplacement, assertStageAttemptCapability, hasPendingAgentInteraction, incidentCompletionAllowed, readDeploymentClaim, deploymentTargetDigest, releasePrSetDigest, deploymentActor, beginDeploymentRound, deploymentControl, reserveDeploymentProbe, reserveDeploymentRemote, companionPullRequests, companionReview, verifyPublicationTargets, verifyRepositoryDeployment, verifyRepositoryTargets, deployedDaemonBundle, resolveSourceRepo, loadProjectEnvironment, resolveRunningCommit, hostOperatorSecret, isDeploymentProviderId, agentDir, decodeImageBytes, decodeImageFormat, EVIDENCE_MAX_BYTES, evidenceText, failEvidence, readVerifiedEvidence, retainedEvidenceBytes } = host);
 }
 
 // src/release-runtime.ts
@@ -330,7 +331,7 @@ var timestamp = (v) => {
   if (new Date(parsed).toISOString() !== canonical) return fail("\u89C0\u5BDF\u65E5\u671F\u4E0D\u5B58\u5728\u3002");
   return parsed;
 };
-var versions = (v) => Array.isArray(v) && v.length > 0 && v.length <= 16 && v.every(
+var versions = (v) => Array.isArray(v) && v.length > 0 && v.every(
   (p) => p && typeof p.canonicalRepo === "string" && /^github\.com\/[a-z0-9_.-]+\/[a-z0-9_.-]+$/.test(p.canonicalRepo) && typeof p.commit === "string" && /^[a-f0-9]{40}$/.test(p.commit)
 ) && new Set(v.map((p) => p.canonicalRepo)).size === v.length;
 var sameVersions = (a, b) => hash([...a].sort((x, y) => x.canonicalRepo.localeCompare(y.canonicalRepo))) === hash([...b].sort((x, y) => x.canonicalRepo.localeCompare(y.canonicalRepo)));
@@ -1666,6 +1667,10 @@ async function proveRelease(taskId, mergeVisitId, current2, targets, probe = {})
     if (deploymentControl().generation !== control.generation || deploymentControl().mode === "off" || releaseDigest(readDeploymentClaim(mergeVisitId)) !== frozen)
       throw new ValidationError("\u767C\u5E03\u8B49\u64DA\u6216\u63A7\u5236\u7248\u672C\u5DF2\u8B8A\u66F4\u3002");
   };
+  const reviews = [
+    claim.review,
+    ...companionPullRequests(claim.review).map((part) => companionReview(claim.review, part))
+  ];
   const options = {
     sourceRepo,
     projectRepo: projectRepo(taskId),
@@ -1673,37 +1678,62 @@ async function proveRelease(taskId, mergeVisitId, current2, targets, probe = {})
     ...probe.run ? { run: probe.run } : {},
     allowHumanMergeLookup: true,
     openPullRequestPending: true,
-    signal: AbortSignal.timeout(6e4),
+    signal: AbortSignal.timeout(Math.min(2147483647, 6e4 * reviews.length)),
     reserveRemote: (kind, scope) => {
       guard();
-      reserveDeploymentRemote(kind, mergeVisitId, scope, control.generation);
+      reserveDeploymentRemote(kind, mergeVisitId, scope, control.generation, false, reviews.length);
     }
   };
   const proofs = [];
-  for (const review of [
-    claim.review,
-    ...companionPullRequests(claim.review).map((part) => companionReview(claim.review, part))
-  ]) {
-    guard();
-    const release = reserveDeploymentProbe(mergeVisitId, "release-proof", control.generation);
-    try {
-      proofs.push(await verifyRepositoryDeployment(review, options));
-    } finally {
-      release();
+  let deployed = null;
+  guard();
+  const release = reserveDeploymentProbe(mergeVisitId, "release-proof", control.generation);
+  try {
+    if (reviews.length > 1) {
+      const store = releaseStore();
+      options.round = beginDeploymentRound?.(
+        mergeVisitId,
+        targets ? "uat" : "merge",
+        reviews.length,
+        [
+          taskId,
+          frozen,
+          control.generation,
+          store.control().generation,
+          store.lifecycle(taskId)?.generation,
+          sourceRepo,
+          options.projectRepo,
+          options.env,
+          probe.context
+        ]
+      );
     }
+    for (const [index, review] of reviews.entries()) {
+      guard();
+      proofs.push(await verifyRepositoryDeployment(review, index === 0 ? options : { ...options, projectRepo: void 0 }));
+    }
+    guard();
+    if (targets) deployed = await verifyReleaseTargets(proofs, claim.review, options, probe.native);
+    guard();
+    options.round?.assertValid();
+  } catch (error) {
+    const next = options.round?.suspend(error);
+    if (next) throw new ReleaseWait("\u7B49\u5F85\u90E8\u7F72\u67E5\u8A62\u984D\u5EA6\u6062\u5FA9\u5F8C\u7E7C\u7E8C\u9A57\u8B49\u3002", next);
+    throw error;
+  } finally {
+    release();
   }
-  guard();
-  const deployed = targets ? await verifyReleaseTargets(proofs, claim.review, options, probe.native) : null;
-  guard();
-  if (deployed && (deployed.state !== "success" || deployed.manual.length > 0))
-    throw new ValidationError("\u5FC5\u8981\u90E8\u7F72\u5C1A\u672A\u5168\u90E8\u9A57\u8B49\u6210\u529F\u3002");
+  if (deployed && (deployed.state !== "success" || deployed.manual.length > 0)) {
+    const pending = deployed.evidence.find((item) => item.status !== "success");
+    throw new ValidationError(`${pending?.pullRequestUrl ?? pending?.repository ?? ""} \u5FC5\u8981\u90E8\u7F72\u5C1A\u672A\u5168\u90E8\u9A57\u8B49\u6210\u529F\u3002`.trim());
+  }
   const versionParts = proofs.map((proof) => {
     const live = [
       ...new Set(
         deployed?.evidence.filter((evidence) => evidence.repository === proof.canonicalRepo && evidence.liveCommit).map((evidence) => evidence.liveCommit) ?? []
       )
     ];
-    if (live.length > 1) throw new ValidationError("\u540C\u4E00\u5132\u5B58\u5EAB\u7684\u4E0A\u7DDA\u7248\u672C\u5C1A\u672A\u4E00\u81F4\u3002");
+    if (live.length > 1) throw new ValidationError(`${proof.pullRequestUrl ?? proof.canonicalRepo} \u7684\u4E0A\u7DDA\u7248\u672C\u5C1A\u672A\u4E00\u81F4\u3002`);
     return { canonicalRepo: proof.canonicalRepo, commit: live[0] ?? proof.commit };
   });
   return { claim, proofs, deployed, versionParts };
@@ -1771,17 +1801,28 @@ async function enrollRelease(taskId, visitId, current2) {
   });
   return lifecycle;
 }
-async function freshReleaseVersion(taskId, current2) {
+function assertReleaseVersions(proofs, verified, expected, message) {
+  if (!Array.isArray(expected)) throw new ValidationError(message);
+  const index = verified.findIndex((part, i) => JSON.stringify(part) !== JSON.stringify(expected[i]));
+  if (index >= 0) {
+    const proof = proofs[index];
+    throw new ValidationError(`${proof.pullRequestUrl || proof.canonicalRepo} \u7684${message}`);
+  }
+  if (verified.length !== expected.length) throw new ValidationError(message);
+}
+async function freshReleaseVersion(taskId, current2, round, context) {
   const store = releaseStore(), lifecycle = store.lifecycle(taskId);
   if (!lifecycle) throw new ValidationError("\u767C\u5E03\u7D00\u9304\u5C1A\u672A\u5EFA\u7ACB\u3002");
   const row = getDb().$client.prepare(
     "SELECT payload FROM release_proofs WHERE lifecycle_id=? AND kind='merge' ORDER BY created_at DESC LIMIT 1"
   ).get(lifecycle.id);
   if (!row) throw new ValidationError("\u7F3A\u5C11\u5408\u4F75\u8B49\u64DA\u3002");
-  const merge = JSON.parse(row.payload), proof = await proveRelease(taskId, merge.mergeVisitId, current2, true);
+  const merge = JSON.parse(row.payload), proof = await proveRelease(taskId, merge.mergeVisitId, current2, true, { context: [context, round] });
   const subject2 = releaseSubject(taskId);
-  if (releaseDigest(subject2.versionParts) !== releaseDigest(proof.proofs.map((part) => ({ canonicalRepo: part.canonicalRepo, commit: part.commit }))))
-    throw new ValidationError("\u767C\u5E03\u7248\u672C\u5DF2\u88AB\u66FF\u63DB\u3002");
+  const merged = proof.proofs.map(({ canonicalRepo, commit }) => ({ canonicalRepo, commit }));
+  assertReleaseVersions(proof.proofs, merged, subject2.versionParts, "\u767C\u5E03\u7248\u672C\u5DF2\u88AB\u66FF\u63DB\u3002");
+  if (round)
+    assertReleaseVersions(proof.proofs, proof.versionParts, round.actualVersionParts, "\u4E0A\u7DDA\u7248\u672C\u8207\u53D7\u9A57\u7248\u672C\u4E0D\u7B26\uFF0C\u9700\u91CD\u65B0\u67E5\u9A57\u3002");
   current2();
   const payload = {
     subjectDigest: subject2.subjectDigest,
@@ -1848,7 +1889,7 @@ function verifyRoundImages(taskId, ids, actual, requiredPass = true) {
     if (!part || !Array.isArray(part.targets)) throw new ValidationError("\u622A\u5716\u5132\u5B58\u5EAB\u6C92\u6709\u90E8\u7F72\u5C0D\u61C9\u3002");
     const hasDeployment = part.targets.length > 0;
     if (!version || hasDeployment && (evidence.environment !== "production" || evidence.testedSha !== version.commit) || requiredPass && evidence.result !== "pass" || !hasDeployment && evidence.environment === "production" && evidence.testedSha !== version.commit)
-      throw new ValidationError("\u672C\u8F2A\u622A\u5716\u672A\u5C0D\u61C9\u5BE6\u969B\u4E0A\u7DDA\u7248\u672C\u8207\u74B0\u5883\u3002");
+      throw new ValidationError(`${part.pullRequestUrl || part.canonicalRepo} \u7684\u622A\u5716\u672A\u5C0D\u61C9\u5BE6\u969B\u4E0A\u7DDA\u7248\u672C\u8207\u74B0\u5883\u3002`);
   }
 }
 
@@ -2212,7 +2253,7 @@ var releaseHandlers = {
   },
   "releaseLifecycle.verifyVersion": (input) => {
     scoped(input, releaseRoleNames("initial", "observation", "finalize", "merge"));
-    return freshReleaseVersion(input.taskId, current(input));
+    return freshReleaseVersion(input.taskId, current(input), void 0, "verify:" + input.visitId);
   },
   "releaseLifecycle.mergedNotice": async (input) => {
     const { store } = scoped(input, releaseRoleNames("merge"));
@@ -2245,9 +2286,7 @@ var releaseHandlers = {
     const report = reportText(input.report);
     adoptReleaseEvidence(input.taskId, input.submission?.evidenceIds);
     for (const id of input.submission.evidenceIds) recheckReleaseEvidence(id, input.taskId);
-    const version = await freshReleaseVersion(input.taskId, current(input));
-    if (JSON.stringify(version.actualVersionParts) !== JSON.stringify(input.submission.actualVersionParts))
-      throw new ValidationError("\u67E5\u9A57\u671F\u9593\u4E0A\u7DDA\u7248\u672C\u5DF2\u8B8A\u66F4\uFF0C\u9700\u91CD\u65B0\u67E5\u9A57\u3002");
+    const version = await freshReleaseVersion(input.taskId, current(input), input.submission, "submit:" + input.visitId);
     verifyRoundImages(
       input.taskId,
       input.submission.evidenceIds,
@@ -2364,7 +2403,7 @@ var releaseHandlers = {
   "releaseLifecycle.finalize": async (input) => {
     const { store } = scoped(input, releaseRoleNames("finalize"));
     const report = reportText(input.report), subject2 = releaseSubject(input.taskId);
-    await freshReleaseVersion(input.taskId, current(input));
+    await freshReleaseVersion(input.taskId, current(input), void 0, "finalize:" + input.visitId);
     const lifecycle = store.scope(input.taskId, input.expectedGeneration);
     const evidence = getDb().$client.prepare("SELECT id FROM release_evidence WHERE lifecycle_id=?").all(lifecycle.id);
     for (const item of evidence) recheckReleaseEvidence(item.id, input.taskId);

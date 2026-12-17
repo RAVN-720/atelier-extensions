@@ -18,7 +18,8 @@ import * as mergeProof from '@atelier-main/merge-proof'
 import * as repositoryProof from '@atelier-main/repository-deployment-proof'
 import { registerExtension, resetExtensionsForTest } from '@atelier-main/extensions/registry'
 import { migrateReleaseLifecycle } from '@atelier-main/db/release-lifecycle'
-import { adoptReleaseEvidence, enrollRelease, verifyRoundImages } from '../src/release-provider-proof'
+import { registerRepositoryPublicationForTest } from '@atelier-test/repository-publication'
+import { adoptReleaseEvidence, enrollRelease, proveRelease, verifyRoundImages } from '../src/release-provider-proof'
 import { externalLinks, tasks, taskStageRecords, workflows, workflowTokens } from '@atelier-main/db/schema'
 const root = mkdtempSync(join(tmpdir(), 'release-proof-')), old = process.env.ATELIER_DATA
 const repo = 'github.com/team/service', companion = 'github.com/team/docs', commit = 'a'.repeat(40), head = 'b'.repeat(40), live = 'c'.repeat(40)
@@ -102,6 +103,72 @@ it('holds a first tracker scope read when the extension is absent and reuses the
     resetExtensionsForTest()
     vi.unstubAllEnvs()
     for (const spy of spies) spy.mockRestore()
+  }
+})
+
+it.each([6, 16, 60])('uses one admission and verifies the last of %i companions through UAT', async count => {
+  const taskId = seedTask(), visit = taskId + '-merge', db = getDb().$client
+  const repos = Array.from({ length: count + 1 }, (_, i) => `github.com/team/service-${i}`)
+  const parts = repos.map((name, i) => ({ url: `https://${name}/pull/1`, repositoryPath: `/fixture/service-${i}`,
+    reviewedCommitSha: head, pushedCommitSha: head }))
+  const review = { decision: 'merged_needs_uat', pullRequestUrl: parts[0].url, repositoryPath: parts[0].repositoryPath,
+    reviewedCommitSha: head, pushedCommitSha: head, companionPullRequests: parts.slice(1), deploymentTargets: [] }
+  const spies = [
+    vi.spyOn(releaseRuntime, 'assertReleasePolicy').mockImplementation(() => {}),
+    vi.spyOn(mergeProof, 'resolveSourceRepo').mockReturnValue('/fixture/core'),
+    vi.spyOn(deploymentRouting, 'readDeploymentClaim').mockReturnValue({ humanMergeApproved: true, requiresUat: true,
+      review, recordIds: ['review'], tokenIds: ['token'] }),
+  ]
+  registerRepositoryPublicationForTest()
+  let open = true
+  const run: repositoryProof.DeploymentCommand = async (repo, program, args) => {
+    const i = parts.findIndex(part => part.repositoryPath === repo)
+    if (program === 'git' && args[0] === 'remote') return repo === '/fixture/core' ? 'https://github.com/team/atelier.git' : `https://${repos[i]}.git`
+    if (program === 'git' && args[0] === 'ls-remote') return `ref: refs/heads/main\tHEAD\n${commit}\tHEAD`
+    if (program === 'git' && ['fetch', 'merge-base'].includes(args[0])) return ''
+    if (program === 'git' && args[0] === 'rev-parse') return args[2].startsWith(head) ? head : commit
+    if (program === 'gh' && args[0] === 'pr') return JSON.stringify({ state: open && i === count ? 'OPEN' : 'MERGED',
+      url: parts[i].url, baseRefName: 'main', mergeCommit: { oid: commit }, headRefOid: head })
+    throw Error('Unexpected proof command')
+  }
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now())
+  const prove = () => proveRelease(taskId, visit, () => {}, true, { run })
+  const resume = async () => {
+    if (count === 60) {
+      await expect(prove()).rejects.toMatchObject({ nextCheckAt: Date.now() + 3_600_001 })
+      expect(deploymentControl.deploymentControl().reservations.filter(r => r.kind === 'git')).toHaveLength(60)
+      clock.mockReturnValue(Date.now() + 3_600_001)
+    }
+    return prove()
+  }
+  const reservations = Array.from({ length: 120 }, () => ({ kind: 'http', at: Date.now(), visit, scope: repos[0] }))
+  db.prepare("UPDATE deployment_watch_control SET mode='shadow',reservations=?,circuits='{}' WHERE id=1").run(JSON.stringify(reservations))
+  try {
+    await expect(resume()).rejects.toThrow(parts[count].url)
+    // Advance past visit and git spacing, retaining the hourly reservations.
+    const elapsed = deploymentControl.deploymentControl().reservations.map(r => ({ ...r, at: r.at - 61_000 }))
+    db.prepare('UPDATE deployment_watch_control SET reservations=? WHERE id=1').run(JSON.stringify(elapsed))
+    if (count === 60) clock.mockReturnValue(Date.now() + 3_600_001)
+    open = false
+    const proof = await resume()
+    const expected = repos.map(canonicalRepo => ({ canonicalRepo, commit }))
+    expect(proof.versionParts).toEqual(expected)
+    expect(proof.deployed?.parts.map(part => part.pullRequestUrl)).toEqual(parts.map(part => part.url))
+    const store = releaseRuntime.releaseStore(), subjectDigest = 'd'.repeat(64)
+    store.enroll({ taskId, workflowId: taskId, reviewVisitId: 'review', humanVisitId: 'human', subjectDigest,
+      sourceIssue: { none: 'No issue' }, versionParts: proof.versionParts })
+    store.setProof(taskId, 1, 'deployment', { subjectDigest, proof: proof.deployed })
+    const actual = releaseRuntime.releaseSubject(taskId).versionParts
+    expect(actual).toEqual(expected)
+    const image = { taskId, canonicalRepo: repos[count], environment: 'production', testedSha: live, result: 'pass' }
+    mock.images.set('last', image)
+    expect(() => verifyRoundImages(taskId, ['last'], actual)).toThrow(parts[count].url)
+    image.testedSha = commit
+    expect(() => verifyRoundImages(taskId, ['last'], actual)).not.toThrow()
+  } finally {
+    clock.mockRestore()
+    for (const spy of spies) spy.mockRestore()
+    resetExtensionsForTest()
   }
 })
 
