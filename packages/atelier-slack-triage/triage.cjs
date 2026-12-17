@@ -114,7 +114,7 @@ function createTriage({ db, intake, tracker, routes, identity, now = Date.now, a
     const who = identity()
     const tagged = who.userId && !m.self && new RegExp('<@' + who.userId + '(?:\\|[^>]*)?>').test(m.text || '')
     const fallback = tagged && routeFor('*')
-    const mention = fallback && Number(m.editedTs || m.ts) * 1000 >= fallback.autoSince
+    const mention = fallback && Number(m.ts) * 1000 >= fallback.autoSince
     const r = mention ? fallback : routeFor(m.channel)
     if (!r || m.teamId !== who.teamId) return
     const mid = keyOf(m),
@@ -241,6 +241,7 @@ function createTriage({ db, intake, tracker, routes, identity, now = Date.now, a
     db.prepare('SELECT stamp FROM events WHERE root=? ORDER BY CAST(rev AS REAL) DESC LIMIT 1').get(x.root)?.stamp
   async function draft(row, manual = false) {
     const { taskId, projectId } = row
+    valid(!row.channel.startsWith('D'), '私訊請使用一對一私訊擬稿設定。')
     valid(taskId && routeFor(row.routeKey || row.channel)?.projectId === projectId)
     const stamp = latest(row)
     const key =
@@ -255,7 +256,7 @@ function createTriage({ db, intake, tracker, routes, identity, now = Date.now, a
         ' and recipient the original thread.',
       'Describe verified progress accurately. Do not claim a release without evidence. Add redacted attachments only if helpful. Require fresh thread read before sending. If Outbox is unavailable leave a draft in this task.',
     ].join('\n')
-    await intake.notify({ projectId, taskId, key, content, proposalCommand: 'atelier-outbox.agent.propose' })
+    await intake.notify({ projectId, taskId, key, content, proposalCommand: 'atelier-outbox.agent.propose', proposalTarget: row.url })
     const current = get(row.id)
     if (current?.revision === row.revision) save(current, { reply: '已要求 Agent 準備草稿', draftStamp: stamp })
   }
@@ -522,6 +523,7 @@ function createTriage({ db, intake, tracker, routes, identity, now = Date.now, a
         if (!alive()) return
         const r = routeFor(x.routeKey || x.channel)
         if (!r || r.projectId !== x.projectId || get(x.id)?.revision !== x.revision) continue
+        if (r.binding && x.auto && x.createdAt < r.autoSince) continue
         try {
           if (x.state === 'linked') {
             if (intake.status({ projectId: x.projectId, taskId: x.taskId }).status === 'done') {

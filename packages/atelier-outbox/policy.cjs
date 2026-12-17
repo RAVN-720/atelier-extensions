@@ -1,7 +1,7 @@
 'use strict'
 
+const { parseDM, review } = require('./slack-dm.cjs')
 const replies = require('./acknowledgments.cjs')
-const review = /[?？]|\b(?:credentials?|pass(?:word|code)s?|otp|secrets?|tokens?|keys?|sensitive|private data|confidential|personal data|medical|diagnos\w*|health|hospital|illness|sick|leave|pto|time off|hr|security|financ\w*|payroll|bank|salary|payments?|refunds?|contracts?|legal|approv\w*|permissions?|decisions?|commit\w*|promise\w*|deadlines?|deploy\w*|releases?|incidents?|urgent|uncertain|ambiguous|unsure|attachments?)\b|密碼|金鑰|敏感|機密|隱私|個資|醫療|病歷|診斷|健康|生病|住院|請假|休假|病假|特休|人事|人資|資安|財務|薪資|薪水|付款|轉帳|匯款|退款|合約|法律|核准|批准|授權|權限|決定|決策|承諾|期限|上線|部署|緊急|不確定|附件/iu
 const threshold = 3
 const grace = 60_000
 
@@ -16,15 +16,15 @@ function fresh(key, source, at) {
   return age >= 0 && age <= 3600000000
 }
 function classify(draft,key,at,proof) {
-  if (draft.service !== 'Slack' || draft.mode !== 'agent') return
-  const match = /^https:\/\/([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.slack\.com)\/archives\/(D[A-Z0-9]{5,24})\/p([1-9]\d{15})(?:\?thread_ts=([1-9]\d{9}\.\d{6})(?:&cid=\2)?)?$/.exec(draft.target)
-  if (!match || match[0] !== draft.target || match[1] === 'app.slack.com') return
-  const [, workspace, channel, stamp, thread] = match
+  if (draft.service !== 'Slack') return
+  const dm = parseDM(draft.target)
+  if (!dm) return
+  const {workspace, channel, stamp} = dm
   const source = workspace + '/' + channel + '/' + stamp
   const category = knownCategory(draft.category)
   const safe = proof?.packageId === 'atelier-slack-triage' && proof.key === key && proof.target === draft.target
     && fresh(key,source,at) && draft.risk === 'low' && category !== 'other' && replies[category].includes(draft.body)
-    && !draft.attachments.length && (!thread || thread.replace('.', '') <= stamp)
+    && !draft.attachments.length
     && ![draft.title, draft.recipient, draft.context].some(s => review.test(s.normalize('NFKC')))
   return { workspace, source, category, risk: safe ? 'low' : 'review', eligible: !!safe }
 }
@@ -60,7 +60,7 @@ function createPolicy(db,now) {
     db.prepare('UPDATE outbox_dm SET sample=0 WHERE sample=1 AND ' + filter).run(...args)
     // Stop a queued wake that has not claimed the message yet. A claimed
     // message may already be visible, so never move it back to pending.
-    const revoked = db.prepare(`UPDATE outbox_items SET state='pending',due=NULL,revision=revision+1,
+    const revoked = db.prepare(`UPDATE outbox_items SET state='pending',due=NULL,connection_id=NULL,revision=revision+1,
         attempted=NULL,token_hash=NULL WHERE (state='scheduled' OR (state='sending' AND claimed IS NULL))
         AND id IN (SELECT id FROM outbox_dm WHERE automatic=1 AND ${filter}) RETURNING id`).all(...args)
     for (const {id} of revoked) db.prepare('UPDATE outbox_dm SET automatic=0,eligible=0 WHERE id=?').run(id)
@@ -72,7 +72,7 @@ function createPolicy(db,now) {
     db.prepare('UPDATE outbox_learning SET enabled=? WHERE projectId=? AND workspace=?').run(+enabled,projectId,workspace)
     return summary(scope.get(projectId,workspace))
   }
-  function register(id, projectId, draft, key, createdAt, proof) {
+  function register(id, projectId, draft, key, createdAt, proof, connectionId) {
     const meta = classify(draft,key,createdAt,proof)
     if (!meta) return
     const {workspace,source,category,risk,eligible} = meta
@@ -87,9 +87,9 @@ function createPolicy(db,now) {
     }
     if (!eligible || prior) return reset({projectId,workspace,category})
     const rule = summary(scope.get(projectId,workspace))
-    if (!rule.enabled || rule.streaks[category] < threshold) return
+    if (!connectionId || !rule.enabled || rule.streaks[category] < threshold) return
     db.prepare('UPDATE outbox_dm SET automatic=1 WHERE id=?').run(id)
-    db.prepare("UPDATE outbox_items SET state='scheduled',due=? WHERE id=?").run(createdAt + grace,id)
+    db.prepare("UPDATE outbox_items SET state='scheduled',due=?,connection_id=? WHERE id=?").run(createdAt + grace,connectionId,id)
   }
   for (const row of db.prepare(`SELECT id,project_id,payload FROM outbox_items
       WHERE json_extract(payload,'$.service')='Slack' AND id NOT IN (SELECT id FROM outbox_dm)`).all()) {

@@ -48,7 +48,19 @@ async function identify(userToken, request = globalThis.fetch, scopes = []) {
   return { teamId, userId, url }
 }
 
-function createSlack({db,teamId,userId,userToken,appToken,channels,mentions=false,days=30,daysByChannel={},onMessage,
+function assertOrigin(raw, teamId, workspace, channel) {
+  for (const team of [raw.team,raw.team_id,raw.teamId,raw.channel?.team_id,raw.channel?.context_team_id])
+    if (team && team !== teamId) throw new SlackError('invalid_identity')
+  const id=typeof raw.channel==='string'?raw.channel:raw.channel?.id
+  if (channel && id && channel!==id) throw new SlackError('invalid_identity')
+  if (raw.permalink && workspace) {
+    const link=new URL(raw.permalink)
+    if(link.origin!==new URL(workspace).origin || link.username || link.password ||
+        (channel && !link.pathname.startsWith('/archives/'+channel+'/')))
+      throw new SlackError('invalid_identity')
+  }
+}
+function createSlack({db,teamId,userId,userToken,appToken,verify,url:workspace,channels,mentions=false,days=30,daysByChannel={},onMessage,
   fetch: request=globalThis.fetch, WebSocket: Socket=globalThis.WebSocket, now=Date.now}) {
   if (!Array.isArray(channels) || !channels.every(allowedChannel) || !Number.isInteger(days) || days < 1 || days > 365
       || !/^T[A-Z0-9]+$/.test(teamId) || !/^[UW][A-Z0-9]+$/.test(userId)) throw new SlackError('invalid_settings')
@@ -121,6 +133,8 @@ function createSlack({db,teamId,userId,userToken,appToken,channels,mentions=fals
     if (signal.aborted || (!scope.has(channel)&&!mentions) || raw.type !== 'message' || raw.subtype === 'message_replied') return
     const deleted = raw.subtype === 'message_deleted' || raw.subtype === 'tombstone'
     const m = raw.subtype === 'message_changed' ? raw.message : deleted ? raw.previous_message || raw : raw
+    assertOrigin(raw,teamId,workspace,channel)
+    assertOrigin(m,teamId,workspace,channel)
     const ts = deleted ? raw.deleted_ts || m.ts : m.ts
     const threadTs = m.thread_ts || ts
     if (!stamp(ts) || !stamp(threadTs)) throw new SlackError('invalid_message')
@@ -146,6 +160,7 @@ function createSlack({db,teamId,userId,userToken,appToken,channels,mentions=fals
         ...(root && {ts:root}), ...(cursor && {cursor})
       }, signal)
       if (signal.aborted) return
+      assertOrigin(result,teamId,workspace,channel)
       if (!Array.isArray(result.messages)) throw new SlackError('invalid_response')
       const messages = root ? result.messages : result.messages.reverse()
       for (const message of messages) {
@@ -167,6 +182,8 @@ function createSlack({db,teamId,userId,userToken,appToken,channels,mentions=fals
     }
   }
   async function sync() {
+    if (verify && scope.size) await verify()
+    if (signal.aborted) return
     purge.run(now()-7*86400000)
     for (const method of ['history','replies']) {
       // Use persisted due times across all enabled channels. A restart or a
@@ -199,6 +216,8 @@ function createSlack({db,teamId,userId,userToken,appToken,channels,mentions=fals
     if (signal.aborted) return
     reconnectAt = null
     try {
+      if(verify) await verify(true)
+      if(signal.aborted) return
       const { url } = await api(request,appToken,'apps.connections.open',{},signal)
       if (signal.aborted) return
       const address = new URL(url)
@@ -266,4 +285,4 @@ function createSlack({db,teamId,userId,userToken,appToken,channels,mentions=fals
   }
   return {start,stop,poll,status,track,syncThread}
 }
-module.exports = {identify,createSlack,api,SlackError}
+module.exports = {identify,createSlack,api,SlackError,assertOrigin}

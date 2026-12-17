@@ -305,11 +305,11 @@ test('the DM-only credential, project grant and sync are isolated from the main 
   assert.deepEqual(first.dmConnection, account)
   assert(first.sync.dm.lastSync)
   assert.doesNotMatch(JSON.stringify(first), /private/)
-  await commands.connect({ userToken: 'main' })
+  await assert.rejects(commands.connect({ userToken: 'main' }))
   await assert.rejects(commands.connect({ dmUserToken: 'main' }))
   await commands.sync()
   assert.equal(auth.at(-1), 'Bearer private')
-  assert.equal((await commands.list()).connection.teamId, 'TALT')
+  assert.deepEqual((await commands.list()).connection, {})
   await commands.route({ ...route, enabled: false })
   await assert.rejects(commands.sync())
   assert.deepEqual(grants, [
@@ -319,10 +319,7 @@ test('the DM-only credential, project grant and sync are isolated from the main 
 })
 
 test('edits and obvious conversation endings do not leave an empty task', async (t) => {
-  for (const m of [
-    msg(1000, { edited: { ts: stamp(2000) } }),
-    msg(1000, { text: '好的，謝謝！', files: [] }),
-  ]) {
+  for (const m of [msg(1000, { edited: { ts: stamp(2000) } }), msg(1000, { text: '好的，謝謝！', files: [] })]) {
     const f = fixture(t)
     f.results = f.history = [m]
     const reader = f.open()
@@ -345,15 +342,20 @@ test('a channel error does not prevent a different DM from being processed', asy
   assert(f.drafts[0].content.includes('/D123456/'))
 })
 
-test('a sensitive first message and an ordinary follow-up can receive one manual draft only', async t=>{
-  for (const patch of [{text:'Can I take time off?'},{text:'請假半天'},{files:[{name:'PRIVATE_FILE'}]}]) {
-    const f=fixture(t)
-    const first=msg(200,{files:[],...patch})
-    const last=msg(1000,{files:[],text:'Will join online later'})
-    f.results=f.history=[last,first]
+test('a sensitive first message and an ordinary follow-up can receive one manual draft only', async (t) => {
+  for (const patch of [
+    { text: 'Can I take time off?' },
+    { text: '請假半天' },
+    { files: [{ name: 'PRIVATE_FILE' }] },
+  ]) {
+    const f = fixture(t)
+    const first = msg(200, { files: [], ...patch })
+    const last = msg(1000, { files: [], text: 'Will join online later' })
+    f.results = f.history = [last, first]
     await f.open().poll()
-    assert.equal(f.drafts.length,1)
-    assert.equal(f.drafts[0].proposalTarget,undefined)
-    assert.doesNotMatch(JSON.stringify([f.tasks,f.drafts]),/PRIVATE_FILE|time off\?|請假半天|Will join/)
+    assert.equal(f.drafts.length, 1)
+    assert.equal(f.drafts[0].proposalTarget, f.tasks[0].notes)
+    assert.match(f.drafts[0].key, /^slack-review-[a-f0-9]{64}$/)
+    assert.doesNotMatch(JSON.stringify([f.tasks, f.drafts]), /PRIVATE_FILE|time off\?|請假半天|Will join/)
   }
 })

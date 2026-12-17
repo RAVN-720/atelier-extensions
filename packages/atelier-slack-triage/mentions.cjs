@@ -1,4 +1,5 @@
 'use strict'
+const {assertOrigin}=require('./slack.cjs')
 
 // Supplement Socket Mode with user-visible results. Search is affected by
 // workspace filters and may group nearby matches. It is not an event log.
@@ -20,6 +21,8 @@ const overlap = 3600000
 function createMentions({
   db,
   userToken,
+  verify,
+  url: workspace,
   teamId,
   userId,
   since,
@@ -65,6 +68,7 @@ function createMentions({
       return
     if (!stamp(ts) || !/^[CGD][A-Z0-9]{1,32}$/.test(channel)) throw new Error()
     if (Number(ts) * 1000 < lower) return
+    assertOrigin(raw, teamId, workspace, channel)
     const editedTs = stamp(raw.edited?.ts) ? raw.edited.ts : null
     const revision = editedTs || ts
     if (Number(find.get(owner, channel, ts)?.revision) >= Number(revision)) return
@@ -100,6 +104,8 @@ function createMentions({
     let reason = 'sync_failed',
       delay = interval
     try {
+      if (verify) await verify()
+      if (signal.aborted) return
       // Order newest first and overlap successive reads to tolerate delayed
       // indexing and shifting pages. Advance only after all callbacks succeed.
       for (let page = 1; ; page++) {
@@ -133,6 +139,7 @@ function createMentions({
           if (known.has(result.error)) reason = result.error
           throw new Error()
         }
+        assertOrigin(result, teamId, workspace)
         const { matches, pagination, paging, total } = result.messages
         if (!Array.isArray(matches)) throw new Error()
         const pages = pagination?.page_count ?? paging?.pages ?? Math.ceil((total ?? matches.length) / 100)

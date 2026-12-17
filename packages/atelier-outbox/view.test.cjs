@@ -128,3 +128,46 @@ test('private drafts display category and opt-in progress across refresh; cancel
   await waitFor(()=>decisions.length)
   assert.deepEqual(decisions,['cancel'])
 })
+
+test('same display names cannot hide different workspaces or reuse a credential field',async t=>{
+  const dom=new JSDOM('<div id="root"></div>',{runScripts:'outside-only',pretendToBeVisual:true})
+  const w=dom.window
+  t.after(()=>w.close())
+  w.HTMLDialogElement.prototype.showModal=function(){this.open=true}
+  const $=sel=>w.document.querySelector(sel)
+  const all=sel=>[...w.document.querySelectorAll(sel)]
+  const change=(el,value)=>{el.value=value;el.dispatchEvent(new w.Event('change',{bubbles:true}))}
+  const items=['east','west'].map(id=>({id,projectId:id,project:'Ops',taskId:id,task:'Inbox',workspace:id+'.slack.com',
+    category:'received',revision:1,service:'Slack',recipient:'Example',title:'Receipt',body:'Hello',attachments:[],mode:'direct',state:'pending'}))
+  const calls=[]
+  w.atelierView={
+    onState(cb){cb({active:true});return ()=>{}},
+    async call(path,input){
+      if(path==='atelier-outbox.list')return structuredClone({items,timeZone:'UTC'})
+      if(path==='atelier-outbox.connections')return {projects:items.map(({id,project})=>({id,name:project})),slack:items.map(({projectId,workspace})=>({projectId,workspace}))}
+      if(path==='atelier-outbox.connect'){calls.push(JSON.parse(JSON.stringify(input)));return {}}
+      assert.fail('Unexpected procedure')
+    }
+  }
+  w.eval(readFileSync(__dirname+'/dist/view.js','utf8'))
+  await waitFor(()=>$('.rail input[type=checkbox]'))
+  assert.deepEqual(all('.row .domain').map(el=>el.textContent),['east.slack.com','west.slack.com'])
+  $('.rail input[type=checkbox]').click()
+  await waitFor(()=>$('.bar [role=alert]'))
+  assert.ok(all('.actions button').every(b=>b.disabled))
+  all('.row input')[1].click()
+  await waitFor(()=>!$('.actions button').disabled)
+  assert.equal($('.bar .domain').textContent,'east.slack.com')
+  $('.top .icon-btn').click()
+  await waitFor(()=>$('.connections select'))
+  change(all('.connections select')[1],'Slack')
+  await waitFor(()=>all('.connections select')[2]?.value==='east.slack.com')
+  $('input[type=password]').value='first'
+  change($('.connections select'),'west')
+  await waitFor(()=>all('.connections select')[2]?.value==='west.slack.com')
+  assert.equal($('input[type=password]').value,'')
+  $('input[type=password]').value='second'
+  $('.connections .primary').click()
+  await waitFor(()=>calls.length)
+  assert.deepEqual(calls,[{projectId:'west',service:'Slack',workspace:'west.slack.com',token:'second'}])
+})

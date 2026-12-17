@@ -108,3 +108,5 @@ dialog footer { margin-top:16px }
 }
 .phrases small { display:block; overflow-wrap:anywhere }
 .learning .end { flex:none }
+.domain { color:var(--clay-sky-text); overflow-wrap:anywhere; unicode-bidi:isolate }
+.connections,.connections label { grid-template-columns:minmax(0,1fr) }
