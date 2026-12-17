@@ -76,19 +76,54 @@ function Route({initial,projects,busy,run,close,connected}) {
   </section>
 }
 
+function DirectMessages({data,run,busy}) {
+  const token=useRef(null)
+  const account=data.dmConnection
+  const saved=data.routes.find(r=>r.channel==='dm')
+  const [project,setProject]=useState('')
+  const projectId=saved?.projectId||project
+  const enabled=!!saved?.enabled
+  const sync=data.sync.dm
+  function connect(){
+    const dmUserToken=token.current.value.trim()
+    token.current.value=''
+    if(dmUserToken)run('connect',{dmUserToken})
+  }
+  return <section className="stack panel" data-part="slack-dm">
+    <div className="line"><h3>一對一私訊</h3>
+      <small className="end">{!enabled?'未啟用':sync?.error?'需處理':sync?.lastSync?'上次同步 '+time(sync.lastSync):'等待同步'}</small>
+    </div>
+    <p>新私訊不必標註你。若你尚未回覆，Agent 會判斷是否需要擬稿，並把分類好的草稿放進待發送匣。</p>
+    {account?.teamId&&<div className="positive">{account.url} · {account.userId}</div>}
+    <label>私訊專用 Slack 使用者權杖<Input ref={token} type="password" autoComplete="new-password" spellCheck={false}
+      placeholder={account?.teamId?'已儲存，重新授權時再填寫':'需 search:read 和 im:history'}/></label>
+    <Button disabled={busy} onClick={connect}>驗證私訊連線</Button>
+    <label>私訊任務專案<select value={projectId} disabled={!!saved} onChange={e=>setProject(e.target.value)}>
+      <option value="">選擇專案</option>
+      {data.projects.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}
+    </select></label>
+    <small>只處理啟用後的新訊息。任務保留時間和連結。請選擇有權查看私訊連結的專案，儲存後無法更換。</small>
+    <Button variant={enabled?'secondary':'primary'} disabled={busy||!projectId||(!enabled&&!account?.teamId)}
+      onClick={()=>run('route',{...emptyRoute,channel:'dm',auto:true,days:1,enabled:!enabled,projectId})}>
+      {enabled?'暫停私訊擬稿':'啟用私訊擬稿'}
+    </Button>
+  </section>
+}
+
 function Settings({data,run,busy}) {
   const [target,select]=useState(null)
+  const channels=data.routes.filter(r=>r.channel!=='dm')
   return <div className="settings">
-    <div className="stack"><Credentials connection={data.connection} run={run} busy={busy}/><ImportThread routes={data.routes} run={run} busy={busy}/></div>
+    <div className="stack"><DirectMessages data={data} run={run} busy={busy}/><Credentials connection={data.connection} run={run} busy={busy}/><ImportThread routes={data.routes} run={run} busy={busy}/></div>
     <div className="stack">
       <section className="panel stack">
         {!data.routes.some(r=>r.channel==='*')&&<Button onClick={()=>select({...emptyRoute,channel:'*',auto:true})}>設定所有直接標註</Button>}
         <div className="line"><h3>接收頻道</h3><Button className="end" onClick={()=>select(emptyRoute)}><Plus/>新增頻道</Button></div>
-        {data.routes.map(route=><Pressable className="line route" aria-pressed={target?.channel===route.channel} key={route.channel} onClick={()=>select(route)}>
+        {channels.map(route=><Pressable className="line route" aria-pressed={target?.channel===route.channel} key={route.channel} onClick={()=>select(route)}>
           <Hash/>{route.channel==='*'?'所有直接標註':route.channel}<strong>{nameOf(data.projects,route.projectId)}</strong>
           <small className="end">{!route.enabled?'已暫停':route.auto?'自動處理':'人工確認'}</small>
         </Pressable>)}
-        {!data.routes.length&&<p>尚未指定頻道</p>}
+        {!channels.length&&<p>尚未指定頻道</p>}
       </section>
       {target&&<Route key={target.channel} initial={target} projects={data.projects} run={run} connected={!!data.connection.teamId} busy={busy} close={()=>select(null)}/>}
     </div>
@@ -127,7 +162,8 @@ function ImportThread({routes,run,busy}) {
 }
 
 function Detail({item,project,route,draft,change,run,busy,back}) {
-  const editable=['new','review'].includes(item.state)
+  const dm=item.kind==='dm'
+  const editable=!dm&&['new','review'].includes(item.state)
   const blocked = !!draft && draft.revision!==item.revision
   const values = draft||{revision:item.revision,title:item.title,text:item.text,target:''}
   const update = patch=>change({...values,...patch})
@@ -170,13 +206,13 @@ function Detail({item,project,route,draft,change,run,busy,back}) {
         <Button disabled={disabled||empty||!mergeTarget||candidate?.canceled||candidate?.status==='canceled'} onClick={()=>decide('merge')}><GitMerge/>合併並追加</Button>
       </div>
     </>}
-    <footer className="line">
+    {!dm&&<footer className="line">
       {(editable||item.state==='failed')&&<Button disabled={disabled} onClick={()=>decide('ignore')}>略過</Button>}
       {['failed','ignored'].includes(item.state)&&<Button disabled={disabled} onClick={()=>decide('retry')}>重新處理</Button>}
       {(editable||['done','linked'].includes(item.state))&&<Button disabled={disabled||empty} onClick={()=>decide('split')}><Split/>拆成另一題</Button>}
       {editable&&<Button variant="primary" className="end" disabled={disabled||empty} onClick={()=>decide('create')}><Plus/>{route?.teamKey?'另開新票':'建立任務'}</Button>}
       {['done','linked'].includes(item.state)&&<Button variant="primary" className="end" disabled={disabled||(!!item.reply&&!item.reply.startsWith('無法'))} onClick={()=>decide('draft')}>請 Agent 擬稿</Button>}
-    </footer>
+    </footer>}
   </article>
 }
 
@@ -208,7 +244,7 @@ function InboxPanel({data,run,busy,settings}) {
           <div className="line group"><strong>{mode==='project'?byProject(list[0]):list[0].ticket||key||'未關聯任務'}</strong><small className="end">{list.length} 則</small></div>
           {list.map(r=><Pressable key={r.id} className="item" aria-current={cur.id===r.id} onClick={()=>{pick(r.id);expand(true)}}>
             <span className="line"><strong>{r.title}</strong><small className="end">{time(r.createdAt)}</small></span>
-            <span className="line"><small>{r.ticket||r.candidates?.[0]?.ticket||'#'+r.channel}</small>
+            <span className="line"><small>{r.kind==='dm'?'一對一私訊':r.ticket||r.candidates?.[0]?.ticket||'#'+r.channel}</small>
               <small className={r.state==='failed'?'attention':''}>{statusOf(r)}</small></span>
           </Pressable>)}
         </section>)}</div>
@@ -270,7 +306,7 @@ function App(){
       await call(method,input)
       report('');after?.()
     }catch(e){
-      report(method==='connect'?'連線失敗，請確認權杖與權限。':e?.message||'操作未完成，請稍後再試。')
+      report(method==='connect'&&!input.dmUserToken?'連線失敗，請確認權杖與權限。':e?.message||'操作未完成，請稍後再試。')
     }finally{
       clearTimeout(timer);writing.current=false;lock(false);refresh.current()
     }
@@ -286,13 +322,14 @@ function App(){
     </div>
   }
   const {sync,connection}=data
+  const dmConnected=!!data.dmConnection?.teamId
   return <div className="workspace" data-part="slack-triage">
     <header className="line">
       <h2>Slack 回饋</h2>
       <small className="line">{connection.teamId?<>
         <i data-live={!!sync.connected}/>{sync.connected?'即時接收':sync.lastSync?'上次同步 '+time(sync.lastSync):'等待同步'}
-      </>:'尚未連線'}</small>
-      <Button variant="icon" className="end" aria-label="同步 Slack" title="同步 Slack" disabled={busy||!connection.teamId||!data.routes.some(r=>r.enabled)} onClick={()=>run('sync',{})}><RefreshCw/></Button>
+      </>:dmConnected?'私訊已連線':'尚未連線'}</small>
+      <Button variant="icon" className="end" aria-label="同步 Slack" title="同步 Slack" disabled={busy||(!connection.teamId&&!dmConnected)||!data.routes.some(r=>r.enabled)} onClick={()=>run('sync',{})}><RefreshCw/></Button>
       <Button aria-pressed={settings} onClick={()=>toggle(!settings)}>{settings?<><Inbox/>回報清單</>:<><Settings2/>設定</>}</Button>
     </header>
     {retry}

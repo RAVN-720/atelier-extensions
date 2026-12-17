@@ -76,3 +76,55 @@ test('scope checks to group, keep inline changes, confirm exact revisions and sc
   $('.connections button').click()
   await waitFor(()=>$('.connections button.danger'))
 })
+
+test('private drafts display category and opt-in progress across refresh; cancellation is explicit', async t=>{
+  const dom=new JSDOM('<div id="root"></div>',{runScripts:'outside-only',pretendToBeVisual:true})
+  const w=dom.window
+  t.after(()=>w.close())
+  w.HTMLDialogElement.prototype.showModal=function(){this.open=true}
+  const $=sel=>w.document.querySelector(sel)
+  const button=text=>[...w.document.querySelectorAll('button')].find(b=>b.textContent===text)
+  const rule={projectId:'p',workspace:'example.slack.com',enabled:false,streaks:{availability:0,thanks:0,received:0}}
+  const item={projectId:'p',project:'Sample',taskId:'task',task:'Inbox',id:'1',revision:1,service:'Slack',recipient:'A',title:'Update',
+    workspace:rule.workspace,category:'availability',eligible:true,mode:'agent',state:'pending',body:'Hello',attachments:[]}
+  let notify
+  const decisions=[]
+  w.atelierView={
+    onState(cb){notify=cb;cb({active:true});return ()=>{}},
+    async call(path,input){
+      if(path==='atelier-outbox.list')return structuredClone({learning:[rule],items:[item],timeZone:'Asia/Taipei'})
+      if(path==='atelier-outbox.learning'){
+        assert.deepEqual(JSON.parse(JSON.stringify(input)),{projectId:'p',workspace:rule.workspace,enabled:true})
+        rule.enabled=true
+        return structuredClone(rule)
+      }
+      if(path==='atelier-outbox.decide'){decisions.push(input.action);return {items:[]}}
+      assert.fail('Unexpected call')
+    }
+  }
+  w.eval(readFileSync(__dirname+'/dist/view.js','utf8'))
+  await waitFor(()=>button('核准規則'))
+  assert.match($('.dm-state').textContent,/行程與出勤/)
+  button('核准規則').click()
+  await waitFor(()=>$('.learning .primary'))
+  assert.equal(rule.enabled,false)
+  $('.learning .primary').click()
+  await waitFor(()=>button('關閉並清除次數'))
+  const panel=$('.learning')
+  rule.streaks.availability=2
+  notify({active:true,revision:2})
+  await waitFor(()=>panel.textContent.includes('2 / 3'))
+  assert.equal($('.learning'),panel)
+  $('dialog .icon-btn').click()
+  await waitFor(()=>!$('dialog'))
+  item.state='scheduled';item.automatic=true;item.sendAt=Date.now()+60000;item.revision++
+  notify({active:true,revision:3})
+  await waitFor(()=>button('已排程 1'))
+  button('已排程 1').click()
+  ;(await waitFor(()=>button('取消自動送出'))).click()
+  await waitFor(()=>$('dialog footer .primary'))
+  assert.deepEqual(decisions,[])
+  $('dialog footer .primary').click()
+  await waitFor(()=>decisions.length)
+  assert.deepEqual(decisions,['cancel'])
+})

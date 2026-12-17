@@ -1,8 +1,9 @@
 'use strict'
 
 const { createTriage, valid } = require('./triage.cjs')
-const { identify, createSlack } = require('./slack.cjs')
+const { identify, createSlack, SlackError } = require('./slack.cjs')
 const { createMentions } = require('./mentions.cjs')
+const { createDirectMessages } = require('./dm.cjs')
 const { linear } = require('./linear.cjs')
 
 exports.activate = (context) => {
@@ -19,9 +20,12 @@ exports.activate = (context) => {
       .map((r) => JSON.parse(r.data))
   let closed = false,
     connection = {},
+    dmConnection = {},
+    dm,
     mentions,
     transport,
     lastError = null,
+    dmError = null,
     configuring = false
   const alive = () => !closed
   const queue = createTriage({
@@ -32,13 +36,34 @@ exports.activate = (context) => {
     identity: () => connection,
     alive,
   })
+  const dmOwner = (account) => account.teamId + ':' + account.userId
+  function startDM() {
+    dm?.stop()
+    dm = null
+    const route = routes().find((r) => r.channel === 'dm' && r.enabled)
+    if (!closed && route) {
+      if (!dmConnection.teamId || route.dmOwner !== dmOwner(dmConnection)) {
+        dmError = '請重新連接原私訊工作區和帳號。'
+        return
+      }
+      dm = createDirectMessages({
+        ...dmConnection,
+        db,
+        intake,
+        queue,
+        projectId: route.projectId,
+        since: route.autoSince,
+      })
+      dm.start()
+    }
+  }
   function start() {
     mentions?.stop()
     mentions = null
     transport?.stop()
     transport = null
     const direct = routes().find((r) => r.channel === '*' && r.enabled)
-    const enabled = routes().filter((r) => r.enabled && r.channel !== '*')
+    const enabled = routes().filter((r) => r.enabled && r.channel !== '*' && r.channel !== 'dm')
     if (direct && connection.teamId && !closed) {
       mentions = createMentions({
         ...connection,
@@ -61,16 +86,33 @@ exports.activate = (context) => {
     })
     transport.start()
   }
-  const ready = ws.secrets
-    .read('connection')
-    .then((value) => {
-      if (closed) return
-      connection = value || {}
-      start()
-    })
-    .catch(() => {
-      lastError = '無法讀取連線，請檢查主機的加密設定。'
-    })
+  const ready = Promise.all([
+    ws.secrets
+      .read('connection')
+      .then((value) => {
+        if (closed) return
+        connection = value || {}
+        start()
+      })
+      .catch(() => {
+        lastError = '無法讀取連線，請檢查主機的加密設定。'
+      }),
+    ws.secrets
+      .read('dm-connection')
+      .then((value) => {
+        if (closed) return
+        dmConnection = value || {}
+      })
+      .catch(() => {
+        dmError = '無法讀取私訊連線，請檢查主機的加密設定。'
+      }),
+  ]).then(() => {
+    try {
+      if (!closed && !dmError) startDM()
+    } catch {
+      dmError = '無法啟動私訊同步，請檢查帳號和設定。'
+    }
+  })
   function pump() {
     if (closed || configuring || !connection.teamId) return
     void queue.tick().catch(() => {
@@ -82,11 +124,12 @@ exports.activate = (context) => {
   context.onDispose(() => {
     closed = true
     clearInterval(timer)
+    dm?.stop()
     mentions?.stop()
     mentions = null
     transport?.stop()
     const finish = () => {
-      if (queue.busy() || configuring) setTimeout(finish, 250).unref()
+      if (queue.busy() || dm?.busy() || configuring) setTimeout(finish, 250).unref()
       else db.close()
     }
     finish()
@@ -96,6 +139,34 @@ exports.activate = (context) => {
     return teamId ? { teamId, userId, url, hasApp: !!appToken, hasLinear: !!linearToken } : {}
   }
   async function connect(input) {
+    if (Object.hasOwn(input, 'dmUserToken')) {
+      const userToken = input.dmUserToken
+      valid(!input.userToken && !input.linearToken && !input.appToken)
+      valid(
+        typeof userToken === 'string' &&
+          userToken.length > 0 &&
+          userToken.length < 4096 &&
+          !/\s/.test(userToken),
+      )
+      const account = await identify(userToken, globalThis.fetch, ['search:read', 'im:history']).catch((e) => {
+        if (e instanceof SlackError && e.message === 'missing_scope')
+          valid(false, '私訊需要 search:read 和 im:history，請重新授權。')
+        throw e
+      })
+      const owner = routes().find((r) => r.channel === 'dm')?.dmOwner
+      valid(!owner || owner === dmOwner(account), '請使用原私訊工作區和帳號。')
+      valid(
+        !dmConnection.teamId ||
+          (dmConnection.teamId === account.teamId && dmConnection.userId === account.userId),
+        '請使用原私訊工作區和帳號。',
+      )
+      const value = { ...account, userToken }
+      await ws.secrets.write('dm-connection', value)
+      dmConnection = value
+      dmError = null
+      startDM()
+      return
+    }
     const userToken = input.userToken || connection.userToken
     const appToken = input.appToken || connection.appToken
     const linearToken = input.linearToken || connection.linearToken
@@ -125,9 +196,9 @@ exports.activate = (context) => {
     const owner = input.owner || '',
       rules = input.rules || ''
     valid(
-      connection.teamId &&
+      (channel === 'dm' ? dmConnection.teamId || !enabled : connection.teamId) &&
         typeof channel === 'string' &&
-        (channel === '*' || /^[CG][A-Z0-9]{5,24}$/.test(channel)),
+        (channel === 'dm' || channel === '*' || /^[CG][A-Z0-9]{5,24}$/.test(channel)),
     )
     valid(
       Number.isInteger(days) &&
@@ -136,11 +207,15 @@ exports.activate = (context) => {
         typeof auto === 'boolean' &&
         typeof enabled === 'boolean',
     )
-    valid(typeof rules === 'string' && rules.length <= 4096 && (!teamKey || /^[A-Z][A-Z0-9]{0,12}$/.test(teamKey)))
+    valid(
+      typeof rules === 'string' && rules.length <= 4096 && (!teamKey || /^[A-Z][A-Z0-9]{0,12}$/.test(teamKey)),
+    )
     valid(!owner || (teamKey && /^[a-f0-9-]{36}$/.test(owner)))
+    if (channel === 'dm') valid(!workflowId && !teamKey && !owner && !rules && auto && days === 1)
     if (channel === '*') valid(!teamKey && !owner && !rules && auto)
     const others = routes(),
       old = others.find((r) => r.channel === channel)
+    if (channel === 'dm') valid(enabled || old)
     valid(!old || old.projectId === projectId, '這個頻道已有專案紀錄，請保留原專案。')
     const project = intake.projects().find((p) => p.id === projectId)
     if (enabled) {
@@ -161,15 +236,17 @@ exports.activate = (context) => {
       days,
       auto,
       enabled,
+      ...(channel === 'dm' ? { dmOwner: old?.dmOwner || dmOwner(dmConnection) } : {}),
       since: old?.since ?? time - days * 86400000,
-      autoSince: channel === '*' && old?.enabled && enabled ? old.autoSince : time,
+      autoSince: (channel === '*' || channel === 'dm') && old?.enabled && enabled ? old.autoSince : time,
     }
     valid(!closed)
     if (enabled) intake.authorize(projectId, true)
     db.prepare('INSERT OR REPLACE INTO routes VALUES(?,?)').run(channel, JSON.stringify(value))
     if (!enabled && !others.some((r) => r.channel !== channel && r.projectId === projectId && r.enabled))
       intake.authorize(projectId, false)
-    start()
+    if (channel === 'dm') startDM()
+    else start()
   }
   function command(name, run) {
     context.commands.register(context.id + '.' + name, async (input = {}) => {
@@ -188,7 +265,16 @@ exports.activate = (context) => {
     })
   }
   command('list', ({ taskId }) => {
-    if (taskId) return { projects: [], routes: [], connection: {}, sync: {}, items: queue.list(taskId) }
+    const items = queue.list(taskId)
+    const { teamId, userId, url } = dmConnection
+    if (teamId && db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='dm_drafts'").get()) {
+      const rows = db
+        .prepare('SELECT data FROM dm_drafts WHERE owner=? AND (? IS NULL OR task=?)')
+        .all(teamId + ':' + userId, taskId ?? null, taskId ?? null)
+      items.push(...rows.map((r) => JSON.parse(r.data)))
+      items.sort((a, b) => b.updatedAt - a.updatedAt)
+    }
+    if (taskId) return { projects: [], routes: [], connection: {}, dmConnection: {}, sync: {}, items }
     const sync = transport?.status() || {
       connected: false,
       lastSync: null,
@@ -205,19 +291,31 @@ exports.activate = (context) => {
           ? '請替 Slack 使用者權杖增加 search:read 並重新授權。'
           : search.error || sync.error
       sync.gap =
-        search.gap || !sync.connected ? '跨頻道搜尋受 Slack 索引及搜尋篩選限制，部分標註可能延遲或遺漏。' : false
+        search.gap || !sync.connected
+          ? '跨頻道搜尋受 Slack 索引及搜尋篩選限制，部分標註可能延遲或遺漏。'
+          : false
+    }
+    if (dm) {
+      const info = dm.status()
+      if (info.error === 'missing_scope') info.error = '私訊需要 search:read 和 im:history，請重新授權。'
+      else if (info.error) info.error = '私訊同步失敗（' + info.error + '）'
+      if (!transport) Object.assign(sync, info, { connected: false })
+      sync.dm = info
+      sync.error ||= info.error
+      sync.gap ||= info.gap
     }
     return {
       projects: intake.projects(),
-      routes: routes().map(({ since, autoSince, ...r }) => r),
+      dmConnection: teamId ? { teamId, userId, url } : {},
+      routes: routes().map(({ since, autoSince, dmOwner, ...r }) => r),
       connection: visible(),
-      sync: { ...sync, error: lastError || sync.error },
-      items: queue.list(),
+      sync: { ...sync, error: dmError || lastError || sync.error },
+      items,
     }
   })
   for (const [name, fn] of Object.entries({ connect, route })) {
     command(name, async (input) => {
-      valid(!configuring && !queue.busy(), '正在核對工作，請稍後重試。')
+      valid(!configuring && !queue.busy() && !dm?.busy(), '正在核對工作，請稍後重試。')
       configuring = true
       try {
         await fn(input)
@@ -228,9 +326,9 @@ exports.activate = (context) => {
     })
   }
   command('sync', async ({ channel, threadTs }) => {
-    valid(transport, '請先連接 Slack 並啟用頻道。')
+    valid(transport || (!channel && dm), '請先連接 Slack 並啟用頻道。')
     if (channel) await transport.syncThread(channel, threadTs)
-    else await Promise.all([transport.poll(), mentions?.poll()])
+    else await Promise.all([transport?.poll(), mentions?.poll(), dm?.poll()])
     pump()
     return { ok: true }
   })
