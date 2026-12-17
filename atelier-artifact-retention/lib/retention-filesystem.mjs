@@ -42,7 +42,7 @@ export async function scanProcesses(execute = run) {
 
 /** lstat on every child: symlinks are unlinked, never traversed. Partial bytes
  * count only successful unlinks, so a failed attempt can safely be retried. */
-export function removeEntry(path, unlink = unlinkSync) {
+export function removeEntry(path, unlink = unlinkSync, deferred = []) {
   let bytes = 0
   function walk(current) {
     let stat
@@ -50,7 +50,7 @@ export function removeEntry(path, unlink = unlinkSync) {
     if (stat.isDirectory() && !stat.isSymbolicLink()) {
       // Keep ignore proof and tool identity until payload deletion completes,
       // so interruption does not hide remaining content from the next prune.
-      const children = readdirSync(current), markers = ['CACHEDIR.TAG', 'PKG-INFO', '.gitignore', 'pyvenv.cfg']
+      const children = readdirSync(current), markers = ['CACHEDIR.TAG', 'PKG-INFO', '.gitignore', 'pyvenv.cfg', ...deferred]
       for (const child of children.filter(name => !markers.includes(name))) walk(join(current, child))
       for (const marker of markers) if (children.includes(marker)) walk(join(current, marker))
       try { rmdirSync(current) } catch (error) { if (!missing(error)) throw error }
