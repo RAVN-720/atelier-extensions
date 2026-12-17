@@ -250,9 +250,16 @@ function editTerraform(path, kind) {
 }
 
 it.each([
-  [DAY - 1, 'none'], [DAY, 'none'], [7 * DAY - 1, 'none'], [7 * DAY, 'none'], [DAY, 'Husky'], [DAY, 'Terraform'], [DAY, 'Next']
+  [DAY - 1, 'none'], [DAY, 'none'], [7 * DAY - 1, 'none'], [7 * DAY, 'none'], [DAY, 'Husky'], [DAY, 'Terraform'], [DAY, 'Next'],
+  [2 * DAY, 'detached'], [DAY, 'tracked cache']
 ])('uses the merged checkout rule from one day until day seven (%i ms, generated %s)', async (elapsed, tool) => {
   const { path, owner } = mergedTree('limit', 24, [])
+  if (tool === 'detached') sh(path, 'checkout', '-q', '--detach')
+  if (tool === 'tracked cache') {
+    file(join(path, 'tools/__pycache__/sample.pyc'))
+    sh(path, 'add', '-f', 'tools/__pycache__/sample.pyc')
+    pushToolInputs(path)
+  }
   if (tool === 'Husky') generatedHooks(path)
   if (tool === 'Next') generatedDeclaration(path)
   if (tool === 'Terraform') generatedTerraform(path)
@@ -366,7 +373,8 @@ it.each(['secret across chunks', 'hard link', 'fifo', 'extra directory', 'nested
   }, 15000)
 
 it.each(['active', 'active co-owner', 'unowned', 'descendant', 'excluded', 'excluded child', 'empty directory', 'ignored hook',
-  'stash', 'per-worktree ref', 'detached', 'assume-unchanged', 'skip-worktree', 'hardlinked source', 'dirty', 'untracked',
+  'stash', 'per-worktree ref', 'detached', 'detached unpushed', 'detached previous local',
+  'assume-unchanged', 'skip-worktree', 'hardlinked source', 'dirty', 'untracked',
   'retargeted link', 'link replaced by file', 'file replaced by link', 'untracked link', 'gitlink',
   ...[...Object.keys(terraformEdits), 'untracked', 'dirty', 'unpushed', 'stash', '.env.local', 'runs/result', 'outputs/report', 'nested', 'recent',
     'busy', 'direct active', 'direct on refresh', 'skip-worktree', 'per-worktree ref', 'late disable'].map(name => 'released ' + name)])(
@@ -407,7 +415,12 @@ it.each(['active', 'active co-owner', 'unowned', 'descendant', 'excluded', 'excl
     if (kind === 'ignored hook') file(join(path, '.hooks/check'))
     if (kind === 'stash') { file(source, 'private edit'); sh(path, 'stash', 'push', '-q') }
     if (kind === 'per-worktree ref') sh(path, 'update-ref', 'refs/worktree/saved', 'HEAD')
-    if (kind === 'detached') sh(path, 'checkout', '-q', '--detach')
+    if (kind.startsWith('detached')) sh(path, 'checkout', '-q', '--detach')
+    if (kind.startsWith('detached ')) {
+      sh(path, 'commit', '--allow-empty', '-qm', 'private')
+      if (kind === 'detached previous local') sh(path, 'checkout', '-q', '--detach', 'HEAD^')
+      owner.finishedAt = NOW - 50 * HOUR
+    }
     if (kind === 'assume-unchanged' || kind === 'skip-worktree') sh(path, 'update-index', '--' + kind, 'src/page.js')
     if (['dirty', 'assume-unchanged', 'skip-worktree'].includes(kind)) file(source, 'private edit')
     if (kind === 'untracked') file(join(path, 'notes.txt'))
@@ -427,7 +440,8 @@ it.each(['active', 'active co-owner', 'unowned', 'descendant', 'excluded', 'excl
       sh(path, 'push', '-q', 'origin', 'HEAD:main')
     }
     if (kind === 'hardlinked source') createGuardLink(source, join(root, 'source'))
-    age(path, 25); age(adminOf(path), 25)
+    const hours = kind.startsWith('detached ') ? 50 : 25
+    age(path, hours); age(adminOf(path), hours)
     const localRefs = () => sh(path, 'show-ref').split('\n').filter(line => !line.includes(' refs/remotes/'))
     if (kind === 'recent') age(source, 12)
     const before = snapshot(path), refs = localRefs()
@@ -2154,6 +2168,25 @@ function rankedTrees(count = 1) {
   return caches
 }
 
+it.each(['restart', 'changed root'])('moves past eight protected caches after %s', async kind => {
+  const caches = rankedTrees(9)
+  for (const cache of caches.slice(0, 8)) {
+    file(join(cache, '.env'), 'secret')
+    age(cache)
+  }
+  const first = await pressureRun()
+  expect(deleted(first)).toEqual([])
+  expect(domain(first).pressure.considered).toBe(8)
+  if (kind === 'changed root') {
+    unlinkSync(join(caches[0], '.env'))
+    age(caches[0])
+  }
+  const next = await pressureRun()
+  expect(deleted(next).sort()).toEqual(kind === 'restart' ? [caches[8]] : [caches[0], caches[8]])
+  for (const cache of caches.slice(kind === 'restart' ? 0 : 1, 8))
+    expect(readFileSync(join(cache, '.env'), 'utf8')).toBe('secret')
+}, 60000)
+
 it.each([
   [12 * HOUR - 1, 10, 0, 0], [12 * HOUR, 10, 1, 1], [13 * HOUR, 0, 1, 1],
   [13 * HOUR, 11, 0, 0], [DAY, 10, 1, 0], [DAY - 1, 9, 1, 1]
@@ -2377,6 +2410,39 @@ function supplyGroup(hours, mixed = false, classic = false, restricted = false) 
   idle(project)
   return { project, modules, trees, caches, sentinel, independent: join(independent, 'node_modules') }
 }
+
+it.each(['merged', 'direct active', 'dirty', 'recent', 'unpublished', 'protected', 'new owner'])(
+  'checks all siblings with overlapping windows and %s evidence', async kind => {
+    const { project, modules, trees, caches } = supplyGroup(50, false, true)
+    owners.owned = owners.owned.slice(0, 1)
+    for (const [i, dir] of modules.entries()) {
+      rmSync(caches[i], { recursive: true })
+      const remote = join(root, 'supply-' + i + '.git')
+      sh(dir, 'init', '-q', '--bare', '-b', 'main', remote)
+      sh(dir, 'remote', 'add', 'origin', remote)
+      sh(dir, 'push', '-q', 'origin', 'HEAD:main')
+    }
+    rmSync(join(trees[0], '.next'), { recursive: true })
+    const peer = trees[2]
+    if (kind === 'dirty') file(join(peer, 'src/a.py'), 'private')
+    if (kind === 'unpublished') sh(peer, 'commit', '--allow-empty', '-qm', 'private')
+    if (kind === 'protected') file(join(peer, '.next/.env'), 'secret')
+    idle(project)
+    if (kind === 'recent') age(join(peer, 'src/a.py'), 2)
+    runWindows(trees[0], modules[0], 50)
+    const runs = owners.runs
+    runs.tasks.first = { state: 'active', finishedAt: null, repositories: modules }
+    runs.tasks.second = { ...runs.tasks.first }
+    runs.windows = ['first', 'second'].map(taskId => ({ taskId, startedAt: 1, endedAt: null }))
+    const direct = { state: 'active', finishedAt: null, path: peer, taskIds: ['current'] }
+    if (kind === 'direct active') owners.owned.push(direct)
+    const report = await pressureRun(false, kind !== 'new owner' ? {} : {
+      refreshOwners: async () => ({ ...structuredClone(owners), generatedAt: NOW, owned: [...owners.owned, direct] })
+    })
+    const removed = trees.filter(path => !existsSync(path))
+    expect(removed, JSON.stringify(domain(report).worktrees)).toHaveLength(kind === 'merged' ? 1 : 0)
+    expect(removal(report).deleted.filter(item => trees.includes(item.name)).map(item => item.name)).toEqual(removed)
+  }, 60000)
 
 it.each(['active backend', 'inferred active sibling', 'worker layout', 'active last', 'active frontend', 'active co-owner', 'missing descendant', 'unicode', 'truncated history', 'unowned', 'unowned early', 'unowned nested', 'dirty last',
   'busy last', 'locked last', 'excluded', 'broken sibling', 'unresolved', 'missing alias', 'early missing alias', 'unknown registration', 'duplicate registration', 'external first', 'external last', 'failed fetch', 'group budget',
@@ -4081,7 +4147,7 @@ it.each([[null, 30], [NOW - HOUR, 1]])('preserves completion evidence %s on a re
 })
 
 it.each(['finished', 'overlap', 'active under pressure', 'active below pressure', 'active pressure disabled',
-  'active unknown volume', 'active cache only', 'active with recent completion', 'other project', 'outside', 'before', 'zero', 'future', 'absent',
+  'active unknown volume', 'active cache only', 'active with recent completion', 'active with stale overlap', 'other project', 'outside', 'before', 'zero', 'future', 'absent',
   'disabled', 'invalid', 'declared', 'early', 'dirty', 'credentials', 'personal', 'interrupted'])(
   'applies ordinary retention with %s run evidence', async kind => {
     const { path, realRepo } = mergedTree('sample', 30, [])
@@ -4095,7 +4161,8 @@ it.each(['finished', 'overlap', 'active under pressure', 'active below pressure'
     if (kind.startsWith('active') || kind === 'declared') Object.assign(tasks.first, { state: 'active', finishedAt: null })
     if (kind === 'active cache only') developmentPolicy()
     if (kind === 'active pressure disabled') file(join(data, 'artifact-retention/worktree-pressure.disabled'))
-    if (kind === 'active with recent completion') {
+    if (kind === 'active with stale overlap') age(path, 50)
+    if (kind === 'active with recent completion' || kind === 'active with stale overlap') {
       tasks.recent = { ...tasks.first, state: 'finished', finishedAt: NOW - HOUR }
       windows.push({ ...windows[0], taskId: 'recent' })
     }
@@ -4136,7 +4203,7 @@ it.each(['finished', 'overlap', 'active under pressure', 'active below pressure'
     } else {
       const active = kind.startsWith('active') || kind === 'overlap'
       expect(record).toMatchObject({ owner: active ? 'active' : 'finished', ownerSource: 'run-window' })
-      if (kind === 'active under pressure' || kind === 'finished') {
+      if (kind === 'active under pressure' || kind === 'finished' || kind === 'active with stale overlap') {
         expect(record).toMatchObject({ release: 'pressure', decision: 'removed', reason: 'pressure' })
         expect(removal(report).merged.deleted).toBe(1)
         expect(existsSync(path)).toBe(false)
@@ -4151,7 +4218,7 @@ it.each(['finished', 'overlap', 'active under pressure', 'active below pressure'
         expect(domain(report).attribution.coOwned).toBe(1)
       }
     }
-    const removable = ['finished', 'declared', 'active under pressure'].includes(kind)
+    const removable = ['finished', 'declared', 'active under pressure', 'active with stale overlap'].includes(kind)
     expect(deleted(report)).toEqual(removable ? [cache] : [])
     expect(existsSync(cache)).toBe(!removable)
     expect(existsSync(realRepo)).toBe(true)
