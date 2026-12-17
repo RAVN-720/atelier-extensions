@@ -1,7 +1,7 @@
 {
   "name": "atelier-outbox",
   "displayName": "待發送匣",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "依專案與任務確認草稿、附件及排程，由原任務的 Agent 代送，或直接回覆 GitHub 與 Asana。",
   "main": "./index.cjs",
   "engines": {
@@ -20,6 +20,7 @@
       "atelier-outbox.file",
       "atelier-outbox.save",
       "atelier-outbox.decide",
+      "atelier-outbox.learning",
       "atelier-outbox.connections",
       "atelier-outbox.connect",
       "atelier-outbox.agent.propose",
@@ -39,19 +40,20 @@
           "atelier-outbox.file",
           "atelier-outbox.save",
           "atelier-outbox.decide",
+          "atelier-outbox.learning",
           "atelier-outbox.connections",
           "atelier-outbox.connect"
         ]
       }
     ],
     "chatInstructions": [
-      "For a requested external reply that needs approval or scheduling, prepare it with node \"$ATELIER_TASK_HELPER\" extension atelier-outbox.agent.propose @draft.json in the originating task. Supply JSON {key,service,recipient,title,target,context,body,attachments?:[{name,mimeType,dataBase64}],mode?:'agent'|'direct'}. Use a stable key per reply, exact destination and account, original thread link and latest message ID, safe attachments and plain text. Default to agent, including Slack threads and uploads. Direct only for configured GitHub PR or Asana task text comments. A proposal is not a send. Report its id for review in 待發送匣. Never send a second copy or route internal tool operations through this queue. For a delivery wake, follow the one-time claim instructions."
+      "For a requested external reply that needs approval or scheduling, prepare it with node \"$ATELIER_TASK_HELPER\" extension atelier-outbox.agent.propose @draft.json in the originating task. Supply JSON {key,service,recipient,title,target,context,body,attachments?:[{name,mimeType,dataBase64}],mode?:'agent'|'direct'}. Use a stable key per reply, exact destination and account, original thread link and latest message ID, safe attachments and plain text. Default to agent, including Slack threads and uploads. Direct only for configured GitHub PR or Asana task text comments. A proposal is not a send. Report its id for review in 待發送匣. Never send a second copy or route internal tool operations through this queue. For a delivery wake, follow the one-time claim instructions. For Slack 1:1 replies, supply a canonical Slack DM message permalink as target, category (availability, received, thanks, other) and risk (low or review). Use review for decisions, sensitive or ambiguous requests, commitments and other. Verify the latest conversation first and skip superseded or answered sources. Only the owner can opt into learning. Report the actual queue state, including automatic scheduling."
     ],
     "skills": [
       {
         "key": "outbox",
         "slug": "outbox",
-        "text": "---\nname: outbox\ndescription: Prepare external messages for human approval or scheduled delivery.\n---\n\nFor a requested external reply that needs approval or scheduling, prepare it with node \"$ATELIER_TASK_HELPER\" extension atelier-outbox.agent.propose @draft.json in the originating task. Supply JSON {key,service,recipient,title,target,context,body,attachments?:[{name,mimeType,dataBase64}],mode?:'agent'|'direct'}. Use a stable key per reply, exact destination and account, original thread link and latest message ID, safe attachments and plain text. Default to agent, including Slack threads and uploads. Direct only for configured GitHub PR or Asana task text comments. A proposal is not a send. Report its id for review in 待發送匣. Never send a second copy or route internal tool operations through this queue. For a delivery wake, follow the one-time claim instructions.\n"
+        "text": "---\nname: outbox\ndescription: Prepare external messages for human approval or scheduled delivery.\n---\n\nFor a requested external reply that needs approval or scheduling, prepare it with node \"$ATELIER_TASK_HELPER\" extension atelier-outbox.agent.propose @draft.json in the originating task. Supply JSON {key,service,recipient,title,target,context,body,attachments?:[{name,mimeType,dataBase64}],mode?:'agent'|'direct'}. Use a stable key per reply, exact destination and account, original thread link and latest message ID, safe attachments and plain text. Default to agent, including Slack threads and uploads. Direct only for configured GitHub PR or Asana task text comments. A proposal is not a send. Report its id for review in 待發送匣. Never send a second copy or route internal tool operations through this queue. For a delivery wake, follow the one-time claim instructions. For Slack 1:1 replies, supply a canonical Slack DM message permalink as target, category (availability, received, thanks, other) and risk (low or review). Use review for decisions, sensitive or ambiguous requests, commitments and other. Verify the latest conversation first and skip superseded or answered sources. Only the owner can opt into learning. Report the actual queue state, including automatic scheduling.\n"
       }
     ]
   }

@@ -211,6 +211,32 @@ function createTriage({ db, intake, tracker, routes, identity, now = Date.now, a
       throw e
     }
   }
+  // On the same owner only, the mention route owns any tagged DM. Wait for
+  // that single receipt instead of racing search or Socket Mode to submit it.
+  function directTask(m, ownerId) {
+    const who = identity()
+    if (who.teamId !== m.teamId || who.userId !== ownerId) return null
+    const id = hash(keyOf(m)).slice(0, 32)
+    let row = get(id)
+    const direct = routeFor('*')
+    if (
+      !row &&
+      direct &&
+      Number(m.ts) * 1000 >= direct.autoSince &&
+      new RegExp('<@' + ownerId + '(?:[|][^<>]*)?>').test(m.text || '')
+    ) {
+      ingest(m)
+      row = get(id)
+    }
+    if (!row) return null
+    if (!direct || row.kind !== 'mention' || row.projectId !== direct.projectId) return {}
+    if (linked(row)) return row
+    return { wait: row.state === 'new' || row.state === 'processing' }
+  }
+  function noteDirectDraft(row, reply) {
+    const current = get(row.id)
+    if (current?.revision === row.revision) save(current, { reply })
+  }
   const latest = (x) =>
     db.prepare('SELECT stamp FROM events WHERE root=? ORDER BY CAST(rev AS REAL) DESC LIMIT 1').get(x.root)?.stamp
   async function draft(row, manual = false) {
@@ -551,6 +577,6 @@ function createTriage({ db, intake, tracker, routes, identity, now = Date.now, a
       busy = false
     }
   }
-  return { ingest, tick, decide, list, busy: () => busy }
+  return { ingest, tick, decide, list, directTask, noteDirectDraft, busy: () => busy }
 }
 module.exports = { createTriage, classify, valid }

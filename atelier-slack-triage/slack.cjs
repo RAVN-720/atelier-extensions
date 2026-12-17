@@ -14,13 +14,17 @@ const errors = new Set(['not_authed','invalid_auth','token_revoked','token_expir
   'missing_scope','not_in_channel','channel_not_found','thread_not_found','invalid_cursor','ratelimited','not_allowed_token_type'])
 const safe = e => e instanceof SlackError ? e : new SlackError('sync_failed')
 
-async function api(request, token, method, fields, signal) {
+async function api(request, token, method, fields, signal, scopes = []) {
+  if (!['auth.test','search.messages','conversations.history','conversations.replies','apps.connections.open'].includes(method))
+    throw new SlackError('invalid_method')
   if (typeof token !== 'string' || !/^[!-~]{1,8192}$/.test(token)) throw new SlackError('invalid_auth')
   try {
-    const response = await request('https://slack.com/api/' + method, {
-      method:'POST', redirect:'error',
+    const encoded = new URLSearchParams(fields).toString()
+    const search = method === 'search.messages'
+    const response = await request('https://slack.com/api/' + method + (search ? '?' + encoded : ''), {
+      method:search ? 'GET' : 'POST', redirect:'error',
       headers: { Authorization:'Bearer ' + token, 'Content-Type':'application/x-www-form-urlencoded' },
-      body: new URLSearchParams(fields).toString(),
+      body: search ? undefined : encoded,
       signal: AbortSignal.any([signal, AbortSignal.timeout(20000)])
     })
     if (response.status === 429) {
@@ -28,14 +32,16 @@ async function api(request, token, method, fields, signal) {
       throw new SlackError('ratelimited', Number.isSafeInteger(seconds) && seconds > 0 ? seconds * 1000 : 60000)
     }
     if (!response.ok) throw new SlackError('unavailable')
+    const granted = response.headers?.get?.('x-oauth-scopes')
+    if (granted && scopes.some(scope => !granted.split(/,\s*/).includes(scope))) throw new SlackError('missing_scope')
     const data = await response.json()
     if (!data.ok) throw new SlackError(errors.has(data.error) ? data.error : 'request_failed')
     return data
   } catch (e) { throw safe(e) }
 }
 
-async function identify(userToken, request = globalThis.fetch) {
-  const identity = await api(request, userToken, 'auth.test', {}, new AbortController().signal)
+async function identify(userToken, request = globalThis.fetch, scopes = []) {
+  const identity = await api(request, userToken, 'auth.test', {}, new AbortController().signal, scopes)
   const { team_id: teamId, user_id: userId, url } = identity
   if (identity.bot_id || !/^T[A-Z0-9]+$/.test(teamId) || !/^[UW][A-Z0-9]+$/.test(userId)
       || !/^https:\/\/[a-z0-9-]+\.slack\.com\/?$/i.test(url)) throw new SlackError('invalid_identity')
@@ -260,4 +266,4 @@ function createSlack({db,teamId,userId,userToken,appToken,channels,mentions=fals
   }
   return {start,stop,poll,status,track,syncThread}
 }
-module.exports = {identify,createSlack}
+module.exports = {identify,createSlack,api,SlackError}

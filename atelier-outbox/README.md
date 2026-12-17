@@ -22,3 +22,9 @@ Agent delivery is the default. A due item wakes the originating chat or a follow
 For direct delivery specify mode "direct" with service "GitHub" or "Asana" and a supported URL above. Supply plain text, without attachments. In the queue's connection settings, connect that project's service account before approval. Replacing its credentials invalidates a scheduled delivery. Credentials use extension-scoped encrypted storage. Existing provider API users keep the original execution contract and approval forms.
 
 A running coordinator checks due work every five seconds. A late start over ten minutes or an unverified attempt after one hour goes to 需處理. Investigate the original destination before any manual resend. Disabling the extension stops new dispatches. It cannot recall an operation already handed off.
+
+## Slack DM approval rules
+
+In 私訊自動核准, an administrator can enable learning separately for a project and Slack workspace once a DM draft exists. The default is manual. Three consecutive unchanged Send confirmations on distinct eligible messages in a category enable that category for future matching drafts. A batch counts once per category. Edits, exceptions, cancellation, scheduling and failed delivery reset that category. Disabling clears its workspace rules and withdraws automatic sends that have not been claimed.
+
+Only a host-bound Slack Triage proposal for the same key and permalink can learn or use a rule. The source must be less than an hour old, the draft must have no attachments and its text must match a fixed acknowledgment in policy.cjs. The agent supplies category (availability, received, thanks or other) and risk (low or review). Other, sensitive or uncertain replies require review. Older hosts without source binding stay manual. Automatically approved drafts wait 60 seconds under 已排程. The delivery agent must check the current source and risk again before sending. These checks rely on agent access and judgment.
