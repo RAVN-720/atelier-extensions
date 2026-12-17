@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { it } from 'node:test'
-import { attachEvalEvidence, evalRuns, findEvalOwner } from '../lib/linear-eval-delivery.mjs'
+import { attachEvalEvidence, findEvalOwner } from '../lib/linear-import-attempts.mjs'
+import { evalRuns } from '../lib/linear-import.mjs'
 
 const org = 'aaaaaaaa-1111-2222-3333-aaaaaaaaaaaa'
 const project = 'bbbbbbbb-1111-2222-3333-bbbbbbbbbbbb'
