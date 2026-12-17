@@ -50,6 +50,7 @@ var readDeploymentClaim;
 var deploymentTargetDigest;
 var releasePrSetDigest;
 var deploymentActor;
+var beginDeploymentRound;
 var deploymentControl;
 var reserveDeploymentProbe;
 var reserveDeploymentRemote;
@@ -75,7 +76,7 @@ var retainedEvidenceBytes;
 var bound;
 function bindReleaseHost(host) {
   bound = host;
-  ({ getDb, ValidationError, ReleaseRemoteError, ReleaseTrackerUnavailable, ReleaseInvariantError, ReleaseWait, isReleaseRole, RELEASE_ROLE_KEYS, registeredReleasePolicy, releaseGraphMatches, releaseRoleNames, releaseTrackerProvider, releaseTrackerProviderIds, RELEASE_POLICY_MISSING, releaseReplacement, releaseRoleForVisit, setReleaseWorkflowMode, unservedReplacement, assertStageAttemptCapability, hasPendingAgentInteraction, incidentCompletionAllowed, readDeploymentClaim, deploymentTargetDigest, releasePrSetDigest, deploymentActor, deploymentControl, reserveDeploymentProbe, reserveDeploymentRemote, companionPullRequests, companionReview, verifyPublicationTargets, verifyRepositoryDeployment, verifyRepositoryTargets, deployedDaemonBundle, resolveSourceRepo, loadProjectEnvironment, resolveRunningCommit, hostOperatorSecret, isDeploymentProviderId, agentDir, decodeImageBytes, decodeImageFormat, EVIDENCE_MAX_BYTES, evidenceText, failEvidence, readVerifiedEvidence, retainedEvidenceBytes } = host);
+  ({ getDb, ValidationError, ReleaseRemoteError, ReleaseTrackerUnavailable, ReleaseInvariantError, ReleaseWait, isReleaseRole, RELEASE_ROLE_KEYS, registeredReleasePolicy, releaseGraphMatches, releaseRoleNames, releaseTrackerProvider, releaseTrackerProviderIds, RELEASE_POLICY_MISSING, releaseReplacement, releaseRoleForVisit, setReleaseWorkflowMode, unservedReplacement, assertStageAttemptCapability, hasPendingAgentInteraction, incidentCompletionAllowed, readDeploymentClaim, deploymentTargetDigest, releasePrSetDigest, deploymentActor, beginDeploymentRound, deploymentControl, reserveDeploymentProbe, reserveDeploymentRemote, companionPullRequests, companionReview, verifyPublicationTargets, verifyRepositoryDeployment, verifyRepositoryTargets, deployedDaemonBundle, resolveSourceRepo, loadProjectEnvironment, resolveRunningCommit, hostOperatorSecret, isDeploymentProviderId, agentDir, decodeImageBytes, decodeImageFormat, EVIDENCE_MAX_BYTES, evidenceText, failEvidence, readVerifiedEvidence, retainedEvidenceBytes } = host);
 }
 
 // src/release-runtime.ts
@@ -1688,6 +1689,25 @@ async function proveRelease(taskId, mergeVisitId, current2, targets, probe = {})
   guard();
   const release = reserveDeploymentProbe(mergeVisitId, "release-proof", control.generation);
   try {
+    if (reviews.length > 1) {
+      const store = releaseStore();
+      options.round = beginDeploymentRound?.(
+        mergeVisitId,
+        targets ? "uat" : "merge",
+        reviews.length,
+        [
+          taskId,
+          frozen,
+          control.generation,
+          store.control().generation,
+          store.lifecycle(taskId)?.generation,
+          sourceRepo,
+          options.projectRepo,
+          options.env,
+          probe.context
+        ]
+      );
+    }
     for (const [index, review] of reviews.entries()) {
       guard();
       proofs.push(await verifyRepositoryDeployment(review, index === 0 ? options : { ...options, projectRepo: void 0 }));
@@ -1695,6 +1715,11 @@ async function proveRelease(taskId, mergeVisitId, current2, targets, probe = {})
     guard();
     if (targets) deployed = await verifyReleaseTargets(proofs, claim.review, options, probe.native);
     guard();
+    options.round?.assertValid();
+  } catch (error) {
+    const next = options.round?.suspend(error);
+    if (next) throw new ReleaseWait("\u7B49\u5F85\u90E8\u7F72\u67E5\u8A62\u984D\u5EA6\u6062\u5FA9\u5F8C\u7E7C\u7E8C\u9A57\u8B49\u3002", next);
+    throw error;
   } finally {
     release();
   }
@@ -1776,17 +1801,28 @@ async function enrollRelease(taskId, visitId, current2) {
   });
   return lifecycle;
 }
-async function freshReleaseVersion(taskId, current2) {
+function assertReleaseVersions(proofs, verified, expected, message) {
+  if (!Array.isArray(expected)) throw new ValidationError(message);
+  const index = verified.findIndex((part, i) => JSON.stringify(part) !== JSON.stringify(expected[i]));
+  if (index >= 0) {
+    const proof = proofs[index];
+    throw new ValidationError(`${proof.pullRequestUrl || proof.canonicalRepo} \u7684${message}`);
+  }
+  if (verified.length !== expected.length) throw new ValidationError(message);
+}
+async function freshReleaseVersion(taskId, current2, round, context) {
   const store = releaseStore(), lifecycle = store.lifecycle(taskId);
   if (!lifecycle) throw new ValidationError("\u767C\u5E03\u7D00\u9304\u5C1A\u672A\u5EFA\u7ACB\u3002");
   const row = getDb().$client.prepare(
     "SELECT payload FROM release_proofs WHERE lifecycle_id=? AND kind='merge' ORDER BY created_at DESC LIMIT 1"
   ).get(lifecycle.id);
   if (!row) throw new ValidationError("\u7F3A\u5C11\u5408\u4F75\u8B49\u64DA\u3002");
-  const merge = JSON.parse(row.payload), proof = await proveRelease(taskId, merge.mergeVisitId, current2, true);
+  const merge = JSON.parse(row.payload), proof = await proveRelease(taskId, merge.mergeVisitId, current2, true, { context: [context, round] });
   const subject2 = releaseSubject(taskId);
-  if (releaseDigest(subject2.versionParts) !== releaseDigest(proof.proofs.map((part) => ({ canonicalRepo: part.canonicalRepo, commit: part.commit }))))
-    throw new ValidationError("\u767C\u5E03\u7248\u672C\u5DF2\u88AB\u66FF\u63DB\u3002");
+  const merged = proof.proofs.map(({ canonicalRepo, commit }) => ({ canonicalRepo, commit }));
+  assertReleaseVersions(proof.proofs, merged, subject2.versionParts, "\u767C\u5E03\u7248\u672C\u5DF2\u88AB\u66FF\u63DB\u3002");
+  if (round)
+    assertReleaseVersions(proof.proofs, proof.versionParts, round.actualVersionParts, "\u4E0A\u7DDA\u7248\u672C\u8207\u53D7\u9A57\u7248\u672C\u4E0D\u7B26\uFF0C\u9700\u91CD\u65B0\u67E5\u9A57\u3002");
   current2();
   const payload = {
     subjectDigest: subject2.subjectDigest,
@@ -2217,7 +2253,7 @@ var releaseHandlers = {
   },
   "releaseLifecycle.verifyVersion": (input) => {
     scoped(input, releaseRoleNames("initial", "observation", "finalize", "merge"));
-    return freshReleaseVersion(input.taskId, current(input));
+    return freshReleaseVersion(input.taskId, current(input), void 0, "verify:" + input.visitId);
   },
   "releaseLifecycle.mergedNotice": async (input) => {
     const { store } = scoped(input, releaseRoleNames("merge"));
@@ -2250,9 +2286,7 @@ var releaseHandlers = {
     const report = reportText(input.report);
     adoptReleaseEvidence(input.taskId, input.submission?.evidenceIds);
     for (const id of input.submission.evidenceIds) recheckReleaseEvidence(id, input.taskId);
-    const version = await freshReleaseVersion(input.taskId, current(input));
-    if (JSON.stringify(version.actualVersionParts) !== JSON.stringify(input.submission.actualVersionParts))
-      throw new ValidationError("\u67E5\u9A57\u671F\u9593\u4E0A\u7DDA\u7248\u672C\u5DF2\u8B8A\u66F4\uFF0C\u9700\u91CD\u65B0\u67E5\u9A57\u3002");
+    const version = await freshReleaseVersion(input.taskId, current(input), input.submission, "submit:" + input.visitId);
     verifyRoundImages(
       input.taskId,
       input.submission.evidenceIds,
@@ -2369,7 +2403,7 @@ var releaseHandlers = {
   "releaseLifecycle.finalize": async (input) => {
     const { store } = scoped(input, releaseRoleNames("finalize"));
     const report = reportText(input.report), subject2 = releaseSubject(input.taskId);
-    await freshReleaseVersion(input.taskId, current(input));
+    await freshReleaseVersion(input.taskId, current(input), void 0, "finalize:" + input.visitId);
     const lifecycle = store.scope(input.taskId, input.expectedGeneration);
     const evidence = getDb().$client.prepare("SELECT id FROM release_evidence WHERE lifecycle_id=?").all(lifecycle.id);
     for (const item of evidence) recheckReleaseEvidence(item.id, input.taskId);

@@ -19,7 +19,7 @@ import '@atelier-test/repository-publication'
 import { proveRelease, verifyReleaseTargets } from '../src/release-provider-proof'
 import { deploymentTargetDigest, type DeploymentCommand, type RepositoryDeploymentProof } from '@atelier-main/repository-deployment-proof'
 import { projects, tasks, workflows, workflowNodes } from '@atelier-main/db/schema'
-import { initializeCredentialVault, resetCredentialVaultForTests, saveCredential, setCredentialInjectionGuard } from '@atelier-main/credential-vault'
+import { credentialUses, initializeCredentialVault, resetCredentialVaultForTests, saveCredential, setCredentialInjectionGuard } from '@atelier-main/credential-vault'
 import type { TextVault } from '@atelier-main/sops-vault'
 
 const root = mkdtempSync(join(tmpdir(), 'release-targets-')), old = process.env.ATELIER_DATA
@@ -105,12 +105,13 @@ it('hands verifiers the project vault key and audits the use as a release provid
     claims.review = review()
     await proveRelease(taskId, 'merge-visit', () => {}, true, { run: commands() })
     expect(checkFixture).toHaveBeenCalledWith(expect.objectContaining({ env: expect.objectContaining({ RENDER_API_KEY: 'vault-wired-value-1' }) }))
-    expect(getDb().$client.prepare('SELECT source, run_kind, run_id, task_id, project_id, names FROM credential_injections').all()).toEqual([
-      { source: 'release_provider_proof', run_kind: null, run_id: null, task_id: taskId, project_id: projectId, names: JSON.stringify([{ name: 'RENDER_API_KEY', scope: 'project' }]) }])
+    expect(credentialUses({ name: 'RENDER_API_KEY', scope: 'project', projectId })).toEqual([
+      expect.objectContaining({ source: 'release_provider_proof', runKind: 'daemon', taskId, outcome: 'issued' }),
+    ])
   } finally {
     vi.unstubAllEnvs()
     resetCredentialVaultForTests()
-    getDb().$client.exec('DELETE FROM credential_injections; DELETE FROM credential_secrets')
+    getDb().$client.exec('DELETE FROM credential_fetches; DELETE FROM credential_secrets')
     rmSync(join(root, 'credential-vault'), { recursive: true, force: true })
   }
 })
