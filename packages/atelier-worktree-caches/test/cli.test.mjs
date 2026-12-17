@@ -183,6 +183,26 @@ function pushToolInputs(path) {
   sh(path, 'push', '-q', 'origin', 'HEAD:main')
 }
 
+function generatedDeclaration(path, locked = true) {
+  nextInputs(path)
+  const lock = join(path, 'package-lock.json')
+  const value = JSON.parse(readFileSync(lock, 'utf8'))
+  if (locked) Object.assign(value.packages['node_modules/next'], {
+    resolved: 'https://registry.npmjs.org/next/-/next-15.5.28.tgz',
+    integrity: 'sha512-JjhLBBY1PNnuwPtcZ7t8yxVeJVYvD2Jyp633J+gRCNbzSt7N0E+xqCf6uQiff3+3qmUkwcF/ksfSsK1xsZ76Tw=='
+  })
+  file(lock, JSON.stringify(value))
+  file(join(path, 'tsconfig.json'), JSON.stringify({ include: ['next-env.d.ts', '**/*.ts'] }))
+  const ignore = join(path, '.gitignore')
+  file(ignore, readFileSync(ignore, 'utf8') + 'next-env.d.ts\n/public/vendor/pdfjs/\n')
+  pushToolInputs(path)
+  file(join(path, 'next-env.d.ts'), [
+    '/// <reference types="next" />', '/// <reference types="next/image-types/global" />',
+    '/// <reference path="./.next/types/routes.d.ts" />', '', '// NOTE: This file should not be edited',
+    '// see https://nextjs.org/docs/app/api-reference/config/typescript for more information.', ''
+  ].join('\n'))
+}
+
 function generatedHooks(path, declared = true) {
   file(join(path, 'package.json'), JSON.stringify(declared ? { scripts: { prepare: 'husky' } } : {}))
   file(join(path, '.husky/pre-commit'), 'npm test\n')
@@ -230,10 +250,11 @@ function editTerraform(path, kind) {
 }
 
 it.each([
-  [DAY - 1, 'none'], [DAY, 'none'], [7 * DAY - 1, 'none'], [7 * DAY, 'none'], [DAY, 'Husky'], [DAY, 'Terraform']
+  [DAY - 1, 'none'], [DAY, 'none'], [7 * DAY - 1, 'none'], [7 * DAY, 'none'], [DAY, 'Husky'], [DAY, 'Terraform'], [DAY, 'Next']
 ])('uses the merged checkout rule from one day until day seven (%i ms, generated %s)', async (elapsed, tool) => {
   const { path, owner } = mergedTree('limit', 24, [])
   if (tool === 'Husky') generatedHooks(path)
+  if (tool === 'Next') generatedDeclaration(path)
   if (tool === 'Terraform') generatedTerraform(path)
   if (tool !== 'none') idle(path, adminOf(path))
   owner.finishedAt = NOW - elapsed
@@ -1433,6 +1454,7 @@ it.each([
       if (target === '.ruff_cache' && !children['.gitignore']) file(join(path, target, '.gitignore'), '*\n')
     }]),
   ['Husky hook set', generatedHooks],
+  ['Next declaration', generatedDeclaration],
   ['Terraform provider and module set', generatedTerraform],
   ['Terraform lock', path => generatedTerraform(path, { lockOnly: true })]
 ])('removes a pushed worktree whose only ignored content is a marker-proven %s', async (_, setup) => {
@@ -1507,6 +1529,16 @@ it.each([
     file(join(path, target, 'main.js'), 'keep unproven content')
   }, 'ignored-content']),
   ['non-cache ignored .env', ({ path }) => file(join(path, '.env.local'), 'SECRET'), 'ignored-content'],
+  ['modified Next declaration', ({ path }) => {
+    generatedDeclaration(path)
+    const name = join(path, 'next-env.d.ts')
+    file(name, readFileSync(name, 'utf8') + 'declare const local: string\n')
+  }, 'ignored-content'],
+  ['Next declaration without a verified lock', ({ path }) => generatedDeclaration(path, false), 'ignored-content'],
+  ['unproven PDF preview assets', ({ path }) => {
+    generatedDeclaration(path)
+    file(join(path, 'public/vendor/pdfjs/5.5.207/pdf.worker.min.mjs'), 'local draft')
+  }, 'ignored-content'],
   ['modified Husky hook', ({ path }) => { generatedHooks(path); file(join(path, '.husky/_/pre-commit'), 'npm test') }, 'ignored-content'],
   ['modified Husky helper', ({ path }) => { generatedHooks(path); file(join(path, '.husky/_/h'), 'npm test') }, 'ignored-content'],
   ['linked Husky hook', ({ path }) => { generatedHooks(path); symlinkSync('../pre-commit', join(path, '.husky/_/pre-push')) }, 'ignored-content'],

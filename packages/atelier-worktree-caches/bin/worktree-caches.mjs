@@ -1826,6 +1826,11 @@ async function toolEvidence(status, entry, deps) {
   const paths = new Set()
   for (const { code, name } of status) {
     if (code !== '!!') continue
+    if (name === 'next-env.d.ts' || name === 'public/vendor/pdfjs/') {
+      paths.add('package.json')
+      paths.add('package-lock.json')
+      paths.add(name === 'next-env.d.ts' ? 'tsconfig.json' : 'scripts/copy-pdf-preview-assets.cjs')
+    }
     const parts = name.split('/')
     const pos = parts.indexOf('.terraform')
     if (pos < 0) continue
@@ -1866,17 +1871,9 @@ function terraformLock(text) {
   return packages
 }
 
-function terraformDownloads(root, cache, device, evidence) {
-  const committed = name => {
-    const path = join(dirname(cache), name), oid = evidence[relative(root, path)]
-    if (!oid) throw new Error('Missing committed checksum')
-    const text = toolText(path, device)
-    if (gitBlobId(Buffer.from(text), oid.length) !== oid) throw new Error('Changed checksum')
-    return text
-  }
+function downloadChecksum(device, remaining) {
   const buffer = Buffer.allocUnsafe(256 * 1024)
-  let remaining = 1024 ** 3, count = 0
-  function checksum(path) {
+  return function checksum(path) {
     const stat = lstatSync(path, { bigint: true })
     if (!regularFile(stat) || stat.dev !== BigInt(device) || stat.nlink !== 1n ||
         (remaining -= Number(stat.size)) < 0) throw new Error('Invalid download')
@@ -1895,6 +1892,69 @@ function terraformDownloads(root, cache, device, evidence) {
       return hash.digest('hex')
     } finally { closeProof(fd) }
   }
+}
+
+// Match the exact generator output. An ignore rule alone says nothing about
+// local edits to a declaration, a bundled worker or its auxiliary assets.
+function generatedFrontend(root, rel, evidence) {
+  const device = lstatSync(root).dev
+  const project = name => {
+    const path = join(root, name), oid = evidence[name]
+    if (!oid || !safeTarget(path, root, true)) throw new Error('Missing build input')
+    const text = toolText(path, device)
+    if (gitBlobId(Buffer.from(text), oid.length) !== oid) throw new Error('Changed build input')
+    return text
+  }
+  const manifest = JSON.parse(project('package.json'))
+  const lock = JSON.parse(project('package-lock.json'))
+  const pinned = (name, version, integrity) => {
+    const pkg = lock.packages?.['node_modules/' + name]
+    return [2, 3].includes(lock.lockfileVersion) && manifest.dependencies?.[name] === version &&
+      lock.packages?.['']?.dependencies?.[name] === version && pkg?.version === version && !pkg.link &&
+      pkg.integrity === integrity && pkg.resolved === 'https://registry.npmjs.org/' + name + '/-/' + name + '-' + version + '.tgz'
+  }
+  const target = join(root, rel)
+  if (rel === 'next-env.d.ts') {
+    // Next writeAppTypeDeclarations, app router with image imports and routes.
+    return safeTarget(target, root, true) && pinned('next', '15.5.28',
+      'sha512-JjhLBBY1PNnuwPtcZ7t8yxVeJVYvD2Jyp633J+gRCNbzSt7N0E+xqCf6uQiff3+3qmUkwcF/ksfSsK1xsZ76Tw==') &&
+      JSON.parse(project('tsconfig.json')).include?.includes(rel) && (nextProject(project) || nextProject(project, true)) &&
+      downloadChecksum(device, 4096)(target) === '85ae5aee75f011967cf2d25cbc342f62d69314e9d925f7f4aa3456fc2cffcca6'
+  }
+  if (!pinned('pdfjs-dist', '5.5.207', 'sha512-WMqqw06w1vUt9ZfT0gOFhMf3wHsWhaCrxGrckGs5Cci6ybDW87IvPaOd2pnBwT6BJuP/CzXDZxjFgmSULLdsdw==') ||
+      manifest.scripts?.predev !== 'node scripts/copy-pdf-preview-assets.cjs' ||
+      proofHash('sha256').update(project('scripts/copy-pdf-preview-assets.cjs')).digest('hex') !==
+        'd9f02a25b80385bf41f355073d2045b466b68a282c5a105c644b0dcde0a4392f') return false
+
+  // Reference digest from the integrity-verified archive. The copy script
+  // flattens two legacy/build files and preserves three directory trees.
+  const dir = join(target, '5.5.207')
+  if (!safeTarget(dir, root) || readdirSync(target).length !== 1 || readdirSync(dir).length !== 5) return false
+  const names = ['pdf.min.mjs', 'pdf.worker.min.mjs']
+  for (const area of ['cmaps', 'standard_fonts', 'wasm']) {
+    const path = join(dir, area), stat = lstatSync(path)
+    if (!realDir(stat) || stat.dev !== device) return false
+    for (const file of readdirSync(path)) {
+      if (names.length >= 197 || protectedPayloadPath(file) || !/^[a-zA-Z0-9_.-]+$/.test(file)) return false
+      names.push(join(area, file))
+    }
+  }
+  if (names.length !== 197) return false
+  const checksum = downloadChecksum(device, 4647797), digest = proofHash('sha256')
+  for (const name of names.sort()) digest.update(name + '\0').update(Buffer.from(checksum(join(dir, name)), 'hex'))
+  return digest.digest('hex') === '8cc464ee6711619db662b3f01a5e3c89450a74c4e0409535107b2ec227990eb8'
+}
+
+function terraformDownloads(root, cache, device, evidence) {
+  const committed = name => {
+    const path = join(dirname(cache), name), oid = evidence[relative(root, path)]
+    if (!oid) throw new Error('Missing committed checksum')
+    const text = toolText(path, device)
+    if (gitBlobId(Buffer.from(text), oid.length) !== oid) throw new Error('Changed checksum')
+    return text
+  }
+  const checksum = downloadChecksum(device, 1024 ** 3)
+  let count = 0
 
   // Terraform h1 covers every relative filename and its SHA-256 (Go dirhash.Hash1).
   let providers
@@ -1961,6 +2021,7 @@ export function regenerableIgnored(root, path, evidence = {}) {
   try {
     const rel = relative(root, path)
     if (!inside(path, root) || rel.split('/').some(part => protectedPayloadPath(part) || protectedName(part))) return false
+    if (rel === 'next-env.d.ts' || rel === 'public/vendor/pdfjs') return generatedFrontend(root, rel, evidence)
     const match = /^(?:(.+)\/)?(\.husky\/_|\.terraform(?:\.lock\.hcl)?)(?:\/(.*))?$/.exec(rel)
     if (!match) return false
     const [, parent = '', name, child] = match
