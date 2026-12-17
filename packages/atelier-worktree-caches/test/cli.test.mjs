@@ -4146,14 +4146,30 @@ it.each([[null, 30], [NOW - HOUR, 1]])('preserves completion evidence %s on a re
     .toMatchObject({ qualifies: hours >= 24, idleMs: hours * HOUR })
 })
 
-it.each(['finished', 'overlap', 'active under pressure', 'active below pressure', 'active pressure disabled',
+const overlappingRuns = {
+  'active under pressure': 30,
+  'active one second before 48h': 48 - 1000 / HOUR,
+  'active at 48h': 48,
+  'active with newer Git log': 50,
+  'active with newer tracked cache': 50
+}
+it.each(['finished', 'overlap', ...Object.keys(overlappingRuns), 'active below pressure', 'active pressure disabled',
   'active unknown volume', 'active cache only', 'active with recent completion', 'active with stale overlap', 'other project', 'outside', 'before', 'zero', 'future', 'absent',
   'disabled', 'invalid', 'declared', 'early', 'dirty', 'credentials', 'personal', 'interrupted'])(
   'applies ordinary retention with %s run evidence', async kind => {
-    const { path, realRepo } = mergedTree('sample', 30, [])
+    const hours = overlappingRuns[kind] ?? (kind === 'active with stale overlap' ? 50 : 30)
+    const { path, realRepo } = mergedTree('sample', hours, [])
     const cache = join(path, 'node_modules')
-    file(join(cache, 'pkg/index.js'))
-    age(path, 30)
+    const payload = join(cache, 'pkg/index.js')
+    file(payload)
+    if (kind === 'active with newer tracked cache') {
+      sh(path, 'add', '-f', 'node_modules/pkg/index.js')
+      pushToolInputs(path)
+    }
+    age(path, hours)
+    age(adminOf(path), hours)
+    if (kind === 'active with newer Git log') age(join(adminOf(path), 'logs/HEAD'), 30)
+    if (kind === 'active with newer tracked cache') age(payload, 30)
     if (kind !== 'declared') owners.owned = []
     const born = runWindows(path, '~/storefront', kind === 'early' ? 13 : 24)
     const { tasks, windows } = owners.runs
@@ -4161,12 +4177,11 @@ it.each(['finished', 'overlap', 'active under pressure', 'active below pressure'
     if (kind.startsWith('active') || kind === 'declared') Object.assign(tasks.first, { state: 'active', finishedAt: null })
     if (kind === 'active cache only') developmentPolicy()
     if (kind === 'active pressure disabled') file(join(data, 'artifact-retention/worktree-pressure.disabled'))
-    if (kind === 'active with stale overlap') age(path, 50)
     if (kind === 'active with recent completion' || kind === 'active with stale overlap') {
       tasks.recent = { ...tasks.first, state: 'finished', finishedAt: NOW - HOUR }
       windows.push({ ...windows[0], taskId: 'recent' })
     }
-    if (kind === 'overlap' || kind === 'active under pressure') {
+    if (kind === 'overlap' || kind in overlappingRuns) {
       tasks.second = { ...tasks.first, state: 'active', finishedAt: null }
       windows.push({ ...windows[0] }, { taskId: 'second', startedAt: born, endedAt: null })
     }
@@ -4185,7 +4200,7 @@ it.each(['finished', 'overlap', 'active under pressure', 'active below pressure'
     if (kind === 'dirty') { file(join(path, 'src/page.js'), 'edit'); age(path, 30) }
     const injected = {}
     if (['overlap', 'active below pressure'].includes(kind)) injected.statfs = () => volume(50)
-    if (kind === 'active under pressure') injected.statfs = () => volume(5)
+    if (kind in overlappingRuns) injected.statfs = () => volume(5)
     if (kind === 'active unknown volume') injected.statfs = () => ({ bavail: 1, bsize: 4096 })
     if (kind === 'zero' || kind === 'future') injected.adminBirth = () => kind === 'zero' ? 0n : BigInt(NOW + 1)
     if (kind === 'interrupted') injected.scan = async () => { file(marker, ''); return { openPaths: [], commands: [] } }
@@ -4203,22 +4218,26 @@ it.each(['finished', 'overlap', 'active under pressure', 'active below pressure'
     } else {
       const active = kind.startsWith('active') || kind === 'overlap'
       expect(record).toMatchObject({ owner: active ? 'active' : 'finished', ownerSource: 'run-window' })
-      if (kind === 'active under pressure' || kind === 'finished' || kind === 'active with stale overlap') {
+      if (kind === 'active at 48h' || kind === 'finished' || kind === 'active with stale overlap') {
         expect(record).toMatchObject({ release: 'pressure', decision: 'removed', reason: 'pressure' })
         expect(removal(report).merged.deleted).toBe(1)
         expect(existsSync(path)).toBe(false)
+      } else if (kind in overlappingRuns) {
+        expect(removal(report).deleted).toEqual([])
+        expect(existsSync(path)).toBe(true)
+        expect(existsSync(payload)).toBe(true)
       } else if (kind === 'active with recent completion') {
         expect(record.reason).toBe('recent-activity')
       } else if (active) {
         expect(record.reason).toBe('task-active')
         expect(record.release).toBeUndefined()
       }
-      if (kind === 'overlap' || kind === 'active under pressure') {
+      if (kind === 'overlap' || kind in overlappingRuns) {
         expect(record.taskIds).toEqual(['first', 'second'])
         expect(domain(report).attribution.coOwned).toBe(1)
       }
     }
-    const removable = ['finished', 'declared', 'active under pressure', 'active with stale overlap'].includes(kind)
+    const removable = ['finished', 'declared', 'active at 48h', 'active with stale overlap'].includes(kind)
     expect(deleted(report)).toEqual(removable ? [cache] : [])
     expect(existsSync(cache)).toBe(!removable)
     expect(existsSync(realRepo)).toBe(true)
