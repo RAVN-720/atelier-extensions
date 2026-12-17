@@ -190,12 +190,13 @@ function overlappingRuns(owners) {
   return owners.some(owner => owner.source === 'run-window' && owner.taskIds?.length > 1)
 }
 
-function ownerIdleMs(owners) {
-  return !owners.length || overlappingRuns(owners) ? WORKTREE_CACHES.unownedIdleMs : WORKTREE_CACHES.finishedIdleMs
+function ownerIdleMs(owners, fullGrace = !owners.length) {
+  return fullGrace || overlappingRuns(owners) ? WORKTREE_CACHES.unownedIdleMs : WORKTREE_CACHES.finishedIdleMs
 }
 
 function checkoutIdleMs(entry, isDetached = detached(entry.meta)) {
-  return entry.group.reviewPeers || isDetached ? WORKTREE_CACHES.unownedIdleMs : ownerIdleMs(entry.owners)
+  // Under pressure a confirmed unowned branch can qualify at 24 hours.
+  return ownerIdleMs(entry.owners, entry.group.reviewPeers || isDetached)
 }
 
 export function classifyWorktree({ owners, activityAt, now, release = false }) {
@@ -958,7 +959,11 @@ function bindPeers(manifest, candidates, repos, main, failedRoots, unresolved, r
   for (const owner of locations.keys()) related(owner.path, g => {
     if (!g.members.some(m => m.owners.includes(owner))) g.unsafe = 'unresolved-owner'
   })
+  const incompleteRepos = new Set()
   for (const { root, path, resolved } of unresolved) {
+    // A proven missing path is stale. An invalid registration still on disk
+    // leaves ownership incomplete for other checkouts of this repository.
+    if (!resolved) incompleteRepos.add(root)
     // Stale registrations can veto peers without anchoring their missing paths.
     const paths = resolved ? new Set([path, resolved]) : pathsOf(path)
     related(path, g => { g.unsafe = 'unresolved-registration' }, paths)
@@ -983,6 +988,7 @@ function bindPeers(manifest, candidates, repos, main, failedRoots, unresolved, r
   }
   for (const g of groups.values()) {
     const p = g.project
+    g.discoveryRelated ||= g.members.some(m => [...m.registrations.keys()].some(repo => incompleteRepos.has(repo)))
     g.discoveryRelated ||= [...failed].some(root => protectedInside(p.root, root) ||
       g.members.some(m => m.failed || [...m.registrations.keys()].some(repo => protectedInside(repo, root))))
     if (g.members.length > 1 && g.members.some(m => m.registrations.size !== 1)) g.unsafe ||= 'unregistered-sibling'

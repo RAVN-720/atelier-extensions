@@ -1523,6 +1523,8 @@ it.each([['finished', 'memory'], [null, 'memory'], [null, 'coordinator-file']])(
     const partial = await runReal({ ...options, dryRun: true })
     expect(partial.incomplete).toBe(true)
     expect(removal(partial).planned).toEqual([])
+    expect(removal(await runReal({ ...options, data: join(root, 'partial-data') })).deleted).toEqual([])
+    expect(existsSync(join(path, '.git'))).toBe(true)
     expect(readFileSync(registration, 'utf8').trim()).toBe(join(stale, '.git'))
     expect(readFileSync(join(stale, 'source.txt'), 'utf8')).toBe('keep')
     renameSync(stale, stale + '-saved')
