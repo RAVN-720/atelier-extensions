@@ -53,7 +53,7 @@ test('bad sources, direct file attachments, oversized or malformed files fail cl
     Array(9).fill(attachment), [{ ...attachment, dataBase64:'ab!' }], [{ ...attachment, name:'../item' }],
     [{ ...attachment, dataBase64:'A'.repeat(4194304) }, attachment]
   ]) assert.throws(() => queue.propose(origin,{...draft,attachments}))
-  assert.deepEqual(queue.list(),{items:[]})
+  assert.deepEqual(queue.list(),{items:[],learning:[]})
 })
 
 test('approval is revision-bound and atomic, cancellation preserves drafts', async t => {
