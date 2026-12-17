@@ -186,18 +186,30 @@ export function matchCacheEntry(name, stat, proof) {
   if (['dist', 'out'].includes(name) && files.has('package.json') && buildsInto(name, proof)) return 'remove'
   return null
 }
+function overlappingRuns(owners) {
+  return owners.some(owner => owner.source === 'run-window' && owner.taskIds?.length > 1)
+}
+
+function ownerIdleMs(owners) {
+  return !owners.length || overlappingRuns(owners) ? WORKTREE_CACHES.unownedIdleMs : WORKTREE_CACHES.finishedIdleMs
+}
+
+function checkoutIdleMs(entry, isDetached = detached(entry.meta)) {
+  return entry.group.reviewPeers || isDetached ? WORKTREE_CACHES.unownedIdleMs : ownerIdleMs(entry.owners)
+}
+
 export function classifyWorktree({ owners, activityAt, now, release = false }) {
   const active = owner => owner.state === 'active' && !(release && owner.source === 'run-window')
   // Run attribution combines overlapping tasks into one owner. Even an active
   // aggregate can carry the last completion time of a finished co-owner.
   // After the full unowned grace period an ambiguous window is no longer
   // evidence of recent use. A direct owner always retains its own deadline.
-  const ambiguous = release && now - activityAt >= WORKTREE_CACHES.unownedIdleMs &&
-    owners.every(owner => owner.source === 'run-window' && owner.taskIds?.length > 1)
+  const ambiguous = release && overlappingRuns(owners) && now - activityAt >= WORKTREE_CACHES.unownedIdleMs &&
+    owners.every(owner => owner.source === 'run-window')
   const last = ambiguous ? activityAt : Math.max(activityAt, ...owners.map(owner => owner.finishedAt ?? (active(owner) ? now : activityAt)))
   const idleMs = now - last
   if (owners.some(active)) return { qualifies: false, reason: 'task-active', idleMs }
-  const threshold = owners.length ? WORKTREE_CACHES.finishedIdleMs : WORKTREE_CACHES.unownedIdleMs
+  const threshold = ownerIdleMs(owners)
   return { qualifies: idleMs >= threshold, reason: idleMs >= threshold ? 'idle' : 'recent-activity', idleMs }
 }
 function validateManifest(value, now) {
@@ -1166,6 +1178,18 @@ function walkWorktree(entry, limits = {}) {
     }
   }
   walk(path, 0)
+  // Cache roots normally end the source walk. With overlapping tasks a
+  // recent file inside any one of them also protects all the other caches.
+  if (overlappingRuns(entry.owners) && activityAt <= limits.now() - WORKTREE_CACHES.unownedIdleMs) {
+    const observeTarget = (target, depth) => {
+      limit()
+      const stat = lstatSync(target)
+      if (!realDir(stat)) return observe(stat)
+      if (depth > WORKTREE_CACHES.maxWalkDepth) throw Object.assign(new Error('Walk depth limit'), { reason: 'walk-limit' })
+      for (const name of readdirSync(target)) observeTarget(join(target, name), depth + 1)
+    }
+    for (const target of targets) observeTarget(target, 0)
+  }
   unlockedAdmin(entry)
   // These metadata paths are expressly resolved for activity, never deletion.
   for (const name of ['HEAD', 'index', 'logs/HEAD']) if (lexicalExists(join(admin, name))) observe(lstatSync(join(admin, name)))
@@ -1365,22 +1389,25 @@ async function localPlan(entry, walked, allowed, deps, common, strict) {
   // refs/stash is shared by all worktrees; a stash on this branch or HEAD belongs here.
   const stashes = (await deps.git(['stash', 'list', '--format=%P%x09%gs'], entry.path)).split('\n').filter(Boolean)
   if (stashes.some(line => { const [parents, subject = ''] = line.split('\t'); return parents.split(' ')[0] === head || subject.startsWith(`WIP on ${label}:`) || subject.startsWith(`On ${label}:`) })) return { reason: 'stash' }
-  if (strict && record.detached) {
-    if (branch !== 'HEAD' || head !== record.HEAD || metadataLine(join(entry.meta.admin, 'HEAD')).value !== head)
+  // A detached checkout has no local branch to retain its previous commits.
+  // Never let the ordinary seven-day path fall back to a tracking ref.
+  if (record.detached || branch === 'HEAD') {
+    if (!record.detached || matches.length !== 1 || record.path !== entry.path || branch !== 'HEAD' ||
+        head !== record.HEAD || metadataLine(join(entry.meta.admin, 'HEAD')).value !== head)
       return { reason: 'changed-during-check' }
   } else if (strict) {
     const ref = (await deps.git(['symbolic-ref', '-q', 'HEAD'], entry.path)).trim()
     if (ref !== record.branch || ref !== 'refs/heads/' + branch || head !== record.HEAD ||
         (await deps.git(['rev-parse', '--verify', ref], entry.path)).trim() !== head) return { reason: 'changed-during-check' }
   }
-  return { common, path: record.path, head, branch: record.detached && strict ? null : branch, evidence, regenerable: regenerable.sort() }
+  return { common, path: record.path, head, branch: record.detached ? null : branch, evidence, regenerable: regenerable.sort() }
 }
 
 async function proveReconstructible(entry, walked, allowed, deps, common, remote, strict = false) {
   const plan = await localPlan(entry, walked, allowed, deps, common, strict)
   if (plan.reason) return plan
   const { head } = plan
-  if (strict || entry.group.requireMerge) {
+  if (strict || plan.branch === null || entry.group.requireMerge) {
     if (!remote?.verified || !remote.live || lexicalExists(join(common, 'info/grafts'))) return { reason: 'remote-unverified' }
     const { ref, tracking, tip } = remote.live
     try {
@@ -1649,7 +1676,7 @@ function executeCache({ entry, path, guard, current, early }, deps, report, acti
   const supported = pressureNames.has(name) || (name === '.next/cache/webpack/' + compiler &&
     (early ? compilers : developmentCompilers).includes(compiler))
   const { idleMs } = classifyWorktree({ owners: entry.owners, activityAt: guard.activityAt, now: deps.now() })
-  const idle = early ? WORKTREE_CACHES.pressureIdleMs : entry.owners.length ? WORKTREE_CACHES.finishedIdleMs : WORKTREE_CACHES.unownedIdleMs
+  const idle = early ? WORKTREE_CACHES.pressureIdleMs : ownerIdleMs(entry.owners)
   const proof = actions.proofs.get(guard)
   if (proof?.entry !== entry || proof.path !== path || !supported || !(idleMs >= idle) ||
       entry.group.unsafe || actions.paths.has(path) || guard.path !== path ||
@@ -1776,7 +1803,7 @@ function collectPressure(entry, walked, record, idleMs, queue, now, cacheOnly, r
   const whole = idleMs >= WORKTREE_CACHES.finishedIdleMs
   if (released && !whole) return
   if (whole && (cacheOnly || !entry.group.reviewPeers && (idleMs >= WORKTREE_CACHES.removeIdleMs || entry.group.members.length !== 1) ||
-      !directLink(entry, true) || detached(entry.meta) && idleMs < WORKTREE_CACHES.unownedIdleMs)) return
+      !directLink(entry, true) || idleMs < checkoutIdleMs(entry))) return
   const targets = whole ? [entry.path] : pressureTargets(entry, walked)
   if (!targets.length) return
   const admin = adminState(entry, true)
@@ -2232,7 +2259,7 @@ async function proveGroup(group, state, deps, device, current) {
     if (plan.reason) return plan
     if (state.whole) {
       const index = await deps.git(['ls-files', '--stage', '-z'], peer.path)
-      const idle = group.reviewPeers || plan.branch === null ? WORKTREE_CACHES.unownedIdleMs : WORKTREE_CACHES.finishedIdleMs
+      const idle = checkoutIdleMs(peer, plan.branch === null)
       const tree = trackedTree(peer, index, device, current, plan.regenerable, deps.now() - idle)
       // A cache-shaped directory can consist entirely of tracked files.
       // trackedTree accounts for every entry including unexpected extras.
@@ -2452,8 +2479,8 @@ async function pressurePass({ data, deps, release, repositories, manifest, repor
           if (!canMutate()) return
           const { idleMs } = classifyWorktree({ owners: entry.owners, activityAt: record.activityAt, now: deps.now(), release: released })
           const { pressureIdleMs, finishedIdleMs, removeIdleMs } = WORKTREE_CACHES
-          const minimum = whole && (entry.group.reviewPeers || detached(entry.meta)) ? WORKTREE_CACHES.unownedIdleMs : finishedIdleMs
-          if (whole ? idleMs < minimum || !entry.group.reviewPeers && idleMs >= removeIdleMs : idleMs < pressureIdleMs || idleMs >= finishedIdleMs) reason = 'activity-changed'
+          const minimum = whole ? checkoutIdleMs(entry) : pressureIdleMs
+          if (idleMs < minimum || (whole ? !entry.group.reviewPeers && idleMs >= removeIdleMs : idleMs >= finishedIdleMs)) reason = 'activity-changed'
         }
         if (halted) return
         if (!reason && withinBoundary()) {
@@ -2742,6 +2769,12 @@ export async function pruneWorktreeCaches(options, injected = {}) {
         try {
           if (!checkBoundary(entry, record)) return false
           if (unlockedAdmin(entry) !== walked.admin) throw new Error('Git directory changed')
+          if (overlappingRuns(owning) && !classifyWorktree({ owners: owning, activityAt: walkWorktree(entry, deps).activityAt,
+            now: deps.now(), release: released }).qualifies) {
+            record.reason = 'recent-activity'
+            record.decision = 'kept'
+            return false
+          }
           for (const peer of entry.group.members) if (peer !== entry) unlockedAdmin(peer)
           return true
         } catch (error) {
@@ -2844,7 +2877,8 @@ export async function pruneWorktreeCaches(options, injected = {}) {
             if (lexicalExists(entry.path)) throw new Error('Worktree directory remains')
             inventory.deregistered(entry)
           } catch (error) { markIncomplete('deletion'); record.removal = 'remove-failed'; removal.failed.push({ name: entry.path, error: errorText(error) }); log(`failed to remove worktree ${entry.path}: ${errorText(error)}`); continue }
-          report.freedBytes += bytes; removal.deleted.push({ name: entry.path, bytes, proof: plan.proof })
+          report.freedBytes += bytes
+          removal.deleted.push({ name: entry.path, bytes, proof: plan.proof, ...(plan.branch === null ? { head: plan.head, branch: null } : {}) })
           record.decision = 'removed'; record.reason = 'idle'
           log(`removed worktree ${entry.path} ${(bytes / 1024 ** 3).toFixed(2)} GB`)
           continue

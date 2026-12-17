@@ -251,10 +251,16 @@ function editTerraform(path, kind) {
 
 it.each([
   [DAY - 1, 'none'], [DAY, 'none'], [7 * DAY - 1, 'none'], [7 * DAY, 'none'], [DAY, 'Husky'], [DAY, 'Terraform'], [DAY, 'Next'],
-  [2 * DAY, 'detached'], [DAY, 'tracked cache']
+  [2 * DAY, 'detached'], [7 * DAY, 'detached'], [DAY, 'tracked cache']
 ])('uses the merged checkout rule from one day until day seven (%i ms, generated %s)', async (elapsed, tool) => {
   const { path, owner } = mergedTree('limit', 24, [])
-  if (tool === 'detached') sh(path, 'checkout', '-q', '--detach')
+  if (tool === 'detached') {
+    sh(path, 'checkout', '-q', '--detach')
+    sh(path, 'commit', '--allow-empty', '-qm', 'merged')
+    sh(path, 'push', '-q', 'origin', 'HEAD:main')
+    sh(path, 'checkout', '-q', '--detach', 'HEAD^')
+  }
+  const head = sh(path, 'rev-parse', 'HEAD').trim()
   if (tool === 'tracked cache') {
     file(join(path, 'tools/__pycache__/sample.pyc'))
     sh(path, 'add', '-f', 'tools/__pycache__/sample.pyc')
@@ -271,6 +277,9 @@ it.each([
   const report = await pressureRun()
   expect(removal(report).merged.deleted).toBe(elapsed >= DAY && elapsed < 7 * DAY ? 1 : 0)
   expect(existsSync(path)).toBe(elapsed < DAY)
+  if (tool === 'detached') expect(removal(report).deleted).toEqual([
+    expect.objectContaining({ name: path, proof: 'remote-default', branch: null, head })
+  ])
   expect(domain(report).pressure.deleted).toBe(0)
 }, 15000)
 
@@ -1421,7 +1430,7 @@ const removal = report => report.domains['worktree-removal']
 function pushedWorktree(name = 'pushed', { owner = 'finished', path = join(home, 'atelier-worktrees', name) } = {}) {
   const realRepo = join(home, 'pushed-repo'), remote = join(root, 'remote.git')
   if (!existsSync(realRepo)) {
-    execFileSync('git', ['init', '-q', '--bare', remote]); mkdirSync(realRepo); sh(realRepo, 'init', '-q')
+    execFileSync('git', ['init', '-q', '--bare', '-b', 'main', remote]); mkdirSync(realRepo); sh(realRepo, 'init', '-q')
     file(join(realRepo, '.gitignore'), 'node_modules\n.env*\nout/\n*.egg-info/\nbin/\nobj/\ndist/\n*.tsbuildinfo\n'); file(join(realRepo, 'src/a.ts'), 'source')
     sh(realRepo, 'add', '.'); sh(realRepo, 'commit', '-qm', 'base'); sh(realRepo, 'remote', 'add', 'origin', remote)
     sh(realRepo, 'push', '-q', 'origin', 'HEAD:main'); sh(realRepo, 'fetch', '-q', 'origin')
@@ -1535,7 +1544,19 @@ it.each([['finished', 'memory'], [null, 'memory'], [null, 'coordinator-file']])(
 it.each([
   ['tracked modification', ({ path }) => file(join(path, 'src/a.ts'), 'edited'), 'uncommitted-changes'],
   ['untracked file', ({ path }) => file(join(path, 'notes.md'), 'draft'), 'untracked-files'],
-  ['detached unpushed commit', ({ path }) => { sh(path, 'checkout', '-q', '--detach'); file(join(path, 'src/b.ts'), 'new'); sh(path, 'add', '.'); sh(path, 'commit', '-qm', 'local') }, 'unpushed-commits'],
+  ['detached unpushed commit', detachedCommit, 'not-merged'],
+  ['detached previous local commit', fixture => {
+    detachedCommit(fixture)
+    sh(fixture.path, 'checkout', '-q', '--detach', 'HEAD^')
+  }, 'not-merged'],
+  ['detached offline with cached main', ({ path }) => {
+    sh(path, 'checkout', '-q', '--detach')
+    return { git: unreachable }
+  }, 'remote-unverified'],
+  ['detached pushed only to topic', fixture => {
+    detachedCommit(fixture)
+    sh(fixture.path, 'push', '-q', 'origin', 'HEAD:refs/heads/topic')
+  }, 'not-merged'],
   ['stash entry', ({ path }) => { file(join(path, 'src/a.ts'), 'edited'); sh(path, 'stash', '-q') }, 'stash'],
   ...unprovenBuildCases.filter(([label]) => ['configured root with output flag', 'no emit', 'unknown builder'].includes(label)).map(([label, target, script, config]) => [label, ({ path }) => {
     for (const [name, content] of Object.entries({ 'package.json': packageScript(script), ...config })) file(join(path, name), content)
@@ -1586,7 +1607,7 @@ it.each([
   ['active owner', () => { owners.owned[0].state = 'active'; owners.owned[0].finishedAt = null }, 'task-active'],
   ['git lock', ({ path, realRepo }) => sh(realRepo, 'worktree', 'lock', path), 'git-locked'],
   ['detached commit created during fetch', during('fetch', 1, detachedCommit), 'changed-during-check'],
-  ['backdated detached commit created during fetch', during('fetch', 1, detachedCommit, 8 * 24), 'unpushed-commits'],
+  ['backdated detached commit created during fetch', during('fetch', 1, detachedCommit, 8 * 24), 'not-merged'],
   ['change between the proof and removal', during('status', 2, envFile, 8 * 24), 'changed-during-check'],
   ['ownership expiring during fetch', () => {
     let now = NOW
@@ -1601,7 +1622,11 @@ it.each([
   afterIdle?.(fixture)
   if (reason === 'recent-activity') age(join(fixture.path, 'src/a.ts'), 100)
   const before = snapshot(join(fixture.path, 'src'))
+  const history = sh(fixture.path, 'rev-parse', '--abbrev-ref', 'HEAD').trim() === 'HEAD' &&
+    readFileSync(join(adminOf(fixture.path), 'logs/HEAD'))
+  if (history) expect(removal(await runReal({ dryRun: true }, injected)).planned).toEqual([])
   const report = await runReal({}, injected)
+  if (history) expect(readFileSync(join(adminOf(fixture.path), 'logs/HEAD'))).toEqual(history)
   expect(removal(report).deleted).toEqual([]); expect(existsSync(join(fixture.path, '.git'))).toBe(true)
   expect(recordFor(report, fixture.path).removal ?? recordFor(report, fixture.path).reason).toBe(reason)
   expect(snapshot(join(fixture.path, 'src'))).toEqual(before)
@@ -4151,6 +4176,7 @@ const overlappingRuns = {
   'active one second before 48h': 48 - 1000 / HOUR,
   'active at 48h': 48,
   'active with newer Git log': 50,
+  'active with newer ignored cache': 50,
   'active with newer tracked cache': 50
 }
 it.each(['finished', 'overlap', ...Object.keys(overlappingRuns), 'active below pressure', 'active pressure disabled',
@@ -4169,7 +4195,7 @@ it.each(['finished', 'overlap', ...Object.keys(overlappingRuns), 'active below p
     age(path, hours)
     age(adminOf(path), hours)
     if (kind === 'active with newer Git log') age(join(adminOf(path), 'logs/HEAD'), 30)
-    if (kind === 'active with newer tracked cache') age(payload, 30)
+    if (kind === 'active with newer tracked cache' || kind === 'active with newer ignored cache') age(payload, 30)
     if (kind !== 'declared') owners.owned = []
     const born = runWindows(path, '~/storefront', kind === 'early' ? 13 : 24)
     const { tasks, windows } = owners.runs
