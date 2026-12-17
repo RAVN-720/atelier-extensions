@@ -23,8 +23,14 @@ For direct delivery specify mode "direct" with service "GitHub" or "Asana" and a
 
 A running coordinator checks due work every five seconds. A late start over ten minutes or an unverified attempt after one hour goes to 需處理. Investigate the original destination before any manual resend. Disabling the extension stops new dispatches. It cannot recall an operation already handed off.
 
+## Slack DM delivery
+
+Use Slack Triage 1.3 or later. After receiving a draft, choose 直接送出設定, its project, Slack and the exact workspace. Supply a user token with im:history and chat:write for the original receiving user. Use a distinct project and account per workspace. Connections are encrypted separately. Changing the connection resets that scope’s learning. Do not submit a batch spanning multiple Slack workspaces.
+
+Only a host-attested source key and exact DM permalink from the intake turn permit delivery. A Slack DM always uses the extension’s text-only transport, even for drafts proposed in agent mode. It checks project, credential generation, workspace domain, team, user, conversation, latest source and thread before the single write. It reads back the result. There is no fallback to an agent or another account. Check 需處理 before considering a manual resend. Channel replies continue to require separate human confirmation and agent verification.
+
 ## Slack DM approval rules
 
 In 私訊自動核准, an administrator can enable learning separately for a project and Slack workspace once a DM draft exists. The default is manual. Three consecutive unchanged Send confirmations on distinct eligible messages in a category enable that category for future matching drafts. A batch counts once per category. Edits, exceptions, cancellation, scheduling and failed delivery reset that category. Disabling clears its workspace rules and withdraws automatic sends that have not been claimed.
 
-Only a host-bound Slack Triage proposal for the same key and permalink can learn or use a rule. The source must be less than an hour old, the draft must have no attachments and its text must match a fixed acknowledgment in policy.cjs. The agent supplies category (availability, received, thanks or other) and risk (low or review). Other, sensitive or uncertain replies require review. Older hosts without source binding stay manual. Automatically approved drafts wait 60 seconds under 已排程. The delivery agent must check the current source and risk again before sending. These checks rely on agent access and judgment.
+Only a host-bound Slack Triage proposal for the same key and permalink can learn or use a rule. The source must be less than an hour old, the draft must have no attachments and its text must match a fixed acknowledgment in policy.cjs. The agent supplies category (availability, received, thanks or other) and risk (low or review). Other, sensitive or uncertain replies require review. Unbound DMs cannot be delivered. Automatically approved drafts wait 60 seconds under 已排程. The drafting agent evaluates meaning and context. The delivery transport checks the latest Slack source and risk signals again before sending.

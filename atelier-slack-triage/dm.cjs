@@ -1,15 +1,22 @@
 'use strict'
 
 const { createHash } = require('node:crypto')
-const { api, SlackError } = require('./slack.cjs')
+const { api, SlackError, assertOrigin } = require('./slack.cjs')
 const { classify } = require('./triage.cjs')
 const { dmPrompt } = require('./dm-prompt.cjs')
 
-// Screen the surrounding burst in memory. Withhold the source binding on any
+// Screen the surrounding burst in memory. Use a review-only key on any
 // risk signal, even if the drafting agent later labels its answer low risk.
-const sensitive = /[?？]|請假|假單|病假|生理假|特休|休假|不舒服|就醫|醫院|醫療|診斷|住院|頭暈|發燒|人事|薪資|轉帳|核准|批准|授權|合約|密碼|個資|保密|承諾|簽核|付款|(?:https?:\/\/)|\b(?:approval|approve|leave|pto|time off|sick|medical|health|hospital|salary|finance|hr|legal|payroll|password|confidential|security|payment|promise|permission)\b/iu
+const sensitive =
+  /[?？]|請假|假單|病假|生理假|特休|休假|不舒服|就醫|醫院|醫療|診斷|住院|頭暈|發燒|人事|薪資|轉帳|核准|批准|授權|合約|密碼|個資|保密|承諾|簽核|付款|(?:https?:\/\/)|\b(?:approval|approve|leave|pto|time off|sick|medical|health|hospital|salary|finance|hr|legal|payroll|password|confidential|security|payment|promise|permission)\b/iu
 function needsReview(m) {
-  return !!(m.edited || m.files?.length || m.attachments?.length || !m.text || sensitive.test(m.text.normalize('NFKC')))
+  return !!(
+    m.edited ||
+    m.files?.length ||
+    m.attachments?.length ||
+    !m.text ||
+    sensitive.test(m.text.normalize('NFKC'))
+  )
 }
 const interval = 60000
 const stamp = (value) => typeof value === 'string' && /^\d{10}\.\d{6}$/.test(value)
@@ -33,6 +40,7 @@ function createDirectMessages({
   teamId,
   userId,
   userToken,
+  verify,
   url,
   projectId,
   since,
@@ -71,6 +79,8 @@ function createDirectMessages({
   const call = async (method, fields) => {
     const data = await api(request, userToken, method, fields, signal)
     signal.throwIfAborted()
+    assertOrigin(data, teamId, url, fields.channel)
+    if (Array.isArray(data.messages)) for (const m of data.messages) assertOrigin(m, teamId, url, fields.channel)
     return data
   }
   async function discover(high) {
@@ -95,6 +105,7 @@ function createDirectMessages({
         check(stamp(raw.ts))
         const created = Number(raw.ts) * 1000
         if (created < lower || created > high) continue
+        assertOrigin(raw, teamId, url, channel)
         let root = raw.thread_ts
         if (!root && raw.permalink) {
           const link = new URL(raw.permalink)
@@ -113,7 +124,8 @@ function createDirectMessages({
   async function latest({ channel, ts, root }) {
     const bounds = { channel, oldest: ts, inclusive: 'true', limit: '15' }
     const history = await call('conversations.history', {
-      ...bounds, oldest: (Number(ts) - 300).toFixed(6),
+      ...bounds,
+      oldest: (Number(ts) - 300).toFixed(6),
     })
     check(Array.isArray(history.messages) && history.messages.every((m) => stamp(m.ts)))
     if (history.messages.some((m) => m.ts > ts)) return
@@ -132,13 +144,14 @@ function createDirectMessages({
       manual ||= thread.messages.some(needsReview)
       source = thread.messages.find((m) => m.ts === ts)
     }
-    if (source?.type === 'message' && person(source, userId) && (source.thread_ts || ts) === root) return {source, manual}
+    if (source?.type === 'message' && person(source, userId) && (source.thread_ts || ts) === root)
+      return { source, manual }
   }
   async function process(row) {
     const { channel, ts, root } = row
     const context = await latest(row)
     if (!context || signal.aborted) return null
-    const {source, manual} = context
+    const { source, manual } = context
     if (source.edited) return null
     const tagged = queue.directTask(
       {
@@ -154,7 +167,8 @@ function createDirectMessages({
     if (!source.files?.length && classify(source.text || '') === 'ignore') return null
     if (tagged?.wait) return now() + interval
     if (tagged && (!tagged.taskId || tagged.projectId !== projectId || tagged.reply)) return null
-    const key = 'slack-dm-' + createHash('sha256').update([owner, channel, ts].join(':')).digest('hex')
+    const digest = createHash('sha256').update([owner, channel, ts].join(':')).digest('hex')
+    const key = (manual ? 'slack-review-' : 'slack-dm-') + digest
     const link =
       url.replace(/\/$/, '') +
       '/archives/' +
@@ -168,7 +182,7 @@ function createDirectMessages({
       tagged ||
       (await intake.submit({
         projectId,
-        key,
+        key: 'slack-dm-' + digest,
         title,
         notes: link,
         workflowId: null,
@@ -183,7 +197,7 @@ function createDirectMessages({
       key,
       content,
       proposalCommand: 'atelier-outbox.agent.propose',
-      ...(manual ? {} : { proposalTarget: link }),
+      proposalTarget: link,
     })
     if (signal.aborted) return
     const reply = '已請 Agent 判斷是否需要擬稿'
@@ -216,6 +230,8 @@ function createDirectMessages({
     const high = now()
     if (signal.aborted || retryAt > high) return
     try {
+      if (verify) await verify()
+      if (signal.aborted) return
       await discover(high)
       if (signal.aborted) return
       let failed
