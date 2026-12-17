@@ -330,7 +330,7 @@ var timestamp = (v) => {
   if (new Date(parsed).toISOString() !== canonical) return fail("\u89C0\u5BDF\u65E5\u671F\u4E0D\u5B58\u5728\u3002");
   return parsed;
 };
-var versions = (v) => Array.isArray(v) && v.length > 0 && v.length <= 16 && v.every(
+var versions = (v) => Array.isArray(v) && v.length > 0 && v.every(
   (p) => p && typeof p.canonicalRepo === "string" && /^github\.com\/[a-z0-9_.-]+\/[a-z0-9_.-]+$/.test(p.canonicalRepo) && typeof p.commit === "string" && /^[a-f0-9]{40}$/.test(p.commit)
 ) && new Set(v.map((p) => p.canonicalRepo)).size === v.length;
 var sameVersions = (a, b) => hash([...a].sort((x, y) => x.canonicalRepo.localeCompare(y.canonicalRepo))) === hash([...b].sort((x, y) => x.canonicalRepo.localeCompare(y.canonicalRepo)));
@@ -1666,6 +1666,10 @@ async function proveRelease(taskId, mergeVisitId, current2, targets, probe = {})
     if (deploymentControl().generation !== control.generation || deploymentControl().mode === "off" || releaseDigest(readDeploymentClaim(mergeVisitId)) !== frozen)
       throw new ValidationError("\u767C\u5E03\u8B49\u64DA\u6216\u63A7\u5236\u7248\u672C\u5DF2\u8B8A\u66F4\u3002");
   };
+  const reviews = [
+    claim.review,
+    ...companionPullRequests(claim.review).map((part) => companionReview(claim.review, part))
+  ];
   const options = {
     sourceRepo,
     projectRepo: projectRepo(taskId),
@@ -1673,37 +1677,38 @@ async function proveRelease(taskId, mergeVisitId, current2, targets, probe = {})
     ...probe.run ? { run: probe.run } : {},
     allowHumanMergeLookup: true,
     openPullRequestPending: true,
-    signal: AbortSignal.timeout(6e4),
+    signal: AbortSignal.timeout(Math.min(2147483647, 6e4 * reviews.length)),
     reserveRemote: (kind, scope) => {
       guard();
-      reserveDeploymentRemote(kind, mergeVisitId, scope, control.generation);
+      reserveDeploymentRemote(kind, mergeVisitId, scope, control.generation, false, reviews.length);
     }
   };
   const proofs = [];
-  for (const review of [
-    claim.review,
-    ...companionPullRequests(claim.review).map((part) => companionReview(claim.review, part))
-  ]) {
-    guard();
-    const release = reserveDeploymentProbe(mergeVisitId, "release-proof", control.generation);
-    try {
-      proofs.push(await verifyRepositoryDeployment(review, options));
-    } finally {
-      release();
+  let deployed = null;
+  guard();
+  const release = reserveDeploymentProbe(mergeVisitId, "release-proof", control.generation);
+  try {
+    for (const [index, review] of reviews.entries()) {
+      guard();
+      proofs.push(await verifyRepositoryDeployment(review, index === 0 ? options : { ...options, projectRepo: void 0 }));
     }
+    guard();
+    if (targets) deployed = await verifyReleaseTargets(proofs, claim.review, options, probe.native);
+    guard();
+  } finally {
+    release();
   }
-  guard();
-  const deployed = targets ? await verifyReleaseTargets(proofs, claim.review, options, probe.native) : null;
-  guard();
-  if (deployed && (deployed.state !== "success" || deployed.manual.length > 0))
-    throw new ValidationError("\u5FC5\u8981\u90E8\u7F72\u5C1A\u672A\u5168\u90E8\u9A57\u8B49\u6210\u529F\u3002");
+  if (deployed && (deployed.state !== "success" || deployed.manual.length > 0)) {
+    const pending = deployed.evidence.find((item) => item.status !== "success");
+    throw new ValidationError(`${pending?.pullRequestUrl ?? pending?.repository ?? ""} \u5FC5\u8981\u90E8\u7F72\u5C1A\u672A\u5168\u90E8\u9A57\u8B49\u6210\u529F\u3002`.trim());
+  }
   const versionParts = proofs.map((proof) => {
     const live = [
       ...new Set(
         deployed?.evidence.filter((evidence) => evidence.repository === proof.canonicalRepo && evidence.liveCommit).map((evidence) => evidence.liveCommit) ?? []
       )
     ];
-    if (live.length > 1) throw new ValidationError("\u540C\u4E00\u5132\u5B58\u5EAB\u7684\u4E0A\u7DDA\u7248\u672C\u5C1A\u672A\u4E00\u81F4\u3002");
+    if (live.length > 1) throw new ValidationError(`${proof.pullRequestUrl ?? proof.canonicalRepo} \u7684\u4E0A\u7DDA\u7248\u672C\u5C1A\u672A\u4E00\u81F4\u3002`);
     return { canonicalRepo: proof.canonicalRepo, commit: live[0] ?? proof.commit };
   });
   return { claim, proofs, deployed, versionParts };
@@ -1848,7 +1853,7 @@ function verifyRoundImages(taskId, ids, actual, requiredPass = true) {
     if (!part || !Array.isArray(part.targets)) throw new ValidationError("\u622A\u5716\u5132\u5B58\u5EAB\u6C92\u6709\u90E8\u7F72\u5C0D\u61C9\u3002");
     const hasDeployment = part.targets.length > 0;
     if (!version || hasDeployment && (evidence.environment !== "production" || evidence.testedSha !== version.commit) || requiredPass && evidence.result !== "pass" || !hasDeployment && evidence.environment === "production" && evidence.testedSha !== version.commit)
-      throw new ValidationError("\u672C\u8F2A\u622A\u5716\u672A\u5C0D\u61C9\u5BE6\u969B\u4E0A\u7DDA\u7248\u672C\u8207\u74B0\u5883\u3002");
+      throw new ValidationError(`${part.pullRequestUrl || part.canonicalRepo} \u7684\u622A\u5716\u672A\u5C0D\u61C9\u5BE6\u969B\u4E0A\u7DDA\u7248\u672C\u8207\u74B0\u5883\u3002`);
   }
 }
 

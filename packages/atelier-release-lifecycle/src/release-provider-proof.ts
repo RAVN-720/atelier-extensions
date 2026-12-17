@@ -94,6 +94,10 @@ export async function proveRelease(
     )
       throw new ValidationError('發布證據或控制版本已變更。')
   }
+  const reviews = [
+    claim.review,
+    ...companionPullRequests(claim.review).map((part) => companionReview(claim.review, part)),
+  ]
   const options: RepositoryProbeOptions = {
     sourceRepo,
     projectRepo: projectRepo(taskId),
@@ -101,30 +105,32 @@ export async function proveRelease(
     ...(probe.run ? { run: probe.run } : {}),
     allowHumanMergeLookup: true,
     openPullRequestPending: true,
-    signal: AbortSignal.timeout(60_000),
+    signal: AbortSignal.timeout(Math.min(2_147_483_647, 60_000 * reviews.length)),
     reserveRemote: (kind, scope) => {
       guard()
-      reserveDeploymentRemote(kind, mergeVisitId, scope, control.generation)
+      reserveDeploymentRemote(kind, mergeVisitId, scope, control.generation, false, reviews.length)
     },
   }
-  const proofs = []
-  for (const review of [
-    claim.review,
-    ...companionPullRequests(claim.review).map((part) => companionReview(claim.review, part)),
-  ]) {
-    guard()
-    const release = reserveDeploymentProbe(mergeVisitId, 'release-proof', control.generation)
-    try {
-      proofs.push(await verifyRepositoryDeployment(review, options))
-    } finally {
-      release()
+  const proofs: RepositoryDeploymentProof[] = []
+  let deployed: ReleaseTargets | null = null
+  // Admission and spacing apply to the visit. Each repository still reserves its own remote reads.
+  guard()
+  const release = reserveDeploymentProbe(mergeVisitId, 'release-proof', control.generation)
+  try {
+    for (const [index, review] of reviews.entries()) {
+      guard()
+      proofs.push(await verifyRepositoryDeployment(review, index === 0 ? options : { ...options, projectRepo: undefined }))
     }
+    guard()
+    if (targets) deployed = await verifyReleaseTargets(proofs, claim.review, options, probe.native)
+    guard()
+  } finally {
+    release()
   }
-  guard()
-  const deployed = targets ? await verifyReleaseTargets(proofs, claim.review, options, probe.native) : null
-  guard()
-  if (deployed && (deployed.state !== 'success' || deployed.manual.length > 0))
-    throw new ValidationError('必要部署尚未全部驗證成功。')
+  if (deployed && (deployed.state !== 'success' || deployed.manual.length > 0)) {
+    const pending = deployed.evidence.find(item => item.status !== 'success')
+    throw new ValidationError(`${pending?.pullRequestUrl ?? pending?.repository ?? ''} 必要部署尚未全部驗證成功。`.trim())
+  }
   const versionParts = proofs.map((proof) => {
     const live = [
       ...new Set(
@@ -133,7 +139,7 @@ export async function proveRelease(
           .map((evidence) => evidence.liveCommit!) ?? [],
       ),
     ]
-    if (live.length > 1) throw new ValidationError('同一儲存庫的上線版本尚未一致。')
+    if (live.length > 1) throw new ValidationError(`${proof.pullRequestUrl ?? proof.canonicalRepo} 的上線版本尚未一致。`)
     return { canonicalRepo: proof.canonicalRepo, commit: live[0] ?? proof.commit }
   })
   return { claim, proofs, deployed, versionParts }
@@ -304,7 +310,7 @@ export function verifyRoundImages(
     )
     .get(lifecycle.id) as { payload: string } | undefined
   const parts = row
-    ? (JSON.parse(row.payload)?.proof?.parts as Array<{ canonicalRepo: string; targets: string[] }> | undefined)
+    ? (JSON.parse(row.payload)?.proof?.parts as Array<Pick<PublicationPart, 'canonicalRepo' | 'pullRequestUrl' | 'targets'>> | undefined)
     : undefined
   if (!Array.isArray(parts) || parts.length !== actual.length)
     throw new ValidationError('缺少每個儲存庫的實際部署對應。')
@@ -320,6 +326,6 @@ export function verifyRoundImages(
       (requiredPass && evidence.result !== 'pass') ||
       (!hasDeployment && evidence.environment === 'production' && evidence.testedSha !== version.commit)
     )
-      throw new ValidationError('本輪截圖未對應實際上線版本與環境。')
+      throw new ValidationError(`${part.pullRequestUrl || part.canonicalRepo} 的截圖未對應實際上線版本與環境。`)
   }
 }

@@ -388,7 +388,6 @@ const timestamp = (v: unknown): number => {
 const versions = (v: unknown): v is ReleaseVersionPart[] =>
   Array.isArray(v) &&
   v.length > 0 &&
-  v.length <= 16 &&
   v.every(
     (p) =>
       p &&
