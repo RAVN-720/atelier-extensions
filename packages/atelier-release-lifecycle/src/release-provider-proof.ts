@@ -1,10 +1,10 @@
-import { getDb, readDeploymentClaim, companionPullRequests, companionReview, verifyRepositoryDeployment, verifyPublicationTargets, verifyRepositoryTargets, deployedDaemonBundle, deploymentControl, reserveDeploymentRemote, reserveDeploymentProbe, releaseTrackerProvider, releaseTrackerProviderIds, resolveSourceRepo, loadProjectEnvironment, ReleaseRemoteError, ReleaseTrackerUnavailable, ValidationError } from './host'
+import { beginDeploymentRound, ReleaseWait, getDb, readDeploymentClaim, companionPullRequests, companionReview, verifyRepositoryDeployment, verifyPublicationTargets, verifyRepositoryTargets, deployedDaemonBundle, deploymentControl, reserveDeploymentRemote, reserveDeploymentProbe, releaseTrackerProvider, releaseTrackerProviderIds, resolveSourceRepo, loadProjectEnvironment, ReleaseRemoteError, ReleaseTrackerUnavailable, ValidationError } from './host'
 import { releaseStore, assertReleasePolicy, releaseDigest, releaseSubject } from './release-runtime'
 import type { PublicationPart, RepositoryDeploymentProof, RepositoryProbeOptions, RepositoryTargetEvidence } from '@atelier-main/repository-deployment-proof'
 import type { ManualTargetCheck, ReleaseTrackerClient } from '@atelier/extension-sdk'
 import { legacyReleaseTrackerId, releaseIssueLinks, releaseTrackerId, releaseTrackerKey } from './release-tracker-source'
 import { latchReleaseFailure } from './release-lifecycle-store'
-import type { ReleaseSubject } from '@atelier-shared/release-lifecycle'
+import type { ReleaseSubject, ReleaseVersionPart } from '@atelier-shared/release-lifecycle'
 import { recheckReleaseEvidence } from './release-evidence'
 
 function projectId(taskId: string): string | null {
@@ -74,7 +74,7 @@ export async function proveRelease(
   mergeVisitId: string,
   current: () => void,
   targets: boolean,
-  probe: Pick<RepositoryProbeOptions, 'run'> & { native?: NativeReader } = {},
+  probe: Pick<RepositoryProbeOptions, 'run'> & { native?: NativeReader; context?: unknown } = {},
 ) {
   assertReleasePolicy(taskId)
   current()
@@ -117,6 +117,12 @@ export async function proveRelease(
   guard()
   const release = reserveDeploymentProbe(mergeVisitId, 'release-proof', control.generation)
   try {
+    if (reviews.length > 1) {
+      const store = releaseStore()
+      options.round = beginDeploymentRound?.(mergeVisitId, targets ? 'uat' : 'merge', reviews.length,
+        [taskId, frozen, control.generation, store.control().generation, store.lifecycle(taskId)?.generation,
+          sourceRepo, options.projectRepo, options.env, probe.context])
+    }
     for (const [index, review] of reviews.entries()) {
       guard()
       proofs.push(await verifyRepositoryDeployment(review, index === 0 ? options : { ...options, projectRepo: undefined }))
@@ -124,6 +130,11 @@ export async function proveRelease(
     guard()
     if (targets) deployed = await verifyReleaseTargets(proofs, claim.review, options, probe.native)
     guard()
+    options.round?.assertValid()
+  } catch (error) {
+    const next = options.round?.suspend(error)
+    if (next) throw new ReleaseWait('等待部署查詢額度恢復後繼續驗證。', next)
+    throw error
   } finally {
     release()
   }
@@ -212,7 +223,27 @@ export async function enrollRelease(taskId: string, visitId: string, current: ()
   })
   return lifecycle
 }
-export async function freshReleaseVersion(taskId: string, current: () => void) {
+// Only the verified publication can name a PR. Preserve strict ordering and reject extra entries.
+function assertReleaseVersions(
+  proofs: RepositoryDeploymentProof[],
+  verified: ReleaseVersionPart[],
+  expected: ReleaseVersionPart[],
+  message: string,
+): void {
+  if (!Array.isArray(expected)) throw new ValidationError(message)
+  const index = verified.findIndex((part, i) => JSON.stringify(part) !== JSON.stringify(expected[i]))
+  if (index >= 0) {
+    const proof = proofs[index]
+    throw new ValidationError(`${proof.pullRequestUrl || proof.canonicalRepo} 的${message}`)
+  }
+  if (verified.length !== expected.length) throw new ValidationError(message)
+}
+export async function freshReleaseVersion(
+  taskId: string,
+  current: () => void,
+  round?: { actualVersionParts: ReleaseVersionPart[] },
+  context?: string,
+) {
   const store = releaseStore(),
     lifecycle = store.lifecycle(taskId)
   if (!lifecycle) throw new ValidationError('發布紀錄尚未建立。')
@@ -223,13 +254,12 @@ export async function freshReleaseVersion(taskId: string, current: () => void) {
     .get(lifecycle.id) as { payload: string } | undefined
   if (!row) throw new ValidationError('缺少合併證據。')
   const merge = JSON.parse(row.payload),
-    proof = await proveRelease(taskId, merge.mergeVisitId, current, true)
+    proof = await proveRelease(taskId, merge.mergeVisitId, current, true, { context: [context, round] })
   const subject = releaseSubject(taskId)
-  if (
-    releaseDigest(subject.versionParts) !==
-    releaseDigest(proof.proofs.map((part) => ({ canonicalRepo: part.canonicalRepo, commit: part.commit })))
-  )
-    throw new ValidationError('發布版本已被替換。')
+  const merged = proof.proofs.map(({ canonicalRepo, commit }) => ({ canonicalRepo, commit }))
+  assertReleaseVersions(proof.proofs, merged, subject.versionParts, '發布版本已被替換。')
+  if (round)
+    assertReleaseVersions(proof.proofs, proof.versionParts, round.actualVersionParts, '上線版本與受驗版本不符，需重新查驗。')
   current()
   const payload = {
     subjectDigest: subject.subjectDigest,

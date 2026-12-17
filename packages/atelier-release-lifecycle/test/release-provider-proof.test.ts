@@ -106,7 +106,7 @@ it('holds a first tracker scope read when the extension is absent and reuses the
   }
 })
 
-it.each([6, 16])('uses one admission and verifies the last of %i companions through UAT', async count => {
+it.each([6, 16, 60])('uses one admission and verifies the last of %i companions through UAT', async count => {
   const taskId = seedTask(), visit = taskId + '-merge', db = getDb().$client
   const repos = Array.from({ length: count + 1 }, (_, i) => `github.com/team/service-${i}`)
   const parts = repos.map((name, i) => ({ url: `https://${name}/pull/1`, repositoryPath: `/fixture/service-${i}`,
@@ -131,16 +131,26 @@ it.each([6, 16])('uses one admission and verifies the last of %i companions thro
       url: parts[i].url, baseRefName: 'main', mergeCommit: { oid: commit }, headRefOid: head })
     throw Error('Unexpected proof command')
   }
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now())
   const prove = () => proveRelease(taskId, visit, () => {}, true, { run })
+  const resume = async () => {
+    if (count === 60) {
+      await expect(prove()).rejects.toMatchObject({ nextCheckAt: Date.now() + 3_600_001 })
+      expect(deploymentControl.deploymentControl().reservations.filter(r => r.kind === 'git')).toHaveLength(60)
+      clock.mockReturnValue(Date.now() + 3_600_001)
+    }
+    return prove()
+  }
   const reservations = Array.from({ length: 120 }, () => ({ kind: 'http', at: Date.now(), visit, scope: repos[0] }))
   db.prepare("UPDATE deployment_watch_control SET mode='shadow',reservations=?,circuits='{}' WHERE id=1").run(JSON.stringify(reservations))
   try {
-    await expect(prove()).rejects.toThrow(parts[count].url)
+    await expect(resume()).rejects.toThrow(parts[count].url)
     // Advance past visit and git spacing, retaining the hourly reservations.
     const elapsed = deploymentControl.deploymentControl().reservations.map(r => ({ ...r, at: r.at - 61_000 }))
     db.prepare('UPDATE deployment_watch_control SET reservations=? WHERE id=1').run(JSON.stringify(elapsed))
+    if (count === 60) clock.mockReturnValue(Date.now() + 3_600_001)
     open = false
-    const proof = await prove()
+    const proof = await resume()
     const expected = repos.map(canonicalRepo => ({ canonicalRepo, commit }))
     expect(proof.versionParts).toEqual(expected)
     expect(proof.deployed?.parts.map(part => part.pullRequestUrl)).toEqual(parts.map(part => part.url))
@@ -156,6 +166,7 @@ it.each([6, 16])('uses one admission and verifies the last of %i companions thro
     image.testedSha = commit
     expect(() => verifyRoundImages(taskId, ['last'], actual)).not.toThrow()
   } finally {
+    clock.mockRestore()
     for (const spy of spies) spy.mockRestore()
     resetExtensionsForTest()
   }

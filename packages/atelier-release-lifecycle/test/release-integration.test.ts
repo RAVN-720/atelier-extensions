@@ -7,6 +7,10 @@ import { join } from 'node:path'
 vi.mock('../src/release-provider-proof', () => ({ enrollRelease: vi.fn(), freshReleaseVersion: vi.fn(), adoptReleaseEvidence: vi.fn(), verifyRoundImages: vi.fn() }))
 vi.mock('../src/release-evidence', () => ({ registerReleaseEvidence: vi.fn(), readReleaseEvidence: vi.fn(), recheckReleaseEvidence: vi.fn((id: string) => ({ id, sha256: 'e'.repeat(64) })) }))
 import { getDb, initDb } from '@atelier-main/db'
+import * as deploymentControl from '@atelier-main/deployment-watch-control'
+import * as deploymentRouting from '@atelier-main/deployment-watch-routing'
+import * as mergeProof from '@atelier-main/merge-proof'
+import * as repositoryProof from '@atelier-main/repository-deployment-proof'
 import { migrateReleaseLifecycle } from '@atelier-main/db/release-lifecycle'
 import { migrateReleaseRuntime } from '@atelier-main/db/release-runtime'
 import { RELEASE_ROLES, RELEASE_POLICY, releaseGraphDigest } from './release-policy'
@@ -30,17 +34,17 @@ beforeEach(() => {
   getDb().$client.prepare("UPDATE release_control SET mode='active',generation=2,circuit_reason=NULL,cooldown_until=0 WHERE id=1").run()
   getDb().$client.prepare('DELETE FROM release_reservations').run()
 })
-async function setup(id: string, count = 0) {
+async function setup(id: string, count = 0, versionParts = [{ canonicalRepo: 'github.com/team/repo', commit: 'a'.repeat(40) }]) {
   const db = getDb(), sql = db.$client
   db.insert(workflows).values({ id, name: id, status: 'active', createdAt: now, updatedAt: now }).run()
   db.insert(tasks).values({ id, title: id, workflowId: id, status: 'in_progress', createdAt: now, updatedAt: now }).run()
   for (const [name, role] of Object.entries({ initial: RELEASE_ROLES.initial, observation: RELEASE_ROLES.observation, finalize: RELEASE_ROLES.finalize })) db.insert(workflowNodes).values({ id: `${id}-${name}`, workflowId: id, name, role, kind: 'stage', assigneeType: 'codex', createdAt: now, updatedAt: now }).run()
   const digest = releaseGraphDigest(sql, id)
   sql.prepare('INSERT INTO workflow_replacements(old_workflow_id,new_workflow_id,policy,mode,project_id,before_digest,after_digest,before_json,after_json,activation_receipt,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)').run(`old-${id}`, id, RELEASE_POLICY, 'active', 'release-project', digest, digest, '{}', '{}', 'fixture', now)
-  const subject: ReleaseSubject = { taskId: id, workflowId: id, reviewVisitId: 'review', humanVisitId: 'human', subjectDigest: 'd'.repeat(64), sourceIssue: { none: 'No original issue' }, versionParts: [{ canonicalRepo: 'github.com/team/repo', commit: 'a'.repeat(40) }] }
+  const subject: ReleaseSubject = { taskId: id, workflowId: id, reviewVisitId: 'review', humanVisitId: 'human', subjectDigest: 'd'.repeat(64), sourceIssue: { none: 'No original issue' }, versionParts }
   const store = releaseStore(); store.enroll(subject)
   store.registerEvidence({ id: `${id}-image`, taskId: id, generation: 1, visitId: 'preview', subjectDigest: subject.subjectDigest, path: '/isolated/image.png', sha256: 'e'.repeat(64), mime: 'image/png', bytes: 4, width: 1, height: 1, capturedAt: new Date(now).toISOString(), environment: 'preview', scenario: 'Original failure', sourceUrl: 'https://example.com', redaction: 'No secrets', relevance: 'Actual acceptance case', versionParts: subject.versionParts })
-  for (const kind of ['merge', 'deployment'] as const) store.setProof(id, 1, kind, { subjectDigest: subject.subjectDigest })
+  for (const kind of ['merge', 'deployment'] as const) store.setProof(id, 1, kind, { subjectDigest: subject.subjectDigest, ...(kind === 'merge' ? { mergeVisitId: id + '-merge' } : {}) })
   store.submitPlan(id, 1, 0, { required: count > 0, rationale: 'Data windows', originalProblem: 'Missing rows', criteria: ['Rows present'], slots: Array.from({ length: count }, (_, i) => ({ slotId: `slot-${i}`, dueAt: new Date(now + (i + 1) * 3600000).toISOString(), window: `window-${i}`, latePolicy: 'Use historical data', method: 'Read-only rows', passCriteria: ['Rows present'] })) })
   await executeReleaseEffect({ taskId: id, generation: 1, kind: 'merged_notice', logicalKey: 'merged', payload: { body: '已修正並合併，待上線驗證。', evidenceIds: [`${id}-image`] }, current: () => {} })
   vi.mocked(freshReleaseVersion).mockImplementation(async () => ({ versionReceiptId: store.setProof(id, 1, 'version', { subjectDigest: subject.subjectDigest, versionParts: subject.versionParts }), actualVersionParts: subject.versionParts }))
@@ -55,6 +59,37 @@ function attempt(id: string, role: 'initial' | 'observation' | 'finalize', suffi
   db.$client.prepare('INSERT INTO work_sessions(visit_id,record_id,owner,paused) VALUES(?,?,?,0) ON CONFLICT(visit_id) DO UPDATE SET record_id=excluded.record_id,owner=excluded.owner,paused=0').run(visitId, recordId, sessionOwner())
   return { taskId: id, visitId, recordId, token: createStageResultCapability(recordId), expectedGeneration: 1 }
 }
+it.each(['merge', 'round'])('blocks a changed last %s version and identifies its verified PR', async phase => {
+  const id = `last-${phase}`, head = 'b'.repeat(40), changed = 'c'.repeat(40)
+  const versions = Array.from({ length: 7 }, (_, i) => ({ canonicalRepo: `github.com/team/service-${i}`, commit: 'a'.repeat(40) }))
+  const fixture = await setup(id, 0, versions), input = attempt(id, 'initial', 'first')
+  const parts = versions.map(({ canonicalRepo }, i) => ({ url: `https://${canonicalRepo}/pull/1`, repositoryPath: `/fixture/service-${i}`,
+    reviewedCommitSha: head, pushedCommitSha: head }))
+  const review = { decision: 'merged_needs_uat', pullRequestUrl: parts[0].url, repositoryPath: parts[0].repositoryPath,
+    reviewedCommitSha: head, pushedCommitSha: head, companionPullRequests: parts.slice(1), deploymentTargets: [] }
+  const provider = await vi.importActual<typeof import('../src/release-provider-proof')>('../src/release-provider-proof')
+  vi.mocked(freshReleaseVersion).mockImplementation(provider.freshReleaseVersion)
+  vi.spyOn(mergeProof, 'resolveSourceRepo').mockReturnValue('/fixture/core')
+  vi.spyOn(deploymentRouting, 'readDeploymentClaim').mockReturnValue({ humanMergeApproved: true, requiresUat: true,
+    review, recordIds: ['review'], tokenIds: ['token'] })
+  vi.spyOn(deploymentControl, 'reserveDeploymentProbe').mockReturnValue(() => {})
+  getDb().$client.prepare("UPDATE deployment_watch_control SET mode='shadow' WHERE id=1").run()
+  vi.spyOn(repositoryProof, 'verifyRepositoryDeployment').mockImplementation(async part => {
+    const i = parts.findIndex(candidate => candidate.url === part.pullRequestUrl)
+    return { repo: parts[i].repositoryPath, canonicalRepo: versions[i].canonicalRepo, defaultBranch: 'main', kind: 'external',
+      commit: phase === 'merge' && i === 6 ? changed : versions[i].commit, reviewedCommit: head,
+      pullRequestUrl: parts[i].url, publicationMethod: 'pull_request', targetDigest: 'fixture', targets: [] }
+  })
+  const submission = structuredClone(fixture.submission())
+  if (phase === 'round') submission.actualVersionParts[6].commit = changed
+  const result = phase === 'merge'
+    ? releaseHandlers['releaseLifecycle.verifyVersion'](input)
+    : releaseHandlers['releaseObservation.submitRound']({ ...input, submission, report: '首輪查驗。' })
+  await expect(result).rejects.toThrow(parts[6].url)
+  expect(releaseStore().passedCount(id)).toBe(0)
+  expect(getDb().$client.prepare("SELECT id FROM release_proofs WHERE lifecycle_id=? AND kind='version'")
+    .get(releaseStore().lifecycle(id)!.id)).toBeUndefined()
+})
 it('persists initial evidence wait and resumes the same logical round after restart without a pass', async () => {
   const id = 'initial-wait', fixture = await setup(id), first = attempt(id, 'initial', 'first')
   const output = releaseHandlers['releaseLifecycle.wait']({ ...first, dueAt: new Date(now + 3600000).toISOString(), reason: 'Wait for the natural data window.' })
