@@ -183,6 +183,26 @@ function pushToolInputs(path) {
   sh(path, 'push', '-q', 'origin', 'HEAD:main')
 }
 
+function generatedDeclaration(path, locked = true) {
+  nextInputs(path)
+  const lock = join(path, 'package-lock.json')
+  const value = JSON.parse(readFileSync(lock, 'utf8'))
+  if (locked) Object.assign(value.packages['node_modules/next'], {
+    resolved: 'https://registry.npmjs.org/next/-/next-15.5.28.tgz',
+    integrity: 'sha512-JjhLBBY1PNnuwPtcZ7t8yxVeJVYvD2Jyp633J+gRCNbzSt7N0E+xqCf6uQiff3+3qmUkwcF/ksfSsK1xsZ76Tw=='
+  })
+  file(lock, JSON.stringify(value))
+  file(join(path, 'tsconfig.json'), JSON.stringify({ include: ['next-env.d.ts', '**/*.ts'] }))
+  const ignore = join(path, '.gitignore')
+  file(ignore, readFileSync(ignore, 'utf8') + 'next-env.d.ts\n/public/vendor/pdfjs/\n')
+  pushToolInputs(path)
+  file(join(path, 'next-env.d.ts'), [
+    '/// <reference types="next" />', '/// <reference types="next/image-types/global" />',
+    '/// <reference path="./.next/types/routes.d.ts" />', '', '// NOTE: This file should not be edited',
+    '// see https://nextjs.org/docs/app/api-reference/config/typescript for more information.', ''
+  ].join('\n'))
+}
+
 function generatedHooks(path, declared = true) {
   file(join(path, 'package.json'), JSON.stringify(declared ? { scripts: { prepare: 'husky' } } : {}))
   file(join(path, '.husky/pre-commit'), 'npm test\n')
@@ -230,10 +250,24 @@ function editTerraform(path, kind) {
 }
 
 it.each([
-  [DAY - 1, 'none'], [DAY, 'none'], [7 * DAY - 1, 'none'], [7 * DAY, 'none'], [DAY, 'Husky'], [DAY, 'Terraform']
+  [DAY - 1, 'none'], [DAY, 'none'], [7 * DAY - 1, 'none'], [7 * DAY, 'none'], [DAY, 'Husky'], [DAY, 'Terraform'], [DAY, 'Next'],
+  [2 * DAY, 'detached'], [7 * DAY, 'detached'], [DAY, 'tracked cache']
 ])('uses the merged checkout rule from one day until day seven (%i ms, generated %s)', async (elapsed, tool) => {
   const { path, owner } = mergedTree('limit', 24, [])
+  if (tool === 'detached') {
+    sh(path, 'checkout', '-q', '--detach')
+    sh(path, 'commit', '--allow-empty', '-qm', 'merged')
+    sh(path, 'push', '-q', 'origin', 'HEAD:main')
+    sh(path, 'checkout', '-q', '--detach', 'HEAD^')
+  }
+  const head = sh(path, 'rev-parse', 'HEAD').trim()
+  if (tool === 'tracked cache') {
+    file(join(path, 'tools/__pycache__/sample.pyc'))
+    sh(path, 'add', '-f', 'tools/__pycache__/sample.pyc')
+    pushToolInputs(path)
+  }
   if (tool === 'Husky') generatedHooks(path)
+  if (tool === 'Next') generatedDeclaration(path)
   if (tool === 'Terraform') generatedTerraform(path)
   if (tool !== 'none') idle(path, adminOf(path))
   owner.finishedAt = NOW - elapsed
@@ -243,6 +277,9 @@ it.each([
   const report = await pressureRun()
   expect(removal(report).merged.deleted).toBe(elapsed >= DAY && elapsed < 7 * DAY ? 1 : 0)
   expect(existsSync(path)).toBe(elapsed < DAY)
+  if (tool === 'detached') expect(removal(report).deleted).toEqual([
+    expect.objectContaining({ name: path, proof: 'remote-default', branch: null, head })
+  ])
   expect(domain(report).pressure.deleted).toBe(0)
 }, 15000)
 
@@ -345,7 +382,8 @@ it.each(['secret across chunks', 'hard link', 'fifo', 'extra directory', 'nested
   }, 15000)
 
 it.each(['active', 'active co-owner', 'unowned', 'descendant', 'excluded', 'excluded child', 'empty directory', 'ignored hook',
-  'stash', 'per-worktree ref', 'detached', 'assume-unchanged', 'skip-worktree', 'hardlinked source', 'dirty', 'untracked',
+  'stash', 'per-worktree ref', 'detached', 'detached unpushed', 'detached previous local',
+  'assume-unchanged', 'skip-worktree', 'hardlinked source', 'dirty', 'untracked',
   'retargeted link', 'link replaced by file', 'file replaced by link', 'untracked link', 'gitlink',
   ...[...Object.keys(terraformEdits), 'untracked', 'dirty', 'unpushed', 'stash', '.env.local', 'runs/result', 'outputs/report', 'nested', 'recent',
     'busy', 'direct active', 'direct on refresh', 'skip-worktree', 'per-worktree ref', 'late disable'].map(name => 'released ' + name)])(
@@ -386,7 +424,12 @@ it.each(['active', 'active co-owner', 'unowned', 'descendant', 'excluded', 'excl
     if (kind === 'ignored hook') file(join(path, '.hooks/check'))
     if (kind === 'stash') { file(source, 'private edit'); sh(path, 'stash', 'push', '-q') }
     if (kind === 'per-worktree ref') sh(path, 'update-ref', 'refs/worktree/saved', 'HEAD')
-    if (kind === 'detached') sh(path, 'checkout', '-q', '--detach')
+    if (kind.startsWith('detached')) sh(path, 'checkout', '-q', '--detach')
+    if (kind.startsWith('detached ')) {
+      sh(path, 'commit', '--allow-empty', '-qm', 'private')
+      if (kind === 'detached previous local') sh(path, 'checkout', '-q', '--detach', 'HEAD^')
+      owner.finishedAt = NOW - 50 * HOUR
+    }
     if (kind === 'assume-unchanged' || kind === 'skip-worktree') sh(path, 'update-index', '--' + kind, 'src/page.js')
     if (['dirty', 'assume-unchanged', 'skip-worktree'].includes(kind)) file(source, 'private edit')
     if (kind === 'untracked') file(join(path, 'notes.txt'))
@@ -406,7 +449,8 @@ it.each(['active', 'active co-owner', 'unowned', 'descendant', 'excluded', 'excl
       sh(path, 'push', '-q', 'origin', 'HEAD:main')
     }
     if (kind === 'hardlinked source') createGuardLink(source, join(root, 'source'))
-    age(path, 25); age(adminOf(path), 25)
+    const hours = kind.startsWith('detached ') ? 50 : 25
+    age(path, hours); age(adminOf(path), hours)
     const localRefs = () => sh(path, 'show-ref').split('\n').filter(line => !line.includes(' refs/remotes/'))
     if (kind === 'recent') age(source, 12)
     const before = snapshot(path), refs = localRefs()
@@ -1386,7 +1430,7 @@ const removal = report => report.domains['worktree-removal']
 function pushedWorktree(name = 'pushed', { owner = 'finished', path = join(home, 'atelier-worktrees', name) } = {}) {
   const realRepo = join(home, 'pushed-repo'), remote = join(root, 'remote.git')
   if (!existsSync(realRepo)) {
-    execFileSync('git', ['init', '-q', '--bare', remote]); mkdirSync(realRepo); sh(realRepo, 'init', '-q')
+    execFileSync('git', ['init', '-q', '--bare', '-b', 'main', remote]); mkdirSync(realRepo); sh(realRepo, 'init', '-q')
     file(join(realRepo, '.gitignore'), 'node_modules\n.env*\nout/\n*.egg-info/\nbin/\nobj/\ndist/\n*.tsbuildinfo\n'); file(join(realRepo, 'src/a.ts'), 'source')
     sh(realRepo, 'add', '.'); sh(realRepo, 'commit', '-qm', 'base'); sh(realRepo, 'remote', 'add', 'origin', remote)
     sh(realRepo, 'push', '-q', 'origin', 'HEAD:main'); sh(realRepo, 'fetch', '-q', 'origin')
@@ -1433,6 +1477,7 @@ it.each([
       if (target === '.ruff_cache' && !children['.gitignore']) file(join(path, target, '.gitignore'), '*\n')
     }]),
   ['Husky hook set', generatedHooks],
+  ['Next declaration', generatedDeclaration],
   ['Terraform provider and module set', generatedTerraform],
   ['Terraform lock', path => generatedTerraform(path, { lockOnly: true })]
 ])('removes a pushed worktree whose only ignored content is a marker-proven %s', async (_, setup) => {
@@ -1478,6 +1523,8 @@ it.each([['finished', 'memory'], [null, 'memory'], [null, 'coordinator-file']])(
     const partial = await runReal({ ...options, dryRun: true })
     expect(partial.incomplete).toBe(true)
     expect(removal(partial).planned).toEqual([])
+    expect(removal(await runReal({ ...options, data: join(root, 'partial-data') })).deleted).toEqual([])
+    expect(existsSync(join(path, '.git'))).toBe(true)
     expect(readFileSync(registration, 'utf8').trim()).toBe(join(stale, '.git'))
     expect(readFileSync(join(stale, 'source.txt'), 'utf8')).toBe('keep')
     renameSync(stale, stale + '-saved')
@@ -1499,7 +1546,19 @@ it.each([['finished', 'memory'], [null, 'memory'], [null, 'coordinator-file']])(
 it.each([
   ['tracked modification', ({ path }) => file(join(path, 'src/a.ts'), 'edited'), 'uncommitted-changes'],
   ['untracked file', ({ path }) => file(join(path, 'notes.md'), 'draft'), 'untracked-files'],
-  ['detached unpushed commit', ({ path }) => { sh(path, 'checkout', '-q', '--detach'); file(join(path, 'src/b.ts'), 'new'); sh(path, 'add', '.'); sh(path, 'commit', '-qm', 'local') }, 'unpushed-commits'],
+  ['detached unpushed commit', detachedCommit, 'not-merged'],
+  ['detached previous local commit', fixture => {
+    detachedCommit(fixture)
+    sh(fixture.path, 'checkout', '-q', '--detach', 'HEAD^')
+  }, 'not-merged'],
+  ['detached offline with cached main', ({ path }) => {
+    sh(path, 'checkout', '-q', '--detach')
+    return { git: unreachable }
+  }, 'remote-unverified'],
+  ['detached pushed only to topic', fixture => {
+    detachedCommit(fixture)
+    sh(fixture.path, 'push', '-q', 'origin', 'HEAD:refs/heads/topic')
+  }, 'not-merged'],
   ['stash entry', ({ path }) => { file(join(path, 'src/a.ts'), 'edited'); sh(path, 'stash', '-q') }, 'stash'],
   ...unprovenBuildCases.filter(([label]) => ['configured root with output flag', 'no emit', 'unknown builder'].includes(label)).map(([label, target, script, config]) => [label, ({ path }) => {
     for (const [name, content] of Object.entries({ 'package.json': packageScript(script), ...config })) file(join(path, name), content)
@@ -1507,6 +1566,16 @@ it.each([
     file(join(path, target, 'main.js'), 'keep unproven content')
   }, 'ignored-content']),
   ['non-cache ignored .env', ({ path }) => file(join(path, '.env.local'), 'SECRET'), 'ignored-content'],
+  ['modified Next declaration', ({ path }) => {
+    generatedDeclaration(path)
+    const name = join(path, 'next-env.d.ts')
+    file(name, readFileSync(name, 'utf8') + 'declare const local: string\n')
+  }, 'ignored-content'],
+  ['Next declaration without a verified lock', ({ path }) => generatedDeclaration(path, false), 'ignored-content'],
+  ['unproven PDF preview assets', ({ path }) => {
+    generatedDeclaration(path)
+    file(join(path, 'public/vendor/pdfjs/5.5.207/pdf.worker.min.mjs'), 'local draft')
+  }, 'ignored-content'],
   ['modified Husky hook', ({ path }) => { generatedHooks(path); file(join(path, '.husky/_/pre-commit'), 'npm test') }, 'ignored-content'],
   ['modified Husky helper', ({ path }) => { generatedHooks(path); file(join(path, '.husky/_/h'), 'npm test') }, 'ignored-content'],
   ['linked Husky hook', ({ path }) => { generatedHooks(path); symlinkSync('../pre-commit', join(path, '.husky/_/pre-push')) }, 'ignored-content'],
@@ -1540,7 +1609,7 @@ it.each([
   ['active owner', () => { owners.owned[0].state = 'active'; owners.owned[0].finishedAt = null }, 'task-active'],
   ['git lock', ({ path, realRepo }) => sh(realRepo, 'worktree', 'lock', path), 'git-locked'],
   ['detached commit created during fetch', during('fetch', 1, detachedCommit), 'changed-during-check'],
-  ['backdated detached commit created during fetch', during('fetch', 1, detachedCommit, 8 * 24), 'unpushed-commits'],
+  ['backdated detached commit created during fetch', during('fetch', 1, detachedCommit, 8 * 24), 'not-merged'],
   ['change between the proof and removal', during('status', 2, envFile, 8 * 24), 'changed-during-check'],
   ['ownership expiring during fetch', () => {
     let now = NOW
@@ -1555,7 +1624,11 @@ it.each([
   afterIdle?.(fixture)
   if (reason === 'recent-activity') age(join(fixture.path, 'src/a.ts'), 100)
   const before = snapshot(join(fixture.path, 'src'))
+  const history = sh(fixture.path, 'rev-parse', '--abbrev-ref', 'HEAD').trim() === 'HEAD' &&
+    readFileSync(join(adminOf(fixture.path), 'logs/HEAD'))
+  if (history) expect(removal(await runReal({ dryRun: true }, injected)).planned).toEqual([])
   const report = await runReal({}, injected)
+  if (history) expect(readFileSync(join(adminOf(fixture.path), 'logs/HEAD'))).toEqual(history)
   expect(removal(report).deleted).toEqual([]); expect(existsSync(join(fixture.path, '.git'))).toBe(true)
   expect(recordFor(report, fixture.path).removal ?? recordFor(report, fixture.path).reason).toBe(reason)
   expect(snapshot(join(fixture.path, 'src'))).toEqual(before)
@@ -2122,6 +2195,25 @@ function rankedTrees(count = 1) {
   return caches
 }
 
+it.each(['restart', 'changed root'])('moves past eight protected caches after %s', async kind => {
+  const caches = rankedTrees(9)
+  for (const cache of caches.slice(0, 8)) {
+    file(join(cache, '.env'), 'secret')
+    age(cache)
+  }
+  const first = await pressureRun()
+  expect(deleted(first)).toEqual([])
+  expect(domain(first).pressure.considered).toBe(8)
+  if (kind === 'changed root') {
+    unlinkSync(join(caches[0], '.env'))
+    age(caches[0])
+  }
+  const next = await pressureRun()
+  expect(deleted(next).sort()).toEqual(kind === 'restart' ? [caches[8]] : [caches[0], caches[8]])
+  for (const cache of caches.slice(kind === 'restart' ? 0 : 1, 8))
+    expect(readFileSync(join(cache, '.env'), 'utf8')).toBe('secret')
+}, 60000)
+
 it.each([
   [12 * HOUR - 1, 10, 0, 0], [12 * HOUR, 10, 1, 1], [13 * HOUR, 0, 1, 1],
   [13 * HOUR, 11, 0, 0], [DAY, 10, 1, 0], [DAY - 1, 9, 1, 1]
@@ -2345,6 +2437,39 @@ function supplyGroup(hours, mixed = false, classic = false, restricted = false) 
   idle(project)
   return { project, modules, trees, caches, sentinel, independent: join(independent, 'node_modules') }
 }
+
+it.each(['merged', 'direct active', 'dirty', 'recent', 'unpublished', 'protected', 'new owner'])(
+  'checks all siblings with overlapping windows and %s evidence', async kind => {
+    const { project, modules, trees, caches } = supplyGroup(50, false, true)
+    owners.owned = owners.owned.slice(0, 1)
+    for (const [i, dir] of modules.entries()) {
+      rmSync(caches[i], { recursive: true })
+      const remote = join(root, 'supply-' + i + '.git')
+      sh(dir, 'init', '-q', '--bare', '-b', 'main', remote)
+      sh(dir, 'remote', 'add', 'origin', remote)
+      sh(dir, 'push', '-q', 'origin', 'HEAD:main')
+    }
+    rmSync(join(trees[0], '.next'), { recursive: true })
+    const peer = trees[2]
+    if (kind === 'dirty') file(join(peer, 'src/a.py'), 'private')
+    if (kind === 'unpublished') sh(peer, 'commit', '--allow-empty', '-qm', 'private')
+    if (kind === 'protected') file(join(peer, '.next/.env'), 'secret')
+    idle(project)
+    if (kind === 'recent') age(join(peer, 'src/a.py'), 2)
+    runWindows(trees[0], modules[0], 50)
+    const runs = owners.runs
+    runs.tasks.first = { state: 'active', finishedAt: null, repositories: modules }
+    runs.tasks.second = { ...runs.tasks.first }
+    runs.windows = ['first', 'second'].map(taskId => ({ taskId, startedAt: 1, endedAt: null }))
+    const direct = { state: 'active', finishedAt: null, path: peer, taskIds: ['current'] }
+    if (kind === 'direct active') owners.owned.push(direct)
+    const report = await pressureRun(false, kind !== 'new owner' ? {} : {
+      refreshOwners: async () => ({ ...structuredClone(owners), generatedAt: NOW, owned: [...owners.owned, direct] })
+    })
+    const removed = trees.filter(path => !existsSync(path))
+    expect(removed, JSON.stringify(domain(report).worktrees)).toHaveLength(kind === 'merged' ? 1 : 0)
+    expect(removal(report).deleted.filter(item => trees.includes(item.name)).map(item => item.name)).toEqual(removed)
+  }, 60000)
 
 it.each(['active backend', 'inferred active sibling', 'worker layout', 'active last', 'active frontend', 'active co-owner', 'missing descendant', 'unicode', 'truncated history', 'unowned', 'unowned early', 'unowned nested', 'dirty last',
   'busy last', 'locked last', 'excluded', 'broken sibling', 'unresolved', 'missing alias', 'early missing alias', 'unknown registration', 'duplicate registration', 'external first', 'external last', 'failed fetch', 'group budget',
@@ -4048,14 +4173,31 @@ it.each([[null, 30], [NOW - HOUR, 1]])('preserves completion evidence %s on a re
     .toMatchObject({ qualifies: hours >= 24, idleMs: hours * HOUR })
 })
 
-it.each(['finished', 'overlap', 'active under pressure', 'active below pressure', 'active pressure disabled',
-  'active unknown volume', 'active cache only', 'active with recent completion', 'other project', 'outside', 'before', 'zero', 'future', 'absent',
+const overlappingRuns = {
+  'active under pressure': 30,
+  'active one second before 48h': 48 - 1000 / HOUR,
+  'active at 48h': 48,
+  'active with newer Git log': 50,
+  'active with newer ignored cache': 50,
+  'active with newer tracked cache': 50
+}
+it.each(['finished', 'overlap', ...Object.keys(overlappingRuns), 'active below pressure', 'active pressure disabled',
+  'active unknown volume', 'active cache only', 'active with recent completion', 'active with stale overlap', 'other project', 'outside', 'before', 'zero', 'future', 'absent',
   'disabled', 'invalid', 'declared', 'early', 'dirty', 'credentials', 'personal', 'interrupted'])(
   'applies ordinary retention with %s run evidence', async kind => {
-    const { path, realRepo } = mergedTree('sample', 30, [])
+    const hours = overlappingRuns[kind] ?? (kind === 'active with stale overlap' ? 50 : 30)
+    const { path, realRepo } = mergedTree('sample', hours, [])
     const cache = join(path, 'node_modules')
-    file(join(cache, 'pkg/index.js'))
-    age(path, 30)
+    const payload = join(cache, 'pkg/index.js')
+    file(payload)
+    if (kind === 'active with newer tracked cache') {
+      sh(path, 'add', '-f', 'node_modules/pkg/index.js')
+      pushToolInputs(path)
+    }
+    age(path, hours)
+    age(adminOf(path), hours)
+    if (kind === 'active with newer Git log') age(join(adminOf(path), 'logs/HEAD'), 30)
+    if (kind === 'active with newer tracked cache' || kind === 'active with newer ignored cache') age(payload, 30)
     if (kind !== 'declared') owners.owned = []
     const born = runWindows(path, '~/storefront', kind === 'early' ? 13 : 24)
     const { tasks, windows } = owners.runs
@@ -4063,11 +4205,11 @@ it.each(['finished', 'overlap', 'active under pressure', 'active below pressure'
     if (kind.startsWith('active') || kind === 'declared') Object.assign(tasks.first, { state: 'active', finishedAt: null })
     if (kind === 'active cache only') developmentPolicy()
     if (kind === 'active pressure disabled') file(join(data, 'artifact-retention/worktree-pressure.disabled'))
-    if (kind === 'active with recent completion') {
+    if (kind === 'active with recent completion' || kind === 'active with stale overlap') {
       tasks.recent = { ...tasks.first, state: 'finished', finishedAt: NOW - HOUR }
       windows.push({ ...windows[0], taskId: 'recent' })
     }
-    if (kind === 'overlap' || kind === 'active under pressure') {
+    if (kind === 'overlap' || kind in overlappingRuns) {
       tasks.second = { ...tasks.first, state: 'active', finishedAt: null }
       windows.push({ ...windows[0] }, { taskId: 'second', startedAt: born, endedAt: null })
     }
@@ -4086,7 +4228,7 @@ it.each(['finished', 'overlap', 'active under pressure', 'active below pressure'
     if (kind === 'dirty') { file(join(path, 'src/page.js'), 'edit'); age(path, 30) }
     const injected = {}
     if (['overlap', 'active below pressure'].includes(kind)) injected.statfs = () => volume(50)
-    if (kind === 'active under pressure') injected.statfs = () => volume(5)
+    if (kind in overlappingRuns) injected.statfs = () => volume(5)
     if (kind === 'active unknown volume') injected.statfs = () => ({ bavail: 1, bsize: 4096 })
     if (kind === 'zero' || kind === 'future') injected.adminBirth = () => kind === 'zero' ? 0n : BigInt(NOW + 1)
     if (kind === 'interrupted') injected.scan = async () => { file(marker, ''); return { openPaths: [], commands: [] } }
@@ -4104,22 +4246,26 @@ it.each(['finished', 'overlap', 'active under pressure', 'active below pressure'
     } else {
       const active = kind.startsWith('active') || kind === 'overlap'
       expect(record).toMatchObject({ owner: active ? 'active' : 'finished', ownerSource: 'run-window' })
-      if (kind === 'active under pressure' || kind === 'finished') {
+      if (kind === 'active at 48h' || kind === 'finished' || kind === 'active with stale overlap') {
         expect(record).toMatchObject({ release: 'pressure', decision: 'removed', reason: 'pressure' })
         expect(removal(report).merged.deleted).toBe(1)
         expect(existsSync(path)).toBe(false)
+      } else if (kind in overlappingRuns) {
+        expect(removal(report).deleted).toEqual([])
+        expect(existsSync(path)).toBe(true)
+        expect(existsSync(payload)).toBe(true)
       } else if (kind === 'active with recent completion') {
         expect(record.reason).toBe('recent-activity')
       } else if (active) {
         expect(record.reason).toBe('task-active')
         expect(record.release).toBeUndefined()
       }
-      if (kind === 'overlap' || kind === 'active under pressure') {
+      if (kind === 'overlap' || kind in overlappingRuns) {
         expect(record.taskIds).toEqual(['first', 'second'])
         expect(domain(report).attribution.coOwned).toBe(1)
       }
     }
-    const removable = ['finished', 'declared', 'active under pressure'].includes(kind)
+    const removable = ['finished', 'declared', 'active at 48h', 'active with stale overlap'].includes(kind)
     expect(deleted(report)).toEqual(removable ? [cache] : [])
     expect(existsSync(cache)).toBe(!removable)
     expect(existsSync(realRepo)).toBe(true)

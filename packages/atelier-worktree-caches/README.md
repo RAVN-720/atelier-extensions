@@ -76,9 +76,9 @@ curl -fsS "$ATELIER_URL/call" -H 'content-type: application/json' -H 'x-atelier-
 
 主機最多收到最近開始的兩萬筆執行紀錄。更早的任務可能跨過分界，系統會等到所有省略的執行時段結束並超過兩分鐘，才採信之後建立的目錄。若紀錄遭截斷且無法排除共同任務，會保留該目錄和同組目錄，並在該目錄記下 `incomplete-history`。
 
-- **一般回收**時，推定歸屬的目錄閒置滿 24 小時可回收通過檢查的快取。若主機允許移除整個工作目錄，還須閒置滿七天、Git 狀態乾淨，且連線確認遠端預設分支已包含該提交。
+- **一般回收**時，只推定出一個任務時，閒置滿 24 小時可回收通過檢查的快取。多個任務時段重疊時，從最後一次檔案或 Git 活動起算，滿 48 小時才可回收快取或目錄。若主機允許移除整個工作目錄，還須閒置滿七天、Git 狀態乾淨，且連線確認遠端預設分支已包含該提交。
 - **同一專案有同名工作目錄**時，如果其中一個找不到所屬任務，須等它閒置滿 48 小時、Git 乾淨、無鎖、無巢狀儲存庫且無人使用，其他成員才能進行一般回收。掃描錯誤只阻擋相關群組的一般回收，無法界定範圍時保留全部。
-- **磁碟用量達 90% 時**，從 1.7.3 起，若工作目錄沒有同組成員，也沒有任務直接登記，系統會依最後一次檔案或 Git 活動，以及推定任務中最晚的結束時間，取較晚者計算閒置時間。推定任務仍在執行時，報告保留原歸屬，並以 `release: "pressure"` 標示已改用此規則。只有 `decision` 為 `removed` 才表示目錄已移除。
+- **磁碟用量達 90% 時**，單一目錄依檔案、Git 活動與推定任務結束時間中最晚的一項計算閒置時間。若只有多個任務時間重疊，檔案與 Git 都已閒置滿 48 小時，則以實際活動為準。報告以 `release: "pressure"` 標示推定歸屬的例外。只有 `decision` 為 `removed` 才表示目錄已移除。
 - **提前移除整個目錄**須閒置滿 24 小時、無人使用、Git 乾淨，且已合併到遠端預設分支。兩次任務紀錄都確認無主的單一目錄也適用。推定或無主目錄不適用 12 小時的快取回收。限快取模式或停用提前回收時，沿用一般規則。
 
 依上方步驟預覽。實際執行後，在主機資料目錄（預設 `~/.atelier-worker/host-data`）的 `artifact-retention/worktree-caches-latest.json` 查看 `domains["worktree-caches"]`。逐筆看 `worktrees` 的 `ownerSource` 是否為 `run-window`，再看 `attribution` 的比對統計。若 `runsStatus` 為 `absent`、`invalid` 或 `disabled`，表示缺少紀錄、格式錯誤或已停用推定。這時仍按原有歸屬及無主規則處理。
@@ -118,7 +118,7 @@ To preview both passes on a worker, use the coordinator’s private `diskCleanup
 
 An incomplete ordinary sweep blocks all early cleanup. The worker checks its data volume again before and after each early target. It stops when free space rises above 10%. Both the initial coordinator snapshot and one refresh must be current and agree on the group. Directly registered tasks must be finished or canceled. A reopened registered task, a busy checkout or conflicting ownership keeps the group. Preview leaves the worktrees and retention records alone.
 
-The runner has eight inspection slots per run. Each root cache, compiler directory and checkout counts separately, including required peer inspections and rejected targets. When the queue includes a webpack directory or a checkout, the runner orders groups by oldest activity and path, rotates the starting group every 30 minutes and defers groups that cannot fit in full. A run with only the original cache types keeps the oldest-first order.
+每輪最多檢查八項。快取、編譯目錄、工作目錄與同組成員各占一個名額，查驗失敗也計入。排程先看閒置時間和路徑，有 webpack 或整個工作目錄時，每 30 分鐘輪換起點。同組名額不足就整組延後。1.7.4 起，若上次因保護規則或證據不足而保留整組，且目錄與任務紀錄未變，兩小時內會先查其他組。有空位時仍會重查。上次的結果只影響順序，每次刪除都要重新驗證。
 
 ### After 12 idle hours and before 24 hours
 
@@ -136,11 +136,13 @@ The runner can also remove one verified compiler directory at a time under `.nex
 
 ### Early checkout removal after 24 idle hours and before seven days
 
-Ordinary cleanup checks dependencies and build caches first. The runner then considers removing the checkout if it has no same-job peers, cache targets, local changes, unverified ignored files or extra directories. A preview that plans cache removal leaves the checkout for another pass. A merged checkout may contain tracked symbolic links. The runner checks the exact bytes of each link against its Git blob and never follows the link. Git removes an eligible checkout without force and keeps its branch.
+一般回收先檢查相依套件與快取。若預覽已規劃移除快取，整個工作目錄留到下輪再評估。提前移除前會逐項比對 Git 清單，包含外觀像快取的追蹤檔與符號連結本身。任何本機修改、額外目錄或未驗證的忽略檔都會阻止移除。Git 會保留分支，且不強制刪除。
 
-For both webpack and checkout removal, the repository must register the checkout directly inside its real `.worktrees` directory. Webpack cleanup requires both snapshots to link the checkout itself to a finished or canceled task. Each checkout and peer needs a local branch. The runner fetches from `origin`, checks the remote's current default branch and verifies that its history contains each exact commit. An offline remote, a feature branch alone or a squash with different ancestry leaves the target in place.
+提前回收限儲存庫直接登記在 `.worktrees` 的目錄。webpack 回收仍須有本機分支，且兩次任務紀錄都確認任務已結束。若目錄直接停在某次提交，須閒置滿 48 小時。無論提前移除或閒置滿七天，遠端預設分支都須包含該提交及本機 HEAD 歷史中的每一次提交。無法連線、僅推到功能分支或合併時壓縮了提交，都會保留目錄。復原無分支的目錄時，使用報告中的提交執行 `git worktree add --detach <目錄> <提交>`。
 
-When a run starts at 90% usage or higher and permits whole checkout removal, a lone checkout with inferred owners can qualify even while their tasks run. The runner waits 24 hours after the latest source or Git activity and any recorded task completion. A lone unowned checkout also qualifies for early removal if both snapshots contain sufficient run history to establish that no task matches. Ordinary cache cleanup for unowned checkouts keeps its 48-hour minimum.
+若同組尚在執行的任務都只靠多個重疊時段推定，所有成員須有歸屬、閒置滿 48 小時，並逐一通過遠端預設分支、檔案及程序檢查。兩次任務紀錄須一致。有任務直接登記使用任一成員時，整組保留。每組每輪最多移除一個目錄，下一輪再確認成員。
+
+Next.js 15.5.28 的 `next-env.d.ts` 與 PDF.js 5.5.207 的 197 個靜態檔案須符合已提交的相依版本與產生條件，並通過完整內容校驗。執行 `npm ci` 後，專案的 `npm run dev` 可重建這些檔案。其他版本、改過的檔案及額外內容都保留。
 
 Both ordinary and early checkout removal accept generated Husky stubs in `.husky/_` for a project declaring Husky. Edited hooks, unknown helpers and symlinks in tool output keep the checkout in place.
 
