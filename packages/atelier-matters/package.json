@@ -1,7 +1,7 @@
 {
   "name": "atelier-matters",
   "displayName": "Matters",
-  "version": "1.2.4",
+  "version": "1.2.5",
   "description": "Temporary monitored projects, notices, and matter timelines for Atelier",
   "private": true,
   "type": "commonjs",
@@ -15,7 +15,7 @@
       "matters"
     ],
     "chatInstructions": [
-      "- When this chat’s work ends waiting on an outside party, open a matter with `matter.create` so Atelier keeps checking, and name it in the reply. See docs/matters.md."
+      "- Use the first applicable tracking option. Check the original task and reuse its workflow, including a pending Deploy Watch after merge. For extra monitoring of a supported source, use a background watch on that task. Create a subtask only for an independent deliverable. Reserve `matter.create` for standalone external cases such as refunds or support requests. Name any new matter in the reply. See docs/matters.md."
     ],
     "views": [
       {

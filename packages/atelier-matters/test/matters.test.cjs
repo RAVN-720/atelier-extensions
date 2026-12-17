@@ -125,6 +125,12 @@ function create(fixture) {
   return result.accepted
 }
 
+test('chat instructions prefer existing tracking and reserve matters for standalone external cases', () => {
+  const prompt = require('../package.json').contributes.chatInstructions.join('\n')
+  assert.match(prompt, /pending Deploy Watch.*background watch.*subtask.*independent deliverable.*matter\.create.*standalone external cases/is)
+  assert.doesNotMatch(prompt, /waiting on an outside party, open a matter/i)
+})
+
 test('declares the standard feature and creates one project, folder and monitor for a durable command', t => {
   const manifest = require('../package.json')
   let registration
