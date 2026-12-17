@@ -190,3 +190,23 @@ export function linkRecordFor(issue, result, extra = {}) {
     }
   }
 }
+
+const uuid = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
+const trace = new RegExp('\\[trace\\]\\(<?https://smith\\.langchain\\.com/(o/' + uuid + '/projects/p/' + uuid + '/r/' + uuid + ')(?=[?#>)]|$)', 'gi')
+
+// Neither the signature (a recurring symptom) nor text similarity identifies an event.
+// Only links in generated reports carrying an exact organization, project and run do.
+export function evalRuns(issue) {
+  if (!/^\[online-eval\]\s/.test(issue.title) || !/^online-eval signature: sig-[a-f0-9]{12}\s*$/m.test(issue.description)
+    || issue.reportSource || !issue.team || !issue.assigneeId || !issue.uuid || !issue.id) return new Set()
+  return new Set([...issue.description.matchAll(trace)].map(match => match[1].toLowerCase()))
+}
+
+export function sameScope(left, right) {
+  if (left.team !== right.team || left.project !== right.project || left.assigneeId !== right.assigneeId) return false
+  const workspace = issue => {
+    const match = /^https:\/\/linear\.app\/([\w-]+)\/issue\/([\w-]+)(?:\/|$)/.exec(issue.url)
+    return match && match[2] === issue.id ? match[1] : null
+  }
+  return workspace(left) && workspace(left) === workspace(right)
+}

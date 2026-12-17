@@ -33,14 +33,14 @@
 import { appendFileSync, mkdirSync, readFileSync } from 'node:fs'
 import { dirname, resolve, join } from 'node:path'
 import { homedir } from 'node:os'
-import { attachEvalEvidence, evalRuns, findEvalOwner } from './lib/linear-eval-delivery.mjs'
-import { beginImportAttempt, finishImportAttempt } from './lib/linear-import-attempts.mjs'
+import { attachEvalEvidence, beginImportAttempt, findEvalOwner, finishImportAttempt } from './lib/linear-import-attempts.mjs'
 import { fetchLinearDependencies, syncLinearDependencies, validateDependencySnapshot } from './lib/linear-dependencies.mjs'
 import { dataDir, linearSettings } from './lib/identity.mjs'
 import { callDaemon as call, linearGraphql as linear } from './lib/io.mjs'
 import {
   buildRoutingMessage,
   checkRoutingGuard,
+  evalRuns,
   linkRecordFor,
   LINEAR_SOURCE,
   resolveAssignee,
