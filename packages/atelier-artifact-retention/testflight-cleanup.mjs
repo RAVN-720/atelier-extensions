@@ -2,7 +2,7 @@ import { lstatSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'nod
 import { basename, join } from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { isDeepStrictEqual } from 'node:util'
-import { inspectTestflightSource } from './lib/testflight-source.mjs'
+import { inspectTestflightSource, isFinalTestflightState } from './lib/testflight-source.mjs'
 
 // Treat ASAR files as files when the publisher uses Electron as Node.
 process.noAsar = true
@@ -46,8 +46,7 @@ export function cleanupTestflight(root, { now = Date.now(), processes = execFile
       if (!stat.isDirectory() || !lstatSync(join(dir, 'release.json')).isFile()) continue
       const record = readFileSync(join(dir, 'release.json'), 'utf8')
       const state = JSON.parse(record)
-      if (!['uploaded', 'failed'].includes(state.status)) continue
-      if (state.status === 'failed' && (!state.step || typeof state.step !== 'string' || state.step === 'upload')) continue
+      if (!isFinalTestflightState(state)) continue
       const at = Date.parse(state.finishedAt || state.startedAt)
       if (!Number.isFinite(at) || at > now || processes.includes(dir)) continue
       runs.push({ dir, state, at, dev: stat.dev, ino: stat.ino, record, source: inspectTestflightSource(dir) })

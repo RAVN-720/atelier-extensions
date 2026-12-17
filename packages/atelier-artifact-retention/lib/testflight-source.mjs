@@ -3,6 +3,16 @@ import { join } from 'node:path'
 
 export const testflightSourceNames = Object.freeze(['source.noindex', 'source'])
 
+// Match the publisher's recorded step names exactly. New or malformed
+// failures must not qualify for either pre-upload expiry window.
+const beforeUpload = new Set([
+  'source', 'root-dependencies', 'sqlite-abi', 'mobile-dependencies',
+  'typecheck', 'tests', 'mobile-sync', 'archive', 'verify-signature'
+])
+export function isFinalTestflightState(state) {
+  return state?.status === 'uploaded' || (state?.status === 'failed' && beforeUpload.has(state.step))
+}
+
 // Both spellings are owned, but a single build must never have both.
 // lstat distinguishes a dangling link (unsafe) from an absent directory.
 export function inspectTestflightSource(root) {

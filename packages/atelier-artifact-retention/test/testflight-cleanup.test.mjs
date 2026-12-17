@@ -38,11 +38,14 @@ test('cleans each eligible install once and preserves records, active runs and t
     [make(++n, format, 'failed', 7), true, false],
     [make(++n, format, 'failed', 6), false, true],
     [make(++n, format, 'running', 20), false, true],
-    [make(++n, format, 'failed', 20, 'upload'), false, true],
+    ...['upload', 'unknown-step', '   '].map(step => [make(++n, format, 'failed', 20, step), false, true]),
     [make(++n, format, 'upload-unconfirmed', 20, 'upload'), false, true],
     [make(++n, format, 'unknown', 20), false, true],
     [make(++n, format, 'uploaded', 20), false, true, 'busy']
   ])
+  for (const step of ['source', 'root-dependencies', 'sqlite-abi', 'mobile-dependencies', 'typecheck', 'mobile-sync', 'archive', 'verify-signature']) {
+    rows.push([make(++n, formats[n % 2], 'failed', 7, step), true, false])
+  }
   for (let i = 0; i < 3; i++) rows.push([make(++n, formats[i % 2], 'uploaded', i + 1), true, true])
   const processes = rows.filter(row => row[3] === 'busy').map(([run]) => run.source).join('\n')
   cleanupTestflight(root, { now, processes })

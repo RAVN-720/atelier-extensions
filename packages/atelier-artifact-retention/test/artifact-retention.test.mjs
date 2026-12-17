@@ -136,8 +136,10 @@ it.each(['', podPairStatus])('plans the exact TestFlight keep set and preserves 
   latest(protectedRoots.find(entry => entry.guard === 'latest'), { status: 'running' })
   const expired = build(23, { status: 'failed', step: 'archive', finishedAt: new Date(NOW - 3 * DAY).toISOString() })
   const failedRecent = build(24, { status: 'failed', step: 'archive', finishedAt: new Date(NOW - DAY).toISOString() })
+  const unknownFailures = formats.flatMap((format, i) => ['unknown-step', '   '].map((step, j) =>
+    build(30 + i * 2 + j, { status: 'failed', step, finishedAt: timestamp(10 * DAY) }, { format })))
   const malformed = build(25, null), recent = build(26, { status: 'uploaded' })
-  for (const entry of [...uploaded, ...nonFinal, ...protectedRoots, expired, failedRecent, malformed, recent]) {
+  for (const entry of [...uploaded, ...nonFinal, ...protectedRoots, ...unknownFailures, expired, failedRecent, malformed, recent]) {
     const pointer = join(entry.source, '.git'), metadata = admin(entry.name, pointer)
     writeFileSync(pointer, `gitdir: ${metadata}`)
   }
@@ -153,8 +155,9 @@ it.each(['', podPairStatus])('plans the exact TestFlight keep set and preserves 
   const dry = await prune(['testflight'], { dryRun: true })
   const report = await prune(['testflight'])
   expect(dry.domains.testflight.planned.sort()).toEqual(deleted(report, 'testflight'))
-  expect(kept(report, 'testflight')).toEqual([...uploaded.slice(3), ...nonFinal.filter(entry => entry.keep), ...protectedRoots, failedRecent, malformed, recent].map(e => e.name).sort())
+  expect(kept(report, 'testflight')).toEqual([...uploaded.slice(3), ...nonFinal.filter(entry => entry.keep), ...protectedRoots, ...unknownFailures, failedRecent, malformed, recent].map(e => e.name).sort())
   expect(deleted(report, 'testflight')).toEqual([...uploaded.slice(0, 3), ...nonFinal.filter(entry => !entry.keep), expired].map(e => e.name).sort())
+  for (const entry of unknownFailures) expect(existsSync(join(entry.source, '.git'))).toBe(true)
   for (const [name, value] of files) expect(readFileSync(join(data, 'testflight', name), 'utf8')).toBe(value)
   const again = await prune(['testflight'])
   expect(deleted(again, 'testflight')).toEqual([])
@@ -522,9 +525,35 @@ it.each(formats)('protects conflicting or unverifiable %s worktrees while still 
   expect(readFileSync(join(external, 'code'), 'utf8')).toBe('safe')
 })
 
-it.each(formats.flatMap(format => ['directory', 'pointer', 'second', 'locked', 'release-lock'].map(change => [format, change])))('rechecks %s after the last async scan changes %s', async (format, change) => {
-  const entry = candidate('testflight', format)
+// Exercise the real index, stored outside the build tree. No global Git
+// identity, signing key, hook or network access is needed.
+function trackedCandidate(format) {
+  const entry = build(1, undefined, { format })
+  latest(Array.from({ length: 5 }, (_, i) => build(i + 2)).at(-1))
+  const git = (cwd, ...args) => execFileSync('git', ['-C', cwd, '-c', 'core.hooksPath=/dev/null', ...args], {
+    encoding: 'utf8', env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' }
+  })
+  git(repo, 'init', '-q')
+  writeFileSync(join(repo, '.gitignore'), 'ignored.bin\n')
+  for (const name of ['a file', 'b file', 'c file']) writeFileSync(join(repo, name), name)
+  git(repo, 'add', '.gitignore', 'a file', 'b file', 'c file')
+  git(repo, '-c', 'user.name=Example', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'fixture')
+  git(repo, 'worktree', 'add', '-q', '--detach', entry.source, 'HEAD')
+  const meta = git(entry.source, 'rev-parse', '--absolute-git-dir').trim()
+  writeFileSync(join(entry.source, 'ignored.bin'), 'private')
+  old(entry.path)
+  old(meta)
+  delete deps.worktreeStatus
+  return { ...entry, meta, git: (...args) => git(entry.source, ...args) }
+}
+
+it.each(formats.flatMap(format => ['directory', 'pointer', 'second', 'locked', 'index-lock', 'release-lock', 'stage-ignored'].map(change => [format, change])))('rechecks %s after the last async scan changes %s', async (format, change) => {
+  const entry = change === 'stage-ignored' ? trackedCandidate(format) : candidate('testflight', format)
   deps.scan.mockResolvedValueOnce({ commands: [], openPaths: [] }).mockImplementationOnce(async () => {
+    if (change === 'stage-ignored') {
+      entry.git('add', '-f', 'ignored.bin')
+      return { commands: [], openPaths: [] }
+    }
     if (change === 'directory') {
       renameSync(entry.source, join(root, 'retired'))
       mkdirSync(entry.source)
@@ -533,6 +562,7 @@ it.each(formats.flatMap(format => ['directory', 'pointer', 'second', 'locked', '
     }
     if (change === 'pointer') writeFileSync(join(entry.meta, 'gitdir'), join(root, 'external/.git'))
     if (change === 'second') mkdirSync(join(entry.path, formats.find(name => name !== format)))
+    if (change === 'index-lock') writeFileSync(join(entry.meta, 'index.lock'), 'busy')
     if (change === 'locked') writeFileSync(join(entry.meta, 'locked'), 'busy')
     if (change === 'release-lock') writeFileSync(join(data, 'testflight/release.lock'), 'busy')
     old(entry.path)
@@ -543,22 +573,49 @@ it.each(formats.flatMap(format => ['directory', 'pointer', 'second', 'locked', '
   expect(deleted(report, 'testflight')).not.toContain(entry.name)
   expect(existsSync(entry.path)).toBe(true)
   expect(existsSync(entry.meta)).toBe(true)
+  if (change === 'stage-ignored') {
+    expect(readFileSync(join(entry.source, 'ignored.bin'), 'utf8')).toBe('private')
+    expect(entry.git('show', ':ignored.bin')).toBe('private')
+  }
   if (change === 'directory') expect(readFileSync(join(entry.source, 'edits'), 'utf8')).toBe('keep')
 })
 
-it.each(formats)('retries partial %s cleanup before removing its Git registration', async format => {
-  const entry = candidate('testflight', format)
+it.each(formats)('retries only its own partial %s deletion before removing its Git registration', async format => {
+  const entry = trackedCandidate(format)
+  const tracked = ['a file', 'b file', 'c file'].map(name => join(entry.source, name))
+  let removed, remaining
   const report = await prune(['testflight'], {}, { unlink(path) {
-    if (path === entry.file) throw new Error('denied')
+    if (tracked.includes(path)) {
+      if (removed) { remaining = path; throw new Error('denied') }
+      removed = path
+    }
     unlinkSync(path)
   } })
   expect(report.domains.testflight.failed).toMatchObject([{ name: entry.name }])
+  expect(tracked).toContain(removed)
+  expect(existsSync(removed)).toBe(false)
+  expect(existsSync(remaining)).toBe(true)
   expect(existsSync(entry.meta)).toBe(true)
   expect(existsSync(join(entry.source, '.git'))).toBe(true)
   expect(existsSync(join(entry.path, 'release.json'))).toBe(true)
   old(entry.path)
+  old(entry.meta)
+  const original = readFileSync(remaining)
+  for (const change of ['edit', 'delete']) {
+    if (change === 'edit') writeFileSync(remaining, 'human')
+    else unlinkSync(remaining)
+    old(entry.path)
+    expect(deleted(await prune(['testflight']), 'testflight')).toEqual([])
+    expect(existsSync(entry.meta)).toBe(true)
+    if (change === 'edit') expect(readFileSync(remaining, 'utf8')).toBe('human')
+    else expect(existsSync(remaining)).toBe(false)
+  }
+  writeFileSync(remaining, original)
+  old(entry.path)
+  expect((await prune(['testflight'], { dryRun: true })).domains.testflight.planned).toEqual([entry.name])
   const again = await prune(['testflight'])
-  expect(deleted(again, 'testflight')).toContain(entry.name)
+  expect(deleted(again, 'testflight')).toEqual([entry.name])
+  expect(existsSync(entry.path)).toBe(false)
   expect(existsSync(entry.meta)).toBe(false)
 })
 
