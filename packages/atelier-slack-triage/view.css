@@ -67,3 +67,13 @@ footer{border-top:1px solid var(--hairline);padding-top:14px}
   header small.line{order:2;width:100%}
   .workspace{gap:10px}
 }
+[data-part=slack-workspaces]{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));flex:none;gap:4px;padding:4px;background:var(--plate);box-shadow:var(--rim);border-radius:var(--r-control)}
+[data-part=slack-workspaces] button{display:flex;flex-direction:column;align-items:flex-start;min-height:48px;gap:2px;padding:6px 12px;white-space:normal;text-align:start;overflow-wrap:anywhere;border-radius:var(--r-control)}
+[data-part=slack-workspaces] button>*{max-width:100%}
+[data-part=slack-workspaces] [aria-pressed=true]{background:var(--surface);box-shadow:var(--shadow-card);color:var(--accent)}
+@media(max-width:800px){
+  [data-part=slack-workspaces] button{padding:6px 8px}
+  [data-part=slack-workspaces] small{font-size:var(--text-xs)}
+  .settings .btn,.tabs button,header .btn{min-height:44px}
+  .settings input:not([type=checkbox]),.settings select{min-height:48px;font-size:var(--text-lg)}
+}

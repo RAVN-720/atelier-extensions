@@ -79,6 +79,7 @@ test('replay, restart, follow-up and status without new work', async () => {
   await f.tick()
   assert.equal(f.writes.length, 2)
   assert.equal(f.drafts.length, 1)
+  assert.equal(f.drafts[0].proposalTarget, f.read().find(x=>x.kind==='progress').url)
   f.intake.status = () => ({ status: 'done' })
   await f.tick()
   await f.tick()

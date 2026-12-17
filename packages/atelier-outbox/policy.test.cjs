@@ -18,21 +18,21 @@ const proposal = n => ({
   service:'Slack',key:'slack-dm-'+n.toString(16).padStart(64,'0'),target:source(n),recipient:'Sample',title:'Note',
   category:'availability',risk:'low',body:replies.availability[0]
 })
-function fixture(t) {
+function fixture(t,dispatch) {
   const db = new DatabaseSync(':memory:')
   t.after(()=>db.close())
   let at = start
   const attempts=[]
-  const open=()=>createQueue({db,now:()=>at,dispatch:async item=>{attempts.push(item);return {pending:true}}})
+  const open=()=>createQueue({db,now:()=>at,dispatch:async (item,claim)=>{attempts.push(item);if (dispatch) return dispatch(item,claim);claim();return {receipt:'mock'}}})
   const queue=open()
   const propose=(n,fields={},parent=origin)=>{
     const data={...proposal(n),...fields}
     const intakeProposal={packageId:'atelier-slack-triage',key:data.key,target:data.target}
-    return queue.propose({...parent,intakeProposal},data)
+    return queue.propose({...parent,intakeProposal},data,'bound')
   }
   const rule=()=>queue.list().learning.find(r=>r.workspace===scope.workspace && r.projectId===scope.projectId)
   const enable=(enabled=true)=>queue.learning({...scope,enabled})
-  const send=(...items)=>queue.decide({action:'send',items})
+  const send=(...items)=>queue.decide({action:'send',items:items.map(x=>({...x,connectionId:'bound'}))})
   const train=(category='availability')=>{
     const drafts=[1,2,3].map(n=>propose(n,{category,body:replies[category][n%2]}))
     enable()
@@ -72,9 +72,10 @@ for (const category of Object.keys(replies)) test('opt-in and three distinct app
   assert.equal(attempts.length,5)
   const delivery=attempts.at(-1)
   assert.equal(delivery.automatic,true)
-  assert.equal(open().claim(origin,delivery).body,next.body)
+  assert.equal(delivery.body,next.body)
+  assert.equal(delivery.token,null)
   assert.throws(()=>queue.claim(origin,delivery))
-  queue.report(origin,{...delivery,receipt:'example-delivery'})
+  assert.throws(()=>queue.report(origin,{...delivery,receipt:'example-delivery'}))
   assert.equal(draft(5).state,'sent')
   assert.equal(draft(6).automatic,true)
 })
@@ -90,9 +91,7 @@ test('a different project, workspace, category or non-DM never inherits a rule',
     source(10)+'?redirect=example',source(11)+'#test',source(12).replace('.com','.com.example.org'),
     source(13).replace('blue-notes','name@blue-notes'),source(14)+'?thread_ts=1700000000.000001&cid=D7654321'
   ].entries()) {
-    const row=propose(7+i,{target})
-    assert.equal(row.eligible,false)
-    assert.equal(row.automatic,false)
+    assert.throws(()=>propose(7+i,{target}))
   }
   assert.equal(propose(16,{category:'other'}).automatic,false)
   assert.equal(propose(17,{category:undefined,risk:undefined}).automatic,false)
@@ -102,10 +101,10 @@ test('a different project, workspace, category or non-DM never inherits a rule',
 
 for (const [reason,fields] of Object.entries({
   changed:{body:replies.availability[0]+' '}, decision:{body:'I approve'},review:{risk:'review'},missing:{risk:undefined},
-  attachment:{attachments:[{name:'x.txt',mimeType:'text/plain',dataBase64:'eA=='}]},
+
   sensitive:{context:'health data'},permission:{title:'leave approval'},commitment:{context:'commitment'},
   ambiguity:{context:'Are you available?'},private:{title:'請假申請'},
-  manual:{key:'manual-note'},malformed:{key:'slack-dm-'+'Z'.repeat(64)},
+  reviewKey:{key:'slack-review-'+'a'.repeat(64)},
   expired:{target:source(-3600000000)},future:{target:source(60000001)}
 })) test(reason+' requires manual approval and cancels a queued automatic reply of that category',t=>{
   const {train,queue,propose,rule,send}=fixture(t)
@@ -148,40 +147,47 @@ test('cancellation, editing and manual scheduling never train, even after restor
   send(queue.save({...edited,body:proposal(6).body}))
   assert.deepEqual(rule().streaks,zero)
   send(propose(7))
-  queue.decide({action:'schedule',sendAt:start+1000,items:[propose(8)]})
+  queue.decide({action:'schedule',sendAt:start+1000,items:[{...propose(8),connectionId:'bound'}]})
   assert.deepEqual(rule().streaks,zero)
 })
 
-test('disabling invalidates an unclaimed handoff, preserving manual dispatches and requiring fresh samples',async t=>{
-  const {train,queue,propose,rule,enable,advance,attempts}=fixture(t)
+test('disabling invalidates a direct DM before the write and requires fresh samples',async t=>{
+  let disable
+  const {train,queue,propose,rule,enable,advance,attempts}=fixture(t,async (item,claim)=>{
+    if (item.automatic) disable()
+    claim()
+    return {receipt:'mock'}
+  })
   train()
   const row=propose(4)
+  const next=propose(5)
+  disable=()=>enable(false)
   advance(60000)
   await queue.tick()
   assert.equal(attempts.length,4)
-  const next=propose(5)
-  enable(false)
   assert.deepEqual(rule(),{...scope,enabled:false,streaks:zero})
   assert.equal(queue.status(origin,row).state,'pending')
   assert.equal(queue.status(origin,next).state,'pending')
   assert.throws(()=>queue.claim(origin,attempts.at(-1)))
-  assert.equal(queue.claim(origin,attempts[0]).automatic,false)
   enable()
   assert.equal(propose(6).state,'pending')
 })
 
-test('a blocked delivery resets learning and stops outstanding automatic handoffs',async t=>{
-  const {train,queue,propose,rule,advance,attempts}=fixture(t)
+test('a blocked delivery resets learning and stops outstanding automatic deliveries',async t=>{
+  const {train,queue,propose,rule,advance,attempts}=fixture(t,async (item,claim)=>{
+    if (item.automatic) throw Error('Already answered')
+    claim()
+    return {receipt:'mock'}
+  })
   train()
   const row=propose(4)
+  const next=propose(5)
   advance(60000)
   await queue.tick()
-  const first=attempts[0]
-  queue.claim(origin,first)
-  queue.report(origin,{...first,reason:'Already answered'})
   assert.deepEqual(rule().streaks,zero)
-  assert.equal(queue.status(origin,row).state,'pending')
-  assert.throws(()=>queue.claim(origin,attempts.at(-1)))
+  assert.equal(queue.status(origin,row).state,'attention')
+  assert.equal(queue.status(origin,next).state,'pending')
+  assert.equal(attempts.length,4)
 })
 
 test('manual-only proposals from before migration are indexed, never upgraded to an auto send',t=>{
@@ -207,21 +213,13 @@ test('a changed automatic body cannot be dispatched or claimed', async t=>{
   assert.deepEqual(rule().streaks,zero)
 })
 
-test('late wake errors do not interrupt a new manual approval after opt-out', async t=>{
-  const {train,queue,advance,attempts,enable,send,propose}=fixture(t)
-  train()
-  const next=propose(4)
-  advance(60000)
-  await queue.tick()
-  const stale=attempts.at(-1)
-  enable(false)
-  const pending=queue.status(origin,next)
-  assert.equal(pending.eligible,false)
-  send(pending)
-  await queue.tick()
-  queue.interrupted(stale.id, stale.token)
-  assert.equal(attempts.length,5)
-  assert.equal(queue.claim(origin,attempts.at(-1)).automatic,false)
+test('DM drafts cannot opt into agent delivery or attach files', t=>{
+  const {propose,queue}=fixture(t)
+  assert.throws(()=>propose(1,{attachments:[{name:'x.txt',mimeType:'text/plain',dataBase64:'eA=='}]}))
+  const row=propose(2)
+  assert.equal(row.mode,'direct')
+  assert.throws(()=>queue.save({...row,attachments:[{name:'x.txt',mimeType:'text/plain',dataBase64:'eA=='}]}))
+  assert.throws(()=>propose(3,{key:'manual-key'}))
 })
 
 test('the age limit is rechecked before learning, waking and claiming a DM', async t=>{
@@ -245,33 +243,47 @@ test('the age limit is rechecked before learning, waking and claiming a DM', asy
   assert.equal(attempts.length,4)
 })
 
-test('a delayed automatic wake cannot claim stale content, even within the normal claim window', async t=>{
-  const {queue,train,propose,rule,advance,attempts}=fixture(t)
+test('a delayed automatic write cannot claim stale content', async t=>{
+  let delay
+  const {queue,train,propose,rule,advance}=fixture(t,async (item,claim)=>{
+    if (item.automatic) delay()
+    claim()
+    return {receipt:'mock'}
+  })
+  delay=()=>advance(3480001)
   train()
   const next=propose(4)
   advance(60000)
   await queue.tick()
-  advance(3480001)
-  assert.throws(()=>queue.claim(origin,attempts.at(-1)))
   assert.equal(queue.status(origin,next).state,'attention')
   assert.deepEqual(rule().streaks,zero)
 })
 
-test('only a host-attested intake source can enroll; payload and stale keys cannot grant authority', t=>{
-  const {queue,train,rule,send}=fixture(t)
+test('payload and stale keys cannot grant authority or change the bound service or target', t=>{
+  const {queue,train,send}=fixture(t)
   train()
   for (const [i,change] of [null,{packageId:'other-kit'},{key:'different'},{target:source(100)}].entries()) {
     const data=proposal(10+i)
     const proof={packageId:'atelier-slack-triage',key:data.key,target:data.target}
     const parent=change ? {...origin,intakeProposal:{...proof,...change}} : origin
-    const row=queue.propose(parent,{...data,intakeProposal:proof,automatic:true,eligible:true})
+    const forged={...data,intakeProposal:proof,automatic:true,eligible:true}
+    if (change) {
+      assert.throws(()=>queue.propose(parent,forged))
+      continue
+    }
+    const row=queue.propose(parent,forged)
     assert.equal(row.eligible,false)
-    assert.equal(row.state,'pending')
-    assert.equal(row.automatic,false)
     assert.equal(row.intakeProposal,undefined)
+    assert.throws(()=>send(row))
     assert.deepEqual(queue.propose({...origin,intakeProposal:proof},data),row)
-    send(row)
-    assert.deepEqual(rule().streaks,zero)
+  }
+  const dm=proposal(100)
+  const channel={...dm,key:'slack-reply-'+ 'b'.repeat(64),target:dm.target.replace('/D','/C')}
+  for (const input of [dm,{...dm,key:'slack-review-'+'a'.repeat(64)},channel]) {
+    const parent={...origin,intakeProposal:{packageId:'atelier-slack-triage',key:input.key,target:input.target}}
+    assert.throws(()=>queue.propose(parent,{...input,service:'Other'}))
+    assert.throws(()=>queue.propose(parent,{...input,key:'different'}))
+    assert.throws(()=>queue.propose(parent,{...input,target:input===channel?dm.target:channel.target}))
   }
 })
 

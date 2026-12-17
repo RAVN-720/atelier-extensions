@@ -2,6 +2,7 @@
 
 const { createHash, randomUUID, randomBytes } = require('node:crypto')
 
+const { isDM, verified } = require('./slack-dm.cjs')
 const { createPolicy, knownCategory } = require('./policy.cjs')
 
 const MiB = 1024 * 1024
@@ -76,9 +77,11 @@ function createQueue({ db, now = Date.now, dispatch, validate }) {
     return row
   }
   function item(row) {
-    const { project, projectId, task, taskId } = JSON.parse(row.origin)
+    const { project, projectId, task, taskId, intakeProposal } = JSON.parse(row.origin)
+    const draft = JSON.parse(row.payload)
+    if (isDM(draft,intakeProposal)) draft.mode = 'direct'
     return {
-      id: row.id, project, projectId, task, taskId, ...JSON.parse(row.payload), ...policy.describe(row),
+      id: row.id, project, projectId, task, taskId, ...draft, ...policy.describe(row),
       revision: row.revision, state: row.state, createdAt: row.created_at,
       sendAt: row.due, reason: row.reason, receipt: row.receipt
     }
@@ -97,7 +100,9 @@ function createQueue({ db, now = Date.now, dispatch, validate }) {
   function payloadFor(id, draft, files) {
     const attachments = files.map(({ id, name, mimeType, size }) => ({ id, name, mimeType, size }))
     const value = { ...draft, attachments }
-    if (value.mode === 'direct') {
+    if (isDM(value)) {
+      check(!files.length, 'Slack 私訊僅支援文字。')
+    } else if (value.mode === 'direct') {
       check(!files.length, '直接送出僅支援文字。')
       validate(value)
     }
@@ -105,7 +110,7 @@ function createQueue({ db, now = Date.now, dispatch, validate }) {
     for (const f of files) db.prepare('INSERT INTO outbox_files VALUES(?,?,?)').run(id, f.id, f.data)
     return JSON.stringify(value)
   }
-  function propose(origin, input) {
+  function propose(origin, input, connectionId) {
     const source = {
       projectId: text(origin.projectId), project: text(origin.project), taskId: text(origin.taskId),
       task: text(origin.task, 4000), conversationId: origin.conversationId ?? null, recordId: origin.recordId ?? null
@@ -122,12 +127,14 @@ function createQueue({ db, now = Date.now, dispatch, validate }) {
       draft.category = knownCategory(input.category)
       draft.risk = input.risk === 'low' ? 'low' : 'review'
     }
-    // Only the host can attest that an intake turn requested this exact reply.
-    // Older hosts and ordinary chats can still submit drafts for personal review.
-    if (draft.service === 'Slack' && origin.intakeProposal) {
-      const {packageId,key:proposalKey,target} = origin.intakeProposal
-      if (packageId === 'atelier-slack-triage' && proposalKey === key && target === draft.target)
-        source.intakeProposal = {packageId,key,target}
+    // No changing service, key or destination in a DM intake turn. Only
+    // authenticated host metadata is stored, never fields supplied by the agent.
+    const proof = origin.intakeProposal
+    if (proof?.packageId === 'atelier-slack-triage')
+      check(draft.service === 'Slack' && proof.key === key && proof.target === draft.target, '請使用原 Slack 來源。')
+    if (isDM(draft,proof) && proof) {
+      check(verified(draft,proof,key), '請使用原 Slack 私訊的工作區、連結和識別碼。')
+      source.intakeProposal = {packageId:proof.packageId,key,target:proof.target}
     }
     const files = readFiles(input.attachments ?? [])
     const fingerprint = hash(JSON.stringify([draft, files.map(f => [f.name, f.mimeType, hash(f.data)])]))
@@ -145,7 +152,7 @@ function createQueue({ db, now = Date.now, dispatch, validate }) {
         (id,project_id,task_id,proposal_key,fingerprint,origin,payload,revision,state,created_at)
         VALUES(?,?,?,?,?,?,?,1,'pending',?)`).run(id, source.projectId, source.taskId, key,
         fingerprint, JSON.stringify(source), payload, created)
-      policy.register(id, source.projectId, JSON.parse(payload), key, created, source.intakeProposal)
+      policy.register(id, source.projectId, JSON.parse(payload), key, created, source.intakeProposal, connectionId)
       return item(get(id))
     })
   }
@@ -173,15 +180,21 @@ function createQueue({ db, now = Date.now, dispatch, validate }) {
       const at = now()
       const due = action === 'schedule' ? sendAt : action === 'send' ? at : null
       if (action === 'schedule') check(Number.isSafeInteger(due) && due > at && due <= 8640000000000000, '請選擇未來的時間。')
-      const seen = new Set()
+      const seen = new Set(), domains = new Set()
       const rows = items.map(ref => {
         const row = editable(ref, action === 'cancel' ? ['scheduled'] : ['pending', 'scheduled'])
         check(!seen.has(row.id))
         seen.add(row.id)
-        if (due !== null) text(item(row).body, 32000)
+        const value = item(row)
+        if (due !== null) text(value.body, 32000)
+        if (due !== null && /slack/i.test(value.service)) {
+          domains.add(value.workspace || value.target.match(/^https:\/\/([a-z0-9-]+\.slack\.com)\//)?.[1] || 'unknown')
+          check(domains.size === 1, '請分開核准不同 Slack 工作區的訊息。')
+        }
         let connection = null
-        if (due !== null && item(row).mode === 'direct') {
-          validate(item(row))
+        if (due !== null && value.mode === 'direct') {
+          if (isDM(value)) check(verified(value,JSON.parse(row.origin).intakeProposal,row.proposal_key), '無法核對原 Slack 私訊。')
+          else validate(value)
           connection = text(ref.connectionId)
           check(!row.connection_id || connection === row.connection_id, '服務連線已變更，請取消原排程再確認。')
         }
@@ -200,6 +213,7 @@ function createQueue({ db, now = Date.now, dispatch, validate }) {
   }
   function authorized(origin, {id, token}) {
     const row = scoped(origin, id)
+    check(!isDM(item(row),JSON.parse(row.origin).intakeProposal), 'Slack 私訊不可由 Agent 領取。')
     check(row.token_hash && row.token_hash === hash(text(token)), '無效的發送授權。')
     return row
   }
@@ -231,8 +245,21 @@ function createQueue({ db, now = Date.now, dispatch, validate }) {
     })
   }
 
-  function interrupt(id, reason, token) {
+  function claimDM(row) {
     transact(() => {
+      const active = get(row.id)
+      check(active.revision === row.revision && active.state === 'sending' && !active.claimed &&
+        active.connection_id && active.connection_id === row.connection_id && active.payload === row.payload &&
+        active.origin === row.origin && policy.authorized(active))
+      check(!db.prepare(`SELECT 1 FROM outbox_dm d JOIN outbox_items i ON d.id=i.id
+        WHERE d.source=(SELECT source FROM outbox_dm WHERE id=?) AND (i.claimed IS NOT NULL OR i.state='sent')`).get(row.id))
+      db.prepare('UPDATE outbox_items SET claimed=? WHERE id=?').run(now(),row.id)
+    })
+  }
+
+  function interrupt(id, reason, token, revision) {
+    transact(() => {
+      if (revision !== undefined && get(id).revision !== revision) return
       if (token && get(id).token_hash !== hash(token)) return
       const result = db.prepare("UPDATE outbox_items SET state='attention',revision=revision+1,reason=? WHERE id=? AND state='sending'").run(reason,id)
       if (result.changes) policy.failure(id)
@@ -254,7 +281,7 @@ function createQueue({ db, now = Date.now, dispatch, validate }) {
       const token = item(row).mode === 'agent' ? randomBytes(32).toString('hex') : null
       db.prepare("UPDATE outbox_items SET state='sending',revision=revision+1,attempted=?,token_hash=? WHERE id=?")
         .run(at, token ? hash(token) : null, row.id)
-      return { id: row.id, token }
+      return { id: row.id, token, revision:row.revision+1 }
     })
   }
   async function tick() {
@@ -262,18 +289,23 @@ function createQueue({ db, now = Date.now, dispatch, validate }) {
     for (let i = 0; i < 20; i++) {
       const attempt = take()
       if (!attempt) break
-      const { id, token } = attempt
+      const { id, token, revision } = attempt
       try {
         const row = get(id)
         check(policy.authorized(row), '自動核准已失效。')
         const value = attached(row)
-        if (!token) validate(value)
-        const result = await dispatch({ ...value, token, connectionId: row.connection_id, origin: JSON.parse(row.origin) })
+        const origin = JSON.parse(row.origin)
+        const dm = isDM(value,origin.intakeProposal)
+        if (dm) check(verified(value,origin.intakeProposal,row.proposal_key) && row.connection_id && !token)
+        else if (!token) validate(value)
+        const result = await dispatch({ ...value, token, connectionId: row.connection_id, origin },
+          dm ? () => claimDM(row) : undefined)
+        if (dm) check(get(id).claimed !== null)
         if (token) check(result?.pending === true)
         else finish(id, text(result?.receipt, 4000), '')
       } catch {
         // Never expose transport exceptions (which may contain credentials).
-        interrupt(id, '無法確認送達，請先查看原討論串。', token)
+        interrupt(id, '無法確認送達，請先查看原討論串。', token, revision)
       }
     }
   }
@@ -282,6 +314,7 @@ function createQueue({ db, now = Date.now, dispatch, validate }) {
     interrupted(id, token) {
       interrupt(id, '無法確認原任務的執行結果，請先查看原討論串。', token)
     },
+    proof: id => JSON.parse(get(id).origin).intakeProposal,
     learning: input => transact(() => policy.learning(input)),
     list: () => ({ learning: policy.list(), items: policy.items().map(item) }),
     status: (origin, { id }) => item(scoped(origin, id))

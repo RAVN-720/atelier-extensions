@@ -15,7 +15,7 @@ const modes = { project: '依專案', task: '依任務', none: '不分組' }
 const failure = error => error?.message || '目前無法完成操作，請再試一次。'
 const stamp = row => ({ id: row.id, revision: row.revision })
 const matches = (a,b) => a.id === b.id && a.revision === b.revision
-const route = r => r.mode === 'agent' ? 'Agent 代送' : '直接送出'
+const route = r => r.workspace ? '原工作區帳號送出' : r.mode === 'agent' ? 'Agent 代送' : '直接送出'
 const canChange = r => r.state === 'pending'
 const local = (at, timeZone) => {
   const fields = new Intl.DateTimeFormat('en-CA', { timeZone, year:'numeric', month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', hourCycle:'h23' }).formatToParts(at)
@@ -66,8 +66,8 @@ function Queue({rows, cur, onSelect, mode, picked, toggle, selectable, zone, sco
       {selectable && <Checkbox checked={picked.has(r.id)} onChange={()=>toggle([r])} aria-label={'選取 '+r.title}/>}
       <Pressable aria-current={r.id===cur} onClick={()=>onSelect(r.id)}>
         <i>{r.mode==='agent'?<Code2/>:<MessageSquare/>}</i>
-        <span className="identity"><strong>{r.title}</strong><span className="line"><small>{r.service} · {r.recipient}</small>
-          {r.mode==='agent' && <small className="line agent"><Bot/>{r.workspace?modeLabel(r):'Agent 代送'}</small>}</span></span>
+        <span className="identity"><strong>{r.title}</strong>{r.workspace && <small className="domain">{r.workspace}</small>}<span className="line"><small>{r.service} · {r.recipient}</small>
+          {(r.workspace || r.mode==='agent') && <small className="line agent"><Bot/>{r.workspace?modeLabel(r):'Agent 代送'}</small>}</span></span>
         {r.state==='scheduled' && r.sendAt ? <small>{local(r.sendAt,zone).slice(5).replace('T',' ')}</small>
           : r.attachments.length>0 && <small className="line"><Paperclip/>{r.attachments.length}</small>}
       </Pressable>
@@ -143,7 +143,7 @@ function Detail({item:r,rule,settings,cancelAuto,zone,update,save,issue,revert,l
     </header>
     {expanded && <Input className="reference" readOnly value={r.target} aria-label="原討論串" onFocus={e=>e.target.select()}/>}
     {r.workspace && <div className="line dm-state" data-part="dm-category">
-      <strong>{categories[r.category]}</strong>
+      <strong className="domain">{r.workspace}</strong><span>{categories[r.category]}</span>
       {r.automatic ? <span>自動核准</span> :
         !r.eligible || r.issue ? <small>需本人核准</small> :
         rule?.enabled && <small>連續直接核准 {rule.streaks[r.category]}/3</small>}
@@ -272,7 +272,7 @@ function Decision({decision,zone,close,submit,busy,problem}){
       {r.workspace && <small>{categories[r.category]} · {r.automatic?'自動核准':r.eligible && r.state==='pending' && action==='send'?'原稿直接核准':'本人確認'}</small>}
       <p>{r.body}</p>
       {r.attachments.map(file=><small className="line" key={file.id}><Paperclip/>{file.name}</small>)}
-      <strong>{cancel?'回到待確認':r.mode==='agent'?'交回原 Agent 呼叫 API 送出':'直接送出'}</strong>
+      <strong>{cancel?'回到待確認':r.workspace?'由 '+r.workspace+' 原帳號送出':r.mode==='agent'?'交回原 Agent 呼叫 API 送出':'直接送出'}</strong>
     </section>)}</div>
     {schedule && <label className="line">{zone}<Input type="datetime-local" value={time} onChange={e=>change(e.target.value)}/></label>}
     {invalid && <p role="alert">請選擇有效的未來時間。</p>}
@@ -285,12 +285,17 @@ function Decision({decision,zone,close,submit,busy,problem}){
 function Connections({close}){
   const [projects,setProjects]=useState(null),[problem,warn]=useState('')
   const [projectId,setProject]=useState(''), [service,setService]=useState('GitHub')
+  const [accounts,setAccounts]=useState([]), [domain,setDomain]=useState('')
   const [confirm,ask]=useState(false),[busy,lock]=useState(false)
   const input=useRef(null)
   const project=projects?.find(p=>p.id===projectId)
-  const connected=project?.[service.toLowerCase()]
+  const slack=service==='Slack'
+  const options=accounts.filter(a=>a.projectId===projectId)
+  const account=slack && (options.find(a=>a.workspace===domain)||options[0])
+  const connected=slack?account?.connected:project?.[service.toLowerCase()]
   async function load(){
     const result=await call('connections')
+    setAccounts(result.slack||[])
     setProjects(result.projects)
     setProject(id=>result.projects.some(p=>p.id===id)?id:result.projects[0]?.id||'')
   }
@@ -301,10 +306,10 @@ function Connections({close}){
     if(input.current)input.current.value=''
     warn('');lock(true)
     try{
-      await call('connect',{projectId,service,token})
+      await call('connect',{projectId,service,token,...(slack?{workspace:account.workspace}:{})})
       ask(false)
       await load()
-    }catch{warn('未能確認連線設定，請重新開啟查看。')}
+    }catch{warn(slack?'無法驗證原工作區、本人帳號或私訊權限。':'未能確認連線設定，請重新開啟查看。')}
     finally{lock(false)}
   }
   return <Modal label="直接送出設定" close={()=>{if(!busy)close()}}>
@@ -312,19 +317,25 @@ function Connections({close}){
       {!projects&&!problem && <LoadingSkeleton/>}
       {projects?.length===0 && <p>收到專案的第一則草稿後，即可在這裡設定連線。</p>}
       {project && <>
-        <label>專案<select value={projectId} disabled={busy} onChange={e=>{setProject(e.target.value);ask(false);warn('')}}>
+        <label>專案<select value={projectId} disabled={busy} onChange={e=>{setProject(e.target.value);setDomain('');ask(false);warn('')}}>
           {projects.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
-        <label>服務<select disabled={busy} value={service} onChange={e=>{setService(e.target.value);ask(false);warn('')}}>
-          <option>GitHub</option><option>Asana</option></select></label>
+        <label>服務<select disabled={busy} value={service} onChange={e=>{setService(e.target.value);setDomain('');ask(false);warn('')}}>
+          <option>GitHub</option><option>Asana</option><option>Slack</option></select></label>
+        {slack && !account ? <p>此專案收到第一則私訊草稿後，才能連接原工作區。</p> : <>
+        {slack && <label>原工作區<select value={account.workspace} disabled={busy} onChange={e=>{setDomain(e.target.value);ask(false);warn('')}}>
+          {options.map(a=><option key={a.workspace} value={a.workspace}>{a.workspace}</option>)}</select>
+          {connected && <small>{account.teamId} · {account.userId}</small>}</label>}
         <small>{connected?'已設定':'尚未設定'} · 直接送出僅支援純文字回覆。</small>
         {confirm ? <>
-          <p>確定要移除 {project.name} 的 {service} 連線？已排程的直接發送可能無法完成。</p>
+          <p>確定要移除 {project.name} 的 {account?.workspace||service} 連線？已排程的直接發送可能無法完成。{slack && '移除後會清除這個工作區的核准次數。'}</p>
           <div className="line"><Button disabled={busy} onClick={()=>ask(false)}>返回</Button>
             <Button variant="danger" disabled={busy} onClick={()=>connect(true)}>確認移除</Button></div>
         </> : <>
-          <label>存取權杖<Input ref={input} key={JSON.stringify([projectId,service])} disabled={busy} type="password" autoComplete="new-password" spellCheck={false}/></label>
+          {connected && slack && <small>更新連線會重設核准次數並關閉自動核准。</small>}
+          <label>{slack?'原帳號的 Slack 使用者權杖':'存取權杖'}<Input ref={input} key={JSON.stringify([projectId,service,account?.workspace])} disabled={busy} type="password" autoComplete="new-password" spellCheck={false}/></label>
           <div className="line">{connected && <Button disabled={busy} onClick={()=>ask(true)}>移除連線</Button>}
             <Button className="end" disabled={busy} variant="primary" onClick={()=>connect(false)}>{connected?'更新連線':'儲存連線'}</Button></div>
+        </>}
         </>}
       </>}
       {problem&&<p role="alert">{problem}</p>}
@@ -348,7 +359,7 @@ function Learning({data,read,close}){
   }
   return <Modal label="私訊自動核准" close={close}>
     <div className="learning" data-part="dm-learning">
-      <p>開啟後，同類原稿連續 3 次直接送出，第 4 次起只有下列短回覆可以自動核准，60 秒後交給 Agent 送出。可在「已排程」取消。</p>
+      <p>各工作區分開計算。開啟後，同類原稿連續 3 次直接送出，第 4 次起只有下列短回覆可以自動核准，60 秒後核對原帳號與對話再送出。可在「已排程」取消。</p>
       <small>僅計入一小時內的新私訊，批次核准同類只算一次。修改、排程或取消會重算該類次數。需要決策、含敏感內容或附件的草稿仍需本人核准。</small>
       {(data.learning||[]).map(rule=><section key={rule.projectId+':'+rule.workspace}>
         <h3>{data.items.find(x=>x.projectId===rule.projectId)?.project||rule.projectId}</h3>
@@ -379,10 +390,13 @@ function Outbox(){
   const all=data.items.map(r=>edits.get(r.id)||r), zone=data.timeZone
   const tabRows=all.filter(r=>r.state===tab)
   const showRows=tabRows.filter(r=>(!filter || (filter==='agent'?r.mode==='agent':r.service===filter))&&
-    [r.project,r.task,r.recipient,r.service,r.title].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
+    [r.project,r.task,r.recipient,r.service,r.title,r.workspace].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
   const item=showRows.find(r=>r.id===current)||showRows[0]
   const selected=showRows.filter(r=>picked.has(r.id))
   const agents=selected.filter(r=>r.mode==='agent').length, n=selected.length
+  const domains=new Set(selected.filter(r=>/slack/i.test(r.service)).map(r=>r.workspace ||
+    r.target?.match(/^https:\/\/([a-z0-9-]+\.slack\.com)\//)?.[1] || '工作區未確認'))
+  const mixed=domains.size>1
   const selectable=tab==='pending'||tab==='scheduled'
   const dirty=selected.some(r=>edits.has(r.id))
   const failed=[...edits.values()].filter(r=>r.issue)
@@ -394,7 +408,7 @@ function Outbox(){
     pick(next)
   }
   function ask(action){
-    if(!n||dirty||uploads)return
+    if(!n||dirty||uploads||(mixed&&action!=='cancel'))return
     warn('');review({action,items:selected})
   }
   const changed=decision?.items.some(item=>!data.items.some(r=>matches(r,item)&&r.state===item.state))
@@ -448,11 +462,13 @@ function Outbox(){
     </main>
     {selectable && <footer className="line bar panel">
       <strong>已選 {n} 則</strong>
-      {n>0 && <small>{[n>agents?'直接送出 '+(n-agents)+' 則':'',agents?'Agent 代送 '+agents+' 則':''].filter(Boolean).join(' · ')}</small>}
+      {mixed && <small role="alert">請分開核准不同工作區的訊息。</small>}
+      {domains.size===1 && <small className="domain">{[...domains][0]}</small>}
+      {n>0 && !domains.size && <small>{[n>agents?'直接送出 '+(n-agents)+' 則':'',agents?'Agent 代送 '+agents+' 則':''].filter(Boolean).join(' · ')}</small>}
       <div className="line actions end">
         {tab==='scheduled' && <Button disabled={!n||busy} onClick={()=>ask('cancel')}>取消排程</Button>}
-        <Button disabled={!n||busy||dirty||!!uploads} onClick={()=>ask('send')}><Send/>立即送出</Button>
-        <Button variant="primary" disabled={!n||busy||dirty||!!uploads} onClick={()=>ask('schedule')}><CalendarClock/>{tab==='scheduled'?'變更排程':'明早 10:00 送出'}<ChevronDown/></Button>
+        <Button disabled={!n||busy||mixed||dirty||!!uploads} onClick={()=>ask('send')}><Send/>立即送出</Button>
+        <Button variant="primary" disabled={!n||busy||mixed||dirty||!!uploads} onClick={()=>ask('schedule')}><CalendarClock/>{tab==='scheduled'?'變更排程':'明早 10:00 送出'}<ChevronDown/></Button>
       </div>
     </footer>}
     {decision && <Decision decision={decision} zone={zone} submit={submit} close={()=>review(null)} busy={busy}
