@@ -1391,7 +1391,7 @@ async function proveReconstructible(entry, walked, allowed, deps, common, remote
       // Removing a detached checkout also removes its private HEAD log.
       // Refuse if that would orphan an earlier local commit.
       if (plan.branch === null) {
-        const log = (await deps.git(['reflog', 'show', '--format=%H', 'HEAD'], entry.path)).trim().split('\n')
+        const log = (await deps.git(['log', '-g', '-513', '--format=%H', 'HEAD'], entry.path)).trim().split('\n')
         if (log.length > 512 || log.some(id => !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(id)) ||
             await deps.git(['rev-list', '--max-count=1', ...new Set(log), '--not', tip], entry.path)) return { reason: 'not-merged' }
       }
@@ -1455,7 +1455,7 @@ function gitBlobId(bytes, length) {
 
 // Git status cannot see empty directories, hard links or all nested repositories.
 // Match the complete tree against stage zero and its necessary parent directories.
-function trackedTree(entry, index, device, current, extra = []) {
+function trackedTree(entry, index, device, current, extra = [], latest = Infinity) {
   const snapshot = proofHash('sha256').update(index)
   const stamp = (name, stat) => snapshot.update(JSON.stringify([name, String(stat.ino), String(stat.ctimeNs), String(stat.mtimeNs), String(stat.size)]))
   const files = new Set(['.git']), dirs = new Set(['.'])
@@ -1493,6 +1493,8 @@ function trackedTree(entry, index, device, current, extra = []) {
         if (!visit(rel, depth + 1, extraPath)) return false
       } else {
         if (!files.delete(rel) && !extraPath) return false
+        // A cache name can hide tracked files from the initial activity walk.
+        if (!extraPath && rel !== '.git' && Number(file.mtimeMs) > latest) return false
         if (file.dev !== device || file.nlink !== 1n) return false
         stamp(rel, file)
         const oid = linkOids.get(rel)
@@ -1821,13 +1823,16 @@ function selectPressure(queue, started, previous) {
   const ordered = [...groups.values()]
   const offset = queue.every(item => item.kind === 'cache') ? 0 : Math.floor(started / 1800000) % ordered.length
   const rotated = [...ordered.slice(offset), ...ordered.slice(0, offset)]
-  const priority = items => items.every(item => item.keep) ? Math.min(...items.map(item => item.keep.at))
-    : items[0].kind === 'checkout' ? -2 : -1
+  const priority = items => items.every(item => item.keep) ? Math.min(...items.map(item => item.keep.at)) : -1
   rotated.sort((a, b) => priority(a) - priority(b))
   const selected = []
   let left = cap
   for (const items of rotated) {
     const group = items[0].entry.group
+    if (group.reviewPeers && items.length !== group.members.length) {
+      for (const item of items) item.defer = 'peer-deferred'
+      continue
+    }
     const cost = items.length + group.members.filter(peer => !items.some(item => item.entry === peer)).length
     if (cost > left) {
       for (const item of items) item.defer = cost > cap || items.length > 1 ? 'peer-deferred' : 'target-cap'
@@ -2227,7 +2232,8 @@ async function proveGroup(group, state, deps, device, current) {
     if (plan.reason) return plan
     if (state.whole) {
       const index = await deps.git(['ls-files', '--stage', '-z'], peer.path)
-      const tree = trackedTree(peer, index, device, current, plan.regenerable)
+      const idle = group.reviewPeers || plan.branch === null ? WORKTREE_CACHES.unownedIdleMs : WORKTREE_CACHES.finishedIdleMs
+      const tree = trackedTree(peer, index, device, current, plan.regenerable, deps.now() - idle)
       // A cache-shaped directory can consist entirely of tracked files.
       // trackedTree accounts for every entry including unexpected extras.
       if (!tree) return { reason: 'protected-content' }
@@ -2436,10 +2442,13 @@ async function pressurePass({ data, deps, release, repositories, manifest, repor
         }
         if (!reason && withinBoundary()) {
           if (!canMutate() || !sample(false) || !canMutate()) return
-          const index = whole && await deps.git(['ls-files', '--stage', '-z'], entry.path)
+          const indexes = new Map()
+          if (whole) for (const plan of first.plans)
+            indexes.set(plan.path, await deps.git(['ls-files', '--stage', '-z'], plan.path))
           if ((kind !== 'cache' && !await refsUnchanged(first.plans, deps, canMutate)) ||
               !unchangedGroup(entry.group, state, deps) ||
-              (whole && trackedTree(entry, index, device, canMutate, selectedPlan.regenerable)?.digest !== selectedPlan.snapshot)) reason = 'changed-during-check'
+              (whole && first.plans.some(plan => trackedTree(plan, indexes.get(plan.path), device,
+                canMutate, plan.regenerable)?.digest !== plan.snapshot))) reason = 'changed-during-check'
           if (!canMutate()) return
           const { idleMs } = classifyWorktree({ owners: entry.owners, activityAt: record.activityAt, now: deps.now(), release: released })
           const { pressureIdleMs, finishedIdleMs, removeIdleMs } = WORKTREE_CACHES
@@ -2460,6 +2469,7 @@ async function pressurePass({ data, deps, release, repositories, manifest, repor
           counts.planned++
           if (report.dryRun) {
             if (!restricted) (whole ? removal : result).planned.push(path)
+            if (entry.group.reviewPeers) state.reason = 'peer-deferred'
             decide(item, 'planned')
           } else if (whole) {
             const plan = selectedPlan
