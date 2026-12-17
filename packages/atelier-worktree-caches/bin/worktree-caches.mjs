@@ -199,8 +199,16 @@ function checkoutIdleMs(entry, isDetached = detached(entry.meta)) {
   return ownerIdleMs(entry.owners, entry.group.reviewPeers || isDetached)
 }
 
-export function classifyWorktree({ owners, activityAt, now, release = false }) {
+export function classifyWorktree({ owners, activityAt, now, release = false, dormant = false }) {
   const active = owner => owner.state === 'active' && !(release && owner.source === 'run-window')
+  // Under host pressure an open task whose checkout shows no file, Git or
+  // completion activity for the full unowned grace period is dormant. Only its
+  // caches qualify; the checkout itself still follows its owner.
+  if (dormant && owners.some(active)) {
+    const idleMs = now - Math.max(activityAt, ...owners.map(owner => owner.finishedAt ?? activityAt))
+    const qualifies = idleMs >= WORKTREE_CACHES.unownedIdleMs
+    return { qualifies, reason: qualifies ? 'dormant' : 'task-active', idleMs }
+  }
   // Run attribution combines overlapping tasks into one owner. Even an active
   // aggregate can carry the last completion time of a finished co-owner.
   // After the full unowned grace period an ambiguous window is no longer
@@ -1092,8 +1100,19 @@ async function cleanGit(entry, deps) {
   return files.length > 0 && files.every(line => /^H .+/.test(line)) && adminState(entry) === before
 }
 
-async function checkPeers(entry, deps, scan, early = false, released = false) {
+// Vetoes that only say a peer is owned, busy or changing. They never cover
+// caches inside a dormant checkout, which only its own files can use.
+const PEER_VETOES = new Set(['ownership', 'recent-peer', 'unsafe-git', 'peer-changed', 'in-use'])
+
+async function checkPeers(entry, deps, scan, early = false, released = false, dormant = false) {
   const group = entry.group
+  // Dormant cache reclaim depends on this checkout alone. Peers neither supply
+  // nor withhold ownership of caches that only this checkout's files can use.
+  // Structural group causes (registration, discovery, protection) still apply.
+  if (dormant) {
+    if (group.unsafe && !PEER_VETOES.has(group.unsafe)) return group.unsafe
+    return entry.excluded || entry.failed || entry.locked ? 'protected' : worktreeInUse(entry, scan) ? 'in-use' : null
+  }
   if (group.unsafe) return group.unsafe
   if (group.members.length > WORKTREE_CACHES.maxWorktrees) return 'walk-limit'
   try {
@@ -1858,8 +1877,20 @@ function selectPressure(queue, started, previous) {
   const rotated = [...ordered.slice(offset), ...ordered.slice(0, offset)]
   const priority = items => items.every(item => item.keep) ? Math.min(...items.map(item => item.keep.at)) : -1
   rotated.sort((a, b) => priority(a) - priority(b))
-  const selected = []
-  let left = cap
+  // A checkout proof often ends on ignored or unmerged content. Checkout
+  // groups first share half the slots, so they cannot take every slot from
+  // caches; they get any slots the caches leave afterwards.
+  const selected = [], waiting = []
+  let left = cap, checkoutLeft = Math.ceil(cap / 2)
+  const take = (items, cost, checkout) => {
+    if (cost > left) {
+      for (const item of items) item.defer = cost > cap || items.length > 1 ? 'peer-deferred' : 'target-cap'
+      return
+    }
+    left -= cost
+    if (checkout) checkoutLeft -= cost
+    selected.push(...items)
+  }
   for (const items of rotated) {
     const group = items[0].entry.group
     if (group.reviewPeers && items.length !== group.members.length) {
@@ -1867,13 +1898,11 @@ function selectPressure(queue, started, previous) {
       continue
     }
     const cost = items.length + group.members.filter(peer => !items.some(item => item.entry === peer)).length
-    if (cost > left) {
-      for (const item of items) item.defer = cost > cap || items.length > 1 ? 'peer-deferred' : 'target-cap'
-      continue
-    }
-    left -= cost
-    selected.push(...items)
+    const checkout = items.some(item => item.kind === 'checkout')
+    if (checkout && cost <= left && cost > checkoutLeft) waiting.push([items, cost])
+    else take(items, cost, checkout)
   }
+  for (const [items, cost] of waiting) take(items, cost, false)
   return selected
 }
 
@@ -2668,6 +2697,9 @@ export async function pruneWorktreeCaches(options, injected = {}) {
     result.runsStatus = inventory.runsStatus
     result.cacheOnly = inventory.cacheOnly
     const release = high && !inventory.cacheOnly
+    // The coordinator requests pressure checks only below its free-space
+    // threshold, so the dormant lane follows that threshold rather than 10%.
+    const dormantLane = pressureEnabled && !inventory.cacheOnly
     result.matchedCasePairs = inventory.caseEvidence.length
     scanCounts.exclusions = inventory.exclusions
     result.discoveryErrors = discoveryErrors.slice(0, WORKTREE_CACHES.maxReportedPaths)
@@ -2728,12 +2760,17 @@ export async function pruneWorktreeCaches(options, injected = {}) {
       const owning = entry.owners
       const record = { path: entry.path, owner: owning.some(owner => owner.state === 'active') ? 'active' : owning.length ? 'finished' : 'unowned', taskIds: [...new Set(owning.flatMap(owner => owner.taskIds))], activityAt: 0, decision: 'kept', reason: '' }
       if (owning.some(owner => owner.source === 'run-window')) record.ownerSource = 'run-window'
-      const released = release && pressureException(entry)
+      let released = release && pressureException(entry)
       if (released && owning.length) record.release = 'pressure'
+      // An open task can leave its checkout untouched for days. Under host
+      // pressure its verified caches qualify; its checkout never does.
+      let dormant = dormantLane && record.owner === 'active' && !released
+      const becomeDormant = () => { dormant = true; released = false; record.dormant = true }
+      if (dormant) record.dormant = true
       result.worktrees.push(record)
       if (entry.excluded) { record.reason = 'excluded'; continue }
       if (entry.incompleteHistory) { record.reason = 'incomplete-history'; continue }
-      if (record.owner === 'active' && !released) { record.reason = 'task-active'; continue }
+      if (record.owner === 'active' && !released && !dormant) { record.reason = 'task-active'; continue }
       if (entry.locked) { record.reason = 'git-locked'; continue }
       if (entry.failed) { record.reason = 'git-check-failed'; continue }
       const unseen = entry.group.members.filter(peer => !processed.has(peer.key))
@@ -2743,13 +2780,20 @@ export async function pruneWorktreeCaches(options, injected = {}) {
         if (result.status !== 'pruned' || !enabled(data)) { markIncomplete('interrupted'); record.reason = 'interrupted'; return false }
         if (!checkBoundary(entry, record)) return false
         const prior = entry.group.unsafe
-        const cause = await checkPeers(entry, deps, scan, false, released)
+        const cause = await checkPeers(entry, deps, scan, false, released, dormant)
         if (!checkBoundary(entry, record)) return false
+        // A released checkout vetoed only by its peers keeps its checkout but
+        // can still lose its own caches as a dormant one.
+        if (cause && !dormant && dormantLane && record.owner === 'active' && PEER_VETOES.has(cause)) { becomeDormant(); return admit(renewed) }
         if (cause) {
-          entry.group.unsafe = cause
           record.decision = 'kept'
-          record.reason = cause === 'in-use' && entry.group.members.length === 1 ? 'in-use' : 'sibling-veto'
+          record.reason = cause === 'in-use' && (dormant || entry.group.members.length === 1) ? 'in-use' : 'sibling-veto'
           record.veto = cause
+          if (dormant) {
+            if ((cause === 'inspection-failed' || cause === 'walk-limit') && !prior) markIncomplete('peer')
+            return false
+          }
+          entry.group.unsafe = cause
           if (cause === 'inspection-failed' || cause === 'walk-limit') {
             if (!prior) markIncomplete('peer')
           } else if (!entry.exclusion) { entry.exclusion = 'protected-group'; increment(scanCounts.exclusions, entry.exclusion) }
@@ -2775,8 +2819,8 @@ export async function pruneWorktreeCaches(options, injected = {}) {
         try {
           if (!checkBoundary(entry, record)) return false
           if (unlockedAdmin(entry) !== walked.admin) throw new Error('Git directory changed')
-          if (overlappingRuns(owning) && !classifyWorktree({ owners: owning, activityAt: walkWorktree(entry, deps).activityAt,
-            now: deps.now(), release: released }).qualifies) {
+          if ((dormant || overlappingRuns(owning)) && !classifyWorktree({ owners: owning, activityAt: walkWorktree(entry, deps).activityAt,
+            now: deps.now(), release: released, dormant }).qualifies) {
             record.reason = 'recent-activity'
             record.decision = 'kept'
             return false
@@ -2791,7 +2835,8 @@ export async function pruneWorktreeCaches(options, injected = {}) {
           return false
         }
       }
-      const eligibility = classifyWorktree({ owners: owning, activityAt: walked.activityAt, now: deps.now(), release: released })
+      const eligibility = classifyWorktree({ owners: owning, activityAt: walked.activityAt, now: deps.now(), release: released, dormant })
+      if (dormant && eligibility.qualifies && walked.nested) { record.reason = 'unsafe-git'; continue }
       if (!eligibility.qualifies) {
         record.reason = eligibility.reason
         if (pressureEnabled && eligibility.reason === 'recent-activity') {
@@ -2800,7 +2845,7 @@ export async function pruneWorktreeCaches(options, injected = {}) {
         }
         continue
       }
-      if (entry.group.reviewPeers) {
+      if (entry.group.reviewPeers && !dormant) {
         record.reason = 'sibling-veto'
         try { collectPressure(entry, walked, record, eligibility.idleMs, queue, deps.now(), inventory.cacheOnly, released) }
         catch { markIncomplete('collection') }
@@ -2829,7 +2874,8 @@ export async function pruneWorktreeCaches(options, injected = {}) {
         catch { record.reason = 'inspection-failed'; markIncomplete('collection') }
         continue
       }
-      if (eligibility.idleMs < WORKTREE_CACHES.removeIdleMs) record.removal = 'recent-activity'
+      if (dormant) record.removal = 'task-active'
+      else if (eligibility.idleMs < WORKTREE_CACHES.removeIdleMs) record.removal = 'recent-activity'
       else if (!owning.length && entry.group.incompleteRegistration) record.removal = 'ownership'
       else {
         // localPlan checks generated tool files separately from cache targets.
@@ -2891,7 +2937,7 @@ export async function pruneWorktreeCaches(options, injected = {}) {
           continue
         }
       }
-      record.decision = options.dryRun ? 'planned' : 'pruned'; record.reason = 'idle'
+      record.decision = options.dryRun ? 'planned' : 'pruned'; record.reason = dormant ? 'dormant' : 'idle'
       for (const target of targets) {
         if (!safeTarget(target, entry.path, walked.fileTargets.has(target))) { result.kept.push({ name: target, reason: 'path-changed' }); continue }
         if (result.status !== 'pruned' || ownersExpired()) { result.deferred += remaining(index); break worktrees }

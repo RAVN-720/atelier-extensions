@@ -2563,6 +2563,11 @@ it.each(['active backend', 'inferred active sibling', 'worker layout', 'active l
       return gitRun(args, cwd)
     }
   }
+  // An open task's own checkout idle for 48 hours is dormant under pressure:
+  // only its caches go, and its peers stay vetoed.
+  const dormant = { 'active backend': backend, 'worker layout': backend, 'active co-owner': backend, 'missing descendant': backend,
+    'active last': last, 'inferred active sibling': last, 'active frontend': front }[kind]
+  const reclaimed = dormant ? [caches[trees.indexOf(dormant)], ...(dormant === front ? [join(front, '.next')] : [])] : []
   for (const preview of [true, false]) {
     const report = await pressureRun(preview, injected)
     if (restricted) expect(domain(report).cacheOnly).toBe(true)
@@ -2580,18 +2585,18 @@ it.each(['active backend', 'inferred active sibling', 'worker layout', 'active l
     }
     if (preview && kind === 'failed fetch') expect(fetches, JSON.stringify(recordFor(report, front))).toBe(1)
     if (preview && kind === 'reopened peer') expect(reads, JSON.stringify(recordFor(report, front))).toBe(1)
-    expect(domain(report).planned).toEqual(preview ? [independent] : [])
-    expect(deleted(report)).toEqual(preview ? [] : [independent])
+    expect([...domain(report).planned].sort()).toEqual(preview ? [independent, ...reclaimed].sort() : [])
+    expect(deleted(report)).toEqual(preview ? [] : [independent, ...reclaimed].sort())
     expect(removal(report).planned).toEqual([])
     expect(removal(report).deleted).toEqual([])
-    expect(readFileSync(sentinel, 'utf8')).toBe('webpack data')
-    expect([...trees, ...caches].every(p => existsSync(p))).toBe(true)
+    if (dormant !== front) expect(readFileSync(sentinel, 'utf8')).toBe('webpack data')
+    expect([...trees, ...caches].filter(p => !existsSync(p))).toEqual(preview ? [] : reclaimed.filter(p => caches.includes(p)))
+    if (dormant) expect(recordFor(report, dormant)).toMatchObject({ owner: 'active', dormant: true, decision: preview ? 'planned' : 'pruned', reason: 'dormant', removal: 'task-active' })
     if (kind === 'inferred active sibling') {
-      expect(recordFor(report, last)).toMatchObject({ ownerSource: 'run-window', reason: 'task-active' })
+      expect(recordFor(report, last)).toMatchObject({ ownerSource: 'run-window', reason: 'dormant' })
       expect(recordFor(report, front).reason).toBe('sibling-veto')
     }
     if (['active backend', 'worker layout'].includes(kind)) {
-      expect(recordFor(report, backend)).toMatchObject({ owner: 'active', reason: 'task-active' })
       for (const path of [front, last]) expect(recordFor(report, path)).toMatchObject({ owner: 'unowned', reason: 'sibling-veto' })
     }
   }
@@ -3318,7 +3323,7 @@ it.each([
   expect(() => inspectWebpackFixture(files, metadata)).toThrow('retained')
 })
 
-it('reclaims verified checkouts when all eight slots precede five deferred caches', async () => {
+it('keeps half the eight slots for caches when twenty-six checkouts precede them', async () => {
   const { path } = mergedTree('guide-0', 25, [])
   commitLinks(path)
   for (let i = 1; i < 26; i++) mergedTree('guide-' + i, 25, [])
@@ -3330,11 +3335,11 @@ it('reclaims verified checkouts when all eight slots precede five deferred cache
   const report = await pressureRun(false, {
     now: () => now, refreshOwners: async () => ({ ...structuredClone(owners), generatedAt: now })
   })
-  expect(domain(report).pressure).toMatchObject({ reason: 'target-cap', considered: 0, deferred: 5 })
-  expect(removal(report).merged).toMatchObject({ considered: 8, deleted: 8, deferred: 18,
-    cacheReasons: { 'target-cap': 3, 'peer-deferred': 2 } })
+  expect(domain(report).pressure).toMatchObject({ reason: 'target-cap', considered: 4, deleted: 4, deferred: 1 })
+  expect(removal(report).merged).toMatchObject({ considered: 4, deleted: 4, deferred: 22 })
+  expect(removal(report).merged.cacheReasons).toMatchObject({ 'target-cap': 1 })
   expect(report.freedBytes).toBeGreaterThan(0)
-  expect(builds.every(existsSync)).toBe(true)
+  expect(builds.filter(existsSync)).toHaveLength(1)
 }, 60000)
 
 it('rotates nine mixed targets without refilling a rejected slot or repeating remote work', async () => {
@@ -4173,6 +4178,16 @@ it.each([[null, 30], [NOW - HOUR, 1]])('preserves completion evidence %s on a re
     .toMatchObject({ qualifies: hours >= 24, idleMs: hours * HOUR })
 })
 
+it.each([
+  ['an open task idle for 48h', true, [{ state: 'active' }], 48, true],
+  ['an open task idle for 47h', true, [{ state: 'active' }], 47, false],
+  ['an open task whose co-owner finished an hour ago', true, [{ state: 'active' }, { state: 'finished', finishedAt: NOW - HOUR }], 50, false],
+  ['an open task outside a pressure run', false, [{ state: 'active' }], 50, false]
+])('classifies %s as dormant only under pressure', (_, dormant, owners, hours, qualifies) => {
+  expect(classifyWorktree({ owners, activityAt: NOW - hours * HOUR, now: NOW, dormant }))
+    .toMatchObject({ qualifies, reason: qualifies ? 'dormant' : 'task-active' })
+})
+
 const overlappingRuns = {
   'active under pressure': 30,
   'active one second before 48h': 48 - 1000 / HOUR,
@@ -4181,11 +4196,17 @@ const overlappingRuns = {
   'active with newer ignored cache': 50,
   'active with newer tracked cache': 50
 }
+// An open task whose checkout has been idle for 48 hours is dormant. A
+// run-window owner is already released at high pressure, so it shows the
+// dormant lane between the runner's and the coordinator's thresholds.
+const dormantRuns = { 'active declared dormant': 50, 'active declared dormant at 47h': 47, 'active dormant below pressure': 50,
+  'active declared dormant without pressure check': 50, 'active declared dormant pressure disabled': 50,
+  'active declared dormant cache only': 50, 'active declared dormant in use': 50 }
 it.each(['finished', 'overlap', ...Object.keys(overlappingRuns), 'active below pressure', 'active pressure disabled',
   'active unknown volume', 'active cache only', 'active with recent completion', 'active with stale overlap', 'other project', 'outside', 'before', 'zero', 'future', 'absent',
-  'disabled', 'invalid', 'declared', 'early', 'dirty', 'credentials', 'personal', 'interrupted'])(
+  'disabled', 'invalid', 'declared', 'early', 'dirty', 'credentials', 'personal', 'interrupted', ...Object.keys(dormantRuns)])(
   'applies ordinary retention with %s run evidence', async kind => {
-    const hours = overlappingRuns[kind] ?? (kind === 'active with stale overlap' ? 50 : 30)
+    const hours = overlappingRuns[kind] ?? dormantRuns[kind] ?? (kind === 'active with stale overlap' ? 50 : 30)
     const { path, realRepo } = mergedTree('sample', hours, [])
     const cache = join(path, 'node_modules')
     const payload = join(cache, 'pkg/index.js')
@@ -4198,13 +4219,14 @@ it.each(['finished', 'overlap', ...Object.keys(overlappingRuns), 'active below p
     age(adminOf(path), hours)
     if (kind === 'active with newer Git log') age(join(adminOf(path), 'logs/HEAD'), 30)
     if (kind === 'active with newer tracked cache' || kind === 'active with newer ignored cache') age(payload, 30)
-    if (kind !== 'declared') owners.owned = []
+    if (!kind.includes('declared')) owners.owned = []
+    else if (kind !== 'declared') Object.assign(owners.owned[0], { state: 'active', finishedAt: null })
     const born = runWindows(path, '~/storefront', kind === 'early' ? 13 : 24)
     const { tasks, windows } = owners.runs
     const marker = join(data, 'artifact-retention/worktree-caches.run-owners.disabled')
     if (kind.startsWith('active') || kind === 'declared') Object.assign(tasks.first, { state: 'active', finishedAt: null })
-    if (kind === 'active cache only') developmentPolicy()
-    if (kind === 'active pressure disabled') file(join(data, 'artifact-retention/worktree-pressure.disabled'))
+    if (kind.endsWith('cache only')) developmentPolicy()
+    if (kind.endsWith('pressure disabled')) file(join(data, 'artifact-retention/worktree-pressure.disabled'))
     if (kind === 'active with recent completion' || kind === 'active with stale overlap') {
       tasks.recent = { ...tasks.first, state: 'finished', finishedAt: NOW - HOUR }
       windows.push({ ...windows[0], taskId: 'recent' })
@@ -4227,12 +4249,13 @@ it.each(['finished', 'overlap', ...Object.keys(overlappingRuns), 'active below p
     if (kind === 'disabled') file(marker, '')
     if (kind === 'dirty') { file(join(path, 'src/page.js'), 'edit'); age(path, 30) }
     const injected = {}
-    if (['overlap', 'active below pressure'].includes(kind)) injected.statfs = () => volume(50)
+    if (['overlap', 'active below pressure', 'active dormant below pressure'].includes(kind)) injected.statfs = () => volume(50)
+    if (kind.endsWith('in use')) injected.scan = async () => ({ commands: [], openPaths: [path] })
     if (kind in overlappingRuns) injected.statfs = () => volume(5)
     if (kind === 'active unknown volume') injected.statfs = () => ({ bavail: 1, bsize: 4096 })
     if (kind === 'zero' || kind === 'future') injected.adminBirth = () => kind === 'zero' ? 0n : BigInt(NOW + 1)
     if (kind === 'interrupted') injected.scan = async () => { file(marker, ''); return { openPaths: [], commands: [] } }
-    const report = await pressureRun(false, injected)
+    const report = kind.endsWith('without pressure check') ? await runReal({}, injected) : await pressureRun(false, injected)
     const record = recordFor(report, path)
     const counter = { zero: 'noBirthTime', future: 'noBirthTime', outside: 'outsideWindows',
       before: 'beforeFrom', 'other project': 'repoMismatch' }[kind]
@@ -4240,6 +4263,14 @@ it.each(['finished', 'overlap', ...Object.keys(overlappingRuns), 'active below p
     if (['disabled', 'absent', 'invalid'].includes(kind)) expect(domain(report).runsStatus).toBe(kind)
     if (counter || ['disabled', 'absent', 'invalid'].includes(kind)) {
       expect(record).toMatchObject({ owner: 'unowned', decision: 'kept', reason: kind === 'before' ? 'incomplete-history' : 'recent-activity' })
+    } else if (kind in dormantRuns) {
+      expect(record.owner).toBe('active')
+      if (['active declared dormant', 'active dormant below pressure'].includes(kind)) {
+        // Caches go; the checkout and its Git state stay with the open task.
+        expect(record).toMatchObject({ dormant: true, decision: 'pruned', reason: 'dormant', removal: 'task-active' })
+      } else expect(record.reason).toBe(kind.endsWith('in use') ? 'in-use' : 'task-active')
+      expect(existsSync(path)).toBe(true)
+      expect(existsSync(adminOf(path))).toBe(true)
     } else if (kind === 'declared') {
       expect(record.taskIds).toEqual(['sample'])
       expect(record.ownerSource).toBeUndefined()
@@ -4265,7 +4296,7 @@ it.each(['finished', 'overlap', ...Object.keys(overlappingRuns), 'active below p
         expect(domain(report).attribution.coOwned).toBe(1)
       }
     }
-    const removable = ['finished', 'declared', 'active at 48h', 'active with stale overlap'].includes(kind)
+    const removable = ['finished', 'declared', 'active at 48h', 'active with stale overlap', 'active declared dormant', 'active dormant below pressure'].includes(kind)
     expect(deleted(report)).toEqual(removable ? [cache] : [])
     expect(existsSync(cache)).toBe(!removable)
     expect(existsSync(realRepo)).toBe(true)
