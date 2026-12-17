@@ -5,7 +5,7 @@ leave a binding behind so a later run can tell what it already handled.
 
 ## What decides what
 
-The importer never decides that an issue becomes a task. It routes every issue
+The importer routes new deliveries
 through the daemon's `chat.routeInitial`, which is the same Spark classifier
 the overlay's first message goes through: Spark picks `chat` or `workflow`, the
 project, and the workflow. The importer only supplies context and then records
@@ -32,9 +32,26 @@ the workflow, and a per-issue routing detail blob. The pair is unique, so:
 Renaming an issue, moving it between Linear projects, or reassigning it does not
 create a second task: the UUID is what the binding keys on.
 
-Task notes hold only the issue description; the router's message keeps the issue
+Task notes carry the description and any evaluation checklist. The router keeps the issue
 facts, and stage prompts and task chats get a `Tracker:` line built from the link
 in the daemon.
+
+## Shared evaluation evidence
+
+With one allowed project, the importer checks generated evaluation reports against
+the full assigned issue snapshot and links created earlier in the batch. A matching
+LangSmith organization, project and run in the same workspace, team, Linear
+project and account can extend a single active task. The importer follows explicit
+cancellation handoffs within that project. Different owners, missing source
+reports, closed work without a live successor, unapproved workflows and incoming
+tickets with known blocking relations use normal routing.
+
+The task receives a verified document for each extra report, including its URL and
+all acceptance cases. Review each case independently before closure. The importer
+records an evidence-only binding with the owner task ID and page key in its detail.
+The primary ticket keeps its status sync. Additional tickets require separate
+acceptance and receive no automated completion comment or state change.
+An edited handoff page stops the import for reconciliation without overwriting it.
 
 ## Report source and priority
 

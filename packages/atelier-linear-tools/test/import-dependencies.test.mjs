@@ -208,3 +208,24 @@ describe('Linear importer dependency admission', () => {
     assert.deepEqual(calls.map(call => call.path), ['external.links'])
   })
 })
+
+it('bounds an idle sync to one call per eight issues while retaining individual cursors', async () => {
+  const ids = Array.from({ length: 216 }, (_, i) => 'item-' + i)
+  let count = 0
+  const snapshot = await fetchLinearDependencies(async (query, variables) => {
+    count++
+    if (variables.id) {
+      assert.equal(variables.id, 'item-7')
+      assert.equal(variables.incomingAfter, 'more')
+      assert.equal(variables.outgoing, false)
+      return result(variables.id, page(), page([relation(issue('extra'), issue(variables.id))]))
+    }
+    assert.match(query, /i7: issue\(id: \$id7\)/)
+    return Object.fromEntries(Object.values(variables).map((id, i) =>
+      ['i' + i, result(id, page(), page([], id === 'item-7' ? 'more' : null)).issue]))
+  }, ids)
+  assert.equal(count, 28)
+  assert.equal(snapshot.dependencies.length, ids.length)
+  assert.deepEqual(snapshot.dependencies[7].blockerExternalIds, ['extra'])
+  await assert.rejects(fetchLinearDependencies(async () => ({ i0: result('a').issue }), ['a', 'b', 'c']), /unavailable: b/)
+})
