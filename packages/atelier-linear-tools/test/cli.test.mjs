@@ -70,7 +70,7 @@ function run(dir, args, steps, moreEnv = {}) {
 it('uses the default journal and leaves its bytes unchanged during a dry run', t => {
   const dir = tempDir(t)
   const statePath = join(dir, stateFilename)
-  const before = '{\n "settled": { "phase": "started" }\n}\n'
+  const before = '{\n "finished": {"phase":"done"}, "settled": { "phase": "started" }\n}\n'
   writeFileSync(statePath, before)
   const token = 'mock-daemon-token'
   const rpc = (path, input, result) => daemon(path, input, result, { agent: true, token })
@@ -78,7 +78,7 @@ it('uses the default journal and leaves its bytes unchanged during a dry run', t
   const result = run(dir, ['--since', since, '--dry-run'], [
     rpc('external.links', { source: 'linear' }, [
       { ...recent('old', 'old-task'), createdAt: createdAt - 1 },
-      recent('unlinked', null), recent('deleted', 'deleted-task'),
+      recent('unlinked', null), recent('deleted', 'deleted-task'), recent('finished', 'finished-journal'),
       recent('lifecycle', 'finished-task'), ...active
     ]),
     rpc('task.get', { id: 'deleted-task' }, null),

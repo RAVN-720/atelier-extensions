@@ -2,7 +2,7 @@
 /**
  * Import Linear issues into Atelier, once per issue, for good.
  *
- * Every issue is routed through the daemon's `chat.routeInitial`, so Spark —
+ * New deliveries are routed through the daemon's `chat.routeInitial`, so Spark —
  * not this script — decides whether it becomes a workflow task or a chat, and
  * which project and workflow it lands in. The result is bound to the Linear
  * issue UUID in `external_links`, which is what makes the import re-runnable:
@@ -33,6 +33,7 @@
 import { appendFileSync, mkdirSync, readFileSync } from 'node:fs'
 import { dirname, resolve, join } from 'node:path'
 import { homedir } from 'node:os'
+import { attachEvalEvidence, evalRuns, findEvalOwner } from './lib/linear-eval-delivery.mjs'
 import { beginImportAttempt, finishImportAttempt } from './lib/linear-import-attempts.mjs'
 import { fetchLinearDependencies, syncLinearDependencies, validateDependencySnapshot } from './lib/linear-dependencies.mjs'
 import { dataDir, linearSettings } from './lib/identity.mjs'
@@ -213,6 +214,8 @@ async function main() {
     })
   }
 
+  const startAttempt = issue => beginImportAttempt(process.env.ATELIER_IMPORT_STATE_DIR ?? join(homedir(), 'Library/Application Support/atelier/linear-import-attempts'), daemon, assignee.email, issue.uuid)
+  const links = new Map(linked.map(link => [link.externalId, link]))
   const imported = []
   let aborted = null
   for (const issue of batch) {
@@ -242,6 +245,26 @@ async function main() {
       imported.push({ externalKey: issue.id, outcome: 'skipped' })
       continue
     }
+    const match = !args.baseline && await findEvalOwner(issue, {
+      issues, links, guard, dependencies: dependencySnapshot.dependencies,
+      getTask: id => call(daemon, 'task.get', { id })
+    })
+    if (match) {
+      if (!args.dryRun) {
+        const attempt = startAttempt(issue)
+        try {
+          const link = await attachEvalEvidence(issue, match, (path, input) => call(daemon, path, input))
+          links.set(issue.uuid, link)
+        } finally {
+          // This path cannot dispatch work. Retrying the same page and ifAbsent link is safe.
+          finishImportAttempt(attempt)
+        }
+      }
+      const entry = { externalKey: issue.id, outcome: args.dryRun ? 'planned_evidence' : 'evidence', ownerTaskId: match.owner.id }
+      trace({ event: entry.outcome, ...entry, externalId: issue.uuid })
+      imported.push(entry)
+      continue
+    }
     if (args.dryRun) {
       trace({ event: 'planned', externalKey: issue.id, externalId: issue.uuid, title: message.title })
       imported.push({ externalKey: issue.id, outcome: 'planned' })
@@ -250,11 +273,13 @@ async function main() {
     let result
     let attemptPath
     try {
-      attemptPath = beginImportAttempt(process.env.ATELIER_IMPORT_STATE_DIR ?? join(homedir(), 'Library/Application Support/atelier/linear-import-attempts'), daemon, assignee.email, issue.uuid)
+      attemptPath = startAttempt(issue)
       result = await call(daemon, 'chat.routeInitial', {
         content: message.content,
         title: message.title,
-        notes: message.notes,
+        notes: evalRuns(issue).size
+          ? message.notes + '\n\nBefore verification and closure, use the task helper pages and page-get to read every linear-eval-* page. Check each case independently and record results per source issue.'
+          : message.notes,
         externalSource: {
           source: LINEAR_SOURCE, externalId: issue.uuid,
           ...(issue.reportSource ? { reportSource: issue.reportSource } : {}),
@@ -308,6 +333,7 @@ async function main() {
     const link = existing
       ? { link: existing, created: false }
       : await call(daemon, 'external.recordLink', { ...record, requireUnboundOrSameOwner: true })
+    links.set(issue.uuid, link.link)
     finishImportAttempt(attemptPath)
     trace({
       event: 'imported', externalKey: issue.id, externalId: issue.uuid, outcome: record.outcome,

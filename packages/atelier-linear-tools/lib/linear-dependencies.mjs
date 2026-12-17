@@ -14,6 +14,18 @@ const query = `query($id: String!, $outgoing: Boolean!, $incoming: Boolean!, $ou
   }
 }`
 
+// Batch only the small first pages. Forward each real cursor to the existing
+// exhaustive reader. Never treat missing aliases as an empty relation set.
+async function firstPages(linear, ids) {
+  const fields = ids.map((_, i) => `i${i}: issue(id: $id${i}) { id identifier title state { type }
+    relations(first: 5) { ${connectionFields} }
+    inverseRelations(first: 5) { ${connectionFields} }
+  }`)
+  const data = await linear(`query(${ids.map((_, i) => '$id' + i + ': String!').join(', ')}) { ${fields.join('\n')} }`,
+    Object.fromEntries(ids.map((id, i) => ['id' + i, id])))
+  return new Map(ids.map((id, i) => [id, { issue: data?.['i' + i] }]))
+}
+
 /** Fetch every page before publishing any authoritative dependency changes. */
 export async function fetchLinearDependencies(linear, externalIds) {
   const dependencies = [], states = new Map()
@@ -27,13 +39,17 @@ export async function fetchLinearDependencies(linear, externalIds) {
       ...(nonempty(issue.identifier) ? { externalKey: issue.identifier } : {}),
       ...(typeof issue.title === 'string' ? { title: issue.title } : {}) })
   }
-  for (const externalId of [...new Set(externalIds)]) {
-    if (!nonempty(externalId)) throw new Error('Linear dependency issue UUID is required')
+  const ids = [...new Set(externalIds)]
+  if (ids.some(id => !nonempty(id))) throw new Error('Linear dependency issue UUID is required')
+  let batch = new Map()
+  for (const [index, externalId] of ids.entries()) {
+    if (index % 8 === 0 && ids.length - index >= 3) batch = await firstPages(linear, ids.slice(index, index + 8))
     const blockers = new Set(), cursors = { outgoing: null, incoming: null }
     const seen = { outgoing: new Set(), incoming: new Set() }
     let outgoing = true, incoming = true
     while (outgoing || incoming) {
-      const data = await linear(query, { id: externalId, outgoing, incoming, outgoingAfter: cursors.outgoing, incomingAfter: cursors.incoming })
+      const data = batch.get(externalId) ?? await linear(query, { id: externalId, outgoing, incoming, outgoingAfter: cursors.outgoing, incomingAfter: cursors.incoming })
+      batch.delete(externalId)
       const issue = data?.issue
       if (issue?.id !== externalId) throw new Error(`Linear dependency issue unavailable: ${externalId}`)
       remember(issue)

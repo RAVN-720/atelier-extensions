@@ -76,6 +76,9 @@ async function main() {
   const links = (await callDaemon(daemon, 'external.links', { source: 'linear' }))
     .filter((link) => link.taskId && Number(link.createdAt) >= since)
   for (const link of links) {
+    const prior = state[link.externalId]
+    // No later phase can advance a settled journal entry. Pending intents still reconcile.
+    if (!prior?.pending && ['done', 'canceled'].includes(prior?.phase)) continue
     const task = await callDaemon(daemon, 'task.get', { id: link.taskId })
     if (!task) continue
     const release = await callDaemon(daemon, 'releaseLifecycle.status', { taskId: link.taskId })
@@ -83,7 +86,6 @@ async function main() {
     const flow = await callDaemon(daemon, 'task.workflowState', { taskId: link.taskId })
     const { issue } = await linearGraphql(ISSUE, { id: link.externalId })
     if (!issue) continue
-    const prior = state[link.externalId]
     const acceptanceCommentBody = task.status === 'done' && prior?.phase !== 'done' && !prior?.pending
       ? await readAcceptanceComment(linearGraphql, flow?.records ?? [], issue.id)
       : null
