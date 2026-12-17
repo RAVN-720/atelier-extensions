@@ -1,12 +1,13 @@
 // @vitest-environment node
 import { afterEach,beforeEach,expect,it,vi } from 'vitest'
-import { closeSync,copyFileSync,existsSync,openSync,lstatSync,lutimesSync,mkdirSync,mkdtempSync,readFileSync,readdirSync,realpathSync,rmSync,symlinkSync,unlinkSync,utimesSync,writeFileSync } from 'node:fs'
+import { closeSync,copyFileSync,existsSync,openSync,lstatSync,lutimesSync,mkdirSync,mkdtempSync,readFileSync,readdirSync,realpathSync,renameSync,rmSync,symlinkSync,unlinkSync,utimesSync,writeFileSync } from 'node:fs'
 import { dirname,join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createRequire } from 'node:module'
 import { execFileSync } from 'node:child_process'
 import { DOMAINS,removeEntry,pruneArtifacts,scanProcesses } from '../artifact-retention.mjs'
 const DAY = 86400000, NOW = 2_000_000_000_000
+const formats = ['source.noindex', 'source']
 const podPairStatus = ' M apps/mobile/ios/App/Podfile\n M apps/mobile/ios/App/Podfile.lock\n'
 let root, data, repo, deps, ages
 const sha = n => n.toString(16).padStart(40, '0')
@@ -36,12 +37,13 @@ function live(current, backup) {
   deps.health.mockResolvedValue({ bundleCommit: current.name.slice(0, 40) })
   return back
 }
-function build(n, state = { status: 'uploaded' }, { age = 10 * DAY } = {}) {
+function build(n, state = { status: 'uploaded' }, { age = 10 * DAY, format = 'source' } = {}) {
   const name = buildName(n), path = join(data, 'testflight', name)
-  mkdirSync(join(path, 'source'), { recursive: true }); writeFileSync(join(path, 'payload'), 'x'.repeat(8192))
+  const source = join(path, format)
+  mkdirSync(source, { recursive: true }); writeFileSync(join(path, 'payload'), 'x'.repeat(8192))
   if (state !== null) json(join(path, 'release.json'), { build: n, ...state })
   ages.set(path, age); old(path)
-  return { name, path }
+  return { name, path, source }
 }
 function ci(n, age = 5 * DAY) {
   const name = `${n}-1`, path = join(data, 'testflight-ci', name)
@@ -62,12 +64,12 @@ function nestedAdmin(id, target) {
   old(path); return path
 }
 // One old deletion candidate per domain, with an owned Git admin dir and a deep cache file.
-function candidate(domain) {
+function candidate(domain, format = 'source') {
   let entry
   if (domain === 'daemon-releases') { const backup = release(1), current = release(2); live(current, backup); entry = release(99, { recovery: false }) }
-  else if (domain === 'testflight') { const builds = Array.from({ length: 8 }, (_, i) => build(i + 1)); latest(builds[1]); entry = builds[0] }
+  else if (domain === 'testflight') { const builds = Array.from({ length: 8 }, (_, i) => build(i + 1, undefined, { format })); latest(builds[1]); entry = builds[0] }
   else entry = ci(1)
-  const source = domain === 'testflight-ci' ? entry.path : join(entry.path, 'source')
+  const source = domain === 'testflight-ci' ? entry.path : join(entry.path, format)
   const meta = nestedAdmin('candidate', join(source, '.git')); writeFileSync(join(source, '.git'), `gitdir: ${meta}`)
   const file = join(source, 'nested/cache/chunks/existing.bin'); mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, 'old content')
   old(data); old(repo)
@@ -116,7 +118,7 @@ it('never follows internal or top-level symlinks during deletion', async () => {
 })
 
 it.each(['', podPairStatus])('plans the exact TestFlight keep set and preserves all root records (status=%s)', async status => {
-  const uploaded = Array.from({ length: 7 }, (_, i) => build(i + 1))
+  const uploaded = Array.from({ length: 7 }, (_, i) => build(i + 1, undefined, { format: formats[i % 2] }))
   const timestamp = age => new Date(NOW - age).toISOString()
   const nonFinal = [
     { status: 'running' }, { status: 'upload-unconfirmed' }, { status: 'failed', step: 'upload' }
@@ -136,7 +138,7 @@ it.each(['', podPairStatus])('plans the exact TestFlight keep set and preserves 
   const failedRecent = build(24, { status: 'failed', step: 'archive', finishedAt: new Date(NOW - DAY).toISOString() })
   const malformed = build(25, null), recent = build(26, { status: 'uploaded' })
   for (const entry of [...uploaded, ...nonFinal, ...protectedRoots, expired, failedRecent, malformed, recent]) {
-    const pointer = join(entry.path, 'source/.git'), metadata = admin(entry.name, pointer)
+    const pointer = join(entry.source, '.git'), metadata = admin(entry.name, pointer)
     writeFileSync(pointer, `gitdir: ${metadata}`)
   }
   deps.worktreeStatus.mockImplementation(async path => path === join(protectedRoots.find(entry => entry.guard === 'dirty').path, 'source') ? ' M src/main/real-work.ts\n' : status)
@@ -148,7 +150,9 @@ it.each(['', podPairStatus])('plans the exact TestFlight keep set and preserves 
   const commitFile = `commits/${sha(110)}.json`
   json(join(data, 'testflight', commitFile), { root: nonFinal.find(entry => entry.name === buildName(110)).path, status: 'upload-unconfirmed' })
   const files = ['latest.json', 'build-number.json', 'cleanup-latest.json', commitFile].map(name => [name, readFileSync(join(data, 'testflight', name), 'utf8')])
+  const dry = await prune(['testflight'], { dryRun: true })
   const report = await prune(['testflight'])
+  expect(dry.domains.testflight.planned.sort()).toEqual(deleted(report, 'testflight'))
   expect(kept(report, 'testflight')).toEqual([...uploaded.slice(3), ...nonFinal.filter(entry => entry.keep), ...protectedRoots, failedRecent, malformed, recent].map(e => e.name).sort())
   expect(deleted(report, 'testflight')).toEqual([...uploaded.slice(0, 3), ...nonFinal.filter(entry => !entry.keep), expired].map(e => e.name).sort())
   for (const [name, value] of files) expect(readFileSync(join(data, 'testflight', name), 'utf8')).toBe(value)
@@ -271,10 +275,8 @@ it('aborts before deleting a newly live release if the live link changes during 
   expect(report.domains['daemon-releases'].reason).toBe('live-changed'); expect(existsSync(historical[1].bundle)).toBe(true)
 })
 
-it.each([
-  ' M src/main/x.ts\n'
-])('keeps a generated-only root when pre-delete status changes to %s', async status => {
-  const entry = candidate('testflight')
+it.each(formats.flatMap(format => [' M src/main/x.ts\n', '?? notes.txt\n', 'M  apps/mobile/ios/App/Podfile\n', null].map(status => [format, status])))('keeps a generated-only %s when pre-delete status changes to %s', async (format, status) => {
+  const entry = candidate('testflight', format)
   deps.worktreeStatus.mockResolvedValueOnce(podPairStatus).mockResolvedValue(status === null ? null : podPairStatus + status)
   const report = await prune(['testflight'])
   expect(existsSync(entry.path)).toBe(true)
@@ -464,4 +466,116 @@ it.each([
   for (const marker of markers) { expect(readFileSync(join(tree, marker), 'utf8')).toBe('tool identity'); expect(readFileSync(join(target, marker), 'utf8')).toBe('tool identity') }
   expect(readFileSync(join(target, 'z.bin'), 'utf8')).toBe('remaining payload')
   expect(removeEntry(tree).error).toBeFalsy(); expect(existsSync(tree)).toBe(false)
+})
+
+it.each(formats)('protects conflicting or unverifiable %s worktrees while still collecting empty remnants', async format => {
+  const other = formats.find(name => name !== format)
+  const rows = ['both', 'missing-pointer', 'backlink', 'lock', 'query', 'dangling', 'link', 'file', 'forward', 'alias-back', 'alias-forward', 'untracked', 'empty', 'absent']
+  const builds = Object.fromEntries(rows.map((key, i) => [key, build(i + 1, undefined, { format })]))
+  const last = Array.from({ length: 5 }, (_, i) => build(i + 100))
+  latest(last[4])
+  const external = join(root, 'outside')
+  mkdirSync(external)
+  writeFileSync(join(external, 'code'), 'safe')
+  for (const [key, { path, source }] of Object.entries(builds)) {
+    if (key === 'empty') continue
+    if (['absent', 'dangling', 'link', 'file'].includes(key)) {
+      rmSync(source, { recursive: true })
+      if (key === 'file') writeFileSync(source, 'safe')
+      if (key === 'link') symlinkSync(external, source)
+      if (key === 'dangling') symlinkSync(join(root, 'missing'), source)
+      continue
+    }
+    writeFileSync(join(source, 'code'), 'keep')
+    if (key === 'missing-pointer') continue
+    const pointer = join(source, '.git')
+    const target = key === 'backlink' ? join(builds.lock.source, '.git') : pointer
+    const metadata = admin(key, target, { locked: key === 'lock' })
+    writeFileSync(pointer, 'gitdir: ' + (key === 'forward' ? join(repo, '.git/worktrees/query') : metadata))
+    if (key === 'alias-back') {
+      symlinkSync(source, join(root, 'alias'))
+      writeFileSync(join(metadata, 'gitdir'), join(root, 'alias/.git'))
+    }
+    if (key === 'alias-forward') {
+      symlinkSync(dirname(metadata), join(root, 'admins'))
+      writeFileSync(pointer, 'gitdir: ' + join(root, 'admins', key))
+    }
+    if (key === 'both') {
+      mkdirSync(join(path, other))
+      const second = join(path, other, '.git')
+      writeFileSync(second, 'gitdir: ' + admin('other', second))
+      writeFileSync(join(path, other, 'edits'), 'keep')
+    }
+  }
+  touchAll()
+  deps.worktreeStatus.mockImplementation(async source => {
+    if (source === builds.query.source) throw new Error('unavailable')
+    if (source === builds.untracked.source || source === join(builds.both.path, other)) return '?? edits\n'
+    return ''
+  })
+  const dry = await prune(['testflight'], { dryRun: true })
+  const real = await prune(['testflight'])
+  expect(dry.domains.testflight.planned.sort()).toEqual(deleted(real, 'testflight'))
+  expect(deleted(real, 'testflight')).toEqual([builds.empty.name, builds.absent.name].sort())
+  for (const key of rows.slice(0, -2)) expect(existsSync(builds[key].path)).toBe(true)
+  expect(readFileSync(join(builds.both.path, other, 'edits'), 'utf8')).toBe('keep')
+  expect(readFileSync(join(external, 'code'), 'utf8')).toBe('safe')
+})
+
+it.each(formats.flatMap(format => ['directory', 'pointer', 'second', 'locked', 'release-lock'].map(change => [format, change])))('rechecks %s after the last async scan changes %s', async (format, change) => {
+  const entry = candidate('testflight', format)
+  deps.scan.mockResolvedValueOnce({ commands: [], openPaths: [] }).mockImplementationOnce(async () => {
+    if (change === 'directory') {
+      renameSync(entry.source, join(root, 'retired'))
+      mkdirSync(entry.source)
+      renameSync(join(root, 'retired/.git'), join(entry.source, '.git'))
+      writeFileSync(join(entry.source, 'edits'), 'keep')
+    }
+    if (change === 'pointer') writeFileSync(join(entry.meta, 'gitdir'), join(root, 'external/.git'))
+    if (change === 'second') mkdirSync(join(entry.path, formats.find(name => name !== format)))
+    if (change === 'locked') writeFileSync(join(entry.meta, 'locked'), 'busy')
+    if (change === 'release-lock') writeFileSync(join(data, 'testflight/release.lock'), 'busy')
+    old(entry.path)
+    old(entry.meta)
+    return { commands: [], openPaths: [] }
+  })
+  const report = await prune(['testflight'])
+  expect(deleted(report, 'testflight')).not.toContain(entry.name)
+  expect(existsSync(entry.path)).toBe(true)
+  expect(existsSync(entry.meta)).toBe(true)
+  if (change === 'directory') expect(readFileSync(join(entry.source, 'edits'), 'utf8')).toBe('keep')
+})
+
+it.each(formats)('retries partial %s cleanup before removing its Git registration', async format => {
+  const entry = candidate('testflight', format)
+  const report = await prune(['testflight'], {}, { unlink(path) {
+    if (path === entry.file) throw new Error('denied')
+    unlinkSync(path)
+  } })
+  expect(report.domains.testflight.failed).toMatchObject([{ name: entry.name }])
+  expect(existsSync(entry.meta)).toBe(true)
+  expect(existsSync(join(entry.source, '.git'))).toBe(true)
+  expect(existsSync(join(entry.path, 'release.json'))).toBe(true)
+  old(entry.path)
+  const again = await prune(['testflight'])
+  expect(deleted(again, 'testflight')).toContain(entry.name)
+  expect(existsSync(entry.meta)).toBe(false)
+})
+
+it('sweeps only exact, unambiguous TestFlight orphan registrations', async () => {
+  const active = build(20)
+  latest(active)
+  const base = join(data, 'testflight', buildName(10))
+  const valid = formats.map(name => admin(name, join(base, name, '.git') + '\n'))
+  const invalid = [
+    base + '/source.noindex-old/.git', base + '/other/../source/.git',
+    base + '/source.noindex/deeper/.git', base + '//source.noindex/.git',
+    base + '/source.noindex/.git ', base + '/source.noindex/.git/child',
+    base + '-other/source/.git', join(root, 'elsewhere', buildName(1), 'source/.git'),
+    join(active.path, 'source.noindex/.git')
+  ].map((target, i) => admin('keep' + i, target))
+  const report = await prune(['testflight'])
+  expect(report.adminDirsRemoved).toBe(2)
+  for (const path of valid) expect(existsSync(path)).toBe(false)
+  for (const path of invalid) expect(existsSync(path)).toBe(true)
 })

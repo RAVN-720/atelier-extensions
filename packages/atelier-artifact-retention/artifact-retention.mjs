@@ -1,7 +1,8 @@
 import { execFile, execFileSync } from 'node:child_process'
-import { promisify } from 'node:util'
+import { isDeepStrictEqual, promisify } from 'node:util'
 import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readlinkSync, readFileSync, readdirSync, realpathSync, statfsSync, unlinkSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
+import { inspectTestflightSource, testflightSourceNames } from './lib/testflight-source.mjs'
 import { acquireUpdateOwner, releaseUpdateOwner } from './lib/update-owner.mjs'
 import { errorText, gb, inside, inUse, lexicalExists, removeEntry, scanProcesses, summaryLine, writeRetentionReport } from './lib/retention-filesystem.mjs'
 export { removeEntry, scanProcesses, summaryLine } from './lib/retention-filesystem.mjs'
@@ -125,7 +126,11 @@ function listEntries(root, typedRoot, domain, now, age) {
     if (!patterns[domain].test(name) || !stat.isDirectory() || stat.isSymbolicLink()) { ignored.push(name); continue }
     const entry = { name, path, typedPath: join(typedRoot, name), modified: stat.mtimeMs, recencyGuard: modificationGuard(path, now), born: age ? now - age(path) : stat.birthtimeMs || stat.mtimeMs }
     if (domain === 'daemon-releases') entry.recovery = regularJson(join(path, 'recovery.json'))
-    if (domain === 'testflight') entry.state = regularJson(join(path, 'release.json'))
+    if (domain === 'testflight') {
+      entry.state = regularJson(join(path, 'release.json'))
+      entry.dev = stat.dev
+      entry.ino = stat.ino
+    }
     entries.push(entry)
   }
   return { entries, ignored }
@@ -180,22 +185,33 @@ function dependencyOwners(entries, root) {
     }
   }
 }
-function adminFor(entry, domain, common) {
+// Git can record macOS's system spelling of /private/var. No arbitrary
+// alias, traversal or normalized path can substitute for either pointer.
+function canonicalGitPath(path) {
+  return process.platform === 'darwin' && path.startsWith('/var/') ? '/private' + path : path
+}
+function adminFor(source, domain, common) {
   if (!common) return null
   try {
-    const source = domain === 'testflight-ci' ? entry.path : join(entry.path, 'source')
     if (!lstatSync(source).isDirectory()) return null
     const dotgit = join(source, '.git')
-    if (!lstatSync(dotgit).isFile()) return null
-    const match = /^gitdir: (.+)\s*$/.exec(readFileSync(dotgit, 'utf8').trim())
+    const file = lstatSync(dotgit)
+    if (!file.isFile()) return null
+    const raw = readFileSync(dotgit, 'utf8')
+    const match = domain === 'testflight' ? /^gitdir: (.+)\n?$/.exec(raw) : /^gitdir: (.+)\s*$/.exec(raw.trim())
     if (!match) return null
     const admin = resolve(source, match[1])
-    if (!lstatSync(admin).isDirectory() || realpathSync(dirname(admin)) !== join(common, 'worktrees')) return null
+    if (domain === 'testflight' && canonicalGitPath(match[1]) !== join(common, 'worktrees', basename(admin))) return null
+    const directory = lstatSync(admin)
+    if (!directory.isDirectory() || realpathSync(dirname(admin)) !== join(common, 'worktrees')) return null
     const pointer = join(admin, 'gitdir')
-    if (!lstatSync(pointer).isFile() || lexicalExists(join(admin, 'locked'))) return null
-    const back = readFileSync(pointer, 'utf8').trim()
+    const reverse = lstatSync(pointer)
+    if (!reverse.isFile() || lexicalExists(join(admin, 'locked'))) return null
+    const rawBack = readFileSync(pointer, 'utf8')
+    const back = domain === 'testflight' ? rawBack.replace(/\n$/, '') : rawBack.trim()
     if (basename(back) !== '.git' || realpathSync(dirname(back)) !== realpathSync(source)) return null
-    return admin
+    if (domain === 'testflight' && canonicalGitPath(back) !== dotgit) return null
+    return { admin, back, ids: [file, directory, reverse].map(stat => [stat.dev, stat.ino]) }
   } catch { return null }
 }
 async function sweepAdmins(common, domain, root, refreshScan, report, deps, log, budget) {
@@ -208,37 +224,72 @@ async function sweepAdmins(common, domain, root, refreshScan, report, deps, log,
     // Cheap confinement checks avoid a full scan for unrelated metadata. Repeat
     // every check after the async scan, including the pointer and lock.
     const eligible = () => {
+      if (domain === 'testflight' && (realpathSync(admins) !== admins || realpathSync(root) !== root)) return false
       const stat = lstatSync(admin)
       if (!stat.isDirectory() || lexicalExists(join(admin, 'locked')) || !lstatSync(pointer).isFile()) return false
       if (domain === 'testflight' && !deps.testflightLockHeld && lexicalExists(join(root, 'release.lock'))) return false
-      const target = readFileSync(pointer, 'utf8').trim()
-      if (!isAbsolute(target) || !inside(resolve(target), root) || lexicalExists(target)) return false
+      const raw = readFileSync(pointer, 'utf8')
+      const target = domain === 'testflight' ? raw.replace(/\n$/, '') : raw.trim()
+      if (!isAbsolute(target) || !inside(resolve(target), root)) return false
       const segments = resolve(target).slice(root.length + 1).split(sep)
-      if (!patterns[domain].test(segments[0]) || segments.slice(1).join('/') !== (domain === 'testflight-ci' ? '.git' : 'source/.git')) return false
-      // Partial deletion may unlink .git first; keep registration until the
+      if (!patterns[domain].test(segments[0])) return false
+      if (domain === 'testflight') {
+        if (target !== resolve(target) || segments.length !== 3 || !testflightSourceNames.includes(segments[1]) || segments[2] !== '.git') return false
+      } else if (segments.slice(1).join('/') !== (domain === 'testflight-ci' ? '.git' : 'source/.git')) return false
+      if (lexicalExists(target)) return false
+      // A partial deletion may already lack .git. Keep registration until the
       // artifact is fully gone. Its absent entry path may still be in ps/lsof.
       const entryPath = join(root, segments[0])
       if (lexicalExists(entryPath)) return false
       if (modificationGuard(admin, deps.now())) return false
-      return { entryPath }
+      return { entryPath, target, dev: stat.dev, ino: stat.ino }
     }
     try {
-      if (!eligible()) continue
+      const before = eligible()
+      if (!before) continue
       const scan = await refreshScan(), target = eligible()
-      if (!target || inUse({ path: admin, typedPath: admin }, scan) || inUse({ path: target.entryPath, typedPath: target.entryPath }, scan)) continue
+      if (!target || (domain === 'testflight' && !isDeepStrictEqual(before, target)) || inUse({ path: admin, typedPath: admin }, scan) || inUse({ path: target.entryPath, typedPath: target.entryPath }, scan)) continue
       budget.attempted++
       const removed = removeEntry(admin, deps.unlink); report.freedBytes += removed.bytes
       if (!removed.error) { report.adminDirsRemoved++; log(`deleted orphan admin ${id} ${gb(removed.bytes)}`) } else log(`Admin sweep failed: ${removed.error}`)
     } catch (error) { if (error?.code === 'PROCESS_SCAN_FAILED') throw error; if (!missing(error)) log(`Admin sweep skipped ${id}: ${errorText(error)}`) }
   }
 }
+// A producer can fail before creating its worktree. An empty remnant can
+// also survive interrupted cleanup. Any other content needs Git ownership.
+function testflightEvidence(entry, common) {
+  try {
+    const root = lstatSync(entry.path)
+    if (!root.isDirectory() || root.dev !== entry.dev || root.ino !== entry.ino || realpathSync(entry.path) !== entry.path) return null
+    const source = inspectTestflightSource(entry.path)
+    if (source.kind === 'unsafe') return null
+    if (source.kind === 'missing' || !readdirSync(source.path).length) return { source }
+    const owner = adminFor(source.path, 'testflight', common)
+    return owner ? { source, owner } : null
+  } catch { return null }
+}
+
+function verifyTestflight(entry, common) {
+  const evidence = testflightEvidence(entry, common)
+  if (!evidence || (entry.evidence && !isDeepStrictEqual(entry.evidence, evidence))) {
+    entry.worktreeGuard = 'worktree-pointer-unknown'
+    return
+  }
+  entry.evidence = evidence
+  if (evidence.owner) return evidence.source.path
+}
+
 async function guardWorktrees(entries, domain, common, deps) {
   for (const entry of entries) {
-    const source = domain === 'testflight-ci' ? entry.path : join(entry.path, 'source')
-    if (!lexicalExists(source) || !lstatSync(source).isDirectory()) continue
-    const dotgit = join(source, '.git')
-    if (!lexicalExists(dotgit)) continue
-    if (!adminFor(entry, domain, common)) { entry.worktreeGuard = 'worktree-pointer-unknown'; continue }
+    let source
+    if (domain === 'testflight') {
+      source = verifyTestflight(entry, common)
+      if (!source) continue
+    } else {
+      source = domain === 'testflight-ci' ? entry.path : join(entry.path, 'source')
+      if (!lexicalExists(source) || !lstatSync(source).isDirectory() || !lexicalExists(join(source, '.git'))) continue
+      if (!adminFor(source, domain, common)) { entry.worktreeGuard = 'worktree-pointer-unknown'; continue }
+    }
     try {
       const status = await (deps.worktreeStatus ? deps.worktreeStatus(source) : run('git', ['-c', 'core.fsmonitor=false', '-c', 'core.untrackedCache=false', '-C', source, 'status', '--porcelain=v1', '--untracked-files=all'], { encoding: 'utf8', timeout: 30000, maxBuffer: 16 * 1024 ** 2, env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' } }).then(result => result.stdout))
       if (typeof status !== 'string') throw new Error('Unknown worktree status')
@@ -326,6 +377,7 @@ export async function pruneArtifacts(options, injected = {}) {
           const latestName = latestBuild(roots[domain])
           if (!latestName) { result.reason = 'latest-unknown'; continue }
           await guardWorktrees(listings[domain].entries, domain, common, deps)
+          for (const entry of listings[domain].entries) verifyTestflight(entry, common)
           plan = planTestflight({ ...base(domain), latestName })
         } else {
           await guardWorktrees(listings[domain].entries, domain, common, deps)
@@ -373,10 +425,16 @@ export async function pruneArtifacts(options, injected = {}) {
             retainDependencyOwners(freshEntries, plan.keep)
             if (freshEntries.some(item => plan.keep.has(item.name) && item.ownerUnknown)) { result.status = 'skipped'; result.reason = 'dependency-owner-unknown'; break }
           }
+          if (domain === 'testflight') {
+            verifyTestflight(entry, common)
+            if (entry.worktreeGuard) reason(plan.keep, name, entry.worktreeGuard)
+          }
           result.kept = [...plan.keep].map(([name, reasons]) => ({ name, reasons }))
           if (plan.keep.has(name)) continue
           if (domain === 'testflight' && !options.testflightLockHeld && lexicalExists(join(roots[domain], 'release.lock'))) { result.status = 'skipped'; result.reason = 'release-running'; break }
-          const removed = removeEntry(entry.path, deps.unlink)
+          // Keep the release record and Git pointer until their payloads
+          // are gone so a partial run can be evaluated again after quiet.
+          const removed = removeEntry(entry.path, deps.unlink, domain === 'testflight' ? ['.git', 'release.json'] : [])
           report.freedBytes += removed.bytes
           if (removed.error) { result.failed.push({ name, error: removed.error, bytes: removed.bytes }); log(`Failed ${domain}/${name}: ${removed.error}`); continue }
           result.deleted.push({ name, bytes: removed.bytes }); log(`deleted ${domain}/${name} ${gb(removed.bytes)}`)

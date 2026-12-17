@@ -1,6 +1,6 @@
 {
   "name": "atelier-artifact-retention",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "private": true,
   "description": "Optional retention of Atelier daemon releases and TestFlight build artifacts.",
   "main": "./index.cjs",
@@ -17,6 +17,7 @@
     "artifact-retention.mjs",
     "testflight-cleanup.mjs",
     "lib/update-owner.mjs",
+    "lib/testflight-source.mjs",
     "lib/retention-filesystem.mjs",
     "update-owner.pl",
     "README.md"
