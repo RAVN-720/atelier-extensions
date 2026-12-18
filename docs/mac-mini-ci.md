@@ -64,3 +64,7 @@ The parent task performs installation, activation and edit/save/reopen acceptanc
 
 Official runner documentation: [service installation](https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/configure-the-application)
 and [job hooks](https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/run-scripts).
+
+## Public repository
+
+Keep the private runner restricted to private repositories. For a public release, review the exact main revision, then run the checks in AGENTS.md in a clean trusted checkout on the Mac mini. Run `node tools/public-dist.mjs` there to rescan and obtain the source and output fingerprints. A maintainer supplies those two values to the Public distribution workflow on main. The maintainer attests that the private scan passed. The workflow compares the rebuilt files with that digest and rejects stale or mismatched releases. It has no access to the private scanner or vault. Only the separate publish job has write access, and it never installs dependencies or runs package builds.

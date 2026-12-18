@@ -1,0 +1,58 @@
+name: Public distribution
+on:
+  workflow_dispatch:
+    inputs:
+      source:
+        description: Reviewed main commit from the private scan
+        required: true
+      output:
+        description: Scanned package tree SHA-256
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: dist
+  cancel-in-progress: false
+jobs:
+  build:
+    if: >-
+      github.repository_id == '1484715650' &&
+      github.repository_owner_id == '96278763' &&
+      github.event.repository.private == false &&
+      github.ref == 'refs/heads/main' && inputs.source == github.sha
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.24.0
+      - run: npm ci && npm run build && npm run stage && npm run verify
+      - uses: actions/upload-artifact@v4
+        with:
+          name: staged
+          path: out/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+  publish:
+    needs: build
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.24.0
+      - uses: actions/download-artifact@v4
+        with:
+          name: staged
+          path: out
+      - run: node tools/public-dist.mjs publish
+        env:
+          SCANNED_SOURCE: ${{ inputs.source }}
+          SCANNED_OUTPUT: ${{ inputs.output }}
