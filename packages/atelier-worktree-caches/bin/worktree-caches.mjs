@@ -1361,6 +1361,9 @@ function advertisement(output, remote, heads) {
 
 function repositoryState(common, cwd, deps, cache, removal, early = false, current = () => true) {
   if (!cache.has(common)) cache.set(common, (async () => {
+    // gitdir-scoped credentials may only be available in the stable
+    // checkout. Its common Git directory must match the linked checkout.
+    if (deps.stableCheckout && join(deps.stableCheckout, '.git') === common) cwd = deps.stableCheckout
     const heads = new Map(), timeout = WORKTREE_CACHES.fetchTimeoutMs
     let live
     try {
@@ -1377,7 +1380,7 @@ function repositoryState(common, cwd, deps, cache, removal, early = false, curre
         const proof = advertisement(output, remote, heads)
         if (remote === 'origin') live = proof
       }
-      return { verified: true, heads, live }
+      return { verified: true, heads, live, cwd }
     } catch {
       removal.fetchErrors.push({ name: common, error: 'Remote verification failed' })
       return { verified: false, heads }
@@ -1469,7 +1472,7 @@ export async function proveReconstructible(entry, walked, allowed, deps, common,
         // A cached tracking ref can survive a branch deletion. Check the live
         // head again because this repository's fetch may precede many proofs.
         if ((await deps.git(['rev-parse', '--verify', branchTracking], entry.path)).trim() !== branchTip ||
-            await deps.git(['ls-remote', '--heads', 'origin', branchRef], entry.path,
+            await deps.git(['ls-remote', '--heads', 'origin', branchRef], remote.cwd ?? entry.path,
               { timeout: WORKTREE_CACHES.fetchTimeoutMs }) !== branchTip + '\t' + branchRef + '\n')
           return { reason: 'remote-unverified' }
         try { await deps.git(['merge-base', '--is-ancestor', head, branchTip], entry.path) }
@@ -1514,6 +1517,8 @@ function detached({ admin }) {
 }
 
 function directLink(entry, release = false) {
+  // Pressure may release a cache, never an active owner's checkout.
+  if (entry.owners.some(owner => owner.state === 'active')) return false
   const [[repo, , paths] = []] = entry.registration
   return !entry.excluded && entry.meta?.kind === 'linked' && entry.registration.length === 1 && paths.length === 1 && paths[0] === entry.path &&
     entry.aliases.size === 1 && dirname(entry.path) === join(repo, '.worktrees') && directoryKey(dirname(entry.path)) &&
@@ -2762,6 +2767,7 @@ export async function pruneWorktreeCaches(options, injected = {}) {
     const invalid = validateManifest(manifest, started)
     if (invalid) { return skip(invalid, 'ownership') }
     if (identity(canonical(manifest.dataDir)) !== identity(data)) { return skip('owners-invalid', 'ownership') }
+    deps.stableCheckout = manifest.stableCheckout
     const startSample = sampleVolume(data, deps, true)
     report.availableBefore = startSample?.available ?? null
     const high = pressureEnabled && startSample?.high === true
@@ -2993,7 +2999,8 @@ export async function pruneWorktreeCaches(options, injected = {}) {
         catch { record.reason = 'inspection-failed'; markIncomplete('collection') }
         continue
       }
-      if (!completion && eligibility.idleMs < WORKTREE_CACHES.removeIdleMs) record.removal = 'recent-activity'
+      if (record.owner === 'active') record.removal = 'task-active'
+      else if (!completion && eligibility.idleMs < WORKTREE_CACHES.removeIdleMs) record.removal = 'recent-activity'
       else if (!owning.length && entry.group.incompleteRegistration) record.removal = 'ownership'
       else {
         // localPlan checks generated tool files separately from cache targets.
