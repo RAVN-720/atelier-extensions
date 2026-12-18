@@ -746,6 +746,8 @@ it.each([[false, false], [true, false], [false, true]])('exchanges a fresh snaps
     git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'fixture')
     git('clone', '-q', repo, host.repo!)
     git('clone', '-q', repo, clone)
+    // The idle check reads reflog events, independent of log file mtime.
+    vi.stubEnv('GIT_COMMITTER_DATE', old.toISOString())
     git('worktree', 'add', '-q', '-b', 'fixture', tree)
     mkdirSync(join(cache, '3.12'), { recursive: true })
     writeFileSync(join(cache, 'CACHEDIR.TAG'), 'Signature: 8a477f597d28d172789f06886806bc55\n# This file is a cache directory tag automatically created by mypy.\n')

@@ -1533,7 +1533,7 @@ it.each([['finished', 'memory'], [null, 'memory'], [null, 'coordinator-file']])(
   expect(dry.scan.exclusions['stale-registration']).toBe(1)
   expect(removal(dry).planned).toEqual([path]); expect(snapshot(path)).toEqual(before)
   const report = await runReal(options)
-  expect(removal(report).deleted).toEqual([expect.objectContaining({ name: path, proof: 'remote-verified' })])
+  expect(removal(report).deleted).toEqual([expect.objectContaining({ name: path, proof: owner ? 'remote-verified' : 'remote-default' })])
   expect(removal(report).deleted[0].bytes).toBeGreaterThan(0); expect(report.freedBytes).toBeGreaterThanOrEqual(removal(report).deleted[0].bytes)
   expect(existsSync(path)).toBe(false); expect(readFileSync(join(outside, 'sentinel'), 'utf8')).toBe('safe')
   expect(sh(realRepo, 'worktree', 'list', '--porcelain')).not.toContain(path)
