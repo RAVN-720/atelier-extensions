@@ -92,3 +92,48 @@ test('only chosen rows reach the chat, retries after failed acceptance reuse its
   await assert.rejects(back.apply({ ...send, items }))
   assert.equal((await back.apply({ ...send, requestId: '4', items })).state, 'applied')
 })
+
+test('slow manual reviews acknowledge running and finish once in the background', { timeout: 4000 }, async t => {
+  const { host, service } = setup(t)
+  const events = []
+  host.changed = id => events.push(service.get({ taskId: id }).state)
+  let finish
+  let calls = 0
+  host.runModel = async input => {
+    calls++
+    assert.equal(input.taskId, taskId)
+    return new Promise(resolve => { finish = resolve })
+  }
+  const manual = id => service.generate({ taskId, requestId: id })
+  const first = manual('slow')
+  const second = manual('same-task')
+  const sweep = service.onTaskDone(taskId)
+  const active = await first
+  assert.equal(active.state, 'running')
+  assert.deepEqual(await second, active)
+  assert.deepEqual(events, ['running'])
+  finish(result)
+  const settled = await sweep
+  assert.equal(settled.state, 'ready')
+  assert.deepEqual(await manual('slow'), settled)
+  assert.deepEqual(events, ['running', 'ready'])
+  assert.equal(calls, 1)
+})
+
+test('a review interrupted outside the sweep window can be retried and missing accounts do not cost a daily run', async t => {
+  const { db, restart, host } = setup(t)
+  db.exec("INSERT INTO reflect_runs(task_id,state,revision) VALUES('task','running','stale')")
+  let returned = 0
+  host.returnDaily = () => returned++
+  host.runModel = async () => { throw { code: 'model_unavailable' } }
+  const recovered = restart()
+  const interrupted = recovered.get({ taskId })
+  assert.equal(interrupted.state, 'failed')
+  assert.notEqual(interrupted.revision, 'stale')
+  const deferred = await recovered.generate({ taskId, requestId: 'retry' })
+  assert.equal(deferred.state, 'deferred')
+  assert.match(deferred.error, /設定 → 帳號/)
+  assert.equal(returned, 1)
+  host.runModel = async () => result
+  assert.equal((await recovered.generate({ taskId, requestId: 'connected' })).state, 'ready')
+})

@@ -13,7 +13,7 @@
   }
   let current
   function panel(taskId) {
-    let data, seq = 0, active = false, pending = false, last, retry
+    let data, seq = 0, active = false, pending = false, last, retry, poll, dirty = false
     const section = document.createElement('section')
     section.setAttribute('aria-label', '自動回顧')
     const message = node('div', '', section)
@@ -73,6 +73,8 @@
     async function write(action, fields) {
       if (pending || !active || current !== state) return
       pending = true
+      seq++
+      clearTimeout(poll)
       const key = JSON.stringify([action, fields])
       const id = retry?.key === key ? retry.id : crypto.randomUUID()
       const input = { taskId, ...fields }
@@ -80,7 +82,8 @@
       const timer = setTimeout(() => { body.setAttribute('aria-busy', 'true') }, 1000)
       try {
         const result = await bridge.call('reflect.' + action, input, id)
-        seq++
+        // A replayed mobile receipt may still say running after completion.
+        if (result.state === 'running') dirty = true
         retry = undefined
         message.replaceChildren()
         show(result)
@@ -93,9 +96,14 @@
         pending = false
         clearTimeout(timer)
         body.removeAttribute('aria-busy')
+        if (dirty) read()
       }
     }
     async function read() {
+      if (!active || current !== state) return
+      if (pending) { dirty = true; return }
+      dirty = false
+      clearTimeout(poll)
       const version = ++seq
       try {
         const result = await bridge.call('reflect.get', { taskId })
@@ -110,18 +118,23 @@
         message.dataset.read = '1'
         message.textContent = '讀不到回顧。'
         button(message, '重試', read)
+      } finally {
+        // Recover from a missed host notification while this task is open.
+        if (version === seq && active && current === state && data?.state === 'running') poll = setTimeout(read, 3000)
       }
     }
     const state = { taskId, receive(next) {
       const refresh = next.active && (!active || last !== next.revision)
       active = next.active
       last = next.revision
-      if (refresh) read()
+      if (!active) { clearTimeout(poll); seq++ }
+      else if (refresh) read()
     } }
     return state
   }
   bridge.onState(next => {
     const id = next.params?.taskId
+    if (current && current.taskId !== id) current.receive({ active: false })
     if (!id) { current = undefined; root.replaceChildren(); return }
     if (id !== current?.taskId) current = panel(id)
     current.receive(next)

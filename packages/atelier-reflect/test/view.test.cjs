@@ -50,3 +50,57 @@ test('task panel keeps confirmed content through refreshes, submits checked rows
   receive({ active: true, params: { taskId: 'other' } })
   assert.equal(one('strong'), null)
 })
+
+test('the panel refreshes a slow manual review after the receipt and follows host notifications or polling', async t => {
+  const dom = new JSDOM('<main id="root"></main>', { runScripts: 'outside-only' })
+  t.after(() => dom.window.close())
+  const { document } = dom.window
+  const timers = new Map()
+  dom.window.setTimeout = (fn, ms) => { timers.set(fn, ms); return fn }
+  dom.window.clearTimeout = fn => timers.delete(fn)
+  const view = { taskId: 'task', state: 'pending', items: [], revision: 'new' }
+  let receive, finish, reads = 0, answer = view
+  dom.window.atelierView = {
+    onState(fn) { receive = fn },
+    async call(path) {
+      if (path === 'reflect.generate') return new Promise(resolve => { finish = resolve })
+      assert.equal(path, 'reflect.get')
+      reads++
+      return answer
+    }
+  }
+  dom.window.eval(readFileSync(require.resolve('../panel.js'), 'utf8'))
+  const state = (revision, active = true) => receive({ active, params: { taskId: 'task' }, revision })
+  state(1)
+  await tick()
+  document.querySelector('button').click()
+  const running = { ...view, state: 'running', revision: 'running' }
+  answer = running
+  state(2)
+  finish(running)
+  await tick()
+  assert.equal(reads, 2)
+  assert.match(document.body.textContent, /正在整理/)
+  assert.deepEqual([...timers.values()], [3000])
+  state(3, false)
+  assert.equal(timers.size, 0)
+  state(3)
+  await tick()
+  assert.equal(reads, 3)
+  const [poll] = timers.keys()
+  answer = { ...view, state: 'deferred', revision: 'setup', error: '請前往設定 → 帳號' }
+  poll()
+  await tick()
+  assert.match(document.body.textContent, /設定 → 帳號/)
+  assert.equal(document.querySelector('button').textContent, '重新產生')
+  assert.equal(timers.size, 0)
+  answer = running
+  state(4)
+  await tick()
+  assert.match(document.body.textContent, /正在整理/)
+  answer = { ...view, state: 'empty', revision: 'done' }
+  state(5)
+  await tick()
+  assert.equal(timers.size, 0)
+  assert.equal(document.body.textContent, '')
+})
