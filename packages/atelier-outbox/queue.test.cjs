@@ -229,3 +229,30 @@ test('legacy untracked DM receipts require review even with matching automatic t
   assert.equal(item.eligible,false)
   assert.equal(item.state,'pending')
 })
+
+test('a learned link-only task notification cannot change destination, add text or authorize issue changes',async t=>{
+  const {queue,advance,attempts}=fixture(t,{intake:{current:()=>true}})
+  advance(1700000000000)
+  const taskId='11111111-2222-4333-8444-555555555555'
+  const notify={kind:'task.notify',taskId}
+  const propose=(n,action=notify,body='')=>{
+    const [host,proposal]=event(n)
+    return queue.propose(host,{...proposal,body,actions:[action]})
+  }
+  const first=propose(1)
+  const scope={workspace:first.learningScope,projectId:origin.projectId}
+  assert.equal(first.category,'notify')
+  assert.match(first.actions[0].body,/11111111/)
+  queue.learning({...scope,enabled:true})
+  for(const item of [first,propose(2),propose(3)])queue.decide({action:'send',items:[item]})
+  assert.equal(propose(4).automatic,true)
+  assert.equal(propose(5,{...notify,taskId:'2'+taskId.slice(1)}).automatic,false)
+  assert.equal(propose(6,{title:'Update',body:'Change a ticket'}).automatic,false)
+  assert.equal(propose(7,notify,'Extra text').automatic,false)
+  assert.throws(()=>propose(8,{...notify,body:'Change a ticket'}))
+  advance(60000)
+  await queue.tick()
+  const item=queue.claim(origin,attempts.find(x=>x.automatic))
+  assert.equal(item.actions[0].taskId,taskId)
+  assert.equal(item.body,'')
+})

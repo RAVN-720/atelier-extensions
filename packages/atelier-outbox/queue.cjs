@@ -46,7 +46,13 @@ function readFiles(input, existing = []) {
 
 function actions(input) {
   check(Array.isArray(input) && input.length <= 12)
-  return input.map(({title,body}) => ({title:text(title,200),body:text(body,4000)}))
+  return input.map(({title,body,kind,taskId}) => {
+    if (kind !== 'task.notify') return {title:text(title,200),body:text(body,4000)}
+    check(typeof taskId === 'string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(taskId))
+    const fixed = {kind,taskId,title:'通知既有任務',body:'只將原始連結交給同專案任務 '+taskId+' 查閱，不修改工作方向。'}
+    check((title == null || title === fixed.title) && (body == null || body === fixed.body))
+    return fixed
+  })
 }
 
 function createQueue({ db, now = Date.now, dispatch, validate, intake }) {

@@ -9,7 +9,7 @@ import './view.css'
 const bridge = globalThis.atelierView
 const call = (method, args = {}) => bridge.call('atelier-outbox.' + method, args)
 const tabs = { pending: '需要我處理', scheduled: '已排程', sending: '傳送中', attention: '需處理', sent: '已完成', superseded:'已失效', dismissed:'已略過' }
-const categories = {availability:'行程與出勤', received:'確認收到', thanks:'回應致謝', other:'其他'}
+const categories = {notify:'只通知指定任務', availability:'行程與出勤', received:'確認收到', thanks:'回應致謝', other:'其他'}
 const modeLabel = r => r.automatic?'自動核准':!r.eligible?'需本人核准':categories[r.category]
 const modes = { project: '依專案', task: '依任務', none: '不分組' }
 const failure = error => error?.message || '目前無法完成操作，請再試一次。'
@@ -178,7 +178,7 @@ function Detail({item:r,read,dirty,rule,settings,cancelAuto,zone,update,save,iss
       <div className="line"><h3>{i+1}. {a.title}</h3>
         {editable&&<Button className="end" disabled={locked}
           onClick={()=>update(r,v=>({actions:v.actions.filter((_,j)=>i!==j)}),true)}>移除操作</Button>}</div>
-      {editable?<MultilineInput aria-label={a.title} readOnly={locked} value={a.body}
+      {editable&&a.kind!=='task.notify'?<MultilineInput aria-label={a.title} readOnly={locked} value={a.body}
         onChange={e=>{const body=e.target.value;update(r,v=>({actions:v.actions.map((x,j)=>i===j?{...x,body}:x)}))}}
         onBlur={()=>save(r.id)}/>:<p>{a.body}</p>}
     </section>)}
@@ -387,13 +387,13 @@ function Learning({data,read,close}){
   }
   return <Modal label="自動核准規則" close={close}>
     <div className="learning" data-part="dm-learning">
-      <p>各工作區分開計算。開啟後，同類原稿連續 3 次直接送出，第 4 次起只有下列短回覆可以自動核准，60 秒後核對來源再送出。可在「已排程」取消。</p>
+      <p>各工作區分開計算。開啟後，同類原稿連續 3 次直接送出，第 4 次起可自動核准下列短回覆或指定任務的連結通知，60 秒後核對來源再執行。可在「已排程」取消。</p>
       <small>短回覆限一小時內的有效來源，簡報自建稿起算，批次核准同類只算一次。修改、排程或取消會重算該類次數。需要決策、含敏感內容或附件的草稿仍需本人核准。</small>
       {(data.learning||[]).map(rule=><section key={rule.projectId+':'+rule.workspace}>
         <h3>{data.items.find(x=>x.projectId===rule.projectId)?.project||rule.projectId}</h3>
-        <small>{rule.workspace}</small>
+        <small>{rule.workspace.replace(':notify:', ' → 任務 ')}</small>
         {Object.entries(rule.streaks).filter(([k])=>k!=="availability"||!rule.workspace.includes(":")).map(([key,n])=><div key={key} className="line">
-          <div className="phrases">{categories[key]}<small>{replies[key]?.join(' ／ ')}</small></div>
+          <div className="phrases">{categories[key]}<small>{key==='notify'?'僅轉交原始連結，不變更工作方向':replies[key]?.join(' ／ ')}</small></div>
           <span className="end" data-active={rule.enabled&&n>=3}>{!rule.enabled?'需本人核准':n>=3?'自動核准':n+' / 3'}</span>
         </div>)}
         {rule.enabled&&<small>關閉會清除次數，尚未領取的自動送出會回到待確認。</small>}

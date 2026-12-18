@@ -24,14 +24,17 @@ function classify(draft,key,at,proof,createdAt=at) {
   if (draft.bound && proof?.key === key && proof.target === draft.target && /^(slack|slides):/.test(key)) {
     const [service,account,resource,channel,stamp] = key.split(':')
     const slack = service === 'slack'
-    const workspace = slack ? [service,account,resource,channel].join(':') : [service,account,resource].join(':')
+    const base = slack ? [service,account,resource,channel].join(':') : [service,account,resource].join(':')
+    const notice = draft.actions?.length === 1 && draft.actions[0].kind === 'task.notify' && !draft.body
+    // A rule permits only a source link to this particular task, never a free-form instruction.
+    const workspace = notice ? base + ':notify:' + draft.actions[0].taskId : base
     const source = key + '/' + (slack ? Math.floor(Number(stamp)*1000) : createdAt)
-    const category = knownCategory(draft.category)
+    const category = notice ? 'notify' : knownCategory(draft.category)
     const safe = (slack ? proof.packageId === 'atelier-slack-triage' && /^[CG][A-Z0-9]+$/.test(channel)
         : proof.packageId === 'atelier-slides-sync' && !!resource && !!account)
-      && fresh(key,source,at) && ['received','thanks'].includes(category)
-      && draft.mode === 'agent' && draft.risk === 'low' && replies[category].includes(draft.body)
-      && !draft.attachments.length && !draft.actions?.length && !!draft.context.trim()
+      && fresh(key,source,at) && (notice || ['received','thanks'].includes(category))
+      && draft.mode === 'agent' && draft.risk === 'low' && (notice || (replies[category].includes(draft.body) && !draft.actions?.length))
+      && !draft.attachments.length && !!draft.context.trim()
       && ![draft.title,draft.recipient,draft.context].some(s => review.test(s.normalize('NFKC')))
     return {workspace,source,category,risk:safe?'low':'review',eligible:!!safe}
   }
@@ -69,7 +72,7 @@ function createPolicy(db,now) {
   const counts = db.prepare(`SELECT category,count(*) AS n FROM outbox_dm
     WHERE projectId=? AND workspace=? AND sample=1 GROUP BY category`)
   function summary({projectId,workspace,enabled}) {
-    const streaks = {availability:0, received:0, thanks:0}
+    const streaks = workspace.includes(':notify:') ? {notify:0} : {availability:0, received:0, thanks:0}
     for (const {category,n} of counts.all(projectId,workspace)) streaks[category] = n
     return {projectId,workspace,enabled:!!enabled,streaks}
   }
@@ -159,7 +162,7 @@ function createPolicy(db,now) {
       const draft = classify(JSON.parse(row.payload),row.proposal_key,now(),JSON.parse(row.origin).intakeProposal,row.created_at)
       const rule = scope.get(row.project_id,meta.workspace)
       return !!(meta.eligible && draft?.eligible && meta.projectId === row.project_id && draft.category === meta.category &&
-        draft.source === meta.source && rule?.enabled && summary(rule).streaks[meta.category] >= threshold)
+        draft.workspace === meta.workspace && draft.source === meta.source && rule?.enabled && summary(rule).streaks[meta.category] >= threshold)
     },
     list: () => db.prepare('SELECT * FROM outbox_learning ORDER BY projectId,workspace').all().map(summary),
     edited(id) {
