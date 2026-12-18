@@ -2849,7 +2849,7 @@ it.each([
   expect(existsSync(cache)).toBe(true)
 })
 
-it.each(['pressure opt out', 'ordinary relief', 'failed refresh', 'unknown final volume', 'unknown sweep end'])('retains ordinary results after %s', async kind => {
+it.each(['pressure opt out', 'ordinary relief', 'pressure onset', 'failed refresh', 'unknown final volume', 'unknown sweep end'])('retains ordinary results after %s', async kind => {
   const [normal, early] = rankedTrees(2)
   owners.owned[0].finishedAt = NOW - DAY
   if (kind === 'pressure opt out') file(join(data, 'artifact-retention/worktree-pressure.disabled'))
@@ -2860,12 +2860,13 @@ it.each(['pressure opt out', 'ordinary relief', 'failed refresh', 'unknown final
   const report = await pressureRun(false, { refreshOwners, statfs: (_, options) => {
     if (kind === 'unknown sweep end' && !options?.bigint && !existsSync(early)) throw new Error('lost volume')
     if (kind === 'unknown final volume' && !existsSync(early) && options?.bigint) throw new Error('lost volume')
+    if (kind === 'pressure onset') return volume(existsSync(normal) ? 15 : 14)
     return volume(kind === 'ordinary relief' && !existsSync(normal) ? 15 : 10)
   } })
-  const attempted = ['failed refresh', 'unknown final volume', 'unknown sweep end'].includes(kind)
-  expect(refreshOwners).toHaveBeenCalledTimes(attempted ? 1 : 0)
-  expect(!!report.incomplete).toBe(attempted)
-  expect(deleted(report)).toEqual(kind.startsWith('unknown') ? [normal, early] : [normal])
+  const failed = ['failed refresh', 'unknown final volume', 'unknown sweep end'].includes(kind)
+  expect(refreshOwners).toHaveBeenCalledTimes(failed || kind === 'pressure onset' ? 1 : 0)
+  expect(!!report.incomplete).toBe(failed)
+  expect(deleted(report)).toEqual(kind.startsWith('unknown') || kind === 'pressure onset' ? [normal, early] : [normal])
   if (kind === 'unknown sweep end') {
     expect(report).toMatchObject({ availableBefore: 10 * percentBytes, availableAfter: null, scan: { blockers: { volume: 1 } } })
     const history = JSON.parse(readFileSync(join(data, 'artifact-retention/history.jsonl')))
@@ -2967,8 +2968,11 @@ it.each(['absent', 'source remains', 'dangling ancestor', 'dangling repository']
 
 it.each(['inspection', 'deletion'])('continues pressure in other groups after one slot fails inspection (%s)', async kind => {
   const [first, second] = rankedTrees(2)
-  const report = await pressureRun(false, kind === 'inspection' ? { git(args, cwd) {
-    if (cwd === dirname(first) && args[0] === 'ls-files') throw new Error('Cannot inspect index')
+  let refreshed = false
+  const report = await pressureRun(false, kind === 'inspection' ? {
+    refreshOwners: async () => { refreshed = true; return { ...structuredClone(owners), generatedAt: NOW } },
+    git(args, cwd) {
+    if (refreshed && cwd === dirname(first) && args[0] === 'ls-files') throw new Error('Cannot inspect index')
     return gitRun(args, cwd)
   } } : { removeEntry() { throw new Error('Cannot remove cache') } })
   const inspecting = kind === 'inspection'
@@ -3292,7 +3296,7 @@ it.each(['ordinary', 'whole tree', 'cache fallback', 'pressure', 'missing leaf',
     }
     const before = snapshot(path)
     for (const dryRun of [true, false]) {
-      let changed = false, proofs = 0
+      let changed = false, proofs = 0, refreshed = false
       const change = () => {
         if (changed) return
         changed = true
@@ -3303,6 +3307,7 @@ it.each(['ordinary', 'whole tree', 'cache fallback', 'pressure', 'missing leaf',
       }
       const report = await pressureRun(dryRun, {
         refreshOwners: async () => {
+          refreshed = true
           if (phase === 'refresh') change()
           return { ...structuredClone(owners), generatedAt: NOW }
         },
@@ -3312,7 +3317,7 @@ it.each(['ordinary', 'whole tree', 'cache fallback', 'pressure', 'missing leaf',
             if (args.includes('--contains') && ++proofs === (dryRun ? 1 : 2)) change()
           } else if (phase === 'cache fallback') {
             if (args[0] === 'status') change()
-          } else if (phase !== 'refresh' && args[0] === 'ls-files') change()
+          } else if ((!early || refreshed) && args[0] === 'ls-files') change()
           return raw
         }
       })
@@ -3590,7 +3595,7 @@ it('stops after interrupted pack deletion and rebuilds evidence for remaining co
   expect((await pressureRun()).freedBytes).toBe(0)
 }, 15000)
 
-it.each(['relief', 'Git failure', 'lost response', 'reopened', 'concurrent'])('accounts for checkout-only %s during apply', async kind => {
+it.each(['relief', 'above checkout limit', 'Git failure', 'lost response', 'reopened', 'concurrent'])('accounts for checkout-only %s during apply', async kind => {
   const { path, realRepo } = mergedTree('first', 26, [])
   const second = mergedTree('second', 25, []).path
   const head = sh(realRepo, 'rev-parse', 'first')
@@ -3600,7 +3605,7 @@ it.each(['relief', 'Git failure', 'lost response', 'reopened', 'concurrent'])('a
   let busy
   const report = await pressureRun(false, {
     now: () => start,
-    statfs: () => volume(kind === 'relief' && !existsSync(path) ? 15 : 10),
+    statfs: () => volume(existsSync(path) ? 10 : kind === 'relief' ? 15 : kind === 'above checkout limit' ? 11 : 10),
     refreshOwners: async () => {
       if (kind === 'concurrent') busy = await pressureRun(true)
       const next = { ...structuredClone(owners), generatedAt: start }
@@ -3621,7 +3626,7 @@ it.each(['relief', 'Git failure', 'lost response', 'reopened', 'concurrent'])('a
   expect(domain(report).pressure.considered).toBe(0)
   expect(report.scan.queued).toBe(0)
   expect(existsSync(path)).toBe(kind === 'Git failure' || kind === 'reopened')
-  expect(existsSync(second)).toBe(failed || kind === 'relief')
+  expect(existsSync(second)).toBe(failed || kind === 'relief' || kind === 'above checkout limit')
   expect(sh(realRepo, 'rev-parse', 'first')).toBe(head)
   expect(JSON.parse(readFileSync(join(data, 'artifact-retention/history.jsonl'))).merged).toEqual(removal(report).merged)
   if (failed) {
@@ -3679,7 +3684,13 @@ it('isolates one real discovery failure among 63 mixed registrations', async con
     // directory spellings of the other records, preserving real Git fields.
     return listing.replaceAll(alternate + '-worktrees/', project + '-worktrees/').replace(project, alternate)
   }
-  const preview = await pressureRun(true, { git })
+  const blocked = await pressureRun(false, { git })
+  expect(blocked.incomplete).toBe(true)
+  expect(domain(blocked).pressure).toMatchObject({ reason: 'ordinary-incomplete', deleted: 0 })
+  expect(existsSync(cache)).toBe(true)
+  // With no pressure, verified ordinary cleanup stays isolated from the unrelated discovery error.
+  const healthy = { git, statfs: () => volume(15) }
+  const preview = await pressureRun(true, healthy)
   const errors = domain(preview).discoveryErrors.map(row => row.name)
   const count = paths => errors.filter(name => paths.includes(name)).length
   expect({ total: errors.length, pointers: count(trees), mains: count(roots), missing: count(missing), nested: count([nested]) })
@@ -3687,7 +3698,7 @@ it('isolates one real discovery failure among 63 mixed registrations', async con
   expect(preview.scan.exclusions['missing-repository']).toBe(3)
   expect(domain(preview)).toMatchObject({ cacheOnly: true, matchedCasePairs: 59, planned: [cache], deleted: [], pressure: { considered: 0 } })
   expect(existsSync(cache)).toBe(true)
-  const report = await pressureRun(false, { git })
+  const report = await pressureRun(false, healthy)
   expect(report.incomplete).toBe(true)
   expect(deleted(report)).toEqual([cache])
   expect(removal(report)).toMatchObject({ planned: [], deleted: [] })
@@ -4714,7 +4725,7 @@ it.each(['forged payload', 'invalid flags', 'bad magic', 'wrong timestamp', 'oth
       if (kind === 'bad magic') { data[0] ^= 1; file(bytecode, data) }
       if (kind === 'wrong timestamp') { data[8] ^= 1; file(bytecode, data) }
       if (kind === 'other interpreter') renameSync(bytecode, join(cache, 'a.cpython-3999.pyc'))
-      if (kind === 'missing source') { sh(path, 'rm', '-q', 'src/a.py'); sh(path, 'commit', '-qm', 'Retire module') }
+      if (kind === 'missing source') { unlinkSync(source); sh(path, 'add', '-u'); sh(path, 'commit', '-qm', 'Retire module') }
       if (kind === 'edited source') file(source, 'print(42)\n')
       if (kind === 'tracked') { sh(path, 'add', '-f', bytecode); sh(path, 'commit', '-qm', 'Tracked file') }
       if (kind === 'extra') file(join(cache, 'notes.txt'))

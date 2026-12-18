@@ -1962,7 +1962,7 @@ function selectPressure(queue, started, previous) {
   // Never split peers. Try uninspected groups before repeating a rejection.
   // A spare slot may retry an earlier rejection with the entire proof.
   const ordered = [...groups.values()]
-  const offset = ordered.length <= cap && queue.every(item => item.kind === 'cache') ? 0 : Math.floor(started / 1800000) % ordered.length
+  const offset = queue.every(item => item.kind === 'cache' && !item.idleCache) ? 0 : Math.floor(started / 1800000) % ordered.length
   const rotated = [...ordered.slice(offset), ...ordered.slice(0, offset)]
   const priority = items => items.every(item => item.keep) ? Math.min(...items.map(item => item.keep.at)) : -1
   rotated.sort((a, b) => priority(a) - priority(b))
@@ -2449,6 +2449,7 @@ async function pressurePass({ data, deps, release, repositories, manifest, repor
   let refreshed, previous = started
   const current = () => {
     const now = deps.now()
+    if (halted) return false
     if (now < previous || now - manifest.generatedAt >= WORKTREE_CACHES.manifestMaxAgeMs ||
         (refreshed && (refreshed.generatedAt > now || now - refreshed.generatedAt >= WORKTREE_CACHES.manifestMaxAgeMs))) return stop('owners-stale', true)
     previous = now
@@ -2861,9 +2862,13 @@ export async function pruneWorktreeCaches(options, injected = {}) {
       affected.add(record)
       return false
     }
+    let lastCheck = started
     const ownersExpired = () => {
       const now = deps.now()
-      if (now - manifest.generatedAt < WORKTREE_CACHES.manifestMaxAgeMs && now >= started) return false
+      if (now - manifest.generatedAt < WORKTREE_CACHES.manifestMaxAgeMs && now >= lastCheck && now >= manifest.generatedAt) {
+        lastCheck = now
+        return false
+      }
       result.status = 'skipped'; skip('owners-stale', 'ownership')
       return true
     }
@@ -2992,7 +2997,7 @@ export async function pruneWorktreeCaches(options, injected = {}) {
       if (pressureEnabled) for (const name of walked.links) result.kept.push({ name, reason: 'symlink' })
       if (recent) {
         record.reason = 'recent-activity'
-        collect(targets)
+        collect(targets, { checkout: released })
         continue
       }
       // Route pressure candidates exactly once. A rejected or deferred path
