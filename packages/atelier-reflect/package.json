@@ -1,0 +1,26 @@
+{
+  "name": "atelier-reflect",
+  "displayName": "自動回顧",
+  "description": "任務完成後，從回饋與修正整理可重用的建議。由你挑選要送到專案對話的項目。",
+  "version": "1.0.0",
+  "private": true,
+  "main": "./index.cjs",
+  "engines": { "node": ">=22.13.0", "atelier": "1.13.0" },
+  "contributes": {
+    "features": ["reflect"],
+    "views": [{
+      "id": "atelier-reflect.task-panel",
+      "slot": "task.detail",
+      "title": "自動回顧",
+      "script": "./panel.js",
+      "style": "./panel.css",
+      "procedures": ["reflect.get", "reflect.update", "reflect.generate", "reflect.apply"]
+    }]
+  },
+  "files": ["index.cjs", "panel.js", "panel.css", "README.md"],
+  "scripts": {
+    "build": "node --check index.cjs && node --check panel.js",
+    "test": "node --test test/*.test.cjs"
+  },
+  "devDependencies": { "jsdom": "^26.1.0" }
+}
