@@ -1,4 +1,29 @@
-# Atelier Worktree Cache Retention
+# Atelier 工作目錄快取回收
+
+## 1.9.0 磁碟不足時會回收什麼
+
+**主機可用量低於 30 GiB 或總容量的 15% 時，三種自動掃描都會檢查可重建的快取。** 以兩者較高者為準。例如 460 GiB 的磁碟剩 57.6 GiB 就會檢查，達 69 GiB 即停止。每輪依資料目錄所在磁碟的實際位元組計算。一般回收已解除壓力、容量不可靠或跨磁碟時，會停止提前回收。
+
+| 入口 | 有協調端任務快照時的壓力檢查 |
+| --- | --- |
+| 磁碟檢查（`disk-check`）、每日一般回收（`daily`） | 實跑時在一般回收後檢查。兩者的模擬執行都略過。 |
+| 結案掃描（`completed`） | 啟動、每日結案查核與任務結束通知都走這個入口。先核對兩份任務資料，再為保留目錄的快取另取新快照。無候選就省略最後一次讀取。 |
+| 主機預覽、結案預覽 | 分別預覽磁碟檢查、結案掃描。保留檔案、報告與成功時間。 |
+| 主機手動實跑、獨立 CLI、舊 SQL | 沿用一般行為。壓力檢查記為 `caller-excluded`。模擬容量不會觸發清理。 |
+
+**任一持有人仍在執行任務，就保留同組目錄與快取。** 直接登記、推定歸屬及共同持有人都適用。閒置從最後一次結案、來源或 Git 活動、快取內容及中繼資料變更中最晚的時間起算。下列門檻適用於根層 `.venv`、`node_modules` 及各層 `__pycache__`。
+
+| 歸屬 | 至少閒置 |
+| --- | --- |
+| 直接登記且已結束 | 12 小時。超過一天仍可單獨檢查快取。 |
+| 單一推定且已結束 | 24 小時 |
+| 多個重疊執行紀錄均已結束、或兩次盤點均確認無主 | 48 小時。單憑查無持有人不足以認定無主。 |
+
+每項須有完整任務證據、乾淨的 Git 狀態和可驗證的重建來源。會保留使用中、鎖定、含巢狀儲存庫或同組有風險的目錄。追蹤檔、未忽略的檔案、未提交工作、額外內容、憑證、金鑰、備份、對話、帳號、模擬器資料及輸出都受保護。快取根目錄是連結時，保留連結與目的地。刪除前重查程序、歸屬、檔案、政策與容量。
+
+整個工作目錄的提前移除仍限可用空間 **不高於 10%** 的磁碟檢查及其預覽。每日與結案掃描新增的權限只及快取。一般整目錄回收仍須閒置滿七天並證明可由 Git 復原。結案掃描另依下方的結案規則判定。
+
+## 安裝與獨立預覽
 
 This local extension supplies the bounded worktree cleanup runner for Atelier Extension SDK 1.18 and later in the 1.x series. Enable it on the host that runs cleanup to provide the daily job and private `diskCleanup.pruneWorktreeCaches` RPC. Current cores provide a fresh ownership snapshot through `host.worktreeOwners()`. On worker hosts, the snapshot comes from the coordinator and the worker never reads its local database for ownership. The extension expands `~/` paths using the worker's home, merges co-owners conservatively, and passes a private manifest to the cleanup child through `--owners-file`. A missing snapshot returns `skipped: { 'worktree-caches': 'refs-unavailable' }` without launching a child or advancing the daily marker. The last-run marker, latest report and retention history remain under the host data directory.
 
@@ -26,7 +51,9 @@ Build the bundled entry with `npm run build`. The integration tests use the Atel
 ATELIER_CORE_ROOT="$HOME/atelier" node "$HOME/atelier/node_modules/vitest/vitest.mjs" run --config packages/atelier-worktree-caches/vitest.config.mjs
 ```
 
-## 1.7.5 長期閒置的進行中任務
+## 歷史版本
+
+### 1.7.5 長期閒置的進行中任務（1.9.0 已取消此例外）
 
 任務還沒結束，但工作目錄已閒置滿 48 小時，磁碟不足的檢查會把這個目錄根層的 `node_modules`、`.venv`、`.mypy_cache` 交給提前清理（可用空間 10% 以下）。報告標 `dormant: true`，刪除或預覽後 `reason` 為 `"dormant"`。
 
@@ -36,7 +63,7 @@ ATELIER_CORE_ROOT="$HOME/atelier" node "$HOME/atelier/node_modules/vitest/vitest
 - 只看這個目錄本身。同組其他成員進行中或剛使用不會阻擋。這個目錄有人使用、含巢狀儲存庫、受保護或掃描失敗時，仍會保留。
 - 每日排程、主機套用、獨立 CLI、可用空間高於 10%、建立 `worktree-pressure.disabled` 或限快取模式時不刪除，維持 `task-active`。
 
-## 1.7.1 清理期間新增工作目錄
+### 1.7.1 清理期間新增工作目錄
 
 同一專案下同名的工作目錄會一起檢查。清理期間若 Git 新增工作目錄，清理程式會保留該儲存庫的工作目錄。若新目錄位於另一個工作目錄內或包含它，也會保留另一個目錄和同組項目。其他群組繼續回收。
 
@@ -44,13 +71,13 @@ ATELIER_CORE_ROOT="$HOME/atelier" node "$HOME/atelier/node_modules/vitest/vitest
 - 磁碟空間不足而提前回收時，單一項目檢查失敗會保留該群組，其他群組繼續回收。刪除失敗會停止這輪提前回收。
 - 無法判斷新登記指向哪裡時，整台主機會停止這次清理。
 
-## 1.7.0 磁碟不足時的回收紀錄
+### 1.7.0 磁碟不足時的回收紀錄（1.9.0 已調整快取門檻）
 
 可用空間低於 30 GiB 或總容量的 15% 時，主機會觸發一般回收。清理任務等待帳號或仍在執行時也會回收。完成後等 30 分鐘再跑，重啟後沿用相同紀錄。遇到鎖忙碌時，在下一次五分鐘檢查時重試。提前回收仍需可用空間降至 10% 以下或剛好 10%。
 
 主機停止時會要求整組回收程序結束，三秒後強制終止仍在執行的程序。若主機意外退出，子程序會自行檢查父程序和期限。正常中止會先做完當前項目，在 `history.jsonl` 留下來源（`source`）、中止原因（`stopped`）和已回收的位元組數（`freedBytes`），釋放鎖並保留上一次完整回收時間。遇到強制終止或磁碟已滿時，紀錄可能來不及寫入。
 
-## 1.6.0 如何限制主機只回收快取
+## 如何限制主機只回收快取
 
 **要保留所有工作目錄，請先暫停回收，再設定預覽。** 以下檔案都放在主機資料目錄的 `artifact-retention/`。主機設定優先於下方的一般與提前回收規則。
 
@@ -65,7 +92,7 @@ ATELIER_CORE_ROOT="$HOME/atelier" node "$HOME/atelier/node_modules/vitest/vitest
 
 ### 如何核對安裝與預覽
 
-主線合併後等待 `dist` 工作成功及主機自動更新。解除暫停前，在 `~/.atelier-worker/host/host-agent.log` 找最後一次 `[extensions] loaded atelier-worktree-caches`，確認為預期版本。進入資料目錄的 `extensions/atelier-worktree-caches/`，核對 `package.json` 版本，並將 `shasum -a 256 index.cjs bin/*.mjs` 與對應發版的同名檔比對。應包含入口、worktree-caches、worktree-lock、worktree-owners、webpack-packs 和 retention-primitives。未更新或不符時維持暫停，查主機的更新與載入紀錄。
+主線合併後等待下方公開發版流程成功及主機自動更新。解除暫停前，在 `~/.atelier-worker/host/host-agent.log` 找最後一次 `[extensions] loaded atelier-worktree-caches`，確認為預期版本。進入資料目錄的 `extensions/atelier-worktree-caches/`，核對 `package.json` 版本，並將 `shasum -a 256 index.cjs bin/*.mjs` 與對應發版的同名檔比對。應包含入口、worktree-caches、worktree-lock、worktree-owners、webpack-packs 和 retention-primitives。未更新或不符時維持暫停，查主機的更新與載入紀錄。
 
 在協調端先以 `workerHosts.list` 取得目標主機代號。將下例的 `example-worker` 換成該代號，記下請求起訖時間。
 
@@ -76,7 +103,7 @@ curl -fsS "$ATELIER_URL/call" -H 'content-type: application/json' -H 'x-atelier-
 
 在上述主機日誌篩選這段時間的 `[worktree-caches]`。將回應的 `planned`、`availableBefore`、`availableAfter` 對照日誌的 `plannedCaches` 與 `available` 前後兩值。預覽不另存報表。若 `scan` 有阻擋原因，僅接受事先逐筆界定的 `discovery` 問題。將本機已知錯誤路徑的家目錄前綴換成 `~`，保留大小寫，以 UTF-8、不加換行計算 SHA-256 前 16 個十六進位字元，逐項核對 `errorDigests` 和錯誤總數。超過四筆或缺證據都維持預覽。若出現工作目錄移除計畫，立即暫停兩種回收並查明原因。
 
-可用空間超過 10% 或有已界定的登記問題時，預覽僅能驗證一般回收。提前回收仍須遵守下方觸發條件，只允許已驗證的三類根快取與正式建置的 webpack 編譯器目錄。無論哪一輪，限快取時下方整個工作目錄移除規則一律不適用。
+可用空間已達 30 GiB 與總容量 15% 兩者較高值，或有已界定的登記問題時，預覽僅能驗證一般回收。無論哪一輪，限快取時下方整個工作目錄移除規則一律不適用。
 
 ### 哪些項目可以回收
 
@@ -107,7 +134,7 @@ Git 登記只有 ASCII 字母大小寫不同時，掃描器逐層核對裝置、
 
 ## What version 1.5.0 protects
 
-Before planning or deleting a cache or a whole worktree, the runner checks other worktrees with the same job name in the same project. It matches Git registrations, submodule checkouts and the project's on-disk layouts. A peer can block deletion but cannot supply ownership. The report uses `sibling-veto` for a group with an active, locked, excluded, dirty, busy, recently used or unverifiable peer. Since 1.7.5, a pressure check judges the caches of a dormant open task's checkout on that checkout alone (see 1.7.5). Unrelated projects can reuse the same name.
+Before planning or deleting a cache or a whole worktree, the runner checks other worktrees with the same job name in the same project. It matches Git registrations, submodule checkouts and the project's on-disk layouts. A peer can block deletion but cannot supply ownership. The report uses `sibling-veto` for a group with an active, locked, excluded, dirty, busy, recently used or unverifiable peer. Unrelated projects can reuse the same name.
 
 The runner identifies main checkouts before walking source files. A main checkout remains protected even when it appears only in an ownership record. An external linked checkout with a missing common Git directory stays protected along with every related layout and alias. The runner can continue elsewhere only when it can verify the missing directory and bound the affected paths. Unreadable ownership or an unknown alias boundary stops all deletion. An incomplete repository list blocks early cleanup across the host. Independent ordinary cleanup can continue if the affected paths are known.
 
@@ -115,42 +142,36 @@ Git registrations protect peers under both the registered name and the physical 
 
 Ordinary cache cleanup waits 24 hours after the later of task completion or source/Git activity. A lone unowned worktree needs 48 hours. Ordinary removal of a complete worktree requires seven days and Git proof that the remote can restore it.
 
-## Early cleanup at 10% free space or less
+## 壓力下如何驗證快取
 
-| Caller | Ordinary cleanup | Early cleanup |
+一般掃描未完成時，整輪提前回收停止。工作主機在每項檢查前、實際移除前和結束後重新讀取容量。任務快照有效期十分鐘。結案最多讀取三次任務資料，其他入口最多兩次。過期、刷新失敗、重新開啟任務或同組歸屬改變時，停止受影響的動作。
+
+每輪最多檢查八項。快取、編譯目錄、工作目錄與同組成員各占一個名額，查驗失敗也計入。排程先看閒置時間和路徑，有 webpack 或整個工作目錄時，每 30 分鐘輪換起點。同組名額不足就整組延後。單一目錄有超過八個分散的 `__pycache__` 時，依相對路徑分項輪換。1.7.4 起，若上次因保護規則或證據不足而保留整組，且目錄與任務紀錄未變，兩小時內會先查其他組。有空位時仍會重查。上次的結果只影響順序，每次刪除都要重新驗證。1.7.5 起，有快取等待時，工作目錄合計最多先占四個名額，快取用不完的名額再分給工作目錄。
+
+### 可重建證據及復原方式
+
+掃描器在本機比對完整內容，不下載、不安裝，也不執行專案的重建指令。證據不符就保留。
+
+| 快取 | 驗證依據 | 需要時如何重建 |
 | --- | --- | --- |
-| Real disk check with coordinator ownership | Apply | Apply when still at least 90% used |
-| Host dry run with coordinator ownership | Preview | Preview at the same threshold |
-| Host apply, daily job, standalone CLI or legacy SQL | Existing mode | Off |
-| Simulated disk check | Existing simulation | Off |
+| `.venv` | 受追蹤的 Python 專案和 uv 鎖檔、啟動檔範本、安裝版本與 RECORD 逐檔雜湊 | `uv sync --frozen` |
+| `node_modules` | 受追蹤的 npm 清單與鎖檔、已安裝鎖檔、封存雜湊、套件檔案與執行檔連結 | `npm ci` |
+| `__pycache__` | 受追蹤且無修改的同層來源、CPython 版本與最佳化等級、時間或雜湊標頭、完整編譯結果 | 下次載入 Python 模組 |
+| `.mypy_cache` | 受追蹤的 Python 專案、mypy 標記及可辨識的 JSON 或 SQLite 結構 | 執行專案的 mypy 檢查 |
 
-To preview both passes on a worker, use the coordinator’s private `diskCleanup.pruneWorktreeCaches` call with `{"workerId":"example-worker","dryRun":true}`, replacing the example with the ID from `workerHosts.list`. On the worker itself, omit `workerId`. The host supplies the ownership snapshots. Preview can fetch tracking refs. The next real disk check decides eligibility again.
-
-An incomplete ordinary sweep blocks all early cleanup. The worker checks its data volume again before and after each early target. It stops when free space rises above 10%. Both the initial coordinator snapshot and one refresh must be current and agree on the group. Directly registered tasks must be finished or canceled. A reopened registered task, a busy checkout or conflicting ownership keeps the group. Preview leaves the worktrees and retention records alone.
-
-每輪最多檢查八項。快取、編譯目錄、工作目錄與同組成員各占一個名額，查驗失敗也計入。排程先看閒置時間和路徑，有 webpack 或整個工作目錄時，每 30 分鐘輪換起點。同組名額不足就整組延後。1.7.4 起，若上次因保護規則或證據不足而保留整組，且目錄與任務紀錄未變，兩小時內會先查其他組。有空位時仍會重查。上次的結果只影響順序，每次刪除都要重新驗證。1.7.5 起，有快取等待時，工作目錄合計最多先占四個名額，快取用不完的名額再分給工作目錄。
-
-### After 12 idle hours and before 24 hours
-
-The runner checks ignored caches on the data volume. It requires clean Git state, quiet peers and caches, and a verified local inventory. A proof failure keeps that target. The runner never executes a project's rebuild commands.
-
-| Root | Evidence | Rebuild from the worktree |
-| --- | --- | --- |
-| `.venv` | Tracked Python project and uv lock, uv metadata, installed distribution records and complete bootstrap scripts matching known uv templates (unknown or edited scripts keep the environment) | `uv sync --frozen` |
-| `.mypy_cache` | Tracked Python project, mypy tag and recognized JSON or SQLite cache | Run the project's mypy check |
-| `node_modules` | Tracked npm manifest and lock, installed lock, matching package archives and bins | `npm ci` |
+例如 `src/__pycache__/item.cpython-311.pyc` 必須能從 `src/item.py` 重新編譯出完全相同的位元組。系統 `/usr/bin/python3 -I -S -B` 在記憶體內編譯，既不執行來源也不載入位元碼。每個目錄只啟動一次，每輪最多八次，每次五秒，輸入最多 16 MiB。缺開發工具、版本不符或有額外檔案就保留。
 
 In version 1.7.2, early cleanup and ordinary cache-only cleanup use the same name checks. A nested file such as `certs/cacert.pem` or `package/credentials.py` can share a protected name if the runner verifies the entire cache. Protected names at the cache root, credential stores such as `.ssh` and `.env`, SSH identity keys and `.git` always keep the cache.
 
 The runner can also remove one verified compiler directory at a time under `.next/cache/webpack/`. It checks only `client-production`, `server-production` and `edge-server-production`. The tracked npm manifest and lock must agree on Next.js and the project must declare a Next build. Each index must reference the exact set of uncompressed numbered packs. A protected dependency can remain while a verified compiler directory is removed. Other builds and the parent `.next` stay in place during early cleanup.
 
-### Early checkout removal after 24 idle hours and before seven days
+### 可用空間不高於 10% 時提前移除整個目錄
 
 一般回收先檢查相依套件與快取。若預覽已規劃移除快取，整個工作目錄留到下輪再評估。提前移除前會逐項比對 Git 清單，包含外觀像快取的追蹤檔與符號連結本身。任何本機修改、額外目錄或未驗證的忽略檔都會阻止移除。Git 會保留分支，且不強制刪除。
 
 提前回收限儲存庫直接登記在 `.worktrees` 的目錄。webpack 回收仍須有本機分支，且兩次任務紀錄都確認任務已結束。若目錄直接停在某次提交，須閒置滿 48 小時。無論提前移除或閒置滿七天，遠端預設分支都須包含該提交及本機 HEAD 歷史中的每一次提交。無法連線、僅推到功能分支或合併時壓縮了提交，都會保留目錄。復原無分支的目錄時，使用報告中的提交執行 `git worktree add --detach <目錄> <提交>`。
 
-任何任務仍在進行時，即使只根據執行時段推定歸屬，也會保留該工作目錄和同組工作目錄。磁碟壓力下仍可依閒置規則回收符合條件的快取。
+任何任務仍在進行時，即使只根據執行時段推定歸屬，也會保留該工作目錄和同組工作目錄。同組快取也會保留。
 
 Next.js 15.5.28 的 `next-env.d.ts` 與 PDF.js 5.5.207 的 197 個靜態檔案須符合已提交的相依版本與產生條件，並通過完整內容校驗。執行 `npm ci` 後，專案的 `npm run dev` 可重建這些檔案。其他版本、改過的檔案及額外內容都保留。
 
@@ -162,15 +183,21 @@ For Terraform projects, both passes check each download against checksums commit
 - A module download requires a committed `SHA256SUMS` listing exactly the files under `.terraform/modules/`, including `modules.json`. Each line contains the SHA-256 digest, two spaces and the path relative to the configuration directory.
 - A generated ignored lock file can pass on its own. It cannot verify a provider. Missing or mismatched checksums, extra files, Terraform state and credentials keep the checkout in place.
 
-## Completion sweeps
+## 結案掃描
 
 A supporting host calls the service with `source: "completed"` after task completion, at startup and daily. Preview with `diskCleanup.pruneWorktreeCaches` and `{"workerId":"example-worker","dryRun":true,"completed":true}`. The sweep requires two fresh, matching ownership inventories, a linked checkout, clear process and sibling checks and live Git recovery evidence. A directly registered finished task can release its checkout without waiting for idle time, even outside `.worktrees`. The remote default branch or the verified same-name branch on origin must contain HEAD. Local branches remain available.
 
-An inferred owner or a confirmed unowned checkout needs 48 quiet hours and a merge into the remote default branch. A changed owner, active task, local edits, unknown ignored files or failed remote proof keeps the checkout. The pass leaves caches in retained checkouts alone. The host receives blocked counts and a bounded sample of task IDs. Ordinary sweeps use actual reflog event times where available so log maintenance alone does not restart the idle period.
+An inferred owner or a confirmed unowned checkout needs 48 quiet hours and a merge into the remote default branch. A changed owner, active task, local edits, unknown ignored files or failed remote proof keeps the checkout. Under disk pressure, retained checkouts can qualify separately for verified cache removal. The host receives blocked counts and a bounded sample of task IDs. Ordinary sweeps use actual reflog event times where available so log maintenance alone does not restart the idle period.
 
-## Inspect a run or stop early cleanup
+## 如何核對一輪回收紀錄
 
-Under the worker's data directory, open `artifact-retention/`. It holds `worktree-caches-latest.json`, `history.jsonl`, `worktree-caches-last-run.json` and the disable files. Check the loaded package version and match the host log and marker to a real disk check. In the latest report, read `domains["worktree-caches"].pressure`. In history, read `pressure`. This optional summary describes a subset of the sweep. The total already includes its deletions and allocated-byte estimate. Compare signed available-space changes separately for each interval. A null space reading means unknown. If the initial or final reading is missing, the runner records a `volume` blocker and retains the completed deletion totals. Compute a change in free space only when both readings are present. APFS shared extents and concurrent writers can make these changes differ from allocated bytes. Ordinary pressure cleanup uses the higher of 30 GiB and 15% free. Early cleanup requires at least 90% usage.
+以同一筆 `at` 對照最新報告與歷史紀錄。先查 `source`、`incomplete`、`scan`，再對照 `totalBytes` 與向上取整的 `thresholdBytes`。舊紀錄可能缺這兩欄。`below-threshold` 表示檢查時空間足夠，`relief` 表示原先有壓力、執行中恢復，`invalid-volume` 表示容量不足以判斷。`pressure.allocatedBytes` 已含在 `freedBytes`，請另看 `availableBefore` 和 `availableAfter` 的變化。
+
+在下輪覆寫最新報告前保存私有副本。依 `worktrees` 核對歸屬，依 `kept`、`planned`、`deleted`、`failed` 核對路徑。每份清單最多保留一萬筆，先核對總數。`kept[].detail` 可區分硬性保護（`hard-protected`）、缺鎖檔、套件或來源不符、驗證器不可用、使用中、權限不足或延後。工具缺失、比對不符或延後都要繼續追查，無法單獨證明內容受保護。
+
+### 報告欄位及停止方式
+
+Under the worker's data directory, open `artifact-retention/`. It holds `worktree-caches-latest.json`, `history.jsonl`, `worktree-caches-last-run.json` and the disable files. Check the loaded package version and match the host log and marker to a real disk check. In the latest report, read `domains["worktree-caches"].pressure`. In history, read `pressure`. This optional summary describes a subset of the sweep. The total already includes its deletions and allocated-byte estimate. Compare signed available-space changes separately for each interval. A null space reading means unknown. If the initial or final reading is missing, the runner records a `volume` blocker and retains the completed deletion totals. Compute a change in free space only when both readings are present. APFS shared extents and concurrent writers can make these changes differ from allocated bytes.
 
 Match the UTC `at` value in the latest report with a `worktree-caches` history entry. Check `incomplete` first. A partial sweep can have successful deletions and zero failed unlinks. The host summary and history flag a partial pruned run with `failures["worktree-caches"] = "scan-incomplete"`. Skipped runs keep their skip reason. If writing history fails, the latest file can exist without a matching history entry. Check the host log and the previous success marker in that case.
 
@@ -189,8 +216,10 @@ Create `artifact-retention/worktree-pressure.disabled` to stop early cleanup whi
 
 To restore an early removal, save the matching entry in `domains["worktree-removal"].deleted` from the latest report before the next run replaces it. Use its `name`, `branch` and `head`. For example, from the declaring repository, compare `git rev-parse refs/heads/orchard` with `head`. If they differ or the record is unavailable, leave the branch intact and confirm the commit with the task owner. If they match, run `git worktree add .worktrees/orchard orchard` for that example path. In that checkout, restore dependencies from the lockfile with the command in the table. For a Next.js project, run its normal production build to recreate the packs.
 
-## Maintainer checks and rollback
+## 公開發版及回退
 
-For rollback, keep sibling protection, review the revert in a PR and publish the bundle and scripts together under a higher unused version through the normal dist workflow.
+依 [Mac mini 發版流程](../../docs/mac-mini-ci.md#public-repository)，在 Mac mini 的乾淨最終主線版本依序執行 `npm ci`、`npm run build`、`npm test`、`npm run stage`、`npm run scan`、`npm run verify` 和上方整合測試。執行 `node tools/public-dist.mjs` 再掃描一次。由有權限的維護者將產生的 `source` 與 `output` 填入主線的 `public-dist.yml`。掃描失敗或主線變動就停止，重新檢查。發版成功後核對主機自動載入版本與檔案雜湊。
+
+要暫停提前回收，在主機資料目錄的 `artifact-retention/` 建立 `worktree-pressure.disabled`。要停止所有回收，建立 `disabled` 或 `worktree-caches.disabled`。解除自己建立的對應檔案即可恢復。回退前先停止所有回收，透過 PR 用更高且未使用的版本重發前一版入口及全部腳本。確認政策與載入版本後再恢復。已移除的快取由鎖檔或下次建置重建，沒有備份。
 
 The offline rebuild tests also need npm, python3, uv and uvx with Python 3.12 and mypy 1.19.1 available offline, plus the system SQLite CLI on macOS.
