@@ -23,7 +23,7 @@ vi.mock('@atelier-main/quota-pace', async importOriginal => ({ ...await importOr
 vi.mock('@atelier-main/user-mood', () => ({ classifyUserMoods: vi.fn(async () => ({ requests: 0, classified: 0, failed: false })), userMoodDone: () => true }))
 vi.mock('@atelier-main/db', () => ({ getDb: () => mocks.orm }))
 vi.mock('@atelier-main/chat-turn', () => ({ runChatTurn: mocks.run, pendingChatMessages: mocks.pending }))
-vi.mock('@atelier-main/workflow-read-model', () => ({ getTaskWorkflowState: mocks.state }))
+vi.mock('@atelier-main/workflow-read-model', () => ({ getTaskWorkflowState: mocks.state, getTaskWorkflowStatus: mocks.state }))
 vi.mock('@atelier-main/owner-mentions', async importOriginal => ({ ...await importOriginal<typeof import('@atelier-main/owner-mentions')>(), processQueuedMentions: mocks.mentions, setMentionKicks: vi.fn() }))
 vi.mock('@atelier-main/bus', () => ({ bus: { broadcast: vi.fn() } }))
 vi.mock('@atelier-main/work-ledger', () => ({ reconcileWorkLedger: vi.fn(async () => {}) }))
@@ -41,7 +41,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { residentBusy, sweepOwners } from '@atelier-main/owners'
 import { ownerAutomation } from '@atelier-main/owner-automation'
-import { PROMPTS_OWNER_ON_FILE, OWNER_MAX_DAILY_WAKES, OWNER_ROTATE_AFTER_MESSAGES } from '../src/owners'
+import { createOwnerAutomationHost } from '@atelier-main/owner-automation-host'
+import { createOwnerLoop, PROMPTS_OWNER_ON_FILE, OWNER_MAX_DAILY_WAKES, OWNER_ROTATE_AFTER_MESSAGES } from '../src/owners'
 import { registerOwnerAutomation } from './extension'
 import { finishOwnerRun, settleOrphanedOwnerRuns } from '@atelier-main/owner-runs'
 import { ChatRunError } from '@atelier-main/chat-run'
@@ -210,6 +211,70 @@ describe('daily review', () => {
     expect(mocks.run).toHaveBeenCalledTimes(2)
   })
 
+})
+
+describe('project progress', () => {
+  function project() {
+    const owner = addOwner('project', { projectId: 'p-project' })
+    db.prepare('INSERT INTO project_owners (project_id, owner_id, created_at) VALUES (?, ?, 0)').run('p-project', owner.id)
+    addTask('root')
+    db.prepare("UPDATE tasks SET project_id='p-project' WHERE id='root'").run()
+    return owner
+  }
+  function signal(id: string) {
+    db.prepare(`INSERT INTO project_progress_signals
+      (id, project_id, root_task_id, kind, subject_id, evidence_version, detail_json, first_seen_at, last_seen_at)
+      VALUES (?, 'p-project', 'root', 'conflict', 'pull', ?, '{"taskId":"root"}', 0, 0)`).run(id, id)
+  }
+
+  it('leaves old hosts quiet while still consuming ordinary state changes', async () => {
+    const owner = project()
+    const loop = createOwnerAutomationHost().loop
+    Reflect.deleteProperty(loop, 'dueProjectProgress')
+    Reflect.deleteProperty(loop, 'projectProgressBrief')
+    addTask('ordinary', 'done')
+    link(owner.id, 'ordinary')
+    await createOwnerLoop(loop).sweepOwners(Date.now())
+    expect(runRows(owner.id)).toEqual([])
+    expect(readOwnerState(db, `owners-cursor:${owner.id}`)).toMatchObject({ states: { ordinary: 'done' } })
+  })
+
+  it('settles open signals once across concurrent sweeps and waits three hours for new evidence', async () => {
+    const owner = project()
+    await sweepOwners()
+    expect(runRows(owner.id)).toEqual([])
+    signal('first')
+    const started = Date.now()
+    await Promise.all([sweepOwners(), sweepOwners()])
+    await vi.waitFor(() => expect(wakeRows(owner.id)).toMatchObject([{ reason: 'project_progress' }]))
+    expect(db.prepare("SELECT state FROM project_progress_signals WHERE id='first'").get()).toEqual({ state: 'delivered' })
+    signal('second')
+    vi.setSystemTime(started + 3 * HOUR - 1)
+    await sweepOwners()
+    expect(runRows(owner.id)).toHaveLength(1)
+    vi.setSystemTime(Date.now() + 1)
+    await sweepOwners()
+    await vi.waitFor(() => expect(runRows(owner.id)).toMatchObject([
+      { kind: 'project_progress', status: 'done' }, { kind: 'project_progress', status: 'done' }
+    ]))
+  })
+
+  it.each(['quiet hours', 'daily cap', 'failure backoff'])('retains open signals during %s', async gate => {
+    const owner = project()
+    signal('pending')
+    if (gate === 'quiet hours') at('2026-10-20T15:00:00Z')
+    if (gate === 'daily cap') {
+      for (let i = 0; i < OWNER_MAX_DAILY_WAKES; i++)
+        db.prepare("INSERT INTO owner_wake_log (owner_id, date, reason, at) VALUES (?, '2026-10-20', 'project_progress', ?)").run(owner.id, i)
+    }
+    if (gate === 'failure backoff') writeOwnerState(db, `owners-failure:${owner.id}`, Date.now())
+    await sweepOwners()
+    expect(runRows(owner.id)).toEqual([])
+    expect(db.prepare('SELECT state FROM project_progress_signals').get()).toEqual({ state: 'open' })
+    at('2026-10-21T03:00:00Z')
+    await sweepOwners()
+    expect(runRows(owner.id)).toMatchObject([{ kind: 'project_progress' }])
+  })
 })
 
 describe('task wakes', () => {

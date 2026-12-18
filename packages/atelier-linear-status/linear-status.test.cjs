@@ -7,6 +7,7 @@ const { activate } = require('./index.cjs')
 function providerFromExtension() {
   let provider
   assert.equal(activate({
+    features: { register() {} },
     quickLinks: { registerStatusProvider(id, value) {
       assert.equal(id, 'linear')
       assert.equal(provider, undefined)
@@ -164,3 +165,122 @@ for (const [name, respond, expected] of [
     assert.deepEqual(await f.run(), new Map([[item.url, { error: expected }]]))
   })
 }
+
+const watchInput = { projectId: 'demo', target: 'ENG-42', cursor: null, apiKeyFor: () => 'fixture-key' }
+const watchPage = (nodes, root = null) => Response.json({ data: {
+  comment: root,
+  viewer: { id: 'self' }, issue: { identifier: 'ENG-42', comments: { nodes } }
+} })
+const createdAt = '2026-12-16T01:10:00.000Z'
+const comment = (n, over) => ({
+  id: uuid(n), user: { id: 'reader', displayName: 'Example Reader' }, createdAt,
+  body: 'Ready', url: 'https://linear.app/demo/issue/ENG-42#comment-' + uuid(n), ...over
+})
+
+function watchFixture(t, respond) {
+  let watch
+  activate({
+    features: { register(name, feature) {
+      assert.equal(name, 'watch-linear')
+      watch = feature
+    } },
+    quickLinks: { registerStatusProvider() {} }
+  })
+  const network = t.mock.method(globalThis, 'fetch', respond)
+  return { watch, network }
+}
+
+test('refuses unscoped, malformed and uncredentialed watches before reading', async t => {
+  const { watch, network } = watchFixture(t, () => watchPage([]))
+  for (const over of [{ projectId: null }, { apiKeyFor: undefined }, { apiKeyFor: () => '' },
+    { apiKeyFor: () => { throw Error('fixture-key') } }, { target: 'ENG-42.x' }, { cursor: 'malformed' }]) {
+    const input = { ...watchInput, ...over }
+    assert.equal(await watch.authorize(input), false)
+    assert.deepEqual(await watch.read(input), { error: 'denied' })
+  }
+  assert.equal(network.mock.callCount(), 0)
+})
+
+test('one read authorizes the issue and returns just the root and human replies in source order', async t => {
+  const input = Object.freeze({ ...watchInput, target: 'ENG-42.' + uuid(1) })
+  const reply = (n, over) => comment(n, { parent: { id: uuid(1) }, ...over })
+  const { watch, network } = watchFixture(t, () => watchPage([
+    reply(7, { body: 'x'.repeat(4500), url: 'http://example.invalid' }),
+    comment(2), reply(3, { user: null }), reply(4, { user: { id: 'self', displayName: 'Example Reader' } }),
+    reply(5, { botActor: { id: 'robot' } }), reply(6, { parent: { id: uuid(2) } }), comment(1)
+  ], { id: uuid(1), issue: { identifier: 'ENG-42' } }))
+  assert.equal(await watch.authorize(input), true)
+  const batch = await watch.read(input)
+  assert.equal(network.mock.callCount(), 1)
+  const [url, init] = network.mock.calls[0].arguments
+  assert.equal(url, 'https://api.linear.app/graphql')
+  assert.equal(init.redirect, 'error')
+  assert.equal(init.headers.authorization, 'fixture-key')
+  assert.deepEqual(JSON.parse(init.body).variables, {
+    issue: 'ENG-42', thread: true, root: uuid(1), first: 100, filter: { or: [{ id: { eq: uuid(1) } }, { parent: { id: { eq: uuid(1) } } }] }
+  })
+  assert.deepEqual(batch.events, [
+    { id: uuid(1), author: 'Example Reader', summary: 'Ready', url: comment(1).url, at: Date.parse(createdAt) },
+    { id: uuid(7), author: 'Example Reader', summary: 'x'.repeat(4000), at: Date.parse(createdAt) }
+  ])
+  assert.deepEqual(JSON.parse(batch.cursor), { at: Date.parse(createdAt), id: uuid(7) })
+})
+
+test('an issue cursor admits newer ids at a tied timestamp and never moves backward', async t => {
+  const input = { ...watchInput, cursor: JSON.stringify({ at: Date.parse(createdAt), id: uuid(2) }) }
+  const { watch, network } = watchFixture(t, () => watchPage([
+    comment(3, { url: 'https://linear.app/demo/issue/ENG-42#comment-abc123' }), comment(2), comment(1), comment(4, { createdAt: '2026-12-15T15:48:00Z' })
+  ]))
+  const batch = await watch.read(input)
+  assert.deepEqual(JSON.parse(network.mock.calls[0].arguments[1].body).variables,
+    { issue: 'ENG-42', thread: false, last: 100, filter: { createdAt: { gte: createdAt } } })
+  assert.deepEqual(batch.events.map(item => item.id), [uuid(3)])
+  assert.equal(batch.events[0].url, 'https://linear.app/demo/issue/ENG-42#comment-abc123')
+  assert.deepEqual(await watch.read({ ...input, cursor: batch.cursor }), { events: [], cursor: batch.cursor })
+})
+
+test('large UTF-8 batches drain from the last returned reply within the host byte limit', async t => {
+  const nodes = Array.from({ length: 100 }, (_, i) => comment(i, { body: '好'.repeat(4000) }))
+  const { watch } = watchFixture(t, () => watchPage(nodes))
+  const first = await watch.read(watchInput)
+  assert.ok(first.events.length > 0)
+  assert.ok(Buffer.byteLength(JSON.stringify(first.events)) <= 200 * 1024)
+  assert.equal(JSON.parse(first.cursor).id, first.events.at(-1).id)
+  const next = await watch.read({ ...watchInput, cursor: first.cursor })
+  assert.equal(next.events[0].id, nodes[first.events.length].id)
+})
+
+test('overlapping polls never reuse another project’s results or an earlier authorization', async t => {
+  const { watch, network } = watchFixture(t, (_url, init) =>
+    watchPage([comment(init.headers.authorization === 'fixture-key' ? 1 : 2)]))
+  const a = Object.freeze({ ...watchInput })
+  const b = Object.freeze({ ...watchInput, projectId: 'other', apiKeyFor: () => 'second-fixture-key' })
+  await Promise.all([watch.authorize(a), watch.authorize(b)])
+  assert.equal((await watch.read(b)).events[0].id, uuid(2))
+  assert.equal((await watch.read(a)).events[0].id, uuid(1))
+  await watch.read(a)
+  assert.equal(network.mock.callCount(), 3)
+})
+
+for (const [label, respond, error] of [
+  ...[401, 403, 404, 429, 503].map(status => [status, () => new Response(null, { status }),
+    status === 404 ? 'missing' : [401, 403].includes(status) ? 'denied' : 'unavailable']),
+  ['rate limit', () => graphqlError('RATELIMITED'), 'unavailable'],
+  ['not found', () => graphqlError('ENTITY_NOT_FOUND'), 'missing'],
+  ['timeout', () => { throw Error('fixture-key') }, 'unavailable'],
+  ['missing viewer', () => Response.json({ data: { issue: { comments: { nodes: [comment(1)] } } } }), 'unavailable']
+]) {
+  test('maps Linear watch ' + label + ' without leaking credentials', async t => {
+    const { watch } = watchFixture(t, respond)
+    assert.equal(await watch.authorize(watchInput), error !== 'denied')
+    assert.deepEqual(await watch.read(watchInput), { error })
+  })
+}
+
+test('an inaccessible, archived or moved root never refreshes a thread', async t => {
+  const input = { ...watchInput, target: 'ENG-42.' + uuid(1) }
+  const root = { id: uuid(1), issue: { identifier: 'ENG-42' } }
+  const roots = [null, { ...root, archivedAt: createdAt }, { ...root, issue: { identifier: 'ENG-43' } }]
+  const { watch } = watchFixture(t, () => watchPage([comment(1)], roots.pop()))
+  while (roots.length) assert.deepEqual(await watch.read(input), { error: 'missing' })
+})
