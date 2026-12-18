@@ -377,6 +377,14 @@ it.each(['cleanup-busy', 'owners-invalid', 'owners-stale', 'inspection-failed', 
   expect(result).not.toHaveProperty('failures')
   expect(existsSync(marker())).toBe(false)
 })
+it('reports a revoked completion stream as a stopped run without losing prior credit', async () => {
+  host.output = JSON.stringify({ ...report(), stopped: 'refresh', incomplete: true, scan: { ...completeScan, blockers: { refresh: 1 } } })
+  service = createWorktreeCacheService({ ...dependencies, worktreeOwners: async () => refs() }, host.script)
+  await expect(service.run({ source: 'completed' })).resolves.toMatchObject({
+    freedBytes: 8192, deleted: 1, failures: { 'worktree-caches': 'stopped' }, reportPath: null
+  })
+  expect(existsSync(marker())).toBe(false)
+})
 it.each(['legacy', 'coordinator'])('cleans failed %s requests and a recreated service reads fresh request settings', async mode => {
   const snapshot = buildWorktreeOwnersManifest()
   const deps = mode === 'coordinator' ? { ...dependencies, worktreeOwners: async () => snapshot } : dependencies
@@ -696,7 +704,11 @@ it.each(['one', 'two', 'order', 'duplicate', 'interleaved', 'timeout', '429', 's
 it.each(['split', 'v1', 'short', 'duplicate', 'order', 'invalid-utf8', 'eof', 'orphan', 'single', 'late-duplicate', 'late-eof'])(
   'handles %s on the shipped completion child without reusing authority', async scenario => {
     const apply = ['single', 'late-duplicate', 'late-eof'].includes(scenario)
-    const tree = join(realpathSync(host.home), 'atelier-worktrees', 'fixture')
+    // Git reports the canonical path. A second spelling via /var would
+    // independently veto this checkout before the stream can be tested.
+    host.home = realpathSync(host.home)
+    host.repo = realpathSync(host.repo!)
+    const tree = join(host.home, 'atelier-worktrees', 'fixture')
     const preload = join(directory, 'receipt.cjs')
     if (apply) {
       const repo = host.repo!, origin = join(directory, 'origin.git')
@@ -736,7 +748,7 @@ it.each(['split', 'v1', 'short', 'duplicate', 'order', 'invalid-utf8', 'eof', 'o
         replies++
         const manifest = { ...owners, generatedAt: Date.now() }
         const line = JSON.stringify({ seq: scenario === 'order' ? 2 : 1, manifest }) + '\n'
-        if (apply) child.stdin.write(first = line)
+        if (apply) { first = line; child.stdin.write(line) }
         else if (legacy) child.stdin.end(JSON.stringify(manifest) + '\n')
         else if (scenario === 'split') {
           child.stdin.write(line.slice(0, 3))
