@@ -49,10 +49,44 @@ export function manifestFromOwners(owners, settings) {
       !Array.isArray(owners.owned) || !owners.owned.every(row =>
         row && portable(row.path) && ['active', 'finished'].includes(row.state) &&
         (row.state === 'active' && row.finishedAt === null || timestamp(row.finishedAt) && row.finishedAt <= generatedAt) &&
-        Array.isArray(row.taskIds) && row.taskIds.length && row.taskIds.every(id => typeof id === 'string' && id.trim()))) {
+        Array.isArray(row.taskIds) && row.taskIds.length && row.taskIds.every(id => typeof id === 'string' && id.trim()) &&
+        validEvidence(row))) {
     throw new Error('Invalid coordinator ownership snapshot')
   }
   return foldOwners(owners, settings)
+}
+
+const EVIDENCE = /** @type {const} */ (['activeTaskIds', 'unclearTaskIds', 'inUseTaskIds'])
+
+/**
+ * Which tasks keep an open owner row protected, and why. Only a row's own
+ * subsets are per-task evidence. The core marks a path open when any bound
+ * task is open or still has a leftover run record, whatever the task count,
+ * so an open row without subsets cannot tell a running task from a closed one
+ * and its tasks are only candidates (ownership unclear). A closed task kept
+ * only by a leftover run record is in use, not open.
+ */
+export function ownerEvidence(owner) {
+  const none = { activeTaskIds: [], unclearTaskIds: [], inUseTaskIds: [] }
+  if (owner.state !== 'active') return none
+  if (EVIDENCE.some(key => owner[key] !== undefined)) {
+    const active = owner.activeTaskIds ?? [], unclear = (owner.unclearTaskIds ?? []).filter(id => !active.includes(id))
+    return { activeTaskIds: active, unclearTaskIds: unclear,
+      inUseTaskIds: (owner.inUseTaskIds ?? []).filter(id => !active.includes(id) && !unclear.includes(id)) }
+  }
+  return { ...none, unclearTaskIds: owner.taskIds }
+}
+
+function evidenceFields(evidence) {
+  const { activeTaskIds, unclearTaskIds, inUseTaskIds } = ownerEvidence({ state: 'active',
+    ...Object.fromEntries(EVIDENCE.map(key => [key, [...evidence[key]]])) })
+  return Object.fromEntries(Object.entries({ activeTaskIds, unclearTaskIds, inUseTaskIds }).filter(([, ids]) => ids.length))
+}
+
+/** Optional evidence subsets: non-empty task lists naming only the row's tasks, on open rows. */
+export function validEvidence(owner) {
+  return EVIDENCE.every(key => owner[key] === undefined || owner.state === 'active' && Array.isArray(owner[key]) &&
+    owner[key].length > 0 && owner[key].every(id => typeof id === 'string' && owner.taskIds.includes(id)))
 }
 
 function foldOwners(owners, { home, source, dataDir, excludedRoots, generatedAt }) {
@@ -65,10 +99,13 @@ function foldOwners(owners, { home, source, dataDir, excludedRoots, generatedAt 
   for (const owner of owners.owned) {
     const path = normalized(owner.path, home)
     if (!path) continue
-    const current = owned.get(path) ?? { path, state: 'finished', finishedAt: null, taskIds: new Set() }
+    const current = owned.get(path) ?? { path, state: 'finished', finishedAt: null, taskIds: new Set(),
+      evidence: { activeTaskIds: new Set(), unclearTaskIds: new Set(), inUseTaskIds: new Set() } }
     if (owner.state === 'active') current.state = 'active'
     if (Number.isFinite(owner.finishedAt)) current.finishedAt = Math.max(current.finishedAt ?? owner.finishedAt, owner.finishedAt)
     for (const taskId of owner.taskIds) current.taskIds.add(taskId)
+    const evidence = ownerEvidence(owner)
+    for (const key of EVIDENCE) for (const taskId of evidence[key]) current.evidence[key].add(taskId)
     owned.set(path, current)
   }
   const extraExcludedRoots = [...new Set((Array.isArray(excludedRoots) ? excludedRoots : [])
@@ -76,7 +113,8 @@ function foldOwners(owners, { home, source, dataDir, excludedRoots, generatedAt 
   return { version: /** @type {const} */ (1), generatedAt, home, dataDir: resolve(dataDir), stableCheckout, repositories,
     ...normalizeRuns(owners, home),
     ...(extraExcludedRoots.length ? { extraExcludedRoots } : {}),
-    owned: [...owned.values()].map(owner => ({ ...owner, taskIds: [...owner.taskIds] })).sort((a, b) => a.path.localeCompare(b.path)) }
+    owned: [...owned.values()].map(({ evidence, ...owner }) => ({ ...owner, taskIds: [...owner.taskIds],
+      ...(owner.state === 'active' ? evidenceFields(evidence) : {}) })).sort((a, b) => a.path.localeCompare(b.path)) }
 }
 
 /** Legacy cores request this read-only snapshot in the standalone cleanup child. */
@@ -107,18 +145,22 @@ export function buildWorktreeOwnersManifest({ database, home, source, excludedRo
       for (const value of [row.w, row.p]) {
         if (typeof value !== 'string') continue
         const path = value
-        const active = !['done', 'canceled'].includes(row.status) || activeTasks.has(row.task_id)
         const at = row.completed_at ?? row.updated_at
         const finished = Number.isFinite(at) && at >= 0
-        const current = owned.get(path) ?? { path, state: 'finished', finishedAt: null, taskIds: new Set() }
-        if (active || !finished) current.state = 'active'
+        const key = path + '\0' + row.task_id
+        const current = owned.get(key) ?? { path, state: 'finished', finishedAt: null, taskIds: [row.task_id] }
+        // Closed status wins over a leftover run record: the task is not
+        // open, but its checkout stays protected and the report says why.
+        // A closed task without a finish time cannot be aged, so it is unclear.
+        const evidence = !['done', 'canceled'].includes(row.status) ? 'activeTaskIds'
+          : !finished ? 'unclearTaskIds' : activeTasks.has(row.task_id) ? 'inUseTaskIds' : null
+        if (evidence) { current.state = 'active'; current[evidence] = [row.task_id] }
         if (finished) current.finishedAt = Math.max(current.finishedAt ?? 0, at)
-        current.taskIds.add(row.task_id)
-        owned.set(path, current)
+        owned.set(key, current)
       }
     }
-    return foldOwners({ repositories,
-      owned: [...owned.values()].map(owner => ({ ...owner, taskIds: [...owner.taskIds] })) },
+    // One row per task and path: the fold records each bound task's own state.
+    return foldOwners({ repositories, owned: [...owned.values()] },
     { home, source, dataDir, excludedRoots, generatedAt: now })
   } finally { sql.close() }
 }

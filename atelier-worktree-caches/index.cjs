@@ -115,10 +115,37 @@ function manifestFromOwners(owners, settings) {
   const timestamp = (value) => Number.isFinite(value) && value >= 0;
   const absolute = (value) => typeof value === "string" && (0, import_node_path.isAbsolute)(value) && !value.includes("\0");
   const portable = (value) => normalized(value, home) !== null;
-  if (!absolute(home) || !absolute(dataDir) || owners?.version !== 1 || !timestamp(owners.generatedAt) || owners.generatedAt !== generatedAt || !Array.isArray(owners.repositories) || !owners.repositories.every(portable) || !Array.isArray(owners.owned) || !owners.owned.every((row) => row && portable(row.path) && ["active", "finished"].includes(row.state) && (row.state === "active" && row.finishedAt === null || timestamp(row.finishedAt) && row.finishedAt <= generatedAt) && Array.isArray(row.taskIds) && row.taskIds.length && row.taskIds.every((id) => typeof id === "string" && id.trim()))) {
+  if (!absolute(home) || !absolute(dataDir) || owners?.version !== 1 || !timestamp(owners.generatedAt) || owners.generatedAt !== generatedAt || !Array.isArray(owners.repositories) || !owners.repositories.every(portable) || !Array.isArray(owners.owned) || !owners.owned.every((row) => row && portable(row.path) && ["active", "finished"].includes(row.state) && (row.state === "active" && row.finishedAt === null || timestamp(row.finishedAt) && row.finishedAt <= generatedAt) && Array.isArray(row.taskIds) && row.taskIds.length && row.taskIds.every((id) => typeof id === "string" && id.trim()) && validEvidence(row))) {
     throw new Error("Invalid coordinator ownership snapshot");
   }
   return foldOwners(owners, settings);
+}
+var EVIDENCE = (
+  /** @type {const} */
+  ["activeTaskIds", "unclearTaskIds", "inUseTaskIds"]
+);
+function ownerEvidence(owner) {
+  const none = { activeTaskIds: [], unclearTaskIds: [], inUseTaskIds: [] };
+  if (owner.state !== "active") return none;
+  if (EVIDENCE.some((key) => owner[key] !== void 0)) {
+    const active = owner.activeTaskIds ?? [], unclear = (owner.unclearTaskIds ?? []).filter((id) => !active.includes(id));
+    return {
+      activeTaskIds: active,
+      unclearTaskIds: unclear,
+      inUseTaskIds: (owner.inUseTaskIds ?? []).filter((id) => !active.includes(id) && !unclear.includes(id))
+    };
+  }
+  return { ...none, unclearTaskIds: owner.taskIds };
+}
+function evidenceFields(evidence) {
+  const { activeTaskIds, unclearTaskIds, inUseTaskIds } = ownerEvidence({
+    state: "active",
+    ...Object.fromEntries(EVIDENCE.map((key) => [key, [...evidence[key]]]))
+  });
+  return Object.fromEntries(Object.entries({ activeTaskIds, unclearTaskIds, inUseTaskIds }).filter(([, ids]) => ids.length));
+}
+function validEvidence(owner) {
+  return EVIDENCE.every((key) => owner[key] === void 0 || owner.state === "active" && Array.isArray(owner[key]) && owner[key].length > 0 && owner[key].every((id) => typeof id === "string" && owner.taskIds.includes(id)));
 }
 function foldOwners(owners, { home, source, dataDir, excludedRoots, generatedAt }) {
   const stableCheckout = normalized(source, home);
@@ -129,10 +156,18 @@ function foldOwners(owners, { home, source, dataDir, excludedRoots, generatedAt 
   for (const owner of owners.owned) {
     const path = normalized(owner.path, home);
     if (!path) continue;
-    const current = owned.get(path) ?? { path, state: "finished", finishedAt: null, taskIds: /* @__PURE__ */ new Set() };
+    const current = owned.get(path) ?? {
+      path,
+      state: "finished",
+      finishedAt: null,
+      taskIds: /* @__PURE__ */ new Set(),
+      evidence: { activeTaskIds: /* @__PURE__ */ new Set(), unclearTaskIds: /* @__PURE__ */ new Set(), inUseTaskIds: /* @__PURE__ */ new Set() }
+    };
     if (owner.state === "active") current.state = "active";
     if (Number.isFinite(owner.finishedAt)) current.finishedAt = Math.max(current.finishedAt ?? owner.finishedAt, owner.finishedAt);
     for (const taskId of owner.taskIds) current.taskIds.add(taskId);
+    const evidence = ownerEvidence(owner);
+    for (const key of EVIDENCE) for (const taskId of evidence[key]) current.evidence[key].add(taskId);
     owned.set(path, current);
   }
   const extraExcludedRoots = [...new Set((Array.isArray(excludedRoots) ? excludedRoots : []).map((path) => normalized(path, home)).filter((path) => path !== null))].sort();
@@ -148,7 +183,11 @@ function foldOwners(owners, { home, source, dataDir, excludedRoots, generatedAt 
     repositories,
     ...normalizeRuns(owners, home),
     ...extraExcludedRoots.length ? { extraExcludedRoots } : {},
-    owned: [...owned.values()].map((owner) => ({ ...owner, taskIds: [...owner.taskIds] })).sort((a, b) => a.path.localeCompare(b.path))
+    owned: [...owned.values()].map(({ evidence, ...owner }) => ({
+      ...owner,
+      taskIds: [...owner.taskIds],
+      ...owner.state === "active" ? evidenceFields(evidence) : {}
+    })).sort((a, b) => a.path.localeCompare(b.path))
   };
 }
 
