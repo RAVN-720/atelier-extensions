@@ -167,9 +167,9 @@ for (const [name, respond, expected] of [
 }
 
 const watchInput = { projectId: 'demo', target: 'ENG-42', cursor: null, apiKeyFor: () => 'fixture-key' }
-const watchPage = (nodes, root = null) => Response.json({ data: {
+const watchPage = (nodes, root = null, pageInfo) => Response.json({ data: {
   comment: root,
-  viewer: { id: 'self' }, issue: { identifier: 'ENG-42', comments: { nodes } }
+  viewer: { id: 'self' }, issue: { identifier: 'ENG-42', comments: { nodes, pageInfo } }
 } })
 const createdAt = '2026-12-16T01:10:00.000Z'
 const comment = (n, over) => ({
@@ -223,20 +223,61 @@ test('one read authorizes the issue and returns just the root and human replies 
     { id: uuid(1), author: 'Example Reader', summary: 'Ready', url: comment(1).url, at: Date.parse(createdAt) },
     { id: uuid(7), author: 'Example Reader', summary: 'x'.repeat(4000), at: Date.parse(createdAt) }
   ])
-  assert.deepEqual(JSON.parse(batch.cursor), { at: Date.parse(createdAt), id: uuid(7) })
+  assert.equal(JSON.parse(batch.cursor).id, uuid(7))
 })
 
-test('an issue cursor admits newer ids at a tied timestamp and never moves backward', async t => {
+for (const [kind, first, expected] of [
+  ['bot', { botActor: { id: 'robot' } }, []],
+  ['other person', { user: { id: 'other', displayName: 'Another Reader' } }, [uuid(3)]],
+  ['same timestamp and larger ID', { createdAt, user: { id: 'other', displayName: 'Another Reader' } }, [uuid(3)]]
+]) {
+  test('a delayed reply survives the preceding poll with a ' + kind, async t => {
+    const start = '2026-12-15T15:48:00.000Z'
+    const input = { ...watchInput, target: 'ENG-42.' + uuid(1), cursor: JSON.stringify({ at: Date.parse(start), id: '' }) }
+    const root = { id: uuid(1), issue: { identifier: 'ENG-42' } }
+    const parent = { id: root.id }
+    const nodes = [comment(3, { parent, createdAt: '2026-12-16T01:11:00.000Z', ...first })]
+    const { watch, network } = watchFixture(t, (_url, init) => {
+      const { variables } = JSON.parse(init.body)
+      return watchPage(nodes.filter(n => n.createdAt >= variables.filter.createdAt.gte), root)
+    })
+    const initial = await watch.read(input)
+    assert.deepEqual(initial.events.map(e => e.id), expected)
+    const delayed = comment(2, { parent, url: 'https://linear.app/demo/issue/ENG-42#comment-abc123' })
+    nodes.push(delayed, delayed, comment(4, { parent, createdAt: '2026-12-15T15:47:00.000Z' }))
+    const second = await watch.read({ ...input, cursor: initial.cursor })
+    assert.deepEqual(second.events, [{ id: delayed.id, at: Date.parse(createdAt), author: 'Example Reader',
+      summary: delayed.body, url: delayed.url }])
+    assert.equal(network.mock.callCount(), 2)
+    assert.deepEqual(await watch.read({ ...input, cursor: second.cursor }), { events: [], cursor: second.cursor })
+  })
+}
+
+test('a legacy cursor rechecks earlier and tied comments while skipping the recorded ID', async t => {
   const input = { ...watchInput, cursor: JSON.stringify({ at: Date.parse(createdAt), id: uuid(2) }) }
-  const { watch, network } = watchFixture(t, () => watchPage([
-    comment(3, { url: 'https://linear.app/demo/issue/ENG-42#comment-abc123' }), comment(2), comment(1), comment(4, { createdAt: '2026-12-15T15:48:00Z' })
+  const { watch } = watchFixture(t, () => watchPage([
+    comment(3), comment(2), comment(1), comment(4, { createdAt: '2026-12-16T01:09:00Z' })
   ]))
   const batch = await watch.read(input)
-  assert.deepEqual(JSON.parse(network.mock.calls[0].arguments[1].body).variables,
-    { issue: 'ENG-42', thread: false, last: 100, filter: { createdAt: { gte: createdAt } } })
-  assert.deepEqual(batch.events.map(item => item.id), [uuid(3)])
-  assert.equal(batch.events[0].url, 'https://linear.app/demo/issue/ENG-42#comment-abc123')
+  assert.deepEqual(batch.events.map(item => item.id), [uuid(4), uuid(1), uuid(3)])
   assert.deepEqual(await watch.read({ ...input, cursor: batch.cursor }), { events: [], cursor: batch.cursor })
+})
+
+test('a full page of bots cannot strand a later reply or prevent a subsequent rescan', async t => {
+  const input = { ...watchInput, cursor: JSON.stringify({ at: Date.parse(createdAt), id: '' }) }
+  const bots = Array.from({ length: 100 }, (_, i) => comment(i, { user: null }))
+  const { watch } = watchFixture(t, (_url, init) => {
+    const { variables } = JSON.parse(init.body)
+    if (variables.before === 'newer') return watchPage([comment(101)])
+    return watchPage(bots, null, { hasPreviousPage: true, startCursor: 'newer' })
+  })
+  const first = await watch.read(input)
+  assert.deepEqual(first.events, [])
+  const next = await watch.read({ ...input, cursor: first.cursor })
+  assert.deepEqual(next.events.map(item => item.id), [uuid(101)])
+  bots[5] = comment(5)
+  const delayed = await watch.read({ ...input, cursor: next.cursor })
+  assert.deepEqual(delayed.events.map(item => item.id), [uuid(5)])
 })
 
 test('large UTF-8 batches drain from the last returned reply within the host byte limit', async t => {
@@ -246,8 +287,15 @@ test('large UTF-8 batches drain from the last returned reply within the host byt
   assert.ok(first.events.length > 0)
   assert.ok(Buffer.byteLength(JSON.stringify(first.events)) <= 200 * 1024)
   assert.equal(JSON.parse(first.cursor).id, first.events.at(-1).id)
-  const next = await watch.read({ ...watchInput, cursor: first.cursor })
-  assert.equal(next.events[0].id, nodes[first.events.length].id)
+  let page = first
+  const ids = []
+  for (let i = 0; i < 10; i++) {
+    ids.push(...page.events.map(e => e.id))
+    assert.ok(page.cursor.length <= 2048)
+    if (!JSON.parse(page.cursor).resume) break
+    page = await watch.read({ ...watchInput, cursor: page.cursor })
+  }
+  assert.deepEqual(ids, nodes.map(n => n.id))
 })
 
 test('overlapping polls never reuse another project’s results or an earlier authorization', async t => {

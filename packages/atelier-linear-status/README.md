@@ -22,8 +22,10 @@ Each poll checks issue access and reads up to 100 comments in one GraphQL
 request with a ten-second timeout. A null cursor starts with the latest
 100. To begin at a specific time, pass a JSON string such as
 `{"at":1797368400000,"id":""}` with UTC milliseconds and an empty ID.
-Subsequent batches resume in timestamp and comment ID order. Atelier
-retries transient failures and disables watches on denied access.
+The watch revisits the same time range to catch replies that appear late,
+including replies with identical timestamps. Busy threads take several
+polls to scan. Atelier counts each comment ID once per watch, retries
+transient failures and disables watches on denied access.
 
 Check the returned author, time and comment link before acting. This
 extension makes no changes in Linear. Disable the extension to stop reads.
