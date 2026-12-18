@@ -9,13 +9,21 @@ import { buildWorktreeOwnersManifest, normalizeRuns } from './worktree-owners.mj
 import { proveDevelopmentPacks, proveWebpackPacks, sentinels, overlap } from './webpack-packs.mjs'
 import { acquireCleanupLock } from './worktree-lock.mjs'
 import { execFile } from 'node:child_process'
-import { lstatSync, readFileSync, readdirSync, readlinkSync, realpathSync, statfsSync } from 'node:fs'
+import { lstatSync, readFileSync, readdirSync, readlinkSync, realpathSync, statfsSync, unlinkSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { setImmediate as nextTurn } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import { homedir } from 'node:os'
 import { fileURLToPath } from 'node:url'
-import { errorText, inside, inUse, inspectGuard, sameGuard, lexicalExists, removeEntry, scanProcesses, summaryLine, writeRetentionReport } from './retention-primitives.mjs'
+import { inside, inUse, inspectGuard, sameGuard, lexicalExists, removeEntry, scanProcesses, summaryLine, writeRetentionReport } from './retention-primitives.mjs'
+
+// Paths have their own report fields. Exceptions from Git, tools or the
+// filesystem can also contain user data, so only publish fixed categories.
+function errorText(error) {
+  return ['EACCES', 'EPERM'].includes(error?.code) || error === 'Permission denied'
+    ? 'Permission denied' : 'Operation failed'
+}
+
 
 export const WORKTREE_CACHES = Object.freeze({ pressureIdleMs: 12 * 3600_000, maxPressureTargets: 8, finishedIdleMs: 24 * 3600_000, unownedIdleMs: 48 * 3600_000, manifestMaxAgeMs: 10 * 60_000, runBudgetMs: 15 * 60_000, scanMaxAgeMs: 60_000, maxWorktrees: 1000, maxWalkEntries: 300_000, maxWalkDepth: 32, maxReportedPaths: 10_000, removeIdleMs: 7 * 24 * 3600_000, fetchTimeoutMs: 120_000 })
 const IGNORE_PROOF_BATCH = 256
@@ -196,26 +204,12 @@ function ownerIdleMs(owners, fullGrace = !owners.length) {
 
 function checkoutIdleMs(entry, isDetached = detached(entry.meta)) {
   // Under pressure a confirmed unowned branch can qualify at 24 hours.
-  return ownerIdleMs(entry.owners, entry.group.reviewPeers || isDetached)
+  return ownerIdleMs(entry.owners, isDetached)
 }
 
-export function classifyWorktree({ owners, activityAt, now, release = false, dormant = false }) {
-  const active = owner => owner.state === 'active' && !(release && owner.source === 'run-window')
-  // Under host pressure an open task whose checkout shows no file, Git or
-  // completion activity for the full unowned grace period is dormant. Only its
-  // caches qualify; the checkout itself still follows its owner.
-  if (dormant && owners.some(active)) {
-    const idleMs = now - Math.max(activityAt, ...owners.map(owner => owner.finishedAt ?? activityAt))
-    const qualifies = idleMs >= WORKTREE_CACHES.unownedIdleMs
-    return { qualifies, reason: qualifies ? 'dormant' : 'task-active', idleMs }
-  }
-  // Run attribution combines overlapping tasks into one owner. Even an active
-  // aggregate can carry the last completion time of a finished co-owner.
-  // After the full unowned grace period an ambiguous window is no longer
-  // evidence of recent use. A direct owner always retains its own deadline.
-  const ambiguous = release && overlappingRuns(owners) && now - activityAt >= WORKTREE_CACHES.unownedIdleMs &&
-    owners.every(owner => owner.source === 'run-window')
-  const last = ambiguous ? activityAt : Math.max(activityAt, ...owners.map(owner => owner.finishedAt ?? (active(owner) ? now : activityAt)))
+export function classifyWorktree({ owners, activityAt, now }) {
+  const active = owner => owner.state === 'active'
+  const last = Math.max(activityAt, ...owners.map(owner => owner.finishedAt ?? (active(owner) ? now : activityAt)))
   const idleMs = now - last
   if (owners.some(active)) return { qualifies: false, reason: 'task-active', idleMs }
   const threshold = ownerIdleMs(owners)
@@ -450,14 +444,15 @@ function runAttribution(manifest, deps, locate) {
     return false
   }
   function assign(entry) {
-    if (!runs || entry.owners.length || entry.meta?.kind !== 'linked') return
+    if (!runs || entry.meta?.kind !== 'linked') return
+    const direct = entry.owners.length > 0
     let born
     try { born = Number(deps.adminBirth(entry.meta.admin)) } catch { /* unavailable */ }
     const now = deps.now()
     const unknown = !Number.isFinite(born) || born <= 0 || born > now
     // An omitted co-owner can still be active. Do not fall back to the
     // 48-hour unowned policy or let this member release a sibling.
-    entry.incompleteHistory = !runs.complete && (unknown || born < runs.from)
+    entry.incompleteHistory = !direct && !runs.complete && (unknown || born < runs.from)
     if (unknown) { counters.noBirthTime++; return }
     if (entry.incompleteHistory) { counters.beforeFrom++; return }
     const ids = new Set()
@@ -466,6 +461,12 @@ function runAttribution(manifest, deps, locate) {
       if (born < startedAt - runs.marginMs || born > (endedAt ?? now) + runs.marginMs) continue
       inWindow = true
       if (runs.tasks[taskId].repositories.some(path => matches(entry, path))) ids.add(taskId)
+    }
+    // A direct binding settles attribution, but cannot override an open co-owner.
+    if (direct) {
+      const active = [...ids].filter(id => runs.tasks[id].state === 'active')
+      if (active.length) entry.owners.push({ path: entry.path, source: 'run-window', state: 'active', finishedAt: null, taskIds: active })
+      return
     }
     if (!ids.size) {
       entry.confirmedUnowned = true
@@ -483,7 +484,7 @@ function runAttribution(manifest, deps, locate) {
   return { assign, counters, runsStatus }
 }
 
-async function discover(manifest, deps, cacheOnly, high) {
+async function discover(manifest, deps, cacheOnly) {
   const candidates = new Map(), main = new Set(), repos = new Set(), discoveryErrors = [], failedRoots = []
   const staleRegistrations = [], missingRepositories = []
   const unresolved = [], repositoryRoots = new Map(), mains = new Map(), boundaries = new Map()
@@ -698,7 +699,7 @@ async function discover(manifest, deps, cacheOnly, high) {
     if (entry.meta && checkout(entry.path).token !== entry.meta.token) fail(entry.path, new Error('Changed checkout'), true)
   }
   const attribution = runAttribution(manifest, deps, locate)
-  bindPeers(manifest, candidates, repositoryRoots, main, failedRoots, unresolved, fixed, aliases, locate, matches, attribution.assign, high && !cacheOnly && !pairs.size)
+  bindPeers(manifest, candidates, repositoryRoots, main, failedRoots, unresolved, fixed, aliases, locate, matches, attribution.assign)
   for (const entry of candidates.values()) {
     const group = entry.group
     group.discoveryRelated ||= unbounded
@@ -793,7 +794,7 @@ async function discover(manifest, deps, cacheOnly, high) {
 }
 // The inventory is a veto index. Only an actual ancestor identity can confer
 // ownership. Missing descendants and uncertain registrations may only retain.
-function bindPeers(manifest, candidates, repos, main, failedRoots, unresolved, roots, links, locate, sameDirectory, attribute, release) {
+function bindPeers(manifest, candidates, repos, main, failedRoots, unresolved, roots, links, locate, sameDirectory, attribute) {
   const presentKey = path => lexicalExists(path) ? identity(canonical(path)) : null
   const broad = new Set([manifest.home, ...roots].map(presentKey))
   const projects = new Map(), groups = new Map()
@@ -1004,14 +1005,7 @@ function bindPeers(manifest, candidates, repos, main, failedRoots, unresolved, r
         g.members.some(m => [...m.aliases].some(path => protectedInside(path, p.root) || protectedInside(path, root + '-worktrees')) ||
           [...m.registrations.keys()].some(repo => repo !== p.root)))) g.unsafe ||= 'discovery-failed'
     if (g.members.some(m => m.failed || m.excluded || m.locked)) g.unsafe ||= 'protected'
-    // A group released from window-only activity uses the refreshed whole
-    // checkout proof for every member, never ordinary cache deletion.
-    g.reviewPeers = release && g.members.length > 1 &&
-      g.members.some(m => m.owners.some(o => o.source === 'run-window' && o.state === 'active')) &&
-      g.members.every(m => !m.incompleteHistory && m.registrations.size === 1 &&
-        m.owners.length && m.owners.every(o => o.path === m.path &&
-          (o.state === 'finished' || o.source === 'run-window' && o.taskIds.length > 1)))
-    if (g.members.some(m => m.incompleteHistory || (m.owners.some(o => o.state === 'active') && !(release && inferredOnly(m))))) g.unsafe ||= 'ownership'
+    if (g.members.some(m => m.incompleteHistory || m.owners.some(o => o.state === 'active'))) g.unsafe ||= 'ownership'
   }
   // Propagate vetoes over every shared identity, independent of list order.
   const pending = [...groups.values()].filter(g => g.unsafe)
@@ -1100,19 +1094,8 @@ async function cleanGit(entry, deps) {
   return files.length > 0 && files.every(line => /^H .+/.test(line)) && adminState(entry) === before
 }
 
-// Vetoes that only say a peer is owned, busy or changing. They never cover
-// caches inside a dormant checkout, which only its own files can use.
-const PEER_VETOES = new Set(['ownership', 'recent-peer', 'unsafe-git', 'peer-changed', 'in-use'])
-
-async function checkPeers(entry, deps, scan, early = false, released = false, dormant = false) {
+async function checkPeers(entry, deps, scan, early = false, released = false, idleCache = false) {
   const group = entry.group
-  // Dormant cache reclaim depends on this checkout alone. Peers neither supply
-  // nor withhold ownership of caches that only this checkout's files can use.
-  // Structural group causes (registration, discovery, protection) still apply.
-  if (dormant) {
-    if (group.unsafe && !PEER_VETOES.has(group.unsafe)) return group.unsafe
-    return entry.excluded || entry.failed || entry.locked ? 'protected' : worktreeInUse(entry, scan) ? 'in-use' : null
-  }
   if (group.unsafe) return group.unsafe
   if (group.members.length > WORKTREE_CACHES.maxWorktrees) return 'walk-limit'
   try {
@@ -1122,16 +1105,18 @@ async function checkPeers(entry, deps, scan, early = false, released = false, do
       if (peer.excluded || peer.failed || peer.locked) return 'protected'
       if (worktreeInUse(peer, scan)) return 'in-use'
       if (!early && group.members.length === 1 && !group.requireMerge) continue
-      const exempt = group.reviewPeers ? inferredOnly(peer) : released && peer === entry
+      if (peer.owners.some(owner => owner.state === 'active')) return 'ownership'
+      const minimum = idleCache ? cacheMinimum(peer) : null
+      if (idleCache && !minimum) return 'ownership'
+      const exempt = minimum || released && peer === entry
       if (!exempt && peer.owners.some(o => o.state !== 'finished' || early && o.source === 'run-window')) return 'ownership'
       if (!exempt && !peer.owners.length && (early || group.discoveryRelated && group.members.length > 1)) return 'ownership'
       const walk = walkWorktree(peer, deps)
       if (group.members.length > 1 && !peer.owners.length && !classifyWorktree({ owners: [], activityAt: walk.activityAt, now: deps.now() }).qualifies) return 'ownership'
-      if (group.reviewPeers && classifyWorktree({ owners: peer.owners, activityAt: walk.activityAt,
-        now: deps.now(), release: exempt }).idleMs < WORKTREE_CACHES.unownedIdleMs) return 'recent-peer'
+      if (minimum && cacheIdle(peer, walk, deps.now()) < minimum) return 'recent-peer'
       evidence.set(peer, [adminState(peer), walk.activityAt])
       if (walk.nested || !await cleanGit(peer, deps)) return 'unsafe-git'
-      if (early && classifyWorktree({ owners: peer.owners, activityAt: walk.activityAt, now: deps.now(), release: exempt }).idleMs < WORKTREE_CACHES.pressureIdleMs) return 'recent-peer'
+      if (early && classifyWorktree({ owners: peer.owners, activityAt: walk.activityAt, now: deps.now() }).idleMs < WORKTREE_CACHES.pressureIdleMs) return 'recent-peer'
     }
     for (const [peer, [admin, activity]] of evidence) {
       const latest = walkWorktree(peer, deps)
@@ -1146,7 +1131,7 @@ function walkWorktree(entry, limits = {}) {
   const { path } = entry
   const admin = unlockedAdmin(entry)
   let count = 0, activityAt = 0, nested = false
-  const targets = [], fileTargets = new Set()
+  const targets = [], links = [], fileTargets = new Set()
   const observe = stat => {
     if (!stat.isFile() && !stat.isSymbolicLink()) return
     if (!Number.isFinite(stat.mtimeMs) || stat.mtimeMs < 0) throw new Error('Invalid activity')
@@ -1184,6 +1169,7 @@ function walkWorktree(entry, limits = {}) {
       if (protectionKey(name) === 'outputs') continue
       if (protectedName(name)) { observe(stat); continue }
       if (!realDir(stat)) {
+        if (stat.isSymbolicLink() && CACHE_LINK_NAMES.has(name)) links.push(current)
         if (regularFile(stat) && matchCacheEntry(name, stat, proof(name)) === 'remove') { targets.push(current); fileTargets.add(current) }
         else observe(stat)
         continue
@@ -1232,7 +1218,7 @@ function walkWorktree(entry, limits = {}) {
       }
     }
   }
-  return { targets, fileTargets, activityAt, nested, admin }
+  return { targets, links, fileTargets, activityAt, nested, admin }
 }
 
 // Ordinary singleton caches may coexist with edits. Recheck the live lock
@@ -1503,12 +1489,12 @@ const compilers = ['client-production', 'server-production', 'edge-server-produc
 export function inferredOnly(entry) {
   return entry.owners.length > 0 && !entry.excluded && !entry.incompleteHistory &&
     entry.owners.every(owner => owner.source === 'run-window' && owner.path === entry.path) &&
-    (entry.group.members.length === 1 || entry.group.reviewPeers) && entry.registrations.size === 1
+    entry.group.members.length === 1 && entry.registrations.size === 1
 }
 
 // A missing, disabled or truncated run history cannot establish non-ownership.
 function pressureException(entry) {
-  return inferredOnly(entry) || (entry.confirmedUnowned === true && !entry.owners.length &&
+  return inferredOnly(entry) && entry.owners.every(o => o.state === 'finished') || (entry.confirmedUnowned === true && !entry.owners.length &&
     !entry.incompleteHistory && !entry.excluded && entry.group.members.length === 1 && entry.registrations.size === 1)
 }
 
@@ -1666,7 +1652,11 @@ function sampleVolume(data, deps, sweep = false) {
     const available = Number(BigInt(bavail) * BigInt(bsize))
     if (!Number.isSafeInteger(available)) return null
     if (!integer(blocks) || blocks <= 0 || BigInt(bavail) > BigInt(blocks)) return sweep ? { available, high: false } : null
-    return { available, high: 10n * BigInt(bavail) <= BigInt(blocks) }
+    const free = BigInt(bavail) * BigInt(bsize), total = BigInt(blocks) * BigInt(bsize)
+    if (!Number.isSafeInteger(Number(total))) return sweep ? { available } : null
+    const floor = 30n * 1024n ** 3n, fraction = (3n * total + 19n) / 20n
+    return { available, totalBytes: Number(total), thresholdBytes: Number(fraction > floor ? fraction : floor),
+      high: free < floor || 20n * free < 3n * total, checkout: 10n * free <= total }
   } catch { return null }
 }
 
@@ -1674,8 +1664,16 @@ function rootsOf(m) {
   return JSON.stringify([m.home, m.dataDir, m.stableCheckout, [...m.repositories].sort(), [...(m.extraExcludedRoots ?? [])].sort()])
 }
 
-function projectEvidence(path) {
-  return ['pyproject.toml', ...PY_LOCKS, 'setup.cfg', 'setup.py', 'package.json', 'package-lock.json'].map(file => {
+function projectEvidence(path, cachePath) {
+  const inputs = ['pyproject.toml', ...PY_LOCKS, 'setup.cfg', 'setup.py', 'package.json', 'package-lock.json']
+  if (cachePath && basename(cachePath) === '__pycache__') {
+    const parent = dirname(cachePath)
+    if (realpathSync(parent) !== parent) throw new Error('Changed Python source directory')
+    for (const name of readdirSync(parent).sort()) {
+      if (name.endsWith('.py')) inputs.push(relative(path, join(parent, name)))
+    }
+  }
+  return inputs.map(file => {
     const target = join(path, file)
     if (!lexicalExists(target)) return '-'
     const s = lstatSync(target, { bigint: true })
@@ -1724,27 +1722,28 @@ export function auditCacheActions(report, actions) {
   }
 }
 
-async function proveRestrictedCache(actions, entry, path, guard, tracked, current, guardIntact) {
+async function proveRestrictedCache(actions, entry, path, guard, tracked, current, guardIntact, proofState = {}) {
   const name = relative(entry.path, path)
-  if (name === '.mypy_cache' && !PY_LOCKS.some(file => {
+  if (proofState.restricted !== false && name === '.mypy_cache' && !PY_LOCKS.some(file => {
     if (!tracked.has(file)) return false
     const stat = lstatSync(join(entry.path, file))
     return stat.isFile() && stat.size > 0
   })) return false
-  if (!await proveCache(entry.path, name, guard.entries, tracked, current, guardIntact)) return false
-  actions.proofs.set(guard, { entry, path })
+  proofState.pycache = actions.pycache
+  if (!await proveCache(entry.path, name, guard.entries, tracked, current, guardIntact, proofState)) return false
+  actions.proofs.set(guard, { entry, path, sourceIntact: proofState.sourceIntact })
   return true
 }
 
-function executeCache({ entry, path, guard, current, early }, deps, report, actions) {
+function executeCache({ entry, path, guard, current, early, minIdleMs }, deps, report, actions) {
   const name = relative(entry.path, path)
   const compiler = name.split('/').at(-1)
-  const supported = pressureNames.has(name) || (name === '.next/cache/webpack/' + compiler &&
+  const supported = (minIdleMs && basename(name) === '__pycache__') || pressureNames.has(name) || (name === '.next/cache/webpack/' + compiler &&
     (early ? compilers : developmentCompilers).includes(compiler))
-  const { idleMs } = classifyWorktree({ owners: entry.owners, activityAt: guard.activityAt, now: deps.now() })
-  const idle = early ? WORKTREE_CACHES.pressureIdleMs : ownerIdleMs(entry.owners)
+  const { idleMs } = classifyWorktree({ owners: entry.owners, activityAt: minIdleMs ? changedAt(guard) : guard.activityAt, now: deps.now() })
+  const idle = minIdleMs ?? (early ? WORKTREE_CACHES.pressureIdleMs : ownerIdleMs(entry.owners))
   const proof = actions.proofs.get(guard)
-  if (proof?.entry !== entry || proof.path !== path || !supported || !(idleMs >= idle) ||
+  if (proof?.entry !== entry || proof.path !== path || proof.sourceIntact?.() === false || entry.owners.some(owner => owner.state === 'active') || !supported || !(idleMs >= idle) ||
       entry.group.unsafe || actions.paths.has(path) || guard.path !== path ||
       guard.consumed || !guard.entries.has('') || !safeTarget(path, entry.path) || !current()) throw new Error('Invalid cache proof')
   actions.proofs.delete(guard)
@@ -1754,7 +1753,11 @@ function executeCache({ entry, path, guard, current, early }, deps, report, acti
   // removeGuarded calls this before every unlink and rmdir. Authority can
   // expire between any two files, even when the target guard is unchanged.
   guard.enabled = () => current() && enabled()
-  try { return deps.removeEntry(path, deps.unlink, guard) }
+  const unlink = proof.sourceIntact ? file => {
+    if (!proof.sourceIntact(file)) throw new Error('Source changed')
+    ;(deps.unlink ?? unlinkSync)(file)
+  } : deps.unlink
+  try { return deps.removeEntry(path, unlink, guard) }
   catch (error) { return { bytes: 0, error: errorText(error) } }
 }
 
@@ -1845,7 +1848,7 @@ async function ordinaryCachePass({ queue, deps, data, report, result, actions, r
         report.freedBytes += removed.bytes || 0
         if (removed.error || lexicalExists(path)) {
           markIncomplete('deletion')
-          result.failed.push({ name: path, error: removed.error || 'Cache remains' })
+          result.failed.push({ name: path, error: removed.error ? errorText(removed.error) : 'Cache remains' })
           retain('partial-failure'); return
         }
         result.deleted.push({ name: path, bytes: removed.bytes })
@@ -1863,40 +1866,55 @@ async function ordinaryCachePass({ queue, deps, data, report, result, actions, r
   }
 }
 
-// A dormant open task offers only the regenerable caches at its own root, each
-// judged later by the complete pressure proof. Its checkout, its Git state and
-// generated build output stay with the task.
-function dormantTargets(entry, walk) {
-  return pressureTargets(entry, walk).filter(path => dirname(path) === entry.path)
+function cacheMinimum(entry) {
+  if (entry.excluded || entry.incompleteHistory || entry.meta?.kind !== 'linked' || entry.aliases.size !== 1 ||
+      entry.registrations.size !== 1 || entry.group.incompleteRegistration || entry.group.discoveryRelated ||
+      entry.group.unsafe || entry.owners.some(owner => owner.state !== 'finished' || owner.path !== entry.path)) return null
+  if (!entry.owners.length && !entry.confirmedUnowned) return null
+  return entry.owners.length && entry.owners.every(owner => owner.source !== 'run-window')
+    ? WORKTREE_CACHES.pressureIdleMs : ownerIdleMs(entry.owners)
 }
 
-function collectPressure(entry, walked, record, idleMs, queue, now, cacheOnly, released = false, dormant = false) {
-  if (dormant) {
-    if (cacheOnly || idleMs < WORKTREE_CACHES.unownedIdleMs || walked.nested || entry.registrations.size !== 1) return
-    const admin = adminState(entry, true)
-    if (!admin) return
-    for (const path of dormantTargets(entry, walked)) {
-      const last = Math.max(now - idleMs, lstatSync(path).mtimeMs)
-      if (now - last < WORKTREE_CACHES.unownedIdleMs) continue
-      queue.push({ kind: 'cache', dormant: true, entry, path, record, last, key: targetIdentity(path), admin, project: projectEvidence(entry.path) })
-    }
-    return
-  }
-  if (!released && !entry.group.reviewPeers && (record.owner !== 'finished' || entry.owners.some(owner => owner.source === 'run-window'))) return
+function cacheIdle(entry, walk, now) {
+  return classifyWorktree({ owners: entry.owners, activityAt: walk.activityAt, now }).idleMs
+}
+
+function independentCache(entry, path) {
+  return basename(path) === '__pycache__' ||
+    dirname(path) === entry.path && ['node_modules', '.venv'].includes(basename(path))
+}
+
+// A pressure candidate never grants a checkout exemption. Recompute this
+// predicate against the refreshed ownership graph and the final source walk.
+function idleTargets(entry, walk, now) {
+  const minimum = cacheMinimum(entry)
+  if (!minimum || walk.nested || cacheIdle(entry, walk, now) < minimum) return []
+  return walk.targets.filter(path => independentCache(entry, path))
+}
+
+function collectPressure(entry, walked, record, queue, now, { checkout, targets, early = true }) {
+  const idleMs = cacheIdle(entry, walked, now)
   if (idleMs < WORKTREE_CACHES.pressureIdleMs || walked.nested || entry.registrations.size !== 1) return
-  const whole = idleMs >= WORKTREE_CACHES.finishedIdleMs
-  if (released && !whole) return
-  if (whole && (cacheOnly || !entry.group.reviewPeers && (idleMs >= WORKTREE_CACHES.removeIdleMs || entry.group.members.length !== 1) ||
-      !directLink(entry, true) || idleMs < checkoutIdleMs(entry))) return
-  const targets = whole ? [entry.path] : pressureTargets(entry, walked)
-  if (!targets.length) return
+  const ignored = new Set(targets)
+  const selected = new Set(idleTargets(entry, walked, now).filter(path => ignored.has(path)))
+  if (early && idleMs < WORKTREE_CACHES.finishedIdleMs && record.owner === 'finished' &&
+      entry.owners.every(owner => owner.source !== 'run-window')) {
+    for (const path of pressureTargets(entry, walked)) if (!independentCache(entry, path)) selected.add(path)
+  }
+  if (!selected.size && checkout && idleMs >= WORKTREE_CACHES.finishedIdleMs &&
+      idleMs < WORKTREE_CACHES.removeIdleMs && entry.group.members.length === 1 &&
+      directLink(entry, true) && idleMs >= checkoutIdleMs(entry)) selected.add(entry.path)
+  if (!selected.size) return
   const admin = adminState(entry, true)
   if (!admin) return
-  for (const path of targets) {
-    const kind = whole ? 'checkout' : dirname(path) === entry.path ? 'cache' : 'webpack'
+  const project = projectEvidence(entry.path)
+  for (const path of selected) {
+    const whole = path === entry.path, idleCache = !whole && independentCache(entry, path)
+    const kind = whole ? 'checkout' : idleCache || dirname(path) === entry.path ? 'cache' : 'webpack'
     const last = whole ? now - idleMs : Math.max(now - idleMs, lstatSync(path).mtimeMs)
-    if (now - last < WORKTREE_CACHES.pressureIdleMs) continue
-    queue.push({ kind, entry, path, record, last, key: targetIdentity(path), admin, project: projectEvidence(entry.path) })
+    queue.push({ kind, entry, path, record, last, key: targetIdentity(path), admin, project,
+      idleCache, minIdleMs: idleCache ? cacheMinimum(entry) : undefined,
+      source: basename(path) === '__pycache__' ? projectEvidence(entry.path, path) : undefined })
   }
 }
 
@@ -1919,18 +1937,26 @@ function previousKeeps(data, started) {
 }
 
 // Latest content or metadata change in a guarded walk. Extraction can restore
-// old modification times, so a dormant cache also needs old change times.
+// old modification times, so an idle cache also needs old change times.
 function changedAt(proof) {
   let at = proof.activityAt
   for (const entry of proof.entries.values()) at = Math.max(at, Number(entry.ctimeNs / 1000000n))
   return at
 }
 
-// Dormant caches form a unit of their own checkout. Peers keep their own
-// vetoes, so they neither join the unit nor take its slots.
-const slotGroup = item => item.dormant ? 'dormant:' + item.entry.key : item.entry.group
-const slotMembers = (group, state) => state.dormant ? group.members.filter(peer => peer.key === state.dormant) : group.members
-const slotTargets = (peer, walk, state) => state.whole ? [peer.path] : state.dormant ? dormantTargets(peer, walk) : pressureTargets(peer, walk)
+// Single checkouts can have hundreds of bytecode directories. Split those
+// slots, but preserve peer groups and recheck their full source evidence.
+const slotGroup = item => item.idleCache && item.entry.group.members.length === 1 ? item.path : item.entry.group
+function slotTargets(peer, walk, state, now) {
+  if (state.whole) return [peer.path]
+  const permitted = new Set(idleTargets(peer, walk, now))
+  for (const path of pressureTargets(peer, walk)) if (!independentCache(peer, path)) permitted.add(path)
+  if (state.group.members.length > 1 && [...permitted].some(path => !state.items.some(item => item.path === path)))
+    return [...permitted]
+  return state.items.filter(item => item.entry.key === peer.key && permitted.has(item.path) &&
+    (!item.idleCache || item.minIdleMs === cacheMinimum(peer)) &&
+    (!item.source || projectEvidence(peer.path, item.path) === item.source)).map(item => item.path)
+}
 
 function selectPressure(queue, started, previous) {
   const groups = new Map(), cap = WORKTREE_CACHES.maxPressureTargets
@@ -1938,7 +1964,7 @@ function selectPressure(queue, started, previous) {
     const group = item.entry.group
     const stat = lstatSync(item.path, { bigint: true })
     item.stamp = proofHash('sha256').update(JSON.stringify([item.path, item.kind, item.key, metadataVersion(stat),
-      item.admin, item.project, item.record.activityAt, group.fingerprint, !!item.dormant])).digest('hex')
+      item.admin, item.project, item.record.activityAt, group.fingerprint, item.minIdleMs, item.source])).digest('hex')
     item.keep = previous.get(item.stamp)
     const unit = slotGroup(item)
     if (!groups.has(unit)) groups.set(unit, [])
@@ -1947,7 +1973,7 @@ function selectPressure(queue, started, previous) {
   // Never split peers. Try uninspected groups before repeating a rejection.
   // A spare slot may retry an earlier rejection with the entire proof.
   const ordered = [...groups.values()]
-  const offset = queue.every(item => item.kind === 'cache') ? 0 : Math.floor(started / 1800000) % ordered.length
+  const offset = queue.every(item => item.kind === 'cache' && !item.idleCache) ? 0 : Math.floor(started / 1800000) % ordered.length
   const rotated = [...ordered.slice(offset), ...ordered.slice(0, offset)]
   const priority = items => items.every(item => item.keep) ? Math.min(...items.map(item => item.keep.at)) : -1
   rotated.sort((a, b) => priority(a) - priority(b))
@@ -1966,12 +1992,8 @@ function selectPressure(queue, started, previous) {
     selected.push(...items)
   }
   for (const items of rotated) {
-    const group = items[0].entry.group, dormant = items[0].dormant
-    if (!dormant && group.reviewPeers && items.length !== group.members.length) {
-      for (const item of items) item.defer = 'peer-deferred'
-      continue
-    }
-    const cost = items.length + (dormant ? 0 : group.members.filter(peer => !items.some(item => item.entry === peer)).length)
+    const group = items[0].entry.group
+    const cost = items.length + group.members.filter(peer => !items.some(item => item.entry === peer)).length
     const checkout = items.some(item => item.kind === 'checkout')
     if (checkout && cost <= left && cost > checkoutLeft) waiting.push([items, cost])
     else take(items, cost, checkout)
@@ -2279,7 +2301,7 @@ async function prepareGroups(slots, deps, repositories, removal, current, markIn
   const groups = new Map(), requested = new Set()
   for (const item of slots) {
     const unit = slotGroup(item)
-    if (!groups.has(unit)) groups.set(unit, { group: item.entry.group, dormant: item.dormant && item.entry.key, items: [], peers: new Map() })
+    if (!groups.has(unit)) groups.set(unit, { group: item.entry.group, items: [], peers: new Map() })
     groups.get(unit).items.push(item)
   }
   const failed = state => {
@@ -2292,10 +2314,10 @@ async function prepareGroups(slots, deps, repositories, removal, current, markIn
       state.strict = items.some(item => item.kind !== 'cache')
       state.whole = items[0].kind === 'checkout'
       state.release = release && state.whole
-      for (const peer of slotMembers(group, state)) {
+      for (const peer of group.members) {
         if (state.strict && !directLink(peer, state.release)) { state.reason = 'ownership-changed'; break }
         const walk = walkWorktree(peer, deps)
-        const paths = slotTargets(peer, walk, state)
+        const paths = slotTargets(peer, walk, state, deps.now())
         if (paths.some(path => !items.some(item => item.path === path))) { state.reason = 'peer-deferred'; break }
         const admin = adminState(peer, true), project = projectEvidence(peer.path)
         if (!admin || items.some(item => item.entry === peer && (admin !== item.admin || project !== item.project || item.record.activityAt !== walk.activityAt ||
@@ -2323,7 +2345,7 @@ async function prepareGroups(slots, deps, repositories, removal, current, markIn
   for (const state of groups.values()) {
     if (state.reason) continue
     try {
-      for (const peer of slotMembers(state.group, state)) {
+      for (const peer of state.group.members) {
         const before = state.peers.get(peer.key)
         before.stamp = adminState(peer)
         if (!before.stamp || before.admin !== adminState(peer, true)) {
@@ -2337,7 +2359,7 @@ async function prepareGroups(slots, deps, repositories, removal, current, markIn
 }
 
 function groupEvidenceIntact(group, state) {
-  const members = slotMembers(group, state)
+  const members = group.members
   return membershipIntact(group) && members.length > 0 && members.every(peer => {
     const before = state.peers.get(peer.key)
     return before && before.stamp === adminState(peer) && before.project === projectEvidence(peer.path) &&
@@ -2347,11 +2369,11 @@ function groupEvidenceIntact(group, state) {
 
 function unchangedGroup(group, state, deps) {
   if (!groupEvidenceIntact(group, state)) return false
-  for (const peer of slotMembers(group, state)) {
+  for (const peer of group.members) {
     const before = state.peers.get(peer.key), walk = walkWorktree(peer, deps)
     if (walk.nested || before.activityAt !== walk.activityAt) return false
     const expected = state.items.filter(item => item.entry.key === peer.key && !item.removed)
-    const paths = slotTargets(peer, walk, state)
+    const paths = slotTargets(peer, walk, state, deps.now())
     if (paths.length !== expected.length ||
         expected.some(item => !paths.includes(item.path) || item.key !== targetIdentity(item.path))) return false
   }
@@ -2421,7 +2443,7 @@ async function pressurePass({ data, deps, release, repositories, manifest, repor
   const cacheCount = queue.length - merged.deferred
   p.deferred = cacheCount
   const priorFetchErrors = removal.fetchErrors.length
-  let halted = false
+  let halted = false, checkoutPressure = false
   const stop = (reason, failed = false) => {
     halted = true
     p.reason = reason
@@ -2431,12 +2453,14 @@ async function pressurePass({ data, deps, release, repositories, manifest, repor
   const sample = initial => {
     const value = sampleVolume(data, deps)
     if (initial) p.availableBefore = value?.available ?? null
-    if (!value) return stop('invalid-volume', true)
-    return value.high || stop(initial ? 'below-threshold' : 'relief')
+    if (!value || value.totalBytes !== report.totalBytes) return stop('invalid-volume', true)
+    checkoutPressure = value.checkout
+    return value.high || stop(initial && report.availableBefore >= report.thresholdBytes ? 'below-threshold' : 'relief')
   }
   let refreshed, previous = started
   const current = () => {
     const now = deps.now()
+    if (halted) return false
     if (now < previous || now - manifest.generatedAt >= WORKTREE_CACHES.manifestMaxAgeMs ||
         (refreshed && (refreshed.generatedAt > now || now - refreshed.generatedAt >= WORKTREE_CACHES.manifestMaxAgeMs))) return stop('owners-stale', true)
     previous = now
@@ -2447,13 +2471,15 @@ async function pressurePass({ data, deps, release, repositories, manifest, repor
   const canMutate = () => current() && (deps.now() - scanState().at < WORKTREE_CACHES.scanMaxAgeMs || stop('process-expired', true))
   const decide = (item, reason) => {
     const { record, path, kind } = item
+    const detail = item.detail || (reason === 'in-use' ? 'in-use' : ['peer-deferred', 'target-cap'].includes(reason) ? 'deferred' : null)
+    const evidence = detail ? { detail } : {}
     item.decided = true
     if (item.stamp && ['protected-content', 'proof-rejected', 'not-merged', 'ignored-content'].includes(reason))
       item.keep = { stamp: item.stamp, at: started, reason }
     if (item.keep && (item.keep.reason === reason || reason === 'target-cap' || reason === 'peer-deferred'))
       (result.pressureKeeps ??= []).push(item.keep)
     increment(kind === 'checkout' ? merged.reasons : merged.cacheReasons, reason)
-    ;(record.pressure ??= []).push({ name: path, kind, reason })
+    ;(record.pressure ??= []).push({ name: path, kind, reason, ...evidence })
     if (kind === 'checkout') {
       if (reason === 'deleted' || reason === 'planned') {
         record.decision = record.removal = reason === 'deleted' ? 'removed' : 'planned'
@@ -2461,20 +2487,20 @@ async function pressurePass({ data, deps, release, repositories, manifest, repor
       }
     } else if (reason === 'planned' || reason === 'deleted') {
       record.decision = reason === 'planned' ? 'planned' : 'pruned'
-      record.reason = item.dormant ? 'dormant' : 'pressure'
-    } else result.kept.push({ name: path, reason })
+      record.reason = 'pressure'
+    } else result.kept.push({ name: path, reason, ...evidence })
   }
   let active
   try {
     if (!policyIntact() || !enabled(data, true)) return stop('disabled', true)
-    if (report.availableBefore === null) return stop('invalid-volume')
+    if (!report.totalBytes) return stop('invalid-volume', true)
     if (hostIncomplete() || result.status !== 'pruned' || result.deferred || result.failed.length || report.domains['worktree-removal'].failed.length) return stop('ordinary-incomplete')
     if (!sample(true) || !current() || !queue.length) return
     if (initial.cacheOnly && merged.deferred) return stop('inspection-failed', true)
     const slots = selectPressure(queue, started, previousKeeps(data, started))
     if (!slots.length) return stop('target-cap')
     const groups = await prepareGroups(slots, deps, repositories, removal, current, markIncomplete, release)
-    if (!groups || halted || !current()) return
+    if (!groups || halted || !current() || !sample(false)) return
     const requestAt = deps.now()
     let inventory
     try {
@@ -2483,7 +2509,7 @@ async function pressurePass({ data, deps, release, repositories, manifest, repor
       if (now - requestAt >= 90_000 || validateManifest(refreshed, now) || refreshed.generatedAt < requestAt ||
           refreshed.generatedAt <= manifest.generatedAt || rootsOf(refreshed) !== rootsOf(manifest)) return stop('refresh-error', true)
       if (!current()) return
-      inventory = await discover(refreshed, deps, hostRestricted, release)
+      inventory = await discover(refreshed, deps, hostRestricted)
       if (initial.cacheOnly !== inventory.cacheOnly || !policyIntact() || inventory.unbounded || inventory.discoveryErrors.length || inventory.boundary !== initial.boundary ||
           !initial.hostIntact() || !inventory.hostIntact()) return stop('refresh-error', true)
     } catch { return stop('refresh-error', true) }
@@ -2499,11 +2525,9 @@ async function pressurePass({ data, deps, release, repositories, manifest, repor
     const inspect = path => inspectGuard(path, device, canMutate, deps.maxTargetEntries)
     // A peer's activity proof consumes its own slot. Never walk an extra
     // subtree for a group spanning the cap, or replace a rejected slot.
-    // A dormant cache must also show no file or metadata change for the full
-    // unowned grace period.
     const inspectGroup = state => {
-      const idle = state.dormant ? WORKTREE_CACHES.unownedIdleMs : WORKTREE_CACHES.pressureIdleMs
-      for (const { path, removed } of state.items) {
+      for (const { path, removed, minIdleMs } of state.items) {
+        const idle = minIdleMs ?? WORKTREE_CACHES.pressureIdleMs
         if (removed) continue
         if (!inspected.has(path)) {
           if (!canMutate()) return 'interrupted'
@@ -2512,7 +2536,7 @@ async function pressurePass({ data, deps, release, repositories, manifest, repor
           inspected.set(path, inspect(path))
         }
         const proof = inspected.get(path)
-        if (!proof || deps.now() - (state.dormant ? changedAt(proof) : proof.activityAt) < idle) return 'recent-cache'
+        if (!proof || deps.now() - (minIdleMs ? changedAt(proof) : proof.activityAt) < idle) return 'recent-cache'
       }
       return null
     }
@@ -2537,8 +2561,8 @@ async function pressurePass({ data, deps, release, repositories, manifest, repor
       try {
         withinBoundary()
         if (halted) return
-        // Peer vetoes never cover a dormant checkout's own caches; structural causes do.
-        const unsafe = entry?.group.unsafe && !(item.dormant && PEER_VETOES.has(entry.group.unsafe))
+        const unsafe = entry?.group.unsafe
+        if (whole && !checkoutPressure) reason = 'below-threshold'
         if (!reason && (!entry || unsafe || entry.group.fingerprint !== item.entry.group.fingerprint)) reason = 'ownership-changed'
         if (!reason && !unchangedGroup(entry.group, state, deps)) reason = 'changed-during-check'
         if (!reason && !whole) reason = inspectGroup(state)
@@ -2546,13 +2570,18 @@ async function pressurePass({ data, deps, release, repositories, manifest, repor
         const guard = inspected.get(path)
         if (!reason && !whole) {
           const hits = guard && payloadHits(guard.entries)
-          if (!hits || hits.hard.length) reason = 'protected-content'
+          if (!hits || hits.hard.length) { reason = 'protected-content'; item.detail = 'hard-protected' }
           else {
-            const { targets, tracked } = await ignoredTargets(entry, [path], deps, { kept: [] })
+            const selection = { kept: [] }
+            const { targets, tracked } = await ignoredTargets(entry, [path], deps, selection)
+            const proofState = { git: deps.git, restricted: initial.cacheOnly }
+            const intact = () => groupEvidenceIntact(entry.group, state) && sameGuard(guard, inspect(path))
             const proven = targets.length && (kind !== 'webpack' || await ignoredPacks(entry, path, guard, deps)) &&
-              (initial.cacheOnly ? await proveRestrictedCache(actions, entry, path, guard, tracked, canMutate)
-                : proveCache(entry.path, relative(entry.path, path), guard.entries, tracked, canMutate))
-            if (!proven) reason = hits.deep.length ? 'protected-content' : 'proof-rejected'
+              await proveRestrictedCache(actions, entry, path, guard, tracked, canMutate, intact, proofState)
+            if (!proven) {
+              reason = selection.kept[0]?.reason ?? (hits.deep.length ? 'protected-content' : 'proof-rejected')
+              item.detail = proofState.detail
+            }
           }
         }
         if (halted) return
@@ -2567,7 +2596,7 @@ async function pressurePass({ data, deps, release, repositories, manifest, repor
         if (halted) return
         if (!reason) {
           try { await refreshScan() } catch { return stop('process-scan-failed', true) }
-          if (withinBoundary()) reason = await checkPeers(entry, deps, scanState().scan, true, released, item.dormant)
+          if (withinBoundary()) reason = await checkPeers(entry, deps, scanState().scan, true, released, item.idleCache)
           if (halted) return
           if (reason === 'inspection-failed' || reason === 'walk-limit') throw new Error('Peer inspection failed')
         }
@@ -2592,27 +2621,28 @@ async function pressurePass({ data, deps, release, repositories, manifest, repor
               (whole && first.plans.some(plan => trackedTree(plan, indexes.get(plan.path), device,
                 canMutate, plan.regenerable)?.digest !== plan.snapshot))) reason = 'changed-during-check'
           if (!canMutate()) return
-          const { idleMs, qualifies } = classifyWorktree({ owners: entry.owners, activityAt: record.activityAt, now: deps.now(), release: released, dormant: item.dormant })
+          const idleMs = cacheIdle(entry, record, deps.now())
           const { pressureIdleMs, finishedIdleMs, removeIdleMs } = WORKTREE_CACHES
-          const minimum = whole ? checkoutIdleMs(entry) : pressureIdleMs
-          if (item.dormant ? !qualifies || !entry.owners.some(owner => owner.state === 'active') :
-            idleMs < minimum || (whole ? !entry.group.reviewPeers && idleMs >= removeIdleMs : idleMs >= finishedIdleMs)) reason = 'activity-changed'
+          const minimum = whole ? checkoutIdleMs(entry) : item.minIdleMs ?? pressureIdleMs
+          if (idleMs < minimum || (whole ? idleMs >= removeIdleMs : !item.idleCache && idleMs >= finishedIdleMs))
+            reason = 'activity-changed'
+          if (whole && !checkoutPressure) reason = 'below-threshold'
         }
         if (halted) return
         if (!reason && withinBoundary()) {
           if (!canMutate() || (whole && initial.cacheOnly)) return stop('refresh-error', true)
           if (deps.stopReason?.()) return stop('ordinary-incomplete')
-          const restricted = !whole && initial.cacheOnly
+          if (!sample(false)) return
+          if (whole && !checkoutPressure) { decide(item, 'below-threshold'); counts.deferred--; continue }
           // The full source walk just ran. Revalidate the Git and project
           // evidence for each file without traversing all sources again.
-          const outcome = restricted && executeCache({
-            entry, path, guard, early: true,
+          const outcome = !whole && executeCache({
+            entry, path, guard, early: true, minIdleMs: item.minIdleMs,
             current: () => canMutate() && withinBoundary() && groupEvidenceIntact(entry.group, state)
           }, deps, report, actions)
           counts.planned++
           if (report.dryRun) {
-            if (!restricted) (whole ? removal : result).planned.push(path)
-            if (entry.group.reviewPeers && !state.dormant) state.reason = 'peer-deferred'
+            if (whole) removal.planned.push(path)
             decide(item, 'planned')
           } else if (whole) {
             const plan = selectedPlan
@@ -2630,16 +2660,14 @@ async function pressurePass({ data, deps, release, repositories, manifest, repor
             removal.deleted.push({ name: path, bytes, proof: plan.proof, head: plan.head, branch: plan.branch })
             report.freedBytes += bytes
             merged.deleted++
-            // Membership changed. Rebuild the surviving group's evidence next pass.
-            if (entry.group.reviewPeers) state.reason = 'peer-deferred'
             decide(item, 'deleted')
           } else {
             deleting = true
-            const removed = restricted ? outcome : deps.removeEntry(path, deps.unlink, guard)
+            const removed = outcome
             report.freedBytes += removed.bytes
             p.allocatedBytes += removed.bytes
             if (removed.error || lexicalExists(path)) {
-              result.failed.push({ name: path, error: removed.error || 'Cache remains' })
+              result.failed.push({ name: path, error: removed.error ? errorText(removed.error) : 'Cache remains' })
               p.failed++
               p.deferred--
               decide(item, 'partial-failure')
@@ -2664,6 +2692,7 @@ async function pressurePass({ data, deps, release, repositories, manifest, repor
         }
         if (reason !== 'boundary-changed') {
           reason = error.reason || 'inspection-failed'
+          if (['EACCES', 'EPERM'].includes(error.code)) item.detail = 'access-denied'
           if (!['external-link', 'cross-device', 'special-file', 'invalid-activity'].includes(reason)) {
             if (whole || inspected.has(path)) counts.failed++
             state.reason = 'inspection-failed'
@@ -2722,12 +2751,20 @@ export async function pruneWorktreeCaches(options, injected = {}) {
     const reason = deps.stopReason?.()
     if (reason && !report.stopped) {
       report.stopped = reason
-      markIncomplete('interrupted')
+      if (reason === 'refresh') {
+        if (!scanCounts.blockers.refresh) markIncomplete('refresh')
+        result.reason = 'inspection-failed'
+        if (result.pressure.mode !== 'off') result.pressure.reason = 'refresh-error'
+      } else markIncomplete('interrupted')
     }
     return !!report.stopped
   }
   const completion = options?.source === 'completed'
-  result.pressure = pressureSummary(!completion && deps.refreshOwners && !options.ownersRequest ? options.dryRun ? 'preview' : 'apply' : 'off')
+  const caller = options?.source
+  const authorized = completion ? options.completionRefreshV2 : !caller || (caller === 'host' ? options.dryRun :
+    !options.dryRun && ['daily', 'disk-check'].includes(caller))
+  result.pressure = pressureSummary(authorized && deps.refreshOwners && !options.ownersRequest ? options.dryRun ? 'preview' : 'apply' : 'off')
+  if (caller) report.source = caller
   const queue = [], ordinary = [], actions = { paths: new Set(), proofs: new WeakMap() }
   const log = line => { try { (injected.log || (line => console.error(`[artifact-retention] worktree-caches: ${line}`)))(line) } catch {} }
   let data, releaseLock, inventory, policyIntact
@@ -2740,6 +2777,7 @@ export async function pruneWorktreeCaches(options, injected = {}) {
   try {
     data = realpathSync(options.data)
     const started = deps.now(); report.at = new Date(started).toISOString()
+    actions.pycache = { count: 0, now: deps.now, deadline: started + WORKTREE_CACHES.runBudgetMs }
     if (!enabled(data)) { report.disabled = true; result.pressure.reason = 'disabled'; return report }
     const pressureEnabled = result.pressure.mode !== 'off' && enabled(data, true)
     if (!pressureEnabled && result.pressure.mode !== 'off') result.pressure = { ...pressureSummary('off'), reason: 'disabled' }
@@ -2770,12 +2808,18 @@ export async function pruneWorktreeCaches(options, injected = {}) {
     deps.stableCheckout = manifest.stableCheckout
     const startSample = sampleVolume(data, deps, true)
     report.availableBefore = startSample?.available ?? null
-    const high = pressureEnabled && startSample?.high === true
+    if (startSample?.totalBytes) {
+      report.totalBytes = startSample.totalBytes
+      report.thresholdBytes = startSample.thresholdBytes
+    }
+    const checkoutCaller = !caller || caller === 'disk-check' || caller === 'host' && options.dryRun
+    const high = pressureEnabled && checkoutCaller && startSample?.checkout === true
+    const verifyIdle = pressureEnabled && (!report.totalBytes || startSample.high)
     report.availableAfter = report.availableBefore
     if (report.availableBefore === null) markIncomplete('volume')
-    try { inventory = await discover(manifest, deps, hostRestricted, high) }
+    try { inventory = await discover(manifest, deps, hostRestricted) }
     catch { return skip('inspection-failed', 'discovery') }
-    // The completion pass never sweeps caches independently. Compare two
+    // Before planning any completion actions compare two
     // coordinator snapshots, including inferred owners and sibling membership.
     let prior
     if (completion) {
@@ -2788,7 +2832,7 @@ export async function pruneWorktreeCaches(options, injected = {}) {
             next.generatedAt < at || deps.now() - at >= 90_000 || rootsOf(next) !== rootsOf(manifest))
           return skip('owners-stale', 'refresh')
         prior = inventory
-        inventory = await discover(next, deps, hostRestricted, false)
+        inventory = await discover(next, deps, hostRestricted)
         if (inventory.cacheOnly || inventory.unbounded || inventory.discoveryErrors.length ||
             prior.boundary !== inventory.boundary || !prior.hostIntact() || !inventory.hostIntact())
           return skip('inspection-failed', 'refresh')
@@ -2800,9 +2844,6 @@ export async function pruneWorktreeCaches(options, injected = {}) {
     result.runsStatus = inventory.runsStatus
     result.cacheOnly = inventory.cacheOnly
     const release = high && !inventory.cacheOnly
-    // Dormant records are gathered on every pressure check; their caches are
-    // deleted only by the pressure pass, which runs at the 10% threshold.
-    const dormantLane = pressureEnabled && !inventory.cacheOnly
     result.matchedCasePairs = inventory.caseEvidence.length
     scanCounts.exclusions = inventory.exclusions
     result.discoveryErrors = discoveryErrors.slice(0, WORKTREE_CACHES.maxReportedPaths)
@@ -2836,9 +2877,13 @@ export async function pruneWorktreeCaches(options, injected = {}) {
       affected.add(record)
       return false
     }
+    let lastCheck = started
     const ownersExpired = () => {
       const now = deps.now()
-      if (now - manifest.generatedAt < WORKTREE_CACHES.manifestMaxAgeMs && now >= started) return false
+      if (now - manifest.generatedAt < WORKTREE_CACHES.manifestMaxAgeMs && now >= lastCheck && now >= manifest.generatedAt) {
+        lastCheck = now
+        return false
+      }
       result.status = 'skipped'; skip('owners-stale', 'ownership')
       return true
     }
@@ -2863,17 +2908,12 @@ export async function pruneWorktreeCaches(options, injected = {}) {
       const owning = entry.owners
       const record = { path: entry.path, owner: owning.some(owner => owner.state === 'active') ? 'active' : owning.length ? 'finished' : 'unowned', taskIds: [...new Set(owning.flatMap(owner => owner.taskIds))], activityAt: 0, decision: 'kept', reason: '' }
       if (owning.some(owner => owner.source === 'run-window')) record.ownerSource = 'run-window'
-      let released = release && pressureException(entry)
+      const released = release && pressureException(entry)
       if (released && owning.length) record.release = 'pressure'
-      // An open task can leave its checkout untouched for days. Under host
-      // pressure its verified caches qualify; its checkout never does.
-      let dormant = dormantLane && record.owner === 'active' && !released
-      const becomeDormant = () => { dormant = true; released = false; record.dormant = true }
-      if (dormant) record.dormant = true
       result.worktrees.push(record)
       if (entry.excluded) { record.reason = 'excluded'; continue }
       if (entry.incompleteHistory) { record.reason = 'incomplete-history'; continue }
-      if (record.owner === 'active' && !released && !dormant) { record.reason = 'task-active'; continue }
+      if (record.owner === 'active') { record.reason = 'task-active'; continue }
       if (completion) {
         const previous = prior.byIdentity.get(entry.key)
         if (!previous || previous.group.fingerprint !== entry.group.fingerprint ||
@@ -2889,19 +2929,12 @@ export async function pruneWorktreeCaches(options, injected = {}) {
         if (result.status !== 'pruned' || !enabled(data)) { markIncomplete('interrupted'); record.reason = 'interrupted'; return false }
         if (!checkBoundary(entry, record)) return false
         const prior = entry.group.unsafe
-        const cause = await checkPeers(entry, deps, scan, false, released, dormant)
+        const cause = await checkPeers(entry, deps, scan, false, released)
         if (!checkBoundary(entry, record)) return false
-        // A released checkout vetoed only by its peers keeps its checkout but
-        // can still lose its own caches as a dormant one.
-        if (cause && !dormant && dormantLane && record.owner === 'active' && PEER_VETOES.has(cause)) { becomeDormant(); return admit(renewed) }
         if (cause) {
           record.decision = 'kept'
-          record.reason = cause === 'in-use' && (dormant || entry.group.members.length === 1) ? 'in-use' : 'sibling-veto'
+          record.reason = cause === 'in-use' && entry.group.members.length === 1 ? 'in-use' : 'sibling-veto'
           record.veto = cause
-          if (dormant) {
-            if ((cause === 'inspection-failed' || cause === 'walk-limit') && !prior) markIncomplete('peer')
-            return false
-          }
           entry.group.unsafe = cause
           if (cause === 'inspection-failed' || cause === 'walk-limit') {
             if (!prior) markIncomplete('peer')
@@ -2929,7 +2962,7 @@ export async function pruneWorktreeCaches(options, injected = {}) {
           if (!checkBoundary(entry, record)) return false
           if (unlockedAdmin(entry) !== walked.admin) throw new Error('Git directory changed')
           if (overlappingRuns(owning) && !classifyWorktree({ owners: owning, activityAt: walkWorktree(entry, deps).activityAt,
-            now: deps.now(), release: released }).qualifies) {
+            now: deps.now() }).qualifies) {
             record.reason = 'recent-activity'
             record.decision = 'kept'
             return false
@@ -2944,36 +2977,19 @@ export async function pruneWorktreeCaches(options, injected = {}) {
           return false
         }
       }
-      const eligibility = classifyWorktree({ owners: owning, activityAt: walked.activityAt, now: deps.now(), release: released, dormant })
+      const eligibility = classifyWorktree({ owners: owning, activityAt: walked.activityAt, now: deps.now() })
       // Only an explicit task-to-path binding waives the quiet period.
       // A time-window match alone is insufficient for immediate removal.
       const explicit = record.owner === 'finished' && owning.every(o => o.source !== 'run-window' && o.path === entry.path)
-      if (completion && !explicit && eligibility.idleMs < WORKTREE_CACHES.unownedIdleMs) {
-        record.reason = 'recent-activity'; continue
-      }
-      if (!eligibility.qualifies && !(completion && explicit)) {
-        record.reason = eligibility.reason
-        if (pressureEnabled && eligibility.reason === 'recent-activity') {
-          try { collectPressure(entry, walked, record, eligibility.idleMs, queue, deps.now(), inventory.cacheOnly, released) }
-          catch { markIncomplete('collection') }
-        }
-        continue
-      }
-      // A dormant checkout stays with its task. Its caches wait for the
-      // pressure pass, which proves each one regenerable, rechecks its
-      // activity and the pressure switch, and only then deletes it.
-      if (dormant) {
-        record.reason = walked.nested ? 'unsafe-git' : worktreeInUse(entry, scan) ? 'in-use' : 'task-active'
-        record.removal = 'task-active'
-        if (record.reason !== 'task-active') continue
-        try { collectPressure(entry, walked, record, eligibility.idleMs, queue, deps.now(), inventory.cacheOnly, false, true) }
+      const collect = (targets, options = {}) => {
+        if (!pressureEnabled) return
+        try { collectPressure(entry, walked, record, queue, deps.now(), { targets, ...options }) }
         catch { markIncomplete('collection') }
-        continue
       }
-      if (entry.group.reviewPeers) {
-        record.reason = 'sibling-veto'
-        try { collectPressure(entry, walked, record, eligibility.idleMs, queue, deps.now(), inventory.cacheOnly, released) }
-        catch { markIncomplete('collection') }
+      const held = completion && !explicit && eligibility.idleMs < WORKTREE_CACHES.unownedIdleMs
+      const recent = held || !eligibility.qualifies && !(completion && explicit)
+      if (recent && (!pressureEnabled || eligibility.idleMs < WORKTREE_CACHES.pressureIdleMs)) {
+        record.reason = 'recent-activity'
         continue
       }
       let targets
@@ -2993,14 +3009,32 @@ export async function pruneWorktreeCaches(options, injected = {}) {
       if (!owning.length && (entry.group.discoveryRelated || (inventory.cacheOnly && entry.group.members.length !== 1))) {
         record.reason = 'ownership'; continue
       }
+      if (pressureEnabled) for (const name of walked.links) result.kept.push({ name, reason: 'symlink' })
+      if (recent) {
+        record.reason = 'recent-activity'
+        collect(targets, { checkout: released })
+        continue
+      }
+      // Route pressure candidates exactly once. A rejected or deferred path
+      // must never fall through to the ordinary name-based removal loop.
+      const separate = completion || verifyIdle
+      const ordinaryTargets = separate ? targets.filter(path => !independentCache(entry, path)) : targets
+      const queueIdle = () => {
+        if (!separate) return
+        const before = queue.length
+        collect(targets, { early: completion })
+        const queued = new Set(queue.slice(before).map(item => item.path))
+        for (const name of targets) if (independentCache(entry, name) && !queued.has(name))
+          result.kept.push({ name, reason: cacheMinimum(entry) ? 'recent-activity' : 'ownership' })
+      }
       if (inventory.cacheOnly) {
         if (walked.nested) { record.reason = 'unsafe-git'; continue }
-        try { verifiedCacheTargets(entry, targets, record, result, ordinary) }
+        queueIdle()
+        try { verifiedCacheTargets(entry, ordinaryTargets, record, result, ordinary) }
         catch { record.reason = 'inspection-failed'; markIncomplete('collection') }
         continue
       }
-      if (record.owner === 'active') record.removal = 'task-active'
-      else if (!completion && eligibility.idleMs < WORKTREE_CACHES.removeIdleMs) record.removal = 'recent-activity'
+      if (!completion && eligibility.idleMs < WORKTREE_CACHES.removeIdleMs) record.removal = 'recent-activity'
       else if (!owning.length && entry.group.incompleteRegistration) record.removal = 'ownership'
       else {
         // localPlan checks generated tool files separately from cache targets.
@@ -3042,7 +3076,11 @@ export async function pruneWorktreeCaches(options, injected = {}) {
         if (plan.blocking) { record.blocking = plan.blocking.slice(0, 20); for (const name of plan.blocking) removal.ignoredBlocking[name] = (removal.ignoredBlocking[name] || 0) + 1 }
         if (ownersExpired()) { record.reason = record.removal = 'owners-stale'; result.deferred += remaining(index); break }
         if (!plan.reason) {
-          if (!await admit() || stopped() || !stillUnlocked()) { record.removal = record.reason; continue }
+          if (!await admit() || stopped() || !stillUnlocked()) {
+            if (report.stopped) record.reason = report.stopped === 'refresh' ? 'owners-stale' : 'interrupted'
+            record.removal = record.reason
+            continue
+          }
           if (plan.regenerable.some(name => !regenerableIgnored(entry.path, join(entry.path, name), plan.evidence))) {
             record.reason = record.removal = 'changed-during-check'
             continue
@@ -3062,9 +3100,11 @@ export async function pruneWorktreeCaches(options, injected = {}) {
           continue
         }
       }
+      const before = queue.length
+      queueIdle()
       if (completion) { record.reason = record.removal; continue }
-      record.decision = options.dryRun ? 'planned' : 'pruned'; record.reason = 'idle'
-      for (const target of targets) {
+      record.reason = 'idle'
+      for (const target of ordinaryTargets) {
         if (!safeTarget(target, entry.path, walked.fileTargets.has(target))) { result.kept.push({ name: target, reason: 'path-changed' }); continue }
         if (result.status !== 'pruned' || ownersExpired()) { result.deferred += remaining(index); break worktrees }
         if (!await admit()) break
@@ -3081,16 +3121,16 @@ export async function pruneWorktreeCaches(options, injected = {}) {
         }
         if (stopped()) break worktrees
         if (!stillUnlocked()) break
-        if (options.dryRun) { result.planned.push(target); continue }
+        if (options.dryRun) { result.planned.push(target); record.decision = 'planned'; continue }
         let removed
         try { removed = deps.removeEntry(target, deps.unlink) } catch (error) { removed = { bytes: 0, error: errorText(error) } }
         report.freedBytes += removed.bytes || 0
-        if (removed.error) { markIncomplete('deletion'); result.failed.push({ name: target, error: removed.error }); log(`failed ${target}: ${removed.error}`) }
-        else { result.deleted.push({ name: target, bytes: removed.bytes }); log(`deleted ${target} ${(removed.bytes / 1024 ** 3).toFixed(2)} GB`) }
+        if (removed.error) { markIncomplete('deletion'); result.failed.push({ name: target, error: errorText(removed.error) }); log(`failed ${target}: ${errorText(removed.error)}`) }
+        else { record.decision = 'pruned'; result.deleted.push({ name: target, bytes: removed.bytes }); log(`deleted ${target} ${(removed.bytes / 1024 ** 3).toFixed(2)} GB`) }
         // Removal is synchronous. Give pending signals a turn before the next item.
         if (deps.stopReason) await nextTurn()
       }
-      if (!inventory.cacheOnly && pressureEnabled && !hostIncomplete() && eligibility.idleMs < WORKTREE_CACHES.removeIdleMs &&
+      if (release && queue.length === before && !hostIncomplete() && eligibility.idleMs < WORKTREE_CACHES.removeIdleMs &&
           (record.owner === 'finished' || released) && entry.group.members.length === 1 && !entry.group.unsafe &&
           !(options.dryRun && targets.length)) {
         try {
@@ -3104,7 +3144,7 @@ export async function pruneWorktreeCaches(options, injected = {}) {
             record.pressureKeep = blocked.code === '!!' ? 'ignored-content' : blocked.code === '??' ? 'untracked-files' : 'uncommitted-changes'
             continue
           }
-          collectPressure(entry, after, record, eligibility.idleMs, queue, deps.now(), inventory.cacheOnly, released)
+          collectPressure(entry, after, record, queue, deps.now(), { targets: [], checkout: true, early: false })
         } catch { markIncomplete('collection') }
       }
     }
@@ -3137,6 +3177,8 @@ export async function pruneWorktreeCaches(options, injected = {}) {
       try { auditCacheActions(report, actions.paths) }
       catch (error) { report.error = errorText(error); markIncomplete('internal') }
     }
+    const acted = new Set([...result.planned, ...result.deleted.map(row => row.name), ...result.failed.map(row => row.name)])
+    result.kept = [...new Map(result.kept.filter(row => !acted.has(row.name)).map(row => [row.name, row])).values()]
     // Keep the process/report size bounded while preserving totals separately.
     for (const [domain, keys] of [[result, ['worktrees', 'planned', 'deleted', 'failed', 'kept']], [removal, ['planned', 'deleted', 'failed', 'fetchErrors']]]) for (const key of keys) {
       domain[`${key}Count`] = domain[key].length
@@ -3145,11 +3187,13 @@ export async function pruneWorktreeCaches(options, injected = {}) {
     if (report.availableBefore === null || report.availableAfter === null || report.error || result.status !== 'pruned' || result.failedCount || removal.failedCount || result.deferred) report.incomplete = true
     try {
       if (!options?.dryRun && data && releaseLock && !report.disabled) writeRetentionReport(data, report, {
+        pending: { ...report, incomplete: true, scan: { ...scanCounts, blockers: { ...scanCounts.blockers, 'report-write': 1 } } },
         latestName: 'worktree-caches-latest.json', domainTag: 'worktree-caches', extra: {
+          totalBytes: report.totalBytes, thresholdBytes: report.thresholdBytes,
           attribution: result.attribution, runsStatus: result.runsStatus,
           pressure: result.pressure, merged: removal.merged, scan: scanCounts, incomplete: report.incomplete,
           ...(options.source && { source: options.source }), ...(report.stopped && { stopped: report.stopped }),
-          ...(report.incomplete && result.status === 'pruned' && { failures: { 'worktree-caches': 'scan-incomplete' } })
+          ...(report.incomplete && (result.status === 'pruned' || report.stopped === 'refresh') && { failures: { 'worktree-caches': 'scan-incomplete' } })
         }
       })
     } catch { markIncomplete('report-write'); log('Report write failed') }
@@ -3158,36 +3202,71 @@ export async function pruneWorktreeCaches(options, injected = {}) {
   }
   return report
 }
-function ownerExchange(timeout, signal) {
-  return new Promise((resolve, reject) => {
-    const chunks = []
-    let bytes = 0
-    const timer = setTimeout(fail, timeout)
-    function finish(value) {
-      clearTimeout(timer)
+// V1 has a single EOF-delimited response. Completion V2 consumes a line
+// immediately, then watches for unsolicited input between the two requests.
+function ownerExchange(signal, v2) {
+  let seq = 0, failed = false, active, firstAccepted = false
+  const stdin = process.stdin
+  function settle(value) {
+    if (!value) failed = true
+    const request = active
+    if (!request) return
+    active = undefined
+    clearTimeout(request.timer)
+    if (value) request.resolve(value)
+    else request.reject(new Error('Ownership refresh failed'))
+  }
+  const fail = () => settle(null)
+  function decode() {
+    try {
+      const { at, deadline, chunks } = active
+      const line = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks))
+      if (!line.endsWith('\n') || line.indexOf('\n') !== line.length - 1) return fail()
+      const response = JSON.parse(line)
+      if (v2 && (response?.seq !== seq || Object.keys(response).length !== 2)) return fail()
+      const manifest = v2 ? response.manifest : response
+      const now = Date.now()
+      if (!Number.isSafeInteger(manifest?.generatedAt) || manifest.generatedAt < at ||
+          manifest.generatedAt > now || now >= deadline || signal.aborted) return fail()
+      // The caller also validates the manifest against its prior roots and timestamp.
+      if (v2 && seq === 1) firstAccepted = true
+      settle(manifest)
+    } catch { fail() }
+  }
+  function receive(chunk) {
+    if (!active || active.bytes + chunk.length > 16 * 1024 ** 2) return fail()
+    active.bytes += chunk.length
+    active.chunks.push(chunk)
+    // Only the first V2 response keeps the stream open. Wait for EOF
+    // on the final reply so a second frame in a later chunk cannot pass.
+    if (v2 && seq === 1 && chunk.includes(10)) decode()
+  }
+  function end() {
+    if (active && (!v2 || seq === 2)) decode()
+    else fail()
+  }
+  signal.addEventListener('abort', fail)
+  stdin.on('data', receive).once('end', end).once('error', fail)
+  return {
+    // A completed promise cannot reject a second time. Keep revocation
+    // visible to every mutation boundary even if there is no next request.
+    stopReason: () => firstAccepted && seq === 1 && failed ? 'refresh' : undefined,
+    refreshOwners: timeout => new Promise((resolve, reject) => {
+      const at = Date.now(), ms = Math.min(timeout, 90_000)
+      if (failed || active || signal.aborted || ms <= 0 || seq >= (v2 ? 2 : 1)) {
+        fail()
+        return reject(new Error('Ownership refresh unavailable'))
+      }
+      active = { resolve, reject, at, deadline: at + ms, timer: setTimeout(fail, ms), bytes: 0, chunks: [] }
+      seq++
+      process.stdout.write(v2 ? `ATELIER_REFRESH_OWNERS_V2 ${seq}\n` : 'ATELIER_REFRESH_OWNERS_V1\n')
+    }),
+    close() {
+      fail()
       signal.removeEventListener('abort', fail)
-      process.stdin.off('data', receive).off('end', end).off('error', fail).pause()
-      if (value) resolve(value)
-      else reject(new Error('Ownership refresh failed'))
+      stdin.off('data', receive).off('end', end).off('error', fail).destroy()
     }
-    function fail() { finish(null) }
-    function receive(chunk) {
-      bytes += chunk.length
-      if (bytes > 16 * 1024 ** 2) fail()
-      else chunks.push(chunk)
-    }
-    function end() {
-      try {
-        const line = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks))
-        if (line.indexOf('\n') !== line.length - 1 || !line.endsWith('\n')) return fail()
-        finish(JSON.parse(line))
-      } catch { fail() }
-    }
-    if (signal.aborted) return fail()
-    signal.addEventListener('abort', fail)
-    process.stdin.on('data', receive).once('end', end).once('error', fail)
-    process.stdout.write('ATELIER_REFRESH_OWNERS_V1\n')
-  })
+  }
 }
 
 // Stop inspections promptly on parent loss. Mutating operations finish as
@@ -3219,9 +3298,9 @@ async function cli() {
   const args = process.argv.slice(2), seen = new Set()
   for (let i = 0; i < args.length; i++) {
     const option = args[i]
-    if (!['--owners-file', '--owners-request', '--data', '--dry-run', '--json', '--pressure-check', '--parent-pid', '--deadline', '--source'].includes(option) || seen.has(option)) { console.error('Invalid arguments'); process.exitCode = 1; return }
+    if (!['--owners-file', '--owners-request', '--data', '--dry-run', '--json', '--pressure-check', '--completion-refresh-v2', '--parent-pid', '--deadline', '--source'].includes(option) || seen.has(option)) { console.error('Invalid arguments'); process.exitCode = 1; return }
     seen.add(option)
-    if (!['--json', '--pressure-check', '--dry-run'].includes(option)) {
+    if (!['--json', '--pressure-check', '--completion-refresh-v2', '--dry-run'].includes(option)) {
       if (!args[i + 1] || args[i + 1].startsWith('--')) { console.error('Option value required'); process.exitCode = 1; return }
       i++
     }
@@ -3234,22 +3313,29 @@ async function cli() {
       (source !== undefined && !['daily', 'host', 'disk-check', 'completed'].includes(source))) {
     console.error('Invalid run metadata'); process.exitCode = 1; return
   }
+  const completionRefreshV2 = seen.has('--completion-refresh-v2'), dryRun = seen.has('--dry-run')
+  if (completionRefreshV2 && (source !== 'completed' || !seen.has('--pressure-check'))) {
+    console.error('Invalid completion refresh'); process.exitCode = 1; return
+  }
+  const refresh = seen.has('--pressure-check') && (source === 'completed' ||
+    (source === 'disk-check' || source === 'daily') && !dryRun || source === 'host' && dryRun)
   const watch = watchCleanup(Number(parent), Number(deadline))
+  const exchange = refresh ? ownerExchange(watch.signal, completionRefreshV2) : null
   // The host's output pipe closes when it dies. The history file remains authoritative.
   process.stdout.on('error', error => { if (error.code !== 'EPIPE') throw error })
   try {
     const execute = promisify(execFile)
     const report = await pruneWorktreeCaches({
       data: data < 0 ? process.env.ATELIER_DATA || join(homedir(), 'Library/Application Support/atelier') : args[data + 1],
-      ownersFile: value('--owners-file'), ownersRequest: value('--owners-request'), dryRun: seen.has('--dry-run'), source
+      ownersFile: value('--owners-file'), ownersRequest: value('--owners-request'), dryRun, source, completionRefreshV2
     }, {
-      stopReason: watch.stopReason,
+      stopReason: () => watch.stopReason() ?? exchange?.stopReason(),
       scan: () => scanProcesses((cmd, args, options) => execute(cmd, args, { ...options, signal: watch.signal })),
       git: (args, cwd, options) => git(args, cwd, args[0] === 'worktree' && args[1] === 'remove' ? options : { ...options, signal: watch.signal }),
-      ...(seen.has('--pressure-check') && { refreshOwners: ms => ownerExchange(ms, watch.signal) })
+      refreshOwners: exchange?.refreshOwners
     })
     console.log(seen.has('--json') ? JSON.stringify(report) : summaryLine(report))
-  } finally { watch.close() }
+  } finally { exchange?.close(); watch.close() }
 }
 function calledDirectly() {
   try { return !!process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)) }
@@ -3283,7 +3369,7 @@ function nextProject(project, development = false) {
     .some(([tool, command, ...args]) => tool === 'next' && command === 'build' && args.every(arg => arg === '--webpack'))
 }
 
-function proveCache(root, name, entries, tracked, current, guardIntact) {
+function proveCache(root, name, entries, tracked, current, guardIntact, proofState = {}) {
   const target = join(root, name)
   const development = /^\.next\/cache\/webpack\/(client|server|edge-server)-development$/.test(name)
   const webpack = development || /^\.next\/cache\/webpack\/(client|server|edge-server)-production$/.test(name)
@@ -3291,7 +3377,10 @@ function proveCache(root, name, entries, tracked, current, guardIntact) {
   const invalid = new Error('Unproven cache')
   function requireProof(ok) { if (!ok) throw invalid }
   function checkSecrets(buffer) {
-    requireProof(!sentinels.some(value => buffer.includes(value)))
+    if (sentinels.some(value => buffer.includes(value))) {
+      proofState.detail = 'hard-protected'
+      throw invalid
+    }
   }
   function verifyFile(fd, expected) {
     const stat = proofStat(fd, { bigint: true })
@@ -3322,7 +3411,8 @@ function proveCache(root, name, entries, tracked, current, guardIntact) {
     return buffer
   }
   function read(path, limit = 16 * MiB) {
-    const expected = webpack ? lstatSync(path, { bigint: true }) : null
+    const expected = name === '.venv' ? entries.get(relative(target, path))
+      : webpack || basename(name) === '__pycache__' ? lstatSync(path, { bigint: true }) : null
     return withFile(path, expected, (fd, size) => {
       requireProof(size <= limit && size <= remaining)
       const value = fill(fd, Buffer.alloc(size), 0)
@@ -3390,9 +3480,22 @@ function proveCache(root, name, entries, tracked, current, guardIntact) {
   try {
     for (const key of entries.keys()) requireProof(!key.includes('\uFFFD'))
     const proof = { target, root, tracked, entries, known, accept, content, text, read, project, requireProof }
+    if (basename(name) === '__pycache__') {
+      proofState.detail = 'source-mismatch'
+      return provePycache(proof, proofState, current).catch(rejectPack)
+    }
+    if (name === 'node_modules' || name === '.venv') {
+      const locked = name === 'node_modules'
+        ? tracked.has('package-lock.json') && entries.has('.package-lock.json')
+        : tracked.has('uv.lock')
+      proofState.detail = locked ? 'package-mismatch' : 'missing-lock'
+      requireProof(locked)
+    }
     if (name === 'node_modules') proveNpm(proof)
-    else if (name === '.venv') proveUv(proof)
-    else if (name === '.mypy_cache') proveMypy(proof)
+    else if (name === '.venv') {
+      proveUv(proof)
+      if (known.size !== entries.size) return provePycache(proof, proofState, current, true).catch(rejectPack)
+    } else if (name === '.mypy_cache') proveMypy(proof)
     else if (webpack) {
       requireProof(nextProject(project, development))
       if (development) return proveDevelopmentPacks({ entries, open, current: stillCurrent, requireProof, budget: remaining })
@@ -3405,8 +3508,124 @@ function proveCache(root, name, entries, tracked, current, guardIntact) {
   }
   function rejectPack(error) {
     if (development && error === invalid) stillCurrent()
+    if (error?.code === 'EPERM' || error?.code === 'EACCES') {
+      proofState.detail = 'access-denied'
+      return false
+    }
     if (error === invalid || error instanceof SyntaxError || error instanceof TypeError || error?.code === 'ENOENT' || error?.code === 'ELOOP' || error?.code?.startsWith('Z_')) return false
     throw error
+  }
+}
+
+
+// Compare entire files regenerated from clean Git sources or verified wheel files.
+// Never unmarshal a cache, import a project module, or execute its source.
+export function pycacheQuery() {
+  return ['-I', '-S', '-B', '-c', `
+import base64, importlib.util, json, sys
+from importlib._bootstrap_external import _code_to_timestamp_pyc, _code_to_hash_pyc
+def matches(row):
+    tag, optimize, absolute, relative, mtime, source, data = row
+    if tag != sys.implementation.cache_tag:
+        return False
+    source, data = base64.b64decode(source), base64.b64decode(data)
+    flags = int.from_bytes(data[4:8], 'little')
+    if flags not in (0, 1, 3) or data[:4] != importlib.util.MAGIC_NUMBER:
+        return False
+    for filename in (absolute, relative):
+        code = compile(source, filename, 'exec', dont_inherit=True, optimize=optimize)
+        if flags == 0:
+            expected = _code_to_timestamp_pyc(code, mtime, len(source))
+        else:
+            expected = _code_to_hash_pyc(code, importlib.util.source_hash(source), flags == 3)
+        if data == expected:
+            return True
+    return False
+try:
+    print('match' if all(map(matches, json.load(sys.stdin.buffer))) else 'mismatch')
+except (SyntaxError, ValueError, TypeError, OverflowError):
+    print('mismatch')
+`]
+}
+
+async function provePycache(proof, state, current, virtualenv = false) {
+  const { root, target, entries, tracked, known, accept, read, content, requireProof } = proof
+  const budget = state.pycache
+  requireProof(entries.size > 1 && budget && budget.count < WORKTREE_CACHES.maxPressureTargets && current())
+  const index = new Map()
+  if (!virtualenv) {
+    for (const line of nulFields(await state.git(['ls-files', '--stage', '-z'], root))) {
+      const match = /^100(?:644|755) ([a-f0-9]{40}|[a-f0-9]{64}) 0\t(.+)$/s.exec(line)
+      if (match) index.set(match[2], match[1])
+    }
+  }
+  const rows = [], sources = new Map()
+  let available = 16 * MiB - 2
+  const stamp = stat => [stat.dev, stat.ino, stat.mode, stat.nlink, stat.size, stat.mtimeNs, stat.ctimeNs].join(':')
+  for (const key of entries.keys()) {
+    if (known.has(key) || (virtualenv && !key.endsWith('.pyc'))) continue
+    const cache = dirname(join(target, key))
+    const match = /^([^/]+)\.(cpython-3\d+)(?:\.opt-([12]))?\.pyc$/.exec(basename(key))
+    requireProof((virtualenv ? basename(cache) === '__pycache__' : cache === target) &&
+      match && current() && accept(key).nlink === 1n)
+    const source = join(dirname(cache), match[1] + '.py')
+    const file = relative(root, source)
+    let stat, bytes
+    if (virtualenv) {
+      // The guard covers both files here. Only use sources authenticated by
+      // proveUv, never other loose files found alongside the bytecode.
+      const name = relative(target, source)
+      stat = entries.get(name)
+      requireProof(known.has(name) && stat?.type === 'file' && stat.nlink === 1n)
+      bytes = content(name, available)
+    } else {
+      const oid = index.get(file)
+      requireProof(oid && tracked.has(file) && realpathSync(source) === source)
+      stat = lstatSync(source, { bigint: true })
+      requireProof(stat.isFile() && stat.nlink === 1n && stat.dev === entries.get('').dev && stat.mtimeNs >= 0n)
+      bytes = read(source, available)
+      requireProof(gitBlobId(bytes, oid.length) === oid)
+      sources.set(join(target, key), { source, expected: stamp(stat) })
+    }
+    const row = JSON.stringify([match[2], Number(match[3] || 0), source, file, Number(stat.mtimeNs / 1000000000n),
+      bytes.toString('base64'), content(key, available).toString('base64')])
+    available -= Buffer.byteLength(row) + (rows.length ? 1 : 0)
+    requireProof(available >= 0)
+    rows.push(row)
+  }
+  requireProof(rows.length && known.size === entries.size)
+  if (!virtualenv) {
+    const same = ({ source, expected }) => stamp(lstatSync(source, { bigint: true })) === expected
+    state.sourceIntact = path => {
+      try {
+        if (path) return same(sources.get(path))
+        for (const item of sources.values()) if (!same(item)) return false
+        return true
+      } catch { return false }
+    }
+  }
+  requireProof(current() && state.sourceIntact?.() !== false)
+  state.detail = 'verifier-unavailable'
+  const deadline = performance.now() + 5000
+  const run = (tool, args, input) => {
+    const timeout = Math.floor(Math.min(deadline - performance.now(), budget.deadline - budget.now()))
+    requireProof(current() && timeout > 0)
+    return queryCache(tool, args, { input, timeout, cwd: '/', env: { PATH: '/usr/bin:/bin' }, encoding: 'utf8',
+      killSignal: 'SIGKILL', maxBuffer: 4096, stdio: ['pipe', 'pipe', 'pipe'] }).trim()
+  }
+  try {
+    // Darwin's /usr/bin/python3 stub may open an installer with no selected tools.
+    if (process.platform === 'darwin') {
+      const developer = run('/usr/bin/xcode-select', ['-p'])
+      requireProof(isAbsolute(developer) && lexicalExists(join(developer, 'usr/bin/python3')))
+    }
+    budget.count++
+    const result = run('/usr/bin/python3', pycacheQuery(), '[' + rows.join(',') + ']')
+    if (result === 'mismatch') state.detail = 'source-mismatch'
+    return result === 'match' && current() && state.sourceIntact?.() !== false
+  } catch (error) {
+    if (error?.code === 'EPERM' || error?.code === 'EACCES') state.detail = 'access-denied'
+    return false
   }
 }
 
@@ -3517,7 +3736,7 @@ const uvBootstrap = [
   ['_virtualenv.py', 'cfb3db86aaa53bb62b5ff764970bec2d71c9228590a0ebec57f6ec926cc0bf1a']
 ]
 
-function proveUv({ target, entries, known, project, accept, content, text, requireProof }) {
+function proveUv({ target, entries, project, accept, content, text, requireProof }) {
   const pyproject = project('pyproject.toml')
   const lock = project('uv.lock')
   requireProof(/^version = \d+$/m.test(lock))
@@ -3590,13 +3809,6 @@ function proveUv({ target, entries, known, project, accept, content, text, requi
     distributions++
   }
   requireProof(distributions)
-  for (const key of entries.keys()) {
-    if (!key.endsWith('.pyc') || known.has(key)) continue
-    const source = key.replace(/\/__pycache__\/(.+)\.cpython-\d+(?:\.opt-\d+)?\.pyc$/, '/$1.py')
-    requireProof(source !== key && known.has(source))
-    const bytes = content(key)
-    requireProof(bytes.length > 16 && bytes[2] === 13 && bytes[3] === 10)
-  }
 }
 
 // Read npm package archives in memory. A verified archive supplies the exact file

@@ -235,16 +235,19 @@ function runEvidence(report, home, started, dryRun, relaySucceeded) {
   return `at=${at ?? "-"} dryRun=${dryRun} cacheOnly=${cacheOnly ?? "-"} matchedCasePairs=${pairs ?? "-"} plannedCaches=${domain.plannedCount ?? "-"} plannedWorktrees=${removal?.plannedCount ?? "-"} discoveryErrors=${total ?? "-"} errorDigests=${digests.join(",") || "-"} evidence=${complete ? "complete" : "incomplete"}`;
 }
 var CONTROL = "ATELIER_REFRESH_OWNERS_V1";
+var COMPLETION = "ATELIER_REFRESH_OWNERS_V2";
+var MAX_CONTROL = COMPLETION.length + 2;
 var MAX_OWNER_AGE = 10 * 6e4;
 var MAX_REFRESH_BYTES = 16 * 1024 ** 2;
-var fresh = (manifest, now) => manifest.generatedAt <= now && now - manifest.generatedAt < MAX_OWNER_AGE;
+var fresh = (manifest, now) => Number.isSafeInteger(manifest.generatedAt) && manifest.generatedAt <= now && now - manifest.generatedAt < MAX_OWNER_AGE;
 function sameRoots(a, b) {
   return a.home === b.home && a.stableCheckout === b.stableCheckout && a.dataDir === b.dataDir && JSON.stringify(a.repositories) === JSON.stringify(b.repositories) && JSON.stringify(a.extraExcludedRoots) === JSON.stringify(b.extraExcludedRoots);
 }
-function relay(child, initial, started, read) {
+function relay(child, initial, started, read, completion) {
   if (!child?.stdin || !child.stdout) return () => false;
   const { stdin, stdout } = child;
-  let pending = "", skip = false, requested = false, closed = false, failed = false, sent = false;
+  let pending = "", skip = false, closed = false, failed = false;
+  let requested = 0, sent = 0, previous = initial;
   let timer;
   const refuse = () => {
     if (closed || failed) return;
@@ -253,39 +256,49 @@ function relay(child, initial, started, read) {
     if (stdin.writableEnded && !stdin.writableFinished) stdin.destroy();
     else if (!stdin.destroyed && !stdin.writableEnded) stdin.end();
   };
-  const request = async () => {
+  const request = async (line) => {
     const at = Date.now();
     const deadline = Math.min(
       at + 9e4,
       started + 15 * 6e4,
       started + WORKTREE_CHILD_TIMEOUT_MS,
-      initial.generatedAt + MAX_OWNER_AGE
+      previous.generatedAt + MAX_OWNER_AGE
     );
-    if (requested || failed || at < started || deadline <= at) return refuse();
-    requested = true;
+    const seq = requested + 1;
+    if (closed || failed || at < started || deadline <= at || requested !== sent || (completion ? seq > 2 || line !== `${COMPLETION} ${seq}` : seq !== 1 || line !== CONTROL)) return refuse();
+    requested = seq;
     timer = setTimeout(refuse, deadline - at);
     const next = await read();
     if (closed || failed) return;
-    if (!next || next.generatedAt < at || next.generatedAt <= initial.generatedAt || !sameRoots(initial, next)) return refuse();
-    const line = JSON.stringify(next) + "\n";
+    if (!next || next.generatedAt < at || next.generatedAt <= previous.generatedAt || !sameRoots(initial, next)) return refuse();
+    const reply = JSON.stringify(completion ? { seq, manifest: next } : next) + "\n";
     const now = Date.now();
-    if (Buffer.byteLength(line) > MAX_REFRESH_BYTES || now >= deadline || !fresh(next, now) || stdin.destroyed || !stdin.writable) return refuse();
-    stdin.end(line, () => {
-      if (Date.now() >= deadline || Date.now() < now) refuse();
-      else sent = true;
+    if (Buffer.byteLength(reply) > MAX_REFRESH_BYTES || now >= deadline || !fresh(next, now) || stdin.destroyed || !stdin.writable) return refuse();
+    const delivered = (error) => {
+      if (error || Date.now() >= deadline || Date.now() < now) return refuse();
+      sent = seq;
+      previous = next;
       clearTimeout(timer);
-    });
+    };
+    if (completion && seq === 1) stdin.write(reply, delivered);
+    else stdin.end(reply, delivered);
   };
   const frame = (chunk) => {
-    const data = chunk.toString();
+    const data = typeof chunk === "string" ? chunk : chunk.toString("latin1");
     let start = 0;
     while (start < data.length) {
       const nl = data.indexOf("\n", start);
       const end = nl < 0 ? data.length : nl;
-      if (pending.length + end - start > CONTROL.length) skip = true;
-      if (!skip) pending += data.slice(start, end);
+      if (!skip) {
+        const room = MAX_CONTROL - pending.length;
+        pending += data.slice(start, Math.min(end, start + room));
+        skip = end - start > room;
+      }
       if (nl < 0) return;
-      if (!skip && pending === CONTROL) void request().catch(refuse);
+      if (pending.startsWith("ATELIER_REFRESH_OWNERS_")) {
+        if (skip) return refuse();
+        void request(pending).catch(refuse);
+      }
       pending = "";
       skip = false;
       start = nl + 1;
@@ -298,11 +311,12 @@ function relay(child, initial, started, read) {
     clearTimeout(timer);
     stdout.off("data", frame);
     stdin.off("error", refuse);
-    return !failed && (!requested || sent);
+    if (!stdin.destroyed && !stdin.writableEnded) stdin.destroy();
+    return !failed && requested === sent && !pending.startsWith("ATELIER_REFRESH_OWNERS_");
   };
 }
 function validPressure(p, domain, freedBytes, dryRun, early) {
-  if (!p || !["off", ...early ? [dryRun ? "preview" : "apply"] : []].includes(p.mode) || typeof p.reason !== "string" || !/^[a-z0-9-]{1,80}$/.test(p.reason) || ![p.considered, p.planned, p.deleted, p.failed, p.deferred, p.allocatedBytes].every(count) || p.considered > 8 || p.planned > p.considered || p.deleted > p.planned || p.failed + p.deleted > p.considered || p.deleted > (domain.deletedCount ?? domain.deleted.length) || p.allocatedBytes > freedBytes || p.mode === "off" && p.considered !== 0 || p.mode !== "apply" && (p.deleted !== 0 || p.allocatedBytes !== 0) || dryRun && p.planned > (domain.plannedCount ?? domain.planned.length)) return false;
+  if (!p || !["off", ...early ? [dryRun ? "preview" : "apply"] : []].includes(p.mode) || typeof p.reason !== "string" || !/^[a-z0-9-]{1,80}$/.test(p.reason) || ![p.considered, p.planned, p.deleted, p.failed, p.deferred, p.allocatedBytes].every(count) || p.considered > 8 || p.planned > p.considered || p.deleted > p.planned || p.failed + p.deleted > p.considered || p.deleted > (domain.deletedCount ?? domain.deleted.length) || p.allocatedBytes > freedBytes || p.mode === "off" && (p.considered !== 0 || p.deferred !== 0 || !["disabled", "caller-excluded"].includes(p.reason)) || p.mode !== "apply" && (p.deleted !== 0 || p.allocatedBytes !== 0) || dryRun && p.planned > (domain.plannedCount ?? domain.planned.length)) return false;
   const { availableBefore, availableAfter, deltaBytes } = p;
   if (availableBefore !== null && !count(availableBefore) || availableAfter !== null && !count(availableAfter)) return false;
   return availableBefore === null || availableAfter === null ? deltaBytes === null : Number.isSafeInteger(deltaBytes) && deltaBytes === availableAfter - availableBefore;
@@ -322,8 +336,9 @@ function createWorktreeCacheService(host, script, profile = () => ({})) {
     }
   }
   async function snapshot() {
+    if (closing) return null;
     const owners = await host.worktreeOwners();
-    if (!owners) return null;
+    if (closing || !owners) return null;
     const manifest = manifestFromOwners(owners, {
       home: host.home(),
       source: host.sourceRepository(),
@@ -372,6 +387,7 @@ function createWorktreeCacheService(host, script, profile = () => ({})) {
         ownersArgument = "--owners-request";
       }
       const started = Date.now();
+      const completion = options.source === "completed";
       const pending = live = runChild(process.versions.electron ? "node" : process.execPath, [
         script,
         "--json",
@@ -386,13 +402,14 @@ function createWorktreeCacheService(host, script, profile = () => ({})) {
         "--source",
         options.source,
         ...options.dryRun ? ["--dry-run"] : [],
-        ...early && manifest ? ["--pressure-check"] : []
+        ...early && manifest ? ["--pressure-check"] : [],
+        ...completion && manifest ? ["--completion-refresh-v2"] : []
       ], {
         env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
         timeout: WORKTREE_CHILD_TIMEOUT_MS,
         maxBuffer: 64 * 1024 ** 2
       });
-      const finish = early && manifest ? relay(pending.child, manifest, started, snapshot) : () => true;
+      const finish = early && manifest ? relay(pending.child, manifest, started, snapshot, completion) : () => true;
       let report, relaySucceeded;
       try {
         const stdout = await pending.output;
@@ -403,17 +420,18 @@ function createWorktreeCacheService(host, script, profile = () => ({})) {
         relaySucceeded = finish();
       }
       const domain = report.domains?.["worktree-caches"], removal = report.domains?.["worktree-removal"];
-      if (!Number.isFinite(report.freedBytes) || report.freedBytes < 0 || !validDomain(domain) || report.scan !== void 0 && !validScan(report.scan) || report.stopped !== void 0 && !["signal", "deadline", "orphaned"].includes(report.stopped) || report.incomplete !== void 0 && typeof report.incomplete !== "boolean" || domain.pressure !== void 0 && !validPressure(domain.pressure, domain, report.freedBytes, !!options.dryRun, early) || removal !== void 0 && !validDomain(removal) || !validAvailability(report)) throw new Error("Invalid worktree cache report");
+      if (!Number.isFinite(report.freedBytes) || report.freedBytes < 0 || !validDomain(domain) || report.scan !== void 0 && !validScan(report.scan) || report.stopped !== void 0 && !["signal", "deadline", "orphaned", "refresh"].includes(report.stopped) || report.incomplete !== void 0 && typeof report.incomplete !== "boolean" || domain.pressure !== void 0 && !validPressure(domain.pressure, domain, report.freedBytes, !!options.dryRun, early) || removal !== void 0 && !validDomain(removal) || !validAvailability(report)) throw new Error("Invalid worktree cache report");
       if (report.error) throw new Error("Child reported failure");
       const causes = Object.entries(report.scan?.blockers ?? {});
-      const incomplete = !!report.stopped || !relaySucceeded || causes.length > 0 || report.incomplete || !!domain.deferred || !!domain.pressure?.failed || [domain, removal].some((d) => d && (d.failed?.length || d.failedCount || ["cleanup-busy", "owners-invalid", "owners-stale", "inspection-failed", "process-scan-failed"].includes(d.reason ?? "")));
+      const authorityIntact = relaySucceeded && !closing && !(early && domain.pressure?.reason === "caller-excluded");
+      const incomplete = !authorityIntact || domain.pressure?.reason === "disabled" || !!report.stopped || causes.length > 0 || report.incomplete || !!domain.deferred || !!domain.pressure?.failed || [domain, removal].some((d) => d && (d.failed?.length || d.failedCount || ["cleanup-busy", "owners-invalid", "owners-stale", "inspection-failed", "process-scan-failed"].includes(d.reason ?? "")));
       const removedWorktrees = removal ? removal.deletedCount ?? removal.deleted.length : 0;
       const plannedWorktrees = removal ? removal.plannedCount ?? removal.planned.length : 0;
       const deleted = (domain.deletedCount ?? domain.deleted.length) + removedWorktrees;
       if (report.dryRun !== void 0 && report.dryRun !== !!options.dryRun || report.dryRun && (deleted || report.freedBytes) || domain.cacheOnly === true && (!removal || plannedWorktrees || removedWorktrees)) {
         throw new Error("Inconsistent worktree cache report");
       }
-      const evidence = runEvidence(report, host.home(), started, !!options.dryRun, relaySucceeded);
+      const evidence = runEvidence(report, host.home(), started, !!options.dryRun, authorityIntact);
       const blocked = domain.worktrees?.filter((row) => row.owner === "finished" && ["uncommitted-changes", "untracked-files", "unpushed-commits", "not-merged", "hidden-index-flags", "stash"].includes(row.removal ?? "")) ?? [];
       const summary = {
         ...options.source === "completed" && {
@@ -466,14 +484,14 @@ function createWorktreeCacheService(host, script, profile = () => ({})) {
   let inFlight = null;
   async function run(options) {
     const dryRun = !!options.dryRun;
-    const completion = options.source === "completed";
-    const early = typeof host.worktreeOwners === "function" && (completion || options.source === "disk-check" && !dryRun || options.source === "host" && dryRun);
+    const { source } = options;
+    const early = typeof host.worktreeOwners === "function" && (source === "completed" || (source === "disk-check" || source === "daily") && !dryRun || source === "host" && dryRun);
     while (inFlight) {
-      if (inFlight.completion === completion && inFlight.dryRun === dryRun && inFlight.early === early) return inFlight.promise;
+      if (inFlight.source === source && inFlight.dryRun === dryRun) return inFlight.promise;
       await inFlight.promise;
     }
     if (closing) return null;
-    const current = { completion, dryRun, early, promise: prune(options, early) };
+    const current = { source, dryRun, promise: prune({ source, dryRun }, early) };
     inFlight = current;
     try {
       return await current.promise;
