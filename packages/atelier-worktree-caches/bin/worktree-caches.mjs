@@ -1729,6 +1729,7 @@ async function proveRestrictedCache(actions, entry, path, guard, tracked, curren
     const stat = lstatSync(join(entry.path, file))
     return stat.isFile() && stat.size > 0
   })) return false
+  proofState.pycache = actions.pycache
   if (!await proveCache(entry.path, name, guard.entries, tracked, current, guardIntact, proofState)) return false
   actions.proofs.set(guard, { entry, path, sourceIntact: proofState.sourceIntact })
   return true
@@ -2524,7 +2525,6 @@ async function pressurePass({ data, deps, release, repositories, manifest, repor
     const inspect = path => inspectGuard(path, device, canMutate, deps.maxTargetEntries)
     // A peer's activity proof consumes its own slot. Never walk an extra
     // subtree for a group spanning the cap, or replace a rejected slot.
-    const pycache = { count: 0, now: deps.now, deadline: started + WORKTREE_CACHES.runBudgetMs }
     const inspectGroup = state => {
       for (const { path, removed, minIdleMs } of state.items) {
         const idle = minIdleMs ?? WORKTREE_CACHES.pressureIdleMs
@@ -2574,7 +2574,7 @@ async function pressurePass({ data, deps, release, repositories, manifest, repor
           else {
             const selection = { kept: [] }
             const { targets, tracked } = await ignoredTargets(entry, [path], deps, selection)
-            const proofState = { git: deps.git, pycache, restricted: initial.cacheOnly }
+            const proofState = { git: deps.git, restricted: initial.cacheOnly }
             const intact = () => groupEvidenceIntact(entry.group, state) && sameGuard(guard, inspect(path))
             const proven = targets.length && (kind !== 'webpack' || await ignoredPacks(entry, path, guard, deps)) &&
               await proveRestrictedCache(actions, entry, path, guard, tracked, canMutate, intact, proofState)
@@ -2751,7 +2751,11 @@ export async function pruneWorktreeCaches(options, injected = {}) {
     const reason = deps.stopReason?.()
     if (reason && !report.stopped) {
       report.stopped = reason
-      markIncomplete('interrupted')
+      if (reason === 'refresh') {
+        if (!scanCounts.blockers.refresh) markIncomplete('refresh')
+        result.reason = 'inspection-failed'
+        if (result.pressure.mode !== 'off') result.pressure.reason = 'refresh-error'
+      } else markIncomplete('interrupted')
     }
     return !!report.stopped
   }
@@ -2773,6 +2777,7 @@ export async function pruneWorktreeCaches(options, injected = {}) {
   try {
     data = realpathSync(options.data)
     const started = deps.now(); report.at = new Date(started).toISOString()
+    actions.pycache = { count: 0, now: deps.now, deadline: started + WORKTREE_CACHES.runBudgetMs }
     if (!enabled(data)) { report.disabled = true; result.pressure.reason = 'disabled'; return report }
     const pressureEnabled = result.pressure.mode !== 'off' && enabled(data, true)
     if (!pressureEnabled && result.pressure.mode !== 'off') result.pressure = { ...pressureSummary('off'), reason: 'disabled' }
@@ -3071,7 +3076,11 @@ export async function pruneWorktreeCaches(options, injected = {}) {
         if (plan.blocking) { record.blocking = plan.blocking.slice(0, 20); for (const name of plan.blocking) removal.ignoredBlocking[name] = (removal.ignoredBlocking[name] || 0) + 1 }
         if (ownersExpired()) { record.reason = record.removal = 'owners-stale'; result.deferred += remaining(index); break }
         if (!plan.reason) {
-          if (!await admit() || stopped() || !stillUnlocked()) { record.removal = record.reason; continue }
+          if (!await admit() || stopped() || !stillUnlocked()) {
+            if (report.stopped) record.reason = report.stopped === 'refresh' ? 'owners-stale' : 'interrupted'
+            record.removal = record.reason
+            continue
+          }
           if (plan.regenerable.some(name => !regenerableIgnored(entry.path, join(entry.path, name), plan.evidence))) {
             record.reason = record.removal = 'changed-during-check'
             continue
@@ -3178,12 +3187,13 @@ export async function pruneWorktreeCaches(options, injected = {}) {
     if (report.availableBefore === null || report.availableAfter === null || report.error || result.status !== 'pruned' || result.failedCount || removal.failedCount || result.deferred) report.incomplete = true
     try {
       if (!options?.dryRun && data && releaseLock && !report.disabled) writeRetentionReport(data, report, {
+        pending: { ...report, incomplete: true, scan: { ...scanCounts, blockers: { ...scanCounts.blockers, 'report-write': 1 } } },
         latestName: 'worktree-caches-latest.json', domainTag: 'worktree-caches', extra: {
           totalBytes: report.totalBytes, thresholdBytes: report.thresholdBytes,
           attribution: result.attribution, runsStatus: result.runsStatus,
           pressure: result.pressure, merged: removal.merged, scan: scanCounts, incomplete: report.incomplete,
           ...(options.source && { source: options.source }), ...(report.stopped && { stopped: report.stopped }),
-          ...(report.incomplete && result.status === 'pruned' && { failures: { 'worktree-caches': 'scan-incomplete' } })
+          ...(report.incomplete && (result.status === 'pruned' || report.stopped === 'refresh') && { failures: { 'worktree-caches': 'scan-incomplete' } })
         }
       })
     } catch { markIncomplete('report-write'); log('Report write failed') }
@@ -3195,7 +3205,7 @@ export async function pruneWorktreeCaches(options, injected = {}) {
 // V1 has a single EOF-delimited response. Completion V2 consumes a line
 // immediately, then watches for unsolicited input between the two requests.
 function ownerExchange(signal, v2) {
-  let seq = 0, failed = false, active
+  let seq = 0, failed = false, active, firstAccepted = false
   const stdin = process.stdin
   function settle(value) {
     if (!value) failed = true
@@ -3219,6 +3229,7 @@ function ownerExchange(signal, v2) {
       if (!Number.isSafeInteger(manifest?.generatedAt) || manifest.generatedAt < at ||
           manifest.generatedAt > now || now >= deadline || signal.aborted) return fail()
       // The caller also validates the manifest against its prior roots and timestamp.
+      if (v2 && seq === 1) firstAccepted = true
       settle(manifest)
     } catch { fail() }
   }
@@ -3237,6 +3248,9 @@ function ownerExchange(signal, v2) {
   signal.addEventListener('abort', fail)
   stdin.on('data', receive).once('end', end).once('error', fail)
   return {
+    // A completed promise cannot reject a second time. Keep revocation
+    // visible to every mutation boundary even if there is no next request.
+    stopReason: () => firstAccepted && seq === 1 && failed ? 'refresh' : undefined,
     refreshOwners: timeout => new Promise((resolve, reject) => {
       const at = Date.now(), ms = Math.min(timeout, 90_000)
       if (failed || active || signal.aborted || ms <= 0 || seq >= (v2 ? 2 : 1)) {
@@ -3315,7 +3329,7 @@ async function cli() {
       data: data < 0 ? process.env.ATELIER_DATA || join(homedir(), 'Library/Application Support/atelier') : args[data + 1],
       ownersFile: value('--owners-file'), ownersRequest: value('--owners-request'), dryRun, source, completionRefreshV2
     }, {
-      stopReason: watch.stopReason,
+      stopReason: () => watch.stopReason() ?? exchange?.stopReason(),
       scan: () => scanProcesses((cmd, args, options) => execute(cmd, args, { ...options, signal: watch.signal })),
       git: (args, cwd, options) => git(args, cwd, args[0] === 'worktree' && args[1] === 'remove' ? options : { ...options, signal: watch.signal }),
       refreshOwners: exchange?.refreshOwners
@@ -3397,7 +3411,8 @@ function proveCache(root, name, entries, tracked, current, guardIntact, proofSta
     return buffer
   }
   function read(path, limit = 16 * MiB) {
-    const expected = webpack || basename(name) === '__pycache__' ? lstatSync(path, { bigint: true }) : null
+    const expected = name === '.venv' ? entries.get(relative(target, path))
+      : webpack || basename(name) === '__pycache__' ? lstatSync(path, { bigint: true }) : null
     return withFile(path, expected, (fd, size) => {
       requireProof(size <= limit && size <= remaining)
       const value = fill(fd, Buffer.alloc(size), 0)
@@ -3477,8 +3492,10 @@ function proveCache(root, name, entries, tracked, current, guardIntact, proofSta
       requireProof(locked)
     }
     if (name === 'node_modules') proveNpm(proof)
-    else if (name === '.venv') proveUv(proof)
-    else if (name === '.mypy_cache') proveMypy(proof)
+    else if (name === '.venv') {
+      proveUv(proof)
+      if (known.size !== entries.size) return provePycache(proof, proofState, current, true).catch(rejectPack)
+    } else if (name === '.mypy_cache') proveMypy(proof)
     else if (webpack) {
       requireProof(nextProject(project, development))
       if (development) return proveDevelopmentPacks({ entries, open, current: stillCurrent, requireProof, budget: remaining })
@@ -3501,8 +3518,8 @@ function proveCache(root, name, entries, tracked, current, guardIntact, proofSta
 }
 
 
-// Compare entire files generated from clean Git sources. Never unmarshal a cache,
-// import a project module, or pass a project-controlled path to an interpreter.
+// Compare entire files regenerated from clean Git sources or verified wheel files.
+// Never unmarshal a cache, import a project module, or execute its source.
 export function pycacheQuery() {
   return ['-I', '-S', '-B', '-c', `
 import base64, importlib.util, json, sys
@@ -3531,45 +3548,63 @@ except (SyntaxError, ValueError, TypeError, OverflowError):
 `]
 }
 
-async function provePycache(proof, state, current) {
-  const { root, target, entries, tracked, accept, read, content, requireProof } = proof
+async function provePycache(proof, state, current, virtualenv = false) {
+  const { root, target, entries, tracked, known, accept, read, content, requireProof } = proof
   const budget = state.pycache
   requireProof(entries.size > 1 && budget && budget.count < WORKTREE_CACHES.maxPressureTargets && current())
   const index = new Map()
-  for (const line of nulFields(await state.git(['ls-files', '--stage', '-z'], root))) {
-    const match = /^100(?:644|755) ([a-f0-9]{40}|[a-f0-9]{64}) 0\t(.+)$/s.exec(line)
-    if (match) index.set(match[2], match[1])
+  if (!virtualenv) {
+    for (const line of nulFields(await state.git(['ls-files', '--stage', '-z'], root))) {
+      const match = /^100(?:644|755) ([a-f0-9]{40}|[a-f0-9]{64}) 0\t(.+)$/s.exec(line)
+      if (match) index.set(match[2], match[1])
+    }
   }
   const rows = [], sources = new Map()
   let available = 16 * MiB - 2
   const stamp = stat => [stat.dev, stat.ino, stat.mode, stat.nlink, stat.size, stat.mtimeNs, stat.ctimeNs].join(':')
   for (const key of entries.keys()) {
-    if (!key) continue
-    const match = /^([^/]+)\.(cpython-3\d+)(?:\.opt-([12]))?\.pyc$/.exec(key)
-    requireProof(match && current() && accept(key).nlink === 1n)
-    const source = join(dirname(target), match[1] + '.py')
-    const file = relative(root, source), oid = index.get(file)
-    requireProof(oid && tracked.has(file) && realpathSync(source) === source)
-    const stat = lstatSync(source, { bigint: true })
-    requireProof(stat.isFile() && stat.nlink === 1n && stat.dev === entries.get('').dev && stat.mtimeNs >= 0n)
-    const bytes = read(source, available)
-    requireProof(gitBlobId(bytes, oid.length) === oid)
+    if (known.has(key) || (virtualenv && !key.endsWith('.pyc'))) continue
+    const cache = dirname(join(target, key))
+    const match = /^([^/]+)\.(cpython-3\d+)(?:\.opt-([12]))?\.pyc$/.exec(basename(key))
+    requireProof((virtualenv ? basename(cache) === '__pycache__' : cache === target) &&
+      match && current() && accept(key).nlink === 1n)
+    const source = join(dirname(cache), match[1] + '.py')
+    const file = relative(root, source)
+    let stat, bytes
+    if (virtualenv) {
+      // The guard covers both files here. Only use sources authenticated by
+      // proveUv, never other loose files found alongside the bytecode.
+      const name = relative(target, source)
+      stat = entries.get(name)
+      requireProof(known.has(name) && stat?.type === 'file' && stat.nlink === 1n)
+      bytes = content(name, available)
+    } else {
+      const oid = index.get(file)
+      requireProof(oid && tracked.has(file) && realpathSync(source) === source)
+      stat = lstatSync(source, { bigint: true })
+      requireProof(stat.isFile() && stat.nlink === 1n && stat.dev === entries.get('').dev && stat.mtimeNs >= 0n)
+      bytes = read(source, available)
+      requireProof(gitBlobId(bytes, oid.length) === oid)
+      sources.set(join(target, key), { source, expected: stamp(stat) })
+    }
     const row = JSON.stringify([match[2], Number(match[3] || 0), source, file, Number(stat.mtimeNs / 1000000000n),
       bytes.toString('base64'), content(key, available).toString('base64')])
     available -= Buffer.byteLength(row) + (rows.length ? 1 : 0)
     requireProof(available >= 0)
     rows.push(row)
-    sources.set(join(target, key), { source, expected: stamp(stat) })
   }
-  const same = ({ source, expected }) => stamp(lstatSync(source, { bigint: true })) === expected
-  state.sourceIntact = path => {
-    try {
-      if (path) return same(sources.get(path))
-      for (const item of sources.values()) if (!same(item)) return false
-      return true
-    } catch { return false }
+  requireProof(rows.length && known.size === entries.size)
+  if (!virtualenv) {
+    const same = ({ source, expected }) => stamp(lstatSync(source, { bigint: true })) === expected
+    state.sourceIntact = path => {
+      try {
+        if (path) return same(sources.get(path))
+        for (const item of sources.values()) if (!same(item)) return false
+        return true
+      } catch { return false }
+    }
   }
-  requireProof(current() && state.sourceIntact())
+  requireProof(current() && state.sourceIntact?.() !== false)
   state.detail = 'verifier-unavailable'
   const deadline = performance.now() + 5000
   const run = (tool, args, input) => {
@@ -3587,7 +3622,7 @@ async function provePycache(proof, state, current) {
     budget.count++
     const result = run('/usr/bin/python3', pycacheQuery(), '[' + rows.join(',') + ']')
     if (result === 'mismatch') state.detail = 'source-mismatch'
-    return result === 'match' && current() && state.sourceIntact()
+    return result === 'match' && current() && state.sourceIntact?.() !== false
   } catch (error) {
     if (error?.code === 'EPERM' || error?.code === 'EACCES') state.detail = 'access-denied'
     return false
@@ -3701,7 +3736,7 @@ const uvBootstrap = [
   ['_virtualenv.py', 'cfb3db86aaa53bb62b5ff764970bec2d71c9228590a0ebec57f6ec926cc0bf1a']
 ]
 
-function proveUv({ target, entries, known, project, accept, content, text, requireProof }) {
+function proveUv({ target, entries, project, accept, content, text, requireProof }) {
   const pyproject = project('pyproject.toml')
   const lock = project('uv.lock')
   requireProof(/^version = \d+$/m.test(lock))
@@ -3774,13 +3809,6 @@ function proveUv({ target, entries, known, project, accept, content, text, requi
     distributions++
   }
   requireProof(distributions)
-  for (const key of entries.keys()) {
-    if (!key.endsWith('.pyc') || known.has(key)) continue
-    const source = key.replace(/\/__pycache__\/(.+)\.cpython-\d+(?:\.opt-\d+)?\.pyc$/, '/$1.py')
-    requireProof(source !== key && known.has(source))
-    const bytes = content(key)
-    requireProof(bytes.length > 16 && bytes[2] === 13 && bytes[3] === 10)
-  }
 }
 
 // Read npm package archives in memory. A verified archive supplies the exact file

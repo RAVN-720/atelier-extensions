@@ -253,17 +253,38 @@ export function removeEntry(path, unlink = unlinkSync, guard) {
 }
 
 /** `extra` adds mechanism-specific fields (such as archive locations) to the history line. */
-export function writeRetentionReport(data, report, { latestName = 'latest.json', domainTag, extra = {} } = {}) {
+export function writeRetentionReport(data, report, { latestName = 'latest.json', domainTag, extra = {}, pending } = {}) {
   if (!/^[a-z0-9-]+\.json$/.test(latestName)) throw new Error('Invalid report filename')
   const root = join(data, 'artifact-retention')
   if (lexicalExists(root) && !lstatSync(root).isDirectory()) throw new Error('Report directory is not a directory')
   mkdirSync(root, { recursive: true, mode: 0o700 })
-  const temp = join(root, `latest-${randomUUID()}.tmp`)
-  writeFileSync(temp, JSON.stringify(report, null, 2), { mode: 0o600, flag: 'wx' })
-  renameSync(temp, join(root, latestName))
-  const history = join(root, 'history.jsonl')
-  if (lexicalExists(history)) { if (!lstatSync(history).isFile()) throw new Error('History is not a regular file'); if (lstatSync(history).size > 2 * 1024 ** 2) renameSync(history, join(root, 'history.1.jsonl')) }
-  appendFileSync(history, JSON.stringify({ ...(domainTag ? { domain: domainTag, deletedCount: Object.values(report.domains).reduce((sum, result) => sum + (result.deletedCount ?? result.deleted.length), 0) } : {}), at: report.at, freedBytes: report.freedBytes, availableBefore: report.availableBefore, availableAfter: report.availableAfter, deleted: Object.fromEntries(Object.entries(report.domains).map(([domain, result]) => [domain, result.deleted.slice(0, domainTag ? 200 : undefined).map(entry => entry.name)])), skipped: Object.fromEntries(Object.entries(report.domains).filter(([, result]) => result.reason && result.status !== 'failed').map(([domain, result]) => [domain, result.reason])), failures: Object.fromEntries(Object.entries(report.domains).filter(([, result]) => result.status === 'failed').map(([domain, result]) => [domain, result.reason ?? 'unknown'])), ...extra }) + '\n', { mode: 0o600 })
+  const latest = join(root, latestName)
+  const stage = value => {
+    const temp = join(root, `latest-${randomUUID()}.tmp`)
+    try {
+      writeFileSync(temp, JSON.stringify(value, null, 2), { mode: 0o600, flag: 'wx' })
+      return temp
+    } catch (error) {
+      if (error.code !== 'EEXIST') discard(temp)
+      throw error
+    }
+  }
+  const discard = path => { try { unlinkSync(path) } catch {} }
+  // Keep a conservative receipt on disk even if the history append runs
+  // out of space. Stage the final version before committing the history.
+  const receipt = stage(pending ?? report)
+  try { renameSync(receipt, latest) }
+  catch (error) { discard(receipt); throw error }
+  const final = pending && stage(report)
+  try {
+    const history = join(root, 'history.jsonl')
+    if (lexicalExists(history)) { if (!lstatSync(history).isFile()) throw new Error('History is not a regular file'); if (lstatSync(history).size > 2 * 1024 ** 2) renameSync(history, join(root, 'history.1.jsonl')) }
+    appendFileSync(history, JSON.stringify({ ...(domainTag ? { domain: domainTag, deletedCount: Object.values(report.domains).reduce((sum, result) => sum + (result.deletedCount ?? result.deleted.length), 0) } : {}), at: report.at, freedBytes: report.freedBytes, availableBefore: report.availableBefore, availableAfter: report.availableAfter, deleted: Object.fromEntries(Object.entries(report.domains).map(([domain, result]) => [domain, result.deleted.slice(0, domainTag ? 200 : undefined).map(entry => entry.name)])), skipped: Object.fromEntries(Object.entries(report.domains).filter(([, result]) => result.reason && result.status !== 'failed').map(([domain, result]) => [domain, result.reason])), failures: Object.fromEntries(Object.entries(report.domains).filter(([, result]) => result.status === 'failed').map(([domain, result]) => [domain, result.reason ?? 'unknown'])), ...extra }) + '\n', { mode: 0o600 })
+    if (final) renameSync(final, latest)
+  } catch (error) {
+    if (final) discard(final)
+    throw error
+  }
 }
 
 const gb = bytes => bytes === null ? 'unknown' : `${((bytes || 0) / 1024 ** 3).toFixed(2)} GB`

@@ -2025,7 +2025,9 @@ function localFixture(path, name, sqlite = false, dependency = 'orchard', extra 
     run('uv', 'lock', '--python', '3.12')
     rebuild = () => {
       run('uv', 'sync', '--frozen', '--python', '3.12')
-      expect(run('.venv/bin/python', '-c', 'import proof_fixture; print(proof_fixture.answer)').trim()).toBe('42')
+      // The offline wheel uses Python 3.12. Generate bytecode explicitly in
+      // its test with the system verifier's interpreter after aging sources.
+      expect(run('.venv/bin/python', '-B', '-c', 'import proof_fixture; print(proof_fixture.answer)').trim()).toBe('42')
     }
   } else {
     file(join(path, 'pyproject.toml'), pythonFixture + '[tool.mypy]\nstrict = true\n')
@@ -2194,6 +2196,40 @@ it.each([
   }
   expect(status()).toBe('')
 }, 60000)
+
+it.each([
+  ['pressure', false], ['pressure', true], ['cache-only', false], ['cache-only', true]
+])('checks unlisted wheel bytecode in %s preview and apply (last byte changed=%s)', async (mode, edited) => {
+  const { path, realRepo } = pressureTree('wheel-bytecode')
+  localFixture(path, '.venv')
+  const cache = join(path, '.venv'), pkg = join(cache, 'lib/python3.12/site-packages/proof_fixture')
+  const run = mode === 'pressure' ? pressureRun : dryRun => runReal({ dryRun })
+  if (mode === 'cache-only') {
+    developmentPolicy()
+    owners.owned[0].finishedAt = NOW - 30 * HOUR
+  }
+  age(path)
+  const release = compileBytecode([join(pkg, '__init__.py')])
+  try {
+    const dir = join(pkg, '__pycache__')
+    const bytecode = join(dir, readdirSync(dir)[0])
+    const data = readFileSync(bytecode)
+    if (edited) {
+      data[data.length - 1] ^= 1
+      file(bytecode, data)
+    }
+    age(path); age(realRepo)
+    expect(domain(await run(true)).planned).toEqual(edited ? [] : [cache])
+    expect(readFileSync(bytecode)).toEqual(data)
+    const report = await run(false)
+    expect(deleted(report)).toEqual(edited ? [] : [cache])
+    expect(existsSync(cache)).toBe(edited)
+    if (edited) {
+      expect(readFileSync(bytecode)).toEqual(data)
+      if (mode === 'pressure') expect(domain(report).kept).toContainEqual(expect.objectContaining({ name: cache, detail: 'source-mismatch' }))
+    }
+  } finally { release() }
+}, 30000)
 
 it.each(['.ENV.local', '.ssh/config', '.npmrc', 'id_rsa', 'id_ed25519', '.git/config'])(
   'keeps a recorded credential or repository path %s even in a verified wheel', async name => {
@@ -4680,6 +4716,14 @@ function pythonCaches(modules) {
   sh(path, 'add', '.')
   sh(path, 'commit', '-qm', 'Python modules')
   age(path)
+  const release = compileBytecode(files)
+  age(path)
+  age(realRepo)
+  const caches = files.map(fileName => join(dirname(fileName), '__pycache__'))
+  return { path, files, caches, release }
+}
+
+function compileBytecode(files) {
   if (process.platform === 'darwin') {
     const tools = offlineTool('/usr/bin/xcode-select', ['-p'], { encoding: 'utf8' }).trim()
     expect(existsSync(join(tools, 'usr/bin/python3'))).toBe(true)
@@ -4691,12 +4735,9 @@ for i, filename in enumerate(sys.argv[1:]):
     py_compile.compile(filename, doraise=True, optimize=i % 3, invalidation_mode=mode)
 `
   offlineTool('/usr/bin/python3', ['-I', '-S', '-B', '-c', build, ...files])
-  age(path)
-  age(realRepo)
-  const caches = files.map(fileName => join(dirname(fileName), '__pycache__'))
   const releasePython = registerCommand('/usr/bin/python3', pycacheQuery())
   const releaseTools = registerCommand('/usr/bin/xcode-select', ['-p'])
-  return { path, files, caches, release: () => { releaseTools(); releasePython() } }
+  return () => { releaseTools(); releasePython() }
 }
 
 it('rotates root and nested Python caches across scans and verifies timestamp and hash bytecode before unlink', async () => {

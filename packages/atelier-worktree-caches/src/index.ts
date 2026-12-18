@@ -53,7 +53,7 @@ interface ChildReport {
   availableAfter: number | null
   disabled?: boolean
   incomplete?: boolean
-  stopped?: 'signal' | 'deadline' | 'orphaned'
+  stopped?: 'signal' | 'deadline' | 'orphaned' | 'refresh'
   error?: string
   // Reports from scripts older than whole-worktree removal have no removal domain.
   domains: { 'worktree-caches': ChildDomain; 'worktree-removal'?: ChildDomain }
@@ -304,7 +304,7 @@ export function createWorktreeCacheService(host: WorktreeCacheHost, script: stri
       const domain = report.domains?.['worktree-caches'], removal = report.domains?.['worktree-removal']
       if (!Number.isFinite(report.freedBytes) || report.freedBytes < 0 || !validDomain(domain)
         || (report.scan !== undefined && !validScan(report.scan))
-        || (report.stopped !== undefined && !['signal', 'deadline', 'orphaned'].includes(report.stopped))
+        || (report.stopped !== undefined && !['signal', 'deadline', 'orphaned', 'refresh'].includes(report.stopped))
         || (report.incomplete !== undefined && typeof report.incomplete !== 'boolean')
         || (domain.pressure !== undefined && !validPressure(domain.pressure, domain, report.freedBytes, !!options.dryRun, early))
         || (removal !== undefined && !validDomain(removal))

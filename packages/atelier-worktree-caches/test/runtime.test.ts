@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { PassThrough } from 'node:stream'
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { writeRetentionReport } from '../bin/retention-primitives.mjs'
 import { acquireCleanupLock } from '../bin/worktree-lock.mjs'
@@ -693,8 +693,26 @@ it.each(['one', 'two', 'order', 'duplicate', 'interleaved', 'timeout', '429', 's
     expect(vi.getTimerCount()).toBe(0)
   })
 
-it.each(['split', 'v1', 'short', 'duplicate', 'order', 'invalid-utf8', 'eof', 'orphan'])(
+it.each(['split', 'v1', 'short', 'duplicate', 'order', 'invalid-utf8', 'eof', 'orphan', 'single', 'late-duplicate', 'late-eof'])(
   'handles %s on the shipped completion child without reusing authority', async scenario => {
+    const apply = ['single', 'late-duplicate', 'late-eof'].includes(scenario)
+    const tree = join(realpathSync(host.home), 'atelier-worktrees', 'fixture')
+    const preload = join(directory, 'receipt.cjs')
+    if (apply) {
+      const repo = host.repo!, origin = join(directory, 'origin.git')
+      const git = (...args: string[]) => execFileSync('git', ['-C', repo, ...args])
+      git('init', '-q', '--bare', '-b', 'main', origin)
+      git('init', '-q', '-b', 'main')
+      writeFileSync(join(repo, 'source.py'), 'x = 1\n')
+      git('add', '.')
+      git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'base')
+      git('remote', 'add', 'origin', origin)
+      git('push', '-q', 'origin', 'main')
+      git('worktree', 'add', '-q', '-b', 'fixture', tree)
+      task('finished', 'done', { worktreePath: tree })
+      // Acknowledge the first data event so the two replies cannot coalesce.
+      writeFileSync(preload, `process.stdin.once('data', () => setImmediate(() => process.stdout.write('received\\n')))`)
+    }
     const owners = buildWorktreeOwnersManifest(Date.now() - 100)
     const file = join(retentionDir(), 'manifest.json')
     writePrivateJson(file, owners)
@@ -703,17 +721,23 @@ it.each(['split', 'v1', 'short', 'duplicate', 'order', 'invalid-utf8', 'eof', 'o
     const release = isolation.registerCommand('/usr/sbin/lsof', ['-nP', '-Fpn'])
     try {
       const legacy = scenario === 'v1'
-      const child = spawn(process.execPath, [script, '--owners-file', file, '--data', host.data, '--json',
+      const child = spawn(process.execPath, [...(apply ? ['--require', preload] : []), script, '--owners-file', file, '--data', host.data, '--json',
         '--source', 'completed', '--pressure-check', '--parent-pid', String(scenario === 'orphan' ? 99999999 : process.pid),
-        '--dry-run', ...(legacy ? [] : ['--completion-refresh-v2'])], { timeout: 10_000 })
-      let output = '', replies = 0
+        ...(apply ? [] : ['--dry-run']), ...(legacy ? [] : ['--completion-refresh-v2'])], { timeout: 10_000 })
+      let output = '', replies = 0, first = '', received = false
       child.stdout.on('data', data => {
         output += data
+        if (apply && !received && output.includes('received\n')) {
+          received = true
+          if (scenario === 'late-duplicate') child.stdin.write(first)
+          if (scenario === 'late-eof') child.stdin.end()
+        }
         if (replies || !output.startsWith(legacy ? control : 'ATELIER_REFRESH_OWNERS_V2 1\n')) return
         replies++
         const manifest = { ...owners, generatedAt: Date.now() }
         const line = JSON.stringify({ seq: scenario === 'order' ? 2 : 1, manifest }) + '\n'
-        if (legacy) child.stdin.end(JSON.stringify(manifest) + '\n')
+        if (apply) child.stdin.write(first = line)
+        else if (legacy) child.stdin.end(JSON.stringify(manifest) + '\n')
         else if (scenario === 'split') {
           child.stdin.write(line.slice(0, 3))
           setImmediate(() => child.stdin.write(line.slice(3)))
@@ -725,6 +749,22 @@ it.each(['split', 'v1', 'short', 'duplicate', 'order', 'invalid-utf8', 'eof', 'o
       })
       expect((await once(child, 'close'))[0]).toBe(0)
       const result = JSON.parse(output.trim().split('\n').at(-1)!)
+      if (apply) {
+        expect(received).toBe(true)
+        expect(output).not.toContain('ATELIER_REFRESH_OWNERS_V2 2')
+        const removed = scenario === 'single'
+        expect(result.domains['worktree-removal'].deleted.map((row: { name: string }) => row.name),
+          JSON.stringify(result)).toEqual(removed ? [tree] : [])
+        expect(existsSync(join(tree, 'source.py'))).toBe(!removed)
+        expect(result.incomplete).toBe(!removed)
+        if (!removed) {
+          expect(result).toMatchObject({ stopped: 'refresh', freedBytes: 0, scan: { blockers: { refresh: 1 } } })
+          expect(JSON.parse(readFileSync(join(retentionDir(), 'history.jsonl'), 'utf8'))).toMatchObject({
+            at: result.at, incomplete: true, failures: incompleteFailures, freedBytes: 0, scan: result.scan
+          })
+        }
+        return
+      }
       expect(replies).toBe(scenario === 'orphan' ? 0 : 1)
       expect(result).toMatchObject({ freedBytes: 0, domains: { 'worktree-caches': { deleted: [] } } })
       if (scenario === 'orphan') expect(result.stopped).toBe('orphaned')
@@ -841,7 +881,6 @@ it.each([
   const reads = completed ? 3 : 2
   const require = createRequire(import.meta.url)
   const { activate } = require('../index.cjs')
-  const { execFileSync } = require('node:child_process')
   const isolation = require(join(process.env.ATELIER_CORE_ROOT!, 'scripts/test-isolation-preload.cjs'))
   const release = isolation.registerCommand('/usr/sbin/lsof', ['-nP', '-Fpn'])
   const repo = join(realpathSync(host.home), 'project'), tree = join(repo, '.worktrees', 'job')
@@ -892,9 +931,10 @@ it.each([
       if (path === marker()) atMarker.push(existsSync(latest) && existsSync(history))
       writePrivateJson(path, value)
     }
-    activate({ features: { register(_: string, implementation: { createService: Function }) {
+    const startService = () => activate({ features: { register(_: string, implementation: { createService: Function }) {
       service = implementation.createService({ ...dependencies, worktreeOwners, db, writePrivateJson: write })
     } } })
+    startService()
     const unlock = acquireCleanupLock(host.data)
     try {
       await expect(service.run({ source: 'disk-check' })).resolves.toMatchObject({ skipped: { 'worktree-caches': 'cleanup-busy' } })
@@ -979,12 +1019,15 @@ it.each([
     expect(applied?.freedBytes).toBe(published.freedBytes)
     const lastHistory = () => JSON.parse(readFileSync(history, 'utf8').trim().split('\n').at(-1)!)
     if (blocked) {
-      // Latest was replaced, but the append failed after a successful deletion.
+      expect(published).toMatchObject({ incomplete: true, scan: { blockers: { 'report-write': 1 } },
+        domains: { 'worktree-caches': { deleted: [{ name: cache, bytes: published.freedBytes }] } } })
       expect(applied).toMatchObject({ failures: incompleteFailures, reportPath: null })
       expect(atMarker).toEqual([])
       expect(existsSync(marker())).toBe(false)
       rmSync(history, { recursive: true })
       renameSync(history + '.saved', history)
+      await service.stopChildren()
+      startService()
     } else {
       expect(applied).not.toHaveProperty('failures')
       expect(atMarker).toEqual(completed ? [] : [true])
@@ -996,7 +1039,8 @@ it.each([
     const retry = await service.run({ source })
     expect(retry).toMatchObject({ deleted: 0, freedBytes: 0, reportPath: latest })
     expect(retry).not.toHaveProperty('failures')
-    expect(lastHistory()).toMatchObject({ incomplete: false, failures: {}, scan: { queued: 0 } })
+    expect(lastHistory()).toMatchObject({ incomplete: false, failures: {}, scan: { queued: 0 }, freedBytes: 0, deletedCount: 0 })
+    expect(JSON.parse(readFileSync(latest, 'utf8'))).toMatchObject({ at: lastHistory().at, incomplete: false, freedBytes: 0 })
     expect(atMarker).toEqual(completed ? [] : blocked ? [true] : [true, true])
     for (const file of [latest, history, ...(completed ? [] : [marker()])]) expect(statSync(file).mode & 0o777).toBe(0o600)
     expect(worktreeOwners).toHaveBeenCalledTimes(reads - 1)
