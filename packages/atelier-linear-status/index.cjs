@@ -112,6 +112,7 @@ function commentUrl(url, id) {
   if (!url.includes('#') || url.endsWith('#comment-' + id) || /#comment-[a-z0-9_-]{1,32}$/i.test(url)) return url
 }
 
+const overlapStart = at => Math.max(0, at - 86400000)
 const validTime = at => Number.isSafeInteger(at) && at >= 0 && Number.isFinite(new Date(at).getTime())
 const validPosition = p => validTime(p?.at) && typeof p.id === 'string' && (uuid.test(p.id) || p.id === '')
 const later = (a, b) => a.at > b.at || (a.at === b.at && a.id > b.id)
@@ -126,7 +127,7 @@ function parseCursor(value) {
       (cursor.resume !== undefined && !validPosition(cursor.resume))) throw Error('Invalid Linear cursor')
   // Empty ID sets the caller's explicit start. Upgrade a legacy high-water
   // cursor with one day of overlap, including lower IDs at the same instant.
-  cursor.from ??= cursor.id ? Math.max(0, cursor.at - 86400000) : cursor.at
+  cursor.from ??= cursor.id ? overlapStart(cursor.at) : cursor.at
   cursor.seen ??= cursor.id ? [cursor.id] : []
   return cursor
 }
@@ -141,7 +142,7 @@ function commentsBatch({ nodes, pageInfo }, viewerId, root, cursor) {
   if (!comments.length && !cursor) return { events, cursor: null }
   // Keep a fixed lower bound. The largest timestamp is diagnostic, never
   // proof that all earlier replies are already visible.
-  const from = cursor?.from ?? (nodes.length === 100 ? comments[0].at : 0)
+  const from = cursor?.from ?? (nodes.length === 100 ? overlapStart(comments[0].at) : 0)
   const next = { at: cursor?.at ?? from, id: cursor?.id ?? '', from }
   const seen = new Set(cursor?.seen)
   for (const { id, at, user, botActor, body, url } of comments) {

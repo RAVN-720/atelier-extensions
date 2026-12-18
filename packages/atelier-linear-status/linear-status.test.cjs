@@ -263,6 +263,38 @@ test('a legacy cursor rechecks earlier and tied comments while skipping the reco
   assert.deepEqual(await watch.read({ ...input, cursor: batch.cursor }), { events: [], cursor: batch.cursor })
 })
 
+test('a delayed reply predating all 100 bots on the initial page is read once', async t => {
+  const bots = Array.from({ length: 100 }, (_, i) => comment(i, { user: null, createdAt: '2026-12-16T01:11:00.000Z' }))
+  const { watch } = watchFixture(t, (_url, init) => {
+    const { variables } = JSON.parse(init.body)
+    if (variables.first) return watchPage(bots)
+    const nodes = [comment(101), ...bots].filter(n => n.createdAt >= variables.filter.createdAt.gte)
+    return watchPage(nodes.slice(0, 100))
+  })
+  const first = await watch.read(watchInput)
+  assert.deepEqual(first.events, [])
+  const next = await watch.read({ ...watchInput, cursor: first.cursor })
+  assert.deepEqual(next.events.map(item => item.id), [uuid(101)])
+  const replay = await watch.read({ ...watchInput, cursor: next.cursor })
+  assert.deepEqual(replay.events, [])
+})
+
+test('the cursor fits the host limit with a full ID cache, page token and partial batch', async t => {
+  const input = { ...watchInput, cursor: JSON.stringify({ at: Date.parse(createdAt), id: '' }) }
+  const { watch } = watchFixture(t, (_url, init) => {
+    const { variables } = JSON.parse(init.body)
+    if (variables.before) return watchPage(Array.from({ length: 100 }, (_, i) => comment(i + 100, { body: '好'.repeat(4000) })))
+    return watchPage(Array.from({ length: 100 }, (_, i) => comment(i)), null,
+      { hasPreviousPage: true, startCursor: 'x'.repeat(598) })
+  })
+  const first = await watch.read(input)
+  const next = await watch.read({ ...input, cursor: first.cursor })
+  assert.ok(next.events.length > 0 && next.events.length < 100)
+  assert.ok(next.cursor.length <= 2048)
+  const following = await watch.read({ ...input, cursor: next.cursor })
+  assert.equal(following.events[0].id, uuid(100 + next.events.length))
+})
+
 test('a full page of bots cannot strand a later reply or prevent a subsequent rescan', async t => {
   const input = { ...watchInput, cursor: JSON.stringify({ at: Date.parse(createdAt), id: '' }) }
   const bots = Array.from({ length: 100 }, (_, i) => comment(i, { user: null }))

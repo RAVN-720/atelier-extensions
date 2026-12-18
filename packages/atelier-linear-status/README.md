@@ -20,7 +20,9 @@ precedence. A host without the scoped watch credential hook denies access.
 
 Each poll checks issue access and reads up to 100 comments in one GraphQL
 request with a ten-second timeout. A null cursor starts with the latest
-100. To begin at a specific time, pass a JSON string such as
+100. If that first page is full, the next scan includes the previous
+day of comments to catch delayed replies. To start at a specific time
+and exclude earlier comments, pass a JSON string such as
 `{"at":1797368400000,"id":""}` with UTC milliseconds and an empty ID.
 The watch revisits the same time range to catch replies that appear late,
 including replies with identical timestamps. Busy threads take several
