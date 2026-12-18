@@ -414,7 +414,12 @@ function createWorktreeCacheService(host, script, profile = () => ({})) {
         throw new Error("Inconsistent worktree cache report");
       }
       const evidence = runEvidence(report, host.home(), started, !!options.dryRun, relaySucceeded);
+      const blocked = domain.worktrees?.filter((row) => row.owner === "finished" && ["uncommitted-changes", "untracked-files", "unpushed-commits", "not-merged", "hidden-index-flags", "stash"].includes(row.removal ?? "")) ?? [];
       const summary = {
+        ...options.source === "completed" && {
+          blockedWorktrees: blocked.length,
+          blockedTaskIds: [...new Set(blocked.flatMap((row) => row.taskIds))].slice(0, 20)
+        },
         freedBytes: report.freedBytes,
         deleted,
         skipped: domain.status === "skipped" ? { "worktree-caches": domain.reason ?? "unknown" } : {},
@@ -428,7 +433,7 @@ function createWorktreeCacheService(host, script, profile = () => ({})) {
         removedWorktrees,
         plannedWorktrees
       };
-      if (!options.dryRun && !report.disabled && !incomplete) {
+      if (options.source !== "completed" && !options.dryRun && !report.disabled && !incomplete) {
         try {
           host.writePrivateJson(markerPath(), {
             at: Date.now(),
@@ -442,7 +447,7 @@ function createWorktreeCacheService(host, script, profile = () => ({})) {
       }
       const scan = causes.map(([code, n]) => `${code}=${n}`).join(",") || (!relaySucceeded ? "refresh=1" : incomplete ? "incomplete" : "complete");
       const p = domain.pressure;
-      const source = ["daily", "host", "disk-check"].includes(options.source) ? options.source : "-";
+      const source = ["daily", "host", "disk-check", "completed"].includes(options.source) ? options.source : "-";
       console.info(`[worktree-caches] source=${source} freed=${(summary.freedBytes / 1e9).toFixed(2)}GB deleted=${summary.deleted} worktrees=${removedWorktrees} skipped=${logReason(domain.reason)} scan=${scan} stopped=${report.stopped ?? "-"} queued=${report.scan?.queued ?? "-"} pressure=${logReason(p?.reason)} considered=${p?.considered ?? "-"} planned=${p?.planned ?? "-"} available ${summary.availableBefore ?? "unknown"} \u2192 ${summary.availableAfter ?? "unknown"} ${evidence}`);
       return summary;
     } catch {
@@ -461,13 +466,14 @@ function createWorktreeCacheService(host, script, profile = () => ({})) {
   let inFlight = null;
   async function run(options) {
     const dryRun = !!options.dryRun;
-    const early = typeof host.worktreeOwners === "function" && (options.source === "disk-check" && !dryRun || options.source === "host" && dryRun);
+    const completion = options.source === "completed";
+    const early = typeof host.worktreeOwners === "function" && (completion || options.source === "disk-check" && !dryRun || options.source === "host" && dryRun);
     while (inFlight) {
-      if (inFlight.dryRun === dryRun && inFlight.early === early) return inFlight.promise;
+      if (inFlight.completion === completion && inFlight.dryRun === dryRun && inFlight.early === early) return inFlight.promise;
       await inFlight.promise;
     }
     if (closing) return null;
-    const current = { dryRun, early, promise: prune(options, early) };
+    const current = { completion, dryRun, early, promise: prune(options, early) };
     inFlight = current;
     try {
       return await current.promise;
@@ -475,7 +481,7 @@ function createWorktreeCacheService(host, script, profile = () => ({})) {
       if (inFlight === current) inFlight = null;
     }
   }
-  return { marker: markerPath, run, stopChildren };
+  return { supportsCompletion: true, marker: markerPath, run, stopChildren };
 }
 function activate(context) {
   const stops = /* @__PURE__ */ new Set();

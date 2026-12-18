@@ -1217,7 +1217,21 @@ function walkWorktree(entry, limits = {}) {
   }
   unlockedAdmin(entry)
   // These metadata paths are expressly resolved for activity, never deletion.
-  for (const name of ['HEAD', 'index', 'logs/HEAD']) if (lexicalExists(join(admin, name))) observe(lstatSync(join(admin, name)))
+  for (const name of ['HEAD', 'index']) if (lexicalExists(join(admin, name))) observe(lstatSync(join(admin, name)))
+  // Git maintenance can rewrite every reflog at once without moving HEAD.
+  const log = join(admin, 'logs/HEAD')
+  if (lexicalExists(log)) {
+    const stat = lstatSync(log)
+    if (!regularFile(stat) || stat.size > 1024 * 1024) observe(stat)
+    else if (stat.size) {
+      const lines = readFileSync(log, 'utf8').trimEnd().split('\n')
+      for (const line of lines) {
+        const event = /^[0-9a-f]{40,64} [0-9a-f]{40,64} .*? <[^>]*> (\d+) [+-]\d{4}(?:\t|$)/.exec(line)
+        if (!event || !Number.isSafeInteger(Number(event[1]) * 1000)) { observe(stat); break }
+        activityAt = Math.max(activityAt, Number(event[1]) * 1000)
+      }
+    }
+  }
   return { targets, fileTargets, activityAt, nested, admin }
 }
 
@@ -1347,6 +1361,9 @@ function advertisement(output, remote, heads) {
 
 function repositoryState(common, cwd, deps, cache, removal, early = false, current = () => true) {
   if (!cache.has(common)) cache.set(common, (async () => {
+    // gitdir-scoped credentials may only be available in the stable
+    // checkout. Its common Git directory must match the linked checkout.
+    if (deps.stableCheckout && join(deps.stableCheckout, '.git') === common) cwd = deps.stableCheckout
     const heads = new Map(), timeout = WORKTREE_CACHES.fetchTimeoutMs
     let live
     try {
@@ -1363,7 +1380,7 @@ function repositoryState(common, cwd, deps, cache, removal, early = false, curre
         const proof = advertisement(output, remote, heads)
         if (remote === 'origin') live = proof
       }
-      return { verified: true, heads, live }
+      return { verified: true, heads, live, cwd }
     } catch {
       removal.fetchErrors.push({ name: common, error: 'Remote verification failed' })
       return { verified: false, heads }
@@ -1428,7 +1445,8 @@ async function localPlan(entry, walked, allowed, deps, common, strict) {
   return { common, path: record.path, head, branch: record.detached ? null : branch, evidence, regenerable: regenerable.sort() }
 }
 
-async function proveReconstructible(entry, walked, allowed, deps, common, remote, strict = false) {
+export async function proveReconstructible(entry, walked, allowed, deps, common, remote, strict = false, allowPushed = false) {
+  strict ||= allowPushed
   const plan = await localPlan(entry, walked, allowed, deps, common, strict)
   if (plan.reason) return plan
   const { head } = plan
@@ -1439,7 +1457,28 @@ async function proveReconstructible(entry, walked, allowed, deps, common, remote
       await deps.git(['check-ref-format', ref], entry.path)
       if ((await deps.git(['rev-parse', '--is-shallow-repository'], entry.path)).trim() !== 'false' ||
           (await deps.git(['rev-parse', '--verify', tracking], entry.path)).trim() !== tip) return { reason: 'remote-unverified' }
-      await deps.git(['merge-base', '--is-ancestor', head, tip], entry.path)
+      try {
+        await deps.git(['merge-base', '--is-ancestor', head, tip], entry.path)
+      } catch (error) {
+        // Only an explicit completion permits restoring from a feature branch.
+        // Inferred owners and detached checkouts still need the default branch.
+        if (!allowPushed || (error.code !== 1 && error.status !== 1) || !plan.branch ||
+            !entry.owners.length || !entry.owners.every(owner => owner.state === 'finished' &&
+              owner.source !== 'run-window' && owner.path === entry.path)) throw error
+        const branchRef = 'refs/heads/' + plan.branch
+        const branchTracking = 'refs/remotes/origin/' + plan.branch
+        const branchTip = remote.heads.get(branchTracking)
+        if (!branchTip) return { reason: 'unpushed-commits' }
+        // A cached tracking ref can survive a branch deletion. Check the live
+        // head again because this repository's fetch may precede many proofs.
+        if ((await deps.git(['rev-parse', '--verify', branchTracking], entry.path)).trim() !== branchTip ||
+            await deps.git(['ls-remote', '--heads', 'origin', branchRef], remote.cwd ?? entry.path,
+              { timeout: WORKTREE_CACHES.fetchTimeoutMs }) !== branchTip + '\t' + branchRef + '\n')
+          return { reason: 'remote-unverified' }
+        try { await deps.git(['merge-base', '--is-ancestor', head, branchTip], entry.path) }
+        catch (cause) { return { reason: cause.code === 1 || cause.status === 1 ? 'unpushed-commits' : 'remote-unverified' } }
+        return { ...plan, proof: 'remote-verified', ref: branchRef, tracking: branchTracking, tip: branchTip }
+      }
       // Removing a detached checkout also removes its private HEAD log.
       // Refuse if that would orphan an earlier local commit.
       if (plan.branch === null) {
@@ -1452,7 +1491,7 @@ async function proveReconstructible(entry, walked, allowed, deps, common, remote
   }
   const containing = (await deps.git(['for-each-ref', '--contains', head, '--format=%(refname)%09%(objectname)', 'refs/remotes'], entry.path)).split('\n').filter(Boolean).map(line => line.split('\t'))
   if (!containing.length) return { reason: 'unpushed-commits' }
-  if (!remote.verified) return { ...plan, proof: 'tracking-refs' }
+  if (!remote.verified) return { reason: 'remote-unverified' }
   // After a successful fetch, the remote itself must still have a containing head.
   if (containing.some(([ref, sha]) => remote.heads.get(ref) === sha)) return { ...plan, proof: 'remote-verified' }
   return { reason: 'remote-unverified' }
@@ -1478,6 +1517,8 @@ function detached({ admin }) {
 }
 
 function directLink(entry, release = false) {
+  // Pressure may release a cache, never an active owner's checkout.
+  if (entry.owners.some(owner => owner.state === 'active')) return false
   const [[repo, , paths] = []] = entry.registration
   return !entry.excluded && entry.meta?.kind === 'linked' && entry.registration.length === 1 && paths.length === 1 && paths[0] === entry.path &&
     entry.aliases.size === 1 && dirname(entry.path) === join(repo, '.worktrees') && directoryKey(dirname(entry.path)) &&
@@ -2685,7 +2726,8 @@ export async function pruneWorktreeCaches(options, injected = {}) {
     }
     return !!report.stopped
   }
-  result.pressure = pressureSummary(deps.refreshOwners && !options.ownersRequest ? options.dryRun ? 'preview' : 'apply' : 'off')
+  const completion = options?.source === 'completed'
+  result.pressure = pressureSummary(!completion && deps.refreshOwners && !options.ownersRequest ? options.dryRun ? 'preview' : 'apply' : 'off')
   const queue = [], ordinary = [], actions = { paths: new Set(), proofs: new WeakMap() }
   const log = line => { try { (injected.log || (line => console.error(`[artifact-retention] worktree-caches: ${line}`)))(line) } catch {} }
   let data, releaseLock, inventory, policyIntact
@@ -2725,6 +2767,7 @@ export async function pruneWorktreeCaches(options, injected = {}) {
     const invalid = validateManifest(manifest, started)
     if (invalid) { return skip(invalid, 'ownership') }
     if (identity(canonical(manifest.dataDir)) !== identity(data)) { return skip('owners-invalid', 'ownership') }
+    deps.stableCheckout = manifest.stableCheckout
     const startSample = sampleVolume(data, deps, true)
     report.availableBefore = startSample?.available ?? null
     const high = pressureEnabled && startSample?.high === true
@@ -2732,6 +2775,26 @@ export async function pruneWorktreeCaches(options, injected = {}) {
     if (report.availableBefore === null) markIncomplete('volume')
     try { inventory = await discover(manifest, deps, hostRestricted, high) }
     catch { return skip('inspection-failed', 'discovery') }
+    // The completion pass never sweeps caches independently. Compare two
+    // coordinator snapshots, including inferred owners and sibling membership.
+    let prior
+    if (completion) {
+      if (!deps.refreshOwners || inventory.cacheOnly || inventory.unbounded || inventory.discoveryErrors.length)
+        return skip('inspection-failed', 'ownership')
+      const at = deps.now()
+      try {
+        const next = await deps.refreshOwners(90_000)
+        if (validateManifest(next, deps.now()) || next.generatedAt <= manifest.generatedAt ||
+            next.generatedAt < at || deps.now() - at >= 90_000 || rootsOf(next) !== rootsOf(manifest))
+          return skip('owners-stale', 'refresh')
+        prior = inventory
+        inventory = await discover(next, deps, hostRestricted, false)
+        if (inventory.cacheOnly || inventory.unbounded || inventory.discoveryErrors.length ||
+            prior.boundary !== inventory.boundary || !prior.hostIntact() || !inventory.hostIntact())
+          return skip('inspection-failed', 'refresh')
+        manifest = next
+      } catch { return skip('inspection-failed', 'refresh') }
+    }
     const { candidates, discoveryErrors } = inventory
     result.attribution = inventory.attribution
     result.runsStatus = inventory.runsStatus
@@ -2811,6 +2874,12 @@ export async function pruneWorktreeCaches(options, injected = {}) {
       if (entry.excluded) { record.reason = 'excluded'; continue }
       if (entry.incompleteHistory) { record.reason = 'incomplete-history'; continue }
       if (record.owner === 'active' && !released && !dormant) { record.reason = 'task-active'; continue }
+      if (completion) {
+        const previous = prior.byIdentity.get(entry.key)
+        if (!previous || previous.group.fingerprint !== entry.group.fingerprint ||
+            entry.meta?.kind !== 'linked' || entry.registrations.size !== 1 || entry.aliases.size !== 1 ||
+            (!owning.length && !entry.confirmedUnowned)) { record.reason = 'ownership'; continue }
+      }
       if (entry.locked) { record.reason = 'git-locked'; continue }
       if (entry.failed) { record.reason = 'git-check-failed'; continue }
       const unseen = entry.group.members.filter(peer => !processed.has(peer.key))
@@ -2876,7 +2945,13 @@ export async function pruneWorktreeCaches(options, injected = {}) {
         }
       }
       const eligibility = classifyWorktree({ owners: owning, activityAt: walked.activityAt, now: deps.now(), release: released, dormant })
-      if (!eligibility.qualifies) {
+      // Only an explicit task-to-path binding waives the quiet period.
+      // A time-window match alone is insufficient for immediate removal.
+      const explicit = record.owner === 'finished' && owning.every(o => o.source !== 'run-window' && o.path === entry.path)
+      if (completion && !explicit && eligibility.idleMs < WORKTREE_CACHES.unownedIdleMs) {
+        record.reason = 'recent-activity'; continue
+      }
+      if (!eligibility.qualifies && !(completion && explicit)) {
         record.reason = eligibility.reason
         if (pressureEnabled && eligibility.reason === 'recent-activity') {
           try { collectPressure(entry, walked, record, eligibility.idleMs, queue, deps.now(), inventory.cacheOnly, released) }
@@ -2910,7 +2985,7 @@ export async function pruneWorktreeCaches(options, injected = {}) {
       if (worktreeInUse(entry, scan)) { record.reason = 'in-use'; continue }
       const inspect = target => {
         try {
-          const reason = deps.inspectTarget(target, entry.group.requireMerge)
+          const reason = deps.inspectTarget(target, completion || entry.group.requireMerge)
           if (reason === 'walk-limit' || reason === 'walk-failed') markIncomplete('target-walk')
           return reason
         } catch { markIncomplete('target-walk'); return 'walk-failed' }
@@ -2924,7 +2999,8 @@ export async function pruneWorktreeCaches(options, injected = {}) {
         catch { record.reason = 'inspection-failed'; markIncomplete('collection') }
         continue
       }
-      if (eligibility.idleMs < WORKTREE_CACHES.removeIdleMs) record.removal = 'recent-activity'
+      if (record.owner === 'active') record.removal = 'task-active'
+      else if (!completion && eligibility.idleMs < WORKTREE_CACHES.removeIdleMs) record.removal = 'recent-activity'
       else if (!owning.length && entry.group.incompleteRegistration) record.removal = 'ownership'
       else {
         // localPlan checks generated tool files separately from cache targets.
@@ -2948,7 +3024,7 @@ export async function pruneWorktreeCaches(options, injected = {}) {
           try { current = walkWorktree(entry, deps) } catch (error) { if (error.reason !== 'git-locked') markIncomplete(error.phase || 'source-walk'); current = { reason: error.reason || 'walk-failed' } }
           const changed = worktreeInUse(entry, scan) ? 'in-use' : current.reason || (current.activityAt !== walked.activityAt ? 'changed-during-check' : '')
           if (changed) { record.reason = record.removal = changed; continue }
-          const prove = check => proveReconstructible(entry, current, allowedBy(check), deps, common, remote).catch(() => { markIncomplete('git-proof'); return { reason: 'git-check-failed' } })
+          const prove = check => proveReconstructible(entry, current, allowedBy(check), deps, common, remote, completion || !owning.length, completion && explicit).catch(() => { markIncomplete('git-proof'); return { reason: 'git-check-failed' } })
           plan = await prove(inspect)
           if (!plan.reason && !options.dryRun) {
             try { if (deps.now() - scannedAt >= WORKTREE_CACHES.scanMaxAgeMs) await refreshScan() }
@@ -2986,6 +3062,7 @@ export async function pruneWorktreeCaches(options, injected = {}) {
           continue
         }
       }
+      if (completion) { record.reason = record.removal; continue }
       record.decision = options.dryRun ? 'planned' : 'pruned'; record.reason = 'idle'
       for (const target of targets) {
         if (!safeTarget(target, entry.path, walked.fileTargets.has(target))) { result.kept.push({ name: target, reason: 'path-changed' }); continue }
@@ -3154,7 +3231,7 @@ async function cli() {
   const value = option => seen.has(option) ? args[args.indexOf(option) + 1] : undefined
   const parent = value('--parent-pid'), deadline = value('--deadline'), source = value('--source')
   if ([parent, deadline].some(v => v !== undefined && (!/^[1-9][0-9]*$/.test(v) || !Number.isSafeInteger(Number(v)))) ||
-      (source !== undefined && !['daily', 'host', 'disk-check'].includes(source))) {
+      (source !== undefined && !['daily', 'host', 'disk-check', 'completed'].includes(source))) {
     console.error('Invalid run metadata'); process.exitCode = 1; return
   }
   const watch = watchCleanup(Number(parent), Number(deadline))

@@ -394,7 +394,7 @@ it.each(['active', 'active co-owner', 'unowned', 'descendant', 'excluded', 'excl
     if (inferred) {
       kind = kind.slice('released '.length)
       runWindows(path, realRepo)
-      Object.assign(owners.runs.tasks.first, { state: 'active', finishedAt: null })
+      if (kind !== 'direct on refresh') Object.assign(owners.runs.tasks.first, { state: 'active', finishedAt: null })
       if (kind === 'direct active') Object.assign(owner, { state: 'active', finishedAt: null })
       else owners.owned = []
       if (kind === 'direct on refresh') injected.refreshOwners = async () => ({
@@ -460,7 +460,7 @@ it.each(['active', 'active co-owner', 'unowned', 'descendant', 'excluded', 'excl
       if (kind === 'direct active') {
         expect(record.reason).toBe('task-active')
         expect(record.release).toBeUndefined()
-      } else expect(record).toMatchObject({ owner: 'active', ownerSource: 'run-window', release: 'pressure' })
+      } else expect(record).toMatchObject({ owner: kind === 'direct on refresh' ? 'finished' : 'active', ownerSource: 'run-window', release: 'pressure' })
       if (kind === 'busy') expect(record.reason).toBe('in-use')
       if (kind === 'recent') expect(record.reason).toBe('recent-activity')
       if (kind === 'direct on refresh') expect(removal(report).merged.reasons).toEqual({ 'ownership-changed': 1 })
@@ -1533,7 +1533,7 @@ it.each([['finished', 'memory'], [null, 'memory'], [null, 'coordinator-file']])(
   expect(dry.scan.exclusions['stale-registration']).toBe(1)
   expect(removal(dry).planned).toEqual([path]); expect(snapshot(path)).toEqual(before)
   const report = await runReal(options)
-  expect(removal(report).deleted).toEqual([expect.objectContaining({ name: path, proof: 'remote-verified' })])
+  expect(removal(report).deleted).toEqual([expect.objectContaining({ name: path, proof: owner ? 'remote-verified' : 'remote-default' })])
   expect(removal(report).deleted[0].bytes).toBeGreaterThan(0); expect(report.freedBytes).toBeGreaterThanOrEqual(removal(report).deleted[0].bytes)
   expect(existsSync(path)).toBe(false); expect(readFileSync(join(outside, 'sentinel'), 'utf8')).toBe('safe')
   expect(sh(realRepo, 'worktree', 'list', '--porcelain')).not.toContain(path)
@@ -1673,10 +1673,12 @@ it.each(['ordinary', 'whole tree', 'cache fallback', 'target inspection'])('hono
   }
 }, 30000)
 
-it('removes with existing remote-tracking refs when fetch fails but they contain HEAD', async () => {
+it('keeps worktrees with stale remote-tracking refs when fetch fails even if they contain HEAD', async () => {
   const { path, realRepo } = pushedWorktree(); idle(realRepo, path)
   const report = await runReal({}, { git: unreachable })
-  expect(removal(report).deleted).toEqual([expect.objectContaining({ name: path, proof: 'tracking-refs' })]); expect(existsSync(path)).toBe(false)
+  expect(removal(report).deleted).toEqual([])
+  expect(recordFor(report, path).removal).toBe('remote-unverified')
+  expect(existsSync(path)).toBe(true)
 })
 it.each([['main checkout'], ['excluded root']])('never removes a %s', async kind => {
   if (kind === 'excluded root') owners.extraExcludedRoots = [join(home, 'other_workspaces')]
@@ -2467,7 +2469,7 @@ it.each(['merged', 'direct active', 'dirty', 'recent', 'unpublished', 'protected
       refreshOwners: async () => ({ ...structuredClone(owners), generatedAt: NOW, owned: [...owners.owned, direct] })
     })
     const removed = trees.filter(path => !existsSync(path))
-    expect(removed, JSON.stringify(domain(report).worktrees)).toHaveLength(kind === 'merged' ? 1 : 0)
+    expect(removed, JSON.stringify(domain(report).worktrees)).toHaveLength(0)
     expect(removal(report).deleted.filter(item => trees.includes(item.name)).map(item => item.name)).toEqual(removed)
   }, 60000)
 
@@ -4271,7 +4273,12 @@ it.each(['finished', 'overlap', ...Object.keys(overlappingRuns), 'active below p
     }
     age(path, hours)
     age(adminOf(path), hours)
-    if (kind === 'active with newer Git log') age(join(adminOf(path), 'logs/HEAD'), 30)
+    if (kind === 'active with newer Git log') {
+      const head = sh(path, 'rev-parse', 'HEAD').trim()
+      const log = join(adminOf(path), 'logs/HEAD')
+      file(log, `${head} ${head} Fixture <fixture@example.invalid> ${(NOW - 30 * HOUR) / 1000} +0000\tcheckout: moving to sample\n`)
+      age(log, hours)
+    }
     if (kind === 'active with newer tracked cache' || kind === 'active with newer ignored cache') age(payload, 30)
     if (kind !== 'declared') owners.owned = []
     const born = runWindows(path, '~/storefront', kind === 'early' ? 13 : 24)
@@ -4321,10 +4328,14 @@ it.each(['finished', 'overlap', ...Object.keys(overlappingRuns), 'active below p
     } else {
       const active = kind.startsWith('active') || kind === 'overlap'
       expect(record).toMatchObject({ owner: active ? 'active' : 'finished', ownerSource: 'run-window' })
-      if (kind === 'active at 48h' || kind === 'finished' || kind === 'active with stale overlap') {
+      if (kind === 'finished') {
         expect(record).toMatchObject({ release: 'pressure', decision: 'removed', reason: 'pressure' })
         expect(removal(report).merged.deleted).toBe(1)
         expect(existsSync(path)).toBe(false)
+      } else if (kind === 'active at 48h' || kind === 'active with stale overlap') {
+        expect(record.removal).toBe('task-active')
+        expect(removal(report).merged.deleted).toBe(0)
+        expect(existsSync(path)).toBe(true)
       } else if (kind in overlappingRuns) {
         expect(removal(report).deleted).toEqual([])
         expect(existsSync(path)).toBe(true)
@@ -4419,11 +4430,11 @@ it.each(['merged', 'active merged', 'active unmerged', 'covered cutoff', 'too yo
     if (active) Object.assign(owners.runs.tasks.first, { state: 'active', finishedAt: null })
     const report = active ? await pressureRun() : await runReal({}, kind === 'offline' ? { git: unreachable } : {})
     if (active) {
-      expect(recordFor(report, path)).toMatchObject({ owner: 'active', release: 'pressure', removal: kind === 'merged' ? 'removed' : 'not-merged' })
-      if (kind === 'merged') expect(removal(report).deleted[0].proof).toBe('remote-default')
+      expect(recordFor(report, path)).toMatchObject({ owner: 'active', release: 'pressure', removal: 'task-active' })
+      expect(removal(report).deleted).toEqual([])
       expect(removal(report).merged.deleted).toBe(0)
     }
-    const removed = ['merged', 'detached', 'covered cutoff'].includes(kind)
+    const removed = !active && ['merged', 'detached', 'covered cutoff'].includes(kind)
     expect(recordFor(report, path).ownerSource).toBe('run-window')
     expect(removal(report).deleted.map(entry => entry.name)).toEqual(removed ? [path] : [])
     expect(existsSync(path)).toBe(!removed)
@@ -4487,3 +4498,63 @@ it.each(['unknown task', 'end', 'start', 'timestamp', 'repository', 'state', 'ma
     if (kind === 'from') runs.complete = false
     expect(fold({ ...owners, runs })).toEqual({ ...legacy, runsStatus: 'invalid' })
   })
+
+function finishPass(dryRun = false, mutate = () => {}) {
+  owners.generatedAt = NOW - 1
+  return runReal({ source: 'completed', dryRun }, { refreshOwners: async () => {
+    const next = structuredClone(owners)
+    next.generatedAt = NOW
+    mutate(next)
+    return next
+  } })
+}
+
+it.each(['merged', 'pushed', 'local', 'dirty', 'active', 'reopened', 'in use', 'ignored', 'extra', 'unconfirmed'])(
+  'completion outside .worktrees protects other work and needs two owner snapshots: %s', async kind => {
+    const { path } = pushedWorktree('finish')
+    owners.owned[0].finishedAt = NOW - 2
+    if (kind === 'active') owners.owned[0].state = 'active'
+    if (kind === 'unconfirmed') owners.owned = []
+    if (kind === 'in use') deps.scan.mockResolvedValue({ commands: [], openPaths: [join(path, 'src/a.ts')] })
+    if (kind === 'dirty') file(join(path, 'src/a.ts'), 'pending')
+    if (kind === 'extra') file(join(path, 'note'))
+    if (kind === 'ignored') file(join(path, '.env'))
+    if (['pushed', 'local'].includes(kind)) sh(path, 'commit', '--allow-empty', '-qm', 'Feature')
+    if (kind === 'pushed') sh(path, 'push', '-q', 'origin', 'HEAD:finish')
+    const change = next => { if (kind === 'reopened') next.owned[0].state = 'active' }
+    const expected = ['merged', 'pushed'].includes(kind)
+    const preview = await finishPass(true, change)
+    expect(removal(preview).planned, JSON.stringify(domain(preview).worktrees)).toEqual(expected ? [path] : [])
+    expect(existsSync(path)).toBe(true)
+    const applied = await finishPass(false, change)
+    expect(removal(applied).deleted.map(item => item.name)).toEqual(expected ? [path] : [])
+    expect(existsSync(join(path, 'node_modules/lib/a.js'))).toBe(!expected)
+  })
+
+it('ignores reflog maintenance timestamps but keeps actual recent HEAD moves', async () => {
+  const path = worktree('maintained')
+  const log = join(repo, '.git/worktrees/maintained/logs/HEAD')
+  const event = hours => 'a'.repeat(40) + ' ' + 'b'.repeat(40) + ' Fixture <fixture@example.invalid> ' + (NOW - hours * HOUR) / 1000 + ' +0000\tcheckout\n'
+  for (const [contents, hours] of [[event(72), 60], ['', 60], [event(1), 1], ['malformed', 0]]) {
+    file(log, contents)
+    age(log, 0)
+    const row = domain(await prune({ dryRun: true })).worktrees.find(item => item.path === path)
+    expect(row.activityAt).toBe(NOW - hours * HOUR)
+  }
+})
+
+it('uses the matching stable checkout for private scheduled fetch credentials', async () => {
+  const { path, realRepo } = pushedWorktree('origin-scope')
+  owners.stableCheckout = realRepo
+  owners.generatedAt = NOW - 1
+  const transfers = []
+  const result = await runReal({ source: 'completed', dryRun: true }, {
+    refreshOwners: async () => ({ ...owners, generatedAt: NOW }),
+    git: async (args, cwd) => {
+      if (['fetch', 'ls-remote'].includes(args[0])) transfers.push(cwd)
+      return gitRun(args, cwd)
+    }
+  })
+  expect(removal(result).planned).toEqual([path])
+  expect(transfers).toEqual([realRepo, realRepo])
+})
