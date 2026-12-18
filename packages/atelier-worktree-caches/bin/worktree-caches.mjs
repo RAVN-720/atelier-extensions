@@ -15,7 +15,15 @@ import { setImmediate as nextTurn } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import { homedir } from 'node:os'
 import { fileURLToPath } from 'node:url'
-import { errorText, inside, inUse, inspectGuard, sameGuard, lexicalExists, removeEntry, scanProcesses, summaryLine, writeRetentionReport } from './retention-primitives.mjs'
+import { inside, inUse, inspectGuard, sameGuard, lexicalExists, removeEntry, scanProcesses, summaryLine, writeRetentionReport } from './retention-primitives.mjs'
+
+// Paths have their own report fields. Exceptions from Git, tools or the
+// filesystem can also contain user data, so only publish fixed categories.
+function errorText(error) {
+  return ['EACCES', 'EPERM'].includes(error?.code) || error === 'Permission denied'
+    ? 'Permission denied' : 'Operation failed'
+}
+
 
 export const WORKTREE_CACHES = Object.freeze({ pressureIdleMs: 12 * 3600_000, maxPressureTargets: 8, finishedIdleMs: 24 * 3600_000, unownedIdleMs: 48 * 3600_000, manifestMaxAgeMs: 10 * 60_000, runBudgetMs: 15 * 60_000, scanMaxAgeMs: 60_000, maxWorktrees: 1000, maxWalkEntries: 300_000, maxWalkDepth: 32, maxReportedPaths: 10_000, removeIdleMs: 7 * 24 * 3600_000, fetchTimeoutMs: 120_000 })
 const IGNORE_PROOF_BATCH = 256
@@ -1839,7 +1847,7 @@ async function ordinaryCachePass({ queue, deps, data, report, result, actions, r
         report.freedBytes += removed.bytes || 0
         if (removed.error || lexicalExists(path)) {
           markIncomplete('deletion')
-          result.failed.push({ name: path, error: removed.error || 'Cache remains' })
+          result.failed.push({ name: path, error: removed.error ? errorText(removed.error) : 'Cache remains' })
           retain('partial-failure'); return
         }
         result.deleted.push({ name: path, bytes: removed.bytes })
@@ -1886,7 +1894,8 @@ function idleTargets(entry, walk, now) {
 function collectPressure(entry, walked, record, queue, now, { checkout, targets, early = true }) {
   const idleMs = cacheIdle(entry, walked, now)
   if (idleMs < WORKTREE_CACHES.pressureIdleMs || walked.nested || entry.registrations.size !== 1) return
-  const selected = new Set(idleTargets(entry, walked, now).filter(path => targets.includes(path)))
+  const ignored = new Set(targets)
+  const selected = new Set(idleTargets(entry, walked, now).filter(path => ignored.has(path)))
   if (early && idleMs < WORKTREE_CACHES.finishedIdleMs && record.owner === 'finished' &&
       entry.owners.every(owner => owner.source !== 'run-window')) {
     for (const path of pressureTargets(entry, walked)) if (!independentCache(entry, path)) selected.add(path)
@@ -1897,11 +1906,12 @@ function collectPressure(entry, walked, record, queue, now, { checkout, targets,
   if (!selected.size) return
   const admin = adminState(entry, true)
   if (!admin) return
+  const project = projectEvidence(entry.path)
   for (const path of selected) {
     const whole = path === entry.path, idleCache = !whole && independentCache(entry, path)
     const kind = whole ? 'checkout' : idleCache || dirname(path) === entry.path ? 'cache' : 'webpack'
     const last = whole ? now - idleMs : Math.max(now - idleMs, lstatSync(path).mtimeMs)
-    queue.push({ kind, entry, path, record, last, key: targetIdentity(path), admin, project: projectEvidence(entry.path),
+    queue.push({ kind, entry, path, record, last, key: targetIdentity(path), admin, project,
       idleCache, minIdleMs: idleCache ? cacheMinimum(entry) : undefined,
       source: basename(path) === '__pycache__' ? projectEvidence(entry.path, path) : undefined })
   }
@@ -2657,7 +2667,7 @@ async function pressurePass({ data, deps, release, repositories, manifest, repor
             report.freedBytes += removed.bytes
             p.allocatedBytes += removed.bytes
             if (removed.error || lexicalExists(path)) {
-              result.failed.push({ name: path, error: removed.error || 'Cache remains' })
+              result.failed.push({ name: path, error: removed.error ? errorText(removed.error) : 'Cache remains' })
               p.failed++
               p.deferred--
               decide(item, 'partial-failure')
@@ -3008,8 +3018,8 @@ export async function pruneWorktreeCaches(options, injected = {}) {
         if (!separate) return
         const before = queue.length
         collect(targets, { early: completion })
-        for (const name of targets) if (independentCache(entry, name) &&
-            !queue.slice(before).some(item => item.path === name))
+        const queued = new Set(queue.slice(before).map(item => item.path))
+        for (const name of targets) if (independentCache(entry, name) && !queued.has(name))
           result.kept.push({ name, reason: cacheMinimum(entry) ? 'recent-activity' : 'ownership' })
       }
       if (inventory.cacheOnly) {
@@ -3106,7 +3116,7 @@ export async function pruneWorktreeCaches(options, injected = {}) {
         let removed
         try { removed = deps.removeEntry(target, deps.unlink) } catch (error) { removed = { bytes: 0, error: errorText(error) } }
         report.freedBytes += removed.bytes || 0
-        if (removed.error) { markIncomplete('deletion'); result.failed.push({ name: target, error: removed.error }); log(`failed ${target}: ${removed.error}`) }
+        if (removed.error) { markIncomplete('deletion'); result.failed.push({ name: target, error: errorText(removed.error) }); log(`failed ${target}: ${errorText(removed.error)}`) }
         else { record.decision = 'pruned'; result.deleted.push({ name: target, bytes: removed.bytes }); log(`deleted ${target} ${(removed.bytes / 1024 ** 3).toFixed(2)} GB`) }
         // Removal is synchronous. Give pending signals a turn before the next item.
         if (deps.stopReason) await nextTurn()
@@ -3216,10 +3226,12 @@ function ownerExchange(signal, v2) {
     if (!active || active.bytes + chunk.length > 16 * 1024 ** 2) return fail()
     active.bytes += chunk.length
     active.chunks.push(chunk)
-    if (v2 && chunk.includes(10)) decode()
+    // Only the first V2 response keeps the stream open. Wait for EOF
+    // on the final reply so a second frame in a later chunk cannot pass.
+    if (v2 && seq === 1 && chunk.includes(10)) decode()
   }
   function end() {
-    if (!v2 && active) decode()
+    if (active && (!v2 || seq === 2)) decode()
     else fail()
   }
   signal.addEventListener('abort', fail)

@@ -835,8 +835,9 @@ it('keeps a locked worktree and fails closed for git failure', async () => {
 it('records a deletion failure and continues to the next directory', async () => {
   const path = fixture()
   const { removeEntry } = await import('../bin/retention-primitives.mjs')
-  const report = await prune({}, { removeEntry: target => { if (target === join(path, 'node_modules')) throw new Error('Permission denied'); return removeEntry(target) } })
+  const report = await prune({}, { removeEntry: target => { if (target === join(path, 'node_modules')) throw Object.assign(new Error('private filesystem detail'), { code: 'EACCES' }); return removeEntry(target) } })
   expect(domain(report).failed).toContainEqual({ name: join(path, 'node_modules'), error: 'Permission denied' })
+  expect(JSON.stringify(report)).not.toContain('private filesystem detail')
   expect(deleted(report)).toContain(join(path, 'pkg/__pycache__'))
 })
 it('dry run writes no report and plans exactly what a real run deletes', async () => {
