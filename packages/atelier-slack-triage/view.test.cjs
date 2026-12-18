@@ -143,7 +143,7 @@ test('private inbox has an isolated connection and requires explicit project sel
   await waitFor(()=>!button('啟用私訊擬稿').disabled)
   button('啟用私訊擬稿').click()
   const row=await waitFor(()=>calls.find(([m])=>m==='route')?.[1])
-  assert.deepEqual(row,{slot:'primary',channel:'dm',projectId:'p',workflowId:'',owner:'',auto:true,days:1,teamKey:'',rules:'',enabled:true})
+  assert.deepEqual(row,{slot:'primary',channel:'dm',unified:true,projectId:'p',workflowId:'',owner:'',auto:true,days:1,teamKey:'',rules:'',enabled:true})
   data.routes.push(row)
   refresh()
   await waitFor(()=>button('暫停私訊擬稿'))

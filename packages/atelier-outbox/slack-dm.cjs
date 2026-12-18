@@ -133,7 +133,13 @@ function createSlackDM({secrets,fetch = globalThis.fetch}) {
     }
     if (item.automatic) {
       check(proof.key.startsWith('slack-dm-') && item.risk === 'low' && item.eligible)
-      check(context.every(m => !m.edited && !m.files?.length && !m.attachments?.length &&
+      // Read adjacent messages too, so the last line of a burst cannot
+      // qualify separately from a question, attachment or sensitive request.
+      const from = (Number(ts)-120).toFixed(6)
+      const burst = await messages(false,from)
+      if (root !== ts) burst.push(...await messages(true,from))
+      check(burst.every(m=>m.ts<=ts && (!m.latest_reply || (timestamp(m.latest_reply) && m.latest_reply<=ts))))
+      check([...context,...burst].every(m => !m.edited && !m.files?.length && !m.attachments?.length &&
         typeof m.text === 'string' && m.text.trim() && !/[<>]|https?:\/\/|不舒服|就醫|發燒|頭暈|假單|生理假|簽核|保密/iu.test(m.text) &&
         !review.test(m.text.normalize('NFKC'))))
     }

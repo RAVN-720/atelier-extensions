@@ -11,11 +11,33 @@ function knownCategory(value) {
 function fresh(key, source, at) {
   // The DM intake supplies a stable key and a Slack timestamp in microseconds.
   // This is an eligibility filter. The delivery turn must still re-read Slack.
+  if (/^(slack|slides):/.test(key)) {
+    const age = at - Number(source.split('/').at(-1))
+    return age >= 0 && age <= 3600000
+  }
   if (!/^slack-dm-[0-9a-f]{64}$/.test(key)) return false
   const age = at * 1000 - Number(source.split('/').at(-1))
   return age >= 0 && age <= 3600000000
 }
-function classify(draft,key,at,proof) {
+function classify(draft,key,at,proof,createdAt=at) {
+  // Source identity comes from the intake turn, never an agent-selected account.
+  if (draft.bound && proof?.key === key && proof.target === draft.target && /^(slack|slides):/.test(key)) {
+    const [service,account,resource,channel,stamp] = key.split(':')
+    const slack = service === 'slack'
+    const base = slack ? [service,account,resource,channel].join(':') : [service,account,resource].join(':')
+    const notice = draft.actions?.length === 1 && draft.actions[0].kind === 'task.notify' && !draft.body
+    // A rule permits only a source link to this particular task, never a free-form instruction.
+    const workspace = notice ? base + ':notify:' + draft.actions[0].taskId : base
+    const source = key + '/' + (slack ? Math.floor(Number(stamp)*1000) : createdAt)
+    const category = notice ? 'notify' : knownCategory(draft.category)
+    const safe = (slack ? proof.packageId === 'atelier-slack-triage' && /^[CG][A-Z0-9]+$/.test(channel)
+        : proof.packageId === 'atelier-slides-sync' && !!resource && !!account)
+      && fresh(key,source,at) && (notice || ['received','thanks'].includes(category))
+      && draft.mode === 'agent' && draft.risk === 'low' && (notice || (replies[category].includes(draft.body) && !draft.actions?.length))
+      && !draft.attachments.length && !!draft.context.trim()
+      && ![draft.title,draft.recipient,draft.context].some(s => review.test(s.normalize('NFKC')))
+    return {workspace,source,category,risk:safe?'low':'review',eligible:!!safe}
+  }
   if (draft.service !== 'Slack') return
   const dm = parseDM(draft.target)
   if (!dm) return
@@ -50,7 +72,7 @@ function createPolicy(db,now) {
   const counts = db.prepare(`SELECT category,count(*) AS n FROM outbox_dm
     WHERE projectId=? AND workspace=? AND sample=1 GROUP BY category`)
   function summary({projectId,workspace,enabled}) {
-    const streaks = {availability:0, received:0, thanks:0}
+    const streaks = workspace.includes(':notify:') ? {notify:0} : {availability:0, received:0, thanks:0}
     for (const {category,n} of counts.all(projectId,workspace)) streaks[category] = n
     return {projectId,workspace,enabled:!!enabled,streaks}
   }
@@ -77,7 +99,9 @@ function createPolicy(db,now) {
     if (!meta) return
     const {workspace,source,category,risk,eligible} = meta
     db.prepare('INSERT OR IGNORE INTO outbox_learning(projectId,workspace) VALUES(?,?)').run(projectId, workspace)
-    const prior = db.prepare('SELECT * FROM outbox_dm WHERE source=? LIMIT 1').get(source)
+    const prior = draft.bound && /^(slack|slides):/.test(key)
+      ? db.prepare('SELECT d.* FROM outbox_dm d JOIN outbox_items i ON i.id=d.id WHERE i.proposal_key=? LIMIT 1').get(key)
+      : db.prepare('SELECT * FROM outbox_dm WHERE source=? LIMIT 1').get(source)
     db.prepare('INSERT INTO outbox_dm(id,projectId,workspace,source,category,risk,eligible) VALUES(?,?,?,?,?,?,?)')
       .run(id,projectId,workspace,source,category,risk,Number(eligible && !prior))
     if (createdAt === undefined) return // Upgrade: index old sources, never enroll or reschedule them.
@@ -87,9 +111,9 @@ function createPolicy(db,now) {
     }
     if (!eligible || prior) return reset({projectId,workspace,category})
     const rule = summary(scope.get(projectId,workspace))
-    if (!connectionId || !rule.enabled || rule.streaks[category] < threshold) return
+    if ((!connectionId && !/^(slack|slides):/.test(key)) || !rule.enabled || rule.streaks[category] < threshold) return
     db.prepare('UPDATE outbox_dm SET automatic=1 WHERE id=?').run(id)
-    db.prepare("UPDATE outbox_items SET state='scheduled',due=?,connection_id=? WHERE id=?").run(createdAt + grace,connectionId,id)
+    db.prepare("UPDATE outbox_items SET state='scheduled',due=?,connection_id=? WHERE id=?").run(createdAt + grace,connectionId ?? null,id)
   }
   for (const row of db.prepare(`SELECT id,project_id,payload FROM outbox_items
       WHERE json_extract(payload,'$.service')='Slack' AND id NOT IN (SELECT id FROM outbox_dm)`).all()) {
@@ -124,7 +148,8 @@ function createPolicy(db,now) {
   }
   function describe(row) {
     const meta = row.workspace === undefined ? lookup.get(row.id) : row
-    return {workspace:meta?.workspace ?? '', category:meta?.category ?? 'other', risk:meta?.risk ?? 'review',
+    const binding = /^(slack|slides):/.test(meta?.workspace)
+    return {...(binding?{learningScope:meta.workspace}:{}),workspace:binding?'':meta?.workspace ?? '', category:meta?.category ?? 'other', risk:meta?.risk ?? 'review',
       automatic:!!meta?.automatic, eligible:!!meta?.eligible && fresh(row.proposal_key,meta.source,now())}
   }
   return {
@@ -134,10 +159,10 @@ function createPolicy(db,now) {
     authorized(row) {
       const meta = lookup.get(row.id)
       if (!meta?.automatic) return true
-      const draft = classify(JSON.parse(row.payload),row.proposal_key,now(),JSON.parse(row.origin).intakeProposal)
+      const draft = classify(JSON.parse(row.payload),row.proposal_key,now(),JSON.parse(row.origin).intakeProposal,row.created_at)
       const rule = scope.get(row.project_id,meta.workspace)
       return !!(meta.eligible && draft?.eligible && meta.projectId === row.project_id && draft.category === meta.category &&
-        draft.source === meta.source && rule?.enabled && summary(rule).streaks[meta.category] >= threshold)
+        draft.workspace === meta.workspace && draft.source === meta.source && rule?.enabled && summary(rule).streaks[meta.category] >= threshold)
     },
     list: () => db.prepare('SELECT * FROM outbox_learning ORDER BY projectId,workspace').all().map(summary),
     edited(id) {

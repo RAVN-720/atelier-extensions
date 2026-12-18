@@ -1,7 +1,7 @@
 'use strict'
 
 const { createHash } = require('node:crypto')
-const { api, SlackError, assertOrigin } = require('./slack.cjs')
+const { api, SlackError, assertOrigin, createSlack } = require('./slack.cjs')
 const { classify } = require('./triage.cjs')
 const { dmPrompt } = require('./dm-prompt.cjs')
 
@@ -37,6 +37,7 @@ function createDirectMessages({
   db,
   intake,
   queue,
+  notifications,
   teamId,
   userId,
   userToken,
@@ -55,6 +56,24 @@ function createDirectMessages({
       since > 0,
   )
   const owner = teamId + ':' + userId
+  // Search remains active if either optional history reader lacks scopes.
+  const readers = notifications
+    ? ['im', 'mpim'].map((privateType) =>
+        createSlack({
+          db,
+          teamId,
+          userId,
+          userToken,
+          url,
+          channels: [],
+          privateType,
+          since,
+          now,
+          fetch: request,
+          onMessage: (m) => notifications.deliver({ ...m, dm: true }),
+        }),
+      )
+    : []
   const controller = new AbortController(),
     { signal } = controller
   let timer, inflight
@@ -73,14 +92,17 @@ function createDirectMessages({
   const offer = db.prepare(`INSERT INTO dm_heads(owner,channel,ts,root,due) VALUES(?,?,?,?,?)
     ON CONFLICT(owner,channel) DO UPDATE SET ts=excluded.ts, root=excluded.root, due=excluded.due
     WHERE excluded.ts>dm_heads.ts`)
-  const pending = db.prepare(`SELECT * FROM dm_heads WHERE owner=? AND ts>=? AND due<=? ORDER BY due LIMIT 10`)
+  const pending = db.prepare(
+    `SELECT * FROM dm_heads WHERE owner=? AND ts>=? AND due<=? ORDER BY due LIMIT 10`,
+  )
   const finish = db.prepare('UPDATE dm_heads SET due=? WHERE owner=? AND channel=? AND ts=?')
   const receipt = db.prepare('INSERT OR REPLACE INTO dm_drafts VALUES(?,?,?,?)')
   const call = async (method, fields) => {
     const data = await api(request, userToken, method, fields, signal)
     signal.throwIfAborted()
     assertOrigin(data, teamId, url, fields.channel)
-    if (Array.isArray(data.messages)) for (const m of data.messages) assertOrigin(m, teamId, url, fields.channel)
+    if (Array.isArray(data.messages))
+      for (const m of data.messages) assertOrigin(m, teamId, url, fields.channel)
     return data
   }
   async function discover(high) {
@@ -101,7 +123,14 @@ function createDirectMessages({
       check(Number.isSafeInteger(pages) && pages >= 0 && (pagination?.page ?? paging?.page ?? page) === page)
       for (const raw of matches) {
         const channel = raw.channel?.id
-        if (!/^D[A-Z0-9]{1,32}$/.test(channel) || raw.channel.is_mpim || !person(raw, userId)) continue
+        if (notifications) {
+          if (
+            !/^D[A-Z0-9]{1,32}$/.test(channel) &&
+            !(raw.channel?.is_mpim && /^G[A-Z0-9]{1,32}$/.test(channel))
+          )
+            continue
+          if (raw.subtype === 'message_deleted' || raw.subtype === 'tombstone') continue
+        } else if (!/^D[A-Z0-9]{1,32}$/.test(channel) || raw.channel.is_mpim || !person(raw, userId)) continue
         check(stamp(raw.ts))
         const created = Number(raw.ts) * 1000
         if (created < lower || created > high) continue
@@ -112,7 +141,17 @@ function createDirectMessages({
           if (link.hostname.endsWith('.slack.com')) root = link.searchParams.get('thread_ts')
         }
         check(!root || (stamp(root) && root <= raw.ts))
-        offer.run(owner, channel, raw.ts, root || raw.ts, Math.ceil(created) + interval)
+        if (notifications) {
+          signal.throwIfAborted()
+          await notifications.deliver({
+            channel,
+            ts: raw.ts,
+            threadTs: root || raw.ts,
+            user: raw.user,
+            dm: true,
+            editedTs: raw.edited?.ts,
+          })
+        } else offer.run(owner, channel, raw.ts, root || raw.ts, Math.ceil(created) + interval)
       }
       if (page >= pages || (matches.length && matches.every((m) => Number(m.ts) * 1000 < lower))) return
       if (!matches.length || page >= 100) throw new SlackError('search_limit')
@@ -190,7 +229,17 @@ function createDirectMessages({
         taskId: null,
       }))
     if (signal.aborted) return
-    const content = dmPrompt({ url: link, key, channel, ts, threadTs: root, teamId, userId, taskId, projectId })
+    const content = dmPrompt({
+      url: link,
+      key,
+      channel,
+      ts,
+      threadTs: root,
+      teamId,
+      userId,
+      taskId,
+      projectId,
+    })
     await intake.notify({
       projectId,
       taskId,
@@ -232,10 +281,10 @@ function createDirectMessages({
     try {
       if (verify) await verify()
       if (signal.aborted) return
-      await discover(high)
+      await Promise.all([...readers.map((reader) => reader.poll()), discover(high)])
       if (signal.aborted) return
       let failed
-      for (const row of pending.all(owner, (since / 1000).toFixed(6), now())) {
+      for (const row of notifications ? [] : pending.all(owner, (since / 1000).toFixed(6), now())) {
         finish.run(now() + interval, owner, row.channel, row.ts)
         try {
           const due = await process(row)
@@ -247,7 +296,9 @@ function createDirectMessages({
           // thread or a reserved task receipt affects only its own channel.
           if (
             e instanceof SlackError &&
-            !['channel_not_found', 'thread_not_found', 'not_in_channel', 'invalid_response'].includes(e.message)
+            !['channel_not_found', 'thread_not_found', 'not_in_channel', 'invalid_response'].includes(
+              e.message,
+            )
           )
             throw e
           failed = e
@@ -272,7 +323,8 @@ function createDirectMessages({
   }
   function status() {
     const connected = !signal.aborted && !error && lastSync !== null && now() - lastSync < interval * 3
-    return { connected, lastSync, error, retryAt, gap: !connected }
+    const history = readers.map((r) => r.status().error)
+    return { connected, lastSync, error, retryAt, gap: !connected || history.some(Boolean), history }
   }
   function start() {
     if (timer || signal.aborted) return
@@ -285,6 +337,7 @@ function createDirectMessages({
     read()
   }
   function stop() {
+    readers.forEach((r) => r.stop())
     controller.abort()
     clearInterval(timer)
   }

@@ -1,13 +1,13 @@
 {
   "name": "atelier-slack-triage",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "displayName": "Slack 回饋",
   "category": "integration",
   "description": "追蹤 Slack 問題，核對工單、建立任務並接續後續回饋。",
   "private": true,
   "main": "./index.cjs",
   "engines": {
-    "atelier": "^1.23.0",
+    "atelier": "^1.24.0",
     "node": ">=22.13.0"
   },
   "contributes": {
@@ -52,6 +52,7 @@
     "linear.cjs",
     "slack.cjs",
     "mentions.cjs",
+    "notifications.cjs",
     "dm.cjs",
     "dm-prompt.cjs",
     "dist/view.js",

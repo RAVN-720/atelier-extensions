@@ -37,9 +37,11 @@ function fixture(t, initial = {}, legacy) {
     reads.push({ method, token, query })
     assert.equal(address.origin, 'https://slack.com')
     const ok = (data) => Response.json({ ok: true, ...data })
-    if (method === 'auth.test') return ok({ team_id: account.teamId, user_id: account.userId, url: account.url })
+    if (method === 'auth.test')
+      return ok({ team_id: account.teamId, user_id: account.userId, url: account.url })
     if (method === 'search.messages') return ok({ messages: { matches: f.results(token, query) } })
     if (method === 'conversations.history') return ok({ messages: f.results(token, 'is:dm') })
+    if (method === 'conversations.replies' && f.replies) return ok({ messages: f.replies })
     assert.fail('Unexpected Slack procedure')
   })
   const launch = () =>
@@ -66,6 +68,10 @@ function fixture(t, initial = {}, legacy) {
         intake: {
           projects: () => ['first', 'second', 'third'].map((id) => ({ id, workflows: [] })),
           authorize: (...args) => grants.push(args),
+          route(input) {
+            notices.push(input)
+            return { taskId: input.projectId + '-owner', action: 'followup' }
+          },
           submit(input) {
             tasks.push(input)
             return { taskId: input.projectId + '-' + tasks.length }
@@ -211,7 +217,12 @@ test('unbound legacy route waits for explicit re-enablement and drops older ment
   assert.equal(data.routes[0].enabled, false)
   assert.equal(f.reads.length, 0)
   f.results = () => [
-    { channel: { id: 'D123456' }, ts: ((f.time - 1000) / 1000).toFixed(6), text: '<@UALPHA>', user: 'UOTHER' },
+    {
+      channel: { id: 'D123456' },
+      ts: ((f.time - 1000) / 1000).toFixed(6),
+      text: '<@UALPHA>',
+      user: 'UOTHER',
+    },
   ]
   await f.commands.route(direct)
   await f.commands.sync()
@@ -255,5 +266,39 @@ test('cross-workspace results from search are rejected for mention and DM routes
   assert.equal(data.items.length, 0)
   assert(data.sync.error)
   assert(data.sync.dm.error)
+  assert.equal(f.tasks.length, 0)
+})
+
+test('unified slots discover recent participation without backfill and route untagged replies to their own projects', async (t) => {
+  const f = fixture(t)
+  const { connect, route, sync, list } = f.commands
+  await connect({ userToken: 'alpha' })
+  await connect({ slot: 'secondary', userToken: 'beta' })
+  const ts = ((f.time - 20000) / 1000).toFixed(6)
+  const channel = { id: 'C123456' }
+  f.results = (token, query) => {
+    const self = token === 'alpha' ? 'UALPHA' : 'UBETA'
+    if (token === 'alpha' && query === 'from:me') return [{ user: self, ts, channel, text: 'context' }]
+    if (token === 'beta' && query === '<@UBETA>') return [{ user: 'UOTHER', ts, channel, text: query }]
+    return []
+  }
+  await route({ ...direct, unified: true })
+  await route({ ...secondary, unified: true })
+  await tick()
+  assert.equal(f.notices.length, 0)
+  f.time += 301000
+  f.replies = [
+    { type: 'message', user: 'UOTHER', ts: ((f.time - 1000) / 1000).toFixed(6), thread_ts: ts, text: 'new' },
+  ]
+  await sync()
+  await sync({ slot: 'secondary' })
+  assert.deepEqual(
+    f.notices.map((n) => n.projectId),
+    ['first', 'second'],
+  )
+  const state = await list()
+  assert.equal(state.items.length, 1)
+  assert.equal(state.secondary.items.length, 1)
+  assert.equal(state.secondary.items[0].taskId, 'second-owner')
   assert.equal(f.tasks.length, 0)
 })

@@ -1,5 +1,6 @@
 'use strict'
 
+const { createNotifications } = require('./notifications.cjs')
 const { createTriage, valid } = require('./triage.cjs')
 const { identify, createSlack, SlackError, api } = require('./slack.cjs')
 const { createMentions } = require('./mentions.cjs')
@@ -9,7 +10,7 @@ const { linear } = require('./linear.cjs')
 // The extension host exposes a single workspace SQLite store. Secondary SQL
 // uses separate tables and indexes; only constant SQL, never values, is rewritten.
 const names =
-  /\b(?:routes|slot_guard|cases|events|by_thread|by_message|by_root|slack_(?:read_cursors|read_due|read_limits|envelopes|envelope_age|mention_sync|mention_seen)|dm_(?:sync|heads|drafts))\b/g
+  /\b(?:routes|slot_guard|cases|events|by_thread|by_message|by_root|slack_(?:subscriptions|notifications|read_cursors|read_due|read_limits|envelopes|envelope_age|mention_sync|mention_seen)|dm_(?:sync|heads|drafts))\b/g
 function secondaryStore(db) {
   const scope = (sql) => sql.replace(names, 'secondary_$&')
   return { exec: (sql) => db.exec(scope(sql)), prepare: (sql) => db.prepare(scope(sql)) }
@@ -93,8 +94,8 @@ exports.activate = (context) => {
 
 async function verifyApp(appToken, account) {
   if (!appToken) return
-  const result = await api(globalThis.fetch, appToken, 'auth.test', {}, new AbortController().signal).catch(() =>
-    valid(false, '無法驗證 Socket Mode 所屬的工作區，請使用已驗證的權杖或定時同步。'),
+  const result = await api(globalThis.fetch, appToken, 'auth.test', {}, new AbortController().signal).catch(
+    () => valid(false, '無法驗證 Socket Mode 所屬的工作區，請使用已驗證的權杖或定時同步。'),
   )
   valid(
     result.team_id === account.teamId &&
@@ -148,7 +149,8 @@ function createSlot(ws, db, prefix, other) {
       const rows = stored()
       const destinations = other().projects()
       const peers = other().accounts()
-      for (const owner of all) valid(all.every((a) => same(a, owner)) && !peers.some((a) => overlaps(a, owner)))
+      for (const owner of all)
+        valid(all.every((a) => same(a, owner)) && !peers.some((a) => overlaps(a, owner)))
       for (const row of rows) {
         const cred = row.channel === 'dm' ? dmConnection : connection
         valid(cred.teamId && !destinations.has(row.projectId))
@@ -159,7 +161,9 @@ function createSlot(ws, db, prefix, other) {
       // Validate retained source records, including an interrupted legacy
       // setup where a connection or route may have disappeared.
       const identity = all[0]
-      for (const event of db.prepare("SELECT DISTINCT substr(mid,1,instr(mid,':')-1) AS team FROM events").all())
+      for (const event of db
+        .prepare("SELECT DISTINCT substr(mid,1,instr(mid,':')-1) AS team FROM events")
+        .all())
         valid(event.team === identity?.teamId)
       const allowed = new Set(rows.map((r) => r.projectId))
       for (const record of queue.list())
@@ -171,6 +175,18 @@ function createSlot(ws, db, prefix, other) {
             row.owner === dmOwner(dmConnection) &&
               allowed.has(item.projectId) &&
               new URL(item.url).hostname === identity?.host,
+          )
+        }
+      }
+      if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='slack_notifications'").get()) {
+        for (const row of db.prepare('SELECT owner,project,data FROM slack_notifications').all()) {
+          const item = JSON.parse(row.data)
+          valid(
+            identity &&
+              row.owner === dmOwner(identity) &&
+              allowed.has(row.project) &&
+              item.projectId === row.project &&
+              new URL(item.url).hostname === identity.host,
           )
         }
       }
@@ -197,6 +213,7 @@ function createSlot(ws, db, prefix, other) {
     dmConnection = {},
     dm,
     mentions,
+    participation,
     transport,
     lastError = null,
     dmError = null,
@@ -211,6 +228,30 @@ function createSlot(ws, db, prefix, other) {
     alive,
   })
   const dmOwner = (account) => account.teamId + ':' + account.userId
+  function notifications(account, setting) {
+    if (!setting?.unified) return
+    valid(typeof intake.route === 'function', '請先更新 Atelier 以使用統一通知。')
+    const previous = db.prepare('SELECT payload FROM cases WHERE root=? ORDER BY updated DESC')
+    return createNotifications({
+      db,
+      intake,
+      ...account,
+      route: () => alive() && routes().find((r) => r.channel === setting.channel && r.unified),
+      legacy: (project, root) =>
+        previous
+          .all(root)
+          .map((x) => JSON.parse(x.payload))
+          .find(
+            (x) =>
+              x.projectId === project &&
+              x.taskId &&
+              x.state === 'linked' &&
+              ['done', 'in_progress'].includes(
+                intake.status({ projectId: project, taskId: x.taskId }).status,
+              ),
+          )?.taskId,
+    })
+  }
   function startDM() {
     dm?.stop()
     dm = null
@@ -222,6 +263,7 @@ function createSlot(ws, db, prefix, other) {
       }
       dm = createDirectMessages({
         ...dmConnection,
+        notifications: notifications(dmConnection, route),
         verify: verify(dmConnection),
         db,
         intake,
@@ -233,20 +275,38 @@ function createSlot(ws, db, prefix, other) {
     }
   }
   function start() {
+    participation?.stop()
+    participation = null
     mentions?.stop()
     mentions = null
     transport?.stop()
     transport = null
     const direct = routes().find((r) => r.channel === '*' && r.enabled)
     const enabled = routes().filter((r) => r.enabled && r.channel !== '*' && r.channel !== 'dm')
+    const notify = notifications(connection, direct)
+    // Discover recent thread roots without submitting historical messages.
+    const discoverSince = notify ? Math.max(0, direct.autoSince - direct.days * 86400000) : direct?.autoSince
     if (direct && connection.teamId && !closed) {
+      if (notify) {
+        participation = createMentions({
+          ...connection,
+          db,
+          verify: verify(connection),
+          since: discoverSince,
+          participation: true,
+          onMessage: (m) => {
+            if (!closed && !m.channel.startsWith('D')) return notify.deliver(m)
+          },
+        })
+        participation.start()
+      }
       mentions = createMentions({
         ...connection,
         verify: verify(connection),
         db,
-        since: direct.autoSince,
+        since: discoverSince,
         onMessage: (m) => {
-          if (!closed) queue.ingest(m)
+          if (!closed) return notify ? notify.deliver(m) : queue.ingest(m)
         },
       })
       mentions.start()
@@ -259,7 +319,12 @@ function createSlot(ws, db, prefix, other) {
       mentions: !!direct,
       channels: enabled.map((r) => r.channel),
       daysByChannel: Object.fromEntries(enabled.map((r) => [r.channel, r.days])),
-      onMessage: (m) => queue.ingest(m, m.manual),
+      subscriptions: notify?.threads,
+      since: direct?.autoSince,
+      onMessage: async (m) => {
+        if (notify && (await notify.deliver(m))) return
+        if (enabled.some((r) => r.channel === m.channel) || !notify) queue.ingest(m, m.manual)
+      },
     })
     transport.start()
   }
@@ -295,6 +360,8 @@ function createSlot(ws, db, prefix, other) {
   timer.unref()
   function stopReaders() {
     dm?.stop()
+    participation?.stop()
+    participation = null
     mentions?.stop()
     transport?.stop()
   }
@@ -312,13 +379,18 @@ function createSlot(ws, db, prefix, other) {
       const userToken = input.dmUserToken
       valid(!input.userToken && !input.linearToken && !input.appToken)
       valid(
-        typeof userToken === 'string' && userToken.length > 0 && userToken.length < 4096 && !/\s/.test(userToken),
+        typeof userToken === 'string' &&
+          userToken.length > 0 &&
+          userToken.length < 4096 &&
+          !/\s/.test(userToken),
       )
-      const account = await identify(userToken, globalThis.fetch, ['search:read', 'im:history']).catch((e) => {
-        if (e instanceof SlackError && e.message === 'missing_scope')
-          valid(false, '私訊需要 search:read 和 im:history，請重新授權。')
-        throw e
-      })
+      const account = await identify(userToken, globalThis.fetch, ['search:read', 'im:history']).catch(
+        (e) => {
+          if (e instanceof SlackError && e.message === 'missing_scope')
+            valid(false, '私訊需要 search:read 和 im:history，請重新授權。')
+          throw e
+        },
+      )
       const owner = routes().find((r) => r.channel === 'dm')?.dmOwner
       valid(!owner || owner === dmOwner(account), '請使用原私訊工作區和帳號。')
       valid(
@@ -380,7 +452,9 @@ function createSlot(ws, db, prefix, other) {
         typeof enabled === 'boolean',
     )
     valid(
-      typeof rules === 'string' && rules.length <= 4096 && (!teamKey || /^[A-Z][A-Z0-9]{0,12}$/.test(teamKey)),
+      typeof rules === 'string' &&
+        rules.length <= 4096 &&
+        (!teamKey || /^[A-Z][A-Z0-9]{0,12}$/.test(teamKey)),
     )
     valid(!owner || (teamKey && /^[a-f0-9-]{36}$/.test(owner)))
     if (channel === 'dm') valid(!workflowId && !teamKey && !owner && !rules && auto && days === 1)
@@ -402,7 +476,18 @@ function createSlot(ws, db, prefix, other) {
       }
     }
     const time = Date.now()
+    const unified = (channel === '*' || channel === 'dm') && input.unified === true
+    if (enabled && unified) valid(typeof intake.route === 'function', '請先更新 Atelier 以使用統一通知。')
+    if (enabled && (channel === '*' || channel === 'dm'))
+      valid(
+        !others.some(
+          (r) =>
+            r.channel !== channel && ['*', 'dm'].includes(r.channel) && r.enabled && !!r.unified !== unified,
+        ),
+        '請先暫停另一項同步，再一起啟用統一通知。',
+      )
     const value = {
+      unified,
       channel,
       projectId,
       workflowId,
@@ -437,6 +522,16 @@ function createSlot(ws, db, prefix, other) {
         sync: { error: disabled },
       }
     const items = queue.list(taskId)
+    if (
+      pin &&
+      db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='slack_notifications'").get()
+    ) {
+      const records = db
+        .prepare('SELECT data FROM slack_notifications WHERE owner=? AND (? IS NULL OR task=?)')
+        .all(dmOwner(pin), taskId ?? null, taskId ?? null)
+      items.push(...records.map((r) => JSON.parse(r.data)))
+      items.sort((a, b) => b.updatedAt - a.updatedAt)
+    }
     const { teamId, userId, url } = dmConnection
     if (teamId && db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='dm_drafts'").get()) {
       const rows = db
@@ -462,12 +557,18 @@ function createSlot(ws, db, prefix, other) {
           ? '請替 Slack 使用者權杖增加 search:read 並重新授權。'
           : search.error || sync.error
       sync.gap =
-        search.gap || !sync.connected ? '跨頻道搜尋受 Slack 索引及搜尋篩選限制，部分標註可能延遲或遺漏。' : false
+        search.gap || !sync.connected
+          ? '跨頻道搜尋受 Slack 索引及搜尋篩選限制，部分標註可能延遲或遺漏。'
+          : false
     }
+    if (participation?.status().error) sync.error ||= participation.status().error
     if (dm) {
       const info = dm.status()
       if (info.error === 'missing_scope') info.error = '私訊需要 search:read 和 im:history，請重新授權。'
       else if (info.error) info.error = '私訊同步失敗（' + info.error + '）'
+      else if (info.history?.some(Boolean))
+        info.error =
+          '私訊搜尋已啟用，歷史同步未完整連線。請檢查 im:read、im:history、mpim:read 和 mpim:history。'
       if (!transport) Object.assign(sync, info, { connected: false })
       sync.dm = info
       sync.error ||= info.error
@@ -493,7 +594,10 @@ function createSlot(ws, db, prefix, other) {
   async function sync({ channel, threadTs }) {
     valid(transport || (!channel && dm), '請先連接 Slack 並啟用頻道。')
     if (channel) await transport.syncThread(channel, threadTs)
-    else await Promise.all([transport?.poll(), mentions?.poll(), dm?.poll()])
+    else {
+      await Promise.all([mentions?.poll(), participation?.poll(), dm?.poll()])
+      await transport?.poll()
+    }
     pump()
     return { ok: true }
   }
