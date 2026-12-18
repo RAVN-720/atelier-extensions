@@ -1,7 +1,7 @@
 {
   "name": "atelier-linear-tools",
   "displayName": "Linear tools",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "description": "Linear issue import, creation and scheduled writeback for Atelier",
   "engines": {
     "node": ">=18.19.0",

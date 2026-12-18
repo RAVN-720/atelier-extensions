@@ -26,6 +26,16 @@ Build the bundled entry with `npm run build`. The integration tests use the Atel
 ATELIER_CORE_ROOT="$HOME/atelier" node "$HOME/atelier/node_modules/vitest/vitest.mjs" run --config packages/atelier-worktree-caches/vitest.config.mjs
 ```
 
+## 1.7.5 長期閒置的進行中任務
+
+任務還沒結束，但工作目錄已閒置滿 48 小時，磁碟不足的檢查會把這個目錄根層的 `node_modules`、`.venv`、`.mypy_cache` 交給提前清理（可用空間 10% 以下）。報告標 `dormant: true`，刪除或預覽後 `reason` 為 `"dormant"`。
+
+- 閒置時間取檔案、Git 活動與共同任務結束時間中最晚的一項。快取本身的檔案修改與變更時間也要滿 48 小時。
+- 每個快取都要通過提前清理的完整驗證：能由專案鎖檔重建、不含憑證或其他受保護內容。刪除前重查快取內容、閒置時間和 `worktree-pressure.disabled`，任一改變就保留。
+- 只回收快取。工作目錄、Git 狀態與未提交內容都保留，報告記 `removal: "task-active"`。任務恢復後，專案下次安裝或建置會重建快取。
+- 只看這個目錄本身。同組其他成員進行中或剛使用不會阻擋。這個目錄有人使用、含巢狀儲存庫、受保護或掃描失敗時，仍會保留。
+- 每日排程、主機套用、獨立 CLI、可用空間高於 10%、建立 `worktree-pressure.disabled` 或限快取模式時不刪除，維持 `task-active`。
+
 ## 1.7.1 清理期間新增工作目錄
 
 同一專案下同名的工作目錄會一起檢查。清理期間若 Git 新增工作目錄，清理程式會保留該儲存庫的工作目錄。若新目錄位於另一個工作目錄內或包含它，也會保留另一個目錄和同組項目。其他群組繼續回收。
@@ -76,7 +86,7 @@ curl -fsS "$ATELIER_URL/call" -H 'content-type: application/json' -H 'x-atelier-
 
 主機最多收到最近開始的兩萬筆執行紀錄。更早的任務可能跨過分界，系統會等到所有省略的執行時段結束並超過兩分鐘，才採信之後建立的目錄。若紀錄遭截斷且無法排除共同任務，會保留該目錄和同組目錄，並在該目錄記下 `incomplete-history`。
 
-- **一般回收**時，只推定出一個任務時，閒置滿 24 小時可回收通過檢查的快取。多個任務時段重疊時，從最後一次檔案或 Git 活動起算，滿 48 小時才可回收快取或目錄。若主機允許移除整個工作目錄，還須閒置滿七天、Git 狀態乾淨，且連線確認遠端預設分支已包含該提交。
+- **一般回收**時，只推定出一個任務時，閒置滿 24 小時可回收通過檢查的快取。多個任務時段重疊時，從最後一次檔案或 Git 活動起算，滿 48 小時才可回收快取。若主機允許移除整個工作目錄，還須閒置滿七天、Git 狀態乾淨，且連線確認遠端預設分支已包含該提交。
 - **同一專案有同名工作目錄**時，如果其中一個找不到所屬任務，須等它閒置滿 48 小時、Git 乾淨、無鎖、無巢狀儲存庫且無人使用，其他成員才能進行一般回收。掃描錯誤只阻擋相關群組的一般回收，無法界定範圍時保留全部。
 - **磁碟用量達 90% 時**，單一目錄依檔案、Git 活動與推定任務結束時間中最晚的一項計算閒置時間。若只有多個任務時間重疊，檔案與 Git 都已閒置滿 48 小時，則以實際活動為準。報告以 `release: "pressure"` 標示推定歸屬的例外。只有 `decision` 為 `removed` 才表示目錄已移除。
 - **提前移除整個目錄**須閒置滿 24 小時、無人使用、Git 乾淨，且已合併到遠端預設分支。兩次任務紀錄都確認無主的單一目錄也適用。推定或無主目錄不適用 12 小時的快取回收。限快取模式或停用提前回收時，沿用一般規則。
@@ -97,7 +107,7 @@ Git 登記只有 ASCII 字母大小寫不同時，掃描器逐層核對裝置、
 
 ## What version 1.5.0 protects
 
-Before planning or deleting a cache or a whole worktree, the runner checks other worktrees with the same job name in the same project. It matches Git registrations, submodule checkouts and the project's on-disk layouts. A peer can block deletion but cannot supply ownership. The report uses `sibling-veto` for a group with an active, locked, excluded, dirty, busy, recently used or unverifiable peer. Unrelated projects can reuse the same name.
+Before planning or deleting a cache or a whole worktree, the runner checks other worktrees with the same job name in the same project. It matches Git registrations, submodule checkouts and the project's on-disk layouts. A peer can block deletion but cannot supply ownership. The report uses `sibling-veto` for a group with an active, locked, excluded, dirty, busy, recently used or unverifiable peer. Since 1.7.5, a pressure check judges the caches of a dormant open task's checkout on that checkout alone (see 1.7.5). Unrelated projects can reuse the same name.
 
 The runner identifies main checkouts before walking source files. A main checkout remains protected even when it appears only in an ownership record. An external linked checkout with a missing common Git directory stays protected along with every related layout and alias. The runner can continue elsewhere only when it can verify the missing directory and bound the affected paths. Unreadable ownership or an unknown alias boundary stops all deletion. An incomplete repository list blocks early cleanup across the host. Independent ordinary cleanup can continue if the affected paths are known.
 
@@ -118,7 +128,7 @@ To preview both passes on a worker, use the coordinator’s private `diskCleanup
 
 An incomplete ordinary sweep blocks all early cleanup. The worker checks its data volume again before and after each early target. It stops when free space rises above 10%. Both the initial coordinator snapshot and one refresh must be current and agree on the group. Directly registered tasks must be finished or canceled. A reopened registered task, a busy checkout or conflicting ownership keeps the group. Preview leaves the worktrees and retention records alone.
 
-每輪最多檢查八項。快取、編譯目錄、工作目錄與同組成員各占一個名額，查驗失敗也計入。排程先看閒置時間和路徑，有 webpack 或整個工作目錄時，每 30 分鐘輪換起點。同組名額不足就整組延後。1.7.4 起，若上次因保護規則或證據不足而保留整組，且目錄與任務紀錄未變，兩小時內會先查其他組。有空位時仍會重查。上次的結果只影響順序，每次刪除都要重新驗證。
+每輪最多檢查八項。快取、編譯目錄、工作目錄與同組成員各占一個名額，查驗失敗也計入。排程先看閒置時間和路徑，有 webpack 或整個工作目錄時，每 30 分鐘輪換起點。同組名額不足就整組延後。1.7.4 起，若上次因保護規則或證據不足而保留整組，且目錄與任務紀錄未變，兩小時內會先查其他組。有空位時仍會重查。上次的結果只影響順序，每次刪除都要重新驗證。1.7.5 起，有快取等待時，工作目錄合計最多先占四個名額，快取用不完的名額再分給工作目錄。
 
 ### After 12 idle hours and before 24 hours
 
@@ -140,7 +150,7 @@ The runner can also remove one verified compiler directory at a time under `.nex
 
 提前回收限儲存庫直接登記在 `.worktrees` 的目錄。webpack 回收仍須有本機分支，且兩次任務紀錄都確認任務已結束。若目錄直接停在某次提交，須閒置滿 48 小時。無論提前移除或閒置滿七天，遠端預設分支都須包含該提交及本機 HEAD 歷史中的每一次提交。無法連線、僅推到功能分支或合併時壓縮了提交，都會保留目錄。復原無分支的目錄時，使用報告中的提交執行 `git worktree add --detach <目錄> <提交>`。
 
-若同組尚在執行的任務都只靠多個重疊時段推定，所有成員須有歸屬、閒置滿 48 小時，並逐一通過遠端預設分支、檔案及程序檢查。兩次任務紀錄須一致。有任務直接登記使用任一成員時，整組保留。每組每輪最多移除一個目錄，下一輪再確認成員。
+任何任務仍在進行時，即使只根據執行時段推定歸屬，也會保留該工作目錄和同組工作目錄。磁碟壓力下仍可依閒置規則回收符合條件的快取。
 
 Next.js 15.5.28 的 `next-env.d.ts` 與 PDF.js 5.5.207 的 197 個靜態檔案須符合已提交的相依版本與產生條件，並通過完整內容校驗。執行 `npm ci` 後，專案的 `npm run dev` 可重建這些檔案。其他版本、改過的檔案及額外內容都保留。
 
@@ -151,6 +161,12 @@ For Terraform projects, both passes check each download against checksums commit
 - A provider package must match its address, version and `h1` checksum in the committed `.terraform.lock.hcl`. The checksum covers the filenames and bytes of the binary and optional license.
 - A module download requires a committed `SHA256SUMS` listing exactly the files under `.terraform/modules/`, including `modules.json`. Each line contains the SHA-256 digest, two spaces and the path relative to the configuration directory.
 - A generated ignored lock file can pass on its own. It cannot verify a provider. Missing or mismatched checksums, extra files, Terraform state and credentials keep the checkout in place.
+
+## Completion sweeps
+
+A supporting host calls the service with `source: "completed"` after task completion, at startup and daily. Preview with `diskCleanup.pruneWorktreeCaches` and `{"workerId":"example-worker","dryRun":true,"completed":true}`. The sweep requires two fresh, matching ownership inventories, a linked checkout, clear process and sibling checks and live Git recovery evidence. A directly registered finished task can release its checkout without waiting for idle time, even outside `.worktrees`. The remote default branch or the verified same-name branch on origin must contain HEAD. Local branches remain available.
+
+An inferred owner or a confirmed unowned checkout needs 48 quiet hours and a merge into the remote default branch. A changed owner, active task, local edits, unknown ignored files or failed remote proof keeps the checkout. The pass leaves caches in retained checkouts alone. The host receives blocked counts and a bounded sample of task IDs. Ordinary sweeps use actual reflog event times where available so log maintenance alone does not restart the idle period.
 
 ## Inspect a run or stop early cleanup
 
@@ -167,7 +183,7 @@ Match the UTC `at` value in the latest report with a `worktree-caches` history e
 | `domains["worktree-removal"].merged` | Early checkout counts for `considered`, `planned`, `deleted`, `failed` and `deferred`, with checkout reasons in `reasons` and cache reasons in `cacheReasons`. History carries this breakdown under `merged`. |
 | `plannedWorktrees`, `removedWorktrees` | Host summary counts for whole checkouts across both passes. These already contribute to the host's overall planned and deleted counts. |
 
-When `pressure.reason` is `target-cap` and `pressure.considered` is zero, check `merged.considered` and `merged.reasons`. Checkouts can use all eight slots before the runner inspects a cache. Check `pressure.deferred` for remaining caches and `merged.deferred` for remaining checkouts. A checkout-only run can report `no-candidates` for caches and still remove a worktree. A zero plan with `ordinary-incomplete` requires checking the blockers. A zero plan with `below-threshold` means the volume had enough free space. Compare `availableBefore` and `availableAfter` in GiB by dividing bytes by 1,073,741,824. Count `pressure.allocatedBytes` once within `freedBytes`.
+When `pressure.reason` is `target-cap` and `pressure.considered` is zero, check `merged.considered` and `merged.reasons`. Since 1.7.5, checkouts take at most four slots while caches wait, and caches leave unused slots to checkouts. Check `pressure.deferred` for remaining caches and `merged.deferred` for remaining checkouts. A checkout-only run can report `no-candidates` for caches and still remove a worktree. A zero plan with `ordinary-incomplete` requires checking the blockers. A zero plan with `below-threshold` means the volume had enough free space. Compare `availableBefore` and `availableAfter` in GiB by dividing bytes by 1,073,741,824. Count `pressure.allocatedBytes` once within `freedBytes`.
 
 Create `artifact-retention/worktree-pressure.disabled` to stop early cleanup while keeping the ordinary rules and sibling protection. Either shared disable file above stops both passes. Remove the corresponding file to resume. A failed refresh, interruption, partial removal or report failure leaves the successful marker unchanged. The next run checks remaining files again under the same lock. It gives no credit for earlier unlinks. Cache contents have no backup.
 

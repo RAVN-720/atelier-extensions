@@ -1,0 +1,12 @@
+body { margin: 0; color: var(--ink, #222); font: var(--text-sm, 14px)/1.5 var(--font, system-ui); }
+section:has(> div:not(:empty)) { margin: 1px; padding: 14px; background: var(--surface, white); border: 1px solid var(--hairline, #ddd); border-radius: var(--r-card, 16px); overflow-wrap: anywhere; }
+h3, p { margin: 0; }
+h3 { font-size: var(--text-md, 16px); }
+article { display: grid; gap: 6px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--hairline, #ddd); }
+label { display: flex; gap: 8px; align-items: flex-start; cursor: pointer; }
+input { flex-shrink: 0; margin: 2px 0; width: 18px; height: 18px; accent-color: var(--accent, #2565cf); }
+small { color: var(--ink-2, #565656); font-size: var(--text-xs, 13px); }
+select, button { max-width: 100%; min-height: 38px; font: inherit; border-radius: var(--r-control, 10px); border: 1px solid var(--hairline, #ddd); padding: 6px 10px; background: var(--surface, white); color: inherit; cursor: pointer; }
+button { margin: 10px 8px 0 0; font-weight: 600; color: var(--accent, #2565cf); }
+[role=alert] { color: var(--danger, #bf3939); }
+[aria-busy=true] :is(select, input, button) { cursor: wait; }
