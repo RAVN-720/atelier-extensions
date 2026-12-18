@@ -25,7 +25,7 @@ function errorText(error) {
 }
 
 
-export const WORKTREE_CACHES = Object.freeze({ pressureIdleMs: 12 * 3600_000, maxPressureTargets: 8, finishedIdleMs: 24 * 3600_000, unownedIdleMs: 48 * 3600_000, manifestMaxAgeMs: 10 * 60_000, runBudgetMs: 15 * 60_000, scanMaxAgeMs: 60_000, maxWorktrees: 1000, maxWalkEntries: 300_000, maxWalkDepth: 32, maxReportedPaths: 10_000, removeIdleMs: 7 * 24 * 3600_000, fetchTimeoutMs: 120_000 })
+export const WORKTREE_CACHES = Object.freeze({ pressureIdleMs: 12 * 3600_000, maxPressureTargets: 8, finishedIdleMs: 24 * 3600_000, unownedIdleMs: 48 * 3600_000, manifestMaxAgeMs: 10 * 60_000, runBudgetMs: 15 * 60_000, scanMaxAgeMs: 60_000, maxWorktrees: 1000, maxWalkEntries: 300_000, maxWalkDepth: 32, maxReportedPaths: 10_000, removeIdleMs: 7 * 24 * 3600_000, fetchTimeoutMs: 120_000, dormantIdleMs: 24 * 3600_000 })
 const IGNORE_PROOF_BATCH = 256
 export const CACHE_NAMES = Object.freeze(['node_modules', '.next', '.turbo', '.dart_tool', '.gradle', '__pycache__', '.pytest_cache', '.mypy_cache'])
 export const PY_LOCKS = Object.freeze(['uv.lock', 'poetry.lock', 'Pipfile.lock', 'pdm.lock', 'requirements.txt'])
@@ -207,9 +207,11 @@ function checkoutIdleMs(entry, isDetached = detached(entry.meta)) {
   return ownerIdleMs(entry.owners, isDetached)
 }
 
-export function classifyWorktree({ owners, activityAt, now }) {
+// In dormant mode an open task does not count as activity by itself, so the
+// result measures how long its checkout has gone untouched.
+export function classifyWorktree({ owners, activityAt, now, dormant = false }) {
   const active = owner => owner.state === 'active'
-  const last = Math.max(activityAt, ...owners.map(owner => owner.finishedAt ?? (active(owner) ? now : activityAt)))
+  const last = Math.max(activityAt, ...owners.map(owner => owner.finishedAt ?? (active(owner) && !dormant ? now : activityAt)))
   const idleMs = now - last
   if (owners.some(active)) return { qualifies: false, reason: 'task-active', idleMs }
   const threshold = ownerIdleMs(owners)
@@ -455,18 +457,19 @@ function runAttribution(manifest, deps, locate) {
     entry.incompleteHistory = !direct && !runs.complete && (unknown || born < runs.from)
     if (unknown) { counters.noBirthTime++; return }
     if (entry.incompleteHistory) { counters.beforeFrom++; return }
-    const ids = new Set()
-    let inWindow = false
+    // A direct binding records the task whose run used this path. Concurrent
+    // runs of other tasks in the same repository are not owners.
+    if (direct) return
+    let inWindow = false, nearest = -Infinity, ids = new Set()
     for (const { taskId, startedAt, endedAt } of runs.windows) {
       if (born < startedAt - runs.marginMs || born > (endedAt ?? now) + runs.marginMs) continue
       inWindow = true
-      if (runs.tasks[taskId].repositories.some(path => matches(entry, path))) ids.add(taskId)
-    }
-    // A direct binding settles attribution, but cannot override an open co-owner.
-    if (direct) {
-      const active = [...ids].filter(id => runs.tasks[id].state === 'active')
-      if (active.length) entry.owners.push({ path: entry.path, source: 'run-window', state: 'active', finishedAt: null, taskIds: active })
-      return
+      if (!runs.tasks[taskId].repositories.some(path => matches(entry, path))) continue
+      // The run that started last before the checkout appeared created it.
+      // Longer runs that merely overlap the birth time did not.
+      const start = Math.min(startedAt, born)
+      if (start > nearest) { nearest = start; ids = new Set() }
+      if (start === nearest) ids.add(taskId)
     }
     if (!ids.size) {
       entry.confirmedUnowned = true
@@ -1005,7 +1008,9 @@ function bindPeers(manifest, candidates, repos, main, failedRoots, unresolved, r
         g.members.some(m => [...m.aliases].some(path => protectedInside(path, p.root) || protectedInside(path, root + '-worktrees')) ||
           [...m.registrations.keys()].some(repo => repo !== p.root)))) g.unsafe ||= 'discovery-failed'
     if (g.members.some(m => m.failed || m.excluded || m.locked)) g.unsafe ||= 'protected'
-    if (g.members.some(m => m.incompleteHistory || m.owners.some(o => o.state === 'active'))) g.unsafe ||= 'ownership'
+    // A lone checkout of an open task is not a peer of anything. Its caches go
+    // through the dormant lane; any group of two or more stays protected.
+    if (g.members.some(m => m.incompleteHistory || g.members.length > 1 && m.owners.some(o => o.state === 'active'))) g.unsafe ||= 'ownership'
   }
   // Propagate vetoes over every shared identity, independent of list order.
   const pending = [...groups.values()].filter(g => g.unsafe)
@@ -1105,7 +1110,7 @@ async function checkPeers(entry, deps, scan, early = false, released = false, id
       if (peer.excluded || peer.failed || peer.locked) return 'protected'
       if (worktreeInUse(peer, scan)) return 'in-use'
       if (!early && group.members.length === 1 && !group.requireMerge) continue
-      if (peer.owners.some(owner => owner.state === 'active')) return 'ownership'
+      if (!idleCache && peer.owners.some(owner => owner.state === 'active')) return 'ownership'
       const minimum = idleCache ? cacheMinimum(peer) : null
       if (idleCache && !minimum) return 'ownership'
       const exempt = minimum || released && peer === entry
@@ -1116,7 +1121,7 @@ async function checkPeers(entry, deps, scan, early = false, released = false, id
       if (minimum && cacheIdle(peer, walk, deps.now()) < minimum) return 'recent-peer'
       evidence.set(peer, [adminState(peer), walk.activityAt])
       if (walk.nested || !await cleanGit(peer, deps)) return 'unsafe-git'
-      if (early && classifyWorktree({ owners: peer.owners, activityAt: walk.activityAt, now: deps.now() }).idleMs < WORKTREE_CACHES.pressureIdleMs) return 'recent-peer'
+      if (early && cacheIdle(peer, walk, deps.now()) < WORKTREE_CACHES.pressureIdleMs) return 'recent-peer'
     }
     for (const [peer, [admin, activity]] of evidence) {
       const latest = walkWorktree(peer, deps)
@@ -1740,10 +1745,13 @@ function executeCache({ entry, path, guard, current, early, minIdleMs }, deps, r
   const compiler = name.split('/').at(-1)
   const supported = (minIdleMs && basename(name) === '__pycache__') || pressureNames.has(name) || (name === '.next/cache/webpack/' + compiler &&
     (early ? compilers : developmentCompilers).includes(compiler))
-  const { idleMs } = classifyWorktree({ owners: entry.owners, activityAt: minIdleMs ? changedAt(guard) : guard.activityAt, now: deps.now() })
+  const { idleMs } = classifyWorktree({ owners: entry.owners, activityAt: minIdleMs ? changedAt(guard) : guard.activityAt, now: deps.now(), dormant: Boolean(minIdleMs) })
   const idle = minIdleMs ?? (early ? WORKTREE_CACHES.pressureIdleMs : ownerIdleMs(entry.owners))
   const proof = actions.proofs.get(guard)
-  if (proof?.entry !== entry || proof.path !== path || proof.sourceIntact?.() === false || entry.owners.some(owner => owner.state === 'active') || !supported || !(idleMs >= idle) ||
+  // An open task's checkout only loses a top-level dependency or bytecode cache.
+  const open = entry.owners.some(owner => owner.state === 'active') &&
+    !(minIdleMs && minIdleMs === cacheMinimum(entry) && independentCache(entry, path))
+  if (proof?.entry !== entry || proof.path !== path || proof.sourceIntact?.() === false || open || !supported || !(idleMs >= idle) ||
       entry.group.unsafe || actions.paths.has(path) || guard.path !== path ||
       guard.consumed || !guard.entries.has('') || !safeTarget(path, entry.path) || !current()) throw new Error('Invalid cache proof')
   actions.proofs.delete(guard)
@@ -1869,14 +1877,18 @@ async function ordinaryCachePass({ queue, deps, data, report, result, actions, r
 function cacheMinimum(entry) {
   if (entry.excluded || entry.incompleteHistory || entry.meta?.kind !== 'linked' || entry.aliases.size !== 1 ||
       entry.registrations.size !== 1 || entry.group.incompleteRegistration || entry.group.discoveryRelated ||
-      entry.group.unsafe || entry.owners.some(owner => owner.state !== 'finished' || owner.path !== entry.path)) return null
+      entry.group.unsafe || entry.owners.some(owner => !['finished', 'active'].includes(owner.state) || owner.path !== entry.path)) return null
+  // An open task keeps its checkout. After a day without file activity its
+  // ignored dependency and bytecode caches can be rebuilt on demand.
+  if (entry.owners.some(owner => owner.state === 'active'))
+    return entry.group.members.length === 1 ? WORKTREE_CACHES.dormantIdleMs : null
   if (!entry.owners.length && !entry.confirmedUnowned) return null
   return entry.owners.length && entry.owners.every(owner => owner.source !== 'run-window')
     ? WORKTREE_CACHES.pressureIdleMs : ownerIdleMs(entry.owners)
 }
 
 function cacheIdle(entry, walk, now) {
-  return classifyWorktree({ owners: entry.owners, activityAt: walk.activityAt, now }).idleMs
+  return classifyWorktree({ owners: entry.owners, activityAt: walk.activityAt, now, dormant: true }).idleMs
 }
 
 function independentCache(entry, path) {
@@ -1950,7 +1962,8 @@ const slotGroup = item => item.idleCache && item.entry.group.members.length === 
 function slotTargets(peer, walk, state, now) {
   if (state.whole) return [peer.path]
   const permitted = new Set(idleTargets(peer, walk, now))
-  for (const path of pressureTargets(peer, walk)) if (!independentCache(peer, path)) permitted.add(path)
+  if (!peer.owners.some(owner => owner.state === 'active'))
+    for (const path of pressureTargets(peer, walk)) if (!independentCache(peer, path)) permitted.add(path)
   if (state.group.members.length > 1 && [...permitted].some(path => !state.items.some(item => item.path === path)))
     return [...permitted]
   return state.items.filter(item => item.entry.key === peer.key && permitted.has(item.path) &&
@@ -2907,13 +2920,20 @@ export async function pruneWorktreeCaches(options, injected = {}) {
       const entry = candidates[index]
       const owning = entry.owners
       const record = { path: entry.path, owner: owning.some(owner => owner.state === 'active') ? 'active' : owning.length ? 'finished' : 'unowned', taskIds: [...new Set(owning.flatMap(owner => owner.taskIds))], activityAt: 0, decision: 'kept', reason: '' }
+      if (record.owner === 'active') record.activeTaskIds = [...new Set(owning.filter(owner => owner.state === 'active').flatMap(owner => owner.taskIds))]
       if (owning.some(owner => owner.source === 'run-window')) record.ownerSource = 'run-window'
       const released = release && pressureException(entry)
       if (released && owning.length) record.release = 'pressure'
       result.worktrees.push(record)
       if (entry.excluded) { record.reason = 'excluded'; continue }
       if (entry.incompleteHistory) { record.reason = 'incomplete-history'; continue }
-      if (record.owner === 'active') { record.reason = 'task-active'; continue }
+      if (record.owner === 'active') {
+        record.reason = 'task-active'
+        // Under pressure, a quiet checkout of an open task can still give up
+        // its ignored caches. The checkout and every other file stay.
+        if (completion || !verifyIdle || !cacheMinimum(entry)) continue
+        record.dormant = true
+      }
       if (completion) {
         const previous = prior.byIdentity.get(entry.key)
         if (!previous || previous.group.fingerprint !== entry.group.fingerprint ||
@@ -2929,11 +2949,12 @@ export async function pruneWorktreeCaches(options, injected = {}) {
         if (result.status !== 'pruned' || !enabled(data)) { markIncomplete('interrupted'); record.reason = 'interrupted'; return false }
         if (!checkBoundary(entry, record)) return false
         const prior = entry.group.unsafe
-        const cause = await checkPeers(entry, deps, scan, false, released)
+        const cause = await checkPeers(entry, deps, scan, false, released, Boolean(record.dormant))
         if (!checkBoundary(entry, record)) return false
         if (cause) {
           record.decision = 'kept'
-          record.reason = cause === 'in-use' && entry.group.members.length === 1 ? 'in-use' : 'sibling-veto'
+          // An open task's checkout that is not quiet enough stays task-active.
+          record.reason = record.dormant ? 'task-active' : cause === 'in-use' && entry.group.members.length === 1 ? 'in-use' : 'sibling-veto'
           record.veto = cause
           entry.group.unsafe = cause
           if (cause === 'inspection-failed' || cause === 'walk-limit') {
@@ -2963,7 +2984,7 @@ export async function pruneWorktreeCaches(options, injected = {}) {
           if (unlockedAdmin(entry) !== walked.admin) throw new Error('Git directory changed')
           if (overlappingRuns(owning) && !classifyWorktree({ owners: owning, activityAt: walkWorktree(entry, deps).activityAt,
             now: deps.now() }).qualifies) {
-            record.reason = 'recent-activity'
+            record.reason = record.dormant ? 'task-active' : 'recent-activity'
             record.decision = 'kept'
             return false
           }
@@ -2972,12 +2993,12 @@ export async function pruneWorktreeCaches(options, injected = {}) {
         } catch (error) {
           entry.group.unsafe = error.reason || 'inspection-failed'
           if (!error.reason) markIncomplete('admin')
-          record.reason = entry.group.members.length === 1 ? entry.group.unsafe : 'sibling-veto'
+          record.reason = record.dormant ? 'task-active' : entry.group.members.length === 1 ? entry.group.unsafe : 'sibling-veto'
           record.decision = 'kept'
           return false
         }
       }
-      const eligibility = classifyWorktree({ owners: owning, activityAt: walked.activityAt, now: deps.now() })
+      const eligibility = classifyWorktree({ owners: owning, activityAt: walked.activityAt, now: deps.now(), dormant: Boolean(record.dormant) })
       // Only an explicit task-to-path binding waives the quiet period.
       // A time-window match alone is insufficient for immediate removal.
       const explicit = record.owner === 'finished' && owning.every(o => o.source !== 'run-window' && o.path === entry.path)
@@ -2989,7 +3010,7 @@ export async function pruneWorktreeCaches(options, injected = {}) {
       const held = completion && !explicit && eligibility.idleMs < WORKTREE_CACHES.unownedIdleMs
       const recent = held || !eligibility.qualifies && !(completion && explicit)
       if (recent && (!pressureEnabled || eligibility.idleMs < WORKTREE_CACHES.pressureIdleMs)) {
-        record.reason = 'recent-activity'
+        record.reason = record.dormant ? 'task-active' : 'recent-activity'
         continue
       }
       let targets
@@ -3010,6 +3031,15 @@ export async function pruneWorktreeCaches(options, injected = {}) {
         record.reason = 'ownership'; continue
       }
       if (pressureEnabled) for (const name of walked.links) result.kept.push({ name, reason: 'symlink' })
+      if (record.dormant) {
+        record.reason = 'task-active'
+        const before = queue.length
+        collect(targets, { early: false })
+        const queued = new Set(queue.slice(before).map(item => item.path))
+        for (const name of targets) if (!queued.has(name))
+          result.kept.push({ name, reason: independentCache(entry, name) ? 'recent-activity' : 'task-active' })
+        continue
+      }
       if (recent) {
         record.reason = 'recent-activity'
         collect(targets, { checkout: released })
@@ -3410,13 +3440,16 @@ function proveCache(root, name, entries, tracked, current, guardIntact, proofSta
     if (webpack) requireProof(current())
     return buffer
   }
-  function read(path, limit = 16 * MiB) {
+  // A packaged file is compared with its wheel's RECORD hash right after the
+  // read, so it holds the published bytes. Published code may contain key
+  // header strings (for example a parser for them) without holding a secret.
+  function read(path, limit = 16 * MiB, packaged = false) {
     const expected = name === '.venv' ? entries.get(relative(target, path))
       : webpack || basename(name) === '__pycache__' ? lstatSync(path, { bigint: true }) : null
     return withFile(path, expected, (fd, size) => {
       requireProof(size <= limit && size <= remaining)
       const value = fill(fd, Buffer.alloc(size), 0)
-      checkSecrets(value)
+      if (!packaged) checkSecrets(value)
       return value
     })
   }
@@ -3472,9 +3505,9 @@ function proveCache(root, name, entries, tracked, current, guardIntact, proofSta
     for (let part = path; part !== '.' && !known.has(part); part = dirname(part)) known.add(part)
     return entries.get(path)
   }
-  function content(path, limit) {
+  function content(path, limit, packaged) {
     accept(path)
-    return read(join(target, path), limit)
+    return read(join(target, path), limit, packaged)
   }
   function text(path) { return content(path).toString() }
   try {
@@ -3493,7 +3526,7 @@ function proveCache(root, name, entries, tracked, current, guardIntact, proofSta
     }
     if (name === 'node_modules') proveNpm(proof)
     else if (name === '.venv') {
-      proveUv(proof)
+      proof.venv = proveUv(proof)
       if (known.size !== entries.size) return provePycache(proof, proofState, current, true).catch(rejectPack)
     } else if (name === '.mypy_cache') proveMypy(proof)
     else if (webpack) {
@@ -3548,6 +3581,92 @@ except (SyntaxError, ValueError, TypeError, OverflowError):
 `]
 }
 
+// Run an interpreter only if it lives outside the checkout and only its owner
+// or root can change it. Returns its resolved path.
+function trustedInterpreter(path, root) {
+  try {
+    const real = realpathSync(path), stat = lstatSync(real)
+    const owners = [0, process.getuid?.()]
+    if (!stat.isFile() || !owners.includes(stat.uid) || stat.mode & 0o022 || protectedInside(real, root)) return null
+    for (let dir = dirname(real); ; dir = dirname(dir)) {
+      const parent = lstatSync(dir)
+      if (!owners.includes(parent.uid) || parent.mode & 0o022 && !(parent.mode & 0o1000)) return null
+      if (dirname(dir) === dir) return real
+    }
+  } catch { return null }
+}
+
+// Exact recompilation inside a virtualenv's own interpreter. Files are opened
+// without following links and must match the stamps the guard recorded.
+// Import-hook modules (optimize -1, see importHookCache) are checked by header only.
+export function venvPycacheQuery() {
+  return ['-I', '-S', '-B', '-c', `
+import importlib.util, json, marshal, os, stat, sys, types
+from importlib._bootstrap_external import _code_to_timestamp_pyc, _code_to_hash_pyc
+def load(path, expected):
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or [str(info.st_dev), str(info.st_ino), str(info.st_size), str(info.st_mtime_ns)] != expected:
+            raise ValueError
+        chunks, size = [], 0
+        while size < info.st_size:
+            chunk = os.read(fd, info.st_size - size)
+            if not chunk:
+                raise ValueError
+            chunks.append(chunk)
+            size += len(chunk)
+        return b''.join(chunks), info
+    finally:
+        os.close(fd)
+def matches(row):
+    tag, optimize, source_path, cache_path, source_stamp, cache_stamp = row
+    if tag != sys.implementation.cache_tag:
+        return False
+    source, info = load(source_path, source_stamp)
+    data = load(cache_path, cache_stamp)[0]
+    flags = int.from_bytes(data[4:8], 'little')
+    if data[:4] != importlib.util.MAGIC_NUMBER or flags not in (0, 1, 3):
+        return False
+    if optimize < 0:
+        return flags == 0 and data[8:16] == (int(info.st_mtime) & 0xFFFFFFFF).to_bytes(4, 'little') + (len(source) & 0xFFFFFFFF).to_bytes(4, 'little')
+    code = compile(source, source_path, 'exec', dont_inherit=True, optimize=optimize)
+    if flags == 0:
+        expected = _code_to_timestamp_pyc(code, int(info.st_mtime), len(source))
+    else:
+        expected = _code_to_hash_pyc(code, importlib.util.source_hash(source), flags == 3)
+    if data == expected:
+        return True
+    # A frozenset constant is written in hash-seed order, so equal code can
+    # differ in bytes. Code equality compares instructions, constants and
+    # names; the filename and qualified name are checked on every level.
+    if data[:16] != expected[:16]:
+        return False
+    loaded = marshal.loads(memoryview(data)[16:])
+    def same(a, b):
+        return type(a) is type(b) and a == b and (not isinstance(a, types.CodeType) or (
+            a.co_filename == b.co_filename and a.co_qualname == b.co_qualname and
+            all(map(same, a.co_consts, b.co_consts))))
+    return same(loaded, code)
+try:
+    print('match' if all(map(matches, json.load(sys.stdin.buffer))) else 'mismatch')
+except (SyntaxError, ValueError, TypeError, OverflowError, OSError, EOFError, RecursionError):
+    print('mismatch')
+`]
+}
+
+// Import hooks write transformed bytecode beside normal bytecode under their
+// own name: pytest's assertion rewrite (name.cpython-312-pytest-9.0.2.pyc)
+// and beartype's claw (name.cpython-312.opt-beartype0v22v9.pyc). The name
+// carries the writer's version, so it maps to one installed distribution.
+function importHookCache(name) {
+  let match = /^([^/]+)\.(cpython-3\d+)-pytest-([-\w.+!]+)\.pyc$/.exec(name)
+  if (match) return { match, distribution: 'pytest@' + match[3] }
+  match = /^([^/]+)\.(cpython-3\d+)\.opt-beartype(\d+(?:v\d+)+)\.pyc$/.exec(name)
+  if (match) return { match, distribution: 'beartype@' + match[3].replaceAll('v', '.') }
+  return null
+}
+
 async function provePycache(proof, state, current, virtualenv = false) {
   const { root, target, entries, tracked, known, accept, read, content, requireProof } = proof
   const budget = state.pycache
@@ -3562,10 +3681,12 @@ async function provePycache(proof, state, current, virtualenv = false) {
   const rows = [], sources = new Map()
   let available = 16 * MiB - 2
   const stamp = stat => [stat.dev, stat.ino, stat.mode, stat.nlink, stat.size, stat.mtimeNs, stat.ctimeNs].join(':')
+  const fileStamp = stat => [stat.dev, stat.ino, stat.size, stat.mtimeNs].map(String)
   for (const key of entries.keys()) {
     if (known.has(key) || (virtualenv && !key.endsWith('.pyc'))) continue
     const cache = dirname(join(target, key))
-    const match = /^([^/]+)\.(cpython-3\d+)(?:\.opt-([12]))?\.pyc$/.exec(basename(key))
+    const rewrite = virtualenv ? importHookCache(basename(key)) : null
+    const match = rewrite?.match || /^([^/]+)\.(cpython-3\d+)(?:\.opt-([12]))?\.pyc$/.exec(basename(key))
     requireProof((virtualenv ? basename(cache) === '__pycache__' : cache === target) &&
       match && current() && accept(key).nlink === 1n)
     const source = join(dirname(cache), match[1] + '.py')
@@ -3573,11 +3694,19 @@ async function provePycache(proof, state, current, virtualenv = false) {
     let stat, bytes
     if (virtualenv) {
       // The guard covers both files here. Only use sources authenticated by
-      // proveUv, never other loose files found alongside the bytecode.
+      // proveUv, never other loose files found alongside the bytecode. The
+      // venv's interpreter reads both files itself and checks these stamps.
       const name = relative(target, source)
       stat = entries.get(name)
       requireProof(known.has(name) && stat?.type === 'file' && stat.nlink === 1n)
-      bytes = content(name, available)
+      // Only the installed hook package writes these modules. Their code
+      // cannot be regenerated without running it, so they also get a secret scan.
+      if (rewrite) requireProof(proof.venv.installed.has(rewrite.distribution) && content(key, available))
+      const row = JSON.stringify([match[2], rewrite ? -1 : Number(match[3] || 0), source, join(target, key), fileStamp(stat), fileStamp(entries.get(key))])
+      available -= Buffer.byteLength(row) + (rows.length ? 1 : 0)
+      requireProof(available >= 0)
+      rows.push(row)
+      continue
     } else {
       const oid = index.get(file)
       requireProof(oid && tracked.has(file) && realpathSync(source) === source)
@@ -3606,7 +3735,8 @@ async function provePycache(proof, state, current, virtualenv = false) {
   }
   requireProof(current() && state.sourceIntact?.() !== false)
   state.detail = 'verifier-unavailable'
-  const deadline = performance.now() + 5000
+  // A virtualenv has thousands of modules; each is compiled once.
+  const deadline = performance.now() + (virtualenv ? 60_000 : 5000)
   const run = (tool, args, input) => {
     const timeout = Math.floor(Math.min(deadline - performance.now(), budget.deadline - budget.now()))
     requireProof(current() && timeout > 0)
@@ -3614,13 +3744,23 @@ async function provePycache(proof, state, current, virtualenv = false) {
       killSignal: 'SIGKILL', maxBuffer: 4096, stdio: ['pipe', 'pipe', 'pipe'] }).trim()
   }
   try {
-    // Darwin's /usr/bin/python3 stub may open an installer with no selected tools.
-    if (process.platform === 'darwin') {
-      const developer = run('/usr/bin/xcode-select', ['-p'])
-      requireProof(isAbsolute(developer) && lexicalExists(join(developer, 'usr/bin/python3')))
+    let result
+    if (virtualenv) {
+      // Bytecode carries its interpreter's magic number, so only the venv's
+      // own Python can regenerate it. proveUv tied bin/python to that file.
+      const interpreter = trustedInterpreter(proof.venv.interpreter, root)
+      requireProof(interpreter)
+      budget.count++
+      result = run(interpreter, venvPycacheQuery(), '[' + rows.join(',') + ']')
+    } else {
+      // Darwin's /usr/bin/python3 stub may open an installer with no selected tools.
+      if (process.platform === 'darwin') {
+        const developer = run('/usr/bin/xcode-select', ['-p'])
+        requireProof(isAbsolute(developer) && lexicalExists(join(developer, 'usr/bin/python3')))
+      }
+      budget.count++
+      result = run('/usr/bin/python3', pycacheQuery(), '[' + rows.join(',') + ']')
     }
-    budget.count++
-    const result = run('/usr/bin/python3', pycacheQuery(), '[' + rows.join(',') + ']')
     if (result === 'mismatch') state.detail = 'source-mismatch'
     return result === 'match' && current() && state.sourceIntact?.() !== false
   } catch (error) {
@@ -3756,8 +3896,12 @@ function proveUv({ target, entries, project, accept, content, text, requireProof
   }
   const section = pyproject.split(/^\[project\]\s*$/m)[1]?.split(/^\s*\[/m, 1)[0]
   const prompt = /^\s*name\s*=\s*["']([-\w.]+)["']\s*$/m.exec(section || '')?.[1]
-  requireProof(prompt && config.split(/\r?\n/).includes('prompt = ' + prompt))
-  const fields = { target, prompt, site }
+  const normalize = value => value.toLowerCase().replace(/[-_.]+/g, '-')
+  // uv writes the project name as given, or the checkout's directory name
+  // when it has none of its own. Names compare as normalized package names.
+  const promptLine = /^prompt = (.+)$/m.exec(config)?.[1]
+  requireProof(prompt && promptLine && [prompt, basename(dirname(target))].some(name => normalize(name) === normalize(promptLine)))
+  const fields = { target, prompt: promptLine, site }
   for (const [name, digest, ...slots] of uvBootstrap) {
     const key = name.startsWith('bin/') ? name : site + '/' + name
     if (name.startsWith('bin/') && !entries.has(key)) continue
@@ -3770,12 +3914,16 @@ function proveUv({ target, entries, project, accept, content, text, requireProof
     }
     requireProof(proofHash('sha256').update(bytes).digest('hex') === digest)
   }
-  const normalize = value => value.toLowerCase().replace(/[-_.]+/g, '-')
   const packages = new Set()
+  let rootEditable = false
   for (const block of lock.split(/^\[\[package\]\]$/m).slice(1)) {
-    const match = /^\s*name = "([-\w.]+)"\nversion = "([-\w.+!]+)"\nsource = \{ (?:registry|path|url|git) = /u.exec(block)
+    const match = /^\s*name = "([-\w.]+)"\nversion = "([-\w.+!]+)"\nsource = \{ (registry|path|url|git|editable) = ("[^"]*")?/u.exec(block)
+    // An editable source is only accepted for the checkout's own project.
+    if (match?.[3] === 'editable' && (match[4] !== '"."' || normalize(match[1]) !== normalize(prompt))) continue
+    if (match?.[3] === 'editable') rootEditable = true
     if (match) packages.add(normalize(match[1]) + '@' + match[2])
   }
+  const installed = new Set()
   let distributions = 0
   for (const key of entries.keys()) {
     if (!key.endsWith('.dist-info/RECORD') || dirname(dirname(key)) !== site) continue
@@ -3799,16 +3947,31 @@ function proveUv({ target, entries, project, accept, content, text, requireProof
       }
       // A modified RECORD cannot grant permission to delete arbitrary loose files.
       const hash = /^(sha256|sha384|sha512)=([-\w]+)$/.exec(digest)
-      requireProof(hash && /^\d+$/.test(size) && Number(size) === entries.get(file)?.size)
-      const bytes = content(file, 256 * MiB)
+      requireProof(hash && /^\d+$/.test(size))
+      // A listed file that is gone (a removed console script) leaves nothing to delete.
+      if (!entries.has(file)) continue
+      requireProof(Number(size) === entries.get(file)?.size)
+      const bytes = content(file, 256 * MiB, true)
       requireProof(proofHash(hash[1]).update(bytes).digest('base64url') === hash[2])
-      if (file.endsWith('/direct_url.json')) requireProof(!JSON.parse(bytes).dir_info?.editable)
-      requireProof(!basename(file).startsWith('__editable__'))
+      // Only the checkout's own project may be installed editable. uv sync
+      // rebuilds that link from the checkout; it never points elsewhere.
+      const editable = rootEditable && normalize(name) === normalize(prompt)
+      const checkout = dirname(target)
+      if (file.endsWith('/direct_url.json')) {
+        const direct = JSON.parse(bytes)
+        requireProof(!direct.dir_info?.editable || editable && direct.url === cacheURL(checkout).href)
+      }
+      if (basename(file).startsWith('__editable__')) {
+        requireProof(editable && dirname(file) === site && file.endsWith('.pth'))
+        requireProof(bytes.toString('utf8').trim().split(/\r?\n/).every(line => line === checkout || line.startsWith(checkout + '/')))
+      }
     }
     for (const required of [key, info + '/METADATA', info + '/INSTALLER', info + '/WHEEL']) requireProof(listed.has(required))
+    installed.add(normalize(name) + '@' + packageVersion)
     distributions++
   }
   requireProof(distributions)
+  return { interpreter, installed }
 }
 
 // Read npm package archives in memory. A verified archive supplies the exact file

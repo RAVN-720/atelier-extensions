@@ -1987,16 +1987,18 @@ it('gives zero credit to an interrupted first hard-link unlink and rechecks the 
 const pythonFixture = '[project]\nname = "fixture"\nversion = "1.0.0"\nrequires-python = ">=3.12"\n'
 const wheelFixture = String.raw`
 import base64, hashlib, json, sys, zipfile
-info = 'proof_fixture-1.0.0.dist-info/'
+module = sys.argv[2]
+info = module + '-1.0.0.dist-info/'
 items = {
-    'proof_fixture/__init__.py': 'answer = 42\n',
-    'proof_fixture/with,comma.txt': 'included',
+    module + '/__init__.py': 'answer = 42\n',
+    module + '/with,comma.txt': 'included',
     info + 'WHEEL': 'Wheel-Version: 1.0\nGenerator: fixture\nRoot-Is-Purelib: true\nTag: py3-none-any\n',
-    info + 'METADATA': 'Metadata-Version: 2.1\nName: proof-fixture\nVersion: 1.0.0\n',
+    info + 'METADATA': 'Metadata-Version: 2.1\nName: ' + module.replace('_', '-') + '\nVersion: 1.0.0\n',
 }
 for extra in json.loads(sys.argv[1]):
-    items['proof_fixture/' + extra] = 'package data'
-with zipfile.ZipFile('proof_fixture-1.0.0-py3-none-any.whl', 'w') as wheel:
+    name, data = (extra, 'package data') if isinstance(extra, str) else extra
+    items[module + '/' + name] = data
+with zipfile.ZipFile(module + '-1.0.0-py3-none-any.whl', 'w') as wheel:
     record = ''
     for name, data in items.items():
         wheel.writestr(name, data)
@@ -2004,10 +2006,11 @@ with zipfile.ZipFile('proof_fixture-1.0.0-py3-none-any.whl', 'w') as wheel:
         record += f'"{name}",sha256={digest},{len(data)}\n'
     wheel.writestr(info + 'RECORD', record + info + 'RECORD,,\n')
 `
-function localFixture(path, name, sqlite = false, dependency = 'orchard', extra = []) {
-  const run = (tool, ...args) => offlineTool(tool, args, { cwd: path, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
-    env: { ...process.env, UV_OFFLINE: '1', UV_LINK_MODE: 'copy', UV_PYTHON_DOWNLOADS: 'never', npm_config_offline: 'true',
-      npm_config_audit: 'false', npm_config_ignore_scripts: 'true', npm_config_fund: 'false' } })
+const offlineRun = cwd => (tool, ...args) => offlineTool(tool, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+  env: { ...process.env, UV_OFFLINE: '1', UV_LINK_MODE: 'copy', UV_PYTHON_DOWNLOADS: 'never', npm_config_offline: 'true',
+    npm_config_audit: 'false', npm_config_ignore_scripts: 'true', npm_config_fund: 'false' } })
+function localFixture(path, name, sqlite = false, dependency = name === '.venv' ? 'proof_fixture' : 'orchard', extra = []) {
+  const run = offlineRun(path)
   let rebuild
   if (name === 'node_modules') {
     file(join(path, 'dep/package.json'), JSON.stringify({ name: dependency, version: '1.0.0', bin: { helper: 'index.js' } }))
@@ -2020,14 +2023,15 @@ function localFixture(path, name, sqlite = false, dependency = 'orchard', extra 
       expect(run(process.execPath, '-p', 'require(' + JSON.stringify(dependency) + ')').trim()).toBe('42')
     }
   } else if (name === '.venv') {
-    file(join(path, 'pyproject.toml'), pythonFixture + 'dependencies = ["proof-fixture"]\n[tool.uv.sources]\nproof-fixture = { path = "proof_fixture-1.0.0-py3-none-any.whl" }\n')
-    run('python3', '-c', wheelFixture, JSON.stringify(extra))
+    const distribution = dependency.replaceAll('_', '-')
+    file(join(path, 'pyproject.toml'), pythonFixture + `dependencies = ["${distribution}"]\n[tool.uv.sources]\n${distribution} = { path = "${dependency}-1.0.0-py3-none-any.whl" }\n`)
+    run('python3', '-c', wheelFixture, JSON.stringify(extra), dependency)
     run('uv', 'lock', '--python', '3.12')
     rebuild = () => {
       run('uv', 'sync', '--frozen', '--python', '3.12')
       // The offline wheel uses Python 3.12. Generate bytecode explicitly in
       // its test with the system verifier's interpreter after aging sources.
-      expect(run('.venv/bin/python', '-B', '-c', 'import proof_fixture; print(proof_fixture.answer)').trim()).toBe('42')
+      expect(run('.venv/bin/python', '-B', '-c', `import ${dependency}; print(${dependency}.answer)`).trim()).toBe('42')
     }
   } else {
     file(join(path, 'pyproject.toml'), pythonFixture + '[tool.mypy]\nstrict = true\n')
@@ -2197,36 +2201,56 @@ it.each([
   expect(status()).toBe('')
 }, 60000)
 
+// Each variant rewrites one module's bytecode after the venv interpreter wrote it.
+const replaceCode = (python, script, path) => (data) => Buffer.concat([data.subarray(0, 16), offlineTool(python, ['-I', '-S', '-B', '-c', script, path])])
+const bytecodeVariants = {
+  exact: data => data,
+  edited: data => { data[data.length - 1] ^= 1; return data },
+  // marshal format 2 writes no back-references: other bytes, same code.
+  remarshalled: (data, python, { bytecode }) => replaceCode(python,
+    'import marshal, sys; sys.stdout.buffer.write(marshal.dumps(marshal.loads(open(sys.argv[1], "rb").read()[16:]), 2))', bytecode)(data),
+  // Same code compiled under another file name.
+  renamed: (data, python, { source }) => replaceCode(python,
+    'import marshal, sys; sys.stdout.buffer.write(marshal.dumps(compile(open(sys.argv[1], "rb").read(), "/elsewhere/__init__.py", "exec", dont_inherit=True)))', source)(data)
+}
 it.each([
-  ['pressure', false], ['pressure', true], ['cache-only', false], ['cache-only', true]
-])('checks unlisted wheel bytecode in %s preview and apply (last byte changed=%s)', async (mode, edited) => {
+  ['pressure', 'exact', 'proof_fixture', null, true], ['pressure', 'edited', 'proof_fixture', null, false],
+  ['pressure', 'remarshalled', 'proof_fixture', null, true], ['pressure', 'renamed', 'proof_fixture', null, false],
+  ['cache-only', 'exact', 'proof_fixture', null, true], ['cache-only', 'edited', 'proof_fixture', null, false],
+  ['pressure', 'exact', 'beartype', '.opt-beartype1v0v0', true],
+  ['pressure', 'exact', 'proof_fixture', '-pytest-1.0.0', false],
+  ['pressure', 'exact', 'beartype', '.opt-beartype2v0v0', false]
+])('checks unlisted wheel bytecode in %s preview and apply (%s, package %s, hook bytecode %s)', async (mode, variant, dependency, hook, removed) => {
   const { path, realRepo } = pressureTree('wheel-bytecode')
-  localFixture(path, '.venv')
-  const cache = join(path, '.venv'), pkg = join(cache, 'lib/python3.12/site-packages/proof_fixture')
+  localFixture(path, '.venv', false, dependency)
+  const cache = join(path, '.venv'), pkg = join(cache, 'lib/python3.12/site-packages', dependency)
   const run = mode === 'pressure' ? pressureRun : dryRun => runReal({ dryRun })
   if (mode === 'cache-only') {
     developmentPolicy()
     owners.owned[0].finishedAt = NOW - 30 * HOUR
   }
   age(path)
-  const release = compileBytecode([join(pkg, '__init__.py')])
+  const source = join(pkg, '__init__.py')
+  const { python, release } = compileVenvBytecode(cache, [source])
   try {
     const dir = join(pkg, '__pycache__')
     const bytecode = join(dir, readdirSync(dir)[0])
-    const data = readFileSync(bytecode)
-    if (edited) {
-      data[data.length - 1] ^= 1
-      file(bytecode, data)
-    }
+    const original = readFileSync(bytecode)
+    const data = bytecodeVariants[variant](Buffer.from(original), python, { source, bytecode })
+    expect(data.equals(original)).toBe(variant === 'exact')
+    file(bytecode, data)
+    // An import hook writes its own module beside the normal bytecode.
+    const extra = hook && join(dir, '__init__.cpython-312' + hook + '.pyc')
+    if (extra) copyFileSync(bytecode, extra)
     age(path); age(realRepo)
-    expect(domain(await run(true)).planned).toEqual(edited ? [] : [cache])
+    expect(domain(await run(true)).planned).toEqual(removed ? [cache] : [])
     expect(readFileSync(bytecode)).toEqual(data)
     const report = await run(false)
-    expect(deleted(report)).toEqual(edited ? [] : [cache])
-    expect(existsSync(cache)).toBe(edited)
-    if (edited) {
+    expect(deleted(report)).toEqual(removed ? [cache] : [])
+    expect(existsSync(cache)).toBe(!removed)
+    if (!removed) {
       expect(readFileSync(bytecode)).toEqual(data)
-      if (mode === 'pressure') expect(domain(report).kept).toContainEqual(expect.objectContaining({ name: cache, detail: 'source-mismatch' }))
+      if (mode === 'pressure') expect(domain(report).kept).toContainEqual(expect.objectContaining({ name: cache, detail: hook ? 'package-mismatch' : 'source-mismatch' }))
     }
   } finally { release() }
 }, 30000)
@@ -2240,6 +2264,60 @@ it.each(['.ENV.local', '.ssh/config', '.npmrc', 'id_rsa', 'id_ed25519', '.git/co
     expect(deleted(report)).toEqual([])
     expect(readFileSync(join(path, '.venv/lib/python3.12/site-packages/proof_fixture', name), 'utf8')).toBe('package data')
   }, 30000)
+
+// uv names the prompt after the project (normalized) or, with --prompt ., the
+// checkout, and installs the checkout's own project editable. Published
+// package files are proven by their RECORD hash, so a key header inside
+// library code is not a credential; loose files are still scanned.
+it.each([
+  ['project prompt', true], ['checkout prompt', true], ['missing listed file', true], ['packaged key header', true],
+  ['foreign editable', false], ['editable dependency', false]
+])('proves a uv environment with a root editable install (%s)', async (kind, removed) => {
+  const { path, realRepo } = pressureTree('proof-checkout')
+  const run = offlineRun(path)
+  const cache = join(path, '.venv'), site = join(cache, 'lib/python3.12/site-packages')
+  const dependency = kind === 'editable dependency' ? '"proof-lib"' : '"proof-fixture"'
+  const source = kind === 'editable dependency' ? 'proof-lib = { path = "lib", editable = true }'
+    : 'proof-fixture = { path = "proof_fixture-1.0.0-py3-none-any.whl" }'
+  const build = '[build-system]\nrequires = ["hatchling"]\nbuild-backend = "hatchling.build"\n'
+  file(join(path, 'pyproject.toml'), `[project]\nname = "proof_app"\nversion = "1.0.0"\nrequires-python = ">=3.12"\n` +
+    `dependencies = [${dependency}]\n${build}[tool.uv.sources]\n${source}\n`)
+  file(join(path, 'proof_app/__init__.py'), 'answer = 42\n')
+  if (kind === 'editable dependency') {
+    file(join(path, 'lib/pyproject.toml'), '[project]\nname = "proof_lib"\nversion = "1.0.0"\nrequires-python = ">=3.12"\n' + build)
+    file(join(path, 'lib/proof_lib/__init__.py'), 'answer = 42\n')
+  } else {
+    const header = kind === 'packaged key header' ? [['keys.py', 'HEADER = "-----BEGIN PRIVATE KEY-----"\n']] : []
+    run('python3', '-c', wheelFixture, JSON.stringify(header), 'proof_fixture')
+  }
+  run('uv', 'lock', '--python', '3.12')
+  if (kind === 'checkout prompt') run('uv', 'venv', '--python', '3.12', '--prompt', '.')
+  const sync = () => {
+    run('uv', 'sync', '--frozen', '--python', '3.12')
+    expect(run('.venv/bin/python', '-B', '-c', 'import proof_app; print(proof_app.answer)').trim()).toBe('42')
+  }
+  sync()
+  run('git', 'add', '.')
+  run('git', '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'Frozen offline inputs')
+  const prompt = /^prompt = (.+)$/m.exec(readFileSync(join(cache, 'pyvenv.cfg'), 'utf8'))[1]
+  expect(prompt).toBe(kind === 'checkout prompt' ? 'proof-checkout' : 'proof-app')
+  const info = join(site, 'proof_app-1.0.0.dist-info')
+  if (kind === 'missing listed file') unlinkSync(join(info, 'REQUESTED'))
+  if (kind === 'foreign editable') {
+    // A rewritten RECORD keeps the hashes consistent; only the target is foreign.
+    const direct = JSON.stringify({ url: 'file:///elsewhere/proof_app', dir_info: { editable: true } })
+    file(join(info, 'direct_url.json'), direct)
+    const digest = createHash('sha256').update(direct).digest('base64url')
+    const record = join(info, 'RECORD')
+    file(record, readFileSync(record, 'utf8').replace(/^(proof_app-1\.0\.0\.dist-info\/direct_url\.json),.*$/m, `$1,sha256=${digest},${direct.length}`))
+  }
+  age(path); age(realRepo)
+  const report = await pressureRun()
+  expect(deleted(report)).toEqual(removed ? [cache] : [])
+  expect(existsSync(cache)).toBe(!removed)
+  expect(run('git', 'status', '--porcelain', '--untracked-files=all')).toBe('')
+  if (removed) sync()
+}, 60000)
 
 it('keeps root outputs even when a locked dependency supplies it', async () => {
   const { path, realRepo } = pressureTree('root-evidence', 'node_modules/\n')
@@ -4375,22 +4453,18 @@ it.each([
     .toMatchObject({ qualifies: false, reason: 'task-active' })
 })
 
-it.each(['declared', 'idle 47 hours', 'below pressure', 'without pressure check', 'pressure disabled', 'cache only', 'in use',
-  'credentials', 'backup file', 'recent write', 'co-owner', 'inferred'])(
+it.each(['idle 23 hours', 'below pressure', 'without pressure check', 'pressure disabled', 'in use',
+  'credentials', 'backup file', 'recent write', 'co-owner'])(
   'keeps a rebuildable cache belonging to an active task (%s)', async kind => {
     const { path, realRepo } = pressureTree('working', 'node_modules/\n')
     const { status } = localFixture(path, 'node_modules')
     const cache = join(path, 'node_modules'), pkg = join(cache, 'orchard')
     const active = { state: 'active', finishedAt: null }
-    if (kind === 'inferred') {
-      owners.owned = []
-      runWindows(path, realRepo)
-      Object.assign(owners.runs.tasks.first, active)
-    } else if (kind === 'co-owner') owners.owned.push({ ...active, path, taskIds: ['second'] })
+    if (kind === 'co-owner') owners.owned.push({ ...active, path, taskIds: ['second'] })
     else Object.assign(owners.owned[0], active)
     if (kind === 'credentials') file(join(pkg, '.ssh/id_rsa'), 'local change')
     if (kind === 'backup file') file(join(pkg, 'archive.backup'), 'local change')
-    const hours = kind === 'idle 47 hours' ? 47 : 192
+    const hours = kind === 'idle 23 hours' ? 23 : 192
     age(path, hours); age(realRepo, hours)
     if (kind === 'recent write') age(join(pkg, 'index.js'), 1)
     if (kind === 'cache only') developmentPolicy()
@@ -4409,6 +4483,37 @@ it.each(['declared', 'idle 47 hours', 'below pressure', 'without pressure check'
     }
   }, 60000)
 
+// Part 3 of the dormant-task rule: an open task's checkout idle for a day
+// gives up its ignored, rebuildable cache under pressure; the checkout,
+// its source and Git state stay.
+it.each(['declared', 'idle 25 hours', 'cache only', 'inferred'])(
+  'reclaims the ignored cache of an active task idle over a day under pressure (%s)', async kind => {
+    const { path, realRepo } = pressureTree('working', 'node_modules/\n')
+    const { status, rebuild } = localFixture(path, 'node_modules')
+    const cache = join(path, 'node_modules')
+    const active = { state: 'active', finishedAt: null }
+    if (kind === 'inferred') {
+      owners.owned = []
+      runWindows(path, realRepo)
+      Object.assign(owners.runs.tasks.first, active)
+    } else Object.assign(owners.owned[0], active)
+    const hours = kind === 'idle 25 hours' ? 25 : 192
+    age(path, hours); age(realRepo, hours)
+    if (kind === 'cache only') developmentPolicy()
+    const source = snapshot(join(path, 'src'))
+    expect(domain(await pressureRun(true)).planned).toEqual([cache])
+    expect(existsSync(cache)).toBe(true)
+    const report = await pressureRun()
+    expect(recordFor(report, path)).toMatchObject({ owner: 'active', reason: 'pressure', dormant: true, activeTaskIds: [kind === 'inferred' ? 'first' : 'working'] })
+    expect(deleted(report)).toEqual([cache])
+    expect(report.freedBytes).toBeGreaterThan(0)
+    expect(existsSync(path)).toBe(true)
+    expect(existsSync(adminOf(path))).toBe(true)
+    expect(snapshot(join(path, 'src'))).toEqual(source)
+    expect(status()).toBe('')
+    rebuild()
+  }, 60000)
+
 const overlappingRuns = {
   'active under pressure': 30,
   'active one second before 48h': 48 - 1000 / HOUR,
@@ -4417,7 +4522,7 @@ const overlappingRuns = {
   'active with newer ignored cache': 50,
   'active with newer tracked cache': 50
 }
-it.each(['finished', 'overlap', ...Object.keys(overlappingRuns), 'active below pressure', 'active pressure disabled',
+it.each(['finished', 'unrelated active run', 'done co-run', 'overlap', ...Object.keys(overlappingRuns), 'active below pressure', 'active pressure disabled',
   'active unknown volume', 'active cache only', 'active with recent completion', 'active with stale overlap', 'other project', 'outside', 'before', 'zero', 'future', 'absent',
   'disabled', 'invalid', 'declared', 'early', 'dirty', 'credentials', 'personal', 'interrupted'])(
   'applies ordinary retention with %s run evidence', async kind => {
@@ -4454,6 +4559,16 @@ it.each(['finished', 'overlap', ...Object.keys(overlappingRuns), 'active below p
       tasks.second = { ...tasks.first, state: 'active', finishedAt: null }
       windows.push({ ...windows[0] }, { taskId: 'second', startedAt: born, endedAt: null })
     }
+    // A longer run of another open task overlaps the birth but started before
+    // the run that created the checkout.
+    if (kind === 'unrelated active run') {
+      tasks.long = { ...tasks.first, state: 'active', finishedAt: null }
+      windows.push({ taskId: 'long', startedAt: born - 5 * HOUR, endedAt: null })
+    }
+    if (kind === 'done co-run') {
+      tasks.second = { ...tasks.first }
+      windows.push({ ...windows[0], taskId: 'second' })
+    }
     if (kind === 'credentials') file(join(cache, 'pkg/.ssh/id_rsa'), 'fixture')
     if (kind === 'personal') {
       const worker = join(home, 'atelier-work/Storefront')
@@ -4482,11 +4597,23 @@ it.each(['finished', 'overlap', ...Object.keys(overlappingRuns), 'active below p
     if (counter || ['disabled', 'absent', 'invalid'].includes(kind)) {
       expect(record).toMatchObject({ owner: 'unowned', decision: 'kept', reason: kind === 'before' ? 'incomplete-history' : 'recent-activity' })
     } else if (kind === 'declared') {
-      expect(record.taskIds).toContain('sample')
-      expect(record).toMatchObject({ owner: 'active', reason: 'task-active' })
+      // A direct binding settles ownership. An active task whose run window
+      // merely overlaps the checkout's birth does not become its owner.
+      expect(record).toMatchObject({ owner: 'finished', taskIds: ['sample'] })
+      expect(record.activeTaskIds).toBeUndefined()
+      expect(record.ownerSource).toBeUndefined()
     } else {
       const active = kind.startsWith('active') || kind === 'overlap'
       expect(record).toMatchObject({ owner: active ? 'active' : 'finished', ownerSource: 'run-window' })
+      if (kind === 'unrelated active run') {
+        expect(record.taskIds).toEqual(['first'])
+        expect(record.activeTaskIds).toBeUndefined()
+        expect(domain(report).attribution).toMatchObject({ matched: 1, coOwned: 0 })
+      }
+      if (kind === 'done co-run') {
+        expect(record.taskIds).toEqual(['first', 'second'])
+        expect(record.activeTaskIds).toBeUndefined()
+      }
       if (kind === 'finished') {
         // An old cache without a lock cannot fall through to checkout deletion.
         expect(removal(report).deleted).toEqual([])
@@ -4707,7 +4834,7 @@ it('uses the matching stable checkout for private scheduled fetch credentials', 
   expect(transfers).toEqual([realRepo, realRepo])
 })
 
-import { pycacheQuery } from '../bin/worktree-caches.mjs'
+import { pycacheQuery, venvPycacheQuery } from '../bin/worktree-caches.mjs'
 
 function pythonCaches(modules) {
   const { path, realRepo } = pressureTree('bytecode', '__pycache__/\n')
@@ -4723,18 +4850,25 @@ function pythonCaches(modules) {
   return { path, files, caches, release }
 }
 
-function compileBytecode(files) {
-  if (process.platform === 'darwin') {
-    const tools = offlineTool('/usr/bin/xcode-select', ['-p'], { encoding: 'utf8' }).trim()
-    expect(existsSync(join(tools, 'usr/bin/python3'))).toBe(true)
-  }
-  const build = `
+const bytecodeBuild = `
 import py_compile, sys
 for i, filename in enumerate(sys.argv[1:]):
     mode = list(py_compile.PycInvalidationMode)[i % 3]
     py_compile.compile(filename, doraise=True, optimize=i % 3, invalidation_mode=mode)
 `
-  offlineTool('/usr/bin/python3', ['-I', '-S', '-B', '-c', build, ...files])
+// A virtualenv's bytecode is checked by its own interpreter, which writes it here.
+function compileVenvBytecode(cache, files) {
+  const python = realpathSync(join(cache, 'bin/python'))
+  offlineTool(python, ['-I', '-S', '-B', '-c', bytecodeBuild, ...files])
+  return { python, release: registerCommand(python, venvPycacheQuery()) }
+}
+
+function compileBytecode(files) {
+  if (process.platform === 'darwin') {
+    const tools = offlineTool('/usr/bin/xcode-select', ['-p'], { encoding: 'utf8' }).trim()
+    expect(existsSync(join(tools, 'usr/bin/python3'))).toBe(true)
+  }
+  offlineTool('/usr/bin/python3', ['-I', '-S', '-B', '-c', bytecodeBuild, ...files])
   const releasePython = registerCommand('/usr/bin/python3', pycacheQuery())
   const releaseTools = registerCommand('/usr/bin/xcode-select', ['-p'])
   return () => { releaseTools(); releasePython() }
