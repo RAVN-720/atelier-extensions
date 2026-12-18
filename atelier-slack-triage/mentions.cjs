@@ -1,5 +1,5 @@
 'use strict'
-const {assertOrigin}=require('./slack.cjs')
+const { assertOrigin } = require('./slack.cjs')
 
 // Supplement Socket Mode with user-visible results. Search is affected by
 // workspace filters and may group nearby matches. It is not an event log.
@@ -27,6 +27,7 @@ function createMentions({
   userId,
   since,
   onMessage,
+  participation = false,
   fetch: request = globalThis.fetch,
   now = Date.now,
 }) {
@@ -39,7 +40,7 @@ function createMentions({
     !/^[!-~]{1,8192}$/.test(userToken)
   )
     throw new Error('invalid_settings')
-  const owner = teamId + ':' + userId
+  const owner = teamId + ':' + userId + (participation ? ':own' : '')
   const match = new RegExp('<@' + userId + '(?:[|][^<>]*)?>')
   const controller = new AbortController(),
     { signal } = controller
@@ -64,7 +65,11 @@ function createMentions({
   async function deliver(raw, lower) {
     const { text, ts, user = '', channel: info } = raw
     const channel = info?.id
-    if (user === userId || !match.test(text) || raw.subtype === 'message_deleted' || raw.subtype === 'tombstone')
+    if (
+      (participation ? user !== userId : user === userId || !match.test(text)) ||
+      raw.subtype === 'message_deleted' ||
+      raw.subtype === 'tombstone'
+    )
       return
     if (!stamp(ts) || !/^[CGD][A-Z0-9]{1,32}$/.test(channel)) throw new Error()
     if (Number(ts) * 1000 < lower) return
@@ -86,10 +91,10 @@ function createMentions({
       user,
       text,
       bot: !!raw.bot_id || raw.subtype === 'bot_message' || !user,
-      self: false,
+      self: participation,
       deleted: false,
       manual: false,
-      mention: true,
+      mention: !participation,
       private: !!info.is_private || !!info.is_mpim || /^[GD]/.test(channel),
       editedTs,
       eventId: null,
@@ -111,7 +116,7 @@ function createMentions({
       for (let page = 1; ; page++) {
         const url = new URL('https://slack.com/api/search.messages')
         url.search = new URLSearchParams({
-          query: '<@' + userId + '>',
+          query: participation ? 'from:me' : '<@' + userId + '>',
           sort: 'timestamp',
           sort_dir: 'desc',
           highlight: 'false',

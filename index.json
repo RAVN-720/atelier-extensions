@@ -39,6 +39,7 @@
     "atelier-render",
     "atelier-review-canvas",
     "atelier-slack-triage",
+    "atelier-slides-sync",
     "atelier-task-suggestions",
     "atelier-team-timeline",
     "atelier-testflight",
