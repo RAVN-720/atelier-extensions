@@ -1673,10 +1673,12 @@ it.each(['ordinary', 'whole tree', 'cache fallback', 'target inspection'])('hono
   }
 }, 30000)
 
-it('removes with existing remote-tracking refs when fetch fails but they contain HEAD', async () => {
+it('keeps worktrees with stale remote-tracking refs when fetch fails even if they contain HEAD', async () => {
   const { path, realRepo } = pushedWorktree(); idle(realRepo, path)
   const report = await runReal({}, { git: unreachable })
-  expect(removal(report).deleted).toEqual([expect.objectContaining({ name: path, proof: 'tracking-refs' })]); expect(existsSync(path)).toBe(false)
+  expect(removal(report).deleted).toEqual([])
+  expect(recordFor(report, path).removal).toBe('remote-unverified')
+  expect(existsSync(path)).toBe(true)
 })
 it.each([['main checkout'], ['excluded root']])('never removes a %s', async kind => {
   if (kind === 'excluded root') owners.extraExcludedRoots = [join(home, 'other_workspaces')]
@@ -4487,3 +4489,47 @@ it.each(['unknown task', 'end', 'start', 'timestamp', 'repository', 'state', 'ma
     if (kind === 'from') runs.complete = false
     expect(fold({ ...owners, runs })).toEqual({ ...legacy, runsStatus: 'invalid' })
   })
+
+function finishPass(dryRun = false, mutate = () => {}) {
+  owners.generatedAt = NOW - 1
+  return runReal({ source: 'completed', dryRun }, { refreshOwners: async () => {
+    const next = structuredClone(owners)
+    next.generatedAt = NOW
+    mutate(next)
+    return next
+  } })
+}
+
+it.each(['merged', 'pushed', 'local', 'dirty', 'active', 'reopened', 'in use', 'ignored', 'extra', 'unconfirmed'])(
+  'completion outside .worktrees protects other work and needs two owner snapshots: %s', async kind => {
+    const { path } = pushedWorktree('finish')
+    owners.owned[0].finishedAt = NOW - 2
+    if (kind === 'active') owners.owned[0].state = 'active'
+    if (kind === 'unconfirmed') owners.owned = []
+    if (kind === 'in use') deps.scan.mockResolvedValue({ commands: [], openPaths: [join(path, 'src/a.ts')] })
+    if (kind === 'dirty') file(join(path, 'src/a.ts'), 'pending')
+    if (kind === 'extra') file(join(path, 'note'))
+    if (kind === 'ignored') file(join(path, '.env'))
+    if (['pushed', 'local'].includes(kind)) sh(path, 'commit', '--allow-empty', '-qm', 'Feature')
+    if (kind === 'pushed') sh(path, 'push', '-q', 'origin', 'HEAD:finish')
+    const change = next => { if (kind === 'reopened') next.owned[0].state = 'active' }
+    const expected = ['merged', 'pushed'].includes(kind)
+    const preview = await finishPass(true, change)
+    expect(removal(preview).planned, JSON.stringify(domain(preview).worktrees)).toEqual(expected ? [path] : [])
+    expect(existsSync(path)).toBe(true)
+    const applied = await finishPass(false, change)
+    expect(removal(applied).deleted.map(item => item.name)).toEqual(expected ? [path] : [])
+    expect(existsSync(join(path, 'node_modules/lib/a.js'))).toBe(!expected)
+  })
+
+it('ignores reflog maintenance timestamps but keeps actual recent HEAD moves', async () => {
+  const path = worktree('maintained')
+  const log = join(repo, '.git/worktrees/maintained/logs/HEAD')
+  const event = hours => 'a'.repeat(40) + ' ' + 'b'.repeat(40) + ' Fixture <fixture@example.invalid> ' + (NOW - hours * HOUR) / 1000 + ' +0000\tcheckout\n'
+  for (const [contents, hours] of [[event(72), 60], ['', 60], [event(1), 1], ['malformed', 0]]) {
+    file(log, contents)
+    age(log, 0)
+    const row = domain(await prune({ dryRun: true })).worktrees.find(item => item.path === path)
+    expect(row.activityAt).toBe(NOW - hours * HOUR)
+  }
+})

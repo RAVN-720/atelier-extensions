@@ -17,7 +17,7 @@ export interface WorktreeCacheHost {
   writePrivateJson(path: string, value: unknown): void
 }
 
-export type WorktreePruneOptions = { source: 'daily' | 'disk-check' | 'host'; dryRun?: boolean }
+export type WorktreePruneOptions = { source: 'daily' | 'disk-check' | 'host' | 'completed'; dryRun?: boolean }
 
 export interface WorktreeOwnersRefs {
   version: 1
@@ -64,6 +64,8 @@ export interface WorktreeCacheSummary extends ArtifactPruneSummary {
   reportPath: string | null
   planned: number
   /** Whole worktrees removed (or planned on a dry run); also counted in deleted and planned. */
+  blockedWorktrees?: number
+  blockedTaskIds?: string[]
   removedWorktrees: number
   plannedWorktrees: number
 }
