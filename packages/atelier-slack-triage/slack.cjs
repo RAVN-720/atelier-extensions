@@ -15,12 +15,12 @@ const errors = new Set(['not_authed','invalid_auth','token_revoked','token_expir
 const safe = e => e instanceof SlackError ? e : new SlackError('sync_failed')
 
 async function api(request, token, method, fields, signal, scopes = []) {
-  if (!['auth.test','search.messages','conversations.history','conversations.replies','apps.connections.open'].includes(method))
+  if (!['auth.test','conversations.list','search.messages','conversations.history','conversations.replies','apps.connections.open'].includes(method))
     throw new SlackError('invalid_method')
   if (typeof token !== 'string' || !/^[!-~]{1,8192}$/.test(token)) throw new SlackError('invalid_auth')
   try {
     const encoded = new URLSearchParams(fields).toString()
-    const search = method === 'search.messages'
+    const search = method === 'search.messages' || method === 'conversations.list'
     const response = await request('https://slack.com/api/' + method + (search ? '?' + encoded : ''), {
       method:search ? 'GET' : 'POST', redirect:'error',
       headers: { Authorization:'Bearer ' + token, 'Content-Type':'application/x-www-form-urlencoded' },
@@ -60,11 +60,38 @@ function assertOrigin(raw, teamId, workspace, channel) {
       throw new SlackError('invalid_identity')
   }
 }
-function createSlack({db,teamId,userId,userToken,appToken,verify,url:workspace,channels,mentions=false,days=30,daysByChannel={},onMessage,
+function createSlack({db,teamId,userId,userToken,appToken,verify,url:workspace,channels,mentions=false,subscriptions,privateType,since,days=30,daysByChannel={},onMessage,
   fetch: request=globalThis.fetch, WebSocket: Socket=globalThis.WebSocket, now=Date.now}) {
   if (!Array.isArray(channels) || !channels.every(allowedChannel) || !Number.isInteger(days) || days < 1 || days > 365
       || !/^T[A-Z0-9]+$/.test(teamId) || !/^[UW][A-Z0-9]+$/.test(userId)) throw new SlackError('invalid_settings')
-  const scope = new Set(channels), owner = teamId + ':' + userId
+  const scope = new Set(channels), owner = teamId + ':' + userId + (privateType ? ':' + privateType : '')
+  let lastList = null
+  async function discover() {
+    if (!privateType || (lastList && now() - lastList < 300000)) return
+    const found = new Set(), cursors = new Set()
+    let cursor = ''
+    do {
+      const data = await api(request,userToken,'conversations.list',{
+        types:privateType, team_id:teamId, limit:'200', ...(cursor && {cursor}),
+      },signal)
+      if (signal.aborted) return
+      assertOrigin(data,teamId,workspace)
+      if (!Array.isArray(data.channels)) throw new SlackError('invalid_response')
+      for (const item of data.channels) {
+        if (!item['is_'+privateType] || !/^[DG][A-Z0-9]+$/.test(item.id)) throw new SlackError('invalid_response')
+        found.add(item.id)
+      }
+      cursor = data.response_metadata?.next_cursor
+      if (cursor && cursors.has(cursor)) throw new SlackError('pagination_gap')
+      cursors.add(cursor)
+    } while (cursor)
+    scope.clear()
+    for (const channel of found) {
+      scope.add(channel)
+      insert.run(owner,channel,'',second(since))
+    }
+    lastList = now()
+  }
   const controller = new AbortController(), {signal} = controller
   let timer, reconnect, socket, helloTimer, connected = false, inflight, running = false, failures = 0
   let socketError = null, reconnectAt = null
@@ -86,9 +113,10 @@ function createSlack({db,teamId,userId,userToken,appToken,verify,url:workspace,c
   const limit = db.prepare('SELECT retry FROM slack_read_limits WHERE owner=? AND method=?')
   const delay = db.prepare('INSERT OR REPLACE INTO slack_read_limits(owner,method,retry) VALUES(?,?,?)')
   const save = db.prepare('UPDATE slack_read_cursors SET low=?, high=?, cursor=?, due=?, synced=?, error=?, manual=? WHERE owner=? AND channel=? AND root=? AND manual=?')
-  const configured = JSON.stringify([...scope])
+
   const next = db.prepare(`SELECT * FROM slack_read_cursors WHERE owner=?
-    AND channel IN (SELECT value FROM json_each(?)) AND due<=?
+    AND (channel IN (SELECT value FROM json_each(?)) OR (channel,root) IN
+      (SELECT json_extract(value,'$.channel'),json_extract(value,'$.root') FROM json_each(?))) AND due<=?
     AND (root='')=? ORDER BY due,root,channel LIMIT 1`)
   const health = db.prepare(`SELECT min(synced) AS synced, max(error) AS error,
     min(CASE WHEN synced IS NULL THEN 0 ELSE 1 END) AS ready FROM slack_read_cursors WHERE owner=? AND channel=?`)
@@ -102,7 +130,7 @@ function createSlack({db,teamId,userId,userToken,appToken,verify,url:workspace,c
     WHERE owner=? AND channel=? AND root=?`)
   function remember(channel, threadTs) {
     if (signal.aborted || !scope.has(channel) || !stamp(threadTs)) throw new SlackError('invalid_thread')
-    insert.run(owner,channel,threadTs,'0.000000')
+    insert.run(owner,channel,threadTs,privateType ? second(since) : '0.000000')
   }
   function track(channel, threadTs) {
     if (signal.aborted || !scope.has(channel) || !stamp(threadTs)) return
@@ -124,7 +152,8 @@ function createSlack({db,teamId,userId,userToken,appToken,verify,url:workspace,c
     const rows = Array.from(scope, channel => health.get(owner,channel))
     const ready = rows.length > 0 && rows.every(r => r.ready)
     const retries = ['history','replies'].map(k => limit.get(owner,k)?.retry).filter(t => t > now())
-    const error = socketError || rows.find(row => row.error)?.error || null
+    const watchedError = subscriptions && db.prepare('SELECT error FROM slack_read_cursors WHERE owner=? AND error IS NOT NULL LIMIT 1').get(owner)
+    const error = socketError || rows.find(row => row.error)?.error || watchedError?.error || null
     return {connected, lastSync: ready ? Math.min(...rows.map(r => r.synced)) : null,
       retryAt: retries.length ? Math.min(...retries) : reconnectAt,
       error, gap: !connected || !ready || !!error}
@@ -139,8 +168,9 @@ function createSlack({db,teamId,userId,userToken,appToken,verify,url:workspace,c
     const threadTs = m.thread_ts || ts
     if (!stamp(ts) || !stamp(threadTs)) throw new SlackError('invalid_message')
     const user = m.user || ''
-    if(!scope.has(channel)&&!m.text?.includes("<@"+userId+">")&&!m.text?.includes("<@"+userId+"|"))return
+    if(!subscriptions&&!scope.has(channel)&&!m.text?.includes("<@"+userId+">")&&!m.text?.includes("<@"+userId+"|"))return
     await onMessage({teamId,channel,ts,threadTs,user, text: deleted ? '' : m.text || '',
+      ...(subscriptions && { subscribed: m.subscribed === true || m.reply_users?.includes(userId) || m.parent_user_id === userId }),
       bot: !!m.bot_id || m.subtype === 'bot_message', self: user === userId, deleted, manual,
       editedTs: m.edited?.ts || null, eventId,
       files: deleted ? [] : (m.files || []).map(f => ({id:f.id, name:f.name || f.title || ''}))})
@@ -182,7 +212,19 @@ function createSlack({db,teamId,userId,userToken,appToken,verify,url:workspace,c
     }
   }
   async function sync() {
-    if (verify && scope.size) await verify()
+    if (verify && (scope.size || subscriptions || privateType)) await verify()
+    if (privateType) {
+      try {
+        await discover()
+        socketError = null
+      } catch (e) { socketError = safe(e).message; return }
+    }
+    if (signal.aborted) return
+    const configured = JSON.stringify([...scope])
+    const watched = subscriptions ? subscriptions() : []
+    for (const {channel,root} of watched)
+      insert.run(owner,channel,root,second(since || 0))
+    const active = JSON.stringify(watched)
     if (signal.aborted) return
     purge.run(now()-7*86400000)
     for (const method of ['history','replies']) {
@@ -190,7 +232,7 @@ function createSlack({db,teamId,userId,userToken,appToken,verify,url:workspace,c
       // low method quota must not starve the channels at the end of the list.
       for (let budget = 20; budget > 0; budget--) {
         if (signal.aborted || limit.get(owner,method)?.retry > now()) break
-        const row = next.get(owner,configured,now(),Number(method === 'history'))
+        const row = next.get(owner,configured,active,now(),Number(method === 'history'))
         if (!row) break
         await page(row,method)
       }

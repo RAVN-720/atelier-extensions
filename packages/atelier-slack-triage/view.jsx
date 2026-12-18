@@ -67,7 +67,7 @@ function Route({initial,projects,busy,run,close,connected}) {
   const flag = (key,title) => <label className="line"><Checkbox checked={row[key]} onChange={e=>change({[key]:e.target.checked})}/>{title}</label>
   const save = () => {
     const payload=Object.fromEntries(Object.keys(emptyRoute).map(k=>[k,typeof row[k]==='string'?row[k].trim():row[k]]))
-    run('route',{...payload,days:Number(row.days)}, close)
+    run('route',{...payload,days:Number(row.days),...(direct?{unified:true}:{})}, close)
   }
   return <section className="stack panel">
     <h3 className="line">{direct?'所有直接標註':initial.channel?'# '+initial.channel:'新增頻道'}<Button variant="icon" className="end" aria-label="關閉頻道設定" onClick={close}><X/></Button></h3>
@@ -90,8 +90,9 @@ function Route({initial,projects,busy,run,close,connected}) {
     {row.enabled&&row.auto&&<p className="attention">啟用前的舊訊息只會交由人工確認。啟用後，符合條件的新訊息可直接建立或追加工作{row.teamKey?'，並寫入 Linear':''}。不會自動傳送 Slack 訊息。</p>}
     </>}
     {direct&&<>
+      {field('days','尋找近期討論串的天數（1–365）',{type:'number',min:1,max:365})}
       {flag('enabled','自動處理所有直接標註我的新訊息')}
-      <p>含可搜尋的私訊與私密頻道。任務只記錄時間和連結，同一串會追加到原任務。需 Slack 使用者權限 search:read。私訊與直接標註共用專案，儲存後無法更換。</p>
+      <p>含可搜尋的私訊與私密頻道。找出你近期參與、被標註和已綁定的討論串，只同步啟用後的新回覆。任務只記錄時間和連結，同一串會追加到原任務。需 search:read 和對應頻道的 history 權限。私訊與直接標註共用專案，儲存後無法更換。</p>
     </>}
     {!connected&&<p>請先設定標註與頻道連線。</p>}
     <Button variant="primary" disabled={busy||!connected||!row.projectId||(row.enabled&&!project)||!row.channel.trim()||!Number.isInteger(Number(row.days))||Number(row.days)<1||Number(row.days)>365} onClick={save}>儲存頻道設定</Button>
@@ -114,10 +115,10 @@ function DirectMessages({data,run,busy}) {
     if(dmUserToken)run('connect',{dmUserToken})
   }
   return <section className="stack panel" data-part="slack-dm">
-    <div className="line"><h3>一對一私訊</h3>
+    <div className="line"><h3>一對一與群組私訊</h3>
       <small className="end">{!enabled?'未啟用':sync?.error?'需處理':sync?.lastSync?'上次同步 '+time(sync.lastSync):'等待同步'}</small>
     </div>
-    <p>新私訊不必標註你。若你尚未回覆，Agent 會判斷是否需要擬稿，並把分類好的草稿放進待發送匣。</p>
+    <p>每則私訊都會建立或追加任務，含群組私訊。若你尚未回覆，Agent 會判斷是否需要擬稿，並把分類好的草稿放進待發送匣。</p>
     <label>私訊專用 Slack 使用者權杖<Input ref={token} type="password" autoComplete="new-password" spellCheck={false}
       placeholder={account?.teamId?'已儲存，重新授權時再填寫':'需 search:read 和 im:history'}/></label>
     <Button disabled={busy} onClick={connect}>{account?.teamId?'更新私訊連線':'驗證私訊連線'}</Button>
@@ -125,9 +126,9 @@ function DirectMessages({data,run,busy}) {
       <option value="">選擇專案</option>
       {data.projects.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}
     </select></label>
-    <small>只處理啟用後的新訊息。私訊與直接標註共用專案，儲存後無法更換。請確認專案成員都有權查看來源連結。</small>
+    <small>完整同步需 im:read、im:history、mpim:read 和 mpim:history。只處理啟用後的新訊息。私訊與直接標註共用專案，儲存後無法更換。請確認專案成員都有權查看來源連結。</small>
     <Button variant={enabled?'secondary':'primary'} disabled={busy||!projectId||(!enabled&&(!available||!account?.teamId))}
-      onClick={()=>run('route',{...emptyRoute,channel:'dm',auto:true,days:1,enabled:!enabled,projectId})}>
+      onClick={()=>run('route',{...emptyRoute,channel:'dm',unified:true,auto:true,days:1,enabled:!enabled,projectId})}>
       {enabled?'暫停私訊擬稿':'啟用私訊擬稿'}
     </Button>
   </section>
@@ -230,7 +231,7 @@ function Detail({item,project,route,draft,change,run,busy,back}) {
         <Button disabled={disabled||empty||!mergeTarget||candidate?.canceled||candidate?.status==='canceled'} onClick={()=>decide('merge')}><GitMerge/>合併並追加</Button>
       </div>
     </>}
-    {!dm&&<footer className="line">
+    {!dm&&!item.unified&&<footer className="line">
       {(editable||item.state==='failed')&&<Button disabled={disabled} onClick={()=>decide('ignore')}>略過</Button>}
       {['failed','ignored'].includes(item.state)&&<Button disabled={disabled} onClick={()=>decide('retry')}>重新處理</Button>}
       {(editable||['done','linked'].includes(item.state))&&<Button disabled={disabled||empty} onClick={()=>decide('split')}><Split/>拆成另一題</Button>}
