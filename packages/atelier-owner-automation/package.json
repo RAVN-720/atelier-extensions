@@ -1,7 +1,7 @@
 {
   "name": "atelier-owner-automation",
   "displayName": "Owner",
-  "version": "1.3.5",
+  "version": "1.4.0",
   "description": "Optional owner charters, role policies, schedules and status view",
   "private": true,
   "type": "commonjs",

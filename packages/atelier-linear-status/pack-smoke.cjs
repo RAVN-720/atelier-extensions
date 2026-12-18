@@ -19,14 +19,17 @@ test('packed Linear status extension activates without an Atelier source checkou
 
   const root = join(temporaryDirectory, 'package')
   const manifest = require(join(root, 'package.json'))
-  assert.deepEqual(manifest.engines, { atelier: '1.4.0' })
-  assert.deepEqual(manifest.contributes, { quickLinkStatusProviders: ['linear'] })
+  assert.deepEqual(manifest.engines, { atelier: '1.21.0' })
+  assert.deepEqual(manifest.contributes, { quickLinkStatusProviders: ['linear'], features: ['watch-linear'] })
 
   const providers = new Map()
+  const features = new Map()
   assert.equal(require(root).activate({
+    features: { register: (id, provider) => features.set(id, provider) },
     quickLinks: { registerStatusProvider: (id, provider) => providers.set(id, provider) }
   }), undefined)
   assert.deepEqual([...providers.keys()], manifest.contributes.quickLinkStatusProviders)
+  assert.equal(features.get('watch-linear').contractVersion, 1)
   const provider = providers.get('linear')
   assert.deepEqual(await provider({
     targets: [],

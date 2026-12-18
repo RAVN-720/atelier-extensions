@@ -1,12 +1,27 @@
 # atelier-owner-automation
 
-Requires an Atelier SDK 1.17 host. Backend feature and analytics view are optional. Core retains owner identity, chats, authorization, accepted request receipts, persisted metric rows and recovery. Removing the package does not delete data.
+Requires an Atelier SDK 1.18 host. Backend feature and analytics view are optional. Core retains owner identity, chats, authorization, accepted request receipts, persisted metric rows and recovery. Removing the package does not delete data.
 
 The package owns policy and rendering. Metrics judgments use loader-owned package/version/content identity, cross-reload host leases and stale-continuation guards. Legacy rows remain readable. Missing metric policy does not run scoring.
 
 Build `npm run build` and `npm run build:view`, then `npm pack --ignore-scripts --offline`. The package ships `index.cjs`, `dist/`, `scripts/` and this README; tests run from the source tree with ATELIER_CORE_ROOT pointing at a core checkout.
 
 Version 1.3 follows the core rename of the user owner: scope `user`, wake reasons `user_waiting` / `user_mood`, the `user_message_moods` table, owner state keys `owners-user-*:` and the `OWNER_USER_CHARTER` export. Core moves rows stored under the old names on start.
+
+## Project progress
+
+Version 1.4 uses the optional host methods `dueProjectProgress` and
+`projectProgressBrief`. A project owner wakes for open `project_progress`
+signals outside quiet hours, at least three hours after the last successful
+progress wake. The existing four automatic wakes per day, quota, admission,
+single-run and failure controls apply. Core marks the signal IDs delivered
+when the run succeeds. Ordinary task updates advance the task cursor silently,
+including on older hosts.
+
+The owner asks the responsible parent to resolve or revalidate the work and
+records the outcome after checking evidence. The parent keeps local decisions
+and human approvals stay with the user. Set `ATELIER_OWNER_PROJECT_PROGRESS=off`
+on the daemon to stop new progress wakes.
 
 ## Accepted-work recovery
 
