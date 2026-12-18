@@ -1,6 +1,6 @@
 # Atelier 工作目錄快取回收
 
-## 1.12.0 磁碟不足時會回收什麼
+## 1.12.1 磁碟不足時會回收什麼
 
 **主機可用量低於 30 GiB 或總容量的 15% 時，三種自動掃描都會檢查可重建的快取。** 以兩者較高者為準。例如 460 GiB 的磁碟剩 57.6 GiB 就會檢查，達 69 GiB 即停止。每輪依資料目錄所在磁碟的實際位元組計算。一般回收已解除壓力、容量不可靠或跨磁碟時，會停止提前回收。
 
@@ -11,7 +11,7 @@
 | 主機預覽、結案預覽 | 分別預覽磁碟檢查、結案掃描。保留檔案、報告與成功時間。 |
 | 主機手動實跑、獨立 CLI、舊 SQL | 沿用一般行為。壓力檢查記為 `caller-excluded`。模擬容量不會觸發清理。 |
 
-**任一持有人仍在執行任務，就保留工作目錄、Git 狀態、追蹤檔與未提交內容。** 只有直接登記（任務自己的執行建立或使用了這個路徑）才算該任務的目錄，`owner` 為 `active` 並列出 `activeTaskIds`。執行時段推定不指定持有人：建立時間落在某個未結束任務的執行時段內，目錄記為 `owner: unattributed`、`reason: unattributed`，`taskIds` 為空，`candidateTaskIds` 只列仍在進行的任務；時段內的任務全都結束，才記為 `finished`。Atelier 核心把同一路徑的所有任務合成一列送出，這一列只說「其中有任務未結束」。有多個任務、又沒有逐任務證據時，不把每個任務都算成進行中：目錄同樣記為 `unattributed`，`candidateTaskIds` 列出這些任務。任務已完成或取消、卻還留著未結束的執行紀錄時，以結案為準，記為 `owner: finished`、`reason: task-in-use`，`inUseTaskIds` 列出這些任務；目錄照樣保留。只送一個任務的合併列仍分不出這種情況，會記為 `active`。唯一例外是磁碟檢查或每日回收遇到磁碟不足：同組只有這一個目錄，且目錄與快取都閒置滿 24 小時，就只回收根層 `.venv`、`node_modules` 與各層 `__pycache__`。報告記 `dormant: true`，未刪時 `reason` 維持 `task-active`、`unattributed` 或 `task-in-use`，刪除後為 `pressure`。結案掃描不做這項回收。
+**任一持有人仍在執行任務，就保留工作目錄、Git 狀態、追蹤檔與未提交內容。** 只有直接登記（任務自己的執行建立或使用了這個路徑）才算該任務的目錄，`owner` 為 `active` 並列出 `activeTaskIds`。執行時段推定不指定持有人：建立時間落在某個未結束任務的執行時段內，目錄記為 `owner: unattributed`、`reason: unattributed`，`taskIds` 為空，`candidateTaskIds` 只列仍在進行的任務；時段內的任務全都結束，才記為 `finished`。Atelier 核心把同一路徑的所有任務合成一列送出，這一列只說「其中有任務未結束」。這一列沒有逐任務證據（`activeTaskIds`、`unclearTaskIds` 或 `inUseTaskIds`）時，不論列了幾個任務，都不算成進行中：目錄同樣記為 `unattributed`，`candidateTaskIds` 列出這些任務。核心會因已結案任務殘留的執行紀錄把整列標為未結束，所以單一任務也一樣。有明確的 `activeTaskIds` 才記為 `active`。有逐任務狀態時（舊版資料庫），任務已完成或取消、卻還留著未結束的執行紀錄，以結案為準，記為 `owner: finished`、`reason: task-in-use`，`inUseTaskIds` 列出這些任務；目錄照樣保留。唯一例外是磁碟檢查或每日回收遇到磁碟不足：同組只有這一個目錄，且目錄與快取都閒置滿 24 小時，就只回收根層 `.venv`、`node_modules` 與各層 `__pycache__`。報告記 `dormant: true`，未刪時 `reason` 維持 `task-active`、`unattributed` 或 `task-in-use`，刪除後為 `pressure`。結案掃描不做這項回收。
 
 閒置從最後一次結案、來源或 Git 活動、快取內容及中繼資料變更中最晚的時間起算。下列門檻適用於根層 `.venv`、`node_modules` 及各層 `__pycache__`。
 

@@ -135,7 +135,7 @@ function ownerEvidence(owner) {
       inUseTaskIds: (owner.inUseTaskIds ?? []).filter((id) => !active.includes(id) && !unclear.includes(id))
     };
   }
-  return owner.taskIds.length === 1 ? { ...none, activeTaskIds: owner.taskIds } : { ...none, unclearTaskIds: owner.taskIds };
+  return { ...none, unclearTaskIds: owner.taskIds };
 }
 function evidenceFields(evidence) {
   const { activeTaskIds, unclearTaskIds, inUseTaskIds } = ownerEvidence({

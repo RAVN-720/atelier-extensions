@@ -59,12 +59,12 @@ export function manifestFromOwners(owners, settings) {
 const EVIDENCE = /** @type {const} */ (['activeTaskIds', 'unclearTaskIds', 'inUseTaskIds'])
 
 /**
- * Which tasks keep an open owner row protected, and why. A row's own subsets
- * are per-task evidence. Without them only a row naming exactly one task says
- * which task is open: the core folds every task bound to a path into one row,
- * so a multi-task open row cannot tell a running task from a finished one and
- * its tasks are only candidates (ownership unclear). A closed task kept only by
- * a leftover run record is in use, not open.
+ * Which tasks keep an open owner row protected, and why. Only a row's own
+ * subsets are per-task evidence. The core marks a path open when any bound
+ * task is open or still has a leftover run record, whatever the task count,
+ * so an open row without subsets cannot tell a running task from a closed one
+ * and its tasks are only candidates (ownership unclear). A closed task kept
+ * only by a leftover run record is in use, not open.
  */
 export function ownerEvidence(owner) {
   const none = { activeTaskIds: [], unclearTaskIds: [], inUseTaskIds: [] }
@@ -74,7 +74,7 @@ export function ownerEvidence(owner) {
     return { activeTaskIds: active, unclearTaskIds: unclear,
       inUseTaskIds: (owner.inUseTaskIds ?? []).filter(id => !active.includes(id) && !unclear.includes(id)) }
   }
-  return owner.taskIds.length === 1 ? { ...none, activeTaskIds: owner.taskIds } : { ...none, unclearTaskIds: owner.taskIds }
+  return { ...none, unclearTaskIds: owner.taskIds }
 }
 
 function evidenceFields(evidence) {

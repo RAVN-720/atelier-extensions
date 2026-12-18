@@ -30,7 +30,8 @@ function worktree(name, options = {}) {
   file(join(path, 'node_modules/lib/a.js'))
   file(join(path, 'src/a.ts')); file(join(path, '.env'), 'SECRET'); file(join(path, 'outputs/evidence.json'))
   registered.push({ path, locked: !!options.locked })
-  if (options.owner !== null) owners.owned.push({ path, state: options.owner || 'finished', finishedAt: NOW - 60 * HOUR, taskIds: [name] })
+  if (options.owner !== null) owners.owned.push({ path, state: options.owner || 'finished', finishedAt: NOW - 60 * HOUR, taskIds: [name],
+    ...(options.owner === 'active' ? { activeTaskIds: [name] } : {}) })
   age(path); age(admin)
   return path
 }
@@ -400,10 +401,10 @@ it.each(['active', 'active co-owner', 'unowned', 'descendant', 'excluded', 'excl
       kind = kind.slice('released '.length)
       runWindows(path, realRepo)
       if (kind === 'direct active') Object.assign(owners.runs.tasks.first, { state: 'active', finishedAt: null })
-      if (kind === 'direct active') Object.assign(owner, { state: 'active', finishedAt: null })
+      if (kind === 'direct active') Object.assign(owner, { state: 'active', finishedAt: null, activeTaskIds: owner.taskIds })
       else owners.owned = []
       if (kind === 'direct on refresh') injected.refreshOwners = async () => ({
-        ...structuredClone(owners), generatedAt: NOW, owned: [{ ...owner, state: 'active', finishedAt: null }]
+        ...structuredClone(owners), generatedAt: NOW, owned: [{ ...owner, state: 'active', finishedAt: null, activeTaskIds: owner.taskIds }]
       })
       if (kind === 'late disable') injected.scan = async () => {
         file(join(data, 'artifact-retention/worktree-pressure.disabled'))
@@ -419,8 +420,8 @@ it.each(['active', 'active co-owner', 'unowned', 'descendant', 'excluded', 'excl
         file(join(path, kind), 'keep')
       }
     }
-    if (kind === 'active') owner.state = 'active'
-    if (kind === 'active co-owner') owners.owned.push({ ...owner, state: 'active', taskIds: ['busy'] })
+    if (kind === 'active') Object.assign(owner, { state: 'active', activeTaskIds: owner.taskIds })
+    if (kind === 'active co-owner') owners.owned.push({ ...owner, state: 'active', taskIds: ['busy'], activeTaskIds: ['busy'] })
     if (kind === 'unowned') owners.owned = []
     if (kind === 'descendant') owner.path = join(path, 'src')
     if (kind === 'excluded') owners.extraExcludedRoots = [path]
@@ -641,7 +642,7 @@ it.each(['verified', 'missing', 'co-owned', 'dirty', 'locked', 'reopened', 'chan
     if (!checkout) file(sentinel, 'other output')
     const last = trees[2]
     if (kind === 'missing') owners.owned.pop()
-    if (kind === 'co-owned') owners.owned.push({ path: last, state: 'active', finishedAt: null, taskIds: ['busy'] })
+    if (kind === 'co-owned') owners.owned.push({ path: last, state: 'active', finishedAt: null, taskIds: ['busy'], activeTaskIds: ['busy'] })
     if (kind === 'dirty') file(join(last, 'src/a.py'), 'changed')
     if (kind === 'locked') sh(modules[2], 'worktree', 'lock', last)
     if (kind === 'unmerged') sh(last, 'commit', '--allow-empty', '-qm', 'Unsent')
@@ -720,7 +721,7 @@ it.each([{ version: 2 }, { generatedAt: -1 }, { repositories: ['relative'] }, { 
 it.each(['coordinator', 'legacy'])('folds %s ownership after expanding this worker home and preserves all co-owners', source => {
   const coordinator = manifestFromOwners({ version: 1, generatedAt: NOW, repositories: ['~/project', repo], owned: [
     { path: '~/atelier-worktrees/task', state: 'finished', finishedAt: 300, taskIds: ['done'] },
-    { path: join(home, 'atelier-worktrees/task'), state: 'active', finishedAt: null, taskIds: ['live'] },
+    { path: join(home, 'atelier-worktrees/task'), state: 'active', finishedAt: null, taskIds: ['live'], activeTaskIds: ['live'] },
     { path: '~/atelier-worktrees/task', state: 'finished', finishedAt: 200, taskIds: ['older'] }
   ] }, { home, source: owners.stableCheckout, dataDir: data, excludedRoots: ['~/excluded', 'relative'], generatedAt: NOW })
   const { sql, request } = ownershipDatabase()
@@ -767,33 +768,42 @@ it('prunes only rebuildable ignored directories of a finished, idle task and is 
 })
 it.each(['active', 'co-owned', 'coordinator-file'])('keeps an %s task, including unfinished co-owners', async state => {
   const path = worktree('active', { owner: state === 'co-owned' ? 'finished' : 'active' })
-  if (state === 'co-owned') owners.owned.push({ path: join(path, 'src'), state: 'active', finishedAt: null, taskIds: ['second'] })
+  if (state === 'co-owned') owners.owned.push({ path: join(path, 'src'), state: 'active', finishedAt: null, taskIds: ['second'], activeTaskIds: ['second'] })
   const ownersFile = join(root, 'coordinator-owners.json')
   file(ownersFile, JSON.stringify(manifestFromOwners(owners, { home, source: owners.stableCheckout, dataDir: data, generatedAt: NOW })))
   const report = await prune(state === 'coordinator-file' ? { owners: undefined, ownersFile } : {})
   expect(deleted(report)).toEqual([]); expect(domain(report).worktrees[0].reason).toBe('task-active')
 })
 it.each([
-  ['the core\'s merged row naming a closed and an open task', 'coordinator',
+  ['the core\'s merged row naming a closed and an open task', { taskIds: ['done', 'live'] },
     { owner: 'unattributed', reason: 'unattributed', candidateTaskIds: ['done', 'live'] }],
-  ['a closed task kept only by a leftover run record', 'legacy', { owner: 'finished', reason: 'task-in-use', inUseTaskIds: ['done'] }],
-  ['an open task beside a closed one with a leftover run record', 'legacy-mixed',
+  // The core marks a closed task with a leftover run record open, so a lone task is no evidence either.
+  ['the core\'s single-task row for a done task with a leftover run record', { taskIds: ['done'] },
+    { owner: 'unattributed', reason: 'unattributed', candidateTaskIds: ['done'] }],
+  ['the core\'s single-task row for a canceled task with a leftover run record', { taskIds: ['dropped'] },
+    { owner: 'unattributed', reason: 'unattributed', candidateTaskIds: ['dropped'] }],
+  ['the core\'s single-task row with explicit in-progress evidence', { taskIds: ['live'], activeTaskIds: ['live'] },
+    { owner: 'active', reason: 'task-active', activeTaskIds: ['live'] }],
+  ['a closed task kept only by a leftover run record', [['done', 'done']], { owner: 'finished', reason: 'task-in-use', inUseTaskIds: ['done'] }],
+  ['a canceled task kept only by a leftover run record', [['dropped', 'canceled']],
+    { owner: 'finished', reason: 'task-in-use', inUseTaskIds: ['dropped'] }],
+  ['an open task beside a closed one with a leftover run record', [['done', 'done'], ['live', 'in_progress']],
     { owner: 'active', reason: 'task-active', activeTaskIds: ['live'], inUseTaskIds: ['done'] }]
 ])('keeps the checkout and reports only evidenced open tasks for %s', async (_, source, expected) => {
   const path = worktree('shared', { owner: null })
   let options
-  if (source === 'coordinator') {
-    // The core sends one row per path: open if any bound task is, every task merged.
-    const refs = { version: 1, generatedAt: NOW, repositories: [repo], owned: [{ path, state: 'active', finishedAt: null, taskIds: ['done', 'live'] }] }
+  if (!Array.isArray(source)) {
+    // The core sends one row per path: open if any bound task is open or has a live run, every task merged.
+    const refs = { version: 1, generatedAt: NOW, repositories: [repo], owned: [{ path, state: 'active', finishedAt: null, ...source }] }
     options = { owners: manifestFromOwners(refs, { home, source: owners.stableCheckout, dataDir: data, generatedAt: NOW }) }
   } else {
     const { sql, requestFile } = ownershipDatabase()
     try {
-      for (const [id, status] of source === 'legacy' ? [['done', 'done']] : [['done', 'done'], ['live', 'in_progress']]) {
+      for (const [id, status] of source) {
         sql.prepare('INSERT INTO tasks VALUES(?,?,?,?)').run(id, status, NOW - 60 * HOUR, NOW - 60 * HOUR)
         sql.prepare('INSERT INTO task_stage_records VALUES(?,?)').run(id, JSON.stringify({ worktreePath: path }))
+        if (status !== 'in_progress') sql.prepare('INSERT INTO task_node_visits VALUES(?,?)').run(id, 'active')
       }
-      sql.prepare('INSERT INTO task_node_visits VALUES(?,?)').run('done', 'active')
     } finally { sql.close() }
     options = { ownersRequest: requestFile }
   }
@@ -1310,7 +1320,7 @@ it('protects a real Git index after a cache directory is renamed only by case', 
 it('deduplicates filesystem aliases and retains the active owner across path spellings', async context => {
   const path = worktree('MixedTask'), alias = join(dirname(path), 'mixedtask')
   if (!existsSync(alias)) { context.skip(); return }
-  owners.owned = [{ path: join(alias, 'src/missing'), state: 'active', finishedAt: null, taskIds: ['active-alias'] }, { path: alias, state: 'finished', finishedAt: NOW - 60 * HOUR, taskIds: ['finished-alias'] }]
+  owners.owned = [{ path: join(alias, 'src/missing'), state: 'active', finishedAt: null, taskIds: ['active-alias'], activeTaskIds: ['active-alias'] }, { path: alias, state: 'finished', finishedAt: NOW - 60 * HOUR, taskIds: ['finished-alias'] }]
   const report = await prune({ dryRun: true })
   expect(domain(report).worktrees.filter(row => row.reason !== 'excluded')).toHaveLength(1)
   expect(domain(report).worktrees[0].reason).toBe('task-active'); expect(domain(report).planned).toEqual([])
@@ -1333,7 +1343,7 @@ it('does not descend into evidence or environment directories with alternate cas
 it.each(['', 'src'])('retains active ownership through a symlink to %s with a missing child', async descendant => {
   const path = worktree('symlink-owner', { owner: null }), alias = join(home, 'owner-alias')
   symlinkSync(join(path, descendant), alias)
-  owners.owned = [{ path: join(alias, 'missing/child'), state: 'active', finishedAt: null, taskIds: ['aliased-owner'] }]
+  owners.owned = [{ path: join(alias, 'missing/child'), state: 'active', finishedAt: null, taskIds: ['aliased-owner'], activeTaskIds: ['aliased-owner'] }]
   const report = await prune({ dryRun: true })
   expect(domain(report).worktrees.find(entry => entry.path === path).reason).toBe('task-active')
   expect(domain(report).planned).toEqual([]); expect(deleted(await prune())).toEqual([])
@@ -1492,7 +1502,7 @@ function pushedWorktree(name = 'pushed', { owner = 'finished', path = join(home,
   sh(realRepo, 'worktree', 'add', '-q', '-b', name, path, 'origin/main')
   file(join(path, 'node_modules/lib/a.js'))
   owners.repositories = [realRepo]
-  if (owner) owners.owned.push({ path, state: owner, finishedAt: NOW - 8 * DAY, taskIds: [name] })
+  if (owner) owners.owned.push({ path, state: owner, finishedAt: NOW - 8 * DAY, taskIds: [name], ...(owner === 'active' ? { activeTaskIds: [name] } : {}) })
   return { path, realRepo, remote }
 }
 const idle = (...paths) => { for (const path of paths) age(path, 8 * 24) }
@@ -1660,7 +1670,7 @@ it.each([
   ['dirty nested repository', ({ path }) => { mkdirSync(join(path, 'node_modules/../vendor/lib'), { recursive: true }); execFileSync('git', ['init', '-q', join(path, 'vendor/lib')]); file(join(path, 'vendor/lib/x'), 'dirty') }, 'nested-repository'],
   ['remote branch deleted after push', ({ path, remote }) => { file(join(path, 'src/b.ts'), 'new'); sh(path, 'add', '.'); sh(path, 'commit', '-qm', 'pushed'); sh(path, 'push', '-q', 'origin', 'HEAD:refs/heads/topic'); sh(remote, 'branch', '-D', 'topic') }, 'remote-unverified'],
   ['fetch failure without proof', ({ path }) => { file(join(path, 'src/b.ts'), 'new'); sh(path, 'add', '.'); sh(path, 'commit', '-qm', 'local'); return { git: unreachable } }, 'unpushed-commits'],
-  ['active owner', () => { owners.owned[0].state = 'active'; owners.owned[0].finishedAt = null }, 'task-active'],
+  ['active owner', () => { Object.assign(owners.owned[0], { state: 'active', finishedAt: null, activeTaskIds: owners.owned[0].taskIds }) }, 'task-active'],
   ['git lock', ({ path, realRepo }) => sh(realRepo, 'worktree', 'lock', path), 'git-locked'],
   ['detached commit created during fetch', during('fetch', 1, detachedCommit), 'changed-during-check'],
   ['backdated detached commit created during fetch', during('fetch', 1, detachedCommit, 8 * 24), 'not-merged'],
@@ -2927,7 +2937,7 @@ it.each(['active backend', 'inferred active sibling', 'worker layout', 'active l
   const restricted = kind === 'unknown cache time' || kind === 'fresh cache' && hours === 30
   const { project, modules, trees, caches, sentinel, independent } = supplyGroup(hours, kind === 'unicode', kind === 'worker layout', restricted)
   const [front, backend, last] = trees
-  const active = path => ({ path, state: 'active', finishedAt: null, taskIds: ['other'] })
+  const active = path => ({ path, state: 'active', finishedAt: null, taskIds: ['other'], activeTaskIds: ['other'] })
   if (['active backend', 'worker layout'].includes(kind)) owners.owned = [owners.owned[0], active(backend)]
   if (kind === 'worker layout') owners.repositories = [owners.repositories[0], project]
   if (kind === 'active frontend') owners.owned[1] = active(front)
@@ -4644,8 +4654,8 @@ it.each(['idle 23 hours', 'below pressure', 'without pressure check', 'pressure 
     const { status } = localFixture(path, 'node_modules')
     const cache = join(path, 'node_modules'), pkg = join(cache, 'orchard')
     const active = { state: 'active', finishedAt: null }
-    if (kind === 'co-owner') owners.owned.push({ ...active, path, taskIds: ['second'] })
-    else Object.assign(owners.owned[0], active)
+    if (kind === 'co-owner') owners.owned.push({ ...active, path, taskIds: ['second'], activeTaskIds: ['second'] })
+    else Object.assign(owners.owned[0], active, { activeTaskIds: owners.owned[0].taskIds })
     if (kind === 'credentials') file(join(pkg, '.ssh/id_rsa'), 'local change')
     if (kind === 'backup file') file(join(pkg, 'archive.backup'), 'local change')
     const hours = kind === 'idle 23 hours' ? 23 : 192
@@ -4680,7 +4690,7 @@ it.each(['declared', 'idle 25 hours', 'cache only', 'inferred'])(
       owners.owned = []
       runWindows(path, realRepo)
       Object.assign(owners.runs.tasks.first, active)
-    } else Object.assign(owners.owned[0], active)
+    } else Object.assign(owners.owned[0], active, { activeTaskIds: owners.owned[0].taskIds })
     const hours = kind === 'idle 25 hours' ? 25 : 192
     age(path, hours); age(realRepo, hours)
     if (kind === 'cache only') developmentPolicy()
