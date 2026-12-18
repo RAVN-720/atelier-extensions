@@ -1,0 +1,51 @@
+{
+  "name": "atelier-slides-sync",
+  "version": "1.0.0",
+  "displayName": "Google 簡報留言",
+  "category": "integration",
+  "description": "追蹤 Google 簡報的留言與回覆，接續原任務。",
+  "private": true,
+  "main": "./index.cjs",
+  "engines": {
+    "atelier": "^1.24.0",
+    "node": ">=22.13.0"
+  },
+  "contributes": {
+    "background": true,
+    "commands": [
+      "atelier-slides-sync.list",
+      "atelier-slides-sync.connect",
+      "atelier-slides-sync.configure",
+      "atelier-slides-sync.sync"
+    ],
+    "views": [
+      {
+        "script": "./dist/view.js",
+        "style": "./dist/view.css",
+        "id": "atelier-slides-sync.panel",
+        "slot": "workspace.page",
+        "title": "Google 簡報留言",
+        "procedures": [
+          "atelier-slides-sync.list",
+          "atelier-slides-sync.connect",
+          "atelier-slides-sync.configure",
+          "atelier-slides-sync.sync"
+        ]
+      }
+    ]
+  },
+  "files": [
+    "index.cjs",
+    "dist/view.js",
+    "dist/view.css",
+    "README.md"
+  ],
+  "scripts": {
+    "test": "node --test *.test.cjs",
+    "build": "esbuild view.jsx --bundle --platform=browser --format=iife --target=safari15 --jsx=automatic --minify --legal-comments=eof --outfile=dist/view.js"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.12",
+    "jsdom": "^26.1.0"
+  }
+}
