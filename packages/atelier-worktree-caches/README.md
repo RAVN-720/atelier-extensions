@@ -191,7 +191,9 @@ An inferred owner or a confirmed unowned checkout needs 48 quiet hours and a mer
 
 ## 如何核對一輪回收紀錄
 
-以同一筆 `at` 對照最新報告與歷史紀錄。先查 `source`、`incomplete`、`scan`，再對照 `totalBytes` 與向上取整的 `thresholdBytes`。舊紀錄可能缺這兩欄。`below-threshold` 表示檢查時空間足夠，`relief` 表示原先有壓力、執行中恢復，`invalid-volume` 表示容量不足以判斷。`pressure.allocatedBytes` 已含在 `freedBytes`，請另看 `availableBefore` 和 `availableAfter` 的變化。
+等當輪結束，以同一筆 `at` 對照最新報告與歷史紀錄。缺任一份或出現 `scan.blockers.report-write`，這輪就不能算成功。替換最新報告失敗時，歷史會記下未完成與實際回收量。歷史追加失敗時，最新報告會還原為未完成，保留已刪路徑和回收量。兩份紀錄的回收量只計一次。
+
+先查 `source`、`incomplete`、`scan`，再對照 `totalBytes` 與向上取整的 `thresholdBytes`。舊紀錄可能缺這兩欄。`below-threshold` 表示檢查時空間足夠，`relief` 表示原先有壓力、執行中恢復，`invalid-volume` 表示容量不足以判斷。`pressure.allocatedBytes` 已含在 `freedBytes`，請另看 `availableBefore` 和 `availableAfter` 的變化。
 
 在下輪覆寫最新報告前保存私有副本。依 `worktrees` 核對歸屬，依 `kept`、`planned`、`deleted`、`failed` 核對路徑。每份清單最多保留一萬筆，先核對總數。`kept[].detail` 可區分硬性保護（`hard-protected`）、缺鎖檔、套件或來源不符、驗證器不可用、使用中、權限不足或延後。工具缺失、比對不符或延後都要繼續追查，無法單獨證明內容受保護。
 

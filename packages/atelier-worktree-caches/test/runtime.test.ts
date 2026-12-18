@@ -886,9 +886,10 @@ it.each([
 }, 30_000)
 
 it.each([
-  ['disk-check', false, false], ['disk-check', true, false], ['disk-check', false, true],
+  ['disk-check', false, false], ['disk-check', 'history', false], ['disk-check', false, true],
+  ['disk-check', 'final', false], ['disk-check', 'append', false],
   ['daily', false, false], ['completed', false, false]
-] as const)('runs %s through the release bundle, shared lock and shipped child with blocked history=%s policy=%s', async (source, blocked, guarded) => {
+] as const)('runs %s through the release bundle, shared lock and shipped child with publication failure=%s policy=%s', async (source, blocked, guarded) => {
   const completed = source === 'completed'
   const reads = completed ? 3 : 2
   const require = createRequire(import.meta.url)
@@ -923,12 +924,26 @@ it.each([
     age(tree)
     age(git('-C', tree, 'rev-parse', '--absolute-git-dir'))
     // Supply a deterministic pressure reading to the fixture child alone.
+    const fault = join(directory, 'fault')
     const preload = join(directory, 'volume.cjs')
     writeFileSync(preload, `const fs = require('node:fs'), stat = fs.statfsSync
       fs.statfsSync = (path, opts) => {
         if (fs.realpathSync(path) !== fs.realpathSync(${JSON.stringify(host.data)})) return stat(path, opts)
         return opts?.bigint ? { bsize: 4096n, blocks: 120586240n, bavail: 15099494n }
           : { bsize: 4096, blocks: 120586240, bavail: 15099494 }
+      }
+      if (fs.existsSync(${JSON.stringify(fault)})) {
+        const rename = fs.renameSync, append = fs.appendFileSync
+        const fail = () => { throw Object.assign(new Error('report I/O'), { code: 'EIO' }) }
+        let replacements = 0
+        fs.renameSync = (from, to) => {
+          if (${blocked === 'final'} && to.endsWith('/worktree-caches-latest.json') && ++replacements === 2) fail()
+          return rename(from, to)
+        }
+        fs.appendFileSync = (file, ...args) => {
+          if (${blocked === 'append'} && file.endsWith('/history.jsonl')) fail()
+          return append(file, ...args)
+        }
       }
       require('node:module').syncBuiltinESMExports()`)
     vi.stubEnv('NODE_OPTIONS', `${process.env.NODE_OPTIONS ?? ''} --require=${JSON.stringify(preload)}`)
@@ -1009,10 +1024,12 @@ it.each([
       expect(JSON.parse(readFileSync(latest, 'utf8'))).toMatchObject({ incomplete: true })
       worktreeOwners.mockClear()
     }
-    if (blocked) {
+    const previous = { at: 100, source, freedBytes: 0 }
+    if (blocked) writePrivateJson(marker(), previous)
+    if (blocked === 'history') {
       renameSync(history, history + '.saved')
       mkdirSync(history)
-    }
+    } else if (blocked) writeFileSync(fault, '')
     const applied = await service.run({ source })
     expect(applied).toMatchObject({ deleted: 1, pressure: { mode: 'apply', deleted: 1, deltaBytes: 0 } })
     expect(worktreeOwners).toHaveBeenCalledTimes(reads)
@@ -1029,15 +1046,24 @@ it.each([
     expect(published.scan.exclusions['main-checkout']).toBeGreaterThan(0)
     expect(published.freedBytes).toBeGreaterThan(0)
     expect(applied?.freedBytes).toBe(published.freedBytes)
-    const lastHistory = () => JSON.parse(readFileSync(history, 'utf8').trim().split('\n').at(-1)!)
+    const rows = () => readFileSync(history, 'utf8').trim().split('\n').map(line => JSON.parse(line))
+    const lastHistory = () => rows().at(-1)
     if (blocked) {
       expect(published).toMatchObject({ incomplete: true, scan: { blockers: { 'report-write': 1 } },
         domains: { 'worktree-caches': { deleted: [{ name: cache, bytes: published.freedBytes }] } } })
       expect(applied).toMatchObject({ failures: incompleteFailures, reportPath: null })
       expect(atMarker).toEqual([])
-      expect(existsSync(marker())).toBe(false)
-      rmSync(history, { recursive: true })
-      renameSync(history + '.saved', history)
+      expect(JSON.parse(readFileSync(marker(), 'utf8'))).toEqual(previous)
+      if (blocked === 'history') {
+        rmSync(history, { recursive: true })
+        renameSync(history + '.saved', history)
+      } else rmSync(fault)
+      if (blocked === 'final') {
+        expect(lastHistory()).toMatchObject({ source, at: published.at, incomplete: true,
+          failures: incompleteFailures, scan: published.scan, pressure: applied?.pressure,
+          deletedCount: 1, deleted: { 'worktree-caches': [cache] }, freedBytes: published.freedBytes })
+      } else expect(lastHistory().at).toBe(partial.at)
+      expect(readdirSync(retentionDir()).filter(name => name.endsWith('.tmp'))).toEqual([])
       await service.stopChildren()
       startService()
     } else {
@@ -1053,6 +1079,10 @@ it.each([
     expect(retry).not.toHaveProperty('failures')
     expect(lastHistory()).toMatchObject({ incomplete: false, failures: {}, scan: { queued: 0 }, freedBytes: 0, deletedCount: 0 })
     expect(JSON.parse(readFileSync(latest, 'utf8'))).toMatchObject({ at: lastHistory().at, incomplete: false, freedBytes: 0 })
+    if (blocked === 'final') {
+      expect(rows().map(row => row.freedBytes)).toEqual([0, published.freedBytes, 0])
+      expect(rows().map(row => row.incomplete)).toEqual([true, true, false])
+    }
     expect(atMarker).toEqual(completed ? [] : blocked ? [true] : [true, true])
     for (const file of [latest, history, ...(completed ? [] : [marker()])]) expect(statSync(file).mode & 0o777).toBe(0o600)
     expect(worktreeOwners).toHaveBeenCalledTimes(reads - 1)

@@ -1,6 +1,6 @@
 // Retention filesystem and report helpers shared with Atelier's artifact retention CLI.
 import { execFile } from 'node:child_process'
-import { appendFileSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readlinkSync, readSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs'
+import { appendFileSync, closeSync, constants, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readlinkSync, readSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
 import { createHash, randomUUID } from 'node:crypto'
@@ -270,21 +270,51 @@ export function writeRetentionReport(data, report, { latestName = 'latest.json',
     }
   }
   const discard = path => { try { unlinkSync(path) } catch {} }
-  // Keep a conservative receipt on disk even if the history append runs
-  // out of space. Stage the final version before committing the history.
+  // History is shared with other cleanup tools. Append exactly once, after
+  // resolving the latest report. Never patch or truncate another writer's log.
   const receipt = stage(pending ?? report)
   try { renameSync(receipt, latest) }
   catch (error) { discard(receipt); throw error }
-  const final = pending && stage(report)
+
+  const history = join(root, 'history.jsonl')
+  if (lexicalExists(history)) {
+    const info = lstatSync(history)
+    if (!info.isFile()) throw new Error('History is not a regular file')
+    if (info.size > 2 * 1024 ** 2) renameSync(history, join(root, 'history.1.jsonl'))
+  }
+  const domains = Object.entries(report.domains)
+  const row = {
+    ...(domainTag && { domain: domainTag, deletedCount: domains.reduce((sum, [, result]) => sum + (result.deletedCount ?? result.deleted.length), 0) }),
+    at: report.at, freedBytes: report.freedBytes, availableBefore: report.availableBefore, availableAfter: report.availableAfter,
+    deleted: Object.fromEntries(domains.map(([domain, result]) => [domain, result.deleted.slice(0, domainTag ? 200 : undefined).map(entry => entry.name)])),
+    skipped: Object.fromEntries(domains.filter(([, result]) => result.reason && result.status !== 'failed').map(([domain, result]) => [domain, result.reason])),
+    failures: Object.fromEntries(domains.filter(([, result]) => result.status === 'failed').map(([domain, result]) => [domain, result.reason ?? 'unknown'])),
+    ...extra
+  }
+  const append = value => appendFileSync(history, JSON.stringify(value) + '\n', { mode: 0o600 })
+  if (!pending) return append(row)
+
+  // Reserve the existing incomplete receipt before publishing. Restoring it
+  // after a failed append needs no new report data, even on a full volume.
+  const rollback = join(root, `latest-${randomUUID()}.tmp`)
+  linkSync(latest, rollback)
+  let final
   try {
-    const history = join(root, 'history.jsonl')
-    if (lexicalExists(history)) { if (!lstatSync(history).isFile()) throw new Error('History is not a regular file'); if (lstatSync(history).size > 2 * 1024 ** 2) renameSync(history, join(root, 'history.1.jsonl')) }
-    appendFileSync(history, JSON.stringify({ ...(domainTag ? { domain: domainTag, deletedCount: Object.values(report.domains).reduce((sum, result) => sum + (result.deletedCount ?? result.deleted.length), 0) } : {}), at: report.at, freedBytes: report.freedBytes, availableBefore: report.availableBefore, availableAfter: report.availableAfter, deleted: Object.fromEntries(Object.entries(report.domains).map(([domain, result]) => [domain, result.deleted.slice(0, domainTag ? 200 : undefined).map(entry => entry.name)])), skipped: Object.fromEntries(Object.entries(report.domains).filter(([, result]) => result.reason && result.status !== 'failed').map(([domain, result]) => [domain, result.reason])), failures: Object.fromEntries(Object.entries(report.domains).filter(([, result]) => result.status === 'failed').map(([domain, result]) => [domain, result.reason ?? 'unknown'])), ...extra }) + '\n', { mode: 0o600 })
-    if (final) renameSync(final, latest)
+    final = stage(report)
+    renameSync(final, latest)
   } catch (error) {
     if (final) discard(final)
+    discard(rollback)
+    append({ ...row, incomplete: true, scan: pending.scan,
+      failures: { ...(domainTag && { [domainTag]: 'scan-incomplete' }), ...row.failures } })
     throw error
   }
+  try { append(row) }
+  catch (error) {
+    renameSync(rollback, latest)
+    throw error
+  }
+  discard(rollback)
 }
 
 const gb = bytes => bytes === null ? 'unknown' : `${((bytes || 0) / 1024 ** 3).toFixed(2)} GB`
