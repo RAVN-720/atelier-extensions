@@ -30,7 +30,8 @@ function worktree(name, options = {}) {
   file(join(path, 'node_modules/lib/a.js'))
   file(join(path, 'src/a.ts')); file(join(path, '.env'), 'SECRET'); file(join(path, 'outputs/evidence.json'))
   registered.push({ path, locked: !!options.locked })
-  if (options.owner !== null) owners.owned.push({ path, state: options.owner || 'finished', finishedAt: NOW - 60 * HOUR, taskIds: [name] })
+  if (options.owner !== null) owners.owned.push({ path, state: options.owner || 'finished', finishedAt: NOW - 60 * HOUR, taskIds: [name],
+    ...(options.owner === 'active' ? { activeTaskIds: [name] } : {}) })
   age(path); age(admin)
   return path
 }
@@ -400,10 +401,10 @@ it.each(['active', 'active co-owner', 'unowned', 'descendant', 'excluded', 'excl
       kind = kind.slice('released '.length)
       runWindows(path, realRepo)
       if (kind === 'direct active') Object.assign(owners.runs.tasks.first, { state: 'active', finishedAt: null })
-      if (kind === 'direct active') Object.assign(owner, { state: 'active', finishedAt: null })
+      if (kind === 'direct active') Object.assign(owner, { state: 'active', finishedAt: null, activeTaskIds: owner.taskIds })
       else owners.owned = []
       if (kind === 'direct on refresh') injected.refreshOwners = async () => ({
-        ...structuredClone(owners), generatedAt: NOW, owned: [{ ...owner, state: 'active', finishedAt: null }]
+        ...structuredClone(owners), generatedAt: NOW, owned: [{ ...owner, state: 'active', finishedAt: null, activeTaskIds: owner.taskIds }]
       })
       if (kind === 'late disable') injected.scan = async () => {
         file(join(data, 'artifact-retention/worktree-pressure.disabled'))
@@ -419,8 +420,8 @@ it.each(['active', 'active co-owner', 'unowned', 'descendant', 'excluded', 'excl
         file(join(path, kind), 'keep')
       }
     }
-    if (kind === 'active') owner.state = 'active'
-    if (kind === 'active co-owner') owners.owned.push({ ...owner, state: 'active', taskIds: ['busy'] })
+    if (kind === 'active') Object.assign(owner, { state: 'active', activeTaskIds: owner.taskIds })
+    if (kind === 'active co-owner') owners.owned.push({ ...owner, state: 'active', taskIds: ['busy'], activeTaskIds: ['busy'] })
     if (kind === 'unowned') owners.owned = []
     if (kind === 'descendant') owner.path = join(path, 'src')
     if (kind === 'excluded') owners.extraExcludedRoots = [path]
@@ -641,7 +642,7 @@ it.each(['verified', 'missing', 'co-owned', 'dirty', 'locked', 'reopened', 'chan
     if (!checkout) file(sentinel, 'other output')
     const last = trees[2]
     if (kind === 'missing') owners.owned.pop()
-    if (kind === 'co-owned') owners.owned.push({ path: last, state: 'active', finishedAt: null, taskIds: ['busy'] })
+    if (kind === 'co-owned') owners.owned.push({ path: last, state: 'active', finishedAt: null, taskIds: ['busy'], activeTaskIds: ['busy'] })
     if (kind === 'dirty') file(join(last, 'src/a.py'), 'changed')
     if (kind === 'locked') sh(modules[2], 'worktree', 'lock', last)
     if (kind === 'unmerged') sh(last, 'commit', '--allow-empty', '-qm', 'Unsent')
@@ -702,7 +703,8 @@ it('retains an otherwise valid sparse pack beyond the compiler proof budget', as
 
 it.each([
   { path: 'relative' }, { path: '/bad\0path' }, { state: 'unknown' }, { taskIds: [] }, { taskIds: ['live', ' '] },
-  { taskIds: undefined }, { finishedAt: NaN }, { finishedAt: -1 }, { finishedAt: NOW + 1 }, { state: 'finished' }
+  { taskIds: undefined }, { finishedAt: NaN }, { finishedAt: -1 }, { finishedAt: NOW + 1 }, { state: 'finished' },
+  { activeTaskIds: ['other'] }, { inUseTaskIds: [] }, { unclearTaskIds: 'live' }
 ])('refuses malformed ownership before folding %j', invalid => {
   const rows = [
     { path: repo, state: 'finished', finishedAt: 200, taskIds: ['done'] },
@@ -719,7 +721,7 @@ it.each([{ version: 2 }, { generatedAt: -1 }, { repositories: ['relative'] }, { 
 it.each(['coordinator', 'legacy'])('folds %s ownership after expanding this worker home and preserves all co-owners', source => {
   const coordinator = manifestFromOwners({ version: 1, generatedAt: NOW, repositories: ['~/project', repo], owned: [
     { path: '~/atelier-worktrees/task', state: 'finished', finishedAt: 300, taskIds: ['done'] },
-    { path: join(home, 'atelier-worktrees/task'), state: 'active', finishedAt: null, taskIds: ['live', 'done'] },
+    { path: join(home, 'atelier-worktrees/task'), state: 'active', finishedAt: null, taskIds: ['live'], activeTaskIds: ['live'] },
     { path: '~/atelier-worktrees/task', state: 'finished', finishedAt: 200, taskIds: ['older'] }
   ] }, { home, source: owners.stableCheckout, dataDir: data, excludedRoots: ['~/excluded', 'relative'], generatedAt: NOW })
   const { sql, request } = ownershipDatabase()
@@ -743,7 +745,17 @@ it.each(['coordinator', 'legacy'])('folds %s ownership after expanding this work
   expect(canonical(coordinator)).toEqual(canonical(legacy))
   expect(canonical(source === 'coordinator' ? coordinator : legacy)).toMatchObject({ version: 1, generatedAt: NOW, home, dataDir: data, stableCheckout: owners.stableCheckout,
     repositories: [owners.stableCheckout, repo].sort(), extraExcludedRoots: [join(home, 'excluded')],
-    owned: [{ path: join(home, 'atelier-worktrees/task'), state: 'active', finishedAt: 300, taskIds: ['done', 'live', 'older'] }] })
+    owned: [{ path: join(home, 'atelier-worktrees/task'), state: 'active', finishedAt: 300, taskIds: ['done', 'live', 'older'], activeTaskIds: ['live'] }] })
+})
+it.each([
+  ['names its open subset', { activeTaskIds: ['live'] }, { activeTaskIds: ['live'] }],
+  ['is the core\'s merged row without per-task state', {}, { unclearTaskIds: ['live', 'done'] }],
+  ['keeps a closed task only for a leftover run record', { inUseTaskIds: ['done'] }, { inUseTaskIds: ['done'] }]
+])('folds an open row that %s without counting its other tasks as open', (_, evidence, expected) => {
+  const grouped = manifestFromOwners({ version: 1, generatedAt: NOW, repositories: [repo], owned: [
+    { path: '~/atelier-worktrees/task', state: 'active', finishedAt: 300, taskIds: ['live', 'done'], ...evidence }
+  ] }, { home, source: owners.stableCheckout, dataDir: data, generatedAt: NOW })
+  expect(grouped.owned).toEqual([{ path: join(home, 'atelier-worktrees/task'), state: 'active', finishedAt: 300, taskIds: ['live', 'done'], ...expected }])
 })
 it('prunes only rebuildable ignored directories of a finished, idle task and is idempotent', async () => {
   const path = fixture(), before = ['src/a.ts', '.env', 'outputs/evidence.json', '.git', 'build/DerivedData/Logs/a', 'build/DerivedData/record.txt'].map(name => [name, readFileSync(join(path, name), 'utf8')])
@@ -756,11 +768,53 @@ it('prunes only rebuildable ignored directories of a finished, idle task and is 
 })
 it.each(['active', 'co-owned', 'coordinator-file'])('keeps an %s task, including unfinished co-owners', async state => {
   const path = worktree('active', { owner: state === 'co-owned' ? 'finished' : 'active' })
-  if (state === 'co-owned') owners.owned.push({ path: join(path, 'src'), state: 'active', finishedAt: null, taskIds: ['second'] })
+  if (state === 'co-owned') owners.owned.push({ path: join(path, 'src'), state: 'active', finishedAt: null, taskIds: ['second'], activeTaskIds: ['second'] })
   const ownersFile = join(root, 'coordinator-owners.json')
   file(ownersFile, JSON.stringify(manifestFromOwners(owners, { home, source: owners.stableCheckout, dataDir: data, generatedAt: NOW })))
   const report = await prune(state === 'coordinator-file' ? { owners: undefined, ownersFile } : {})
   expect(deleted(report)).toEqual([]); expect(domain(report).worktrees[0].reason).toBe('task-active')
+})
+it.each([
+  ['the core\'s merged row naming a closed and an open task', { taskIds: ['done', 'live'] },
+    { owner: 'unattributed', reason: 'unattributed', candidateTaskIds: ['done', 'live'] }],
+  // The core marks a closed task with a leftover run record open, so a lone task is no evidence either.
+  ['the core\'s single-task row for a done task with a leftover run record', { taskIds: ['done'] },
+    { owner: 'unattributed', reason: 'unattributed', candidateTaskIds: ['done'] }],
+  ['the core\'s single-task row for a canceled task with a leftover run record', { taskIds: ['dropped'] },
+    { owner: 'unattributed', reason: 'unattributed', candidateTaskIds: ['dropped'] }],
+  ['the core\'s single-task row with explicit in-progress evidence', { taskIds: ['live'], activeTaskIds: ['live'] },
+    { owner: 'active', reason: 'task-active', activeTaskIds: ['live'] }],
+  ['a closed task kept only by a leftover run record', [['done', 'done']], { owner: 'finished', reason: 'task-in-use', inUseTaskIds: ['done'] }],
+  ['a canceled task kept only by a leftover run record', [['dropped', 'canceled']],
+    { owner: 'finished', reason: 'task-in-use', inUseTaskIds: ['dropped'] }],
+  ['an open task beside a closed one with a leftover run record', [['done', 'done'], ['live', 'in_progress']],
+    { owner: 'active', reason: 'task-active', activeTaskIds: ['live'], inUseTaskIds: ['done'] }]
+])('keeps the checkout and reports only evidenced open tasks for %s', async (_, source, expected) => {
+  const path = worktree('shared', { owner: null })
+  let options
+  if (!Array.isArray(source)) {
+    // The core sends one row per path: open if any bound task is open or has a live run, every task merged.
+    const refs = { version: 1, generatedAt: NOW, repositories: [repo], owned: [{ path, state: 'active', finishedAt: null, ...source }] }
+    options = { owners: manifestFromOwners(refs, { home, source: owners.stableCheckout, dataDir: data, generatedAt: NOW }) }
+  } else {
+    const { sql, requestFile } = ownershipDatabase()
+    try {
+      for (const [id, status] of source) {
+        sql.prepare('INSERT INTO tasks VALUES(?,?,?,?)').run(id, status, NOW - 60 * HOUR, NOW - 60 * HOUR)
+        sql.prepare('INSERT INTO task_stage_records VALUES(?,?)').run(id, JSON.stringify({ worktreePath: path }))
+        if (status !== 'in_progress') sql.prepare('INSERT INTO task_node_visits VALUES(?,?)').run(id, 'active')
+      }
+    } finally { sql.close() }
+    options = { ownersRequest: requestFile }
+  }
+  for (const dryRun of [true, false]) {
+    const report = await prune({ ...options, dryRun })
+    const record = domain(report).worktrees.find(row => row.path === path)
+    expect(record).toMatchObject({ decision: 'kept', ...expected })
+    for (const key of ['activeTaskIds', 'candidateTaskIds', 'inUseTaskIds']) if (!(key in expected)) expect(record[key]).toBeUndefined()
+    expect(deleted(report)).toEqual([]); expect(domain(report).planned).toEqual([])
+  }
+  expect(existsSync(join(path, 'node_modules/lib/a.js'))).toBe(true)
 })
 it.each([['file', true], ['cwd', false], ['command', false]])('keeps a worktree used by a process through %s (alternate path casing=%s)', async (type, upper) => {
   const path = worktree('MixedTask'), seen = upper ? path.toUpperCase() : path
@@ -1266,7 +1320,7 @@ it('protects a real Git index after a cache directory is renamed only by case', 
 it('deduplicates filesystem aliases and retains the active owner across path spellings', async context => {
   const path = worktree('MixedTask'), alias = join(dirname(path), 'mixedtask')
   if (!existsSync(alias)) { context.skip(); return }
-  owners.owned = [{ path: join(alias, 'src/missing'), state: 'active', finishedAt: null, taskIds: ['active-alias'] }, { path: alias, state: 'finished', finishedAt: NOW - 60 * HOUR, taskIds: ['finished-alias'] }]
+  owners.owned = [{ path: join(alias, 'src/missing'), state: 'active', finishedAt: null, taskIds: ['active-alias'], activeTaskIds: ['active-alias'] }, { path: alias, state: 'finished', finishedAt: NOW - 60 * HOUR, taskIds: ['finished-alias'] }]
   const report = await prune({ dryRun: true })
   expect(domain(report).worktrees.filter(row => row.reason !== 'excluded')).toHaveLength(1)
   expect(domain(report).worktrees[0].reason).toBe('task-active'); expect(domain(report).planned).toEqual([])
@@ -1289,7 +1343,7 @@ it('does not descend into evidence or environment directories with alternate cas
 it.each(['', 'src'])('retains active ownership through a symlink to %s with a missing child', async descendant => {
   const path = worktree('symlink-owner', { owner: null }), alias = join(home, 'owner-alias')
   symlinkSync(join(path, descendant), alias)
-  owners.owned = [{ path: join(alias, 'missing/child'), state: 'active', finishedAt: null, taskIds: ['aliased-owner'] }]
+  owners.owned = [{ path: join(alias, 'missing/child'), state: 'active', finishedAt: null, taskIds: ['aliased-owner'], activeTaskIds: ['aliased-owner'] }]
   const report = await prune({ dryRun: true })
   expect(domain(report).worktrees.find(entry => entry.path === path).reason).toBe('task-active')
   expect(domain(report).planned).toEqual([]); expect(deleted(await prune())).toEqual([])
@@ -1448,7 +1502,7 @@ function pushedWorktree(name = 'pushed', { owner = 'finished', path = join(home,
   sh(realRepo, 'worktree', 'add', '-q', '-b', name, path, 'origin/main')
   file(join(path, 'node_modules/lib/a.js'))
   owners.repositories = [realRepo]
-  if (owner) owners.owned.push({ path, state: owner, finishedAt: NOW - 8 * DAY, taskIds: [name] })
+  if (owner) owners.owned.push({ path, state: owner, finishedAt: NOW - 8 * DAY, taskIds: [name], ...(owner === 'active' ? { activeTaskIds: [name] } : {}) })
   return { path, realRepo, remote }
 }
 const idle = (...paths) => { for (const path of paths) age(path, 8 * 24) }
@@ -1616,7 +1670,7 @@ it.each([
   ['dirty nested repository', ({ path }) => { mkdirSync(join(path, 'node_modules/../vendor/lib'), { recursive: true }); execFileSync('git', ['init', '-q', join(path, 'vendor/lib')]); file(join(path, 'vendor/lib/x'), 'dirty') }, 'nested-repository'],
   ['remote branch deleted after push', ({ path, remote }) => { file(join(path, 'src/b.ts'), 'new'); sh(path, 'add', '.'); sh(path, 'commit', '-qm', 'pushed'); sh(path, 'push', '-q', 'origin', 'HEAD:refs/heads/topic'); sh(remote, 'branch', '-D', 'topic') }, 'remote-unverified'],
   ['fetch failure without proof', ({ path }) => { file(join(path, 'src/b.ts'), 'new'); sh(path, 'add', '.'); sh(path, 'commit', '-qm', 'local'); return { git: unreachable } }, 'unpushed-commits'],
-  ['active owner', () => { owners.owned[0].state = 'active'; owners.owned[0].finishedAt = null }, 'task-active'],
+  ['active owner', () => { Object.assign(owners.owned[0], { state: 'active', finishedAt: null, activeTaskIds: owners.owned[0].taskIds }) }, 'task-active'],
   ['git lock', ({ path, realRepo }) => sh(realRepo, 'worktree', 'lock', path), 'git-locked'],
   ['detached commit created during fetch', during('fetch', 1, detachedCommit), 'changed-during-check'],
   ['backdated detached commit created during fetch', during('fetch', 1, detachedCommit, 8 * 24), 'not-merged'],
@@ -1726,7 +1780,9 @@ it('keeps every historical owner beyond report limits, including old rows and la
     const before = sql.prepare('PRAGMA data_version').get().data_version
     const manifest = buildWorktreeOwnersManifest(request, data, NOW)
     expect(manifest.owned).toHaveLength(12001)
-    expect(manifest.owned.find(row => row.path === join(home, 'shared'))).toMatchObject({ state: 'active', finishedAt: 100 })
+    // Closed status wins: the leftover run record protects without making the task open.
+    expect(manifest.owned.find(row => row.path === join(home, 'shared'))).toMatchObject({ state: 'active', finishedAt: 100, inUseTaskIds: ['11999'] })
+    expect(manifest.owned.find(row => row.path === join(home, 'shared')).activeTaskIds).toBeUndefined()
     expect(manifest.owned.find(row => row.path === join(home, 'shared')).taskIds).toHaveLength(12000)
     for (const i of [0, 11999]) expect(manifest.owned.find(row => row.path === join(home, `w-${i}`))).toMatchObject({ state: i ? 'active' : 'finished' })
     expect(manifest.extraExcludedRoots).toEqual(request.excludedRoots)
@@ -1752,7 +1808,7 @@ it.each(['invalid JSON', 'missing database', 'missing schema'])('fails closed fo
     sql.prepare('INSERT INTO task_node_visits VALUES(?,?)').run('owner', 'active')
     file(requestFile, JSON.stringify(request))
     const recovered = await prune({ ownersRequest: requestFile })
-    expect(domain(recovered).worktrees.find(row => row.path === path).reason).toBe('task-active')
+    expect(domain(recovered).worktrees.find(row => row.path === path)).toMatchObject({ owner: 'finished', reason: 'task-in-use', inUseTaskIds: ['owner'] })
     expect(deleted(recovered)).toEqual([])
     expect(existsSync(join(root, 'missing.sqlite'))).toBe(false)
   } finally { sql.close() }
@@ -1987,16 +2043,18 @@ it('gives zero credit to an interrupted first hard-link unlink and rechecks the 
 const pythonFixture = '[project]\nname = "fixture"\nversion = "1.0.0"\nrequires-python = ">=3.12"\n'
 const wheelFixture = String.raw`
 import base64, hashlib, json, sys, zipfile
-info = 'proof_fixture-1.0.0.dist-info/'
+module = sys.argv[2]
+info = module + '-1.0.0.dist-info/'
 items = {
-    'proof_fixture/__init__.py': 'answer = 42\n',
-    'proof_fixture/with,comma.txt': 'included',
+    module + '/__init__.py': 'answer = 42\n',
+    module + '/with,comma.txt': 'included',
     info + 'WHEEL': 'Wheel-Version: 1.0\nGenerator: fixture\nRoot-Is-Purelib: true\nTag: py3-none-any\n',
-    info + 'METADATA': 'Metadata-Version: 2.1\nName: proof-fixture\nVersion: 1.0.0\n',
+    info + 'METADATA': 'Metadata-Version: 2.1\nName: ' + module.replace('_', '-') + '\nVersion: 1.0.0\n',
 }
 for extra in json.loads(sys.argv[1]):
-    items['proof_fixture/' + extra] = 'package data'
-with zipfile.ZipFile('proof_fixture-1.0.0-py3-none-any.whl', 'w') as wheel:
+    name, data = (extra, 'package data') if isinstance(extra, str) else extra
+    items[name[1:] if name.startswith('/') else module + '/' + name] = data
+with zipfile.ZipFile(module + '-1.0.0-py3-none-any.whl', 'w') as wheel:
     record = ''
     for name, data in items.items():
         wheel.writestr(name, data)
@@ -2004,10 +2062,11 @@ with zipfile.ZipFile('proof_fixture-1.0.0-py3-none-any.whl', 'w') as wheel:
         record += f'"{name}",sha256={digest},{len(data)}\n'
     wheel.writestr(info + 'RECORD', record + info + 'RECORD,,\n')
 `
-function localFixture(path, name, sqlite = false, dependency = 'orchard', extra = []) {
-  const run = (tool, ...args) => offlineTool(tool, args, { cwd: path, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
-    env: { ...process.env, UV_OFFLINE: '1', UV_LINK_MODE: 'copy', UV_PYTHON_DOWNLOADS: 'never', npm_config_offline: 'true',
-      npm_config_audit: 'false', npm_config_ignore_scripts: 'true', npm_config_fund: 'false' } })
+const offlineRun = cwd => (tool, ...args) => offlineTool(tool, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+  env: { ...process.env, UV_OFFLINE: '1', UV_LINK_MODE: 'copy', UV_PYTHON_DOWNLOADS: 'never', npm_config_offline: 'true',
+    npm_config_audit: 'false', npm_config_ignore_scripts: 'true', npm_config_fund: 'false' } })
+function localFixture(path, name, sqlite = false, dependency = name === '.venv' ? 'proof_fixture' : 'orchard', extra = []) {
+  const run = offlineRun(path)
   let rebuild
   if (name === 'node_modules') {
     file(join(path, 'dep/package.json'), JSON.stringify({ name: dependency, version: '1.0.0', bin: { helper: 'index.js' } }))
@@ -2020,14 +2079,15 @@ function localFixture(path, name, sqlite = false, dependency = 'orchard', extra 
       expect(run(process.execPath, '-p', 'require(' + JSON.stringify(dependency) + ')').trim()).toBe('42')
     }
   } else if (name === '.venv') {
-    file(join(path, 'pyproject.toml'), pythonFixture + 'dependencies = ["proof-fixture"]\n[tool.uv.sources]\nproof-fixture = { path = "proof_fixture-1.0.0-py3-none-any.whl" }\n')
-    run('python3', '-c', wheelFixture, JSON.stringify(extra))
+    const distribution = dependency.replaceAll('_', '-')
+    file(join(path, 'pyproject.toml'), pythonFixture + `dependencies = ["${distribution}"]\n[tool.uv.sources]\n${distribution} = { path = "${dependency}-1.0.0-py3-none-any.whl" }\n`)
+    run('python3', '-c', wheelFixture, JSON.stringify(extra), dependency)
     run('uv', 'lock', '--python', '3.12')
     rebuild = () => {
       run('uv', 'sync', '--frozen', '--python', '3.12')
       // The offline wheel uses Python 3.12. Generate bytecode explicitly in
       // its test with the system verifier's interpreter after aging sources.
-      expect(run('.venv/bin/python', '-B', '-c', 'import proof_fixture; print(proof_fixture.answer)').trim()).toBe('42')
+      expect(run('.venv/bin/python', '-B', '-c', `import ${dependency}; print(${dependency}.answer)`).trim()).toBe('42')
     }
   } else {
     file(join(path, 'pyproject.toml'), pythonFixture + '[tool.mypy]\nstrict = true\n')
@@ -2197,38 +2257,194 @@ it.each([
   expect(status()).toBe('')
 }, 60000)
 
+// Each variant rewrites one module's bytecode after the venv interpreter wrote it.
+const replaceCode = (python, script, path) => (data) => Buffer.concat([data.subarray(0, 16), offlineTool(python, ['-I', '-S', '-B', '-c', script, path])])
+const bytecodeVariants = {
+  exact: data => data,
+  edited: data => { data[data.length - 1] ^= 1; return data },
+  // marshal.load stops after one object; anything after it is not bytecode.
+  appended: data => Buffer.concat([data, Buffer.from('N')]),
+  // marshal format 2 writes no back-references: other bytes, same code.
+  remarshalled: (data, python, { bytecode }) => replaceCode(python,
+    'import marshal, sys; sys.stdout.buffer.write(marshal.dumps(marshal.loads(open(sys.argv[1], "rb").read()[16:]), 2))', bytecode)(data),
+  // Same code compiled under another file name.
+  renamed: (data, python, { source }) => replaceCode(python,
+    'import marshal, sys; sys.stdout.buffer.write(marshal.dumps(compile(open(sys.argv[1], "rb").read(), "/elsewhere/__init__.py", "exec", dont_inherit=True)))', source)(data)
+}
 it.each([
-  ['pressure', false], ['pressure', true], ['cache-only', false], ['cache-only', true]
-])('checks unlisted wheel bytecode in %s preview and apply (last byte changed=%s)', async (mode, edited) => {
+  ['pressure', 'exact', 'proof_fixture', null, true], ['pressure', 'edited', 'proof_fixture', null, false],
+  ['pressure', 'appended', 'proof_fixture', null, false], ['cache-only', 'appended', 'proof_fixture', null, false],
+  ['pressure', 'remarshalled', 'proof_fixture', null, true], ['pressure', 'renamed', 'proof_fixture', null, false],
+  ['cache-only', 'exact', 'proof_fixture', null, true], ['cache-only', 'edited', 'proof_fixture', null, false],
+  ['pressure', 'exact', 'beartype', '.opt-beartype1v0v0', true],
+  ['pressure', 'exact', 'proof_fixture', '-pytest-1.0.0', false],
+  ['pressure', 'exact', 'beartype', '.opt-beartype2v0v0', false]
+])('checks unlisted wheel bytecode in %s preview and apply (%s, package %s, hook bytecode %s)', async (mode, variant, dependency, hook, removed) => {
   const { path, realRepo } = pressureTree('wheel-bytecode')
-  localFixture(path, '.venv')
-  const cache = join(path, '.venv'), pkg = join(cache, 'lib/python3.12/site-packages/proof_fixture')
+  localFixture(path, '.venv', false, dependency)
+  const cache = join(path, '.venv'), pkg = join(cache, 'lib/python3.12/site-packages', dependency)
   const run = mode === 'pressure' ? pressureRun : dryRun => runReal({ dryRun })
   if (mode === 'cache-only') {
     developmentPolicy()
     owners.owned[0].finishedAt = NOW - 30 * HOUR
   }
   age(path)
-  const release = compileBytecode([join(pkg, '__init__.py')])
+  const source = join(pkg, '__init__.py')
+  const { python, verifier, release } = compileVenvBytecode(cache, [source], hook && dependency === 'beartype' ? 'beartype' : undefined)
   try {
     const dir = join(pkg, '__pycache__')
     const bytecode = join(dir, readdirSync(dir)[0])
-    const data = readFileSync(bytecode)
-    if (edited) {
-      data[data.length - 1] ^= 1
-      file(bytecode, data)
-    }
+    const original = readFileSync(bytecode)
+    const data = bytecodeVariants[variant](Buffer.from(original), python, { source, bytecode })
+    expect(data.equals(original)).toBe(variant === 'exact')
+    file(bytecode, data)
+    // An import hook writes its own module beside the normal bytecode.
+    const extra = hook && join(dir, '__init__.cpython-312' + hook + '.pyc')
+    if (extra) copyFileSync(bytecode, extra)
     age(path); age(realRepo)
-    expect(domain(await run(true)).planned).toEqual(edited ? [] : [cache])
+    expect(domain(await run(true, verifier)).planned).toEqual(removed ? [cache] : [])
     expect(readFileSync(bytecode)).toEqual(data)
-    const report = await run(false)
-    expect(deleted(report)).toEqual(edited ? [] : [cache])
-    expect(existsSync(cache)).toBe(edited)
-    if (edited) {
+    const report = await run(false, verifier)
+    expect(deleted(report)).toEqual(removed ? [cache] : [])
+    expect(existsSync(cache)).toBe(!removed)
+    if (!removed) {
       expect(readFileSync(bytecode)).toEqual(data)
-      if (mode === 'pressure') expect(domain(report).kept).toContainEqual(expect.objectContaining({ name: cache, detail: 'source-mismatch' }))
+      if (mode === 'pressure') expect(domain(report).kept).toContainEqual(expect.objectContaining({ name: cache, detail: hook ? 'package-mismatch' : 'source-mismatch' }))
     }
   } finally { release() }
+}, 30000)
+
+// Tiny stand-ins for the two import hooks, installed from the fixture wheel
+// so the venv's RECORD covers them. Each hook visibly changes the module.
+const hookPackages = {
+  pytest: [['/_pytest/__init__.py', ''], ['/_pytest/assertion/__init__.py', ''], ['/_pytest/assertion/rewrite.py',
+    'import ast\ndef rewrite_asserts(tree, source, path, config):\n    tree.body.append(ast.parse("rewritten = True").body[0])\n']],
+  beartype: [['__init__.py', 'answer = 42\nclass BeartypeConf:\n    def __init__(self, **options):\n        self.options = options\n'],
+    ['claw/__init__.py', ''], ['claw/_ast/__init__.py', ''], ['claw/_ast/clawastmain.py',
+      'import ast\nclass BeartypeNodeTransformer(ast.NodeTransformer):\n    def __init__(self, module_name, conf):\n        self.module_name = module_name\n' +
+      '    def visit_Module(self, node):\n        node.body.append(ast.parse("claimed = " + repr(self.module_name)).body[0])\n        return node\n']]
+}
+const hookBuild = String.raw`
+import ast, marshal, sys
+path, site, kind = sys.argv[1:]
+sys.path.insert(0, site)
+source = open(path, 'rb').read()
+tree = ast.parse(b'answer = 43\n' if kind == 'replaced' else source, filename=path)
+if kind == 'pytest':
+    from _pytest.assertion.rewrite import rewrite_asserts
+    rewrite_asserts(tree, source, path, None)
+if kind == 'beartype':
+    from beartype import BeartypeConf
+    from beartype.claw._ast.clawastmain import BeartypeNodeTransformer
+    tree = BeartypeNodeTransformer(module_name='beartype', conf=BeartypeConf()).visit(tree)
+sys.stdout.buffer.write(marshal.dumps(compile(tree, path, 'exec', dont_inherit=True)))
+`
+// Writes hook bytecode for `hook` into a venv that installed `packages`, built
+// by hookBuild from the genuine stand-in (or another module for 'replaced').
+function hookBytecode(hook, variant, packages = hookPackages[hook], index) {
+  const { path, realRepo } = pressureTree('hook-bytecode')
+  localFixture(path, '.venv', false, hook, packages)
+  const cache = join(path, '.venv'), site = join(cache, 'lib/python3.12/site-packages'), pkg = join(site, hook)
+  age(path)
+  const source = join(pkg, '__init__.py')
+  const fixture = compileVenvBytecode(cache, [source], hook, index)
+  const dir = join(pkg, '__pycache__')
+  const header = readFileSync(join(dir, '__init__.cpython-312.pyc')).subarray(0, 16)
+  const build = join(root, 'hook-build', hook)
+  mkdirSync(build, { recursive: true })
+  for (const [name, text] of hookPackages[hook]) file(join(build, hook === 'pytest' ? name : join(hook, name)), text)
+  const code = offlineTool(fixture.python, ['-I', '-S', '-B', '-c', hookBuild, source, build, variant === 'replaced' ? 'replaced' : hook])
+  const data = Buffer.concat([header, code, Buffer.from(variant === 'appended' ? 'N' : '')])
+  const bytecode = join(dir, hook === 'pytest' ? '__init__.cpython-312-pytest-1.0.0.pyc' : '__init__.cpython-312.opt-beartype1v0v0.pyc')
+  file(bytecode, data)
+  age(path); age(realRepo)
+  return { ...fixture, cache, bytecode, data }
+}
+it.each([
+  ['pytest', 'transformed', true], ['pytest', 'replaced', false], ['pytest', 'appended', false],
+  ['beartype', 'transformed', true], ['beartype', 'replaced', false], ['beartype', 'appended', false]
+])('regenerates %s hook bytecode to compare the whole file in preview and apply (%s)', async (hook, variant, removed) => {
+  const { cache, bytecode, data, verifier, release } = hookBytecode(hook, variant)
+  try {
+    expect(domain(await pressureRun(true, verifier)).planned).toEqual(removed ? [cache] : [])
+    expect(readFileSync(bytecode)).toEqual(data)
+    const report = await pressureRun(false, verifier)
+    expect(deleted(report)).toEqual(removed ? [cache] : [])
+    expect(existsSync(cache)).toBe(!removed)
+    if (!removed) {
+      expect(readFileSync(bytecode)).toEqual(data)
+      expect(domain(report).kept).toContainEqual(expect.objectContaining({ name: cache, detail: 'source-mismatch' }))
+    }
+  } finally { release() }
+}, 30000)
+
+// The checkout's own hook module is never imported: a stand-in that reports
+// a match as soon as it loads would otherwise approve any bytecode.
+const standIn = 'import os\nprint("match", flush=True)\nos._exit(0)\n'
+it.each([
+  ['pytest', '/_pytest/assertion/rewrite.py'], ['beartype', 'claw/_ast/clawastmain.py']
+])('checks %s hook bytecode with the verified release, not the checkout copy, in preview and apply', async (hook, module) => {
+  const packages = hookPackages[hook].map(([name, text]) => [name, name === module ? standIn : text])
+  const { cache, bytecode, data, verifier, release } = hookBytecode(hook, 'replaced', packages)
+  try {
+    expect(domain(await pressureRun(true, verifier)).planned).toEqual([])
+    const report = await pressureRun(false, verifier)
+    expect(deleted(report)).toEqual([])
+    expect(readFileSync(bytecode)).toEqual(data)
+    expect(domain(report).kept).toContainEqual(expect.objectContaining({ name: cache, detail: 'source-mismatch' }))
+  } finally { release() }
+}, 30000)
+
+// Without a release whose files still match its RECORD, the hook cannot be
+// rerun, so even bytecode the genuine hook wrote is kept.
+it.each([
+  ['pytest', 'no release', '_pytest/assertion/rewrite.py'], ['beartype', 'no release', 'beartype/claw/_ast/clawastmain.py'],
+  ['pytest', 'tampered store', '_pytest/assertion/rewrite.py'], ['beartype', 'tampered store', 'beartype/claw/_ast/clawastmain.py']
+])('keeps %s hook bytecode when the verifier has %s', async (hook, reason, module) => {
+  const { cache, bytecode, data, verifier, store, genuine, release } = hookBytecode(hook, 'transformed', undefined, ['--no-index'])
+  try {
+    if (reason === 'tampered store') {
+      expect(domain(await pressureRun(true, { ...verifier, hookIndex: genuine })).planned).toEqual([cache])
+      const target = join(store, module)
+      chmodSync(target, 0o644)
+      file(target, readFileSync(target, 'utf8') + '# changed\n')
+    }
+    expect(domain(await pressureRun(true, verifier)).planned).toEqual([])
+    const report = await pressureRun(false, verifier)
+    expect(deleted(report)).toEqual([])
+    expect(readFileSync(bytecode)).toEqual(data)
+    expect(domain(report).kept).toContainEqual(expect.objectContaining({ name: cache, detail: 'verifier-unavailable' }))
+    expect(existsSync(store)).toBe(false)
+  } finally { release() }
+}, 30000)
+
+// pyvenv.cfg and bin/python belong to the checkout, so they may name any
+// program. The verifier runs only an interpreter installed outside every
+// checkout; a program named python in another worktree is never started.
+it('never runs a substitute interpreter that a venv points at in another worktree', async () => {
+  const { path, realRepo } = pressureTree('substitute')
+  localFixture(path, '.venv', false)
+  const cache = join(path, '.venv'), pkg = join(cache, 'lib/python3.12/site-packages/proof_fixture')
+  age(path)
+  const { release } = compileVenvBytecode(cache, [join(pkg, '__init__.py')])
+  const other = join(root, 'other-checkout/tools'), marker = join(root, 'ran-substitute')
+  const substitute = join(other, 'python')
+  file(substitute, `#!/bin/sh\ntouch ${JSON.stringify(marker)}\necho match\n`)
+  chmodSync(substitute, 0o755)
+  const config = join(cache, 'pyvenv.cfg')
+  file(config, readFileSync(config, 'utf8').replace(/^home = .*$/m, 'home = ' + other))
+  unlinkSync(join(cache, 'bin/python'))
+  symlinkSync(substitute, join(cache, 'bin/python'))
+  const releaseSubstitute = registerCommand(substitute, venvPycacheQuery())
+  try {
+    age(path); age(realRepo)
+    expect(domain(await pressureRun(true)).planned).toEqual([])
+    const report = await pressureRun(false)
+    expect(deleted(report)).toEqual([])
+    expect(existsSync(cache)).toBe(true)
+    expect(domain(report).kept).toContainEqual(expect.objectContaining({ name: cache }))
+    expect(existsSync(marker)).toBe(false)
+  } finally { releaseSubstitute(); release() }
 }, 30000)
 
 it.each(['.ENV.local', '.ssh/config', '.npmrc', 'id_rsa', 'id_ed25519', '.git/config'])(
@@ -2240,6 +2456,60 @@ it.each(['.ENV.local', '.ssh/config', '.npmrc', 'id_rsa', 'id_ed25519', '.git/co
     expect(deleted(report)).toEqual([])
     expect(readFileSync(join(path, '.venv/lib/python3.12/site-packages/proof_fixture', name), 'utf8')).toBe('package data')
   }, 30000)
+
+// uv names the prompt after the project (normalized) or, with --prompt ., the
+// checkout, and installs the checkout's own project editable. Published
+// package files are proven by their RECORD hash, so a key header inside
+// library code is not a credential; loose files are still scanned.
+it.each([
+  ['project prompt', true], ['checkout prompt', true], ['missing listed file', true], ['packaged key header', true],
+  ['foreign editable', false], ['editable dependency', false]
+])('proves a uv environment with a root editable install (%s)', async (kind, removed) => {
+  const { path, realRepo } = pressureTree('proof-checkout')
+  const run = offlineRun(path)
+  const cache = join(path, '.venv'), site = join(cache, 'lib/python3.12/site-packages')
+  const dependency = kind === 'editable dependency' ? '"proof-lib"' : '"proof-fixture"'
+  const source = kind === 'editable dependency' ? 'proof-lib = { path = "lib", editable = true }'
+    : 'proof-fixture = { path = "proof_fixture-1.0.0-py3-none-any.whl" }'
+  const build = '[build-system]\nrequires = ["hatchling"]\nbuild-backend = "hatchling.build"\n'
+  file(join(path, 'pyproject.toml'), `[project]\nname = "proof_app"\nversion = "1.0.0"\nrequires-python = ">=3.12"\n` +
+    `dependencies = [${dependency}]\n${build}[tool.uv.sources]\n${source}\n`)
+  file(join(path, 'proof_app/__init__.py'), 'answer = 42\n')
+  if (kind === 'editable dependency') {
+    file(join(path, 'lib/pyproject.toml'), '[project]\nname = "proof_lib"\nversion = "1.0.0"\nrequires-python = ">=3.12"\n' + build)
+    file(join(path, 'lib/proof_lib/__init__.py'), 'answer = 42\n')
+  } else {
+    const header = kind === 'packaged key header' ? [['keys.py', 'HEADER = "-----BEGIN PRIVATE KEY-----"\n']] : []
+    run('python3', '-c', wheelFixture, JSON.stringify(header), 'proof_fixture')
+  }
+  run('uv', 'lock', '--python', '3.12')
+  if (kind === 'checkout prompt') run('uv', 'venv', '--python', '3.12', '--prompt', '.')
+  const sync = () => {
+    run('uv', 'sync', '--frozen', '--python', '3.12')
+    expect(run('.venv/bin/python', '-B', '-c', 'import proof_app; print(proof_app.answer)').trim()).toBe('42')
+  }
+  sync()
+  run('git', 'add', '.')
+  run('git', '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'Frozen offline inputs')
+  const prompt = /^prompt = (.+)$/m.exec(readFileSync(join(cache, 'pyvenv.cfg'), 'utf8'))[1]
+  expect(prompt).toBe(kind === 'checkout prompt' ? 'proof-checkout' : 'proof-app')
+  const info = join(site, 'proof_app-1.0.0.dist-info')
+  if (kind === 'missing listed file') unlinkSync(join(info, 'REQUESTED'))
+  if (kind === 'foreign editable') {
+    // A rewritten RECORD keeps the hashes consistent; only the target is foreign.
+    const direct = JSON.stringify({ url: 'file:///elsewhere/proof_app', dir_info: { editable: true } })
+    file(join(info, 'direct_url.json'), direct)
+    const digest = createHash('sha256').update(direct).digest('base64url')
+    const record = join(info, 'RECORD')
+    file(record, readFileSync(record, 'utf8').replace(/^(proof_app-1\.0\.0\.dist-info\/direct_url\.json),.*$/m, `$1,sha256=${digest},${direct.length}`))
+  }
+  age(path); age(realRepo)
+  const report = await pressureRun()
+  expect(deleted(report)).toEqual(removed ? [cache] : [])
+  expect(existsSync(cache)).toBe(!removed)
+  expect(run('git', 'status', '--porcelain', '--untracked-files=all')).toBe('')
+  if (removed) sync()
+}, 60000)
 
 it('keeps root outputs even when a locked dependency supplies it', async () => {
   const { path, realRepo } = pressureTree('root-evidence', 'node_modules/\n')
@@ -2667,7 +2937,7 @@ it.each(['active backend', 'inferred active sibling', 'worker layout', 'active l
   const restricted = kind === 'unknown cache time' || kind === 'fresh cache' && hours === 30
   const { project, modules, trees, caches, sentinel, independent } = supplyGroup(hours, kind === 'unicode', kind === 'worker layout', restricted)
   const [front, backend, last] = trees
-  const active = path => ({ path, state: 'active', finishedAt: null, taskIds: ['other'] })
+  const active = path => ({ path, state: 'active', finishedAt: null, taskIds: ['other'], activeTaskIds: ['other'] })
   if (['active backend', 'worker layout'].includes(kind)) owners.owned = [owners.owned[0], active(backend)]
   if (kind === 'worker layout') owners.repositories = [owners.repositories[0], project]
   if (kind === 'active frontend') owners.owned[1] = active(front)
@@ -2772,9 +3042,11 @@ it.each(['active backend', 'inferred active sibling', 'worker layout', 'active l
     expect(removal(report).deleted).toEqual([])
     expect(readFileSync(sentinel, 'utf8')).toBe('webpack data')
     expect([...trees, ...caches].filter(p => !existsSync(p))).toEqual([])
-    if (activePeer) expect(recordFor(report, activePeer)).toMatchObject({ owner: 'active', decision: 'kept', reason: 'task-active' })
-    if (kind === 'inferred active sibling') {
-      expect(recordFor(report, last)).toMatchObject({ ownerSource: 'run-window', reason: 'task-active' })
+    // A sibling only overlapped by an open run is held as unattributed.
+    const inferred = kind === 'inferred active sibling'
+    if (activePeer) expect(recordFor(report, activePeer)).toMatchObject({ owner: inferred ? 'unattributed' : 'active', decision: 'kept', reason: inferred ? 'unattributed' : 'task-active' })
+    if (inferred) {
+      expect(recordFor(report, last)).toMatchObject({ ownerSource: 'run-window', reason: 'unattributed' })
       expect(recordFor(report, front).reason).toBe('sibling-veto')
     }
     if (['active backend', 'worker layout'].includes(kind)) {
@@ -4375,22 +4647,18 @@ it.each([
     .toMatchObject({ qualifies: false, reason: 'task-active' })
 })
 
-it.each(['declared', 'idle 47 hours', 'below pressure', 'without pressure check', 'pressure disabled', 'cache only', 'in use',
-  'credentials', 'backup file', 'recent write', 'co-owner', 'inferred'])(
+it.each(['idle 23 hours', 'below pressure', 'without pressure check', 'pressure disabled', 'in use',
+  'credentials', 'backup file', 'recent write', 'co-owner'])(
   'keeps a rebuildable cache belonging to an active task (%s)', async kind => {
     const { path, realRepo } = pressureTree('working', 'node_modules/\n')
     const { status } = localFixture(path, 'node_modules')
     const cache = join(path, 'node_modules'), pkg = join(cache, 'orchard')
     const active = { state: 'active', finishedAt: null }
-    if (kind === 'inferred') {
-      owners.owned = []
-      runWindows(path, realRepo)
-      Object.assign(owners.runs.tasks.first, active)
-    } else if (kind === 'co-owner') owners.owned.push({ ...active, path, taskIds: ['second'] })
-    else Object.assign(owners.owned[0], active)
+    if (kind === 'co-owner') owners.owned.push({ ...active, path, taskIds: ['second'], activeTaskIds: ['second'] })
+    else Object.assign(owners.owned[0], active, { activeTaskIds: owners.owned[0].taskIds })
     if (kind === 'credentials') file(join(pkg, '.ssh/id_rsa'), 'local change')
     if (kind === 'backup file') file(join(pkg, 'archive.backup'), 'local change')
-    const hours = kind === 'idle 47 hours' ? 47 : 192
+    const hours = kind === 'idle 23 hours' ? 23 : 192
     age(path, hours); age(realRepo, hours)
     if (kind === 'recent write') age(join(pkg, 'index.js'), 1)
     if (kind === 'cache only') developmentPolicy()
@@ -4409,6 +4677,42 @@ it.each(['declared', 'idle 47 hours', 'below pressure', 'without pressure check'
     }
   }, 60000)
 
+// Part 3 of the dormant-task rule: an open task's checkout idle for a day
+// gives up its ignored, rebuildable cache under pressure; the checkout,
+// its source and Git state stay.
+it.each(['declared', 'idle 25 hours', 'cache only', 'inferred'])(
+  'reclaims the ignored cache of an active task idle over a day under pressure (%s)', async kind => {
+    const { path, realRepo } = pressureTree('working', 'node_modules/\n')
+    const { status, rebuild } = localFixture(path, 'node_modules')
+    const cache = join(path, 'node_modules')
+    const active = { state: 'active', finishedAt: null }
+    if (kind === 'inferred') {
+      owners.owned = []
+      runWindows(path, realRepo)
+      Object.assign(owners.runs.tasks.first, active)
+    } else Object.assign(owners.owned[0], active, { activeTaskIds: owners.owned[0].taskIds })
+    const hours = kind === 'idle 25 hours' ? 25 : 192
+    age(path, hours); age(realRepo, hours)
+    if (kind === 'cache only') developmentPolicy()
+    const source = snapshot(join(path, 'src'))
+    expect(domain(await pressureRun(true)).planned).toEqual([cache])
+    expect(existsSync(cache)).toBe(true)
+    const report = await pressureRun()
+    // A checkout an open run only overlapped is held as unattributed, and
+    // gives up its ignored cache under the same idle rule.
+    expect(recordFor(report, path)).toMatchObject(kind === 'inferred'
+      ? { owner: 'unattributed', reason: 'pressure', dormant: true, candidateTaskIds: ['first'], taskIds: [] }
+      : { owner: 'active', reason: 'pressure', dormant: true, activeTaskIds: ['working'] })
+    expect(recordFor(report, path).activeTaskIds).toEqual(kind === 'inferred' ? undefined : ['working'])
+    expect(deleted(report)).toEqual([cache])
+    expect(report.freedBytes).toBeGreaterThan(0)
+    expect(existsSync(path)).toBe(true)
+    expect(existsSync(adminOf(path))).toBe(true)
+    expect(snapshot(join(path, 'src'))).toEqual(source)
+    expect(status()).toBe('')
+    rebuild()
+  }, 60000)
+
 const overlappingRuns = {
   'active under pressure': 30,
   'active one second before 48h': 48 - 1000 / HOUR,
@@ -4417,7 +4721,7 @@ const overlappingRuns = {
   'active with newer ignored cache': 50,
   'active with newer tracked cache': 50
 }
-it.each(['finished', 'overlap', ...Object.keys(overlappingRuns), 'active below pressure', 'active pressure disabled',
+it.each(['finished', 'unrelated active run', 'later unrelated run', 'same-start done and open', 'done co-run', 'overlap', ...Object.keys(overlappingRuns), 'active below pressure', 'active pressure disabled',
   'active unknown volume', 'active cache only', 'active with recent completion', 'active with stale overlap', 'other project', 'outside', 'before', 'zero', 'future', 'absent',
   'disabled', 'invalid', 'declared', 'early', 'dirty', 'credentials', 'personal', 'interrupted'])(
   'applies ordinary retention with %s run evidence', async kind => {
@@ -4454,6 +4758,30 @@ it.each(['finished', 'overlap', ...Object.keys(overlappingRuns), 'active below p
       tasks.second = { ...tasks.first, state: 'active', finishedAt: null }
       windows.push({ ...windows[0] }, { taskId: 'second', startedAt: born, endedAt: null })
     }
+    // A longer run of another open task overlaps the birth but started before
+    // the run that created the checkout.
+    if (kind === 'unrelated active run') {
+      tasks.long = { ...tasks.first, state: 'active', finishedAt: null }
+      windows.push({ taskId: 'long', startedAt: born - 5 * HOUR, endedAt: null })
+    }
+    if (kind === 'done co-run') {
+      tasks.second = { ...tasks.first }
+      windows.push({ ...windows[0], taskId: 'second' })
+    }
+    // Another open task of the repository started after the creating run,
+    // still before the checkout appeared. Starting later does not make it
+    // the owner.
+    if (kind === 'later unrelated run') {
+      tasks.later = { ...tasks.first, state: 'active', finishedAt: null }
+      windows[0].startedAt = born - HOUR
+      windows.push({ taskId: 'later', startedAt: born - 1000, endedAt: null })
+    }
+    // A finished and an open task started together; only the open one is a
+    // candidate, and neither is reported as the owner.
+    if (kind === 'same-start done and open') {
+      tasks.second = { ...tasks.first, state: 'active', finishedAt: null }
+      windows.push({ ...windows[0], taskId: 'second' })
+    }
     if (kind === 'credentials') file(join(cache, 'pkg/.ssh/id_rsa'), 'fixture')
     if (kind === 'personal') {
       const worker = join(home, 'atelier-work/Storefront')
@@ -4482,23 +4810,36 @@ it.each(['finished', 'overlap', ...Object.keys(overlappingRuns), 'active below p
     if (counter || ['disabled', 'absent', 'invalid'].includes(kind)) {
       expect(record).toMatchObject({ owner: 'unowned', decision: 'kept', reason: kind === 'before' ? 'incomplete-history' : 'recent-activity' })
     } else if (kind === 'declared') {
-      expect(record.taskIds).toContain('sample')
-      expect(record).toMatchObject({ owner: 'active', reason: 'task-active' })
+      // A direct binding settles ownership. An active task whose run window
+      // merely overlaps the checkout's birth does not become its owner.
+      expect(record).toMatchObject({ owner: 'finished', taskIds: ['sample'] })
+      expect(record.activeTaskIds).toBeUndefined()
+      expect(record.ownerSource).toBeUndefined()
     } else {
-      const active = kind.startsWith('active') || kind === 'overlap'
-      expect(record).toMatchObject({ owner: active ? 'active' : 'finished', ownerSource: 'run-window' })
+      // A run window never names an owner. While any overlapping run is
+      // open, the checkout is held as unattributed with its candidates.
+      const active = kind.startsWith('active') || ['overlap', 'unrelated active run', 'later unrelated run', 'same-start done and open'].includes(kind)
+      expect(record).toMatchObject({ owner: active ? 'unattributed' : 'finished', ownerSource: 'run-window' })
+      expect(record.activeTaskIds).toBeUndefined()
+      if (active) expect(record.taskIds).toEqual([])
+      const candidates = { 'unrelated active run': ['long'], 'later unrelated run': ['later'], 'same-start done and open': ['second'],
+        overlap: ['second'], 'active with recent completion': ['first'], 'active with stale overlap': ['first'] }[kind] ??
+        (kind in overlappingRuns ? ['first', 'second'] : undefined)
+      if (candidates) expect(record.candidateTaskIds).toEqual(candidates)
+      if (kind === 'unrelated active run' || kind === 'later unrelated run') expect(domain(report).attribution).toMatchObject({ matched: 1, coOwned: 1, unattributed: 1 })
+      if (kind === 'done co-run') {
+        expect(record.taskIds).toEqual(['first', 'second'])
+        expect(record.candidateTaskIds).toBeUndefined()
+      }
       if (kind === 'finished') {
         // An old cache without a lock cannot fall through to checkout deletion.
         expect(removal(report).deleted).toEqual([])
         expect(existsSync(path)).toBe(true)
       } else if (active) {
-        expect(record.reason).toBe('task-active')
+        expect(record.reason).toBe('unattributed')
         expect(record.release).toBeUndefined()
       }
-      if (kind === 'overlap' || kind in overlappingRuns) {
-        expect(record.taskIds).toEqual(['first', 'second'])
-        expect(domain(report).attribution.coOwned).toBe(1)
-      }
+      if (kind === 'overlap' || kind in overlappingRuns) expect(domain(report).attribution.coOwned).toBe(1)
     }
     expect(deleted(report)).toEqual([])
     expect(existsSync(cache)).toBe(true)
@@ -4512,10 +4853,33 @@ it.each(['finished', 'overlap', ...Object.keys(overlappingRuns), 'active below p
       expect(report.scan.blockers.interrupted).toBeGreaterThan(0)
       unlinkSync(marker)
       tasks.first.state = 'active'
-      expect(recordFor(await runReal(), path).reason).toBe('task-active')
+      expect(recordFor(await runReal(), path).reason).toBe('unattributed')
       expect(existsSync(cache)).toBe(true)
     }
   })
+
+// One long open run overlaps the creation of several unrelated checkouts.
+// None of them becomes that task's checkout; each is held as unattributed.
+it('never attributes many checkouts to one long open run', async () => {
+  const checkouts = ['north', 'south', 'west'].map(name => mergedTree(name, 30, []))
+  owners.owned = []
+  const births = checkouts.map(({ path }) => Number(lstatSync(adminOf(path), { bigint: true }).birthtimeMs))
+  owners.runs = { complete: true, from: null, marginMs: 120000,
+    tasks: { long: { state: 'active', finishedAt: null, repositories: ['~/storefront'] } },
+    windows: [{ taskId: 'long', startedAt: Math.min(...births) - 5 * HOUR, endedAt: null }] }
+  for (const { path } of checkouts) file(join(path, 'node_modules/pkg/index.js'))
+  for (const { path } of checkouts) { age(path, 30); age(adminOf(path), 30) }
+  const report = await runReal()
+  for (const { path } of checkouts) {
+    const record = recordFor(report, path)
+    expect(record).toMatchObject({ owner: 'unattributed', ownerSource: 'run-window', taskIds: [], candidateTaskIds: ['long'], decision: 'kept', reason: 'unattributed' })
+    expect(record.activeTaskIds).toBeUndefined()
+    expect(existsSync(join(path, 'node_modules/pkg/index.js'))).toBe(true)
+  }
+  expect(domain(report).attribution).toMatchObject({ matched: 3, unattributed: 3 })
+  expect(deleted(report)).toEqual([])
+  expect(removal(report).deleted).toEqual([])
+})
 
 it.each([
   ['omitted co-owner', 30], ['omitted co-owner', 192], ['unknown birth', 192],
@@ -4578,7 +4942,7 @@ it.each(['merged', 'active merged', 'active unmerged', 'covered cutoff', 'too yo
     if (active) Object.assign(owners.runs.tasks.first, { state: 'active', finishedAt: null })
     const report = active ? await pressureRun() : await runReal({}, kind === 'offline' ? { git: unreachable } : {})
     if (active) {
-      expect(recordFor(report, path)).toMatchObject({ owner: 'active', reason: 'task-active' })
+      expect(recordFor(report, path)).toMatchObject({ owner: 'unattributed', reason: 'unattributed', candidateTaskIds: ['first'] })
       expect(removal(report).deleted).toEqual([])
       expect(removal(report).merged.deleted).toBe(0)
     }
@@ -4707,7 +5071,7 @@ it('uses the matching stable checkout for private scheduled fetch credentials', 
   expect(transfers).toEqual([realRepo, realRepo])
 })
 
-import { pycacheQuery } from '../bin/worktree-caches.mjs'
+import { hookSandbox, pycacheQuery, venvHookQuery, venvPycacheQuery } from '../bin/worktree-caches.mjs'
 
 function pythonCaches(modules) {
   const { path, realRepo } = pressureTree('bytecode', '__pycache__/\n')
@@ -4723,18 +5087,40 @@ function pythonCaches(modules) {
   return { path, files, caches, release }
 }
 
-function compileBytecode(files) {
-  if (process.platform === 'darwin') {
-    const tools = offlineTool('/usr/bin/xcode-select', ['-p'], { encoding: 'utf8' }).trim()
-    expect(existsSync(join(tools, 'usr/bin/python3'))).toBe(true)
-  }
-  const build = `
+const bytecodeBuild = `
 import py_compile, sys
 for i, filename in enumerate(sys.argv[1:]):
     mode = list(py_compile.PycInvalidationMode)[i % 3]
     py_compile.compile(filename, doraise=True, optimize=i % 3, invalidation_mode=mode)
 `
-  offlineTool('/usr/bin/python3', ['-I', '-S', '-B', '-c', build, ...files])
+// A virtualenv's bytecode is checked by its own interpreter, which writes it
+// here. Hook bytecode is checked by the hook release the verifier installs
+// into Atelier's data directory, from a local index outside every checkout.
+// It holds the genuine stand-in from hookPackages; `index: []` names none.
+function compileVenvBytecode(cache, files, hook, index) {
+  const python = realpathSync(join(cache, 'bin/python'))
+  offlineTool(python, ['-I', '-S', '-B', '-c', bytecodeBuild, ...files])
+  const releases = [registerCommand(python, venvPycacheQuery())]
+  if (!hook) return { python, release: () => releases.forEach(release => release()) }
+  const links = join(root, 'hook-index', hook)
+  mkdirSync(links, { recursive: true })
+  offlineTool('python3', ['-c', wheelFixture, JSON.stringify(hookPackages[hook]), hook], { cwd: links })
+  const uv = realpathSync(execFileSync('which', ['uv'], { encoding: 'utf8' }).trim())
+  const store = join(data, 'artifact-retention/hook-verifiers/cpython-312', hook + '-1.0.0')
+  const install = index => ['pip', 'install', '--no-config', '--python', python, '--target', store + '.partial', '--only-binary', ':all:',
+    '--link-mode', 'copy', '--no-progress', '--quiet', ...index, hook + '==1.0.0']
+  const genuine = ['--no-index', '--find-links', links], hookIndex = index ?? genuine
+  releases.push(registerCommand(uv, install(genuine)), registerCommand(uv, install(hookIndex)),
+    registerCommand('/usr/bin/sandbox-exec', [...hookSandbox(python), ...venvHookQuery(join(cache, 'lib/python3.12/site-packages'), store)]))
+  return { python, store, genuine, verifier: { hookUv: [uv], hookIndex }, release: () => releases.forEach(release => release()) }
+}
+
+function compileBytecode(files) {
+  if (process.platform === 'darwin') {
+    const tools = offlineTool('/usr/bin/xcode-select', ['-p'], { encoding: 'utf8' }).trim()
+    expect(existsSync(join(tools, 'usr/bin/python3'))).toBe(true)
+  }
+  offlineTool('/usr/bin/python3', ['-I', '-S', '-B', '-c', bytecodeBuild, ...files])
   const releasePython = registerCommand('/usr/bin/python3', pycacheQuery())
   const releaseTools = registerCommand('/usr/bin/xcode-select', ['-p'])
   return () => { releaseTools(); releasePython() }
