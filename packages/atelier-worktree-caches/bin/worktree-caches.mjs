@@ -218,7 +218,7 @@ export function classifyWorktree({ owners, activityAt, now, dormant = false }) {
   return { qualifies: idleMs >= threshold, reason: idleMs >= threshold ? 'idle' : 'recent-activity', idleMs }
 }
 function validateManifest(value, now) {
-  if (!value || value.version !== 1 || !Number.isFinite(value.generatedAt) || value.generatedAt < 0 || ![value.home, value.dataDir, value.stableCheckout].every(absolute) || !Array.isArray(value.repositories) || !value.repositories.every(absolute) || !Array.isArray(value.owned) || !value.owned.every(owner => owner && absolute(owner.path) && ['active', 'finished'].includes(owner.state) && (owner.finishedAt === null || (Number.isFinite(owner.finishedAt) && owner.finishedAt >= 0 && owner.finishedAt <= value.generatedAt)) && (owner.state !== 'finished' || Number.isFinite(owner.finishedAt)) && Array.isArray(owner.taskIds) && owner.taskIds.length && owner.taskIds.every(id => typeof id === 'string' && id.trim()))
+  if (!value || value.version !== 1 || !Number.isFinite(value.generatedAt) || value.generatedAt < 0 || ![value.home, value.dataDir, value.stableCheckout].every(absolute) || !Array.isArray(value.repositories) || !value.repositories.every(absolute) || !Array.isArray(value.owned) || !value.owned.every(owner => owner && absolute(owner.path) && ['active', 'finished'].includes(owner.state) && (owner.finishedAt === null || (Number.isFinite(owner.finishedAt) && owner.finishedAt >= 0 && owner.finishedAt <= value.generatedAt)) && (owner.state !== 'finished' || Number.isFinite(owner.finishedAt)) && Array.isArray(owner.taskIds) && owner.taskIds.length && owner.taskIds.every(id => typeof id === 'string' && id.trim()) && (owner.activeTaskIds === undefined || owner.state === 'active' && Array.isArray(owner.activeTaskIds) && owner.activeTaskIds.length > 0 && owner.activeTaskIds.every(id => owner.taskIds.includes(id))))
     || (value.extraExcludedRoots !== undefined && (!Array.isArray(value.extraExcludedRoots) || !value.extraExcludedRoots.every(absolute)))) return 'owners-invalid'
   if (now - value.generatedAt >= WORKTREE_CACHES.manifestMaxAgeMs || value.generatedAt > now) return 'owners-stale'
   return null
@@ -432,7 +432,7 @@ function registrationSet(common) {
 // directory may be outside the task repository. Its registration root is not.
 function runAttribution(manifest, deps, locate) {
   const { runs, runsStatus } = normalizeRuns(manifest, manifest.home, deps.runsDisabled)
-  const counters = { matched: 0, coOwned: 0, noBirthTime: 0, outsideWindows: 0, repoMismatch: 0, beforeFrom: 0 }
+  const counters = { matched: 0, coOwned: 0, unattributed: 0, noBirthTime: 0, outsideWindows: 0, repoMismatch: 0, beforeFrom: 0 }
   const ancestors = new Map(), repositories = new Map()
   function matches(entry, path) {
     if (!repositories.has(path)) {
@@ -460,16 +460,17 @@ function runAttribution(manifest, deps, locate) {
     // A direct binding records the task whose run used this path. Concurrent
     // runs of other tasks in the same repository are not owners.
     if (direct) return
-    let inWindow = false, nearest = -Infinity, ids = new Set()
+    // A run window shows only that a task of this repository was running
+    // when the checkout appeared, not that the task created or used it. One
+    // long run overlaps many unrelated checkouts, so no window names an owner.
+    // Every overlapping run is a candidate. While any candidate is open the
+    // checkout stays protected as unattributed; it is not that task's checkout.
+    let inWindow = false
+    const ids = new Set()
     for (const { taskId, startedAt, endedAt } of runs.windows) {
       if (born < startedAt - runs.marginMs || born > (endedAt ?? now) + runs.marginMs) continue
       inWindow = true
-      if (!runs.tasks[taskId].repositories.some(path => matches(entry, path))) continue
-      // The run that started last before the checkout appeared created it.
-      // Longer runs that merely overlap the birth time did not.
-      const start = Math.min(startedAt, born)
-      if (start > nearest) { nearest = start; ids = new Set() }
-      if (start === nearest) ids.add(taskId)
+      if (runs.tasks[taskId].repositories.some(path => matches(entry, path))) ids.add(taskId)
     }
     if (!ids.size) {
       entry.confirmedUnowned = true
@@ -478,10 +479,12 @@ function runAttribution(manifest, deps, locate) {
     }
     counters.matched++
     if (ids.size > 1) counters.coOwned++
-    const taskIds = [...ids], tasks = taskIds.map(id => runs.tasks[id])
+    const taskIds = [...ids].sort(), tasks = taskIds.map(id => runs.tasks[id])
+    const open = taskIds.filter(id => runs.tasks[id].state === 'active')
+    if (open.length) counters.unattributed++
     const finished = tasks.map(task => task.finishedAt).filter(Number.isFinite)
     entry.owners = [{ path: entry.path, source: 'run-window', taskIds,
-      state: tasks.some(task => task.state === 'active') ? 'active' : 'finished',
+      state: open.length ? 'active' : 'finished', ...(open.length ? { activeTaskIds: open } : {}),
       finishedAt: finished.length ? Math.max(...finished) : null }]
   }
   return { assign, counters, runsStatus }
@@ -2919,16 +2922,25 @@ export async function pruneWorktreeCaches(options, injected = {}) {
       if (stopped() || result.status !== 'pruned' || ownersExpired()) { result.deferred += remaining(index); break }
       const entry = candidates[index]
       const owning = entry.owners
-      const record = { path: entry.path, owner: owning.some(owner => owner.state === 'active') ? 'active' : owning.length ? 'finished' : 'unowned', taskIds: [...new Set(owning.flatMap(owner => owner.taskIds))], activityAt: 0, decision: 'kept', reason: '' }
-      if (record.owner === 'active') record.activeTaskIds = [...new Set(owning.filter(owner => owner.state === 'active').flatMap(owner => owner.taskIds))]
+      // Only a direct binding names an open owner. An open run that merely
+      // overlapped the checkout's creation leaves it unattributed: protected
+      // like an open task's checkout, but not reported as that task's.
+      const open = owning.filter(owner => owner.state === 'active')
+      const bound = open.filter(owner => owner.source !== 'run-window')
+      const ids = owners => [...new Set(owners.flatMap(owner => owner.activeTaskIds ?? owner.taskIds))]
+      const record = { path: entry.path, owner: bound.length ? 'active' : open.length ? 'unattributed' : owning.length ? 'finished' : 'unowned',
+        taskIds: open.length && !bound.length ? [] : [...new Set(owning.flatMap(owner => owner.taskIds))], activityAt: 0, decision: 'kept', reason: '' }
+      if (bound.length) record.activeTaskIds = ids(bound)
+      else if (open.length) record.candidateTaskIds = ids(open)
       if (owning.some(owner => owner.source === 'run-window')) record.ownerSource = 'run-window'
+      const hold = record.owner === 'unattributed' ? 'unattributed' : 'task-active'
       const released = release && pressureException(entry)
       if (released && owning.length) record.release = 'pressure'
       result.worktrees.push(record)
       if (entry.excluded) { record.reason = 'excluded'; continue }
       if (entry.incompleteHistory) { record.reason = 'incomplete-history'; continue }
-      if (record.owner === 'active') {
-        record.reason = 'task-active'
+      if (open.length) {
+        record.reason = hold
         // Under pressure, a quiet checkout of an open task can still give up
         // its ignored caches. The checkout and every other file stay.
         if (completion || !verifyIdle || !cacheMinimum(entry)) continue
@@ -2954,7 +2966,7 @@ export async function pruneWorktreeCaches(options, injected = {}) {
         if (cause) {
           record.decision = 'kept'
           // An open task's checkout that is not quiet enough stays task-active.
-          record.reason = record.dormant ? 'task-active' : cause === 'in-use' && entry.group.members.length === 1 ? 'in-use' : 'sibling-veto'
+          record.reason = record.dormant ? hold : cause === 'in-use' && entry.group.members.length === 1 ? 'in-use' : 'sibling-veto'
           record.veto = cause
           entry.group.unsafe = cause
           if (cause === 'inspection-failed' || cause === 'walk-limit') {
@@ -2984,7 +2996,7 @@ export async function pruneWorktreeCaches(options, injected = {}) {
           if (unlockedAdmin(entry) !== walked.admin) throw new Error('Git directory changed')
           if (overlappingRuns(owning) && !classifyWorktree({ owners: owning, activityAt: walkWorktree(entry, deps).activityAt,
             now: deps.now() }).qualifies) {
-            record.reason = record.dormant ? 'task-active' : 'recent-activity'
+            record.reason = record.dormant ? hold : 'recent-activity'
             record.decision = 'kept'
             return false
           }
@@ -2993,7 +3005,7 @@ export async function pruneWorktreeCaches(options, injected = {}) {
         } catch (error) {
           entry.group.unsafe = error.reason || 'inspection-failed'
           if (!error.reason) markIncomplete('admin')
-          record.reason = record.dormant ? 'task-active' : entry.group.members.length === 1 ? entry.group.unsafe : 'sibling-veto'
+          record.reason = record.dormant ? hold : entry.group.members.length === 1 ? entry.group.unsafe : 'sibling-veto'
           record.decision = 'kept'
           return false
         }
@@ -3010,7 +3022,7 @@ export async function pruneWorktreeCaches(options, injected = {}) {
       const held = completion && !explicit && eligibility.idleMs < WORKTREE_CACHES.unownedIdleMs
       const recent = held || !eligibility.qualifies && !(completion && explicit)
       if (recent && (!pressureEnabled || eligibility.idleMs < WORKTREE_CACHES.pressureIdleMs)) {
-        record.reason = record.dormant ? 'task-active' : 'recent-activity'
+        record.reason = record.dormant ? hold : 'recent-activity'
         continue
       }
       let targets
@@ -3032,12 +3044,12 @@ export async function pruneWorktreeCaches(options, injected = {}) {
       }
       if (pressureEnabled) for (const name of walked.links) result.kept.push({ name, reason: 'symlink' })
       if (record.dormant) {
-        record.reason = 'task-active'
+        record.reason = hold
         const before = queue.length
         collect(targets, { early: false })
         const queued = new Set(queue.slice(before).map(item => item.path))
         for (const name of targets) if (!queued.has(name))
-          result.kept.push({ name, reason: independentCache(entry, name) ? 'recent-activity' : 'task-active' })
+          result.kept.push({ name, reason: independentCache(entry, name) ? 'recent-activity' : hold })
         continue
       }
       if (recent) {
@@ -3581,12 +3593,29 @@ except (SyntaxError, ValueError, TypeError, OverflowError):
 `]
 }
 
-// Run an interpreter only if it lives outside the checkout and only its owner
-// or root can change it. Returns its resolved path.
+// Python installations a virtualenv may point at: uv's managed Pythons,
+// Homebrew, the python.org framework and Apple's developer tools. A venv's
+// pyvenv.cfg and bin/python are written inside the checkout, so they can name
+// any file, including an executable in another checkout. Only these places
+// are installations; anything else is never run.
+export function interpreterRoots(env = process.env) {
+  // uv resolves its directories from $HOME, like this does.
+  const home = env.HOME && isAbsolute(env.HOME) ? env.HOME : homedir()
+  const data = env.XDG_DATA_HOME && isAbsolute(env.XDG_DATA_HOME) ? env.XDG_DATA_HOME : join(home, '.local/share')
+  const uv = env.UV_PYTHON_INSTALL_DIR && isAbsolute(env.UV_PYTHON_INSTALL_DIR) ? env.UV_PYTHON_INSTALL_DIR : join(data, 'uv/python')
+  const roots = [uv, '/opt/homebrew/Cellar', '/usr/local/Cellar', '/Library/Frameworks/Python.framework/Versions',
+    '/Library/Developer/CommandLineTools', '/Applications/Xcode.app/Contents/Developer', '/usr/bin']
+  return roots.flatMap(root => { try { return [realpathSync(root)] } catch { return [] } })
+}
+
+// Run an interpreter only if it resolves into a known Python installation
+// outside the checkout and only its owner or root can change it. Returns its
+// resolved path, or null when that cannot be confirmed.
 function trustedInterpreter(path, root) {
   try {
     const real = realpathSync(path), stat = lstatSync(real)
     const owners = [0, process.getuid?.()]
+    if (!interpreterRoots().some(base => real.startsWith(base + sep))) return null
     if (!stat.isFile() || !owners.includes(stat.uid) || stat.mode & 0o022 || protectedInside(real, root)) return null
     for (let dir = dirname(real); ; dir = dirname(dir)) {
       const parent = lstatSync(dir)
@@ -3597,11 +3626,10 @@ function trustedInterpreter(path, root) {
 }
 
 // Exact recompilation inside a virtualenv's own interpreter. Files are opened
-// without following links and must match the stamps the guard recorded.
-// Import-hook modules (optimize -1, see importHookCache) are checked by header only.
-export function venvPycacheQuery() {
-  return ['-I', '-S', '-B', '-c', `
-import importlib.util, json, marshal, os, stat, sys, types
+// without following links and must match the stamps the guard recorded. The
+// whole file must equal the recompiled module: header, code and length.
+const venvPycachePrelude = `
+import ast, copy, importlib.util, io, json, marshal, os, stat, sys, types
 from importlib._bootstrap_external import _code_to_timestamp_pyc, _code_to_hash_pyc
 def load(path, expected):
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
@@ -3619,40 +3647,98 @@ def load(path, expected):
         return b''.join(chunks), info
     finally:
         os.close(fd)
-def matches(row):
-    tag, optimize, source_path, cache_path, source_stamp, cache_stamp = row
-    if tag != sys.implementation.cache_tag:
+def same(a, b):
+    return type(a) is type(b) and a == b and (not isinstance(a, types.CodeType) or (
+        a.co_filename == b.co_filename and a.co_qualname == b.co_qualname and
+        all(map(same, a.co_consts, b.co_consts))))
+# A frozenset constant is written in hash-seed order and reference flags
+# depend on refcounts, so equal code can differ in bytes. Code equality
+# compares instructions, constants and names; the filename and qualified name
+# are checked on every level. Nothing may follow the code object.
+def equal(data, header, code):
+    if data[:16] != header:
         return False
+    stream = io.BytesIO(data)
+    stream.seek(16)
+    loaded = marshal.load(stream)
+    return stream.tell() == len(data) and same(loaded, code)
+def timestamp(info, source):
+    return importlib.util.MAGIC_NUMBER + bytes(4) + (int(info.st_mtime) & 0xFFFFFFFF).to_bytes(4, 'little') + (len(source) & 0xFFFFFFFF).to_bytes(4, 'little')
+def read(row):
+    tag, source_path, cache_path, source_stamp, cache_stamp = row
+    if tag != sys.implementation.cache_tag:
+        raise ValueError
     source, info = load(source_path, source_stamp)
-    data = load(cache_path, cache_stamp)[0]
+    return source, info, load(cache_path, cache_stamp)[0]
+`
+
+export function venvPycacheQuery() {
+  return ['-I', '-S', '-B', '-c', venvPycachePrelude + `
+def matches(row):
+    optimize, source_path = row[1], row[2]
+    source, info, data = read([row[0], *row[2:]])
     flags = int.from_bytes(data[4:8], 'little')
     if data[:4] != importlib.util.MAGIC_NUMBER or flags not in (0, 1, 3):
         return False
-    if optimize < 0:
-        return flags == 0 and data[8:16] == (int(info.st_mtime) & 0xFFFFFFFF).to_bytes(4, 'little') + (len(source) & 0xFFFFFFFF).to_bytes(4, 'little')
     code = compile(source, source_path, 'exec', dont_inherit=True, optimize=optimize)
     if flags == 0:
         expected = _code_to_timestamp_pyc(code, int(info.st_mtime), len(source))
     else:
         expected = _code_to_hash_pyc(code, importlib.util.source_hash(source), flags == 3)
-    if data == expected:
-        return True
-    # A frozenset constant is written in hash-seed order, so equal code can
-    # differ in bytes. Code equality compares instructions, constants and
-    # names; the filename and qualified name are checked on every level.
-    if data[:16] != expected[:16]:
-        return False
-    loaded = marshal.loads(memoryview(data)[16:])
-    def same(a, b):
-        return type(a) is type(b) and a == b and (not isinstance(a, types.CodeType) or (
-            a.co_filename == b.co_filename and a.co_qualname == b.co_qualname and
-            all(map(same, a.co_consts, b.co_consts))))
-    return same(loaded, code)
+    return data == expected or equal(data, expected[:16], code)
 try:
     print('match' if all(map(matches, json.load(sys.stdin.buffer))) else 'mismatch')
 except (SyntaxError, ValueError, TypeError, OverflowError, OSError, EOFError, RecursionError):
     print('mismatch')
 `]
+}
+
+// Import-hook bytecode is the hook's transform of the source, so only the
+// hook can regenerate it. This imports the venv's own RECORD-verified copy of
+// that hook from site-packages; call it only under hookSandbox. Every
+// candidate transform the hook can write is compared with the whole file.
+export function venvHookQuery(site) {
+  return ['-I', '-S', '-B', '-c', venvPycachePrelude + `
+SITE = ${JSON.stringify(site)}
+sys.path.insert(0, SITE)
+def pytest(source, path):
+    from _pytest.assertion.rewrite import rewrite_asserts
+    tree = ast.parse(source, filename=path)
+    rewrite_asserts(tree, source, path, None)
+    yield compile(tree, path, 'exec', dont_inherit=True)
+# beartype's loader compiles modules without a registered configuration
+# unchanged, and others through its transformer, which names the module.
+def beartype(source, path):
+    yield compile(source, path, 'exec', dont_inherit=True, optimize=-1)
+    from beartype import BeartypeConf
+    from beartype.claw._ast.clawastmain import BeartypeNodeTransformer
+    module = os.path.relpath(path, SITE)[:-3].replace(os.sep, '.')
+    if module.endswith('.__init__'):
+        module = module[:-9]
+    tree = compile(importlib.util.decode_source(source), path, 'exec', ast.PyCF_ONLY_AST, dont_inherit=True, optimize=-1)
+    for conf in (BeartypeConf(), BeartypeConf(violation_type=UserWarning)):
+        transformed = BeartypeNodeTransformer(module_name=module, conf=conf).visit(copy.deepcopy(tree))
+        yield compile(transformed, path, 'exec', dont_inherit=True, optimize=-1)
+def matches(row):
+    hook, source_path = row[1], row[2]
+    if not source_path.startswith(SITE + os.sep):
+        return False
+    source, info, data = read([row[0], *row[2:]])
+    header = timestamp(info, source)
+    return any(equal(data, header, code) for code in {'pytest': pytest, 'beartype': beartype}[hook](source, source_path))
+try:
+    print('match' if all(map(matches, json.load(sys.stdin.buffer))) else 'mismatch')
+except BaseException:
+    print('mismatch')
+`]
+}
+
+// A sandbox for running a venv's hook package: no network, no file writes,
+// no new processes. It can only answer match or mismatch for its own venv.
+export function hookSandbox(interpreter) {
+  if (/["\\]/.test(interpreter)) return null
+  return ['-p', '(version 1)(allow default)(deny network*)(deny file-write*)(deny process-fork)(deny process-exec)' +
+    '(allow process-exec (literal "' + interpreter + '"))', interpreter]
 }
 
 // Import hooks write transformed bytecode beside normal bytecode under their
@@ -3661,9 +3747,9 @@ except (SyntaxError, ValueError, TypeError, OverflowError, OSError, EOFError, Re
 // carries the writer's version, so it maps to one installed distribution.
 function importHookCache(name) {
   let match = /^([^/]+)\.(cpython-3\d+)-pytest-([-\w.+!]+)\.pyc$/.exec(name)
-  if (match) return { match, distribution: 'pytest@' + match[3] }
+  if (match) return { match, hook: 'pytest', distribution: 'pytest@' + match[3] }
   match = /^([^/]+)\.(cpython-3\d+)\.opt-beartype(\d+(?:v\d+)+)\.pyc$/.exec(name)
-  if (match) return { match, distribution: 'beartype@' + match[3].replaceAll('v', '.') }
+  if (match) return { match, hook: 'beartype', distribution: 'beartype@' + match[3].replaceAll('v', '.') }
   return null
 }
 
@@ -3678,7 +3764,7 @@ async function provePycache(proof, state, current, virtualenv = false) {
       if (match) index.set(match[2], match[1])
     }
   }
-  const rows = [], sources = new Map()
+  const rows = [], hooks = [], sources = new Map()
   let available = 16 * MiB - 2
   const stamp = stat => [stat.dev, stat.ino, stat.mode, stat.nlink, stat.size, stat.mtimeNs, stat.ctimeNs].join(':')
   const fileStamp = stat => [stat.dev, stat.ino, stat.size, stat.mtimeNs].map(String)
@@ -3699,13 +3785,13 @@ async function provePycache(proof, state, current, virtualenv = false) {
       const name = relative(target, source)
       stat = entries.get(name)
       requireProof(known.has(name) && stat?.type === 'file' && stat.nlink === 1n)
-      // Only the installed hook package writes these modules. Their code
-      // cannot be regenerated without running it, so they also get a secret scan.
+      // Only the installed hook package writes these modules, and only that
+      // package can regenerate them. They also get a secret scan.
       if (rewrite) requireProof(proof.venv.installed.has(rewrite.distribution) && content(key, available))
-      const row = JSON.stringify([match[2], rewrite ? -1 : Number(match[3] || 0), source, join(target, key), fileStamp(stat), fileStamp(entries.get(key))])
-      available -= Buffer.byteLength(row) + (rows.length ? 1 : 0)
+      const row = JSON.stringify([match[2], rewrite ? rewrite.hook : Number(match[3] || 0), source, join(target, key), fileStamp(stat), fileStamp(entries.get(key))])
+      available -= Buffer.byteLength(row) + (rows.length + hooks.length ? 1 : 0)
       requireProof(available >= 0)
-      rows.push(row)
+      ;(rewrite ? hooks : rows).push(row)
       continue
     } else {
       const oid = index.get(file)
@@ -3722,7 +3808,7 @@ async function provePycache(proof, state, current, virtualenv = false) {
     requireProof(available >= 0)
     rows.push(row)
   }
-  requireProof(rows.length && known.size === entries.size)
+  requireProof(rows.length + hooks.length && known.size === entries.size)
   if (!virtualenv) {
     const same = ({ source, expected }) => stamp(lstatSync(source, { bigint: true })) === expected
     state.sourceIntact = path => {
@@ -3751,7 +3837,14 @@ async function provePycache(proof, state, current, virtualenv = false) {
       const interpreter = trustedInterpreter(proof.venv.interpreter, root)
       requireProof(interpreter)
       budget.count++
-      result = run(interpreter, venvPycacheQuery(), '[' + rows.join(',') + ']')
+      result = rows.length ? run(interpreter, venvPycacheQuery(), '[' + rows.join(',') + ']') : 'match'
+      // Hook bytecode needs the venv's own hook package, which is code from
+      // the checkout. It runs separately, sandboxed, and decides only its rows.
+      if (result === 'match' && hooks.length) {
+        const sandbox = process.platform === 'darwin' && hookSandbox(interpreter)
+        requireProof(sandbox && lexicalExists('/usr/bin/sandbox-exec'))
+        result = run('/usr/bin/sandbox-exec', [...sandbox, ...venvHookQuery(join(target, proof.venv.site))], '[' + hooks.join(',') + ']')
+      }
     } else {
       // Darwin's /usr/bin/python3 stub may open an installer with no selected tools.
       if (process.platform === 'darwin') {
@@ -3971,7 +4064,7 @@ function proveUv({ target, entries, project, accept, content, text, requireProof
     distributions++
   }
   requireProof(distributions)
-  return { interpreter, installed }
+  return { interpreter, installed, site }
 }
 
 // Read npm package archives in memory. A verified archive supplies the exact file

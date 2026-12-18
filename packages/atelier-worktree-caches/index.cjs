@@ -129,10 +129,11 @@ function foldOwners(owners, { home, source, dataDir, excludedRoots, generatedAt 
   for (const owner of owners.owned) {
     const path = normalized(owner.path, home);
     if (!path) continue;
-    const current = owned.get(path) ?? { path, state: "finished", finishedAt: null, taskIds: /* @__PURE__ */ new Set() };
+    const current = owned.get(path) ?? { path, state: "finished", finishedAt: null, taskIds: /* @__PURE__ */ new Set(), activeTaskIds: /* @__PURE__ */ new Set() };
     if (owner.state === "active") current.state = "active";
     if (Number.isFinite(owner.finishedAt)) current.finishedAt = Math.max(current.finishedAt ?? owner.finishedAt, owner.finishedAt);
     for (const taskId of owner.taskIds) current.taskIds.add(taskId);
+    if (owner.state === "active") for (const taskId of owner.activeTaskIds ?? owner.taskIds) current.activeTaskIds.add(taskId);
     owned.set(path, current);
   }
   const extraExcludedRoots = [...new Set((Array.isArray(excludedRoots) ? excludedRoots : []).map((path) => normalized(path, home)).filter((path) => path !== null))].sort();
@@ -148,7 +149,11 @@ function foldOwners(owners, { home, source, dataDir, excludedRoots, generatedAt 
     repositories,
     ...normalizeRuns(owners, home),
     ...extraExcludedRoots.length ? { extraExcludedRoots } : {},
-    owned: [...owned.values()].map((owner) => ({ ...owner, taskIds: [...owner.taskIds] })).sort((a, b) => a.path.localeCompare(b.path))
+    owned: [...owned.values()].map(({ activeTaskIds, ...owner }) => ({
+      ...owner,
+      taskIds: [...owner.taskIds],
+      ...owner.state === "active" ? { activeTaskIds: [...activeTaskIds] } : {}
+    })).sort((a, b) => a.path.localeCompare(b.path))
   };
 }
 

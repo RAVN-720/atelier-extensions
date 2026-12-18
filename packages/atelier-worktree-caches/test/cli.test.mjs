@@ -719,7 +719,7 @@ it.each([{ version: 2 }, { generatedAt: -1 }, { repositories: ['relative'] }, { 
 it.each(['coordinator', 'legacy'])('folds %s ownership after expanding this worker home and preserves all co-owners', source => {
   const coordinator = manifestFromOwners({ version: 1, generatedAt: NOW, repositories: ['~/project', repo], owned: [
     { path: '~/atelier-worktrees/task', state: 'finished', finishedAt: 300, taskIds: ['done'] },
-    { path: join(home, 'atelier-worktrees/task'), state: 'active', finishedAt: null, taskIds: ['live', 'done'] },
+    { path: join(home, 'atelier-worktrees/task'), state: 'active', finishedAt: null, taskIds: ['live'] },
     { path: '~/atelier-worktrees/task', state: 'finished', finishedAt: 200, taskIds: ['older'] }
   ] }, { home, source: owners.stableCheckout, dataDir: data, excludedRoots: ['~/excluded', 'relative'], generatedAt: NOW })
   const { sql, request } = ownershipDatabase()
@@ -743,7 +743,12 @@ it.each(['coordinator', 'legacy'])('folds %s ownership after expanding this work
   expect(canonical(coordinator)).toEqual(canonical(legacy))
   expect(canonical(source === 'coordinator' ? coordinator : legacy)).toMatchObject({ version: 1, generatedAt: NOW, home, dataDir: data, stableCheckout: owners.stableCheckout,
     repositories: [owners.stableCheckout, repo].sort(), extraExcludedRoots: [join(home, 'excluded')],
-    owned: [{ path: join(home, 'atelier-worktrees/task'), state: 'active', finishedAt: 300, taskIds: ['done', 'live', 'older'] }] })
+    owned: [{ path: join(home, 'atelier-worktrees/task'), state: 'active', finishedAt: 300, taskIds: ['done', 'live', 'older'], activeTaskIds: ['live'] }] })
+  // A row that already names its open subset keeps it through the fold.
+  const grouped = manifestFromOwners({ version: 1, generatedAt: NOW, repositories: [repo], owned: [
+    { path: '~/atelier-worktrees/task', state: 'active', finishedAt: 300, taskIds: ['live', 'done'], activeTaskIds: ['live'] }
+  ] }, { home, source: owners.stableCheckout, dataDir: data, generatedAt: NOW })
+  expect(grouped.owned).toEqual([expect.objectContaining({ state: 'active', activeTaskIds: ['live'] })])
 })
 it('prunes only rebuildable ignored directories of a finished, idle task and is idempotent', async () => {
   const path = fixture(), before = ['src/a.ts', '.env', 'outputs/evidence.json', '.git', 'build/DerivedData/Logs/a', 'build/DerivedData/record.txt'].map(name => [name, readFileSync(join(path, name), 'utf8')])
@@ -1997,7 +2002,7 @@ items = {
 }
 for extra in json.loads(sys.argv[1]):
     name, data = (extra, 'package data') if isinstance(extra, str) else extra
-    items[module + '/' + name] = data
+    items[name[1:] if name.startswith('/') else module + '/' + name] = data
 with zipfile.ZipFile(module + '-1.0.0-py3-none-any.whl', 'w') as wheel:
     record = ''
     for name, data in items.items():
@@ -2206,6 +2211,8 @@ const replaceCode = (python, script, path) => (data) => Buffer.concat([data.suba
 const bytecodeVariants = {
   exact: data => data,
   edited: data => { data[data.length - 1] ^= 1; return data },
+  // marshal.load stops after one object; anything after it is not bytecode.
+  appended: data => Buffer.concat([data, Buffer.from('N')]),
   // marshal format 2 writes no back-references: other bytes, same code.
   remarshalled: (data, python, { bytecode }) => replaceCode(python,
     'import marshal, sys; sys.stdout.buffer.write(marshal.dumps(marshal.loads(open(sys.argv[1], "rb").read()[16:]), 2))', bytecode)(data),
@@ -2215,6 +2222,7 @@ const bytecodeVariants = {
 }
 it.each([
   ['pressure', 'exact', 'proof_fixture', null, true], ['pressure', 'edited', 'proof_fixture', null, false],
+  ['pressure', 'appended', 'proof_fixture', null, false], ['cache-only', 'appended', 'proof_fixture', null, false],
   ['pressure', 'remarshalled', 'proof_fixture', null, true], ['pressure', 'renamed', 'proof_fixture', null, false],
   ['cache-only', 'exact', 'proof_fixture', null, true], ['cache-only', 'edited', 'proof_fixture', null, false],
   ['pressure', 'exact', 'beartype', '.opt-beartype1v0v0', true],
@@ -2253,6 +2261,90 @@ it.each([
       if (mode === 'pressure') expect(domain(report).kept).toContainEqual(expect.objectContaining({ name: cache, detail: hook ? 'package-mismatch' : 'source-mismatch' }))
     }
   } finally { release() }
+}, 30000)
+
+// Tiny stand-ins for the two import hooks, installed from the fixture wheel
+// so the venv's RECORD covers them. Each hook visibly changes the module.
+const hookPackages = {
+  pytest: [['/_pytest/__init__.py', ''], ['/_pytest/assertion/__init__.py', ''], ['/_pytest/assertion/rewrite.py',
+    'import ast\ndef rewrite_asserts(tree, source, path, config):\n    tree.body.append(ast.parse("rewritten = True").body[0])\n']],
+  beartype: [['__init__.py', 'answer = 42\nclass BeartypeConf:\n    def __init__(self, **options):\n        self.options = options\n'],
+    ['claw/__init__.py', ''], ['claw/_ast/__init__.py', ''], ['claw/_ast/clawastmain.py',
+      'import ast\nclass BeartypeNodeTransformer(ast.NodeTransformer):\n    def __init__(self, module_name, conf):\n        self.module_name = module_name\n' +
+      '    def visit_Module(self, node):\n        node.body.append(ast.parse("claimed = " + repr(self.module_name)).body[0])\n        return node\n']]
+}
+const hookBuild = String.raw`
+import ast, marshal, sys
+path, site, kind = sys.argv[1:]
+sys.path.insert(0, site)
+source = open(path, 'rb').read()
+tree = ast.parse(b'answer = 43\n' if kind == 'replaced' else source, filename=path)
+if kind == 'pytest':
+    from _pytest.assertion.rewrite import rewrite_asserts
+    rewrite_asserts(tree, source, path, None)
+if kind == 'beartype':
+    from beartype import BeartypeConf
+    from beartype.claw._ast.clawastmain import BeartypeNodeTransformer
+    tree = BeartypeNodeTransformer(module_name='beartype', conf=BeartypeConf()).visit(tree)
+sys.stdout.buffer.write(marshal.dumps(compile(tree, path, 'exec', dont_inherit=True)))
+`
+it.each([
+  ['pytest', 'transformed', true], ['pytest', 'replaced', false], ['pytest', 'appended', false],
+  ['beartype', 'transformed', true], ['beartype', 'replaced', false], ['beartype', 'appended', false]
+])('regenerates %s hook bytecode to compare the whole file in preview and apply (%s)', async (hook, variant, removed) => {
+  const { path, realRepo } = pressureTree('hook-bytecode')
+  localFixture(path, '.venv', false, hook, hookPackages[hook])
+  const cache = join(path, '.venv'), site = join(cache, 'lib/python3.12/site-packages'), pkg = join(site, hook)
+  age(path)
+  const source = join(pkg, '__init__.py')
+  const { python, release } = compileVenvBytecode(cache, [source])
+  try {
+    const dir = join(pkg, '__pycache__')
+    const header = readFileSync(join(dir, '__init__.cpython-312.pyc')).subarray(0, 16)
+    const code = offlineTool(python, ['-I', '-S', '-B', '-c', hookBuild, source, site, variant === 'replaced' ? 'replaced' : hook])
+    const data = Buffer.concat([header, code, Buffer.from(variant === 'appended' ? 'N' : '')])
+    const bytecode = join(dir, hook === 'pytest' ? '__init__.cpython-312-pytest-1.0.0.pyc' : '__init__.cpython-312.opt-beartype1v0v0.pyc')
+    file(bytecode, data)
+    age(path); age(realRepo)
+    expect(domain(await pressureRun(true)).planned).toEqual(removed ? [cache] : [])
+    expect(readFileSync(bytecode)).toEqual(data)
+    const report = await pressureRun(false)
+    expect(deleted(report)).toEqual(removed ? [cache] : [])
+    expect(existsSync(cache)).toBe(!removed)
+    if (!removed) {
+      expect(readFileSync(bytecode)).toEqual(data)
+      expect(domain(report).kept).toContainEqual(expect.objectContaining({ name: cache, detail: 'source-mismatch' }))
+    }
+  } finally { release() }
+}, 30000)
+
+// pyvenv.cfg and bin/python belong to the checkout, so they may name any
+// program. The verifier runs only an interpreter installed outside every
+// checkout; a program named python in another worktree is never started.
+it('never runs a substitute interpreter that a venv points at in another worktree', async () => {
+  const { path, realRepo } = pressureTree('substitute')
+  localFixture(path, '.venv', false)
+  const cache = join(path, '.venv'), pkg = join(cache, 'lib/python3.12/site-packages/proof_fixture')
+  age(path)
+  const { release } = compileVenvBytecode(cache, [join(pkg, '__init__.py')])
+  const other = join(root, 'other-checkout/tools'), marker = join(root, 'ran-substitute')
+  const substitute = join(other, 'python')
+  file(substitute, `#!/bin/sh\ntouch ${JSON.stringify(marker)}\necho match\n`)
+  chmodSync(substitute, 0o755)
+  const config = join(cache, 'pyvenv.cfg')
+  file(config, readFileSync(config, 'utf8').replace(/^home = .*$/m, 'home = ' + other))
+  unlinkSync(join(cache, 'bin/python'))
+  symlinkSync(substitute, join(cache, 'bin/python'))
+  const releaseSubstitute = registerCommand(substitute, venvPycacheQuery())
+  try {
+    age(path); age(realRepo)
+    expect(domain(await pressureRun(true)).planned).toEqual([])
+    const report = await pressureRun(false)
+    expect(deleted(report)).toEqual([])
+    expect(existsSync(cache)).toBe(true)
+    expect(domain(report).kept).toContainEqual(expect.objectContaining({ name: cache }))
+    expect(existsSync(marker)).toBe(false)
+  } finally { releaseSubstitute(); release() }
 }, 30000)
 
 it.each(['.ENV.local', '.ssh/config', '.npmrc', 'id_rsa', 'id_ed25519', '.git/config'])(
@@ -2850,9 +2942,11 @@ it.each(['active backend', 'inferred active sibling', 'worker layout', 'active l
     expect(removal(report).deleted).toEqual([])
     expect(readFileSync(sentinel, 'utf8')).toBe('webpack data')
     expect([...trees, ...caches].filter(p => !existsSync(p))).toEqual([])
-    if (activePeer) expect(recordFor(report, activePeer)).toMatchObject({ owner: 'active', decision: 'kept', reason: 'task-active' })
-    if (kind === 'inferred active sibling') {
-      expect(recordFor(report, last)).toMatchObject({ ownerSource: 'run-window', reason: 'task-active' })
+    // A sibling only overlapped by an open run is held as unattributed.
+    const inferred = kind === 'inferred active sibling'
+    if (activePeer) expect(recordFor(report, activePeer)).toMatchObject({ owner: inferred ? 'unattributed' : 'active', decision: 'kept', reason: inferred ? 'unattributed' : 'task-active' })
+    if (inferred) {
+      expect(recordFor(report, last)).toMatchObject({ ownerSource: 'run-window', reason: 'unattributed' })
       expect(recordFor(report, front).reason).toBe('sibling-veto')
     }
     if (['active backend', 'worker layout'].includes(kind)) {
@@ -4504,7 +4598,12 @@ it.each(['declared', 'idle 25 hours', 'cache only', 'inferred'])(
     expect(domain(await pressureRun(true)).planned).toEqual([cache])
     expect(existsSync(cache)).toBe(true)
     const report = await pressureRun()
-    expect(recordFor(report, path)).toMatchObject({ owner: 'active', reason: 'pressure', dormant: true, activeTaskIds: [kind === 'inferred' ? 'first' : 'working'] })
+    // A checkout an open run only overlapped is held as unattributed, and
+    // gives up its ignored cache under the same idle rule.
+    expect(recordFor(report, path)).toMatchObject(kind === 'inferred'
+      ? { owner: 'unattributed', reason: 'pressure', dormant: true, candidateTaskIds: ['first'], taskIds: [] }
+      : { owner: 'active', reason: 'pressure', dormant: true, activeTaskIds: ['working'] })
+    expect(recordFor(report, path).activeTaskIds).toEqual(kind === 'inferred' ? undefined : ['working'])
     expect(deleted(report)).toEqual([cache])
     expect(report.freedBytes).toBeGreaterThan(0)
     expect(existsSync(path)).toBe(true)
@@ -4522,7 +4621,7 @@ const overlappingRuns = {
   'active with newer ignored cache': 50,
   'active with newer tracked cache': 50
 }
-it.each(['finished', 'unrelated active run', 'done co-run', 'overlap', ...Object.keys(overlappingRuns), 'active below pressure', 'active pressure disabled',
+it.each(['finished', 'unrelated active run', 'later unrelated run', 'same-start done and open', 'done co-run', 'overlap', ...Object.keys(overlappingRuns), 'active below pressure', 'active pressure disabled',
   'active unknown volume', 'active cache only', 'active with recent completion', 'active with stale overlap', 'other project', 'outside', 'before', 'zero', 'future', 'absent',
   'disabled', 'invalid', 'declared', 'early', 'dirty', 'credentials', 'personal', 'interrupted'])(
   'applies ordinary retention with %s run evidence', async kind => {
@@ -4569,6 +4668,20 @@ it.each(['finished', 'unrelated active run', 'done co-run', 'overlap', ...Object
       tasks.second = { ...tasks.first }
       windows.push({ ...windows[0], taskId: 'second' })
     }
+    // Another open task of the repository started after the creating run,
+    // still before the checkout appeared. Starting later does not make it
+    // the owner.
+    if (kind === 'later unrelated run') {
+      tasks.later = { ...tasks.first, state: 'active', finishedAt: null }
+      windows[0].startedAt = born - HOUR
+      windows.push({ taskId: 'later', startedAt: born - 1000, endedAt: null })
+    }
+    // A finished and an open task started together; only the open one is a
+    // candidate, and neither is reported as the owner.
+    if (kind === 'same-start done and open') {
+      tasks.second = { ...tasks.first, state: 'active', finishedAt: null }
+      windows.push({ ...windows[0], taskId: 'second' })
+    }
     if (kind === 'credentials') file(join(cache, 'pkg/.ssh/id_rsa'), 'fixture')
     if (kind === 'personal') {
       const worker = join(home, 'atelier-work/Storefront')
@@ -4603,29 +4716,30 @@ it.each(['finished', 'unrelated active run', 'done co-run', 'overlap', ...Object
       expect(record.activeTaskIds).toBeUndefined()
       expect(record.ownerSource).toBeUndefined()
     } else {
-      const active = kind.startsWith('active') || kind === 'overlap'
-      expect(record).toMatchObject({ owner: active ? 'active' : 'finished', ownerSource: 'run-window' })
-      if (kind === 'unrelated active run') {
-        expect(record.taskIds).toEqual(['first'])
-        expect(record.activeTaskIds).toBeUndefined()
-        expect(domain(report).attribution).toMatchObject({ matched: 1, coOwned: 0 })
-      }
+      // A run window never names an owner. While any overlapping run is
+      // open, the checkout is held as unattributed with its candidates.
+      const active = kind.startsWith('active') || ['overlap', 'unrelated active run', 'later unrelated run', 'same-start done and open'].includes(kind)
+      expect(record).toMatchObject({ owner: active ? 'unattributed' : 'finished', ownerSource: 'run-window' })
+      expect(record.activeTaskIds).toBeUndefined()
+      if (active) expect(record.taskIds).toEqual([])
+      const candidates = { 'unrelated active run': ['long'], 'later unrelated run': ['later'], 'same-start done and open': ['second'],
+        overlap: ['second'], 'active with recent completion': ['first'], 'active with stale overlap': ['first'] }[kind] ??
+        (kind in overlappingRuns ? ['first', 'second'] : undefined)
+      if (candidates) expect(record.candidateTaskIds).toEqual(candidates)
+      if (kind === 'unrelated active run' || kind === 'later unrelated run') expect(domain(report).attribution).toMatchObject({ matched: 1, coOwned: 1, unattributed: 1 })
       if (kind === 'done co-run') {
         expect(record.taskIds).toEqual(['first', 'second'])
-        expect(record.activeTaskIds).toBeUndefined()
+        expect(record.candidateTaskIds).toBeUndefined()
       }
       if (kind === 'finished') {
         // An old cache without a lock cannot fall through to checkout deletion.
         expect(removal(report).deleted).toEqual([])
         expect(existsSync(path)).toBe(true)
       } else if (active) {
-        expect(record.reason).toBe('task-active')
+        expect(record.reason).toBe('unattributed')
         expect(record.release).toBeUndefined()
       }
-      if (kind === 'overlap' || kind in overlappingRuns) {
-        expect(record.taskIds).toEqual(['first', 'second'])
-        expect(domain(report).attribution.coOwned).toBe(1)
-      }
+      if (kind === 'overlap' || kind in overlappingRuns) expect(domain(report).attribution.coOwned).toBe(1)
     }
     expect(deleted(report)).toEqual([])
     expect(existsSync(cache)).toBe(true)
@@ -4639,10 +4753,33 @@ it.each(['finished', 'unrelated active run', 'done co-run', 'overlap', ...Object
       expect(report.scan.blockers.interrupted).toBeGreaterThan(0)
       unlinkSync(marker)
       tasks.first.state = 'active'
-      expect(recordFor(await runReal(), path).reason).toBe('task-active')
+      expect(recordFor(await runReal(), path).reason).toBe('unattributed')
       expect(existsSync(cache)).toBe(true)
     }
   })
+
+// One long open run overlaps the creation of several unrelated checkouts.
+// None of them becomes that task's checkout; each is held as unattributed.
+it('never attributes many checkouts to one long open run', async () => {
+  const checkouts = ['north', 'south', 'west'].map(name => mergedTree(name, 30, []))
+  owners.owned = []
+  const births = checkouts.map(({ path }) => Number(lstatSync(adminOf(path), { bigint: true }).birthtimeMs))
+  owners.runs = { complete: true, from: null, marginMs: 120000,
+    tasks: { long: { state: 'active', finishedAt: null, repositories: ['~/storefront'] } },
+    windows: [{ taskId: 'long', startedAt: Math.min(...births) - 5 * HOUR, endedAt: null }] }
+  for (const { path } of checkouts) file(join(path, 'node_modules/pkg/index.js'))
+  for (const { path } of checkouts) { age(path, 30); age(adminOf(path), 30) }
+  const report = await runReal()
+  for (const { path } of checkouts) {
+    const record = recordFor(report, path)
+    expect(record).toMatchObject({ owner: 'unattributed', ownerSource: 'run-window', taskIds: [], candidateTaskIds: ['long'], decision: 'kept', reason: 'unattributed' })
+    expect(record.activeTaskIds).toBeUndefined()
+    expect(existsSync(join(path, 'node_modules/pkg/index.js'))).toBe(true)
+  }
+  expect(domain(report).attribution).toMatchObject({ matched: 3, unattributed: 3 })
+  expect(deleted(report)).toEqual([])
+  expect(removal(report).deleted).toEqual([])
+})
 
 it.each([
   ['omitted co-owner', 30], ['omitted co-owner', 192], ['unknown birth', 192],
@@ -4705,7 +4842,7 @@ it.each(['merged', 'active merged', 'active unmerged', 'covered cutoff', 'too yo
     if (active) Object.assign(owners.runs.tasks.first, { state: 'active', finishedAt: null })
     const report = active ? await pressureRun() : await runReal({}, kind === 'offline' ? { git: unreachable } : {})
     if (active) {
-      expect(recordFor(report, path)).toMatchObject({ owner: 'active', reason: 'task-active' })
+      expect(recordFor(report, path)).toMatchObject({ owner: 'unattributed', reason: 'unattributed', candidateTaskIds: ['first'] })
       expect(removal(report).deleted).toEqual([])
       expect(removal(report).merged.deleted).toBe(0)
     }
@@ -4834,7 +4971,7 @@ it('uses the matching stable checkout for private scheduled fetch credentials', 
   expect(transfers).toEqual([realRepo, realRepo])
 })
 
-import { pycacheQuery, venvPycacheQuery } from '../bin/worktree-caches.mjs'
+import { hookSandbox, pycacheQuery, venvHookQuery, venvPycacheQuery } from '../bin/worktree-caches.mjs'
 
 function pythonCaches(modules) {
   const { path, realRepo } = pressureTree('bytecode', '__pycache__/\n')
@@ -4860,7 +4997,9 @@ for i, filename in enumerate(sys.argv[1:]):
 function compileVenvBytecode(cache, files) {
   const python = realpathSync(join(cache, 'bin/python'))
   offlineTool(python, ['-I', '-S', '-B', '-c', bytecodeBuild, ...files])
-  return { python, release: registerCommand(python, venvPycacheQuery()) }
+  const releaseQuery = registerCommand(python, venvPycacheQuery())
+  const releaseHooks = registerCommand('/usr/bin/sandbox-exec', [...hookSandbox(python), ...venvHookQuery(join(cache, 'lib/python3.12/site-packages'))])
+  return { python, release: () => { releaseHooks(); releaseQuery() } }
 }
 
 function compileBytecode(files) {

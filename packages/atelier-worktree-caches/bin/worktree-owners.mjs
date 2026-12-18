@@ -65,10 +65,14 @@ function foldOwners(owners, { home, source, dataDir, excludedRoots, generatedAt 
   for (const owner of owners.owned) {
     const path = normalized(owner.path, home)
     if (!path) continue
-    const current = owned.get(path) ?? { path, state: 'finished', finishedAt: null, taskIds: new Set() }
+    const current = owned.get(path) ?? { path, state: 'finished', finishedAt: null, taskIds: new Set(), activeTaskIds: new Set() }
     if (owner.state === 'active') current.state = 'active'
     if (Number.isFinite(owner.finishedAt)) current.finishedAt = Math.max(current.finishedAt ?? owner.finishedAt, owner.finishedAt)
     for (const taskId of owner.taskIds) current.taskIds.add(taskId)
+    // Folding keeps each binding's own state. A finished task bound to the
+    // same path as an open one is not reported as open. A row that already
+    // carries its open subset keeps it; an older row names only its tasks.
+    if (owner.state === 'active') for (const taskId of owner.activeTaskIds ?? owner.taskIds) current.activeTaskIds.add(taskId)
     owned.set(path, current)
   }
   const extraExcludedRoots = [...new Set((Array.isArray(excludedRoots) ? excludedRoots : [])
@@ -76,7 +80,8 @@ function foldOwners(owners, { home, source, dataDir, excludedRoots, generatedAt 
   return { version: /** @type {const} */ (1), generatedAt, home, dataDir: resolve(dataDir), stableCheckout, repositories,
     ...normalizeRuns(owners, home),
     ...(extraExcludedRoots.length ? { extraExcludedRoots } : {}),
-    owned: [...owned.values()].map(owner => ({ ...owner, taskIds: [...owner.taskIds] })).sort((a, b) => a.path.localeCompare(b.path)) }
+    owned: [...owned.values()].map(({ activeTaskIds, ...owner }) => ({ ...owner, taskIds: [...owner.taskIds],
+      ...(owner.state === 'active' ? { activeTaskIds: [...activeTaskIds] } : {}) })).sort((a, b) => a.path.localeCompare(b.path)) }
 }
 
 /** Legacy cores request this read-only snapshot in the standalone cleanup child. */
@@ -110,15 +115,15 @@ export function buildWorktreeOwnersManifest({ database, home, source, excludedRo
         const active = !['done', 'canceled'].includes(row.status) || activeTasks.has(row.task_id)
         const at = row.completed_at ?? row.updated_at
         const finished = Number.isFinite(at) && at >= 0
-        const current = owned.get(path) ?? { path, state: 'finished', finishedAt: null, taskIds: new Set() }
+        const key = path + '\0' + row.task_id
+        const current = owned.get(key) ?? { path, state: 'finished', finishedAt: null, taskIds: [row.task_id] }
         if (active || !finished) current.state = 'active'
         if (finished) current.finishedAt = Math.max(current.finishedAt ?? 0, at)
-        current.taskIds.add(row.task_id)
-        owned.set(path, current)
+        owned.set(key, current)
       }
     }
-    return foldOwners({ repositories,
-      owned: [...owned.values()].map(owner => ({ ...owner, taskIds: [...owner.taskIds] })) },
+    // One row per task and path: the fold records which bound tasks are open.
+    return foldOwners({ repositories, owned: [...owned.values()] },
     { home, source, dataDir, excludedRoots, generatedAt: now })
   } finally { sql.close() }
 }
