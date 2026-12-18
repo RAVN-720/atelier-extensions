@@ -44,7 +44,12 @@ function readFiles(input, existing = []) {
   })
 }
 
-function createQueue({ db, now = Date.now, dispatch, validate }) {
+function actions(input) {
+  check(Array.isArray(input) && input.length <= 12)
+  return input.map(({title,body}) => ({title:text(title,200),body:text(body,4000)}))
+}
+
+function createQueue({ db, now = Date.now, dispatch, validate, intake }) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS outbox_items (
       id TEXT PRIMARY KEY, project_id TEXT NOT NULL, task_id TEXT NOT NULL, proposal_key TEXT NOT NULL,
@@ -75,6 +80,25 @@ function createQueue({ db, now = Date.now, dispatch, validate }) {
     const row = db.prepare('SELECT * FROM outbox_items WHERE id=?').get(text(id))
     check(row, '找不到訊息。')
     return row
+  }
+  function current(row) {
+    const origin = JSON.parse(row.origin)
+    if (!origin.tracked) {
+      // Legacy direct messages can still be reviewed and sent with the
+      // original account, but missing host receipts never authorize autonomy.
+      return !(intake && origin.intakeProposal && policy.describe(row).automatic)
+    }
+    const { key, target } = origin.intakeProposal
+    return intake?.current({projectId:origin.projectId,key,target}) === true
+  }
+  function invalidate() {
+    const rows = db.prepare(`SELECT * FROM outbox_items WHERE state IN ('pending','scheduled','sending')
+      AND claimed IS NULL AND json_extract(origin,'$.tracked')=1`).all()
+    for (const row of rows) if (!current(row)) {
+      db.prepare(`UPDATE outbox_items SET state='superseded', revision=revision+1,token_hash=NULL,
+        reason='來源已更新或無法核對，未執行。' WHERE id=?`).run(row.id)
+      policy.failure(row.id)
+    }
   }
   function item(row) {
     const { project, projectId, task, taskId, intakeProposal } = JSON.parse(row.origin)
@@ -119,11 +143,11 @@ function createQueue({ db, now = Date.now, dispatch, validate }) {
     const draft = {
       service: text(input.service, 100), recipient: text(input.recipient), title: text(input.title),
       target: text(input.target, 4000), context: text(input.context, 8000, true),
-      body: text(input.body, 32000), mode: input.mode ?? 'agent'
+      body: text(input.body, 32000, !!input.actions?.length), mode: input.mode ?? 'agent'
     }
     check(['agent', 'direct'].includes(draft.mode))
     // Keep fingerprints of existing proposals identical when classification is absent.
-    if (draft.service === 'Slack' && (input.category !== undefined || input.risk !== undefined)) {
+    if (['Slack','Google Slides'].includes(draft.service) && (input.category !== undefined || input.risk !== undefined)) {
       draft.category = knownCategory(input.category)
       draft.risk = input.risk === 'low' ? 'low' : 'review'
     }
@@ -132,9 +156,25 @@ function createQueue({ db, now = Date.now, dispatch, validate }) {
     const proof = origin.intakeProposal
     if (proof?.packageId === 'atelier-slack-triage')
       check(draft.service === 'Slack' && proof.key === key && proof.target === draft.target, '請使用原 Slack 來源。')
+    if (proof?.packageId === 'atelier-slides-sync')
+      check(draft.service === 'Google Slides' && proof.key === key && proof.target === draft.target, '請使用原簡報留言。')
+    if (proof && ['atelier-slack-triage','atelier-slides-sync'].includes(proof.packageId)) {
+      const query = {projectId:source.projectId,key,target:draft.target}
+      if (/^(slack|slides):/.test(key) || intake?.tracked?.(query)) {
+        check(intake?.current(query) === true, '來源已更新，請重新閱讀。')
+        source.tracked = true
+        source.intakeProposal = {packageId:proof.packageId,key,target:proof.target}
+        draft.bound = true
+      }
+    }
+    if (input.actions !== undefined) {
+      draft.actions = actions(input.actions)
+      if (draft.actions.length) check(source.tracked && draft.mode === 'agent' && !isDM(draft,proof))
+    }
     if (isDM(draft,proof) && proof) {
       check(verified(draft,proof,key), '請使用原 Slack 私訊的工作區、連結和識別碼。')
       source.intakeProposal = {packageId:proof.packageId,key,target:proof.target}
+      if (intake && !source.tracked) draft.risk = 'review'
     }
     const files = readFiles(input.attachments ?? [])
     const fingerprint = hash(JSON.stringify([draft, files.map(f => [f.name, f.mimeType, hash(f.data)])]))
@@ -168,8 +208,13 @@ function createQueue({ db, now = Date.now, dispatch, validate }) {
       const existing = draft.attachments.map(f => ({ ...f, data: db.prepare('SELECT data FROM outbox_files WHERE item=? AND id=?').get(row.id, f.id).data }))
       const files = readFiles(input.attachments ?? draft.attachments, existing)
       draft.body = text(input.body, 32000, draft.mode === 'agent')
+      check(current(row), '來源已更新。')
+      if (input.actions !== undefined && draft.actions) {
+        if (input.actions.length) check(draft.bound && !isDM(draft))
+        draft.actions = actions(input.actions)
+      }
       const payload = payloadFor(row.id, draft, files)
-      db.prepare('UPDATE outbox_items SET payload=?,revision=revision+1 WHERE id=?').run(payload, row.id)
+      db.prepare('UPDATE outbox_items SET payload=?,token_hash=NULL,revision=revision+1 WHERE id=?').run(payload, row.id)
       policy.edited(row.id)
       return item(get(row.id))
     })
@@ -186,7 +231,10 @@ function createQueue({ db, now = Date.now, dispatch, validate }) {
         check(!seen.has(row.id))
         seen.add(row.id)
         const value = item(row)
-        if (due !== null) text(value.body, 32000)
+        if (due !== null) {
+          check(current(row), '來源已更新。')
+          if (!value.actions?.length) text(value.body, 32000)
+        }
         if (due !== null && /slack/i.test(value.service)) {
           domains.add(value.workspace || value.target.match(/^https:\/\/([a-z0-9-]+\.slack\.com)\//)?.[1] || 'unknown')
           check(domains.size === 1, '請分開核准不同 Slack 工作區的訊息。')
@@ -198,7 +246,7 @@ function createQueue({ db, now = Date.now, dispatch, validate }) {
           connection = text(ref.connectionId)
           check(!row.connection_id || connection === row.connection_id, '服務連線已變更，請取消原排程再確認。')
         }
-        db.prepare('UPDATE outbox_items SET state=?,due=?,connection_id=?,revision=revision+1 WHERE id=?')
+        db.prepare('UPDATE outbox_items SET state=?,due=?,connection_id=?,token_hash=NULL,revision=revision+1 WHERE id=?')
           .run(due === null ? 'pending' : 'scheduled', due, connection, row.id)
         return row
       })
@@ -221,12 +269,14 @@ function createQueue({ db, now = Date.now, dispatch, validate }) {
     const result = transact(() => {
       const row = authorized(origin, input)
       check(row.state === 'sending' && row.claimed === null && now() < row.attempted + 60 * minute, '此授權已領取或逾時。')
-      if (!policy.authorized(row)) {
+      if (!current(row) || !policy.authorized(row)) {
         finish(row.id, '', '自動核准已失效，請先查看原討論串。')
         return
       }
       db.prepare('UPDATE outbox_items SET claimed=? WHERE id=?').run(now(), row.id)
-      return attached(row)
+      const value = attached(row)
+      if (value.bound) value.sourceKey = row.proposal_key
+      return value
     })
     check(result, '自動核准已失效。')
     return result
@@ -241,6 +291,13 @@ function createQueue({ db, now = Date.now, dispatch, validate }) {
     return transact(() => {
       const row = authorized(origin, input)
       check(row.claimed !== null && Boolean(input.receipt) !== Boolean(input.reason))
+      const plan = item(row)
+      if (input.receipt && plan.actions?.length) {
+        check(Array.isArray(input.actionReceipts) && input.actionReceipts.length === plan.actions.length,
+          '請逐項提供驗證紀錄。')
+        return finish(row.id, JSON.stringify({receipt:text(input.receipt,4000),
+          actions:input.actionReceipts.map(r => text(r,1000))}), '')
+      }
       return finish(row.id, input.receipt ? text(input.receipt, 4000) : '', input.reason ? text(input.reason, 2000) : '')
     })
   }
@@ -250,7 +307,7 @@ function createQueue({ db, now = Date.now, dispatch, validate }) {
       const active = get(row.id)
       check(active.revision === row.revision && active.state === 'sending' && !active.claimed &&
         active.connection_id && active.connection_id === row.connection_id && active.payload === row.payload &&
-        active.origin === row.origin && policy.authorized(active))
+        active.origin === row.origin && current(active) && policy.authorized(active))
       check(!db.prepare(`SELECT 1 FROM outbox_dm d JOIN outbox_items i ON d.id=i.id
         WHERE d.source=(SELECT source FROM outbox_dm WHERE id=?) AND (i.claimed IS NOT NULL OR i.state='sent')`).get(row.id))
       db.prepare('UPDATE outbox_items SET claimed=? WHERE id=?').run(now(),row.id)
@@ -292,7 +349,7 @@ function createQueue({ db, now = Date.now, dispatch, validate }) {
       const { id, token, revision } = attempt
       try {
         const row = get(id)
-        check(policy.authorized(row), '自動核准已失效。')
+        check(current(row) && policy.authorized(row), '自動核准已失效。')
         const value = attached(row)
         const origin = JSON.parse(row.origin)
         const dm = isDM(value,origin.intakeProposal)
@@ -316,7 +373,45 @@ function createQueue({ db, now = Date.now, dispatch, validate }) {
     },
     proof: id => JSON.parse(get(id).origin).intakeProposal,
     learning: input => transact(() => policy.learning(input)),
-    list: () => ({ learning: policy.list(), items: policy.items().map(item) }),
+    list: () => transact(() => {
+      invalidate()
+      return { learning: policy.list(), items: policy.items().map(item) }
+    }),
+    dismiss(input) {
+      return transact(() => {
+        const row = editable(input,['pending'])
+        db.prepare("UPDATE outbox_items SET revision=revision+1,state='dismissed',token_hash=NULL WHERE id=?").run(row.id)
+        policy.edited(row.id)
+        return item(get(row.id))
+      })
+    },
+    feedback(input) {
+      return transact(() => {
+        const row = editable(input,['pending'])
+        check(current(row))
+        const feedback = text(input.feedback,3000)
+        const token = randomBytes(32).toString('hex')
+        db.prepare(`UPDATE outbox_items SET revision=revision+1,token_hash=?,reason=? WHERE id=?`)
+          .run(hash(token),feedback,row.id)
+        policy.edited(row.id)
+        return {origin:JSON.parse(row.origin),id:row.id,token,feedback}
+      })
+    },
+    revise(origin,input) {
+      return transact(() => {
+        const row = scoped(origin,input.id)
+        check(row.state==='pending' && current(row) && row.token_hash===hash(text(input.token)))
+        const draft = JSON.parse(row.payload)
+        if (input.actions !== undefined) {
+          check(draft.bound && !isDM(draft))
+          draft.actions = actions(input.actions)
+        }
+        draft.body = text(input.body,32000,!!draft.actions?.length)
+        db.prepare(`UPDATE outbox_items SET revision=revision+1,token_hash=NULL,reason='',payload=? WHERE id=?`)
+          .run(JSON.stringify(draft),row.id)
+        return item(get(row.id))
+      })
+    },
     status: (origin, { id }) => item(scoped(origin, id))
   }
 }

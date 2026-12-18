@@ -8,7 +8,7 @@ import './view.css'
 
 const bridge = globalThis.atelierView
 const call = (method, args = {}) => bridge.call('atelier-outbox.' + method, args)
-const tabs = { pending: '待確認', scheduled: '已排程', sending: '傳送中', attention: '需處理', sent: '已送出' }
+const tabs = { pending: '需要我處理', scheduled: '已排程', sending: '傳送中', attention: '需處理', sent: '已完成', superseded:'已失效', dismissed:'已略過' }
 const categories = {availability:'行程與出勤', received:'確認收到', thanks:'回應致謝', other:'其他'}
 const modeLabel = r => r.automatic?'自動核准':!r.eligible?'需本人核准':categories[r.category]
 const modes = { project: '依專案', task: '依任務', none: '不分組' }
@@ -112,12 +112,25 @@ function Modal({children, close, label}) {
     {children}
   </dialog>
 }
-function Detail({item:r,rule,settings,cancelAuto,zone,update,save,issue,revert,locked,uploading}) {
+function Detail({item:r,read,dirty,rule,settings,cancelAuto,zone,update,save,issue,revert,locked,uploading}) {
   const input=useRef(null), box=useRef(null)
   const [preview,show]=useState(null)
   const [adding,setAdding]=useState(false)
   const [notice,warn]=useState('')
   const editable = canChange(r)
+  const [feedback,comment]=useState(''), [revising,wait]=useState(false)
+  async function dismiss(){
+    wait(true);warn('')
+    try{await call('dismiss',stamp(r))}
+    catch(e){warn(failure(e))}
+    finally{wait(false);read()}
+  }
+  async function revise(){
+    wait(true);warn('')
+    try{await call('feedback',{...stamp(r),feedback});comment('')}
+    catch(e){warn(failure(e))}
+    finally{wait(false);read()}
+  }
   useLayoutEffect(()=>{
     if(!box.current)return
     const el=box.current
@@ -142,8 +155,8 @@ function Detail({item:r,rule,settings,cancelAuto,zone,update,save,issue,revert,l
       {r.target && <Button className="end" aria-expanded={expanded} onClick={()=>expand(!expanded)}>原討論串 <ChevronDown/></Button>}
     </header>
     {expanded && <Input className="reference" readOnly value={r.target} aria-label="原討論串" onFocus={e=>e.target.select()}/>}
-    {r.workspace && <div className="line dm-state" data-part="dm-category">
-      <strong className="domain">{r.workspace}</strong><span>{categories[r.category]}</span>
+    {(r.workspace||r.learningScope) && <div className="line dm-state" data-part="dm-category">
+      <strong className="domain">{r.learningScope||r.workspace}</strong><span>{categories[r.category]}</span>
       {r.automatic ? <span>自動核准</span> :
         !r.eligible || r.issue ? <small>需本人核准</small> :
         rule?.enabled && <small>連續直接核准 {rule.streaks[r.category]}/3</small>}
@@ -161,6 +174,20 @@ function Detail({item:r,rule,settings,cancelAuto,zone,update,save,issue,revert,l
         onChange={e=>{const body=e.target.value;update(r,()=>({body}))}} onBlur={()=>save(r.id)}/> : <p>{r.body}</p>}
       {issue && <div className="line warning" role="alert">{issue}<Button onClick={()=>save(r.id)}>重試</Button><Button onClick={()=>revert(r.id)}>捨棄修改</Button></div>}
     </div>
+    {r.actions?.map((a,i)=><section key={i} className="letter" data-part="follow-up">
+      <div className="line"><h3>{i+1}. {a.title}</h3>
+        {editable&&<Button className="end" disabled={locked}
+          onClick={()=>update(r,v=>({actions:v.actions.filter((_,j)=>i!==j)}),true)}>移除操作</Button>}</div>
+      {editable?<MultilineInput aria-label={a.title} readOnly={locked} value={a.body}
+        onChange={e=>{const body=e.target.value;update(r,v=>({actions:v.actions.map((x,j)=>i===j?{...x,body}:x)}))}}
+        onBlur={()=>save(r.id)}/>:<p>{a.body}</p>}
+    </section>)}
+    {editable&&<section data-part="feedback" className="line">
+      <Input aria-label="修改意見" placeholder="給 Agent 的修改意見" value={feedback} onChange={e=>comment(e.target.value)}/>
+      <Button disabled={dirty||locked||revising} onClick={dismiss}>略過整組</Button>
+      <Button disabled={dirty||locked||revising||!feedback.trim()} onClick={revise}>請 Agent 修改</Button>
+    </section>}
+    {notice && <p role="alert">{notice}</p>}
     {(r.mode==="agent"||r.attachments.length>0)&&<section className="attachments">
       <h3>✦ 附件 {r.attachments.length}</h3>
       <div className="files">{r.attachments.map((file,i)=><div className="line asset" key={file.id||i+file.name}>
@@ -171,7 +198,7 @@ function Detail({item:r,rule,settings,cancelAuto,zone,update,save,issue,revert,l
       {editable && r.mode==="agent" && <><input type="file" hidden multiple ref={input} onChange={e=>{add(Array.from(e.target.files)); e.target.value=''}}/>
         <Button className="add" disabled={locked||adding} onClick={()=>input.current.click()}><Plus/>新增附件</Button></>}
       </div>
-      {notice && <p role="alert">{notice}</p>}
+
     </section>}
     {preview && <Modal label={preview.name} close={()=>show(null)}>{preview.src ? <img className="large" src={preview.src} alt={preview.name}/> : <p>{preview.size.toLocaleString()} bytes</p>}</Modal>}
   </article>
@@ -228,7 +255,7 @@ function useQueue(){
       while(drafts.current.has(id)){
         const draft=drafts.current.get(id)
         try{
-          const next=await call('save',{...stamp(draft),body:draft.body,attachments:draft.attachments.map(f=>f.id?{id:f.id}:{name:f.name,mimeType:f.mimeType,dataBase64:f.dataBase64})})
+          const next=await call('save',{...stamp(draft),body:draft.body,actions:draft.actions,attachments:draft.attachments.map(f=>f.id?{id:f.id}:{name:f.name,mimeType:f.mimeType,dataBase64:f.dataBase64})})
           put([next])
           const latest=drafts.current.get(id)
           if(!latest||latest===draft)setDraft(id,null)
@@ -263,14 +290,15 @@ function Decision({decision,zone,close,submit,busy,problem}){
   const cancel=action==='cancel',schedule=action==='schedule'
   const at=schedule?instant(time,zone):null
   const invalid=schedule && (!at||at<=Date.now())
-  const title=cancel?'取消排程':schedule?'排程送出':'立即送出'
+  const title=cancel?'取消排程':schedule?'排程送出':items.some(r=>r.actions?.length)?'核准並執行':'立即送出'
   return <Modal label={title+' · '+items.length+' 則'} close={()=>{if(!busy)close()}}>
     <div className="review">{items.map(r=><section key={r.id}>
       <small>{r.project} › {r.task}</small>
       <h3>{r.title}</h3>
       <div>{r.service} · {r.recipient} · {r.target}</div>
       {r.workspace && <small>{categories[r.category]} · {r.automatic?'自動核准':r.eligible && r.state==='pending' && action==='send'?'原稿直接核准':'本人確認'}</small>}
-      <p>{r.body}</p>
+      <p>{r.body||'僅執行下列操作，不回覆原串。'}</p>
+      {r.actions?.map((a,i)=><div key={i}><strong>{i+1}. {a.title}</strong><p>{a.body}</p></div>)}
       {r.attachments.map(file=><small className="line" key={file.id}><Paperclip/>{file.name}</small>)}
       <strong>{cancel?'回到待確認':r.workspace?'由 '+r.workspace+' 原帳號送出':r.mode==='agent'?'交回原 Agent 呼叫 API 送出':'直接送出'}</strong>
     </section>)}</div>
@@ -357,14 +385,14 @@ function Learning({data,read,close}){
     }catch(e){warn(failure(e))}
     finally{pending.current=false;clearTimeout(timer);lock(false)}
   }
-  return <Modal label="私訊自動核准" close={close}>
+  return <Modal label="自動核准規則" close={close}>
     <div className="learning" data-part="dm-learning">
-      <p>各工作區分開計算。開啟後，同類原稿連續 3 次直接送出，第 4 次起只有下列短回覆可以自動核准，60 秒後核對原帳號與對話再送出。可在「已排程」取消。</p>
-      <small>僅計入一小時內的新私訊，批次核准同類只算一次。修改、排程或取消會重算該類次數。需要決策、含敏感內容或附件的草稿仍需本人核准。</small>
+      <p>各工作區分開計算。開啟後，同類原稿連續 3 次直接送出，第 4 次起只有下列短回覆可以自動核准，60 秒後核對來源再送出。可在「已排程」取消。</p>
+      <small>短回覆限一小時內的有效來源，簡報自建稿起算，批次核准同類只算一次。修改、排程或取消會重算該類次數。需要決策、含敏感內容或附件的草稿仍需本人核准。</small>
       {(data.learning||[]).map(rule=><section key={rule.projectId+':'+rule.workspace}>
         <h3>{data.items.find(x=>x.projectId===rule.projectId)?.project||rule.projectId}</h3>
         <small>{rule.workspace}</small>
-        {Object.entries(rule.streaks).map(([key,n])=><div key={key} className="line">
+        {Object.entries(rule.streaks).filter(([k])=>k!=="availability"||!rule.workspace.includes(":")).map(([key,n])=><div key={key} className="line">
           <div className="phrases">{categories[key]}<small>{replies[key]?.join(' ／ ')}</small></div>
           <span className="end" data-active={rule.enabled&&n>=3}>{!rule.enabled?'需本人核准':n>=3?'自動核准':n+' / 3'}</span>
         </div>)}
@@ -387,7 +415,7 @@ function Outbox(){
   const [uploads,setUploads]=useState(0)
   const active=useRef(false)
   if(!data)return error?<div role="alert">{error}<Button onClick={read}>重試</Button></div>:<LoadingSkeleton label="待發送匣"/>
-  const all=data.items.map(r=>edits.get(r.id)||r), zone=data.timeZone
+  const all=data.items.map(r=>r.state==='pending'?edits.get(r.id)||r:r), zone=data.timeZone
   const tabRows=all.filter(r=>r.state===tab)
   const showRows=tabRows.filter(r=>(!filter || (filter==='agent'?r.mode==='agent':r.service===filter))&&
     [r.project,r.task,r.recipient,r.service,r.title,r.workspace].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
@@ -431,10 +459,10 @@ function Outbox(){
           {key==='task'?<ListTodo/>:key==='project'?<FolderKanban/>:null}{title}</Pressable>)}</div>
       <div className="line tabs end">{Object.entries(tabs).map(([key,title])=>{
         const count=all.filter(r=>r.state===key).length
-        return !count&&tab!==key&&['attention','sending'].includes(key)?null:
+        return !count&&tab!==key&&['attention','sending','superseded','dismissed'].includes(key)?null:
           <Pressable key={key} aria-pressed={tab===key} onClick={()=>navigate(key)}>{title} {count}</Pressable>
       })}</div>
-      {!!data.learning?.length && <Button onClick={()=>configure('learning')}>私訊自動核准</Button>}
+      {!!data.learning?.length && <Button onClick={()=>configure('learning')}>自動核准規則</Button>}
       <Button variant="icon" aria-label="直接送出設定"  title="直接送出設定" onClick={()=>configure(true)}><Settings2/></Button>
     </header>
     {settings==='learning' && <Learning data={data} read={read} close={()=>configure(false)}/>}
@@ -455,8 +483,8 @@ function Outbox(){
         <Queue rows={showRows} cur={item?.id} mode={mode} zone={zone} selectable={selectable} scope={JSON.stringify([tab,query,filter])}
           onSelect={choose} picked={picked} toggle={toggle}/>
       </aside>
-      {item ? <Detail key={item.id} item={item} zone={zone}
-        settings={()=>configure('learning')} rule={data.learning?.find(r=>r.projectId===item.projectId&&r.workspace===item.workspace)}
+      {item ? <Detail read={read} dirty={edits.has(item.id)} key={item.id} item={item} zone={zone}
+        settings={()=>configure('learning')} rule={data.learning?.find(r=>r.projectId===item.projectId&&r.workspace===(item.learningScope||item.workspace))}
         cancelAuto={r=>{warn('');review({action:'cancel',items:[r]})}} update={update} save={save} revert={revert} issue={item.issue} locked={busy} uploading={setUploads}/>
         : <div className="panel empty">{query||filter?'沒有符合的訊息':'目前沒有'+tabs[tab]+'的訊息'}</div>}
     </main>
@@ -467,7 +495,7 @@ function Outbox(){
       {n>0 && !domains.size && <small>{[n>agents?'直接送出 '+(n-agents)+' 則':'',agents?'Agent 代送 '+agents+' 則':''].filter(Boolean).join(' · ')}</small>}
       <div className="line actions end">
         {tab==='scheduled' && <Button disabled={!n||busy} onClick={()=>ask('cancel')}>取消排程</Button>}
-        <Button disabled={!n||busy||mixed||dirty||!!uploads} onClick={()=>ask('send')}><Send/>立即送出</Button>
+        <Button disabled={!n||busy||mixed||dirty||!!uploads} onClick={()=>ask('send')}><Send/>{selected.some(r=>r.actions?.length)?"核准並執行":"立即送出"}</Button>
         <Button variant="primary" disabled={!n||busy||mixed||dirty||!!uploads} onClick={()=>ask('schedule')}><CalendarClock/>{tab==='scheduled'?'變更排程':'明早 10:00 送出'}<ChevronDown/></Button>
       </div>
     </footer>}

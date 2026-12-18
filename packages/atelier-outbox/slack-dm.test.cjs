@@ -222,3 +222,13 @@ test('workspace routes manual and automatic DM deliveries directly, forbids mixe
   assert.equal(wakes.length,1)
   assert.match(wakes[0].content,/Never send a Slack DM/)
 })
+
+test('automatic DM checks earlier adjacent messages before sending',async()=>{
+  const f=fixture()
+  await f.connect(north)
+  f.change((method,data)=>{
+    if(method==='conversations.history' && data.messages[0].ts<stamp(1))data.messages[0].text='Payment approved?'
+  })
+  await assert.rejects(f.dispatch(north,{automatic:true,eligible:true}))
+  assert.equal(f.writes.length,0)
+})

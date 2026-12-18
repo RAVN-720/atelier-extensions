@@ -171,3 +171,36 @@ test('same display names cannot hide different workspaces or reuse a credential 
   await waitFor(()=>calls.length)
   assert.deepEqual(calls,[{projectId:'west',service:'Slack',workspace:'west.slack.com',token:'second'}])
 })
+
+test('review a bound plan, remove a follow-up and confirm only what remains', async t=>{
+  const dom=new JSDOM('<div id="root"></div>',{runScripts:'outside-only',pretendToBeVisual:true})
+  const w=dom.window
+  t.after(()=>w.close())
+  w.HTMLDialogElement.prototype.showModal=function(){this.open=true}
+  const $=sel=>w.document.querySelector(sel)
+  const button=text=>[...w.document.querySelectorAll('button')].find(b=>b.textContent===text)
+  const plan={projectId:'p',project:'Sample',taskId:'t',task:'Inbox',id:'1',revision:1,service:'Google Slides',
+    recipient:'Example',title:'Plan',state:'pending',body:'Thank you',attachments:[],mode:'agent',
+    actions:[{title:'First',body:'Remove example'},{title:'Second',body:'Keep example'}]}
+  w.atelierView={
+    onState(cb){cb({active:true});return ()=>{}},
+    async call(path,input){
+      if(path==='atelier-outbox.list')return structuredClone({items:[plan],timeZone:'Asia/Taipei'})
+      if(path==='atelier-outbox.save'){
+        plan.revision++
+        plan.actions=input.actions
+        return structuredClone(plan)
+      }
+      assert.fail('Unexpected procedure')
+    }
+  }
+  w.eval(readFileSync(__dirname+'/dist/view.js','utf8'))
+  ;(await waitFor(()=>button('移除操作'))).click()
+  await waitFor(()=>plan.actions.length===1)
+  await waitFor(()=>$('[aria-label="修改意見"]'))
+  $('.row input').click()
+  ;(await waitFor(()=>{const b=button('核准並執行');return b&&!b.disabled&&b})).click()
+  const dialog=await waitFor(()=>$('dialog'))
+  assert.match(dialog.textContent,/Keep example/)
+  assert.doesNotMatch(dialog.textContent,/Remove example/)
+})

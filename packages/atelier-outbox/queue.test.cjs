@@ -154,3 +154,78 @@ test('a changed thread may be reported as blocked without claiming delivery', as
   assert.equal(blocked.receipt,'')
   assert.equal(blocked.reason,'New reply in thread')
 })
+
+const event = (n,slides=false) => {
+  const key = slides ? 'slides:user:file:comment:'+n : 'slack:TEX:UEX:CEX:1700000000.'+String(n).padStart(6,'0')
+  const target = slides ? 'https://docs.google.com/presentation/d/file/edit?disco=comment' :
+    'https://notes.slack.com/archives/CEX/p'+key.split(':').at(-1).replace('.','')
+  const intakeProposal={key,target,packageId:slides?'atelier-slides-sync':'atelier-slack-triage'}
+  return [{...origin,intakeProposal},{...draft,key,target,service:slides?'Google Slides':'Slack',
+    context:'New example',risk:'low',category:'received',body:'收到，謝謝！'}]
+}
+
+test('bound plan supports feedback, selective action removal, revision checks and per-action proof',async t=>{
+  const {queue,attempts}=fixture(t,{intake:{current:()=>true}})
+  const [host,proposal]=event(1,true)
+  const actions=[{title:'File',body:'Create example issue'},{title:'Notify',body:'Notify example task'}]
+  const plan=queue.propose(host,{...proposal,actions})
+  assert.equal(plan.eligible,false)
+  assert.throws(()=>queue.propose(host,{...proposal,target:'other',actions}))
+  const feedback=queue.feedback({...plan,feedback:'Skip notification'})
+  const revised=queue.revise(origin,{...feedback,body:'Updated',actions})
+  assert.throws(()=>queue.revise(origin,{...feedback,body:'Other'}))
+  const final=queue.save({...revised,actions:[actions[0]],body:''})
+  assert.throws(()=>queue.decide({items:[plan],action:'send'}))
+  queue.decide({items:[final],action:'send'})
+  await queue.tick()
+  const item=queue.claim(origin,attempts[0])
+  assert.deepEqual(item.actions,[actions[0]])
+  assert.equal(item.sourceKey,proposal.key)
+  assert.throws(()=>queue.report(origin,{...attempts[0],receipt:'ok'}))
+  assert.equal(queue.report(origin,{...attempts[0],receipt:'verified',actionReceipts:['EX-1']}).state,'sent')
+})
+
+test('newer event invalidates pending, scheduled and unclaimed approvals',async t=>{
+  let active=true
+  const {queue,attempts}=fixture(t,{intake:{current:()=>active}})
+  const plans=[1,2,3].map(n=>queue.propose(...event(n)))
+  queue.decide({items:[plans[1]],action:'schedule',sendAt:1000})
+  queue.decide({items:[plans[2]],action:'send'})
+  await queue.tick()
+  active=false
+  assert.throws(()=>queue.decide({items:[plans[0]],action:'send'}))
+  assert.ok(queue.list().items.every(x=>x.state==='superseded'))
+  assert.throws(()=>queue.claim(origin,attempts[0]))
+})
+
+for (const slides of [true,false]) test('bound acknowledgments learn, expire and revoke by source '+slides,async t=>{
+  const {queue,advance,attempts}=fixture(t,{intake:{current:()=>true}})
+  advance(1700000000000)
+  const create=n=>queue.propose(...event(n,slides))
+  const first=create(1)
+  const scope={workspace:first.learningScope,projectId:origin.projectId}
+  assert.ok(scope.workspace)
+  queue.learning({...scope,enabled:true})
+  for(const item of [first,create(2),create(3)])queue.decide({action:'send',items:[item]})
+  assert.equal(create(4).automatic,true)
+  assert.equal(queue.propose(...event(5,!slides)).automatic,false)
+  advance(60000)
+  await queue.tick()
+  const item=attempts.find(x=>x.automatic)
+  assert.ok(queue.claim(origin,item).automatic)
+  const next=create(6)
+  queue.learning({...scope,enabled:false})
+  assert.equal(queue.status(origin,next).state,'pending')
+  assert.equal(queue.dismiss(queue.status(origin,next)).state,'dismissed')
+})
+
+test('legacy untracked DM receipts require review even with matching automatic text',t=>{
+  const {queue,advance}=fixture(t,{intake:{tracked:()=>false,current:()=>false}})
+  advance(1700000000000)
+  const key='slack-dm-'+'a'.repeat(64)
+  const target='https://notes.slack.com/archives/D123/p1700000000000000'
+  const item=queue.propose({...origin,intakeProposal:{key,target,packageId:'atelier-slack-triage'}},
+    {...draft,service:'Slack',key,target,category:'received',risk:'low',body:'Received, thanks!'},'connected')
+  assert.equal(item.eligible,false)
+  assert.equal(item.state,'pending')
+})
