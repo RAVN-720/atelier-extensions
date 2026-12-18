@@ -1,7 +1,7 @@
 {
   "name": "atelier-reflect",
   "displayName": "自動回顧",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "任務完成後，從回饋與修正整理可重用的建議。由你挑選要送到專案對話的項目。",
   "main": "./index.cjs",
   "engines": {

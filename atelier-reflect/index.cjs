@@ -66,6 +66,12 @@ function createReflectService(host) {
     const record = run(taskId)
     if (!completed(taskId)) return { taskId, state: 'none', items: [], revision: 'none' }
     if (!record) return { taskId, state: 'pending', items: [], revision: 'pending' }
+    // The host only sweeps recent completions. Older reviews interrupted by a
+    // restart also need an explicit retry, without a read starting model work.
+    if (record.state === 'running' && !running.has(taskId)) {
+      return { taskId, state: 'failed', items: [], revision: 'interrupted-' + record.revision,
+        error: '上次回顧中斷，請重新產生。' }
+    }
     const items = query('SELECT item FROM reflect_items WHERE task_id = ? ORDER BY rowid').all(taskId).map(row => JSON.parse(row.item))
     return { taskId, state: record.state, revision: record.revision, items,
       ...(record.conversation_id && { conversationId: record.conversation_id }), ...(record.error && { error: record.error }) }
@@ -83,8 +89,12 @@ function createReflectService(host) {
     if (!host.takeDaily()) return finish('deferred', '今天的回顧次數已用完，請明天再試。')
     let items
     try {
-      items = parse(await host.runModel({ prompt: input, timeoutMs: 90_000 }), bundle.signals)
+      items = parse(await host.runModel({ taskId, prompt: input, timeoutMs: 90_000 }), bundle.signals)
     } catch (error) {
+      if (error?.code === 'model_unavailable') {
+        host.returnDaily()
+        return finish('deferred', '請確認執行主機在線，並在「設定 → 帳號」連接可用的模型帳號，再重新產生。')
+      }
       if (host.isBlocked(error)) {
         host.returnDaily()
         return finish('deferred', '模型目前沒有可用額度，請稍後再試。')
@@ -96,11 +106,21 @@ function createReflectService(host) {
       save(taskId, items.length ? 'ready' : 'empty')
     })
   }
+  // A manual request must fit the ordinary workspace transport deadline.
+  // The startup sweep still waits for each review before starting the next.
+  function manualResult(taskId, work) {
+    let timer
+    const runningView = new Promise(resolve => {
+      timer = setTimeout(resolve, 750)
+    }).then(() => get({ taskId }))
+    return Promise.race([work, runningView]).finally(() => clearTimeout(timer))
+  }
   function generate({ taskId, requestId }) {
     if (!completed(taskId)) reject('只能回顧已完成的任務。')
     const prior = requestId && request(taskId, requestId)
     if (prior && prior.action !== 'generate') reject('請求編號已使用。')
-    if (running.has(taskId)) return running.get(taskId)
+    const active = running.get(taskId)
+    if (active) return requestId ? manualResult(taskId, active) : active
     const state = run(taskId)?.state
     if (state && state !== 'running' && (prior || !requestId || !['failed','deferred'].includes(state))) return get({ taskId })
     db.transaction(() => {
@@ -111,7 +131,7 @@ function createReflectService(host) {
       change(taskId, () => save(taskId, 'failed', '回顧未完成，請重試。'))).finally(() => running.delete(taskId))
     running.set(taskId, work)
     host.changed(taskId)
-    return work
+    return requestId ? manualResult(taskId, work) : work
   }
   function unsent(taskId, itemId) {
     const item = get({ taskId }).items.find(row => row.id === itemId)
