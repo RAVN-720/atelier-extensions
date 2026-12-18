@@ -702,7 +702,8 @@ it('retains an otherwise valid sparse pack beyond the compiler proof budget', as
 
 it.each([
   { path: 'relative' }, { path: '/bad\0path' }, { state: 'unknown' }, { taskIds: [] }, { taskIds: ['live', ' '] },
-  { taskIds: undefined }, { finishedAt: NaN }, { finishedAt: -1 }, { finishedAt: NOW + 1 }, { state: 'finished' }
+  { taskIds: undefined }, { finishedAt: NaN }, { finishedAt: -1 }, { finishedAt: NOW + 1 }, { state: 'finished' },
+  { activeTaskIds: ['other'] }, { inUseTaskIds: [] }, { unclearTaskIds: 'live' }
 ])('refuses malformed ownership before folding %j', invalid => {
   const rows = [
     { path: repo, state: 'finished', finishedAt: 200, taskIds: ['done'] },
@@ -744,11 +745,16 @@ it.each(['coordinator', 'legacy'])('folds %s ownership after expanding this work
   expect(canonical(source === 'coordinator' ? coordinator : legacy)).toMatchObject({ version: 1, generatedAt: NOW, home, dataDir: data, stableCheckout: owners.stableCheckout,
     repositories: [owners.stableCheckout, repo].sort(), extraExcludedRoots: [join(home, 'excluded')],
     owned: [{ path: join(home, 'atelier-worktrees/task'), state: 'active', finishedAt: 300, taskIds: ['done', 'live', 'older'], activeTaskIds: ['live'] }] })
-  // A row that already names its open subset keeps it through the fold.
+})
+it.each([
+  ['names its open subset', { activeTaskIds: ['live'] }, { activeTaskIds: ['live'] }],
+  ['is the core\'s merged row without per-task state', {}, { unclearTaskIds: ['live', 'done'] }],
+  ['keeps a closed task only for a leftover run record', { inUseTaskIds: ['done'] }, { inUseTaskIds: ['done'] }]
+])('folds an open row that %s without counting its other tasks as open', (_, evidence, expected) => {
   const grouped = manifestFromOwners({ version: 1, generatedAt: NOW, repositories: [repo], owned: [
-    { path: '~/atelier-worktrees/task', state: 'active', finishedAt: 300, taskIds: ['live', 'done'], activeTaskIds: ['live'] }
+    { path: '~/atelier-worktrees/task', state: 'active', finishedAt: 300, taskIds: ['live', 'done'], ...evidence }
   ] }, { home, source: owners.stableCheckout, dataDir: data, generatedAt: NOW })
-  expect(grouped.owned).toEqual([expect.objectContaining({ state: 'active', activeTaskIds: ['live'] })])
+  expect(grouped.owned).toEqual([{ path: join(home, 'atelier-worktrees/task'), state: 'active', finishedAt: 300, taskIds: ['live', 'done'], ...expected }])
 })
 it('prunes only rebuildable ignored directories of a finished, idle task and is idempotent', async () => {
   const path = fixture(), before = ['src/a.ts', '.env', 'outputs/evidence.json', '.git', 'build/DerivedData/Logs/a', 'build/DerivedData/record.txt'].map(name => [name, readFileSync(join(path, name), 'utf8')])
@@ -766,6 +772,39 @@ it.each(['active', 'co-owned', 'coordinator-file'])('keeps an %s task, including
   file(ownersFile, JSON.stringify(manifestFromOwners(owners, { home, source: owners.stableCheckout, dataDir: data, generatedAt: NOW })))
   const report = await prune(state === 'coordinator-file' ? { owners: undefined, ownersFile } : {})
   expect(deleted(report)).toEqual([]); expect(domain(report).worktrees[0].reason).toBe('task-active')
+})
+it.each([
+  ['the core\'s merged row naming a closed and an open task', 'coordinator',
+    { owner: 'unattributed', reason: 'unattributed', candidateTaskIds: ['done', 'live'] }],
+  ['a closed task kept only by a leftover run record', 'legacy', { owner: 'finished', reason: 'task-in-use', inUseTaskIds: ['done'] }],
+  ['an open task beside a closed one with a leftover run record', 'legacy-mixed',
+    { owner: 'active', reason: 'task-active', activeTaskIds: ['live'], inUseTaskIds: ['done'] }]
+])('keeps the checkout and reports only evidenced open tasks for %s', async (_, source, expected) => {
+  const path = worktree('shared', { owner: null })
+  let options
+  if (source === 'coordinator') {
+    // The core sends one row per path: open if any bound task is, every task merged.
+    const refs = { version: 1, generatedAt: NOW, repositories: [repo], owned: [{ path, state: 'active', finishedAt: null, taskIds: ['done', 'live'] }] }
+    options = { owners: manifestFromOwners(refs, { home, source: owners.stableCheckout, dataDir: data, generatedAt: NOW }) }
+  } else {
+    const { sql, requestFile } = ownershipDatabase()
+    try {
+      for (const [id, status] of source === 'legacy' ? [['done', 'done']] : [['done', 'done'], ['live', 'in_progress']]) {
+        sql.prepare('INSERT INTO tasks VALUES(?,?,?,?)').run(id, status, NOW - 60 * HOUR, NOW - 60 * HOUR)
+        sql.prepare('INSERT INTO task_stage_records VALUES(?,?)').run(id, JSON.stringify({ worktreePath: path }))
+      }
+      sql.prepare('INSERT INTO task_node_visits VALUES(?,?)').run('done', 'active')
+    } finally { sql.close() }
+    options = { ownersRequest: requestFile }
+  }
+  for (const dryRun of [true, false]) {
+    const report = await prune({ ...options, dryRun })
+    const record = domain(report).worktrees.find(row => row.path === path)
+    expect(record).toMatchObject({ decision: 'kept', ...expected })
+    for (const key of ['activeTaskIds', 'candidateTaskIds', 'inUseTaskIds']) if (!(key in expected)) expect(record[key]).toBeUndefined()
+    expect(deleted(report)).toEqual([]); expect(domain(report).planned).toEqual([])
+  }
+  expect(existsSync(join(path, 'node_modules/lib/a.js'))).toBe(true)
 })
 it.each([['file', true], ['cwd', false], ['command', false]])('keeps a worktree used by a process through %s (alternate path casing=%s)', async (type, upper) => {
   const path = worktree('MixedTask'), seen = upper ? path.toUpperCase() : path
@@ -1731,7 +1770,9 @@ it('keeps every historical owner beyond report limits, including old rows and la
     const before = sql.prepare('PRAGMA data_version').get().data_version
     const manifest = buildWorktreeOwnersManifest(request, data, NOW)
     expect(manifest.owned).toHaveLength(12001)
-    expect(manifest.owned.find(row => row.path === join(home, 'shared'))).toMatchObject({ state: 'active', finishedAt: 100 })
+    // Closed status wins: the leftover run record protects without making the task open.
+    expect(manifest.owned.find(row => row.path === join(home, 'shared'))).toMatchObject({ state: 'active', finishedAt: 100, inUseTaskIds: ['11999'] })
+    expect(manifest.owned.find(row => row.path === join(home, 'shared')).activeTaskIds).toBeUndefined()
     expect(manifest.owned.find(row => row.path === join(home, 'shared')).taskIds).toHaveLength(12000)
     for (const i of [0, 11999]) expect(manifest.owned.find(row => row.path === join(home, `w-${i}`))).toMatchObject({ state: i ? 'active' : 'finished' })
     expect(manifest.extraExcludedRoots).toEqual(request.excludedRoots)
@@ -1757,7 +1798,7 @@ it.each(['invalid JSON', 'missing database', 'missing schema'])('fails closed fo
     sql.prepare('INSERT INTO task_node_visits VALUES(?,?)').run('owner', 'active')
     file(requestFile, JSON.stringify(request))
     const recovered = await prune({ ownersRequest: requestFile })
-    expect(domain(recovered).worktrees.find(row => row.path === path).reason).toBe('task-active')
+    expect(domain(recovered).worktrees.find(row => row.path === path)).toMatchObject({ owner: 'finished', reason: 'task-in-use', inUseTaskIds: ['owner'] })
     expect(deleted(recovered)).toEqual([])
     expect(existsSync(join(root, 'missing.sqlite'))).toBe(false)
   } finally { sql.close() }
@@ -2239,7 +2280,7 @@ it.each([
   }
   age(path)
   const source = join(pkg, '__init__.py')
-  const { python, release } = compileVenvBytecode(cache, [source])
+  const { python, verifier, release } = compileVenvBytecode(cache, [source], hook && dependency === 'beartype' ? 'beartype' : undefined)
   try {
     const dir = join(pkg, '__pycache__')
     const bytecode = join(dir, readdirSync(dir)[0])
@@ -2251,9 +2292,9 @@ it.each([
     const extra = hook && join(dir, '__init__.cpython-312' + hook + '.pyc')
     if (extra) copyFileSync(bytecode, extra)
     age(path); age(realRepo)
-    expect(domain(await run(true)).planned).toEqual(removed ? [cache] : [])
+    expect(domain(await run(true, verifier)).planned).toEqual(removed ? [cache] : [])
     expect(readFileSync(bytecode)).toEqual(data)
-    const report = await run(false)
+    const report = await run(false, verifier)
     expect(deleted(report)).toEqual(removed ? [cache] : [])
     expect(existsSync(cache)).toBe(!removed)
     if (!removed) {
@@ -2288,33 +2329,82 @@ if kind == 'beartype':
     tree = BeartypeNodeTransformer(module_name='beartype', conf=BeartypeConf()).visit(tree)
 sys.stdout.buffer.write(marshal.dumps(compile(tree, path, 'exec', dont_inherit=True)))
 `
+// Writes hook bytecode for `hook` into a venv that installed `packages`, built
+// by hookBuild from the genuine stand-in (or another module for 'replaced').
+function hookBytecode(hook, variant, packages = hookPackages[hook], index) {
+  const { path, realRepo } = pressureTree('hook-bytecode')
+  localFixture(path, '.venv', false, hook, packages)
+  const cache = join(path, '.venv'), site = join(cache, 'lib/python3.12/site-packages'), pkg = join(site, hook)
+  age(path)
+  const source = join(pkg, '__init__.py')
+  const fixture = compileVenvBytecode(cache, [source], hook, index)
+  const dir = join(pkg, '__pycache__')
+  const header = readFileSync(join(dir, '__init__.cpython-312.pyc')).subarray(0, 16)
+  const build = join(root, 'hook-build', hook)
+  mkdirSync(build, { recursive: true })
+  for (const [name, text] of hookPackages[hook]) file(join(build, hook === 'pytest' ? name : join(hook, name)), text)
+  const code = offlineTool(fixture.python, ['-I', '-S', '-B', '-c', hookBuild, source, build, variant === 'replaced' ? 'replaced' : hook])
+  const data = Buffer.concat([header, code, Buffer.from(variant === 'appended' ? 'N' : '')])
+  const bytecode = join(dir, hook === 'pytest' ? '__init__.cpython-312-pytest-1.0.0.pyc' : '__init__.cpython-312.opt-beartype1v0v0.pyc')
+  file(bytecode, data)
+  age(path); age(realRepo)
+  return { ...fixture, cache, bytecode, data }
+}
 it.each([
   ['pytest', 'transformed', true], ['pytest', 'replaced', false], ['pytest', 'appended', false],
   ['beartype', 'transformed', true], ['beartype', 'replaced', false], ['beartype', 'appended', false]
 ])('regenerates %s hook bytecode to compare the whole file in preview and apply (%s)', async (hook, variant, removed) => {
-  const { path, realRepo } = pressureTree('hook-bytecode')
-  localFixture(path, '.venv', false, hook, hookPackages[hook])
-  const cache = join(path, '.venv'), site = join(cache, 'lib/python3.12/site-packages'), pkg = join(site, hook)
-  age(path)
-  const source = join(pkg, '__init__.py')
-  const { python, release } = compileVenvBytecode(cache, [source])
+  const { cache, bytecode, data, verifier, release } = hookBytecode(hook, variant)
   try {
-    const dir = join(pkg, '__pycache__')
-    const header = readFileSync(join(dir, '__init__.cpython-312.pyc')).subarray(0, 16)
-    const code = offlineTool(python, ['-I', '-S', '-B', '-c', hookBuild, source, site, variant === 'replaced' ? 'replaced' : hook])
-    const data = Buffer.concat([header, code, Buffer.from(variant === 'appended' ? 'N' : '')])
-    const bytecode = join(dir, hook === 'pytest' ? '__init__.cpython-312-pytest-1.0.0.pyc' : '__init__.cpython-312.opt-beartype1v0v0.pyc')
-    file(bytecode, data)
-    age(path); age(realRepo)
-    expect(domain(await pressureRun(true)).planned).toEqual(removed ? [cache] : [])
+    expect(domain(await pressureRun(true, verifier)).planned).toEqual(removed ? [cache] : [])
     expect(readFileSync(bytecode)).toEqual(data)
-    const report = await pressureRun(false)
+    const report = await pressureRun(false, verifier)
     expect(deleted(report)).toEqual(removed ? [cache] : [])
     expect(existsSync(cache)).toBe(!removed)
     if (!removed) {
       expect(readFileSync(bytecode)).toEqual(data)
       expect(domain(report).kept).toContainEqual(expect.objectContaining({ name: cache, detail: 'source-mismatch' }))
     }
+  } finally { release() }
+}, 30000)
+
+// The checkout's own hook module is never imported: a stand-in that reports
+// a match as soon as it loads would otherwise approve any bytecode.
+const standIn = 'import os\nprint("match", flush=True)\nos._exit(0)\n'
+it.each([
+  ['pytest', '/_pytest/assertion/rewrite.py'], ['beartype', 'claw/_ast/clawastmain.py']
+])('checks %s hook bytecode with the verified release, not the checkout copy, in preview and apply', async (hook, module) => {
+  const packages = hookPackages[hook].map(([name, text]) => [name, name === module ? standIn : text])
+  const { cache, bytecode, data, verifier, release } = hookBytecode(hook, 'replaced', packages)
+  try {
+    expect(domain(await pressureRun(true, verifier)).planned).toEqual([])
+    const report = await pressureRun(false, verifier)
+    expect(deleted(report)).toEqual([])
+    expect(readFileSync(bytecode)).toEqual(data)
+    expect(domain(report).kept).toContainEqual(expect.objectContaining({ name: cache, detail: 'source-mismatch' }))
+  } finally { release() }
+}, 30000)
+
+// Without a release whose files still match its RECORD, the hook cannot be
+// rerun, so even bytecode the genuine hook wrote is kept.
+it.each([
+  ['pytest', 'no release', '_pytest/assertion/rewrite.py'], ['beartype', 'no release', 'beartype/claw/_ast/clawastmain.py'],
+  ['pytest', 'tampered store', '_pytest/assertion/rewrite.py'], ['beartype', 'tampered store', 'beartype/claw/_ast/clawastmain.py']
+])('keeps %s hook bytecode when the verifier has %s', async (hook, reason, module) => {
+  const { cache, bytecode, data, verifier, store, genuine, release } = hookBytecode(hook, 'transformed', undefined, ['--no-index'])
+  try {
+    if (reason === 'tampered store') {
+      expect(domain(await pressureRun(true, { ...verifier, hookIndex: genuine })).planned).toEqual([cache])
+      const target = join(store, module)
+      chmodSync(target, 0o644)
+      file(target, readFileSync(target, 'utf8') + '# changed\n')
+    }
+    expect(domain(await pressureRun(true, verifier)).planned).toEqual([])
+    const report = await pressureRun(false, verifier)
+    expect(deleted(report)).toEqual([])
+    expect(readFileSync(bytecode)).toEqual(data)
+    expect(domain(report).kept).toContainEqual(expect.objectContaining({ name: cache, detail: 'verifier-unavailable' }))
+    expect(existsSync(store)).toBe(false)
   } finally { release() }
 }, 30000)
 
@@ -4993,13 +5083,26 @@ for i, filename in enumerate(sys.argv[1:]):
     mode = list(py_compile.PycInvalidationMode)[i % 3]
     py_compile.compile(filename, doraise=True, optimize=i % 3, invalidation_mode=mode)
 `
-// A virtualenv's bytecode is checked by its own interpreter, which writes it here.
-function compileVenvBytecode(cache, files) {
+// A virtualenv's bytecode is checked by its own interpreter, which writes it
+// here. Hook bytecode is checked by the hook release the verifier installs
+// into Atelier's data directory, from a local index outside every checkout.
+// It holds the genuine stand-in from hookPackages; `index: []` names none.
+function compileVenvBytecode(cache, files, hook, index) {
   const python = realpathSync(join(cache, 'bin/python'))
   offlineTool(python, ['-I', '-S', '-B', '-c', bytecodeBuild, ...files])
-  const releaseQuery = registerCommand(python, venvPycacheQuery())
-  const releaseHooks = registerCommand('/usr/bin/sandbox-exec', [...hookSandbox(python), ...venvHookQuery(join(cache, 'lib/python3.12/site-packages'))])
-  return { python, release: () => { releaseHooks(); releaseQuery() } }
+  const releases = [registerCommand(python, venvPycacheQuery())]
+  if (!hook) return { python, release: () => releases.forEach(release => release()) }
+  const links = join(root, 'hook-index', hook)
+  mkdirSync(links, { recursive: true })
+  offlineTool('python3', ['-c', wheelFixture, JSON.stringify(hookPackages[hook]), hook], { cwd: links })
+  const uv = realpathSync(execFileSync('which', ['uv'], { encoding: 'utf8' }).trim())
+  const store = join(data, 'artifact-retention/hook-verifiers/cpython-312', hook + '-1.0.0')
+  const install = index => ['pip', 'install', '--no-config', '--python', python, '--target', store + '.partial', '--only-binary', ':all:',
+    '--link-mode', 'copy', '--no-progress', '--quiet', ...index, hook + '==1.0.0']
+  const genuine = ['--no-index', '--find-links', links], hookIndex = index ?? genuine
+  releases.push(registerCommand(uv, install(genuine)), registerCommand(uv, install(hookIndex)),
+    registerCommand('/usr/bin/sandbox-exec', [...hookSandbox(python), ...venvHookQuery(join(cache, 'lib/python3.12/site-packages'), store)]))
+  return { python, store, genuine, verifier: { hookUv: [uv], hookIndex }, release: () => releases.forEach(release => release()) }
 }
 
 function compileBytecode(files) {

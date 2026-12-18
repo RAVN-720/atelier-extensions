@@ -320,3 +320,33 @@ export function writeRetentionReport(data, report, { latestName = 'latest.json',
 const gb = bytes => bytes === null ? 'unknown' : `${((bytes || 0) / 1024 ** 3).toFixed(2)} GB`
 export function summaryLine(report) { return `freed ${gb(report.freedBytes)}; available ${gb(report.availableBefore)} → ${gb(report.availableAfter)}${report.disabled ? '; disabled' : ''}${report.error ? `; error: ${report.error}` : ''}${Object.entries(report.domains || {}).filter(([, result]) => result.reason).map(([domain, result]) => `; ${result.status === 'failed' ? 'failed' : 'skipped'} ${domain}: ${result.reason}`).join('')}` }
 
+// RECORD has three CSV fields. A quoted file name can include commas and escaped
+// quotes. Reject ambiguous rows, including multiline names.
+export function wheelRow(line) {
+  const fields = []
+  let offset = 0
+  for (let i = 0; i < 3; i++) {
+    const quoted = line[offset] === '"'
+    let field = ''
+    if (quoted) {
+      offset++
+      for (;;) {
+        const end = line.indexOf('"', offset)
+        if (end < 0) return []
+        field += line.slice(offset, end)
+        offset = end + 1
+        if (line[offset] !== '"') break
+        field += '"'
+        offset++
+      }
+    } else {
+      const end = line.indexOf(',', offset)
+      field = line.slice(offset, end === -1 ? line.length : end)
+      if (field.includes('"')) return []
+      offset += field.length
+    }
+    if (i < 2 ? line[offset++] !== ',' : offset !== line.length) return []
+    fields.push(field)
+  }
+  return fields
+}
