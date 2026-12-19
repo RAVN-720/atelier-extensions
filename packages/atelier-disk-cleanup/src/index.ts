@@ -48,7 +48,7 @@ const gb = (bytes: number) => (bytes / 1e9).toFixed(1)
 const time = (at: number) => new Date(at).toLocaleString('zh-TW', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false })
 const titleFor = (sample: DiskSample) => `磁碟清理：使用率 ${Math.round(sample.usedPercent)}%`
 const reading = (s: DiskSample) => `最新量測：${time(s.at)} 使用率 ${Math.round(s.usedPercent)}%，可用 ${gb(s.availableBytes)} GB。`
-function notesFor(s: DiskSample, pruned?: ArtifactPruneSummary | null): string {
+function notesFor(s: DiskSample, line: number | undefined, pruned?: ArtifactPruneSummary | null): string {
   const skippedExtensions = [['artifact-retention', '建置產物清理'], ['worktree-caches', '工作目錄快取清理'], ['agent-outputs', '代理輸出封存']]
     .filter(([key]) => pruned?.skipped[key] === 'extension-unavailable').map(([, label]) => label)
   let retention = ''
@@ -56,7 +56,7 @@ function notesFor(s: DiskSample, pruned?: ArtifactPruneSummary | null): string {
   else if (pruned) retention = skippedExtensions.length
     ? `本輪自動保留作業回報釋出 ${gb(pruned.freedBytes)} GB。${skippedExtensions.join('、')}擴充未啟用，已略過。`
     : `Atelier 已先自動清理舊的 daemon 發布版本、TestFlight 建置、CI 工作目錄，已結束任務工作目錄裡可重建的依賴與快取，已結束、閒置且已完整推送的整個工作目錄${pruned.failures?.['agent-outputs'] ? '' : '，以及已結束且超過 14 天的代理輸出檔（先封存到 B2）'}，釋出 ${gb(pruned.freedBytes)} GB。`
-  return `Atelier 偵測到這台主機的資料磁碟使用率達 ${Math.round(s.usedPercent)}%（門檻 90%）${s.simulated ? '（模擬量測，用於驗證）' : ''}。
+  return `Atelier 偵測到這台主機的資料磁碟使用率達 ${Math.round(s.usedPercent)}%（${line == null ? '門檻 90%' : `可用空間低於警戒線 ${gb(line)} GB`}）${s.simulated ? '（模擬量測，用於驗證）' : ''}。
 量測時間 ${time(s.at)}：Atelier 資料夾所在磁碟（${s.path}）總容量 ${gb(s.totalBytes)} GB，可用 ${gb(s.availableBytes)} GB。
 
 請依 ${SKILL_PATH} 處理：先手動執行既有的 task-cache-recycler，看它的報告；仍不足再做有範圍的診斷，只清確認可重建、而且沒有在使用的資料。
@@ -96,16 +96,16 @@ function noticeText(r: Pick<Run, 'outcome' | 'used_percent' | 'available_bytes' 
     return { title: '磁碟清理在等可用帳號', message: `清理對話正在等待可用額度，等 ${wait?.accounts.join('、') || '帳號'} 有額度後會自動繼續${wait?.resumeAt != null ? `（約 ${time(wait.resumeAt)}）` : ''}。` }
   }
   return r.outcome === 'cap' ? { title: '磁碟清理已達今日上限', message: `24 小時內已開 4 次清理任務，使用率仍 ${Math.round(r.used_percent)}%。暫停自動清理，請查看最近一次的清理結果。` }
-    : { title: '磁碟清理沒有釋出空間', message: `使用率 ${Math.round(r.used_percent)}%，剩 ${gb(r.available_bytes)} GB。上次清理找不到可安全刪除的資料，暫不再自動開清理任務；冷卻 6 小時後，使用率降回 90% 以下再升高、或再升高 3 個百分點時會再試。` }
+    : { title: '磁碟清理沒有釋出空間', message: `使用率 ${Math.round(r.used_percent)}%，剩 ${gb(r.available_bytes)} GB。上次清理找不到可安全刪除的資料，暫不再自動開清理任務；冷卻 6 小時後，磁碟回到清理門檻以下再升高、或使用率再升高 3 個百分點時會再試。` }
 }
-function measured(run: Run, sample: DiskSample) {
+function measured(run: Run, sample: DiskSample, below: boolean) {
   const base = run.baseline_available_bytes ?? run.available_bytes, freed = sample.availableBytes - base
   const outcome: DiskCleanupOutcome = freed >= meaningfulFreedBytes(sample.totalBytes) ? 'freed'
-    : sample.usedPercent < DISK_CLEANUP_THRESHOLD_PERCENT ? 'below_threshold' : 'nothing_freed'
+    : below ? 'below_threshold' : 'nothing_freed'
   const summary = outcome === 'freed'
     ? `清理完成：可用空間 ${gb(base)} GB → ${gb(sample.availableBytes)} GB（釋出 ${gb(freed)} GB），使用率 ${Math.round(100 - base / run.total_bytes * 100)}% → ${Math.round(sample.usedPercent)}%。`
     : outcome === 'below_threshold'
-      ? `清理結束：使用率 ${Math.round(run.used_percent)}% → ${Math.round(sample.usedPercent)}%，已低於 90% 門檻（可用 ${gb(run.available_bytes)} GB → ${gb(sample.availableBytes)} GB）。清理對話開始後的變化 ${freed >= 0 ? '+' : ''}${gb(freed)} GB。`
+      ? `清理結束：使用率 ${Math.round(run.used_percent)}% → ${Math.round(sample.usedPercent)}%，已回到清理門檻以下（可用 ${gb(run.available_bytes)} GB → ${gb(sample.availableBytes)} GB）。清理對話開始後的變化 ${freed >= 0 ? '+' : ''}${gb(freed)} GB。`
       : `清理結束，但沒有釋出明顯空間（${freed >= 0 ? '+' : ''}${gb(freed)} GB）。使用率 ${Math.round(sample.usedPercent)}%。`
   return { freed, outcome, summary }
 }
@@ -156,6 +156,12 @@ function pressureThrottle(host: DiskCleanupHost, deps: DiskCleanupDeps) {
 /** The host provides its existing task operations and current SQLite connection. */
 export function createDiskCleanupService(host: DiskCleanupHost) {
   const sql = host.db
+  // Hosts without the warning line keep the original 90% usage threshold.
+  const taskLine = (sample: DiskSample) => host.taskFreeBytes?.(sample.totalBytes)
+  const belowTaskLine = (sample: DiskSample) => {
+    const line = taskLine(sample)
+    return line == null ? sample.usedPercent < DISK_CLEANUP_THRESHOLD_PERCENT : sample.availableBytes >= line
+  }
   const state = () => sql().prepare('SELECT * FROM disk_cleanup_state WHERE id=1').get() as State
   const latestTask = () => sql().prepare("SELECT rowid,* FROM disk_cleanup_runs WHERE kind='task' ORDER BY rowid DESC LIMIT 1").get() as Run | undefined
   async function pruneBeforeCleanup(
@@ -206,8 +212,8 @@ export function createDiskCleanupService(host: DiskCleanupHost) {
     }
   }
   function recordSample(sample: DiskSample): void {
-    sql().prepare(`UPDATE disk_cleanup_state SET last_sample_at=?,last_path=?,last_total_bytes=?,last_available_bytes=?,last_used_percent=?,last_simulated=?,last_below_at=CASE WHEN ?<90 THEN ? ELSE last_below_at END WHERE id=1`)
-      .run(sample.at, sample.path, sample.totalBytes, sample.availableBytes, sample.usedPercent, Number(!!sample.simulated), sample.usedPercent, sample.at)
+    sql().prepare(`UPDATE disk_cleanup_state SET last_sample_at=?,last_path=?,last_total_bytes=?,last_available_bytes=?,last_used_percent=?,last_simulated=?,last_below_at=CASE WHEN ?=1 THEN ? ELSE last_below_at END WHERE id=1`)
+      .run(sample.at, sample.path, sample.totalBytes, sample.availableBytes, sample.usedPercent, Number(!!sample.simulated), Number(belowTaskLine(sample)), sample.at)
   }
   const defaults: DiskCleanupDeps = {
     statfs: statfsSync, path: host.dataPath, now: Date.now, createTask: host.createTask, prune: () => host.pruneWorktrees(),
@@ -248,7 +254,7 @@ export function createDiskCleanupService(host: DiskCleanupHost) {
   }
   function finish(run: Run, sample: DiskSample, outcome: DiskCleanupOutcome): void {
     sql().prepare(`UPDATE disk_cleanup_runs SET status='closed',outcome=?,finished_at=?,final_available_bytes=?,final_used_percent=?,freed_bytes=? WHERE id=? AND status='open'`)
-      .run(outcome, sample.at, sample.availableBytes, sample.usedPercent, measured(run, sample).freed, run.id)
+      .run(outcome, sample.at, sample.availableBytes, sample.usedPercent, measured(run, sample, belowTaskLine(sample)).freed, run.id)
   }
   function insertRun(kind: 'task' | 'notice', taskId: string | null, sample: DiskSample, outcome: DiskCleanupOutcome | null): Run {
     const id = randomUUID()
@@ -387,7 +393,7 @@ export function createDiskCleanupService(host: DiskCleanupHost) {
               })
               && !sql().prepare("SELECT 1 FROM agent_interactions WHERE (task_id=? OR scope_id=?) AND status='pending'").get(task.id, task.id)
             if (task.status === 'done' || settled) {
-              const result = measured(open, sample)
+              const result = measured(open, sample, belowTaskLine(sample))
               try { if (task.status !== 'done') deps.close(task.id, result.summary) }
               catch (error) { deps.log('close failed', error instanceof Error ? error.message : String(error)); return getDiskCleanupStatus() }
               sql().transaction(() => finish(open, sample, result.outcome))()
@@ -431,7 +437,7 @@ export function createDiskCleanupService(host: DiskCleanupHost) {
             }
           }
         }
-        if (sample.usedPercent < DISK_CLEANUP_THRESHOLD_PERCENT) return getDiskCleanupStatus()
+        if (belowTaskLine(sample)) return getDiskCleanupStatus()
         // An immediate transaction serializes the decision and insertion across connections.
         let created: Run | undefined, notice: Run | undefined
         try { sql().transaction(() => {
@@ -462,7 +468,7 @@ export function createDiskCleanupService(host: DiskCleanupHost) {
             if (last && !sql().prepare("SELECT 1 FROM disk_cleanup_runs WHERE kind='notice' AND outcome='cap' AND rowid>?").get(last.rowid)) notice = insertRun('notice', last.task_id, sample, 'cap')
             return
           }
-          const taskId = deps.createTask({ title: titleFor(sample), notes: notesFor(sample, pruned) })
+          const taskId = deps.createTask({ title: titleFor(sample), notes: notesFor(sample, taskLine(sample), pruned) })
           created = insertRun('task', taskId, sample, null)
         }).immediate() } catch (error) {
           if ((error as { code?: string }).code !== 'SQLITE_CONSTRAINT_UNIQUE' || !(error instanceof Error)

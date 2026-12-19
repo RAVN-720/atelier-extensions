@@ -9,9 +9,16 @@ import { initDb, getDb } from '@atelier-main/db'
 import { tasks } from '@atelier-main/db/schema'
 import { taskChatDispatch } from '@atelier-main/task-chat'
 import { pendingTaskPriorities } from '@atelier-main/task-start'
-import { diskCleanupHost, hostAgentDiskCleanupHost, syncHostDiskCleanup } from '@atelier-main/disk-cleanup'
+import { diskCleanupHost as coreHost, hostAgentDiskCleanupHost as coreHostAgent, syncHostDiskCleanup } from '@atelier-main/disk-cleanup'
 import { createDiskCleanupService, sampleDisk, DISK_POLL_MS, COOLDOWN_MS, SETTLE_GRACE_MS, PRUNE_INTERVAL_MS, SKILL_PATH, type ArtifactPruneSummary, type DiskCleanupDeps, type DiskCleanupHost } from '../src'
 import { migrateDiskCleanup } from '../src/migration'
+
+// Pin the original lines (retention below max(30 GiB, 15%), task at 90% usage) so these cases
+// do not move with the core's thresholds; the two-line case below sets both lines itself.
+const legacyLines = (host: DiskCleanupHost): DiskCleanupHost => ({ ...host, taskFreeBytes: undefined,
+  pressureFreeBytes: total => Math.max(30 * 1024 ** 3, 0.15 * total) })
+const diskCleanupHost = legacyLines(coreHost)
+const hostAgentDiskCleanupHost = legacyLines(coreHostAgent)
 
 const { createMonitor: createDiskCleanupMonitor, status: getDiskCleanupStatus, saveSettings: saveDiskCleanupSettings,
   attention: diskCleanupAttention } = createDiskCleanupService(diskCleanupHost)
@@ -292,6 +299,25 @@ it('persists the new reading and opens no cleanup task when pruning takes usage 
   expect(sql().prepare('SELECT id FROM tasks').all()).toEqual([])
 })
 const completed = { freedBytes: 0, deleted: 0, skipped: {} }
+it('starts retention at the earlier line and opens a task only under the warning line after retention', async () => {
+  tick = createDiskCleanupService({ ...diskCleanupHost, pressureFreeBytes: () => 250e9, taskFreeBytes: () => 150e9 }).createMonitor(deps())
+  prune.mockResolvedValue(completed)
+  used = 70; await tick()
+  expect(prune).not.toHaveBeenCalled()
+  now += PRUNE_INTERVAL_MS; used = 80; await tick()
+  expect(prune).toHaveBeenCalledTimes(1)
+  expect(status().records).toEqual([])
+  expect(sql().prepare('SELECT last_below_at FROM disk_cleanup_state WHERE id=1').get()).toEqual({ last_below_at: now })
+  now += PRUNE_INTERVAL_MS; used = 88
+  prune.mockImplementationOnce(async () => { used = 84; return { ...completed, freedBytes: 40e9 } })
+  await tick()
+  expect(prune).toHaveBeenCalledTimes(2)
+  expect(taskRuns()).toEqual([])
+  now += PRUNE_INTERVAL_MS; used = 88; await tick()
+  expect(prune).toHaveBeenCalledTimes(3)
+  expect(taskRuns()).toHaveLength(1)
+  expect(task().notes).toContain('可用空間低於警戒線 150.0 GB')
+})
 it.each([
   { host: 'current', free: 100e9, calls: 0, tasks: 0 },
   { host: 'current', free: 69e9, calls: 0, tasks: 0 },

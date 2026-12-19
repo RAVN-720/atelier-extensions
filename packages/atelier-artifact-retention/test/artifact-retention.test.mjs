@@ -9,7 +9,7 @@ import { DOMAINS,removeEntry,pruneArtifacts,scanProcesses } from '../artifact-re
 const DAY = 86400000, NOW = 2_000_000_000_000
 const formats = ['source.noindex', 'source']
 const podPairStatus = ' M apps/mobile/ios/App/Podfile\n M apps/mobile/ios/App/Podfile.lock\n'
-let root, data, repo, deps, ages
+let root, data, repo, deps, ages, newest
 const sha = n => n.toString(16).padStart(40, '0')
 const releaseName = n => `${sha(n)}-00000000-0000-0000-0000-${n.toString(16).padStart(12, '0')}`
 const buildName = n => `${n}-${sha(n).slice(-12)}`
@@ -85,6 +85,8 @@ beforeEach(() => {
   for (const domain of DOMAINS) mkdirSync(join(data, domain), { recursive: true })
   mkdirSync(join(repo, 'out/daemon'), { recursive: true }); mkdirSync(join(repo, '.git/worktrees'), { recursive: true })
   deps = { now: () => NOW, age: path => ages.get(path) ?? 10 * DAY, scan: vi.fn(async () => ({ commands: [], openPaths: [] })), health: vi.fn(), acquireOwner: vi.fn(async () => ({})), releaseOwner: vi.fn(), gitCommonDir: vi.fn(() => join(repo, '.git')), statfs: vi.fn(() => ({ bavail: 1000, bsize: 4096 })), worktreeStatus: vi.fn(async () => ''), log: vi.fn() }
+  // The two newest builds and CI workdirs are always kept; these make every fixture entry an older candidate.
+  newest = [...[9001, 9002].map(n => build(n, undefined, { age: 3600000 })), ...[9001, 9002].map(n => ci(n, 3600000))]
 })
 afterEach(() => rmSync(root, { recursive: true, force: true }))
 
@@ -155,20 +157,24 @@ it.each(['', podPairStatus])('plans the exact TestFlight keep set and preserves 
   const dry = await prune(['testflight'], { dryRun: true })
   const report = await prune(['testflight'])
   expect(dry.domains.testflight.planned.sort()).toEqual(deleted(report, 'testflight'))
-  expect(kept(report, 'testflight')).toEqual([...uploaded.slice(3), ...nonFinal.filter(entry => entry.keep), ...protectedRoots, ...unknownFailures, failedRecent, malformed, recent].map(e => e.name).sort())
-  expect(deleted(report, 'testflight')).toEqual([...uploaded.slice(0, 3), ...nonFinal.filter(entry => !entry.keep), expired].map(e => e.name).sort())
+  // Only the newest two, unfinished uploads (including unknown steps and records) and live use keep a build.
+  const guarded = guard => protectedRoots.find(entry => entry.guard === guard)
+  expect(kept(report, 'testflight')).toEqual([...newest.slice(0, 2), ...nonFinal.filter(entry => entry.keep), ...['process', 'handle', 'modified'].map(guarded), ...unknownFailures, malformed].map(e => e.name).sort())
+  expect(deleted(report, 'testflight')).toEqual([...uploaded, ...nonFinal.filter(entry => !entry.keep), guarded('dirty'), guarded('latest'), expired, failedRecent, recent].map(e => e.name).sort())
+  expect(keptReasons(report, 'testflight', guarded('modified').name)).toEqual(['upload-not-final'])
+  for (const entry of newest.slice(0, 2)) expect(keptReasons(report, 'testflight', entry.name)).toEqual(['newest'])
   for (const entry of unknownFailures) expect(existsSync(join(entry.source, '.git'))).toBe(true)
   for (const [name, value] of files) expect(readFileSync(join(data, 'testflight', name), 'utf8')).toBe(value)
   const again = await prune(['testflight'])
   expect(deleted(again, 'testflight')).toEqual([])
 })
 
-it('keeps unfinished, process-used, open-handle and young CI dirs and deletes only an old finished dir', async () => {
+it('keeps the newest two, unfinished, process-used and open-handle CI dirs and deletes the rest', async () => {
   const expired = ci(1), unfinished = ci(2), process = ci(3), opened = ci(4), young = ci(5, DAY)
   const b = build(1, { status: 'running', workdir: unfinished.path }); latest(b, { status: 'running', workdir: unfinished.path })
   deps.scan.mockResolvedValue({ commands: [`42 node ${process.path}/scripts/testflight.mjs`], openPaths: [join(opened.path, 'payload')] })
   const report = await prune(['testflight-ci'])
-  expect(deleted(report, 'testflight-ci')).toEqual([expired.name]); expect(kept(report, 'testflight-ci')).toEqual([unfinished, process, opened, young].map(e => e.name).sort())
+  expect(deleted(report, 'testflight-ci')).toEqual([expired, young].map(e => e.name).sort()); expect(kept(report, 'testflight-ci')).toEqual([unfinished, process, opened, ...newest.slice(2)].map(e => e.name).sort())
 })
 
 it.each(['scan', 'health', 'owner', 'lock', 'regular-link'])('fails closed for unavailable safety evidence, keeping skipped-domain metadata: %s', async failure => {
@@ -278,13 +284,13 @@ it('aborts before deleting a newly live release if the live link changes during 
   expect(report.domains['daemon-releases'].reason).toBe('live-changed'); expect(existsSync(historical[1].bundle)).toBe(true)
 })
 
-it.each(formats.flatMap(format => [' M src/main/x.ts\n', '?? notes.txt\n', 'M  apps/mobile/ios/App/Podfile\n', null].map(status => [format, status])))('keeps a generated-only %s when pre-delete status changes to %s', async (format, status) => {
+it.each(formats.flatMap(format => [' M src/main/x.ts\n', '?? notes.txt\n', null].map(status => [format, status])))('deletes an old %s build without consulting its worktree status (%s)', async (format, status) => {
   const entry = candidate('testflight', format)
-  deps.worktreeStatus.mockResolvedValueOnce(podPairStatus).mockResolvedValue(status === null ? null : podPairStatus + status)
+  deps.worktreeStatus.mockResolvedValue(status)
   const report = await prune(['testflight'])
-  expect(existsSync(entry.path)).toBe(true)
-  expect(deleted(report, 'testflight')).not.toContain(entry.name)
-  expect(keptReasons(report, 'testflight', entry.name)).toContain(status === null ? 'worktree-status-unknown' : 'worktree-dirty')
+  expect(deleted(report, 'testflight')).toContain(entry.name)
+  expect(existsSync(entry.path)).toBe(false); expect(existsSync(entry.meta)).toBe(false)
+  expect(deps.worktreeStatus).not.toHaveBeenCalled()
 })
 
 it('two concurrent runs preserve updater ownership and never double-count CI deletion', async () => {
@@ -305,10 +311,11 @@ it('two concurrent runs preserve updater ownership and never double-count CI del
 it.each([
   'missing',
   'malformed'
-])('preserves TestFlight roots when latest.json is %s', async scenario => {
-  for (let i = 1; i <= 8; i++) build(i)
+])('plans TestFlight roots without reading latest.json when it is %s', async scenario => {
+  const builds = Array.from({ length: 8 }, (_, i) => build(i + 1))
   if (scenario !== 'missing') writeFileSync(join(data, 'testflight/latest.json'), ({ null: 'null', array: '[]', malformed: '{bad' })[scenario])
-  const report = await prune(['testflight']); expect(report.domains.testflight.reason).toBe('latest-unknown'); expect(report.domains.testflight.deleted).toEqual([])
+  const report = await prune(['testflight']); expect(report.domains.testflight.status).toBe('pruned'); expect(deleted(report, 'testflight')).toEqual(builds.map(e => e.name).sort())
+  expect(existsSync(join(data, 'testflight/latest.json'))).toBe(scenario !== 'missing')
 })
 
 it.each([
@@ -332,7 +339,7 @@ it('retains its own still-running CI checkout after upload and does not mutate i
   const own = ci(1), expired = ci(2), uploaded = build(1); latest(uploaded)
   const observed = { commands: [], openPaths: [] }; deps.scan.mockResolvedValue(observed)
   const report = await prune(['testflight-ci'], {}, { selfPaths: () => ({ commands: [`node ${own.path}/scripts/testflight.mjs`], openPaths: [join(own.path, 'source')] }) })
-  expect(kept(report, 'testflight-ci')).toEqual([own.name]); expect(deleted(report, 'testflight-ci')).toEqual([expired.name]); expect(observed).toEqual({ commands: [], openPaths: [] })
+  expect(kept(report, 'testflight-ci')).toEqual([own, ...newest.slice(2)].map(e => e.name).sort()); expect(deleted(report, 'testflight-ci')).toEqual([expired.name]); expect(observed).toEqual({ commands: [], openPaths: [] })
 })
 
 it('keeps the dependency owner of a release first opened after planning', async () => {
@@ -519,8 +526,10 @@ it.each(formats)('protects conflicting or unverifiable %s worktrees while still 
   const dry = await prune(['testflight'], { dryRun: true })
   const real = await prune(['testflight'])
   expect(dry.domains.testflight.planned.sort()).toEqual(deleted(real, 'testflight'))
-  expect(deleted(real, 'testflight')).toEqual([builds.empty.name, builds.absent.name].sort())
-  for (const key of rows.slice(0, -2)) expect(existsSync(builds[key].path)).toBe(true)
+  // Worktree status is not consulted: an untracked file or a failing status query no longer keeps a build.
+  const deletable = ['query', 'untracked', 'empty', 'absent']
+  expect(deleted(real, 'testflight')).toEqual([...deletable.map(key => builds[key]), ...last].map(e => e.name).sort())
+  for (const key of rows.filter(key => !deletable.includes(key))) expect(existsSync(builds[key].path)).toBe(true)
   expect(readFileSync(join(builds.both.path, other, 'edits'), 'utf8')).toBe('keep')
   expect(readFileSync(join(external, 'code'), 'utf8')).toBe('safe')
 })
@@ -580,7 +589,7 @@ it.each(formats.flatMap(format => ['directory', 'pointer', 'second', 'locked', '
   if (change === 'directory') expect(readFileSync(join(entry.source, 'edits'), 'utf8')).toBe('keep')
 })
 
-it.each(formats)('retries only its own partial %s deletion before removing its Git registration', async format => {
+it.each(formats)('finishes its own partial %s deletion on the next run before removing its Git registration', async format => {
   const entry = trackedCandidate(format)
   const tracked = ['a file', 'b file', 'c file'].map(name => join(entry.source, name))
   let removed, remaining
@@ -600,18 +609,6 @@ it.each(formats)('retries only its own partial %s deletion before removing its G
   expect(existsSync(join(entry.path, 'release.json'))).toBe(true)
   old(entry.path)
   old(entry.meta)
-  const original = readFileSync(remaining)
-  for (const change of ['edit', 'delete']) {
-    if (change === 'edit') writeFileSync(remaining, 'human')
-    else unlinkSync(remaining)
-    old(entry.path)
-    expect(deleted(await prune(['testflight']), 'testflight')).toEqual([])
-    expect(existsSync(entry.meta)).toBe(true)
-    if (change === 'edit') expect(readFileSync(remaining, 'utf8')).toBe('human')
-    else expect(existsSync(remaining)).toBe(false)
-  }
-  writeFileSync(remaining, original)
-  old(entry.path)
   expect((await prune(['testflight'], { dryRun: true })).domains.testflight.planned).toEqual([entry.name])
   const again = await prune(['testflight'])
   expect(deleted(again, 'testflight')).toEqual([entry.name])
@@ -620,8 +617,7 @@ it.each(formats)('retries only its own partial %s deletion before removing its G
 })
 
 it('sweeps only exact, unambiguous TestFlight orphan registrations', async () => {
-  const active = build(20)
-  latest(active)
+  const active = newest[0]
   const base = join(data, 'testflight', buildName(10))
   const valid = formats.map(name => admin(name, join(base, name, '.git') + '\n'))
   const invalid = [

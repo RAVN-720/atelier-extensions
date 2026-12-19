@@ -1,6 +1,6 @@
 {
   "name": "atelier-disk-cleanup",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "displayName": "Automatic Disk Cleanup",
   "description": "Disk-pressure sampling and cleanup task lifecycle for Atelier",
   "private": true,
