@@ -1,5 +1,9 @@
 # Atelier 工作目錄快取回收
 
+## 1.13.2 Pressure target follows the cleanup start line
+
+Pressure cleanup now frees toward the host's cleanup start line instead of the yellow disk warning. The target is the `targetFreeBytes` the host passes to `run()` (sent to the child as `--target-free-bytes`); without it the extension uses `max(45 GiB, 25% of capacity)`, the same start line as `atelier-disk-cleanup` 1.4. Reports record it as `thresholdBytes`. Whole-checkout removal under pressure still requires at most 10% free.
+
 ## 1.13.1 磁碟不足時會回收什麼
 
 **每批最多八項。磁碟仍不足時，掃描器會繼續檢查下一批本機快取。** 優先檢查根目錄的 `.venv` 和 `node_modules`，讓大量零散的 Python 快取不會占滿第一批。整個工作目錄和 webpack 編譯目錄仍限首批。掃描器在達標、候選用盡、超時或無法確認主機安全時停止。
@@ -58,7 +62,7 @@ The report gives the reason in `retire`.
 
 **Off switch.** Create `artifact-retention/worktree-retire.disabled` to stop task-end and budget removal. Cache rules keep running.
 
-## 1.12.1 磁碟不足時會回收什麼
+## 1.12.1 磁碟不足時會回收什麼（1.13.2 已改為 45 GiB 或 25%）
 
 **主機可用量低於 30 GiB 或總容量的 15% 時，三種自動掃描都會檢查可重建的快取。** 以兩者較高者為準。例如 460 GiB 的磁碟剩 57.6 GiB 就會檢查，達 69 GiB 即停止。每輪依資料目錄所在磁碟的實際位元組計算。一般回收已解除壓力、容量不可靠或跨磁碟時，會停止提前回收。
 

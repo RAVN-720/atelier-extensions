@@ -321,6 +321,7 @@ export function createWorktreeCacheService(host: WorktreeCacheHost, script: stri
       const completion = options.source === 'completed'
       const pending = live = runChild(process.versions.electron ? 'node' : process.execPath, [script, '--json', '--data', host.dataPath(), ownersArgument, requestFile,
         '--parent-pid', String(process.pid), '--deadline', String(started + WORKTREE_CHILD_TIMEOUT_MS - 60_000), '--source', options.source,
+        ...(Number.isSafeInteger(options.targetFreeBytes) && options.targetFreeBytes! > 0 ? ['--target-free-bytes', String(options.targetFreeBytes)] : []),
         ...(options.dryRun ? ['--dry-run'] : []), ...(early && manifest ? ['--pressure-check'] : []),
         ...(completion && manifest ? ['--completion-refresh-v2'] : [])], {
         env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, timeout: WORKTREE_CHILD_TIMEOUT_MS, maxBuffer: 64 * 1024 ** 2
@@ -398,7 +399,7 @@ export function createWorktreeCacheService(host: WorktreeCacheHost, script: stri
       await inFlight.promise
     }
     if (closing) return null
-    const current = { source, dryRun, promise: prune({ source, dryRun }, early) }
+    const current = { source, dryRun, promise: prune({ source, dryRun, targetFreeBytes: options.targetFreeBytes }, early) }
     inFlight = current
     try { return await current.promise }
     finally { if (inFlight === current) inFlight = null }

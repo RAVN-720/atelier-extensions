@@ -17,7 +17,12 @@ export interface WorktreeCacheHost {
   writePrivateJson(path: string, value: unknown): void
 }
 
-export type WorktreePruneOptions = { source: 'daily' | 'disk-check' | 'host' | 'completed'; dryRun?: boolean }
+export type WorktreePruneOptions = {
+  source: 'daily' | 'disk-check' | 'host' | 'completed'
+  dryRun?: boolean
+  /** Free bytes pressure cleanup frees toward (the host's cleanup start line). Default max(45 GiB, 25% of capacity). */
+  targetFreeBytes?: number
+}
 
 export interface WorktreeOwnersRefs {
   version: 1

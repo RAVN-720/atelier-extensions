@@ -1219,6 +1219,8 @@ it.each([
   ['--completion-refresh-v2', '--owners-file', 'x', '--pressure-check', '--source', 'completed'],
   ['--completion-refresh-v2', '--owners-request', 'x', '--json', '--pressure-check', '--source', 'completed'],
   ['--owners-file', 'x', '--source', 'unknown'],
+  ['--owners-file', 'x', '--target-free-bytes', '0'],
+  ['--owners-file', 'x', '--target-free-bytes', '1.5'],
   ['--owners-file', 'x', '--owners-file', 'y']
 ])('refuses a CLI run without one explicit owners manifest or with malformed arguments %j', (...args) => {
   const bin = join(root, 'atelier-worktree-caches')
@@ -2648,7 +2650,7 @@ it.each([['restart', 8], ['changed root', 8], ['beyond the former group cap', 64
 
 it.each([
   [12 * HOUR - 1, 10, 0, 0], [12 * HOUR, 10, 1, 1], [13 * HOUR, 0, 1, 1],
-  [13 * HOUR, 11, 1, 1], [13 * HOUR, 15, 0, 0], [DAY, 10, 1, 0], [DAY - 1, 9, 1, 1]
+  [13 * HOUR, 11, 1, 1], [13 * HOUR, 24, 1, 1], [13 * HOUR, 25, 0, 0], [DAY, 10, 1, 0], [DAY - 1, 9, 1, 1]
 ])('uses the correct pass after %i ms with %i percent available', async (elapsed, free, count, early) => {
   const [cache] = rankedTrees()
   owners.owned[0].finishedAt = NOW - elapsed
@@ -2661,8 +2663,8 @@ it.each([
 })
 
 it.each([
-  [460 * GiB, Math.round(57.6 * GiB), 69 * GiB],
-  ...[[460 * GiB, 69 * GiB], [100 * GiB, 30 * GiB], [200 * GiB, 30 * GiB], [200 * GiB + 1, 30 * GiB + 1]]
+  [460 * GiB, Math.round(69 * GiB), 115 * GiB],
+  ...[[460 * GiB, 115 * GiB], [100 * GiB, 45 * GiB], [180 * GiB, 45 * GiB], [200 * GiB, 50 * GiB], [200 * GiB + 1, 50 * GiB + 1]]
     .flatMap(([total, threshold]) => [-1, 0, 1].map(delta => [total, threshold + delta, threshold]))
 ])('enforces the host disk threshold for %i total and %i available bytes', async (total, free, threshold) => {
   const [cache] = rankedTrees()
@@ -2676,6 +2678,19 @@ it.each([
   for (const name of ['history.jsonl', 'worktree-caches-latest.json']) {
     expect(JSON.parse(readFileSync(join(data, 'artifact-retention', name), 'utf8'))).toMatchObject(evidence)
   }
+})
+
+it.each([
+  [400 * GiB, 120 * GiB - 1, 120 * GiB, true], [400 * GiB, 120 * GiB, 120 * GiB, false], [400 * GiB, 99 * GiB, 60 * GiB, false]
+])('frees toward the start line the host passes (%i total, %i available, target %i)', async (total, free, target, deletes) => {
+  const [cache] = rankedTrees()
+  const report = await runReal({ dryRun: false, targetFreeBytes: target }, {
+    statfs: () => ({ bsize: 1n, blocks: BigInt(total), bavail: BigInt(free) }),
+    refreshOwners: async () => ({ ...structuredClone(owners), generatedAt: NOW })
+  })
+  expect(existsSync(cache)).toBe(!deletes)
+  expect(report).toMatchObject({ thresholdBytes: target })
+  if (!deletes) expect(domain(report).pressure.reason).toBe('below-threshold')
 })
 
 it.each([
@@ -2729,8 +2744,8 @@ it('ranks larger local caches first and equal sizes by path, spends a failed slo
   expect(dry.scan.queued).toBe(9)
   expect(domain(dry).pressure).toMatchObject({ considered: 9, planned: 8, deferred: 0, deleted: 0, allocatedBytes: 0 })
   expect(domain(dry).planned).toEqual(caches.slice(0, 8))
-  const apply = await pressureRun(false, { statfs: () => volume(existsSync(caches[0]) ? 10 : 15) })
-  expect(domain(apply).pressure).toMatchObject({ reason: 'relief', considered: 2, planned: 1, deleted: 1, deferred: 7, deltaBytes: 5 * percentBytes, allocatedBytes: apply.freedBytes })
+  const apply = await pressureRun(false, { statfs: () => volume(existsSync(caches[0]) ? 10 : 25) })
+  expect(domain(apply).pressure).toMatchObject({ reason: 'relief', considered: 2, planned: 1, deleted: 1, deferred: 7, deltaBytes: 15 * percentBytes, allocatedBytes: apply.freedBytes })
   expect(deleted(apply)).toEqual([caches[0]])
   expect(caches.slice(1).every(path => existsSync(path))).toBe(true)
 }, 30000)
@@ -2742,7 +2757,7 @@ it.each(['reopened', 'task changed', 'completion', 'new exclusions', 'future', '
   let now = NOW, refreshed = false
   const report = await pressureRun(false, {
     now: () => now,
-    statfs: () => volume(refreshed && kind === 'lost pressure' ? 15 : 10),
+    statfs: () => volume(refreshed && kind === 'lost pressure' ? 25 : 10),
     scan: async () => {
       if (refreshed && kind === 'scan failed') throw new Error('unavailable')
       if (refreshed && kind === 'expired scan') now += 60_000
@@ -3180,8 +3195,8 @@ it.each(['pressure opt out', 'ordinary relief', 'pressure onset', 'failed refres
   const report = await pressureRun(false, { refreshOwners, statfs: (_, options) => {
     if (kind === 'unknown sweep end' && !options?.bigint && !existsSync(early)) throw new Error('lost volume')
     if (kind === 'unknown final volume' && !existsSync(early) && options?.bigint) throw new Error('lost volume')
-    if (kind === 'pressure onset') return volume(existsSync(normal) ? 15 : 14)
-    return volume(kind === 'ordinary relief' && !existsSync(normal) ? 15 : 10)
+    if (kind === 'pressure onset') return volume(existsSync(normal) ? 25 : 24)
+    return volume(kind === 'ordinary relief' && !existsSync(normal) ? 25 : 10)
   } })
   const failed = ['failed refresh', 'unknown final volume', 'unknown sweep end'].includes(kind)
   expect(refreshOwners).toHaveBeenCalledTimes(failed || kind === 'pressure onset' ? 1 : 0)
@@ -3952,7 +3967,7 @@ it.each(['relief', 'above checkout limit', 'Git failure', 'lost response', 'reop
   let busy
   const report = await pressureRun(false, {
     now: () => start,
-    statfs: () => volume(existsSync(path) ? 10 : kind === 'relief' ? 15 : kind === 'above checkout limit' ? 11 : 10),
+    statfs: () => volume(existsSync(path) ? 10 : kind === 'relief' ? 25 : kind === 'above checkout limit' ? 11 : 10),
     refreshOwners: async () => {
       if (kind === 'concurrent') busy = await pressureRun(true)
       const next = { ...structuredClone(owners), generatedAt: start }
@@ -4036,7 +4051,7 @@ it('isolates one real discovery failure among 63 mixed registrations', async con
   expect(domain(blocked).pressure).toMatchObject({ reason: 'ordinary-incomplete', deleted: 0 })
   expect(existsSync(cache)).toBe(true)
   // With no pressure, verified ordinary cleanup stays isolated from the unrelated discovery error.
-  const healthy = { git, statfs: () => volume(15) }
+  const healthy = { git, statfs: () => volume(25) }
   const preview = await pressureRun(true, healthy)
   const errors = domain(preview).discoveryErrors.map(row => row.name)
   const count = paths => errors.filter(name => paths.includes(name)).length
@@ -4798,7 +4813,7 @@ it.each(['declared', 'idle 25 hours', 'cache only', 'inferred', 'bytecode queue'
     const source = snapshot(join(path, 'src'))
     expect(domain(await pressureRun(true)).planned).toEqual([cache])
     expect(existsSync(cache)).toBe(true)
-    const report = await pressureRun(false, bytecode.length ? { statfs: () => volume(existsSync(cache) ? 10 : 15) } : {})
+    const report = await pressureRun(false, bytecode.length ? { statfs: () => volume(existsSync(cache) ? 10 : 25) } : {})
     if (bytecode.length) {
       expect(report.scan.queued).toBe(10)
       expect(domain(report).pressure).toMatchObject({ considered: 1, reason: 'relief' })

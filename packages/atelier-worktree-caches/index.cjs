@@ -467,6 +467,7 @@ function createWorktreeCacheService(host, script, profile = () => ({})) {
         String(started + WORKTREE_CHILD_TIMEOUT_MS - 6e4),
         "--source",
         options.source,
+        ...Number.isSafeInteger(options.targetFreeBytes) && options.targetFreeBytes > 0 ? ["--target-free-bytes", String(options.targetFreeBytes)] : [],
         ...options.dryRun ? ["--dry-run"] : [],
         ...early && manifest ? ["--pressure-check"] : [],
         ...completion && manifest ? ["--completion-refresh-v2"] : []
@@ -558,7 +559,7 @@ function createWorktreeCacheService(host, script, profile = () => ({})) {
       await inFlight.promise;
     }
     if (closing) return null;
-    const current = { source, dryRun, promise: prune({ source, dryRun }, early) };
+    const current = { source, dryRun, promise: prune({ source, dryRun, targetFreeBytes: options.targetFreeBytes }, early) };
     inFlight = current;
     try {
       return await current.promise;
