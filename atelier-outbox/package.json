@@ -1,7 +1,7 @@
 {
   "name": "atelier-outbox",
   "displayName": "待發送匣",
-  "version": "2.3.0",
+  "version": "2.4.0",
   "description": "按專案與任務審核草稿。Slack 私訊使用原工作區帳號送出。",
   "main": "./index.cjs",
   "engines": {
@@ -12,7 +12,8 @@
   "contributes": {
     "features": [
       "github-outbox",
-      "asana-outbox"
+      "asana-outbox",
+      "slack-outbox"
     ],
     "background": true,
     "commands": [

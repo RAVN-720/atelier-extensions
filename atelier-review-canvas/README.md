@@ -160,3 +160,26 @@ Canvas wheel navigation uses explicit modifiers instead of guessing the device f
 - A second pointer cancels drawing or page swiping without posting a comment. A later single-pointer
   gesture works normally; tall phone pictures still pan vertically and pages still swipe horizontally.
 - Board navigation and the host media viewer keep their existing controls.
+
+## 1.8.0
+
+Telling the agent about a blocks page, as in the workflow prompt editor (core `docs/page-blocks.md`, Comments and Text edits).
+
+- A click on a sentence or a selection of words opens a popover over them (`feedback-ui.tsx`): 告訴 agent posts a
+  comment anchored to those words in their field (`taskPage.comment`, now in the view's procedures; anchor
+  `{ pageId: 'blocks', blockId: <field path>, shape: { kind: 'text', quote, prefix, suffix } }`, a selection across
+  fields keeps to the first). A click beside the words of a block comments on the block; 留言 in the page bar lists
+  every open comment and takes one on the whole page.
+- Open comments mark their words (CSS highlights `bk-comment`, placed again after every change, `comment-anchors.ts`);
+  a comment on a block shows its count at the block's corner. A thread shows who said what, whether it reached the
+  conversation (再送一次 with the same request id), a reply box and 已解決 (`canvas.removeThread`). A comment whose
+  words are gone says 原文已改.
+- 編輯 in the popover edits that field in place (`fields.tsx`, every field of core `TEXT_FIELDS`): a contenteditable
+  drawn from the field's Markdown with the renderer's own elements and read back per block, so untouched blocks keep
+  their source exactly (`text-edit.ts`). Typing is saved `SAVE_AFTER_MS` after it rests and when the field closes
+  (`taskPage.edit` op `{ kind: 'text', path, before, after }`), never during an input method's composition. A field
+  changed meanwhile keeps the person's words and offers 用我的 / 用新的. Text edits reach the agent only through
+  交給 agent in the page bar (`taskPage.sendEdits` without `blockId`; local saves, else `handover.text.pending`).
+- Checklist words are a text field: the box alone ticks.
+- Selection and 告訴 agent work at phone width; editing in place is checked on desktop only.
+- `view/preview/shoot.mjs <out> feedback` photographs the popover, an open thread and a field being edited.

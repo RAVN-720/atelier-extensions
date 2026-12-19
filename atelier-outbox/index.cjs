@@ -132,8 +132,130 @@ async function asana(input) {
   throw new Error('Incomplete Asana comment search')
 }
 
+// Slack channel URL, or a message permalink whose thread the post joins.
+const slackTarget = /^https:\/\/([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)\.slack\.com\/archives\/([CG][A-Z0-9]{8,32})(?:\/p([1-9]\d{15})(?:\?thread_ts=([1-9]\d{9}\.\d{6})&cid=\2)?)?$/
+const stamp = /^\d{10}\.\d{6}$/
+const scheduledId = /^Q[A-Z0-9]{6,32}$/
+
+// Slack stores &, < and > as entities and wraps bare links and addresses it detects.
+function normalize(text) {
+  if (typeof text !== 'string') return undefined
+  return text
+    .replace(/<((?:https?|mailto):[^|>\s]+)(?:\|([^>]*))?>/g, (all, url, label) =>
+      label === undefined || label === url || label === url.replace(/^mailto:/, '') ? label ?? url : all)
+    .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&').trim()
+}
+
+async function slack(input) {
+  const { draft, request, mode, externalId, since } = input
+  check(['send', 'read', 'find'].includes(mode) && draft.action === 'slack.post' && typeof draft.body === 'string' && draft.body.trim())
+  if (mode === 'read') check(typeof externalId === 'string' && (stamp.test(externalId) || scheduledId.test(externalId)))
+  if (mode !== 'send') check(Number.isFinite(Date.parse(since)))
+  const match = slackTarget.exec(draft.target)
+  check(match && match[1] !== 'app')
+  const [, team, channel, permalink, parent] = match
+  const origin = 'https://' + team + '.slack.com'
+  const message = permalink && permalink.slice(0, 10) + '.' + permalink.slice(10)
+  check(!parent || parent <= message)
+  const thread = parent ?? message
+  let postAt
+  if (draft.sendAt !== undefined) {
+    check(typeof draft.sendAt === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:\d{2})$/.test(draft.sendAt))
+    postAt = Math.floor(Date.parse(draft.sendAt) / 1000)
+    check(Number.isSafeInteger(postAt))
+  }
+  // The token must belong to the target's workspace.
+  const me = await request('/auth.test')
+  check(me.ok === true && me.url === origin + '/' && /^[UW][A-Z0-9]+$/.test(me.user_id))
+  const link = ts => origin + '/archives/' + channel + '/p' + ts.replace('.', '') + (thread ? '?thread_ts=' + thread + '&cid=' + channel : '')
+  const same = item => normalize(item.text) === normalize(draft.body)
+  const mine = item => item.user === me.user_id || (!!me.bot_id && item.bot_id === me.bot_id)
+  const placed = item => thread ? item.thread_ts === thread && item.ts !== thread : !item.thread_ts || item.thread_ts === item.ts
+  const posted = item => stamp.test(item.ts) && mine(item) && placed(item) && same(item)
+
+  if (mode === 'send') {
+    const body = { channel, text: draft.body, ...(postAt === undefined ? {} : { post_at: postAt }), ...(thread ? { thread_ts: thread } : {}) }
+    if (postAt === undefined) {
+      const sent = await request('/chat.postMessage', 'POST', body)
+      check(sent.ok === true && sent.channel === channel && stamp.test(sent.ts))
+      return { id: sent.ts, url: link(sent.ts) }
+    }
+    const sent = await request('/chat.scheduleMessage', 'POST', body)
+    check(sent.ok === true && sent.channel === channel && scheduledId.test(sent.scheduled_message_id))
+    return { id: sent.scheduled_message_id, url: draft.target }
+  }
+
+  // Slack lists only the schedules this token created.
+  async function schedules() {
+    const items = []
+    let cursor = ''
+    for (let page = 1; page <= 20; page++) {
+      const result = await request('/chat.scheduledMessages.list?channel=' + channel + '&limit=100' + cursor)
+      check(result.ok === true && Array.isArray(result.scheduled_messages))
+      items.push(...result.scheduled_messages.filter(item => item.channel_id === channel))
+      const next = result.response_metadata?.next_cursor
+      if (!next) return items
+      cursor = '&cursor=' + encodeURIComponent(next)
+    }
+    throw new Error('Incomplete Slack schedule search')
+  }
+  async function messages(oldest, latest) {
+    const path = (thread ? '/conversations.replies?channel=' + channel + '&ts=' + thread : '/conversations.history?channel=' + channel) +
+      '&oldest=' + oldest + (latest ? '&latest=' + latest : '') + '&inclusive=true&limit=200'
+    const items = []
+    let cursor = ''
+    for (let page = 1; page <= 20; page++) {
+      const result = await request(path + cursor)
+      check(result.ok === true && Array.isArray(result.messages))
+      items.push(...result.messages)
+      const next = result.response_metadata?.next_cursor
+      if (!result.has_more || !next) return items.sort((a, b) => Number(a.ts) - Number(b.ts))
+      cursor = '&cursor=' + encodeURIComponent(next)
+    }
+    throw new Error('Incomplete Slack message search')
+  }
+  const seconds = value => Math.floor(value) + '.000000'
+  const now = Date.now() / 1000
+  const attempt = Math.floor(Date.parse(since) / 1000)
+  // A schedule Slack has posted or someone removed: look for the post around its time.
+  async function afterSchedule(fallback) {
+    const found = (await messages(seconds(postAt - 5), seconds(postAt + 900))).find(posted)
+    if (found) return { id: found.ts, url: link(found.ts), match: true }
+    if (now > postAt + 900) return fallback
+    throw new Error('Slack has not shown the scheduled post yet')
+  }
+
+  if (mode === 'read') {
+    if (stamp.test(externalId)) {
+      const item = (await messages(externalId, externalId)).find(item => item.ts === externalId)
+      check(item && mine(item) && placed(item))
+      return { id: externalId, url: link(externalId), match: same(item) }
+    }
+    check(postAt !== undefined)
+    const item = (await schedules()).find(item => item.id === externalId)
+    if (item) return { id: externalId, url: draft.target, match: item.post_at === postAt && same(item) }
+    const missing = { id: externalId, url: draft.target, match: false }
+    if (now < postAt) {
+      // Allow the schedule list a moment to show a new entry before calling it removed.
+      if (now - attempt > 120) return missing
+      throw new Error('Slack has not listed the schedule yet')
+    }
+    return afterSchedule(missing)
+  }
+
+  if (postAt !== undefined) {
+    const item = (await schedules()).find(item => item.post_at === postAt && item.date_created >= attempt - 1 && same(item))
+    if (item) return { id: item.id, url: draft.target, match: true }
+    if (now < postAt) return null
+    return afterSchedule(null)
+  }
+  const found = (await messages(seconds(attempt - 1))).find(posted)
+  return found ? { id: found.ts, url: link(found.ts), match: true } : null
+}
+
 exports.activate = context => {
   context.features.register('github-outbox', { contractVersion: 1, execute: github })
   context.features.register('asana-outbox', { contractVersion: 1, execute: asana })
+  context.features.register('slack-outbox', { contractVersion: 1, execute: slack })
   if (context.workspace) require('./workspace.cjs').activateWorkspace(context, { github, asana })
 }
