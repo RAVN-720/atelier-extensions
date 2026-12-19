@@ -147,7 +147,7 @@ function evidenceFields(evidence) {
 function validEvidence(owner) {
   return EVIDENCE.every((key) => owner[key] === void 0 || owner.state === "active" && Array.isArray(owner[key]) && owner[key].length > 0 && owner[key].every((id) => typeof id === "string" && owner.taskIds.includes(id)));
 }
-function foldOwners(owners, { home, source, dataDir, excludedRoots, generatedAt }) {
+function foldOwners(owners, { home, source, dataDir, excludedRoots, maxIdleWorktrees, generatedAt }) {
   const stableCheckout = normalized(source, home);
   if (!stableCheckout) throw new Error("Stable checkout unavailable");
   if (!(0, import_node_path.isAbsolute)(home)) throw new Error("Absolute ownership paths required");
@@ -183,6 +183,7 @@ function foldOwners(owners, { home, source, dataDir, excludedRoots, generatedAt 
     repositories,
     ...normalizeRuns(owners, home),
     ...extraExcludedRoots.length ? { extraExcludedRoots } : {},
+    ...Number.isSafeInteger(maxIdleWorktrees) && maxIdleWorktrees >= 0 && maxIdleWorktrees <= 1e3 ? { maxIdleWorktrees } : {},
     owned: [...owned.values()].map(({ evidence, ...owner }) => ({
       ...owner,
       taskIds: [...owner.taskIds],
@@ -198,7 +199,7 @@ function normalized2(value, home) {
   const expanded = value.startsWith("~/") ? (0, import_node_path2.join)(home, value.slice(2)) : value;
   return (0, import_node_path2.isAbsolute)(expanded) ? (0, import_node_path2.resolve)(expanded) : null;
 }
-var validDomain = (domain) => !!domain && Array.isArray(domain.deleted) && Array.isArray(domain.planned) && ["pruned", "skipped"].includes(domain.status) && [[domain.deletedCount, domain.deleted], [domain.plannedCount, domain.planned]].every(([count2, paths]) => count2 === void 0 || Number.isSafeInteger(count2) && count2 >= paths.length);
+var validDomain = (domain) => !!domain && Array.isArray(domain.deleted) && Array.isArray(domain.planned) && ["pruned", "checked", "skipped"].includes(domain.status) && [[domain.deletedCount, domain.deleted], [domain.plannedCount, domain.planned]].every(([count2, paths]) => count2 === void 0 || Number.isSafeInteger(count2) && count2 >= paths.length);
 var exclusions = /* @__PURE__ */ new Set(["stale-gitdir", "stale-registration", "missing-repository", "main-checkout", "protected-group"]);
 var blockers = /* @__PURE__ */ new Set([
   "boundary-changed",
@@ -269,7 +270,7 @@ function runEvidence(report, home, started, dryRun, relaySucceeded) {
       digests.push((0, import_node_crypto.createHash)("sha256").update(name, "utf8").digest("hex").slice(0, 16));
     }
   }
-  const exact = (part) => part?.status === "pruned" && !part.reason && part.deletedCount === part.deleted.length && part.plannedCount === part.planned.length && part.failedCount === 0 && Array.isArray(part.failed) && part.failed.length === 0;
+  const exact = (part) => (part?.status === "pruned" || part?.status === "checked") && !part.reason && part.deletedCount === part.deleted.length && part.plannedCount === part.planned.length && part.failedCount === 0 && Array.isArray(part.failed) && part.failed.length === 0;
   const complete = relaySucceeded && at && report.dryRun === dryRun && !report.disabled && cacheOnly !== void 0 && pairs !== void 0 && (cacheOnly || pairs === 0) && exact(domain) && exact(removal) && domain.deferred === 0 && pressure?.failed === 0 && logReasons.has(pressure.reason) && pressure.reason !== "disabled" && (pressure.deferred === 0 || ["below-threshold", "relief", "ordinary-incomplete"].includes(pressure.reason)) && report.scan && Object.keys(report.scan.blockers).every((code) => code === "discovery") && Array.isArray(discoveryErrors) && total === discoveryErrors.length && total === digests.length && report.incomplete === total > 0;
   return `at=${at ?? "-"} dryRun=${dryRun} cacheOnly=${cacheOnly ?? "-"} matchedCasePairs=${pairs ?? "-"} plannedCaches=${domain.plannedCount ?? "-"} plannedWorktrees=${removal?.plannedCount ?? "-"} discoveryErrors=${total ?? "-"} errorDigests=${digests.join(",") || "-"} evidence=${complete ? "complete" : "incomplete"}`;
 }
@@ -354,8 +355,8 @@ function relay(child, initial, started, read, completion) {
     return !failed && requested === sent && !pending.startsWith("ATELIER_REFRESH_OWNERS_");
   };
 }
-function validPressure(p, domain, freedBytes, dryRun, early) {
-  if (!p || !["off", ...early ? [dryRun ? "preview" : "apply"] : []].includes(p.mode) || typeof p.reason !== "string" || !/^[a-z0-9-]{1,80}$/.test(p.reason) || ![p.considered, p.planned, p.deleted, p.failed, p.deferred, p.allocatedBytes].every(count) || p.considered > 8 || p.planned > p.considered || p.deleted > p.planned || p.failed + p.deleted > p.considered || p.deleted > (domain.deletedCount ?? domain.deleted.length) || p.allocatedBytes > freedBytes || p.mode === "off" && (p.considered !== 0 || p.deferred !== 0 || !["disabled", "caller-excluded"].includes(p.reason)) || p.mode !== "apply" && (p.deleted !== 0 || p.allocatedBytes !== 0) || dryRun && p.planned > (domain.plannedCount ?? domain.planned.length)) return false;
+function validPressure(p, domain, freedBytes, dryRun, early, queued = 0) {
+  if (!p || !["off", ...early ? [dryRun ? "preview" : "apply"] : []].includes(p.mode) || typeof p.reason !== "string" || !/^[a-z0-9-]{1,80}$/.test(p.reason) || ![p.considered, p.planned, p.deleted, p.failed, p.deferred, p.allocatedBytes].every(count) || p.considered > queued || p.planned > p.considered || p.deleted > p.planned || p.failed + p.deleted > p.considered || p.deleted > (domain.deletedCount ?? domain.deleted.length) || p.allocatedBytes > freedBytes || p.mode === "off" && (p.considered !== 0 || p.deferred !== 0 || !["disabled", "caller-excluded"].includes(p.reason)) || p.mode !== "apply" && (p.deleted !== 0 || p.allocatedBytes !== 0) || dryRun && p.planned > (domain.plannedCount ?? domain.planned.length)) return false;
   const { availableBefore, availableAfter, deltaBytes } = p;
   if (availableBefore !== null && !count(availableBefore) || availableAfter !== null && !count(availableAfter)) return false;
   return availableBefore === null || availableAfter === null ? deltaBytes === null : Number.isSafeInteger(deltaBytes) && deltaBytes === availableAfter - availableBefore;
@@ -383,6 +384,7 @@ function createWorktreeCacheService(host, script, profile = () => ({})) {
       source: host.sourceRepository(),
       dataDir: host.dataPath(),
       excludedRoots: profile().excludedRoots,
+      maxIdleWorktrees: profile().maxIdleWorktrees,
       generatedAt: owners.generatedAt
     });
     return fresh(manifest, Date.now()) ? manifest : null;
@@ -421,7 +423,8 @@ function createWorktreeCacheService(host, script, profile = () => ({})) {
           database: (0, import_node_path2.resolve)(database),
           home: host.home(),
           source: source2,
-          excludedRoots: profile().excludedRoots
+          excludedRoots: profile().excludedRoots,
+          maxIdleWorktrees: profile().maxIdleWorktrees
         });
         ownersArgument = "--owners-request";
       }
@@ -459,7 +462,7 @@ function createWorktreeCacheService(host, script, profile = () => ({})) {
         relaySucceeded = finish();
       }
       const domain = report.domains?.["worktree-caches"], removal = report.domains?.["worktree-removal"];
-      if (!Number.isFinite(report.freedBytes) || report.freedBytes < 0 || !validDomain(domain) || report.scan !== void 0 && !validScan(report.scan) || report.stopped !== void 0 && !["signal", "deadline", "orphaned", "refresh"].includes(report.stopped) || report.incomplete !== void 0 && typeof report.incomplete !== "boolean" || domain.pressure !== void 0 && !validPressure(domain.pressure, domain, report.freedBytes, !!options.dryRun, early) || removal !== void 0 && !validDomain(removal) || !validAvailability(report)) throw new Error("Invalid worktree cache report");
+      if (!Number.isFinite(report.freedBytes) || report.freedBytes < 0 || !validDomain(domain) || report.scan !== void 0 && !validScan(report.scan) || report.stopped !== void 0 && !["signal", "deadline", "orphaned", "refresh"].includes(report.stopped) || report.incomplete !== void 0 && typeof report.incomplete !== "boolean" || domain.pressure !== void 0 && !validPressure(domain.pressure, domain, report.freedBytes, !!options.dryRun, early, report.scan?.queued ?? 8) || removal !== void 0 && !validDomain(removal) || !validAvailability(report)) throw new Error("Invalid worktree cache report");
       if (report.error) throw new Error("Child reported failure");
       const causes = Object.entries(report.scan?.blockers ?? {});
       const authorityIntact = relaySucceeded && !closing && !(early && domain.pressure?.reason === "caller-excluded");
@@ -471,7 +474,7 @@ function createWorktreeCacheService(host, script, profile = () => ({})) {
         throw new Error("Inconsistent worktree cache report");
       }
       const evidence = runEvidence(report, host.home(), started, !!options.dryRun, authorityIntact);
-      const blocked = domain.worktrees?.filter((row) => row.owner === "finished" && ["uncommitted-changes", "untracked-files", "unpushed-commits", "not-merged", "hidden-index-flags", "stash"].includes(row.removal ?? "")) ?? [];
+      const blocked = domain.worktrees?.filter((row) => row.owner === "finished" && (["uncommitted-changes", "untracked-files", "unpushed-commits", "not-merged", "hidden-index-flags", "stash"].includes(row.removal ?? "") || ["outputs-evidence", "protected-content", "nested-repository", "git-in-progress", "worktree-refs"].includes(row.retire ?? ""))) ?? [];
       const summary = {
         ...options.source === "completed" && {
           blockedWorktrees: blocked.length,
@@ -480,7 +483,7 @@ function createWorktreeCacheService(host, script, profile = () => ({})) {
         freedBytes: report.freedBytes,
         deleted,
         skipped: domain.status === "skipped" ? { "worktree-caches": domain.reason ?? "unknown" } : {},
-        ...(report.stopped || domain.status === "pruned" && incomplete) && { failures: { "worktree-caches": report.stopped ? "stopped" : "scan-incomplete" } },
+        ...(report.stopped || domain.status !== "skipped" && incomplete) && { failures: { "worktree-caches": report.stopped ? "stopped" : "scan-incomplete" } },
         availableBefore: report.availableBefore,
         availableAfter: report.availableAfter,
         dryRun: !!options.dryRun,
@@ -488,7 +491,8 @@ function createWorktreeCacheService(host, script, profile = () => ({})) {
         ...domain.pressure && { pressure: domain.pressure },
         planned: (domain.plannedCount ?? domain.planned.length) + plannedWorktrees,
         removedWorktrees,
-        plannedWorktrees
+        plannedWorktrees,
+        ...isRecord(removal?.retire) && { retire: removal.retire }
       };
       if (options.source !== "completed" && !options.dryRun && !report.disabled && !incomplete) {
         try {
