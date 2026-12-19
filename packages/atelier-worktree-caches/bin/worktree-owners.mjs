@@ -89,7 +89,7 @@ export function validEvidence(owner) {
     owner[key].length > 0 && owner[key].every(id => typeof id === 'string' && owner.taskIds.includes(id)))
 }
 
-function foldOwners(owners, { home, source, dataDir, excludedRoots, generatedAt }) {
+function foldOwners(owners, { home, source, dataDir, excludedRoots, maxIdleWorktrees, generatedAt }) {
   const stableCheckout = normalized(source, home)
   if (!stableCheckout) throw new Error('Stable checkout unavailable')
   if (!isAbsolute(home)) throw new Error('Absolute ownership paths required')
@@ -113,12 +113,13 @@ function foldOwners(owners, { home, source, dataDir, excludedRoots, generatedAt 
   return { version: /** @type {const} */ (1), generatedAt, home, dataDir: resolve(dataDir), stableCheckout, repositories,
     ...normalizeRuns(owners, home),
     ...(extraExcludedRoots.length ? { extraExcludedRoots } : {}),
+    ...(Number.isSafeInteger(maxIdleWorktrees) && maxIdleWorktrees >= 0 && maxIdleWorktrees <= 1000 ? { maxIdleWorktrees } : {}),
     owned: [...owned.values()].map(({ evidence, ...owner }) => ({ ...owner, taskIds: [...owner.taskIds],
       ...(owner.state === 'active' ? evidenceFields(evidence) : {}) })).sort((a, b) => a.path.localeCompare(b.path)) }
 }
 
 /** Legacy cores request this read-only snapshot in the standalone cleanup child. */
-export function buildWorktreeOwnersManifest({ database, home, source, excludedRoots }, dataDir, now = Date.now()) {
+export function buildWorktreeOwnersManifest({ database, home, source, excludedRoots, maxIdleWorktrees }, dataDir, now = Date.now()) {
   const stableCheckout = normalized(source, home)
   if (!stableCheckout) throw new Error('Stable checkout unavailable')
   if (!isAbsolute(database) || !isAbsolute(home)) throw new Error('Absolute ownership paths required')
@@ -161,6 +162,6 @@ export function buildWorktreeOwnersManifest({ database, home, source, excludedRo
     }
     // One row per task and path: the fold records each bound task's own state.
     return foldOwners({ repositories, owned: [...owned.values()] },
-    { home, source, dataDir, excludedRoots, generatedAt: now })
+    { home, source, dataDir, excludedRoots, maxIdleWorktrees, generatedAt: now })
   } finally { sql.close() }
 }

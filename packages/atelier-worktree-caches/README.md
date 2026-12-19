@@ -1,5 +1,57 @@
 # Atelier 工作目錄快取回收
 
+## 1.13.0 Task end, idle budget and exact ownership
+
+These rules run before every cache rule below. Where they conflict, they win.
+
+**Ownership.** The owner task comes, in order, from:
+1. the checkout's marker `<git common dir>/worktrees/<name>/atelier-task` (one task id per line);
+2. a direct binding in the coordinator snapshot;
+3. live processes whose cwd is inside the checkout and whose environment has `ATELIER_TASK_ID`. On the first such sighting, a real run writes the marker. An id the snapshot does not know counts as an open task.
+4. Run windows, as a last resort for checkouts with no marker. They protect a checkout for at most 2 days after its last modification. The report marks such a checkout `expired: "run-window"` and lists the former candidates in `candidateTaskIds`.
+
+**Task end.** A checkout is removed whole when all of these hold:
+- every exact owner (marker, binding or process) has finished or been cancelled;
+- at least 5 minutes have passed since the task ended;
+- no process runs inside the checkout.
+
+Uncommitted and untracked (not ignored) files are first saved as one commit on `refs/atelier/archive/<taskId>/<worktree-name>`. A temporary index is used, so the user's index, stash and branches are untouched. The commit message names the base HEAD. A detached HEAD is also kept on `<ref>-head`. The branch stays, then `git worktree remove --force` runs. To restore:
+
+```sh
+git worktree add <path> <branch>
+git -C <path> checkout refs/atelier/archive/<taskId>/<name> -- .
+```
+
+**Budget.** Each repository keeps at most `maxIdleWorktrees` idle checkouts (default 20). Checkouts with an open owner are not counted. Above the limit, the least recently used finished or unowned checkouts go first, under the same rules. A checkout needs at least 1 hour of quiet to count as a victim. Set the limit in the profile package: `{"maxIdleWorktrees": 30}` under `atelier-worktree-caches`.
+
+**Never removed.** A checkout always stays if it has any of:
+- a live process inside;
+- an `outputs` directory (untracked or ignored);
+- a secret, key or archive;
+- a `.env*` that is not a copy;
+- a nested repository;
+- a merge, rebase, cherry-pick, revert or bisect in progress;
+- `refs/worktree`, `refs/bisect` or `refs/rewritten`;
+- a lock;
+- an uncertain sibling group.
+
+The report gives the reason in `retire`.
+
+**`.env` copies.** A `.env*` file is not protected content if it is a symlink, or if its bytes equal one of these:
+- the file named in `<git admin dir>/atelier-env-source`;
+- the main checkout's file with the same name.
+
+**Concurrent changes.** A checkout added or removed during the run vetoes only its own group, not the repository.
+
+**Pressure.** Root `.venv`, `node_modules` and `.next` of an eligible checkout stay in the ordinary pass. Each worktree group is one pressure unit, holding all of its caches. Units are ranked Next.js caches first, then by size. They are taken until free space reaches the target, at most 64 units a run; `__pycache__` proofs stay capped at 8. The ordinary pass clears `.next` first.
+
+**Reports.** A pass that deleted and planned nothing reports `status: "checked"` instead of `"pruned"`. A record whose caches all stayed says `caches-kept` or `no-caches` instead of `idle`. `domains["worktree-removal"].retire` counts task-end and budget decisions, including `budget[repo]`. Once a day, `history.jsonl` gets a `worktree-ledger` line with bytes per category:
+- `caches[repo]`: cache bytes per repository;
+- `worktrees[repo]`: `{count, bytes}` of whole checkouts per repository;
+- `roots[root]`: bytes under each worktree root.
+
+**Off switch.** Create `artifact-retention/worktree-retire.disabled` to stop task-end and budget removal. Cache rules keep running.
+
 ## 1.12.1 磁碟不足時會回收什麼
 
 **主機可用量低於 30 GiB 或總容量的 15% 時，三種自動掃描都會檢查可重建的快取。** 以兩者較高者為準。例如 460 GiB 的磁碟剩 57.6 GiB 就會檢查，達 69 GiB 即停止。每輪依資料目錄所在磁碟的實際位元組計算。一般回收已解除壓力、容量不可靠或跨磁碟時，會停止提前回收。
@@ -210,7 +262,7 @@ Match the UTC `at` value in the latest report with a `worktree-caches` history e
 | --- | --- |
 | `scan.exclusions` | Distinct checkout identities kept in the first inventory. Each appears once under `stale-gitdir`, `main-checkout` or `protected-group`, in that order of precedence. |
 | `scan.blockers` | Failure events by phase. For example, `discovery` means an incomplete inventory and `source-walk` means a failed source inspection. Any blocker prevents a new success marker. |
-| `scan.queued` | Root caches and compiler directories queued before the eight-slot limit. |
+| `scan.queued` | Root caches and compiler directories queued before the unit limit (64 worktree groups since 1.13.0). |
 | `pressure.considered`, `planned`, `deleted` | Caches and compiler directories inspected, eligible and fully removed. Preview records eligible targets without deleting them. |
 | `domains["worktree-removal"].merged` | Early checkout counts for `considered`, `planned`, `deleted`, `failed` and `deferred`, with checkout reasons in `reasons` and cache reasons in `cacheReasons`. History carries this breakdown under `merged`. |
 | `plannedWorktrees`, `removedWorktrees` | Host summary counts for whole checkouts across both passes. These already contribute to the host's overall planned and deleted counts. |

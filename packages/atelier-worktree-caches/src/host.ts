@@ -68,4 +68,6 @@ export interface WorktreeCacheSummary extends ArtifactPruneSummary {
   blockedTaskIds?: string[]
   removedWorktrees: number
   plannedWorktrees: number
+  /** Whole-worktree retirement: task end and the per-repository idle budget. */
+  retire?: Record<string, unknown>
 }
