@@ -930,7 +930,7 @@ it('refreshes stale process evidence and stops further deletion when the refresh
   deps.now = () => now
   const original = deps.git
   deps.git = async (...args) => { const answer = await original(...args); if (args[0][0] === 'ls-files') now += WORKTREE_CACHES.scanMaxAgeMs; return answer }
-  deps.scan.mockResolvedValueOnce({ commands: [], openPaths: [] }).mockRejectedValueOnce(new Error('lsof disappeared'))
+  deps.scan.mockResolvedValueOnce({ commands: [], openPaths: [] }).mockRejectedValue(new Error('lsof disappeared'))
   const report = await prune()
   expect(domain(report).reason).toBe('process-scan-failed'); expect(deleted(report)).toEqual([])
 })

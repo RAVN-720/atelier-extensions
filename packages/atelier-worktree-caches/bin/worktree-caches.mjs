@@ -3261,6 +3261,7 @@ export async function pruneWorktreeCaches(options, injected = {}) {
       queueIdle()
       if (completion) { record.reason = record.removal; continue }
       record.reason = 'idle'
+      const failedBefore = result.failed.length
       for (const target of ordinaryTargets) {
         if (!safeTarget(target, entry.path, walked.fileTargets.has(target))) { result.kept.push({ name: target, reason: 'path-changed' }); continue }
         if (result.status !== 'pruned' || ownersExpired()) { result.deferred += remaining(index); break worktrees }
@@ -3282,11 +3283,14 @@ export async function pruneWorktreeCaches(options, injected = {}) {
         let removed
         try { removed = deps.removeEntry(target, deps.unlink) } catch (error) { removed = { bytes: 0, error: errorText(error) } }
         report.freedBytes += removed.bytes || 0
-        if (removed.error) { entry.group.unsafe ||= 'partial-failure'; markIncomplete('deletion'); result.failed.push({ name: target, error: errorText(removed.error) }); log(`failed ${target}: ${errorText(removed.error)}`) }
+        if (removed.error) { markIncomplete('deletion'); result.failed.push({ name: target, error: errorText(removed.error) }); log(`failed ${target}: ${errorText(removed.error)}`) }
         else { record.decision = 'pruned'; result.deleted.push({ name: target, bytes: removed.bytes }); log(`deleted ${target} ${(removed.bytes / 1024 ** 3).toFixed(2)} GB`) }
         // Removal is synchronous. Give pending signals a turn before the next item.
         if (deps.stopReason) await nextTurn()
       }
+      // Ordinary targets have independent checks. After those finish, keep
+      // this group out of pressure cleanup if any target was left partial.
+      if (result.failed.length > failedBefore) entry.group.unsafe ||= 'partial-failure'
       if (release && queue.length === before && !scanCounts.blockers.deletion && !hostIncomplete() && eligibility.idleMs < WORKTREE_CACHES.removeIdleMs &&
           (record.owner === 'finished' || released) && entry.group.members.length === 1 && !entry.group.unsafe &&
           !(options.dryRun && targets.length)) {
