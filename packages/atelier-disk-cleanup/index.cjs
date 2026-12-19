@@ -190,12 +190,12 @@ var gb = (bytes) => (bytes / 1e9).toFixed(1);
 var time = (at) => new Date(at).toLocaleString("zh-TW", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false });
 var titleFor = (sample) => `\u78C1\u789F\u6E05\u7406\uFF1A\u4F7F\u7528\u7387 ${Math.round(sample.usedPercent)}%`;
 var reading = (s) => `\u6700\u65B0\u91CF\u6E2C\uFF1A${time(s.at)} \u4F7F\u7528\u7387 ${Math.round(s.usedPercent)}%\uFF0C\u53EF\u7528 ${gb(s.availableBytes)} GB\u3002`;
-function notesFor(s, pruned) {
+function notesFor(s, line, pruned) {
   const skippedExtensions = [["artifact-retention", "\u5EFA\u7F6E\u7522\u7269\u6E05\u7406"], ["worktree-caches", "\u5DE5\u4F5C\u76EE\u9304\u5FEB\u53D6\u6E05\u7406"], ["agent-outputs", "\u4EE3\u7406\u8F38\u51FA\u5C01\u5B58"]].filter(([key]) => pruned?.skipped[key] === "extension-unavailable").map(([, label]) => label);
   let retention = "";
   if (s.simulated) retention = "\u6A21\u64EC\u91CF\u6E2C\u672A\u57F7\u884C\u81EA\u52D5\u6E05\u7406\u3002";
   else if (pruned) retention = skippedExtensions.length ? `\u672C\u8F2A\u81EA\u52D5\u4FDD\u7559\u4F5C\u696D\u56DE\u5831\u91CB\u51FA ${gb(pruned.freedBytes)} GB\u3002${skippedExtensions.join("\u3001")}\u64F4\u5145\u672A\u555F\u7528\uFF0C\u5DF2\u7565\u904E\u3002` : `Atelier \u5DF2\u5148\u81EA\u52D5\u6E05\u7406\u820A\u7684 daemon \u767C\u5E03\u7248\u672C\u3001TestFlight \u5EFA\u7F6E\u3001CI \u5DE5\u4F5C\u76EE\u9304\uFF0C\u5DF2\u7D50\u675F\u4EFB\u52D9\u5DE5\u4F5C\u76EE\u9304\u88E1\u53EF\u91CD\u5EFA\u7684\u4F9D\u8CF4\u8207\u5FEB\u53D6\uFF0C\u5DF2\u7D50\u675F\u3001\u9592\u7F6E\u4E14\u5DF2\u5B8C\u6574\u63A8\u9001\u7684\u6574\u500B\u5DE5\u4F5C\u76EE\u9304${pruned.failures?.["agent-outputs"] ? "" : "\uFF0C\u4EE5\u53CA\u5DF2\u7D50\u675F\u4E14\u8D85\u904E 14 \u5929\u7684\u4EE3\u7406\u8F38\u51FA\u6A94\uFF08\u5148\u5C01\u5B58\u5230 B2\uFF09"}\uFF0C\u91CB\u51FA ${gb(pruned.freedBytes)} GB\u3002`;
-  return `Atelier \u5075\u6E2C\u5230\u9019\u53F0\u4E3B\u6A5F\u7684\u8CC7\u6599\u78C1\u789F\u4F7F\u7528\u7387\u9054 ${Math.round(s.usedPercent)}%\uFF08\u9580\u6ABB 90%\uFF09${s.simulated ? "\uFF08\u6A21\u64EC\u91CF\u6E2C\uFF0C\u7528\u65BC\u9A57\u8B49\uFF09" : ""}\u3002
+  return `Atelier \u5075\u6E2C\u5230\u9019\u53F0\u4E3B\u6A5F\u7684\u8CC7\u6599\u78C1\u789F\u4F7F\u7528\u7387\u9054 ${Math.round(s.usedPercent)}%\uFF08${line == null ? "\u9580\u6ABB 90%" : `\u53EF\u7528\u7A7A\u9593\u4F4E\u65BC\u8B66\u6212\u7DDA ${gb(line)} GB`}\uFF09${s.simulated ? "\uFF08\u6A21\u64EC\u91CF\u6E2C\uFF0C\u7528\u65BC\u9A57\u8B49\uFF09" : ""}\u3002
 \u91CF\u6E2C\u6642\u9593 ${time(s.at)}\uFF1AAtelier \u8CC7\u6599\u593E\u6240\u5728\u78C1\u789F\uFF08${s.path}\uFF09\u7E3D\u5BB9\u91CF ${gb(s.totalBytes)} GB\uFF0C\u53EF\u7528 ${gb(s.availableBytes)} GB\u3002
 
 \u8ACB\u4F9D ${SKILL_PATH} \u8655\u7406\uFF1A\u5148\u624B\u52D5\u57F7\u884C\u65E2\u6709\u7684 task-cache-recycler\uFF0C\u770B\u5B83\u7684\u5831\u544A\uFF1B\u4ECD\u4E0D\u8DB3\u518D\u505A\u6709\u7BC4\u570D\u7684\u8A3A\u65B7\uFF0C\u53EA\u6E05\u78BA\u8A8D\u53EF\u91CD\u5EFA\u3001\u800C\u4E14\u6C92\u6709\u5728\u4F7F\u7528\u7684\u8CC7\u6599\u3002
@@ -241,12 +241,12 @@ function noticeText(r) {
     const wait = r.chat_wait ? JSON.parse(r.chat_wait) : null;
     return { title: "\u78C1\u789F\u6E05\u7406\u5728\u7B49\u53EF\u7528\u5E33\u865F", message: `\u6E05\u7406\u5C0D\u8A71\u6B63\u5728\u7B49\u5F85\u53EF\u7528\u984D\u5EA6\uFF0C\u7B49 ${wait?.accounts.join("\u3001") || "\u5E33\u865F"} \u6709\u984D\u5EA6\u5F8C\u6703\u81EA\u52D5\u7E7C\u7E8C${wait?.resumeAt != null ? `\uFF08\u7D04 ${time(wait.resumeAt)}\uFF09` : ""}\u3002` };
   }
-  return r.outcome === "cap" ? { title: "\u78C1\u789F\u6E05\u7406\u5DF2\u9054\u4ECA\u65E5\u4E0A\u9650", message: `24 \u5C0F\u6642\u5167\u5DF2\u958B 4 \u6B21\u6E05\u7406\u4EFB\u52D9\uFF0C\u4F7F\u7528\u7387\u4ECD ${Math.round(r.used_percent)}%\u3002\u66AB\u505C\u81EA\u52D5\u6E05\u7406\uFF0C\u8ACB\u67E5\u770B\u6700\u8FD1\u4E00\u6B21\u7684\u6E05\u7406\u7D50\u679C\u3002` } : { title: "\u78C1\u789F\u6E05\u7406\u6C92\u6709\u91CB\u51FA\u7A7A\u9593", message: `\u4F7F\u7528\u7387 ${Math.round(r.used_percent)}%\uFF0C\u5269 ${gb(r.available_bytes)} GB\u3002\u4E0A\u6B21\u6E05\u7406\u627E\u4E0D\u5230\u53EF\u5B89\u5168\u522A\u9664\u7684\u8CC7\u6599\uFF0C\u66AB\u4E0D\u518D\u81EA\u52D5\u958B\u6E05\u7406\u4EFB\u52D9\uFF1B\u51B7\u537B 6 \u5C0F\u6642\u5F8C\uFF0C\u4F7F\u7528\u7387\u964D\u56DE 90% \u4EE5\u4E0B\u518D\u5347\u9AD8\u3001\u6216\u518D\u5347\u9AD8 3 \u500B\u767E\u5206\u9EDE\u6642\u6703\u518D\u8A66\u3002` };
+  return r.outcome === "cap" ? { title: "\u78C1\u789F\u6E05\u7406\u5DF2\u9054\u4ECA\u65E5\u4E0A\u9650", message: `24 \u5C0F\u6642\u5167\u5DF2\u958B 4 \u6B21\u6E05\u7406\u4EFB\u52D9\uFF0C\u4F7F\u7528\u7387\u4ECD ${Math.round(r.used_percent)}%\u3002\u66AB\u505C\u81EA\u52D5\u6E05\u7406\uFF0C\u8ACB\u67E5\u770B\u6700\u8FD1\u4E00\u6B21\u7684\u6E05\u7406\u7D50\u679C\u3002` } : { title: "\u78C1\u789F\u6E05\u7406\u6C92\u6709\u91CB\u51FA\u7A7A\u9593", message: `\u4F7F\u7528\u7387 ${Math.round(r.used_percent)}%\uFF0C\u5269 ${gb(r.available_bytes)} GB\u3002\u4E0A\u6B21\u6E05\u7406\u627E\u4E0D\u5230\u53EF\u5B89\u5168\u522A\u9664\u7684\u8CC7\u6599\uFF0C\u66AB\u4E0D\u518D\u81EA\u52D5\u958B\u6E05\u7406\u4EFB\u52D9\uFF1B\u51B7\u537B 6 \u5C0F\u6642\u5F8C\uFF0C\u78C1\u789F\u56DE\u5230\u6E05\u7406\u9580\u6ABB\u4EE5\u4E0B\u518D\u5347\u9AD8\u3001\u6216\u4F7F\u7528\u7387\u518D\u5347\u9AD8 3 \u500B\u767E\u5206\u9EDE\u6642\u6703\u518D\u8A66\u3002` };
 }
-function measured(run, sample) {
+function measured(run, sample, below) {
   const base = run.baseline_available_bytes ?? run.available_bytes, freed = sample.availableBytes - base;
-  const outcome = freed >= meaningfulFreedBytes(sample.totalBytes) ? "freed" : sample.usedPercent < DISK_CLEANUP_THRESHOLD_PERCENT ? "below_threshold" : "nothing_freed";
-  const summary = outcome === "freed" ? `\u6E05\u7406\u5B8C\u6210\uFF1A\u53EF\u7528\u7A7A\u9593 ${gb(base)} GB \u2192 ${gb(sample.availableBytes)} GB\uFF08\u91CB\u51FA ${gb(freed)} GB\uFF09\uFF0C\u4F7F\u7528\u7387 ${Math.round(100 - base / run.total_bytes * 100)}% \u2192 ${Math.round(sample.usedPercent)}%\u3002` : outcome === "below_threshold" ? `\u6E05\u7406\u7D50\u675F\uFF1A\u4F7F\u7528\u7387 ${Math.round(run.used_percent)}% \u2192 ${Math.round(sample.usedPercent)}%\uFF0C\u5DF2\u4F4E\u65BC 90% \u9580\u6ABB\uFF08\u53EF\u7528 ${gb(run.available_bytes)} GB \u2192 ${gb(sample.availableBytes)} GB\uFF09\u3002\u6E05\u7406\u5C0D\u8A71\u958B\u59CB\u5F8C\u7684\u8B8A\u5316 ${freed >= 0 ? "+" : ""}${gb(freed)} GB\u3002` : `\u6E05\u7406\u7D50\u675F\uFF0C\u4F46\u6C92\u6709\u91CB\u51FA\u660E\u986F\u7A7A\u9593\uFF08${freed >= 0 ? "+" : ""}${gb(freed)} GB\uFF09\u3002\u4F7F\u7528\u7387 ${Math.round(sample.usedPercent)}%\u3002`;
+  const outcome = freed >= meaningfulFreedBytes(sample.totalBytes) ? "freed" : below ? "below_threshold" : "nothing_freed";
+  const summary = outcome === "freed" ? `\u6E05\u7406\u5B8C\u6210\uFF1A\u53EF\u7528\u7A7A\u9593 ${gb(base)} GB \u2192 ${gb(sample.availableBytes)} GB\uFF08\u91CB\u51FA ${gb(freed)} GB\uFF09\uFF0C\u4F7F\u7528\u7387 ${Math.round(100 - base / run.total_bytes * 100)}% \u2192 ${Math.round(sample.usedPercent)}%\u3002` : outcome === "below_threshold" ? `\u6E05\u7406\u7D50\u675F\uFF1A\u4F7F\u7528\u7387 ${Math.round(run.used_percent)}% \u2192 ${Math.round(sample.usedPercent)}%\uFF0C\u5DF2\u56DE\u5230\u6E05\u7406\u9580\u6ABB\u4EE5\u4E0B\uFF08\u53EF\u7528 ${gb(run.available_bytes)} GB \u2192 ${gb(sample.availableBytes)} GB\uFF09\u3002\u6E05\u7406\u5C0D\u8A71\u958B\u59CB\u5F8C\u7684\u8B8A\u5316 ${freed >= 0 ? "+" : ""}${gb(freed)} GB\u3002` : `\u6E05\u7406\u7D50\u675F\uFF0C\u4F46\u6C92\u6709\u91CB\u51FA\u660E\u986F\u7A7A\u9593\uFF08${freed >= 0 ? "+" : ""}${gb(freed)} GB\uFF09\u3002\u4F7F\u7528\u7387 ${Math.round(sample.usedPercent)}%\u3002`;
   return { freed, outcome, summary };
 }
 function diskFull(error) {
@@ -299,6 +299,11 @@ function pressureThrottle(host, deps) {
 }
 function createDiskCleanupService(host) {
   const sql = host.db;
+  const taskLine = (sample) => host.taskFreeBytes?.(sample.totalBytes);
+  const belowTaskLine = (sample) => {
+    const line = taskLine(sample);
+    return line == null ? sample.usedPercent < DISK_CLEANUP_THRESHOLD_PERCENT : sample.availableBytes >= line;
+  };
   const state = () => sql().prepare("SELECT * FROM disk_cleanup_state WHERE id=1").get();
   const latestTask = () => sql().prepare("SELECT rowid,* FROM disk_cleanup_runs WHERE kind='task' ORDER BY rowid DESC LIMIT 1").get();
   async function pruneBeforeCleanup(prune = () => host.pruneWorktrees(), saveOther = (_bytes) => {
@@ -359,7 +364,7 @@ function createDiskCleanupService(host) {
     }
   }
   function recordSample(sample) {
-    sql().prepare(`UPDATE disk_cleanup_state SET last_sample_at=?,last_path=?,last_total_bytes=?,last_available_bytes=?,last_used_percent=?,last_simulated=?,last_below_at=CASE WHEN ?<90 THEN ? ELSE last_below_at END WHERE id=1`).run(sample.at, sample.path, sample.totalBytes, sample.availableBytes, sample.usedPercent, Number(!!sample.simulated), sample.usedPercent, sample.at);
+    sql().prepare(`UPDATE disk_cleanup_state SET last_sample_at=?,last_path=?,last_total_bytes=?,last_available_bytes=?,last_used_percent=?,last_simulated=?,last_below_at=CASE WHEN ?=1 THEN ? ELSE last_below_at END WHERE id=1`).run(sample.at, sample.path, sample.totalBytes, sample.availableBytes, sample.usedPercent, Number(!!sample.simulated), Number(belowTaskLine(sample)), sample.at);
   }
   const defaults = {
     statfs: import_node_fs2.statfsSync,
@@ -410,7 +415,7 @@ function createDiskCleanupService(host) {
     };
   }
   function finish(run, sample, outcome) {
-    sql().prepare(`UPDATE disk_cleanup_runs SET status='closed',outcome=?,finished_at=?,final_available_bytes=?,final_used_percent=?,freed_bytes=? WHERE id=? AND status='open'`).run(outcome, sample.at, sample.availableBytes, sample.usedPercent, measured(run, sample).freed, run.id);
+    sql().prepare(`UPDATE disk_cleanup_runs SET status='closed',outcome=?,finished_at=?,final_available_bytes=?,final_used_percent=?,freed_bytes=? WHERE id=? AND status='open'`).run(outcome, sample.at, sample.availableBytes, sample.usedPercent, measured(run, sample, belowTaskLine(sample)).freed, run.id);
   }
   function insertRun(kind, taskId, sample, outcome) {
     const id = (0, import_node_crypto.randomUUID)();
@@ -567,7 +572,7 @@ function createDiskCleanupService(host) {
               return !["running", "awaiting_user", "failed"].includes(chat.rail_state ?? "") && !host.hasPendingChatMessages(chat.id) && !latest?.failed && !latest?.interrupted_at && !sql().prepare("SELECT 1 FROM agent_interactions WHERE scope_id=? AND status='pending'").get(chat.id);
             }) && !sql().prepare("SELECT 1 FROM agent_interactions WHERE (task_id=? OR scope_id=?) AND status='pending'").get(task.id, task.id);
             if (task.status === "done" || settled) {
-              const result = measured(open, sample);
+              const result = measured(open, sample, belowTaskLine(sample));
               try {
                 if (task.status !== "done") deps.close(task.id, result.summary);
               } catch (error) {
@@ -617,7 +622,7 @@ function createDiskCleanupService(host) {
             }
           }
         }
-        if (sample.usedPercent < DISK_CLEANUP_THRESHOLD_PERCENT) return getDiskCleanupStatus();
+        if (belowTaskLine(sample)) return getDiskCleanupStatus();
         let created, notice;
         try {
           sql().transaction(() => {
@@ -644,7 +649,7 @@ function createDiskCleanupService(host) {
               if (last && !sql().prepare("SELECT 1 FROM disk_cleanup_runs WHERE kind='notice' AND outcome='cap' AND rowid>?").get(last.rowid)) notice = insertRun("notice", last.task_id, sample, "cap");
               return;
             }
-            const taskId = deps.createTask({ title: titleFor(sample), notes: notesFor(sample, pruned) });
+            const taskId = deps.createTask({ title: titleFor(sample), notes: notesFor(sample, taskLine(sample), pruned) });
             created = insertRun("task", taskId, sample, null);
           }).immediate();
         } catch (error) {
