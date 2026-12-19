@@ -316,18 +316,19 @@ function Pill({ pill, expanded, open, described, onToggle, onOpen, onOpenFull, o
     style={{ '--fill': percent(fill), '--progress': percent(task.progress) } as CSSProperties}
     onPointerEnter={event => onTip(task, event.currentTarget)} onPointerLeave={() => onTip(null)} onPointerDown={() => onTip(null)}>
     <span className="projects-pill-bar" aria-hidden="true">{fill > 0 && <span className="projects-pill-fill"/>}</span>
-    {parent && onToggle && <Pressable type="button" className="projects-pill-toggle" aria-expanded={expanded} aria-label={`${expanded ? '收合' : '展開'}「${task.title}」的子任務`} onClick={onToggle}>
+    {parent && onToggle && <Pressable type="button" className="projects-pill-toggle" data-slide aria-expanded={expanded} aria-label={`${expanded ? '收合' : '展開'}「${task.title}」的子任務`} onClick={onToggle}>
       {expanded ? <ChevronDown size={15} strokeWidth={2.4} aria-hidden="true"/> : <ChevronRight size={15} strokeWidth={2.4} aria-hidden="true"/>}
     </Pressable>}
     <Pressable type="button" className="projects-pill-main" aria-describedby={described ? TASK_CARD_ID : undefined}
       aria-label={`${name}，${STATUS_LABEL[task.status]}，${percent(task.progress)}`} aria-current={open || undefined} onClick={onOpen}
       onFocus={event => { if (focusVisible(event.currentTarget)) onTip(task, event.currentTarget.parentElement, true) }} onBlur={() => onTip(null)}>
       {parent
-        ? <span className="projects-pill-label"><span className="projects-pill-title">{task.title}</span><span className="projects-pill-count">{tally.done} / {tally.total}</span></span>
+        ? <span className="projects-pill-label"><span className="projects-pill-title" data-slide>{task.title}</span><span className="projects-pill-count" data-slide>{tally.done} / {tally.total}</span></span>
         : <span className="projects-pill-label">
-            <span className="projects-pill-glyph"><StatusGlyph status={task.status} size={13}/></span>
-            <span className="projects-pill-title">{task.title}</span>
-            {label !== 'minimal' && showsPercent(task) && <span className="projects-pill-pct">{percent(task.progress)}</span>}
+            <span className="projects-pill-glyph" data-slide><StatusGlyph status={task.status} size={13}/></span>
+            <span className="projects-pill-title" data-slide>{task.title}</span>
+            {/* Inside the bar the % keeps its place at the bar's end; past the bar it follows the title. */}
+            {label !== 'minimal' && showsPercent(task) && <span className="projects-pill-pct" data-slide={label !== 'inside' || undefined}>{percent(task.progress)}</span>}
           </span>}
     </Pressable>
     {parent && <span className="projects-pill-line" aria-hidden="true"><span/></span>}
@@ -446,8 +447,8 @@ function Chart({ projects, range, now, dayPx, labelW, mode, density, folded, exp
     <div className="projects-time">
       <div className="projects-time-corner">{corner}</div>
       <div className="projects-time-scale" aria-hidden="true">
-        {groups.map((group, index) => <span key={group.time} className="projects-month"
-          style={{ '--at': `${x(group.time)}px`, '--next': `${x(groups[index + 1]?.time ?? range.to)}px` } as CSSProperties}>{group.label}</span>)}
+        {groups.map((group, index) => <span key={group.time} className="projects-month" data-at={x(group.time)} data-next={x(groups[index + 1]?.time ?? range.to)}
+          style={{ '--at': `${x(group.time)}px` } as CSSProperties}>{group.label}</span>)}
         {ticks.map(tick => <span key={tick.time} className="projects-week" style={{ left: x(tick.time) }}>{tick.label}</span>)}
         <span className="projects-today-label" style={{ left: x(now) }}>今日</span>
       </div>
@@ -480,7 +481,8 @@ function Chart({ projects, range, now, dayPx, labelW, mode, density, folded, exp
             {trees([...pills, ...dots]).map(({ parent, last }) => <span key={`tree:${parent.id}`} className="projects-tree" aria-hidden="true"
               style={{ left: parent.left + TREE_X, top: `calc(var(--block-pad) + ${rowsDown(parent.row)} + var(--pill-h))`, height: `calc(${rowsDown(last - parent.row)} - var(--pill-h) / 2)` }}/>)}
             {pills.map(pill => <div key={pill.task.id} role="listitem" className="projects-slot" data-child={pill.parent ? true : undefined}
-              style={{ left: pill.left, top: `calc(var(--block-pad) + ${rowsDown(pill.row)})`, width: pill.reach, '--bar-w': `${pill.width}px`, '--pill-x': `${pill.left}px`, '--shift-max': `${pill.shift}px`, '--branch': branch(pill) } as CSSProperties}>
+              style={{ left: pill.left, top: `calc(var(--block-pad) + ${rowsDown(pill.row)})`, width: pill.reach, '--bar-w': `${pill.width}px`, '--branch': branch(pill) } as CSSProperties}
+              data-x={pill.left} data-shift-max={pill.shift || undefined}>
               <Pill pill={pill} expanded={expanded.has(pill.task.id)} open={pill.task.id === openTaskId} described={pill.task.id === cardTaskId}
                 onToggle={() => onToggleTask(pill.task.id)} onOpen={() => onOpenTask(pill.task.id)} onOpenFull={() => onOpenFull(pill.task.id)}
                 onMenu={element => onTaskMenu(pill.task, element)} onTip={onTaskTip}/>
@@ -491,6 +493,53 @@ function Chart({ projects, range, now, dayPx, labelW, mode, density, folded, exp
       })}
     </div>
   </div>
+}
+
+/** A chart element that follows the horizontal scroll: its slot's two bounds and the offset last written to it. */
+interface Follower { element: HTMLElement; a: number; b: number; value: number }
+/** The parts of the chart that follow the horizontal scroll, read after each render. */
+interface ScrollFollowers { pills: Follower[]; months: Follower[]; clipped: HTMLElement[]; clip: number }
+
+const offset = (element: HTMLElement) => parseFloat(element.style.translate) || 0
+/** The sliding parts of the pills that can slide (packing left them room), the month names, and what is clipped under the project column. */
+function scrollFollowers(chart: HTMLElement): ScrollFollowers {
+  const pills: Follower[] = []
+  for (const slot of chart.querySelectorAll<HTMLElement>('.projects-slot[data-shift-max]')) {
+    const a = Number(slot.dataset.x) || 0, b = Number(slot.dataset.shiftMax) || 0
+    for (const part of slot.querySelectorAll<HTMLElement>('[data-slide]')) pills.push({ element: part, a, b, value: offset(part) })
+  }
+  return {
+    pills,
+    months: [...chart.querySelectorAll<HTMLElement>('.projects-month')].map(month => ({ element: month, a: Number(month.dataset.at) || 0, b: Number(month.dataset.next) || 0, value: offset(month) })),
+    clipped: [...chart.querySelectorAll<HTMLElement>('.projects-time-scale, .projects-gridlines, .projects-track')],
+    clip: NaN
+  }
+}
+/**
+ * Moves what sticks to the project column's edge, given how far the chart is scrolled (`left`, in timeline px).
+ * Each element gets its own `translate` (no layout), written only when it changes, so a scroll step touches the few
+ * pills and the month crossing the edge, never the whole chart (an inherited variable on the scroller restyled every pill).
+ */
+function followScroll(parts: ScrollFollowers, left: number) {
+  // A pill starting left of the view slides its label right to stay 8px clear of the column, up to the room packing left.
+  for (const part of parts.pills) {
+    const shift = Math.max(0, Math.min(left + 8 - part.a, part.b))
+    if (shift === part.value) continue
+    part.value = shift
+    part.element.style.translate = shift ? `${shift}px` : ''
+  }
+  // A month's name stays 8px in from the column until the next month is 44px away.
+  for (const month of parts.months) {
+    const shift = Math.max(0, Math.min(left + 8, month.b - 44) - month.a)
+    if (shift === month.value) continue
+    month.value = shift
+    month.element.style.translate = shift ? `${shift}px` : ''
+  }
+  // The column's surfaces are translucent: what scrolls under it is clipped rather than covered.
+  if (left !== parts.clip) {
+    parts.clip = left
+    for (const element of parts.clipped) element.style.clipPath = `inset(-12px -12px -12px ${left}px)`
+  }
 }
 
 /** An expanded parent and the row of its last sub-task (a summary row or its dots): the tree line runs that far down. */
@@ -1061,6 +1110,13 @@ export function ProjectsWorkbench({ host, state, now: fixedNow }: {
     placed.current = true
     setPositionRequest(null)
   })
+  // After every render and the scroll it settled on: the sticky labels and clips match the scroll. Scrolls follow in onScroll.
+  const followers = useRef<ScrollFollowers | null>(null)
+  useLayoutEffect(() => {
+    const element = scroller.current
+    followers.current = element ? scrollFollowers(element) : null
+    if (element && followers.current) followScroll(followers.current, element.scrollLeft)
+  })
   const zoomKey = (event: React.KeyboardEvent) => {
     if (event.target !== event.currentTarget || event.metaKey || event.ctrlKey || event.altKey) return
     if (event.key === '+' || event.key === '=') zoomTo(zoom * 1.25)
@@ -1212,7 +1268,12 @@ export function ProjectsWorkbench({ host, state, now: fixedNow }: {
     <div className="projects-body">
       <div ref={stage} className="projects-stage" style={{ '--label-w': `${labelW}px` } as CSSProperties}>
         <div ref={scroller} className="projects-chart" role="region" tabIndex={0} aria-label="專案時間軸" aria-keyshortcuts="+ - 0" onKeyDown={zoomKey}
-          onScroll={event => { lastScroll.current = event.currentTarget.scrollLeft; event.currentTarget.style.setProperty('--scroll-x', `${event.currentTarget.scrollLeft}px`); if (card) hideCard() }}>
+          onScroll={event => {
+            const left = event.currentTarget.scrollLeft
+            lastScroll.current = left
+            if (followers.current) followScroll(followers.current, left)
+            if (card) hideCard()
+          }}>
           {!data ? failed ? <p className="projects-empty" role="status">暫時無法讀取專案，稍後會再試。</p> : <LoadingSkeleton label="專案時間軸"/>
           : !timeline.length ? <EmptyState className="projects-empty">還沒有專案。</EmptyState>
           : !chosen.length ? <EmptyState className="projects-empty">沒有顯示的專案。<Button type="button" onClick={() => setHidden([])}>全部顯示</Button></EmptyState>

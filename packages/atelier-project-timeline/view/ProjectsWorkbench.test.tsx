@@ -574,3 +574,59 @@ it('searches minor and nested tasks by name without losing the previous project 
   expect(blocks()).toEqual(['首頁改版', '更新與重啟'])
   expect(pills()).toEqual([])
 })
+
+it('moves only the label parts and the month name the scroll crosses, with no variable on the chart', async () => {
+  // Long bars with short names leave each label room to slide; one is in progress, so its % stays at the bar's end.
+  const data = { ...board, tasks: [
+    task('甲', 'p1', { createdAt: NOW - 60 * DAY_MS, dueDate: '2026-12-20' }),
+    task('乙', 'p1', { createdAt: NOW - 30 * DAY_MS, dueDate: '2026-12-31', sortOrder: 1 }),
+    task('丙', 'p2', { createdAt: NOW - 10 * DAY_MS, dueDate: '2027-01-15', sortOrder: 2 })
+  ], items: [item('甲', { progress: { done: 1, total: 2 } })] }
+  await page({ data })
+  showFragments()
+  const chart = screen.getByRole('region', { name: '專案時間軸' })
+  const slots = [...chart.querySelectorAll<HTMLElement>('.projects-slot[data-shift-max]')]
+  expect(slots.length).toBeGreaterThanOrEqual(3)
+  const at = (slot: HTMLElement) => Number(slot.dataset.x), room = (slot: HTMLElement) => Number(slot.dataset.shiftMax)
+  const slid = (element: Element) => parseFloat((element as HTMLElement).style.translate) || 0
+  const parts = (slot: HTMLElement) => [...slot.querySelectorAll('[data-slide]')]
+  const scroll = (left: number) => { chart.scrollLeft = left; fireEvent.scroll(chart) }
+
+  // Halfway through the earliest pill's room: it slides by exactly that much; pills starting further right stay put.
+  const [first, ...rest] = [...slots].sort((a, b) => at(a) - at(b))
+  const left = at(first) - 8 + room(first) / 2
+  scroll(left)
+  expect(chart.style.getPropertyValue('--scroll-x')).toBe('')
+  for (const slot of slots) {
+    const shift = Math.max(0, Math.min(left + 8 - at(slot), room(slot)))
+    expect(slot.style.getPropertyValue('--shift')).toBe('')
+    for (const part of parts(slot)) expect(slid(part)).toBeCloseTo(shift)
+  }
+  expect(parts(first).map(slid).every(value => value > 0)).toBe(true)
+  expect(rest.filter(slot => at(slot) > left + 8).flatMap(parts).map(slid).every(value => value === 0)).toBe(true)
+  // Inside the bar the % keeps its place; the title slides past it.
+  const percent = chart.querySelector<HTMLElement>('.projects-pill[data-label="inside"] .projects-pill-pct')!
+  expect(percent).not.toHaveAttribute('data-slide')
+  expect(percent.style.translate).toBe('')
+  // The month under the column's edge moves to it; content under the column is clipped at the scroll.
+  const months = [...chart.querySelectorAll<HTMLElement>('.projects-month')]
+  const month = months.find(month => Number(month.dataset.at) <= left + 8 && left + 8 <= Number(month.dataset.next) - 44)
+  if (month) expect(slid(month)).toBeCloseTo(left + 8 - Number(month.dataset.at))
+  for (const other of months.filter(other => other !== month && Number(other.dataset.at) > left + 8)) expect(slid(other)).toBe(0)
+  for (const clipped of chart.querySelectorAll<HTMLElement>('.projects-time-scale, .projects-gridlines, .projects-track')) {
+    expect(clipped.style.clipPath).toBe(`inset(-12px -12px -12px ${left}px)`)
+  }
+
+  // Back at the start only what begins within 8px of the column's edge is nudged clear of it.
+  scroll(0)
+  for (const slot of slots) for (const part of parts(slot)) expect(slid(part)).toBeCloseTo(Math.max(0, Math.min(8 - at(slot), room(slot))))
+  expect(parts(first).map(slid).every(value => value < room(first) / 2)).toBe(true)
+
+  // A zoom re-renders the pills at new places; the slide follows the scroll the chart settles on.
+  scroll(left)
+  fireEvent.keyDown(chart, { key: '+' })
+  for (const slot of chart.querySelectorAll<HTMLElement>('.projects-slot[data-shift-max]')) {
+    const shift = Math.max(0, Math.min(chart.scrollLeft + 8 - at(slot), room(slot)))
+    for (const part of parts(slot)) expect(slid(part)).toBeCloseTo(shift)
+  }
+})
