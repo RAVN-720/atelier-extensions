@@ -1092,18 +1092,26 @@ it.each(markerCases.filter(([name]) => ['ruff tag', 'src egg-info', 'dotnet bin'
   for (const name of [join('unproven', target), 'src/a.ts', '.env', 'outputs/evidence.json']) expect(existsSync(join(path, name))).toBe(true)
   expect(deleted(await prune())).toEqual([])
 })
-it.each([
-  'symlink'
-])('keeps a tsbuildinfo replaced by a %s during Git inspection', async kind => {
+it.each(['symlink', 'directory', 'directory at unlink'])('keeps a tsbuildinfo replaced by a %s', async kind => {
   const path = worktree('race-file'), target = join(path, 'tsconfig.tsbuildinfo'), outside = join(home, 'outside-cache')
   file(outside, 'safe'); file(join(path, 'tsconfig.json'), '{}'); file(target); age(path)
   const original = deps.git
   deps.git = async (...args) => {
     const answer = await original(...args)
-    if (args[0].includes('--others')) { unlinkSync(target); if (kind === 'symlink') symlinkSync(outside, target); else mkdirSync(target) }
+    if (args[0].includes('--others') && kind !== 'directory at unlink') { unlinkSync(target); if (kind === 'symlink') symlinkSync(outside, target); else mkdirSync(target) }
     return answer
   }
-  expect(domain(await prune()).kept).toContainEqual({ name: target, reason: 'path-changed' })
+  const report = await prune({}, { removeEntry(path, unlink, guard) {
+    if (path === target && kind === 'directory at unlink') {
+      unlinkSync(path)
+      file(join(path, 'draft'), 'uncommitted')
+    }
+    return removeInspected(path, unlink, guard)
+  } })
+  if (kind === 'directory at unlink') {
+    expect(readFileSync(join(target, 'draft'), 'utf8')).toBe('uncommitted')
+    expect(domain(report).failed).toContainEqual(expect.objectContaining({ name: target }))
+  } else expect(domain(report).kept).toContainEqual({ name: target, reason: 'path-changed' })
   expect(readFileSync(outside, 'utf8')).toBe('safe'); expect(existsSync(target)).toBe(true)
 })
 it.each([
@@ -4556,21 +4564,35 @@ it('rejects unproven, repeated and whole-worktree plans before report truncation
   }
 })
 
-it.each([13, 24].flatMap(hours => ['idle', 'busy', 'lost scan', 'new file'].map(kind => [hours, kind])))(
-  'renews the process scan during a long deletion at %i hours (%s)', async (hours, kind) => {
-    const { path, cache } = restrictedTree(hours)
+it.each([
+  ['pressure', () => restrictedTree(13)],
+  ['cache-only', () => restrictedTree(24)],
+  ['ordinary', () => {
+    const { path } = mergedTree('ordinary', 25, [])
+    const cache = join(path, '.next')
+    file(join(cache, 'cache/a.pack'))
+    file(join(cache, 'cache/b.pack'))
+    file(join(cache, 'server/pages.js'))
+    idle(path, adminOf(path))
+    return { path, cache }
+  }]
+].flatMap(([mode, setup]) => ['idle', 'busy', 'lost scan', 'new file'].map(kind => [mode, kind, setup])))(
+  'renews the process scan during a long deletion in %s mode (%s)', async (mode, kind, setup) => {
+    const { path, cache } = setup()
+    const personal = mode === 'ordinary' ? join(cache, 'server/personal') : join(cache, 'personal')
     let now = NOW, removed = 0, bytes = 0
-    const report = await pressureRun(false, {
+    const run = mode === 'ordinary' ? injected => runReal({}, injected) : injected => pressureRun(false, injected)
+    const report = await run({
       now: () => now,
       scan: async () => {
         if (removed && kind === 'lost scan') throw new Error('offline')
-        if (removed && kind === 'new file') file(join(cache, 'personal'))
+        if (removed && kind === 'new file') file(personal)
         return { commands: [], openPaths: removed && kind === 'busy' ? [path] : [] }
       },
       unlink: file => {
         bytes += lstatSync(file).blocks * 512
         unlinkSync(file)
-        if (++removed === 1) now += WORKTREE_CACHES.scanMaxAgeMs
+        if (++removed === 1) now += WORKTREE_CACHES.scanMaxAgeMs / 2
       }
     })
     expect(report.freedBytes).toBe(bytes)
@@ -4580,7 +4602,7 @@ it.each([13, 24].flatMap(hours => ['idle', 'busy', 'lost scan', 'new file'].map(
       expect(removed).toBe(1)
       expect(report.incomplete).toBe(true)
     }
-    if (kind === 'new file') expect(existsSync(join(cache, 'personal'))).toBe(true)
+    if (kind === 'new file') expect(existsSync(personal)).toBe(true)
   })
 
 it.each([13, 24].flatMap(hours => ['interruption', 'replaced pointer', 'new owner alias'].map(kind => [hours, kind])))(
