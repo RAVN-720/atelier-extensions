@@ -3528,6 +3528,15 @@ export async function pruneWorktreeCaches(options, injected = {}) {
     if (stopped()) return report
     try { await refreshScan() } catch { return skip('process-scan-failed', 'process') }
     result.status = 'pruned'
+    const scanState = () => ({ scan, at: scannedAt })
+    const current = () => {
+      if (result.status !== 'pruned' || ownersExpired()) return false
+      if (deps.now() - started >= WORKTREE_CACHES.runBudgetMs || !policyIntact() || !enabled(data)) {
+        result.status = 'skipped'; skip('inspection-failed', 'interrupted'); return false
+      }
+      return true
+    }
+    const device = lstatSync(data, { bigint: true }).dev
     // Whole checkouts first: an ended task's or an over-budget checkout
     // goes entirely, so its caches need no separate pass.
     if (!inventory.cacheOnly && deps.retire !== false && enabled(data) && !lexicalExists(join(data, 'artifact-retention', 'worktree-retire.disabled'))) {
@@ -3546,7 +3555,7 @@ export async function pruneWorktreeCaches(options, injected = {}) {
         return true
       }
       await retirePass({ inventory, deps, dryRun: report.dryRun, report, result, removal, markIncomplete, admit: admitRetire, halted,
-        scanState: () => ({ scan, at: scannedAt }), refreshScan, prior, maxIdle: manifest.maxIdleWorktrees ?? WORKTREE_CACHES.maxIdleWorktrees, log })
+        scanState, refreshScan, prior, maxIdle: manifest.maxIdleWorktrees ?? WORKTREE_CACHES.maxIdleWorktrees, log })
       if (result.status !== 'pruned') return report
     }
     const actionable = candidates.filter(entry => !entry.excluded && !entry.retired).length
@@ -3806,6 +3815,16 @@ export async function pruneWorktreeCaches(options, injected = {}) {
         if (result.status !== 'pruned' || ownersExpired()) { result.deferred += remaining(index); break worktrees }
         if (!await admit()) break
         if (!safeTarget(target, entry.path, walked.fileTargets.has(target))) { result.kept.push({ name: target, reason: 'path-changed' }); continue }
+        // Bind ordinary removal to the exact files inspected here. Even a
+        // single-file target must not turn into a recursive directory walk.
+        let guard
+        try { guard = inspectGuard(target, device, current, deps.maxTargetEntries, walked.fileTargets.has(target)) }
+        catch (error) {
+          if (result.status !== 'pruned') break worktrees
+          result.kept.push({ name: target, reason: error.reason || 'walk-failed' })
+          if (!error.reason || error.reason === 'walk-limit') markIncomplete('target-walk')
+          continue
+        }
         // A peer Git check or renewed process scan can outlive a previous inspection.
         const changed = inspect(target)
         if (changed) { result.kept.push({ name: target, reason: changed }); continue }
@@ -3819,12 +3838,19 @@ export async function pruneWorktreeCaches(options, injected = {}) {
         if (stopped()) break worktrees
         if (!stillUnlocked()) break
         if (options.dryRun) { result.planned.push(target); record.decision = 'planned'; continue }
+        guard.enabled = () => !stopped() && current() && deps.now() - scannedAt < WORKTREE_CACHES.scanMaxAgeMs
+        const renew = renewDuringRemoval(entry, deps, scanState, refreshScan, () => {
+          result.status = 'skipped'
+          skip('process-scan-failed', 'process')
+          return false
+        })
+        guard.renew = () => renew()?.then(safe => safe && stillUnlocked())
         let removed
-        try { removed = deps.removeEntry(target, deps.unlink) } catch (error) { removed = { bytes: 0, error: errorText(error) } }
+        try { removed = await deps.removeEntry(target, deps.unlink, guard) } catch (error) { removed = { bytes: 0, error: errorText(error) } }
         report.freedBytes += removed.bytes || 0
         if (removed.error) { markIncomplete('deletion'); result.failed.push({ name: target, error: errorText(removed.error) }); log(`failed ${target}: ${errorText(removed.error)}`) }
         else { record.decision = 'pruned'; result.deleted.push({ name: target, bytes: removed.bytes }); log(`deleted ${target} ${(removed.bytes / 1024 ** 3).toFixed(2)} GB`) }
-        // Removal is synchronous. Give pending signals a turn before the next item.
+        // Give pending signals a turn before the next item.
         if (deps.stopReason) await nextTurn()
       }
       if (record.decision === 'kept' && record.reason === 'idle') record.reason = ordinaryTargets.length ? 'caches-kept' : 'no-caches'
@@ -3848,14 +3874,6 @@ export async function pruneWorktreeCaches(options, injected = {}) {
           collectPressure(entry, after, record, queue, deps.now(), { targets: [], checkout: true, early: false })
         } catch { markIncomplete('collection') }
       }
-    }
-    const scanState = () => ({ scan, at: scannedAt })
-    const current = () => {
-      if (result.status !== 'pruned' || ownersExpired()) return false
-      if (deps.now() - started >= WORKTREE_CACHES.runBudgetMs || !policyIntact() || !enabled(data)) {
-        result.status = 'skipped'; skip('inspection-failed', 'interrupted'); return false
-      }
-      return true
     }
     if (stopped()) return report
     if (inventory.cacheOnly) await ordinaryCachePass({ queue: ordinary, deps, data, report, result, actions, refreshScan, scanState, checkBoundary, current, markIncomplete })

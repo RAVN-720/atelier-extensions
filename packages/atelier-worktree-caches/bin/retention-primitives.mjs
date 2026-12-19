@@ -40,8 +40,8 @@ export async function scanProcesses(execute = run) {
   return { commands, openPaths }
 }
 
-// A pressure candidate is one deletion unit. An outside hard link disqualifies
-// the entire unit. The normal retention path keeps its own idempotent semantics.
+// A guarded cache is one deletion unit. An outside hard link disqualifies
+// the entire unit.
 const recoveryFiles = new Set(['RECORD', 'PKG-INFO', '.package-lock.json', 'CACHEDIR.TAG', 'pyvenv.cfg', '.gitignore'])
 function requireGuard(condition, reason = 'path-changed') {
   if (!condition) throw Object.assign(new Error(reason), { reason })
@@ -85,7 +85,7 @@ function inspectNode(path, device) {
   return entry
 }
 
-export function inspectGuard(path, device, enabled = () => true, maxEntries = 3_000_000) {
+export function inspectGuard(path, device, enabled = () => true, maxEntries = 3_000_000, file = false) {
   const limit = Math.min(maxEntries, 3_000_000)
   requireGuard(path === resolve(path) && path !== sep)
   requireGuard(enabled(), 'disabled')
@@ -103,7 +103,7 @@ export function inspectGuard(path, device, enabled = () => true, maxEntries = 3_
     requireGuard(depth <= 100 && entries.size <= limit, 'walk-limit')
     if (entries.size % 256 === 0) requireGuard(enabled(), 'disabled')
     const full = join(path, name), entry = inspectNode(full, device)
-    if (!name) requireGuard(entry.type === 'dir' && ancestors.get(dirname(path))?.dev === device)
+    if (!name) requireGuard(entry.type === (file ? 'file' : 'dir') && ancestors.get(dirname(path))?.dev === device)
     entries.set(name, entry)
     activityAt = Math.max(activityAt, Number(entry.mtimeNs / 1000000n) + Number(entry.mtimeNs % 1000000n) / 1e6)
     if (entry.type === 'dir') {
