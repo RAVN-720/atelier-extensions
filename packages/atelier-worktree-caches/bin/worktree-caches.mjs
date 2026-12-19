@@ -1837,9 +1837,12 @@ function sampleVolume(data, deps, sweep = false) {
     if (!integer(blocks) || blocks <= 0 || BigInt(bavail) > BigInt(blocks)) return sweep ? { available, high: false } : null
     const free = BigInt(bavail) * BigInt(bsize), total = BigInt(blocks) * BigInt(bsize)
     if (!Number.isSafeInteger(Number(total))) return sweep ? { available } : null
-    const floor = 30n * 1024n ** 3n, fraction = (3n * total + 19n) / 20n
-    return { available, totalBytes: Number(total), thresholdBytes: Number(fraction > floor ? fraction : floor),
-      high: free < floor || 20n * free < 3n * total, checkout: 10n * free <= total }
+    // Free toward the host's cleanup start line: the target it passes, else max(45 GiB, 25% of capacity).
+    const floor = 45n * 1024n ** 3n, fraction = (total + 3n) / 4n
+    const threshold = Number.isSafeInteger(deps.targetFreeBytes) && deps.targetFreeBytes > 0
+      ? BigInt(deps.targetFreeBytes) : fraction > floor ? fraction : floor
+    return { available, totalBytes: Number(total), thresholdBytes: Number(threshold),
+      high: free < threshold, checkout: 10n * free <= total }
   } catch { return null }
 }
 
@@ -3414,6 +3417,7 @@ export async function pruneWorktreeCaches(options, injected = {}) {
     if (invalid) { return skip(invalid, 'ownership') }
     if (identity(canonical(manifest.dataDir)) !== identity(data)) { return skip('owners-invalid', 'ownership') }
     deps.stableCheckout = manifest.stableCheckout
+    deps.targetFreeBytes = options.targetFreeBytes
     const startSample = sampleVolume(data, deps, true)
     report.availableBefore = startSample?.available ?? null
     if (startSample?.totalBytes) {
@@ -4023,7 +4027,7 @@ async function cli() {
   const args = process.argv.slice(2), seen = new Set()
   for (let i = 0; i < args.length; i++) {
     const option = args[i]
-    if (!['--owners-file', '--owners-request', '--data', '--dry-run', '--json', '--pressure-check', '--completion-refresh-v2', '--parent-pid', '--deadline', '--source'].includes(option) || seen.has(option)) { console.error('Invalid arguments'); process.exitCode = 1; return }
+    if (!['--owners-file', '--owners-request', '--data', '--dry-run', '--json', '--pressure-check', '--completion-refresh-v2', '--parent-pid', '--deadline', '--source', '--target-free-bytes'].includes(option) || seen.has(option)) { console.error('Invalid arguments'); process.exitCode = 1; return }
     seen.add(option)
     if (!['--json', '--pressure-check', '--completion-refresh-v2', '--dry-run'].includes(option)) {
       if (!args[i + 1] || args[i + 1].startsWith('--')) { console.error('Option value required'); process.exitCode = 1; return }
@@ -4033,8 +4037,8 @@ async function cli() {
   const request = args.indexOf('--owners-request'), file = args.indexOf('--owners-file'), data = args.indexOf('--data')
   if ((file < 0) === (request < 0) || (seen.has('--pressure-check') && (file < 0 || !seen.has('--json')))) { console.error('Owners manifest required'); process.exitCode = 1; return }
   const value = option => seen.has(option) ? args[args.indexOf(option) + 1] : undefined
-  const parent = value('--parent-pid'), deadline = value('--deadline'), source = value('--source')
-  if ([parent, deadline].some(v => v !== undefined && (!/^[1-9][0-9]*$/.test(v) || !Number.isSafeInteger(Number(v)))) ||
+  const parent = value('--parent-pid'), deadline = value('--deadline'), source = value('--source'), target = value('--target-free-bytes')
+  if ([parent, deadline, target].some(v => v !== undefined && (!/^[1-9][0-9]*$/.test(v) || !Number.isSafeInteger(Number(v)))) ||
       (source !== undefined && !['daily', 'host', 'disk-check', 'completed'].includes(source))) {
     console.error('Invalid run metadata'); process.exitCode = 1; return
   }
@@ -4052,7 +4056,8 @@ async function cli() {
     const execute = promisify(execFile)
     const report = await pruneWorktreeCaches({
       data: data < 0 ? process.env.ATELIER_DATA || join(homedir(), 'Library/Application Support/atelier') : args[data + 1],
-      ownersFile: value('--owners-file'), ownersRequest: value('--owners-request'), dryRun, source, completionRefreshV2
+      ownersFile: value('--owners-file'), ownersRequest: value('--owners-request'), dryRun, source, completionRefreshV2,
+      ...(target !== undefined && { targetFreeBytes: Number(target) })
     }, {
       stopReason: () => watch.stopReason() ?? exchange?.stopReason(),
       scan: () => scanProcesses((cmd, args, options) => execute(cmd, args, { ...options, signal: watch.signal })),

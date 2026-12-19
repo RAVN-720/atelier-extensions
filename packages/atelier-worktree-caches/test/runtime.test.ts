@@ -161,6 +161,15 @@ it.each(['legacy', 'coordinator', 'coordinator retry'])('writes private %s owner
   expect(statSync(marker()).mode & 0o777).toBe(0o600)
   expect(JSON.parse(readFileSync(marker(), 'utf8'))).toMatchObject({ source: 'host', freedBytes: 8192 })
 })
+it.each([[123456789, ['--target-free-bytes', '123456789']], [0, []], [1.5, []]])('passes the host cleanup start line %s to the child', async (target, extra) => {
+  const result = service.run({ source: 'disk-check', targetFreeBytes: target })
+  await vi.waitFor(() => expect(host.execFile).toHaveBeenCalledOnce())
+  const args = host.execFile.mock.calls[0][1] as string[]
+  const at = args.indexOf('--source')
+  expect(args.slice(at + 2, at + 2 + extra.length)).toEqual(extra)
+  expect(args.includes('--target-free-bytes')).toBe(extra.length > 0)
+  await result
+})
 it.each(['unavailable', 'request-failure', '429', 'child-failure'])('leaves no marker and cleans private files after coordinator %s', async failure => {
   const db = vi.fn(() => { throw new Error('Worker database forbidden') })
   const write = vi.fn(writePrivateJson)
