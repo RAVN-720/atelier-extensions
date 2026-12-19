@@ -1,12 +1,64 @@
 # Atelier 工作目錄快取回收
 
-## 1.12.2 磁碟不足時會回收什麼
+## 1.13.1 磁碟不足時會回收什麼
 
 **每批最多八項。磁碟仍不足時，掃描器會繼續檢查下一批本機快取。** 優先檢查根目錄的 `.venv` 和 `node_modules`，讓大量零散的 Python 快取不會占滿第一批。整個工作目錄和 webpack 編譯目錄仍限首批。掃描器在達標、候選用盡、超時或無法確認主機安全時停止。
 
 - Git 新增了可雙向核對的工作目錄，或同時移除了登記與目錄時，保留同名、路徑重疊和共用成員的群組。登記改指別處時保留受影響的儲存庫，無法辨認位置就停止整輪。
 - 大型快取刪除超過 30 秒時，重新檢查程序及剩餘檔案。目錄有人使用或檔案有變動就停止該項。單一快取刪除失敗時，其他獨立群組可繼續，這輪仍記為未完成。
 - 程序掃描拋錯或任務資料讀取暫時失敗時，在原期限內重試一次。無法取得有效資料就停止。仍有執行中的紀錄或明確使用證據時，即使工作目錄閒置超過一天也會保留快取。
+
+## 1.13.0 Task end, idle budget and exact ownership
+
+Task-end and idle-budget checks precede cache cleanup. An unfinished run blocks cleanup even when the inferred ownership expires.
+
+**Ownership.** The owner task comes, in order, from:
+1. the checkout's marker `<git common dir>/worktrees/<name>/atelier-task` (one task id per line);
+2. a direct binding in the coordinator snapshot;
+3. live processes whose cwd is inside the checkout and whose environment has `ATELIER_TASK_ID`. On the first such sighting, a real run writes the marker. An id the snapshot does not know counts as an open task.
+4. Run windows, as a last resort for checkouts with no marker. They protect a checkout for at most 2 days after its last modification. The report marks such a checkout `expired: "run-window"` and lists the former candidates in `candidateTaskIds`.
+
+**Task end.** A checkout is removed whole when all of these hold:
+- every exact owner (marker, binding or process) has finished or been cancelled;
+- at least 5 minutes have passed since the task ended;
+- no process runs inside the checkout.
+
+Uncommitted and untracked (not ignored) files are first saved as one commit on `refs/atelier/archive/<taskId>/<worktree-name>`. A temporary index is used, so the user's index, stash and branches are untouched. The commit message names the base HEAD. A detached HEAD is also kept on `<ref>-head`. The branch stays, then `git worktree remove --force` runs. To restore:
+
+```sh
+git worktree add <path> <branch>
+git -C <path> checkout refs/atelier/archive/<taskId>/<name> -- .
+```
+
+**Budget.** Each repository keeps at most `maxIdleWorktrees` idle checkouts (default 20). Checkouts with an open owner are not counted. Above the limit, the least recently used finished or unowned checkouts go first, under the same rules. A checkout needs at least 1 hour of quiet to count as a victim. Set the limit in the profile package: `{"maxIdleWorktrees": 30}` under `atelier-worktree-caches`.
+
+**Never removed.** A checkout always stays if it has any of:
+- a live process inside;
+- an `outputs` directory (untracked or ignored);
+- a secret, key or archive;
+- a `.env*` that is not a copy;
+- a nested repository;
+- a merge, rebase, cherry-pick, revert or bisect in progress;
+- `refs/worktree`, `refs/bisect` or `refs/rewritten`;
+- a lock;
+- an uncertain sibling group.
+
+The report gives the reason in `retire`.
+
+**`.env` copies.** A `.env*` file is not protected content if it is a symlink, or if its bytes equal one of these:
+- the file named in `<git admin dir>/atelier-env-source`;
+- the main checkout's file with the same name.
+
+一般清理優先檢查 .next。磁碟不足時，根目錄的相依套件要通過重建驗證與最新的任務歸屬檢查。
+
+**Reports.** A pass that deleted and planned nothing reports `status: "checked"` instead of `"pruned"`. A record whose caches all stayed says `caches-kept` or `no-caches` instead of `idle`. `domains["worktree-removal"].retire` counts task-end and budget decisions, including `budget[repo]`. Once a day, `history.jsonl` gets a `worktree-ledger` line with bytes per category:
+- `caches[repo]`: cache bytes per repository;
+- `worktrees[repo]`: `{count, bytes}` of whole checkouts per repository;
+- `roots[root]`: bytes under each worktree root.
+
+**Off switch.** Create `artifact-retention/worktree-retire.disabled` to stop task-end and budget removal. Cache rules keep running.
+
+## 1.12.1 磁碟不足時會回收什麼
 
 **主機可用量低於 30 GiB 或總容量的 15% 時，三種自動掃描都會檢查可重建的快取。** 以兩者較高者為準。例如 460 GiB 的磁碟剩 57.6 GiB 就會檢查，達 69 GiB 即停止。每輪依資料目錄所在磁碟的實際位元組計算。一般回收已解除壓力、容量不可靠或跨磁碟時，會停止提前回收。
 
@@ -72,7 +124,7 @@ ATELIER_CORE_ROOT="$HOME/atelier" node "$HOME/atelier/node_modules/vitest/vitest
 - 只看這個目錄本身。同組其他成員進行中或剛使用不會阻擋。這個目錄有人使用、含巢狀儲存庫、受保護或掃描失敗時，仍會保留。
 - 每日排程、主機套用、獨立 CLI、可用空間高於 10%、建立 `worktree-pressure.disabled` 或限快取模式時不刪除，維持 `task-active`。
 
-### 1.7.1 清理期間新增工作目錄（1.12.2 已縮小保留範圍）
+### 1.7.1 清理期間新增工作目錄（1.13.1 已縮小保留範圍）
 
 同一專案下同名的工作目錄會一起檢查。清理期間若 Git 新增工作目錄，清理程式會保留受影響的群組。若新目錄位於另一個工作目錄內或包含它，也會保留另一個目錄和同組項目。其他群組繼續回收。
 
@@ -155,7 +207,7 @@ Ordinary cache cleanup waits 24 hours after the later of task completion or sour
 
 一般掃描無法確認整台主機的安全狀態時，整輪提前回收停止。工作主機在每項檢查前、實際移除前和結束後重新讀取容量。任務快照有效期十分鐘。結案最多核對三份任務快照，其他入口最多兩份。過期、刷新失敗、重新開啟任務或同組歸屬改變時，停止受影響的動作。
 
-每批最多檢查八項。快取、編譯目錄、工作目錄與同組成員各占一個名額，查驗失敗也計入。同類項目依閒置時間和路徑排序，有 webpack 或整個工作目錄時，每 30 分鐘輪換起點。同組名額不足就整組延後，超過八項的群組不拆開回收。單一目錄有超過八個分散的 `__pycache__` 時，依相對路徑分項輪換。1.7.4 起，若上次因保護規則或證據不足而保留整組，且目錄與任務紀錄未變，兩小時內會先查其他組。有空位時仍會重查。上次的結果只影響順序，每次刪除都要重新驗證。1.7.5 起，有快取等待時，工作目錄合計最多先占四個名額，快取用不完的名額再分給工作目錄。
+每批最多檢查八項。快取、編譯目錄、工作目錄與同組成員各占一個名額，查驗失敗也計入。同類本機快取優先查占用空間較大者，有 webpack 或整個工作目錄時，每 30 分鐘輪換起點。同組名額不足就整組延後，超過八項的群組不拆開回收。單一目錄有超過八個分散的 `__pycache__` 時，分批檢查。1.7.4 起，若上次因保護規則或證據不足而保留整組，且目錄與任務紀錄未變，兩小時內會先查其他組。有空位時仍會重查。上次的結果只影響順序，每次刪除都要重新驗證。1.7.5 起，有快取等待時，工作目錄合計最多先占四個名額，快取用不完的名額再分給工作目錄。
 
 ### 可重建證據及復原方式
 

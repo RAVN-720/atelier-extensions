@@ -925,9 +925,18 @@ it.each([
   const require = createRequire(import.meta.url)
   const { activate } = require('../index.cjs')
   const isolation = require(join(process.env.ATELIER_CORE_ROOT!, 'scripts/test-isolation-preload.cjs'))
-  const release = isolation.registerCommand('/usr/sbin/lsof', ['-nP', '-Fpn'])
   const repo = join(realpathSync(host.home), 'project'), tree = join(repo, '.worktrees', 'job')
   const cache = join(tree, '.mypy_cache'), clone = join(realpathSync(host.home), 'independent')
+  // The shipped child also lists process cwds for task sightings and ranks
+  // pressure units with du. Task-end removal and the daily ledger have their
+  // own tests; here they stay off so the cache rules are what runs.
+  const releases = [isolation.registerCommand('/usr/sbin/lsof', ['-nP', '-Fpn']),
+    isolation.registerCommand('/usr/sbin/lsof', ['-nP', '-a', '-d', 'cwd', '-Fpn']),
+    isolation.registerCommand('/usr/bin/du', ['-skx', cache])]
+  const release = () => { for (const done of releases) done() }
+  mkdirSync(retentionDir(), { recursive: true })
+  writeFileSync(join(retentionDir(), 'worktree-retire.disabled'), '')
+  writeFileSync(join(retentionDir(), 'worktree-ledger.json'), JSON.stringify({ at: Date.now() }))
   const git = (...args: string[]) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' }).trim()
   const old = new Date(Date.now() - 15 * 3600_000)
   function age(path: string) {

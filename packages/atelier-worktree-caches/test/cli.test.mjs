@@ -52,7 +52,9 @@ beforeEach(() => {
   mkdirSync(join(repo, '.git/worktrees'), { recursive: true }); mkdirSync(data)
   registered = []; tracked = []; unignored = new Set()
   owners = { version: 1, generatedAt: NOW, home, dataDir: data, stableCheckout: join(home, 'atelier'), repositories: [repo], owned: [] }
-  deps = { now: () => NOW, statfs: () => ({ bavail: 1024, bsize: 4096 }), scan: vi.fn(async () => ({ commands: [], openPaths: [] })), log: vi.fn(), git: vi.fn(async (args, cwd) => {
+  // Whole-checkout retirement, run-window expiry and the daily ledger have
+  // their own tests in retire.test.mjs.
+  deps = { now: () => NOW, retire: false, ledger: false, runWindowMaxMs: Infinity, statfs: () => ({ bavail: 1024, bsize: 4096 }), scan: vi.fn(async () => ({ commands: [], openPaths: [] })), log: vi.fn(), git: vi.fn(async (args, cwd) => {
     if (args[0] === 'worktree') return `worktree ${repo}\0HEAD aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\0detached\0\0` + registered.map(entry => `worktree ${entry.path}\0HEAD aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\0detached\0${entry.locked ? 'locked\0' : ''}\0`).join('')
     if (args[0] === 'ls-files') {
       if (!args.includes('--others')) return tracked.join('\0') + '\0'
@@ -1365,7 +1367,7 @@ function realWorktree(name, ignore = '') {
   owners.owned = [{ path, state: 'finished', finishedAt: NOW - 60 * HOUR, taskIds: [name] }]
   return { path, realRepo }
 }
-const realDeps = () => ({ now: () => NOW, statfs: deps.statfs, scan: deps.scan, log: deps.log })
+const realDeps = () => ({ now: () => NOW, retire: false, ledger: false, runWindowMaxMs: Infinity, statfs: deps.statfs, scan: deps.scan, log: deps.log })
 
 it.each([null, '.venv/lib/python3.12/site-packages/pkg/outputs/index.py'])('proves internal ignore content with real Git and preserves visible or tracked content (interrupt=%s)', async interrupted => {
   const { path, realRepo } = realWorktree('internal-ignore', '__pycache__/\nnode_modules/\n')
@@ -1426,7 +1428,7 @@ it.each(['legacy', 'coordinator'])('prunes real ASAR dependencies through the El
     import { pruneWorktreeCaches } from ${JSON.stringify(new URL('../bin/worktree-caches.mjs', import.meta.url).href)};
     const args = process.argv.slice(2);
     const options = { data: ${JSON.stringify(data)}, ...(args.includes('--owners-file') ? { ownersFile: args[args.indexOf('--owners-file') + 1] } : { ownersRequest: args[args.indexOf('--owners-request') + 1] }), dryRun: args.includes('--dry-run') };
-    console.log(JSON.stringify(await pruneWorktreeCaches(options, { now: () => ${NOW}, scan: async () => ({ commands: [], openPaths: [] }), log: () => {} })));
+    console.log(JSON.stringify(await pruneWorktreeCaches(options, { now: () => ${NOW}, retire: false, ledger: false, runWindowMaxMs: Infinity, scan: async () => ({ commands: [], openPaths: [] }), log: () => {} })));
   `)
   const driver = `
     import { existsSync, lstatSync, mkdirSync, writeFileSync } from 'node:fs';
@@ -1842,7 +1844,7 @@ it.each(['signal', 'orphaned', 'deadline'])('stops between items and records the
     const watch = watchCleanup(parent, Date.now() + 60000)
     try {
       await pruneWorktreeCaches({ data: ${JSON.stringify(data)}, owners: ${JSON.stringify(owners)}, source: 'disk-check' }, {
-        now: () => ${NOW}, scan: async () => ({ commands: [], openPaths: [] }),
+        now: () => ${NOW}, retire: false, ledger: false, runWindowMaxMs: Infinity, scan: async () => ({ commands: [], openPaths: [] }),
         stopReason: watch.stopReason,
         removeEntry(...args) {
           const result = remove(...args)
@@ -2616,24 +2618,25 @@ function rankedTrees(count = 1) {
   return caches
 }
 
-it.each(['restart', 'changed root'])('continues past eight protected caches in one sweep and rechecks after %s', async kind => {
-  const caches = rankedTrees(9)
-  for (const cache of caches.slice(0, 8)) {
-    file(join(cache, '.env'), 'secret')
-    age(cache)
-  }
-  const first = await pressureRun()
-  expect(deleted(first)).toEqual([caches[8]])
-  expect(domain(first).pressure).toMatchObject({ considered: 9, deferred: 0 })
-  if (kind === 'changed root') {
-    unlinkSync(join(caches[0], '.env'))
-    age(caches[0])
-  }
-  const next = await pressureRun()
-  expect(deleted(next).sort()).toEqual(kind === 'restart' ? [] : [caches[0]])
-  for (const cache of caches.slice(kind === 'restart' ? 0 : 1, 8))
-    expect(readFileSync(join(cache, '.env'), 'utf8')).toBe('secret')
-}, 60000)
+it.each([['restart', 8], ['changed root', 8], ['beyond the former group cap', 64]])(
+  'continues past protected caches in one sweep (%s)', async (kind, count) => {
+    const caches = rankedTrees(count + 1)
+    for (const cache of caches.slice(0, count)) {
+      file(join(cache, '.env'), 'secret')
+      age(cache)
+    }
+    const first = await pressureRun()
+    expect(deleted(first)).toEqual([caches[count]])
+    expect(domain(first).pressure).toMatchObject({ considered: count + 1, deferred: 0 })
+    if (kind === 'changed root') {
+      unlinkSync(join(caches[0], '.env'))
+      age(caches[0])
+    }
+    const next = await pressureRun()
+    expect(deleted(next).sort()).toEqual(kind !== 'changed root' ? [] : [caches[0]])
+    for (const cache of caches.slice(kind !== 'changed root' ? 0 : 1, count))
+      expect(readFileSync(join(cache, '.env'), 'utf8')).toBe('secret')
+  }, 60000)
 
 it.each([
   [12 * HOUR - 1, 10, 0, 0], [12 * HOUR, 10, 1, 1], [13 * HOUR, 0, 1, 1],
@@ -2709,7 +2712,7 @@ it.each([{ blocks: undefined }, { blocks: 0 }, { blocks: -1 }, { bsize: 0 }, { b
   expect(existsSync(cache)).toBe(true)
 })
 
-it('orders equal ages by path, spends a failed slot, continues preview and stops apply on relief', async () => {
+it('ranks larger local caches first and equal sizes by path, spends a failed slot, continues preview and stops apply on relief', async () => {
   const caches = rankedTrees(9)
   owners.owned[8].finishedAt = NOW - 14 * HOUR
   file(join(caches[8], '3.12/notes.ipynb'))
@@ -2821,7 +2824,7 @@ it('reacquires the persistent lock after a killed pressure child and credits onl
     import { removeEntry } from ${JSON.stringify(new URL('../bin/retention-primitives.mjs', import.meta.url).href)}
     const owners = ${JSON.stringify(owners)}
     await pruneWorktreeCaches({data: owners.dataDir, owners}, {
-      now: () => ${NOW}, scan: async () => ({ commands: [], openPaths: [] }),
+      now: () => ${NOW}, retire: false, ledger: false, runWindowMaxMs: Infinity, scan: async () => ({ commands: [], openPaths: [] }),
       statfs: () => (${JSON.stringify(volume())}), refreshOwners: async () => ({...owners, generatedAt: ${NOW}}),
       removeEntry(...args) { const removed = removeEntry(...args); if (!removed.error) process.kill(process.pid, 'SIGKILL'); return removed }
     })`)
@@ -3207,7 +3210,7 @@ function orchardRepo() {
   return orchard
 }
 
-it.each(['excluded', 'nested', 'same repo', 'removed', 'malformed', 'alias'])('isolates a registration change mid-run (%s)', async kind => {
+it.each(['excluded', 'nested', 'same repo', 'removed', 'malformed', 'missing gitdir', 'alias'])('isolates a registration change mid-run (%s)', async kind => {
   const { path, realRepo } = realWorktree('citrus', 'node_modules/\n')
   const orchard = ['same repo', 'removed'].includes(kind) ? realRepo : orchardRepo(), peer = join(orchard, '.worktrees/orange')
   sh(orchard, 'worktree', 'add', '-q', '--detach', peer)
@@ -3223,6 +3226,7 @@ it.each(['excluded', 'nested', 'same repo', 'removed', 'malformed', 'alias'])('i
       added = true
       if (kind === 'removed') sh(orchard, 'worktree', 'remove', target)
       else sh(orchard, 'worktree', 'add', '-q', '--detach', target)
+      if (kind === 'missing gitdir') unlinkSync(join(adminOf(target), 'gitdir'))
       if (kind === 'malformed') file(join(adminOf(target), 'gitdir'), 'garbage\n')
       if (kind === 'alias') {
         const alias = join(data, 'alias')
@@ -3236,7 +3240,7 @@ it.each(['excluded', 'nested', 'same repo', 'removed', 'malformed', 'alias'])('i
   const result = domain(report)
   expect(existsSync(other)).toBe(true)
   expect(existsSync(join(target, '.git'))).toBe(kind !== 'removed')
-  if (kind === 'malformed' || kind === 'alias') {
+  if (['malformed', 'missing gitdir', 'alias'].includes(kind)) {
     expect(result).toMatchObject({ status: 'skipped', reason: 'inspection-failed' })
     expect(existsSync(cache)).toBe(true)
     return
@@ -4743,7 +4747,7 @@ it.each(['direct', 'inferred', 'starts during refresh', 'in use'])('keeps an idl
   else Object.assign(owners.owned[0], { state: 'active', taskIds: ['first'], finishedAt: null,
     ...(kind === 'in use' ? { inUseTaskIds: ['first'] } : { activeTaskIds: ['first'] }) })
   if (['direct', 'inferred'].includes(kind)) owners.runs.windows[0].endedAt = null
-  const report = await pressureRun(false, { refreshOwners: async () => {
+  const report = await pressureRun(false, { runWindowMaxMs: WORKTREE_CACHES.runWindowMaxMs, refreshOwners: async () => {
     const next = { ...structuredClone(owners), generatedAt: NOW }
     if (kind === 'starts during refresh') next.runs.windows[0].endedAt = null
     return next
