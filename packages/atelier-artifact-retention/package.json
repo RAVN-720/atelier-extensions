@@ -1,6 +1,6 @@
 {
   "name": "atelier-artifact-retention",
-  "version": "1.0.2",
+  "version": "1.1.0",
   "private": true,
   "description": "Optional retention of Atelier daemon releases and TestFlight build artifacts.",
   "main": "./index.cjs",
