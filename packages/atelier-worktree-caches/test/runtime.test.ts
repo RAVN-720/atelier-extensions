@@ -125,21 +125,26 @@ it('aggregates co-ownership conservatively and rejects invalid timestamps as act
   task('invalid', 'done', { worktreePath: '~/invalid' }, null, Number.NaN)
   expect(buildWorktreeOwnersManifest().owned.every(x => x.state === 'active')).toBe(true)
 })
-it.each(['legacy', 'coordinator'])('writes private %s ownership and launches an asynchronous bounded child with argument arrays', async mode => {
+it.each(['legacy', 'coordinator', 'coordinator retry'])('writes private %s ownership and launches an asynchronous bounded child with argument arrays', async mode => {
   const snapshot = { ...buildWorktreeOwnersManifest(), runsStatus: 'ok' as const, runs: {
     complete: true, from: null, marginMs: 120000,
     tasks: { sample: { state: 'active' as const, finishedAt: null, repositories: [host.repo!] } },
     windows: [{ taskId: 'sample', startedAt: 1, endedAt: null }]
   } }
   const db = vi.fn(() => { throw new Error('Worker database forbidden') })
-  if (mode === 'coordinator') service = createWorktreeCacheService({ ...dependencies, db, worktreeOwners: async () => snapshot }, host.script)
+  const worktreeOwners = vi.fn(async () => {
+    snapshot.generatedAt = Date.now()
+    return snapshot
+  })
+  if (mode === 'coordinator retry') worktreeOwners.mockRejectedValueOnce(Object.assign(new Error(), { code: 'ECONNRESET' }))
+  if (mode !== 'legacy') service = createWorktreeCacheService({ ...dependencies, db, worktreeOwners }, host.script)
   host.output = `diagnostic\n${host.output}`
   let finish: () => void
   host.execFile.mockImplementation((_command, _args, _options, callback) => { finish = () => callback(host.error, host.output, '') })
   const pending = runWorktreeCachePrune({ source: 'host' })
   await vi.waitFor(() => expect(host.execFile).toHaveBeenCalledOnce())
   const [command, args, options] = host.execFile.mock.calls[0]
-  const argument = mode === 'coordinator' ? '--owners-file' : '--owners-request'
+  const argument = mode !== 'legacy' ? '--owners-file' : '--owners-request'
   const ownersFile = args[args.indexOf(argument) + 1]
   expect(command).toBe(process.execPath)
   expect(args).toEqual([host.script, '--json', '--data', host.data, argument, ownersFile,
@@ -148,7 +153,7 @@ it.each(['legacy', 'coordinator'])('writes private %s ownership and launches an 
   expect(options).not.toHaveProperty('shell')
   expect(statSync(ownersFile).mode & 0o777).toBe(0o600)
   expect(statSync(join(host.data, 'artifact-retention')).mode & 0o777).toBe(0o700)
-  expect(JSON.parse(readFileSync(ownersFile, 'utf8'))).toMatchObject(mode === 'coordinator' ? snapshot : { database: host.db!.name, home: host.home, source: host.repo })
+  expect(JSON.parse(readFileSync(ownersFile, 'utf8'))).toMatchObject(mode !== 'legacy' ? snapshot : { database: host.db!.name, home: host.home, source: host.repo })
   expect(db).not.toHaveBeenCalled()
   finish!()
   await expect(pending).resolves.toMatchObject({ freedBytes: 8192, deleted: 1, skipped: {}, availableBefore: 100, availableAfter: 8292, dryRun: false, planned: 0 })
@@ -577,13 +582,16 @@ function mergedReport(preview: boolean, checkoutOnly: boolean, failed: boolean) 
   })
 }
 
-it.each(['success', 'mixed preview', 'mixed apply', 'mixed failure', 'checkout only',
+it.each(['success', 'transient', 'persistent', 'stale retry', 'mixed preview', 'mixed apply', 'mixed failure', 'checkout only',
   'missing', '429', 'oversize', 'duplicate', 'roots', 'profile', 'stale', 'same', 'future',
   'malformed', 'EPIPE', 'timeout', 'child-exit'])('frames a split request and settles %s without reusing ownership', async scenario => {
   vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
   const at = Date.now()
   let rejectLate: (error: Error) => void
   const worktreeOwners = vi.fn().mockResolvedValueOnce(refs(at - 100)).mockImplementation(async () => {
+    if (scenario === 'persistent' || (['transient', 'stale retry'].includes(scenario) && worktreeOwners.mock.calls.length === 2))
+      throw new Error('Archive references unavailable')
+    if (scenario === 'stale retry') return refs(at - 1)
     if (scenario === 'missing') return null
     if (scenario === '429') throw new Error('429 private response')
     if (scenario === 'timeout' || scenario === 'child-exit') return new Promise((_, reject) => { rejectLate = reject })
@@ -618,9 +626,12 @@ it.each(['success', 'mixed preview', 'mixed apply', 'mixed failure', 'checkout o
   await vi.advanceTimersByTimeAsync(0)
   if (scenario === 'timeout') await vi.advanceTimersByTimeAsync(90_001)
   const result = await pending
-  if (scenario === 'timeout' || scenario === 'child-exit') rejectLate!(new Error('late rejection'))
-  expect(worktreeOwners).toHaveBeenCalledTimes(2)
-  const refreshed = mixed || scenario === 'success'
+  if (scenario === 'timeout' || scenario === 'child-exit') {
+    rejectLate!(new Error('Archive references unavailable'))
+    await vi.advanceTimersByTimeAsync(0)
+  }
+  expect(worktreeOwners).toHaveBeenCalledTimes(['transient', 'persistent', 'stale retry'].includes(scenario) ? 3 : 2)
+  const refreshed = mixed || scenario === 'success' || scenario === 'transient'
   if (refreshed) {
     expect(response.split('\n')).toHaveLength(2)
     expect(JSON.parse(response)).toMatchObject({ generatedAt: at, owned: [{ path: join(host.home, 'work'), taskIds: ['id'] }] })
@@ -649,12 +660,13 @@ it.each(['success', 'mixed preview', 'mixed apply', 'mixed failure', 'checkout o
   expect(JSON.stringify(warn.mock.calls)).not.toContain('private response')
 })
 
-it.each(['one', 'two', 'order', 'duplicate', 'interleaved', 'timeout', '429', 'same', 'roots', 'v1'])(
+it.each(['one', 'two', 'transient', 'order', 'duplicate', 'interleaved', 'timeout', '429', 'same', 'roots', 'v1'])(
   'authorizes each completion request separately and releases the relay on %s', async scenario => {
     vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
     const at = Date.now()
     const worktreeOwners = vi.fn().mockResolvedValueOnce(refs(at - 100)).mockResolvedValueOnce(refs(at))
       .mockImplementation(async () => {
+        if (scenario === 'transient' && worktreeOwners.mock.calls.length === 3) throw new Error('Archive references unavailable')
         if (scenario === 'timeout') return new Promise(() => {})
         if (scenario === '429') throw new Error('429')
         if (scenario === 'same') return refs(at)
@@ -687,12 +699,12 @@ it.each(['one', 'two', 'order', 'duplicate', 'interleaved', 'timeout', '429', 's
     finish()
     const result = await pending
     const badFirst = ['order', 'v1'].includes(scenario)
-    const count = badFirst || scenario === 'interleaved' ? 0 : scenario === 'two' ? 2 : 1
+    const count = badFirst || scenario === 'interleaved' ? 0 : ['two', 'transient'].includes(scenario) ? 2 : 1
     expect(replies).toHaveLength(count)
     replies.forEach((reply, i) => expect(reply).toMatchObject({ seq: i + 1, manifest: { generatedAt: at + i * 10 } }))
-    expect(worktreeOwners).toHaveBeenCalledTimes(badFirst ? 1 : ['one', 'duplicate', 'interleaved'].includes(scenario) ? 2 : 3)
+    expect(worktreeOwners).toHaveBeenCalledTimes(scenario === 'transient' ? 4 : badFirst ? 1 : ['one', 'duplicate', 'interleaved'].includes(scenario) ? 2 : 3)
     expect(result).toMatchObject({ blockedWorktrees: 1, blockedTaskIds: ['blocked'] })
-    if (['one', 'two'].includes(scenario)) expect(result).not.toHaveProperty('failures')
+    if (['one', 'two', 'transient'].includes(scenario)) expect(result).not.toHaveProperty('failures')
     else expect(result).toMatchObject({ failures: incompleteFailures, reportPath: null })
     expect(existsSync(marker())).toBe(false)
     expect(readdirSync(retentionDir()).some(name => name.startsWith('worktree-owners-'))).toBe(false)
@@ -796,6 +808,15 @@ it.each([{ mode: 'preview' }, { mode: 'off' }, { deltaBytes: 380 }, { considered
   await expect(service.run({ source: 'disk-check' })).resolves.toBeNull()
   expect(existsSync(marker())).toBe(false)
 })
+it.each([8, 9])('validates multi-batch pressure counts against %i queued caches', async queued => {
+  service = createWorktreeCacheService({ ...dependencies, worktreeOwners: async () => refs() }, host.script)
+  host.output = JSON.stringify({ ...JSON.parse(output({ pressure: { ...sample(), considered: 9, deferred: 0 } })),
+    scan: { ...completeScan, queued } })
+  const result = await service.run({ source: 'disk-check' })
+  if (queued === 8) expect(result).toBeNull()
+  else expect(result?.pressure?.considered).toBe(9)
+})
+
 it('accepts unknown samples and rejects deletions in preview', async () => {
   service = createWorktreeCacheService({ ...dependencies, worktreeOwners: async () => refs() }, host.script)
   host.output = output({ pressure: { ...sample(), availableBefore: null, deltaBytes: null } })
@@ -805,14 +826,23 @@ it('accepts unknown samples and rejects deletions in preview', async () => {
   host.output = output({ pressure: { ...sample(), mode: 'preview' }, planned: ['path'] })
   await expect(service.run({ source: 'host', dryRun: true })).resolves.toBeNull()
 })
-it.each(['invalid', 'stale', 'future'])('refuses %s initial authority even when a previous request remains', async scenario => {
+it.each(['invalid', 'stale', 'future', 'retry timeout'])('refuses %s initial authority even when a previous request remains', async scenario => {
   const old = join(retentionDir(), 'worktree-owners-old.json')
   writePrivateJson(old, buildWorktreeOwnersManifest())
   const worktreeOwners = vi.fn(async () => scenario === 'invalid' ? { ...refs(), repositories: ['bad'] } :
     refs(Date.now() + (scenario === 'future' ? 60_000 : -600_000)))
+  if (scenario === 'retry timeout') {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+    worktreeOwners.mockImplementationOnce(async () => {
+      await new Promise(resolve => setTimeout(resolve, 60_000))
+      throw new Error('Archive references unavailable')
+    }).mockImplementationOnce(() => new Promise(() => {}))
+  }
   service = createWorktreeCacheService({ ...dependencies, worktreeOwners }, host.script)
-  await service.run({ source: 'disk-check' })
-  expect(worktreeOwners).toHaveBeenCalledOnce()
+  const pending = service.run({ source: 'disk-check' })
+  if (scenario === 'retry timeout') await vi.advanceTimersByTimeAsync(90_001)
+  await pending
+  expect(worktreeOwners).toHaveBeenCalledTimes(scenario === 'retry timeout' ? 2 : 1)
   expect(host.execFile).not.toHaveBeenCalled()
   expect(readdirSync(retentionDir())).toEqual(['worktree-owners-old.json'])
 })

@@ -2616,21 +2616,21 @@ function rankedTrees(count = 1) {
   return caches
 }
 
-it.each(['restart', 'changed root'])('moves past eight protected caches after %s', async kind => {
+it.each(['restart', 'changed root'])('continues past eight protected caches in one sweep and rechecks after %s', async kind => {
   const caches = rankedTrees(9)
   for (const cache of caches.slice(0, 8)) {
     file(join(cache, '.env'), 'secret')
     age(cache)
   }
   const first = await pressureRun()
-  expect(deleted(first)).toEqual([])
-  expect(domain(first).pressure.considered).toBe(8)
+  expect(deleted(first)).toEqual([caches[8]])
+  expect(domain(first).pressure).toMatchObject({ considered: 9, deferred: 0 })
   if (kind === 'changed root') {
     unlinkSync(join(caches[0], '.env'))
     age(caches[0])
   }
   const next = await pressureRun()
-  expect(deleted(next).sort()).toEqual(kind === 'restart' ? [caches[8]] : [caches[0], caches[8]])
+  expect(deleted(next).sort()).toEqual(kind === 'restart' ? [] : [caches[0]])
   for (const cache of caches.slice(kind === 'restart' ? 0 : 1, 8))
     expect(readFileSync(join(cache, '.env'), 'utf8')).toBe('secret')
 }, 60000)
@@ -2709,15 +2709,15 @@ it.each([{ blocks: undefined }, { blocks: 0 }, { blocks: -1 }, { bsize: 0 }, { b
   expect(existsSync(cache)).toBe(true)
 })
 
-it('orders equal ages by path, spends a failed slot, caps preview and stops apply on relief', async () => {
+it('orders equal ages by path, spends a failed slot, continues preview and stops apply on relief', async () => {
   const caches = rankedTrees(9)
   owners.owned[8].finishedAt = NOW - 14 * HOUR
   file(join(caches[8], '3.12/notes.ipynb'))
   age(caches[8])
   const dry = await pressureRun(true)
   expect(dry.scan.queued).toBe(9)
-  expect(domain(dry).pressure).toMatchObject({ considered: 8, planned: 7, deferred: 1, deleted: 0, allocatedBytes: 0 })
-  expect(domain(dry).planned).toEqual(caches.slice(0, 7))
+  expect(domain(dry).pressure).toMatchObject({ considered: 9, planned: 8, deferred: 0, deleted: 0, allocatedBytes: 0 })
+  expect(domain(dry).planned).toEqual(caches.slice(0, 8))
   const apply = await pressureRun(false, { statfs: () => volume(existsSync(caches[0]) ? 10 : 15) })
   expect(domain(apply).pressure).toMatchObject({ reason: 'relief', considered: 2, planned: 1, deleted: 1, deferred: 7, deltaBytes: 5 * percentBytes, allocatedBytes: apply.freedBytes })
   expect(deleted(apply)).toEqual([caches[0]])
@@ -2801,7 +2801,7 @@ it.each(['remaining proof', 'lost proof'])('recounts only remaining links after 
     unlinkSync(path)
   } })
   expect(first.incomplete).toBe(true)
-  expect(domain(first).pressure).toMatchObject({ deleted: 0, failed: 1, deferred: 1, allocatedBytes: bytes, reason: 'partial-failure' })
+  expect(domain(first).pressure).toMatchObject({ deleted: 0, failed: 2, deferred: 0, allocatedBytes: bytes, reason: 'partial-failure' })
   expect(first.freedBytes).toBe(bytes)
   expect(caches.every(path => existsSync(path))).toBe(true)
   if (kind === 'lost proof') unlinkSync(join(caches[0], 'CACHEDIR.TAG'))
@@ -3207,29 +3207,36 @@ function orchardRepo() {
   return orchard
 }
 
-it.each(['excluded', 'nested', 'malformed'])('keeps other groups when another repository registers a worktree mid-run (%s)', async kind => {
+it.each(['excluded', 'nested', 'same repo', 'removed', 'malformed', 'alias'])('isolates a registration change mid-run (%s)', async kind => {
   const { path, realRepo } = realWorktree('citrus', 'node_modules/\n')
-  const orchard = orchardRepo(), peer = join(orchard, '.worktrees/orange')
+  const orchard = ['same repo', 'removed'].includes(kind) ? realRepo : orchardRepo(), peer = join(orchard, '.worktrees/orange')
   sh(orchard, 'worktree', 'add', '-q', '--detach', peer)
   owners.owned.push({ ...owners.owned[0], path: peer })
   const cache = join(path, 'node_modules'), other = join(peer, 'node_modules')
   for (const dir of [cache, other]) file(join(dir, 'lib/a.js'))
   idle(path, realRepo, orchard)
-  const target = join(kind === 'nested' ? path : data, 'ci-build')
+  const target = join(kind === 'nested' ? path : data, 'orange')
+  if (kind === 'removed') sh(orchard, 'worktree', 'add', '-q', '--detach', target)
   let added = false
   const report = await runReal({}, { git(args, cwd) {
     if (!added && cwd === path && args[0] === 'ls-files') {
       added = true
-      sh(orchard, 'worktree', 'add', '-q', '--detach', target)
+      if (kind === 'removed') sh(orchard, 'worktree', 'remove', target)
+      else sh(orchard, 'worktree', 'add', '-q', '--detach', target)
       if (kind === 'malformed') file(join(adminOf(target), 'gitdir'), 'garbage\n')
+      if (kind === 'alias') {
+        const alias = join(data, 'alias')
+        symlinkSync(path, alias)
+        file(join(adminOf(target), 'gitdir'), join(alias, '.git') + '\n')
+      }
     }
     return gitRun(args, cwd)
   } })
   expect(added).toBe(true)
   const result = domain(report)
   expect(existsSync(other)).toBe(true)
-  expect(existsSync(join(orchard, '.git/worktrees/ci-build'))).toBe(true)
-  if (kind === 'malformed') {
+  expect(existsSync(join(target, '.git'))).toBe(kind !== 'removed')
+  if (kind === 'malformed' || kind === 'alias') {
     expect(result).toMatchObject({ status: 'skipped', reason: 'inspection-failed' })
     expect(existsSync(cache)).toBe(true)
     return
@@ -3275,6 +3282,25 @@ it.each(['absent', 'source remains', 'dangling ancestor', 'dangling repository']
     expect(existsSync(cache)).toBe(false)
   })
 
+it.each(['initial', 'after refresh', 'final', 'ordinary deletion'])('keeps independent progress after a transient failure at %s', async phase => {
+  const [first, second] = rankedTrees(2)
+  let scans = 0
+  if (phase === 'ordinary deletion') owners.owned[0].finishedAt = NOW - DAY
+  const report = await pressureRun(false, {
+    scan: async () => {
+      if (++scans === ['initial', 'after refresh', 'final'].indexOf(phase) + 1) throw new Error('transient')
+      return { commands: [], openPaths: [] }
+    },
+    unlink: path => {
+      if (phase === 'ordinary deletion' && path.startsWith(first + '/')) throw new Error('denied')
+      unlinkSync(path)
+    }
+  })
+  expect(deleted(report)).toEqual(phase === 'ordinary deletion' ? [second] : [first, second])
+  expect(report.incomplete).toBe(phase === 'ordinary deletion')
+  expect(existsSync(second)).toBe(false)
+})
+
 it.each(['inspection', 'deletion'])('continues pressure in other groups after one slot fails inspection (%s)', async kind => {
   const [first, second] = rankedTrees(2)
   let refreshed = false
@@ -3283,18 +3309,21 @@ it.each(['inspection', 'deletion'])('continues pressure in other groups after on
     git(args, cwd) {
     if (refreshed && cwd === dirname(first) && args[0] === 'ls-files') throw new Error('Cannot inspect index')
     return gitRun(args, cwd)
-  } } : { removeEntry() { throw new Error('Cannot remove cache') } })
+  } } : { removeEntry(path, unlink, guard) {
+    if (path === first) throw new Error('Cannot remove cache')
+    return removeInspected(path, unlink, guard)
+  } })
   const inspecting = kind === 'inspection'
   const reason = inspecting ? 'inspection-failed' : 'partial-failure'
   expect(domain(report).worktrees.find(row => row.path === dirname(first)).pressure).toContainEqual({ name: first, kind: 'cache', reason })
   expect(report.scan.blockers).toEqual(inspecting ? { 'pressure-inspection': 1 } : { deletion: 1 })
-  expect(domain(report).pressure).toMatchObject({ reason: inspecting ? 'completed' : reason, failed: 1, deferred: inspecting ? 0 : 1 })
+  expect(domain(report).pressure).toMatchObject({ reason: inspecting ? 'completed' : reason, failed: 1, deferred: 0 })
   expect(existsSync(first)).toBe(true)
-  expect(existsSync(second)).toBe(!inspecting)
-  expect(deleted(report)).toEqual(inspecting ? [second] : [])
+  expect(existsSync(second)).toBe(false)
+  expect(deleted(report)).toEqual([second])
 })
 
-it.each(['ordinary', 'refresh', 'slot'])('keeps pressure running across an attributed registration change during %s', async phase => {
+it.each(['ordinary', 'refresh', 'slot', 'same repo refresh', 'same repo slot'])('keeps pressure running across an attributed registration change during %s', async phase => {
   const [cache] = rankedTrees()
   const orchard = orchardRepo(), peer = join(orchard, '.worktrees/branch')
   sh(orchard, 'worktree', 'add', '-q', '--detach', peer)
@@ -3305,15 +3334,16 @@ it.each(['ordinary', 'refresh', 'slot'])('keeps pressure running across an attri
   const add = () => {
     if (added) return
     added = true
-    sh(orchard, 'worktree', 'add', '-q', '--detach', join(data, 'ci-build'))
+    const sameRepo = phase.startsWith('same repo')
+    sh(sameRepo ? dirname(cache) : orchard, 'worktree', 'add', '-q', '--detach', join(data, sameRepo ? 'ci-build' : 'branch'))
   }
   const report = await pressureRun(false, {
     refreshOwners: async () => {
-      if (phase === 'refresh') add()
+      if (phase.endsWith('refresh')) add()
       return { ...owners, generatedAt: NOW }
     },
     git(args, cwd) {
-      if (args[0] === 'ls-files' && (phase === 'ordinary' && cwd === peer || phase === 'slot' && cwd === dirname(cache))) add()
+      if (args[0] === 'ls-files' && (phase === 'ordinary' && cwd === peer || phase.endsWith('slot') && cwd === dirname(cache))) add()
       return gitRun(args, cwd)
     }
   })
@@ -3343,7 +3373,7 @@ it.each(['cache-only', 'refresh', 'slot', 'preparation'])(
     let changed = false, lists = 0, samples = 0
     const add = () => {
       changed = true
-      sh(orchard, 'worktree', 'add', '-q', '--detach', join(data, 'ci-build'))
+      sh(orchard, 'worktree', 'add', '-q', '--detach', join(data, 'citrus'))
     }
     const report = await pressureRun(false, {
       statfs: () => {
@@ -3478,7 +3508,7 @@ it.each(['list failure', 'truncated', 'bad tail', 'refresh failure', 'revived co
 
 it.each([
   ['source depth', 'source-walk'], ['target limit', 'target-walk'], ['collection', 'collection'],
-  ['ignore proof', 'git-proof'], ['process', 'process'], ['deferred', 'budget'], ['partial', 'deletion'],
+  ['ignore proof', 'git-proof'], ['process', 'process'], ['deferred', 'budget'],
   ['unknown initial', 'volume'], ['late pointer', 'admin']
 ])('preserves ordinary credit and stops early work after %s', async (kind, blocker) => {
   const [normal, early, failing] = rankedTrees(3)
@@ -3504,11 +3534,7 @@ it.each([
       }
       return answer
     },
-    inspectTarget: path => kind === 'target limit' && path === failing ? 'walk-limit' : null,
-    unlink: path => {
-      if (kind === 'partial' && path.startsWith(failing + '/')) throw new Error('partial')
-      unlinkSync(path)
-    }
+    inspectTarget: path => kind === 'target limit' && path === failing ? 'walk-limit' : null
   })
   expect(report.incomplete).toBe(true)
   expect(report.scan.blockers[blocker], JSON.stringify(report.scan)).toBeGreaterThan(0)
@@ -4530,6 +4556,33 @@ it('rejects unproven, repeated and whole-worktree plans before report truncation
   }
 })
 
+it.each([13, 24].flatMap(hours => ['idle', 'busy', 'lost scan', 'new file'].map(kind => [hours, kind])))(
+  'renews the process scan during a long deletion at %i hours (%s)', async (hours, kind) => {
+    const { path, cache } = restrictedTree(hours)
+    let now = NOW, removed = 0, bytes = 0
+    const report = await pressureRun(false, {
+      now: () => now,
+      scan: async () => {
+        if (removed && kind === 'lost scan') throw new Error('offline')
+        if (removed && kind === 'new file') file(join(cache, 'personal'))
+        return { commands: [], openPaths: removed && kind === 'busy' ? [path] : [] }
+      },
+      unlink: file => {
+        bytes += lstatSync(file).blocks * 512
+        unlinkSync(file)
+        if (++removed === 1) now += WORKTREE_CACHES.scanMaxAgeMs
+      }
+    })
+    expect(report.freedBytes).toBe(bytes)
+    expect(deleted(report)).toEqual(kind === 'idle' ? [cache] : [])
+    expect(existsSync(cache)).toBe(kind !== 'idle')
+    if (kind !== 'idle') {
+      expect(removed).toBe(1)
+      expect(report.incomplete).toBe(true)
+    }
+    if (kind === 'new file') expect(existsSync(join(cache, 'personal'))).toBe(true)
+  })
+
 it.each([13, 24].flatMap(hours => ['interruption', 'replaced pointer', 'new owner alias'].map(kind => [hours, kind])))(
   'rechecks an interrupted cache and counts each removed file only once at %i hours (%s)', async (hours, kind) => {
     const { path, cache } = restrictedTree(hours)
@@ -4680,9 +4733,28 @@ it.each(['idle 23 hours', 'below pressure', 'without pressure check', 'pressure 
 // Part 3 of the dormant-task rule: an open task's checkout idle for a day
 // gives up its ignored, rebuildable cache under pressure; the checkout,
 // its source and Git state stay.
-it.each(['declared', 'idle 25 hours', 'cache only', 'inferred'])(
+it.each(['direct', 'inferred', 'starts during refresh', 'in use'])('keeps an idle dependency tree with a live run (%s)', async kind => {
+  const { path, realRepo } = pressureTree('working', 'node_modules/\n')
+  localFixture(path, 'node_modules')
+  age(path, 72); age(realRepo, 72)
+  runWindows(path, realRepo)
+  Object.assign(owners.runs.tasks.first, { state: 'active', finishedAt: null })
+  if (kind === 'inferred') owners.owned = []
+  else Object.assign(owners.owned[0], { state: 'active', taskIds: ['first'], finishedAt: null,
+    ...(kind === 'in use' ? { inUseTaskIds: ['first'] } : { activeTaskIds: ['first'] }) })
+  if (['direct', 'inferred'].includes(kind)) owners.runs.windows[0].endedAt = null
+  const report = await pressureRun(false, { refreshOwners: async () => {
+    const next = { ...structuredClone(owners), generatedAt: NOW }
+    if (kind === 'starts during refresh') next.runs.windows[0].endedAt = null
+    return next
+  } })
+  expect(deleted(report)).toEqual([])
+  expect(existsSync(join(path, 'node_modules'))).toBe(true)
+}, 60000)
+
+it.each(['declared', 'idle 25 hours', 'cache only', 'inferred', 'bytecode queue'])(
   'reclaims the ignored cache of an active task idle over a day under pressure (%s)', async kind => {
-    const { path, realRepo } = pressureTree('working', 'node_modules/\n')
+    const { path, realRepo } = pressureTree('working', 'node_modules/\n__pycache__/\n')
     const { status, rebuild } = localFixture(path, 'node_modules')
     const cache = join(path, 'node_modules')
     const active = { state: 'active', finishedAt: null }
@@ -4691,13 +4763,21 @@ it.each(['declared', 'idle 25 hours', 'cache only', 'inferred'])(
       runWindows(path, realRepo)
       Object.assign(owners.runs.tasks.first, active)
     } else Object.assign(owners.owned[0], active, { activeTaskIds: owners.owned[0].taskIds })
+    const bytecode = kind === 'bytecode queue' ? Array.from({ length: 9 }, (_, i) =>
+      join(path, 'src', 'pkg-' + i, '__pycache__', 'unknown.pyc')) : []
+    for (const target of bytecode) file(target, 'unverified')
     const hours = kind === 'idle 25 hours' ? 25 : 192
     age(path, hours); age(realRepo, hours)
     if (kind === 'cache only') developmentPolicy()
     const source = snapshot(join(path, 'src'))
     expect(domain(await pressureRun(true)).planned).toEqual([cache])
     expect(existsSync(cache)).toBe(true)
-    const report = await pressureRun()
+    const report = await pressureRun(false, bytecode.length ? { statfs: () => volume(existsSync(cache) ? 10 : 15) } : {})
+    if (bytecode.length) {
+      expect(report.scan.queued).toBe(10)
+      expect(domain(report).pressure).toMatchObject({ considered: 1, reason: 'relief' })
+      expect(bytecode.every(existsSync)).toBe(true)
+    }
     // A checkout an open run only overlapped is held as unattributed, and
     // gives up its ignored cache under the same idle rule.
     expect(recordFor(report, path)).toMatchObject(kind === 'inferred'
@@ -5126,14 +5206,14 @@ function compileBytecode(files) {
   return () => { releaseTools(); releasePython() }
 }
 
-it('rotates root and nested Python caches across scans and verifies timestamp and hash bytecode before unlink', async () => {
+it('continues root and nested Python caches across batches and verifies timestamp and hash bytecode before unlink', async () => {
   const { caches, files, release } = pythonCaches(['top', ...Array.from({ length: 9 }, (_, i) => 'pkg' + i + '/item')])
   try {
     const preview = await pressureRun(true)
-    expect(domain(preview).planned).toHaveLength(8)
+    expect(domain(preview).planned).toHaveLength(10)
     expect(caches.every(path => existsSync(path))).toBe(true)
     const first = deleted(await pressureRun())
-    expect(first).toHaveLength(8)
+    expect(first).toHaveLength(10)
     const second = deleted(await pressureRun())
     expect([...first, ...second].sort()).toEqual(caches.sort())
     expect(caches.some(path => existsSync(path))).toBe(false)

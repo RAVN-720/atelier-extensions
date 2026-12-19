@@ -130,9 +130,19 @@ const CONTROL = 'ATELIER_REFRESH_OWNERS_V1'
 const COMPLETION = 'ATELIER_REFRESH_OWNERS_V2'
 const MAX_CONTROL = COMPLETION.length + 2
 const MAX_OWNER_AGE = 10 * 60_000
+const OWNER_REQUEST_MS = 90_000
 const MAX_REFRESH_BYTES = 16 * 1024 ** 2
 const fresh = (manifest: WorktreeOwnersManifest, now: number) =>
   Number.isSafeInteger(manifest.generatedAt) && manifest.generatedAt <= now && now - manifest.generatedAt < MAX_OWNER_AGE
+
+function transientOwnerRead(error: unknown) {
+  // The worker wraps a failed read after its archive poll in this error.
+  // Never retry validation failures, rate limits or a missing snapshot.
+  if (!(error instanceof Error)) return false
+  const code = (error as NodeJS.ErrnoException).code
+  return error.message === 'Archive references unavailable' ||
+    !!code && ['EAGAIN', 'EINTR', 'ECONNRESET', 'ETIMEDOUT'].includes(code)
+}
 
 function sameRoots(a: WorktreeOwnersManifest, b: WorktreeOwnersManifest) {
   // The manifest builder sorts and deduplicates both lists on every read.
@@ -144,7 +154,7 @@ function sameRoots(a: WorktreeOwnersManifest, b: WorktreeOwnersManifest) {
 /** Trusted child protocol. Frame the exact control line independently of
  * the final report, retaining at most one control-line prefix. */
 function relay(child: ChildProcess, initial: WorktreeOwnersManifest, started: number,
-  read: () => Promise<WorktreeOwnersManifest | null>, completion: boolean) {
+  read: (active: () => boolean) => Promise<WorktreeOwnersManifest | null>, completion: boolean) {
   if (!child?.stdin || !child.stdout) return () => false
   const { stdin, stdout } = child
   let pending = '', skip = false, closed = false, failed = false
@@ -159,7 +169,7 @@ function relay(child: ChildProcess, initial: WorktreeOwnersManifest, started: nu
   }
   const request = async (line: string) => {
     const at = Date.now()
-    const deadline = Math.min(at + 90_000, started + 15 * 60_000, started + WORKTREE_CHILD_TIMEOUT_MS,
+    const deadline = Math.min(at + OWNER_REQUEST_MS, started + 15 * 60_000, started + WORKTREE_CHILD_TIMEOUT_MS,
       previous.generatedAt + MAX_OWNER_AGE)
     const seq = requested + 1
     if (closed || failed || at < started || deadline <= at || requested !== sent ||
@@ -168,7 +178,7 @@ function relay(child: ChildProcess, initial: WorktreeOwnersManifest, started: nu
     timer = setTimeout(refuse, deadline - at)
     // The host call has its own timeout and no abort signal. Late results are
     // discarded even if the child exits or a duplicate frame arrives first.
-    const next = await read()
+    const next = await read(() => !closed && !failed && Date.now() < deadline)
     if (closed || failed) return
     if (!next || next.generatedAt < at || next.generatedAt <= previous.generatedAt || !sameRoots(initial, next)) return refuse()
     const reply = JSON.stringify(completion ? { seq, manifest: next } : next) + '\n'
@@ -219,11 +229,11 @@ function relay(child: ChildProcess, initial: WorktreeOwnersManifest, started: nu
   }
 }
 
-function validPressure(p: WorktreePressureSummary, domain: ChildDomain, freedBytes: number, dryRun: boolean, early: boolean) {
+function validPressure(p: WorktreePressureSummary, domain: ChildDomain, freedBytes: number, dryRun: boolean, early: boolean, queued = 8) {
   if (!p || !['off', ...(early ? [dryRun ? 'preview' : 'apply'] : [])].includes(p.mode) ||
       typeof p.reason !== 'string' || !/^[a-z0-9-]{1,80}$/.test(p.reason) ||
       ![p.considered, p.planned, p.deleted, p.failed, p.deferred, p.allocatedBytes].every(count) ||
-      p.considered > 8 || p.planned > p.considered || p.deleted > p.planned || p.failed + p.deleted > p.considered ||
+      p.considered > queued || p.planned > p.considered || p.deleted > p.planned || p.failed + p.deleted > p.considered ||
       p.deleted > (domain.deletedCount ?? domain.deleted.length) || p.allocatedBytes > freedBytes ||
       p.mode === 'off' && (p.considered !== 0 || p.deferred !== 0 || !['disabled', 'caller-excluded'].includes(p.reason)) ||
       p.mode !== 'apply' && (p.deleted !== 0 || p.allocatedBytes !== 0) ||
@@ -251,9 +261,26 @@ export function createWorktreeCacheService(host: WorktreeCacheHost, script: stri
     }
   }
 
-  async function snapshot(): Promise<WorktreeOwnersManifest | null> {
+  async function snapshot(active?: () => boolean): Promise<WorktreeOwnersManifest | null> {
     if (closing) return null
-    const owners = await host.worktreeOwners!()
+    const start = Date.now()
+    let owners
+    try { owners = await host.worktreeOwners!() }
+    catch (error) {
+      const retryAt = Date.now()
+      const remaining = start + OWNER_REQUEST_MS - retryAt
+      if (!transientOwnerRead(error) || closing || retryAt < start || remaining <= 0 || (active && !active())) throw error
+      // A relay already has a deadline and may be cancelled by the child.
+      // The first snapshot has no child yet, so bound its retry here.
+      let timer: ReturnType<typeof setTimeout> | undefined
+      try {
+        const retry = host.worktreeOwners!()
+        owners = active ? await retry : await Promise.race([retry, new Promise<null>(resolve => {
+          timer = setTimeout(() => resolve(null), remaining)
+        })])
+      } finally { clearTimeout(timer) }
+      if (!owners || owners.generatedAt < retryAt || Date.now() >= start + OWNER_REQUEST_MS) return null
+    }
     if (closing || !owners) return null
     const manifest = manifestFromOwners(owners, { home: host.home(), source: host.sourceRepository(),
       dataDir: host.dataPath(), excludedRoots: profile().excludedRoots, generatedAt: owners.generatedAt })
@@ -306,7 +333,7 @@ export function createWorktreeCacheService(host: WorktreeCacheHost, script: stri
         || (report.scan !== undefined && !validScan(report.scan))
         || (report.stopped !== undefined && !['signal', 'deadline', 'orphaned', 'refresh'].includes(report.stopped))
         || (report.incomplete !== undefined && typeof report.incomplete !== 'boolean')
-        || (domain.pressure !== undefined && !validPressure(domain.pressure, domain, report.freedBytes, !!options.dryRun, early))
+        || (domain.pressure !== undefined && !validPressure(domain.pressure, domain, report.freedBytes, !!options.dryRun, early, report.scan?.queued))
         || (removal !== undefined && !validDomain(removal))
         || !validAvailability(report)) throw new Error('Invalid worktree cache report')
       if (report.error) throw new Error('Child reported failure')

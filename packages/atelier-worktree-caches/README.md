@@ -1,6 +1,12 @@
 # Atelier 工作目錄快取回收
 
-## 1.12.1 磁碟不足時會回收什麼
+## 1.12.2 磁碟不足時會回收什麼
+
+**每批最多八項。磁碟仍不足時，掃描器會繼續檢查下一批本機快取。** 優先檢查根目錄的 `.venv` 和 `node_modules`，讓大量零散的 Python 快取不會占滿第一批。整個工作目錄和 webpack 編譯目錄仍限首批。掃描器在達標、候選用盡、超時或無法確認主機安全時停止。
+
+- Git 新增了可雙向核對的工作目錄，或同時移除了登記與目錄時，保留同名、路徑重疊和共用成員的群組。登記改指別處時保留受影響的儲存庫，無法辨認位置就停止整輪。
+- 大型快取刪除超過 30 秒時，重新檢查程序及剩餘檔案。目錄有人使用或檔案有變動就停止該項。單一快取刪除失敗時，其他獨立群組可繼續，這輪仍記為未完成。
+- 程序掃描拋錯或任務資料讀取暫時失敗時，在原期限內重試一次。無法取得有效資料就停止。仍有執行中的紀錄或明確使用證據時，即使工作目錄閒置超過一天也會保留快取。
 
 **主機可用量低於 30 GiB 或總容量的 15% 時，三種自動掃描都會檢查可重建的快取。** 以兩者較高者為準。例如 460 GiB 的磁碟剩 57.6 GiB 就會檢查，達 69 GiB 即停止。每輪依資料目錄所在磁碟的實際位元組計算。一般回收已解除壓力、容量不可靠或跨磁碟時，會停止提前回收。
 
@@ -11,7 +17,7 @@
 | 主機預覽、結案預覽 | 分別預覽磁碟檢查、結案掃描。保留檔案、報告與成功時間。 |
 | 主機手動實跑、獨立 CLI、舊 SQL | 沿用一般行為。壓力檢查記為 `caller-excluded`。模擬容量不會觸發清理。 |
 
-**任一持有人仍在執行任務，就保留工作目錄、Git 狀態、追蹤檔與未提交內容。** 只有直接登記（任務自己的執行建立或使用了這個路徑）才算該任務的目錄，`owner` 為 `active` 並列出 `activeTaskIds`。執行時段推定不指定持有人：建立時間落在某個未結束任務的執行時段內，目錄記為 `owner: unattributed`、`reason: unattributed`，`taskIds` 為空，`candidateTaskIds` 只列仍在進行的任務；時段內的任務全都結束，才記為 `finished`。Atelier 核心把同一路徑的所有任務合成一列送出，這一列只說「其中有任務未結束」。這一列沒有逐任務證據（`activeTaskIds`、`unclearTaskIds` 或 `inUseTaskIds`）時，不論列了幾個任務，都不算成進行中：目錄同樣記為 `unattributed`，`candidateTaskIds` 列出這些任務。核心會因已結案任務殘留的執行紀錄把整列標為未結束，所以單一任務也一樣。有明確的 `activeTaskIds` 才記為 `active`。有逐任務狀態時（舊版資料庫），任務已完成或取消、卻還留著未結束的執行紀錄，以結案為準，記為 `owner: finished`、`reason: task-in-use`，`inUseTaskIds` 列出這些任務；目錄照樣保留。唯一例外是磁碟檢查或每日回收遇到磁碟不足：同組只有這一個目錄，且目錄與快取都閒置滿 24 小時，就只回收根層 `.venv`、`node_modules` 與各層 `__pycache__`。報告記 `dormant: true`，未刪時 `reason` 維持 `task-active`、`unattributed` 或 `task-in-use`，刪除後為 `pressure`。結案掃描不做這項回收。
+**任一持有人仍在執行任務，就保留工作目錄、Git 狀態、追蹤檔與未提交內容。** 只有直接登記（任務自己的執行建立或使用了這個路徑）才算該任務的目錄，`owner` 為 `active` 並列出 `activeTaskIds`。執行時段推定不指定持有人：建立時間落在某個未結束任務的執行時段內，目錄記為 `owner: unattributed`、`reason: unattributed`，`taskIds` 為空，`candidateTaskIds` 只列仍在進行的任務；時段內的任務全都結束，才記為 `finished`。Atelier 核心把同一路徑的所有任務合成一列送出，這一列只說「其中有任務未結束」。這一列沒有逐任務證據（`activeTaskIds`、`unclearTaskIds` 或 `inUseTaskIds`）時，不論列了幾個任務，都不算成進行中：目錄同樣記為 `unattributed`，`candidateTaskIds` 列出這些任務。核心會因已結案任務殘留的執行紀錄把整列標為未結束，所以單一任務也一樣。有明確的 `activeTaskIds` 才記為 `active`。有逐任務狀態時（舊版資料庫），任務已完成或取消、卻還留著未結束的執行紀錄，以結案為準，記為 `owner: finished`、`reason: task-in-use`，`inUseTaskIds` 列出這些任務；目錄照樣保留。只有未結案但沒有執行中紀錄或使用證據的任務，才適用以下規則。磁碟檢查或每日回收遇到磁碟不足：同組只有這一個目錄，且目錄與快取都閒置滿 24 小時，就只回收根層 `.venv`、`node_modules` 與各層 `__pycache__`。報告記 `dormant: true`，未刪時 `reason` 維持 `task-active` 或 `unattributed`，刪除後為 `pressure`。結案掃描不做這項回收。
 
 閒置從最後一次結案、來源或 Git 活動、快取內容及中繼資料變更中最晚的時間起算。下列門檻適用於根層 `.venv`、`node_modules` 及各層 `__pycache__`。
 
@@ -66,12 +72,12 @@ ATELIER_CORE_ROOT="$HOME/atelier" node "$HOME/atelier/node_modules/vitest/vitest
 - 只看這個目錄本身。同組其他成員進行中或剛使用不會阻擋。這個目錄有人使用、含巢狀儲存庫、受保護或掃描失敗時，仍會保留。
 - 每日排程、主機套用、獨立 CLI、可用空間高於 10%、建立 `worktree-pressure.disabled` 或限快取模式時不刪除，維持 `task-active`。
 
-### 1.7.1 清理期間新增工作目錄
+### 1.7.1 清理期間新增工作目錄（1.12.2 已縮小保留範圍）
 
-同一專案下同名的工作目錄會一起檢查。清理期間若 Git 新增工作目錄，清理程式會保留該儲存庫的工作目錄。若新目錄位於另一個工作目錄內或包含它，也會保留另一個目錄和同組項目。其他群組繼續回收。
+同一專案下同名的工作目錄會一起檢查。清理期間若 Git 新增工作目錄，清理程式會保留受影響的群組。若新目錄位於另一個工作目錄內或包含它，也會保留另一個目錄和同組項目。其他群組繼續回收。
 
 - Git 標示可清除的登記，確認目錄已消失後會記入報告並略過。清理清單中已消失的儲存庫也會記錄並略過。這兩項不會讓整次掃描被標為未完成，Git 登記會保留。
-- 磁碟空間不足而提前回收時，單一項目檢查失敗會保留該群組，其他群組繼續回收。刪除失敗會停止這輪提前回收。
+- 磁碟空間不足而提前回收時，單一項目檢查失敗會保留該群組，其他群組繼續回收。快取刪除失敗時仍可檢查獨立群組。
 - 無法判斷新登記指向哪裡時，整台主機會停止這次清理。
 
 ### 1.7.0 磁碟不足時的回收紀錄（1.9.0 已調整快取門檻）
@@ -147,9 +153,9 @@ Ordinary cache cleanup waits 24 hours after the later of task completion or sour
 
 ## 壓力下如何驗證快取
 
-一般掃描未完成時，整輪提前回收停止。工作主機在每項檢查前、實際移除前和結束後重新讀取容量。任務快照有效期十分鐘。結案最多讀取三次任務資料，其他入口最多兩次。過期、刷新失敗、重新開啟任務或同組歸屬改變時，停止受影響的動作。
+一般掃描無法確認整台主機的安全狀態時，整輪提前回收停止。工作主機在每項檢查前、實際移除前和結束後重新讀取容量。任務快照有效期十分鐘。結案最多核對三份任務快照，其他入口最多兩份。過期、刷新失敗、重新開啟任務或同組歸屬改變時，停止受影響的動作。
 
-每輪最多檢查八項。快取、編譯目錄、工作目錄與同組成員各占一個名額，查驗失敗也計入。排程先看閒置時間和路徑，有 webpack 或整個工作目錄時，每 30 分鐘輪換起點。同組名額不足就整組延後。單一目錄有超過八個分散的 `__pycache__` 時，依相對路徑分項輪換。1.7.4 起，若上次因保護規則或證據不足而保留整組，且目錄與任務紀錄未變，兩小時內會先查其他組。有空位時仍會重查。上次的結果只影響順序，每次刪除都要重新驗證。1.7.5 起，有快取等待時，工作目錄合計最多先占四個名額，快取用不完的名額再分給工作目錄。
+每批最多檢查八項。快取、編譯目錄、工作目錄與同組成員各占一個名額，查驗失敗也計入。同類項目依閒置時間和路徑排序，有 webpack 或整個工作目錄時，每 30 分鐘輪換起點。同組名額不足就整組延後，超過八項的群組不拆開回收。單一目錄有超過八個分散的 `__pycache__` 時，依相對路徑分項輪換。1.7.4 起，若上次因保護規則或證據不足而保留整組，且目錄與任務紀錄未變，兩小時內會先查其他組。有空位時仍會重查。上次的結果只影響順序，每次刪除都要重新驗證。1.7.5 起，有快取等待時，工作目錄合計最多先占四個名額，快取用不完的名額再分給工作目錄。
 
 ### 可重建證據及復原方式
 
@@ -162,7 +168,7 @@ Ordinary cache cleanup waits 24 hours after the later of task completion or sour
 | `__pycache__` | 受追蹤且無修改的同層來源、CPython 版本與最佳化等級、時間或雜湊標頭、完整編譯結果 | 下次載入 Python 模組 |
 | `.mypy_cache` | 受追蹤的 Python 專案、mypy 標記及可辨識的 JSON 或 SQLite 結構 | 執行專案的 mypy 檢查 |
 
-例如 `src/__pycache__/item.cpython-311.pyc` 必須能從 `src/item.py` 重新編譯出完全相同的位元組。系統 `/usr/bin/python3 -I -S -B` 在記憶體內編譯，既不執行來源也不載入位元碼。每個目錄只啟動一次，每輪最多八次，每次五秒，輸入最多 16 MiB。缺開發工具、版本不符或有額外檔案就保留。
+例如 `src/__pycache__/item.cpython-311.pyc` 必須能從 `src/item.py` 重新編譯出完全相同的位元組。系統 `/usr/bin/python3 -I -S -B` 在記憶體內編譯，既不執行來源也不載入位元碼。每個目錄只啟動一次，每批最多八次，每次五秒，輸入最多 16 MiB。缺開發工具、版本不符或有額外檔案就保留。
 
 In version 1.7.2, early cleanup and ordinary cache-only cleanup use the same name checks. A nested file such as `certs/cacert.pem` or `package/credentials.py` can share a protected name if the runner verifies the entire cache. Protected names at the cache root, credential stores such as `.ssh` and `.env`, SSH identity keys and `.git` always keep the cache.
 
@@ -210,12 +216,12 @@ Match the UTC `at` value in the latest report with a `worktree-caches` history e
 | --- | --- |
 | `scan.exclusions` | Distinct checkout identities kept in the first inventory. Each appears once under `stale-gitdir`, `main-checkout` or `protected-group`, in that order of precedence. |
 | `scan.blockers` | Failure events by phase. For example, `discovery` means an incomplete inventory and `source-walk` means a failed source inspection. Any blocker prevents a new success marker. |
-| `scan.queued` | Root caches and compiler directories queued before the eight-slot limit. |
+| `scan.queued` | Root caches and compiler directories queued before batching. |
 | `pressure.considered`, `planned`, `deleted` | Caches and compiler directories inspected, eligible and fully removed. Preview records eligible targets without deleting them. |
 | `domains["worktree-removal"].merged` | Early checkout counts for `considered`, `planned`, `deleted`, `failed` and `deferred`, with checkout reasons in `reasons` and cache reasons in `cacheReasons`. History carries this breakdown under `merged`. |
 | `plannedWorktrees`, `removedWorktrees` | Host summary counts for whole checkouts across both passes. These already contribute to the host's overall planned and deleted counts. |
 
-When `pressure.reason` is `target-cap` and `pressure.considered` is zero, check `merged.considered` and `merged.reasons`. Since 1.7.5, checkouts take at most four slots while caches wait, and caches leave unused slots to checkouts. Check `pressure.deferred` for remaining caches and `merged.deferred` for remaining checkouts. A checkout-only run can report `no-candidates` for caches and still remove a worktree. A zero plan with `ordinary-incomplete` requires checking the blockers. A zero plan with `below-threshold` means the volume had enough free space. Compare `availableBefore` and `availableAfter` in GiB by dividing bytes by 1,073,741,824. Count `pressure.allocatedBytes` once within `freedBytes`.
+If `pressure.reason` is `target-cap`, check `merged.considered` and `merged.reasons` for first-batch checkout limits and oversized groups. Local cache checks can span multiple batches. Check `pressure.deferred` for remaining caches and `merged.deferred` for remaining checkouts. A checkout-only run can report `no-candidates` for caches and still remove a worktree. A zero plan with `ordinary-incomplete` requires checking the blockers. A zero plan with `below-threshold` means the volume had enough free space. Compare `availableBefore` and `availableAfter` in GiB by dividing bytes by 1,073,741,824. Count `pressure.allocatedBytes` once within `freedBytes`.
 
 Create `artifact-retention/worktree-pressure.disabled` to stop early cleanup while keeping the ordinary rules and sibling protection. Either shared disable file above stops both passes. Remove the corresponding file to resume. A failed refresh, interruption, partial removal or report failure leaves the successful marker unchanged. The next run checks remaining files again under the same lock. It gives no credit for earlier unlinks. Cache contents have no backup.
 

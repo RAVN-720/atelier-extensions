@@ -209,25 +209,41 @@ function removeGuarded(path, unlink, guard) {
       if (entry.children) checkChildren(join(path, name), entry.children)
     }
   }
+  function* removalOrder() {
+    const directories = [], markers = []
+    for (const [name, entry] of entries) {
+      if (entry.type === 'dir') directories.push(name)
+      else if (recoveryFiles.has(basename(name))) markers.push(name)
+      else yield name
+    }
+    // Keep every recovery marker until all payloads are gone.
+    verifyRemaining()
+    for (const name of markers) if (basename(name) !== '.gitignore') yield name
+    for (const name of markers) if (basename(name) === '.gitignore') yield name
+    yield* directories.reverse()
+  }
+  const failure = error => ({ bytes, error: errorText(error) })
   try {
     requireGuard(path === guard.path && !guard.consumed && entries.has(''))
     guard.consumed = true
     requireGuard(enabled(), 'disabled')
     verifyRemaining()
-    const directories = [], markers = []
-    for (const [name, entry] of entries) {
-      if (entry.type === 'dir') directories.push(name)
-      else if (recoveryFiles.has(basename(name))) markers.push(name)
-      else remove(name)
-    }
-    // RECORDs can describe files outside their own directory. Keep every
-    // recovery marker until all payloads in the deletion unit are gone.
-    verifyRemaining()
-    for (const name of markers) if (basename(name) !== '.gitignore') remove(name)
-    for (const name of markers) if (basename(name) === '.gitignore') remove(name)
-    for (const name of directories.reverse()) remove(name)
+    // Standalone callers have a synchronous contract. The runner may pause
+    // between files to renew its process scan, never inside a link update.
+    if (guard.renew) return (async () => {
+      for (const name of removalOrder()) {
+        const renewal = guard.renew()
+        if (renewal) {
+          requireGuard(await renewal, 'disabled')
+          verifyRemaining()
+        }
+        remove(name)
+      }
+      return { bytes }
+    })().catch(failure)
+    for (const name of removalOrder()) remove(name)
     return { bytes }
-  } catch (error) { return { bytes, error: errorText(error) } }
+  } catch (error) { return failure(error) }
 }
 
 /** lstat on every child: symlinks are unlinked, never traversed. Partial bytes
