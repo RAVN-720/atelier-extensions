@@ -1,6 +1,6 @@
 # Checking outbox delivery
 
-The daemon supplies an approved draft and a JSON request function scoped to the service. The two features, `github-outbox` and `asana-outbox`, expose `contractVersion: 1` and `execute(input)`. The daemon passes `request(path, method = 'GET', body?)`. It resolves paths against `https://api.github.com` or `https://app.asana.com/api/1.0`, sends JSON and returns a promise of the parsed response body. A network error, redirect or non-success status rejects the promise. The provider propagates request errors and throws on invalid targets or unexpected IDs.
+The daemon supplies an approved draft and a JSON request function scoped to the service. The features `github-outbox`, `asana-outbox` and `slack-outbox` expose `contractVersion: 1` and `execute(input)`. The daemon passes `request(path, method = 'GET', body?)`. It resolves paths against `https://api.github.com`, `https://app.asana.com/api/1.0` or `https://slack.com/api`, sends JSON and returns a promise of the parsed response body. A network error, redirect or non-success status rejects the promise. The provider propagates request errors and throws on invalid targets or unexpected IDs.
 
 Pass `{ mode, request, draft, externalId?, since? }` to `execute`. Each draft contains an action, a target URL and the value in the table below. Optional `attachments` are URLs already included in the approved body. The three operations return promises of these values.
 
@@ -63,5 +63,15 @@ If the receipt exists, repeat only the read. Otherwise call `feature.execute({ m
 | asana.description | PUT task | body as html_notes |
 | asana.complete | PUT task | completed, a boolean |
 | asana.assign | PUT task | assignee, a numeric user ID string |
+| slack.post | POST chat.postMessage, or chat.scheduleMessage with `sendAt` | body as text (Slack mrkdwn) |
 
 For a PR target, remove the fragment from the review link above. The equivalent legacy task link is `https://app.asana.com/0/2/3`. Use the exact approved HTML for rich text, including the body tags. Reformatting by the service counts as a mismatch. The [provider tests](provider.test.cjs) exercise all seven operations and recovery against simulated API responses.
+
+## Slack posts
+
+`slack.post` targets a channel URL `https://<team>.slack.com/archives/<C…|G…>` or a message permalink, whose thread the post joins (a reply permalink with `?thread_ts=…&cid=…` joins the parent thread). Optional `sendAt` is an ISO 8601 time with an offset. The provider checks with `auth.test` that the token belongs to the target workspace before writing, and reads only `auth.test`, `conversations.history`, `conversations.replies` and `chat.scheduledMessages.list` (Slack also accepts writes over GET, so the daemon refuses any other GET).
+
+- Without `sendAt`, `send` returns the message `ts` and its permalink.
+- With `sendAt`, `send` returns the `scheduled_message_id` (`Q…`) and the target URL. `read` returns that ID while the schedule is listed, and the posted message's `ts` and permalink once Slack posts it. A schedule missing before its time, or no matching post 15 minutes after it, reads as `match: false`.
+- `find` looks in the token's schedules (same time, created since the attempt) and then in the channel or thread for the token's own post with the same text since the attempt.
+- Text is compared after decoding `&amp;`, `&lt;` and `&gt;` and unwrapping links Slack detected, so the approved mrkdwn and Slack's stored form match.
