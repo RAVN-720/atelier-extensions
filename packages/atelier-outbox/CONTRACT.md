@@ -74,4 +74,5 @@ For a PR target, remove the fragment from the review link above. The equivalent 
 - Without `sendAt`, `send` returns the message `ts` and its permalink.
 - With `sendAt`, `send` returns the `scheduled_message_id` (`Q…`) and the target URL. `read` returns that ID while the schedule is listed, and the posted message's `ts` and permalink once Slack posts it. A schedule missing before its time, or no matching post 15 minutes after it, reads as `match: false`.
 - `find` looks in the token's schedules (same time, created since the attempt) and then in the channel or thread for the token's own post with the same text since the attempt.
+- Cancelling a schedule needs no provider mode: the daemon itself sends `chat.deleteScheduledMessage` with the stored `Q…` ID, the only write allowed after delivery. When Slack no longer has it, the daemon calls `read` with that ID: a posted message settles the receipt as delivered, a removed schedule as cancelled.
 - Text is compared after decoding `&amp;`, `&lt;` and `&gt;` and unwrapping links Slack detected, so the approved mrkdwn and Slack's stored form match.
