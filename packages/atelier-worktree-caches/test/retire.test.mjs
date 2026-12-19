@@ -200,6 +200,12 @@ it('stops protecting by run windows two days after the last change', async () =>
   expect(record(report, stale).owner).toBe('unowned')
   expect(record(report, fresh)).toMatchObject({ owner: 'unattributed', reason: 'unattributed' })
   expect(domain(report).attribution).toMatchObject({ expired: 1, unattributed: 1 })
+  // Attribution can expire, but an unfinished run still vetoes both passes.
+  owners.maxIdleWorktrees = 1
+  tree('plum', { owner: null, hours: 24 })
+  await run()
+  expect(registered()).toContain(stale)
+  expect(existsSync(join(stale, 'node_modules/leaf/index.js'))).toBe(true)
 })
 
 it('keeps the most recently used idle checkouts of each repository', async () => {
