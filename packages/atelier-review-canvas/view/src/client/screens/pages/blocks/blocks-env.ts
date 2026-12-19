@@ -1,4 +1,5 @@
 import { createContext, useContext, useLayoutEffect, useState, type RefObject } from 'react'
+import type { CanvasDetail } from '../../../../shared/contracts/canvas'
 import type { CanvasStore } from '../../../canvas/canvas-store'
 import type { PageEdits } from './page-edits'
 
@@ -14,6 +15,10 @@ export interface BlocksEnv {
   rev: number
   size: PageSize
   onFile: (path: string) => void
+  /** The page as read: its comments, and the revision a comment is made on. */
+  detail: CanvasDetail
+  /** Which drawing of the page this is (the panel's, or 全螢幕 over it): popovers and editors open in the one they came from. */
+  surface: 'page' | 'full'
 }
 export const BlocksContext = createContext<BlocksEnv | null>(null)
 export const useBlocksEnv = () => {

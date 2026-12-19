@@ -12,6 +12,8 @@ import { OutputValue } from '../OutputValue'
 import { BODY_PAGE, kindLabel, pageFacts, pageIcon, pageView, TaskPageHost } from './page-kinds'
 import { pageSandbox, pageSrcdoc } from './page-frame'
 import { BlocksFull, BlocksPage, LAYOUT_LABEL } from './blocks/BlocksPage'
+import { PageBarFeedback } from './blocks/feedback-ui'
+import { pageEdits } from './blocks/page-edits'
 import { FullLayer, usePageFull } from './page-full'
 import './pages.css'
 
@@ -54,11 +56,12 @@ export function TaskPage({ store, page, shown, head, onFile, file }: {
   </section>
 }
 
-function PageBar({ page, detail, onFull, kind }: { page: CanvasSummary; detail?: CanvasDetail; onFull?: (from: HTMLElement) => void; kind?: string }) {
+function PageBar({ page, detail, onFull, kind, actions }: { page: CanvasSummary; detail?: CanvasDetail; onFull?: (from: HTMLElement) => void; kind?: string; actions?: ReactNode }) {
   const Icon = pageIcon(page)
   return <div className="task-page-bar">
     <span className="task-page-kind"><Icon size={14} aria-hidden="true"/>{kind ?? kindLabel(page)}</span>
     <small>{pageFacts(page, detail)}</small>
+    {actions}
     {onFull && <Button type="button" className="task-page-full-button" onClick={event => onFull(event.currentTarget)}><Maximize2 size={14} aria-hidden="true"/>全螢幕</Button>}
   </div>
 }
@@ -86,7 +89,8 @@ function BlocksView({ store, page, detail, waiting, onFile }: { store: CanvasSto
   const layout = detail?.doc.blocks?.layout
   const slides = layout === 'slides' && (detail?.doc.blocks as { sections?: unknown[] }).sections?.length
   return <>
-    <PageBar page={page} kind={layout && LAYOUT_LABEL[layout] ? `${kindLabel(page)} · ${LAYOUT_LABEL[layout]}` : undefined} onFull={slides ? full.open : undefined}/>
+    <PageBar page={page} kind={layout && LAYOUT_LABEL[layout] ? `${kindLabel(page)} · ${LAYOUT_LABEL[layout]}` : undefined} onFull={slides ? full.open : undefined}
+      actions={detail?.doc.blocks && <PageBarFeedback edits={pageEdits(store, page.id)} detail={detail}/>}/>
     {waiting || <BlocksPage store={store} detail={detail!} onFile={onFile} slide={slide} onSlide={setSlide}/>}
     {full.isOpen && detail && <FullLayer title={page.title} layer={full.layer!} onClose={full.close}><BlocksFull store={store} detail={detail} onFile={onFile} slide={slide} onSlide={setSlide}/></FullLayer>}
   </>

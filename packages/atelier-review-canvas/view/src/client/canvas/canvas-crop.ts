@@ -10,7 +10,8 @@ import type { WordOp } from './canvas-model'
 const CROP_TIMEOUT_MS = 45_000
 
 function noteShape(shape: CanvasShape): NoteShape {
-  if (shape.kind === 'page') return { kind: 'screen' }
+  // Words on a blocks page are never on a picture: the whole picture stands for them.
+  if (shape.kind === 'page' || shape.kind === 'text') return { kind: 'screen' }
   if (shape.kind === 'point') return { kind: 'point', point: { x: shape.x, y: shape.y } }
   const { x, y, w, h } = shape.rect
   return { kind: 'region', points: rectanglePoints({ x, y }, { x: x + w, y: y + h }) }
@@ -26,7 +27,7 @@ export async function uploadCrop(client: WorkspaceClient, canvasId: string, op: 
     const src = await loadCanvasImage(client, canvasId, image as CanvasImage, 'full')
     const side = /(^|\/)before$/.test(anchor.blockId ?? '') ? 'before' as const : 'after' as const
     // A spot or a region is cut out with some of what is around it; a comment on the whole picture sends it whole.
-    const blob = anchor.shape.kind === 'page' ? await render(src, { caseId: anchor.pageId, title: '', side,
+    const blob = anchor.shape.kind === 'page' || anchor.shape.kind === 'text' ? await render(src, { caseId: anchor.pageId, title: '', side,
       comments: [{ id: op.threadId, caseId: anchor.pageId, side, shape: noteShape(anchor.shape), text: op.body, createdAt: op.at, number: op.number }] })
       : await renderCrop(src, anchor.shape)
     return uploadAttachmentChunks(blob, `canvas-comment-${op.number}.png`, { id: crypto.randomUUID(), offset: 0 },

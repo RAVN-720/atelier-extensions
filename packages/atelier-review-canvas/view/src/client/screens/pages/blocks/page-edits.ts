@@ -2,10 +2,11 @@ import type { CanvasStore } from '../../../canvas/canvas-store'
 import { CallError, plainFailure } from '../../../transport'
 import { bridge } from '../../../../../bridge'
 import { DRAWIO_LIMITS, DrawioError, diffDrawio, drawioChangeCount, mergeDrawio, normalizeDrawio, parseDrawio } from '../../../../shared/drawio-xml'
-import { DRAWING_LIMITS, DRAWING_TYPES, describeDrawioDiff, findBlock, type DEdge, type DNode, type DiagramBlock, type DrawingElement, type DrawioBlock, type TaskPageAnswerResult, type TaskPageEditOp, type TaskPageEditResult, type TaskPageSendEditsResult } from '../../../../shared/page-blocks'
+import { DRAWING_LIMITS, DRAWING_TYPES, describeDrawioDiff, findBlock, type DEdge, type DNode, type DiagramBlock, type DrawingElement, type DrawioBlock, type TaskPageAnswerResult, type TaskPageCommentResult, type TaskPageEditOp, type TaskPageEditResult, type TaskPageSendEditsResult } from '../../../../shared/page-blocks'
+import type { CanvasAnchor } from '../../../../shared/contracts/canvas'
 
 /**
- * The person's writes on one blocks page (docs/page-blocks.md): ticks, answers, diagram and draw.io edits.
+ * The person's writes on one blocks page (docs/page-blocks.md): ticks, answers, diagram, draw.io and text edits, comments.
  * Every write shows at once and stays shown until a read confirms it or the host refuses it;
  * they go one at a time, each on the newest revision this device knows. Lives outside React,
  * so leaving the page and coming back keeps what is on its way.
@@ -228,7 +229,39 @@ class Drawio {
   }
 }
 
-const failureText = (error: unknown) => error instanceof CallError && error.definitive ? error.message : plainFailure(error)
+/** One text field the person is editing, or whose saved text a read has not shown yet. */
+export interface TextSession {
+  /** What the field shows: the person's text, saved or not. */
+  text: string
+  /** The field was changed meanwhile: its text now (null: it is gone). The person's text stays until they choose. */
+  conflict: { current: string | null } | null
+  failure: WriteFailure | null
+  /** Moves when the field's text was replaced from outside the editor (用新的): an open editor draws it again. */
+  version: number
+}
+class TextEdit {
+  /** What the page holds at `path` as far as this device knows: what an edit's `before` carries. */
+  base: string
+  text: string
+  timer: ReturnType<typeof setTimeout> | null = null
+  inflight = false
+  /** An editor has the field: a read never replaces its text. */
+  focused = false
+  /** The revision that holds `text`, once the host answered. */
+  rev: number | null = null
+  conflict: TextSession['conflict'] = null
+  failure: WriteFailure | null = null
+  version = 0
+  view: TextSession
+  constructor(readonly path: string, base: string) { this.base = base; this.text = base; this.view = this.project() }
+  project(): TextSession { return this.view = { text: this.text, conflict: this.conflict, failure: this.failure, version: this.version } }
+  get unsaved() { return this.text !== this.base || !!this.timer || this.inflight }
+}
+
+/** A message of this device that a read does not show yet. */
+export interface SentMessage { messageId: string; body: string; at: number; posted: boolean }
+
+export const failureText = (error: unknown) => error instanceof CallError && error.definitive ? error.message : plainFailure(error)
 const refusal = (result: unknown, fallback: string) => new CallError(result && typeof result === 'object' && 'error' in result && typeof result.error === 'string' ? result.error : fallback, true)
 
 export class PageEdits {
@@ -241,6 +274,20 @@ export class PageEdits {
   private readonly diagrams = new Map<string, Diagram>()
   private readonly drawios = new Map<string, Drawio>()
   private readonly failures = new Map<string, WriteFailure>()
+  private readonly texts = new Map<string, TextEdit>()
+  /** Fields saved since the last text handover. */
+  private readonly textUnsent = new Set<string>()
+  private textSentRev: number | null = null
+  textSending = false
+  /** The last text handover went and nothing changed since. */
+  textSent = false
+  textFailure: WriteFailure | null = null
+  /** Comments and replies sent from here that the page does not show yet, by thread. */
+  private readonly sentMessages = new Map<string, SentMessage[]>()
+  /** Comment messages kept by the host but not posted into the conversation, with the way to post them again. */
+  private readonly unposted = new Map<string, () => Promise<void>>()
+  /** Threads marked 已解決 here that a read still lists. */
+  private readonly resolving = new Set<string>()
   /** This view's window in the device's drafts: its drafts are its own while it is open. */
   private window: Promise<string> | null = null
   /** The newest revision a write of this device was answered with. */
@@ -382,7 +429,177 @@ export class PageEdits {
     }
     for (const [blockId, diagram] of this.diagrams) if (!diagram.saving && detail.canvas.rev > diagram.baseRev) changed = this.rebase(blockId, diagram) || changed
     for (const [blockId, drawio] of this.drawios) if (!drawio.saving && detail.canvas.rev > drawio.baseRev) changed = this.bringIn(blockId, drawio) || changed
+    for (const [path, field] of this.texts) {
+      if (field.focused || field.unsaved || field.conflict || field.failure) continue
+      // Nothing saved from here, or a read at the saved revision: the page's text shows (ours, or what came after it).
+      if (field.rev === null || detail.canvas.rev >= field.rev) { this.texts.delete(path); changed = true }
+    }
+    for (const [threadId, sent] of this.sentMessages) {
+      const thread = detail.threads.find(entry => entry.id === threadId)
+      const left = thread ? sent.filter(message => !thread.messages.some(entry => entry.id === message.messageId)) : sent
+      if (left.length !== sent.length) { changed = true; if (left.length) this.sentMessages.set(threadId, left); else this.sentMessages.delete(threadId) }
+    }
+    for (const threadId of this.resolving) if (!detail.threads.some(thread => thread.id === threadId)) { this.resolving.delete(threadId); changed = true }
     if (changed) this.changed()
+  }
+
+  // ---- text fields ---------------------------------------------------------------
+
+  /** Every field with a session, for words whose field left the page. */
+  textSessions(): [string, TextSession][] { return [...this.texts].map(([path, field]) => [path, field.view]) }
+  /** The field's session, or null while the page's own text is shown. */
+  text(path: string): TextSession | null { return this.texts.get(path)?.view ?? null }
+  /** An editor took the field (or let it go): while it has it, a read never replaces its text; letting go saves at once. */
+  focusText(path: string, confirmed: string, focused: boolean) {
+    let field = this.texts.get(path)
+    if (!field && !focused) return
+    if (!field) { field = new TextEdit(path, confirmed); this.texts.set(path, field) }
+    field.focused = focused
+    if (!focused) { this.saveText(field); this.settle() }
+  }
+  /** The person typed (never called mid-composition): saved once typing rests, or when the editor lets the field go. */
+  typeText(path: string, confirmed: string, text: string) {
+    let field = this.texts.get(path)
+    if (!field) { field = new TextEdit(path, confirmed); this.texts.set(path, field) }
+    if (field.text === text) return
+    field.text = text
+    this.textSent = false
+    if (field.timer) clearTimeout(field.timer)
+    const typed = field
+    typed.timer = setTimeout(() => { typed.timer = null; this.saveText(typed) }, SAVE_AFTER_MS)
+    field.project()
+    this.changed()
+  }
+  /** 用我的: the person's text over the field's new one. */
+  keepMine(path: string) {
+    const field = this.texts.get(path)
+    if (!field?.conflict || field.conflict.current === null) return
+    field.base = field.conflict.current
+    field.conflict = null
+    this.saveText(field)
+  }
+  /** 用新的: the field's new text replaces the person's. */
+  takeTheirs(path: string) {
+    const field = this.texts.get(path)
+    if (!field?.conflict) return
+    if (field.timer) { clearTimeout(field.timer); field.timer = null }
+    const current = field.conflict.current
+    field.conflict = null
+    if (current === null) { this.texts.delete(path); this.changed(); return }
+    field.base = field.text = current
+    field.version++
+    field.project()
+    this.changed()
+  }
+  /** Single flight per field: what is typed while a save is out goes in the next one. */
+  private saveText(field: TextEdit) {
+    if (field.timer) { clearTimeout(field.timer); field.timer = null }
+    if (field.inflight || field.conflict || field.text === field.base) { field.project(); this.changed(); return }
+    field.inflight = true
+    field.failure = null
+    field.project()
+    this.changed()
+    const key = crypto.randomUUID()
+    void this.run(async () => {
+      const after = field.text, before = field.base, baseRev = this.rev()
+      try {
+        const result = await this.call<TaskPageEditResult>('taskPage.edit', { canvasId: this.canvasId, baseRev, op: { kind: 'text', path: field.path, before, after } }, key)
+        if (result?.ok) {
+          field.base = after
+          field.rev = result.rev
+          if (result.wrote) this.textUnsent.add(field.path)
+          this.acked(baseRev, result.rev, result.wrote)
+        } else if (result && 'changed' in result && result.changed) {
+          // Someone changed this field meanwhile: the person's words stay, and they choose which text stays.
+          if (result.current === after) { field.base = after; field.rev = result.rev } else field.conflict = { current: result.current ?? null }
+          void this.store.reread()
+        } else throw refusal(result, '主機沒有存下這段文字')
+      } catch (error) {
+        field.failure = { message: failureText(error), retry: () => { field.failure = null; this.saveText(field) } }
+      } finally {
+        field.inflight = false
+        field.project()
+        this.changed()
+        // Typed while it was out: the next save follows.
+        if (!field.conflict && !field.failure && !field.timer && field.text !== field.base) this.saveText(field)
+      }
+    })
+  }
+  /** Whether a text field holds anything not saved, refused, or in conflict. */
+  textOpen() { return [...this.texts.values()].some(field => field.unsaved || field.conflict || field.failure) }
+
+  /** 交給 agent for text: offered for fields saved here since the last handover, or the host's count (after a reload, another device). */
+  textHandover(): number {
+    if (this.textUnsent.size) return this.textUnsent.size
+    const detail = this.detail(), pending = detail?.handover?.text?.pending
+    const covered = this.textSentRev !== null && (detail?.canvas.rev ?? 0) <= this.textSentRev
+    return covered ? 0 : Number(pending) || 0
+  }
+  /** Saves what still rests, then the host posts one message with the person's text changes. */
+  async sendText() {
+    if (this.textSending) return
+    this.textSending = true
+    this.textFailure = null
+    this.changed()
+    try {
+      for (const field of this.texts.values()) if (field.timer) this.saveText(field)
+      await this.flushed()
+      if ([...this.texts.values()].some(field => field.conflict || field.failure || field.text !== field.base)) throw new CallError('有文字還沒存好，先處理標出的那幾段。', true)
+      const handed = new Set(this.textUnsent)
+      const result = await this.call<TaskPageSendEditsResult>('taskPage.sendEdits', { canvasId: this.canvasId }, crypto.randomUUID())
+      if (!result?.ok) throw refusal(result, '沒有交出去')
+      if (!result.posted) throw new CallError('變更已記下，對話裡的訊息沒有送出。', true)
+      for (const path of handed) this.textUnsent.delete(path)
+      this.textSentRev = result.rev
+      this.textSent = this.textUnsent.size === 0
+      void this.store.reread()
+    } catch (error) {
+      this.textFailure = { message: failureText(error), retry: () => { void this.sendText() } }
+    } finally {
+      this.textSending = false
+      this.changed()
+    }
+  }
+
+  // ---- comments ------------------------------------------------------------------
+
+  /**
+   * A comment on the page (`anchor`, made on revision `rev`) or a reply in `threadId`; it also goes into the task's
+   * conversation. Resolves once the host kept it; a lost or refused call rejects, and calling again with the same
+   * `requestId` writes nothing twice.
+   */
+  async comment(input: { anchor?: CanvasAnchor; rev?: number; threadId?: string; body: string; requestId: string }): Promise<TaskPageCommentResult> {
+    const { rev, ...rest } = input
+    const result = await this.call<TaskPageCommentResult>('taskPage.comment', { canvasId: this.canvasId, rev: rev ?? this.detail()?.canvas.rev ?? this.rev(), ...rest }, input.requestId)
+    if (!result?.ok) throw refusal(result, '主機沒有收下這則留言')
+    const list = this.sentMessages.get(result.threadId) ?? []
+    const message = { messageId: result.messageId, body: input.body.trim(), at: Date.now(), posted: result.posted }
+    this.sentMessages.set(result.threadId, list.some(entry => entry.messageId === result.messageId) ? list.map(entry => entry.messageId === result.messageId ? { ...entry, posted: result.posted } : entry) : [...list, message])
+    if (result.posted) this.unposted.delete(result.messageId)
+    else this.unposted.set(result.messageId, async () => { await this.comment(input) })
+    this.changed()
+    void this.store.reread()
+    return result
+  }
+  sent(threadId: string): SentMessage[] { return this.sentMessages.get(threadId) ?? [] }
+  /** The way to post a kept comment again, for one this device sent. */
+  repost(messageId: string) { return this.unposted.get(messageId) ?? null }
+  resolved(threadId: string) { return this.resolving.has(threadId) }
+  /** 已解決: the thread leaves the page (`canvas.removeThread`). */
+  resolve(threadId: string) {
+    this.resolving.add(threadId)
+    this.failures.delete(`thread:${threadId}`)
+    this.changed()
+    const key = crypto.randomUUID()
+    void this.run(async () => {
+      try {
+        await this.call('canvas.removeThread', { threadId }, key)
+        void this.store.reread()
+      } catch (error) {
+        this.resolving.delete(threadId)
+        this.fail(`thread:${threadId}`, error, () => this.resolve(threadId))
+      } finally { this.changed() }
+    })
   }
 
   // ---- diagram -----------------------------------------------------------------

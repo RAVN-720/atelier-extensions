@@ -137,6 +137,7 @@ src/shared/stage-decision.ts
 src/shared/stage-review-content.ts
 src/shared/task-appearance.ts
 src/shared/types.ts
+src/shared/validation.ts
 src/shared/workflow-canvas.ts
 src/shared/workflow-creation.ts
 src/shared/workflow-growth.ts

@@ -6,7 +6,9 @@
 // `drawio` drives a draw.io diagram for real (view/preview/drawio-preview.tsx): the bundled editor from the core's
 // out/drawio, served from its own origin with the core's rules (src/main/drawio-protocol.ts), edited with the mouse
 // on the page's tab and in its canvas card; every step is checked against what the daemon stored and photographed.
-// ATELIER_CHECKOUT=/path/to/atelier node view/preview/shoot.mjs <out dir> [blocks|board|drawio]   (run from the package folder)
+// `feedback` tells the agent about a long form and edits it in place (view/preview/blocks-preview.tsx): a selection's
+// 告訴 agent popover, an open comment with the agent's reply, a sentence being edited, and the popover at phone width.
+// ATELIER_CHECKOUT=/path/to/atelier node view/preview/shoot.mjs <out dir> [blocks|board|drawio|feedback]   (run from the package folder)
 import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
@@ -25,7 +27,7 @@ const chrome = process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/M
 const work = mkdtempSync(join(tmpdir(), 'blocks-preview-'))
 mkdirSync(out, { recursive: true })
 
-await build({ ...viewBundle, entryPoints: [resolve(`view/preview/${mode}-preview.tsx`)], outfile: join(work, 'preview.js'), target: 'chrome120' })
+await build({ ...viewBundle, entryPoints: [resolve(`view/preview/${mode === 'feedback' ? 'blocks' : mode}-preview.tsx`)], outfile: join(work, 'preview.js'), target: 'chrome120' })
 const styles = join(checkout, 'src/renderer/styles')
 const css = (variant) => ['domains/foundation.css', 'domains/theme-dark.css', ...(variant === 'wuwa' ? ['themes/glass.css', 'themes/wuwa.css'] : [])]
 for (const variant of ['', 'wuwa']) writeFileSync(join(work, `index${variant ? `-${variant}` : ''}.html`), `<!doctype html><html lang="zh-Hant"${variant ? ` data-ui-style="glass" data-ui-variant="${variant}"` : ''}><head><meta charset="utf-8">
@@ -161,6 +163,7 @@ async function shootBoard() {
 try {
   if (mode === 'board') await shootBoard()
   else if (mode === 'drawio') await checkDrawio()
+  else if (mode === 'feedback') await shootFeedback()
   else for (const page of ['longform', 'dashboard', 'slides', 'columns', 'diagram']) for (const theme of ['dark', 'light']) for (const width of [900, 1400]) {
     await open({ page, theme, width })
     await shoot(`${page}-${theme}-${width}`)
@@ -172,6 +175,65 @@ try {
   for (const server of servers) server.close()
   await sleep(300)
   rmSync(work, { recursive: true, force: true })
+}
+
+async function shootFeedback() {
+  // The screen box of characters [start, end) of a field's words (offsets as the page counts them).
+  const wordsBox = (path, start, end) => evaluate(`(() => {
+    const field = document.querySelector('.bk-field[data-path="${path}"]'), walker = document.createTreeWalker(field, NodeFilter.SHOW_TEXT), range = document.createRange()
+    let total = 0, began = false
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (!node.data.trim() && node.data.includes('\\n')) continue
+      const next = total + node.data.length
+      if (!began && ${start} < next) { range.setStart(node, ${start} - total); began = true }
+      if (began && ${end} <= next) { range.setEnd(node, ${end} - total); break }
+      total = next
+    }
+    const rects = [...range.getClientRects()], first = rects[0], last = rects[rects.length - 1]
+    return { x1: first.left + 1, y1: first.top + first.height / 2, x2: last.right - 1, y2: last.top + last.height / 2 }
+  })()`)
+  const dragWords = async (path, start, end) => {
+    const box = await wordsBox(path, start, end)
+    await mouse('mousePressed', box.x1, box.y1)
+    for (let step = 1; step <= 8; step++) await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: box.x1 + (box.x2 - box.x1) * step / 8, y: box.y1 + (box.y2 - box.y1) * step / 8, button: 'left', buttons: 1 })
+    await mouse('mouseReleased', box.x2, box.y2)
+    await sleep(400)
+  }
+  const pop = name => evaluate(`!!document.querySelector('.bk-pop[aria-label="${name}"]')`)
+  const must = async (check, what) => { if (!await check) throw new Error(`feedback: ${what}`) }
+  for (const theme of ['dark', 'light']) {
+    // A selection in the long form opens 告訴 agent; the words typed wait for 送給 agent.
+    await open({ page: 'longform', theme, width: 900, height: 900 })
+    await dragWords('s0.b3.markdown', 0, 16)
+    await must(pop('告訴 agent 選取的文字要怎麼調整'), 'no popover for the selection')
+    await type('這句改成三個重點列出來')
+    await shoot(`feedback-selection-${theme}-900`, { full: false })
+    // Open comments: marked words open the thread with the agent's reply; a block's comment shows at its corner.
+    await open({ page: 'longform', theme, width: 900, height: 900, query: '&seed=feedback' })
+    const marked = await wordsBox('s0.b3.markdown', 26, 30)
+    await clickAt((marked.x1 + marked.x2) / 2, marked.y1)
+    await sleep(300)
+    await must(pop('留言'), 'no thread for the marked words')
+    await shoot(`feedback-thread-${theme}-900`, { full: false })
+    // 編輯 a sentence in place: the words keep their look; the saved change shows 交給 agent in the bar.
+    await open({ page: 'longform', theme, width: 900, height: 900 })
+    const lead = await wordsBox('s0.b0.lead', 3, 4)
+    await clickAt(lead.x1, lead.y1)
+    await sleep(300)
+    await click('.bk-pop button[aria-label="編輯這一句"]')
+    await sleep(200)
+    await type('（第二輪）')
+    await sleep(1400)
+    const saved = await evaluate("JSON.stringify(window.__daemon.calls.filter(call => call.path === 'taskPage.edit').map(call => call.input.op))")
+    console.log(`${theme}: text edits ${saved}`)
+    await must(evaluate("!!document.querySelector('[data-editing] [contenteditable], [contenteditable][data-editing]')"), 'no editor')
+    await shoot(`feedback-editing-${theme}-900`, { full: false })
+  }
+  // Phone width: a selection still opens 告訴 agent.
+  await open({ page: 'longform', theme: 'dark', width: 390, height: 844 })
+  await dragWords('s0.b3.markdown', 0, 10)
+  await must(pop('告訴 agent 選取的文字要怎麼調整'), 'no popover at phone width')
+  await shoot('feedback-selection-dark-390', { full: false })
 }
 
 async function shootBlocks() {
