@@ -27,7 +27,7 @@ function errorText(error) {
 
 
 export const WORKTREE_CACHES = Object.freeze({ pressureIdleMs: 12 * 3600_000, maxPressureTargets: 8, finishedIdleMs: 24 * 3600_000, unownedIdleMs: 48 * 3600_000, manifestMaxAgeMs: 10 * 60_000, runBudgetMs: 15 * 60_000, scanMaxAgeMs: 60_000, maxWorktrees: 1000, maxWalkEntries: 300_000, maxWalkDepth: 32, maxReportedPaths: 10_000, removeIdleMs: 7 * 24 * 3600_000, fetchTimeoutMs: 120_000, dormantIdleMs: 24 * 3600_000,
-  runWindowMaxMs: 2 * 24 * 3600_000, retireGraceMs: 5 * 60_000, maxIdleWorktrees: 20, maxPressureUnits: 64 })
+  runWindowMaxMs: 2 * 24 * 3600_000, retireGraceMs: 5 * 60_000, maxIdleWorktrees: 20 })
 const IGNORE_PROOF_BATCH = 256
 export const CACHE_NAMES = Object.freeze(['node_modules', '.next', '.turbo', '.dart_tool', '.gradle', '__pycache__', '.pytest_cache', '.mypy_cache'])
 export const PY_LOCKS = Object.freeze(['uv.lock', 'poetry.lock', 'Pipfile.lock', 'pdm.lock', 'requirements.txt'])
@@ -403,8 +403,8 @@ function registrationSet(common) {
       // Even the first registration in a newly created folder can point
       // inside a different repository's checkout.
       const replaced = directoryKey(folder) !== directory
+      let whole = replaced
       const names = new Set(readdirSync(folder)), targets = []
-      let rewritten = false
       for (const [name, previous] of members) {
         if (!replaced && names.has(name) && identity(previous.admin) === previous.id &&
             metadataVersion(lstatSync(previous.back, { bigint: true })) === previous.token) {
@@ -412,21 +412,24 @@ function registrationSet(common) {
           continue
         }
         if (!previous.target) return { host: true }
-        // A rewritten registration can now point anywhere in the repository.
-        if (names.has(name)) rewritten = true
+        // Only a vanished registration with a vanished checkout is a
+        // bounded removal. A rewrite, redirect or orphan vetoes its repo.
+        if (names.has(name) || lexicalExists(previous.target)) whole = true
         targets.push(previous.target)
       }
-      const leaves = []
       for (const name of names) {
         const admin = join(folder, name)
-        // A checkout being added right now may not have written its gitdir
-        // yet. Its admin name is its leaf; veto that leaf, not the repository.
-        try {
-          directoryKey(admin)
-          targets.push(targetOf(admin, metadataLine(join(admin, 'gitdir')).value))
-        } catch { leaves.push(protectionKey(name).replace(/\d+$/, '')) }
+        directoryKey(admin)
+        const target = targetOf(admin, metadataLine(join(admin, 'gitdir')).value)
+        targets.push(target)
+        // A newly linked checkout must point straight back to this exact
+        // admin and common directory before we can isolate the change.
+        if (!whole) {
+          const meta = checkout(target)
+          if (meta.kind !== 'linked' || meta.common !== common || meta.admin !== admin || meta.cases.length) whole = true
+        }
       }
-      return { whole: replaced || rewritten, targets, leaves }
+      return { whole, targets }
     },
     // Legacy hosts can deregister a checkout themselves. Advance only that
     // exact member, never accept a new snapshot after the asynchronous call.
@@ -509,6 +512,7 @@ function runAttribution(manifest, deps, locate) {
   const counters = { matched: 0, coOwned: 0, unattributed: 0, noBirthTime: 0, outsideWindows: 0, repoMismatch: 0, beforeFrom: 0,
     marker: 0, sighted: 0, expired: 0 }
   const states = taskStates(manifest, runs)
+  const running = new Set(runs?.windows.filter(window => window.endedAt === null).map(window => window.taskId))
   const ownerFor = (entry, id, source) => {
     const known = states.get(id)
     // A live process names a task the snapshot may not cover yet: open.
@@ -569,9 +573,13 @@ function runAttribution(manifest, deps, locate) {
     return false
   }
   function assign(entry) {
-    if (entry.meta?.kind !== 'linked') return
-    exact(entry)
-    windows(entry)
+    if (entry.meta?.kind === 'linked') {
+      exact(entry)
+      windows(entry)
+    }
+    // Expiring an inference changes attribution, never the live-run veto.
+    entry.running = entry.owners.some(owner => owner.inUseTaskIds?.length ||
+      owner.taskIds.some(id => running.has(id)))
     expire(entry)
   }
   function windows(entry) {
@@ -865,17 +873,14 @@ async function discover(manifest, deps, cacheOnly) {
   const vetoTarget = target => {
     if (seenTargets.has(target)) return
     seenTargets.add(target)
+    // Registered peers can live outside every known layout. Protect
+    // matching leaves (including ancestors of nested targets) across
+    // repositories, plus either direction of overlap through any alias.
+    const leaves = new Set(protectionKey(target).split(sep))
     for (const group of allGroups) {
-      if ([...group.project.layouts].some(layout => {
-        if (!protectedInside(target, layout)) return protectedInside(layout, target)
-        const leaf = relative(protectionKey(layout), protectionKey(target)).split(sep)[0]
-        return !leaf || leaf === group.leaf
-      }) || group.members.some(member => [...member.aliases].some(path =>
+      if (leaves.has(group.leaf) || group.members.some(member => [...member.aliases].some(path =>
             protectedInside(path, target) || protectedInside(target, path)))) veto(group)
     }
-  }
-  const vetoLeaf = (key, leaf) => {
-    for (const group of groupsByCommon.get(key) || []) if (group.leaf.replace(/\d+$/, '') === leaf) veto(group)
   }
   // A linked checkout that disappeared vetoes only its own group: its
   // registration is gone with it, so nothing else can inherit its path
@@ -933,9 +938,7 @@ async function discover(manifest, deps, cacheOnly) {
         if (!delta) continue
         if (delta.host) return hostBreach()
         change ??= { groups: vetoed }
-        // Only a replaced registration folder affects the whole repository.
         if (delta.whole) for (const group of groupsByCommon.get(key) || []) veto(group)
-        for (const leaf of delta.leaves || []) vetoLeaf(key, leaf)
         for (const target of delta.targets || []) {
           vetoTarget(target)
           vetoTarget(ownerLocation(target).resolved)
@@ -1179,7 +1182,7 @@ function bindPeers(manifest, candidates, repos, main, failedRoots, unresolved, r
     if (g.members.some(m => m.failed || m.excluded || m.locked)) g.unsafe ||= 'protected'
     // A lone checkout of an open task is not a peer of anything. Its caches go
     // through the dormant lane; any group of two or more stays protected.
-    if (g.members.some(m => m.incompleteHistory || g.members.length > 1 && m.owners.some(o => o.state === 'active'))) g.unsafe ||= 'ownership'
+    if (g.members.some(m => m.running || m.incompleteHistory || g.members.length > 1 && m.owners.some(o => o.state === 'active'))) g.unsafe ||= 'ownership'
   }
   // Propagate vetoes over every shared identity, independent of list order.
   const pending = [...groups.values()].filter(g => g.unsafe)
@@ -1239,7 +1242,7 @@ function nulFields(out) {
   return out.split('\0').filter(Boolean)
 }
 
-function adminState(entry, acrossFetch = false) {
+function adminState(entry, sharedIdentityOnly = false) {
   const pointer = join(entry.path, '.git')
   const { admin, common, token } = checkout(entry.path)
   if (entry.registrations.size !== 1 || token !== entry.meta.token) return null
@@ -1252,9 +1255,9 @@ function adminState(entry, acrossFetch = false) {
   if (lexicalExists(log)) metadata.push(log)
   return metadata.map(path => {
     const s = lstatSync(path, { bigint: true })
-    // Fetch replaces files in the shared repository. Its identity and all
+    // Fetch and worktree adds touch the common directory. Its identity and all
     // per-checkout stamps must survive that wait.
-    if (acrossFetch && path === common) return identity(path)
+    if (sharedIdentityOnly && path === common) return identity(path)
     return [s.dev, s.ino, s.mtimeNs, s.ctimeNs].join(':')
   }).join('/')
 }
@@ -1875,7 +1878,7 @@ function compilerTargets(root, names) {
 function verifiedCacheTargets(entry, targets, record, result, queue) {
   record.removal = 'cache-only'
   record.reason = 'no-verified-cache'
-  const stamp = adminState(entry)
+  const stamp = adminState(entry, true)
   if (!stamp || entry.excluded) { record.reason = 'unsafe-git'; return }
   const project = projectEvidence(entry.path)
   for (const target of targets) {
@@ -1915,7 +1918,7 @@ async function proveRestrictedCache(actions, entry, path, guard, tracked, curren
   return true
 }
 
-function executeCache({ entry, path, guard, current, early, minIdleMs }, deps, report, actions) {
+async function executeCache({ entry, path, guard, current, early, minIdleMs, renew }, deps, report, actions) {
   const name = relative(entry.path, path)
   const compiler = name.split('/').at(-1)
   const supported = (minIdleMs && basename(name) === '__pycache__') || pressureNames.has(name) || (name === '.next/cache/webpack/' + compiler &&
@@ -1935,13 +1938,23 @@ function executeCache({ entry, path, guard, current, early, minIdleMs }, deps, r
   const enabled = guard.enabled
   // removeGuarded calls this before every unlink and rmdir. Authority can
   // expire between any two files, even when the target guard is unchanged.
-  guard.enabled = () => current() && enabled()
+  guard.enabled = () => !deps.stopReason?.() && current() && enabled()
+  guard.renew = renew
   const unlink = proof.sourceIntact ? file => {
     if (!proof.sourceIntact(file)) throw new Error('Source changed')
     ;(deps.unlink ?? unlinkSync)(file)
   } : deps.unlink
-  try { return deps.removeEntry(path, unlink, guard) }
+  try { return await deps.removeEntry(path, unlink, guard) }
   catch (error) { return { bytes: 0, error: errorText(error) } }
+}
+
+// Renew before the one-minute limit. A process starting during a long
+// deletion must veto further unlinks even if the remaining files still match.
+function renewDuringRemoval(entry, deps, scanState, refreshScan, failed) {
+  return () => {
+    if (deps.now() - scanState().at < WORKTREE_CACHES.scanMaxAgeMs / 2) return
+    return refreshScan().then(() => !entry.group.members.some(peer => worktreeInUse(peer, scanState().scan)), failed)
+  }
 }
 
 async function ordinaryCachePass({ queue, deps, data, report, result, actions, refreshScan, scanState, checkBoundary, current, markIncomplete }) {
@@ -1965,7 +1978,7 @@ async function ordinaryCachePass({ queue, deps, data, report, result, actions, r
       result.deferred++; markIncomplete('budget'); retain('target-cap'); continue
     }
     const unchanged = () => safeTarget(path, entry.path) && targetIdentity(path) === item.key &&
-      adminState(entry) === stamp && projectEvidence(entry.path) === project &&
+      adminState(entry, true) === stamp && projectEvidence(entry.path) === project &&
       (!item.development || compilerTargets(entry.path, developmentCompilers).includes(path))
     try {
       if (entry.group.unsafe || !unchanged()) { retain('changed-during-check'); continue }
@@ -1988,7 +2001,7 @@ async function ordinaryCachePass({ queue, deps, data, report, result, actions, r
       if (!proven) { retain(hits.deep.length ? 'protected-content' : 'proof-rejected'); continue }
       // Even a singleton needs a clean index and a fresh process scan. Keep
       // peer stamps across all waits, including the process enumeration.
-      const peers = entry.group.members.map(peer => [peer, adminState(peer), projectEvidence(peer.path)])
+      const peers = entry.group.members.map(peer => [peer, adminState(peer, true), projectEvidence(peer.path)])
       if (peers.some(([, admin]) => !admin) || !await cleanGit(entry, deps)) { retain('unsafe-git'); continue }
       try { await refreshScan() } catch { retain('process-scan-failed'); markIncomplete('process'); return }
       const cause = await checkPeers(entry, deps, scanState().scan)
@@ -1999,7 +2012,7 @@ async function ordinaryCachePass({ queue, deps, data, report, result, actions, r
       if (item.development && !await ignoredPacks(entry, path, guard, deps)) { retain('changed-during-check'); continue }
       if (!await cleanGit(entry, deps)) { retain('unsafe-git'); continue }
       const intact = () => current() && checkBoundary(entry, record) && membershipIntact(entry.group) &&
-        peers.every(([peer, admin, inputs]) => admin === adminState(peer) && inputs === projectEvidence(peer.path))
+        peers.every(([peer, admin, inputs]) => admin === adminState(peer, true) && inputs === projectEvidence(peer.path))
       const fresh = () => current() && deps.now() >= scanState().at && deps.now() - scanState().at < WORKTREE_CACHES.scanMaxAgeMs
       if (!intact() || !guardIntact()) {
         if (result.status !== 'pruned') return
@@ -2026,13 +2039,22 @@ async function ordinaryCachePass({ queue, deps, data, report, result, actions, r
       if (!fresh()) { retain('process-expired'); markIncomplete('process'); return }
       if (deps.stopReason?.()) return
       guard.enabled = fresh
-      const removed = executeCache({ entry, path, guard, current: () => intact() && fresh(), early: false }, deps, report, actions)
+      let scanFailed = false
+      const renew = renewDuringRemoval(entry, deps, scanState, refreshScan, () => {
+        scanFailed = true
+        markIncomplete('process')
+        return false
+      })
+      const removed = await executeCache({ entry, path, guard, current: () => intact() && fresh(), early: false, renew }, deps, report, actions)
       if (!report.dryRun) {
         report.freedBytes += removed.bytes || 0
         if (removed.error || lexicalExists(path)) {
           markIncomplete('deletion')
           result.failed.push({ name: path, error: removed.error ? errorText(removed.error) : 'Cache remains' })
-          retain('partial-failure'); return
+          retain('partial-failure')
+          entry.group.unsafe ||= 'partial-failure'
+          if (scanFailed) return
+          continue
         }
         result.deleted.push({ name: path, bytes: removed.bytes })
         if (deps.stopReason) await nextTurn()
@@ -2079,7 +2101,7 @@ function idleTargets(entry, walk, now) {
   return walk.targets.filter(path => independentCache(entry, path))
 }
 
-function collectPressure(entry, walked, record, queue, now, { checkout, targets, early = true, ordinary = new Set() }) {
+function collectPressure(entry, walked, record, queue, now, { checkout, targets, early = true }) {
   const idleMs = cacheIdle(entry, walked, now)
   if (idleMs < WORKTREE_CACHES.pressureIdleMs || walked.nested || entry.registrations.size !== 1) return
   const ignored = new Set(targets)
@@ -2091,9 +2113,6 @@ function collectPressure(entry, walked, record, queue, now, { checkout, targets,
   if (!selected.size && checkout && idleMs >= WORKTREE_CACHES.finishedIdleMs &&
       idleMs < WORKTREE_CACHES.removeIdleMs && entry.group.members.length === 1 &&
       directLink(entry, true) && idleMs >= checkoutIdleMs(entry)) selected.add(entry.path)
-  // Root installs left to the ordinary pass still keep the checkout itself
-  // out of early removal.
-  for (const path of ordinary) selected.delete(path)
   if (!selected.size) return
   const admin = adminState(entry, true)
   if (!admin) return
@@ -2134,9 +2153,9 @@ function changedAt(proof) {
   return at
 }
 
-// One worktree group is one unit: its caches are proven and removed
-// together, never one bytecode directory per slot.
-const slotGroup = item => item.entry.group
+// Single checkouts can have hundreds of bytecode directories. Split those
+// slots, but preserve peer groups and recheck their full source evidence.
+const slotGroup = item => item.idleCache && item.entry.group.members.length === 1 ? item.path : item.entry.group
 function slotTargets(peer, walk, state, now) {
   if (state.whole) return [peer.path]
   const permitted = new Set(idleTargets(peer, walk, now))
@@ -2149,35 +2168,69 @@ function slotTargets(peer, walk, state, now) {
     (!item.source || projectEvidence(peer.path, item.path) === item.source)).map(item => item.path)
 }
 
-// Rank units: Next.js caches first, then by size. The pass takes them in
-// order until the volume leaves pressure, sampled after every removal, at
-// most maxPressureUnits per run. Units rejected within two hours go last.
-function selectPressure(queue, started, previous, sizes = new Map()) {
-  const units = new Map()
+function selectPressure(queue, started, previous, sizes) {
+  const groups = new Map(), cap = WORKTREE_CACHES.maxPressureTargets
   for (const item of queue) {
     const group = item.entry.group
-    // A disappeared cache has no scheduling hint. Its group still passes the
-    // normal identity and membership checks in prepareGroups.
+    // A disappeared cache has no scheduling hint. Its group must still
+    // pass the normal identity and membership checks in prepareGroups.
     const stat = lstatSync(item.path, { bigint: true, throwIfNoEntry: false })
     if (stat) item.stamp = proofHash('sha256').update(JSON.stringify([item.path, item.kind, item.key, metadataVersion(stat),
       item.admin, item.project, item.record.activityAt, group.fingerprint, item.minIdleMs, item.source])).digest('hex')
     item.keep = previous.get(item.stamp)
     item.bytes = sizes.get(item.path) ?? 0
-    if (!units.has(group)) units.set(group, [])
-    units.get(group).push(item)
+    const unit = slotGroup(item)
+    if (!groups.has(unit)) groups.set(unit, [])
+    groups.get(unit).push(item)
   }
-  const bytes = items => items.reduce((sum, item) => sum + item.bytes, 0)
-  const nextCache = items => items.some(item => item.kind === 'webpack' || item.path.split(sep).includes('.next'))
-  const retried = items => items.every(item => item.keep)
-  const ranked = [...units.values()].map(items => items.sort((a, b) => b.bytes - a.bytes || a.path.localeCompare(b.path)))
-    .sort((a, b) => Number(retried(a)) - Number(retried(b)) || Number(nextCache(b)) - Number(nextCache(a)) ||
-      bytes(b) - bytes(a) || a[0].path.localeCompare(b[0].path))
-  const selected = []
-  ranked.forEach((items, index) => {
-    if (index < WORKTREE_CACHES.maxPressureUnits) selected.push(...items)
-    else for (const item of items) item.defer = 'target-cap'
-  })
-  return selected
+  // Never split peers. Try uninspected groups before repeating a rejection.
+  // A spare slot may retry an earlier rejection with the entire proof.
+  // Rotate remote proofs, which are eligible only in the first batch.
+  // Rank local caches by allocated size within each priority class.
+  const ranked = [...groups.values()].map((items, index, all) => {
+    const local = items.every(item => item.kind === 'cache')
+    const order = local ? index : (index + all.length - Math.floor(started / 1800000) % all.length) % all.length
+    const rank = items.some(item => ['node_modules', '.venv'].includes(basename(item.path))) ? 0 :
+      items.every(item => basename(item.path) === '__pycache__') ? 2 : 1
+    return { items, rank, order, retry: items.every(item => item.keep),
+      bytes: local ? items.reduce((sum, item) => sum + item.bytes, 0) : 0 }
+  }).sort((a, b) => a.rank - b.rank || a.retry - b.retry || b.bytes - a.bytes || a.order - b.order)
+  // A checkout proof often ends on ignored or unmerged content. Checkout
+  // groups first share half the slots, so they cannot take every slot from
+  // caches; they get any slots the caches leave afterwards.
+  const selected = [], waiting = [], continuation = []
+  let left = cap, checkoutLeft = Math.ceil(cap / 2)
+  const take = (items, cost, checkout) => {
+    if (cost > left) {
+      // Continue only local cache proofs. Never expand remote fetches,
+      // compiler proofs or permissions for whole checkout removal.
+      if (cost <= cap && items.every(item => item.kind === 'cache')) {
+        continuation.push([items, cost])
+        return
+      }
+      for (const item of items) item.defer = cost > cap || items.length > 1 ? 'peer-deferred' : 'target-cap'
+      return
+    }
+    left -= cost
+    if (checkout) checkoutLeft -= cost
+    selected.push(...items)
+  }
+  for (const { items } of ranked) {
+    const group = items[0].entry.group
+    const cost = items.length + group.members.filter(peer => !items.some(item => item.entry === peer)).length
+    const checkout = items.some(item => item.kind === 'checkout')
+    if (checkout && cost <= left && cost > checkoutLeft) waiting.push([items, cost])
+    else take(items, cost, checkout)
+  }
+  for (const [items, cost] of waiting) take(items, cost, false)
+  const batches = [selected]
+  let remaining = 0
+  for (const [items, cost] of continuation) {
+    if (cost > remaining) { batches.push([]); remaining = cap }
+    batches.at(-1).push(...items)
+    remaining -= cost
+  }
+  return batches
 }
 
 // Allocated bytes of each queued path, for ranking only. A missing reading
@@ -2524,7 +2577,7 @@ const ARCHIVE_IDENTITY = { GIT_AUTHOR_NAME: 'Atelier', GIT_AUTHOR_EMAIL: 'atelie
 const BUDGET_MIN_IDLE_MS = 3600_000
 
 function retireCandidate(entry) {
-  return entry.meta?.kind === 'linked' && !entry.excluded && !entry.failed && !entry.locked && !entry.incompleteHistory &&
+  return !entry.running && entry.meta?.kind === 'linked' && !entry.excluded && !entry.failed && !entry.locked && !entry.incompleteHistory &&
     entry.registrations.size === 1 && entry.registration?.length === 1 && entry.registration[0][2].length === 1
 }
 
@@ -2856,7 +2909,10 @@ async function prepareGroups(slots, deps, repositories, removal, current, markIn
     try {
       for (const peer of state.group.members) {
         const before = state.peers.get(peer.key)
-        before.stamp = adminState(peer)
+        // An independent worktree add touches the common directory. Local
+        // proofs pin its identity and every per-checkout stamp, while the
+        // registration veto checks the actual change in both inventories.
+        before.stamp = adminState(peer, !state.strict)
         if (!before.stamp || before.admin !== adminState(peer, true)) {
           state.reason = 'changed-during-check'
           break
@@ -2871,7 +2927,7 @@ function groupEvidenceIntact(group, state) {
   const members = group.members
   return membershipIntact(group) && members.length > 0 && members.every(peer => {
     const before = state.peers.get(peer.key)
-    return before && before.stamp === adminState(peer) && before.project === projectEvidence(peer.path) &&
+    return before && before.stamp === adminState(peer, !state.strict) && before.project === projectEvidence(peer.path) &&
       (!state.strict || directLink(peer, state.release))
   })
 }
@@ -2970,6 +3026,7 @@ async function pressurePass({ data, deps, release, repositories, manifest, repor
   const current = () => {
     const now = deps.now()
     if (halted) return false
+    if (deps.stopReason?.()) return stop('ordinary-incomplete')
     if (now < previous || now - manifest.generatedAt >= WORKTREE_CACHES.manifestMaxAgeMs ||
         (refreshed && (refreshed.generatedAt > now || now - refreshed.generatedAt >= WORKTREE_CACHES.manifestMaxAgeMs))) return stop('owners-stale', true)
     previous = now
@@ -3000,15 +3057,23 @@ async function pressurePass({ data, deps, release, repositories, manifest, repor
     } else result.kept.push({ name: path, reason, ...evidence })
   }
   let active
+  const failedGroups = new Set()
+  const failedCache = item => {
+    failedGroups.add(item.entry.group)
+    markIncomplete('deletion')
+    decide(item, 'partial-failure')
+    active = null
+  }
   try {
     if (!policyIntact() || !enabled(data, true)) return stop('disabled', true)
     if (!report.totalBytes) return stop('invalid-volume', true)
-    if (hostIncomplete() || result.status !== 'pruned' || result.deferred || result.failed.length || report.domains['worktree-removal'].failed.length) return stop('ordinary-incomplete')
+    if (hostIncomplete() || result.status !== 'pruned' || result.deferred || report.domains['worktree-removal'].failed.length) return stop('ordinary-incomplete')
     if (!sample(true) || !current() || !queue.length) return
     if (initial.cacheOnly && merged.deferred) return stop('inspection-failed', true)
-    const slots = selectPressure(queue, started, previousKeeps(data, started), await queueSizes(queue, deps))
+    const [slots, ...continuation] = selectPressure(queue, started, previousKeeps(data, started),
+      await queueSizes(queue.filter(item => item.kind === 'cache'), deps))
     if (!slots.length) return stop('target-cap')
-    const groups = await prepareGroups(slots, deps, repositories, removal, current, markIncomplete, release)
+    let groups = await prepareGroups(slots, deps, repositories, removal, current, markIncomplete, release)
     if (!groups || halted || !current() || !sample(false)) return
     const requestAt = deps.now()
     let inventory
@@ -3029,7 +3094,18 @@ async function pressurePass({ data, deps, release, repositories, manifest, repor
       if (!initial.hostIntact() || !inventory.hostIntact()) return 'host'
       return 'group'
     }
-    const lastInGroup = new Map(slots.map(item => [slotGroup(item), item]))
+    // Prepare only the next local batch after the preceding one finishes.
+    // Each proof still compares the original candidate to both inventories.
+    async function* candidates() {
+      yield* slots
+      for (const batch of continuation) {
+        if (!current() || !sample(false)) return
+        groups = await prepareGroups(batch, deps, repositories, removal, current, markIncomplete, release)
+        if (!groups || !current()) return
+        actions.pycache.count = 0
+        yield* batch
+      }
+    }
     const inspected = new Map()
     const inspect = path => inspectGuard(path, device, canMutate, deps.maxTargetEntries)
     // A peer's activity proof consumes its own slot. Never walk an extra
@@ -3049,17 +3125,26 @@ async function pressurePass({ data, deps, release, repositories, manifest, repor
       }
       return null
     }
-    for (const item of slots) {
+    for await (const item of candidates()) {
       if (deps.stopReason?.()) return stop('ordinary-incomplete')
       if (!current() || !sample(false)) return
+      if (deps.now() - scanState().at >= WORKTREE_CACHES.scanMaxAgeMs / 2) {
+        try { await refreshScan() } catch { return stop('process-scan-failed', true) }
+      }
       active = item
       const { path, record, kind } = item, entry = inventory.byIdentity.get(item.entry.key)
       const state = groups.get(slotGroup(item)), whole = kind === 'checkout'
       const released = !!entry && whole && release && pressureException(entry)
       const counts = whole ? merged : p
       let reason = state.reason, first, selectedPlan, bytes
+      if (failedGroups.has(item.entry.group) || item.entry.group.unsafe === 'partial-failure' ||
+          whole && (failedGroups.size || result.failed.length)) {
+        item.defer = 'peer-deferred'
+        active = null
+        continue
+      }
       if (reason === 'peer-deferred') { item.defer = reason; active = null; continue }
-      // Bytecode proofs are bounded per run; the rest wait for the next one.
+      // Bytecode proofs share the batch budget with virtual environments.
       if (basename(path) === '__pycache__' && actions.pycache.count >= WORKTREE_CACHES.maxPressureTargets) { item.defer = 'target-cap'; active = null; continue }
       if (whole) merged.considered++
       const withinBoundary = () => {
@@ -3148,8 +3233,9 @@ async function pressurePass({ data, deps, release, repositories, manifest, repor
           if (whole && !checkoutPressure) { decide(item, 'below-threshold'); counts.deferred--; continue }
           // The full source walk just ran. Revalidate the Git and project
           // evidence for each file without traversing all sources again.
-          const outcome = !whole && executeCache({
+          const outcome = !whole && await executeCache({
             entry, path, guard, early: true, minIdleMs: item.minIdleMs,
+            renew: renewDuringRemoval(entry, deps, scanState, refreshScan, () => stop('process-scan-failed', true)),
             current: () => canMutate() && withinBoundary() && groupEvidenceIntact(entry.group, state)
           }, deps, report, actions)
           counts.planned++
@@ -3182,8 +3268,10 @@ async function pressurePass({ data, deps, release, repositories, manifest, repor
               result.failed.push({ name: path, error: removed.error ? errorText(removed.error) : 'Cache remains' })
               p.failed++
               p.deferred--
-              decide(item, 'partial-failure')
-              return stop('partial-failure', true)
+              failedCache(item)
+              inspected.delete(path)
+              if (deps.stopReason) await nextTurn()
+              continue
             }
             item.removed = true
             result.deleted.push({ name: path, bytes: removed.bytes })
@@ -3199,6 +3287,11 @@ async function pressurePass({ data, deps, release, repositories, manifest, repor
           counts.deferred--
           const failures = whole ? removal.failed : result.failed
           failures.push({ name: path, error: errorText(error) })
+          if (!whole) {
+            failedCache(item)
+            inspected.delete(path)
+            continue
+          }
           decide(item, 'partial-failure')
           return stop('partial-failure', true)
         }
@@ -3219,14 +3312,13 @@ async function pressurePass({ data, deps, release, repositories, manifest, repor
         decide(item, reason)
       }
       // Release potentially large inventory maps after the last related slot.
-      if (lastInGroup.get(slotGroup(item)) === item) {
-        for (const other of slots) if (slotGroup(other) === slotGroup(item)) inspected.delete(other.path)
-      }
+      if (state.items.at(-1) === item) for (const other of state.items) inspected.delete(other.path)
       active = null
       counts.deferred--
       if (!sample(false) || !current()) return
     }
-    p.reason = !cacheCount ? 'no-candidates' : p.deferred ? 'target-cap' : p.planned ? 'completed' : 'proof-rejected'
+    if (halted) return
+    p.reason = failedGroups.size ? 'partial-failure' : !cacheCount ? 'no-candidates' : p.deferred ? 'target-cap' : p.planned ? 'completed' : 'proof-rejected'
   } catch {
     if (active && !active.decided) decide(active, 'inspection-failed')
     stop('inspection-failed', true)
@@ -3251,7 +3343,7 @@ export async function pruneWorktreeCaches(options, injected = {}) {
   const removal = { status: 'skipped', planned: [], deleted: [], failed: [], reasons: {}, ignoredBlocking: {}, fetchErrors: [] }
   removal.merged = { considered: 0, planned: 0, deleted: 0, failed: 0, deferred: 0, reasons: {}, cacheReasons: {} }
   const scanCounts = { exclusions: {}, blockers: {}, queued: 0 }
-  const groupScoped = new Set(['boundary-changed'])
+  const groupScoped = new Set(['boundary-changed', 'deletion'])
   const hostIncomplete = () => Object.keys(scanCounts.blockers).some(code => !groupScoped.has(code))
   const markIncomplete = code => {
     report.incomplete = true
@@ -3420,7 +3512,15 @@ export async function pruneWorktreeCaches(options, injected = {}) {
     let scan, scannedAt
     const refreshScan = async () => {
       const at = deps.now()
-      const value = await deps.scan()
+      let value
+      try { value = await deps.scan() }
+      catch (error) {
+        // A transient lsof/ps error has no usable result. Start over once,
+        // without extending the age limit or accepting malformed evidence.
+        if (stopped() || ownersExpired() || !policyIntact() || !enabled(data) ||
+            deps.now() < at || deps.now() - at >= WORKTREE_CACHES.scanMaxAgeMs) throw error
+        value = await deps.scan()
+      }
       if (deps.now() - at >= WORKTREE_CACHES.scanMaxAgeMs || deps.now() < at) throw new Error('Expired process scan')
       if (!value || ![value.commands, value.openPaths].every(list => Array.isArray(list) && list.every(path => typeof path === 'string'))) throw new Error('Invalid process scan')
       scan = { openPaths: value.openPaths.map(protectionKey), commands: value.commands.map(protectionKey) }; scannedAt = at
@@ -3428,6 +3528,15 @@ export async function pruneWorktreeCaches(options, injected = {}) {
     if (stopped()) return report
     try { await refreshScan() } catch { return skip('process-scan-failed', 'process') }
     result.status = 'pruned'
+    const scanState = () => ({ scan, at: scannedAt })
+    const current = () => {
+      if (result.status !== 'pruned' || ownersExpired()) return false
+      if (deps.now() - started >= WORKTREE_CACHES.runBudgetMs || !policyIntact() || !enabled(data)) {
+        result.status = 'skipped'; skip('inspection-failed', 'interrupted'); return false
+      }
+      return true
+    }
+    const device = lstatSync(data, { bigint: true }).dev
     // Whole checkouts first: an ended task's or an over-budget checkout
     // goes entirely, so its caches need no separate pass.
     if (!inventory.cacheOnly && deps.retire !== false && enabled(data) && !lexicalExists(join(data, 'artifact-retention', 'worktree-retire.disabled'))) {
@@ -3446,7 +3555,7 @@ export async function pruneWorktreeCaches(options, injected = {}) {
         return true
       }
       await retirePass({ inventory, deps, dryRun: report.dryRun, report, result, removal, markIncomplete, admit: admitRetire, halted,
-        scanState: () => ({ scan, at: scannedAt }), refreshScan, prior, maxIdle: manifest.maxIdleWorktrees ?? WORKTREE_CACHES.maxIdleWorktrees, log })
+        scanState, refreshScan, prior, maxIdle: manifest.maxIdleWorktrees ?? WORKTREE_CACHES.maxIdleWorktrees, log })
       if (result.status !== 'pruned') return report
     }
     const actionable = candidates.filter(entry => !entry.excluded && !entry.retired).length
@@ -3612,18 +3721,13 @@ export async function pruneWorktreeCaches(options, injected = {}) {
       // Route pressure candidates exactly once. A rejected or deferred path
       // must never fall through to the ordinary name-based removal loop.
       const separate = completion || verifyIdle
-      // Pressure must not take root dependency trees away from an eligible
-      // checkout's ordinary pass; only the remaining idle caches go to it.
-      const rootDependency = path => dirname(path) === entry.path && ['.venv', 'node_modules', '.next'].includes(basename(path))
-      const toPressure = path => separate && independentCache(entry, path) && (completion || !rootDependency(path))
-      const ordinaryTargets = targets.filter(path => !toPressure(path))
-      const pressureOnly = targets.filter(toPressure)
+      const ordinaryTargets = separate ? targets.filter(path => !independentCache(entry, path)) : targets
       const queueIdle = () => {
         if (!separate) return
         const before = queue.length
-        collect(targets, { early: completion, ordinary: new Set(targets.filter(path => independentCache(entry, path) && !toPressure(path))) })
+        collect(targets, { early: completion })
         const queued = new Set(queue.slice(before).map(item => item.path))
-        for (const name of pressureOnly) if (!queued.has(name))
+        for (const name of targets) if (independentCache(entry, name) && !queued.has(name))
           result.kept.push({ name, reason: cacheMinimum(entry) ? 'recent-activity' : 'ownership' })
       }
       if (inventory.cacheOnly) {
@@ -3704,13 +3808,23 @@ export async function pruneWorktreeCaches(options, injected = {}) {
       queueIdle()
       if (completion) { record.reason = record.removal; continue }
       record.reason = 'idle'
-      // Next.js build caches regrow fastest; clear them first.
+      const failedBefore = result.failed.length
       ordinaryTargets.sort((a, b) => Number(basename(b) === '.next') - Number(basename(a) === '.next'))
       for (const target of ordinaryTargets) {
         if (!safeTarget(target, entry.path, walked.fileTargets.has(target))) { result.kept.push({ name: target, reason: 'path-changed' }); continue }
         if (result.status !== 'pruned' || ownersExpired()) { result.deferred += remaining(index); break worktrees }
         if (!await admit()) break
         if (!safeTarget(target, entry.path, walked.fileTargets.has(target))) { result.kept.push({ name: target, reason: 'path-changed' }); continue }
+        // Bind ordinary removal to the exact files inspected here. Even a
+        // single-file target must not turn into a recursive directory walk.
+        let guard
+        try { guard = inspectGuard(target, device, current, deps.maxTargetEntries, walked.fileTargets.has(target)) }
+        catch (error) {
+          if (result.status !== 'pruned') break worktrees
+          result.kept.push({ name: target, reason: error.reason || 'walk-failed' })
+          if (!error.reason || error.reason === 'walk-limit') markIncomplete('target-walk')
+          continue
+        }
         // A peer Git check or renewed process scan can outlive a previous inspection.
         const changed = inspect(target)
         if (changed) { result.kept.push({ name: target, reason: changed }); continue }
@@ -3724,20 +3838,26 @@ export async function pruneWorktreeCaches(options, injected = {}) {
         if (stopped()) break worktrees
         if (!stillUnlocked()) break
         if (options.dryRun) { result.planned.push(target); record.decision = 'planned'; continue }
+        guard.enabled = () => !stopped() && current() && deps.now() - scannedAt < WORKTREE_CACHES.scanMaxAgeMs
+        const renew = renewDuringRemoval(entry, deps, scanState, refreshScan, () => {
+          result.status = 'skipped'
+          skip('process-scan-failed', 'process')
+          return false
+        })
+        guard.renew = () => renew()?.then(safe => safe && stillUnlocked())
         let removed
-        try { removed = deps.removeEntry(target, deps.unlink) } catch (error) { removed = { bytes: 0, error: errorText(error) } }
+        try { removed = await deps.removeEntry(target, deps.unlink, guard) } catch (error) { removed = { bytes: 0, error: errorText(error) } }
         report.freedBytes += removed.bytes || 0
         if (removed.error) { markIncomplete('deletion'); result.failed.push({ name: target, error: errorText(removed.error) }); log(`failed ${target}: ${errorText(removed.error)}`) }
         else { record.decision = 'pruned'; result.deleted.push({ name: target, bytes: removed.bytes }); log(`deleted ${target} ${(removed.bytes / 1024 ** 3).toFixed(2)} GB`) }
-        // Removal is synchronous. Give pending signals a turn before the next item.
+        // Give pending signals a turn before the next item.
         if (deps.stopReason) await nextTurn()
       }
-      // Only an actual deletion or plan is labelled; a checkout whose
-      // caches all stayed says so instead of "idle".
       if (record.decision === 'kept' && record.reason === 'idle') record.reason = ordinaryTargets.length ? 'caches-kept' : 'no-caches'
-      // A root install the ordinary pass took (or kept) stands in for the
-      // queued cache it used to be: the checkout does not fall through.
-      if (release && queue.length === before && !ordinaryTargets.some(path => independentCache(entry, path) && separate) && !hostIncomplete() && eligibility.idleMs < WORKTREE_CACHES.removeIdleMs &&
+      // Ordinary targets have independent checks. After those finish, keep
+      // this group out of pressure cleanup if any target was left partial.
+      if (result.failed.length > failedBefore) entry.group.unsafe ||= 'partial-failure'
+      if (release && queue.length === before && !scanCounts.blockers.deletion && !hostIncomplete() && eligibility.idleMs < WORKTREE_CACHES.removeIdleMs &&
           (record.owner === 'finished' || released) && entry.group.members.length === 1 && !entry.group.unsafe &&
           !(options.dryRun && targets.length)) {
         try {
@@ -3754,14 +3874,6 @@ export async function pruneWorktreeCaches(options, injected = {}) {
           collectPressure(entry, after, record, queue, deps.now(), { targets: [], checkout: true, early: false })
         } catch { markIncomplete('collection') }
       }
-    }
-    const scanState = () => ({ scan, at: scannedAt })
-    const current = () => {
-      if (result.status !== 'pruned' || ownersExpired()) return false
-      if (deps.now() - started >= WORKTREE_CACHES.runBudgetMs || !policyIntact() || !enabled(data)) {
-        result.status = 'skipped'; skip('inspection-failed', 'interrupted'); return false
-      }
-      return true
     }
     if (stopped()) return report
     if (inventory.cacheOnly) await ordinaryCachePass({ queue: ordinary, deps, data, report, result, actions, refreshScan, scanState, checkBoundary, current, markIncomplete })

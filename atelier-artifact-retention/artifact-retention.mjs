@@ -1,33 +1,34 @@
-import { createHash } from 'node:crypto'
 import { execFile, execFileSync } from 'node:child_process'
 import { isDeepStrictEqual, promisify } from 'node:util'
-import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readlinkSync, readFileSync, readdirSync, realpathSync, statfsSync, unlinkSync, writeFileSync } from 'node:fs'
+import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readlinkSync, readFileSync, readdirSync, realpathSync, statfsSync, unlinkSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { inspectTestflightSource, isFinalTestflightState, testflightSourceNames } from './lib/testflight-source.mjs'
 import { acquireUpdateOwner, releaseUpdateOwner } from './lib/update-owner.mjs'
 import { errorText, gb, inside, inUse, lexicalExists, removeEntry, scanProcesses, summaryLine, writeRetentionReport } from './lib/retention-filesystem.mjs'
 export { removeEntry, scanProcesses, summaryLine } from './lib/retention-filesystem.mjs'
 
-export const RETENTION = Object.freeze({ rollbackReleases: 5, uploadedBuilds: 5, failedBuildAgeMs: 2 * 86400000, nonFinalBuildAgeMs: 7 * 86400000, ciAgeMs: 2 * 86400000, failedStageAgeMs: 86400000, quietMs: 3600000, maxDeletesPerDomain: 100, maxAdminSweep: 1000 })
+export const RETENTION = Object.freeze({ rollbackReleases: 5, testflightBuilds: 2, ciWorkdirs: 2, nonFinalBuildAgeMs: 7 * 86400000, failedStageAgeMs: 86400000, quietMs: 3600000, maxDeletesPerDomain: 100, maxAdminSweep: 1000 })
 export const DOMAINS = Object.freeze(['daemon-releases', 'testflight', 'testflight-ci'])
-// cap sync regenerates these paths inside the TestFlight build's own install.
-const PRODUCER_GENERATED = { testflight: new Set([' M apps/mobile/ios/App/Podfile', ' M apps/mobile/ios/App/Podfile.lock']) }
+// TestFlight builds and CI workdirs are disposable: only a count, unfinished uploads/jobs and live use keep them.
+const disposable = domain => domain === 'testflight' || domain === 'testflight-ci'
 const patterns = { 'daemon-releases': /^[0-9a-f]{40}-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, testflight: /^\d+-[0-9a-f]{12}$/, 'testflight-ci': /^\d+-\d+$/ }
 const run = promisify(execFile)
 const missing = error => error?.code === 'ENOENT'
 const persist = (data, report) => writeRetentionReport(data, report)
 const regularJson = path => { try { if (!lstatSync(path).isFile()) return null; const value = JSON.parse(readFileSync(path, 'utf8')); return value && typeof value === 'object' && !Array.isArray(value) ? value : null } catch { return null } }
 const reason = (keep, name, value) => keep.set(name, [...new Set([...(keep.get(name) || []), value])])
-function basePlan(ctx) {
+function basePlan(ctx, quiet = true) {
   const keep = new Map()
   for (const entry of ctx.entries) {
     if (entry.worktreeGuard) reason(keep, entry.name, entry.worktreeGuard)
-    if (entry.recencyGuard) reason(keep, entry.name, entry.recencyGuard)
     if (inUse(entry, ctx.scan)) reason(keep, entry.name, 'in-use')
+    if (!quiet) continue
+    if (entry.recencyGuard) reason(keep, entry.name, entry.recencyGuard)
     if (entry.modified > ctx.now - RETENTION.quietMs) reason(keep, entry.name, 'recently-modified')
   }
   return keep
 }
+const keepNewest = (entries, keep, count, rank) => { for (const entry of [...entries].sort((a, b) => rank(b) - rank(a) || b.born - a.born || b.name.localeCompare(a.name)).slice(0, count)) reason(keep, entry.name, 'newest') }
 const finishPlan = (ctx, keep) => ({ keep, delete: ctx.entries.filter(entry => !keep.has(entry.name)).sort((a, b) => a.born - b.born || a.name.localeCompare(b.name)).map(entry => entry.name) })
 function retainDependencyOwners(entries, keep) {
   let changed = true
@@ -51,8 +52,7 @@ export function planDaemonReleases(ctx) {
 }
 export function planTestflight(ctx) {
   if (ctx.skipped) return { keep: new Map(), delete: [], skipped: ctx.skipped }
-  const keep = basePlan(ctx)
-  if (ctx.latestName) reason(keep, ctx.latestName, 'latest')
+  const keep = basePlan(ctx, false)
   for (const entry of ctx.entries) {
     if (!entry.state) reason(keep, entry.name, 'record-unknown')
     else if (!isFinalTestflightState(entry.state)) {
@@ -62,22 +62,17 @@ export function planTestflight(ctx) {
       const time = Math.max(...[Date.parse(entry.state.startedAt), Date.parse(entry.state.finishedAt), entry.modified].filter(Number.isFinite))
       if (!known || !Number.isFinite(time) || ctx.now - time < RETENTION.nonFinalBuildAgeMs) reason(keep, entry.name, 'upload-not-final')
     }
-    else if (entry.state.status === 'failed') {
-      const time = Date.parse(entry.state.finishedAt || entry.state.startedAt)
-      if (!Number.isFinite(time) || ctx.now - time < RETENTION.failedBuildAgeMs) reason(keep, entry.name, 'failed-recent')
-    }
   }
-  const uploaded = ctx.entries.filter(entry => entry.state?.status === 'uploaded').sort((a, b) => (Number(b.state.build) || parseInt(b.name)) - (Number(a.state.build) || parseInt(a.name)))
-  for (const entry of uploaded.slice(0, RETENTION.uploadedBuilds)) reason(keep, entry.name, 'newest-uploaded')
+  keepNewest(ctx.entries, keep, RETENTION.testflightBuilds, entry => Number(entry.state?.build) || parseInt(entry.name))
   return finishPlan(ctx, keep)
 }
 export function planTestflightCi(ctx) {
   if (ctx.skipped) return { keep: new Map(), delete: [], skipped: ctx.skipped }
-  const keep = basePlan(ctx)
+  const keep = basePlan(ctx, false)
   for (const entry of ctx.entries) {
     if ((ctx.workdirs || []).some(path => inside(path, entry.path) || inside(path, entry.typedPath))) reason(keep, entry.name, 'job-unfinished')
-    if (ctx.now - entry.born < RETENTION.ciAgeMs) reason(keep, entry.name, 'recent')
   }
+  keepNewest(ctx.entries, keep, RETENTION.ciWorkdirs, () => 0)
   return finishPlan(ctx, keep)
 }
 
@@ -124,7 +119,7 @@ function listEntries(root, typedRoot, domain, now, age) {
   for (const name of readdirSync(root)) {
     const path = join(root, name), stat = lstatSync(path)
     if (!patterns[domain].test(name) || !stat.isDirectory() || stat.isSymbolicLink()) { ignored.push(name); continue }
-    const entry = { name, path, typedPath: join(typedRoot, name), modified: stat.mtimeMs, recencyGuard: modificationGuard(path, now), born: age ? now - age(path) : stat.birthtimeMs || stat.mtimeMs }
+    const entry = { name, path, typedPath: join(typedRoot, name), modified: stat.mtimeMs, recencyGuard: disposable(domain) ? null : modificationGuard(path, now), born: age ? now - age(path) : stat.birthtimeMs || stat.mtimeMs }
     if (domain === 'daemon-releases') entry.recovery = regularJson(join(path, 'recovery.json'))
     if (domain === 'testflight') {
       entry.state = regularJson(join(path, 'release.json'))
@@ -134,10 +129,6 @@ function listEntries(root, typedRoot, domain, now, age) {
     entries.push(entry)
   }
   return { entries, ignored }
-}
-function latestBuild(root) {
-  const latest = regularJson(join(root, 'latest.json'))
-  return latest && typeof latest.root === 'string' && patterns.testflight.test(basename(latest.root)) ? basename(latest.root) : null
 }
 function unfinishedWorkdirs(data) {
   const tf = join(data, 'testflight'), records = [], workdirs = []
@@ -296,39 +287,10 @@ async function statusLines(source, deps) {
   return stdout.split('\0').filter(Boolean)
 }
 
-// Bind an exact set of successful unlinks to the worktree and revision. The
-// private receipt lives with Git's registration, outside the payload, and is
-// collected by the existing orphan sweep. A failed write grants no exception.
-function deletionReceipt(entry, paths) {
-  const { admin } = entry.evidence.owner
-  const head = join(admin, 'HEAD')
-  if (!lstatSync(head).isFile()) throw new Error('Unknown worktree revision')
-  // A later Git refresh may rewrite the index without changing tracked content.
-  const { source, owner } = entry.evidence
-  const key = JSON.stringify([entry.dev, entry.ino, source, owner, readFileSync(head, 'utf8'), [...paths].sort()])
-  const digest = createHash('sha256').update(key).digest('hex')
-  return join(admin, 'atelier-pruned-' + digest)
-}
 
-async function removeTestflight(entry, common, deps, log) {
-  const deferred = ['release.json', '.git']
-  if (!entry.evidence.owner) return removeEntry(entry.path, deps.unlink, deferred)
-  const source = entry.evidence.source.path
-  const unlinked = new Set(entry.priorDeletions)
-  const result = removeEntry(entry.path, path => {
-    (deps.unlink ?? unlinkSync)(path)
-    if (inside(path, source)) unlinked.add(path.slice(source.length + 1))
-  }, deferred)
-  if (result.error && unlinked.size && verifyTestflight(entry, common)) {
-    try {
-      const lines = await statusLines(source, deps)
-      const deleted = lines.filter(line => line.startsWith(' D ')).map(line => line.slice(3))
-      if (deleted.length && deleted.every(path => unlinked.has(path)) && verifyTestflight(entry, common)) {
-        writeFileSync(deletionReceipt(entry, deleted), 'v1', { flag: 'wx', mode: 0o600 })
-      }
-    } catch (error) { if (error.code !== 'EEXIST') log('Partial cleanup evidence unavailable: ' + errorText(error)) }
-  }
-  return result
+// The release record and Git pointer go last, so a partial run is found and finished by the next one.
+function removeTestflight(entry, deps) {
+  return removeEntry(entry.path, deps.unlink, ['release.json', '.git'])
 }
 
 async function guardWorktrees(entries, domain, common, deps) {
@@ -342,18 +304,11 @@ async function guardWorktrees(entries, domain, common, deps) {
       if (!lexicalExists(source) || !lstatSync(source).isDirectory() || !lexicalExists(join(source, '.git'))) continue
       if (!adminFor(source, domain, common)) { entry.worktreeGuard = 'worktree-pointer-unknown'; continue }
     }
+    // Uncommitted changes keep only daemon release sources; removal still needs the verified Git pointer.
+    if (disposable(domain)) continue
     try {
-      entry.priorDeletions = undefined
-      const lines = (await statusLines(source, deps)).filter(line => !PRODUCER_GENERATED[domain]?.has(line))
+      const lines = await statusLines(source, deps)
       if (!lines.length) continue
-      if (domain === 'testflight' && lines.every(line => line.startsWith(' D ')) && verifyTestflight(entry, common)) {
-        const deleted = lines.map(line => line.slice(3))
-        const receipt = deletionReceipt(entry, deleted)
-        if (lstatSync(receipt, { throwIfNoEntry: false })?.isFile() && readFileSync(receipt, 'utf8') === 'v1') {
-          entry.priorDeletions = deleted
-          continue
-        }
-      }
       entry.worktreeGuard = 'worktree-dirty'
     } catch { entry.worktreeGuard = 'worktree-status-unknown' }
   }
@@ -434,11 +389,9 @@ export async function pruneArtifacts(options, injected = {}) {
           if (entries.some(entry => plan.keep.has(entry.name) && entry.ownerUnknown)) { result.reason = 'dependency-owner-unknown'; continue }
         } else if (domain === 'testflight') {
           if (!options.testflightLockHeld && lexicalExists(join(roots[domain], 'release.lock'))) { result.reason = 'release-running'; continue }
-          const latestName = latestBuild(roots[domain])
-          if (!latestName) { result.reason = 'latest-unknown'; continue }
           await guardWorktrees(listings[domain].entries, domain, common, deps)
           for (const entry of listings[domain].entries) verifyTestflight(entry, common)
-          plan = planTestflight({ ...base(domain), latestName })
+          plan = planTestflight(base(domain))
         } else {
           await guardWorktrees(listings[domain].entries, domain, common, deps)
           plan = planTestflightCi({ ...base(domain), workdirs: unfinishedWorkdirs(data) })
@@ -471,9 +424,7 @@ export async function pruneArtifacts(options, injected = {}) {
             dependencyOwners(freshEntries, roots[domain])
             freshPlan = planDaemonReleases({ ...ctx, liveName, backupName, liveCommit: verifiedLiveCommit })
           } else if (domain === 'testflight') {
-            const latestName = latestBuild(roots[domain])
-            if (!latestName) { result.status = 'skipped'; result.reason = 'latest-unknown'; break }
-            freshPlan = planTestflight({ ...ctx, latestName })
+            freshPlan = planTestflight(ctx)
           } else freshPlan = planTestflightCi({ ...ctx, workdirs: unfinishedWorkdirs(data) })
           // Protection only grows during a run. Reuse the pure planners for
           // mutable records as well as handles; owners of earlier kept entries
@@ -481,7 +432,7 @@ export async function pruneArtifacts(options, injected = {}) {
           for (const [keptName, reasons] of freshPlan.keep) for (const value of reasons) reason(plan.keep, keptName, value)
           // The listing may walk other large entries before returning. Confirm
           // this candidate again after planning, adjacent to its deletion.
-          const recencyGuard = modificationGuard(entry.path, deps.now())
+          const recencyGuard = disposable(domain) ? null : modificationGuard(entry.path, deps.now())
           if (recencyGuard) reason(plan.keep, name, recencyGuard)
           if (domain === 'daemon-releases') {
             retainDependencyOwners(freshEntries, plan.keep)
@@ -497,7 +448,7 @@ export async function pruneArtifacts(options, injected = {}) {
           // Keep the release record and Git pointer until their payloads
           // are gone so a partial run can be evaluated again after quiet.
           const removed = domain === 'testflight'
-            ? await removeTestflight(entry, common, deps, log)
+            ? removeTestflight(entry, deps)
             : removeEntry(entry.path, deps.unlink)
           report.freedBytes += removed.bytes
           if (removed.error) { result.failed.push({ name, error: removed.error, bytes: removed.bytes }); log(`Failed ${domain}/${name}: ${removed.error}`); continue }

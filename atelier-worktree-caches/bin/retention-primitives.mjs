@@ -40,8 +40,8 @@ export async function scanProcesses(execute = run) {
   return { commands, openPaths }
 }
 
-// A pressure candidate is one deletion unit. An outside hard link disqualifies
-// the entire unit. The normal retention path keeps its own idempotent semantics.
+// A guarded cache is one deletion unit. An outside hard link disqualifies
+// the entire unit.
 const recoveryFiles = new Set(['RECORD', 'PKG-INFO', '.package-lock.json', 'CACHEDIR.TAG', 'pyvenv.cfg', '.gitignore'])
 function requireGuard(condition, reason = 'path-changed') {
   if (!condition) throw Object.assign(new Error(reason), { reason })
@@ -85,7 +85,7 @@ function inspectNode(path, device) {
   return entry
 }
 
-export function inspectGuard(path, device, enabled = () => true, maxEntries = 3_000_000) {
+export function inspectGuard(path, device, enabled = () => true, maxEntries = 3_000_000, file = false) {
   const limit = Math.min(maxEntries, 3_000_000)
   requireGuard(path === resolve(path) && path !== sep)
   requireGuard(enabled(), 'disabled')
@@ -103,7 +103,7 @@ export function inspectGuard(path, device, enabled = () => true, maxEntries = 3_
     requireGuard(depth <= 100 && entries.size <= limit, 'walk-limit')
     if (entries.size % 256 === 0) requireGuard(enabled(), 'disabled')
     const full = join(path, name), entry = inspectNode(full, device)
-    if (!name) requireGuard(entry.type === 'dir' && ancestors.get(dirname(path))?.dev === device)
+    if (!name) requireGuard(entry.type === (file ? 'file' : 'dir') && ancestors.get(dirname(path))?.dev === device)
     entries.set(name, entry)
     activityAt = Math.max(activityAt, Number(entry.mtimeNs / 1000000n) + Number(entry.mtimeNs % 1000000n) / 1e6)
     if (entry.type === 'dir') {
@@ -209,25 +209,41 @@ function removeGuarded(path, unlink, guard) {
       if (entry.children) checkChildren(join(path, name), entry.children)
     }
   }
+  function* removalOrder() {
+    const directories = [], markers = []
+    for (const [name, entry] of entries) {
+      if (entry.type === 'dir') directories.push(name)
+      else if (recoveryFiles.has(basename(name))) markers.push(name)
+      else yield name
+    }
+    // Keep every recovery marker until all payloads are gone.
+    verifyRemaining()
+    for (const name of markers) if (basename(name) !== '.gitignore') yield name
+    for (const name of markers) if (basename(name) === '.gitignore') yield name
+    yield* directories.reverse()
+  }
+  const failure = error => ({ bytes, error: errorText(error) })
   try {
     requireGuard(path === guard.path && !guard.consumed && entries.has(''))
     guard.consumed = true
     requireGuard(enabled(), 'disabled')
     verifyRemaining()
-    const directories = [], markers = []
-    for (const [name, entry] of entries) {
-      if (entry.type === 'dir') directories.push(name)
-      else if (recoveryFiles.has(basename(name))) markers.push(name)
-      else remove(name)
-    }
-    // RECORDs can describe files outside their own directory. Keep every
-    // recovery marker until all payloads in the deletion unit are gone.
-    verifyRemaining()
-    for (const name of markers) if (basename(name) !== '.gitignore') remove(name)
-    for (const name of markers) if (basename(name) === '.gitignore') remove(name)
-    for (const name of directories.reverse()) remove(name)
+    // Standalone callers have a synchronous contract. The runner may pause
+    // between files to renew its process scan, never inside a link update.
+    if (guard.renew) return (async () => {
+      for (const name of removalOrder()) {
+        const renewal = guard.renew()
+        if (renewal) {
+          requireGuard(await renewal, 'disabled')
+          verifyRemaining()
+        }
+        remove(name)
+      }
+      return { bytes }
+    })().catch(failure)
+    for (const name of removalOrder()) remove(name)
     return { bytes }
-  } catch (error) { return { bytes, error: errorText(error) } }
+  } catch (error) { return failure(error) }
 }
 
 /** lstat on every child: symlinks are unlinked, never traversed. Partial bytes

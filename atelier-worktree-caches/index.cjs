@@ -278,8 +278,14 @@ var CONTROL = "ATELIER_REFRESH_OWNERS_V1";
 var COMPLETION = "ATELIER_REFRESH_OWNERS_V2";
 var MAX_CONTROL = COMPLETION.length + 2;
 var MAX_OWNER_AGE = 10 * 6e4;
+var OWNER_REQUEST_MS = 9e4;
 var MAX_REFRESH_BYTES = 16 * 1024 ** 2;
 var fresh = (manifest, now) => Number.isSafeInteger(manifest.generatedAt) && manifest.generatedAt <= now && now - manifest.generatedAt < MAX_OWNER_AGE;
+function transientOwnerRead(error) {
+  if (!(error instanceof Error)) return false;
+  const code = error.code;
+  return error.message === "Archive references unavailable" || !!code && ["EAGAIN", "EINTR", "ECONNRESET", "ETIMEDOUT"].includes(code);
+}
 function sameRoots(a, b) {
   return a.home === b.home && a.stableCheckout === b.stableCheckout && a.dataDir === b.dataDir && JSON.stringify(a.repositories) === JSON.stringify(b.repositories) && JSON.stringify(a.extraExcludedRoots) === JSON.stringify(b.extraExcludedRoots);
 }
@@ -299,7 +305,7 @@ function relay(child, initial, started, read, completion) {
   const request = async (line) => {
     const at = Date.now();
     const deadline = Math.min(
-      at + 9e4,
+      at + OWNER_REQUEST_MS,
       started + 15 * 6e4,
       started + WORKTREE_CHILD_TIMEOUT_MS,
       previous.generatedAt + MAX_OWNER_AGE
@@ -308,7 +314,7 @@ function relay(child, initial, started, read, completion) {
     if (closed || failed || at < started || deadline <= at || requested !== sent || (completion ? seq > 2 || line !== `${COMPLETION} ${seq}` : seq !== 1 || line !== CONTROL)) return refuse();
     requested = seq;
     timer = setTimeout(refuse, deadline - at);
-    const next = await read();
+    const next = await read(() => !closed && !failed && Date.now() < deadline);
     if (closed || failed) return;
     if (!next || next.generatedAt < at || next.generatedAt <= previous.generatedAt || !sameRoots(initial, next)) return refuse();
     const reply = JSON.stringify(completion ? { seq, manifest: next } : next) + "\n";
@@ -375,9 +381,27 @@ function createWorktreeCacheService(host, script, profile = () => ({})) {
       console.warn("[worktree-caches]", message);
     }
   }
-  async function snapshot() {
+  async function snapshot(active) {
     if (closing) return null;
-    const owners = await host.worktreeOwners();
+    const start = Date.now();
+    let owners;
+    try {
+      owners = await host.worktreeOwners();
+    } catch (error) {
+      const retryAt = Date.now();
+      const remaining = start + OWNER_REQUEST_MS - retryAt;
+      if (!transientOwnerRead(error) || closing || retryAt < start || remaining <= 0 || active && !active()) throw error;
+      let timer;
+      try {
+        const retry = host.worktreeOwners();
+        owners = active ? await retry : await Promise.race([retry, new Promise((resolve3) => {
+          timer = setTimeout(() => resolve3(null), remaining);
+        })]);
+      } finally {
+        clearTimeout(timer);
+      }
+      if (!owners || owners.generatedAt < retryAt || Date.now() >= start + OWNER_REQUEST_MS) return null;
+    }
     if (closing || !owners) return null;
     const manifest = manifestFromOwners(owners, {
       home: host.home(),
