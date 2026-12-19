@@ -38,7 +38,11 @@
   border: 1px dashed var(--tone-text); background: color-mix(in oklab, var(--tint) 65%, var(--surface));
   mask-image: none; -webkit-mask-image: none;
 }
-.team-timeline .projects-pill-label { width: min(100%, 400px); min-width: 0; max-width: 100%; }
+/* This view still slides labels and clips by the chart's --scroll-x (Timeline.tsx onScroll); the project
+   timeline moved those rules to per-element offsets, so they live here for the team view only. */
+.team-timeline .projects-pill { --shift: clamp(0px, calc(var(--scroll-x, 0px) + 8px - var(--pill-x, 0px)), var(--shift-max, 0px)); }
+.team-timeline :is(.projects-time-scale, .projects-track, .projects-gridlines) { clip-path: inset(-12px -12px -12px var(--scroll-x, 0px)); }
+.team-timeline .projects-pill-label { width: min(100%, 400px); min-width: 0; max-width: 100%; translate: var(--shift) 0; }
 .team-timeline .projects-pill-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; line-height: 1.4; }
 .team-timeline strong, .team-timeline small {
   font-size: var(--text-xs); font-weight: 650; color: var(--tone-text); max-width: 80px; overflow: hidden; text-overflow: ellipsis;
