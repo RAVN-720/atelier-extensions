@@ -1,9 +1,11 @@
 /**
  * Vendored from the core's src/shared/page-blocks.ts (docs/page-blocks.md): the `blocks` task page kind,
- * a layout of sections (or columns × rows) holding typed blocks. Types and the drawing reader only; the daemon validates.
+ * a layout of sections (or columns × rows) holding typed blocks. Types, the drawing reader and the text fields the
+ * person edits in place (copied verbatim from the core's section of the same name); the daemon validates.
  */
 import type { CanvasImage } from './contracts/canvas'
 import type { DrawioDiff } from './drawio-xml'
+import { ValidationError } from './validation'
 
 export type BlocksLayout = 'longform' | 'dashboard' | 'slides' | 'columns'
 export type BlocksDoc =
@@ -62,21 +64,33 @@ export type DrawioBlock = BlockOf<'drawio'>
 
 /** Person edits (`taskPage.edit`). The whole drawing (the host reads nodes and edges from it), the whole diagram content, one checklist item, or the whole `.drawio` file. */
 export type TaskPageEditOp = { kind: 'diagram'; drawing: DrawingElement[] } | { kind: 'diagram'; nodes: DNode[]; edges: DEdge[] } | { kind: 'check'; itemId: string; checked: boolean } | { kind: 'drawio'; xml: string }
-export interface TaskPageEditInput { canvasId: string; baseRev: number; blockId: string; op: TaskPageEditOp }
+/**
+ * One text field set in place (`path` as in `textFieldAt`). It is written onto the current revision when the field
+ * still holds `before`, whatever `baseRev` is, so an agent revision elsewhere never blocks typing.
+ */
+export interface TaskPageTextOp { kind: 'text'; path: string; before: string; after: string }
+export type TaskPageEditInput = { canvasId: string; baseRev: number; blockId: string; op: TaskPageEditOp } | { canvasId: string; baseRev: number; blockId?: never; op: TaskPageTextOp }
 /**
  * `wrote: false`: the page already held this content at `rev` (nothing was written). A `drawio` op is never refused
  * for a stale base: the host merges it by cell with what changed since `baseRev` (the person's version of a cell both
  * changed wins) and `merged` is the file it stored then.
  */
-export type TaskPageEditResult = { ok: true; rev: number; wrote: boolean; merged?: string } | { ok: false; changed: true; rev: number } | { ok: false; changed?: false; error: string }
+export type TaskPageEditResult = { ok: true; rev: number; wrote: boolean; merged?: string } | { ok: false; changed: true; rev: number; /** A text op: the field's text now (null: gone). */ current?: string | null } | { ok: false; changed?: false; error: string }
 /** `seen`: the question and the choice's words as they were on screen; the host refuses (`changed`) when the block says otherwise. */
 export interface TaskPageAnswerInput { canvasId: string; blockId: string; choiceId: string; seen: { question: string; label: string } }
 /** `posted: false`: the answer is recorded but its message in the task's conversation is still owed (answering again retries it). */
 export type TaskPageAnswerResult = { ok: true; rev: number; wrote: boolean; posted: boolean } | { ok: false; changed: true; rev: number } | { ok: false; changed?: false; error: string }
-/** The host works out what the person changed in that diagram since the last handover. */
-export interface TaskPageSendEditsInput { canvasId: string; blockId: string }
+/** The host works out what the person changed in that diagram since the last handover; without `blockId`, in the page's text. */
+export interface TaskPageSendEditsInput { canvasId: string; blockId?: string }
 export type TaskPageSendEditsResult = { ok: true; rev: number; message: string; posted: boolean } | { ok: false; error: string }
-/** On `canvas.get`: per diagram block, the person's revisions not yet handed over. */
+/**
+ * A comment on the page (`anchor`) made on revision `rev`, or a reply in `threadId`; it goes into the task's conversation.
+ * A retry of `requestId` writes and posts nothing new.
+ */
+export interface TaskPageCommentInput { canvasId: string; rev: number; anchor?: import('./contracts/canvas').CanvasAnchor; body: string; requestId: string; threadId?: string }
+/** `posted: false`: the comment is kept but its message did not go out; sending the same `requestId` again retries it. */
+export interface TaskPageCommentResult { ok: true; threadId: string; messageId: string; posted: boolean }
+/** On `canvas.get`: per diagram block, the person's revisions not yet handed over; `text` while text edits wait. */
 export type BlocksHandover = Record<string, { pending: number }>
 
 /** Every block of the page, in reading order. */
@@ -96,7 +110,7 @@ const elementText = (element: DrawingElement): string => {
 }
 const bindingTo = (value: unknown): string | null =>
   value && typeof value === 'object' && typeof (value as { elementId?: unknown }).elementId === 'string' ? (value as { elementId: string }).elementId : null
-const clip = (value: string, max: number): string => {
+export const clip = (value: string, max: number): string => {
   const line = value.replace(/\s+/g, ' ').trim(), chars = [...line]
   return chars.length > max ? `${chars.slice(0, max - 1).join('')}…` : line
 }
@@ -144,4 +158,239 @@ export function describeDrawioDiff(diff: DrawioDiff, limit = 24): string[] {
   ]
   const listed = parts.length > limit ? [...parts.slice(0, limit), `另有 ${parts.length - limit} 處`] : parts
   return diff.changed ? [...listed, `移動或調整了 ${diff.changed} 個圖形`] : listed
+}
+
+export type BlockType = BlockBody['type']
+type Rec = Record<string, unknown>
+const isObject = (value: unknown): value is Rec => !!value && typeof value === 'object' && !Array.isArray(value)
+
+// ---- text fields the person edits in place -----------------------------------------
+
+/** `markdown`: paragraphs of Markdown; `inline`: one line of inline Markdown; `plain`: code, several lines, no Markdown. */
+export type TextFieldKind = 'markdown' | 'inline' | 'plain'
+/**
+ * Every text field the person may edit on the page, by owner: a block type, or `section` / `column` /
+ * `row` for the page's own titles. Field patterns are dot-separated keys, where `#` is any list index and
+ * `*` any key (a table's cells). Numbers, ids, states, marks, urls, pictures, `ask` and `diagram` are not here.
+ */
+export const TEXT_FIELDS: Readonly<Record<BlockType | 'section' | 'column' | 'row', Readonly<Record<string, TextFieldKind>>>> = {
+  section: { title: 'inline' }, column: { title: 'inline' }, row: { label: 'inline' },
+  heading: { text: 'inline', lead: 'inline' },
+  text: { markdown: 'markdown' },
+  callout: { title: 'inline', text: 'markdown' },
+  facts: { 'items.#.label': 'inline', 'items.#.value': 'markdown' },
+  quote: { text: 'markdown', source: 'inline' },
+  list: { 'items.#': 'markdown' },
+  questions: { 'items.#': 'markdown' },
+  code: { text: 'plain' },
+  table: { 'columns.#.label': 'inline', 'rows.#.group': 'inline', 'rows.#.cells.*': 'inline', 'rows.#.cells.*.text': 'inline' },
+  timeline: { 'items.#.when': 'inline', 'items.#.title': 'inline', 'items.#.text': 'inline' },
+  kanban: { 'columns.#.title': 'inline', 'columns.#.cards.#': 'inline' },
+  options: { 'items.#.title': 'inline', 'items.#.pros.#': 'inline', 'items.#.cons.#': 'inline' },
+  stepper: { 'steps.#.label': 'inline' },
+  checklist: { 'items.#.text': 'inline' },
+  links: { 'items.#.label': 'inline', 'items.#.meta': 'inline' },
+  metrics: { 'items.#.label': 'inline', 'items.#.note': 'inline' },
+  delta: { label: 'inline', 'before.label': 'inline', 'after.label': 'inline', change: 'inline' },
+  bars: { title: 'inline', 'items.#.label': 'inline' },
+  share: { label: 'inline' },
+  line: { title: 'inline', 'x.#': 'inline', 'series.#.name': 'inline' },
+  gallery: {}, compare: {}, annotated: {}, ask: {}, diagram: {}, drawio: {}
+}
+
+export interface TextField { kind: TextFieldKind; value: string }
+export interface TextFieldEntry extends TextField { path: string }
+/** A text the person changed: `where` says in a few Chinese words where it is on the page. */
+export interface TextChange { path: string; where: string; before: string; after: string }
+
+const INDEX = /^(0|[1-9]\d*)$/
+type Located =
+  | { found: 'field'; kind: TextFieldKind; value: string; owner: Rec; key: string | number }
+  | { found: 'missing' } | { found: 'not_editable' }
+interface PathPlace { section?: number; column?: number; row?: number; columnId?: string; block?: Block; blockPath?: string; field: string[] }
+
+/** Where a path points: the page's own title or label, or a block and the field segments in it. Null when the path is not a page path at all. */
+function placeOf(doc: BlocksDoc, path: string): PathPlace | 'missing' | null {
+  if (typeof path !== 'string' || path.length > 400) return null
+  const parts = path.split('.')
+  const index = (part: string | undefined, prefix: string) => part && part.startsWith(prefix) && INDEX.test(part.slice(prefix.length)) ? Number(part.slice(prefix.length)) : null
+  if (doc.layout === 'columns') {
+    const c = index(parts[0], 'c')
+    if (c !== null) return parts.length === 2 && parts[1] === 'title' ? (doc.columns[c] ? { column: c, field: ['title'] } : 'missing') : null
+    const r = index(parts[0], 'r')
+    if (r === null || parts.length < 2) return null
+    const row = doc.rows[r]
+    if (parts.length === 2 && parts[1] === 'label') return row ? { row: r, field: ['label'] } : 'missing'
+    if (!row) return 'missing'
+    const columnId = parts[1], entry = Object.hasOwn(row.cells, columnId) ? row.cells[columnId] : undefined
+    return entry ? { row: r, columnId, block: entry, blockPath: `${parts[0]}.${columnId}`, field: parts.slice(2) } : 'missing'
+  }
+  const s = index(parts[0], 's')
+  if (s === null || parts.length < 2) return null
+  const section = doc.sections[s]
+  if (parts.length === 2 && parts[1] === 'title') return section ? { section: s, field: ['title'] } : 'missing'
+  const b = index(parts[1], 'b')
+  if (b === null) return null
+  const entry = section?.blocks[b]
+  return entry ? { section: s, block: entry, blockPath: `${parts[0]}.${parts[1]}`, field: parts.slice(2) } : 'missing'
+}
+
+/** The pattern of `TEXT_FIELDS[owner]` these segments follow, walking the object; what is found there. */
+function locate(doc: BlocksDoc, path: string): Located {
+  const place = placeOf(doc, path)
+  if (place === null) return { found: 'not_editable' }
+  if (place === 'missing') return { found: 'missing' }
+  if (!place.block) {
+    const owner: Rec = place.section !== undefined ? (doc as Extract<BlocksDoc, { sections: unknown }>).sections[place.section] as unknown as Rec
+      : place.column !== undefined ? (doc as Extract<BlocksDoc, { columns: unknown }>).columns[place.column] as unknown as Rec
+        : (doc as Extract<BlocksDoc, { rows: unknown }>).rows[place.row!] as unknown as Rec
+    const key = place.field[0]
+    return typeof owner[key] === 'string' ? { found: 'field', kind: 'inline', value: owner[key] as string, owner, key } : { found: 'missing' }
+  }
+  const fields = Object.hasOwn(TEXT_FIELDS, place.block.type) ? TEXT_FIELDS[place.block.type as BlockType] : {}
+  const segments = place.field
+  if (!segments.length || ['type', 'id', 'span'].includes(segments[0])) return { found: 'not_editable' }
+  let missing = false
+  for (const [pattern, kind] of Object.entries(fields)) {
+    const want = pattern.split('.')
+    if (want.length !== segments.length || !want.every((part, i) => part === '#' ? INDEX.test(segments[i]) : part === '*' ? segments[i].length > 0 : part === segments[i])) continue
+    let owner: unknown = place.block, key: string | number = ''
+    for (let i = 0; i < segments.length; i++) {
+      if (i > 0) owner = (owner as Rec)[key]
+      key = want[i] === '#' ? Number(segments[i]) : segments[i]
+      const holds = want[i] === '#' ? Array.isArray(owner) && (key as number) < owner.length : isObject(owner) && Object.hasOwn(owner, key)
+      if (!holds) { owner = null; break }
+    }
+    const value = owner ? (owner as Rec)[key] : undefined
+    // A table cell written as an object is edited through its `text`; a value of another shape is not text.
+    if (typeof value === 'string') return { found: 'field', kind, value, owner: owner as Rec, key }
+    if (value === undefined) missing = true
+  }
+  return missing ? { found: 'missing' } : { found: 'not_editable' }
+}
+
+/** The text at `path` and how it is edited; null when the path names no editable text field, or the field is not there. */
+export function textFieldAt(doc: BlocksDoc, path: string): TextField | null {
+  const place = locate(doc, path)
+  return place.found === 'field' ? { kind: place.kind, value: place.value } : null
+}
+
+/**
+ * The page with the text at `path` set to `value` (a copy; a cell object keeps its mark and status).
+ * Throws ValidationError for a path that names no editable text field, and with code `page_field_missing`
+ * when the field is not on the page. The caller validates the whole page afterwards.
+ */
+export function setTextField(doc: BlocksDoc, path: string, value: string): BlocksDoc {
+  if (typeof value !== 'string') throw new ValidationError('文字不正確。')
+  const copy = JSON.parse(JSON.stringify(doc)) as BlocksDoc
+  const place = locate(copy, path)
+  if (place.found === 'not_editable') throw new ValidationError('這一欄不能在頁面上改。')
+  if (place.found === 'missing') throw new ValidationError('這一欄不在頁面上。', 'page_field_missing')
+  ;(place.owner as Record<string | number, unknown>)[place.key] = value
+  return copy
+}
+
+/** The block at a block path (`s2.b4`, or `r1.<columnId>` on a columns page); null when there is none. */
+export function blockAtPath(doc: BlocksDoc, path: string): Block | null {
+  const place = placeOf(doc, path)
+  return place && place !== 'missing' && place.block && !place.field.length ? place.block : null
+}
+
+/** Every editable text field of the page in reading order, with its path and value. */
+export function listTextFields(doc: BlocksDoc): TextFieldEntry[] {
+  const found: TextFieldEntry[] = []
+  const fieldsOf = (entry: Block, prefix: string) => {
+    if (!Object.hasOwn(TEXT_FIELDS, entry.type) || !Object.keys(TEXT_FIELDS[entry.type as BlockType]).length) return
+    const walk = (value: unknown, segments: string[]) => {
+      if (typeof value === 'string') {
+        const path = [prefix, ...segments].join('.'), field = textFieldAt(doc, path)
+        if (field) found.push({ path, ...field })
+      } else if (Array.isArray(value)) value.forEach((item, i) => walk(item, [...segments, String(i)]))
+      else if (isObject(value)) for (const [key, item] of Object.entries(value)) if (segments.length || !['type', 'id', 'span'].includes(key)) walk(item, [...segments, key])
+    }
+    walk(entry, [])
+  }
+  const own = (path: string) => { const field = textFieldAt(doc, path); if (field) found.push({ path, ...field }) }
+  if (doc.layout === 'columns') {
+    doc.columns.forEach((_column, c) => own(`c${c}.title`))
+    doc.rows.forEach((row, r) => {
+      own(`r${r}.label`)
+      for (const column of doc.columns) if (Object.hasOwn(row.cells, column.id)) fieldsOf(row.cells[column.id], `r${r}.${column.id}`)
+    })
+  } else doc.sections.forEach((section, s) => {
+    own(`s${s}.title`)
+    section.blocks.forEach((entry, b) => fieldsOf(entry, `s${s}.b${b}`))
+  })
+  return found
+}
+
+const BLOCK_NAMES: Record<BlockType, string> = {
+  heading: '標題', text: '文字', callout: '提示', facts: '重點', quote: '引言', list: '條列', code: '程式碼', metrics: '指標', delta: '前後比較',
+  bars: '長條圖', share: '佔比', line: '折線圖', table: '表格', gallery: '圖片', compare: '前後對照', annotated: '標註圖', links: '連結', stepper: '步驟',
+  timeline: '時間軸', checklist: '勾選清單', kanban: '看板', options: '選項比較', ask: '問題', questions: '待答問題', diagram: '流程圖', drawio: 'draw.io 圖'
+}
+const FIELD_NAMES: Record<string, string> = {
+  text: '', markdown: '', title: '標題', lead: '導言', label: '名稱', value: '內容', source: '出處', group: '分組', when: '時間', meta: '說明',
+  note: '註記', change: '變化', name: '名稱', before: '之前', after: '之後'
+}
+const UNITS: Record<string, string> = { items: '項', rows: '列', columns: '欄', steps: '步', cards: '張卡', series: '條線', x: '個橫軸標籤' }
+const named = (value: string | undefined, max = 30) => value?.trim() ? `「${clip(value, max)}」` : ''
+
+/**
+ * Where a field path or block path is on the page, in a few Chinese words:
+ * `「證據：產品耦合」表格第 3 列「Kind」`. A page-level comment (null) is `整頁`; an unknown path is itself.
+ */
+export function pathWhere(doc: BlocksDoc, path: string | null): string {
+  if (path === null) return '整頁'
+  const place = placeOf(doc, path)
+  if (!place || place === 'missing') return path
+  let head: string
+  if (doc.layout === 'columns') {
+    if (place.column !== undefined) return `${named(doc.columns[place.column].title) || `第 ${place.column + 1} `}欄標題`
+    const row = doc.rows[place.row!]
+    if (!place.block) return `${named(row.label) || `第 ${place.row! + 1} `}列標題`
+    const column = doc.columns.findIndex(entry => entry.id === place.columnId)
+    head = `${named(doc.columns[column]?.title) || `第 ${column + 1} `}欄、${named(row.label) || `第 ${place.row! + 1} `}列的`
+  } else {
+    const section = doc.sections[place.section!]
+    const name = named(section.title) || `第 ${place.section! + 1} 段`
+    if (!place.block) return `${name}${section.title?.trim() ? '段' : ''}標題`
+    head = name
+  }
+  const entry = place.block, type = entry.type as BlockType
+  let where = `${head}${Object.hasOwn(BLOCK_NAMES, type) ? BLOCK_NAMES[type] : '區塊'}`
+  const segments = place.field
+  for (let i = 0; i < segments.length; i++) {
+    const key = segments[i], next = segments[i + 1]
+    if (next !== undefined && INDEX.test(next)) {
+      const n = Number(next) + 1
+      where += key === 'pros' ? `優點第 ${n} 條` : key === 'cons' ? `缺點第 ${n} 條` : `第 ${n} ${UNITS[key] ?? '項'}`
+      i++
+    } else if (key === 'cells' && type === 'table' && next !== undefined) {
+      const column = (entry as Extract<Block, { type: 'table' }>).columns.find(candidate => candidate.key === next)
+      where += named(column?.label) || `「${next}」`
+      i++
+    } else where += FIELD_NAMES[key] ?? ''
+  }
+  return where
+}
+
+/** What changed in the page's text from `before` to `after`, field by field (a field on one side only counts as empty on the other). */
+export function diffTextFields(before: BlocksDoc, after: BlocksDoc): TextChange[] {
+  const old = new Map(listTextFields(before).map(field => [field.path, field.value]))
+  const now = listTextFields(after)
+  const changes: TextChange[] = []
+  for (const field of now) {
+    const was = old.get(field.path) ?? ''
+    old.delete(field.path)
+    if (was !== field.value) changes.push({ path: field.path, where: pathWhere(after, field.path), before: was, after: field.value })
+  }
+  for (const [path, was] of old) if (was) changes.push({ path, where: pathWhere(before, path), before: was, after: '' })
+  return changes
+}
+
+/** The changes as `<where>：「before」→「after」`, at most `limit`, then how many more. */
+export function describeTextChanges(changes: TextChange[], limit = 12): string[] {
+  const parts = changes.slice(0, limit).map(change => `${change.where}：「${clip(change.before, 60)}」→「${clip(change.after, 60)}」`)
+  return changes.length > limit ? [...parts, `另外 ${changes.length - limit} 處`] : parts
 }

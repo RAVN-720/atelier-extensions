@@ -102,8 +102,12 @@ export type TaskPageArrangeResult = { ok: true; rev: number; wrote: boolean } | 
 export interface CanvasRevision { rev: number; visitId: string | null; recordId: string | null; createdAt: number }
 
 export interface CanvasRect { x: number; y: number; w: number; h: number }
-export type CanvasShape = { kind: 'region'; rect: CanvasRect } | { kind: 'point'; x: number; y: number } | { kind: 'page' }
-/** `blockId` is null only for a whole-page comment; on a page with sections it may be a section's own id, for that section as a whole. */
+/** `text`: words selected in one text field of a blocks page, with up to 40 characters around them to tell repeats apart. */
+export type CanvasShape = { kind: 'region'; rect: CanvasRect } | { kind: 'point'; x: number; y: number } | { kind: 'page' } | { kind: 'text'; quote: string; prefix: string; suffix: string }
+/**
+ * `blockId` is null only for a whole-page comment; on a page with sections it may be a section's own id, for that section as a whole.
+ * On a blocks page `pageId` is `blocks` and `blockId` a field path (`s2.b4.items.1.value`) or block path (`s2.b4`) of the comment's revision.
+ */
 export interface CanvasAnchor { pageId: string; blockId: string | null; shape: CanvasShape }
 
 export type CanvasItemState = 'open' | 'sent' | 'done' | 'not_done' | 'verified' | 'reopened' | 'dropped'
@@ -139,6 +143,8 @@ export interface CanvasMessage {
   body: string
   createdAt: number
   editedAt: number | null
+  /** Blocks pages: the comment went into the task's conversation (false: kept, not posted yet). */
+  posted?: boolean
 }
 export interface CanvasThread {
   autoReply?: string[]

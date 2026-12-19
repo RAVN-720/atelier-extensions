@@ -1,14 +1,14 @@
 // An in-memory daemon for blocks pages: canvas.list/get/markSeen/asset and the person's taskPage.* writes,
 // with revisions, conflicts and keyed retries as the core describes them. Used by the view tests and view/preview.
-import type { CanvasAssetImage, CanvasList } from '../../../../shared/contracts/canvas'
+import type { CanvasAnchor, CanvasAssetImage, CanvasList, CanvasThread } from '../../../../shared/contracts/canvas'
 import { mergeDrawio, normalizeDrawio } from '../../../../shared/drawio-xml'
-import { drawingGraph, findBlock, type BlocksDoc, type TaskPageAnswerInput, type TaskPageEditInput, type TaskPageSendEditsInput } from '../../../../shared/page-blocks'
+import { blockAtPath, drawingGraph, findBlock, setTextField, textFieldAt, type BlocksDoc, type TaskPageAnswerInput, type TaskPageCommentInput, type TaskPageEditInput, type TaskPageSendEditsInput } from '../../../../shared/page-blocks'
 import type { WorkspaceClient } from '../../../transport'
 import { blocksDetail, blocksSummary } from './blocks-fixtures'
 
 export interface MockCall { path: string; input: any; key?: string }
 export function blocksDaemon(pages: { key: string; title: string; doc: BlocksDoc }[], options: { asset?: (sha256: string) => Pick<CanvasAssetImage, 'mimeType' | 'dataBase64'> } = {}) {
-  const rows = pages.map(page => ({ summary: blocksSummary(`p-${page.key}`, page.title), doc: structuredClone(page.doc) }))
+  const rows = pages.map(page => ({ summary: blocksSummary(`p-${page.key}`, page.title), doc: structuredClone(page.doc), threads: [] as CanvasThread[], lastNumber: 0, textPending: 0 }))
   /** Each page as it was at each revision, for merging a draw.io file saved from an older one. */
   const history = new Map(rows.map(entry => [`${entry.summary.id}@${entry.summary.rev}`, structuredClone(entry.doc)]))
   const calls: MockCall[] = []
@@ -18,6 +18,8 @@ export function blocksDaemon(pages: { key: string; title: string; doc: BlocksDoc
   const pending = new Map<string, number>()
   /** The next answers' `posted`, in order (default true). */
   const answerPosts: boolean[] = []
+  /** The next comments' `posted`, in order (default true). */
+  const commentPosts: boolean[] = []
   /** Throws for a path when set: the test's way to lose or refuse a call. */
   const hooks: { before?: (path: string, input: any, key?: string) => unknown } = {}
   const row = (canvasId: string) => {
@@ -28,6 +30,11 @@ export function blocksDaemon(pages: { key: string; title: string; doc: BlocksDoc
   const bump = (entry: (typeof rows)[number], producer: { nodeId: string | null; name: string } = { nodeId: null, name: '使用者' }) => {
     entry.summary = { ...entry.summary, rev: entry.summary.rev + 1, version: (entry.summary.version ?? entry.summary.rev) + 1, producer, updatedAt: entry.summary.updatedAt + 60_000 }
     history.set(`${entry.summary.id}@${entry.summary.rev}`, structuredClone(entry.doc))
+    listRevision++
+  }
+  /** A discussion or hand-over write: the page's version moves (clients read it again), its revision does not. */
+  const touch = (entry: (typeof rows)[number]) => {
+    entry.summary = { ...entry.summary, version: (entry.summary.version ?? entry.summary.rev) + 1, updatedAt: entry.summary.updatedAt + 1000 }
     listRevision++
   }
   const keyed = (key: string | undefined, run: () => unknown) => {
@@ -41,12 +48,25 @@ export function blocksDaemon(pages: { key: string; title: string; doc: BlocksDoc
     'canvas.get': (input: { canvasId: string }) => {
       const entry = row(input.canvasId)
       const handover = Object.fromEntries([...pending].filter(([slot, count]) => count > 0 && slot.startsWith(`${input.canvasId}/`)).map(([slot, count]) => [slot.slice(input.canvasId.length + 1), { pending: count }]))
-      return { ...blocksDetail(entry.summary, structuredClone(entry.doc)), revision: `r${listRevision}`, ...(Object.keys(handover).length ? { handover } : {}) }
+      if (entry.textPending) Object.assign(handover, { text: { pending: entry.textPending } })
+      return { ...blocksDetail(entry.summary, structuredClone(entry.doc)), threads: structuredClone(entry.threads), revision: `r${listRevision}`, ...(Object.keys(handover).length ? { handover } : {}) }
     },
     'canvas.markSeen': () => ({ ok: true }),
     'canvas.asset': (input: { sha256: string }) => ({ sha256: input.sha256, size: 'full', ...(options.asset?.(input.sha256) ?? { mimeType: 'image/png', dataBase64: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==' }) }),
     'taskPage.edit': (input: TaskPageEditInput, key) => keyed(key, () => {
       const entry = row(input.canvasId)
+      // A text field is written onto the current revision while it still holds `before`.
+      if (input.op.kind === 'text') {
+        const op = input.op, rev = entry.summary.rev, field = textFieldAt(entry.doc, op.path)
+        if (!field) return { ok: false, changed: true, rev, current: null }
+        if (field.value === op.after) return { ok: true, rev, wrote: false }
+        if (field.value !== op.before) return { ok: false, changed: true, rev, current: field.value }
+        entry.doc = setTextField(entry.doc, op.path, op.after)
+        entry.textPending++
+        bump(entry)
+        return { ok: true, rev: entry.summary.rev, wrote: true }
+      }
+      if (!('blockId' in input) || typeof input.blockId !== 'string') return { ok: false, error: '沒有這個積木' }
       const block = findBlock(entry.doc, input.blockId)
       if (!block) return { ok: false, error: `沒有這個積木：${input.blockId}` }
       const op = input.op
@@ -98,11 +118,43 @@ export function blocksDaemon(pages: { key: string; title: string; doc: BlocksDoc
       return { ok: true, rev: entry.summary.rev, wrote, posted }
     }),
     'taskPage.sendEdits': (input: TaskPageSendEditsInput, key) => keyed(key, () => {
+      if (input.blockId === undefined) {
+        const entry = row(input.canvasId)
+        if (!entry.textPending) return { ok: false, error: '沒有新的改動' }
+        entry.textPending = 0
+        touch(entry)
+        return { ok: true, rev: entry.summary.rev, message: '我改了頁面上的文字', posted: true }
+      }
       const entry = row(input.canvasId), slot = `${input.canvasId}/${input.blockId}`
       if (!pending.get(slot)) return { ok: false, error: '沒有新的改動' }
       pending.set(slot, 0)
       return { ok: true, rev: entry.summary.rev, message: '我改了流程圖', posted: true }
-    })
+    }),
+    'taskPage.comment': (input: TaskPageCommentInput, key) => keyed(key ?? input.requestId, () => {
+      const entry = row(input.canvasId), at = entry.summary.updatedAt + entry.threads.length + 1
+      const messageId = `m-${input.requestId}`, posted = commentPosts.shift() ?? true
+      const message = { id: messageId, threadId: '', author: { kind: 'user' as const }, body: input.body.trim(), createdAt: at, editedAt: null, posted }
+      if (input.threadId !== undefined) {
+        const thread = entry.threads.find(thread => thread.id === input.threadId)
+        if (!thread) return { ok: false, error: '這則留言已解決。' }
+        thread.messages.push({ ...message, threadId: thread.id })
+      } else {
+        const anchor = input.anchor as CanvasAnchor | undefined
+        const doc = history.get(`${input.canvasId}@${input.rev}`)
+        const there = !!doc && !!anchor && anchor.pageId === 'blocks' && (anchor.shape.kind === 'text' ? !!anchor.blockId && !!textFieldAt(doc, anchor.blockId) && !!anchor.shape.quote.trim()
+          : anchor.shape.kind === 'page' && (anchor.blockId === null || !!blockAtPath(doc, anchor.blockId) || !!textFieldAt(doc, anchor.blockId)))
+        if (!there) return { ok: false, error: '留言的位置不在這個版本裡。' }
+        const id = `t-${input.requestId}`
+        entry.threads.push({ id, number: ++entry.lastNumber, anchor: anchor!, anchorRev: input.rev, crop: null, messages: [{ ...message, threadId: id }], items: [], createdAt: at })
+      }
+      touch(entry)
+      const thread = entry.threads.find(thread => thread.messages.some(entry => entry.id === messageId))!
+      return { ok: true, threadId: thread.id, messageId, posted }
+    }),
+    'canvas.removeThread': (input: { threadId: string }) => {
+      for (const entry of rows) if (entry.threads.some(thread => thread.id === input.threadId)) { entry.threads = entry.threads.filter(thread => thread.id !== input.threadId); touch(entry) }
+      return { ok: true }
+    }
   }
   const client = {
     connection: { url: 'mock://blocks' },
@@ -117,11 +169,22 @@ export function blocksDaemon(pages: { key: string; title: string; doc: BlocksDoc
     }
   } as unknown as WorkspaceClient
   return {
-    client, calls, hooks, answerPosts,
+    client, calls, hooks, answerPosts, commentPosts,
     canvasId: (key: string) => `p-${key}`,
     doc: (key: string) => row(`p-${key}`).doc,
     rev: (key: string) => row(`p-${key}`).summary.rev,
     /** Someone else (the agent) writes the page. */
-    agentWrite(key: string, change: (doc: BlocksDoc) => void) { const entry = row(`p-${key}`); change(entry.doc); bump(entry, { nodeId: 'n-spec', name: '規格' }) }
+    agentWrite(key: string, change: (doc: BlocksDoc) => void) { const entry = row(`p-${key}`); change(entry.doc); bump(entry, { nodeId: 'n-spec', name: '規格' }) },
+    threads: (key: string) => row(`p-${key}`).threads,
+    /** A comment already on the page (made on its current revision), with the agent's replies. */
+    addThread(key: string, anchor: CanvasAnchor, body: string, replies: string[] = []) {
+      const entry = row(`p-${key}`), id = `t-seed-${entry.lastNumber + 1}`, at = entry.summary.updatedAt
+      entry.threads.push({ id, number: ++entry.lastNumber, anchor, anchorRev: entry.summary.rev, crop: null, items: [], createdAt: at, messages: [
+        { id: `${id}-0`, threadId: id, author: { kind: 'user' }, body, createdAt: at, editedAt: null, posted: true },
+        ...replies.map((reply, index) => ({ id: `${id}-${index + 1}`, threadId: id, author: { kind: 'agent' as const, name: '規格' }, body: reply, createdAt: at + (index + 1) * 60_000, editedAt: null }))
+      ] })
+      touch(entry)
+      return id
+    }
   }
 }

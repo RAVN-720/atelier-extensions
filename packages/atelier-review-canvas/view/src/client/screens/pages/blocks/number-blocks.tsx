@@ -2,15 +2,16 @@ import { List, ListItem } from '../../../../../../../../view-ui/Layout'
 import { ArrowRight, TrendingDown, TrendingUp } from 'lucide-react'
 import type { BlockOf } from '../../../../shared/page-blocks'
 import { HIDDEN } from './blocks-env'
+import { Field } from './fields'
 
 const formatValue = (value: string | number) => typeof value === 'number' ? value.toLocaleString('zh-TW', { maximumFractionDigits: 2 }) : value
 const numeric = (value: string | number) => typeof value === 'number' ? value : Number(String(value).replace(/[,%\s]/g, ''))
 
 export function MetricsBlock({ block }: { block: BlockOf<'metrics'> }) {
   return <List className="bk-metrics">{block.items.slice(0, 6).map((item, index) => <ListItem key={index}>
-    <span className="bk-metric-label">{item.label}</span>
+    <Field at={`items.${index}.label`} mode="line" className="bk-metric-label" value={item.label}/>
     <span className="bk-metric-value">{formatValue(item.value)}{item.unit && <small> {item.unit}</small>}</span>
-    {item.note && <span className="bk-metric-note">{item.note}</span>}
+    {item.note && <Field at={`items.${index}.note`} mode="line" className="bk-metric-note" value={item.note}/>}
   </ListItem>)}</List>
 }
 
@@ -23,13 +24,13 @@ export function DeltaBlock({ block }: { block: BlockOf<'delta'> }) {
   const Trend = direction === 'up' ? TrendingUp : TrendingDown
   const verdict = block.good === undefined ? null : block.good ? '較好' : '較差'
   return <div className="bk-delta" aria-label={block.label}>
-    <div className="bk-delta-side"><span>{block.before.label}</span><b data-was="true">{formatValue(block.before.value)}</b></div>
+    <div className="bk-delta-side"><Field at="before.label" mode="line" value={block.before.label}/><b data-was="true">{formatValue(block.before.value)}</b></div>
     <ArrowRight className="bk-delta-arrow" size={28} aria-hidden="true"/>
-    <div className="bk-delta-side"><span>{block.after.label}</span><b>{formatValue(block.after.value)}</b></div>
+    <div className="bk-delta-side"><Field at="after.label" mode="line" value={block.after.label}/><b>{formatValue(block.after.value)}</b></div>
     <span className="bk-delta-change" data-good={block.good === undefined ? undefined : String(block.good)}>
       {direction && <Trend size={16} aria-hidden="true"/>}
       {direction && <span className={HIDDEN}>{direction === 'up' ? '上升' : '下降'}</span>}
-      <span>{block.label}{change && ` ${change}`}</span>
+      <span><Field at="label" mode="line" value={block.label}/>{change && ' '}{change && (block.change ? <Field at="change" mode="line" value={block.change}/> : change)}</span>
       {verdict && <small>{verdict}</small>}
     </span>
   </div>
@@ -38,11 +39,11 @@ export function DeltaBlock({ block }: { block: BlockOf<'delta'> }) {
 export function BarsBlock({ block }: { block: BlockOf<'bars'> }) {
   const items = block.items.slice(0, 30), max = block.max ?? Math.max(0, ...items.map(item => item.value))
   return <figure className="bk-chart bk-bars">
-    {block.title && <figcaption>{block.title}</figcaption>}
+    {block.title && <figcaption><Field at="title" mode="line" value={block.title}/></figcaption>}
     <List>{items.map((item, index) => {
       const share = max > 0 ? Math.max(0, Math.min(1, item.value / max)) : 0
       return <ListItem key={index}>
-        <span className="bk-bar-label">{item.label}</span>
+        <Field at={`items.${index}.label`} mode="line" className="bk-bar-label" value={item.label}/>
         <svg className="bk-bar" role="img" aria-label={`${item.label} ${formatValue(item.value)}${block.unit ?? ''}`} width="100%" height="18" preserveAspectRatio="none">
           <rect className="bk-track" width="100%" height="18" rx="4"/>
           {share > 0 && <rect className="bk-fill" width={`${share * 100}%`} height="18" rx="4"/>}
@@ -56,7 +57,7 @@ export function BarsBlock({ block }: { block: BlockOf<'bars'> }) {
 export function ShareBlock({ block }: { block: BlockOf<'share'> }) {
   const share = block.total > 0 ? Math.max(0, Math.min(1, block.value / block.total)) : 0
   return <figure className="bk-chart bk-share">
-    <figcaption><span>{block.label}</span><span className="bk-share-value">{formatValue(block.value)} / {formatValue(block.total)}{block.unit && ` ${block.unit}`}<small>{Math.round(share * 1000) / 10}%</small></span></figcaption>
+    <figcaption><Field at="label" mode="line" value={block.label}/><span className="bk-share-value">{formatValue(block.value)} / {formatValue(block.total)}{block.unit && ` ${block.unit}`}<small>{Math.round(share * 1000) / 10}%</small></span></figcaption>
     <svg role="img" aria-label={`${block.label} ${Math.round(share * 1000) / 10}%`} width="100%" height="10" preserveAspectRatio="none">
       <rect className="bk-track" width="100%" height="10" rx="5"/>
       {share > 0 && <rect className="bk-fill" width={`${Math.max(share * 100, 1)}%`} height="10" rx="5"/>}
@@ -83,8 +84,8 @@ export function LineBlock({ block }: { block: BlockOf<'line'> }) {
   const yAt = (value: number) => H - ((value - low) / (high - low || 1)) * H
   const labels = block.x.slice(0, points), every = Math.max(1, Math.ceil(labels.length / 8))
   return <figure className="bk-chart bk-line">
-    {block.title && <figcaption>{block.title}</figcaption>}
-    {series.length > 1 && <List className="bk-legend">{series.map((entry, index) => <ListItem key={index} data-series={index + 1}>{entry.name}</ListItem>)}</List>}
+    {block.title && <figcaption><Field at="title" mode="line" value={block.title}/></figcaption>}
+    {series.length > 1 && <List className="bk-legend">{series.map((entry, index) => <ListItem key={index} data-series={index + 1}><Field at={`series.${index}.name`} mode="line" value={entry.name}/></ListItem>)}</List>}
     <div className="bk-line-plot">
       <div className="bk-line-y" aria-hidden="true">{[...ticks].reverse().map(tick => <span key={tick}>{formatValue(tick)}</span>)}</div>
       <svg role="img" aria-label={`${block.title ?? '折線圖'}：${series.map(entry => entry.name).join('、')}，${labels[0] ?? ''} 到 ${labels[labels.length - 1] ?? ''}`} viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none">

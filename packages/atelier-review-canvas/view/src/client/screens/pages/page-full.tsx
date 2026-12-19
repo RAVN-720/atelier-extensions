@@ -37,7 +37,8 @@ export function usePageFull({ escape = true }: { /** Esc closes it; off when the
   }, [full, layer])
   useEffect(() => {
     if (!full || !escape) return
-    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') { event.stopPropagation(); close() } }
+    // Esc inside words being edited or a popover on the page is theirs (and never mid-composition).
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape' && !event.isComposing && !(event.target as Element | null)?.closest?.('[data-editing], .bk-pop')) { event.stopPropagation(); close() } }
     document.addEventListener('keydown', onKey, true)
     return () => document.removeEventListener('keydown', onKey, true)
   }, [full, close, escape])

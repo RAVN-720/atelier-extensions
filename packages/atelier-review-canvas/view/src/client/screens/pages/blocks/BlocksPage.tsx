@@ -16,6 +16,8 @@ import { AnnotatedBlock, CompareBlock, GalleryBlock } from './image-blocks'
 import { AskBlock, ChecklistBlock } from './answer-blocks'
 import { DiagramBlockView } from './DiagramBlock'
 import { DrawioBlockView } from './DrawioBlock'
+import { BlockPath, Field } from './fields'
+import { BlockNote, CommentList, FeedbackLayer, TextHandoverFailure } from './feedback-ui'
 import './blocks.css'
 
 export const LAYOUT_LABEL: Record<BlocksDoc['layout'], string> = { longform: '長文', dashboard: '儀表', slides: '簡報', columns: '並排' }
@@ -57,10 +59,20 @@ export function BlockView({ block }: { block: Block }) {
 /** A block laid out across three or more columns, which may widen past the reading measure. */
 const isWide = (block: Block) => block.type === 'table' || block.type === 'kanban' ? block.columns.length >= 3 : block.type === 'options' ? block.items.length >= 3 : false
 
-function Blocks({ blocks, dashboard = false }: { blocks: Block[]; dashboard?: boolean }) {
-  return <>{blocks.map((block, index) => <div key={block.id ?? index} className="bk-block" data-type={block.type.startsWith('ext:') ? 'ext' : block.type} data-block={block.id} data-wide={isWide(block) || undefined}
-    style={dashboard ? { gridColumn: `span ${[3, 4, 6, 8, 12].includes(block.span ?? 12) ? block.span ?? 12 : 12}` } : undefined}><BlockView block={block}/></div>)}</>
+/** One block at its path (`s2.b4`, `r1.<columnId>`): its text fields are addressed from it, and its comments as a whole show at its corner. */
+function BlockBox({ block, path, dashboard = false }: { block: Block; path: string; dashboard?: boolean }) {
+  return <div className="bk-block" data-type={block.type.startsWith('ext:') ? 'ext' : block.type} data-block={block.id} data-path={path} data-wide={isWide(block) || undefined}
+    style={dashboard ? { gridColumn: `span ${[3, 4, 6, 8, 12].includes(block.span ?? 12) ? block.span ?? 12 : 12}` } : undefined}>
+    <BlockPath.Provider value={path}><BlockView block={block}/></BlockPath.Provider>
+    <BlockNote path={path}/>
+  </div>
 }
+function Blocks({ blocks, section, dashboard = false }: { blocks: Block[]; section: number; dashboard?: boolean }) {
+  return <>{blocks.map((block, index) => <BlockBox key={block.id ?? index} block={block} path={`s${section}.b${index}`} dashboard={dashboard}/>)}</>
+}
+/** A section's title, edited in place. */
+const SectionTitle = ({ section, index, className }: { section: BlocksSection; index: number; className: string }) =>
+  section.title ? <h2 className={className}><Field at={`s${index}.title`} mode="line" value={section.title}/></h2> : null
 
 const sectionId = (canvasId: string, index: number) => `bk-${canvasId}-s${index}`
 
@@ -101,8 +113,8 @@ function Longform({ sections }: { sections: BlocksSection[] }) {
         onClick={() => { setCurrent(entry.index); document.getElementById(sectionId(canvasId, entry.index))?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }}>{entry.title}</Pressable>
     </ListItem>)}</List></nav>}
     <div className="bk-flow">{sections.map((section, index) => <section key={section.id ?? index} id={sectionId(canvasId, index)} className="bk-section" aria-label={section.title}>
-      {section.title && <h2 className="bk-section-title">{section.title}</h2>}
-      <Blocks blocks={section.blocks ?? []}/>
+      <SectionTitle section={section} index={index} className="bk-section-title"/>
+      <Blocks blocks={section.blocks ?? []} section={index}/>
     </section>)}</div>
   </div>
 }
@@ -110,8 +122,8 @@ function Longform({ sections }: { sections: BlocksSection[] }) {
 /** Dashboard: twelve columns, each block its span; narrow pages stack them. */
 function Dashboard({ sections }: { sections: BlocksSection[] }) {
   return <div className="bk-dashboard">{sections.map((section, index) => <section key={section.id ?? index} className="bk-dash-section" aria-label={section.title}>
-    {section.title && <h2 className="bk-section-title">{section.title}</h2>}
-    <div className="bk-dash-grid"><Blocks blocks={section.blocks ?? []} dashboard/></div>
+    <SectionTitle section={section} index={index} className="bk-section-title"/>
+    <div className="bk-dash-grid"><Blocks blocks={section.blocks ?? []} section={index} dashboard/></div>
   </section>)}</div>
 }
 
@@ -144,8 +156,8 @@ export function Slides({ sections, index, onIndex, full = false }: { sections: B
       <div ref={area} className="bk-slide-area" tabIndex={0} role="region" aria-roledescription="投影片" aria-label={`${section.title ?? '投影片'}（${at + 1} / ${count}）`} onKeyDown={key}>
         <div className="bk-slide-box" style={{ width: SLIDE_W * scale, height: SLIDE_H * scale }}>
           <section key={at} className="bk-slide" style={{ width: SLIDE_W, height: SLIDE_H, transform: `scale(${scale})` }}>
-            {section.title && <h2 className="bk-slide-title">{section.title}</h2>}
-            <div className="bk-slide-body"><Blocks blocks={section.blocks ?? []}/></div>
+            <SectionTitle section={section} index={at} className="bk-slide-title"/>
+            <div className="bk-slide-body"><Blocks blocks={section.blocks ?? []} section={at}/></div>
           </section>
         </div>
       </div>
@@ -164,18 +176,22 @@ export function Slides({ sections, index, onIndex, full = false }: { sections: B
 function Columns({ doc }: { doc: Extract<BlocksDoc, { layout: 'columns' }> }) {
   const { size } = useBlocksEnv()
   const columns = doc.columns.slice(0, 4), rows = doc.rows.slice(0, 40)
-  if (size === 'narrow') return <div className="bk-columns-stack">{columns.map(column => <section key={column.id} className="bk-column-card" aria-label={column.title}>
-    <h2>{column.title}</h2>
-    {rows.map((row, index) => row.cells?.[column.id] && <div key={index} className="bk-column-row"><span className="bk-row-label">{row.label}</span><Blocks blocks={[row.cells[column.id]]}/></div>)}
+  const title = (index: number) => <Field at={`c${index}.title`} mode="line" value={columns[index].title}/>
+  const label = (index: number) => <Field at={`r${index}.label`} mode="line" value={rows[index].label}/>
+  // A row's label shows in every card it has a cell in; it is edited in the first.
+  const first = (row: (typeof rows)[number]) => columns.find(column => row.cells?.[column.id])?.id
+  if (size === 'narrow') return <div className="bk-columns-stack">{columns.map((column, at) => <section key={column.id} className="bk-column-card" aria-label={column.title}>
+    <h2>{title(at)}</h2>
+    {rows.map((row, index) => row.cells?.[column.id] && <div key={index} className="bk-column-row"><span className="bk-row-label">{first(row) === column.id ? label(index) : row.label}</span><BlockBox block={row.cells[column.id]} path={`r${index}.${column.id}`}/></div>)}
   </section>)}</div>
   return <div className="bk-columns" role="table" aria-colcount={columns.length + 1} style={{ ['--bk-cols' as string]: columns.length }}>
     <div className="bk-columns-row" role="row">
       <span role="columnheader"/>
-      {columns.map(column => <h2 key={column.id} role="columnheader">{column.title}</h2>)}
+      {columns.map((column, at) => <h2 key={column.id} role="columnheader">{title(at)}</h2>)}
     </div>
     {rows.map((row, index) => <div key={index} className="bk-columns-row" role="row">
-      <span className="bk-row-label" role="rowheader">{row.label}</span>
-      {columns.map(column => <div key={column.id} role="cell" className="bk-columns-cell">{row.cells?.[column.id] && <Blocks blocks={[row.cells[column.id]]}/>}</div>)}
+      <span className="bk-row-label" role="rowheader">{label(index)}</span>
+      {columns.map(column => <div key={column.id} role="cell" className="bk-columns-cell">{row.cells?.[column.id] && <BlockBox block={row.cells[column.id]} path={`r${index}.${column.id}`}/>}</div>)}
     </div>)}
   </div>
 }
@@ -187,10 +203,13 @@ export function BlocksPage({ store, detail, onFile, slide, onSlide }: { store: C
   const edits = pageEdits(store, canvasId)
   // Every confirmed read drops the edits it now shows, and moves pending diagram edits onto it.
   useEffect(() => { edits.settle() }, [edits, detail])
-  const env: BlocksEnv = useMemo(() => ({ store, canvasId, edits, rev, size, onFile }), [store, canvasId, edits, rev, size, onFile])
+  const env: BlocksEnv = useMemo(() => ({ store, canvasId, edits, rev, size, onFile, detail, surface: 'page' }), [store, canvasId, edits, rev, size, onFile, detail])
   const doc = detail.doc.blocks
   return <BlocksContext.Provider value={env}>
     <div ref={page} className="bk-page rich-markdown" data-layout={doc?.layout} data-size={size}>
+      <TextHandoverFailure/>
+      <CommentList page={page}/>
+      {doc && <FeedbackLayer page={page}/>}
       {!doc ? null
         : doc.layout === 'columns' ? <Columns doc={doc}/>
           : doc.layout === 'dashboard' ? <Dashboard sections={doc.sections ?? []}/>
@@ -202,9 +221,12 @@ export function BlocksPage({ store, detail, onFile, slide, onSlide }: { store: C
 
 /** The slides of a page shown over the panel (全螢幕). */
 export function BlocksFull({ store, detail, onFile, slide, onSlide }: { store: CanvasStore; detail: CanvasDetail; onFile: (path: string) => void; slide: number; onSlide: (index: number) => void }) {
-  const canvasId = detail.canvas.id, edits = pageEdits(store, canvasId)
-  const env: BlocksEnv = useMemo(() => ({ store, canvasId, edits, rev: detail.canvas.rev, size: 'wide', onFile }), [store, canvasId, edits, detail.canvas.rev, onFile])
+  const canvasId = detail.canvas.id, edits = pageEdits(store, canvasId), page = useRef<HTMLDivElement>(null)
+  const env: BlocksEnv = useMemo(() => ({ store, canvasId, edits, rev: detail.canvas.rev, size: 'wide', onFile, detail, surface: 'full' }), [store, canvasId, edits, detail, onFile])
   const doc = detail.doc.blocks
   if (!doc || doc.layout !== 'slides') return null
-  return <BlocksContext.Provider value={env}><div className="bk-page bk-page-full rich-markdown" data-layout="slides" data-size="wide"><Slides sections={doc.sections ?? []} index={slide} onIndex={onSlide} full/></div></BlocksContext.Provider>
+  return <BlocksContext.Provider value={env}><div ref={page} className="bk-page bk-page-full rich-markdown" data-layout="slides" data-size="wide">
+    <FeedbackLayer page={page}/>
+    <Slides sections={doc.sections ?? []} index={slide} onIndex={onSlide} full/>
+  </div></BlocksContext.Provider>
 }

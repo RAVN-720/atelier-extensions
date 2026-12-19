@@ -4,6 +4,7 @@ import { useSyncExternalStore } from 'react'
 import { Check, RotateCw } from 'lucide-react'
 import type { BlockOf } from '../../../../shared/page-blocks'
 import { useBlocksEnv } from './blocks-env'
+import { Field } from './fields'
 import type { WriteFailure } from './page-edits'
 
 export function FailureLine({ failure }: { failure: WriteFailure | null }) {
@@ -12,17 +13,17 @@ export function FailureLine({ failure }: { failure: WriteFailure | null }) {
     {failure.retry && <Button type="button" className="bk-small-btn" onClick={failure.retry}><RotateCw size={14} aria-hidden="true"/>再試一次</Button>}</p>
 }
 
-/** The person ticks; each tick is saved as its own edit and shows at once. */
+/** The person ticks; each tick is saved as its own edit and shows at once. The words are a text field, so the box alone ticks. */
 export function ChecklistBlock({ block }: { block: BlockOf<'checklist'> }) {
   const { edits } = useBlocksEnv()
   useSyncExternalStore(edits.subscribe, edits.getVersion)
   return <div className="bk-checklist">
-    <List aria-label="清單">{block.items.map(item => {
+    <List aria-label="清單">{block.items.map((item, index) => {
       const checked = edits.checked(block.id, item.id, item.checked)
-      return <ListItem key={item.id}><label data-checked={checked || undefined}>
-        <Checkbox checked={checked} onChange={event => edits.check(block.id, item.id, event.currentTarget.checked)}/>
-        <span>{item.text}</span>
-      </label></ListItem>
+      return <ListItem key={item.id}><div className="bk-check" data-checked={checked || undefined}>
+        <Checkbox checked={checked} aria-label={item.text} onChange={event => edits.check(block.id, item.id, event.currentTarget.checked)}/>
+        <Field at={`items.${index}.text`} mode="line" value={item.text}/>
+      </div></ListItem>
     })}</List>
     <FailureLine failure={edits.failure(block.id)}/>
   </div>

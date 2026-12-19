@@ -1,6 +1,6 @@
 // Visual proof page for blocks pages (not shipped). Renders the package's TaskPage against the in-memory
 // blocks daemon, in a frame of the asked width, with only the theme tokens the host forwards to a view.
-// Built and photographed by view/preview/shoot.mjs; query: ?page=<fixture key>&width=900&theme=dark|light[&variant=wuwa]
+// Built and photographed by view/preview/shoot.mjs; query: ?page=<fixture key>&width=900&theme=dark|light[&variant=wuwa][&seed=feedback]
 import '../view.css'
 import { createRoot } from 'react-dom/client'
 import { useSyncExternalStore } from 'react'
@@ -40,6 +40,12 @@ ${[0, 1, 2, 3].map(i => `<rect x="${w * 0.33}" y="${h * 0.52 + i * 44}" width="$
 
 const daemon = blocksDaemon(FIXTURE_PAGES, { asset: picture })
 ;(window as any).__daemon = daemon
+// `seed=feedback`: comments already on the long form, one on words with the agent's reply, one on a block.
+if (params.get('seed') === 'feedback') {
+  daemon.addThread('longform', { pageId: 'blocks', blockId: 's0.b3.markdown', shape: { kind: 'text', quote: '其餘由 agent 在步驟裡產生', prefix: '說明固定，', suffix: '。' } },
+    '這句要講清楚是哪一個步驟產生', ['改成「其餘由產出它的步驟建立」，下一版會換掉。'])
+  daemon.addThread('longform', { pageId: 'blocks', blockId: 's1.b2', shape: { kind: 'page' } }, '這段引用可以拿掉')
+}
 ;(globalThis as any).atelierView = { emit: () => {}, requestHost: async (name: string) => name === 'decisionDraftsRead' ? '{}' : name === 'localHas' ? false : name === 'localRead' ? [] : undefined }
 
 function Preview() {
