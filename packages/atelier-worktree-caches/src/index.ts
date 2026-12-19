@@ -18,12 +18,15 @@ function normalized(value: unknown, home: string): string | null {
 export interface WorktreeCacheProfile {
   /** More directories (absolute or `~/`) whose worktrees this job never touches. */
   excludedRoots?: unknown
+  /** Idle worktrees kept per repository beyond those with open owners (default 20). */
+  maxIdleWorktrees?: unknown
 }
 
 
 
 interface ChildDomain {
-  status: 'pruned' | 'skipped'
+  /** `checked`: a completed pass that deleted and planned nothing. */
+  status: 'pruned' | 'checked' | 'skipped'
   reason?: string
   deleted: unknown[]
   planned: unknown[]
@@ -32,7 +35,8 @@ interface ChildDomain {
   failed?: unknown[]
   failedCount?: number
   pressure?: WorktreePressureSummary
-  worktrees?: Array<{ owner: string; removal?: string; taskIds: string[] }>
+  worktrees?: Array<{ owner: string; removal?: string; retire?: string; taskIds: string[] }>
+  retire?: Record<string, unknown>
   cacheOnly?: boolean
   matchedCasePairs?: number
   attribution?: Record<string, number>
@@ -59,7 +63,7 @@ interface ChildReport {
   domains: { 'worktree-caches': ChildDomain; 'worktree-removal'?: ChildDomain }
 }
 const validDomain = (domain: ChildDomain | undefined): domain is ChildDomain => !!domain && Array.isArray(domain.deleted)
-  && Array.isArray(domain.planned) && ['pruned', 'skipped'].includes(domain.status)
+  && Array.isArray(domain.planned) && ['pruned', 'checked', 'skipped'].includes(domain.status)
   && [[domain.deletedCount, domain.deleted], [domain.plannedCount, domain.planned]].every(([count, paths]) =>
     count === undefined || (Number.isSafeInteger(count) && (count as number) >= (paths as unknown[]).length))
 
@@ -110,7 +114,7 @@ function runEvidence(report: ChildReport, home: string, started: number, dryRun:
       digests.push(createHash('sha256').update(name, 'utf8').digest('hex').slice(0, 16))
     }
   }
-  const exact = (part?: ChildDomain) => part?.status === 'pruned' && !part.reason &&
+  const exact = (part?: ChildDomain) => (part?.status === 'pruned' || part?.status === 'checked') && !part.reason &&
     part.deletedCount === part.deleted.length && part.plannedCount === part.planned.length &&
     part.failedCount === 0 && Array.isArray(part.failed) && part.failed.length === 0
   const complete = relaySucceeded && at && report.dryRun === dryRun && !report.disabled &&
@@ -219,11 +223,11 @@ function relay(child: ChildProcess, initial: WorktreeOwnersManifest, started: nu
   }
 }
 
-function validPressure(p: WorktreePressureSummary, domain: ChildDomain, freedBytes: number, dryRun: boolean, early: boolean) {
+function validPressure(p: WorktreePressureSummary, domain: ChildDomain, freedBytes: number, dryRun: boolean, early: boolean, queued = 0) {
   if (!p || !['off', ...(early ? [dryRun ? 'preview' : 'apply'] : [])].includes(p.mode) ||
       typeof p.reason !== 'string' || !/^[a-z0-9-]{1,80}$/.test(p.reason) ||
       ![p.considered, p.planned, p.deleted, p.failed, p.deferred, p.allocatedBytes].every(count) ||
-      p.considered > 8 || p.planned > p.considered || p.deleted > p.planned || p.failed + p.deleted > p.considered ||
+      p.considered > queued || p.planned > p.considered || p.deleted > p.planned || p.failed + p.deleted > p.considered ||
       p.deleted > (domain.deletedCount ?? domain.deleted.length) || p.allocatedBytes > freedBytes ||
       p.mode === 'off' && (p.considered !== 0 || p.deferred !== 0 || !['disabled', 'caller-excluded'].includes(p.reason)) ||
       p.mode !== 'apply' && (p.deleted !== 0 || p.allocatedBytes !== 0) ||
@@ -256,7 +260,7 @@ export function createWorktreeCacheService(host: WorktreeCacheHost, script: stri
     const owners = await host.worktreeOwners!()
     if (closing || !owners) return null
     const manifest = manifestFromOwners(owners, { home: host.home(), source: host.sourceRepository(),
-      dataDir: host.dataPath(), excludedRoots: profile().excludedRoots, generatedAt: owners.generatedAt })
+      dataDir: host.dataPath(), excludedRoots: profile().excludedRoots, maxIdleWorktrees: profile().maxIdleWorktrees, generatedAt: owners.generatedAt })
     return fresh(manifest, Date.now()) ? manifest : null
   }
 
@@ -282,7 +286,7 @@ export function createWorktreeCacheService(host: WorktreeCacheHost, script: stri
         if (!database || database === ':memory:') throw new Error('File-backed ownership database required')
         requestFile = join(host.retentionDirectory(), `worktree-owners-${randomUUID()}.request.json`)
         host.writePrivateJson(requestFile, { database: resolve(database), home: host.home(), source,
-          excludedRoots: profile().excludedRoots })
+          excludedRoots: profile().excludedRoots, maxIdleWorktrees: profile().maxIdleWorktrees })
         ownersArgument = '--owners-request'
       }
       // Electron omits node:sqlite; use the supported standalone Node runtime there.
@@ -306,7 +310,7 @@ export function createWorktreeCacheService(host: WorktreeCacheHost, script: stri
         || (report.scan !== undefined && !validScan(report.scan))
         || (report.stopped !== undefined && !['signal', 'deadline', 'orphaned', 'refresh'].includes(report.stopped))
         || (report.incomplete !== undefined && typeof report.incomplete !== 'boolean')
-        || (domain.pressure !== undefined && !validPressure(domain.pressure, domain, report.freedBytes, !!options.dryRun, early))
+        || (domain.pressure !== undefined && !validPressure(domain.pressure, domain, report.freedBytes, !!options.dryRun, early, report.scan?.queued ?? 8))
         || (removal !== undefined && !validDomain(removal))
         || !validAvailability(report)) throw new Error('Invalid worktree cache report')
       if (report.error) throw new Error('Child reported failure')
@@ -326,17 +330,19 @@ export function createWorktreeCacheService(host: WorktreeCacheHost, script: stri
       }
       const evidence = runEvidence(report, host.home(), started, !!options.dryRun, authorityIntact)
       const blocked = domain.worktrees?.filter(row => row.owner === 'finished' &&
-        ['uncommitted-changes', 'untracked-files', 'unpushed-commits', 'not-merged', 'hidden-index-flags', 'stash'].includes(row.removal ?? '')) ?? []
+        (['uncommitted-changes', 'untracked-files', 'unpushed-commits', 'not-merged', 'hidden-index-flags', 'stash'].includes(row.removal ?? '') ||
+          ['outputs-evidence', 'protected-content', 'nested-repository', 'git-in-progress', 'worktree-refs'].includes(row.retire ?? ''))) ?? []
       const summary: WorktreeCacheSummary = {
         ...(options.source === 'completed' && { blockedWorktrees: blocked.length,
           blockedTaskIds: [...new Set(blocked.flatMap(row => row.taskIds))].slice(0, 20) }),
         freedBytes: report.freedBytes, deleted,
         skipped: domain.status === 'skipped' ? { 'worktree-caches': domain.reason ?? 'unknown' } : {},
-        ...((report.stopped || domain.status === 'pruned' && incomplete) && { failures: { 'worktree-caches': report.stopped ? 'stopped' : 'scan-incomplete' } }),
+        ...((report.stopped || domain.status !== 'skipped' && incomplete) && { failures: { 'worktree-caches': report.stopped ? 'stopped' : 'scan-incomplete' } }),
         availableBefore: report.availableBefore, availableAfter: report.availableAfter, dryRun: !!options.dryRun,
         reportPath: options.dryRun || report.disabled || incomplete ? null : join(host.retentionDirectory(), 'worktree-caches-latest.json'),
         ...(domain.pressure && { pressure: domain.pressure }),
-        planned: (domain.plannedCount ?? domain.planned.length) + plannedWorktrees, removedWorktrees, plannedWorktrees
+        planned: (domain.plannedCount ?? domain.planned.length) + plannedWorktrees, removedWorktrees, plannedWorktrees,
+        ...(isRecord(removal?.retire) && { retire: removal.retire })
       }
       if (options.source !== 'completed' && !options.dryRun && !report.disabled && !incomplete) {
         try { host.writePrivateJson(markerPath(), { at: Date.now(), source: options.source, freedBytes: report.freedBytes,
