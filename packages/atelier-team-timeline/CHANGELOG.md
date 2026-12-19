@@ -1,5 +1,9 @@
 # Changes
 
+## 1.3.1
+
+Keep sticky task labels and the clip under the person column while scrolling, after the project timeline stopped providing them.
+
 ## 1.2.0
 
 Monthly metrics with reference lines and separate cost and delivery sources.
