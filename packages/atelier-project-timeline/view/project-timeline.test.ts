@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest'
-import { DAY_MS, buildTimeline, chartRange, packRows, taskSpan, taskStatus, timeTicks, viewTasks, weekStart, type TimelineItemInput as OverlayTaskItem, type TimelineProjectInput as Project, type TimelineTask, type TimelineTaskInput as Task, type TimelineView } from './project-timeline'
+import { DAY_MS, buildTimeline, chartRange, groupBySubProject, groupKeys, groupLanes, packRows, taskSpan, taskStatus, timeTicks, viewTasks, weekStart, type TimelineItemInput as OverlayTaskItem, type TimelineProjectInput as Project, type TimelineSubProjectInput, type TimelineTask, type TimelineTaskInput as Task, type TimelineView } from './project-timeline'
 
 const NOW = new Date(2026, 10, 24, 12).getTime()
 const project = (id: string, extra: Partial<Project> = {}): Project => ({ id, name: id, faviconUrl: null, ...extra })
@@ -185,4 +185,62 @@ it('keeps distant holds and deadlines without extending a parent or rendering mi
     expect(timeTicks(range,px).ticks.length).toBeLessThan(80)
     expect(timeTicks({...range,to:far},px).ticks.length).toBeLessThan(3000)
   }
+})
+
+describe('sub-project grouping', () => {
+  const node = (id: string, extra: Partial<TimelineSubProjectInput> = {}): TimelineSubProjectInput => ({ id, projectId: 'p', parentId: null, name: id, prefix: null, sortOrder: 0, createdAt: 0, ...extra })
+  // 設計 (文案 under it) and 開發 at the top, ordered by sortOrder; 空 has no tasks; another project's node is ignored.
+  const nodes = [node('開發', { sortOrder: 1 }), node('設計'), node('文案', { parentId: '設計' }), node('空', { sortOrder: 2 }), node('別處', { projectId: 'q' })]
+  const built = buildTimeline({
+    projects: [project('p')], now: NOW, items: [],
+    tasks: [
+      task('草圖', { subProjectId: '設計' }), task('標語', { subProjectId: '文案' }), task('實作', { subProjectId: '開發' }),
+      task('舊稿', { subProjectId: '開發', status: 'done', completedAt: NOW - DAY_MS, createdAt: NOW - 9 * DAY_MS }), task('雜項'), task('迷路', { subProjectId: '已刪除' }),
+      task('母', { subProjectId: '開發' }), task('子', { parentTaskId: '母' })
+    ]
+  })[0].tasks
+  const ids = (list: TimelineTask[]) => list.map(task => task.id)
+
+  it('carries a task’s node, which a sub-task without one takes from its parent; no node, no key', () => {
+    const byId = new Map(built.map(task => [task.id, task]))
+    expect(byId.get('草圖')!.subProjectId).toBe('設計')
+    expect(byId.get('母')!.children[0].subProjectId).toBe('開發')
+    expect('subProjectId' in byId.get('雜項')!).toBe(false)
+  })
+
+  it('orders groups as the tree, 未分組 last with tasks on unknown nodes, and leaves out empty nodes', () => {
+    const groups = groupBySubProject(built, nodes, 'p')
+    expect(groups.map(group => [group.node?.id ?? null, ids(group.tasks), group.children.map(child => child.node!.id), group.total]))
+      .toEqual([['設計', ['草圖'], ['文案'], 2], ['開發', ['實作', '舊稿', '母'], [], 3], [null, ['雜項', '迷路'], [], 2]])
+    expect(groupKeys(built, nodes, 'p')).toEqual(['設計', '文案', '開發', 'ungrouped:p'])
+    expect(groupKeys(built, [], 'p')).toEqual([])
+  })
+
+  const pack = (tasks: TimelineTask[]) => ({ ids: ids(tasks), rows: tasks.length })
+  const lanes = (folded: string[] = [], doneOpen: string[] = [], foldDone = true) =>
+    groupLanes(built, nodes, 'p', { folded: key => folded.includes(key), doneOpen: key => doneOpen.includes(key), foldDone, pack })
+  const shape = (laid: ReturnType<typeof lanes>) => laid.lanes.map(lane =>
+    lane.kind === 'group' ? `${lane.key}${lane.folded ? '▸' : '▾'}@${lane.at.groups}/${lane.at.rows}`
+    : lane.kind === 'done' ? `✓${lane.count}${lane.open ? '▾' : '▸'}@${lane.at.groups}/${lane.at.rows}` : `${lane.packed.ids.join('+')}@${lane.at.groups}/${lane.at.rows}`)
+
+  it('lays out each group’s header, its open tasks, its finished ones behind one chip, then its child groups', () => {
+    const laid = lanes()
+    expect(shape(laid)).toEqual(['設計▾@0/0', '草圖@1/0', '文案▾@1/1', '標語@2/1', '開發▾@2/2', '實作+母@3/2', '✓1▸@3/4', 'ungrouped:p▾@3/5', '雜項+迷路@4/5'])
+    expect([laid.groups, laid.rows]).toEqual([4, 7])
+    const head = laid.lanes.find(lane => lane.kind === 'group' && lane.key === '開發')!
+    // Counts are last-level tasks, finished included: 實作, 舊稿 and 母's 子.
+    expect(head.kind === 'group' && [head.name, head.count, head.done, head.mix]).toEqual(['開發', 3, 1, [{ status: 'done', count: 1 }, { status: 'active', count: 2 }]])
+  })
+
+  it('opens the chip into packed rows, or packs finished work with the rest when it is not folded away', () => {
+    expect(shape(lanes([], ['開發'])).slice(5, 8)).toEqual(['實作+母@3/2', '✓1▾@3/4', '舊稿@3/5'])
+    expect(shape(lanes([], [], false)).slice(5, 7)).toEqual(['實作+舊稿+母@3/2', 'ungrouped:p▾@3/5'])
+  })
+
+  it('folds a group to its header, its child groups with it', () => {
+    const laid = lanes(['設計'])
+    expect(shape(laid)).toEqual(['設計▸@0/0', '開發▾@1/0', '實作+母@2/0', '✓1▸@2/2', 'ungrouped:p▾@2/3', '雜項+迷路@3/3'])
+    const head = laid.lanes[0]
+    expect(head.kind === 'group' && [head.count, head.start, head.end]).toEqual([2, NOW - 5 * DAY_MS, NOW + 7 * DAY_MS])
+  })
 })

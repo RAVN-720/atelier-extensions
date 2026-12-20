@@ -25,6 +25,23 @@ export interface TimelineTaskInput {
   sortOrder: number
   updatedAt: number
   parentTaskId?: string | null
+  /** The sub-project it sits on; absent on hosts before sub-projects, null (or an unknown node) for 未分組. */
+  subProjectId?: string | null
+}
+/**
+ * One node of a project's sub-project tree, as `projectTimeline.read` returns it
+ * (Atelier's `SubProject`, src/shared/contracts/sub-projects.ts, narrowed to what the timeline reads).
+ */
+export interface TimelineSubProjectInput {
+  id: string
+  projectId: string
+  /** Another node of the same project; null sits directly under the project. */
+  parentId: string | null
+  name: string
+  /** Shorter text shown in place of `name`; null uses `name`. */
+  prefix?: string | null
+  sortOrder: number
+  createdAt: number
 }
 export interface TimelineItemInput {
   id: string
@@ -127,6 +144,8 @@ export interface TimelineTask {
   heldUntil?: number
   /** A parent's sub-tasks, finished and in all, whatever a view filters out: the summary row's `3 / 23`. */
   tally?: { done: number; total: number }
+  /** Its sub-project, or its nearest ancestor's when it has none; absent when none is set. */
+  subProjectId?: string
 }
 
 export interface TimelineProject {
@@ -197,6 +216,7 @@ export function buildTimeline({ projects, tasks, items, now }: { projects: Proje
     const heldUntil = status === 'active' || status === 'idle' ? (item?.running ? null : startHeldUntil(task, id => byId.get(id), now)) : null
     shaped.set(task.id, {
       ...(heldUntil != null ? { heldUntil } : {}),
+      ...(typeof task.subProjectId === 'string' && task.subProjectId ? { subProjectId: task.subProjectId } : {}),
       id: task.id, projectId: task.projectId, title: task.title, status: heldUntil != null ? 'scheduled' : status, progress,
       ...taskSpan(task, progress, now), unread: Boolean(item?.needsAttention && !item.attentionSuppressed),
       sortOrder: task.sortOrder, updatedAt: task.updatedAt, children: [], parentId: task.parentTaskId ?? null
@@ -220,6 +240,12 @@ export function buildTimeline({ projects, tasks, items, now }: { projects: Proje
     if (task.status !== 'done') task.progress = mean(task.children.map(child => child.progress))
   }
   roots.forEach(settle)
+  // A sub-task without a node of its own sits where its parent does (a search lists it on its own).
+  const inherit = (task: TimelineTask, from: string | undefined) => {
+    if (!task.subProjectId && from) task.subProjectId = from
+    task.children.forEach(child => inherit(child, task.subProjectId))
+  }
+  roots.forEach(task => inherit(task, undefined))
   return projects.filter(project => !isMatter(project)).map(project => {
     const own = roots.filter(task => task.projectId === project.id).map(strip)
     const major = own.filter(task => !task.minor)
@@ -497,4 +523,177 @@ export function chartRange(projects: TimelineProject[], now: number, { withMinor
   const earliest = Math.max(now - 365 * DAY_MS, Math.min(now - 14 * DAY_MS, now - minDays * 0.4 * DAY_MS, ...all.map(task => task.start)))
   const latest = Math.max(now + 42 * DAY_MS, now + minDays * 0.6 * DAY_MS, ...all.flatMap(task => [task.start, task.end]).filter(time => time <= horizon(now)))
   return { from: weekStart(earliest), to: weekStart(latest) + 7 * DAY_MS }
+}
+
+/*
+ * Sub-project grouping (Atelier docs/sub-projects.md). The view cannot import
+ * Atelier's core, so the tree rules below are ported from
+ * src/shared/sub-projects.ts (subProjectForest, flattenSubProjects,
+ * groupBySubProject, segmentLabel); keep their behaviour identical.
+ */
+type SubProject = TimelineSubProjectInput
+
+/** The label of the bucket for a project's tasks that sit on no sub-project (core's UNGROUPED_LABEL). */
+export const UNGROUPED_LABEL = '未分組'
+
+const bySubProjectSort = (a: SubProject, b: SubProject) => a.sortOrder - b.sortOrder || a.createdAt - b.createdAt || a.id.localeCompare(b.id)
+
+/** What a node shows: its prefix, else its name (core's segmentLabel). */
+export const subProjectName = (node: Pick<SubProject, 'name' | 'prefix'>) => node.prefix?.trim() || node.name
+
+interface SubProjectTreeNode { node: SubProject; depth: number; children: SubProjectTreeNode[] }
+
+/** One project's nodes as a sorted forest; nodes whose parent is missing sit at the top (core's subProjectForest). */
+function subProjectForest(list: readonly SubProject[], projectId: string): SubProjectTreeNode[] {
+  const own = list.filter(node => node.projectId === projectId)
+  const ids = new Set(own.map(node => node.id))
+  const children = new Map<string | null, SubProject[]>()
+  for (const node of own) {
+    const parent = node.parentId && ids.has(node.parentId) && node.parentId !== node.id ? node.parentId : null
+    children.set(parent, [...(children.get(parent) ?? []), node])
+  }
+  const seen = new Set<string>()
+  const build = (parent: string | null, depth: number): SubProjectTreeNode[] =>
+    (children.get(parent) ?? []).sort(bySubProjectSort).flatMap(node => {
+      if (seen.has(node.id)) return []
+      seen.add(node.id)
+      return [{ node, depth, children: build(node.id, depth + 1) }]
+    })
+  const forest = build(null, 0)
+  // A cycle in stored data leaves nodes unreached: show them at the top rather than lose them.
+  for (const node of own.filter(node => !seen.has(node.id)).sort(bySubProjectSort)) {
+    if (seen.has(node.id)) continue
+    seen.add(node.id)
+    forest.push({ node, depth: 0, children: build(node.id, 1) })
+  }
+  return forest
+}
+
+const flattenSubProjects = (forest: readonly SubProjectTreeNode[]): SubProjectTreeNode[] => forest.flatMap(entry => [entry, ...flattenSubProjects(entry.children)])
+
+export interface SubProjectGroup<T> {
+  /** null: the project's own tasks (未分組). */
+  node: SubProject | null
+  depth: number
+  /** Tasks directly on this node. */
+  tasks: T[]
+  children: SubProjectGroup<T>[]
+  /** Tasks on this node and every descendant. */
+  total: number
+}
+
+/**
+ * One project's tasks by node, in tree order (core's groupBySubProject). Tasks
+ * on an unknown node fall into 未分組, which comes last and is left out when
+ * empty, as are nodes with no tasks.
+ */
+export function groupBySubProject<T extends { subProjectId?: string | null }>(tasks: readonly T[], list: readonly SubProject[], projectId: string): SubProjectGroup<T>[] {
+  const forest = subProjectForest(list, projectId)
+  const known = new Set(flattenSubProjects(forest).map(entry => entry.node.id))
+  const direct = new Map<string | null, T[]>()
+  for (const task of tasks) {
+    const key = task.subProjectId && known.has(task.subProjectId) ? task.subProjectId : null
+    direct.set(key, [...(direct.get(key) ?? []), task])
+  }
+  const build = (entries: readonly SubProjectTreeNode[]): SubProjectGroup<T>[] => entries.flatMap(entry => {
+    const children = build(entry.children)
+    const own = direct.get(entry.node.id) ?? []
+    const total = own.length + children.reduce((sum, child) => sum + child.total, 0)
+    return total ? [{ node: entry.node, depth: entry.depth, tasks: own, children, total }] : []
+  })
+  const groups = build(forest)
+  const loose = direct.get(null) ?? []
+  if (loose.length) groups.push({ node: null, depth: 0, tasks: loose, children: [], total: loose.length })
+  return groups
+}
+
+/** Whether the project has any sub-project: only then does the timeline group it. */
+export const hasSubProjects = (list: readonly SubProject[], projectId: string) => list.some(node => node.projectId === projectId)
+
+/** A group's key for fold state: the node's id, or the project's 未分組. */
+export const groupKey = (node: SubProject | null, projectId: string) => node ? node.id : `ungrouped:${projectId}`
+
+/** Every group key of a project's shown tasks, in tree order. */
+export function groupKeys(tasks: readonly TimelineTask[], list: readonly SubProject[], projectId: string): string[] {
+  const walk = (groups: SubProjectGroup<TimelineTask>[]): string[] => groups.flatMap(group => [groupKey(group.node, projectId), ...walk(group.children)])
+  return hasSubProjects(list, projectId) ? walk(groupBySubProject(tasks, list, projectId)) : []
+}
+
+/** The summary bar's segments, left to right: finished work first, what stops it last. */
+export const MIX_ORDER = ['done', 'active', 'scheduled', 'idle', 'review', 'waiting', 'blocked'] as const
+export type MixStatus = (typeof MIX_ORDER)[number]
+const MIX_OF: Record<TimelineStatus, MixStatus> = { done: 'done', active: 'active', paused: 'active', scheduled: 'scheduled', idle: 'idle', review: 'review', user: 'review', waiting: 'waiting', blocked: 'blocked' }
+
+/**
+ * Where a grouped project's rows sit, counted from the block's head: header
+ * rows above (`groups`) and pill rows above (`rows`). The page turns these
+ * into lengths with its density's CSS sizes.
+ */
+export interface LaneAt { groups: number; rows: number }
+
+export type GroupLane<P> =
+  /** A group's header row: its name in the column; on the chart its span, or its summary bar while folded. */
+  | {
+      kind: 'group'; key: string; name: string; depth: number; folded: boolean; at: LaneAt
+      /** Its subtree's last-level tasks, finished included: the count. */
+      count: number; done: number; blocked: number
+      /** Last-level tasks per status, in MIX_ORDER, none left out but zeros. */
+      mix: Array<{ status: MixStatus; count: number }>
+      start: number; end: number
+    }
+  /** A group's own tasks, packed; `done` when they are the finished ones its chip opened. */
+  | { kind: 'rows'; key: string; done: boolean; at: LaneAt; packed: P }
+  /** The ✓ 已完成 N chip that holds a group's finished tasks, one row. */
+  | { kind: 'done'; key: string; count: number; open: boolean; start: number; end: number; at: LaneAt }
+
+/**
+ * A grouped project's rows, top to bottom: per group in tree order its header,
+ * then (unless folded) its open tasks packed, its finished ones behind one chip
+ * (packed under it while open; with `foldDone` off they pack with the rest),
+ * then its child groups. A folded group hides its subtree behind its summary.
+ */
+export function groupLanes<P extends { rows: number }>(tasks: readonly TimelineTask[], list: readonly SubProject[], projectId: string, { folded, doneOpen, foldDone, pack }: {
+  folded: (key: string) => boolean
+  doneOpen: (key: string) => boolean
+  foldDone: boolean
+  pack: (tasks: TimelineTask[]) => P
+}): { lanes: Array<GroupLane<P>>; groups: number; rows: number } {
+  const lanes: Array<GroupLane<P>> = []
+  let groups = 0, rows = 0
+  const subtree = (group: SubProjectGroup<TimelineTask>): TimelineTask[] => [...group.tasks, ...group.children.flatMap(subtree)]
+  const visit = (group: SubProjectGroup<TimelineTask>) => {
+    const key = groupKey(group.node, projectId)
+    const all = subtree(group), leaves = leafTasks(all), every = flatTasks(all)
+    const isFolded = folded(key)
+    const counts = new Map<MixStatus, number>()
+    for (const task of leaves) counts.set(MIX_OF[task.status], (counts.get(MIX_OF[task.status]) ?? 0) + 1)
+    lanes.push({
+      kind: 'group', key, name: group.node ? subProjectName(group.node) : UNGROUPED_LABEL, depth: group.depth, folded: isFolded, at: { groups, rows },
+      count: leaves.length, done: counts.get('done') ?? 0, blocked: counts.get('blocked') ?? 0,
+      mix: MIX_ORDER.filter(status => counts.get(status)).map(status => ({ status, count: counts.get(status)! })),
+      start: Math.min(...every.map(task => task.start)), end: Math.max(...every.map(task => task.end))
+    })
+    groups++
+    if (isFolded) return
+    const open = foldDone ? group.tasks.filter(task => task.status !== 'done') : group.tasks
+    const finished = foldDone ? group.tasks.filter(task => task.status === 'done') : []
+    if (open.length) {
+      const packed = pack(open)
+      lanes.push({ kind: 'rows', key, done: false, at: { groups, rows }, packed })
+      rows += packed.rows
+    }
+    if (finished.length) {
+      const isOpen = doneOpen(key), spans = flatTasks(finished)
+      lanes.push({ kind: 'done', key, count: finished.length, open: isOpen, start: Math.min(...spans.map(task => task.start)), end: Math.max(...spans.map(task => task.end)), at: { groups, rows } })
+      rows++
+      if (isOpen) {
+        const packed = pack(finished)
+        lanes.push({ kind: 'rows', key, done: true, at: { groups, rows }, packed })
+        rows += packed.rows
+      }
+    }
+    group.children.forEach(visit)
+  }
+  groupBySubProject(tasks, list, projectId).forEach(visit)
+  return { lanes, groups, rows }
 }

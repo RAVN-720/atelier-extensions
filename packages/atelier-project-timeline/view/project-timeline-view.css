@@ -53,10 +53,12 @@ body { color: var(--ink); background: transparent; font-family: var(--font, -app
 .projects-page {
   /* Row density (pill-spec.md §6): comfortable here (the default at every width), compact below. The bar height and label size match PILL in ProjectsTimeline.tsx, which packs by them. */
   --pill-h: 24px; --row-gap: 10px; --block-pad: 12px; --block-short: 40px; --pill-font: 13px; --pill-glyph: 13px;
+  /* A sub-project group's header row (laneTop in ProjectsWorkbench.tsx places the rows by these sizes). */
+  --group-h: 32px;
   --logo: 24px;
   position: relative; flex: 1; display: flex; flex-direction: column; gap: 8px; min-width: 0; min-height: 0; padding: 2px 12px 12px; color: var(--ink);
 }
-.projects-page[data-density='compact'] { --pill-h: 22px; --row-gap: 6px; --block-pad: 6px; --block-short: 36px; --pill-font: 12px; --pill-glyph: 12px; }
+.projects-page[data-density='compact'] { --pill-h: 22px; --row-gap: 6px; --block-pad: 6px; --block-short: 36px; --pill-font: 12px; --pill-glyph: 12px; --group-h: 28px; }
 
 /* Status tokens (docs/design/pill-spec.md §2, §8): per status a
    background, a line (the hover border and the status's mid tone), a text tone for the glyph and %,
@@ -279,11 +281,13 @@ button.projects-logo:is(:hover, :focus-visible) .projects-logo-fold { opacity: 1
 .projects-block-count { color: var(--ink-3); }
 .projects-block-blocked { display: inline-flex; align-items: center; gap: 3px; color: var(--tone-text); font-weight: 650; }
 .projects-block-blocked svg { color: var(--tone); fill: var(--tint); }
-/* Short rows put the name and its mark on one line. */
-.projects-block[data-short] .projects-block-text { display: flex; align-items: center; gap: 8px; }
-.projects-block[data-short] .projects-block-name { flex: 0 1 auto; }
-.projects-block[data-short] .projects-block-meta { flex: none; }
-.projects-block[data-short] .projects-block-count { display: none; }
+/* Short rows put the name and its mark on one line; so does a grouped project's head row, its groups listed under it. */
+.projects-block:is([data-short], [data-grouped]) .projects-block-text { display: flex; align-items: center; gap: 8px; }
+.projects-block:is([data-short], [data-grouped]) .projects-block-name { flex: 0 1 auto; }
+.projects-block:is([data-short], [data-grouped]) .projects-block-meta { flex: none; }
+.projects-block:is([data-short], [data-grouped]) .projects-block-count { display: none; }
+.projects-block[data-grouped] .projects-block-label { padding-top: max(2px, calc(var(--block-short) / 2 - var(--logo) / 2)); }
+.projects-block[data-grouped] .projects-block-text { min-height: var(--logo); }
 .projects-ring { flex: none; }
 .projects-ring circle { fill: none; stroke-width: 2.5; }
 .projects-ring-track { stroke: color-mix(in oklab, var(--ink) 12%, transparent); }
@@ -300,6 +304,56 @@ button.projects-logo:is(:hover, :focus-visible) .projects-logo-fold { opacity: 1
 .projects-summary :is([data-status="user"], [data-status="review"]) { top: calc(50% - 3px); }
 .projects-summary [data-status="blocked"] { top: calc(50% - 11px); }
 .projects-slot { position: absolute; height: var(--pill-h); }
+
+/* Sub-project groups (a project with sub-projects, grouping on): each group's row in the column (indented by depth,
+   caret, name, count), and on the chart a thin line over its dates, or folded one summary bar. Its own pills pack
+   under it, its finished ones behind a ✓ 已完成 chip. Rows sit at laneTop() in ProjectsWorkbench.tsx. */
+.projects-group-label {
+  position: absolute; left: 0; right: 0; display: flex; align-items: center; gap: 6px; height: var(--group-h); min-width: 0;
+  padding: 0 10px 0 calc(12px + var(--depth, 0) * 16px); border: 0; background: transparent; color: var(--ink);
+  font: inherit; font-size: var(--text-sm); text-align: left; cursor: pointer; transition: background var(--t-fast) var(--ease);
+}
+.projects-grid[data-col='compact'] .projects-group-label { gap: 4px; padding-left: calc(8px + var(--depth, 0) * 12px); }
+.projects-grid[data-col='collapsed'] .projects-group-label { justify-content: center; padding: 0; }
+.projects-group-label:hover { background: var(--hover-wash); }
+.projects-page .projects-group-label:focus-visible { outline-offset: -2px; }
+.projects-group-label[data-rule]::before, .projects-group-rule { content: ''; position: absolute; top: 0; height: 0; border-top: 1px solid var(--hairline); pointer-events: none; }
+.projects-group-label[data-rule]::before { left: 12px; right: 0; }
+.projects-group-rule { left: 0; width: 100%; }
+.projects-group-caret { flex: none; display: grid; place-items: center; width: 16px; color: var(--ink-3); }
+.projects-group-name { min-width: 0; overflow: hidden; color: var(--ink); font-weight: 550; text-overflow: ellipsis; white-space: nowrap; }
+.projects-group-label[data-depth='0'] .projects-group-name { font-weight: 650; }
+.projects-group-count { flex: none; color: var(--ink-3); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
+.projects-group-label .projects-block-blocked { margin-left: auto; font-size: var(--text-xs); }
+.projects-group-span { position: absolute; height: 3px; translate: 0 -50%; border-radius: var(--r-full); background: var(--summary-track); pointer-events: none; }
+.projects-group-slot { position: absolute; height: var(--pill-h); }
+/* As on pills, the parts the scroll slides keep a base translate. */
+.projects-group-slot [data-slide] { translate: 0px; }
+.projects-group-slot:is(:hover, :has(:focus-visible)) { z-index: 2; }
+.projects-group-summary {
+  position: relative; display: block; width: 100%; height: 100%; padding: 0; border: 0; border-radius: calc(var(--pill-h) / 2);
+  background: transparent; color: var(--ink); font: inherit; text-align: left; cursor: pointer;
+}
+.projects-group-bar {
+  position: absolute; inset: 0 auto 0 0; display: flex; width: var(--bar-w); overflow: hidden; border-radius: inherit;
+  background: var(--summary-track); transition: box-shadow var(--t-fast) var(--ease);
+}
+/* Each status's share of the group's tasks, in its line colour. */
+.projects-group-bar > span { min-width: 3px; background: var(--tone); }
+[data-theme='dark'] .projects-group-bar > span { background: color-mix(in oklab, var(--tone) 58%, var(--surface)); }
+.projects-group-summary:is(:hover, :focus-visible) .projects-group-bar { box-shadow: 0 0 0 1px color-mix(in oklab, var(--ink) 30%, transparent); }
+.projects-page .projects-group-summary:focus-visible { outline-offset: 2px; }
+.projects-group-text {
+  position: absolute; top: 0; bottom: 0; left: 0; display: flex; align-items: center; padding: 0 10px;
+  font-size: var(--pill-font); font-weight: 600; line-height: 1; white-space: nowrap; text-shadow: 0 0 2px var(--surface), 0 0 4px var(--surface);
+}
+.projects-done-slide { display: block; width: max-content; }
+.projects-done-chip {
+  display: inline-flex; align-items: center; gap: 6px; height: calc(var(--pill-h) - 2px); margin-top: 1px; padding: 0 8px 0 10px; border: 0; border-radius: var(--r-full);
+  background: var(--tint); color: var(--tone-text); font: inherit; font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; cursor: pointer;
+  transition: box-shadow var(--t-fast) var(--ease);
+}
+.projects-done-chip:hover, .projects-done-chip[aria-expanded='true'] { box-shadow: inset 0 0 0 1px var(--tone); }
 
 /* The collapsed column's card for a logo: a real element beside the column. */
 .projects-tip {
