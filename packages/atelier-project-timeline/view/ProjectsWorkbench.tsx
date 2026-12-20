@@ -2,14 +2,14 @@ import { Pressable, Checkbox, Input, Button } from '../../../view-ui/Controls'
 import { Drawer, Popover, Tooltip } from '../../../view-ui/Overlay'
 import { LoadingSkeleton } from '../../../view-ui/LoadingSkeleton'
 import { EmptyState, List as ViewList, ListItem, PageHeader } from '../../../view-ui/Layout'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode } from 'react'
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode } from 'react'
 import {
   ArrowDownUp, CalendarDays, Check, ChevronDown, ChevronRight, ChevronsDownUp, ChevronsLeft, ChevronsRight, ChevronsUpDown, Circle, CircleCheckBig, Diamond, Ellipsis, ExternalLink, Eye, EyeOff, Layers,
-  List, ListFilter, Lock, MessageSquare, Pause, Play, Search, TriangleAlert, UserRound, X
+  List, ListFilter, ListTree, Lock, MessageSquare, Pause, Play, Search, TriangleAlert, UserRound, X
 } from 'lucide-react'
 import {
-  DAY_MS, attentionCount, buildTimeline, chartRange, chartTime, packRows, flatTasks, labelLayout, leafTasks, needsUser, startAtLabel, timeTicks, viewTasks,
-  type PillMetrics, type PlacedDots, type PlacedPill, type StatusFilter, type TreeParent, type TimelineItemInput, type TimelineProject, type TimelineProjectInput, type TimelineSort, type TimelineStatus,
+  DAY_MS, attentionCount, buildTimeline, chartRange, chartTime, groupKeys, groupLanes, hasSubProjects, matchingSubProjects, packRows, sortTasks, flatTasks, labelLayout, leafTasks, needsUser, startAtLabel, textWidth, timeTicks, viewTasks,
+  type GroupLane, type LaneAt, type PillMetrics, type TimelineSubProjectInput, type PlacedDots, type PlacedPill, type StatusFilter, type TreeParent, type TimelineItemInput, type TimelineProject, type TimelineProjectInput, type TimelineSort, type TimelineStatus,
   type TimelineTask, type TimelineTaskInput
 } from './project-timeline'
 import { parseIds, validId, type ViewBridge, type ViewState } from './bridge'
@@ -18,6 +18,12 @@ import { parseIds, validId, type ViewBridge, type ViewState } from './bridge'
 const DAY_PX = 16
 const ZOOM_MIN = 0.125, ZOOM_MAX = 6
 const ZOOMS = [0.25, 0.5, 1, 2, 4] as const
+/**
+ * Below this zoom (6.4px a day: a 1000px chart holds about five months) sub-project
+ * groups render as summary bars, whatever their stored fold, until the zoom comes
+ * back. The 50% preset and fitting a quarter's work stay above it.
+ */
+export const FAR_ZOOM = 0.4
 /**
  * Pill bar height and label size per row density (pill-spec.md §6). A bar
  * is exactly its task's span, never narrower than its height (the status
@@ -75,6 +81,8 @@ interface LayoutPrefs {
   /** 'none': closed on purpose; absent: the page-width default. */
   panel?: SidePanel | 'none'
   hidden?: string[]
+  /** 依子專案分組; absent: on whenever a shown project has sub-projects. */
+  grouping?: boolean
 }
 /** Hidden project ids kept: enough for any workspace, small enough for the 16 KB device state. */
 const HIDDEN_MAX = 100
@@ -86,7 +94,8 @@ export function normalizeLayout(value: unknown): LayoutPrefs {
     columnWidth: num(stored.columnWidth), columnRestore: num(stored.columnRestore), panelWidth: num(stored.panelWidth),
     density: stored.density === 'compact' || stored.density === 'comfortable' ? stored.density : undefined,
     panel: stored.panel === 'list' || stored.panel === 'agent' || stored.panel === 'none' ? stored.panel : undefined,
-    hidden: Array.isArray(stored.hidden) ? stored.hidden.filter((id): id is string => typeof id === 'string' && id.length <= 120).slice(0, HIDDEN_MAX) : undefined
+    hidden: Array.isArray(stored.hidden) ? stored.hidden.filter((id): id is string => typeof id === 'string' && id.length <= 120).slice(0, HIDDEN_MAX) : undefined,
+    grouping: typeof stored.grouping === 'boolean' ? stored.grouping : undefined
   }
 }
 
@@ -153,6 +162,24 @@ export interface TimelineData {
   completed?: TimelineTaskInput[]
   completedRevision: string
   sampledAt: number
+  /** Every project's sub-project nodes; absent on hosts before sub-projects, and the page then groups nothing. */
+  subProjects?: TimelineSubProjectInput[]
+}
+
+/** The nodes the read sent that a tree can use; anything malformed is left out. */
+function subProjectsOf(value: unknown): TimelineSubProjectInput[] {
+  if (!Array.isArray(value)) return []
+  return value.flatMap(entry => {
+    if (!entry || typeof entry !== 'object') return []
+    const node = entry as Record<string, unknown>
+    if (typeof node.id !== 'string' || !node.id || typeof node.projectId !== 'string' || typeof node.name !== 'string') return []
+    return [{
+      id: node.id, projectId: node.projectId, parentId: typeof node.parentId === 'string' ? node.parentId : null, name: node.name,
+      prefix: typeof node.prefix === 'string' ? node.prefix : null,
+      sortOrder: typeof node.sortOrder === 'number' && Number.isFinite(node.sortOrder) ? node.sortOrder : 0,
+      createdAt: typeof node.createdAt === 'number' && Number.isFinite(node.createdAt) ? node.createdAt : 0
+    }]
+  })
 }
 
 function timelineData(value: unknown): TimelineData | null {
@@ -164,7 +191,8 @@ function timelineData(value: unknown): TimelineData | null {
     pending: data.pending && typeof data.pending === 'object' ? data.pending : {},
     completed: Array.isArray(data.completed) ? data.completed : undefined,
     completedRevision: typeof data.completedRevision === 'string' ? data.completedRevision : '',
-    sampledAt: data.sampledAt
+    sampledAt: data.sampledAt,
+    subProjects: subProjectsOf(data.subProjects)
   }
 }
 
@@ -357,9 +385,11 @@ const contextKeys = (open: (element: HTMLElement) => void) => (event: React.Keyb
   if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) { event.preventDefault(); open(event.currentTarget) }
 }
 
-function ProjectLabel({ entry, shownCount, folded, mode, focused, stats, tipId, handlers }: {
+function ProjectLabel({ entry, shownCount, folded, mode, focused, stats, tipId, handlers, children }: {
   entry: TimelineProject; shownCount: number; folded: boolean; mode: ColumnMode; focused: boolean; stats: ProjectStats
   tipId: string | null; handlers: LabelHandlers
+  /** A grouped project's group rows, placed down the column beside their lanes. */
+  children?: ReactNode
 }) {
   const { project, progress } = entry
   const canFold = shownCount > 0
@@ -396,6 +426,7 @@ function ProjectLabel({ entry, shownCount, folded, mode, focused, stats, tipId, 
             : <span className="projects-block-progress" aria-label={`進度 ${percent(progress)}`}>{percent(progress)}</span>}
       </span>
     </span>}
+    {children}
   </div>
 }
 
@@ -426,6 +457,38 @@ interface ChartProps {
   onTaskTip: TaskTip
   /** «/» in the corner above the labels. */
   corner: ReactNode
+  /** Sub-project grouping while it is on; null draws every project as one block of pills. */
+  grouping: Grouping | null
+  onToggleGroup: (key: string) => void
+  onToggleDone: (key: string) => void
+}
+
+/** What the chart needs to group a project by its sub-projects. */
+interface Grouping {
+  list: TimelineSubProjectInput[]
+  /** Whether a group shows only its summary (the stored fold, the zoomed-out view, or a search's own folds). */
+  folded: (key: string) => boolean
+  /** Groups whose ✓ 已完成 chip is open. */
+  doneOpen: ReadonlySet<string>
+  /** Finished tasks go behind each group's chip (off while searching, hiding them or filtering for them). */
+  foldDone: boolean
+}
+type Packed = ReturnType<typeof packRows>
+/** A project's chart rows: one packed block, or its sub-project lanes. */
+type BlockLayout = { kind: 'flat'; packed: Packed } | { kind: 'grouped'; lanes: Array<GroupLane<Packed>>; groups: number; rows: number }
+const NO_ROWS: Packed = { pills: [], dots: [], rows: 0 }
+/** A grouped lane's top, inside a calc(): the head, the group headers and the pill rows above it. */
+const laneTop = (at: LaneAt) => `var(--block-short) + ${at.groups} * var(--group-h) + ${rowsDown(at.rows)}`
+/** What every pill and dot of a block hands back to the page. */
+interface RowHandlers {
+  expanded: ReadonlySet<string>
+  openTaskId: string | null
+  cardTaskId: string | null
+  onToggleTask: (id: string) => void
+  onOpenTask: (id: string) => void
+  onOpenFull: (id: string) => void
+  onTaskMenu: (task: TimelineTask, element: HTMLElement) => void
+  onTaskTip: TaskTip
 }
 
 const NO_STATS: ProjectStats = { pending: 0, blocked: 0, unread: 0 }
@@ -433,7 +496,7 @@ const NO_STATS: ProjectStats = { pending: 0, blocked: 0, unread: 0 }
 /** Rows above, as a length: each row is a pill and the gap under it. */
 const rowsDown = (rows: number) => `${rows} * (var(--pill-h) + var(--row-gap))`
 
-function Chart({ projects, range, now, dayPx, labelW, mode, density, folded, expanded, focused, stats, tipId, handlers, onToggleTask, onOpenTask, onOpenFull, onTaskMenu, openTaskId, cardTaskId, onTaskTip, corner }: ChartProps) {
+function Chart({ projects, range, now, dayPx, labelW, mode, density, folded, expanded, focused, stats, tipId, handlers, onToggleTask, onOpenTask, onOpenFull, onTaskMenu, openTaskId, cardTaskId, onTaskTip, corner, grouping, onToggleGroup, onToggleDone }: ChartProps) {
   const x = useCallback((time: number) => (chartTime(time, range) - range.from) / DAY_MS * dayPx, [range.from, range.to, dayPx])
   const width = x(range.to)
   const { unit, ticks, groups } = useMemo(() => timeTicks(range, dayPx), [range, dayPx])
@@ -441,8 +504,17 @@ function Chart({ projects, range, now, dayPx, labelW, mode, density, folded, exp
   const packed = useMemo(() => {
     const metrics = PILL[density]
     const options = { minWidth: metrics.height, gap: PILL_GAP, indent: CHILD_INDENT, dot: DOT, label: (task: TimelineTask, width: number) => labelLayout(task, width, metrics) }
-    return new Map(projects.map(({ project, tasks }) => [project.id, packRows(tasks, expanded, x, options)]))
-  }, [projects, expanded, x, density])
+    const pack = (tasks: TimelineTask[]) => packRows(tasks, expanded, x, options)
+    return new Map(projects.map(({ project, tasks }): [string, BlockLayout] => {
+      // Only a project with sub-projects groups; the rest keep one block, as without grouping.
+      if (grouping && hasSubProjects(grouping.list, project.id)) {
+        const laid = groupLanes(tasks, grouping.list, project.id, { folded: grouping.folded, doneOpen: key => grouping.doneOpen.has(key), foldDone: grouping.foldDone, pack })
+        if (laid.lanes.length) return [project.id, { kind: 'grouped', ...laid }]
+      }
+      return [project.id, { kind: 'flat', packed: pack(tasks) }]
+    }))
+  }, [projects, expanded, x, density, grouping])
+  const rowHandlers: RowHandlers = { expanded, openTaskId, cardTaskId, onToggleTask, onOpenTask, onOpenFull, onTaskMenu, onTaskTip }
   return <div className="projects-grid" data-unit={unit} data-col={mode} style={{ '--chart-w': `${width}px` } as CSSProperties}>
     <div className="projects-time">
       <div className="projects-time-corner">{corner}</div>
@@ -459,17 +531,41 @@ function Chart({ projects, range, now, dayPx, labelW, mode, density, folded, exp
         {ticks.map(tick => <span key={tick.time} style={{ left: x(tick.time) }}/>)}
         <span className="projects-today-line" style={{ left: x(now) }}/>
       </div>
-      {projects.map(entry => {
+      {projects.map((entry, blockIndex) => {
         const { project, tasks } = entry
         const leaves = leafTasks(tasks)
         const isFolded = leaves.length > 0 && folded.has(project.id)
-        const { pills, dots, rows } = isFolded ? { pills: [], dots: [], rows: 0 } : packed.get(project.id)!
+        const layout = packed.get(project.id)!
+        const label = (children?: ReactNode) => <ProjectLabel entry={entry} shownCount={leaves.length} folded={isFolded} mode={mode} focused={focused === project.id}
+          stats={stats.get(project.id) ?? NO_STATS} tipId={tipId} handlers={handlers}>{children}</ProjectLabel>
+        if (!isFolded && layout.kind === 'grouped') {
+          // Each group: its header, then its own rows (tasks, the done chip, opened done work) as one list named by the header.
+          const sections = layout.lanes.reduce<Array<{ head: GroupHead; rest: Array<Exclude<GroupLane<Packed>, { kind: 'group' }>>; id: string }>>((list, lane) => {
+            if (lane.kind === 'group') list.push({ head: lane, rest: [], id: `projects-group-${blockIndex}-${list.length}` })
+            else list[list.length - 1]?.rest.push(lane)
+            return list
+          }, [])
+          return <section key={project.id} className="projects-block" aria-label={project.name} data-grouped
+            style={{ height: `calc(${laneTop({ groups: layout.groups, rows: layout.rows })} + var(--block-pad) / 2)` }}>
+            {label(sections.map(({ head, rest, id }) => <GroupLabel key={head.key} lane={head} id={id} controls={rest.length > 0} mode={mode} onToggle={() => onToggleGroup(head.key)}/>))}
+            <div className="projects-track">
+              {sections.map(({ head, rest, id }) => <Fragment key={head.key}>
+                <GroupBar lane={head} x={x} font={PILL[density].font} tagged={mode === 'collapsed'} onToggle={() => onToggleGroup(head.key)}/>
+                {rest.length > 0 && <div role="list" id={`${id}-rows`} aria-labelledby={`${id}-name`}>
+                  {rest.map(lane => lane.kind === 'done'
+                    ? <DoneChip key={`done:${lane.key}`} lane={lane} name={head.name} x={x} onToggle={() => onToggleDone(lane.key)}/>
+                    : <PackedRows key={`rows:${lane.key}:${lane.done}`} packed={lane.packed} base={laneTop(lane.at)} handlers={rowHandlers}/>)}
+                </div>}
+              </Fragment>)}
+            </div>
+          </section>
+        }
+        const rows = isFolded ? NO_ROWS : layout.kind === 'flat' ? layout.packed : NO_ROWS
         // A folded or empty project is one short row; one row of compact pills is too short for two lines of label.
-        const short = isFolded || rows === 0 || (density === 'compact' && rows === 1)
+        const short = isFolded || rows.rows === 0 || (density === 'compact' && rows.rows === 1)
         return <section key={project.id} className="projects-block" aria-label={project.name} data-short={short || undefined} data-folded={isFolded || undefined}
-          style={{ '--rows': Math.max(1, rows) } as CSSProperties}>
-          <ProjectLabel entry={entry} shownCount={leaves.length} folded={isFolded} mode={mode} focused={focused === project.id}
-            stats={stats.get(project.id) ?? NO_STATS} tipId={tipId} handlers={handlers}/>
+          style={{ '--rows': Math.max(1, rows.rows) } as CSSProperties}>
+          {label()}
           <div className="projects-track" role="list">
             {isFolded && <div role="listitem" className="projects-summary">
               <Pressable type="button" aria-label={`展開「${project.name}」的 ${leaves.length} 項任務`} onClick={() => handlers.onFold(project.id)}>
@@ -478,20 +574,99 @@ function Chart({ projects, range, now, dayPx, labelW, mode, density, folded, exp
               </Pressable>
             </div>}
             {!isFolded && !tasks.length && <EmptyState className="projects-track-empty">沒有符合的任務</EmptyState>}
-            {trees([...pills, ...dots]).map(({ parent, last }) => <span key={`tree:${parent.id}`} className="projects-tree" aria-hidden="true"
-              style={{ left: parent.left + TREE_X, top: `calc(var(--block-pad) + ${rowsDown(parent.row)} + var(--pill-h))`, height: `calc(${rowsDown(last - parent.row)} - var(--pill-h) / 2)` }}/>)}
-            {pills.map(pill => <div key={pill.task.id} role="listitem" className="projects-slot" data-child={pill.parent ? true : undefined}
-              style={{ left: pill.left, top: `calc(var(--block-pad) + ${rowsDown(pill.row)})`, width: pill.reach, '--bar-w': `${pill.width}px`, '--branch': branch(pill) } as CSSProperties}
-              data-x={pill.left} data-shift-max={pill.shift || undefined}>
-              <Pill pill={pill} expanded={expanded.has(pill.task.id)} open={pill.task.id === openTaskId} described={pill.task.id === cardTaskId}
-                onToggle={() => onToggleTask(pill.task.id)} onOpen={() => onOpenTask(pill.task.id)} onOpenFull={() => onOpenFull(pill.task.id)}
-                onMenu={element => onTaskMenu(pill.task, element)} onTip={onTaskTip}/>
-            </div>)}
-            {dots.map(row => <Dots key={`dots:${row.parent.id}`} row={row} openTaskId={openTaskId} cardTaskId={cardTaskId} onOpen={onOpenTask} onTip={onTaskTip}/>)}
+            <PackedRows packed={rows} base="var(--block-pad)" handlers={rowHandlers}/>
           </div>
         </section>
       })}
     </div>
+  </div>
+}
+
+/** Packed pills, their tree lines and rows of dots, from `base` (a length inside calc()) down. */
+function PackedRows({ packed: { pills, dots }, base, handlers: { expanded, openTaskId, cardTaskId, onToggleTask, onOpenTask, onOpenFull, onTaskMenu, onTaskTip } }: { packed: Packed; base: string; handlers: RowHandlers }) {
+  return <>
+    {trees([...pills, ...dots]).map(({ parent, last }) => <span key={`tree:${parent.id}`} className="projects-tree" aria-hidden="true"
+      style={{ left: parent.left + TREE_X, top: `calc(${base} + ${rowsDown(parent.row)} + var(--pill-h))`, height: `calc(${rowsDown(last - parent.row)} - var(--pill-h) / 2)` }}/>)}
+    {pills.map(pill => <div key={pill.task.id} role="listitem" className="projects-slot" data-child={pill.parent ? true : undefined}
+      style={{ left: pill.left, top: `calc(${base} + ${rowsDown(pill.row)})`, width: pill.reach, '--bar-w': `${pill.width}px`, '--branch': branch(pill) } as CSSProperties}
+      data-x={pill.left} data-shift-max={pill.shift || undefined}>
+      <Pill pill={pill} expanded={expanded.has(pill.task.id)} open={pill.task.id === openTaskId} described={pill.task.id === cardTaskId}
+        onToggle={() => onToggleTask(pill.task.id)} onOpen={() => onOpenTask(pill.task.id)} onOpenFull={() => onOpenFull(pill.task.id)}
+        onMenu={element => onTaskMenu(pill.task, element)} onTip={onTaskTip}/>
+    </div>)}
+    {dots.map(row => <Dots key={`dots:${row.parent.id}`} row={row} base={base} openTaskId={openTaskId} cardTaskId={cardTaskId} onOpen={onOpenTask} onTip={onTaskTip}/>)}
+  </>
+}
+
+type GroupHead = Extract<GroupLane<Packed>, { kind: 'group' }>
+
+/**
+ * A group's row in the project column: indented by depth, caret, name and count; the whole row folds it and
+ * controls the group's list of rows, which its name labels. Collapsed, the name stays for screen readers only.
+ */
+function GroupLabel({ lane, id, controls, mode, onToggle }: { lane: GroupHead; id: string; controls: boolean; mode: ColumnMode; onToggle: () => void }) {
+  const { name, count, done, blocked, folded, depth } = lane
+  // A top-level group after the first opens with a rule across the column and the chart (GroupBar draws its half).
+  return <Pressable type="button" className="projects-group-label" data-depth={depth} data-rule={(depth === 0 && (lane.at.groups > 0 || lane.at.rows > 0)) || undefined} aria-expanded={!folded} aria-controls={controls ? `${id}-rows` : undefined}
+    aria-label={`${folded ? '展開' : '收合'}「${name}」，${count} 項${done ? `，完成 ${done}` : ''}${blocked ? `，受阻 ${blocked}` : ''}`} title={mode === 'collapsed' ? `${name} · ${count} 項` : undefined}
+    style={{ top: `calc(${laneTop(lane.at)})`, '--depth': depth } as CSSProperties} onClick={onToggle}>
+    <span className="projects-group-caret" aria-hidden="true">{folded ? <ChevronRight size={14} strokeWidth={2.4}/> : <ChevronDown size={14} strokeWidth={2.4}/>}</span>
+    <span className={`projects-group-name${mode === 'collapsed' ? ' projects-sr-only' : ''}`} id={`${id}-name`}>{name}</span>
+    {mode !== 'collapsed' && <>
+      <span className="projects-group-count">{count}</span>
+      {blocked > 0 && <span className="projects-block-blocked" data-status="blocked" aria-hidden="true"><Diamond size={10} strokeWidth={2.6}/>{blocked}</span>}
+    </>}
+  </Pressable>
+}
+
+/**
+ * A group's header row on the chart: a thin line over its dates while open; folded, one
+ * bar over them split by how many of its tasks are in each status, with its name, count
+ * and how many are done. The words slide with the scroll like a pill's label.
+ */
+function GroupBar({ lane, x, font, tagged, onToggle }: {
+  lane: GroupHead; x: (time: number) => number; font: number
+  /** The column is collapsed: an open group's line carries its name, sliding with the scroll. */
+  tagged: boolean
+  onToggle: () => void
+}) {
+  const left = x(lane.start), width = Math.max(24, x(lane.end) - left)
+  const base = laneTop(lane.at)
+  const rule = lane.depth === 0 && (lane.at.groups > 0 || lane.at.rows > 0) && <span className="projects-group-rule" aria-hidden="true" style={{ top: `calc(${base})` }}/>
+  if (!lane.folded) {
+    const tag = 8 + textWidth(lane.name, font - 1) + 8
+    return <>{rule}<span className="projects-group-span" aria-hidden="true" style={{ left, width, top: `calc(${base} + var(--group-h) / 2)` }}/>
+      {tagged && <div className="projects-group-slot" aria-hidden="true" data-x={left} data-shift-max={Math.max(0, width - tag) || undefined}
+        style={{ left, top: `calc(${base} + (var(--group-h) - var(--pill-h)) / 2)`, width: tag }}>
+        <span className="projects-group-tag" data-slide>{lane.name}</span>
+      </div>}</>
+  }
+  const facts = [`${lane.count} 項`, lane.done ? `完成 ${lane.done}` : '', lane.blocked ? `受阻 ${lane.blocked}` : ''].filter(Boolean).join(' · ')
+  const text = `${lane.name} · ${facts}`
+  const need = 10 + textWidth(text, font) + 12
+  // The column's row names and folds the group for keyboards and screen readers; the bar is the pointer's shortcut.
+  return <>{rule}<div className="projects-group-slot" data-x={left} data-shift-max={Math.max(0, width - need) || undefined}
+    style={{ left, top: `calc(${base} + (var(--group-h) - var(--pill-h)) / 2)`, width: Math.max(width, need), '--bar-w': `${width}px` } as CSSProperties}>
+    <Pressable type="button" className="projects-group-summary" tabIndex={-1} aria-hidden="true" title={`展開「${lane.name}」`} onClick={onToggle}>
+      <span className="projects-group-bar" aria-hidden="true">{lane.mix.map(segment => <span key={segment.status} data-status={segment.status} style={{ flexGrow: segment.count }}/>)}</span>
+      <span className="projects-group-text" data-slide>{text}</span>
+    </Pressable>
+  </div></>
+}
+
+/** ✓ 已完成 N: a group's finished tasks in one chip at their first date; open, they pack in the rows under it. */
+function DoneChip({ lane, name, x, onToggle }: { lane: Extract<GroupLane<Packed>, { kind: 'done' }>; name: string; x: (time: number) => number; onToggle: () => void }) {
+  const left = x(lane.start), chip = 10 + 14 + 6 + textWidth(`已完成 ${lane.count}`, 12) + 6 + 14 + 10
+  return <div role="listitem" className="projects-group-slot" data-x={left} data-shift-max={Math.max(0, x(lane.end) - left - chip) || undefined}
+    style={{ left, top: `calc(${laneTop(lane.at)})`, width: chip }}>
+    {/* A plain box slides, carrying the button: translating the button itself costs a scroll step far more. */}
+    <span className="projects-done-slide" data-slide>
+      <Pressable type="button" className="projects-done-chip" data-status="done" aria-expanded={lane.open}
+        aria-label={`${lane.open ? '收合' : '展開'}「${name}」已完成的 ${lane.count} 項`} onClick={onToggle}>
+        <Check size={13} strokeWidth={2.8} aria-hidden="true"/>已完成 {lane.count}
+        {lane.open ? <ChevronDown size={13} strokeWidth={2.4} aria-hidden="true"/> : <ChevronRight size={13} strokeWidth={2.4} aria-hidden="true"/>}
+      </Pressable>
+    </span>
   </div>
 }
 
@@ -501,12 +676,15 @@ interface Follower { element: HTMLElement; a: number; b: number; value: number }
 interface ScrollFollowers { pills: Follower[]; months: Follower[]; clipped: HTMLElement[]; clip: number }
 
 const offset = (element: HTMLElement) => parseFloat(element.style.translate) || 0
-/** The sliding parts of the pills that can slide (packing left them room), the month names, and what is clipped under the project column. */
+/** The sliding parts of the pills, group summaries and done chips that can slide (packing left them room), the month names, and what is clipped under the project column. */
 function scrollFollowers(chart: HTMLElement): ScrollFollowers {
   const pills: Follower[] = []
-  for (const slot of chart.querySelectorAll<HTMLElement>('.projects-slot[data-shift-max]')) {
+  for (const slot of chart.querySelectorAll<HTMLElement>('.projects-slot, .projects-group-slot')) {
+    const parts = slot.querySelectorAll<HTMLElement>('[data-slide]')
+    // A slot that can no longer slide (a zoom or a repack took its room) drops what an earlier scroll left on it.
+    if (!slot.dataset.shiftMax) { for (const part of parts) if (part.style.translate) part.style.translate = ''; continue }
     const a = Number(slot.dataset.x) || 0, b = Number(slot.dataset.shiftMax) || 0
-    for (const part of slot.querySelectorAll<HTMLElement>('[data-slide]')) pills.push({ element: part, a, b, value: offset(part) })
+    for (const part of parts) pills.push({ element: part, a, b, value: offset(part) })
   }
   return {
     pills,
@@ -557,11 +735,11 @@ const branch = (item: { left: number; parent?: TreeParent }) => item.parent ? `$
  * Hovering or keyboard focus shows its card (the name, status and dates); a
  * click opens it like a pill.
  */
-function Dots({ row, openTaskId, cardTaskId, onOpen, onTip }: {
-  row: PlacedDots; openTaskId: string | null; cardTaskId: string | null; onOpen: (id: string) => void; onTip: TaskTip
+function Dots({ row, base, openTaskId, cardTaskId, onOpen, onTip }: {
+  row: PlacedDots; base: string; openTaskId: string | null; cardTaskId: string | null; onOpen: (id: string) => void; onTip: TaskTip
 }) {
   return <div role="listitem" className="projects-dots" data-child
-    style={{ left: row.left, top: `calc(var(--block-pad) + ${rowsDown(row.row)})`, width: row.reach, '--branch': branch(row) } as CSSProperties}>
+    style={{ left: row.left, top: `calc(${base} + ${rowsDown(row.row)})`, width: row.reach, '--branch': branch(row) } as CSSProperties}>
     {row.dots.map(({ task, at }) => <Pressable key={task.id} type="button" className="projects-dot" data-status={task.status} data-open={task.id === openTaskId || undefined}
       style={{ left: at - row.left }} aria-label={`${task.title}，${STATUS_LABEL[task.status]}，${percent(task.progress)}${task.unread ? '，有新進度' : ''}`} aria-current={task.id === openTaskId || undefined}
       aria-describedby={task.id === cardTaskId ? TASK_CARD_ID : undefined} onClick={() => onOpen(task.id)}
@@ -739,6 +917,7 @@ export function ProjectsWorkbench({ host, state, now: fixedNow }: {
   const [showMinor, setShowMinor] = useState(false)
   const [sort, setSort] = useState<TimelineSort>('start')
   const [zoom, setZoom] = useState(1)
+  const far = zoom < FAR_ZOOM
   const [query, setQuery] = useState('')
   const needle = query.trim().toLowerCase()
   const [projectFolds, setProjectFolds] = useState<ReadonlySet<string>>(new Set())
@@ -748,7 +927,15 @@ export function ProjectsWorkbench({ host, state, now: fixedNow }: {
   const search = (value: string) => {
     setQuery(value)
     setSearchFolds(new Set())
+    setSearchGroupFolds(new Set())
   }
+  // Sub-project groups fold on their own: the user's folds, a search's (starting open), and, zoomed out past
+  // FAR_DAY_PX, everything folded but what was opened there; zooming back shows the user's folds again.
+  const [groupFolds, setGroupFolds] = useState<ReadonlySet<string>>(new Set())
+  const [searchGroupFolds, setSearchGroupFolds] = useState<ReadonlySet<string>>(new Set())
+  const [farOpen, setFarOpen] = useState<ReadonlySet<string>>(new Set())
+  const [doneOpen, setDoneOpen] = useState<ReadonlySet<string>>(new Set())
+  useEffect(() => { if (!far) setFarOpen(current => current.size ? new Set() : current) }, [far])
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set())
   const [menu, setMenu] = useState<Menu | null>(null)
   const triggers = { projects: useRef<HTMLButtonElement>(null), status: useRef<HTMLButtonElement>(null), sort: useRef<HTMLButtonElement>(null), more: useRef<HTMLButtonElement>(null), zoom: useRef<HTMLButtonElement>(null) }
@@ -768,15 +955,34 @@ export function ProjectsWorkbench({ host, state, now: fixedNow }: {
   const chosen = useMemo(() => timeline.filter(entry => selectedProject ? entry.project.id === selectedProject : !hidden.has(entry.project.id)), [timeline, hidden, selectedProject])
   const hiddenEntries = useMemo(() => timeline.filter(entry => selectedProject ? entry.project.id !== selectedProject : hidden.has(entry.project.id)), [timeline, hidden, selectedProject])
   const effectiveHidden = useMemo(() => new Set(hiddenEntries.map(entry => entry.project.id)), [hiddenEntries])
+  const subProjects = data?.subProjects
   const shown = useMemo(() => chosen.flatMap(entry => {
     const nameMatch = entry.project.name.toLowerCase().includes(needle)
-    const tasks = viewTasks(entry.tasks, { statuses, attention, hideDone, showMinor: showMinor || !!needle, sort, query: nameMatch ? '' : needle })
+    const view = { statuses, attention, hideDone, showMinor: showMinor || !!needle, sort }
+    let tasks = viewTasks(entry.tasks, { ...view, query: nameMatch ? '' : needle })
+    // A search for a sub-project's name shows that group's tasks (and its child groups'), besides the titles that match.
+    const nodes = needle && !nameMatch && subProjects?.length ? matchingSubProjects(subProjects, entry.project.id, needle) : null
+    if (nodes?.size) {
+      const inGroup = viewTasks(entry.tasks.filter(task => task.subProjectId && nodes.has(task.subProjectId)), view)
+      const covered = new Set(flatTasks(inGroup).map(task => task.id))
+      tasks = sortTasks([...inGroup, ...tasks.filter(task => !covered.has(task.id))], sort)
+    }
     return nameMatch || tasks.length ? [{ ...entry, tasks }] : []
-  }), [chosen, statuses, attention, hideDone, showMinor, sort, needle])
+  }), [chosen, statuses, attention, hideDone, showMinor, sort, needle, subProjects])
   const stats = useMemo(() => new Map(timeline.map(entry => {
     const tasks = flatTasks(entry.tasks)
     return [entry.project.id, { pending: pending.get(entry.project.id) ?? 0, blocked: tasks.filter(task => task.status === 'blocked').length, unread: tasks.filter(task => task.unread).length }]
   })), [timeline, pending])
+  const groupable = useMemo(() => !!subProjects?.length && chosen.some(entry => hasSubProjects(subProjects, entry.project.id)), [subProjects, chosen])
+  const grouped = groupable && prefs.grouping !== false
+  const groupFolded = useCallback((key: string) => needle ? searchGroupFolds.has(key) : far ? !farOpen.has(key) : groupFolds.has(key), [needle, far, searchGroupFolds, farOpen, groupFolds])
+  const setGroupFolded = needle ? setSearchGroupFolds : far ? setFarOpen : setGroupFolds
+  // A group's fold: what the set holds is folded, except zoomed out, where it holds the opened ones.
+  const toggleGroup = useCallback((key: string) => setGroupFolded(current => toggle(current, key)), [setGroupFolded])
+  const toggleDone = useCallback((key: string) => setDoneOpen(current => toggle(current, key)), [])
+  // Finished work folds into each group's chip unless the view narrows what shows: a search, hiding it, 需處理 or any status filter.
+  const foldDone = !needle && !hideDone && !attention && !statuses.size
+  const grouping = useMemo<Grouping | null>(() => grouped && subProjects ? { list: subProjects, folded: groupFolded, doneOpen, foldDone } : null, [grouped, subProjects, groupFolded, doneOpen, foldDone])
   const minorCount = chosen.reduce((sum, entry) => sum + entry.tasks.filter(task => task.minor).length, 0)
   // The digest sums up what the chart can show: minor tasks only while they are on it.
   const summed = needle ? shown : showMinor ? chosen : chosen.map(entry => ({ ...entry, tasks: entry.tasks.filter(task => !task.minor) }))
@@ -1156,6 +1362,21 @@ export function ProjectsWorkbench({ host, state, now: fixedNow }: {
 
   const listed = shown.flatMap(entry => flatTasks(entry.tasks))
   const parents = listed.filter(task => task.children.length).map(task => task.id)
+  const allGroups = grouping ? shown.flatMap(entry => groupKeys(entry.tasks, grouping.list, entry.project.id)) : []
+  const expandAll = () => {
+    setExpanded(new Set(parents)); setFolded(new Set())
+    if (!allGroups.length) return
+    if (needle) setSearchGroupFolds(new Set())
+    else if (far) setFarOpen(new Set(allGroups))
+    else setGroupFolds(new Set())
+  }
+  const collapseAll = () => {
+    setExpanded(new Set())
+    if (!allGroups.length) return
+    if (needle) setSearchGroupFolds(new Set(allGroups))
+    else if (far) setFarOpen(new Set())
+    else setGroupFolds(new Set(allGroups))
+  }
   const foldable = shown.filter(entry => entry.tasks.length).map(entry => entry.project.id)
   const overview = foldable.length > 0 && foldable.every(id => folded.has(id))
   const zoomPct = `${Math.round(zoom * 100)}%`
@@ -1210,11 +1431,13 @@ export function ProjectsWorkbench({ host, state, now: fixedNow }: {
     <Pressable type="button" className="projects-icon-btn projects-attention" aria-pressed={attention} title="需處理：只列出輪到你、或有表單等你回答的任務" aria-label={`僅顯示需使用者處理，${waiting} 項`} onClick={() => setAttention(on => !on)}>
       <TriangleAlert size={16} aria-hidden="true"/>{waiting > 0 && <span className="projects-tool-value">{waiting}</span>}
     </Pressable>
+    {groupable && <Pressable type="button" className="projects-icon-btn" aria-pressed={grouped} title={grouped ? '取消子專案分組' : '依子專案分組'} aria-label="依子專案分組"
+      onClick={() => update(current => ({ ...current, grouping: !grouped }))}><ListTree size={16} aria-hidden="true"/></Pressable>}
     <div className="projects-tool">
       <Pressable ref={triggers.more} type="button" className="projects-icon-btn" aria-haspopup="menu" aria-expanded={menu === 'more'} title="更多" aria-label="更多" onClick={() => toggleMenu('more')}><Ellipsis size={16} aria-hidden="true"/></Pressable>
       {menu === 'more' && <ProjectPopover role="menu" label="更多" trigger={triggers.more} onClose={closeMenu}>
-        <MenuItem kind="plain" checked={false} onSelect={() => { setExpanded(new Set(parents)); setFolded(new Set()); closeMenu(true) }}>全部展開</MenuItem>
-        <MenuItem kind="plain" checked={false} onSelect={() => { setExpanded(new Set()); closeMenu(true) }}>全部收合</MenuItem>
+        <MenuItem kind="plain" checked={false} onSelect={() => { expandAll(); closeMenu(true) }}>全部展開</MenuItem>
+        <MenuItem kind="plain" checked={false} onSelect={() => { collapseAll(); closeMenu(true) }}>全部收合</MenuItem>
         <MenuItem kind="checkbox" checked={withMinor} disabled={!!needle} onSelect={() => setShowMinor(on => !on)}>顯示零碎任務（{minorCount}）</MenuItem>
         <div className="projects-menu-group" role="group" aria-label="列高">
           <MenuItem checked={density === 'comfortable'} onSelect={() => { update(current => ({ ...current, density: 'comfortable' })); closeMenu(true) }}>舒適</MenuItem>
@@ -1281,7 +1504,7 @@ export function ProjectsWorkbench({ host, state, now: fixedNow }: {
           : <Chart projects={shown} range={range} now={now} dayPx={dayPx} labelW={labelW} mode={mode} density={density} folded={folded} expanded={expanded}
             focused={focused} stats={stats} tipId={tip?.id ?? null} handlers={handlers} onToggleTask={id => setExpanded(current => toggle(current, id))} onOpenTask={setOpenTask} openTaskId={openTask}
             onOpenFull={openFull} onTaskMenu={(task, element) => { hideCard(); onTaskMenu(task, element) }}
-            cardTaskId={card?.task.id ?? null} onTaskTip={onTaskTip}
+            cardTaskId={card?.task.id ?? null} onTaskTip={onTaskTip} grouping={grouping} onToggleGroup={toggleGroup} onToggleDone={toggleDone}
             corner={<Pressable type="button" className="projects-column-toggle" aria-label={labelW > COL_MIN ? '收合專案欄' : '展開專案欄'} title={squeezed ? '時間軸太窄，專案欄先收合' : labelW > COL_MIN ? '收合專案欄' : '展開專案欄'}
               disabled={squeezed} onClick={toggleColumn}>{labelW > COL_MIN ? <ChevronsLeft size={16} aria-hidden="true"/> : <ChevronsRight size={16} aria-hidden="true"/>}</Pressable>}/>}
           {hiddenEntries.length > 0 && <HiddenTray entries={hiddenEntries} width={labelW} mode={mode} onShow={showProject} onContext={onContext} onManage={() => setMenu('projects')}/>}
