@@ -254,7 +254,7 @@ function porcelain(stdout) {
 
 const metadataVersion = s => [s.dev, s.ino, s.size, s.mtimeNs, s.ctimeNs].join(':')
 
-function metadataLine(path) {
+function metadataLine(path, { allowEmpty = false } = {}) {
   const before = lstatSync(path, { bigint: true })
   if (!regularFile(before) || before.nlink !== 1n || before.size > READ_LIMIT) throw new Error('Invalid metadata')
   const fd = openProof(path, proofFlags.O_RDONLY | proofFlags.O_NOFOLLOW | proofFlags.O_NONBLOCK)
@@ -264,7 +264,7 @@ function metadataLine(path) {
     if (metadataVersion(proofStat(fd, { bigint: true })) !== token || readProof(fd, bytes) !== bytes.length - 1 ||
         metadataVersion(proofStat(fd, { bigint: true })) !== token || metadataVersion(lstatSync(path, { bigint: true })) !== token) throw new Error('Unstable metadata')
     const value = bytes.toString('utf8', 0, bytes.length - 1).replace(/\r?\n$/, '')
-    if (!value || /[\r\n\0\ufffd]/.test(value)) throw new Error('Invalid metadata line')
+    if ((!value && !allowEmpty) || /[\r\n\0\ufffd]/.test(value)) throw new Error('Invalid metadata line')
     return { value, token }
   } finally { closeProof(fd) }
 }
@@ -339,9 +339,10 @@ function checkout(path, observations) {
     return { key, kind, admin, common, token: JSON.stringify([key, kind, admin, common, ...evidence]) }
   }
   if (realDir(lstatSync(pointer))) return observe('main-checkout', pointer, pointer, [directoryKey(pointer)])
-  const line = metadataLine(pointer)
+  // A stable empty .git file has no target. Classify it with other invalid local pointers.
+  const line = metadataLine(pointer, { allowEmpty: true })
   const match = /^gitdir: (.+)$/.exec(line.value)
-  if (!match) throw new Error('Invalid repository pointer')
+  if (!match) throw Object.assign(new Error('Invalid repository pointer'), { invalidPointer: true })
   const admin = metadataPath(path, match[1])
   const common = dirname(dirname(admin)), linkedShape = basename(dirname(admin)) === 'worktrees'
   let adminKey
@@ -631,6 +632,34 @@ async function discover(manifest, deps, cacheOnly) {
   const candidates = new Map(), main = new Set(), repos = new Set(), discoveryErrors = [], failedRoots = []
   const staleRegistrations = [], missingRepositories = []
   const unresolved = [], repositoryRoots = new Map(), mains = new Map(), boundaries = new Map()
+  const fixed = ['atelier-work', 'worktrees', 'atelier-worktrees'].map(name => join(manifest.home, name))
+  // atelier-work holds projects. Only the dedicated layouts contain direct worktree children.
+  const worktreeRoots = new Set(fixed.slice(1))
+  const excludedChildren = new Map()
+  const excludeChild = (path, reason, root) => {
+    if (!worktreeRoots.has(dirname(path)) || !realDir(lstatSync(path)) || realpathSync(path) !== path) return false
+    // An existing directory may still contain source. Veto overlapping paths
+    // and same-name peers without marking the repository inventory incomplete.
+    unresolved.push({ path, root, resolved: path, child: true })
+    excludedChildren.set(path, reason)
+    return true
+  }
+  const denied = error => ['EACCES', 'EPERM'].includes(error.code)
+  const probePointer = (path, root) => {
+    // Git, the layout and the owner manifest can all name the same child.
+    if (excludedChildren.has(path)) {
+      if (root) unresolved.push({ path, root, resolved: path })
+      return 'excluded'
+    }
+    try {
+      if (lexicalExists(join(path, '.git'))) return 'present'
+    } catch (error) {
+      if (!denied(error) || !excludeChild(path, 'unreadable-worktree', root)) throw error
+      return 'excluded'
+    }
+    if (worktreeRoots.has(dirname(path)) && lexicalExists(path) && excludeChild(path, 'not-worktree', root)) return 'excluded'
+    return 'missing'
+  }
   const declared = new Set(), aliases = new Map()
   const pairs = new Map(), caseCheckouts = new Set()
   const registrations = new Map()
@@ -681,6 +710,13 @@ async function discover(manifest, deps, cacheOnly) {
         if (kind === 'main-checkout') main.add(key)
         if (kind === 'stale-gitdir' || kind === 'missing-admin') boundaries.set(path, entry)
       } catch (error) {
+        // Only failures reading this child's own pointer are local. A
+        // conflicting back-pointer or alias can affect other registrations.
+        const local = (repo && error.invalidPointer) || (denied(error) && error.path === join(path, '.git'))
+        if (local && path === typedPath && excludeChild(path, 'unreadable-worktree', repo)) {
+          candidates.delete(key)
+          return null
+        }
         fail(path, error, true)
       }
     }
@@ -731,6 +767,10 @@ async function discover(manifest, deps, cacheOnly) {
     }
   }
   for (const repo of repos) {
+    worktreeRoots.add(join(repo, '.worktrees'))
+    worktreeRoots.add(repo + '-worktrees')
+  }
+  for (const repo of repos) {
     const entry = candidates.get(identity(repo)), meta = entry.meta
     if (!meta || meta.kind === 'stale-gitdir' || meta.kind === 'missing-admin') {
       repositoryRoots.set(entry.key, repo)
@@ -763,8 +803,12 @@ async function discover(manifest, deps, cacheOnly) {
       const listed = new Set()
       for (const record of records.slice(1)) {
         const { path } = record
-        if (!record.prunable && !record.bare && lexicalExists(path)) {
+        // A prunable registration can still point at an existing source directory.
+        const present = !record.bare && lexicalExists(path)
+        if (present && worktreeRoots.has(dirname(path)) && probePointer(path, principal.path) === 'excluded') continue
+        if (present && !record.prunable) {
           const linked = add(path, 'registered', !!record.locked, principal.path)
+          if (!linked) continue
           if (!listed.has(linked.key) && !linked.conflict && linked.meta?.kind === 'linked' &&
               matches(linked, linked.meta.common, meta.common)) {
             listed.add(linked.key)
@@ -807,9 +851,7 @@ async function discover(manifest, deps, cacheOnly) {
       }
     }
   }
-  const fixed = ['atelier-work', 'worktrees', 'atelier-worktrees'].map(name => join(manifest.home, name))
-  const roots = new Set(fixed)
-  for (const repo of repos) { roots.add(join(repo, '.worktrees')); roots.add(repo + '-worktrees') }
+  const roots = new Set([fixed[0], ...worktreeRoots])
   for (const root of roots) {
     if (!lexicalExists(root)) continue
     const resolved = realpathSync(root)
@@ -818,11 +860,11 @@ async function discover(manifest, deps, cacheOnly) {
       const path = join(root, child), stat = lstatSync(path)
       if (stat.isSymbolicLink()) { aliases.set(path, realpathSync(path)); continue }
       if (!realDir(stat)) continue
-      if (lexicalExists(join(path, '.git'))) add(path, 'root')
+      if (probePointer(path) === 'present') add(path, 'root')
       if (root === fixed[0] && main.has(identity(path))) roots.add(path)
     }
   }
-  for (const owner of manifest.owned) if (lexicalExists(join(owner.path, '.git'))) add(owner.path, 'owned')
+  for (const owner of manifest.owned) if (probePointer(owner.path) === 'present') add(owner.path, 'owned')
   const stale = new Set()
   const excluded = excludedPaths(manifest)
   for (const entry of boundaries.values()) {
@@ -953,6 +995,7 @@ async function discover(manifest, deps, cacheOnly) {
   }
   const list = [...candidates.values()].sort((a, b) => Number(a.excluded) - Number(b.excluded) || a.path.localeCompare(b.path))
   const exclusions = {}
+  for (const reason of excludedChildren.values()) increment(exclusions, reason)
   if (staleRegistrations.length) exclusions['stale-registration'] = staleRegistrations.length
   if (missingRepositories.length) exclusions['missing-repository'] = missingRepositories.length
   for (const entry of list) {
@@ -1015,6 +1058,7 @@ function bindPeers(manifest, candidates, repos, main, failedRoots, unresolved, r
     return groups.get(id)
   }
   const owners = new Map(), exclusions = excludedPaths(manifest)
+  for (const item of unresolved) if (item.child) exclusions.push(item.path)
   const homeIdentity = identity(canonical(manifest.home))
   const locations = new Map(manifest.owned.map(owner => [owner, locate(owner.path, owner.state === 'active')]))
   for (const [owner, { prefix, ancestor, resolved }] of locations) {
@@ -1145,8 +1189,7 @@ function bindPeers(manifest, candidates, repos, main, failedRoots, unresolved, r
   })
   const incompleteRepos = new Set()
   for (const { root, path, resolved } of unresolved) {
-    // A proven missing path is stale. An invalid registration still on disk
-    // leaves ownership incomplete for other checkouts of this repository.
+    // Only unresolved locations leave the repository inventory incomplete.
     if (!resolved) incompleteRepos.add(root)
     // Stale registrations can veto peers without anchoring their missing paths.
     const paths = resolved ? new Set([path, resolved]) : pathsOf(path)
