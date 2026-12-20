@@ -1264,8 +1264,12 @@ it('recovers a partially deleted cache on the next run without resetting its idl
 })
 it('keeps orphaned git metadata and malformed registration without risking source', async () => {
   const path = worktree('corrupt'); file(join(path, '.git'), 'not a git pointer'); age(path)
+  const before = snapshot(path), peer = worktree('independent')
   const report = await prune()
-  expect(deleted(report)).toEqual([]); expect(domain(report).worktrees[0].reason).toBe('walk-failed')
+  expect(report.incomplete).toBe(false)
+  expect(report.scan.exclusions['unreadable-worktree']).toBe(1)
+  expect(deleted(report)).toEqual([join(peer, 'node_modules')])
+  expect(snapshot(path)).toEqual(before)
 })
 
 it.each(['atelier', 'Atelier'])('always protects the fixed %s stable checkout root when the configured source is a task checkout', async spelling => {
@@ -3429,6 +3433,56 @@ it.each(['cache-only', 'refresh', 'slot', 'preparation'])(
     expect(report.scan.blockers).toEqual(failed ? { 'pressure-inspection': 1 } : { 'boundary-changed': 1 })
     expect(domain(report).kept).toContainEqual({ name: retained, reason: failed ? 'inspection-failed' : 'boundary-changed' })
   })
+
+it.each(['plain', 'prunable', 'unreadable', 'unreadable registered', 'unreadable pointer', 'same name', 'nested checkout'])(
+  'cleans independent idle peers in .worktrees (%s)', async kind => {
+    const { realRepo, path, targets } = mergedTree('early')
+    const normal = mergedTree('ordinary', 30).path
+    const caches = [...targets, join(normal, '.next')].sort()
+    const sibling = join(dirname(path), 'draft')
+    let registration
+    if (['prunable', 'unreadable registered', 'unreadable pointer'].includes(kind)) {
+      sh(realRepo, 'worktree', 'add', '-q', '--detach', sibling)
+      registration = join(adminOf(sibling), 'gitdir')
+      if (kind === 'prunable') unlinkSync(join(sibling, '.git'))
+      owners.owned.push({ ...owners.owned[1], path: sibling })
+    }
+    let peer
+    if (kind === 'same name' || kind === 'nested checkout') {
+      peer = kind === 'same name' ? join(realRepo + '-worktrees', 'draft') : join(sibling, 'nested')
+      sh(realRepo, 'worktree', 'add', '-qb', 'peer', peer)
+      file(join(peer, 'node_modules/keep'))
+      owners.owned.push({ ...owners.owned[1], path: peer })
+      idle(peer, adminOf(peer))
+    }
+    file(join(sibling, 'src/draft.ts'), 'uncommitted')
+    const before = snapshot(sibling)
+    const unreadable = kind.startsWith('unreadable')
+    const denied = kind === 'unreadable pointer' ? join(sibling, '.git') : sibling
+    if (unreadable) chmodSync(denied, 0)
+    try {
+      const preview = await pressureRun(true)
+      expect(domain(preview).planned.sort()).toEqual(caches)
+      expect(caches.every(existsSync)).toBe(true)
+      const report = await pressureRun()
+      expect(report.incomplete).toBe(false)
+      expect(report.scan.blockers).toEqual({})
+      expect(report.scan.exclusions[unreadable ? 'unreadable-worktree' : 'not-worktree']).toBe(1)
+      expect(domain(report).discoveryErrors).toEqual([])
+      expect(domain(report).pressure.deleted).toBe(1)
+      expect(deleted(report)).toEqual(caches)
+      expect(caches.some(existsSync)).toBe(false)
+      expect(report.freedBytes).toBeGreaterThan(0)
+      if (kind === 'prunable') {
+        const rerun = await pressureRun()
+        expect(rerun).toMatchObject({ incomplete: false, freedBytes: 0, scan: { exclusions: { 'not-worktree': 1 } } })
+        expect(domain(rerun).pressure.reason).toBe('no-candidates')
+      }
+    } finally { if (unreadable) chmodSync(denied, denied === sibling ? 0o755 : 0o644) }
+    expect(snapshot(sibling)).toEqual(before)
+    if (peer) expect(existsSync(join(peer, 'node_modules/keep'))).toBe(true)
+    if (registration) expect(readFileSync(registration, 'utf8').trim()).toBe(join(sibling, '.git'))
+  }, 30000)
 
 it('isolates five undeclared mains and a stale external checkout without losing pressure cleanup', async () => {
   const [early, normal] = rankedTrees(2)

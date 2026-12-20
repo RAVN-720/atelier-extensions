@@ -1,5 +1,9 @@
 # Atelier 工作目錄快取回收
 
+## 1.13.3 Worktree discovery
+
+A directory under a worktree root can still hold source after its `.git` file disappears. Discovery keeps the directory and any Git registration, including one marked prunable. It also protects overlapping checkouts and same-name peers in the project. Independent checkouts remain eligible for ordinary and pressure cleanup. An unknown registration target or an unverified alias still blocks the scan.
+
 ## 1.13.2 Pressure target follows the cleanup start line
 
 Pressure cleanup now frees toward the host's cleanup start line instead of the yellow disk warning. The target is the `targetFreeBytes` the host passes to `run()` (sent to the child as `--target-free-bytes`); without it the extension uses `max(45 GiB, 25% of capacity)`, the same start line as `atelier-disk-cleanup` 1.4. Reports record it as `thresholdBytes`. Whole-checkout removal under pressure still requires at most 10% free.
@@ -270,7 +274,7 @@ Match the UTC `at` value in the latest report with a `worktree-caches` history e
 
 | Field | Unit and meaning |
 | --- | --- |
-| `scan.exclusions` | Distinct checkout identities kept in the first inventory. Each appears once under `stale-gitdir`, `main-checkout` or `protected-group`, in that order of precedence. |
+| `scan.exclusions` | The first inventory counts each excluded child once. `not-worktree` means a directory has no `.git` entry. `unreadable-worktree` means access was denied or a registered checkout has an invalid pointer. Other counts include protected checkout identities. Each appears once under `stale-gitdir`, `main-checkout` or `protected-group`, in that order of precedence. |
 | `scan.blockers` | Failure events by phase. For example, `discovery` means an incomplete inventory and `source-walk` means a failed source inspection. Any blocker prevents a new success marker. |
 | `scan.queued` | Root caches and compiler directories queued before batching. |
 | `pressure.considered`, `planned`, `deleted` | Caches and compiler directories inspected, eligible and fully removed. Preview records eligible targets without deleting them. |
