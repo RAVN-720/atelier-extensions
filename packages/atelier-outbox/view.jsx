@@ -1,506 +1,732 @@
+// 訊息匣: every outgoing message by conversation thread, this package's proposals and core task-outbox drafts alike.
 import { useState, useEffect, useLayoutEffect, useRef } from 'react'
 import { createRoot } from 'react-dom/client'
-import { Bot, CalendarClock, ChevronDown, ChevronRight, Code2, FileText, FolderKanban, ListTodo, MessageSquare, Paperclip, Plus, Search, Send, Settings2, X } from 'lucide-react'
+import { ArrowDownUp, Bot, CalendarClock, Check, ChevronDown, Clock, ExternalLink, FileText, Github, ListTodo, MessageSquare, MessageSquareReply,
+  Paperclip, Presentation, Rows3, Search, Send, Settings2, Slack, SlidersHorizontal, Undo2, X } from 'lucide-react'
 import { Button, Checkbox, Input, MultilineInput, Pressable } from '../../view-ui/Controls'
 import { LoadingSkeleton } from '../../view-ui/LoadingSkeleton'
+import { Popover } from '../../view-ui/Overlay'
+import { SelectField } from '../../view-ui/SelectField'
 import replies from './acknowledgments.cjs'
+import threadsModule from './threads.cjs'
 import './view.css'
 
+const { names, fromOutbox, fromCore, groupThreads, orders, groupRows } = threadsModule
 const bridge = globalThis.atelierView
 const call = (method, args = {}) => bridge.call('atelier-outbox.' + method, args)
-const tabs = { pending: '需要我處理', scheduled: '已排程', sending: '傳送中', attention: '需處理', sent: '已完成', superseded:'已失效', dismissed:'已略過' }
-const categories = {notify:'只通知指定任務', availability:'行程與出勤', received:'確認收到', thanks:'回應致謝', other:'其他'}
-const modeLabel = r => r.automatic?'自動核准':!r.eligible?'需本人核准':categories[r.category]
-const modes = { project: '依專案', task: '依任務', none: '不分組' }
+const tabs = { pending: '需要我處理', scheduled: '已排程', sent: '已完成', sending: '傳送中', attention: '需處理', superseded: '已失效', dismissed: '已略過' }
+const mainTabs = ['pending', 'scheduled', 'sent']
+const groupings = { project: '專案', task: '任務', source: '來源', none: '不分組' }
+const orderings = { activity: '最新活動', send: '送出時間', waiting: '等最久' }
+const categories = { notify: '只通知指定任務', availability: '行程與出勤', received: '確認收到', thanks: '回應致謝', other: '其他' }
 const failure = error => error?.message || '目前無法完成操作，請再試一次。'
 const stamp = row => ({ id: row.id, revision: row.revision })
-const matches = (a,b) => a.id === b.id && a.revision === b.revision
-const route = r => r.workspace ? '原工作區帳號送出' : r.mode === 'agent' ? 'Agent 代送' : '直接送出'
-const canChange = r => r.state === 'pending'
+const matches = (a, b) => a.id === b.id && a.revision === b.revision
+const LEAVE_MS = 220, MENU_MS = 160
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
+
 const local = (at, timeZone) => {
-  const fields = new Intl.DateTimeFormat('en-CA', { timeZone, year:'numeric', month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', hourCycle:'h23' }).formatToParts(at)
-  const p = Object.fromEntries(fields.map(({type,value}) => [type,value]))
+  const fields = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(at)
+  const p = Object.fromEntries(fields.map(({ type, value }) => [type, value]))
   return p.year + '-' + p.month + '-' + p.day + 'T' + p.hour + ':' + p.minute
 }
-function tomorrow(zone) {
-  const day = Date.parse(local(Date.now(), zone).slice(0,10) + 'T00:00Z')
-  return new Date(day + 86400000).toISOString().slice(0,10) + 'T10:00'
-}
 // Round-trip a wall clock through the project host's zone, rejecting DST gaps.
-function instant(value,zone) {
+function instant(value, zone) {
   const wall = Date.parse(value + 'Z')
   if (!Number.isFinite(wall)) return null
   let t = wall
-  for (let i=0; i<3; i++) t += wall - Date.parse(local(t,zone)+'Z')
-  return local(t,zone) === value ? t : null
+  for (let i = 0; i < 3; i++) t += wall - Date.parse(local(t, zone) + 'Z')
+  return local(t, zone) === value ? t : null
 }
-function SelectMany({rows, picked, toggle, name}) {
-  const count = rows.filter(r => picked.has(r.id)).length
-  return <Checkbox ref={el=>{if(el) el.indeterminate = count>0 && count<rows.length}} aria-label={name}
-    disabled={!rows.length} checked={count>0 && count===rows.length} onChange={()=>toggle(rows)}/>
+const dayAfter = (zone, n) => new Date(Date.parse(local(Date.now(), zone).slice(0, 10) + 'T00:00Z') + n * 86400000).toISOString().slice(0, 10)
+const weekday = day => new Intl.DateTimeFormat('zh-TW', { timeZone: 'UTC', weekday: 'short' }).format(Date.parse(day + 'T12:00Z'))
+function presets(zone) {
+  const options = [[dayAfter(zone, 1), '09:00', '明天 09:00'], [dayAfter(zone, 1), '13:30', '明天 13:30'], [dayAfter(zone, 2), '09:00', weekday(dayAfter(zone, 2)) + ' 09:00']]
+  return options.map(([day, time, label]) => ({ label, at: instant(day + 'T' + time, zone) })).filter(o => o.at && o.at > Date.now() + 60000)
 }
-function Queue({rows, cur, onSelect, mode, picked, toggle, selectable, zone, scope}) {
+const formatters = new Map()
+function hm(t, zone) {
+  if (!formatters.has(zone)) formatters.set(zone, new Intl.DateTimeFormat('zh-TW', { timeZone: zone, month: 'numeric', day: 'numeric', weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }))
+  return formatters.get(zone).format(t)
+}
+const ago = t => { const m = Math.round((Date.now() - t) / 60000); return m < 1 ? '剛剛' : m < 60 ? m + ' 分鐘前' : m < 1440 ? Math.round(m / 60) + ' 小時前' : Math.round(m / 1440) + ' 天前' }
+
+function AsanaMark(props) {
+  return <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" {...props}>
+    <circle cx="12" cy="7" r="4.2"/><circle cx="6" cy="16" r="4.2"/><circle cx="18" cy="16" r="4.2"/></svg>
+}
+const marks = { slack: Slack, github: Github, asana: AsanaMark, slides: Presentation, other: MessageSquare }
+const sourceName = (source, service) => names[source] || service || '其他'
+function SourceMark({ source, name, size = 'md' }) {
+  const Icon = marks[source] || MessageSquare
+  return <span className="source-mark" data-source={source} data-size={size} title={name} aria-label={name} role="img"><Icon/></span>
+}
+
+// Keeps a closing surface mounted until its exit animation ends; it stops taking input at once.
+function useExit(open, ms = MENU_MS) {
+  const [mounted, setMounted] = useState(open)
+  useEffect(() => {
+    if (open) { setMounted(true); return }
+    const timer = setTimeout(() => setMounted(false), ms)
+    return () => clearTimeout(timer)
+  }, [open, ms])
+  return { mounted: open || mounted, state: open ? 'open' : 'closing' }
+}
+function useMenu() {
+  const [open, setOpen] = useState(false), trigger = useRef(null)
+  const { mounted, state } = useExit(open)
+  const close = refocus => { setOpen(false); if (refocus) trigger.current?.focus() }
+  return { open, setOpen, trigger, mounted, state, close }
+}
+
+function SlidingTabs({ tab, counts, onChange }) {
+  const box = useRef(null), [bar, setBar] = useState(null)
+  const shown = Object.keys(tabs).filter(key => mainTabs.includes(key) || counts[key] || tab === key)
+  useLayoutEffect(() => {
+    const el = box.current?.querySelector('[aria-selected=true]')
+    if (el) setBar({ left: el.offsetLeft, width: el.offsetWidth })
+  }, [tab, shown.join()])
+  return <div className="line inbox-tabs" role="tablist" ref={box}>
+    {shown.map(key => <Pressable key={key} role="tab" aria-selected={tab === key} onClick={() => onChange(key)}>{tabs[key]}<small>{counts[key] || 0}</small></Pressable>)}
+    {bar && <span className="tab-bar" aria-hidden="true" style={{ transform: `translateX(${bar.left}px)`, width: bar.width }}/>}
+  </div>
+}
+
+function DisplayMenu({ grouping, setGrouping, ordering, setOrdering }) {
+  const menu = useMenu()
+  return <div className="anchor">
+    <Button ref={menu.trigger} className="display-trigger" aria-expanded={menu.open} aria-haspopup="dialog" onClick={() => menu.setOpen(!menu.open)}>
+      <SlidersHorizontal/>顯示</Button>
+    {menu.mounted && <Popover label="顯示設定" trigger={menu.trigger} align="end" className="pop display-menu" data-state={menu.state} onClose={menu.close}>
+      <div className="line setting"><span><Rows3/>分組</span>
+        <SelectField aria-label="分組" size="sm" value={grouping} onChange={setGrouping} options={Object.entries(groupings).map(([value, label]) => ({ value, label }))}/></div>
+      <div className="line setting"><span><ArrowDownUp/>排序</span>
+        <SelectField aria-label="排序" size="sm" value={ordering} onChange={setOrdering} options={Object.entries(orderings).map(([value, label]) => ({ value, label }))}/></div>
+    </Popover>}
+  </div>
+}
+
+function ThreadRow({ t, zone, current, onSelect, picked, toggle, selectable, leaving }) {
+  const scheduled = t.drafts.find(d => d.state === 'scheduled' && d.sendAt)
+  const context = [...t.drafts].reverse().find(d => d.context)
+  const lead = [...t.drafts].reverse().find(d => d.state === t.state) || t.drafts[t.drafts.length - 1]
+  const speaker = context?.recipient && context.recipient !== t.place ? context.recipient + '：' : ''
+  const snippet = context ? speaker + context.context : '新訊息：' + (lead.body || lead.actions?.[0]?.title || '')
+  const soon = scheduled && scheduled.sendAt - Date.now() < 6 * 86400000
+  return <div className="row-wrap" data-leaving={leaving || undefined}><div className="line row thread-row" data-current={current}>
+    {selectable && <Checkbox checked={picked} onChange={() => toggle([t])} aria-label={'選取 ' + t.title}/>}
+    <Pressable aria-current={current} onClick={() => onSelect(t.id)}>
+      <SourceMark source={t.source} name={sourceName(t.source, t.service)}/>
+      <span className="identity">
+        <span className="line"><strong>{t.title}</strong></span>
+        {t.place && <small>{t.place}</small>}
+        <small className="snippet">{snippet}</small>
+      </span>
+      <span className="row-meta">
+        {scheduled && !t.pending ? <small className="line"><CalendarClock/>{soon ? hm(scheduled.sendAt, zone).replace(/^\d+\/\d+（(.+?)）\s*/, '$1 ') : hm(scheduled.sendAt, zone)}</small>
+          : <small>{ago(t.latest)}</small>}
+        {t.pending > 0 && <em className="count" aria-label={t.pending + ' 則草稿'}>{t.pending}</em>}
+      </span>
+    </Pressable>
+  </div></div>
+}
+
+function Queue({ rows, grouping, current, leaving, picked, ...rest }) {
   const [folded, fold] = useState(new Set())
-  const groups = new Map()
-  for(const r of rows) {
-    const id = mode==='none' ? '' : JSON.stringify([scope,r.projectId,mode==='task'?r.taskId:null])
-    if(!groups.has(id)) groups.set(id,[])
-    groups.get(id).push(r)
-  }
-  return <div className="queue">{Array.from(groups,([id,items])=>{
-    const first = items[0], name = mode==='project' ? first.project : first.task
-    const count = items.filter(r=>picked.has(r.id)).length
-    return <section key={id}>{id && <div className="group-title line">
-      {selectable && <SelectMany rows={items} picked={picked} toggle={toggle} name={'勾選整組 '+name}/>}
-      <Pressable aria-expanded={!folded.has(id)} onClick={()=>{
-        const next = new Set(folded)
-        folded.has(id) ? next.delete(id) : next.add(id)
-        fold(next)
-      }}>
-        {folded.has(id)?<ChevronRight/>:<ChevronDown/>}<strong>{name}</strong>
-        {mode==='task' && <small>{first.project}</small>}
-        <small className="end">{count?'已選 '+count+' ／ ':''}{items.length} 則</small>
-      </Pressable>
-    </div>}
-    {!folded.has(id) && items.map(r=><div key={r.id} className="line row" data-current={r.id===cur}>
-      {selectable && <Checkbox checked={picked.has(r.id)} onChange={()=>toggle([r])} aria-label={'選取 '+r.title}/>}
-      <Pressable aria-current={r.id===cur} onClick={()=>onSelect(r.id)}>
-        <i>{r.mode==='agent'?<Code2/>:<MessageSquare/>}</i>
-        <span className="identity"><strong>{r.title}</strong>{r.workspace && <small className="domain">{r.workspace}</small>}<span className="line"><small>{r.service} · {r.recipient}</small>
-          {(r.workspace || r.mode==='agent') && <small className="line agent"><Bot/>{r.workspace?modeLabel(r):'Agent 代送'}</small>}</span></span>
-        {r.state==='scheduled' && r.sendAt ? <small>{local(r.sendAt,zone).slice(5).replace('T',' ')}</small>
-          : r.attachments.length>0 && <small className="line"><Paperclip/>{r.attachments.length}</small>}
-      </Pressable>
-    </div>)}</section>
+  return <div className="queue">{groupRows(rows, grouping).map(([key, items]) => {
+    const name = grouping === 'source' ? sourceName(key, items[0].service) : grouping === 'task' ? items[0].task : key
+    return <section key={key}>
+      {key && <div className="group-title line">
+        <Pressable aria-expanded={!folded.has(key)} onClick={() => { const next = new Set(folded); next.has(key) ? next.delete(key) : next.add(key); fold(next) }}>
+          <ChevronDown className="fold"/>
+          {grouping === 'source' && <SourceMark source={key} name={name} size="sm"/>}<strong>{name}</strong>
+          {grouping === 'task' && <small>{items[0].project}</small>}
+          <small className="end">{items.length} 串</small>
+        </Pressable>
+      </div>}
+      <div className="group-body" data-folded={folded.has(key) || undefined}><div>
+        {items.map(t => <ThreadRow key={t.id} t={t} current={t.id === current} leaving={leaving.has(t.id)} picked={picked.has(t.id)} {...rest}/>)}
+      </div></div>
+    </section>
   })}</div>
 }
+
 const photo = type => /^image\/(png|jpeg|gif|webp|avif)$/i.test(type)
-function FilePreview({file, item, show}) {
+function FilePreview({ file, item, show }) {
   const [src, setSrc] = useState(null)
   const [error, setError] = useState(false)
   const [attempt, retry] = useState(0)
-  useEffect(()=>{
-    if(!photo(file.mimeType)) return
+  useEffect(() => {
+    if (!photo(file.mimeType)) return
     let disposed = false
-    const source = file.dataBase64 ? Promise.resolve(file) : call('file',{id:item.id,fileId:file.id})
-    source.then(f=>{
-      if(disposed)return
-      if(!photo(f.mimeType) || !f.dataBase64) throw Error()
-      setSrc('data:'+f.mimeType+';base64,'+f.dataBase64)
-    }).catch(()=>{ if(!disposed)setError(true) })
-    return ()=>{disposed=true}
-  },[item.id,file.id,file.dataBase64,file.mimeType,attempt])
-  return <Pressable className="file" title={file.name} onClick={()=>{
-    if(error){ setError(false);setSrc(null);retry(n=>n+1) }
-    else show({src,name:file.name,size:file.size})
-  }}>{src && !error ? <img alt="" src={src} onError={()=>setError(true)}/>:<FileText/>}
-    <span>{error?'重試預覽':file.name}</span></Pressable>
+    const source = file.dataBase64 ? Promise.resolve(file) : call('file', { id: item.id, fileId: file.id })
+    source.then(f => {
+      if (disposed) return
+      if (!photo(f.mimeType) || !f.dataBase64) throw Error()
+      setSrc('data:' + f.mimeType + ';base64,' + f.dataBase64)
+    }).catch(() => { if (!disposed) setError(true) })
+    return () => { disposed = true }
+  }, [item.id, file.id, file.dataBase64, file.mimeType, attempt])
+  return <Pressable className="file" title={file.name} onClick={() => {
+    if (error) { setError(false); setSrc(null); retry(n => n + 1) }
+    else show({ src, name: file.name, size: file.size })
+  }}>{src && !error ? <img alt="" src={src} onError={() => setError(true)}/> : <FileText/>}
+    <span>{error ? '重試預覽' : file.name}</span></Pressable>
 }
 function encode(file) {
-  return new Promise((resolve,reject)=>{
+  return new Promise((resolve, reject) => {
     const reader = new FileReader()
-    reader.onload=()=>resolve({name:file.name,size:file.size,mimeType:file.type||'application/octet-stream',dataBase64:reader.result.split(',')[1]})
-    reader.onerror=()=>reject(Error('無法讀取附件。'))
+    reader.onload = () => resolve({ name: file.name, size: file.size, mimeType: file.type || 'application/octet-stream', dataBase64: reader.result.split(',')[1] })
+    reader.onerror = () => reject(Error('無法讀取附件。'))
     reader.readAsDataURL(file)
   })
 }
-function Modal({children, close, label}) {
-  const ref=useRef(null)
-  useEffect(()=>{ ref.current.showModal() },[])
-  return <dialog ref={ref} aria-label={label} onCancel={event=>{event.preventDefault();close()}}>
+function Modal({ children, close, label }) {
+  const ref = useRef(null)
+  useEffect(() => { ref.current.showModal() }, [])
+  return <dialog ref={ref} aria-label={label} onCancel={event => { event.preventDefault(); close() }}>
     <header className="line"><h2>{label}</h2><Button className="end" variant="icon" onClick={close} aria-label="關閉"><X/></Button></header>
     {children}
   </dialog>
 }
-function Detail({item:r,read,dirty,rule,settings,cancelAuto,zone,update,save,issue,revert,locked,uploading}) {
-  const input=useRef(null), box=useRef(null)
-  const [preview,show]=useState(null)
-  const [adding,setAdding]=useState(false)
-  const [notice,warn]=useState('')
-  const editable = canChange(r)
-  const [feedback,comment]=useState(''), [revising,wait]=useState(false)
-  async function dismiss(){
-    wait(true);warn('')
-    try{await call('dismiss',stamp(r))}
-    catch(e){warn(failure(e))}
-    finally{wait(false);read()}
-  }
-  async function revise(){
-    wait(true);warn('')
-    try{await call('feedback',{...stamp(r),feedback});comment('')}
-    catch(e){warn(failure(e))}
-    finally{wait(false);read()}
-  }
-  useLayoutEffect(()=>{
-    if(!box.current)return
-    const el=box.current
-    const grow=()=>{ el.style.height='auto'; el.style.height=(el.scrollHeight+2)+'px' }
-    grow()
-    window.addEventListener('resize',grow)
-    return ()=>window.removeEventListener('resize',grow)
-  },[r.body,editable])
-  async function add(files){
-    if(!files.length)return
-    uploading(n=>n+1);setAdding(true);warn('')
-    try {
-      if(files.length+r.attachments.length>8 || [...files,...r.attachments].reduce((sum,f)=>sum+f.size,0)>3*1024*1024) throw Error('每則訊息最多 8 個附件，合計上限 3 MB。')
-      const additions=await Promise.all(files.map(encode))
-      update(r, current=>({attachments:[...current.attachments,...additions]}),true)
-    } catch(e){warn(failure(e))} finally{uploading(n=>n-1);setAdding(false)}
-  }
-  const [expanded,expand]=useState(false)
-  return <article className="panel">
-    <header className="line">
-      <div><small>{r.project}  ›  {r.task}</small><h2>{r.title}</h2><small>{r.service}　·　{r.recipient}</small></div>
-      {r.target && <Button className="end" aria-expanded={expanded} onClick={()=>expand(!expanded)}>原討論串 <ChevronDown/></Button>}
-    </header>
-    {expanded && <Input className="reference" readOnly value={r.target} aria-label="原討論串" onFocus={e=>e.target.select()}/>}
-    {(r.workspace||r.learningScope) && <div className="line dm-state" data-part="dm-category">
-      <strong className="domain">{r.learningScope||r.workspace}</strong><span>{categories[r.category]}</span>
-      {r.automatic ? <span>自動核准</span> :
-        !r.eligible || r.issue ? <small>需本人核准</small> :
-        rule?.enabled && <small>連續直接核准 {rule.streaks[r.category]}/3</small>}
-      {r.automatic && r.state==='scheduled' && <Button onClick={()=>cancelAuto(r)}>取消自動送出</Button>}
-      <Button className="end" onClick={settings}>核准規則</Button>
-    </div>}
-    {r.context && <blockquote><strong>{r.recipient}</strong>　{r.context}</blockquote>}
-    {r.reason && <p className="warning">{r.reason}</p>}
-    {r.receipt && <label>發送紀錄<Input className="reference" value={r.receipt} readOnly onFocus={e=>e.target.select()}/></label>}
-    <div className="letter">
-      <div className="line"><h3>✦ {editable?'回覆草稿':tabs[r.state]}</h3>
-        <small className="end">{r.state==='scheduled' && r.sendAt ? local(r.sendAt,zone).replace('T',' ')+' · '+zone : route(r)}</small>
-      </div>
-      {editable ? <MultilineInput ref={box} aria-label="回覆草稿" placeholder="輸入回覆" value={r.body} readOnly={locked}
-        onChange={e=>{const body=e.target.value;update(r,()=>({body}))}} onBlur={()=>save(r.id)}/> : <p>{r.body}</p>}
-      {issue && <div className="line warning" role="alert">{issue}<Button onClick={()=>save(r.id)}>重試</Button><Button onClick={()=>revert(r.id)}>捨棄修改</Button></div>}
-    </div>
-    {r.actions?.map((a,i)=><section key={i} className="letter" data-part="follow-up">
-      <div className="line"><h3>{i+1}. {a.title}</h3>
-        {editable&&<Button className="end" disabled={locked}
-          onClick={()=>update(r,v=>({actions:v.actions.filter((_,j)=>i!==j)}),true)}>移除操作</Button>}</div>
-      {editable&&a.kind!=='task.notify'?<MultilineInput aria-label={a.title} readOnly={locked} value={a.body}
-        onChange={e=>{const body=e.target.value;update(r,v=>({actions:v.actions.map((x,j)=>i===j?{...x,body}:x)}))}}
-        onBlur={()=>save(r.id)}/>:<p>{a.body}</p>}
-    </section>)}
-    {editable&&<section data-part="feedback" className="line">
-      <Input aria-label="修改意見" placeholder="給 Agent 的修改意見" value={feedback} onChange={e=>comment(e.target.value)}/>
-      <Button disabled={dirty||locked||revising} onClick={dismiss}>略過整組</Button>
-      <Button disabled={dirty||locked||revising||!feedback.trim()} onClick={revise}>請 Agent 修改</Button>
-    </section>}
-    {notice && <p role="alert">{notice}</p>}
-    {(r.mode==="agent"||r.attachments.length>0)&&<section className="attachments">
-      <h3>✦ 附件 {r.attachments.length}</h3>
-      <div className="files">{r.attachments.map((file,i)=><div className="line asset" key={file.id||i+file.name}>
-        <FilePreview file={file} item={r} show={show}/>
-        {editable && <Button variant="icon" title="移除附件" aria-label={'移除附件 '+file.name} disabled={locked||adding}
-          onClick={()=>update(r,()=>({attachments:r.attachments.filter(f=>f!==file)}),true)}><X/></Button>}
-      </div>)}
-      {editable && r.mode==="agent" && <><input type="file" hidden multiple ref={input} onChange={e=>{add(Array.from(e.target.files)); e.target.value=''}}/>
-        <Button className="add" disabled={locked||adding} onClick={()=>input.current.click()}><Plus/>新增附件</Button></>}
-      </div>
 
-    </section>}
-    {preview && <Modal label={preview.name} close={()=>show(null)}>{preview.src ? <img className="large" src={preview.src} alt={preview.name}/> : <p>{preview.size.toLocaleString()} bytes</p>}</Modal>}
+/** Send times: now, the agent's proposal, presets and a custom time, all in the project host's zone. */
+function TimeMenu({ menu, zone, proposal, selected, onPick, title = '送出時間', now = true }) {
+  const [custom, setCustom] = useState(false)
+  const [time, setTime] = useState(dayAfter(zone, 1) + 'T10:00')
+  const at = instant(time, zone)
+  const invalid = !at || at <= Date.now() + 60000
+  const options = presets(zone)
+  const listed = proposal && !options.some(o => o.at === proposal) ? [{ label: 'Agent 建議', at: proposal }, ...options] : options
+  const pick = when => { menu.close(false); onPick(when) }
+  return <Popover role="menu" label={title} trigger={menu.trigger} align="end" className="pop send-menu" data-state={menu.state} onClose={menu.close}>
+    <small className="menu-title">{title}</small>
+    {now && <Pressable role="menuitemradio" aria-checked={selected === null} onClick={() => pick(null)}><Send/>立即送出</Pressable>}
+    {listed.map(o => <Pressable key={o.at} role="menuitemradio" aria-checked={selected === o.at} onClick={() => pick(o.at)}>
+      <CalendarClock/>{o.label}<small className="end">{hm(o.at, zone)}</small></Pressable>)}
+    <Pressable role="menuitem" aria-expanded={custom} onClick={() => setCustom(!custom)}><Clock/>自訂時間</Pressable>
+    <div className="reveal" data-open={custom || undefined}><div><div className="line custom-time">
+      <Input type="datetime-local" aria-label="自訂送出時間" value={time} onChange={e => setTime(e.target.value)} tabIndex={custom ? 0 : -1}/>
+      <Button variant="primary" disabled={invalid} tabIndex={custom ? 0 : -1} onClick={() => pick(at)}>排程</Button>
+    </div><small className="zone">{zone}</small></div></div>
+  </Popover>
+}
+
+// Slack-style: the main half approves as proposed, the arrow changes when.
+function SendButton({ d, zone, busy, send }) {
+  const menu = useMenu()
+  const label = d.actions?.length ? '核准並執行' : '核准並送出'
+  return <div className="anchor split-send" data-open={menu.open || undefined}>
+    <Button variant="primary" disabled={busy} onClick={() => send(d.proposedAt)}>
+      {d.proposedAt ? <CalendarClock/> : <Send/>}{d.proposedAt ? '核准，' + hm(d.proposedAt, zone) + ' 送出' : label}</Button>
+    <Button variant="primary" ref={menu.trigger} className="split-arrow" disabled={busy} aria-label="修改送出時間" aria-haspopup="menu" aria-expanded={menu.open}
+      onClick={() => menu.setOpen(!menu.open)}><ChevronDown/></Button>
+    {menu.mounted && <TimeMenu menu={menu} zone={zone} proposal={d.proposedAt} selected={d.proposedAt} onPick={send}/>}
+  </div>
+}
+
+function RescheduleButton({ d, zone, busy, move }) {
+  const menu = useMenu()
+  return <div className="anchor reschedule" data-open={menu.open || undefined}>
+    <Button ref={menu.trigger} disabled={busy} aria-haspopup="menu" aria-expanded={menu.open} onClick={() => menu.setOpen(!menu.open)}>
+      <CalendarClock/>變更時間<ChevronDown className="chevron"/></Button>
+    {menu.mounted && <TimeMenu menu={menu} zone={zone} title="變更送出時間" selected={d.sendAt} now={d.origin === 'outbox'} onPick={move}/>}
+  </div>
+}
+
+function DmState({ d, rule, settings }) {
+  const r = d.item
+  if (!r.workspace && !r.learningScope) return null
+  return <div className="line dm-state" data-part="dm-category">
+    <strong className="domain">{r.learningScope || r.workspace}</strong><span>{categories[r.category]}</span>
+    {r.automatic ? <span>自動核准</span> : !r.eligible || r.issue ? <small>需本人核准</small> : rule?.enabled && <small>連續直接核准 {rule.streaks[r.category]}/3</small>}
+    <Button className="end" onClick={settings}>核准規則</Button>
+  </div>
+}
+
+function Draft({ d, zone, rule, settings, act, busy, update, save, revert, uploading, setBody, openTask }) {
+  const input = useRef(null), box = useRef(null)
+  const [preview, show] = useState(null)
+  const [adding, setAdding] = useState(false)
+  const [feedback, setFeedback] = useState('')
+  const [asking, setAsking] = useState(false)
+  const outbox = d.origin === 'outbox', r = d.item
+  const editable = d.editable
+  useLayoutEffect(() => {
+    if (!box.current) return
+    const el = box.current
+    const grow = () => { el.style.height = 'auto'; el.style.height = (el.scrollHeight + 2) + 'px' }
+    grow()
+    window.addEventListener('resize', grow)
+    return () => window.removeEventListener('resize', grow)
+  }, [d.body, editable])
+  async function add(files) {
+    if (!files.length) return
+    uploading(n => n + 1); setAdding(true)
+    try {
+      if (files.length + r.attachments.length > 8 || [...files, ...r.attachments].reduce((sum, f) => sum + f.size, 0) > 3 * 1024 * 1024) throw Error('每則訊息最多 8 個附件，合計上限 3 MB。')
+      const additions = await Promise.all(files.map(encode))
+      update(r, current => ({ attachments: [...current.attachments, ...additions] }), true)
+    } catch (e) { act.notice(failure(e)) } finally { uploading(n => n - 1); setAdding(false) }
+  }
+  if (d.state === 'sent') return <div className="msg mine" data-state="sent">
+    <span className="avatar" aria-hidden="true">我</span>
+    <div><div className="line"><strong>我</strong>{d.sentAt && <small>{hm(d.sentAt, zone)}</small>}
+      <small className="sent"><Check/>已送出並核對</small>
+      {/^https:\/\//.test(d.receipt) && <a className="receipt" href={d.receipt}><ExternalLink/></a>}</div>
+      <p>{d.body || d.actions?.map(a => a.title).join('、')}</p></div>
+  </div>
+  const scheduled = d.state === 'scheduled', pending = d.state === 'pending'
+  return <section className="draft" data-state={d.state}>
+    <div className="line draft-head">
+      <h3>✦ {pending ? '回覆草稿' : tabs[d.state]}</h3>
+      <Pressable className="task-pill" title={'開啟任務：' + d.task} onClick={() => openTask(d.taskId)}><ListTodo/><span>{d.task}</span></Pressable>
+      {outbox && r.mode === 'agent' && !r.workspace && <small className="line agent"><Bot/>Agent 代送</small>}
+      {scheduled && d.sendAt && <small className="end line"><CalendarClock/>{hm(d.sendAt, zone)}</small>}
+    </div>
+    {outbox && <DmState d={d} rule={rule} settings={settings}/>}
+    {d.reason && !pending && <p className="warning">{d.reason}</p>}
+    {editable ? <MultilineInput ref={box} className="body" aria-label="回覆草稿" placeholder="輸入回覆" value={d.body} readOnly={busy}
+      onChange={e => setBody(d, e.target.value)} onBlur={() => outbox && save(r.id)}/>
+      : d.body && <p className="body">{d.body}</p>}
+    {r.issue && <div className="line warning" role="alert">{r.issue}<Button onClick={() => save(r.id)}>重試</Button><Button onClick={() => revert(r.id)}>捨棄修改</Button></div>}
+    {d.actions?.map((a, i) => <div key={i} className="follow-up" data-part="follow-up">
+      <div className="line"><strong>{i + 1}. {a.title}</strong>
+        {editable && <Button className="end" disabled={busy} onClick={() => update(r, v => ({ actions: v.actions.filter((_, j) => i !== j) }), true)}>移除操作</Button>}</div>
+      {editable && a.kind !== 'task.notify' ? <MultilineInput aria-label={a.title} readOnly={busy} value={a.body}
+        onChange={e => { const body = e.target.value; update(r, v => ({ actions: v.actions.map((x, j) => i === j ? { ...x, body } : x) })) }}
+        onBlur={() => save(r.id)}/> : <p>{a.body}</p>}
+    </div>)}
+    {outbox && r.attachments.length > 0 && <div className="attachments">
+      <div className="files">{r.attachments.map((file, i) => <div className="line asset" key={file.id || i + file.name}>
+        <FilePreview file={file} item={r} show={show}/>
+        {editable && <Button variant="icon" title="移除附件" aria-label={'移除附件 ' + file.name} disabled={busy || adding}
+          onClick={() => update(r, () => ({ attachments: r.attachments.filter(f => f !== file) }), true)}><X/></Button>}
+      </div>)}</div>
+    </div>}
+    {outbox && editable && r.mode === 'agent' && <input type="file" hidden multiple ref={input} onChange={e => { add(Array.from(e.target.files)); e.target.value = '' }}/>}
+    {pending && <div className="reveal" data-open={asking || undefined}><div><div className="line feedback">
+      <Input aria-label="給 Agent 的修改意見" placeholder="例如：補上帳號在 LastPass shared 和購買步驟" value={feedback} onChange={e => setFeedback(e.target.value)} tabIndex={asking ? 0 : -1}/>
+      <Button disabled={!feedback.trim() || busy} tabIndex={asking ? 0 : -1} onClick={async () => { if (await act('revise', d, feedback)) { setAsking(false); setFeedback('') } }}>送出意見</Button>
+    </div></div></div>}
+    {(pending || scheduled) && <div className="line draft-actions">
+      {scheduled ? <>
+        <Button disabled={busy} onClick={() => act('cancel', d)}><Undo2/>{r.automatic ? '取消自動送出' : '取消排程'}</Button>
+        {d.reschedulable && <><RescheduleButton d={d} zone={zone} busy={busy} move={when => act(when === null ? 'send' : 'reschedule', d, when)}/></>}
+      </> : <>
+        <Button disabled={busy} onClick={() => act('dismiss', d)}>略過</Button>
+        <Button aria-pressed={asking} disabled={busy} onClick={() => setAsking(!asking)}><MessageSquareReply/>請 Agent 修改</Button>
+        {outbox && editable && r.mode === 'agent' && <Button variant="icon" className="attach" title="新增附件" aria-label="新增附件" disabled={busy || adding}
+          onClick={() => input.current.click()}><Paperclip/></Button>}
+        <SendButton d={d} zone={zone} busy={busy} send={when => act(when ? 'schedule' : 'send', d, when)}/>
+      </>}
+    </div>}
+    {preview && <Modal label={preview.name} close={() => show(null)}>{preview.src ? <img className="large" src={preview.src} alt={preview.name}/> : <p>{preview.size.toLocaleString()} bytes</p>}</Modal>}
+  </section>
+}
+
+function Thread({ t, tab, zone, learning, ...rest }) {
+  const contexts = [...new Map(t.drafts.filter(d => d.context).map(d => [d.recipient + '\u0000' + d.context, d])).values()]
+  const sent = t.drafts.filter(d => d.state === 'sent')
+  const hidden = ['dismissed', 'superseded']
+  const open = t.drafts.filter(d => d.state !== 'sent' && (!hidden.includes(d.state) || tab === d.state))
+  const rule = d => learning?.find(r => r.projectId === d.projectId && r.workspace === (d.item.learningScope || d.item.workspace))
+  return <article className="panel thread">
+    <header className="line">
+      <SourceMark source={t.source} name={sourceName(t.source, t.service)} size="lg"/>
+      <div><small>{t.project}</small><h2>{t.title}</h2><small>{sourceName(t.source, t.service)}{t.place ? ' · ' + t.place : ''}</small></div>
+      {/^https:\/\//.test(t.target) && <a className="btn end open-thread" href={t.target} title={t.target}><ExternalLink/>開啟原串</a>}
+    </header>
+    {(contexts.length > 0 || sent.length > 0) && <div className="timeline">
+      {contexts.map(d => <blockquote key={d.key}>{d.recipient && <strong>{d.recipient}</strong>}{d.context}</blockquote>)}
+      {sent.map(d => <Draft key={d.key} d={d} zone={zone} {...rest}/>)}
+    </div>}
+    {open.map(d => <Draft key={d.key} d={d} zone={zone} rule={rule(d)} {...rest}/>)}
   </article>
 }
 
 // Only confirmed revisions can enter a decision. Keep local changes on failed or stale writes.
-function useQueue(){
-  const [data,setData]=useState(null), [error,setError]=useState('')
-  const [edits,setEdits]=useState(new Map()), drafts=useRef(new Map())
-  const inflight=useRef(new Map()), version=useRef(0), timers=useRef(new Map()), errors=useRef(0)
-  function put(items){
+function useQueue() {
+  const [data, setData] = useState(null), [error, setError] = useState('')
+  const [edits, setEdits] = useState(new Map()), drafts = useRef(new Map())
+  const inflight = useRef(new Map()), version = useRef(0), timers = useRef(new Map()), errors = useRef(0)
+  function put(items) {
     version.current++
-    setData(old=>({...old,items:old.items.map(row=>{
-      const next=items.find(item=>item.id===row.id)
-      return next && next.revision>=row.revision ? next:row
-    })}))
+    setData(old => ({ ...old, items: old.items.map(row => {
+      const next = items.find(item => item.id === row.id)
+      return next && next.revision >= row.revision ? next : row
+    }) }))
   }
-  async function read(){
-    const seq=++version.current
-    try{
-      const next=await call('list')
-      if(seq!==version.current)return
-      setData(old=>old && old.timeZone===next.timeZone && JSON.stringify(old.learning)===JSON.stringify(next.learning) && old.items.length===next.items.length &&
-        old.items.every((r,i)=>matches(r,next.items[i])&&r.state===next.items[i].state&&r.eligible===next.items[i].eligible&&r.automatic===next.items[i].automatic)?old:next)
-      errors.current=0;setError('')
-    }catch(e){if(seq===version.current && ++errors.current>=2)setError(failure(e))}
+  async function read() {
+    const seq = ++version.current
+    try {
+      const next = await call('list')
+      if (seq !== version.current) return
+      next.core = next.core || []
+      setData(old => old && old.timeZone === next.timeZone && JSON.stringify(old.learning) === JSON.stringify(next.learning) && old.items.length === next.items.length &&
+        old.items.every((r, i) => matches(r, next.items[i]) && r.state === next.items[i].state && r.eligible === next.items[i].eligible && r.automatic === next.items[i].automatic) &&
+        old.core.length === next.core.length && old.core.every((r, i) => matches(r, next.core[i])) ? old : next)
+      errors.current = 0; setError('')
+    } catch (e) { if (seq === version.current && ++errors.current >= 2) setError(failure(e)) }
   }
-  useEffect(()=>{
-    let active=false, rev, timer, tick, reading=false, pending=false
-    async function refreshQueue(){
-      if(!active)return
-      if(reading){pending=true;return}
-      reading=true
-      try{await read()}finally{reading=false;if(pending){pending=false;refreshQueue()}}
+  useEffect(() => {
+    let active = false, rev, timer, reading = false, pending = false
+    async function refreshQueue() {
+      if (!active) return
+      if (reading) { pending = true; return }
+      reading = true
+      try { await read() } finally { reading = false; if (pending) { pending = false; refreshQueue() } }
     }
-    const stop=bridge.onState(state=>{
-      const refresh=state.active&&(!active||state.revision!==rev)
-      active=state.active;rev=state.revision
-      if(refresh&&!timer)timer=setTimeout(()=>{timer=null;refreshQueue()},120)
+    const stop = bridge.onState(state => {
+      const refresh = state.active && (!active || state.revision !== rev)
+      active = state.active; rev = state.revision
+      if (refresh && !timer) timer = setTimeout(() => { timer = null; refreshQueue() }, 120)
     })
-    tick=setInterval(refreshQueue,6000)
-    return ()=>{active=false;stop();clearInterval(tick);clearTimeout(timer)}
-  },[])
-  function setDraft(id,draft){
-    if(draft)drafts.current.set(id,draft)
+    const tick = setInterval(refreshQueue, 6000)
+    return () => { active = false; stop(); clearInterval(tick); clearTimeout(timer) }
+  }, [])
+  function setDraft(id, draft) {
+    if (draft) drafts.current.set(id, draft)
     else drafts.current.delete(id)
     setEdits(new Map(drafts.current))
   }
-  async function save(id){
+  async function save(id) {
     clearTimeout(timers.current.get(id))
-    if(inflight.current.has(id))return inflight.current.get(id)
-    if(!drafts.current.has(id))return
-    const job=async()=>{
-      while(drafts.current.has(id)){
-        const draft=drafts.current.get(id)
-        try{
-          const next=await call('save',{...stamp(draft),body:draft.body,actions:draft.actions,attachments:draft.attachments.map(f=>f.id?{id:f.id}:{name:f.name,mimeType:f.mimeType,dataBase64:f.dataBase64})})
+    if (inflight.current.has(id)) return inflight.current.get(id)
+    if (!drafts.current.has(id)) return
+    const job = async () => {
+      while (drafts.current.has(id)) {
+        const draft = drafts.current.get(id)
+        try {
+          const next = await call('save', { ...stamp(draft), body: draft.body, actions: draft.actions, attachments: draft.attachments.map(f => f.id ? { id: f.id } : { name: f.name, mimeType: f.mimeType, dataBase64: f.dataBase64 }) })
           put([next])
-          const latest=drafts.current.get(id)
-          if(!latest||latest===draft)setDraft(id,null)
-          else setDraft(id,{...latest,revision:next.revision,attachments:latest.attachments.map(file=>{
-            const index=draft.attachments.indexOf(file)
-            return index<0 ? file:next.attachments[index]
-          })})
-        } catch(e){
-          const latest=drafts.current.get(id)
-          if(latest)setDraft(id,{...latest,issue:failure(e)})
+          const latest = drafts.current.get(id)
+          if (!latest || latest === draft) setDraft(id, null)
+          else setDraft(id, { ...latest, revision: next.revision, attachments: latest.attachments.map(file => {
+            const index = draft.attachments.indexOf(file)
+            return index < 0 ? file : next.attachments[index]
+          }) })
+        } catch (e) {
+          const latest = drafts.current.get(id)
+          if (latest) setDraft(id, { ...latest, issue: failure(e) })
           return
         }
       }
     }
-    const promise=job().finally(()=>inflight.current.delete(id))
-    inflight.current.set(id,promise)
+    const promise = job().finally(() => inflight.current.delete(id))
+    inflight.current.set(id, promise)
     return promise
   }
-  function update(item,patch,now=false){
-    const current=drafts.current.get(item.id)||item
-    setDraft(item.id,{...current,...patch(current),issue:null})
+  function update(item, patch, now = false) {
+    const current = drafts.current.get(item.id) || item
+    setDraft(item.id, { ...current, ...patch(current), issue: null })
     clearTimeout(timers.current.get(item.id))
-    if(now) save(item.id)
-    else timers.current.set(item.id,setTimeout(()=>save(item.id),650))
+    if (now) save(item.id)
+    else timers.current.set(item.id, setTimeout(() => save(item.id), 650))
   }
-  return {data,read,error,put,edits,update,save,revert:id=>setDraft(id,null)}
+  return { data, read, error, put, edits, update, save, revert: id => setDraft(id, null), unsaved: id => drafts.current.has(id) }
 }
 
-function Decision({decision,zone,close,submit,busy,problem}){
-  const {items,action}=decision
-  const [time,change]=useState(tomorrow(zone))
-  const cancel=action==='cancel',schedule=action==='schedule'
-  const at=schedule?instant(time,zone):null
-  const invalid=schedule && (!at||at<=Date.now())
-  const title=cancel?'取消排程':schedule?'排程送出':items.some(r=>r.actions?.length)?'核准並執行':'立即送出'
-  return <Modal label={title+' · '+items.length+' 則'} close={()=>{if(!busy)close()}}>
-    <div className="review">{items.map(r=><section key={r.id}>
-      <small>{r.project} › {r.task}</small>
-      <h3>{r.title}</h3>
-      <div>{r.service} · {r.recipient} · {r.target}</div>
-      {r.workspace && <small>{categories[r.category]} · {r.automatic?'自動核准':r.eligible && r.state==='pending' && action==='send'?'原稿直接核准':'本人確認'}</small>}
-      <p>{r.body||'僅執行下列操作，不回覆原串。'}</p>
-      {r.actions?.map((a,i)=><div key={i}><strong>{i+1}. {a.title}</strong><p>{a.body}</p></div>)}
-      {r.attachments.map(file=><small className="line" key={file.id}><Paperclip/>{file.name}</small>)}
-      <strong>{cancel?'回到待確認':r.workspace?'由 '+r.workspace+' 原帳號送出':r.mode==='agent'?'交回原 Agent 呼叫 API 送出':'直接送出'}</strong>
-    </section>)}</div>
-    {schedule && <label className="line">{zone}<Input type="datetime-local" value={time} onChange={e=>change(e.target.value)}/></label>}
-    {invalid && <p role="alert">請選擇有效的未來時間。</p>}
-    {problem && <p role="alert">{problem}</p>}
-    <footer className="line"><Button className="end" disabled={busy} onClick={close}>返回</Button>
-      <Button variant="primary" disabled={busy||invalid||!!problem} onClick={()=>submit(at)}>確認{title}</Button></footer>
-  </Modal>
-}
-
-function Connections({close}){
-  const [projects,setProjects]=useState(null),[problem,warn]=useState('')
-  const [projectId,setProject]=useState(''), [service,setService]=useState('GitHub')
-  const [accounts,setAccounts]=useState([]), [domain,setDomain]=useState('')
-  const [confirm,ask]=useState(false),[busy,lock]=useState(false)
-  const input=useRef(null)
-  const project=projects?.find(p=>p.id===projectId)
-  const slack=service==='Slack'
-  const options=accounts.filter(a=>a.projectId===projectId)
-  const account=slack && (options.find(a=>a.workspace===domain)||options[0])
-  const connected=slack?account?.connected:project?.[service.toLowerCase()]
-  async function load(){
-    const result=await call('connections')
-    setAccounts(result.slack||[])
+function Connections({ close }) {
+  const [projects, setProjects] = useState(null), [problem, warn] = useState('')
+  const [projectId, setProject] = useState(''), [service, setService] = useState('GitHub')
+  const [accounts, setAccounts] = useState([]), [domain, setDomain] = useState('')
+  const [confirm, ask] = useState(false), [busy, lock] = useState(false)
+  const input = useRef(null)
+  const project = projects?.find(p => p.id === projectId)
+  const slack = service === 'Slack'
+  const options = accounts.filter(a => a.projectId === projectId)
+  const account = slack && (options.find(a => a.workspace === domain) || options[0])
+  const connected = slack ? account?.connected : project?.[service.toLowerCase()]
+  async function load() {
+    const result = await call('connections')
+    setAccounts(result.slack || [])
     setProjects(result.projects)
-    setProject(id=>result.projects.some(p=>p.id===id)?id:result.projects[0]?.id||'')
+    setProject(id => result.projects.some(p => p.id === id) ? id : result.projects[0]?.id || '')
   }
-  useEffect(()=>{ load().catch(()=>warn('無法讀取連線。')) },[])
-  async function connect(remove){
-    const token=remove?'':input.current.value.trim()
-    if(!remove&&!token){warn('請填入存取權杖。');return}
-    if(input.current)input.current.value=''
-    warn('');lock(true)
-    try{
-      await call('connect',{projectId,service,token,...(slack?{workspace:account.workspace}:{})})
+  useEffect(() => { load().catch(() => warn('無法讀取連線。')) }, [])
+  async function connect(remove) {
+    const token = remove ? '' : input.current.value.trim()
+    if (!remove && !token) { warn('請填入存取權杖。'); return }
+    if (input.current) input.current.value = ''
+    warn(''); lock(true)
+    try {
+      await call('connect', { projectId, service, token, ...(slack ? { workspace: account.workspace } : {}) })
       ask(false)
       await load()
-    }catch{warn(slack?'無法驗證原工作區、本人帳號或私訊權限。':'未能確認連線設定，請重新開啟查看。')}
-    finally{lock(false)}
+    } catch { warn(slack ? '無法驗證原工作區、本人帳號或私訊權限。' : '未能確認連線設定，請重新開啟查看。') }
+    finally { lock(false) }
   }
-  return <Modal label="直接送出設定" close={()=>{if(!busy)close()}}>
+  return <Modal label="直接送出設定" close={() => { if (!busy) close() }}>
     <div className="connections">
-      {!projects&&!problem && <LoadingSkeleton/>}
-      {projects?.length===0 && <p>收到專案的第一則草稿後，即可在這裡設定連線。</p>}
+      {!projects && !problem && <LoadingSkeleton/>}
+      {projects?.length === 0 && <p>收到專案的第一則草稿後，即可在這裡設定連線。</p>}
       {project && <>
-        <label>專案<select value={projectId} disabled={busy} onChange={e=>{setProject(e.target.value);setDomain('');ask(false);warn('')}}>
-          {projects.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
-        <label>服務<select disabled={busy} value={service} onChange={e=>{setService(e.target.value);setDomain('');ask(false);warn('')}}>
+        <label>專案<select value={projectId} disabled={busy} onChange={e => { setProject(e.target.value); setDomain(''); ask(false); warn('') }}>
+          {projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
+        <label>服務<select disabled={busy} value={service} onChange={e => { setService(e.target.value); setDomain(''); ask(false); warn('') }}>
           <option>GitHub</option><option>Asana</option><option>Slack</option></select></label>
         {slack && !account ? <p>此專案收到第一則私訊草稿後，才能連接原工作區。</p> : <>
-        {slack && <label>原工作區<select value={account.workspace} disabled={busy} onChange={e=>{setDomain(e.target.value);ask(false);warn('')}}>
-          {options.map(a=><option key={a.workspace} value={a.workspace}>{a.workspace}</option>)}</select>
-          {connected && <small>{account.teamId} · {account.userId}</small>}</label>}
-        <small>{connected?'已設定':'尚未設定'} · 直接送出僅支援純文字回覆。</small>
-        {confirm ? <>
-          <p>確定要移除 {project.name} 的 {account?.workspace||service} 連線？已排程的直接發送可能無法完成。{slack && '移除後會清除這個工作區的核准次數。'}</p>
-          <div className="line"><Button disabled={busy} onClick={()=>ask(false)}>返回</Button>
-            <Button variant="danger" disabled={busy} onClick={()=>connect(true)}>確認移除</Button></div>
-        </> : <>
-          {connected && slack && <small>更新連線會重設核准次數並關閉自動核准。</small>}
-          <label>{slack?'原帳號的 Slack 使用者權杖':'存取權杖'}<Input ref={input} key={JSON.stringify([projectId,service,account?.workspace])} disabled={busy} type="password" autoComplete="new-password" spellCheck={false}/></label>
-          <div className="line">{connected && <Button disabled={busy} onClick={()=>ask(true)}>移除連線</Button>}
-            <Button className="end" disabled={busy} variant="primary" onClick={()=>connect(false)}>{connected?'更新連線':'儲存連線'}</Button></div>
-        </>}
+          {slack && <label>原工作區<select value={account.workspace} disabled={busy} onChange={e => { setDomain(e.target.value); ask(false); warn('') }}>
+            {options.map(a => <option key={a.workspace} value={a.workspace}>{a.workspace}</option>)}</select>
+            {connected && <small>{account.teamId} · {account.userId}</small>}</label>}
+          <small>{connected ? '已設定' : '尚未設定'} · 直接送出僅支援純文字回覆。</small>
+          {confirm ? <>
+            <p>確定要移除 {project.name} 的 {account?.workspace || service} 連線？已排程的直接發送可能無法完成。{slack && '移除後會清除這個工作區的核准次數。'}</p>
+            <div className="line"><Button disabled={busy} onClick={() => ask(false)}>返回</Button>
+              <Button variant="danger" disabled={busy} onClick={() => connect(true)}>確認移除</Button></div>
+          </> : <>
+            {connected && slack && <small>更新連線會重設核准次數並關閉自動核准。</small>}
+            <label>{slack ? '原帳號的 Slack 使用者權杖' : '存取權杖'}<Input ref={input} key={JSON.stringify([projectId, service, account?.workspace])} disabled={busy} type="password" autoComplete="new-password" spellCheck={false}/></label>
+            <div className="line">{connected && <Button disabled={busy} onClick={() => ask(true)}>移除連線</Button>}
+              <Button className="end" disabled={busy} variant="primary" onClick={() => connect(false)}>{connected ? '更新連線' : '儲存連線'}</Button></div>
+          </>}
         </>}
       </>}
-      {problem&&<p role="alert">{problem}</p>}
+      {problem && <p role="alert">{problem}</p>}
     </div>
   </Modal>
 }
 
-function Learning({data,read,close}){
-  const [problem,warn]=useState(''), [busy,lock]=useState(false)
-  const pending=useRef(false)
-  async function toggle({projectId,workspace,enabled}){
-    if(pending.current)return
-    pending.current=true
-    const timer=setTimeout(()=>lock(true),1000)
-    try{
-      await call('learning',{projectId,workspace,enabled:!enabled})
+function Learning({ data, read, close }) {
+  const [problem, warn] = useState(''), [busy, lock] = useState(false)
+  const pending = useRef(false)
+  async function toggle({ projectId, workspace, enabled }) {
+    if (pending.current) return
+    pending.current = true
+    const timer = setTimeout(() => lock(true), 1000)
+    try {
+      await call('learning', { projectId, workspace, enabled: !enabled })
       warn('')
       await read()
-    }catch(e){warn(failure(e))}
-    finally{pending.current=false;clearTimeout(timer);lock(false)}
+    } catch (e) { warn(failure(e)) }
+    finally { pending.current = false; clearTimeout(timer); lock(false) }
   }
   return <Modal label="自動核准規則" close={close}>
     <div className="learning" data-part="dm-learning">
       <p>各工作區分開計算。開啟後，同類原稿連續 3 次直接送出，第 4 次起可自動核准下列短回覆或指定任務的連結通知，60 秒後核對來源再執行。可在「已排程」取消。</p>
       <small>短回覆限一小時內的有效來源，簡報自建稿起算，批次核准同類只算一次。修改、排程或取消會重算該類次數。需要決策、含敏感內容或附件的草稿仍需本人核准。</small>
-      {(data.learning||[]).map(rule=><section key={rule.projectId+':'+rule.workspace}>
-        <h3>{data.items.find(x=>x.projectId===rule.projectId)?.project||rule.projectId}</h3>
+      {(data.learning || []).map(rule => <section key={rule.projectId + ':' + rule.workspace}>
+        <h3>{data.items.find(x => x.projectId === rule.projectId)?.project || rule.projectId}</h3>
         <small>{rule.workspace.replace(':notify:', ' → 任務 ')}</small>
-        {Object.entries(rule.streaks).filter(([k])=>k!=="availability"||!rule.workspace.includes(":")).map(([key,n])=><div key={key} className="line">
-          <div className="phrases">{categories[key]}<small>{key==='notify'?'僅轉交原始連結，不變更工作方向':replies[key]?.join(' ／ ')}</small></div>
-          <span className="end" data-active={rule.enabled&&n>=3}>{!rule.enabled?'需本人核准':n>=3?'自動核准':n+' / 3'}</span>
+        {Object.entries(rule.streaks).filter(([k]) => k !== 'availability' || !rule.workspace.includes(':')).map(([key, n]) => <div key={key} className="line">
+          <div className="phrases">{categories[key]}<small>{key === 'notify' ? '僅轉交原始連結，不變更工作方向' : replies[key]?.join(' ／ ')}</small></div>
+          <span className="end" data-active={rule.enabled && n >= 3}>{!rule.enabled ? '需本人核准' : n >= 3 ? '自動核准' : n + ' / 3'}</span>
         </div>)}
-        {rule.enabled&&<small>關閉會清除次數，尚未領取的自動送出會回到待確認。</small>}
-        <Button disabled={busy} variant={rule.enabled?'secondary':'primary'} onClick={()=>toggle(rule)}>
-          {rule.enabled?'關閉並清除次數':'開始記錄核准並依規則自動送出'}
+        {rule.enabled && <small>關閉會清除次數，尚未領取的自動送出會回到待確認。</small>}
+        <Button disabled={busy} variant={rule.enabled ? 'secondary' : 'primary'} onClick={() => toggle(rule)}>
+          {rule.enabled ? '關閉並清除次數' : '開始記錄核准並依規則自動送出'}
         </Button>
       </section>)}
-      {problem&&<p role="alert">{problem}</p>}
+      {problem && <p role="alert">{problem}</p>}
     </div>
   </Modal>
 }
 
-function Outbox(){
-  const [settings,configure]=useState(false)
-  const {data,error,read,put,edits,save,update,revert}=useQueue()
-  const [tab,tabTo]=useState('pending'), [mode,groupBy]=useState('project'), [current,choose]=useState('')
-  const [query,search]=useState(''),[filter,filterBy]=useState(''),[picked,pick]=useState(new Set())
-  const [decision,review]=useState(null),[problem,warn]=useState(''),[busy,lock]=useState(false)
-  const [uploads,setUploads]=useState(0)
-  const active=useRef(false)
-  if(!data)return error?<div role="alert">{error}<Button onClick={read}>重試</Button></div>:<LoadingSkeleton label="待發送匣"/>
-  const all=data.items.map(r=>r.state==='pending'?edits.get(r.id)||r:r), zone=data.timeZone
-  const tabRows=all.filter(r=>r.state===tab)
-  const showRows=tabRows.filter(r=>(!filter || (filter==='agent'?r.mode==='agent':r.service===filter))&&
-    [r.project,r.task,r.recipient,r.service,r.title,r.workspace].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
-  const item=showRows.find(r=>r.id===current)||showRows[0]
-  const selected=showRows.filter(r=>picked.has(r.id))
-  const agents=selected.filter(r=>r.mode==='agent').length, n=selected.length
-  const domains=new Set(selected.filter(r=>/slack/i.test(r.service)).map(r=>r.workspace ||
-    r.target?.match(/^https:\/\/([a-z0-9-]+\.slack\.com)\//)?.[1] || '工作區未確認'))
-  const mixed=domains.size>1
-  const selectable=tab==='pending'||tab==='scheduled'
-  const dirty=selected.some(r=>edits.has(r.id))
-  const failed=[...edits.values()].filter(r=>r.issue)
-  function reset(){pick(new Set());choose('')}
-  function navigate(state){reset();tabTo(state);search('');filterBy('')}
-  function toggle(items){
-    const remove=items.every(r=>picked.has(r.id)), next=new Set(picked)
-    items.forEach(r=>remove?next.delete(r.id):next.add(r.id))
+/** Several threads at once: their texts are not on screen, so the person reads them here first. */
+function Batch({ batch, zone, close, submit, busy, problem }) {
+  const { action, drafts } = batch
+  const title = action === 'cancel' ? '取消排程' : action === 'send' ? '立即送出' : '依建議時間排程'
+  return <Modal label={title + ' · ' + drafts.length + ' 則'} close={() => { if (!busy) close() }}>
+    <div className="review">{drafts.map(({ d, when }) => <section key={d.key}>
+      <small>{d.project} › {d.task}</small>
+      <h3>{d.title}</h3>
+      <div>{sourceName(d.source, d.service)}{d.place ? ' · ' + d.place : ''}</div>
+      <p>{d.body || '僅執行下列操作，不回覆原串。'}</p>
+      {d.actions?.map((a, i) => <div key={i}><strong>{i + 1}. {a.title}</strong><p>{a.body}</p></div>)}
+      {d.attachments.map(file => <small className="line" key={file.id}><Paperclip/>{file.name}</small>)}
+      <strong>{action === 'cancel' ? '取消排程，不會送出' : when ? hm(when, zone) + ' 送出' : '立即送出'}</strong>
+    </section>)}</div>
+    {problem && <p role="alert">{problem}</p>}
+    <footer className="line"><Button className="end" disabled={busy} onClick={close}>返回</Button>
+      <Button variant="primary" disabled={busy} onClick={submit}>確認{title}</Button></footer>
+  </Modal>
+}
+
+function Inbox() {
+  const [settings, configure] = useState(false)
+  const { data, error, read, put, edits, save, update, revert, unsaved } = useQueue()
+  const [tab, setTab] = useState('pending'), [grouping, setGrouping] = useState('project'), [ordering, setOrdering] = useState('activity')
+  const [current, choose] = useState(''), [query, search] = useState(''), [source, setSource] = useState('')
+  const [picked, pick] = useState(new Set()), [leaving, setLeaving] = useState(new Set())
+  const [coreBodies, setCoreBodies] = useState(new Map()), [uploads, setUploads] = useState(0)
+  const [busy, lock] = useState(false), [toast, setToast] = useState(null), [batch, review] = useState(null), [problem, warn] = useState('')
+  const toastExit = useExit(!!toast?.open, 200)
+  const toastTimer = useRef(null), running = useRef(false)
+  useEffect(() => {
+    bridge.getDeviceState?.().then(value => {
+      const saved = value?.inbox
+      if (saved?.grouping in groupings) setGrouping(saved.grouping)
+      if (saved?.ordering in orderings) setOrdering(saved.ordering)
+    }).catch(() => {})
+  }, [])
+  const zone = data?.timeZone || 'UTC'
+  const all = data ? [
+    ...data.items.map(r => fromOutbox(r.state === 'pending' ? edits.get(r.id) || r : r)),
+    ...data.core.map(r => { const d = fromCore(r); return d.editable && coreBodies.has(d.id) ? { ...d, body: coreBodies.get(d.id) } : d })
+  ] : []
+  const threads = groupThreads(all)
+  const counts = Object.fromEntries(Object.keys(tabs).map(k => [k, threads.filter(t => t.state === k).length]))
+  const needle = query.trim().toLowerCase()
+  const rows = threads.filter(t => (t.state === tab || leaving.has(t.id)) && (!source || t.source === source) &&
+    (!needle || [t.project, t.task, t.place, t.title, ...t.drafts.flatMap(d => [d.body, d.context, d.task, d.recipient])].join(' ').toLowerCase().includes(needle)))
+    .sort(orders[ordering])
+  const item = rows.find(t => t.id === current) || rows[0]
+  const selectable = tab === 'pending' || tab === 'scheduled'
+  const chosen = rows.filter(t => picked.has(t.id))
+  const barExit = useExit(selectable && chosen.length > 0, 200)
+  if (!data) return error ? <div role="alert">{error}<Button onClick={read}>重試</Button></div> : <LoadingSkeleton label="訊息匣"/>
+  const present = [...new Set(threads.filter(t => t.state === tab).map(t => t.source))]
+  const failed = [...edits.values()].filter(r => r.issue)
+  const state = tab === 'scheduled' ? 'scheduled' : 'pending'
+
+  function display(next) {
+    if (next.grouping) setGrouping(next.grouping)
+    if (next.ordering) setOrdering(next.ordering)
+    bridge.setDeviceState?.({ inbox: { grouping, ordering, ...next } })?.catch?.(() => {})
+  }
+  function flash(text) {
+    setToast({ text, open: true })
+    clearTimeout(toastTimer.current)
+    toastTimer.current = setTimeout(() => setToast(v => v && { ...v, open: false }), 2600)
+  }
+  function toggle(list) {
+    const remove = list.every(t => picked.has(t.id)), next = new Set(picked)
+    list.forEach(t => remove ? next.delete(t.id) : next.add(t.id))
     pick(next)
   }
-  function ask(action){
-    if(!n||dirty||uploads||(mixed&&action!=='cancel'))return
-    warn('');review({action,items:selected})
+  function setBody(d, body) {
+    if (d.origin === 'outbox') update(d.item, () => ({ body }))
+    else setCoreBodies(m => new Map(m).set(d.id, body))
   }
-  const changed=decision?.items.some(item=>!data.items.some(r=>matches(r,item)&&r.state===item.state))
-  async function submit(sendAt){
-    if(active.current||changed||!decision||problem||sendAt && sendAt<=Date.now())return
-    active.current=true;lock(true)
-    try{
-      const result=await call('decide',{items:decision.items.map(stamp),action:decision.action,...(sendAt?{sendAt}:{})})
-      put(result.items)
-      review(null)
-      const row=result.items[0]
-      navigate(row?.state||tab)
-      if(row)choose(row.id)
-    }catch(e){warn(failure(e))}finally{active.current=false;lock(false);read()}
+  // One decision on one draft, through the queue that owns it.
+  async function run(kind, d, value) {
+    if (d.origin === 'core') {
+      const edited = coreBodies.has(d.id) && coreBodies.get(d.id) !== d.item.body ? { body: coreBodies.get(d.id) } : {}
+      const input = kind === 'send' ? { action: 'approve', sendAt: null, ...edited } : kind === 'schedule' ? { action: 'approve', sendAt: value, ...edited }
+        : kind === 'revise' ? { action: 'revise', feedback: value } : kind === 'reschedule' ? { action: 'reschedule', sendAt: value } : { action: kind }
+      await call('taskDecide', { ...d.ref, ...input })
+      setCoreBodies(m => { const n = new Map(m); n.delete(d.id); return n })
+      return
+    }
+    const ref = await confirmed(d)
+    if (kind === 'dismiss') return void await call('dismiss', ref)
+    if (kind === 'revise') return void await call('feedback', { ...ref, feedback: value })
+    await decide([ref], kind, value)
   }
-  return <div data-part="outbox" className="outbox">
-    <header className="line top">
-      <div className="line modes">{Object.entries(modes).map(([key,title])=>
-        <Pressable key={key} aria-pressed={mode===key} onClick={()=>groupBy(key)}>
-          {key==='task'?<ListTodo/>:key==='project'?<FolderKanban/>:null}{title}</Pressable>)}</div>
-      <div className="line tabs end">{Object.entries(tabs).map(([key,title])=>{
-        const count=all.filter(r=>r.state===key).length
-        return !count&&tab!==key&&['attention','sending','superseded','dismissed'].includes(key)?null:
-          <Pressable key={key} aria-pressed={tab===key} onClick={()=>navigate(key)}>{title} {count}</Pressable>
-      })}</div>
-      {!!data.learning?.length && <Button onClick={()=>configure('learning')}>自動核准規則</Button>}
-      <Button variant="icon" aria-label="直接送出設定"  title="直接送出設定" onClick={()=>configure(true)}><Settings2/></Button>
+  // Decisions enter only saved revisions.
+  async function confirmed(d) {
+    if (unsaved(d.id)) await save(d.id)
+    if (unsaved(d.id)) throw Error('修改尚未儲存，請先重試或捨棄修改。')
+    const latest = data.items.find(r => r.id === d.id)
+    return latest && latest.revision >= d.ref.revision ? stamp(latest) : d.ref
+  }
+  async function decide(refs, kind, value) {
+    const result = await call('decide', { items: refs, action: kind === 'reschedule' ? 'schedule' : kind, ...(value ? { sendAt: value } : {}) })
+    if (result?.items) put(result.items)
+  }
+  const moves = (kind, d) => kind !== 'reschedule' && !(kind === 'revise' && d.origin === 'outbox')
+  const said = (kind, d, value) => kind === 'send' ? '已核准送出'
+    : kind === 'schedule' || kind === 'reschedule' ? '已排程 ' + hm(value, zone) + '，可在「已排程」取消'
+    : kind === 'cancel' ? (d.origin === 'outbox' ? '已取消排程，回到需要我處理' : '已取消排程，訊息沒有送出')
+    : kind === 'dismiss' ? '已略過' : '已交回「' + d.task + '」修改'
+  // A decision that moves the thread to another tab collapses its row, then the list updates.
+  async function act(kind, d, value) {
+    if (running.current) return false
+    running.current = true; lock(true)
+    const thread = threads.find(t => t.drafts.some(x => x.key === d.key))
+    try {
+      await run(kind, d, value)
+      const others = thread?.drafts.filter(x => x.key !== d.key && x.state === thread.state).length
+      if (thread && !others && moves(kind, d)) setLeaving(s => new Set(s).add(thread.id))
+      flash(said(kind, d, value))
+      await Promise.all([read(), sleep(LEAVE_MS)])
+      return true
+    } catch (e) { flash(failure(e)); read(); return false }
+    finally {
+      if (thread) setLeaving(s => { const n = new Set(s); n.delete(thread.id); return n })
+      running.current = false; lock(false)
+    }
+  }
+  act.notice = flash
+  function ask(action) {
+    const drafts = chosen.flatMap(t => t.drafts.filter(d => d.state === state))
+      .map(d => ({ d, when: action === 'schedule' ? d.proposedAt || instant(dayAfter(zone, 1) + 'T10:00', zone) : null }))
+    if (!drafts.length) return
+    warn(''); review({ action, drafts })
+  }
+  async function submitBatch() {
+    if (running.current) return
+    running.current = true; lock(true)
+    const ids = new Set(chosen.map(t => t.id))
+    setLeaving(s => new Set([...s, ...ids]))
+    const problems = []
+    // This package's drafts go in one decision per time and Slack workspace, so a batch counts once toward approval rules.
+    const groups = new Map()
+    for (const entry of batch.drafts) {
+      const { d, when } = entry
+      const key = d.origin === 'core' ? d.key : [when || 0, d.item.workspace || d.target.match(/^https:\/\/([a-z0-9-]+\.slack\.com)\//)?.[1] || ''].join('|')
+      groups.set(key, [...groups.get(key) || [], entry])
+    }
+    for (const entries of groups.values()) {
+      const [{ d, when }] = entries
+      try {
+        if (d.origin === 'core') await run(batch.action, d, when)
+        else await decide(await Promise.all(entries.map(entry => confirmed(entry.d))), batch.action, when)
+      } catch (e) { problems.push(entries.map(entry => entry.d.title).join('、') + '：' + failure(e)) }
+    }
+    await Promise.all([read(), sleep(LEAVE_MS)])
+    setLeaving(s => { const n = new Set(s); ids.forEach(id => n.delete(id)); return n })
+    running.current = false; lock(false)
+    if (problems.length) { warn(problems.join('\n')); return }
+    review(null); pick(new Set())
+    flash(batch.action === 'cancel' ? '已取消排程' : batch.action === 'send' ? '已核准送出' : '已排程，可在「已排程」取消')
+  }
+  const openTask = taskId => bridge.emit('openTask', taskId)
+  return <div data-part="outbox" className="outbox inbox">
+    <header className="line top inbox-top">
+      <SlidingTabs tab={tab} counts={counts} onChange={key => { setTab(key); pick(new Set()); choose('') }}/>
+      <span className="end"/>
+      <DisplayMenu grouping={grouping} setGrouping={value => display({ grouping: value })} ordering={ordering} setOrdering={value => display({ ordering: value })}/>
+      {!!data.learning?.length && <Button className="display-trigger" onClick={() => configure('learning')}>自動核准規則</Button>}
+      <Button variant="icon" aria-label="直接送出設定" title="直接送出設定" onClick={() => configure(true)}><Settings2/></Button>
     </header>
-    {settings==='learning' && <Learning data={data} read={read} close={()=>configure(false)}/>}
-    {settings===true && <Connections close={()=>configure(false)}/>}
-    {error&&<div role="alert">{error} <Button onClick={read}>重試</Button></div>}
-    {failed.length>0 && <div role="alert">{failed.length} 則修改尚未儲存 <Button onClick={()=>{navigate('pending');choose(failed[0].id)}}>查看</Button></div>}
+    {settings === 'learning' && <Learning data={data} read={read} close={() => configure(false)}/>}
+    {settings === true && <Connections close={() => configure(false)}/>}
+    {error && <div role="alert">{error} <Button onClick={read}>重試</Button></div>}
+    {failed.length > 0 && <div role="alert">{failed.length} 則修改尚未儲存 <Button onClick={() => { setTab('pending'); choose(threads.find(t => t.drafts.some(d => d.id === failed[0].id))?.id || '') }}>查看</Button></div>}
     <main>
       <aside>
         <div className="line rail">
-          {selectable && <SelectMany rows={showRows} name="選取全部搜尋結果" picked={picked} toggle={toggle}/>}
-          <Search/><Input type="search" placeholder="搜尋專案、任務或訊息" aria-label="搜尋" value={query}
-            onChange={e=>{reset();search(e.target.value)}}/>
-          <select aria-label="篩選來源" value={filter} onChange={e=>{reset();filterBy(e.target.value)}}>
-            <option value="">全部來源</option><option value="agent">Agent 代送</option>
-            {[...new Set(tabRows.map(r=>r.service))].map(s=><option key={s}>{s}</option>)}
-          </select>
+          {selectable && <Checkbox aria-label="選取全部" ref={el => { if (el) el.indeterminate = chosen.length > 0 && chosen.length < rows.length }}
+            checked={rows.length > 0 && chosen.length === rows.length} disabled={!rows.length} onChange={() => toggle(rows)}/>}
+          <Search/><Input type="search" placeholder="搜尋訊息串、專案或內容" aria-label="搜尋" value={query} onChange={e => { search(e.target.value); pick(new Set()) }}/>
         </div>
-        <Queue rows={showRows} cur={item?.id} mode={mode} zone={zone} selectable={selectable} scope={JSON.stringify([tab,query,filter])}
-          onSelect={choose} picked={picked} toggle={toggle}/>
+        <div className="line source-filter" role="group" aria-label="來源">
+          <Pressable aria-pressed={!source} onClick={() => setSource('')}>全部</Pressable>
+          {[...threadsModule.sources, 'other'].filter(s => present.includes(s) || source === s).map(s =>
+            <Pressable key={s} aria-pressed={source === s} onClick={() => { setSource(source === s ? '' : s); pick(new Set()) }} title={sourceName(s)}>
+              <SourceMark source={s} name={sourceName(s)} size="sm"/>{sourceName(s)}</Pressable>)}
+        </div>
+        <Queue rows={rows} zone={zone} current={item?.id} onSelect={choose} grouping={grouping} picked={picked} toggle={toggle} selectable={selectable} leaving={leaving}/>
       </aside>
-      {item ? <Detail read={read} dirty={edits.has(item.id)} key={item.id} item={item} zone={zone}
-        settings={()=>configure('learning')} rule={data.learning?.find(r=>r.projectId===item.projectId&&r.workspace===(item.learningScope||item.workspace))}
-        cancelAuto={r=>{warn('');review({action:'cancel',items:[r]})}} update={update} save={save} revert={revert} issue={item.issue} locked={busy} uploading={setUploads}/>
-        : <div className="panel empty">{query||filter?'沒有符合的訊息':'目前沒有'+tabs[tab]+'的訊息'}</div>}
+      {item ? <Thread key={item.id} t={item} tab={tab} zone={zone} learning={data.learning} settings={() => configure('learning')} act={act} busy={busy}
+        update={update} save={save} revert={revert} uploading={setUploads} setBody={setBody} openTask={openTask}/>
+        : <div className="panel empty">{query || source ? '沒有符合的訊息串' : '目前沒有' + tabs[tab] + '的訊息'}</div>}
     </main>
-    {selectable && <footer className="line bar panel">
-      <strong>已選 {n} 則</strong>
-      {mixed && <small role="alert">請分開核准不同工作區的訊息。</small>}
-      {domains.size===1 && <small className="domain">{[...domains][0]}</small>}
-      {n>0 && !domains.size && <small>{[n>agents?'直接送出 '+(n-agents)+' 則':'',agents?'Agent 代送 '+agents+' 則':''].filter(Boolean).join(' · ')}</small>}
+    {barExit.mounted && <footer className="line bar panel" data-state={barExit.state}>
+      <strong>已選 {chosen.length} 串</strong>
+      <small>{chosen.reduce((n, t) => n + t.drafts.filter(d => d.state === state).length, 0)} 則草稿</small>
       <div className="line actions end">
-        {tab==='scheduled' && <Button disabled={!n||busy} onClick={()=>ask('cancel')}>取消排程</Button>}
-        <Button disabled={!n||busy||mixed||dirty||!!uploads} onClick={()=>ask('send')}><Send/>{selected.some(r=>r.actions?.length)?"核准並執行":"立即送出"}</Button>
-        <Button variant="primary" disabled={!n||busy||mixed||dirty||!!uploads} onClick={()=>ask('schedule')}><CalendarClock/>{tab==='scheduled'?'變更排程':'明早 10:00 送出'}<ChevronDown/></Button>
+        {tab === 'scheduled' ? <Button disabled={busy} onClick={() => ask('cancel')}><Undo2/>取消排程</Button> : <>
+          <Button disabled={busy || uploads > 0} onClick={() => ask('send')}><Send/>立即送出</Button>
+          <Button variant="primary" disabled={busy || uploads > 0} onClick={() => ask('schedule')}><CalendarClock/>依建議時間排程</Button>
+        </>}
       </div>
     </footer>}
-    {decision && <Decision decision={decision} zone={zone} submit={submit} close={()=>review(null)} busy={busy}
-      problem={changed?'內容或狀態已變更，請返回重新確認。':problem}/>}
+    {batch && <Batch batch={batch} zone={zone} busy={busy} problem={problem} submit={submitBatch} close={() => { review(null); warn('') }}/>}
+    {toastExit.mounted && toast && <div className="toast" role="status" data-state={toastExit.state}><Check/>{toast.text}
+      <Button variant="icon" aria-label="關閉" onClick={() => setToast(v => ({ ...v, open: false }))}><X/></Button></div>}
   </div>
 }
-createRoot(document.getElementById('root')).render(<Outbox/>)
+createRoot(document.getElementById('root')).render(<Inbox/>)

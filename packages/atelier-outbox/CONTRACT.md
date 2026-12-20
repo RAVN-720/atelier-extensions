@@ -76,3 +76,7 @@ For a PR target, remove the fragment from the review link above. The equivalent 
 - `find` looks in the token's schedules (same time, created since the attempt) and then in the channel or thread for the token's own post with the same text since the attempt.
 - Cancelling a schedule needs no provider mode: the daemon itself sends `chat.deleteScheduledMessage` with the stored `Q…` ID, the only write allowed after delivery. When Slack no longer has it, the daemon calls `read` with that ID: a posted message settles the receipt as delivered, a removed schedule as cancelled.
 - Text is compared after decoding `&amp;`, `&lt;` and `&gt;` and unwrapping links Slack detected, so the approved mrkdwn and Slack's stored form match.
+
+## Task outbox drafts in 訊息匣
+
+The page also decides Atelier's own task-outbox drafts through `workspace.taskOutbox` (Atelier API 1.25), described in the [README](README.md#task-outbox-drafts). That path calls none of the providers above: each decision answers the task's approval form, and Atelier's dispatcher sends, verifies and cancels as before. Each `TaskOutboxItem` carries `id` and `revision`; `decide` refuses a revision that is no longer current, so a draft is approved or dismissed at most once whichever surface acts first.

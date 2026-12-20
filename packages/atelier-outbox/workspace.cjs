@@ -69,11 +69,17 @@ function activateWorkspace(context, providers) {
   }
   function view(name,fn) {
     register(name, input => {
-      if (!ws.fromOwnView()) throw new Error('請從待發送匣操作。')
+      if (!ws.fromOwnView()) throw new Error('請從訊息匣操作。')
       return fn(input)
     })
   }
-  view('list', () => ({...queue.list(),timeZone:context.timeZone()}))
+  // Core task-outbox drafts share the page (API 1.25); an older host has none to show.
+  const core = ws.taskOutbox
+  view('list', () => ({...queue.list(),core:core ? core.list() : [],timeZone:context.timeZone()}))
+  view('taskDecide', input => {
+    if (!core) throw new Error('請更新 Atelier 後再處理任務草稿。')
+    return core.decide(input)
+  })
   view('learning', queue.learning)
   view('file', queue.file)
   view('save', queue.save)
@@ -105,7 +111,7 @@ function activateWorkspace(context, providers) {
       if (!connectionId) throw new Error('請連接收到原私訊的 Slack 工作區與使用者帳號。')
       bound.push({id:item.id,revision:item.revision,connectionId})
     }
-    if (closed) throw new Error('請重新整理待發送匣。')
+    if (closed) throw new Error('請重新整理訊息匣。')
     const result = queue.decide({action,sendAt,items:bound})
     if (action === 'send') void poll()
     return result
