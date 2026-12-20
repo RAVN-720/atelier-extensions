@@ -52,7 +52,7 @@ var EDITION_STYLE_LABELS = {
   glass: "\u73BB\u7483",
   papercut: "\u526A\u7D19",
   clay: "\u9676\u571F",
-  stellar: "\u9CF4\u6F6E",
+  stellar: "\u661F\u6F6E",
   glisse: "\u6DB2\u614B\u73BB\u7483"
 };
 var EDITIONS = [
