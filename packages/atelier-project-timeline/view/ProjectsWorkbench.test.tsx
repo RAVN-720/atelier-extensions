@@ -703,10 +703,12 @@ describe('sub-project groups', () => {
     expect(pills()).toEqual(['舊稿'])
   })
 
-  it('shows every group as a summary bar zoomed out past a quarter, and zooming back restores the user’s own folds', async () => {
+  it('shows every group as a summary bar zoomed out below 40%, and zooming back restores the user’s own folds', async () => {
     await page({ data: grouped })
     showFragments()
     fireEvent.click(label('開發'))
+    zoom('50%')
+    expect(summaries()).toEqual(['開發 · 2 項 · 完成 1'])
     zoom('25%')
     expect(summaries()).toEqual(['設計 · 2 項', '開發 · 2 項 · 完成 1', '未分組 · 1 項'])
     expect(pills()).toEqual(['重啟流程'])
@@ -753,4 +755,81 @@ describe('sub-project groups', () => {
     expect(document.querySelector('[data-grouped]')).toBeNull()
     expect(pills()).toEqual(['寫規格', '等你看稿', '卡住的匯入', '重啟流程'])
   })
+})
+
+describe('sub-project groups, after review', () => {
+  const node = (id: string, extra: Partial<TimelineSubProjectInput> = {}): TimelineSubProjectInput => ({ id, projectId: 'p1', parentId: null, name: id, prefix: null, sortOrder: 0, createdAt: 0, ...extra })
+  const subProjects = [node('設計'), node('文案', { parentId: '設計' }), node('開發', { sortOrder: 1 })]
+  const data: TimelineData = {
+    ...board, subProjects, items: [item('確認', { turn: 'human' })],
+    tasks: [
+      task('首頁草圖', 'p1', { subProjectId: '設計' }), task('標語', 'p1', { subProjectId: '文案' }), task('版面實作', 'p1', { subProjectId: '開發' }),
+      task('舊稿', 'p1', { subProjectId: '開發', status: 'done', completedAt: NOW - DAY_MS }),
+      // A finished parent whose sub-task now waits on the user.
+      task('收尾', 'p1', { subProjectId: '開發', status: 'done', completedAt: NOW }), task('確認', 'p1', { parentTaskId: '收尾' }),
+      task('重啟流程', 'p2')
+    ]
+  }
+  const chips = () => [...document.querySelectorAll('.projects-done-chip')].map(chip => chip.getAttribute('aria-label'))
+
+  it('never hides what 需處理 or a status filter keeps behind the done chip, and counts the chip as the header does', async () => {
+    await page({ data })
+    showFragments()
+    expect(chips()).toEqual(['展開「開發」已完成的 1 項'])
+    expect(pills()).toContain('收尾')
+    fireEvent.click(screen.getByRole('button', { name: /^僅顯示需使用者處理/ }))
+    expect(chips()).toEqual([])
+    expect(pills()).toEqual(['收尾'])
+    fireEvent.click(screen.getByRole('button', { name: /^僅顯示需使用者處理/ }))
+    fireEvent.click(screen.getByRole('button', { name: /^狀態篩選/ }))
+    fireEvent.click(screen.getByRole('button', { name: '進行中' }))
+    expect(chips()).toEqual([])
+  })
+
+  it('names each group’s rows for screen readers and points its header at them', async () => {
+    await page({ data })
+    showFragments()
+    const list = screen.getByRole('list', { name: '設計' })
+    expect(within(list).getAllByRole('listitem').map(row => row.querySelector('.projects-pill-title')?.textContent)).toEqual(['首頁草圖'])
+    expect(screen.getByRole('button', { name: /^收合「設計」，/ })).toHaveAttribute('aria-controls', list.id)
+    expect(within(screen.getByRole('list', { name: '開發' })).getByRole('button', { name: '展開「開發」已完成的 1 項' })).toBeInTheDocument()
+  })
+
+  it('keeps group names with the column collapsed: indented rows, and the name on each open group’s line', async () => {
+    await page({ data, stored: { columnWidth: 52 } })
+    showFragments()
+    expect([...document.querySelectorAll('.projects-group-tag')].map(tag => tag.textContent)).toEqual(['設計', '文案', '開發'])
+    expect((screen.getByRole('button', { name: /^收合「文案」，/ }) as HTMLElement).style.getPropertyValue('--depth')).toBe('1')
+    expect(screen.getByRole('list', { name: '文案' })).toBeInTheDocument()
+  })
+
+  it('draws a project as before when none of its shown tasks sits on a node, and finds a group by its name', async () => {
+    await page({ data: { ...data, tasks: [task('雜項', 'p1'), task('重啟流程', 'p2')], items: [] } })
+    expect(document.querySelector('[data-grouped]')).toBeNull()
+    expect(document.querySelector('.projects-group-label')).toBeNull()
+    cleanup()
+    await page({ data })
+    const field = screen.getByRole('searchbox', { name: '搜尋專案或任務' })
+    fireEvent.change(field, { target: { value: '文案' } })
+    expect(pills()).toEqual(['標語'])
+    fireEvent.change(field, { target: { value: '設計' } })
+    expect(pills()).toEqual(['首頁草圖', '標語'])
+  })
+})
+
+it('drops a slide an earlier scroll left on a label once a zoom takes its room away', async () => {
+  // A two-day task: at 100% its bar has 8px past the status icon to slide; at 25% it is icon-wide and cannot slide.
+  await page({ data: { ...board, tasks: [task('短', 'p1', { createdAt: NOW - 1.5 * DAY_MS, dueDate: '2026-11-24' }), task('重啟流程', 'p2')], items: [] } })
+  showFragments()
+  const chart = screen.getByRole('region', { name: '專案時間軸' })
+  const slot = [...chart.querySelectorAll<HTMLElement>('.projects-slot')].find(row => row.textContent!.includes('短'))!
+  expect(Number(slot.dataset.shiftMax)).toBeGreaterThan(0)
+  chart.scrollLeft = Number(slot.dataset.x) - 4
+  fireEvent.scroll(chart)
+  const parts = [...slot.querySelectorAll<HTMLElement>('[data-slide]')]
+  expect(parts.every(part => parseFloat(part.style.translate) > 0)).toBe(true)
+  fireEvent.click(screen.getByRole('button', { name: /^縮放/ }))
+  fireEvent.click(screen.getByRole('menuitemradio', { name: '25%' }))
+  expect(slot).not.toHaveAttribute('data-shift-max')
+  expect(parts.map(part => part.style.translate)).toEqual(parts.map(() => ''))
 })

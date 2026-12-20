@@ -616,7 +616,10 @@ export const groupKey = (node: SubProject | null, projectId: string) => node ? n
 /** Every group key of a project's shown tasks, in tree order. */
 export function groupKeys(tasks: readonly TimelineTask[], list: readonly SubProject[], projectId: string): string[] {
   const walk = (groups: SubProjectGroup<TimelineTask>[]): string[] => groups.flatMap(group => [groupKey(group.node, projectId), ...walk(group.children)])
-  return hasSubProjects(list, projectId) ? walk(groupBySubProject(tasks, list, projectId)) : []
+  if (!hasSubProjects(list, projectId)) return []
+  const groups = groupBySubProject(tasks, list, projectId)
+  // As groupLanes: a project whose shown tasks sit on no node is not grouped.
+  return groups.some(group => group.node) ? walk(groups) : []
 }
 
 /** The summary bar's segments, left to right: finished work first, what stops it last. */
@@ -643,8 +646,23 @@ export type GroupLane<P> =
     }
   /** A group's own tasks, packed; `done` when they are the finished ones its chip opened. */
   | { kind: 'rows'; key: string; done: boolean; at: LaneAt; packed: P }
-  /** The ✓ 已完成 N chip that holds a group's finished tasks, one row. */
+  /** The ✓ 已完成 N chip that holds a group's finished tasks, one row; `count` is their last-level tasks, as the header counts. */
   | { kind: 'done'; key: string; count: number; open: boolean; start: number; end: number; at: LaneAt }
+
+/** Finished with nothing left open under it: what a group's ✓ 已完成 chip may hold. A done parent with open sub-tasks shown stays out. */
+export const finishedTask = (task: TimelineTask) => task.status === 'done' && flatTasks(task.children).every(child => child.status === 'done')
+
+/** A project's nodes whose name or prefix holds `query`, with every node under them: a search for a group shows its tasks. */
+export function matchingSubProjects(list: readonly SubProject[], projectId: string, query: string): Set<string> {
+  const needle = query.trim().toLowerCase()
+  const own = list.filter(node => node.projectId === projectId)
+  const out = new Set(needle ? own.filter(node => node.name.toLowerCase().includes(needle) || !!node.prefix?.toLowerCase().includes(needle)).map(node => node.id) : [])
+  for (let grew = out.size > 0; grew;) {
+    grew = false
+    for (const node of own) if (node.parentId && out.has(node.parentId) && !out.has(node.id)) { out.add(node.id); grew = true }
+  }
+  return out
+}
 
 /**
  * A grouped project's rows, top to bottom: per group in tree order its header,
@@ -675,8 +693,8 @@ export function groupLanes<P extends { rows: number }>(tasks: readonly TimelineT
     })
     groups++
     if (isFolded) return
-    const open = foldDone ? group.tasks.filter(task => task.status !== 'done') : group.tasks
-    const finished = foldDone ? group.tasks.filter(task => task.status === 'done') : []
+    const open = foldDone ? group.tasks.filter(task => !finishedTask(task)) : group.tasks
+    const finished = foldDone ? group.tasks.filter(finishedTask) : []
     if (open.length) {
       const packed = pack(open)
       lanes.push({ kind: 'rows', key, done: false, at: { groups, rows }, packed })
@@ -684,7 +702,7 @@ export function groupLanes<P extends { rows: number }>(tasks: readonly TimelineT
     }
     if (finished.length) {
       const isOpen = doneOpen(key), spans = flatTasks(finished)
-      lanes.push({ kind: 'done', key, count: finished.length, open: isOpen, start: Math.min(...spans.map(task => task.start)), end: Math.max(...spans.map(task => task.end)), at: { groups, rows } })
+      lanes.push({ kind: 'done', key, count: leafTasks(finished).length, open: isOpen, start: Math.min(...spans.map(task => task.start)), end: Math.max(...spans.map(task => task.end)), at: { groups, rows } })
       rows++
       if (isOpen) {
         const packed = pack(finished)
@@ -694,6 +712,9 @@ export function groupLanes<P extends { rows: number }>(tasks: readonly TimelineT
     }
     group.children.forEach(visit)
   }
-  groupBySubProject(tasks, list, projectId).forEach(visit)
+  const found = groupBySubProject(tasks, list, projectId)
+  // Nothing shown sits on a node: no lone 未分組 header, the project draws as it would without sub-projects.
+  if (found.every(group => !group.node)) return { lanes: [], groups: 0, rows: 0 }
+  found.forEach(visit)
   return { lanes, groups, rows }
 }

@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest'
-import { DAY_MS, buildTimeline, chartRange, groupBySubProject, groupKeys, groupLanes, packRows, taskSpan, taskStatus, timeTicks, viewTasks, weekStart, type TimelineItemInput as OverlayTaskItem, type TimelineProjectInput as Project, type TimelineSubProjectInput, type TimelineTask, type TimelineTaskInput as Task, type TimelineView } from './project-timeline'
+import { DAY_MS, buildTimeline, chartRange, finishedTask, groupBySubProject, groupKeys, groupLanes, matchingSubProjects, packRows, taskSpan, taskStatus, timeTicks, viewTasks, weekStart, type TimelineItemInput as OverlayTaskItem, type TimelineProjectInput as Project, type TimelineSubProjectInput, type TimelineTask, type TimelineTaskInput as Task, type TimelineView } from './project-timeline'
 
 const NOW = new Date(2026, 10, 24, 12).getTime()
 const project = (id: string, extra: Partial<Project> = {}): Project => ({ id, name: id, faviconUrl: null, ...extra })
@@ -235,6 +235,28 @@ describe('sub-project grouping', () => {
   it('opens the chip into packed rows, or packs finished work with the rest when it is not folded away', () => {
     expect(shape(lanes([], ['開發'])).slice(5, 8)).toEqual(['實作+母@3/2', '✓1▾@3/4', '舊稿@3/5'])
     expect(shape(lanes([], [], false)).slice(5, 7)).toEqual(['實作+舊稿+母@3/2', 'ungrouped:p▾@3/5'])
+  })
+
+  it('keeps a done parent with open sub-tasks out of the chip, and counts the chip in last-level tasks like the header', () => {
+    const tree = buildTimeline({
+      projects: [project('p')], now: NOW, items: [],
+      tasks: [
+        task('收尾', { subProjectId: '開發', status: 'done', completedAt: NOW }), task('確認', { parentTaskId: '收尾' }),
+        task('封存', { subProjectId: '開發', status: 'done', completedAt: NOW }), task('甲', { parentTaskId: '封存', status: 'done', completedAt: NOW }), task('乙', { parentTaskId: '封存', status: 'done', completedAt: NOW })
+      ]
+    })[0].tasks
+    expect(tree.map(task => [task.id, finishedTask(task)])).toEqual([['收尾', false], ['封存', true]])
+    const laid = groupLanes(tree, nodes, 'p', { folded: () => false, doneOpen: () => false, foldDone: true, pack })
+    expect(laid.lanes.map(lane => lane.kind === 'rows' ? lane.packed.ids : lane.kind === 'done' ? `✓${lane.count}` : lane.key)).toEqual(['開發', ['收尾'], '✓2'])
+  })
+
+  it('draws a project whose shown tasks sit on no node without groups, and finds nodes by name or prefix with their subtrees', () => {
+    const loose = buildTimeline({ projects: [project('p')], now: NOW, items: [], tasks: [task('雜項'), task('迷路', { subProjectId: '已刪除' })] })[0].tasks
+    expect(groupLanes(loose, nodes, 'p', { folded: () => false, doneOpen: () => false, foldDone: true, pack })).toEqual({ lanes: [], groups: 0, rows: 0 })
+    expect(groupKeys(loose, nodes, 'p')).toEqual([])
+    expect([...matchingSubProjects(nodes, 'p', '設')].sort()).toEqual(['文案', '設計'])
+    expect([...matchingSubProjects([...nodes, node('評', { prefix: 'Eval', sortOrder: 3 })], 'p', 'eval')]).toEqual(['評'])
+    expect(matchingSubProjects(nodes, 'p', '別處').size).toBe(0)
   })
 
   it('folds a group to its header, its child groups with it', () => {
