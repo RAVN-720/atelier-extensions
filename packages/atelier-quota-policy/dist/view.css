@@ -615,7 +615,7 @@ input.prop-name:focus {
   padding: 4px 8px;
   border-radius: var(--set-radius, var(--r-card));
   background: var(--glass-panel, var(--surface));
-  box-shadow: var(--wuwa-plate-edge, var(--shadow-card));
+  box-shadow: var(--stellar-plate-edge, var(--shadow-card));
 }
 .set-row {
   position: relative;
@@ -1169,9 +1169,9 @@ html[data-ui-style=clay][data-theme=dark] .set-plate {
   flex: 0 0 28px;
   height: 28px;
   border-radius: var(--r-full);
-  background: var(--wuwa-disc, var(--canvas-deep));
-  box-shadow: var(--wuwa-disc-ring, inset 0 0 0 1px var(--hairline));
-  color: var(--wuwa-disc-ink, var(--ink-2));
+  background: var(--stellar-disc, var(--canvas-deep));
+  box-shadow: var(--stellar-disc-ring, inset 0 0 0 1px var(--hairline));
+  color: var(--stellar-disc-ink, var(--ink-2));
   font-size: var(--text-sm);
   font-weight: 700;
 }

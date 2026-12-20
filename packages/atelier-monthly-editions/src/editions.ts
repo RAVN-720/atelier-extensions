@@ -3,13 +3,13 @@
  * and a mark. The phone and the
  * desktop overlay share this table; which month is showing is each device's own.
  */
-export type EditionStyle = 'frost' | 'riso' | 'sprout' | 'ink' | 'zen' | 'nautical' | 'retro' | 'glass' | 'papercut' | 'clay' | 'wuwa' | 'glisse'
+export type EditionStyle = 'frost' | 'riso' | 'sprout' | 'ink' | 'zen' | 'nautical' | 'retro' | 'glass' | 'papercut' | 'clay' | 'stellar' | 'glisse'
 
 /** Every month has its own style; a month without one falls back to the approved B style. */
 export const DEFAULT_EDITION_STYLE: EditionStyle = 'glass'
 export const EDITION_STYLE_LABELS: Record<EditionStyle, string> = {
   frost: '雪紙', riso: '孔版', sprout: '新芽', ink: '水墨', zen: '苔庭', nautical: '海圖', retro: '盛夏',
-  glass: '玻璃', papercut: '剪紙', clay: '陶土', wuwa: '鳴潮', glisse: '液態玻璃'
+  glass: '玻璃', papercut: '剪紙', clay: '陶土', stellar: '星潮', glisse: '液態玻璃'
 }
 
 
@@ -31,7 +31,7 @@ export const EDITIONS: readonly Edition[] = [
   { name: '暮色', hue: 305, glyph: '✦', style: 'glass' },
   { name: '紙月', hue: 285, glyph: '☾', style: 'papercut' },
   { name: '陶火', hue: 40, glyph: '◈', style: 'clay' },
-  { name: '墨林', hue: 185, glyph: '♤', style: 'wuwa' },
+  { name: '墨林', hue: 185, glyph: '♤', style: 'stellar' },
   { name: '星夜', hue: 260, glyph: '⋆', style: 'glisse' }
 ]
 
@@ -52,13 +52,13 @@ export function editionStyle(month: number): EditionStyle {
 }
 
 /**
- * What a style writes on the document root. Glisse and 鳴潮 refine glass:
+ * What a style writes on the document root. Glisse and 星潮 refine glass:
  * they keep every `data-ui-style='glass'` rule (plates, fields, reduced
  * transparency) and add their own material through `data-ui-variant`
- * (themes/glisse.css, themes/wuwa.css).
+ * (themes/glisse.css, themes/stellar.css).
  */
-export interface EditionStyleAttributes { uiStyle: Exclude<EditionStyle, 'glisse' | 'wuwa'>; uiVariant: 'glisse' | 'wuwa' | null }
+export interface EditionStyleAttributes { uiStyle: Exclude<EditionStyle, 'glisse' | 'stellar'>; uiVariant: 'glisse' | 'stellar' | null }
 export function editionStyleAttributes(month: number): EditionStyleAttributes {
   const style = editionStyle(month)
-  return style === 'glisse' || style === 'wuwa' ? { uiStyle: 'glass', uiVariant: style } : { uiStyle: style, uiVariant: null }
+  return style === 'glisse' || style === 'stellar' ? { uiStyle: 'glass', uiVariant: style } : { uiStyle: style, uiVariant: null }
 }

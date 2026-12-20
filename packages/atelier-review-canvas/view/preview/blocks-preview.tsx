@@ -1,6 +1,6 @@
 // Visual proof page for blocks pages (not shipped). Renders the package's TaskPage against the in-memory
 // blocks daemon, in a frame of the asked width, with only the theme tokens the host forwards to a view.
-// Built and photographed by view/preview/shoot.mjs; query: ?page=<fixture key>&width=900&theme=dark|light[&variant=wuwa][&seed=feedback]
+// Built and photographed by view/preview/shoot.mjs; query: ?page=<fixture key>&width=900&theme=dark|light[&variant=stellar][&seed=feedback]
 import '../view.css'
 import { createRoot } from 'react-dom/client'
 import { useSyncExternalStore } from 'react'

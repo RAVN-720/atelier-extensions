@@ -1,7 +1,7 @@
 /* 任務說明 (TaskNotes.tsx) and the rich markdown tone it renders with
    (MobileMarkdown tone="rich"). Colours are local tokens built from the shared
-   vocabulary; themes/wuwa/detail.css re-points
-   them for 鳴潮. */
+   vocabulary; themes/stellar/detail.css re-points
+   them for 星潮. */
 
 .task-notes { flex: none; gap: 10px; outline: 2px solid transparent; outline-offset: -2px; transition: outline-color var(--t-fast) var(--ease); }
 .mobile-stack.card.task-notes { padding: 14px 16px 16px; }
