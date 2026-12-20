@@ -1262,14 +1262,16 @@ it('recovers a partially deleted cache on the next run without resetting its idl
   expect(deleted(second)).toEqual([join(path, 'node_modules')]); expect(existsSync(join(path, 'src/a.ts'))).toBe(true)
   expect(deleted(await prune())).toEqual([])
 })
-it('keeps orphaned git metadata and malformed registration without risking source', async () => {
-  const path = worktree('corrupt'); file(join(path, '.git'), 'not a git pointer'); age(path)
-  const before = snapshot(path), peer = worktree('independent')
+it.each(['not a git pointer', '', '\n'])('preserves source and registration for a malformed .git file containing %j while reclaiming a peer cache', async pointer => {
+  const path = worktree('corrupt'), admin = join(repo, '.git/worktrees/corrupt')
+  file(join(path, '.git'), pointer); age(path)
+  const before = snapshot(path), registration = snapshot(admin), peer = worktree('independent')
   const report = await prune()
   expect(report.incomplete).toBe(false)
   expect(report.scan.exclusions['unreadable-worktree']).toBe(1)
   expect(deleted(report)).toEqual([join(peer, 'node_modules')])
   expect(snapshot(path)).toEqual(before)
+  expect(snapshot(admin)).toEqual(registration)
 })
 
 it.each(['atelier', 'Atelier'])('always protects the fixed %s stable checkout root when the configured source is a task checkout', async spelling => {
@@ -3434,17 +3436,18 @@ it.each(['cache-only', 'refresh', 'slot', 'preparation'])(
     expect(domain(report).kept).toContainEqual({ name: retained, reason: failed ? 'inspection-failed' : 'boundary-changed' })
   })
 
-it.each(['plain', 'prunable', 'unreadable', 'unreadable registered', 'unreadable pointer', 'same name', 'nested checkout'])(
+it.each(['plain', 'prunable', 'unreadable', 'unreadable registered', 'unreadable pointer', 'empty pointer', 'same name', 'nested checkout'])(
   'cleans independent idle peers in .worktrees (%s)', async kind => {
     const { realRepo, path, targets } = mergedTree('early')
     const normal = mergedTree('ordinary', 30).path
     const caches = [...targets, join(normal, '.next')].sort()
     const sibling = join(dirname(path), 'draft')
     let registration
-    if (['prunable', 'unreadable registered', 'unreadable pointer'].includes(kind)) {
+    if (['prunable', 'unreadable registered', 'unreadable pointer', 'empty pointer'].includes(kind)) {
       sh(realRepo, 'worktree', 'add', '-q', '--detach', sibling)
       registration = join(adminOf(sibling), 'gitdir')
       if (kind === 'prunable') unlinkSync(join(sibling, '.git'))
+      if (kind === 'empty pointer') file(join(sibling, '.git'), '')
       owners.owned.push({ ...owners.owned[1], path: sibling })
     }
     let peer
@@ -3467,7 +3470,7 @@ it.each(['plain', 'prunable', 'unreadable', 'unreadable registered', 'unreadable
       const report = await pressureRun()
       expect(report.incomplete).toBe(false)
       expect(report.scan.blockers).toEqual({})
-      expect(report.scan.exclusions[unreadable ? 'unreadable-worktree' : 'not-worktree']).toBe(1)
+      expect(report.scan.exclusions[unreadable || kind === 'empty pointer' ? 'unreadable-worktree' : 'not-worktree']).toBe(1)
       expect(domain(report).discoveryErrors).toEqual([])
       expect(domain(report).pressure.deleted).toBe(1)
       expect(deleted(report)).toEqual(caches)

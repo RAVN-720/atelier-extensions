@@ -254,7 +254,7 @@ function porcelain(stdout) {
 
 const metadataVersion = s => [s.dev, s.ino, s.size, s.mtimeNs, s.ctimeNs].join(':')
 
-function metadataLine(path) {
+function metadataLine(path, { allowEmpty = false } = {}) {
   const before = lstatSync(path, { bigint: true })
   if (!regularFile(before) || before.nlink !== 1n || before.size > READ_LIMIT) throw new Error('Invalid metadata')
   const fd = openProof(path, proofFlags.O_RDONLY | proofFlags.O_NOFOLLOW | proofFlags.O_NONBLOCK)
@@ -264,7 +264,7 @@ function metadataLine(path) {
     if (metadataVersion(proofStat(fd, { bigint: true })) !== token || readProof(fd, bytes) !== bytes.length - 1 ||
         metadataVersion(proofStat(fd, { bigint: true })) !== token || metadataVersion(lstatSync(path, { bigint: true })) !== token) throw new Error('Unstable metadata')
     const value = bytes.toString('utf8', 0, bytes.length - 1).replace(/\r?\n$/, '')
-    if (!value || /[\r\n\0\ufffd]/.test(value)) throw new Error('Invalid metadata line')
+    if ((!value && !allowEmpty) || /[\r\n\0\ufffd]/.test(value)) throw new Error('Invalid metadata line')
     return { value, token }
   } finally { closeProof(fd) }
 }
@@ -339,7 +339,8 @@ function checkout(path, observations) {
     return { key, kind, admin, common, token: JSON.stringify([key, kind, admin, common, ...evidence]) }
   }
   if (realDir(lstatSync(pointer))) return observe('main-checkout', pointer, pointer, [directoryKey(pointer)])
-  const line = metadataLine(pointer)
+  // A stable empty .git file has no target. Classify it with other invalid local pointers.
+  const line = metadataLine(pointer, { allowEmpty: true })
   const match = /^gitdir: (.+)$/.exec(line.value)
   if (!match) throw Object.assign(new Error('Invalid repository pointer'), { invalidPointer: true })
   const admin = metadataPath(path, match[1])
