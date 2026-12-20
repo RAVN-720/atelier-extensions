@@ -24,7 +24,7 @@ export interface Project {
    * failed) — the UI then draws `icon` as before.
    */
   faviconUrl: string | null
-  /** Logos drawn for a monthly style (style id, e.g. `wuwa`, → image data URL); absent from older hosts. */
+  /** Logos drawn for a monthly style (style id, e.g. `stellar`, → image data URL); absent from older hosts. */
   themeIcons?: Record<string, string> | null
   /** Absent from older hosts: read as `standard`. A matter is temporary (docs/matters.md). */
   kind?: ProjectKind

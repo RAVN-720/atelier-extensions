@@ -137,7 +137,7 @@ it('bounds loop data for unfamiliar owners while preserving the shared emblem st
 it("gives a project owner its project's emblem symbol and keeps reserved handles on their own", async () => {
   savePng()
   const emblem = Buffer.from('emblem bytes').toString('base64')
-  db.prepare("INSERT INTO projects (id, name, color, created_at, theme_icons) VALUES ('p1', 'NoteCard', 'sky', 1, ?)").run(JSON.stringify({ wuwa: `data:image/webp;base64,${emblem}` }))
+  db.prepare("INSERT INTO projects (id, name, color, created_at, theme_icons) VALUES ('p1', 'NoteCard', 'sky', 1, ?)").run(JSON.stringify({ stellar: `data:image/webp;base64,${emblem}` }))
   insertOwnerRow(db, { id: 'o2', handle: 'notecard', name: 'NoteCard', persona: '', loop: 'Crawl', projectId: 'p1', conversationId: 'c2', avatarId: null, kind: 'loop', scope: 'loop', status: 'active', createdAt: 1, updatedAt: 1 })
   const started = startOwnerAvatar('o2')
   await waitFor(async () => expect((readOwnerAvatar(started.id)).status).toBe('ready'))

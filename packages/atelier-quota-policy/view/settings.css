@@ -5,7 +5,7 @@
 .set-head { display: flex; align-items: center; gap: 12px; }
 .set-head .section-label { flex: 1; min-width: 0; font-size: var(--text-xl); }
 .set-head .btn { min-height: 40px; }
-.set-plate { display: grid; gap: 0; padding: 4px 8px; border-radius: var(--set-radius, var(--r-card)); background: var(--glass-panel, var(--surface)); box-shadow: var(--wuwa-plate-edge, var(--shadow-card)); }
+.set-plate { display: grid; gap: 0; padding: 4px 8px; border-radius: var(--set-radius, var(--r-card)); background: var(--glass-panel, var(--surface)); box-shadow: var(--stellar-plate-edge, var(--shadow-card)); }
 
 .set-row { position: relative; display: flex; align-items: center; gap: 12px; min-height: 60px; padding: 8px; min-width: 0; color: var(--ink); text-align: left; }
 .set-row + .set-row { background: linear-gradient(var(--hairline), var(--hairline)) 8px 0 / calc(100% - 16px) 1px no-repeat; }
@@ -137,7 +137,7 @@ html[data-ui-style='clay'][data-theme='dark'] .set-plate { --ink-3: oklch(68% .0
 .set-steps { display: flex; flex-direction: column; gap: 12px; margin: 0; padding: 0; list-style: none; }
 .set-steps > li { display: flex; gap: 12px; align-items: flex-start; }
 .set-steps > li > div, .set-steps > li > form { display: flex; flex: 1; flex-direction: column; gap: 12px; min-width: 0; }
-.set-num { display: grid; place-items: center; flex: 0 0 28px; height: 28px; border-radius: var(--r-full); background: var(--wuwa-disc, var(--canvas-deep)); box-shadow: var(--wuwa-disc-ring, inset 0 0 0 1px var(--hairline)); color: var(--wuwa-disc-ink, var(--ink-2)); font-size: var(--text-sm); font-weight: 700; }
+.set-num { display: grid; place-items: center; flex: 0 0 28px; height: 28px; border-radius: var(--r-full); background: var(--stellar-disc, var(--canvas-deep)); box-shadow: var(--stellar-disc-ring, inset 0 0 0 1px var(--hairline)); color: var(--stellar-disc-ink, var(--ink-2)); font-size: var(--text-sm); font-weight: 700; }
 .mobile-settings-topic.set-flat { cursor: default; }
 .mobile-settings-topic.set-flat .atelier-field { flex: none; width: 140px; margin: 0; }
 .mobile-settings-topic .account-dial { flex: 0 0 40px; width: 40px; height: 40px; }

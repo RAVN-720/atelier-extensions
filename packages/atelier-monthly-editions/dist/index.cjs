@@ -52,7 +52,7 @@ var EDITION_STYLE_LABELS = {
   glass: "\u73BB\u7483",
   papercut: "\u526A\u7D19",
   clay: "\u9676\u571F",
-  wuwa: "\u9CF4\u6F6E",
+  stellar: "\u661F\u6F6E",
   glisse: "\u6DB2\u614B\u73BB\u7483"
 };
 var EDITIONS = [
@@ -66,7 +66,7 @@ var EDITIONS = [
   { name: "\u66AE\u8272", hue: 305, glyph: "\u2726", style: "glass" },
   { name: "\u7D19\u6708", hue: 285, glyph: "\u263E", style: "papercut" },
   { name: "\u9676\u706B", hue: 40, glyph: "\u25C8", style: "clay" },
-  { name: "\u58A8\u6797", hue: 185, glyph: "\u2664", style: "wuwa" },
+  { name: "\u58A8\u6797", hue: 185, glyph: "\u2664", style: "stellar" },
   { name: "\u661F\u591C", hue: 260, glyph: "\u22C6", style: "glisse" }
 ];
 function parsePinnedEdition(value) {

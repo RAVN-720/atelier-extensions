@@ -29,8 +29,8 @@ mkdirSync(out, { recursive: true })
 
 await build({ ...viewBundle, entryPoints: [resolve(`view/preview/${mode === 'feedback' ? 'blocks' : mode}-preview.tsx`)], outfile: join(work, 'preview.js'), target: 'chrome120' })
 const styles = join(checkout, 'src/renderer/styles')
-const css = (variant) => ['domains/foundation.css', 'domains/theme-dark.css', ...(variant === 'wuwa' ? ['themes/glass.css', 'themes/wuwa.css'] : [])]
-for (const variant of ['', 'wuwa']) writeFileSync(join(work, `index${variant ? `-${variant}` : ''}.html`), `<!doctype html><html lang="zh-Hant"${variant ? ` data-ui-style="glass" data-ui-variant="${variant}"` : ''}><head><meta charset="utf-8">
+const css = (variant) => ['domains/foundation.css', 'domains/theme-dark.css', ...(variant === 'stellar' ? ['themes/glass.css', 'themes/stellar.css'] : [])]
+for (const variant of ['', 'stellar']) writeFileSync(join(work, `index${variant ? `-${variant}` : ''}.html`), `<!doctype html><html lang="zh-Hant"${variant ? ` data-ui-style="glass" data-ui-variant="${variant}"` : ''}><head><meta charset="utf-8">
 ${css(variant).map(file => `<link rel="stylesheet" data-host-css href="${mode === 'drawio' ? `/styles/${file}` : pathToFileURL(join(styles, file))}">`).join('\n')}
 <link rel="stylesheet" href="preview.css">
 <style>html,body{margin:0;background:var(--canvas);font-family:var(--font-reading, var(--font));} .preview-frame{box-sizing:content-box;padding:24px;} .preview-frame > .task-page.task-page{height:100%;}</style>
@@ -281,8 +281,8 @@ async function shootBlocks() {
   await click('[aria-label="對照方式"] button:nth-of-type(2)')
   await settle()
   await shoot('compare-side-dark-1400')
-  // A month's edition: the same page under the 鳴潮 tokens.
-  for (const theme of ['dark', 'light']) { await open({ page: 'longform', theme, width: 900, variant: 'wuwa' }); await shoot(`longform-wuwa-${theme}-900`) }
+  // A month's edition: the same page under the 星潮 tokens.
+  for (const theme of ['dark', 'light']) { await open({ page: 'longform', theme, width: 900, variant: 'stellar' }); await shoot(`longform-stellar-${theme}-900`) }
 }
 
 async function checkDrawio() {

@@ -22,7 +22,7 @@
   --danger-tint: oklch(94.5% 0.03 25);
   --disabled-opacity: 0.6;
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
-  --font-reading: 'Wuwa Sans', 'Heiti TC', 'PingFang TC', -apple-system, system-ui, sans-serif;
+  --font-reading: 'Stellar Sans', 'Heiti TC', 'PingFang TC', -apple-system, system-ui, sans-serif;
   --hairline: oklch(30% 0.02 60 / 0.06);
   --hover-wash: oklch(30% 0.02 60 / 0.05);
   --hud-danger: oklch(72% 0.16 25);
