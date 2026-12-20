@@ -1,5 +1,9 @@
 # Changes
 
+## 1.3.2
+
+Rebuilt with the project timeline's 1.2.0 styles (sub-project groups); nothing changes in this view.
+
 ## 1.3.1
 
 Keep sticky task labels and the clip under the person column while scrolling, after the project timeline stopped providing them.
