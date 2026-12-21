@@ -86,18 +86,20 @@ async function main() {
     const flow = await callDaemon(daemon, 'task.workflowState', { taskId: link.taskId })
     const { issue } = await linearGraphql(ISSUE, { id: link.externalId })
     if (!issue) continue
-    const acceptanceCommentBody = task.status === 'done' && prior?.phase !== 'done' && !prior?.pending
+    // An older writer could have prepared a review from a mention in prose.
+    const resume = prior?.pending?.phase === 'review' ? null : prior?.pending
+    const acceptanceCommentBody = task.status === 'done' && prior?.phase !== 'done' && !resume
       ? await readAcceptanceComment(linearGraphql, flow?.records ?? [], issue.id)
       : null
-    const plan = prior?.pending ?? planWriteback({
+    const plan = resume ?? planWriteback({
       lastPhase: state[link.externalId]?.phase ?? null,
       task,
       records: flow?.records ?? [],
       issue: { ...issue, team: { states: issue.team?.states?.nodes ?? [] } },
       acceptanceCommentBody
     })
-    if (!plan) continue
-    console.log(JSON.stringify({ issue: issue.identifier, phase: plan.phase, stateId: plan.stateId, dryRun: !!args.dryRun }))
+    if (!plan && !prior?.pending) continue
+    if (plan) console.log(JSON.stringify({ issue: issue.identifier, phase: plan.phase, stateId: plan.stateId, dryRun: !!args.dryRun }))
     if (args.dryRun) continue
     await applyWriteback({ graphql: linearGraphql, state, key: link.externalId, issue, taskId: task.id, plan, save })
   }

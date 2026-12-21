@@ -10,14 +10,14 @@ const STATES = [
 ]
 const issue = (overrides = {}) => ({ title: 'TKT-1 thing', state: { type: 'unstarted' }, team: { states: STATES }, ...overrides })
 const pr = 'https://github.com/example-co/shop_backend/pull/1720'
-const reviewed = [{ status: 'done', output: { summary: 'ok', pr: `opened ${pr}` } }]
+const reviewed = [{ status: 'done', output: { summary: 'ok', pullRequestUrl: pr } }]
 const started = { type: 'started' }
 
 describe('linear write-back', () => {
   it('collects PR urls only from finished stages, once each', () => {
     expect(pullRequestUrls([
       ...reviewed, ...reviewed,
-      { status: 'failed', output: { pr: 'https://github.com/a/b/pull/9' } }
+      { status: 'failed', output: { prUrl: 'https://github.com/a/b/pull/9' } }
     ])).toEqual([pr])
   })
 

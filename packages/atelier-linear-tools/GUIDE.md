@@ -263,11 +263,35 @@ it; the rest are skipped as `missing_required_label`. The label is visible to
 everyone on the tracker, so its name must not reveal the tooling; set it in
 the host wrapper, not here.
 
-`linear-writeback.mjs` mirrors progress back: when a linked task starts,
-opens a PR, or finishes, the issue moves to In Progress / In Review / Done and
-gets a PR review comment or a separate concise completion result (`lib/linear-writeback.mjs` holds the rules).
-Starting and canceling are silent; state synchronization continues. The completion
-comment leads with the final product outcome, then up to two screenshots from the
+`linear-writeback.mjs` moves a linked issue to In Progress when work starts.
+Starting and canceling are silent.
+
+### PR review comments
+
+For an active task, writeback moves the issue to In Review and posts one comment
+when a finished stage declares a GitHub PR. Use `pullRequestUrl` or `prUrl` at
+the top level of the stage output. Both count if present. Put companion PRs in
+the top-level `companionPullRequests` array, with one `url` per entry.
+
+```json
+{
+  "summary": "Depends on https://github.com/example-co/shop_backend/pull/1719",
+  "pullRequestUrl": "https://github.com/example-co/shop_backend/pull/1720",
+  "companionPullRequests": [{ "url": "https://github.com/example-co/shop_client/pull/1720" }]
+}
+```
+
+The comment lists the backend PR and then the client PR, each once in first-seen
+order. With just the summary, the issue stays In Progress without a review comment.
+After an interruption, writeback rebuilds an unsent review comment if the PR list
+changed and drops it if no declarations remain. Later reports leave posted comments
+unchanged. If the task has already finished at the first check, writeback goes
+straight to the completion result.
+
+### Completion and recovery
+
+When work finishes, writeback posts a separate result and moves internal issues
+to Done. The comment leads with the final product outcome, then up to two screenshots from the
 read-back UAT comment, or recorded comparison/test evidence. Failed and unrun
 checks remain explicit; missing evidence is not called verified. UAT comments stay
 unchanged. Release-lifecycle-owned tasks use their own final report writer.
