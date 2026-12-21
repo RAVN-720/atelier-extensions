@@ -102,7 +102,7 @@ function Rules({ sync, data }: { sync: AsanaSync; data: SyncView }) {
       {rules.map(rule => {
         const current = rule.id === draft.id
         const result = data.lastRun?.rules[rule.id]
-        const problem = rule.enabled && result ? failureText(result.failure, result.httpStatus) : null
+        const problem = rule.enabled && result ? failureText(result.failure, result.httpStatus) ?? failureText(result.mentionFailure, result.mentionStatus) : null
         return <Pressable type="button" className="rule" key={rule.id} aria-current={current} onClick={() => { if (!current) guard(() => setSelection(select(rule))) }}>
           <span className="rule-ico">{rule.writeback ? <ArrowLeftRight aria-hidden="true"/> : <ArrowRight aria-hidden="true"/>}</span>
           <span className="rule-text">
@@ -126,7 +126,7 @@ function Rules({ sync, data }: { sync: AsanaSync; data: SyncView }) {
         </div>
       </>}
       <div className="last-run">
-        <p role="status">{data.running ? '正在同步…' : run ? `上次同步 ${date(run.at)}${run.idle ? ' · 沒有啟用的規則' : ` · 匯入 ${run.totals.imported} 張`}${run.writeback.completed ? ` · 回寫 ${run.writeback.completed} 張` : ''}` : '還沒有同步過'}</p>
+        <p role="status">{data.running ? '正在同步…' : run ? `上次同步 ${date(run.at)}${run.idle ? ' · 沒有啟用的規則' : ` · 匯入 ${run.totals.imported} 張`}${run.totals.mentions ? ` · tag 我的留言 ${run.totals.mentions} 筆` : ''}${run.writeback.completed ? ` · 回寫 ${run.writeback.completed} 張` : ''}` : '還沒有同步過'}</p>
         {failure && <p className="rule-problem">{failure}</p>}
         <Pressable type="button" className="as-btn" disabled={lock || data.running || !rules.some(rule => rule.enabled)} aria-disabled={busy || undefined}
           onClick={() => { if (!busy) void sync.write('runNow') }}>立即同步</Pressable>

@@ -81,7 +81,8 @@ export function normalizeRules(input, accounts, previous = []) {
     return {
       id, name, enabled: raw.enabled === true, accountId: account.id, workspaceGid: raw.workspaceGid,
       projectGid: workspaceWide ? null : raw.projectGid, assigneeGids, statusMode, sectionGids,
-      atelierProjectId: raw.atelierProjectId, workflowIds, writeback: raw.writeback === true, limit,
+      atelierProjectId: raw.atelierProjectId, workflowIds, writeback: raw.writeback === true,
+      ...(raw.mentions === true ? { mentions: true } : {}), limit,
       labels: {
         project: label(rawLabels.project), atelierProject: label(rawLabels.atelierProject),
         assignees: labels(rawLabels.assignees, assigneeGids), sections: labels(rawLabels.sections, sectionGids),

@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.1.0
+
+- Per rule, comments and descriptions that tag you become work, including on tasks assigned to other people. They join the Atelier task that already handles the Asana task, or its open parent task, open a linked follow-up when that task is done, and otherwise open a new task. Off by default.
+- A task opened by a comment never completes the Asana task.
+- OAuth apps with chosen permissions now also need `stories:read`; accounts connected before keep working and need a reconnect only to read comments.
+
 ## 2.0.0
 
 - Settings page under Settings → Extensions.

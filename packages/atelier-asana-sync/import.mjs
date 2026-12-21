@@ -22,7 +22,7 @@ export class RuleStopped extends Error {
 export const unavailable = error => [403, 404, 410].includes(error?.status)
 
 // Keep the imported fields editable through the workspace client's limits.
-function shorten(text, maxLength) {
+export function shorten(text, maxLength) {
   if (text.length <= maxLength) return text
   return text.slice(0, maxLength - 1).replace(/[\uD800-\uDBFF]$/, '') + '…'
 }
@@ -157,6 +157,15 @@ export async function importRule({ rule, rules, fetched, asana, call, store, lin
   const allowed = await eligibleWorkflows(call, rule)
   const copyOf = copiesFor(fetched, rule)
   const { ownership } = await store.read()
+  // Someone else's task that a comment brought in becomes this rule's once it is assigned here.
+  const assigned = [...fetched.get(rule.id).values()].filter(task => ownership[task.gid]?.mention && !ownership[task.gid].pending
+    && matchesRule(task, rule) && ownerOf(task, rules, copyOf, rule.accountId)?.rule.id === rule.id && linkMatches(links.get(task.gid), rule.atelierProjectId))
+  if (assigned.length) await store.update(state => {
+    for (const task of assigned) {
+      const { mention, ...entry } = state.ownership[task.gid] ?? {}
+      if (mention) state.ownership[task.gid] = { ...entry, accountId: rule.accountId, ruleId: rule.id }
+    }
+  })
   const candidates = [...fetched.get(rule.id).values()]
     .filter(task => matchesRule(task, rule) && !links.has(task.gid) && !ownership[task.gid])
     .sort((a, b) => String(a.created_at ?? '').localeCompare(String(b.created_at ?? '')) || a.gid.localeCompare(b.gid))
@@ -196,7 +205,7 @@ export async function importRule({ rule, rules, fetched, asana, call, store, lin
   return parents
 }
 
-async function routeOwned({ task, rule, input, allowed, call, store }) {
+export async function routeOwned({ task, rule, input, allowed, call, store }) {
   const readLink = async () => (await call('external.links', { source: SOURCE, externalIds: [task.gid] })).find(link => link.externalId === task.gid)
   let routed, routeError
   try {
@@ -218,7 +227,7 @@ async function routeOwned({ task, rule, input, allowed, call, store }) {
     if (!entry?.pending) return
     if (verified) {
       state.ownership[task.gid] = { accountId: entry.accountId, ruleId: entry.ruleId, workspaceGid: entry.workspaceGid,
-        atelierProjectId: entry.atelierProjectId, taskId: link.taskId }
+        atelierProjectId: entry.atelierProjectId, taskId: link.taskId, ...(entry.mention ? { mention: true } : {}) }
     } else delete state.ownership[task.gid]
   })
   // A lost response whose task did land is a success; anything else stops this rule for the round.
@@ -236,7 +245,7 @@ export async function settlePending(store, links) {
       const link = links.get(taskGid)
       if (linkMatches(link, entry.atelierProjectId)) {
         state.ownership[taskGid] = { accountId: entry.accountId, ruleId: entry.ruleId, workspaceGid: entry.workspaceGid,
-          atelierProjectId: entry.atelierProjectId, taskId: link.taskId }
+          atelierProjectId: entry.atelierProjectId, taskId: link.taskId, ...(entry.mention ? { mention: true } : {}) }
       } else delete state.ownership[taskGid]
       settled++
     }
