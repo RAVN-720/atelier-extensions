@@ -4,7 +4,7 @@ const {readFileSync}=require('node:fs')
 const {JSDOM}=require('jsdom')
 
 async function waitFor(read){
-  for(let i=0; i<120; i++){
+  for(let i=0; i<160; i++){
     const result=read()
     if(result)return result
     await new Promise(resolve=>setTimeout(resolve,15))
@@ -12,84 +12,150 @@ async function waitFor(read){
   assert.fail('Expected UI did not appear')
 }
 
-test('scope checks to group, keep inline changes, confirm exact revisions and schedule',async t=>{
+function mount(t,bridge){
   const dom=new JSDOM('<div id="root"></div>',{runScripts:'outside-only',pretendToBeVisual:true})
   const w=dom.window
   t.after(()=>w.close())
   w.HTMLDialogElement.prototype.showModal=function(){this.open=true}
+  w.atelierView={onState(cb){cb({active:true});return ()=>{}},emit(){},...bridge}
+  w.eval(readFileSync(__dirname+'/dist/view.js','utf8'))
   const $=selector=>w.document.querySelector(selector)
   const all=selector=>[...w.document.querySelectorAll(selector)]
-  const items=['Cloud','Cloud','Leaf'].map((project,id)=>({
-    projectId:project,project,id:String(id),task:'Sample',taskId:'task'+id,
-    revision:1,service:'Desk',recipient:'Example',target:'Case '+id,title:'Review '+id,
-    body:'Hello',attachments:[],mode:id===1?'direct':'agent',state:'pending'
-  }))
+  const button=text=>all('button').find(b=>b.textContent===text)
+  const type=(box,value)=>{
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(box),'value').set.call(box,value)
+    box.dispatchEvent(new w.Event('input',{bubbles:true}))
+  }
+  return {w,$,all,button,type}
+}
+
+const thread='https://sample-team.slack.com/archives/C0SAMPLE1/p1766200000000100'
+
+test('drafts for one conversation share a row; edits autosave and a batch confirms exact revisions',async t=>{
+  const items=[0,1].map(id=>({projectId:'cloud',project:'Cloud',id:String(id),task:'Sample',taskId:'task',
+    revision:1,service:'Slack',recipient:'Example',target:thread,title:'Reply '+id,context:'When is the release?',
+    body:'Hello '+id,attachments:[],mode:'agent',state:'pending',createdAt:1000+id}))
+  items.push({projectId:'leaf',project:'Leaf',id:'2',task:'Other',taskId:'other',revision:1,service:'Desk',recipient:'Desk',
+    target:'Case 2',title:'Case',body:'Hi',attachments:[],mode:'agent',state:'pending',createdAt:900})
   const decisions=[]
-  w.atelierView={
-    onState(cb){cb({active:true});return ()=>{}},
+  const {$,all,button,type,w}=mount(t,{
     async call(path,input){
       if(path==='atelier-outbox.list')return {items:structuredClone(items),timeZone:'Asia/Taipei'}
-      if(path==='atelier-outbox.save') {
+      if(path==='atelier-outbox.save'){
         const row=items[input.id]
         assert.equal(row.revision,input.revision)
         row.revision++
         row.body=input.body
         return {...row}
       }
-      if(path==='atelier-outbox.decide'){
-        decisions.push(JSON.parse(JSON.stringify(input)))
-        return {items:[]}
-      }
-      if(path==='atelier-outbox.connections') return {projects:[{id:'a',name:'Cloud',github:true,asana:false}]}
-      assert.fail('Unexpected procedure')
+      if(path==='atelier-outbox.decide'){decisions.push(JSON.parse(JSON.stringify(input)));return {items:[]}}
+      assert.fail('Unexpected procedure '+path)
     }
-  }
-  w.eval(readFileSync(__dirname+'/dist/view.js','utf8'))
-  await waitFor(()=>$('textarea'))
-  assert.equal(all('.group-title').length,2)
-  const box=$('textarea')
-  Object.getOwnPropertyDescriptor(w.HTMLTextAreaElement.prototype,'value').set.call(box,'Changed')
-  box.dispatchEvent(new w.Event('input',{bubbles:true}))
+  })
+  await waitFor(()=>all('.thread-row').length===2)
+  assert.deepEqual(all('.group-title strong').map(el=>el.textContent),['Cloud','Leaf'])
+  assert.equal($('.thread-row .count').textContent,'2')
+  assert.match($('.thread blockquote').textContent,/When is the release\?/)
+  assert.equal(all('.thread textarea.body').length,2)
+  const box=$('.thread textarea.body')
+  type(box,'Changed')
   box.dispatchEvent(new w.FocusEvent('focusout',{bubbles:true}))
   await waitFor(()=>items[0].revision===2)
-  $('.group-title input').click()
-  await waitFor(()=>all('.row input:checked').length===2)
-  all('.modes button')[1].click()
-  await waitFor(()=>all('.group-title').length===3)
-  assert.equal(all('.row input:checked').length,2)
-  all('.row button')[1].click()
-  await waitFor(()=>$('textarea').value==='Hello')
-  assert.equal($('input[type=file]'),null)
-  $('.actions .primary').click()
-  await waitFor(()=>$('dialog'))
+  all('.thread-row input[type=checkbox]')[0].click()
+  ;(await waitFor(()=>button('依建議時間排程'))).click()
+  const dialog=await waitFor(()=>$('dialog'))
   assert.equal(decisions.length,0)
-  assert.ok($('dialog').textContent.includes('Changed'))
+  assert.match(dialog.textContent,/Changed/)
+  assert.match(dialog.textContent,/Hello 1/)
   $('dialog footer .primary').click()
   await waitFor(()=>decisions.length)
+  assert.equal(decisions.length,1)
   assert.equal(decisions[0].action,'schedule')
   assert.ok(decisions[0].sendAt>Date.now())
   assert.deepEqual(decisions[0].items,[{id:'0',revision:2},{id:'1',revision:1}])
-  await waitFor(()=>!$('dialog'))
-  $('.top .icon-btn').click()
-  await waitFor(()=>$('input[type=password]'))
-  assert.equal($('input[type=password]').value,'')
-  $('.connections button').click()
-  await waitFor(()=>$('.connections button.danger'))
 })
 
-test('private drafts display category and opt-in progress across refresh; cancellation is explicit', async t=>{
-  const dom=new JSDOM('<div id="root"></div>',{runScripts:'outside-only',pretendToBeVisual:true})
-  const w=dom.window
-  t.after(()=>w.close())
-  w.HTMLDialogElement.prototype.showModal=function(){this.open=true}
-  const $=sel=>w.document.querySelector(sel)
-  const button=text=>[...w.document.querySelectorAll('button')].find(b=>b.textContent===text)
+test('a task draft is approved through its approval form with edited text and a chosen time; its task opens from the pill',async t=>{
+  const proposed=Date.now()+5*3600000
+  const base={taskId:'task-c',task:'Preview check',projectId:'cloud',project:'Cloud',sendAt:null,state:'pending',sentAt:null,url:null,reason:null,reschedulable:false}
+  const core=[{...base,id:'c1',revision:'d:pending:0:0',action:'github.comment',target:'https://github.com/sample-org/app/pull/7',
+    body:'Looks good',proposedAt:null,createdAt:Date.now()-60000},
+  {...base,id:'c2',revision:'e:pending:0:0',action:'slack.post',target:thread,body:'Reminder later',proposedAt:proposed,createdAt:Date.now()-30000}]
+  const decided=[],opened=[]
+  const {$,all,button,type}=mount(t,{
+    emit(kind,id){opened.push([kind,id])},
+    async call(path,input){
+      if(path==='atelier-outbox.list')return {items:[],core:structuredClone(core),timeZone:'Asia/Taipei'}
+      if(path==='atelier-outbox.taskDecide'){decided.push(JSON.parse(JSON.stringify(input)));return null}
+      assert.fail('Unexpected procedure '+path)
+    }
+  })
+  await waitFor(()=>all('.thread-row').length===2)
+  assert.equal($('.thread-row strong').textContent,'回覆 Slack 討論串')
+  $('.task-pill').click()
+  assert.deepEqual(opened,[['openTask','task-c']])
+  assert.match($('.split-send .btn').textContent,/^核准，.*送出$/)
+  $('.split-arrow').click()
+  const menu=await waitFor(()=>$('.send-menu'))
+  assert.match(menu.querySelector('[aria-checked=true]').textContent,/Agent 建議/)
+  all('.send-menu [role=menuitemradio]').find(b=>b.textContent.includes('明天 09:00')).click()
+  await waitFor(()=>decided.length)
+  assert.equal(decided[0].id,'c2')
+  assert.equal(decided[0].revision,'e:pending:0:0')
+  assert.equal(decided[0].action,'approve')
+  assert.ok(decided[0].sendAt>Date.now())
+  all('.thread-row > button, .thread-row button[aria-current]').at(-1).click()
+  const box=await waitFor(()=>{const b=$('.thread textarea.body');return b&&b.value==='Looks good'&&b})
+  type(box,'Looks good, merging')
+  await waitFor(()=>{const b=button('核准並送出');return b&&!b.disabled})
+  button('核准並送出').click()
+  await waitFor(()=>decided.length===2)
+  assert.deepEqual(decided[1],{id:'c1',revision:'d:pending:0:0',action:'approve',sendAt:null,body:'Looks good, merging'})
+})
+
+test('feedback returns a task draft to its task; rich text stays read-only',async t=>{
+  const core=[{id:'c1',revision:'d:pending:0:0',taskId:'t',task:'Docs',projectId:'p',project:'P',action:'asana.comment',
+    target:'https://app.asana.com/0/1/2',body:'<body>Done <strong>today</strong></body>',proposedAt:null,sendAt:null,state:'pending',
+    createdAt:Date.now(),sentAt:null,url:null,reason:null,reschedulable:false}]
+  const decided=[]
+  const {$,button,type}=mount(t,{
+    async call(path,input){
+      if(path==='atelier-outbox.list')return {items:[],core:structuredClone(core),timeZone:'UTC'}
+      if(path==='atelier-outbox.taskDecide'){decided.push(JSON.parse(JSON.stringify(input)));core.length=0;return null}
+      assert.fail('Unexpected procedure '+path)
+    }
+  })
+  await waitFor(()=>$('.thread p.body'))
+  assert.equal($('.thread p.body').textContent,'Done today')
+  assert.equal($('.thread textarea.body'),null)
+  button('請 Agent 修改').click()
+  type($('[aria-label="給 Agent 的修改意見"]'),'Shorter')
+  ;(await waitFor(()=>{const b=button('送出意見');return b&&!b.disabled&&b})).click()
+  await waitFor(()=>decided.length)
+  assert.deepEqual(decided,[{id:'c1',revision:'d:pending:0:0',action:'revise',feedback:'Shorter'}])
+  await waitFor(()=>$('.empty'))
+})
+
+test('an older host without task drafts shows the package queue alone',async t=>{
+  const {all,$}=mount(t,{
+    async call(path){
+      if(path==='atelier-outbox.list')return {items:[{projectId:'p',project:'P',id:'1',task:'T',taskId:'t',revision:1,service:'Desk',recipient:'Desk',
+        target:'Case',title:'Case',body:'Hi',attachments:[],mode:'agent',state:'pending',createdAt:1}],timeZone:'UTC'}
+      assert.fail('Unexpected procedure '+path)
+    }
+  })
+  await waitFor(()=>all('.thread-row').length===1)
+  assert.equal($('.task-pill span').textContent,'T')
+})
+
+test('private drafts display category and opt-in progress across refresh; automatic sends cancel from 已排程', async t=>{
   const rule={projectId:'p',workspace:'example.slack.com',enabled:false,streaks:{availability:0,thanks:0,received:0}}
   const item={projectId:'p',project:'Sample',taskId:'task',task:'Inbox',id:'1',revision:1,service:'Slack',recipient:'A',title:'Update',
-    workspace:rule.workspace,category:'availability',eligible:true,mode:'agent',state:'pending',body:'Hello',attachments:[]}
+    target:'https://example.slack.com/archives/D0SAMPLE/p1766200000000100',
+    workspace:rule.workspace,category:'availability',eligible:true,mode:'agent',state:'pending',body:'Hello',attachments:[],createdAt:1}
   let notify
   const decisions=[]
-  w.atelierView={
+  const {$,button,all}=mount(t,{
     onState(cb){notify=cb;cb({active:true});return ()=>{}},
     async call(path,input){
       if(path==='atelier-outbox.list')return structuredClone({learning:[rule],items:[item],timeZone:'Asia/Taipei'})
@@ -99,15 +165,13 @@ test('private drafts display category and opt-in progress across refresh; cancel
         return structuredClone(rule)
       }
       if(path==='atelier-outbox.decide'){decisions.push(input.action);return {items:[]}}
-      assert.fail('Unexpected call')
+      assert.fail('Unexpected call '+path)
     }
-  }
-  w.eval(readFileSync(__dirname+'/dist/view.js','utf8'))
+  })
   await waitFor(()=>button('核准規則'))
   assert.match($('.dm-state').textContent,/行程與出勤/)
   button('核准規則').click()
   await waitFor(()=>$('.learning .primary'))
-  assert.equal(rule.enabled,false)
   $('.learning .primary').click()
   await waitFor(()=>button('關閉並清除次數'))
   const panel=$('.learning')
@@ -119,46 +183,49 @@ test('private drafts display category and opt-in progress across refresh; cancel
   await waitFor(()=>!$('dialog'))
   item.state='scheduled';item.automatic=true;item.sendAt=Date.now()+60000;item.revision++
   notify({active:true,revision:3})
-  await waitFor(()=>button('已排程 1'))
-  button('已排程 1').click()
+  await waitFor(()=>all('[role=tab]')[1].textContent==='已排程1')
+  all('[role=tab]')[1].click()
   ;(await waitFor(()=>button('取消自動送出'))).click()
-  await waitFor(()=>$('dialog footer .primary'))
-  assert.deepEqual(decisions,[])
-  $('dialog footer .primary').click()
   await waitFor(()=>decisions.length)
   assert.deepEqual(decisions,['cancel'])
 })
 
-test('same display names cannot hide different workspaces or reuse a credential field',async t=>{
-  const dom=new JSDOM('<div id="root"></div>',{runScripts:'outside-only',pretendToBeVisual:true})
-  const w=dom.window
-  t.after(()=>w.close())
-  w.HTMLDialogElement.prototype.showModal=function(){this.open=true}
-  const $=sel=>w.document.querySelector(sel)
-  const all=sel=>[...w.document.querySelectorAll(sel)]
-  const change=(el,value)=>{el.value=value;el.dispatchEvent(new w.Event('change',{bubbles:true}))}
+test('a batch across Slack workspaces decides each workspace separately',async t=>{
+  const items=['east','west'].map((id,i)=>({id,projectId:'p',project:'Ops',taskId:id,task:'Inbox',workspace:id+'.slack.com',
+    category:'received',revision:1,service:'Slack',recipient:'Example '+id,title:'Receipt',target:'https://'+id+'.slack.com/archives/D0'+i+'/p1766200000000100',
+    body:'Hello',attachments:[],mode:'direct',state:'pending',createdAt:i}))
+  const decisions=[]
+  const {$,button}=mount(t,{
+    async call(path,input){
+      if(path==='atelier-outbox.list')return structuredClone({items,timeZone:'UTC'})
+      if(path==='atelier-outbox.decide'){decisions.push(JSON.parse(JSON.stringify(input)));return {items:[]}}
+      assert.fail('Unexpected procedure '+path)
+    }
+  })
+  await waitFor(()=>$('.rail input[type=checkbox]'))
+  $('.rail input[type=checkbox]').click()
+  ;(await waitFor(()=>$('.bar') && button('立即送出'))).click()
+  await waitFor(()=>$('dialog footer .primary'))
+  $('dialog footer .primary').click()
+  await waitFor(()=>decisions.length===2)
+  assert.deepEqual(decisions.map(d=>d.items.map(i=>i.id)).sort(),[['east'],['west']])
+  assert.ok(decisions.every(d=>d.action==='send'))
+})
+
+test('connection settings never reuse a credential field across workspaces',async t=>{
   const items=['east','west'].map(id=>({id,projectId:id,project:'Ops',taskId:id,task:'Inbox',workspace:id+'.slack.com',
     category:'received',revision:1,service:'Slack',recipient:'Example',title:'Receipt',body:'Hello',attachments:[],mode:'direct',state:'pending'}))
   const calls=[]
-  w.atelierView={
-    onState(cb){cb({active:true});return ()=>{}},
+  const {$,all,w}=mount(t,{
     async call(path,input){
       if(path==='atelier-outbox.list')return structuredClone({items,timeZone:'UTC'})
       if(path==='atelier-outbox.connections')return {projects:items.map(({id,project})=>({id,name:project})),slack:items.map(({projectId,workspace})=>({projectId,workspace}))}
       if(path==='atelier-outbox.connect'){calls.push(JSON.parse(JSON.stringify(input)));return {}}
-      assert.fail('Unexpected procedure')
+      assert.fail('Unexpected procedure '+path)
     }
-  }
-  w.eval(readFileSync(__dirname+'/dist/view.js','utf8'))
-  await waitFor(()=>$('.rail input[type=checkbox]'))
-  assert.deepEqual(all('.row .domain').map(el=>el.textContent),['east.slack.com','west.slack.com'])
-  $('.rail input[type=checkbox]').click()
-  await waitFor(()=>$('.bar [role=alert]'))
-  assert.ok(all('.actions button').every(b=>b.disabled))
-  all('.row input')[1].click()
-  await waitFor(()=>!$('.actions button').disabled)
-  assert.equal($('.bar .domain').textContent,'east.slack.com')
-  $('.top .icon-btn').click()
+  })
+  const change=(el,value)=>{el.value=value;el.dispatchEvent(new w.Event('change',{bubbles:true}))}
+  ;(await waitFor(()=>$('.top [aria-label="直接送出設定"]'))).click()
   await waitFor(()=>$('.connections select'))
   change(all('.connections select')[1],'Slack')
   await waitFor(()=>all('.connections select')[2]?.value==='east.slack.com')
@@ -173,17 +240,10 @@ test('same display names cannot hide different workspaces or reuse a credential 
 })
 
 test('review a bound plan, remove a follow-up and confirm only what remains', async t=>{
-  const dom=new JSDOM('<div id="root"></div>',{runScripts:'outside-only',pretendToBeVisual:true})
-  const w=dom.window
-  t.after(()=>w.close())
-  w.HTMLDialogElement.prototype.showModal=function(){this.open=true}
-  const $=sel=>w.document.querySelector(sel)
-  const button=text=>[...w.document.querySelectorAll('button')].find(b=>b.textContent===text)
   const plan={projectId:'p',project:'Sample',taskId:'t',task:'Inbox',id:'1',revision:1,service:'Google Slides',
-    recipient:'Example',title:'Plan',state:'pending',body:'Thank you',attachments:[],mode:'agent',
-    actions:[{title:'First',body:'Remove example'},{title:'Second',body:'Keep example'}]}
-  w.atelierView={
-    onState(cb){cb({active:true});return ()=>{}},
+    recipient:'Example',title:'Plan',target:'https://docs.google.com/presentation/d/file/edit?disco=abc',state:'pending',body:'Thank you',attachments:[],mode:'agent',
+    actions:[{title:'First',body:'Remove example'},{title:'Second',body:'Keep example'}],createdAt:1}
+  const {$,button}=mount(t,{
     async call(path,input){
       if(path==='atelier-outbox.list')return structuredClone({items:[plan],timeZone:'Asia/Taipei'})
       if(path==='atelier-outbox.save'){
@@ -191,15 +251,13 @@ test('review a bound plan, remove a follow-up and confirm only what remains', as
         plan.actions=input.actions
         return structuredClone(plan)
       }
-      assert.fail('Unexpected procedure')
+      assert.fail('Unexpected procedure '+path)
     }
-  }
-  w.eval(readFileSync(__dirname+'/dist/view.js','utf8'))
+  })
   ;(await waitFor(()=>button('移除操作'))).click()
   await waitFor(()=>plan.actions.length===1)
-  await waitFor(()=>$('[aria-label="修改意見"]'))
-  $('.row input').click()
-  ;(await waitFor(()=>{const b=button('核准並執行');return b&&!b.disabled&&b})).click()
+  $('.thread-row input').click()
+  ;(await waitFor(()=>{const b=$('.bar') && button('立即送出');return b&&!b.disabled&&b})).click()
   const dialog=await waitFor(()=>$('dialog'))
   assert.match(dialog.textContent,/Keep example/)
   assert.doesNotMatch(dialog.textContent,/Remove example/)

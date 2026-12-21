@@ -65,3 +65,28 @@ test('feedback wakes the same task without intake authority and revises one plan
   assert.equal((await call('agent.revise',args)).body,'Revised')
   await assert.rejects(call('agent.revise',args))
 })
+
+test('task drafts share the page only through the host member and only from the view',async t=>{
+  const commands={},clean=[],decided=[]
+  let person=false
+  const draft={id:'c1',revision:'r1',taskId:'task',task:'Sample',projectId:'project',project:'Example',action:'github.comment',
+    target:'https://github.com/sample-org/app/pull/7',body:'Ready',proposedAt:null,sendAt:null,state:'pending',createdAt:1,sentAt:null,url:null,reason:null,reschedulable:false}
+  const ctx=member=>({
+    id:'atelier-outbox',features:{register(){}},timeZone:()=> 'UTC',onDispose:f=>clean.push(f),
+    commands:{ValidationError:Error,register:(k,f)=>commands[k]=f},
+    workspace:{openStore:()=>new (require('node:sqlite').DatabaseSync)(':memory:'),fromOwnView:()=>person,currentTask:()=>({}),
+      verify(){},resume:async()=>{},...member}
+  })
+  t.after(()=>clean.reverse().forEach(f=>f()))
+  require('./index.cjs').activate(ctx({taskOutbox:{list:()=>[draft],decide:async input=>{decided.push(input);return null}}}))
+  const call=(k,v)=>commands['atelier-outbox.'+k](v)
+  await assert.rejects(call('taskDecide',{id:'c1',revision:'r1',action:'dismiss'}))
+  person=true
+  assert.deepEqual((await call('list')).core,[draft])
+  await call('taskDecide',{id:'c1',revision:'r1',action:'dismiss'})
+  assert.deepEqual(decided,[{id:'c1',revision:'r1',action:'dismiss'}])
+
+  require('./index.cjs').activate(ctx({}))
+  assert.deepEqual((await call('list')).core,[])
+  await assert.rejects(call('taskDecide',{id:'c1',revision:'r1',action:'dismiss'}),/請更新 Atelier/)
+})

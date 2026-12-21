@@ -6,7 +6,7 @@ GitHub accepts pull request URLs and review comment links ending in `#discussion
 
 ## Workspace queue (API 1.24)
 
-Enable the package and open 需要我處理 in the workspace or mobile extension settings. The queue is for administrators. Review the target, plain text and attachments, group by task or project, and approve the selected revisions for immediate delivery or a time in the workspace time zone. Cancel a scheduled item before editing. Approval belongs to that revision only.
+Enable the package and open 訊息匣 in the workspace activity bar or the mobile extension settings. The queue is for administrators. Approval belongs to that revision only. Cancel a scheduled item before editing.
 
 In an active project task chat or workflow stage, run the workspace helper:
 
@@ -22,6 +22,26 @@ Agent delivery is the default. A due item wakes the originating chat or a follow
 For direct delivery specify mode "direct" with service "GitHub" or "Asana" and a supported URL above. Supply plain text, without attachments. In the queue's connection settings, connect that project's service account before approval. Replacing its credentials invalidates a scheduled delivery. Credentials use extension-scoped encrypted storage. Existing provider API users keep the original execution contract and approval forms.
 
 A running coordinator checks due work every five seconds. A late start over ten minutes or an unverified attempt after one hour goes to 需處理. Investigate the original destination before any manual resend. Disabling the extension stops new dispatches. It cannot recall an operation already handed off.
+
+## 訊息匣 (API 1.25)
+
+The page lists conversation threads, not drafts. Drafts that answer the same Slack thread, GitHub pull request or review thread, Asana task or Slides comment share one row ([threads.cjs](threads.cjs)); other targets each form their own thread. A row shows the source, place, the stored context or newest draft, the time and the number of pending drafts. The detail shows the context the agent recorded with each draft, the messages already sent, then the drafts. The page does not fetch the remote conversation; 開啟原串 opens it.
+
+- Tabs 需要我處理, 已排程 and 已完成; 傳送中, 需處理, 已失效 and 已略過 appear while they hold threads.
+- 顯示 groups by 專案, 任務, 來源 or nothing and sorts by 最新活動, 送出時間 or 等最久. The choice is kept per device.
+- Each draft carries its task as a pill that opens the task.
+- The split send button approves at the agent's proposed time, or at once when there is none. Its arrow offers 立即送出, the proposal, presets and a custom time, all in the project host's time zone.
+- Selecting several threads opens a bottom bar. Batch actions first list every draft for review.
+
+### Task outbox drafts
+
+Drafts that agents prepare with `node "$ATELIER_TASK_HELPER" outbox draft` live in Atelier's own task outbox and are decided through a per-task approval form. With Atelier 1.25 or later the host offers the package `workspace.taskOutbox`, so those drafts appear on the same page:
+
+- `list()` returns pending drafts, held and Slack-scheduled approvals, and the last 30 days of finished ones.
+- `decide()` resolves the same approval form the task shows: approve (optionally with edited text and a send time), dismiss, revise with feedback, reschedule or cancel a held approval, or cancel a Slack schedule. A stale revision is refused, so a form answered elsewhere cannot be decided twice.
+- Atelier's dispatcher stays the only sender. The package never writes to Slack, GitHub or Asana for these drafts.
+
+Only the package that provides `slack-outbox` receives the member, and only calls made from its own view reach it. On an older host the member is missing: the page shows this package's queue alone and `atelier-outbox.taskDecide` asks for an update. Cancelling a core schedule is final; ask the task's agent for a new draft.
 
 ## Slack DM delivery
 
