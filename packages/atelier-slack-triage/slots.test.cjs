@@ -160,7 +160,7 @@ test('connections with the same channel and message IDs share no tasks, grants, 
     const c = connections[i]
     assert.equal(c.items.length, 2)
     assert(c.items.every((r) => r.projectId === projects[i] && r.url.startsWith(accounts[name].url)))
-    assert.deepEqual(c.projects.map((p) => p.id), [projects[i]])
+    assert.deepEqual(c.projects.map((p) => p.id), projects)
     assert.equal(c.credentials.user.name, name.toUpperCase())
     assert.equal(c.credentials.dm, null)
   }
@@ -191,10 +191,9 @@ test('connections with the same channel and message IDs share no tasks, grants, 
   await f.commands.route({ ...second, enabled: false })
   assert.deepEqual(f.grants.at(-1), ['second', false])
   assert(!f.grants.some(([p, state]) => p === 'first' && !state))
-  await assert.rejects(f.commands.route({ ...direct, slot: ids[0], channel: 'C888888', projectId: 'second' }), /其他 Slack/)
 })
 
-test('pin team, owner, domain and direct destination. Unknown connections and raced changes fail closed', async (t) => {
+test('pin team, owner and domain. Unknown connections and raced changes fail closed', async (t) => {
   const f = fixture(t)
   const { connect, route } = f.commands
   await assert.rejects(connect({ credential: 'alpha', slot: 'other' }))
@@ -223,9 +222,8 @@ test('pin team, owner, domain and direct destination. Unknown connections and ra
   const beta = await f.add('beta')
   await connect({ slot, field: 'dm', credential: 'alpha2' })
   await route({ ...direct, slot })
-  await assert.rejects(route({ ...direct, slot: beta }))
-  await assert.rejects(route({ ...direct, slot, channel: 'dm', projectId: 'third' }))
-  await assert.rejects(route({ ...direct, slot, projectId: 'third' }))
+  await assert.rejects(route({ ...direct, slot: beta, projectId: 'missing' }))
+  await assert.rejects(route({ ...direct, slot, projectId: 'missing' }))
   assert.equal((await f.get(slot)).pinnedProjectId, 'first')
   assert.equal(f.grants.length, 1)
 })

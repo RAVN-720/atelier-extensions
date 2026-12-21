@@ -162,8 +162,15 @@ test('private inbox takes its own vault item and requires explicit project selec
   first.routes.push(row)
   refresh()
   await waitFor(()=>button('暫停私訊擬稿'))
-  assert.ok(fields('私訊任務專案').disabled)
   assert.equal($('.route').textContent.includes('dm'),false)
+  first.projects.push({id:'p3',name:'Third',workflows:[]})
+  refresh()
+  await waitFor(()=>fields('私訊任務專案').options.length===3)
+  assert.equal(button('更換專案'),undefined)
+  change(fields('私訊任務專案'),'p3')
+  ;(await waitFor(()=>button('更換專案'))).click()
+  const moved=await waitFor(()=>calls.filter(([m])=>m==='route')[1]?.[1])
+  assert.deepEqual([moved.channel,moved.projectId,moved.enabled],['dm','p3',true])
 })
 
 test('workspace selector isolates inbox decisions, drafts, target links and connections',async t=>{
@@ -210,11 +217,10 @@ test('workspace selector isolates inbox decisions, drafts, target links and conn
   assert.deepEqual(sync,{slot:'two',channel:'C12345678',threadTs:'1700000000.000000'})
   studio.pinnedProjectId='p2'
   refresh()
-  await waitFor(()=>fields('私訊任務專案').disabled)
-  assert.equal(fields('私訊任務專案').value,'p2')
+  await waitFor(()=>fields('私訊任務專案').value==='p2')
   button('設定所有直接標註').click()
   await waitFor(()=>fields('專案'))
-  assert.ok(fields('專案').disabled)
+  assert.equal(fields('專案').disabled,false)
   assert.equal(fields('專案').value,'p2')
   button('儲存頻道設定').click()
   const route=await waitFor(()=>calls.find(([m])=>m==='route')?.[1])
@@ -318,4 +324,31 @@ test('any number of connections: one is added from the vault, a stopped one take
   server.write=()=>{throw new Error('這個 Slack 工作區已經連線。')}
   button('新增連線').click()
   await waitFor(()=>$('[role=alert]')?.textContent.includes('已經連線'))
+})
+
+test('a channel takes another project, and reports of the earlier one keep its settings or stay readable',async t=>{
+  const {$,button,change,fields,calls,first,refresh,item}=await mount(t)
+  first.projects.push({id:'p3',name:'Third',workflows:[]})
+  refresh()
+  button('設定').click()
+  ;(await waitFor(()=>button('C12345678'))).click()
+  await waitFor(()=>fields('專案'))
+  assert.doesNotMatch($('.settings').textContent,/留在原專案/)
+  change(fields('專案'),'p3')
+  await waitFor(()=>$('.settings').textContent.includes('進行中的工作留在原專案'))
+  button('儲存頻道設定').click()
+  const saved=await waitFor(()=>calls.find(([m])=>m==='route')?.[1])
+  assert.deepEqual([saved.channel,saved.projectId,saved.workflowId],['C12345678','p3',''])
+
+  Object.assign(first.routes[0],{projectId:'p3',teamKey:'',previous:[{projectId:'p',teamKey:'CASE'}]})
+  refresh()
+  button('回報清單').click()
+  await waitFor(()=>button('另開新票')&&!button('另開新票').disabled)
+  delete first.routes[0].previous
+  item.state='done'
+  refresh()
+  await waitFor(()=>button('已完成1')).then(tab=>tab.click())
+  await waitFor(()=>$('article h3'))
+  assert.equal($('article footer'),null)
+  assert.equal($('article [role=alert]'),null)
 })

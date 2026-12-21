@@ -15,6 +15,14 @@ const time = value => value ? new Date(value).toLocaleString('zh-TW',{month:'num
 const emptyRoute = {channel:'',projectId:'',workflowId:'',owner:'',auto:false,days:30,teamKey:'',rules:'',enabled:true}
 const nameOf = (projects,id) => projects.find(x=>x.id===id)?.name || id
 const statusOf = x => x.reason || labels[x.state]
+// Open work stays in the project its channel used before, under that project's settings.
+const channelOf = (routes,x) => routes.find(r=>r.channel===(x.routeKey||x.channel))
+function routeOf(routes,x) {
+  const route=channelOf(routes,x)
+  if(!route||route.projectId===x.projectId)return route
+  const before=route.previous?.find(p=>p.projectId===x.projectId)
+  return before&&{...route,...before}
+}
 const keyOf = x => x.ticket || x.taskId || ''
 
 function domainOf(url) {
@@ -69,6 +77,7 @@ function Connection({data,run,report,busy}) {
   </section>
 }
 
+const moved='之後的新訊息會進入新專案，進行中的工作留在原專案。'
 function Route({initial,projects,busy,run,close,connected}) {
   const [row,set]=useState(initial)
   const change = fields => set(prev=>({...prev,...fields}))
@@ -86,7 +95,7 @@ function Route({initial,projects,busy,run,close,connected}) {
     <div className="pair">
       {!direct&&<> {field('channel','Slack 頻道 ID',{readOnly:!!initial.channel})}
       {field('days','首次回補天數（1–365）',{type:'number',min:1,max:365,readOnly:!!initial.channel})}
-      </>}<label>專案<select disabled={!!initial.projectId} value={row.projectId} onChange={e=>change({projectId:e.target.value,workflowId:''})}>
+      </>}<label>專案<select value={row.projectId} onChange={e=>change({projectId:e.target.value,workflowId:''})}>
         <option value="">選擇專案</option>{projects.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}
       </select></label>
       <label>工作流程<select value={row.workflowId} onChange={e=>change({workflowId:e.target.value})}>
@@ -105,8 +114,9 @@ function Route({initial,projects,busy,run,close,connected}) {
       {field('days','尋找近期討論串的天數（1–365）',{type:'number',min:1,max:365})}
       {flag('enabled','自動處理所有直接標註我的新訊息')}
       {flag('groups','包含標註我所在的 Slack 群組')}
-      <p>含可搜尋的私訊與私密頻道。找出你近期參與、被標註和已綁定的討論串，只同步啟用後的新回覆。任務只記錄時間和連結，同一串會追加到原任務。需 search:read 和對應頻道的 history 權限。私訊與直接標註共用專案，儲存後無法更換。</p>
+      <p>含可搜尋的私訊與私密頻道。找出你近期參與、被標註和已綁定的討論串，只同步啟用後的新回覆。任務只記錄時間和連結，同一串會追加到原任務。需 search:read 和對應頻道的 history 權限。私訊與直接標註共用專案，會一起更換。</p>
     </>}
+    {initial.projectId&&row.projectId!==initial.projectId&&<p>{moved}</p>}
     {!connected&&<p>請先選擇 Slack 使用者權杖。</p>}
     <Button variant="primary" disabled={busy||!connected||!row.projectId||(row.enabled&&!project)||!row.channel.trim()||!Number.isInteger(Number(row.days))||Number(row.days)<1||Number(row.days)>365} onClick={save}>儲存頻道設定</Button>
   </section>
@@ -117,7 +127,9 @@ function DirectMessages({data,run,report,busy}) {
   const saved=data.routes.find(r=>r.channel==='dm')
   const [project,setProject]=useState('')
   const pinned=saved?.projectId||data.pinnedProjectId
-  const projectId=pinned||project
+  const projectId=project||pinned||''
+  const moving=!!pinned&&projectId!==pinned
+  const save=(id,on)=>run('route',{...emptyRoute,channel:'dm',unified:true,auto:true,days:1,enabled:on,projectId:id},()=>setProject(''))
   const available=data.projects.some(p=>p.id===projectId)
   const enabled=!!saved?.enabled
   const sync=data.sync.dm
@@ -127,13 +139,15 @@ function DirectMessages({data,run,report,busy}) {
     </div>
     <p>每則私訊都會建立或追加任務，含群組私訊。若你尚未回覆，Agent 會判斷是否需要擬稿，並把分類好的草稿放進待發送匣。</p>
     <Token data={data} run={run} report={report} busy={busy} field="dm" title="私訊專用權杖" fallback="沿用 Slack 使用者權杖"/>
-    <label>私訊任務專案<select value={projectId} disabled={!!pinned} onChange={e=>setProject(e.target.value)}>
+    <label>私訊任務專案<select value={projectId} onChange={e=>setProject(e.target.value)}>
       <option value="">選擇專案</option>
       {data.projects.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}
     </select></label>
-    <small>權杖需 search:read 和 im:history，完整同步另需 im:read、mpim:read 和 mpim:history。只處理啟用後的新訊息。私訊與直接標註共用專案，儲存後無法更換。請確認專案成員都有權查看來源連結。</small>
+    <small>權杖需 search:read 和 im:history，完整同步另需 im:read、mpim:read 和 mpim:history。只處理啟用後的新訊息。私訊與直接標註共用專案，會一起更換。請確認專案成員都有權查看來源連結。</small>
+    {moving&&<p>{moved}</p>}
+    {moving&&enabled&&<Button variant="primary" disabled={busy||data.blocked||!available} onClick={()=>save(projectId,true)}>更換專案</Button>}
     <Button variant={enabled?'secondary':'primary'} disabled={busy||data.blocked||!projectId||(!enabled&&(!available||!account?.teamId))}
-      onClick={()=>run('route',{...emptyRoute,channel:'dm',unified:true,auto:true,days:1,enabled:!enabled,projectId})}>
+      onClick={()=>save(enabled?pinned:projectId,!enabled)}>
       {enabled?'暫停私訊擬稿':'啟用私訊擬稿'}
     </Button>
   </section>
@@ -194,7 +208,7 @@ function ImportThread({domain,routes,run,busy}) {
   </section>
 }
 
-function Detail({item,project,route,draft,change,run,busy,back}) {
+function Detail({item,project,route,paused,draft,change,run,busy,back}) {
   const dm=item.kind==='dm'
   const editable=!dm&&['new','review'].includes(item.state)
   const blocked = !!draft && draft.revision!==item.revision
@@ -223,7 +237,7 @@ function Detail({item,project,route,draft,change,run,busy,back}) {
     </div>
     {!editable&&<h3>{item.title}</h3>}
     <Source item={item}/>
-    {!route?.enabled&&<p role="alert">請先在設定啟用此頻道。</p>}
+    {paused&&<p role="alert">請先在設定啟用此頻道。</p>}
     {blocked&&<div role="alert" className="stack">這則回報已更新。請確認原文後重新填寫。
       <Button onClick={()=>change(null)}>載入最新內容</Button></div>}
     {editable&&<>
@@ -239,7 +253,7 @@ function Detail({item,project,route,draft,change,run,busy,back}) {
         <Button disabled={disabled||empty||!mergeTarget||candidate?.canceled||candidate?.status==='canceled'} onClick={()=>decide('merge')}><GitMerge/>合併並追加</Button>
       </div>
     </>}
-    {!dm&&!item.unified&&<footer className="line">
+    {!dm&&!item.unified&&(route||paused)&&<footer className="line">
       {(editable||item.state==='failed')&&<Button disabled={disabled} onClick={()=>decide('ignore')}>略過</Button>}
       {['failed','ignored'].includes(item.state)&&<Button disabled={disabled} onClick={()=>decide('retry')}>重新處理</Button>}
       {(editable||['done','linked'].includes(item.state))&&<Button disabled={disabled||empty} onClick={()=>decide('split')}><Split/>拆成另一題</Button>}
@@ -284,7 +298,7 @@ function InboxPanel({data,run,busy,settings,drafts,changeDraft}) {
         {!cur&&<div className="stack empty"><Inbox/>{query?'找不到符合的回報':'目前沒有'+groups[tab]+'的回報'}
           {!data.routes.length&&<Button onClick={settings}>設定接收頻道</Button>}</div>}
       </aside>
-      {cur?<Detail route={data.routes.find(r=>r.channel===(cur.routeKey||cur.channel)&&r.projectId===cur.projectId)} key={cur.id} item={cur} project={byProject(cur)} draft={drafts[cur.id]} change={v=>changeDraft(cur.id,v)} run={run} busy={busy} back={()=>expand(false)}/>
+      {cur?<Detail route={routeOf(data.routes,cur)} paused={!channelOf(data.routes,cur)?.enabled} key={cur.id} item={cur} project={byProject(cur)} draft={drafts[cur.id]} change={v=>changeDraft(cur.id,v)} run={run} busy={busy} back={()=>expand(false)}/>
         :<div className="empty nothing"><MessagesSquare/></div>}
     </main>
   </>
