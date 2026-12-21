@@ -2,7 +2,7 @@
   "name": "atelier-asana-sync",
   "displayName": "Asana Sync",
   "category": "integration",
-  "version": "2.0.3",
+  "version": "2.1.0",
   "private": true,
   "description": "Import Asana tasks into Atelier by rules, with optional writeback of completion",
   "engines": {
@@ -13,6 +13,7 @@
     "client.mjs",
     "engine.mjs",
     "import.mjs",
+    "mentions.mjs",
     "oauth.mjs",
     "rules.mjs",
     "store.mjs",

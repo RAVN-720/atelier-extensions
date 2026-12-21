@@ -386,3 +386,24 @@ it('edits the rule name where it is shown without publishing unsaved sync policy
   expect(saveCalls(call)).toHaveLength(1)
   expect(current().rules[0].writeback).toBe(false)
 })
+
+it('turns on comments that tag me per rule, only where Atelier supports it, and names a refused search', async () => {
+  const older = host(view({ rules: [rule('r1')] }))
+  mount(older.call)
+  await screen.findByRole('switch', { name: '回寫 Asana' })
+  expect(screen.queryByRole('switch', { name: '處理 tag 我的留言' })).toBeNull()
+  cleanup()
+
+  const run = { at: 1, trigger: 'scheduled', ok: false, totals: { imported: 0, mentions: 2 }, writeback: { completed: 0, failed: 0 },
+    rules: { r1: { fetched: 0, eligible: 0, imported: 0, alreadyLinked: 0, claimedByHigher: 0, deferred: 0, failed: 0, mentionFailure: 'mentions' as const, mentionStatus: 402 } } }
+  const current = host(view({ supported: { oauth: true, mentions: true }, rules: [rule('r1')], lastRun: run }))
+  mount(current.call)
+  const toggle = await screen.findByRole('switch', { name: '處理 tag 我的留言' })
+  expect(toggle).not.toBeChecked()
+  expect(screen.getByText(/tag 我的留言 2 筆/)).toBeInTheDocument()
+  expect(screen.getByText(/Asana 不允許這個帳號搜尋任務或讀取留言/)).toBeInTheDocument()
+  fireEvent.click(toggle)
+  expect(toggle).toBeChecked()
+  fireEvent.click(screen.getByRole('button', { name: '儲存規則' }))
+  await waitFor(() => expect(current.current().rules[0].mentions).toBe(true))
+})

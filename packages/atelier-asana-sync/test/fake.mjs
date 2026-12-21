@@ -30,7 +30,7 @@ export function asanaTask(gid, assignee, section, overrides = {}) {
 export function fakeAsana() {
   const world = {
     me: { gid: USERS.alex, name: 'Alex', email: 'alex@example.org', workspaces: [{ gid: WORKSPACE, name: 'Work' }] },
-    tasks: new Map(), dependencies: new Map(), valid: new Set(['legacy-token']), issued: 0, puts: [], revoked: [],
+    tasks: new Map(), stories: new Map(), dependencies: new Map(), valid: new Set(['legacy-token']), issued: 0, puts: [], revoked: [],
     tokenRequests: [], requests: [], fail: () => undefined, owners: new Map(), access: new Map()
   }
   const answer = (body, status = 200) => Response.json(body, { status })
@@ -72,6 +72,15 @@ export function fakeAsana() {
         : task.workspace.gid === query.get('workspace') && task.assignee?.gid === query.get('assignee')))
       return answer({ data: rows.map(row => structuredClone(seen(row))), next_page: null })
     }
+    if (path === `/workspaces/${WORKSPACE}/tasks/search`) {
+      const at = task => task.modified_at ?? task.created_at
+      const rows = [...world.tasks.values()].filter(task => visible(task) && task.followers?.includes(query.get('followers.any'))
+        && at(task) > query.get('modified_at.after') && (!query.get('modified_at.before') || at(task) < query.get('modified_at.before')))
+        .sort((a, b) => at(b).localeCompare(at(a))).slice(0, Number(query.get('limit')))
+      return answer({ data: rows.map(row => structuredClone(seen(row))) })
+    }
+    const stories = path.match(/^\/tasks\/(\d+)\/stories$/)
+    if (stories) return answer({ data: structuredClone(world.stories.get(stories[1]) ?? []), next_page: null })
     const dependencies = path.match(/^\/tasks\/(\d+)\/dependencies$/)
     if (dependencies) {
       const rows = (world.dependencies.get(dependencies[1]) ?? []).map(gid => world.tasks.get(gid) ?? asanaTask(gid, null, SECTIONS.todo))
@@ -92,6 +101,14 @@ export function fakeAsana() {
     if (path === '/users') return answer({ data: Object.entries(userNames).map(([gid, name]) => ({ gid, name, email: `${name.toLowerCase()}@example.org` })), next_page: null })
     if (path === `/projects/${PROJECT}/sections`) return answer({ data: Object.entries(sectionNames).map(([gid, name]) => ({ gid, name })), next_page: null })
     return answer({ errors: [] }, 404)
+  }
+  /** `author` writes `html` on a task; tagging makes the tagged person follow it, as in Asana. */
+  world.comment = (gid, author, html, at) => {
+    const task = world.tasks.get(gid), rows = world.stories.get(gid) ?? []
+    rows.push({ gid: `${gid}${rows.length + 1}`.padStart(6, '7'), type: 'comment', created_at: at, created_by: { gid: author, name: userNames[author] }, html_text: `<body>${html}</body>` })
+    world.stories.set(gid, rows)
+    task.modified_at = at
+    task.followers = [...new Set([...(task.followers ?? []), author, ...[...html.matchAll(/data-asana-gid="(\d+)"/g)].map(match => match[1])])]
   }
   world.add = (...tasks) => { for (const task of tasks) world.tasks.set(task.gid, task) }
   return world
@@ -118,7 +135,7 @@ export function fakeAtelier() {
       ['wf-human', { id: 'wf-human', name: 'Manual', ...stage('human') }]
     ]),
     links: new Map(), tasks: new Map(), routes: [], calls: [], dependencySyncs: [], parentSyncs: [],
-    pick: input => input.allowedWorkflowIds.at(-1), beforeRoute: () => {}, afterRoute: () => {}
+    grants: new Set(), submits: [], receipts: new Map(), now: () => 0, pick: input => input.allowedWorkflowIds.at(-1), beforeRoute: () => {}, afterRoute: () => {}
   }
   let next = 0
   atelier.call = async (path, input) => {
@@ -144,11 +161,32 @@ export function fakeAtelier() {
         const task = { id: `task-${++next}`, projectId: input.allowedProjectIds[0], workflowId, status: 'in_progress', title: input.title }
         atelier.tasks.set(task.id, task)
         const { source, externalId } = input.externalSource
-        atelier.links.set(externalId, { source, externalId, outcome: 'task', taskId: task.id, projectId: task.projectId })
+        atelier.links.set(externalId, { source, externalId, outcome: 'task', taskId: task.id, projectId: task.projectId, createdAt: atelier.now() })
         atelier.afterRoute(input)
         return { kind: 'task', task: { id: task.id }, workflowId }
       }
       default: throw new Error(`Unexpected daemon call ${path}`)
+    }
+  }
+  /** The host's intake: only granted projects, one effect per key, a linked follow-up for finished work. */
+  atelier.intake = {
+    authorize(id, on) { if (on) atelier.grants.add(id); else atelier.grants.delete(id) },
+    async submit(input) {
+      if (!atelier.grants.has(input.projectId)) throw new Error('not granted')
+      if (atelier.receipts.has(input.key)) return atelier.receipts.get(input.key)
+      atelier.submits.push(input)
+      const link = input.external && atelier.links.get(input.external.externalId)
+      const target = atelier.tasks.get(input.taskId ?? link?.taskId)
+      if (target?.status === 'canceled') throw new Error('canceled')
+      let result
+      if (target && target.status !== 'done') result = { taskId: target.id, action: 'followup' }
+      else {
+        const task = { id: `task-${++next}`, projectId: input.projectId, workflowId: input.workflowId, status: 'in_progress', title: input.title }
+        atelier.tasks.set(task.id, task)
+        result = { taskId: task.id, action: target ? 'linked' : 'created' }
+      }
+      atelier.receipts.set(input.key, result)
+      return result
     }
   }
   atelier.taskFor = externalId => atelier.tasks.get(atelier.links.get(externalId)?.taskId)
@@ -174,7 +212,8 @@ export async function installation(t, options = {}) {
   const atelier = options.atelier ?? fakeAtelier()
   const secrets = options.secrets === undefined ? fakeSecrets() : options.secrets
   const clock = options.clock ?? { now: Date.parse('2026-12-10T00:00:00Z') }
-  const engine = createEngine({ dir, secrets, call: atelier.call, network: asana.network, now: () => clock.now,
+  atelier.now = () => clock.now
+  const engine = createEngine({ dir, secrets, call: atelier.call, intake: options.intake === undefined ? atelier.intake : options.intake, network: asana.network, now: () => clock.now,
     legacyToken: options.legacyToken ?? (() => 'legacy-token') })
   async function connect() {
     await engine.saveApp({ clientId: 'client1234', clientSecret: 'secret-value-1', scopeMode: 'scoped' })

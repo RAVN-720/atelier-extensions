@@ -34,7 +34,7 @@ export function routeText(names: string[]): string {
 }
 
 /** Edits that change what the rule does; display labels follow from them. */
-const behavior = ({ labels, name, ...rest }: Rule) => JSON.stringify({ ...rest, name: (name || labels.project || '').slice(0, 80) })
+const behavior = ({ labels, name, mentions, ...rest }: Rule) => JSON.stringify({ ...rest, mentions: mentions === true, name: (name || labels.project || '').slice(0, 80) })
 export const sameRule = (a: Rule, b: Rule) => behavior(a) === behavior(b)
 
 /**
@@ -73,6 +73,7 @@ const failures: Record<Failure, string> = {
   workflow: '流程無法自動開始，請重新選流程',
   jev: 'Jev 無法選流程，請確認 Jev 選路擴充已啟用',
   routing: 'Jev 沒有從這條規則的流程中選出一個',
+  mentions: 'Asana 不允許這個帳號搜尋任務或讀取留言，無法處理 tag 我的留言',
   verify: '沒有確認任務已建立，下一輪會再試'
 }
 export function failureText(failure: Failure | undefined, httpStatus?: number): string | null {

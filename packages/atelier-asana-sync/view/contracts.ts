@@ -32,11 +32,13 @@ export interface Rule {
   atelierProjectId: string
   workflowIds: string[]
   writeback: boolean
+  /** Comments that tag the account's own user become work too. */
+  mentions?: boolean
   limit: number
   labels: RuleLabels
 }
 
-export type Failure = 'account' | 'asana' | 'atelier' | 'atelier_outdated' | 'workflow' | 'jev' | 'routing' | 'verify'
+export type Failure = 'account' | 'asana' | 'atelier' | 'atelier_outdated' | 'workflow' | 'jev' | 'routing' | 'verify' | 'mentions'
 
 export interface RuleRun {
   fetched: number
@@ -49,6 +51,8 @@ export interface RuleRun {
   failed: number
   failure?: Failure
   httpStatus?: number
+  mentionFailure?: Failure
+  mentionStatus?: number
 }
 
 export interface LastRun {
@@ -59,12 +63,12 @@ export interface LastRun {
   failure?: Failure
   httpStatus?: number
   rules: Record<string, RuleRun>
-  totals: { imported: number }
+  totals: { imported: number; mentions?: number }
   writeback: { completed: number; failed: number }
 }
 
 export interface SyncView {
-  supported: { oauth: boolean }
+  supported: { oauth: boolean; mentions?: boolean }
   redirectUri: string
   app: { clientId: string; scopeMode: 'full' | 'scoped' } | null
   accounts: Account[]

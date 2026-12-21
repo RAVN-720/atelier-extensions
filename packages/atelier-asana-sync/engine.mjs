@@ -6,6 +6,7 @@ import { createStore, migrateLegacy, readLegacyConfig } from './store.mjs'
 import { UserError, gid, matchesRule, needsWorkflowCheck, normalizeRules, ownerOf } from './rules.mjs'
 import { SOURCE, RuleStopped, agentWorkflowFor, copiesFor, eligibleWorkflows, importRule, readRuleTasks, refreshRelations, settlePending, syncParents, taskUrl } from './import.mjs'
 import { writeBack } from './writeback.mjs'
+import { importMentions } from './mentions.mjs'
 
 const refreshMarginMs = 60_000
 const optionLimit = 2000
@@ -13,7 +14,7 @@ const previewLimit = 50
 
 const ruleCounts = () => ({ fetched: 0, eligible: 0, imported: 0, alreadyLinked: 0, claimedByHigher: 0, deferred: 0,
   scopeChanged: 0, unavailable: 0, failed: 0, overBlockerLimit: 0 })
-const runCounts = () => ({ imported: 0, relationsRead: 0, relationsUnavailable: 0, overBlockerLimit: 0,
+const runCounts = () => ({ imported: 0, mentions: 0, relationsRead: 0, relationsUnavailable: 0, overBlockerLimit: 0,
   unresolvedBlockers: 0, unresolvedParents: 0, parentConflicts: 0 })
 const writebackCounts = () => ({ checked: 0, completed: 0, alreadyComplete: 0, outOfScope: 0, unavailable: 0, failed: 0 })
 
@@ -34,9 +35,10 @@ const publicAccount = account => ({ id: account.id, kind: account.kind, name: ac
  * One installation's Asana sync: connected accounts, rules in priority order,
  * the import and writeback runs, and what the settings page reads and saves.
  * `secrets` is the host's encrypted store; `legacyToken(account)` reads the
- * version 1 token from the project vault.
+ * version 1 token from the project vault. `intake` is the host's grant-checked
+ * way to add to existing work, absent on hosts without it.
  */
-export function createEngine({ dir, secrets, legacyToken, call, network = fetch, now = Date.now }) {
+export function createEngine({ dir, secrets, legacyToken, call, intake = null, network = fetch, now = Date.now }) {
   const store = createStore(dir)
   const refreshing = new Map()
 
@@ -161,12 +163,18 @@ export function createEngine({ dir, secrets, legacyToken, call, network = fetch,
         }
         result.totals.imported += counts.imported
       }
+      if (intake) {
+        await importMentions({ rules: enabled, accounts: (await store.read()).accounts, clientFor: accountId => clientFor(state, accountId), call, intake, store, now,
+          countsFor: rule => result.rules[rule.id] })
+        for (const row of Object.values(result.rules)) result.totals.mentions += (row.mentioned ?? 0) + (row.mentionsMerged ?? 0)
+      }
       state = await store.read()
       const byAccount = new Map()
       // Tasks imported in this run already carry fresh relations.
       const fresh = new Set(parents.map(row => row.parent.externalId))
       for (const [taskGid, entry] of Object.entries(state.ownership)) {
-        if (!entry.taskId || entry.pending || fresh.has(taskGid)) continue
+        // A comment's task never waits for the blockers of someone else's Asana task.
+        if (!entry.taskId || entry.pending || entry.mention || fresh.has(taskGid)) continue
         byAccount.set(entry.accountId, [...(byAccount.get(entry.accountId) ?? []), [taskGid, entry]])
       }
       for (const [accountId, entries] of byAccount) {
@@ -183,7 +191,7 @@ export function createEngine({ dir, secrets, legacyToken, call, network = fetch,
     } catch (error) {
       Object.assign(result, { ok: false }, failureOf(error))
     }
-    if (Object.values(result.rules).some(row => row.failure || row.failed) || result.relations || result.writeback.failed) result.ok = false
+    if (Object.values(result.rules).some(row => row.failure || row.failed || row.mentionFailure) || result.relations || result.writeback.failed) result.ok = false
     return result
   }
 
@@ -227,7 +235,7 @@ export function createEngine({ dir, secrets, legacyToken, call, network = fetch,
     const state = await load()
     const app = secrets ? await secrets.read('app') : null
     return {
-      supported: { oauth: Boolean(secrets) }, redirectUri: REDIRECT_URI,
+      supported: { oauth: Boolean(secrets), mentions: Boolean(intake) }, redirectUri: REDIRECT_URI,
       app: app?.clientId ? { clientId: app.clientId, scopeMode: app.scopeMode === 'full' ? 'full' : 'scoped' } : null,
       accounts: state.accounts.map(publicAccount), rules: state.rules, lastRun: state.lastRun, running: Boolean(fullRun)
     }
@@ -413,17 +421,26 @@ export function createEngine({ dir, secrets, legacyToken, call, network = fetch,
   async function saveRules(input) {
     const state = await load()
     const rules = normalizeRules(input?.rules, state.accounts, state.rules)
+    if (rules.some(rule => rule.mentions) && !intake) throw new UserError('這版 Atelier 不支援處理 tag 我的留言，請先更新 Atelier。')
     const previous = new Map(state.rules.map(rule => [rule.id, rule]))
     for (const [index, rule] of rules.entries()) {
       if (needsWorkflowCheck(rule, previous.get(rule.id))) await validateWorkflows(rule, index)
     }
+    // The person's own save is what lets this package add to tasks in the project.
+    const mentionProjects = list => new Set(list.filter(rule => rule.mentions).map(rule => rule.atelierProjectId))
+    const wanted = mentionProjects(rules)
+    if (intake) for (const id of wanted) intake.authorize(id, true)
     await store.update(current => {
       // Validation can wait on the host. Never overwrite a newer switch, order or repair.
       if (!isDeepStrictEqual(current.rules, state.rules)) {
         throw new UserError('規則剛被其他操作更新，請重新開啟設定後再儲存。')
       }
       current.rules = normalizeRules(rules, current.accounts, current.rules)
+      // A scope no rule watches any more starts afresh when it is switched on again.
+      const watched = new Set(current.rules.filter(rule => rule.enabled && rule.mentions).map(rule => `${rule.accountId}:${rule.workspaceGid}`))
+      if (current.mentions) current.mentions = Object.fromEntries(Object.entries(current.mentions).filter(([key]) => watched.has(key)))
     })
+    if (intake) for (const id of mentionProjects(state.rules)) if (!wanted.has(id)) intake.authorize(id, false)
     return view()
   }
 

@@ -5,8 +5,8 @@ const tokenUrl = 'https://app.asana.com/-/oauth_token'
 const revokeUrl = 'https://app.asana.com/-/oauth_revoke'
 /** Asana shows the code on its own page; the person pastes it into settings. */
 export const REDIRECT_URI = 'urn:ietf:wg:oauth:2.0:oob'
-/** Reading options and tasks, and completing a task on writeback. */
-export const SCOPES = 'users:read workspaces:read projects:read tasks:read tasks:write'
+/** Reading options, tasks and their comments, and completing a task on writeback. */
+export const SCOPES = 'users:read workspaces:read projects:read tasks:read stories:read tasks:write'
 export const PENDING_TTL_MS = 10 * 60_000
 
 const base64url = bytes => Buffer.from(bytes).toString('base64url')
