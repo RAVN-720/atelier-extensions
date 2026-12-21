@@ -5,13 +5,14 @@ const writebackFields = 'gid,completed,workspace.gid,memberships.project.gid'
 /**
  * Imported tasks whose rule has writeback on, waiting to be completed in Asana.
  * The rule must still exist, be enabled and use the account that imported the
- * task; a rule edited onto another account never writes with the new one.
+ * task; a rule edited onto another account never writes with the new one. A
+ * task a comment brought in belongs to someone else and is never completed.
  */
 export function writebackCandidates(state) {
   const rules = new Map(state.rules.map(rule => [rule.id, rule]))
   return Object.entries(state.ownership).flatMap(([taskGid, entry]) => {
     const rule = rules.get(entry.ruleId)
-    if (!entry.taskId || entry.pending || entry.writtenBackAt || !rule?.enabled || !rule.writeback || rule.accountId !== entry.accountId) return []
+    if (!entry.taskId || entry.pending || entry.mention || entry.writtenBackAt || !rule?.enabled || !rule.writeback || rule.accountId !== entry.accountId) return []
     return [{ taskGid, entry, rule }]
   })
 }

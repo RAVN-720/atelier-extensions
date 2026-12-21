@@ -4,7 +4,7 @@ import { Switch } from '../../../view-ui/Switch'
 import { List, ListItem } from '../../../view-ui/Layout'
 import { Dialog } from '../../../view-ui/Overlay'
 import { InlineName, PropertyBar, PropertySelect } from '../../../view-ui/Properties'
-import { ArrowLeftRight, Building2, CircleUser, Folder, FolderInput, ListChecks, ListFilter, ScanSearch, Users, Workflow } from 'lucide-react'
+import { ArrowLeftRight, AtSign, Building2, CircleUser, Folder, FolderInput, ListChecks, ListFilter, ScanSearch, Users, Workflow } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { Account, Choice, Options, Preview, Rule } from './contracts'
 import { Picker } from './Picker'
@@ -204,6 +204,14 @@ export function RuleEditor({ sync, accounts, saved, draft, isNew, dirty, title, 
       {atelier.error && <OptionsError text={atelier.error} onRetry={atelier.retry}/>}
       {draft.atelierProjectId && <p className="hint">{unavailable ? '請取消勾選無法使用的流程，並選擇至少一個可用流程。' : routeText(workflowNames)}</p>}
     </section>
+
+    {(sync.data?.supported.mentions || draft.mentions) && <section className="form-section" aria-labelledby="as-mentions">
+      <div className="as-split">
+        <h3 className="form-title" id="as-mentions"><AtSign aria-hidden="true"/>tag 我的留言</h3>
+        <Toggle label="處理 tag 我的留言" on={draft.mentions === true} onText="已開啟" offText="已關閉" onChange={mentions => edit({ mentions })}/>
+      </div>
+      {draft.mentions && <p className="hint">包含別人負責的 Asana 任務。已有對應的 Atelier 任務就合併進去，沒有就開新任務；你回覆過的留言不處理，別人的任務也不會標記完成。</p>}
+    </section>}
 
     <section className="form-section" aria-labelledby="as-writeback">
       <div className="as-split">
