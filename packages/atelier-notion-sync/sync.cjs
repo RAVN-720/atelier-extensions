@@ -123,8 +123,8 @@ async function discover({ client, store, self, now, alive }) {
   }
 }
 
-/** One discussion's comments, oldest first, as events after the start time that the person has not answered. */
-function events(page, comments, { self, since, account, projectId, workflowId }) {
+/** One discussion's comments, oldest first, as events the person has not answered, however old. */
+function events(page, comments, { self, account, projectId, workflowId }) {
   const rows = comments
     .map((c) => ({
       id: plain(c.id),
@@ -137,7 +137,7 @@ function events(page, comments, { self, since, account, projectId, workflowId })
   const answered = Math.max(0, ...rows.filter((c) => c.self).map((c) => c.at))
   const group = page.parents.at(-1)?.title || page.title
   return rows
-    .filter((c) => c.at > since && (c.self || c.at > answered))
+    .filter((c) => c.self || c.at > answered)
     .map((c) => {
       const scope = url(page.id, c.discussion)
       const key = ['notion', account, page.id, c.discussion, c.id].join(':')

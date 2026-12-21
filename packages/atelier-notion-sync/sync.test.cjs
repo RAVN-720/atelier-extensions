@@ -75,7 +75,7 @@ function world(t) {
   w.round = (config = {}) =>
     round({
       client: w.client, store: w.store, intake, now: (w.now += 300_000),
-      config: { self: [ME, BOT], account: ME, projectId: 'project', since: start, ...config },
+      config: { self: [ME, BOT], account: ME, projectId: 'project', ...config },
     })
   return w
 }
@@ -103,19 +103,19 @@ test('an inline comment on an owned page is one event with the owned pages above
   assert.equal(w.routed.length, 2)
 })
 
-test('answered, own and earlier comments open nothing; an own reply withdraws older drafts', async (t) => {
+test('answered and own comments open nothing, an old unanswered one arrives; an own reply withdraws older drafts', async (t) => {
   const w = world(t)
   w.add(1)
-  w.say(id(1), id(1), 1, 1, -10)
+  w.say(id(1), id(1), 1, 1, -500_000)
   w.say(id(1), id(1), 2, 2, 10)
   w.say(id(1), id(1), 2, 3, 11, BOT)
   w.say(id(1), id(1), 3, 4, 12, ME)
   await w.round()
-  assert.equal(w.routed.length, 0)
+  assert.deepEqual(w.routed.map((e) => e.at), [Date.parse(iso(-500_000))])
   assert.deepEqual(w.dropped.map((e) => e.at), [Date.parse(iso(11)), Date.parse(iso(12))])
   w.say(id(1), id(1), 2, 5, 70)
   await w.round()
-  assert.deepEqual(w.routed.map((e) => e.at), [Date.parse(iso(70))])
+  assert.deepEqual(w.routed.map((e) => e.at), [Date.parse(iso(-500_000)), Date.parse(iso(70))])
 })
 
 test('rows group under the owned page that holds their database; the group stops at pages of other people', async (t) => {
@@ -175,12 +175,10 @@ test('requests keep their distance and wait as long as Notion asks', async () =>
   assert.deepEqual(waits, [0, 500, 7000])
 })
 
-test('settings: the person behind the token, a chosen project, a look back only once, and another account is refused', async (t) => {
+test('settings: the person behind the token, a chosen project, and another account is refused', async (t) => {
   const w = world(t)
   w.add(1)
   t.mock.method(globalThis, 'fetch', (...args) => w.fetch(...args))
-  let time = start + 3_600_000
-  t.mock.method(Date, 'now', () => time)
   const commands = {}, grants = [], secrets = {}
   let dispose, view = true
   activate({
@@ -206,16 +204,12 @@ test('settings: the person behind the token, a chosen project, a look back only 
   await assert.rejects(commands.configure({ projectId: 'one', workflowId: 'other', enabled: true }), /工作流程/)
   await commands.configure({ projectId: 'one', workflowId: 'flow', enabled: true })
   const first = await commands.list()
-  assert.equal(first.since, time - 3 * 86_400_000)
+  assert.equal(first.enabled, true)
   assert.equal(JSON.stringify(first).includes('sample'), false)
-  time += 1000
   await commands.configure({ projectId: 'two', workflowId: '', enabled: true })
-  assert.equal((await commands.list()).since, first.since)
   assert.deepEqual(grants, [['one', true], ['one', false], ['two', true]])
   await commands.configure({ projectId: 'two', enabled: false })
-  time += 1000
-  await commands.configure({ projectId: 'two', enabled: true })
-  assert.equal((await commands.list()).since, time)
+  assert.equal((await commands.list()).enabled, false)
   const original = w.fetch
   w.fetch = async (address, init) =>
     address.endsWith('users/me') ? Response.json({ id: OTHER, type: 'person', name: 'Else' }) : original(address, init)
