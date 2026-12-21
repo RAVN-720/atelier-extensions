@@ -1,6 +1,6 @@
 {
   "name": "atelier-outbox",
-  "version": "2.5.0",
+  "version": "2.6.0",
   "displayName": "訊息匣",
   "category": "integration",
   "description": "依對話串審核所有待送訊息，包含任務草稿。Slack 私訊使用原工作區帳號送出。",
@@ -19,6 +19,7 @@
     "background": true,
     "commands": [
       "atelier-outbox.list",
+      "atelier-outbox.avatars",
       "atelier-outbox.file",
       "atelier-outbox.save",
       "atelier-outbox.decide",
@@ -44,6 +45,7 @@
         "style": "./dist/view.css",
         "procedures": [
           "atelier-outbox.list",
+          "atelier-outbox.avatars",
           "atelier-outbox.file",
           "atelier-outbox.save",
           "atelier-outbox.decide",
@@ -76,6 +78,7 @@
     "direct.cjs",
     "workspace.cjs",
     "threads.cjs",
+    "avatars.cjs",
     "dist/view.js",
     "dist/view.css",
     "README.md"

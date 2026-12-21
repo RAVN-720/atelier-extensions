@@ -98,6 +98,7 @@ function createDirect({ github, asana, secrets, fetch = globalThis.fetch }) {
     return { receipt:read.url }
   }
 
-  return {validate, dispatch, connect, connections, bind}
+  const account = (projectId, service) => secrets.read(key(projectId, service))
+  return {validate, dispatch, connect, connections, bind, account}
 }
 module.exports = {createDirect}

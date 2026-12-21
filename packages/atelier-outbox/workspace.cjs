@@ -2,6 +2,7 @@
 const { createQueue } = require('./queue.cjs')
 const { createSlackDM, isDM } = require('./slack-dm.cjs')
 const { createDirect } = require('./direct.cjs')
+const { createAvatars } = require('./avatars.cjs')
 
 // This message carries only an opaque receipt, never the target, text, attachment bytes or credentials.
 function handoff({id, token, automatic, actions}) {
@@ -48,6 +49,7 @@ function activateWorkspace(context, providers) {
       return {pending:true}
     }
   })
+  const avatars = createAvatars({ db, slackAccount: slack.account, directAccount: direct.account, isClosed: () => closed })
   async function poll() {
     if (running || closed) return
     running = true
@@ -76,6 +78,7 @@ function activateWorkspace(context, providers) {
   // Core task-outbox drafts share the page (API 1.25); an older host has none to show.
   const core = ws.taskOutbox
   view('list', () => ({...queue.list(),core:core ? core.list() : [],timeZone:context.timeZone()}))
+  view('avatars', () => avatars.list(queue.list().items,core ? core.list() : []))
   view('taskDecide', input => {
     if (!core) throw new Error('請更新 Atelier 後再處理任務草稿。')
     return core.decide(input)
@@ -90,11 +93,16 @@ function activateWorkspace(context, providers) {
   view('connect', async input => {
     const items = queue.list().items.filter(item => item.projectId === input.projectId)
     if (!items.length) throw new Error('找不到此專案。')
-    if (input.service !== 'Slack') return direct.connect(input)
+    if (input.service !== 'Slack') {
+      const result = await direct.connect(input)
+      avatars.reset(input.projectId)
+      return result
+    }
     const matches = items.filter(item => item.workspace && item.workspace === input.workspace)
     if (!matches.length) throw new Error('找不到此專案的 Slack 工作區。')
     const result = await slack.connect(input,matches.map(item => queue.proof(item.id)))
     queue.learning({projectId:input.projectId,workspace:input.workspace,enabled:false})
+    avatars.reset(input.projectId)
     return result
   })
   view('decide', async ({items,action,sendAt}) => {

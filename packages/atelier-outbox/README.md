@@ -25,7 +25,7 @@ A running coordinator checks due work every five seconds. A late start over ten 
 
 ## 訊息匣 (API 1.25)
 
-The page lists conversation threads, not drafts. Drafts that answer the same Slack thread, GitHub pull request or review thread, Asana task or Slides comment share one row ([threads.cjs](threads.cjs)); other targets each form their own thread. A row shows the source, place, the stored context or newest draft, the time and the number of pending drafts. The detail shows the context the agent recorded with each draft, the messages already sent, then the drafts. The page does not fetch the remote conversation; 開啟原串 opens it.
+The page lists conversation threads, not drafts. Drafts that answer the same Slack thread, GitHub pull request or review thread, Asana task or Slides comment share one row ([threads.cjs](threads.cjs)); other targets each form their own thread. A row shows the source, place, the stored context or newest draft, the time and the number of pending drafts. The detail shows the context the agent recorded with each draft, the messages already sent, then the drafts. The page does not fetch the remote conversation; 開啟原串 opens it. It looks up only who wrote the linked message, for the photo below.
 
 - Tabs 需要我處理, 已排程 and 已完成; 傳送中, 需處理, 已失效 and 已略過 appear while they hold threads.
 - 顯示 groups by 專案, 任務, 來源 or nothing and sorts by 最新活動, 送出時間 or 等最久. The choice is kept per device.
@@ -42,6 +42,20 @@ Drafts that agents prepare with `node "$ATELIER_TASK_HELPER" outbox draft` live 
 - Atelier's dispatcher stays the only sender. The package never writes to Slack, GitHub or Asana for these drafts.
 
 Only the package that provides `slack-outbox` receives the member, and only calls made from its own view reach it. On an older host the member is missing: the page shows this package's queue alone and `atelier-outbox.taskDecide` asks for an update. Cancelling a core schedule is final; ask the task's agent for a new draft.
+
+## People's photos
+
+[avatars.cjs](avatars.cjs) finds photos for the recipient of a draft and for 我, the account behind the project's connection. It reads with the connections saved in 直接送出設定 and writes nothing to any service.
+
+| Source | Recipient | 我 | Needed |
+| --- | --- | --- | --- |
+| Slack | author of the linked message or its thread's first message | the connected user | `users:read` (or `users.profile:read`); channel messages also need the matching `*:history` scope |
+| GitHub | author of the linked comment, or of the pull request | the token's user | read access to the repository |
+| Asana | creator, assignee or follower of the task | the token's user | read access to the task |
+
+- A photo shows only when the account's name matches the recipient. In a Slack DM the other side needs no match. Channels, Google Slides, projects without a connection and missing permissions keep the initial.
+- `atelier-outbox.avatars` answers from the package store at once and refreshes in the background. A photo is looked up again after a day, a miss or failure after an hour, and everyone in a project when its connection changes. A failed refresh keeps the last photo.
+- Photos reach the view as data URLs. The image host never receives a token; redirects, files over 256 KB and anything but PNG, JPEG, GIF or WebP are refused.
 
 ## Slack DM delivery
 
