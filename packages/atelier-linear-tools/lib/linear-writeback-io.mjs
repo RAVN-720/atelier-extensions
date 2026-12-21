@@ -28,6 +28,15 @@ export async function readAcceptanceComment(graphql, records, issueId) {
 /** Persist the exact intent before sending. A possibly-sent comment is only read back. */
 export async function applyWriteback({ graphql, state, key, issue, taskId, plan, save }) {
   let pending = state[key]?.pending
+  if (pending && (pending.issueId !== issue.id || pending.taskId !== taskId))
+    throw new Error('Linear write-back intent belongs to a different task or issue')
+  // A prepared comment has never been sent. Replace stale PR lists before the first send.
+  if (pending?.phase === 'review' && pending.comment?.state === 'prepared' &&
+      (plan?.phase !== 'review' || pending.comment.body !== plan.comment)) {
+    delete state[key].pending
+    pending = null
+    if (!plan) save()
+  }
   if (!pending) {
     if (!plan) return
     pending = {
@@ -37,8 +46,6 @@ export async function applyWriteback({ graphql, state, key, issue, taskId, plan,
     state[key] = { ...state[key], pending }
     save()
   }
-  if (pending.issueId !== issue.id || pending.taskId !== taskId)
-    throw new Error('Linear write-back intent belongs to a different task or issue')
   if (pending.comment) {
     const intent = pending.comment
     const existing = await readComment(graphql, intent.id, issue.id)
@@ -56,6 +63,12 @@ export async function applyWriteback({ graphql, state, key, issue, taskId, plan,
       const confirmed = await readComment(graphql, intent.id, issue.id)
       if (!confirmed || confirmed.body !== intent.body) throw new Error('Linear outcome comment readback did not match')
     }
+  }
+  // After readback, leave an already posted comment alone and skip a stale status change.
+  if (pending.phase === 'review' && plan?.phase !== 'review') {
+    delete state[key].pending
+    save()
+    return
   }
   if (pending.stateId) {
     const readState = async () => {

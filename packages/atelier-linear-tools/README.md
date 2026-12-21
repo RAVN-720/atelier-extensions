@@ -23,9 +23,28 @@ node "$ATELIER_DATA/extensions/atelier-linear-tools/linear-import.mjs" --help
 ```
 
 The same directory holds `linear-create.mjs` and `linear-writeback.mjs`. The
-`bin` entries remain for an npm prefix install. `npm test` runs the `node --test`
-suites in `test/` and the vitest suites in `test/vitest/` against fixtures and
-simulated HTTP responses.
+`bin` entries remain for an npm prefix install.
+
+## PR review comments
+
+Writeback moves a linked issue to In Review and posts a comment when a finished
+stage declares the active task's own PR or a companion PR. A link in the report
+text alone leaves the issue in progress. See the [report example](GUIDE.md#pr-review-comments).
+
+From the `atelier-extensions` source root, run the writeback tests with fixtures
+and simulated HTTP responses. They need no Linear key or running daemon.
+
+```sh
+node --test packages/atelier-linear-tools/test/writeback-*.test.mjs packages/atelier-linear-tools/test/cli.test.mjs
+```
+
+For the separate integration suites, set `ATELIER_CORE_ROOT` to the absolute
+path of an Atelier checkout with dependencies installed. Run its copy of Vitest
+from the same extensions source root.
+
+```sh
+"$ATELIER_CORE_ROOT/node_modules/.bin/vitest" run --config packages/atelier-linear-tools/vitest.config.mjs
+```
 
 ## Configuration
 
