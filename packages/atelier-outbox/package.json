@@ -1,6 +1,6 @@
 {
   "name": "atelier-outbox",
-  "version": "2.5.0",
+  "version": "2.5.1",
   "displayName": "訊息匣",
   "category": "integration",
   "description": "依對話串審核所有待送訊息，包含任務草稿。Slack 私訊使用原工作區帳號送出。",

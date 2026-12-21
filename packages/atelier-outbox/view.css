@@ -270,6 +270,17 @@ dialog footer { margin-top:16px }
 .reveal[data-open] { grid-template-rows:1fr; opacity:1 }
 .reveal:not([data-open]) { pointer-events:none }
 
+/* room for a focus outline inside the clipped area */
+.reveal > div { margin-inline:-4px; padding-inline:4px }
+.reveal > div > .line { margin-block:4px }
+
+/* names in Slack text: the editor keeps plain text, so a copy underneath carries the tint */
+.mention { color:var(--clay-sky-text); background:var(--clay-sky-tint); border-radius:4px; box-shadow:0 0 0 1px var(--clay-sky-tint) }
+.body-edit { position:relative }
+.inbox .body-edit .mentions { position:absolute; inset:0; color:transparent; pointer-events:none; overflow:hidden; overflow-wrap:break-word; border:1px solid transparent; min-height:0; resize:none }
+.body-edit .mention { color:transparent }
+.inbox .body-edit textarea.body { position:relative; overflow-wrap:break-word; border:1px solid transparent; overflow:hidden }
+
 /* rows leaving the tab, folding groups */
 .row-wrap { display:grid; grid-template-rows:1fr; transition:grid-template-rows var(--in-med) var(--in-ease),opacity var(--in-med) var(--in-ease),transform var(--in-med) var(--in-ease) }
 .row-wrap > .row { min-height:0; overflow:hidden }

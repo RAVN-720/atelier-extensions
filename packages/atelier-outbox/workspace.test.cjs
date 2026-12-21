@@ -83,10 +83,29 @@ test('task drafts share the page only through the host member and only from the 
   await assert.rejects(call('taskDecide',{id:'c1',revision:'r1',action:'dismiss'}))
   person=true
   assert.deepEqual((await call('list')).core,[draft])
+  assert.deepEqual((await call('list')).names,{})
   await call('taskDecide',{id:'c1',revision:'r1',action:'dismiss'})
   assert.deepEqual(decided,[{id:'c1',revision:'r1',action:'dismiss'}])
 
   require('./index.cjs').activate(ctx({}))
   assert.deepEqual((await call('list')).core,[])
   await assert.rejects(call('taskDecide',{id:'c1',revision:'r1',action:'dismiss'}),/請更新 Atelier/)
+})
+
+test('the page asks the host for the Slack names its drafts show',async t=>{
+  const commands={},clean=[],asked=[]
+  const draft={id:'c1',revision:'r1',taskId:'task',task:'Sample',projectId:'project',project:'Example',action:'slack.post',
+    target:'https://sample-team.slack.com/archives/C0SAMPLE1',body:'Hi <@U0SAMPLE1>',proposedAt:null,sendAt:null,state:'pending',createdAt:1,sentAt:null,url:null,reason:null,reschedulable:false}
+  const names={'sample-team.slack.com/U0SAMPLE1':'miya'}
+  t.after(()=>clean.reverse().forEach(f=>f()))
+  require('./index.cjs').activate({
+    id:'atelier-outbox',features:{register(){}},timeZone:()=> 'UTC',onDispose:f=>clean.push(f),
+    commands:{ValidationError:Error,register:(k,f)=>commands[k]=f},
+    workspace:{openStore:()=>new (require('node:sqlite').DatabaseSync)(':memory:'),fromOwnView:()=>true,currentTask:()=>({}),verify(){},resume:async()=>{},
+      taskOutbox:{list:()=>[draft,{...draft,id:'c2',action:'github.comment',target:'https://github.com/sample-org/app/pull/7'}],
+        names(refs){asked.push(refs);return {names,pending:true}}}}
+  })
+  const result=await commands['atelier-outbox.list']()
+  assert.deepEqual(asked,[[{projectId:'project',workspace:'sample-team.slack.com',ids:['C0SAMPLE1','U0SAMPLE1']}]])
+  assert.deepEqual([result.names,result.namesPending],[names,true])
 })

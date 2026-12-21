@@ -30,7 +30,8 @@ The page lists conversation threads, not drafts. Drafts that answer the same Sla
 - Tabs 需要我處理, 已排程 and 已完成; 傳送中, 需處理, 已失效 and 已略過 appear while they hold threads.
 - 顯示 groups by 專案, 任務, 來源 or nothing and sorts by 最新活動, 送出時間 or 等最久. The choice is kept per device.
 - Each draft carries its task as a pill that opens the task.
-- The split send button approves at the agent's proposed time, or at once when there is none. Its arrow offers 立即送出, the proposal, presets and a custom time, all in the project host's time zone.
+- The split send button approves at the agent's proposed time, or at once when there is none. Its arrow offers 立即送出, the proposal, presets and a custom time, all in the reader's own time zone. A proposed time that has passed is shown as passed, and the button then sends at once.
+- Slack mentions and channels read as `@name` and `#channel` (Atelier 1.26 or later, with a Slack credential in the project). Typing `@name` of someone the draft already names makes a mention. The sent text keeps Slack's `<@ID>`; an id without a known name stays an id.
 - Selecting several threads opens a bottom bar. Batch actions first list every draft for review.
 
 ### Task outbox drafts

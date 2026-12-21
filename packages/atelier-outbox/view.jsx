@@ -11,7 +11,7 @@ import replies from './acknowledgments.cjs'
 import threadsModule from './threads.cjs'
 import './view.css'
 
-const { names, fromOutbox, fromCore, groupThreads, orders, groupRows } = threadsModule
+const { names, fromOutbox, fromCore, groupThreads, orders, groupRows, slackRef, slackText } = threadsModule
 const bridge = globalThis.atelierView
 const call = (method, args = {}) => bridge.call('atelier-outbox.' + method, args)
 const tabs = { pending: '需要我處理', scheduled: '已排程', sent: '已完成', sending: '傳送中', attention: '需處理', superseded: '已失效', dismissed: '已略過' }
@@ -19,6 +19,16 @@ const mainTabs = ['pending', 'scheduled', 'sent']
 const groupings = { project: '專案', task: '任務', source: '來源', none: '不分組' }
 const orderings = { activity: '最新活動', send: '送出時間', waiting: '等最久' }
 const categories = { notify: '只通知指定任務', availability: '行程與出勤', received: '確認收到', thanks: '回應致謝', other: '其他' }
+// A draft's Slack text and place with names for ids; `body` stays what is sent, `text` is what people read and edit.
+const named = known => d => {
+  const ref = slackRef(d)
+  if (!ref) return { ...d, text: d.body }
+  const slack = slackText(known, ref.workspace)
+  const channel = slack.channel(ref.ids.find(id => d.target.includes('/archives/' + id)))
+  return { ...d, ...slack.edit(d.body), context: slack.read(d.context), place: d.recipient ? d.place : channel || d.place }
+}
+// The agent's proposed time, while it can still be met.
+const proposal = d => d.proposedAt && d.proposedAt > Date.now() + 60000 ? d.proposedAt : null
 const failure = error => error?.message || '目前無法完成操作，請再試一次。'
 const stamp = row => ({ id: row.id, revision: row.revision })
 const matches = (a, b) => a.id === b.id && a.revision === b.revision
@@ -30,7 +40,7 @@ const local = (at, timeZone) => {
   const p = Object.fromEntries(fields.map(({ type, value }) => [type, value]))
   return p.year + '-' + p.month + '-' + p.day + 'T' + p.hour + ':' + p.minute
 }
-// Round-trip a wall clock through the project host's zone, rejecting DST gaps.
+// Round-trip a wall clock through the zone, rejecting DST gaps.
 function instant(value, zone) {
   const wall = Date.parse(value + 'Z')
   if (!Number.isFinite(wall)) return null
@@ -111,7 +121,7 @@ function ThreadRow({ t, zone, current, onSelect, picked, toggle, selectable, lea
   const context = [...t.drafts].reverse().find(d => d.context)
   const lead = [...t.drafts].reverse().find(d => d.state === t.state) || t.drafts[t.drafts.length - 1]
   const speaker = context?.recipient && context.recipient !== t.place ? context.recipient + '：' : ''
-  const snippet = context ? speaker + context.context : '新訊息：' + (lead.body || lead.actions?.[0]?.title || '')
+  const snippet = context ? speaker + context.context : '新訊息：' + (lead.text || lead.actions?.[0]?.title || '')
   const soon = scheduled && scheduled.sendAt - Date.now() < 6 * 86400000
   return <div className="row-wrap" data-leaving={leaving || undefined}><div className="line row thread-row" data-current={current}>
     {selectable && <Checkbox checked={picked} onChange={() => toggle([t])} aria-label={'選取 ' + t.title}/>}
@@ -190,7 +200,7 @@ function Modal({ children, close, label }) {
   </dialog>
 }
 
-/** Send times: now, the agent's proposal, presets and a custom time, all in the project host's zone. */
+/** Send times: now, the agent's proposal, presets and a custom time, all in the reader's own zone. */
 function TimeMenu({ menu, zone, proposal, selected, onPick, title = '送出時間', now = true }) {
   const [custom, setCustom] = useState(false)
   const [time, setTime] = useState(dayAfter(zone, 1) + 'T10:00')
@@ -215,13 +225,14 @@ function TimeMenu({ menu, zone, proposal, selected, onPick, title = '送出時�
 // Slack-style: the main half approves as proposed, the arrow changes when.
 function SendButton({ d, zone, busy, send }) {
   const menu = useMenu()
+  const at = proposal(d)
   const label = d.actions?.length ? '核准並執行' : '核准並送出'
   return <div className="anchor split-send" data-open={menu.open || undefined}>
-    <Button variant="primary" disabled={busy} onClick={() => send(d.proposedAt)}>
-      {d.proposedAt ? <CalendarClock/> : <Send/>}{d.proposedAt ? '核准，' + hm(d.proposedAt, zone) + ' 送出' : label}</Button>
+    <Button variant="primary" disabled={busy} onClick={() => send(at)}>
+      {at ? <CalendarClock/> : <Send/>}{at ? '核准，' + hm(at, zone) + ' 送出' : label}</Button>
     <Button variant="primary" ref={menu.trigger} className="split-arrow" disabled={busy} aria-label="修改送出時間" aria-haspopup="menu" aria-expanded={menu.open}
       onClick={() => menu.setOpen(!menu.open)}><ChevronDown/></Button>
-    {menu.mounted && <TimeMenu menu={menu} zone={zone} proposal={d.proposedAt} selected={d.proposedAt} onPick={send}/>}
+    {menu.mounted && <TimeMenu menu={menu} zone={zone} proposal={at} selected={at} onPick={send}/>}
   </div>
 }
 
@@ -233,6 +244,8 @@ function RescheduleButton({ d, zone, busy, move }) {
     {menu.mounted && <TimeMenu menu={menu} zone={zone} title="變更送出時間" selected={d.sendAt} now={d.origin === 'outbox'} onPick={move}/>}
   </div>
 }
+
+const SlackText = ({ d }) => d.parts ? d.parts.map((p, i) => p.mention ? <mark key={i} className="mention">{p.text}</mark> : p.text) : d.text
 
 function DmState({ d, rule, settings }) {
   const r = d.item
@@ -259,7 +272,7 @@ function Draft({ d, zone, rule, settings, act, busy, update, save, revert, uploa
     grow()
     window.addEventListener('resize', grow)
     return () => window.removeEventListener('resize', grow)
-  }, [d.body, editable])
+  }, [d.text, editable])
   async function add(files) {
     if (!files.length) return
     uploading(n => n + 1); setAdding(true)
@@ -274,7 +287,7 @@ function Draft({ d, zone, rule, settings, act, busy, update, save, revert, uploa
     <div><div className="line"><strong>我</strong>{d.sentAt && <small>{hm(d.sentAt, zone)}</small>}
       <small className="sent"><Check/>已送出並核對</small>
       {/^https:\/\//.test(d.receipt) && <a className="receipt" href={d.receipt}><ExternalLink/></a>}</div>
-      <p>{d.body || d.actions?.map(a => a.title).join('、')}</p></div>
+      <p>{d.text ? <SlackText d={d}/> : d.actions?.map(a => a.title).join('、')}</p></div>
   </div>
   const scheduled = d.state === 'scheduled', pending = d.state === 'pending'
   return <section className="draft" data-state={d.state}>
@@ -283,12 +296,15 @@ function Draft({ d, zone, rule, settings, act, busy, update, save, revert, uploa
       <Pressable className="task-pill" title={'開啟任務：' + d.task} onClick={() => openTask(d.taskId)}><ListTodo/><span>{d.task}</span></Pressable>
       {outbox && r.mode === 'agent' && !r.workspace && <small className="line agent"><Bot/>Agent 代送</small>}
       {scheduled && d.sendAt && <small className="end line"><CalendarClock/>{hm(d.sendAt, zone)}</small>}
+      {pending && d.proposedAt && !proposal(d) && <small className="end line"><CalendarClock/>建議時間 {hm(d.proposedAt, zone)} 已過</small>}
     </div>
     {outbox && <DmState d={d} rule={rule} settings={settings}/>}
     {d.reason && !pending && <p className="warning">{d.reason}</p>}
-    {editable ? <MultilineInput ref={box} className="body" aria-label="回覆草稿" placeholder="輸入回覆" value={d.body} readOnly={busy}
-      onChange={e => setBody(d, e.target.value)} onBlur={() => outbox && save(r.id)}/>
-      : d.body && <p className="body">{d.body}</p>}
+    {editable ? <div className="body-edit">
+      {d.parts && <div className="body mentions" aria-hidden="true"><SlackText d={d}/>{'\n'}</div>}
+      <MultilineInput ref={box} className="body" aria-label="回覆草稿" placeholder="輸入回覆" value={d.text} readOnly={busy}
+        onChange={e => setBody(d, d.save ? d.save(e.target.value) : e.target.value)} onBlur={() => outbox && save(r.id)}/>
+    </div> : d.text && <p className="body"><SlackText d={d}/></p>}
     {r.issue && <div className="line warning" role="alert">{r.issue}<Button onClick={() => save(r.id)}>重試</Button><Button onClick={() => revert(r.id)}>捨棄修改</Button></div>}
     {d.actions?.map((a, i) => <div key={i} className="follow-up" data-part="follow-up">
       <div className="line"><strong>{i + 1}. {a.title}</strong>
@@ -306,7 +322,7 @@ function Draft({ d, zone, rule, settings, act, busy, update, save, revert, uploa
     </div>}
     {outbox && editable && r.mode === 'agent' && <input type="file" hidden multiple ref={input} onChange={e => { add(Array.from(e.target.files)); e.target.value = '' }}/>}
     {pending && <div className="reveal" data-open={asking || undefined}><div><div className="line feedback">
-      <Input aria-label="給 Agent 的修改意見" placeholder="例如：補上帳號在 LastPass shared 和購買步驟" value={feedback} onChange={e => setFeedback(e.target.value)} tabIndex={asking ? 0 : -1}/>
+      <Input aria-label="給 Agent 的修改意見" placeholder="輸入修改意見" value={feedback} onChange={e => setFeedback(e.target.value)} tabIndex={asking ? 0 : -1}/>
       <Button disabled={!feedback.trim() || busy} tabIndex={asking ? 0 : -1} onClick={async () => { if (await act('revise', d, feedback)) { setAsking(false); setFeedback('') } }}>送出意見</Button>
     </div></div></div>}
     {(pending || scheduled) && <div className="line draft-actions">
@@ -349,7 +365,7 @@ function Thread({ t, tab, zone, learning, ...rest }) {
 function useQueue() {
   const [data, setData] = useState(null), [error, setError] = useState('')
   const [edits, setEdits] = useState(new Map()), drafts = useRef(new Map())
-  const inflight = useRef(new Map()), version = useRef(0), timers = useRef(new Map()), errors = useRef(0)
+  const inflight = useRef(new Map()), version = useRef(0), timers = useRef(new Map()), errors = useRef(0), naming = useRef(null)
   function put(items) {
     version.current++
     setData(old => ({ ...old, items: old.items.map(row => {
@@ -363,10 +379,11 @@ function useQueue() {
       const next = await call('list')
       if (seq !== version.current) return
       next.core = next.core || []
-      setData(old => old && old.timeZone === next.timeZone && JSON.stringify(old.learning) === JSON.stringify(next.learning) && old.items.length === next.items.length &&
+      setData(old => old && JSON.stringify(old.names) === JSON.stringify(next.names) && JSON.stringify(old.learning) === JSON.stringify(next.learning) && old.items.length === next.items.length &&
         old.items.every((r, i) => matches(r, next.items[i]) && r.state === next.items[i].state && r.eligible === next.items[i].eligible && r.automatic === next.items[i].automatic) &&
         old.core.length === next.core.length && old.core.every((r, i) => matches(r, next.core[i])) ? old : next)
       errors.current = 0; setError('')
+      if (next.namesPending) { clearTimeout(naming.current); naming.current = setTimeout(read, 1500) }
     } catch (e) { if (seq === version.current && ++errors.current >= 2) setError(failure(e)) }
   }
   useEffect(() => {
@@ -383,7 +400,7 @@ function useQueue() {
       if (refresh && !timer) timer = setTimeout(() => { timer = null; refreshQueue() }, 120)
     })
     const tick = setInterval(refreshQueue, 6000)
-    return () => { active = false; stop(); clearInterval(tick); clearTimeout(timer) }
+    return () => { active = false; stop(); clearInterval(tick); clearTimeout(timer); clearTimeout(naming.current) }
   }, [])
   function setDraft(id, draft) {
     if (draft) drafts.current.set(id, draft)
@@ -532,7 +549,7 @@ function Batch({ batch, zone, close, submit, busy, problem }) {
       <small>{d.project} › {d.task}</small>
       <h3>{d.title}</h3>
       <div>{sourceName(d.source, d.service)}{d.place ? ' · ' + d.place : ''}</div>
-      <p>{d.body || '僅執行下列操作，不回覆原串。'}</p>
+      <p>{d.text ? <SlackText d={d}/> : '僅執行下列操作，不回覆原串。'}</p>
       {d.actions?.map((a, i) => <div key={i}><strong>{i + 1}. {a.title}</strong><p>{a.body}</p></div>)}
       {d.attachments.map(file => <small className="line" key={file.id}><Paperclip/>{file.name}</small>)}
       <strong>{action === 'cancel' ? '取消排程，不會送出' : when ? hm(when, zone) + ' 送出' : '立即送出'}</strong>
@@ -560,16 +577,17 @@ function Inbox() {
       if (saved?.ordering in orderings) setOrdering(saved.ordering)
     }).catch(() => {})
   }, [])
-  const zone = data?.timeZone || 'UTC'
+  // Times read and picked here are the reader's: the host may run in another zone.
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || data?.timeZone || 'UTC'
   const all = data ? [
     ...data.items.map(r => fromOutbox(r.state === 'pending' ? edits.get(r.id) || r : r)),
     ...data.core.map(r => { const d = fromCore(r); return d.editable && coreBodies.has(d.id) ? { ...d, body: coreBodies.get(d.id) } : d })
-  ] : []
+  ].map(named(data.names)) : []
   const threads = groupThreads(all)
   const counts = Object.fromEntries(Object.keys(tabs).map(k => [k, threads.filter(t => t.state === k).length]))
   const needle = query.trim().toLowerCase()
   const rows = threads.filter(t => (t.state === tab || leaving.has(t.id)) && (!source || t.source === source) &&
-    (!needle || [t.project, t.task, t.place, t.title, ...t.drafts.flatMap(d => [d.body, d.context, d.task, d.recipient])].join(' ').toLowerCase().includes(needle)))
+    (!needle || [t.project, t.task, t.place, t.title, ...t.drafts.flatMap(d => [d.text, d.context, d.task, d.recipient])].join(' ').toLowerCase().includes(needle)))
     .sort(orders[ordering])
   const item = rows.find(t => t.id === current) || rows[0]
   const selectable = tab === 'pending' || tab === 'scheduled'
@@ -651,7 +669,7 @@ function Inbox() {
   act.notice = flash
   function ask(action) {
     const drafts = chosen.flatMap(t => t.drafts.filter(d => d.state === state))
-      .map(d => ({ d, when: action === 'schedule' ? d.proposedAt || instant(dayAfter(zone, 1) + 'T10:00', zone) : null }))
+      .map(d => ({ d, when: action === 'schedule' ? proposal(d) || instant(dayAfter(zone, 1) + 'T10:00', zone) : null }))
     if (!drafts.length) return
     warn(''); review({ action, drafts })
   }
