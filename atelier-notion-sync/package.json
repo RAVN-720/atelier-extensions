@@ -1,11 +1,11 @@
 {
   "name": "atelier-notion-sync",
   "displayName": "Notion 同步",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "你的 Notion 頁面有人留言時，開任務或接到正在處理該頁的任務。",
   "main": "./index.cjs",
   "engines": {
-    "atelier": "^1.28.0",
+    "atelier": "^1.29.0",
     "node": ">=22.13.0"
   },
   "category": "integration",
@@ -15,6 +15,7 @@
       "atelier-notion-sync.list",
       "atelier-notion-sync.connect",
       "atelier-notion-sync.configure",
+      "atelier-notion-sync.disconnect",
       "atelier-notion-sync.sync"
     ],
     "views": [
@@ -28,7 +29,11 @@
           "atelier-notion-sync.list",
           "atelier-notion-sync.connect",
           "atelier-notion-sync.configure",
+          "atelier-notion-sync.disconnect",
           "atelier-notion-sync.sync"
+        ],
+        "hostRequests": [
+          "pick-credential"
         ]
       }
     ]
