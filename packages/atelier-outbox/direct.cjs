@@ -1,6 +1,6 @@
 'use strict'
 
-const { createHash, randomUUID } = require('node:crypto')
+const { createHash } = require('node:crypto')
 
 function check(condition, message = '請確認服務、目標網址及文字內容。') {
   if (!condition) throw new Error(message)
@@ -26,29 +26,20 @@ function validate({ service, body, target, attachments }) {
   return { target, body: '<body>' + escaped + '</body>', action: 'asana.comment' }
 }
 
-function createDirect({ github, asana, secrets, fetch = globalThis.fetch }) {
-  async function connect({ projectId, service, token }) {
-    const name = key(projectId,service)
-    check(typeof token === 'string' && /^[!-~]{0,8192}$/.test(token), '請確認憑證內容。')
-    if (token) await secrets.write(name, { token, id: randomUUID() })
-    else await secrets.remove(name)
-    return { connected: Boolean(token) }
+function createDirect({ github, asana, accounts, fetch = globalThis.fetch }) {
+  async function connect({ projectId, service, credential }) {
+    const name = key(projectId, service)
+    if (credential === null) return accounts.remove(name)
+    check(/^[!-~]{1,8192}$/.test(await accounts.value(credential)), '這個保管庫項目不是有效的權杖。')
+    accounts.write(name, { projectId, service, credential })
   }
 
-  async function connections(items) {
-    const projects = new Map(items.map(item => [item.projectId, item.project]))
-    const result = []
-    for (const [id, name] of projects) {
-      const connected = async service => Boolean((await secrets.read(key(id, service)))?.token)
-      result.push({ id, name, github: await connected('GitHub'), asana: await connected('Asana') })
-    }
-    return { projects: result }
-  }
+  const known = (projectId, service) => accounts.known(key(projectId, service))
 
-  // Freeze the credential generation, never the secret, in the approval.
+  // Freeze the account's id in the approval: it stands for the connection, the vault item and its value.
   async function bind(items) {
     const refs = []
-    const accounts = new Map()
+    const seen = new Map()
     for (const item of items) {
       const {id, revision} = item
       if (item.mode !== 'direct') {
@@ -57,8 +48,8 @@ function createDirect({ github, asana, secrets, fetch = globalThis.fetch }) {
       }
       validate(item)
       const name = key(item.projectId, item.service)
-      if (!accounts.has(name)) accounts.set(name, await secrets.read(name))
-      const account = accounts.get(name)
+      if (!seen.has(name)) seen.set(name, await accounts.read(name))
+      const account = seen.get(name)
       check(account?.id && account.token, '請先連接此專案的服務帳號。')
       refs.push({id, revision, connectionId: account.id})
     }
@@ -68,7 +59,7 @@ function createDirect({ github, asana, secrets, fetch = globalThis.fetch }) {
   async function dispatch(item) {
     const draft = validate(item)
     const name = key(item.projectId, item.service)
-    const account = await secrets.read(name)
+    const account = await accounts.read(name)
     check(item.connectionId && account?.id === item.connectionId && account.token, '原核准的服務連線已變更。')
     const isGitHub = item.service === 'GitHub'
     const api = isGitHub ? 'https://api.github.com' : 'https://app.asana.com/api/1.0'
@@ -79,7 +70,7 @@ function createDirect({ github, asana, secrets, fetch = globalThis.fetch }) {
       check(url.href === api + path && ['GET','POST'].includes(method))
       if (method === 'POST') {
         check(!wrote)
-        check((await secrets.read(name))?.id === item.connectionId, '原核准的服務連線已變更。')
+        check((await accounts.read(name))?.id === item.connectionId, '原核准的服務連線已變更。')
         wrote = true
       }
       const result = await fetch(url.href, {
@@ -98,6 +89,6 @@ function createDirect({ github, asana, secrets, fetch = globalThis.fetch }) {
     return { receipt:read.url }
   }
 
-  return {validate, dispatch, connect, connections, bind}
+  return {validate, dispatch, connect, known, bind}
 }
 module.exports = {createDirect}

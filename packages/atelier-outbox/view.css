@@ -96,6 +96,10 @@ dialog footer { margin-top:16px }
 @media(prefers-reduced-transparency:reduce){ .panel,.row,.group-title,.rail,.tabs,.modes { background:var(--surface) } }
 .connections,.connections label { display:grid; gap:10px; margin-top:8px }
 .connections select { min-width:0; max-width:100%; padding:10px; border-radius:var(--r-control); color:var(--ink); background:var(--surface); border:1px solid var(--hairline); font:inherit }
+.connections section { display:grid; grid-template-columns:minmax(0,1fr); gap:8px; min-width:0; overflow-wrap:anywhere }
+.connections section+section { border-top:1px solid var(--hairline); padding-top:14px }
+.connections section>.line { flex-wrap:wrap }
+.connections section>.btn { justify-self:start }
 .reference { width:100%; user-select:all }
 .dm-state { flex-wrap:wrap; border-block:1px solid var(--hairline); padding-block:8px }
 .dm-state span,.learning [data-active=true] { color:var(--clay-sage-text); font-weight:600 }
