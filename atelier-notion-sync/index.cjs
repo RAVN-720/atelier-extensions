@@ -3,8 +3,6 @@ const { createNotion } = require('./notion.cjs')
 const { createStore, round } = require('./sync.cjs')
 
 const interval = 5 * 60_000
-/** Comments from just before the sync was switched on usually still wait for an answer. */
-const lookBack = 3 * 86_400_000
 const reasons = {
   unauthorized: 'Notion 權杖無效，請更新。',
   restricted_resource: 'Notion 權杖沒有讀取留言的權限。',
@@ -27,14 +25,14 @@ exports.activate = (context) => {
     if (!config.enabled) return
     try {
       const token = await ws.secrets.read('token')
-      const stamp = config.since
+      const stamp = config.revision
       const result = await round({
         client: client(token),
         store,
         config,
         intake: ws.intake,
         // Pausing or changing the project ends the running round.
-        alive: () => !closed && read().enabled && read().since === stamp,
+        alive: () => !closed && read().enabled && read().revision === stamp,
       })
       status = { ...result, at: Date.now() }
     } catch (e) {
@@ -60,7 +58,7 @@ exports.activate = (context) => {
 
   const commands = {
     list: () => {
-      const { self, ...config } = read()
+      const { self, revision, ...config } = read()
       return { ...config, projects: ws.intake.projects(), status, busy: !!busy }
     },
     async connect({ token }) {
@@ -92,8 +90,7 @@ exports.activate = (context) => {
         projectId,
         workflowId: workflowId || null,
         enabled,
-        // Editing the settings keeps the start; switching on again starts a new one.
-        since: previous.enabled && enabled ? previous.since : Date.now() - (previous.since ? 0 : lookBack),
+        revision: (previous.revision || 0) + 1,
       })
       status = null
       if (enabled) run()
