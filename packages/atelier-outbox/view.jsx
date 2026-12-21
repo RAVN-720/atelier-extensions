@@ -1,7 +1,7 @@
 // 訊息匣: every outgoing message by conversation thread, this package's proposals and core task-outbox drafts alike.
 import { useState, useEffect, useLayoutEffect, useRef } from 'react'
 import { createRoot } from 'react-dom/client'
-import { ArrowDownUp, Bot, CalendarClock, Check, ChevronDown, Clock, ExternalLink, FileText, Github, ListTodo, MessageSquare, MessageSquareReply,
+import { ArrowDownUp, ArrowRight, Bot, CalendarClock, Check, ChevronDown, CircleHelp, CirclePause, Clock, ExternalLink, FileText, Github, Hourglass, ListTodo, MessageSquare, MessageSquareReply,
   Paperclip, Presentation, Rows3, Search, Send, Settings2, Slack, SlidersHorizontal, Undo2, X } from 'lucide-react'
 import { Button, Checkbox, Input, MultilineInput, Pressable } from '../../view-ui/Controls'
 import { LoadingSkeleton } from '../../view-ui/LoadingSkeleton'
@@ -11,11 +11,16 @@ import replies from './acknowledgments.cjs'
 import threadsModule from './threads.cjs'
 import './view.css'
 
-const { names, fromOutbox, fromCore, groupThreads, orders, groupRows, slackRef, slackText } = threadsModule
+const { names, fromOutbox, fromCore, groupThreads, orders, groupRows, messageRef, slackRef, slackText } = threadsModule
 const bridge = globalThis.atelierView
 const call = (method, args = {}) => bridge.call('atelier-outbox.' + method, args)
-const tabs = { pending: '需要我處理', scheduled: '已排程', sent: '已完成', sending: '傳送中', attention: '需處理', superseded: '已失效', dismissed: '已略過' }
-const mainTabs = ['pending', 'scheduled', 'sent']
+const tabs = { pending: '需要我處理', working: '正在處理中', scheduled: '已排程', sent: '已完成', sending: '傳送中', attention: '需處理', superseded: '已失效', dismissed: '已略過' }
+const mainTabs = ['pending', 'working', 'scheduled', 'sent']
+// What the task behind a message is doing now.
+const work = {
+  replying: ['Agent 正在回覆', MessageSquareReply], working: ['Agent 正在處理', Bot], person: ['等你處理', CircleHelp],
+  queued: ['等待中', Hourglass], paused: ['已暫停', CirclePause], idle: ['目前沒有執行', Clock]
+}
 const groupings = { project: '專案', task: '任務', source: '來源', none: '不分組' }
 const orderings = { activity: '最新活動', send: '送出時間', waiting: '等最久' }
 const categories = { notify: '只通知指定任務', availability: '行程與出勤', received: '確認收到', thanks: '回應致謝', other: '其他' }
@@ -26,6 +31,11 @@ const named = known => d => {
   const slack = slackText(known, ref.workspace)
   const channel = slack.channel(ref.ids.find(id => d.target.includes('/archives/' + id)))
   return { ...d, ...slack.edit(d.body), context: slack.read(d.context), place: d.recipient ? d.place : channel || d.place }
+}
+// A message someone sent, with names for ids.
+const received = known => m => {
+  const ref = messageRef(m), slack = slackText(known, ref.workspace)
+  return { ...m, author: known?.[m.workspace + '/' + m.author] || 'Slack 成員', text: slack.read(m.text), place: slack.channel(ref.ids[1]) }
 }
 // The agent's proposed time, while it can still be met.
 const proposal = d => d.proposedAt && d.proposedAt > Date.now() + 60000 ? d.proposedAt : null
@@ -116,12 +126,28 @@ function DisplayMenu({ grouping, setGrouping, ordering, setOrdering }) {
   </div>
 }
 
+function WorkState({ state }) {
+  const [label, Icon] = work[state] || work.idle
+  return <span className="line work-state" data-state={state}><Icon/>{label}</span>
+}
+/** The tasks handling this conversation's messages; each opens its task. */
+function Working({ tasks, openTask }) {
+  return <section className="working" aria-label="處理這則訊息的任務">
+    {tasks.map(t => <Pressable key={t.id} className="line work-task" title={'前往任務：' + t.title} onClick={() => openTask(t.id)}>
+      <WorkState state={t.state}/>
+      <span className="identity"><strong>{t.title}</strong>{(t.step || t.detail) && <small>{[t.step, t.detail].filter(Boolean).join(' · ')}</small>}</span>
+      <span className="line end go">前往任務<ArrowRight/></span>
+    </Pressable>)}
+  </section>
+}
+
 function ThreadRow({ t, zone, current, onSelect, picked, toggle, selectable, leaving }) {
   const scheduled = t.drafts.find(d => d.state === 'scheduled' && d.sendAt)
   const context = [...t.drafts].reverse().find(d => d.context)
+  const message = t.messages[t.messages.length - 1]
   const lead = [...t.drafts].reverse().find(d => d.state === t.state) || t.drafts[t.drafts.length - 1]
   const speaker = context?.recipient && context.recipient !== t.place ? context.recipient + '：' : ''
-  const snippet = context ? speaker + context.context : '新訊息：' + (lead.text || lead.actions?.[0]?.title || '')
+  const snippet = t.state === 'working' ? (t.drafts.length ? message.author + '：' : '') + message.text : context ? speaker + context.context : '新訊息：' + (lead.text || lead.actions?.[0]?.title || '')
   const soon = scheduled && scheduled.sendAt - Date.now() < 6 * 86400000
   return <div className="row-wrap" data-leaving={leaving || undefined}><div className="line row thread-row" data-current={current}>
     {selectable && <Checkbox checked={picked} onChange={() => toggle([t])} aria-label={'選取 ' + t.title}/>}
@@ -135,6 +161,7 @@ function ThreadRow({ t, zone, current, onSelect, picked, toggle, selectable, lea
       <span className="row-meta">
         {scheduled && !t.pending ? <small className="line"><CalendarClock/>{soon ? hm(scheduled.sendAt, zone).replace(/^\d+\/\d+（(.+?)）\s*/, '$1 ') : hm(scheduled.sendAt, zone)}</small>
           : <small>{ago(t.latest)}</small>}
+        {t.state === 'working' && <WorkState state={t.tasks[0].state}/>}
         {t.pending > 0 && <em className="count" aria-label={t.pending + ' 則草稿'}>{t.pending}</em>}
       </span>
     </Pressable>
@@ -342,7 +369,8 @@ function Draft({ d, zone, rule, settings, act, busy, update, save, revert, uploa
 }
 
 function Thread({ t, tab, zone, learning, ...rest }) {
-  const contexts = [...new Map(t.drafts.filter(d => d.context).map(d => [d.recipient + '\u0000' + d.context, d])).values()]
+  const heard = new Set(t.messages.map(m => m.text.trim()))
+  const contexts = [...new Map(t.drafts.filter(d => d.context && !heard.has(d.context.trim())).map(d => [d.recipient + '\u0000' + d.context, d])).values()]
   const sent = t.drafts.filter(d => d.state === 'sent')
   const hidden = ['dismissed', 'superseded']
   const open = t.drafts.filter(d => d.state !== 'sent' && (!hidden.includes(d.state) || tab === d.state))
@@ -353,11 +381,13 @@ function Thread({ t, tab, zone, learning, ...rest }) {
       <div><small>{t.project}</small><h2>{t.title}</h2><small>{sourceName(t.source, t.service)}{t.place ? ' · ' + t.place : ''}</small></div>
       {/^https:\/\//.test(t.target) && <a className="btn end open-thread" href={t.target} title={t.target}><ExternalLink/>開啟原串</a>}
     </header>
-    {(contexts.length > 0 || sent.length > 0) && <div className="timeline">
+    {(t.messages.length > 0 || contexts.length > 0 || sent.length > 0) && <div className="timeline">
       {contexts.map(d => <blockquote key={d.key}>{d.recipient && <strong>{d.recipient}</strong>}{d.context}</blockquote>)}
+      {t.messages.map(m => <blockquote key={m.id}><strong>{m.author}<small>{hm(m.postedAt, zone)}</small></strong>{m.text}</blockquote>)}
       {sent.map(d => <Draft key={d.key} d={d} zone={zone} {...rest}/>)}
     </div>}
     {open.map(d => <Draft key={d.key} d={d} zone={zone} rule={rule(d)} {...rest}/>)}
+    {t.tasks.length > 0 && <Working tasks={t.tasks} openTask={rest.openTask}/>}
   </article>
 }
 
@@ -379,7 +409,8 @@ function useQueue() {
       const next = await call('list')
       if (seq !== version.current) return
       next.core = next.core || []
-      setData(old => old && JSON.stringify(old.names) === JSON.stringify(next.names) && JSON.stringify(old.learning) === JSON.stringify(next.learning) && old.items.length === next.items.length &&
+      next.messages = next.messages || []
+      setData(old => old && JSON.stringify(old.messages) === JSON.stringify(next.messages) && JSON.stringify(old.names) === JSON.stringify(next.names) && JSON.stringify(old.learning) === JSON.stringify(next.learning) && old.items.length === next.items.length &&
         old.items.every((r, i) => matches(r, next.items[i]) && r.state === next.items[i].state && r.eligible === next.items[i].eligible && r.automatic === next.items[i].automatic) &&
         old.core.length === next.core.length && old.core.every((r, i) => matches(r, next.core[i])) ? old : next)
       errors.current = 0; setError('')
@@ -583,11 +614,11 @@ function Inbox() {
     ...data.items.map(r => fromOutbox(r.state === 'pending' ? edits.get(r.id) || r : r)),
     ...data.core.map(r => { const d = fromCore(r); return d.editable && coreBodies.has(d.id) ? { ...d, body: coreBodies.get(d.id) } : d })
   ].map(named(data.names)) : []
-  const threads = groupThreads(all)
+  const threads = groupThreads(all, (data?.messages || []).map(received(data?.names)))
   const counts = Object.fromEntries(Object.keys(tabs).map(k => [k, threads.filter(t => t.state === k).length]))
   const needle = query.trim().toLowerCase()
   const rows = threads.filter(t => (t.state === tab || leaving.has(t.id)) && (!source || t.source === source) &&
-    (!needle || [t.project, t.task, t.place, t.title, ...t.drafts.flatMap(d => [d.text, d.context, d.task, d.recipient])].join(' ').toLowerCase().includes(needle)))
+    (!needle || [t.project, t.task, t.place, t.title, ...t.drafts.flatMap(d => [d.text, d.context, d.task, d.recipient]), ...t.messages.flatMap(m => [m.author, m.text]), ...t.tasks.map(x => x.title)].join(' ').toLowerCase().includes(needle)))
     .sort(orders[ordering])
   const item = rows.find(t => t.id === current) || rows[0]
   const selectable = tab === 'pending' || tab === 'scheduled'

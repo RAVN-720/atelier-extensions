@@ -357,3 +357,20 @@ dialog footer { margin-top:16px }
   .send-menu { right:0; min-width:min(300px,86vw) }
   .toast { bottom:24px; max-width:92vw }
 }
+
+/* what the task behind a message is doing, in the list and on its row in the conversation */
+.work-state { gap:5px; font-size:var(--text-sm); font-weight:600; color:var(--ink-2); white-space:nowrap; flex:none }
+.work-state svg { width:14px; height:14px; flex:none }
+.work-state:is([data-state=replying],[data-state=working]) { color:var(--clay-sage-text) }
+.work-state[data-state=person] { color:var(--accent-text, var(--ink)) }
+.inbox .row-meta .work-state { font-size:var(--text-xs) }
+.inbox .timeline blockquote strong small { margin-left:8px; font-weight:400; color:var(--ink-2) }
+.working { display:flex; flex-direction:column; border-top:1px solid var(--hairline); padding-top:6px }
+.inbox .work-task { width:100%; gap:14px; padding:10px; border-radius:var(--r-control); text-align:start; justify-content:start; transition:background-color var(--in-fast) var(--in-ease) }
+.inbox .work-task:hover:enabled { background:var(--hover-wash) }
+.work-task .work-state { width:9.5em }
+.work-task .identity { min-width:0; flex:1 }
+.work-task .identity strong { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.work-task .go { gap:4px; font-size:var(--text-sm); font-weight:600; color:var(--accent-text, var(--ink)); white-space:nowrap }
+.work-task .go svg { width:14px; height:14px }
+@media (max-width:700px) { .inbox .work-task { flex-wrap:wrap; gap:4px 10px } .work-task .identity { flex-basis:100%; order:3 } .work-task .work-state { width:auto } }

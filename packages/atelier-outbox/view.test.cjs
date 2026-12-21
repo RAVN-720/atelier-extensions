@@ -183,8 +183,7 @@ test('private drafts display category and opt-in progress across refresh; automa
   await waitFor(()=>!$('dialog'))
   item.state='scheduled';item.automatic=true;item.sendAt=Date.now()+60000;item.revision++
   notify({active:true,revision:3})
-  await waitFor(()=>all('[role=tab]')[1].textContent==='已排程1')
-  all('[role=tab]')[1].click()
+  ;(await waitFor(()=>all('[role=tab]').find(b=>b.textContent==='已排程1'))).click()
   ;(await waitFor(()=>button('取消自動送出'))).click()
   await waitFor(()=>decisions.length)
   assert.deepEqual(decisions,['cancel'])
@@ -289,4 +288,30 @@ test('Slack mentions and the channel show names; an edit still sends ids; a pass
   button('核准並送出').click()
   await waitFor(()=>decided.length)
   assert.deepEqual(decided[0],{id:'c1',revision:'r',action:'approve',sendAt:null,body:'Hi <@U0SAMPLE1>, please pay'})
+})
+
+test('正在處理中 shows who wrote, what the agent is doing, and opens the task',async t=>{
+  const opened=[]
+  const url='https://sample-team.slack.com/archives/C0SAMPLE1/p1766200300000100?thread_ts=1766200000.000100&cid=C0SAMPLE1'
+  const {$,all,button}=mount(t,{
+    emit(name,value){opened.push([name,value])},
+    async call(path){
+      if(path!=='atelier-outbox.list')assert.fail('Unexpected procedure '+path)
+      return {items:[],core:[],timeZone:'Asia/Taipei',names:{'sample-team.slack.com/U0000000002':'mina','sample-team.slack.com/C0SAMPLE1':'supply'},
+        messages:[{id:'m',projectId:'p',project:'Shop',workspace:'sample-team.slack.com',author:'U0000000002',text:'Can we skip the transfer order?',postedAt:1766200300000,url,
+          tasks:[{id:'t1',title:'Transfer flow',state:'working',step:'Development',detail:null},{id:'t2',title:'Reply to Mina',state:'replying',step:null,detail:null}]}]}
+    }
+  })
+  await waitFor(()=>$('.inbox-tabs'))
+  const tab=all('[role=tab]').find(b=>b.textContent.startsWith('正在處理中'))
+  assert.equal(tab.querySelector('small').textContent,'1')
+  tab.click()
+  await waitFor(()=>all('.thread-row').length===1)
+  assert.match($('.thread-row').textContent,/mina.*#supply.*Can we skip.*Agent 正在回覆/)
+  assert.equal($('.thread-row input'),null)
+  assert.match($('.thread blockquote').textContent,/mina.*Can we skip the transfer order\?/)
+  assert.deepEqual(all('.work-task strong').map(el=>el.textContent),['Reply to Mina','Transfer flow'])
+  assert.match(all('.work-task')[1].textContent,/Agent 正在處理.*Development/)
+  all('.work-task')[1].click()
+  assert.deepEqual(opened,[['openTask','t1']])
 })
