@@ -83,6 +83,12 @@ function fromCore(item) {
   }
 }
 
+/** The person a recipient names, or '' for a channel, group or address: "Mei Chen（#sales）" is Mei Chen. */
+function personOf(recipient) {
+  const name = String(recipient ?? '').split(/[（(·|,，、]/)[0].trim().replace(/^@/, '')
+  return /[#/:]|頻道|群組|channel/i.test(name) || !/^\p{L}/u.test(name) ? '' : name
+}
+
 const rank = state => states.indexOf(state)
 /** The tab a thread belongs to: its most urgent draft. */
 function threadState(thread) {
@@ -129,4 +135,4 @@ function groupRows(rows, grouping) {
   return [...groups].sort(([a], [b]) => position(a) - position(b) || a.localeCompare(b, 'zh-Hant'))
 }
 
-module.exports = { sources, names, sourceOf, locate, fromOutbox, fromCore, groupThreads, threadState, orders, groupRows, states }
+module.exports = { sources, names, sourceOf, personOf, locate, fromOutbox, fromCore, groupThreads, threadState, orders, groupRows, states }

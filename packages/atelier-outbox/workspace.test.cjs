@@ -81,7 +81,9 @@ test('task drafts share the page only through the host member and only from the 
   require('./index.cjs').activate(ctx({taskOutbox:{list:()=>[draft],decide:async input=>{decided.push(input);return null}}}))
   const call=(k,v)=>commands['atelier-outbox.'+k](v)
   await assert.rejects(call('taskDecide',{id:'c1',revision:'r1',action:'dismiss'}))
+  await assert.rejects(call('avatars'))
   person=true
+  assert.deepEqual(await call('avatars'),{people:{},images:{},pending:false})
   assert.deepEqual((await call('list')).core,[draft])
   await call('taskDecide',{id:'c1',revision:'r1',action:'dismiss'})
   assert.deepEqual(decided,[{id:'c1',revision:'r1',action:'dismiss'}])

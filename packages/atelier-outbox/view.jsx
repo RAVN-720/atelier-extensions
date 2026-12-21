@@ -1,5 +1,5 @@
 // 訊息匣: every outgoing message by conversation thread, this package's proposals and core task-outbox drafts alike.
-import { useState, useEffect, useLayoutEffect, useRef } from 'react'
+import { createContext, useContext, useState, useEffect, useLayoutEffect, useRef } from 'react'
 import { createRoot } from 'react-dom/client'
 import { ArrowDownUp, Bot, CalendarClock, Check, ChevronDown, Clock, ExternalLink, FileText, Github, ListTodo, MessageSquare, MessageSquareReply,
   Paperclip, Presentation, Rows3, Search, Send, Settings2, Slack, SlidersHorizontal, Undo2, X } from 'lucide-react'
@@ -11,7 +11,7 @@ import replies from './acknowledgments.cjs'
 import threadsModule from './threads.cjs'
 import './view.css'
 
-const { names, fromOutbox, fromCore, groupThreads, orders, groupRows } = threadsModule
+const { names, fromOutbox, fromCore, groupThreads, orders, groupRows, personOf } = threadsModule
 const bridge = globalThis.atelierView
 const call = (method, args = {}) => bridge.call('atelier-outbox.' + method, args)
 const tabs = { pending: '需要我處理', scheduled: '已排程', sent: '已完成', sending: '傳送中', attention: '需處理', superseded: '已失效', dismissed: '已略過' }
@@ -62,6 +62,39 @@ function SourceMark({ source, name, size = 'md' }) {
   return <span className="source-mark" data-source={source} data-size={size} title={name} aria-label={name} role="img"><Icon/></span>
 }
 
+// Photos arrive after the page: initials show at once, and a photo on screen stays there while a newer answer loads.
+const Faces = createContext({ people: {}, images: {} })
+function useFaces(drafts, settings) {
+  const [faces, setFaces] = useState({ people: {}, images: {} })
+  const shown = drafts.filter(d => personOf(d.recipient) || d.state === 'sent').map(d => d.key + (d.state === 'sent' ? '+' : '')).sort().join()
+  useEffect(() => {
+    if (!shown) return
+    let timer, disposed = false, tries = 0
+    async function ask() {
+      let again = true
+      try {
+        const next = await call('avatars')
+        if (disposed) return
+        setFaces(old => JSON.stringify(old.people) === JSON.stringify(next.people) && JSON.stringify(old.images) === JSON.stringify(next.images) ? old
+          : { people: next.people, images: next.images })
+        again = next.pending
+      } catch { /* the initials stay */ }
+      if (!disposed && again && ++tries < 8) timer = setTimeout(ask, Math.min(8000, 700 * 2 ** (tries - 1)))
+    }
+    ask()
+    return () => { disposed = true; clearTimeout(timer) }
+  }, [shown, settings]) // A connection saved in the settings may unlock photos.
+  return faces
+}
+/** A person's photo over their initial, so a missing or broken photo leaves the initial. */
+function Avatar({ d, role = 'who', name, size }) {
+  const { people, images } = useContext(Faces)
+  const src = images[people[d.key]?.[role]]
+  const [broken, setBroken] = useState(null)
+  return <span className="avatar" aria-hidden="true" data-size={size} data-role={role}>
+    {[...name][0].toUpperCase()}{src && src !== broken && <img key={src} alt="" src={src} onError={() => setBroken(src)}/>}</span>
+}
+
 // Keeps a closing surface mounted until its exit animation ends; it stops taking input at once.
 function useExit(open, ms = MENU_MS) {
   const [mounted, setMounted] = useState(open)
@@ -110,6 +143,7 @@ function ThreadRow({ t, zone, current, onSelect, picked, toggle, selectable, lea
   const scheduled = t.drafts.find(d => d.state === 'scheduled' && d.sendAt)
   const context = [...t.drafts].reverse().find(d => d.context)
   const lead = [...t.drafts].reverse().find(d => d.state === t.state) || t.drafts[t.drafts.length - 1]
+  const person = [...t.drafts].reverse().find(d => d.recipient === t.place && personOf(d.recipient))
   const speaker = context?.recipient && context.recipient !== t.place ? context.recipient + '：' : ''
   const snippet = context ? speaker + context.context : '新訊息：' + (lead.body || lead.actions?.[0]?.title || '')
   const soon = scheduled && scheduled.sendAt - Date.now() < 6 * 86400000
@@ -119,7 +153,7 @@ function ThreadRow({ t, zone, current, onSelect, picked, toggle, selectable, lea
       <SourceMark source={t.source} name={sourceName(t.source, t.service)}/>
       <span className="identity">
         <span className="line"><strong>{t.title}</strong></span>
-        {t.place && <small>{t.place}</small>}
+        {t.place && (person ? <small className="line place"><Avatar d={person} name={personOf(person.recipient)} size="sm"/><span>{t.place}</span></small> : <small>{t.place}</small>)}
         <small className="snippet">{snippet}</small>
       </span>
       <span className="row-meta">
@@ -270,7 +304,7 @@ function Draft({ d, zone, rule, settings, act, busy, update, save, revert, uploa
     } catch (e) { act.notice(failure(e)) } finally { uploading(n => n - 1); setAdding(false) }
   }
   if (d.state === 'sent') return <div className="msg mine" data-state="sent">
-    <span className="avatar" aria-hidden="true">我</span>
+    <Avatar d={d} role="me" name="我"/>
     <div><div className="line"><strong>我</strong>{d.sentAt && <small>{hm(d.sentAt, zone)}</small>}
       <small className="sent"><Check/>已送出並核對</small>
       {/^https:\/\//.test(d.receipt) && <a className="receipt" href={d.receipt}><ExternalLink/></a>}</div>
@@ -338,7 +372,10 @@ function Thread({ t, tab, zone, learning, ...rest }) {
       {/^https:\/\//.test(t.target) && <a className="btn end open-thread" href={t.target} title={t.target}><ExternalLink/>開啟原串</a>}
     </header>
     {(contexts.length > 0 || sent.length > 0) && <div className="timeline">
-      {contexts.map(d => <blockquote key={d.key}>{d.recipient && <strong>{d.recipient}</strong>}{d.context}</blockquote>)}
+      {contexts.map(d => {
+        const quote = <blockquote key={d.key}>{d.recipient && <strong>{d.recipient}</strong>}{d.context}</blockquote>
+        return personOf(d.recipient) ? <div className="msg" key={d.key}><Avatar d={d} name={personOf(d.recipient)}/>{quote}</div> : quote
+      })}
       {sent.map(d => <Draft key={d.key} d={d} zone={zone} {...rest}/>)}
     </div>}
     {open.map(d => <Draft key={d.key} d={d} zone={zone} rule={rule(d)} {...rest}/>)}
@@ -566,6 +603,7 @@ function Inbox() {
     ...data.core.map(r => { const d = fromCore(r); return d.editable && coreBodies.has(d.id) ? { ...d, body: coreBodies.get(d.id) } : d })
   ] : []
   const threads = groupThreads(all)
+  const faces = useFaces(all, settings)
   const counts = Object.fromEntries(Object.keys(tabs).map(k => [k, threads.filter(t => t.state === k).length]))
   const needle = query.trim().toLowerCase()
   const rows = threads.filter(t => (t.state === tab || leaving.has(t.id)) && (!source || t.source === source) &&
@@ -683,7 +721,7 @@ function Inbox() {
     flash(batch.action === 'cancel' ? '已取消排程' : batch.action === 'send' ? '已核准送出' : '已排程，可在「已排程」取消')
   }
   const openTask = taskId => bridge.emit('openTask', taskId)
-  return <div data-part="outbox" className="outbox inbox">
+  return <Faces.Provider value={faces}><div data-part="outbox" className="outbox inbox">
     <header className="line top inbox-top">
       <SlidingTabs tab={tab} counts={counts} onChange={key => { setTab(key); pick(new Set()); choose('') }}/>
       <span className="end"/>
@@ -727,6 +765,6 @@ function Inbox() {
     {batch && <Batch batch={batch} zone={zone} busy={busy} problem={problem} submit={submitBatch} close={() => { review(null); warn('') }}/>}
     {toastExit.mounted && toast && <div className="toast" role="status" data-state={toastExit.state}><Check/>{toast.text}
       <Button variant="icon" aria-label="關閉" onClick={() => setToast(v => ({ ...v, open: false }))}><X/></Button></div>}
-  </div>
+  </div></Faces.Provider>
 }
 createRoot(document.getElementById('root')).render(<Inbox/>)

@@ -262,3 +262,33 @@ test('review a bound plan, remove a follow-up and confirm only what remains', as
   assert.match(dialog.textContent,/Keep example/)
   assert.doesNotMatch(dialog.textContent,/Remove example/)
 })
+
+test('initials show first, then photos cover them; a broken photo leaves the initial',async t=>{
+  const photo='data:image/png;base64,iVBORw0KGgo='
+  const base={projectId:'cloud',project:'Cloud',task:'Sample',taskId:'task',revision:1,service:'Slack',target:thread,title:'Reply',
+    context:'When is the release?',body:'Friday',attachments:[],mode:'agent',createdAt:1000}
+  const items=[{...base,id:'1',recipient:'Mei Chen',state:'pending'},{...base,id:'2',recipient:'Mei Chen',state:'sent',sentAt:2000,context:''},
+    {...base,id:'3',recipient:'#sales',state:'pending',target:'https://sample-team.slack.com/archives/C0SAMPLE2/p1766200000000100',createdAt:500}]
+  let ready=false,asked=0
+  const {$,all,w}=mount(t,{
+    async call(path){
+      if(path==='atelier-outbox.list')return {items:structuredClone(items),timeZone:'UTC'}
+      if(path!=='atelier-outbox.avatars')assert.fail('Unexpected procedure '+path)
+      asked++
+      return ready?{people:{'x:1':{who:'a'},'x:2':{who:'a',me:'b'}},images:{a:photo,b:photo+'AA'},pending:false}:{people:{},images:{},pending:true}
+    }
+  })
+  await waitFor(()=>all('.thread-row').length===2)
+  assert.deepEqual(all('.thread-row .avatar').map(el=>el.textContent),['M'])
+  assert.deepEqual(all('.timeline .avatar').map(el=>el.textContent),['M','我'])
+  assert.equal($('.avatar img'),null)
+  ready=true
+  await waitFor(()=>all('.avatar img').length===3)
+  assert.equal($('.msg.mine .avatar img').getAttribute('src'),photo+'AA')
+  const count=asked
+  await new Promise(resolve=>setTimeout(resolve,60))
+  assert.equal(asked,count)
+  $('.msg.mine .avatar img').dispatchEvent(new w.Event('error'))
+  await waitFor(()=>all('.avatar img').length===2)
+  assert.equal($('.msg.mine .avatar').textContent,'我')
+})

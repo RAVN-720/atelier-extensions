@@ -164,6 +164,6 @@ function createSlackDM({secrets,fetch = globalThis.fetch}) {
     return {receipt:'https://' + workspace + '/archives/' + channel + '/p' + post.ts.replace('.','') +
       (root === ts ? '' : '?thread_ts=' + root + '&cid=' + channel)}
   }
-  return {connect,connections,bind,dispatch}
+  return {connect,connections,bind,dispatch,account:read}
 }
 module.exports = {createSlackDM,parseDM,isDM,verified,review}
