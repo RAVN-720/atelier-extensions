@@ -171,6 +171,7 @@ export function fakeAtelier() {
   /** The host's intake: only granted projects, one effect per key, a linked follow-up for finished work. */
   atelier.intake = {
     authorize(id, on) { if (on) atelier.grants.add(id); else atelier.grants.delete(id) },
+    lookup: ({ externalId }) => atelier.working?.get(externalId) ?? null,
     async submit(input) {
       if (!atelier.grants.has(input.projectId)) throw new Error('not granted')
       if (atelier.receipts.has(input.key)) return atelier.receipts.get(input.key)

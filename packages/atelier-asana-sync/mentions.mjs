@@ -175,6 +175,9 @@ async function deliver({ task, waiting, rule, account, allowed, links, call, int
   const parent = await statusOf(links.get(task.parent?.gid))
   // The task it is a part of is already being worked on.
   if (parent?.status === 'in_progress') return (await submit({ taskId: parent.id })).merged
+  // An open task that wrote on this Asana task (an approved message) is working on it, imported or not.
+  const working = link ? null : intake.lookup?.({ projectId, source: SOURCE, externalId: task.gid })
+  if (working?.status === 'in_progress') return (await submit({ taskId: working.taskId })).merged
   if (link) {
     // Canceled, or handled in another project: that link stays, and its comments share a task of their own.
     const taskId = (await store.read()).mentionTasks?.[task.gid]

@@ -192,3 +192,16 @@ test('only a rule with the switch on reads comments, and only its project is gra
 test('a host without the intake keeps the switch off', async t => {
   await assert.rejects(env(t, {}, { intake: null }), /請先更新 Atelier/)
 })
+
+test('a tag joins the open task that already wrote on the Asana task', async t => {
+  const e = await env(t)
+  e.add('20')
+  e.atelier.tasks.set('answering', { id: 'answering', projectId: 'atelier-a', workflowId: null, status: 'in_progress', title: 'Check the answers' })
+  e.atelier.working = new Map([['20', { taskId: 'answering', status: 'in_progress' }]])
+  e.asana.comment('20', USERS.mina, `${alex} changed it`, at(-60))
+  const { rule } = await e.run()
+  assert.equal(rule.mentionsMerged, 1)
+  assert.equal(e.atelier.routes.length, 0)
+  assert.equal(e.atelier.submits[0].taskId, 'answering')
+  assert.equal(e.atelier.tasks.size, 1)
+})
