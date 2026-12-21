@@ -1,6 +1,6 @@
 {
   "id": "atelier-asana-sync",
-  "version": "2.1.1",
+  "version": "2.2.0",
   "engine": { "api": 2 },
   "name": "Asana Sync",
   "description": "Import Asana tasks into Atelier by rules: each rule picks an Asana project, assignees and statuses, a destination project and its workflows, may bring in comments that tag you, and may complete the original Asana task when the Atelier task is done.",
@@ -22,12 +22,14 @@
           "atelier-asana-sync.saveApp",
           "atelier-asana-sync.startConnect",
           "atelier-asana-sync.finishConnect",
+          "atelier-asana-sync.connectItem",
           "atelier-asana-sync.disconnect",
           "atelier-asana-sync.options",
           "atelier-asana-sync.preview",
           "atelier-asana-sync.saveRules",
           "atelier-asana-sync.runNow"
         ],
+        "hostRequests": ["pick-credential"],
         "externalUrls": ["https://app.asana.com/-/oauth_authorize"]
       }
     ]

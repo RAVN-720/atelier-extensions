@@ -205,6 +205,28 @@ export function fakeSecrets() {
   }
 }
 
+/** Vault items the person picked: `value` is a personal access token, and `asana` learns whose it is. */
+export function fakeCredentials(asana) {
+  const items = new Map()
+  const known = id => { const item = items.get(id); if (!item) throw Object.assign(new Error('gone'), { code: 'credential_not_granted' }); return item }
+  return {
+    items, released: [], reads: 0, locked: false,
+    add(id, user, value = `token-${id}`) {
+      items.set(id, { id, name: `${id.toUpperCase()}_ASANA_TOKEN`, scope: 'global', projectId: null, projectName: null, value })
+      if (user) { asana.valid.add(value); asana.owners.set(value, { workspaces: [{ gid: WORKSPACE, name: 'Work' }], ...user }) }
+      return id
+    },
+    describe(id) { const item = items.get(id); if (!item) return null; const { value, ...rest } = item; return { ...rest, available: true } },
+    async read(id) {
+      const { value } = known(id)
+      if (this.locked) throw Object.assign(new Error('locked'), { code: 'credential_vault_unavailable' })
+      this.reads++
+      return value
+    },
+    release(id) { this.released.push(id) }
+  }
+}
+
 /** A fresh installation in a temporary directory; `connect()` links Alex's account through OAuth. */
 export async function installation(t, options = {}) {
   const dir = options.dir ?? await mkdtemp(join(tmpdir(), 'asana-sync-'))
@@ -212,9 +234,10 @@ export async function installation(t, options = {}) {
   const asana = options.asana ?? fakeAsana()
   const atelier = options.atelier ?? fakeAtelier()
   const secrets = options.secrets === undefined ? fakeSecrets() : options.secrets
+  const credentials = options.credentials === undefined ? fakeCredentials(asana) : options.credentials
   const clock = options.clock ?? { now: Date.parse('2026-12-10T00:00:00Z') }
   atelier.now = () => clock.now
-  const engine = createEngine({ dir, secrets, call: atelier.call, intake: options.intake === undefined ? atelier.intake : options.intake, network: asana.network, now: () => clock.now,
+  const engine = createEngine({ dir, secrets, credentials, call: atelier.call, intake: options.intake === undefined ? atelier.intake : options.intake, network: asana.network, now: () => clock.now,
     legacyToken: options.legacyToken ?? (() => 'legacy-token') })
   async function connect() {
     await engine.saveApp({ clientId: 'client1234', clientSecret: 'secret-value-1', scopeMode: 'scoped' })
@@ -222,7 +245,7 @@ export async function installation(t, options = {}) {
     const view = await engine.finishConnect({ code: 'good-code' })
     return view.accounts.at(-1).id
   }
-  return { dir, asana, atelier, secrets, clock, engine, connect }
+  return { dir, asana, atelier, secrets, credentials, clock, engine, connect }
 }
 
 /** Rule A: Alex, every status, one workflow, import only. */

@@ -4,31 +4,61 @@ body {
   margin: 0;
 }
 main,
-section,
-form {
+section {
   display: grid;
   gap: 14px;
   min-width: 0;
 }
 main {
-  max-width: 620px;
-  margin: auto;
-  padding: 20px;
+  max-width: 760px;
+  padding: 4px 0 20px;
   overflow-wrap: anywhere;
 }
-section,
-main > form {
+section {
   padding: 18px;
   border: 1px solid var(--hairline);
   background: var(--glass-panel, var(--surface));
   border-radius: var(--r-card);
 }
-section > div {
+section > :is(header, footer, div) {
   display: flex;
+  align-items: center;
   gap: 12px;
   flex-wrap: wrap;
 }
-input[type='password'],
+section > header,
+[data-part='credential'] {
+  justify-content: space-between;
+}
+[data-part='credential'] > span {
+  display: grid;
+  gap: 4px;
+}
+[data-part='credential'] strong {
+  color: var(--ink);
+}
+p {
+  margin: 0;
+}
+main > button {
+  justify-self: start;
+}
+fieldset {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+legend {
+  margin-bottom: 8px;
+  padding: 0;
+}
+fieldset > label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
 select {
   box-sizing: border-box;
   width: 100%;

@@ -28,7 +28,7 @@ async function fixture(t) {
       return {
         store: { read: async () => behavior.state },
         isRunning: () => false,
-        view: act('view'), saveApp: act('saveApp'), startConnect: act('startConnect'), finishConnect: act('finishConnect'),
+        view: act('view'), saveApp: act('saveApp'), startConnect: act('startConnect'), finishConnect: act('finishConnect'), connectItem: act('connectItem'),
         disconnect: act('disconnect'), options: act('options'), preview: act('preview'), saveRules: act('saveRules'),
         run: act('run'), writebackOnly: act('writebackOnly')
       }
@@ -41,6 +41,7 @@ async function fixture(t) {
     paths: { dataDir: () => dir },
     errors: { ValidationError },
     secrets: { read() {}, write() {}, remove() {} },
+    credentials: { describe() {}, read() {}, release() {} },
     projects: { loadProjectEnvironment: id => ({ ASANA_TOKEN: `token-of-${id}` }) },
     events: { listeners: [], onEvent(listener) { this.listeners.push(listener) } },
     hooks: { handlers(group) { host.handlers = group }, start(fn) { host.start = fn } }
@@ -114,5 +115,6 @@ test('a version 1 account still reads its token from the project vault', async t
   await h.call(`${manifest.id}.state`)
   const [options] = h.stub.options
   assert.equal(options.secrets, h.host.secrets)
+  assert.equal(options.credentials, h.host.credentials)
   assert.equal(options.legacyToken({ atelierProjectId: 'course', credentialName: 'ASANA_TOKEN' }), 'token-of-course')
 })

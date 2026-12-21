@@ -229,6 +229,39 @@ it('disconnects only after a confirmation that names the consequence', async () 
   expect(await screen.findByText('alex@example.com · 已中斷連結')).toBeInTheDocument()
 })
 
+it('connects and switches accounts through the vault picker, without an Asana app', async () => {
+  const vaultAccount: Account = { ...account, kind: 'vault', credential: { name: 'STUDIO_ASANA', projectName: 'Courses' } }
+  const { call } = host(view({ supported: { oauth: true, vault: true }, app: null, accounts: [] }), {
+    connectItem: () => view({ supported: { oauth: true, vault: true }, app: null, accounts: [vaultAccount] })
+  })
+  const requestHost = vi.fn().mockResolvedValueOnce(null).mockRejectedValueOnce(new Error('保管庫選擇視窗已開啟。')).mockResolvedValue({ id: 'grant-1' })
+  vi.stubGlobal('atelierView', { requestHost })
+  mount(call)
+  const add = await screen.findByRole('button', { name: '用保管庫項目連結' })
+  expect(screen.queryByRole('textbox', { name: '用戶端 ID' })).not.toBeInTheDocument()
+  fireEvent.click(add)
+  fireEvent.click(add)
+  expect(await screen.findByText('保管庫選擇視窗已開啟。')).toBeInTheDocument()
+  expect(call).not.toHaveBeenCalledWith('atelier-asana-sync.connectItem', expect.anything(), expect.anything())
+  fireEvent.click(add)
+  await waitFor(() => expect(call).toHaveBeenCalledWith('atelier-asana-sync.connectItem', { credential: 'grant-1' }, expect.any(String)))
+
+  fireEvent.click(await screen.findByRole('button', { name: '連線設定' }))
+  expect(screen.getByText('alex@example.com · STUDIO_ASANA · Courses · 已連結')).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: '重新連結' })).not.toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: '更換保管庫項目' }))
+  await waitFor(() => expect(call).toHaveBeenCalledWith('atelier-asana-sync.connectItem', { credential: 'grant-1', accountId: 'acct-1' }, expect.any(String)))
+  vi.unstubAllGlobals()
+})
+
+it('hides the vault choice where Atelier has no picker', async () => {
+  const { call } = host(view())
+  mount(call)
+  fireEvent.click(await screen.findByRole('button', { name: '連線設定' }))
+  expect(screen.getByRole('button', { name: '重新連結' })).toBeEnabled()
+  expect(screen.queryByRole('button', { name: /保管庫項目/ })).not.toBeInTheDocument()
+})
+
 it('retries a save whose answer was lost as the same request, and a refused save can be dismissed', async () => {
   let attempts = 0
   const { call, current } = host(view({ rules: [rule('rule-a')] }), {

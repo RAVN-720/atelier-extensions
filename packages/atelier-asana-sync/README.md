@@ -2,7 +2,11 @@
 
 Imports Asana tasks into Atelier by rules and, per rule, completes the original Asana task when its Atelier task is done. Everything is set up in **Settings → Extensions → Asana 同步**.
 
-## Register an Asana app
+## Connect with a vault item
+
+Click 「用保管庫項目連結」 and pick the vault item that holds the account's [personal access token](https://app.asana.com/0/my-apps). Requires Atelier API 1.29. The package keeps only a handle to the item and reads the token from the vault for each run, so a replaced token applies at the next one. A token of another Asana user is refused. 「改用保管庫項目」 on a connected account switches it: its rules, imported tasks and read comments stay, and a previous OAuth grant is revoked and removed.
+
+## Connect over OAuth
 
 Each installation uses its own Asana app. In the [Asana developer console](https://app.asana.com/0/my-apps), create an app and set:
 
@@ -11,9 +15,7 @@ Each installation uses its own Asana app. In the [Asana developer console](https
 
 Enter the app's client ID and secret in settings. The secret and every account's tokens are stored encrypted on the host and never sent to the page.
 
-## Connect accounts
-
-Each person connects their own Asana account. Click 「連結 Asana」, approve access on Asana, and paste the code back within ten minutes. Reconnecting must use the same Asana user. Disconnecting revokes the grant at Asana and keeps the rules, which stop until the account is connected again.
+Each person connects their own Asana account. Click 「用 Asana 登入連結」 (「連結 Asana」 on hosts without the vault picker), approve access on Asana, and paste the code back within ten minutes. Reconnecting must use the same Asana user. Disconnecting revokes the grant at Asana, or releases the vault item, and keeps the rules, which stop until the account is connected again.
 
 ## Rules
 
@@ -50,7 +52,7 @@ Every run refreshes Asana blockers and parents for imported tasks, including com
 
 ## Upgrading from version 1
 
-Your existing tasks stay linked. The old configuration becomes one import-only rule named 「指派給我的工作」 and keeps using the project's `ASANA_TOKEN` from the vault. If the old configuration specified an eligible workflow, that workflow stays selected. Otherwise, open the rule in Settings → Extensions → Asana Sync, choose an eligible workflow under 「工作流程」 and click 「儲存規則」 to resume imports.
+Your existing tasks stay linked. The old configuration becomes one import-only rule named 「指派給我的工作」 and keeps using the project's `ASANA_TOKEN` from the vault until you pick a vault item for it. If the old configuration specified an eligible workflow, that workflow stays selected. Otherwise, open the rule in Settings → Extensions → Asana Sync, choose an eligible workflow under 「工作流程」 and click 「儲存規則」 to resume imports.
 
 ## Requirements
 
