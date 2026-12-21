@@ -64,7 +64,7 @@ function world(t) {
   }
   const db = new DatabaseSync(':memory:')
   t.after(() => db.close())
-  w.store = createStore(db)
+  w.store = createStore(db, 'one')
   w.client = createNotion({ token: 'sample', fetch: w.fetch, wait: async () => {} })
   w.routed = []
   w.dropped = []
@@ -175,45 +175,134 @@ test('requests keep their distance and wait as long as Notion asks', async () =>
   assert.deepEqual(waits, [0, 500, 7000])
 })
 
-test('settings: the person behind the token, a chosen project, and another account is refused', async (t) => {
-  const w = world(t)
-  w.add(1)
-  t.mock.method(globalThis, 'fetch', (...args) => w.fetch(...args))
-  const commands = {}, grants = [], secrets = {}
-  let dispose, view = true
+/** The package with fake vault items: token `sample` is one person, `other` another. */
+function installed(t, w) {
+  const people = { sample: ME, other: OTHER }
+  t.mock.method(globalThis, 'fetch', async (address, init) => {
+    const token = init.headers.Authorization.slice(7)
+    if (address.endsWith('users/me'))
+      return people[token]
+        ? Response.json({ id: people[token], type: 'person', name: token })
+        : Response.json({ code: 'unauthorized' }, { status: 401 })
+    return w.fetch(address, { ...init, headers: { ...init.headers, Authorization: 'Bearer sample' } })
+  })
+  const p = { commands: {}, grants: new Set(), released: [], routed: [], view: true }
+  p.items = {
+    a: { id: 'a', name: 'A_TOKEN', scope: 'project', projectId: 'one', projectName: 'One', value: 'sample' },
+    b: { id: 'b', name: 'B_TOKEN', scope: 'global', projectId: null, projectName: null, value: 'other' },
+    c: { id: 'c', name: 'C_TOKEN', scope: 'global', projectId: null, projectName: null, value: 'sample' },
+    bad: { id: 'bad', name: 'BAD_TOKEN', scope: 'global', projectId: null, projectName: null, value: 'expired' },
+  }
+  const db = new DatabaseSync(':memory:')
+  p.db = db
   activate({
     id: 'sync',
-    onDispose: (fn) => (dispose = fn),
-    commands: { register: (name, fn) => (commands[name.split('.')[1]] = fn), ValidationError: Error },
+    onDispose: (fn) => (p.dispose = fn),
+    commands: { register: (name, fn) => (p.commands[name.split('.')[1]] = fn), ValidationError: Error },
     workspace: {
-      fromOwnView: () => view,
-      openStore: () => new DatabaseSync(':memory:'),
-      secrets: { read: async (k) => secrets[k], write: async (k, v) => (secrets[k] = v) },
+      fromOwnView: () => p.view,
+      openStore: () => db,
+      credentials: {
+        describe: (k) => {
+          if (!p.items[k]) return null
+          const { value, ...item } = p.items[k]
+          return { ...item, available: true }
+        },
+        read: async (k) => {
+          if (!p.items[k]) throw { code: 'credential_not_granted' }
+          return p.items[k].value
+        },
+        release: (k) => p.released.push(k),
+      },
       intake: {
         projects: () => [{ id: 'one', name: 'One', workflows: [{ id: 'flow', name: 'Flow' }] }, { id: 'two', name: 'Two', workflows: [] }],
-        authorize: (...a) => grants.push(a),
-        route: async () => ({ action: 'created' }),
+        authorize: (project, on) => (on ? p.grants.add(project) : p.grants.delete(project)),
+        route: async (e) => {
+          assert.ok(p.grants.has(e.projectId))
+          p.routed.push(e)
+          return { action: 'created' }
+        },
         invalidate() {},
       },
     },
   })
-  t.after(() => dispose())
-  await assert.rejects(commands.configure({ projectId: 'one', enabled: true }), /先連接/)
-  await commands.connect({ token: 'sample' })
-  assert.equal(secrets.token, 'sample')
-  await assert.rejects(commands.configure({ projectId: 'one', workflowId: 'other', enabled: true }), /工作流程/)
-  await commands.configure({ projectId: 'one', workflowId: 'flow', enabled: true })
-  const first = await commands.list()
-  assert.equal(first.enabled, true)
-  assert.equal(JSON.stringify(first).includes('sample'), false)
-  await commands.configure({ projectId: 'two', workflowId: '', enabled: true })
-  assert.deepEqual(grants, [['one', true], ['one', false], ['two', true]])
-  await commands.configure({ projectId: 'two', enabled: false })
-  assert.equal((await commands.list()).enabled, false)
-  const original = w.fetch
-  w.fetch = async (address, init) =>
-    address.endsWith('users/me') ? Response.json({ id: OTHER, type: 'person', name: 'Else' }) : original(address, init)
-  await assert.rejects(commands.connect({ token: 'sample' }), /另一個/)
-  view = false
-  await assert.rejects(commands.list(), /設定操作/)
+  t.after(() => p.dispose())
+  p.list = async () => (await p.commands.list()).connections
+  p.idle = async () => {
+    while ((await p.list()).some((c) => c.busy)) await new Promise((r) => setTimeout(r, 20))
+  }
+  return p
+}
+
+test('settings: each connection has its own vault item, account and destination project', async (t) => {
+  const w = world(t)
+  w.add(1)
+  w.add(2, null, { created_by: { id: dashed(OTHER) } })
+  w.say(id(1), id(1), 1, 1, 1)
+  w.say(id(2), id(2), 2, 2, 2, ME)
+  const p = installed(t, w)
+  await p.commands.connect({ credential: 'a' })
+  await p.commands.connect({ credential: 'b' })
+  const [first, second] = await p.list()
+  assert.deepEqual([first.name, first.projectId, first.enabled, first.credential.name], ['sample', 'one', false, 'A_TOKEN'])
+  assert.deepEqual([second.name, second.projectId, second.enabled], ['other', null, false])
+  await p.idle()
+  assert.equal(p.routed.length, 0)
+  await assert.rejects(p.commands.configure({ id: first.id, projectId: 'one', workflowId: 'other', enabled: true }), /工作流程/)
+  await assert.rejects(p.commands.configure({ id: second.id, projectId: 'gone', enabled: true }), /選擇專案/)
+  await p.commands.configure({ id: first.id, projectId: 'one', workflowId: 'flow', enabled: true })
+  await p.commands.configure({ id: second.id, projectId: 'two', workflowId: '', enabled: true })
+  await p.idle()
+  assert.deepEqual(p.routed.map((e) => [e.projectId, e.workflowId, e.resource]).sort(), [
+    ['one', 'flow', link(id(1))],
+    ['two', undefined, link(id(2))],
+  ])
+  assert.equal(JSON.stringify(await p.commands.list()).includes('"sample"}'), false)
+  assert.equal(p.db.prepare('SELECT group_concat(data) d FROM connections').get().d.includes('token'), false)
+})
+
+test('settings: grants end with the last connection that uses them, and removal clears what was read', async (t) => {
+  const w = world(t)
+  w.add(1)
+  const p = installed(t, w)
+  await p.commands.connect({ credential: 'a' })
+  await p.commands.connect({ credential: 'b' })
+  const [first, second] = await p.list()
+  for (const c of [first, second]) await p.commands.configure({ id: c.id, projectId: 'one', enabled: true })
+  await p.commands.configure({ id: second.id, projectId: 'two', enabled: true })
+  assert.deepEqual([...p.grants], ['one', 'two'])
+  await p.commands.configure({ id: second.id, projectId: 'one', enabled: true })
+  assert.deepEqual([...p.grants], ['one'])
+  await p.commands.configure({ id: first.id, projectId: 'one', enabled: false })
+  assert.deepEqual([...p.grants], ['one'])
+  await p.commands.disconnect({ id: second.id })
+  await p.idle()
+  assert.deepEqual([...p.grants], [])
+  assert.deepEqual(p.released, ['b'])
+  await new Promise((r) => setTimeout(r, 50))
+  assert.equal(p.db.prepare('SELECT count(*) n FROM connection_pages WHERE connection=?').get(second.id).n, 0)
+  assert.equal((await p.list()).length, 1)
+})
+
+test('settings: replacing an item keeps the account, and a refused item is released', async (t) => {
+  const p = installed(t, world(t))
+  await p.commands.connect({ credential: 'a' })
+  const [{ id: connection }] = await p.list()
+  await assert.rejects(p.commands.connect({ credential: 'bad' }), /無效/)
+  await assert.rejects(p.commands.connect({ credential: 'missing' }), /重新選擇/)
+  await assert.rejects(p.commands.connect({ credential: 'c' }), /已經連線/)
+  await assert.rejects(p.commands.connect({ id: connection, credential: 'b' }), /另一個/)
+  assert.deepEqual(p.released, ['bad', 'c', 'b'])
+  await p.commands.connect({ id: connection, credential: 'c' })
+  assert.deepEqual(p.released, ['bad', 'c', 'b', 'a'])
+  assert.deepEqual((await p.list()).map((c) => [c.id, c.projectId, c.credential.name]), [[connection, 'one', 'C_TOKEN']])
+  await p.commands.configure({ id: connection, projectId: 'one', enabled: true })
+  delete p.items.c
+  await p.idle()
+  await p.commands.sync({ id: connection })
+  await p.idle()
+  const [gone] = await p.list()
+  assert.deepEqual([gone.credential, gone.status.error], [null, '請重新選擇保管庫項目。'])
+  p.view = false
+  await assert.rejects(p.commands.list(), /設定操作/)
 })

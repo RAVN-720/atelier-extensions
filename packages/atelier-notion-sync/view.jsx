@@ -1,26 +1,55 @@
 import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { Button, Input } from '../../view-ui/Controls'
+import { Button } from '../../view-ui/Controls'
+import { CredentialButton, credentialLabel } from '../../view-ui/CredentialButton'
 import { LoadingSkeleton } from '../../view-ui/LoadingSkeleton'
 import './view.css'
 
 const call = (op, input = {}) => globalThis.atelierView.call('atelier-notion-sync.' + op, input)
+const pickTitle = '選擇 Notion 權杖'
 
-function Rule({ data, disabled, run }) {
+function Connection({ data, projects, disabled, run, onError }) {
+  const { id, name, workspace, enabled, credential, status, busy } = data
   const [projectId, setProject] = useState(data.projectId || '')
   const [workflowId, setWorkflow] = useState(data.workflowId || '')
-  const workflows = data.projects.find((p) => p.id === projectId)?.workflows || []
+  const [removing, setRemoving] = useState(false)
+  const workflows = projects.find((p) => p.id === projectId)?.workflows || []
   const changed = projectId !== (data.projectId || '') || workflowId !== (data.workflowId || '')
-  const save = (enabled) => run('configure', { projectId, workflowId, enabled })
+  const title = [name, workspace].filter(Boolean).join(' · ')
   return (
-    <section>
+    <section aria-label={title}>
+      <header>
+        <strong>{title}</strong>
+        <span>{enabled ? '同步中' : '已暫停'}</span>
+      </header>
+      {status?.at && (
+        <span>
+          {new Date(status.at).toLocaleString()} · {status.pages} 頁 · 接收 {status.delivered} 則
+        </span>
+      )}
+      {status?.error && <p role="alert">{status.error}</p>}
+      {status?.failures > 0 && <p role="alert">{status.failures} 頁讀取失敗，會自動重試。</p>}
+      <div data-part="credential">
+        <span>
+          保管庫項目
+          <strong>{credentialLabel(credential) || '已刪除'}</strong>
+        </span>
+        <CredentialButton
+          title={pickTitle}
+          disabled={disabled}
+          onPick={(item) => run('connect', { id, credential: item.id })}
+          onError={onError}
+        >
+          更換
+        </CredentialButton>
+      </div>
       <label>
         專案
         <select value={projectId} onChange={(e) => (setProject(e.target.value), setWorkflow(''))}>
           <option value="" disabled>
             選擇專案
           </option>
-          {data.projects.map((p) => (
+          {projects.map((p) => (
             <option key={p.id} value={p.id}>
               {p.name}
             </option>
@@ -38,26 +67,38 @@ function Rule({ data, disabled, run }) {
           ))}
         </select>
       </label>
-      <div>
-        {(!data.enabled || changed) && (
-          <Button variant="primary" disabled={disabled || !projectId} onClick={() => save(true)}>
-            {data.enabled ? '儲存' : '啟用同步'}
+      <footer>
+        {(!enabled || changed) && (
+          <Button
+            variant="primary"
+            disabled={disabled || !projectId}
+            onClick={() => run('configure', { id, projectId, workflowId, enabled: true })}
+          >
+            {enabled ? '儲存' : '啟用同步'}
           </Button>
         )}
-        {data.enabled && (
+        {enabled && (
           <>
-            <Button disabled={disabled || data.busy} onClick={() => run('sync')}>
-              立即同步
+            <Button disabled={disabled || busy} onClick={() => run('sync', { id })}>
+              {busy ? '同步中…' : '立即同步'}
             </Button>
             <Button
               disabled={disabled}
-              onClick={() => run('configure', { projectId: data.projectId, workflowId: data.workflowId, enabled: false })}
+              onClick={() => run('configure', { id, projectId: data.projectId, workflowId: data.workflowId, enabled: false })}
             >
               暫停同步
             </Button>
           </>
         )}
-      </div>
+        <Button
+          disabled={disabled}
+          onBlur={() => setRemoving(false)}
+          onClick={() => (removing ? run('disconnect', { id }) : setRemoving(true))}
+        >
+          {removing ? '確認移除' : '移除連線'}
+        </Button>
+      </footer>
+      {removing && <span role="status">停止同步並清除讀取紀錄。保管庫項目和已開的任務會保留。</span>}
     </section>
   )
 }
@@ -77,16 +118,20 @@ function App() {
     }
   }
   useEffect(() => {
-    load()
-    const timer = setInterval(load, 15000)
-    return () => clearInterval(timer)
+    // Calls are refused until the host marks the view active, so the first read waits for that.
+    let active = false
+    const stop = globalThis.atelierView.onState((state) => {
+      if (state.active && !active) load()
+      active = state.active
+    })
+    const timer = setInterval(() => active && load(), 15000)
+    return () => (stop(), clearInterval(timer))
   }, [])
-  async function run(op, input, form) {
+  async function run(op, input) {
     setPending(true)
     setError('')
     try {
       await call(op, input)
-      form?.reset()
       await load()
     } catch (e) {
       setError(e.message || '請檢查連線。')
@@ -95,42 +140,28 @@ function App() {
     }
   }
   if (!data) return error ? <p role="alert">{error}</p> : <LoadingSkeleton label="Notion 同步" />
-  const { name, workspace, enabled, status } = data
   return (
     <main data-part="notion-settings">
-      <h2>Notion 同步</h2>
       {error && <p role="alert">{error}</p>}
-      {name && (
-        <section>
-          <strong>
-            {[name, workspace].filter(Boolean).join(' · ')} · {enabled ? '同步中' : '已暫停'}
-          </strong>
-          {status?.at && (
-            <span>
-              {new Date(status.at).toLocaleString()} · {status.pages} 頁 · 接收 {status.delivered} 則
-            </span>
-          )}
-          {status?.error && <p role="alert">{status.error}</p>}
-          {status?.failures > 0 && <p role="alert">{status.failures} 頁讀取失敗，會自動重試。</p>}
-        </section>
-      )}
-      {name && <Rule key={data.projectId + ':' + data.workflowId + ':' + enabled} data={data} disabled={pending} run={run} />}
-      <form
-        onSubmit={(e) => {
-          e.preventDefault()
-          run('connect', Object.fromEntries(new FormData(e.currentTarget)), e.currentTarget)
-        }}
+      {data.connections.map((c) => (
+        <Connection
+          key={[c.id, c.projectId, c.workflowId, c.enabled].join(':')}
+          data={c}
+          projects={data.projects}
+          disabled={pending}
+          run={run}
+          onError={setError}
+        />
+      ))}
+      <CredentialButton
+        title={pickTitle}
+        variant={data.connections.length ? undefined : 'primary'}
+        disabled={pending}
+        onPick={(item) => run('connect', { credential: item.id })}
+        onError={setError}
       >
-        <label>
-          {name ? '更新 Notion 權杖' : 'Notion 權杖'}
-          <Input type="password" name="token" autoComplete="off" required />
-        </label>
-        <div>
-          <Button type="submit" disabled={pending}>
-            驗證並儲存
-          </Button>
-        </div>
-      </form>
+        {pending ? '連線中…' : '新增連線'}
+      </CredentialButton>
     </main>
   )
 }

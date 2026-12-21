@@ -25,35 +25,38 @@ function prompt(source) {
   ].join('\n')
 }
 
-function createStore(db) {
-  db.exec(`CREATE TABLE IF NOT EXISTS pages(
-    id TEXT PRIMARY KEY, title TEXT NOT NULL, parents TEXT NOT NULL, is_row INTEGER NOT NULL,
-    seen_at INTEGER NOT NULL, read_at INTEGER NOT NULL DEFAULT 0);
-  CREATE TABLE IF NOT EXISTS routed(id TEXT PRIMARY KEY);
-  CREATE TABLE IF NOT EXISTS state(key TEXT PRIMARY KEY, value TEXT NOT NULL)`)
+/** What one connection has read. Connections never share pages or progress. */
+function createStore(db, connection) {
+  db.exec(`CREATE TABLE IF NOT EXISTS connection_pages(
+    connection TEXT NOT NULL, id TEXT NOT NULL, title TEXT NOT NULL, parents TEXT NOT NULL, is_row INTEGER NOT NULL,
+    seen_at INTEGER NOT NULL, read_at INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(connection, id));
+  CREATE TABLE IF NOT EXISTS connection_routed(connection TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY(connection, id));
+  CREATE TABLE IF NOT EXISTS connection_state(connection TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(connection, key))`)
+  const sql = (text) => db.prepare(text)
   return {
-    get: (key) => JSON.parse(db.prepare('SELECT value FROM state WHERE key=?').get(key)?.value ?? 'null'),
-    set: (key, value) => db.prepare('INSERT OR REPLACE INTO state VALUES(?,?)').run(key, JSON.stringify(value)),
+    get: (key) => JSON.parse(sql('SELECT value FROM connection_state WHERE connection=? AND key=?').get(connection, key)?.value ?? 'null'),
+    set: (key, value) => sql('INSERT OR REPLACE INTO connection_state VALUES(?,?,?)').run(connection, key, JSON.stringify(value)),
     save: (page) =>
-      db
-        .prepare(
-          `INSERT INTO pages(id,title,parents,is_row,seen_at) VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
-          title=excluded.title,parents=excluded.parents,is_row=excluded.is_row,seen_at=excluded.seen_at`,
-        )
-        .run(page.id, page.title, JSON.stringify(page.parents), page.row ? 1 : 0, page.at),
-    drop: (id) => db.prepare('DELETE FROM pages WHERE id=?').run(id),
+      sql(`INSERT INTO connection_pages(connection,id,title,parents,is_row,seen_at) VALUES(?,?,?,?,?,?)
+          ON CONFLICT(connection,id) DO UPDATE SET
+          title=excluded.title,parents=excluded.parents,is_row=excluded.is_row,seen_at=excluded.seen_at`)
+        .run(connection, page.id, page.title, JSON.stringify(page.parents), page.row ? 1 : 0, page.at),
+    drop: (id) => sql('DELETE FROM connection_pages WHERE connection=? AND id=?').run(connection, id),
     /** After a complete listing, pages it no longer had are deleted or no longer shared. */
-    prune: (before) => db.prepare('DELETE FROM pages WHERE seen_at<?').run(before),
-    count: () => db.prepare('SELECT count(*) n FROM pages').get().n,
+    prune: (before) => sql('DELETE FROM connection_pages WHERE connection=? AND seen_at<?').run(connection, before),
+    count: () => sql('SELECT count(*) n FROM connection_pages WHERE connection=?').get(connection).n,
     /** Ordinary pages every round; database rows take turns because there can be hundreds. */
     due: () =>
       [
-        ...db.prepare('SELECT * FROM pages WHERE is_row=0 ORDER BY read_at').all(),
-        ...db.prepare('SELECT * FROM pages WHERE is_row=1 ORDER BY read_at LIMIT ?').all(rowsPerRound),
+        ...sql('SELECT * FROM connection_pages WHERE connection=? AND is_row=0 ORDER BY read_at').all(connection),
+        ...sql('SELECT * FROM connection_pages WHERE connection=? AND is_row=1 ORDER BY read_at LIMIT ?').all(connection, rowsPerRound),
       ].map((p) => ({ ...p, parents: JSON.parse(p.parents) })),
-    read: (id, at) => db.prepare('UPDATE pages SET read_at=? WHERE id=?').run(at, id),
-    routed: (id) => !!db.prepare('SELECT 1 FROM routed WHERE id=?').get(id),
-    markRouted: (id) => db.prepare('INSERT OR IGNORE INTO routed VALUES(?)').run(id),
+    read: (id, at) => sql('UPDATE connection_pages SET read_at=? WHERE connection=? AND id=?').run(at, connection, id),
+    routed: (id) => !!sql('SELECT 1 FROM connection_routed WHERE connection=? AND id=?').get(connection, id),
+    markRouted: (id) => sql('INSERT OR IGNORE INTO connection_routed VALUES(?,?)').run(connection, id),
+    clear: () => {
+      for (const table of ['pages', 'routed', 'state']) sql(`DELETE FROM connection_${table} WHERE connection=?`).run(connection)
+    },
   }
 }
 
