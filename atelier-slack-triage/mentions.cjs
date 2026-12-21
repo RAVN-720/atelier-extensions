@@ -28,20 +28,24 @@ function createMentions({
   since,
   onMessage,
   participation = false,
+  group = null,
   fetch: request = globalThis.fetch,
   now = Date.now,
 }) {
   if (
     !/^T[A-Z0-9]+$/.test(teamId) ||
     !/^[UW][A-Z0-9]+$/.test(userId) ||
+    (group !== null && !/^S[A-Z0-9]+$/.test(group)) ||
     !Number.isSafeInteger(since) ||
     since < 0 ||
     typeof userToken !== 'string' ||
     !/^[!-~]{1,8192}$/.test(userToken)
   )
     throw new Error('invalid_settings')
-  const owner = teamId + ':' + userId + (participation ? ':own' : '')
-  const match = new RegExp('<@' + userId + '(?:[|][^<>]*)?>')
+  const owner = teamId + ':' + userId + (participation ? ':own' : group ? ':' + group : '')
+  // Search returns a group tag like a person's; events use the subteam form.
+  const target = group || userId
+  const match = new RegExp('<(?:@|!subteam\\^)' + target + '(?:[|][^<>]*)?>')
   const controller = new AbortController(),
     { signal } = controller
   let timer, inflight
@@ -95,6 +99,7 @@ function createMentions({
       deleted: false,
       manual: false,
       mention: !participation,
+      ...(group && { group: true }),
       private: !!info.is_private || !!info.is_mpim || /^[GD]/.test(channel),
       editedTs,
       eventId: null,
@@ -116,7 +121,7 @@ function createMentions({
       for (let page = 1; ; page++) {
         const url = new URL('https://slack.com/api/search.messages')
         url.search = new URLSearchParams({
-          query: participation ? 'from:me' : '<@' + userId + '>',
+          query: participation ? 'from:me' : '<@' + target + '>',
           sort: 'timestamp',
           sort_dir: 'desc',
           highlight: 'false',

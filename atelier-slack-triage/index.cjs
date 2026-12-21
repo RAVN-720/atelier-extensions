@@ -4,6 +4,7 @@ const { createNotifications } = require('./notifications.cjs')
 const { createTriage, valid } = require('./triage.cjs')
 const { identify, createSlack, SlackError, api } = require('./slack.cjs')
 const { createMentions } = require('./mentions.cjs')
+const { createGroupMentions } = require('./groups.cjs')
 const { createDirectMessages } = require('./dm.cjs')
 const { linear } = require('./linear.cjs')
 
@@ -214,6 +215,7 @@ function createSlot(ws, db, prefix, other) {
     dm,
     mentions,
     participation,
+    groups,
     transport,
     lastError = null,
     dmError = null,
@@ -236,6 +238,7 @@ function createSlot(ws, db, prefix, other) {
       db,
       intake,
       ...account,
+      groups: () => groups?.ids() || [],
       route: () => alive() && routes().find((r) => r.channel === setting.channel && r.unified),
       legacy: (project, root) =>
         previous
@@ -277,6 +280,8 @@ function createSlot(ws, db, prefix, other) {
   function start() {
     participation?.stop()
     participation = null
+    groups?.stop()
+    groups = null
     mentions?.stop()
     mentions = null
     transport?.stop()
@@ -299,6 +304,18 @@ function createSlot(ws, db, prefix, other) {
           },
         })
         participation.start()
+        if (direct.groups) {
+          groups = createGroupMentions({
+            ...connection,
+            db,
+            verify: verify(connection),
+            since: direct.groupsSince,
+            onMessage: (m) => {
+              if (!closed) return notify.deliver(m)
+            },
+          })
+          groups.start()
+        }
       }
       mentions = createMentions({
         ...connection,
@@ -362,6 +379,8 @@ function createSlot(ws, db, prefix, other) {
     dm?.stop()
     participation?.stop()
     participation = null
+    groups?.stop()
+    groups = null
     mentions?.stop()
     transport?.stop()
   }
@@ -486,8 +505,10 @@ function createSlot(ws, db, prefix, other) {
         ),
         '請先暫停另一項同步，再一起啟用統一通知。',
       )
+    const tagsGroups = channel === '*' && unified && input.groups === true
     const value = {
       unified,
+      ...(tagsGroups ? { groups: true, groupsSince: old?.enabled && enabled && old.groups ? old.groupsSince : time } : {}),
       channel,
       projectId,
       workflowId,
@@ -562,6 +583,9 @@ function createSlot(ws, db, prefix, other) {
           : false
     }
     if (participation?.status().error) sync.error ||= participation.status().error
+    const grouped = groups?.status().error
+    if (grouped)
+      sync.error ||= grouped === 'missing_scope' ? '請替 Slack 使用者權杖增加 usergroups:read 並重新授權。' : grouped
     if (dm) {
       const info = dm.status()
       if (info.error === 'missing_scope') info.error = '私訊需要 search:read 和 im:history，請重新授權。'
@@ -578,7 +602,7 @@ function createSlot(ws, db, prefix, other) {
       pinnedProjectId: pinnedProject(),
       projects: intake.projects().filter((p) => !other().projects().has(p.id)),
       dmConnection: teamId ? { teamId, userId, url } : {},
-      routes: routes().map(({ since, autoSince, dmOwner, binding, ...r }) => r),
+      routes: routes().map(({ since, autoSince, groupsSince, dmOwner, binding, ...r }) => r),
       connection: visible(),
       sync: {
         ...sync,
@@ -595,7 +619,7 @@ function createSlot(ws, db, prefix, other) {
     valid(transport || (!channel && dm), '請先連接 Slack 並啟用頻道。')
     if (channel) await transport.syncThread(channel, threadTs)
     else {
-      await Promise.all([mentions?.poll(), participation?.poll(), dm?.poll()])
+      await Promise.all([mentions?.poll(), participation?.poll(), groups?.poll(), dm?.poll()])
       await transport?.poll()
     }
     pump()
