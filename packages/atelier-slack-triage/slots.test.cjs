@@ -8,9 +8,9 @@ const { activate } = require('./index.cjs')
 const accounts = {
   alpha: { teamId: 'TALPHA', userId: 'UALPHA', url: 'https://alpha.slack.com/', userToken: 'alpha' },
   beta: { teamId: 'TBETA', userId: 'UBETA', url: 'https://beta.slack.com/', userToken: 'beta' },
+  gamma: { teamId: 'TGAMMA', userId: 'UGAMMA', url: 'https://gamma.slack.com/', userToken: 'gamma' },
 }
 const direct = { channel: '*', auto: true, enabled: true, days: 1, projectId: 'first' }
-const secondary = { ...direct, slot: 'secondary', projectId: 'second' }
 const tick = () => new Promise((resolve) => setImmediate(resolve))
 
 function fixture(t, initial = {}, legacy) {
@@ -18,20 +18,35 @@ function fixture(t, initial = {}, legacy) {
   if (legacy) {
     db.exec('CREATE TABLE routes(channel TEXT PRIMARY KEY,data TEXT NOT NULL)')
     db.prepare('INSERT INTO routes VALUES(?,?)').run(legacy.channel, JSON.stringify(legacy))
+    if (legacy.binding) {
+      const { projectId, ...pin } = legacy.binding
+      db.exec('CREATE TABLE slot_guard(id INTEGER PRIMARY KEY,data TEXT NOT NULL)')
+      db.prepare('INSERT INTO slot_guard VALUES(1,?)').run(JSON.stringify(pin))
+    }
   }
   const commands = {},
     tasks = [],
     notices = [],
     reads = [],
     grants = [],
-    secrets = { ...initial }
+    released = [],
+    secrets = { ...initial },
+    // Grants named after the account; the values are the tokens Slack sees.
+    vault = { alpha: 'alpha', beta: 'beta', gamma: 'gamma', alpha2: 'alpha', linear: 'linear-key' }
   let dispose
-  const f = { db, commands, tasks, notices, reads, grants, secrets, time: 1780000000000, results: () => [] }
+  const f = { db, commands, tasks, notices, reads, grants, released, secrets, vault, time: 1780000000000, results: () => [] }
   t.mock.method(Date, 'now', () => f.time)
   t.mock.method(globalThis, 'fetch', async (url, init) => {
     const address = new URL(url)
+    if (address.hostname === 'api.linear.app') {
+      const viewer = f.linear[init.headers.authorization]
+      return Response.json({
+        data: { viewer: { id: viewer, active: true, organization: { id: 'org' } }, teams: { nodes: [{ id: 'team' }] } },
+      })
+    }
     const token = init.headers.Authorization.slice(7)
     const account = (f.accounts || accounts)[token]
+    if (!account) return Response.json({ ok: false, error: 'invalid_auth' })
     const method = address.pathname.split('/').at(-1)
     const query = address.searchParams.get('query')
     reads.push({ method, token, query })
@@ -39,6 +54,7 @@ function fixture(t, initial = {}, legacy) {
     const ok = (data) => Response.json({ ok: true, ...data })
     if (method === 'auth.test')
       return ok({ team_id: account.teamId, user_id: account.userId, url: account.url })
+    if (method === 'apps.connections.open') return ok({ url: 'wss://events.slack.com/link' })
     if (method === 'search.messages') return ok({ messages: { matches: f.results(token, query) } })
     if (method === 'conversations.history') return ok({ messages: f.results(token, 'is:dm') })
     if (method === 'conversations.replies' && f.replies) return ok({ messages: f.replies })
@@ -63,8 +79,20 @@ function fixture(t, initial = {}, legacy) {
         secrets: {
           read: async (k) => secrets[k],
           write: async (k, v) => {
+            assert.equal(typeof v, 'object')
             secrets[k] = v
           },
+          remove: (k) => {
+            delete secrets[k]
+          },
+        },
+        credentials: {
+          describe: (k) => (vault[k] ? { id: k, name: k.toUpperCase(), projectName: null, available: true } : null),
+          read: async (k) => {
+            if (!vault[k]) throw Object.assign(new Error('gone'), { code: 'credential_not_found' })
+            return vault[k]
+          },
+          release: (k) => released.push(k),
         },
         intake: {
           projects: () => ['first', 'second', 'third'].map((id) => ({ id, workflows: [] })),
@@ -91,28 +119,23 @@ function fixture(t, initial = {}, legacy) {
     db.close = close
     launch()
   }
+  f.add = async (credential) => (await commands.connect({ credential })).id
+  f.get = async (id) => (await commands.list()).connections.find((c) => c.id === id)
   t.after(() => dispose())
   return f
 }
 
-test('two owners can use the same channel and message IDs without sharing tasks, grants, drafts or secrets', async (t) => {
+test('connections with the same channel and message IDs share no tasks, grants, drafts or tokens', async (t) => {
   const f = fixture(t)
-  const { connect, route, sync, list, decide } = f.commands
-  await connect({ userToken: 'alpha' })
-  await connect({ slot: 'secondary', userToken: 'beta' })
-  await connect({ dmUserToken: 'alpha' })
-  await connect({ slot: 'secondary', dmUserToken: 'beta' })
-  assert.equal(f.secrets['secondary-dm-connection'].teamId, 'TBETA')
-  assert.deepEqual(Object.keys(f.secrets).sort(), [
-    'connection',
-    'dm-connection',
-    'secondary-connection',
-    'secondary-dm-connection',
-  ])
-  for (const r of [direct, secondary]) {
-    await route(r)
-    await route({ ...r, channel: 'dm' })
-    await sync({ slot: r.slot })
+  const { route, sync, list, decide } = f.commands
+  assert.deepEqual(await list(), { connections: [] })
+  const ids = []
+  for (const name of ['alpha', 'beta', 'gamma']) ids.push(await f.add(name))
+  const projects = ['first', 'second', 'third']
+  for (const [i, slot] of ids.entries()) {
+    await route({ ...direct, slot, projectId: projects[i] })
+    await route({ ...direct, slot, projectId: projects[i], channel: 'dm' })
+    await sync({ slot })
     await tick()
   }
   const ts = ((f.time + 1000) / 1000).toFixed(6)
@@ -127,94 +150,237 @@ test('two owners can use the same channel and message IDs without sharing tasks,
       text: q === 'is:dm' ? 'Example update' : '<@' + accounts[token].userId + '> please assist',
     },
   ]
-  for (const slot of ['primary', 'secondary']) await sync({ slot })
+  for (const slot of ids) await sync({ slot })
   f.time += 20000
-  for (const slot of ['primary', 'secondary']) await sync({ slot })
+  for (const slot of ids) await sync({ slot })
   await tick()
-  const data = await list()
-  assert.equal(data.items.length, 2)
-  assert.equal(data.secondary.items.length, 2)
-  assert(data.items.every((r) => r.projectId === 'first' && r.url.startsWith(accounts.alpha.url)))
-  assert(data.secondary.items.every((r) => r.projectId === 'second' && r.url.startsWith(accounts.beta.url)))
-  assert(!data.projects.some((p) => p.id === 'second'))
-  assert(!data.secondary.projects.some((p) => p.id === 'first'))
-  assert.equal(f.tasks.length, 4)
-  assert.equal(f.notices.length, 2)
-  assert.equal(f.notices[0].proposalTarget.startsWith(accounts.alpha.url), true)
-  assert.equal(f.notices[1].proposalTarget.startsWith(accounts.beta.url), true)
-  assert.notEqual(f.notices[0].key, f.notices[1].key)
-  assert.equal(f.db.prepare('SELECT count(*) AS n FROM cases').get().n, 1)
-  assert.equal(f.db.prepare('SELECT count(*) AS n FROM secondary_cases').get().n, 1)
-  const mention = data.secondary.items.find((x) => x.kind === 'mention')
-  await assert.rejects(decide({ ...mention, action: 'draft' }))
-  const scoped = await list({ taskId: mention.taskId })
-  assert.deepEqual(scoped.items, [mention])
-  assert.deepEqual(scoped.connection, {})
-  assert.deepEqual(scoped.secondary.dmConnection, {})
+  const { connections } = await list()
+  assert.deepEqual(connections.map((c) => c.id), ids)
+  for (const [i, name] of ['alpha', 'beta', 'gamma'].entries()) {
+    const c = connections[i]
+    assert.equal(c.items.length, 2)
+    assert(c.items.every((r) => r.projectId === projects[i] && r.url.startsWith(accounts[name].url)))
+    assert.deepEqual(c.projects.map((p) => p.id), [projects[i]])
+    assert.equal(c.credentials.user.name, name.toUpperCase())
+    assert.equal(c.credentials.dm, null)
+  }
+  assert.equal(f.tasks.length, 6)
+  assert.deepEqual(f.notices.map((n) => new URL(n.proposalTarget).hostname), ['alpha.slack.com', 'beta.slack.com', 'gamma.slack.com'])
+  assert.equal(new Set(f.notices.map((n) => n.key)).size, 3)
+  for (const id of ids) assert.equal(f.db.prepare('SELECT count(*) AS n FROM ' + id + '_cases').get().n, 1)
+  // Neither a value nor a vault item reaches the store or the secrets beyond its grant id.
+  assert.deepEqual(f.secrets, {})
+  assert.deepEqual(
+    f.db.prepare('SELECT data FROM connections').all().map((r) => JSON.parse(r.data)),
+    ['alpha', 'beta', 'gamma'].map((user) => ({ items: { user }, who: null })),
+  )
+  const mention = connections[1].items.find((x) => x.kind === 'mention')
+  await assert.rejects(decide({ ...mention, slot: ids[0], action: 'draft' }))
+  assert.deepEqual(await list({ taskId: mention.taskId }), { connections: [], items: [mention] })
   await assert.rejects(list({ taskId: '' }))
   f.restart()
   const reopened = await f.commands.list()
-  assert.equal(reopened.items.length, 2)
-  assert.equal(reopened.secondary.items.length, 2)
+  assert.deepEqual(reopened.connections.map((c) => [c.id, c.items.length]), ids.map((id) => [id, 2]))
   await tick()
-  await f.commands.sync()
-  await f.commands.sync({ slot: 'secondary' })
+  for (const slot of ids) await f.commands.sync({ slot })
   await tick()
-  assert.equal(f.tasks.length, 4)
-  assert.equal(f.notices.length, 2)
-  await f.commands.route({ ...secondary, channel: 'dm', enabled: false })
-  await f.commands.route({ ...secondary, enabled: false })
+  assert.equal(f.tasks.length, 6)
+  assert.equal(f.notices.length, 3)
+  const second = { ...direct, slot: ids[1], projectId: 'second' }
+  await f.commands.route({ ...second, channel: 'dm', enabled: false })
+  await f.commands.route({ ...second, enabled: false })
   assert.deepEqual(f.grants.at(-1), ['second', false])
   assert(!f.grants.some(([p, state]) => p === 'first' && !state))
-  await assert.rejects(f.commands.route({ ...direct, channel: 'C888888', projectId: 'second' }))
+  await assert.rejects(f.commands.route({ ...direct, slot: ids[0], channel: 'C888888', projectId: 'second' }), /其他 Slack/)
 })
 
-test('pin team, owner, domain and direct destination. Invalid slots and raced connection changes fail closed', async (t) => {
+test('pin team, owner, domain and direct destination. Unknown connections and raced changes fail closed', async (t) => {
   const f = fixture(t)
-  const { connect, route, list } = f.commands
-  await assert.rejects(connect({ userToken: 'alpha', slot: 'other' }))
-  const racing = await Promise.allSettled([
-    connect({ userToken: 'alpha' }),
-    connect({ slot: 'secondary', userToken: 'alpha' }),
-  ])
+  const { connect, route } = f.commands
+  await assert.rejects(connect({ credential: 'alpha', slot: 'other' }))
+  const racing = await Promise.allSettled([f.add('alpha'), f.add('beta')])
   assert.deepEqual(
-    racing.map((row) => row.status),
+    racing.map((r) => r.status),
     ['fulfilled', 'rejected'],
   )
+  const slot = racing[0].value
   f.accounts = {
     ...accounts,
     sameHost: { ...accounts.beta, url: accounts.alpha.url },
     sameTeam: { ...accounts.beta, teamId: accounts.alpha.teamId },
     otherUser: { ...accounts.alpha, userId: 'UTHIRD' },
   }
-  for (const token of ['sameHost', 'sameTeam', 'otherUser', 'alpha'])
-    await assert.rejects(connect({ slot: 'secondary', userToken: token }))
-  await assert.rejects(connect({ dmUserToken: 'otherUser' }))
-  await assert.rejects(connect({ userToken: 'alpha', appToken: 'beta' }))
-  await connect({ slot: 'secondary', userToken: 'beta' })
-  await connect({ dmUserToken: 'alpha' })
-  await route(direct)
-  await assert.rejects(route({ ...secondary, projectId: 'first' }))
-  await assert.rejects(route({ ...direct, channel: 'dm', projectId: 'third' }))
-  await assert.rejects(route({ ...direct, projectId: 'third' }))
-  assert.equal((await list()).pinnedProjectId, 'first')
+  for (const token of ['sameHost', 'sameTeam', 'otherUser']) f.vault[token] = token
+  for (const token of ['sameHost', 'sameTeam', 'otherUser', 'alpha2']) await assert.rejects(f.add(token), /已經連線/)
+  await assert.rejects(f.add('missing'), /已刪除/)
+  assert.deepEqual(f.released, ['sameHost', 'sameTeam', 'otherUser', 'alpha2', 'missing'])
+  assert.equal((await f.commands.list()).connections.length, 1)
+  const present = f.db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 's%_cases' AND name<>'secondary_cases'").all()
+  assert.deepEqual(present.map((r) => r.name), [slot + '_cases'])
+  for (const field of ['user', 'dm']) await assert.rejects(connect({ slot, field, credential: 'otherUser' }), /原本的/)
+  await assert.rejects(connect({ slot, field: 'app', credential: 'beta' }), /即時接收/)
+  await assert.rejects(connect({ slot, field: 'user', credential: null }))
+  const beta = await f.add('beta')
+  await connect({ slot, field: 'dm', credential: 'alpha2' })
+  await route({ ...direct, slot })
+  await assert.rejects(route({ ...direct, slot: beta }))
+  await assert.rejects(route({ ...direct, slot, channel: 'dm', projectId: 'third' }))
+  await assert.rejects(route({ ...direct, slot, projectId: 'third' }))
+  assert.equal((await f.get(slot)).pinnedProjectId, 'first')
   assert.equal(f.grants.length, 1)
 })
 
-test('legacy conflicting identities stay frozen without a read or a changed record', async (t) => {
-  const f = fixture(t, { connection: accounts.alpha, 'dm-connection': accounts.beta }, direct)
-  const data = await f.commands.list()
-  assert.equal(data.blocked, true)
-  assert.deepEqual(data.items, [])
-  await assert.rejects(f.commands.sync())
-  await assert.rejects(f.commands.route(direct))
+test('the two slots of version 1.5 become connections and move to the vault one token at a time', async (t) => {
+  const who = { id: 'person', org: 'org' }
+  const f = fixture(
+    t,
+    {
+      connection: { ...accounts.alpha, linearToken: 'linear-key', who },
+      'dm-connection': accounts.alpha,
+      'secondary-dm-connection': accounts.beta,
+    },
+    { ...direct, autoSince: 1, since: 1, unified: false, binding: { teamId: 'TALPHA', userId: 'UALPHA', host: 'alpha.slack.com', projectId: 'first' } },
+  )
+  f.linear = { 'linear-key': 'person', stranger: 'someone' }
+  const { connect, list } = f.commands
+  const [first, second] = (await list()).connections
+  assert.deepEqual([first.id, second.id], ['primary', 'secondary'])
+  assert.deepEqual(first.credentials, { user: { saved: true }, app: null, linear: { saved: true }, dm: { saved: true } })
+  assert.deepEqual(second.credentials, { user: null, app: null, linear: null, dm: { saved: true } })
+  assert.equal(first.routes[0].enabled, true)
+  await f.commands.sync({ slot: 'primary' })
+  assert(f.reads.some((r) => r.method === 'search.messages' && r.token === 'alpha'))
+  // The update alone changes no saved token, so the earlier version could still run.
+  assert.deepEqual(Object.keys(f.secrets), ['connection', 'dm-connection', 'secondary-dm-connection'])
+
+  await assert.rejects(connect({ slot: 'primary', credential: 'beta' }))
+  assert.equal(f.secrets.connection.userToken, 'alpha')
+  await connect({ slot: 'primary', credential: 'alpha' })
+  assert.deepEqual([f.secrets.connection.userToken, f.secrets.connection.linearToken], [undefined, 'linear-key'])
+  f.vault.stranger = 'stranger'
+  await assert.rejects(connect({ slot: 'primary', field: 'linear', credential: 'stranger' }), /原 Linear/)
+  await connect({ slot: 'primary', field: 'linear', credential: 'linear' })
+  await connect({ slot: 'primary', field: 'dm', credential: null })
+  assert.deepEqual(Object.keys(f.secrets), ['secondary-dm-connection'])
+  await connect({ slot: 'secondary', credential: 'beta' })
+  await connect({ slot: 'secondary', field: 'dm', credential: 'beta' })
+  assert.deepEqual(f.secrets, {})
+  const third = await f.add('gamma')
+  f.restart()
+  const { connections } = await f.commands.list()
+  assert.deepEqual(connections.map((c) => c.id), ['primary', 'secondary', third])
+  assert.deepEqual(connections.map((c) => c.credentials.user.name), ['ALPHA', 'BETA', 'GAMMA'])
+  assert.equal(connections[0].routes[0].enabled, true)
+  assert.equal(connections[0].routes[0].projectId, 'first')
+  assert.equal(JSON.parse(f.db.prepare("SELECT data FROM connections WHERE id='primary'").get().data).who.id, 'person')
+})
+
+test('a replaced value applies at the next round; another account or a deleted item stops only that connection', async (t) => {
+  const f = fixture(t)
+  const { sync, connect, route } = f.commands
+  const [a, b] = [await f.add('alpha'), await f.add('beta')]
+  await route({ ...direct, slot: a })
+  await route({ ...direct, slot: b, projectId: 'second' })
+  await tick()
+  f.accounts = { ...accounts, rotated: accounts.alpha }
+  f.vault.alpha = 'rotated'
+  f.time += 61000
+  await sync({ slot: a })
+  assert.equal(f.reads.filter((r) => r.method === 'search.messages').at(-1).token, 'rotated')
+
+  delete f.vault.alpha
+  f.time += 61000
+  f.reads.length = 0
+  await sync({ slot: a })
+  assert.deepEqual(f.reads, [])
+  let row = await f.get(a)
+  assert.deepEqual([row.blocked, row.credentials.user, row.sync.error], [false, { missing: true }, '保管庫項目已刪除，請重新選擇。'])
+  assert.equal((await f.get(b)).sync.error, null)
+
+  f.vault.alpha = 'beta'
+  f.time += 61000
+  await sync({ slot: a })
+  assert.deepEqual([...new Set(f.reads.map((r) => r.method))], ['auth.test'])
+  row = await f.get(a)
+  assert.equal(row.blocked, true)
+  assert.match(row.sync.error, /另一個 Slack 帳號/)
+  await assert.rejects(sync({ slot: a }))
+  await assert.rejects(connect({ slot: a, credential: 'beta' }))
+  await connect({ slot: a, credential: 'alpha2' })
+  assert.deepEqual(f.released, ['alpha'])
+  f.time += 61000
+  await sync({ slot: a })
+  row = await f.get(a)
+  assert.deepEqual([row.blocked, row.sync.error, row.routes[0].enabled], [false, null, true])
+})
+
+test('events and Linear use their own items, and a Linear key of another person writes nothing', async (t) => {
+  const f = fixture(t)
+  const opened = []
+  const original = globalThis.WebSocket
+  globalThis.WebSocket = class {
+    constructor(url) {
+      opened.push(url)
+    }
+    close() {}
+  }
+  t.after(() => {
+    globalThis.WebSocket = original
+  })
+  f.linear = { 'linear-key': 'person', stranger: 'someone' }
+  f.accounts = { ...accounts, events: accounts.alpha }
+  f.vault.events = 'events'
+  const slot = await f.add('alpha')
+  await f.commands.connect({ slot, field: 'app', credential: 'events' })
+  await f.commands.connect({ slot, field: 'linear', credential: 'linear' })
+  await f.commands.route({ ...direct, slot })
+  for (let i = 0; i < 20 && !opened.length; i++) await tick()
+  assert.deepEqual(opened, ['wss://events.slack.com/link'])
+  assert.equal(f.reads.find((r) => r.method === 'apps.connections.open').token, 'events')
+  const channel = { ...direct, slot, channel: 'C888888', enabled: true, teamKey: 'CASE' }
+  await f.commands.route(channel)
+  await assert.rejects(f.commands.connect({ slot, field: 'linear', credential: null }), /Linear 團隊代號/)
+  f.vault.linear = 'stranger'
+  await assert.rejects(f.commands.route(channel), /原 Linear/)
+})
+
+test('removing a connection revokes its projects and vault items and leaves the others alone', async (t) => {
+  const f = fixture(t, { connection: accounts.alpha })
+  await f.commands.list()
+  const beta = await f.add('beta')
+  await f.commands.connect({ slot: beta, field: 'dm', credential: 'beta' })
+  await f.commands.route({ ...direct, slot: 'primary' })
+  await f.commands.route({ ...direct, slot: beta, projectId: 'second' })
+  await f.commands.connect({ slot: beta, field: 'dm', credential: null })
+  assert.deepEqual(f.released, [])
+  await f.commands.disconnect({ slot: beta })
+  assert.deepEqual(f.released, ['beta'])
+  assert.deepEqual(f.grants.at(-1), ['second', false])
+  assert.deepEqual((await f.commands.list()).connections.map((c) => c.id), ['primary'])
+  await f.commands.route({ ...direct, slot: 'primary', channel: 'C888888', projectId: 'second' })
+  await f.commands.disconnect({ slot: 'primary' })
+  assert.deepEqual(f.secrets, {})
+  f.restart()
+  assert.deepEqual(await f.commands.list(), { connections: [] })
+  assert.equal((await f.get(await f.add('alpha'))).items.length, 0)
+})
+
+test('legacy conflicting identities stay frozen without a read or a changed record, until one is removed', async (t) => {
+  const f = fixture(t, { connection: accounts.alpha, 'dm-connection': accounts.beta, 'secondary-connection': accounts.beta }, direct)
+  const { connections } = await f.commands.list()
+  assert.deepEqual(connections.map((c) => [c.conflict, c.items]), [[true, []], [true, []]])
+  for (const op of ['sync', 'route', 'connect'])
+    await assert.rejects(f.commands[op]({ ...direct, slot: 'primary', credential: 'alpha' }), /衝突/)
   assert.deepEqual(f.reads, [])
   assert.deepEqual(JSON.parse(f.db.prepare('SELECT data FROM routes').get().data), direct)
+  await f.commands.disconnect({ slot: 'primary' })
+  const [left] = (await f.commands.list()).connections
+  assert.deepEqual([left.id, left.blocked, left.connection.teamId], ['secondary', false, 'TBETA'])
 })
 
 test('unbound legacy route waits for explicit re-enablement and drops older mentions', async (t) => {
   const f = fixture(t, { connection: accounts.alpha }, { ...direct, autoSince: 1, since: 1 })
-  const data = await f.commands.list()
+  const data = await f.get('primary')
   assert.equal(data.routes[0].enabled, false)
   assert.equal(f.reads.length, 0)
   f.results = () => [
@@ -225,29 +391,28 @@ test('unbound legacy route waits for explicit re-enablement and drops older ment
       user: 'UOTHER',
     },
   ]
-  await f.commands.route(direct)
-  await f.commands.sync()
-  assert.equal((await f.commands.list()).items.length, 0)
+  await f.commands.route({ ...direct, slot: 'primary' })
+  await f.commands.sync({ slot: 'primary' })
+  assert.equal((await f.get('primary')).items.length, 0)
 })
 
 test('a token switched to another identity stops discovery before transmitting any search', async (t) => {
   const f = fixture(t)
-  await f.commands.connect({ userToken: 'alpha' })
+  const slot = await f.add('alpha')
   f.accounts = { alpha: accounts.beta }
-  await assert.rejects(f.commands.route(direct))
+  await assert.rejects(f.commands.route({ ...direct, slot }))
   await tick()
-  assert.equal((await f.commands.list()).blocked, true)
+  assert.equal((await f.get(slot)).blocked, true)
   assert(f.reads.every((r) => r.method === 'auth.test'))
   assert.equal(f.tasks.length, 0)
 })
 
 test('cross-workspace results from search are rejected for mention and DM routes', async (t) => {
   const f = fixture(t)
-  await f.commands.connect({ userToken: 'alpha' })
-  await f.commands.connect({ dmUserToken: 'alpha' })
-  await f.commands.route(direct)
-  await f.commands.route({ ...direct, channel: 'dm' })
-  await f.commands.sync()
+  const slot = await f.add('alpha')
+  await f.commands.route({ ...direct, slot })
+  await f.commands.route({ ...direct, slot, channel: 'dm' })
+  await f.commands.sync({ slot })
   const ts = ((f.time + 1000) / 1000).toFixed(6)
   f.time += 80000
   f.results = (_, query) => [
@@ -262,19 +427,18 @@ test('cross-workspace results from search are rejected for mention and DM routes
         : { permalink: 'https://beta.slack.com/archives/D123456/p' + ts.replace('.', '') }),
     },
   ]
-  await f.commands.sync()
-  const data = await f.commands.list()
+  await f.commands.sync({ slot })
+  const data = await f.get(slot)
   assert.equal(data.items.length, 0)
   assert(data.sync.error)
   assert(data.sync.dm.error)
   assert.equal(f.tasks.length, 0)
 })
 
-test('unified slots discover recent participation without backfill and route untagged replies to their own projects', async (t) => {
+test('unified connections discover recent participation without backfill and route untagged replies to their own projects', async (t) => {
   const f = fixture(t)
-  const { connect, route, sync, list } = f.commands
-  await connect({ userToken: 'alpha' })
-  await connect({ slot: 'secondary', userToken: 'beta' })
+  const { route, sync } = f.commands
+  const [a, b] = [await f.add('alpha'), await f.add('beta')]
   const ts = ((f.time - 20000) / 1000).toFixed(6)
   const channel = { id: 'C123456' }
   f.results = (token, query) => {
@@ -283,57 +447,55 @@ test('unified slots discover recent participation without backfill and route unt
     if (token === 'beta' && query === '<@UBETA>') return [{ user: 'UOTHER', ts, channel, text: query }]
     return []
   }
-  await route({ ...direct, unified: true })
-  await route({ ...secondary, unified: true })
+  await route({ ...direct, slot: a, unified: true })
+  await route({ ...direct, slot: b, projectId: 'second', unified: true })
   await tick()
   assert.equal(f.notices.length, 0)
   f.time += 301000
   f.replies = [
     { type: 'message', user: 'UOTHER', ts: ((f.time - 1000) / 1000).toFixed(6), thread_ts: ts, text: 'new' },
   ]
-  await sync()
-  await sync({ slot: 'secondary' })
+  await sync({ slot: a })
+  await sync({ slot: b })
   assert.deepEqual(
     f.notices.map((n) => n.projectId),
     ['first', 'second'],
   )
-  const state = await list()
-  assert.equal(state.items.length, 1)
-  assert.equal(state.secondary.items.length, 1)
-  assert.equal(state.secondary.items[0].taskId, 'second-owner')
+  assert.equal((await f.get(a)).items.length, 1)
+  assert.deepEqual((await f.get(b)).items.map((x) => x.taskId), ['second-owner'])
   assert.equal(f.tasks.length, 0)
 })
 
 test('group tags need the switch, start when it is turned on, and stop with it', async (t) => {
   const f = fixture(t)
-  const { connect, route, sync, list } = f.commands
+  const { route, sync } = f.commands
+  const slot = await f.add('alpha')
   const text = '<@SWEB> can someone look?'
   const said = []
   const say = () => said.push({ user: 'UOTHER', ts: ((f.time - 1000) / 1000).toFixed(6), channel: { id: 'C123456' }, text })
   f.groups = [{ id: 'SWEB', users: ['UALPHA'], date_delete: 0 }]
   f.results = (_, query) => (query === '<@SWEB>' ? said : [])
-  await connect({ userToken: 'alpha' })
-  await route({ ...direct, unified: true })
+  await route({ ...direct, slot, unified: true })
   await tick()
   f.time += 61000
   say()
-  await sync()
+  await sync({ slot })
   assert.equal(f.reads.some((r) => r.method === 'usergroups.list'), false)
 
   f.time += 61000
-  await route({ ...direct, unified: true, groups: true })
-  await sync()
+  await route({ ...direct, slot, unified: true, groups: true })
+  await sync({ slot })
   assert.equal(f.notices.length, 0)
   f.time += 61000
   say()
-  await sync()
+  await sync({ slot })
   assert.equal(f.notices.length, 1)
-  const [saved] = (await list()).routes
+  const [saved] = (await f.get(slot)).routes
   assert.deepEqual([saved.groups, 'groupsSince' in saved], [true, false])
 
-  await route({ ...direct, unified: true, groups: false })
+  await route({ ...direct, slot, unified: true, groups: false })
   f.time += 61000
   say()
-  await sync()
+  await sync({ slot })
   assert.equal(f.notices.length, 1)
 })

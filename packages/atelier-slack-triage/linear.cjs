@@ -14,12 +14,13 @@ function check(ok) {
 const fields = 'id identifier url title team { key } state { type } assignee { id }'
 function linear(token, request = globalThis.fetch) {
   async function query(query, variables = {}, guard = () => {}) {
-    check(token)
+    const authorization = typeof token === 'function' ? await token() : token
+    check(authorization)
     guard()
     const res = await request('https://api.linear.app/graphql', {
       method: 'POST',
       redirect: 'error',
-      headers: { 'content-type': 'application/json', authorization: token },
+      headers: { 'content-type': 'application/json', authorization },
       body: JSON.stringify({ query, variables }),
       signal: AbortSignal.timeout(18000),
     })

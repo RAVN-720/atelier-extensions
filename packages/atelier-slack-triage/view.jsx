@@ -2,6 +2,7 @@ import { useState, useRef, useEffect } from 'react'
 import { createRoot } from 'react-dom/client'
 import { ArrowLeft, GitMerge, Hash, Inbox, MessagesSquare, Plus, RefreshCw, Search, Settings2, Split, X } from 'lucide-react'
 import { Button, Checkbox, Input, MultilineInput, Pressable } from '../../view-ui/Controls'
+import { CredentialButton, credentialLabel } from '../../view-ui/CredentialButton'
 import { LoadingSkeleton } from '../../view-ui/LoadingSkeleton'
 import './view.css'
 
@@ -24,36 +25,47 @@ function domainOf(url) {
 }
 
 const accountOf = data => data.connection?.teamId ? data.connection : data.dmConnection||{}
-function Workspaces({data,slot,choose}) {
-  return <div data-part="slack-workspaces" role="group" aria-label="Slack 工作區">
-    {['primary','secondary'].map((key,i)=>{
-      const source=key==='primary'?data:data.secondary
-      if(!source)return null
-      const account=accountOf(source)
-      return <Pressable key={key} aria-pressed={key===slot} onClick={()=>choose(key)}>
-        <strong>{domainOf(account.url)||'工作區 '+(i+1)}</strong>
-        <small>{source.blocked?'連線衝突':account.teamId?account.teamId+' · '+account.userId:'尚未連線'}</small>
-      </Pressable>
-    })}
+const nameOfSlack = c => domainOf(accountOf(c).url)
+function Workspaces({connections,slot,choose,add,busy,report}) {
+  return <div className="line workspaces">
+    <div data-part="slack-workspaces" role="group" aria-label="Slack 工作區">
+      {connections.map((c,i)=>{
+        const account=accountOf(c)
+        return <Pressable key={c.id} aria-pressed={c.id===slot} onClick={()=>choose(c.id)}>
+          <strong>{nameOfSlack(c)||'工作區 '+(i+1)}</strong>
+          <small>{c.conflict?'連線衝突':c.blocked?'請重新選擇權杖':account.teamId+' · '+account.userId}</small>
+        </Pressable>
+      })}
+    </div>
+    <CredentialButton title="選擇 Slack 使用者權杖" variant={connections.length?undefined:'primary'} disabled={busy} onPick={add} onError={report}><Plus/>新增連線</CredentialButton>
   </div>
 }
 
-function Credentials({connection:c,run,busy}) {
-  const user=useRef(null), app=useRef(null), linear=useRef(null)
-  function connect(){
-    const input={userToken:user.current.value.trim()}
-    if(app.current.value.trim()) input.appToken=app.current.value.trim()
-    if(linear.current.value.trim()) input.linearToken=linear.current.value.trim()
-    for (const ref of [user,app,linear]) ref.current.value=''
-    run('connect',input)
-  }
+/** One token of a connection and the vault item it comes from. */
+function Token({field,title,data,run,report,busy,fallback}) {
+  const item=data.credentials[field]
+  const optional=field==='dm'?data.connection.teamId:field!=='user'
+  const label=!item?fallback:item.saved?'先前儲存的權杖':item.missing?'保管庫項目已刪除':credentialLabel(item)
+  return <div className="line token">
+    <span>{title}{label&&<strong>{label}</strong>}</span>
+    {item&&optional&&<Button disabled={busy} onClick={()=>run('connect',{field,credential:null})}>移除</Button>}
+    <CredentialButton title={'選擇'+title} disabled={busy||(field==='app'&&!data.connection.teamId)} onError={report}
+      onPick={picked=>run('connect',{field,credential:picked.id})}>{item?'更換':'選擇'}</CredentialButton>
+  </div>
+}
+
+function Connection({data,run,report,busy}) {
+  const [removing,confirm]=useState(false)
+  const props={data,run,report,busy}
   return <section className="panel stack">
-    <div className="line"><h3>標註與頻道連線</h3><small className="end">{c.teamId?'已連線':'尚未連線'}</small></div>
-    {[[user,'Slack 使用者權杖',c.teamId],[app,'Slack 應用程式權杖（即時接收）',c.hasApp],[linear,'Linear API 金鑰',c.hasLinear]].map(([ref,title,saved])=>
-      <label key={title}>{title}
-        <Input type="password" autoComplete="new-password" spellCheck={false} placeholder={saved?'已儲存，留空保留':ref===user?'必填':'選填'} ref={ref}/>
-      </label>)}
-    <Button disabled={busy} onClick={connect}>驗證並儲存連線</Button>
+    <h3>標註與頻道連線</h3>
+    {!data.conflict&&<>
+      <Token {...props} field="user" title="Slack 使用者權杖"/>
+      <Token {...props} field="app" title="即時接收權杖（Socket Mode）"/>
+      <Token {...props} field="linear" title="Linear API 金鑰"/>
+    </>}
+    <Button variant={removing?'danger':'secondary'} disabled={busy} onBlur={()=>confirm(false)} onClick={()=>removing?run('disconnect',{}):confirm(true)}>{removing?'確認移除':'移除連線'}</Button>
+    {removing&&<small role="status">會停止同步，並清除這個工作區的回報與頻道設定，無法復原。已開的任務和保管庫項目會保留。</small>}
   </section>
 }
 
@@ -95,13 +107,12 @@ function Route({initial,projects,busy,run,close,connected}) {
       {flag('groups','包含標註我所在的 Slack 群組')}
       <p>含可搜尋的私訊與私密頻道。找出你近期參與、被標註和已綁定的討論串，只同步啟用後的新回覆。任務只記錄時間和連結，同一串會追加到原任務。需 search:read 和對應頻道的 history 權限。私訊與直接標註共用專案，儲存後無法更換。</p>
     </>}
-    {!connected&&<p>請先設定標註與頻道連線。</p>}
+    {!connected&&<p>請先選擇 Slack 使用者權杖。</p>}
     <Button variant="primary" disabled={busy||!connected||!row.projectId||(row.enabled&&!project)||!row.channel.trim()||!Number.isInteger(Number(row.days))||Number(row.days)<1||Number(row.days)>365} onClick={save}>儲存頻道設定</Button>
   </section>
 }
 
-function DirectMessages({data,run,busy}) {
-  const token=useRef(null)
+function DirectMessages({data,run,report,busy}) {
   const account=data.dmConnection
   const saved=data.routes.find(r=>r.channel==='dm')
   const [project,setProject]=useState('')
@@ -110,37 +121,33 @@ function DirectMessages({data,run,busy}) {
   const available=data.projects.some(p=>p.id===projectId)
   const enabled=!!saved?.enabled
   const sync=data.sync.dm
-  function connect(){
-    const dmUserToken=token.current.value.trim()
-    token.current.value=''
-    if(dmUserToken)run('connect',{dmUserToken})
-  }
   return <section className="stack panel" data-part="slack-dm">
     <div className="line"><h3>一對一與群組私訊</h3>
       <small className="end">{!enabled?'未啟用':sync?.error?'需處理':sync?.lastSync?'上次同步 '+time(sync.lastSync):'等待同步'}</small>
     </div>
     <p>每則私訊都會建立或追加任務，含群組私訊。若你尚未回覆，Agent 會判斷是否需要擬稿，並把分類好的草稿放進待發送匣。</p>
-    <label>私訊專用 Slack 使用者權杖<Input ref={token} type="password" autoComplete="new-password" spellCheck={false}
-      placeholder={account?.teamId?'已儲存，重新授權時再填寫':'需 search:read 和 im:history'}/></label>
-    <Button disabled={busy} onClick={connect}>{account?.teamId?'更新私訊連線':'驗證私訊連線'}</Button>
+    <Token data={data} run={run} report={report} busy={busy} field="dm" title="私訊專用權杖" fallback="沿用 Slack 使用者權杖"/>
     <label>私訊任務專案<select value={projectId} disabled={!!pinned} onChange={e=>setProject(e.target.value)}>
       <option value="">選擇專案</option>
       {data.projects.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}
     </select></label>
-    <small>完整同步需 im:read、im:history、mpim:read 和 mpim:history。只處理啟用後的新訊息。私訊與直接標註共用專案，儲存後無法更換。請確認專案成員都有權查看來源連結。</small>
-    <Button variant={enabled?'secondary':'primary'} disabled={busy||!projectId||(!enabled&&(!available||!account?.teamId))}
+    <small>權杖需 search:read 和 im:history，完整同步另需 im:read、mpim:read 和 mpim:history。只處理啟用後的新訊息。私訊與直接標註共用專案，儲存後無法更換。請確認專案成員都有權查看來源連結。</small>
+    <Button variant={enabled?'secondary':'primary'} disabled={busy||data.blocked||!projectId||(!enabled&&(!available||!account?.teamId))}
       onClick={()=>run('route',{...emptyRoute,channel:'dm',unified:true,auto:true,days:1,enabled:!enabled,projectId})}>
       {enabled?'暫停私訊擬稿':'啟用私訊擬稿'}
     </Button>
   </section>
 }
 
-function Settings({data,run,busy}) {
+function Settings({data,run,report,busy}) {
   const [target,select]=useState(null)
   const channels=data.routes.filter(r=>r.channel!=='dm')
   const initial=target?.channel==='*'&&data.pinnedProjectId?{...target,projectId:data.pinnedProjectId}:target
+  const connection=<Connection data={data} run={run} report={report} busy={busy}/>
+  if(data.conflict)return <div className="settings">{connection}</div>
+  const locked=busy||data.blocked
   return <div className="settings">
-    <div className="stack"><DirectMessages data={data} run={run} busy={busy}/><Credentials connection={data.connection} run={run} busy={busy}/><ImportThread domain={domainOf(data.connection.url)} routes={channels} run={run} busy={busy}/></div>
+    <div className="stack"><DirectMessages data={data} run={run} report={report} busy={busy}/>{connection}<ImportThread domain={domainOf(data.connection.url)} routes={channels} run={run} busy={locked}/></div>
     <div className="stack">
       <section className="panel stack">
         {!data.routes.some(r=>r.channel==='*')&&<Button onClick={()=>select({...emptyRoute,channel:'*',auto:true,groups:true})}>設定所有直接標註</Button>}
@@ -151,7 +158,7 @@ function Settings({data,run,busy}) {
         </Pressable>)}
         {!channels.length&&<p>尚未指定頻道</p>}
       </section>
-      {target&&<Route key={target.channel+':'+initial.projectId} initial={initial} projects={data.projects} run={run} connected={!!data.connection.teamId} busy={busy} close={()=>select(null)}/>}
+      {target&&<Route key={target.channel+':'+initial.projectId} initial={initial} projects={data.projects} run={run} connected={!!data.connection.teamId} busy={locked} close={()=>select(null)}/>}
     </div>
   </div>
 }
@@ -288,7 +295,7 @@ function InboxPanel({data,run,busy,settings,drafts,changeDraft}) {
 function App(){
   const [scope,setScope]=useState(null)
   const [data,show]=useState(null), [warning,warn]=useState('')
-  const [slot,choose]=useState('primary')
+  const [picked,choose]=useState(null), [adding,setAdding]=useState(false), [notice,report]=useState('')
   const [settings,toggle]=useState(false)
   const [drafts,setDrafts]=useState({})
   const refresh=useRef(()=>{}), writing=useRef(new Set()), generation=useRef(0)
@@ -336,9 +343,9 @@ function App(){
       {records.map(x=><section className="stack panel" key={x.url+':'+x.id}><h3>{x.title}</h3><small>{domainOf(x.url)}</small><Source item={x}/></section>)}
     </div>
   }
-  const workspace=slot==='primary'?data:data.secondary
-  if(!workspace)return <div role="alert">無法讀取此工作區。<Button onClick={()=>choose('primary')}>返回第一個工作區</Button></div>
-  const account=accountOf(workspace)
+  const workspace=data.connections.find(c=>c.id===picked)||data.connections[0]
+  const slot=workspace?.id
+  const account=workspace?accountOf(workspace):{}
   const key=JSON.stringify([slot,account.teamId,account.userId,domainOf(account.url)])
   const changeDraft=(id,value)=>setDrafts(old=>{
     if(!value&&old[key]?.[id]!==drafts[key]?.[id])return old
@@ -348,11 +355,21 @@ function App(){
     generation.current++
     refresh.current()
   }
+  async function add(item){
+    setAdding(true)
+    try{
+      choose((await call('connect',{credential:item.id})).id)
+      report('');toggle(true)
+    }catch(e){report(e?.message||'操作未完成，請稍後再試。')}
+    finally{setAdding(false);reload()}
+  }
   return <div className="workspace" data-part="slack-triage">
-    <Workspaces data={data} slot={slot} choose={choose}/>
+    {!workspace&&<h2>Slack 回饋</h2>}
+    <Workspaces connections={data.connections} slot={slot} choose={choose} add={add} busy={adding} report={report}/>
+    {notice&&<div role="alert">{notice}</div>}
     {retry}
-    <Workspace key={key} slot={slot} data={workspace} settings={settings} toggle={toggle}
-      drafts={drafts[key]||{}} changeDraft={changeDraft} writing={writing} reload={reload}/>
+    {workspace&&<Workspace key={key} slot={slot} data={workspace} settings={settings} toggle={toggle}
+      drafts={drafts[key]||{}} changeDraft={changeDraft} writing={writing} reload={reload}/>}
   </div>
 }
 
@@ -362,16 +379,14 @@ function Workspace({data,slot,settings,toggle,drafts,changeDraft,writing,reload}
   const [error,report]=useState(''), [busy,lock]=useState(false)
   const {sync,connection}=data
   const run=async(method,input,after)=>{
-    if(writing.current.has(slot)||data.blocked)return
+    if(writing.current.has(slot)||(data.blocked&&!['connect','disconnect'].includes(method)))return
     writing.current.add(slot)
     const timer=setTimeout(()=>lock(true),1000)
     try{
       await call(method,{...input,slot})
       report('');after?.()
     }catch(e){
-      const error=e?.message||'操作未完成，請稍後再試。'
-      const safe=/^(請使用|另一個工作區|私訊需要|工作區或專案)/.test(error)
-      report(method==='connect'&&!safe?'連線失敗，請確認工作區、帳號與權杖。':error)
+      report(e?.message||'操作未完成，請稍後再試。')
     }finally{
       clearTimeout(timer);writing.current.delete(slot);lock(false);reload()
     }
@@ -380,9 +395,9 @@ function Workspace({data,slot,settings,toggle,drafts,changeDraft,writing,reload}
   return <>
     <header className="line">
       <h2>Slack 回饋</h2>
-      <small className="line">{connection.teamId?<>
+      <small className="line">{data.blocked?null:connection.teamId?<>
         <i data-live={!!sync.connected}/>{sync.connected?'即時接收':sync.lastSync?'上次同步 '+time(sync.lastSync):'等待同步'}
-      </>:dmConnected?'私訊已連線':'尚未連線'}</small>
+      </>:'私訊已連線'}</small>
       <Button variant="icon" className="end" aria-label="同步 Slack" title="同步 Slack" disabled={busy||data.blocked||(!connection.teamId&&!dmConnected)||!data.routes.some(r=>r.enabled)} onClick={()=>run('sync',{})}><RefreshCw/></Button>
       <Button aria-pressed={settings} onClick={()=>toggle(!settings)}>{settings?<><Inbox/>回報清單</>:<><Settings2/>設定</>}</Button>
     </header>
@@ -392,7 +407,7 @@ function Workspace({data,slot,settings,toggle,drafts,changeDraft,writing,reload}
       {data.routes.some(r=>r.enabled)&&sync.gap&&<p>{typeof sync.gap==='string'?sync.gap:sync.lastSync&&!sync.connected?'目前以定時同步接收訊息。舊討論串如有遺漏，可在設定補讀。':'部分討論串尚未補讀。'}</p>}
       {sync.retryAt>Date.now()&&<p>下次重試 {time(sync.retryAt)}</p>}
     </div>}
-    {settings?<Settings data={data} run={run} busy={busy||data.blocked}/>:<InboxPanel data={data} run={run} busy={busy||data.blocked} drafts={drafts} changeDraft={changeDraft} settings={()=>toggle(true)}/>}
+    {settings?<Settings data={data} run={run} report={report} busy={busy}/>:<InboxPanel data={data} run={run} busy={busy||data.blocked} drafts={drafts} changeDraft={changeDraft} settings={()=>toggle(true)}/>}
   </>
 }
 

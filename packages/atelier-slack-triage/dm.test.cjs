@@ -242,20 +242,23 @@ test('the same owner and mention route share one task, different teams never sha
 test('the DM-only credential, project grant and sync are isolated from the main connection', async (t) => {
   const db = new DatabaseSync(':memory:')
   const commands = {},
-    secrets = {},
+    secrets = { 'dm-connection': { ...account, userToken: 'saved' } },
+    vault = { one: 'private', small: 'limited', other: 'main' },
     grants = [],
     auth = []
   let dispose
   t.mock.method(globalThis, 'fetch', async (url, options) => {
     auth.push(options.headers.Authorization)
-    if (options.headers.Authorization === 'Bearer limited')
-      return Response.json({ ok: true }, { headers: { 'x-oauth-scopes': 'search:read' } })
     if (url.endsWith('auth.test'))
-      return ok({
-        team_id: options.headers.Authorization === 'Bearer main' ? 'TALT' : 'TDEMO',
-        user_id: account.userId,
-        url: account.url,
-      })
+      return Response.json(
+        {
+          ok: true,
+          team_id: options.headers.Authorization === 'Bearer main' ? 'TALT' : 'TDEMO',
+          user_id: account.userId,
+          url: account.url,
+        },
+        { headers: options.headers.Authorization === 'Bearer limited' ? { 'x-oauth-scopes': 'search:read' } : {} },
+      )
     assert.equal(new URL(url).searchParams.get('query'), 'is:dm')
     return ok({ messages: { matches: [] } })
   })
@@ -275,21 +278,23 @@ test('the DM-only credential, project grant and sync are isolated from the main 
       openStore: () => db,
       secrets: {
         read: async (k) => secrets[k],
-        write: async (k, v) => {
-          assert.match(k, /^[a-z-]+$/)
-          secrets[k] = v
+        write: async () => assert.fail('Values stay in the vault'),
+        remove: (k) => {
+          delete secrets[k]
         },
+      },
+      credentials: {
+        describe: (k) => ({ id: k, name: k }),
+        read: async (k) => vault[k],
+        release() {},
       },
       intake: { projects: () => [{ id: 'p', workflows: [] }], authorize: (...args) => grants.push(args) },
     },
   })
   t.after(() => dispose())
-  const route = { channel: 'dm', auto: true, enabled: true, days: 1, projectId: 'p' }
-  await assert.rejects(commands.route(route))
-  await assert.rejects(commands.connect({ dmUserToken: 'limited' }), /im:history/)
-  assert.deepEqual(secrets, {})
-  await commands.connect({ dmUserToken: 'private' })
-  assert.equal(secrets.connection, undefined)
+  const slot = 'primary'
+  const route = { slot, channel: 'dm', auto: true, enabled: true, days: 1, projectId: 'p' }
+  const list = async () => (await commands.list()).connections[0]
   for (const patch of [
     { teamKey: 'ABC' },
     { days: 2 },
@@ -299,23 +304,35 @@ test('the DM-only credential, project grant and sync are isolated from the main 
   ])
     await assert.rejects(commands.route({ ...route, ...patch }))
   await commands.route(route)
-  await commands.sync()
-  const first = await commands.list()
+  await commands.sync({ slot })
+  assert.equal(auth.at(-1), 'Bearer saved')
+  for (const credential of ['small', 'other']) await assert.rejects(commands.connect({ slot, field: 'dm', credential }))
+  await assert.rejects(commands.connect({ slot, field: 'dm', credential: 'small' }), /im:history/)
+  await assert.rejects(commands.connect({ slot, credential: 'other' }))
+  assert.equal(secrets['dm-connection'].userToken, 'saved')
+  await commands.connect({ slot, field: 'dm', credential: 'one' })
+  assert.deepEqual(secrets, {})
+  await commands.sync({ slot })
+  assert.equal(auth.at(-1), 'Bearer private')
+  const first = await list()
   assert.deepEqual(first.connection, {})
-  assert.deepEqual(first.dmConnection, account)
+  assert.equal(first.dmConnection.teamId, account.teamId)
   assert(first.sync.dm.lastSync)
   assert.doesNotMatch(JSON.stringify(first), /private/)
-  await assert.rejects(commands.connect({ userToken: 'main' }))
-  await assert.rejects(commands.connect({ dmUserToken: 'main' }))
-  await commands.sync()
-  assert.equal(auth.at(-1), 'Bearer private')
-  assert.deepEqual((await commands.list()).connection, {})
   await commands.route({ ...route, enabled: false })
-  await assert.rejects(commands.sync())
+  await assert.rejects(commands.sync({ slot }))
   assert.deepEqual(grants, [
     ['p', true],
     ['p', false],
   ])
+  // Without its own item, direct messages use the ordinary token, which then needs the same scopes.
+  await assert.rejects(commands.connect({ slot, field: 'dm', credential: null }))
+  await commands.connect({ slot, credential: 'small' })
+  await commands.connect({ slot, field: 'dm', credential: null })
+  await assert.rejects(commands.route(route), /im:history/)
+  await commands.connect({ slot, credential: 'one' })
+  await commands.route(route)
+  assert.equal((await list()).routes[0].enabled, true)
 })
 
 test('edits and obvious conversation endings do not leave an empty task', async (t) => {
