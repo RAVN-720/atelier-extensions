@@ -7,7 +7,7 @@ Imports Asana tasks into Atelier by rules and, per rule, completes the original 
 Each installation uses its own Asana app. In the [Asana developer console](https://app.asana.com/0/my-apps), create an app and set:
 
 - **Redirect URL:** `urn:ietf:wg:oauth:2.0:oob`. Asana then shows the authorization code on its own page, and you paste it into settings.
-- **Permissions:** `users:read`, `workspaces:read`, `projects:read`, `tasks:read`, `tasks:write`. `tasks:write` is used only to complete a task on writeback. An app with full permissions works too; choose 「完整權限（舊應用程式）」 in settings.
+- **Permissions:** `users:read`, `workspaces:read`, `projects:read`, `tasks:read`, `stories:read`, `tasks:write`. `stories:read` reads the comments that tag you. `tasks:write` is used only to complete a task on writeback. An app with full permissions works too; choose 「完整權限（舊應用程式）」 in settings.
 
 Enter the app's client ID and secret in settings. The secret and every account's tokens are stored encrypted on the host and never sent to the page.
 
@@ -28,6 +28,17 @@ Choose at least one active workflow for the destination project. Its first stage
 Rules are ordered. When a task matches several enabled rules, the top rule owns it for both import and writeback. If a higher rule could not read Asana this round, the task waits for it rather than going to a lower rule. 「預覽符合任務」 shows which tasks a rule would import, which are already linked and which a higher rule owns, without importing anything.
 
 Every five minutes, and on 「立即同步」, each enabled rule imports up to its limit of new tasks, oldest first. A task is imported once: the claim is saved before routing and checked against the Atelier link afterward, so a restart, a lost response or a concurrent run never creates a second task. A rule that cannot run stops alone; the others continue.
+
+## Comments that tag you
+
+With 「處理 tag 我的留言」 on, a rule also brings in what other people write to the account's own user: a comment or a task description that tags them, on any Asana task in the rule's project (or workspace, for the migrated rule), whoever it is assigned to. The first enabled rule that covers the Asana task takes it.
+
+- The Asana task already has an open Atelier task: the comment is added there and its agent is told.
+- That Atelier task is done: a linked follow-up task opens.
+- The Asana parent has an open Atelier task: the comment is added to it.
+- Otherwise a new task opens in the rule's project and workflow. Completing it never completes the Asana task.
+
+Comments you wrote, and comments you already answered on that task, are left out. The first round covers the last three days on open tasks; from then on finished tasks count too. Each comment is delivered once, and a round that fails reads it again. Asana offers the task search this uses only on paid plans.
 
 ## Writeback
 

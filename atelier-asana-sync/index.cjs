@@ -25,7 +25,7 @@ function register(host) {
     if (engine) return engine
     const [{ createEngine }, { daemonClient }] = await Promise.all([import('./engine.mjs'), import('./client.mjs')])
     engine ??= createEngine({
-      dir, secrets, call: daemonClient(process.env),
+      dir, secrets, call: daemonClient(process.env), intake: host.intake ?? null,
       legacyToken: account => host.projects.loadProjectEnvironment(account.atelierProjectId)[account.credentialName]
     })
     return engine
