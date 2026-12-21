@@ -34,7 +34,6 @@ test('idempotent proposals preserve edits, file order, and owner scope', t => {
   assert.equal(item.attachments[0].dataBase64, undefined)
   const next = queue.save({ ...item, body:'New text', attachments:[{...attachment,name:'b.txt'}, ...item.attachments] })
   assert.deepEqual(queue.propose(origin, input), next)
-  assert.throws(() => queue.propose(origin, draft))
   assert.throws(() => queue.save(item))
   assert.throws(() => queue.status({...origin, taskId:'elsewhere'}, next))
   const ref = {id:next.id, fileId:item.attachments[0].id}
@@ -255,4 +254,95 @@ test('a learned link-only task notification cannot change destination, add text 
   const item=queue.claim(origin,attempts.find(x=>x.automatic))
   assert.equal(item.actions[0].taskId,taskId)
   assert.equal(item.body,'')
+})
+
+test('a same-key proposal replaces the waiting one and needs a new approval', async t => {
+  const { queue, attempts, advance } = fixture(t)
+  const first = queue.propose(origin,{...draft,body:'I will fix the footer',attachments:[attachment]})
+  advance(5)
+  const later = {...origin,conversationId:'later'}
+  const next = queue.propose(later,{...draft,body:'Fixed the footer'})
+  assert.deepEqual([next.id,next.revision,next.state,next.body,next.createdAt],[first.id,2,'pending','Fixed the footer',105])
+  // Omitted attachments stay; an empty list removes them.
+  assert.equal(queue.file({id:next.id,fileId:next.attachments[0].id}).dataBase64,attachment.dataBase64)
+  assert.deepEqual(queue.propose(later,{...draft,body:'Fixed the footer'}),next)
+  assert.equal(queue.list().items.length,1)
+  // The click on the version the person saw loses; nothing is sent.
+  assert.throws(() => queue.decide({items:[first],action:'send'}),/重新確認/)
+  await queue.tick()
+  assert.equal(attempts.length,0)
+  const bare = queue.propose(later,{...draft,body:'Fixed the footer',attachments:[]})
+  assert.deepEqual([bare.revision,bare.attachments],[3,[]])
+  queue.decide({items:[bare],action:'send'})
+  await queue.tick()
+  assert.equal(attempts.length,1)
+  assert.equal(attempts[0].body,'Fixed the footer')
+  assert.equal(attempts[0].origin.conversationId,'later')
+})
+
+test('a decided, claimed or finished proposal keeps its words', async t => {
+  const { queue, attempts } = fixture(t)
+  const changed = {...draft,body:'Other'}
+  const refused = state => {
+    const before = queue.status(origin,{id:item.id})
+    assert.equal(before.state,state)
+    assert.throws(() => queue.propose(origin,changed),/已核准或已處理/)
+    assert.deepEqual(queue.status(origin,{id:item.id}),before)
+    assert.deepEqual(queue.propose(origin,draft),before)
+  }
+  const item = queue.propose(origin,draft)
+  const {items:[scheduled]} = queue.decide({items:[item],action:'schedule',sendAt:200})
+  refused('scheduled')
+  queue.decide({items:[scheduled],action:'send'})
+  await queue.tick()
+  refused('sending')
+  const {id,token} = attempts[0]
+  queue.claim(origin,{id,token})
+  refused('sending')
+  queue.report(origin,{id,token,reason:'Moved'})
+  refused('attention')
+  const two = {...origin,taskId:'two'}, three = {...origin,taskId:'three'}
+  queue.dismiss(queue.propose(two,draft))
+  assert.throws(() => queue.propose(two,changed),/已核准或已處理/)
+  queue.decide({items:[{...queue.propose(three,{...direct}),connectionId:'acct'}],action:'send'})
+  await queue.tick()
+  assert.equal(queue.list().items.find(row => row.taskId === 'three').state,'sent')
+  assert.throws(() => queue.propose(three,{...direct,body:'Other'}),/已核准或已處理/)
+})
+
+test('a replacement ends an open revision request, and another task cannot replace', t => {
+  const { queue } = fixture(t)
+  const item = queue.propose(origin,draft)
+  const {token} = queue.feedback({...item,feedback:'Shorter'})
+  const next = queue.propose(origin,{...draft,body:'Done'})
+  assert.equal(next.reason,'')
+  assert.throws(() => queue.revise(origin,{id:item.id,token,body:'Late'}))
+  assert.notEqual(queue.propose({...origin,taskId:'two'},{...draft,body:'Elsewhere'}).id,item.id)
+  assert.equal(queue.status(origin,item).body,'Done')
+})
+
+test('source-bound proposals keep their binding and are never replaced or listed', t => {
+  const { queue } = fixture(t,{intake:{current:()=>true,tracked:()=>true}})
+  const key='slack:T1:U1:C1:100.000001',target='https://example.slack.com/archives/C1/p100000001'
+  const bound={...origin,intakeProposal:{packageId:'atelier-slack-triage',key,target}}
+  const input={...draft,service:'Slack',key,target,body:'Looking'}
+  const item=queue.propose(bound,input)
+  for (const source of [bound,origin]) assert.throws(()=>queue.propose(source,{...input,body:'Done'}),/綁定原訊息/)
+  assert.deepEqual(queue.status(origin,item),item)
+  // An unbound draft cannot gain a binding, or become a private message, by replacement either.
+  const plain=queue.propose(origin,draft)
+  assert.throws(()=>queue.propose(origin,{...draft,service:'Slack',target:'https://example.slack.com/archives/D1/p1000000000000001'}),/綁定原訊息/)
+  assert.deepEqual(queue.pending().map(row=>row.id),[plain.id])
+})
+
+test('pending lists what a run may refresh, per task and without file data', t => {
+  const { queue } = fixture(t)
+  const a = queue.propose(origin,{...draft,context:'Last reply 12',attachments:[attachment]})
+  const b = queue.propose({...origin,taskId:'two',conversationId:null},draft)
+  assert.deepEqual(queue.pending('one'),[{id:a.id,taskId:'one',key:'release',createdAt:100,conversationId:'c',
+    draft:{service:'Notes',recipient:'Pat',title:'Changes',target:'/comments/42',context:'Last reply 12',body:'Ready',mode:'agent',attachments:['note.txt']}}])
+  assert.deepEqual(queue.pending().map(row=>row.id),[a.id,b.id])
+  queue.decide({items:[a],action:'schedule',sendAt:200})
+  queue.dismiss(b)
+  assert.deepEqual(queue.pending(),[])
 })

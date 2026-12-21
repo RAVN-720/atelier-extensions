@@ -15,7 +15,9 @@ node "$ATELIER_TASK_HELPER" extension atelier-outbox.agent.propose '{"key":"case
 node "$ATELIER_TASK_HELPER" extension atelier-outbox.agent.status '{"id":"<returned id>"}'
 ```
 
-Use @file.json instead of inline JSON for attachments. Supply attachments as objects with name, mimeType and dataBase64 (8 files, 3 MiB combined). Keep the same key for repeat calls. Existing proposals, including completed ones, do not send twice. Submitted drafts stay in the package data directory until managed by the operator.
+Use @file.json instead of inline JSON for attachments. Supply attachments as objects with name, mimeType and dataBase64 (8 files, 3 MiB combined). Keep the same key for repeat calls. The same content returns the existing proposal, and nothing sends twice. Different content from the same task replaces a proposal that still waits for approval: its revision goes up, a click on the older version is refused, and leaving out `attachments` keeps the current files (`[]` removes them). Approved, scheduled, claimed, sent, failed and dismissed proposals keep their words. Proposals bound to a host-attested Slack or Slides message change only through your edit or feedback in 訊息匣.
+
+The `slack-outbox` feature also carries `proposals` (`propose`, `status`, `pending(taskId?)`). Atelier shows a task's waiting proposals to each of its runs and wakes the task once when related work finishes. Submitted drafts stay in the package data directory until managed by the operator.
 
 Agent delivery is the default. A due item wakes the originating chat or a follow-up on the originating workflow record, even after normal task completion. The agent claims the authorized bytes once, checks for earlier replies, sends via its authorized tools and reports a verified receipt or reason. Agents need access to the destination. Missing access, changed context or ambiguous receipt requires investigation. The extension cannot intercept unrelated API calls. Chat guidance applies on activation; bind the outbox skill to workflow steps that prepare customer messages.
 

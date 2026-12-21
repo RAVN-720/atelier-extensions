@@ -36,6 +36,27 @@ test('only the human view approves; the original task receives the revised item 
   assert.equal((await call('list')).items[0].state,'sent')
 })
 
+test('the outbox feature hands the host each task’s waiting drafts and nothing after it stops',async t=>{
+  const commands={},clean=[],features={}
+  const origin={task:'Sample',taskId:'task',project:'Example',projectId:'project',conversationId:'chat'}
+  const ctx={
+    id:'atelier-outbox',features:{register:(id,value)=>features[id]=value},timeZone:()=> 'UTC',onDispose:f=>clean.push(f),
+    commands:{ValidationError:Error,register:(k,f)=>commands[k]=f},
+    workspace:{openStore:()=>new (require('node:sqlite').DatabaseSync)(':memory:'),fromOwnView:()=>false,currentTask:()=>origin,verify(){},resume(){}}
+  }
+  require('./index.cjs').activate(ctx)
+  const {proposals,contractVersion,execute}=features['slack-outbox']
+  assert.deepEqual([contractVersion,typeof execute],[1,'function'])
+  assert.ok(commands[proposals.propose]&&commands[proposals.status])
+  const propose=body=>commands[proposals.propose]({key:'sample',title:'Example',body,service:'Portal',target:'case 1',recipient:'Example'})
+  await propose('Will do')
+  await propose('Done')
+  assert.deepEqual(proposals.pending('task').map(row=>[row.key,row.draft.body]),[['sample','Done']])
+  assert.deepEqual(proposals.pending('other'),[])
+  clean.reverse().forEach(f=>f())
+  assert.deepEqual(proposals.pending('task'),[])
+})
+
 test('feedback wakes the same task without intake authority and revises one plan once',async t=>{
   const commands={},clean=[],calls=[]
   let person=false
