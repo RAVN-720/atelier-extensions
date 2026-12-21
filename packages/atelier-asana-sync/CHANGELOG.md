@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.2.0
+
+- Connect an Asana account with a vault item that holds its personal access token, chosen in Atelier's own picker (API 1.29). Rules, writeback and comments work as with OAuth, and no Asana app is needed.
+- Switch a connected account to a vault item. Its rules, imported tasks and read comments stay; a previous OAuth grant is then revoked and removed. Connected accounts keep working without a change.
+- A migrated version 1 rule that still had no assignee gets its account's user when that account is connected again.
+
 ## 2.1.1
 
 - A comment that tags you on an Asana task joins the open Atelier task that already wrote there, instead of opening a second one.

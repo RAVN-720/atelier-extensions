@@ -17,6 +17,8 @@ function register(host) {
   const { ValidationError } = host.errors
   // Hosts before managed views and extension secrets keep the version 1 account running.
   const secrets = host.secrets ?? null
+  // Hosts before the vault picker connect over OAuth only.
+  const credentials = host.credentials ?? null
   const fromOwnView = () => host.caller?.fromOwnView() === true
   let engine
   let timer, writebackTimer
@@ -25,7 +27,7 @@ function register(host) {
     if (engine) return engine
     const [{ createEngine }, { daemonClient }] = await Promise.all([import('./engine.mjs'), import('./client.mjs')])
     engine ??= createEngine({
-      dir, secrets, call: daemonClient(process.env), intake: host.intake ?? null,
+      dir, secrets, credentials, call: daemonClient(process.env), intake: host.intake ?? null,
       legacyToken: account => host.projects.loadProjectEnvironment(account.atelierProjectId)[account.credentialName]
     })
     return engine
@@ -56,6 +58,7 @@ function register(host) {
     [`${id}.saveApp`]: fromView((current, input) => current.saveApp(input)),
     [`${id}.startConnect`]: fromView((current, input) => current.startConnect(input)),
     [`${id}.finishConnect`]: fromView((current, input) => current.finishConnect(input)),
+    [`${id}.connectItem`]: fromView((current, input) => current.connectItem(input)),
     [`${id}.disconnect`]: fromView((current, input) => current.disconnect(input)),
     [`${id}.options`]: fromView((current, input) => current.options(input)),
     [`${id}.preview`]: fromView((current, input) => current.preview(input)),
