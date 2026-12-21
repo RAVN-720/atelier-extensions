@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { afterAll, beforeAll, expect, it } from 'vitest'
+import { afterAll, beforeAll, expect, it, vi } from 'vitest'
 import { mkdtempSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
@@ -9,7 +9,13 @@ import { paceCauseSnapshot } from '@atelier-main/quota-pace-cause'
 const directory = mkdtempSync(join(tmpdir(), 'atelier-quota-pace-cause-')), previous = process.env.ATELIER_DATA
 const HOUR = 3_600_000
 const NOW = Date.UTC(2026, 10, 12, 13)
-beforeAll(() => { process.env.ATELIER_DATA = directory; initDb() })
+beforeAll(() => {
+  process.env.ATELIER_DATA = directory; initDb()
+  getDb().$client.exec(`INSERT INTO tasks (id, title, status, created_at, updated_at) VALUES ('t', 'Task', 'in_progress', 0, 0);
+    INSERT INTO workflows (id, name, created_at, updated_at) VALUES ('w', 'Workflow', 0, 0);
+    INSERT INTO workflow_nodes (id, workflow_id, name, kind, assignee_type, created_at, updated_at) VALUES
+      ('agent', 'w', 'Dev', 'stage', 'codex', 0, 0), ('decision', 'w', 'Decide', 'stage', 'human', 0, 0), ('script', 'w', 'Check', 'stage', 'script', 0, 0)`)
+})
 afterAll(() => { getDb().$client.close(); if (previous === undefined) delete process.env.ATELIER_DATA; else process.env.ATELIER_DATA = previous; rmSync(directory, { recursive: true, force: true }) })
 
 let seq = 0
@@ -17,10 +23,6 @@ const stage = (status: string, createdAt: number, completedAt: number | null, er
   (id, task_id, node_id, status, error_code, created_at, completed_at, user_paused_at) VALUES (?, 't', ?, ?, ?, ?, ?, ?)`).run(`s${++seq}`, node, status, errorCode, createdAt, completedAt, pausedAt)
 
 it('counts only agent stage runs that were executing, not old paused, queued, human or script records', () => {
-  getDb().$client.exec(`INSERT INTO tasks (id, title, status, created_at, updated_at) VALUES ('t', 'Task', 'in_progress', 0, 0);
-    INSERT INTO workflows (id, name, created_at, updated_at) VALUES ('w', 'Workflow', 0, 0);
-    INSERT INTO workflow_nodes (id, workflow_id, name, kind, assignee_type, created_at, updated_at) VALUES
-      ('agent', 'w', 'Dev', 'stage', 'codex', 0, 0), ('decision', 'w', 'Decide', 'stage', 'human', 0, 0), ('script', 'w', 'Check', 'stage', 'script', 0, 0)`)
   // Hundreds of old paused attempts, which keep completed_at empty, and queued records.
   for (let i = 0; i < 300; i++) stage('failed', NOW - 48 * HOUR, null, i % 2 ? 'user_paused' : 'daemon_update_paused', NOW - 47 * HOUR)
   for (let i = 0; i < 20; i++) stage('waiting', NOW - 150 * 60_000, null, 'awaiting_resource')
@@ -46,6 +48,8 @@ it('lists stage runs still open at the alarm with their window tokens and a pend
   const usage = db.prepare(`INSERT INTO token_usage_events (id, source, source_id, ref_id, session_id, status, started_at, ended_at, created_at, updated_at)
     VALUES (?, 'task', 't', ?, ?, ?, ?, ?, 0, 0)`)
   usage.run('u-open', 'open-run', 'thread-open', 'started', NOW - 3 * HOUR, null)
+  db.prepare(`INSERT INTO task_stage_records (id, task_id, node_id, status, created_at, completed_at)
+    VALUES ('ended-run', 't', 'agent', 'completed', ?, ?)`).run(NOW - 3 * HOUR, NOW - HOUR)
   usage.run('u-ended', 'ended-run', 'thread-ended', 'recorded', NOW - 3 * HOUR, NOW - HOUR)
   // Events a pause or a deleted task left open before they were closed at the run's end.
   db.prepare(`INSERT INTO task_stage_records (id, task_id, node_id, status, error_code, created_at, user_paused_at) VALUES ('paused-run', 't', 'agent', 'failed', 'user_paused', ?, ?)`).run(NOW - 30 * HOUR, NOW - 29 * HOUR)
@@ -57,7 +61,46 @@ it('lists stage runs still open at the alarm with their window tokens and a pend
   for (let i = 0; i < 3; i++) request.run(`m-open-${i}`, NOW - HOUR + i, 'thread-open', 'thread-open', 400_000)
   request.run('m-before', NOW - 30 * HOUR, 'thread-open', 'thread-open', 9_000_000)
   request.run('m-ended', NOW - 2 * HOUR, 'thread-ended', 'thread-ended', 50_000)
-  const line = paceCauseSnapshot(db, { key: 'k', providerId: 'codex-secondary', accountKey: 'account-b', since: NOW }, directory)
-    .split('\n').find(text => text.startsWith('Open stage runs'))
-  expect(line).toMatch(/^Open stage runs at alarm: 1; "Task" Dev open since .+, 1\.2M in window, form pending$/)
+  const openLine = () => paceCauseSnapshot(db, { key: 'k', providerId: 'codex-secondary', accountKey: 'account-b', since: NOW }, directory)
+    .split('\n').find(text => text.startsWith('Open stage runs'))!
+  expect(openLine()).toMatch(/^Open stage runs at alarm: 1; "Task" Dev open since .+, 1\.2M in window, form pending$/)
+
+  const record = db.prepare(`INSERT INTO task_stage_records (id, task_id, node_id, status, created_at) VALUES (?, 't', ?, ?, ?)`)
+  // Insert the later start first, then two identical starts in reverse alphabetical order.
+  for (const [id, status, start, end] of [
+    ['later', 'running', NOW, null],
+    ['finished', 'completed', NOW - HOUR, NOW + 60_000],
+    ['equal', 'running', NOW - HOUR, null],
+    ['future', 'running', NOW + 60_000, null],
+    ['queued', 'waiting', NOW - HOUR, null],
+    ['boundary', 'completed', NOW - HOUR, NOW]
+  ] as const) {
+    record.run(id, id, status, start)
+    usage.run('u-' + id, id, id, end ? 'recorded' : 'started', start, end)
+    request.run('m-' + id, NOW, id, id, 50_000)
+  }
+  db.prepare(`INSERT INTO token_usage_events (id, source, source_id, ref_id, session_id, status, started_at, ended_at, created_at, updated_at)
+    VALUES ('chat', 'chat', 't', 'finished', 'chat', 'recorded', ?, ?, 0, 0)`).run(NOW - HOUR, NOW + 1)
+
+  db.exec(`WITH RECURSIVE ids(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM ids WHERE i<3000)
+    INSERT INTO token_usage_events (id, source, source_id, ref_id, status, started_at, ended_at, created_at, updated_at)
+    SELECT 'old-'||i, 'task', 't', 'old-'||i, 'recorded', i, i+1, 0, 0 FROM ids`)
+  const prepare = vi.spyOn(db, 'prepare')
+  const line = openLine()
+  const sql = prepare.mock.calls.find(([query]) => query.includes('AS formPending'))![0]
+  prepare.mockRestore()
+  expect(line.split('; ')).toEqual([
+    'Open stage runs at alarm: 4',
+    expect.stringMatching(/^"Task" Dev open since .+, 1\.2M in window, form pending$/),
+    ...['finished', 'equal', 'later'].map(id => expect.stringMatching(new RegExp(`^"Task" ${id} open since .+, 50k in window$`)))
+  ])
+  for (const analyze of [false, true]) {
+    if (analyze) db.exec('ANALYZE')
+    const plan = db.prepare('EXPLAIN QUERY PLAN ' + sql).all(NOW - 3 * HOUR, NOW, NOW, NOW, NOW) as { detail: string }[]
+    const details = plan.map(row => row.detail).join('\n')
+    expect(details).toContain('SEARCH e USING INTEGER PRIMARY KEY')
+    expect(details).toContain('idx_token_usage_ended')
+    expect(details).not.toContain('idx_token_usage_source')
+    expect(openLine()).toBe(line)
+  }
 })
