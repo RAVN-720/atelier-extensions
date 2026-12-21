@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.1.1
+
+- A comment that tags you on an Asana task joins the open Atelier task that already wrote there, instead of opening a second one.
+
 ## 2.1.0
 
 - Per rule, comments and descriptions that tag you become work, including on tasks assigned to other people. They join the Atelier task that already handles the Asana task, or its open parent task, open a linked follow-up when that task is done, and otherwise open a new task. Off by default.
