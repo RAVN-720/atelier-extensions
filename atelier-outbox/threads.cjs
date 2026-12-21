@@ -38,6 +38,60 @@ function locate(source, target = '') {
   return { key: 'other:' + target, place: '', thread: false }
 }
 
+const slackHost = /^https:\/\/([a-z0-9-]+\.slack\.com)\//
+const slackId = /<([@#])([A-Z][A-Z0-9]+)>/g
+/** The Slack ids a draft shows, for one name lookup: people and channels in its text, and where it lands. */
+function slackRef(d) {
+  const workspace = d.source === 'slack' && slackHost.exec(d.target)?.[1]
+  if (!workspace) return null
+  const ids = [d.body, d.context].flatMap(text => [...String(text ?? '').matchAll(slackId)].map(m => m[2]))
+  const place = slackLink.exec(d.target)?.[2]
+  return { projectId: d.projectId, workspace, ids: [...new Set(place ? [place, ...ids] : ids)] }
+}
+
+const ascii = /[A-Za-z0-9_]/
+/**
+ * Slack text for people: `<@U1>` reads "@miya" and `<#C1>` "#team", and an edit turns back into ids, so a typed
+ * "@miya" is a real mention too.
+ */
+function slackText(names, workspace) {
+  const tokens = new Map(), labels = new Map()
+  for (const [key, name] of Object.entries(names || {})) {
+    const [host, id] = key.split('/')
+    if (host !== workspace || !name) continue
+    const channel = /^[CG]/.test(id), label = (channel ? '#' : '@') + name
+    // Two accounts with one name: only the first may carry it.
+    if (tokens.has(label)) continue
+    tokens.set(label, (channel ? '<#' : '<@') + id + '>'); labels.set(tokens.get(label), label)
+  }
+  const ordered = [...tokens.keys()].sort((a, b) => b.length - a.length)
+  /** Text pieces, with `mention` on each name. A name ends where a longer latin word does not continue it. */
+  function split(text) {
+    const parts = []
+    let plain = ''
+    for (let i = 0; i < text.length;) {
+      const before = text[i - 1], sign = text[i] === '@' || text[i] === '#'
+      const label = sign && !(before && ascii.test(before)) && ordered.find(l => text.startsWith(l, i) &&
+        !(ascii.test(l.at(-1)) && ascii.test(text[i + l.length] || '')))
+      if (!label) { plain += text[i++]; continue }
+      if (plain) parts.push({ text: plain })
+      parts.push({ text: label, mention: true }); plain = ''; i += label.length
+    }
+    if (plain) parts.push({ text: plain })
+    return parts
+  }
+  const raw = text => split(String(text ?? '')).map(p => p.mention ? tokens.get(p.text) : p.text).join('')
+  const read = text => String(text ?? '').replace(slackId, token => labels.get(token) || token)
+  /** The editable form of a message: its text, that text in pieces, and how an edit becomes a message again. */
+  function edit(message) {
+    const text = read(message)
+    if (raw(text) === message) return { text, parts: split(text), save: raw }
+    // Such as a plain "@miya" that mentions nobody: show and edit exactly what is sent.
+    return { text: message, parts: [{ text: message }], save: value => value }
+  }
+  return { read, edit, channel: id => labels.get('<#' + id + '>') }
+}
+
 const coreTitles = {
   'slack.post': '回覆 Slack 討論串', 'github.comment': 'PR 留言', 'github.reply': 'PR 審查留言', 'github.description': 'PR 說明',
   'asana.comment': 'Asana 任務留言', 'asana.description': 'Asana 任務說明', 'asana.complete': 'Asana 任務狀態', 'asana.assign': 'Asana 任務改派'
@@ -129,4 +183,4 @@ function groupRows(rows, grouping) {
   return [...groups].sort(([a], [b]) => position(a) - position(b) || a.localeCompare(b, 'zh-Hant'))
 }
 
-module.exports = { sources, names, sourceOf, locate, fromOutbox, fromCore, groupThreads, threadState, orders, groupRows, states }
+module.exports = { slackRef, slackText, sources, names, sourceOf, locate, fromOutbox, fromCore, groupThreads, threadState, orders, groupRows, states }
