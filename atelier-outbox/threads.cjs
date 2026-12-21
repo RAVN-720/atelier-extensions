@@ -40,7 +40,11 @@ function locate(source, target = '') {
 
 const slackHost = /^https:\/\/([a-z0-9-]+\.slack\.com)\//
 const slackId = /<([@#])([A-Z][A-Z0-9]+)>/g
-/** The Slack ids a draft shows, for one name lookup: people and channels in its text, and where it lands. */
+/** The Slack ids a message or a draft shows, for one name lookup: people and channels in its text, and where it is. */
+function messageRef(m) {
+  const place = slackLink.exec(m.url)?.[2]
+  return { projectId: m.projectId, workspace: m.workspace, ids: [...new Set([m.author, ...(place ? [place] : []), ...[...m.text.matchAll(slackId)].map(x => x[2])])] }
+}
 function slackRef(d) {
   const workspace = d.source === 'slack' && slackHost.exec(d.target)?.[1]
   if (!workspace) return null
@@ -97,7 +101,8 @@ const coreTitles = {
   'asana.comment': 'Asana 任務留言', 'asana.description': 'Asana 任務說明', 'asana.complete': 'Asana 任務狀態', 'asana.assign': 'Asana 任務改派'
 }
 // Core send states fold into this package's tabs.
-const states = ['pending', 'attention', 'scheduled', 'sending', 'sent', 'superseded', 'dismissed']
+// `working` is a conversation whose message a task is still handling, with no draft to decide.
+const states = ['pending', 'attention', 'scheduled', 'sending', 'working', 'sent', 'superseded', 'dismissed']
 
 /** One draft as the view shows it; `ref` is what its queue needs to decide it. */
 function fromOutbox(item) {
@@ -138,23 +143,41 @@ function fromCore(item) {
 }
 
 const rank = state => states.indexOf(state)
-/** The tab a thread belongs to: its most urgent draft. */
+/** The tab a thread belongs to: its most urgent draft, or the task still handling its message. */
 function threadState(thread) {
-  return thread.drafts.reduce((best, d) => rank(d.state) < rank(best) ? d.state : best, 'dismissed')
+  return thread.drafts.reduce((best, d) => rank(d.state) < rank(best) ? d.state : best, thread.messages?.length ? 'working' : 'dismissed')
 }
-const latest = thread => Math.max(0, ...thread.drafts.map(d => Math.max(d.createdAt || 0, d.sentAt || 0)))
+const latest = thread => Math.max(0, ...(thread.messages || []).map(m => m.postedAt), ...thread.drafts.map(d => Math.max(d.createdAt || 0, d.sentAt || 0)))
 const nextSend = thread => Math.min(Infinity, ...thread.drafts.filter(d => d.sendAt && ['scheduled', 'pending'].includes(d.state)).map(d => d.sendAt),
   ...thread.drafts.filter(d => d.state === 'pending' && d.proposedAt).map(d => d.proposedAt))
 
-/** Drafts grouped by the conversation they answer, newest draft first inside each thread's header fields. */
-function groupThreads(drafts) {
+const taskOrder = ['replying', 'person', 'working', 'queued', 'paused', 'idle']
+/** The tasks handling a thread's messages, once each and the most active first. */
+function threadTasks(messages) {
+  return [...new Map(messages.flatMap(m => m.tasks).map(t => [t.id, t])).values()].sort((a, b) => taskOrder.indexOf(a.state) - taskOrder.indexOf(b.state))
+}
+/** One thread per conversation: its drafts, and the messages in it that tasks in progress are handling. */
+function groupThreads(drafts, messages = []) {
   const map = new Map()
   for (const d of drafts) {
     const key = d.projectId + '\u0000' + d.thread
     if (!map.has(key)) map.set(key, { id: key, drafts: [] })
     map.get(key).drafts.push(d)
   }
+  for (const m of messages) {
+    const key = m.projectId + '\u0000' + locate('slack', m.url).key
+    if (!map.has(key)) map.set(key, { id: key, drafts: [] })
+    const t = map.get(key)
+    t.messages = [...t.messages || [], m]
+  }
   return [...map.values()].map(t => {
+    t.messages = (t.messages || []).sort((a, b) => a.postedAt - b.postedAt)
+    t.tasks = threadTasks(t.messages)
+    if (!t.drafts.length) {
+      const last = t.messages[t.messages.length - 1]
+      return { ...t, source: 'slack', service: names.slack, project: last.project, projectId: last.projectId, task: t.tasks[0].title, taskId: t.tasks[0].id,
+        title: last.author, place: last.place || locate('slack', last.url).place, target: last.url, state: 'working', latest: latest(t), nextSend: Infinity, pending: 0 }
+    }
     t.drafts.sort((a, b) => a.createdAt - b.createdAt)
     // This package's drafts carry a written title; core drafts only name their action.
     const open = [...t.drafts].reverse().filter(d => d.state === 'pending')
@@ -183,4 +206,4 @@ function groupRows(rows, grouping) {
   return [...groups].sort(([a], [b]) => position(a) - position(b) || a.localeCompare(b, 'zh-Hant'))
 }
 
-module.exports = { slackRef, slackText, sources, names, sourceOf, locate, fromOutbox, fromCore, groupThreads, threadState, orders, groupRows, states }
+module.exports = { slackRef, messageRef, slackText, sources, names, sourceOf, locate, fromOutbox, fromCore, groupThreads, threadState, orders, groupRows, states }
