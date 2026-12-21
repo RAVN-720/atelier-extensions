@@ -24,7 +24,8 @@ procedure grant, `projectTimeline.read`. Its input is
 `{ deleted?: string[], completed?: boolean }`. It returns the projects, the live
 tasks and their workspace items, each project's count of work waiting on the
 user, and, when `completed` is set, the finished history. Deleted ids are left
-out of every list.
+out of every list. Hosts with sub-projects also return `subProjects` and each
+task's `subProjectId`; without them the view groups nothing.
 
 The host owns navigation, the open task panel, the owner agent chat, the
 clipboard and task deletion. It passes string params:
@@ -51,6 +52,20 @@ The view emits:
 | `side` | The side slot `{ panel, task, mode, left, top, width, height, raised }`, where the host draws its panel; `raised` asks the host to hide it while a view menu is open |
 | `escape` | None; nothing in the view was left to close |
 
-Layout (column and panel widths, density, the open panel, hidden projects) is
-extension-scoped device state, at most 100 hidden ids. The host imports the
+Layout (column and panel widths, density, the open panel, hidden projects, and
+whether grouping by sub-project is off) is extension-scoped device state, at most 100 hidden ids. The host imports the
 pre-extension local value `atelier.projects.layout.v1` on first access.
+
+## Sub-project groups
+
+A project with sub-projects shows one row per group in tree order (未分組
+last; a project none of whose shown tasks sits on a node draws as before). The
+column row folds the group and controls its list of rows, which the group's
+name labels; with the column collapsed each open group's line carries its name.
+A folded group is one bar split by status with `名稱 · N 項 · 完成 M`. Each
+group's finished tasks (a done parent counts only when nothing under it is
+open) sit behind one `✓ 已完成 N` chip, counted in last-level tasks like the
+header, unless a search, 隱藏已完成, 需處理 or any status filter is on. Below
+40% zoom every group shows as its bar; zooming back restores the user's folds.
+A search opens the groups holding its hits, and a sub-project's name or prefix
+finds that group's tasks. The tree rules are ported from Atelier's `src/shared/sub-projects.ts`.
