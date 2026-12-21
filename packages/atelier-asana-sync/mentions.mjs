@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { gid, matchesRule } from './rules.mjs'
-import { SOURCE, RuleStopped, eligibleWorkflows, linkMatches, routeOwned, scopeFields, shorten, taskUrl } from './import.mjs'
+import { SOURCE, RuleStopped, eligibleWorkflows, linkMatches, routeOwned, scopeFields, shorten, taskUrl, unavailable } from './import.mjs'
 
 const day = 86_400_000
 /** The first round after the switch goes on also picks up what is still waiting from the last days. */
@@ -108,10 +108,19 @@ export async function importMentions({ rules, accounts, clientFor, call, intake,
     const hold = waiting => { waitingSince = Math.min(waitingSince, waiting[0].at) }
     try {
       const found = []
+      let read = 0, refusal
       for (const task of await changedTasks(asana, scoped[0].workspaceGid, account.userGid, after)) {
-        const waiting = (await waitingMentions(asana, task, account.userGid, task.completed ? Math.max(after, from) : after)).filter(row => !done[row.id])
-        if (waiting.length) found.push({ task, waiting })
+        try {
+          const waiting = (await waitingMentions(asana, task, account.userGid, task.completed ? Math.max(after, from) : after)).filter(row => !done[row.id])
+          read++
+          if (waiting.length) found.push({ task, waiting })
+        } catch (error) {
+          if (!unavailable(error)) throw error
+          refusal = error
+        }
       }
+      // One task taken out of sight is skipped; comments refused everywhere is a missing permission.
+      if (refusal && !read) throw refusal
       const gids = [...new Set(found.flatMap(({ task }) => [task.gid, task.parent?.gid]).filter(gid))]
       const links = new Map(gids.length ? (await call('external.links', { source: SOURCE, externalIds: gids })).map(link => [link.externalId, link]) : [])
       const workflows = new Map(), stopped = new Set()

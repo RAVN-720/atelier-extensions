@@ -163,6 +163,16 @@ test('Asana refusing the search is named, and the import keeps running', async t
   assert.deepEqual([rule.imported, rule.mentionFailure, rule.mentionStatus], [1, 'mentions', 402])
 })
 
+test('one task out of sight is skipped; comments refused everywhere are named', async t => {
+  const e = await env(t)
+  for (const gid of ['20', '21']) { e.add(gid); e.asana.comment(gid, USERS.mina, `${alex} a`, at(-60)) }
+  e.asana.fail = (method, path) => path.endsWith('/stories') ? 403 : undefined
+  assert.equal((await e.run()).rule.mentionFailure, 'mentions')
+  e.asana.fail = (method, path) => path === '/tasks/20/stories' ? 404 : undefined
+  const { result } = await e.run()
+  assert.deepEqual([result.ok, [...e.atelier.links.keys()]], [true, ['21']])
+})
+
 test('only a rule with the switch on reads comments, and only its project is granted', async t => {
   const e = await env(t, { mentions: false })
   e.add('20')
