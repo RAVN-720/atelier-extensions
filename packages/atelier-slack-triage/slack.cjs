@@ -15,7 +15,7 @@ const errors = new Set(['not_authed','invalid_auth','token_revoked','token_expir
 const safe = e => e instanceof SlackError ? e : new SlackError('sync_failed')
 
 async function api(request, token, method, fields, signal, scopes = []) {
-  if (!['auth.test','conversations.list','search.messages','conversations.history','conversations.replies','apps.connections.open'].includes(method))
+  if (!['auth.test','conversations.list','search.messages','conversations.history','conversations.replies','usergroups.list','apps.connections.open'].includes(method))
     throw new SlackError('invalid_method')
   if (typeof token !== 'string' || !/^[!-~]{1,8192}$/.test(token)) throw new SlackError('invalid_auth')
   try {
