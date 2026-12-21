@@ -10,9 +10,8 @@ section {
   min-width: 0;
 }
 main {
-  max-width: 620px;
-  margin: auto;
-  padding: 20px;
+  max-width: 760px;
+  padding: 4px 0 20px;
   overflow-wrap: anywhere;
 }
 section {
@@ -30,6 +29,13 @@ section > :is(header, footer, div) {
 section > header,
 [data-part='credential'] {
   justify-content: space-between;
+}
+[data-part='credential'] > span {
+  display: grid;
+  gap: 4px;
+}
+[data-part='credential'] strong {
+  color: var(--ink);
 }
 main > button {
   justify-self: start;

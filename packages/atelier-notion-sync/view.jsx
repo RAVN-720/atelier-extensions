@@ -30,8 +30,10 @@ function Connection({ data, projects, disabled, run, onError }) {
       {status?.error && <p role="alert">{status.error}</p>}
       {status?.failures > 0 && <p role="alert">{status.failures} 頁讀取失敗，會自動重試。</p>}
       <div data-part="credential">
-        <span>保管庫項目</span>
-        <strong>{credentialLabel(credential) || '已刪除'}</strong>
+        <span>
+          保管庫項目
+          <strong>{credentialLabel(credential) || '已刪除'}</strong>
+        </span>
         <CredentialButton
           title={pickTitle}
           disabled={disabled}
@@ -116,9 +118,14 @@ function App() {
     }
   }
   useEffect(() => {
-    load()
-    const timer = setInterval(load, 15000)
-    return () => clearInterval(timer)
+    // Calls are refused until the host marks the view active, so the first read waits for that.
+    let active = false
+    const stop = globalThis.atelierView.onState((state) => {
+      if (state.active && !active) load()
+      active = state.active
+    })
+    const timer = setInterval(() => active && load(), 15000)
+    return () => (stop(), clearInterval(timer))
   }, [])
   async function run(op, input) {
     setPending(true)
@@ -135,7 +142,6 @@ function App() {
   if (!data) return error ? <p role="alert">{error}</p> : <LoadingSkeleton label="Notion 同步" />
   return (
     <main data-part="notion-settings">
-      <h2>Notion 同步</h2>
       {error && <p role="alert">{error}</p>}
       {data.connections.map((c) => (
         <Connection
