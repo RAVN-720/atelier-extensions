@@ -2,6 +2,7 @@
 const { createQueue } = require('./queue.cjs')
 const { createSlackDM, isDM } = require('./slack-dm.cjs')
 const { createDirect } = require('./direct.cjs')
+const { fromOutbox, fromCore, slackRef } = require('./threads.cjs')
 
 // This message carries only an opaque receipt, never the target, text, attachment bytes or credentials.
 function handoff({id, token, automatic, actions}) {
@@ -75,7 +76,12 @@ function activateWorkspace(context, providers) {
   }
   // Core task-outbox drafts share the page (API 1.25); an older host has none to show.
   const core = ws.taskOutbox
-  view('list', () => ({...queue.list(),core:core ? core.list() : [],timeZone:context.timeZone()}))
+  view('list', () => {
+    const queued = queue.list(), drafts = core ? core.list() : []
+    // Slack names come from the host (API 1.26); without them the page shows the ids.
+    const people = core?.names ? core.names([...queued.items.map(fromOutbox),...drafts.map(fromCore)].map(slackRef).filter(ref => ref?.ids.length)) : {names:{},pending:false}
+    return {...queued,core:drafts,names:people.names,namesPending:people.pending,timeZone:context.timeZone()}
+  })
   view('taskDecide', input => {
     if (!core) throw new Error('請更新 Atelier 後再處理任務草稿。')
     return core.decide(input)

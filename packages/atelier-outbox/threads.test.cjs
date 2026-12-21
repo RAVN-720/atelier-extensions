@@ -1,6 +1,6 @@
 const {test}=require('node:test')
 const assert=require('node:assert/strict')
-const {locate,fromOutbox,fromCore,groupThreads,groupRows,orders}=require('./threads.cjs')
+const {locate,fromOutbox,fromCore,groupThreads,groupRows,orders,slackRef,slackText}=require('./threads.cjs')
 
 test('replies to the same conversation share one thread key',()=>{
   const parent='https://sample-team.slack.com/archives/C0SAMPLE1/p1766200000000100'
@@ -45,4 +45,30 @@ test('group headers keep a stable order and orderings sort threads',()=>{
   assert.deepEqual([...rows].sort(orders.activity).map(r=>r.latest),[3,2,1])
   assert.deepEqual([...rows].sort(orders.send).map(r=>r.nextSend),[10,20,Infinity])
   assert.deepEqual([...rows].sort(orders.waiting).map(r=>r.latest),[1,2,3])
+})
+
+test('Slack text reads with names and always turns back into the same message',()=>{
+  const host='sample-team.slack.com'
+  const names={[host+'/U0SAMPLE1']:'miya',[host+'/U0SAMPLE2']:'miya.lin',[host+'/U0SAMPLE3']:'安娜',[host+'/U0SAMPLE4']:'miya',[host+'/C0SAMPLE1']:'team-eng','other.slack.com/U0SAMPLE5':'bo'}
+  const slack=slackText(names,host)
+  const same=text=>{const e=slack.edit(text);assert.equal(e.save(e.text),text);assert.equal(e.parts.map(p=>p.text).join(''),e.text);return e.text}
+  assert.equal(same('Hi <@U0SAMPLE1>, <@U0SAMPLE2>請看 <#C0SAMPLE1>'),'Hi @miya, @miya.lin請看 #team-eng')
+  assert.equal(same('<@U0SAMPLE3>你好 <@U0SAMPLE1>請付款'),'@安娜你好 @miya請付款')
+  // Unknown people, another workspace and a second account with the same name keep their id.
+  assert.equal(same('<@U0NOBODY1> <@U0SAMPLE5> <@U0SAMPLE4>'),'<@U0NOBODY1> <@U0SAMPLE5> <@U0SAMPLE4>')
+  // Text that names would change stays exactly as it is sent, and is not marked as a mention.
+  for(const text of ['write @miya plainly','a<@U0SAMPLE1>','<@U0SAMPLE1>ko']){
+    assert.equal(same(text),text)
+    assert.ok(!slack.edit(text).parts.some(p=>p.mention))
+  }
+  const {save,parts}=slack.edit('Hi <@U0SAMPLE1>!')
+  assert.deepEqual(parts,[{text:'Hi '},{text:'@miya',mention:true},{text:'!'}])
+  assert.equal(save('ask @miya. mail a@miya, @miyako'),'ask <@U0SAMPLE1>. mail a@miya, @miyako')
+  assert.equal(slack.channel('C0SAMPLE1'),'#team-eng')
+})
+
+test('a draft asks for the people and the channel it shows',()=>{
+  const d={source:'slack',projectId:'p',target:'https://sample-team.slack.com/archives/C0SAMPLE1/p1766200000000100',body:'<@U0SAMPLE1> <@U0SAMPLE1>',context:'from <@U0SAMPLE2>'}
+  assert.deepEqual(slackRef(d),{projectId:'p',workspace:'sample-team.slack.com',ids:['C0SAMPLE1','U0SAMPLE1','U0SAMPLE2']})
+  assert.equal(slackRef({...d,source:'github',target:'https://github.com/a/b/pull/1'}),null)
 })

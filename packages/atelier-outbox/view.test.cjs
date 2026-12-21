@@ -262,3 +262,31 @@ test('review a bound plan, remove a follow-up and confirm only what remains', as
   assert.match(dialog.textContent,/Keep example/)
   assert.doesNotMatch(dialog.textContent,/Remove example/)
 })
+
+test('Slack mentions and the channel show names; an edit still sends ids; a passed proposal sends at once',async t=>{
+  const core=[{id:'c1',revision:'r',taskId:'t',task:'Plan',projectId:'p',project:'P',action:'slack.post',target:thread,
+    body:'Hi <@U0SAMPLE1>, please check',proposedAt:Date.now()-60000,sendAt:null,state:'pending',createdAt:Date.now()-120000,sentAt:null,url:null,reason:null,reschedulable:false}]
+  const decided=[]
+  let reads=0
+  const {$,button,type}=mount(t,{
+    async call(path,input){
+      if(path==='atelier-outbox.list'){
+        const ready=reads++>0
+        return {items:[],core:structuredClone(core),names:ready?{'sample-team.slack.com/U0SAMPLE1':'miya','sample-team.slack.com/C0SAMPLE1':'team-eng'}:{},namesPending:!ready}
+      }
+      if(path==='atelier-outbox.taskDecide'){decided.push(JSON.parse(JSON.stringify(input)));return null}
+      assert.fail('Unexpected procedure '+path)
+    }
+  })
+  const box=await waitFor(()=>$('.thread textarea.body'))
+  assert.equal(box.value,'Hi <@U0SAMPLE1>, please check')
+  await waitFor(()=>box.value==='Hi @miya, please check')
+  assert.equal($('.mentions .mention').textContent,'@miya')
+  assert.match($('.thread-row').textContent,/#team-eng.*Hi @miya/)
+  assert.match($('.draft-head').textContent,/建議時間 .* 已過/)
+  type(box,'Hi @miya, please pay')
+  await waitFor(()=>box.value==='Hi @miya, please pay')
+  button('核准並送出').click()
+  await waitFor(()=>decided.length)
+  assert.deepEqual(decided[0],{id:'c1',revision:'r',action:'approve',sendAt:null,body:'Hi <@U0SAMPLE1>, please pay'})
+})
