@@ -92,6 +92,26 @@ test('task drafts share the page only through the host member and only from the 
   await assert.rejects(call('taskDecide',{id:'c1',revision:'r1',action:'dismiss'}),/請更新 Atelier/)
 })
 
+test('messages tasks are handling come from the host with their names and never count as waiting',async t=>{
+  const commands={},clean=[],asked=[]
+  let person=true
+  const message={id:'m',projectId:'project',project:'Example',workspace:'sample-team.slack.com',author:'U0SAMPLE1',text:'See <#C0SAMPLE2>',postedAt:1,
+    url:'https://sample-team.slack.com/archives/C0SAMPLE1/p1766200000000100',tasks:[{id:'task',title:'Sample',state:'working',step:'Dev',detail:null}]}
+  t.after(()=>clean.reverse().forEach(f=>f()))
+  require('./index.cjs').activate({
+    id:'atelier-outbox',features:{register(){}},timeZone:()=> 'UTC',onDispose:f=>clean.push(f),
+    commands:{ValidationError:Error,register:(k,f)=>commands[k]=f},
+    workspace:{openStore:()=>new (require('node:sqlite').DatabaseSync)(':memory:'),fromOwnView:()=>person,currentTask:()=>({}),verify(){},resume:async()=>{},
+      taskOutbox:{list:()=>[],messages:()=>({items:[message],pending:true}),names(refs){asked.push(refs);return {names:{},pending:false}}}}
+  })
+  const result=await commands['atelier-outbox.list']()
+  assert.deepEqual([result.messages,result.namesPending],[[message],true])
+  assert.deepEqual(asked,[[{projectId:'project',workspace:'sample-team.slack.com',ids:['U0SAMPLE1','C0SAMPLE1','C0SAMPLE2']}]])
+  assert.equal(await commands['atelier-outbox.count'](),0)
+  person=false
+  await assert.rejects(commands['atelier-outbox.count']())
+})
+
 test('the page asks the host for the Slack names its drafts show',async t=>{
   const commands={},clean=[],asked=[]
   const draft={id:'c1',revision:'r1',taskId:'task',task:'Sample',projectId:'project',project:'Example',action:'slack.post',
@@ -108,4 +128,6 @@ test('the page asks the host for the Slack names its drafts show',async t=>{
   const result=await commands['atelier-outbox.list']()
   assert.deepEqual(asked,[[{projectId:'project',workspace:'sample-team.slack.com',ids:['C0SAMPLE1','U0SAMPLE1']}]])
   assert.deepEqual([result.names,result.namesPending],[names,true])
+  // Two conversations wait: the badge counts them as the tab does.
+  assert.equal(await commands['atelier-outbox.count'](),2)
 })

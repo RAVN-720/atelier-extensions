@@ -72,3 +72,25 @@ test('a draft asks for the people and the channel it shows',()=>{
   assert.deepEqual(slackRef(d),{projectId:'p',workspace:'sample-team.slack.com',ids:['C0SAMPLE1','U0SAMPLE1','U0SAMPLE2']})
   assert.equal(slackRef({...d,source:'github',target:'https://github.com/a/b/pull/1'}),null)
 })
+
+const message=(id,tasks,extra={})=>({id,projectId:'p',project:'Shop',workspace:'acme.slack.com',author:'U0000000002',text:'Can <@U0000000001> check?',postedAt:Number(id)*1000,
+  url:'https://acme.slack.com/archives/C0000000001/p'+id+'000100?thread_ts=1766200000.000100&cid=C0000000001',tasks,...extra})
+const doing=(id,state)=>({id,title:'Task '+id,state,step:'Development',detail:null})
+
+test('a message a task is handling is one conversation, and drafts to decide come first',()=>{
+  const {groupThreads,messageRef}=require('./threads.cjs')
+  const messages=[message('1766200300',[doing('a','queued'),doing('b','replying')]),message('1766200200',[doing('a','queued')])]
+  const [only,...rest]=groupThreads([],messages)
+  assert.equal(rest.length,0)
+  assert.equal(only.state,'working')
+  assert.deepEqual(only.messages.map(m=>m.id),['1766200200','1766200300'])
+  assert.deepEqual(only.tasks.map(t=>t.id),['b','a'])
+  assert.deepEqual([only.project,only.latest,only.pending],['Shop',1766200300000,0])
+  assert.deepEqual(messageRef(messages[0]).ids,['U0000000002','C0000000001','U0000000001'])
+  const draft=state=>({key:'c:1',id:'1',origin:'core',projectId:'p',project:'Shop',source:'slack',thread:'slack:acme:C0000000001:1766200000.000100',state,createdAt:1,sentAt:null})
+  const states=state=>groupThreads([draft(state)],messages).map(t=>[t.state,t.tasks.length])
+  assert.deepEqual(states('pending'),[['pending',2]])
+  assert.deepEqual(states('scheduled'),[['scheduled',2]])
+  assert.deepEqual(states('sent'),[['working',2]])
+  assert.deepEqual(groupThreads([draft('sent')]).map(t=>t.state),['sent'])
+})
