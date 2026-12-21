@@ -232,9 +232,15 @@ function createCauseSnapshot(host) {
       (SELECT COALESCE(SUM(${headline("m.")}), 0) FROM model_requests m WHERE m.root_session_id = e.session_id AND m.at > ? AND m.at <= ?) AS tokens,
       EXISTS(SELECT 1 FROM task_node_visits v JOIN agent_interactions q ON q.scope_kind = 'workflow-stage' AND q.scope_id = r.task_id
         AND q.scope_version = v.node_id || ':' || v.arrived_at AND q.status = 'pending' WHERE v.id = r.visit_id) AS formPending
-    FROM token_usage_events e JOIN task_stage_records r ON r.id = e.ref_id LEFT JOIN tasks t ON t.id = e.source_id
+    FROM token_usage_events e NOT INDEXED JOIN task_stage_records r ON r.id = e.ref_id LEFT JOIN tasks t ON t.id = e.source_id
     LEFT JOIN workflow_nodes n ON n.id = r.node_id
-    WHERE e.source = 'task' AND e.started_at <= ? AND (e.ended_at > ? OR (e.ended_at IS NULL AND r.status = 'running')) ORDER BY tokens DESC`).all(from, to, to, to);
+    WHERE e.rowid IN (
+      SELECT rowid FROM token_usage_events WHERE ended_at > ?
+      UNION ALL
+      SELECT rowid FROM token_usage_events WHERE source = 'task' AND ended_at IS NULL)
+      AND e.source = 'task' AND e.started_at <= ?
+      AND (e.ended_at > ? OR (e.ended_at IS NULL AND r.status = 'running'))
+    ORDER BY tokens DESC, e.started_at, e.rowid`).all(from, to, to, to, to);
     return `Open stage runs at alarm: ${runs.length}${runs.map((run) => `; "${run.title ?? ""}" ${run.node ?? "-"} open since ${clock(run.startedAt)}, ${tokens(run.tokens)} in window${run.formPending ? ", form pending" : ""}`).join("")}`;
   }
   function paceCauseSnapshot(alarm) {
