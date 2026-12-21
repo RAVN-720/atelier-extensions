@@ -1,5 +1,6 @@
 import { Pressable, Input } from '../../../view-ui/Controls'
 import { List, ListItem } from '../../../view-ui/Layout'
+import { CredentialButton, credentialLabel } from '../../../view-ui/CredentialButton'
 import { Dialog } from '../../../view-ui/Overlay'
 import { SelectField } from '../../../view-ui/SelectField'
 import { useState } from 'react'
@@ -16,13 +17,16 @@ function accountStatus(account: Account): string {
 }
 
 /**
- * Connecting is three steps on this page: the admin's Asana app, Asana's
- * consent page in the browser, then the code Asana shows pasted back here.
+ * An account connects through a vault item with its personal access token, or
+ * over OAuth in three steps: the admin's Asana app, Asana's consent page in the
+ * browser, then the code Asana shows pasted back here.
  */
 export function ConnectionPanel({ sync, onClose }: { sync: AsanaSync; onClose: () => void }) {
   const data = sync.data!
   const { app, accounts } = data
-  const [editingApp, setEditingApp] = useState(!app)
+  const vault = Boolean(data.supported.vault)
+  const [editingApp, setEditingApp] = useState(!app && !vault)
+  const [pickError, setPickError] = useState<string | null>(null)
   const [clientId, setClientId] = useState(app?.clientId ?? '')
   const [clientSecret, setClientSecret] = useState('')
   const [scopeMode, setScopeMode] = useState<'scoped' | 'full'>(app?.scopeMode ?? 'scoped')
@@ -48,6 +52,12 @@ export function ConnectionPanel({ sync, onClose }: { sync: AsanaSync; onClose: (
     if (busy) return
     if (await sync.write('finishConnect', { code })) { setConnecting(null); setCode('') }
   }
+  const pickItem = (label: string, accountId?: string, className = 'as-btn') => <CredentialButton title="選擇 Asana 個人存取權杖" className={className}
+    disabled={lock} aria-disabled={busy || undefined} onError={setPickError}
+    onPick={async (item: { id: string }) => {
+      setPickError(null)
+      if (await sync.write('connectItem', { credential: item.id, ...(accountId ? { accountId } : {}) })) setConnecting(null)
+    }}>{label}</CredentialButton>
   const disconnect = async (accountId: string) => {
     if (busy) return
     if (await sync.write('disconnect', { accountId })) setConfirmDisconnect(null)
@@ -60,15 +70,17 @@ export function ConnectionPanel({ sync, onClose }: { sync: AsanaSync; onClose: (
 
   return <section className="connection" aria-labelledby="as-connection">
     <div className="as-split"><h2 id="as-connection">Asana 連線</h2><Pressable type="button" className="as-link" onClick={onClose}>關閉</Pressable></div>
+    {pickError && <p className="as-error" role="alert">{pickError}</p>}
     {accounts.length > 0 && <List className="accounts">
       {accounts.map(account => <ListItem key={account.id}>
         <div className="as-split">
           <span className="account-text">
             <strong>{accountLabel(account)}</strong>
-            <small>{[account.email, accountStatus(account)].filter(Boolean).join(' · ')}</small>
+            <small>{[account.email, credentialLabel(account.credential), accountStatus(account)].filter(Boolean).join(' · ')}</small>
           </span>
           <span className="account-actions">
-            <Pressable type="button" className="as-btn" disabled={lock || !app} aria-disabled={busy || undefined} onClick={() => void connect(account.id)}>重新連結</Pressable>
+            {vault && pickItem(account.kind !== 'vault' ? '改用保管庫項目' : account.connected ? '更換保管庫項目' : '選擇保管庫項目', account.id)}
+            {(account.kind !== 'vault' || !account.connected) && (app || !vault) && <Pressable type="button" className="as-btn" disabled={lock || !app} aria-disabled={busy || undefined} onClick={() => void connect(account.id)}>重新連結</Pressable>}
             {account.connected && <Pressable type="button" className="as-btn" disabled={lock} aria-disabled={busy || undefined} onClick={() => setConfirmDisconnect(account.id)}>中斷連結</Pressable>}
           </span>
         </div>
@@ -93,11 +105,12 @@ export function ConnectionPanel({ sync, onClose }: { sync: AsanaSync; onClose: (
         <Pressable type="button" className="as-btn" onClick={() => setConnecting(null)}>取消</Pressable>
         <Pressable type="button" className="as-btn primary" disabled={lock || !code.trim()} aria-disabled={busy || undefined} onClick={() => void finish()}>完成連結</Pressable>
       </div>
-    </div> : app && !editingApp && <div className="actions">
-      <Pressable type="button" className="as-btn" onClick={() => setEditingApp(true)}>變更應用程式設定</Pressable>
-      <Pressable type="button" className="as-btn primary" disabled={lock} aria-disabled={busy || undefined} onClick={() => void connect(null)}>
-        {accounts.length ? '新增 Asana 帳號' : '連結 Asana'}
-      </Pressable>
+    </div> : !editingApp && <div className="actions">
+      <Pressable type="button" className="as-btn" onClick={() => setEditingApp(true)}>{app ? '變更應用程式設定' : '設定 Asana 應用程式'}</Pressable>
+      {app && <Pressable type="button" className={vault ? 'as-btn' : 'as-btn primary'} disabled={lock} aria-disabled={busy || undefined} onClick={() => void connect(null)}>
+        {vault ? '用 Asana 登入連結' : accounts.length ? '新增 Asana 帳號' : '連結 Asana'}
+      </Pressable>}
+      {vault && pickItem('用保管庫項目連結', undefined, 'as-btn primary')}
     </div>}
 
     {editingApp && !connecting && <form className="app-form" onSubmit={event => { event.preventDefault(); void saveApp() }}>
@@ -114,7 +127,7 @@ export function ConnectionPanel({ sync, onClose }: { sync: AsanaSync; onClose: (
           options={[{ value: 'scoped', label: '指定權限（新應用程式）' }, { value: 'full', label: '完整權限（舊應用程式）' }]}/>
       </div>
       <div className="actions">
-        {app && <Pressable type="button" className="as-btn" onClick={() => { setEditingApp(false); setClientId(app.clientId); setClientSecret(''); setScopeMode(app.scopeMode) }}>取消</Pressable>}
+        {(app || vault) && <Pressable type="button" className="as-btn" onClick={() => { setEditingApp(false); setClientId(app?.clientId ?? ''); setClientSecret(''); setScopeMode(app?.scopeMode ?? 'scoped') }}>取消</Pressable>}
         <Pressable type="submit" className="as-btn primary" disabled={lock || !clientId.trim()} aria-disabled={busy || undefined}>儲存應用程式設定</Pressable>
       </div>
     </form>}

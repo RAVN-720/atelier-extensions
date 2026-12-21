@@ -22,23 +22,26 @@ const writebackCounts = () => ({ checked: 0, completed: 0, alreadyComplete: 0, o
 function failureOf(error) {
   if (error instanceof RuleStopped) return { failure: error.failure, ...(error.status ? { httpStatus: error.status } : {}) }
   if (error?.account) return { failure: 'account' }
+  if (error?.code === 'credential_vault_unavailable') return { failure: 'vault' }
   if (Number.isInteger(error?.status) && /^Asana/.test(error.message)) return { failure: 'asana', httpStatus: error.status }
   return { failure: 'atelier' }
 }
 
 const accountError = () => Object.assign(new Error('Asana account needs reconnecting'), { account: true })
 
-const publicAccount = account => ({ id: account.id, kind: account.kind, name: account.name, email: account.email,
-  workspaces: account.workspaces, connected: account.connected, needsReconnect: account.needsReconnect })
+const userFields = 'gid,name,email,workspaces.gid,workspaces.name'
+const text = value => typeof value === 'string' ? value : null
+const workspacesOf = user => (user?.workspaces ?? []).filter(row => gid(row?.gid)).map(row => ({ gid: row.gid, name: text(row.name) }))
 
 /**
  * One installation's Asana sync: connected accounts, rules in priority order,
  * the import and writeback runs, and what the settings page reads and saves.
- * `secrets` is the host's encrypted store; `legacyToken(account)` reads the
- * version 1 token from the project vault. `intake` is the host's grant-checked
+ * `secrets` is the host's encrypted store; `credentials` reads the vault items
+ * the person picked, absent on hosts without a picker; `legacyToken(account)`
+ * reads the version 1 token from the project vault. `intake` is the host's grant-checked
  * way to add to existing work, absent on hosts without it.
  */
-export function createEngine({ dir, secrets, legacyToken, call, intake = null, network = fetch, now = Date.now }) {
+export function createEngine({ dir, secrets, credentials = null, legacyToken, call, intake = null, network = fetch, now = Date.now }) {
   const store = createStore(dir)
   const refreshing = new Map()
 
@@ -52,14 +55,39 @@ export function createEngine({ dir, secrets, legacyToken, call, intake = null, n
     })
   }
 
-  async function markReconnect(accountId) {
+  /** A refusal counts only while the account still signs in the way that was refused. */
+  async function markReconnect({ id, kind }) {
     await store.update(state => {
-      const account = state.accounts.find(row => row.id === accountId)
+      const account = state.accounts.find(row => row.id === id && row.kind === kind)
       if (account) account.needsReconnect = true
     })
   }
 
+  /** The Asana user behind a token. */
+  const userOf = token => asanaClient(token, network).get('/users/me', { opt_fields: userFields })
+
+  /** A vault item's token, once it proves to be the connected person's: the value can be replaced at any time. */
+  async function vaultToken(account) {
+    try {
+      if (!credentials) throw accountError()
+      const token = (await credentials.read(account.credential)).trim()
+      if (!token || (await userOf(token))?.gid !== account.userGid) throw accountError()
+      return token
+    } catch (error) {
+      if (error?.status === 401 || ['credential_not_granted', 'credential_not_found'].includes(error?.code)) throw accountError()
+      throw error
+    }
+  }
+
   function tokenProvider(account) {
+    if (account.kind === 'vault') {
+      // One read per client; a refused request reads the item again.
+      let token = null
+      return options => {
+        if (!token || options?.refresh) token = vaultToken(account)
+        return token
+      }
+    }
     if (account.kind === 'legacy') return () => {
       const token = legacyToken(account)
       if (typeof token !== 'string' || !token.trim()) throw accountError()
@@ -82,7 +110,7 @@ export function createEngine({ dir, secrets, legacyToken, call, intake = null, n
             await secrets.write(`account-${account.id}`, next)
             return next.accessToken
           } catch (error) {
-            if (rejectedGrant(error)) { await markReconnect(account.id); throw accountError() }
+            if (rejectedGrant(error)) { await markReconnect(account); throw accountError() }
             throw error
           }
         })().finally(() => refreshing.delete(account.id)))
@@ -106,11 +134,11 @@ export function createEngine({ dir, secrets, legacyToken, call, intake = null, n
       try {
         user = await asana.get('/users/me', { opt_fields: 'gid,email,name' })
       } catch (error) {
-        if (error?.account || error?.status === 401) await markReconnect(account.id)
+        if (error?.account || error?.status === 401) await markReconnect(account)
         continue
       }
       if (!gid(user?.gid) || (account.email && user.email?.toLowerCase() !== account.email.toLowerCase())) {
-        await markReconnect(account.id)
+        await markReconnect(account)
         continue
       }
       await store.update(current => {
@@ -123,8 +151,18 @@ export function createEngine({ dir, secrets, legacyToken, call, intake = null, n
     return store.read()
   }
 
+  /** One client per account for a whole run. */
+  function clientsForRun() {
+    const clients = new Map()
+    return (state, accountId) => {
+      const client = clientFor(state, accountId)
+      if (client && !clients.has(accountId)) clients.set(accountId, client)
+      return client && clients.get(accountId)
+    }
+  }
+
   async function syncOnce(trigger) {
-    const startedAt = now()
+    const startedAt = now(), clientOf = clientsForRun()
     const result = { at: startedAt, trigger, ok: true, rules: {}, totals: runCounts(), writeback: writebackCounts() }
     try {
       if (!(await load()).rules.some(rule => rule.enabled)) return { ...result, idle: true }
@@ -139,7 +177,7 @@ export function createEngine({ dir, secrets, legacyToken, call, intake = null, n
       const fetched = new Map()
       for (const rule of enabled) {
         const counts = result.rules[rule.id] = ruleCounts()
-        const asana = clientFor(state, rule.accountId)
+        const asana = clientOf(state, rule.accountId)
         if (!asana || !rule.assigneeGids.length) { Object.assign(counts, { failure: 'account' }); fetched.set(rule.id, null); continue }
         try {
           const tasks = await readRuleTasks(asana, rule)
@@ -156,7 +194,7 @@ export function createEngine({ dir, secrets, legacyToken, call, intake = null, n
         const counts = result.rules[rule.id]
         try {
           state = await store.read()
-          const imported = await importRule({ rule, rules: enabled, fetched, asana: clientFor(state, rule.accountId), call, store, links, counts })
+          const imported = await importRule({ rule, rules: enabled, fetched, asana: clientOf(state, rule.accountId), call, store, links, counts })
           parents.push(...imported.map(parent => ({ projectId: rule.atelierProjectId, parent })))
         } catch (error) {
           Object.assign(counts, failureOf(error))
@@ -164,7 +202,7 @@ export function createEngine({ dir, secrets, legacyToken, call, intake = null, n
         result.totals.imported += counts.imported
       }
       if (intake) {
-        await importMentions({ rules: enabled, accounts: (await store.read()).accounts, clientFor: accountId => clientFor(state, accountId), call, intake, store, now,
+        await importMentions({ rules: enabled, accounts: (await store.read()).accounts, clientFor: accountId => clientOf(state, accountId), call, intake, store, now,
           countsFor: rule => result.rules[rule.id] })
         for (const row of Object.values(result.rules)) result.totals.mentions += (row.mentioned ?? 0) + (row.mentionsMerged ?? 0)
       }
@@ -178,7 +216,7 @@ export function createEngine({ dir, secrets, legacyToken, call, intake = null, n
         byAccount.set(entry.accountId, [...(byAccount.get(entry.accountId) ?? []), [taskGid, entry]])
       }
       for (const [accountId, entries] of byAccount) {
-        const asana = clientFor(state, accountId)
+        const asana = clientOf(state, accountId)
         if (!asana) continue
         try {
           parents.push(...await refreshRelations({ asana, call, entries, counts: result.totals }))
@@ -187,7 +225,7 @@ export function createEngine({ dir, secrets, legacyToken, call, intake = null, n
         }
       }
       await syncParents(call, parents, result.totals)
-      await writeBack({ state: await store.read(), clientFor: accountId => clientFor(state, accountId), call, store, counts: result.writeback })
+      await writeBack({ state: await store.read(), clientFor: accountId => clientOf(state, accountId), call, store, counts: result.writeback })
     } catch (error) {
       Object.assign(result, { ok: false }, failureOf(error))
     }
@@ -231,11 +269,19 @@ export function createEngine({ dir, secrets, legacyToken, call, intake = null, n
     return writebackRun
   }
 
+  /** A vault account shows its item; one whose item is gone needs another. */
+  function publicAccount(account) {
+    const item = account.kind === 'vault' && account.connected ? credentials?.describe(account.credential) ?? null : null
+    return { id: account.id, kind: account.kind, name: account.name, email: account.email, workspaces: account.workspaces, connected: account.connected,
+      needsReconnect: account.needsReconnect || (account.kind === 'vault' && account.connected && !item),
+      ...(item ? { credential: { name: item.name, projectName: item.projectName } } : {}) }
+  }
+
   async function view() {
     const state = await load()
     const app = secrets ? await secrets.read('app') : null
     return {
-      supported: { oauth: Boolean(secrets), mentions: Boolean(intake) }, redirectUri: REDIRECT_URI,
+      supported: { oauth: Boolean(secrets), vault: Boolean(credentials), mentions: Boolean(intake) }, redirectUri: REDIRECT_URI,
       app: app?.clientId ? { clientId: app.clientId, scopeMode: app.scopeMode === 'full' ? 'full' : 'scoped' } : null,
       accounts: state.accounts.map(publicAccount), rules: state.rules, lastRun: state.lastRun, running: Boolean(fullRun)
     }
@@ -259,6 +305,44 @@ export function createEngine({ dir, secrets, legacyToken, call, intake = null, n
     return view()
   }
 
+  /**
+   * The account a signed-in Asana user connects: the one asked for, or the one
+   * this user already has. Another user never takes over an account's rules.
+   */
+  function accountOf(state, accountId, me) {
+    const target = accountId ? state.accounts.find(row => row.id === accountId) : state.accounts.find(row => row.userGid === me.gid)
+    if (accountId && !target) throw new UserError('找不到這個 Asana 帳號。')
+    const sameUser = !target || (target.userGid ? target.userGid === me.gid
+      : !target.email || target.email.toLowerCase() === me.email?.toLowerCase())
+    if (!sameUser) throw new UserError('這次登入的是另一個 Asana 帳號。請用原本的帳號重新連結，或另外新增帳號。')
+    return target
+  }
+
+  /** Saves how the account signs in now; its id, rules, imported tasks and read comments stay. */
+  const saveAccount = (id, me, access) => store.update(state => {
+    let row = state.accounts.find(item => item.id === id)
+    if (!row) state.accounts.push(row = { id })
+    for (const key of ['credential', 'credentialName', 'atelierProjectId']) delete row[key]
+    Object.assign(row, { ...access, name: text(me.name), email: text(me.email), userGid: me.gid, workspaces: workspacesOf(me), connected: true, needsReconnect: false })
+    // A migrated rule waits for its account's user before it knows whose tasks to import.
+    for (const rule of state.rules) if (rule.accountId === id && !rule.assigneeGids.length) rule.assigneeGids = [me.gid]
+  })
+
+  /** Revokes and forgets an OAuth grant. Revocation is best effort; the local token is gone either way. */
+  async function removeGrant(accountId) {
+    if (!secrets) return
+    await refreshing.get(accountId)?.catch(() => {})
+    const [tokens, app] = await Promise.all([secrets.read(`account-${accountId}`), secrets.read('app')])
+    if (tokens?.refreshToken && app?.clientId) await revokeGrant(app, tokens.refreshToken, network).catch(() => {})
+    secrets.remove(`account-${accountId}`)
+  }
+
+  /** The same vault item has one grant, so it goes away with the last connected account that uses it. */
+  async function releaseItem(credential) {
+    const used = (await load()).accounts.some(row => row.kind === 'vault' && row.connected && row.credential === credential)
+    if (!used) credentials?.release(credential)
+  }
+
   async function startConnect(input) {
     requireSecrets()
     const app = await secrets.read('app')
@@ -278,7 +362,7 @@ export function createEngine({ dir, secrets, legacyToken, call, intake = null, n
     const app = await secrets.read('app')
     if (!pending?.verifier || !app?.clientId || now() - pending.createdAt > PENDING_TTL_MS) {
       secrets.remove('pending')
-      throw new UserError('這次連結已逾時，請重新按「連結 Asana」。')
+      throw new UserError('這次連結已逾時，請重新連結。')
     }
     let granted
     try {
@@ -290,28 +374,40 @@ export function createEngine({ dir, secrets, legacyToken, call, intake = null, n
       // A code works once; the verifier goes with it.
       secrets.remove('pending')
     }
-    const asana = asanaClient(granted.tokens.accessToken, network)
-    const me = await asana.get('/users/me', { opt_fields: 'gid,name,email,workspaces.gid,workspaces.name' })
+    const me = await userOf(granted.tokens.accessToken)
     if (me?.gid !== granted.user.gid) throw new Error('Asana returned a different user')
-    const workspaces = (me.workspaces ?? []).filter(row => gid(row?.gid)).map(row => ({ gid: row.gid, name: typeof row.name === 'string' ? row.name : null }))
-    const state = await load()
-    const target = pending.accountId
-      ? state.accounts.find(row => row.id === pending.accountId)
-      : state.accounts.find(row => row.userGid === me.gid)
-    if (pending.accountId && !target) throw new UserError('找不到這個 Asana 帳號。')
-    const sameUser = !target || (target.userGid ? target.userGid === me.gid
-      : !target.email || target.email.toLowerCase() === granted.user.email?.toLowerCase())
-    if (!sameUser) throw new UserError('這次登入的是另一個 Asana 帳號。請用原本的帳號重新連結，或另外新增帳號。')
+    const target = accountOf(await load(), pending.accountId, me)
     const id = target?.id ?? randomUUID()
     await secrets.write(`account-${id}`, granted.tokens)
-    await store.update(current => {
-      let row = current.accounts.find(item => item.id === id)
-      if (!row) current.accounts.push(row = { id })
-      Object.assign(row, { kind: 'oauth', name: granted.user.name, email: granted.user.email, userGid: me.gid, workspaces,
-        connected: true, needsReconnect: false })
-      delete row.credentialName
-      delete row.atelierProjectId
-    })
+    await saveAccount(id, me, { kind: 'oauth' })
+    if (target?.kind === 'vault') await releaseItem(target.credential)
+    return view()
+  }
+
+  /** Connects an account through a vault item with its personal access token, or switches a connected one to it. */
+  async function connectItem(input) {
+    if (!credentials) throw new UserError('這版 Atelier 不支援選擇保管庫項目，請先更新 Atelier。')
+    const { credential, accountId = null } = input ?? {}
+    if (!credentials.describe(credential)) throw new UserError('請重新選擇保管庫項目。')
+    try {
+      let me
+      try {
+        const token = (await credentials.read(credential)).trim()
+        me = token ? await userOf(token) : null
+      } catch (error) {
+        if (error?.code === 'credential_vault_unavailable') throw new UserError('保管庫目前無法解密這個項目。')
+        if (error?.status !== 401) throw error
+      }
+      if (!gid(me?.gid)) throw new UserError('這個保管庫項目不是有效的 Asana 個人存取權杖。')
+      const target = accountOf(await load(), accountId, me)
+      if (!accountId && target?.connected && !publicAccount(target).needsReconnect) throw new UserError('這個 Asana 帳號已經連結。')
+      await saveAccount(target?.id ?? randomUUID(), me, { kind: 'vault', credential })
+      if (target?.kind === 'oauth') await removeGrant(target.id)
+      if (target?.kind === 'vault') await releaseItem(target.credential)
+    } catch (error) {
+      await releaseItem(credential)
+      throw error
+    }
     return view()
   }
 
@@ -319,17 +415,13 @@ export function createEngine({ dir, secrets, legacyToken, call, intake = null, n
     const state = await load()
     const account = state.accounts.find(row => row.id === input?.accountId)
     if (!account) throw new UserError('找不到這個 Asana 帳號。')
-    if (account.kind === 'oauth' && secrets) {
-      const [tokens, app] = await Promise.all([secrets.read(`account-${account.id}`), secrets.read('app')])
-      // Revocation is best effort; the local token is gone either way.
-      if (tokens?.refreshToken && app?.clientId) await revokeGrant(app, tokens.refreshToken, network).catch(() => {})
-      secrets.remove(`account-${account.id}`)
-    }
+    if (account.kind === 'oauth') await removeGrant(account.id)
     // Rules and imported tasks stay; they resume when the account reconnects.
     await store.update(current => {
       const row = current.accounts.find(item => item.id === account.id)
       if (row) Object.assign(row, { connected: false, needsReconnect: false })
     })
+    if (account.kind === 'vault') await releaseItem(account.credential)
     return view()
   }
 
@@ -444,6 +536,6 @@ export function createEngine({ dir, secrets, legacyToken, call, intake = null, n
     return view()
   }
 
-  return { store, load, run, writebackOnly, view, saveApp, startConnect, finishConnect, disconnect, options, preview, saveRules,
+  return { store, load, run, writebackOnly, view, saveApp, startConnect, finishConnect, connectItem, disconnect, options, preview, saveRules,
     isRunning: () => active }
 }

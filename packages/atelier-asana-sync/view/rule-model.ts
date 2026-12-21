@@ -67,6 +67,7 @@ export function withDraft(saved: Rule[], draft: Rule): Rule[] {
 
 const failures: Record<Failure, string> = {
   account: 'Asana 帳號需要重新連結',
+  vault: '保管庫目前無法解密 Asana 權杖',
   asana: 'Asana 讀取失敗',
   atelier: 'Atelier 建立任務失敗，下一輪會再試',
   atelier_outdated: '這版 Atelier 不支援，請先更新 Atelier',

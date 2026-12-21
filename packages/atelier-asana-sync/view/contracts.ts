@@ -3,12 +3,14 @@ export interface Workspace { gid: string; name: string | null }
 
 export interface Account {
   id: string
-  kind: 'legacy' | 'oauth'
+  kind: 'legacy' | 'oauth' | 'vault'
   name: string | null
   email: string | null
   workspaces: Workspace[] | null
   connected: boolean
   needsReconnect: boolean
+  /** The vault item a `vault` account reads its token from. */
+  credential?: { name: string; projectName: string | null }
 }
 
 export interface RuleLabels {
@@ -38,7 +40,7 @@ export interface Rule {
   labels: RuleLabels
 }
 
-export type Failure = 'account' | 'asana' | 'atelier' | 'atelier_outdated' | 'workflow' | 'jev' | 'routing' | 'verify' | 'mentions'
+export type Failure = 'account' | 'vault' | 'asana' | 'atelier' | 'atelier_outdated' | 'workflow' | 'jev' | 'routing' | 'verify' | 'mentions'
 
 export interface RuleRun {
   fetched: number
@@ -68,7 +70,7 @@ export interface LastRun {
 }
 
 export interface SyncView {
-  supported: { oauth: boolean; mentions?: boolean }
+  supported: { oauth: boolean; vault?: boolean; mentions?: boolean }
   redirectUri: string
   app: { clientId: string; scopeMode: 'full' | 'scoped' } | null
   accounts: Account[]
