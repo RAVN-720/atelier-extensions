@@ -27,7 +27,7 @@ A running coordinator checks due work every five seconds. A late start over ten 
 
 ## 訊息匣 (API 1.25)
 
-The page lists conversation threads, not drafts. Drafts that answer the same Slack thread, GitHub pull request or review thread, Asana task or Slides comment share one row ([threads.cjs](threads.cjs)); other targets each form their own thread. A row shows the source, place, the stored context or newest draft, the time and the number of pending drafts. The detail shows the context the agent recorded with each draft, the messages already sent, then the drafts. The page does not fetch the remote conversation; 開啟原串 opens it.
+The page lists conversation threads, not drafts. Drafts that answer the same Slack thread, GitHub pull request or review thread, Asana task, or Slides or Notion comment share one row ([threads.cjs](threads.cjs)); other targets each form their own thread. A row shows the source, place, the stored context or newest draft, the time and the number of pending drafts. The detail shows the context the agent recorded with each draft, the messages already sent, then the drafts. The page does not fetch the remote conversation; 開啟原串 opens it.
 
 - 正在處理中 lists Slack messages from other people that tasks in progress link to in their notes (host API 1.27, `taskOutbox.messages()`), one row per conversation. Each row and task says whether the agent is replying (rewriting a draft you sent back, or answering in a task without a workflow), working on a step, waiting for you, queued or paused, and opens the task. A conversation with a draft to decide stays under 需要我處理.
 - The activity bar, the Pixel shortcut and the Pixel menu show the number of conversations under 需要我處理 (`atelier-outbox.count`).

@@ -192,9 +192,11 @@ function createQueue({ db, now = Date.now, dispatch, validate, intake }) {
       check(draft.service === 'Slack' && proof.key === key && proof.target === draft.target, '請使用原 Slack 來源。')
     if (proof?.packageId === 'atelier-slides-sync')
       check(draft.service === 'Google Slides' && proof.key === key && proof.target === draft.target, '請使用原簡報留言。')
-    if (proof && ['atelier-slack-triage','atelier-slides-sync'].includes(proof.packageId)) {
+    if (proof?.packageId === 'atelier-notion-sync')
+      check(draft.service === 'Notion' && proof.key === key && proof.target === draft.target, '請使用原 Notion 留言。')
+    if (proof && ['atelier-slack-triage','atelier-slides-sync','atelier-notion-sync'].includes(proof.packageId)) {
       const query = {projectId:source.projectId,key,target:draft.target}
-      if (/^(slack|slides):/.test(key) || intake?.tracked?.(query)) {
+      if (/^(slack|slides|notion):/.test(key) || intake?.tracked?.(query)) {
         check(intake?.current(query) === true, '來源已更新，請重新閱讀。')
         source.tracked = true
         source.intakeProposal = {packageId:proof.packageId,key,target:proof.target}

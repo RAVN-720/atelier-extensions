@@ -203,3 +203,12 @@ test('slack.post refuses another workspace, a DM and malformed targets before wr
     assert.deepEqual(api.writes(), [])
   }
 })
+
+test('an Asana mention that came back as a named link still matches what was approved', async () => {
+  const wrote = '<body>Hi <a data-asana-gid="12"/>, see <a href="https://example.org">this</a></body>'
+  const stored = (gid, text = 'this') => `<body>Hi <a href="https://app.asana.com/0/5/" data-asana-gid="${gid}" data-asana-accessible="true" data-asana-type="user" data-asana-dynamic="true">@Sample Person</a>, see <a href="https://example.org">${text}</a></body>`
+  const read = async html => (await run({ action: 'asana.comment', target: task, body: wrote }, async () => ({ data: { ...story, html_text: html } }), 'read', '7')).match
+  assert.equal(await read(stored('12')), true)
+  assert.equal(await read(stored('13')), false)
+  assert.equal(await read(stored('12', 'that')), false)
+})

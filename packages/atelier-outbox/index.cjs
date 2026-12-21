@@ -84,6 +84,11 @@ async function github(input) {
   throw new Error('Incomplete GitHub comment search')
 }
 
+// Asana turns an approved mention into a link with the person's current name; the id is what was approved.
+const mentions = html => typeof html === 'string'
+  ? html.replace(/<a\b[^>]*?\sdata-asana-gid="(\d+)"[^>]*?(?:\/>|>[^<]*<\/a>)/g, '<a data-asana-gid="$1"/>') : undefined
+const sameHtml = (stored, approved) => stored === approved || mentions(stored) === mentions(approved)
+
 const storyFields = 'gid,html_text,created_at,created_by.gid,resource_subtype,target.gid'
 
 async function asana(input) {
@@ -105,7 +110,7 @@ async function asana(input) {
       : await request(resource + '?opt_fields=' + (field === 'assignee' ? 'assignee.gid' : field))
     check(data.gid === task && (mode !== 'read' || task === String(externalId)))
     const value = field === 'assignee' ? data.assignee?.gid : data[field]
-    return receipt({ id: task, url }, mode, value === expected)
+    return receipt({ id: task, url }, mode, field === 'html_notes' ? sameHtml(value, expected) : value === expected)
   }
   const stories = resource + '/stories'
   const result = story => ({ id: id(story.gid), url: url + '/' + id(story.gid) })
@@ -117,13 +122,13 @@ async function asana(input) {
   if (mode === 'read') {
     const { data } = await request('/stories/' + externalId + '?opt_fields=' + storyFields)
     check(data.gid === String(externalId) && belongs(data))
-    return receipt(result(data), mode, data.html_text === draft.body)
+    return receipt(result(data), mode, sameHtml(data.html_text, draft.body))
   }
   const viewer = id((await request('/users/me')).data.gid)
   let cursor = ''
   for (let page = 1; page <= 100; page++) {
     const { data, next_page } = await request(stories + '?limit=100&opt_fields=' + storyFields + cursor)
-    const found = data.find(item => belongs(item) && item.created_by?.gid === viewer && recent(item, since) && item.html_text === draft.body)
+    const found = data.find(item => belongs(item) && item.created_by?.gid === viewer && recent(item, since) && sameHtml(item.html_text, draft.body))
     if (found) return receipt(result(found), mode, true)
     if (!next_page) return null
     check(typeof next_page.offset === 'string' && next_page.offset)

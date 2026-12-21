@@ -346,3 +346,18 @@ test('pending lists what a run may refresh, per task and without file data', t =
   queue.dismiss(b)
   assert.deepEqual(queue.pending(),[])
 })
+
+test('a Notion comment reply keeps its source and always waits for a person',t=>{
+  let current=true
+  const {queue}=fixture(t,{intake:{current:()=>current,tracked:()=>true}})
+  const key='notion:me:page:thread:one', target='https://app.notion.com/p/'+'a'.repeat(32)+'?d='+'b'.repeat(32)
+  const host={...origin,intakeProposal:{key,target,packageId:'atelier-notion-sync'}}
+  const proposal={...draft,key,target,service:'Notion',context:'New example',body:'收到，謝謝！'}
+  assert.throws(()=>queue.propose(host,{...proposal,service:'Slack'}))
+  assert.throws(()=>queue.propose(host,{...proposal,target:target+'c'}))
+  const item=queue.propose(host,{...proposal,category:'received',risk:'low'})
+  assert.equal(item.eligible,false)
+  assert.equal(item.automatic,false)
+  current=false
+  assert.throws(()=>queue.propose({...host,intakeProposal:{...host.intakeProposal,key:key+'2'}},{...proposal,key:key+'2'}))
+})
