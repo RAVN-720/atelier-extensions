@@ -10,6 +10,11 @@ test('replies to the same conversation share one thread key',()=>{
   assert.equal(locate('github','https://github.com/Sample-Org/App/pull/7').key,locate('github','https://github.com/sample-org/app/pull/7').key)
   assert.notEqual(locate('github','https://github.com/sample-org/app/pull/7#discussion_r5').key,locate('github','https://github.com/sample-org/app/pull/7').key)
   assert.equal(locate('asana','https://app.asana.com/0/1/2').key,locate('asana','https://app.asana.com/1/9/project/1/task/2').key)
+  const page='a'.repeat(32), discussion='b'.repeat(32)
+  const comment=locate('notion','https://app.notion.com/p/'+page+'?d='+discussion)
+  assert.equal(comment.key,locate('notion','https://www.notion.so/team/Plan-'+page+'?d='+discussion).key)
+  assert.notEqual(comment.key,locate('notion','https://app.notion.com/p/'+page).key)
+  assert.equal(comment.thread,true)
   assert.equal(locate('other','Case 1').key,'other:Case 1')
 })
 

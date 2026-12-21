@@ -1,0 +1,49 @@
+body {
+  font: 500 var(--text-md) / 1.5 var(--font);
+  color: var(--ink);
+  margin: 0;
+}
+main,
+section,
+form {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+main {
+  max-width: 620px;
+  margin: auto;
+  padding: 20px;
+  overflow-wrap: anywhere;
+}
+section,
+main > form {
+  padding: 18px;
+  border: 1px solid var(--hairline);
+  background: var(--glass-panel, var(--surface));
+  border-radius: var(--r-card);
+}
+section > div,
+form > div {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+input[type='password'],
+select {
+  box-sizing: border-box;
+  width: 100%;
+  font: inherit;
+  padding: 8px;
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  color: inherit;
+  border-radius: var(--r-control);
+}
+span,
+small {
+  color: var(--ink-2);
+}
+[role='alert'] {
+  color: var(--danger, var(--accent));
+}
