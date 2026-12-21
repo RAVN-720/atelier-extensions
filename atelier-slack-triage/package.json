@@ -1,11 +1,11 @@
 {
   "name": "atelier-slack-triage",
   "displayName": "Slack 回饋",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "description": "追蹤 Slack 問題，核對工單、建立任務並接續後續回饋。",
   "main": "./index.cjs",
   "engines": {
-    "atelier": "^1.24.0",
+    "atelier": "^1.29.0",
     "node": ">=22.13.0"
   },
   "category": "integration",
@@ -16,6 +16,7 @@
       "atelier-slack-triage.route",
       "atelier-slack-triage.sync",
       "atelier-slack-triage.connect",
+      "atelier-slack-triage.disconnect",
       "atelier-slack-triage.decide"
     ],
     "views": [
@@ -30,7 +31,11 @@
           "atelier-slack-triage.route",
           "atelier-slack-triage.sync",
           "atelier-slack-triage.connect",
+          "atelier-slack-triage.disconnect",
           "atelier-slack-triage.decide"
+        ],
+        "hostRequests": [
+          "pick-credential"
         ]
       },
       {

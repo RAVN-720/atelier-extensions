@@ -1,4 +1,5 @@
 'use strict'
+const { createAccounts } = require('./accounts.cjs')
 const { createQueue } = require('./queue.cjs')
 const { createSlackDM, isDM } = require('./slack-dm.cjs')
 const { createDirect } = require('./direct.cjs')
@@ -29,8 +30,9 @@ function activateWorkspace(context, providers) {
   let closed = false, running = false
   context.onDispose(() => { closed = true; if (!running) db.close() })
   db.exec('PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL')
-  const slack = createSlackDM({secrets:ws.secrets})
-  const direct = createDirect({ ...providers, secrets: ws.secrets })
+  const accounts = createAccounts({db,secrets:ws.secrets,credentials:ws.credentials})
+  const slack = createSlackDM({accounts})
+  const direct = createDirect({...providers,accounts})
   const queue = createQueue({
     db, intake:ws.intake,
     validate: direct.validate,
@@ -92,19 +94,41 @@ function activateWorkspace(context, providers) {
   view('learning', queue.learning)
   view('file', queue.file)
   view('save', queue.save)
+  // Any project can have an account; the ones with drafts come first.
+  function projects() {
+    const named = [...queue.list().items.map(item => ({id:item.projectId,name:item.project})), ...ws.intake.projects()]
+    return [...new Map(named.map(({id,name}) => [id,{id,name}])).values()]
+  }
   view('connections', async () => {
-    const {items,learning} = queue.list()
-    return {...await direct.connections(items),slack:await slack.connections(learning.filter(r=>!r.workspace.includes(':')))}
+    const offered = projects()
+    const workspaces = queue.list().learning.filter(r => !r.workspace.includes(':')).map(({projectId,workspace}) => ({projectId,workspace}))
+    const picked = accounts.all()
+    // Tokens saved before 2.10 are found by the places that could have one.
+    const places = [...offered.flatMap(p => ['GitHub','Asana'].map(service => ({projectId:p.id,service}))),
+      ...workspaces.map(place => ({...place,service:'Slack'}))]
+      .filter(p => !picked.some(a => a.projectId === p.projectId && a.service === p.service && a.workspace === p.workspace))
+    const saved = await Promise.all(places.map(async place => {
+      const account = await (place.service === 'Slack' ? slack.known(place.projectId,place.workspace) : direct.known(place.projectId,place.service))
+      return account?.token && {...place,userId:account.userId,saved:true}
+    }))
+    return {projects:offered, workspaces, connections:[
+      ...picked.map(a => ({projectId:a.projectId,service:a.service,workspace:a.workspace,userId:a.userId,credential:accounts.describe(a)})),
+      ...saved.filter(Boolean)]}
   })
   view('connect', async input => {
-    const items = queue.list().items.filter(item => item.projectId === input.projectId)
-    if (!items.length) throw new Error('找不到此專案。')
-    if (input.service !== 'Slack') return direct.connect(input)
-    const matches = items.filter(item => item.workspace && item.workspace === input.workspace)
-    if (!matches.length) throw new Error('找不到此專案的 Slack 工作區。')
-    const result = await slack.connect(input,matches.map(item => queue.proof(item.id)))
-    queue.learning({projectId:input.projectId,workspace:input.workspace,enabled:false})
-    return result
+    const {projectId,service,workspace,credential} = input
+    try {
+      if (service !== 'Slack') {
+        if (credential !== null && !projects().some(p => p.id === projectId)) throw new Error('找不到此專案。')
+        await direct.connect(input)
+      } else {
+        const matches = queue.list().items.filter(item => item.projectId === projectId && item.workspace && item.workspace === workspace)
+        if (credential !== null && !matches.length) throw new Error('找不到此專案的 Slack 工作區。')
+        await slack.connect(input,matches.map(item => queue.proof(item.id)))
+        queue.learning({projectId,workspace,enabled:false})
+      }
+    } finally { accounts.release(credential) }
+    return {ok:true}
   })
   view('decide', async ({items,action,sendAt}) => {
     if (!Array.isArray(items) || !items.length) throw new Error('請先選取訊息。')
@@ -139,7 +163,8 @@ function activateWorkspace(context, providers) {
   })
   register('agent.propose',async input => {
     const origin = ws.currentTask()
-    const connectionId = isDM(input,origin.intakeProposal) ? await slack.bind(origin.projectId,origin.intakeProposal) : null
+    // An unreadable vault item only costs the automatic approval, never the draft.
+    const connectionId = isDM(input,origin.intakeProposal) ? await slack.bind(origin.projectId,origin.intakeProposal).catch(() => null) : null
     if (closed) throw new Error()
     return queue.propose(origin,input,connectionId)
   })

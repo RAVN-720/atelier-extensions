@@ -21,9 +21,17 @@ The `slack-outbox` feature also carries `proposals` (`propose`, `status`, `pendi
 
 Agent delivery is the default. A due item wakes the originating chat or a follow-up on the originating workflow record, even after normal task completion. The agent claims the authorized bytes once, checks for earlier replies, sends via its authorized tools and reports a verified receipt or reason. Agents need access to the destination. Missing access, changed context or ambiguous receipt requires investigation. The extension cannot intercept unrelated API calls. Chat guidance applies on activation; bind the outbox skill to workflow steps that prepare customer messages.
 
-For direct delivery specify mode "direct" with service "GitHub" or "Asana" and a supported URL above. Supply plain text, without attachments. In the queue's connection settings, connect that project's service account before approval. Replacing its credentials invalidates a scheduled delivery. Credentials use extension-scoped encrypted storage. Existing provider API users keep the original execution contract and approval forms.
+For direct delivery specify mode "direct" with service "GitHub" or "Asana" and a supported URL above. Supply plain text, without attachments. Connect that project's service account under [直接送出設定](#connections-api-129) before approval. Existing provider API users keep the original execution contract and approval forms.
 
 A running coordinator checks due work every five seconds. A late start over ten minutes or an unverified attempt after one hour goes to 需處理. Investigate the original destination before any manual resend. Disabling the extension stops new dispatches. It cannot recall an operation already handed off.
+
+## Connections (API 1.29)
+
+直接送出設定 lists the accounts direct delivery uses, any number of them. Each connection is one project, one service (GitHub, Asana, or one Slack workspace for DMs) and one vault item picked in Atelier's own picker. The same item can serve several projects.
+
+- The package stores a handle to the item, never its value, and reads the value for each delivery.
+- An approval is bound to the connection, the item and a digest of its value, checked again right before the single write. A replaced value, another item or a removed connection stops a scheduled delivery under 需處理.
+- Tokens saved before 2.10 keep working, scheduled approvals included. They show as 先前儲存的權杖 until an item is picked, which deletes the saved token.
 
 ## 訊息匣 (API 1.25)
 
@@ -50,9 +58,9 @@ Only the package that provides `slack-outbox` receives the member, and only call
 
 ## Slack DM delivery
 
-Use Slack Triage 1.3 or later. After receiving a draft, choose 直接送出設定, its project, Slack and the exact workspace. Supply a user token with im:history and chat:write for the original receiving user. Use a distinct project and account per workspace. Connections are encrypted separately. Changing the connection resets that scope’s learning. Do not submit a batch spanning multiple Slack workspaces.
+Use Slack Triage 1.3 or later. After receiving a draft, choose 直接送出設定, its project, Slack and the exact workspace. Pick the vault item with a user token that has im:history and chat:write for the original receiving user. Use a distinct project and account per workspace. Changing the connection resets that scope’s learning. Do not submit a batch spanning multiple Slack workspaces.
 
-Only a host-attested source key and exact DM permalink from the intake turn permit delivery. A Slack DM always uses the extension’s text-only transport, even for drafts proposed in agent mode. It checks project, credential generation, workspace domain, team, user, conversation, latest source and thread before the single write. It reads back the result. There is no fallback to an agent or another account. Check 需處理 before considering a manual resend. Channel replies use agent verification and separate approval rules.
+Only a host-attested source key and exact DM permalink from the intake turn permit delivery. A Slack DM always uses the extension’s text-only transport, even for drafts proposed in agent mode. It checks project, approved connection and token, workspace domain, team, user, conversation, latest source and thread before the single write. It reads back the result. There is no fallback to an agent or another account. Check 需處理 before considering a manual resend. Channel replies use agent verification and separate approval rules.
 
 ## Slack DM approval rules
 

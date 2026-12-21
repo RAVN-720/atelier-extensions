@@ -1,6 +1,6 @@
 'use strict'
 
-const { createHash, randomUUID } = require('node:crypto')
+const { createHash } = require('node:crypto')
 const review = /[?？]|\b(?:credentials?|pass(?:word|code)s?|otp|secrets?|tokens?|keys?|sensitive|private data|confidential|personal data|medical|diagnos\w*|health|hospital|illness|sick|leave|pto|time off|hr|security|financ\w*|payroll|bank|salary|payments?|refunds?|contracts?|legal|approv\w*|permissions?|decisions?|commit\w*|promise\w*|deadlines?|deploy\w*|releases?|incidents?|urgent|uncertain|ambiguous|unsure|attachments?)\b|密碼|金鑰|敏感|機密|隱私|個資|醫療|病歷|診斷|健康|生病|住院|請假|休假|病假|特休|人事|人資|資安|財務|薪資|薪水|付款|轉帳|匯款|退款|合約|法律|核准|批准|授權|權限|決定|決策|承諾|期限|上線|部署|緊急|不確定|附件/iu
 const sha = s => createHash('sha256').update(s).digest('hex')
 const timestamp = value => typeof value === 'string' && /^\d{10}\.\d{6}$/.test(value)
@@ -37,7 +37,7 @@ function binding(account, proof) {
 }
 const secretName = (projectId,workspace) => 'slack.' + sha(JSON.stringify([projectId, workspace]))
 
-function createSlackDM({secrets,fetch = globalThis.fetch}) {
+function createSlackDM({accounts,fetch = globalThis.fetch}) {
   async function request(token, method, params) {
     const writing = method === 'chat.postMessage'
     const response = await fetch('https://slack.com/api/' + method, {
@@ -62,26 +62,16 @@ function createSlackDM({secrets,fetch = globalThis.fetch}) {
       [`https://${workspace}`,`https://${workspace}/`].includes(who.url), '請使用原 Slack 工作區的使用者帳號。')
     return {workspace,teamId:who.team_id,userId:who.user_id}
   }
-  const read = (projectId,workspace) => secrets.read(secretName(projectId,workspace))
-  async function connect({projectId,workspace,token}, proofs) {
+  const read = (projectId,workspace) => accounts.read(secretName(projectId,workspace))
+  const known = (projectId,workspace) => accounts.known(secretName(projectId,workspace))
+  async function connect({projectId,workspace,credential}, proofs) {
     const name = secretName(projectId,workspace)
-    if (token === '') {
-      await secrets.remove(name)
-      return {connected:false}
-    }
-    const who = await identify(token,workspace)
+    if (credential === null) return accounts.remove(name)
+    const who = await identify(await accounts.value(credential),workspace)
     check(proofs.some(proof => binding(who,proof)), '請使用收到原私訊的 Slack 帳號。')
-    const old = await read(projectId,workspace)
+    const old = await known(projectId,workspace)
     check(!old || (old.teamId === who.teamId && old.userId === who.userId), '請先中斷另一個 Slack 帳號的連線。')
-    await secrets.write(name,{...who,projectId,id:randomUUID(),token})
-    return {...who,connected:true}
-  }
-  async function connections(scopes) {
-    return Promise.all(scopes.map(async ({projectId,workspace}) => {
-      const a = await read(projectId,workspace)
-      const connected = !!(a?.id && a.token && a.projectId === projectId && a.workspace === workspace)
-      return {projectId,workspace,connected,...(connected ? {teamId:a.teamId,userId:a.userId} : {})}
-    }))
+    accounts.write(name,{...who,projectId,service:'Slack',credential})
   }
   async function bind(projectId,proof) {
     const dm = parseDM(proof?.target)
@@ -164,6 +154,6 @@ function createSlackDM({secrets,fetch = globalThis.fetch}) {
     return {receipt:'https://' + workspace + '/archives/' + channel + '/p' + post.ts.replace('.','') +
       (root === ts ? '' : '?thread_ts=' + root + '&cid=' + channel)}
   }
-  return {connect,connections,bind,dispatch}
+  return {connect,known,bind,dispatch}
 }
 module.exports = {createSlackDM,parseDM,isDM,verified,review}
