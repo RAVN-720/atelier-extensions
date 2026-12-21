@@ -146,6 +146,11 @@ function activateWorkspace(context, providers) {
   for (const op of ['claim','report','status','revise']) {
     register('agent.'+op, input => queue[op](ws.currentTask(),input))
   }
+  // The host shows these to each run of their task and wakes it when related work finishes.
+  return {
+    propose:context.id+'.agent.propose', status:context.id+'.agent.status',
+    pending: taskId => closed ? [] : queue.pending(taskId)
+  }
 }
 
 module.exports = {activateWorkspace}

@@ -140,6 +140,34 @@ function createQueue({ db, now = Date.now, dispatch, validate, intake }) {
     for (const f of files) db.prepare('INSERT INTO outbox_files VALUES(?,?,?)').run(id, f.id, f.data)
     return JSON.stringify(value)
   }
+  // Only the intake turn or the person's own feedback may write a draft tied to a host-attested message.
+  const sourceBound = (origin, draft) => !!(origin.tracked || origin.intakeProposal || draft.bound || isDM(draft))
+  function storedFiles(row) {
+    return JSON.parse(row.payload).attachments.map(f => ({...f,
+      data:db.prepare('SELECT data FROM outbox_files WHERE item=? AND id=?').get(row.id,f.id).data}))
+  }
+  // The task rewrites its own waiting draft. The new revision voids any click on the old one and never trains or earns a rule.
+  function replace(row, source, draft, files, fingerprint) {
+    check(row.state === 'pending' && row.claimed === null, '這則訊息已核准或已處理，內容不能再替換。')
+    check(!sourceBound(JSON.parse(row.origin), JSON.parse(row.payload)) && !sourceBound(source, draft),
+      '這則草稿綁定原訊息來源，不能直接替換，請由訊息匣的修改意見調整。')
+    db.prepare(`UPDATE outbox_items SET origin=?,payload=?,fingerprint=?,created_at=?,revision=revision+1,
+      due=NULL,attempted=NULL,token_hash=NULL,connection_id=NULL,reason='' WHERE id=?`)
+      .run(JSON.stringify(source), payloadFor(row.id, draft, files), fingerprint, now(), row.id)
+    policy.edited(row.id)
+    return item(get(row.id))
+  }
+  /** Waiting drafts a run of their task may replace, for the host's prompt and finished-work sweep. */
+  function pending(taskId) {
+    return db.prepare(`SELECT * FROM outbox_items WHERE state='pending' AND claimed IS NULL AND task_id=COALESCE(?,task_id)
+      ORDER BY created_at,rowid`).all(taskId ?? null).flatMap(row => {
+      const origin = JSON.parse(row.origin), value = JSON.parse(row.payload)
+      if (sourceBound(origin, value)) return []
+      const { service, recipient, title, target, context, body, mode } = value
+      return [{ id:row.id, taskId:row.task_id, key:row.proposal_key, createdAt:row.created_at, conversationId:origin.conversationId,
+        draft:{ service, recipient, title, target, context, body, mode, attachments:value.attachments.map(f => f.name) } }]
+    })
+  }
   function propose(origin, input, connectionId) {
     const source = {
       projectId: text(origin.projectId), project: text(origin.project), taskId: text(origin.taskId),
@@ -182,22 +210,25 @@ function createQueue({ db, now = Date.now, dispatch, validate, intake }) {
       source.intakeProposal = {packageId:proof.packageId,key,target:proof.target}
       if (intake && !source.tracked) draft.risk = 'review'
     }
-    const files = readFiles(input.attachments ?? [])
-    const fingerprint = hash(JSON.stringify([draft, files.map(f => [f.name, f.mimeType, hash(f.data)])]))
+    const given = readFiles(input.attachments ?? [])
+    const identity = files => hash(JSON.stringify([draft, files.map(f => [f.name, f.mimeType, hash(f.data)])]))
     return transact(() => {
       const prior = db.prepare('SELECT * FROM outbox_items WHERE project_id=? AND task_id=? AND proposal_key=?')
         .get(source.projectId, source.taskId, key)
       if (prior) {
-        check(prior.fingerprint === fingerprint, '識別碼已用於不同的草稿。')
-        return item(prior)
+        // A rewrite that leaves attachments out keeps the ones already there.
+        const files = input.attachments === undefined ? storedFiles(prior) : given
+        const fingerprint = identity(files)
+        if ([fingerprint, identity(given)].includes(prior.fingerprint)) return item(prior)
+        return replace(prior, source, draft, files, fingerprint)
       }
       const id = randomUUID()
-      const payload = payloadFor(id, draft, files)
+      const payload = payloadFor(id, draft, given)
       const created = now()
       db.prepare(`INSERT INTO outbox_items
         (id,project_id,task_id,proposal_key,fingerprint,origin,payload,revision,state,created_at)
         VALUES(?,?,?,?,?,?,?,1,'pending',?)`).run(id, source.projectId, source.taskId, key,
-        fingerprint, JSON.stringify(source), payload, created)
+        identity(given), JSON.stringify(source), payload, created)
       policy.register(id, source.projectId, JSON.parse(payload), key, created, source.intakeProposal, connectionId)
       return item(get(id))
     })
@@ -211,7 +242,7 @@ function createQueue({ db, now = Date.now, dispatch, validate, intake }) {
     return transact(() => {
       const row = editable(input, ['pending'])
       const draft = JSON.parse(row.payload)
-      const existing = draft.attachments.map(f => ({ ...f, data: db.prepare('SELECT data FROM outbox_files WHERE item=? AND id=?').get(row.id, f.id).data }))
+      const existing = storedFiles(row)
       const files = readFiles(input.attachments ?? draft.attachments, existing)
       draft.body = text(input.body, 32000, draft.mode === 'agent')
       check(current(row), '來源已更新。')
@@ -373,7 +404,7 @@ function createQueue({ db, now = Date.now, dispatch, validate, intake }) {
     }
   }
   return {
-    propose, save, decide, tick, claim, report, file,
+    propose, pending, save, decide, tick, claim, report, file,
     interrupted(id, token) {
       interrupt(id, '無法確認原任務的執行結果，請先查看原討論串。', token)
     },
