@@ -52,6 +52,20 @@ describe('durable Linear writeback', () => {
     assert.equal(state['TKT-1'].pending, undefined)
   })
 
+  it('sends the current PR list when an interrupted review was prepared with extra links', async () => {
+    const { input, remote, state } = setup()
+    const own = 'https://github.com/example-co/shop_backend/pull/1720'
+    input.plan = { phase: 'review', stateId: 'review', comment: own }
+    state[input.key] = { phase: 'started', pending: {
+      issueId: input.issue.id, taskId: input.taskId, phase: 'review', stateId: 'review',
+      comment: { id: 'reserved', body: `${own}\nhttps://github.com/example-co/shop_backend/pull/1719`, state: 'prepared' }
+    } }
+
+    await applyWriteback(input)
+    assert.deepEqual([...remote.values()].map(comment => comment.body), [own])
+    assert.equal(state[input.key].phase, 'review')
+  })
+
   it('recovers after a lost mutation response by reading the saved comment without creating another', async () => {
     const { input, remote, calls, overrides, state } = setup()
     overrides.push(() => commentLookup(), (_query, { input: intent }) => {

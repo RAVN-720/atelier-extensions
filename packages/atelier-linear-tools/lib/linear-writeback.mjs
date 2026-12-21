@@ -11,16 +11,27 @@
  */
 
 const RANK = { queued: 0, started: 1, review: 2, done: 3, canceled: 3 }
-const PR_URL = /https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/g
+const PR_URL = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+(?=$|[/?#])/
 
-/** Every GitHub PR URL any finished stage reported, in first-seen order. */
+/** Match the title's own-PR fields in report order, including companion repositories. */
 export function pullRequestUrls(records) {
-  const seen = new Set()
-  for (const record of records ?? []) {
-    if (record?.status !== 'done' || record.output == null) continue
-    for (const url of JSON.stringify(record.output).match(PR_URL) ?? []) seen.add(url)
+  const seen = new Map()
+  function collect(value) {
+    if (typeof value !== 'string') return
+    const url = value.trim().match(PR_URL)?.[0]
+    if (url && !seen.has(url.toLowerCase())) seen.set(url.toLowerCase(), url)
   }
-  return [...seen]
+  for (const record of records ?? []) {
+    const output = record?.output
+    if (record?.status !== 'done' || !output || typeof output !== 'object') continue
+    for (const [field, value] of Object.entries(output)) {
+      if (field === 'pullRequestUrl' || field === 'prUrl') collect(value)
+      if (field === 'companionPullRequests' && Array.isArray(value)) {
+        for (const companion of value) collect(companion?.url)
+      }
+    }
+  }
+  return [...seen.values()]
 }
 
 /**

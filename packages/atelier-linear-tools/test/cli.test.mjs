@@ -99,6 +99,34 @@ it('uses the default journal and leaves its bytes unchanged during a dry run', t
   assert.equal(existsSync(statePath + '.tmp'), false)
 })
 
+for (const delivery of [null, 'prepared', 'sending']) {
+  it(`keeps a PR mention out of review with ${delivery ?? 'no'} pending delivery`, t => {
+    const dir = tempDir(t)
+    const statePath = join(dir, stateFilename)
+    const issueId = 'issue'
+    const taskId = 'task'
+    const url = 'https://github.com/example-co/shop_backend/pull/1719'
+    const id = 'ec2465e4-d00a-4cf4-88f4-1ea43099861e'
+    const body = `- ${url}`
+    const pending = delivery ? { issueId, taskId, phase: 'review', stateId: 'review', comment: { id, body, state: delivery } } : undefined
+    writeFileSync(statePath, JSON.stringify({ [issueId]: { phase: 'started', taskId, pending } }))
+
+    const steps = [
+      daemon('external.links', { source: 'linear' }, [recent(issueId, taskId)]),
+      daemon('task.get', { id: taskId }, { id: taskId, status: 'in_progress' }),
+      daemon('releaseLifecycle.status', { taskId }, { owned: false }),
+      daemon('task.workflowState', { taskId }, { records: [{ status: 'done', output: { summary: `See ${url}` } }] }),
+      linear(issueQuery, { id: issueId }, { issue: linkedIssue(issueId, 'TKT-1', started) })
+    ]
+    if (delivery === 'sending') steps.push(linear(scopedCommentQuery, { id }, {
+      comments: { nodes: [{ id, body, issue: { id: issueId } }], pageInfo: { hasNextPage: false } }
+    }))
+    const result = run(dir, ['--since', since], steps)
+    assert.equal(result.status, 0, result.stderr)
+    assert.deepEqual(JSON.parse(readFileSync(statePath, 'utf8')), { [issueId]: { phase: 'started', taskId } })
+  })
+}
+
 it('recovers a legacy sending journal by UUID and exact body without a comment replay', t => {
   const dir = tempDir(t)
   const statePath = join(dir, 'existing.json')

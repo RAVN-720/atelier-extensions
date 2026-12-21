@@ -11,15 +11,53 @@ const STATES = [
 ]
 const issue = (overrides = {}) => ({ title: 'TKT-1 thing', state: { type: 'unstarted' }, team: { states: STATES }, ...overrides })
 const pr = 'https://github.com/example-co/shop_backend/pull/1720'
-const reviewed = [{ status: 'done', output: { summary: 'ok', pr: `opened ${pr}` } }]
+const other = 'https://github.com/example-co/shop_backend/pull/1719'
+const companion = 'https://github.com/example-co/shop_client/pull/1720'
+const mentioned = [{ status: 'done', output: {
+  summary: `Depends on ${other}`, pr: other, brief: { pullRequestUrl: other },
+  findings: [{ prUrl: other }], links: [{ url: other }]
+} }]
+const reviewed = [{ status: 'done', output: { summary: 'ok', pullRequestUrl: pr } }]
 const started = { type: 'started' }
 
 describe('linear write-back', () => {
-  it('collects PR urls only from finished stages, once each', () => {
+  it('collects distinct declared PRs in report and field order across repositories', () => {
     assert.deepEqual(pullRequestUrls([
-      ...reviewed, ...reviewed,
-      { status: 'failed', output: { pr: 'https://github.com/a/b/pull/9' } }
-    ]), [pr])
+      { status: 'running', output: { prUrl: other } },
+      { status: 'failed', output: { pullRequestUrl: other } },
+      { status: 'done', output: {
+        companionPullRequests: [{ url: companion, note: other }, { url: `${pr}/files` }],
+        prUrl: pr, pullRequestUrl: pr.replace('shop_backend', 'Shop_Backend')
+      } },
+      ...reviewed, ...mentioned,
+      { status: 'done', output: { prUrl: other } }
+    ]), [companion, pr, other])
+  })
+
+  it('ignores malformed declarations and legacy prose', () => {
+    assert.deepEqual(pullRequestUrls([
+      null, { status: 'done', output: null }, { status: 'done', output: pr },
+      { status: 'done', output: { prUrl: [pr], pullRequestUrl: { url: pr }, companionPullRequests: { url: pr } } },
+      { status: 'done', output: {
+        prUrl: 'https://example.com/o/r/pull/2', pullRequestUrl: 'https://github.com/o/r/issues/2',
+        companionPullRequests: [null, pr, { url: [pr] }, { url: { url: pr } }, { nested: { url: pr } }]
+      } }
+    ]), [])
+  })
+
+  it('keeps references silent until the task declares its own PRs', () => {
+    const input = { task: { status: 'in_progress' }, issue: issue({ state: started }), records: mentioned }
+    assert.deepEqual(planWriteback(input), { phase: 'started', stateId: null, comment: null })
+    assert.equal(planWriteback({ ...input, lastPhase: 'started' }), null)
+
+    const records = [...mentioned, { status: 'done', output: {
+      summary: other, pullRequestUrl: pr, companionPullRequests: [{ url: companion, note: other }]
+    } }]
+    const plan = planWriteback({ ...input, lastPhase: 'started', records })
+    assert.equal(plan.phase, 'review')
+    assert.equal(plan.stateId, 's-review')
+    assert.deepEqual(plan.comment.match(/https?:\/\/\S+/g), [pr, companion])
+    assert.equal(planWriteback({ ...input, lastPhase: 'review', records }), null)
   })
 
   it('derives the phase from task status and PR evidence', () => {
@@ -29,6 +67,7 @@ describe('linear write-back', () => {
     assert.equal(taskPhase({ status: 'in_progress', startAt: 2_000 }, [], 1_000), 'queued')
     assert.equal(taskPhase({ status: 'in_progress', startAt: 2_000 }, [], 3_000), 'started')
     assert.equal(taskPhase({ status: 'in_progress', startAt: 2_000 }, [{ status: 'running' }], 1_000), 'started')
+    assert.equal(taskPhase({ status: 'in_progress' }, mentioned), 'started')
     assert.equal(taskPhase({ status: 'in_progress' }, reviewed), 'review')
     assert.equal(taskPhase({ status: 'done' }, reviewed), 'done')
   })
