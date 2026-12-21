@@ -17,6 +17,18 @@ const codes = (s) => Array.from(new Set(s.match(/\b[A-Z][A-Z0-9]{0,12}-[1-9]\d*\
 const keyOf = (m) => [m.teamId, m.channel, m.ts].join(':')
 const threadOf = (m) => [m.teamId, m.channel, m.threadTs].join(':')
 const linked = (x) => x.state === 'linked' || x.state === 'done'
+// Nothing was written for it yet, so it can still go to another project.
+const untouched = (x) => !linked(x) && !x.taskId && !x.ticket && !x.intent
+/** Projects a route sent work to before and that still have some of it open. */
+const earlier = (r) => (r.previous || []).filter((p) => !p.closed)
+/** Null when the task or the project cannot be reached any more. */
+function taskStatus(intake, projectId, taskId) {
+  try {
+    return intake.status({ projectId, taskId }).status
+  } catch {
+    return null
+  }
+}
 function slackThreadLink(links, root) {
   const [, channel, ts] = root.split(':')
   return (links || []).some((link) => {
@@ -110,6 +122,52 @@ function createTriage({ db, intake, tracker, routes, identity, now = Date.now, a
       .map(({ intent, auto, mid, root, retryAt, attempts, ...item }) => item)
   }
   const routeFor = (channel) => routes().find((r) => r.channel === channel && r.enabled)
+  /** The settings a report runs under: those of its own project, also after the channel moved to another. */
+  function settingsFor(x) {
+    const r = routeFor(x.routeKey || x.channel)
+    if (!r || r.projectId === x.projectId) return r
+    const before = earlier(r).find((p) => p.projectId === x.projectId)
+    return before && { ...r, ...before }
+  }
+  const status = (projectId, taskId) => taskStatus(intake, projectId, taskId)
+  /** Open work on the same thread or ticket keeps a report in its project. Anything else goes to the route's own. */
+  function home(r, x, tickets = refs(x)) {
+    const held = earlier(r).map((p) => p.projectId)
+    if (!held.length) return r.projectId
+    const related = all()
+      .filter(
+        (y) =>
+          y.id !== x.id &&
+          !untouched(y) &&
+          (y.root === x.root || tickets.includes(y.ticket)) &&
+          [r.projectId, ...held].includes(y.projectId),
+      )
+      .sort((a, b) => b.createdAt - a.createdAt)
+    const open = related.find(
+      (y) => y.intent || ['backlog', 'in_progress'].includes(status(y.projectId, y.taskId)),
+    )
+    return open?.projectId || r.projectId
+  }
+  /** Moves reports that wait in an earlier project without any work to the route's project now. */
+  function rehome() {
+    for (const x of all()) {
+      const r = routeFor(x.routeKey || x.channel)
+      if (!r?.previous?.some((p) => p.projectId === x.projectId) || x.deleted || !untouched(x)) continue
+      const projectId = home(r, x)
+      const candidates = (x.candidates || []).flatMap(({ taskId, status, ...c }) => (c.ticket ? [c] : []))
+      if (projectId !== x.projectId) save(x, { projectId, candidates })
+    }
+  }
+  /** Whether reports of a channel still need a project it used before. */
+  const needs = (projectId, channel, recent) =>
+    all().some(
+      (x) =>
+        x.projectId === projectId &&
+        (x.routeKey || x.channel) === channel &&
+        (['new', 'review', 'processing', 'failed'].includes(x.state) ||
+          (linked(x) && x.updatedAt >= recent) ||
+          (x.state === 'linked' && ![null, 'canceled'].includes(status(projectId, x.taskId)))),
+    )
   function ingest(m, manual = false) {
     const who = identity()
     const tagged = who.userId && !m.self && new RegExp('<@' + who.userId + '(?:\\|[^>]*)?>').test(m.text || '')
@@ -175,13 +233,21 @@ function createTriage({ db, intake, tracker, routes, identity, now = Date.now, a
           const title = mention
             ? 'Slack 標註 · ' + new Date(Number(m.ts) * 1000).toISOString().slice(0, 16).replace('T', ' ') + ' UTC'
             : clean(text).slice(0, 130) || 'Slack 回饋'
-          const x = existing || {
+          // An edit of work that ended in an earlier project is a report for the project now.
+          const left = r.previous?.some((p) => p.closed && p.projectId === existing?.projectId)
+          const x = (left && {
+            ...existing,
+            projectId: home(r, existing),
+            taskId: null,
+            ticket: null,
+            ticketUrl: null,
+          }) || existing || {
             id,
             mid,
             root,
             channel: m.channel,
             routeKey: r.channel,
-            projectId: r.projectId,
+            projectId: home(r, { id, root }),
             url,
             createdAt: Math.floor(Number(m.ts) * 1000),
             revision: 0,
@@ -229,7 +295,7 @@ function createTriage({ db, intake, tracker, routes, identity, now = Date.now, a
       row = get(id)
     }
     if (!row) return null
-    if (!direct || row.kind !== 'mention' || row.projectId !== direct.projectId) return {}
+    if (!direct || row.kind !== 'mention' || !settingsFor(row)) return {}
     if (linked(row)) return row
     return { wait: row.state === 'new' || row.state === 'processing' }
   }
@@ -242,7 +308,7 @@ function createTriage({ db, intake, tracker, routes, identity, now = Date.now, a
   async function draft(row, manual = false) {
     const { taskId, projectId } = row
     valid(!row.channel.startsWith('D'), '私訊請使用一對一私訊擬稿設定。')
-    valid(taskId && routeFor(row.routeKey || row.channel)?.projectId === projectId)
+    valid(taskId && settingsFor(row))
     const stamp = latest(row)
     const key =
       'slack-reply-' + hash(taskId + row.root + stamp + (row.kind === 'progress' ? 'progress' : 'completion'))
@@ -270,6 +336,22 @@ function createTriage({ db, intake, tracker, routes, identity, now = Date.now, a
       ),
     ]
   }
+  /**
+   * The task of a Linear issue. The host binds an issue to one project for good, so once a channel moved,
+   * a second task for the same issue is found by this connection's own records and carries no binding.
+   */
+  function bound(x, issue) {
+    const { previous = [] } = routeFor(x.routeKey || x.channel) || {}
+    const rows = all().filter((y) => linked(y) && y.ticket === issue.ticket)
+    const elsewhere = rows.some(
+      (y) => y.projectId !== x.projectId && previous.some((p) => p.projectId === y.projectId),
+    )
+    const { projectId } = x
+    if (!elsewhere)
+      return { external: true, task: intake.lookup({ projectId, source: 'linear', externalId: issue.uuid }) }
+    const own = rows.find((y) => y.projectId === projectId && y.taskId)
+    return { external: false, task: own ? intake.status({ projectId, taskId: own.taskId }) : null }
+  }
   async function analyze(x, r) {
     if (x.kind === 'mention' && x.auto) {
       const target = thread(x).find(
@@ -296,12 +378,12 @@ function createTriage({ db, intake, tracker, routes, identity, now = Date.now, a
     if (r.teamKey)
       for (const id of ids.filter((t) => t.startsWith(r.teamKey + '-')).slice(0, 5)) {
         const issue = await tracker().lookup(r.teamKey, id)
-        const bound = intake.lookup({ projectId, source: 'linear', externalId: issue.uuid })
+        const { task } = bound(x, issue)
         const { links, ...summary } = issue
         add({
           ...summary,
-          taskId: bound?.taskId,
-          status: bound?.status,
+          taskId: task?.taskId,
+          status: task?.status,
           trusted: prior.some((y) => y.ticket === id) || slackThreadLink(links, x.root),
         })
       }
@@ -333,7 +415,7 @@ function createTriage({ db, intake, tracker, routes, identity, now = Date.now, a
     const current = get(x.id)
     if (current.revision !== x.revision) return
     const review = (reason) => save(x, { state: 'review', reason, candidates: found })
-    if (x.createdAt < r.autoSince || !x.auto || !r.auto || !routeFor(x.routeKey || x.channel)?.auto)
+    if (x.createdAt < r.autoSince || !x.auto || !r.auto || !settingsFor(x)?.auto)
       return review(x.reason.includes('編輯') ? x.reason : '請確認是否開票或追加。')
     if (
       otherTeam ||
@@ -368,8 +450,8 @@ function createTriage({ db, intake, tracker, routes, identity, now = Date.now, a
     return enqueue(x, { action: 'create', automatic: true })
   }
   function enqueue(x, choice) {
-    const r = routeFor(x.routeKey || x.channel)
-    valid(r && r.projectId === x.projectId)
+    const r = settingsFor(x)
+    valid(r)
     const key = 'triage-' + hash([x.projectId, x.id, x.stamp].join(':'))
     return save(x, {
       state: 'processing',
@@ -388,16 +470,17 @@ function createTriage({ db, intake, tracker, routes, identity, now = Date.now, a
       valid(
         alive() &&
           get(id)?.revision === x.revision &&
-          routeFor(x.routeKey || x.channel)?.projectId === projectId &&
+          settingsFor(x) &&
           (!intent.automatic ||
-            (routeFor(x.routeKey || x.channel).auto && (x.kind === 'mention' || x.createdAt >= r.autoSince))),
+            (settingsFor(x).auto && (x.kind === 'mention' || x.createdAt >= r.autoSince))),
         '來源或設定已變更。',
       )
     }
     guard()
     intake.search({ projectId, query: title.slice(0, 50) })
     const description = text + '\n\n' + url + '\n\n' + intent.key
-    let issue
+    let issue,
+      known = { external: true }
     if (x.kind === 'progress' && intent.action === 'create')
       return save(x, { state: 'review', intent: null, reason: '請選擇原任務查詢進度。' })
     if (intent.ticket) {
@@ -405,8 +488,8 @@ function createTriage({ db, intake, tracker, routes, identity, now = Date.now, a
       issue = await tracker().lookup(r.teamKey, intent.ticket)
       valid(!issue.canceled, '原工單已取消。')
       // A synced Slack comment may already exist. Read all pages before appending.
-      const bound = intake.lookup({ projectId, source: 'linear', externalId: issue.uuid })
-      valid(bound?.status !== 'canceled')
+      known = bound(x, issue)
+      valid(known.task?.status !== 'canceled')
       if (intent.automatic)
         valid(
           slackThreadLink(issue.links, x.root) || thread(x).some((y) => linked(y) && y.ticket === issue.ticket),
@@ -417,8 +500,8 @@ function createTriage({ db, intake, tracker, routes, identity, now = Date.now, a
       valid(!issue.canceled)
     }
     guard()
-    const ref = issue ? { source: 'linear', externalId: issue.uuid, key: issue.ticket, url: issue.url } : null
-    const target = ref ? intake.lookup({ projectId, source: 'linear', externalId: issue.uuid }) : null
+    const ref = issue && known.external ? { source: 'linear', externalId: issue.uuid, key: issue.ticket, url: issue.url } : null
+    const target = ref ? intake.lookup({ projectId, source: 'linear', externalId: issue.uuid }) : known.task
     if (x.kind === 'progress') {
       valid(intent.taskId || target, '追問進度需要原任務。')
       return draft(
@@ -438,7 +521,7 @@ function createTriage({ db, intake, tracker, routes, identity, now = Date.now, a
       notes: description,
       workflowId: r.workflowId || null,
       external: ref,
-      taskId: intent.taskId || null,
+      taskId: intent.taskId || (!known.external && known.task?.taskId) || null,
     }
     const task = await intake.submit(input)
     guard()
@@ -461,7 +544,7 @@ function createTriage({ db, intake, tracker, routes, identity, now = Date.now, a
     const { id, revision, action, taskId, ticket } = input
     const x = get(id)
     valid(x && x.revision === revision && !x.deleted, '回報已變更，請重新確認。')
-    valid(routeFor(x.routeKey || x.channel)?.projectId === x.projectId, '請先啟用原頻道。')
+    valid(settingsFor(x), '請先啟用原頻道。')
     if (action === 'draft' && linked(x)) return draft(x, true)
     if (action === 'retry' && ['failed', 'ignored'].includes(x.state)) {
       return save(x, {
@@ -499,18 +582,22 @@ function createTriage({ db, intake, tracker, routes, identity, now = Date.now, a
     if (action === 'merge') valid(!!taskId !== !!ticket, '請選擇一張工單或一個任務。')
     else valid(!taskId && !ticket)
     if (taskId) valid(intake.status({ taskId, projectId: x.projectId }).status !== 'canceled')
+    // New work opens in the route's project now. A ticket brings the report to its open task.
+    const r = routeFor(x.routeKey || x.channel)
+    let { projectId } = x
+    if (action === 'create') ({ projectId } = r)
+    else if (ticket && untouched(x)) projectId = home(r, x, [ticket])
+    const placed = { ...x, projectId, title, text }
     if (ticket)
-      valid(
-        /^[A-Z][A-Z0-9]*-[1-9]\d*$/.test(ticket) &&
-          ticket.startsWith(routeFor(x.routeKey || x.channel).teamKey + '-'),
-      )
-    return enqueue({ ...x, title, text }, { action, taskId, ticket })
+      valid(/^[A-Z][A-Z0-9]*-[1-9]\d*$/.test(ticket) && ticket.startsWith(settingsFor(placed).teamKey + '-'))
+    return enqueue(placed, { action, taskId, ticket })
   }
   let busy = false
   async function tick() {
     if (busy || !alive()) return
     busy = true
     try {
+      rehome()
       const rows = all().reverse()
       let limit = 12
       // Complete old intents before matching new reports. No second writer can
@@ -521,8 +608,8 @@ function createTriage({ db, intake, tracker, routes, identity, now = Date.now, a
           Number(b.state === 'processing') - Number(a.state === 'processing') || Number(b.auto) - Number(a.auto),
       )) {
         if (!alive()) return
-        const r = routeFor(x.routeKey || x.channel)
-        if (!r || r.projectId !== x.projectId || get(x.id)?.revision !== x.revision) continue
+        const r = settingsFor(x)
+        if (!r || get(x.id)?.revision !== x.revision) continue
         if (r.binding && x.auto && x.createdAt < r.autoSince) continue
         try {
           if (x.state === 'linked') {
@@ -579,6 +666,6 @@ function createTriage({ db, intake, tracker, routes, identity, now = Date.now, a
       busy = false
     }
   }
-  return { ingest, tick, decide, list, directTask, noteDirectDraft, busy: () => busy }
+  return { ingest, tick, decide, list, rehome, needs, directTask, noteDirectDraft, busy: () => busy }
 }
-module.exports = { createTriage, classify, valid }
+module.exports = { createTriage, classify, earlier, taskStatus, valid }

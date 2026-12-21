@@ -3,6 +3,7 @@ const test = require('node:test')
 const assert = require('node:assert/strict')
 const { DatabaseSync } = require('node:sqlite')
 const { createHash } = require('node:crypto')
+const { createAccounts } = require('./accounts.cjs')
 const { createSlackDM } = require('./slack-dm.cjs')
 
 const north={teamId:'TNORTH',userId:'UNORTH',workspace:'north-notes.slack.com',token:'north'}
@@ -23,7 +24,13 @@ function draft(account,n=1,{manual=false,thread=false}={}) {
 }
 function fixture() {
   const store=new Map(),writes=[],calls=[]
-  const secrets={write:async(k,v)=>store.set(k,v),read:async k=>store.get(k),remove:async k=>store.delete(k)}
+  const secrets={write:async()=>assert.fail('Values stay in the vault'),read:async k=>store.get(k),remove:k=>{store.delete(k)}}
+  // Grants named after the account; the values are the tokens Slack sees.
+  const vault={north:north.token,south:south.token}
+  const credentials={describe:k=>vault[k]?{id:k,name:k}:null,release(){},
+    read:async k=>{if(!vault[k])throw Error('請重新選擇保管庫項目。');return vault[k]}}
+  const db=new DatabaseSync(':memory:')
+  const accounts=createAccounts({db,secrets,credentials})
   let modify=()=>{},scopes='im:history,chat:write'
   const fetch=async (url,options)=>{
     assert.equal(options.redirect,'error')
@@ -53,14 +60,14 @@ function fixture() {
     modify(method,data)
     return Response.json(data,{headers:{'x-oauth-scopes':scopes}})
   }
-  const client=createSlackDM({secrets,fetch})
-  const connect=(account,item=draft(account))=>client.connect({projectId,...account},[item.origin.intakeProposal])
+  const client=createSlackDM({accounts,fetch})
+  const connect=(account,item=draft(account))=>client.connect({projectId,workspace:account.workspace,credential:account.token},[item.origin.intakeProposal])
   const dispatch=async (account,fields={},options={})=>{
     const item={...draft(account,1,options),...fields}
     const connectionId=await client.bind(item.projectId,item.origin.intakeProposal)
     return client.dispatch({...item,connectionId},()=>{})
   }
-  return {client,connect,dispatch,fetch,secrets,store,writes,calls,change:f=>{modify=f},scope:s=>{scopes=s}}
+  return {client,connect,dispatch,fetch,secrets,store,vault,credentials,db,writes,calls,change:f=>{modify=f},scope:s=>{scopes=s}}
 }
 
 test('same channel and timestamp in two workspaces require their own authorized identity',async()=>{
@@ -78,7 +85,6 @@ test('same channel and timestamp in two workspaces require their own authorized 
   await assert.rejects(f.dispatch(north,{projectId:'different'}))
   assert.equal(f.writes.length,0)
   await f.connect(south)
-  assert.equal(f.store.size,2)
   const result=await f.dispatch(south)
   assert.match(result.receipt,/^https:\/\/south-notes\.slack\.com\/archives\/D12345678\//)
   await f.dispatch(north,{}, {thread:true})
@@ -128,9 +134,36 @@ test('sensitive acknowledgement can be manually released, but never automaticall
 test('a connection replacement during reads fails before POST', async()=>{
   const f=fixture()
   await f.connect(north)
-  f.change(m=>{if(m==='conversations.history') f.store.values().next().value.id='replaced'})
+  f.change(m=>{if(m==='conversations.history') f.db.exec("UPDATE outbox_accounts SET data=json_set(data,'$.id','replaced')")})
   await assert.rejects(f.dispatch(north))
   assert.equal(f.writes.length,0)
+})
+
+test('a vault value replaced after approval, before or during the reads, is never used to send', async()=>{
+  const f=fixture()
+  await f.connect(north)
+  const item=draft(north), connectionId=await f.client.bind(projectId,item.origin.intakeProposal)
+  f.vault.north=south.token
+  await assert.rejects(f.client.dispatch({...item,connectionId},()=>assert.fail('claimed')))
+  assert.deepEqual(f.calls.map(c=>c.workspace),[north.workspace])
+  f.vault.north=north.token
+  f.change(m=>{if(m==='conversations.history') delete f.vault.north})
+  await assert.rejects(f.client.dispatch({...item,connectionId},()=>assert.fail('claimed')))
+  assert.equal(f.writes.length,0)
+})
+
+test('a saved token keeps its scheduled approvals until its account picks a vault item', async()=>{
+  const f=fixture()
+  const name='slack.'+createHash('sha256').update(JSON.stringify([projectId,north.workspace])).digest('hex')
+  f.store.set(name,{...north,projectId,id:'approved-before'})
+  await f.dispatch(north)
+  assert.equal(f.writes.length,1)
+  await assert.rejects(f.client.connect({projectId,workspace:north.workspace,credential:'south'},[draft(north).origin.intakeProposal]))
+  assert.equal(f.store.size,1)
+  await f.connect(north)
+  assert.equal(f.store.size,0)
+  await assert.rejects(f.client.dispatch({...draft(north),connectionId:'approved-before'},()=>assert.fail('claimed')))
+  assert.equal(f.writes.length,1)
 })
 
 test('a wrong post envelope, conflicting message or uncertain receipt never retries',async()=>{
@@ -160,7 +193,7 @@ test('workspace routes manual and automatic DM deliveries directly, forbids mixe
     id:'atelier-outbox',features:{register(){}},timeZone:()=> 'UTC',onDispose:fn=>clean.push(fn),
     commands:{ValidationError:Error,register:(name,handler)=>commands[name]=handler},
     workspace:{openStore:()=>new DatabaseSync(':memory:'),fromOwnView:()=>person,currentTask:()=>origin,
-      verify:o=>assert.equal(o.projectId,projectId),secrets:f.secrets,resume:async(o,content)=>wakes.push({o,content})}
+      verify:o=>assert.equal(o.projectId,projectId),secrets:f.secrets,credentials:f.credentials,intake:{projects:()=>[{id:projectId,name:'Example',workflows:[]}],tracked:()=>true,current:()=>true},resume:async(o,content)=>wakes.push({o,content})}
   }
   t.after(()=>clean.reverse().forEach(fn=>fn()))
   require('./index.cjs').activate(context)
@@ -172,7 +205,7 @@ test('workspace routes manual and automatic DM deliveries directly, forbids mixe
     person=true
     return item
   }
-  const connect=account=>call('connect',{service:'Slack',projectId,workspace:account.workspace,token:account.token})
+  const connect=account=>call('connect',{service:'Slack',projectId,workspace:account.workspace,credential:account.token})
   const learn=enabled=>call('learning',{projectId,workspace:north.workspace,enabled})
   const idle=()=>new Promise(resolve=>setImmediate(resolve))
   const send=async (...items)=>{await call('decide',{action:'send',items});await idle()}
@@ -187,7 +220,8 @@ test('workspace routes manual and automatic DM deliveries directly, forbids mixe
   await connect(north)
   await connect(south)
   const connections=await call('connections')
-  assert.deepEqual(connections.slack.map(c=>[c.workspace,c.userId]),[[north.workspace,north.userId],[south.workspace,south.userId]])
+  assert.deepEqual(connections.connections.map(c=>[c.workspace,c.userId,c.credential.name]),
+    [[north.workspace,north.userId,'north'],[south.workspace,south.userId,'south']])
   assert.doesNotMatch(JSON.stringify(connections),/"token"/)
   await assert.rejects(send(first,other),/分開核准/)
   assert.equal(f.writes.length,0)

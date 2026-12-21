@@ -17,6 +17,8 @@ const safe = e => e instanceof SlackError ? e : new SlackError('sync_failed')
 async function api(request, token, method, fields, signal, scopes = []) {
   if (!['auth.test','conversations.list','search.messages','conversations.history','conversations.replies','usergroups.list','apps.connections.open'].includes(method))
     throw new SlackError('invalid_method')
+  // A reader passes a function, because each round may bring a new value.
+  if (typeof token === 'function') token = token()
   if (typeof token !== 'string' || !/^[!-~]{1,8192}$/.test(token)) throw new SlackError('invalid_auth')
   try {
     const encoded = new URLSearchParams(fields).toString()

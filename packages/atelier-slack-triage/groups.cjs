@@ -13,7 +13,7 @@ const turn = 60000
  * groups take turns so many memberships do not use up the search limit.
  */
 function createGroupMentions({ fetch: request = globalThis.fetch, now = Date.now, ...options }) {
-  const { userToken, teamId, userId, url } = options
+  const { userToken, verify, teamId, userId, url } = options
   const controller = new AbortController(),
     { signal } = controller
   const readers = new Map()
@@ -23,6 +23,8 @@ function createGroupMentions({ fetch: request = globalThis.fetch, now = Date.now
     error = null
   async function refresh() {
     if (loadedAt !== null && now() - loadedAt < refreshAfter) return
+    if (verify) await verify()
+    if (signal.aborted) return
     const data = await api(request, userToken, 'usergroups.list', { include_users: 'true' }, signal)
     if (signal.aborted) return
     assertOrigin(data, teamId, url)

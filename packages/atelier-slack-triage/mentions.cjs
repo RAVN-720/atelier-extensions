@@ -38,8 +38,7 @@ function createMentions({
     (group !== null && !/^S[A-Z0-9]+$/.test(group)) ||
     !Number.isSafeInteger(since) ||
     since < 0 ||
-    typeof userToken !== 'string' ||
-    !/^[!-~]{1,8192}$/.test(userToken)
+    (typeof userToken !== 'function' && !/^[!-~]{1,8192}$/.test(userToken))
   )
     throw new Error('invalid_settings')
   const owner = teamId + ':' + userId + (participation ? ':own' : group ? ':' + group : '')
@@ -132,7 +131,7 @@ function createMentions({
         const response = await request(url.toString(), {
           method: 'GET',
           redirect: 'error',
-          headers: { Authorization: 'Bearer ' + userToken },
+          headers: { Authorization: 'Bearer ' + (typeof userToken === 'function' ? userToken() : userToken) },
           signal: AbortSignal.any([signal, AbortSignal.timeout(20000)]),
         })
         if (signal.aborted) return

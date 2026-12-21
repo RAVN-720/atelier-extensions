@@ -211,31 +211,59 @@ test('a batch across Slack workspaces decides each workspace separately',async t
   assert.ok(decisions.every(d=>d.action==='send'))
 })
 
-test('connection settings never reuse a credential field across workspaces',async t=>{
-  const items=['east','west'].map(id=>({id,projectId:id,project:'Ops',taskId:id,task:'Inbox',workspace:id+'.slack.com',
-    category:'received',revision:1,service:'Slack',recipient:'Example',title:'Receipt',body:'Hello',attachments:[],mode:'direct',state:'pending'}))
-  const calls=[]
-  const {$,all,w}=mount(t,{
+test('connections list each account with its project and vault item; a new one names project, service and item',async t=>{
+  const saved={projectId:'west',service:'Slack',workspace:'west.slack.com',userId:'UWEST',saved:true}
+  const state={projects:[{id:'east',name:'East'},{id:'west',name:'West'}],
+    workspaces:[{projectId:'east',workspace:'east.slack.com'},{projectId:'west',workspace:'west.slack.com'}],
+    connections:[{projectId:'east',service:'GitHub',credential:{id:'g1',name:'EAST_TOKEN',projectName:null}},saved]}
+  const calls=[],titles=[]
+  let picked={id:'g2',name:'PICKED'}
+  const {$,all,button,w}=mount(t,{
+    async requestHost(kind,{title}){assert.equal(kind,'pick-credential');titles.push(title);return picked},
     async call(path,input){
-      if(path==='atelier-outbox.list')return structuredClone({items,timeZone:'UTC'})
-      if(path==='atelier-outbox.connections')return {projects:items.map(({id,project})=>({id,name:project})),slack:items.map(({projectId,workspace})=>({projectId,workspace}))}
+      if(path==='atelier-outbox.list')return {items:[],timeZone:'UTC'}
+      if(path==='atelier-outbox.connections')return structuredClone(state)
       if(path==='atelier-outbox.connect'){calls.push(JSON.parse(JSON.stringify(input)));return {}}
       assert.fail('Unexpected procedure '+path)
     }
   })
-  const change=(el,value)=>{el.value=value;el.dispatchEvent(new w.Event('change',{bubbles:true}))}
+  const change=async(label,value)=>{
+    const box=()=>all('.connections label').find(l=>l.textContent.startsWith(label))?.querySelector('select')
+    const el=await waitFor(()=>{const b=box();return b&&!b.disabled&&b})
+    el.value=value;el.dispatchEvent(new w.Event('change',{bubbles:true}))
+  }
+  const idle=()=>waitFor(()=>button('更換')&&!button('更換').disabled)
   ;(await waitFor(()=>$('.top [aria-label="直接送出設定"]'))).click()
-  await waitFor(()=>$('.connections select'))
-  change(all('.connections select')[1],'Slack')
-  await waitFor(()=>all('.connections select')[2]?.value==='east.slack.com')
-  $('input[type=password]').value='first'
-  change($('.connections select'),'west')
-  await waitFor(()=>all('.connections select')[2]?.value==='west.slack.com')
-  assert.equal($('input[type=password]').value,'')
-  $('input[type=password]').value='second'
-  $('.connections .primary').click()
-  await waitFor(()=>calls.length)
-  assert.deepEqual(calls,[{projectId:'west',service:'Slack',workspace:'west.slack.com',token:'second'}])
+  const rows=await waitFor(()=>all('.connections section').length===3&&all('.connections section'))
+  assert.match(rows[0].textContent,/East · GitHub.*EAST_TOKEN · 全域/)
+  assert.match(rows[1].textContent,/West · Slack.*west\.slack\.com · UWEST.*先前儲存的權杖/)
+  assert.equal($('.connections input'),null)
+  rows[1].querySelector('.btn').click()
+  await waitFor(()=>calls.length===1)
+  await idle()
+  assert.ok(button('選擇保管庫項目').disabled)
+  await change('專案','east')
+  await waitFor(()=>all('.connections option').some(o=>o.textContent==='Asana'))
+  assert.equal(all('.connections option').some(o=>o.textContent==='GitHub'),false)
+  await change('服務','Slack')
+  await change('Slack 工作區','east.slack.com')
+  await waitFor(()=>!button('選擇保管庫項目').disabled)
+  picked=null
+  button('選擇保管庫項目').click()
+  await new Promise(r=>setTimeout(r,20))
+  assert.equal(calls.length,1)
+  picked={id:'g3',name:'NEXT'}
+  button('選擇保管庫項目').click()
+  await waitFor(()=>calls.length===2)
+  await idle()
+  button('移除連線').click()
+  ;(await waitFor(()=>button('確認移除'))).click()
+  await waitFor(()=>calls.length===3)
+  assert.deepEqual(calls,[
+    {projectId:'west',service:'Slack',workspace:'west.slack.com',credential:'g2'},
+    {projectId:'east',service:'Slack',workspace:'east.slack.com',credential:'g3'},
+    {projectId:'east',service:'GitHub',credential:null}])
+  assert.equal(titles[0],'選擇 Slack 權杖')
 })
 
 test('review a bound plan, remove a follow-up and confirm only what remains', async t=>{

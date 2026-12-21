@@ -81,21 +81,25 @@ function createDirectMessages({
     owner TEXT PRIMARY KEY, since INTEGER NOT NULL, synced INTEGER, retry INTEGER, error TEXT);
     CREATE TABLE IF NOT EXISTS dm_heads(
     owner TEXT NOT NULL, channel TEXT NOT NULL, ts TEXT NOT NULL, root TEXT NOT NULL,
-    due INTEGER, PRIMARY KEY(owner,channel));
+    due INTEGER, project TEXT, PRIMARY KEY(owner,channel));
     CREATE TABLE IF NOT EXISTS dm_drafts(
     owner TEXT NOT NULL, id TEXT NOT NULL, task TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY(owner,id))`)
+  if (!db.prepare('PRAGMA table_info(dm_heads)').all().some((c) => c.name === 'project'))
+    db.exec('ALTER TABLE dm_heads ADD COLUMN project TEXT')
   const previous = db.prepare('SELECT * FROM dm_sync WHERE owner=?').get(owner)
   let lastSync = previous?.since === since ? previous.synced : null
   let retryAt = previous?.retry ?? null,
     error = previous?.error ?? null
   const save = db.prepare('INSERT OR REPLACE INTO dm_sync VALUES(?,?,?,?,?)')
   const offer = db.prepare(`INSERT INTO dm_heads(owner,channel,ts,root,due) VALUES(?,?,?,?,?)
-    ON CONFLICT(owner,channel) DO UPDATE SET ts=excluded.ts, root=excluded.root, due=excluded.due
+    ON CONFLICT(owner,channel) DO UPDATE SET ts=excluded.ts, root=excluded.root, due=excluded.due, project=NULL
     WHERE excluded.ts>dm_heads.ts`)
   const pending = db.prepare(
     `SELECT * FROM dm_heads WHERE owner=? AND ts>=? AND due<=? ORDER BY due LIMIT 10`,
   )
   const finish = db.prepare('UPDATE dm_heads SET due=? WHERE owner=? AND channel=? AND ts=?')
+  // Fixed before the task is opened: a retry after a project change must not open a second one.
+  const claim = db.prepare('UPDATE dm_heads SET project=? WHERE owner=? AND channel=? AND ts=?')
   const receipt = db.prepare('INSERT OR REPLACE INTO dm_drafts VALUES(?,?,?,?)')
   const call = async (method, fields) => {
     const data = await api(request, userToken, method, fields, signal)
@@ -205,7 +209,7 @@ function createDirectMessages({
     )
     if (!source.files?.length && classify(source.text || '') === 'ignore') return null
     if (tagged?.wait) return now() + interval
-    if (tagged && (!tagged.taskId || tagged.projectId !== projectId || tagged.reply)) return null
+    if (tagged && (!tagged.taskId || tagged.reply)) return null
     const digest = createHash('sha256').update([owner, channel, ts].join(':')).digest('hex')
     const key = (manual ? 'slack-review-' : 'slack-dm-') + digest
     const link =
@@ -217,10 +221,12 @@ function createDirectMessages({
       (ts === root ? '' : '?thread_ts=' + root + '&cid=' + channel)
     const createdAt = Math.floor(Number(ts) * 1000)
     const title = 'Slack 私訊 · ' + new Date(createdAt).toISOString().slice(0, 16).replace('T', ' ') + ' UTC'
+    const destination = tagged?.projectId || row.project || projectId
+    if (!tagged) claim.run(destination, owner, channel, ts)
     const { taskId } =
       tagged ||
       (await intake.submit({
-        projectId,
+        projectId: destination,
         key: 'slack-dm-' + digest,
         title,
         notes: link,
@@ -238,10 +244,10 @@ function createDirectMessages({
       teamId,
       userId,
       taskId,
-      projectId,
+      projectId: destination,
     })
     await intake.notify({
-      projectId,
+      projectId: destination,
       taskId,
       key,
       content,
@@ -261,7 +267,7 @@ function createDirectMessages({
           kind: 'dm',
           routeKey: 'dm',
           channel,
-          projectId,
+          projectId: destination,
           taskId,
           title,
           url: link,

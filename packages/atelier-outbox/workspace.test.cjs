@@ -152,3 +152,58 @@ test('the page asks the host for the Slack names its drafts show',async t=>{
   // Two conversations wait: the badge counts them as the tab does.
   assert.equal(await commands['atelier-outbox.count'](),2)
 })
+
+test('connections cover every offered project, saved tokens included, and scheduled work survives the update',async t=>{
+  const {createHash}=require('node:crypto')
+  const {DatabaseSync}=require('node:sqlite')
+  const commands={},clean=[],sent=[],released=[]
+  const db=new DatabaseSync(':memory:')
+  const secrets={['github.'+createHash('sha256').update('north').digest('hex')]:{token:'saved',id:'before'}}
+  const vault={one:'first',two:'second'}
+  let origin={task:'Sample',taskId:'task',project:'North',projectId:'north',conversationId:'chat'}, person=true
+  t.mock.method(globalThis,'fetch',async (url,init)=>{
+    sent.push([init.method,init.headers.Authorization])
+    const pull='https://api.github.com/repos/sample-org/app'
+    return Response.json(init.method==='POST'?{id:9}:url.endsWith('/pulls/7')?{number:7}:{id:9,issue_url:pull+'/issues/7',body:'Ready'})
+  })
+  t.after(()=>clean.reverse().forEach(f=>f()))
+  require('./index.cjs').activate({
+    id:'atelier-outbox',features:{register(){}},timeZone:()=>'UTC',onDispose:f=>clean.push(f),
+    commands:{ValidationError:Error,register:(k,f)=>commands[k]=f},
+    workspace:{openStore:()=>db,fromOwnView:()=>person,currentTask:()=>origin,verify(){},resume:async()=>{},
+      intake:{projects:()=>[{id:'north',name:'North'},{id:'south',name:'South'}]},
+      secrets:{read:async k=>secrets[k]??null,write:async()=>assert.fail('Values stay in the vault'),remove:k=>{delete secrets[k]}},
+      credentials:{describe:k=>vault[k]?{id:k,name:k.toUpperCase()}:null,release:k=>released.push(k),
+        read:async k=>{if(!vault[k])throw Error('請重新選擇保管庫項目。');return vault[k]}}}
+  })
+  const call=(k,v)=>commands['atelier-outbox.'+k](v)
+  const list=async()=>(await call('connections')).connections.map(c=>[c.projectId,c.service,c.credential?.name??(c.saved?'saved':null)])
+  const send=async key=>{
+    const item=await call('agent.propose',{key,service:'GitHub',mode:'direct',recipient:'Sample',title:'Update',
+      target:'https://github.com/sample-org/app/pull/7',body:'Ready'})
+    await call('decide',{action:'send',items:[item]})
+    for(let i=0;i<50;i++){
+      const row=(await call('list')).items.find(x=>x.id===item.id)
+      if(!['scheduled','sending'].includes(row.state))return row.state
+      await new Promise(r=>setTimeout(r,5))
+    }
+  }
+  assert.deepEqual(await list(),[['north','GitHub','saved']])
+  assert.equal(await send('one'),'sent')
+  await call('connect',{projectId:'south',service:'GitHub',credential:'two'})
+  await assert.rejects(call('connect',{projectId:'elsewhere',service:'GitHub',credential:'one'}),/找不到此專案/)
+  assert.deepEqual(released,['one'])
+  await assert.rejects(call('connect',{projectId:'north',service:'GitHub',credential:'gone'}),/重新選擇/)
+  assert.deepEqual(await list(),[['south','GitHub','TWO'],['north','GitHub','saved']])
+  await call('connect',{projectId:'north',service:'GitHub',credential:'one'})
+  assert.deepEqual(secrets,{})
+  assert.equal(await send('two'),'sent')
+  origin={...origin,projectId:'south',project:'South'}
+  assert.equal(await send('three'),'sent')
+  assert.deepEqual(sent.filter(([m])=>m==='POST').map(([,a])=>a),['Bearer saved','Bearer first','Bearer second'])
+  delete vault.two
+  await assert.rejects(send('four'),/重新選擇/)
+  assert.deepEqual(await list(),[['south','GitHub',null],['north','GitHub','ONE']])
+  person=false
+  await assert.rejects(call('connect',{projectId:'south',service:'GitHub',credential:'one'}),/訊息匣/)
+})

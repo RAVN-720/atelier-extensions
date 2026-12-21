@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client'
 import { ArrowDownUp, ArrowRight, Bot, CalendarClock, Check, ChevronDown, CircleHelp, CirclePause, Clock, ExternalLink, FileText, Github, Hourglass, ListTodo, MessageSquare, MessageSquareReply,
   Paperclip, Presentation, Rows3, Search, Send, Settings2, Slack, SlidersHorizontal, Undo2, X } from 'lucide-react'
 import { Button, Checkbox, Input, MultilineInput, Pressable } from '../../view-ui/Controls'
+import { CredentialButton, credentialLabel } from '../../view-ui/CredentialButton'
 import { LoadingSkeleton } from '../../view-ui/LoadingSkeleton'
 import { Popover } from '../../view-ui/Overlay'
 import { SelectField } from '../../view-ui/SelectField'
@@ -479,61 +480,65 @@ function useQueue() {
   return { data, read, error, put, edits, update, save, revert: id => setDraft(id, null), unsaved: id => drafts.current.has(id) }
 }
 
-function Connections({ close }) {
-  const [projects, setProjects] = useState(null), [problem, warn] = useState('')
-  const [projectId, setProject] = useState(''), [service, setService] = useState('GitHub')
-  const [accounts, setAccounts] = useState([]), [domain, setDomain] = useState('')
-  const [confirm, ask] = useState(false), [busy, lock] = useState(false)
-  const input = useRef(null)
-  const project = projects?.find(p => p.id === projectId)
+const accountOf = ({ projectId, service, workspace }) => ({ projectId, service, workspace })
+
+function Account({ account, project, disabled, connect, onError }) {
+  const { service, workspace, userId, credential, saved } = account
+  const [removing, setRemoving] = useState(false)
   const slack = service === 'Slack'
-  const options = accounts.filter(a => a.projectId === projectId)
-  const account = slack && (options.find(a => a.workspace === domain) || options[0])
-  const connected = slack ? account?.connected : project?.[service.toLowerCase()]
-  async function load() {
-    const result = await call('connections')
-    setAccounts(result.slack || [])
-    setProjects(result.projects)
-    setProject(id => result.projects.some(p => p.id === id) ? id : result.projects[0]?.id || '')
-  }
+  return <section aria-label={project + ' · ' + service}>
+    <strong>{project} · {service}</strong>
+    {slack && <small>{workspace} · {userId}</small>}
+    <div className="line"><span>{saved ? '先前儲存的權杖' : credentialLabel(credential) || '保管庫項目已刪除'}</span>
+      <CredentialButton className="end" title={'選擇 ' + service + ' 權杖'} disabled={disabled} onError={onError}
+        onPick={item => connect({ ...accountOf(account), credential: item.id })}>更換</CredentialButton>
+      <Button variant={removing ? 'danger' : 'secondary'} disabled={disabled} onBlur={() => setRemoving(false)}
+        onClick={() => removing ? connect({ ...accountOf(account), credential: null }) : setRemoving(true)}>{removing ? '確認移除' : '移除連線'}</Button></div>
+    {removing && <small role="status">已排程的直接發送不會送出，會移到「需處理」。</small>}
+    {slack && <small>更換或移除會清除這個工作區的核准次數，並關閉自動核准。</small>}
+  </section>
+}
+
+function Connections({ close }) {
+  const [data, setData] = useState(null), [problem, warn] = useState('')
+  const [projectId, setProject] = useState(''), [service, setService] = useState(''), [domain, setDomain] = useState('')
+  const [busy, lock] = useState(false)
+  async function load() { setData(await call('connections')) }
   useEffect(() => { load().catch(() => warn('無法讀取連線。')) }, [])
-  async function connect(remove) {
-    const token = remove ? '' : input.current.value.trim()
-    if (!remove && !token) { warn('請填入存取權杖。'); return }
-    if (input.current) input.current.value = ''
+  async function connect(input) {
     warn(''); lock(true)
     try {
-      await call('connect', { projectId, service, token, ...(slack ? { workspace: account.workspace } : {}) })
-      ask(false)
+      await call('connect', input)
+      setProject(''); setService(''); setDomain('')
       await load()
-    } catch { warn(slack ? '無法驗證原工作區、本人帳號或私訊權限。' : '未能確認連線設定，請重新開啟查看。') }
+    } catch (e) { warn(failure(e)) }
     finally { lock(false) }
   }
+  const free = place => !data.connections.some(a => a.projectId === projectId && a.service === place.service && a.workspace === place.workspace)
+  const workspaces = data?.workspaces.filter(w => w.projectId === projectId && free({ ...w, service: 'Slack' })) || []
+  const services = !projectId ? [] : [...['GitHub', 'Asana'].filter(name => free({ service: name })), ...(workspaces.length ? ['Slack'] : [])]
+  const slack = service === 'Slack'
   return <Modal label="直接送出設定" close={() => { if (!busy) close() }}>
     <div className="connections">
-      {!projects && !problem && <LoadingSkeleton/>}
-      {projects?.length === 0 && <p>收到專案的第一則草稿後，即可在這裡設定連線。</p>}
-      {project && <>
-        <label>專案<select value={projectId} disabled={busy} onChange={e => { setProject(e.target.value); setDomain(''); ask(false); warn('') }}>
-          {projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
-        <label>服務<select disabled={busy} value={service} onChange={e => { setService(e.target.value); setDomain(''); ask(false); warn('') }}>
-          <option>GitHub</option><option>Asana</option><option>Slack</option></select></label>
-        {slack && !account ? <p>此專案收到第一則私訊草稿後，才能連接原工作區。</p> : <>
-          {slack && <label>原工作區<select value={account.workspace} disabled={busy} onChange={e => { setDomain(e.target.value); ask(false); warn('') }}>
-            {options.map(a => <option key={a.workspace} value={a.workspace}>{a.workspace}</option>)}</select>
-            {connected && <small>{account.teamId} · {account.userId}</small>}</label>}
-          <small>{connected ? '已設定' : '尚未設定'} · 直接送出僅支援純文字回覆。</small>
-          {confirm ? <>
-            <p>確定要移除 {project.name} 的 {account?.workspace || service} 連線？已排程的直接發送可能無法完成。{slack && '移除後會清除這個工作區的核准次數。'}</p>
-            <div className="line"><Button disabled={busy} onClick={() => ask(false)}>返回</Button>
-              <Button variant="danger" disabled={busy} onClick={() => connect(true)}>確認移除</Button></div>
-          </> : <>
-            {connected && slack && <small>更新連線會重設核准次數並關閉自動核准。</small>}
-            <label>{slack ? '原帳號的 Slack 使用者權杖' : '存取權杖'}<Input ref={input} key={JSON.stringify([projectId, service, account?.workspace])} disabled={busy} type="password" autoComplete="new-password" spellCheck={false}/></label>
-            <div className="line">{connected && <Button disabled={busy} onClick={() => ask(true)}>移除連線</Button>}
-              <Button className="end" disabled={busy} variant="primary" onClick={() => connect(false)}>{connected ? '更新連線' : '儲存連線'}</Button></div>
-          </>}
-        </>}
+      {!data && !problem && <LoadingSkeleton/>}
+      {data && <>
+        {data.connections.map(a => <Account key={[a.projectId, a.service, a.workspace].join(':')} account={a} disabled={busy} connect={connect} onError={warn}
+          project={data.projects.find(p => p.id === a.projectId)?.name || a.projectId}/>)}
+        <section aria-label="新增連線">
+          <strong>新增連線</strong>
+          <label>專案<select value={projectId} disabled={busy} onChange={e => { setProject(e.target.value); setService(''); setDomain('') }}>
+            <option value="" disabled>選擇專案</option>
+            {data.projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
+          <label>服務<select value={service} disabled={busy || !projectId} onChange={e => { setService(e.target.value); setDomain('') }}>
+            <option value="" disabled>選擇服務</option>
+            {services.map(name => <option key={name}>{name}</option>)}</select></label>
+          {slack && <label>Slack 工作區<select value={domain} disabled={busy} onChange={e => setDomain(e.target.value)}>
+            <option value="" disabled>選擇工作區</option>
+            {workspaces.map(w => <option key={w.workspace} value={w.workspace}>{w.workspace}</option>)}</select></label>}
+          {projectId && !data.workspaces.some(w => w.projectId === projectId) && <small>專案收到第一則 Slack 私訊草稿後，才能連接原工作區。</small>}
+          <CredentialButton variant="primary" title={'選擇 ' + service + ' 權杖'} disabled={busy || !service || (slack && !domain)} onError={warn}
+            onPick={item => connect({ projectId, service, ...(slack ? { workspace: domain } : {}), credential: item.id })}>選擇保管庫項目</CredentialButton>
+        </section>
       </>}
       {problem && <p role="alert">{problem}</p>}
     </div>

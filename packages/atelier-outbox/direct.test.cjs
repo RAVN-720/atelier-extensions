@@ -2,6 +2,8 @@
 
 const {test} = require('node:test')
 const assert = require('node:assert/strict')
+const {DatabaseSync} = require('node:sqlite')
+const {createAccounts} = require('./accounts.cjs')
 const {createDirect} = require('./direct.cjs')
 const providers = new Map()
 require('./index.cjs').activate({ features:{register:(key, provider) => providers.set(key,provider.execute)} })
@@ -12,29 +14,35 @@ const item = {
 }
 const pr = 'https://api.github.com/repos/code/project'
 const api = 'https://app.asana.com/api/1.0'
-const credentials = { projectId:item.projectId, service:item.service, token:'dummy' }
+const place = { projectId:item.projectId, service:item.service, credential:'vault-one' }
+const savedName = 'github.' + require('node:crypto').createHash('sha256').update(item.projectId).digest('hex')
 function fixture(responses) {
-  const map = new Map()
-  const calls = []
+  const secrets = new Map(), vault = {'vault-one':'dummy','vault-two':'other'}
+  const calls = [], released = []
+  let paused = () => {}
+  const db = new DatabaseSync(':memory:')
+  const accounts = createAccounts({db,
+    secrets:{read:async k=>secrets.get(k),write:async()=>assert.fail('Values stay in the vault'),remove:k=>{secrets.delete(k)}},
+    credentials:{
+      describe:k=>vault[k] ? {id:k,name:k} : null,
+      read:async k=>{if(!vault[k])throw Object.assign(Error('請重新選擇保管庫項目。'),{code:'credential_not_granted'});return vault[k]},
+      release:k=>released.push(k)
+    }
+  })
   const direct = createDirect({
-    github:providers.get('github-outbox'), asana:providers.get('asana-outbox'),
-    secrets:{
-      read:async k=>map.get(k),
-      write:async (k,v)=>{assert.match(k,/^[a-z0-9][a-z0-9._-]{0,127}$/);map.set(k,v)},
-      remove:async k=>map.delete(k)
-    },
+    github:providers.get('github-outbox'), asana:providers.get('asana-outbox'), accounts,
     fetch:async (url,init)=>{
       assert.equal(init.redirect,'error')
-      assert.equal(init.headers.Authorization,'Bearer dummy')
-      calls.push([url,init.method,init.body && JSON.parse(init.body)])
+      calls.push([url,init.method,init.body && JSON.parse(init.body),init.headers.Authorization])
       const json=responses.shift()
+      paused()
       return {ok:!!json,json:async()=>json}
     }
   })
-  return {direct,calls}
+  return {direct,accounts,secrets,vault,released,db,calls,during:fn=>{paused=fn}}
 }
 async function approve(direct,draft) {
-  await direct.connect({...credentials,service:draft.service})
+  await direct.connect({...place,projectId:draft.projectId,service:draft.service})
   const [ref] = await direct.bind([draft])
   return {...draft,...ref}
 }
@@ -44,9 +52,9 @@ test('GitHub checks PR, posts a single comment and reads the resulting ID',async
   const result=await direct.dispatch(await approve(direct,item))
   assert.equal(result.receipt,item.target+'#issuecomment-12')
   assert.deepEqual(calls,[
-    [pr+'/pulls/6','GET',undefined],
-    [pr+'/issues/6/comments','POST',{body:item.body}],
-    [pr+'/issues/comments/12','GET',undefined]
+    [pr+'/pulls/6','GET',undefined,'Bearer dummy'],
+    [pr+'/issues/6/comments','POST',{body:item.body},'Bearer dummy'],
+    [pr+'/issues/comments/12','GET',undefined,'Bearer dummy']
   ])
 })
 
@@ -55,7 +63,7 @@ test('GitHub review replies match the parent and cannot be confirmed by differen
   const {direct,calls}=fixture([parent,{id:8},parent,{...parent,id:8,in_reply_to_id:7,body:'changed'}])
   const ready=await approve(direct,{...item,target:item.target+'#discussion_r7'})
   await assert.rejects(direct.dispatch(ready))
-  assert.deepEqual(calls.filter(c=>c[1]==='POST'),[[pr+'/pulls/6/comments/7/replies','POST',{body:item.body}]])
+  assert.deepEqual(calls.filter(c=>c[1]==='POST'),[[pr+'/pulls/6/comments/7/replies','POST',{body:item.body},'Bearer dummy']])
 })
 
 test('Asana input remains plain text through rich text encoding and verification',async()=>{
@@ -64,7 +72,7 @@ test('Asana input remains plain text through rich text encoding and verification
   const target='https://app.asana.com/0/0/11'
   const ready=await approve(direct,{...item,service:'Asana',target})
   assert.equal((await direct.dispatch(ready)).receipt,target+'/42')
-  assert.deepEqual(calls[0],[api+'/tasks/11/stories','POST',{data:{html_text}}])
+  assert.deepEqual(calls[0],[api+'/tasks/11/stories','POST',{data:{html_text}},'Bearer dummy'])
   assert.ok(calls[1][0].startsWith(api+'/stories/42?'))
 })
 
@@ -76,12 +84,59 @@ test('targets, account changes, missing credentials and project mismatch fail be
   await assert.rejects(direct.bind([item]))
   const ready=await approve(direct,item)
   await assert.rejects(direct.dispatch({...ready,projectId:'other'}))
-  await direct.connect({...credentials,token:'rotated'})
-  await assert.rejects(direct.dispatch(ready))
-  assert.deepEqual(await direct.connections([item,item]),{projects:[{id:'notes',name:'Paper Notes',github:true,asana:false}]})
-  await direct.connect({...credentials,token:''})
+  await assert.rejects(direct.connect({...place,credential:'gone'}),/重新選擇/)
+  await direct.connect({...place,credential:null})
   await assert.rejects(direct.dispatch(ready))
   assert.deepEqual(calls,[])
+})
+
+test('each project sends with its own vault item, and the store never holds a value',async()=>{
+  const read=[{number:6},{id:12},{id:12,issue_url:pr+'/issues/6',body:item.body}]
+  const {direct,calls,db,released}=fixture([...read,...structuredClone(read)])
+  const other={...item,projectId:'studio'}
+  await direct.connect({...place,projectId:'studio',credential:'vault-two'})
+  await direct.connect(place)
+  const refs=await direct.bind([item,other])
+  await direct.dispatch({...item,...refs[0]})
+  await direct.dispatch({...other,...refs[1]})
+  assert.deepEqual(calls.filter(c=>c[1]==='POST').map(c=>c[3]),['Bearer dummy','Bearer other'])
+  const stored=JSON.stringify([db.prepare('SELECT * FROM outbox_accounts').all(),refs])
+  assert.doesNotMatch(stored,/dummy|"other"/)
+  await direct.connect({...place,credential:'vault-two'})
+  await direct.connect({...place,projectId:'studio',credential:null})
+  assert.deepEqual(released,['vault-one'])
+  await direct.connect({...place,credential:null})
+  assert.deepEqual(released,['vault-one','vault-two'])
+})
+
+for (const [change,apply] of Object.entries({
+  'a replaced value':f=>{f.vault['vault-one']='rotated'},
+  'a deleted item':f=>{delete f.vault['vault-one']},
+  'another item':f=>f.direct.connect({...place,credential:'vault-two'}),
+  'the same item picked again':f=>f.direct.connect(place),
+})) test('an approval is refused after '+change+', also between the check and the write',async()=>{
+  const before=fixture([]), ready=await approve(before.direct,item)
+  await apply(before)
+  await assert.rejects(before.direct.dispatch(ready))
+  assert.deepEqual(before.calls,[])
+  const during=fixture([{number:6},{id:12}]), next=await approve(during.direct,item)
+  during.during(()=>apply(during))
+  await assert.rejects(during.direct.dispatch(next))
+  assert.deepEqual(during.calls.map(c=>c[1]),['GET'])
+})
+
+test('a token saved before the vault keeps its approvals until an item is picked for it',async()=>{
+  const {direct,secrets,calls}=fixture([{number:6},{id:12},{id:12,issue_url:pr+'/issues/6',body:item.body}])
+  secrets.set(savedName,{token:'saved',id:'approved-before'})
+  assert.deepEqual(await direct.bind([item]),[{id:item.id,revision:1,connectionId:'approved-before'}])
+  await direct.dispatch({...item,connectionId:'approved-before'})
+  assert.equal(calls[1][3],'Bearer saved')
+  await assert.rejects(direct.connect({...place,credential:'gone'}))
+  assert.equal(secrets.size,1)
+  await direct.connect(place)
+  assert.equal(secrets.size,0)
+  await assert.rejects(direct.dispatch({...item,connectionId:'approved-before'}))
+  assert.equal(calls.length,3)
 })
 
 test('a failed read does not replay a write',async()=>{
