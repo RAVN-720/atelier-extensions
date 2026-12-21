@@ -64,10 +64,10 @@ function Route({initial,projects,busy,run,close,connected}) {
   const project=projects.find(x=>x.id===row.projectId)
   const workflows=project?.workflows || []
   const field = (key,title,props={}) => <label>{title}<Input value={row[key]??''} onChange={e=>change({[key]:e.target.value})} {...props}/></label>
-  const flag = (key,title) => <label className="line"><Checkbox checked={row[key]} onChange={e=>change({[key]:e.target.checked})}/>{title}</label>
+  const flag = (key,title) => <label className="line"><Checkbox checked={!!row[key]} onChange={e=>change({[key]:e.target.checked})}/>{title}</label>
   const save = () => {
     const payload=Object.fromEntries(Object.keys(emptyRoute).map(k=>[k,typeof row[k]==='string'?row[k].trim():row[k]]))
-    run('route',{...payload,days:Number(row.days),...(direct?{unified:true}:{})}, close)
+    run('route',{...payload,days:Number(row.days),...(direct?{unified:true,groups:!!row.groups}:{})}, close)
   }
   return <section className="stack panel">
     <h3 className="line">{direct?'所有直接標註':initial.channel?'# '+initial.channel:'新增頻道'}<Button variant="icon" className="end" aria-label="關閉頻道設定" onClick={close}><X/></Button></h3>
@@ -92,6 +92,7 @@ function Route({initial,projects,busy,run,close,connected}) {
     {direct&&<>
       {field('days','尋找近期討論串的天數（1–365）',{type:'number',min:1,max:365})}
       {flag('enabled','自動處理所有直接標註我的新訊息')}
+      {flag('groups','包含標註我所在的 Slack 群組')}
       <p>含可搜尋的私訊與私密頻道。找出你近期參與、被標註和已綁定的討論串，只同步啟用後的新回覆。任務只記錄時間和連結，同一串會追加到原任務。需 search:read 和對應頻道的 history 權限。私訊與直接標註共用專案，儲存後無法更換。</p>
     </>}
     {!connected&&<p>請先設定標註與頻道連線。</p>}
@@ -142,7 +143,7 @@ function Settings({data,run,busy}) {
     <div className="stack"><DirectMessages data={data} run={run} busy={busy}/><Credentials connection={data.connection} run={run} busy={busy}/><ImportThread domain={domainOf(data.connection.url)} routes={channels} run={run} busy={busy}/></div>
     <div className="stack">
       <section className="panel stack">
-        {!data.routes.some(r=>r.channel==='*')&&<Button onClick={()=>select({...emptyRoute,channel:'*',auto:true})}>設定所有直接標註</Button>}
+        {!data.routes.some(r=>r.channel==='*')&&<Button onClick={()=>select({...emptyRoute,channel:'*',auto:true,groups:true})}>設定所有直接標註</Button>}
         <div className="line"><h3>接收頻道</h3><Button className="end" onClick={()=>select(emptyRoute)}><Plus/>新增頻道</Button></div>
         {channels.map(route=><Pressable className="line route" aria-pressed={target?.channel===route.channel} key={route.channel} onClick={()=>select(route)}>
           <Hash/>{route.channel==='*'?'所有直接標註':route.channel}<strong>{nameOf(data.projects,route.projectId)}</strong>

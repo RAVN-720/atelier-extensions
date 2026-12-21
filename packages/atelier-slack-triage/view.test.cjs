@@ -205,6 +205,7 @@ test('workspace selector isolates inbox decisions, drafts, target links and secr
   assert.equal(route.projectId,'p2')
   assert.equal(route.slot,'secondary')
   assert.equal(route.channel,'*')
+  assert.equal(route.groups,true)
   await waitFor(()=>!fields('專案'))
   button('啟用私訊擬稿').click()
   const dm=await waitFor(()=>calls.find(([m,r])=>m==='route'&&r.channel==='dm')?.[1])

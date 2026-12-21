@@ -42,6 +42,7 @@ function fixture(t, initial = {}, legacy) {
     if (method === 'search.messages') return ok({ messages: { matches: f.results(token, query) } })
     if (method === 'conversations.history') return ok({ messages: f.results(token, 'is:dm') })
     if (method === 'conversations.replies' && f.replies) return ok({ messages: f.replies })
+    if (method === 'usergroups.list' && f.groups) return ok({ usergroups: f.groups })
     assert.fail('Unexpected Slack procedure')
   })
   const launch = () =>
@@ -301,4 +302,38 @@ test('unified slots discover recent participation without backfill and route unt
   assert.equal(state.secondary.items.length, 1)
   assert.equal(state.secondary.items[0].taskId, 'second-owner')
   assert.equal(f.tasks.length, 0)
+})
+
+test('group tags need the switch, start when it is turned on, and stop with it', async (t) => {
+  const f = fixture(t)
+  const { connect, route, sync, list } = f.commands
+  const text = '<@SWEB> can someone look?'
+  const said = []
+  const say = () => said.push({ user: 'UOTHER', ts: ((f.time - 1000) / 1000).toFixed(6), channel: { id: 'C123456' }, text })
+  f.groups = [{ id: 'SWEB', users: ['UALPHA'], date_delete: 0 }]
+  f.results = (_, query) => (query === '<@SWEB>' ? said : [])
+  await connect({ userToken: 'alpha' })
+  await route({ ...direct, unified: true })
+  await tick()
+  f.time += 61000
+  say()
+  await sync()
+  assert.equal(f.reads.some((r) => r.method === 'usergroups.list'), false)
+
+  f.time += 61000
+  await route({ ...direct, unified: true, groups: true })
+  await sync()
+  assert.equal(f.notices.length, 0)
+  f.time += 61000
+  say()
+  await sync()
+  assert.equal(f.notices.length, 1)
+  const [saved] = (await list()).routes
+  assert.deepEqual([saved.groups, 'groupsSince' in saved], [true, false])
+
+  await route({ ...direct, unified: true, groups: false })
+  f.time += 61000
+  say()
+  await sync()
+  assert.equal(f.notices.length, 1)
 })
