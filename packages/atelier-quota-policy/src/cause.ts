@@ -47,14 +47,22 @@ function concurrentRuns(db: Facts, from: number, to: number): string {
  * usage is only attributed when it ends, so these tokens are missing from the task figures.
  * A run closed after the alarm was open at it; one never closed counts only while it runs. */
 function openRuns(db: Facts, from: number, to: number): string {
+  // Without statistics SQLite otherwise walks all task events via the source index.
+  // NOT INDEXED still allows rowid lookups for the two indexed candidate ranges.
   const runs = db.prepare(`SELECT t.title, COALESCE(n.name, r.node_id) AS node, e.started_at AS startedAt,
       (SELECT COALESCE(SUM(${headline('m.')}), 0) FROM model_requests m WHERE m.root_session_id = e.session_id AND m.at > ? AND m.at <= ?) AS tokens,
       EXISTS(SELECT 1 FROM task_node_visits v JOIN agent_interactions q ON q.scope_kind = 'workflow-stage' AND q.scope_id = r.task_id
         AND q.scope_version = v.node_id || ':' || v.arrived_at AND q.status = 'pending' WHERE v.id = r.visit_id) AS formPending
-    FROM token_usage_events e JOIN task_stage_records r ON r.id = e.ref_id LEFT JOIN tasks t ON t.id = e.source_id
+    FROM token_usage_events e NOT INDEXED JOIN task_stage_records r ON r.id = e.ref_id LEFT JOIN tasks t ON t.id = e.source_id
     LEFT JOIN workflow_nodes n ON n.id = r.node_id
-    WHERE e.source = 'task' AND e.started_at <= ? AND (e.ended_at > ? OR (e.ended_at IS NULL AND r.status = 'running')) ORDER BY tokens DESC`)
-    .all(from, to, to, to) as Array<{ title: string | null; node: string | null; startedAt: number; tokens: number; formPending: number }>
+    WHERE e.rowid IN (
+      SELECT rowid FROM token_usage_events WHERE ended_at > ?
+      UNION ALL
+      SELECT rowid FROM token_usage_events WHERE source = 'task' AND ended_at IS NULL)
+      AND e.source = 'task' AND e.started_at <= ?
+      AND (e.ended_at > ? OR (e.ended_at IS NULL AND r.status = 'running'))
+    ORDER BY tokens DESC, e.started_at, e.rowid`)
+    .all(from, to, to, to, to) as Array<{ title: string | null; node: string | null; startedAt: number; tokens: number; formPending: number }>
   return `Open stage runs at alarm: ${runs.length}${runs.map(run => `; "${run.title ?? ''}" ${run.node ?? '-'} open since ${clock(run.startedAt)}, ${tokens(run.tokens)} in window${run.formPending ? ', form pending' : ''}`).join('')}`
 }
 
