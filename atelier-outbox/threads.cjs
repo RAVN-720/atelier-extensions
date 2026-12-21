@@ -2,8 +2,8 @@
 // 訊息匣: one list of conversation threads over both queues, this package's proposals and core task-outbox drafts.
 // Pure data shaping for the view; no procedure calls.
 
-const sources = ['slack', 'github', 'asana', 'slides']
-const names = { slack: 'Slack', github: 'GitHub', asana: 'Asana', slides: 'Google 簡報' }
+const sources = ['slack', 'github', 'asana', 'slides', 'notion']
+const names = { slack: 'Slack', github: 'GitHub', asana: 'Asana', slides: 'Google 簡報', notion: 'Notion' }
 
 function sourceOf(service = '') {
   const value = String(service).toLowerCase()
@@ -11,6 +11,7 @@ function sourceOf(service = '') {
   if (value.startsWith('github')) return 'github'
   if (value.startsWith('asana')) return 'asana'
   if (value.includes('slides') || value.includes('簡報')) return 'slides'
+  if (value.startsWith('notion')) return 'notion'
   return 'other'
 }
 
@@ -18,8 +19,9 @@ const slackLink = /^https:\/\/([a-z0-9-]+)\.slack\.com\/archives\/([A-Z0-9]+)(?:
 const githubLink = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/(?:pull|issues)\/(\d+)(?:#discussion_r(\d+))?/
 const asanaLink = /^https:\/\/app\.asana\.com\/(?:0\/\d+\/(\d+)|1\/\d+\/(?:project\/\d+\/)?task\/(\d+))/
 const slidesLink = /^https:\/\/docs\.google\.com\/presentation\/d\/([^/?#]+)[^?#]*(?:\?(?:[^#]*&)?disco=([^&#]+))?(?:[^#]*#slide=([^&]+))?/
+const notionLink = /^https:\/\/(?:app\.notion\.com|(?:www\.)?notion\.so)\/(?:[^?#]*[-/])?([0-9a-f]{32})(?:\?(?:[^#]*&)?d=([0-9a-f]{32}))?/
 
-/** Where a reply lands, as one key per conversation: a Slack thread, a PR or its review thread, an Asana task, a Slides comment. */
+/** Where a reply lands, as one key per conversation: a Slack thread, a PR or its review thread, an Asana task, a Slides or Notion comment. */
 function locate(source, target = '') {
   let m
   if (source === 'slack' && (m = slackLink.exec(target))) {
@@ -34,6 +36,9 @@ function locate(source, target = '') {
   }
   if (source === 'slides' && (m = slidesLink.exec(target))) {
     return { key: 'slides:' + m[1] + ':' + (m[2] || m[3] || ''), place: m[3] ? '第 ' + m[3] + ' 頁' : 'Google 簡報', thread: !!m[2] }
+  }
+  if (source === 'notion' && (m = notionLink.exec(target))) {
+    return { key: 'notion:' + m[1] + ':' + (m[2] || ''), place: 'Notion 頁面', thread: !!m[2] }
   }
   return { key: 'other:' + target, place: '', thread: false }
 }
