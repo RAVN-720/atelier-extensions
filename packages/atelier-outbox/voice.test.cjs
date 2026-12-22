@@ -57,11 +57,13 @@ test('only the project view edits and applies, while preflight exposes only appl
   await assert.rejects(call('voiceSave',{...draft,comments:[note,note]}))
   await assert.rejects(call('voiceSave',{...draft,text:'x'.repeat(16001)}))
   const saved = await call('voiceSave',draft)
-  assert.deepEqual(saved,{...draft,revision:1,applied:'',learning:null})
+  assert.deepEqual(saved,{...draft,revision:1,applied:'',learning:null,
+    guideId:'default',name:'預設語氣',when:'',appliedName:'',appliedWhen:'',
+    guides:[{guideId:'default',name:'預設語氣',when:'',active:false}]})
   await assert.rejects(call('voiceSave',{...draft,apply:true}),/其他視窗/)
   const read = () => call('agent.propose',{voiceOnly:true})
   ctx.person = false
-  for (const op of ['voiceProjects','voice','voiceLearn','voiceSave']) await assert.rejects(call(op,saved),/訊息匣/)
+  for (const op of ['voiceProjects','voice','voiceLearn','voiceSave','voiceManage']) await assert.rejects(call(op,saved),/訊息匣/)
   assert.deepEqual(await read(),{instructions:''})
   ctx.person = true
   await call('voiceSave',{...saved,apply:true})
@@ -187,4 +189,138 @@ test('an abandoned run expires and cannot replace a newer proposal or the applie
   const after = await call('voice',north)
   assert.match(after.learning.error,/帳號/)
   assert.equal(after.applied,draft.text)
+})
+
+const managers = {name:'向主管報告',when:'在 Asana 回覆主管'}
+const peers = {name:'團隊討論',when:'回覆專案同事'}
+const ref = ({projectId,guideId,revision}) => ({projectId,guideId,revision})
+
+test('legacy fallback retains its applied text, draft, comments and in-flight work after adding a guide',async t=>{
+  const {call,ctx,db} = setup(t)
+  const input = {text:'Previous draft',comments:[note],references:[]}
+  const learning = {id:'first',taskId:'pending',status:'pending',startedAt:Date.now(),input}
+  db.prepare('INSERT INTO outbox_voice VALUES(?,?)').run('north',JSON.stringify({...draft,revision:7,applied:'Existing',learning}))
+  const original = await call('voice',north)
+  assert.equal(original.guideId,'default')
+  assert.equal(original.revision,7)
+  assert.equal(original.learning.input,undefined)
+  await call('voiceManage',{...ref(original),action:'create',...managers})
+  ctx.person = false
+  ctx.origin.taskId = 'pending'
+  assert.deepEqual(await call('agent.voice-input',{id:'first'}),input)
+  await call('agent.voice-result',{...sample,id:'first'})
+  assert.deepEqual(await call('agent.propose',{voiceOnly:true}),{instructions:'Existing'})
+  ctx.person = true
+  const current = await call('voice',north)
+  assert.equal(current.text,draft.text)
+  assert.deepEqual(current.comments,[note])
+  assert.equal(current.learning.text,sample.text)
+  assert.equal(current.guides.length,2)
+  assert.equal(current.guides[1].active,true)
+})
+
+test('guide operations guard stale revisions, protect fallback and validate conditional fields',async t=>{
+  const {call} = setup(t)
+  for (const action of ['up','down','delete','other']) await assert.rejects(call('voiceManage',{...draft,action}))
+  for (const bad of [{name:'x'.repeat(61)},{when:'x'.repeat(501)}]) {
+    await assert.rejects(call('voiceManage',{...draft,action:'create',...bad}))
+  }
+  const a = await call('voiceManage',{...draft,action:'create'})
+  await assert.rejects(call('voiceManage',{...draft,action:'create'}),/其他視窗/)
+  assert.deepEqual(a.comments,[])
+  assert.equal(a.text,'')
+  await assert.rejects(call('voiceLearn',a),/使用時機/)
+  for (const action of ['up','down']) await assert.rejects(call('voiceManage',{...a,action}))
+  for (const bad of [{name:' '},{when:' '},{text:' '},{name:'x'.repeat(61)},{when:'x'.repeat(501)}]) {
+    await assert.rejects(call('voiceSave',{...a,...managers,text:'Example',...bad,apply:true}))
+  }
+  const b = await call('voiceManage',{...a,action:'create',...peers})
+  assert.deepEqual(b.guides.map(g=>g.guideId),[b.guideId,a.guideId,'default'])
+  const moved = await call('voiceManage',{...b,action:'down'})
+  assert.deepEqual(moved.guides.map(g=>g.guideId),[a.guideId,b.guideId,'default'])
+  await assert.rejects(call('voiceManage',{...b,action:'delete'}),/其他視窗/)
+  const top = await call('voiceManage',{...moved,action:'up'})
+  assert.equal(top.guides[0].guideId,top.guideId)
+  const remaining = await call('voiceManage',{...top,action:'delete'})
+  assert.equal(remaining.guideId,'default')
+  assert.deepEqual(remaining.guides.map(g=>g.guideId),[a.guideId,'default'])
+  await assert.rejects(call('voice',top))
+  await assert.rejects(call('voiceSave',top))
+  await assert.rejects(call('voiceLearn',top))
+})
+
+test('task chooses one published guide from a priority index, without draft contents or project overrides',async t=>{
+  const {call,ctx} = setup(t)
+  const read = guideId => call('agent.propose',{voiceOnly:true,...(guideId && {guideId})})
+  const choices = async () => {
+    const {instructions} = await read()
+    assert.doesNotMatch(instructions,/開頭先寫結論|First body|Second body|Private draft|Private title|Private condition/)
+    return JSON.parse(instructions.split('\n').at(-1))
+  }
+  const standard = await call('voiceSave',{...draft,apply:true})
+  const a = await call('voiceManage',{...ref(standard),action:'create',...managers})
+  await call('voiceSave',{...a,apply:true,text:'First body'})
+  const b = await call('voiceManage',{...ref(standard),revision:standard.revision+1,action:'create',...peers})
+  const applied = await call('voiceSave',{...b,apply:true,text:'Second body'})
+  const updated = await call('voiceSave',{...applied,name:'Private title',when:'Private condition',text:'Private draft'})
+  assert.equal(updated.appliedName,peers.name)
+  assert.equal(updated.appliedWhen,peers.when)
+  ctx.person = false
+  const primary = {...peers,guideId:b.guideId}, secondary = {...managers,guideId:a.guideId}
+  assert.deepEqual(await choices(),[primary,secondary])
+  assert.deepEqual(await read('default'),{instructions:draft.text})
+  assert.deepEqual(await read(b.guideId),{instructions:'Second body'})
+  await assert.rejects(call('agent.propose',{voiceOnly:true,guideId:a.guideId,body:'Never enqueue'}))
+  ctx.origin.projectId = 'south'
+  await assert.rejects(read(b.guideId))
+  assert.deepEqual(await read(),{instructions:''})
+  ctx.origin.projectId = 'north'
+  ctx.person = true
+  const moved = await call('voiceManage',{...updated,action:'down'})
+  ctx.person = false
+  assert.deepEqual(await choices(),[secondary,primary])
+  ctx.person = true
+  const disabled = await call('voiceSave',{...ref(moved),disable:true})
+  assert.equal(disabled.text,'Private draft')
+  assert.equal(disabled.when,'Private condition')
+  assert.equal(disabled.applied,'')
+  assert.equal(disabled.guides[1].active,false)
+  ctx.person = false
+  await assert.rejects(read(b.guideId))
+  assert.deepEqual(await choices(),[secondary])
+  ctx.person = true
+  await call('voiceManage',{...await call('voice',a),action:'delete'})
+  ctx.person = false
+  await assert.rejects(read(a.guideId))
+  assert.deepEqual(await read(),{instructions:draft.text})
+})
+
+test('parallel learning snapshots conditions separately, shares the temporary grant and rejects deleted guide callbacks',async t=>{
+  const {call,ctx,calls,grants} = setup(t)
+  const a = await call('voiceManage',{...draft,action:'create',...managers})
+  const b = await call('voiceManage',{...a,action:'create',...peers})
+  const current = await call('voice',a)
+  const [first,second] = await Promise.all([call('voiceLearn',current),call('voiceLearn',b)])
+  assert.deepEqual(grants,[['north',true],['north',false]])
+  assert.notEqual(first.learning.taskId,second.learning.taskId)
+  await call('voiceSave',{...first,when:'new condition',comments:[note]})
+  ctx.person = false
+  ctx.origin = calls[0].origin
+  assert.ok(calls[0].content.includes('clearly matching'))
+  assert.ok(!calls[0].content.includes(managers.when))
+  assert.deepEqual(await call('agent.voice-input',{id:first.learning.id}),{...managers,text:'',comments:[],references:[]})
+  await assert.rejects(call('agent.voice-input',{id:second.learning.id}))
+  await assert.rejects(call('agent.voice-result',{...sample,id:second.learning.id}))
+  await call('agent.voice-result',{...sample,id:first.learning.id})
+  ctx.person = true
+  const ready = await call('voice',first)
+  assert.equal(ready.when,'new condition')
+  assert.deepEqual(ready.comments,[note])
+  assert.equal(ready.learning.text,sample.text)
+  assert.equal((await call('voice',second)).learning.status,'pending')
+  await call('voiceManage',{...second,action:'delete'})
+  ctx.person = false
+  ctx.origin = calls[1].origin
+  await assert.rejects(call('agent.voice-result',{...sample,id:second.learning.id}))
+  assert.deepEqual(await call('agent.propose',{voiceOnly:true}),{instructions:''})
 })
