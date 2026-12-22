@@ -1,3 +1,4 @@
+import { msg, t as uiText, useLocale as useUiLocale } from '../../../../../messages'
 import { Pressable } from '../../../../../../../view-ui/Controls'
 import { List } from '../../../../../../../view-ui/Layout'
 import { useEffect, useState } from 'react'
@@ -15,17 +16,18 @@ const selectDetails = (state: CanvasState) => state.details
 
 /** 畫布: one card per canvas, with its first pages and what waits in it. */
 export function TaskCanvases({ store, canvases }: { store: CanvasStore; canvases: CanvasSummary[] }) {
+  useUiLocale()
   const details = useCanvasState(store, selectDetails)
   if (!canvases.length) return null
-  return <section className="cv-cards" aria-label="畫布">
+  return <section className="cv-cards" aria-label={uiText("畫布")}>
     {canvases.map(canvas => {
       const detail = details[canvas.id], open = detail ? openItems(detail.threads) : canvas.counts.open
       const waiting = detail ? roundItems(detail).filter(({ item }) => isWaiting(item)).length : canvas.counts.sent + canvas.counts.done + canvas.counts.not_done
       const unread = (detail?.canvas ?? canvas).counts.unread ?? 0
-      const facts = [unread ? `${unread} 則新回覆` : '', `${canvas.pageCount} 頁`, canvas.rev > 1 ? `第 ${canvas.rev} 版` : '', waiting ? `上一輪的意見 ${waiting}` : ''].filter(Boolean)
+      const facts = [unread ? msg`${unread} 則新回覆` : '', msg`${canvas.pageCount} 頁`, canvas.rev > 1 ? msg`第 ${canvas.rev} 版` : '', waiting ? msg`上一輪的意見 ${waiting}` : ''].filter(Boolean)
       return <Pressable type="button" key={canvas.id} className="card cv-card" data-canvas-card={canvas.id}
         onClick={event => store.openView({ canvasId: canvas.id, pageId: null, mode: 'auto', from: event.currentTarget })}>
-        <span className="cv-card-head"><CanvasIcon size={18}/><b>{canvas.title}</b>{detail && updatedPages(detail).length > 0 && <i className="cv-new">有更新</i>}<CountBadge count={open} label={detail?.threads.some(thread => thread.items.some(item => item.pendingReply)) ? `意見 ${open} 則` : undefined}/></span>
+        <span className="cv-card-head"><CanvasIcon size={18}/><b>{canvas.title}</b>{detail && updatedPages(detail).length > 0 && <i className="cv-new">{uiText("有更新")}</i>}<CountBadge count={open} label={detail?.threads.some(thread => thread.items.some(item => item.pendingReply)) ? msg`意見 ${open} 則` : undefined}/></span>
         {canvas.thumbs.length > 0 && <span className="cv-strip">{canvas.thumbs.slice(0, 4).map((image, index) => <ImageFace key={`${index}:${image.sha256}`} client={store.client} canvasId={canvas.id} image={image}/>)}</span>}
         <small>{facts.join(' · ')}</small>
       </Pressable>
@@ -74,11 +76,12 @@ export function canvasCases(store: CanvasStore, visitId: string, report: TestRep
 const selectAll = (state: CanvasState) => state
 /** Words whose canvas cannot be opened: comments of the old report viewer without a page here, and what was typed before the canvas left. */
 export function LooseWords({ store, addFeedback }: { store: CanvasStore; addFeedback: (text: string) => void }) {
+  useUiLocale()
   const state = useCanvasState(store, selectAll)
   const words = store.unsent().filter(word => word.key.startsWith('local:') || (state.host !== 'unknown' && !hasCanvas(state, word) && (state.host === 'off' || !state.list?.canvases.some(canvas => canvas.id === word.canvasId))))
   if (!words.length) return null
-  return <section className="card task-decision-section cv-stray" aria-label="其他意見">
-    <h3>其他意見<small>{words.length}</small></h3>
+  return <section className="card task-decision-section cv-stray" aria-label={uiText("其他意見")}>
+    <h3>{uiText("其他意見")}<small>{words.length}</small></h3>
     <List className="cv-items">{words.map(word => <UnsentRow key={word.key} store={store} state={state} word={word} addFeedback={addFeedback}/>)}</List>
   </section>
 }

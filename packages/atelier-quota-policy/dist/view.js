@@ -981,9 +981,9 @@
         exports.useState = function(initialState) {
           return resolveDispatcher().useState(initialState);
         };
-        exports.useSyncExternalStore = function(subscribe, getSnapshot, getServerSnapshot) {
+        exports.useSyncExternalStore = function(subscribe2, getSnapshot, getServerSnapshot) {
           return resolveDispatcher().useSyncExternalStore(
-            subscribe,
+            subscribe2,
             getSnapshot,
             getServerSnapshot
           );
@@ -5932,33 +5932,33 @@
         function pingEngtangledActionScope() {
           if (0 === --currentEntangledPendingCount && (-1 < transitionUpdateTime || (transitionStartTime = -1.1), null !== currentEntangledListeners)) {
             null !== currentEntangledActionThenable && (currentEntangledActionThenable.status = "fulfilled");
-            var listeners = currentEntangledListeners;
+            var listeners2 = currentEntangledListeners;
             currentEntangledListeners = null;
             currentEntangledLane = 0;
             currentEntangledActionThenable = null;
-            for (var i = 0; i < listeners.length; i++) (0, listeners[i])();
+            for (var i = 0; i < listeners2.length; i++) (0, listeners2[i])();
           }
         }
         function chainThenableValue(thenable, result) {
-          var listeners = [], thenableWithOverride = {
+          var listeners2 = [], thenableWithOverride = {
             status: "pending",
             value: null,
             reason: null,
             then: function(resolve) {
-              listeners.push(resolve);
+              listeners2.push(resolve);
             }
           };
           thenable.then(
             function() {
               thenableWithOverride.status = "fulfilled";
               thenableWithOverride.value = result;
-              for (var i = 0; i < listeners.length; i++) (0, listeners[i])(result);
+              for (var i = 0; i < listeners2.length; i++) (0, listeners2[i])(result);
             },
             function(error) {
               thenableWithOverride.status = "rejected";
               thenableWithOverride.reason = error;
-              for (error = 0; error < listeners.length; error++)
-                (0, listeners[error])(void 0);
+              for (error = 0; error < listeners2.length; error++)
+                (0, listeners2[error])(void 0);
             }
           );
           return thenableWithOverride;
@@ -7513,7 +7513,7 @@
           }
           return [newState, dispatch];
         }
-        function mountSyncExternalStore(subscribe, getSnapshot, getServerSnapshot) {
+        function mountSyncExternalStore(subscribe2, getSnapshot, getServerSnapshot) {
           var fiber = currentlyRenderingFiber, hook = mountWorkInProgressHook();
           if (isHydrating) {
             if (void 0 === getServerSnapshot)
@@ -7539,8 +7539,8 @@
           getServerSnapshot = { value: nextSnapshot, getSnapshot };
           hook.queue = getServerSnapshot;
           mountEffect(
-            subscribeToStore.bind(null, fiber, getServerSnapshot, subscribe),
-            [subscribe]
+            subscribeToStore.bind(null, fiber, getServerSnapshot, subscribe2),
+            [subscribe2]
           );
           fiber.flags |= 2048;
           pushSimpleEffect(
@@ -7557,7 +7557,7 @@
           );
           return nextSnapshot;
         }
-        function updateSyncExternalStore(subscribe, getSnapshot, getServerSnapshot) {
+        function updateSyncExternalStore(subscribe2, getSnapshot, getServerSnapshot) {
           var fiber = currentlyRenderingFiber, hook = updateWorkInProgressHook(), isHydrating$jscomp$0 = isHydrating;
           if (isHydrating$jscomp$0) {
             if (void 0 === getServerSnapshot)
@@ -7577,8 +7577,8 @@
           ))
             hook.memoizedState = getServerSnapshot, didReceiveUpdate = true;
           hook = hook.queue;
-          var create = subscribeToStore.bind(null, fiber, hook, subscribe);
-          updateEffectImpl(2048, Passive, create, [subscribe]);
+          var create = subscribeToStore.bind(null, fiber, hook, subscribe2);
+          updateEffectImpl(2048, Passive, create, [subscribe2]);
           if (hook.getSnapshot !== getSnapshot || cachedSnapshot || null !== workInProgressHook && workInProgressHook.memoizedState.tag & HasEffect) {
             fiber.flags |= 2048;
             pushSimpleEffect(
@@ -7612,8 +7612,8 @@
           inst.getSnapshot = getSnapshot;
           checkIfSnapshotChanged(inst) && forceStoreRerender(fiber);
         }
-        function subscribeToStore(fiber, inst, subscribe) {
-          return subscribe(function() {
+        function subscribeToStore(fiber, inst, subscribe2) {
+          return subscribe2(function() {
             checkIfSnapshotChanged(inst) && (startUpdateTimerByLane(2, "updateSyncExternalStore()", fiber), forceStoreRerender(fiber));
           });
         }
@@ -15606,15 +15606,15 @@
           };
         }
         function accumulateTwoPhaseListeners(targetFiber, reactName) {
-          for (var captureName = reactName + "Capture", listeners = []; null !== targetFiber; ) {
+          for (var captureName = reactName + "Capture", listeners2 = []; null !== targetFiber; ) {
             var _instance3 = targetFiber, stateNode = _instance3.stateNode;
             _instance3 = _instance3.tag;
-            5 !== _instance3 && 26 !== _instance3 && 27 !== _instance3 || null === stateNode || (_instance3 = getListener(targetFiber, captureName), null != _instance3 && listeners.unshift(
+            5 !== _instance3 && 26 !== _instance3 && 27 !== _instance3 || null === stateNode || (_instance3 = getListener(targetFiber, captureName), null != _instance3 && listeners2.unshift(
               createDispatchListener(targetFiber, _instance3, stateNode)
-            ), _instance3 = getListener(targetFiber, reactName), null != _instance3 && listeners.push(
+            ), _instance3 = getListener(targetFiber, reactName), null != _instance3 && listeners2.push(
               createDispatchListener(targetFiber, _instance3, stateNode)
             ));
-            if (3 === targetFiber.tag) return listeners;
+            if (3 === targetFiber.tag) return listeners2;
             targetFiber = targetFiber.return;
           }
           return [];
@@ -15627,18 +15627,18 @@
           return inst ? inst : null;
         }
         function accumulateEnterLeaveListenersForEvent(dispatchQueue, event, target, common, inCapturePhase) {
-          for (var registrationName = event._reactName, listeners = []; null !== target && target !== common; ) {
+          for (var registrationName = event._reactName, listeners2 = []; null !== target && target !== common; ) {
             var _instance4 = target, alternate = _instance4.alternate, stateNode = _instance4.stateNode;
             _instance4 = _instance4.tag;
             if (null !== alternate && alternate === common) break;
-            5 !== _instance4 && 26 !== _instance4 && 27 !== _instance4 || null === stateNode || (alternate = stateNode, inCapturePhase ? (stateNode = getListener(target, registrationName), null != stateNode && listeners.unshift(
+            5 !== _instance4 && 26 !== _instance4 && 27 !== _instance4 || null === stateNode || (alternate = stateNode, inCapturePhase ? (stateNode = getListener(target, registrationName), null != stateNode && listeners2.unshift(
               createDispatchListener(target, stateNode, alternate)
-            )) : inCapturePhase || (stateNode = getListener(target, registrationName), null != stateNode && listeners.push(
+            )) : inCapturePhase || (stateNode = getListener(target, registrationName), null != stateNode && listeners2.push(
               createDispatchListener(target, stateNode, alternate)
             )));
             target = target.return;
           }
-          0 !== listeners.length && dispatchQueue.push({ event, listeners });
+          0 !== listeners2.length && dispatchQueue.push({ event, listeners: listeners2 });
         }
         function validatePropertiesInDevelopment(type, props) {
           validateProperties$2(type, props);
@@ -19857,15 +19857,15 @@
         var rendererCursorDEV = createCursor(null);
         var rendererSigil = {};
         var currentlyRenderingFiber$1 = null, lastContextDependency = null, isDisallowedContextReadInDEV = false, AbortControllerLocal = "undefined" !== typeof AbortController ? AbortController : function() {
-          var listeners = [], signal = this.signal = {
+          var listeners2 = [], signal = this.signal = {
             aborted: false,
             addEventListener: function(type, listener) {
-              listeners.push(listener);
+              listeners2.push(listener);
             }
           };
           this.abort = function() {
             signal.aborted = true;
-            listeners.forEach(function(listener) {
+            listeners2.forEach(function(listener) {
               return listener();
             });
           };
@@ -20279,11 +20279,11 @@
             mountHookTypesDev();
             return mountTransition();
           },
-          useSyncExternalStore: function(subscribe, getSnapshot, getServerSnapshot) {
+          useSyncExternalStore: function(subscribe2, getSnapshot, getServerSnapshot) {
             currentHookNameInDev = "useSyncExternalStore";
             mountHookTypesDev();
             return mountSyncExternalStore(
-              subscribe,
+              subscribe2,
               getSnapshot,
               getServerSnapshot
             );
@@ -20409,11 +20409,11 @@
             updateHookTypesDev();
             return mountTransition();
           },
-          useSyncExternalStore: function(subscribe, getSnapshot, getServerSnapshot) {
+          useSyncExternalStore: function(subscribe2, getSnapshot, getServerSnapshot) {
             currentHookNameInDev = "useSyncExternalStore";
             updateHookTypesDev();
             return mountSyncExternalStore(
-              subscribe,
+              subscribe2,
               getSnapshot,
               getServerSnapshot
             );
@@ -20539,11 +20539,11 @@
             updateHookTypesDev();
             return updateTransition();
           },
-          useSyncExternalStore: function(subscribe, getSnapshot, getServerSnapshot) {
+          useSyncExternalStore: function(subscribe2, getSnapshot, getServerSnapshot) {
             currentHookNameInDev = "useSyncExternalStore";
             updateHookTypesDev();
             return updateSyncExternalStore(
-              subscribe,
+              subscribe2,
               getSnapshot,
               getServerSnapshot
             );
@@ -20669,11 +20669,11 @@
             updateHookTypesDev();
             return rerenderTransition();
           },
-          useSyncExternalStore: function(subscribe, getSnapshot, getServerSnapshot) {
+          useSyncExternalStore: function(subscribe2, getSnapshot, getServerSnapshot) {
             currentHookNameInDev = "useSyncExternalStore";
             updateHookTypesDev();
             return updateSyncExternalStore(
-              subscribe,
+              subscribe2,
               getSnapshot,
               getServerSnapshot
             );
@@ -20816,12 +20816,12 @@
             mountHookTypesDev();
             return mountTransition();
           },
-          useSyncExternalStore: function(subscribe, getSnapshot, getServerSnapshot) {
+          useSyncExternalStore: function(subscribe2, getSnapshot, getServerSnapshot) {
             currentHookNameInDev = "useSyncExternalStore";
             warnInvalidHookAccess();
             mountHookTypesDev();
             return mountSyncExternalStore(
-              subscribe,
+              subscribe2,
               getSnapshot,
               getServerSnapshot
             );
@@ -20971,12 +20971,12 @@
             updateHookTypesDev();
             return updateTransition();
           },
-          useSyncExternalStore: function(subscribe, getSnapshot, getServerSnapshot) {
+          useSyncExternalStore: function(subscribe2, getSnapshot, getServerSnapshot) {
             currentHookNameInDev = "useSyncExternalStore";
             warnInvalidHookAccess();
             updateHookTypesDev();
             return updateSyncExternalStore(
-              subscribe,
+              subscribe2,
               getSnapshot,
               getServerSnapshot
             );
@@ -21126,12 +21126,12 @@
             updateHookTypesDev();
             return rerenderTransition();
           },
-          useSyncExternalStore: function(subscribe, getSnapshot, getServerSnapshot) {
+          useSyncExternalStore: function(subscribe2, getSnapshot, getServerSnapshot) {
             currentHookNameInDev = "useSyncExternalStore";
             warnInvalidHookAccess();
             updateHookTypesDev();
             return updateSyncExternalStore(
-              subscribe,
+              subscribe2,
               getSnapshot,
               getServerSnapshot
             );
@@ -21726,7 +21726,7 @@
         function is(x, y) {
           return x === y && (0 !== x || 1 / x === 1 / y) || x !== x && y !== y;
         }
-        function useSyncExternalStore$2(subscribe, getSnapshot) {
+        function useSyncExternalStore$2(subscribe2, getSnapshot) {
           didWarnOld18Alpha || void 0 === React.startTransition || (didWarnOld18Alpha = true, console.error(
             "You are using an outdated, pre-release alpha of React 18 that does not support useSyncExternalStore. The use-sync-external-store shim will not work correctly. Upgrade to a newer pre-release."
           ));
@@ -21747,16 +21747,16 @@
               inst.getSnapshot = getSnapshot;
               checkIfSnapshotChanged(inst) && forceUpdate({ inst });
             },
-            [subscribe, value, getSnapshot]
+            [subscribe2, value, getSnapshot]
           );
           useEffect5(
             function() {
               checkIfSnapshotChanged(inst) && forceUpdate({ inst });
-              return subscribe(function() {
+              return subscribe2(function() {
                 checkIfSnapshotChanged(inst) && forceUpdate({ inst });
               });
             },
-            [subscribe]
+            [subscribe2]
           );
           useDebugValue(value);
           return value;
@@ -21771,7 +21771,7 @@
             return true;
           }
         }
-        function useSyncExternalStore$1(subscribe, getSnapshot) {
+        function useSyncExternalStore$1(subscribe2, getSnapshot) {
           return getSnapshot();
         }
         "undefined" !== typeof __REACT_DEVTOOLS_GLOBAL_HOOK__ && "function" === typeof __REACT_DEVTOOLS_GLOBAL_HOOK__.registerInternalModuleStart && __REACT_DEVTOOLS_GLOBAL_HOOK__.registerInternalModuleStart(Error());
@@ -21792,6 +21792,80 @@
         module.exports = require_use_sync_external_store_shim_development();
       }
     }
+  });
+
+  // ../../view-ui/i18n.ts
+  var import_react = __toESM(require_react(), 1);
+  var host = globalThis.atelierView;
+  var listeners = /* @__PURE__ */ new Set();
+  var locale = "zh-TW";
+  host?.onState?.((state) => {
+    const next = state.locale === "en" ? "en" : "zh-TW";
+    if (locale === next) return;
+    locale = next;
+    for (const notify of listeners) notify();
+  });
+  var subscribe = (notify) => {
+    listeners.add(notify);
+    return () => {
+      listeners.delete(notify);
+    };
+  };
+  var getLocale = () => locale;
+  var useLocale = () => (0, import_react.useSyncExternalStore)(subscribe, getLocale, getLocale);
+  function messages(catalog) {
+    function t3(source) {
+      if (locale !== "en") return source;
+      const key = source.trim();
+      return Object.hasOwn(catalog, key) ? source.replace(key, () => catalog[key]) : source;
+    }
+    function msg3(parts, ...values) {
+      const key = parts.reduce((text, part, i) => text + "{" + (i - 1) + "}" + part);
+      return t3(key).replace(/\{(\d+)\}/g, (_, index) => String(values[Number(index)]));
+    }
+    return { t: t3, msg: msg3 };
+  }
+
+  // messages.ts
+  var { t, msg } = messages({
+    "{0} \u885D\u523A\u6A21\u5F0F": "{0} Running Mode",
+    "{0} \u885D\u523A\u6A21\u5F0F\u9078\u64C7": "{0} Sprint Mode Selection",
+    "{0}\uFF1A{1}\u885D\u523A\u4E2D{2}": "{0}: {1} charge {2}",
+    "{0}\uFF1A\u5C1A\u672A\u53D6\u5F97\u885D\u523A\u72C0\u614B": "{0}: Not yet obtained the sprint state",
+    "{0}\uFF1A\u672A\u958B\u555F\u885D\u523A\uFF0C\u4F7F\u7528\u4E00\u822C\u9650\u5236": "{0}: No optimization enabled, using general limits",
+    "{0}\uFF1A\u6BCF\u9031\u984D\u5EA6\u91CD\u7F6E\u524D 4 \u5C0F\u6642\uFF08{1}\uFF09\u81EA\u52D5\u958B\u555F\u885D\u523A": "{0}: Auto start of the burst before the weekly quota resets, 4 hours ({1}) in advance.",
+    "{0}\uFF1A\u8B80\u4E0D\u5230\u984D\u5EA6\uFF0C\u66AB\u4E0D\u885D\u523A": "{0}: Unable to read the quota. No boost for now.",
+    "{0}\uFF1A\u91CD\u7F6E\u6642\u9593\u672A\u77E5\uFF0C\u66AB\u4E0D\u885D\u523A": "{0} has no known reset time. Sprint paused.",
+    "{0}\uFF1A\u984D\u5EA6\u5DF2\u7528\u5B8C\uFF0C\u7121\u6CD5\u885D\u523A": "{0}: The quota has been used up, and no boost is available.",
+    "\u4E3B\u6A5F\u53EF\u80FD\u5DF2\u6536\u5230\u8B8A\u66F4\u3002\u8ACB\u91CD\u8A66\u78BA\u8A8D\u7D50\u679C\u3002": "The host may have already received the changes. Please try again to confirm the result.",
+    "\u5269\u9918\u4F4E\u65BC": "Remaining less than",
+    "\u5269\u9918\u9AD8\u65BC": "Remaining is higher than",
+    "\u5DF2\u4F7F\u7528\u4F4E\u65BC": "Used less than",
+    "\u5DF2\u5132\u5B58": "Saved",
+    "\u624B\u52D5": "Manual",
+    "\u6B63\u5728\u5132\u5B58\u2026": "Saving...",
+    "\u6BCF 5 \u5206\u9418\u6AA2\u67E5\u9031\u984D\u5EA6\uFF0C\u6BCF\u500B\u5E33\u865F\u3001\u9031\u671F\u8207\u898F\u5247\u63D0\u9192\u4E00\u6B21\u3002\u8ACB\u5728\u300C\u5DE5\u4F5C\u901A\u77E5\u300D\u555F\u7528\u624B\u6A5F\u63A8\u64AD\u3002": 'Check the weekly quota every 5 minutes, and remind each account, period, and rule once. Please enable the email push notification in "Work Notifications".',
+    "\u7528\u91CF\u504F\u4F4E": "Low usage",
+    "\u78BA\u8A8D\u4E0A\u6B21\u8B8A\u66F4": "Confirm last change",
+    "\u81EA\u52D5": "Automatic",
+    "\u885D\u523A\u6A21\u5F0F": "Sprint mode",
+    "\u8A2D\u5B9A": "Settings",
+    "\u8B80\u4E0D\u5230\u984D\u5EA6\u63D0\u9192\uFF1A{0}": "Unreadable quota reminder: {0}",
+    "\u9031\u984D\u5EA6\u63D0\u9192": "Weekly quota reminder",
+    "\u91CD\u7F6E\u524D 4 \u5C0F\u6642\u81EA\u52D5\u885D\u523A": "Auto sprint before reset 4 hours",
+    "\u91CD\u8A2D\u524D {0} \u5C0F\u6642": "Previous Reset Time: {0} Hours",
+    "\u91CD\u8A2D\u524D\u5E7E\u5C0F\u6642\u63D0\u9192": "Reset previous hours' reminders",
+    "\u91CD\u8A2D\u524D\u9084\u6709\u984D\u5EA6": "There is still quota before reset",
+    "\u91CD\u8A66": "Retry",
+    "\u91CD\u8A66\u8B80\u53D6": "Retry to read",
+    "\u958B\u555F": "Open",
+    "\u958B\u555F\u5F8C\u53EF\u8D85\u904E\u4E00\u822C\u984D\u5EA6\u4E0A\u9650\uFF0C\u76F4\u5230\u5E33\u865F\u91CD\u7F6E\u3002\u95DC\u9589\u6703\u6062\u5FA9\u4E00\u822C\u9650\u5236\uFF0C\u5305\u542B\u6D88\u8017\u904E\u5FEB\u715E\u8ECA\u3002": "Once enabled, it can exceed the general limit until the account is reset. When disabled, the general restrictions will be restored, including the overspeed braking.",
+    "\u95DC\u9589": "Close",
+    "\u984D\u5EA6": "Quota",
+    "\u984D\u5EA6\u5FEB\u7528\u5B8C": "The quota is about to run out",
+    "\u984D\u5EA6\u63D0\u9192": "Quota alerts",
+    "\u984D\u5EA6\u63D0\u9192\u6C92\u6709\u5B58\u5230\uFF1A{0}": "The quota reminder has not been saved: {0}",
+    "\uFF0C\u5230 {0} \u91CD\u7F6E": ", reset to {0}"
   });
 
   // ../../view-ui/Controls.tsx
@@ -21826,11 +21900,11 @@
   }
 
   // view/index.tsx
-  var import_react60 = __toESM(require_react());
+  var import_react61 = __toESM(require_react());
   var import_client = __toESM(require_client());
 
   // ../../node_modules/lucide-react/dist/esm/createLucideIcon.js
-  var import_react2 = __toESM(require_react());
+  var import_react3 = __toESM(require_react());
 
   // ../../node_modules/lucide-react/dist/esm/shared/src/utils/mergeClasses.js
   var mergeClasses = (...classes) => classes.filter((className, index, array) => {
@@ -21853,7 +21927,7 @@
   };
 
   // ../../node_modules/lucide-react/dist/esm/Icon.js
-  var import_react = __toESM(require_react());
+  var import_react2 = __toESM(require_react());
 
   // ../../node_modules/lucide-react/dist/esm/defaultAttributes.js
   var defaultAttributes = {
@@ -21879,7 +21953,7 @@
   };
 
   // ../../node_modules/lucide-react/dist/esm/Icon.js
-  var Icon = (0, import_react.forwardRef)(
+  var Icon = (0, import_react2.forwardRef)(
     ({
       color = "currentColor",
       size = 24,
@@ -21889,7 +21963,7 @@
       children,
       iconNode,
       ...rest
-    }, ref) => (0, import_react.createElement)(
+    }, ref) => (0, import_react2.createElement)(
       "svg",
       {
         ref,
@@ -21903,7 +21977,7 @@
         ...rest
       },
       [
-        ...iconNode.map(([tag, attrs]) => (0, import_react.createElement)(tag, attrs)),
+        ...iconNode.map(([tag, attrs]) => (0, import_react2.createElement)(tag, attrs)),
         ...Array.isArray(children) ? children : [children]
       ]
     )
@@ -21911,8 +21985,8 @@
 
   // ../../node_modules/lucide-react/dist/esm/createLucideIcon.js
   var createLucideIcon = (iconName, iconNode) => {
-    const Component = (0, import_react2.forwardRef)(
-      ({ className, ...props }, ref) => (0, import_react2.createElement)(Icon, {
+    const Component = (0, import_react3.forwardRef)(
+      ({ className, ...props }, ref) => (0, import_react3.createElement)(Icon, {
         ref,
         iconNode,
         className: mergeClasses(
@@ -22018,8 +22092,22 @@
     );
   }
 
+  // ../../view-ui/messages.ts
+  var { t: t2, msg: msg2 } = messages({
+    "\u4E0A\u6B21\u540C\u6B65": "Last Synchronization",
+    "\u4E4B\u9593\u7684\u6574\u6578\u3002": "The integer between them.",
+    "\u4E4B\u9593\u7684\u6578\u5B57\u3002": "The numbers between them.",
+    "\u5167\u5BB9": "Content",
+    "\u5168\u57DF": "Global",
+    "\u7121\u6CD5\u958B\u555F\u4FDD\u7BA1\u5EAB\u3002": "The vault cannot be opened.",
+    "\u78BA\u8A8D\u79FB\u9664": "Confirm removal",
+    "\u79FB\u9664\u9023\u7DDA": "Disconnect connection",
+    "\u8ACB\u8F38\u5165 0 \u5230": "Enter a value from 0 to",
+    "\u8FD4\u56DE": "Back"
+  });
+
   // ../../view-ui/Properties.tsx
-  var import_react54 = __toESM(require_react(), 1);
+  var import_react55 = __toESM(require_react(), 1);
 
   // ../../node_modules/react-aria/dist/private/utils/chain.mjs
   function $a4e76a5424781910$export$e08e3b67e392101e(...callbacks) {
@@ -22029,27 +22117,27 @@
   }
 
   // ../../node_modules/react-aria/dist/private/utils/useLayoutEffect.mjs
-  var import_react3 = __toESM(require_react(), 1);
-  var $c4867b2f328c2698$export$e5c5a5f917a5871c = typeof document !== "undefined" ? (0, import_react3.default).useLayoutEffect : () => {
+  var import_react4 = __toESM(require_react(), 1);
+  var $c4867b2f328c2698$export$e5c5a5f917a5871c = typeof document !== "undefined" ? (0, import_react4.default).useLayoutEffect : () => {
   };
 
   // ../../node_modules/react-aria/dist/private/ssr/SSRProvider.mjs
-  var import_react4 = __toESM(require_react(), 1);
+  var import_react5 = __toESM(require_react(), 1);
   var $c7eafbbe1ea5834e$var$defaultContext = {
     prefix: String(Math.round(Math.random() * 1e10)),
     current: 0
   };
-  var $c7eafbbe1ea5834e$var$SSRContext = /* @__PURE__ */ (0, import_react4.default).createContext($c7eafbbe1ea5834e$var$defaultContext);
-  var $c7eafbbe1ea5834e$var$IsSSRContext = /* @__PURE__ */ (0, import_react4.default).createContext(false);
+  var $c7eafbbe1ea5834e$var$SSRContext = /* @__PURE__ */ (0, import_react5.default).createContext($c7eafbbe1ea5834e$var$defaultContext);
+  var $c7eafbbe1ea5834e$var$IsSSRContext = /* @__PURE__ */ (0, import_react5.default).createContext(false);
   var $c7eafbbe1ea5834e$var$canUseDOM = Boolean(typeof window !== "undefined" && window.document && window.document.createElement);
   var $c7eafbbe1ea5834e$var$componentIds = /* @__PURE__ */ new WeakMap();
   function $c7eafbbe1ea5834e$var$useCounter(isDisabled = false) {
-    let ctx = (0, import_react4.useContext)($c7eafbbe1ea5834e$var$SSRContext);
-    let ref = (0, import_react4.useRef)(null);
+    let ctx = (0, import_react5.useContext)($c7eafbbe1ea5834e$var$SSRContext);
+    let ref = (0, import_react5.useRef)(null);
     if (ref.current === null && !isDisabled) {
       let currentOwner = (
         // @ts-ignore
-        (0, import_react4.default).__SECRET_INTERNALS_DO_NOT_USE_OR_YOU_WILL_BE_FIRED?.ReactCurrentOwner?.current
+        (0, import_react5.default).__SECRET_INTERNALS_DO_NOT_USE_OR_YOU_WILL_BE_FIRED?.ReactCurrentOwner?.current
       );
       if (currentOwner) {
         let prevComponentValue = $c7eafbbe1ea5834e$var$componentIds.get(currentOwner);
@@ -22068,19 +22156,19 @@
     return ref.current;
   }
   function $c7eafbbe1ea5834e$var$useLegacySSRSafeId(defaultId) {
-    let ctx = (0, import_react4.useContext)($c7eafbbe1ea5834e$var$SSRContext);
+    let ctx = (0, import_react5.useContext)($c7eafbbe1ea5834e$var$SSRContext);
     if (ctx === $c7eafbbe1ea5834e$var$defaultContext && !$c7eafbbe1ea5834e$var$canUseDOM && true) console.warn("When server rendering, you must wrap your application in an <SSRProvider> to ensure consistent ids are generated between the client and server.");
     let counter = $c7eafbbe1ea5834e$var$useCounter(!!defaultId);
     let prefix = ctx === $c7eafbbe1ea5834e$var$defaultContext && false ? "react-aria" : `react-aria${ctx.prefix}`;
     return defaultId || `${prefix}-${counter}`;
   }
   function $c7eafbbe1ea5834e$var$useModernSSRSafeId(defaultId) {
-    let id = (0, import_react4.default).useId();
-    let [didSSR] = (0, import_react4.useState)($c7eafbbe1ea5834e$export$535bd6ca7f90a273());
+    let id = (0, import_react5.default).useId();
+    let [didSSR] = (0, import_react5.useState)($c7eafbbe1ea5834e$export$535bd6ca7f90a273());
     let prefix = didSSR || false ? "react-aria" : `react-aria${$c7eafbbe1ea5834e$var$defaultContext.prefix}`;
     return defaultId || `${prefix}-${id}`;
   }
-  var $c7eafbbe1ea5834e$export$619500959fc48b26 = typeof (0, import_react4.default)["useId"] === "function" ? $c7eafbbe1ea5834e$var$useModernSSRSafeId : $c7eafbbe1ea5834e$var$useLegacySSRSafeId;
+  var $c7eafbbe1ea5834e$export$619500959fc48b26 = typeof (0, import_react5.default)["useId"] === "function" ? $c7eafbbe1ea5834e$var$useModernSSRSafeId : $c7eafbbe1ea5834e$var$useLegacySSRSafeId;
   function $c7eafbbe1ea5834e$var$getSnapshot() {
     return false;
   }
@@ -22092,18 +22180,18 @@
     };
   }
   function $c7eafbbe1ea5834e$export$535bd6ca7f90a273() {
-    if (typeof (0, import_react4.default)["useSyncExternalStore"] === "function")
-      return (0, import_react4.default)["useSyncExternalStore"]($c7eafbbe1ea5834e$var$subscribe, $c7eafbbe1ea5834e$var$getSnapshot, $c7eafbbe1ea5834e$var$getServerSnapshot);
-    return (0, import_react4.useContext)($c7eafbbe1ea5834e$var$IsSSRContext);
+    if (typeof (0, import_react5.default)["useSyncExternalStore"] === "function")
+      return (0, import_react5.default)["useSyncExternalStore"]($c7eafbbe1ea5834e$var$subscribe, $c7eafbbe1ea5834e$var$getSnapshot, $c7eafbbe1ea5834e$var$getServerSnapshot);
+    return (0, import_react5.useContext)($c7eafbbe1ea5834e$var$IsSSRContext);
   }
 
   // ../../node_modules/react-aria/dist/private/utils/useValueEffect.mjs
-  var import_react5 = __toESM(require_react(), 1);
+  var import_react6 = __toESM(require_react(), 1);
   function $1a716630a9e3a599$export$14d238f342723f25(defaultValue) {
-    let [value, setValue] = (0, import_react5.useState)(defaultValue);
-    let currValue = (0, import_react5.useRef)(value);
-    let effect = (0, import_react5.useRef)(null);
-    let nextRef = (0, import_react5.useRef)(() => {
+    let [value, setValue] = (0, import_react6.useState)(defaultValue);
+    let currValue = (0, import_react6.useRef)(value);
+    let effect = (0, import_react6.useRef)(null);
+    let nextRef = (0, import_react6.useRef)(() => {
       if (!effect.current) return;
       let newValue = effect.current.next();
       if (newValue.done) {
@@ -22117,7 +22205,7 @@
       currValue.current = value;
       if (effect.current) nextRef.current();
     });
-    let queue = (0, import_react5.useCallback)((fn) => {
+    let queue = (0, import_react6.useCallback)((fn) => {
       effect.current = fn(currValue.current);
       nextRef.current();
     }, [
@@ -22130,7 +22218,7 @@
   }
 
   // ../../node_modules/react-aria/dist/private/utils/useId.mjs
-  var import_react6 = __toESM(require_react(), 1);
+  var import_react7 = __toESM(require_react(), 1);
   var $390e54f620492c70$var$canUseDOM = Boolean(typeof window !== "undefined" && window.document && window.document.createElement);
   var $390e54f620492c70$export$d41a04c74483c6ef = /* @__PURE__ */ new Map();
   var $390e54f620492c70$var$registry;
@@ -22139,10 +22227,10 @@
   });
   var $390e54f620492c70$var$registeredIds = /* @__PURE__ */ new WeakMap();
   function $390e54f620492c70$export$f680877a34711e37(defaultId) {
-    let [value, setValue] = (0, import_react6.useState)(defaultId);
-    let nextId = (0, import_react6.useRef)(null);
+    let [value, setValue] = (0, import_react7.useState)(defaultId);
+    let nextId = (0, import_react7.useRef)(null);
     let res = (0, $c7eafbbe1ea5834e$export$619500959fc48b26)(value);
-    let cleanupRef = (0, import_react6.useRef)(null);
+    let cleanupRef = (0, import_react7.useRef)(null);
     let registeredId = $390e54f620492c70$var$registeredIds.get(cleanupRef);
     if ($390e54f620492c70$var$registry && registeredId !== res) {
       if (registeredId != null)
@@ -22171,7 +22259,7 @@
     }, [
       res
     ]);
-    (0, import_react6.useEffect)(() => {
+    (0, import_react7.useEffect)(() => {
       let newId = nextId.current;
       if (newId) setValue(newId);
       return () => {
@@ -22197,7 +22285,7 @@
   function $390e54f620492c70$export$b4cc09c592e8fdb8(depArray = []) {
     let id = $390e54f620492c70$export$f680877a34711e37();
     let [resolvedId, setResolvedId] = (0, $1a716630a9e3a599$export$14d238f342723f25)(id);
-    let updateId = (0, import_react6.useCallback)(() => {
+    let updateId = (0, import_react7.useCallback)(() => {
       setResolvedId(function* () {
         yield id;
         yield document.getElementById(id) ? id : void 0;
@@ -22239,16 +22327,16 @@
 
   // ../../node_modules/clsx/dist/clsx.mjs
   function r(e) {
-    var t, f, n = "";
+    var t3, f, n = "";
     if ("string" == typeof e || "number" == typeof e) n += e;
     else if ("object" == typeof e) if (Array.isArray(e)) {
       var o = e.length;
-      for (t = 0; t < o; t++) e[t] && (f = r(e[t])) && (n && (n += " "), n += f);
+      for (t3 = 0; t3 < o; t3++) e[t3] && (f = r(e[t3])) && (n && (n += " "), n += f);
     } else for (f in e) e[f] && (n && (n += " "), n += f);
     return n;
   }
   function clsx() {
-    for (var e, t, f = 0, n = "", o = arguments.length; f < o; f++) (e = arguments[f]) && (t = r(e)) && (n && (n += " "), n += t);
+    for (var e, t3, f = 0, n = "", o = arguments.length; f < o; f++) (e = arguments[f]) && (t3 = r(e)) && (n && (n += " "), n += t3);
     return n;
   }
   var clsx_default = clsx;
@@ -22277,14 +22365,14 @@
   }
 
   // ../../node_modules/react-aria-components/dist/private/utils.mjs
-  var import_react8 = __toESM(require_react(), 1);
+  var import_react9 = __toESM(require_react(), 1);
 
   // ../../node_modules/react-aria/dist/private/utils/useObjectRef.mjs
-  var import_react7 = __toESM(require_react(), 1);
+  var import_react8 = __toESM(require_react(), 1);
   function $03e8ab2d84d7657a$export$4338b53315abf666(ref) {
-    const objRef = (0, import_react7.useRef)(null);
-    const cleanupRef = (0, import_react7.useRef)(void 0);
-    const refEffect = (0, import_react7.useCallback)((instance) => {
+    const objRef = (0, import_react8.useRef)(null);
+    const cleanupRef = (0, import_react8.useRef)(void 0);
+    const refEffect = (0, import_react8.useCallback)((instance) => {
       if (typeof ref === "function") {
         const refCallback = ref;
         const refCleanup = refCallback(instance);
@@ -22301,7 +22389,7 @@
     }, [
       ref
     ]);
-    return (0, import_react7.useMemo)(
+    return (0, import_react8.useMemo)(
       () => ({
         get current() {
           return objRef.current;
@@ -22326,14 +22414,14 @@
   var $7230ffa83bc0c2cf$export$c62b8e45d58ddad9 = Symbol("default");
   function $7230ffa83bc0c2cf$export$2881499e37b75b9a({ values, children }) {
     for (let [Context, value] of values)
-      children = /* @__PURE__ */ (0, import_react8.default).createElement(Context.Provider, {
+      children = /* @__PURE__ */ (0, import_react9.default).createElement(Context.Provider, {
         value
       }, children);
     return children;
   }
   function $7230ffa83bc0c2cf$export$4d86445c2cf5e3(props) {
     let { className, style, children, defaultClassName, defaultChildren, defaultStyle, values, render } = props;
-    return (0, import_react8.useMemo)(() => {
+    return (0, import_react9.useMemo)(() => {
       let computedClassName;
       let computedStyle;
       let computedChildren;
@@ -22375,7 +22463,7 @@
     ]);
   }
   function $7230ffa83bc0c2cf$export$fabf2dc03a41866e(context, slot) {
-    let ctx = (0, import_react8.useContext)(context);
+    let ctx = (0, import_react9.useContext)(context);
     if (slot === null)
       return null;
     if (ctx && typeof ctx === "object" && "slots" in ctx && ctx.slots) {
@@ -22392,7 +22480,7 @@
   function $7230ffa83bc0c2cf$export$29f1550f4b0d4415(props, ref, context) {
     let ctx = $7230ffa83bc0c2cf$export$fabf2dc03a41866e(context, props.slot) || {};
     let { ref: contextRef, ...contextProps } = ctx;
-    let mergedRef = (0, $03e8ab2d84d7657a$export$4338b53315abf666)((0, import_react8.useMemo)(() => (0, $4064df0d6f9620e1$export$c9058316764c140e)(ref, contextRef), [
+    let mergedRef = (0, $03e8ab2d84d7657a$export$4338b53315abf666)((0, import_react9.useMemo)(() => (0, $4064df0d6f9620e1$export$c9058316764c140e)(ref, contextRef), [
       ref,
       contextRef
     ]));
@@ -22427,8 +22515,8 @@
   }
   function $7230ffa83bc0c2cf$var$DOMElement(ElementType, props, forwardedRef) {
     let { render, ...otherProps } = props;
-    let elementRef = (0, import_react8.useRef)(null);
-    let ref = (0, import_react8.useMemo)(() => (0, $4064df0d6f9620e1$export$c9058316764c140e)(forwardedRef, elementRef), [
+    let elementRef = (0, import_react9.useRef)(null);
+    let ref = (0, import_react9.useMemo)(() => (0, $4064df0d6f9620e1$export$c9058316764c140e)(forwardedRef, elementRef), [
       forwardedRef,
       elementRef
     ]);
@@ -22446,7 +22534,7 @@
       ref
     };
     if (render) return render(domProps, void 0);
-    return /* @__PURE__ */ (0, import_react8.default).createElement(ElementType, domProps);
+    return /* @__PURE__ */ (0, import_react9.default).createElement(ElementType, domProps);
   }
   var $7230ffa83bc0c2cf$var$domComponentCache = {};
   var $7230ffa83bc0c2cf$export$df3a06d6289f983e = new Proxy({}, {
@@ -22454,7 +22542,7 @@
       if (typeof elementType !== "string") return void 0;
       let res = $7230ffa83bc0c2cf$var$domComponentCache[elementType];
       if (!res) {
-        res = /* @__PURE__ */ (0, import_react8.forwardRef)($7230ffa83bc0c2cf$var$DOMElement.bind(null, elementType));
+        res = /* @__PURE__ */ (0, import_react9.forwardRef)($7230ffa83bc0c2cf$var$DOMElement.bind(null, elementType));
         $7230ffa83bc0c2cf$var$domComponentCache[elementType] = res;
       }
       return res;
@@ -22663,7 +22751,7 @@
   }
 
   // ../../node_modules/react-aria/dist/private/interactions/utils.mjs
-  var import_react9 = __toESM(require_react(), 1);
+  var import_react10 = __toESM(require_react(), 1);
   function $a92dc41f639950be$export$525bc4921d56d4a(nativeEvent) {
     let event = nativeEvent;
     event.nativeEvent = nativeEvent;
@@ -22682,7 +22770,7 @@
     });
   }
   function $a92dc41f639950be$export$715c682d09d639cc(onBlur) {
-    let stateRef = (0, import_react9.useRef)({
+    let stateRef = (0, import_react10.useRef)({
       isFocused: false,
       observer: null
     });
@@ -22695,7 +22783,7 @@
         }
       };
     }, []);
-    return (0, import_react9.useCallback)((e) => {
+    return (0, import_react10.useCallback)((e) => {
       let eventTarget = (0, $23f2114a1b82827e$export$e58f029f0fbfdb29)(e);
       if (eventTarget instanceof HTMLButtonElement || eventTarget instanceof HTMLInputElement || eventTarget instanceof HTMLTextAreaElement || eventTarget instanceof HTMLSelectElement) {
         stateRef.current.isFocused = true;
@@ -22855,7 +22943,7 @@
   }
 
   // ../../node_modules/react-aria/dist/private/utils/openLink.mjs
-  var import_react10 = __toESM(require_react(), 1);
+  var import_react11 = __toESM(require_react(), 1);
   function $caaf0dd3060ed57c$export$95185d699e05d4d7(target, modifiers, setOpening = true) {
     let { metaKey, ctrlKey, altKey, shiftKey } = modifiers;
     let event = (0, $2add3ce32c6007eb$export$78551043582a6a98)() && (0, $2add3ce32c6007eb$export$9ac100e40613ea10)() && !(0, $2add3ce32c6007eb$export$7bef049ce92e4224)() && true ? new KeyboardEvent("keydown", {
@@ -22881,7 +22969,7 @@
   $caaf0dd3060ed57c$export$95185d699e05d4d7.isOpening = false;
 
   // ../../node_modules/react-aria/dist/private/interactions/useFocusVisible.mjs
-  var import_react11 = __toESM(require_react(), 1);
+  var import_react12 = __toESM(require_react(), 1);
   var $8f5a2122b0992be3$var$currentModality = null;
   var $8f5a2122b0992be3$var$currentPointerType = "keyboard";
   var $8f5a2122b0992be3$export$901e90a13c50a14e = /* @__PURE__ */ new Set();
@@ -23064,7 +23152,7 @@
   }
   function $8f5a2122b0992be3$export$ec71b4b83ac08ec3(fn, deps, opts) {
     $8f5a2122b0992be3$var$setupGlobalFocusEvents();
-    (0, import_react11.useEffect)(() => {
+    (0, import_react12.useEffect)(() => {
       if (opts?.enabled === false) return;
       let handler = (modality, e) => {
         if (!$8f5a2122b0992be3$var$isKeyboardFocusEvent(!!opts?.isTextInput, modality, e)) return;
@@ -23264,16 +23352,16 @@
   }
 
   // ../../node_modules/react-aria/dist/private/utils/useEffectEvent.mjs
-  var import_react12 = __toESM(require_react(), 1);
-  var $fe16bffc7a557bf0$var$useEarlyEffect = (0, import_react12.default)["useInsertionEffect"] ?? (0, $c4867b2f328c2698$export$e5c5a5f917a5871c);
+  var import_react13 = __toESM(require_react(), 1);
+  var $fe16bffc7a557bf0$var$useEarlyEffect = (0, import_react13.default)["useInsertionEffect"] ?? (0, $c4867b2f328c2698$export$e5c5a5f917a5871c);
   function $fe16bffc7a557bf0$export$7f54fc3180508a52(fn) {
-    const ref = (0, import_react12.useRef)(null);
+    const ref = (0, import_react13.useRef)(null);
     $fe16bffc7a557bf0$var$useEarlyEffect(() => {
       ref.current = fn;
     }, [
       fn
     ]);
-    return (0, import_react12.useCallback)((...args) => {
+    return (0, import_react13.useCallback)((...args) => {
       const f = ref.current;
       return f?.(...args);
     }, []);
@@ -23336,34 +23424,34 @@
   ]);
   function $d805ff57cab8bee2$export$702d680b21cbd764(localeString) {
     if (Intl.Locale) {
-      let locale = new Intl.Locale(localeString).maximize();
+      let locale2 = new Intl.Locale(localeString).maximize();
       let textInfo = (
         // @ts-ignore - this was implemented as a property by some browsers before it was standardized as a function.
-        typeof locale.getTextInfo === "function" ? locale.getTextInfo() : locale.textInfo
+        typeof locale2.getTextInfo === "function" ? locale2.getTextInfo() : locale2.textInfo
       );
       if (textInfo) return textInfo.direction === "rtl";
-      if (locale.script) return $d805ff57cab8bee2$var$RTL_SCRIPTS.has(locale.script);
+      if (locale2.script) return $d805ff57cab8bee2$var$RTL_SCRIPTS.has(locale2.script);
     }
     let lang = localeString.split("-")[0];
     return $d805ff57cab8bee2$var$RTL_LANGS.has(lang);
   }
 
   // ../../node_modules/react-aria/dist/private/i18n/useDefaultLocale.mjs
-  var import_react13 = __toESM(require_react(), 1);
+  var import_react14 = __toESM(require_react(), 1);
   var $520a025cdb0d710d$var$localeSymbol = Symbol.for("react-aria.i18n.locale");
   function $520a025cdb0d710d$export$f09106e7c6677ec5() {
-    let locale = typeof window !== "undefined" && window[$520a025cdb0d710d$var$localeSymbol] || // @ts-ignore
+    let locale2 = typeof window !== "undefined" && window[$520a025cdb0d710d$var$localeSymbol] || // @ts-ignore
     typeof navigator !== "undefined" && (navigator.language || navigator.userLanguage) || "en-US";
     try {
       Intl.DateTimeFormat.supportedLocalesOf([
-        locale
+        locale2
       ]);
     } catch {
-      locale = "en-US";
+      locale2 = "en-US";
     }
     return {
-      locale,
-      direction: (0, $d805ff57cab8bee2$export$702d680b21cbd764)(locale) ? "rtl" : "ltr"
+      locale: locale2,
+      direction: (0, $d805ff57cab8bee2$export$702d680b21cbd764)(locale2) ? "rtl" : "ltr"
     };
   }
   var $520a025cdb0d710d$var$currentLocale = $520a025cdb0d710d$export$f09106e7c6677ec5();
@@ -23374,8 +23462,8 @@
   }
   function $520a025cdb0d710d$export$188ec29ebc2bdc3a() {
     let isSSR = (0, $c7eafbbe1ea5834e$export$535bd6ca7f90a273)();
-    let [defaultLocale, setDefaultLocale] = (0, import_react13.useState)($520a025cdb0d710d$var$currentLocale);
-    (0, import_react13.useEffect)(() => {
+    let [defaultLocale, setDefaultLocale] = (0, import_react14.useState)($520a025cdb0d710d$var$currentLocale);
+    (0, import_react14.useEffect)(() => {
       if ($520a025cdb0d710d$var$listeners.size === 0) window.addEventListener("languagechange", $520a025cdb0d710d$var$updateLocale);
       $520a025cdb0d710d$var$listeners.add(setDefaultLocale);
       return () => {
@@ -23384,9 +23472,9 @@
       };
     }, []);
     if (isSSR) {
-      let locale = typeof window !== "undefined" && window[$520a025cdb0d710d$var$localeSymbol];
+      let locale2 = typeof window !== "undefined" && window[$520a025cdb0d710d$var$localeSymbol];
       return {
-        locale: locale || "en-US",
+        locale: locale2 || "en-US",
         direction: "ltr"
       };
     }
@@ -23394,11 +23482,11 @@
   }
 
   // ../../node_modules/react-aria/dist/private/i18n/I18nProvider.mjs
-  var import_react14 = __toESM(require_react(), 1);
-  var $2eb8e6d23f3d0cb0$var$I18nContext = /* @__PURE__ */ (0, import_react14.default).createContext(null);
+  var import_react15 = __toESM(require_react(), 1);
+  var $2eb8e6d23f3d0cb0$var$I18nContext = /* @__PURE__ */ (0, import_react15.default).createContext(null);
   function $2eb8e6d23f3d0cb0$export$43bb16f9c6d9e3f7() {
     let defaultLocale = (0, $520a025cdb0d710d$export$188ec29ebc2bdc3a)();
-    let context = (0, import_react14.useContext)($2eb8e6d23f3d0cb0$var$I18nContext);
+    let context = (0, import_react15.useContext)($2eb8e6d23f3d0cb0$var$I18nContext);
     return context || defaultLocale;
   }
 
@@ -23407,46 +23495,46 @@
   var $a747a10fe70a57da$var$stringsSymbol = Symbol.for("react-aria.i18n.strings");
   var $a747a10fe70a57da$var$cachedGlobalStrings = void 0;
   var $a747a10fe70a57da$export$c17fa47878dc55b6 = class _$a747a10fe70a57da$export$c17fa47878dc55b6 {
-    constructor(messages, defaultLocale = "en-US") {
-      this.strings = Object.fromEntries(Object.entries(messages).filter(([, v]) => v));
+    constructor(messages2, defaultLocale = "en-US") {
+      this.strings = Object.fromEntries(Object.entries(messages2).filter(([, v]) => v));
       this.defaultLocale = defaultLocale;
     }
     /** Returns a localized string for the given key and locale. */
-    getStringForLocale(key, locale) {
-      let strings = this.getStringsForLocale(locale);
+    getStringForLocale(key, locale2) {
+      let strings = this.getStringsForLocale(locale2);
       let string = strings[key];
-      if (!string) throw new Error(`Could not find intl message ${key} in ${locale} locale`);
+      if (!string) throw new Error(`Could not find intl message ${key} in ${locale2} locale`);
       return string;
     }
     /** Returns all localized strings for the given locale. */
-    getStringsForLocale(locale) {
-      let strings = this.strings[locale];
+    getStringsForLocale(locale2) {
+      let strings = this.strings[locale2];
       if (!strings) {
-        strings = $a747a10fe70a57da$var$getStringsForLocale(locale, this.strings, this.defaultLocale);
-        this.strings[locale] = strings;
+        strings = $a747a10fe70a57da$var$getStringsForLocale(locale2, this.strings, this.defaultLocale);
+        this.strings[locale2] = strings;
       }
       return strings;
     }
     static getGlobalDictionaryForPackage(packageName) {
       if (typeof window === "undefined") return null;
-      let locale = window[$a747a10fe70a57da$var$localeSymbol];
+      let locale2 = window[$a747a10fe70a57da$var$localeSymbol];
       if ($a747a10fe70a57da$var$cachedGlobalStrings === void 0) {
         let globalStrings = window[$a747a10fe70a57da$var$stringsSymbol];
         if (!globalStrings) return null;
         $a747a10fe70a57da$var$cachedGlobalStrings = {};
         for (let pkg in globalStrings) $a747a10fe70a57da$var$cachedGlobalStrings[pkg] = new _$a747a10fe70a57da$export$c17fa47878dc55b6({
-          [locale]: globalStrings[pkg]
-        }, locale);
+          [locale2]: globalStrings[pkg]
+        }, locale2);
       }
       let dictionary = $a747a10fe70a57da$var$cachedGlobalStrings?.[packageName];
       if (!dictionary) throw new Error(`Strings for package "${packageName}" were not included by LocalizedStringProvider. Please add it to the list passed to createLocalizedStringDictionary.`);
       return dictionary;
     }
   };
-  function $a747a10fe70a57da$var$getStringsForLocale(locale, strings, defaultLocale = "en-US") {
-    if (strings[locale]) return strings[locale];
-    let language = $a747a10fe70a57da$var$getLanguage(locale);
-    let script = $a747a10fe70a57da$var$getScript(locale);
+  function $a747a10fe70a57da$var$getStringsForLocale(locale2, strings, defaultLocale = "en-US") {
+    if (strings[locale2]) return strings[locale2];
+    let language = $a747a10fe70a57da$var$getLanguage(locale2);
+    let script = $a747a10fe70a57da$var$getScript(locale2);
     if (script && strings[`${language}-${script}`]) return strings[`${language}-${script}`];
     if (strings[language]) return strings[language];
     for (let key in strings) {
@@ -23454,14 +23542,14 @@
     }
     return strings[defaultLocale];
   }
-  function $a747a10fe70a57da$var$getLanguage(locale) {
+  function $a747a10fe70a57da$var$getLanguage(locale2) {
     if (Intl.Locale)
-      return new Intl.Locale(locale).language;
-    return locale.split("-")[0];
+      return new Intl.Locale(locale2).language;
+    return locale2.split("-")[0];
   }
-  function $a747a10fe70a57da$var$getScript(locale) {
+  function $a747a10fe70a57da$var$getScript(locale2) {
     if (Intl.Locale)
-      return new Intl.Locale(locale).script;
+      return new Intl.Locale(locale2).script;
     return void 0;
   }
 
@@ -23469,8 +23557,8 @@
   var $b27c684a33948c64$var$pluralRulesCache = /* @__PURE__ */ new Map();
   var $b27c684a33948c64$var$numberFormatCache = /* @__PURE__ */ new Map();
   var $b27c684a33948c64$export$2f817fcdc4b89ae0 = class {
-    constructor(locale, strings) {
-      this.locale = locale;
+    constructor(locale2, strings) {
+      this.locale = locale2;
       this.strings = strings;
     }
     /** Formats a localized string for the given key with the provided variables. */
@@ -23508,7 +23596,7 @@
   };
 
   // ../../node_modules/react-aria/dist/private/i18n/useLocalizedStringFormatter.mjs
-  var import_react15 = __toESM(require_react(), 1);
+  var import_react16 = __toESM(require_react(), 1);
   var $cf2482eff2eeeec2$var$cache = /* @__PURE__ */ new WeakMap();
   function $cf2482eff2eeeec2$var$getCachedDictionary(strings) {
     let dictionary = $cf2482eff2eeeec2$var$cache.get(strings);
@@ -23522,24 +23610,24 @@
     return packageName && (0, $a747a10fe70a57da$export$c17fa47878dc55b6).getGlobalDictionaryForPackage(packageName) || $cf2482eff2eeeec2$var$getCachedDictionary(strings);
   }
   function $cf2482eff2eeeec2$export$f12b703ca79dfbb1(strings, packageName) {
-    let { locale } = (0, $2eb8e6d23f3d0cb0$export$43bb16f9c6d9e3f7)();
+    let { locale: locale2 } = (0, $2eb8e6d23f3d0cb0$export$43bb16f9c6d9e3f7)();
     let dictionary = $cf2482eff2eeeec2$export$87b761675e8eaa10(strings, packageName);
-    return (0, import_react15.useMemo)(() => new (0, $b27c684a33948c64$export$2f817fcdc4b89ae0)(locale, dictionary), [
-      locale,
+    return (0, import_react16.useMemo)(() => new (0, $b27c684a33948c64$export$2f817fcdc4b89ae0)(locale2, dictionary), [
+      locale2,
       dictionary
     ]);
   }
 
   // ../../node_modules/react-stately/dist/private/utils/useControlledState.mjs
-  var import_react16 = __toESM(require_react(), 1);
-  var $3e6197669829fe11$var$useEarlyEffect = typeof document !== "undefined" || parseInt((0, import_react16.default).version, 10) >= 19 ? (0, import_react16.default)["useInsertionEffect"] ?? (0, import_react16.default).useLayoutEffect : () => {
+  var import_react17 = __toESM(require_react(), 1);
+  var $3e6197669829fe11$var$useEarlyEffect = typeof document !== "undefined" || parseInt((0, import_react17.default).version, 10) >= 19 ? (0, import_react17.default)["useInsertionEffect"] ?? (0, import_react17.default).useLayoutEffect : () => {
   };
   function $3e6197669829fe11$export$40bfa8c7b0832715(value, defaultValue, onChange) {
-    let [stateValue, setStateValue] = (0, import_react16.useState)(value || defaultValue);
-    let valueRef = (0, import_react16.useRef)(stateValue);
-    let isControlledRef = (0, import_react16.useRef)(value !== void 0);
+    let [stateValue, setStateValue] = (0, import_react17.useState)(value || defaultValue);
+    let valueRef = (0, import_react17.useRef)(stateValue);
+    let isControlledRef = (0, import_react17.useRef)(value !== void 0);
     let isControlled = value !== void 0;
-    (0, import_react16.useEffect)(() => {
+    (0, import_react17.useEffect)(() => {
       let wasControlled = isControlledRef.current;
       if (wasControlled !== isControlled && true) console.warn(`WARN: A component changed from ${wasControlled ? "controlled" : "uncontrolled"} to ${isControlled ? "controlled" : "uncontrolled"}.`);
       isControlledRef.current = isControlled;
@@ -23550,8 +23638,8 @@
     $3e6197669829fe11$var$useEarlyEffect(() => {
       valueRef.current = currentValue;
     });
-    let [, forceUpdate] = (0, import_react16.useReducer)(() => ({}), {});
-    let setValue = (0, import_react16.useCallback)((value2, ...args) => {
+    let [, forceUpdate] = (0, import_react17.useReducer)(() => ({}), {});
+    let setValue = (0, import_react17.useCallback)((value2, ...args) => {
       let newValue = typeof value2 === "function" ? value2(valueRef.current) : value2;
       if (!Object.is(valueRef.current, newValue)) {
         valueRef.current = newValue;
@@ -23767,10 +23855,10 @@
   }
 
   // ../../node_modules/react-aria/dist/private/interactions/useFocus.mjs
-  var import_react17 = __toESM(require_react(), 1);
+  var import_react18 = __toESM(require_react(), 1);
   function $1e74c67db218ce67$export$f8168d8dd8fd66e6(props) {
     let { isDisabled, onFocus: onFocusProp, onBlur: onBlurProp, onFocusChange } = props;
-    const onBlur = (0, import_react17.useCallback)((e) => {
+    const onBlur = (0, import_react18.useCallback)((e) => {
       if ((0, $23f2114a1b82827e$export$e58f029f0fbfdb29)(e) === e.currentTarget) {
         if (onBlurProp) onBlurProp(e);
         if (onFocusChange) onFocusChange(false);
@@ -23781,7 +23869,7 @@
       onFocusChange
     ]);
     const onSyntheticFocus = (0, $a92dc41f639950be$export$715c682d09d639cc)(onBlur);
-    const onFocus = (0, import_react17.useCallback)((e) => {
+    const onFocus = (0, import_react18.useCallback)((e) => {
       let eventTarget = (0, $23f2114a1b82827e$export$e58f029f0fbfdb29)(e);
       const ownerDocument = (0, $d447af545b77c9f1$export$b204af158042fbac)(eventTarget);
       const activeElement = ownerDocument ? (0, $23f2114a1b82827e$export$cd4e5573fbe2b576)(ownerDocument) : (0, $23f2114a1b82827e$export$cd4e5573fbe2b576)();
@@ -24001,10 +24089,10 @@
   }
 
   // ../../node_modules/react-aria/dist/private/interactions/useFocusable.mjs
-  var import_react18 = __toESM(require_react(), 1);
-  var $d1116acdf220c2da$export$f9762fab77588ecb = /* @__PURE__ */ (0, import_react18.default).createContext(null);
+  var import_react19 = __toESM(require_react(), 1);
+  var $d1116acdf220c2da$export$f9762fab77588ecb = /* @__PURE__ */ (0, import_react19.default).createContext(null);
   function $d1116acdf220c2da$var$useFocusableContext(ref) {
-    let context = (0, import_react18.useContext)($d1116acdf220c2da$export$f9762fab77588ecb) || {};
+    let context = (0, import_react19.useContext)($d1116acdf220c2da$export$f9762fab77588ecb) || {};
     (0, $b7115c395c64f7b5$export$4debdb1a3f0fa79e)(context, ref);
     let { ref: _, ...otherProps } = context;
     return otherProps;
@@ -24015,8 +24103,8 @@
     let interactions = (0, $bbaa08b3cd72f041$export$9d1611c77c2fe928)(focusProps, keyboardProps);
     let domProps = $d1116acdf220c2da$var$useFocusableContext(domRef);
     let interactionProps = props.isDisabled ? {} : domProps;
-    let autoFocusRef = (0, import_react18.useRef)(props.autoFocus);
-    (0, import_react18.useEffect)(() => {
+    let autoFocusRef = (0, import_react19.useRef)(props.autoFocus);
+    (0, import_react19.useEffect)(() => {
       if (autoFocusRef.current && domRef.current) (0, $f192c2f16961cbe0$export$80f3e147d781571c)(domRef.current);
       autoFocusRef.current = false;
     }, [
@@ -24033,7 +24121,7 @@
   }
 
   // ../../node_modules/react-aria/dist/private/collections/Hidden.mjs
-  var import_react19 = __toESM(require_react(), 1);
+  var import_react20 = __toESM(require_react(), 1);
   if (typeof HTMLTemplateElement !== "undefined") {
     Object.defineProperty(HTMLTemplateElement.prototype, "firstChild", {
       configurable: true,
@@ -24064,39 +24152,39 @@
       }
     });
   }
-  var $d7f64c32b702fe2c$export$94b6d0abf7d33e8c = /* @__PURE__ */ (0, import_react19.createContext)(false);
+  var $d7f64c32b702fe2c$export$94b6d0abf7d33e8c = /* @__PURE__ */ (0, import_react20.createContext)(false);
   function $d7f64c32b702fe2c$export$86427a43e3e48ebb(fn) {
     let Wrapper = (props, ref) => {
-      let isHidden = (0, import_react19.useContext)($d7f64c32b702fe2c$export$94b6d0abf7d33e8c);
+      let isHidden = (0, import_react20.useContext)($d7f64c32b702fe2c$export$94b6d0abf7d33e8c);
       if (isHidden) return null;
       return fn(props, ref);
     };
     Wrapper.displayName = fn.displayName || fn.name;
-    return (0, import_react19.forwardRef)(Wrapper);
+    return (0, import_react20.forwardRef)(Wrapper);
   }
   function $d7f64c32b702fe2c$export$b5d7cc18bb8d2b59() {
-    return (0, import_react19.useContext)($d7f64c32b702fe2c$export$94b6d0abf7d33e8c);
+    return (0, import_react20.useContext)($d7f64c32b702fe2c$export$94b6d0abf7d33e8c);
   }
 
   // ../../node_modules/react-aria/dist/private/collections/CollectionBuilder.mjs
   var import_react_dom = __toESM(require_react_dom(), 1);
-  var import_react20 = __toESM(require_react(), 1);
+  var import_react21 = __toESM(require_react(), 1);
   var import_shim = __toESM(require_shim(), 1);
-  var $42ceafc619f9c3ba$var$ShallowRenderContext = /* @__PURE__ */ (0, import_react20.createContext)(false);
-  function $42ceafc619f9c3ba$var$useSyncExternalStoreFallback(subscribe, getSnapshot, getServerSnapshot) {
+  var $42ceafc619f9c3ba$var$ShallowRenderContext = /* @__PURE__ */ (0, import_react21.createContext)(false);
+  function $42ceafc619f9c3ba$var$useSyncExternalStoreFallback(subscribe2, getSnapshot, getServerSnapshot) {
     let isSSR = (0, $c7eafbbe1ea5834e$export$535bd6ca7f90a273)();
-    let isSSRRef = (0, import_react20.useRef)(isSSR);
+    let isSSRRef = (0, import_react21.useRef)(isSSR);
     isSSRRef.current = isSSR;
-    let getSnapshotWrapper = (0, import_react20.useCallback)(() => {
+    let getSnapshotWrapper = (0, import_react21.useCallback)(() => {
       return isSSRRef.current ? getServerSnapshot() : getSnapshot();
     }, [
       getSnapshot,
       getServerSnapshot
     ]);
-    return (0, import_shim.useSyncExternalStore)(subscribe, getSnapshotWrapper);
+    return (0, import_shim.useSyncExternalStore)(subscribe2, getSnapshotWrapper);
   }
-  var $42ceafc619f9c3ba$var$useSyncExternalStore = typeof (0, import_react20.default)["useSyncExternalStore"] === "function" ? (0, import_react20.default)["useSyncExternalStore"] : $42ceafc619f9c3ba$var$useSyncExternalStoreFallback;
-  var $42ceafc619f9c3ba$var$SSRContext = /* @__PURE__ */ (0, import_react20.createContext)(null);
+  var $42ceafc619f9c3ba$var$useSyncExternalStore = typeof (0, import_react21.default)["useSyncExternalStore"] === "function" ? (0, import_react21.default)["useSyncExternalStore"] : $42ceafc619f9c3ba$var$useSyncExternalStoreFallback;
+  var $42ceafc619f9c3ba$var$SSRContext = /* @__PURE__ */ (0, import_react21.createContext)(null);
   function $42ceafc619f9c3ba$var$createCollectionNodeClass(type) {
     var _a;
     let NodeClass = (_a = class extends (0, $6f0c29017aeec335$export$d68d59712b04d9d1) {
@@ -24106,7 +24194,7 @@
   function $42ceafc619f9c3ba$var$useSSRCollectionNode(CollectionNodeClass, props, ref, rendered, children, render) {
     if (typeof CollectionNodeClass === "string")
       CollectionNodeClass = $42ceafc619f9c3ba$var$createCollectionNodeClass(CollectionNodeClass);
-    let itemRef = (0, import_react20.useCallback)((element) => {
+    let itemRef = (0, import_react21.useCallback)((element) => {
       element?.setProps(props, ref, CollectionNodeClass, rendered, render);
     }, [
       props,
@@ -24115,7 +24203,7 @@
       render,
       CollectionNodeClass
     ]);
-    let parentNode = (0, import_react20.useContext)($42ceafc619f9c3ba$var$SSRContext);
+    let parentNode = (0, import_react21.useContext)($42ceafc619f9c3ba$var$SSRContext);
     if (parentNode) {
       let element = parentNode.ownerDocument.nodesByProps.get(props);
       if (!element) {
@@ -24125,28 +24213,28 @@
         parentNode.ownerDocument.updateCollection();
         parentNode.ownerDocument.nodesByProps.set(props, element);
       }
-      return children ? /* @__PURE__ */ (0, import_react20.default).createElement($42ceafc619f9c3ba$var$SSRContext.Provider, {
+      return children ? /* @__PURE__ */ (0, import_react21.default).createElement($42ceafc619f9c3ba$var$SSRContext.Provider, {
         value: element
       }, children) : null;
     }
-    return /* @__PURE__ */ (0, import_react20.default).createElement(CollectionNodeClass.type, {
+    return /* @__PURE__ */ (0, import_react21.default).createElement(CollectionNodeClass.type, {
       ref: itemRef
     }, children);
   }
   function $42ceafc619f9c3ba$export$18af5c7a9e9b3664(CollectionNodeClass, render) {
     let Component = ({ node }) => render(node.props, node.props.ref, node);
-    let Result = (0, import_react20.forwardRef)((props, ref) => {
-      let focusableProps = (0, import_react20.useContext)((0, $d1116acdf220c2da$export$f9762fab77588ecb));
-      let isShallow = (0, import_react20.useContext)($42ceafc619f9c3ba$var$ShallowRenderContext);
+    let Result = (0, import_react21.forwardRef)((props, ref) => {
+      let focusableProps = (0, import_react21.useContext)((0, $d1116acdf220c2da$export$f9762fab77588ecb));
+      let isShallow = (0, import_react21.useContext)($42ceafc619f9c3ba$var$ShallowRenderContext);
       if (!isShallow) {
         if (render.length >= 3) throw new Error(render.name + " cannot be rendered outside a collection.");
         return render(props, ref);
       }
       return $42ceafc619f9c3ba$var$useSSRCollectionNode(CollectionNodeClass, props, ref, "children" in props ? props.children : null, null, (node) => (
         // Forward FocusableContext to real DOM tree so tooltips work.
-        /* @__PURE__ */ (0, import_react20.default).createElement((0, $d1116acdf220c2da$export$f9762fab77588ecb).Provider, {
+        /* @__PURE__ */ (0, import_react21.default).createElement((0, $d1116acdf220c2da$export$f9762fab77588ecb).Provider, {
           value: focusableProps
-        }, /* @__PURE__ */ (0, import_react20.default).createElement(Component, {
+        }, /* @__PURE__ */ (0, import_react21.default).createElement(Component, {
           node
         }))
       ));
@@ -24280,18 +24368,18 @@
   }
 
   // ../../node_modules/react-aria/dist/private/interactions/context.mjs
-  var import_react21 = __toESM(require_react(), 1);
-  var $24f9a20f226ad820$export$5165eccb35aaadb5 = (0, import_react21.default).createContext({
+  var import_react22 = __toESM(require_react(), 1);
+  var $24f9a20f226ad820$export$5165eccb35aaadb5 = (0, import_react22.default).createContext({
     register: () => {
     }
   });
   $24f9a20f226ad820$export$5165eccb35aaadb5.displayName = "PressResponderContext";
 
   // ../../node_modules/react-aria/dist/private/utils/useGlobalListeners.mjs
-  var import_react22 = __toESM(require_react(), 1);
+  var import_react23 = __toESM(require_react(), 1);
   function $48a7d519b337145d$export$4eaf04e54aa8eed6() {
-    let globalListeners = (0, import_react22.useRef)(/* @__PURE__ */ new Map());
-    let addGlobalListener = (0, import_react22.useCallback)((eventTarget, type, listener, options) => {
+    let globalListeners = (0, import_react23.useRef)(/* @__PURE__ */ new Map());
+    let addGlobalListener = (0, import_react23.useCallback)((eventTarget, type, listener, options) => {
       let fn = options?.once ? (...args) => {
         globalListeners.current.delete(listener);
         listener(...args);
@@ -24304,19 +24392,19 @@
       });
       eventTarget.addEventListener(type, fn, options);
     }, []);
-    let removeGlobalListener = (0, import_react22.useCallback)((eventTarget, type, listener, options) => {
+    let removeGlobalListener = (0, import_react23.useCallback)((eventTarget, type, listener, options) => {
       let fn = globalListeners.current.get(listener)?.fn || listener;
       eventTarget.removeEventListener(type, fn, options);
       globalListeners.current.delete(listener);
     }, []);
-    let removeAllGlobalListeners = (0, import_react22.useCallback)(() => {
+    let removeAllGlobalListeners = (0, import_react23.useCallback)(() => {
       globalListeners.current.forEach((value, key) => {
         removeGlobalListener(value.eventTarget, value.type, key, value.options);
       });
     }, [
       removeGlobalListener
     ]);
-    (0, import_react22.useEffect)(() => {
+    (0, import_react23.useEffect)(() => {
       return removeAllGlobalListeners;
     }, [
       removeAllGlobalListeners
@@ -24330,9 +24418,9 @@
 
   // ../../node_modules/react-aria/dist/private/interactions/usePress.mjs
   var import_react_dom2 = __toESM(require_react_dom(), 1);
-  var import_react23 = __toESM(require_react(), 1);
+  var import_react24 = __toESM(require_react(), 1);
   function $d27d541f9569d26d$var$usePressResponderContext(props) {
-    let context = (0, import_react23.useContext)((0, $24f9a20f226ad820$export$5165eccb35aaadb5));
+    let context = (0, import_react24.useContext)((0, $24f9a20f226ad820$export$5165eccb35aaadb5));
     if (context) {
       let { register, ref, ...contextProps } = context;
       props = (0, $bbaa08b3cd72f041$export$9d1611c77c2fe928)(contextProps, props);
@@ -24385,8 +24473,8 @@
   var $d27d541f9569d26d$var$PRESSABLE_ATTRIBUTE = "data-react-aria-pressable";
   function $d27d541f9569d26d$export$45712eceda6fad21(props) {
     let { onPress, onPressChange, onPressStart, onPressEnd, onPressUp, onClick, isDisabled, isPressed: isPressedProp, preventFocusOnPress, shouldCancelOnPointerExit, allowTextSelectionOnPress, ref: domRef, ...domProps } = $d27d541f9569d26d$var$usePressResponderContext(props);
-    let [isPressed, setPressed] = (0, import_react23.useState)(false);
-    let ref = (0, import_react23.useRef)({
+    let [isPressed, setPressed] = (0, import_react24.useState)(false);
+    let ref = (0, import_react24.useRef)({
       isPressed: false,
       ignoreEmulatedMouseEvents: false,
       didFirePressStart: false,
@@ -24399,7 +24487,7 @@
       defaultKeyboardClickEvent: null
     });
     let { addGlobalListener, removeAllGlobalListeners } = (0, $48a7d519b337145d$export$4eaf04e54aa8eed6)();
-    let triggerPressStart = (0, import_react23.useCallback)((originalEvent, pointerType) => {
+    let triggerPressStart = (0, import_react24.useCallback)((originalEvent, pointerType) => {
       let state = ref.current;
       if (isDisabled || state.didFirePressStart) return false;
       let shouldStopPropagation = true;
@@ -24419,7 +24507,7 @@
       onPressStart,
       onPressChange
     ]);
-    let triggerPressEnd = (0, import_react23.useCallback)((originalEvent, pointerType, wasPressed = true) => {
+    let triggerPressEnd = (0, import_react24.useCallback)((originalEvent, pointerType, wasPressed = true) => {
       let state = ref.current;
       if (!state.didFirePressStart) return false;
       state.didFirePressStart = false;
@@ -24446,7 +24534,7 @@
       onPress
     ]);
     let triggerPressEndEvent = (0, $fe16bffc7a557bf0$export$7f54fc3180508a52)(triggerPressEnd);
-    let triggerPressUp = (0, import_react23.useCallback)((originalEvent, pointerType) => {
+    let triggerPressUp = (0, import_react24.useCallback)((originalEvent, pointerType) => {
       let state = ref.current;
       if (isDisabled) return false;
       if (onPressUp) {
@@ -24462,7 +24550,7 @@
       onPressUp
     ]);
     let triggerPressUpEvent = (0, $fe16bffc7a557bf0$export$7f54fc3180508a52)(triggerPressUp);
-    let cancel = (0, import_react23.useCallback)((e) => {
+    let cancel = (0, import_react24.useCallback)((e) => {
       let state = ref.current;
       if (state.isPressed && state.target) {
         if (state.didFirePressStart && state.pointerType != null) triggerPressEnd($d27d541f9569d26d$var$createEvent(state.target, e), state.pointerType, false);
@@ -24481,7 +24569,7 @@
       triggerPressEnd
     ]);
     let cancelEvent = (0, $fe16bffc7a557bf0$export$7f54fc3180508a52)(cancel);
-    (0, import_react23.useEffect)(() => {
+    (0, import_react24.useEffect)(() => {
       if (isDisabled && ref.current.isPressed) cancelEvent({
         currentTarget: ref.current.target,
         shiftKey: false,
@@ -24492,20 +24580,20 @@
     }, [
       isDisabled
     ]);
-    let cancelOnPointerExit = (0, import_react23.useCallback)((e) => {
+    let cancelOnPointerExit = (0, import_react24.useCallback)((e) => {
       if (shouldCancelOnPointerExit) cancel(e);
     }, [
       shouldCancelOnPointerExit,
       cancel
     ]);
-    let triggerClick = (0, import_react23.useCallback)((e) => {
+    let triggerClick = (0, import_react24.useCallback)((e) => {
       if (isDisabled) return;
       onClick?.(e);
     }, [
       isDisabled,
       onClick
     ]);
-    let triggerSyntheticClick = (0, import_react23.useCallback)((e, target) => {
+    let triggerSyntheticClick = (0, import_react24.useCallback)((e, target) => {
       if (isDisabled) return;
       if (onClick) {
         let event = new MouseEvent("click", e);
@@ -24516,7 +24604,7 @@
       isDisabled,
       onClick
     ]);
-    let pressProps = (0, import_react23.useMemo)(() => {
+    let pressProps = (0, import_react24.useMemo)(() => {
       let state = ref.current;
       let pressProps2 = {
         onKeyDown(e) {
@@ -24806,7 +24894,7 @@
       triggerClick,
       triggerSyntheticClick
     ]);
-    (0, import_react23.useEffect)(() => {
+    (0, import_react24.useEffect)(() => {
       if (!domRef || false) return;
       const ownerDocument = (0, $d447af545b77c9f1$export$b204af158042fbac)(domRef.current);
       if (!ownerDocument || !ownerDocument.head || ownerDocument.getElementById($d27d541f9569d26d$var$STYLE_ID)) return;
@@ -24825,7 +24913,7 @@
     }, [
       domRef
     ]);
-    (0, import_react23.useEffect)(() => {
+    (0, import_react24.useEffect)(() => {
       let state = ref.current;
       return () => {
         if (!allowTextSelectionOnPress) (0, $cbf007e418543821$export$b0d6fa1ab32e3295)(state.target ?? void 0);
@@ -24899,14 +24987,14 @@
   }
 
   // ../../node_modules/react-aria/dist/private/interactions/useFocusWithin.mjs
-  var import_react24 = __toESM(require_react(), 1);
+  var import_react25 = __toESM(require_react(), 1);
   function $2c9edc598a03d523$export$420e68273165f4ec(props) {
     let { isDisabled, onBlurWithin, onFocusWithin, onFocusWithinChange } = props;
-    let state = (0, import_react24.useRef)({
+    let state = (0, import_react25.useRef)({
       isFocusWithin: false
     });
     let { addGlobalListener, removeAllGlobalListeners } = (0, $48a7d519b337145d$export$4eaf04e54aa8eed6)();
-    let onBlur = (0, import_react24.useCallback)((e) => {
+    let onBlur = (0, import_react25.useCallback)((e) => {
       if (!(0, $23f2114a1b82827e$export$4282f70798064fe0)(e.currentTarget, (0, $23f2114a1b82827e$export$e58f029f0fbfdb29)(e))) return;
       if (state.current.isFocusWithin && !(0, $23f2114a1b82827e$export$4282f70798064fe0)(e.currentTarget, e.relatedTarget)) {
         state.current.isFocusWithin = false;
@@ -24921,7 +25009,7 @@
       removeAllGlobalListeners
     ]);
     let onSyntheticFocus = (0, $a92dc41f639950be$export$715c682d09d639cc)(onBlur);
-    let onFocus = (0, import_react24.useCallback)((e) => {
+    let onFocus = (0, import_react25.useCallback)((e) => {
       if (!(0, $23f2114a1b82827e$export$4282f70798064fe0)(e.currentTarget, (0, $23f2114a1b82827e$export$e58f029f0fbfdb29)(e))) return;
       let eventTarget = (0, $23f2114a1b82827e$export$e58f029f0fbfdb29)(e);
       const ownerDocument = (0, $d447af545b77c9f1$export$b204af158042fbac)(eventTarget);
@@ -24969,20 +25057,20 @@
   }
 
   // ../../node_modules/react-aria/dist/private/focus/useFocusRing.mjs
-  var import_react25 = __toESM(require_react(), 1);
+  var import_react26 = __toESM(require_react(), 1);
   function $0c4a58759813079a$export$4e328f61c538687f(props = {}) {
     let { autoFocus = false, isTextInput, within } = props;
-    let state = (0, import_react25.useRef)({
+    let state = (0, import_react26.useRef)({
       isFocused: false,
       isFocusVisible: autoFocus || (0, $8f5a2122b0992be3$export$b9b3dfddab17db27)()
     });
-    let [isFocused, setFocused] = (0, import_react25.useState)(false);
-    let [isFocusVisibleState, setFocusVisible] = (0, import_react25.useState)(
+    let [isFocused, setFocused] = (0, import_react26.useState)(false);
+    let [isFocusVisibleState, setFocusVisible] = (0, import_react26.useState)(
       // oxlint-disable-next-line react/react-compiler
       () => state.current.isFocused && state.current.isFocusVisible
     );
-    let updateState = (0, import_react25.useCallback)(() => setFocusVisible(state.current.isFocused && state.current.isFocusVisible), []);
-    let onFocusChange = (0, import_react25.useCallback)((isFocused2) => {
+    let updateState = (0, import_react26.useCallback)(() => setFocusVisible(state.current.isFocused && state.current.isFocusVisible), []);
+    let onFocusChange = (0, import_react26.useCallback)((isFocused2) => {
       state.current.isFocused = isFocused2;
       state.current.isFocusVisible = (0, $8f5a2122b0992be3$export$b9b3dfddab17db27)();
       setFocused(isFocused2);
@@ -25016,7 +25104,7 @@
   }
 
   // ../../node_modules/react-aria/dist/private/interactions/useHover.mjs
-  var import_react26 = __toESM(require_react(), 1);
+  var import_react27 = __toESM(require_react(), 1);
   var $e969f22b6713ca4a$var$globalIgnoreEmulatedMouseEvents = false;
   var $e969f22b6713ca4a$var$globalIgnoreEmulatedMouseEventsTimeout = null;
   var $e969f22b6713ca4a$var$hoverCount = 0;
@@ -25048,16 +25136,16 @@
   }
   function $e969f22b6713ca4a$export$ae780daf29e6d456(props) {
     let { onHoverStart, onHoverChange, onHoverEnd, isDisabled } = props;
-    let [isHovered, setHovered] = (0, import_react26.useState)(false);
-    let state = (0, import_react26.useRef)({
+    let [isHovered, setHovered] = (0, import_react27.useState)(false);
+    let state = (0, import_react27.useRef)({
       isHovered: false,
       ignoreEmulatedMouseEvents: false,
       pointerType: "",
       target: null
     }).current;
-    (0, import_react26.useEffect)($e969f22b6713ca4a$var$setupGlobalTouchEvents, []);
+    (0, import_react27.useEffect)($e969f22b6713ca4a$var$setupGlobalTouchEvents, []);
     let { addGlobalListener, removeAllGlobalListeners } = (0, $48a7d519b337145d$export$4eaf04e54aa8eed6)();
-    let { hoverProps, triggerHoverEnd } = (0, import_react26.useMemo)(() => {
+    let { hoverProps, triggerHoverEnd } = (0, import_react27.useMemo)(() => {
       let triggerHoverStart = (event, pointerType) => {
         if (isDisabled || pointerType === "touch" || state.isHovered || !(0, $23f2114a1b82827e$export$4282f70798064fe0)(event.currentTarget, (0, $23f2114a1b82827e$export$e58f029f0fbfdb29)(event))) return;
         state.pointerType = pointerType;
@@ -25127,7 +25215,7 @@
       addGlobalListener,
       removeAllGlobalListeners
     ]);
-    (0, import_react26.useEffect)(() => {
+    (0, import_react27.useEffect)(() => {
       if (isDisabled) triggerHoverEnd({
         currentTarget: state.target
       }, state.pointerType);
@@ -25147,8 +25235,8 @@
   }
 
   // ../../node_modules/react-aria-components/dist/private/ProgressBar.mjs
-  var import_react27 = __toESM(require_react(), 1);
-  var $6c0095e7e99364f2$export$e9f3bf65a26ce129 = /* @__PURE__ */ (0, import_react27.createContext)(null);
+  var import_react28 = __toESM(require_react(), 1);
+  var $6c0095e7e99364f2$export$e9f3bf65a26ce129 = /* @__PURE__ */ (0, import_react28.createContext)(null);
 
   // ../../node_modules/react-aria/dist/private/live-announcer/LiveAnnouncer.mjs
   var $a46cf152bb926da5$var$LIVEREGION_TIMEOUT_DELAY = 7e3;
@@ -25283,8 +25371,8 @@
   }
 
   // ../../node_modules/react-aria-components/dist/private/Button.mjs
-  var import_react28 = __toESM(require_react(), 1);
-  var $7705c033048f6da7$export$24d547caef80ccd1 = /* @__PURE__ */ (0, import_react28.createContext)({});
+  var import_react29 = __toESM(require_react(), 1);
+  var $7705c033048f6da7$export$24d547caef80ccd1 = /* @__PURE__ */ (0, import_react29.createContext)({});
   var $7705c033048f6da7$export$353f5b6fc5456de1 = /* @__PURE__ */ (0, $d7f64c32b702fe2c$export$86427a43e3e48ebb)(function Button2(props, ref) {
     [props, ref] = (0, $7230ffa83bc0c2cf$export$29f1550f4b0d4415)(props, ref, $7705c033048f6da7$export$24d547caef80ccd1);
     let ctx = props;
@@ -25316,8 +25404,8 @@
       if (ariaLabelledby) ariaLabelledby = `${ariaLabelledby} ${progressId}`;
       else if (buttonProps["aria-label"]) ariaLabelledby = `${buttonId} ${progressId}`;
     }
-    let wasPending = (0, import_react28.useRef)(isPending);
-    (0, import_react28.useEffect)(() => {
+    let wasPending = (0, import_react29.useRef)(isPending);
+    (0, import_react29.useEffect)(() => {
       let message2 = {
         "aria-labelledby": ariaLabelledby || buttonId
       };
@@ -25334,7 +25422,7 @@
       global: true
     });
     delete DOMProps.onClick;
-    return /* @__PURE__ */ (0, import_react28.default).createElement((0, $7230ffa83bc0c2cf$export$df3a06d6289f983e).button, {
+    return /* @__PURE__ */ (0, import_react29.default).createElement((0, $7230ffa83bc0c2cf$export$df3a06d6289f983e).button, {
       ...(0, $bbaa08b3cd72f041$export$9d1611c77c2fe928)(DOMProps, ctx.nativeDragProps, renderProps, buttonProps, focusProps, hoverProps),
       // When the button is in a pending state, we want to stop implicit form submission (ie. when the user presses enter on a text input).
       // We do this by changing the button's type to button.
@@ -25350,7 +25438,7 @@
       "data-focused": isFocused || void 0,
       "data-pending": isPending || void 0,
       "data-focus-visible": isFocusVisible || void 0
-    }, /* @__PURE__ */ (0, import_react28.default).createElement((0, $6c0095e7e99364f2$export$e9f3bf65a26ce129).Provider, {
+    }, /* @__PURE__ */ (0, import_react29.default).createElement((0, $6c0095e7e99364f2$export$e9f3bf65a26ce129).Provider, {
       value: {
         id: progressId
       }
@@ -25367,12 +25455,12 @@
   }
 
   // ../../node_modules/react-aria-components/dist/private/Heading.mjs
-  var import_react29 = __toESM(require_react(), 1);
-  var $2ec61d1d4f780267$export$d688439359537581 = /* @__PURE__ */ (0, import_react29.createContext)({});
+  var import_react30 = __toESM(require_react(), 1);
+  var $2ec61d1d4f780267$export$d688439359537581 = /* @__PURE__ */ (0, import_react30.createContext)({});
 
   // ../../node_modules/react-aria-components/dist/private/Text.mjs
-  var import_react30 = __toESM(require_react(), 1);
-  var $efe09c6d1c304b50$export$9afb8bc826b033ea = /* @__PURE__ */ (0, import_react30.createContext)({});
+  var import_react31 = __toESM(require_react(), 1);
+  var $efe09c6d1c304b50$export$9afb8bc826b033ea = /* @__PURE__ */ (0, import_react31.createContext)({});
 
   // ../../node_modules/react-aria/dist/private/utils/isScrollable.mjs
   function $901761b40e390936$export$2bb74740c4e19def(node, checkForOverflow) {
@@ -25394,7 +25482,7 @@
   }
 
   // ../../node_modules/react-aria/dist/private/visually-hidden/VisuallyHidden.mjs
-  var import_react31 = __toESM(require_react(), 1);
+  var import_react32 = __toESM(require_react(), 1);
   var $ea3928288112382f$var$styles = {
     border: 0,
     clip: "rect(0 0 0 0)",
@@ -25409,12 +25497,12 @@
   };
   function $ea3928288112382f$export$a966af930f325cab(props = {}) {
     let { style, isFocusable } = props;
-    let [isFocused, setFocused] = (0, import_react31.useState)(false);
+    let [isFocused, setFocused] = (0, import_react32.useState)(false);
     let { focusWithinProps } = (0, $2c9edc598a03d523$export$420e68273165f4ec)({
       isDisabled: !isFocusable,
       onFocusWithinChange: (val) => setFocused(val)
     });
-    let combinedStyles = (0, import_react31.useMemo)(() => {
+    let combinedStyles = (0, import_react32.useMemo)(() => {
       if (isFocused)
         return style;
       else if (style) return {
@@ -25435,7 +25523,7 @@
   function $ea3928288112382f$export$439d29a4e110a164(props) {
     let { children, elementType: Element2 = "div", isFocusable, style, ...otherProps } = props;
     let { visuallyHiddenProps } = $ea3928288112382f$export$a966af930f325cab(props);
-    return /* @__PURE__ */ (0, import_react31.default).createElement(Element2, (0, $bbaa08b3cd72f041$export$9d1611c77c2fe928)(otherProps, visuallyHiddenProps), children);
+    return /* @__PURE__ */ (0, import_react32.default).createElement(Element2, (0, $bbaa08b3cd72f041$export$9d1611c77c2fe928)(otherProps, visuallyHiddenProps), children);
   }
 
   // ../../node_modules/react-aria/dist/private/utils/shadowdom/ShadowTreeWalker.mjs
@@ -25613,17 +25701,17 @@
   }
 
   // ../../node_modules/react-aria/dist/private/focus/FocusScope.mjs
-  var import_react32 = __toESM(require_react(), 1);
-  var $535772f9d2c1f38d$var$FocusContext = /* @__PURE__ */ (0, import_react32.default).createContext(null);
+  var import_react33 = __toESM(require_react(), 1);
+  var $535772f9d2c1f38d$var$FocusContext = /* @__PURE__ */ (0, import_react33.default).createContext(null);
   var $535772f9d2c1f38d$var$RESTORE_FOCUS_EVENT = "react-aria-focus-scope-restore";
   var $535772f9d2c1f38d$var$activeScope = null;
   function $535772f9d2c1f38d$export$20e40289641fbbb6(props) {
     let { children, contain, restoreFocus, autoFocus } = props;
-    let startRef = (0, import_react32.useRef)(null);
-    let endRef = (0, import_react32.useRef)(null);
-    let scopeRef = (0, import_react32.useRef)([]);
-    let { parentNode } = (0, import_react32.useContext)($535772f9d2c1f38d$var$FocusContext) || {};
-    let node = (0, import_react32.useMemo)(() => new $535772f9d2c1f38d$var$TreeNode({
+    let startRef = (0, import_react33.useRef)(null);
+    let endRef = (0, import_react33.useRef)(null);
+    let scopeRef = (0, import_react33.useRef)([]);
+    let { parentNode } = (0, import_react33.useContext)($535772f9d2c1f38d$var$FocusContext) || {};
+    let node = (0, import_react33.useMemo)(() => new $535772f9d2c1f38d$var$TreeNode({
       scopeRef
     }), [
       scopeRef
@@ -25666,7 +25754,7 @@
     $535772f9d2c1f38d$var$useFocusContainment(scopeRef, contain);
     $535772f9d2c1f38d$var$useRestoreFocus(scopeRef, restoreFocus, contain);
     $535772f9d2c1f38d$var$useAutoFocus(scopeRef, autoFocus);
-    (0, import_react32.useEffect)(() => {
+    (0, import_react33.useEffect)(() => {
       const activeElement = (0, $23f2114a1b82827e$export$cd4e5573fbe2b576)((0, $d447af545b77c9f1$export$b204af158042fbac)(scopeRef.current ? scopeRef.current[0] : void 0));
       let scope = null;
       if ($535772f9d2c1f38d$var$isElementInScope(activeElement, scopeRef.current)) {
@@ -25685,21 +25773,21 @@
     }, [
       scopeRef
     ]);
-    let focusManager = (0, import_react32.useMemo)(() => $535772f9d2c1f38d$var$createFocusManagerForScope(scopeRef), []);
-    let value = (0, import_react32.useMemo)(() => ({
+    let focusManager = (0, import_react33.useMemo)(() => $535772f9d2c1f38d$var$createFocusManagerForScope(scopeRef), []);
+    let value = (0, import_react33.useMemo)(() => ({
       focusManager,
       parentNode: node
     }), [
       node,
       focusManager
     ]);
-    return /* @__PURE__ */ (0, import_react32.default).createElement($535772f9d2c1f38d$var$FocusContext.Provider, {
+    return /* @__PURE__ */ (0, import_react33.default).createElement($535772f9d2c1f38d$var$FocusContext.Provider, {
       value
-    }, /* @__PURE__ */ (0, import_react32.default).createElement("span", {
+    }, /* @__PURE__ */ (0, import_react33.default).createElement("span", {
       "data-focus-scope-start": true,
       hidden: true,
       ref: startRef
-    }), children, /* @__PURE__ */ (0, import_react32.default).createElement("span", {
+    }), children, /* @__PURE__ */ (0, import_react33.default).createElement("span", {
       "data-focus-scope-end": true,
       hidden: true,
       ref: endRef
@@ -25801,8 +25889,8 @@
     return radios.length > 0 && !radios.some((radio) => radio.checked);
   }
   function $535772f9d2c1f38d$var$useFocusContainment(scopeRef, contain) {
-    let focusedNode = (0, import_react32.useRef)(void 0);
-    let raf = (0, import_react32.useRef)(void 0);
+    let focusedNode = (0, import_react33.useRef)(void 0);
+    let raf = (0, import_react33.useRef)(void 0);
     (0, $c4867b2f328c2698$export$e5c5a5f917a5871c)(() => {
       let scope = scopeRef.current;
       if (!contain) {
@@ -25940,8 +26028,8 @@
     $535772f9d2c1f38d$var$focusElement($535772f9d2c1f38d$var$getFirstInScope(scope, tabbable));
   }
   function $535772f9d2c1f38d$var$useAutoFocus(scopeRef, autoFocus) {
-    const autoFocusRef = (0, import_react32.default).useRef(autoFocus);
-    (0, import_react32.useEffect)(() => {
+    const autoFocusRef = (0, import_react33.default).useRef(autoFocus);
+    (0, import_react33.useEffect)(() => {
       if (autoFocusRef.current) {
         $535772f9d2c1f38d$var$activeScope = scopeRef;
         const ownerDocument = (0, $d447af545b77c9f1$export$b204af158042fbac)(scopeRef.current ? scopeRef.current[0] : void 0);
@@ -25985,7 +26073,7 @@
   function $535772f9d2c1f38d$var$useRestoreFocus(scopeRef, restoreFocusProp, contain) {
     let restoreFocus = !!restoreFocusProp;
     let restoreFocusPropEvent = (0, $fe16bffc7a557bf0$export$7f54fc3180508a52)(() => restoreFocusProp);
-    const nodeToRestoreRef = (0, import_react32.useRef)(typeof document !== "undefined" ? (0, $23f2114a1b82827e$export$cd4e5573fbe2b576)(
+    const nodeToRestoreRef = (0, import_react33.useRef)(typeof document !== "undefined" ? (0, $23f2114a1b82827e$export$cd4e5573fbe2b576)(
       // oxlint-disable-next-line react/react-compiler
       (0, $d447af545b77c9f1$export$b204af158042fbac)(scopeRef.current ? scopeRef.current[0] : void 0)
     ) : null);
@@ -26196,19 +26284,19 @@
   var $535772f9d2c1f38d$export$d06fae2ee68b101e = new $535772f9d2c1f38d$var$Tree();
 
   // ../../node_modules/react-aria/dist/private/utils/inertValue.mjs
-  var import_react33 = __toESM(require_react(), 1);
+  var import_react34 = __toESM(require_react(), 1);
   function $b24d1bc31a0f941d$export$a9d04c5684123369(value) {
-    const pieces = (0, import_react33.version).split(".");
+    const pieces = (0, import_react34.version).split(".");
     const major = parseInt(pieces[0], 10);
     if (major >= 19) return value;
     return value ? "true" : void 0;
   }
 
   // ../../node_modules/react-aria/dist/private/utils/useLoadMoreSentinel.mjs
-  var import_react34 = __toESM(require_react(), 1);
+  var import_react35 = __toESM(require_react(), 1);
   function $0407362eaf54473e$export$ccaea96c28e8b9e7(props, ref) {
     let { collection, onLoadMore, scrollOffset = 1, direction = "end" } = props;
-    let sentinelObserver = (0, import_react34.useRef)(null);
+    let sentinelObserver = (0, import_react35.useRef)(null);
     let triggerLoadMore = (0, $fe16bffc7a557bf0$export$7f54fc3180508a52)((entries) => {
       for (let entry of entries)
         if (entry.isIntersecting && onLoadMore) onLoadMore();
@@ -26235,8 +26323,8 @@
   }
 
   // ../../node_modules/react-aria-components/dist/private/OverlayArrow.mjs
-  var import_react35 = __toESM(require_react(), 1);
-  var $4fcfe18fac72dabd$export$2de4954e8ae13b9f = /* @__PURE__ */ (0, import_react35.createContext)({
+  var import_react36 = __toESM(require_react(), 1);
+  var $4fcfe18fac72dabd$export$2de4954e8ae13b9f = /* @__PURE__ */ (0, import_react36.createContext)({
     placement: "bottom"
   });
 
@@ -26720,11 +26808,11 @@
   }
 
   // ../../node_modules/react-aria/dist/private/overlays/useCloseOnScroll.mjs
-  var import_react36 = __toESM(require_react(), 1);
+  var import_react37 = __toESM(require_react(), 1);
   var $22e2f5f6490788e8$export$f6211563215e3b37 = /* @__PURE__ */ new WeakMap();
   function $22e2f5f6490788e8$export$18fc8428861184da(opts) {
     let { triggerRef, isOpen, onClose } = opts;
-    (0, import_react36.useEffect)(() => {
+    (0, import_react37.useEffect)(() => {
       if (!isOpen || onClose === null) return;
       let onScroll = (e) => {
         let target = (0, $23f2114a1b82827e$export$e58f029f0fbfdb29)(e);
@@ -26742,14 +26830,14 @@
   }
 
   // ../../node_modules/react-aria/dist/private/utils/useResizeObserver.mjs
-  var import_react37 = __toESM(require_react(), 1);
+  var import_react38 = __toESM(require_react(), 1);
   function $970072cf4b13fde3$var$hasResizeObserver() {
     return typeof window.ResizeObserver !== "undefined";
   }
   function $970072cf4b13fde3$export$683480f191c0e3ea(options) {
     const { ref, box, onResize } = options;
     let onResizeEvent = (0, $fe16bffc7a557bf0$export$7f54fc3180508a52)(onResize);
-    (0, import_react37.useEffect)(() => {
+    (0, import_react38.useEffect)(() => {
       let element = ref?.current;
       if (!element) return;
       if (!$970072cf4b13fde3$var$hasResizeObserver()) {
@@ -26776,12 +26864,12 @@
   }
 
   // ../../node_modules/react-aria/dist/private/overlays/useOverlayPosition.mjs
-  var import_react38 = __toESM(require_react(), 1);
+  var import_react39 = __toESM(require_react(), 1);
   var $b3526bc71400be8d$var$visualViewport = typeof document !== "undefined" ? window.visualViewport : null;
   function $b3526bc71400be8d$export$d39e1813b3bdd0e1(props) {
     let { direction } = (0, $2eb8e6d23f3d0cb0$export$43bb16f9c6d9e3f7)();
     let { arrowSize, targetRef, overlayRef, arrowRef, scrollRef = overlayRef, placement = "bottom", containerPadding = 12, shouldFlip = true, boundaryElement = typeof document !== "undefined" ? document.body : null, offset = 0, crossOffset = 0, shouldUpdatePosition = true, isOpen = true, onClose, maxHeight, arrowBoundaryOffset = 0, getTargetRect } = props;
-    let [position, setPosition] = (0, import_react38.useState)(null);
+    let [position, setPosition] = (0, import_react39.useState)(null);
     let deps = [
       shouldUpdatePosition,
       placement,
@@ -26804,13 +26892,13 @@
       arrowBoundaryOffset,
       arrowSize
     ];
-    let lastScale = (0, import_react38.useRef)($b3526bc71400be8d$var$visualViewport?.scale);
-    (0, import_react38.useEffect)(() => {
+    let lastScale = (0, import_react39.useRef)($b3526bc71400be8d$var$visualViewport?.scale);
+    (0, import_react39.useEffect)(() => {
       if (isOpen) lastScale.current = $b3526bc71400be8d$var$visualViewport?.scale;
     }, [
       isOpen
     ]);
-    let updatePosition = (0, import_react38.useCallback)(() => {
+    let updatePosition = (0, import_react39.useCallback)(() => {
       if (shouldUpdatePosition === false || !isOpen || !overlayRef.current || !targetRef.current || !boundaryElement) return;
       if ($b3526bc71400be8d$var$visualViewport?.scale !== lastScale.current) return;
       let anchor = null;
@@ -26873,7 +26961,7 @@
       ref: targetRef,
       onResize: updatePosition
     });
-    let isResizing = (0, import_react38.useRef)(false);
+    let isResizing = (0, import_react39.useRef)(false);
     (0, $c4867b2f328c2698$export$e5c5a5f917a5871c)(() => {
       let timeout;
       let onResize = () => {
@@ -26903,7 +26991,7 @@
     }, [
       updatePosition
     ]);
-    let close = (0, import_react38.useCallback)(() => {
+    let close = (0, import_react39.useCallback)(() => {
       if (!isResizing.current) onClose?.();
     }, [
       onClose,
@@ -26954,10 +27042,10 @@
   }
 
   // ../../node_modules/react-aria/dist/private/interactions/useInteractOutside.mjs
-  var import_react39 = __toESM(require_react(), 1);
+  var import_react40 = __toESM(require_react(), 1);
   function $e260d131964da0f9$export$872b660ac5a1ff98(props) {
     let { ref, onInteractOutside, isDisabled, onInteractOutsideStart } = props;
-    let stateRef = (0, import_react39.useRef)({
+    let stateRef = (0, import_react40.useRef)({
       isPointerDown: false,
       ignoreEmulatedMouseEvents: false
     });
@@ -26970,7 +27058,7 @@
     let triggerInteractOutside = (0, $fe16bffc7a557bf0$export$7f54fc3180508a52)((e) => {
       if (onInteractOutside) onInteractOutside(e);
     });
-    (0, import_react39.useEffect)(() => {
+    (0, import_react40.useEffect)(() => {
       let state = stateRef.current;
       if (isDisabled) return;
       const element = ref.current;
@@ -27026,12 +27114,12 @@
   }
 
   // ../../node_modules/react-aria/dist/private/overlays/useOverlay.mjs
-  var import_react40 = __toESM(require_react(), 1);
+  var import_react41 = __toESM(require_react(), 1);
   var $77844860df94ba23$var$visibleOverlays = [];
   function $77844860df94ba23$export$ea8f71083e90600f(props, ref) {
     let { onClose, shouldCloseOnBlur, isOpen, isDismissable = false, isKeyboardDismissDisabled = false, shouldCloseOnInteractOutside } = props;
-    let lastVisibleOverlay = (0, import_react40.useRef)(void 0);
-    (0, import_react40.useEffect)(() => {
+    let lastVisibleOverlay = (0, import_react41.useRef)(void 0);
+    (0, import_react41.useEffect)(() => {
       if (isOpen && !$77844860df94ba23$var$visibleOverlays.includes(ref)) {
         $77844860df94ba23$var$visibleOverlays.push(ref);
         return () => {
@@ -27297,7 +27385,7 @@
   }
 
   // ../../node_modules/react-aria/dist/private/overlays/usePopover.mjs
-  var import_react41 = __toESM(require_react(), 1);
+  var import_react42 = __toESM(require_react(), 1);
   function $f8a024fbad3a5a2e$export$542a6fd13ac93354(props, state) {
     let { triggerRef, popoverRef, groupRef, isNonModal, isKeyboardDismissDisabled, shouldCloseOnInteractOutside, ...otherProps } = props;
     let isSubmenu = otherProps["trigger"] === "SubmenuTrigger";
@@ -27320,7 +27408,7 @@
     (0, $0644e3663365bfe5$export$ee0f7cc6afcd1c18)({
       isDisabled: isNonModal || !state.isOpen
     });
-    (0, import_react41.useEffect)(() => {
+    (0, import_react42.useEffect)(() => {
       if (state.isOpen && popoverRef.current) {
         if (isNonModal) return (0, $58196c8d6a1f38fc$export$1020fa7f77e17884)(groupRef?.current ?? popoverRef.current);
         else return (0, $58196c8d6a1f38fc$export$1c3ebcada18427bf)([
@@ -27589,7 +27677,7 @@
   };
 
   // ../../node_modules/react-aria/dist/private/overlays/DismissButton.mjs
-  var import_react42 = __toESM(require_react(), 1);
+  var import_react43 = __toESM(require_react(), 1);
   function $parcel$interopDefault(a) {
     return a && a.__esModule ? a.default : a;
   }
@@ -27600,7 +27688,7 @@
     let onClick = () => {
       if (onDismiss) onDismiss();
     };
-    return /* @__PURE__ */ (0, import_react42.default).createElement((0, $ea3928288112382f$export$439d29a4e110a164), null, /* @__PURE__ */ (0, import_react42.default).createElement("button", {
+    return /* @__PURE__ */ (0, import_react43.default).createElement((0, $ea3928288112382f$export$439d29a4e110a164), null, /* @__PURE__ */ (0, import_react43.default).createElement("button", {
       ...labels,
       tabIndex: -1,
       onClick,
@@ -27612,10 +27700,10 @@
   }
 
   // ../../node_modules/react-aria/dist/private/interactions/PressResponder.mjs
-  var import_react43 = __toESM(require_react(), 1);
-  var $0d47b37c475c5231$export$3351871ee4b288b8 = /* @__PURE__ */ (0, import_react43.default).forwardRef(({ children, ...props }, ref) => {
-    let isRegistered = (0, import_react43.useRef)(false);
-    let prevContext = (0, import_react43.useContext)((0, $24f9a20f226ad820$export$5165eccb35aaadb5));
+  var import_react44 = __toESM(require_react(), 1);
+  var $0d47b37c475c5231$export$3351871ee4b288b8 = /* @__PURE__ */ (0, import_react44.default).forwardRef(({ children, ...props }, ref) => {
+    let isRegistered = (0, import_react44.useRef)(false);
+    let prevContext = (0, import_react44.useContext)((0, $24f9a20f226ad820$export$5165eccb35aaadb5));
     let context = (0, $bbaa08b3cd72f041$export$9d1611c77c2fe928)(prevContext || {}, {
       ...props,
       register() {
@@ -27625,42 +27713,42 @@
     });
     context.ref = (0, $03e8ab2d84d7657a$export$4338b53315abf666)(ref || prevContext?.ref);
     (0, $b7115c395c64f7b5$export$4debdb1a3f0fa79e)(prevContext, context.ref);
-    (0, import_react43.useEffect)(() => {
+    (0, import_react44.useEffect)(() => {
       if (!isRegistered.current) {
         if (true) console.warn("A PressResponder was rendered without a pressable child. Either call the usePress hook, or wrap your DOM node with <Pressable> component.");
         isRegistered.current = true;
       }
     }, []);
-    return /* @__PURE__ */ (0, import_react43.default).createElement((0, $24f9a20f226ad820$export$5165eccb35aaadb5).Provider, {
+    return /* @__PURE__ */ (0, import_react44.default).createElement((0, $24f9a20f226ad820$export$5165eccb35aaadb5).Provider, {
       value: context
     }, children);
   });
   function $0d47b37c475c5231$export$cf75428e0b9ed1ea({ children }) {
-    let context = (0, import_react43.useMemo)(() => ({
+    let context = (0, import_react44.useMemo)(() => ({
       register: () => {
       }
     }), []);
-    return /* @__PURE__ */ (0, import_react43.default).createElement((0, $24f9a20f226ad820$export$5165eccb35aaadb5).Provider, {
+    return /* @__PURE__ */ (0, import_react44.default).createElement((0, $24f9a20f226ad820$export$5165eccb35aaadb5).Provider, {
       value: context
     }, children);
   }
 
   // ../../node_modules/react-aria/dist/private/overlays/PortalProvider.mjs
-  var import_react44 = __toESM(require_react(), 1);
-  var $72abaeab4d80592f$export$60d741e20e0aa309 = /* @__PURE__ */ (0, import_react44.createContext)({});
+  var import_react45 = __toESM(require_react(), 1);
+  var $72abaeab4d80592f$export$60d741e20e0aa309 = /* @__PURE__ */ (0, import_react45.createContext)({});
   function $72abaeab4d80592f$export$9fc1347d4195ccb3() {
-    return (0, import_react44.useContext)($72abaeab4d80592f$export$60d741e20e0aa309) ?? {};
+    return (0, import_react45.useContext)($72abaeab4d80592f$export$60d741e20e0aa309) ?? {};
   }
 
   // ../../node_modules/react-aria/dist/private/overlays/Overlay.mjs
-  var import_react45 = __toESM(require_react(), 1);
+  var import_react46 = __toESM(require_react(), 1);
   var import_react_dom3 = __toESM(require_react_dom(), 1);
-  var $d7a937236970dc7f$export$a2200b96afd16271 = /* @__PURE__ */ (0, import_react45.default).createContext(null);
+  var $d7a937236970dc7f$export$a2200b96afd16271 = /* @__PURE__ */ (0, import_react46.default).createContext(null);
   function $d7a937236970dc7f$export$c6fdb837b070b4ff(props) {
     let isSSR = (0, $c7eafbbe1ea5834e$export$535bd6ca7f90a273)();
     let { portalContainer = isSSR ? null : document.body, isExiting } = props;
-    let [contain, setContain] = (0, import_react45.useState)(false);
-    let contextValue = (0, import_react45.useMemo)(() => ({
+    let [contain, setContain] = (0, import_react46.useState)(false);
+    let contextValue = (0, import_react46.useMemo)(() => ({
       contain,
       setContain
     }), [
@@ -27671,19 +27759,19 @@
     if (!props.portalContainer && getContainer) portalContainer = getContainer();
     if (!portalContainer) return null;
     let contents = props.children;
-    if (!props.disableFocusManagement) contents = /* @__PURE__ */ (0, import_react45.default).createElement((0, $535772f9d2c1f38d$export$20e40289641fbbb6), {
+    if (!props.disableFocusManagement) contents = /* @__PURE__ */ (0, import_react46.default).createElement((0, $535772f9d2c1f38d$export$20e40289641fbbb6), {
       restoreFocus: props.restoreFocus ?? true,
       contain: (props.shouldContainFocus || contain) && !isExiting
     }, contents);
-    contents = /* @__PURE__ */ (0, import_react45.default).createElement($d7a937236970dc7f$export$a2200b96afd16271.Provider, {
+    contents = /* @__PURE__ */ (0, import_react46.default).createElement($d7a937236970dc7f$export$a2200b96afd16271.Provider, {
       value: contextValue
-    }, /* @__PURE__ */ (0, import_react45.default).createElement((0, $0d47b37c475c5231$export$cf75428e0b9ed1ea), null, /* @__PURE__ */ (0, import_react45.default).createElement((0, $d1116acdf220c2da$export$f9762fab77588ecb).Provider, {
+    }, /* @__PURE__ */ (0, import_react46.default).createElement((0, $0d47b37c475c5231$export$cf75428e0b9ed1ea), null, /* @__PURE__ */ (0, import_react46.default).createElement((0, $d1116acdf220c2da$export$f9762fab77588ecb).Provider, {
       value: null
     }, contents)));
     return /* @__PURE__ */ (0, import_react_dom3.default).createPortal(contents, portalContainer);
   }
   function $d7a937236970dc7f$export$14c98a7594375490() {
-    let ctx = (0, import_react45.useContext)($d7a937236970dc7f$export$a2200b96afd16271);
+    let ctx = (0, import_react46.useContext)($d7a937236970dc7f$export$a2200b96afd16271);
     let setContain = ctx?.setContain;
     (0, $c4867b2f328c2698$export$e5c5a5f917a5871c)(() => {
       setContain?.(true);
@@ -27693,21 +27781,21 @@
   }
 
   // ../../node_modules/react-stately/dist/private/overlays/useOverlayTriggerState.mjs
-  var import_react46 = __toESM(require_react(), 1);
+  var import_react47 = __toESM(require_react(), 1);
   function $f11fb0bcf1b2687a$export$61c6a8c84e605fb6(props) {
     let [isOpen, setOpen] = (0, $3e6197669829fe11$export$40bfa8c7b0832715)(props.isOpen, props.defaultOpen || false, props.onOpenChange);
-    let [point, setPoint] = (0, import_react46.useState)(null);
-    const open = (0, import_react46.useCallback)(() => {
+    let [point, setPoint] = (0, import_react47.useState)(null);
+    const open = (0, import_react47.useCallback)(() => {
       setOpen(true);
     }, [
       setOpen
     ]);
-    const close = (0, import_react46.useCallback)(() => {
+    const close = (0, import_react47.useCallback)(() => {
       setOpen(false);
     }, [
       setOpen
     ]);
-    const toggle = (0, import_react46.useCallback)(() => {
+    const toggle = (0, import_react47.useCallback)(() => {
       setOpen(!isOpen);
     }, [
       setOpen,
@@ -27725,13 +27813,13 @@
   }
 
   // ../../node_modules/react-aria-components/dist/private/Popover.mjs
-  var import_react48 = __toESM(require_react(), 1);
+  var import_react49 = __toESM(require_react(), 1);
 
   // ../../node_modules/react-aria/dist/private/utils/animation.mjs
   var import_react_dom4 = __toESM(require_react_dom(), 1);
-  var import_react47 = __toESM(require_react(), 1);
+  var import_react48 = __toESM(require_react(), 1);
   function $fcc7165e876206c6$export$6d3443f2c48bfc20(ref, isReady = true, onEnter) {
-    let [isEntering, setEntering] = (0, import_react47.useState)(true);
+    let [isEntering, setEntering] = (0, import_react48.useState)(true);
     let isAnimationReady = isEntering && isReady;
     (0, $c4867b2f328c2698$export$e5c5a5f917a5871c)(() => {
       if (!isReady && ref.current) return (0, $a4e76a5424781910$export$e08e3b67e392101e)((0, $d447af545b77c9f1$export$37a5fde709c1db82)(ref.current, "opacity", "0"), (0, $d447af545b77c9f1$export$37a5fde709c1db82)(ref.current, "clip", "rect(0 0 0 0)"), (0, $d447af545b77c9f1$export$37a5fde709c1db82)(ref.current, "clip-path", "inset(50%)"), (0, $d447af545b77c9f1$export$37a5fde709c1db82)(ref.current, "mask-image", "linear-gradient(#0000, #0000)"));
@@ -27747,11 +27835,11 @@
       ref,
       isAnimationReady
     ]);
-    $fcc7165e876206c6$var$useAnimation(ref, isAnimationReady, onEnter, (0, import_react47.useCallback)(() => setEntering(false), []));
+    $fcc7165e876206c6$var$useAnimation(ref, isAnimationReady, onEnter, (0, import_react48.useCallback)(() => setEntering(false), []));
     return isAnimationReady;
   }
   function $fcc7165e876206c6$export$45fda7c47f93fd48(ref, isOpen, onExit) {
-    let [exitState, setExitState] = (0, import_react47.useState)(isOpen ? "open" : "closed");
+    let [exitState, setExitState] = (0, import_react48.useState)(isOpen ? "open" : "closed");
     switch (exitState) {
       case "open":
         if (!isOpen) setExitState("exiting");
@@ -27762,13 +27850,13 @@
         break;
     }
     let isExiting = exitState === "exiting";
-    $fcc7165e876206c6$var$useAnimation(ref, isExiting, onExit, (0, import_react47.useCallback)(() => {
+    $fcc7165e876206c6$var$useAnimation(ref, isExiting, onExit, (0, import_react48.useCallback)(() => {
       setExitState((state) => state === "exiting" ? "closed" : state);
     }, []));
     return isExiting;
   }
   function $fcc7165e876206c6$var$useAnimation(ref, isActive, onStart, onEnd) {
-    let isActiveRef = (0, import_react47.useRef)(null);
+    let isActiveRef = (0, import_react48.useRef)(null);
     let start = (0, $fe16bffc7a557bf0$export$7f54fc3180508a52)(onStart);
     (0, $c4867b2f328c2698$export$e5c5a5f917a5871c)(() => {
       if (isActive && ref.current && isActiveRef.current !== isActive) {
@@ -27802,16 +27890,16 @@
   }
 
   // ../../node_modules/react-aria-components/dist/private/Popover.mjs
-  var $542a13ca2fa5b484$export$9b9a0cd73afb7ca4 = /* @__PURE__ */ (0, import_react48.createContext)(null);
-  var $542a13ca2fa5b484$var$PopoverGroupContext = /* @__PURE__ */ (0, import_react48.createContext)(null);
-  var $542a13ca2fa5b484$export$5b6b19405a83ff9d = /* @__PURE__ */ (0, import_react48.forwardRef)(function Popover(props, ref) {
+  var $542a13ca2fa5b484$export$9b9a0cd73afb7ca4 = /* @__PURE__ */ (0, import_react49.createContext)(null);
+  var $542a13ca2fa5b484$var$PopoverGroupContext = /* @__PURE__ */ (0, import_react49.createContext)(null);
+  var $542a13ca2fa5b484$export$5b6b19405a83ff9d = /* @__PURE__ */ (0, import_react49.forwardRef)(function Popover(props, ref) {
     let originalAriaLabelledby = props["aria-labelledby"];
     [props, ref] = (0, $7230ffa83bc0c2cf$export$29f1550f4b0d4415)(props, ref, $542a13ca2fa5b484$export$9b9a0cd73afb7ca4);
     if (props["aria-label"] && !originalAriaLabelledby) props = {
       ...props,
       "aria-labelledby": void 0
     };
-    let contextState = (0, import_react48.useContext)((0, $f2ff30fde7b014be$export$d2f961adcb0afbe));
+    let contextState = (0, import_react49.useContext)((0, $f2ff30fde7b014be$export$d2f961adcb0afbe));
     let localState = (0, $f11fb0bcf1b2687a$export$61c6a8c84e605fb6)(props);
     let state = props.isOpen != null || props.defaultOpen != null || !contextState ? localState : contextState;
     let exitAnimation = (0, $fcc7165e876206c6$export$45fda7c47f93fd48)(ref, state.isOpen);
@@ -27827,10 +27915,10 @@
         isExiting: false,
         defaultChildren: null
       });
-      return /* @__PURE__ */ (0, import_react48.default).createElement((0, import_react48.default).Fragment, null, children);
+      return /* @__PURE__ */ (0, import_react49.default).createElement((0, import_react49.default).Fragment, null, children);
     }
     if (state && !state.isOpen && !isExiting) return null;
-    return /* @__PURE__ */ (0, import_react48.default).createElement($542a13ca2fa5b484$var$PopoverInner, {
+    return /* @__PURE__ */ (0, import_react49.default).createElement($542a13ca2fa5b484$var$PopoverInner, {
       ...props,
       triggerRef: props.triggerRef,
       state,
@@ -27840,11 +27928,11 @@
     });
   });
   function $542a13ca2fa5b484$var$PopoverInner({ state, isExiting, UNSTABLE_portalContainer, clearContexts, ...props }) {
-    let arrowRef = (0, import_react48.useRef)(null);
-    let containerRef = (0, import_react48.useRef)(null);
-    let groupCtx = (0, import_react48.useContext)($542a13ca2fa5b484$var$PopoverGroupContext);
+    let arrowRef = (0, import_react49.useRef)(null);
+    let containerRef = (0, import_react49.useRef)(null);
+    let groupCtx = (0, import_react49.useContext)($542a13ca2fa5b484$var$PopoverGroupContext);
     let isSubPopover = groupCtx && props.trigger === "SubmenuTrigger";
-    let [isOpen, setIsOpen] = (0, import_react48.useState)(false);
+    let [isOpen, setIsOpen] = (0, import_react49.useState)(false);
     let { popoverProps, underlayProps, arrowProps, placement, triggerAnchorPoint } = (0, $f8a024fbad3a5a2e$export$542a6fd13ac93354)({
       ...props,
       offset: props.offset ?? 8,
@@ -27876,26 +27964,26 @@
       // oxlint-disable-next-line react/react-compiler
       !props.isNonModal || props.trigger === "SubmenuTrigger" || props.trigger === "PreviewTrigger"
     );
-    let [isDialog, setDialog] = (0, import_react48.useState)(props.trigger === "PreviewTrigger");
+    let [isDialog, setDialog] = (0, import_react49.useState)(props.trigger === "PreviewTrigger");
     (0, $c4867b2f328c2698$export$e5c5a5f917a5871c)(() => {
       if (ref.current) setDialog(shouldBeDialog && !ref.current.querySelector("[role=dialog]"));
     }, [
       ref,
       shouldBeDialog
     ]);
-    (0, import_react48.useEffect)(() => {
+    (0, import_react49.useEffect)(() => {
       if (isDialog && props.trigger !== "PreviewTrigger" && (props.trigger !== "SubmenuTrigger" || (0, $8f5a2122b0992be3$export$630ff653c5ada6a9)() !== "pointer") && ref.current && !(0, $23f2114a1b82827e$export$b4f377a2b6254582)(ref.current)) (0, $f192c2f16961cbe0$export$80f3e147d781571c)(ref.current);
     }, [
       isDialog,
       ref,
       props.trigger
     ]);
-    let children = (0, import_react48.useMemo)(() => {
+    let children = (0, import_react49.useMemo)(() => {
       let children2 = renderProps.children;
       for (let Context of [
         $542a13ca2fa5b484$export$9b9a0cd73afb7ca4,
         ...clearContexts ?? []
-      ]) children2 = /* @__PURE__ */ (0, import_react48.default).createElement(Context.Provider, {
+      ]) children2 = /* @__PURE__ */ (0, import_react49.default).createElement(Context.Provider, {
         value: null
       }, children2);
       return children2;
@@ -27903,8 +27991,8 @@
       renderProps.children,
       clearContexts
     ]);
-    let [triggerWidth, setTriggerWidth] = (0, import_react48.useState)(null);
-    let onResize = (0, import_react48.useCallback)(() => {
+    let [triggerWidth, setTriggerWidth] = (0, import_react49.useState)(null);
+    let onResize = (0, import_react49.useCallback)(() => {
       if (props.triggerRef.current) setTriggerWidth(props.triggerRef.current.getBoundingClientRect().width + "px");
     }, [
       props.triggerRef
@@ -27924,7 +28012,7 @@
       "--trigger-width": renderProps.style?.["--trigger-width"] || triggerWidth
     };
     (0, $c4867b2f328c2698$export$e5c5a5f917a5871c)(() => (0, $e0a0e4399f316b76$export$b80f73f72d03c10f)(() => setIsOpen(true)), []);
-    let overlay = /* @__PURE__ */ (0, import_react48.default).createElement((0, $7230ffa83bc0c2cf$export$df3a06d6289f983e).div, {
+    let overlay = /* @__PURE__ */ (0, import_react49.default).createElement((0, $7230ffa83bc0c2cf$export$df3a06d6289f983e).div, {
       ...(0, $bbaa08b3cd72f041$export$9d1611c77c2fe928)((0, $8e9d2fae0ecb9001$export$457c3d6518dd4c6f)(props, {
         global: true
       }), popoverProps),
@@ -27942,39 +28030,39 @@
       "data-placement": placement,
       "data-entering": isEntering || void 0,
       "data-exiting": isExiting || void 0
-    }, !props.isNonModal && /* @__PURE__ */ (0, import_react48.default).createElement((0, $081058010ef8962e$export$2317d149ed6f78c4), {
+    }, !props.isNonModal && /* @__PURE__ */ (0, import_react49.default).createElement((0, $081058010ef8962e$export$2317d149ed6f78c4), {
       onDismiss: state.close
-    }), /* @__PURE__ */ (0, import_react48.default).createElement((0, $4fcfe18fac72dabd$export$2de4954e8ae13b9f).Provider, {
+    }), /* @__PURE__ */ (0, import_react49.default).createElement((0, $4fcfe18fac72dabd$export$2de4954e8ae13b9f).Provider, {
       value: {
         ...arrowProps,
         placement,
         ref: arrowRef
       }
-    }, children), /* @__PURE__ */ (0, import_react48.default).createElement((0, $081058010ef8962e$export$2317d149ed6f78c4), {
+    }, children), /* @__PURE__ */ (0, import_react49.default).createElement((0, $081058010ef8962e$export$2317d149ed6f78c4), {
       onDismiss: state.close
     }));
     if (!isSubPopover)
-      return /* @__PURE__ */ (0, import_react48.default).createElement((0, $d7a937236970dc7f$export$c6fdb837b070b4ff), {
+      return /* @__PURE__ */ (0, import_react49.default).createElement((0, $d7a937236970dc7f$export$c6fdb837b070b4ff), {
         ...props,
         shouldContainFocus: isDialog && props.trigger !== "PreviewTrigger",
         isExiting,
         portalContainer: UNSTABLE_portalContainer
-      }, !props.isNonModal && state.isOpen && /* @__PURE__ */ (0, import_react48.default).createElement("div", {
+      }, !props.isNonModal && state.isOpen && /* @__PURE__ */ (0, import_react49.default).createElement("div", {
         "data-testid": "underlay",
         ...underlayProps,
         style: {
           position: "fixed",
           inset: 0
         }
-      }), /* @__PURE__ */ (0, import_react48.default).createElement("div", {
+      }), /* @__PURE__ */ (0, import_react49.default).createElement("div", {
         ref: containerRef,
         style: {
           display: "contents"
         }
-      }, /* @__PURE__ */ (0, import_react48.default).createElement($542a13ca2fa5b484$var$PopoverGroupContext.Provider, {
+      }, /* @__PURE__ */ (0, import_react49.default).createElement($542a13ca2fa5b484$var$PopoverGroupContext.Provider, {
         value: containerRef
       }, overlay)));
-    return /* @__PURE__ */ (0, import_react48.default).createElement((0, $d7a937236970dc7f$export$c6fdb837b070b4ff), {
+    return /* @__PURE__ */ (0, import_react49.default).createElement((0, $d7a937236970dc7f$export$c6fdb837b070b4ff), {
       ...props,
       shouldContainFocus: isDialog && props.trigger !== "PreviewTrigger",
       isExiting,
@@ -27983,11 +28071,11 @@
   }
 
   // ../../node_modules/react-aria/dist/private/overlays/useOverlayTrigger.mjs
-  var import_react49 = __toESM(require_react(), 1);
+  var import_react50 = __toESM(require_react(), 1);
   function $f282e36c29c025e8$export$f9d5c8beee7d008d(props, state, ref) {
     let { type } = props;
     let { isOpen } = state;
-    (0, import_react49.useEffect)(() => {
+    (0, import_react50.useEffect)(() => {
       if (ref && ref.current) (0, $22e2f5f6490788e8$export$f6211563215e3b37).set(ref.current, state.close);
     });
     let ariaHasPopup = void 0;
@@ -28008,11 +28096,11 @@
   }
 
   // ../../node_modules/react-stately/dist/private/menu/useMenuTriggerState.mjs
-  var import_react50 = __toESM(require_react(), 1);
+  var import_react51 = __toESM(require_react(), 1);
   function $e3403870bfb691da$export$79fefeb1c2091ac3(props) {
     let overlayTriggerState = (0, $f11fb0bcf1b2687a$export$61c6a8c84e605fb6)(props);
-    let [focusStrategy, setFocusStrategy] = (0, import_react50.useState)(null);
-    let [expandedKeysStack, setExpandedKeysStack] = (0, import_react50.useState)([]);
+    let [focusStrategy, setFocusStrategy] = (0, import_react51.useState)(null);
+    let [expandedKeysStack, setExpandedKeysStack] = (0, import_react51.useState)([]);
     let closeAll = () => {
       setExpandedKeysStack([]);
       overlayTriggerState.close();
@@ -28054,9 +28142,9 @@
   }
 
   // ../../node_modules/react-aria-components/dist/private/Menu.mjs
-  var import_react51 = __toESM(require_react(), 1);
-  var $49319ee1285aa241$export$24aad8519b95b41b = /* @__PURE__ */ (0, import_react51.createContext)(null);
-  var $49319ee1285aa241$export$795aec4671cbae19 = /* @__PURE__ */ (0, import_react51.createContext)(null);
+  var import_react52 = __toESM(require_react(), 1);
+  var $49319ee1285aa241$export$24aad8519b95b41b = /* @__PURE__ */ (0, import_react52.createContext)(null);
+  var $49319ee1285aa241$export$795aec4671cbae19 = /* @__PURE__ */ (0, import_react52.createContext)(null);
   var _$49319ee1285aa241$var$SubmenuTriggerNode = class _$49319ee1285aa241$var$SubmenuTriggerNode extends (0, $6f0c29017aeec335$export$d68d59712b04d9d1) {
     filter(collection, newCollection, filterFn) {
       let triggerNode = collection.getItem(this.firstChildKey);
@@ -28071,10 +28159,10 @@
   _$49319ee1285aa241$var$SubmenuTriggerNode.type = "submenutrigger";
   var $49319ee1285aa241$var$SubmenuTriggerNode = _$49319ee1285aa241$var$SubmenuTriggerNode;
   var $49319ee1285aa241$export$93aba29d3a678058 = (0, $42ceafc619f9c3ba$export$18af5c7a9e9b3664)((0, $6f0c29017aeec335$export$8258a0665a675899), function MenuLoadingIndicator(props, ref, item) {
-    let state = (0, import_react51.useContext)($49319ee1285aa241$export$24aad8519b95b41b);
+    let state = (0, import_react52.useContext)($49319ee1285aa241$export$24aad8519b95b41b);
     let { isLoading, onLoadMore, scrollOffset, ...otherProps } = props;
-    let sentinelRef = (0, import_react51.useRef)(null);
-    let memoedLoadMoreProps = (0, import_react51.useMemo)(() => ({
+    let sentinelRef = (0, import_react52.useRef)(null);
+    let memoedLoadMoreProps = (0, import_react52.useMemo)(() => ({
       onLoadMore,
       collection: state?.collection,
       sentinelRef,
@@ -28096,14 +28184,14 @@
       // For Android talkback
       tabIndex: -1
     };
-    return /* @__PURE__ */ (0, import_react51.default).createElement((0, import_react51.default).Fragment, null, /* @__PURE__ */ (0, import_react51.default).createElement("div", {
+    return /* @__PURE__ */ (0, import_react52.default).createElement((0, import_react52.default).Fragment, null, /* @__PURE__ */ (0, import_react52.default).createElement("div", {
       style: {
         position: "relative",
         width: 0,
         height: 0
       },
       inert: (0, $b24d1bc31a0f941d$export$a9d04c5684123369)(true)
-    }, /* @__PURE__ */ (0, import_react51.default).createElement("div", {
+    }, /* @__PURE__ */ (0, import_react52.default).createElement("div", {
       "data-testid": "loadMoreSentinel",
       ref: sentinelRef,
       style: {
@@ -28111,7 +28199,7 @@
         height: 1,
         width: 1
       }
-    })), isLoading && renderProps.children && /* @__PURE__ */ (0, import_react51.default).createElement((0, import_react51.default).Fragment, null, /* @__PURE__ */ (0, import_react51.default).createElement((0, $7230ffa83bc0c2cf$export$df3a06d6289f983e).div, {
+    })), isLoading && renderProps.children && /* @__PURE__ */ (0, import_react52.default).createElement((0, import_react52.default).Fragment, null, /* @__PURE__ */ (0, import_react52.default).createElement((0, $7230ffa83bc0c2cf$export$df3a06d6289f983e).div, {
       ...(0, $bbaa08b3cd72f041$export$9d1611c77c2fe928)((0, $8e9d2fae0ecb9001$export$457c3d6518dd4c6f)(props, {
         global: true
       }), itemProps),
@@ -28122,15 +28210,15 @@
   });
 
   // ../../node_modules/react-aria/dist/private/dialog/useDialog.mjs
-  var import_react52 = __toESM(require_react(), 1);
+  var import_react53 = __toESM(require_react(), 1);
   function $13150e6629d46e45$export$d55e7ee900f34e93(props, ref) {
     let { role = "dialog", isEntering } = props;
     let titleId = (0, $390e54f620492c70$export$b4cc09c592e8fdb8)();
     titleId = props["aria-label"] ? void 0 : titleId;
     let contentId = (0, $390e54f620492c70$export$b4cc09c592e8fdb8)();
     contentId = role === "alertdialog" && !props["aria-describedby"] ? contentId : void 0;
-    let isRefocusing = (0, import_react52.useRef)(false);
-    (0, import_react52.useEffect)(() => {
+    let isRefocusing = (0, import_react53.useRef)(false);
+    (0, import_react53.useEffect)(() => {
       if (!isEntering && ref.current && !(0, $23f2114a1b82827e$export$b4f377a2b6254582)(ref.current)) {
         (0, $f192c2f16961cbe0$export$80f3e147d781571c)(ref.current);
         let timeout = setTimeout(() => {
@@ -28152,8 +28240,8 @@
       isEntering
     ]);
     (0, $d7a937236970dc7f$export$14c98a7594375490)();
-    let hasWarned = (0, import_react52.useRef)(false);
-    (0, import_react52.useEffect)(() => {
+    let hasWarned = (0, import_react53.useRef)(false);
+    (0, import_react53.useEffect)(() => {
       if (!hasWarned.current && ref.current) {
         let el = ref.current;
         let hasAriaLabel = el.hasAttribute("aria-label");
@@ -28191,12 +28279,12 @@
   }
 
   // ../../node_modules/react-aria-components/dist/private/Dialog.mjs
-  var import_react53 = __toESM(require_react(), 1);
-  var $f2ff30fde7b014be$export$8b93a07348a7730c = /* @__PURE__ */ (0, import_react53.createContext)(null);
-  var $f2ff30fde7b014be$export$d2f961adcb0afbe = /* @__PURE__ */ (0, import_react53.createContext)(null);
+  var import_react54 = __toESM(require_react(), 1);
+  var $f2ff30fde7b014be$export$8b93a07348a7730c = /* @__PURE__ */ (0, import_react54.createContext)(null);
+  var $f2ff30fde7b014be$export$d2f961adcb0afbe = /* @__PURE__ */ (0, import_react54.createContext)(null);
   function $f2ff30fde7b014be$export$2e1e1122cf0cba88(props) {
     let state = (0, $e3403870bfb691da$export$79fefeb1c2091ac3)(props);
-    let buttonRef = (0, import_react53.useRef)(null);
+    let buttonRef = (0, import_react54.useRef)(null);
     let { triggerProps, overlayProps } = (0, $f282e36c29c025e8$export$f9d5c8beee7d008d)({
       type: "dialog"
     }, state, buttonRef);
@@ -28204,7 +28292,7 @@
     overlayProps["aria-labelledby"] = triggerProps.id;
     let isHidden = (0, $d7f64c32b702fe2c$export$b5d7cc18bb8d2b59)();
     if (isHidden) return null;
-    return /* @__PURE__ */ (0, import_react53.default).createElement((0, $7230ffa83bc0c2cf$export$2881499e37b75b9a), {
+    return /* @__PURE__ */ (0, import_react54.default).createElement((0, $7230ffa83bc0c2cf$export$2881499e37b75b9a), {
       values: [
         [
           $f2ff30fde7b014be$export$d2f961adcb0afbe,
@@ -28228,13 +28316,13 @@
           }
         ]
       ]
-    }, /* @__PURE__ */ (0, import_react53.default).createElement((0, $0d47b37c475c5231$export$3351871ee4b288b8), {
+    }, /* @__PURE__ */ (0, import_react54.default).createElement((0, $0d47b37c475c5231$export$3351871ee4b288b8), {
       ...triggerProps,
       ref: buttonRef,
       isPressed: state.isOpen
     }, props.children));
   }
-  var $f2ff30fde7b014be$export$3ddf2d174ce01153 = /* @__PURE__ */ (0, import_react53.forwardRef)(function Dialog(props, ref) {
+  var $f2ff30fde7b014be$export$3ddf2d174ce01153 = /* @__PURE__ */ (0, import_react54.forwardRef)(function Dialog(props, ref) {
     let originalAriaLabelledby = props["aria-labelledby"];
     [props, ref] = (0, $7230ffa83bc0c2cf$export$29f1550f4b0d4415)(props, ref, $f2ff30fde7b014be$export$8b93a07348a7730c);
     let { dialogProps, titleProps, contentProps } = (0, $13150e6629d46e45$export$d55e7ee900f34e93)({
@@ -28243,7 +28331,7 @@
       // Context is used as a fallback below.
       "aria-labelledby": originalAriaLabelledby
     }, ref);
-    let state = (0, import_react53.useContext)($f2ff30fde7b014be$export$d2f961adcb0afbe);
+    let state = (0, import_react54.useContext)($f2ff30fde7b014be$export$d2f961adcb0afbe);
     if (!dialogProps["aria-label"] && !dialogProps["aria-labelledby"]) {
       if (props["aria-labelledby"]) dialogProps["aria-labelledby"] = props["aria-labelledby"];
       else if (true) console.warn('If a Dialog does not contain a <Heading slot="title">, it must have an aria-label or aria-labelledby attribute for accessibility.');
@@ -28261,12 +28349,12 @@
     let DOMProps = (0, $8e9d2fae0ecb9001$export$457c3d6518dd4c6f)(props, {
       global: true
     });
-    return /* @__PURE__ */ (0, import_react53.default).createElement((0, $7230ffa83bc0c2cf$export$df3a06d6289f983e).section, {
+    return /* @__PURE__ */ (0, import_react54.default).createElement((0, $7230ffa83bc0c2cf$export$df3a06d6289f983e).section, {
       ...(0, $bbaa08b3cd72f041$export$9d1611c77c2fe928)(DOMProps, renderProps, dialogProps),
       render: props.render,
       ref,
       slot: props.slot || void 0
-    }, /* @__PURE__ */ (0, import_react53.default).createElement((0, $7230ffa83bc0c2cf$export$2881499e37b75b9a), {
+    }, /* @__PURE__ */ (0, import_react54.default).createElement((0, $7230ffa83bc0c2cf$export$2881499e37b75b9a), {
       values: [
         [
           (0, $2ec61d1d4f780267$export$d688439359537581),
@@ -28316,7 +28404,7 @@
     return /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "prop-disc", "aria-hidden": "true", children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Icon2, { size: 12, strokeWidth: 2.25, focusable: "false" }) });
   }
   function PopoverSegment({ name, Icon: Icon2, value, disabled, children, portal, onOpenChange }) {
-    const [open, setOpen] = (0, import_react54.useState)(false);
+    const [open, setOpen] = (0, import_react55.useState)(false);
     const change = (next) => {
       setOpen(next);
       onOpenChange?.(next);
@@ -28330,15 +28418,16 @@
     ] });
   }
   function PropertyNumber({ name, Icon: Icon2, value, display, max, integer, disabled, onCommit }) {
-    const [error, setError] = (0, import_react54.useState)("");
-    const draft = (0, import_react54.useRef)(null);
+    useLocale();
+    const [error, setError] = (0, import_react55.useState)("");
+    const draft = (0, import_react55.useRef)(null);
     const commit = () => {
       if (draft.current === null) return;
       const text = draft.current.trim();
       draft.current = null;
       const next = Number(text);
       if (!text || !Number.isFinite(next) || integer && !Number.isInteger(next) || next < 0 || next > max) {
-        setError(name + " \u8ACB\u8F38\u5165 0 \u5230 " + max + (integer ? " \u4E4B\u9593\u7684\u6574\u6578\u3002" : " \u4E4B\u9593\u7684\u6578\u5B57\u3002"));
+        setError(name + t2(" \u8ACB\u8F38\u5165 0 \u5230 ") + max + (integer ? t2(" \u4E4B\u9593\u7684\u6574\u6578\u3002") : t2(" \u4E4B\u9593\u7684\u6578\u5B57\u3002")));
       } else if (next !== value) onCommit(next);
     };
     return /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(import_jsx_runtime6.Fragment, { children: [
@@ -28431,11 +28520,11 @@
   }
 
   // view/settings-parts.tsx
-  var import_react55 = __toESM(require_react());
+  var import_react56 = __toESM(require_react());
 
   // ../../view-ui/LoadingSkeleton.tsx
   var import_jsx_runtime7 = __toESM(require_jsx_runtime(), 1);
-  function LoadingSkeleton({ label = "\u5167\u5BB9", compact = false, lines = 3, className }) {
+  function LoadingSkeleton({ label = t2("\u5167\u5BB9"), compact = false, lines = 3, className }) {
     return /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(
       "span",
       {
@@ -28458,7 +28547,7 @@
   var import_jsx_runtime8 = __toESM(require_jsx_runtime());
   var errorText = (error) => error instanceof Error ? error.message : String(error);
   function SettingsSection({ title, action, children }) {
-    const id = (0, import_react55.useId)();
+    const id = (0, import_react56.useId)();
     return /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("section", { className: "set-sec", "aria-labelledby": id, children: [
       /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "set-head", children: [
         /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("h2", { className: "section-label", id, children: title }),
@@ -28471,58 +28560,72 @@
     return /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("div", { style: { padding: "4px 8px" }, children: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(LoadingSkeleton, { label }) });
   }
   function Notice({ tone, icon, children, onRetry, busy }) {
+    useLocale();
     return /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "set-notice", "data-tone": tone, role: tone === "bad" ? "alert" : "status", children: [
       icon,
       /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { children }),
       onRetry && /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Button, { type: "button", "aria-disabled": busy || void 0, onClick: () => {
         if (!busy) onRetry();
-      }, children: "\u91CD\u8A66" })
+      }, children: t("\u91CD\u8A66") })
     ] });
   }
 
   // view/QuotaProperties.tsx
   var import_jsx_runtime9 = __toESM(require_jsx_runtime());
   var rules = [
-    { enabled: "lowRemainingEnabled", percent: "lowRemainingPercent", title: "\u984D\u5EA6\u5FEB\u7528\u5B8C", label: "\u5269\u9918\u4F4E\u65BC", Icon: TrendingDown },
-    { enabled: "lowUsageEnabled", percent: "lowUsagePercent", title: "\u7528\u91CF\u504F\u4F4E", label: "\u5DF2\u4F7F\u7528\u4F4E\u65BC", Icon: Gauge },
-    { enabled: "surplusEnabled", percent: "surplusPercent", title: "\u91CD\u8A2D\u524D\u9084\u6709\u984D\u5EA6", label: "\u5269\u9918\u9AD8\u65BC", Icon: Hourglass }
+    { enabled: "lowRemainingEnabled", percent: "lowRemainingPercent", get title() {
+      return t("\u984D\u5EA6\u5FEB\u7528\u5B8C");
+    }, get label() {
+      return t("\u5269\u9918\u4F4E\u65BC");
+    }, Icon: TrendingDown },
+    { enabled: "lowUsageEnabled", percent: "lowUsagePercent", get title() {
+      return t("\u7528\u91CF\u504F\u4F4E");
+    }, get label() {
+      return t("\u5DF2\u4F7F\u7528\u4F4E\u65BC");
+    }, Icon: Gauge },
+    { enabled: "surplusEnabled", percent: "surplusPercent", get title() {
+      return t("\u91CD\u8A2D\u524D\u9084\u6709\u984D\u5EA6");
+    }, get label() {
+      return t("\u5269\u9918\u9AD8\u65BC");
+    }, Icon: Hourglass }
   ];
   function QuotaProperties({ value, disabled, save }) {
+    useLocale();
     return /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { className: "quota-properties", "data-part": "quota-preferences", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(SettingsSection, { title: "\u9031\u984D\u5EA6\u63D0\u9192", children: /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("div", { className: "set-plate", "data-part": "settings-list", children: rules.map(({ enabled, percent, title, label, Icon: Icon2 }) => /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { className: "quota-rule", role: "group", "aria-label": title, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(SettingsSection, { title: t("\u9031\u984D\u5EA6\u63D0\u9192"), children: /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("div", { className: "set-plate", "data-part": "settings-list", children: rules.map(({ enabled, percent, title, label, Icon: Icon2 }) => /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { className: "quota-rule", role: "group", "aria-label": title, children: [
         /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("strong", { children: title }),
         /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { className: "quota-conditions", children: [
-          enabled === "surplusEnabled" && /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(PropertyNumber, { Icon: Clock3, name: "\u91CD\u8A2D\u524D\u5E7E\u5C0F\u6642\u63D0\u9192", display: `\u91CD\u8A2D\u524D ${value.leadHours} \u5C0F\u6642`, value: value.leadHours, max: 168, disabled, onCommit: (leadHours) => save({ leadHours }) }),
+          enabled === "surplusEnabled" && /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(PropertyNumber, { Icon: Clock3, name: t("\u91CD\u8A2D\u524D\u5E7E\u5C0F\u6642\u63D0\u9192"), display: msg`重設前 ${value.leadHours} 小時`, value: value.leadHours, max: 168, disabled, onCommit: (leadHours) => save({ leadHours }) }),
           /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(PropertyNumber, { Icon: Icon2, name: label + "\uFF08%\uFF09", display: `${label} ${value[percent]}%`, value: value[percent], max: 100, disabled, onCommit: (next) => save({ [percent]: next }) })
         ] }),
         /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Switch, { "aria-label": title, checked: value[enabled], disabled, onClick: () => save({ [enabled]: !value[enabled] }) })
       ] }, enabled)) }) }),
-      /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(SettingsSection, { title: "\u91CD\u7F6E\u524D 4 \u5C0F\u6642\u81EA\u52D5\u885D\u523A", children: /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("div", { className: "set-plate quota-providers", "data-part": "settings-list", children: QUOTA_SPRINT_AUTO_KEYS.map((key) => {
+      /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(SettingsSection, { title: t("\u91CD\u7F6E\u524D 4 \u5C0F\u6642\u81EA\u52D5\u885D\u523A"), children: /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("div", { className: "set-plate quota-providers", "data-part": "settings-list", children: QUOTA_SPRINT_AUTO_KEYS.map((key) => {
         const provider = key === "sprintAutoCodexEnabled" ? "Codex" : "Claude";
         return /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { className: "quota-provider", children: [
           /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Zap, { size: 16, "aria-hidden": "true" }),
           /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("strong", { children: provider }),
-          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Switch, { "aria-label": provider + " \u91CD\u7F6E\u524D 4 \u5C0F\u6642\u81EA\u52D5\u885D\u523A", checked: value[key], disabled, onClick: () => save({ [key]: !value[key] }) })
+          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Switch, { "aria-label": provider + t(" \u91CD\u7F6E\u524D 4 \u5C0F\u6642\u81EA\u52D5\u885D\u523A"), checked: value[key], disabled, onClick: () => save({ [key]: !value[key] }) })
         ] }, key);
       }) }) })
     ] });
   }
 
   // view/MobileQuotaPreferences.tsx
-  var import_react56 = __toESM(require_react());
+  var import_react57 = __toESM(require_react());
   var import_jsx_runtime10 = __toESM(require_jsx_runtime());
   var message = (error) => error instanceof Error ? error.message : String(error);
   function useSettings(client, read, write) {
-    const [value, setValue] = (0, import_react56.useState)(null);
-    const [error, setError] = (0, import_react56.useState)("");
-    const [busy, setBusy] = (0, import_react56.useState)(true);
-    const [saved, setSaved] = (0, import_react56.useState)(false);
-    const [retry, setRetry] = (0, import_react56.useState)(0);
-    const [uncertain, setUncertain] = (0, import_react56.useState)(false);
-    const revision = (0, import_react56.useRef)(0);
-    const locked = (0, import_react56.useRef)(false);
-    const pending = (0, import_react56.useRef)(null);
-    (0, import_react56.useEffect)(() => {
+    const [value, setValue] = (0, import_react57.useState)(null);
+    const [error, setError] = (0, import_react57.useState)("");
+    const [busy, setBusy] = (0, import_react57.useState)(true);
+    const [saved, setSaved] = (0, import_react57.useState)(false);
+    const [retry, setRetry] = (0, import_react57.useState)(0);
+    const [uncertain, setUncertain] = (0, import_react57.useState)(false);
+    const revision = (0, import_react57.useRef)(0);
+    const locked = (0, import_react57.useRef)(false);
+    const pending = (0, import_react57.useRef)(null);
+    (0, import_react57.useEffect)(() => {
       const token = ++revision.current;
       setBusy(true);
       setValue(null);
@@ -28576,15 +28679,16 @@
     const feedback = /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(import_jsx_runtime10.Fragment, { children: [
       error && /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("p", { className: "mobile-error", role: "alert", children: error }),
       uncertain && /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(import_jsx_runtime10.Fragment, { children: [
-        /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("p", { children: "\u4E3B\u6A5F\u53EF\u80FD\u5DF2\u6536\u5230\u8B8A\u66F4\u3002\u8ACB\u91CD\u8A66\u78BA\u8A8D\u7D50\u679C\u3002" }),
-        /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Button, { disabled: busy, onClick: () => pending.current && void save(pending.current.value), children: "\u78BA\u8A8D\u4E0A\u6B21\u8B8A\u66F4" })
+        /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("p", { children: t("\u4E3B\u6A5F\u53EF\u80FD\u5DF2\u6536\u5230\u8B8A\u66F4\u3002\u8ACB\u91CD\u8A66\u78BA\u8A8D\u7D50\u679C\u3002") }),
+        /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Button, { disabled: busy, onClick: () => pending.current && void save(pending.current.value), children: t("\u78BA\u8A8D\u4E0A\u6B21\u8B8A\u66F4") })
       ] }),
-      !value && !busy && /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Button, { onClick: () => setRetry((value2) => value2 + 1), children: "\u91CD\u8A66\u8B80\u53D6" }),
-      busy && !value ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(LoadingSkeleton, { label: "\u8A2D\u5B9A" }) : (busy || saved) && /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("p", { className: "page-subtitle", role: "status", children: busy ? "\u6B63\u5728\u5132\u5B58\u2026" : "\u5DF2\u5132\u5B58" })
+      !value && !busy && /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Button, { onClick: () => setRetry((value2) => value2 + 1), children: t("\u91CD\u8A66\u8B80\u53D6") }),
+      busy && !value ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(LoadingSkeleton, { label: t("\u8A2D\u5B9A") }) : (busy || saved) && /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("p", { className: "page-subtitle", role: "status", children: busy ? t("\u6B63\u5728\u5132\u5B58\u2026") : t("\u5DF2\u5132\u5B58") })
     ] });
     return { value, busy: busy || uncertain, save, feedback };
   }
   function MobileQuotaPreferences({ client }) {
+    useLocale();
     const settings = useSettings(client, "system.quotaSettings", "system.saveQuotaSettings");
     const { value } = settings;
     return /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("section", { className: "mobile-stack mobile-settings-section", children: [
@@ -28593,17 +28697,17 @@
           const keys = Object.keys(patch);
           void settings.save(quotaSettingsPatch(validateQuotaSettings({ ...value, ...patch }), keys));
         } }),
-        /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("p", { className: "page-subtitle", children: "\u6BCF 5 \u5206\u9418\u6AA2\u67E5\u9031\u984D\u5EA6\uFF0C\u6BCF\u500B\u5E33\u865F\u3001\u9031\u671F\u8207\u898F\u5247\u63D0\u9192\u4E00\u6B21\u3002\u8ACB\u5728\u300C\u5DE5\u4F5C\u901A\u77E5\u300D\u555F\u7528\u624B\u6A5F\u63A8\u64AD\u3002" })
+        /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("p", { className: "page-subtitle", children: t("\u6BCF 5 \u5206\u9418\u6AA2\u67E5\u9031\u984D\u5EA6\uFF0C\u6BCF\u500B\u5E33\u865F\u3001\u9031\u671F\u8207\u898F\u5247\u63D0\u9192\u4E00\u6B21\u3002\u8ACB\u5728\u300C\u5DE5\u4F5C\u901A\u77E5\u300D\u555F\u7528\u624B\u6A5F\u63A8\u64AD\u3002") })
       ] }),
       settings.feedback
     ] });
   }
 
   // view/QuotaReminders.tsx
-  var import_react58 = __toESM(require_react());
+  var import_react59 = __toESM(require_react());
 
   // view/useRefreshResource.ts
-  var import_react57 = __toESM(require_react());
+  var import_react58 = __toESM(require_react());
 
   // view/refresh-channel.ts
   function createRefreshChannel(read, apply, onError) {
@@ -28756,22 +28860,22 @@
   }
   var noResourceSubscription = (_changed) => () => {
   };
-  function useRefreshResource(read, subscribe, active = true, initialValue = null, identity) {
-    const cached = (0, import_react57.useMemo)(() => cacheEntry(identity), [identity?.scope, identity?.key]);
-    const owner = (0, import_react57.useMemo)(() => ({}), [read, subscribe, cached]);
-    const current = (0, import_react57.useRef)({ owner, active });
+  function useRefreshResource(read, subscribe2, active = true, initialValue = null, identity) {
+    const cached = (0, import_react58.useMemo)(() => cacheEntry(identity), [identity?.scope, identity?.key]);
+    const owner = (0, import_react58.useMemo)(() => ({}), [read, subscribe2, cached]);
+    const current = (0, import_react58.useRef)({ owner, active });
     current.current = { owner, active };
-    const channel = (0, import_react57.useRef)(null);
-    const [snapshot, setSnapshot] = (0, import_react57.useState)({ owner, value: cached?.value ?? initialValue, loading: active, error: null });
-    const latest = (0, import_react57.useRef)(snapshot);
+    const channel = (0, import_react58.useRef)(null);
+    const [snapshot, setSnapshot] = (0, import_react58.useState)({ owner, value: cached?.value ?? initialValue, loading: active, error: null });
+    const latest = (0, import_react58.useRef)(snapshot);
     latest.current = snapshot;
-    const valueNow = (0, import_react57.useCallback)(() => latest.current.owner === owner ? latest.current.value : cached?.value ?? null, [owner, cached]);
-    const publish = (0, import_react57.useCallback)((value, loading, error) => {
+    const valueNow = (0, import_react58.useCallback)(() => latest.current.owner === owner ? latest.current.value : cached?.value ?? null, [owner, cached]);
+    const publish = (0, import_react58.useCallback)((value, loading, error) => {
       latest.current = { owner, value, loading, error };
       setSnapshot(latest.current);
     }, [owner]);
-    const isCurrent = (0, import_react57.useCallback)(() => current.current.owner === owner && current.current.active && channel.current !== null, [owner]);
-    (0, import_react57.useEffect)(() => {
+    const isCurrent = (0, import_react58.useCallback)(() => current.current.owner === owner && current.current.active && channel.current !== null, [owner]);
+    (0, import_react58.useEffect)(() => {
       if (!active) return;
       if (cached) cached.subscribers++;
       let generation = 0, sequence = 0;
@@ -28822,7 +28926,7 @@
         next.invalidate();
         void next.refresh();
       };
-      const unsubscribe = subscribe(changed);
+      const unsubscribe = subscribe2(changed);
       const stopForeground = pollInForeground({ onForegroundChange: next.setEnabled, read: async () => {
         void next.refresh();
         return null;
@@ -28839,18 +28943,18 @@
           });
         }
       };
-    }, [owner, active, read, subscribe, cached, publish, valueNow]);
-    const refresh = (0, import_react57.useCallback)(() => {
+    }, [owner, active, read, subscribe2, cached, publish, valueNow]);
+    const refresh = (0, import_react58.useCallback)(() => {
       if (!isCurrent()) return;
       if (cached) cached.generation++;
       publish(valueNow(), true, null);
       channel.current.invalidate();
       void channel.current.refresh();
     }, [isCurrent, cached, publish, valueNow]);
-    const revalidate = (0, import_react57.useCallback)(() => {
+    const revalidate = (0, import_react58.useCallback)(() => {
       if (isCurrent()) void channel.current.refresh();
     }, [isCurrent]);
-    const commit = (0, import_react57.useCallback)((update) => {
+    const commit = (0, import_react58.useCallback)((update) => {
       if (!isCurrent()) return;
       channel.current.invalidate();
       const value = update(valueNow());
@@ -28868,11 +28972,12 @@
   // view/QuotaReminders.tsx
   var import_jsx_runtime11 = __toESM(require_jsx_runtime());
   function QuotaReminders({ client }) {
-    const read = (0, import_react58.useCallback)(() => client.call("system.quotaSettings"), [client]);
+    useLocale();
+    const read = (0, import_react59.useCallback)(() => client.call("system.quotaSettings"), [client]);
     const { value, error, refresh, commit } = useRefreshResource(read, noResourceSubscription, true, null, { scope: client, key: "quotaSettings" });
-    const [failed, setFailed] = (0, import_react58.useState)(null);
-    const sending = (0, import_react58.useRef)(Promise.resolve());
-    const [pending, setPending] = (0, import_react58.useState)({});
+    const [failed, setFailed] = (0, import_react59.useState)(null);
+    const sending = (0, import_react59.useRef)(Promise.resolve());
+    const [pending, setPending] = (0, import_react59.useState)({});
     const save = (patch) => {
       setPending((current) => ({ ...current, ...patch }));
       sending.current = sending.current.then(async () => {
@@ -28888,37 +28993,38 @@
         }
       });
     };
-    if (!value) return error ? /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Notice, { tone: "bad", onRetry: refresh, children: `\u8B80\u4E0D\u5230\u984D\u5EA6\u63D0\u9192\uFF1A${error}` }) : /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(FirstRead, { label: "\u984D\u5EA6\u63D0\u9192" });
+    if (!value) return error ? /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Notice, { tone: "bad", onRetry: refresh, children: msg`讀不到額度提醒：${error}` }) : /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(FirstRead, { label: t("\u984D\u5EA6\u63D0\u9192") });
     return /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(import_jsx_runtime11.Fragment, { children: [
-      failed && /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Notice, { tone: "bad", onRetry: failed.retry, children: `\u984D\u5EA6\u63D0\u9192\u6C92\u6709\u5B58\u5230\uFF1A${failed.reason}` }),
+      failed && /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Notice, { tone: "bad", onRetry: failed.retry, children: msg`額度提醒沒有存到：${failed.reason}` }),
       /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(QuotaProperties, { value: { ...value, ...pending }, save })
     ] });
   }
 
   // view/QuotaSprintControls.tsx
-  var import_react59 = __toESM(require_react());
+  var import_react60 = __toESM(require_react());
 
   // view/quota-sprint-label.ts
-  var date = (at) => new Date(at).toLocaleString("zh-TW", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  var date = (at) => new Date(at).toLocaleString(getLocale(), { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
   function quotaSprintLabel(provider) {
     const sprint = provider.sprint;
-    if (!sprint) return `${provider.name}\uFF1A\u5C1A\u672A\u53D6\u5F97\u885D\u523A\u72C0\u614B`;
-    if (sprint.active) return `${provider.name}\uFF1A${sprint.source === "manual" ? "\u624B\u52D5" : "\u81EA\u52D5"}\u885D\u523A\u4E2D${sprint.until != null ? `\uFF0C\u5230 ${date(sprint.until)} \u91CD\u7F6E` : ""}`;
-    if (sprint.blocked === "unreadable") return `${provider.name}\uFF1A\u8B80\u4E0D\u5230\u984D\u5EA6\uFF0C\u66AB\u4E0D\u885D\u523A`;
-    if (sprint.blocked === "exhausted") return `${provider.name}\uFF1A\u984D\u5EA6\u5DF2\u7528\u5B8C\uFF0C\u7121\u6CD5\u885D\u523A`;
-    if (sprint.blocked === "no_reset") return `${provider.name}\uFF1A\u91CD\u7F6E\u6642\u9593\u672A\u77E5\uFF0C\u66AB\u4E0D\u885D\u523A`;
-    if (sprint.autoStartsAt != null) return `${provider.name}\uFF1A\u6BCF\u9031\u984D\u5EA6\u91CD\u7F6E\u524D 4 \u5C0F\u6642\uFF08${date(sprint.autoStartsAt)}\uFF09\u81EA\u52D5\u958B\u555F\u885D\u523A`;
-    return `${provider.name}\uFF1A\u672A\u958B\u555F\u885D\u523A\uFF0C\u4F7F\u7528\u4E00\u822C\u9650\u5236`;
+    if (!sprint) return msg`${provider.name}：尚未取得衝刺狀態`;
+    if (sprint.active) return msg`${provider.name}：${sprint.source === "manual" ? t("\u624B\u52D5") : t("\u81EA\u52D5")}衝刺中${sprint.until != null ? msg`，到 ${date(sprint.until)} 重置` : ""}`;
+    if (sprint.blocked === "unreadable") return msg`${provider.name}：讀不到額度，暫不衝刺`;
+    if (sprint.blocked === "exhausted") return msg`${provider.name}：額度已用完，無法衝刺`;
+    if (sprint.blocked === "no_reset") return msg`${provider.name}：重置時間未知，暫不衝刺`;
+    if (sprint.autoStartsAt != null) return msg`${provider.name}：每週額度重置前 4 小時（${date(sprint.autoStartsAt)}）自動開啟衝刺`;
+    return msg`${provider.name}：未開啟衝刺，使用一般限制`;
   }
 
   // view/QuotaSprintControls.tsx
   var import_jsx_runtime12 = __toESM(require_jsx_runtime());
   function QuotaSprintControls({ snapshot, scope, provider, onChange }) {
-    const [busy, setBusy] = (0, import_react59.useState)(false);
-    const [error, setError] = (0, import_react59.useState)("");
-    const revision = (0, import_react59.useRef)(0);
-    const locked = (0, import_react59.useRef)(false);
-    (0, import_react59.useEffect)(() => {
+    useLocale();
+    const [busy, setBusy] = (0, import_react60.useState)(false);
+    const [error, setError] = (0, import_react60.useState)("");
+    const revision = (0, import_react60.useRef)(0);
+    const locked = (0, import_react60.useRef)(false);
+    (0, import_react60.useEffect)(() => {
       ++revision.current;
       locked.current = false;
       setBusy(false);
@@ -28944,18 +29050,19 @@
         }
       }
     }
-    return /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("section", { className: "quota-sprint-controls", "aria-label": "\u885D\u523A\u6A21\u5F0F", children: [
+    return /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("section", { className: "quota-sprint-controls", "aria-label": t("\u885D\u523A\u6A21\u5F0F"), children: [
       (provider ? [provider] : ["codex", "claude"]).map((selected) => {
         const providers = snapshot.providers.filter((account) => quotaSprintProvider(account.id) === selected);
         if (!providers.length) return null;
         const name = selected === "codex" ? "Codex" : "Claude";
         const current = snapshot.sprintModes?.[selected] ?? snapshot.sprintMode ?? "auto";
-        return /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("section", { className: "quota-sprint-provider", "aria-label": `${name} \u885D\u523A\u6A21\u5F0F`, children: [
+        return /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("section", { className: "quota-sprint-provider", "aria-label": msg`${name} 衝刺模式`, children: [
           /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("h2", { children: [
             name,
-            " \u885D\u523A\u6A21\u5F0F"
+            " ",
+            t("\u885D\u523A\u6A21\u5F0F")
           ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("div", { className: "quota-sprint-choices", role: "group", "aria-label": `${name} \u885D\u523A\u6A21\u5F0F\u9078\u64C7`, children: [["auto", "\u81EA\u52D5"], ["on", "\u958B\u555F"], ["off", "\u95DC\u9589"]].map(([mode, label]) => /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("div", { className: "quota-sprint-choices", role: "group", "aria-label": msg`${name} 衝刺模式選擇`, children: [["auto", t("\u81EA\u52D5")], ["on", t("\u958B\u555F")], ["off", t("\u95DC\u9589")]].map(([mode, label]) => /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
             Pressable,
             {
               className: `btn ${current === mode ? "primary" : ""}`,
@@ -28969,8 +29076,8 @@
           /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("div", { className: "quota-sprint-status", "aria-live": "polite", children: providers.map((account) => /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("p", { children: quotaSprintLabel(account) }, account.id)) })
         ] }, selected);
       }),
-      /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("p", { className: "page-subtitle", children: "\u958B\u555F\u5F8C\u53EF\u8D85\u904E\u4E00\u822C\u984D\u5EA6\u4E0A\u9650\uFF0C\u76F4\u5230\u5E33\u865F\u91CD\u7F6E\u3002\u95DC\u9589\u6703\u6062\u5FA9\u4E00\u822C\u9650\u5236\uFF0C\u5305\u542B\u6D88\u8017\u904E\u5FEB\u715E\u8ECA\u3002" }),
-      busy && /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("p", { role: "status", className: "page-subtitle", children: "\u6B63\u5728\u5132\u5B58\u2026" }),
+      /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("p", { className: "page-subtitle", children: t("\u958B\u555F\u5F8C\u53EF\u8D85\u904E\u4E00\u822C\u984D\u5EA6\u4E0A\u9650\uFF0C\u76F4\u5230\u5E33\u865F\u91CD\u7F6E\u3002\u95DC\u9589\u6703\u6062\u5FA9\u4E00\u822C\u9650\u5236\uFF0C\u5305\u542B\u6D88\u8017\u904E\u5FEB\u715E\u8ECA\u3002") }),
+      busy && /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("p", { role: "status", className: "page-subtitle", children: t("\u6B63\u5728\u5132\u5B58\u2026") }),
       error && /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("p", { role: "alert", children: error })
     ] });
   }
@@ -28979,9 +29086,10 @@
   var import_jsx_runtime13 = __toESM(require_jsx_runtime());
   var view = globalThis.atelierView;
   function Sprint({ state }) {
-    const read = (0, import_react60.useCallback)(() => view.call("system.budget"), []);
+    useLocale();
+    const read = (0, import_react61.useCallback)(() => view.call("system.budget"), []);
     const { value, error, refresh, commit } = useRefreshResource(read, noResourceSubscription, state.active);
-    (0, import_react60.useEffect)(() => {
+    (0, import_react61.useEffect)(() => {
       if (state.active) refresh();
     }, [state.revision, state.active, refresh]);
     const choose = async (mode, provider) => {
@@ -28991,12 +29099,12 @@
     };
     return value ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(QuotaSprintControls, { snapshot: { ...value, providers: value.accounts ?? value.providers }, scope: view, provider: state.params.provider === "codex" || state.params.provider === "claude" ? state.params.provider : void 0, onChange: choose }) : error ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("p", { role: "alert", children: [
       error,
-      /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Pressable, { onClick: refresh, children: "\u91CD\u8A66" })
-    ] }) : /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(LoadingSkeleton, { label: "\u984D\u5EA6" });
+      /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Pressable, { onClick: refresh, children: t("\u91CD\u8A66") })
+    ] }) : /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(LoadingSkeleton, { label: t("\u984D\u5EA6") });
   }
   function App() {
-    const [state, setState] = (0, import_react60.useState)({ active: false, params: {} });
-    (0, import_react60.useEffect)(() => view.onState(setState), []);
+    const [state, setState] = (0, import_react61.useState)({ active: false, params: {} });
+    (0, import_react61.useEffect)(() => view.onState(setState), []);
     return state.params.panel === "sprint" ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Sprint, { state }) : state.active ? state.params.panel === "mobile-reminders" ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(MobileQuotaPreferences, { client: view }) : /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(QuotaReminders, { client: view }) : null;
   }
   (0, import_client.createRoot)(document.getElementById("root") ?? document.body.appendChild(document.createElement("div"))).render(/* @__PURE__ */ (0, import_jsx_runtime13.jsx)(App, {}));

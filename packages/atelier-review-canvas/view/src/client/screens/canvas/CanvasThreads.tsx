@@ -1,3 +1,4 @@
+import { msg, t as uiText, useLocale as useUiLocale } from '../../../../../messages'
 import { Pressable } from '../../../../../../../view-ui/Controls'
 import { List, ListItem } from '../../../../../../../view-ui/Layout'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
@@ -30,6 +31,7 @@ export function CanvasThreads({ store, detail, ops, pageId, activeId, openId, on
   /** A reply or a rewording was opened in the composer. */
   onWrite: () => void
 }) {
+  useUiLocale()
   const [historyOpen, setHistoryOpen] = useState(false)
   const all = pageThreads(detail.doc, detail.threads, pageId)
   const opened = openId ? all.find(thread => thread.id === openId) : undefined
@@ -39,7 +41,7 @@ export function CanvasThreads({ store, detail, ops, pageId, activeId, openId, on
   return <div className="cv-threads">
     {current.length > 0 && <List ordered className="cv-thread-list">{current.map(card)}</List>}
     {history.length > 0 && <>
-      <Pressable type="button" className="cv-history" aria-expanded={historyOpen} onClick={() => setHistoryOpen(value => !value)}><ChevronDown size={15} aria-hidden="true"/>之前的 {history.length} 則</Pressable>
+      <Pressable type="button" className="cv-history" aria-expanded={historyOpen} onClick={() => setHistoryOpen(value => !value)}><ChevronDown size={15} aria-hidden="true"/>{uiText("之前的")} {history.length} {uiText("則")}</Pressable>
       {historyOpen && <List ordered className="cv-thread-list">{history.map(card)}</List>}
     </>}
   </div>
@@ -77,10 +79,10 @@ function threadParts(store: CanvasStore, detail: CanvasDetail, thread: CanvasThr
   </>
   const chip = item && !item.handledByAgent && item.state !== 'open' ? <span className="cv-chip" data-state={item.state}>{ITEM_LABEL[item.state]}</span> : null
   const actions = (reply: (() => void) | null) => <>
-    {item && withdrawn(item) && <Pressable type="button" aria-label={`放回意見 ${thread.number}`} title="放回" onClick={() => store.write(canvasId, { kind: 'restore', threadId: thread.id, itemId: item.id })}><RotateCcw size={16} aria-hidden="true"/></Pressable>}
-    {message && <Pressable type="button" aria-label={`編輯意見 ${thread.number}`} title="編輯" onClick={() => write({ kind: 'edit', threadId: thread.id, messageId: message.id, expected: message.body }, message.body)}><Pencil size={16} aria-hidden="true"/></Pressable>}
-    {reply && <Pressable type="button" aria-label={`接著說意見 ${thread.number}`} title="回覆" onClick={reply}><MessageCirclePlus size={16} aria-hidden="true"/></Pressable>}
-    {removable(thread) && <Pressable type="button" aria-label={`刪除意見 ${thread.number}`} title="刪除" onClick={event => { event.stopPropagation(); store.write(canvasId, { kind: 'remove', threadId: thread.id }) }}><Trash2 size={16} aria-hidden="true"/></Pressable>}
+    {item && withdrawn(item) && <Pressable type="button" aria-label={msg`放回意見 ${thread.number}`} title={uiText("放回")} onClick={() => store.write(canvasId, { kind: 'restore', threadId: thread.id, itemId: item.id })}><RotateCcw size={16} aria-hidden="true"/></Pressable>}
+    {message && <Pressable type="button" aria-label={msg`編輯意見 ${thread.number}`} title={uiText("編輯")} onClick={() => write({ kind: 'edit', threadId: thread.id, messageId: message.id, expected: message.body }, message.body)}><Pencil size={16} aria-hidden="true"/></Pressable>}
+    {reply && <Pressable type="button" aria-label={msg`接著說意見 ${thread.number}`} title={uiText("回覆")} onClick={reply}><MessageCirclePlus size={16} aria-hidden="true"/></Pressable>}
+    {removable(thread) && <Pressable type="button" aria-label={msg`刪除意見 ${thread.number}`} title={uiText("刪除")} onClick={event => { event.stopPropagation(); store.write(canvasId, { kind: 'remove', threadId: thread.id }) }}><Trash2 size={16} aria-hidden="true"/></Pressable>}
   </>
   return { item, write, where, standing, chip, actions }
 }
@@ -89,6 +91,7 @@ function threadParts(store: CanvasStore, detail: CanvasDetail, thread: CanvasThr
 function ThreadCard({ store, detail, thread, ops, active, pageId, onPick, onOpen, onWrite }: {
   store: CanvasStore; detail: CanvasDetail; thread: CanvasThread; ops: CanvasOp[]; active: boolean; pageId: string; onPick: (id: string) => void; onOpen: (id: string) => void; onWrite: () => void
 }) {
+  useUiLocale()
   const { item, where, standing, chip, actions } = threadParts(store, detail, thread, ops, pageId, onWrite)
   const [first, ...replies] = thread.messages
   const unread = unreadReplies(thread), start = replyStart(thread, detail.canvas.id, ops)
@@ -100,8 +103,8 @@ function ThreadCard({ store, detail, thread, ops, active, pageId, onPick, onOpen
       {first && <MessageBody store={store} detail={detail} message={first}/>}
       {standing}
       {replies.length > 0 && <Pressable type="button" className="cv-view-thread" data-unread={unread > 0 || undefined} onClick={event => { event.stopPropagation(); onOpen(thread.id) }}>
-        <span>{unread > 0 ? `查看對話串 · ${unread} 則新回覆` : '查看對話串'}</span>
-        <small>{replies.length} 則回覆<ChevronRight size={15} aria-hidden="true"/></small>
+        <span>{unread > 0 ? msg`查看對話串 · ${unread} 則新回覆` : uiText('查看對話串')}</span>
+        <small>{replies.length} {uiText("則回覆")}<ChevronRight size={15} aria-hidden="true"/></small>
       </Pressable>}
     </div>
     <span className="test-report-note-actions">{actions(start === null ? null : () => { onOpen(thread.id); onWrite() })}</span>
@@ -112,6 +115,7 @@ function ThreadCard({ store, detail, thread, ops, active, pageId, onPick, onOpen
 function ThreadDetail({ store, detail, thread, ops, pageId, onBack, onWrite }: {
   store: CanvasStore; detail: CanvasDetail; thread: CanvasThread; ops: CanvasOp[]; pageId: string; onBack: () => void; onWrite: () => void
 }) {
+  useUiLocale()
   const canvasId = detail.canvas.id
   const { where, standing, chip, actions } = threadParts(store, detail, thread, ops, pageId, onWrite)
   const [first, ...replies] = thread.messages
@@ -129,10 +133,10 @@ function ThreadDetail({ store, detail, thread, ops, pageId, onBack, onWrite }: {
     // The new answers start a third down, so what they answer stays in sight when it fits; scrolling only this list leaves the sheet where it is.
     list.scrollTop = line ? line.getBoundingClientRect().top - list.getBoundingClientRect().top + list.scrollTop - list.clientHeight / 3 : list.scrollHeight
   }, [])
-  return <div className="cv-thread-open" role="region" aria-label={`意見 ${thread.number} 的對話串`}>
+  return <div className="cv-thread-open" role="region" aria-label={msg`意見 ${thread.number} 的對話串`}>
     <div className="cv-thread-head">
-      <Pressable ref={backRef} type="button" className="cv-back" aria-label="回到這一頁的意見" title="回到這一頁的意見" onClick={onBack}><ChevronLeft size={18} aria-hidden="true"/></Pressable>
-      <h3>對話串<small>第 {thread.number} 則 · {canvasPlace(detail.doc, thread.anchor)?.section?.title ?? '這一頁'}</small></h3>
+      <Pressable ref={backRef} type="button" className="cv-back" aria-label={uiText("回到這一頁的意見")} title={uiText("回到這一頁的意見")} onClick={onBack}><ChevronLeft size={18} aria-hidden="true"/></Pressable>
+      <h3>{uiText("對話串")}<small>{uiText("第")} {thread.number} {uiText("則 ·")} {canvasPlace(detail.doc, thread.anchor)?.section?.title ?? uiText('這一頁')}</small></h3>
       <span className="test-report-note-actions">{actions(null)}</span>
     </div>
     <div ref={listRef} className="cv-threads"><List ordered className="cv-messages">
@@ -144,9 +148,9 @@ function ThreadDetail({ store, detail, thread, ops, pageId, onBack, onWrite }: {
           {first && <MessageBody store={store} detail={detail} message={first}/>}
         </div>
       </ListItem>
-      {replies.length > 0 && <ListItem className="cv-rule" role="separator"><span>{replies.length} 則回覆</span></ListItem>}
+      {replies.length > 0 && <ListItem className="cv-rule" role="separator"><span>{replies.length} {uiText("則回覆")}</span></ListItem>}
       {replies.map((message, index) => [
-        index === fresh && <ListItem key="new" className="cv-rule cv-new-line" role="separator"><span>以下是新回覆</span></ListItem>,
+        index === fresh && <ListItem key="new" className="cv-rule cv-new-line" role="separator"><span>{uiText("以下是新回覆")}</span></ListItem>,
         <ListItem key={message.id} className="cv-message">
           <MessageAvatar message={message}/>
           <div className="cv-thread-body"><MessageHead message={message}/><MessageBody store={store} detail={detail} message={message}/></div>
@@ -157,19 +161,21 @@ function ThreadDetail({ store, detail, thread, ops, pageId, onBack, onWrite }: {
   </div>
 }
 
-const authorName = (message: CanvasMessage | undefined) => !message || message.author.kind === 'user' ? '你' : message.author.name ?? message.author.handle ?? 'agent'
+const authorName = (message: CanvasMessage | undefined) => !message || message.author.kind === 'user' ? uiText('你') : message.author.name ?? message.author.handle ?? 'agent'
 
 function MessageAvatar({ message }: { message: CanvasMessage | undefined }) {
-  return <span className="cv-avatar" data-agent={message?.author.kind === 'agent' || undefined} aria-hidden="true">{message?.author.kind === 'agent' ? <Bot size={16}/> : '你'}</span>
+  useUiLocale()
+  return <span className="cv-avatar" data-agent={message?.author.kind === 'agent' || undefined} aria-hidden="true">{message?.author.kind === 'agent' ? <Bot size={16}/> : uiText('你')}</span>
 }
 
 function MessageHead({ message, number, screen, children }: { message: CanvasMessage | undefined; number?: number; screen?: boolean; children?: ReactNode }) {
+  useUiLocale()
   return <div className="cv-message-head">
     <b lang={textLang(authorName(message))}>{authorName(message)}</b>
     {message?.author.kind === 'agent' && message.author.handle && message.author.handle !== authorName(message) && <span>@{message.author.handle}</span>}
     {number !== undefined && <PinBadge number={number} screen={screen}/>}
     {message && <time>{formatDecisionTime(message.createdAt)}</time>}
-    {message?.editedAt && <span>（已編輯）</span>}
+    {message?.editedAt && <span>{uiText("（已編輯）")}</span>}
     {children}
   </div>
 }
@@ -180,8 +186,9 @@ function MessageBody({ store, detail, message }: { store: CanvasStore; detail: C
 }
 
 function ThreadCrop({ store, canvasId, thread }: { store: CanvasStore; canvasId: string; thread: CanvasThread }) {
+  useUiLocale()
   const { src } = useCanvasImage(store.client, canvasId, thread.crop, 'preview')
-  return src ? <img className="cv-thread-crop" src={src} alt={`意見 ${thread.number} 當時的畫面`} draggable={false}/> : null
+  return src ? <img className="cv-thread-crop" src={src} alt={msg`意見 ${thread.number} 當時的畫面`} draggable={false}/> : null
 }
 
 /** The page's one composer. It stays mounted while its target changes, so typing and input methods are never cut off. */
@@ -192,6 +199,7 @@ export function CanvasComposer({ store, detail, pageId, sectionId = null, openId
   /** Back to the page as a whole; what was written for the section stays its own. */
   onPage?: () => void
 }) {
+  useUiLocale()
   const canvasId = detail.canvas.id
   const { owners } = useOwners(store.client)
   const candidates = useMemo(() => [CANVAS_AGENT, ...(owners ?? []).filter(owner => owner.handle !== 'agent')], [owners])
@@ -200,24 +208,24 @@ export function CanvasComposer({ store, detail, pageId, sectionId = null, openId
   const thread = target.kind === 'new' ? null : detail.threads.find(entry => entry.id === target.threadId) ?? null
   const number = thread?.number ?? store.nextNumber(canvasId)
   const page = target.kind === 'new' && isPageAnchor(target.anchor), whole = page && !section
-  const label = target.kind === 'edit' ? `修改意見 ${number}` : target.kind === 'reply' ? `接著說意見 ${number}` : whole ? '對這一頁留言' : page ? `對「${section!.title}」留言` : `意見 ${number}`
+  const label = target.kind === 'edit' ? msg`修改意見 ${number}` : target.kind === 'reply' ? msg`接著說意見 ${number}` : whole ? uiText('對這一頁留言') : page ? msg`對「${section!.title}」留言` : msg`意見 ${number}`
   const inThread = target.kind === 'reply' && target.threadId === openId
-  const placeholder = inThread ? '回覆這個對話串' : target.kind === 'reply' ? '接著說' : whole ? '對這一頁留言' : '要改什麼'
+  const placeholder = inThread ? uiText('回覆這個對話串') : target.kind === 'reply' ? uiText('接著說') : whole ? uiText('對這一頁留言') : uiText('要改什麼')
   const mentions = parseOwnerMentions(draft.text)
-  const mentionNote = mentions.includes('agent') && detail.agent && !detail.agent.enabled ? detail.agent.reason || '這個畫布尚未開放 agent 回覆'
-    : mentions.length && !detail.agent ? '主機尚未提供畫布回覆，這則留言會列為要改' : null
+  const mentionNote = mentions.includes('agent') && detail.agent && !detail.agent.enabled ? detail.agent.reason || uiText('這個畫布尚未開放 agent 回覆')
+    : mentions.length && !detail.agent ? uiText('主機尚未提供畫布回覆，這則留言會列為要改') : null
   const cancel = () => { store.clearDraft(canvasId, slot); onPage?.(); onDone() }
-  return <NoteComposer client={store.client} className="test-report-composer cv-composer" label={label} placeholder={placeholder} sendLabel={target.kind === 'edit' ? '更新意見' : '加入意見'}
+  return <NoteComposer client={store.client} className="test-report-composer cv-composer" label={label} placeholder={placeholder} sendLabel={target.kind === 'edit' ? uiText('更新意見') : uiText('加入意見')}
     value={draft.text} mentionOwners={candidates} inactive={inactive} canSubmit={hasDraftBody(draft) && !tooLong(draft.text)} after={<><LengthNote text={draft.text}/>{mentionNote && <p className="note-composer-status">{mentionNote}</p>}</>}
     onChange={text => store.type(canvasId, slot, target, text)}
     dictation={() => text => store.dictate(canvasId, slot, target, text)} onVoice={store.setVoice}
     onEscape={() => { if (hasDraftBody(draft)) onDone(); else cancel() }}
     onSubmit={() => { store.settle(canvasId, slot); onPage?.(); onDone() }}
-    before={<>{!mentions.length && (target.kind === 'reply' || target.kind === 'reopen') && !!thread?.autoReply?.length && <span className="note-composer-status">會請 {thread.autoReply.map(handle => `@${handle}`).join('、')} 回覆</span>}{whole || inThread ? null : <span className="cv-target" data-section={section ? true : undefined}>{page ? <b lang={textLang(section!.title)}>{section!.title}</b> : <PinBadge number={number} screen={!!thread && isPageAnchor(thread.anchor)}/>}
-      <Pressable type="button" aria-label="取消" title="取消" onClick={cancel}><X size={14} aria-hidden="true"/></Pressable></span>}</>}/>
+    before={<>{!mentions.length && (target.kind === 'reply' || target.kind === 'reopen') && !!thread?.autoReply?.length && <span className="note-composer-status">{uiText("會請")} {thread.autoReply.map(handle => `@${handle}`).join('、')} {uiText("回覆")}</span>}{whole || inThread ? null : <span className="cv-target" data-section={section ? true : undefined}>{page ? <b lang={textLang(section!.title)}>{section!.title}</b> : <PinBadge number={number} screen={!!thread && isPageAnchor(thread.anchor)}/>}
+      <Pressable type="button" aria-label={uiText("取消")} title={uiText("取消")} onClick={cancel}><X size={14} aria-hidden="true"/></Pressable></span>}</>}/>
 }
 /** One message holds this much. */
-export const LengthNote = ({ text }: { text: string }) => tooLong(text) ? <p className="note-composer-status" role="alert">最多 {MAX_BODY} 字，現在 {text.trim().length} 字</p> : null
+export const LengthNote = ({ text }: { text: string }) => { useUiLocale(); return tooLong(text) ? <p className="note-composer-status" role="alert">{uiText("最多")} {MAX_BODY} {uiText("字，現在")} {text.trim().length} {uiText("字")}</p> : null }
 
 /** Reserved canvas responder; the remaining candidates come from chat's owner source. */
-const CANVAS_AGENT: OwnerSummary = { id: 'canvas-agent', handle: 'agent', name: '這個畫布的 agent', kind: 'loop', scope: 'loop', status: 'active', loop: '', avatar: null, conversationId: '', running: false, lastMessageAt: null, lastMessagePreview: null, unread: 0 }
+const CANVAS_AGENT: OwnerSummary = { id: 'canvas-agent', handle: 'agent', get name() { return uiText('這個畫布的 agent') }, kind: 'loop', scope: 'loop', status: 'active', loop: '', avatar: null, conversationId: '', running: false, lastMessageAt: null, lastMessagePreview: null, unread: 0 }

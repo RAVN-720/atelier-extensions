@@ -1,0 +1,36 @@
+import { messages } from '../../view-ui/i18n'
+export { getLocale, useLocale } from '../../view-ui/i18n'
+
+export const { t, msg } = messages({
+  "Linear 團隊代號": "Linear team key",
+  "Linear 工單": "Linear issue",
+  "Linear 建單": "Create Linear Issues",
+  "不建 Linear 工單": "Don’t create a Linear issue",
+  "保管庫項目": "Vault item",
+  "保管庫項目已刪除": "Vault item deleted",
+  "停止這個專案的 Linear 建單，並清除連線設定與各任務的選擇，無法復原。Linear 工單、任務和保管庫項目會保留。": "This stops Linear issue creation for this project and permanently clears connection settings and task selections. Linear issues, tasks and vault items will remain.",
+  "儲存": "Save",
+  "啟用": "Enable",
+  "專案": "Project",
+  "工單編號": "Issue ID",
+  "已刪除": "Deleted",
+  "已連線": "Connected",
+  "建立 Linear 工單": "Create a Linear issue",
+  "建立中…": "Creating…",
+  "復原": "Undo",
+  "找相似工單": "Find similar issues",
+  "操作未完成，請稍後再試。": "Couldn’t complete the action. Try again later.",
+  "新增連線": "Add connection",
+  "更換": "Replace",
+  "沒有標題相近的工單。": "No issues with similar titles.",
+  "留空指派給自己": "Leave blank to assign to yourself",
+  "略過": "Skip",
+  "目前無法讀取 Linear 建單。": "Couldn’t load Linear issue settings.",
+  "負責人 ID": "Assignee ID",
+  "連結": "Link",
+  "連結既有工單": "Link an existing issue",
+  "選擇 Linear API 金鑰": "Select a Linear API key",
+  "選擇專案": "Select a project",
+  "重試": "Retry",
+  "需要設定": "Setup required"
+})

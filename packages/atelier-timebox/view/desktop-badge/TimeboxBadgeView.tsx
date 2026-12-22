@@ -1,3 +1,4 @@
+import { t as uiText, useLocale as useUiLocale } from '../../messages'
 import { Pressable } from '../../../../view-ui/Controls'
 import { useEffect, useRef, useState } from 'react'
 import { Calendar } from 'lucide-react'
@@ -10,6 +11,7 @@ import '../panel.css'
 import './badge.css'
 
 export function TimeboxBadgeView({ view }: { view: ViewBridge }) {
+  useUiLocale()
   const { client, state } = useViewClient(view)
   const { now, clock, error } = useTimeboxNow(client)
   const commands = useTimeboxCommands(client)
@@ -41,6 +43,6 @@ export function TimeboxBadgeView({ view }: { view: ViewBridge }) {
       onStartNext={() => { void commands.run('timebox.startNext', undefined) }}
       onPullFragment={fragment => { void commands.run('timebox.pullFragment', { fragmentId: fragment.id }) }}
       onOpenCalendar={calendar} calendarOpen={open}/> :
-      <Pressable type="button" className="tbh-pill" aria-expanded={open} aria-label="今天的行事曆" data-offline={Boolean(error) || undefined} onClick={calendar}><Calendar size={16} aria-hidden="true"/><span>{error ? '連不上主機' : '今天的行事曆'}</span></Pressable>}
+      <Pressable type="button" className="tbh-pill" aria-expanded={open} aria-label={uiText("今天的行事曆")} data-offline={Boolean(error) || undefined} onClick={calendar}><Calendar size={16} aria-hidden="true"/><span>{error ? uiText('連不上主機') : uiText('今天的行事曆')}</span></Pressable>}
   </div>
 }

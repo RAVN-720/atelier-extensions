@@ -1,3 +1,4 @@
+import { useLocale } from '../messages'
 import { useEffect, useRef, useState, type PointerEvent } from 'react'
 import type { QuotaPacingHour } from './contracts'
 
@@ -10,8 +11,6 @@ export interface PacingSeries {
 }
 
 const TOP = 14, BOTTOM = 22, LEFT = 4, RIGHT = 4
-const hourLabel = new Intl.DateTimeFormat('zh-TW', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format
-const dayLabel = new Intl.DateTimeFormat('zh-TW', { month: 'numeric', day: 'numeric' }).format
 const localHour = (at: number) => new Date(at).getHours()
 // Axis labels are short digits at the 12px axis size: about 7px a character, 10px apart at least.
 const CHAR_WIDTH = 7, LABEL_GAP = 10
@@ -71,6 +70,9 @@ export function QuotaPacingChart({ series, hours, reference, alarmSince, hovered
   axis: boolean
   compact?: boolean
 }) {
+  const locale = useLocale()
+  const hourLabel = new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format
+  const dayLabel = new Intl.DateTimeFormat(locale, { month: 'numeric', day: 'numeric' }).format
   const svg = useRef<SVGSVGElement>(null)
   const [width, setWidth] = useState(360)
   useEffect(() => {

@@ -1,3 +1,4 @@
+import { getLocale, t as uiText } from '../messages'
 /**
  * The "靈感" draw: a fixed pool of small chores the overlay rail offers now
  * and then. It is deliberately a constant table, not an agent call — the whole
@@ -25,11 +26,11 @@ export type InspirationChore = {
 }
 
 export const INSPIRATION_BANDS: Readonly<Record<InspirationBandKey, InspirationBand>> = {
-  quick: { key: 'quick', duration: '2–5 分鐘', kind: '隨手', blurb: '兩三分鐘就能翻頁的一件小事，現在起身做掉最省力。' },
-  short: { key: 'short', duration: '5–15 分鐘', kind: '家事', blurb: '一段休息的長度，做完環境會明顯不一樣。' },
-  long: { key: 'long', duration: '15–30 分鐘', kind: '整頓', blurb: '需要一個完整區塊，但做完可以放著很久不用再碰。' },
-  body: { key: 'body', duration: '10–30 分鐘', kind: '身體', blurb: '離開椅子的一件事，讓身體先動起來。' },
-  life: { key: 'life', duration: '5–20 分鐘', kind: '人生被整理好', blurb: '一直記著卻沒動的那種事，處理掉就不用再記了。' }
+  quick: { key: 'quick', get duration() { return uiText('2–5 分鐘') }, get kind() { return uiText('隨手') }, get blurb() { return uiText('兩三分鐘就能翻頁的一件小事，現在起身做掉最省力。') } },
+  short: { key: 'short', get duration() { return uiText('5–15 分鐘') }, get kind() { return uiText('家事') }, get blurb() { return uiText('一段休息的長度，做完環境會明顯不一樣。') } },
+  long: { key: 'long', get duration() { return uiText('15–30 分鐘') }, get kind() { return uiText('整頓') }, get blurb() { return uiText('需要一個完整區塊，但做完可以放著很久不用再碰。') } },
+  body: { key: 'body', get duration() { return uiText('10–30 分鐘') }, get kind() { return uiText('身體') }, get blurb() { return uiText('離開椅子的一件事，讓身體先動起來。') } },
+  life: { key: 'life', get duration() { return uiText('5–20 分鐘') }, get kind() { return uiText('人生被整理好') }, get blurb() { return uiText('一直記著卻沒動的那種事，處理掉就不用再記了。') } }
 }
 
 /** Band order is also the display order anywhere the pool is listed. */
@@ -59,7 +60,7 @@ const POOL: Readonly<Record<InspirationBandKey, readonly string[]>> = {
 }
 
 export const INSPIRATION_CHORES: readonly InspirationChore[] = INSPIRATION_BAND_ORDER.flatMap((band) =>
-  POOL[band].map((label, index) => ({ id: `${band}-${index}`, label, band }))
+  POOL[band].map((label, index) => ({ id: `${band}-${index}`, get label() { return label === '20 push-ups' && getLocale() !== 'en' ? '做 20 下伏地挺身' : uiText(label) }, band }))
 )
 
 export function inspirationChoreById(id: string): InspirationChore | undefined {

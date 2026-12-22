@@ -1,3 +1,4 @@
+import { getLocale, msg, t as uiText, useLocale as useUiLocale } from '../messages'
 import { Pressable, Input, Button } from '../../../view-ui/Controls'
 import { EmptyState } from '../../../view-ui/Layout'
 import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
@@ -19,8 +20,8 @@ const dateLabel = (n: number) => {
   return `${date.getUTCMonth() + 1}/${date.getUTCDate()}`
 }
 const css = (values: Record<string, number | string>) => values as CSSProperties
-const person = (t: Task) => t.assignee?.name || '未指派'
-const teamName = (t: Task) => t.team || '未分類'
+const person = (t: Task) => t.assignee?.name || uiText('未指派')
+const teamName = (t: Task) => t.team || uiText('未分類')
 const tones = ['active', 'waiting', 'done', 'review', 'blocked']
 const count = (n: number) => String(Math.round(n * 100) / 100)
 
@@ -44,7 +45,7 @@ function effort(tasks: Task[]) {
     return values.length ? `${key === 'cost' ? 'Cost' : 'estimate'} ${count(values.reduce((a, b) => a + b, 0))}` : ''
   })
   const unknown = tasks.filter(t => t.cost == null && t.estimate == null).length
-  return [...fields, unknown ? `未估 ${unknown}` : ''].filter(Boolean).join(' · ')
+  return [...fields, unknown ? msg`未估 ${unknown}` : ''].filter(Boolean).join(' · ')
 }
 
 // Count each task once, even when it belongs to several sprint projects.
@@ -58,9 +59,9 @@ function place(task: Task, sprints: Sprint[]) {
   const kind = outside ? 'sprint' : range ? 'range' : date ? 'marker' : sprint ? 'sprint' : 'backlog'
   const start = outside ? sprint?.start : range ? task.start : date || sprint?.start
   const end = outside ? sprint?.end : date || sprint?.end
-  const when = range ? `${task.start} – ${task.due}` : task.due ? `${task.due} 截止` : task.start ? `${task.start} 開始` : sprint ? '日期未定' : '未排程'
-  const tip = [task.name, [person(task), teamName(task), task.section, task.completed && '已完成'].filter(Boolean).join(' · '),
-    sprints.filter(s => task.sprints.includes(s.gid)).map(s => s.name).join(' → '), when, workStage(task) === 'review' ? '待審或審查中' : effort([task])].filter(Boolean).join('\n')
+  const when = range ? `${task.start} – ${task.due}` : task.due ? msg`${task.due} 截止` : task.start ? msg`${task.start} 開始` : sprint ? uiText('日期未定') : uiText('未排程')
+  const tip = [task.name, [person(task), teamName(task), task.section, task.completed && uiText('已完成')].filter(Boolean).join(' · '),
+    sprints.filter(s => task.sprints.includes(s.gid)).map(s => s.name).join(' → '), when, workStage(task) === 'review' ? uiText('待審或審查中') : effort([task])].filter(Boolean).join('\n')
   return { task, sprint, kind, tip, when, outside, from: start ? day(start) : NaN, to: end ? day(end) + 1 : NaN }
 }
 type Entry = ReturnType<typeof place>
@@ -87,6 +88,7 @@ function pack(entries: Entry[], x: (day: number) => number, first: number, last:
 }
 
 export default function Timeline({ sprints: input, tasks, open, showMetrics }: Props) {
+  useUiLocale()
   const [query, setQuery] = useState('')
   const [team, setTeam] = useState('')
   const [work, setWork] = useState('')
@@ -151,58 +153,58 @@ export default function Timeline({ sprints: input, tasks, open, showMetrics }: P
   }
   const people = [...groups].map(([id, entries]) => ({
     id, name: person(entries[0].task), entries, ...pack(entries, x, first, last)
-  })).sort((a,b) => Number(!a.id) - Number(!b.id) || a.name.localeCompare(b.name,'zh-TW'))
+  })).sort((a,b) => Number(!a.id) - Number(!b.id) || a.name.localeCompare(b.name,getLocale()))
   const chartWidth = people.reduce((w, p) => p.pills.reduce((m, pill) => Math.max(m, pill.left + pill.reach + 12), w), x(last) + 20)
   const foldedAll = people.length > 0 && people.every(p => folded.has(p.id))
   const todayX = x(today + .5)
   const inRange = today >= first && today < last
   return <div className="projects-page team-timeline">
     <div className="projects-toolbar">
-      <Pressable className="projects-icon-btn" onClick={showMetrics}><ChartLine size={15}/>每月 KPI</Pressable>
-      <label className="team-search"><Search size={15}/><Input type="search" aria-label="搜尋成員或任務" placeholder="搜尋成員或任務" value={query} onChange={e => setQuery(e.target.value)}/></label>
-      <SelectField size="compact" variant="quiet" aria-label="團隊" value={team} onChange={setTeam}
-        options={[{ value: '', label: '所有團隊' }, ...teams.map(value => ({ value, label: value }))]}/>
-      <SelectField size="compact" variant="quiet" aria-label="工程投入" value={work} onChange={setWork} options={[
-        { value: '', label: '全部工作' },
-        { value: 'engineering', label: '需工程投入' },
-        { value: 'dev', label: '開發中' },
-        { value: 'review', label: '程式碼審查' },
-        { value: 'potential', label: '估算與 Bug' }
+      <Pressable className="projects-icon-btn" onClick={showMetrics}><ChartLine size={15}/>{uiText("每月 KPI")}</Pressable>
+      <label className="team-search"><Search size={15}/><Input type="search" aria-label={uiText("搜尋成員或任務")} placeholder={uiText("搜尋成員或任務")} value={query} onChange={e => setQuery(e.target.value)}/></label>
+      <SelectField size="compact" variant="quiet" aria-label={uiText("團隊")} value={team} onChange={setTeam}
+        options={[{ value: '', label: uiText('所有團隊') }, ...teams.map(value => ({ value, label: value }))]}/>
+      <SelectField size="compact" variant="quiet" aria-label={uiText("工程投入")} value={work} onChange={setWork} options={[
+        { value: '', label: uiText('全部工作') },
+        { value: 'engineering', label: uiText('需工程投入') },
+        { value: 'dev', label: uiText('開發中') },
+        { value: 'review', label: uiText('程式碼審查') },
+        { value: 'potential', label: uiText('估算與 Bug') }
       ]}/>
-      <Pressable className="projects-icon-btn" aria-pressed={unassigned} onClick={() => setUnassigned(!unassigned)}><UserRound size={15}/>未指派</Pressable>
-      <Pressable className="projects-icon-btn" aria-pressed={carry} onClick={() => setCarry(!carry)}><Layers size={15}/>跨 Sprint</Pressable>
-      {!work && <Pressable className="projects-icon-btn" aria-pressed={done} onClick={() => setDone(!done)}><CircleCheckBig size={15}/>含已完成</Pressable>}
-      <Pressable className="projects-icon-btn" aria-pressed={list} onClick={() => setList(!list)}>{list ? '返回時間軸' : `未排程與期間外 · ${backlog.length}`}</Pressable>
+      <Pressable className="projects-icon-btn" aria-pressed={unassigned} onClick={() => setUnassigned(!unassigned)}><UserRound size={15}/>{uiText("未指派")}</Pressable>
+      <Pressable className="projects-icon-btn" aria-pressed={carry} onClick={() => setCarry(!carry)}><Layers size={15}/>{uiText("跨 Sprint")}</Pressable>
+      {!work && <Pressable className="projects-icon-btn" aria-pressed={done} onClick={() => setDone(!done)}><CircleCheckBig size={15}/>{uiText("含已完成")}</Pressable>}
+      <Pressable className="projects-icon-btn" aria-pressed={list} onClick={() => setList(!list)}>{list ? uiText('返回時間軸') : msg`未排程與期間外 · ${backlog.length}`}</Pressable>
       <span className="projects-toolbar-gap"/>
       {!list && <>
-        {inRange && <Pressable className="projects-icon-btn" onClick={centerToday}><CalendarDays size={15}/>今天</Pressable>}
-        <Pressable className="projects-icon-btn" aria-label="縮小" disabled={zoom <= .5} onClick={() => setZoom(zoom / 2)}><Minus size={15}/></Pressable>
-        <Pressable className="projects-icon-btn projects-zoom" title="重設縮放" onClick={() => setZoom(1)}>{zoom * 100}%</Pressable>
-        <Pressable className="projects-icon-btn" aria-label="放大" disabled={zoom >= 4} onClick={() => setZoom(zoom * 2)}><Plus size={15}/></Pressable>
+        {inRange && <Pressable className="projects-icon-btn" onClick={centerToday}><CalendarDays size={15}/>{uiText("今天")}</Pressable>}
+        <Pressable className="projects-icon-btn" aria-label={uiText("縮小")} disabled={zoom <= .5} onClick={() => setZoom(zoom / 2)}><Minus size={15}/></Pressable>
+        <Pressable className="projects-icon-btn projects-zoom" title={uiText("重設縮放")} onClick={() => setZoom(1)}>{zoom * 100}%</Pressable>
+        <Pressable className="projects-icon-btn" aria-label={uiText("放大")} disabled={zoom >= 4} onClick={() => setZoom(zoom * 2)}><Plus size={15}/></Pressable>
       </>}
     </div>
-    <div className="projects-chart" ref={chart} tabIndex={0} aria-label={list ? '未排程與期間外' : '團隊時間軸'}
+    <div className="projects-chart" ref={chart} tabIndex={0} aria-label={list ? uiText('未排程與期間外') : uiText('團隊時間軸')}
       onScroll={e => e.currentTarget.style.setProperty('--scroll-x', e.currentTarget.scrollLeft + 'px')}>
       {list ? <div className="team-backlog">
-        {!backlog.length && <EmptyState as="div" className="projects-empty">沒有未排程或期間外的任務</EmptyState>}
+        {!backlog.length && <EmptyState as="div" className="projects-empty">{uiText("沒有未排程或期間外的任務")}</EmptyState>}
         {backlog.map(({task, tip, when}) => <Pressable key={task.gid} title={tip} data-status={tone(task)} onClick={() => open(task.url)}>
           <span>{person(task)}</span><strong>{teamName(task)}</strong><span>{task.completed && '✓ '}{task.name}</span><span>{when}</span>
         </Pressable>)}
-      </div> : !people.length ? <EmptyState as="div" className="projects-empty">這段期間沒有符合條件的任務
-        {!!backlog.length && <Button onClick={() => setList(true)}>查看未排程與期間外的 {backlog.length} 件任務</Button>}
+      </div> : !people.length ? <EmptyState as="div" className="projects-empty">{uiText("這段期間沒有符合條件的任務")}
+        {!!backlog.length && <Button onClick={() => setList(true)}>{uiText("查看未排程與期間外的")} {backlog.length} {uiText("件任務")}</Button>}
       </EmptyState> : <div className="projects-grid" style={css({'--label-w': col + 'px', '--chart-w': chartWidth + 'px'})}>
         <div className="projects-time">
           <div className="projects-time-corner">
             <Pressable className="projects-icon-btn" onClick={() => setFolded(foldedAll ? new Set() : new Set(people.map(p => p.id)))}>
-              {foldedAll ? <ChevronRight size={15}/> : <ChevronDown size={15}/>}{foldedAll ? '全部展開' : '全部收合'}
+              {foldedAll ? <ChevronRight size={15}/> : <ChevronDown size={15}/>}{foldedAll ? uiText('全部展開') : uiText('全部收合')}
             </Pressable>
-            <span>{people.filter(p => p.id).length} 人 · {results.length - backlog.length} 件</span>
+            <span>{people.filter(p => p.id).length} {uiText("人 ·")} {results.length - backlog.length} {uiText("件")}</span>
           </div>
           <div className="projects-time-scale">
             {sprints.map(s => <span className="projects-month" key={s.gid} title={s.name}
               style={css({'--at': x(day(s.start)) + 'px', '--next': x(day(s.end)+1) + 'px', '--title-w': Math.min(188,(day(s.end)+1-day(s.start))*px - 6)+'px'})}>{s.name}</span>)}
             {ticks.filter(d => !inRange || Math.abs(x(d)-todayX) > 44).map(d => <span className="projects-week" key={d} style={{left:x(d)}}>{dateLabel(d)}</span>)}
-            {inRange && <span className="projects-today-label" style={{left:todayX}} title={dateLabel(today)}>今日</span>}
+            {inRange && <span className="projects-today-label" style={{left:todayX}} title={dateLabel(today)}>{uiText("今日")}</span>}
           </div>
         </div>
         <div className="projects-blocks">
@@ -230,7 +232,7 @@ export default function Timeline({ sprints: input, tasks, open, showMetrics }: P
                   const active = entries.filter(e => e.sprint?.gid === s.gid && !e.task.completed).map(e => e.task)
                   if (!active.length) return null
                   const reviews = work ? active.filter(t => workStage(t) === 'review').length : 0
-                  const summary = [`${active.length} 件`, reviews && `審查 ${reviews}`, effort(reviews ? active.filter(t => workStage(t) !== 'review') : active)].filter(Boolean).join(' · ')
+                  const summary = [msg`${active.length} 件`, reviews && msg`審查 ${reviews}`, effort(reviews ? active.filter(t => workStage(t) !== 'review') : active)].filter(Boolean).join(' · ')
                   return <span className="team-effort" key={s.gid} title={summary} style={{ left:x(day(s.start))+4, width:(day(s.end)+1-day(s.start))*px-8 }}>{summary}</span>
                 })}
                 {!closed && pills.map(({task, kind, tip, outside, left, row, bar, reach, reverse}) =>
@@ -241,9 +243,9 @@ export default function Timeline({ sprints: input, tasks, open, showMetrics }: P
                       <Pressable className="projects-pill-main" title={tip} aria-label={tip} onClick={() => open(task.url)}>
                         <span className="projects-pill-label">
                           <span className="projects-pill-glyph">{task.completed ? <Check/> : kind === 'marker' ? <Diamond/> : <CalendarDays/>}</span>
-                          {outside && <small>{task.due ? '到期' : '開始'} {dateLabel(day((task.due || task.start)!))}</small>}
+                          {outside && <small>{task.due ? uiText('到期') : uiText('開始')} {dateLabel(day((task.due || task.start)!))}</small>}
                           <strong>{teamName(task)}</strong>
-                          {task.sprints.length > 1 && <small>跨 Sprint</small>}
+                          {task.sprints.length > 1 && <small>{uiText("跨 Sprint")}</small>}
                           <span className="projects-pill-title">{task.completed ? <s>{task.name}</s> : task.name}</span>
                         </span>
                       </Pressable>
@@ -255,6 +257,6 @@ export default function Timeline({ sprints: input, tasks, open, showMetrics }: P
         </div>
       </div>}
     </div>
-    {!list && <div className="team-key"><span><i/>依 Sprint 顯示</span><span><Diamond size={12}/>單一日期</span>工作量只計未完成任務，跨 Sprint 只計入最後一個 Sprint。</div>}
+    {!list && <div className="team-key"><span><i/>{uiText("依 Sprint 顯示")}</span><span><Diamond size={12}/>{uiText("單一日期")}</span>{uiText("工作量只計未完成任務，跨 Sprint 只計入最後一個 Sprint。")}</div>}
   </div>
 }

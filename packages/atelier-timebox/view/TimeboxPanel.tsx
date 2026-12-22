@@ -1,3 +1,4 @@
+import { t as uiText, useLocale as useUiLocale } from '../messages'
 import { Pressable } from '../../../view-ui/Controls'
 import { Dialog } from '../../../view-ui/Overlay'
 import { PageHeader } from '../../../view-ui/Layout'
@@ -33,6 +34,7 @@ function readIntent(raw: string | null | undefined): Intent | null {
 }
 
 function DesktopPanel({ active, client, params, view }: { active: boolean; client: WorkspaceClient; params: ViewState['params']; view: ViewBridge }) {
+  useUiLocale()
   const { now, clock, error, reload } = useTimeboxNow(client)
   const commands = useTimeboxCommands(client)
   const flow = useReplanFlow(commands)
@@ -52,18 +54,18 @@ function DesktopPanel({ active, client, params, view }: { active: boolean; clien
   return <main className="timebox-desktop" style={{ '--timebox-panel-height': `${height}px` } as CSSProperties}>
     {now ? <TimeboxDayPanel client={client} now={now} at={clock} today={timeboxToday(now, clock)} commands={commands} flow={flow}
       onClose={close} onOpenCalendarAuth={url => view.openExternal(url)}/>
-      : <Dialog as="section" className="tbh-panel" aria-label="今天的行事曆" onKeyDown={event => {
+      : <Dialog as="section" className="tbh-panel" aria-label={uiText("今天的行事曆")} onKeyDown={event => {
         if (event.key === 'Escape' && !event.nativeEvent.isComposing) { event.preventDefault(); close() }
       }}>
         <PageHeader className="tbh-panel-head tbh-waiting-head">
-          <strong>今天的行事曆</strong>
-          <Pressable type="button" className="tbh-panel-icon" aria-label="關閉行事曆" onClick={close}><X size={18} aria-hidden="true"/></Pressable>
+          <strong>{uiText("今天的行事曆")}</strong>
+          <Pressable type="button" className="tbh-panel-icon" aria-label={uiText("關閉行事曆")} onClick={close}><X size={18} aria-hidden="true"/></Pressable>
         </PageHeader>
         <div className="tbh-panel-screen tbh-waiting">
-          {!error ? <LoadingSkeleton label="行事曆"/> : <>
-            <p className="tb-error" role="alert">連不上主機，連線恢復後會自動顯示行事曆。</p>
+          {!error ? <LoadingSkeleton label={uiText("行事曆")}/> : <>
+            <p className="tb-error" role="alert">{uiText("連不上主機，連線恢復後會自動顯示行事曆。")}</p>
             <p className="tb-quiet">{error}</p>
-            <Pressable type="button" className="tb-button" onClick={reload}><RefreshCw size={16} aria-hidden="true"/>重試</Pressable>
+            <Pressable type="button" className="tb-button" onClick={reload}><RefreshCw size={16} aria-hidden="true"/>{uiText("重試")}</Pressable>
           </>}
         </div>
       </Dialog>}

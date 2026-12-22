@@ -1,3 +1,4 @@
+import { msg, t as uiText } from '../../messages'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { DayPlan, NewItem, RepeatScope, ReplanProposal, TimeboxEditResult } from '../../src/shared/contracts/timebox'
 import type { WorkspaceTransport } from './transport'
@@ -185,7 +186,7 @@ export function useTimeboxEdit(commands: TimeboxCommands, dayPlan: DayPlan | nul
 
   const submit = useCallback(async (request: EditRequest): Promise<EditOutcome> => {
     const outcome = await send(request)
-    if (!outcome.ok) return { ok: false, error: outcome.busy ? '另一個操作還在進行，請再按一次。' : errorText(outcome.error) }
+    if (!outcome.ok) return { ok: false, error: outcome.busy ? uiText('另一個操作還在進行，請再按一次。') : errorText(outcome.error) }
     if (!alive.current) return { ok: true, kind: outcome.value.kind }
     setPreviewError('')
     settle(request, outcome.value, null)
@@ -223,7 +224,7 @@ export function useTimeboxEdit(commands: TimeboxCommands, dayPlan: DayPlan | nul
       if (!alive.current) return outcome.ok
       if (outcome.ok) { setPreview(null); setPreviewError(''); return true }
       if (isStaleProposal(outcome.error)) { applyingRef.current = false; await rebuildNow(); return false }
-      setPreviewError(outcome.busy ? '另一個操作還在進行，請再按一次。' : errorText(outcome.error))
+      setPreviewError(outcome.busy ? uiText('另一個操作還在進行，請再按一次。') : errorText(outcome.error))
       return false
     } finally {
       applyingRef.current = false
@@ -242,8 +243,8 @@ export function useTimeboxEdit(commands: TimeboxCommands, dayPlan: DayPlan | nul
   const remove = useCallback(async (blockId: string, scope: RepeatScope | undefined, title: string, date?: string): Promise<boolean> => {
     const outcome = await whenFree(() => attempt('timebox.removeBlock', { blockId, ...(date ? { date } : {}), ...(scope ? { scope } : {}) }))
     if (!alive.current) return outcome.ok
-    if (outcome.ok) showNote(`刪除了${title}`)
-    else showNote(outcome.busy ? '另一個操作還在進行，請再按一次。' : errorText(outcome.error), 'error')
+    if (outcome.ok) showNote(msg`刪除了${title}`)
+    else showNote(outcome.busy ? uiText('另一個操作還在進行，請再按一次。') : errorText(outcome.error), 'error')
     return outcome.ok
   }, [attempt, whenFree, showNote])
 

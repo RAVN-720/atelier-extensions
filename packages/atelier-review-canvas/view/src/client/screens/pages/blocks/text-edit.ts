@@ -1,3 +1,4 @@
+import { t as uiText } from '../../../../../../messages'
 import { fromMarkdown } from 'mdast-util-from-markdown'
 import { toMarkdown } from 'mdast-util-to-markdown'
 import { gfmFromMarkdown, gfmToMarkdown } from 'mdast-util-gfm'
@@ -59,7 +60,7 @@ function phrasing(doc: Document, nodes: MdNode[], source: string): Node[] {
         if (node.title) link.title = node.title
         return link
       }
-      case 'image': return fixed(doc, 'span', node.alt || '圖片', own())
+      case 'image': return fixed(doc, 'span', node.alt || uiText('圖片'), own())
       default: return node.children ? el(doc, 'span', phrasing(doc, node.children, source)) : fixed(doc, 'span', own(), own())
     }
   })

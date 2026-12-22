@@ -1,0 +1,37 @@
+import { messages } from '../../view-ui/i18n'
+export { getLocale, useLocale } from '../../view-ui/i18n'
+
+export const { t, msg } = messages({
+  "{0} 月 · {1}": "{0} months · {1}",
+  "保留目前外觀": "Keep current theme",
+  "剪紙": "Paper cut",
+  "墨林": "Ink forest",
+  "外觀更新": "Theme updates",
+  "孔版": "Riso",
+  "新芽": "Sprout",
+  "日光": "Sunlight",
+  "星夜": "Starry night",
+  "春雨": "Spring rain",
+  "暮色": "Dusk",
+  "每月外觀": "Monthly themes",
+  "每月自動更換": "Change automatically each month",
+  "水墨": "Ink",
+  "海圖": "Nautical",
+  "液態玻璃": "Liquid glass",
+  "潮汐": "Tides",
+  "玻璃": "Glass",
+  "盛夏": "Summer",
+  "目前樣式": "Current style",
+  "紙月": "Paper moon",
+  "花信": "First bloom",
+  "苔庭": "Moss garden",
+  "選擇月份後會保留該外觀。明暗與減少動態效果跟隨系統。": "Choosing a month keeps that theme. Color scheme and reduced motion follow your system settings.",
+  "選擇月份（選擇後保留）": "Choose a month to keep its theme",
+  "陶土": "Clay",
+  "陶火": "Kiln",
+  "隨機換裝": "Random theme",
+  "雪光": "Snowlight",
+  "雪紙": "Frost",
+  "預覽下一版": "Preview next theme",
+  "鳴潮": "Wuthering Waves"
+})

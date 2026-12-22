@@ -1,11 +1,12 @@
+import { t as uiText, useLocale as useUiLocale } from '../../../../../../messages'
 import { List, ListItem, PageHeader } from '../../../../../../../../view-ui/Layout'
 import { Check, Minus } from 'lucide-react'
 import type { BlockOf, Cell } from '../../../../shared/page-blocks'
 import { HIDDEN } from './blocks-env'
 import { Field } from './fields'
 
-const MARK = { yes: { symbol: '✓', word: '是' }, partial: { symbol: '△', word: '部分' }, no: { symbol: '✕', word: '否' } } as const
-const STATUS = { pass: '通過', fail: '失敗', skip: '略過', info: '資訊' } as const
+const MARK = { yes: { symbol: '✓', get word() { return uiText('是') } }, partial: { symbol: '△', get word() { return uiText('部分') } }, no: { symbol: '✕', get word() { return uiText('否') } } } as const
+const STATUS = { get pass() { return uiText('通過') }, get fail() { return uiText('失敗') }, get skip() { return uiText('略過') }, get info() { return uiText('資訊') } } as const
 
 /** A table cell: text, a ✓ △ ✕ mark (its word for readers when the cell has none), a status pill. */
 function CellView({ cell, at }: { cell: Cell | undefined; at: string }) {
@@ -31,7 +32,7 @@ export function TableBlock({ block }: { block: BlockOf<'table'> }) {
   </table></div>
 }
 
-const STEP = { done: '已完成', current: '目前', todo: '未開始' } as const
+const STEP = { get done() { return uiText('已完成') }, get current() { return uiText('目前') }, get todo() { return uiText('未開始') } } as const
 export function StepperBlock({ block }: { block: BlockOf<'stepper'> }) {
   return <List ordered className="bk-stepper">{block.steps.map((step, index) => <ListItem key={index} data-state={step.state} aria-current={step.state === 'current' ? 'step' : undefined}>
     <span className="bk-step-bar" aria-hidden="true"/>
@@ -40,10 +41,11 @@ export function StepperBlock({ block }: { block: BlockOf<'stepper'> }) {
 }
 
 export function TimelineBlock({ block }: { block: BlockOf<'timeline'> }) {
+  useUiLocale()
   return <List ordered className="bk-timeline">{block.items.map((item, index) => <ListItem key={index} data-state={item.state}>
     <Field at={`items.${index}.when`} mode="line" className="bk-when" value={item.when}/>
     <span className="bk-dot" aria-hidden="true"/>
-    <div><b><Field at={`items.${index}.title`} mode="inline" value={item.title}/></b>{item.state && <span className={HIDDEN}>（{item.state === 'done' ? '完成' : '下一步'}）</span>}{item.text && <span><Field at={`items.${index}.text`} mode="inline" value={item.text}/></span>}</div>
+    <div><b><Field at={`items.${index}.title`} mode="inline" value={item.title}/></b>{item.state && <span className={HIDDEN}>（{item.state === 'done' ? uiText('完成') : uiText('下一步')}）</span>}{item.text && <span><Field at={`items.${index}.text`} mode="inline" value={item.text}/></span>}</div>
   </ListItem>)}</List>
 }
 
@@ -55,10 +57,11 @@ export function KanbanBlock({ block }: { block: BlockOf<'kanban'> }) {
 }
 
 export function OptionsBlock({ block }: { block: BlockOf<'options'> }) {
+  useUiLocale()
   return <List className="bk-options">{block.items.map((item, index) => <ListItem key={index} data-recommended={item.recommended || undefined}>
-    <PageHeader><h3><Field at={`items.${index}.title`} mode="inline" value={item.title}/></h3>{item.recommended && <span className="bk-badge">建議</span>}</PageHeader>
-    {!!item.pros.length && <div className="bk-option-side" data-side="pros"><span><Check size={13} strokeWidth={3} aria-hidden="true"/>好處</span><List>{item.pros.map((pro, at) => <ListItem key={at}><Field at={`items.${index}.pros.${at}`} mode="inline" value={pro}/></ListItem>)}</List></div>}
-    {!!item.cons.length && <div className="bk-option-side" data-side="cons"><span><Minus size={13} strokeWidth={3} aria-hidden="true"/>代價</span><List>{item.cons.map((con, at) => <ListItem key={at}><Field at={`items.${index}.cons.${at}`} mode="inline" value={con}/></ListItem>)}</List></div>}
+    <PageHeader><h3><Field at={`items.${index}.title`} mode="inline" value={item.title}/></h3>{item.recommended && <span className="bk-badge">{uiText("建議")}</span>}</PageHeader>
+    {!!item.pros.length && <div className="bk-option-side" data-side="pros"><span><Check size={13} strokeWidth={3} aria-hidden="true"/>{uiText("好處")}</span><List>{item.pros.map((pro, at) => <ListItem key={at}><Field at={`items.${index}.pros.${at}`} mode="inline" value={pro}/></ListItem>)}</List></div>}
+    {!!item.cons.length && <div className="bk-option-side" data-side="cons"><span><Minus size={13} strokeWidth={3} aria-hidden="true"/>{uiText("代價")}</span><List>{item.cons.map((con, at) => <ListItem key={at}><Field at={`items.${index}.cons.${at}`} mode="inline" value={con}/></ListItem>)}</List></div>}
   </ListItem>)}</List>
 }
 

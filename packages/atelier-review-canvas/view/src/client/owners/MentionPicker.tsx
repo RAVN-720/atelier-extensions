@@ -1,3 +1,4 @@
+import { t as uiText, useLocale as useUiLocale } from '../../../../messages'
 import { List, ListItem } from '../../../../../../view-ui/Layout'
 import { useEffect, useRef } from 'react'
 import type { OwnerSummary } from '../../shared/contracts/owners'
@@ -10,9 +11,10 @@ export function MentionPicker({ id, matches, active, onHighlight, onChoose }: {
   id: string; matches: OwnerSummary[]; active: number
   onHighlight: (index: number) => void; onChoose: (index: number) => void
 }) {
+  useUiLocale()
   const list = useRef<HTMLUListElement>(null)
   useEffect(() => { list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: 'nearest' }) }, [active])
-  return <List ref={list} id={id} className="owner-mention-picker" role="listbox" aria-label="提及 owner">
+  return <List ref={list} id={id} className="owner-mention-picker" role="listbox" aria-label={uiText("提及 owner")}>
     {matches.map((owner, index) => <ListItem
       key={owner.id}
       id={mentionOptionId(id, index)}

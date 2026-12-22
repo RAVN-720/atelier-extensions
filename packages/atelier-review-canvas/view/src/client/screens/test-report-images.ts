@@ -1,3 +1,4 @@
+import { t as uiText } from '../../../../messages'
 import { useEffect, useState } from 'react'
 import type { OutputFile } from '../../shared/types'
 import type { TestReportShot } from '../../shared/stage-review-content'
@@ -66,5 +67,5 @@ export function useShot(client: WorkspaceClient, shot: TestReportShot | undefine
   const src = images.get(key) ?? null
   if (src) return { src, error: '' }
   if (shot.evidence?.error) return { src: null, error: shot.evidence.error }
-  return { src: null, error: failed === key ? '無法讀取截圖' : '' }
+  return { src: null, error: failed === key ? uiText('無法讀取截圖') : '' }
 }

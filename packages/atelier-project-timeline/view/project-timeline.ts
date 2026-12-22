@@ -1,3 +1,4 @@
+import { getLocale, msg, t as uiText } from '../messages'
 /**
  * The rows `projectTimeline.read` returns, narrowed to what the timeline reads.
  * The view never imports Atelier's core; these mirror the host's shapes.
@@ -490,15 +491,15 @@ export function timeTicks(range: { from: number; to: number }, dayPx: number): T
     // Ticks only on real month starts; the year label starts at the left edge.
     for (const date = new Date(range.from); date.getTime() < until; date.setMonth(date.getMonth() + 1, 1)) {
       const start = new Date(date.getFullYear(), date.getMonth(), 1).getTime()
-      if (start >= range.from) ticks.push({ time: start, label: `${date.getMonth() + 1}月` })
-      if (date.getMonth() === 0 || !groups.length) groups.push({ time: Math.max(range.from, start), label: `${date.getFullYear()}年` })
+      if (start >= range.from) ticks.push({ time: start, label: getLocale() === 'en' ? date.toLocaleDateString('en', { month: 'short' }) : msg`${date.getMonth() + 1}月` })
+      if (date.getMonth() === 0 || !groups.length) groups.push({ time: Math.max(range.from, start), label: getLocale() === 'en' ? String(date.getFullYear()) : msg`${date.getFullYear()}年` })
     }
     return { unit, ticks, groups }
   }
   const step = unit === 'day' ? 1 : 7
   for (let date = new Date(range.from); date.getTime() < until; date = new Date(date.getFullYear(), date.getMonth(), date.getDate() + step)) ticks.push({ time: date.getTime(), label: md(date.getTime()) })
   for (const date = new Date(range.from); date.getTime() < until; date.setMonth(date.getMonth() + 1, 1)) {
-    groups.push({ time: Math.max(range.from, new Date(date.getFullYear(), date.getMonth(), 1).getTime()), label: `${date.getMonth() + 1}月` })
+    groups.push({ time: Math.max(range.from, new Date(date.getFullYear(), date.getMonth(), 1).getTime()), label: getLocale() === 'en' ? date.toLocaleDateString('en', { month: 'short' }) : msg`${date.getMonth() + 1}月` })
   }
   return { unit, ticks, groups }
 }
@@ -686,7 +687,7 @@ export function groupLanes<P extends { rows: number }>(tasks: readonly TimelineT
     const counts = new Map<MixStatus, number>()
     for (const task of leaves) counts.set(MIX_OF[task.status], (counts.get(MIX_OF[task.status]) ?? 0) + 1)
     lanes.push({
-      kind: 'group', key, name: group.node ? subProjectName(group.node) : UNGROUPED_LABEL, depth: group.depth, folded: isFolded, at: { groups, rows },
+      kind: 'group', key, name: group.node ? subProjectName(group.node) : uiText(UNGROUPED_LABEL), depth: group.depth, folded: isFolded, at: { groups, rows },
       count: leaves.length, done: counts.get('done') ?? 0, blocked: counts.get('blocked') ?? 0,
       mix: MIX_ORDER.filter(status => counts.get(status)).map(status => ({ status, count: counts.get(status)! })),
       start: Math.min(...every.map(task => task.start)), end: Math.max(...every.map(task => task.end))

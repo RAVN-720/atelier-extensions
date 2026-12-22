@@ -1,3 +1,4 @@
+import { msg, t as uiText } from '../../../messages'
 /**
  * The one way a client reaches the daemon's workspace API (`/mobile/call`).
  * The phone implements it over HTTPS, the desktop overlay over IPC; everything
@@ -37,21 +38,21 @@ const UNSUPPORTED = '主機版本尚未支援這項操作。請更新主機後�
 /** Shared wording for a refused call, whichever transport carried it. */
 export function callErrorMessage(path: string, body: { error?: string; code?: string }, status: number): string {
   return path === 'mobile.voiceTranscribe' && body.code === 'accepted_unknown'
-    ? '這段錄音已送達，尚未收到轉錄結果。請稍候再重試同一段錄音。'
+    ? uiText('這段錄音已送達，尚未收到轉錄結果。請稍候再重試同一段錄音。')
     : body.error === 'Procedure unavailable on mobile'
-      ? UNSUPPORTED
-      : body.error || `連線失敗（${status}）`
+      ? uiText(UNSUPPORTED)
+      : body.error || msg`連線失敗（${status}）`
 }
 
 /** The host answered that it does not have this procedure: an older version, or the feature is off there. */
 export function isUnavailable(error: unknown): boolean {
-  return error instanceof CallError && (error.code === 'canvas_off' || error.message === UNSUPPORTED || /^(Procedure unavailable on mobile|Preview has no )/.test(error.message))
+  return error instanceof CallError && (error.code === 'canvas_off' || error.message === UNSUPPORTED || error.message === uiText(UNSUPPORTED) || /^(Procedure unavailable on mobile|Preview has no )/.test(error.message))
 }
 
 /** Why a call failed, in the words a row has room for: an answer as it is, no answer by its kind. */
 export function plainFailure(error: unknown): string {
   const text = error instanceof Error ? error.message : String(error)
-  return error instanceof CallError && error.definitive ? text : /逾時|time(d )?\s?out|abort/i.test(text) ? '連線逾時' : '連線中斷'
+  return error instanceof CallError && error.definitive ? text : /逾時|time(d )?\s?out|abort/i.test(text) ? uiText('連線逾時') : uiText('連線中斷')
 }
 
 /** Workspace writes retain caller-supplied idempotency IDs through the host adapter. */

@@ -1,3 +1,4 @@
+import { msg, t as uiText } from '../messages'
 import type { OwnerKpiId, OwnerKpiWindow, OwnerScoreboard } from '@atelier-shared/contracts/atelier-owner'
 import type { OwnerMetric } from '@atelier-shared/contracts/owners'
 import { OWNER_KPI_BETTER } from './metric-labels'
@@ -46,7 +47,7 @@ export function metricKpiSeries(metrics: OwnerMetric[], now = Date.now(), days =
     const points = dates.map(date => { const value = byDate.get(date)?.value; return { date, value: typeof value === 'number' && Number.isFinite(value) ? value : null } })
     const last = metric.samples.at(-1)
     return { id: metric.id, label: metric.label, direction: metric.direction, target: metric.target, points, latest: latestOf(points),
-      ...(last && last.value === null ? { error: last.error ?? '量測失敗' } : {}) }
+      ...(last && last.value === null ? { error: last.error ?? uiText('量測失敗') } : {}) }
   })
 }
 
@@ -59,24 +60,24 @@ export function scoreboardKpiSeries(board: OwnerScoreboard): KpiSeries[] {
   const series = (id: OwnerKpiId, unit: string, value: (w: OwnerKpiWindow) => number | null, breakdown: string[]): KpiSeries => {
     const points = days.map(day => ({ date: day.date, value: finite(value(day)) }))
     return { id, label: ownerKpiLabels[id], direction: OWNER_KPI_BETTER[id] === 'lower' ? 'down' : 'up', target: null, unit, weekBands: true,
-      weeks: [{ label: '本週', value: thisWeek ? finite(value(thisWeek)) : null }, { label: '上週', value: lastWeek ? finite(value(lastWeek)) : null }],
+      weeks: [{ label: uiText('本週'), value: thisWeek ? finite(value(thisWeek)) : null }, { label: uiText('上週'), value: lastWeek ? finite(value(lastWeek)) : null }],
       breakdown, points, latest: latestOf(points) }
   }
   // Lead time reads in days once any window's median reaches two days.
   const inDays = kpi.days.some(day => (day.leadTimeHours ?? 0) >= 48)
   const lead = (hours: number | null) => hours === null ? null : inDays ? hours / 24 : hours
   const r = kpi.rolling7, n = (value: number | null) => value === null ? '—' : formatKpi(value)
-  const buckets = ([['small', '1–3 點'], ['medium', '5–8 點'], ['large', '13+ 點']] as const)
+  const buckets = ([['small', uiText('1–3 點')], ['medium', uiText('5–8 點')], ['large', uiText('13+ 點')]] as const)
     .map(([key, label]) => {
       const hours = r.leadTimeBuckets[key].medianHours
-      return { label, value: hours === null ? '—' : `${n(lead(hours))} ${inDays ? '天' : '小時'}` }
+      return { label, value: hours === null ? '—' : `${n(lead(hours))} ${inDays ? uiText('天') : uiText('小時')}` }
     })
-  const projects = r.projects.slice(0, 3).map(p => `${p.projectId ? p.name : '無專案'} ${n(p.weighted)}`)
+  const projects = r.projects.slice(0, 3).map(p => `${p.projectId ? p.name : uiText('無專案')} ${n(p.weighted)}`)
   return [
-    { ...series('lead_time', inDays ? '天' : '小時', w => lead(w.leadTimeHours), []), leadTimeBuckets: buckets },
-    series('points_per_attention_hour', '點', w => w.pointsPerAttentionHour, [`${r.points} 點 · 使用者注意力 ${n(r.attentionHours)} 小時`]),
-    series('self_initiated_share', '%', w => w.selfShare === null ? null : w.selfShare * 100, [`自發 ${r.selfPoints} 點 · 共 ${r.points} 點`]),
-    series('project_progress', '點', w => w.progress, [projects.length ? projects.join(' · ') : '近 7 天沒有交付', ...(kpi.priorities.projectIds.length ? [] : ['尚未設定專案順序，各專案同權重'])])
+    { ...series('lead_time', inDays ? uiText('天') : uiText('小時'), w => lead(w.leadTimeHours), []), leadTimeBuckets: buckets },
+    series('points_per_attention_hour', uiText('點'), w => w.pointsPerAttentionHour, [msg`${r.points} 點 · 使用者注意力 ${n(r.attentionHours)} 小時`]),
+    series('self_initiated_share', '%', w => w.selfShare === null ? null : w.selfShare * 100, [msg`自發 ${r.selfPoints} 點 · 共 ${r.points} 點`]),
+    series('project_progress', uiText('點'), w => w.progress, [projects.length ? projects.join(' · ') : uiText('近 7 天沒有交付'), ...(kpi.priorities.projectIds.length ? [] : [uiText('尚未設定專案順序，各專案同權重')])])
   ]
 }
 

@@ -1,3 +1,4 @@
+import { msg, t as uiText, useLocale as useUiLocale } from '../messages'
 import { Button, Pressable } from '../../../view-ui/Controls'
 import { Drawer } from '../../../view-ui/Overlay'
 import { EmptyState, List, ListItem, PageHeader } from '../../../view-ui/Layout'
@@ -25,6 +26,7 @@ export function OwnerKpi({ client, owner, variant, onClose }: {
   variant: 'panel' | 'page'
   onClose: () => void
 }) {
+  useUiLocale()
   const atelier = owner.kind === 'atelier'
   const { profile, error: profileError } = useOwnerProfile(client, atelier ? null : owner.id)
   const board = useConfirmedRead<OwnerScoreboard>(client, atelier ? `owner-scoreboard:${KPI_DAYS}` : null,
@@ -32,19 +34,19 @@ export function OwnerKpi({ client, owner, variant, onClose }: {
   const series = atelier ? board.value && scoreboardKpiSeries(board.value) : profile && metricKpiSeries(profile.metrics)
   const error = atelier ? board.error : profileError
   const close = variant === 'panel'
-    ? <Button variant="icon" type="button" aria-label="關閉 KPI 趨勢" onClick={onClose}><X size={18}/></Button>
-    : <Button variant="icon" type="button" aria-label="返回對話" onClick={onClose}><ArrowLeft size={20}/></Button>
-  return <Drawer as="aside" className="owner-kpi" data-variant={variant} data-tint={ownerAvatarColor(owner.handle).tint} aria-label={`${owner.name} KPI 趨勢`}>
+    ? <Button variant="icon" type="button" aria-label={uiText("關閉 KPI 趨勢")} onClick={onClose}><X size={18}/></Button>
+    : <Button variant="icon" type="button" aria-label={uiText("返回對話")} onClick={onClose}><ArrowLeft size={20}/></Button>
+  return <Drawer as="aside" className="owner-kpi" data-variant={variant} data-tint={ownerAvatarColor(owner.handle).tint} aria-label={msg`${owner.name} KPI 趨勢`}>
     <PageHeader className="owner-kpi-head">
       {variant === 'page' && close}
       <OwnerAvatar owner={owner} size={40}/>
-      <div className="owner-chat-title"><h2>KPI 趨勢</h2><small>{owner.name} · 近 {KPI_DAYS} 天</small></div>
+      <div className="owner-chat-title"><h2>{uiText("KPI 趨勢")}</h2><small>{owner.name} {uiText("· 近")} {KPI_DAYS} {uiText("天")}</small></div>
       {variant === 'panel' && close}
     </PageHeader>
-    {error && series && <p className="owner-chat-stale" role="status">暫時無法更新：{error}。以下是上次讀到的內容。</p>}
+    {error && series && <p className="owner-chat-stale" role="status">{uiText("暫時無法更新：")}{error}{uiText("。以下是上次讀到的內容。")}</p>}
     <div className="owner-kpi-body" aria-busy={!series}>
-      {!series && (error ? <p role="alert" className="mobile-error">{error}</p> : <LoadingSkeleton label="KPI 趨勢"/>)}
-      {series && !series.length && <EmptyState className="empty owner-chat-empty">{owner.name} 還沒有指標。</EmptyState>}
+      {!series && (error ? <p role="alert" className="mobile-error">{error}</p> : <LoadingSkeleton label={uiText("KPI 趨勢")}/>)}
+      {series && !series.length && <EmptyState className="empty owner-chat-empty">{owner.name} {uiText("還沒有指標。")}</EmptyState>}
       {series && series.length > 0 && <List className="owner-kpi-list" aria-label="KPI">{series.map((item, index) => <KpiCard key={item.id} series={item} initiallyOpen={index === 0}/>)}</List>}
       {atelier && board.value?.kpi && <AtelierNotes board={board.value}/>}
     </div>
@@ -52,6 +54,7 @@ export function OwnerKpi({ client, owner, variant, onClose }: {
 }
 
 function KpiCard({ series, initiallyOpen }: { series: KpiSeries; initiallyOpen: boolean }) {
+  useUiLocale()
   const [open, setOpen] = useState(initiallyOpen)
   const known = series.points.filter(point => point.value !== null).length
   const { latest } = series
@@ -62,15 +65,15 @@ function KpiCard({ series, initiallyOpen }: { series: KpiSeries; initiallyOpen: 
     <h3><Pressable className="owner-kpi-summary" aria-expanded={open} onClick={() => setOpen(value => !value)}>
       <Chevron size={14} aria-hidden="true"/>
       <span>{series.label}</span>
-      {latest ? <strong>{formatKpi(latest.value)}{series.unit && <small>{series.unit}</small>}{latest.date !== today && <small>{shortDate(latest.date)}</small>}</strong> : <strong data-state="empty">尚無資料</strong>}
+      {latest ? <strong>{formatKpi(latest.value)}{series.unit && <small>{series.unit}</small>}{latest.date !== today && <small>{shortDate(latest.date)}</small>}</strong> : <strong data-state="empty">{uiText("尚無資料")}</strong>}
     </Pressable></h3>
     <div className="owner-kpi-meta">
-      <span><Direction size={13} aria-hidden="true"/>{series.direction === 'up' ? '越高越好' : '越低越好'}</span>
-      {series.weeks && <span>近 7 天滾動</span>}
-      {series.target !== null && <span>目標 {formatKpi(series.target)}</span>}
-      {!series.weeks && <span>{known ? `${KPI_DAYS} 天內 ${known} 天有資料` : `${KPI_DAYS} 天內沒有資料`}</span>}
+      <span><Direction size={13} aria-hidden="true"/>{series.direction === 'up' ? uiText('越高越好') : uiText('越低越好')}</span>
+      {series.weeks && <span>{uiText("近 7 天滾動")}</span>}
+      {series.target !== null && <span>{uiText("目標")} {formatKpi(series.target)}</span>}
+      {!series.weeks && <span>{known ? msg`${KPI_DAYS} 天內 ${known} 天有資料` : msg`${KPI_DAYS} 天內沒有資料`}</span>}
     </div>
-    {series.error && <p className="owner-kpi-note" data-state="failed" role="alert">最近一次量測失敗：{series.error}</p>}
+    {series.error && <p className="owner-kpi-note" data-state="failed" role="alert">{uiText("最近一次量測失敗：")}{series.error}</p>}
     {open && <>
       {known > 0 && <KpiChart series={series}/>}
       {series.weeks && <dl className="owner-kpi-weeks">{series.weeks.map(week =>
@@ -86,10 +89,11 @@ function KpiCard({ series, initiallyOpen }: { series: KpiSeries; initiallyOpen: 
 
 /** Below the Atelier Owner's KPI: work still being scored or failing to be. */
 function AtelierNotes({ board }: { board: OwnerScoreboard }) {
+  useUiLocale()
   const pending = board.kpi!.coverage.pending + board.kpi!.coverage.waiting, failed = board.kpi!.coverage.failed
   return <>
-    {pending > 0 && <p className="owner-kpi-note" role="status">{pending} 件完成的工作還在評點，數字之後會更新。</p>}
-    {failed > 0 && <p className="owner-kpi-note" data-state="failed" role="status">{failed} 件完成的工作評點失敗，每天重試一次；在那之前不計點數。</p>}
+    {pending > 0 && <p className="owner-kpi-note" role="status">{pending} {uiText("件完成的工作還在評點，數字之後會更新。")}</p>}
+    {failed > 0 && <p className="owner-kpi-note" data-state="failed" role="status">{failed} {uiText("件完成的工作評點失敗，每天重試一次；在那之前不計點數。")}</p>}
   </>
 }
 

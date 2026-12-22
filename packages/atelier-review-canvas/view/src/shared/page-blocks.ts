@@ -1,3 +1,4 @@
+import { msg, t as uiText } from '../../../messages'
 /**
  * Vendored from the core's src/shared/page-blocks.ts (docs/page-blocks.md): the `blocks` task page kind,
  * a layout of sections (or columns × rows) holding typed blocks. Types, the drawing reader and the text fields the
@@ -149,15 +150,15 @@ const quoted = (value: string) => `「${clip(value, 60)}」`
 /** A draw.io diagram's changes as short phrases (the core's `describeDrawioDiff`). */
 export function describeDrawioDiff(diff: DrawioDiff, limit = 24): string[] {
   const parts = [
-    ...diff.pagesAdded.map(name => `新增分頁${quoted(name)}`),
-    ...diff.pagesRenamed.map(change => `分頁${quoted(change.from)}改名為${quoted(change.to)}`),
-    ...diff.pagesRemoved.map(name => `刪除分頁${quoted(name)}`),
-    ...diff.added.map(name => `新增${quoted(name)}`),
-    ...diff.renamed.map(change => `${quoted(change.from)}改成${quoted(change.to)}`),
-    ...diff.removed.map(name => `刪除${quoted(name)}`)
+    ...diff.pagesAdded.map(name => msg`新增分頁${quoted(name)}`),
+    ...diff.pagesRenamed.map(change => msg`分頁${quoted(change.from)}改名為${quoted(change.to)}`),
+    ...diff.pagesRemoved.map(name => msg`刪除分頁${quoted(name)}`),
+    ...diff.added.map(name => msg`新增${quoted(name)}`),
+    ...diff.renamed.map(change => msg`${quoted(change.from)}改成${quoted(change.to)}`),
+    ...diff.removed.map(name => msg`刪除${quoted(name)}`)
   ]
-  const listed = parts.length > limit ? [...parts.slice(0, limit), `另有 ${parts.length - limit} 處`] : parts
-  return diff.changed ? [...listed, `移動或調整了 ${diff.changed} 個圖形`] : listed
+  const listed = parts.length > limit ? [...parts.slice(0, limit), msg`另有 ${parts.length - limit} 處`] : parts
+  return diff.changed ? [...listed, msg`移動或調整了 ${diff.changed} 個圖形`] : listed
 }
 
 export type BlockType = BlockBody['type']
@@ -281,11 +282,11 @@ export function textFieldAt(doc: BlocksDoc, path: string): TextField | null {
  * when the field is not on the page. The caller validates the whole page afterwards.
  */
 export function setTextField(doc: BlocksDoc, path: string, value: string): BlocksDoc {
-  if (typeof value !== 'string') throw new ValidationError('文字不正確。')
+  if (typeof value !== 'string') throw new ValidationError(uiText('文字不正確。'))
   const copy = JSON.parse(JSON.stringify(doc)) as BlocksDoc
   const place = locate(copy, path)
-  if (place.found === 'not_editable') throw new ValidationError('這一欄不能在頁面上改。')
-  if (place.found === 'missing') throw new ValidationError('這一欄不在頁面上。', 'page_field_missing')
+  if (place.found === 'not_editable') throw new ValidationError(uiText('這一欄不能在頁面上改。'))
+  if (place.found === 'missing') throw new ValidationError(uiText('這一欄不在頁面上。'), 'page_field_missing')
   ;(place.owner as Record<string | number, unknown>)[place.key] = value
   return copy
 }
@@ -325,15 +326,15 @@ export function listTextFields(doc: BlocksDoc): TextFieldEntry[] {
 }
 
 const BLOCK_NAMES: Record<BlockType, string> = {
-  heading: '標題', text: '文字', callout: '提示', facts: '重點', quote: '引言', list: '條列', code: '程式碼', metrics: '指標', delta: '前後比較',
-  bars: '長條圖', share: '佔比', line: '折線圖', table: '表格', gallery: '圖片', compare: '前後對照', annotated: '標註圖', links: '連結', stepper: '步驟',
-  timeline: '時間軸', checklist: '勾選清單', kanban: '看板', options: '選項比較', ask: '問題', questions: '待答問題', diagram: '流程圖', drawio: 'draw.io 圖'
+  get heading() { return uiText('標題') }, get text() { return uiText('文字') }, get callout() { return uiText('提示') }, get facts() { return uiText('重點') }, get quote() { return uiText('引言') }, get list() { return uiText('條列') }, get code() { return uiText('程式碼') }, get metrics() { return uiText('指標') }, get delta() { return uiText('前後比較') },
+  get bars() { return uiText('長條圖') }, get share() { return uiText('佔比') }, get line() { return uiText('折線圖') }, get table() { return uiText('表格') }, get gallery() { return uiText('圖片') }, get compare() { return uiText('前後對照') }, get annotated() { return uiText('標註圖') }, get links() { return uiText('連結') }, get stepper() { return uiText('步驟') },
+  get timeline() { return uiText('時間軸') }, get checklist() { return uiText('勾選清單') }, get kanban() { return uiText('看板') }, get options() { return uiText('選項比較') }, get ask() { return uiText('問題') }, get questions() { return uiText('待答問題') }, get diagram() { return uiText('流程圖') }, get drawio() { return uiText('draw.io 圖') }
 }
 const FIELD_NAMES: Record<string, string> = {
-  text: '', markdown: '', title: '標題', lead: '導言', label: '名稱', value: '內容', source: '出處', group: '分組', when: '時間', meta: '說明',
-  note: '註記', change: '變化', name: '名稱', before: '之前', after: '之後'
+  text: '', markdown: '', get title() { return uiText('標題') }, get lead() { return uiText('導言') }, get label() { return uiText('名稱') }, get value() { return uiText('內容') }, get source() { return uiText('出處') }, get group() { return uiText('分組') }, get when() { return uiText('時間') }, get meta() { return uiText('說明') },
+  get note() { return uiText('註記') }, get change() { return uiText('變化') }, get name() { return uiText('名稱') }, get before() { return uiText('之前') }, get after() { return uiText('之後') }
 }
-const UNITS: Record<string, string> = { items: '項', rows: '列', columns: '欄', steps: '步', cards: '張卡', series: '條線', x: '個橫軸標籤' }
+const UNITS: Record<string, string> = { get items() { return uiText('項') }, get rows() { return uiText('列') }, get columns() { return uiText('欄') }, get steps() { return uiText('步') }, get cards() { return uiText('張卡') }, get series() { return uiText('條線') }, get x() { return uiText('個橫軸標籤') } }
 const named = (value: string | undefined, max = 30) => value?.trim() ? `「${clip(value, max)}」` : ''
 
 /**
@@ -341,30 +342,30 @@ const named = (value: string | undefined, max = 30) => value?.trim() ? `「${cli
  * `「證據：產品耦合」表格第 3 列「Kind」`. A page-level comment (null) is `整頁`; an unknown path is itself.
  */
 export function pathWhere(doc: BlocksDoc, path: string | null): string {
-  if (path === null) return '整頁'
+  if (path === null) return uiText('整頁')
   const place = placeOf(doc, path)
   if (!place || place === 'missing') return path
   let head: string
   if (doc.layout === 'columns') {
-    if (place.column !== undefined) return `${named(doc.columns[place.column].title) || `第 ${place.column + 1} `}欄標題`
+    if (place.column !== undefined) return msg`${named(doc.columns[place.column].title) || msg`第 ${place.column + 1} `}欄標題`
     const row = doc.rows[place.row!]
-    if (!place.block) return `${named(row.label) || `第 ${place.row! + 1} `}列標題`
+    if (!place.block) return msg`${named(row.label) || msg`第 ${place.row! + 1} `}列標題`
     const column = doc.columns.findIndex(entry => entry.id === place.columnId)
-    head = `${named(doc.columns[column]?.title) || `第 ${column + 1} `}欄、${named(row.label) || `第 ${place.row! + 1} `}列的`
+    head = msg`${named(doc.columns[column]?.title) || msg`第 ${column + 1} `}欄、${named(row.label) || msg`第 ${place.row! + 1} `}列的`
   } else {
     const section = doc.sections[place.section!]
-    const name = named(section.title) || `第 ${place.section! + 1} 段`
-    if (!place.block) return `${name}${section.title?.trim() ? '段' : ''}標題`
+    const name = named(section.title) || msg`第 ${place.section! + 1} 段`
+    if (!place.block) return msg`${name}${section.title?.trim() ? uiText('段') : ''}標題`
     head = name
   }
   const entry = place.block, type = entry.type as BlockType
-  let where = `${head}${Object.hasOwn(BLOCK_NAMES, type) ? BLOCK_NAMES[type] : '區塊'}`
+  let where = `${head}${Object.hasOwn(BLOCK_NAMES, type) ? BLOCK_NAMES[type] : uiText('區塊')}`
   const segments = place.field
   for (let i = 0; i < segments.length; i++) {
     const key = segments[i], next = segments[i + 1]
     if (next !== undefined && INDEX.test(next)) {
       const n = Number(next) + 1
-      where += key === 'pros' ? `優點第 ${n} 條` : key === 'cons' ? `缺點第 ${n} 條` : `第 ${n} ${UNITS[key] ?? '項'}`
+      where += key === 'pros' ? msg`優點第 ${n} 條` : key === 'cons' ? msg`缺點第 ${n} 條` : msg`第 ${n} ${UNITS[key] ?? uiText('項')}`
       i++
     } else if (key === 'cells' && type === 'table' && next !== undefined) {
       const column = (entry as Extract<Block, { type: 'table' }>).columns.find(candidate => candidate.key === next)
@@ -392,5 +393,5 @@ export function diffTextFields(before: BlocksDoc, after: BlocksDoc): TextChange[
 /** The changes as `<where>：「before」→「after」`, at most `limit`, then how many more. */
 export function describeTextChanges(changes: TextChange[], limit = 12): string[] {
   const parts = changes.slice(0, limit).map(change => `${change.where}：「${clip(change.before, 60)}」→「${clip(change.after, 60)}」`)
-  return changes.length > limit ? [...parts, `另外 ${changes.length - limit} 處`] : parts
+  return changes.length > limit ? [...parts, msg`另外 ${changes.length - limit} 處`] : parts
 }

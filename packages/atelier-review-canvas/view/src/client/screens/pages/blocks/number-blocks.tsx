@@ -1,10 +1,11 @@
+import { getLocale, msg, t as uiText, useLocale as useUiLocale } from '../../../../../../messages'
 import { List, ListItem } from '../../../../../../../../view-ui/Layout'
 import { ArrowRight, TrendingDown, TrendingUp } from 'lucide-react'
 import type { BlockOf } from '../../../../shared/page-blocks'
 import { HIDDEN } from './blocks-env'
 import { Field } from './fields'
 
-const formatValue = (value: string | number) => typeof value === 'number' ? value.toLocaleString('zh-TW', { maximumFractionDigits: 2 }) : value
+const formatValue = (value: string | number) => typeof value === 'number' ? value.toLocaleString(getLocale(), { maximumFractionDigits: 2 }) : value
 const numeric = (value: string | number) => typeof value === 'number' ? value : Number(String(value).replace(/[,%\s]/g, ''))
 
 export function MetricsBlock({ block }: { block: BlockOf<'metrics'> }) {
@@ -17,19 +18,20 @@ export function MetricsBlock({ block }: { block: BlockOf<'metrics'> }) {
 
 /** Before → after. Direction is an arrow; better or worse is the pill's colour and its word, never colour alone. */
 export function DeltaBlock({ block }: { block: BlockOf<'delta'> }) {
+  useUiLocale()
   const before = numeric(block.before.value), after = numeric(block.after.value)
   const comparable = Number.isFinite(before) && Number.isFinite(after)
   const direction = comparable && after !== before ? (after > before ? 'up' : 'down') : null
   const change = block.change ?? (comparable && before !== 0 ? `${after > before ? '+' : ''}${Math.round(((after - before) / Math.abs(before)) * 100)}%` : '')
   const Trend = direction === 'up' ? TrendingUp : TrendingDown
-  const verdict = block.good === undefined ? null : block.good ? '較好' : '較差'
+  const verdict = block.good === undefined ? null : block.good ? uiText('較好') : uiText('較差')
   return <div className="bk-delta" aria-label={block.label}>
     <div className="bk-delta-side"><Field at="before.label" mode="line" value={block.before.label}/><b data-was="true">{formatValue(block.before.value)}</b></div>
     <ArrowRight className="bk-delta-arrow" size={28} aria-hidden="true"/>
     <div className="bk-delta-side"><Field at="after.label" mode="line" value={block.after.label}/><b>{formatValue(block.after.value)}</b></div>
     <span className="bk-delta-change" data-good={block.good === undefined ? undefined : String(block.good)}>
       {direction && <Trend size={16} aria-hidden="true"/>}
-      {direction && <span className={HIDDEN}>{direction === 'up' ? '上升' : '下降'}</span>}
+      {direction && <span className={HIDDEN}>{direction === 'up' ? uiText('上升') : uiText('下降')}</span>}
       <span><Field at="label" mode="line" value={block.label}/>{change && ' '}{change && (block.change ? <Field at="change" mode="line" value={block.change}/> : change)}</span>
       {verdict && <small>{verdict}</small>}
     </span>
@@ -77,6 +79,7 @@ function niceTicks(min: number, max: number, count = 4) {
 
 const W = 640, H = 200
 export function LineBlock({ block }: { block: BlockOf<'line'> }) {
+  useUiLocale()
   const series = block.series.slice(0, 4), points = Math.min(120, block.x.length, Math.max(0, ...series.map(entry => entry.values.length)))
   const values = series.flatMap(entry => entry.values.slice(0, points)).filter(Number.isFinite)
   const { low, high, ticks } = niceTicks(Math.min(0, ...values), Math.max(...values, 0))
@@ -88,7 +91,7 @@ export function LineBlock({ block }: { block: BlockOf<'line'> }) {
     {series.length > 1 && <List className="bk-legend">{series.map((entry, index) => <ListItem key={index} data-series={index + 1}><Field at={`series.${index}.name`} mode="line" value={entry.name}/></ListItem>)}</List>}
     <div className="bk-line-plot">
       <div className="bk-line-y" aria-hidden="true">{[...ticks].reverse().map(tick => <span key={tick}>{formatValue(tick)}</span>)}</div>
-      <svg role="img" aria-label={`${block.title ?? '折線圖'}：${series.map(entry => entry.name).join('、')}，${labels[0] ?? ''} 到 ${labels[labels.length - 1] ?? ''}`} viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none">
+      <svg role="img" aria-label={msg`${block.title ?? uiText('折線圖')}：${series.map(entry => entry.name).join('、')}，${labels[0] ?? ''} 到 ${labels[labels.length - 1] ?? ''}`} viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none">
         {ticks.map(tick => <line key={tick} className="bk-grid" x1="0" x2={W} y1={yAt(tick)} y2={yAt(tick)} vectorEffect="non-scaling-stroke"/>)}
         {series.map((entry, index) => <polyline key={index} className="bk-series" data-series={index + 1} vectorEffect="non-scaling-stroke"
           points={entry.values.slice(0, points).map((value, at) => Number.isFinite(value) ? `${xAt(at)},${yAt(value)}` : '').filter(Boolean).join(' ')}/>)}

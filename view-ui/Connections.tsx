@@ -1,3 +1,4 @@
+import { getLocale, t as uiText, useLocale as useUiLocale } from './messages'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { Button, Pressable } from './Controls'
@@ -22,7 +23,7 @@ export type ConnectionRow = {
 /** Short local date and time, the same on every connection page. */
 export const syncTime = (value: number | null | undefined) =>
   value
-    ? new Date(value).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })
+    ? new Date(value).toLocaleString(getLocale(), { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })
     : ''
 
 type Nav = { selected: string | null; expect: string[] | null; seen: string[]; returnTo: string | null }
@@ -78,6 +79,7 @@ export function ConnectionList({ title, rows, onOpen, add, focus, children }: {
   /** Page-level alerts, above the list. */
   children?: ReactNode
 }) {
+  useUiLocale()
   const list = useRef<HTMLUListElement>(null)
   useEffect(() => {
     if (!focus) return
@@ -98,7 +100,7 @@ export function ConnectionList({ title, rows, onOpen, add, focus, children }: {
                 <span data-part="connection-row-text">
                   <strong>{row.name}</strong>
                   {(row.project || row.synced) && (
-                    <small>{[row.project, row.synced ? '上次同步 ' + syncTime(row.synced) : ''].filter(Boolean).join(' · ')}</small>
+                    <small>{[row.project, row.synced ? uiText('上次同步 ') + syncTime(row.synced) : ''].filter(Boolean).join(' · ')}</small>
                   )}
                   {row.error && <small data-tone="error">{row.error}</small>}
                 </span>
@@ -127,12 +129,13 @@ export function ConnectionDetail({ title, name, state, attention, alerts, remove
   onBack: () => void
   children?: ReactNode
 }) {
+  useUiLocale()
   const backButton = useRef<HTMLButtonElement>(null)
   useEffect(() => backButton.current?.focus(), [])
   return (
     <main data-part="connection-detail">
       <PageHeader>
-        <Pressable ref={backButton} data-part="connection-back" aria-label={'返回' + title} onClick={onBack}>
+        <Pressable ref={backButton} data-part="connection-back" aria-label={uiText('返回') + title} onClick={onBack}>
           <ChevronLeft aria-hidden="true" size={18} />
           {title}
         </Pressable>
@@ -150,6 +153,7 @@ export function ConnectionDetail({ title, name, state, attention, alerts, remove
 
 /** 移除連線 asks twice; the note says what goes and that it cannot be undone. */
 export function RemoveConnection({ note, disabled, onRemove }: { note: ReactNode; disabled?: boolean; onRemove: () => void }) {
+  useUiLocale()
   const [removing, confirm] = useState(false)
   return (
     <>
@@ -159,7 +163,7 @@ export function RemoveConnection({ note, disabled, onRemove }: { note: ReactNode
         onBlur={() => confirm(false)}
         onClick={() => (removing ? onRemove() : confirm(true))}
       >
-        {removing ? '確認移除' : '移除連線'}
+        {removing ? uiText('確認移除') : uiText('移除連線')}
       </Button>
       {removing && <small role="status">{note}</small>}
     </>

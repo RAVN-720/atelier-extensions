@@ -1,3 +1,4 @@
+import { msg, t as uiText, useLocale as useUiLocale } from '../../../../../messages'
 import { Check, Images, Minus, X } from 'lucide-react'
 import { useEffect, useRef, useState, useSyncExternalStore, type RefObject } from 'react'
 import type { CanvasImage, CanvasPage } from '../../../shared/contracts/canvas'
@@ -9,7 +10,7 @@ import type { WorkspaceClient } from '../../transport'
 import '../test-report.css'
 import './canvas.css'
 
-export const RESULT_LABEL = { pass: '通過', fail: '失敗', not_run: '沒測' } as const
+export const RESULT_LABEL = { get pass() { return uiText('通過') }, get fail() { return uiText('失敗') }, get not_run() { return uiText('沒測') } } as const
 export function ResultMark({ result }: { result: 'pass' | 'fail' | 'not_run' }) {
   const Icon = result === 'pass' ? Check : result === 'fail' ? X : Minus
   return <span className="test-report-mark" data-result={result} role="img" aria-label={RESULT_LABEL[result]}><Icon size={11} strokeWidth={3.2} aria-hidden="true"/></span>
@@ -19,7 +20,7 @@ export function ResultMark({ result }: { result: 'pass' | 'fail' | 'not_run' }) 
 export const CanvasIcon = ({ size = 15 }: { size?: number }) => <Images size={size} aria-hidden="true"/>
 
 /** Count of things to change. */
-export function CountBadge({ count, label = `要改 ${count} 項` }: { count: number; label?: string }) {
+export function CountBadge({ count, label = msg`要改 ${count} 項` }: { count: number; label?: string }) {
   return count ? <em className="cv-n" role="img" aria-label={label}>{count}</em> : null
 }
 
@@ -31,6 +32,7 @@ export function PageFace({ client, canvasId, page, eager = false }: { client: Wo
   return <span className="cv-face" data-text="true" lang={textLang(text)} aria-hidden="true">{text}</span>
 }
 export function ImageFace({ client, canvasId, image, eager = false }: { client: WorkspaceClient; canvasId: string; image: CanvasImage; eager?: boolean }) {
+  useUiLocale()
   const ref = useRef<HTMLSpanElement>(null)
   const [visible, setVisible] = useState(eager || typeof IntersectionObserver === 'undefined')
   useEffect(() => {
@@ -40,7 +42,7 @@ export function ImageFace({ client, canvasId, image, eager = false }: { client: 
     return () => observer.disconnect()
   }, [visible])
   const { src, failed } = useCanvasImage(client, canvasId, image, 'preview', visible)
-  return <span ref={ref} className="cv-face" aria-hidden="true">{src ? <img src={src} alt="" draggable={false}/> : failed ? null : <LoadingSkeleton compact label="縮圖"/>}</span>
+  return <span ref={ref} className="cv-face" aria-hidden="true">{src ? <img src={src} alt="" draggable={false}/> : failed ? null : <LoadingSkeleton compact label={uiText("縮圖")}/>}</span>
 }
 
 const PHONE = '(max-width: 719px)'

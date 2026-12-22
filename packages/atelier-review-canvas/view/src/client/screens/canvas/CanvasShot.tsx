@@ -1,3 +1,4 @@
+import { msg, t as uiText, useLocale as useUiLocale } from '../../../../../messages'
 import { Pressable } from '../../../../../../../view-ui/Controls'
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react'
 import { ImageOff } from 'lucide-react'
@@ -54,6 +55,7 @@ export function CanvasShot({ client, canvasId, image, alt, marks = [], draft = n
   /** One of several in a column: a finger moving along it scrolls the column. */
   inline?: boolean
 }) {
+  useUiLocale()
   const { src, failed, retry } = useCanvasImage(client, canvasId, image, 'full')
   const boxRef = useRef<HTMLDivElement>(null), canvasRef = useRef<HTMLDivElement>(null)
   const [box, setBox] = useState<Box>({ w: 0, h: 0 })
@@ -264,11 +266,11 @@ export function CanvasShot({ client, canvasId, image, alt, marks = [], draft = n
       {marks.map(mark => {
         const pin = pinAt(mark.shape)
         return pin && <Pressable key={mark.id} type="button" className="test-report-pin" style={{ left: `${pin.x * 100}%`, top: `${pin.y * 100}%` }} data-active={mark.id === activeId || undefined}
-          aria-label={`意見 ${mark.number}`} title={`意見 ${mark.number}`} onClick={() => onPick?.(mark.id)}>{mark.number}</Pressable>
+          aria-label={msg`意見 ${mark.number}`} title={msg`意見 ${mark.number}`} onClick={() => onPick?.(mark.id)}>{mark.number}</Pressable>
       })}
       {draft && pinAt(draft.shape) && <span className="test-report-pin" style={{ left: `${pinAt(draft.shape)!.x * 100}%`, top: `${pinAt(draft.shape)!.y * 100}%` }} data-active="true" aria-hidden="true">{draft.number}</span>}
     </div>
-      : failed ? <div className="cv-shot-failed" role="alert"><ImageOff size={18} aria-hidden="true"/>無法讀取截圖<Pressable type="button" className="cv-act" onClick={retry}>重試</Pressable></div>
+      : failed ? <div className="cv-shot-failed" role="alert"><ImageOff size={18} aria-hidden="true"/>{uiText("無法讀取截圖")}<Pressable type="button" className="cv-act" onClick={retry}>{uiText("重試")}</Pressable></div>
         : <LoadingSkeleton label={alt}/>}
   </div>
 }

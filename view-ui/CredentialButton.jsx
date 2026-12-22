@@ -1,3 +1,4 @@
+import { t as uiText, useLocale as useUiLocale } from './messages'
 import { Button } from './Controls'
 
 /**
@@ -5,12 +6,13 @@ import { Button } from './Controls'
  * The view gets the item's handle and name, never its value. Closing the picker changes nothing.
  */
 export function CredentialButton({ title, disabled, onPick, onError, children, ...props }) {
+  useUiLocale()
   async function pick() {
     try {
       const item = await globalThis.atelierView.requestHost('pick-credential', { title })
       if (item) await onPick(item)
     } catch (error) {
-      onError(error?.message || '無法開啟保管庫。')
+      onError(error?.message || uiText('無法開啟保管庫。'))
     }
   }
   return (
@@ -21,4 +23,4 @@ export function CredentialButton({ title, disabled, onPick, onError, children, .
 }
 
 /** Where a vault item lives, as the vault lists it. */
-export const credentialLabel = (item) => (item ? item.name + ' · ' + (item.projectName || '全域') : '')
+export const credentialLabel = (item) => (item ? item.name + ' · ' + (item.projectName || uiText('全域')) : '')

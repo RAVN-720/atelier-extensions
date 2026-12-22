@@ -1,3 +1,4 @@
+import { msg, t as uiText, useLocale as useUiLocale } from '../../../../../messages'
 import { Pressable } from '../../../../../../../view-ui/Controls'
 import { PageHeader } from '../../../../../../../view-ui/Layout'
 import { Drawer } from '../../../../../../../view-ui/Overlay'
@@ -46,7 +47,7 @@ export function CanvasStage({ page, client, detail, threads, draft, activeId, on
       return <section key={block.id} className="test-report-column" aria-label={block.label ?? page.title} data-tone={block === main ? page.result : 'before'}>
         {(block.label || block.provenance) && <div className="test-report-column-head">{block.label && <h3>{block.label}</h3>}{block.provenance && <small lang={textLang(block.provenance)}>{block.provenance}</small>}</div>}
         {text && <p className="test-report-behavior" lang={textLang(text)}>{text}</p>}
-        {block.image && <CanvasShot key={block.image.sha256} client={client} canvasId={detail.canvas.id} image={block.image} alt={`${page.title} ${block.label ?? '畫面'}`}
+        {block.image && <CanvasShot key={block.image.sha256} client={client} canvasId={detail.canvas.id} image={block.image} alt={`${page.title} ${block.label ?? uiText('畫面')}`}
           marks={blockMarks(threads, block.id, detail)} draft={draft?.blockId === block.id ? draft : null} activeId={activeId}
           onShape={shape => onShape(block.id, shape, one?.id ?? null)} onPick={onPick} onDrawing={onDrawing}/>}
       </section>
@@ -57,6 +58,7 @@ export function CanvasStage({ page, client, detail, threads, draft, activeId, on
 
 /** The things the agent put together, in its order, as one column to read. Each can be commented on, its pictures as anywhere. */
 function CanvasSections({ page, client, detail, threads, draft, activeId, onShape, onPick, onDrawing, sectionId, show, onComment, swipe }: Props & ListProps & { page: CanvasPage; swipe?: SwipeHandlers }) {
+  useUiLocale()
   const ref = useRef<HTMLDivElement>(null)
   const reveal = (id: string | null | undefined, block: ScrollLogicalPosition) => {
     const section = id ? [...ref.current?.querySelectorAll<HTMLElement>('.cv-section') ?? []].find(entry => entry.dataset.section === id) : null
@@ -73,8 +75,8 @@ function CanvasSections({ page, client, detail, threads, draft, activeId, onShap
       <PageHeader>
         {section.result && <ResultMark result={section.result}/>}
         <h3 lang={textLang(section.title)}>{section.title}</h3>
-        {here.map(thread => <Pressable key={thread.id} type="button" className="test-report-pin-badge" data-screen={isPageAnchor(thread.anchor) || undefined} data-active={thread.id === activeId || undefined} aria-label={`意見 ${thread.number}`} title={`意見 ${thread.number}`} onClick={() => onPick(thread.id)}>{thread.number}</Pressable>)}
-        {onComment && <Pressable type="button" className="cv-x cv-section-comment" aria-label={`對「${section.title}」留言`} title="留言" onClick={() => onComment(section.id)}><MessageCirclePlus size={17} aria-hidden="true"/></Pressable>}
+        {here.map(thread => <Pressable key={thread.id} type="button" className="test-report-pin-badge" data-screen={isPageAnchor(thread.anchor) || undefined} data-active={thread.id === activeId || undefined} aria-label={msg`意見 ${thread.number}`} title={msg`意見 ${thread.number}`} onClick={() => onPick(thread.id)}>{thread.number}</Pressable>)}
+        {onComment && <Pressable type="button" className="cv-x cv-section-comment" aria-label={msg`對「${section.title}」留言`} title={uiText("留言")} onClick={() => onComment(section.id)}><MessageCirclePlus size={17} aria-hidden="true"/></Pressable>}
       </PageHeader>
       {section.reason && <p lang={textLang(section.reason)}>{section.reason}</p>}
       <div className="cv-section-blocks" data-blocks={section.blocks.filter(block => block.image).length}>{section.blocks.map(block => {
@@ -96,7 +98,7 @@ function SectionShot({ block, image, title, client, detail, threads, draft, acti
   block: CanvasBlock; image: CanvasImage; title: string; onShape?: (shape: CanvasShape) => void; swipe?: SwipeHandlers
 }) {
   return <div className="cv-section-shot" style={{ aspectRatio: `${image.width || 1} / ${image.height || 1}` }}>
-    <CanvasShot key={image.sha256} client={client} canvasId={detail.canvas.id} image={image} alt={`${title} ${block.label ?? '畫面'}`} inline swipe={swipe}
+    <CanvasShot key={image.sha256} client={client} canvasId={detail.canvas.id} image={image} alt={`${title} ${block.label ?? uiText('畫面')}`} inline swipe={swipe}
       marks={blockMarks(threads, block.id, detail)} draft={draft?.blockId === block.id ? draft : null} activeId={activeId} onShape={onShape} onPick={onPick} onDrawing={onDrawing}/>
   </div>
 }
@@ -125,6 +127,7 @@ export function CanvasPhoneStage({ pages, index, blockId, onBlock, onGo, client,
   onBlock: (id: string) => void
   onGo: (delta: number) => void
 }) {
+  useUiLocale()
   const boxRef = useRef<HTMLDivElement>(null), trackRef = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(0)
   const live = useRef({ index, width, count: pages.length, onGo })
@@ -186,9 +189,9 @@ export function CanvasPhoneStage({ pages, index, blockId, onBlock, onGo, client,
       const said = [block === main && one ? ownText(page.title, one.title) : '', ownText(thing.title, block?.text), block === main ? thing.reason : ''].filter(Boolean).join('\n')
       const text = said || (pageLines(page).length || pageImage(thing) ? '' : page.title)
       return <section key={page.id} className="cv-page" {...frame}>
-        {thing.blocks.length > 1 && <div className="cv-seg" role="group" aria-label="修改前後">{thing.blocks.map(entry =>
+        {thing.blocks.length > 1 && <div className="cv-seg" role="group" aria-label={uiText("修改前後")}>{thing.blocks.map(entry =>
           <Pressable key={entry.id} type="button" aria-pressed={entry === block} onClick={() => onBlock(entry.id)}>{entry.label ?? page.title}</Pressable>)}</div>}
-        {block?.image ? <CanvasShot key={block.image.sha256} client={client} canvasId={detail.canvas.id} image={block.image} alt={`${page.title} ${block.label ?? '畫面'}`} swipe={swipe}
+        {block?.image ? <CanvasShot key={block.image.sha256} client={client} canvasId={detail.canvas.id} image={block.image} alt={`${page.title} ${block.label ?? uiText('畫面')}`} swipe={swipe}
           marks={current ? blockMarks(threads, block.id, detail) : []} draft={current && draft?.blockId === block.id ? draft : null} activeId={activeId}
           onShape={current ? shape => onShape(block.id, shape, one?.id ?? null) : undefined} onPick={onPick} onDrawing={onDrawing}/>
           : <Swipeable className="cv-text-page" swipe={swipe}><p lang={textLang(text)}>{text}</p></Swipeable>}
@@ -225,6 +228,7 @@ function Swipeable({ className, swipe, boxRef, children }: { className: string; 
 
 /** A sheet from the bottom of the phone: its handle drags it away, following the finger. */
 export function PhoneSheet({ label, onClose, children }: { label: string; onClose: () => void; children: ReactNode }) {
+  useUiLocale()
   const ref = useRef<HTMLElement>(null)
   const apply = useRef(() => {})
   const [springs] = useState(() => new Springs({ y: { eps: 0.3 } }, () => apply.current()))
@@ -250,7 +254,7 @@ export function PhoneSheet({ label, onClose, children }: { label: string; onClos
   return <>
     <Pressable type="button" className="cv-sheet-scrim" aria-hidden="true" tabIndex={-1} onClick={() => dismiss()}/>
     <Drawer as="section" ref={ref} className="cv-psheet" aria-modal="true" aria-label={label}>
-      <Pressable type="button" className="cv-grab" aria-label="收合"
+      <Pressable type="button" className="cv-grab" aria-label={uiText("收合")}
         onClick={() => { if (!dragged.current) dismiss() }}
         onPointerDown={event => { closing.current = false; dragged.current = false; springs.stop('y'); drag.current = { y: event.clientY, y0: springs.get('y'), samples: [] }; try { event.currentTarget.setPointerCapture(event.pointerId) } catch { /* gone */ } }}
         onPointerMove={event => {

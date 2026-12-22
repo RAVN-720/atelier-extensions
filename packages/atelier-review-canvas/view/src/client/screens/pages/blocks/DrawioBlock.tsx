@@ -1,3 +1,4 @@
+import { msg, t as uiText, useLocale as useUiLocale } from '../../../../../../messages'
 import { Button, Pressable, Input } from '../../../../../../../../view-ui/Controls'
 import { List, ListItem, PageHeader } from '../../../../../../../../view-ui/Layout'
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
@@ -21,6 +22,7 @@ type Send = (message: object) => void
  * handled in the order they came, since a compressed file is expanded before it is passed on.
  */
 function DrawioFrame({ url, blockId, edits, port, sender, title, onEscape }: { url: string; blockId: string; edits: PageEdits; port: DrawioPort; sender: { current: Send | null }; title: string; onEscape?: () => void }) {
+  useUiLocale()
   const frame = useRef<HTMLIFrameElement>(null)
   const src = drawioFrameSrc(url, useTheme() === 'dark')
   const escape = useRef(onEscape)
@@ -49,7 +51,7 @@ function DrawioFrame({ url, blockId, edits, port, sender, title, onEscape }: { u
     window.addEventListener('message', onMessage)
     return () => { window.removeEventListener('message', onMessage); sender.current = null }
   }, [src, blockId, edits, port, sender])
-  return <iframe ref={frame} className="bk-drawio-frame" src={src} title={`${title}（draw.io 編輯器）`}/>
+  return <iframe ref={frame} className="bk-drawio-frame" src={src} title={msg`${title}（draw.io 編輯器）`}/>
 }
 
 /**
@@ -59,6 +61,7 @@ function DrawioFrame({ url, blockId, edits, port, sender, title, onEscape }: { u
  * canvas card the person chose to edit).
  */
 export function DrawioEditor({ edits, block, session, title, claim = false, onEscape }: { edits: PageEdits; block: DrawioBlock; session: DrawioSession; title: string; claim?: boolean; onEscape?: () => void }) {
+  useUiLocale()
   const url = useSyncExternalStore(drawioUrl.subscribe, drawioUrl.get)
   const sender = useRef<Send | null>(null)
   const port = useMemo<DrawioPort>(() => ({
@@ -71,37 +74,39 @@ export function DrawioEditor({ edits, block, session, title, claim = false, onEs
   useEffect(() => () => edits.detachDrawio(block.id, port), [edits, block.id, port])
   if (!url) return <div className="bk-drawio-still"><DrawioPreview xml={session.xml} title={title}/></div>
   if (elsewhere) return <div className="bk-drawio-away">
-    <p>這張圖正在另一處編輯</p>
-    <Button type="button" className="bk-small-btn" onClick={() => edits.attachDrawio(block.id, port, true)}>在這裡編輯</Button>
+    <p>{uiText("這張圖正在另一處編輯")}</p>
+    <Button type="button" className="bk-small-btn" onClick={() => edits.attachDrawio(block.id, port, true)}>{uiText("在這裡編輯")}</Button>
   </div>
   return <DrawioFrame url={url} blockId={block.id} edits={edits} port={port} sender={sender} title={title} onEscape={onEscape}/>
 }
 
 /** What a newer version brought into the open editor: how many shapes, and what they were on request. */
 export function DrawioUpdate({ session, onDismiss }: { session: DrawioSession; onDismiss: () => void }) {
+  useUiLocale()
   const [open, setOpen] = useState(false)
   if (!session.update) return null
   return <div className="bk-drawio-update" role="status">
-    <p><Info size={15} aria-hidden="true"/><span>agent 剛更新了 {session.update.count} 個圖形，{session.update.waiting ? '上面的問題處理好後會併入編輯器' : '已併入編輯器'}</span>
-      {session.update.lines.length > 0 && <Pressable type="button" className="bk-drawio-more" aria-expanded={open} onClick={() => setOpen(value => !value)}>{open ? '收起' : '查看'}</Pressable>}
-      <Pressable type="button" className="bk-icon-btn bk-drawio-dismiss" aria-label="關閉通知" onClick={onDismiss}><X size={15}/></Pressable></p>
+    <p><Info size={15} aria-hidden="true"/><span>{uiText("agent 剛更新了")} {session.update.count} {uiText("個圖形，")}{session.update.waiting ? uiText('上面的問題處理好後會併入編輯器') : uiText('已併入編輯器')}</span>
+      {session.update.lines.length > 0 && <Pressable type="button" className="bk-drawio-more" aria-expanded={open} onClick={() => setOpen(value => !value)}>{open ? uiText('收起') : uiText('查看')}</Pressable>}
+      <Pressable type="button" className="bk-icon-btn bk-drawio-dismiss" aria-label={uiText("關閉通知")} onClick={onDismiss}><X size={15}/></Pressable></p>
     {open && <List>{session.update.lines.map((line, index) => <ListItem key={index}>{line}</ListItem>)}</List>}
   </div>
 }
 
 /** 已儲存 · 第 N 版, 儲存中… while the latest change is on its way, or 未儲存 when it could not be saved. */
-export const savedText = (session: DrawioSession) => session.unsaved ? '未儲存' : session.saving ? '儲存中…' : `已儲存 · 第 ${session.rev} 版`
+export const savedText = (session: DrawioSession) => session.unsaved ? uiText('未儲存') : session.saving ? uiText('儲存中…') : msg`已儲存 · 第 ${session.rev} 版`
 
 /**
  * Why the latest change is not saved, wherever the diagram is edited: the change stays on this device,
  * and the person can try again or go back to the saved file.
  */
 export function DrawioStatus({ edits, blockId, session }: { edits: PageEdits; blockId: string; session: DrawioSession }) {
+  useUiLocale()
   return <>
     {session.notice && <p className="bk-dg-notice" role="status">{session.notice}</p>}
     <FailureLine failure={session.failure}/>
     {session.unsaved && session.draft && <p className="bk-drawio-discard">
-      <Button type="button" className="bk-small-btn" onClick={() => edits.discardDrawio(blockId)}>改回上次存下的</Button>
+      <Button type="button" className="bk-small-btn" onClick={() => edits.discardDrawio(blockId)}>{uiText("改回上次存下的")}</Button>
     </p>}
   </>
 }
@@ -113,12 +118,13 @@ export function DrawioStatus({ edits, blockId, session }: { edits: PageEdits; bl
  * changing. 匯入 / 匯出 .drawio read and write native files.
  */
 export function DrawioBlockView({ block }: { block: DrawioBlock }) {
+  useUiLocale()
   const { edits, rev } = useBlocksEnv()
   useSyncExternalStore(edits.subscribe, edits.getVersion)
   const session = edits.drawio(block, rev)
   const url = useSyncExternalStore(drawioUrl.subscribe, drawioUrl.get)
   const full = usePageFull()
-  const title = block.title ?? 'draw.io 圖'
+  const title = block.title ?? uiText('draw.io 圖')
   const handover = edits.handover(block.id)
   const picker = useRef<HTMLInputElement>(null)
   const [importError, setImportError] = useState('')
@@ -126,20 +132,20 @@ export function DrawioBlockView({ block }: { block: DrawioBlock }) {
     if (!file) return
     setImportError('')
     const xml = await file.text().then(expandedDrawio).catch(() => null)
-    if (xml === null || !edits.importDrawio(block.id, xml)) setImportError('這不是能讀的 .drawio 檔')
+    if (xml === null || !edits.importDrawio(block.id, xml)) setImportError(uiText('這不是能讀的 .drawio 檔'))
   }
   const actions: ReactNode = <>
     <span className="bk-drawio-saved" role="status">{savedText(session)}</span>
     {url && <>
-      <Button type="button" className="bk-small-btn" onClick={() => picker.current?.click()}><Upload size={15} aria-hidden="true"/>匯入 .drawio</Button>
-      <Button type="button" className="bk-small-btn" onClick={() => downloadDrawio(session.xml, title)}><Download size={15} aria-hidden="true"/>匯出 .drawio</Button>
-      {!full.isOpen && <Button type="button" className="bk-small-btn" onClick={event => full.open(event.currentTarget)}><Maximize2 size={15} aria-hidden="true"/>全螢幕</Button>}
+      <Button type="button" className="bk-small-btn" onClick={() => picker.current?.click()}><Upload size={15} aria-hidden="true"/>{uiText("匯入 .drawio")}</Button>
+      <Button type="button" className="bk-small-btn" onClick={() => downloadDrawio(session.xml, title)}><Download size={15} aria-hidden="true"/>{uiText("匯出 .drawio")}</Button>
+      {!full.isOpen && <Button type="button" className="bk-small-btn" onClick={event => full.open(event.currentTarget)}><Maximize2 size={15} aria-hidden="true"/>{uiText("全螢幕")}</Button>}
     </>}
     {handover > 0 ? <>
-      <span className="bk-dg-changes">你改了 {handover} 處</span>
-      <Button type="button" className="bk-primary bk-small-btn" disabled={session.sending} onClick={() => void edits.sendEdits(block.id)}>交給 agent</Button>
-    </> : session.sent && <span className="bk-dg-sent" role="status">已交給 agent</span>}
-    {full.isOpen && <Pressable type="button" className="bk-icon-btn" aria-label="關閉全螢幕" title="關閉全螢幕（Esc）" onClick={full.close}><X size={18}/></Pressable>}
+      <span className="bk-dg-changes">{uiText("你改了")} {handover} {uiText("處")}</span>
+      <Button type="button" className="bk-primary bk-small-btn" disabled={session.sending} onClick={() => void edits.sendEdits(block.id)}>{uiText("交給 agent")}</Button>
+    </> : session.sent && <span className="bk-dg-sent" role="status">{uiText("已交給 agent")}</span>}
+    {full.isOpen && <Pressable type="button" className="bk-icon-btn" aria-label={uiText("關閉全螢幕")} title={uiText("關閉全螢幕（Esc）")} onClick={full.close}><X size={18}/></Pressable>}
   </>
   // Full screen restyles this section in place: moving the frame elsewhere would reload the editor.
   return <section className="bk-diagram bk-drawio" data-editable={!!url || undefined} data-full={full.isOpen || undefined} aria-label={title}>
@@ -149,7 +155,7 @@ export function DrawioBlockView({ block }: { block: DrawioBlock }) {
       {actions}
       <Input ref={picker} type="file" accept=".drawio,.xml,application/xml,text/xml" hidden onChange={event => { void choose(event.target.files?.[0]); event.target.value = '' }}/>
     </PageHeader>
-    {!url && <p className="bk-dg-hint">這裡只能看；在電腦上的 Atelier 可以編輯這張圖。</p>}
+    {!url && <p className="bk-dg-hint">{uiText("這裡只能看；在電腦上的 Atelier 可以編輯這張圖。")}</p>}
     <DrawioUpdate session={session} onDismiss={() => edits.dismissDrawioUpdate(block.id)}/>
     {importError && <p className="bk-dg-notice" role="alert">{importError}</p>}
     <DrawioStatus edits={edits} blockId={block.id} session={session}/>
