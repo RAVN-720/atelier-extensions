@@ -2,8 +2,9 @@
 
 const { createHash, randomBytes } = require('node:crypto')
 
-// Host storage keeps the existing calendar settings and encrypted OAuth grant.
-const files = Object.freeze({ client: 'client.json', pending: 'pending.json', token: 'token.enc.json', state: 'state.json' })
+// Host storage keeps the existing calendar settings and encrypted OAuth grant. `account.json` names the account connected
+// through Atelier's OAuth broker (API 1.34): a vault handle and an email, no token.
+const files = Object.freeze({ client: 'client.json', pending: 'pending.json', token: 'token.enc.json', state: 'state.json', account: 'account.json' })
 
 const GOOGLE_CALENDAR_LIST_SCOPE = 'https://www.googleapis.com/auth/calendar.calendarlist.readonly'
 const GOOGLE_CALENDAR_SCOPES = [
@@ -33,6 +34,18 @@ const RECONNECT = '重新授權 Google 日曆'
 const START_AUTH = '請重新打開授權頁'
 const GOOGLE_INVALID_GRANT_MESSAGE = `Google 日曆授權已失效或被撤銷（測試中的應用程式每 7 天要重新授權一次），請${RECONNECT}。`
 const GOOGLE_NEEDS_LIST_SCOPE_MESSAGE = '要重新授權一次，才能列出你的日曆。'
+// Accounts connected through Atelier reconnect from the package's settings page, not with the paste flow.
+const RECONNECT_ACCOUNT = '請到 設定 → Google 日曆 重新連接'
+/** What a broker refusal (`ValidationError.code`) means here; `reauth` marks the ones 重新連接 fixes. */
+const BROKER_ERRORS = {
+  oauth_reauth: [`Google 日曆授權已失效，${RECONNECT_ACCOUNT}。`, true],
+  oauth_scope_missing: [`Google 帳號缺少日曆權限，${RECONNECT_ACCOUNT}同一個帳號。`, true],
+  oauth_not_connected: [`Google 帳號的連線已移除，${RECONNECT_ACCOUNT}。`, true],
+  credential_not_granted: [`Google 帳號的連線已移除，${RECONNECT_ACCOUNT}。`, true],
+  credential_not_found: [`Google 帳號的連線已移除，${RECONNECT_ACCOUNT}。`, true],
+  oauth_app_missing: ['管理員移除了 Atelier 的 Google 設定，請管理員到 設定 → 憑證 → 連線應用程式 重新設定。', false],
+  oauth_offline: ['Google 授權伺服器連線失敗或逾時，請稍後重試。', false]
+}
 
 /** Every error this module throws; `status` is the HTTP status when one exists. */
 class GoogleCalendarError extends Error {
@@ -45,7 +58,8 @@ class GoogleCalendarError extends Error {
   }
 }
 
-function createProvider(storage, time) {
+/** `workspace` gives the broker (`oauth`) and the vault handles (`credentials`); without it only the paste flow works. */
+function createProvider(storage, time, workspace = null) {
   const { vault } = storage
   const { addDays, instantAt, isTimeboxDate, localDate, minuteOfDay } = time
 
@@ -56,12 +70,15 @@ function createProvider(storage, time) {
   let generation = 0
   let disposed = false
   let lastError = null
+  // A broker refusal only 重新連接 fixes, seen on the last token request; cleared by the next good one.
+  let accountRefused = null
   // The last confirmed calendar list (shown again when a later listing fails), and per-calendar read failures.
   let listed = null
   const readErrors = new Map()
 
   function resetSession() {
     generation += 1
+    accountRefused = null
     session = null
     loading = null
     listed = null
@@ -133,7 +150,42 @@ function createProvider(storage, time) {
     }))
   }
 
+  /** The account connected through Atelier, or null. */
+  function readAccount() {
+    if (!storage.exists(files.account)) return null
+    try {
+      const value = JSON.parse(storage.read(files.account))
+      if (isRecord(value) && value.version === 1 && nonEmpty(value.credential) && nonEmpty(value.account) && nonEmpty(value.calendarId)) return value
+    } catch { /* an unreadable file is no connection */ }
+    return null
+  }
+
+  /** The broker's view of a connection, or null once Atelier no longer has it. */
+  function brokerConnection(credential) {
+    try { return workspace?.oauth?.connection(credential) ?? null } catch { return null }
+  }
+
+  function brokerError(error) {
+    const [message, reauth] = BROKER_ERRORS[error?.code] ?? ['Google 授權更新失敗，請稍後重試。', false]
+    return new GoogleCalendarError(message, null, reauth)
+  }
+
+  /** Hands an account back to Atelier, which revokes it at Google once no package holds it. */
+  function releaseAccount(credential) {
+    try { workspace?.credentials?.release(credential) } catch { /* already released */ }
+  }
+
+  /** Why an account connection needs 重新連接, or null while it works; `seen` adds the last token refusal. */
+  function accountProblem(linked, seen = true) {
+    const connection = brokerConnection(linked.credential)
+    if (!connection) return BROKER_ERRORS.oauth_not_connected[0]
+    if (connection.status === 'reauth') return BROKER_ERRORS.oauth_reauth[0]
+    if (connection.missingScopes?.length) return BROKER_ERRORS.oauth_scope_missing[0]
+    return seen ? accountRefused : null
+  }
+
   function googleCalendarStatus() {
+    if (readAccount()) return { clientConfigured: true, connected: true, calendarName: GOOGLE_CALENDAR_NAME, calendarId: readState().calendarId, lastError }
     let clientConfigured = false
     try { readClient(); clientConfigured = true } catch { /* reported as not configured */ }
     const connected = storage.exists(files.token)
@@ -330,15 +382,24 @@ function createProvider(storage, time) {
     storage.write(files.token, encrypted)
     writeState({ calendarId, connectedAt: token.connectedAt })
     storage.remove(files.pending)
+    // The latest connection wins: an account connected through Atelier goes back to it.
+    const linked = readAccount()
+    if (linked) { storage.remove(files.account); releaseAccount(linked.credential) }
     resetSession()
     session = { token, access, refreshing: null }
     lastError = null
     return googleCalendarStatus()
   }
 
-  /** Forgets the stored authorization. The Google calendar stays; a reconnect reuses it via state.json. */
+  /**
+   * Forgets the stored authorization; an account connected through Atelier goes back to it. The Google calendar
+   * stays; a reconnect reuses it via state.json when the grant can still reach it.
+   */
   function disconnectGoogleCalendar() {
     requireActive()
+    const linked = readAccount()
+    storage.remove(files.account)
+    if (linked) releaseAccount(linked.credential)
     storage.remove(files.token)
     storage.remove(files.pending)
     if (readState().calendarId) writeState({ connectedAt: null })
@@ -358,6 +419,13 @@ function createProvider(storage, time) {
     if (loading?.generation === generation) return loading.promise
     const started = generation
     const promise = (async () => {
+      const linked = readAccount()
+      if (linked) {
+        // Atelier keeps the grant; the session holds the handle and the managed calendar only.
+        const loaded = { broker: linked.credential, token: { calendarId: linked.calendarId, scopes: [...GOOGLE_CALENDAR_SCOPES] }, access: null, refreshing: null }
+        session = loaded
+        return loaded
+      }
       let encrypted
       try { encrypted = storage.read(files.token) } catch { throw new GoogleCalendarError('尚未連線 Google 日曆；請先授權。', null, true) }
       let token
@@ -372,7 +440,23 @@ function createProvider(storage, time) {
     try { return await promise } finally { if (loading?.promise === promise) loading = null }
   }
 
-  async function refreshAccess(s) {
+  async function refreshAccess(s, fresh) {
+    if (s.broker) {
+      const started = generation
+      let token
+      try {
+        token = await workspace.oauth.accessToken(s.broker, fresh ? { fresh: true } : undefined)
+      } catch (error) {
+        s.access = null
+        const failure = brokerError(error)
+        if (failure.reauth && started === generation) accountRefused = failure.message
+        throw failure
+      }
+      if (started !== generation) throw new GoogleCalendarError('Google 日曆授權已變更，請重試。')
+      accountRefused = null
+      s.access = { value: token.token, expiresAt: token.expiresAt }
+      return token.token
+    }
     const client = readClient()
     if (client.clientId !== s.token.clientId) throw new GoogleCalendarError(`Google OAuth 用戶端已更換；請${RECONNECT}。`, null, true)
     const started = generation
@@ -391,7 +475,7 @@ function createProvider(storage, time) {
   /** A cached access token, refreshed ~60 s before expiry; `stale` forces a refresh unless another call already replaced it. */
   function accessToken(s, stale) {
     if (s.access && s.access.value !== stale && Date.now() < s.access.expiresAt - REFRESH_MARGIN_MS) return Promise.resolve(s.access.value)
-    s.refreshing ??= refreshAccess(s).finally(() => { s.refreshing = null })
+    s.refreshing ??= refreshAccess(s, stale !== undefined).finally(() => { s.refreshing = null })
     return s.refreshing
   }
 
@@ -547,6 +631,10 @@ function createProvider(storage, time) {
     const status = googleCalendarStatus()
     if (!status.clientConfigured) return { sources: { state: 'not_configured', error: null, calendars: [] }, fresh: null }
     if (!status.connected) return { sources: { state: 'disconnected', error: null, calendars: [] }, fresh: null }
+    const linked = readAccount()
+    // A refusal seen earlier is checked again by the listing below.
+    const problem = linked && accountProblem(linked, false)
+    if (problem) return { sources: needsReauth(problem), fresh: null }
     let s
     try { s = await currentSession() } catch (error) { return { sources: needsReauth(safeMessage(error)), fresh: null } }
     if (!s.token.scopes.includes(GOOGLE_CALENDAR_LIST_SCOPE)) return { sources: needsReauth(GOOGLE_NEEDS_LIST_SCOPE_MESSAGE), fresh: null }
@@ -664,6 +752,65 @@ function createProvider(storage, time) {
     }
   }
 
+  /**
+   * Keeps the account the person connected through Atelier (connect-account) and makes sure Atelier's calendar exists
+   * for it. One account at a time: connecting it again refreshes the connection; another account needs 移除連線 first.
+   * A grant from the paste flow is superseded and forgotten.
+   */
+  async function linkAccount(input) {
+    requireActive()
+    const credential = input?.credential
+    if (!nonEmpty(credential)) throw new GoogleCalendarError('請重新連接 Google 帳號。')
+    const connection = brokerConnection(credential)
+    const previous = readAccount()
+    const keep = previous?.credential === credential
+    if (!connection || connection.provider !== 'google' || !nonEmpty(connection.account)) {
+      if (!keep) releaseAccount(credential)
+      throw new GoogleCalendarError(BROKER_ERRORS.oauth_not_connected[0])
+    }
+    const account = connection.account.toLowerCase()
+    if (previous && !keep && previous.account !== account) {
+      releaseAccount(credential)
+      throw new GoogleCalendarError(`已連接 ${previous.account}。要換帳號，請先移除連線。`)
+    }
+    const started = generation
+    let calendarId
+    try {
+      let token
+      try { token = await workspace.oauth.accessToken(credential, { fresh: true }) } catch (error) { throw brokerError(error) }
+      calendarId = await ensureCalendar(token.token)
+    } catch (error) {
+      if (!keep) releaseAccount(credential)
+      throw error
+    }
+    requireActive()
+    if (started !== generation) {
+      if (!keep) releaseAccount(credential)
+      throw new GoogleCalendarError('Google 日曆授權已變更，請重試。')
+    }
+    const connectedAt = Date.now()
+    storage.write(files.account, JSON.stringify({ version: 1, credential, account, calendarId, connectedAt }))
+    writeState({ calendarId, connectedAt })
+    storage.remove(files.token)
+    storage.remove(files.pending)
+    if (previous && !keep) releaseAccount(previous.credential)
+    resetSession()
+    lastError = null
+    return accountStatus()
+  }
+
+  /** The settings page: which connection Timebox uses and whether it needs the person. */
+  function accountStatus() {
+    const linked = readAccount()
+    if (linked) {
+      const problem = accountProblem(linked)
+      return { state: problem ? 'reauth' : 'connected', kind: 'account', account: linked.account, error: problem ?? lastError, calendarName: GOOGLE_CALENDAR_NAME }
+    }
+    const status = googleCalendarStatus()
+    if (status.clientConfigured && status.connected) return { state: 'connected', kind: 'client', account: null, error: lastError, calendarName: GOOGLE_CALENDAR_NAME }
+    return { state: 'disconnected', kind: null, account: null, error: null, calendarName: GOOGLE_CALENDAR_NAME }
+  }
+
   const provider = {
     status: googleCalendarStatus,
     source: googleCalendarSource,
@@ -673,13 +820,29 @@ function createProvider(storage, time) {
     connect: connectGoogleCalendar,
     disconnect: disconnectGoogleCalendar
   }
-  return { provider, dispose }
+  return { provider, dispose, account: { status: accountStatus, link: linkAccount } }
 }
 
 function activate(context) {
-  const { provider, dispose } = createProvider(context.calendars.storage('google'), context.calendars.time)
+  const ws = context.workspace
+  const { provider, dispose, account } = createProvider(context.calendars.storage('google'), context.calendars.time, ws)
   context.calendars.registerProvider('google', provider)
   context.onDispose(dispose)
+  const commands = {
+    status: () => account.status(),
+    link: input => account.link(input),
+    disconnect: () => (provider.disconnect(), account.status())
+  }
+  for (const [name, run] of Object.entries(commands)) {
+    context.commands.register(`${context.id}.${name}`, async input => {
+      if (!ws.fromOwnView()) throw new context.commands.ValidationError('請從 設定 → Google 日曆 操作。')
+      try {
+        return await run(input ?? {})
+      } catch (error) {
+        throw new context.commands.ValidationError(error instanceof GoogleCalendarError ? error.message : 'Google 日曆操作失敗，請稍後重試。')
+      }
+    })
+  }
 }
 
 module.exports = { activate }

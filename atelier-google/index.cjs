@@ -12,6 +12,20 @@ const NEW = 'new'
 
 const tokenKey = (id) => 'token.' + id
 const pendingKey = (target) => 'pending.' + target
+/** A connection made through Atelier's OAuth broker (API 1.34); older connections hold their own client and grant. */
+const ACCOUNT = 'account'
+const isAccount = (c) => c?.kind === ACCOUNT
+
+/** What a broker refusal (`ValidationError.code`) means here; `reauth` marks the ones 重新連接 fixes. */
+const BROKER = {
+  oauth_reauth: { reauth: true, message: 'Google 授權已失效，請重新連接。' },
+  oauth_scope_missing: { reauth: true, message: '這個連線缺少日曆權限，請重新連接同一個帳號。' },
+  oauth_not_connected: { reauth: true, message: '這個 Google 帳號的連線已移除，請重新連接。' },
+  credential_not_granted: { reauth: true, message: '這個 Google 帳號的連線已移除，請重新連接。' },
+  credential_not_found: { reauth: true, message: '這個 Google 帳號的連線已移除，請重新連接。' },
+  oauth_app_missing: { reauth: false, message: '管理員移除了 Atelier 的 Google 設定，請管理員到 設定 → 憑證 → 連線應用程式 重新設定。' },
+  oauth_offline: { reauth: false, code: 'offline' },
+}
 
 exports.activate = (context) => {
   const ws = context.workspace
@@ -52,6 +66,25 @@ exports.activate = (context) => {
     return google.parseClient(value)
   }
   const explain = (e) => (e instanceof google.GoogleError ? e.message : google.MESSAGES.failed)
+  /** The broker's view of an account connection, or null when Atelier no longer has it. */
+  const brokerOf = (c) => {
+    try {
+      return ws.oauth.connection(c.credential)
+    } catch {
+      return null
+    }
+  }
+  /** A fresh access token from the broker; Atelier keeps the refresh token and the client. */
+  async function brokerToken(connection, fresh) {
+    try {
+      const token = await ws.oauth.accessToken(connection.credential, fresh ? { fresh: true } : undefined)
+      return { value: token.token, expiresAt: token.expiresAt }
+    } catch (e) {
+      const known = BROKER[e?.code]
+      if (known?.code) throw new google.GoogleError(known.code)
+      throw new google.GoogleError(known ? e.code : 'failed', known ? { reauth: known.reauth, message: known.message } : {})
+    }
+  }
 
   // ---- Access tokens: in memory only; the refresh token stays in the package's encrypted secrets.
 
@@ -64,6 +97,13 @@ exports.activate = (context) => {
       const connection = read(id)
       if (!connection) throw new google.GoogleError('failed', { message: '這個 Google 連線已移除。' })
       try {
+        if (isAccount(connection)) {
+          const token = await brokerToken(connection, !!stale)
+          if (closed) throw new google.GoogleError('failed')
+          cache.set(id, token)
+          update(id, { reauth: false, error: null, checkedAt: Date.now() })
+          return token.value
+        }
         const grant = await ws.secrets.read(tokenKey(id))
         if (!grant?.refreshToken) throw new google.GoogleError('expired', { reauth: true })
         const app = await client(connection.credential)
@@ -119,7 +159,7 @@ exports.activate = (context) => {
         const reason = google.reasonOf(result.body)
         const error = new google.GoogleError('failed', { status: result.status, reason, message: 'Google 日曆回應 ' + result.status + (reason ? ' ' + reason : '') })
         if (result.status === 403 && /insufficient|scope/i.test(reason ?? '')) {
-          update(id, { reauth: true, error: '這個連線沒有日曆權限，請重新授權。' })
+          update(id, { reauth: true, error: isAccount(read(id)) ? BROKER.oauth_scope_missing.message : '這個連線沒有日曆權限，請重新授權。' })
         }
         throw error
       }
@@ -136,6 +176,14 @@ exports.activate = (context) => {
     if (matches.length > 1) throw new google.GoogleError('failed', { message: '這個專案連了多個 Google 帳號，請指定 account。' })
     const [connection] = matches
     if (connection.reauth) throw new google.GoogleError('expired', { reauth: true, message: connection.error || google.MESSAGES.expired })
+    if (isAccount(connection)) {
+      const broker = brokerOf(connection)
+      if (!broker) throw new google.GoogleError('expired', { reauth: true, message: BROKER.oauth_not_connected.message })
+      if (broker.status === 'reauth') throw new google.GoogleError('expired', { reauth: true, message: BROKER.oauth_reauth.message })
+      if (broker.missingScopes?.length || !google.grantedCapabilities(broker.scopes).includes('calendar'))
+        throw new google.GoogleError('failed', { reauth: true, message: BROKER.oauth_scope_missing.message })
+      return connection
+    }
     if (!google.grantedCapabilities(connection.scopes).includes('calendar'))
       throw new google.GoogleError('failed', { message: '這個連線沒有日曆權限，請重新授權。' })
     return connection
@@ -190,21 +238,86 @@ exports.activate = (context) => {
   }
 
   function describe(c) {
-    const granted = google.grantedCapabilities(c.scopes)
+    const broker = isAccount(c) ? brokerOf(c) : null
+    const lost = isAccount(c) && !broker
+    const missing = !!broker && (broker.status === 'reauth' || broker.missingScopes?.length > 0)
+    const granted = google.grantedCapabilities(broker?.scopes ?? c.scopes)
+    const error =
+      (lost && BROKER.oauth_not_connected.message) ||
+      (broker?.status === 'reauth' && BROKER.oauth_reauth.message) ||
+      (broker?.missingScopes?.length && BROKER.oauth_scope_missing.message) ||
+      c.error ||
+      null
     return {
       id: c.id,
+      kind: isAccount(c) ? ACCOUNT : 'client',
       email: c.email,
       projectId: c.projectId,
       credential: ws.credentials.describe(c.credential),
       capabilities: granted.map((name) => google.CAPABILITIES[name].label),
-      state: c.reauth ? 'reauth' : !c.projectId ? 'project' : 'ready',
-      error: c.error ?? null,
+      state: c.reauth || lost || missing ? 'reauth' : !c.projectId ? 'project' : 'ready',
+      error,
       connectedAt: c.connectedAt,
       usedAt: c.usedAt ?? null,
     }
   }
 
+  /** The grant a legacy connection held: revoked at Google once the connection no longer uses it. */
+  async function dropLegacy(connection) {
+    const grant = await ws.secrets.read(tokenKey(connection.id))
+    const pending = await ws.secrets.read(pendingKey(connection.id))
+    ws.secrets.remove(tokenKey(connection.id))
+    ws.secrets.remove(pendingKey(connection.id))
+    await release(connection.credential)
+    if (pending?.credential) await release(pending.credential)
+    if (grant?.refreshToken) await google.revoke(grant.refreshToken, options)
+  }
+
   const commands = {
+    /**
+     * Keeps the account the person connected through Atelier (connect-account). The same account connects once:
+     * its grant comes back with the same id and refreshes that connection; an older connection of the account
+     * moves onto the grant. With `id`, the grant must be that connection's account.
+     */
+    async link({ id, credential }) {
+      if (typeof credential !== 'string' || !credential || (id !== undefined && typeof id !== 'string')) invalid('請重新整理連線。')
+      const broker = brokerOf({ credential })
+      if (!broker || broker.provider !== 'google' || typeof broker.account !== 'string' || !broker.account) {
+        await release(credential)
+        invalid(BROKER.oauth_not_connected.message)
+      }
+      const email = broker.account.toLowerCase()
+      const pinned = id === undefined ? null : read(id)
+      if (id !== undefined && !pinned) {
+        await release(credential)
+        invalid('請重新整理連線。')
+      }
+      if (pinned && pinned.email !== email) {
+        await release(credential)
+        invalid('這是另一個 Google 帳號（' + email + '）。要連這個帳號，請按連接 Google 帳號。')
+      }
+      const target = pinned ?? all().find((c) => c.credential === credential) ?? all().find((c) => c.email === email) ?? null
+      const replaced = isAccount(target) && target.credential !== credential ? target.credential : null
+      if (replaced && !pinned) {
+        await release(credential)
+        invalid('這個 Google 帳號已經連線（' + email + '）。')
+      }
+      const item = ws.credentials.describe(credential)
+      const now = Date.now()
+      const next = target
+        ? { ...target, kind: ACCOUNT, email, credential, scopes: broker.scopes, capabilities: [...google.DEFAULT_CAPABILITIES],
+            reauth: false, error: null, connectedAt: now, checkedAt: now }
+        : { id: randomUUID(), kind: ACCOUNT, email, credential, scopes: broker.scopes, capabilities: [...google.DEFAULT_CAPABILITIES],
+            reauth: false, error: null, projectId: projects().some((p) => p.id === item?.projectId) ? item.projectId : null,
+            connectedAt: now, checkedAt: now }
+      delete next.clientId
+      save(next)
+      cache.delete(next.id)
+      if (replaced) await release(replaced)
+      if (target && !isAccount(target)) await dropLegacy(target)
+      return { id: next.id, email }
+    },
+
     async list() {
       const connections = []
       for (const c of all()) connections.push({ ...describe(c), pending: await pendingOf(c.id) })
@@ -215,6 +328,7 @@ exports.activate = (context) => {
     async begin({ id, credential }) {
       const connection = id === undefined ? null : read(id)
       if (id !== undefined && !connection) invalid('請重新整理連線。')
+      if (isAccount(connection)) invalid('這個連線用 Google 帳號連接，請按重新連接。')
       const item = credential ?? connection?.credential
       if (!item || !ws.credentials.describe(item)) invalid(google.MESSAGES.credential_not_granted)
       const target = connection ? connection.id : NEW
@@ -258,7 +372,8 @@ exports.activate = (context) => {
         if (!granted.refreshToken) throw new google.GoogleError('no_refresh')
         if (connection && connection.sub !== granted.sub)
           throw new google.GoogleError('failed', { message: '這是另一個 Google 帳號（' + granted.email + '）。要連這個帳號，請新增連線。' })
-        if (!connection && all().some((c) => c.sub === granted.sub))
+        if (isAccount(connection)) throw new google.GoogleError('failed', { message: '這個連線用 Google 帳號連接，請按重新連接。' })
+        if (!connection && all().some((c) => c.sub === granted.sub || c.email === granted.email))
           throw new google.GoogleError('failed', { message: '這個 Google 帳號已經連線（' + granted.email + '）。' })
         const next = connection
           ? { ...connection, email: granted.email, credential: pending.credential, clientId: app.clientId, scopes: granted.scopes,
@@ -306,6 +421,13 @@ exports.activate = (context) => {
     async disconnect({ id }) {
       const connection = read(id)
       if (!connection) return
+      if (isAccount(connection)) {
+        // Atelier revokes the grant at Google once no package holds the account.
+        db.prepare('DELETE FROM connections WHERE id=?').run(id)
+        cache.delete(id)
+        await release(connection.credential)
+        return
+      }
       const grant = await ws.secrets.read(tokenKey(id))
       const pending = await ws.secrets.read(pendingKey(id))
       db.prepare('DELETE FROM connections WHERE id=?').run(id)
