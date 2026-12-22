@@ -123,11 +123,28 @@ function installed(t, { db = new DatabaseSync(':memory:'), secrets = {} } = {}) 
   const json = (account) => JSON.stringify({ client_id: 'client', client_secret: 'secret', refresh_token: account })
   const item = (id, projectId, value) => [id, { id, name: id.toUpperCase() + '_GOOGLE', scope: projectId ? 'project' : 'global', projectId, projectName: projectId, value }]
   p.items = Object.fromEntries([item('a', 'one', json('alex')), item('b', null, json('mina')), item('c', null, json('alex')), item('bad', null, 'plain'), item('expired', null, json('expired'))])
+  // Atelier's OAuth broker: `connectAccount` is the person allowing the consent page; the same account keeps one id.
+  p.broker = { grants: new Map(), calls: [], fail: null, stale: false }
+  p.hosts = []
+  p.connectAccount = (account, { projectId = null, scopes = [p.scope] } = {}) => {
+    const id = 'grant-' + account
+    p.items[id] = { id, name: 'Google · ' + account, scope: projectId ? 'project' : 'global', projectId, projectName: projectId,
+      value: JSON.stringify({ type: 'atelier_oauth', provider: 'google', account: account + '@example.invalid', scopes }) }
+    p.broker.grants.set(id, { account, scopes, status: 'ok' })
+    return id
+  }
+  const brokerView = (id) => {
+    const grant = p.broker.grants.get(id)
+    if (!grant || !p.items[id]) return null
+    return { id, provider: 'google', account: grant.account + '@example.invalid', scopes: grant.scopes, status: grant.status,
+      missingScopes: grant.scopes.includes(p.scope) ? [] : [p.scope] }
+  }
   /** `author` writes on a deck now; `minutes` moves it into the past. */
   p.say = (id, name, author, minutes = 0) =>
     p.decks[id].comments.push({ id: name, author, createdTime: new Date(Date.now() - minutes * 60_000).toISOString() })
   t.mock.method(global, 'fetch', async (url, options) => {
     const u = new URL(url)
+    p.hosts.push(u.hostname)
     if (u.hostname === 'oauth2.googleapis.com') {
       assert.equal(options.body.get('grant_type'), 'refresh_token')
       const account = options.body.get('refresh_token')
@@ -136,6 +153,7 @@ function installed(t, { db = new DatabaseSync(':memory:'), secrets = {} } = {}) 
     }
     assert.equal(u.hostname, 'www.googleapis.com')
     const account = options.headers.Authorization.slice(7), path = u.pathname.replace('/drive/v3/', '')
+    if (account === 'stale') return Response.json({}, { status: 401 })
     if (path === 'about') return Response.json({ user: { emailAddress: account + '@example.invalid', permissionId: account } })
     if (path === 'files')
       return Response.json({ files: Object.entries(p.decks).filter(([, d]) => (u.searchParams.get('q').includes('in owners') ? d.readers[0] === account : d.readers.includes(account))).map(([id, d]) => ({ id, ownedByMe: d.readers[0] === account })) })
@@ -167,6 +185,21 @@ function installed(t, { db = new DatabaseSync(':memory:'), secrets = {} } = {}) 
           return p.items[k].value
         },
         release: (k) => p.released.push(k),
+      },
+      oauth: {
+        connection: brokerView,
+        list: () => [...p.broker.grants.keys()].map(brokerView).filter(Boolean),
+        accessToken: async (id, options) => {
+          p.broker.calls.push([id, !!options?.fresh])
+          const failure = (code) => Object.assign(new Error(code), { code })
+          if (p.broker.fail) throw failure(p.broker.fail)
+          const grant = brokerView(id)
+          if (!grant) throw failure('credential_not_granted')
+          if (grant.status === 'reauth') throw failure('oauth_reauth')
+          if (grant.missingScopes.length) throw failure('oauth_scope_missing')
+          const token = p.broker.stale && !options?.fresh ? 'stale' : p.broker.grants.get(id).account
+          return { token, expiresAt: Date.now() + 3600_000, provider: 'google', account: grant.account, scopes: grant.scopes }
+        },
       },
       intake: {
         projects: () => [{ id: 'one', name: 'One' }, { id: 'two', name: 'Two' }],
@@ -439,4 +472,132 @@ test('the view waits for the host, opens a connection from the list, keeps edits
   await settle()
   assert.deepEqual(calls.filter(([op]) => op === 'pick-credential').length, 1)
   assert.deepEqual(calls.filter(([op]) => op === 'connect'), [['connect', { id: 'one', credential: 'grant' }]])
+  // 重新連接 signs in with Atelier's dialog, pinned to the connection's account; the page is in English by now.
+  button('Reconnect').click()
+  await settle()
+  assert.deepEqual(calls.filter(([op]) => op === 'connect-account'), [['connect-account', { provider: 'google', title: 'Connect Google account', account: config.email }]])
+  assert.deepEqual(calls.filter(([op]) => op === 'connect').at(-1), ['connect', { id: 'one', credential: 'grant' }])
+})
+
+test('the list connects a Google account with one press and keeps the vault JSON under 進階', async (t) => {
+  const { JSDOM } = require('jsdom')
+  const fs = require('node:fs')
+  const dom = new JSDOM('<div id="root"></div>', { runScripts: 'outside-only', pretendToBeVisual: true })
+  const w = dom.window
+  t.after(() => w.close())
+  let hostState
+  const subscribers = new Set()
+  // The view's i18n and the app both listen; a late listener gets the current state, as the host does.
+  const activateView = (next) => {
+    hostState = next
+    for (const receive of subscribers) receive(next)
+  }
+  const calls = [], plain = (value) => JSON.parse(JSON.stringify(value))
+  const state = { projects: [{ id: 'one', name: 'One' }], connections: [] }
+  w.setInterval = () => 1
+  w.atelierView = {
+    onState(fn) {
+      subscribers.add(fn)
+      if (hostState) fn(hostState)
+      return () => subscribers.delete(fn)
+    },
+    requestHost: async (name, value) => (calls.push([name, plain(value)]), { id: 'grant-alex', provider: 'google', account: 'alex@example.invalid' }),
+    call: async (name, args) => {
+      const op = name.split('.')[1]
+      calls.push([op, plain(args)])
+      if (op === 'connect') {
+        state.connections = [{ id: 'c1', kind: 'account', email: 'alex@example.invalid', projectId: null, enabled: false, owned: false, personal: false,
+          saved: false, credential: { id: 'grant-alex', name: 'Google · alex', projectName: null }, reauth: false, status: null, busy: false }]
+        return { id: 'c1' }
+      }
+      if (op === 'list') return plain(state)
+    },
+  }
+  w.eval(fs.readFileSync(__dirname + '/dist/view.js', 'utf8'))
+  const settle = () => new Promise((r) => setTimeout(r, 20))
+  const button = (text) => [...w.document.querySelectorAll('button')].find((b) => b.textContent === text)
+  activateView({ active: true })
+  for (let i = 0; i < 100 && !button('連接 Google 帳號'); i++) await settle()
+  assert.equal(button('連接 Google 帳號').dataset.variant, 'primary')
+  assert.ok(w.document.querySelector('[data-part=advanced]:not([open])'))
+  button('連接 Google 帳號').click()
+  for (let i = 0; i < 100 && !w.document.querySelector('select'); i++) await settle()
+  assert.match(w.document.querySelector('h1').textContent, /alex@example\.invalid/)
+  assert.equal(w.document.querySelector('[data-part=advanced]'), null)
+  assert.deepEqual(calls.filter(([op]) => op !== 'list'), [
+    ['connect-account', { provider: 'google', title: '連接 Google 帳號' }],
+    ['connect', { credential: 'grant-alex' }],
+  ])
+})
+
+test('an account connected through Atelier reads Drive with broker tokens and connects once', async (t) => {
+  const p = installed(t)
+  p.decks = { plan: { readers: ['alex'], comments: [] } }
+  const grant = p.connectAccount('alex', { projectId: 'one' })
+  const { id } = await p.commands.connect({ credential: grant })
+  const [c] = await p.list()
+  assert.deepEqual([c.id, c.kind, c.email, c.projectId, c.reauth, c.credential.name], [id, 'account', 'alex@example.invalid', 'one', false, 'Google · alex'])
+  await p.enable(id, 'one', { owned: true })
+  await p.idle()
+  p.say('plan', 'c1', 'kai')
+  await p.round()
+  assert.deepEqual(p.got(), [['one', 'slides:alex:plan:c1:root']])
+  assert.equal(p.hosts.includes('oauth2.googleapis.com'), false)
+  // The same account comes back with the same id: the connection refreshes, nothing is released.
+  assert.deepEqual(await p.commands.connect({ credential: grant }), { id })
+  assert.equal((await p.list()).length, 1)
+  assert.deepEqual(p.released, [])
+  // An authorized-user JSON of the same account cannot add it twice.
+  await assert.rejects(p.commands.connect({ credential: 'c' }), /已經連線/)
+  // A token Google refuses is replaced once with a fresh one.
+  p.broker.stale = true
+  p.say('plan', 'c2', 'kai')
+  await p.round()
+  assert.deepEqual(p.got().length, 2)
+  assert.ok(p.broker.calls.some(([, fresh]) => fresh))
+  await p.commands.disconnect({ id })
+  assert.deepEqual(p.released, ['c', grant])
+})
+
+test('an account connection that lost its grant or scope asks to reconnect the same account', async (t) => {
+  const p = installed(t)
+  p.decks = { plan: { readers: ['alex'], comments: [] } }
+  const grant = p.connectAccount('alex')
+  const { id } = await p.commands.connect({ credential: grant })
+  await p.enable(id, 'one')
+  await p.idle()
+  p.broker.fail = 'oauth_reauth'
+  await p.round()
+  const [lapsed] = await p.list()
+  assert.deepEqual([lapsed.reauth, lapsed.status.error], [true, 'Google 授權已失效，請重新連接。'])
+  p.broker.fail = null
+  await p.commands.connect({ id, credential: grant })
+  await p.round()
+  assert.deepEqual([(await p.list())[0].reauth, (await p.list())[0].status.error], [false, undefined])
+  p.broker.grants.get(grant).status = 'reauth'
+  assert.equal((await p.list())[0].reauth, true)
+  // Another account is refused on 重新連接; a new account without Drive read is refused and given back.
+  p.broker.grants.get(grant).status = 'ok'
+  await assert.rejects(p.commands.connect({ id, credential: p.connectAccount('mina') }), /另一個/)
+  await assert.rejects(p.commands.connect({ credential: p.connectAccount('kai', { scopes: [] }) }), /Drive 唯讀權限/)
+  assert.deepEqual(p.released, ['grant-mina', 'grant-kai'])
+})
+
+test('an older connection of the account moves onto the Atelier connection and keeps its place', async (t) => {
+  const p = installed(t)
+  p.decks = { plan: { readers: ['alex'], comments: [] } }
+  await p.commands.connect({ credential: 'a' })
+  const [{ id }] = await p.list()
+  await p.enable(id, 'two', { owned: true })
+  await p.idle()
+  p.say('plan', 'c1', 'kai')
+  await p.round()
+  const moved = await p.commands.connect({ credential: p.connectAccount('alex') })
+  assert.deepEqual(moved, { id })
+  const [c] = await p.list()
+  assert.deepEqual([c.kind, c.projectId, c.enabled, c.owned], ['account', 'two', true, true])
+  assert.deepEqual(p.released, ['a'])
+  p.say('plan', 'c2', 'kai')
+  await p.round()
+  assert.deepEqual(p.got(), [['two', 'slides:alex:plan:c1:root'], ['two', 'slides:alex:plan:c2:root']])
 })

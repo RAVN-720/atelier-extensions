@@ -13,7 +13,9 @@ export const CATEGORIES = ['skillset', 'feature', 'workflow', 'integration']
 export const VIEW_CAPABILITIES = ['fullscreen', 'dictation', 'drawio']
 export const EXECUTABLE_KEYS = ['deploymentVerifiers', 'previewStatusProviders', 'calendarProviders', 'quickLinkStatusProviders',
   'pullRequestStatusProviders', 'repositoryPublicationProviders', 'releaseTrackerProviders', 'accountLoginDrivers', 'features']
-const CONTRIBUTION_KEYS = new Set([...EXECUTABLE_KEYS, 'background', 'commands', 'chatInstructions', 'skills', 'views', 'profiles', 'shareCredentialsWith'])
+const CONTRIBUTION_KEYS = new Set([...EXECUTABLE_KEYS, 'background', 'commands', 'chatInstructions', 'skills', 'views', 'profiles', 'shareCredentialsWith', 'oauth'])
+/** First Atelier API that reads `contributes.oauth`; older hosts refuse the key. */
+export const OAUTH_API = '1.34.0'
 const SLOTS = new Set(['chat.footer', 'settings.page', 'workspace.page', 'overlay.utility-trigger', 'overlay.utility-panel', 'task.detail', 'review.host-list'])
 const PACKAGE_PATH = /^(?:\.\/)?[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*$/
 /** Fields the daemon reads from an SDK package.json; stage-dist keeps exactly these. */
@@ -45,6 +47,23 @@ function credentialShares(value, id) {
   if (!Array.isArray(value) || value.length > 8 || !value.every(target => typeof target === 'string' && EXTENSION_ID.test(target) && target !== id) || !unique(value)) {
     invalid('shareCredentialsWith must list up to 8 other extension IDs')
   }
+  return value
+}
+
+/**
+ * Accounts connected through Atelier's OAuth broker (core manifest.ts oauthList, API 1.34): up to 4 unique providers,
+ * each with 1–20 unique scopes (non-empty, no whitespace, at most 256 characters). Identity scopes are core's to add.
+ */
+export function oauthList(value) {
+  if (value === undefined) return
+  if (!Array.isArray(value) || !value.length || value.length > 4) invalid('oauth must list 1 to 4 providers')
+  for (const entry of value) {
+    if (!record(entry) || typeof entry.provider !== 'string' || !PROVIDER_ID.test(entry.provider)) invalid('oauth entries need a provider ID')
+    const scopes = entry.scopes
+    if (!Array.isArray(scopes) || !scopes.length || scopes.length > 20 || !unique(scopes)
+      || !scopes.every(s => typeof s === 'string' && s.length > 0 && s.length <= 256 && !/\s/.test(s))) invalid('oauth scopes must be 1 to 20 unique scopes without whitespace')
+  }
+  if (!unique(value.map(entry => entry.provider))) invalid('oauth providers must be unique')
   return value
 }
 
@@ -98,6 +117,7 @@ export function parseManifest(value, id, hostVersion) {
   viewList(raw.views, id)
   profiles(raw.profiles)
   credentialShares(raw.shareCredentialsWith, id)
+  if (oauthList(raw.oauth) && compareVersions(requested.join('.'), OAUTH_API) < 0) invalid(`oauth needs engines.atelier ^${OAUTH_API} or later`)
   for (const key of EXECUTABLE_KEYS) ids(raw[key])
   if (raw.background !== undefined && (typeof raw.background !== 'boolean' || !value.main)) invalid('background requires a boolean and main')
   const main = value.main

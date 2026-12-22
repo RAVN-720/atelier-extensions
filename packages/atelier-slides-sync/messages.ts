@@ -20,7 +20,6 @@ export const { t, msg } = messages({
   "我擁有的簡報": "Presentations I own",
   "提及我、指派給我或我參與的討論": "Threads I’m mentioned in, assigned to, or participating in",
   "改用保管庫項目": "Switch to a vault item",
-  "新增連線": "Add connection",
   "暫停同步": "Pause sync",
   "更換": "Replace",
   "無法讀取設定。": "Couldn’t load settings.",
@@ -32,5 +31,12 @@ export const { t, msg } = messages({
   "選擇專案": "Select a project",
   "除了專案監看的簡報，也同步": "Also sync the following",
   "停止同步並清除讀取紀錄和先前輸入的授權，無法復原。已開的任務會保留。": "This stops syncing and permanently clears the read history and previously entered credentials. Existing tasks will remain.",
-  "停止同步並清除讀取紀錄，無法復原。保管庫項目和已開的任務會保留。": "This stops syncing and permanently clears the read history. The vault item and existing tasks will remain."
+  "停止同步並清除讀取紀錄，無法復原。保管庫項目和已開的任務會保留。": "This stops syncing and permanently clears the read history. The vault item and existing tasks will remain.",
+  "需要重新連接": "Needs reconnecting",
+  "請重新連接這個 Google 帳號。": "Reconnect this Google account.",
+  "停止同步並清除讀取紀錄，無法復原。已開的任務會保留；沒有其他擴充使用這個帳號時，Atelier 會撤銷 Google 授權。": "This stops syncing and permanently clears the read history. Existing tasks remain. If no other extension uses this account, Atelier revokes Google access.",
+  "重新連接": "Reconnect",
+  "進階 · Google 授權 JSON": "Advanced · Google credentials JSON",
+  "連接 Google 帳號": "Connect Google account",
+  "用授權 JSON 新增連線": "Add a connection with credentials JSON"
 })

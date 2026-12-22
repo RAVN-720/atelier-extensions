@@ -6,6 +6,7 @@ export const { t, msg } = messages({
   "OAuth 用戶端已刪除": "OAuth Client has been deleted",
   "儲存": "Save",
   "再次開啟授權頁": "Open the permission page again",
+  "刪除這個連線，無法復原。沒有其他擴充使用這個帳號時，Atelier 會撤銷 Google 授權。": "Deletes this connection. This cannot be undone. If no other extension uses this account, Atelier revokes Google access.",
   "取消": "Cancel",
   "只有帳號身分": "Only account status",
   "完成連線": "Complete the connection",
@@ -19,9 +20,13 @@ export const { t, msg } = messages({
   "更換": "Replace",
   "權限": "Permissions",
   "無法讀取設定。": "The settings cannot be read.",
+  "用 OAuth 用戶端新增連線": "Add a connection with an OAuth client",
+  "用這個用戶端重新授權": "Reauthorize with this client",
   "請檢查連線。": "Please check the connection.",
+  "連接 Google 帳號": "Connect Google account",
+  "進階 · 自己的 OAuth 用戶端": "Advanced · your own OAuth client",
   "選擇 Google OAuth 用戶端": "Select a Google OAuth client",
   "選擇專案": "Select Project",
-  "重新授權": "Reauthorize",
-  "需要重新授權": "Reauthorization required"
+  "重新連接": "Reconnect",
+  "需要重新連接": "Needs reconnecting"
 })

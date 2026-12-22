@@ -9,6 +9,7 @@ const calendar = require('./calendar.cjs')
 const CLIENT = { installed: { client_id: 'sample-client.apps.example', client_secret: 'sample-secret', redirect_uris: ['http://localhost'] } }
 const OTHER_CLIENT = { installed: { client_id: 'other-client.apps.example', client_secret: 'other-secret' } }
 const SCOPE = 'openid https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/calendar.events'
+const EVENTS = 'https://www.googleapis.com/auth/calendar.events'
 const people = {
   mei: { sub: '1001', email: 'mei@example.com' },
   kai: { sub: '1002', email: 'kai@example.org' },
@@ -103,6 +104,7 @@ function createGoogle() {
     }
     return Response.json({ error: 'not_found' }, { status: 404 })
   }
+  g.issue = token
   g.all = () => [...g.events.values()].flatMap((m) => [...m.values()])
   return g
 }
@@ -116,6 +118,14 @@ function install(t, g = createGoogle()) {
     global: { id: 'global', name: 'GOOGLE_CLIENT_GLOBAL', scope: 'global', projectId: null, projectName: null, value: JSON.stringify(CLIENT.installed) },
     other: { id: 'other', name: 'OTHER_CLIENT', scope: 'global', projectId: null, projectName: null, value: JSON.stringify(OTHER_CLIENT) },
     bad: { id: 'bad', name: 'NOT_A_CLIENT', scope: 'global', projectId: null, projectName: null, value: 'plain-token' },
+  }
+  // Atelier's OAuth broker: one grant per Google account; the package sees handles and access tokens only.
+  h.broker = { grants: new Map(), calls: [], fail: null }
+  const brokerView = (id) => {
+    const grant = h.broker.grants.get(id)
+    if (!grant || !h.items[id]) return null
+    return { id, provider: 'google', account: grant.person.email, scopes: [...grant.scopes], status: grant.status,
+      missingScopes: grant.scopes.includes(EVENTS) ? [] : [EVENTS] }
   }
   h.db = new DatabaseSync(':memory:')
   activate({
@@ -146,6 +156,20 @@ function install(t, g = createGoogle()) {
         },
         release: (k) => h.released.push(k),
       },
+      oauth: {
+        connection: brokerView,
+        list: () => [...h.broker.grants.keys()].map(brokerView).filter(Boolean),
+        accessToken: async (id, options) => {
+          h.broker.calls.push([id, !!options?.fresh])
+          const failure = (code) => Object.assign(new Error(code), { code })
+          if (h.broker.fail) throw failure(h.broker.fail)
+          const grant = brokerView(id)
+          if (!grant) throw failure('credential_not_granted')
+          if (grant.status === 'reauth') throw failure('oauth_reauth')
+          if (grant.missingScopes.length) throw failure('oauth_scope_missing')
+          return { token: g.issue(h.broker.grants.get(id).person.sub), expiresAt: Date.now() + 3600_000, provider: 'google', account: grant.account, scopes: grant.scopes }
+        },
+      },
       intake: {
         projects: () => [
           { id: 'one', name: 'One', workflows: [] },
@@ -162,6 +186,17 @@ function install(t, g = createGoogle()) {
     const { url } = await h.commands.begin({ credential, ...(id ? { id } : {}) })
     return h.commands.finish({ ...(id ? { id } : {}), address: g.consent(url, person, { scope }) })
   }
+  /**
+   * The person presses 連接 Google 帳號 (or 重新連接 with `id`) and allows Atelier's consent page. Like the host, the
+   * same account always comes back as the same grant id, kept in the vault item `projectId` names.
+   */
+  h.connectAccount = async (person, { id, projectId = null, scopes = [EVENTS] } = {}) => {
+    const grant = 'grant-' + person.sub
+    h.items[grant] = { id: grant, name: 'Google · ' + person.email, scope: projectId ? 'project' : 'global', projectId, projectName: projectId,
+      value: JSON.stringify({ type: 'atelier_oauth', provider: 'google', account: person.email, scopes }) }
+    h.broker.grants.set(grant, { person, scopes: [...scopes], status: 'ok' })
+    return h.commands.link({ ...(id ? { id } : {}), credential: grant })
+  }
   return h
 }
 
@@ -176,4 +211,4 @@ const invite = (fields = {}) => ({
   ...fields,
 })
 
-module.exports = { install, createGoogle, invite, people, CLIENT, SCOPE, jwt }
+module.exports = { install, createGoogle, invite, people, CLIENT, SCOPE, EVENTS, jwt }
