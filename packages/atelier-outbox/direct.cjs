@@ -44,6 +44,17 @@ function createDirect({ github, asana, accounts, fetch = globalThis.fetch }) {
     check(Number.isSafeInteger(user?.id) && user.id > 0, '無法確認 GitHub 帳號，請稍後再試。')
     return String(user.id)
   }
+  /** A connection's token that GitHub accepts and its user. `get(rejected)` gives the newest; a refused one is replaced once. */
+  async function accepted(get) {
+    const token = await get()
+    try {
+      return { token, userId: await identify(token) }
+    } catch (error) {
+      if (error.code !== 'account_missing') throw error
+      const next = await get(token)
+      return { token: next, userId: await identify(next) }
+    }
+  }
   /** What an item can send with: a connection made through Atelier, or a token in the vault. */
   async function open(credential) {
     const link = accounts.link(credential)
@@ -53,8 +64,7 @@ function createDirect({ github, asana, accounts, fetch = globalThis.fetch }) {
       return { token }
     }
     check(link.provider === 'github', '這個連線不能用來送出到 GitHub。')
-    const token = await accounts.accessToken(credential)
-    return { token, oauth: link.provider, userId: await identify(token) }
+    return { oauth: link.provider, ...await accepted(rejected => accounts.accessToken(credential, rejected)) }
   }
 
   async function connect({ projectId, service, credential }) {
@@ -122,8 +132,8 @@ function createDirect({ github, asana, accounts, fetch = globalThis.fetch }) {
     const draft = validate(item)
     const name = key(item.projectId, item.service)
     /** The approved account with its current token, or a refusal. */
-    async function approved() {
-      const account = await accounts.read(name)
+    async function approved(rejected) {
+      const account = await accounts.read(name, rejected)
       check(item.connectionId && account?.id === item.connectionId && account.token, '原核准的服務連線已變更。')
       return account
     }
@@ -131,19 +141,19 @@ function createDirect({ github, asana, accounts, fetch = globalThis.fetch }) {
     const isGitHub = item.service === 'GitHub'
     const api = isGitHub ? 'https://api.github.com' : 'https://app.asana.com/api/1.0'
     let wrote = false
-    async function request(path, method = 'GET', body) {
+    async function request(path, method = 'GET', body, rejected) {
       check(typeof path === 'string' && /^\/[a-zA-Z0-9]/.test(path) && !/[\\\s#]/.test(path))
       const url = new URL(api + path)
       check(url.href === api + path && ['GET','POST'].includes(method))
       // A connection's token may rotate at any time and voids the previous one, so every request takes the newest.
-      let { token } = account.oauth ? await approved() : account
+      let { token } = account.oauth ? await approved(rejected) : account
       if (method === 'POST') {
         check(!wrote)
         for (let turn = 0; account.oauth; turn++) {
-          check(turn < 3 && await identify(token) === account.userId, '原核准的服務連線已變更。')
-          const latest = (await approved()).token
-          if (latest === token) break
-          token = latest
+          const current = turn < 3 && await accepted(async refused => refused ? (await approved(refused)).token : token)
+          check(current && current.userId === account.userId, '原核准的服務連線已變更。')
+          token = (await approved()).token
+          if (token === current.token) break
         }
         if (!account.oauth) await approved()
         wrote = true
@@ -153,9 +163,14 @@ function createDirect({ github, asana, accounts, fetch = globalThis.fetch }) {
         headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
         body: method === 'POST' ? JSON.stringify(body) : undefined
       })
+      // GitHub does nothing for a token it refuses, so asking again with the new one is safe for a write too.
+      if (result.status === 401 && account.oauth && !rejected) {
+        if (method === 'POST') wrote = false
+        return request(path, method, body, token)
+      }
       // GitHub answers a renamed or transferred repository with a redirect. The person approved this address, so the
-      // message and its token go nowhere else.
-      if (isGitHub && result.status >= 300 && result.status < 400)
+      // message and its token go nowhere else. After the write a redirect says nothing about what was sent.
+      if (isGitHub && (method === 'POST' || !wrote) && result.status >= 300 && result.status < 400)
         throw Object.assign(new Error('這個儲存庫已改名或移轉，訊息沒有送出。請到 GitHub 上的原 PR 直接回覆。'), { code: 'target_moved' })
       check(result.ok, '無法確認服務回應。')
       return result.json()

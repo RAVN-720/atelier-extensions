@@ -30,6 +30,8 @@ function createAccounts({ db, secrets, credentials, oauth }) {
     if (link(credential)) throw new Error('請選擇保管庫裡的權杖。')
     return credentials.read(credential)
   }
+  /** The newest token of a connection. `rejected` is one GitHub just refused: a refresh ends the old token for everyone. */
+  const accessToken = async (credential, rejected) => (await oauth.accessToken(credential, rejected ? { fresh: true, rejected } : undefined)).token
   return {
     all, known, link,
     /** Gives back an item that no account took, except one another package shared: the person did not pick it here. */
@@ -40,17 +42,16 @@ function createAccounts({ db, secrets, credentials, oauth }) {
     /** Readable items the package `from` shared with this one through the host (API 1.30). */
     shared: from => (credentials.list?.() ?? []).filter(item => item.available && item.sharedBy?.id === from),
     value,
-    /** The newest token of a connection. */
-    accessToken: async credential => (await oauth.accessToken(credential)).token,
+    accessToken,
     /**
      * The account with its token. `id` changes with the connection, the item and the item's value, so an approval names
      * all three. A connection's token rotates by itself, so there `id` names the service's user instead of the value.
      */
-    async read(name) {
+    async read(name, rejected) {
       const account = find(name)
       if (!account) return secrets.read(name)
       if (account.oauth) {
-        const { token } = await oauth.accessToken(account.credential)
+        const token = await accessToken(account.credential, rejected)
         return { ...account, token, id: fingerprint([account.id, account.credential, account.oauth, account.userId]) }
       }
       const token = await value(account.credential)

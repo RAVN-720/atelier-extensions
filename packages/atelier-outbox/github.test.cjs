@@ -33,7 +33,12 @@ function host(t,{grants = ['grant'],caller} = {}) {
       },
       oauth:{
         connection:id=>id==='grant'&&known(id)?{id,provider:state.link,account:'mei',scopes:[],status:'connected',missingScopes:[],installUrl:null}:null,
-        accessToken:async id=>{if(id!=='grant'||!known(id))throw missing('oauth_not_connected');return {token:state.token,provider:state.link,account:'mei',scopes:[],expiresAt:0}}
+        accessToken:async (id,options)=>{
+          if(id!=='grant'||!known(id))throw missing('oauth_not_connected')
+          // A refresh ends the old token, so only the one GitHub refused is renewed.
+          if(options){assert.equal(options.fresh,true);assert.ok(options.rejected);if(options.rejected===state.token){state.token='gho-2';state.renewed=(state.renewed??0)+1}}
+          return {token:state.token,provider:state.link,account:'mei',scopes:[],expiresAt:0}
+        }
       }
     }
   }
@@ -181,4 +186,45 @@ test('a renamed repository is not written to; the reason is shown and the token 
   assert.match(reason,/儲存庫已改名或移轉/)
   assert.deepEqual(posts(h.calls),[])
   assert.equal(h.calls.filter(([,path])=>path.startsWith('/repos/')).length,1)
+})
+
+test('a redirect after the write does not claim that nothing was sent',async t=>{
+  const h = host(t), item = await h.propose()
+  h.state.refuse = (method,path) => method === 'GET' && path.endsWith('/comments/8') && 301
+  await h.send(item)
+  const {state,reason} = await h.settled()
+  assert.deepEqual([state,reason],['attention','無法確認送達，請先查看原討論串。'])
+  assert.equal(posts(h.calls).length,1)
+  // GitHub does not carry out a write it redirects.
+  const moved = host(t), other = await moved.propose()
+  moved.state.refuse = method => method === 'POST' && 307
+  await moved.send(other)
+  assert.match((await moved.settled()).reason,/沒有送出/)
+})
+
+test('a refused connection token is replaced once, wherever GitHub refuses it, and the message goes out once',async t=>{
+  const accepted = {
+    'on the first check':()=>true,
+    'after the approval':(m,path)=>path.startsWith('/repos/'),
+    'at the write':m=>m==='POST',
+    'on the read-back':(m,path)=>path.endsWith('/comments/8'),
+  }
+  for (const [name,ended] of Object.entries(accepted)) {
+    const h = host(t), item = await h.propose()
+    let over = false
+    h.state.refuse = (method,path,token) => token === 'gho-1' && (over ||= ended(method,path)) && 401
+    await h.send(item)
+    assert.equal((await h.settled()).state,'sent',name)
+    assert.equal(h.state.renewed,1,name)
+    assert.equal(posts(h.calls).filter(c=>c[2]===(name==='on the read-back'?'gho-1':'gho-2')).length,1,name)
+  }
+})
+
+test('two replies sharing a connection renew its refused token once',async t=>{
+  const h = host(t)
+  h.state.refuse = (method,path,token) => token === 'gho-1' && 401
+  const connect = projectId => h.call('connect',{projectId,service:'GitHub',credential:'grant'})
+  await Promise.all([connect('harbor'),connect('studio')])
+  assert.equal(h.state.renewed,1)
+  assert.equal((await h.call('connections')).connections.length,2)
 })
