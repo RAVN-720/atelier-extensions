@@ -74,18 +74,29 @@ async function mount(t) {
     },
   }
   w.eval(view)
-  await waitFor(() => $('[data-part=connection]'))
+  await waitFor(() => $('[data-part=connection-row]'))
+  const openRow = async (name = 'example.slack.com') => {
+    const row = [...w.document.querySelectorAll('[data-part=connection-row]')].find((r) => r.textContent.startsWith(name))
+    row.click()
+    return waitFor(() => $('[data-part=connection]'))
+  }
   const reactivate = () => {
     state({ active: false, revision: 2, params: {} })
     state({ active: true, revision: 3, params: {} })
   }
-  return { w, $, button, field, change, data, calls, picks, server, reactivate }
+  return { w, $, button, field, change, data, calls, picks, server, reactivate, openRow }
 }
 
-test('setup lives on one settings page: tokens, mentions, private messages and channels, without Linear', async (t) => {
-  const { $, button, calls, picks, server } = await mount(t)
-  const page = $('[data-part=slack-settings]').textContent
-  assert.match(page, /example\.slack\.com/)
+test('the list shows each workspace with its state and project; its page holds tokens, mentions, private messages and channels', async (t) => {
+  const { w, $, button, calls, picks, server, openRow } = await mount(t)
+  const list = $('[data-part=connection-list]')
+  assert.equal(list.querySelector('h1').textContent, 'Slack 同步')
+  assert.match(list.querySelector('[data-part=connection-row]').textContent, /^example\.slack\.comStore · 上次同步 .+即時接收$/)
+  assert.equal($('[data-part=token]'), null)
+  await openRow()
+  const page = $('[data-part=connection-detail]').textContent
+  assert.equal($('[data-part=connection-detail] h1').textContent, 'example.slack.com')
+  assert.equal(w.document.activeElement, $('[data-part=connection-back]'))
   assert.match(page, /NORTH_TOKEN · 全域/)
   assert.match(page, /沿用 Slack 使用者權杖/)
   assert.doesNotMatch(page, /Linear|回報|待判斷|分類規則/)
@@ -103,7 +114,8 @@ test('setup lives on one settings page: tokens, mentions, private messages and c
 })
 
 test('a held channel waits for 重新啟用; a new channel and a moved project are saved as routes', async (t) => {
-  const { $, button, field, change, calls } = await mount(t)
+  const { $, button, field, change, calls, openRow } = await mount(t)
+  await openRow()
   const channels = [...$('[data-part=channels]').querySelectorAll('details')]
   assert.deepEqual(
     channels.map((d) => d.querySelector('summary').textContent),
@@ -153,8 +165,9 @@ test('a held channel waits for 重新啟用; a new channel and a moved project a
   })
 })
 
-test('refreshes keep edits; removing a connection says it cannot be undone and needs a second press', async (t) => {
-  const { $, button, field, change, calls, server, reactivate } = await mount(t)
+test('refreshes keep the page and edits; removing a connection says it cannot be undone, needs a second press and returns to the list', async (t) => {
+  const { $, button, field, change, calls, server, reactivate, openRow } = await mount(t)
+  await openRow()
   const dm = $('[data-part=dm]')
   change(field('專案', dm), 'q')
   let resolve
@@ -167,9 +180,36 @@ test('refreshes keep edits; removing a connection says it cannot be undone and n
   assert.equal(field('專案', $('[data-part=dm]')).value, 'q')
 
   button('移除連線').click()
-  await waitFor(() => /無法復原/.test($('[data-part=connection]').textContent))
+  await waitFor(() => /無法復原/.test($('[data-part=connection-remove]').textContent))
   assert.equal(calls.some(([m]) => m === 'disconnect'), false)
+  server.read = () => ({ connections: [] })
   button('確認移除').click()
   await waitFor(() => calls.some(([m]) => m === 'disconnect'))
   assert.deepEqual(calls.find(([m]) => m === 'disconnect')[1], { slot: 'one' })
+  await waitFor(() => $('[data-part=connection-list]'))
+  assert.equal($('[data-part=connection-row]'), null)
+  assert.ok(button('新增連線'))
+})
+
+test('a stopped workspace shows its error on the row; Escape goes back; a new connection opens its page', async (t) => {
+  const { w, $, button, server, openRow } = await mount(t)
+  const stopped = { ...connection(), id: 'two', blocked: true, conflict: true, routes: [], projects: [], credentials: {} }
+  stopped.connection = { teamId: 'T87654321', userId: 'U2', url: 'https://south.slack.com/' }
+  stopped.sync = { error: '工作區或專案綁定衝突，已停止同步。請核對原設定。' }
+  server.read = () => ({ connections: [connection(), stopped] })
+  server.pick = () => grant('g3', 'SOUTH')
+  button('新增連線').click()
+  await waitFor(() => $('[data-part=connection-detail]'))
+  assert.equal($('[data-part=connection-detail] h1').textContent, 'south.slack.com')
+  assert.match($('[role=alert]').textContent, /綁定衝突/)
+  assert.equal($('[data-part=token]'), null)
+  w.document.body.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  await waitFor(() => $('[data-part=connection-list]'))
+  const rows = [...w.document.querySelectorAll('[data-part=connection-row]')]
+  assert.equal(rows.length, 2)
+  assert.match(rows[1].textContent, /綁定衝突/)
+  assert.equal(rows[1].querySelector('[data-part=connection-state]').dataset.tone, 'error')
+  assert.equal(w.document.activeElement, rows[1])
+  await openRow()
+  assert.equal($('[data-part=connection-detail] h1').textContent, 'example.slack.com')
 })

@@ -1,35 +1,47 @@
-main[data-part='linear-settings'] {
+section {
   display: grid;
-  gap: 16px;
-  padding: 16px;
-  max-width: 640px;
+  gap: 14px;
+  min-width: 0;
+  padding: 18px;
+  border: 1px solid var(--hairline);
+  background: var(--glass-panel, var(--surface));
+  border-radius: var(--r-card);
 }
-main[data-part='linear-settings'] > section {
+section label {
   display: grid;
-  gap: 10px;
-  padding: 12px;
-  border: 1px solid var(--hud-line, rgba(127, 127, 127, 0.3));
-  border-radius: 8px;
+  gap: 6px;
+  font-weight: 600;
 }
-main[data-part='linear-settings'] label {
-  display: grid;
-  gap: 4px;
-}
-main[data-part='linear-settings'] select {
+section :is(select, input) {
+  box-sizing: border-box;
+  width: 100%;
   font: inherit;
-  padding: 6px 8px;
+  font-weight: 500;
+  padding: 8px;
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  color: inherit;
+  border-radius: var(--r-control);
 }
 [data-part='credential'],
 [data-part='row'],
-main[data-part='linear-settings'] footer {
+section footer {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
+[data-part='credential'] {
+  justify-content: space-between;
+}
 [data-part='credential'] > span {
   display: grid;
+  gap: 4px;
   flex: 1;
+  color: var(--ink-2);
+}
+[data-part='credential'] strong {
+  color: var(--ink);
 }
 [data-part='linear-task'] {
   display: grid;
@@ -47,6 +59,6 @@ main[data-part='linear-settings'] footer {
   text-align: left;
 }
 [role='alert'] {
-  color: var(--hud-danger, #c0392b);
+  color: var(--danger, var(--hud-danger, #c0392b));
   margin: 0;
 }

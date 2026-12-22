@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Button, Input } from '../../view-ui/Controls'
+import { ConnectionDetail, ConnectionList, RemoveConnection, useConnectionNav } from '../../view-ui/Connections'
 import { CredentialButton, credentialLabel } from '../../view-ui/CredentialButton'
 import { LoadingSkeleton } from '../../view-ui/LoadingSkeleton'
 import './view.css'
@@ -82,19 +83,56 @@ function useWriting(after) {
   return { busy, error, report, run }
 }
 
-function Connection({ data, projects, busy, run, report }) {
+const titleOf = (data) => [data.who.name, data.who.orgName].filter(Boolean).join(' · ') || 'Linear'
+const configuredOf = (data) => !!(data.projectId && data.teamKey)
+
+function rowOf(data, projects) {
+  return {
+    id: data.id,
+    name: titleOf(data),
+    state: configuredOf(data) ? '已連線' : '需要設定',
+    attention: !configuredOf(data),
+    project: [projects.find((p) => p.id === data.projectId)?.name, data.teamKey].filter(Boolean).join(' · '),
+    error: data.credential.missing ? '保管庫項目已刪除' : '',
+  }
+}
+
+function Connection({ data, projects, busy, run, report, back, notice }) {
+  return (
+    <ConnectionDetail
+      title="Linear 建單"
+      name={titleOf(data)}
+      state={configuredOf(data) ? '已連線' : '需要設定'}
+      attention={!configuredOf(data)}
+      onBack={back}
+      alerts={
+        <>
+          {notice}
+          {data.credential.missing && <p role="alert">保管庫項目已刪除</p>}
+        </>
+      }
+      remove={
+        <RemoveConnection
+          disabled={busy}
+          onRemove={() => run('disconnect', { id: data.id })}
+          note="停止這個專案的 Linear 建單，並清除連線設定與各任務的選擇，無法復原。Linear 工單、任務和保管庫項目會保留。"
+        />
+      }
+    >
+      {/* A saved change resets the form to what was saved. */}
+      <Fields key={JSON.stringify(data)} data={data} projects={projects} busy={busy} run={run} report={report} />
+    </ConnectionDetail>
+  )
+}
+
+function Fields({ data, projects, busy, run, report }) {
   const [projectId, setProject] = useState(data.projectId)
   const [teamKey, setTeam] = useState(data.teamKey)
   const [assignee, setAssignee] = useState(data.assignee)
-  const [removing, confirm] = useState(false)
-  const configured = !!(data.projectId && data.teamKey)
+  const configured = configuredOf(data)
   const changed = projectId !== data.projectId || teamKey.trim().toUpperCase() !== data.teamKey || assignee.trim() !== data.assignee
-  const title = [data.who.name, data.who.orgName].filter(Boolean).join(' · ')
   return (
-    <section aria-label={title}>
-      <header>
-        <strong>{title}</strong>
-      </header>
+    <section>
       <div data-part="credential">
         <span>
           保管庫項目
@@ -130,8 +168,8 @@ function Connection({ data, projects, busy, run, report }) {
         負責人 ID
         <Input value={assignee} placeholder="留空指派給自己" onChange={(e) => setAssignee(e.target.value)} />
       </label>
-      <footer>
-        {(!configured || changed) && (
+      {(!configured || changed) && (
+        <footer>
           <Button
             variant="primary"
             disabled={busy || !projectId || !teamKey.trim()}
@@ -139,17 +177,8 @@ function Connection({ data, projects, busy, run, report }) {
           >
             {configured ? '儲存' : '啟用'}
           </Button>
-        )}
-        <Button
-          variant={removing ? 'danger' : 'secondary'}
-          disabled={busy}
-          onBlur={() => confirm(false)}
-          onClick={() => (removing ? run('disconnect', { id: data.id }) : confirm(true))}
-        >
-          {removing ? '確認移除' : '移除連線'}
-        </Button>
-      </footer>
-      {removing && <small role="status">停止這個專案的 Linear 建單，並清除連線設定與各任務的選擇，無法復原。Linear 工單、任務和保管庫項目會保留。</small>}
+        </footer>
+      )}
     </section>
   )
 }
@@ -157,30 +186,43 @@ function Connection({ data, projects, busy, run, report }) {
 function Settings({ active }) {
   const [data, warning, refresh] = useReading(active, () => call('list', {}), [])
   const { busy, error, report, run } = useWriting(refresh)
+  const nav = useConnectionNav(data ? data.connections.map((c) => c.id) : [])
   if (data === undefined) return warning ? <p role="alert">{warning}</p> : <LoadingSkeleton label="Linear 建單" />
+  const notice = (warning || error) && <p role="alert">{warning || error}</p>
+  const current = data.connections.find((c) => c.id === nav.selected)
+  if (current)
+    return (
+      <Connection
+        key={current.id}
+        data={current}
+        projects={data.projects}
+        busy={busy}
+        run={run}
+        report={report}
+        back={nav.back}
+        notice={notice}
+      />
+    )
   return (
-    <main data-part="linear-settings">
-      {(warning || error) && <p role="alert">{warning || error}</p>}
-      {data.connections.map((c) => (
-        <Connection
-          key={JSON.stringify(c)}
-          data={c}
-          projects={data.projects}
-          busy={busy}
-          run={run}
-          report={report}
-        />
-      ))}
-      <CredentialButton
-        title={pickTitle}
-        variant={data.connections.length ? undefined : 'primary'}
-        disabled={busy}
-        onPick={(item) => run('connect', { credential: item.id })}
-        onError={report}
-      >
-        新增連線
-      </CredentialButton>
-    </main>
+    <ConnectionList
+      title="Linear 建單"
+      rows={data.connections.map((c) => rowOf(c, data.projects))}
+      onOpen={nav.open}
+      focus={nav.returnTo}
+      add={
+        <CredentialButton
+          title={pickTitle}
+          variant={data.connections.length ? undefined : 'primary'}
+          disabled={busy}
+          onPick={(item) => (nav.expectNew(), run('connect', { credential: item.id }))}
+          onError={report}
+        >
+          新增連線
+        </CredentialButton>
+      }
+    >
+      {notice}
+    </ConnectionList>
   )
 }
 

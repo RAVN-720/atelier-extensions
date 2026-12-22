@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Button, Checkbox, Input } from '../../view-ui/Controls'
+import { ConnectionDetail, ConnectionList, RemoveConnection, useConnectionNav } from '../../view-ui/Connections'
 import { CredentialButton, credentialLabel } from '../../view-ui/CredentialButton'
 import { LoadingSkeleton } from '../../view-ui/LoadingSkeleton'
 import './view.css'
@@ -11,7 +12,7 @@ const time = (value) =>
     ? new Date(value).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })
     : ''
 const moved = '之後的新訊息會進入新專案，進行中的工作留在原專案。'
-const nameOf = (projects, id) => projects.find((p) => p.id === id)?.name || id
+const projectName = (projects, id) => projects.find((p) => p.id === id)?.name || id
 const stateOf = (route) => (!route ? '' : route.held ? '待重新啟用' : route.enabled ? '接收中' : '已暫停')
 
 function domainOf(url) {
@@ -151,63 +152,90 @@ function Route({ kind, route, data, run, busy }) {
   )
 }
 
-function Connection({ data, run, report, busy }) {
-  const [removing, confirm] = useState(false)
+const nameOf = (data) => {
+  const account = accountOf(data)
+  return domainOf(account.url) || account.teamId || 'Slack'
+}
+const receivingOf = (data) => data.routes.some((r) => r.enabled)
+const statusOf = (data) =>
+  data.blocked
+    ? ''
+    : data.sync.connected
+      ? '即時接收'
+      : receivingOf(data) && data.sync.lastSync
+        ? '上次同步 ' + time(data.sync.lastSync)
+        : ''
+
+/** The list row: where mentions and private messages go, and anything that needs the person. */
+function rowOf(data) {
+  const { sync, routes } = data
+  const main = routes.find((r) => r.channel === '*') || routes.find((r) => r.channel === 'dm')
+  const project = main?.projectId || data.pinnedProjectId
+  const held = routes.some((r) => r.held)
+  return {
+    id: data.id,
+    name: nameOf(data),
+    state: data.blocked
+      ? '已停止同步'
+      : sync.connected
+        ? '即時接收'
+        : receivingOf(data)
+          ? '接收中'
+          : held
+            ? '待重新啟用'
+            : routes.length
+              ? '已暫停'
+              : '',
+    attention: data.blocked || (held && !receivingOf(data)),
+    project: project ? projectName(data.projects, project) : '',
+    synced: sync.lastSync,
+    error: sync.error || '',
+  }
+}
+
+function Connection({ data, run, report, busy, back, notice }) {
   const [adding, setAdding] = useState(false)
   const { sync, connection } = data
-  const account = accountOf(data)
-  const name = domainOf(account.url) || account.teamId
   const locked = busy || data.blocked
   const props = { data, run, busy: locked }
   const mention = data.routes.find((r) => r.channel === '*')
   const dm = data.routes.find((r) => r.channel === 'dm')
   const channels = data.routes.filter((r) => r.channel !== '*' && r.channel !== 'dm')
-  const receiving = data.routes.some((r) => r.enabled)
-  const status = data.blocked
-    ? ''
-    : sync.connected
-      ? '即時接收'
-      : receiving && sync.lastSync
-        ? '上次同步 ' + time(sync.lastSync)
-        : ''
+  const receiving = receivingOf(data)
   const gap = receiving && typeof sync.gap === 'string' && sync.gap
-  const remove = (
-    <>
-      <Button
-        variant={removing ? 'danger' : 'secondary'}
-        disabled={busy}
-        onBlur={() => confirm(false)}
-        onClick={() => (removing ? run('disconnect', {}) : confirm(true))}
-      >
-        {removing ? '確認移除' : '移除連線'}
-      </Button>
-      {removing && (
-        <small role="status">停止同步，並清除這個工作區的同步紀錄與設定，無法復原。已開的任務和保管庫項目會保留。</small>
-      )}
-    </>
-  )
   return (
-    <section data-part="connection" aria-label={name}>
-      <header>
-        <h2>{name}</h2>
-        {status && <small>{status}</small>}
-      </header>
-      {(sync.error || gap || sync.retryAt > Date.now()) && (
-        <div role="alert">
-          {sync.error && <p>{sync.error}</p>}
-          {gap && <p>{gap}</p>}
-          {sync.retryAt > Date.now() && <p>下次重試 {time(sync.retryAt)}</p>}
-        </div>
-      )}
-      {data.conflict ? (
-        <footer>{remove}</footer>
-      ) : (
+    <ConnectionDetail
+      title="Slack 同步"
+      name={nameOf(data)}
+      state={statusOf(data)}
+      onBack={back}
+      alerts={
         <>
+          {notice}
+          {(sync.error || gap || sync.retryAt > Date.now()) && (
+            <div role="alert">
+              {sync.error && <p>{sync.error}</p>}
+              {gap && <p>{gap}</p>}
+              {sync.retryAt > Date.now() && <p>下次重試 {time(sync.retryAt)}</p>}
+            </div>
+          )}
+        </>
+      }
+      remove={
+        <RemoveConnection
+          disabled={busy}
+          onRemove={() => run('disconnect', {})}
+          note="停止同步，並清除這個工作區的同步紀錄與設定，無法復原。已開的任務和保管庫項目會保留。"
+        />
+      }
+    >
+      {!data.conflict && (
+        <section data-part="connection">
           <Token data={data} run={run} report={report} busy={busy} field="user" title="Slack 使用者權杖" />
           <Token data={data} run={run} report={report} busy={busy} field="app" title="即時接收權杖（Socket Mode）" />
           <article data-part="mentions">
             <header>
-              <h3>標註我</h3>
+              <h2>標註我</h2>
               <small>{stateOf(mention)}</small>
             </header>
             {connection.teamId ? (
@@ -218,7 +246,7 @@ function Connection({ data, run, report, busy }) {
           </article>
           <article data-part="dm">
             <header>
-              <h3>私訊</h3>
+              <h2>私訊</h2>
               <small>{stateOf(dm)}</small>
             </header>
             <Token data={data} run={run} report={report} busy={busy} field="dm" title="私訊專用權杖" fallback="沿用 Slack 使用者權杖" />
@@ -226,7 +254,7 @@ function Connection({ data, run, report, busy }) {
           </article>
           <article data-part="channels">
             <header>
-              <h3>頻道</h3>
+              <h2>頻道</h2>
               {connection.teamId && !adding && (
                 <Button disabled={locked} onClick={() => setAdding(true)}>
                   新增頻道
@@ -237,7 +265,7 @@ function Connection({ data, run, report, busy }) {
               <details key={route.channel} data-part="channel">
                 <summary>
                   <strong># {route.channel}</strong>
-                  <span>{nameOf(data.projects, route.projectId)}</span>
+                  <span>{projectName(data.projects, route.projectId)}</span>
                   <small>{stateOf(route)}</small>
                 </summary>
                 <Route key={JSON.stringify(route)} kind="channel" route={route} {...props} />
@@ -251,11 +279,10 @@ function Connection({ data, run, report, busy }) {
             <Button disabled={locked || !receiving} onClick={() => run('sync', {})}>
               立即同步
             </Button>
-            {remove}
           </footer>
-        </>
+        </section>
       )}
-    </section>
+    </ConnectionDetail>
   )
 }
 
@@ -264,6 +291,7 @@ function App() {
   const [warning, warn] = useState('')
   const [notice, report] = useState('')
   const [busy, lock] = useState(false)
+  const nav = useConnectionNav(data ? data.connections.map((c) => c.id) : [])
   const refresh = useRef(() => {})
   const writing = useRef(false)
   useEffect(() => {
@@ -333,28 +361,40 @@ function App() {
     }
   }
   if (!data) return warning ? <p role="alert">{warning}</p> : <LoadingSkeleton label="Slack 同步" />
+  const alert = (warning || notice) && <p role="alert">{warning || notice}</p>
+  const current = data.connections.find((c) => c.id === nav.selected)
+  if (current)
+    return (
+      <Connection
+        key={current.id}
+        data={current}
+        run={(method, input, after) => run(method, { ...input, slot: current.id }, after)}
+        report={report}
+        busy={busy}
+        back={nav.back}
+        notice={alert}
+      />
+    )
   return (
-    <main data-part="slack-settings">
-      {(warning || notice) && <p role="alert">{warning || notice}</p>}
-      {data.connections.map((c) => (
-        <Connection
-          key={c.id}
-          data={c}
-          run={(method, input, after) => run(method, { ...input, slot: c.id }, after)}
-          report={report}
-          busy={busy}
-        />
-      ))}
-      <CredentialButton
-        title="選擇 Slack 使用者權杖"
-        variant={data.connections.length ? undefined : 'primary'}
-        disabled={busy}
-        onPick={(item) => run('connect', { credential: item.id })}
-        onError={report}
-      >
-        新增連線
-      </CredentialButton>
-    </main>
+    <ConnectionList
+      title="Slack 同步"
+      rows={data.connections.map(rowOf)}
+      onOpen={nav.open}
+      focus={nav.returnTo}
+      add={
+        <CredentialButton
+          title="選擇 Slack 使用者權杖"
+          variant={data.connections.length ? undefined : 'primary'}
+          disabled={busy}
+          onPick={(item) => (nav.expectNew(), run('connect', { credential: item.id }))}
+          onError={report}
+        >
+          新增連線
+        </CredentialButton>
+      }
+    >
+      {alert}
+    </ConnectionList>
   )
 }
 
