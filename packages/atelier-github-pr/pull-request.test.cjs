@@ -1,7 +1,7 @@
 'use strict'
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const { install, createGitHub, people } = require('./fixture.cjs')
+const { install, createGitHub, people, repository } = require('./fixture.cjs')
 const { mei, kai } = people
 const url = 'https://github.com/harbor/ship/pull/5'
 
@@ -58,7 +58,8 @@ test('only pull requests of the project’s own connections, in the repositories
   h.view = true
   g.repo(2, 'harbor/crane')
   await h.commands.repositories({ id })
-  await h.configure(id, { all: false, repositories: [2] })
+  await h.remove(id, (await h.rule()).id)
+  await h.add(id, repository(2))
   await assert.rejects(read({ url }), /不包含這個儲存庫/)
   assert.ok(repo)
 })

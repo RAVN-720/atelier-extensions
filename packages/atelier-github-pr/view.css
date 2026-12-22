@@ -66,20 +66,49 @@ legend {
   min-height: 36px;
   color: var(--ink);
 }
-[data-part='repositories'] {
+[data-part='scopes'] {
   display: grid;
   gap: 2px;
   max-height: 264px;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 6px 12px;
+  padding: 0 12px;
   border: 1px solid var(--hairline);
   border-radius: var(--r-control);
+}
+[data-part='check']:has(:disabled) {
+  cursor: default;
+}
+[data-part='rules'] {
+  display: grid;
+  gap: 14px;
+}
+[data-part='rules'] > footer {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+/* The choice stays in view at either edge while the list scrolls. */
+[data-part='scopes'] > [data-part='check']:has(:checked) {
+  position: sticky;
+  inset-block: 0;
+  background: var(--surface);
+}
+[data-part='rules'] > ul {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 [data-part='status'] {
   font-variant-numeric: tabular-nums;
 }
 section > span,
+[data-part='replaces'],
+[data-part='rules'] > p,
+fieldset > p,
 [data-part='credential'] > span {
   color: var(--ink-2);
 }

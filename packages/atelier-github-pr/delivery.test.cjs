@@ -1,7 +1,7 @@
 'use strict'
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const { install, createGitHub, people } = require('./fixture.cjs')
+const { install, createGitHub, people, repository } = require('./fixture.cjs')
 const { mei, kai } = people
 
 const url = 'https://github.com/harbor/ship/pull/'
@@ -26,22 +26,22 @@ test('one item that cannot be handed over does not hold back the others; after i
   const review = g.review(repo, 5, kai, 'APPROVED', 'fine')
   await h.read()
   assert.deepEqual(h.keys(), [comment(later), 'github:1001:review:' + review.id])
-  assert.deepEqual((await h.list())[0].unreadable, [])
+  assert.deepEqual((await h.rule()).unreadable, [])
   let tries = 0
   h.beforeRoute = (input) => { if (input.key === comment(bad)) tries++ }
   await h.read(60_000)
   assert.equal(tries, 0)
   for (let i = 0; i < 40; i++) await h.read(minutes(60))
   assert.ok(tries >= 3 && tries <= 10, String(tries))
-  assert.deepEqual((await h.list())[0].undelivered, [{ key: comment(bad), kind: 'comment', name: 'harbor/ship#5', url: bad.html_url }])
+  assert.deepEqual((await h.rule()).undelivered, [{ key: comment(bad), kind: 'comment', name: 'harbor/ship#5', url: bad.html_url }])
   // Shown until the person acts: 立即同步 tries once more, and it can be put aside.
   h.restart()
   await h.settle()
-  assert.equal((await h.list())[0].undelivered.length, 1)
+  assert.equal((await h.rule()).undelivered.length, 1)
   h.refuse = () => false
   await h.sync(id)
   assert.equal(h.keys().at(-1), comment(bad))
-  assert.deepEqual((await h.list())[0].undelivered, [])
+  assert.deepEqual((await h.rule()).undelivered, [])
   await h.read(minutes(600))
   assert.equal(h.routed.length, 3)
 })
@@ -53,15 +53,15 @@ test('an item that was given up can be put aside, and the person’s own answer 
   g.comment(repo, 5, kai, 'one')
   const thread = g.inline(repo, 5, kai, 'two')
   for (let i = 0; i < 40; i++) await h.read(minutes(60))
-  let [{ undelivered }] = await h.list()
+  let { undelivered } = await h.rule()
   assert.equal(undelivered.length, 2)
   await h.commands.dismiss({ id, key: undelivered.find((x) => x.kind === 'comment').key })
-  ;[{ undelivered }] = await h.list()
+  ;({ undelivered } = await h.rule())
   assert.deepEqual(undelivered.map((x) => x.key), [inline(thread)])
   g.inline(repo, 5, mei, 'done', thread.id)
   h.refuse = () => false
   await h.read()
-  assert.deepEqual((await h.list())[0].undelivered, [])
+  assert.deepEqual((await h.rule()).undelivered, [])
   assert.deepEqual(h.keys(), [])
 })
 
@@ -88,7 +88,7 @@ test('an item the host will never take is shown at once', async (t) => {
   h.refuse = () => 'intake_secret'
   const c = g.comment(repo, 5, kai, 'one')
   await h.read()
-  assert.deepEqual((await h.list())[0].undelivered.map((x) => x.key), [comment(c)])
+  assert.deepEqual((await h.rule()).undelivered.map((x) => x.key), [comment(c)])
 })
 
 test('an event the host has recorded keeps its content on the next try', async (t) => {
@@ -101,7 +101,7 @@ test('an event the host has recorded keeps its content on the next try', async (
   assert.deepEqual(h.keys(), [comment(c)])
   assert.match(h.routed[0].content, /Dock timetable/)
   await h.read(minutes(600))
-  assert.deepEqual((await h.list())[0].undelivered, [])
+  assert.deepEqual((await h.rule()).undelivered, [])
 })
 
 test('an event whose task the person canceled is settled, not tried again', async (t) => {
@@ -115,7 +115,7 @@ test('an event whose task the person canceled is settled, not tried again', asyn
   h.beforeRoute = () => { tries++ }
   for (let i = 0; i < 30; i++) await h.read(minutes(60))
   assert.equal(tries, 1)
-  assert.deepEqual((await h.list())[0].undelivered, [])
+  assert.deepEqual((await h.rule()).undelivered, [])
   // The next comment opens another task.
   const c = g.comment(repo, 5, kai, 'two')
   await h.read()
@@ -202,7 +202,7 @@ test('a repository is handed over oldest first, whichever listing an item came f
 
 test('a name taken over by another repository delivers nothing from it and reads no file of it', async (t) => {
   const { g, repo, h } = world(t)
-  const id = await h.enabled({ all: false, repositories: [1] })
+  const id = await h.enabled({ scope: repository(1) })
   await h.read()
   repo.name = 'harbor/vessel'
   const other = g.repo(2, 'harbor/ship')
@@ -215,7 +215,7 @@ test('a name taken over by another repository delivers nothing from it and reads
   await h.read()
   assert.deepEqual(h.keys(), [comment(c)])
   assert.equal(h.routed[0].resource, 'https://github.com/harbor/vessel/pull/5')
-  assert.deepEqual((await h.list()).map((x) => [x.id, x.unreadable]), [[id, []]])
+  assert.deepEqual((await h.list()).map((x) => [x.id, x.rules[0].unreadable]), [[id, []]])
 })
 
 test('a workflow or project that is gone stops the round before it reads, says why, and nothing is lost', async (t) => {
@@ -229,19 +229,19 @@ test('a workflow or project that is gone stops the round before it reads, says w
     g.calls.length = 0
     await h.sync(id)
     assert.deepEqual(g.calls, [])
-    assert.match((await h.list())[0].error, gone === 'workflow' ? /工作流程.*重新選擇/ : /專案.*選擇/)
+    assert.match((await h.rule()).error, gone === 'workflow' ? /工作流程.*重新選擇/ : /專案.*選擇/)
     // Its own timer cannot list workflows: it learns from the refusal, and then stops reading too.
     await h.read()
     g.calls.length = 0
     await h.read()
     assert.deepEqual(g.calls, [])
     for (let i = 0; i < 30; i++) await h.read(minutes(60))
-    assert.deepEqual((await h.list())[0].undelivered, [])
+    assert.deepEqual((await h.rule()).undelivered, [])
     h.projects = projects
     await h.read()
     await h.read()
     assert.deepEqual(h.keys(), [comment(c)])
-    assert.equal((await h.list())[0].error, null)
+    assert.equal((await h.rule()).error, null)
     t.mock.restoreAll()
   }
 })
@@ -277,13 +277,13 @@ test('a pull request that cannot be read holds back neither the others nor what 
     g.fail = (path) => path.endsWith('/pulls/6/reviews') && { status, message: 'x' }
     await h.read()
     assert.deepEqual(h.keys(), [comment(c), 'github:1001:review:' + other.id], String(status))
-    assert.deepEqual((await h.list())[0].unreadable, [{ id: 1, name: 'harbor/ship', retry: true }])
+    assert.deepEqual((await h.rule()).unreadable, [{ id: 1, name: 'harbor/ship', retry: true }])
     // Long after the listing has moved on.
     for (let i = 0; i < 20; i++) await h.read(minutes(30))
     g.fail = () => null
     for (let i = 0; i < 10; i++) await h.read(minutes(30))
     assert.deepEqual(h.keys().slice(2).sort(), ['github:1001:review:' + review.id, inline(nit)].sort())
-    assert.deepEqual((await h.list())[0].unreadable, [])
+    assert.deepEqual((await h.rule()).unreadable, [])
     g.calls.length = 0
     await h.read()
     assert.equal(g.calls.filter((path) => path.startsWith('/repos/')).length, 3)
@@ -300,7 +300,7 @@ test('a listing that keeps failing leaves the others at work', async (t) => {
     for (let i = 0; i < 4; i++) await h.read()
     const expected = { '/pulls': [comment(c), inline(nit)], '/issues/comments': [inline(nit)], '/pulls/comments': [comment(c), inline(nit)] }[listing]
     assert.deepEqual(h.keys(), expected, listing)
-    assert.equal((await h.list())[0].unreadable.length, 1)
+    assert.equal((await h.rule()).unreadable.length, 1)
     g.fail = () => null
     await h.read()
     assert.deepEqual(h.keys().sort(), [comment(c), inline(nit)].sort())
@@ -388,7 +388,7 @@ test('what waited before a pause is delivered after it, to the destination chose
   h.refuse = () => true
   await h.read()
   const alert = [comment(lost)]
-  const shown = async () => (await h.list())[0].undelivered.map((x) => x.key)
+  const shown = async () => (await h.rule()).undelivered.map((x) => x.key)
   assert.deepEqual(await shown(), alert)
   await h.configure(id, { enabled: false })
   assert.deepEqual(await shown(), alert)
@@ -434,7 +434,7 @@ test('a pull request that stays unreadable is shown in every round until it is r
   await h.enabled()
   g.review(repo, 6, kai, 'COMMENTED', '@mei hi')
   g.fail = (path) => path.endsWith('/pulls/6/reviews') && { status: 422 }
-  const failing = async () => (await h.list())[0].unreadable.length
+  const failing = async () => (await h.rule()).unreadable.length
   for (let i = 0; i < 100; i++) {
     await h.read()
     assert.equal(await failing(), 1, 'round ' + i)
@@ -495,7 +495,7 @@ test('立即同步 reads what could not be read at once, however long it has fai
       await h.read()
     } else await h.sync(id)
     assert.deepEqual(h.keys(), ['github:1001:review:' + review.id])
-    assert.deepEqual((await h.list())[0].unreadable, [])
+    assert.deepEqual((await h.rule()).unreadable, [])
     t.mock.restoreAll()
   }
 })
@@ -516,7 +516,7 @@ test('a pull request that is gone while its repository can be read is given up; 
   await h.enabled()
   g.review(repo, 6, kai, 'COMMENTED', '@mei hi')
   g.fail = (path) => path.endsWith('/pulls/6/reviews') && { status: 404 }
-  const failing = async () => (await h.list())[0].unreadable.length
+  const failing = async () => (await h.rule()).unreadable.length
   for (let i = 0; i < 6; i++) await h.read()
   assert.equal(await failing(), 1)
   // The repository itself cannot be read: nothing is known about the pull request.

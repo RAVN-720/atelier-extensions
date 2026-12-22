@@ -10,7 +10,11 @@ const people = {
   kai: { id: 1002, login: 'kai-lin', type: 'User' },
   bot: { id: 1003, login: 'harbor-ci[bot]', type: 'Bot' },
 }
+/** Owner ids by the first part of a repository's name. */
+const owners = { harbor: 501, studio: 502 }
 const start = Date.parse('2026-03-02T08:00:00Z')
+
+const owner = (id) => ({ type: 'owner', id }), repository = (id) => ({ type: 'repository', id })
 
 /** Repositories, pull requests and their comments, served as api.github.com does. */
 function createGitHub() {
@@ -100,7 +104,7 @@ function createGitHub() {
       return reply(wrap(items), 200, { etag, ...(page < last && { link: [link(page + 1, 'next'), link(last, 'last')].join(', ') }) })
     }
     if (path === '/user') return reply(who)
-    const shown = [...g.repos.values()].filter((r) => !r.hidden).map((r) => ({ id: r.id, full_name: r.name, private: r.private }))
+    const shown = [...g.repos.values()].filter((r) => !r.hidden).map((r) => ({ id: r.id, full_name: r.name, private: r.private, owner: { id: r.owner ?? owners[r.name.split('/')[0]], login: r.name.split('/')[0] } }))
     if (path === '/user/repos') return token.startsWith('ghu') ? reply({}, 500) : listed(shown)
     if (path === '/user/installations') return token.startsWith('ghu') ? listed(g.installed ?? [{ id: 7 }], (installations) => ({ installations })) : reply({ message: 'not an app' }, 403)
     if (/^\/user\/installations\/\d+\/repositories$/.test(path)) return listed(shown, (repositories) => ({ repositories }))
@@ -134,7 +138,8 @@ function install(t, { github = createGitHub(), db = new DatabaseSync(':memory:')
   t.mock.method(globalThis, 'fetch', (address, init) => github.fetch(address, init))
   t.mock.method(Date, 'now', () => github.now)
   const deny = (code) => Object.assign(new Error(code), { code })
-  const events = new Map()
+  /** As in Atelier, a key counts within its project. */
+  const events = new Map(), eventKey = ({ projectId, key }) => projectId + ' ' + key
   const item = (id, more) => h.items.set(id, { id, name: id.toUpperCase(), scope: 'global', projectId: null, projectName: null, available: true, value: '', ...more })
   item('vault-mei', { value: 'pat-mei' })
   item('vault-kai', { value: 'pat-kai' })
@@ -212,7 +217,10 @@ function install(t, { github = createGitHub(), db = new DatabaseSync(':memory:')
             allowed(projectId)
             return []
           },
-          authorize: (id, on) => (on ? h.access.add(id) : h.access.delete(id)),
+          authorize(id, on) {
+            if (caller.getStore() !== 'person' || (on && !h.projects.some((p) => p.id === id))) throw deny('intake_not_authorized')
+            on ? h.access.add(id) : h.access.delete(id)
+          },
           status({ projectId, taskId }) {
             allowed(projectId)
             const task = h.tasks.find((x) => x.taskId === taskId && x.projectId === projectId)
@@ -221,9 +229,10 @@ function install(t, { github = createGitHub(), db = new DatabaseSync(':memory:')
           },
           invalidate(input) {
             allowed(input.projectId)
+            if (h.failInvalid > 0 && h.failInvalid--) throw deny('intake_delivery_failed')
             h.invalid.push(input)
           },
-          tracked: ({ projectId, key }) => (allowed(projectId), events.has(key)),
+          tracked: (ref) => (allowed(ref.projectId), events.has(eventKey(ref))),
           async route(input) {
             allowed(input.projectId)
             await h.beforeRoute?.(input)
@@ -231,7 +240,7 @@ function install(t, { github = createGitHub(), db = new DatabaseSync(':memory:')
             const refusal = h.refuse(input)
             if (refusal) throw deny(refusal === true ? 'intake_delivery_failed' : refusal)
             assert.match(input.recipient, /^\d+$/)
-            const seen = events.get(input.key)
+            const seen = events.get(eventKey(input))
             if (seen) {
               assert.deepEqual([input.scope, input.recipient], [seen.scope, seen.recipient])
               if (!seen.captured) assert.equal(input.content, seen.content, 'the content of a recorded event changed')
@@ -243,7 +252,7 @@ function install(t, { github = createGitHub(), db = new DatabaseSync(':memory:')
             const action = task ? 'followup' : 'created'
             if (!task && input.workflowId && !h.projects.find((p) => p.id === input.projectId).workflows.some((w) => w.id === input.workflowId)) throw deny('intake_workflow_unavailable')
             if (!task) h.tasks.push((task = { taskId: 'task-' + (h.tasks.length + 1), projectId: input.projectId, status: 'in_progress' }))
-            events.set(input.key, { taskId: task.taskId, scope: input.scope, recipient: input.recipient, content: input.content, captured: !h.loseCapture })
+            events.set(eventKey(input), { taskId: task.taskId, scope: input.scope, recipient: input.recipient, content: input.content, captured: !h.loseCapture })
             h.routed.push({ ...input, routedTo: task.taskId })
             if (h.loseReply || h.loseCapture) {
               h.loseReply = h.loseCapture = false
@@ -258,7 +267,7 @@ function install(t, { github = createGitHub(), db = new DatabaseSync(':memory:')
   /** Whether Atelier still takes a draft for this event: nothing newer was recorded for the same place and recipient. */
   h.answerable = (key) => {
     const event = h.routed.find((e) => e.key === key)
-    const newer = (e) => e.key !== key && e.scope === event.scope && e.at >= event.at && (e.recipient ?? null) === (event.recipient ?? null)
+    const newer = (e) => e.key !== key && e.projectId === event.projectId && e.scope === event.scope && e.at >= event.at && (e.recipient ?? null) === (event.recipient ?? null)
     return ![...h.routed, ...h.invalid].some(newer)
   }
   launch()
@@ -284,9 +293,24 @@ function install(t, { github = createGitHub(), db = new DatabaseSync(':memory:')
     await h.settle()
   }
   h.connect = async (credential = 'vault-mei', id) => (await h.commands.connect({ credential, ...(id && { id }) })).id
-  h.configure = async (id, change = {}) => {
-    const { projectId, workflowId, enabled, all, repositories, triggers, bots } = (await h.list()).find((c) => c.id === id)
-    await h.commands.configure({ id, projectId: projectId ?? 'one', workflowId, enabled, all, repositories, triggers, bots, ...change })
+  /** Changes one rule, the first unless named. A connection without any gets one, for the whole harbor account unless `scope` says otherwise. */
+  h.configure = async (id, change = {}, rule) => {
+    const { rules } = (await h.list()).find((c) => c.id === id)
+    const now = rule ? rules.find((r) => r.id === rule) : rules[0]
+    if (!now) return h.add(id, change.scope ?? owner(owners.harbor), { enabled: false, ...change })
+    const { projectId, workflowId, enabled, triggers, bots } = now
+    await h.commands.configure({ id, rule: now.id, projectId, workflowId, enabled, triggers, bots, ...change })
+    await h.settle()
+    return now.id
+  }
+  /** Another rule, syncing to project one from this moment. */
+  h.add = async (id, scope, change = {}) => {
+    const { rule } = await h.commands.configure({ id, projectId: 'one', workflowId: null, enabled: true, triggers: { own: true, mention: true, review: true }, bots: false, ...change, scope })
+    await h.settle()
+    return rule
+  }
+  h.remove = async (id, rule) => {
+    await h.commands.removeRule({ id, rule })
     await h.settle()
   }
   /** Connected and syncing to project one from this moment. */
@@ -296,8 +320,13 @@ function install(t, { github = createGitHub(), db = new DatabaseSync(':memory:')
     github.now += 60_000
     return id
   }
+  /** The first rule of the first account, as the page gets it. */
+  h.rule = async () => (await h.list())[0].rules[0]
   h.keys = () => h.routed.map((e) => e.key)
   return h
 }
 
-module.exports = { install, createGitHub, people, start }
+/** Time for a change made during a call to take hold before the call goes on. */
+const moment = () => new Promise((resolve) => setTimeout(resolve, 5))
+
+module.exports = { moment, install, createGitHub, people, start, owner, repository }

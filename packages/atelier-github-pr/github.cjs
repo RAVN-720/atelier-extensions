@@ -121,7 +121,7 @@ function createGitHub({ token, signal, budget = Infinity, fetch: request = globa
   async function repositories(app) {
     const found = new Map()
     const add = (items) => {
-      for (const r of items) if (Number.isSafeInteger(r?.id) && typeof r.full_name === 'string') found.set(r.id, { id: r.id, name: r.full_name, private: r.private === true })
+      for (const r of items) if (Number.isSafeInteger(r?.id) && typeof r.full_name === 'string') found.set(r.id, { id: r.id, name: r.full_name, private: r.private === true, owner: Number.isSafeInteger(r.owner?.id) ? r.owner.id : null })
     }
     if (!app) for await (const items of pages('/user/repos?per_page=100&sort=full_name')) add(items)
     else

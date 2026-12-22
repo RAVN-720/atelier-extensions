@@ -41,5 +41,5 @@ it('keeps a month or resumes the calendar through the shared listboxes', async (
   expect(await screen.findByRole('group', { name: 'Monthly themes' })).toBe(bar)
   expect(month.textContent).toContain('November · Ink forest')
   expect(emit).toHaveBeenCalledTimes(2)
-  vi.unstubAllGlobals()
+  // The globals stay: the page is still mounted and may render once more, and no other test shares this file's window.
 })

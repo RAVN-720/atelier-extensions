@@ -14,10 +14,15 @@ async function waitFor(read) {
   assert.fail('Expected view did not appear')
 }
 const projects = [{ id: 'one', name: 'Harbor', workflows: [{ id: 'flow', name: 'Review' }] }, { id: 'two', name: 'Studio', workflows: [] }]
+const on = { own: true, mention: true, review: true }
+const rule = (patch) => ({
+  id: 'r1', scope: { type: 'owner', id: 501, name: 'harbor' }, projectId: 'one', workflowId: null, enabled: true, triggers: on, bots: false,
+  replaces: null, error: null, unreadable: [], undelivered: [], synced: 1000, delivered: 3, busy: false, ...patch,
+})
 const connection = (patch) => ({
-  id: 'a', login: 'mei', projectId: 'one', workflowId: null, enabled: true, all: true, repositories: [], triggers: { own: true, mention: true, review: true },
-  bots: false, kind: 'oauth', broker: 'oauth-mei', credential: null, installUrl: 'https://github.com/apps/harbor-atelier/installations/new', reauth: false, error: null,
-  available: [{ id: 1, name: 'harbor/docs', private: true }, { id: 2, name: 'harbor/ship', private: true }], unreadable: [], undelivered: [], synced: 1000, delivered: 3, retryAt: null, busy: false, ...patch,
+  id: 'a', login: 'mei', kind: 'oauth', broker: 'oauth-mei', credential: null, installUrl: 'https://github.com/apps/harbor-atelier/installations/new', reauth: false, error: null,
+  retryAt: null, busy: false, projectId: null, owners: [{ id: 501, name: 'harbor' }],
+  available: [{ id: 1, name: 'harbor/docs', private: true, owner: 501 }, { id: 2, name: 'harbor/ship', private: true, owner: 501 }], rules: [rule()], undelivered: [], pending: null, ...patch,
 })
 const vault = (patch) => connection({ kind: 'token', broker: null, installUrl: null, credential: { id: 'g', name: 'GH_TOKEN', scope: 'global' }, ...patch })
 
@@ -47,16 +52,20 @@ function mount(t, connections, options = {}) {
   const button = (text) => all('button').find((b) => b.textContent === text)
   const text = () => w.document.body.textContent
   const open = async () => { (await waitFor(() => all('[data-part=connection-row]')[0])).click(); await waitFor(() => button('移除連線')) }
-  return { w, data, calls, asked, opened, all, button, text, open, state: (value) => { latest = value; listeners.forEach((cb) => cb(value)) }, saves: () => calls.filter(([op]) => op === 'configure') }
+  /** Opens the account, then the rule at `index`. */
+  const openRule = async (index = 0) => { await open(); all('[data-part=connection-row]')[index].click(); await waitFor(() => button('移除規則')) }
+  const toggle = (name) => all('[role=switch]').find((b) => b.getAttribute('aria-label') === name)
+  const press = async (label) => { const b = await waitFor(() => button(label) && !button(label).disabled && button(label)); b.click() }
+  return { w, data, calls, asked, opened, all, button, text, open, openRule, toggle, press, state: (value) => { latest = value; listeners.forEach((cb) => cb(value)) }, saves: () => calls.filter(([op]) => op === 'configure') }
 }
 
 test('shows a skeleton until the first list, then both ways to connect; a chosen account opens', async (t) => {
-  const page = mount(t, [], { active: false, grant: { id: 'grant-1' }, result: (op) => { if (op === 'connect') { page.data.connections = [connection({ enabled: false })]; return { id: 'a' } } } })
+  const page = mount(t, [], { active: false, grant: { id: 'grant-1' }, result: (op) => { if (op === 'connect') { page.data.connections = [connection({ rules: [] })]; return { id: 'a' } } } })
   assert.ok(await waitFor(() => page.all('[aria-busy=true],[role=status]')[0]))
   assert.equal(page.button('連接 GitHub'), undefined)
   page.state({ active: true, locale: 'zh-TW' })
   ;(await waitFor(() => page.button('連接 GitHub'))).click()
-  await waitFor(() => page.button('啟用同步'))
+  await waitFor(() => page.button('新增同步規則'))
   assert.deepEqual(page.asked, [['connect-account', 'github', undefined]])
   assert.deepEqual(page.calls[0], ['connect', { credential: 'grant-1' }])
 })
@@ -106,43 +115,151 @@ test('without an install page there is no button for it, and only an OAuth conne
   }
 })
 
-test('triggers, bots and chosen repositories are saved together', async (t) => {
-  const page = mount(t, [vault({ all: false, repositories: [1] })])
+test('the account lists its rules with their project, state and problems; its row on the first page sums them up', async (t) => {
+  const page = mount(t, [connection({
+    rules: [
+      rule(),
+      rule({ id: 'r2', scope: { type: 'repository', id: 2, name: 'harbor/ship' }, projectId: 'two', enabled: false, synced: null, replaces: 'harbor' }),
+      rule({ id: 'r3', scope: { type: 'owner', id: 502, name: 'studio' }, error: '目的專案已封存或刪除，請選擇另一個專案。', synced: null }),
+    ],
+  })])
+  const [row] = await waitFor(() => page.all('[data-part=connection-row]').length && page.all('[data-part=connection-row]'))
+  assert.match(row.textContent, /^mei3 條同步規則 · 上次同步 .*studio：目的專案已封存或刪除，請選擇另一個專案。同步中$/)
   await page.open()
+  const rows = page.all('[data-part=rules] [data-part=connection-row]').map((r) => r.textContent)
+  assert.match(rows[0], /^harborHarbor · 上次同步 .*同步中$/)
+  assert.equal(rows[1], 'harbor/shipStudio已暫停')
+  assert.equal(rows[2], 'studioHarbor目的專案已封存或刪除，請選擇另一個專案。已停止')
+  // Another rule's problem is not the account's.
+  assert.equal(page.all('[role=alert]').length, 0)
+  assert.equal(page.button('在 GitHub 選擇儲存庫').dataset.variant, 'secondary')
+})
+
+test('without a readable repository choosing some on GitHub comes first and no rule can be made', async (t) => {
+  const page = mount(t, [connection({ available: [], owners: [], rules: [] })])
+  await page.open()
+  assert.equal(page.button('在 GitHub 選擇儲存庫').dataset.variant, 'primary')
+  assert.equal(page.button('新增同步規則').disabled, true)
+})
+
+test('a new rule: owners before repositories, those with a rule cannot be chosen, and the saved rule opens', async (t) => {
+  const page = mount(t, [connection({ projectId: 'one', owners: [{ id: 501, name: 'harbor' }, { id: 502, name: 'studio' }] })], {
+    result: (op) => { if (op === 'configure') { page.data.connections[0].rules.push(rule({ id: 'r2', scope: { type: 'repository', id: 2, name: 'harbor/ship' }, replaces: 'harbor' })); return { rule: 'r2' } } },
+  })
+  await page.open()
+  await page.press('新增同步規則')
+  const options = await waitFor(() => page.all('[data-part=scopes] label').length && page.all('[data-part=scopes] label'))
+  assert.deepEqual(options.map((l) => [l.querySelector('span').textContent, l.querySelector('input').disabled]), [['harbor（所有儲存庫）', true], ['studio（所有儲存庫）', false], ['harbor/docs', false], ['harbor/ship', false]])
+  assert.equal(page.all('input[type=search]').length, 0)
+  assert.deepEqual([page.button('啟用同步').disabled, page.button('只儲存').disabled], [true, true])
+  assert.equal(page.button('移除規則'), undefined)
+  options[3].querySelector('input').click()
+  // Its owner has a rule, which stops counting for it.
+  await waitFor(() => /不套用 harbor 的規則/.test(page.text()))
+  page.toggle('留言提及我').click()
+  await page.press('啟用同步')
+  await waitFor(() => page.button('移除規則'))
+  assert.deepEqual(page.saves()[0][1], { id: 'a', scope: { type: 'repository', id: 2 }, projectId: 'one', workflowId: '', triggers: { own: true, mention: false, review: true }, bots: false, enabled: true })
+  assert.equal(page.all('h1')[0].textContent, 'harbor/ship')
+  assert.equal(page.all('[data-part=scopes]').length, 0)
+  page.all('[data-part=connection-back]')[0].click()
+  await waitFor(() => page.button('移除連線'))
+  // The row it came from has the focus.
+  assert.equal(page.w.document.activeElement.dataset.id, 'r2')
+})
+
+test('a long choice can be searched, and the choice stays', async (t) => {
+  const available = Array.from({ length: 30 }, (_, i) => ({ id: i + 1, name: 'harbor/dock-' + i, private: true, owner: 501 }))
+  const page = mount(t, [connection({ available, rules: [] })])
+  await page.open()
+  await page.press('新增同步規則')
+  const search = await waitFor(() => page.all('input[type=search]')[0])
+  const type = (value) => {
+    Object.getOwnPropertyDescriptor(page.w.HTMLInputElement.prototype, 'value').set.call(search, value)
+    search.dispatchEvent(new page.w.Event('input', { bubbles: true }))
+  }
+  type('DOCK-17')
+  await waitFor(() => page.all('[data-part=scopes] label').length === 1)
+  page.all('[data-part=scopes] input')[0].click()
+  type('')
+  await waitFor(() => page.all('[data-part=scopes] label').length === 31)
+  const checked = () => page.all('[data-part=scopes] input:checked').map((i) => i.closest('label').textContent)
+  assert.deepEqual(checked(), ['harbor/dock-17'])
+  // What would be saved stays in sight whatever is searched.
+  type('dock-21')
+  await waitFor(() => page.all('[data-part=scopes] label').length === 2)
+  assert.deepEqual(checked(), ['harbor/dock-17'])
+  type('nothing like it')
+  await waitFor(() => /沒有符合搜尋的帳號或儲存庫。/.test(page.text()))
+  assert.deepEqual(page.all('[data-part=scopes] label').map((l) => l.textContent), ['harbor/dock-17'])
+})
+
+test('a rule is saved with its own id, and tried or paused by itself', async (t) => {
+  const page = mount(t, [connection({ rules: [rule(), rule({ id: 'r2', scope: { type: 'repository', id: 2, name: 'harbor/ship' } })] })])
+  await page.openRule(1)
   assert.equal(page.button('儲存'), undefined)
-  const box = (name) => page.all('[data-part=check]').find((l) => l.textContent === name).querySelector('input')
-  assert.deepEqual([box('harbor/docs').checked, box('harbor/ship').checked], [true, false])
-  box('harbor/docs').click()
-  await waitFor(() => page.button('儲存')?.disabled)
-  box('harbor/ship').click()
-  page.all('[role=switch][aria-label=留言提及我]')[0].click()
-  page.all('[role=switch][aria-label=包含機器人的留言]')[0].click()
-  ;(await waitFor(() => page.button('儲存') && !page.button('儲存').disabled && page.button('儲存'))).click()
+  page.toggle('留言提及我').click()
+  page.toggle('包含機器人的留言').click()
+  await page.press('儲存')
   await waitFor(() => page.saves().length)
-  assert.deepEqual(page.saves()[0][1], { id: 'a', projectId: 'one', workflowId: '', all: false, repositories: [2], triggers: { own: true, mention: false, review: true }, bots: true, enabled: true })
+  assert.deepEqual(page.saves()[0][1], { id: 'a', rule: 'r2', projectId: 'one', workflowId: '', triggers: { own: true, mention: false, review: true }, bots: true, enabled: true })
+  await page.press('立即同步')
+  await waitFor(() => page.calls.some(([op]) => op === 'sync'))
+  assert.deepEqual(page.calls.find(([op]) => op === 'sync')[1], { id: 'a', rule: 'r2' })
 })
 
 test('pausing keeps the saved settings and leaves an unsaved edit out', async (t) => {
   const page = mount(t, [connection()])
-  await page.open()
-  page.all('[role=switch][aria-label=包含機器人的留言]')[0].click()
+  await page.openRule()
+  page.toggle('包含機器人的留言').click()
   await waitFor(() => page.button('儲存'))
   page.button('暫停同步').click()
   await waitFor(() => page.saves().length)
   assert.deepEqual([page.saves()[0][1].enabled, page.saves()[0][1].bots], [false, false])
   // Paused, the edit is still there to be saved.
-  page.data.connections = [connection({ enabled: false })]
+  page.data.connections = [connection({ rules: [rule({ enabled: false })] })]
   page.w.dispatchEvent(new page.w.Event('focus'))
   await waitFor(() => page.button('啟用同步'))
-  assert.equal(page.all('[role=switch][aria-label=包含機器人的留言]')[0].getAttribute('aria-checked'), 'true')
+  assert.equal(page.toggle('包含機器人的留言').getAttribute('aria-checked'), 'true')
   assert.ok(page.button('只儲存'))
 })
 
-test('problems and a needed reconnection stay visible, and a refusal shows its reason', async (t) => {
-  const page = mount(t, [connection({ reauth: true, error: 'GitHub 授權已失效，請重新連接。', unreadable: [{ id: 3, name: 'harbor/gone', retry: false }, { id: 4, name: 'harbor/slow', retry: true }] })])
+test('removing a rule says what follows, asks twice and returns to the account', async (t) => {
+  const page = mount(t, [connection({ rules: [rule(), rule({ id: 'r2', scope: { type: 'repository', id: 2, name: 'harbor/ship' }, replaces: 'harbor' })] })], {
+    result: (op) => { if (op === 'removeRule') page.data.connections = [connection()] },
+  })
+  await page.openRule()
+  assert.match(page.text(), /停止同步 harbor 並刪除這條規則的設定，無法復原/)
+  page.all('[data-part=connection-back]')[0].click()
+  await waitFor(() => page.button('移除連線'))
+  page.all('[data-part=connection-row]')[1].click()
+  await waitFor(() => page.button('移除規則'))
+  assert.match(page.text(), /無法復原。harbor\/ship 會改用 harbor 的規則/)
+  page.button('移除規則').click()
+  await page.press('確認移除')
+  await waitFor(() => page.button('移除連線'))
+  assert.deepEqual(page.calls.find(([op]) => op === 'removeRule')[1], { id: 'a', rule: 'r2' })
+})
+
+test('Escape leaves a rule for its account, then the account for the list', async (t) => {
+  const page = mount(t, [connection()])
+  await page.openRule()
+  const escape = () => page.w.document.body.dispatchEvent(new page.w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+  escape()
+  await waitFor(() => page.button('移除連線'))
+  escape()
+  await waitFor(() => page.button('指定憑證') && !page.button('移除連線'))
+})
+
+test('the account’s problems stay visible on its rules too, a rule’s own only there, and a refusal shows its reason', async (t) => {
+  const page = mount(t, [connection({ reauth: true, error: 'GitHub 授權已失效，請重新連接。', rules: [rule({ unreadable: [{ id: 3, name: 'harbor/gone', retry: false }, { id: 4, name: 'harbor/slow', retry: true }] })] })])
   await waitFor(() => /需要重新連接/.test(page.text()))
   await page.open()
-  assert.deepEqual(page.all('[role=alert]').map((p) => p.textContent), ['GitHub 授權已失效，請重新連接。', '無法讀取 harbor/gone。', 'harbor/slow 讀取失敗，會自動重試。'])
+  const alerts = () => page.all('[role=alert]').map((p) => p.textContent)
+  assert.deepEqual(alerts(), ['GitHub 授權已失效，請重新連接。'])
+  page.all('[data-part=connection-row]')[0].click()
+  await waitFor(() => page.button('立即同步'))
+  assert.deepEqual(alerts(), ['GitHub 授權已失效，請重新連接。', '無法讀取 harbor/gone。', 'harbor/slow 讀取失敗，會自動重試。'])
   page.data.refuse = '這個憑證屬於另一個 GitHub 帳號，請新增連線。'
   page.button('立即同步').click()
   await waitFor(() => page.text().includes(page.data.refuse))
@@ -153,9 +270,14 @@ test('what could not become a task is named with a link, and can be put aside', 
     { key: 'github:1:comment:7', kind: 'comment', name: 'harbor/ship#5', url: 'https://github.com/harbor/ship/pull/5#issuecomment-7' },
     { key: 'github:1:review_request:8', kind: 'review_request', name: 'harbor/ship#6', url: 'https://github.com/harbor/ship/pull/6' },
   ]
-  const page = mount(t, [connection({ undelivered: items })])
-  await waitFor(() => /有 2 則內容無法開任務/.test(page.text()))
+  const orphan = { key: 'github:1:comment:9', kind: 'comment', name: 'studio/site#1', url: 'https://github.com/studio/site/pull/1' }
+  const page = mount(t, [connection({ rules: [rule({ undelivered: items })], undelivered: [orphan] })])
+  await waitFor(() => /harbor：有 2 則內容無法開任務。 有 1 則內容無法開任務/.test(page.text()))
   await page.open()
+  // One without a rule any more is shown on the account.
+  assert.deepEqual(page.all('[role=alert] a').map((a) => a.textContent), ['studio/site#1'])
+  page.all('[data-part=connection-row]')[0].click()
+  await waitFor(() => page.button('移除規則'))
   assert.deepEqual(page.all('[role=alert] a').map((a) => [a.textContent, a.getAttribute('href')]), [['harbor/ship#5', items[0].url], ['harbor/ship#6', items[1].url]])
   assert.match(page.all('[role=alert]')[0].textContent, /留言無法開任務/)
   assert.match(page.all('[role=alert]')[1].textContent, /審查邀請無法開任務/)
@@ -173,18 +295,102 @@ test('a removed OAuth account is never called a deleted vault item', async (t) =
 
 test('a refresh changes what changed and keeps an edit in progress; one failed read says nothing', async (t) => {
   const page = mount(t, [connection()])
-  await page.open()
-  const row = page.all('[role=switch][aria-label=包含機器人的留言]')[0]
+  await page.openRule()
+  const row = page.toggle('包含機器人的留言')
   row.click()
   await waitFor(() => page.button('儲存'))
-  page.data.connections = [connection({ delivered: 9 })]
+  page.data.connections = [connection({ rules: [rule({ delivered: 9 })] })]
   page.w.dispatchEvent(new page.w.Event('focus'))
   await waitFor(() => /接收 9 則/.test(page.text()))
-  assert.equal(page.all('[role=switch][aria-label=包含機器人的留言]')[0], row)
+  assert.equal(page.toggle('包含機器人的留言'), row)
   assert.equal(row.getAttribute('aria-checked'), 'true')
   page.data.fail = true
   page.w.dispatchEvent(new page.w.Event('focus'))
   await new Promise((r) => setTimeout(r, 40))
   assert.equal(page.all('[role=alert]').length, 0)
   assert.ok(page.button('儲存'))
+})
+
+const settled = () => new Promise((r) => setTimeout(r, 60))
+const two = () => [rule(), rule({ id: 'r2', scope: { type: 'repository', id: 2, name: 'harbor/ship' } })]
+/** A save that ends when the test says so, leaving `after` as the stored connection. */
+function slow(after, result = { ok: true }) {
+  const save = {}
+  save.result = (op) => op === 'configure' && new Promise((resolve) => (save.finish = () => (after && (save.page.data.connections = [after]), resolve(result))))
+  return save
+}
+
+test('an error stays on the page it belongs to and is gone after leaving it', async (t) => {
+  const page = mount(t, [connection({ rules: two() })])
+  await page.openRule(0)
+  page.data.refuse = '請選擇這個專案的工作流程。'
+  page.toggle('留言提及我').click()
+  await page.press('儲存')
+  await waitFor(() => page.text().includes(page.data.refuse))
+  for (const index of [1, 0]) {
+    page.all('[data-part=connection-back]')[0].click()
+    await waitFor(() => page.button('移除連線'))
+    assert.equal(page.all('[role=alert]').length, 0)
+    page.all('[data-part=connection-row]')[index].click()
+    await waitFor(() => page.button('移除規則'))
+    assert.equal(page.all('[role=alert]').length, 0)
+  }
+})
+
+test('a save that ends after the person left does not bring them back', async (t) => {
+  const save = slow(connection(), { rule: 'r1' })
+  const page = (save.page = mount(t, [connection({ rules: [], projectId: 'one' })], save))
+  await page.open()
+  await page.press('新增同步規則')
+  ;(await waitFor(() => page.all('[data-part=scopes] input')[0])).click()
+  await page.press('啟用同步')
+  await waitFor(() => save.finish)
+  page.all('[data-part=connection-back]')[0].click()
+  await waitFor(() => page.button('移除連線'))
+  save.finish()
+  await waitFor(() => page.all('[data-part=rules] [data-part=connection-row]').length)
+  await settled()
+  assert.equal(page.all('h1')[0].textContent, 'mei')
+})
+
+test('a switch changed while a save is under way stays as an edit, also on the page of a new rule', async (t) => {
+  const bots = connection({ rules: [rule({ bots: true })] })
+  for (const made of [false, true]) {
+    const save = slow(bots, { rule: 'r1' })
+    const page = (save.page = mount(t, [connection(made ? { rules: [], projectId: 'one' } : {})], save))
+    if (made) {
+      await page.open()
+      await page.press('新增同步規則')
+      ;(await waitFor(() => page.all('[data-part=scopes] input')[0])).click()
+    } else await page.openRule()
+    page.toggle('包含機器人的留言').click()
+    await page.press(made ? '啟用同步' : '儲存')
+    await waitFor(() => save.finish)
+    page.toggle('留言提及我').click()
+    save.finish()
+    await waitFor(() => page.button('移除規則') && page.button('儲存') && !page.button('儲存').disabled)
+    await settled()
+    const state = (name) => page.toggle(name).getAttribute('aria-checked')
+    assert.deepEqual([state('留言提及我'), state('包含機器人的留言')], ['false', 'true'])
+    // Undone, nothing is left to save.
+    page.toggle('留言提及我').click()
+    await waitFor(() => !page.button('儲存'))
+  }
+})
+
+test('a refresh renews what was not edited', async (t) => {
+  const page = mount(t, [connection()])
+  await page.openRule()
+  page.toggle('留言提及我').click()
+  page.data.connections = [connection({ rules: [rule({ bots: true })] })]
+  page.w.dispatchEvent(new page.w.Event('focus'))
+  await waitFor(() => page.toggle('包含機器人的留言').getAttribute('aria-checked') === 'true')
+  assert.equal(page.toggle('留言提及我').getAttribute('aria-checked'), 'false')
+})
+
+test('a setting that waits for repositories is shown on the list and the account', async (t) => {
+  const page = mount(t, [connection({ rules: [], owners: [], available: [], pending: { projectId: 'one', enabled: true } })])
+  assert.equal((await waitFor(() => page.all('[data-part=connection-row]')[0])).textContent, 'meiHarbor等待儲存庫')
+  await page.open()
+  assert.match(page.text(), /讀到儲存庫後會開始同步，專案：Harbor。/)
 })
