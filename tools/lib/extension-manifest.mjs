@@ -2,6 +2,7 @@
 // Keep in step with core when the managed manifest contract changes.
 import { assertPackageEntries, assertPackagePath, EXTENSION_ID, LIMITS } from './rules.mjs'
 import { CATEGORIES } from './manifest.mjs'
+import { iconMime } from './icon.mjs'
 
 export const MANIFEST_FILE = 'extension.json'
 export const MANIFEST_API_VERSION = 2
@@ -136,16 +137,18 @@ export function parseExtensionManifest(input, packagePaths) {
   if (new Set(dependencies.map(d => d.id)).size !== dependencies.length) return invalid('duplicate dependencies')
   const emblem = m.emblem === undefined ? undefined : file(m.emblem, 'emblem')
   if (emblem !== undefined && emblem.split('/').at(-1) !== 'emblem.webp') return invalid('emblem')
+  const icon = m.icon === undefined ? undefined : file(m.icon, 'icon')
+  if (icon !== undefined && !iconMime(icon)) return invalid('icon')
   return { id, version: ver, engine: { api: 2 }, category,
     name: localized(m.name, 'name', 128), description: localized(m.description, 'description', 4096),
     tags: list(m.tags ?? [], 'tags', 20).map(value => text(value, 'tag', 64)),
-    ...(emblem ? { emblem } : {}), ...(m.readme === undefined ? {} : { readme: file(m.readme, 'readme') }),
+    ...(emblem ? { emblem } : {}), ...(icon ? { icon } : {}), ...(m.readme === undefined ? {} : { readme: file(m.readme, 'readme') }),
     ...(m.changelog === undefined ? {} : { changelog: file(m.changelog, 'changelog') }),
     contributes, skills, workflows, server, dependencies, permissions: [...new Set(permissions)] }
 }
 
 /**
- * Package files a raw manifest names, for staging: server entry, readme, changelog, emblem, workflows, view assets and
+ * Package files a raw manifest names, for staging: server entry, readme, changelog, emblem, icon, workflows, view assets and
  * each skill's whole folder (the daemon hands a skill its folder). Reads the raw object without validating it; parse validates later.
  * `exists(path)` and `listDir(path)` read the source package.
  */
@@ -153,7 +156,7 @@ export function manifestReferences(raw, { exists, listDir }) {
   const paths = new Set(), clean = value => (typeof value === 'string' ? value.replace(/^\.\//, '') : undefined)
   const add = value => { const path = clean(value); if (path && exists(path)) paths.add(path) }
   if (raw && typeof raw === 'object') {
-    add(raw.server?.main); add(raw.readme); add(raw.changelog); add(raw.emblem)
+    add(raw.server?.main); add(raw.readme); add(raw.changelog); add(raw.emblem); add(raw.icon)
     for (const workflow of Array.isArray(raw.workflows) ? raw.workflows : []) add(workflow)
     for (const view of Array.isArray(raw.contributes?.views) ? raw.contributes.views : []) { add(view?.script); add(view?.style) }
     for (const skill of Array.isArray(raw.skills) ? raw.skills : []) {

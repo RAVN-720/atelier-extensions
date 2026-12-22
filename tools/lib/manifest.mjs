@@ -4,6 +4,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { gunzipSync } from 'node:zlib'
 import { compareVersions, EXTENSION_ID } from './rules.mjs'
+import { ICON_API, iconMime } from './icon.mjs'
 
 const VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
 const PROVIDER_ID = /^[a-z][a-z0-9-]{0,63}$/
@@ -16,7 +17,7 @@ const CONTRIBUTION_KEYS = new Set([...EXECUTABLE_KEYS, 'background', 'commands',
 const SLOTS = new Set(['chat.footer', 'settings.page', 'workspace.page', 'overlay.utility-trigger', 'overlay.utility-panel', 'task.detail', 'review.host-list'])
 const PACKAGE_PATH = /^(?:\.\/)?[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*$/
 /** Fields the daemon reads from an SDK package.json; stage-dist keeps exactly these. */
-export const NORMALIZED_FIELDS = ['name', 'displayName', 'version', 'description', 'type', 'main', 'engines', 'category', 'contributes']
+export const NORMALIZED_FIELDS = ['name', 'displayName', 'version', 'description', 'type', 'main', 'engines', 'category', 'icon', 'contributes']
 
 const record = value => !!value && typeof value === 'object' && !Array.isArray(value)
 const versionParts = value => (typeof value === 'string' ? VERSION.exec(value)?.slice(1).map(Number) : undefined)
@@ -104,7 +105,12 @@ export function parseManifest(value, id, hostVersion) {
   if (main === undefined && (raw.commands?.length || EXECUTABLE_KEYS.some(key => raw[key]?.length))) invalid('executable contributions require main')
   if (value.displayName !== undefined && (typeof value.displayName !== 'string' || !value.displayName.trim())) invalid('displayName must be a nonempty string')
   if (value.category !== undefined && !CATEGORIES.includes(value.category)) invalid(`category must be one of ${CATEGORIES.join(', ')}`)
-  return { name: id, version: value.version, engines: { atelier: minimum }, main, contributes: raw, displayName: value.displayName, category: value.category }
+  // API 1.32 package icon; verify-dist checks the bytes. Older hosts ignore the field, so require the API that shows it.
+  const icon = value.icon
+  if (icon !== undefined && (!packageFile(icon, '') || !iconMime(icon))) invalid('icon must be a relative .svg, .png or .webp path in the package')
+  if (icon !== undefined && compareVersions(requested.join('.'), ICON_API) < 0) invalid(`icon needs engines.atelier ^${ICON_API} or later`)
+  return { name: id, version: value.version, engines: { atelier: minimum }, main, contributes: raw, displayName: value.displayName, category: value.category,
+    ...(icon === undefined ? {} : { icon: icon.replace(/^\.\//, '') }) }
 }
 
 /** Version of the vendored SDK tarball (vendor/atelier-extension-sdk-<v>.tgz), read from its package.json. Exactly one tarball is expected. */

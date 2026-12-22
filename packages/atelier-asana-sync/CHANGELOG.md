@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.3.0
+
+- Shows the Asana mark as its icon in 設定 → 擴充 and its settings entry (Atelier 1.32; earlier versions show the default glyph).
+
 ## 2.2.0
 
 - Connect an Asana account with a vault item that holds its personal access token, chosen in Atelier's own picker (API 1.29). Rules, writeback and comments work as with OAuth, and no Asana app is needed.

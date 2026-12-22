@@ -1,15 +1,16 @@
 {
   "name": "atelier-notion-sync",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "displayName": "Notion 同步",
   "category": "integration",
   "description": "你的 Notion 頁面有人留言時，開任務或接到正在處理該頁的任務。",
   "private": true,
   "main": "./index.cjs",
   "engines": {
-    "atelier": "^1.29.0",
+    "atelier": "^1.32.0",
     "node": ">=22.13.0"
   },
+  "icon": "icon.svg",
   "contributes": {
     "background": true,
     "commands": [
@@ -45,7 +46,8 @@
     "sync.cjs",
     "dist/view.js",
     "dist/view.css",
-    "README.md"
+    "README.md",
+    "icon.svg"
   ],
   "scripts": {
     "test": "node --test *.test.cjs",

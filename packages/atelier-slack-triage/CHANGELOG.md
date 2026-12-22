@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.9.0
+
+- Shows its own icon (the Slack glyph Outbox uses, from Lucide, ISC) in 設定 and the extension list. Requires Atelier API 1.32.
+
 ## 1.8.0
 
 - 設定 → Slack 同步 lists the connected workspaces, each with its state, the project for mentions and private messages, the last sync and any error. A row opens that workspace's page with its tokens, 標註我, 私訊, channels and 移除連線; 新增連線 opens the new one. Escape or the back control returns to the list.

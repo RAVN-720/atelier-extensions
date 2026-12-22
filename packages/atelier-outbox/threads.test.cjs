@@ -115,3 +115,17 @@ test('a calendar invite joins the thread of the message it answers',()=>{
   // Without a conversation it stands alone.
   assert.equal(fromCore({...invite,conversation:null}).thread,'calendar:c1')
 })
+
+test('Slack mrkdwn reads as text with names, links and the basic styles; snake_case and an open fence stay text', () => {
+  const { slackMarkup, peopleTitle } = require('./threads.cjs')
+  assert.deepEqual(slackMarkup('hi <@U1> in <#C1|team>: *bold* _it_ ~old~ `x` <https://example.org/a?b=1&amp;c=2|doc> &lt;ok&gt;', { U1: 'Miya' }), [
+    { text: 'hi ' }, { text: '@Miya', mention: true }, { text: ' in ' }, { text: '#team', mention: true }, { text: ': ' },
+    { text: 'bold', bold: true }, { text: ' ' }, { text: 'it', italic: true }, { text: ' ' }, { text: 'old', strike: true }, { text: ' ' },
+    { text: 'x', code: true }, { text: ' ' }, { text: 'doc', href: 'https://example.org/a?b=1&c=2' }, { text: ' <ok>' }])
+  assert.deepEqual(slackMarkup('snake_case_name 2*3*4 :pray:'), [{ text: 'snake_case_name 2*3*4 :pray:' }])
+  assert.deepEqual(slackMarkup('run\n```npm test```\n```open'), [{ text: 'run\n' }, { text: 'npm test', pre: true }, { text: '\n' }, { text: '```open' }])
+  assert.equal(slackMarkup('<@U9>')[0].text, '@U9')
+  assert.equal(peopleTitle(['Miya']), 'Miya')
+  assert.equal(peopleTitle(['A', undefined, 'B', 'C', 'D']), 'A、B、C 等 4 人')
+  assert.equal(peopleTitle([undefined]), '')
+})

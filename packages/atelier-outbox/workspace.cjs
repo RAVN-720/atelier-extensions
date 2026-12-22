@@ -6,6 +6,7 @@ const { createSlackDM, isDM } = require('./slack-dm.cjs')
 const { createDirect } = require('./direct.cjs')
 const { fromOutbox, fromCore, groupThreads, messageRef, slackRef } = require('./threads.cjs')
 const { isInvite, proposeInvite } = require('./invites.cjs')
+const { createConversation, place } = require('./conversation.cjs')
 
 // This message carries only an opaque receipt, never the target, text, attachment bytes or credentials.
 function handoff({id, token, automatic, actions}) {
@@ -37,6 +38,7 @@ function activateWorkspace(context, providers) {
   const accounts = createAccounts({db,secrets:ws.secrets,credentials:ws.credentials})
   const slack = createSlackDM({accounts})
   const direct = createDirect({...providers,accounts})
+  const talk = createConversation({accounts})
   const queue = createQueue({
     db, intake:ws.intake,
     validate: direct.validate,
@@ -94,6 +96,38 @@ function activateWorkspace(context, providers) {
   })
   // The page's badge (API 1.27): the number 需要我處理 shows, in conversations.
   view('count', () => groupThreads([...queue.list().items.map(fromOutbox),...(core ? core.list() : []).map(fromCore)]).filter(t => t.state === 'pending').length)
+  // The Slack conversation a draft answers (2.15), read live with the account that sends DM replies. Only conversations
+  // this page lists qualify: a draft of either queue, or a message a task in progress handles. Nothing is stored.
+  view('conversation', async input => {
+    const {origin:kind,id,before} = input || {}
+    if (typeof id !== 'string' || !id || (before !== undefined && (typeof before !== 'string' || !/^\d{10}\.\d{6}$/.test(before))))
+      throw new Error('找不到這段對話。')
+    let projectId = null, target = null, proof = null
+    if (kind === 'outbox') {
+      const item = queue.list().items.find(value => value.id === id)
+      if (item && /slack/i.test(item.service)) {
+        projectId = item.projectId; target = item.target
+        const intake = queue.proof(id)
+        if (isDM(item,intake) && intake?.packageId === 'atelier-slack-triage') proof = intake
+      }
+    } else if (kind === 'core' && core) {
+      const draft = core.list().find(value => value.id === id)
+      if (draft) { projectId = draft.projectId; target = draft.action === 'calendar.invite' ? draft.conversation : draft.target }
+    } else if (kind === 'message' && core?.messages) {
+      const message = core.messages().items.find(value => value.url === id)
+      if (message) { projectId = message.projectId; target = message.url }
+    }
+    const where = place(target)
+    if (!projectId || !where) throw new Error('找不到這段對話。')
+    // A DM bound to its receiving user is read only with that user's account, the one that sends the reply.
+    const result = await talk.read(projectId,{...where,proof:proof && place(proof.target)?.channel === where.channel ? proof : null},before)
+    const missing = result.ids.filter(user => !result.people[user])
+    const known = missing.length && core?.names ? core.names([{projectId,workspace:where.workspace,ids:missing}]).names : {}
+    const people = {...result.people}
+    for (const user of missing) if (known[where.workspace + '/' + user]) people[user] = known[where.workspace + '/' + user]
+    const {ids,...rest} = result
+    return {...rest,people}
+  })
   view('taskDecide', input => {
     if (!core) throw new Error('請更新 Atelier 後再處理任務草稿。')
     return core.decide(input)
