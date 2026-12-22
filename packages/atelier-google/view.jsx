@@ -1,0 +1,187 @@
+import { useEffect, useRef, useState } from 'react'
+import { createRoot } from 'react-dom/client'
+import { Button, Input } from '../../view-ui/Controls'
+import { CredentialButton, credentialLabel } from '../../view-ui/CredentialButton'
+import { LoadingSkeleton } from '../../view-ui/LoadingSkeleton'
+import './view.css'
+
+const call = (op, input = {}) => globalThis.atelierView.call('atelier-google.' + op, input)
+const pickTitle = '選擇 Google OAuth 用戶端'
+const states = { ready: '已連線', reauth: '需要重新授權', project: '選擇專案' }
+const open = (url) => globalThis.atelierView.openExternal(url)
+
+/** The consent page is open in the browser; the person pastes back the address it could not load. */
+function Authorization({ id, pending, disabled, run }) {
+  const [address, setAddress] = useState('')
+  return (
+    <div data-part="authorize">
+      <span>
+        授權後瀏覽器會顯示無法連線，把網址列的網址貼到這裡。
+        <a href={pending.url} onClick={(e) => (e.preventDefault(), open(pending.url))}>
+          再次開啟授權頁
+        </a>
+      </span>
+      <Input
+        aria-label="授權後的網址"
+        placeholder="http://127.0.0.1:8765/?state=…&code=…"
+        value={address}
+        disabled={disabled}
+        onChange={(e) => setAddress(e.target.value)}
+      />
+      <footer>
+        <Button variant="primary" disabled={disabled || !address.trim()} onClick={() => run('finish', { id, address })}>
+          完成連線
+        </Button>
+        <Button disabled={disabled} onClick={() => run('cancel', { id })}>
+          取消
+        </Button>
+      </footer>
+    </div>
+  )
+}
+
+function Connection({ data, projects, disabled, run, begin, onError }) {
+  const { id, email, state, error, credential, capabilities, pending } = data
+  const [projectId, setProject] = useState(data.projectId || '')
+  const [removing, setRemoving] = useState(false)
+  const changed = projectId !== (data.projectId || '')
+  return (
+    <section aria-label={email}>
+      <header>
+        <strong>{email}</strong>
+        <span data-state={state}>{states[state]}</span>
+      </header>
+      {error && <p role="alert">{error}</p>}
+      <span>權限 {capabilities.length ? capabilities.join('、') : '只有帳號身分'}</span>
+      <div data-part="credential">
+        <span>
+          OAuth 用戶端
+          <strong>{credentialLabel(credential) || '已刪除'}</strong>
+        </span>
+        <CredentialButton
+          title={pickTitle}
+          disabled={disabled}
+          onPick={(item) => begin({ id, credential: item.id })}
+          onError={onError}
+        >
+          更換
+        </CredentialButton>
+      </div>
+      <label>
+        專案
+        <select value={projectId} disabled={disabled} onChange={(e) => setProject(e.target.value)}>
+          <option value="" disabled>
+            選擇專案
+          </option>
+          {projects.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      {pending && <Authorization id={id} pending={pending} disabled={disabled} run={run} />}
+      <footer>
+        {changed && (
+          <Button variant="primary" disabled={disabled || !projectId} onClick={() => run('configure', { id, projectId })}>
+            儲存
+          </Button>
+        )}
+        {!pending && (
+          <Button variant={state === 'reauth' ? 'primary' : undefined} disabled={disabled} onClick={() => begin({ id })}>
+            重新授權
+          </Button>
+        )}
+        <Button
+          variant={removing ? 'danger' : undefined}
+          disabled={disabled}
+          onBlur={() => setRemoving(false)}
+          onClick={() => (removing ? run('disconnect', { id }) : setRemoving(true))}
+        >
+          {removing ? '確認移除' : '移除連線'}
+        </Button>
+      </footer>
+      {removing && <span role="status">撤銷 Google 授權並刪除這個連線，無法復原。保管庫項目會保留。</span>}
+    </section>
+  )
+}
+
+function App() {
+  const [data, setData] = useState(null), [error, setError] = useState(''), [pending, setPending] = useState(false)
+  const latest = useRef(0), failures = useRef(0)
+  async function load() {
+    const id = ++latest.current
+    try {
+      const next = await call('list')
+      if (id !== latest.current) return
+      failures.current = 0
+      setData((old) => (JSON.stringify(old) === JSON.stringify(next) ? old : next))
+    } catch {
+      if (id === latest.current && ++failures.current >= 2) setError('無法讀取設定。')
+    }
+  }
+  useEffect(() => {
+    // Calls are refused until the host marks the view active, so the first read waits for that.
+    let active = false
+    const stop = globalThis.atelierView.onState((state) => {
+      if (state.active && !active) load()
+      active = state.active
+    })
+    const timer = setInterval(() => active && load(), 15000)
+    return () => (stop(), clearInterval(timer))
+  }, [])
+  async function run(op, input) {
+    setPending(true)
+    setError('')
+    try {
+      const result = await call(op, input)
+      await load()
+      return result
+    } catch (e) {
+      setError(e.message || '請檢查連線。')
+    } finally {
+      setPending(false)
+    }
+  }
+  async function begin(input) {
+    const result = await run('begin', input)
+    if (result?.url) open(result.url)
+  }
+  if (!data) return error ? <p role="alert">{error}</p> : <LoadingSkeleton label="Google" />
+  return (
+    <main data-part="google-settings">
+      {error && <p role="alert">{error}</p>}
+      {data.connections.map((c) => (
+        <Connection
+          key={[c.id, c.projectId].join(':')}
+          data={c}
+          projects={data.projects}
+          disabled={pending}
+          run={run}
+          begin={begin}
+          onError={setError}
+        />
+      ))}
+      {data.pending ? (
+        <section aria-label="新增連線">
+          <header>
+            <strong>新增連線</strong>
+            <span>{credentialLabel(data.pending.credential)}</span>
+          </header>
+          <Authorization pending={data.pending} disabled={pending} run={run} />
+        </section>
+      ) : (
+        <CredentialButton
+          title={pickTitle}
+          variant={data.connections.length ? undefined : 'primary'}
+          disabled={pending}
+          onPick={(item) => begin({ credential: item.id })}
+          onError={setError}
+        >
+          新增連線
+        </CredentialButton>
+      )}
+    </main>
+  )
+}
+createRoot(document.getElementById('root')).render(<App />)
