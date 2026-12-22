@@ -58,6 +58,12 @@ Drafts that agents prepare with `node "$ATELIER_TASK_HELPER" outbox draft` live 
 
 Only the package that provides `slack-outbox` receives the member, and only calls made from its own view reach it. On an older host the member is missing: the page shows this package's queue alone and `atelier-outbox.taskDecide` asks for an update. Cancelling a core schedule is final; ask the task's agent for a new draft.
 
+## Calendar invites (API 1.31)
+
+`agent.propose` also takes a Google Calendar invite: `{action:"calendar.invite", key, target, title, start, end, timeZone, attendees, recurrence?, location?, meet?, account?, body?, note?}`. `key` and `target` name the message it answers (in a Slack 同步 wake, the wake's exact source key and link). This package checks that source and hands the invite to Atelier's task outbox (`workspace.taskOutbox.draft`), which keeps the approval form and sends it once from the project's Google connection (`atelier-google`). A task has one waiting invite; a newer one replaces it.
+
+In 訊息匣 the invite shares the row of the conversation it answers and shows the title, time in the event's zone, recurrence, guests, location, Meet and the agent's note. 核准並寄出邀請 approves it as written; 請 Agent 修改 sends it back. On an older Atelier the proposal is refused with a request to update.
+
 ## Slack DM delivery
 
 Use Slack Triage 1.3 or later. With Slack 同步 sharing its item (above), approving the first DM connects the account; its token needs im:history and chat:write. Otherwise, after receiving a draft, choose 直接送出設定, its project, Slack and the exact workspace. Pick the vault item with a user token that has im:history and chat:write for the original receiving user. Use a distinct project and account per workspace. Changing the connection resets that scope’s learning. Do not submit a batch spanning multiple Slack workspaces.

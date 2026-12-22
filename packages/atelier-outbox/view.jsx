@@ -280,6 +280,21 @@ function RescheduleButton({ d, zone, busy, move }) {
   </div>
 }
 
+// A calendar invite as Google receives it: the event's own time zone, the rules in words, every guest.
+function Invite({ d }) {
+  const v = d.invite
+  return <dl className="invite" data-part="invite">
+    <dt>標題</dt><dd><strong>{v.title}</strong></dd>
+    <dt>時間</dt><dd>{v.when} <small>{v.timeZone}</small></dd>
+    {v.repeat.length > 0 && <><dt>重複</dt><dd>{v.repeat.join('\n')}</dd></>}
+    <dt>邀請</dt><dd>{v.attendees.join('、')}</dd>
+    {v.location && <><dt>地點</dt><dd>{v.location}</dd></>}
+    <dt>Meet</dt><dd>{v.meet ? '附會議連結' : '不附'}</dd>
+    {v.account && <><dt>寄件帳號</dt><dd>{v.account}</dd></>}
+    {d.item.body && <><dt>說明</dt><dd>{d.item.body}</dd></>}
+  </dl>
+}
+
 const SlackText = ({ d }) => d.parts ? d.parts.map((p, i) => p.mention ? <mark key={i} className="mention">{p.text}</mark> : p.text) : d.text
 
 function DmState({ d, rule, settings }) {
@@ -320,14 +335,14 @@ function Draft({ d, zone, rule, settings, act, busy, update, save, revert, uploa
   if (d.state === 'sent') return <div className="msg mine" data-state="sent">
     <span className="avatar" aria-hidden="true">我</span>
     <div><div className="line"><strong>我</strong>{d.sentAt && <small>{hm(d.sentAt, zone)}</small>}
-      <small className="sent"><Check/>已送出並核對</small>
+      <small className="sent"><Check/>{d.invite ? '已建立活動並寄出邀請' : '已送出並核對'}</small>
       {/^https:\/\//.test(d.receipt) && <a className="receipt" href={d.receipt}><ExternalLink/></a>}</div>
-      <p>{d.text ? <SlackText d={d}/> : d.actions?.map(a => a.title).join('、')}</p></div>
+      {d.invite ? <Invite d={d}/> : <p>{d.text ? <SlackText d={d}/> : d.actions?.map(a => a.title).join('、')}</p>}</div>
   </div>
   const scheduled = d.state === 'scheduled', pending = d.state === 'pending'
   return <section className="draft" data-state={d.state}>
     <div className="line draft-head">
-      <h3>✦ {pending ? '回覆草稿' : tabs[d.state]}</h3>
+      <h3>✦ {pending ? (d.invite ? '日曆邀請' : '回覆草稿') : tabs[d.state]}</h3>
       <Pressable className="task-pill" title={'開啟任務：' + d.task} onClick={() => openTask(d.taskId)}><ListTodo/><span>{d.task}</span></Pressable>
       {outbox && r.mode === 'agent' && !r.workspace && <small className="line agent"><Bot/>Agent 代送</small>}
       {scheduled && d.sendAt && <small className="end line"><CalendarClock/>{hm(d.sendAt, zone)}</small>}
@@ -335,7 +350,8 @@ function Draft({ d, zone, rule, settings, act, busy, update, save, revert, uploa
     </div>
     {outbox && <DmState d={d} rule={rule} settings={settings}/>}
     {d.reason && !pending && <p className="warning">{d.reason}</p>}
-    {editable ? <div className="body-edit">
+    {d.invite?.note && <p className="note" data-part="invite-note">請先確認：{d.invite.note}</p>}
+    {d.invite ? <Invite d={d}/> : editable ? <div className="body-edit">
       {d.parts && <div className="body mentions" aria-hidden="true"><SlackText d={d}/>{'\n'}</div>}
       <MultilineInput ref={box} className="body" aria-label="回覆草稿" placeholder="輸入回覆" value={d.text} readOnly={busy}
         onChange={e => setBody(d, d.save ? d.save(e.target.value) : e.target.value)} onBlur={() => outbox && save(r.id)}/>
@@ -369,7 +385,8 @@ function Draft({ d, zone, rule, settings, act, busy, update, save, revert, uploa
         <Button aria-pressed={asking} disabled={busy} onClick={() => setAsking(!asking)}><MessageSquareReply/>請 Agent 修改</Button>
         {outbox && editable && r.mode === 'agent' && <Button variant="icon" className="attach" title="新增附件" aria-label="新增附件" disabled={busy || adding}
           onClick={() => input.current.click()}><Paperclip/></Button>}
-        <SendButton d={d} zone={zone} busy={busy} send={when => act(when ? 'schedule' : 'send', d, when)}/>
+        {d.invite ? <Button variant="primary" disabled={busy} onClick={() => act('send', d)}><Send/>核准並寄出邀請</Button>
+          : <SendButton d={d} zone={zone} busy={busy} send={when => act(when ? 'schedule' : 'send', d, when)}/>}
       </>}
     </div>}
     {preview && <Modal label={preview.name} close={() => show(null)}>{preview.src ? <img className="large" src={preview.src} alt={preview.name}/> : <p>{preview.size.toLocaleString()} bytes</p>}</Modal>}

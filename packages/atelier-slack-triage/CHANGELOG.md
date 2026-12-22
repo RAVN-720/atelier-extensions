@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.8.0
+
+- When a private message settles a meeting (a time agreed or accepted, once or repeating), the agent also proposes a Google Calendar invite to that person, even when no reply is needed. It waits in 訊息匣 next to the reply; you approve it and Atelier sends it from your Google account. Needs Atelier API 1.31, 訊息匣 2.14 and a connection under 設定 → Google (Google 1.0) for the project.
+
 ## 1.7.0
 
 - Renamed to 「Slack 同步」. Setup moved to 設定 → Slack 同步; the 「Slack 回饋」 page and the Slack section on tasks are removed.

@@ -380,3 +380,7 @@ dialog footer { margin-top:16px }
 .work-task .go { gap:4px; font-size:var(--text-sm); font-weight:600; color:var(--accent-text, var(--ink)); white-space:nowrap }
 .work-task .go svg { width:14px; height:14px }
 @media (max-width:700px) { .inbox .work-task { flex-wrap:wrap; gap:4px 10px } .work-task .identity { flex-basis:100%; order:3 } .work-task .work-state { width:auto } }
+.invite { display:grid; grid-template-columns:max-content 1fr; gap:4px 14px; margin:2px 0; font-size:var(--text-md) }
+.invite dt { color:var(--ink-2); font-size:var(--text-sm); padding-top:2px }
+.invite dd { margin:0; white-space:pre-wrap; overflow-wrap:anywhere }
+.note { color:var(--clay-butter-text,var(--ink)); background:color-mix(in srgb,var(--gold) 16%,transparent); padding:8px; border-radius:var(--small); overflow-wrap:anywhere }

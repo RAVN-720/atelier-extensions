@@ -99,3 +99,19 @@ test('a message a task is handling is one conversation, and drafts to decide com
   assert.deepEqual(states('sent'),[['working',2]])
   assert.deepEqual(groupThreads([draft('sent')]).map(t=>t.state),['sent'])
 })
+
+test('a calendar invite joins the thread of the message it answers',()=>{
+  const { fromCore, fromOutbox, groupThreads } = require('./threads.cjs')
+  const dm='https://sample-team.slack.com/archives/D0SAMPLE1/p1766200000000100'
+  const invite={id:'c1',revision:'r',taskId:'t',task:'DM',projectId:'p',project:'P',action:'calendar.invite',target:'https://calendar.google.com/calendar/r',
+    body:'',state:'pending',createdAt:2,conversation:dm,invite:{title:'1-1',when:'2027/1/13（三）14:00–15:00',timeZone:'Asia/Taipei',
+      attendees:['kai@example.org'],repeat:[],location:null,meet:true,note:null}}
+  const reply={id:'1',revision:1,projectId:'p',project:'P',task:'DM',taskId:'t',service:'Slack',target:dm,title:'Reply',body:'OK',state:'pending',createdAt:1}
+  const d=fromCore(invite)
+  assert.deepEqual([d.source,d.title,d.editable,d.target],['slack','日曆邀請',false,dm])
+  assert.equal(d.body,'1-1\n2027/1/13（三）14:00–15:00 Asia/Taipei\n邀請 kai@example.org\nGoogle Meet')
+  const [thread]=groupThreads([fromOutbox(reply),d])
+  assert.deepEqual([thread.drafts.length,thread.title,thread.pending],[2,'Reply',2])
+  // Without a conversation it stands alone.
+  assert.equal(fromCore({...invite,conversation:null}).thread,'calendar:c1')
+})

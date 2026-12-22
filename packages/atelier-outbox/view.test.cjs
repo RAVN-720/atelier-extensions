@@ -503,3 +503,32 @@ test('a new voice keeps its own conditions, text and comments across delayed swi
   assert.equal($('.voice-notes section p').textContent,'Clarify the date')
   assert.equal(voice.get(scope).text,'Default')
 })
+
+test('a calendar invite joins its DM reply in one thread and is approved as written',async t=>{
+  const dm='https://sample-team.slack.com/archives/D0SAMPLE1/p1766200000000100'
+  const items=[{projectId:'p',project:'P',id:'1',task:'Sample DM',taskId:'t',revision:1,service:'Slack',recipient:'Kai',target:dm,
+    title:'Meeting time',body:'Sounds good, sending an invite.',attachments:[],mode:'agent',state:'pending',createdAt:1000}]
+  const core=[{id:'c1',revision:'d:pending:0:0',taskId:'t',task:'Sample DM',projectId:'p',project:'P',action:'calendar.invite',
+    target:'https://calendar.google.com/calendar/r',body:'',proposedAt:null,sendAt:null,state:'pending',createdAt:1001,sentAt:null,url:null,reason:null,
+    reschedulable:false,conversation:dm,invite:{title:'Mei / Kai 1-1',start:'2027-01-13T14:00:00',end:'2027-01-13T15:00:00',timeZone:'Asia/Taipei',
+      when:'2027/1/13（三）14:00–15:00',attendees:['kai@example.org'],recurrence:['RRULE:FREQ=MONTHLY;BYDAY=2WE'],
+      repeat:['每月第 2 個週三（RRULE:FREQ=MONTHLY;BYDAY=2WE）'],location:null,meet:true,account:null,note:'Kai offered 2pm or 3pm'}}]
+  const decided=[]
+  const {$,all,button}=mount(t,{
+    async call(path,input){
+      if(path==='atelier-outbox.list')return {items:structuredClone(items),core:structuredClone(core),timeZone:'Asia/Taipei'}
+      if(path==='atelier-outbox.taskDecide'){decided.push(JSON.parse(JSON.stringify(input)));core.length=0;return null}
+      assert.fail('Unexpected procedure '+path)
+    }
+  })
+  await waitFor(()=>$('[data-part="invite"]'))
+  assert.equal(all('.thread-row').length,1)
+  assert.equal($('.thread-row .count').textContent,'2')
+  const invite=$('[data-part="invite"]').textContent
+  for(const part of ['Mei / Kai 1-1','2027/1/13（三）14:00–15:00','Asia/Taipei','每月第 2 個週三','kai@example.org','附會議連結'])assert.ok(invite.includes(part),part)
+  assert.match($('[data-part="invite-note"]').textContent,/Kai offered 2pm or 3pm/)
+  assert.ok(all('h3').some(h=>h.textContent==='✦ 日曆邀請'))
+  button('核准並寄出邀請').click()
+  await waitFor(()=>decided.length)
+  assert.deepEqual(decided,[{id:'c1',revision:'d:pending:0:0',action:'approve',sendAt:null}])
+})

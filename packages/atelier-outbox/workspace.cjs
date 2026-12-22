@@ -5,6 +5,7 @@ const { createQueue } = require('./queue.cjs')
 const { createSlackDM, isDM } = require('./slack-dm.cjs')
 const { createDirect } = require('./direct.cjs')
 const { fromOutbox, fromCore, groupThreads, messageRef, slackRef } = require('./threads.cjs')
+const { isInvite, proposeInvite } = require('./invites.cjs')
 
 // This message carries only an opaque receipt, never the target, text, attachment bytes or credentials.
 function handoff({id, token, automatic, actions}) {
@@ -186,6 +187,8 @@ function activateWorkspace(context, providers) {
       if (input.voiceOnly !== true || Object.keys(input).some(key => !['voiceOnly','guideId'].includes(key))) throw new Error('請單獨讀取語氣設定。')
       return voice.instructions(origin,input.guideId)
     }
+    // A calendar invite waits in Atelier's task outbox, next to this conversation's reply in 訊息匣.
+    if (isInvite(input)) return proposeInvite(ws,origin,input)
     // An unreadable vault item only costs the automatic approval, never the draft.
     const connectionId = isDM(input,origin.intakeProposal) ? await slack.bind(origin.projectId,origin.intakeProposal).catch(() => null) : null
     if (closed) throw new Error()
