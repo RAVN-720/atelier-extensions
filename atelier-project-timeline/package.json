@@ -1,7 +1,7 @@
 {
   "name": "atelier-project-timeline",
   "displayName": "Project Timeline",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "The Projects page timeline workbench: filters, sort, zoom, layout, digest and hidden-project tray",
   "engines": {
     "atelier": "1.12.0"

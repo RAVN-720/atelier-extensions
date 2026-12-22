@@ -1,7 +1,7 @@
 {
   "name": "atelier-usage-analytics",
   "displayName": "Usage Analytics",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "description": "Atelier usage ranking, quota pacing, and token efficiency reports",
   "main": "./index.cjs",
   "engines": {
