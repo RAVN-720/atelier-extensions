@@ -13,6 +13,9 @@ class SlackError extends Error {
 const errors = new Set(['not_authed','invalid_auth','token_revoked','token_expired','account_inactive',
   'missing_scope','not_in_channel','channel_not_found','thread_not_found','invalid_cursor','ratelimited','not_allowed_token_type'])
 const safe = e => e instanceof SlackError ? e : new SlackError('sync_failed')
+// A private conversation the list still returns can be closed, left or shared from another organization. Its
+// cursor keeps the code and is tried again hourly; it says nothing about the token's scopes.
+const unreadable = new Set(['channel_not_found','not_in_channel'])
 
 async function api(request, token, method, fields, signal, scopes = []) {
   if (!['auth.test','conversations.list','search.messages','conversations.history','conversations.replies','usergroups.list','apps.connections.open'].includes(method))
@@ -80,7 +83,9 @@ function createSlack({db,teamId,userId,userToken,appToken,verify,url:workspace,c
       assertOrigin(data,teamId,workspace)
       if (!Array.isArray(data.channels)) throw new SlackError('invalid_response')
       for (const item of data.channels) {
-        if (!item['is_'+privateType] || !/^[DG][A-Z0-9]+$/.test(item.id)) throw new SlackError('invalid_response')
+        // One-to-one conversations have D ids; group DMs have C ids, or G ids in older workspaces.
+        if (!item['is_'+privateType] || !(privateType === 'im' ? /^D[A-Z0-9]+$/ : /^[CG][A-Z0-9]+$/).test(item.id))
+          throw new SlackError('invalid_response')
         found.add(item.id)
       }
       cursor = data.response_metadata?.next_cursor
@@ -151,14 +156,17 @@ function createSlack({db,teamId,userId,userToken,appToken,verify,url:workspace,c
     if (row.error) throw new SlackError(row.error)
   }
   function status() {
-    const rows = Array.from(scope, channel => health.get(owner,channel))
+    const all = Array.from(scope, channel => ({channel, ...health.get(owner,channel)}))
+    // Private conversations that cannot be read are listed by id and left out of the reader's health.
+    const skipped = privateType ? all.filter(r => unreadable.has(r.error)).map(r => r.channel) : []
+    const rows = all.filter(r => !skipped.includes(r.channel))
     const ready = rows.length > 0 && rows.every(r => r.ready)
     const retries = ['history','replies'].map(k => limit.get(owner,k)?.retry).filter(t => t > now())
     const watchedError = subscriptions && db.prepare('SELECT error FROM slack_read_cursors WHERE owner=? AND error IS NOT NULL LIMIT 1').get(owner)
     const error = socketError || rows.find(row => row.error)?.error || watchedError?.error || null
     return {connected, lastSync: ready ? Math.min(...rows.map(r => r.synced)) : null,
       retryAt: retries.length ? Math.min(...retries) : reconnectAt,
-      error, gap: !connected || !ready || !!error}
+      error, gap: !connected || !ready || !!error, ...(privateType && {skipped})}
   }
   async function deliver(channel, raw, eventId = null, manual = false) {
     if (signal.aborted || (!scope.has(channel)&&!mentions) || raw.type !== 'message' || raw.subtype === 'message_replied') return
@@ -210,7 +218,8 @@ function createSlack({db,teamId,userId,userToken,appToken,verify,url:workspace,c
       const e = safe(err)
       if (e.message === 'ratelimited') delay.run(owner,method,now()+e.delay)
       if (root && e.message === 'thread_not_found') { forget.run(owner,channel,root); return }
-      save.run(low,high,e.message === 'invalid_cursor' ? '' : cursor,now()+e.delay,row.synced,e.message,manual,owner,channel,root,manual)
+      const skipped = privateType && unreadable.has(e.message)
+      save.run(low,high,e.message === 'invalid_cursor' ? '' : cursor,now()+(skipped ? 3600000 : e.delay),row.synced,e.message,manual,owner,channel,root,manual)
     }
   }
   async function sync() {

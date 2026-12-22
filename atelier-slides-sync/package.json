@@ -1,7 +1,7 @@
 {
   "name": "atelier-slides-sync",
   "displayName": "Google 簡報留言",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "追蹤 Google 簡報的留言與回覆，接續原任務。",
   "main": "./index.cjs",
   "engines": {

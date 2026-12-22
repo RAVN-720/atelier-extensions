@@ -9,6 +9,12 @@ const second = (ms) => (ms / 1000).toFixed(6)
 // Messages a person wrote, as opposed to joins, bots and deletions.
 const spoken = new Set([undefined, 'thread_broadcast', 'file_share', 'me_message'])
 const stamp = (value) => typeof value === 'string' && /^\d{10}\.\d{6}$/.test(value)
+/**
+ * A one-to-one conversation has a D id; a group DM is marked is_mpim and has a C id (G in older workspaces).
+ * Channels stay out.
+ */
+const direct = (channel) =>
+  /^D[A-Z0-9]{1,32}$/.test(channel?.id) || (channel?.is_mpim === true && /^[CG][A-Z0-9]{1,32}$/.test(channel.id))
 const check = (ok) => {
   if (!ok) throw new SlackError('invalid_response')
 }
@@ -93,8 +99,7 @@ function createDirectMessages({
       check(Number.isSafeInteger(pages) && pages >= 0 && (pagination?.page ?? paging?.page ?? page) === page)
       for (const raw of matches) {
         const channel = raw.channel?.id
-        if (!/^D[A-Z0-9]{1,32}$/.test(channel) && !(raw.channel?.is_mpim && /^G[A-Z0-9]{1,32}$/.test(channel)))
-          continue
+        if (!direct(raw.channel)) continue
         if (raw.subtype === 'message_deleted' || raw.subtype === 'tombstone') continue
         check(stamp(raw.ts))
         const created = Number(raw.ts) * 1000
@@ -167,8 +172,7 @@ function createDirectMessages({
       const pages = pagination?.page_count ?? paging?.pages ?? Math.ceil((total ?? matches.length) / 100)
       for (const raw of matches) {
         const channel = raw.channel?.id
-        if (!/^D[A-Z0-9]{1,32}$/.test(channel) && !(raw.channel?.is_mpim && /^G[A-Z0-9]{1,32}$/.test(channel)))
-          continue
+        if (!direct(raw.channel)) continue
         if (!stamp(raw.ts) || Number(raw.ts) * 1000 < lower) continue
         assertOrigin(raw, teamId, url, channel)
         let root = raw.thread_ts
@@ -223,6 +227,9 @@ function createDirectMessages({
         if (signal.aborted) return
         markBackfilled.run(owner, since, high)
       }
+      // The round is read: each conversation's new messages go as one batch. A failure waits for the next round.
+      await notifications.flush?.().catch(() => {})
+      if (signal.aborted) return
       lastSync = high
       retryAt = error = null
     } catch (e) {
@@ -241,8 +248,11 @@ function createDirectMessages({
   }
   function status() {
     const connected = !signal.aborted && !error && lastSync !== null && now() - lastSync < interval * 3
-    const history = readers.map((r) => r.status().error)
-    return { connected, lastSync, error, retryAt, gap: !connected || history.some(Boolean), history }
+    const reads = readers.map((r) => r.status())
+    // Each history reader's error: a Slack code such as missing_scope, or null. Unreadable conversations are listed apart.
+    const history = reads.map((r) => r.error)
+    const skipped = reads.flatMap((r) => r.skipped || [])
+    return { connected, lastSync, error, retryAt, gap: !connected || history.some(Boolean), history, skipped }
   }
   function start() {
     if (timer || signal.aborted) return
