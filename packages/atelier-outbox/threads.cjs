@@ -171,10 +171,16 @@ function fromOutbox(item) {
   }
 }
 
-// Asana rich text arrives as an HTML body; show its text and leave the markup to the agent.
-const markup = body => typeof body === 'string' && /^\s*<body[\s>]/i.test(body)
-const plain = body => body.replace(/<br\s*\/?>|<\/(p|li|h\d)>/gi, '\n').replace(/<[^>]+>/g, '')
-  .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&').trim()
+// Only Asana uses HTML. A GitHub or Slack post may contain literal HTML examples.
+const { textOf, withText } = require('./rich-text.cjs')
+const rich = item => (item.action === 'asana.comment' || item.action === 'asana.description') && typeof item.body === 'string'
+
+/** Rebuild the wire body only at approval, from the original revision and the reviewed text. */
+function coreEdit(d) {
+  if (!d.editable) return {}
+  const body = rich(d.item) ? withText(d.item.body, d.body) : d.body
+  return body === d.item.body ? {} : { body }
+}
 
 /** The conversation a link opens: the first source whose links it matches. */
 function locateLink(url = '') {
@@ -206,14 +212,14 @@ function fromInvite(item) {
 function fromCore(item) {
   if (item.action === 'calendar.invite' && item.invite) return fromInvite(item)
   const source = sourceOf(item.action)
-  const html = markup(item.body)
   const where = locate(source, item.target)
   const title = coreTitles[item.action] || item.action
   return {
     key: 'c:' + item.id, origin: 'core', id: item.id, ref: { id: item.id, revision: item.revision }, item,
     source, service: names[source], project: item.project, projectId: item.projectId, task: item.task, taskId: item.taskId,
     title: source === 'slack' && !where.thread ? 'Slack 頻道訊息' : title, place: where.place, recipient: '', context: '',
-    target: item.target, thread: where.key, body: html ? plain(item.body) : item.body ?? '', editable: item.state === 'pending' && item.body !== null && !html,
+    target: item.target, thread: where.key, body: rich(item) ? textOf(item.body) : item.body ?? '',
+    editable: item.state === 'pending' && typeof item.body === 'string',
     state: item.state, proposedAt: item.proposedAt ?? null, sendAt: item.sendAt ?? null, createdAt: item.createdAt,
     sentAt: item.state === 'sent' ? item.sentAt ?? item.createdAt : null, receipt: item.url || '', reason: item.reason || '',
     actions: undefined, attachments: [], reschedulable: !!item.reschedulable
@@ -285,4 +291,4 @@ function groupRows(rows, grouping) {
   return [...groups].sort(([a], [b]) => position(a) - position(b) || a.localeCompare(b, 'zh-Hant'))
 }
 
-module.exports = { slackRef, messageRef, slackText, slackMarkup, peopleTitle, sources, names, sourceOf, locate, locateLink, fromOutbox, fromCore, groupThreads, threadState, orders, groupRows, states }
+module.exports = { slackRef, messageRef, slackText, slackMarkup, peopleTitle, sources, names, sourceOf, locate, locateLink, fromOutbox, fromCore, coreEdit, groupThreads, threadState, orders, groupRows, states }

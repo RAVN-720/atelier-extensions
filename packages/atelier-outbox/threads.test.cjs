@@ -1,6 +1,6 @@
 const {test}=require('node:test')
 const assert=require('node:assert/strict')
-const {locate,fromOutbox,fromCore,groupThreads,groupRows,orders,slackRef,slackText}=require('./threads.cjs')
+const {locate,fromOutbox,fromCore,coreEdit,groupThreads,groupRows,orders,slackRef,slackText}=require('./threads.cjs')
 
 test('replies to the same conversation share one thread key',()=>{
   const parent='https://sample-team.slack.com/archives/C0SAMPLE1/p1766200000000100'
@@ -18,6 +18,25 @@ test('replies to the same conversation share one thread key',()=>{
   assert.equal(locate('other','Case 1').key,'other:Case 1')
 })
 
+test('pending message bodies can be edited and round trip without changing unrelated formats',()=>{
+  for (const action of ['asana.comment','asana.description','github.reply','github.comment','github.description','slack.post']) {
+    const asana=action.startsWith('asana.')
+    const d=fromCore({action,state:'pending',body:'<body>One &amp; two</body>'})
+    assert.equal(d.editable,true)
+    assert.equal(d.body,asana?'One & two':d.item.body)
+    assert.deepEqual(coreEdit(d),{})
+    assert.deepEqual(coreEdit({...d,body:'New <three> & four'}),{body:asana?'<body>New &lt;three&gt; &amp; four</body>':'New <three> & four'})
+    for (const state of ['scheduled','sent','sending','attention']) {
+      const closed=fromCore({...d.item,state})
+      assert.equal(closed.editable,false)
+      assert.deepEqual(coreEdit({...closed,body:'new'}),{})
+    }
+  }
+  for (const action of ['asana.complete','asana.assign']) {
+    assert.equal(fromCore({action,state:'pending',body:null}).editable,false)
+  }
+})
+
 test('both queues group by project and conversation; the thread takes its most urgent state',()=>{
   const target='https://sample-team.slack.com/archives/C0SAMPLE1/p1766200000000100'
   const mine=fromOutbox({id:'1',revision:2,projectId:'p',project:'P',task:'Reply',taskId:'t',service:'Slack',recipient:'Example',
@@ -27,7 +46,7 @@ test('both queues group by project and conversation; the thread takes its most u
   const elsewhere=fromCore({...core.item,id:'d',projectId:'q',project:'Q'})
   const html=fromCore({...core.item,id:'e',action:'asana.comment',target:'https://app.asana.com/0/1/2',body:'<body>Done &amp; <b>shipped</b></body>'})
   assert.equal(html.body,'Done & shipped')
-  assert.equal(html.editable,false)
+  assert.equal(html.editable,true)
   assert.equal(core.editable,true)
   const threads=groupThreads([mine,core,elsewhere])
   assert.equal(threads.length,2)

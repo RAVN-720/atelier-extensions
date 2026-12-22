@@ -14,7 +14,7 @@ import threadsModule from './threads.cjs'
 import './view.css'
 import { Voice } from './voice'
 
-const { names, fromOutbox, fromCore, groupThreads, orders, groupRows, messageRef, slackRef, slackText, slackMarkup, peopleTitle } = threadsModule
+const { names, fromOutbox, fromCore, coreEdit, groupThreads, orders, groupRows, messageRef, slackRef, slackText, slackMarkup, peopleTitle } = threadsModule
 const bridge = globalThis.atelierView
 const call = (method, args = {}) => bridge.call('atelier-outbox.' + method, args)
 const tabs = { get pending() { return uiText('需要我處理') }, get working() { return uiText('正在處理中') }, get scheduled() { return uiText('已排程') }, get sent() { return uiText('已完成') }, get sending() { return uiText('傳送中') }, get attention() { return uiText('需處理') }, get superseded() { return uiText('已失效') }, get dismissed() { return uiText('已略過') } }
@@ -334,6 +334,8 @@ function TimeMenu({ menu, zone, proposal, selected, onPick, title = uiText('送�
   </Popover>
 }
 
+const emptyMessage = d => d.editable && !d.actions?.length && !d.body.trim()
+
 // Slack-style: the main half approves as proposed, the arrow changes when.
 function SendButton({ d, zone, busy, send }) {
   useUiLocale()
@@ -468,7 +470,7 @@ function Draft({ d, zone, rule, settings, act, busy, update, save, revert, uploa
         {outbox && editable && r.mode === 'agent' && <Button variant="icon" className="attach" title={uiText("新增附件")} aria-label={uiText("新增附件")} disabled={busy || adding}
           onClick={() => input.current.click()}><Paperclip/></Button>}
         {d.invite ? <Button variant="primary" disabled={busy} onClick={() => act('send', d)}><Send/>{uiText("核准並寄出邀請")}</Button>
-          : <SendButton d={d} zone={zone} busy={busy} send={when => act(when ? 'schedule' : 'send', d, when)}/>}
+          : <SendButton d={d} zone={zone} busy={busy || emptyMessage(d)} send={when => act(when ? 'schedule' : 'send', d, when)}/>}
       </>}
     </div>}
     {preview && <Modal label={preview.name} close={() => show(null)}>{preview.src ? <img className="large" src={preview.src} alt={preview.name}/> : <p>{preview.size.toLocaleString()} bytes</p>}</Modal>}
@@ -616,8 +618,11 @@ function useQueue() {
           const next = await call('save', { ...stamp(draft), body: draft.body, actions: draft.actions, attachments: draft.attachments.map(f => f.id ? { id: f.id } : { name: f.name, mimeType: f.mimeType, dataBase64: f.dataBase64 }) })
           put([next])
           const latest = drafts.current.get(id)
-          if (!latest || latest === draft) setDraft(id, null)
-          else setDraft(id, { ...latest, revision: next.revision, attachments: latest.attachments.map(file => {
+          if (!latest || latest === draft) {
+            setDraft(id, null)
+            return next
+          }
+          setDraft(id, { ...latest, revision: next.revision, attachments: latest.attachments.map(file => {
             const index = draft.attachments.indexOf(file)
             return index < 0 ? file : next.attachments[index]
           }) })
@@ -749,13 +754,14 @@ function Learning({ data, read, close }) {
 function Batch({ batch, zone, close, submit, busy, problem, settings }) {
   useUiLocale()
   const { action, drafts } = batch
+  const empty = action !== 'cancel' && drafts.some(({ d }) => emptyMessage(d))
   const title = action === 'cancel' ? uiText('取消排程') : action === 'send' ? uiText('立即送出') : uiText('依建議時間排程')
   return <Modal label={title + ' · ' + drafts.length + uiText(' 則')} close={() => { if (!busy) close() }}>
     <div className="review">{drafts.map(({ d, when }) => <section key={d.key}>
       <small>{d.project} › {d.task}</small>
       <h3>{d.title}</h3>
       <div>{sourceName(d.source, d.service)}{d.place ? ' · ' + d.place : ''}</div>
-      <p>{d.text ? <SlackText d={d}/> : uiText('僅執行下列操作，不回覆原串。')}</p>
+      <p>{emptyMessage(d) ? uiText('請先填寫訊息內容。') : d.text ? <SlackText d={d}/> : uiText('僅執行下列操作，不回覆原串。')}</p>
       {d.actions?.map((a, i) => <div key={i}><strong>{i + 1}. {a.title}</strong><p>{a.body}</p></div>)}
       {d.attachments.map(file => <small className="line" key={file.id}><Paperclip/>{file.name}</small>)}
       <strong>{action === 'cancel' ? uiText('取消排程，不會送出') : when ? hm(when, zone) + uiText(' 送出') : uiText('立即送出')}</strong>
@@ -763,7 +769,7 @@ function Batch({ batch, zone, close, submit, busy, problem, settings }) {
     {problem && <p role="alert">{problem}</p>}
     <footer className="line">{settings && <Button disabled={busy} onClick={settings}>{uiText("直接送出設定")}</Button>}
       <Button className="end" disabled={busy} onClick={close}>{uiText("返回")}</Button>
-      <Button variant="primary" disabled={busy} onClick={submit}>{uiText("確認")}{title}</Button></footer>
+      <Button variant="primary" disabled={busy || empty} onClick={submit}>{uiText("確認")}{title}</Button></footer>
   </Modal>
 }
 
@@ -791,7 +797,10 @@ function Inbox() {
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || data?.timeZone || 'UTC'
   const all = data ? [
     ...data.items.map(r => fromOutbox(r.state === 'pending' ? edits.get(r.id) || r : r)),
-    ...data.core.map(r => { const d = fromCore(r); return d.editable && coreBodies.has(d.id) ? { ...d, body: coreBodies.get(d.id) } : d })
+    ...data.core.map(r => {
+      const d = fromCore(r), edit = coreBodies.get(r.id)
+      return d.editable && edit && edit.revision === r.revision ? { ...d, body: edit.body } : d
+    })
   ].map(named(data.names)) : []
   const threads = groupThreads(all, (data?.messages || []).map(received(data?.names))).map(t => {
     const talk = talkRef(t)
@@ -843,12 +852,12 @@ function Inbox() {
   }
   function setBody(d, body) {
     if (d.origin === 'outbox') update(d.item, () => ({ body }))
-    else setCoreBodies(m => new Map(m).set(d.id, body))
+    else setCoreBodies(m => new Map(m).set(d.id, { revision: d.ref.revision, body }))
   }
   // One decision on one draft, through the queue that owns it.
   async function run(kind, d, value) {
     if (d.origin === 'core') {
-      const edited = coreBodies.has(d.id) && coreBodies.get(d.id) !== d.item.body ? { body: coreBodies.get(d.id) } : {}
+      const edited = kind === 'send' || kind === 'schedule' ? coreEdit(d) : {}
       const input = kind === 'send' ? { action: 'approve', sendAt: null, ...edited } : kind === 'schedule' ? { action: 'approve', sendAt: value, ...edited }
         : kind === 'revise' ? { action: 'revise', feedback: value } : kind === 'reschedule' ? { action: 'reschedule', sendAt: value } : { action: kind }
       await call('taskDecide', { ...d.ref, ...input })
@@ -862,10 +871,16 @@ function Inbox() {
   }
   // Decisions enter only saved revisions.
   async function confirmed(d) {
-    if (unsaved(d.id)) await save(d.id)
+    // A blur and an immediate click can share a save before React renders the new revision.
+    const saved = unsaved(d.id) ? await save(d.id) : null
     if (unsaved(d.id)) throw Error(uiText('修改尚未儲存，請先重試或捨棄修改。'))
-    const latest = data.items.find(r => r.id === d.id)
-    return latest && latest.revision >= d.ref.revision ? stamp(latest) : d.ref
+    const latest = saved || data.items.find(r => r.id === d.id)
+    if (!latest || latest.revision <= d.ref.revision) return d.ref
+    // A batch can sit open across a refresh. Never substitute another draft for the one reviewed.
+    const reviewed = r => JSON.stringify([r.body, r.target, r.recipient, r.service, r.actions,
+      r.attachments?.map((f, i) => [d.item.attachments[i]?.id && f.id, f.name, f.size, f.mimeType])])
+    if (reviewed(latest) !== reviewed(d.item)) throw Error(uiText('訊息已變更，請重新確認。'))
+    return stamp(latest)
   }
   async function decide(refs, kind, value) {
     const result = await call('decide', { items: refs, action: kind === 'reschedule' ? 'schedule' : kind, ...(value ? { sendAt: value } : {}) })
