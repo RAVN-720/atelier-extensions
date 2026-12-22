@@ -101,6 +101,51 @@ function slackText(names, workspace) {
   return { read, edit, channel: id => labels.get('<#' + id + '>') }
 }
 
+const entities = text => text.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&')
+// No lookbehind: older WebKit cannot parse it. A marker right after a letter is checked in the loop instead.
+const inline = /<([^<>\s][^<>]*)>|`([^`\n]+)`|\*(?!\s)([^*\n]+?)\*(?![\w*])|_(?!\s)([^_\n]+?)_(?![\w_])|~(?!\s)([^~\n]+?)~(?![\w~])/g
+/**
+ * Slack mrkdwn as pieces for people to read: `<@U1>` and `<#C1|team>` become names, links keep their label and
+ * address, *bold*, _italic_, ~strike~, `code` and ```blocks``` keep their look. Emoji codes stay as written.
+ */
+function slackMarkup(text, people = {}) {
+  const parts = []
+  const push = part => { if (part.text) parts.push(part) }
+  const segments = String(text ?? '').split(/```/)
+  segments.forEach((segment, index) => {
+    // An odd segment sits between fences; an unclosed fence stays text.
+    if (index % 2 === 1 && index < segments.length - 1) return push({ text: entities(segment.replace(/^\n|\n$/g, '')), pre: true })
+    const source = index % 2 === 1 ? '```' + segment : segment
+    let at = 0
+    for (const m of source.matchAll(inline)) {
+      push({ text: entities(source.slice(at, m.index)) })
+      at = m.index + m[0].length
+      if (m[1] === undefined && m[2] === undefined && /[\w*_~]/.test(source[m.index - 1] || '')) push({ text: entities(m[0]) })
+      else if (m[1] !== undefined) {
+        const [target, label] = [m[1].split('|')[0], m[1].split('|').slice(1).join('|')]
+        if (/^@[UW][A-Z0-9]+$/.test(target)) push({ text: '@' + (people[target.slice(1)] || label || target.slice(1)), mention: true })
+        else if (/^#[CG][A-Z0-9]+$/.test(target)) push({ text: '#' + (label || target.slice(1)), mention: true })
+        else if (/^!(?:here|channel|everyone)$/.test(target)) push({ text: '@' + target.slice(1), mention: true })
+        else if (/^!subteam\^/.test(target)) push({ text: label || '@群組', mention: true })
+        else if (/^(?:https?:\/\/|mailto:)/.test(target)) push({ text: entities(label || target.replace(/^mailto:/, '')), href: entities(target) })
+        else push({ text: entities(m[0]) })
+      } else if (m[2] !== undefined) push({ text: entities(m[2]), code: true })
+      else if (m[3] !== undefined) push({ text: entities(m[3]), bold: true })
+      else if (m[4] !== undefined) push({ text: entities(m[4]), italic: true })
+      else push({ text: entities(m[5]), strike: true })
+    }
+    push({ text: entities(source.slice(at)) })
+  })
+  return parts
+}
+
+/** A conversation's other people by name: one person, or a few and how many more. */
+function peopleTitle(names, shown = 3) {
+  const list = names.filter(Boolean)
+  if (!list.length) return ''
+  return list.length <= shown ? list.join('、') : list.slice(0, shown).join('、') + ' 等 ' + list.length + ' 人'
+}
+
 const coreTitles = {
   'slack.post': '回覆 Slack 討論串', 'github.comment': 'PR 留言', 'github.reply': 'PR 審查留言', 'github.description': 'PR 說明',
   'asana.comment': 'Asana 任務留言', 'asana.description': 'Asana 任務說明', 'asana.complete': 'Asana 任務狀態', 'asana.assign': 'Asana 任務改派'
@@ -240,4 +285,4 @@ function groupRows(rows, grouping) {
   return [...groups].sort(([a], [b]) => position(a) - position(b) || a.localeCompare(b, 'zh-Hant'))
 }
 
-module.exports = { slackRef, messageRef, slackText, sources, names, sourceOf, locate, locateLink, fromOutbox, fromCore, groupThreads, threadState, orders, groupRows, states }
+module.exports = { slackRef, messageRef, slackText, slackMarkup, peopleTitle, sources, names, sourceOf, locate, locateLink, fromOutbox, fromCore, groupThreads, threadState, orders, groupRows, states }

@@ -1,14 +1,15 @@
 {
   "name": "atelier-google",
   "displayName": "Google",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "用 OAuth 連線你的 Google 帳號，讓 Atelier 在你核准後替你寄送日曆邀請。",
   "main": "./index.cjs",
   "engines": {
-    "atelier": "^1.29.0",
+    "atelier": "^1.32.0",
     "node": ">=22.13.0"
   },
   "category": "integration",
+  "icon": "icon.svg",
   "contributes": {
     "background": true,
     "features": [

@@ -1,14 +1,15 @@
 {
   "name": "atelier-slack-triage",
   "displayName": "Slack 同步",
-  "version": "1.8.0",
+  "version": "1.9.0",
   "description": "Slack 上標註你、私訊你或發在指定頻道的訊息，開任務或接到正在處理的任務。",
   "main": "./index.cjs",
   "engines": {
-    "atelier": "^1.30.0",
+    "atelier": "^1.32.0",
     "node": ">=22.13.0"
   },
   "category": "integration",
+  "icon": "icon.svg",
   "contributes": {
     "background": true,
     "commands": [

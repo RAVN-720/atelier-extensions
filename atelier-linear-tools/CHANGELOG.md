@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.7.0
+
+- Shows the Linear mark as its icon in 設定 → 擴充 and its settings entry (Atelier API 1.32).
+
 ## 1.6.0
 
 - 設定 → Linear 建單 lists the connections, each with its state, project and team key. A row opens that connection's page with its vault item, project, team key, assignee and 移除連線; 新增連線 opens the new one. Escape or the back control returns to the list.
