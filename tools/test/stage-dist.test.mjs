@@ -9,7 +9,7 @@ function workspace(t) {
   const root = tempDir(t)
   writeTree(root, {
     'package.json': { name: 'ws', private: true, workspaces: ['packages/*'] },
-    'packages/zeta-ext/package.json': manifest('zeta-ext', { private: true, displayName: 'Zeta', category: 'feature', files: ['index.cjs', 'bin', 'README.md'], scripts: { build: 'true' }, devDependencies: { esbuild: '*' } }),
+    'packages/zeta-ext/package.json': manifest('zeta-ext', { private: true, displayName: 'Zeta', displayNames: { en: 'Zeta', 'zh-TW': '範例' }, category: 'feature', tags: ['review', 'tasks'], files: ['index.cjs', 'bin', 'README.md'], scripts: { build: 'true' }, devDependencies: { esbuild: '*' } }),
     'packages/zeta-ext/index.cjs': 'module.exports = {}\n',
     'packages/zeta-ext/bin/run.mjs': 'export {}\n',
     'packages/zeta-ext/README.md': '# Zeta\n',
@@ -36,7 +36,9 @@ test('stage copies the npm pack file list at 0644 with a normalized package.json
   assert.ok(!existsSync(join(out, 'zeta-ext/src')), 'files outside the pack list are not shipped')
   for (const path of ['zeta-ext/bin/run.mjs', 'zeta-ext/index.cjs', 'zeta-ext/package.json', 'index.json']) assert.equal(statSync(join(out, path)).mode & 0o777, 0o644, path)
   const zeta = JSON.parse(readFileSync(join(out, 'zeta-ext/package.json'), 'utf8'))
-  assert.deepEqual(Object.keys(zeta), ['name', 'displayName', 'version', 'description', 'main', 'engines', 'category', 'contributes'])
+  assert.deepEqual(Object.keys(zeta), ['name', 'displayName', 'displayNames', 'version', 'description', 'main', 'engines', 'category', 'tags', 'contributes'])
+  assert.deepEqual(zeta.displayNames, { en: 'Zeta', 'zh-TW': '範例' })
+  assert.deepEqual(zeta.tags, ['review', 'tasks'])
   assert.equal(JSON.parse(readFileSync(join(out, 'alpha-ext/package.json'), 'utf8')).type, 'commonjs')
   assert.ok(notices.some(n => n.includes('bin/run.mjs: executable bit dropped')))
   assert.ok(notices.some(n => n.includes('alpha-ext: no README.md')))
@@ -64,7 +66,7 @@ test('stage ships a managed extension.json package: pack files plus manifest ref
   writeTree(root, {
     'package.json': { name: 'ws', private: true, workspaces: ['packages/*'] },
     'packages/kit/package.json': { name: 'kit', version: '1.0.0', private: true, files: ['docs', 'README.md'], scripts: { build: 'true' } },
-    'packages/kit/extension.json': { id: 'kit', version: '1.0.0', engine: { api: 2 }, name: 'Kit', description: 'Kit', readme: 'README.md',
+    'packages/kit/extension.json': { id: 'kit', version: '1.0.0', engine: { api: 2 }, name: { en: 'Kit', 'zh-TW': '套件' }, tags: ['tasks'], description: 'Kit', readme: 'README.md',
       server: { api: 1, main: 'index.cjs' }, permissions: ['hooks:handlers'], skills: [{ key: 'guide', slug: 'guide', file: 'skills/guide/SKILL.md' }],
       contributes: { views: [{ id: 'kit.panel', script: './dist/panel.js', style: './dist/panel.css' }] } },
     'packages/kit/index.cjs': 'module.exports = {}\n',

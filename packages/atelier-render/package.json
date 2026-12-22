@@ -1,6 +1,9 @@
 {
   "name": "atelier-render",
-  "version": "1.0.1",
+  "displayName": "Render Deployment Checks",
+  "displayNames": {"zh-TW": "Render 部署驗證", "en": "Render Deployment Checks"},
+  "tags": ["render", "deployment", "checks"],
+  "version": "1.0.2",
   "description": "Render deployment verifier for Atelier",
   "private": true,
   "main": "./index.cjs",

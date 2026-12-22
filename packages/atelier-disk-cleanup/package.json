@@ -1,7 +1,9 @@
 {
   "name": "atelier-disk-cleanup",
-  "version": "1.4.1",
+  "version": "1.4.2",
   "displayName": "Automatic Disk Cleanup",
+  "displayNames": {"zh-TW": "自動磁碟清理", "en": "Automatic Disk Cleanup"},
+  "tags": ["cleanup", "storage"],
   "description": "Disk-pressure sampling and cleanup task lifecycle for Atelier",
   "private": true,
   "main": "./index.cjs",

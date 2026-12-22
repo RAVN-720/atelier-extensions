@@ -1,7 +1,9 @@
 {
   "name": "atelier-asana-status",
-  "displayName": "Asana task status",
-  "version": "1.1.0",
+  "displayName": "Asana Task Status",
+  "displayNames": {"zh-TW": "Asana 任務狀態", "en": "Asana Task Status"},
+  "tags": ["asana", "tasks", "status"],
+  "version": "1.1.1",
   "description": "Read completion and blocking dependencies for Asana reference badges",
   "category": "integration",
   "private": true,

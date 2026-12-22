@@ -1,6 +1,9 @@
 {
   "name": "atelier-linear-release",
-  "version": "1.1.0",
+  "displayName": "Linear Release Tracking",
+  "displayNames": {"zh-TW": "Linear 發佈追蹤", "en": "Linear Release Tracking"},
+  "tags": ["linear", "releases", "tracking"],
+  "version": "1.1.1",
   "description": "Scoped Linear release transport for Atelier",
   "private": true,
   "main": "./index.cjs",

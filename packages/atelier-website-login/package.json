@@ -1,7 +1,9 @@
 {
   "name": "atelier-website-login",
-  "displayName": "Website Login",
-  "version": "1.0.1",
+  "displayName": "Website Sign-In",
+  "displayNames": {"zh-TW": "網站登入", "en": "Website Sign-In"},
+  "tags": ["web", "login"],
+  "version": "1.0.2",
   "description": "Optional website sign-in orchestration through request-scoped secret-free host capabilities",
   "private": true,
   "main": "./dist/index.cjs",

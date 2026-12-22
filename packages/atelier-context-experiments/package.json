@@ -1,7 +1,9 @@
 {
   "name": "atelier-context-experiments",
   "displayName": "Context Experiments",
-  "version": "1.1.1",
+  "displayNames": {"zh-TW": "上下文實驗", "en": "Context Experiments"},
+  "tags": ["ai", "context"],
+  "version": "1.1.2",
   "private": true,
   "type": "commonjs",
   "main": "./index.cjs",

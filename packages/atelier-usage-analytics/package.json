@@ -1,7 +1,9 @@
 {
   "name": "atelier-usage-analytics",
-  "version": "1.4.1",
+  "version": "1.4.2",
   "displayName": "Usage Analytics",
+  "displayNames": {"zh-TW": "用量分析", "en": "Usage Analytics"},
+  "tags": ["quota", "metrics"],
   "description": "Atelier usage ranking, quota pacing, and token efficiency reports",
   "private": true,
   "main": "./index.cjs",
