@@ -80,3 +80,7 @@ For a PR target, remove the fragment from the review link above. The equivalent 
 ## Task outbox drafts in 訊息匣
 
 The page also decides Atelier's own task-outbox drafts through `workspace.taskOutbox` (Atelier API 1.25), described in the [README](README.md#task-outbox-drafts). That path calls none of the providers above: each decision answers the task's approval form, and Atelier's dispatcher sends, verifies and cancels as before. Each `TaskOutboxItem` carries `id` and `revision`; `decide` refuses a revision that is no longer current, so a draft is approved or dismissed at most once whichever surface acts first.
+
+## Slack DM accounts shared by Slack 同步
+
+With Atelier API 1.30, `workspace.credentials.list()` returns the items the package holds, each with `sharedBy`. A DM approval that no connection binds tries, in order, the available items whose `sharedBy.id` equals the proof's `packageId` (`atelier-slack-triage`); items another package shared are never sent to Slack. The first whose `auth.test` identity binds the proof's key (same workspace, team and user) becomes the connection for that project and workspace, as `atelier-outbox.connect` would make it, and the approval binds to it. A connected account for another user is kept and the approval refused. A refusal for no usable account carries the error code `slack_account_missing`.

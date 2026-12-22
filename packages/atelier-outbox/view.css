@@ -172,6 +172,7 @@ dialog footer { margin-top:16px }
   border-radius:var(--r-full); background:var(--ink); color:var(--surface); box-shadow:var(--shadow-raised); font-weight:600; z-index:5 }
 .toast svg { width:16px; height:16px }
 .toast .icon-btn { color:inherit }
+.toast[data-tone=bad] { color:var(--danger); background:linear-gradient(var(--danger-tint),var(--danger-tint)),var(--surface); box-shadow:var(--shadow-raised),inset 0 0 0 1px var(--danger-tint); max-width:min(640px,92vw) }
 
 /* ---- Flat list (matches the 工作 list): one surface for reading, no card per row ---- */
 .inbox { gap:10px; padding-top:4px }

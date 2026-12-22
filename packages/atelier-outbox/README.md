@@ -32,6 +32,8 @@ A running coordinator checks due work every five seconds. A late start over ten 
 - The package stores a handle to the item, never its value, and reads the value for each delivery.
 - An approval is bound to the connection, the item and a digest of its value, checked again right before the single write. A replaced value, another item or a removed connection stops a scheduled delivery under 需處理.
 - Tokens saved before 2.10 keep working, scheduled approvals included. They show as 先前儲存的權杖 until an item is picked, which deletes the saved token.
+- Since 2.13 (API 1.30) Slack 同步 shares the Slack item it reads DMs with (its manifest's `shareCredentialsWith`). Approving a DM with no connected account tries those items: the one whose user received the DM is connected for that project and workspace, and the send goes ahead. It shows here as 來自 Slack 同步. An account connected for another user stays; the approval is refused.
+- A refused approval shows as an error until closed. When the DM has no usable account, it offers 直接送出設定.
 
 ## 訊息匣 (API 1.25)
 
@@ -58,7 +60,7 @@ Only the package that provides `slack-outbox` receives the member, and only call
 
 ## Slack DM delivery
 
-Use Slack Triage 1.3 or later. After receiving a draft, choose 直接送出設定, its project, Slack and the exact workspace. Pick the vault item with a user token that has im:history and chat:write for the original receiving user. Use a distinct project and account per workspace. Changing the connection resets that scope’s learning. Do not submit a batch spanning multiple Slack workspaces.
+Use Slack Triage 1.3 or later. With Slack 同步 sharing its item (above), approving the first DM connects the account; its token needs im:history and chat:write. Otherwise, after receiving a draft, choose 直接送出設定, its project, Slack and the exact workspace. Pick the vault item with a user token that has im:history and chat:write for the original receiving user. Use a distinct project and account per workspace. Changing the connection resets that scope’s learning. Do not submit a batch spanning multiple Slack workspaces.
 
 Only a host-attested source key and exact DM permalink from the intake turn permit delivery. A Slack DM always uses the extension’s text-only transport, even for drafts proposed in agent mode. It checks project, approved connection and token, workspace domain, team, user, conversation, latest source and thread before the single write. It reads back the result. There is no fallback to an agent or another account. Check 需處理 before considering a manual resend. Channel replies use agent verification and separate approval rules.
 

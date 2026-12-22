@@ -20,6 +20,8 @@ function createAccounts({ db, secrets, credentials }) {
   return {
     all, known, release,
     describe: account => account.credential ? credentials.describe(account.credential) : null,
+    /** Readable items the package `from` shared with this one through the host (API 1.30). */
+    shared: from => (credentials.list?.() ?? []).filter(item => item.available && item.sharedBy?.id === from),
     value: credential => credentials.read(credential),
     /** The account with its token. `id` changes with the connection, the item and the item's value, so an approval names all three. */
     async read(name) {

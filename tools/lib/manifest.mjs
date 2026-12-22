@@ -12,7 +12,7 @@ export const CATEGORIES = ['skillset', 'feature', 'workflow', 'integration']
 export const VIEW_CAPABILITIES = ['fullscreen', 'dictation', 'drawio']
 export const EXECUTABLE_KEYS = ['deploymentVerifiers', 'previewStatusProviders', 'calendarProviders', 'quickLinkStatusProviders',
   'pullRequestStatusProviders', 'repositoryPublicationProviders', 'releaseTrackerProviders', 'accountLoginDrivers', 'features']
-const CONTRIBUTION_KEYS = new Set([...EXECUTABLE_KEYS, 'background', 'commands', 'chatInstructions', 'skills', 'views', 'profiles'])
+const CONTRIBUTION_KEYS = new Set([...EXECUTABLE_KEYS, 'background', 'commands', 'chatInstructions', 'skills', 'views', 'profiles', 'shareCredentialsWith'])
 const SLOTS = new Set(['chat.footer', 'settings.page', 'workspace.page', 'overlay.utility-trigger', 'overlay.utility-panel', 'task.detail', 'review.host-list'])
 const PACKAGE_PATH = /^(?:\.\/)?[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*$/
 /** Fields the daemon reads from an SDK package.json; stage-dist keeps exactly these. */
@@ -35,6 +35,15 @@ function ids(value) {
 function profiles(value) {
   if (value === undefined) return
   if (!record(value) || !Object.entries(value).every(([target, path]) => EXTENSION_ID.test(target) && packageFile(path, '.json'))) invalid('profiles must map extension IDs to relative .json files in the package')
+  return value
+}
+
+/** Other packages that also receive the vault items this one's views pick (core credentialShares, API 1.30). */
+function credentialShares(value, id) {
+  if (value === undefined) return
+  if (!Array.isArray(value) || value.length > 8 || !value.every(target => typeof target === 'string' && EXTENSION_ID.test(target) && target !== id) || !unique(value)) {
+    invalid('shareCredentialsWith must list up to 8 other extension IDs')
+  }
   return value
 }
 
@@ -87,6 +96,7 @@ export function parseManifest(value, id, hostVersion) {
     && typeof s.slug === 'string' && typeof s.text === 'string' && (s.icon === undefined || typeof s.icon === 'string')) || !unique(raw.skills.map(s => s.key)))) invalid('skill contributions must have unique keys, slugs and source text')
   viewList(raw.views, id)
   profiles(raw.profiles)
+  credentialShares(raw.shareCredentialsWith, id)
   for (const key of EXECUTABLE_KEYS) ids(raw[key])
   if (raw.background !== undefined && (typeof raw.background !== 'boolean' || !value.main)) invalid('background requires a boolean and main')
   const main = value.main

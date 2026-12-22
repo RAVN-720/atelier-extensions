@@ -79,6 +79,28 @@ function createSlackDM({accounts,fetch = globalThis.fetch}) {
     const a = await read(projectId,dm.workspace)
     return a?.token && a.projectId === projectId && binding(a,proof) ? a.id : null
   }
+  /**
+   * Without a bound account, connect the Slack item that the package which read the DM shared with the outbox,
+   * when its user is the DM's recipient. An account the person connected for another user stays.
+   */
+  async function adopt(projectId,proof) {
+    const dm = verified({service:'Slack',target:proof?.target},proof,proof?.key)
+    if (!dm) return null
+    let refused = null
+    for (const item of accounts.shared(proof.packageId)) {
+      let who
+      try { who = await identify(await accounts.value(item.id),dm.workspace) }
+      catch (error) { if (/chat:write/.test(error?.message || '')) refused = item.sharedBy.name; continue }
+      if (!binding(who,proof)) continue
+      const old = await known(projectId,dm.workspace)
+      if (old && (old.teamId !== who.teamId || old.userId !== who.userId)) return null
+      accounts.write(secretName(projectId,dm.workspace),{...who,projectId,service:'Slack',credential:item.id})
+      return bind(projectId,proof)
+    }
+    // The shared item may be the recipient's but unable to send; say so rather than ask for another account.
+    if (refused) throw new Error('無法用「' + refused + '」的 Slack 帳號送出：缺少 chat:write 權限。')
+    return null
+  }
   async function dispatch(item, beforeWrite) {
     const {projectId,workspace,connectionId,origin,body,attachments} = item
     check(connectionId && workspace && !attachments.length && body.trim() && body.length <= 32000)
@@ -154,6 +176,6 @@ function createSlackDM({accounts,fetch = globalThis.fetch}) {
     return {receipt:'https://' + workspace + '/archives/' + channel + '/p' + post.ts.replace('.','') +
       (root === ts ? '' : '?thread_ts=' + root + '&cid=' + channel)}
   }
-  return {connect,known,bind,dispatch}
+  return {connect,known,bind,adopt,dispatch}
 }
 module.exports = {createSlackDM,parseDM,isDM,verified,review}
