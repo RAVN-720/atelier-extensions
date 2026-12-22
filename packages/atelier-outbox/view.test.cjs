@@ -790,3 +790,38 @@ test('a narrow page shows the list or the open thread, with a way back',async t=
   $('.thread-back').click()
   await waitFor(()=>$('main').dataset.pane==='list')
 })
+
+test('phone editor returns to the same draft and keeps multiline feedback separate from delivery',async t=>{
+  const item={projectId:'cloud',project:'Cloud',id:'1',task:'Sample',taskId:'task',revision:1,
+    service:'Desk',recipient:'Example',target:'Case',title:'Reply',body:'Hello',attachments:[],mode:'agent',state:'pending',createdAt:1}
+  const expanded=[],actions=[]
+  const {$,button,type,w}=mount(t,{
+    onState(cb){cb({active:true,params:{mode:'mobile'}});return ()=>{}},
+    async setExpanded(value){expanded.push(value)},
+    async call(path,input){
+      if(path==='atelier-outbox.list')return {items:[{...item}],timeZone:'UTC'}
+      if(path==='atelier-outbox.save'){item.body=input.body;item.revision++;return {...item}}
+      actions.push(input)
+    }
+  })
+  w.HTMLDialogElement.prototype.close=function(){this.open=false}
+  const body=await waitFor(()=>$('.draft .body'))
+  for(const [trigger,value] of [[body,'Edited\nreply'],[button('請 Agent 修改'),'Keep it short\nThanks']]){
+    trigger.click()
+    const field=await waitFor(()=>$('dialog[open] textarea'))
+    assert.equal(w.document.activeElement,field)
+    assert.ok($('dialog').textContent.includes(item.recipient))
+    type(field,value)
+    button('完成').click()
+    await waitFor(()=>!$('dialog'))
+    assert.deepEqual(actions,[])
+  }
+  assert.equal(item.body,'Edited\nreply')
+  assert.ok($('.feedback .phone-preview').textContent.includes('Keep it short\nThanks'))
+  assert.deepEqual(expanded,[true,false,true,false])
+  body.click()
+  assert.equal((await waitFor(()=>$('dialog textarea'))).value,item.body)
+  $('dialog').dispatchEvent(new w.Event('cancel',{cancelable:true}))
+  await waitFor(()=>!$('dialog'))
+  assert.deepEqual(actions,[])
+})

@@ -63,6 +63,7 @@ export const { t, msg } = messages({
   "已取消排程，回到需要我處理": "The schedule has been canceled. Please return to me for processing.",
   "已取消排程，訊息沒有送出": "Schedules have been canceled, and no notifications have been sent.",
   "已失效": "Invalid",
+  "完成": "Done",
   "已完成": "Completed",
   "已建立活動並寄出邀請": "Activity established and invitation sent",
   "已復原": "Restored",
