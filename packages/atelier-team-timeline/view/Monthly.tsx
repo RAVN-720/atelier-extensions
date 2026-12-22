@@ -20,7 +20,7 @@ const number = (v:number) => v.toLocaleString('en-US',{maximumFractionDigits:2})
 const format = (v:number,m:Metric) => ['NT$','USD'].includes(m.unit) ? m.unit+' '+number(v) : number(v)+m.unit
 const monthName = (month:string, short = false) => getLocale() === 'en'
   ? new Date(month + '-01T00:00:00Z').toLocaleDateString('en', { timeZone: 'UTC', month: short ? 'short' : 'long', ...(short ? {} : {year: 'numeric' as const}) })
-  : (short ? String(Number(month.slice(5))) : month.replace('-',' 年 ')) + '月'
+  : short ? Number(month.slice(5)) + '月' : month.replace('-',' 年 ') + ' 月'
 
 type Edit = { month:string; id:string; previous:number|null }
 function Trend({m,report,months,selected,select,failed,editing,edit,commit,host}:{
