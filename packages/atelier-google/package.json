@@ -1,0 +1,65 @@
+{
+  "name": "atelier-google",
+  "version": "1.0.0",
+  "displayName": "Google",
+  "category": "integration",
+  "description": "用 OAuth 連線你的 Google 帳號，讓 Atelier 在你核准後替你寄送日曆邀請。",
+  "private": true,
+  "main": "./index.cjs",
+  "engines": {
+    "atelier": "^1.29.0",
+    "node": ">=22.13.0"
+  },
+  "contributes": {
+    "background": true,
+    "features": [
+      "google-outbox"
+    ],
+    "commands": [
+      "atelier-google.list",
+      "atelier-google.begin",
+      "atelier-google.finish",
+      "atelier-google.cancel",
+      "atelier-google.configure",
+      "atelier-google.disconnect"
+    ],
+    "views": [
+      {
+        "script": "./dist/view.js",
+        "style": "./dist/view.css",
+        "id": "atelier-google.settings",
+        "slot": "settings.page",
+        "title": "Google",
+        "procedures": [
+          "atelier-google.list",
+          "atelier-google.begin",
+          "atelier-google.finish",
+          "atelier-google.cancel",
+          "atelier-google.configure",
+          "atelier-google.disconnect"
+        ],
+        "hostRequests": [
+          "pick-credential"
+        ],
+        "externalUrls": [
+          "https://accounts.google.com/o/oauth2/v2/auth"
+        ]
+      }
+    ]
+  },
+  "files": [
+    "index.cjs",
+    "google.cjs",
+    "calendar.cjs",
+    "dist/view.js",
+    "dist/view.css",
+    "README.md"
+  ],
+  "scripts": {
+    "test": "node --test *.test.cjs",
+    "build": "esbuild view.jsx --bundle --platform=browser --format=iife --target=safari15 --jsx=automatic --minify --legal-comments=eof --outfile=dist/view.js"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.12"
+  }
+}
