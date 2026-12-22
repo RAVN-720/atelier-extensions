@@ -10,7 +10,8 @@ needs Atelier API 1.35 and runs in the workspace's daemon; nothing here writes t
 connection). Each is authorized in one of two ways, and either can replace the other for the same user:
 
 - 連接 GitHub signs in through the workspace's GitHub App. Choose a project under 誰能使用: a connection kept to one
-  person is refused, because background sync runs without that person. 在 GitHub 選擇儲存庫 opens the App's page, where the person
+  person is refused, because background sync runs without that person. 重新連接 accepts only the same person, also after
+  their GitHub login was renamed. 在 GitHub 選擇儲存庫 opens the App's page, where the person
   chooses what Atelier may read. The App needs Pull requests (read and write), Contents, Commit statuses, Deployments
   and Metadata (read).
 - 指定憑證 takes a personal access token from the vault. It reads the repositories the token can.

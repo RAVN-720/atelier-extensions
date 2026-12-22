@@ -16,10 +16,10 @@ async function waitFor(read) {
 const projects = [{ id: 'one', name: 'Harbor', workflows: [{ id: 'flow', name: 'Review' }] }, { id: 'two', name: 'Studio', workflows: [] }]
 const connection = (patch) => ({
   id: 'a', login: 'mei', projectId: 'one', workflowId: null, enabled: true, all: true, repositories: [], triggers: { own: true, mention: true, review: true },
-  bots: false, kind: 'oauth', credential: null, installUrl: 'https://github.com/apps/harbor-atelier/installations/new', reauth: false, error: null,
+  bots: false, kind: 'oauth', broker: 'oauth-mei', credential: null, installUrl: 'https://github.com/apps/harbor-atelier/installations/new', reauth: false, error: null,
   available: [{ id: 1, name: 'harbor/docs', private: true }, { id: 2, name: 'harbor/ship', private: true }], unreadable: [], undelivered: [], synced: 1000, delivered: 3, retryAt: null, busy: false, ...patch,
 })
-const vault = (patch) => connection({ kind: 'token', installUrl: null, credential: { id: 'g', name: 'GH_TOKEN', scope: 'global' }, ...patch })
+const vault = (patch) => connection({ kind: 'token', broker: null, installUrl: null, credential: { id: 'g', name: 'GH_TOKEN', scope: 'global' }, ...patch })
 
 function mount(t, connections, options = {}) {
   const dom = new JSDOM('<div id="root"></div>', { runScripts: 'outside-only', pretendToBeVisual: true })
@@ -33,7 +33,7 @@ function mount(t, connections, options = {}) {
   w.atelierView = {
     onState(cb) { listeners.add(cb); cb(latest); return () => {} },
     openExternal: (url) => opened.push(url),
-    async requestHost(kind, input) { asked.push([kind, input.provider, input.account]); return options.grant ?? null },
+    async requestHost(kind, input) { asked.push([kind, input.provider, input.account, ...(input.connection ? [input.connection] : [])]); return options.grant ?? null },
     async call(name, input) {
       const op = name.replace('atelier-github-pr.', '')
       if (op === 'list') { if (data.fail) throw Error('offline'); return structuredClone({ projects: data.projects, connections: data.connections }) }
@@ -76,8 +76,18 @@ test('an OAuth connection reconnects as the same account and opens its own repos
   assert.deepEqual(page.opened, ['https://github.com/apps/harbor-atelier/installations/new'])
   page.button('重新連接').click()
   await waitFor(() => page.calls.some(([op]) => op === 'connect'))
-  assert.deepEqual(page.asked, [['connect-account', 'github', 'mei']])
+  assert.deepEqual(page.asked, [['connect-account', 'github', 'mei', 'oauth-mei']])
   assert.deepEqual(page.calls.find(([op]) => op === 'connect')[1], { id: 'a', credential: 'again' })
+})
+
+test('signing in instead of a vault item, or after the connection was removed, names only the account', async (t) => {
+  for (const [value, label] of [[vault(), '改用 GitHub 登入'], [connection({ broker: null, reauth: true }), '重新連接']]) {
+    const page = mount(t, [value], { grant: { id: 'again' } })
+    await page.open()
+    page.button(label).click()
+    await waitFor(() => page.asked.length)
+    assert.deepEqual(page.asked, [['connect-account', 'github', 'mei']])
+  }
 })
 
 test('without an install page there is no button for it, and only an OAuth connection mentions 連線應用程式', async (t) => {

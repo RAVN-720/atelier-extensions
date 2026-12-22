@@ -3,7 +3,6 @@ import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Button, Checkbox, Input } from '../../view-ui/Controls'
 import { ConnectionDetail, ConnectionList, RemoveConnection, syncTime, useConnectionNav } from '../../view-ui/Connections'
-import { ConnectAccountButton } from '../../view-ui/ConnectAccountButton'
 import { CredentialButton, credentialLabel } from '../../view-ui/CredentialButton'
 import { LoadingSkeleton } from '../../view-ui/LoadingSkeleton'
 import { SelectField } from '../../view-ui/SelectField'
@@ -64,23 +63,36 @@ function rowOf(data, projects) {
   }
 }
 
+/**
+ * The shared ConnectAccountButton plus `connection` (API 1.35): signing in again must be the same person, also after a
+ * rename. It stays here until the packages that share that button are released again.
+ */
+function SignInButton({ data, connect, onError, ...props }) {
+  async function signIn() {
+    try {
+      const grant = await globalThis.atelierView.requestHost('connect-account', {
+        provider: 'github',
+        title: uiText(connectTitle),
+        ...(data && { account: data.login }),
+        ...(data?.broker && { connection: data.broker }),
+      })
+      if (grant) await connect({ id: data?.id, credential: grant.id })
+    } catch (error) {
+      onError(error?.message || uiText('無法連接帳號。'))
+    }
+  }
+  return <Button type="button" onClick={signIn} {...props} />
+}
+
 /** Both ways to authorize; with `id` they renew that account. */
 function Authorize({ data, disabled, primary, connect, onError }) {
   useUiLocale()
   const id = data?.id
   return (
     <>
-      <ConnectAccountButton
-        provider="github"
-        account={data?.login}
-        title={uiText(connectTitle)}
-        variant={primary ? 'primary' : undefined}
-        disabled={disabled}
-        onConnect={(grant) => connect({ id, credential: grant.id })}
-        onError={onError}
-      >
+      <SignInButton data={data} connect={connect} onError={onError} variant={primary ? 'primary' : undefined} disabled={disabled}>
         {data ? (data.kind === 'oauth' ? uiText('重新連接') : uiText('改用 GitHub 登入')) : uiText(connectTitle)}
-      </ConnectAccountButton>
+      </SignInButton>
       <CredentialButton title={uiText(pickTitle)} disabled={disabled} onPick={(item) => connect({ id, credential: item.id })} onError={onError}>
         {data?.kind === 'token' ? uiText('更換憑證') : uiText('指定憑證')}
       </CredentialButton>

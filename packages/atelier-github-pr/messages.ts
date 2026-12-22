@@ -42,6 +42,7 @@ export const { t, msg } = messages({
   "選擇專案": "Choose a project",
   "新任務的工作流程": "Workflow for new tasks",
   "選擇工作流程": "Choose a workflow",
+  "無法連接帳號。": "Couldn’t connect the account.",
   "預設": "Default",
   "在 GitHub 選擇儲存庫": "Choose repositories on GitHub",
   "什麼時候開任務": "Open a task for",

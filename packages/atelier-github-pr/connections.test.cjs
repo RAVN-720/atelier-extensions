@@ -218,3 +218,17 @@ test('a removed account says it was disconnected, and only a vault item says it 
     ['kai-lin', 'token', true, '保管庫項目已刪除，請重新連接或重新選擇。'],
   ])
 })
+
+test('the page knows the broker connection to sign in to again, while there is one', async (t) => {
+  const { h } = world(t)
+  const credential = h.authorize()
+  const id = await h.connect(credential)
+  const broker = async () => (await h.list()).find((c) => c.id === id).broker
+  assert.equal(await broker(), credential)
+  h.broker.get(credential).status = 'reauth'
+  assert.equal(await broker(), credential)
+  h.items.delete(credential)
+  assert.equal(await broker(), null)
+  await h.connect('vault-mei', id)
+  assert.equal(await broker(), null)
+})

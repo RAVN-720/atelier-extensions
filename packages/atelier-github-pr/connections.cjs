@@ -211,6 +211,8 @@ exports.activateConnections = (context) => {
       id, login, projectId, workflowId, enabled, all: c.all, repositories: c.repositories, triggers: c.triggers, bots: c.bots,
       kind,
       credential: kind === 'oauth' ? null : item,
+      /** What 重新連接 signs in to again; the same person even after a rename. */
+      broker: link?.id ?? null,
       installUrl: link?.installUrl ?? null,
       reauth: !!lost || !!status?.reauth,
       error: reasons[lost || gone] ?? status?.error ?? null,
