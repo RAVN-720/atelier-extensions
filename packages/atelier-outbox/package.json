@@ -1,6 +1,6 @@
 {
   "name": "atelier-outbox",
-  "version": "2.17.0",
+  "version": "2.18.0",
   "displayName": "Outbox",
   "displayNames": {"zh-TW": "待發送匣", "en": "Outbox"},
   "tags": ["messages", "review"],
@@ -51,6 +51,7 @@
       {
         "id": "atelier-outbox.panel",
         "slot": "workspace.page",
+        "capabilities": ["fullscreen"],
         "title": "訊息匣",
         "icon": "Inbox",
         "script": "./dist/view.js",
