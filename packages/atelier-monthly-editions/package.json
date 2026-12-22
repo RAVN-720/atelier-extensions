@@ -1,6 +1,9 @@
 {
   "name": "atelier-monthly-editions",
-  "version": "1.0.5",
+  "displayName": "Monthly Themes",
+  "displayNames": {"zh-TW": "每月主題", "en": "Monthly Themes"},
+  "tags": ["themes"],
+  "version": "1.0.6",
   "private": true,
   "main": "./dist/index.cjs",
   "engines": {

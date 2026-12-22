@@ -1,6 +1,9 @@
 {
   "name": "atelier-github-publication",
-  "version": "1.2.0",
+  "displayName": "GitHub Release Comparison",
+  "displayNames": {"zh-TW": "GitHub 發佈差異", "en": "GitHub Release Comparison"},
+  "tags": ["github", "releases", "comparison"],
+  "version": "1.2.1",
   "description": "Scoped GitHub PR and commit comparison reads for Atelier publication",
   "private": true,
   "main": "./index.cjs",

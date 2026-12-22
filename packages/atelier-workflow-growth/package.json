@@ -1,8 +1,10 @@
 {
   "name": "atelier-workflow-growth",
-  "displayName": "Workflow Growth",
+  "displayName": "Workflow Evaluation",
+  "displayNames": {"zh-TW": "流程成效評估", "en": "Workflow Evaluation"},
+  "tags": ["workflow", "evaluation"],
   "description": "Optional workflow evidence grading, attention budgets and optimization proposal policy",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "private": true,
   "engines": {
     "atelier": "1.15.0",

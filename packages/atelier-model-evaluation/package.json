@@ -1,7 +1,9 @@
 {
   "name": "atelier-model-evaluation",
   "displayName": "Model Evaluation",
-  "version": "1.0.1",
+  "displayNames": {"zh-TW": "模型評估", "en": "Model Evaluation"},
+  "tags": ["ai", "evaluation"],
+  "version": "1.0.2",
   "private": true,
   "type": "commonjs",
   "main": "./index.cjs",

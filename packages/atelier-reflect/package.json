@@ -1,8 +1,10 @@
 {
   "name": "atelier-reflect",
-  "displayName": "自動回顧",
+  "displayName": "Task Review",
+  "displayNames": {"zh-TW": "任務回顧", "en": "Task Review"},
+  "tags": ["tasks", "review"],
   "description": "任務完成後，從回饋與修正整理可重用的建議。由你挑選要送到專案對話的項目。",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "private": true,
   "main": "./index.cjs",
   "engines": { "node": ">=22.13.0", "atelier": "1.13.0" },

@@ -1,7 +1,9 @@
 {
   "name": "atelier-project-timeline",
   "displayName": "Project Timeline",
-  "version": "1.2.1",
+  "displayNames": {"zh-TW": "專案時間軸", "en": "Project Timeline"},
+  "tags": ["project", "timeline"],
+  "version": "1.2.2",
   "description": "The Projects page timeline workbench: filters, sort, zoom, layout, digest and hidden-project tray",
   "private": true,
   "engines": {

@@ -1,6 +1,9 @@
 {
   "name": "atelier-claude-login",
-  "version": "1.0.1",
+  "displayName": "Claude Sign-In",
+  "displayNames": {"zh-TW": "Claude 登入", "en": "Claude Sign-In"},
+  "tags": ["claude", "login"],
+  "version": "1.0.2",
   "description": "Interactive Claude account login driver for Atelier",
   "private": true,
   "main": "./index.cjs",

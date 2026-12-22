@@ -1,7 +1,9 @@
 {
   "name": "atelier-notion-sync",
-  "version": "1.4.1",
-  "displayName": "Notion 同步",
+  "version": "1.4.2",
+  "displayName": "Notion Comment Sync",
+  "displayNames": {"zh-TW": "Notion 留言同步", "en": "Notion Comment Sync"},
+  "tags": ["notion", "comments", "sync"],
   "category": "integration",
   "description": "你的 Notion 頁面有人留言時，開任務或接到正在處理該頁的任務。",
   "private": true,

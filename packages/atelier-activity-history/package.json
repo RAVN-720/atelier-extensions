@@ -1,6 +1,9 @@
 {
   "name": "atelier-activity-history",
-  "version": "1.0.1",
+  "displayName": "Activity History",
+  "displayNames": {"zh-TW": "活動紀錄", "en": "Activity History"},
+  "tags": ["activity", "history"],
+  "version": "1.0.2",
   "private": true,
   "main": "./dist/index.cjs",
   "engines": {

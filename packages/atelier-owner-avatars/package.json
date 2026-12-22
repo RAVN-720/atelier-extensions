@@ -1,7 +1,9 @@
 {
   "name": "atelier-owner-avatars",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "displayName": "Owner Avatars",
+  "displayNames": {"zh-TW": "負責人頭像", "en": "Owner Avatars"},
+  "tags": ["owners", "avatars"],
   "description": "Owner avatar generation, prepared artwork and user-selected replacement for Atelier",
   "private": true,
   "main": "./index.cjs",
