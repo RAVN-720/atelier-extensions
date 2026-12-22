@@ -7,7 +7,7 @@
   "private": true,
   "main": "./index.cjs",
   "engines": {
-    "atelier": "^1.33.0",
+    "atelier": "^1.34.0",
     "node": ">=22.13.0"
   },
   "icon": "icon.svg",

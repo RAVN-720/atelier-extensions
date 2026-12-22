@@ -1,6 +1,6 @@
 # Google
 
-Connects Google accounts so Atelier can act in Google for the person after they approve each action. First use: a Google Calendar invitation sent from the person's own calendar, approved in 訊息匣. Requires Atelier API 1.33.
+Connects Google accounts so Atelier can act in Google for the person after they approve each action. First use: a Google Calendar invitation sent from the person's own calendar, approved in 訊息匣. Requires Atelier API 1.34.
 
 ## Setup
 

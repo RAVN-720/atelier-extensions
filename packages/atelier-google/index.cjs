@@ -12,7 +12,7 @@ const NEW = 'new'
 
 const tokenKey = (id) => 'token.' + id
 const pendingKey = (target) => 'pending.' + target
-/** A connection made through Atelier's OAuth broker (API 1.33); older connections hold their own client and grant. */
+/** A connection made through Atelier's OAuth broker (API 1.34); older connections hold their own client and grant. */
 const ACCOUNT = 'account'
 const isAccount = (c) => c?.kind === ACCOUNT
 

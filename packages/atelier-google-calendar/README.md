@@ -1,6 +1,6 @@
 # Google Calendar for Atelier
 
-This extension supplies the Google calendar source for Timebox. It reads busy events from the chosen calendars and synchronizes Timebox blocks to the calendar created by Atelier. The account connects through Atelier (API 1.33); a desktop OAuth client with a pasted address still works under 進階.
+This extension supplies the Google calendar source for Timebox. It reads busy events from the chosen calendars and synchronizes Timebox blocks to the calendar created by Atelier. The account connects through Atelier (API 1.34); a desktop OAuth client with a pasted address still works under 進階.
 
 The package requires an Atelier host with the calendar extension API declared in `engines.atelier`. It registers `google` with `context.calendars.registerProvider`. The host supplies calendar time conversion and scoped artifact storage with its existing encrypted vault. The connector retains the `client.json`, `pending.json`, `token.enc.json`, and `state.json` keys, plus `account.json` for an account connected through Atelier (a vault handle and the email, no token), under the legacy `google-calendar` data directory so existing connections and selections survive the move.
 

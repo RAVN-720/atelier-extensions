@@ -3,7 +3,7 @@
 const { createHash, randomBytes } = require('node:crypto')
 
 // Host storage keeps the existing calendar settings and encrypted OAuth grant. `account.json` names the account connected
-// through Atelier's OAuth broker (API 1.33): a vault handle and an email, no token.
+// through Atelier's OAuth broker (API 1.34): a vault handle and an email, no token.
 const files = Object.freeze({ client: 'client.json', pending: 'pending.json', token: 'token.enc.json', state: 'state.json', account: 'account.json' })
 
 const GOOGLE_CALENDAR_LIST_SCOPE = 'https://www.googleapis.com/auth/calendar.calendarlist.readonly'

@@ -15,7 +15,7 @@ export const EXECUTABLE_KEYS = ['deploymentVerifiers', 'previewStatusProviders',
   'pullRequestStatusProviders', 'repositoryPublicationProviders', 'releaseTrackerProviders', 'accountLoginDrivers', 'features']
 const CONTRIBUTION_KEYS = new Set([...EXECUTABLE_KEYS, 'background', 'commands', 'chatInstructions', 'skills', 'views', 'profiles', 'shareCredentialsWith', 'oauth'])
 /** First Atelier API that reads `contributes.oauth`; older hosts refuse the key. */
-export const OAUTH_API = '1.33.0'
+export const OAUTH_API = '1.34.0'
 const SLOTS = new Set(['chat.footer', 'settings.page', 'workspace.page', 'overlay.utility-trigger', 'overlay.utility-panel', 'task.detail', 'review.host-list'])
 const PACKAGE_PATH = /^(?:\.\/)?[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*$/
 /** Fields the daemon reads from an SDK package.json; stage-dist keeps exactly these. */
@@ -51,7 +51,7 @@ function credentialShares(value, id) {
 }
 
 /**
- * Accounts connected through Atelier's OAuth broker (core manifest.ts oauthList, API 1.33): up to 4 unique providers,
+ * Accounts connected through Atelier's OAuth broker (core manifest.ts oauthList, API 1.34): up to 4 unique providers,
  * each with 1–20 unique scopes (non-empty, no whitespace, at most 256 characters). Identity scopes are core's to add.
  */
 export function oauthList(value) {

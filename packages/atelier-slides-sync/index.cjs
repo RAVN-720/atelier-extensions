@@ -24,7 +24,7 @@ const reasons = {
 }
 /** Broker refusals that only 重新連接 fixes. */
 const reconnect = new Set(['oauth_reauth', 'oauth_scope_missing', 'oauth_not_connected', 'credential_not_granted', 'credential_not_found'])
-/** A connection made through Atelier's OAuth broker (API 1.33); older ones read an authorized-user JSON. */
+/** A connection made through Atelier's OAuth broker (API 1.34); older ones read an authorized-user JSON. */
 const ACCOUNT = 'account'
 const explain = (e) => reasons[e?.code] || '目前無法讀取 Google 簡報，稍後會重試。'
 

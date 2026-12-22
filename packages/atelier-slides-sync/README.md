@@ -1,6 +1,6 @@
 # Google Slides comment sync
 
-Comments and replies on Google Slides become work in Atelier. Requires Atelier API 1.33.
+Comments and replies on Google Slides become work in Atelier. Requires Atelier API 1.34.
 
 **Connections.** Each connection is one Google account with its own vault item, destination project, scope and read positions. The same account connects once. The project can change at any time: comments not delivered yet and later ones go to the new project, delivered ones stay where they are, and decks that only the new project watches start at the change.
 

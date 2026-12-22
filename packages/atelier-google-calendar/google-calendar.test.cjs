@@ -65,7 +65,7 @@ function fixture(t, receive, { files = new Map(), configured = true, connected =
     return { id, provider: 'google', account: grant.account, scopes: [...grant.scopes], status: grant.status,
       missingScopes: scopes.filter(scope => !grant.scopes.includes(scope)) }
   }
-  assert.equal(manifest.engines.atelier, '^1.33.0')
+  assert.equal(manifest.engines.atelier, '^1.34.0')
   activate({ id: manifest.name, workspace: {
     fromOwnView: () => broker.view,
     credentials: { release: id => released.push(id) },
@@ -502,7 +502,7 @@ test('partially failing calendars preserve good results, clear errors on deselec
   assert.equal(f.requests.length, beforeEmpty)
 })
 
-// ---- Accounts connected through Atelier's OAuth broker (API 1.33).
+// ---- Accounts connected through Atelier's OAuth broker (API 1.34).
 
 const bearer = request => String(request.headers.Authorization).slice(7)
 const block = { blockId: 'block-1', date, kind: 'focus', title: 'Fixture', start: 540, end: 600, description: null }

@@ -35,7 +35,7 @@ async function openDrive(credentials, signal) {
 }
 
 /**
- * Reads Drive with access tokens from Atelier's OAuth broker (API 1.33). `token(fresh)` asks for one; a 401 asks
+ * Reads Drive with access tokens from Atelier's OAuth broker (API 1.34). `token(fresh)` asks for one; a 401 asks
  * once more for a fresh token before the request fails.
  */
 async function openDriveWith(token, signal) {
