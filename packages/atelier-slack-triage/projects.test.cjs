@@ -80,7 +80,7 @@ test('a delivery whose answer was lost is retried in the same project', async (t
   await f.commands.route(row)
   f.say('alpha', 'D400001', 'Are you around?')
   f.lost = true
-  await f.read(100000)
+  await f.read(200000)
   assert.equal(f.lost, false)
   await f.commands.route({ ...row, projectId: 'second' })
   await f.read()
@@ -108,12 +108,18 @@ test('every message people post in a routed channel opens or follows up a task i
 
   // A reply joins the task that has its thread; the owner's own reply outdates waiting drafts.
   f.say('alpha', 'C100001', 'Also for CSV', { thread_ts: root.ts })
-  f.say('alpha', 'C100001', 'Looking into it', { thread_ts: root.ts, user: 'UALPHA' })
   await f.read()
+  f.say('alpha', 'C100001', 'Looking into it', { thread_ts: root.ts, user: 'UALPHA' })
   await f.read()
   assert.equal(f.tasks.length, 1)
   assert.deepEqual(projects(f), ['first', 'first'])
-  assert(f.invalid.some((x) => x.key.endsWith(':self')))
+  assert(f.invalid.some((x) => x.key.endsWith(':self') && x.scope.endsWith(root.ts.replace('.', ''))))
+  // Answered before it went: a reply followed by the owner's own goes nowhere.
+  f.say('alpha', 'C100001', 'And for XLSX?', { thread_ts: root.ts })
+  f.say('alpha', 'C100001', 'Yes, both', { thread_ts: root.ts, user: 'UALPHA' })
+  await f.read()
+  await f.read()
+  assert.deepEqual(projects(f), ['first', 'first'])
 
   // A new project: open work stays, new messages go to the new one.
   await route({ projectId: 'second' })

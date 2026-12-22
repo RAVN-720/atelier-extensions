@@ -30,25 +30,28 @@ test('private messages still waiting for an answer when collection starts are de
   f.time += 60000
   await f.commands.route({ ...dm, slot })
   await f.read()
+  // One delivery per conversation, pointing at its latest unanswered message and naming the first.
   assert.deepEqual(targets(f).sort(), [
-    'D400002/p' + at(start - 20000).replace('.', ''),
     'D400002/p' + at(start - 10000).replace('.', ''),
     'D400003/p' + at(start - 5000).replace('.', '') + '?thread_ts=' + at(start - 60000) + '&cid=D400003',
   ].sort())
+  const two = f.routed.find((x) => x.target.includes('D400002'))
+  assert.match(two.content, /Slack DM https:\/\/alpha\.slack\.com\/archives\/D400002 has 2 new messages from UOTHER/)
+  assert.match(two.content, new RegExp('ts ' + at(start - 20000) + ' to ' + at(start - 10000)))
 
   // A restart looks back no more; a new message still arrives.
   f.restart()
   await f.read()
-  assert.equal(f.routed.length, 3)
+  assert.equal(f.routed.length, 2)
   f.say('alpha', 'D400001', 'Tomorrow then?')
   await f.read()
-  assert.equal(f.routed.length, 4)
+  assert.equal(f.routed.length, 3)
 
   // Looking back again sends nothing twice.
   f.db.exec('DELETE FROM dm_backfill')
   f.restart()
   await f.read()
-  assert.equal(f.routed.length, 4)
+  assert.equal(f.routed.length, 3)
 })
 
 test('a private-message route enabled before the upgrade looks back once', async (t) => {

@@ -4,6 +4,7 @@ const { test } = require('node:test')
 const assert = require('node:assert/strict')
 const { DatabaseSync } = require('node:sqlite')
 const { activate } = require('./index.cjs')
+const { open } = require('./test-host.cjs')
 
 const account = { teamId: 'TDEMO', userId: 'UDEMO', url: 'https://example.slack.com/' }
 const ok = (data) => Response.json({ ok: true, ...data })
@@ -101,4 +102,27 @@ test('the DM-only credential, project grant and sync are isolated from the main 
   await commands.connect({ slot, credential: 'one' })
   await commands.route(route)
   assert.equal((await list()).routes[0].enabled, true)
+})
+
+test('one unreadable private conversation is skipped by id; only a missing scope asks for scopes', async (t) => {
+  const f = open(t)
+  const slot = await f.connect('alpha')
+  await f.commands.route({ slot, channel: 'dm', projectId: 'first', days: 1, enabled: true })
+  // Group DMs have C ids; a closed conversation still listed answers channel_not_found.
+  f.conversations = { im: ['D400001', 'D400002'], mpim: ['C500001'] }
+  f.failing = { D400002: 'channel_not_found' }
+  f.say('alpha', 'D400001', 'Hi')
+  await f.read()
+  await f.read()
+  let { sync } = await f.connection(slot)
+  assert.equal(sync.error, null)
+  assert.deepEqual(sync.dm.history, [null, null])
+  assert.deepEqual(sync.dm.skipped, ['D400002'])
+  assert.equal(f.routed.length, 1)
+
+  f.failing.mpim = 'missing_scope'
+  await f.read()
+  ;({ sync } = await f.connection(slot))
+  assert.deepEqual(sync.dm.history, [null, 'missing_scope'])
+  assert.match(sync.error, /缺少權限.*mpim:history/)
 })

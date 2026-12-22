@@ -3,6 +3,12 @@
 ## 1.8.0
 
 - When a private message settles a meeting (a time agreed or accepted, once or repeating), the agent also proposes a Google Calendar invite to that person, even when no reply is needed. It waits in 訊息匣 next to the reply; you approve it and Atelier sends it from your Google account. Needs Atelier API 1.31, 訊息匣 2.14 and a connection under 設定 → Google (Google 1.0) for the project.
+- A private conversation (one-to-one or group DM, with the replies in its threads) is one unit of work, and so is a channel thread. Up to 1.7 every top-level private message opened its own task and woke its own agent.
+- New messages of one conversation or thread go together: they wait until two minutes pass without another one (at most ten minutes after the first), then reach Atelier as one event that names the conversation, the people, how many messages and from when to when, with links to the first and the latest. The agent reads them in Slack and drafts at most one reply, to the latest message. Message text still never enters Atelier.
+- The batch follows up the conversation's newest open task, including tasks 1.7 opened for single messages; otherwise it opens one. Messages 1.6 and 1.7 already delivered are not delivered again.
+- Your own message in a conversation answers what waits there before it: those messages go nowhere, and drafts already waiting for that conversation are outdated.
+- Group DMs whose ids start with C, as Slack gives them now, are read as private messages. Up to 1.7 they were dropped, and their history reader failed.
+- A private conversation that cannot be read any more (`channel_not_found`, `not_in_channel`) is skipped and listed in the sync status by id, instead of reporting missing scopes. Only a missing scope names the scopes to add.
 
 ## 1.7.0
 

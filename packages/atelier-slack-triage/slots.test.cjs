@@ -151,7 +151,8 @@ test('connections with the same channel and message IDs share no tasks, grants, 
     },
   ]
   for (const slot of ids) await sync({ slot })
-  f.time += 20000
+  // New messages wait two minutes for more of the same conversation.
+  f.time += 60000
   for (const slot of ids) await sync({ slot })
   await tick()
   const { connections } = await list()
@@ -460,6 +461,11 @@ test('unified connections discover recent participation without backfill and rou
   ]
   await sync({ slot: a })
   await sync({ slot: b })
+  assert.equal(f.notices.length, 0)
+  // New messages wait two minutes for more of the same thread.
+  f.time += 120000
+  await sync({ slot: a })
+  await sync({ slot: b })
   assert.deepEqual(
     f.notices.map((n) => n.projectId),
     ['first', 'second'],
@@ -489,6 +495,8 @@ test('group tags need the switch, start when it is turned on, and stop with it',
   assert.equal(f.notices.length, 0)
   f.time += 61000
   say()
+  await sync({ slot })
+  f.time += 120000
   await sync({ slot })
   assert.equal(f.notices.length, 1)
   const [saved] = (await f.get(slot)).routes

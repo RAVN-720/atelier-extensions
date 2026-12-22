@@ -32,13 +32,16 @@ function setup(t) {
     },
     watched: () => watches,
   }
-  const open = () =>
-    createNotifications({
+  const open = () => {
+    const notifications = createNotifications({
       ...account,
       db,
       intake,
       route: () => ({ enabled: true, projectId: 'project', autoSince: since }),
     })
+    t.after(() => notifications.stop())
+    return notifications
+  }
   return { db, routed, invalid, watches, open, intake }
 }
 
@@ -47,9 +50,13 @@ test('a mention in a reply tracks later messages across restart and retries with
   const reader = open()
   assert.equal(await reader.deliver(message), false)
   await reader.deliver({ ...message, text: '<@UME>' })
+  await reader.flush()
+  reader.stop()
   const next = open()
   await next.deliver({ ...message, ts: reply })
   await next.deliver({ ...message, ts: reply })
+  await next.flush()
+  await next.flush()
   await next.deliver({ ...message, ts: '1780000003.000003', user: 'UME' })
   await next.deliver({ ...message, ts: reply, editedTs: '1780000004.000004' })
   assert.equal(invalid.length, 2)
@@ -68,6 +75,7 @@ test('a mention in a reply tracks later messages across restart and retries with
   assert.equal(routed[1].proposalCommand, 'atelier-outbox.agent.propose')
   assert.equal(routed[1].content.includes(message.text), false)
   assert.equal(routed[1].content.includes('actions'), true)
+  assert.match(routed[1].content, /^Slack thread https:\/\/example\.slack\.com\/archives\/C123\/p1779999999000000 in channel C123 has 1 new message from UOTHER/)
 })
 
 test('replies to a watched thread outside configured channels are polled; unwatch removes that subscription', async (t) => {
@@ -92,6 +100,7 @@ test('replies to a watched thread outside configured channels are polled; unwatc
   })
   await client.poll()
   client.stop()
+  await reader.flush()
   assert.equal(calls, 1)
   assert.equal(routed.length, 1)
   watches.length = 0
@@ -114,13 +123,15 @@ test('self participation, subscriptions, and retries do not require a configured
       return route(data)
     }
   })()
-  await assert.rejects(reader.deliver({ ...message, ts: reply }), /offline/)
   await reader.deliver({ ...message, ts: reply })
+  await assert.rejects(reader.flush(), /offline/)
+  await reader.flush()
   await reader.deliver({ ...message, channel: 'C456', subscribed: true })
+  await reader.flush()
   assert.equal(routed.length, 2)
 })
 
-test('all DM search results and group history route separately; duplicate search and history share a key', async (t) => {
+test('DM search results go as one batch per conversation; group history goes too; search and history share a key', async (t) => {
   const { db, intake, routed, invalid, open } = setup(t)
   const notifications = open()
   const dm = { type: 'message', user: 'UOTHER', ts, text: 'OK' }
@@ -145,7 +156,8 @@ test('all DM search results and group history route separately; duplicate search
       if (req.pathname.endsWith('/search.messages'))
         return ok({
           messages: {
-            matches: [dm, { ...dm, ts: reply }, { ...dm, ts: '1780000003.000003', user: 'UME' }].map((m) => ({
+            // The owner's own message comes before the other two, so they wait for an answer.
+            matches: [dm, { ...dm, ts: reply }, { ...dm, ts: '1780000000.500000', user: 'UME' }].map((m) => ({
               ...m,
               channel: { id: 'D222' },
             })),
@@ -160,8 +172,10 @@ test('all DM search results and group history route separately; duplicate search
   assert.equal(client.status().error, null)
   assert.deepEqual(client.status().history, [null, null])
   assert.equal(invalid.length, 1)
-  assert.equal(routed.length, 3)
-  assert.equal(routed.filter((e) => e.key.startsWith('slack-dm-')).length, 2)
+  assert.equal(routed.length, 2)
+  const [direct] = routed.filter((e) => e.key.startsWith('slack-dm-'))
+  assert.equal(direct.target, account.url + '/archives/D222/p1780000002000002')
+  assert.match(direct.content, /^Slack DM https:\/\/example\.slack\.com\/archives\/D222 has 2 new messages from UOTHER/)
   assert.equal(routed.filter((e) => e.key.includes('G111')).length, 1)
   assert.deepEqual(notifications.threads(), [])
 })

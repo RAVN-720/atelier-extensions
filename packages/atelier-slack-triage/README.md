@@ -1,20 +1,27 @@
 # Slack 同步
 
-Slack messages become work in Atelier: a message that mentions you, a private message, or any message people post in a channel you route opens a task in its project, or follows up the task that already has its thread. Replies are proposed through 訊息匣 (atelier-outbox) and sent only after approval. Requires Atelier API 1.29 and an administrator. The package id stays `atelier-slack-triage`, so earlier installs update in place.
+Slack messages become work in Atelier: a message that mentions you, a private message, or any message people post in a channel you route opens a task in its project, or follows up the task that already has its thread. Replies are proposed through 訊息匣 (atelier-outbox) and sent only after approval. Requires Atelier API 1.30 and an administrator. The package id stays `atelier-slack-triage`, so earlier installs update in place.
 
 Setup: 設定 → Slack 同步 → 新增連線, pick the vault item with the person's Slack **user** token, then enable 標註我, 私訊 and any channels.
 
 - **Connections.** Each connection is one Slack workspace and user, with its own vault items and projects. A workspace connects once. The package keeps a handle to each item, never its value, and reads the value every round, so a rotated token applies within a minute. A value of another Slack account stops only that connection until another item is picked; a deleted item pauses reading and says so.
 - **Tokens.** The user token needs search:read and history scopes for the conversation types it reads. 即時接收權杖 is an optional app-level token with connections:write for Socket Mode; without it, reading is polled every minute. 私訊專用權杖 is optional and must belong to the same workspace and user; without it, private messages use the user token, which then needs im:history (and im:read, mpim:read, mpim:history for full coverage).
 - **標註我.** Messages that name you, and replies in threads you took part in (looked up as far back as the number of days set), go to one project. 包含標註我所在的 Slack 群組 also takes tags of user groups you belong to (needs usergroups:read).
-- **私訊.** Every incoming one-to-one and group private message goes to the same project as 標註我; changing either moves both.
-- **Unanswered private messages.** When private-message collection starts (first enable, 重新啟用, or the upgrade of a route that was already on), it also looks back 7 days: in every conversation and thread where someone else wrote after your own latest message, those messages are delivered. Conversations you answered, bot messages and anything older stay out. Each message is delivered once, however it was found. Mentions and channels take only what arrives after enabling.
+- **私訊.** Every incoming one-to-one and group private message goes to the same project as 標註我; changing either moves both. Group DMs are recognized by Slack's group-DM flag, whatever their id. A conversation that cannot be read any more (closed, left, or from another organization) is skipped and listed by id in the sync status.
+- **Unanswered private messages.** When private-message collection starts (first enable, 重新啟用, or the upgrade of a route that was already on), it also looks back 7 days: in every conversation and thread where someone else wrote after your own latest message, those messages are delivered. Conversations you answered, bot messages and anything older stay out. Each conversation's unanswered messages go as one batch, and each message is delivered once, however it was found. Mentions and channels take only what arrives after enabling.
 - **頻道.** Each routed channel has its own project and workflow. Every message people post there, including replies, opens or follows up a task; bots and your own messages do not. Your own reply outdates drafts waiting for that thread. Only route channels whose contents may be shared with everyone on the destination project.
-- **Which task.** The host finds the task that has the thread, then a task bound to it with a watch; otherwise it opens one. The task gets only source identifiers, time and link; the agent reads the message in Slack with the project's own credential.
+- **One conversation, one task.** A private conversation (one-to-one or group DM, including the replies in its threads) is one unit of work; in a channel, a thread is. New messages of one unit wait until two minutes pass without another (at most ten minutes after the first) and then go as one event, keyed and linked by the latest of them: "Slack DM … has 12 new messages from … from … to …". The agent reads them in Slack and drafts at most one reply, to the latest message.
+- **Which task.** The conversation's newest open task gets the batch as a follow-up; for a channel thread, the host finds the task that has the thread, then a task bound to it with a watch. Otherwise a task opens. The task gets only source identifiers, times, counts and links; the agent reads the messages in Slack with the project's own credential.
+- **Your own answer.** A message you write in a conversation answers what waits there before it, so those messages go nowhere, and it outdates drafts already waiting for that conversation in 訊息匣.
 - **Changing a project.** New messages, including ones not read yet, go to the new project. Open work keeps its task and project; later replies in its thread reach that task until it is done, then continue in the new project. The earlier project keeps its intake access until that work is done and nothing happened there for 7 days, so drafts waiting in 訊息匣 stay valid. Atelier lets only this package's own page end an access grant, so it ends the next time 設定 → Slack 同步 is open.
 - **移除連線** ends synchronization, revokes the projects' access and deletes the connection's records and settings. It cannot be undone. Tasks and vault items stay.
 
 Gaps: Slack search indexing, permissions and request limits can delay or miss a mention; the page shows these. This version stores no message text; reports kept by earlier versions stay until the connection is removed.
+
+## Upgrading from 1.7
+
+- Messages 1.7 delivered one by one are not delivered again. New messages of a conversation follow up the newest task 1.7 opened for it that is still open; the tasks it opened per message stay as they are.
+- Nothing to set up again.
 
 ## Upgrading from 1.6 and earlier
 

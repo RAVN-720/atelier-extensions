@@ -100,6 +100,8 @@ function createMentions({
       mention: !participation,
       ...(group && { group: true }),
       private: !!info.is_private || !!info.is_mpim || /^[GD]/.test(channel),
+      // A group DM is one conversation, whatever its id.
+      ...(info.is_mpim === true && { mpim: true }),
       editedTs,
       eventId: null,
       files: (raw.files || []).map((f) => ({ id: f.id, name: f.name || f.title || '' })),
