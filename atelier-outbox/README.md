@@ -77,3 +77,11 @@ Review, edit or remove individual operations before confirming the revision. 略
 Opt in per project and source account plus channel or presentation under 自動核准規則. The existing three-approval threshold and one-minute cancellation window apply only to literal received and thanks acknowledgments without actions or attachments. Source context is required. Freshness lasts one hour from a Slack message or Slides draft. The delivery agent must still decline old, sensitive or ambiguous requests. Legacy DM notifications without a router record remain manual.
 
 A single link-only internal handoff can learn independently. Use an empty reply and one action with `kind: "task.notify"` and `taskId` (a same-project task UUID). The host-generated text cannot be customized. The rule is scoped to the source channel or deck, project, account and receiving task. The delivery agent checks the active destination and access, forwards only the source link for read-only review, and reports the verified receipt. Any custom text, issue write, decision or combined plan needs manual approval.
+
+## Project writing voice
+
+In 訊息匣 → 代寫語氣, choose an active project. Edit the guide directly and select a passage to annotate it. Edits save as a draft. 套用到專案 applies only the guide text to future drafting. Clear the text and confirm 停用語氣 to stop using it.
+
+從對話學習 starts one project task after confirmation. The agent uses existing authorized connections and project thread references to find recent owner messages on Slack, Asana, Notion and GitHub. It verifies each account and project, skips uncertain sources, and reports counts for the services it could read. A proposal requires at least three samples in total. The agent considers the current draft and comments, and separates general preferences, platform differences and recipient habits. Review the suggestion before replacing the draft. Ignoring a result prevents its use without stopping the underlying task.
+
+The outbox stores the guide and comments in its private project record. An active task can read its own project's applied guide with `node "$ATELIER_TASK_HELPER" extension atelier-outbox.agent.propose '{"voiceOnly":true}'`. This lookup creates no proposal. Apply only the style rules relevant to the verified recipient and service. Existing approval, scheduling and delivery rules continue to apply.

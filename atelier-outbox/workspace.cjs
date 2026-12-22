@@ -1,5 +1,6 @@
 'use strict'
 const { createAccounts } = require('./accounts.cjs')
+const { createVoice } = require('./voice.cjs')
 const { createQueue } = require('./queue.cjs')
 const { createSlackDM, isDM } = require('./slack-dm.cjs')
 const { createDirect } = require('./direct.cjs')
@@ -91,6 +92,13 @@ function activateWorkspace(context, providers) {
     if (!core) throw new Error('請更新 Atelier 後再處理任務草稿。')
     return core.decide(input)
   })
+  const voice = createVoice({db,ws,ValidationError:context.commands.ValidationError,closed:() => closed})
+  view('voiceProjects', voice.projects)
+  view('voice', voice.get)
+  view('voiceSave', voice.save)
+  view('voiceLearn', voice.learn)
+  register('agent.voice-input', input => voice.input(ws.currentTask(),input))
+  register('agent.voice-result', input => voice.result(ws.currentTask(),input))
   view('learning', queue.learning)
   view('file', queue.file)
   view('save', queue.save)
@@ -163,6 +171,11 @@ function activateWorkspace(context, providers) {
   })
   register('agent.propose',async input => {
     const origin = ws.currentTask()
+    // A designated intake wake can call only this command. Voice lookup must never enqueue a proposal.
+    if (input && Object.hasOwn(input,'voiceOnly')) {
+      if (input.voiceOnly !== true || Object.keys(input).length !== 1) throw new Error('請單獨讀取語氣設定。')
+      return voice.instructions(origin)
+    }
     // An unreadable vault item only costs the automatic approval, never the draft.
     const connectionId = isDM(input,origin.intakeProposal) ? await slack.bind(origin.projectId,origin.intakeProposal).catch(() => null) : null
     if (closed) throw new Error()
