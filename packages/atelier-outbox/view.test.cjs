@@ -114,27 +114,141 @@ test('a task draft is approved through its approval form with edited text and a 
   assert.deepEqual(decided[1],{id:'c1',revision:'d:pending:0:0',action:'approve',sendAt:null,body:'Looks good, merging'})
 })
 
-test('feedback returns a task draft to its task; rich text stays read-only',async t=>{
-  const core=[{id:'c1',revision:'d:pending:0:0',taskId:'t',task:'Docs',projectId:'p',project:'P',action:'asana.comment',
+function asanaDraft(t,changes=[{}]){
+  const core=changes.map((change,i)=>({id:'c'+(i+1),revision:'d:pending:0:0',taskId:'t',task:'Docs',projectId:'p',project:'P',action:'asana.comment',
     target:'https://app.asana.com/0/1/2',body:'<body>Done <strong>today</strong></body>',proposedAt:null,sendAt:null,state:'pending',
-    createdAt:Date.now(),sentAt:null,url:null,reason:null,reschedulable:false}]
+    createdAt:100+i,sentAt:null,url:null,reason:null,reschedulable:false,...change}))
   const decided=[]
-  const {$,button,type}=mount(t,{
+  const ui=mount(t,{
     async call(path,input){
       if(path==='atelier-outbox.list')return {items:[],core:structuredClone(core),timeZone:'UTC'}
       if(path==='atelier-outbox.taskDecide'){decided.push(JSON.parse(JSON.stringify(input)));core.length=0;return null}
       assert.fail('Unexpected procedure '+path)
     }
   })
-  await waitFor(()=>$('.thread p.body'))
-  assert.equal($('.thread p.body').textContent,'Done today')
+  return {...ui,decided}
+}
+
+test('an Asana comment edits as text and approves escaped HTML with its link intact',async t=>{
+  const link='<a href="https://example.org/guide">Guide</a>'
+  const {$,button,type,decided}=asanaDraft(t,[{body:'<body>'+link+' is ready</body>'}])
+  const box=await waitFor(()=>$('.thread textarea.body'))
+  assert.equal(box.value,'Guide is ready')
+  assert.equal(box.readOnly,false)
+  type(box,'Guide is ready & <reviewed>')
+  button('核准並送出').click()
+  await waitFor(()=>decided.length)
+  assert.deepEqual(decided,[{id:'c1',revision:'d:pending:0:0',action:'approve',sendAt:null,
+    body:'<body>'+link+' is ready &amp; &lt;reviewed&gt;</body>'}])
+})
+
+test('a scheduled batch previews Asana description edits and leaves the untouched comment intact',async t=>{
+  const {$,button,type,all,decided}=asanaDraft(t,[{action:'asana.description'}, {body:'<body><em>Already checked</em></body>'}])
+  await waitFor(()=>all('.thread textarea.body').length===2)
+  type($('.thread textarea.body'),'Finished today')
+  $('.rail input[type=checkbox]').click()
+  ;(await waitFor(()=>button('依建議時間排程'))).click()
+  const dialog=await waitFor(()=>$('dialog'))
+  assert.match(dialog.textContent,/Finished today/)
+  assert.match(dialog.textContent,/Already checked/)
+  assert.doesNotMatch(dialog.textContent,/<strong>|<body>/)
+  assert.equal(decided.length,0)
+  $('dialog footer .primary').click()
+  await waitFor(()=>decided.length===2)
+  assert.ok(decided.every(d=>d.action==='approve'&&d.sendAt>Date.now()))
+  assert.equal(decided.find(d=>d.id==='c1').body,'<body>Finished <strong>today</strong></body>')
+  assert.equal(Object.hasOwn(decided.find(d=>d.id==='c2'),'body'),false)
+})
+
+test('clearing an Asana draft cannot approve a body containing just tags',async t=>{
+  const {$,button,type,decided}=asanaDraft(t)
+  const box=await waitFor(()=>$('.thread textarea.body'))
+  type(box,'  \n ')
+  await waitFor(()=>button('核准並送出').disabled)
+  assert.ok($('.split-arrow').disabled)
+  assert.equal(box.value.trim(),'')
+  $('.rail input[type=checkbox]').click()
+  ;(await waitFor(()=>button('立即送出'))).click()
+  const confirm=await waitFor(()=>$('dialog footer .primary'))
+  assert.ok(confirm.disabled)
+  confirm.click()
+  assert.equal(decided.length,0)
+})
+
+test('sent comments and non-message Asana actions stay outside the text editor',async t=>{
+  const {$,all}=asanaDraft(t,[{state:'sent',sentAt:200},{action:'asana.complete',body:null},{action:'asana.assign',body:null}])
+  await waitFor(()=>all('.thread .draft').length===2)
+  assert.equal($('.thread .msg.mine p').textContent,'Done today')
   assert.equal($('.thread textarea.body'),null)
+})
+
+test('feedback returns a task draft without approving local text edits',async t=>{
+  const {$,button,type,decided}=asanaDraft(t)
+  const box=await waitFor(()=>$('.thread textarea.body'))
+  assert.equal(box.value,'Done today')
+  type(box,'Partial edit')
   button('請 Agent 修改').click()
   type($('[aria-label="給 Agent 的修改意見"]'),'Shorter')
   ;(await waitFor(()=>{const b=button('送出意見');return b&&!b.disabled&&b})).click()
   await waitFor(()=>decided.length)
   assert.deepEqual(decided,[{id:'c1',revision:'d:pending:0:0',action:'revise',feedback:'Shorter'}])
   await waitFor(()=>$('.empty'))
+})
+
+test('sending during a pending save uses the revision returned for the last edit',async t=>{
+  const item={projectId:'p',project:'Sample',taskId:'t',task:'Docs',id:'1',revision:1,service:'Asana',recipient:'Example',
+    target:'https://app.asana.com/0/1/2',title:'Reply',body:'First draft',attachments:[],mode:'direct',state:'pending',createdAt:1}
+  const decided=[]
+  let finish
+  const {$,button,type,w}=mount(t,{
+    async call(path,input){
+      if(path==='atelier-outbox.list')return structuredClone({items:[item],timeZone:'UTC'})
+      if(path==='atelier-outbox.save'){
+        assert.equal(input.body,'Final draft')
+        await new Promise(resolve=>{finish=resolve})
+        return {...item,body:input.body,revision:2}
+      }
+      if(path==='atelier-outbox.decide'){decided.push(JSON.parse(JSON.stringify(input)));return {items:[]}}
+      assert.fail('Unexpected procedure '+path)
+    }
+  })
+  const box=await waitFor(()=>$('.thread textarea.body'))
+  type(box,'Final draft')
+  box.dispatchEvent(new w.FocusEvent('focusout',{bubbles:true}))
+  await waitFor(()=>finish)
+  button('核准並送出').click()
+  await waitFor(()=>button('核准並送出').disabled||decided.length)
+  assert.equal(decided.length,0)
+  finish()
+  await waitFor(()=>decided.length)
+  assert.deepEqual(decided,[{action:'send',items:[{id:'1',revision:2}]}])
+})
+
+test('a batch never approves a replacement message that arrived during review',async t=>{
+  const item={projectId:'p',project:'Sample',taskId:'t',task:'Docs',id:'1',revision:1,service:'Asana',recipient:'Example',
+    target:'https://app.asana.com/0/1/2',title:'Reply',body:'Reviewed draft',attachments:[],mode:'direct',state:'pending',createdAt:1}
+  const decided=[]
+  let notify
+  const {$,button}=mount(t,{
+    onState(cb){notify=cb;cb({active:true,revision:1});return ()=>{}},
+    async call(path,input){
+      if(path==='atelier-outbox.list')return structuredClone({items:[item],timeZone:'UTC'})
+      if(path==='atelier-outbox.decide'){decided.push(input);return {items:[]}}
+      assert.fail('Unexpected procedure '+path)
+    }
+  })
+  ;(await waitFor(()=>$('.rail input[type=checkbox]'))).click()
+  ;(await waitFor(()=>button('立即送出'))).click()
+  const dialog=await waitFor(()=>$('dialog'))
+  assert.match(dialog.textContent,/Reviewed draft/)
+  item.body='Replacement draft'
+  item.revision++
+  notify({active:true,revision:2})
+  await waitFor(()=>$('.thread textarea.body').value===item.body)
+  assert.doesNotMatch(dialog.textContent,/Replacement draft/)
+  $('dialog footer .primary').click()
+  await waitFor(()=>$('dialog [role=alert]')||decided.length)
+  assert.equal(decided.length,0)
 })
 
 test('an older host without task drafts shows the package queue alone',async t=>{

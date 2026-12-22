@@ -2,6 +2,8 @@ import { messages } from '../../view-ui/i18n'
 export { getLocale, useLocale } from '../../view-ui/i18n'
 
 export const { t, msg } = messages({
+  "訊息已變更，請重新確認。": "The message changed. Review it again.",
+  "請先填寫訊息內容。": "Enter a message before sending.",
   "Agent 代送": "Agent Delivery",
   "Agent 建議": "Agent Suggestions",
   "Agent 正在回覆": "Agent replying",
