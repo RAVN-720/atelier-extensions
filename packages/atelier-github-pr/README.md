@@ -46,7 +46,7 @@ whether bots count. Turning sync on starts from that moment; older comments open
   refusal is about a stored secret, the title and file path are left out.
 - When the destination project or workflow is gone, reading stops and the page says what to choose.
 - A pull request or listing that cannot be read is named on the page and holds back nothing else. The pull request is
-  read again every round at first and less often the longer it lasts; its own items wait 10 minutes to keep their order.
+  read again every round at first and less often the longer it lasts, at most 50 per repository and round; its own items wait 10 minutes to keep their order.
 - A repository is checked by its id, so another one that took over its name is never read or delivered.
 - Pausing, changing or removing a connection stops its current round. What was already waiting to become a task, and
   what the page names, stays over a pause and goes to the destination chosen by then. Reading starts at the new moment.
@@ -69,8 +69,9 @@ Atelier's.
 
 - Status is read with the connection first. When it may not read the pull request, Atelier's credentials do.
 - Events are read with Atelier's credentials first, because `byViewer` must mean the account the agents work with. The
-  connection is used only when those are missing, refused or cannot see the pull request; `byViewer` then means the
-  person who connected. A cursor stays valid across both.
+  connection is used only when those are missing, refused or cannot see the pull request, and Atelier has no other
+  credential to try (`moreCredentials`). `byViewer` is then always false, so the words of the person who connected are
+  not lost; a reply sent from their account may wake a waiting stage once. A cursor stays valid across both.
 
 What they return:
 

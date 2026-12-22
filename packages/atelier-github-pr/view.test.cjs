@@ -28,8 +28,10 @@ function mount(t, connections, options = {}) {
   w.CSS = { escape: String }
   const data = { projects, connections }, calls = [], asked = [], opened = []
   const listeners = new Set()
+  // As the host does, a new listener gets the latest state, also one that changed before it was there.
+  let latest = { active: options.active ?? true, locale: 'zh-TW' }
   w.atelierView = {
-    onState(cb) { listeners.add(cb); cb({ active: options.active ?? true, locale: 'zh-TW' }); return () => {} },
+    onState(cb) { listeners.add(cb); cb(latest); return () => {} },
     openExternal: (url) => opened.push(url),
     async requestHost(kind, input) { asked.push([kind, input.provider, input.account]); return options.grant ?? null },
     async call(name, input) {
@@ -45,7 +47,7 @@ function mount(t, connections, options = {}) {
   const button = (text) => all('button').find((b) => b.textContent === text)
   const text = () => w.document.body.textContent
   const open = async () => { (await waitFor(() => all('[data-part=connection-row]')[0])).click(); await waitFor(() => button('移除連線')) }
-  return { w, data, calls, asked, opened, all, button, text, open, state: (value) => listeners.forEach((cb) => cb(value)), saves: () => calls.filter(([op]) => op === 'configure') }
+  return { w, data, calls, asked, opened, all, button, text, open, state: (value) => { latest = value; listeners.forEach((cb) => cb(value)) }, saves: () => calls.filter(([op]) => op === 'configure') }
 }
 
 test('shows a skeleton until the first list, then both ways to connect; a chosen account opens', async (t) => {

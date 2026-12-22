@@ -18,6 +18,8 @@ const halts = { intake_not_authorized: 'project_gone', intake_workflow_unavailab
 const ends = ['unauthorized', 'rate_limited', 'budget', 'stopped', 'workflow_gone', 'project_gone']
 /** Items of a pull request whose reviews could not be read wait this long, so that they go out in order. */
 const hold = 10 * 60_000
+/** Pull requests read again per repository and round, so that many unreadable ones leave requests for the rest. */
+const retries = 50
 const command = 'atelier-outbox.agent.propose'
 const triggers = ['own', 'mention', 'review']
 
@@ -202,7 +204,8 @@ async function round({ client, store, config, intake, app, again = false, now = 
   }
   /**
    * Pull requests to read again although they do not change: one could not be read, or a comment named a review that
-   * is not listed yet. They are asked every round at first and less often the longer it lasts.
+   * is not listed yet. They are asked every round at first and less often the longer it lasts. `error` says why the
+   * last read failed, and `updated` for which state of the pull request.
    */
   const unread = (repo) => (repo.marks.unread ??= {})
   function readAgain(repo, number, review) {
@@ -482,33 +485,37 @@ async function round({ client, store, config, intake, app, again = false, now = 
       if (wanted) await reviews(repo, p)
       if (config.triggers.review && p.state === 'open' && p.requested_reviewers?.some((r) => r?.id === config.account)) await collect(repo, await request(repo, p))
       live()
+      if (unread(repo)[p.number]) delete unread(repo)[p.number].error
       const listed = wanted ? (await submitted(repo, p.number)).map((r) => r.id) : null
       if (listed && unread(repo)[p.number]?.reviews.some((id) => !listed.includes(id))) readAgain(repo, p.number)
       else readDone(repo, p.number)
       // Times are whole seconds, so a pull request that changed just now is read once more.
       if (settled(p)) store.pullRead(repo.id, p)
     }
-    /** Reads the changed pull requests, then those left from before. One that fails is left for later; returns its error. */
+    /** Reads the changed pull requests, then those left from before. One that fails is left for later; returns the error of one still unread. */
     return async () => {
-      let at = start, failure = null
-      const attempt = async (number, work) => {
+      let at = start
+      const attempt = async (number, updated, work) => {
         try {
           await work()
         } catch (error) {
           if (ends.includes(error.code) || error.code === 'moved') throw error
+          live()
+          Object.assign((unread(repo)[number] ??= { since: now(), reviews: [] }), { error: error.code === 'forbidden' ? 'forbidden' : 'failed', updated })
           readAgain(repo, number)
-          failure ??= error.code === 'not_found' ? new GitHubError('failed') : error
         }
       }
-      const left = Object.entries(unread(repo)).filter(([, { since, last }]) => now() - last >= (last - since) / 10 && last < begun).map(([number]) => Number(number))
+      const left = Object.entries(unread(repo)).filter(([, { since, last }]) => now() - last >= (last - since) / 10 && last < begun)
+        .sort(([, a], [, b]) => a.last - b.last).slice(0, retries).map(([number]) => Number(number))
       for (const p of changed.reverse()) {
-        if (store.pull(repo.id, p.number).updated === p.updated_at && !left.includes(p.number)) continue
-        await attempt(p.number, () => one(p))
+        const tried = unread(repo)[p.number]?.updated ?? store.pull(repo.id, p.number).updated
+        if (tried === p.updated_at && !left.includes(p.number)) continue
+        await attempt(p.number, p.updated_at, () => one(p))
         at = Math.max(at, time(p.updated_at))
         store.mark(repo.id, 'pulls', { at })
       }
       for (const number of left.filter((n) => !changed.some((p) => p.number === n)))
-        await attempt(number, async () => {
+        await attempt(number, unread(repo)[number].updated, async () => {
           const { data } = await client.call(`/repos/${repo.name}/pulls/${number}`)
           same(repo, data)
           live()
@@ -518,7 +525,9 @@ async function round({ client, store, config, intake, app, again = false, now = 
       for (const p of changed) at = Math.max(at, time(p.updated_at))
       // With the ETag an unchanged list would skip that second read.
       store.mark(repo.id, 'pulls', { at, ...(etag && changed.every(settled) && { etag }) })
-      return failure
+      // Shown for as long as it lasts, also in the rounds that do not ask.
+      const failed = Object.values(unread(repo)).find((entry) => entry.error)
+      return failed ? new GitHubError(failed.error) : null
     }
   }
 

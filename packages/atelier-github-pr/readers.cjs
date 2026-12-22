@@ -155,7 +155,8 @@ const authored = (node, kind, at, extra = {}) => ({
   body: typeof node.body === 'string' ? node.body : '', url: node.url ?? null, ...extra
 })
 
-function pullRequestEvents(pr) {
+/** `published` leaves out the viewer's own unsubmitted review comments, which nobody else sees. */
+function pullRequestEvents(pr, published) {
   const events = []
   // A review that only wraps inline comments says nothing of its own.
   for (const review of nodes(pr.reviews)) {
@@ -165,6 +166,7 @@ function pullRequestEvents(pr) {
   for (const thread of nodes(pr.reviewThreads)) {
     for (const comment of nodes(thread.comments)) {
       // Draft review comments surface when the review is submitted, so publishedAt orders them.
+      if (published && !comment.publishedAt) continue
       const at = comment.publishedAt ?? comment.createdAt
       if (at) events.push(authored(comment, 'review_comment', at, {
         path: thread.path ?? null, line: comment.line ?? comment.originalLine ?? thread.line ?? thread.originalLine ?? null,
@@ -188,6 +190,8 @@ async function readEvents({ url, cursor, repositoryId, readGraphql, onRateLimit 
     const stdout = await readGraphql(eventsQuery(owner, repo, Number(number), repositoryId))
     if (/API rate limit exceeded/i.test(stdout)) throw new Error('rate_limited')
     payload = JSON.parse(stdout)
+    // A refusal or a broken server answers with a bare message, which says nothing about the pull request.
+    if (!payload?.data && !payload?.errors?.length) throw new Error(/rate limit|abuse detection/i.test(payload?.message) ? 'rate_limited' : 'gh_failed')
     if (payload.errors?.some(isRateLimited)) throw new Error('rate_limited')
   } catch (error) {
     if (error instanceof Error && (error.message === 'rate_limited' || /rate limit|HTTP (?:403|429)/i.test(String(error.stderr ?? error.message)))) {
@@ -201,7 +205,8 @@ async function readEvents({ url, cursor, repositoryId, readGraphql, onRateLimit 
   const pr = repositoryId && found?.databaseId !== repositoryId ? null : found?.pullRequest
   if (!pr) throw new Error(payload.errors?.length ? 'graphql_error' : 'not_found')
   const seen = parseCursor(cursor)
-  const all = pullRequestEvents(pr)
+  // Only a project's connection reads with `repositoryId`. Its viewer is the person, not the account agents work with.
+  const all = repositoryId ? pullRequestEvents(pr, true).map(event => ({ ...event, byViewer: false })) : pullRequestEvents(pr)
   const events = all.filter(event => event.at > seen.at || (event.at === seen.at && !seen.ids.includes(event.id)))
   const at = all.reduce((latest, event) => event.at > latest ? event.at : latest, seen.at)
   const ids = [...new Set([...(at === seen.at ? seen.ids : []), ...all.filter(event => event.at === at).map(event => event.id)])]

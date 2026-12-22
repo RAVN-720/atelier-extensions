@@ -100,9 +100,9 @@ function twoViewers(w) {
   w.g.reply = () => seen('mei')
   w.fails = null
   const limits = []
-  const read = (cursor = null) =>
+  const read = (cursor = null, more = {}) =>
     w.h.registered['feature:github-pr-events'].readEvents({
-      url, cursor, projectId: 'one', onRateLimit: (value) => limits.push(value),
+      url, cursor, projectId: 'one', ...more, onRateLimit: (value) => limits.push(value),
       readGraphql: async () => {
         if (w.fails) return w.fails()
         return JSON.stringify(seen('harbor-agent'))
@@ -177,4 +177,68 @@ test('an event cursor stays valid when the source changes between reads', async 
   add('C5', '2026-03-02T08:02:00Z')
   result = await read(result.cursor)
   assert.deepEqual(ids(result), ['C5'])
+})
+
+test('what the connection reads is never taken for the agent’s own words, so the owner’s review is not lost', async (t) => {
+  const w = await world(t)
+  const { read } = twoViewers(w)
+  w.fails = refuse('gh: Bad credentials (HTTP 401)')
+  const { events, cursor } = await read()
+  assert.deepEqual(events.map((e) => [e.id, e.byViewer]), [['C1', false], ['C2', false]])
+  w.fails = null
+  assert.deepEqual((await read(cursor)).events, [])
+})
+
+test('the owner’s unsubmitted review comments stay private when the connection reads', async (t) => {
+  const w = await world(t)
+  const { read } = twoViewers(w)
+  const comment = (id, publishedAt) => ({ id, body: id, createdAt: '2026-03-02T08:05:00Z', publishedAt, author: { login: 'mei' }, viewerDidAuthor: true })
+  w.g.reply = () => ({ data: { repository: { databaseId: 1, pullRequest: { state: 'OPEN', reviewThreads: { nodes: [{ id: 'T', path: 'a', comments: { nodes: [comment('sent', '2026-03-02T08:06:00Z'), comment('draft', null)] } }] } } } } })
+  w.fails = refuse('gh: Bad credentials (HTTP 401)')
+  assert.deepEqual((await read()).events.map((e) => e.id), ['sent'])
+})
+
+test('an answer without data is a failed read; only a refused credential or missing access leads to the connection', async (t) => {
+  const w = await world(t)
+  const { read, limits } = twoViewers(w)
+  const say = (message, status) => async () => JSON.stringify({ message, documentation_url: 'https://docs.github.com', status })
+  const failed = {
+    secondary: say('You have exceeded a secondary rate limit. Please wait a few minutes before you try again.', '403'),
+    abuse: say('You have triggered an abuse detection mechanism.', '403'),
+    server: say('Server Error', '502'),
+    empty: async () => 'null',
+    'no data': async () => '{}',
+  }
+  for (const [name, fails] of Object.entries(failed)) {
+    w.fails = fails
+    await assert.rejects(read(), (error) => error.message !== 'not_found', name)
+  }
+  assert.equal(own(w.g), 0)
+  assert.deepEqual(limits, [null, null])
+  const barred = { credentials: say('Bad credentials', '401'), access: say('Resource not accessible by integration', '403'), hidden: say('Not Found', '404') }
+  for (const [name, fails] of Object.entries(barred)) {
+    w.fails = fails
+    assert.deepEqual((await read()).events.map((e) => e.id), ['C1', 'C2'], name)
+  }
+})
+
+test('while Atelier has another credential to try, the connection waits its turn', async (t) => {
+  const w = await world(t)
+  const { read } = twoViewers(w)
+  const refused = refuse('gh: Bad credentials (HTTP 401)')
+  /** The project's token first, then the host's account, as Atelier does. */
+  const attempts = async (project, host) => {
+    w.fails = project
+    try {
+      return await read(null, { moreCredentials: true })
+    } catch {
+      w.fails = host
+      return read(null, { moreCredentials: false })
+    }
+  }
+  const { events } = await attempts(refused, null)
+  assert.deepEqual(events.filter((e) => !e.byViewer).map((e) => e.id), ['C1'])
+  assert.equal(own(w.g), 0)
+  assert.equal((await attempts(refused, refused)).events.length, 2)
+  assert.equal(own(w.g), 1)
 })

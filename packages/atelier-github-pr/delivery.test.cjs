@@ -428,3 +428,50 @@ test('a brief failure keeps the order within its pull request', async (t) => {
   await h.read()
   assert.deepEqual(h.keys(), ['github:1001:review:' + review.id, comment(c)])
 })
+
+test('a pull request that stays unreadable is shown in every round until it is read', async (t) => {
+  const { g, repo, h } = world(t)
+  await h.enabled()
+  g.review(repo, 6, kai, 'COMMENTED', '@mei hi')
+  g.fail = (path) => path.endsWith('/pulls/6/reviews') && { status: 422 }
+  const failing = async () => (await h.list())[0].unreadable.length
+  for (let i = 0; i < 100; i++) {
+    await h.read()
+    assert.equal(await failing(), 1, 'round ' + i)
+  }
+  g.fail = () => null
+  for (let i = 0; i < 12; i++) await h.read()
+  assert.equal(await failing(), 0)
+  assert.equal(h.keys().length, 1)
+  // Waiting for a review that is not listed is no failure.
+  g.inline(repo, 5, kai, 'here')
+  repo.pulls.get(5).reviews.pop()
+  for (let i = 0; i < 3; i++) await h.read()
+  assert.equal(await failing(), 0)
+})
+
+test('many unreadable pull requests do not keep the rest of their repository waiting', async (t) => {
+  // Changed within one overlap window, or spread over time.
+  for (const step of [100, 1000]) {
+    const { g, repo, h } = world(t)
+    await h.enabled()
+    for (let i = 100; i < 450; i++) (g.now += step), g.pull(repo, i, mei)
+    g.fail = (path) => /\/pulls\/\d{3}\/reviews$/.test(path) && { status: 422 }
+    for (let i = 0; i < 3; i++) await h.read()
+    const c = g.comment(repo, 5, kai, 'urgent')
+    g.calls.length = 0
+    await h.read()
+    assert.deepEqual(h.keys(), [comment(c)])
+    // Each gets its turn.
+    const tried = new Set()
+    for (let i = 0; i < 12; i++) {
+      g.calls.length = 0
+      await h.read()
+      const now = g.calls.filter((path) => /\/\d{3}\/reviews/.test(path))
+      assert.ok(now.length <= 50, String(now.length))
+      for (const path of now) tried.add(path)
+    }
+    assert.equal(tried.size, 350)
+    t.mock.restoreAll()
+  }
+})

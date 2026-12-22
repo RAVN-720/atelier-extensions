@@ -4,7 +4,7 @@ const { readPullRequests, readEvents, PULL_URL } = require('./readers.cjs')
 /** Answers that can mean the connection may not see the pull request; GitHub does not tell the two apart. */
 const unseen = ['not_found', 'graphql_error']
 /** What `gh` or GitHub says when the account is missing, refused or may not see the pull request. */
-const barred = /HTTP 40[134]|bad credentials|gh auth (?:login|refresh)|could not resolve to an? |resource not accessible|"type":\s*"(?:NOT_FOUND|FORBIDDEN|INSUFFICIENT_SCOPES)"/i
+const barred = /HTTP 40[134]|"status":\s*"?40[134]|bad credentials|gh auth (?:login|refresh)|could not resolve to an? |resource not accessible|"type":\s*"(?:NOT_FOUND|FORBIDDEN|INSUFFICIENT_SCOPES)"/i
 /** The connection's quota is its own: `onRateLimit` describes the credential every project shares. */
 const own = { onRateLimit() {} }
 
@@ -39,9 +39,10 @@ function connectedReaders({ covering, graphql, refused }) {
       return reads
     },
     /**
-     * Events as the account Atelier works with sees them: `byViewer` tells its own words from the person's. The
-     * connection, whose viewer is the person, stands in only where that account is missing, refused or cannot see the
-     * pull request. A cursor holds times and GitHub's ids, so it carries over.
+     * Events as the account Atelier works with sees them: `byViewer` marks its own words. The connection stands in only
+     * where that account is missing, refused or cannot see the pull request, and Atelier has no other credential to try
+     * (`moreCredentials`). Its viewer is the person, whose words must reach the task, so nothing is marked then. A
+     * cursor holds times and GitHub's ids, so it carries over.
      */
     async readEvents(input) {
       let said = ''
@@ -56,7 +57,8 @@ function connectedReaders({ covering, graphql, refused }) {
       try {
         return await readEvents({ ...input, readGraphql })
       } catch (failure) {
-        if (failure.message !== 'not_found' && (/rate limit/i.test(said) || !barred.test(said))) throw failure
+        if (input.moreCredentials) throw failure
+        if (failure.message !== 'not_found' && (/rate[ _]limit|abuse detection/i.test(said) || !barred.test(said))) throw failure
         const [, owner, repo] = PULL_URL.exec(input.url)
         for (const { connection, repositoryId } of covering(input.projectId, owner + '/' + repo))
           try {
