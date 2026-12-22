@@ -124,7 +124,8 @@ function createNotifications({ db, intake, teamId, userId, url, route, legacy, g
       subscribe.run(owner, r.projectId, channel, threadTs, m.subscribed ? threadTs : ts)
     const first = bound || m.dm || routed ? threadTs : start.get(owner, channel, threadTs).first
     const createdAt = Math.floor(Number(ts) * 1000)
-    if (!first || first > ts || createdAt < r.autoSince) return false
+    // A private message from before collection started arrives only when it still waits for an answer.
+    if (!first || first > ts || (createdAt < r.autoSince && !(m.backfill && m.dm))) return false
     const base = host + '/archives/' + channel + '/p'
     const scope = base + threadTs.replace('.', '')
     const target =

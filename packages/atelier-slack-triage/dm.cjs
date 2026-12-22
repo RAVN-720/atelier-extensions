@@ -3,6 +3,11 @@
 const { api, SlackError, assertOrigin, createSlack } = require('./slack.cjs')
 
 const interval = 60000
+/** How far back collection looks, when it starts, for conversations the person has not answered yet. */
+const unansweredWindow = 7 * 86400000
+const second = (ms) => (ms / 1000).toFixed(6)
+// Messages a person wrote, as opposed to joins, bots and deletions.
+const spoken = new Set([undefined, 'thread_broadcast', 'file_share', 'me_message'])
 const stamp = (value) => typeof value === 'string' && /^\d{10}\.\d{6}$/.test(value)
 const check = (ok) => {
   if (!ok) throw new SlackError('invalid_response')
@@ -57,6 +62,11 @@ function createDirectMessages({
   let retryAt = previous?.retry ?? null,
     error = previous?.error ?? null
   const save = db.prepare('INSERT OR REPLACE INTO dm_sync VALUES(?,?,?,?,?)')
+  // One look back per start of collection: first enable, re-enable (a new since) or an upgrade.
+  db.exec(`CREATE TABLE IF NOT EXISTS dm_backfill(
+    owner TEXT NOT NULL, since INTEGER NOT NULL, done INTEGER NOT NULL, PRIMARY KEY(owner,since))`)
+  const backfilled = db.prepare('SELECT 1 FROM dm_backfill WHERE owner=? AND since=?')
+  const markBackfilled = db.prepare('INSERT OR IGNORE INTO dm_backfill VALUES(?,?,?)')
   const call = async (method, fields) => {
     const data = await api(request, userToken, method, fields, signal)
     signal.throwIfAborted()
@@ -111,6 +121,95 @@ function createDirectMessages({
     }
   }
 
+  /** Every message of a conversation or thread between two times, all pages. */
+  async function read(method, fields) {
+    const out = [],
+      cursors = new Set()
+    let cursor = ''
+    for (let page = 0; page < 50; page++) {
+      const data = await call(method, { ...fields, inclusive: 'true', limit: '200', ...(cursor && { cursor }) })
+      check(Array.isArray(data.messages))
+      out.push(...data.messages)
+      cursor = data.response_metadata?.next_cursor || ''
+      if (!cursor) return out
+      if (cursors.has(cursor)) throw new SlackError('pagination_gap')
+      cursors.add(cursor)
+    }
+    throw new SlackError('search_limit')
+  }
+  /** What others wrote after the person's own latest message: the part they have not answered. */
+  function unanswered(messages, lower) {
+    const said = messages
+      .filter((m) => stamp(m.ts) && m.user && !m.bot_id && spoken.has(m.subtype))
+      .sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0))
+    const last = said.findLastIndex((m) => m.user === userId)
+    return said.slice(last + 1).filter((m) => Number(m.ts) * 1000 >= lower)
+  }
+  /**
+   * Private messages that arrived before collection started and still wait for an answer. Search finds the
+   * conversations and threads active in the window; their history tells which ones the person answered.
+   */
+  async function backfill(high) {
+    const lower = high - unansweredWindow
+    const active = new Map()
+    for (let page = 1; ; page++) {
+      const { messages } = await call('search.messages', {
+        query: 'is:dm',
+        sort: 'timestamp',
+        sort_dir: 'desc',
+        highlight: 'false',
+        count: '100',
+        page: String(page),
+        team_id: teamId,
+      })
+      check(Array.isArray(messages?.matches))
+      const { matches, pagination, paging, total } = messages
+      const pages = pagination?.page_count ?? paging?.pages ?? Math.ceil((total ?? matches.length) / 100)
+      for (const raw of matches) {
+        const channel = raw.channel?.id
+        if (!/^D[A-Z0-9]{1,32}$/.test(channel) && !(raw.channel?.is_mpim && /^G[A-Z0-9]{1,32}$/.test(channel)))
+          continue
+        if (!stamp(raw.ts) || Number(raw.ts) * 1000 < lower) continue
+        assertOrigin(raw, teamId, url, channel)
+        let root = raw.thread_ts
+        if (!root && raw.permalink) {
+          const link = new URL(raw.permalink)
+          if (link.hostname.endsWith('.slack.com')) root = link.searchParams.get('thread_ts')
+        }
+        if (!active.has(channel)) active.set(channel, new Set())
+        if (stamp(root) && root < raw.ts) active.get(channel).add(root)
+      }
+      if (page >= pages || !matches.length || matches.every((m) => Number(m.ts) * 1000 < lower)) break
+      if (page >= 100) throw new SlackError('search_limit')
+    }
+    const found = []
+    for (const [channel, roots] of active) {
+      signal.throwIfAborted()
+      const history = await read('conversations.history', { channel, oldest: second(lower), latest: second(high) })
+      const top = history.filter((m) => !m.thread_ts || m.thread_ts === m.ts)
+      for (const m of top)
+        if (m.reply_count && stamp(m.latest_reply) && Number(m.latest_reply) * 1000 >= lower) roots.add(m.ts)
+      // A message the person answered in its own thread is answered too.
+      const answered = new Set(top.filter((m) => m.reply_users?.includes(userId)).map((m) => m.ts))
+      for (const root of roots) {
+        const thread = (
+          await read('conversations.replies', { channel, ts: root, oldest: second(lower), latest: second(high) })
+        ).filter((m) => m.ts === root || m.thread_ts === root)
+        if (thread.some((m) => m.ts !== root && m.user === userId)) answered.add(root)
+        for (const m of unanswered(thread, lower))
+          if (m.ts !== root) found.push({ channel, ts: m.ts, threadTs: root, user: m.user })
+      }
+      for (const m of unanswered(top, lower))
+        if (!answered.has(m.ts)) found.push({ channel, ts: m.ts, threadTs: m.ts, user: m.user })
+    }
+    found.sort((a, b) => (a.ts < b.ts ? -1 : 1))
+    // The same event keys as live reading, so what was already delivered is not delivered again.
+    for (const m of found) {
+      signal.throwIfAborted()
+      await notifications.deliver({ ...m, dm: true, backfill: true })
+    }
+  }
+
   async function sync() {
     const high = now()
     if (signal.aborted || retryAt > high) return
@@ -119,6 +218,11 @@ function createDirectMessages({
       if (signal.aborted) return
       await Promise.all([...readers.map((reader) => reader.poll()), discover(high)])
       if (signal.aborted) return
+      if (!backfilled.get(owner, since)) {
+        await backfill(high)
+        if (signal.aborted) return
+        markBackfilled.run(owner, since, high)
+      }
       lastSync = high
       retryAt = error = null
     } catch (e) {
@@ -157,4 +261,4 @@ function createDirectMessages({
   }
   return { start, stop, poll, status, busy: () => !!inflight }
 }
-module.exports = { createDirectMessages }
+module.exports = { createDirectMessages, unansweredWindow }
