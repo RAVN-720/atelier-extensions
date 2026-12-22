@@ -7,7 +7,7 @@
 .voice-project .atelier-select-trigger { border-radius:var(--r-full); background:var(--hover-wash); box-shadow:none; padding-inline:14px }
 .voice-actions .btn { border-radius:var(--r-full) }
 .voice-sheet { display:flex; flex-direction:column; flex:1; min-height:0; padding:26px 32px; box-shadow:none }
-.voice-title { flex-wrap:wrap; gap:6px 16px; padding-bottom:18px; border-bottom:1px solid var(--hairline) }
+.voice-title { display:grid; gap:6px; padding-bottom:14px; border-bottom:1px solid var(--hairline) }
 .voice-title h3 { font-weight:650; font-size:var(--text-xl) }
 .voice-body { flex:1; min-height:0; display:grid; grid-template-columns:minmax(0,1fr) minmax(220px,26%); gap:26px; padding-top:22px }
 .voice-page { position:relative; min-height:0; display:flex; flex-direction:column }
@@ -26,7 +26,7 @@
 .voice-notes section { border-top:1px solid var(--hairline); padding-block:10px; white-space:pre-wrap }
 .voice-notes section button:first-child { min-width:0; white-space:normal; text-align:left; padding-block:6px }
 .voice-notes q { display:block; color:var(--ink-2); border-left:2px solid var(--gold); padding-left:10px; font-size:var(--text-sm); quotes:none; max-height:6em; overflow:auto }
-.voice-notes .icon-btn { min-width:36px; min-height:36px; border-radius:var(--r-full) }
+.voice-notes .end[data-control="pressable"]:not(.btn) { font-size:var(--text-sm); color:var(--ink-2); min-height:36px; padding-inline:4px; flex:none }
 .voice-compose { display:grid; gap:9px; min-width:0 }
 .voice-compose textarea { width:100%; resize:vertical }
 .voice-dialog { display:grid; gap:14px; margin-top:16px; line-height:1.7 }
@@ -38,14 +38,14 @@
   .voice-top { gap:6px }
   .voice-project { flex:1; max-width:none }
   .voice-project .atelier-select-trigger { min-height:48px; font-size:var(--text-lg) }
-  .voice-top .voice-actions { flex-basis:100%; justify-content:flex-end; gap:6px }
+  .voice-title .voice-actions { flex-basis:100%; gap:6px }
   .voice-actions .btn { min-height:44px; padding-inline:12px; font-size:var(--text-sm) }
   .voice-sheet { padding:18px 14px }
   .voice-body { display:flex; flex-direction:column; gap:12px; padding-top:16px }
   .voice-page { min-height:280px }
   .voice-paper .prompt-editor { min-height:280px; max-height:54dvh }
   .voice-notes { border-left:0; border-top:1px solid var(--hairline); padding:12px 0 0 }
-  .voice-notes .icon-btn,.voice-notes section button,.voice-result button { min-height:44px; min-width:44px }
+  .voice-notes .end[data-control="pressable"]:not(.btn),.voice-notes section button,.voice-result button { min-height:44px; min-width:44px }
   .voice-compose textarea { font-size:var(--text-lg) }
 }
 .voice .btn.primary:hover:enabled { background-color:var(--btn-primary-bg,var(--accent)); filter:brightness(1.07) }
@@ -54,3 +54,61 @@
   .voice-project .atelier-select-value { white-space:normal; overflow-wrap:anywhere }
   .voice-actions { flex-wrap:wrap }
 }
+
+.voice-list .voice-picker { display:none }
+.voice-layout { flex:1; min-height:0; display:grid; grid-template-columns:minmax(215px, 23%) minmax(0,1fr); gap:22px }
+.voice-list { min-height:0; display:flex; flex-direction:column; gap:8px }
+.voice-list header { min-height:38px; padding-inline:8px 4px }
+.voice-list h3 { font-size:var(--text-md); font-weight:650 }
+.voice-list header button { font-size:var(--text-sm); gap:4px; padding:6px; border-radius:var(--r-control) }
+.voice-list > small { margin:-4px 8px 4px }
+.voice-links { overflow:auto; scrollbar-width:thin; display:flex; flex-direction:column; gap:5px }
+.voice-links button { display:grid; flex:none; gap:4px; justify-content:stretch; color:var(--ink); text-align:left; border-radius:var(--r-control); padding:12px; transition:background-color var(--t-fast) var(--ease) }
+.voice-links button[aria-current=true] { background:var(--plate); box-shadow:inset 3px 0 var(--gold) }
+.voice-links .line { min-width:0 }
+.voice-links strong { overflow:hidden; text-overflow:ellipsis; font-weight:600 }
+.voice-links .line small { flex:none; font-size:var(--text-xs) }
+.voice-links button > small { margin-left:26px; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; white-space:normal; overflow-wrap:anywhere }
+.voice-order { width:17px; flex:none; text-align:center; color:var(--ink-2); font-variant-numeric:tabular-nums }
+.voice-title > .line { flex-wrap:wrap; gap:6px 14px }
+.voice-title h3 { flex:1; min-width:110px; overflow-wrap:anywhere }
+.voice-title > small { overflow-wrap:anywhere }
+.voice-title .prop-bar { padding:0; background:none; box-shadow:none }
+.voice-title .prop-bar .prop-seg { min-height:34px }
+.voice-title .prop-disc { background:none; box-shadow:none }
+.voice-when { font-size:var(--text-sm); color:var(--ink-2) }
+.voice-when > .prop-bar { flex:1 }
+.voice-when .prop-seg-value { white-space:normal; overflow-wrap:anywhere; text-align:left; line-height:1.55; max-height:6.2em; overflow-y:auto; font-weight:500 }
+.voice-menu,.voice-fields,.voice-fields label { display:grid; gap:10px; min-width:0; overflow-wrap:anywhere }
+.voice-menu { gap:3px }
+.voice-menu button { justify-content:start; padding:8px; border-radius:var(--r-control) }
+.voice-menu > small { padding:4px 8px }
+.voice-remove,.voice-remove small { color:var(--danger) }
+.voice-fields label { gap:6px; font-size:var(--text-md); font-weight:600 }
+.voice-fields :is(input,textarea) { width:100%; font-weight:400; padding:10px; resize:vertical }
+.prop-dialog .voice-fields { width:min(360px,calc(100vw - 56px)) }
+.voice-fields .btn.primary:hover:enabled { background:var(--btn-primary-bg,var(--accent)) }
+.voice-dialog.voice-fields { gap:20px }
+.voice-dialog .voice-preview { opacity:1; cursor:default; min-height:0; box-shadow:none; border-radius:0; background:none }
+@media(max-width:1020px) {
+  .voice-body { display:flex; flex-direction:column; gap:12px; padding-top:16px }
+  .voice-page { flex:1 }
+  .voice-notes { border-left:0; border-top:1px solid var(--hairline); padding:12px 0 0; max-height:32% }
+  .voice-layout { gap:14px }
+  .voice-sheet { padding:18px }
+}
+@media(max-width:740px) {
+  .voice-layout { display:flex; flex-direction:column }
+  .voice-list { gap:2px }
+  .voice-list header { min-height:44px }
+  .voice-list header button,.voice-menu button,.voice-title .prop-bar .prop-seg { min-height:44px }
+  .voice-links { display:none }
+  .voice-list .voice-picker[data-part="select"] { display:flex; margin-block:4px }
+  .voice-picker .atelier-select-trigger { min-height:48px; font-size:var(--text-lg) }
+  .voice-title .voice-actions { order:3; justify-content:start }
+  .voice-title input.prop-name,.voice-fields :is(input,textarea) { font-size:var(--text-lg); min-height:48px }
+  .voice-sheet { padding:14px }
+  .voice-notes { max-height:none }
+  .voice-layout .voice-title { min-width:0; grid-template-columns:minmax(0,1fr) }
+}
+@media(prefers-reduced-motion:reduce) { .voice-links button { transition:none } }

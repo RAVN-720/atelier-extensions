@@ -346,7 +346,8 @@ test('正在處理中 shows who wrote, what the agent is doing, and opens the ta
 })
 
 function voiceScreen(t,learning=null) {
-  const profile={projectId:'leaf',revision:1,text:'Start here.',comments:[],applied:'',learning}
+  const profile={projectId:'leaf',revision:1,text:'Start here.',comments:[],applied:'',learning,
+    guideId:'default',name:'預設語氣',when:'',appliedName:'',appliedWhen:'',guides:[{guideId:'default',name:'預設語氣',when:'',active:false}]}
   const writes=[]
   let refresh
   const ui=mount(t,{
@@ -364,7 +365,7 @@ function voiceScreen(t,learning=null) {
         profile.text=args.text
         profile.comments=args.comments
         profile.revision++
-        if(args.apply)profile.applied=args.text
+        if(args.apply){profile.applied=args.text;profile.appliedName=profile.name;profile.guides[0].active=true}
         if(args.discardLearning){assert.equal(args.discardLearning,profile.learning.id);profile.learning=null}
       }
       return structuredClone(profile)
@@ -418,4 +419,54 @@ test('learning waits for confirmation, keeps the guide through refresh failures 
   assert.equal(profile.learning,null)
   button('套用到專案').click()
   await waitFor(()=>profile.applied==='New suggestion')
+})
+
+test('a new voice keeps its own conditions, text and comments across delayed switches and reopens',async t=>{
+  const db=new (require('node:sqlite').DatabaseSync)(':memory:')
+  t.after(()=>db.close())
+  const projects=()=>[{id:'p',name:'Leaf'}]
+  const voice=require('./voice.cjs').createVoice({db,ws:{intake:{projects}}})
+  const scope={projectId:'p'}
+  voice.save({...scope,revision:0,text:'Default',comments:[],apply:true})
+  let unblock
+  const {button,$,w,all,type}=mount(t,{async call(path,args){
+    if(path==='atelier-outbox.list')return {items:[],core:[],timeZone:'UTC'}
+    if(path==='atelier-outbox.voiceProjects')return projects()
+    if(path==='atelier-outbox.voice')return voice.get(args)
+    if(path==='atelier-outbox.voiceManage')return voice.manage(args)
+    assert.equal(path,'atelier-outbox.voiceSave')
+    if(args.comments?.length && !unblock)await new Promise(resolve=>{unblock=resolve})
+    return voice.save(args)
+  }})
+  ;(await waitFor(()=>button('代寫語氣'))).click()
+  ;(await waitFor(()=>button('新增語氣'))).click()
+  type(await waitFor(()=>$('dialog input')),'Updates')
+  assert.equal(button('建立語氣').disabled,true)
+  type($('dialog textarea'),'Send progress to the manager')
+  ;(await waitFor(()=>!button('建立語氣').disabled&&button('建立語氣'))).click()
+  const editor=await waitFor(()=>$('.voice-paper[data-empty=true] .prompt-editor'))
+  assert.equal($('.voice-when').textContent,'何時使用Send progress to the manager')
+  assert.equal(voice.instructions(scope).instructions,'Default')
+  const block=editor.querySelector('p')
+  w.getSelection().setBaseAndExtent(block,0,block,0)
+  editor.dispatchEvent(new w.InputEvent('beforeinput',{bubbles:true,cancelable:true,inputType:'insertText',data:'Report risks first.'}))
+  editor.dispatchEvent(new w.FocusEvent('focusout',{bubbles:true}))
+  ;(await waitFor(()=>button('套用到專案'))).click()
+  await waitFor(()=>voice.instructions(scope).instructions.includes('Send progress'))
+  const node=editor.querySelector('p').firstChild
+  w.getSelection().setBaseAndExtent(node,0,node,6)
+  w.document.dispatchEvent(new w.Event('selectionchange'))
+  ;(await waitFor(()=>button('加註解'))).click()
+  type(await waitFor(()=>$('.voice-compose textarea')),'Clarify the date')
+  ;(await waitFor(()=>!button('加入註解').disabled&&button('加入註解'))).click()
+  await waitFor(()=>unblock)
+  all('.voice-links button')[1].click()
+  assert.equal($('.prompt-editor'),editor)
+  unblock()
+  await waitFor(()=>$('.prompt-editor').textContent==='Default')
+  assert.equal($('.voice-notes section'),null)
+  all('.voice-links button')[0].click()
+  await waitFor(()=>$('.prompt-editor').textContent==='Report risks first.')
+  assert.equal($('.voice-notes section p').textContent,'Clarify the date')
+  assert.equal(voice.get(scope).text,'Default')
 })
