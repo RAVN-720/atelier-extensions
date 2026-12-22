@@ -390,7 +390,36 @@ function DmState({ d, rule, settings }) {
   </div>
 }
 
-function Draft({ d, zone, rule, settings, act, busy, update, save, revert, uploading, setBody, openTask }) {
+function PhoneEditor({ d, label, value, change, done, busy }) {
+  const dialog = useRef(null), field = useRef(null)
+  const [issue, setIssue] = useState('')
+  useLayoutEffect(() => {
+    const el = dialog.current
+    el.showModal()
+    field.current.focus()
+    // Opening the host dialog can blur the iframe after the original tap.
+    bridge.setExpanded(true).then(() => requestAnimationFrame(() => {
+      if (el.open && (document.activeElement === document.body || document.activeElement === el))
+        field.current?.focus({ preventScroll: true })
+    })).catch(error => setIssue(failure(error)))
+    return () => {
+      el.close()
+      bridge.setExpanded(false).catch(() => {})
+    }
+  }, [])
+  return <dialog ref={dialog} className="phone-editor" aria-label={label}
+    onCancel={event => { event.preventDefault(); done() }}>
+    <div className="line">
+      <div><strong>{d.recipient || d.place || d.title}</strong>
+        <small>{sourceName(d.source, d.service)} · {label}</small></div>
+      <Button className="end" onClick={done}>{uiText("完成")}</Button>
+    </div>
+    {issue && <small role="alert">{issue}</small>}
+    <MultilineInput ref={field} aria-label={label} value={value} readOnly={busy} onChange={e => change(e.target.value)}/>
+  </dialog>
+}
+
+function Draft({ mobile, d, zone, rule, settings, act, busy, update, save, revert, uploading, setBody, openTask }) {
   useUiLocale()
   const input = useRef(null), box = useRef(null)
   const [preview, show] = useState(null)
@@ -399,6 +428,13 @@ function Draft({ d, zone, rule, settings, act, busy, update, save, revert, uploa
   const [asking, setAsking] = useState(false)
   const outbox = d.origin === 'outbox', r = d.item
   const editable = d.editable
+  const [editing, edit] = useState(null)
+  const changeBody = text => setBody(d, d.save ? d.save(text) : text)
+  const opinion = editing === 'feedback'
+  function finish() {
+    if (!opinion && outbox) save(r.id)
+    edit(null)
+  }
   useLayoutEffect(() => {
     if (!box.current) return
     const el = box.current
@@ -435,10 +471,13 @@ function Draft({ d, zone, rule, settings, act, busy, update, save, revert, uploa
     {outbox && <DmState d={d} rule={rule} settings={settings}/>}
     {d.reason && !pending && <p className="warning">{d.reason}</p>}
     {d.invite?.note && <p className="note" data-part="invite-note">{uiText("請先確認：")}{d.invite.note}</p>}
-    {d.invite ? <Invite d={d}/> : editable ? <div className="body-edit">
+    {d.invite ? <Invite d={d}/> : editable && mobile ? <Pressable className="body phone-preview" disabled={busy}
+      aria-description={d.text} aria-label={uiText("回覆草稿")} onClick={() => edit('body')}>
+      {d.text ? <SlackText d={d}/> : uiText("輸入回覆")} <PenLine aria-hidden="true"/>
+    </Pressable> : editable ? <div className="body-edit">
       {d.parts && <div className="body mentions" aria-hidden="true"><SlackText d={d}/>{'\n'}</div>}
       <MultilineInput ref={box} className="body" aria-label={uiText("回覆草稿")} placeholder={uiText("輸入回覆")} value={d.text} readOnly={busy}
-        onChange={e => setBody(d, d.save ? d.save(e.target.value) : e.target.value)} onBlur={() => outbox && save(r.id)}/>
+        onChange={e => changeBody(e.target.value)} onBlur={() => outbox && save(r.id)}/>
     </div> : d.text && <p className="body"><SlackText d={d}/></p>}
     {r.issue && <div className="line warning" role="alert">{r.issue}<Button onClick={() => save(r.id)}>{uiText("重試")}</Button><Button onClick={() => revert(r.id)}>{uiText("捨棄修改")}</Button></div>}
     {d.actions?.map((a, i) => <div key={i} className="follow-up" data-part="follow-up">
@@ -457,7 +496,9 @@ function Draft({ d, zone, rule, settings, act, busy, update, save, revert, uploa
     </div>}
     {outbox && editable && r.mode === 'agent' && <input type="file" hidden multiple ref={input} onChange={e => { add(Array.from(e.target.files)); e.target.value = '' }}/>}
     {pending && <div className="reveal" data-open={asking || undefined}><div><div className="line feedback">
-      <Input aria-label={uiText("給 Agent 的修改意見")} placeholder={uiText("輸入修改意見")} value={feedback} onChange={e => setFeedback(e.target.value)} tabIndex={asking ? 0 : -1}/>
+      {mobile ? <Pressable className="phone-preview" disabled={busy} tabIndex={asking ? 0 : -1}
+        aria-description={feedback} aria-label={uiText("給 Agent 的修改意見")} onClick={() => edit('feedback')}>{feedback || uiText("輸入修改意見")} <PenLine aria-hidden="true"/></Pressable>
+        : <Input aria-label={uiText("給 Agent 的修改意見")} placeholder={uiText("輸入修改意見")} value={feedback} onChange={e => setFeedback(e.target.value)} tabIndex={asking ? 0 : -1}/>}
       <Button disabled={!feedback.trim() || busy} tabIndex={asking ? 0 : -1} onClick={async () => { if (await act('revise', d, feedback)) { setAsking(false); setFeedback('') } }}>{uiText("送出意見")}</Button>
     </div></div></div>}
     {(pending || scheduled) && <div className="line draft-actions">
@@ -466,13 +507,16 @@ function Draft({ d, zone, rule, settings, act, busy, update, save, revert, uploa
         {d.reschedulable && <><RescheduleButton d={d} zone={zone} busy={busy} move={when => act(when === null ? 'send' : 'reschedule', d, when)}/></>}
       </> : <>
         <Button disabled={busy} onClick={() => act('dismiss', d)}>{uiText("略過")}</Button>
-        <Button aria-pressed={asking} disabled={busy} onClick={() => setAsking(!asking)}><MessageSquareReply/>{uiText("請 Agent 修改")}</Button>
+        <Button aria-pressed={asking} disabled={busy} onClick={() => { setAsking(!asking); if (mobile && !asking) edit('feedback') }}><MessageSquareReply/>{uiText("請 Agent 修改")}</Button>
         {outbox && editable && r.mode === 'agent' && <Button variant="icon" className="attach" title={uiText("新增附件")} aria-label={uiText("新增附件")} disabled={busy || adding}
           onClick={() => input.current.click()}><Paperclip/></Button>}
         {d.invite ? <Button variant="primary" disabled={busy} onClick={() => act('send', d)}><Send/>{uiText("核准並寄出邀請")}</Button>
           : <SendButton d={d} zone={zone} busy={busy || emptyMessage(d)} send={when => act(when ? 'schedule' : 'send', d, when)}/>}
       </>}
     </div>}
+    {editing && (opinion ? pending : editable) && <PhoneEditor d={d} busy={busy} done={finish}
+      label={opinion ? uiText("給 Agent 的修改意見") : uiText("回覆草稿")}
+      value={opinion ? feedback : d.text} change={opinion ? setFeedback : changeBody}/>}
     {preview && <Modal label={preview.name} close={() => show(null)}>{preview.src ? <img className="large" src={preview.src} alt={preview.name}/> : <p>{preview.size.toLocaleString()} bytes</p>}</Modal>}
   </section>
 }
@@ -562,6 +606,7 @@ function Thread({ t, tab, zone, learning, skip, back, known, connections, ...res
 
 // Only confirmed revisions can enter a decision. Keep local changes on failed or stale writes.
 function useQueue() {
+  const [mobile, setMobile] = useState(false)
   const [data, setData] = useState(null), [error, setError] = useState('')
   const [edits, setEdits] = useState(new Map()), drafts = useRef(new Map())
   const inflight = useRef(new Map()), version = useRef(0), timers = useRef(new Map()), errors = useRef(0), naming = useRef(null)
@@ -595,6 +640,7 @@ function useQueue() {
       try { await read() } finally { reading = false; if (pending) { pending = false; refreshQueue() } }
     }
     const stop = bridge.onState(state => {
+      setMobile(state.params?.mode === "mobile")
       const refresh = state.active && (!active || state.revision !== rev)
       active = state.active; rev = state.revision
       if (refresh && !timer) timer = setTimeout(() => { timer = null; refreshQueue() }, 120)
@@ -644,7 +690,7 @@ function useQueue() {
     if (now) save(item.id)
     else timers.current.set(item.id, setTimeout(() => save(item.id), 650))
   }
-  return { data, read, error, put, edits, update, save, revert: id => setDraft(id, null), unsaved: id => drafts.current.has(id) }
+  return { mobile, data, read, error, put, edits, update, save, revert: id => setDraft(id, null), unsaved: id => drafts.current.has(id) }
 }
 
 const accountOf = ({ projectId, service, workspace }) => ({ projectId, service, workspace })
@@ -776,7 +822,7 @@ function Batch({ batch, zone, close, submit, busy, problem, settings }) {
 function Inbox() {
   useUiLocale()
   const [settings, configure] = useState(false)
-  const { data, error, read, put, edits, save, update, revert, unsaved } = useQueue()
+  const { mobile, data, error, read, put, edits, save, update, revert, unsaved } = useQueue()
   const [tab, setTab] = useState('pending'), [grouping, setGrouping] = useState('project'), [ordering, setOrdering] = useState('activity')
   const [current, choose] = useState(''), [query, search] = useState(''), [source, setSource] = useState('')
   const [picked, pick] = useState(new Set()), [leaving, setLeaving] = useState(new Set())
@@ -812,7 +858,9 @@ function Inbox() {
   const rows = threads.filter(t => (t.state === tab || leaving.has(t.id)) && (!source || t.source === source) &&
     (!needle || [t.project, t.task, t.place, t.title, ...t.drafts.flatMap(d => [d.text, d.context, d.task, d.recipient]), ...t.messages.flatMap(m => [m.author, m.text]), ...t.tasks.map(x => x.title)].join(' ').toLowerCase().includes(needle)))
     .sort(orders[ordering])
-  const item = rows.find(t => t.id === current) || rows[0]
+  // A phone detail stays open when an edit removes the last search match.
+  const selected = (mobile ? threads : rows).find(t => t.id === current && (t.state === tab || leaving.has(t.id)))
+  const item = selected || rows[0]
   // 略過 needs host API 1.31; an older host lists 正在處理中 without it.
   const skippable = tab === 'working' && !!data?.canSkip
   const selectable = tab === 'pending' || tab === 'scheduled' || skippable
@@ -980,7 +1028,7 @@ function Inbox() {
   }
   const openTask = taskId => bridge.emit('openTask', taskId)
   if (settings === 'voice') return <Voice call={call} initial={item?.projectId} close={() => configure(false)} Modal={Modal} openTask={openTask}/>
-  return <div data-part="outbox" className="outbox inbox">
+  return <div data-part="outbox" className="outbox inbox" data-phone={mobile || undefined}>
     <header className="line top inbox-top">
       <SlidingTabs tab={tab} counts={counts} onChange={key => { setTab(key); pick(new Set()); choose('') }}/>
       <span className="end"/>
@@ -994,7 +1042,7 @@ function Inbox() {
     {error && <div role="alert">{error} <Button onClick={read}>{uiText("重試")}</Button></div>}
     {failed.length > 0 && <div role="alert">{failed.length} {uiText("則修改尚未儲存")} <Button onClick={() => { setTab('pending'); choose(threads.find(t => t.drafts.some(d => d.id === failed[0].id))?.id || '') }}>{uiText("查看")}</Button></div>}
     {/* A narrow page shows the list or the open thread, not both squeezed. */}
-    <main data-pane={current && rows.some(t => t.id === current) ? 'detail' : 'list'}>
+    <main data-pane={selected ? 'detail' : 'list'}>
       <aside>
         <div className="line rail">
           {selectable && <Checkbox aria-label={uiText("選取全部")} ref={el => { if (el) el.indeterminate = chosen.length > 0 && chosen.length < rows.length }}
@@ -1010,7 +1058,7 @@ function Inbox() {
         <Queue rows={rows} zone={zone} current={item?.id} onSelect={choose} grouping={grouping} picked={picked} toggle={toggle} selectable={selectable} leaving={leaving}
           skip={skippable ? skip : null} busy={busy}/>
       </aside>
-      {item ? <Thread key={item.id} t={item} tab={tab} zone={zone} learning={data.learning} settings={() => configure('learning')} act={act} busy={busy} skip={skippable ? skip : null}
+      {item ? <Thread mobile={mobile} key={item.id} t={item} tab={tab} zone={zone} learning={data.learning} settings={() => configure('learning')} act={act} busy={busy} skip={skippable ? skip : null}
         back={() => choose('')} known={data.names} connections={() => configure(true)}
         update={update} save={save} revert={revert} uploading={setUploads} setBody={setBody} openTask={openTask}/>
         : <div className="panel empty">{query || source ? uiText('沒有符合的訊息串') : uiText('目前沒有') + tabs[tab] + uiText('的訊息')}</div>}
