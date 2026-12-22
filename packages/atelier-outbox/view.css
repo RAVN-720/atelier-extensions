@@ -384,3 +384,13 @@ dialog footer { margin-top:16px }
 .invite dt { color:var(--ink-2); font-size:var(--text-sm); padding-top:2px }
 .invite dd { margin:0; white-space:pre-wrap; overflow-wrap:anywhere }
 .note { color:var(--clay-butter-text,var(--ink)); background:color-mix(in srgb,var(--gold) 16%,transparent); padding:8px; border-radius:var(--small); overflow-wrap:anywhere }
+
+/* 略過 on a 正在處理中 row: shown on hover, keyboard focus or the selected row; always on touch */
+.inbox .thread-row .row-skip { flex:none; width:30px; height:30px; min-height:30px; padding:0; justify-content:center; align-items:center; border-radius:var(--r-full); color:var(--ink-2); transition:opacity var(--in-fast) var(--in-ease),background-color var(--in-fast) var(--in-ease) }
+.inbox .thread-row .row-skip svg { width:15px; height:15px }
+.inbox .thread-row .row-skip:hover:enabled { background:var(--hover-wash); color:var(--ink) }
+@media (hover:hover) {
+  .inbox .thread-row .row-skip { opacity:0 }
+  .inbox .thread-row:is(:hover,:focus-within,[data-current=true]) .row-skip { opacity:1 }
+}
+.thread header .thread-skip { box-shadow:none }

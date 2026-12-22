@@ -133,6 +133,31 @@ test('messages tasks are handling come from the host with their names and never 
   await assert.rejects(commands['atelier-outbox.count']())
 })
 
+test('略過 reaches the host only from the view, and an older host asks for an update',async t=>{
+  const commands={},clean=[],asked=[]
+  let person=false
+  const ctx=member=>({
+    id:'atelier-outbox',features:{register(){}},timeZone:()=> 'UTC',onDispose:f=>clean.push(f),
+    commands:{ValidationError:Error,register:(k,f)=>commands[k]=f},
+    workspace:{openStore:()=>new (require('node:sqlite').DatabaseSync)(':memory:'),fromOwnView:()=>person,currentTask:()=>({}),verify(){},resume:async()=>{},...member}
+  })
+  t.after(()=>clean.reverse().forEach(f=>f()))
+  require('./index.cjs').activate(ctx({taskOutbox:{list:()=>[],messages:()=>({items:[],pending:false}),
+    skip:async input=>{asked.push(['skip',input]);return {skipped:[{id:'t1',undo:true}],failed:[]}},
+    restore:input=>{asked.push(['restore',input]);return {restored:['t1']}}}}))
+  const call=(k,v)=>commands['atelier-outbox.'+k](v)
+  await assert.rejects(call('taskSkip',{taskIds:['t1']}))
+  person=true
+  assert.equal((await call('list')).canSkip,true)
+  assert.deepEqual(await call('taskSkip',{taskIds:['t1'],extra:1}),{skipped:[{id:'t1',undo:true}],failed:[]})
+  assert.deepEqual(await call('taskRestore',{taskIds:['t1']}),{restored:['t1']})
+  assert.deepEqual(asked,[['skip',{taskIds:['t1']}],['restore',{taskIds:['t1']}]])
+
+  require('./index.cjs').activate(ctx({taskOutbox:{list:()=>[],messages:()=>({items:[],pending:false})}}))
+  assert.equal((await call('list')).canSkip,false)
+  await assert.rejects(call('taskSkip',{taskIds:['t1']}),/請更新 Atelier/)
+})
+
 test('the page asks the host for the Slack names its drafts show',async t=>{
   const commands={},clean=[],asked=[]
   const draft={id:'c1',revision:'r1',taskId:'task',task:'Sample',projectId:'project',project:'Example',action:'slack.post',

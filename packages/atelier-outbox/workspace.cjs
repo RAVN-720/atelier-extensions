@@ -89,13 +89,23 @@ function activateWorkspace(context, providers) {
     // Slack names come from the host (API 1.26); without them the page shows the ids.
     const working = core?.messages ? core.messages() : {items:[],pending:false}
     const people = core?.names ? core.names([...[...queued.items.map(fromOutbox),...drafts.map(fromCore)].map(slackRef),...working.items.map(messageRef)].filter(ref => ref?.ids.length)) : {names:{},pending:false}
-    return {...queued,core:drafts,messages:working.items,names:people.names,namesPending:people.pending || working.pending,timeZone:context.timeZone()}
+    return {...queued,core:drafts,messages:working.items,names:people.names,namesPending:people.pending || working.pending,timeZone:context.timeZone(),
+      canSkip:typeof core?.skip === 'function' && typeof core?.restore === 'function'}
   })
   // The page's badge (API 1.27): the number 需要我處理 shows, in conversations.
   view('count', () => groupThreads([...queue.list().items.map(fromOutbox),...(core ? core.list() : []).map(fromCore)]).filter(t => t.state === 'pending').length)
   view('taskDecide', input => {
     if (!core) throw new Error('請更新 Atelier 後再處理任務草稿。')
     return core.decide(input)
+  })
+  // 略過 under 正在處理中 (API 1.31): the host stops the task's run and closes it as canceled; nothing is sent.
+  view('taskSkip', input => {
+    if (!core?.skip) throw new Error('請更新 Atelier 後再略過訊息。')
+    return core.skip({taskIds:input?.taskIds})
+  })
+  view('taskRestore', input => {
+    if (!core?.restore) throw new Error('請更新 Atelier 後再略過訊息。')
+    return core.restore({taskIds:input?.taskIds})
   })
   const voice = createVoice({db,ws,ValidationError:context.commands.ValidationError,closed:() => closed})
   view('voiceProjects', voice.projects)
