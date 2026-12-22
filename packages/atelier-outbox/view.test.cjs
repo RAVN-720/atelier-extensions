@@ -797,7 +797,10 @@ test('phone editor returns to the same draft and keeps multiline feedback separa
   const expanded=[],actions=[]
   const {$,button,type,w}=mount(t,{
     onState(cb){cb({active:true,params:{mode:'mobile'}});return ()=>{}},
-    async setExpanded(value){expanded.push(value)},
+    async setExpanded(value){
+      expanded.push(value)
+      if(value)w.document.activeElement.blur()
+    },
     async call(path,input){
       if(path==='atelier-outbox.list')return {items:[{...item}],timeZone:'UTC'}
       if(path==='atelier-outbox.save'){item.body=input.body;item.revision++;return {...item}}
@@ -810,7 +813,7 @@ test('phone editor returns to the same draft and keeps multiline feedback separa
   const body=await waitFor(()=>$('main[data-pane=detail] .draft .body'))
   for(const [trigger,value] of [[body,'Edited\nreply'],[button('請 Agent 修改'),'Keep it short\nThanks']]){
     trigger.click()
-    const field=await waitFor(()=>$('dialog[open] textarea'))
+    const field=await waitFor(()=>$('dialog[open] textarea:focus'))
     assert.equal(w.document.activeElement,field)
     assert.ok($('dialog').textContent.includes(item.recipient))
     type(field,value)

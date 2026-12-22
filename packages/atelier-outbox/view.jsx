@@ -397,7 +397,11 @@ function PhoneEditor({ d, label, value, change, done, busy }) {
     const el = dialog.current
     el.showModal()
     field.current.focus()
-    bridge.setExpanded(true).catch(error => setIssue(failure(error)))
+    // Opening the host dialog can blur the iframe after the original tap.
+    bridge.setExpanded(true).then(() => requestAnimationFrame(() => {
+      if (el.open && (document.activeElement === document.body || document.activeElement === el))
+        field.current?.focus({ preventScroll: true })
+    })).catch(error => setIssue(failure(error)))
     return () => {
       el.close()
       bridge.setExpanded(false).catch(() => {})
