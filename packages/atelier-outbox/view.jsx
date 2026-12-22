@@ -1,7 +1,7 @@
 // 訊息匣: every outgoing message by conversation thread, this package's proposals and core task-outbox drafts alike.
 import { useState, useEffect, useLayoutEffect, useRef } from 'react'
 import { createRoot } from 'react-dom/client'
-import { ArrowDownUp, ArrowRight, Bot, CalendarClock, Check, ChevronDown, CircleHelp, CirclePause, Clock, ExternalLink, FileText, Github, Hourglass, ListTodo, MessageSquare, MessageSquareReply,
+import { ArrowDownUp, ArrowRight, Bot, CalendarClock, Check, PenLine, ChevronDown, CircleHelp, CirclePause, Clock, ExternalLink, FileText, Github, Hourglass, ListTodo, MessageSquare, MessageSquareReply,
   Paperclip, Presentation, Rows3, Search, Send, Settings2, Slack, SlidersHorizontal, Undo2, X } from 'lucide-react'
 import { Button, Checkbox, Input, MultilineInput, Pressable } from '../../view-ui/Controls'
 import { CredentialButton, credentialLabel } from '../../view-ui/CredentialButton'
@@ -11,6 +11,7 @@ import { SelectField } from '../../view-ui/SelectField'
 import replies from './acknowledgments.cjs'
 import threadsModule from './threads.cjs'
 import './view.css'
+import { Voice } from './voice'
 
 const { names, fromOutbox, fromCore, groupThreads, orders, groupRows, messageRef, slackRef, slackText } = threadsModule
 const bridge = globalThis.atelierView
@@ -741,12 +742,14 @@ function Inbox() {
     flash(batch.action === 'cancel' ? '已取消排程' : batch.action === 'send' ? '已核准送出' : '已排程，可在「已排程」取消')
   }
   const openTask = taskId => bridge.emit('openTask', taskId)
+  if (settings === 'voice') return <Voice call={call} initial={item?.projectId} close={() => configure(false)} Modal={Modal} openTask={openTask}/>
   return <div data-part="outbox" className="outbox inbox">
     <header className="line top inbox-top">
       <SlidingTabs tab={tab} counts={counts} onChange={key => { setTab(key); pick(new Set()); choose('') }}/>
       <span className="end"/>
       <DisplayMenu grouping={grouping} setGrouping={value => display({ grouping: value })} ordering={ordering} setOrdering={value => display({ ordering: value })}/>
       {!!data.learning?.length && <Button className="display-trigger" onClick={() => configure('learning')}>自動核准規則</Button>}
+      <Button className="display-trigger voice-trigger" onClick={() => configure('voice')}><PenLine/>代寫語氣</Button>
       <Button variant="icon" aria-label="直接送出設定" title="直接送出設定" onClick={() => configure(true)}><Settings2/></Button>
     </header>
     {settings === 'learning' && <Learning data={data} read={read} close={() => configure(false)}/>}

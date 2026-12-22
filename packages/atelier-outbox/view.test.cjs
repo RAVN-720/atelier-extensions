@@ -15,6 +15,7 @@ async function waitFor(read){
 function mount(t,bridge){
   const dom=new JSDOM('<div id="root"></div>',{runScripts:'outside-only',pretendToBeVisual:true})
   const w=dom.window
+  w.CSS ??= {escape:value=>String(value),supports:()=>false}
   t.after(()=>w.close())
   w.HTMLDialogElement.prototype.showModal=function(){this.open=true}
   w.atelierView={onState(cb){cb({active:true});return ()=>{}},emit(){},...bridge}
@@ -342,4 +343,79 @@ test('正在處理中 shows who wrote, what the agent is doing, and opens the ta
   assert.match(all('.work-task')[1].textContent,/Agent 正在處理.*Development/)
   all('.work-task')[1].click()
   assert.deepEqual(opened,[['openTask','t1']])
+})
+
+function voiceScreen(t,learning=null) {
+  const profile={projectId:'leaf',revision:1,text:'Start here.',comments:[],applied:'',learning}
+  const writes=[]
+  let refresh
+  const ui=mount(t,{
+    async call(path,args){
+      if(path==='atelier-outbox.list')return {items:[],core:[],timeZone:'UTC'}
+      if(path==='atelier-outbox.voiceProjects')return [{id:'leaf',name:'Leaf'}]
+      assert.equal(args.projectId,'leaf')
+      if(path==='atelier-outbox.voice')return refresh ? refresh() : structuredClone(profile)
+      assert.equal(args.revision,profile.revision)
+      if(path==='atelier-outbox.voiceLearn'){
+        profile.learning={id:'one',status:'pending',taskId:'task'}
+      }else{
+        assert.equal(path,'atelier-outbox.voiceSave')
+        writes.push(args)
+        profile.text=args.text
+        profile.comments=args.comments
+        profile.revision++
+        if(args.apply)profile.applied=args.text
+        if(args.discardLearning){assert.equal(args.discardLearning,profile.learning.id);profile.learning=null}
+      }
+      return structuredClone(profile)
+    }
+  })
+  return {...ui,profile,writes,refresh:fn=>{refresh=fn;ui.w.document.dispatchEvent(new ui.w.Event('visibilitychange'))}}
+}
+
+test('voice guide saves a selected comment, then applies only the text and reopens it',async t=>{
+  const {button,$,w,type,profile}=voiceScreen(t)
+  ;(await waitFor(()=>button('代寫語氣'))).click()
+  const editor=await waitFor(()=>$('.voice-paper [contenteditable]'))
+  const node=editor.querySelector('p').firstChild
+  w.getSelection().setBaseAndExtent(node,0,node,5)
+  w.document.dispatchEvent(new w.Event('selectionchange'))
+  ;(await waitFor(()=>button('加註解'))).click()
+  const note=await waitFor(()=>$('.voice-compose textarea'))
+  type(note,'Change the greeting')
+  ;(await waitFor(()=>!button('加入註解').disabled&&button('加入註解'))).click()
+  await waitFor(()=>profile.comments.length)
+  assert.equal(profile.comments[0].quote,'Start')
+  assert.equal(profile.applied,'')
+  button('套用到專案').click()
+  await waitFor(()=>profile.applied)
+  assert.equal(profile.applied,'Start here.')
+  $('button[aria-label="返回訊息匣"]').click()
+  ;(await waitFor(()=>button('代寫語氣'))).click()
+  assert.equal((await waitFor(()=>$('.voice-notes section p'))).textContent,'Change the greeting')
+  assert.match($('.voice-title').textContent,/已套用/)
+})
+
+test('learning waits for confirmation, keeps the guide through refresh failures and reviews a separate suggestion',async t=>{
+  const {button,$,profile,refresh,writes}=voiceScreen(t)
+  ;(await waitFor(()=>button('代寫語氣'))).click()
+  ;(await waitFor(()=>button('從對話學習'))).click()
+  assert.equal(profile.learning,null)
+  ;(await waitFor(()=>button('開始學習'))).click()
+  const editor=await waitFor(()=>$('.voice-result')&&$('.prompt-editor'))
+  refresh(()=>Promise.reject(Error('Retry')))
+  await waitFor(()=>$('[role=alert]'))
+  assert.equal($('.prompt-editor'),editor)
+  assert.equal(editor.textContent,'Start here.')
+  profile.learning={id:'one',status:'ready',text:'New suggestion',sources:[{channel:'Notion',count:4}]}
+  refresh(()=>structuredClone(profile))
+  ;(await waitFor(()=>button('查看學習結果'))).click()
+  assert.match((await waitFor(()=>$('dialog'))).textContent,/Notion 4 則/)
+  assert.equal(writes.length,0)
+  button('取代草稿').click()
+  await waitFor(()=>editor.textContent==='New suggestion')
+  assert.equal(profile.applied,'')
+  assert.equal(profile.learning,null)
+  button('套用到專案').click()
+  await waitFor(()=>profile.applied==='New suggestion')
 })
