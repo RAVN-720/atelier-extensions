@@ -378,6 +378,58 @@ test('正在處理中 shows who wrote, what the agent is doing, and opens the ta
   assert.deepEqual(opened,[['openTask','t1']])
 })
 
+test('略過 under 正在處理中: one row, several rows, and 復原 reopens them',async t=>{
+  const url=n=>'https://sample-team.slack.com/archives/C0SAMPLE'+n+'/p176620030000010'+n
+  const message=(n,tasks)=>({id:'m'+n,projectId:'p',project:'Shop',workspace:'sample-team.slack.com',author:'U000000000'+n,text:'haha '+n,postedAt:1766200300000+n,url:url(n),tasks})
+  const open=new Set(['t1','t2','t3','t4'])
+  const all3=[message(1,[{id:'t1',title:'Chat one',state:'idle',step:null,detail:null}]),
+    message(2,[{id:'t2',title:'Chat two',state:'queued',step:null,detail:null}]),
+    message(3,[{id:'t3',title:'Chat three',state:'working',step:'Dev',detail:null},{id:'t4',title:'Chat four',state:'idle',step:null,detail:null}])]
+  const calls=[]
+  const ui=mount(t,{
+    async call(path,input){
+      if(path==='atelier-outbox.list')return {items:[],core:[],timeZone:'UTC',canSkip:true,names:{},messages:structuredClone(all3.filter(m=>m.tasks.some(x=>open.has(x.id))))}
+      calls.push([path,JSON.parse(JSON.stringify(input))])
+      if(path==='atelier-outbox.taskSkip'){
+        input.taskIds.forEach(id=>open.delete(id))
+        // A workflow task's cancellation stands.
+        return {skipped:input.taskIds.map(id=>({id,undo:id!=='t3'})),failed:[]}
+      }
+      if(path==='atelier-outbox.taskRestore'){input.taskIds.forEach(id=>open.add(id));return {restored:input.taskIds}}
+      assert.fail('Unexpected procedure '+path)
+    }
+  })
+  const {$,all,button}=ui
+  await waitFor(()=>$('.inbox-tabs'))
+  all('[role=tab]').find(b=>b.textContent.startsWith('正在處理中')).click()
+  await waitFor(()=>all('.thread-row').length===3)
+  // One row, from its own control: it leaves the list, nothing is sent, and 復原 brings it back.
+  const row=all('.thread-row').find(r=>r.textContent.includes('haha 1'))
+  row.querySelector('.row-skip').click()
+  await waitFor(()=>all('.thread-row').length===2)
+  assert.deepEqual(calls,[['atelier-outbox.taskSkip',{taskIds:['t1']}]])
+  const toast=await waitFor(()=>$('.toast'))
+  assert.match(toast.textContent,/^已略過/)
+  ;(await waitFor(()=>{const b=button('復原');return b&&!b.disabled&&b})).click()
+  await waitFor(()=>all('.thread-row').length===3)
+  assert.deepEqual(calls.at(-1),['atelier-outbox.taskRestore',{taskIds:['t1']}])
+  await waitFor(()=>$('.toast')?.textContent==='已復原'||$('.toast')?.textContent.startsWith('已復原'))
+  // Several rows through the selection bar; every task of a conversation closes.
+  all('.thread-row').filter(r=>!r.textContent.includes('haha 1')).forEach(r=>r.querySelector('input[type=checkbox]').click())
+  ;(await waitFor(()=>{const b=$('.bar .actions .primary');return b&&!b.disabled&&b})).click()
+  await waitFor(()=>all('.thread-row').length===1)
+  const [path,input]=calls.at(-1)
+  assert.equal(path,'atelier-outbox.taskSkip')
+  assert.deepEqual([...input.taskIds].sort(),['t2','t3','t4'])
+  await waitFor(()=>$('.toast')?.textContent.startsWith('已略過 2 串'))
+  ;(await waitFor(()=>{const b=button('復原');return b&&!b.disabled&&b})).click()
+  await waitFor(()=>calls.at(-1)[0]==='atelier-outbox.taskRestore')
+  assert.deepEqual([...calls.at(-1)[1].taskIds].sort(),['t2','t4'])
+  // The detail pane has the same control.
+  await waitFor(()=>all('.thread-row').length===3)
+  assert.ok(all('.thread header button').some(b=>b.textContent==='略過'))
+})
+
 function voiceScreen(t,learning=null) {
   const profile={projectId:'leaf',revision:1,text:'Start here.',comments:[],applied:'',learning,
     guideId:'default',name:'預設語氣',when:'',appliedName:'',appliedWhen:'',guides:[{guideId:'default',name:'預設語氣',when:'',active:false}]}

@@ -2,7 +2,7 @@
 import { useState, useEffect, useLayoutEffect, useRef } from 'react'
 import { createRoot } from 'react-dom/client'
 import { ArrowDownUp, ArrowRight, Bot, CalendarClock, Check, PenLine, ChevronDown, CircleAlert, CircleHelp, CirclePause, Clock, ExternalLink, FileText, Github, Hourglass, ListTodo, MessageSquare, MessageSquareReply,
-  Paperclip, Presentation, Rows3, Search, Send, Settings2, Slack, SlidersHorizontal, Undo2, X } from 'lucide-react'
+  Paperclip, Presentation, Rows3, Search, Send, Settings2, SkipForward, Slack, SlidersHorizontal, Undo2, X } from 'lucide-react'
 import { Button, Checkbox, Input, MultilineInput, Pressable } from '../../view-ui/Controls'
 import { CredentialButton, credentialLabel } from '../../view-ui/CredentialButton'
 import { LoadingSkeleton } from '../../view-ui/LoadingSkeleton'
@@ -46,7 +46,7 @@ const failure = error => error?.message || '目前無法完成操作，請再試
 const needsAccount = error => error?.code === 'slack_account_missing'
 const stamp = row => ({ id: row.id, revision: row.revision })
 const matches = (a, b) => a.id === b.id && a.revision === b.revision
-const LEAVE_MS = 220, MENU_MS = 160
+const LEAVE_MS = 220, MENU_MS = 160, TOAST_MS = 2600, UNDO_MS = 6000
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 
 const local = (at, timeZone) => {
@@ -149,7 +149,7 @@ function Working({ tasks, openTask }) {
   </section>
 }
 
-function ThreadRow({ t, zone, current, onSelect, picked, toggle, selectable, leaving }) {
+function ThreadRow({ t, zone, current, onSelect, picked, toggle, selectable, leaving, skip, busy }) {
   const scheduled = t.drafts.find(d => d.state === 'scheduled' && d.sendAt)
   const context = [...t.drafts].reverse().find(d => d.context)
   const message = t.messages[t.messages.length - 1]
@@ -173,6 +173,7 @@ function ThreadRow({ t, zone, current, onSelect, picked, toggle, selectable, lea
         {t.pending > 0 && <em className="count" aria-label={t.pending + ' 則草稿'}>{t.pending}</em>}
       </span>
     </Pressable>
+    {skip && t.state === 'working' && <Button variant="icon" className="row-skip" title="略過" aria-label={'略過 ' + t.title} disabled={busy} onClick={() => skip([t])}><SkipForward/></Button>}
   </div></div>
 }
 
@@ -376,7 +377,7 @@ function Draft({ d, zone, rule, settings, act, busy, update, save, revert, uploa
   </section>
 }
 
-function Thread({ t, tab, zone, learning, ...rest }) {
+function Thread({ t, tab, zone, learning, skip, ...rest }) {
   const heard = new Set(t.messages.map(m => m.text.trim()))
   const contexts = [...new Map(t.drafts.filter(d => d.context && !heard.has(d.context.trim())).map(d => [d.recipient + '\u0000' + d.context, d])).values()]
   const sent = t.drafts.filter(d => d.state === 'sent')
@@ -388,6 +389,7 @@ function Thread({ t, tab, zone, learning, ...rest }) {
       <SourceMark source={t.source} name={sourceName(t.source, t.service)} size="lg"/>
       <div><small>{t.project}</small><h2>{t.title}</h2><small>{sourceName(t.source, t.service)}{t.place ? ' · ' + t.place : ''}</small></div>
       {/^https:\/\//.test(t.target) && <a className="btn end open-thread" href={t.target} title={t.target}><ExternalLink/>開啟原串</a>}
+      {skip && t.state === 'working' && <Button className={/^https:\/\//.test(t.target) ? 'thread-skip' : 'end thread-skip'} disabled={rest.busy} onClick={() => skip([t])}><SkipForward/>略過</Button>}
     </header>
     {(t.messages.length > 0 || contexts.length > 0 || sent.length > 0) && <div className="timeline">
       {contexts.map(d => <blockquote key={d.key}>{d.recipient && <strong>{d.recipient}</strong>}{d.context}</blockquote>)}
@@ -635,7 +637,9 @@ function Inbox() {
     (!needle || [t.project, t.task, t.place, t.title, ...t.drafts.flatMap(d => [d.text, d.context, d.task, d.recipient]), ...t.messages.flatMap(m => [m.author, m.text]), ...t.tasks.map(x => x.title)].join(' ').toLowerCase().includes(needle)))
     .sort(orders[ordering])
   const item = rows.find(t => t.id === current) || rows[0]
-  const selectable = tab === 'pending' || tab === 'scheduled'
+  // 略過 needs host API 1.31; an older host lists 正在處理中 without it.
+  const skippable = tab === 'working' && !!data?.canSkip
+  const selectable = tab === 'pending' || tab === 'scheduled' || skippable
   const chosen = rows.filter(t => picked.has(t.id))
   const barExit = useExit(selectable && chosen.length > 0, 200)
   if (!data) return error ? <div role="alert">{error}<Button onClick={read}>重試</Button></div> : <LoadingSkeleton label="訊息匣"/>
@@ -648,10 +652,10 @@ function Inbox() {
     if (next.ordering) setOrdering(next.ordering)
     bridge.setDeviceState?.({ inbox: { grouping, ordering, ...next } })?.catch?.(() => {})
   }
-  function flash(text) {
-    setToast({ text, open: true })
+  function flash(text, undo = null) {
+    setToast({ text, open: true, undo })
     clearTimeout(toastTimer.current)
-    toastTimer.current = setTimeout(() => setToast(v => v && { ...v, open: false }), 2600)
+    toastTimer.current = setTimeout(() => setToast(v => v && { ...v, open: false }), undo ? UNDO_MS : TOAST_MS)
   }
   // A failure stays until closed, with the place that fixes it when there is one.
   function fail(e) {
@@ -751,6 +755,40 @@ function Inbox() {
     review(null); pick(new Set())
     flash(batch.action === 'cancel' ? '已取消排程' : batch.action === 'send' ? '已核准送出' : '已排程，可在「已排程」取消')
   }
+  // 略過 closes every task handling the conversation, also when a task handles other messages too; nothing is sent.
+  async function skip(list) {
+    if (running.current || !list.length) return
+    running.current = true; lock(true)
+    const ids = new Set(list.map(t => t.id))
+    const taskIds = [...new Set(list.flatMap(t => t.tasks.map(x => x.id)))]
+    setLeaving(s => new Set([...s, ...ids]))
+    try {
+      const result = await call('taskSkip', { taskIds })
+      const back = result.skipped.filter(x => x.undo).map(x => x.id)
+      const undo = back.length ? () => restore(back) : null
+      pick(new Set())
+      await Promise.all([read(), sleep(LEAVE_MS)])
+      if (result.failed.length) {
+        clearTimeout(toastTimer.current)
+        setToast({ text: (result.skipped.length ? result.failed.length + ' 個任務無法略過：' : '') + result.failed[0].reason, open: true, bad: true, undo })
+      } else flash(list.length > 1 ? '已略過 ' + list.length + ' 串' : '已略過', undo)
+    } catch (e) { fail(e); read() }
+    finally {
+      setLeaving(s => { const n = new Set(s); ids.forEach(id => n.delete(id)); return n })
+      running.current = false; lock(false)
+    }
+  }
+  async function restore(taskIds) {
+    if (running.current) return
+    running.current = true; lock(true)
+    setToast(v => v && { ...v, open: false })
+    try {
+      await call('taskRestore', { taskIds })
+      await read()
+      flash('已復原')
+    } catch (e) { fail(e) }
+    finally { running.current = false; lock(false) }
+  }
   const openTask = taskId => bridge.emit('openTask', taskId)
   if (settings === 'voice') return <Voice call={call} initial={item?.projectId} close={() => configure(false)} Modal={Modal} openTask={openTask}/>
   return <div data-part="outbox" className="outbox inbox">
@@ -779,17 +817,19 @@ function Inbox() {
             <Pressable key={s} aria-pressed={source === s} onClick={() => { setSource(source === s ? '' : s); pick(new Set()) }} title={sourceName(s)}>
               <SourceMark source={s} name={sourceName(s)} size="sm"/>{sourceName(s)}</Pressable>)}
         </div>
-        <Queue rows={rows} zone={zone} current={item?.id} onSelect={choose} grouping={grouping} picked={picked} toggle={toggle} selectable={selectable} leaving={leaving}/>
+        <Queue rows={rows} zone={zone} current={item?.id} onSelect={choose} grouping={grouping} picked={picked} toggle={toggle} selectable={selectable} leaving={leaving}
+          skip={skippable ? skip : null} busy={busy}/>
       </aside>
-      {item ? <Thread key={item.id} t={item} tab={tab} zone={zone} learning={data.learning} settings={() => configure('learning')} act={act} busy={busy}
+      {item ? <Thread key={item.id} t={item} tab={tab} zone={zone} learning={data.learning} settings={() => configure('learning')} act={act} busy={busy} skip={skippable ? skip : null}
         update={update} save={save} revert={revert} uploading={setUploads} setBody={setBody} openTask={openTask}/>
         : <div className="panel empty">{query || source ? '沒有符合的訊息串' : '目前沒有' + tabs[tab] + '的訊息'}</div>}
     </main>
     {barExit.mounted && <footer className="line bar panel" data-state={barExit.state}>
       <strong>已選 {chosen.length} 串</strong>
-      <small>{chosen.reduce((n, t) => n + t.drafts.filter(d => d.state === state).length, 0)} 則草稿</small>
+      {tab !== 'working' && <small>{chosen.reduce((n, t) => n + t.drafts.filter(d => d.state === state).length, 0)} 則草稿</small>}
       <div className="line actions end">
-        {tab === 'scheduled' ? <Button disabled={busy} onClick={() => ask('cancel')}><Undo2/>取消排程</Button> : <>
+        {tab === 'working' ? <Button variant="primary" disabled={busy} onClick={() => skip(chosen)}><SkipForward/>略過</Button>
+          : tab === 'scheduled' ? <Button disabled={busy} onClick={() => ask('cancel')}><Undo2/>取消排程</Button> : <>
           <Button disabled={busy || uploads > 0} onClick={() => ask('send')}><Send/>立即送出</Button>
           <Button variant="primary" disabled={busy || uploads > 0} onClick={() => ask('schedule')}><CalendarClock/>依建議時間排程</Button>
         </>}
@@ -800,6 +840,7 @@ function Inbox() {
     {toastExit.mounted && toast && <div className="toast" role={toast.bad ? 'alert' : 'status'} data-tone={toast.bad ? 'bad' : undefined} data-state={toastExit.state}>
       {toast.bad ? <CircleAlert/> : <Check/>}{toast.text}
       {toast.settings && <Button onClick={() => { setToast(v => ({ ...v, open: false })); configure(true) }}>直接送出設定</Button>}
+      {toast.undo && <Button disabled={busy} onClick={toast.undo}><Undo2/>復原</Button>}
       <Button variant="icon" aria-label="關閉" onClick={() => setToast(v => ({ ...v, open: false }))}><X/></Button></div>}
   </div>
 }
