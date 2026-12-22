@@ -2,7 +2,7 @@
 
 const assert = require('node:assert/strict')
 const { test } = require('node:test')
-const { activate } = require('./index.cjs')
+const { registerReaders } = require('./index.cjs')
 
 class InvalidDeployment extends Error {}
 class PendingDeployment extends Error {}
@@ -30,7 +30,8 @@ const helpers = {
 
 function registeredVerifier() {
   let verifier
-  activate({
+  registerReaders({
+    publication: { registerProvider() {} },
     pullRequests: { registerStatusProvider() {} },
     features: { register() {} },
     deployments: {

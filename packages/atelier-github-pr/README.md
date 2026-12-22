@@ -1,67 +1,82 @@
-# Atelier GitHub PR status
+# GitHub
 
-A GitHub pull request, Preview and review event reader for Atelier extension
-API 1.9.0. The package registers the `github` pull request status provider and
-the `github-pr-events` feature. Atelier supplies
-the GraphQL transport, commit status matcher, and rate limit callback.
+Connects GitHub accounts to Atelier. New pull request comments, reviews and review requests become tasks, and the
+package reads pull request status, review events, deployments and publication evidence for the rest of Atelier. It
+needs Atelier API 1.35 and runs in the workspace's daemon; nothing here writes to GitHub.
 
-The driver reads up to 20 pull requests per GraphQL request with at most four
-queries in progress. It reports an independent result per URL and only
-associates Preview environments with the requested PR's exact current head.
-Atelier owns authentication, scheduling, quota policy, task data and caches.
+## Connections
 
-Run the offline protocol tests with `npm test`. Build a local archive with
-`npm pack --offline`.
+設定 → GitHub lists the connected accounts, one per GitHub user (the numeric id, so a renamed login stays the same
+connection). Each is authorized in one of two ways, and either can replace the other for the same user:
 
-Extract the archive into `<dataDir>/extensions/atelier-github-pr/` on the
-daemon host, owned by the daemon user and protected from group or world writes.
-Add `atelier-github-pr` to `enabled` in `<dataDir>/extensions.json` and restart
-the daemon. Removing it leaves previously observed status and previews cached.
+- 連接 GitHub signs in through the workspace's GitHub App. 在 GitHub 選擇儲存庫 opens the App's page, where the person
+  chooses what Atelier may read. The App needs Pull requests (read and write), Contents, Commit statuses, Deployments
+  and Metadata (read).
+- 指定憑證 takes a personal access token from the vault. It reads the repositories the token can.
 
-The package reads GitHub Preview deployments and any matching commit status
-contexts. A commit contributes previews only when its `oid` matches the PR's
-`headRefOid`. Production environments are ignored. The newest deployment for
-each environment wins. Ready environments use the deployment URL, and failures
-prefer the commit status log URL. HTTP and HTTPS URLs must omit credentials.
+The package stores a handle and never a token. Each round takes the current token from the host and uses it only
+against `https://api.github.com`. 移除連線 stops syncing and clears the read history; tasks stay. The item is also shared
+with `atelier-outbox`, which holds it separately so an approved reply can go out from the same account.
 
-Version 1.1 owns native CLI failure classification as well as GraphQL decoding.
-The host forwards native failures only to this backend provider; the provider returns
-fixed badge error codes without stderr. Core retains shared polling admission, concurrent
-request dedupe, credential selection and previous-ready cache projection.
+## Sync
 
-Version 1.2 adds the `github-pr-events` feature (contract version 1) behind
-Atelier's `wait-external` stage wait. `readEvents({url, cursor, readGraphql,
-onRateLimit})` reads one pull request and returns the reviews, issue comments,
-review comments (file, line, thread, reply target), merge and close after the
-cursor, oldest first, with `byViewer` marking events the reading identity wrote
-and `waitingOn` listing pending reviewers. The cursor is JSON `{at, ids}`: the
-newest publish time seen and the event ids at that instant. Review comments use
-`publishedAt`, so comments drafted before a review was submitted are not
-skipped. Reviews that only wrap inline comments are left out. It reads the
-latest 100 reviews and comments and the first 100 threads with their latest 50
-comments each. Atelier owns credentials, polling, budget and the stored cursor.
+A connection has a destination project, a workflow for new tasks, repositories (all readable ones or a chosen list)
+and four switches: comments and reviews on my pull requests, comments that mention me, reviews requested from me, and
+whether bots count. Turning sync on starts from that moment; older comments open nothing.
 
-Version 1.3 adds the `github-commit-status` deployment verifier. It proves a
-merged version is deployed when a CI job reports a GitHub commit status context
-as `success`, using only the `gh` command Atelier passes in. All targets on one repository
-and branch share one GraphQL request, and `compare` results are kept in the
-probe cache, so a probe stays within 14 requests and the next probe continues
-where it stopped. Declare it in the Review's
-`deploymentTargets`:
+- Every pull request has one task. While it is open, later comments go to it.
+- Issue comments, review comments and submitted reviews count. A review that only wraps inline comments does not count
+  a second time. The account's own comments never open a task.
+- A mention is the exact login outside code and quoted text, so `@mei-ling` does not mention `mei`.
+- A review requested from a team opens nothing: the App's permissions do not include reading teams, so membership
+  cannot be checked. A request to the person does.
+- Renamed and transferred repositories continue under their new name. A repository that can no longer be read is named
+  on the page, and the others continue.
+- A round is bounded (100 repositories, 600 requests) and the next continues where it stopped. Unchanged lists cost no
+  quota (ETag). `Retry-After` and rate limits are respected, and a tenth of the quota is left for other uses. Progress
+  is saved only after a comment has been handed over, so a restart or a failure in the middle neither loses nor
+  repeats one.
+- Pausing, changing or removing a connection stops its current round.
+
+A task reads its pull request with
+
+```
+node "$ATELIER_TASK_HELPER" extension atelier-github-pr.agent.read '{"url":"https://github.com/harbor/ship/pull/6"}'
+```
+
+It returns the metadata, conversation, review threads and diff by file, with `truncated` and `omitted` where content was
+cut. `thread`, `file` and `offset` read more. Only pull requests in the repositories of a connection whose destination
+is the task's own project can be read. Replies go through 訊息匣 (`atelier-outbox`) and wait for approval.
+
+## Readers for Atelier
+
+These work without a connection and use the credentials Atelier passes in, connected or not: their input does not name
+the project, so the package cannot tell whether a connection may be used.
+
+- `github` pull request status: up to 20 pull requests per GraphQL request, at most four at a time, one result per URL.
+  Preview environments count only for the exact current head. The newest deployment of each environment wins;
+  Production is ignored. URLs must be HTTP or HTTPS without credentials.
+- `github-pr-events` (behind `wait-external`): `readEvents({url, cursor, readGraphql, onRateLimit})` returns reviews,
+  comments, merge and close after the cursor, oldest first, with `byViewer` and `waitingOn`. The cursor is JSON
+  `{at, ids}`. It reads the latest 100 reviews and comments and the first 100 threads with their latest 50 comments.
+- `github` repository publication (from `atelier-github-publication`): `readPullRequest`, `compareCommits` and the
+  repository evidence reader. Where both packages are installed, Atelier 1.35 loads only this one.
+- `github-commit-status`: proves a merged version is deployed by a commit status, using the `gh` command Atelier passes
+  in, within 14 requests per probe. Declare it in the Review's `deploymentTargets`:
 
 ```json
 {"provider": "github-commit-status", "label": "staging",
  "identity": {"statusContext": "ci/circleci: apply-staging-all"}}
 ```
 
-`statusContext` is the exact status name. Without `releaseCommit`, the status
-must be on the merged commit, or on one of the newest 20 commits of the branch
-the PR merged into that contains it (GitHub compare reports `ahead` or `identical`). With
-`"repository": "owner/name", "releaseCommit": "contains-merged-sha"`, the status
-is read on that other repository's default branch instead: on a commit whose
-message contains the full merged SHA, or on a later commit of the release line
-that reports this `statusContext` and bumps a newer version containing it. A missing, pending or
-not-yet-approved status keeps the target pending; `failure` or `error` on the
-newest commit that contains the merge and reports the context fails verification with the job and its link. Only the
-`statusContext`, `repository` and `releaseCommit` keys are accepted; `context`
-is reserved by Atelier for provider identities.
+`statusContext` is the exact status name. Without `releaseCommit`, the status must be on the merged commit, or on one of
+the newest 20 commits of the branch the pull request merged into that contains it. With
+`"repository": "owner/name", "releaseCommit": "contains-merged-sha"` it is read on that repository's default branch: on
+a commit whose message contains the full merged SHA, or on a later commit of the release line that reports this
+`statusContext` and bumps a newer version containing it. A missing or pending status keeps the target pending; `failure`
+or `error` on the newest commit that contains the merge fails verification with the job and its link. Other keys are
+refused; `context` is reserved by Atelier.
+
+## Development
+
+`npm run build` builds the settings page and `npm test` runs offline: `fixture.cjs` stands in for GitHub and the host.

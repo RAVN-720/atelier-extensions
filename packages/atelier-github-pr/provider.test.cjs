@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict')
 const { setImmediate: settle } = require('node:timers/promises')
 const { test } = require('node:test')
-const { activate } = require('./index.cjs')
+const { registerReaders } = require('./index.cjs')
 
 const previewUrl = 'https://project-head.example.com/'
 const logUrl = 'https://build.example.com/team/project/build'
@@ -30,7 +30,8 @@ const reply = (...pulls) => JSON.stringify({
 
 function registered() {
   let provider, events
-  activate({
+  registerReaders({
+    publication: { registerProvider(id) { assert.equal(id, 'github') } },
     pullRequests: { registerStatusProvider(name, callback) {
       assert.equal(name, 'github')
       assert.equal(provider, undefined)

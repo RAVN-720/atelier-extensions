@@ -1,0 +1,94 @@
+body {
+  font: 500 var(--text-md) / 1.5 var(--font);
+  color: var(--ink);
+  margin: 0;
+}
+section {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  padding: 18px;
+  border: 1px solid var(--hairline);
+  background: var(--glass-panel, var(--surface));
+  border-radius: var(--r-card);
+}
+section > :is(footer, [data-part='credential']) {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+[data-part='credential'] {
+  justify-content: space-between;
+}
+[data-part='credential'] > span {
+  display: grid;
+  gap: 4px;
+}
+[data-part='credential'] strong {
+  color: var(--ink);
+}
+p {
+  margin: 0;
+}
+fieldset {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+legend {
+  margin-bottom: 8px;
+  padding: 0;
+  color: var(--ink-2);
+  font-size: var(--text-xs);
+  font-weight: 550;
+}
+[data-part='check'] {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 32px;
+  cursor: pointer;
+}
+[data-part='check'] > span {
+  flex: 1;
+  min-width: 0;
+  color: var(--ink);
+}
+[data-part='toggle'] {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 36px;
+  color: var(--ink);
+}
+[data-part='repositories'] {
+  display: grid;
+  gap: 2px;
+  max-height: 264px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 6px 12px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-control);
+}
+[data-part='status'] {
+  font-variant-numeric: tabular-nums;
+}
+section > span,
+[data-part='credential'] > span {
+  color: var(--ink-2);
+}
+[role='alert'] {
+  color: var(--danger, var(--accent));
+}
+@media (pointer: coarse), (max-width: 800px) {
+  [data-part='check'],
+  [data-part='toggle'] {
+    min-height: 44px;
+  }
+}
