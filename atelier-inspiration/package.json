@@ -1,11 +1,18 @@
 {
   "name": "atelier-inspiration",
-  "displayName": "Inspiration",
-  "version": "1.0.3",
+  "displayName": "Break Ideas",
+  "displayNames": {
+    "zh-TW": "休息靈感",
+    "en": "Break Ideas"
+  },
+  "version": "1.0.4",
   "description": "A desktop utility that draws small chores between work sessions",
   "engines": {
     "atelier": "1.12.0"
   },
+  "tags": [
+    "breaks"
+  ],
   "contributes": {
     "views": [
       {

@@ -1,11 +1,21 @@
 {
   "name": "atelier-linear-status",
-  "version": "1.2.0",
+  "displayName": "Linear Issue Status",
+  "displayNames": {
+    "zh-TW": "Linear 工單狀態",
+    "en": "Linear Issue Status"
+  },
+  "version": "1.2.1",
   "description": "Read-only Linear badge states and comment watches for Atelier",
   "main": "./index.cjs",
   "engines": {
     "atelier": "^1.32.0"
   },
+  "tags": [
+    "linear",
+    "issues",
+    "status"
+  ],
   "icon": "icon.svg",
   "contributes": {
     "quickLinkStatusProviders": [

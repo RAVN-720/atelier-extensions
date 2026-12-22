@@ -1,7 +1,11 @@
 {
   "name": "atelier-outbox",
-  "displayName": "訊息匣",
-  "version": "2.15.1",
+  "displayName": "Outbox",
+  "displayNames": {
+    "zh-TW": "待發送匣",
+    "en": "Outbox"
+  },
+  "version": "2.15.2",
   "description": "依對話串審核所有待送訊息，包含任務草稿。Slack 私訊使用原工作區帳號送出。",
   "main": "./index.cjs",
   "engines": {
@@ -9,6 +13,10 @@
     "node": ">=22.13.0"
   },
   "category": "integration",
+  "tags": [
+    "messages",
+    "review"
+  ],
   "contributes": {
     "features": [
       "github-outbox",

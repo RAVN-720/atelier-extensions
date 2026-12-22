@@ -1,7 +1,11 @@
 {
   "name": "atelier-slack-triage",
-  "displayName": "Slack 同步",
-  "version": "1.9.1",
+  "displayName": "Slack Message Sync",
+  "displayNames": {
+    "zh-TW": "Slack 訊息同步",
+    "en": "Slack Message Sync"
+  },
+  "version": "1.9.2",
   "description": "Slack 上標註你、私訊你或發在指定頻道的訊息，開任務或接到正在處理的任務。",
   "main": "./index.cjs",
   "engines": {
@@ -9,6 +13,11 @@
     "node": ">=22.13.0"
   },
   "category": "integration",
+  "tags": [
+    "slack",
+    "messages",
+    "sync"
+  ],
   "icon": "icon.svg",
   "contributes": {
     "background": true,

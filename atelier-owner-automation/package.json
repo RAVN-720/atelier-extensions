@@ -1,7 +1,11 @@
 {
   "name": "atelier-owner-automation",
-  "displayName": "Owner",
-  "version": "1.4.1",
+  "displayName": "Owner Automation",
+  "displayNames": {
+    "zh-TW": "負責人自動化",
+    "en": "Owner Automation"
+  },
+  "version": "1.4.2",
   "description": "Optional owner charters, role policies, schedules and status view",
   "type": "commonjs",
   "main": "./index.cjs",
@@ -9,6 +13,11 @@
     "node": ">=22.13.0",
     "atelier": "^1.18.0"
   },
+  "tags": [
+    "owners",
+    "automation",
+    "scheduling"
+  ],
   "contributes": {
     "features": [
       "owner-automation"

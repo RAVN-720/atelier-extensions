@@ -1,12 +1,21 @@
 {
   "name": "atelier-quota-policy",
-  "version": "1.0.7",
+  "displayName": "Quota Management",
+  "displayNames": {
+    "zh-TW": "額度管理",
+    "en": "Quota Management"
+  },
+  "version": "1.0.8",
   "description": "Optional automatic quota sprint, pacing, reminders and controls",
   "main": "./dist/index.cjs",
   "engines": {
     "atelier": "1.15.0",
     "node": ">=22"
   },
+  "tags": [
+    "quota",
+    "automation"
+  ],
   "contributes": {
     "features": [
       "quota-policy"

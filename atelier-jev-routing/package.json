@@ -1,11 +1,20 @@
 {
   "name": "atelier-jev-routing",
-  "version": "1.1.1",
+  "displayName": "Jev Decision Routing",
+  "displayNames": {
+    "zh-TW": "Jev 決策路由",
+    "en": "Jev Decision Routing"
+  },
+  "version": "1.1.2",
   "description": "Optional TypeSafe Jev decision transport and credential resolution for Atelier.",
   "main": "./index.cjs",
   "engines": {
     "atelier": "1.14.0"
   },
+  "tags": [
+    "ai",
+    "routing"
+  ],
   "contributes": {
     "features": [
       "jev-routing"

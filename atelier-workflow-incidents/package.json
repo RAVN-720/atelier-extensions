@@ -1,11 +1,20 @@
 {
   "name": "atelier-workflow-incidents",
-  "version": "1.2.1",
+  "displayName": "Workflow Incident Detection",
+  "displayNames": {
+    "zh-TW": "流程異常偵測",
+    "en": "Workflow Incident Detection"
+  },
+  "version": "1.2.2",
   "description": "Optional workflow incident detector for Atelier: native rollout discovery, evidence decoding and Jev assessment into Owner signals.",
   "main": "./index.cjs",
   "engines": {
     "atelier": "1.9.0"
   },
+  "tags": [
+    "workflow",
+    "incidents"
+  ],
   "contributes": {
     "features": [
       "workflow-incidents"

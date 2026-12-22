@@ -1,7 +1,11 @@
 {
   "name": "atelier-slides-sync",
-  "displayName": "Google 簡報留言",
-  "version": "1.4.0",
+  "displayName": "Google Slides Comments",
+  "displayNames": {
+    "zh-TW": "Google 簡報留言",
+    "en": "Google Slides Comments"
+  },
+  "version": "1.4.1",
   "description": "追蹤 Google 簡報的留言與回覆，接續原任務。",
   "main": "./index.cjs",
   "engines": {
@@ -9,6 +13,11 @@
     "node": ">=22.13.0"
   },
   "category": "integration",
+  "tags": [
+    "google",
+    "slides",
+    "comments"
+  ],
   "icon": "icon.svg",
   "contributes": {
     "background": true,

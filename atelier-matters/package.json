@@ -1,7 +1,11 @@
 {
   "name": "atelier-matters",
-  "displayName": "Matters",
-  "version": "1.2.6",
+  "displayName": "Matter Tracking",
+  "displayNames": {
+    "zh-TW": "臨時事項追蹤",
+    "en": "Matter Tracking"
+  },
+  "version": "1.2.7",
   "description": "Temporary monitored projects, notices, and matter timelines for Atelier",
   "type": "commonjs",
   "main": "./index.cjs",
@@ -9,6 +13,10 @@
     "node": ">=22.13.0",
     "atelier": "^1.18.0"
   },
+  "tags": [
+    "project",
+    "tracking"
+  ],
   "contributes": {
     "features": [
       "matters"

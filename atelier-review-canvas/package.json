@@ -1,11 +1,20 @@
 {
   "name": "atelier-review-canvas",
-  "version": "1.8.1",
+  "displayName": "Review Canvas",
+  "displayNames": {
+    "zh-TW": "審查畫布",
+    "en": "Review Canvas"
+  },
+  "version": "1.8.2",
   "description": "Optional Review Canvas projection, task and non-task review workbench, feedback and reply policy.",
   "main": "./index.cjs",
   "engines": {
     "atelier": "1.19.0"
   },
+  "tags": [
+    "design",
+    "review"
+  ],
   "contributes": {
     "features": [
       "review-canvas",

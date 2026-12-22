@@ -1,7 +1,11 @@
 {
   "name": "atelier-prompt-scoring",
   "displayName": "Prompt Scoring",
-  "version": "1.4.0",
+  "displayNames": {
+    "zh-TW": "提示詞評分",
+    "en": "Prompt Scoring"
+  },
+  "version": "1.4.1",
   "description": "Score and calibrate the instruction corpus in Atelier",
   "type": "commonjs",
   "main": "./index.cjs",
@@ -9,6 +13,10 @@
     "node": ">=22.13.0",
     "atelier": "^1.18.0"
   },
+  "tags": [
+    "prompts",
+    "evaluation"
+  ],
   "contributes": {
     "features": [
       "prompt-scoring",

@@ -1,7 +1,11 @@
 {
   "name": "atelier-release-lifecycle",
-  "displayName": "發布驗證",
-  "version": "1.1.1",
+  "displayName": "Release Verification",
+  "displayNames": {
+    "zh-TW": "發佈驗證",
+    "en": "Release Verification"
+  },
+  "version": "1.1.2",
   "description": "Release lifecycle engine for pinned release graphs: merge evidence, production rounds, tracker effects and rollout control",
   "type": "commonjs",
   "main": "./index.cjs",
@@ -10,6 +14,10 @@
     "atelier": "1.16.0"
   },
   "category": "workflow",
+  "tags": [
+    "releases",
+    "checks"
+  ],
   "contributes": {
     "features": [
       "release-lifecycle"

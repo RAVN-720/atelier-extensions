@@ -1,13 +1,21 @@
 {
   "name": "atelier-hex-transcription",
   "displayName": "Hex Transcription",
-  "version": "1.0.1",
+  "displayNames": {
+    "zh-TW": "Hex 語音轉文字",
+    "en": "Hex Transcription"
+  },
+  "version": "1.0.2",
   "description": "Atelier mobile transcription using a provisioned local Hex runtime",
   "main": "./dist/index.cjs",
   "engines": {
     "node": ">=22",
     "atelier": "1.9.0"
   },
+  "tags": [
+    "voice",
+    "transcription"
+  ],
   "contributes": {
     "features": [
       "hex-transcription"

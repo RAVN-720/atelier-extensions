@@ -1,13 +1,21 @@
 {
   "name": "atelier-task-suggestions",
   "displayName": "Task Suggestions",
-  "version": "1.0.1",
+  "displayNames": {
+    "zh-TW": "任務建議",
+    "en": "Task Suggestions"
+  },
+  "version": "1.0.2",
   "description": "Optional image and text processing for mobile task suggestions",
   "main": "./dist/index.cjs",
   "engines": {
     "node": ">=22",
     "atelier": "1.9.0"
   },
+  "tags": [
+    "tasks",
+    "ai"
+  ],
   "contributes": {
     "features": [
       "task-suggestions"

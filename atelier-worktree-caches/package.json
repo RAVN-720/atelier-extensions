@@ -1,13 +1,21 @@
 {
   "name": "atelier-worktree-caches",
   "displayName": "Worktree Cache Retention",
-  "version": "1.13.3",
+  "displayNames": {
+    "zh-TW": "工作樹快取保留",
+    "en": "Worktree Cache Retention"
+  },
+  "version": "1.13.4",
   "description": "Ownership-aware worktree cache and idle worktree housekeeping for Atelier",
   "main": "./index.cjs",
   "engines": {
     "node": ">=22.13.0",
     "atelier": "^1.18.0"
   },
+  "tags": [
+    "cleanup",
+    "storage"
+  ],
   "contributes": {
     "features": [
       "worktree-caches"

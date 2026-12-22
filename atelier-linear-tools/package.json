@@ -1,7 +1,11 @@
 {
   "name": "atelier-linear-tools",
-  "displayName": "Linear 建單",
-  "version": "1.7.1",
+  "displayName": "Linear Issue Management",
+  "displayNames": {
+    "zh-TW": "Linear 工單管理",
+    "en": "Linear Issue Management"
+  },
+  "version": "1.7.2",
   "description": "Atelier 任務建立或連結 Linear 工單，並提供工單匯入與進度回寫指令。",
   "main": "./index.cjs",
   "engines": {
@@ -9,6 +13,11 @@
     "atelier": "^1.32.0"
   },
   "category": "integration",
+  "tags": [
+    "linear",
+    "issues",
+    "tasks"
+  ],
   "icon": "icon.svg",
   "contributes": {
     "commands": [

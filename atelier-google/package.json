@@ -1,7 +1,11 @@
 {
   "name": "atelier-google",
-  "displayName": "Google",
-  "version": "1.2.0",
+  "displayName": "Google Calendar Invitations",
+  "displayNames": {
+    "zh-TW": "Google 日曆邀請",
+    "en": "Google Calendar Invitations"
+  },
+  "version": "1.2.1",
   "description": "連接你的 Google 帳號，讓 Atelier 在你核准後替你寄送日曆邀請。",
   "main": "./index.cjs",
   "engines": {
@@ -9,6 +13,11 @@
     "node": ">=22.13.0"
   },
   "category": "integration",
+  "tags": [
+    "google",
+    "calendar",
+    "invitations"
+  ],
   "icon": "icon.svg",
   "contributes": {
     "background": true,

@@ -1,11 +1,21 @@
 {
   "name": "atelier-google-calendar",
-  "version": "1.2.0",
+  "displayName": "Google Calendar Sync",
+  "displayNames": {
+    "zh-TW": "Google 日曆同步",
+    "en": "Google Calendar Sync"
+  },
+  "version": "1.2.1",
   "description": "Google Calendar source for Atelier Timebox",
   "main": "./index.cjs",
   "engines": {
     "atelier": "^1.34.0"
   },
+  "tags": [
+    "google",
+    "calendar",
+    "sync"
+  ],
   "icon": "icon.svg",
   "contributes": {
     "calendarProviders": [

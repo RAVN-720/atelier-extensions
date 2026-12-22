@@ -1,13 +1,21 @@
 {
   "name": "atelier-codex-login",
-  "displayName": "Codex sign-in",
-  "version": "1.0.1",
+  "displayName": "Codex Sign-In",
+  "displayNames": {
+    "zh-TW": "Codex 登入",
+    "en": "Codex Sign-In"
+  },
+  "version": "1.0.2",
   "description": "Codex interactive sign-in driver for Atelier",
   "main": "./index.cjs",
   "engines": {
     "atelier": "1.6.0",
     "node": ">=18.19.0"
   },
+  "tags": [
+    "codex",
+    "login"
+  ],
   "contributes": {
     "accountLoginDrivers": [
       "codex"

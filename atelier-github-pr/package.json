@@ -1,11 +1,21 @@
 {
   "name": "atelier-github-pr",
-  "version": "1.4.0",
+  "displayName": "GitHub PR Status",
+  "displayNames": {
+    "zh-TW": "GitHub PR 狀態",
+    "en": "GitHub PR Status"
+  },
+  "version": "1.4.1",
   "description": "GitHub pull request status, Preview and review event provider for Atelier",
   "main": "./index.cjs",
   "engines": {
     "atelier": "^1.32.0"
   },
+  "tags": [
+    "github",
+    "pr",
+    "status"
+  ],
   "icon": "icon.svg",
   "contributes": {
     "pullRequestStatusProviders": [

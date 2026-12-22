@@ -1,11 +1,20 @@
 {
   "name": "atelier-environment-incidents",
-  "version": "1.0.2",
+  "displayName": "Environment Incident Detection",
+  "displayNames": {
+    "zh-TW": "環境異常偵測",
+    "en": "Environment Incident Detection"
+  },
+  "version": "1.0.3",
   "description": "Optional environment incident observer for Atelier: transcript collection, evidence gate and model triage.",
   "main": "./index.cjs",
   "engines": {
     "atelier": "1.9.0"
   },
+  "tags": [
+    "incidents",
+    "monitoring"
+  ],
   "contributes": {
     "features": [
       "environment-incidents"
