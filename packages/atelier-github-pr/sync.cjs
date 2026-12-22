@@ -12,10 +12,15 @@ const forget = 7 * 86_400_000
 const waits = [4, 15, 60, 240, 720].map((minutes) => minutes * 60_000)
 /** Refusals that stay the same until something changes, so they are shown at once. */
 const final = ['intake_secret', 'intake_conflict', 'intake_invalid']
-/** Refusals that concern every item: they stop the round instead of using up one item's tries. */
+/** Refusals that concern every item: they stop a rule or the round instead of using up one item's tries. */
 const halts = { intake_not_authorized: 'project_gone', intake_workflow_unavailable: 'workflow_gone', intake_inactive: 'stopped' }
-/** What ends a round; every other error stays with the listing, pull request or item it came from. */
-const ends = ['unauthorized', 'rate_limited', 'budget', 'stopped', 'workflow_gone', 'project_gone']
+/** What stops one rule for this round, while the other rules go on. */
+const ruleEnds = ['workflow_gone', 'project_gone']
+/**
+ * What ends more than the listing, pull request or item it came from: the round, a rule, or (`changed`) the visit of a
+ * repository whose rule was changed meanwhile.
+ */
+const ends = ['unauthorized', 'rate_limited', 'budget', 'stopped', 'changed', ...ruleEnds]
 /** Items of a pull request whose reviews could not be read wait this long, so that they go out in order. */
 const hold = 10 * 60_000
 /** Pull requests read again per repository and round, so that many unreadable ones leave requests for the rest. */
@@ -28,8 +33,18 @@ const time = (value) => Date.parse(value) || 0
 const isBot = (user) => user?.type === 'Bot' || /\[bot\]$/.test(user?.login || '')
 const oneLine = (value) => String(value ?? '').replace(/[\s\x00-\x1f\x7f]+/g, ' ').trim().slice(0, 200)
 
-/** What one connection has read. Tasks belong to a project's pull request, whichever connection reported it. */
-function createStore(db, connection) {
+const ownerName = (name) => name.split('/')[0].toLowerCase()
+/** Whether a rule's scope holds a repository. An owner is known by id once the account's list was read, by name until then. */
+function covers({ scope }, repository) {
+  if (scope.type === 'repository') return scope.id === repository.id
+  return scope.id !== null && repository.owner !== null ? scope.id === repository.owner : ownerName(scope.name) === ownerName(repository.name)
+}
+/** The one rule a repository follows, paused or not: its own before its owner's. */
+const ruleOf = (rules, repository) =>
+  ['repository', 'owner'].map((type) => rules.find((rule) => rule.scope.type === type && covers(rule, repository))).find(Boolean)
+
+/** Creates the tables, and adds what 2.0.0 did not have. */
+function prepareStore(db) {
   db.exec(`CREATE TABLE IF NOT EXISTS repositories(
     connection TEXT NOT NULL, id INTEGER NOT NULL, name TEXT NOT NULL, private INTEGER NOT NULL, missing INTEGER,
     since INTEGER, marks TEXT NOT NULL DEFAULT '{}', read_at INTEGER NOT NULL DEFAULT 0, error TEXT, PRIMARY KEY(connection, id));
@@ -44,8 +59,15 @@ function createStore(db, connection) {
     reduced INTEGER NOT NULL DEFAULT 0, attempts INTEGER NOT NULL DEFAULT 0, due INTEGER NOT NULL DEFAULT 0, failed INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY(connection, key));
   CREATE TABLE IF NOT EXISTS state(connection TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(connection, key))`)
+  const columns = db.prepare('PRAGMA table_info(repositories)').all().map((c) => c.name)
+  if (!columns.includes('owner')) db.exec('ALTER TABLE repositories ADD COLUMN owner INTEGER')
+  if (!columns.includes('switches')) db.exec("ALTER TABLE repositories ADD COLUMN switches TEXT NOT NULL DEFAULT '{}'")
+}
+
+/** What one connection has read. Tasks belong to a project's pull request, whichever connection reported it. */
+function createStore(db, connection) {
   const run = (text, ...values) => db.prepare(text).run(...values)
-  const repo = (row) => ({ ...row, private: !!row.private, marks: JSON.parse(row.marks) })
+  const repo = (row) => ({ ...row, private: !!row.private, marks: JSON.parse(row.marks), switches: JSON.parse(row.switches) })
   const store = {
     get: (key) => JSON.parse(db.prepare('SELECT value FROM state WHERE connection=? AND key=?').get(connection, key)?.value ?? 'null'),
     set: (key, value) => run('INSERT OR REPLACE INTO state VALUES(?,?,?)', connection, key, JSON.stringify(value)),
@@ -53,8 +75,8 @@ function createStore(db, connection) {
     /** A complete listing: new names replace old ones, and what it lacks is out of reach. */
     list(found, now) {
       for (const r of found)
-        run(`INSERT INTO repositories(connection,id,name,private) VALUES(?,?,?,?)
-          ON CONFLICT(connection,id) DO UPDATE SET name=excluded.name, private=excluded.private, missing=NULL`, connection, r.id, r.name, r.private ? 1 : 0)
+        run(`INSERT INTO repositories(connection,id,name,private,owner) VALUES(?,?,?,?,?)
+          ON CONFLICT(connection,id) DO UPDATE SET name=excluded.name, private=excluded.private, owner=excluded.owner, missing=NULL`, connection, r.id, r.name, r.private ? 1 : 0, r.owner)
       const ids = new Set(found.map((r) => r.id))
       for (const r of store.repositories()) if (!ids.has(r.id)) run('UPDATE repositories SET missing=COALESCE(missing,?) WHERE connection=? AND id=?', now, connection, r.id)
       // What still waited for a forgotten repository is shown rather than dropped.
@@ -62,22 +84,27 @@ function createStore(db, connection) {
       run('DELETE FROM repositories WHERE connection=? AND missing<?', connection, now - forget)
       store.set('listed', now)
     },
-    /** Covered repositories start at `now`; the others forget where they were, so coming back starts anew. */
-    cover(config, now) {
+    own: (id, owner) => run('UPDATE repositories SET owner=? WHERE connection=? AND id=? AND owner IS NULL', owner, connection, id),
+    /**
+     * Lets every repository follow its rule from `now` on. One that starts being read starts at `now`. One that goes
+     * from one enabled rule to another keeps its place and, for each switch both have on, the moment that switch
+     * counts from: what came under the first rule and was not read yet is neither lost nor read twice. One that is
+     * paused or without a rule forgets where it was, so coming back starts anew. What already waited to be handed over
+     * stays; without a rule it is shown instead.
+     */
+    cover(rules, now) {
       for (const r of store.repositories()) {
-        const covered = covers(config, r.id)
-        if (covered && r.since === null) store.begin(r.id, now)
-        else if (!covered && r.since !== null) {
-          run("UPDATE repositories SET since=NULL, marks='{}', error=NULL WHERE connection=? AND id=?", connection, r.id)
-          run('DELETE FROM queue WHERE connection=? AND repository=?', connection, r.id)
-        }
+        const rule = ruleOf(rules, r)
+        if (rule?.enabled) {
+          const before = r.since === null ? {} : r.switches
+          const on = [...triggers.filter((name) => rule.triggers[name]), ...(rule.bots ? ['bots'] : [])]
+          run('UPDATE repositories SET switches=? WHERE connection=? AND id=?', JSON.stringify(Object.fromEntries(on.map((name) => [name, before[name] ?? now]))), connection, r.id)
+          if (r.since === null) run("UPDATE repositories SET since=?, marks='{}', error=NULL WHERE connection=? AND id=?", second(now), connection, r.id)
+        } else if (r.since !== null) run("UPDATE repositories SET since=NULL, marks='{}', switches='{}', error=NULL WHERE connection=? AND id=?", connection, r.id)
+        if (!rule) run('UPDATE queue SET failed=1 WHERE connection=? AND repository=?', connection, r.id)
       }
     },
-    /** Reading starts anew at `now`; what already waited to be handed over stays. */
-    begin: (id, now) => run("UPDATE repositories SET since=?, marks='{}', error=NULL WHERE connection=? AND id=?", second(now), connection, id),
-    restart(now) {
-      for (const r of store.repositories()) if (r.since !== null) store.begin(r.id, now)
-    },
+    since: (id) => db.prepare('SELECT since FROM repositories WHERE connection=? AND id=?').get(connection, id)?.since ?? null,
     mark(id, listing, value) {
       const row = db.prepare('SELECT marks FROM repositories WHERE connection=? AND id=?').get(connection, id)
       if (row) run('UPDATE repositories SET marks=? WHERE connection=? AND id=?', JSON.stringify({ ...JSON.parse(row.marks), [listing]: value }), connection, id)
@@ -106,11 +133,14 @@ function createStore(db, connection) {
     },
     dequeue: (key) => run('DELETE FROM queue WHERE connection=? AND key=?', connection, key),
     /** Items nobody received after every try. */
-    undelivered: () => db.prepare('SELECT item FROM queue WHERE connection=? AND failed=1 ORDER BY at').all(connection).map((row) => JSON.parse(row.item)).filter((item) => !item.own),
+    undelivered: () => db.prepare('SELECT repository, item FROM queue WHERE connection=? AND failed=1 ORDER BY at').all(connection)
+      .map((row) => ({ ...JSON.parse(row.item), repository: row.repository })).filter((item) => !item.own),
     /** When the person last wrote in a conversation or thread. */
     answered: (place) => store.get('answered:' + place) ?? 0,
     answer: (place, at) => at > store.answered(place) && store.set('answered:' + place, at),
     task: (project, repository, number) => db.prepare('SELECT task FROM pull_tasks WHERE project=? AND repository=? AND number=?').get(project, repository, number)?.task,
+    /** Every project with a task for this pull request. */
+    projects: (repository, number) => db.prepare('SELECT project FROM pull_tasks WHERE repository=? AND number=?').all(repository, number).map((row) => row.project),
     saveTask: (project, repository, number, task) => run('INSERT OR REPLACE INTO pull_tasks VALUES(?,?,?,?)', project, repository, number, task),
     clear() {
       for (const table of ['repositories', 'pulls', 'handled', 'queue', 'state']) run(`DELETE FROM ${table} WHERE connection=?`, connection)
@@ -118,8 +148,6 @@ function createStore(db, connection) {
   }
   return store
 }
-
-const covers = (config, id) => config.all || config.repositories.includes(id)
 
 function prompt(source) {
   const review = source.kind === 'review_request'
@@ -143,31 +171,51 @@ function prompt(source) {
 /**
  * One round for one connection. Each repository's listings are collected into a stored queue first and handed over
  * oldest first after that. A listing's place is saved only once what it held is queued, and every item has its own key,
- * so a round that stops anywhere continues without losing or repeating one. `again` retries items that were given up.
+ * so a round that stops anywhere continues without losing or repeating one.
+ *
+ * `rules` gives the connection's rules as they are now; the round reads the repositories of those in `only` and also
+ * retries what was given up under those in `again`. `broken` holds why a rule cannot be followed, by its id; what the
+ * round finds is added. `delivered` counts by rule.
  */
-async function round({ client, store, config, intake, app, again = false, now = Date.now, alive = () => true, onLogin = () => {} }) {
-  const live = () => {
-    if (!alive()) throw new GitHubError('stopped')
-  }
-  const { projectId, workflowId } = config
+async function round({ client, store, account, login, rules, only, again, broken, delivered, intake, now = Date.now, alive = () => true, onLogin = () => {}, onList, app }) {
   /** Accounts in one project do not outdate each other's events. */
-  const recipient = String(config.account)
-  const covered = () => store.repositories().filter((r) => r.since !== null && r.missing === null)
-  let delivered = 0, stopped = null, me = null
+  const recipient = String(account)
+  /** The repositories to read, each with the rule it follows as it is now. */
+  const covered = () => {
+    const current = rules()
+    return store.repositories().filter((r) => r.since !== null && r.missing === null).map((r) => ({ ...r, rule: ruleOf(current, r) }))
+      .filter(({ rule }) => rule?.enabled && only.has(rule.id) && !broken.has(rule.id))
+  }
+  /** Called before anything is written: a changed rule ends the visits of its own repositories only. */
+  const live = (repo) => {
+    if (!alive()) throw new GitHubError('stopped')
+    if (!repo) return
+    const rule = ruleOf(rules(), repo)
+    if (!rule?.enabled || rule.id !== repo.rule.id || rule.revision !== repo.rule.revision || store.since(repo.id) !== repo.since) throw new GitHubError('changed')
+  }
+  /** Notes why a rule stops. False for an error that concerns more than one rule. */
+  const stops = (repo, error) => {
+    if (error.code === 'changed') return true
+    if (!ruleEnds.includes(error.code)) return false
+    broken.set(repo.rule.id, error.code)
+    // A background round is not told when the workflow is back.
+    if (error.code === 'workflow_gone') store.set('blocked:' + repo.rule.id, true)
+    return true
+  }
+  let stopped = null, me = null
   /** Nothing before the first of these switches was turned on matters, so a listing never starts earlier. */
-  const started = (names) => Math.min(...names.filter((name) => config.triggers[name]).map((name) => second(config.since[name] ?? 0)))
-  const startOf = (repo, saved, names) => Math.max(saved ?? 0, repo.since, started(names))
+  const started = (repo, names) => Math.min(...names.filter((name) => repo.rule.triggers[name]).map((name) => second(repo.switches[name] ?? 0)))
+  const startOf = (repo, saved, names) => Math.max(saved ?? 0, repo.since, started(repo, names))
   /** Names that no longer lead to their repository, by id. */
   const moved = new Map()
 
   async function list() {
     const found = await client.repositories(app)
     live()
-    store.list(found, now())
-    store.cover(config, now())
+    onList(found)
   }
   /** The task that already has this pull request, while it is open. */
-  function openTask(repo, number) {
+  function openTask(projectId, repo, number) {
     const taskId = store.task(projectId, repo.id, number)
     if (!taskId) return undefined
     try {
@@ -188,18 +236,17 @@ async function round({ client, store, config, intake, app, again = false, now = 
     const { data } = await client.call(`/repos/${repo.name}/pulls/${number}`)
     if (data?.number !== number) throw new GitHubError('invalid_response')
     same(repo, data)
-    live()
+    live(repo)
     store.savePull(repo.id, data)
     return store.pull(repo.id, number)
   }
 
-  const on = (name, at) => config.triggers[name] && at >= second(config.since[name] ?? 0)
   /** Why an item concerns the person; every switch counts only what came after it was turned on. */
-  function reasons(item, author) {
-    const named = (list) => list.filter((name) => on(name, item.at))
+  function reasons({ rule, switches }, item, author) {
+    const named = (list) => list.filter((name) => rule.triggers[name] && item.at >= second(switches[name] ?? 0))
     if (item.kind === 'review_request') return named(['review'])
-    if (isBot(item.user) && !(config.bots && item.at >= second(config.since.bots ?? 0))) return []
-    return named([...(author === config.account ? ['own'] : []), ...(mentions(item.body, me.login) ? ['mention'] : [])])
+    if (isBot(item.user) && !(rule.bots && item.at >= second(switches.bots ?? 0))) return []
+    return named([...(author === account ? ['own'] : []), ...(mentions(item.body, me.login) ? ['mention'] : [])])
   }
   /**
    * Pull requests to read again although they do not change: one could not be read, or a comment named a review that
@@ -209,7 +256,7 @@ async function round({ client, store, config, intake, app, again = false, now = 
   const noted = new Set()
   const unread = (repo) => (repo.marks.unread ??= {})
   function readAgain(repo, number, review) {
-    live()
+    live(repo)
     const entry = (unread(repo)[number] ??= { since: now(), reviews: [] })
     entry.last = now()
     // This round's answers are kept, so asking again must wait for the next.
@@ -232,7 +279,7 @@ async function round({ client, store, config, intake, app, again = false, now = 
   async function collect(repo, items) {
     for (const { user, body, ...item } of items) {
       if (item.at < repo.since) continue
-      const own = user?.id === config.account
+      const own = user?.id === account
       item.key = keyOf(item)
       if (store.known(item.key)) continue
       if (own && item.kind === 'review_request') continue
@@ -243,13 +290,13 @@ async function round({ client, store, config, intake, app, again = false, now = 
         } catch (error) {
           if (ends.includes(error.code) || error.code === 'moved') throw error
           // Perhaps the person's own: settled when it is handed over.
-          author = config.account
+          author = account
           unsure = true
         }
-      const found = own ? [] : reasons({ ...item, user, body }, author)
+      const found = own ? [] : reasons(repo, { ...item, user, body }, author)
       // Not recorded: an edit that adds the mention still counts.
       if (!own && !found.length) continue
-      live()
+      live(repo)
       if (own) {
         store.answer(place(repo, item), item.at)
         for (const { item: waiting } of store.queue(repo.id, Number.MAX_SAFE_INTEGER, true))
@@ -261,7 +308,7 @@ async function round({ client, store, config, intake, app, again = false, now = 
       store.enqueue(repo.id, { ...item, name: repo.name, from: user?.login ?? 'ghost', ...(own ? { own } : { triggers: found }), ...(unsure && { unsure }) })
     }
   }
-  const keyOf = (item) => ['github', config.account, item.kind, item.id].join(':')
+  const keyOf = (item) => ['github', account, item.kind, item.id].join(':')
 
   /** The event as Atelier gets it. `reduced` leaves out the words of others: Atelier refuses text that looks like a stored secret. */
   function eventOf(repo, item, trigger, reduced) {
@@ -285,40 +332,59 @@ async function round({ client, store, config, intake, app, again = false, now = 
     }
   }
 
+  function tracked(projectId, key, target) {
+    try {
+      return intake.tracked({ projectId, key, target })
+    } catch {
+      return false
+    }
+  }
   async function deliver(repo, row, trigger) {
-    const { item } = row
-    const send = (event) => intake.route({ ...event, projectId, recipient, ...(workflowId && { workflowId }), taskId: openTask(repo, item.number) })
+    const { item } = row, { projectId, workflowId } = repo.rule
+    let { projectId: first, ...event } = row.event ?? eventOf(repo, item, trigger, false)
+    // Under an earlier destination Atelier may have recorded it although the answer was lost: it is finished there.
+    const destination = (row.destination = first && first !== projectId && tracked(first, item.key, event.target) ? first : projectId)
+    if (first !== destination) store.prepare(item.key, { ...event, projectId: destination }, row.reduced)
+    const send = (event) =>
+      intake.route({ ...event, projectId: destination, recipient, ...(workflowId && destination === projectId && { workflowId }), taskId: openTask(destination, repo, item.number) })
     let result
-    const event = row.event ?? eventOf(repo, item, trigger, false)
-    if (!row.event) store.prepare(item.key, event, false)
     try {
       result = await send(event)
     } catch (error) {
       if (error?.code !== 'intake_secret' || row.reduced) throw error
-      live()
-      const less = eventOf(repo, item, trigger, true)
-      store.prepare(item.key, less, true)
-      result = await send(less)
+      live(repo)
+      event = eventOf(repo, item, trigger, true)
+      store.prepare(item.key, { ...event, projectId: destination }, true)
+      result = await send(event)
     }
-    store.saveTask(projectId, repo.id, item.number, result.taskId)
-    if (result.action !== 'duplicate') delivered++
+    store.saveTask(destination, repo.id, item.number, result.taskId)
+    if (result.action !== 'duplicate') delivered.set(repo.rule.id, (delivered.get(repo.rule.id) ?? 0) + 1)
+  }
+  /** The person's own words outdate the drafts for that place, also of a task the pull request got under another rule. */
+  async function invalidate(repo, item) {
+    const url = `https://github.com/${repo.name}/pull/${item.number}`
+    for (const projectId of new Set([repo.rule.projectId, ...store.projects(repo.id, item.number)]))
+      try {
+        await intake.invalidate({ projectId, key: item.key, scope: item.thread ? url + '#discussion_r' + item.thread : url, at: item.at, recipient })
+      } catch (error) {
+        // Without access to the project no draft of it can go out either.
+        if (projectId === repo.rule.projectId || error?.code !== 'intake_not_authorized') throw error
+      }
   }
 
   /** Hands over what waits for this repository. An item that fails waits for its own next try; the rest go on. */
   async function flush(repo, again) {
     for (const row of store.queue(repo.id, now(), again)) {
-      live()
+      live(repo)
       const { item } = row
       if (!again && now() - unread(repo)[item.number]?.since < hold) continue
       try {
-        if (item.own) {
-          const url = `https://github.com/${repo.name}/pull/${item.number}`
-          await intake.invalidate({ projectId, key: item.key, scope: item.thread ? url + '#discussion_r' + item.thread : url, at: item.at, recipient })
-        } else if (item.at >= store.answered(place(repo, item))) {
+        if (item.own) await invalidate(repo, item)
+        else if (item.at >= store.answered(place(repo, item))) {
           // Whether it is new enough was settled when it was read.
-          const wanted = item.triggers.filter((name) => config.triggers[name])
+          const wanted = item.triggers.filter((name) => repo.rule.triggers[name])
           let trigger = item.unsure ? wanted.find((name) => name !== 'own') : wanted[0]
-          if (!trigger && wanted.length && (await pull(repo, item.number)).author === config.account) trigger = 'own'
+          if (!trigger && wanted.length && (await pull(repo, item.number)).author === account) trigger = 'own'
           if (!trigger) {
             store.dequeue(item.key)
             continue
@@ -326,11 +392,11 @@ async function round({ client, store, config, intake, app, again = false, now = 
           await deliver(repo, row, trigger)
         }
       } catch (error) {
-        live()
+        live(repo)
         if (ends.includes(error?.code) || error?.code === 'moved') throw error
         if (Object.hasOwn(halts, error?.code ?? '')) throw new GitHubError(halts[error.code])
         // The task this item already has is closed for good, as when the person canceled it: nothing is left to hand over.
-        const over = error?.code === 'intake_task_unavailable' && intake.tracked({ projectId, key: item.key, target: row.event?.target ?? '' })
+        const over = error?.code === 'intake_task_unavailable' && tracked(row.destination, item.key, row.event?.target ?? '')
         if (!over) {
           store.postpone(row, now(), final.includes(error?.code))
           continue
@@ -358,7 +424,7 @@ async function round({ client, store, config, intake, app, again = false, now = 
     }
     const step = async (data, etag) => {
       await collect(repo, await shape(repo, data))
-      live()
+      live(repo)
       const at = Math.max(saved.at ?? 0, start, ...data.map((c) => time(c.updated_at)))
       store.mark(repo.id, listing, { at, ...(etag && { etag }) })
       return at
@@ -427,13 +493,13 @@ async function round({ client, store, config, intake, app, again = false, now = 
    * review need not move its comments in their listing, so a new review's comments are read with it.
    */
   async function reviews(repo, pr) {
-    const from = Math.max(repo.since, started(['own', 'mention']))
+    const from = Math.max(repo.since, started(repo, ['own', 'mention']))
     for (const r of await submitted(repo, pr.number)) {
       const at = time(r.submitted_at), seen = `seen:review:${r.id}`
       if (at < from) continue
       if (!store.handled(seen)) {
         for await (const rows of client.pages(`/repos/${repo.name}/pulls/${pr.number}/reviews/${r.id}/comments?per_page=100`)) await collect(repo, await reviewComments(repo, rows))
-        live()
+        live(repo)
         if (now() - at > overlap) store.handle(seen)
       }
       // One without words only wraps its comments.
@@ -445,7 +511,7 @@ async function round({ client, store, config, intake, app, again = false, now = 
   /** The latest request for the person's own review. Asking again after a review is a new event with its own id. */
   async function request(repo, pr) {
     const path = `/repos/${repo.name}/issues/${pr.number}/events?per_page=100`
-    const mine = (e) => e.event === 'review_requested' && e.requested_reviewer?.id === config.account
+    const mine = (e) => e.event === 'review_requested' && e.requested_reviewer?.id === account
     const first = await client.call(path)
     let found = first.data.findLast(mine)
     for (let page = Number(/[?&]page=(\d+)/.exec(first.last || '')?.[1] ?? 1); page > 1; page--) {
@@ -461,7 +527,7 @@ async function round({ client, store, config, intake, app, again = false, now = 
   }
 
   async function pulls(repo) {
-    const saved = repo.marks.pulls ?? {}
+    const saved = repo.marks.pulls ?? {}, on = repo.rule.triggers
     const start = startOf(repo, saved.at, triggers)
     const from = start - overlap
     const changed = []
@@ -481,14 +547,14 @@ async function round({ client, store, config, intake, app, again = false, now = 
       changed.push(...fresh)
       next = fresh.length === page.data.length ? page.next : null
     }
-    live()
+    live(repo)
     for (const p of changed) store.savePull(repo.id, p)
     const settled = (p) => now() - time(p.updated_at) > overlap
     async function one(p) {
-      const wanted = config.triggers.mention || (config.triggers.own && p.user?.id === config.account)
+      const wanted = on.mention || (on.own && p.user?.id === account)
       if (wanted) await reviews(repo, p)
-      if (config.triggers.review && p.state === 'open' && p.requested_reviewers?.some((r) => r?.id === config.account)) await collect(repo, await request(repo, p))
-      live()
+      if (on.review && p.state === 'open' && p.requested_reviewers?.some((r) => r?.id === account)) await collect(repo, await request(repo, p))
+      live(repo)
       if (unread(repo)[p.number]) delete unread(repo)[p.number].error
       const listed = wanted ? (await submitted(repo, p.number)).map((r) => r.id) : null
       if (listed && unread(repo)[p.number]?.reviews.some((id) => !listed.includes(id))) readAgain(repo, p.number)
@@ -504,12 +570,12 @@ async function round({ client, store, config, intake, app, again = false, now = 
           await work()
         } catch (error) {
           if (ends.includes(error.code) || error.code === 'moved') throw error
-          live()
+          live(repo)
           Object.assign((unread(repo)[number] ??= { since: now(), reviews: [] }), { error: error.code === 'forbidden' ? 'forbidden' : 'failed', updated })
           readAgain(repo, number)
         }
       }
-      const left = Object.entries(unread(repo)).filter(([number, { since, last }]) => !noted.has(repo.id + ':' + number) && (again || now() - last >= (last - since) / 10))
+      const left = Object.entries(unread(repo)).filter(([number, { since, last }]) => !noted.has(repo.id + ':' + number) && (again.has(repo.rule.id) || now() - last >= (last - since) / 10))
         .sort(([, a], [, b]) => a.last - b.last).slice(0, retries).map(([number]) => Number(number))
       for (const p of changed.reverse()) {
         const tried = unread(repo)[p.number]?.updated ?? store.pull(repo.id, p.number).updated
@@ -524,7 +590,7 @@ async function round({ client, store, config, intake, app, again = false, now = 
             // The list was just read from the right repository, so it is this pull request that is gone.
             if (error.code !== 'not_found' || !verified) throw error
           })
-          live()
+          live(repo)
           if (!found) return readDone(repo, number)
           same(repo, found.data)
           store.savePull(repo.id, found.data)
@@ -546,13 +612,13 @@ async function round({ client, store, config, intake, app, again = false, now = 
       try {
         return await work()
       } catch (error) {
-        live()
+        live(repo)
         if (ends.includes(error.code) || error.code === 'moved') throw error
         failure ??= error
       }
     }
     try {
-      const { own, mention } = config.triggers
+      const { own, mention } = repo.rule.triggers
       const finish = await attempt(() => pulls(repo))
       if (own || mention) {
         await attempt(() => comments(repo, 'comments', 'issues/comments', issueComments))
@@ -560,13 +626,13 @@ async function round({ client, store, config, intake, app, again = false, now = 
       }
       const left = await attempt(async () => finish?.())
       failure ??= left
-      live()
+      live(repo)
       await flush(repo)
-      live()
+      live(repo)
       if (failure) throw failure
       store.read(repo.id, now(), null)
     } catch (error) {
-      live()
+      live(repo)
       if (ends.includes(error.code)) {
         // What was read stays read; the next round starts with the repositories that waited longest.
         if (error.code === 'budget') store.read(repo.id, now(), repo.error)
@@ -577,19 +643,22 @@ async function round({ client, store, config, intake, app, again = false, now = 
     }
   }
 
-  // The host refused the workflow last time and does not tell a background round when it is back: ask with what waits.
-  // A person who asks for a sync also gets every item that was given up tried, whatever reading brings.
-  if (again || store.get('blocked')) {
-    for (const repo of covered())
-      await flush(repo, again).catch((error) => {
-        if (error.code !== 'moved') throw error
-      })
-    store.set('blocked', null)
+  // The host refused a rule's workflow last time and does not tell a background round when it is back: ask with what
+  // waits. A person who asks for a sync also gets every item that was given up tried, whatever reading brings.
+  for (const repo of covered()) {
+    const retry = again.has(repo.rule.id)
+    if (broken.has(repo.rule.id) || !(retry || store.get('blocked:' + repo.rule.id))) continue
+    await flush(repo, retry).catch((error) => {
+      if (error.code !== 'moved' && !stops(repo, error)) throw error
+    })
   }
+  const followed = rules().filter((rule) => rule.enabled && only.has(rule.id) && !broken.has(rule.id))
+  for (const rule of followed) if (store.get('blocked:' + rule.id)) store.set('blocked:' + rule.id, null)
+  if (!followed.length) return
   me = await client.user()
   live()
-  if (me.account !== config.account) throw new GitHubError('other_account')
-  if (me.login !== config.login) onLogin(me.login)
+  if (me.account !== account) throw new GitHubError('other_account')
+  if (me.login !== login) onLogin(me.login)
   if (!store.get('listed') || now() - store.get('listed') > 30 * 60_000) await list()
 
   const due = covered().sort((a, b) => a.read_at - b.read_at).slice(0, perRound).values()
@@ -598,23 +667,23 @@ async function round({ client, store, config, intake, app, again = false, now = 
     Array.from({ length: 2 }, async () => {
       for (const repo of due) {
         if (stopped) return
+        if (broken.has(repo.rule.id)) continue
         try {
+          live(repo)
           await visit(repo)
         } catch (error) {
-          stopped ??= error
+          if (!stops(repo, error)) stopped ??= error
         }
       }
     }),
   )
-  if (stopped?.code === 'workflow_gone') store.set('blocked', true)
-  if (stopped && stopped.code !== 'budget') throw Object.assign(stopped, { delivered })
+  if (stopped && stopped.code !== 'budget') throw stopped
   // A renamed repository answers at its new name next round; one out of reach leaves the list.
   if (moved.size) {
     await list()
     for (const r of covered()) if (moved.get(r.id) === r.name) store.read(r.id, now(), 'not_found')
   }
   live()
-  return { delivered, more: stopped?.code === 'budget' }
 }
 
-module.exports = { createStore, covers, round, triggers }
+module.exports = { prepareStore, createStore, ruleOf, ownerName, round, triggers }

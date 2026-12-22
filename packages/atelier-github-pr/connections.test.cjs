@@ -1,7 +1,7 @@
 'use strict'
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const { install, createGitHub, people } = require('./fixture.cjs')
+const { install, createGitHub, people, owner, repository } = require('./fixture.cjs')
 const manifest = require('./package.json')
 const { mei, kai } = people
 
@@ -37,8 +37,8 @@ test('either way gives the same connection, and one replaces the other on the sa
   const { g, repo, h } = world(t)
   const id = await h.connect('vault-mei')
   let [c] = await h.list()
-  assert.deepEqual([c.login, c.kind, c.enabled, c.installUrl, c.credential.name, c.available], ['mei', 'token', false, null, 'VAULT-MEI', [{ id: 1, name: 'harbor/ship', private: true }]])
-  await h.configure(id, { enabled: true })
+  assert.deepEqual([c.login, c.kind, c.rules, c.installUrl, c.credential.name, c.available, c.owners], ['mei', 'token', [], null, 'VAULT-MEI', [{ id: 1, name: 'harbor/ship', private: true, owner: 501 }], [{ id: 501, name: 'harbor' }]])
+  const rule = await h.configure(id, { enabled: true })
   g.now += 60_000
   const comment = g.comment(repo, 5, kai, 'one')
   // From the list page, without naming the connection.
@@ -46,7 +46,7 @@ test('either way gives the same connection, and one replaces the other on the sa
   await h.settle()
   ;[c] = await h.list()
   assert.equal((await h.list()).length, 1)
-  assert.deepEqual([c.kind, c.enabled, c.credential], ['oauth', true, null])
+  assert.deepEqual([c.kind, c.credential, c.rules.map((r) => [r.id, r.enabled])], ['oauth', null, [[rule, true]]])
   assert.match(c.installUrl, /^https:\/\/github\.com\/apps\//)
   assert.deepEqual(h.released, ['vault-mei'])
   await h.read()
@@ -163,15 +163,21 @@ test('a renamed login follows the account and its mentions', async (t) => {
   assert.deepEqual(h.keys(), ['github:1001:comment:' + c.id])
 })
 
-test('settings are checked, and project access goes with the last connection that uses it', async (t) => {
+test('settings are checked, and project access goes with the last rule that uses it', async (t) => {
   const { h } = world(t)
   const id = await h.connect(), second = await h.connect('vault-kai')
   await assert.rejects(h.configure(id, { enabled: true, projectId: 'gone' }), /選擇專案/)
   await assert.rejects(h.configure(id, { enabled: true, workflowId: 'gone' }), /工作流程/)
-  await assert.rejects(h.configure(id, { enabled: true, all: false }), /至少一個儲存庫/)
-  await assert.rejects(h.configure(id, { enabled: true, all: false, repositories: [99] }), /重新選擇儲存庫/)
+  for (const scope of [repository(99), owner(99), owner(null), { type: 'team', id: 1 }, { type: 'repository', id: '1' }, null, undefined])
+    await assert.rejects(h.add(id, scope), /選擇同步對象/)
+  await assert.rejects(h.add(id, repository(1), { projectId: undefined, enabled: false }), /選擇專案/)
+  await assert.rejects(h.add(id, repository(1), { bots: 'yes' }), /重新選擇開任務/)
+  await assert.rejects(h.commands.configure({ id, rule: 'gone', projectId: 'one' }), /重新整理/)
+  await assert.rejects(h.commands.configure({ id: 'gone', scope: owner(501), projectId: 'one' }), /重新整理/)
   await assert.rejects(h.configure(id, { enabled: true, triggers: { own: false, mention: false, review: false } }), /至少開啟一個/)
   await h.configure(id, { enabled: true })
+  await assert.rejects(h.add(id, owner(501)), /已經有規則/)
+  await assert.rejects(h.configure(id, { scope: repository(1) }), /不能更改/)
   await h.configure(second, { enabled: true })
   await h.configure(id, { projectId: 'two' })
   assert.deepEqual([...h.access].sort(), ['one', 'two'])

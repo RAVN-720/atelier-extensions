@@ -1,7 +1,7 @@
 'use strict'
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const { install, createGitHub, people } = require('./fixture.cjs')
+const { install, createGitHub, people, repository } = require('./fixture.cjs')
 const { mei, kai, bot } = people
 
 const url = 'https://github.com/harbor/ship/pull/'
@@ -214,7 +214,7 @@ test('a round that fails midway, a lost answer or a restart loses and repeats no
   const expected = [...said.map((c) => 'github:1001:comment:' + c.id), 'github:1001:review_comment:' + inline.id]
   assert.deepEqual(h.keys().sort(), expected.sort())
   assert.equal(h.tasks.length, 1)
-  assert.deepEqual((await h.list())[0].unreadable, [])
+  assert.deepEqual((await h.rule()).unreadable, [])
 })
 
 test('a title the host refuses is left out', async (t) => {
@@ -253,28 +253,27 @@ test('quota: Retry-After and an empty quota stop reading until then, across a re
   assert.equal(row.id, id)
 })
 
-test('a chosen repository starts at its own moment; one no longer chosen is not read', async (t) => {
-  const { g, repo, h } = world(t)
+test('a repository with a rule starts at its own moment; one without a rule any more is not read', async (t) => {
+  const { g, h } = world(t)
   const other = g.repo(2, 'harbor/crane')
   g.pull(other, 1, mei)
-  const id = await h.enabled({ all: false, repositories: [1] })
-  g.comment(other, 1, kai, 'before it was chosen')
+  const id = await h.enabled({ scope: repository(1) })
+  g.comment(other, 1, kai, 'before it had one')
   await h.read()
   assert.ok(!g.calls.some((c) => c.includes('crane')))
-  await h.configure(id, { repositories: [1, 2] })
+  const rule = await h.add(id, repository(2))
   g.now += 60_000
   const c = g.comment(other, 1, kai, 'after')
   await h.read()
   assert.deepEqual(h.keys(), ['github:1001:comment:' + c.id])
-  await h.configure(id, { repositories: [1] })
-  g.comment(other, 1, kai, 'unchosen')
+  await h.remove(id, rule)
+  g.comment(other, 1, kai, 'no rule')
   g.calls.length = 0
   await h.read()
   assert.ok(!g.calls.some((c) => c.includes('crane')))
-  assert.ok(repo)
 })
 
-test('with all repositories, a new one starts when it is first seen', async (t) => {
+test('under an owner’s rule a new repository starts when it is first seen', async (t) => {
   const { g, h } = world(t)
   await h.enabled()
   const later = g.repo(2, 'harbor/new')
@@ -300,7 +299,7 @@ test('a renamed repository goes on at its new name without losing its place or i
   assert.equal(h.routed.at(-1).key, 'github:1001:comment:' + c.id)
   assert.equal(h.routed.at(-1).resource, 'https://github.com/harbor/vessel/pull/5')
   assert.equal(h.tasks.length, 1)
-  assert.deepEqual((await h.list())[0].unreadable, [])
+  assert.deepEqual((await h.rule()).unreadable, [])
 })
 
 test('a repository that loses access is named, does not stop the others and continues when it returns', async (t) => {
@@ -312,14 +311,14 @@ test('a repository that loses access is named, does not stop the others and cont
   repo.hidden = true
   const c = g.comment(other, 1, kai, 'still here')
   await h.read()
-  assert.deepEqual((await h.list())[0].unreadable, [{ id: 1, name: 'harbor/ship', retry: false }])
+  assert.deepEqual((await h.rule()).unreadable, [{ id: 1, name: 'harbor/ship', retry: false }])
   assert.deepEqual(h.keys(), ['github:1001:comment:' + c.id])
   const missed = g.comment(repo, 5, kai, 'meanwhile')
   repo.hidden = false
   await h.read(31 * 60_000)
   await h.read()
   assert.ok(h.keys().includes('github:1001:comment:' + missed.id))
-  assert.deepEqual((await h.list())[0].unreadable, [])
+  assert.deepEqual((await h.rule()).unreadable, [])
 })
 
 test('pausing, changing or removing a connection ends its running round before the next delivery', async (t) => {
