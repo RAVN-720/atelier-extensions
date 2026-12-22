@@ -96,6 +96,7 @@ function activateWorkspace(context, providers) {
   view('voiceProjects', voice.projects)
   view('voice', voice.get)
   view('voiceSave', voice.save)
+  view('voiceManage', voice.manage)
   view('voiceLearn', voice.learn)
   register('agent.voice-input', input => voice.input(ws.currentTask(),input))
   register('agent.voice-result', input => voice.result(ws.currentTask(),input))
@@ -173,8 +174,8 @@ function activateWorkspace(context, providers) {
     const origin = ws.currentTask()
     // A designated intake wake can call only this command. Voice lookup must never enqueue a proposal.
     if (input && Object.hasOwn(input,'voiceOnly')) {
-      if (input.voiceOnly !== true || Object.keys(input).length !== 1) throw new Error('請單獨讀取語氣設定。')
-      return voice.instructions(origin)
+      if (input.voiceOnly !== true || Object.keys(input).some(key => !['voiceOnly','guideId'].includes(key))) throw new Error('請單獨讀取語氣設定。')
+      return voice.instructions(origin,input.guideId)
     }
     // An unreadable vault item only costs the automatic approval, never the draft.
     const connectionId = isDM(input,origin.intakeProposal) ? await slack.bind(origin.projectId,origin.intakeProposal).catch(() => null) : null
