@@ -46,6 +46,7 @@ The page lists conversation threads, not drafts. Drafts that answer the same Sla
 - The activity bar, the Pixel shortcut and the Pixel menu show the number of conversations under 需要我處理 (`atelier-outbox.count`).
 - Tabs 需要我處理, 正在處理中, 已排程 and 已完成; 傳送中, 需處理, 已失效 and 已略過 appear while they hold threads.
 - 顯示 groups by 專案, 任務, 來源 or nothing and sorts by 最新活動, 送出時間 or 等最久. The choice is kept per device.
+- Click the text of any pending message to edit it before approval or scheduling. Asana comments and descriptions show the text without HTML tags. Changing a link label converts it to plain text to avoid sending a misleading link. The editor escapes typed markup and keeps the original HTML unchanged when the text is unchanged. Task draft edits stay in this view until approval and apply only to the reviewed revision.
 - Each draft carries its task as a pill that opens the task.
 - The split send button approves at the agent's proposed time, or at once when there is none. Its arrow offers 立即送出, the proposal, presets and a custom time, all in the reader's own time zone. A proposed time that has passed is shown as passed, and the button then sends at once.
 - Slack mentions and channels read as `@name` and `#channel` (Atelier 1.26 or later, with a Slack credential in the project). Typing `@name` of someone the draft already names makes a mention. The sent text keeps Slack's `<@ID>`; an id without a known name stays an id.
