@@ -166,8 +166,9 @@ test('version 1.5.0 data keeps its routes and history, sends nothing twice and g
     f.delivered().slice(events.length).map(([kind, project]) => [kind, project]).sort(),
     [['event', 'first'], ['event', 'second'], ['event', 'third']],
   )
-  // The reply joined the task that has its thread.
-  assert.equal(f.tasks.length, tasks.length + 2)
+  // The reply joined the task that has its thread, and the private message the task of its conversation.
+  assert.equal(f.tasks.length, tasks.length + 1)
+  assert.equal(f.routed.find((x) => x.target.includes('D400004')).taskId, 'task-3')
   assert.deepEqual((await read()).map((c) => c.sync.error), [null, null])
   assert.deepEqual(['cases', 'slack_notifications', 'secondary_slack_notifications'].map(count), [2, 3, 3])
 

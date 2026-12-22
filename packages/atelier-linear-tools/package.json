@@ -2,7 +2,7 @@
   "name": "atelier-linear-tools",
   "displayName": "Linear 建單",
   "category": "integration",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "private": true,
   "description": "Atelier 任務建立或連結 Linear 工單，並提供工單匯入與進度回寫指令。",
   "main": "./index.cjs",

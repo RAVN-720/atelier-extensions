@@ -372,7 +372,7 @@ test('version 1 without an account leaves no connection', (t) => {
   assert.equal(db.prepare('SELECT count(*) n FROM connections').get().n, 0)
 })
 
-test('the view waits for the host, keeps edits during a refresh and picks items through Atelier', async (t) => {
+test('the view waits for the host, opens a connection from the list, keeps edits during a refresh and picks items through Atelier', async (t) => {
   const { JSDOM } = require('jsdom')
   const fs = require('node:fs')
   const dom = new JSDOM('<div id="root"></div>', { runScripts: 'outside-only', pretendToBeVisual: true })
@@ -399,6 +399,10 @@ test('the view waits for the host, keeps edits during a refresh and picks items 
   for (let i = 0; i < 100 && !activateView; i++) await settle()
   assert.deepEqual(calls, [])
   activateView({ active: true })
+  for (let i = 0; i < 100 && !find('[data-part=connection-row]'); i++) await settle()
+  assert.equal(find('[data-part=connection-row]').textContent, config.email + 'Sample同步中')
+  assert.equal(find('select'), null)
+  find('[data-part=connection-row]').click()
   for (let i = 0; i < 100 && !find('select'); i++) await settle()
   assert.match(w.document.body.textContent, /先前輸入的授權/)
   const box = find('[name=owned]')

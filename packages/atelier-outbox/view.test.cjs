@@ -378,6 +378,58 @@ test('正在處理中 shows who wrote, what the agent is doing, and opens the ta
   assert.deepEqual(opened,[['openTask','t1']])
 })
 
+test('略過 under 正在處理中: one row, several rows, and 復原 reopens them',async t=>{
+  const url=n=>'https://sample-team.slack.com/archives/C0SAMPLE'+n+'/p176620030000010'+n
+  const message=(n,tasks)=>({id:'m'+n,projectId:'p',project:'Shop',workspace:'sample-team.slack.com',author:'U000000000'+n,text:'haha '+n,postedAt:1766200300000+n,url:url(n),tasks})
+  const open=new Set(['t1','t2','t3','t4'])
+  const all3=[message(1,[{id:'t1',title:'Chat one',state:'idle',step:null,detail:null}]),
+    message(2,[{id:'t2',title:'Chat two',state:'queued',step:null,detail:null}]),
+    message(3,[{id:'t3',title:'Chat three',state:'working',step:'Dev',detail:null},{id:'t4',title:'Chat four',state:'idle',step:null,detail:null}])]
+  const calls=[]
+  const ui=mount(t,{
+    async call(path,input){
+      if(path==='atelier-outbox.list')return {items:[],core:[],timeZone:'UTC',canSkip:true,names:{},messages:structuredClone(all3.filter(m=>m.tasks.some(x=>open.has(x.id))))}
+      calls.push([path,JSON.parse(JSON.stringify(input))])
+      if(path==='atelier-outbox.taskSkip'){
+        input.taskIds.forEach(id=>open.delete(id))
+        // A workflow task's cancellation stands.
+        return {skipped:input.taskIds.map(id=>({id,undo:id!=='t3'})),failed:[]}
+      }
+      if(path==='atelier-outbox.taskRestore'){input.taskIds.forEach(id=>open.add(id));return {restored:input.taskIds}}
+      assert.fail('Unexpected procedure '+path)
+    }
+  })
+  const {$,all,button}=ui
+  await waitFor(()=>$('.inbox-tabs'))
+  all('[role=tab]').find(b=>b.textContent.startsWith('正在處理中')).click()
+  await waitFor(()=>all('.thread-row').length===3)
+  // One row, from its own control: it leaves the list, nothing is sent, and 復原 brings it back.
+  const row=all('.thread-row').find(r=>r.textContent.includes('haha 1'))
+  row.querySelector('.row-skip').click()
+  await waitFor(()=>all('.thread-row').length===2)
+  assert.deepEqual(calls,[['atelier-outbox.taskSkip',{taskIds:['t1']}]])
+  const toast=await waitFor(()=>$('.toast'))
+  assert.match(toast.textContent,/^已略過/)
+  ;(await waitFor(()=>{const b=button('復原');return b&&!b.disabled&&b})).click()
+  await waitFor(()=>all('.thread-row').length===3)
+  assert.deepEqual(calls.at(-1),['atelier-outbox.taskRestore',{taskIds:['t1']}])
+  await waitFor(()=>$('.toast')?.textContent==='已復原'||$('.toast')?.textContent.startsWith('已復原'))
+  // Several rows through the selection bar; every task of a conversation closes.
+  all('.thread-row').filter(r=>!r.textContent.includes('haha 1')).forEach(r=>r.querySelector('input[type=checkbox]').click())
+  ;(await waitFor(()=>{const b=$('.bar .actions .primary');return b&&!b.disabled&&b})).click()
+  await waitFor(()=>all('.thread-row').length===1)
+  const [path,input]=calls.at(-1)
+  assert.equal(path,'atelier-outbox.taskSkip')
+  assert.deepEqual([...input.taskIds].sort(),['t2','t3','t4'])
+  await waitFor(()=>$('.toast')?.textContent.startsWith('已略過 2 串'))
+  ;(await waitFor(()=>{const b=button('復原');return b&&!b.disabled&&b})).click()
+  await waitFor(()=>calls.at(-1)[0]==='atelier-outbox.taskRestore')
+  assert.deepEqual([...calls.at(-1)[1].taskIds].sort(),['t2','t4'])
+  // The detail pane has the same control.
+  await waitFor(()=>all('.thread-row').length===3)
+  assert.ok(all('.thread header button').some(b=>b.textContent==='略過'))
+})
+
 function voiceScreen(t,learning=null) {
   const profile={projectId:'leaf',revision:1,text:'Start here.',comments:[],applied:'',learning,
     guideId:'default',name:'預設語氣',when:'',appliedName:'',appliedWhen:'',guides:[{guideId:'default',name:'預設語氣',when:'',active:false}]}
@@ -502,4 +554,33 @@ test('a new voice keeps its own conditions, text and comments across delayed swi
   await waitFor(()=>$('.prompt-editor').textContent==='Report risks first.')
   assert.equal($('.voice-notes section p').textContent,'Clarify the date')
   assert.equal(voice.get(scope).text,'Default')
+})
+
+test('a calendar invite joins its DM reply in one thread and is approved as written',async t=>{
+  const dm='https://sample-team.slack.com/archives/D0SAMPLE1/p1766200000000100'
+  const items=[{projectId:'p',project:'P',id:'1',task:'Sample DM',taskId:'t',revision:1,service:'Slack',recipient:'Kai',target:dm,
+    title:'Meeting time',body:'Sounds good, sending an invite.',attachments:[],mode:'agent',state:'pending',createdAt:1000}]
+  const core=[{id:'c1',revision:'d:pending:0:0',taskId:'t',task:'Sample DM',projectId:'p',project:'P',action:'calendar.invite',
+    target:'https://calendar.google.com/calendar/r',body:'',proposedAt:null,sendAt:null,state:'pending',createdAt:1001,sentAt:null,url:null,reason:null,
+    reschedulable:false,conversation:dm,invite:{title:'Mei / Kai 1-1',start:'2027-01-13T14:00:00',end:'2027-01-13T15:00:00',timeZone:'Asia/Taipei',
+      when:'2027/1/13（三）14:00–15:00',attendees:['kai@example.org'],recurrence:['RRULE:FREQ=MONTHLY;BYDAY=2WE'],
+      repeat:['每月第 2 個週三（RRULE:FREQ=MONTHLY;BYDAY=2WE）'],location:null,meet:true,account:null,note:'Kai offered 2pm or 3pm'}}]
+  const decided=[]
+  const {$,all,button}=mount(t,{
+    async call(path,input){
+      if(path==='atelier-outbox.list')return {items:structuredClone(items),core:structuredClone(core),timeZone:'Asia/Taipei'}
+      if(path==='atelier-outbox.taskDecide'){decided.push(JSON.parse(JSON.stringify(input)));core.length=0;return null}
+      assert.fail('Unexpected procedure '+path)
+    }
+  })
+  await waitFor(()=>$('[data-part="invite"]'))
+  assert.equal(all('.thread-row').length,1)
+  assert.equal($('.thread-row .count').textContent,'2')
+  const invite=$('[data-part="invite"]').textContent
+  for(const part of ['Mei / Kai 1-1','2027/1/13（三）14:00–15:00','Asia/Taipei','每月第 2 個週三','kai@example.org','附會議連結'])assert.ok(invite.includes(part),part)
+  assert.match($('[data-part="invite-note"]').textContent,/Kai offered 2pm or 3pm/)
+  assert.ok(all('h3').some(h=>h.textContent==='✦ 日曆邀請'))
+  button('核准並寄出邀請').click()
+  await waitFor(()=>decided.length)
+  assert.deepEqual(decided,[{id:'c1',revision:'d:pending:0:0',action:'approve',sendAt:null}])
 })

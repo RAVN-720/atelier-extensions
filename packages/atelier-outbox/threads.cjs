@@ -131,7 +131,35 @@ const markup = body => typeof body === 'string' && /^\s*<body[\s>]/i.test(body)
 const plain = body => body.replace(/<br\s*\/?>|<\/(p|li|h\d)>/gi, '\n').replace(/<[^>]+>/g, '')
   .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&').trim()
 
+/** The conversation a link opens: the first source whose links it matches. */
+function locateLink(url = '') {
+  for (const source of sources) {
+    const where = locate(source, url)
+    if (!where.key.startsWith('other:')) return { source, ...where }
+  }
+  return { source: 'other', ...locate('other', url) }
+}
+
+/** A calendar invite reads as its event; it joins the thread of the message it answers. */
+function inviteText(invite) {
+  return [invite.title, invite.when + ' ' + invite.timeZone, ...invite.repeat, '邀請 ' + invite.attendees.join('、'),
+    ...(invite.location ? ['地點 ' + invite.location] : []), ...(invite.meet ? ['Google Meet'] : [])].join('\n')
+}
+function fromInvite(item) {
+  const where = locateLink(item.conversation || '')
+  return {
+    key: 'c:' + item.id, origin: 'core', id: item.id, ref: { id: item.id, revision: item.revision }, item, invite: item.invite,
+    source: where.source, service: names[where.source] || 'Google 日曆', project: item.project, projectId: item.projectId, task: item.task, taskId: item.taskId,
+    title: '日曆邀請', place: where.place, recipient: '', context: item.invite.note || '', target: item.conversation || item.target,
+    thread: item.conversation ? where.key : 'calendar:' + item.id, body: inviteText(item.invite), editable: false,
+    state: item.state, proposedAt: null, sendAt: item.sendAt ?? null, createdAt: item.createdAt,
+    sentAt: item.state === 'sent' ? item.sentAt ?? item.createdAt : null, receipt: item.url || '', reason: item.reason || '',
+    actions: undefined, attachments: [], reschedulable: false
+  }
+}
+
 function fromCore(item) {
+  if (item.action === 'calendar.invite' && item.invite) return fromInvite(item)
   const source = sourceOf(item.action)
   const html = markup(item.body)
   const where = locate(source, item.target)
@@ -186,7 +214,8 @@ function groupThreads(drafts, messages = []) {
     t.drafts.sort((a, b) => a.createdAt - b.createdAt)
     // This package's drafts carry a written title; core drafts only name their action.
     const open = [...t.drafts].reverse().filter(d => d.state === 'pending')
-    const lead = open.find(d => d.origin === 'outbox') || open[0] || [...t.drafts].reverse().find(d => d.origin === 'outbox') || t.drafts[t.drafts.length - 1]
+    const lead = open.find(d => d.origin === 'outbox') || open.find(d => !d.invite) || open[0] ||
+      [...t.drafts].reverse().find(d => d.origin === 'outbox') || t.drafts[t.drafts.length - 1]
     return { ...t, source: lead.source, service: lead.service, project: lead.project, projectId: lead.projectId, task: lead.task, taskId: lead.taskId,
       title: lead.title, place: lead.place, target: lead.target, state: threadState(t), latest: latest(t), nextSend: nextSend(t),
       pending: t.drafts.filter(d => d.state === 'pending').length }
@@ -211,4 +240,4 @@ function groupRows(rows, grouping) {
   return [...groups].sort(([a], [b]) => position(a) - position(b) || a.localeCompare(b, 'zh-Hant'))
 }
 
-module.exports = { slackRef, messageRef, slackText, sources, names, sourceOf, locate, fromOutbox, fromCore, groupThreads, threadState, orders, groupRows, states }
+module.exports = { slackRef, messageRef, slackText, sources, names, sourceOf, locate, locateLink, fromOutbox, fromCore, groupThreads, threadState, orders, groupRows, states }

@@ -133,6 +133,31 @@ test('messages tasks are handling come from the host with their names and never 
   await assert.rejects(commands['atelier-outbox.count']())
 })
 
+test('略過 reaches the host only from the view, and an older host asks for an update',async t=>{
+  const commands={},clean=[],asked=[]
+  let person=false
+  const ctx=member=>({
+    id:'atelier-outbox',features:{register(){}},timeZone:()=> 'UTC',onDispose:f=>clean.push(f),
+    commands:{ValidationError:Error,register:(k,f)=>commands[k]=f},
+    workspace:{openStore:()=>new (require('node:sqlite').DatabaseSync)(':memory:'),fromOwnView:()=>person,currentTask:()=>({}),verify(){},resume:async()=>{},...member}
+  })
+  t.after(()=>clean.reverse().forEach(f=>f()))
+  require('./index.cjs').activate(ctx({taskOutbox:{list:()=>[],messages:()=>({items:[],pending:false}),
+    skip:async input=>{asked.push(['skip',input]);return {skipped:[{id:'t1',undo:true}],failed:[]}},
+    restore:input=>{asked.push(['restore',input]);return {restored:['t1']}}}}))
+  const call=(k,v)=>commands['atelier-outbox.'+k](v)
+  await assert.rejects(call('taskSkip',{taskIds:['t1']}))
+  person=true
+  assert.equal((await call('list')).canSkip,true)
+  assert.deepEqual(await call('taskSkip',{taskIds:['t1'],extra:1}),{skipped:[{id:'t1',undo:true}],failed:[]})
+  assert.deepEqual(await call('taskRestore',{taskIds:['t1']}),{restored:['t1']})
+  assert.deepEqual(asked,[['skip',{taskIds:['t1']}],['restore',{taskIds:['t1']}]])
+
+  require('./index.cjs').activate(ctx({taskOutbox:{list:()=>[],messages:()=>({items:[],pending:false})}}))
+  assert.equal((await call('list')).canSkip,false)
+  await assert.rejects(call('taskSkip',{taskIds:['t1']}),/請更新 Atelier/)
+})
+
 test('the page asks the host for the Slack names its drafts show',async t=>{
   const commands={},clean=[],asked=[]
   const draft={id:'c1',revision:'r1',taskId:'task',task:'Sample',projectId:'project',project:'Example',action:'slack.post',
@@ -206,4 +231,34 @@ test('connections cover every offered project, saved tokens included, and schedu
   assert.deepEqual(await list(),[['south','GitHub',null],['north','GitHub','ONE']])
   person=false
   await assert.rejects(call('connect',{projectId:'south',service:'GitHub',credential:'one'}),/訊息匣/)
+})
+
+test('a calendar invite from a Slack DM wake goes to Atelier’s task outbox, bound to that DM',async t=>{
+  const commands={},clean=[],drafts=[]
+  const proof={packageId:'atelier-slack-triage',key:'slack:T0SAMPLE:D0SAMPLE1:1766200000.000100',
+    target:'https://sample-team.slack.com/archives/D0SAMPLE1/p1766200000000100'}
+  let fresh=true,host=true
+  const origin={task:'Sample',taskId:'task',project:'Example',projectId:'project',conversationId:'chat',intakeProposal:proof}
+  const ctx={
+    id:'atelier-outbox',features:{register(){}},timeZone:()=> 'UTC',onDispose:f=>clean.push(f),
+    commands:{ValidationError:Error,register:(k,f)=>commands[k]=f},
+    workspace:{openStore:()=>new (require('node:sqlite').DatabaseSync)(':memory:'),fromOwnView:()=>false,currentTask:()=>origin,
+      intake:{current:q=>fresh&&q.key===proof.key},verify(){},resume(){},
+      get taskOutbox(){return host?{draft:input=>{drafts.push(input);return {id:'c1',state:'pending'}}}:{}}}
+  }
+  t.after(()=>clean.reverse().forEach(f=>f()))
+  require('./index.cjs').activate(ctx)
+  const propose=input=>commands['atelier-outbox.agent.propose'](input)
+  const invite={action:'calendar.invite',service:'Google Calendar',key:proof.key,target:proof.target,title:'Mei / Kai 1-1',
+    start:'2027-01-13T14:00',end:'2027-01-13T15:00',timeZone:'Asia/Taipei',attendees:['kai@example.org'],recurrence:'RRULE:FREQ=MONTHLY;BYDAY=2WE',meet:true}
+  assert.deepEqual(await propose(invite),{id:'c1',state:'pending'})
+  const {action,service,key,target,...fields}=invite
+  assert.deepEqual(drafts,[{action:'calendar.invite',...fields,conversation:proof.target}])
+  await assert.rejects(propose({...invite,target:proof.target.replace('100','200')}),/原來源/)
+  await assert.rejects(propose({...invite,sendAt:'2027-01-01T00:00:00Z'}),/日曆邀請的欄位/)
+  fresh=false
+  await assert.rejects(propose(invite),/來源已更新/)
+  fresh=true;host=false
+  await assert.rejects(propose(invite),/請更新 Atelier/)
+  assert.equal(drafts.length,1)
 })

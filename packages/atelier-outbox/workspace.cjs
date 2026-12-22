@@ -5,6 +5,7 @@ const { createQueue } = require('./queue.cjs')
 const { createSlackDM, isDM } = require('./slack-dm.cjs')
 const { createDirect } = require('./direct.cjs')
 const { fromOutbox, fromCore, groupThreads, messageRef, slackRef } = require('./threads.cjs')
+const { isInvite, proposeInvite } = require('./invites.cjs')
 
 // This message carries only an opaque receipt, never the target, text, attachment bytes or credentials.
 function handoff({id, token, automatic, actions}) {
@@ -88,13 +89,23 @@ function activateWorkspace(context, providers) {
     // Slack names come from the host (API 1.26); without them the page shows the ids.
     const working = core?.messages ? core.messages() : {items:[],pending:false}
     const people = core?.names ? core.names([...[...queued.items.map(fromOutbox),...drafts.map(fromCore)].map(slackRef),...working.items.map(messageRef)].filter(ref => ref?.ids.length)) : {names:{},pending:false}
-    return {...queued,core:drafts,messages:working.items,names:people.names,namesPending:people.pending || working.pending,timeZone:context.timeZone()}
+    return {...queued,core:drafts,messages:working.items,names:people.names,namesPending:people.pending || working.pending,timeZone:context.timeZone(),
+      canSkip:typeof core?.skip === 'function' && typeof core?.restore === 'function'}
   })
   // The page's badge (API 1.27): the number 需要我處理 shows, in conversations.
   view('count', () => groupThreads([...queue.list().items.map(fromOutbox),...(core ? core.list() : []).map(fromCore)]).filter(t => t.state === 'pending').length)
   view('taskDecide', input => {
     if (!core) throw new Error('請更新 Atelier 後再處理任務草稿。')
     return core.decide(input)
+  })
+  // 略過 under 正在處理中 (API 1.31): the host stops the task's run and closes it as canceled; nothing is sent.
+  view('taskSkip', input => {
+    if (!core?.skip) throw new Error('請更新 Atelier 後再略過訊息。')
+    return core.skip({taskIds:input?.taskIds})
+  })
+  view('taskRestore', input => {
+    if (!core?.restore) throw new Error('請更新 Atelier 後再略過訊息。')
+    return core.restore({taskIds:input?.taskIds})
   })
   const voice = createVoice({db,ws,ValidationError:context.commands.ValidationError,closed:() => closed})
   view('voiceProjects', voice.projects)
@@ -186,6 +197,8 @@ function activateWorkspace(context, providers) {
       if (input.voiceOnly !== true || Object.keys(input).some(key => !['voiceOnly','guideId'].includes(key))) throw new Error('請單獨讀取語氣設定。')
       return voice.instructions(origin,input.guideId)
     }
+    // A calendar invite waits in Atelier's task outbox, next to this conversation's reply in 訊息匣.
+    if (isInvite(input)) return proposeInvite(ws,origin,input)
     // An unreadable vault item only costs the automatic approval, never the draft.
     const connectionId = isDM(input,origin.intakeProposal) ? await slack.bind(origin.projectId,origin.intakeProposal).catch(() => null) : null
     if (closed) throw new Error()

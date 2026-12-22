@@ -17,6 +17,7 @@ const tables = [
   'events',
   'slack_subscriptions',
   'slack_notifications',
+  'slack_messages',
   'slack_read_cursors',
   'slack_read_limits',
   'slack_envelopes',
@@ -339,7 +340,8 @@ function createSlot({ ws, db: store, id, release, revoke, others }) {
     groups,
     transport,
     dmError = null,
-    configuring = false
+    configuring = false,
+    notifiers = { main: [], dm: [] } // Each holds the batches of its route until they are due.
   const alive = () => !closed && !blocked()
   const has = (field) => !!(items[field] || (field === 'dm' ? savedDm.userToken : saved[savedAs[field]]))
   /** Direct messages use the ordinary token unless they have their own. */
@@ -370,19 +372,35 @@ function createSlot({ ws, db: store, id, release, revoke, others }) {
       legacy: (project, root, open) => history.task(project, root, open),
     })
   }
+  // A stopped notifier may still be handing a batch over; closing waits for it.
+  const draining = new Set()
+  const retire = (kind) => {
+    for (const n of notifiers[kind]) {
+      n.stop()
+      if (n.busy()) draining.add(n)
+    }
+    notifiers[kind] = []
+  }
+  function handing() {
+    for (const n of draining) if (!n.busy()) draining.delete(n)
+    return [...notifiers.main, ...notifiers.dm, ...draining].some((n) => n.busy())
+  }
   function startDM() {
     dm?.stop()
     dm = null
+    retire('dm')
     const route = routes().find((r) => r.channel === 'dm' && r.enabled)
     if (!closed && route) {
       if (!dmConnection.teamId || route.dmOwner !== dmOwner(dmConnection)) {
         dmError = '請重新連接原私訊工作區和帳號。'
         return
       }
+      const notifications = notifier(dmConnection, 'dm')
+      notifiers.dm = [notifications]
       dm = createDirectMessages({
         ...dmConnection,
         userToken: () => tokens.dm,
-        notifications: notifier(dmConnection, 'dm'),
+        notifications,
         verify: verify('dm'),
         db,
         since: route.autoSince,
@@ -399,11 +417,13 @@ function createSlot({ ws, db: store, id, release, revoke, others }) {
     mentions = null
     transport?.stop()
     transport = null
+    retire('main')
     if (!connection.teamId || closed) return
     const tagged = routes().find((r) => r.channel === '*' && r.enabled)
     const enabled = routes().filter((r) => r.enabled && !direct(r.channel))
     const notify = tagged && notifier(connection, '*')
     const channels = new Map(enabled.map((r) => [r.channel, notifier(connection, r.channel, true)]))
+    notifiers.main = [notify, ...channels.values()].filter(Boolean)
     const reader = { ...connection, db, userToken: () => tokens.user, verify: verify('user') }
     if (tagged) {
       // Discover recent thread roots without submitting historical messages.
@@ -495,6 +515,8 @@ function createSlot({ ws, db: store, id, release, revoke, others }) {
     }
   }
   function stopReaders() {
+    retire('main')
+    retire('dm')
     dm?.stop()
     participation?.stop()
     participation = null
@@ -728,6 +750,8 @@ function createSlot({ ws, db: store, id, release, revoke, others }) {
           : false
     }
     if (participation?.status().error) sync.error ||= participation.status().error
+    if ([...notifiers.main, ...notifiers.dm].some((n) => n.failed()))
+      sync.error ||= '無法把 Slack 訊息交給 Atelier，稍後自動重試。'
     const grouped = groups?.status().error
     if (grouped)
       sync.error ||= grouped === 'missing_scope' ? '請替 Slack 使用者權杖增加 usergroups:read 並重新授權。' : grouped
@@ -735,9 +759,11 @@ function createSlot({ ws, db: store, id, release, revoke, others }) {
       const info = dm.status()
       if (info.error === 'missing_scope') info.error = '私訊需要 search:read 和 im:history，請重新授權。'
       else if (info.error) info.error = '私訊同步失敗（' + info.error + '）'
-      else if (info.history?.some(Boolean))
+      else if (info.history?.includes('missing_scope'))
         info.error =
-          '私訊搜尋已啟用，歷史同步未完整連線。請檢查 im:read、im:history、mpim:read 和 mpim:history。'
+          '私訊搜尋已啟用，歷史同步缺少權限。請檢查 im:read、im:history、mpim:read 和 mpim:history。'
+      else if (info.history?.some(Boolean))
+        info.error = '私訊歷史同步失敗（' + info.history.filter(Boolean).join('、') + '），稍後自動重試。'
       if (!transport) Object.assign(sync, info, { connected: false })
       sync.dm = info
       sync.error ||= info.error
@@ -783,6 +809,8 @@ function createSlot({ ws, db: store, id, release, revoke, others }) {
     valid(transport || dm, '請先連接 Slack 並啟用接收。')
     await Promise.all([mentions?.poll(), participation?.poll(), groups?.poll(), dm?.poll()])
     await transport?.poll()
+    // What this round read goes now, one batch per conversation or thread; a failure shows in the status.
+    await Promise.allSettled([...notifiers.main, ...notifiers.dm].map((n) => n.flush()))
     return { ok: true }
   }
   return {
@@ -805,7 +833,7 @@ function createSlot({ ws, db: store, id, release, revoke, others }) {
     block: () => {
       conflict = true
     },
-    busy: () => configuring || dm?.busy(),
+    busy: () => configuring || dm?.busy() || handing(),
     async connect(input) {
       configuring = true
       try {
