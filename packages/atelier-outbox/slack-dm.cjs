@@ -178,4 +178,4 @@ function createSlackDM({accounts,fetch = globalThis.fetch}) {
   }
   return {connect,known,bind,adopt,dispatch}
 }
-module.exports = {createSlackDM,parseDM,isDM,verified,review}
+module.exports = {createSlackDM,parseDM,isDM,verified,binding,secretName,review}

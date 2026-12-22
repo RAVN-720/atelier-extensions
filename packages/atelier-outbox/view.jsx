@@ -1,7 +1,7 @@
 // 訊息匣: every outgoing message by conversation thread, this package's proposals and core task-outbox drafts alike.
-import { useState, useEffect, useLayoutEffect, useRef } from 'react'
+import { Fragment, useState, useEffect, useLayoutEffect, useRef } from 'react'
 import { createRoot } from 'react-dom/client'
-import { ArrowDownUp, ArrowRight, Bot, CalendarClock, Check, PenLine, ChevronDown, CircleAlert, CircleHelp, CirclePause, Clock, ExternalLink, FileText, Github, Hourglass, ListTodo, MessageSquare, MessageSquareReply,
+import { ArrowDownUp, ArrowLeft, ArrowRight, Bot, CalendarClock, Check, PenLine, ChevronDown, CircleAlert, CircleHelp, CirclePause, Clock, ExternalLink, FileText, Github, Hourglass, ListTodo, MessageSquare, MessageSquareReply,
   Paperclip, Presentation, Rows3, Search, Send, Settings2, SkipForward, Slack, SlidersHorizontal, Undo2, X } from 'lucide-react'
 import { Button, Checkbox, Input, MultilineInput, Pressable } from '../../view-ui/Controls'
 import { CredentialButton, credentialLabel } from '../../view-ui/CredentialButton'
@@ -13,7 +13,7 @@ import threadsModule from './threads.cjs'
 import './view.css'
 import { Voice } from './voice'
 
-const { names, fromOutbox, fromCore, groupThreads, orders, groupRows, messageRef, slackRef, slackText } = threadsModule
+const { names, fromOutbox, fromCore, groupThreads, orders, groupRows, messageRef, slackRef, slackText, slackMarkup, peopleTitle } = threadsModule
 const bridge = globalThis.atelierView
 const call = (method, args = {}) => bridge.call('atelier-outbox.' + method, args)
 const tabs = { pending: '需要我處理', working: '正在處理中', scheduled: '已排程', sent: '已完成', sending: '傳送中', attention: '需處理', superseded: '已失效', dismissed: '已略過' }
@@ -73,6 +73,68 @@ function hm(t, zone) {
   if (!formatters.has(zone)) formatters.set(zone, new Intl.DateTimeFormat('zh-TW', { timeZone: zone, month: 'numeric', day: 'numeric', weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }))
   return formatters.get(zone).format(t)
 }
+// The Slack conversations drafts answer, read live and kept in this page's memory only (never stored).
+const talks = new Map(), talkListeners = new Set(), talkReads = new Map()
+const talkKey = ref => ref.origin + ':' + ref.id
+function setTalk(key, patch) {
+  talks.set(key, { ...talks.get(key), ...patch })
+  talkListeners.forEach(listener => listener())
+}
+function useTalks() {
+  const [, bump] = useState(0)
+  useEffect(() => {
+    const listener = () => bump(n => n + 1)
+    talkListeners.add(listener)
+    return () => { talkListeners.delete(listener) }
+  }, [])
+  return talks
+}
+// A refresh keeps pages already loaded further back.
+function mergeTalk(old, next) {
+  if (!old || old.channel !== next.channel || old.target !== next.target) return next
+  const first = next.messages[0]?.ts
+  const older = first ? old.messages.filter(m => m.ts < first) : []
+  return older.length ? { ...next, messages: [...older, ...next.messages], earlier: old.earlier, people: { ...old.people, ...next.people } } : next
+}
+function loadTalk(ref) {
+  const key = talkKey(ref)
+  if (talkReads.has(key)) return talkReads.get(key)
+  setTalk(key, { loading: true })
+  const read = call('conversation', { origin: ref.origin, id: ref.id })
+    .then(data => setTalk(key, { data: mergeTalk(talks.get(key)?.data, data), error: null, failures: 0, loading: false }),
+      error => setTalk(key, { error, failures: (talks.get(key)?.failures || 0) + 1, loading: false }))
+    .finally(() => talkReads.delete(key))
+  talkReads.set(key, read)
+  return read
+}
+async function loadEarlier(ref) {
+  const key = talkKey(ref), current = talks.get(key)?.data
+  if (!current?.messages.length || talkReads.has(key + ':earlier')) return
+  const read = call('conversation', { origin: ref.origin, id: ref.id, before: current.messages[0].ts }).then(page => {
+    const latest = talks.get(key)?.data || current
+    const seen = new Set(latest.messages.map(m => m.ts))
+    setTalk(key, { data: { ...latest, earlier: page.earlier, people: { ...page.people, ...latest.people },
+      messages: [...page.messages.filter(m => !seen.has(m.ts)), ...latest.messages] }, pageError: null })
+  }, error => setTalk(key, { pageError: error })).finally(() => talkReads.delete(key + ':earlier'))
+  talkReads.set(key + ':earlier', read)
+  return read
+}
+const permalink = /^https:\/\/[a-z0-9-]+\.slack\.com\/archives\/[CDG][A-Z0-9]+\/p\d{16}/
+/** The conversation a thread answers: its newest Slack draft, this package's first, or the message a task handles. */
+function talkRef(t) {
+  const drafts = [...t.drafts].reverse().filter(d => d.source === 'slack' && permalink.test(d.target))
+  const d = drafts.find(x => x.origin === 'outbox' && x.state === t.state) || drafts.find(x => x.origin === 'outbox') || drafts[0]
+  if (d) return { origin: d.origin, id: d.id }
+  const m = t.messages[t.messages.length - 1]
+  return m && permalink.test(m.url) ? { origin: 'message', id: m.url } : null
+}
+/** 「回覆 <name>」 for a DM or group DM once its conversation names the people in it. */
+function talkTitle(t, talk, known) {
+  if (!talk || !t.drafts.length || !['dm', 'group'].includes(talk.kind)) return null
+  const who = peopleTitle(talk.peers.map(id => talk.people[id] || known?.[talk.workspace + '/' + id]))
+  return who ? '回覆 ' + who : null
+}
+
 const ago = t => { const m = Math.round((Date.now() - t) / 60000); return m < 1 ? '剛剛' : m < 60 ? m + ' 分鐘前' : m < 1440 ? Math.round(m / 60) + ' 小時前' : Math.round(m / 1440) + ' 天前' }
 
 function AsanaMark(props) {
@@ -112,7 +174,12 @@ function SlidingTabs({ tab, counts, onChange }) {
   const shown = Object.keys(tabs).filter(key => mainTabs.includes(key) || counts[key] || tab === key)
   useLayoutEffect(() => {
     const el = box.current?.querySelector('[aria-selected=true]')
-    if (el) setBar({ left: el.offsetLeft, width: el.offsetWidth })
+    if (!el) return
+    setBar({ left: el.offsetLeft, width: el.offsetWidth })
+    // The tabs scroll inside their own row; keep the chosen one in view without moving the page.
+    const row = box.current
+    if (el.offsetLeft < row.scrollLeft) row.scrollLeft = el.offsetLeft
+    else if (el.offsetLeft + el.offsetWidth > row.scrollLeft + row.clientWidth) row.scrollLeft = el.offsetLeft + el.offsetWidth - row.clientWidth
   }, [tab, shown.join()])
   return <div className="line inbox-tabs" role="tablist" ref={box}>
     {shown.map(key => <Pressable key={key} role="tab" aria-selected={tab === key} onClick={() => onChange(key)}>{tabs[key]}<small>{counts[key] || 0}</small></Pressable>)}
@@ -394,8 +461,63 @@ function Draft({ d, zone, rule, settings, act, busy, update, save, revert, uploa
   </section>
 }
 
-function Thread({ t, tab, zone, learning, skip, ...rest }) {
+function Markup({ parts }) {
+  return parts.map((p, i) => p.mention ? <mark key={i} className="mention">{p.text}</mark>
+    : p.href ? <a key={i} href={p.href} title={p.href}>{p.text}</a>
+    : p.pre ? <pre key={i}>{p.text}</pre> : p.code ? <code key={i}>{p.text}</code>
+    : p.bold ? <strong key={i}>{p.text}</strong> : p.italic ? <em key={i}>{p.text}</em> : p.strike ? <s key={i}>{p.text}</s> : p.text)
+}
+const SHOWN = 10
+/** The Slack conversation above the draft: the latest messages up to the one it answers, the owner's own marked. */
+function Conversation({ talk: ref, zone, known, connections }) {
+  const all = useTalks()
+  const key = talkKey(ref), entry = all.get(key)
+  const [expanded, expand] = useState(false)
+  useEffect(() => { loadTalk(ref) }, [key])
+  if (!entry?.data) {
+    if (entry?.error && !entry.loading) return needsAccount(entry.error)
+      ? <div className="line talk-note" role="status" data-part="conversation-missing">{failure(entry.error)}<Button onClick={connections}>直接送出設定</Button></div>
+      : <div className="line warning" role="alert" data-part="conversation-error">{failure(entry.error)}<Button onClick={() => loadTalk(ref)}>重試</Button></div>
+    return <LoadingSkeleton label="對話"/>
+  }
+  const talk = entry.data, messages = talk.messages
+  const people = { ...Object.fromEntries(Object.entries(known || {}).filter(([k]) => k.startsWith(talk.workspace + '/')).map(([k, v]) => [k.slice(talk.workspace.length + 1), v])), ...talk.people }
+  const at = messages.findIndex(m => m.ts === talk.target)
+  const upto = at < 0 ? messages.length - 1 : at
+  const head = talk.threaded && messages[0]?.ts === talk.root ? 1 : 0
+  // The last ten up to the message answered, from the owner's last word when that is nearer.
+  let start = Math.max(head, upto + 1 - SHOWN)
+  for (let i = upto; i >= start; i--) if (messages[i].mine) { start = i; break }
+  if (expanded) start = head
+  const hidden = start - head
+  const name = m => m.mine ? '我' : m.bot || people[m.user] || 'Slack 成員'
+  const line = m => <div key={m.ts} className={'msg talk-msg' + (m.mine ? ' mine' : '')} data-part="conversation-message" data-mine={m.mine || undefined} data-target={m.ts === talk.target || undefined}>
+    <span className="avatar" aria-hidden="true">{[...name(m)][0]}</span>
+    <div><div className="line"><strong>{name(m)}</strong><small>{hm(Number(m.ts) * 1000, zone)}</small>
+      {m.edited && <small>已編輯</small>}{m.ts === talk.target && <small className="talk-target">回覆這則</small>}</div>
+      {m.text && <p><Markup parts={slackMarkup(m.text, people)}/></p>}
+      {m.files.length > 0 && <small className="line talk-files"><Paperclip/>{m.files.join('、')}</small>}
+      {!talk.threaded && m.replies > 0 && <small>{m.replies} 則討論串回覆</small>}</div>
+  </div>
+  // A thread keeps its first message on top; earlier replies fold under it.
+  return <section className="conversation" aria-label="Slack 對話" data-part="conversation">
+    {head > 0 && line(messages[0])}
+    {hidden > 0 ? <Button className="talk-more" onClick={() => expand(true)}>顯示較早的 {hidden} 則訊息</Button>
+      : !talk.threaded && talk.earlier && <Button className="talk-more" onClick={() => { expand(true); loadEarlier(ref) }}>載入較早的訊息</Button>}
+    {entry.pageError && <div className="line warning" role="alert">{failure(entry.pageError)}<Button onClick={() => loadEarlier(ref)}>重試</Button></div>}
+    {messages.slice(start).map((m, i) => <Fragment key={m.ts}>
+      {start + i === upto + 1 && <small className="talk-divider">之後的訊息</small>}
+      {line(m)}
+    </Fragment>)}
+    {entry.failures >= 2 && <div className="line warning" role="alert">{failure(entry.error)}<Button onClick={() => loadTalk(ref)}>重試</Button></div>}
+  </section>
+}
+
+function Thread({ t, tab, zone, learning, skip, back, known, connections, ...rest }) {
+  const shownTalk = useTalks().get(t.talk ? talkKey(t.talk) : '')?.data
+  const inTalk = new Set(shownTalk?.messages.map(m => m.ts.replace('.', '')) || [])
   const heard = new Set(t.messages.map(m => m.text.trim()))
+  const working = t.messages.filter(m => !inTalk.has(/\/p(\d{16})/.exec(m.url)?.[1]))
   const contexts = [...new Map(t.drafts.filter(d => d.context && !heard.has(d.context.trim())).map(d => [d.recipient + '\u0000' + d.context, d])).values()]
   const sent = t.drafts.filter(d => d.state === 'sent')
   const hidden = ['dismissed', 'superseded']
@@ -403,14 +525,16 @@ function Thread({ t, tab, zone, learning, skip, ...rest }) {
   const rule = d => learning?.find(r => r.projectId === d.projectId && r.workspace === (d.item.learningScope || d.item.workspace))
   return <article className="panel thread">
     <header className="line">
+      <Button variant="icon" className="thread-back" aria-label="返回列表" title="返回列表" onClick={back}><ArrowLeft/></Button>
       <SourceMark source={t.source} name={sourceName(t.source, t.service)} size="lg"/>
       <div><small>{t.project}</small><h2>{t.title}</h2><small>{sourceName(t.source, t.service)}{t.place ? ' · ' + t.place : ''}</small></div>
       {/^https:\/\//.test(t.target) && <a className="btn end open-thread" href={t.target} title={t.target}><ExternalLink/>開啟原串</a>}
       {skip && t.state === 'working' && <Button className={/^https:\/\//.test(t.target) ? 'thread-skip' : 'end thread-skip'} disabled={rest.busy} onClick={() => skip([t])}><SkipForward/>略過</Button>}
     </header>
-    {(t.messages.length > 0 || contexts.length > 0 || sent.length > 0) && <div className="timeline">
+    {(t.talk || working.length > 0 || contexts.length > 0 || sent.length > 0) && <div className="timeline">
+      {t.talk && <Conversation talk={t.talk} zone={zone} known={known} connections={connections}/>}
       {contexts.map(d => <blockquote key={d.key}>{d.recipient && <strong>{d.recipient}</strong>}{d.context}</blockquote>)}
-      {t.messages.map(m => <blockquote key={m.id}><strong>{m.author}<small>{hm(m.postedAt, zone)}</small></strong>{m.text}</blockquote>)}
+      {working.map(m => <blockquote key={m.id}><strong>{m.author}<small>{hm(m.postedAt, zone)}</small></strong>{m.text}</blockquote>)}
       {sent.map(d => <Draft key={d.key} d={d} zone={zone} {...rest}/>)}
     </div>}
     {open.map(d => <Draft key={d.key} d={d} zone={zone} rule={rule(d)} {...rest}/>)}
@@ -632,6 +756,7 @@ function Inbox() {
   const [coreBodies, setCoreBodies] = useState(new Map()), [uploads, setUploads] = useState(0)
   const [busy, lock] = useState(false), [toast, setToast] = useState(null), [batch, review] = useState(null), [problem, warn] = useState('')
   const [fix, setFix] = useState(false)
+  const talkCache = useTalks()
   const toastExit = useExit(!!toast?.open, 200)
   const toastTimer = useRef(null), running = useRef(false)
   useEffect(() => {
@@ -647,7 +772,11 @@ function Inbox() {
     ...data.items.map(r => fromOutbox(r.state === 'pending' ? edits.get(r.id) || r : r)),
     ...data.core.map(r => { const d = fromCore(r); return d.editable && coreBodies.has(d.id) ? { ...d, body: coreBodies.get(d.id) } : d })
   ].map(named(data.names)) : []
-  const threads = groupThreads(all, (data?.messages || []).map(received(data?.names)))
+  const threads = groupThreads(all, (data?.messages || []).map(received(data?.names))).map(t => {
+    const talk = talkRef(t)
+    const title = talk && talkTitle(t, talkCache.get(talkKey(talk))?.data, data?.names)
+    return { ...t, talk, ...(title ? { title } : {}) }
+  })
   const counts = Object.fromEntries(Object.keys(tabs).map(k => [k, threads.filter(t => t.state === k).length]))
   const needle = query.trim().toLowerCase()
   const rows = threads.filter(t => (t.state === tab || leaving.has(t.id)) && (!source || t.source === source) &&
@@ -659,6 +788,13 @@ function Inbox() {
   const selectable = tab === 'pending' || tab === 'scheduled' || skippable
   const chosen = rows.filter(t => picked.has(t.id))
   const barExit = useExit(selectable && chosen.length > 0, 200)
+  // Rows name the people of a DM, so the conversations on this tab load one at a time, the newest first.
+  const unread = rows.filter(t => t.talk && t.drafts.length && !talkCache.has(talkKey(t.talk))).slice(0, 12).map(t => t.talk)
+  useEffect(() => {
+    let stopped = false
+    ;(async () => { for (const ref of unread) { if (stopped) return; await loadTalk(ref) } })()
+    return () => { stopped = true }
+  }, [unread.map(talkKey).join()])
   if (!data) return error ? <div role="alert">{error}<Button onClick={read}>重試</Button></div> : <LoadingSkeleton label="訊息匣"/>
   const present = [...new Set(threads.filter(t => t.state === tab).map(t => t.source))]
   const failed = [...edits.values()].filter(r => r.issue)
@@ -821,7 +957,8 @@ function Inbox() {
     {settings === true && <Connections close={() => configure(false)}/>}
     {error && <div role="alert">{error} <Button onClick={read}>重試</Button></div>}
     {failed.length > 0 && <div role="alert">{failed.length} 則修改尚未儲存 <Button onClick={() => { setTab('pending'); choose(threads.find(t => t.drafts.some(d => d.id === failed[0].id))?.id || '') }}>查看</Button></div>}
-    <main>
+    {/* A narrow page shows the list or the open thread, not both squeezed. */}
+    <main data-pane={current && rows.some(t => t.id === current) ? 'detail' : 'list'}>
       <aside>
         <div className="line rail">
           {selectable && <Checkbox aria-label="選取全部" ref={el => { if (el) el.indeterminate = chosen.length > 0 && chosen.length < rows.length }}
@@ -838,6 +975,7 @@ function Inbox() {
           skip={skippable ? skip : null} busy={busy}/>
       </aside>
       {item ? <Thread key={item.id} t={item} tab={tab} zone={zone} learning={data.learning} settings={() => configure('learning')} act={act} busy={busy} skip={skippable ? skip : null}
+        back={() => choose('')} known={data.names} connections={() => configure(true)}
         update={update} save={save} revert={revert} uploading={setUploads} setBody={setBody} openTask={openTask}/>
         : <div className="panel empty">{query || source ? '沒有符合的訊息串' : '目前沒有' + tabs[tab] + '的訊息'}</div>}
     </main>

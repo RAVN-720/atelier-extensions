@@ -394,3 +394,56 @@ dialog footer { margin-top:16px }
   .inbox .thread-row:is(:hover,:focus-within,[data-current=true]) .row-skip { opacity:1 }
 }
 .thread header .thread-skip { box-shadow:none }
+
+/* ---- Width: nothing here is wider than the page. The tabs scroll inside their own row, and a narrow page shows the
+   list or the open thread, with a way back, instead of squeezing both. ---- */
+.inbox { min-width:0; max-width:100% }
+.inbox-top { flex-wrap:nowrap; min-width:0 }
+.inbox-top > * { flex:none }
+.inbox-top > .inbox-tabs { flex:1 1 auto; min-width:0; overflow-x:auto; overflow-y:hidden; scrollbar-width:none; overscroll-behavior-x:contain }
+.inbox-top > .inbox-tabs::-webkit-scrollbar { display:none }
+.inbox-top > .end { display:none }
+.inbox-tabs > button { flex:none }
+.inbox main > * { min-width:0 }
+.inbox .thread > header { min-width:0 }
+.inbox .thread > header > :is(.open-thread,.thread-skip,.source-mark,.thread-back) { flex:none }
+.inbox .thread > header > div { flex:1; min-width:0 }
+.inbox .timeline, .inbox .draft, .inbox .draft-head, .inbox .draft-actions { min-width:0 }
+.pop { max-width:calc(100vw - 16px) }
+.display-menu { width:min(300px,calc(100vw - 16px)) }
+.toast { max-width:min(640px,92vw) }
+.thread-back { display:none }
+@media(max-width:860px){
+  .inbox main, .inbox main[data-pane] { display:grid; grid-template-columns:minmax(0,1fr) }
+  .inbox main[data-pane=list] > :not(aside) { display:none }
+  .inbox main[data-pane=detail] > aside { display:none }
+  .inbox .queue { max-height:none }
+  .inbox .thread-back { display:inline-flex; min-width:36px; min-height:36px; border-radius:var(--r-full); margin-inline-start:-6px }
+  .inbox .thread > header { flex-wrap:wrap; row-gap:10px }
+  .inbox .thread > header > .open-thread { margin-inline-start:auto }
+}
+@media(max-width:560px){
+  /* The tabs take the whole first line; the page tools wrap below them. */
+  .inbox-top { flex-wrap:wrap; row-gap:4px }
+  .inbox-top > .inbox-tabs { flex-basis:100% }
+  .inbox-top > .anchor { margin-inline-start:auto }
+  .inbox .thread > header > .source-mark { display:none }
+}
+
+/* ---- The Slack conversation a draft answers ---- */
+.conversation { display:flex; flex-direction:column; gap:12px; min-width:0 }
+.talk-msg > div { min-width:0 }
+.talk-msg p { overflow-wrap:anywhere }
+.talk-msg p a { color:var(--clay-sky-text); overflow-wrap:anywhere }
+.talk-msg p code { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:.92em; background:var(--canvas); border-radius:4px; padding:0 4px }
+.talk-msg p pre { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:.92em; background:var(--canvas); border-radius:var(--small); padding:8px 10px; margin:4px 0; white-space:pre-wrap; overflow-wrap:anywhere }
+.talk-msg[data-mine] .avatar { background:var(--clay-sage-tint, var(--clay-sky-tint)); color:var(--clay-sage-text) }
+.talk-msg[data-mine] strong { color:var(--clay-sage-text) }
+.talk-msg[data-target] { margin-inline:-10px; padding:8px 10px; border-radius:var(--small); background:var(--clay-sky-tint) }
+.talk-target { color:var(--clay-sky-text); font-weight:700 }
+.talk-files svg { width:14px; height:14px }
+.talk-divider { color:var(--ink-2); display:flex; align-items:center; gap:8px }
+.talk-divider::before,.talk-divider::after { content:''; flex:1; border-top:1px solid var(--hairline) }
+.talk-more { align-self:flex-start; min-height:32px; padding:4px 12px; border-radius:var(--r-full); font-size:var(--text-sm); color:var(--ink-2); background:var(--hover-wash) }
+.talk-note { flex-wrap:wrap; color:var(--ink-2); gap:10px }
+.talk-note .btn,.conversation .warning .btn { min-height:32px; padding:4px 12px; border-radius:var(--r-full) }

@@ -389,6 +389,7 @@ test('略過 under 正在處理中: one row, several rows, and 復原 reopens th
   const ui=mount(t,{
     async call(path,input){
       if(path==='atelier-outbox.list')return {items:[],core:[],timeZone:'UTC',canSkip:true,names:{},messages:structuredClone(all3.filter(m=>m.tasks.some(x=>open.has(x.id))))}
+      if(path==='atelier-outbox.conversation')throw new Error('目前無法讀取 Slack 對話，請再試一次。')
       calls.push([path,JSON.parse(JSON.stringify(input))])
       if(path==='atelier-outbox.taskSkip'){
         input.taskIds.forEach(id=>open.delete(id))
@@ -583,4 +584,95 @@ test('a calendar invite joins its DM reply in one thread and is approved as writ
   button('核准並寄出邀請').click()
   await waitFor(()=>decided.length)
   assert.deepEqual(decided,[{id:'c1',revision:'d:pending:0:0',action:'approve',sendAt:null}])
+})
+
+const dmTarget='https://north-notes.slack.com/archives/D0SAMPLE1/p1766300400000100'
+const dmItem=()=>({id:'dm',projectId:'p',project:'Ops',taskId:'task',task:'Inbox',workspace:'north-notes.slack.com',category:'thanks',revision:1,service:'Slack',
+  recipient:'Slack 私訊',title:'回覆私訊',target:dmTarget,body:'好喔謝謝你～有需要會跟你說 :pray:',attachments:[],mode:'direct',state:'pending',createdAt:1})
+const talk={kind:'dm',workspace:'north-notes.slack.com',channel:'D0SAMPLE1',target:'1766300400.000100',root:'1766300400.000100',threaded:false,owner:'UOWNER1',
+  peers:['UMIYA01'],people:{UMIYA01:'Miya'},earlier:false,messages:[
+    {ts:'1766300000.000100',user:'UOWNER1',bot:null,text:'我週五會晚到',files:[],mine:true,edited:false,replies:0},
+    {ts:'1766300200.000100',user:'UMIYA01',bot:null,text:'沒問題，*議程* 在 <https://example.org/agenda|這裡>，<@UKEN001> 會處理',files:['agenda.pdf'],mine:false,edited:false,replies:0},
+    {ts:'1766300400.000100',user:'UMIYA01',bot:null,text:'有問題再跟我說',files:[],mine:false,edited:false,replies:0},
+    {ts:'1766300600.000100',user:'UMIYA01',bot:null,text:'對了還有一件事',files:[],mine:false,edited:false,replies:0}]}
+
+test('a DM draft shows the conversation it answers and names the person; the owner’s and the answered messages are marked',async t=>{
+  const reads=[]
+  const {$,all}=mount(t,{
+    async call(path,input){
+      if(path==='atelier-outbox.list')return structuredClone({items:[dmItem()],timeZone:'UTC',names:{'north-notes.slack.com/UKEN001':'Ken'}})
+      if(path==='atelier-outbox.conversation'){reads.push(JSON.parse(JSON.stringify(input)));return structuredClone(talk)}
+      assert.fail('Unexpected procedure '+path)
+    }
+  })
+  const shown=await waitFor(()=>all('.conversation [data-part=conversation-message]').length===4&&all('.conversation [data-part=conversation-message]'))
+  assert.deepEqual(reads[0],{origin:'outbox',id:'dm'})
+  assert.equal($('.thread header h2').textContent,'回覆 Miya')
+  assert.equal($('.thread-row strong').textContent,'回覆 Miya')
+  assert.match($('.thread header').textContent,/Slack 私訊/)
+  assert.deepEqual(shown.map(m=>m.querySelector('strong').textContent),['我','Miya','Miya','Miya'])
+  assert.equal(shown[0].dataset.mine,'true')
+  assert.equal(shown[2].dataset.target,'true')
+  assert.match(shown[2].textContent,/回覆這則/)
+  assert.match($('.conversation').textContent,/之後的訊息/)
+  // Slack text reads as text: bold, the link's label, the mention's name, the file.
+  assert.equal(shown[1].querySelector('p strong').textContent,'議程')
+  assert.equal(shown[1].querySelector('p a').getAttribute('href'),'https://example.org/agenda')
+  assert.equal(shown[1].querySelector('.mention').textContent,'@Ken')
+  assert.match(shown[1].textContent,/agenda\.pdf/)
+  // The conversation sits above the draft.
+  assert.ok($('.conversation').compareDocumentPosition($('.draft'))&4)
+})
+
+test('a failed read keeps the draft and retries; without a readable account it points to 直接送出設定',async t=>{
+  let failure=new Error('目前無法讀取 Slack 對話，請再試一次。')
+  const {$,all,button}=mount(t,{
+    async call(path){
+      if(path==='atelier-outbox.list')return structuredClone({items:[dmItem()],timeZone:'UTC'})
+      if(path==='atelier-outbox.conversation'){if(failure)throw failure;return structuredClone(talk)}
+      if(path==='atelier-outbox.connections')return {projects:[],workspaces:[],connections:[]}
+      assert.fail('Unexpected procedure '+path)
+    }
+  })
+  const alert=await waitFor(()=>$('[data-part=conversation-error]'))
+  assert.equal(alert.getAttribute('role'),'alert')
+  assert.equal($('.thread textarea.body').value,'好喔謝謝你～有需要會跟你說 :pray:')
+  assert.equal($('.thread header h2').textContent,'回覆私訊')
+  failure=null
+  ;[...alert.querySelectorAll('button')].find(b=>b.textContent==='重試').click()
+  await waitFor(()=>all('[data-part=conversation-message]').length===4)
+  assert.ok(!$('[data-part=conversation-error]'))
+  assert.equal($('.thread textarea.body').value,'好喔謝謝你～有需要會跟你說 :pray:')
+})
+
+test('a DM no account can read says so once, with 直接送出設定',async t=>{
+  const {$,button}=mount(t,{
+    async call(path){
+      if(path==='atelier-outbox.list')return structuredClone({items:[dmItem()],timeZone:'UTC'})
+      if(path==='atelier-outbox.conversation')throw Object.assign(new Error('沒有能讀取這段對話的 Slack 帳號。'),{code:'slack_account_missing'})
+      if(path==='atelier-outbox.connections')return {projects:[],workspaces:[],connections:[]}
+      assert.fail('Unexpected procedure '+path)
+    }
+  })
+  const note=await waitFor(()=>$('[data-part=conversation-missing]'))
+  assert.match(note.textContent,/沒有能讀取這段對話的 Slack 帳號/)
+  assert.ok($('.thread textarea.body'))
+  ;[...note.querySelectorAll('button')].find(b=>b.textContent==='直接送出設定').click()
+  await waitFor(()=>$('dialog[aria-label=直接送出設定]'))
+})
+
+test('a narrow page shows the list or the open thread, with a way back',async t=>{
+  const {$,all}=mount(t,{
+    async call(path){
+      if(path==='atelier-outbox.list')return structuredClone({items:[dmItem()],timeZone:'UTC'})
+      if(path==='atelier-outbox.conversation')return structuredClone(talk)
+      assert.fail('Unexpected procedure '+path)
+    }
+  })
+  await waitFor(()=>all('.thread-row').length===1)
+  assert.equal($('main').dataset.pane,'list')
+  $('.thread-row button').click()
+  await waitFor(()=>$('main').dataset.pane==='detail')
+  $('.thread-back').click()
+  await waitFor(()=>$('main').dataset.pane==='list')
 })
