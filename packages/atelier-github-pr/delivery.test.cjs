@@ -475,3 +475,60 @@ test('many unreadable pull requests do not keep the rest of their repository wai
     t.mock.restoreAll()
   }
 })
+
+test('立即同步 reads what could not be read at once, however long it has failed, also while a round runs', async (t) => {
+  for (const during of [false, true]) {
+    const { g, repo, h } = world(t)
+    const id = await h.enabled()
+    const review = g.review(repo, 5, kai, 'APPROVED', 'x')
+    g.fail = (path) => path.endsWith('/reviews') && { status: 422 }
+    await h.read()
+    await h.read(minutes(60 * 24 * 10))
+    await h.read()
+    g.fail = () => null
+    if (during) {
+      g.before = async (path) => {
+        if (!path.endsWith('/pulls/comments')) return
+        g.before = async () => {}
+        await h.commands.sync({ id })
+      }
+      await h.read()
+    } else await h.sync(id)
+    assert.deepEqual(h.keys(), ['github:1001:review:' + review.id])
+    assert.deepEqual((await h.list())[0].unreadable, [])
+    t.mock.restoreAll()
+  }
+})
+
+test('立即同步 keeps to the limit of pull requests read again', async (t) => {
+  const { g, repo, h } = world(t)
+  const id = await h.enabled()
+  for (let i = 100; i < 200; i++) (g.now += 1000), g.pull(repo, i, mei)
+  g.fail = (path) => path.endsWith('/reviews') && { status: 422 }
+  await h.read()
+  g.calls.length = 0
+  await h.sync(id)
+  assert.equal(g.calls.filter((path) => path.includes('/reviews')).length, 50)
+})
+
+test('a pull request that is gone while its repository can be read is given up; one that is there is not', async (t) => {
+  const { g, repo, h } = world(t)
+  await h.enabled()
+  g.review(repo, 6, kai, 'COMMENTED', '@mei hi')
+  g.fail = (path) => path.endsWith('/pulls/6/reviews') && { status: 404 }
+  const failing = async () => (await h.list())[0].unreadable.length
+  for (let i = 0; i < 6; i++) await h.read()
+  assert.equal(await failing(), 1)
+  // The repository itself cannot be read: nothing is known about the pull request.
+  g.fail = (path) => /\/pulls(\/6.*)?$/.test(path) && { status: 404 }
+  for (let i = 0; i < 6; i++) await h.read()
+  g.fail = (path) => path.endsWith('/pulls/6/reviews') && { status: 404 }
+  await h.read()
+  assert.equal(await failing(), 1)
+  repo.pulls.delete(6)
+  for (let i = 0; i < 6; i++) await h.read()
+  assert.equal(await failing(), 0)
+  g.calls.length = 0
+  await h.read(minutes(600))
+  assert.ok(!g.calls.some((path) => path.includes('/pulls/6')))
+})

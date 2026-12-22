@@ -148,8 +148,12 @@ exports.activateConnections = (context) => {
     }
   }
   function run(id, again = false) {
-    // The round under way may have passed the items the person wants tried.
-    if (running.has(id)) return void (again && createStore(db, id).undelivered().length && repeat.add(id))
+    if (running.has(id)) {
+      // The round under way may have passed what the person wants tried.
+      const store = again && createStore(db, id)
+      if (store && (store.undelivered().length || store.repositories().some((r) => r.error))) repeat.add(id)
+      return
+    }
     const controller = new AbortController(), config = read(id)
     const revision = config?.revision, gone = config?.enabled ? destination(config) : undefined
     running.set(id, controller)

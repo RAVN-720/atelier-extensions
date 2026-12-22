@@ -153,7 +153,6 @@ async function round({ client, store, config, intake, app, again = false, now = 
   /** Accounts in one project do not outdate each other's events. */
   const recipient = String(config.account)
   const covered = () => store.repositories().filter((r) => r.since !== null && r.missing === null)
-  const begun = now()
   let delivered = 0, stopped = null, me = null
   /** Nothing before the first of these switches was turned on matters, so a listing never starts earlier. */
   const started = (names) => Math.min(...names.filter((name) => config.triggers[name]).map((name) => second(config.since[name] ?? 0)))
@@ -207,11 +206,14 @@ async function round({ client, store, config, intake, app, again = false, now = 
    * is not listed yet. They are asked every round at first and less often the longer it lasts. `error` says why the
    * last read failed, and `updated` for which state of the pull request.
    */
+  const noted = new Set()
   const unread = (repo) => (repo.marks.unread ??= {})
   function readAgain(repo, number, review) {
     live()
     const entry = (unread(repo)[number] ??= { since: now(), reviews: [] })
     entry.last = now()
+    // This round's answers are kept, so asking again must wait for the next.
+    noted.add(repo.id + ':' + number)
     if (review) {
       if (!entry.reviews.includes(review)) entry.reviews.push(review)
       // Its comments come with it then.
@@ -463,16 +465,18 @@ async function round({ client, store, config, intake, app, again = false, now = 
     const start = startOf(repo, saved.at, triggers)
     const from = start - overlap
     const changed = []
-    let etag
+    let etag, verified = false
     for (let next = `/repos/${repo.name}/pulls?state=all&sort=updated&direction=desc&per_page=100`; next; ) {
       const page = await client.call(next, { etag: etag === undefined ? saved.etag : undefined })
       if (page.notModified) {
         etag = saved.etag
+        verified = true
         break
       }
       etag ??= page.etag ?? null
       if (!Array.isArray(page.data)) throw new GitHubError('invalid_response')
       for (const p of page.data) same(repo, p)
+      verified ||= page.data.length > 0
       const fresh = page.data.filter((p) => time(p.updated_at) >= from)
       changed.push(...fresh)
       next = fresh.length === page.data.length ? page.next : null
@@ -505,7 +509,7 @@ async function round({ client, store, config, intake, app, again = false, now = 
           readAgain(repo, number)
         }
       }
-      const left = Object.entries(unread(repo)).filter(([, { since, last }]) => now() - last >= (last - since) / 10 && last < begun)
+      const left = Object.entries(unread(repo)).filter(([number, { since, last }]) => !noted.has(repo.id + ':' + number) && (again || now() - last >= (last - since) / 10))
         .sort(([, a], [, b]) => a.last - b.last).slice(0, retries).map(([number]) => Number(number))
       for (const p of changed.reverse()) {
         const tried = unread(repo)[p.number]?.updated ?? store.pull(repo.id, p.number).updated
@@ -516,11 +520,15 @@ async function round({ client, store, config, intake, app, again = false, now = 
       }
       for (const number of left.filter((n) => !changed.some((p) => p.number === n)))
         await attempt(number, unread(repo)[number].updated, async () => {
-          const { data } = await client.call(`/repos/${repo.name}/pulls/${number}`)
-          same(repo, data)
+          const found = await client.call(`/repos/${repo.name}/pulls/${number}`).catch((error) => {
+            // The list was just read from the right repository, so it is this pull request that is gone.
+            if (error.code !== 'not_found' || !verified) throw error
+          })
           live()
-          store.savePull(repo.id, data)
-          await one(data)
+          if (!found) return readDone(repo, number)
+          same(repo, found.data)
+          store.savePull(repo.id, found.data)
+          await one(found.data)
         })
       for (const p of changed) at = Math.max(at, time(p.updated_at))
       // With the ETag an unchanged list would skip that second read.

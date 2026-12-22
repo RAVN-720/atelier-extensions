@@ -46,7 +46,8 @@ whether bots count. Turning sync on starts from that moment; older comments open
   refusal is about a stored secret, the title and file path are left out.
 - When the destination project or workflow is gone, reading stops and the page says what to choose.
 - A pull request or listing that cannot be read is named on the page and holds back nothing else. The pull request is
-  read again every round at first and less often the longer it lasts, at most 50 per repository and round; its own items wait 10 minutes to keep their order.
+  read again every round at first and less often the longer it lasts, at most 50 per repository and round; 立即同步 does
+  not wait. Its own items wait 10 minutes to keep their order. One that is gone from a readable repository is given up.
 - A repository is checked by its id, so another one that took over its name is never read or delivered.
 - Pausing, changing or removing a connection stops its current round. What was already waiting to become a task, and
   what the page names, stays over a pause and goes to the destination chosen by then. Reading starts at the new moment.
