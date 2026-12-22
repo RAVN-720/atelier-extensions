@@ -1,4 +1,4 @@
-import { t as uiText, useLocale as useUiLocale } from './messages'
+import { getLocale, t as uiText, useLocale as useUiLocale } from './messages'
 import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Button } from '../../view-ui/Controls'
@@ -76,7 +76,7 @@ function Fields({ data, projects, disabled, run, onError }) {
     <section>
       {status?.at && (
         <span>
-          {new Date(status.at).toLocaleString()} · {status.pages} {uiText("頁 · 接收")} {status.delivered} {uiText("則")}
+          {new Date(status.at).toLocaleString(getLocale())} · {status.pages} {uiText("頁 · 接收")} {status.delivered} {uiText("則")}
         </span>
       )}
       <div data-part="credential">

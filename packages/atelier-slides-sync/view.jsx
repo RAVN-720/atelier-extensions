@@ -1,4 +1,4 @@
-import { t as uiText, useLocale as useUiLocale } from './messages'
+import { getLocale, t as uiText, useLocale as useUiLocale } from './messages'
 import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Button, Checkbox } from '../../view-ui/Controls'
@@ -50,9 +50,9 @@ function Connection({ data, projects, disabled, run, onError, back, notice }) {
           disabled={disabled}
           onRemove={() => run('disconnect', { id })}
           note={
-            uiText('停止同步並清除讀取紀錄') +
-            (saved ? uiText('和先前輸入的授權，無法復原。') : uiText('，無法復原。保管庫項目和')) +
-            uiText('已開的任務會保留。')
+            saved
+              ? uiText('停止同步並清除讀取紀錄和先前輸入的授權，無法復原。已開的任務會保留。')
+              : uiText('停止同步並清除讀取紀錄，無法復原。保管庫項目和已開的任務會保留。')
           }
         />
       }
@@ -80,7 +80,7 @@ function Fields({ data, projects, disabled, run, onError }) {
     <section>
       {status?.at && (
         <span>
-          {new Date(status.at).toLocaleString()} · {status.scanned} {uiText("份簡報 · 接收")} {status.delivered} {uiText("則")}
+          {new Date(status.at).toLocaleString(getLocale())} · {status.scanned} {uiText("份簡報 · 接收")} {status.delivered} {uiText("則")}
         </span>
       )}
       <div data-part="credential">
