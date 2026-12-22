@@ -13,6 +13,15 @@ const yes = {
   'list continuation': '- item\n\n    @mei this belongs to the item',
   'stray backtick': 'a ` b @mei',
   bold: '**@mei**',
+  emphasised: '_@mei_ look',
+  'strong emphasis': '__@mei__ and _**@mei**_',
+  'after another login': 'cc @amy/@mei',
+  'before another login': 'cc @mei/@amy',
+  'end of a sentence': 'ask @mei. Thanks',
+  'after a comment opener in code': 'Use `<!--` here. @mei can you check?',
+  'after a comment opener in a fence': '```\n<!-- a\n```\n@mei hi',
+  'after a comment with a fence': '<!--\n```\n-->\n@mei hi',
+  'after a comment on the same line': '<!-- note --> @mei hi',
   'after inline code': '`x` @mei `y`',
 }
 const no = {
@@ -29,6 +38,11 @@ const no = {
   'indented code': 'Text\n\n    @mei decorator',
   comment: '<!-- @mei -->',
   'html code': '<code>@mei</code><pre>\n@mei</pre>',
+  domain: 'see @mei.dev/x and @mei.dev',
+  'inside a word': 'foo_@mei and a/@mei',
+  'comment over paragraphs': '<!-- a\n\n@mei\n\nb -->',
+  'comment in a sentence': 'Done <!-- @mei --> now',
+  'unclosed comment': '<!-- a\n\n@mei',
   link: 'https://example.com/@mei',
   nothing: null,
 }

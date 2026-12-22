@@ -40,6 +40,7 @@
       "atelier-github-pr.configure",
       "atelier-github-pr.disconnect",
       "atelier-github-pr.sync",
+      "atelier-github-pr.dismiss",
       "atelier-github-pr.repositories",
       "atelier-github-pr.agent.read"
     ],
@@ -56,6 +57,7 @@
           "atelier-github-pr.configure",
           "atelier-github-pr.disconnect",
           "atelier-github-pr.sync",
+          "atelier-github-pr.dismiss",
           "atelier-github-pr.repositories"
         ],
         "hostRequests": [
@@ -87,6 +89,7 @@
     "commit-status.cjs",
     "publication.cjs",
     "connections.cjs",
+    "connected.cjs",
     "github.cjs",
     "mentions.cjs",
     "sync.cjs",

@@ -64,8 +64,8 @@ function previewEnvironments(commit, previewStatusKey) {
 function batchQuery(batch, trackPreviews) {
   const previewFields = trackPreviews ? PREVIEW_FIELDS : ''
   const rateLimit = trackPreviews ? 'rateLimit{remaining resetAt} ' : ''
-  const pulls = batch.map(({ owner, repo, number }, index) =>
-    `p${index}:repository(owner:${JSON.stringify(owner)},name:${JSON.stringify(repo)}){pullRequest(number:${number}){state isDraft merged mergeable mergeStateStatus${previewFields}}}`
+  const pulls = batch.map(({ owner, repo, number, repositoryId }, index) =>
+    `p${index}:repository(owner:${JSON.stringify(owner)},name:${JSON.stringify(repo)}){${repositoryId ? 'databaseId ' : ''}pullRequest(number:${number}){state isDraft merged mergeable mergeStateStatus${previewFields}}}`
   )
   return `query{${rateLimit}${pulls.join(' ')}}`
 }
@@ -94,14 +94,15 @@ async function readBatch(batch, { trackPreviews, readGraphql, previewStatusKey, 
       onRateLimit(null)
     }
   }
-  batch.forEach(({ url }, index) => {
+  batch.forEach(({ url, repositoryId }, index) => {
     const key = `p${index}`
     if (!data) { reads.set(url, { error: failure }); return }
     if (errors.some(error => !error.path?.length || error.path[0] === key)) {
       reads.set(url, { error: 'graphql_error' })
       return
     }
-    const pr = data[key]?.pullRequest
+    // With `repositoryId` a name that now belongs to another repository counts as not found.
+    const pr = repositoryId && data[key]?.databaseId !== repositoryId ? null : data[key]?.pullRequest
     const state = pr ? pullRequestState(pr) : null
     if (!state) { reads.set(url, { error: pr ? 'unknown_state' : 'not_found' }); return }
     const commit = pr.commits?.nodes?.[0]?.commit
@@ -133,7 +134,7 @@ async function readPullRequests(input) {
 
 const PULL_URL = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+)$/
 const AUTHORED = 'author{login} viewerDidAuthor url body'
-const eventsQuery = (owner, repo, number) => `query{rateLimit{remaining resetAt} repository(owner:${JSON.stringify(owner)},name:${JSON.stringify(repo)}){pullRequest(number:${number}){
+const eventsQuery = (owner, repo, number, repositoryId) => `query{rateLimit{remaining resetAt} repository(owner:${JSON.stringify(owner)},name:${JSON.stringify(repo)}){${repositoryId ? 'databaseId ' : ''}pullRequest(number:${number}){
 state mergedAt closedAt reviewRequests(first:20){nodes{requestedReviewer{... on User{login} ... on Team{name} ... on Bot{login}}}}
 reviews(last:100){nodes{id state submittedAt ${AUTHORED}}}
 comments(last:100){nodes{id publishedAt createdAt ${AUTHORED}}}
@@ -178,13 +179,13 @@ function pullRequestEvents(pr) {
 }
 
 /** Feature `github-pr-events` v1: everything on one pull request after the cursor, oldest first. */
-async function readEvents({ url, cursor, readGraphql, onRateLimit }) {
+async function readEvents({ url, cursor, repositoryId, readGraphql, onRateLimit }) {
   const match = PULL_URL.exec(url)
   if (!match) throw new Error('invalid_target')
   const [, owner, repo, number] = match
   let payload
   try {
-    const stdout = await readGraphql(eventsQuery(owner, repo, Number(number)))
+    const stdout = await readGraphql(eventsQuery(owner, repo, Number(number), repositoryId))
     if (/API rate limit exceeded/i.test(stdout)) throw new Error('rate_limited')
     payload = JSON.parse(stdout)
     if (payload.errors?.some(isRateLimited)) throw new Error('rate_limited')
@@ -196,7 +197,8 @@ async function readEvents({ url, cursor, readGraphql, onRateLimit }) {
     throw error
   }
   if (typeof payload.data?.rateLimit?.remaining === 'number') onRateLimit({ remaining: payload.data.rateLimit.remaining, resetAt: Date.parse(payload.data.rateLimit.resetAt) })
-  const pr = payload.data?.repository?.pullRequest
+  const found = payload.data?.repository
+  const pr = repositoryId && found?.databaseId !== repositoryId ? null : found?.pullRequest
   if (!pr) throw new Error(payload.errors?.length ? 'graphql_error' : 'not_found')
   const seen = parseCursor(cursor)
   const all = pullRequestEvents(pr)
@@ -207,4 +209,4 @@ async function readEvents({ url, cursor, readGraphql, onRateLimit }) {
   return { cursor: at ? JSON.stringify({ at, ids }) : null, events, waitingOn }
 }
 
-module.exports = { readPullRequests, readEvents }
+module.exports = { readPullRequests, readEvents, PULL_URL }

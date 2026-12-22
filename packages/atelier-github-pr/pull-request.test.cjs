@@ -105,3 +105,11 @@ test('one thread is found beyond the first page', async (t) => {
   await assert.rejects(h.commands['agent.read']({ url, thread: 99 }), /沒有這個審查討論/)
   assert.ok(kai)
 })
+
+test('a file is read only after the repository is known to be the right one', async (t) => {
+  const { g, h, repo } = await world(t)
+  assert.equal((await h.commands['agent.read']({ url, file: 'src/dock.ts' })).file.path, 'src/dock.ts')
+  repo.pulls.get(5).base.repo.id = 77
+  await assert.rejects(h.commands['agent.read']({ url, file: 'src/dock.ts' }), /找不到這個 PR/)
+  assert.ok(g)
+})

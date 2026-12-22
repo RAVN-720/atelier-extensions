@@ -202,12 +202,11 @@ test('a round that fails midway, a lost answer or a restart loses and repeats no
   await h.enabled()
   const said = [1, 2, 3].map((n) => ((g.now += 1000), g.comment(repo, 5, kai, 'n' + n)))
   const inline = g.inline(repo, 5, kai, 'inline')
-  // The second delivery fails twice (the retry drops the title), then the next round delivers but the answer is lost.
+  // The second delivery fails and only it waits, then the next round delivers but the answer is lost.
   let n = 0
-  h.beforeRoute = () => { if (++n === 2) h.failRoute = 2 }
+  h.beforeRoute = () => { if (++n === 2) h.failRoute = 1 }
   await h.read()
-  assert.equal(h.routed.length, 1)
-  assert.equal((await h.list())[0].unreadable[0].retry, true)
+  assert.equal(h.routed.length, 3)
   h.loseReply = true
   h.restart()
   await h.read()
@@ -221,7 +220,7 @@ test('a round that fails midway, a lost answer or a restart loses and repeats no
 test('a title the host refuses is left out', async (t) => {
   const { g, repo, h } = world(t)
   await h.enabled()
-  h.rejectTitle = 'Dock'
+  h.refuse = (input) => input.title.includes('Dock') && 'intake_secret'
   g.comment(repo, 5, kai, 'one')
   await h.read()
   assert.equal(h.routed[0].title, 'GitHub 留言：harbor/ship#5')
@@ -359,7 +358,7 @@ test('work per round is bounded and the rest follows', async (t) => {
   assert.deepEqual(h.keys(), ['github:1001:comment:' + c.id])
   // One repository needing more requests than a round allows makes progress every round.
   for (let i = 1000; i < 1900; i++) g.review(repo, g.pull(repo, i, mei).number, kai, 'COMMENTED', 'x')
-  for (let i = 0; i < 8; i++) {
+  for (let i = 0; i < 16; i++) {
     const before = g.calls.length
     await h.read()
     assert.ok(g.calls.length - before <= 601)

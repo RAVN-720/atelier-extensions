@@ -32,6 +32,26 @@ function problems(data) {
   ].filter(Boolean)
 }
 
+/** What could not become a task, each with its place on GitHub. The host opens the links. */
+function Undelivered({ data, disabled, run }) {
+  const shown = data.undelivered.slice(0, 5)
+  return (
+    <>
+      {shown.map(({ key, kind, name, url }) => (
+        <p role="alert" data-part="undelivered" key={key}>
+          <span>
+            <a href={url}>{name}</a> {kind === 'review_request' ? uiText('的審查邀請無法開任務。') : uiText('的留言無法開任務。')}
+          </span>
+          <Button disabled={disabled} aria-label={uiText('略過') + ' ' + name} onClick={() => run('dismiss', { id: data.id, key })}>
+            {uiText('略過')}
+          </Button>
+        </p>
+      ))}
+      {data.undelivered.length > shown.length && <p role="alert">{msg`另有 ${data.undelivered.length - shown.length} 則內容無法開任務。`}</p>}
+    </>
+  )
+}
+
 function rowOf(data, projects) {
   return {
     id: data.id,
@@ -40,7 +60,7 @@ function rowOf(data, projects) {
     attention: data.reauth,
     project: projects.find((p) => p.id === data.projectId)?.name,
     synced: data.synced,
-    error: problems(data).join(' '),
+    error: [...problems(data), data.undelivered.length && msg`有 ${data.undelivered.length} 則內容無法開任務。`].filter(Boolean).join(' '),
   }
 }
 
@@ -91,6 +111,7 @@ function Connection({ data, projects, disabled, run, connect, onError, back, not
           {problems(data).map((text) => (
             <p role="alert" key={text}>{text}</p>
           ))}
+          <Undelivered data={data} disabled={disabled} run={run} />
         </>
       }
       remove={
@@ -100,7 +121,7 @@ function Connection({ data, projects, disabled, run, connect, onError, back, not
           note={
             data.kind === 'oauth'
               ? uiText('停止同步並清除讀取紀錄，無法復原。已開的任務會保留。訊息匣若也獲准使用這個帳號，仍可用它送出；要完全撤銷，請到 設定 → 憑證 → 連線應用程式。')
-              : uiText('停止同步並清除讀取紀錄，無法復原。保管庫項目和已開的任務會保留。')
+              : uiText('停止同步並清除讀取紀錄，無法復原。保管庫項目和已開的任務會保留。訊息匣若也獲准使用這個項目，仍可用它送出；要完全撤銷，請在 GitHub 撤銷權杖，再刪除保管庫項目。')
           }
         />
       }
@@ -119,8 +140,8 @@ function Connection({ data, projects, disabled, run, connect, onError, back, not
         </footer>
       </section>
       <Fields
-        // Saved settings refill the form; a refresh of anything else leaves edits alone.
-        key={JSON.stringify([data.projectId, data.workflowId, data.enabled, data.all, data.repositories, data.triggers, data.bots])}
+        // Saved settings refill the form; pausing or a refresh of anything else leaves edits alone.
+        key={JSON.stringify([data.projectId, data.workflowId, data.all, data.repositories, data.triggers, data.bots])}
         data={data}
         projects={projects}
         disabled={disabled}
@@ -193,6 +214,7 @@ function Fields({ data, projects, disabled, run }) {
       />
       <SelectField
         label={uiText('新任務的工作流程')}
+        placeholder={uiText('選擇工作流程')}
         value={workflowId}
         onChange={setWorkflow}
         options={[{ value: '', label: uiText('預設') }, ...workflows.map((w) => ({ value: w.id, label: w.name }))]}

@@ -1,4 +1,5 @@
 'use strict'
+const { AsyncLocalStorage } = require('node:async_hooks')
 const { randomUUID } = require('node:crypto')
 const { createGitHub, GitHubError } = require('./github.cjs')
 const { createStore, covers, round, triggers } = require('./sync.cjs')
@@ -13,6 +14,9 @@ const reasons = {
   other_account: '這個憑證屬於另一個 GitHub 帳號，請新增連線。',
   not_github: '請選擇 GitHub 的連線或權杖。',
   not_token: '這個保管庫項目不是有效的權杖。',
+  personal: '這個連線只有你能使用，背景同步讀不到。請再按一次連接 GitHub，在「誰能使用」選擇專案共用。',
+  project_gone: '目的專案已封存或刪除，請選擇另一個專案。',
+  workflow_gone: '新任務的工作流程已停用，或不適用這個專案，請重新選擇。',
   not_personal: '這個憑證讀不到 GitHub 帳號，請使用你本人的權杖。',
   oauth_reauth: 'GitHub 授權已失效，請重新連接。',
   oauth_not_connected: '這個 GitHub 帳號的連線已移除，請重新連接。',
@@ -36,6 +40,8 @@ exports.activateConnections = (context) => {
   /** Rounds and list refreshes under way, by connection. Changing or removing the connection aborts them. */
   const running = new Map(), listing = new Map(), statuses = new Map()
   let closed = false, pending = 0
+  /** Runs work as this package's own timers do, without the person whose call started it: rounds act the same either way. */
+  const background = AsyncLocalStorage.snapshot()
   const invalid = (message) => {
     throw new context.commands.ValidationError(message)
   }
@@ -74,13 +80,12 @@ exports.activateConnections = (context) => {
     }
   }
   /** Tokens are asked for at each use: a broker token changes every few hours, a vault item whenever the person edits it. */
-  function client(credential, signal, budget) {
-    const app = !!broker(credential)
+  function client({ credential, kind }, signal, budget) {
     let saved
     return createGitHub({
       signal: signal ? AbortSignal.any([closing.signal, signal]) : closing.signal,
       budget,
-      token: app
+      token: kind === 'oauth'
         ? async (fresh) => (await ws.oauth.accessToken(credential, fresh ? { fresh: true } : undefined)).token
         : (fresh) => (fresh ? Promise.reject(new GitHubError('unauthorized')) : (saved ??= vaultToken(credential))),
     })
@@ -98,7 +103,19 @@ exports.activateConnections = (context) => {
     if (before.credential && !rows.some((c) => c.credential === before.credential)) ws.credentials.release(before.credential)
   }
 
-  async function sync(id, signal) {
+  /** Why new tasks cannot go where they are meant to; `undefined` where only the page may ask. */
+  function destination({ projectId, workflowId }) {
+    let projects
+    try {
+      projects = ws.intake.projects()
+    } catch {
+      return undefined
+    }
+    const project = projects.find((p) => p.id === projectId)
+    return !project ? 'project_gone' : workflowId && !project.workflows.some((w) => w.id === workflowId) ? 'workflow_gone' : null
+  }
+
+  async function sync(id, signal, { again, gone }) {
     const config = read(id)
     if (closed || !config?.enabled) return
     const store = createStore(db, id)
@@ -106,9 +123,17 @@ exports.activateConnections = (context) => {
     if (paused > Date.now()) return void statuses.set(id, { ...statuses.get(id), retryAt: paused })
     const alive = () => !closed && !!read(id)?.enabled && read(id).revision === config.revision
     try {
+      if (gone) throw new GitHubError(gone)
+      if (gone === null) store.set('blocked', null)
+      else
+        try {
+          ws.intake.watched({ projectId: config.projectId })
+        } catch (e) {
+          throw e.code === 'intake_not_authorized' ? new GitHubError('project_gone') : e
+        }
       const result = await round({
-        client: client(config.credential, signal, requestsPerRound), app: !!broker(config.credential),
-        store, config, intake: ws.intake, alive,
+        client: client(config, signal, requestsPerRound), app: config.kind === 'oauth',
+        store, config, again, intake: ws.intake, alive,
         onLogin: (login) => save({ ...read(id), login }),
       })
       if (!alive()) return
@@ -121,12 +146,12 @@ exports.activateConnections = (context) => {
         error: e.code === 'rate_limited' ? null : explain(e), reauth: reauth.has(e.code) })
     }
   }
-  function run(id) {
-    const current = running.get(id)
-    if (current) return
-    const controller = new AbortController(), revision = read(id)?.revision
+  function run(id, again = false) {
+    if (running.has(id)) return
+    const controller = new AbortController(), config = read(id)
+    const revision = config?.revision, gone = config?.enabled ? destination(config) : undefined
     running.set(id, controller)
-    hold(() => sync(id, controller.signal)).catch(() => {}).finally(() => {
+    background(() => hold(() => sync(id, controller.signal, { again, gone }))).catch(() => {}).finally(() => {
       running.delete(id)
       if (closed) return
       const now = read(id)
@@ -142,10 +167,10 @@ exports.activateConnections = (context) => {
   function refresh(id) {
     if (!listing.has(id))
       listing.set(id, hold(async () => {
-        const { credential, account, revision } = read(id)
-        const github = client(credential)
+        const { credential, kind, account, revision } = read(id)
+        const github = client({ credential, kind })
         if ((await github.user()).account !== account) throw new GitHubError('other_account')
-        const found = await github.repositories(!!broker(credential))
+        const found = await github.repositories(kind === 'oauth')
         const config = closed ? null : read(id)
         if (config?.revision !== revision) return
         const store = createStore(db, id)
@@ -168,20 +193,27 @@ exports.activateConnections = (context) => {
   })
 
   function describe(c) {
-    const { id, login, projectId, workflowId, enabled, credential } = c
+    const { id, login, projectId, workflowId, enabled, credential, kind } = c
     const link = broker(credential), item = ws.credentials.describe(credential), status = statuses.get(id)
-    const rows = createStore(db, id).repositories()
-    const gone = !item || item.available === false, lost = gone || (link && link.status !== 'ok')
+    const store = createStore(db, id), rows = store.repositories()
+    const lost = !item ? (kind === 'oauth' ? 'oauth_not_connected' : 'credential_not_found')
+      : item.available === false ? 'credential_vault_unavailable'
+      : link && link.status !== 'ok' ? 'oauth_reauth' : null
+    const gone = enabled && destination(c)
     return {
       id, login, projectId, workflowId, enabled, all: c.all, repositories: c.repositories, triggers: c.triggers, bots: c.bots,
-      kind: link ? 'oauth' : 'token',
-      credential: link ? null : item,
+      kind,
+      credential: kind === 'oauth' ? null : item,
       installUrl: link?.installUrl ?? null,
-      reauth: lost || !!status?.reauth,
-      error: gone ? reasons.credential_not_found : lost ? reasons.oauth_reauth : (status?.error ?? null),
+      reauth: !!lost || !!status?.reauth,
+      error: reasons[lost || gone] ?? status?.error ?? null,
       available: rows.filter((r) => r.missing === null).map((r) => ({ id: r.id, name: r.name, private: r.private })),
       /** Covered repositories that cannot be read: gone from the account's list, or refused on the last read. */
       unreadable: rows.filter((r) => covers(c, r.id) && (r.missing !== null || (enabled && r.error))).map((r) => ({ id: r.id, name: r.name, retry: r.missing === null && r.error === 'failed' })),
+      /** What could not be handed to Atelier after every try. */
+      undelivered: store.undelivered().map(({ key, kind, name, number, url }) => ({
+        key, kind, name: `${name}#${number}`, url: /^https:\/\/github\.com\//.test(url) ? url : `https://github.com/${name}/pull/${number}`,
+      })),
       synced: status?.at ?? null,
       delivered: status?.delivered ?? null,
       retryAt: status?.retryAt > Date.now() ? status.retryAt : null,
@@ -198,7 +230,10 @@ exports.activateConnections = (context) => {
       try {
         const link = broker(credential)
         if (link && link.provider !== 'github') throw new GitHubError('not_github')
-        const github = client(credential)
+        // Background rounds run without the person, so a connection kept to them would never sync.
+        if (!background(() => ws.credentials.describe(credential))) throw new GitHubError('personal')
+        const kind = link ? 'oauth' : 'token'
+        const github = client({ credential, kind })
         const person = await github.user().catch((e) => {
           throw e.code === 'forbidden' ? new GitHubError('not_personal') : e
         })
@@ -213,9 +248,9 @@ exports.activateConnections = (context) => {
         const previous = pinned ?? all().find((c) => c.account === person.account)
         const project = ws.intake.projects().some((p) => p.id === item.projectId) ? item.projectId : null
         const next = previous
-          ? { ...previous, ...person, credential, revision: previous.revision + 1 }
+          ? { ...previous, ...person, credential, kind, revision: previous.revision + 1 }
           : {
-              id: randomUUID(), ...person, credential, projectId: project, workflowId: null, enabled: false, all: true, repositories: [],
+              id: randomUUID(), ...person, credential, kind, projectId: project, workflowId: null, enabled: false, all: true, repositories: [],
               triggers: { own: true, mention: true, review: true }, bots: false, since: {}, revision: 1,
             }
         save(next)
@@ -228,7 +263,11 @@ exports.activateConnections = (context) => {
         run(next.id)
         return { id: next.id }
       } catch (e) {
-        if (!closed) settle({ credential })
+        if (!closed) {
+          // 訊息匣 got the item from the same pick; only what that pick gave it goes back.
+          ws.credentials.withdrawShared(credential)
+          settle({ credential })
+        }
         invalid(explain(e))
       }
     },
@@ -277,7 +316,14 @@ exports.activateConnections = (context) => {
       createStore(db, id).clear()
     },
     sync({ id }) {
-      if (read(id)?.enabled) run(id)
+      if (read(id)?.enabled) run(id, true)
+    },
+    /** Puts aside an item that could not become a task; it stays handled. */
+    dismiss({ id, key }) {
+      const store = read(id) && createStore(db, id)
+      if (!store?.undelivered().some((item) => item.key === key)) return
+      store.handle(key)
+      store.dequeue(key)
     },
     async repositories({ id }) {
       if (!read(id)) return
@@ -294,6 +340,13 @@ exports.activateConnections = (context) => {
       return (await handler(input || {})) ?? { ok: true }
     })
 
+  /** The project's own connections that cover a repository, syncing or not. */
+  const covering = (projectId, name) =>
+    !projectId ? [] : all().filter((c) => c.projectId === projectId).flatMap((c) => {
+      const repository = createStore(db, c.id).repositories().find((r) => r.missing === null && covers(c, r.id) && r.name.toLowerCase() === name.toLowerCase())
+      return repository ? [{ connection: c, repositoryId: repository.id }] : []
+    })
+
   /** A task reads a pull request with its own project's connection. The result never carries a token. */
   context.commands.register(context.id + '.agent.read', async (input) => {
     if (closed) invalid('GitHub 擴充已停用。')
@@ -304,15 +357,11 @@ exports.activateConnections = (context) => {
     if (thread !== undefined && (!Number.isSafeInteger(thread) || thread <= 0)) invalid('thread 必須是審查留言的編號。')
     if (file !== undefined && (typeof file !== 'string' || !file || file.length > 4096)) invalid('file 必須是檔案路徑。')
     if (offset !== undefined && (!Number.isSafeInteger(offset) || offset < 0 || file === undefined)) invalid('offset 只能搭配 file 使用。')
-    const name = target.name.toLowerCase()
     let refusal = '這個專案的 GitHub 連線不包含這個儲存庫，請到 設定 → GitHub 檢查。'
     return hold(async () => {
-      for (const c of all()) {
-        if (!projectId || c.projectId !== projectId) continue
-        const repository = createStore(db, c.id).repositories().find((r) => r.missing === null && covers(c, r.id) && r.name.toLowerCase() === name)
-        if (!repository) continue
+      for (const { connection, repositoryId } of covering(projectId, target.name)) {
         try {
-          return await readPullRequest(client(c.credential, undefined, 60), { ...target, repositoryId: repository.id }, { thread, file, offset })
+          return await readPullRequest(client(connection, undefined, 60), { ...target, repositoryId }, { thread, file, offset })
         } catch (e) {
           refusal = explain(e)
         }
@@ -320,4 +369,23 @@ exports.activateConnections = (context) => {
       invalid(refusal)
     })
   })
+
+  /** GraphQL quotas used up, by connection. They are the connection's own, apart from the one sync reads with. */
+  const spent = new Map()
+  /** For Atelier's own reads of a project's pull requests: the answer as text, as `gh api graphql` prints it. */
+  return {
+    covering: (projectId, name) => (closed ? [] : covering(projectId, name)),
+    graphql: ({ id, credential, kind }, query) => hold(() => background(async () => {
+      if (closed) throw new GitHubError('stopped')
+      if (spent.get(id) > Date.now()) throw new GitHubError('rate_limited')
+      try {
+        return JSON.stringify((await client({ credential, kind }, undefined, 10).call('/graphql', { body: { query } })).data)
+      } catch (e) {
+        if (e.code === 'rate_limited') spent.set(id, e.retryAt ?? Date.now() + 60_000)
+        throw e
+      }
+    })),
+    /** Whether the connection may not read, as opposed to GitHub being out of reach. */
+    refused: (e) => reauth.has(e?.code) || ['forbidden', 'not_found', 'not_token', 'oauth_scope_missing', 'oauth_app_missing', 'credential_vault_unavailable'].includes(e?.code),
+  }
 }

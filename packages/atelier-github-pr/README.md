@@ -9,14 +9,16 @@ needs Atelier API 1.35 and runs in the workspace's daemon; nothing here writes t
 設定 → GitHub lists the connected accounts, one per GitHub user (the numeric id, so a renamed login stays the same
 connection). Each is authorized in one of two ways, and either can replace the other for the same user:
 
-- 連接 GitHub signs in through the workspace's GitHub App. 在 GitHub 選擇儲存庫 opens the App's page, where the person
+- 連接 GitHub signs in through the workspace's GitHub App. Choose a project under 誰能使用: a connection kept to one
+  person is refused, because background sync runs without that person. 在 GitHub 選擇儲存庫 opens the App's page, where the person
   chooses what Atelier may read. The App needs Pull requests (read and write), Contents, Commit statuses, Deployments
   and Metadata (read).
 - 指定憑證 takes a personal access token from the vault. It reads the repositories the token can.
 
 The package stores a handle and never a token. Each round takes the current token from the host and uses it only
 against `https://api.github.com`. 移除連線 stops syncing and clears the read history; tasks stay. The item is also shared
-with `atelier-outbox`, which holds it separately so an approved reply can go out from the same account.
+with `atelier-outbox`, which holds it separately so an approved reply can go out from the same account. When a picked
+item is refused, what that pick gave `atelier-outbox` is taken back.
 
 ## Sync
 
@@ -26,16 +28,24 @@ whether bots count. Turning sync on starts from that moment; older comments open
 
 - Every pull request has one task. While it is open, later comments go to it.
 - Issue comments, review comments and submitted reviews count. A review that only wraps inline comments does not count
-  a second time. The account's own comments never open a task.
+  a second time. The account's own comments never open a task, and settle what came before them in the same place.
+- A review comment counts from the moment its review was submitted. The comments of a new review are read with it, since
+  submitting does not always move them in the repository's own listing.
+- Two accounts with the same destination project each get their own events (`recipient` is the numeric account id).
 - A mention is the exact login outside code and quoted text, so `@mei-ling` does not mention `mei`.
 - A review requested from a team opens nothing: the App's permissions do not include reading teams, so membership
   cannot be checked. A request to the person does.
 - Renamed and transferred repositories continue under their new name. A repository that can no longer be read is named
   on the page, and the others continue.
 - A round is bounded (100 repositories, 600 requests) and the next continues where it stopped. Unchanged lists cost no
-  quota (ETag). `Retry-After` and rate limits are respected, and a tenth of the quota is left for other uses. Progress
-  is saved only after a comment has been handed over, so a restart or a failure in the middle neither loses nor
-  repeats one.
+  quota (ETag). `Retry-After` and rate limits are respected, and a tenth of the quota is left for other uses. A
+  repository is read first and handed over oldest first after that, from a stored queue, so a restart or a failure in
+  the middle neither loses nor repeats an item. A repository that needs several rounds hands over after the last.
+- An item Atelier does not take is tried again after 4 and 15 minutes, 1, 4 and 12 hours, while the others go on. After
+  that, or at once when no retry can help, the page names it with a link and 略過; 立即同步 tries it once more. When the
+  refusal is about a stored secret, the title and file path are left out.
+- When the destination project or workflow is gone, reading stops and the page says what to choose.
+- A repository is checked by its id, so another one that took over its name is never read or delivered.
 - Pausing, changing or removing a connection stops its current round.
 
 A task reads its pull request with
@@ -50,13 +60,15 @@ is the task's own project can be read. Replies go through 訊息匣 (`atelier-ou
 
 ## Readers for Atelier
 
-These work without a connection and use the credentials Atelier passes in, connected or not: their input does not name
-the project, so the package cannot tell whether a connection may be used.
+These work without a connection, with the credentials Atelier passes in. Pull request status and events are read with a
+connection instead when the task's project (`projectId`, API 1.35) is that connection's destination and it covers the
+repository, syncing or not. When the connection may not read the pull request, Atelier's credentials do. A connection's
+quota never counts against Atelier's.
 
 - `github` pull request status: up to 20 pull requests per GraphQL request, at most four at a time, one result per URL.
   Preview environments count only for the exact current head. The newest deployment of each environment wins;
   Production is ignored. URLs must be HTTP or HTTPS without credentials.
-- `github-pr-events` (behind `wait-external`): `readEvents({url, cursor, readGraphql, onRateLimit})` returns reviews,
+- `github-pr-events` (behind `wait-external`): `readEvents({url, cursor, projectId, readGraphql, onRateLimit})` returns reviews,
   comments, merge and close after the cursor, oldest first, with `byViewer` and `waitingOn`. The cursor is JSON
   `{at, ids}`. It reads the latest 100 reviews and comments and the first 100 threads with their latest 50 comments.
 - `github` repository publication (from `atelier-github-publication`): `readPullRequest`, `compareCommits` and the

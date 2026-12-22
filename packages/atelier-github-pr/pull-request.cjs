@@ -33,6 +33,8 @@ root:comments(first:1){nodes{databaseId}} comments(last:${limits.replies}){total
 async function readPullRequest(client, { owner, repo, number, repositoryId }, { thread, file, offset = 0 } = {}) {
   const base = `/repos/${owner}/${repo}/pulls/${number}`
   if (file !== undefined) {
+    // A name can pass to another repository after a rename; access was given to this one.
+    if ((await client.call(base)).data?.base?.repo?.id !== repositoryId) throw new GitHubError('not_found')
     let seen = 0
     for await (const files of client.pages(base + '/files?per_page=100')) {
       const found = files.find((f) => f.filename === file)
@@ -45,7 +47,6 @@ async function readPullRequest(client, { owner, repo, number, repositoryId }, { 
     const { data } = await client.call('/graphql', { body: { query: metadataQuery, variables: { owner, repo, number, after } } })
     if (data?.errors?.some((e) => e?.type === 'RATE_LIMITED')) throw new GitHubError('rate_limited')
     const found = data?.data?.repository
-    // A name can pass to another repository after a rename; access was given to this one.
     if (!found?.pullRequest || found.databaseId !== repositoryId) throw new GitHubError('not_found')
     return found.pullRequest
   }

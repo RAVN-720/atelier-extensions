@@ -6,10 +6,10 @@ const { JSDOM } = require('jsdom')
 const view = readFileSync(__dirname + '/dist/view.js', 'utf8')
 
 async function waitFor(read) {
-  for (let i = 0; i < 150; i++) {
+  // Ends as soon as the condition holds; the limit only has to outlast a busy machine.
+  for (const end = Date.now() + 30_000; Date.now() < end; await new Promise((r) => setTimeout(r, 10))) {
     const value = read()
     if (value) return value
-    await new Promise((r) => setTimeout(r, 10))
   }
   assert.fail('Expected view did not appear')
 }
@@ -17,7 +17,7 @@ const projects = [{ id: 'one', name: 'Harbor', workflows: [{ id: 'flow', name: '
 const connection = (patch) => ({
   id: 'a', login: 'mei', projectId: 'one', workflowId: null, enabled: true, all: true, repositories: [], triggers: { own: true, mention: true, review: true },
   bots: false, kind: 'oauth', credential: null, installUrl: 'https://github.com/apps/harbor-atelier/installations/new', reauth: false, error: null,
-  available: [{ id: 1, name: 'harbor/docs', private: true }, { id: 2, name: 'harbor/ship', private: true }], unreadable: [], synced: 1000, delivered: 3, retryAt: null, busy: false, ...patch,
+  available: [{ id: 1, name: 'harbor/docs', private: true }, { id: 2, name: 'harbor/ship', private: true }], unreadable: [], undelivered: [], synced: 1000, delivered: 3, retryAt: null, busy: false, ...patch,
 })
 const vault = (patch) => connection({ kind: 'token', installUrl: null, credential: { id: 'g', name: 'GH_TOKEN', scope: 'global' }, ...patch })
 
@@ -87,6 +87,8 @@ test('without an install page there is no button for it, and only an OAuth conne
     await waitFor(() => page.button('確認移除'))
     assert.match(page.text(), /無法復原/)
     assert.equal(page.text().includes('連線應用程式'), mentions)
+    assert.match(page.text(), /訊息匣若也獲准使用/)
+    if (!mentions) assert.match(page.text(), /要完全撤銷，請在 GitHub 撤銷權杖/)
     page.button('確認移除').click()
     await waitFor(() => page.calls.some(([op]) => op === 'disconnect'))
   }
@@ -116,6 +118,12 @@ test('pausing keeps the saved settings and leaves an unsaved edit out', async (t
   page.button('暫停同步').click()
   await waitFor(() => page.saves().length)
   assert.deepEqual([page.saves()[0][1].enabled, page.saves()[0][1].bots], [false, false])
+  // Paused, the edit is still there to be saved.
+  page.data.connections = [connection({ enabled: false })]
+  page.w.dispatchEvent(new page.w.Event('focus'))
+  await waitFor(() => page.button('啟用同步'))
+  assert.equal(page.all('[role=switch][aria-label=包含機器人的留言]')[0].getAttribute('aria-checked'), 'true')
+  assert.ok(page.button('只儲存'))
 })
 
 test('problems and a needed reconnection stay visible, and a refusal shows its reason', async (t) => {
@@ -126,6 +134,29 @@ test('problems and a needed reconnection stay visible, and a refusal shows its r
   page.data.refuse = '這個憑證屬於另一個 GitHub 帳號，請新增連線。'
   page.button('立即同步').click()
   await waitFor(() => page.text().includes(page.data.refuse))
+})
+
+test('what could not become a task is named with a link, and can be put aside', async (t) => {
+  const items = [
+    { key: 'github:1:comment:7', kind: 'comment', name: 'harbor/ship#5', url: 'https://github.com/harbor/ship/pull/5#issuecomment-7' },
+    { key: 'github:1:review_request:8', kind: 'review_request', name: 'harbor/ship#6', url: 'https://github.com/harbor/ship/pull/6' },
+  ]
+  const page = mount(t, [connection({ undelivered: items })])
+  await waitFor(() => /有 2 則內容無法開任務/.test(page.text()))
+  await page.open()
+  assert.deepEqual(page.all('[role=alert] a').map((a) => [a.textContent, a.getAttribute('href')]), [['harbor/ship#5', items[0].url], ['harbor/ship#6', items[1].url]])
+  assert.match(page.all('[role=alert]')[0].textContent, /留言無法開任務/)
+  assert.match(page.all('[role=alert]')[1].textContent, /審查邀請無法開任務/)
+  page.all('[role=alert] button')[0].click()
+  await waitFor(() => page.calls.some(([op]) => op === 'dismiss'))
+  assert.deepEqual(page.calls.find(([op]) => op === 'dismiss')[1], { id: 'a', key: items[0].key })
+})
+
+test('a removed OAuth account is never called a deleted vault item', async (t) => {
+  const page = mount(t, [connection({ installUrl: null, reauth: true, error: '這個 GitHub 帳號的連線已移除，請重新連接。' })])
+  await page.open()
+  assert.doesNotMatch(page.text(), /保管庫項目/)
+  assert.ok(page.button('重新連接'))
 })
 
 test('a refresh changes what changed and keeps an edit in progress; one failed read says nothing', async (t) => {

@@ -52,6 +52,7 @@ test('either way gives the same connection, and one replaces the other on the sa
   await h.read()
   assert.deepEqual(h.keys(), ['github:1001:comment:' + comment.id])
   assert.equal(await h.connect('vault-mei', id), id)
+  assert.deepEqual(h.withdrawn, [])
   assert.deepEqual(h.released, ['vault-mei', 'oauth-mei'])
   // Reconnecting with the handle in use keeps it.
   await h.connect('vault-mei', id)
@@ -63,6 +64,8 @@ test('another account, another provider or a useless item is refused, and only a
   const id = await h.connect(h.authorize())
   await assert.rejects(h.connect('vault-kai', id), /另一個 GitHub 帳號/)
   assert.deepEqual(h.released, ['vault-kai'])
+  // What 訊息匣 got from this pick goes back too.
+  assert.deepEqual(h.withdrawn, ['vault-kai'])
   await h.connect('vault-kai')
   await assert.rejects(h.connect('vault-kai', id), /另一個 GitHub 帳號/)
   // Still used by the other connection.
@@ -83,7 +86,7 @@ test('no token reaches the view, the store or a task', async (t) => {
   await h.enabled({}, h.authorize())
   g.comment(repo, 5, kai, 'one')
   await h.read()
-  const stored = ['connections', 'state', 'repositories', 'pulls', 'handled', 'pull_tasks'].map((name) => h.db.prepare('SELECT * FROM ' + name).all())
+  const stored = ['connections', 'state', 'repositories', 'pulls', 'handled', 'pull_tasks', 'queue'].map((name) => h.db.prepare('SELECT * FROM ' + name).all())
   assert.doesNotMatch(JSON.stringify([await h.commands.list(), stored, h.routed]), /ghu-|pat-mei/)
 })
 
@@ -165,4 +168,30 @@ test('refreshing the repositories shows what the person just allowed on GitHub',
   g.installed = []
   await h.commands.repositories({ id })
   assert.deepEqual((await h.list())[0].available, [])
+})
+
+test('a connection only the person can use is refused, with what to choose instead; a shared one is not', async (t) => {
+  const { h } = world(t)
+  const mine = h.authorize()
+  h.personal.add(mine)
+  await assert.rejects(h.connect(mine), /只有你能使用.*專案共用/)
+  assert.deepEqual(await h.list(), [])
+  assert.deepEqual([h.withdrawn, h.released], [[mine], [mine]])
+  h.personal.clear()
+  await h.connect(mine)
+  assert.equal((await h.list()).length, 1)
+})
+
+test('a removed account says it was disconnected, and only a vault item says it was deleted', async (t) => {
+  const { h } = world(t)
+  const oauth = h.authorize()
+  await h.connect(oauth)
+  await h.connect('vault-kai')
+  h.items.delete(oauth)
+  h.items.delete('vault-kai')
+  const rows = await h.list()
+  assert.deepEqual(rows.map((c) => [c.login, c.kind, c.reauth, c.error]), [
+    ['mei', 'oauth', true, '這個 GitHub 帳號的連線已移除，請重新連接。'],
+    ['kai-lin', 'token', true, '保管庫項目已刪除，請重新連接或重新選擇。'],
+  ])
 })
