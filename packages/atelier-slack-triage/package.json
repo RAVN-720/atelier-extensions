@@ -7,7 +7,7 @@
   "private": true,
   "main": "./index.cjs",
   "engines": {
-    "atelier": "^1.29.0",
+    "atelier": "^1.30.0",
     "node": ">=22.13.0"
   },
   "contributes": {
@@ -37,6 +37,9 @@
           "pick-credential"
         ]
       }
+    ],
+    "shareCredentialsWith": [
+      "atelier-outbox"
     ]
   },
   "files": [
