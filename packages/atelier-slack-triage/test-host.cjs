@@ -24,7 +24,9 @@ function open(t, { db = new DatabaseSync(':memory:'), secrets = {}, granted = []
   const commands = {},
     grants = new Set(granted),
     receipts = new Map(events),
-    f = { db, secrets, grants, tasks, commands, time: 1780000000000, said: [], notes: [], invalid: [], watched: [], routed: [], released: [] }
+    f = { db, secrets, grants, tasks, commands, time: 1780000000000, said: [], notes: [], invalid: [], watched: [], routed: [], released: [],
+      // Private conversations conversations.list returns by type, and Slack error codes by type or conversation id.
+      conversations: { im: [], mpim: [] }, failing: {} }
   let dispose
   const access = (id) => {
     if (!grants.has(id)) throw new Error('no grant for ' + id)
@@ -71,9 +73,12 @@ function open(t, { db = new DatabaseSync(':memory:'), secrets = {}, granted = []
     route: async (input) =>
       once('event', input, () => {
         f.routed.push(input)
-        const { projectId, scope } = input
+        const { projectId, scope, taskId: given } = input
         const watch = f.watched.find((x) => x.projectId === projectId && x.url === scope)
-        const owner = watch || tasks.find((x) => x.projectId === projectId && x.scope === scope && x.status === 'in_progress')
+        // As in Atelier: a named task first, then the thread's watch, then the task that has the thread.
+        const named = given && find(projectId, given)
+        if (named && !['in_progress', 'done'].includes(named.status)) throw new Error('task not open')
+        const owner = named || watch || tasks.find((x) => x.projectId === projectId && x.scope === scope && x.status === 'in_progress')
         const { taskId } = owner || Object.assign(create(projectId, input), { scope })
         return { taskId, action: owner ? 'followup' : 'created' }
       }),
@@ -97,13 +102,20 @@ function open(t, { db = new DatabaseSync(':memory:'), secrets = {}, granted = []
     const mine = f.said.filter((m) => m.to === token)
     const ok = (data) => Response.json({ ok: true, ...data })
     if (method === 'auth.test') return ok({ team_id, user_id, url: home })
-    if (method === 'conversations.list') return ok({ channels: [] })
+    const failed = (key) => f.failing[key] && Response.json({ ok: false, error: f.failing[key] })
+    if (method === 'conversations.list') {
+      const type = input.get('types')
+      return failed(type) || ok({ channels: (f.conversations[type] || []).map((id) => ({ id, ['is_' + type]: true })) })
+    }
+    if (method.startsWith('conversations.') && failed(input.get('channel'))) return failed(input.get('channel'))
     if (method === 'search.messages') {
       const query = input.get('query')
       const matches = mine.filter((m) =>
-        query === 'is:dm' ? m.channel[0] === 'D' : query === 'from:me' ? m.user === user_id : m.text.includes(query),
+        query === 'is:dm' ? m.channel[0] === 'D' || m.mpim : query === 'from:me' ? m.user === user_id : m.text.includes(query),
       )
-      return ok({ messages: { matches: matches.map((m) => ({ ...m, type: 'message', channel: { id: m.channel } })) } })
+      // A message with `mpim` is in a group DM, whose id starts with C like a channel's.
+      const channel = ({ channel: id, mpim }) => ({ id, ...(mpim && { is_mpim: true }) })
+      return ok({ messages: { matches: matches.map(({ mpim, ...m }) => ({ ...m, type: 'message', channel: channel({ ...m, mpim }) })) } })
     }
     const root = method === 'conversations.replies' && input.get('ts')
     const messages = mine.filter(

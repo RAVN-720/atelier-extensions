@@ -1,6 +1,6 @@
 {
   "name": "atelier-slack-triage",
-  "version": "1.7.0",
+  "version": "1.8.0",
   "displayName": "Slack 同步",
   "category": "integration",
   "description": "Slack 上標註你、私訊你或發在指定頻道的訊息，開任務或接到正在處理的任務。",

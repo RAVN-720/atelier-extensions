@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.8.0
+
+- A private conversation (one-to-one or group DM, with the replies in its threads) is one unit of work, and so is a channel thread. Up to 1.7 every top-level private message opened its own task and woke its own agent.
+- New messages of one conversation or thread go together: they wait until two minutes pass without another one (at most ten minutes after the first), then reach Atelier as one event that names the conversation, the people, how many messages and from when to when, with links to the first and the latest. The agent reads them in Slack and drafts at most one reply, to the latest message. Message text still never enters Atelier.
+- The batch follows up the conversation's newest open task, including tasks 1.7 opened for single messages; otherwise it opens one. Messages 1.6 and 1.7 already delivered are not delivered again.
+- Your own message in a conversation answers what waits there before it: those messages go nowhere, and drafts already waiting for that conversation are outdated.
+- Group DMs whose ids start with C, as Slack gives them now, are read as private messages. Up to 1.7 they were dropped, and their history reader failed.
+- A private conversation that cannot be read any more (`channel_not_found`, `not_in_channel`) is skipped and listed in the sync status by id, instead of reporting missing scopes. Only a missing scope names the scopes to add.
 ## 1.7.0
 
 - Renamed to 「Slack 同步」. Setup moved to 設定 → Slack 同步; the 「Slack 回饋」 page and the Slack section on tasks are removed.

@@ -40,6 +40,7 @@ function setup(t) {
   const reader = createGroupMentions({ ...account, db, fetch, since: start, now: () => world.time, onMessage: notify.deliver })
   t.after(() => {
     reader.stop()
+    notify.stop()
     db.close()
   })
   return { world, reader, notify }
@@ -47,7 +48,7 @@ function setup(t) {
 const group = (id, users = ['UME', 'UOTHER'], patch = {}) => ({ id, team_id: 'TABC', users, date_delete: 0, ...patch })
 
 test('a tag on a group I belong to opens work once; other, deleted and earlier ones do not', async (t) => {
-  const { world, reader } = setup(t)
+  const { world, reader, notify } = setup(t)
   world.groups = [group('SMINE'), group('SOTHER', ['UOTHER']), group('SGONE', undefined, { date_delete: 5 })]
   world.messages = {
     '<@SMINE>': [
@@ -59,9 +60,10 @@ test('a tag on a group I belong to opens work once; other, deleted and earlier o
   }
   await reader.poll()
   await reader.poll()
+  await notify.flush()
   assert.deepEqual([...new Set(world.queries)], ['<@SMINE>'])
   assert.equal(world.routed.length, 1)
-  assert.match(world.routed[0].content, /tags a user group/)
+  assert.match(world.routed[0].content, /tag a user group/)
   assert.equal(world.routed[0].content.includes('staging'), false)
   assert.equal(reader.status().error, null)
 })
@@ -74,14 +76,15 @@ test('a live event with the subteam form counts, and naming me directly is a dir
   await notify.deliver({ ...event, text: '<!subteam^SMINE|@web> hello' })
   await notify.deliver({ ...event, ts: at(31), text: '<!subteam^SMINE> <@UME> hello' })
   await notify.deliver({ ...event, ts: at(32), text: '<!subteam^SOTHER> hello' })
+  await notify.flush()
   assert.deepEqual(
-    world.routed.map((r) => /tags a user group/.test(r.content)),
+    world.routed.map((r) => /tag a user group/.test(r.content)),
     [true, false],
   )
 })
 
 test('groups take turns, membership follows Slack, and a missing permission is reported', async (t) => {
-  const { world, reader } = setup(t)
+  const { world, reader, notify } = setup(t)
   world.groups = ['SA', 'SB', 'SC'].map((id) => group(id))
   await reader.poll(2)
   await reader.poll(2)
@@ -98,5 +101,6 @@ test('groups take turns, membership follows Slack, and a missing permission is r
   world.messages = { '<@SB>': [message('SB', 7300)] }
   await reader.poll()
   assert.equal(reader.status().error, 'missing_scope')
+  await notify.flush()
   assert.equal(world.routed.length, 1)
 })
