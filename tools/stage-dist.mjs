@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Builds out/: one folder per package (mode 0644 files) and a sorted index.json. Run after `npm run build`. Never runs package scripts.
-//   SDK package (package.json):      exactly the files `npm pack` would publish, with a normalized package.json.
+//   SDK package (package.json):      the files `npm pack` would publish plus its `icon`, with a normalized package.json.
 //   Managed package (extension.json): extension.json, the `npm pack` files of its workspace package.json if it has one, and every
 //                                     file the manifest names (server entry, readme, changelog, emblem, workflows, skill folders);
 //                                     its package.json is workspace metadata and is not shipped.
@@ -77,6 +77,8 @@ export function stage({ root = REPO_ROOT, out = join(root, 'out'), log = console
     const target = join(out, id)
     const paths = new Set(source ? packFiles(dir) : [])
     paths.delete('package.json')
+    // The package icon ships even when `files` leaves it out; verify-dist checks it is there.
+    if (!managed && typeof source.icon === 'string' && existsSync(join(dir, source.icon))) paths.add(source.icon.replace(/^\.\//, ''))
     if (managed) {
       paths.add(MANIFEST_FILE)
       for (const path of manifestReferences(raw, { exists: path => existsSync(join(dir, path)), listDir: path => listFiles(join(dir, path)) })) paths.add(path)

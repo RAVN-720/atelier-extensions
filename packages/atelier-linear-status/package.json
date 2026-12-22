@@ -1,12 +1,13 @@
 {
   "name": "atelier-linear-status",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Read-only Linear badge states and comment watches for Atelier",
   "private": true,
   "main": "./index.cjs",
   "engines": {
-    "atelier": "1.21.0"
+    "atelier": "^1.32.0"
   },
+  "icon": "icon.svg",
   "contributes": {
     "quickLinkStatusProviders": [
       "linear"
@@ -17,7 +18,8 @@
   },
   "files": [
     "README.md",
-    "index.cjs"
+    "index.cjs",
+    "icon.svg"
   ],
   "scripts": {
     "test": "node --test *.test.cjs",

@@ -10,6 +10,7 @@ import { contentSha } from './content-sha.mjs'
 import { assertDistPath, assertPackageEntries, EXTENSION_ID, inventory, LIMITS, packagePathKey, readFiles } from './lib/rules.mjs'
 import { NORMALIZED_FIELDS, parseManifest, vendoredSdkVersion, viewList } from './lib/manifest.mjs'
 import { compareManifestVersions, MANIFEST_FILE, parseExtensionManifest } from './lib/extension-manifest.mjs'
+import { checkIcon } from './lib/icon.mjs'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 /** Host limits for view assets (core src/shared/extension-view-limits.json, used by scripts/check-extension-assets.mjs). */
@@ -84,6 +85,15 @@ export function checkProfiles(manifest, byPath) {
   return problems
 }
 
+/** The manifest's `icon` must ship and pass the daemon's image checks (core package-descriptor.ts checkIcon). */
+export function checkPackageIcon(manifest, byPath) {
+  if (manifest.icon === undefined) return []
+  const bytes = byPath.get(manifest.icon)
+  if (!bytes) return [`icon ${manifest.icon} is not shipped`]
+  try { checkIcon(manifest.icon, bytes) } catch (error) { return [`${manifest.icon}: ${error.message}`] }
+  return []
+}
+
 /** A managed extension.json package (core parseExtensionManifest plus the loader's package.json rule). */
 function verifyManaged(id, files, contents, byPath) {
   const problems = []
@@ -97,6 +107,7 @@ function verifyManaged(id, files, contents, byPath) {
   try { manifest = parseExtensionManifest(decode(byPath.get(MANIFEST_FILE)), contents.map(file => file.path)) } catch (error) { problems.push(error.message) }
   if (!manifest) return { problems }
   if (manifest.id !== id) problems.push(`extension.json id ${manifest.id} does not match its folder`)
+  problems.push(...checkPackageIcon(manifest, byPath))
   let views = []
   try { views = viewList(manifest.contributes.views, id) ?? [] } catch (error) { problems.push(error.message) }
   problems.push(...checkViewAssets({ contributes: { views } }, files))
@@ -130,6 +141,7 @@ export function verifyPackage(dir, id, sdkVersion) {
   if (main && !byPath.has(main)) problems.push(`main ${manifest.main} is not shipped`)
   problems.push(...checkViewAssets(manifest, files))
   problems.push(...checkProfiles(manifest, byPath))
+  problems.push(...checkPackageIcon(manifest, byPath))
   const viewScripts = new Set((manifest.contributes.views ?? []).map(view => view.script.replace(/^\.\//, '')))
   problems.push(...auditRequires(contents, viewScripts, metadata.type))
   let sha

@@ -56,7 +56,7 @@ function fixture(t, receive, { files = new Map(), configured = true, connected =
   }
 
   let provider, dispose
-  assert.equal(manifest.engines.atelier, '1.3.0')
+  assert.equal(manifest.engines.atelier, '^1.32.0')
   activate({ calendars: {
     time,
     storage(id) { assert.equal(id, 'google'); return storage },
