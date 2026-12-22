@@ -22,7 +22,7 @@ const rule = (patch) => ({
 const connection = (patch) => ({
   id: 'a', login: 'mei', kind: 'oauth', broker: 'oauth-mei', credential: null, installUrl: 'https://github.com/apps/harbor-atelier/installations/new', reauth: false, error: null,
   retryAt: null, busy: false, projectId: null, owners: [{ id: 501, name: 'harbor' }],
-  available: [{ id: 1, name: 'harbor/docs', private: true, owner: 501 }, { id: 2, name: 'harbor/ship', private: true, owner: 501 }], rules: [rule()], undelivered: [], ...patch,
+  available: [{ id: 1, name: 'harbor/docs', private: true, owner: 501 }, { id: 2, name: 'harbor/ship', private: true, owner: 501 }], rules: [rule()], undelivered: [], pending: null, ...patch,
 })
 const vault = (patch) => connection({ kind: 'token', broker: null, installUrl: null, credential: { id: 'g', name: 'GH_TOKEN', scope: 'global' }, ...patch })
 
@@ -183,7 +183,15 @@ test('a long choice can be searched, and the choice stays', async (t) => {
   page.all('[data-part=scopes] input')[0].click()
   type('')
   await waitFor(() => page.all('[data-part=scopes] label').length === 31)
-  assert.deepEqual(page.all('[data-part=scopes] input:checked').map((i) => i.closest('label').textContent), ['harbor/dock-17'])
+  const checked = () => page.all('[data-part=scopes] input:checked').map((i) => i.closest('label').textContent)
+  assert.deepEqual(checked(), ['harbor/dock-17'])
+  // What would be saved stays in sight whatever is searched.
+  type('dock-21')
+  await waitFor(() => page.all('[data-part=scopes] label').length === 2)
+  assert.deepEqual(checked(), ['harbor/dock-17'])
+  type('nothing like it')
+  await waitFor(() => /沒有符合搜尋的帳號或儲存庫。/.test(page.text()))
+  assert.deepEqual(page.all('[data-part=scopes] label').map((l) => l.textContent), ['harbor/dock-17'])
 })
 
 test('a rule is saved with its own id, and tried or paused by itself', async (t) => {
@@ -301,4 +309,88 @@ test('a refresh changes what changed and keeps an edit in progress; one failed r
   await new Promise((r) => setTimeout(r, 40))
   assert.equal(page.all('[role=alert]').length, 0)
   assert.ok(page.button('儲存'))
+})
+
+const settled = () => new Promise((r) => setTimeout(r, 60))
+const two = () => [rule(), rule({ id: 'r2', scope: { type: 'repository', id: 2, name: 'harbor/ship' } })]
+/** A save that ends when the test says so, leaving `after` as the stored connection. */
+function slow(after, result = { ok: true }) {
+  const save = {}
+  save.result = (op) => op === 'configure' && new Promise((resolve) => (save.finish = () => (after && (save.page.data.connections = [after]), resolve(result))))
+  return save
+}
+
+test('an error stays on the page it belongs to and is gone after leaving it', async (t) => {
+  const page = mount(t, [connection({ rules: two() })])
+  await page.openRule(0)
+  page.data.refuse = '請選擇這個專案的工作流程。'
+  page.toggle('留言提及我').click()
+  await page.press('儲存')
+  await waitFor(() => page.text().includes(page.data.refuse))
+  for (const index of [1, 0]) {
+    page.all('[data-part=connection-back]')[0].click()
+    await waitFor(() => page.button('移除連線'))
+    assert.equal(page.all('[role=alert]').length, 0)
+    page.all('[data-part=connection-row]')[index].click()
+    await waitFor(() => page.button('移除規則'))
+    assert.equal(page.all('[role=alert]').length, 0)
+  }
+})
+
+test('a save that ends after the person left does not bring them back', async (t) => {
+  const save = slow(connection(), { rule: 'r1' })
+  const page = (save.page = mount(t, [connection({ rules: [], projectId: 'one' })], save))
+  await page.open()
+  await page.press('新增同步規則')
+  ;(await waitFor(() => page.all('[data-part=scopes] input')[0])).click()
+  await page.press('啟用同步')
+  await waitFor(() => save.finish)
+  page.all('[data-part=connection-back]')[0].click()
+  await waitFor(() => page.button('移除連線'))
+  save.finish()
+  await waitFor(() => page.all('[data-part=rules] [data-part=connection-row]').length)
+  await settled()
+  assert.equal(page.all('h1')[0].textContent, 'mei')
+})
+
+test('a switch changed while a save is under way stays as an edit, also on the page of a new rule', async (t) => {
+  const bots = connection({ rules: [rule({ bots: true })] })
+  for (const made of [false, true]) {
+    const save = slow(bots, { rule: 'r1' })
+    const page = (save.page = mount(t, [connection(made ? { rules: [], projectId: 'one' } : {})], save))
+    if (made) {
+      await page.open()
+      await page.press('新增同步規則')
+      ;(await waitFor(() => page.all('[data-part=scopes] input')[0])).click()
+    } else await page.openRule()
+    page.toggle('包含機器人的留言').click()
+    await page.press(made ? '啟用同步' : '儲存')
+    await waitFor(() => save.finish)
+    page.toggle('留言提及我').click()
+    save.finish()
+    await waitFor(() => page.button('移除規則') && page.button('儲存') && !page.button('儲存').disabled)
+    await settled()
+    const state = (name) => page.toggle(name).getAttribute('aria-checked')
+    assert.deepEqual([state('留言提及我'), state('包含機器人的留言')], ['false', 'true'])
+    // Undone, nothing is left to save.
+    page.toggle('留言提及我').click()
+    await waitFor(() => !page.button('儲存'))
+  }
+})
+
+test('a refresh renews what was not edited', async (t) => {
+  const page = mount(t, [connection()])
+  await page.openRule()
+  page.toggle('留言提及我').click()
+  page.data.connections = [connection({ rules: [rule({ bots: true })] })]
+  page.w.dispatchEvent(new page.w.Event('focus'))
+  await waitFor(() => page.toggle('包含機器人的留言').getAttribute('aria-checked') === 'true')
+  assert.equal(page.toggle('留言提及我').getAttribute('aria-checked'), 'false')
+})
+
+test('a setting that waits for repositories is shown on the list and the account', async (t) => {
+  const page = mount(t, [connection({ rules: [], owners: [], available: [], pending: { projectId: 'one', enabled: true } })])
+  assert.equal((await waitFor(() => page.all('[data-part=connection-row]')[0])).textContent, 'meiHarbor等待儲存庫')
+  await page.open()
+  assert.match(page.text(), /讀到儲存庫後會開始同步，專案：Harbor。/)
 })

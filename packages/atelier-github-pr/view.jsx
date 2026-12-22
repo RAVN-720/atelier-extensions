@@ -25,6 +25,7 @@ const allStopped = ({ rules }) => rules.some(stopped) && !rules.some((rule) => r
 const ruleState = (rule) => (stopped(rule) ? uiText('已停止') : rule.enabled ? uiText('同步中') : uiText('已暫停'))
 function stateOf(data) {
   if (data.reauth) return uiText('需要重新連接')
+  if (data.pending) return data.pending.enabled ? uiText('等待儲存庫') : uiText('已暫停')
   if (!data.rules.length) return uiText('已連線')
   return allStopped(data) ? uiText('已停止') : data.rules.some((rule) => rule.enabled) ? uiText('同步中') : uiText('已暫停')
 }
@@ -63,14 +64,14 @@ function Undelivered({ id, items, disabled, run }) {
 const projectName = (projects, id) => projects.find((p) => p.id === id)?.name
 
 /** The account's row: how many rules it has, and what needs the person in any of them. */
-function rowOf(data) {
+function rowOf(data, projects) {
   const troubled = data.rules.filter(ruleError)
   return {
     id: data.id,
     name: data.login,
     state: stateOf(data),
     attention: attention(data),
-    project: data.rules.length ? msg`${data.rules.length} 條同步規則` : '',
+    project: data.rules.length ? msg`${data.rules.length} 條同步規則` : projectName(projects, data.pending?.projectId),
     synced: Math.max(0, ...data.rules.map((rule) => rule.synced ?? 0)) || null,
     error: [...accountProblems(data), ...troubled.map((rule) => msg`${rule.scope.name}：${ruleError(rule)}`), ...stuck(data.undelivered.length)].join(' '),
   }
@@ -163,7 +164,8 @@ function Account({ data, projects, disabled, run, connect, onError, onOpen, back
           <Authorize data={data} primary={data.reauth} disabled={disabled} connect={connect} onError={onError} />
         </footer>
       </section>
-      <section data-part="rules" aria-label={uiText('同步規則')}>
+      <div data-part="rules" role="group" aria-label={uiText('同步規則')}>
+        {data.pending && <p>{pendingText(data.pending, projects)}</p>}
         {rules.length > 0 && <Rules rules={rules} projects={projects} onOpen={onOpen} />}
         <footer>
           <Button variant={readable && !rules.length ? 'primary' : undefined} disabled={disabled || !readable} onClick={() => onOpen(adding)}>
@@ -175,9 +177,15 @@ function Account({ data, projects, disabled, run, connect, onError, onOpen, back
             </Button>
           )}
         </footer>
-      </section>
+      </div>
     </ConnectionDetail>
   )
+}
+
+/** A setting from before there were rules, for an account that could read no repository yet. */
+function pendingText({ projectId, enabled }, projects) {
+  const name = projectName(projects, projectId) ?? uiText('已刪除')
+  return enabled ? msg`讀到儲存庫後會開始同步，專案：${name}。` : msg`讀到儲存庫後會建立暫停的同步規則，專案：${name}。`
 }
 
 /** The rows of the shared ConnectionList, inside the account's page. */
@@ -225,8 +233,6 @@ function Rule({ data, rule, projects, disabled, run, onSaved, back, notice }) {
       remove={rule && <RemoveRule rule={rule} disabled={disabled} onRemove={() => run('removeRule', { id, rule: rule.id })} />}
     >
       <Fields
-        // Saved settings refill the form; pausing or a refresh of anything else leaves edits alone.
-        key={rule && JSON.stringify([rule.projectId, rule.workflowId, rule.triggers, rule.bots])}
         data={data}
         rule={rule}
         projects={projects}
@@ -266,13 +272,16 @@ function Scope({ data, value, onChange }) {
     ...data.owners.map(({ id, name }) => ({ scope: { type: 'owner', id }, name, label: msg`${name}（所有儲存庫）` })),
     ...data.available.map(({ id, name }) => ({ scope: { type: 'repository', id }, name, label: name })),
   ]
-  const shown = options.filter(({ name }) => name.toLowerCase().includes(filter.trim().toLowerCase()))
+  const found = options.filter(({ name }) => name.toLowerCase().includes(filter.trim().toLowerCase()))
+  // What a save would use never leaves the list.
+  const shown = options.filter((option) => found.includes(option) || same(option.scope, value))
   return (
     <fieldset>
       <legend>{uiText('同步對象')}</legend>
       {options.length > 8 && (
         <Input type="search" aria-label={uiText('搜尋同步對象')} placeholder={uiText('搜尋')} value={filter} onChange={(e) => setFilter(e.target.value)} />
       )}
+      {!found.length && filter && <p role="status">{uiText('沒有符合搜尋的帳號或儲存庫。')}</p>}
       {shown.length > 0 && (
         <div data-part="scopes">
           {shown.map(({ scope, label }) => {
@@ -291,27 +300,38 @@ function Scope({ data, value, onChange }) {
   )
 }
 
+const names = triggers.map(([name]) => name)
+/** A rule's settings as the form edits them. */
+const formOf = (rule) => ({ projectId: rule.projectId || '', workflowId: rule.workflowId || '', ...rule.triggers, bots: rule.bots })
+const inputOf = ({ projectId, workflowId, bots, ...when }) => ({ projectId, workflowId, triggers: Object.fromEntries(names.map((name) => [name, when[name]])), bots })
 const fresh = { workflowId: null, enabled: false, triggers: { own: true, mention: true, review: true }, bots: false }
 function Fields({ data, rule, projects, disabled, run, onSaved }) {
   useUiLocale()
   const { id } = data
-  const saved = rule ?? { ...fresh, projectId: projects.some((p) => p.id === data.projectId) ? data.projectId : null }
-  const { enabled } = saved
+  const stored = rule ?? { ...fresh, projectId: projects.some((p) => p.id === data.projectId) ? data.projectId : null }
+  const { enabled } = stored
+  const saved = formOf(stored)
   const [scope, setScope] = useState(null)
-  const [projectId, setProject] = useState(saved.projectId || '')
-  const [workflowId, setWorkflow] = useState(saved.workflowId || '')
-  const [when, setWhen] = useState(saved.triggers)
-  const [bots, setBots] = useState(saved.bots)
+  // Only what the person changed, so that a save or a refresh renews the rest and never takes an edit away.
+  const [edits, setEdits] = useState({})
+  const edit = (values) => setEdits((old) => ({ ...old, ...values }))
+  useEffect(() => setEdits((old) => Object.fromEntries(Object.entries(old).filter(([name, value]) => value !== saved[name]))), [JSON.stringify(saved)])
+  const values = { ...saved, ...edits }
+  const { projectId, workflowId, bots } = values
   const workflows = projects.find((p) => p.id === projectId)?.workflows || []
-  const form = (values) => JSON.stringify([values.projectId || '', values.workflowId || '', triggers.map(([name]) => values.triggers[name]), values.bots])
-  const input = { projectId, workflowId, triggers: when, bots }
-  const changed = !rule || form(input) !== form(saved)
-  const complete = projectId && (rule || scope) && triggers.some(([name]) => when[name])
+  const changed = !rule || Object.keys(saved).some((name) => values[name] !== saved[name])
+  const complete = projectId && (rule || scope) && names.some((name) => values[name])
+  const shown = useRef(false)
+  useEffect(() => {
+    shown.current = true
+    return () => void (shown.current = false)
+  }, [])
   const owner = scope?.type === 'repository' && data.available.find((r) => r.id === scope.id)?.owner
   const replaced = rule ? rule.replaces : data.rules.find((r) => owner && same(r.scope, { type: 'owner', id: owner }))?.scope.name
   const save = async (values) => {
     const result = await run('configure', { id, ...(rule ? { rule: rule.id } : { scope }), ...values })
-    if (!rule && result?.rule) onSaved(result.rule)
+    // Not after the person went elsewhere meanwhile.
+    if (!rule && result?.rule && shown.current) onSaved(result.rule)
   }
   return (
     <section aria-label={uiText('同步規則')}>
@@ -322,14 +342,14 @@ function Fields({ data, rule, projects, disabled, run, onSaved }) {
         label={uiText('專案')}
         placeholder={uiText('選擇專案')}
         value={projectId}
-        onChange={(value) => (setProject(value), setWorkflow(''))}
+        onChange={(value) => edit({ projectId: value, workflowId: '' })}
         options={projects.map((p) => ({ value: p.id, label: p.name }))}
       />
       <SelectField
         label={uiText('新任務的工作流程')}
         placeholder={uiText('選擇工作流程')}
         value={workflowId}
-        onChange={setWorkflow}
+        onChange={(value) => edit({ workflowId: value })}
         options={[{ value: '', label: uiText('預設') }, ...workflows.map((w) => ({ value: w.id, label: w.name }))]}
       />
       <fieldset>
@@ -337,22 +357,22 @@ function Fields({ data, rule, projects, disabled, run, onSaved }) {
         {triggers.map(([name, label]) => (
           <div key={name} data-part="toggle">
             {uiText(label)}
-            <Switch checked={when[name]} aria-label={uiText(label)} onClick={() => setWhen({ ...when, [name]: !when[name] })} />
+            <Switch checked={values[name]} aria-label={uiText(label)} onClick={() => edit({ [name]: !values[name] })} />
           </div>
         ))}
         <div data-part="toggle">
           {uiText('包含機器人的留言')}
-          <Switch checked={bots} aria-label={uiText('包含機器人的留言')} onClick={() => setBots(!bots)} />
+          <Switch checked={bots} aria-label={uiText('包含機器人的留言')} onClick={() => edit({ bots: !bots })} />
         </div>
       </fieldset>
       <footer>
         {(!enabled || changed) && (
-          <Button variant="primary" disabled={disabled || !complete} onClick={() => save({ ...input, enabled: true })}>
+          <Button variant="primary" disabled={disabled || !complete} onClick={() => save({ ...inputOf(values), enabled: true })}>
             {enabled ? uiText('儲存') : uiText('啟用同步')}
           </Button>
         )}
         {!enabled && changed && (
-          <Button disabled={disabled || !projectId || !(rule || scope)} onClick={() => save({ ...input, enabled: false })}>
+          <Button disabled={disabled || !projectId || !(rule || scope)} onClick={() => save({ ...inputOf(values), enabled: false })}>
             {uiText('只儲存')}
           </Button>
         )}
@@ -361,7 +381,7 @@ function Fields({ data, rule, projects, disabled, run, onSaved }) {
             <Button disabled={disabled || rule.busy} onClick={() => run('sync', { id, rule: rule.id })}>
               {uiText('立即同步')}
             </Button>
-            <Button disabled={disabled} onClick={() => save({ projectId: rule.projectId, workflowId: rule.workflowId, triggers: rule.triggers, bots: rule.bots, enabled: false })}>
+            <Button disabled={disabled} onClick={() => save({ ...inputOf(saved), enabled: false })}>
               {uiText('暫停同步')}
             </Button>
           </>
@@ -377,10 +397,21 @@ const pagesOf = (c) => [c.id, ...[...c.rules.map((rule) => rule.id), adding].map
 
 function App() {
   useUiLocale()
-  const [data, setData] = useState(null), [error, setError] = useState(''), [pending, setPending] = useState(false)
+  const [data, setData] = useState(null), [offline, setOffline] = useState(false), [pending, setPending] = useState(false)
   const latest = useRef(0), failures = useRef(0)
   const nav = useConnectionNav(data ? data.connections.flatMap(pagesOf) : [])
   const [account, rule] = (nav.selected ?? '').split('/')
+  const page = nav.selected ?? ''
+  const here = useRef(page)
+  /** What went wrong by page, until the person leaves that page. */
+  const [errors, setErrors] = useState({})
+  const setError = (text, on = here.current) => setErrors((old) => ({ ...old, [on]: text }))
+  useEffect(() => {
+    here.current = page
+    return () => setError('', page)
+  }, [page])
+  /** A rule made on the page that is open: the form stays, with what was changed while it was saved. */
+  const [made, setMade] = useState(null)
   /** The rule last opened, whose row gets the focus back. */
   const opened = useRef(null)
   if (rule) opened.current = rule
@@ -393,9 +424,10 @@ function App() {
       const next = await call('list')
       if (id !== latest.current) return
       failures.current = 0
+      setOffline(false)
       setData((old) => (JSON.stringify(old) === JSON.stringify(next) ? old : next))
     } catch {
-      if (id === latest.current && ++failures.current >= 2) setError(uiText('無法讀取設定。'))
+      if (id === latest.current && ++failures.current >= 2) setOffline(true)
     }
   }
   useEffect(() => {
@@ -417,14 +449,15 @@ function App() {
     return () => window.removeEventListener('focus', renew)
   }, [account])
   async function run(op, input) {
+    const from = here.current
     setPending(true)
-    setError('')
+    setError('', from)
     try {
       const result = await call(op, input)
       await load()
       return result
     } catch (e) {
-      setError(uiText(e.message || '請檢查連線。'))
+      setError(uiText(e.message || '請檢查連線。'), from)
     } finally {
       setPending(false)
     }
@@ -434,21 +467,31 @@ function App() {
     nav.open(id)
   }
   async function connect(input) {
+    const from = here.current
     const result = await run('connect', input)
-    if (result?.id) open(result.id)
+    if (result?.id && here.current === from) open(result.id)
   }
+  const error = [offline && uiText('無法讀取設定。'), errors[page]].filter(Boolean).join(' ')
   if (!data) return error ? <p role="alert">{error}</p> : <LoadingSkeleton label="GitHub" />
   const notice = error && <p role="alert">{error}</p>
   const current = data.connections.find((c) => c.id === account)
-  const page = { data: current, projects: data.projects, disabled: pending, run, notice }
+  const common = { data: current, projects: data.projects, disabled: pending, run, notice }
   if (current && rule)
-    return <Rule key={rule} {...page} rule={current.rules.find((r) => r.id === rule)} back={() => nav.open(account)} onSaved={(id) => nav.open(account + '/' + id)} />
+    return (
+      <Rule
+        key={rule === made ? adding : rule}
+        {...common}
+        rule={current.rules.find((r) => r.id === rule)}
+        back={() => nav.open(account)}
+        onSaved={(id) => (setMade(id), nav.open(account + '/' + id))}
+      />
+    )
   if (current)
-    return <Account key={account} {...page} connect={connect} onError={setError} onOpen={(id) => nav.open(account + '/' + id)} back={nav.back} focus={opened.current} />
+    return <Account key={account} {...common} connect={connect} onError={setError} onOpen={(id) => nav.open(account + '/' + id)} back={nav.back} focus={opened.current} />
   return (
     <ConnectionList
       title="GitHub"
-      rows={data.connections.map(rowOf)}
+      rows={data.connections.map((c) => rowOf(c, data.projects))}
       onOpen={open}
       focus={nav.returnTo}
       add={<Authorize primary disabled={pending} connect={connect} onError={setError} />}

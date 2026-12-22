@@ -36,13 +36,17 @@ comments open nothing.
   transferred, it keeps its place. For each switch both rules have on, what came under the first rule and was not read
   yet is delivered as the new rule says. A switch that only the new rule has on counts from the move, and what
   concerned only a switch the new rule has off is dropped, as when it is turned off in one rule.
-- What waits for its next try moves along too. An event Atelier recorded under the earlier project is finished there.
+- What waits for its next try moves along too. An event Atelier recorded under the earlier project is finished
+  there: access to that project ends only after that, the next time the page is open.
+- The person's own words, once read, always reach Atelier, in every project with a task for the pull request, also when
+  the rule is stopped, paused or removed after that. A paused repository is not read.
 - A repository whose rule is paused or removed forgets its place and starts anew later. What waited stays over a pause;
   without a rule it is named on the account's page.
 - When a rule's project or workflow is gone, that rule stops reading and says what to choose. Rate limits, a refused
   credential and the size of a round concern the whole account.
 - An account from 2.0.0 that read every repository gets one rule per owner known then; chosen repositories get one
-  each. Places, switch times and what waited carry over. A new owner needs its own rule.
+  each. Places, switch times and what waited carry over. A new owner needs its own rule. When no repository could be
+  read yet, the setting waits, shown on the account's page, and becomes the rules at the first listing that has one.
 
 ## Reading and handing over
 

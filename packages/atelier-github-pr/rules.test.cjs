@@ -2,7 +2,7 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const { DatabaseSync } = require('node:sqlite')
-const { install, createGitHub, people, start, owner, repository } = require('./fixture.cjs')
+const { moment, install, createGitHub, people, start, owner, repository } = require('./fixture.cjs')
 const { mei, kai, bot } = people
 
 const minutes = (n) => n * 60_000
@@ -137,6 +137,91 @@ test('an event Atelier recorded under the earlier rule is finished there, not op
   assert.deepEqual(sent(h).at(-1), [comment(next), 'two'])
 })
 
+test('an event recorded under a project nobody else uses is finished there before access to it ends', async (t) => {
+  for (const act of ['change', 'remove', 'pause']) {
+    const { g, ship, h } = world(t)
+    const id = await h.connect()
+    if (act === 'remove') await h.add(id, harbor, { projectId: 'two' })
+    const rule = await h.add(id, act === 'remove' ? repository(1) : harbor)
+    g.now += minutes(1)
+    const c = g.comment(ship, 1, kai, 'one')
+    h.loseCapture = true
+    await h.read()
+    assert.equal(h.routed.length, 1)
+    if (act === 'pause') {
+      await h.configure(id, { enabled: false }, rule)
+      assert.deepEqual([...h.access], [])
+      h.restart()
+    }
+    if (act === 'remove') await h.remove(id, rule)
+    else await h.configure(id, { projectId: 'two', enabled: true }, rule)
+    assert.deepEqual([...h.access].sort(), ['one', 'two'], act)
+    await h.read(minutes(20))
+    assert.deepEqual([sent(h), h.tasks.length], [[[comment(c), 'one']], 1], act)
+    assert.equal(h.db.prepare('SELECT count(*) n FROM queue').get().n, 0)
+    // Finished: the next look at the page gives the project back.
+    await h.list()
+    assert.deepEqual([...h.access], ['two'], act)
+    const next = g.comment(ship, 1, kai, 'two')
+    await h.read()
+    assert.deepEqual(sent(h).at(-1), [comment(next), 'two'], act)
+    t.mock.restoreAll()
+  }
+})
+
+test('the person’s answer outdates the draft although the workflow is gone or its rule is removed, paused or disconnected', async (t) => {
+  for (const act of ['none', 'remove', 'pause', 'disconnect', 'forgotten']) {
+    const { g, ship, h } = world(t)
+    const id = await h.connect()
+    const rule = await h.add(id, harbor)
+    // Another rule keeps the project, and with it the draft, open.
+    await h.connect('vault-kai').then((other) => h.add(other, studio))
+    g.now += minutes(1)
+    const c = g.comment(ship, 1, kai, 'question')
+    await h.read()
+    assert.equal(h.answerable(comment(c)), true)
+    h.failInvalid = 1
+    if (act === 'none') {
+      h.failInvalid = 0
+      await h.configure(id, { workflowId: 'flow' }, rule)
+      h.projects[0].workflows = []
+      g.comment(ship, 2, kai, '@mei a new task')
+      g.now += 2000
+    }
+    g.comment(ship, 1, mei, 'my answer')
+    await h.read()
+    if (act !== 'none') assert.equal(h.answerable(comment(c)), true)
+    if (act === 'remove') await h.remove(id, rule)
+    if (act === 'pause') await h.configure(id, { enabled: false }, rule)
+    if (act === 'disconnect') await h.commands.disconnect({ id })
+    if (act === 'forgotten') {
+      h.failInvalid = Infinity
+      for (let i = 0; i < 10; i++) await h.read(minutes(800))
+      ship.hidden = true
+      await h.read(minutes(31))
+      h.failInvalid = 0
+      await h.read(minutes(60 * 24 * 8))
+      await h.settle()
+    }
+    assert.equal(h.answerable(comment(c)), false, act)
+    t.mock.restoreAll()
+  }
+})
+
+test('an answer given while the earlier project has no access outdates its draft once access returns', async (t) => {
+  const { g, ship, h } = world(t)
+  const id = await h.connect()
+  const rule = await h.add(id, harbor)
+  g.now += minutes(1)
+  const c = g.comment(ship, 1, kai, 'question')
+  await h.read()
+  await h.configure(id, { projectId: 'two' }, rule)
+  g.comment(ship, 1, mei, 'my answer')
+  await h.read()
+  await h.configure(id, { projectId: 'one' }, rule)
+  assert.equal(h.answerable(comment(c)), false)
+})
+
 test('the person’s answer also outdates the draft of a task from an earlier rule', async (t) => {
   const { g, ship, h } = world(t)
   const id = await h.connect()
@@ -242,6 +327,7 @@ test('a rule paused, changed or replaced while it hands over sends nothing more 
     let done
     h.beforeRoute = () => {
       done ??= act === 'pause' ? h.configure(id, { enabled: false }, rule) : act === 'change' ? h.configure(id, { projectId: 'two' }, rule) : h.add(id, repository(1), { projectId: 'two' })
+      return moment()
     }
     await h.read()
     await done
@@ -355,6 +441,31 @@ test('a repository transferred to another owner goes on under that owner’s rul
   await h.read()
   await h.read()
   assert.deepEqual(sent(h), [[comment(c), 'two']])
+})
+
+test('the list stays quick with many rules and repositories', async (t) => {
+  const g = createGitHub()
+  for (let i = 1; i <= 1500; i++) g.repo(i, 'harbor/r' + i)
+  const h = install(t, { github: g })
+  const id = await h.connect()
+  const c = JSON.parse(h.db.prepare('SELECT data FROM connections').get().data)
+  c.rules = Array.from({ length: 1000 }, (_, i) => ({ id: 'r' + i, scope: { ...repository(i + 1), name: 'harbor/r' + (i + 1) }, projectId: 'one', workflowId: null, enabled: false, triggers: only('own'), bots: false, revision: 1 }))
+  h.db.prepare('UPDATE connections SET data=?').run(JSON.stringify(c))
+  // Counted, not timed: how often a rule's scope is looked at.
+  let looks = 0
+  const parse = JSON.parse
+  t.mock.method(JSON, 'parse', (text) => {
+    const value = parse(text)
+    for (const rule of value?.rules ?? []) {
+      const { scope } = rule
+      Object.defineProperty(rule, 'scope', { enumerable: true, get: () => (looks++, scope) })
+    }
+    return value
+  })
+  const [{ rules }] = await h.list()
+  assert.deepEqual([rules.length, rules[999].unreadable], [1000, []])
+  assert.ok(looks <= 20_000, String(looks))
+  assert.ok(id)
 })
 
 /** A store as 2.0.0 left it: one setting per connection, no owner ids. */
@@ -481,4 +592,45 @@ test('an update while the workflow was gone asks with what waits before it reads
   h.projects[0].workflows = workflows
   await h.read()
   assert.deepEqual(h.keys(), [comment(c)])
+})
+
+test('an account of 2.0.0 that could read nothing yet keeps its setting until its first repositories make the rules', async (t) => {
+  for (const enabled of [true, false]) {
+    const g = createGitHub(), h = install(t, { github: g, db: stored({ enabled, workflowId: 'flow', bots: true }, { repositories: [] }) })
+    if (enabled) h.access.add('one')
+    await h.settle()
+    await h.read()
+    let [data] = await h.list()
+    assert.deepEqual([data.rules, data.pending], [[], { projectId: 'one', enabled }])
+    // The setting uses its project like a rule does, also after a restart.
+    const other = await h.connect('vault-kai')
+    h.restart()
+    await h.read()
+    if (enabled) assert.deepEqual([...h.access], ['one'])
+    const ship = g.repo(1, 'harbor/ship'), site = g.repo(2, 'studio/site')
+    g.pull(ship, 1, mei)
+    g.comment(ship, 1, kai, 'before it was seen')
+    await h.read(minutes(31))
+    if (!enabled) await h.commands.repositories({ id: 'c1' })
+    ;[data] = await h.list()
+    assert.equal(data.pending, null)
+    assert.deepEqual(data.rules.map((r) => [r.scope, r.projectId, r.workflowId, r.enabled, r.bots]), [[{ ...harbor, name: 'harbor' }, 'one', 'flow', enabled, true], [{ ...studio, name: 'studio' }, 'one', 'flow', enabled, true]])
+    g.now += minutes(1)
+    const c = g.comment(ship, 1, kai, 'after')
+    await h.read()
+    assert.deepEqual(h.keys(), enabled ? [comment(c)] : [])
+    assert.ok(other && site)
+    t.mock.restoreAll()
+  }
+})
+
+test('access of a waiting setting ends when the account is disconnected, and a failing list says why', async (t) => {
+  const g = createGitHub(), h = install(t, { github: g, db: stored({}, { repositories: [] }) })
+  h.access.add('one')
+  await h.settle()
+  g.tokens.delete('pat-mei')
+  await h.read(minutes(31))
+  assert.match((await h.list())[0].error, /不接受這個憑證/)
+  await h.commands.disconnect({ id: 'c1' })
+  assert.deepEqual([...h.access], [])
 })

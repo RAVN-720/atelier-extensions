@@ -1,7 +1,7 @@
 'use strict'
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const { install, createGitHub, people, repository } = require('./fixture.cjs')
+const { moment, install, createGitHub, people, repository } = require('./fixture.cjs')
 const { mei, kai, bot } = people
 
 const url = 'https://github.com/harbor/ship/pull/'
@@ -329,6 +329,7 @@ test('pausing, changing or removing a connection ends its running round before t
     let changed
     h.beforeRoute = () => {
       changed ??= act === 'pause' ? h.configure(id, { enabled: false }) : act === 'move' ? h.configure(id, { projectId: 'two' }) : h.commands.disconnect({ id })
+      return moment()
     }
     // Atelier authorizes projects per package; keep the first open so that only our own checks stop the round.
     await h.read()

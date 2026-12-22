@@ -16,6 +16,8 @@ function migrate(db, { id, account, login, credential, kind, revision, ...old })
     : old.all ? [...owners.values()].map((name) => ({ type: 'owner', id: null, name }))
     : old.repositories.map((n) => ({ type: 'repository', id: n, name: rows.find((r) => r.id === n)?.name ?? '#' + n }))
   const rules = scopes.map(rule)
+  // Without a repository there is no owner to name yet; the first listing that has one makes the rules.
+  const template = old.projectId && old.all && !rows.length && { projectId: old.projectId, workflowId: old.workflowId, enabled: old.enabled, triggers: old.triggers, bots: old.bots }
   if (rules.length) {
     if (old.enabled) {
       const on = [...triggers.filter((name) => old.triggers[name]), ...(old.bots ? ['bots'] : [])]
@@ -24,10 +26,12 @@ function migrate(db, { id, account, login, credential, kind, revision, ...old })
     db.prepare("UPDATE queue SET event=json_set(event,'$.projectId',?) WHERE connection=? AND event IS NOT NULL").run(old.projectId, id)
     if (store.get('blocked')) for (const { id } of rules) store.set('blocked:' + id, true)
   }
+  // 2.0.0 gave up the person's own words like any other item.
+  db.prepare("UPDATE queue SET failed=0, due=0 WHERE connection=? AND json_extract(item,'$.own') IS NOT NULL").run(id)
   store.set('blocked', null)
   store.set('listed', null)
   store.cover(rules, now)
-  return { id, account, login, credential, kind, revision, rules }
+  return { id, account, login, credential, kind, revision, rules, ...(template && { template }) }
 }
 
 module.exports = { migrate }

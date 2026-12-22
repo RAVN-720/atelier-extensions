@@ -34,14 +34,28 @@ const isBot = (user) => user?.type === 'Bot' || /\[bot\]$/.test(user?.login || '
 const oneLine = (value) => String(value ?? '').replace(/[\s\x00-\x1f\x7f]+/g, ' ').trim().slice(0, 200)
 
 const ownerName = (name) => name.split('/')[0].toLowerCase()
-/** Whether a rule's scope holds a repository. An owner is known by id once the account's list was read, by name until then. */
-function covers({ scope }, repository) {
-  if (scope.type === 'repository') return scope.id === repository.id
-  return scope.id !== null && repository.owner !== null ? scope.id === repository.owner : ownerName(scope.name) === ownerName(repository.name)
+/**
+ * Finds the one rule a repository follows, paused or not: its own before its owner's. An owner is known by id once the
+ * account's list was read, and by name until then.
+ */
+function resolver(rules) {
+  const own = new Map(), owners = new Map(), named = new Map(), unknown = new Map()
+  const add = (map, key, rule) => map.has(key) || map.set(key, rule)
+  for (const rule of rules) {
+    const { type, id, name } = rule.scope
+    if (type === 'repository') add(own, id, rule)
+    else {
+      if (id === null) add(unknown, ownerName(name), rule)
+      else add(owners, id, rule)
+      add(named, ownerName(name), rule)
+    }
+  }
+  return ({ id, owner, name }) => own.get(id) ?? (owner === null ? named.get(ownerName(name)) : (owners.get(owner) ?? unknown.get(ownerName(name))))
 }
-/** The one rule a repository follows, paused or not: its own before its owner's. */
-const ruleOf = (rules, repository) =>
-  ['repository', 'owner'].map((type) => rules.find((rule) => rule.scope.type === type && covers(rule, repository))).find(Boolean)
+const ruleOf = (rules, repository) => resolver(rules)(repository)
+
+/** Queued items that are not the person's own words. Those are never given up: they only outdate drafts. */
+const others = "json_extract(item,'$.own') IS NULL"
 
 /** Creates the tables, and adds what 2.0.0 did not have. */
 function prepareStore(db) {
@@ -80,11 +94,11 @@ function createStore(db, connection) {
       const ids = new Set(found.map((r) => r.id))
       for (const r of store.repositories()) if (!ids.has(r.id)) run('UPDATE repositories SET missing=COALESCE(missing,?) WHERE connection=? AND id=?', now, connection, r.id)
       // What still waited for a forgotten repository is shown rather than dropped.
-      run('UPDATE queue SET failed=1 WHERE connection=? AND repository IN (SELECT id FROM repositories WHERE connection=? AND missing<?)', connection, connection, now - forget)
+      run(`UPDATE queue SET failed=1 WHERE connection=? AND ${others} AND repository IN (SELECT id FROM repositories WHERE connection=? AND missing<?)`, connection, connection, now - forget)
       run('DELETE FROM repositories WHERE connection=? AND missing<?', connection, now - forget)
       store.set('listed', now)
     },
-    own: (id, owner) => run('UPDATE repositories SET owner=? WHERE connection=? AND id=? AND owner IS NULL', owner, connection, id),
+    setOwner: (id, owner) => run('UPDATE repositories SET owner=? WHERE connection=? AND id=? AND owner IS NULL', owner, connection, id),
     /**
      * Lets every repository follow its rule from `now` on. One that starts being read starts at `now`. One that goes
      * from one enabled rule to another keeps its place and, for each switch both have on, the moment that switch
@@ -93,15 +107,17 @@ function createStore(db, connection) {
      * stays; without a rule it is shown instead.
      */
     cover(rules, now) {
+      const follow = resolver(rules)
       for (const r of store.repositories()) {
-        const rule = ruleOf(rules, r)
+        const rule = follow(r)
         if (rule?.enabled) {
           const before = r.since === null ? {} : r.switches
           const on = [...triggers.filter((name) => rule.triggers[name]), ...(rule.bots ? ['bots'] : [])]
-          run('UPDATE repositories SET switches=? WHERE connection=? AND id=?', JSON.stringify(Object.fromEntries(on.map((name) => [name, before[name] ?? now]))), connection, r.id)
+          const switches = JSON.stringify(Object.fromEntries(on.map((name) => [name, before[name] ?? now])))
+          if (switches !== JSON.stringify(r.switches)) run('UPDATE repositories SET switches=? WHERE connection=? AND id=?', switches, connection, r.id)
           if (r.since === null) run("UPDATE repositories SET since=?, marks='{}', error=NULL WHERE connection=? AND id=?", second(now), connection, r.id)
         } else if (r.since !== null) run("UPDATE repositories SET since=NULL, marks='{}', switches='{}', error=NULL WHERE connection=? AND id=?", connection, r.id)
-        if (!rule) run('UPDATE queue SET failed=1 WHERE connection=? AND repository=?', connection, r.id)
+        if (!rule) run(`UPDATE queue SET failed=1 WHERE connection=? AND ${others} AND repository=?`, connection, r.id)
       }
     },
     since: (id) => db.prepare('SELECT since FROM repositories WHERE connection=? AND id=?').get(connection, id)?.since ?? null,
@@ -124,11 +140,17 @@ function createStore(db, connection) {
     queue: (repository, now, again) =>
       db.prepare(`SELECT * FROM queue WHERE connection=? AND repository=? AND CASE failed WHEN 1 THEN ? ELSE due<=? END`).all(connection, repository, again ? 1 : 0, now)
         .map((row) => ({ ...row, item: JSON.parse(row.item), event: row.event && JSON.parse(row.event) }))
-        .sort((a, b) => a.at - b.at || a.item.id - b.item.id),
+        // The person's own words go first: nothing that stops the others may keep them from outdating a draft.
+        .sort((a, b) => !!b.item.own - !!a.item.own || a.at - b.at || a.item.id - b.item.id),
+    own: () => db.prepare(`SELECT key, repository, item FROM queue WHERE connection=? AND NOT ${others}`).all(connection).map((row) => ({ ...JSON.parse(row.item), repository: row.repository })),
+    /** Items already tried, with the project they were sent to. `recorded`: known to be with Atelier there. */
+    tried: () => db.prepare("SELECT key, repository, item, event FROM queue WHERE connection=? AND event IS NOT NULL").all(connection)
+      .map((row) => ({ key: row.key, repository: row.repository, name: JSON.parse(row.item).name, ...JSON.parse(row.event) })),
+    record: (key) => run("UPDATE queue SET event=json_set(event,'$.recorded',json('true')) WHERE connection=? AND key=?", connection, key),
     /** The words an item goes out with, kept from the first try on. */
     prepare: (key, event, reduced) => run('UPDATE queue SET event=?, reduced=? WHERE connection=? AND key=?', JSON.stringify(event), reduced ? 1 : 0, connection, key),
     postpone(row, now, over) {
-      const wait = over ? undefined : waits[row.attempts]
+      const wait = over ? undefined : waits[row.item.own ? Math.min(row.attempts, waits.length - 1) : row.attempts]
       run('UPDATE queue SET attempts=attempts+1, due=?, failed=? WHERE connection=? AND key=?', now + (wait ?? 0), wait === undefined || row.failed ? 1 : 0, connection, row.key)
     },
     dequeue: (key) => run('DELETE FROM queue WHERE connection=? AND key=?', connection, key),
@@ -169,6 +191,23 @@ function prompt(source) {
 }
 
 /**
+ * The person's own words outdate the drafts for that place, in every project with a task for the pull request. False
+ * while Atelier refuses one of them: no draft goes out from a project without access, but it may be given again.
+ */
+async function outdate({ intake, store, account, item, name, projectId }) {
+  const url = `https://github.com/${name}/pull/${item.number}`
+  let complete = true
+  for (const project of new Set([...(projectId ? [projectId] : []), ...store.projects(item.repository, item.number)]))
+    try {
+      await intake.invalidate({ projectId: project, key: item.key, scope: item.thread ? url + '#discussion_r' + item.thread : url, at: item.at, recipient: String(account) })
+    } catch (error) {
+      if (project === projectId || error?.code !== 'intake_not_authorized') throw error
+      complete = false
+    }
+  return complete
+}
+
+/**
  * One round for one connection. Each repository's listings are collected into a stored queue first and handed over
  * oldest first after that. A listing's place is saved only once what it held is queued, and every item has its own key,
  * so a round that stops anywhere continues without losing or repeating one.
@@ -182,8 +221,8 @@ async function round({ client, store, account, login, rules, only, again, broken
   const recipient = String(account)
   /** The repositories to read, each with the rule it follows as it is now. */
   const covered = () => {
-    const current = rules()
-    return store.repositories().filter((r) => r.since !== null && r.missing === null).map((r) => ({ ...r, rule: ruleOf(current, r) }))
+    const follow = resolver(rules())
+    return store.repositories().filter((r) => r.since !== null && r.missing === null).map((r) => ({ ...r, rule: follow(r) }))
       .filter(({ rule }) => rule?.enabled && only.has(rule.id) && !broken.has(rule.id))
   }
   /** Called before anything is written: a changed rule ends the visits of its own repositories only. */
@@ -341,7 +380,7 @@ async function round({ client, store, account, login, rules, only, again, broken
   }
   async function deliver(repo, row, trigger) {
     const { item } = row, { projectId, workflowId } = repo.rule
-    let { projectId: first, ...event } = row.event ?? eventOf(repo, item, trigger, false)
+    let { projectId: first, recorded, ...event } = row.event ?? eventOf(repo, item, trigger, false)
     // Under an earlier destination Atelier may have recorded it although the answer was lost: it is finished there.
     const destination = (row.destination = first && first !== projectId && tracked(first, item.key, event.target) ? first : projectId)
     if (first !== destination) store.prepare(item.key, { ...event, projectId: destination }, row.reduced)
@@ -360,18 +399,6 @@ async function round({ client, store, account, login, rules, only, again, broken
     store.saveTask(destination, repo.id, item.number, result.taskId)
     if (result.action !== 'duplicate') delivered.set(repo.rule.id, (delivered.get(repo.rule.id) ?? 0) + 1)
   }
-  /** The person's own words outdate the drafts for that place, also of a task the pull request got under another rule. */
-  async function invalidate(repo, item) {
-    const url = `https://github.com/${repo.name}/pull/${item.number}`
-    for (const projectId of new Set([repo.rule.projectId, ...store.projects(repo.id, item.number)]))
-      try {
-        await intake.invalidate({ projectId, key: item.key, scope: item.thread ? url + '#discussion_r' + item.thread : url, at: item.at, recipient })
-      } catch (error) {
-        // Without access to the project no draft of it can go out either.
-        if (projectId === repo.rule.projectId || error?.code !== 'intake_not_authorized') throw error
-      }
-  }
-
   /** Hands over what waits for this repository. An item that fails waits for its own next try; the rest go on. */
   async function flush(repo, again) {
     for (const row of store.queue(repo.id, now(), again)) {
@@ -379,8 +406,12 @@ async function round({ client, store, account, login, rules, only, again, broken
       const { item } = row
       if (!again && now() - unread(repo)[item.number]?.since < hold) continue
       try {
-        if (item.own) await invalidate(repo, item)
-        else if (item.at >= store.answered(place(repo, item))) {
+        if (item.own) {
+          if (!(await outdate({ intake, store, account, item: { ...item, repository: repo.id }, name: repo.name, projectId: repo.rule.projectId }))) {
+            store.postpone(row, now())
+            continue
+          }
+        } else if (item.at >= store.answered(place(repo, item))) {
           // Whether it is new enough was settled when it was read.
           const wanted = item.triggers.filter((name) => repo.rule.triggers[name])
           let trigger = item.unsure ? wanted.find((name) => name !== 'own') : wanted[0]
@@ -686,4 +717,4 @@ async function round({ client, store, account, login, rules, only, again, broken
   live()
 }
 
-module.exports = { prepareStore, createStore, ruleOf, ownerName, round, triggers }
+module.exports = { prepareStore, createStore, resolver, ruleOf, ownerName, outdate, round, triggers }

@@ -217,7 +217,10 @@ function install(t, { github = createGitHub(), db = new DatabaseSync(':memory:')
             allowed(projectId)
             return []
           },
-          authorize: (id, on) => (on ? h.access.add(id) : h.access.delete(id)),
+          authorize(id, on) {
+            if (caller.getStore() !== 'person' || (on && !h.projects.some((p) => p.id === id))) throw deny('intake_not_authorized')
+            on ? h.access.add(id) : h.access.delete(id)
+          },
           status({ projectId, taskId }) {
             allowed(projectId)
             const task = h.tasks.find((x) => x.taskId === taskId && x.projectId === projectId)
@@ -226,6 +229,7 @@ function install(t, { github = createGitHub(), db = new DatabaseSync(':memory:')
           },
           invalidate(input) {
             allowed(input.projectId)
+            if (h.failInvalid > 0 && h.failInvalid--) throw deny('intake_delivery_failed')
             h.invalid.push(input)
           },
           tracked: (ref) => (allowed(ref.projectId), events.has(eventKey(ref))),
@@ -263,7 +267,7 @@ function install(t, { github = createGitHub(), db = new DatabaseSync(':memory:')
   /** Whether Atelier still takes a draft for this event: nothing newer was recorded for the same place and recipient. */
   h.answerable = (key) => {
     const event = h.routed.find((e) => e.key === key)
-    const newer = (e) => e.key !== key && e.scope === event.scope && e.at >= event.at && (e.recipient ?? null) === (event.recipient ?? null)
+    const newer = (e) => e.key !== key && e.projectId === event.projectId && e.scope === event.scope && e.at >= event.at && (e.recipient ?? null) === (event.recipient ?? null)
     return ![...h.routed, ...h.invalid].some(newer)
   }
   launch()
@@ -322,4 +326,7 @@ function install(t, { github = createGitHub(), db = new DatabaseSync(':memory:')
   return h
 }
 
-module.exports = { install, createGitHub, people, start, owner, repository }
+/** Time for a change made during a call to take hold before the call goes on. */
+const moment = () => new Promise((resolve) => setTimeout(resolve, 5))
+
+module.exports = { moment, install, createGitHub, people, start, owner, repository }
