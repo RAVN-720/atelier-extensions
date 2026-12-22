@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Button, Input } from '../../view-ui/Controls'
+import { ConnectionDetail, ConnectionList, RemoveConnection, useConnectionNav } from '../../view-ui/Connections'
 import { CredentialButton, credentialLabel } from '../../view-ui/CredentialButton'
 import { LoadingSkeleton } from '../../view-ui/LoadingSkeleton'
 import './view.css'
@@ -40,18 +41,54 @@ function Authorization({ id, pending, disabled, run }) {
   )
 }
 
-function Connection({ data, projects, disabled, run, begin, onError }) {
-  const { id, email, state, error, credential, capabilities, pending } = data
+const projectName = (projects, id) => projects.find((p) => p.id === id)?.name || ''
+const adding = 'pending'
+
+function rowOf(data, projects) {
+  return {
+    id: data.id,
+    name: data.email,
+    state: states[data.state],
+    attention: data.state !== 'ready',
+    project: projectName(projects, data.projectId),
+    error: data.error || (!data.credential ? 'OAuth 用戶端已刪除' : ''),
+  }
+}
+
+function Connection({ data, projects, disabled, run, begin, onError, back, notice }) {
+  const { id, email, state, error } = data
+  return (
+    <ConnectionDetail
+      title="Google"
+      name={email}
+      state={states[state]}
+      attention={state !== 'ready'}
+      onBack={back}
+      alerts={
+        <>
+          {notice}
+          {error && <p role="alert">{error}</p>}
+        </>
+      }
+      remove={
+        <RemoveConnection
+          disabled={disabled}
+          onRemove={() => run('disconnect', { id })}
+          note="撤銷 Google 授權並刪除這個連線，無法復原。保管庫項目會保留。"
+        />
+      }
+    >
+      <Fields key={data.projectId} data={data} projects={projects} disabled={disabled} run={run} begin={begin} onError={onError} />
+    </ConnectionDetail>
+  )
+}
+
+function Fields({ data, projects, disabled, run, begin, onError }) {
+  const { id, state, credential, capabilities, pending } = data
   const [projectId, setProject] = useState(data.projectId || '')
-  const [removing, setRemoving] = useState(false)
   const changed = projectId !== (data.projectId || '')
   return (
-    <section aria-label={email}>
-      <header>
-        <strong>{email}</strong>
-        <span data-state={state}>{states[state]}</span>
-      </header>
-      {error && <p role="alert">{error}</p>}
+    <section>
       <span>權限 {capabilities.length ? capabilities.join('、') : '只有帳號身分'}</span>
       <div data-part="credential">
         <span>
@@ -92,16 +129,7 @@ function Connection({ data, projects, disabled, run, begin, onError }) {
             重新授權
           </Button>
         )}
-        <Button
-          variant={removing ? 'danger' : undefined}
-          disabled={disabled}
-          onBlur={() => setRemoving(false)}
-          onClick={() => (removing ? run('disconnect', { id }) : setRemoving(true))}
-        >
-          {removing ? '確認移除' : '移除連線'}
-        </Button>
       </footer>
-      {removing && <span role="status">撤銷 Google 授權並刪除這個連線，無法復原。保管庫項目會保留。</span>}
     </section>
   )
 }
@@ -109,6 +137,7 @@ function Connection({ data, projects, disabled, run, begin, onError }) {
 function App() {
   const [data, setData] = useState(null), [error, setError] = useState(''), [pending, setPending] = useState(false)
   const latest = useRef(0), failures = useRef(0)
+  const nav = useConnectionNav(data ? [...data.connections.map((c) => c.id), ...(data.pending ? [adding] : [])] : [])
   async function load() {
     const id = ++latest.current
     try {
@@ -148,40 +177,60 @@ function App() {
     if (result?.url) open(result.url)
   }
   if (!data) return error ? <p role="alert">{error}</p> : <LoadingSkeleton label="Google" />
-  return (
-    <main data-part="google-settings">
-      {error && <p role="alert">{error}</p>}
-      {data.connections.map((c) => (
-        <Connection
-          key={[c.id, c.projectId].join(':')}
-          data={c}
-          projects={data.projects}
-          disabled={pending}
-          run={run}
-          begin={begin}
-          onError={setError}
-        />
-      ))}
-      {data.pending ? (
-        <section aria-label="新增連線">
-          <header>
-            <strong>新增連線</strong>
-            <span>{credentialLabel(data.pending.credential)}</span>
-          </header>
+  const notice = error && <p role="alert">{error}</p>
+  if (nav.selected === adding && data.pending)
+    return (
+      <ConnectionDetail
+        title="Google"
+        name="新增連線"
+        state={credentialLabel(data.pending.credential)}
+        onBack={nav.back}
+        alerts={notice}
+      >
+        <section>
           <Authorization pending={data.pending} disabled={pending} run={run} />
         </section>
-      ) : (
-        <CredentialButton
-          title={pickTitle}
-          variant={data.connections.length ? undefined : 'primary'}
-          disabled={pending}
-          onPick={(item) => begin({ credential: item.id })}
-          onError={setError}
-        >
-          新增連線
-        </CredentialButton>
-      )}
-    </main>
+      </ConnectionDetail>
+    )
+  const current = data.connections.find((c) => c.id === nav.selected)
+  if (current)
+    return (
+      <Connection
+        key={current.id}
+        data={current}
+        projects={data.projects}
+        disabled={pending}
+        run={run}
+        begin={begin}
+        onError={setError}
+        back={nav.back}
+        notice={notice}
+      />
+    )
+  const rows = data.connections.map((c) => rowOf(c, data.projects))
+  if (data.pending) rows.push({ id: adding, name: '新增連線', state: credentialLabel(data.pending.credential) })
+  return (
+    <ConnectionList
+      title="Google"
+      rows={rows}
+      onOpen={nav.open}
+      focus={nav.returnTo}
+      add={
+        !data.pending && (
+          <CredentialButton
+            title={pickTitle}
+            variant={data.connections.length ? undefined : 'primary'}
+            disabled={pending}
+            onPick={(item) => (nav.expectNew(), begin({ credential: item.id }))}
+            onError={setError}
+          >
+            新增連線
+          </CredentialButton>
+        )
+      }
+    >
+      {notice}
+    </ConnectionList>
   )
 }
 createRoot(document.getElementById('root')).render(<App />)

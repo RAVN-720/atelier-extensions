@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Button } from '../../view-ui/Controls'
+import { ConnectionDetail, ConnectionList, RemoveConnection, useConnectionNav } from '../../view-ui/Connections'
 import { CredentialButton, credentialLabel } from '../../view-ui/CredentialButton'
 import { LoadingSkeleton } from '../../view-ui/LoadingSkeleton'
 import './view.css'
@@ -8,27 +9,73 @@ import './view.css'
 const call = (op, input = {}) => globalThis.atelierView.call('atelier-notion-sync.' + op, input)
 const pickTitle = '選擇 Notion 權杖'
 
-function Connection({ data, projects, disabled, run, onError }) {
-  const { id, name, workspace, enabled, credential, status, busy } = data
+const titleOf = (data) => [data.name, data.workspace].filter(Boolean).join(' · ') || 'Notion'
+const projectName = (projects, id) => projects.find((p) => p.id === id)?.name || ''
+
+function rowOf(data, projects) {
+  const { status } = data
+  return {
+    id: data.id,
+    name: titleOf(data),
+    state: data.enabled ? '同步中' : '已暫停',
+    project: projectName(projects, data.projectId),
+    synced: status?.at,
+    error:
+      status?.error ||
+      (!data.credential ? '保管庫項目已刪除' : '') ||
+      (status?.failures > 0 ? status.failures + ' 頁讀取失敗，會自動重試。' : ''),
+  }
+}
+
+function Connection({ data, projects, disabled, run, onError, back, notice }) {
+  const { id, enabled, status } = data
+  return (
+    <ConnectionDetail
+      title="Notion 同步"
+      name={titleOf(data)}
+      state={enabled ? '同步中' : '已暫停'}
+      onBack={back}
+      alerts={
+        <>
+          {notice}
+          {status?.error && <p role="alert">{status.error}</p>}
+          {!data.credential && <p role="alert">保管庫項目已刪除</p>}
+          {status?.failures > 0 && <p role="alert">{status.failures} 頁讀取失敗，會自動重試。</p>}
+        </>
+      }
+      remove={
+        <RemoveConnection
+          disabled={disabled}
+          onRemove={() => run('disconnect', { id })}
+          note="停止同步並清除讀取紀錄，無法復原。保管庫項目和已開的任務會保留。"
+        />
+      }
+    >
+      <Fields
+        key={[data.projectId, data.workflowId, enabled].join(':')}
+        data={data}
+        projects={projects}
+        disabled={disabled}
+        run={run}
+        onError={onError}
+      />
+    </ConnectionDetail>
+  )
+}
+
+function Fields({ data, projects, disabled, run, onError }) {
+  const { id, enabled, credential, status, busy } = data
   const [projectId, setProject] = useState(data.projectId || '')
   const [workflowId, setWorkflow] = useState(data.workflowId || '')
-  const [removing, setRemoving] = useState(false)
   const workflows = projects.find((p) => p.id === projectId)?.workflows || []
   const changed = projectId !== (data.projectId || '') || workflowId !== (data.workflowId || '')
-  const title = [name, workspace].filter(Boolean).join(' · ')
   return (
-    <section aria-label={title}>
-      <header>
-        <strong>{title}</strong>
-        <span>{enabled ? '同步中' : '已暫停'}</span>
-      </header>
+    <section>
       {status?.at && (
         <span>
           {new Date(status.at).toLocaleString()} · {status.pages} 頁 · 接收 {status.delivered} 則
         </span>
       )}
-      {status?.error && <p role="alert">{status.error}</p>}
-      {status?.failures > 0 && <p role="alert">{status.failures} 頁讀取失敗，會自動重試。</p>}
       <div data-part="credential">
         <span>
           保管庫項目
@@ -90,15 +137,7 @@ function Connection({ data, projects, disabled, run, onError }) {
             </Button>
           </>
         )}
-        <Button
-          disabled={disabled}
-          onBlur={() => setRemoving(false)}
-          onClick={() => (removing ? run('disconnect', { id }) : setRemoving(true))}
-        >
-          {removing ? '確認移除' : '移除連線'}
-        </Button>
       </footer>
-      {removing && <span role="status">停止同步並清除讀取紀錄。保管庫項目和已開的任務會保留。</span>}
     </section>
   )
 }
@@ -106,6 +145,7 @@ function Connection({ data, projects, disabled, run, onError }) {
 function App() {
   const [data, setData] = useState(null), [error, setError] = useState(''), [pending, setPending] = useState(false)
   const latest = useRef(0), failures = useRef(0)
+  const nav = useConnectionNav(data ? data.connections.map((c) => c.id) : [])
   async function load() {
     const id = ++latest.current
     try {
@@ -140,29 +180,41 @@ function App() {
     }
   }
   if (!data) return error ? <p role="alert">{error}</p> : <LoadingSkeleton label="Notion 同步" />
-  return (
-    <main data-part="notion-settings">
-      {error && <p role="alert">{error}</p>}
-      {data.connections.map((c) => (
-        <Connection
-          key={[c.id, c.projectId, c.workflowId, c.enabled].join(':')}
-          data={c}
-          projects={data.projects}
-          disabled={pending}
-          run={run}
-          onError={setError}
-        />
-      ))}
-      <CredentialButton
-        title={pickTitle}
-        variant={data.connections.length ? undefined : 'primary'}
+  const notice = error && <p role="alert">{error}</p>
+  const current = data.connections.find((c) => c.id === nav.selected)
+  if (current)
+    return (
+      <Connection
+        key={current.id}
+        data={current}
+        projects={data.projects}
         disabled={pending}
-        onPick={(item) => run('connect', { credential: item.id })}
+        run={run}
         onError={setError}
-      >
-        {pending ? '連線中…' : '新增連線'}
-      </CredentialButton>
-    </main>
+        back={nav.back}
+        notice={notice}
+      />
+    )
+  return (
+    <ConnectionList
+      title="Notion 同步"
+      rows={data.connections.map((c) => rowOf(c, data.projects))}
+      onOpen={nav.open}
+      focus={nav.returnTo}
+      add={
+        <CredentialButton
+          title={pickTitle}
+          variant={data.connections.length ? undefined : 'primary'}
+          disabled={pending}
+          onPick={(item) => (nav.expectNew(), run('connect', { credential: item.id }))}
+          onError={setError}
+        >
+          {pending ? '連線中…' : '新增連線'}
+        </CredentialButton>
+      }
+    >
+      {notice}
+    </ConnectionList>
   )
 }
 createRoot(document.getElementById('root')).render(<App />)

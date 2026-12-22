@@ -1,0 +1,100 @@
+/* Connection pages: a list of rows, each opening its own settings page. Host tokens only. */
+:where([data-part='connection-list'], [data-part='connection-detail']) {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  max-width: 760px;
+  padding: 4px 0 20px;
+  overflow-wrap: anywhere;
+}
+:where([data-part='connection-list'], [data-part='connection-detail']) > [data-part='page-header'] {
+  display: grid;
+  gap: 6px;
+}
+:where([data-part='connection-list'], [data-part='connection-detail']) h1 {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: 800;
+}
+[data-part='connection-list'] > ul {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+[data-part='connection-row'] {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: var(--touch-target, 44px);
+  margin: 0;
+  padding: 14px 16px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-card);
+  background: var(--glass-panel, var(--surface));
+  color: var(--ink);
+  font: inherit;
+  text-align: start;
+}
+[data-part='connection-row']:hover {
+  background: var(--canvas-deep, var(--surface));
+}
+[data-part='connection-row'] > svg {
+  flex: none;
+  color: var(--ink-2);
+}
+[data-part='connection-row-text'] {
+  display: grid;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+[data-part='connection-row-text'] > strong {
+  color: var(--ink);
+  font-weight: 700;
+}
+:where([data-part='connection-list'], [data-part='connection-detail']) small {
+  color: var(--ink-2);
+  font-size: var(--text-sm);
+}
+[data-part='connection-state'] {
+  flex: none;
+}
+:where([data-part='connection-list'], [data-part='connection-detail']) [data-tone='error'] {
+  color: var(--danger, var(--accent));
+}
+[data-part='connection-list'] > footer,
+[data-part='connection-remove'] {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+[data-part='connection-back'] {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  justify-self: start;
+  min-height: var(--touch-target, 44px);
+  margin: 0 0 0 -6px;
+  padding: 0 8px 0 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-weight: 600;
+}
+[data-part='connection-detail'] > [data-part='page-header'] > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+[data-part='connection-remove'] {
+  padding-top: 14px;
+  border-top: 1px solid var(--hairline);
+}

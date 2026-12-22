@@ -6,18 +6,12 @@ body {
   color: var(--ink);
   font: 500 var(--text-md) / 1.5 var(--font);
 }
-main,
 section,
 article,
 [data-part='route'] {
   display: grid;
   gap: 14px;
   min-width: 0;
-}
-main {
-  max-width: 760px;
-  padding: 4px 0 20px;
-  overflow-wrap: anywhere;
 }
 section {
   padding: 18px;
@@ -30,20 +24,15 @@ article {
   border-top: 1px solid var(--hairline);
 }
 h2,
-h3,
 p {
   margin: 0;
 }
 h2 {
-  font-size: var(--text-lg);
-  font-weight: 800;
-}
-h3 {
   font-size: var(--text-md);
   font-weight: 700;
 }
-header,
-footer,
+section header,
+section footer,
 summary,
 [data-part='token'] {
   display: flex;
@@ -51,7 +40,7 @@ summary,
   gap: 12px;
   flex-wrap: wrap;
 }
-header,
+section header,
 [data-part='token'] {
   justify-content: space-between;
 }
@@ -76,9 +65,6 @@ summary small {
 details[open] > summary {
   margin-bottom: 14px;
 }
-main > button {
-  justify-self: start;
-}
 label:not([data-part='check']) {
   display: grid;
   gap: 6px;
@@ -102,8 +88,8 @@ select {
   color: inherit;
   border-radius: var(--r-control);
 }
-span,
-small {
+section span,
+section small {
   color: var(--ink-2);
 }
 small {

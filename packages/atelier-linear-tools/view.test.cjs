@@ -55,9 +55,13 @@ const connection = {
 const projects = [{ id: 'store', name: 'Store' }]
 
 test('settings: pick a vault item, choose project and team, and removal asks twice and says it cannot be undone', async (t) => {
-  const { w, calls, button, change } = await mount(t, {}, { list: () => ({ projects, connections: [connection] }) })
+  let connections = [connection]
+  const { w, calls, button, change } = await mount(t, {}, { list: () => ({ projects, connections }) })
+  const row = await waitFor(() => w.document.querySelector('[data-part=connection-row]'))
+  assert.equal(row.textContent, 'Mira · Northwind需要設定')
+  row.click()
   await waitFor(() => button('啟用'))
-  const page = w.document.querySelector('[data-part=linear-settings]').textContent
+  const page = w.document.querySelector('[data-part=connection-detail]').textContent
   assert.match(page, /Mira · Northwind/)
   assert.doesNotMatch(page, /Slack/)
   change(w.document.querySelector('select'), 'store')
@@ -74,11 +78,16 @@ test('settings: pick a vault item, choose project and team, and removal asks twi
   button('移除連線').click()
   await waitFor(() => /無法復原/.test(w.document.body.textContent))
   assert.equal(calls.some(([m]) => m === 'disconnect'), false)
+  connections = []
   button('確認移除').click()
   await waitFor(() => calls.some(([m]) => m === 'disconnect'))
+  await waitFor(() => w.document.querySelector('[data-part=connection-list]'))
 
+  connections = [{ ...connection, id: 'l2', projectId: 'store', teamKey: 'ENG' }]
   button('新增連線').click()
   await waitFor(() => calls.some(([m, input]) => m === 'connect' && input.credential === 'north' && !input.id))
+  await waitFor(() => w.document.querySelector('[data-part=connection-detail]'))
+  assert.match(w.document.querySelector('[data-part=connection-state]').textContent, /已連線/)
 })
 
 test('task: create, link with a found issue, or skip; a linked task shows its issue', async (t) => {
