@@ -1,0 +1,37 @@
+import { messages } from '../../view-ui/i18n'
+export { getLocale, useLocale } from '../../view-ui/i18n'
+
+export const { t, msg } = messages({
+  "{0} 時間軸": "{0} time axis",
+  "{0} 結束": "{0} End",
+  "{0} 結案": "{0} Close",
+  "下次 {0}": "Next time {0}",
+  "下次檢查": "Next Check",
+  "今天": "Today",
+  "回覆結案確認": "Reply to the settlement confirmation",
+  "已結束": "Completed",
+  "已結案": "Closed",
+  "明天": "Tomorrow",
+  "昨天": "Yesterday",
+  "時間軸": "Timeline",
+  "最新狀態讀取失敗，顯示的是上次結果：": "Failed to read the latest status. The displayed result is from the previous time:",
+  "未讀": "Unread",
+  "檢查": "Check",
+  "目前沒有在追蹤的事情。對話裡遇到要等外部回覆的事，agent 會自動開一個。": "Currently, there are no tracked activities. For conversations that require waiting for external responses, the agent will automatically initiate one.",
+  "結束條件": "Terminal Condition",
+  "結案": "Closing",
+  "臨時事項": "Matters",
+  "臨時事項時間軸": "Emergency item timeline",
+  "臨時事項狀態": "Temporary item status",
+  "自動補排檢查": "Automatic spell checking",
+  "詢問結案": "Closure Inquiry",
+  "讀不到臨時事項：": "Unable to read temporary items:",
+  "讀不到這件事：": "Could not load this matter.",
+  "返回臨時事項": "Return to temporary items",
+  "通知你": "Notify you",
+  "進行中": "In progress",
+  "還沒有結束的臨時事項。": "There are still pending matters that need to be resolved.",
+  "重新追蹤": "Re-track",
+  "開啟監看對話": "Enable monitoring chat",
+  "開始追蹤": "Start Tracking"
+})

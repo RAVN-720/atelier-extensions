@@ -1,3 +1,4 @@
+import { getLocale, msg, t as uiText, useLocale as useUiLocale } from '../../../../messages'
 import { Pressable, Button } from '../../../../../../view-ui/Controls'
 import { PageHeader } from '../../../../../../view-ui/Layout'
 import { AgentWorking } from '../screens/AgentWorking'
@@ -16,7 +17,7 @@ export function OwnerAvatar({ owner, size = 24 }: { owner: Pick<OwnerSummary, 'a
   return <span className="owner-avatar" data-size={size} aria-hidden="true"><svg viewBox="0 0 48 48"><path d={BUST} fill="currentColor"/></svg></span>
 }
 
-const clock = (at: number) => new Date(at).toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit', hour12: false })
+const clock = (at: number) => new Date(at).toLocaleTimeString(getLocale(), { hour: '2-digit', minute: '2-digit', hour12: false })
 
 /** Avatar, name and time above a message an owner wrote. */
 export function OwnerAuthorHeader({ owner, createdAt, onOpenOwner }: { owner: OwnerSummary; createdAt: number; onOpenOwner?: (ownerId: string) => void }) {
@@ -40,6 +41,7 @@ export function MentionProgress({ mentions, owners, onRetry, disabled }: { menti
 
 const RETRY_WAIT_MS = 10_000
 function MentionRow({ mention, owner, onRetry, disabled }: { mention: OwnerMention; owner?: OwnerSummary; onRetry: (mention: OwnerMention, requestId: string) => Promise<unknown>; disabled?: boolean }) {
+  useUiLocale()
   const [retrying, setRetrying] = useState(false), [error, setError] = useState('')
   // One request id per failed attempt: a lost or refused call is resent under the same id; an accepted one ends the attempt.
   const requestId = useRef<string | null>(null)
@@ -58,16 +60,16 @@ function MentionRow({ mention, owner, onRetry, disabled }: { mention: OwnerMenti
   const name = owner?.name ?? mention.ownerId
   const avatar = owner ? <OwnerAvatar owner={owner} size={16}/> : null
   if (mention.status === 'failed') return <p className="owner-mention-state" data-state="failed">
-    {avatar}<span><strong>{name}</strong> 沒有回覆：{error || mention.error || '原因不明'}</span>
+    {avatar}<span><strong>{name}</strong> {uiText("沒有回覆：")}{error || mention.error || uiText('原因不明')}</span>
     <Button type="button" disabled={disabled || retrying} onClick={() => {
       if (retrying) return
       requestId.current ??= newRequestId()
       setRetrying(true); setError('')
       void onRetry(mention, requestId.current).then(() => { requestId.current = null }, e => { setRetrying(false); setError(e instanceof Error ? e.message : String(e)) })
-    }}>{retrying ? '重試中' : '重試'}</Button>
+    }}>{retrying ? uiText('重試中') : uiText('重試')}</Button>
   </p>
   const thinking = mention.status === 'thinking'
-  const status = thinking ? '回覆中' : `等待回覆${mention.error ? `：${mention.error}` : ''}`
+  const status = thinking ? uiText('回覆中') : msg`等待回覆${mention.error ? `：${mention.error}` : ''}`
   const label = `${name} ${status}`
   return <p className="owner-mention-state" data-state={mention.status}>
     {avatar}<strong>{name}</strong>

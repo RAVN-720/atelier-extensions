@@ -1,3 +1,4 @@
+import { getLocale, t as uiText, useLocale as useUiLocale } from '../../../../../../messages'
 import { Button } from '../../../../../../../../view-ui/Controls'
 import { PageHeader } from '../../../../../../../../view-ui/Layout'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type MutableRefObject } from 'react'
@@ -45,11 +46,12 @@ const sceneOf = (session: DiagramSession) => session.scene ?? drawnFrom(session.
  * the full-screen layer and back, so the view, the selection and undo carry over.
  */
 export function DiagramBlockView({ block }: { block: DiagramBlock }) {
+  useUiLocale()
   const { edits, rev, size } = useBlocksEnv()
   useSyncExternalStore(edits.subscribe, edits.getVersion)
   const session = edits.diagram(block, rev)
   const full = usePageFull({ escape: false })
-  const title = block.title ?? '流程圖'
+  const title = block.title ?? uiText('流程圖')
   const handover = edits.handover(block.id)
   // The editor lives in this element, which is moved between the page and the full-screen layer.
   const [home] = useState(() => { const element = document.createElement('div'); element.className = 'bk-dg-board'; return element })
@@ -85,9 +87,9 @@ export function DiagramBlockView({ block }: { block: DiagramBlock }) {
   }, [full.isOpen]) // eslint-disable-line react-hooks/exhaustive-deps -- full.close is stable
   const status = <>
     {handover > 0 ? <>
-      <span className="bk-dg-changes">你改了 {handover} 處</span>
-      <Button type="button" className="bk-primary bk-small-btn" disabled={session.sending} onClick={() => void edits.sendEdits(block.id)}>交給 agent</Button>
-    </> : session.sent && <span className="bk-dg-sent" role="status">已交給 agent</span>}
+      <span className="bk-dg-changes">{uiText("你改了")} {handover} {uiText("處")}</span>
+      <Button type="button" className="bk-primary bk-small-btn" disabled={session.sending} onClick={() => void edits.sendEdits(block.id)}>{uiText("交給 agent")}</Button>
+    </> : session.sent && <span className="bk-dg-sent" role="status">{uiText("已交給 agent")}</span>}
   </>
   const lines = <>
     {session.notice && <p className="bk-dg-notice" role="status">{session.notice}</p>}
@@ -98,11 +100,11 @@ export function DiagramBlockView({ block }: { block: DiagramBlock }) {
       {block.title && <h3>{block.title}</h3>}
       <span className="bk-dg-spacer"/>
       {status}
-      <Button type="button" className="bk-small-btn" onClick={event => full.open(event.currentTarget)}><Maximize2 size={15} aria-hidden="true"/>全螢幕</Button>
+      <Button type="button" className="bk-small-btn" onClick={event => full.open(event.currentTarget)}><Maximize2 size={15} aria-hidden="true"/>{uiText("全螢幕")}</Button>
     </PageHeader>
     {!full.isOpen && lines}
     <div className="bk-dg-stage" ref={pageSlot}>
-      {full.isOpen && <p className="bk-dg-away">正在全螢幕編輯</p>}
+      {full.isOpen && <p className="bk-dg-away">{uiText("正在全螢幕編輯")}</p>}
     </div>
     {full.isOpen && <FullLayer title={title} layer={full.layer!} onClose={full.close} escape={false} actions={status} focusClose={false}>
       {lines}
@@ -146,7 +148,7 @@ function Board({ blockId, session, editable, api }: { blockId: string; session: 
       }}
       viewModeEnabled={!editable}
       theme={theme}
-      langCode="zh-TW"
+      langCode={getLocale()}
       UIOptions={{ tools: { image: false }, canvasActions: { loadScene: false, saveToActiveFile: false, export: false, toggleTheme: null } }}/>
   </div>
 }

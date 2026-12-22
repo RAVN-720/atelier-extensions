@@ -1,3 +1,4 @@
+import { msg, t as uiText } from '../../../messages'
 /**
  * One source of truth for Atelier's configurable keyboard shortcuts, shared by
  * the main process (Electron `globalShortcut` registration), the preload bridge
@@ -32,29 +33,29 @@ export interface ShortcutAction {
 export const SHORTCUT_ACTIONS: readonly ShortcutAction[] = [
   {
     id: 'toggleMute',
-    label: '切換麥克風靜音',
-    hint: '只在語音進行中生效，其餘時間不攔截',
+    get label() { return uiText('切換麥克風靜音') },
+    get hint() { return uiText('只在語音進行中生效，其餘時間不攔截') },
     scope: 'voice-live',
     defaultAccelerator: 'CommandOrControl+M'
   },
   {
     id: 'toggleVoice',
-    label: '開始／結束語音模式',
-    hint: '在任何 app 中都可觸發',
+    get label() { return uiText('開始／結束語音模式') },
+    get hint() { return uiText('在任何 app 中都可觸發') },
     scope: 'global',
     defaultAccelerator: 'CommandOrControl+Alt+Shift+V'
   },
   {
     id: 'newTask',
-    label: '建立 Task',
-    hint: '只在 Atelier 視窗內生效',
+    get label() { return uiText('建立 Task') },
+    get hint() { return uiText('只在 Atelier 視窗內生效') },
     scope: 'app',
     defaultAccelerator: 'C'
   },
   {
     id: 'commandPalette',
-    label: '開啟 Command Palette',
-    hint: '只在 Atelier 視窗內生效',
+    get label() { return uiText('開啟 Command Palette') },
+    get hint() { return uiText('只在 Atelier 視窗內生效') },
     scope: 'app',
     defaultAccelerator: 'CommandOrControl+K'
   }
@@ -329,16 +330,16 @@ export function validateShortcutAssignment(
 ): ShortcutIssue | null {
   const normalized = normalizeAccelerator(accelerator)
   if (!normalized) {
-    return { reason: 'invalid', message: '這不是有效的快捷鍵組合' }
+    return { reason: 'invalid', message: uiText('這不是有效的快捷鍵組合') }
   }
   if (isReservedAccelerator(normalized)) {
-    return { reason: 'reserved', message: `${formatAccelerator(normalized)} 是系統或 Atelier 保留的按鍵` }
+    return { reason: 'reserved', message: msg`${formatAccelerator(normalized)} 是系統或 Atelier 保留的按鍵` }
   }
   const clash = SHORTCUT_ACTIONS.find(
     (a) => a.id !== actionId && normalizeAccelerator(current[a.id]) === normalized
   )
   if (clash) {
-    return { reason: 'duplicate', message: `${formatAccelerator(normalized)} 已指派給「${clash.label}」` }
+    return { reason: 'duplicate', message: msg`${formatAccelerator(normalized)} 已指派給「${clash.label}」` }
   }
   return null
 }

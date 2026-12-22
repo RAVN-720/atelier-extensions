@@ -1,3 +1,4 @@
+import { t as uiText, useLocale as useUiLocale } from '../../../../../messages'
 import { Button } from '../../../../../../../view-ui/Controls'
 import { Dialog } from '../../../../../../../view-ui/Overlay'
 import { PageHeader } from '../../../../../../../view-ui/Layout'
@@ -51,11 +52,12 @@ export function FullLayer({ title, layer, onClose, children, escape = true, acti
   /** The close button takes focus on open; off when the content takes it (the drawing editor). */
   focusClose?: boolean
 }) {
+  useUiLocale()
   return createPortal(<Dialog className="task-page-full" data-whole={layer === document.body || undefined} aria-modal="true" aria-label={title}>
     <PageHeader className="task-page-full-head">
       <h2>{title}</h2>
       {actions}
-      <Button variant="icon" type="button" aria-label="關閉全螢幕" title={escape ? '關閉全螢幕（Esc）' : '關閉全螢幕'} autoFocus={focusClose} onClick={onClose}><X size={18}/></Button>
+      <Button variant="icon" type="button" aria-label={uiText("關閉全螢幕")} title={escape ? uiText('關閉全螢幕（Esc）') : uiText('關閉全螢幕')} autoFocus={focusClose} onClick={onClose}><X size={18}/></Button>
     </PageHeader>
     {children}
   </Dialog>, layer)

@@ -1,3 +1,4 @@
+import { msg, t as uiText, useLocale as useUiLocale } from '../../messages'
 import { Pressable } from '../../../../view-ui/Controls'
 import { Dialog } from '../../../../view-ui/Overlay'
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type RefObject } from 'react'
@@ -64,6 +65,7 @@ const overlaps = (a: Range, b: Range) => a.start < b.end && b.start < a.end
  * - Blocks that overlap (past items may) sit side by side.
  */
 export function TimeboxEditAxis({ plan, minute, at, now, pastDay = false, planned = true, label, editable, preview, ghost, onCreate, onGhostLength, onResize, onRemove, onHint, onLayoutChange }: Props) {
+  useUiLocale()
   const axisRef = useRef<HTMLDivElement>(null)
   const [adjust, setAdjustState] = useState<Adjust | null>(null)
   const adjustRef = useRef<Adjust | null>(null)
@@ -113,7 +115,7 @@ export function TimeboxEditAxis({ plan, minute, at, now, pastDay = false, planne
     if (!current || isPast(current.range)) { onHint(null); return }
     const hits = overlapping(plan, current.range, current.blockId)
     const fixed = hits.find(block => block.fixed || block.kind === 'meeting')
-    onHint(fixed ? `會撞到${blockName(fixed)}` : hits.length ? `放開後會推到${hits.map(blockName).join('、')}，會先開預覽` : null)
+    onHint(fixed ? msg`會撞到${blockName(fixed)}` : hits.length ? msg`放開後會推到${hits.map(blockName).join('、')}，會先開預覽` : null)
   }, [hintKey]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => onHint(null), []) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -183,10 +185,10 @@ export function TimeboxEditAxis({ plan, minute, at, now, pastDay = false, planne
         finish(block, current)
       }
     }
-    const label = `${edge === 'start' ? '開始' : '結束'}時間：${blockTitle(block)}`
+    const label = msg`${edge === 'start' ? uiText('開始') : uiText('結束')}時間：${blockTitle(block)}`
     const moving = adjustRef.current?.blockId === block.id && adjustRef.current.edge === edge
     return <span key={edge} className="tbh-resize" data-edge={edge} data-active={moving || undefined} role="separator" aria-orientation="horizontal" tabIndex={0}
-      aria-label={label} title={`${label}。拖動，或用上下鍵每次 5 分，Enter 送出`}
+      aria-label={label} title={msg`${label}。拖動，或用上下鍵每次 5 分，Enter 送出`}
       aria-valuemin={axis.start} aria-valuemax={axis.end} aria-valuenow={value} aria-valuetext={calendarTime(value)}
       onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={pointerCancel}
       onKeyDown={keyDown} onBlur={() => { if (adjustRef.current?.pointerId === null) setAdjust(null) }}
@@ -244,7 +246,7 @@ export function TimeboxEditAxis({ plan, minute, at, now, pastDay = false, planne
     if (block.kind === 'free') return ghostRange && overlaps(ghostRange, block) ? { mark: 'hidden' } : undefined
     const moving = active?.blockId === block.id
     const dim = !moving && active !== null && overlaps(active.range, block)
-    const badge = block.seriesId ? <Repeat size={12} role="img" aria-label="重複"/> : undefined
+    const badge = block.seriesId ? <Repeat size={12} role="img" aria-label={uiText("重複")}/> : undefined
     if (!editable) return badge ? { badge } : undefined
     const resizable = canResize(block) && (planned || block.own === true)
     const extra = <>
@@ -277,8 +279,8 @@ export function TimeboxEditAxis({ plan, minute, at, now, pastDay = false, planne
     <DayAxis ref={axisRef} plan={shown} minute={minute} at={at} now={now} variant="calendar" range="day" label={label} decorate={decorate}>
       {shownGhost && <div ref={ghostEl} className="tb-block tbh-ghost" data-tall aria-hidden="true"
         style={{ top: shownGhost.start - axis.start + 1, height: Math.max(20, shownGhost.minutes - 2) }}>
-        <span className="tb-block-title">{shownGhost.title || '新的時間盒'}</span>
-        <span className="tb-block-detail">{calendarRange(shownGhost.start, shownGhost.start + shownGhost.minutes)} · {shownGhost.minutes} 分</span>
+        <span className="tb-block-title">{shownGhost.title || uiText('新的時間盒')}</span>
+        <span className="tb-block-detail">{calendarRange(shownGhost.start, shownGhost.start + shownGhost.minutes)} · {shownGhost.minutes} {uiText("分")}</span>
         {!create && <span className="tbh-resize" data-edge="end" onPointerDown={event => {
           if (event.button !== 0) return
           event.preventDefault(); event.stopPropagation()
@@ -287,12 +289,12 @@ export function TimeboxEditAxis({ plan, minute, at, now, pastDay = false, planne
         }}/>}
       </div>}
       {active && <span className="tbh-live" role="status" style={{ top: (active.edge === 'start' ? active.range.start : active.range.end) - axis.start + (active.edge === 'start' ? -32 : 6) }}>
-        {calendarRange(active.range.start, active.range.end)} · {active.range.end - active.range.start} 分
+        {calendarRange(active.range.start, active.range.end)} · {active.range.end - active.range.start} {uiText("分")}
       </span>}
       {cardBlock && !ask && <BlockCard block={cardBlock} {...place(cardBlock.start, cardBlock.end)}
         onClose={refocus => { setCard(null); if (refocus) refocusHit(cardBlock.id) }}
         onDelete={() => { if (cardBlock.seriesId) { setCard(null); setAsk({ kind: 'remove', block: cardBlock }) } else void remove(cardBlock) }}/>}
-      {ask && <ScopeQuestion kind={ask.kind} detail={ask.kind === 'resize' ? `${ask.origin.end - ask.origin.start} 分 → ${ask.range.end - ask.range.start} 分` : null}
+      {ask && <ScopeQuestion kind={ask.kind} detail={ask.kind === 'resize' ? msg`${ask.origin.end - ask.origin.start} 分 → ${ask.range.end - ask.range.start} 分` : null}
         {...(ask.kind === 'resize' ? place(ask.range.start, ask.range.end) : place(ask.block.start, ask.block.end))}
         onAnswer={scope => { if (ask.kind === 'resize') void commit(ask.block, ask.range, scope); else void remove(ask.block, scope) }}
         onCancel={() => { setAsk(null); setPending(null) }}/>}
@@ -302,13 +304,13 @@ export function TimeboxEditAxis({ plan, minute, at, now, pastDay = false, planne
 
 /** Screen 9 marks: new (dashed accent, ⊕, why), inserted rest (sage strip), moved (↶ 原 3:10), arrived fragments (+N). */
 function previewDecoration(block: DayBlock, mark: PreviewMark | undefined, arrived: number): AxisDecoration | undefined {
-  if (mark?.kind === 'added') return { mark: 'added', badge: <CirclePlus size={16} strokeWidth={2.2} role="img" aria-label="新增"/>, meta: <ItemMeta block={block}/>, note: mark.note }
-  if (mark?.kind === 'rest') return { mark: 'rest', title: `休息 ${block.end - block.start} 分`, time: '', note: mark.note, minHeight: 12, badge: <Plus size={12} strokeWidth={2.4} role="img" aria-label="新增"/> }
+  if (mark?.kind === 'added') return { mark: 'added', badge: <CirclePlus size={16} strokeWidth={2.2} role="img" aria-label={uiText("新增")}/>, meta: <ItemMeta block={block}/>, note: mark.note }
+  if (mark?.kind === 'rest') return { mark: 'rest', title: msg`休息 ${block.end - block.start} 分`, time: '', note: mark.note, minHeight: 12, badge: <Plus size={12} strokeWidth={2.4} role="img" aria-label={uiText("新增")}/> }
   if (mark?.kind === 'moved' && mark.from !== null) {
-    return { mark: 'moved', note: mark.note, badge: <span className="tbh-moved-from" title={`原本 ${calendarTime(mark.from)}`}><Undo2 size={13} aria-hidden="true"/>原 {shortTime(mark.from)}</span> }
+    return { mark: 'moved', note: mark.note, badge: <span className="tbh-moved-from" title={msg`原本 ${calendarTime(mark.from)}`}><Undo2 size={13} aria-hidden="true"/>{uiText("原")} {shortTime(mark.from)}</span> }
   }
   if (mark?.kind === 'changed') return { mark: 'changed', note: mark.note }
-  if (arrived > 0) return { badge: <span className="tbh-arrived" title={`剛進來 ${arrived} 件`}>+{arrived}</span> }
+  if (arrived > 0) return { badge: <span className="tbh-arrived" title={msg`剛進來 ${arrived} 件`}>+{arrived}</span> }
   return undefined
 }
 
@@ -329,6 +331,7 @@ function useDismiss(root: RefObject<HTMLElement | null>, onDismiss: (refocus: bo
 
 /** An own block's card: title, time, repeat, priority and deadline, 刪除 (not on a finished one). */
 function BlockCard({ block, top, above, onClose, onDelete }: { block: DayBlock; top: number; above: boolean; onClose: (refocus: boolean) => void; onDelete: () => void }) {
+  useUiLocale()
   const root = useRef<HTMLDivElement>(null)
   const keyDown = useDismiss(root, onClose)
   useLayoutEffect(() => {
@@ -339,13 +342,13 @@ function BlockCard({ block, top, above, onClose, onDelete }: { block: DayBlock; 
   return <Dialog ref={root} className="tbh-pop tbh-block-card" aria-label={title} data-above={above || undefined} style={{ top }} onKeyDown={keyDown}>
     <div className="tbh-pop-head">
       <strong>{title}</strong>
-      <Pressable type="button" className="tbh-pop-close" aria-label="關閉" title="關閉" onClick={() => onClose(true)}><X size={16} aria-hidden="true"/></Pressable>
+      <Pressable type="button" className="tbh-pop-close" aria-label={uiText("關閉")} title={uiText("關閉")} onClick={() => onClose(true)}><X size={16} aria-hidden="true"/></Pressable>
     </div>
-    <span className="tbh-pop-line">{calendarRange(block.start, block.end)} · {block.end - block.start} 分</span>
+    <span className="tbh-pop-line">{calendarRange(block.start, block.end)} · {block.end - block.start} {uiText("分")}</span>
     {block.repeat && <span className="tbh-pop-line"><Repeat size={14} aria-hidden="true"/>{repeatSentence(block.repeat)}</span>}
     <ItemMeta block={block}/>
     {block.status !== 'done' && <div className="tbh-pop-actions">
-      <Pressable type="button" className="tbh-danger-action" onClick={onDelete}><Trash2 size={16} aria-hidden="true"/>刪除</Pressable>
+      <Pressable type="button" className="tbh-danger-action" onClick={onDelete}><Trash2 size={16} aria-hidden="true"/>{uiText("刪除")}</Pressable>
     </div>}
   </Dialog>
 }
@@ -356,6 +359,7 @@ const SCOPES: Array<[RepeatScope, string]> = [['one', '只有這次'], ['followi
 export function ScopeQuestion({ kind, detail, top, above = false, onAnswer, onCancel }: {
   kind: 'resize' | 'remove'; detail: string | null; top?: number; above?: boolean; onAnswer: (scope: RepeatScope) => void; onCancel: () => void
 }) {
+  useUiLocale()
   const root = useRef<HTMLDivElement>(null)
   const dismiss = useDismiss(root, () => onCancel())
   useLayoutEffect(() => {
@@ -372,11 +376,11 @@ export function ScopeQuestion({ kind, detail, top, above = false, onAnswer, onCa
     }
     dismiss(event)
   }
-  const question = kind === 'resize' ? '重複的時間盒，要改哪幾次？' : '重複的時間盒，要刪除哪幾次？'
-  return <Dialog ref={root} className="tbh-pop tbh-scope" aria-label={kind === 'resize' ? '要改哪幾次' : '要刪除哪幾次'} data-above={above || undefined} style={{ top }} onKeyDown={keyDown}>
+  const question = kind === 'resize' ? uiText('重複的時間盒，要改哪幾次？') : uiText('重複的時間盒，要刪除哪幾次？')
+  return <Dialog ref={root} className="tbh-pop tbh-scope" aria-label={kind === 'resize' ? uiText('要改哪幾次') : uiText('要刪除哪幾次')} data-above={above || undefined} style={{ top }} onKeyDown={keyDown}>
     <strong>{question}</strong>
     {detail && <span className="tbh-pop-sub">{detail}</span>}
-    {SCOPES.map(([scope, label]) => <Pressable key={scope} type="button" className="tbh-scope-option" onClick={() => onAnswer(scope)}>{label}</Pressable>)}
-    <div className="tbh-pop-actions"><Pressable type="button" className="tbh-text-action" onClick={onCancel}>取消</Pressable></div>
+    {SCOPES.map(([scope, label]) => <Pressable key={scope} type="button" className="tbh-scope-option" onClick={() => onAnswer(scope)}>{uiText(label)}</Pressable>)}
+    <div className="tbh-pop-actions"><Pressable type="button" className="tbh-text-action" onClick={onCancel}>{uiText("取消")}</Pressable></div>
   </Dialog>
 }

@@ -1,3 +1,4 @@
+import { msg, t as uiText } from '../../messages'
 import type { DayBlock, DayPlan, MovedItem, PlanningDraft, TimeboxNow, TimeboxNowState } from '../../src/shared/contracts/timebox'
 import { minuteOfDay } from './timebox-format'
 
@@ -61,7 +62,7 @@ export function planningItems(draft: PlanningDraft, edits: PlanningEdits): Plann
       return { id: item.id, title: item.title, reason: item.reason, estimateNote: item.estimateNote, added: false,
         selected: edit?.selected ?? item.selected, estimateMinutes: edit?.estimateMinutes ?? item.estimateMinutes }
     }),
-    ...edits.added.map(item => ({ ...item, reason: '你今天加的', estimateNote: null, selected: true, added: true }))
+    ...edits.added.map(item => ({ ...item, reason: uiText('你今天加的'), estimateNote: null, selected: true, added: true }))
   ]
 }
 
@@ -102,7 +103,7 @@ export function planningCapacity(draft: PlanningDraft, edits: PlanningEdits): Pl
       const original = draft.focus.find(entry => entry.id === item.id)?.estimateMinutes ?? item.estimateMinutes
       if (verdict && demand >= suggested && item.estimateMinutes >= original) { wontFit.push({ ...verdict, estimateMinutes: item.estimateMinutes }); continue }
       if (item.estimateMinutes <= room) { room -= item.estimateMinutes; continue }
-      wontFit.push({ id: item.id, title: item.title, estimateMinutes: item.estimateMinutes, reason: '今天剩下的空檔放不下' })
+      wontFit.push({ id: item.id, title: item.title, estimateMinutes: item.estimateMinutes, reason: uiText('今天剩下的空檔放不下') })
     }
   }
   const out = new Set(wontFit.map(item => item.id))
@@ -158,7 +159,7 @@ export function placeBlocks(plan: DayPlan, minute: number | null): PlacedBlock[]
     const end = next ? next.start : plan.workEnd
     if (end - entry.end < 5) continue
     placed.push({
-      block: { id: `freed:${entry.block.id}`, kind: 'free', title: '空檔', start: entry.end, end, status: 'upcoming', part: null, focusItemId: null, fragmentIds: [], oldestWaitingSince: null, calendarEventId: null, fixed: false, finishedAt: null, earlyMinutes: null, extendedMinutes: null },
+      block: { id: `freed:${entry.block.id}`, kind: 'free', title: uiText('空檔'), start: entry.end, end, status: 'upcoming', part: null, focusItemId: null, fragmentIds: [], oldestWaitingSince: null, calendarEventId: null, fixed: false, finishedAt: null, earlyMinutes: null, extendedMinutes: null },
       start: entry.end, end, freed: true
     })
   }
@@ -192,5 +193,5 @@ export function overlapColumns(placed: readonly PlacedBlock[]): Map<string, { in
 export function planSummary(plan: DayPlan): string {
   const focus = new Set(plan.blocks.filter(block => block.kind === 'focus').map(block => block.focusItemId ?? block.id)).size
   const fragments = plan.blocks.filter(block => block.kind === 'fragment').length
-  return [`${focus} 件專注工作`, `${fragments} 段零碎`, ...(plan.movedToTomorrow.length ? [`${plan.movedToTomorrow.length} 件移到明天`] : [])].join(' · ')
+  return [msg`${focus} 件專注工作`, msg`${fragments} 段零碎`, ...(plan.movedToTomorrow.length ? [msg`${plan.movedToTomorrow.length} 件移到明天`] : [])].join(' · ')
 }

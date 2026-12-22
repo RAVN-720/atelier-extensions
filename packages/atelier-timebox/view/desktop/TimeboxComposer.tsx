@@ -1,3 +1,4 @@
+import { msg, t as uiText, useLocale as useUiLocale } from '../../messages'
 import { Pressable, Radio } from '../../../../view-ui/Controls'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
 import { AlarmClock, ArrowUp, CalendarDays, Clock, Pin, Repeat, Sparkles } from 'lucide-react'
@@ -48,6 +49,7 @@ const fieldValue = (minute: number) => clock(minute)
  * and show in accent; values they set show in ink. Each button opens a small menu. On a day other than today it names
  * the day; on a past day the item needs a set time. */
 export function TimeboxComposer({ draft, date, today = true, past = false, minute, onSubmit, onClose, onLayoutChange, portalContainer, focusToken = 0 }: Props) {
+  useUiLocale()
   const input = useRef<HTMLInputElement>(null)
   const [menu, setMenu] = useState<MenuName | null>(null)
   const [custom, setCustom] = useState<RepeatRule | null>(null)
@@ -69,11 +71,11 @@ export function TimeboxComposer({ draft, date, today = true, past = false, minut
     event?.preventDefault()
     if (sending) return
     const text = draft.text.trim()
-    if (!text) { setError('先寫要做什麼'); input.current?.focus(); return }
+    if (!text) { setError(uiText('先寫要做什麼')); input.current?.focus(); return }
     setSending(true); setError(''); setMenu(null)
     const item = await draft.finish(text)
     if (past && item.fixedStart === null) {
-      setSending(false); setError(NEEDS_TIME)
+      setSending(false); setError(uiText(NEEDS_TIME))
       triggers.time.current?.focus({ preventScroll: true })
       return
     }
@@ -94,9 +96,9 @@ export function TimeboxComposer({ draft, date, today = true, past = false, minut
   }, [menu, fields.fixedStart]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const nextSlot = Math.max(snapUp(minute, 15), 0)
-  const dayWord = today ? '今天' : '當天'
+  const dayWord = today ? uiText('今天') : uiText('當天')
   const named = today ? null : dayName(date)
-  const send = named ? `排進 ${named}` : '排進今天'
+  const send = named ? msg`排進 ${named}` : uiText('排進今天')
   const needsTime = past && fields.fixedStart === null
   const deadlineDefault = fields.deadline.kind === 'time' ? fields.deadline.minute : Math.max(17 * 60, snapUp(minute + 60, 30))
   const presets = repeatPresets(date)
@@ -110,9 +112,9 @@ export function TimeboxComposer({ draft, date, today = true, past = false, minut
     deadline: [
       { key: 'time', label: dayWord, name: `${dayWord} ${deadlineLabel({ kind: 'time', minute: deadlineDefault })}`, checked: fields.deadline.kind === 'time',
         onSelect: () => draft.set('deadline', { kind: 'time', minute: deadlineDefault }),
-        field: <TimeField aria-label="截止時間" size="compact" className="tbh-menu-time" value={fieldValue(deadlineDefault)}
+        field: <TimeField aria-label={uiText("截止時間")} size="compact" className="tbh-menu-time" value={fieldValue(deadlineDefault)}
           onChange={value => { const next = toMinute(value); if (next !== null) draft.set('deadline', { kind: 'time', minute: next }) }}/> },
-      ...([['today', `${dayWord}內`], ['tomorrow', today ? '明天' : '隔天'], ['none', '沒有']] as const).map(([kind, label]) => ({
+      ...([['today', msg`${dayWord}內`], ['tomorrow', today ? uiText('明天') : uiText('隔天')], ['none', uiText('沒有')]] as const).map(([kind, label]) => ({
         key: kind, label, checked: fields.deadline.kind === kind, onSelect: () => draft.set('deadline', { kind } as ItemDeadline)
       }))
     ],
@@ -121,16 +123,16 @@ export function TimeboxComposer({ draft, date, today = true, past = false, minut
       onSelect: () => draft.set('complexity', value)
     })),
     time: [
-      { key: 'auto', label: '自動排', icon: <Sparkles size={16} aria-hidden="true"/>, checked: !past && fields.fixedStart === null, onSelect: () => draft.set('fixedStart', null),
-        disabled: past, hint: past ? '過去的日子要選時間' : null },
-      { key: 'set', label: '指定時間', name: `指定時間 ${calendarTime(fields.fixedStart ?? nextSlot)}`, icon: <Pin size={16} aria-hidden="true"/>, checked: fields.fixedStart !== null,
+      { key: 'auto', label: uiText('自動排'), icon: <Sparkles size={16} aria-hidden="true"/>, checked: !past && fields.fixedStart === null, onSelect: () => draft.set('fixedStart', null),
+        disabled: past, hint: past ? uiText('過去的日子要選時間') : null },
+      { key: 'set', label: uiText('指定時間'), name: msg`指定時間 ${calendarTime(fields.fixedStart ?? nextSlot)}`, icon: <Pin size={16} aria-hidden="true"/>, checked: fields.fixedStart !== null,
         onSelect: () => draft.set('fixedStart', fields.fixedStart ?? nextSlot),
-        field: <TimeField aria-label="開始時間" size="compact" className="tbh-menu-time" value={fieldValue(fields.fixedStart ?? nextSlot)}
+        field: <TimeField aria-label={uiText("開始時間")} size="compact" className="tbh-menu-time" value={fieldValue(fields.fixedStart ?? nextSlot)}
           onChange={value => { const next = toMinute(value); if (next !== null) draft.set('fixedStart', next) }}/> }
     ],
     repeat: [
       ...presets.map(preset => ({ key: preset.key, label: preset.label, checked: presetKey === preset.key, onSelect: () => draft.set('repeat', preset.rule) })),
-      { key: 'custom', label: '自訂…', checked: presetKey === 'custom', keepOpen: true, onSelect: () => { setMenu(null); setCustom(customRepeatDraft(fields.repeat, date)) } }
+      { key: 'custom', label: uiText('自訂…'), checked: presetKey === 'custom', keepOpen: true, onSelect: () => { setMenu(null); setCustom(customRepeatDraft(fields.repeat, date)) } }
     ]
   }
 
@@ -144,22 +146,22 @@ export function TimeboxComposer({ draft, date, today = true, past = false, minut
     </span>
 
   const repeatSet = fields.repeat !== null
-  return <form className="tbh-composer" aria-label="新增一件事" onSubmit={event => void submit(event)} onKeyDown={keyDown}>
-    {named && <p className="tbh-composer-day"><CalendarDays size={14} aria-hidden="true"/>{named}{past && <span>· 已經過了，要選時間</span>}</p>}
+  return <form className="tbh-composer" aria-label={uiText("新增一件事")} onSubmit={event => void submit(event)} onKeyDown={keyDown}>
+    {named && <p className="tbh-composer-day"><CalendarDays size={14} aria-hidden="true"/>{named}{past && <span>{uiText("· 已經過了，要選時間")}</span>}</p>}
     <div className="tbh-composer-row">
-      <TextField ref={input} aria-label="要做什麼" placeholder="要做什麼？" value={draft.text} className="tbh-composer-field"
+      <TextField ref={input} aria-label={uiText("要做什麼")} placeholder={uiText("要做什麼？")} value={draft.text} className="tbh-composer-field"
         onChange={value => { draft.setText(value); if (error) setError('') }}/>
       <Pressable type="submit" className="tbh-composer-send" aria-label={send} title={`${send}（Enter）`} aria-disabled={sending || undefined}><ArrowUp size={18} strokeWidth={2.2} aria-hidden="true"/></Pressable>
     </div>
-    <div className="tbh-attrs" role="group" aria-label="時長、優先、截止、複雜度、時間、重複">
-      {attr('duration', 'estimateMinutes', '時長', minutesLabel(fields.estimateMinutes), <><Clock size={16} aria-hidden="true"/>{minutesLabel(fields.estimateMinutes)}</>)}
-      {attr('priority', 'priority', '優先', PRIORITY_LABEL[fields.priority], <><PriorityFlag priority={fields.priority}/>{PRIORITY_LABEL[fields.priority]}</>)}
-      {attr('deadline', 'deadline', '截止', deadlineSentence(fields.deadline, today), <><AlarmClock size={16} aria-hidden="true"/>{deadlineLabel(fields.deadline, today)}</>)}
-      {attr('complexity', 'complexity', '複雜度', COMPLEXITY_LABEL[fields.complexity], <ComplexityBars level={fields.complexity}/>)}
-      {attr('time', 'fixedStart', '時間', needsTime ? '還沒選' : fields.fixedStart === null ? '自動排' : `指定 ${calendarTime(fields.fixedStart)}`,
-        needsTime ? <><Pin size={16} aria-hidden="true"/>選時間</> : fields.fixedStart === null ? <><Sparkles size={16} aria-hidden="true"/>自動排</> : <><Pin size={16} aria-hidden="true"/>{shortTime(fields.fixedStart)}</>,
+    <div className="tbh-attrs" role="group" aria-label={uiText("時長、優先、截止、複雜度、時間、重複")}>
+      {attr('duration', 'estimateMinutes', uiText('時長'), minutesLabel(fields.estimateMinutes), <><Clock size={16} aria-hidden="true"/>{minutesLabel(fields.estimateMinutes)}</>)}
+      {attr('priority', 'priority', uiText('優先'), PRIORITY_LABEL[fields.priority], <><PriorityFlag priority={fields.priority}/>{PRIORITY_LABEL[fields.priority]}</>)}
+      {attr('deadline', 'deadline', uiText('截止'), deadlineSentence(fields.deadline, today), <><AlarmClock size={16} aria-hidden="true"/>{deadlineLabel(fields.deadline, today)}</>)}
+      {attr('complexity', 'complexity', uiText('複雜度'), COMPLEXITY_LABEL[fields.complexity], <ComplexityBars level={fields.complexity}/>)}
+      {attr('time', 'fixedStart', uiText('時間'), needsTime ? uiText('還沒選') : fields.fixedStart === null ? uiText('自動排') : msg`指定 ${calendarTime(fields.fixedStart)}`,
+        needsTime ? <><Pin size={16} aria-hidden="true"/>{uiText("選時間")}</> : fields.fixedStart === null ? <><Sparkles size={16} aria-hidden="true"/>{uiText("自動排")}</> : <><Pin size={16} aria-hidden="true"/>{shortTime(fields.fixedStart)}</>,
         false, needsTime)}
-      {attr('repeat', 'repeat', '重複', repeatLabel(fields.repeat), <><Repeat size={16} aria-hidden="true"/>{repeatSet && repeatLabel(fields.repeat)}</>, !repeatSet && !custom)}
+      {attr('repeat', 'repeat', uiText('重複'), repeatLabel(fields.repeat), <><Repeat size={16} aria-hidden="true"/>{repeatSet && repeatLabel(fields.repeat)}</>, !repeatSet && !custom)}
     </div>
     {custom && <CustomRepeat value={custom} date={date} portalContainer={portalContainer} onChange={setCustom}
       onCancel={() => { setCustom(null); triggers.repeat.current?.focus() }}
@@ -169,7 +171,7 @@ export function TimeboxComposer({ draft, date, today = true, past = false, minut
 }
 
 type Unit = RepeatRule['freq']
-const UNITS: Array<{ value: Unit; label: string }> = [{ value: 'daily', label: '天' }, { value: 'weekly', label: '週' }, { value: 'monthly', label: '月' }]
+const UNITS: Array<{ value: Unit; label: string }> = [{ value: 'daily', get label() { return uiText('天') } }, { value: 'weekly', get label() { return uiText('週') } }, { value: 'monthly', get label() { return uiText('月') } }]
 const WEEKDAY_NAMES = ['週日', '週一', '週二', '週三', '週四', '週五', '週六']
 
 /** 自訂: every N days/weeks/months, weekdays, ends never / on a date / after N; 返回 and 完成 (board 11). */
@@ -177,6 +179,7 @@ function CustomRepeat({ value, date, portalContainer, onChange, onCancel, onDone
   value: RepeatRule; date: string; portalContainer?: HTMLElement
   onChange: (rule: RepeatRule) => void; onCancel: () => void; onDone: (rule: RepeatRule) => void
 }) {
+  useUiLocale()
   const [every, setEvery] = useState(String(value.interval))
   const [count, setCount] = useState(String(value.ends.kind === 'after' ? value.ends.count : 10))
   const [until, setUntil] = useState(value.ends.kind === 'on' ? value.ends.date : defaultRepeatEnd(date))
@@ -193,45 +196,45 @@ function CustomRepeat({ value, date, portalContainer, onChange, onCancel, onDone
     if ('error' in result) { setError(result.error); return }
     onDone(result.rule)
   }
-  return <div ref={root} className="tbh-custom" role="group" aria-label="自訂重複"
+  return <div ref={root} className="tbh-custom" role="group" aria-label={uiText("自訂重複")}
     onKeyDown={event => {
       if (event.key === 'Escape' && !event.defaultPrevented) { event.preventDefault(); event.stopPropagation(); onCancel() }
       else if (event.key === 'Enter' && (event.target as HTMLElement).tagName === 'INPUT' && !event.nativeEvent.isComposing) { event.preventDefault(); done() }
     }}>
     <div className="tbh-custom-row">
-      <span className="tbh-custom-label">每</span>
-      <TextField aria-label="間隔" size="compact" inputMode="numeric" className="tbh-custom-number" value={every} onChange={next => { setEvery(next.replace(/\D/g, '')); setError('') }}/>
-      <SelectField aria-label="單位" size="compact" className="tbh-custom-unit" portalContainer={portalContainer} value={value.freq} options={UNITS}
+      <span className="tbh-custom-label">{uiText("每")}</span>
+      <TextField aria-label={uiText("間隔")} size="compact" inputMode="numeric" className="tbh-custom-number" value={every} onChange={next => { setEvery(next.replace(/\D/g, '')); setError('') }}/>
+      <SelectField aria-label={uiText("單位")} size="compact" className="tbh-custom-unit" portalContainer={portalContainer} value={value.freq} options={UNITS}
         onChange={next => onChange({ ...value, freq: next as Unit })}/>
     </div>
     {value.freq === 'weekly' && <div className="tbh-custom-row">
-      <span className="tbh-custom-label">週幾</span>
+      <span className="tbh-custom-label">{uiText("週幾")}</span>
       <div className="tbh-weekdays">
-        {WEEKDAYS.map(day => <Pressable key={day} type="button" className="tbh-weekday" aria-pressed={days.includes(day)} aria-label={WEEKDAY_NAMES[day]}
+        {WEEKDAYS.map(day => <Pressable key={day} type="button" className="tbh-weekday" aria-pressed={days.includes(day)} aria-label={uiText(WEEKDAY_NAMES[day])}
           onClick={() => { toggle(day); setError('') }}>{weekdayChar(day)}</Pressable>)}
       </div>
     </div>}
     <div className="tbh-custom-row" data-align="start">
-      <span className="tbh-custom-label">結束</span>
-      <div className="tbh-ends" role="radiogroup" aria-label="結束">
-        <label className="tbh-end"><Radio name="tbh-repeat-ends" checked={ends === 'never'} onChange={() => setEnds('never')}/>永不</label>
+      <span className="tbh-custom-label">{uiText("結束")}</span>
+      <div className="tbh-ends" role="radiogroup" aria-label={uiText("結束")}>
+        <label className="tbh-end"><Radio name="tbh-repeat-ends" checked={ends === 'never'} onChange={() => setEnds('never')}/>{uiText("永不")}</label>
         <div className="tbh-end">
-          <label><Radio name="tbh-repeat-ends" checked={ends === 'on'} onChange={() => setEnds('on')}/>日期</label>
-          <DatePickerField aria-label="結束日期" size="compact" portalContainer={portalContainer} value={until} minValue={date}
+          <label><Radio name="tbh-repeat-ends" checked={ends === 'on'} onChange={() => setEnds('on')}/>{uiText("日期")}</label>
+          <DatePickerField aria-label={uiText("結束日期")} size="compact" portalContainer={portalContainer} value={until} minValue={date}
             onChange={next => { if (next) { setUntil(next); onChange({ ...value, ends: { kind: 'on', date: next } }) } }}/>
         </div>
         <div className="tbh-end">
-          <label><Radio name="tbh-repeat-ends" checked={ends === 'after'} onChange={() => setEnds('after')}/>重複</label>
-          <TextField aria-label="重複次數" size="compact" inputMode="numeric" className="tbh-custom-number" value={count}
+          <label><Radio name="tbh-repeat-ends" checked={ends === 'after'} onChange={() => setEnds('after')}/>{uiText("重複")}</label>
+          <TextField aria-label={uiText("重複次數")} size="compact" inputMode="numeric" className="tbh-custom-number" value={count}
             onChange={next => { const digits = next.replace(/\D/g, ''); setCount(digits); onChange({ ...value, ends: { kind: 'after', count: Number(digits) } }); setError('') }}/>
-          <span>次</span>
+          <span>{uiText("次")}</span>
         </div>
       </div>
     </div>
     {error && <p className="tbh-composer-error" role="alert">{error}</p>}
     <div className="tbh-custom-actions">
-      <Pressable type="button" className="tbh-text-action" onClick={onCancel}>返回</Pressable>
-      <Pressable type="button" className="tbh-solid-action" onClick={done}>完成</Pressable>
+      <Pressable type="button" className="tbh-text-action" onClick={onCancel}>{uiText("返回")}</Pressable>
+      <Pressable type="button" className="tbh-solid-action" onClick={done}>{uiText("完成")}</Pressable>
     </div>
   </div>
 }

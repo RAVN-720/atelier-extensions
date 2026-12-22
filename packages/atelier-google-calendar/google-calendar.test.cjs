@@ -618,11 +618,22 @@ test('the settings view connects with one press and reconnects pinned to the acc
   const dom = new JSDOM('<div id="root"></div>', { runScripts: 'outside-only', pretendToBeVisual: true })
   const w = dom.window
   t.after(() => w.close())
-  let activateView, status = { state: 'disconnected', kind: null, account: null, error: null, calendarName: 'Atelier 時間盒' }
+  let status = { state: 'disconnected', kind: null, account: null, error: null, calendarName: 'Atelier 時間盒' }
   const calls = [], plain = value => JSON.parse(JSON.stringify(value))
+  let hostState
+  const subscribers = new Set()
+  // The view's i18n and the app both listen; a late listener gets the current state, as the host does.
+  const activateView = (next) => {
+    hostState = next
+    for (const receive of subscribers) receive(next)
+  }
   w.setInterval = () => 1
   w.atelierView = {
-    onState: fn => ((activateView = fn), () => {}),
+    onState(fn) {
+      subscribers.add(fn)
+      if (hostState) fn(hostState)
+      return () => subscribers.delete(fn)
+    },
     requestHost: async (name, value) => (calls.push([name, plain(value)]), { id: 'grant-mei', provider: 'google', account: 'mei@example.com' }),
     call: async (name, args) => {
       const op = name.split('.')[1]
@@ -634,11 +645,15 @@ test('the settings view connects with one press and reconnects pinned to the acc
   w.eval(fs.readFileSync(__dirname + '/dist/view.js', 'utf8'))
   const settle = () => new Promise(resolve => setTimeout(resolve, 20))
   const button = text => [...w.document.querySelectorAll('button')].find(b => b.textContent === text)
-  for (let i = 0; i < 100 && !activateView; i++) await settle()
   activateView({ active: true })
   for (let i = 0; i < 100 && !button('連接 Google 帳號'); i++) await settle()
   assert.equal(button('連接 Google 帳號').dataset.variant, 'primary')
   assert.equal(button('移除連線'), undefined)
+  activateView({ active: true, locale: 'en' })
+  for (let i = 0; i < 100 && !button('Connect Google account'); i++) await settle()
+  assert.ok(w.document.querySelector('h1').textContent === 'Google Calendar')
+  activateView({ active: true, locale: 'zh-TW' })
+  for (let i = 0; i < 100 && !button('連接 Google 帳號'); i++) await settle()
   button('連接 Google 帳號').click()
   for (let i = 0; i < 100 && !button('重新連接'); i++) await settle()
   assert.match(w.document.body.textContent, /mei@example\.com需要重新連接/)

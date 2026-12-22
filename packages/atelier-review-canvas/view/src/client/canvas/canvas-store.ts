@@ -1,3 +1,4 @@
+import { getLocale, msg, t as uiText } from '../../../../messages'
 import { hostRequest } from '../../../bridge'
 import type { CanvasAnchor, CanvasHost, CanvasChanged, CanvasDetail, CanvasImage, CanvasList, CanvasSummary, CanvasTaskDecision } from '../../shared/contracts/canvas'
 import { pageWith } from '../../shared/canvas-doc'
@@ -182,7 +183,7 @@ export class CanvasStore {
     await Promise.all(stale.map(async id => {
       try {
         const detail = await this.client.call<CanvasDetail>('canvas.get', { canvasId: id })
-        if (!detail?.doc || !Array.isArray(detail.threads)) throw new Error('讀不到畫布的內容')
+        if (!detail?.doc || !Array.isArray(detail.threads)) throw new Error(uiText('讀不到畫布的內容'))
         this.confirmed.set(id, { detail: shareStructure(this.confirmed.get(id)?.detail, detail), seq })
         if (this.state.detailErrors[id]) { const { [id]: _, ...rest } = this.state.detailErrors; this.set({ detailErrors: rest }) }
         this.settleOps(id)
@@ -259,7 +260,7 @@ export class CanvasStore {
   unsentMessage(): string {
     const words = this.unsent()
     const places = [...new Set(words.map(word => { const detail = this.state.details[word.canvasId]; return [detail?.canvas.title, detail && pageWith(detail.doc, word.pageId)?.title].filter(Boolean).join(' · ') }))].filter(Boolean)
-    return `有 ${words.length} 則意見沒有送到主機${places.length ? `（${places.slice(0, 3).join('、')}${places.length > 3 ? ' 等' : ''}）` : ''}，請先重試或捨棄。`
+    return msg`有 ${words.length} 則意見沒有送到主機${places.length ? `（${places.slice(0, 3).join('、')}${places.length > 3 ? getLocale() === 'en' ? '…' : ' 等' : ''}）` : ''}，請先重試或捨棄。`
   }
 
   // ---- local text -------------------------------------------------------------
@@ -304,26 +305,26 @@ export class CanvasStore {
     })
   }
   decisionDraftError() {
-    if (this.decisionPending) return '草稿尚未儲存，請稍後再送出。'
-    if (this.decisionStorageFailed) return '草稿尚未儲存，請保留畫面並重試。'
+    if (this.decisionPending) return uiText('草稿尚未儲存，請稍後再送出。')
+    if (this.decisionStorageFailed) return uiText('草稿尚未儲存，請保留畫面並重試。')
     const draft = Object.values(this.decisionDrafts())[0]
-    return draft ? `決定紀錄「${draft.text.slice(0, 60)}」尚未儲存，請先儲存或捨棄草稿。` : ''
+    return draft ? msg`決定紀錄「${draft.text.slice(0, 60)}」尚未儲存，請先儲存或捨棄草稿。` : ''
   }
   outcomeError() {
     const choice = this.unsent().find(word => (word.op?.kind === 'choose' || word.op?.kind === 'outcome' || word.op?.kind === 'restoreEdit'))
-    return choice ? `選擇「${choice.text}」尚未確認送達，請等候完成；失敗時請重試或捨棄。` : ''
+    return choice ? msg`選擇「${choice.text}」尚未確認送達，請等候完成；失敗時請重試或捨棄。` : ''
   }
   choose(detail: CanvasDetail, proposalId: string, optionIds: string[]): string {
     const id = detail.canvas.id
-    if (this.pressing || this.state.voice) return '請先完成目前的操作。'
-    if (this.unsent().length || this.decisionDraftError()) return '還有未送出的文字，請先送出或捨棄，再確認選擇。'
-    if (detail.canvas.version === undefined) return '主機需要更新後才能確認選擇。'
-    if (this.state.details[id]?.canvas.rev !== detail.canvas.rev || this.state.details[id]?.canvas.version !== detail.canvas.version) return '畫布已有更新，請先檢視新版再選擇。'
-    if (Object.values(this.state.ops).some(ops => ops.length)) return '請等候目前的變更確認送達。'
+    if (this.pressing || this.state.voice) return uiText('請先完成目前的操作。')
+    if (this.unsent().length || this.decisionDraftError()) return uiText('還有未送出的文字，請先送出或捨棄，再確認選擇。')
+    if (detail.canvas.version === undefined) return uiText('主機需要更新後才能確認選擇。')
+    if (this.state.details[id]?.canvas.rev !== detail.canvas.rev || this.state.details[id]?.canvas.version !== detail.canvas.version) return uiText('畫布已有更新，請先檢視新版再選擇。')
+    if (Object.values(this.state.ops).some(ops => ops.length)) return uiText('請等候目前的變更確認送達。')
     const proposal = detail.doc.proposals?.find(entry => entry.id === proposalId)
     const options = proposal?.options.filter(option => optionIds.includes(option.id)) ?? []
-    if (!proposal || !options.length || options.length !== optionIds.length || (!proposal.multiple && options.length !== 1)) return '請選擇有效的選項。'
-    if (detail.selections?.some(selection => selection.proposalId === proposalId && selection.rev === detail.canvas.rev)) return '這個提案已經選定。'
+    if (!proposal || !options.length || options.length !== optionIds.length || (!proposal.multiple && options.length !== 1)) return uiText('請選擇有效的選項。')
+    if (detail.selections?.some(selection => selection.proposalId === proposalId && selection.rev === detail.canvas.rev)) return uiText('這個提案已經選定。')
     this.write(id, { kind: 'choose', threadId: '', messageId: '', body: options.map(option => option.label).join('、'), proposalId, optionIds: [...optionIds], canvasVersion: detail.canvas.version,
       canvasRevisions: { [id]: detail.canvas.rev }, canvasItems: detail.threads.flatMap(thread => thread.items.filter(item => item.state === 'open').map(item => item.id)) })
     return ''
@@ -332,7 +333,7 @@ export class CanvasStore {
     if (this.pressing || this.state.ops[canvasId]?.some(op => op.kind === 'restoreEdit' && op.editId === editId)) return
     const edit = this.state.details[canvasId]?.edits?.find(entry => entry.id === editId)
     if (!edit || edit.restoredBy) return
-    this.write(canvasId, { kind: 'restoreEdit', threadId: '', messageId: editId, editId, expectedVersion, body: `還原「${edit.after.title}」這次修改` }, edit.pageId)
+    this.write(canvasId, { kind: 'restoreEdit', threadId: '', messageId: editId, editId, expectedVersion, body: msg`還原「${edit.after.title}」這次修改` }, edit.pageId)
   }
   chooseOutcome(messageId: string, outcomeId: string, choice: string) {
     if (this.pressing) return
@@ -364,7 +365,7 @@ export class CanvasStore {
     // Whether it arrived is unknown: a read settles it, otherwise 重試 repeats the same ids.
     const op = row.op
     if (op && !(this.state.ops[id] ?? []).some(entry => entry.key === op.key)) {
-      const left: CanvasOp = { ...op, state: 'failed', error: op.error || LEFT_BEHIND }
+      const left: CanvasOp = { ...op, state: 'failed', error: op.error || uiText(LEFT_BEHIND) }
       keep(op.key, { canvasId: id, op: left })
       this.setOps(id, ops => [...ops, left])
       this.settleOps(id)
@@ -520,7 +521,7 @@ export class CanvasStore {
       // A write of its own: an answer still on its way belongs to the comment, not to this.
       const { threadId, messageId, body, pageId } = op as WordOp
       const edit = fresh({ kind: 'edit', threadId, messageId, body, expected: verdict.edit }, pageId)
-      if (verdict.refused) return [{ ...edit, state: 'failed', refused: true, code: 'canvas_message_changed', error: '這則意見在別處改過，請看過再送。' }]
+      if (verdict.refused) return [{ ...edit, state: 'failed', refused: true, code: 'canvas_message_changed', error: uiText('這則意見在別處改過，請看過再送。') }]
       again.push(edit.key)
       return [edit]
     }))

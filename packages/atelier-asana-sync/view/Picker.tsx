@@ -1,3 +1,4 @@
+import { msg, t as uiText, useLocale as useUiLocale } from '../messages'
 import { LoadingSkeleton } from '../../../view-ui/LoadingSkeleton'
 import { EmptyState } from '../../../view-ui/Layout'
 import { Pressable, Input, Checkbox } from '../../../view-ui/Controls'
@@ -15,7 +16,8 @@ type PickerProps = {
 export function Picker({ Icon, disabled, portal, ...props }: PickerProps & {
   Icon: LucideIcon; disabled?: boolean; portal: HTMLElement | null
 }) {
-  const names = props.selected.map(id => props.choices.find(choice => choice.id === id)?.name ?? '未知')
+  useUiLocale()
+  const names = props.selected.map(id => props.choices.find(choice => choice.id === id)?.name ?? uiText('未知'))
   const value = names.length > 1 ? names[0] + ' +' + (names.length - 1) : names[0] ?? props.title
   return <PopoverSegment name={props.title} value={value} Icon={Icon} portal={portal} disabled={disabled}>
     {close => <Choices {...props} onCancel={close} onApply={ids => { props.onApply(ids); close() }}/>}
@@ -23,6 +25,7 @@ export function Picker({ Icon, disabled, portal, ...props }: PickerProps & {
 }
 
 function Choices({ title, note, choices, selected, max, exclusive, loading, onApply, onCancel }: PickerProps & { onCancel: () => void }) {
+  useUiLocale()
   const [values, setValues] = useState(selected)
   const [query, setQuery] = useState('')
   const needle = query.trim().toLowerCase()
@@ -34,23 +37,23 @@ function Choices({ title, note, choices, selected, max, exclusive, loading, onAp
     const order = choices.map(choice => choice.id)
     setValues([...order.filter(row => next.includes(row)), ...next.filter(row => !order.includes(row))])
   }
-  const count = !values.length ? '請至少選一項' : exclusive && values.includes(exclusive) ? choices.find(row => row.id === exclusive)?.name
-    : values.length > max ? `最多 ${max} 項，已選 ${values.length} 項` : `已選 ${values.length} 項`
+  const count = !values.length ? uiText('請至少選一項') : exclusive && values.includes(exclusive) ? choices.find(row => row.id === exclusive)?.name
+    : values.length > max ? msg`最多 ${max} 項，已選 ${values.length} 項` : msg`已選 ${values.length} 項`
   return <div className="picker">
     <h3>{title}</h3>
     <p className="hint">{note}</p>
-    <Input type="search" className="choice-search" aria-label="搜尋選項" placeholder={`搜尋${title}`} value={query} autoFocus onChange={event => setQuery(event.currentTarget.value)}/>
+    <Input type="search" className="choice-search" aria-label={uiText("搜尋選項")} placeholder={msg`搜尋${title}`} value={query} autoFocus onChange={event => setQuery(event.currentTarget.value)}/>
     <div className="check-options">
       {visible.map(choice => <label className="check-row" key={choice.id}>
         <Checkbox checked={values.includes(choice.id)} onChange={event => toggle(choice.id, event.currentTarget.checked)}/>
         <span>{choice.name}{choice.detail && <small>{choice.detail}</small>}</span>
       </label>)}
-      {!visible.length && (loading ? <LoadingSkeleton label={title}/> : <EmptyState className="hint">沒有符合的選項</EmptyState>)}
+      {!visible.length && (loading ? <LoadingSkeleton label={title}/> : <EmptyState className="hint">{uiText("沒有符合的選項")}</EmptyState>)}
     </div>
     <div className="actions">
       <span className="count" role="status">{count}</span>
-      <Pressable type="button" className="as-btn" onClick={onCancel}>取消</Pressable>
-      <Pressable type="button" className="as-btn primary" disabled={!values.length || values.length > max} onClick={() => onApply(values)}>套用</Pressable>
+      <Pressable type="button" className="as-btn" onClick={onCancel}>{uiText("取消")}</Pressable>
+      <Pressable type="button" className="as-btn primary" disabled={!values.length || values.length > max} onClick={() => onApply(values)}>{uiText("套用")}</Pressable>
     </div>
   </div>
 }

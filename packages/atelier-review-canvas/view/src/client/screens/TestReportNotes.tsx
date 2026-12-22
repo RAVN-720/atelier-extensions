@@ -1,3 +1,4 @@
+import { msg, t as uiText, useLocale as useUiLocale } from '../../../../messages'
 import { Pressable } from '../../../../../../view-ui/Controls'
 import { Drawer } from '../../../../../../view-ui/Overlay'
 import { List, ListItem } from '../../../../../../view-ui/Layout'
@@ -9,8 +10,9 @@ import { rectanglePoints, boundsOf, notePoint, pinOf, regionContains, regionPath
 
 /** Butter count chip (💬 3) for rows and strip pills. */
 export function NoteCount({ count, className = 'test-report-note-count' }: { count: number; className?: string }) {
+  useUiLocale()
   if (!count) return null
-  return <span className={className} aria-label={`${count} 則意見`} role="img"><MessageCircle size={12} strokeWidth={2.2} aria-hidden="true"/>{count}</span>
+  return <span className={className} aria-label={msg`${count} 則意見`} role="img"><MessageCircle size={12} strokeWidth={2.2} aria-hidden="true"/>{count}</span>
 }
 
 /** A numbered badge: filled on a shot's pins and the rail, outlined for a whole-screen comment. */
@@ -58,6 +60,7 @@ export function ShotCanvas({ src, alt, notes, draft, activeId, drawable, hint, o
   /** The composer anchored under the region being written. */
   popover: ReactNode
 }) {
+  useUiLocale()
   const boxRef = useRef<HTMLDivElement>(null), canvasRef = useRef<HTMLDivElement>(null), popRef = useRef<HTMLDivElement>(null)
   const [natural, setNatural] = useState<{ width: number; height: number } | null>(null)
   const [size, setSize] = useState<{ width: number; height: number } | null>(null)
@@ -206,11 +209,11 @@ export function ShotCanvas({ src, alt, notes, draft, activeId, drawable, hint, o
           if (!pin) return null
           const place = { left: `${pin.x * 100}%`, top: `${pin.y * 100}%` }
           return id ? <Pressable key={id} type="button" className="test-report-pin" style={place} data-active={active || undefined}
-            aria-label={`意見 ${number}`} title={`意見 ${number}`} onClick={() => onPick(id)}>{number}</Pressable>
+            aria-label={msg`意見 ${number}`} title={msg`意見 ${number}`} onClick={() => onPick(id)}>{number}</Pressable>
             : <span key="draft" className="test-report-pin" style={place} data-active="true" aria-hidden="true">{number}</span>
         })}
       </div>
-      {hint && <span className="test-report-hint" role="note">單指拖曳框選範圍 · 雙指縮放</span>}
+      {hint && <span className="test-report-hint" role="note">{uiText("單指拖曳框選範圍 · 雙指縮放")}</span>}
     </div>
     {popover && <div ref={popRef} className="test-report-note-pop" style={popAt ? { left: popAt.left, top: popAt.top } : { left: 0, top: 0, opacity: 0 }}>{popover}</div>}
   </>
@@ -224,8 +227,9 @@ export function NotesRail({ notes, activeId, onEdit, onRemove, composer }: {
   onRemove: (id: string) => void
   composer: ReactNode
 }) {
-  return <Drawer as="aside" className="test-report-notes" aria-label="這個畫面的意見">
-    <div className="test-report-column-head"><h3>意見</h3>{notes.length > 0 && <small>{notes.length}</small>}</div>
+  useUiLocale()
+  return <Drawer as="aside" className="test-report-notes" aria-label={uiText("這個畫面的意見")}>
+    <div className="test-report-column-head"><h3>{uiText("意見")}</h3>{notes.length > 0 && <small>{notes.length}</small>}</div>
     {notes.length > 0 && <List ordered className="test-report-note-list">
       {notes.map(note => <ListItem key={note.id} className="test-report-note" data-active={note.id === activeId || undefined}>
         <PinBadge number={note.number} screen={note.side === 'screen'}/>
@@ -233,8 +237,8 @@ export function NotesRail({ notes, activeId, onEdit, onRemove, composer }: {
           {note.text && <span lang={textLang(note.text)}>{note.text}</span>}
         </div>
         <span className="test-report-note-actions">
-          <Pressable type="button" aria-label={`編輯意見 ${note.number}`} title="編輯" onClick={() => onEdit(note.id)}><Pencil size={16} aria-hidden="true"/></Pressable>
-          <Pressable type="button" aria-label={`刪除意見 ${note.number}`} title="刪除" onClick={() => onRemove(note.id)}><Trash2 size={16} aria-hidden="true"/></Pressable>
+          <Pressable type="button" aria-label={msg`編輯意見 ${note.number}`} title={uiText("編輯")} onClick={() => onEdit(note.id)}><Pencil size={16} aria-hidden="true"/></Pressable>
+          <Pressable type="button" aria-label={msg`刪除意見 ${note.number}`} title={uiText("刪除")} onClick={() => onRemove(note.id)}><Trash2 size={16} aria-hidden="true"/></Pressable>
         </span>
       </ListItem>)}
     </List>}

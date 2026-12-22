@@ -1,3 +1,4 @@
+import { t as uiText } from '../../../messages'
 import type { ReleaseEvidenceView } from './release-evidence'
 import type { Task } from './contracts/tasks'
 import type { TaskStageRecord, TaskWorkflowStage } from './contracts/workflow-execution'
@@ -109,10 +110,10 @@ export function documentArtifact(path: string): StageReviewArtifact | null {
     try {
       const url = new URL(path)
       if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return null
-      return { kind: 'document', url: url.toString(), title: '設計文件', subtitle: url.hostname }
+      return { kind: 'document', url: url.toString(), title: uiText('設計文件'), subtitle: url.hostname }
     } catch { return null }
   }
-  return { kind: 'document', path, title: '設計文件', subtitle: path.split('/').pop() || path }
+  return { kind: 'document', path, title: uiText('設計文件'), subtitle: path.split('/').pop() || path }
 }
 
 /** A path or link, not prose: one token ending in a file extension, or an http(s) URL. */
@@ -185,7 +186,7 @@ export function stageReviewContent({ task, stage, records }: {
   for (const path of field('designEvidence').filter(isFileReference)) {
     const artifact = documentArtifact(path)
     if (artifact && !artifacts.some(existing => (existing.path ?? existing.url) === (artifact.path ?? artifact.url))) {
-      artifacts.push({ ...artifact, title: '設計稿' })
+      artifacts.push({ ...artifact, title: uiText('設計稿') })
     }
   }
   const screenshots = stage.reviewEvidence?.filter(evidence => {
@@ -213,7 +214,7 @@ export function stageReviewContent({ task, stage, records }: {
     .find(report => report?.pages?.length)
   const testReport = requestedReport ?? legacyReport
   return {
-    title: design ? '請 review 這份設計' : pr ? '請 review 這個 PR' : '請 review 這次的成果',
+    title: design ? uiText('請 review 這份設計') : pr ? uiText('請 review 這個 PR') : uiText('請 review 這次的成果'),
     issue: field('issue', 'problem', 'issueSummary').length ? field('issue', 'problem', 'issueSummary') : [task.title.trim()],
     rootCause: field('rootCause'),
     changes: firstLines(field('changes', 'changeSummary'), field('summary')),
@@ -245,7 +246,7 @@ const RESULT_PREFIX: Array<[RegExp, TestCaseResult]> = [
   [/^(?:BLOCKED|SKIP(?:PED)?|NOT[ _]RUN|沒測|未測)\s*[:：]\s*/i, 'not_run']
 ]
 const EVIDENCE_RESULT: Record<ReleaseEvidenceView['result'], TestCaseResult> = { pass: 'pass', fail: 'fail', blocked: 'not_run' }
-const ENVIRONMENT: Record<ReleaseEvidenceView['environment'], string> = { preview: '預覽環境', production: '正式環境', local: '本機隔離環境' }
+const ENVIRONMENT: Record<ReleaseEvidenceView['environment'], string> = { get preview() { return uiText('預覽環境') }, get production() { return uiText('正式環境') }, get local() { return uiText('本機隔離環境') } }
 
 function httpUrl(value: unknown): string | undefined {
   try {
@@ -277,7 +278,7 @@ function structuredCases(raw: unknown, taskId: string, attachments: Set<string>)
     const title = bounded(value.title, LIMIT.title)
     if ((result !== 'pass' && result !== 'fail' && result !== 'not_run') || !title) return []
     const before = side(value.before), after = side(value.after), reason = bounded(value.reason, LIMIT.text), key = text(value.key)
-    return [{ id: `case-${index}`, group: bounded(value.group, LIMIT.group) || '檢查', title, result,
+    return [{ id: `case-${index}`, group: bounded(value.group, LIMIT.group) || uiText('檢查'), title, result,
       ...(before ? { before } : {}), ...(after ? { after } : {}), ...(reason ? { reason } : {}),
       ...(key && key.length <= LIMIT.key ? { key } : {}) }]
   })
@@ -333,17 +334,17 @@ function buildTestReport({ taskId, preview, pullRequest, evidence, artifacts }: 
   }
   const alternatives: TestReportCase[] = lines(output.checks).map((check, index) => {
     const { title, result } = checkResult(check, approved)
-    return { id: `check-${index}`, group: '檢查', title: title.slice(0, LIMIT.title), result, after: { text: title.slice(0, LIMIT.text) } }
+    return { id: `check-${index}`, group: uiText('檢查'), title: title.slice(0, LIMIT.title), result, after: { text: title.slice(0, LIMIT.text) } }
   })
   const brief = Array.isArray(object(output.brief).checks) ? (object(output.brief).checks as unknown[]).map(object) : []
   brief.forEach((check, index) => {
     const result = check.result, title = bounded(check.label, LIMIT.title), detail = bounded(check.detail, LIMIT.text)
     if ((result !== 'pass' && result !== 'fail' && result !== 'not_run') || !title) return
-    alternatives.push({ id: `brief-${index}`, group: result === 'not_run' ? '沒測' : '檢查', title, result,
+    alternatives.push({ id: `brief-${index}`, group: result === 'not_run' ? uiText('沒測') : uiText('檢查'), title, result,
       ...(result === 'not_run' ? (detail ? { reason: detail } : {}) : { after: { text: detail || title } }) })
   })
   attachments.filter(path => IMAGE.test(path)).forEach((path, index) => {
-    alternatives.push({ id: `shot-${index}`, group: '畫面', title: shotTitle(path), result: approved ? 'pass' : 'fail', after: { text: '', shot: { taskId, path } } })
+    alternatives.push({ id: `shot-${index}`, group: uiText('畫面'), title: shotTitle(path), result: approved ? 'pass' : 'fail', after: { text: '', shot: { taskId, path } } })
   })
   // Preserve today's report unless a valid page explicitly asks for an entry
   // the legacy presentation hides (such as a passing brief or a separate shot).
@@ -357,7 +358,7 @@ function buildTestReport({ taskId, preview, pullRequest, evidence, artifacts }: 
     const provenance = [ENVIRONMENT[item.environment], item.testedSha?.slice(0, 7)].filter(Boolean).join(' · ')
     const at = cases.findIndex(entry => entry.title === item.scenario && !entry.after?.shot?.evidence)
     if (at >= 0) cases[at] = { ...cases[at], after: { text: cases[at].after?.text ?? '', provenance, shot } }
-    else cases.push({ id: `evidence-${item.id}`, group: '畫面', title: item.scenario, result: EVIDENCE_RESULT[item.result] ?? 'not_run',
+    else cases.push({ id: `evidence-${item.id}`, group: uiText('畫面'), title: item.scenario, result: EVIDENCE_RESULT[item.result] ?? 'not_run',
       after: { text: item.relevance ?? '', provenance, shot } })
   }
   const shots = cases.flatMap(item => [item.before?.shot, item.after?.shot]).filter((shot): shot is TestReportShot => !!shot)
@@ -389,7 +390,7 @@ export function withReviewChecks(report: TestReport | undefined, review: {
   reviewedCommit: string | null
 } | null): TestReport | undefined {
   if (!review || (!review.checks.length && !review.verification.length)) return report
-  const cases = review.checks.map((check, index): TestReportCase => ({ id: `review-${index}`, group: '審查', title: check.label, result: check.result,
+  const cases = review.checks.map((check, index): TestReportCase => ({ id: `review-${index}`, group: uiText('審查'), title: check.label, result: check.result,
     after: { text: check.detail || check.label } }))
   if (!report) return { ...(review.reviewedCommit ? { testedSha: review.reviewedCommit.toLowerCase() } : {}), cases, feedback: review.verification, files: [], registered: true }
   return { ...report, cases: orderTestCases([...report.cases, ...cases]), feedback: [...report.feedback, ...review.verification] }

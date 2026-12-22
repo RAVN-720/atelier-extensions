@@ -135,14 +135,24 @@ test('the view connects through Atelier with one press and reconnects pinned to 
   const dom = new JSDOM('<div id="root"></div>', { runScripts: 'outside-only', pretendToBeVisual: true })
   const w = dom.window
   t.after(() => w.close())
-  let activateView
+  let hostState
+  const subscribers = new Set()
+  // The view's i18n and the app both listen; a late listener gets the current state, as the host does.
+  const activateView = (next) => {
+    hostState = next
+    for (const receive of subscribers) receive(next)
+  }
   const calls = [], plain = (value) => JSON.parse(JSON.stringify(value))
   const connection = { id: 'c1', kind: 'account', email: 'mei@example.com', projectId: 'one', credential: { id: 'grant-1001', name: 'Google · mei@example.com', projectName: null },
     capabilities: ['日曆活動'], state: 'reauth', error: 'Google 授權已失效，請重新連接。', pending: null }
   const state = { projects: [{ id: 'one', name: 'One' }], connections: [], pending: null }
   w.setInterval = () => 1
   w.atelierView = {
-    onState: (fn) => ((activateView = fn), () => {}),
+    onState(fn) {
+      subscribers.add(fn)
+      if (hostState) fn(hostState)
+      return () => subscribers.delete(fn)
+    },
     openExternal: () => assert.fail('the account flow opens no page itself'),
     requestHost: async (name, value) => (calls.push([name, plain(value)]), { id: 'grant-1001', provider: 'google', account: 'mei@example.com', scopes: [EVENTS] }),
     call: async (name, args) => {
@@ -159,10 +169,15 @@ test('the view connects through Atelier with one press and reconnects pinned to 
   w.eval(fs.readFileSync(__dirname + '/dist/view.js', 'utf8'))
   const settle = () => new Promise((r) => setTimeout(r, 20))
   const button = (text) => [...w.document.querySelectorAll('button')].find((b) => b.textContent === text)
-  for (let i = 0; i < 100 && !activateView; i++) await settle()
   activateView({ active: true })
   for (let i = 0; i < 100 && !button('連接 Google 帳號'); i++) await settle()
   assert.equal(button('連接 Google 帳號').dataset.variant, 'primary')
+  // A host language change relabels the page in place.
+  activateView({ active: true, locale: 'en' })
+  for (let i = 0; i < 100 && !button('Connect Google account'); i++) await settle()
+  assert.ok(button('Connect Google account'))
+  activateView({ active: true, locale: 'zh-TW' })
+  for (let i = 0; i < 100 && !button('連接 Google 帳號'); i++) await settle()
   assert.ok(w.document.querySelector('[data-part=advanced]:not([open])'))
   button('連接 Google 帳號').click()
   for (let i = 0; i < 100 && !button('重新連接'); i++) await settle()

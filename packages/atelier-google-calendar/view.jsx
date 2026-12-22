@@ -1,3 +1,4 @@
+import { msg, t as uiText, useLocale as useUiLocale } from './messages'
 import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { ConnectAccountButton } from '../../view-ui/ConnectAccountButton'
@@ -9,10 +10,11 @@ import './view.css'
 const call = (op, input = {}) => globalThis.atelierView.call('atelier-google-calendar.' + op, input)
 const title = 'Google 日曆'
 const connectTitle = '連接 Google 帳號'
-const states = { connected: '已連線', reauth: '需要重新連接' }
+const states = { get connected() { return uiText('已連線') }, get reauth() { return uiText('需要重新連接') } }
 
 /** The one Google account Timebox reads meetings from and writes its blocks to. */
 function App() {
+  useUiLocale()
   const [data, setData] = useState(null), [error, setError] = useState(''), [pending, setPending] = useState(false)
   const latest = useRef(0), failures = useRef(0)
   async function load() {
@@ -23,7 +25,7 @@ function App() {
       failures.current = 0
       setData((old) => (JSON.stringify(old) === JSON.stringify(next) ? old : next))
     } catch {
-      if (id === latest.current && ++failures.current >= 2) setError('無法讀取設定。')
+      if (id === latest.current && ++failures.current >= 2) setError(uiText('無法讀取設定。'))
     }
   }
   useEffect(() => {
@@ -43,26 +45,26 @@ function App() {
       await call(op, input)
       await load()
     } catch (e) {
-      setError(e.message || '請檢查連線。')
+      setError(e.message || uiText('請檢查連線。'))
     } finally {
       setPending(false)
     }
   }
-  if (!data) return error ? <p role="alert">{error}</p> : <LoadingSkeleton label={title} />
+  if (!data) return error ? <p role="alert">{error}</p> : <LoadingSkeleton label={uiText(title)} />
   const { state, kind, account } = data
   const connected = state !== 'disconnected'
   const link = (grant) => run('link', { credential: grant.id })
   return (
     <main data-part="calendar-account">
       <PageHeader>
-        <h1>{title}</h1>
+        <h1>{uiText(title)}</h1>
       </PageHeader>
       {error && <p role="alert">{error}</p>}
       {connected && data.error && <p role="alert">{data.error}</p>}
       {connected && (
         <section>
           <div data-part="account">
-            <strong>{account || 'OAuth 用戶端'}</strong>
+            <strong>{account || uiText('OAuth 用戶端')}</strong>
             <small data-tone={state === 'reauth' ? 'error' : undefined}>{states[state]}</small>
           </div>
           <span>{data.calendarName}</span>
@@ -72,13 +74,13 @@ function App() {
         <ConnectAccountButton
           provider="google"
           account={kind === 'account' ? account : undefined}
-          title={connectTitle}
+          title={uiText(connectTitle)}
           variant={!connected || state === 'reauth' ? 'primary' : undefined}
           disabled={pending}
           onConnect={link}
           onError={setError}
         >
-          {kind === 'account' ? '重新連接' : '連接 Google 帳號'}
+          {kind === 'account' ? uiText('重新連接') : uiText('連接 Google 帳號')}
         </ConnectAccountButton>
         {connected && (
           <RemoveConnection
@@ -86,8 +88,8 @@ function App() {
             onRemove={() => run('disconnect')}
             note={
               kind === 'account'
-                ? '時間盒不再讀寫 Google 日曆，無法復原。沒有其他擴充使用這個帳號時，Atelier 會撤銷 Google 授權。Google 日曆裡的「' + data.calendarName + '」會保留。'
-                : '時間盒不再讀寫 Google 日曆並刪除儲存的授權，無法復原。Google 日曆裡的「' + data.calendarName + '」會保留。'
+                ? msg`時間盒不再讀寫 Google 日曆，無法復原。沒有其他擴充使用這個帳號時，Atelier 會撤銷 Google 授權。Google 日曆裡的「${data.calendarName}」會保留。`
+                : msg`時間盒不再讀寫 Google 日曆並刪除儲存的授權，無法復原。Google 日曆裡的「${data.calendarName}」會保留。`
             }
           />
         )}

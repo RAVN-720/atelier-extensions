@@ -1,3 +1,4 @@
+import { t as uiText, useLocale as useUiLocale } from '../../../../../../messages'
 import { Button } from '../../../../../../../../view-ui/Controls'
 import { createContext, useContext, useLayoutEffect, useRef, type ClipboardEvent, type KeyboardEvent, type ReactNode } from 'react'
 import { MobileInlineMarkdown as Inline, MobileMarkdown } from '../../MobileConversation'
@@ -39,10 +40,11 @@ export function Field({ at, value, mode, className, read }: { at: string; value:
 
 /** A save that failed, or a field someone else changed meanwhile. */
 function FieldState({ path, session, edits }: { path: string; session: TextSession | null; edits: PageEdits }) {
+  useUiLocale()
   if (session?.conflict) return <span className="bk-failure" role="alert">
-    <span>{session.conflict.current === null ? '這一段已經不在頁面上了，你寫的還在這裡。' : '這一段剛被改過，你寫的還在這裡。'}</span>
-    {session.conflict.current !== null && <Button type="button" className="bk-small-btn" onClick={() => edits.keepMine(path)}>用我的</Button>}
-    <Button type="button" className="bk-small-btn" onClick={() => edits.takeTheirs(path)}>{session.conflict.current === null ? '捨棄' : '用新的'}</Button>
+    <span>{session.conflict.current === null ? uiText('這一段已經不在頁面上了，你寫的還在這裡。') : uiText('這一段剛被改過，你寫的還在這裡。')}</span>
+    {session.conflict.current !== null && <Button type="button" className="bk-small-btn" onClick={() => edits.keepMine(path)}>{uiText("用我的")}</Button>}
+    <Button type="button" className="bk-small-btn" onClick={() => edits.takeTheirs(path)}>{session.conflict.current === null ? uiText('捨棄') : uiText('用新的')}</Button>
   </span>
   return session?.failure ? <FailureLine failure={session.failure}/> : null
 }
@@ -52,6 +54,7 @@ function FieldState({ path, session, edits }: { path: string; session: TextSessi
  * on every input outside a composition, and once more when the editor closes. React draws only the empty element.
  */
 function FieldEditor({ Tag, className, path, value, mode, select }: { Tag: 'div' | 'span'; className: string; path: string; value: string; mode: EditMode; select: [number, number] | null }) {
+  useUiLocale()
   const { edits } = useBlocksEnv()
   const feedback = useFeedback(edits)
   const root = useRef<HTMLElement>(null), drawn = useRef<Drawn | null>(null), composing = useRef(false), open = useRef(false), composedAt = useRef(0)
@@ -101,7 +104,7 @@ function FieldEditor({ Tag, className, path, value, mode, select }: { Tag: 'div'
   }
   const props = {
     ref: root as never, 'data-editing': '', contentEditable: mode === 'plain' || mode === 'line' ? 'plaintext-only' as const : true, suppressContentEditableWarning: true,
-    role: 'textbox', 'aria-multiline': mode === 'markdown' || mode === 'plain', 'aria-label': '編輯文字', spellCheck: false,
+    role: 'textbox', 'aria-multiline': mode === 'markdown' || mode === 'plain', 'aria-label': uiText('編輯文字'), spellCheck: false,
     onInput: typed, onKeyDown: key, onPaste: paste, onBlur: () => close.current(),
     onCompositionStart: () => { composing.current = true }, onCompositionEnd: () => { composing.current = false; composedAt.current = Date.now(); typed() }
   }

@@ -1,3 +1,4 @@
+import { msg, t as uiText, useLocale as useUiLocale } from '../../../../../../messages'
 import { Button, Pressable } from '../../../../../../../../view-ui/Controls'
 import { Dialog } from '../../../../../../../../view-ui/Overlay'
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
@@ -22,7 +23,7 @@ import { failureText, type PageEdits, type WriteFailure } from './page-edits'
 const OWN_CLICK = 'a[href], button, input, textarea, select, label, summary, [role="button"], [role="slider"], [data-editing], .bk-pop, .bk-comment-list, iframe, video'
 /** Blocks whose own clicks open or edit something; they take comments from the list or by their words. */
 const BUSY_BLOCKS = new Set(['diagram', 'drawio', 'gallery', 'compare', 'annotated', 'ask', 'checklist', 'ext'])
-const LABEL = { sentence: '告訴 agent 這一句要怎麼調整', selection: '告訴 agent 選取的文字要怎麼調整', block: '告訴 agent 這個區塊要怎麼調整', page: '告訴 agent 這一頁要怎麼調整' } as const
+const LABEL = { get sentence() { return uiText('告訴 agent 這一句要怎麼調整') }, get selection() { return uiText('告訴 agent 選取的文字要怎麼調整') }, get block() { return uiText('告訴 agent 這個區塊要怎麼調整') }, get page() { return uiText('告訴 agent 這一頁要怎麼調整') } } as const
 
 /** A value inside a quoted attribute selector. */
 const attr = (value: string) => value.replace(/["\\]/g, '\\$&')
@@ -225,13 +226,14 @@ export function FeedbackLayer({ page }: { page: RefObject<HTMLElement | null> })
 
 /** 告訴 agent: a comment on the words, the block or the page; 編輯 opens the words' field in place. */
 function AskPop({ pop, style }: { pop: Extract<Pop, { kind: 'ask' }>; style: CSSProperties }) {
+  useUiLocale()
   const { edits, surface } = useBlocksEnv()
   const feedback = pageFeedback(edits)
   const label = LABEL[pop.what], key = anchorKey(pop.anchor)
-  const edit = pop.path !== null && pop.range && <Pressable type="button" className="bk-icon-btn" aria-label={pop.what === 'sentence' ? '編輯這一句' : '編輯選取的文字'} title="編輯"
+  const edit = pop.path !== null && pop.range && <Pressable type="button" className="bk-icon-btn" aria-label={pop.what === 'sentence' ? uiText('編輯這一句') : uiText('編輯選取的文字')} title={uiText("編輯")}
     onClick={() => feedback.set({ pop: null, editing: { path: pop.path!, select: pop.caret !== null ? [pop.caret, pop.caret] : pop.range, surface } })}><Pencil size={16} aria-hidden="true"/></Pressable>
   return <Dialog className="bk-pop" aria-label={label} style={style} onEscape={() => feedback.set({ pop: null })}>
-    <Composer label={label} placeholder="要怎麼調整？" sendLabel="送給 agent" value={feedback.draft(key)} onChange={value => feedback.type(key, value)} before={edit} autoFocus
+    <Composer label={label} placeholder={uiText("要怎麼調整？")} sendLabel={uiText("送給 agent")} value={feedback.draft(key)} onChange={value => feedback.type(key, value)} before={edit} autoFocus
       onSend={async (body, requestId) => {
         const result = await edits.comment({ anchor: pop.anchor, rev: pop.rev, body, requestId })
         feedback.type(key, '')
@@ -241,15 +243,17 @@ function AskPop({ pop, style }: { pop: Extract<Pop, { kind: 'ask' }>; style: CSS
 }
 
 function ThreadsPop({ ids, style }: { ids: string[]; style: CSSProperties }) {
+  useUiLocale()
   const { edits, detail } = useBlocksEnv()
   const feedback = pageFeedback(edits)
-  return <Dialog className="bk-pop" aria-label="留言" style={style} onEscape={() => feedback.set({ pop: null })}>
+  return <Dialog className="bk-pop" aria-label={uiText("留言")} style={style} onEscape={() => feedback.set({ pop: null })}>
     {ids.map(id => <ThreadCard key={id} id={id} thread={detail.threads.find(thread => thread.id === id) ?? null}/>)}
   </Dialog>
 }
 
 /** One comment and its replies: where it is, who said what, whether it reached the conversation; 回覆, 已解決. */
 function ThreadCard({ id, thread }: { id: string; thread: CanvasThread | null }) {
+  useUiLocale()
   const { edits, detail } = useBlocksEnv()
   const feedback = useFeedback(edits)
   const placed = feedback.placements.get(id)
@@ -260,28 +264,29 @@ function ThreadCard({ id, thread }: { id: string; thread: CanvasThread | null })
   ]
   const quote = thread ? quoteOf(thread.anchor) : null
   const [reply, setReply] = useState('')
-  return <section className="bk-thread" aria-label={thread ? `留言 ${thread.number}` : '留言'}>
+  return <section className="bk-thread" aria-label={thread ? msg`留言 ${thread.number}` : uiText('留言')}>
     <header>
       {quote ? <q>{quote}</q> : thread && <span>{whereOf(detail, placed, thread.anchor)}</span>}
-      {placed?.kind === 'detached' && <span className="bk-badge">原文已改</span>}
-      {thread && <Button type="button" className="bk-small-btn" onClick={() => { edits.resolve(id); feedback.set({ pop: null }) }}><Check size={14} aria-hidden="true"/>已解決</Button>}
-      <Pressable type="button" className="bk-icon-btn" aria-label="收起留言" title="收起" onClick={() => feedback.set({ pop: null })}><X size={16} aria-hidden="true"/></Pressable>
+      {placed?.kind === 'detached' && <span className="bk-badge">{uiText("原文已改")}</span>}
+      {thread && <Button type="button" className="bk-small-btn" onClick={() => { edits.resolve(id); feedback.set({ pop: null }) }}><Check size={14} aria-hidden="true"/>{uiText("已解決")}</Button>}
+      <Pressable type="button" className="bk-icon-btn" aria-label={uiText("收起留言")} title={uiText("收起")} onClick={() => feedback.set({ pop: null })}><X size={16} aria-hidden="true"/></Pressable>
     </header>
     <ol>{messages.map(message => <Message key={message.id} {...message} repost={edits.repost(message.id)}/>)}</ol>
-    {thread && <Composer label={`回覆留言 ${thread.number}`} placeholder="回覆" sendLabel="送出回覆" value={reply} onChange={setReply}
+    {thread && <Composer label={msg`回覆留言 ${thread.number}`} placeholder={uiText("回覆")} sendLabel={uiText("送出回覆")} value={reply} onChange={setReply}
       onSend={async (body, requestId) => { await edits.comment({ threadId: id, body, requestId }); setReply('') }}/>}
     <FailureLine failure={edits.failure(`thread:${id}`)}/>
   </section>
 }
 
 function Message({ body, at, posted, agent, repost }: { body: string; at: number; posted?: boolean; agent: string | null; repost: (() => Promise<void>) | null }) {
+  useUiLocale()
   const [failure, setFailure] = useState<WriteFailure | null>(null)
   const again = () => { setFailure(null); repost?.().catch(error => setFailure({ message: failureText(error), retry: again })) }
   return <li>
-    <small><b>{agent ?? '你'}</b><time>{formatDecisionTime(at)}</time>
-      {posted === true && <span>已送進對話</span>}
-      {posted === false && <span className="bk-unposted">沒有送進對話</span>}
-      {posted === false && repost && <Button type="button" className="bk-small-btn" onClick={again}><RotateCw size={14} aria-hidden="true"/>再送一次</Button>}
+    <small><b>{agent ?? uiText('你')}</b><time>{formatDecisionTime(at)}</time>
+      {posted === true && <span>{uiText("已送進對話")}</span>}
+      {posted === false && <span className="bk-unposted">{uiText("沒有送進對話")}</span>}
+      {posted === false && repost && <Button type="button" className="bk-small-btn" onClick={again}><RotateCw size={14} aria-hidden="true"/>{uiText("再送一次")}</Button>}
     </small>
     <p>{body}</p>
     <FailureLine failure={failure}/>
@@ -315,11 +320,12 @@ function Composer({ label, placeholder, sendLabel, value, onChange, onSend, befo
 
 /** A block's comments on the block as a whole: their count at its corner opens them. */
 export function BlockNote({ path }: { path: string }) {
+  useUiLocale()
   const { edits, detail, surface } = useBlocksEnv()
   const feedback = useFeedback(edits)
   const ids = openThreads(detail, edits).filter(thread => { const placed = feedback.placements.get(thread.id); return placed?.kind === 'block' && placed.block === path }).map(thread => thread.id)
   if (!ids.length) return null
-  return <Pressable type="button" className="bk-block-note" aria-label={`${ids.length} 則留言`} onClick={event => {
+  return <Pressable type="button" className="bk-block-note" aria-label={msg`${ids.length} 則留言`} onClick={event => {
     const page = event.currentTarget.closest('.bk-page')
     if (page) feedback.set({ pop: { surface, kind: 'threads', ids, at: boxIn(page.getBoundingClientRect(), event.currentTarget.getBoundingClientRect()) } })
   }}><MessageSquare size={14} aria-hidden="true"/>{ids.length}</Pressable>
@@ -327,6 +333,7 @@ export function BlockNote({ path }: { path: string }) {
 
 /** Every open comment: where it is and its first words. One on words or a block opens there; one on the page, or whose words are gone, opens here. */
 export function CommentList({ page }: { page: RefObject<HTMLElement | null> }) {
+  useUiLocale()
   const { edits, detail, surface } = useBlocksEnv()
   const feedback = useFeedback(edits)
   const [here, setHere] = useState<string | null>(null)
@@ -341,40 +348,42 @@ export function CommentList({ page }: { page: RefObject<HTMLElement | null> }) {
     const range = placed?.kind === 'text' ? rangeOf(at, placed.start, placed.end) : null
     feedback.set({ pop: { surface, kind: 'threads', ids: [thread.id], at: boxIn(element.getBoundingClientRect(), rectOf(range) ?? at.getBoundingClientRect()) } })
   }
-  return <section className="bk-comment-list" aria-label="留言">
+  return <section className="bk-comment-list" aria-label={uiText("留言")}>
     {threads.length > 0 && <ol>{threads.map(thread => {
       const placed = feedback.placements.get(thread.id), quote = quoteOf(thread.anchor), first = thread.messages[0]
       return <li key={thread.id}>
         <Pressable type="button" className="bk-comment-row" aria-expanded={here === thread.id || undefined} onClick={() => go(thread)}>
-          <small>{placed?.kind === 'detached' ? '原文已改' : whereOf(detail, placed, thread.anchor)}{thread.messages.length > 1 && ` · ${thread.messages.length - 1} 則回覆`}</small>
+          <small>{placed?.kind === 'detached' ? uiText('原文已改') : whereOf(detail, placed, thread.anchor)}{thread.messages.length > 1 && msg` · ${thread.messages.length - 1} 則回覆`}</small>
           {quote && <q>{quote}</q>}
           {first && <span>{first.body}</span>}
         </Pressable>
         {here === thread.id && <ThreadCard id={thread.id} thread={thread}/>}
       </li>
     })}</ol>}
-    <Composer label={LABEL.page} placeholder={LABEL.page} sendLabel="送給 agent" value={feedback.draft(pageKey)} onChange={value => feedback.type(pageKey, value)}
+    <Composer label={LABEL.page} placeholder={LABEL.page} sendLabel={uiText("送給 agent")} value={feedback.draft(pageKey)} onChange={value => feedback.type(pageKey, value)}
       onSend={async (body, requestId) => { const result = await edits.comment({ anchor: { pageId: BLOCKS_PAGE, blockId: null, shape: { kind: 'page' } }, rev: detail.canvas.rev, body, requestId }); feedback.type(pageKey, ''); setHere(result.threadId) }}/>
   </section>
 }
 
 /** In the page bar: the person's text edits to hand to the agent (交給 agent), and 留言 N, which opens the list. */
 export function PageBarFeedback({ edits, detail }: { edits: PageEdits; detail: CanvasDetail }) {
+  useUiLocale()
   const feedback: PageFeedback = useFeedback(edits)
   const count = openThreads(detail, edits).length, handover = edits.textHandover()
   return <>
     {handover > 0 ? <>
-      <span className="bk-dg-changes">你改了 {handover} 處文字</span>
-      <Button type="button" className="bk-primary bk-small-btn" disabled={edits.textSending} onClick={() => void edits.sendText()}>交給 agent</Button>
-    </> : edits.textSent && <span className="bk-dg-sent" role="status">已交給 agent</span>}
+      <span className="bk-dg-changes">{uiText("你改了")} {handover} {uiText("處文字")}</span>
+      <Button type="button" className="bk-primary bk-small-btn" disabled={edits.textSending} onClick={() => void edits.sendText()}>{uiText("交給 agent")}</Button>
+    </> : edits.textSent && <span className="bk-dg-sent" role="status">{uiText("已交給 agent")}</span>}
     <Button type="button" className="task-page-full-button" aria-pressed={feedback.listOpen} onClick={() => feedback.set({ listOpen: !feedback.listOpen })}>
-      <MessageSquare size={14} aria-hidden="true"/>{count ? `留言 ${count}` : '留言'}
+      <MessageSquare size={14} aria-hidden="true"/>{count ? msg`留言 ${count}` : uiText('留言')}
     </Button>
   </>
 }
 
 /** At the top of the page: a text handover that failed, and words typed into a field the agent has since removed (kept to copy, or 捨棄). */
 export function TextHandoverFailure() {
+  useUiLocale()
   const { edits, detail } = useBlocksEnv()
   useFeedback(edits)
   const doc = detail.doc.blocks
@@ -382,9 +391,9 @@ export function TextHandoverFailure() {
   return <>
     <FailureLine failure={edits.textFailure}/>
     {lost.map(([path, session]) => <div key={path} className="bk-failure" role="alert">
-      <span>這一段已經不在頁面上了，你寫的還在這裡：</span>
+      <span>{uiText("這一段已經不在頁面上了，你寫的還在這裡：")}</span>
       <q>{session.text}</q>
-      <Button type="button" className="bk-small-btn" onClick={() => edits.takeTheirs(path)}>捨棄</Button>
+      <Button type="button" className="bk-small-btn" onClick={() => edits.takeTheirs(path)}>{uiText("捨棄")}</Button>
     </div>)}
   </>
 }

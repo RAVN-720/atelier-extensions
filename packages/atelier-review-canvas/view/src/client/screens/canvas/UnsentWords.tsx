@@ -1,3 +1,4 @@
+import { msg, t as uiText, useLocale as useUiLocale } from '../../../../../messages'
 import { Pressable } from '../../../../../../../view-ui/Controls'
 import { ListItem } from '../../../../../../../view-ui/Layout'
 import { textLang } from '../../../shared/stage-decision'
@@ -17,19 +18,21 @@ const isLoose = (state: CanvasState, word: Unsent) => !!word.op && word.op.kind 
 
 /** What can be done with words the daemon does not have. Wherever they are shown, the same buttons. */
 export function UnsentActions({ store, state, word, addFeedback = state.decision?.addFeedback }: { store: CanvasStore; state: CanvasState; word: Unsent; addFeedback?: (text: string) => void }) {
+  useUiLocale()
   const { op, draft, canvasId } = word
   const discard = () => op ? store.discard(canvasId, op.key) : draft ? store.clearDraft(canvasId, draft.slot) : store.dropStray(word.key.slice('local:'.length))
   const reachable = hasCanvas(state, word)
   return <span className="cv-word-actions">
-    {reachable && op?.state === 'failed' && <Pressable type="button" className="cv-act" onClick={() => store.retry(canvasId, op.key)}>{op.kind !== 'choose' && op.kind !== 'outcome' && op.kind !== 'restoreEdit' && (isLoose(state, word) || needsOwnComment(op)) ? '改成新意見' : '重試'}</Pressable>}
-    {reachable && draft && !tooLong(draft.text) && <Pressable type="button" className="cv-act" onClick={() => store.settle(canvasId, draft.slot)}>加入</Pressable>}
-    {op?.kind !== 'choose' && op?.kind !== 'outcome' && op?.kind !== 'restoreEdit' && (!reachable || op?.refused || tooLong(word.text) || (state.decision && store.unreadable(state.decision.visitId)?.reason)) && addFeedback && <Pressable type="button" className="cv-act" onClick={() => { addFeedback(word.text.trim()); discard() }}>放進補充回饋</Pressable>}
-    <Pressable type="button" className="cv-act" disabled={(op?.kind === 'choose' || op?.kind === 'outcome' || op?.kind === 'restoreEdit') && op.state !== 'failed'} onClick={discard}>捨棄</Pressable>
+    {reachable && op?.state === 'failed' && <Pressable type="button" className="cv-act" onClick={() => store.retry(canvasId, op.key)}>{op.kind !== 'choose' && op.kind !== 'outcome' && op.kind !== 'restoreEdit' && (isLoose(state, word) || needsOwnComment(op)) ? uiText('改成新意見') : uiText('重試')}</Pressable>}
+    {reachable && draft && !tooLong(draft.text) && <Pressable type="button" className="cv-act" onClick={() => store.settle(canvasId, draft.slot)}>{uiText("加入")}</Pressable>}
+    {op?.kind !== 'choose' && op?.kind !== 'outcome' && op?.kind !== 'restoreEdit' && (!reachable || op?.refused || tooLong(word.text) || (state.decision && store.unreadable(state.decision.visitId)?.reason)) && addFeedback && <Pressable type="button" className="cv-act" onClick={() => { addFeedback(word.text.trim()); discard() }}>{uiText("放進補充回饋")}</Pressable>}
+    <Pressable type="button" className="cv-act" disabled={(op?.kind === 'choose' || op?.kind === 'outcome' || op?.kind === 'restoreEdit') && op.state !== 'failed'} onClick={discard}>{uiText("捨棄")}</Pressable>
   </span>
 }
 
 export function UnsentRow({ store, state, word, addFeedback }: { store: CanvasStore; state: CanvasState; word: Unsent; addFeedback?: (text: string) => void }) {
-  const note = word.error || (tooLong(word.text) ? `最多 ${MAX_BODY} 字，這一則有 ${word.text.trim().length} 字。` : '')
+  useUiLocale()
+  const note = word.error || (tooLong(word.text) ? msg`最多 ${MAX_BODY} 字，這一則有 ${word.text.trim().length} 字。` : '')
   return <ListItem className="cv-word" data-state={word.op?.state ?? 'draft'}>
     <span className="cv-item-text"><b lang={textLang(word.text)}>{word.text}</b>{wordPlace(state, word) && <small>{wordPlace(state, word)}</small>}{note && <small className="cv-word-error" role="alert">{note}</small>}</span>
     <UnsentActions store={store} state={state} word={word} addFeedback={addFeedback}/>

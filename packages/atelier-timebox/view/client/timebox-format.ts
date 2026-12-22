@@ -1,3 +1,4 @@
+import { getLocale, msg, t as uiText } from '../../messages'
 import type { DayBlock, FocusCandidate, FragmentItem } from '../../src/shared/contracts/timebox'
 
 /** Wording and time arithmetic for timeboxing. Times of day are minutes from local
@@ -21,28 +22,31 @@ export function clockRange(start: number, end: number): string {
   return `${clock(start)}–${clock(end)}`
 }
 
-type Period = '上午' | '中午' | '下午'
+type Period = string
 function period(minute: number): { period: Period; hour: number } {
   const hour = Math.floor(minute / 60) % 24
-  if (hour < 12) return { period: '上午', hour: hour === 0 ? 12 : hour }
-  if (hour === 12) return { period: '中午', hour: 12 }
-  return { period: '下午', hour: hour - 12 }
+  if (hour < 12) return { period: uiText('上午'), hour: hour === 0 ? 12 : hour }
+  if (hour === 12) return { period: uiText('中午'), hour: 12 }
+  return { period: uiText('下午'), hour: hour - 12 }
 }
 
 /** Calendar hour gutter: 上午9點, 中午12點, 下午1點. */
 export function calendarHour(hour: number): string {
   const { period: name, hour: shown } = period(hour * 60)
-  return `${name}${shown}點`
+  if (getLocale() === 'en') return `${shown} ${hour % 24 < 12 ? 'AM' : 'PM'}`
+  return msg`${name}${shown}點`
 }
 
 /** 上午10:40, 中午12:10, 下午1:00 */
 export function calendarTime(minute: number): string {
   const { period: name, hour } = period(minute)
+  if (getLocale() === 'en') return `${hour}:${pad(Math.floor(minute) % 60)} ${minute % 1440 < 720 ? 'AM' : 'PM'}`
   return `${name}${hour}:${pad(Math.floor(minute) % 60)}`
 }
 
 /** 上午10:40 – 中午12:10; the second period is dropped when it repeats (下午1:10 – 1:40). */
 export function calendarRange(start: number, end: number): string {
+  if (getLocale() === 'en') return `${calendarTime(start)} – ${calendarTime(end)}`
   const from = period(start), to = period(end)
   const tail = from.period === to.period ? `${to.hour}:${pad(Math.floor(end) % 60)}` : calendarTime(end)
   return `${calendarTime(start)} – ${tail}`
@@ -52,8 +56,8 @@ export function calendarRange(start: number, end: number): string {
 export function duration(minutes: number): string {
   const total = Math.max(0, Math.round(minutes))
   const hours = Math.floor(total / 60), rest = total % 60
-  if (!hours) return `${rest} 分`
-  return rest ? `${hours} 小時 ${rest} 分` : `${hours} 小時`
+  if (!hours) return msg`${rest} 分`
+  return rest ? msg`${hours} 小時 ${rest} 分` : msg`${hours} 小時`
 }
 
 function parseDate(date: string): Date {
@@ -64,21 +68,24 @@ function parseDate(date: string): Date {
 /** 11/9 週一 */
 export function dateLabel(date: string): string {
   const value = parseDate(date)
+  if (getLocale() === 'en') return value.toLocaleDateString('en', { timeZone: 'UTC', weekday: 'short', month: 'short', day: 'numeric' })
   return `${value.getUTCMonth() + 1}/${value.getUTCDate()} ${WEEKDAYS[value.getUTCDay()]}`
 }
 
 /** 11 月 9 日 */
 export function longDate(date: string): string {
   const value = parseDate(date)
-  return `${value.getUTCMonth() + 1} 月 ${value.getUTCDate()} 日`
+  if (getLocale() === 'en') return value.toLocaleDateString('en', { timeZone: 'UTC', month: 'long', day: 'numeric' })
+  return msg`${value.getUTCMonth() + 1} 月 ${value.getUTCDate()} 日`
 }
 
 /** 11 月 9 日（一）: the composer names a day other than today this way. */
 export function dayName(date: string): string {
+  if (getLocale() === 'en') return dateLabel(date)
   return `${longDate(date)}（${WEEKDAYS[parseDate(date).getUTCDay()].slice(1)}）`
 }
 
-export function weekday(date: string): string { return WEEKDAYS[parseDate(date).getUTCDay()] }
+export function weekday(date: string): string { return uiText(WEEKDAYS[parseDate(date).getUTCDay()]) }
 export function dayOfMonth(date: string): number { return parseDate(date).getUTCDate() }
 
 export function shiftDate(date: string, days: number): string {
@@ -106,10 +113,10 @@ export interface Staleness { tone: StaleTone; label: string }
  * one to two days a light butter chip (等你 N 天), three days or more a strong chip (擱置 N 天). */
 export function staleness(waitingSince: number, now: number): Staleness {
   const waited = Math.max(0, now - waitingSince)
-  if (waited < HOUR) return { tone: 'plain', label: `等你 ${Math.max(1, Math.floor(waited / MINUTE))} 分` }
-  if (waited < DAY) return { tone: 'plain', label: `等你 ${Math.floor(waited / HOUR)} 小時` }
+  if (waited < HOUR) return { tone: 'plain', label: msg`等你 ${Math.max(1, Math.floor(waited / MINUTE))} 分` }
+  if (waited < DAY) return { tone: 'plain', label: msg`等你 ${Math.floor(waited / HOUR)} 小時` }
   const days = Math.floor(waited / DAY)
-  return days >= 3 ? { tone: 'strong', label: `擱置 ${days} 天` } : { tone: 'light', label: `等你 ${days} 天` }
+  return days >= 3 ? { tone: 'strong', label: msg`擱置 ${days} 天` } : { tone: 'light', label: msg`等你 ${days} 天` }
 }
 
 /** Most stale first. */
@@ -126,7 +133,7 @@ export function partCount(estimateMinutes: number): number {
 /** 短片試拍 · 1/2, 零碎 · 今天 3 件 */
 export function blockTitle(block: Pick<DayBlock, 'kind' | 'title' | 'part' | 'fragmentIds'>): string {
   if (block.kind === 'fragment' && !block.title) return fragmentCountLabel(block.fragmentIds.length)
-  if (block.kind === 'free' && !block.title) return '空檔'
+  if (block.kind === 'free' && !block.title) return uiText('空檔')
   return block.part && block.part.count > 1 ? `${block.title} · ${block.part.index}/${block.part.count}` : block.title
 }
 
@@ -135,10 +142,10 @@ export function blockName(block: Pick<DayBlock, 'kind' | 'title' | 'part' | 'fra
   return blockTitle(block).replace(' · ', ' ')
 }
 
-export function fragmentCountLabel(count: number): string { return `零碎 · ${count} 件` }
+export function fragmentCountLabel(count: number): string { return msg`零碎 · ${count} 件` }
 
 /** Reason line under a focus candidate: 「Atelier 還沒自動做過 · 切成 2 段」. */
 export function focusReason(candidate: Pick<FocusCandidate, 'reason' | 'estimateMinutes'>): string {
   const parts = partCount(candidate.estimateMinutes)
-  return parts > 1 ? `${candidate.reason} · 切成 ${parts} 段` : candidate.reason
+  return parts > 1 ? msg`${candidate.reason} · 切成 ${parts} 段` : candidate.reason
 }

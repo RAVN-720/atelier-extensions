@@ -1,3 +1,4 @@
+import { t as uiText, useLocale as useUiLocale } from '../messages'
 import { Pressable } from '../../../view-ui/Controls'
 import { useCallback, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -12,6 +13,7 @@ import './settings.css'
 declare global { var atelierView: ViewBridge }
 const view = globalThis.atelierView
 function Sprint({ state }: { state: ViewState }) {
+  useUiLocale()
   const read = useCallback(() => view.call<BudgetSnapshot>('system.budget'), [])
   const { value, error, refresh, commit } = useRefreshResource(read, noResourceSubscription, state.active)
   useEffect(() => { if (state.active) refresh() }, [state.revision, state.active, refresh])
@@ -20,7 +22,7 @@ function Sprint({ state }: { state: ViewState }) {
     commit(() => saved); view.emit('changed')
   }
   return value ? <QuotaSprintControls snapshot={{ ...value, providers: value.accounts ?? value.providers }} scope={view} provider={state.params.provider === 'codex' || state.params.provider === 'claude' ? state.params.provider : undefined} onChange={choose}/>
-    : error ? <p role="alert">{error}<Pressable onClick={refresh}>重試</Pressable></p> : <LoadingSkeleton label="額度"/>
+    : error ? <p role="alert">{error}<Pressable onClick={refresh}>{uiText("重試")}</Pressable></p> : <LoadingSkeleton label={uiText("額度")}/>
 }
 function App() {
   const [state, setState] = useState<ViewState>({ active: false, params: {} })

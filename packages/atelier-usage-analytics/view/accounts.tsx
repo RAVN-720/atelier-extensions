@@ -1,3 +1,4 @@
+import { t as uiText, useLocale as useUiLocale } from '../messages'
 import { SelectField } from '../../../view-ui/SelectField'
 import type { CSSProperties } from 'react'
 import type { AccountColor, ProviderAccountList, UsageAccount } from './contracts'
@@ -14,7 +15,7 @@ export interface AccountLabel { name: string; color: AccountColor }
 export function accountLabel(list: ProviderAccountList | null, id: string): AccountLabel {
   const account = list?.accounts.find(candidate => candidate.id === id) ?? SEEDS.find(seed => seed.id === id)
   if (account) return { name: account.name, color: account.color }
-  return { name: id === 'unknown' ? '未記錄帳號' : id.startsWith('claude') ? 'Claude' : 'Codex', color: 'grey' }
+  return { name: id === 'unknown' ? uiText('未記錄帳號') : id.startsWith('claude') ? 'Claude' : 'Codex', color: 'grey' }
 }
 
 export const accountStyle = (color: AccountColor) => ({ '--acct': `var(--account-${color})` }) as CSSProperties
@@ -41,7 +42,8 @@ export function AccountSelect({ label, value, options, onChange }: {
   options: AccountChoice[]
   onChange(value: string): void
 }) {
+  useUiLocale()
   const color = options.find(option => option.value === value)?.color
   return <SelectField className="analytics-account-field" aria-label={label} value={value} onChange={onChange}
-    placeholder="帳號" options={options} icon={color && <i style={accountStyle(color)} aria-hidden="true"/>}/>
+    placeholder={uiText("帳號")} options={options} icon={color && <i style={accountStyle(color)} aria-hidden="true"/>}/>
 }

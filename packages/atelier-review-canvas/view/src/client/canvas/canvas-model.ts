@@ -1,3 +1,4 @@
+import { t as uiText } from '../../../../messages'
 import type { CanvasAnchor, CanvasBlock, CanvasDetail, CanvasDoc, CanvasImage, CanvasItem, CanvasItemState, CanvasMessage, CanvasPage, CanvasRect, CanvasSection, CanvasShape, CanvasThread } from '../../shared/contracts/canvas'
 import { isMentionOnly } from '../../shared/owner-mentions'
 import { anchorAt, anchorExists, canvasPlace, ownText, pageWith, subjectId } from '../../shared/canvas-doc'
@@ -241,7 +242,7 @@ export const blockMarks = (threads: CanvasThread[], blockId: string, detail: Pla
 
 // ---- threads ----------------------------------------------------------------
 
-export const ITEM_LABEL: Record<CanvasItemState, string> = { open: '', sent: '已送出', done: '已改', not_done: '沒做到', verified: '可以', reopened: '還要改', dropped: '已拿掉' }
+export const ITEM_LABEL: Record<CanvasItemState, string> = { open: '', get sent() { return uiText('已送出') }, get done() { return uiText('已改') }, get not_done() { return uiText('沒做到') }, get verified() { return uiText('可以') }, get reopened() { return uiText('還要改') }, get dropped() { return uiText('已拿掉') } }
 export const openItem = (thread: CanvasThread) => thread.items.find(item => item.state === 'open') ?? null
 export const lastItem = (thread: CanvasThread) => thread.items.at(-1) ?? null
 /** Legacy dropped is also the wire fallback for an original request consumed by an agent. */

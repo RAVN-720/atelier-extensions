@@ -1,3 +1,4 @@
+import { t as uiText, useLocale as useUiLocale } from '../../../../../messages'
 import { Button } from '../../../../../../../view-ui/Controls'
 import { useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Maximize2 } from 'lucide-react'
@@ -57,12 +58,13 @@ export function TaskPage({ store, page, shown, head, onFile, file }: {
 }
 
 function PageBar({ page, detail, onFull, kind, actions }: { page: CanvasSummary; detail?: CanvasDetail; onFull?: (from: HTMLElement) => void; kind?: string; actions?: ReactNode }) {
+  useUiLocale()
   const Icon = pageIcon(page)
   return <div className="task-page-bar">
     <span className="task-page-kind"><Icon size={14} aria-hidden="true"/>{kind ?? kindLabel(page)}</span>
     <small>{pageFacts(page, detail)}</small>
     {actions}
-    {onFull && <Button type="button" className="task-page-full-button" onClick={event => onFull(event.currentTarget)}><Maximize2 size={14} aria-hidden="true"/>全螢幕</Button>}
+    {onFull && <Button type="button" className="task-page-full-button" onClick={event => onFull(event.currentTarget)}><Maximize2 size={14} aria-hidden="true"/>{uiText("全螢幕")}</Button>}
   </div>
 }
 

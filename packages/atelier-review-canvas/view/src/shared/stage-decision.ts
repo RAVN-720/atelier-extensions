@@ -1,3 +1,4 @@
+import { msg, t as uiText } from '../../../messages'
 import type { StageBrief, StageBriefCheck, StageBriefIssue, StageBriefMetricRow, StageBriefMetricStatus, StageBriefMetricTable } from './contracts/stage-brief'
 import type { Task } from './contracts/tasks'
 import type { TaskStageRecord, TaskWorkflowStage } from './contracts/workflow-execution'
@@ -146,12 +147,12 @@ export interface StageDecision {
 
 /** What choosing a branch does next, where its name does not say; the name itself is edge data (workflow-names.ts). */
 const BRANCH_HINTS: Record<string, string> = {
-  merged_needs_uat: '你已合併 PR，接著驗收',
-  deployed: '已確認部署完成',
-  deployed_needs_uat: '已部署，接著驗收',
-  verification_needs_uat: '已合併，接著人工確認部署',
-  backend_ready: '送到合併關卡，由你在 GitHub 合併 PR',
-  frontend_preview: '先部署前端預覽，再驗收'
+  get merged_needs_uat() { return uiText('你已合併 PR，接著驗收') },
+  get deployed() { return uiText('已確認部署完成') },
+  get deployed_needs_uat() { return uiText('已部署，接著驗收') },
+  get verification_needs_uat() { return uiText('已合併，接著人工確認部署') },
+  get backend_ready() { return uiText('送到合併關卡，由你在 GitHub 合併 PR') },
+  get frontend_preview() { return uiText('先部署前端預覽，再驗收') }
 }
 
 type Output = Record<string, unknown>
@@ -243,8 +244,8 @@ function readOverview(value: unknown): string | null {
     const title = text(object(item)?.title), detail = text(object(item)?.detail)
     return title ? [`1. **${title}**${detail ? `\n   ${detail}` : ''}`] : []
   }) : []
-  return [`**${verdict}**`, ...(text(raw.broken) ? [`### 原本哪裡壞了\n\n${text(raw.broken)}`] : []),
-    ...(changes.length ? [`### 實際改了哪些東西\n\n${changes.join('\n')}`] : [])].join('\n\n')
+  return [`**${verdict}**`, ...(text(raw.broken) ? [msg`### 原本哪裡壞了\n\n${text(raw.broken)}`] : []),
+    ...(changes.length ? [msg`### 實際改了哪些東西\n\n${changes.join('\n')}`] : [])].join('\n\n')
 }
 
 /** Keep the valid parts of a stage brief; an array whose every item is invalid counts as absent. */
@@ -381,15 +382,15 @@ export function formatDecisionTime(at: number): string {
 }
 /** `11/7 21:54–22:08`, or both dates when the range crosses midnight. */
 export function formatDecisionRange(from: number, to: number | null): string {
-  if (to === null) return `${formatDecisionTime(from)} 起`
+  if (to === null) return msg`${formatDecisionTime(from)} 起`
   const a = new Date(from), b = new Date(to)
   return a.toDateString() === b.toDateString() ? `${formatDecisionTime(from)}–${pad(b.getHours())}:${pad(b.getMinutes())}` : `${formatDecisionTime(from)} – ${formatDecisionTime(to)}`
 }
 /** 111331528 → `1.11 億`; 10500 → `1.1 萬`. */
 export function formatTokens(count: number): string {
   const trim = (value: string) => value.replace(/\.?0+$/, '')
-  if (count >= 1e8) return `${trim((count / 1e8).toFixed(2))} 億`
-  if (count >= 1e4) return `${trim((count / 1e4).toFixed(1))} 萬`
+  if (count >= 1e8) return msg`${trim((count / 1e8).toFixed(2))} 億`
+  if (count >= 1e4) return msg`${trim((count / 1e4).toFixed(1))} 萬`
   return count.toLocaleString('en-US')
 }
 export const shortSha = (sha: string | null | undefined) => sha ? sha.slice(0, 7) : null
@@ -414,14 +415,14 @@ const mergeGate = (stage: TaskWorkflowStage, conditions: string[]) => stage.assi
 function evalWarning(tables: StageBriefMetricTable[]): string {
   const titles = (verdict: StageBriefMetricTable['verdict']) => tables.filter(table => metricVerdict(table) === verdict).map(table => table.title)
   const failed = titles('fail'), incomplete = titles('incomplete')
-  return [failed.length ? `評測有退步（${failed.join('、')}）` : '', incomplete.length ? `評測不完整（${incomplete.join('、')}）` : ''].filter(Boolean).join('；')
+  return [failed.length ? msg`評測有退步（${failed.join('、')}）` : '', incomplete.length ? msg`評測不完整（${incomplete.join('、')}）` : ''].filter(Boolean).join('；')
 }
 const TRACKERS: Record<string, string> = { linear: 'Linear', github: 'GitHub', jira: 'Jira' }
 
 function plainOption(condition: string | null, retry: boolean, name: (condition: string) => string): DecisionOption {
-  if (condition === null) return { retry: true, label: '重試這個階段', hint: '讓 agent 從這一站重新執行', tone: 'neutral', recommended: false }
-  if (!condition) return { condition, label: retry ? '視為完成，繼續下一步' : '完成這個階段',
-    ...(retry ? { hint: '略過這一站剩下的工作，照預設路線往下走' } : {}), tone: 'neutral', recommended: false }
+  if (condition === null) return { retry: true, label: uiText('重試這個階段'), hint: uiText('讓 agent 從這一站重新執行'), tone: 'neutral', recommended: false }
+  if (!condition) return { condition, label: retry ? uiText('視為完成，繼續下一步') : uiText('完成這個階段'),
+    ...(retry ? { hint: uiText('略過這一站剩下的工作，照預設路線往下走') } : {}), tone: 'neutral', recommended: false }
   return { condition, label: name(condition), ...(BRANCH_HINTS[condition] ? { hint: BRANCH_HINTS[condition] } : {}), tone: 'neutral', recommended: false }
 }
 
@@ -430,11 +431,11 @@ function lede(stage: TaskWorkflowStage, loops: number | null, decreasing: boolea
   if (!escalation) return null
   if (escalation.reason === 'revisit_cap') {
     const count = loops ?? Number(escalation.message.match(/(\d+)\s*次/)?.[1] ?? NaN)
-    return (Number.isFinite(count) ? `開發和審查已經來回 ${count} 次，到了自動上限，所以停下來等你。` : '開發和審查來回的次數到了自動上限，所以停下來等你。')
-      + (decreasing ? '每一輪審查擋下的問題都在減少。' : '')
+    return (Number.isFinite(count) ? msg`開發和審查已經來回 ${count} 次，到了自動上限，所以停下來等你。` : uiText('開發和審查來回的次數到了自動上限，所以停下來等你。'))
+      + (decreasing ? uiText('每一輪審查擋下的問題都在減少。') : '')
   }
-  if (escalation.reason === 'blocker_loop') return '審查連續幾輪都擋在同一個問題上，所以停下來等你。'
-  if (escalation.reason === 'long_running') return '這一站跑得太久，所以停下來等你。'
+  if (escalation.reason === 'blocker_loop') return uiText('審查連續幾輪都擋在同一個問題上，所以停下來等你。')
+  if (escalation.reason === 'long_running') return uiText('這一站跑得太久，所以停下來等你。')
   return null
 }
 
@@ -514,19 +515,19 @@ export function stageDecision({ task, stage, records, conditions, retry, locales
 
   const notApplicable: string[] = []
   const options: DecisionOption[] = retry ? [loop
-    ? { retry: true, label: '重新審查目前版本', hint: unchanged ? '程式沒有改，結果多半一樣。' : '讓 agent 從這一站重新執行', tone: 'neutral', recommended: false }
+    ? { retry: true, label: uiText('重新審查目前版本'), hint: unchanged ? uiText('程式沒有改，結果多半一樣。') : uiText('讓 agent 從這一站重新執行'), tone: 'neutral', recommended: false }
     : plainOption(null, retry, name)] : []
   for (const condition of conditions) {
     if (condition === 'frontend_preview' && review?.changeScope === 'backend_only') {
-      notApplicable.push(`「${name(condition)}」不適用：這次只改了後端。`)
+      notApplicable.push(msg`「${name(condition)}」不適用：這次只改了後端。`)
       continue
     }
     if (loop && condition === 'return_to_dev') {
-      options.push({ condition, label: `${name(condition)}，${blockers === 1 ? '修最後這個問題' : `修這 ${blockers} 個問題`}`,
-        hint: `修完會自動再審查一次。${devMinutes ? `上一輪開發花了 ${devMinutes} 分鐘。` : ''}`, tone: 'neutral', recommended: false })
+      options.push({ condition, label: `${name(condition)}，${blockers === 1 ? uiText('修最後這個問題') : msg`修這 ${blockers} 個問題`}`,
+        hint: msg`修完會自動再審查一次。${devMinutes ? msg`上一輪開發花了 ${devMinutes} 分鐘。` : ''}`, tone: 'neutral', recommended: false })
     } else if (loop && condition && !BACKWARD.has(condition)) {
-      options.push({ condition, label: `不修了，${name(condition)}`,
-        hint: noPullRequest ? '剩下的問題會留著，而且 PR 還沒建立，要先手動建。' : '剩下的問題會留著。', emphasis: '剩下的問題會留著', tone: 'warn', recommended: false })
+      options.push({ condition, label: msg`不修了，${name(condition)}`,
+        hint: noPullRequest ? uiText('剩下的問題會留著，而且 PR 還沒建立，要先手動建。') : uiText('剩下的問題會留著。'), emphasis: uiText('剩下的問題會留著'), tone: 'warn', recommended: false })
     } else options.push(plainOption(condition, retry, name))
   }
   const reviewTables = current ? readStageBrief(current.output!.brief)?.metrics ?? [] : []
@@ -570,16 +571,16 @@ export function stageDecision({ task, stage, records, conditions, retry, locales
 
   return {
     since,
-    question: loop ? `還差 ${blockers} 個問題，要再給開發一輪嗎？` : null,
+    question: loop ? msg`還差 ${blockers} 個問題，要再給開發一輪嗎？` : null,
     lede: review ? lede(stage, reviews.length, decreasing) ?? review.summary : null,
     rounds,
     options,
     notApplicable,
-    feedbackLabel: conditions.includes('return_to_dev') ? '給開發的補充（選填）' : '補充回饋',
+    feedbackLabel: conditions.includes('return_to_dev') ? uiText('給開發的補充（選填）') : uiText('補充回饋'),
     review,
     reviewRound: review ? reviews.length : null,
     previousOpen: review ? counts.at(-2) ?? null : null,
-    notDone: review ? [...review.notDone, ...(noPullRequest && !review.notDone.some(item => /\bPR\b/.test(item)) ? ['還沒建立 PR'] : [])] : [],
+    notDone: review ? [...review.notDone, ...(noPullRequest && !review.notDone.some(item => /\bPR\b/.test(item)) ? [uiText('還沒建立 PR')] : [])] : [],
     context: {
       problem: intake ? text(intake.output!.summary) : null,
       path,
@@ -604,6 +605,6 @@ export function decisionConditions(stage: Pick<TaskWorkflowStage, 'branchOptions
 
 export function decisionNote(reason: string, labels: string[]): string {
   return labels.length
-    ? `此階段在等你決定下一步：${reason} 請在階段頁選擇：${labels.join('、')}。`
+    ? msg`此階段在等你決定下一步：${reason} 請在階段頁選擇：${labels.join('、')}。`
     : reason
 }

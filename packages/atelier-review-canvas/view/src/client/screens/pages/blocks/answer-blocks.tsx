@@ -1,3 +1,4 @@
+import { t as uiText, useLocale as useUiLocale } from '../../../../../../messages'
 import { Button, Checkbox, Pressable } from '../../../../../../../../view-ui/Controls'
 import { List, ListItem } from '../../../../../../../../view-ui/Layout'
 import { useSyncExternalStore } from 'react'
@@ -8,17 +9,19 @@ import { Field } from './fields'
 import type { WriteFailure } from './page-edits'
 
 export function FailureLine({ failure }: { failure: WriteFailure | null }) {
+  useUiLocale()
   if (!failure) return null
   return <p className="bk-failure" role="alert"><span>{failure.message}</span>
-    {failure.retry && <Button type="button" className="bk-small-btn" onClick={failure.retry}><RotateCw size={14} aria-hidden="true"/>再試一次</Button>}</p>
+    {failure.retry && <Button type="button" className="bk-small-btn" onClick={failure.retry}><RotateCw size={14} aria-hidden="true"/>{uiText("再試一次")}</Button>}</p>
 }
 
 /** The person ticks; each tick is saved as its own edit and shows at once. The words are a text field, so the box alone ticks. */
 export function ChecklistBlock({ block }: { block: BlockOf<'checklist'> }) {
+  useUiLocale()
   const { edits } = useBlocksEnv()
   useSyncExternalStore(edits.subscribe, edits.getVersion)
   return <div className="bk-checklist">
-    <List aria-label="清單">{block.items.map((item, index) => {
+    <List aria-label={uiText("清單")}>{block.items.map((item, index) => {
       const checked = edits.checked(block.id, item.id, item.checked)
       return <ListItem key={item.id}><div className="bk-check" data-checked={checked || undefined}>
         <Checkbox checked={checked} aria-label={item.text} onChange={event => edits.check(block.id, item.id, event.currentTarget.checked)}/>

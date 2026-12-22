@@ -1,3 +1,4 @@
+import { msg, t as uiText, useLocale as useUiLocale } from '../messages'
 import { Pressable } from '../../../view-ui/Controls'
 import { LoadingSkeleton } from '../../../view-ui/LoadingSkeleton'
 import { List, ListItem } from '../../../view-ui/Layout'
@@ -55,13 +56,13 @@ export function designMockItems(list: DesignMockList): Item[] {
 }
 
 export function designMockName(item: Item): string {
-  return [item.page, item.mock.label, item.mock.status === 'candidate' ? '待選' : null].filter(Boolean).join(' · ')
+  return [item.page, item.mock.label, item.mock.status === 'candidate' ? uiText('待選') : null].filter(Boolean).join(' · ')
 }
 
 /** The host gallery request: this view supplies the order and names, the host reads full images through `design.image`. */
 export function designMockMedia(taskId: string, list: DesignMockList, openId: string): ViewMediaRequest {
   return {
-    title: '設計稿',
+    title: uiText('設計稿'),
     items: designMockItems(list).map(({ page, mock }) => ({ id: mock.id, page, width: mock.width, height: mock.height, label: mock.label, caption: mock.caption, status: mock.status })),
     openId,
     image: { procedure: 'design.image', input: { taskId }, key: 'mockId', progressive: true }
@@ -81,6 +82,7 @@ function useViewState(view: ViewBridge) {
  * stays through refreshes and failed reads.
  */
 export function DesignMocksPanel({ view }: { view: ViewBridge }) {
+  useUiLocale()
   const state = useViewState(view)
   const taskId = state?.params.taskId ?? null
   const revision = state?.revision
@@ -116,8 +118,8 @@ export function DesignMocksPanel({ view }: { view: ViewBridge }) {
       target.focus({ preventScroll: true })
     })
   }
-  return <section className="card mobile-stack design-mocks" aria-label="設計稿">
-    <h2 className="section-label">設計稿</h2>
+  return <section className="card mobile-stack design-mocks" aria-label={uiText("設計稿")}>
+    <h2 className="section-label">{uiText("設計稿")}</h2>
     {list.pages.map(page => {
       const mocks = [...(page.current ? [page.current] : []), ...page.candidates]
       return <div className="design-mocks-page" key={page.page} role="group" aria-label={page.page}>
@@ -129,25 +131,26 @@ export function DesignMocksPanel({ view }: { view: ViewBridge }) {
         </List>
       </div>
     })}
-    {stale && <p className="design-mocks-stale" role="status">設計稿暫時無法更新</p>}
+    {stale && <p className="design-mocks-stale" role="status">{uiText("設計稿暫時無法更新")}</p>}
   </section>
 }
 
 function DesignMockThumb({ view, taskId, mock, page, retryKey, onOpen }: { view: ViewBridge; taskId: string; mock: DesignMockView; page: string; retryKey?: unknown; onOpen: (target: HTMLElement) => void }) {
+  useUiLocale()
   const { src, failed } = useDesignMockPreview(view, taskId, mock, retryKey)
   const candidate = mock.status === 'candidate'
   const name = designMockName({ page, mock })
   const ratio = mock.width > 0 && mock.height > 0 ? `${mock.width} / ${mock.height}` : undefined
-  return <Pressable type="button" className="design-mocks-thumb" data-status={mock.status} aria-label={`查看設計稿：${name}`} title={mock.caption ?? undefined}
+  return <Pressable type="button" className="design-mocks-thumb" data-status={mock.status} aria-label={msg`查看設計稿：${name}`} title={mock.caption ?? undefined}
     onClick={event => onOpen(event.currentTarget)}>
     <span className="design-mocks-frame" data-design-mock-thumb={mock.id} style={ratio ? { aspectRatio: ratio } : undefined}>
       {src ? <img src={src} alt="" draggable={false}/>
-        : failed ? <span className="design-mocks-missing"><ImageOff size={18} aria-hidden="true"/><span>無法顯示</span></span>
-        : <LoadingSkeleton lines={2} label={`${name} 縮圖`}/>}
+        : failed ? <span className="design-mocks-missing"><ImageOff size={18} aria-hidden="true"/><span>{uiText("無法顯示")}</span></span>
+        : <LoadingSkeleton lines={2} label={msg`${name} 縮圖`}/>}
     </span>
     {(mock.label || candidate) && <span className="design-mocks-tags">
       {mock.label && <span className="design-mocks-label">{mock.label}</span>}
-      {candidate && <span className="design-mocks-pending">待選</span>}
+      {candidate && <span className="design-mocks-pending">{uiText("待選")}</span>}
     </span>}
   </Pressable>
 }

@@ -411,13 +411,22 @@ test('the view waits for the host, opens a connection from the list, keeps edits
   const dom = new JSDOM('<div id="root"></div>', { runScripts: 'outside-only', pretendToBeVisual: true })
   const w = dom.window
   t.after(() => w.close())
-  let refresh, activateView, held = null
+  let refresh, hostState, held = null
+  const subscribers = new Set()
+  const activateView = (state) => {
+    hostState = state
+    for (const receive of subscribers) receive(state)
+  }
   const connection = { id: 'one', email: config.email, projectId: 'sample', enabled: true, owned: false, personal: false, saved: true, credential: null, status: null, busy: false }
   const state = { projects: [{ id: 'sample', name: 'Sample' }, { id: 'other', name: 'Other' }], connections: [connection] }
   const calls = [], plain = (value) => JSON.parse(JSON.stringify(value))
   w.setInterval = (fn) => ((refresh = fn), 1)
   w.atelierView = {
-    onState: (fn) => ((activateView = fn), () => {}),
+    onState(fn) {
+      subscribers.add(fn)
+      if (hostState) fn(hostState)
+      return () => subscribers.delete(fn)
+    },
     requestHost: async (name, value) => (calls.push([name, plain(value)]), { id: 'grant' }),
     call: async (name, args) => {
       const op = name.split('.')[1]
@@ -429,7 +438,7 @@ test('the view waits for the host, opens a connection from the list, keeps edits
   const settle = () => new Promise((r) => setTimeout(r, 20))
   const find = (selector) => w.document.querySelector(selector)
   const button = (text) => [...w.document.querySelectorAll('button')].find((b) => b.textContent === text)
-  for (let i = 0; i < 100 && !activateView; i++) await settle()
+  for (let i = 0; i < 100 && !refresh; i++) await settle()
   assert.deepEqual(calls, [])
   activateView({ active: true })
   for (let i = 0; i < 100 && !find('[data-part=connection-row]'); i++) await settle()
@@ -450,17 +459,23 @@ test('the view waits for the host, opens a connection from the list, keeps edits
   await settle()
   assert.equal(find('[name=owned]'), box)
   assert.ok(box.checked)
-  button('儲存').click()
+  activateView({ active: true, locale: 'en' })
+  for (let i = 0; i < 100 && !button('Save'); i++) await settle()
+  assert.match(w.document.body.textContent, /Google Slides Comments/)
+  assert.equal(find('[name=owned]'), box)
+  assert.ok(box.checked)
+  assert.equal(calls.filter(([op]) => op === 'list').length, 2)
+  button('Save').click()
   await settle()
   assert.deepEqual(calls.filter(([op]) => op === 'configure'), [['configure', { id: 'one', projectId: 'sample', owned: true, personal: false, enabled: true }]])
-  button('改用保管庫項目').click()
+  button('Switch to a vault item').click()
   await settle()
   assert.deepEqual(calls.filter(([op]) => op === 'pick-credential').length, 1)
   assert.deepEqual(calls.filter(([op]) => op === 'connect'), [['connect', { id: 'one', credential: 'grant' }]])
-  // 重新連接 signs in with Atelier's dialog, pinned to the connection's account.
-  button('重新連接').click()
+  // 重新連接 signs in with Atelier's dialog, pinned to the connection's account; the page is in English by now.
+  button('Reconnect').click()
   await settle()
-  assert.deepEqual(calls.filter(([op]) => op === 'connect-account'), [['connect-account', { provider: 'google', title: '連接 Google 帳號', account: config.email }]])
+  assert.deepEqual(calls.filter(([op]) => op === 'connect-account'), [['connect-account', { provider: 'google', title: 'Connect Google account', account: config.email }]])
   assert.deepEqual(calls.filter(([op]) => op === 'connect').at(-1), ['connect', { id: 'one', credential: 'grant' }])
 })
 
@@ -470,12 +485,22 @@ test('the list connects a Google account with one press and keeps the vault JSON
   const dom = new JSDOM('<div id="root"></div>', { runScripts: 'outside-only', pretendToBeVisual: true })
   const w = dom.window
   t.after(() => w.close())
-  let activateView
+  let hostState
+  const subscribers = new Set()
+  // The view's i18n and the app both listen; a late listener gets the current state, as the host does.
+  const activateView = (next) => {
+    hostState = next
+    for (const receive of subscribers) receive(next)
+  }
   const calls = [], plain = (value) => JSON.parse(JSON.stringify(value))
   const state = { projects: [{ id: 'one', name: 'One' }], connections: [] }
   w.setInterval = () => 1
   w.atelierView = {
-    onState: (fn) => ((activateView = fn), () => {}),
+    onState(fn) {
+      subscribers.add(fn)
+      if (hostState) fn(hostState)
+      return () => subscribers.delete(fn)
+    },
     requestHost: async (name, value) => (calls.push([name, plain(value)]), { id: 'grant-alex', provider: 'google', account: 'alex@example.invalid' }),
     call: async (name, args) => {
       const op = name.split('.')[1]
@@ -491,7 +516,6 @@ test('the list connects a Google account with one press and keeps the vault JSON
   w.eval(fs.readFileSync(__dirname + '/dist/view.js', 'utf8'))
   const settle = () => new Promise((r) => setTimeout(r, 20))
   const button = (text) => [...w.document.querySelectorAll('button')].find((b) => b.textContent === text)
-  for (let i = 0; i < 100 && !activateView; i++) await settle()
   activateView({ active: true })
   for (let i = 0; i < 100 && !button('連接 Google 帳號'); i++) await settle()
   assert.equal(button('連接 Google 帳號').dataset.variant, 'primary')

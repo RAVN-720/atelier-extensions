@@ -1,3 +1,4 @@
+import { t as uiText, useLocale as useUiLocale } from '../messages'
 import { Button } from '../../../view-ui/Controls'
 import { useId, type ReactNode } from 'react'
 import { LoadingSkeleton } from './LoadingSkeleton'
@@ -15,7 +16,8 @@ export function FirstRead({ label }: { label: string }) {
 }
 
 export function Notice({ tone, icon, children, onRetry, busy }: { tone?: 'bad'; icon?: ReactNode; children: ReactNode; onRetry?: () => void; busy?: boolean }) {
+  useUiLocale()
   return <div className="set-notice" data-tone={tone} role={tone === 'bad' ? 'alert' : 'status'}>{icon}<span>{children}</span>
-    {onRetry && <Button type="button" aria-disabled={busy || undefined} onClick={() => { if (!busy) onRetry() }}>重試</Button>}</div>
+    {onRetry && <Button type="button" aria-disabled={busy || undefined} onClick={() => { if (!busy) onRetry() }}>{uiText("重試")}</Button>}</div>
 }
 

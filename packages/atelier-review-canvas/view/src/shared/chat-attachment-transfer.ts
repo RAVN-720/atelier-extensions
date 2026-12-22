@@ -1,3 +1,4 @@
+import { t as uiText } from '../../../messages'
 import { CHAT_ATTACHMENT_CHUNK_BYTES, CHAT_ATTACHMENT_UPLOAD_EXPIRED_MESSAGE, type ChatAttachmentFile, type ChatAttachmentReadInput, type ChatAttachmentUploadInput } from './chat-attachments'
 
 /** Electron serializes daemon failures as plain errors with an IPC prefix. */
@@ -14,7 +15,7 @@ async function transferRequest<T>(request: () => Promise<T>, signal?: AbortSigna
   for (let attempt = 0; ; attempt++) {
     if (signal?.aborted || current?.() === false) throw new DOMException('Transfer cancelled', 'AbortError')
     try { return await request() } catch (error) {
-      if (attempt >= 12 || !isTransferFailure(error, 'rate_limited', '請求過於頻繁，請稍後重試。')) throw error
+      if (attempt >= 12 || !isTransferFailure(error, 'rate_limited', uiText('請求過於頻繁，請稍後重試。'))) throw error
       await new Promise<void>((resolve, reject) => {
         const abort = () => { clearTimeout(timer); signal?.removeEventListener('abort', abort); reject(new DOMException('Transfer cancelled', 'AbortError')) }
         const timer = setTimeout(() => { signal?.removeEventListener('abort', abort); resolve() }, 5_000)
@@ -56,14 +57,14 @@ export async function uploadAttachmentChunks(file: Blob, name: string, progress:
     }
     check()
     if (offset + slice.size === file.size) {
-      if (!result.path) throw new Error('附件尚未儲存完成，請重試')
+      if (!result.path) throw new Error(uiText('附件尚未儲存完成，請重試'))
       progress.path = result.path
       return result.path
     }
-    if (result.path) throw new Error('附件傳輸尚未完成')
+    if (result.path) throw new Error(uiText('附件傳輸尚未完成'))
     progress.offset = offset + slice.size
   } while (progress.offset < file.size)
-  throw new Error('附件傳輸尚未完成')
+  throw new Error(uiText('附件傳輸尚未完成'))
 }
 
 export function readAttachmentSlice(file: Blob, signal?: AbortSignal): Promise<string> {
@@ -72,7 +73,7 @@ export function readAttachmentSlice(file: Blob, signal?: AbortSignal): Promise<s
     const done = () => signal?.removeEventListener('abort', cancel)
     const cancel = () => { done(); reader.abort(); reject(new DOMException('Read cancelled', 'AbortError')) }
     reader.onload = () => { done(); resolve(String(reader.result).split(',')[1] || '') }
-    reader.onerror = () => { done(); reject(new Error('讀取失敗，請重新加入附件')) }
+    reader.onerror = () => { done(); reject(new Error(uiText('讀取失敗，請重新加入附件'))) }
     if (signal?.aborted) { cancel(); return }
     signal?.addEventListener('abort', cancel, { once: true })
     try { reader.readAsDataURL(file) } catch (error) { done(); reject(error) }
@@ -93,8 +94,8 @@ export async function readAttachmentChunks(read: (input: ChatAttachmentReadInput
     check()
     const bytes = Uint8Array.from(atob(file.dataBase64), ch => ch.charCodeAt(0))
     const total = file.totalBytes ?? bytes.length
-    if (!Number.isSafeInteger(total) || total < 0 || (totalBytes !== undefined && total !== totalBytes) || offset + bytes.length > total || (!bytes.length && offset < total)) throw new Error('附件已變動，請重試')
-    if (offset && (file.name !== name || file.mimeType !== mimeType || file.version !== version)) throw new Error('附件已變動，請重試')
+    if (!Number.isSafeInteger(total) || total < 0 || (totalBytes !== undefined && total !== totalBytes) || offset + bytes.length > total || (!bytes.length && offset < total)) throw new Error(uiText('附件已變動，請重試'))
+    if (offset && (file.name !== name || file.mimeType !== mimeType || file.version !== version)) throw new Error(uiText('附件已變動，請重試'))
     name = file.name; mimeType = file.mimeType; totalBytes = total; version = file.version
     if (!offset && bytes.length === total) return { name, mimeType, url: `data:${mimeType};base64,${file.dataBase64}`, downloadUrl: `data:application/octet-stream;base64,${file.dataBase64}`, release() {} }
     chunks.push(bytes); offset += bytes.length

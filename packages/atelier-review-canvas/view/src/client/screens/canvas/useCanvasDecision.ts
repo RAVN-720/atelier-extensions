@@ -1,3 +1,4 @@
+import { t as uiText } from '../../../../../messages'
 import { useEffect, useMemo, useRef } from 'react'
 import type { CanvasChanged } from '../../../shared/contracts/canvas'
 import { returnOption, type DecisionOption } from '../../../shared/stage-decision'
@@ -96,7 +97,7 @@ export function useCanvasDecision({ client, taskId, visitId, enabled, options, l
     const option = options.find(entry => !entry.retry && keyOf(entry) === key)
     if (locked || key === null || !option || refused(key)) return
     void store.press(visitId, async () => {
-      if (store.get().voice) return '錄音正在變成文字，請稍等一下再送出。'
+      if (store.get().voice) return uiText('錄音正在變成文字，請稍等一下再送出。')
       adopt()
       store.settleTyped()
       // As it is on screen now, whatever is read while the rest is answered.
@@ -105,7 +106,7 @@ export function useCanvasDecision({ client, taskId, visitId, enabled, options, l
       if (store.carried(visitId).length) await store.localReady()
       await store.idleQueue()
       if (store.unsent().length) return store.unsentMessage()
-      if (store.get().changed.length) return CHANGED
+      if (store.get().changed.length) return uiText(CHANGED)
       if (store.decisionDraftError() || store.outcomeError()) return store.decisionDraftError() || store.outcomeError()
       const look = store.get().host === 'off' ? undefined : { canvasRevisions, canvasItems: store.openIds(visitId) }
       // A decision without a canvas fails where it always did: in the workspace's own notice.
@@ -113,9 +114,9 @@ export function useCanvasDecision({ client, taskId, visitId, enabled, options, l
       const result = await complete(option, look).catch((caught: unknown) => { throw quiet ? new Error('') : caught })
       if (result?.canvasChanged) {
         store.refuse(visitId, result.canvasChanged)
-        return result.error || CHANGED
+        return result.error || uiText(CHANGED)
       }
-      if (result?.ok === false) return quiet ? '' : result.error || '決定沒有送出，請重試。'
+      if (result?.ok === false) return quiet ? '' : result.error || uiText('決定沒有送出，請重試。')
       store.decided()
       return ''
     })

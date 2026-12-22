@@ -1,3 +1,4 @@
+import { msg, useLocale as useUiLocale } from '../../messages'
 import { Pressable } from '../../../../view-ui/Controls'
 import { Popover } from '../../../../view-ui/Overlay'
 import type { ReactNode, RefObject } from 'react'
@@ -21,15 +22,16 @@ export function ComplexityBars({ level, size = 16, label }: { level: ItemComplex
 
 /** Flag and alarm with short values, on a block the add planner ranked. Defaults (中, 今天內) stay quiet. */
 export function ItemMeta({ block }: { block: Pick<DayBlock, 'priority' | 'deadline'> }) {
+  useUiLocale()
   const deadline = block.deadline && (block.deadline.kind === 'time' || block.deadline.kind === 'tomorrow') ? block.deadline : null
   if (!block.priority && !deadline) return null
   return <span className="tbh-item-meta">
-    {block.priority && <span title={`優先 ${PRIORITY_LABEL[block.priority]}`}><PriorityFlag priority={block.priority} size={12}/>{PRIORITY_LABEL[block.priority]}</span>}
-    {deadline && <span title={`截止 ${deadlineLabel(deadline)}`}><AlarmClock size={12} aria-hidden="true"/>{deadlineLabel(deadline)}</span>}
+    {block.priority && <span title={msg`優先 ${PRIORITY_LABEL[block.priority]}`}><PriorityFlag priority={block.priority} size={12}/>{PRIORITY_LABEL[block.priority]}</span>}
+    {deadline && <span title={msg`截止 ${deadlineLabel(deadline)}`}><AlarmClock size={12} aria-hidden="true"/>{deadlineLabel(deadline)}</span>}
   </span>
 }
 
-export const complexityName = (level: ItemComplexity) => `複雜度 ${COMPLEXITY_LABEL[level]}`
+export const complexityName = (level: ItemComplexity) => msg`複雜度 ${COMPLEXITY_LABEL[level]}`
 
 export interface ChoiceItem {
   key: string

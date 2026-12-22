@@ -1,6 +1,6 @@
 import React from "react"
 import { expect, it, vi } from 'vitest'
-import { screen } from '@testing-library/react'
+import { act, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import '../../../view-ui/test-setup'
 
@@ -9,9 +9,11 @@ it('keeps a month or resumes the calendar through the shared listboxes', async (
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
   document.body.innerHTML = '<div id="root"></div>'
   const emit = vi.fn()
+  const subscribers = new Set<Function>()
   vi.stubGlobal('atelierView', { emit, onState: (receive: Function) => {
+    subscribers.add(receive)
     receive({ params: { appearanceMonth: '10', appearancePinned: '10' } })
-    return () => {}
+    return () => subscribers.delete(receive)
   } })
   const user = userEvent.setup()
   await import('../view/index')
@@ -33,5 +35,11 @@ it('keeps a month or resumes the calendar through the shared listboxes', async (
   expect(screen.getAllByRole('option')).toHaveLength(12)
   await user.keyboard('{Home}{Enter}')
   expect(emit).toHaveBeenLastCalledWith('selectAppearance', 0)
+  await act(async () => {
+    subscribers.forEach(receive => receive({ locale: 'en', params: { appearanceMonth: '10', appearancePinned: '10' } }))
+  })
+  expect(await screen.findByRole('group', { name: 'Monthly themes' })).toBe(bar)
+  expect(month.textContent).toContain('November · Ink forest')
+  expect(emit).toHaveBeenCalledTimes(2)
   vi.unstubAllGlobals()
 })
