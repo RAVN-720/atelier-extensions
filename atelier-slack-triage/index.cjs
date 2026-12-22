@@ -2,12 +2,11 @@
 
 const { randomBytes } = require('node:crypto')
 const { createNotifications, watchedThreads } = require('./notifications.cjs')
-const { createTriage, earlier, taskStatus, valid } = require('./triage.cjs')
+const { createHistory, earlier, taskStatus, valid } = require('./history.cjs')
 const { identify, createSlack, SlackError, api } = require('./slack.cjs')
 const { createMentions } = require('./mentions.cjs')
 const { createGroupMentions } = require('./groups.cjs')
 const { createDirectMessages } = require('./dm.cjs')
-const { linear } = require('./linear.cjs')
 
 // The extension host exposes a single workspace SQLite store. Every connection has its own
 // tables and indexes; only constant SQL, never values, is rewritten.
@@ -35,9 +34,11 @@ function scopedStore(db, prefix) {
 }
 // Version 1.5 and earlier had two fixed slots with tokens in the extension's own secrets. A slot that
 // was used is a connection under the same id, and a saved token works until a vault item replaces it.
+// The Linear key they kept moved out with Linear issue writing (atelier-linear-tools) and is not read.
 const legacy = { primary: { table: '', secret: '' }, secondary: { table: 'secondary_', secret: 'secondary-' } }
-const savedAs = { user: 'userToken', app: 'appToken', linear: 'linearToken' }
+const savedAs = { user: 'userToken', app: 'appToken' }
 const fields = [...Object.keys(savedAs), 'dm']
+const direct = (channel) => channel === '*' || channel === 'dm'
 const dmScopes = ['search:read', 'im:history']
 const refused = Object.fromEntries(
   ['not_authed', 'invalid_auth', 'token_revoked', 'token_expired', 'account_inactive'].map((code) => [
@@ -144,20 +145,19 @@ exports.activate = (context) => {
       settle(slots.filter((s) => s.conflict()))
     },
   }
-  for (const name of ['list', 'connect', 'disconnect', 'route', 'sync', 'decide']) {
+  for (const name of ['list', 'connect', 'disconnect', 'route', 'sync']) {
     context.commands.register(context.id + '.' + name, async (input = {}) => {
       try {
-        valid(ws.fromOwnView(), '請從 Slack 回饋畫面操作。')
+        valid(ws.fromOwnView(), '請從 設定 → Slack 同步 操作。')
         await ready
         valid(!closed)
-        const { slot, taskId } = input
+        const { slot } = input
         if (name === 'list') {
-          valid(taskId === undefined || (typeof taskId === 'string' && !!taskId.trim()))
           // A connection whose first token is still being checked is not one yet.
-          const connections = slots.filter((s) => s.used()).map((s) => s.list(input))
+          const connections = slots.filter((s) => s.used()).map((s) => s.list())
           // The host lets only this view end a project grant.
-          if (!taskId && !configuring) for (const slot of slots) slot.tidy()
-          return taskId ? { connections: [], items: connections.flatMap((c) => c.items) } : { connections }
+          if (!configuring) for (const slot of slots) slot.tidy()
+          return { connections }
         }
         const selected = slots.find((s) => s.id === slot)
         valid(selected || (name === 'connect' && slot === undefined), '請重新整理連線。')
@@ -165,7 +165,7 @@ exports.activate = (context) => {
         if (name === 'connect') valid(!selected?.conflict(), disabled)
         else if (name !== 'disconnect') valid(!selected.blocked(), disabled)
         valid(!configuring, '正在核對工作，請稍後重試。')
-        if (name === 'sync' || name === 'decide') return await selected[name](input)
+        if (name === 'sync') return await selected.sync()
         valid(!selected?.busy(), '正在核對工作，請稍後重試。')
         configuring = true
         try {
@@ -207,22 +207,28 @@ function createSlot({ ws, db: store, id, release, revoke, others }) {
   let pin,
     conflict = false, // The stored records or connections contradict each other.
     mismatch = false, // The token now belongs to someone else. Picking another item resolves it.
-    unknown = false,
-    verified = false
+    unknown = false
   const blocked = () => unknown || conflict || mismatch
   const stored = () =>
     db
       .prepare('SELECT data FROM routes ORDER BY channel')
       .all()
       .map((r) => JSON.parse(r.data))
-  // Old routes without a validated binding stay visible and paused. A person
-  // must explicitly enable them, which starts a fresh collection window.
-  const routes = () => stored().map((r) => (r.binding ? r : { ...r, enabled: false }))
+  // Old routes without a validated binding stay visible and paused. So do routes of version 1.6 and
+  // earlier that waited for a person in a review queue, or that took mentions and private messages
+  // through the old intake: from 1.7 every message opens or follows up a task. A person must enable
+  // them again, which starts a fresh collection window. Until then they keep their project's access.
+  const routes = () =>
+    stored().map((r) => {
+      if (!r.binding) return { ...r, enabled: false }
+      if (r.enabled && !r.unified && (direct(r.channel) || !r.auto)) return { ...r, enabled: false, held: true }
+      return r
+    })
   const present = (table) =>
     !!store.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(prefix + table)
   const put = (r) =>
     db.prepare('INSERT OR REPLACE INTO routes VALUES(?,?)').run(r.channel, JSON.stringify(r))
-  const pinnedProject = () => stored().find((r) => r.channel === '*' || r.channel === 'dm')?.projectId
+  const pinnedProject = () => stored().find((r) => direct(r.channel))?.projectId
   const accounts = () =>
     [pin, ...[connection, dmConnection].filter((a) => a.teamId).map(descriptor)].filter(Boolean)
   function reserve(account) {
@@ -252,7 +258,7 @@ function createSlot({ ws, db: store, id, release, revoke, others }) {
       for (const row of rows) {
         const cred = row.channel === 'dm' ? dmConnection : connection
         valid(cred.teamId)
-        if (row.channel === 'dm' || row.channel === '*') valid(row.projectId === pinnedProject())
+        if (direct(row.channel)) valid(row.projectId === pinnedProject())
         if (row.dmOwner) valid(row.dmOwner === dmOwner(cred))
         if (row.binding) valid(pin && same(pin, row.binding) && row.binding.projectId === row.projectId)
       }
@@ -264,7 +270,7 @@ function createSlot({ ws, db: store, id, release, revoke, others }) {
         .all())
         valid(event.team === identity?.teamId)
       const allowed = new Set(rows.flatMap((r) => [r, ...(r.previous || [])]).map((r) => r.projectId))
-      for (const record of queue.list())
+      for (const record of history.list())
         valid(allowed.has(record.projectId) && new URL(record.url).hostname === identity?.host)
       if (present('dm_drafts')) {
         for (const row of db.prepare('SELECT owner,data FROM dm_drafts').all()) {
@@ -297,7 +303,6 @@ function createSlot({ ws, db: store, id, release, revoke, others }) {
   function verify(kind, scopes) {
     const started = generation
     return async (socket = false) => {
-      if (kind === 'user' && !socket) verified = false
       const fresh = {}
       const part = socket ? 'app' : kind
       try {
@@ -317,18 +322,15 @@ function createSlot({ ws, db: store, id, release, revoke, others }) {
       }
       if (socket) await verifyApp(fresh.app, current)
       Object.assign(tokens, fresh)
-      if (kind === 'user') verified = true
     }
   }
   let closed = false,
     generation = 0, // Counts token changes, so an older check cannot stop a newer token.
     items = {}, // Vault grants by field.
-    who = null, // The Linear account.
     saved = {},
     savedDm = {},
     tokens = {}, // Values of the current round, in memory only.
     problems = {},
-    linearSeen,
     connection = {},
     dmConnection = {},
     dm,
@@ -336,7 +338,6 @@ function createSlot({ ws, db: store, id, release, revoke, others }) {
     participation,
     groups,
     transport,
-    lastError = null,
     dmError = null,
     configuring = false
   const alive = () => !closed && !blocked()
@@ -347,16 +348,6 @@ function createSlot({ ws, db: store, id, release, revoke, others }) {
     if (items[source]) return ws.credentials.read(items[source])
     return source === 'dm' ? savedDm.userToken : saved[savedAs[source]]
   }
-  /** A replaced Linear key must still be the same person before anything is written with it. */
-  async function linearToken() {
-    const value = await token('linear')
-    if (items.linear && value !== linearSeen) {
-      const person = await linear(value).identity()
-      valid(person.org === who.org && person.id === who.id, '請使用原 Linear 帳號。')
-      linearSeen = value
-    }
-    return value
-  }
   /** Who each token speaks for. Every picked item was checked against the pin. */
   function recognize() {
     const pinned = () => ({ teamId: pin.teamId, userId: pin.userId, url: 'https://' + pin.host + '/' })
@@ -364,38 +355,19 @@ function createSlot({ ws, db: store, id, release, revoke, others }) {
     connection = items.user ? pinned() : known(saved)
     dmConnection = items.dm ? pinned() : savedDm.teamId ? known(savedDm) : connection
   }
-  const queue = createTriage({
-    db,
-    intake,
-    tracker: () => linear(linearToken),
-    routes,
-    identity: () => connection,
-    alive,
-  })
+  const history = createHistory({ db, intake })
   const dmOwner = (account) => account.teamId + ':' + account.userId
-  function notifications(account, setting) {
-    if (!setting?.unified) return
-    valid(typeof intake.route === 'function', '請先更新 Atelier 以使用統一通知。')
-    const previous = db.prepare('SELECT payload FROM cases WHERE root=? ORDER BY updated DESC')
+  /** Routes what one route collects to the host, which opens a task or finds the one that has the thread. */
+  function notifier(account, channel, routed = false) {
+    valid(typeof intake.route === 'function', '請先更新 Atelier。')
     return createNotifications({
       db,
       intake,
       ...account,
+      channel: routed,
       groups: () => groups?.ids() || [],
-      route: () => alive() && routes().find((r) => r.channel === setting.channel && r.unified),
-      legacy: (project, root, open) =>
-        previous
-          .all(root)
-          .map((x) => JSON.parse(x.payload))
-          .find(
-            (x) =>
-              x.projectId === project &&
-              x.taskId &&
-              x.state === 'linked' &&
-              (open ? ['in_progress'] : ['done', 'in_progress']).includes(
-                taskStatus(intake, project, x.taskId),
-              ),
-          )?.taskId,
+      route: () => alive() && routes().find((r) => r.channel === channel),
+      legacy: (project, root, open) => history.task(project, root, open),
     })
   }
   function startDM() {
@@ -410,12 +382,9 @@ function createSlot({ ws, db: store, id, release, revoke, others }) {
       dm = createDirectMessages({
         ...dmConnection,
         userToken: () => tokens.dm,
-        notifications: notifications(dmConnection, route),
+        notifications: notifier(dmConnection, 'dm'),
         verify: verify('dm'),
         db,
-        intake,
-        queue,
-        projectId: route.projectId,
         since: route.autoSince,
       })
       dm.start()
@@ -430,55 +399,46 @@ function createSlot({ ws, db: store, id, release, revoke, others }) {
     mentions = null
     transport?.stop()
     transport = null
-    const direct = routes().find((r) => r.channel === '*' && r.enabled)
-    const enabled = routes().filter((r) => r.enabled && r.channel !== '*' && r.channel !== 'dm')
-    const notify = notifications(connection, direct)
+    if (!connection.teamId || closed) return
+    const tagged = routes().find((r) => r.channel === '*' && r.enabled)
+    const enabled = routes().filter((r) => r.enabled && !direct(r.channel))
+    const notify = tagged && notifier(connection, '*')
+    const channels = new Map(enabled.map((r) => [r.channel, notifier(connection, r.channel, true)]))
     const reader = { ...connection, db, userToken: () => tokens.user, verify: verify('user') }
-    // Discover recent thread roots without submitting historical messages.
-    const discoverSince = notify ? Math.max(0, direct.autoSince - direct.days * 86400000) : direct?.autoSince
-    if (direct && connection.teamId && !closed) {
-      if (notify) {
-        participation = createMentions({
-          ...reader,
-          since: discoverSince,
-          participation: true,
-          onMessage: (m) => {
-            if (!closed && !m.channel.startsWith('D')) return notify.deliver(m)
-          },
-        })
-        participation.start()
-        if (direct.groups) {
-          groups = createGroupMentions({
-            ...reader,
-            since: direct.groupsSince,
-            onMessage: (m) => {
-              if (!closed) return notify.deliver(m)
-            },
-          })
-          groups.start()
-        }
+    if (tagged) {
+      // Discover recent thread roots without submitting historical messages.
+      const since = Math.max(0, tagged.autoSince - tagged.days * 86400000)
+      participation = createMentions({ ...reader, since, participation: true, onMessage: (m) => {
+        if (!closed && !m.channel.startsWith('D')) return notify.deliver(m)
+      } })
+      participation.start()
+      if (tagged.groups) {
+        groups = createGroupMentions({ ...reader, since: tagged.groupsSince, onMessage: (m) => {
+          if (!closed) return notify.deliver(m)
+        } })
+        groups.start()
       }
-      mentions = createMentions({
-        ...reader,
-        since: discoverSince,
-        onMessage: (m) => {
-          if (!closed) return notify ? notify.deliver(m) : queue.ingest(m)
-        },
-      })
+      mentions = createMentions({ ...reader, since, onMessage: (m) => {
+        if (!closed) return notify.deliver(m)
+      } })
       mentions.start()
     }
-    if ((!enabled.length && !direct) || !connection.teamId || closed) return
+    if (!enabled.length && !tagged) return
     transport = createSlack({
       ...reader,
       appToken: has('app') ? () => tokens.app : undefined,
-      mentions: !!direct,
+      mentions: !!tagged,
       channels: enabled.map((r) => r.channel),
       daysByChannel: Object.fromEntries(enabled.map((r) => [r.channel, r.days])),
       subscriptions: notify?.threads,
-      since: direct?.autoSince,
+      since: tagged?.autoSince,
+      // A mention or a thread the owner takes part in goes where mentions go; the rest of a routed
+      // channel goes to the channel's project.
       onMessage: async (m) => {
         if (notify && (await notify.deliver(m))) return
-        if (enabled.some((r) => r.channel === m.channel) || !notify) queue.ingest(m, m.manual)
+        // A message an earlier version already took in stays with the work it did for it.
+        if (history.known(m)) return
+        await channels.get(m.channel)?.deliver(m)
       },
     })
     transport.start()
@@ -487,7 +447,7 @@ function createSlot({ ws, db: store, id, release, revoke, others }) {
   const save = () =>
     store
       .prepare('INSERT INTO connections VALUES(?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data')
-      .run(id, JSON.stringify({ items, who }))
+      .run(id, JSON.stringify({ items }))
   /** Forgets one token of version 1.5 and keeps the others of the same record. */
   async function forget(field) {
     if (field === 'dm') {
@@ -504,11 +464,10 @@ function createSlot({ ws, db: store, id, release, revoke, others }) {
     try {
       const guard = db.prepare('SELECT data FROM slot_guard WHERE id=1').get()
       if (guard) pin = JSON.parse(guard.data)
-      if (row()) ({ items, who } = JSON.parse(row().data))
+      if (row()) ({ items } = JSON.parse(row().data))
       if (old) {
         saved = (await ws.secrets.read(old.secret + 'connection')) || {}
         savedDm = (await ws.secrets.read(old.secret + 'dm-connection')) || {}
-        who ||= saved.who || null
         // Finish a change that stopped between the vault item and the saved token.
         for (const field of fields) if (items[field]) await forget(field).catch(() => {})
       }
@@ -535,14 +494,6 @@ function createSlot({ ws, db: store, id, release, revoke, others }) {
       stopReaders()
     }
   }
-  function pump() {
-    if (!alive() || !verified || configuring || !connection.teamId) return
-    void queue.tick().catch(() => {
-      lastError = '無法更新回報，請檢查工作區。'
-    })
-  }
-  const timer = setInterval(pump, 5000)
-  timer.unref()
   function stopReaders() {
     dm?.stop()
     participation?.stop()
@@ -554,7 +505,6 @@ function createSlot({ ws, db: store, id, release, revoke, others }) {
   }
   function stop() {
     closed = true
-    clearInterval(timer)
     stopReaders()
   }
   function credential(field) {
@@ -565,40 +515,33 @@ function createSlot({ ws, db: store, id, release, revoke, others }) {
   async function connect({ field = 'user', credential: picked }) {
     valid(fields.includes(field))
     const previous = items[field]
+    let obsolete
     try {
-      let person = who
-      if (picked === null) {
-        valid(field === 'dm' ? connection.teamId : field !== 'user')
-        valid(
-          field !== 'linear' || !stored().some((r) => r.enabled && r.teamKey),
-          '請先清空已啟用頻道的 Linear 團隊代號。',
-        )
-      } else {
+      if (picked === null) valid(field === 'dm' ? connection.teamId : field !== 'user')
+      else {
         const value = await ws.credentials.read(picked)
-        if (field === 'linear') {
-          person = await linear(value).identity()
-          valid(!who || (who.org === person.org && who.id === person.id), '請使用原 Linear 帳號。')
-        } else if (field === 'app') {
+        if (field === 'app') {
           valid(connection.teamId, '請先選擇 Slack 使用者權杖。')
           await verifyApp(value, connection)
         } else reserve(await identify(value, globalThis.fetch, field === 'dm' ? dmScopes : []))
       }
       valid(!closed && !conflict && !unknown)
-      const { [field]: _, ...rest } = items
+      // The Linear key of version 1.6 is let go with the next change.
+      const { [field]: _, linear, ...rest } = items
       items = picked ? { ...rest, [field]: picked } : rest
-      who = person
       save()
+      obsolete = linear
       await forget(field)
     } finally {
       release(picked)
       release(previous)
+      release(obsolete)
     }
     recognize()
     generation++
     mismatch = false
     problems = {}
-    linearSeen = lastError = dmError = null
-    if (field === 'user') verified = true
+    dmError = null
     start()
     startDM()
   }
@@ -613,7 +556,9 @@ function createSlot({ ws, db: store, id, release, revoke, others }) {
   /** Whether a route or its unfinished work uses a project. Records that cannot be read keep it. */
   function needs(project) {
     try {
-      return routes().some((r) => r.enabled && [r, ...earlier(r)].some((p) => p.projectId === project))
+      return routes().some(
+        (r) => (r.enabled || r.held) && [r, ...earlier(r)].some((p) => p.projectId === project),
+      )
     } catch {
       return true
     }
@@ -621,9 +566,9 @@ function createSlot({ ws, db: store, id, release, revoke, others }) {
   /** Whether a route still has something under way in a project it left. */
   function unfinished(route, { projectId, threads = [] }) {
     const recent = Date.now() - grace
-    if (queue.needs(projectId, route.channel, recent)) return true
-    if (route.channel !== '*' && route.channel !== 'dm') return false
-    if (present('dm_heads')) {
+    if (history.needs(projectId, route.channel, recent)) return true
+    const mine = (x) => (direct(route.channel) ? direct(x.routeKey || '*') : x.routeKey === route.channel)
+    if (direct(route.channel) && present('dm_heads')) {
       const heads = db.prepare('SELECT 1 FROM dm_heads WHERE project=? AND due IS NOT NULL')
       if (heads.get(projectId)) return true
     }
@@ -634,7 +579,7 @@ function createSlot({ ws, db: store, id, release, revoke, others }) {
       return (
         records.some(({ task, data }) => {
           const x = JSON.parse(data)
-          if (x.projectId !== projectId) return false
+          if (x.projectId !== projectId || !mine(x)) return false
           if (x.updatedAt >= recent) return true
           return task ? taskStatus(intake, projectId, task) === 'in_progress' : x.createdAt >= route.autoSince
         }) || watching(projectId).some((thread) => threads.includes(thread))
@@ -644,10 +589,9 @@ function createSlot({ ws, db: store, id, release, revoke, others }) {
     }
   }
   const watching = (projectId) => watchedThreads(intake, projectId, 'https://' + pin.host)
-  /** Moves reports nobody worked on to the route's project and lets go of earlier projects that are done. */
+  /** Lets go of earlier projects of a route once their work is done. */
   function tidy() {
     if (!alive()) return
-    queue.rehome()
     const left = []
     for (const r of routes()) {
       if (!r.enabled) continue
@@ -664,86 +608,55 @@ function createSlot({ ws, db: store, id, release, revoke, others }) {
   }
   /** The projects a route used before, with the settings its open work there still runs under. */
   function leave(row, projectId) {
-    const { projectId: from, workflowId, teamKey, owner } = row
+    const { projectId: from, workflowId } = row
     let threads = []
     try {
-      if (row.unified) threads = watching(from)
+      threads = watching(from)
     } catch {} // Archived: nothing there can be reached.
-    return [
-      ...(row.previous || []).filter((p) => p.projectId !== projectId),
-      { projectId: from, workflowId, teamKey, owner, threads },
-    ]
+    return [...(row.previous || []).filter((p) => p.projectId !== projectId), { projectId: from, workflowId, threads }]
   }
   async function route(input) {
-    const { channel, projectId, days, enabled, auto } = input
-    const workflowId = input.workflowId || '',
-      teamKey = (input.teamKey || '').trim().toUpperCase()
-    const owner = input.owner || '',
-      rules = input.rules || ''
+    const { channel, projectId, enabled } = input
+    const workflowId = input.workflowId || ''
     valid(
       (channel === 'dm' ? dmConnection.teamId || !enabled : connection.teamId) &&
         typeof channel === 'string' &&
-        (channel === 'dm' || channel === '*' || /^[CG][A-Z0-9]{5,24}$/.test(channel)),
+        (direct(channel) || /^[CG][A-Z0-9]{5,24}$/.test(channel)),
     )
-    valid(
-      Number.isInteger(days) &&
-        days >= 1 &&
-        days <= 365 &&
-        typeof auto === 'boolean' &&
-        typeof enabled === 'boolean',
-    )
-    valid(
-      typeof rules === 'string' &&
-        rules.length <= 4096 &&
-        (!teamKey || /^[A-Z][A-Z0-9]{0,12}$/.test(teamKey)),
-    )
-    valid(!owner || (teamKey && /^[a-f0-9-]{36}$/.test(owner)))
-    if (channel === 'dm') valid(!workflowId && !teamKey && !owner && !rules && auto && days === 1)
-    if (channel === '*') valid(!teamKey && !owner && !rules && auto)
-    if (channel === 'dm') valid(enabled || routes().some((r) => r.channel === channel))
+    const rows = routes(),
+      old = rows.find((r) => r.channel === channel)
+    // Channels look back as far as before to find threads people still answer; private messages only
+    // take what arrives.
+    const days = input.days ?? old?.days ?? (channel === 'dm' ? 1 : 30)
+    valid(Number.isInteger(days) && days >= 1 && days <= 365 && typeof enabled === 'boolean')
+    if (channel === 'dm') valid(!workflowId && days === 1)
+    if (channel === 'dm') valid(enabled || !!old)
+    if (enabled) valid(typeof intake.route === 'function', '請先更新 Atelier。')
     if (enabled) await (channel === 'dm' ? verify('dm', dmScopes) : verify('user'))()
     const available = intake.projects()
     const project = available.find((p) => p.id === projectId)
     // Direct mentions and direct messages share one project, so they move together.
-    const direct = channel === 'dm' || channel === '*'
+    const together = direct(channel)
     const affected = () =>
-      stored().filter((r) => r.channel === channel || (direct && ['*', 'dm'].includes(r.channel)))
+      stored().filter((r) => r.channel === channel || (together && direct(r.channel)))
     if (enabled || affected().some((r) => r.projectId !== projectId)) valid(project)
-    if (enabled) {
-      valid(!workflowId || project.workflows.some((w) => w.id === workflowId))
-      if (teamKey) {
-        valid(has('linear'), '請先選擇 Linear API 金鑰。')
-        await linear(linearToken).teamInfo(teamKey, owner)
-      }
-    }
-    const rows = routes(),
-      old = rows.find((r) => r.channel === channel)
+    if (enabled) valid(!workflowId || project.workflows.some((w) => w.id === workflowId))
     const time = Date.now()
-    const unified = (channel === '*' || channel === 'dm') && input.unified === true
-    if (enabled && unified) valid(typeof intake.route === 'function', '請先更新 Atelier 以使用統一通知。')
-    if (enabled && direct)
-      valid(
-        !rows.some(
-          (r) =>
-            r.channel !== channel && ['*', 'dm'].includes(r.channel) && r.enabled && !!r.unified !== unified,
-        ),
-        '請先暫停另一項同步，再一起啟用統一通知。',
-      )
-    const tagsGroups = channel === '*' && unified && input.groups === true
+    const tagsGroups = channel === '*' && input.groups === true
     const moving = affected().filter((r) => r.projectId !== projectId)
     // What arrived before the change is still handled, in the project that fits it.
-    const kept = old?.enabled && enabled && (direct || (old.projectId !== projectId && (old.auto || !auto)))
+    const kept = old?.enabled && enabled
     const value = {
-      unified,
-      ...(tagsGroups ? { groups: true, groupsSince: old?.enabled && enabled && old.groups ? old.groupsSince : time } : {}),
+      unified: true,
+      ...(tagsGroups ? { groups: true, groupsSince: kept && old.groups ? old.groupsSince : time } : {}),
       channel,
       projectId,
       workflowId,
-      teamKey,
-      owner,
-      rules,
+      teamKey: '',
+      owner: '',
+      rules: '',
       days,
-      auto,
+      auto: true,
       enabled,
       binding: { ...pin, projectId },
       ...(channel === 'dm' ? { dmOwner: old?.dmOwner || dmOwner(dmConnection) } : {}),
@@ -781,7 +694,7 @@ function createSlot({ ws, db: store, id, release, revoke, others }) {
     if (channel !== 'dm' || twin) start()
     if (channel === 'dm' || twin) startDM()
   }
-  function list({ taskId }) {
+  function list() {
     if (conflict || unknown)
       return {
         id,
@@ -790,28 +703,10 @@ function createSlot({ ws, db: store, id, release, revoke, others }) {
         connection: pin ? { teamId: pin.teamId, userId: pin.userId, url: 'https://' + pin.host + '/' } : connection,
         dmConnection: {},
         credentials: {},
-        items: [],
         conflict: true,
         blocked: true,
         sync: { error: disabled },
       }
-    const items = queue.list(taskId)
-    if (pin && present('slack_notifications')) {
-      const records = db
-        .prepare("SELECT data FROM slack_notifications WHERE owner=? AND task<>'' AND (? IS NULL OR task=?)")
-        .all(dmOwner(pin), taskId ?? null, taskId ?? null)
-      items.push(...records.map((r) => JSON.parse(r.data)))
-      items.sort((a, b) => b.updatedAt - a.updatedAt)
-    }
-    const { teamId, userId, url } = dmConnection
-    if (teamId && present('dm_drafts')) {
-      const rows = db
-        .prepare('SELECT data FROM dm_drafts WHERE owner=? AND (? IS NULL OR task=?)')
-        .all(teamId + ':' + userId, taskId ?? null, taskId ?? null)
-      items.push(...rows.map((r) => JSON.parse(r.data)))
-      items.sort((a, b) => b.updatedAt - a.updatedAt)
-    }
-    if (taskId) return { items }
     const sync = transport?.status() || {
       connected: false,
       lastSync: null,
@@ -848,6 +743,7 @@ function createSlot({ ws, db: store, id, release, revoke, others }) {
       sync.error ||= info.error
       sync.gap ||= info.gap
     }
+    const { teamId, userId, url } = dmConnection
     return {
       id,
       blocked: blocked(),
@@ -855,9 +751,18 @@ function createSlot({ ws, db: store, id, release, revoke, others }) {
       pinnedProjectId: pinnedProject(),
       projects: intake.projects(),
       dmConnection: teamId ? { teamId, userId, url } : {},
-      routes: routes().map(({ since, autoSince, groupsSince, dmOwner, binding, previous, ...r }) => {
-        const open = earlier({ previous }).map(({ projectId, teamKey }) => ({ projectId, teamKey }))
-        return open.length ? { ...r, previous: open } : r
+      routes: routes().map(({ channel, projectId, workflowId, days, enabled, groups, held, previous }) => {
+        const open = earlier({ previous }).map(({ projectId }) => ({ projectId }))
+        return {
+          channel,
+          projectId,
+          workflowId,
+          days,
+          enabled,
+          ...(groups && { groups }),
+          ...(held && { held }),
+          ...(open.length && { previous: open }),
+        }
       }),
       connection,
       sync: {
@@ -866,22 +771,18 @@ function createSlot({ ws, db: store, id, release, revoke, others }) {
           (mismatch && '保管庫項目的權杖換成了另一個 Slack 帳號，已停止同步。請重新選擇。') ||
           Object.values(problems)[0] ||
           dmError ||
-          lastError ||
           refused[sync.error] ||
           sync.error ||
-          (stored().some((r) => !r.binding && r.enabled) ? '舊版路由已暫停，請確認專案並重新啟用。' : null),
+          (routes().some((r) => r.held) || stored().some((r) => !r.binding && r.enabled)
+            ? '舊版設定已暫停，請確認專案後重新啟用。'
+            : null),
       },
-      items,
     }
   }
-  async function sync({ channel, threadTs }) {
-    valid(transport || (!channel && dm), '請先連接 Slack 並啟用頻道。')
-    if (channel) await transport.syncThread(channel, threadTs)
-    else {
-      await Promise.all([mentions?.poll(), participation?.poll(), groups?.poll(), dm?.poll()])
-      await transport?.poll()
-    }
-    pump()
+  async function sync() {
+    valid(transport || dm, '請先連接 Slack 並啟用接收。')
+    await Promise.all([mentions?.poll(), participation?.poll(), groups?.poll(), dm?.poll()])
+    await transport?.poll()
     return { ok: true }
   }
   return {
@@ -904,13 +805,7 @@ function createSlot({ ws, db: store, id, release, revoke, others }) {
     block: () => {
       conflict = true
     },
-    busy: () => configuring || queue.busy() || dm?.busy(),
-    async decide(input) {
-      valid(!configuring && verified)
-      await queue.decide(input)
-      pump()
-      return { ok: true }
-    },
+    busy: () => configuring || dm?.busy(),
     async connect(input) {
       configuring = true
       try {

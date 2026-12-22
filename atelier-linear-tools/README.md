@@ -1,14 +1,30 @@
-# Atelier Linear tools
+# Atelier Linear tools (Linear 建單)
 
-Local commands for importing assigned issues, creating a work-linked issue and
-mirroring task progress back to Linear. The commands use the daemon's `/call`
-interface and run from the installed extension directory, outside the Atelier
-source checkout. [Command and data guide](GUIDE.md)
+Creates or links a Linear issue for any Atelier task in a connected project, whatever opened the task (Slack, Asana, a person). It also ships local commands for importing assigned issues, creating a work-linked issue and mirroring task progress back to Linear. Requires Atelier API 1.29 and an administrator for the settings page. [Command and data guide](GUIDE.md)
+
+## 設定 → Linear 建單
+
+- **新增連線** picks the vault item with a Linear personal API key. The connection pins that Linear account; another account's key is refused. The package keeps a handle to the item and reads the value for each call, so a rotated key applies at once.
+- Each connection serves one Atelier project (a project has at most one connection) and names the Linear team key for new issues and, optionally, the assignee's Linear user ID (empty means the key's owner).
+- **移除連線** ends issue writing for that project and deletes the connection's settings and per-task choices. It cannot be undone. Linear issues, tasks and vault items stay.
+
+## On a task
+
+A task in a connected project shows a Linear section while it is in progress or in the backlog:
+
+- **建立 Linear 工單** creates one issue titled after the task. A retry after a lost answer reads the issue back instead of creating another.
+- **連結既有工單** takes an issue key of the team; 找相似工單 lists open issues whose title contains the task title. An issue already linked to another task is refused.
+- **略過** records that the task needs no issue; 復原 undoes it.
+
+The issue is recorded on the task as its external link and a note. Because Atelier appends that note to the task, an agent already working on it reads it as a follow-up. A finished task shows only the issue it has.
+
+Not available: an automatic mode or phrase rules that create issues for new tasks by themselves, because extensions cannot list a project's tasks or hear about new ones; splitting one report into several issues. Slack 同步 1.6 and earlier kept Linear settings and a review queue per Slack connection; those are not migrated, so set Linear up here again.
 
 ## Installation
 
-The package is a standard Atelier extension without runtime code: the daemon
-admits it and the commands ship inside it. Use Node.js 18.19 or later.
+The package is a standard Atelier extension: the daemon runs its settings page and
+task section, and the commands ship inside it. Use Node.js 18.19 or later for the
+commands.
 
 ```sh
 npm run extensions -- install /absolute/path/to/atelier-linear-tools

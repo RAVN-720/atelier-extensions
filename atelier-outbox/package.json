@@ -1,11 +1,11 @@
 {
   "name": "atelier-outbox",
   "displayName": "訊息匣",
-  "version": "2.12.0",
+  "version": "2.13.0",
   "description": "依對話串審核所有待送訊息，包含任務草稿。Slack 私訊使用原工作區帳號送出。",
   "main": "./index.cjs",
   "engines": {
-    "atelier": "^1.29.0",
+    "atelier": "^1.30.0",
     "node": ">=22.13.0"
   },
   "category": "integration",

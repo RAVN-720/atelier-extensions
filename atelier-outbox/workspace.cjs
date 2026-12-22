@@ -25,6 +25,8 @@ function handoff({id, token, automatic, actions}) {
   ].join('\n')
 }
 
+const NO_SLACK_ACCOUNT = '找不到能回覆這則私訊的 Slack 帳號，請在「直接送出設定」連接收到私訊的帳號。'
+
 function activateWorkspace(context, providers) {
   const ws = context.workspace
   const db = ws.openStore()
@@ -67,7 +69,9 @@ function activateWorkspace(context, providers) {
       try { return await fn(input) }
       catch (error) {
         const safe = /^\p{Script=Han}/u.test(error?.message || '') && error.message.length < 140
-        throw new context.commands.ValidationError(safe ? error.message : '操作未完成，請確認內容與權限。')
+        // A code tells the page what can fix it, such as opening 直接送出設定.
+        const code = safe && typeof error.code === 'string' && /^[a-z_]{1,40}$/.test(error.code) ? error.code : undefined
+        throw new context.commands.ValidationError(safe ? error.message : '操作未完成，請確認內容與權限。', code)
       }
     })
   }
@@ -149,8 +153,13 @@ function activateWorkspace(context, providers) {
     })
     const bound = action === 'cancel' ? refs : await direct.bind(refs.filter(item => !isDM(item)))
     if (action !== 'cancel') for (const item of refs.filter(value => isDM(value))) {
-      const connectionId = await slack.bind(item.projectId,queue.proof(item.id))
-      if (!connectionId) throw new Error('請連接收到原私訊的 Slack 工作區與使用者帳號。')
+      const proof = queue.proof(item.id)
+      // The Slack account the reading package shared (API 1.30) connects itself when it received this DM.
+      let unreadable = null
+      const connectionId = await slack.bind(item.projectId,proof).catch(error => { unreadable = error; return null }) ??
+        await slack.adopt(item.projectId,proof)
+      // Both are fixed in 直接送出設定: connect the recipient's account, or pick another item for it.
+      if (!connectionId) throw Object.assign(new Error(unreadable?.message || NO_SLACK_ACCOUNT),{code:'slack_account_missing'})
       bound.push({id:item.id,revision:item.revision,connectionId})
     }
     if (closed) throw new Error('請重新整理訊息匣。')

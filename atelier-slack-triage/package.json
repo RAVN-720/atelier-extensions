@@ -1,11 +1,11 @@
 {
   "name": "atelier-slack-triage",
-  "displayName": "Slack 回饋",
-  "version": "1.6.0",
-  "description": "追蹤 Slack 問題，核對工單、建立任務並接續後續回饋。",
+  "displayName": "Slack 同步",
+  "version": "1.7.0",
+  "description": "Slack 上標註你、私訊你或發在指定頻道的訊息，開任務或接到正在處理的任務。",
   "main": "./index.cjs",
   "engines": {
-    "atelier": "^1.29.0",
+    "atelier": "^1.30.0",
     "node": ">=22.13.0"
   },
   "category": "integration",
@@ -16,38 +16,29 @@
       "atelier-slack-triage.route",
       "atelier-slack-triage.sync",
       "atelier-slack-triage.connect",
-      "atelier-slack-triage.disconnect",
-      "atelier-slack-triage.decide"
+      "atelier-slack-triage.disconnect"
     ],
     "views": [
       {
         "script": "./dist/view.js",
         "style": "./dist/view.css",
-        "id": "atelier-slack-triage.panel",
-        "slot": "workspace.page",
-        "title": "Slack 回饋",
+        "id": "atelier-slack-triage.settings",
+        "slot": "settings.page",
+        "title": "Slack 同步",
         "procedures": [
           "atelier-slack-triage.list",
           "atelier-slack-triage.route",
           "atelier-slack-triage.sync",
           "atelier-slack-triage.connect",
-          "atelier-slack-triage.disconnect",
-          "atelier-slack-triage.decide"
+          "atelier-slack-triage.disconnect"
         ],
         "hostRequests": [
           "pick-credential"
         ]
-      },
-      {
-        "script": "./dist/view.js",
-        "style": "./dist/view.css",
-        "id": "atelier-slack-triage.task",
-        "slot": "task.detail",
-        "title": "Slack 回饋",
-        "procedures": [
-          "atelier-slack-triage.list"
-        ]
       }
+    ],
+    "shareCredentialsWith": [
+      "atelier-outbox"
     ]
   }
 }
