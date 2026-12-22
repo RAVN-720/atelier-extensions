@@ -21,11 +21,34 @@ against `https://api.github.com`. 移除連線 stops syncing and clears the read
 with `atelier-outbox`, which holds it separately so an approved reply can go out from the same account. When a picked
 item is refused, what that pick gave `atelier-outbox` is taken back.
 
-## Sync
+## Sync rules
 
-A connection has a destination project, a workflow for new tasks, repositories (all readable ones or a chosen list)
-and four switches: comments and reviews on my pull requests, comments that mention me, reviews requested from me, and
-whether bots count. Turning sync on starts from that moment; older comments open nothing.
+An account has any number of rules. A rule is for one owner (an organization or a personal account, by its id, with
+every repository the connection can read there, also ones added later) or for one repository. It has a destination
+project, a workflow for new tasks and four switches: comments and reviews on my pull requests, comments that mention
+me, reviews requested from me, and whether bots count. Turning a rule or a switch on starts from that moment; older
+comments open nothing.
+
+- Each owner and each repository has at most one rule. A repository's own rule replaces its owner's entirely, also while
+  it is paused, which keeps one repository out of an owner's rule. A repository without a rule is not read.
+- Changing a rule ends the reading of its own repositories only. The other rules go on where they are.
+- When a repository goes from one enabled rule to another, because a rule was added or removed or the repository was
+  transferred, it keeps its place. For each switch both rules have on, what came under the first rule and was not read
+  yet is delivered as the new rule says. A switch that only the new rule has on counts from the move, and what
+  concerned only a switch the new rule has off is dropped, as when it is turned off in one rule.
+- What waits for its next try moves along too. An event Atelier recorded under the earlier project is finished
+  there: access to that project ends only after that, the next time the page is open.
+- The person's own words, once read, always reach Atelier, in every project with a task for the pull request, also when
+  the rule is stopped, paused or removed after that. A paused repository is not read.
+- A repository whose rule is paused or removed forgets its place and starts anew later. What waited stays over a pause;
+  without a rule it is named on the account's page.
+- When a rule's project or workflow is gone, that rule stops reading and says what to choose. Rate limits, a refused
+  credential and the size of a round concern the whole account.
+- An account from 2.0.0 that read every repository gets one rule per owner known then; chosen repositories get one
+  each. Places, switch times and what waited carry over. A new owner needs its own rule. When no repository could be
+  read yet, the setting waits, shown on the account's page, and becomes the rules at the first listing that has one.
+
+## Reading and handing over
 
 - Every pull request has one task. While it is open, later comments go to it.
 - Issue comments, review comments and submitted reviews count. A review that only wraps inline comments does not count
@@ -45,13 +68,12 @@ whether bots count. Turning sync on starts from that moment; older comments open
 - An item Atelier does not take is tried again after 4 and 15 minutes, 1, 4 and 12 hours, while the others go on. After
   that, or at once when no retry can help, the page names it with a link and 略過; 立即同步 tries it once more. When the
   refusal is about a stored secret, the title and file path are left out.
-- When the destination project or workflow is gone, reading stops and the page says what to choose.
 - A pull request or listing that cannot be read is named on the page and holds back nothing else. The pull request is
   read again every round at first and less often the longer it lasts, at most 50 per repository and round; 立即同步 does
   not wait. Its own items wait 10 minutes to keep their order. One that is gone from a readable repository is given up.
 - A repository is checked by its id, so another one that took over its name is never read or delivered.
-- Pausing, changing or removing a connection stops its current round. What was already waiting to become a task, and
-  what the page names, stays over a pause and goes to the destination chosen by then. Reading starts at the new moment.
+- What was already waiting to become a task, and what the page names, stays over a pause and goes to the destination
+  chosen by then. Reading starts at the new moment. Removing a connection stops its round and clears all of it.
 
 A task reads its pull request with
 
@@ -60,13 +82,13 @@ node "$ATELIER_TASK_HELPER" extension atelier-github-pr.agent.read '{"url":"http
 ```
 
 It returns the metadata, conversation, review threads and diff by file, with `truncated` and `omitted` where content was
-cut. `thread`, `file` and `offset` read more. Only pull requests in the repositories of a connection whose destination
-is the task's own project can be read. Replies go through 訊息匣 (`atelier-outbox`) and wait for approval.
+cut. `thread`, `file` and `offset` read more. Only pull requests in repositories whose rule has the task's own project
+as its destination can be read, also while that rule is paused. Replies go through 訊息匣 (`atelier-outbox`) and wait for approval.
 
 ## Readers for Atelier
 
-These work without a connection, with the credentials Atelier passes in. A connection can help when its destination is
-the task's project (`projectId`, API 1.35) and it covers the repository, syncing or not. Its quota never counts against
+These work without a connection, with the credentials Atelier passes in. A connection can help when the repository's
+rule has the task's project (`projectId`, API 1.35) as its destination, syncing or not. Its quota never counts against
 Atelier's.
 
 - Status is read with the connection first. When it may not read the pull request, Atelier's credentials do.

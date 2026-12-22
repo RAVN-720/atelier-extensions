@@ -5,7 +5,7 @@
     "zh-TW": "GitHub",
     "en": "GitHub"
   },
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "連接 GitHub 帳號，把 PR 留言和審查邀請變成任務。也提供 PR 狀態、預覽、部署與發佈的讀取。",
   "main": "./index.cjs",
   "engines": {
@@ -37,6 +37,7 @@
       "atelier-github-pr.list",
       "atelier-github-pr.connect",
       "atelier-github-pr.configure",
+      "atelier-github-pr.removeRule",
       "atelier-github-pr.disconnect",
       "atelier-github-pr.sync",
       "atelier-github-pr.dismiss",
@@ -54,6 +55,7 @@
           "atelier-github-pr.list",
           "atelier-github-pr.connect",
           "atelier-github-pr.configure",
+          "atelier-github-pr.removeRule",
           "atelier-github-pr.disconnect",
           "atelier-github-pr.sync",
           "atelier-github-pr.dismiss",

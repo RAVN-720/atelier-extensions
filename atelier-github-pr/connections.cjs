@@ -2,7 +2,8 @@
 const { AsyncLocalStorage } = require('node:async_hooks')
 const { randomUUID } = require('node:crypto')
 const { createGitHub, GitHubError } = require('./github.cjs')
-const { createStore, covers, round, triggers } = require('./sync.cjs')
+const { prepareStore, createStore, resolver, ruleOf, ownerName, outdate, round, triggers } = require('./sync.cjs')
+const { migrate } = require('./migrate.cjs')
 const { parsePull, readPullRequest } = require('./pull-request.cjs')
 
 const interval = 5 * 60_000
@@ -36,9 +37,10 @@ exports.activateConnections = (context) => {
   const ws = context.workspace
   const db = ws.openStore()
   db.exec('CREATE TABLE IF NOT EXISTS connections(id TEXT PRIMARY KEY, data TEXT NOT NULL)')
+  prepareStore(db)
   const closing = new AbortController()
-  /** Rounds and list refreshes under way, by connection. Changing or removing the connection aborts them. */
-  const running = new Map(), repeat = new Set(), listing = new Map(), statuses = new Map()
+  /** Rounds under way by connection, what to read once they end, list refreshes, and how the last round went by connection and by rule. */
+  const running = new Map(), waiting = new Map(), listing = new Map(), statuses = new Map(), ruleStatuses = new Map()
   let closed = false, pending = 0
   /** Runs work as this package's own timers do, without the person whose call started it: rounds act the same either way. */
   const background = AsyncLocalStorage.snapshot()
@@ -97,78 +99,210 @@ exports.activateConnections = (context) => {
     return value
   }
 
-  /** Handles and project access are shared by all connections, so each goes away only with its last user. */
-  function settle(before) {
-    const rows = all()
-    if (before.projectId && !rows.some((c) => c.enabled && c.projectId === before.projectId)) ws.intake.authorize(before.projectId, false)
-    if (before.credential && !rows.some((c) => c.credential === before.credential)) ws.credentials.release(before.credential)
+  /** What a connection syncs with now: its rules, or the setting of 2.0.0 that waits for a repository. */
+  const followed = (c) => [...c.rules, ...(c.template ? [c.template] : [])]
+  /** Projects kept accessible for items only, for all connections. */
+  const held = createStore(db, '')
+  /**
+   * Handles and project access are shared by all connections and rules, so each goes away only with its last user. An
+   * item Atelier recorded without taking it over is a user too while its repository syncs: it is finished in that
+   * project, whatever its rule says now. Only the page may change access, so `list` looks again.
+   */
+  function settle({ credential, rules = [] }) {
+    const rows = all(), needed = new Set(), waiting = new Set(), given = held.get('held') ?? []
+    for (const c of rows) for (const rule of followed(c)) if (rule.enabled) needed.add(rule.projectId)
+    const projects = new Set([...rules.map((rule) => rule.projectId), ...given])
+    for (const c of rows) {
+      const store = createStore(db, c.id), tried = store.tried()
+      if (!tried.length) continue
+      const known = new Map(store.repositories().map((r) => [r.id, r])), follow = resolver(c.rules)
+      for (const { key, target, repository, name, projectId, recorded } of tried) {
+        if (!projectId || needed.has(projectId)) continue
+        if (!recorded) {
+          // Asked while there is still access; afterwards nobody could tell.
+          try {
+            if (!ws.intake.tracked({ projectId, key, target })) continue
+          } catch {
+            continue
+          }
+          store.record(key)
+        }
+        if (follow(known.get(repository) ?? { id: repository, owner: null, name })?.enabled) waiting.add(projectId)
+      }
+    }
+    if (waiting.size) {
+      const present = new Set(visibleProjects()?.map((p) => p.id))
+      for (const projectId of waiting)
+        if (!present.has(projectId)) waiting.delete(projectId)
+        else if (!given.includes(projectId)) ws.intake.authorize(projectId, true)
+    }
+    for (const projectId of projects) if (!needed.has(projectId) && !waiting.has(projectId)) ws.intake.authorize(projectId, false)
+    if (given.length || waiting.size) held.set('held', [...waiting])
+    if (credential && !rows.some((c) => c.credential === credential)) ws.credentials.release(credential)
+  }
+  /** The person's own words need no rule to outdate a draft: hands over all that wait, before access may go. */
+  async function outdateOwn(id, c = read(id)) {
+    if (!c) return
+    const store = createStore(db, id), names = new Map(store.repositories().map((r) => [r.id, r.name]))
+    for (const item of store.own())
+      if (await outdate({ intake: ws.intake, store, account: c.account, item, name: names.get(item.repository) ?? item.name }).catch(() => false)) {
+        store.handle(item.key)
+        store.dequeue(item.key)
+      }
   }
 
-  /** Why new tasks cannot go where they are meant to; `undefined` where only the page may ask. */
-  function destination({ projectId, workflowId }) {
-    let projects
+  const visibleProjects = () => {
     try {
-      projects = ws.intake.projects()
+      return ws.intake.projects()
     } catch {
       return undefined
     }
+  }
+  /** Why new tasks cannot go where they are meant to; `undefined` where only the page may ask. */
+  function destination({ projectId, workflowId }, projects) {
+    if (!projects) return undefined
     const project = projects.find((p) => p.id === projectId)
     return !project ? 'project_gone' : workflowId && !project.workflows.some((w) => w.id === workflowId) ? 'workflow_gone' : null
   }
 
-  async function sync(id, signal, { again, gone }) {
+  /** The account's repositories as GitHub lists them now. Rules learn their owner's id and present name from it. */
+  function listed(id, found) {
+    const store = createStore(db, id), now = Date.now()
+    transact(() => {
+      const c = read(id), before = store.repositories()
+      if (c.template && found.length) {
+        const { template } = c
+        const scopes = new Map(found.map((r) => [ownerName(r.name), { type: 'owner', id: r.owner, name: r.name.split('/')[0] }]))
+        for (const scope of scopes.values()) c.rules.push({ id: randomUUID(), scope, ...template, revision: 1 })
+        delete c.template
+      }
+      const owners = new Map(found.map((r) => [r.id, r.owner]))
+      store.list(found, now)
+      // An owner that came from 2.0.0 is only a name until here.
+      for (const rule of c.rules) {
+        if (rule.scope.type !== 'owner' || rule.scope.id !== null) continue
+        const known = before.filter((r) => ruleOf([rule], r))
+        const owner = found.find((r) => r.owner !== null && ownerName(r.name) === ownerName(rule.scope.name))?.owner ?? known.map((r) => owners.get(r.id)).find(Number.isSafeInteger)
+        if (owner === undefined) continue
+        rule.scope.id = owner
+        for (const r of known) store.setOwner(r.id, owner)
+      }
+      const seen = new Set()
+      c.rules = c.rules.filter(({ scope: { type, id } }) => id === null || (!seen.has(type + id) && seen.add(type + id)))
+      const name = namesOf(store.repositories())
+      for (const { scope } of c.rules) scope.name = name(scope) ?? scope.name
+      save(c)
+      store.cover(c.rules, now)
+    })
+    background(() => hold(() => outdateOwn(id)))
+  }
+  /** The present names of scopes, while a repository of them can be read. */
+  function namesOf(rows) {
+    const names = new Map()
+    for (const { id, name, owner, missing } of rows) {
+      if (missing !== null) continue
+      names.set('repository' + id, name)
+      if (owner !== null) names.set('owner' + owner, name.split('/')[0])
+    }
+    return ({ type, id }) => names.get(type + id)
+  }
+
+  async function sync(id, signal, { rules, again, gone }) {
     const config = read(id)
-    if (closed || !config?.enabled) return
+    if (closed || !config) return
     const store = createStore(db, id)
     const paused = store.get('retryAt')
     if (paused > Date.now()) return void statuses.set(id, { ...statuses.get(id), retryAt: paused })
-    const alive = () => !closed && !!read(id)?.enabled && read(id).revision === config.revision
+    const alive = () => !closed && read(id)?.revision === config.revision
+    const broken = new Map(), delivered = new Map()
+    const followed = config.rules.filter((rule) => rule.enabled && rules.has(rule.id))
+    let failure = null
     try {
-      if (gone) throw new GitHubError(gone)
-      if (gone === null) store.set('blocked', null)
-      else
-        try {
-          ws.intake.watched({ projectId: config.projectId })
-        } catch (e) {
-          throw e.code === 'intake_not_authorized' ? new GitHubError('project_gone') : e
-        }
-      const result = await round({
-        client: client(config, signal, requestsPerRound), app: config.kind === 'oauth',
-        store, config, again, intake: ws.intake, alive,
-        onLogin: (login) => save({ ...read(id), login }),
+      for (const { id: rule, projectId } of followed) {
+        if (gone.get(rule)) broken.set(rule, gone.get(rule))
+        else if (gone.get(rule) === null) store.set('blocked:' + rule, null)
+        else
+          try {
+            ws.intake.watched({ projectId })
+          } catch (e) {
+            if (e.code !== 'intake_not_authorized') throw e
+            broken.set(rule, 'project_gone')
+          }
+      }
+      await round({
+        client: client(config, signal, requestsPerRound), app: config.kind === 'oauth', account: config.account, login: config.login,
+        store, intake: ws.intake, rules: () => read(id)?.rules ?? [], only: rules, again, broken, delivered, alive,
+        onLogin: (login) => save({ ...read(id), login }), onList: (found) => listed(id, found),
       })
-      if (!alive()) return
-      store.set('retryAt', null)
-      statuses.set(id, { at: Date.now(), delivered: result.delivered })
     } catch (e) {
-      if (!alive()) return
-      if (e.code === 'rate_limited') store.set('retryAt', e.retryAt ?? Date.now() + 60_000)
-      statuses.set(id, { ...statuses.get(id), retryAt: e.code === 'rate_limited' ? store.get('retryAt') : null,
-        error: e.code === 'rate_limited' ? null : explain(e), reauth: reauth.has(e.code) })
+      failure = e
     }
+    if (!alive()) return
+    for (const { id: rule, revision } of followed) {
+      // What a changed rule met says nothing about the rule as it is now.
+      if (read(id).rules.find((r) => r.id === rule)?.revision !== revision) continue
+      if (broken.has(rule)) ruleStatuses.set(rule, { ...ruleStatuses.get(rule), error: reasons[broken.get(rule)] })
+      else if (!failure) ruleStatuses.set(rule, { at: Date.now(), delivered: delivered.get(rule) ?? 0 })
+    }
+    // With every rule stopped nothing was asked of GitHub, so an earlier answer of it still stands.
+    if (!failure && followed.every((rule) => broken.has(rule.id))) return
+    answered(id, failure)
   }
-  function run(id, again = false) {
-    if (running.has(id)) {
-      // The round under way may have passed what the person wants tried.
-      const store = again && createStore(db, id)
-      if (store && (store.undelivered().length || store.repositories().some((r) => r.error))) repeat.add(id)
-      return
-    }
-    const controller = new AbortController(), config = read(id)
-    const revision = config?.revision, gone = config?.enabled ? destination(config) : undefined
-    running.set(id, controller)
-    background(() => hold(() => sync(id, controller.signal, { again, gone }))).catch(() => {}).finally(() => {
+  /** How the last call for this account went. */
+  function answered(id, failure) {
+    const limited = failure?.code === 'rate_limited'
+    const retryAt = limited ? (failure.retryAt ?? Date.now() + 60_000) : null
+    createStore(db, id).set('retryAt', retryAt)
+    statuses.set(id, { retryAt, error: failure && !limited ? explain(failure) : null, reauth: reauth.has(failure?.code) })
+  }
+
+  const enabledRules = (id) => read(id)?.rules.filter((rule) => rule.enabled) ?? []
+  /**
+   * Reads the repositories of these rules now, or right after the round under way: `changed` rules always, and those a
+   * person wants tried `again` where that round may have passed something.
+   */
+  function run(id, ids, { again = false, changed = false } = {}) {
+    const job = running.get(id)
+    if (job) {
+      const store = createStore(db, id), rows = new Map(store.repositories().map((r) => [r.id, r])), follow = resolver(read(id).rules)
+      const failed = new Set([...[...rows.values()].filter((r) => r.error), ...store.undelivered().map((item) => rows.get(item.repository) ?? orphan(item))].map((r) => follow(r)?.id))
+      const missed = (rule) => !job.rules.has(rule) || failed.has(rule)
+      const next = ids.filter((rule) => changed || (again && missed(rule)))
+      if (!next.length) return
+      const queued = waiting.get(id) ?? { rules: new Set(), again: new Set() }
+      for (const rule of next) {
+        queued.rules.add(rule)
+        if (again) queued.again.add(rule)
+      }
+      waiting.set(id, queued)
+    } else start(id, { rules: new Set(ids), again: new Set(again ? ids : []) })
+  }
+  function start(id, { rules, again }) {
+    const followed = enabledRules(id).filter((rule) => rules.has(rule.id))
+    if (!followed.length) return
+    const projects = visibleProjects()
+    const controller = new AbortController(), gone = new Map(followed.map((rule) => [rule.id, destination(rule, projects)]))
+    running.set(id, { controller, rules })
+    background(() => hold(() => sync(id, controller.signal, { rules, again, gone }))).catch(() => {}).finally(() => {
       running.delete(id)
-      const asked = repeat.delete(id)
+      const next = waiting.get(id)
+      waiting.delete(id)
       if (closed) return
-      const now = read(id)
       // The round of a removed connection may have written after the removal.
-      if (!now) createStore(db, id).clear()
-      else if (now.enabled && (asked || now.revision !== revision)) run(id, asked)
+      if (!read(id)) createStore(db, id).clear()
+      else if (next) start(id, next)
     })
   }
+  const runRules = (id, options) => run(id, enabledRules(id).map((rule) => rule.id), options)
   const runAll = () => {
-    for (const c of all()) if (c.enabled) run(c.id)
+    for (const c of all()) if (c.template) discover(c)
+      else if (!running.has(c.id)) runRules(c.id)
+  }
+  /** Without a repository there is nothing to read but the list, as often as a round reads it. */
+  function discover({ id, template }) {
+    const store = createStore(db, id)
+    if (!template.enabled || store.get('retryAt') > Date.now() || Date.now() - store.get('listed') <= 30 * 60_000) return
+    background(() => refresh(id)).then(() => closed || !read(id) || answered(id, null), (e) => closed || !read(id) || answered(id, e)).catch(() => {})
   }
   /** Reads the account's repository list again, for a person who just changed it on GitHub. */
   function refresh(id) {
@@ -178,17 +312,15 @@ exports.activateConnections = (context) => {
         const github = client({ credential, kind })
         if ((await github.user()).account !== account) throw new GitHubError('other_account')
         const found = await github.repositories(kind === 'oauth')
-        const config = closed ? null : read(id)
-        if (config?.revision !== revision) return
-        const store = createStore(db, id)
-        transact(() => {
-          store.list(found, Date.now())
-          if (config.enabled) store.cover(config, Date.now())
-        })
+        if (closed || read(id)?.revision !== revision) return
+        const waited = !!read(id).template
+        listed(id, found)
+        if (waited) runRules(id)
       }).finally(() => listing.delete(id)))
     return listing.get(id)
   }
 
+  for (const c of all()) if (!c.rules) transact(() => save(migrate(db, c)))
   const timer = setInterval(runAll, interval)
   timer.unref()
   runAll()
@@ -199,39 +331,84 @@ exports.activateConnections = (context) => {
     if (!pending) db.close()
   })
 
-  function describe(c) {
-    const { id, login, projectId, workflowId, enabled, credential, kind } = c
-    const link = broker(credential), item = ws.credentials.describe(credential), status = statuses.get(id)
-    const store = createStore(db, id), rows = store.repositories()
+  /** What an item says about its repository, for one that is no longer listed. */
+  const orphan = (item) => ({ id: item.repository, owner: null, name: item.name })
+  const shown = ({ key, kind, name, number, url }) => ({
+    key, kind, name: `${name}#${number}`, url: /^https:\/\/github\.com\//.test(url) ? url : `https://github.com/${name}/pull/${number}`,
+  })
+  function describe(c, projects) {
+    const { id, login, credential, kind, rules } = c
+    const link = broker(credential), item = ws.credentials.describe(credential), status = statuses.get(id), job = running.get(id)
+    const store = createStore(db, id), rows = store.repositories(), readable = rows.filter((r) => r.missing === null)
+    const known = new Map(rows.map((r) => [r.id, r])), follow = resolver(rules), ownerRule = resolver(rules.filter((rule) => rule.scope.type === 'owner'))
+    /** By rule: its repositories, and whether its scope is listed at all. */
+    const mine = Map.groupBy(rows, (r) => follow(r)?.id), present = new Set(rows.flatMap((r) => [follow(r)?.id, ownerRule(r)?.id]))
     const lost = !item ? (kind === 'oauth' ? 'oauth_not_connected' : 'credential_not_found')
       : item.available === false ? 'credential_vault_unavailable'
       : link && link.status !== 'ok' ? 'oauth_reauth' : null
-    const gone = enabled && destination(c)
+    const owners = new Map(readable.filter((r) => r.owner !== null).map((r) => [r.owner, { id: r.owner, name: r.name.split('/')[0] }]))
+    const undelivered = Map.groupBy(store.undelivered(), (item) => follow(known.get(item.repository) ?? orphan(item))?.id)
+    const undeliveredOf = (id) => (undelivered.get(id) ?? []).map(shown)
     return {
-      id, login, projectId, workflowId, enabled, all: c.all, repositories: c.repositories, triggers: c.triggers, bots: c.bots,
-      kind,
+      id, login, kind,
       credential: kind === 'oauth' ? null : item,
       /** What 重新連接 signs in to again; the same person even after a rename. */
       broker: link?.id ?? null,
       installUrl: link?.installUrl ?? null,
       reauth: !!lost || !!status?.reauth,
-      error: reasons[lost || gone] ?? status?.error ?? null,
-      available: rows.filter((r) => r.missing === null).map((r) => ({ id: r.id, name: r.name, private: r.private })),
-      /** Covered repositories that cannot be read: gone from the account's list, or refused on the last read. */
-      unreadable: rows.filter((r) => covers(c, r.id) && (r.missing !== null || (enabled && r.error))).map((r) => ({ id: r.id, name: r.name, retry: r.missing === null && r.error === 'failed' })),
-      /** What could not be handed to Atelier after every try. */
-      undelivered: store.undelivered().map(({ key, kind, name, number, url }) => ({
-        key, kind, name: `${name}#${number}`, url: /^https:\/\/github\.com\//.test(url) ? url : `https://github.com/${name}/pull/${number}`,
-      })),
-      synced: status?.at ?? null,
-      delivered: status?.delivered ?? null,
+      error: reasons[lost] ?? status?.error ?? null,
       retryAt: status?.retryAt > Date.now() ? status.retryAt : null,
-      busy: running.has(id),
+      busy: !!job || listing.has(id),
+      /** The project the authorization belongs to, proposed for new rules. */
+      projectId: item?.projectId ?? null,
+      /** The setting of 2.0.0 that becomes rules once a repository can be read. */
+      pending: c.template ? { projectId: c.template.projectId, enabled: c.template.enabled } : null,
+      owners: [...owners.values()],
+      available: readable.map((r) => ({ id: r.id, name: r.name, private: r.private, owner: r.owner })),
+      rules: rules.map((rule) => {
+        const { scope } = rule, last = ruleStatuses.get(rule.id), gone = rule.enabled && destination(rule, projects)
+        const unreadable = (mine.get(rule.id) ?? []).filter((r) => r.missing !== null || (rule.enabled && r.error)).map((r) => ({ id: r.id, name: r.name, retry: r.missing === null && r.error === 'failed' }))
+        return {
+          id: rule.id, scope,
+          projectId: rule.projectId, workflowId: rule.workflowId, enabled: rule.enabled, triggers: rule.triggers, bots: rule.bots,
+          /** The owner's rule that a repository's own rule stands in for. */
+          replaces: scope.type === 'repository' ? ((known.has(scope.id) && ownerRule(known.get(scope.id))?.scope.name) || null) : null,
+          error: reasons[gone] ?? last?.error ?? null,
+          /** Repositories of this rule that cannot be read: gone from the account's list, or refused on the last read. */
+          unreadable: present.has(rule.id) ? unreadable : [{ id: scope.id, name: scope.name, retry: false }],
+          /** What could not be handed to Atelier after every try. */
+          undelivered: undeliveredOf(rule.id),
+          synced: last?.at ?? null,
+          delivered: last?.delivered ?? null,
+          busy: !!job?.rules.has(rule.id),
+        }
+      }),
+      /** What waited for a repository that has no rule any more. */
+      undelivered: undeliveredOf(undefined),
     }
   }
 
+  /** Saves the rules, and lets every repository follow them from this moment on. The round under way notices by itself. */
+  function follow(c, rules) {
+    transact(() => {
+      save({ ...c, rules })
+      createStore(db, c.id).cover(rules, Date.now())
+    })
+  }
+  /** The scope a person picked, when the account can read it. */
+  function scopeOf(scope, rows) {
+    if (!['owner', 'repository'].includes(scope?.type) || !Number.isSafeInteger(scope.id)) return null
+    const picked = { type: scope.type, id: scope.id }
+    const name = namesOf(rows)(picked)
+    return name === undefined ? null : { ...picked, name }
+  }
+
   const commands = {
-    list: () => ({ projects: ws.intake.projects(), connections: all().map(describe) }),
+    list() {
+      if (held.get('held')?.length) settle({})
+      const projects = ws.intake.projects()
+      return { projects, connections: all().map((c) => describe(c, projects)) }
+    },
     /** A GitHub account, authorized either way. The same account again replaces its authorization; `id` pins the account. */
     async connect({ id, credential }) {
       const item = ws.credentials.describe(credential)
@@ -255,21 +432,15 @@ exports.activateConnections = (context) => {
         if (id !== undefined && !pinned) throw new GitHubError('credential_not_granted')
         if (pinned && pinned.account !== person.account) throw new GitHubError('other_account')
         const previous = pinned ?? all().find((c) => c.account === person.account)
-        const project = ws.intake.projects().some((p) => p.id === item.projectId) ? item.projectId : null
-        const next = previous
-          ? { ...previous, ...person, credential, kind, revision: previous.revision + 1 }
-          : {
-              id: randomUUID(), ...person, credential, kind, projectId: project, workflowId: null, enabled: false, all: true, repositories: [],
-              triggers: { own: true, mention: true, review: true }, bots: false, since: {}, revision: 1,
-            }
+        const next = { ...(previous ?? { id: randomUUID(), rules: [] }), ...person, credential, kind, revision: (previous?.revision ?? 0) + 1 }
         save(next)
-        if (found) createStore(db, next.id).list(found, Date.now())
+        if (found) listed(next.id, found)
         // The pause was the old credential's.
         createStore(db, next.id).set('retryAt', null)
         statuses.delete(next.id)
-        running.get(next.id)?.abort()
-        if (previous) settle(previous)
-        run(next.id)
+        running.get(next.id)?.controller.abort()
+        if (previous) settle({ credential: previous.credential })
+        runRules(next.id, { changed: true })
         return { id: next.id }
       } catch (e) {
         if (!closed) {
@@ -280,52 +451,63 @@ exports.activateConnections = (context) => {
         invalid(explain(e))
       }
     },
-    configure({ id, projectId, workflowId, enabled, all: every, repositories, triggers: chosen, bots }) {
-      const previous = read(id)
-      const project = ws.intake.projects().find((p) => p.id === projectId)
-      if (!previous) invalid('請重新整理連線。')
-      if (typeof enabled !== 'boolean' || !project) invalid('請選擇專案。')
-      if (workflowId && !project.workflows.some((w) => w.id === workflowId)) invalid('請選擇這個專案的工作流程。')
-      const ids = Array.isArray(repositories) ? [...new Set(repositories)] : null
+    /** Changes the rule `rule`, or adds one for `scope`. */
+    async configure({ id, rule: ruleId, scope, projectId, workflowId, enabled, triggers: chosen, bots }) {
+      const c = read(id)
+      if (!c) invalid('請重新整理連線。')
+      const previous = ruleId === undefined ? null : c.rules.find((rule) => rule.id === ruleId)
+      if (previous === undefined) invalid('請重新整理連線。')
+      if (previous && scope !== undefined && (scope?.type !== previous.scope.type || scope.id !== previous.scope.id)) invalid('同步對象不能更改，請新增另一條規則。')
       const store = createStore(db, id)
-      const known = new Set([...store.repositories().map((r) => r.id), ...previous.repositories])
-      if (typeof every !== 'boolean' || !ids?.every((n) => known.has(n))) invalid('請重新選擇儲存庫。')
-      if (!every && enabled && !ids.length) invalid('請選擇至少一個儲存庫。')
+      const target = previous?.scope ?? scopeOf(scope, store.repositories())
+      if (!target) invalid('請選擇同步對象。')
+      if (!previous && c.rules.some((rule) => rule.scope.type === target.type && rule.scope.id === target.id)) invalid('這個同步對象已經有規則。')
+      if (typeof enabled !== 'boolean') invalid('請選擇專案。')
+      // A rule whose project or workflow is gone can still be paused.
+      if (!previous || enabled || projectId !== previous.projectId || (workflowId || null) !== previous.workflowId) {
+        const project = ws.intake.projects().find((p) => p.id === projectId)
+        if (!project) invalid('請選擇專案。')
+        if (workflowId && !project.workflows.some((w) => w.id === workflowId)) invalid('請選擇這個專案的工作流程。')
+      }
       if (typeof bots !== 'boolean' || !triggers.every((name) => typeof chosen?.[name] === 'boolean')) invalid('請重新選擇開任務的時機。')
       if (enabled && !triggers.some((name) => chosen[name])) invalid('請至少開啟一個開任務的時機。')
-      const now = Date.now(), resumed = enabled && !previous.enabled
-      const since = { ...previous.since }
-      for (const name of triggers) if (chosen[name] && (resumed || !previous.triggers[name])) since[name] = now
-      if (bots && (resumed || !previous.bots)) since.bots = now
       const next = {
-        ...previous, projectId, workflowId: workflowId || null, enabled, all: every, repositories: ids,
-        triggers: Object.fromEntries(triggers.map((name) => [name, chosen[name]])), bots, since, revision: previous.revision + 1,
+        id: previous?.id ?? randomUUID(), scope: target, projectId, workflowId: workflowId || null, enabled,
+        triggers: Object.fromEntries(triggers.map((name) => [name, chosen[name]])), bots, revision: (previous?.revision ?? 0) + 1,
       }
       if (enabled) ws.intake.authorize(projectId, true)
-      transact(() => {
-        save(next)
-        // Nothing written before sync was turned on opens a task, and a repository chosen later starts at its own moment.
-        if (enabled) {
-          store.cover(next, now)
-          if (resumed) store.restart(now)
-        }
-      })
-      settle(previous)
-      statuses.delete(id)
-      running.get(id)?.abort()
-      if (enabled) run(id)
+      follow(c, previous ? c.rules.map((rule) => (rule === previous ? next : rule)) : [...c.rules, next])
+      await outdateOwn(id)
+      settle({ rules: previous ? [previous] : [] })
+      const last = ruleStatuses.get(next.id)
+      if (last) ruleStatuses.set(next.id, { ...last, error: null })
+      if (enabled) run(id, [next.id], { changed: true })
+      return { rule: next.id }
     },
-    disconnect({ id }) {
+    async removeRule({ id, rule: ruleId }) {
+      const c = read(id), previous = c?.rules.find((rule) => rule.id === ruleId)
+      if (!previous) return
+      follow(c, c.rules.filter((rule) => rule !== previous))
+      createStore(db, id).set('blocked:' + ruleId, null)
+      ruleStatuses.delete(ruleId)
+      await outdateOwn(id)
+      settle({ rules: [previous] })
+    },
+    async disconnect({ id }) {
       const previous = read(id)
       if (!previous) return
       db.prepare('DELETE FROM connections WHERE id=?').run(id)
       statuses.delete(id)
-      running.get(id)?.abort()
-      settle(previous)
+      for (const rule of previous.rules) ruleStatuses.delete(rule.id)
+      running.get(id)?.controller.abort()
+      await outdateOwn(id, previous)
+      settle({ credential: previous.credential, rules: followed(previous) })
       createStore(db, id).clear()
     },
-    sync({ id }) {
-      if (read(id)?.enabled) run(id, true)
+    /** One rule, or every enabled one. */
+    sync({ id, rule }) {
+      const ids = enabledRules(id).map((r) => r.id).filter((r) => rule === undefined || r === rule)
+      if (ids.length) run(id, ids, { again: true })
     },
     /** Puts aside an item that could not become a task; it stays handled. */
     dismiss({ id, key }) {
@@ -346,13 +528,13 @@ exports.activateConnections = (context) => {
   for (const [name, handler] of Object.entries(commands))
     context.commands.register(context.id + '.' + name, async (input) => {
       if (closed || !ws.fromOwnView()) invalid('請從 設定 → GitHub 操作。')
-      return (await handler(input || {})) ?? { ok: true }
+      return (await hold(() => handler(input || {}))) ?? { ok: true }
     })
 
-  /** The project's own connections that cover a repository, syncing or not. */
+  /** The connections whose rule for a repository has this project as its destination, syncing or not. */
   const covering = (projectId, name) =>
-    !projectId ? [] : all().filter((c) => c.projectId === projectId).flatMap((c) => {
-      const repository = createStore(db, c.id).repositories().find((r) => r.missing === null && covers(c, r.id) && r.name.toLowerCase() === name.toLowerCase())
+    !projectId ? [] : all().filter((c) => c.rules.some((rule) => rule.projectId === projectId)).flatMap((c) => {
+      const repository = createStore(db, c.id).repositories().find((r) => r.missing === null && r.name.toLowerCase() === name.toLowerCase() && ruleOf(c.rules, r)?.projectId === projectId)
       return repository ? [{ connection: c, repositoryId: repository.id }] : []
     })
 
