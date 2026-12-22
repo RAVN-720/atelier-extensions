@@ -805,13 +805,17 @@ test('phone editor returns to the same draft and keeps multiline feedback separa
     }
   })
   w.HTMLDialogElement.prototype.close=function(){this.open=false}
-  const body=await waitFor(()=>$('.draft .body'))
+  type(await waitFor(()=>$('input[type=search]')),'Hello')
+  $('.thread-row button[aria-current]').click()
+  const body=await waitFor(()=>$('main[data-pane=detail] .draft .body'))
   for(const [trigger,value] of [[body,'Edited\nreply'],[button('請 Agent 修改'),'Keep it short\nThanks']]){
     trigger.click()
     const field=await waitFor(()=>$('dialog[open] textarea'))
     assert.equal(w.document.activeElement,field)
     assert.ok($('dialog').textContent.includes(item.recipient))
     type(field,value)
+    await new Promise(resolve=>w.requestAnimationFrame(resolve))
+    assert.equal($('dialog textarea'),field)
     button('完成').click()
     await waitFor(()=>!$('dialog'))
     assert.deepEqual(actions,[])

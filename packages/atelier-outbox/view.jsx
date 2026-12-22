@@ -468,7 +468,7 @@ function Draft({ mobile, d, zone, rule, settings, act, busy, update, save, rever
     {d.reason && !pending && <p className="warning">{d.reason}</p>}
     {d.invite?.note && <p className="note" data-part="invite-note">{uiText("請先確認：")}{d.invite.note}</p>}
     {d.invite ? <Invite d={d}/> : editable && mobile ? <Pressable className="body phone-preview" disabled={busy}
-      aria-label={uiText("回覆草稿")} onClick={() => edit('body')}>
+      aria-description={d.text} aria-label={uiText("回覆草稿")} onClick={() => edit('body')}>
       {d.text ? <SlackText d={d}/> : uiText("輸入回覆")} <PenLine aria-hidden="true"/>
     </Pressable> : editable ? <div className="body-edit">
       {d.parts && <div className="body mentions" aria-hidden="true"><SlackText d={d}/>{'\n'}</div>}
@@ -493,7 +493,7 @@ function Draft({ mobile, d, zone, rule, settings, act, busy, update, save, rever
     {outbox && editable && r.mode === 'agent' && <input type="file" hidden multiple ref={input} onChange={e => { add(Array.from(e.target.files)); e.target.value = '' }}/>}
     {pending && <div className="reveal" data-open={asking || undefined}><div><div className="line feedback">
       {mobile ? <Pressable className="phone-preview" disabled={busy} tabIndex={asking ? 0 : -1}
-        aria-label={uiText("給 Agent 的修改意見")} onClick={() => edit('feedback')}>{feedback || uiText("輸入修改意見")} <PenLine aria-hidden="true"/></Pressable>
+        aria-description={feedback} aria-label={uiText("給 Agent 的修改意見")} onClick={() => edit('feedback')}>{feedback || uiText("輸入修改意見")} <PenLine aria-hidden="true"/></Pressable>
         : <Input aria-label={uiText("給 Agent 的修改意見")} placeholder={uiText("輸入修改意見")} value={feedback} onChange={e => setFeedback(e.target.value)} tabIndex={asking ? 0 : -1}/>}
       <Button disabled={!feedback.trim() || busy} tabIndex={asking ? 0 : -1} onClick={async () => { if (await act('revise', d, feedback)) { setAsking(false); setFeedback('') } }}>{uiText("送出意見")}</Button>
     </div></div></div>}
@@ -854,7 +854,9 @@ function Inbox() {
   const rows = threads.filter(t => (t.state === tab || leaving.has(t.id)) && (!source || t.source === source) &&
     (!needle || [t.project, t.task, t.place, t.title, ...t.drafts.flatMap(d => [d.text, d.context, d.task, d.recipient]), ...t.messages.flatMap(m => [m.author, m.text]), ...t.tasks.map(x => x.title)].join(' ').toLowerCase().includes(needle)))
     .sort(orders[ordering])
-  const item = rows.find(t => t.id === current) || rows[0]
+  // A phone detail stays open when an edit removes the last search match.
+  const selected = (mobile ? threads : rows).find(t => t.id === current && (t.state === tab || leaving.has(t.id)))
+  const item = selected || rows[0]
   // 略過 needs host API 1.31; an older host lists 正在處理中 without it.
   const skippable = tab === 'working' && !!data?.canSkip
   const selectable = tab === 'pending' || tab === 'scheduled' || skippable
@@ -1036,7 +1038,7 @@ function Inbox() {
     {error && <div role="alert">{error} <Button onClick={read}>{uiText("重試")}</Button></div>}
     {failed.length > 0 && <div role="alert">{failed.length} {uiText("則修改尚未儲存")} <Button onClick={() => { setTab('pending'); choose(threads.find(t => t.drafts.some(d => d.id === failed[0].id))?.id || '') }}>{uiText("查看")}</Button></div>}
     {/* A narrow page shows the list or the open thread, not both squeezed. */}
-    <main data-pane={current && rows.some(t => t.id === current) ? 'detail' : 'list'}>
+    <main data-pane={selected ? 'detail' : 'list'}>
       <aside>
         <div className="line rail">
           {selectable && <Checkbox aria-label={uiText("選取全部")} ref={el => { if (el) el.indeterminate = chosen.length > 0 && chosen.length < rows.length }}
