@@ -2,13 +2,15 @@ import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Button, Input } from '../../view-ui/Controls'
 import { ConnectionDetail, ConnectionList, RemoveConnection, useConnectionNav } from '../../view-ui/Connections'
+import { ConnectAccountButton } from '../../view-ui/ConnectAccountButton'
 import { CredentialButton, credentialLabel } from '../../view-ui/CredentialButton'
 import { LoadingSkeleton } from '../../view-ui/LoadingSkeleton'
 import './view.css'
 
 const call = (op, input = {}) => globalThis.atelierView.call('atelier-google.' + op, input)
 const pickTitle = '選擇 Google OAuth 用戶端'
-const states = { ready: '已連線', reauth: '需要重新授權', project: '選擇專案' }
+const connectTitle = '連接 Google 帳號'
+const states = { ready: '已連線', reauth: '需要重新連接', project: '選擇專案' }
 const open = (url) => globalThis.atelierView.openExternal(url)
 
 /** The consent page is open in the browser; the person pastes back the address it could not load. */
@@ -51,12 +53,12 @@ function rowOf(data, projects) {
     state: states[data.state],
     attention: data.state !== 'ready',
     project: projectName(projects, data.projectId),
-    error: data.error || (!data.credential ? 'OAuth 用戶端已刪除' : ''),
+    error: data.error || (!data.credential && data.kind !== 'account' ? 'OAuth 用戶端已刪除' : ''),
   }
 }
 
-function Connection({ data, projects, disabled, run, begin, onError, back, notice }) {
-  const { id, email, state, error } = data
+function Connection({ data, projects, disabled, run, begin, link, onError, back, notice }) {
+  const { id, email, state, error, kind } = data
   return (
     <ConnectionDetail
       title="Google"
@@ -74,36 +76,27 @@ function Connection({ data, projects, disabled, run, begin, onError, back, notic
         <RemoveConnection
           disabled={disabled}
           onRemove={() => run('disconnect', { id })}
-          note="撤銷 Google 授權並刪除這個連線，無法復原。保管庫項目會保留。"
+          note={
+            kind === 'account'
+              ? '刪除這個連線，無法復原。沒有其他擴充使用這個帳號時，Atelier 會撤銷 Google 授權。'
+              : '撤銷 Google 授權並刪除這個連線，無法復原。保管庫項目會保留。'
+          }
         />
       }
     >
-      <Fields key={data.projectId} data={data} projects={projects} disabled={disabled} run={run} begin={begin} onError={onError} />
+      <Fields key={data.projectId} data={data} projects={projects} disabled={disabled} run={run} begin={begin} link={link} onError={onError} />
     </ConnectionDetail>
   )
 }
 
-function Fields({ data, projects, disabled, run, begin, onError }) {
-  const { id, state, credential, capabilities, pending } = data
+function Fields({ data, projects, disabled, run, begin, link, onError }) {
+  const { id, email, state, credential, capabilities, pending, kind } = data
   const [projectId, setProject] = useState(data.projectId || '')
   const changed = projectId !== (data.projectId || '')
+  const account = kind === 'account'
   return (
     <section>
       <span>權限 {capabilities.length ? capabilities.join('、') : '只有帳號身分'}</span>
-      <div data-part="credential">
-        <span>
-          OAuth 用戶端
-          <strong>{credentialLabel(credential) || '已刪除'}</strong>
-        </span>
-        <CredentialButton
-          title={pickTitle}
-          disabled={disabled}
-          onPick={(item) => begin({ id, credential: item.id })}
-          onError={onError}
-        >
-          更換
-        </CredentialButton>
-      </div>
       <label>
         專案
         <select value={projectId} disabled={disabled} onChange={(e) => setProject(e.target.value)}>
@@ -125,11 +118,43 @@ function Fields({ data, projects, disabled, run, begin, onError }) {
           </Button>
         )}
         {!pending && (
-          <Button variant={state === 'reauth' ? 'primary' : undefined} disabled={disabled} onClick={() => begin({ id })}>
-            重新授權
-          </Button>
+          <ConnectAccountButton
+            provider="google"
+            account={email}
+            title={connectTitle}
+            variant={state === 'reauth' && !changed ? 'primary' : undefined}
+            disabled={disabled}
+            onConnect={(grant) => link({ id, credential: grant.id })}
+            onError={onError}
+          >
+            重新連接
+          </ConnectAccountButton>
         )}
       </footer>
+      {!account && !pending && (
+        <details data-part="advanced">
+          <summary>進階 · 自己的 OAuth 用戶端</summary>
+          <div data-part="credential">
+            <span>
+              OAuth 用戶端
+              <strong>{credentialLabel(credential) || '已刪除'}</strong>
+            </span>
+            <CredentialButton
+              title={pickTitle}
+              disabled={disabled}
+              onPick={(item) => begin({ id, credential: item.id })}
+              onError={onError}
+            >
+              更換
+            </CredentialButton>
+          </div>
+          <footer>
+            <Button disabled={disabled} onClick={() => begin({ id })}>
+              用這個用戶端重新授權
+            </Button>
+          </footer>
+        </details>
+      )}
     </section>
   )
 }
@@ -176,6 +201,10 @@ function App() {
     const result = await run('begin', input)
     if (result?.url) open(result.url)
   }
+  async function link(input) {
+    const result = await run('link', input)
+    if (result?.id) nav.open(result.id)
+  }
   if (!data) return error ? <p role="alert">{error}</p> : <LoadingSkeleton label="Google" />
   const notice = error && <p role="alert">{error}</p>
   if (nav.selected === adding && data.pending)
@@ -202,6 +231,7 @@ function App() {
         disabled={pending}
         run={run}
         begin={begin}
+        link={link}
         onError={setError}
         back={nav.back}
         notice={notice}
@@ -216,17 +246,31 @@ function App() {
       onOpen={nav.open}
       focus={nav.returnTo}
       add={
-        !data.pending && (
-          <CredentialButton
-            title={pickTitle}
-            variant={data.connections.length ? undefined : 'primary'}
+        <>
+          <ConnectAccountButton
+            provider="google"
+            title={connectTitle}
+            variant="primary"
             disabled={pending}
-            onPick={(item) => (nav.expectNew(), begin({ credential: item.id }))}
+            onConnect={(grant) => link({ credential: grant.id })}
             onError={setError}
           >
-            新增連線
-          </CredentialButton>
-        )
+            連接 Google 帳號
+          </ConnectAccountButton>
+          {!data.pending && (
+            <details data-part="advanced">
+              <summary>進階 · 自己的 OAuth 用戶端</summary>
+              <CredentialButton
+                title={pickTitle}
+                disabled={pending}
+                onPick={(item) => (nav.expectNew(), begin({ credential: item.id }))}
+                onError={setError}
+              >
+                用 OAuth 用戶端新增連線
+              </CredentialButton>
+            </details>
+          )}
+        </>
       }
     >
       {notice}

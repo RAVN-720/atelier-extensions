@@ -68,3 +68,20 @@ section span {
 [role='alert'] {
   color: var(--danger, var(--accent));
 }
+[data-part='advanced'] {
+  flex-basis: 100%;
+  display: grid;
+  gap: 10px;
+  color: var(--ink-2);
+}
+[data-part='advanced'] > summary {
+  cursor: pointer;
+  width: max-content;
+  font-size: var(--text-sm);
+}
+[data-part='advanced'] > div {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}

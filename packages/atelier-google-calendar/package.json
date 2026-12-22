@@ -1,24 +1,63 @@
 {
   "name": "atelier-google-calendar",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Google Calendar source for Atelier Timebox",
   "private": true,
   "main": "./index.cjs",
   "engines": {
-    "atelier": "^1.32.0"
+    "atelier": "^1.33.0"
   },
   "icon": "icon.svg",
   "contributes": {
     "calendarProviders": [
       "google"
+    ],
+    "commands": [
+      "atelier-google-calendar.status",
+      "atelier-google-calendar.link",
+      "atelier-google-calendar.disconnect"
+    ],
+    "views": [
+      {
+        "script": "./dist/view.js",
+        "style": "./dist/view.css",
+        "id": "atelier-google-calendar.settings",
+        "slot": "settings.page",
+        "title": "Google 日曆",
+        "procedures": [
+          "atelier-google-calendar.status",
+          "atelier-google-calendar.link",
+          "atelier-google-calendar.disconnect"
+        ],
+        "hostRequests": [
+          "connect-account"
+        ]
+      }
+    ],
+    "oauth": [
+      {
+        "provider": "google",
+        "scopes": [
+          "https://www.googleapis.com/auth/calendar.events.readonly",
+          "https://www.googleapis.com/auth/calendar.app.created",
+          "https://www.googleapis.com/auth/calendar.calendarlist.readonly"
+        ]
+      }
     ]
   },
   "files": [
     "index.cjs",
+    "dist/view.js",
+    "dist/view.css",
     "README.md",
     "icon.svg"
   ],
   "scripts": {
-    "test": "node --test *.test.cjs"
+    "test": "node --test *.test.cjs",
+    "build": "esbuild view.jsx --bundle --platform=browser --format=iife --target=safari15 --jsx=automatic --minify --legal-comments=eof --outfile=dist/view.js"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.12",
+    "jsdom": "^26.1.0"
   }
 }

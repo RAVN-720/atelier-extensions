@@ -1,13 +1,13 @@
 {
   "name": "atelier-slides-sync",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "displayName": "Google 簡報留言",
   "category": "integration",
   "description": "追蹤 Google 簡報的留言與回覆，接續原任務。",
   "private": true,
   "main": "./index.cjs",
   "engines": {
-    "atelier": "^1.32.0",
+    "atelier": "^1.33.0",
     "node": ">=22.13.0"
   },
   "icon": "icon.svg",
@@ -35,7 +35,16 @@
           "atelier-slides-sync.sync"
         ],
         "hostRequests": [
+          "connect-account",
           "pick-credential"
+        ]
+      }
+    ],
+    "oauth": [
+      {
+        "provider": "google",
+        "scopes": [
+          "https://www.googleapis.com/auth/drive.readonly"
         ]
       }
     ]

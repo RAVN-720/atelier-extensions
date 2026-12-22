@@ -75,3 +75,20 @@ input {
   color: inherit;
   border-radius: var(--r-control);
 }
+[data-part='advanced'] {
+  flex-basis: 100%;
+  display: grid;
+  gap: 10px;
+  color: var(--ink-2);
+}
+[data-part='advanced'] > summary {
+  cursor: pointer;
+  width: max-content;
+  font-size: var(--text-sm);
+}
+[data-part='advanced'] > :is(div, footer) {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}

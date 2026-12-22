@@ -56,8 +56,38 @@ function fixture(t, receive, { files = new Map(), configured = true, connected =
   }
 
   let provider, dispose
-  assert.equal(manifest.engines.atelier, '^1.32.0')
-  activate({ calendars: {
+  const commands = {}, released = []
+  // Atelier's OAuth broker: one grant per Google account; the package sees handles and access tokens only.
+  const broker = { grants: new Map(), calls: [], fail: null, view: true }
+  const brokerView = id => {
+    const grant = broker.grants.get(id)
+    if (!grant) return null
+    return { id, provider: 'google', account: grant.account, scopes: [...grant.scopes], status: grant.status,
+      missingScopes: scopes.filter(scope => !grant.scopes.includes(scope)) }
+  }
+  assert.equal(manifest.engines.atelier, '^1.33.0')
+  activate({ id: manifest.name, workspace: {
+    fromOwnView: () => broker.view,
+    credentials: { release: id => released.push(id) },
+    oauth: {
+      connection: brokerView,
+      list: () => [...broker.grants.keys()].map(brokerView),
+      async accessToken(id, options) {
+        broker.calls.push([id, !!options?.fresh])
+        const failure = code => Object.assign(new Error(code), { code })
+        if (broker.fail) throw failure(broker.fail)
+        const grant = brokerView(id)
+        if (!grant) throw failure('credential_not_granted')
+        if (grant.status === 'reauth') throw failure('oauth_reauth')
+        if (grant.missingScopes.length) throw failure('oauth_scope_missing')
+        const token = broker.grants.get(id).token
+        return { token: options?.fresh ? token + '-fresh' : token, expiresAt: Date.now() + 3600_000, provider: 'google', account: grant.account, scopes: grant.scopes }
+      }
+    }
+  }, commands: {
+    register(name, run) { commands[name.split('.').at(-1)] = run },
+    ValidationError: class extends Error {}
+  }, calendars: {
     time,
     storage(id) { assert.equal(id, 'google'); return storage },
     registerProvider(id, implementation) {
@@ -78,7 +108,14 @@ function fixture(t, receive, { files = new Map(), configured = true, connected =
     assert.ok(['oauth2.googleapis.com', 'www.googleapis.com'].includes(url.hostname))
     return receive(request)
   })
-  return { provider, dispose, files, secrets, requests, vault: storage.vault }
+  /** The person connects `account` in Atelier's dialog; the same account always comes back as the same grant id. */
+  const connectAccount = (account, { grantScopes = scopes } = {}) => {
+    const name = account.split('@')[0].toLowerCase()
+    const id = 'grant-' + name
+    broker.grants.set(id, { account, scopes: [...grantScopes], status: 'ok', token: 'broker-' + name })
+    return commands.link({ credential: id })
+  }
+  return { provider, dispose, files, secrets, requests, vault: storage.vault, commands, broker, released, connectAccount }
 }
 
 const unexpected = request => { assert.fail(`Unexpected request: ${request.method} ${request.path}`) }
@@ -463,4 +500,157 @@ test('partially failing calendars preserve good results, clear errors on deselec
   const beforeEmpty = f.requests.length
   assert.deepEqual(await source.busyEvents(date), [])
   assert.equal(f.requests.length, beforeEmpty)
+})
+
+// ---- Accounts connected through Atelier's OAuth broker (API 1.33).
+
+const bearer = request => String(request.headers.Authorization).slice(7)
+const block = { blockId: 'block-1', date, kind: 'focus', title: 'Fixture', start: 540, end: 600, description: null }
+
+test('connect-account: one press connects Timebox to the account with broker tokens and no stored grant', async t => {
+  const f = fixture(t, request => {
+    assert.match(bearer(request), /^broker-mei/)
+    if (request.method === 'POST' && request.path === '/calendar/v3/calendars') return json({ id: 'atelier@group.test' })
+    if (request.path === `/calendar/v3/${CALENDAR_LIST}`) return json({ items: [{ id: 'mei@example.com', summary: 'Mei', primary: true }] })
+    if (request.path === '/calendar/v3/calendars/primary/events') return json({ items: [event('meet', 600, 660, { summary: 'Review' })] })
+    if (request.method === 'POST' && request.path === '/calendar/v3/calendars/atelier%40group.test/events') return json({ id: 'remote-block' })
+    return unexpected(request)
+  }, { configured: false })
+  assert.deepEqual(await f.commands.status(), { state: 'disconnected', kind: null, account: null, error: null, calendarName: 'Atelier 時間盒' })
+  assert.equal(f.provider.source(), null)
+  const status = await f.connectAccount('Mei@example.com')
+  assert.deepEqual([status.state, status.kind, status.account, status.error], ['connected', 'account', 'mei@example.com', null])
+  assert.deepEqual(f.provider.status(), { clientConfigured: true, connected: true, calendarName: 'Atelier 時間盒', calendarId: 'atelier@group.test', lastError: null })
+  assert.deepEqual(JSON.parse(f.files.get('account.json')), { version: 1, credential: 'grant-mei', account: 'mei@example.com', calendarId: 'atelier@group.test',
+    connectedAt: JSON.parse(f.files.get('account.json')).connectedAt })
+  assert.equal(JSON.parse(f.files.get('state.json')).calendarId, 'atelier@group.test')
+  assert.equal(f.files.has('token.enc.json'), false)
+  const sources = await f.provider.listSources()
+  assert.deepEqual([sources.state, sources.calendars.map(c => c.id)], ['connected', ['mei@example.com']])
+  assert.deepEqual(await f.provider.source().busyEvents(date), [{ id: 'meet', title: 'Review', start: 600, end: 660 }])
+  assert.equal(await f.provider.source().createBlock(block), 'remote-block')
+  assert.equal(f.requests.some(request => request.url.hostname === 'oauth2.googleapis.com'), false)
+  assert.deepEqual(f.secrets, [])
+  assert.deepEqual(f.released, [])
+})
+
+test('connect-account: a refused token is replaced once with a fresh one; a refused grant asks to reconnect in settings', async t => {
+  const f = fixture(t, request => {
+    if (request.method === 'POST' && request.path === '/calendar/v3/calendars') return json({ id: 'atelier@group.test' })
+    if (request.method === 'GET' && request.path === '/calendar/v3/calendars/atelier%40group.test') return json({ id: 'atelier@group.test' })
+    if (request.path === '/calendar/v3/calendars/primary/events') return bearer(request).endsWith('-fresh') ? json({ items: [] }) : json({}, 401)
+    if (request.path === `/calendar/v3/${CALENDAR_LIST}`) return json({ items: [] })
+    return unexpected(request)
+  }, { configured: false })
+  await f.connectAccount('mei@example.com')
+  assert.deepEqual(await f.provider.source().busyEvents(date), [])
+  assert.deepEqual(f.broker.calls.map(([, fresh]) => fresh), [true, false, true])
+  f.broker.grants.get('grant-mei').status = 'reauth'
+  const lapsed = await f.provider.listSources()
+  assert.equal(lapsed.state, 'needs_reauth')
+  assert.match(lapsed.error, /設定 → Google 日曆 重新連接/)
+  assert.equal((await f.commands.status()).state, 'reauth')
+  // 重新連接 with the same account gives the same grant back and clears it.
+  await f.connectAccount('mei@example.com')
+  assert.equal((await f.commands.status()).state, 'connected')
+  assert.equal((await f.provider.listSources()).state, 'connected')
+  // A token refusal while reading shows on the settings page until a token works again.
+  f.broker.fail = 'oauth_reauth'
+  await assert.rejects(f.provider.source().busyEvents(date), /重新連接/)
+  assert.equal((await f.commands.status()).state, 'reauth')
+  f.broker.fail = null
+  assert.deepEqual(await f.provider.source().busyEvents(date), [])
+  assert.equal((await f.commands.status()).state, 'connected')
+  assert.deepEqual(f.released, [])
+})
+
+test('connect-account: one account at a time, refused grants go back to Atelier, and removal releases it', async t => {
+  const f = fixture(t, request => {
+    if (request.method === 'POST' && request.path === '/calendar/v3/calendars') return json({ id: 'atelier@group.test' })
+    if (request.method === 'GET' && request.path === '/calendar/v3/calendars/atelier%40group.test') return json({ id: 'atelier@group.test' })
+    return unexpected(request)
+  }, { configured: false })
+  await assert.rejects(f.connectAccount('kai@example.org', { grantScopes: scopes.slice(0, 2) }), /缺少日曆權限/)
+  assert.deepEqual(f.released, ['grant-kai'])
+  assert.equal(f.files.has('account.json'), false)
+  await f.connectAccount('mei@example.com')
+  await assert.rejects(f.connectAccount('kai@example.org'), /已連接 mei@example\.com。要換帳號，請先移除連線。/)
+  assert.deepEqual(f.released, ['grant-kai', 'grant-kai'])
+  f.broker.view = false
+  await assert.rejects(f.commands.status(), /設定 → Google 日曆/)
+  f.broker.view = true
+  const removed = await f.commands.disconnect()
+  assert.equal(removed.state, 'disconnected')
+  assert.deepEqual(f.released, ['grant-kai', 'grant-kai', 'grant-mei'])
+  assert.equal(f.files.has('account.json'), false)
+  assert.equal(f.provider.source(), null)
+  // A later connection finds Atelier's calendar again through state.json.
+  await f.connectAccount('kai@example.org')
+  assert.equal(f.requests.filter(request => request.method === 'POST').length, 1)
+})
+
+test('migration: a grant from the paste flow keeps working, and connecting an account supersedes it', async t => {
+  const f = fixture(t, request => {
+    if (request.path === '/token') return refresh()
+    if (request.path === '/calendar/v3/calendars/primary/events') return json({ items: [] })
+    // Google lets an app reach only the calendars it created, so the old calendar may be out of reach.
+    if (request.method === 'GET' && request.path === '/calendar/v3/calendars/managed%40group.test') return json({ error: { errors: [{ reason: 'notFound' }] } }, 404)
+    if (request.method === 'POST' && request.path === '/calendar/v3/calendars') return json({ id: 'atelier@group.test' })
+    return unexpected(request)
+  }, { connected: true, state: { selectedCalendarIds: ['primary'], primaryCalendarId: 'primary' } })
+  assert.deepEqual(await f.provider.source().busyEvents(date), [])
+  assert.deepEqual(await f.commands.status(), { state: 'connected', kind: 'client', account: null, error: null, calendarName: 'Atelier 時間盒' })
+  assert.deepEqual(f.broker.calls, [])
+  await f.connectAccount('mei@example.com')
+  assert.equal(f.files.has('token.enc.json'), false)
+  assert.equal(f.files.has('client.json'), true)
+  assert.deepEqual(JSON.parse(f.files.get('state.json')).selectedCalendarIds, ['primary'])
+  assert.equal(f.provider.status().calendarId, 'atelier@group.test')
+  const before = f.requests.filter(request => request.path === '/token').length
+  assert.deepEqual(await f.provider.source().busyEvents(date), [])
+  assert.equal(f.requests.filter(request => request.path === '/token').length, before)
+  assert.equal(bearer(f.requests.at(-1)), 'broker-mei')
+})
+
+test('the settings view connects with one press and reconnects pinned to the account', async t => {
+  const { JSDOM } = require('jsdom')
+  const fs = require('node:fs')
+  const dom = new JSDOM('<div id="root"></div>', { runScripts: 'outside-only', pretendToBeVisual: true })
+  const w = dom.window
+  t.after(() => w.close())
+  let activateView, status = { state: 'disconnected', kind: null, account: null, error: null, calendarName: 'Atelier 時間盒' }
+  const calls = [], plain = value => JSON.parse(JSON.stringify(value))
+  w.setInterval = () => 1
+  w.atelierView = {
+    onState: fn => ((activateView = fn), () => {}),
+    requestHost: async (name, value) => (calls.push([name, plain(value)]), { id: 'grant-mei', provider: 'google', account: 'mei@example.com' }),
+    call: async (name, args) => {
+      const op = name.split('.')[1]
+      calls.push([op, plain(args)])
+      if (op === 'link') status = { ...status, state: 'reauth', kind: 'account', account: 'mei@example.com', error: 'Google 日曆授權已失效。' }
+      return plain(status)
+    }
+  }
+  w.eval(fs.readFileSync(__dirname + '/dist/view.js', 'utf8'))
+  const settle = () => new Promise(resolve => setTimeout(resolve, 20))
+  const button = text => [...w.document.querySelectorAll('button')].find(b => b.textContent === text)
+  for (let i = 0; i < 100 && !activateView; i++) await settle()
+  activateView({ active: true })
+  for (let i = 0; i < 100 && !button('連接 Google 帳號'); i++) await settle()
+  assert.equal(button('連接 Google 帳號').dataset.variant, 'primary')
+  assert.equal(button('移除連線'), undefined)
+  button('連接 Google 帳號').click()
+  for (let i = 0; i < 100 && !button('重新連接'); i++) await settle()
+  assert.match(w.document.body.textContent, /mei@example\.com需要重新連接/)
+  assert.equal(w.document.querySelector('[role=alert]').textContent, 'Google 日曆授權已失效。')
+  assert.equal(button('重新連接').dataset.variant, 'primary')
+  assert.ok(button('移除連線'))
+  button('重新連接').click()
+  await settle()
+  assert.deepEqual(calls.filter(([op]) => op !== 'status'), [
+    ['connect-account', { provider: 'google', title: '連接 Google 帳號' }],
+    ['link', { credential: 'grant-mei' }],
+    ['connect-account', { provider: 'google', title: '連接 Google 帳號', account: 'mei@example.com' }],
+    ['link', { credential: 'grant-mei' }]
+  ])
 })

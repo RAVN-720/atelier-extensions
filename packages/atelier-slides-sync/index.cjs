@@ -1,6 +1,6 @@
 'use strict'
 const { randomUUID } = require('node:crypto')
-const { authorizedUser, openDrive } = require('./drive.cjs')
+const { authorizedUser, openDrive, openDriveWith } = require('./drive.cjs')
 const { prepare, createStore, round } = require('./sync.cjs')
 
 const interval = 5 * 60_000
@@ -16,7 +16,16 @@ const reasons = {
   credential_not_granted: '請重新選擇保管庫項目。',
   credential_not_found: '保管庫項目已刪除，請重新選擇。',
   credential_vault_unavailable: '保管庫目前無法解密這個項目。',
+  oauth_reauth: 'Google 授權已失效，請重新連接。',
+  oauth_scope_missing: '這個連線沒有 Drive 唯讀權限，請重新連接同一個帳號。',
+  oauth_not_connected: '這個 Google 帳號的連線已移除，請重新連接。',
+  oauth_app_missing: '管理員移除了 Atelier 的 Google 設定，請管理員到 設定 → 憑證 → 連線應用程式 重新設定。',
+  oauth_offline: '無法連上 Google，稍後會重試。',
 }
+/** Broker refusals that only 重新連接 fixes. */
+const reconnect = new Set(['oauth_reauth', 'oauth_scope_missing', 'oauth_not_connected', 'credential_not_granted', 'credential_not_found'])
+/** A connection made through Atelier's OAuth broker (API 1.33); older ones read an authorized-user JSON. */
+const ACCOUNT = 'account'
 const explain = (e) => reasons[e?.code] || '目前無法讀取 Google 簡報，稍後會重試。'
 
 exports.activate = (context) => {
@@ -34,12 +43,25 @@ exports.activate = (context) => {
   const read = (id) => JSON.parse(db.prepare('SELECT data FROM connections WHERE id=?').get(String(id))?.data ?? 'null')
   const save = (c) =>
     db.prepare('INSERT INTO connections VALUES(?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').run(c.id, JSON.stringify(c))
-  /** A connection from version 1 uses its saved credentials until the person picks a vault item. */
-  const open = async (credential) =>
-    openDrive(
-      credential ? authorizedUser(await ws.credentials.read(credential)) : await ws.secrets.read(savedSecret),
-      controller.signal,
-    )
+  /** The broker's view of an account connection, or null when the item is no broker connection. */
+  const brokerOf = (credential) => {
+    try {
+      return credential ? ws.oauth.connection(credential) : null
+    } catch {
+      return null
+    }
+  }
+  /**
+   * Drive as the connection's account: an account connection asks Atelier for access tokens; a vault item holds an
+   * authorized-user JSON; a connection from version 1 uses its saved credentials until the person picks a vault item.
+   */
+  const open = async (credential, account) =>
+    account
+      ? openDriveWith(async (fresh) => (await ws.oauth.accessToken(credential, fresh ? { fresh: true } : undefined)).token, controller.signal)
+      : openDrive(
+          credential ? authorizedUser(await ws.credentials.read(credential)) : await ws.secrets.read(savedSecret),
+          controller.signal,
+        )
 
   // Deliveries and settings changes take turns: two connections to one project never hand over the same
   // comment twice, and a comment on its way arrives before its connection moves.
@@ -65,7 +87,7 @@ exports.activate = (context) => {
     const alive = () => !closed && !!read(id)?.enabled && read(id).revision === revision
     try {
       const result = await round({
-        client: await open(config.credential),
+        client: await open(config.credential, config.kind === ACCOUNT),
         store: createStore(db, id),
         config,
         intake: ws.intake,
@@ -75,7 +97,7 @@ exports.activate = (context) => {
       })
       if (alive()) statuses.set(id, { ...result, at: Date.now() })
     } catch (e) {
-      if (alive()) statuses.set(id, { ...statuses.get(id), error: explain(e) })
+      if (alive()) statuses.set(id, { ...statuses.get(id), error: explain(e), reconnect: reconnect.has(e?.code) })
     }
   }
   /** A change during a round ends it and starts another with the new settings. */
@@ -113,33 +135,50 @@ exports.activate = (context) => {
   const commands = {
     list: () => ({
       projects: ws.intake.projects().map(({ id, name }) => ({ id, name })),
-      connections: all().map(({ id, email, projectId, enabled, owned, personal, credential }) => ({
-        id, email, projectId, enabled, owned, personal,
-        saved: !credential,
-        credential: credential ? ws.credentials.describe(credential) : null,
-        status: statuses.get(id) ?? null,
-        busy: running.has(id),
-      })),
+      connections: all().map(({ id, kind, email, projectId, enabled, owned, personal, credential }) => {
+        const account = kind === ACCOUNT
+        const broker = account ? brokerOf(credential) : null
+        const reauth = account && (!broker || broker.status === 'reauth' || broker.missingScopes?.length > 0 || !!statuses.get(id)?.reconnect)
+        return {
+          id, email, projectId, enabled, owned, personal,
+          kind: account ? ACCOUNT : 'item',
+          saved: !credential,
+          credential: credential ? ws.credentials.describe(credential) : null,
+          reauth,
+          status: statuses.get(id) ?? null,
+          busy: running.has(id),
+        }
+      }),
     }),
-    /** A new connection, or another vault item for the same Google account. */
+    /**
+     * A new connection, or another vault item for the same Google account. An account connected through Atelier
+     * (connect-account) comes back with the same id each time, so it refreshes its connection; it also takes over an
+     * older connection of the same account, which keeps its project, scope and read positions.
+     */
     async connect({ id, credential }) {
       const item = ws.credentials.describe(credential)
       if (!item) invalid(reasons.credential_not_granted)
+      const account = !!brokerOf(credential)
       try {
-        const { account, email } = await open(credential)
+        const drive = await open(credential, account)
         if (closed) return
-        const previous = id === undefined ? null : read(id)
+        const previous = id === undefined
+          ? account ? all().find((c) => c.credential === credential || (c.account === drive.account && c.kind !== ACCOUNT)) ?? null : null
+          : read(id)
         if (id !== undefined && !previous) throw { code: 'connection_removed' }
-        if (previous && previous.account !== account) throw { code: 'other_account' }
-        if (!previous && all().some((c) => c.account === account)) throw { code: 'connected' }
+        if (previous && previous.account !== drive.account) throw { code: 'other_account' }
+        if (!previous && all().some((c) => c.account === drive.account)) throw { code: 'connected' }
         const project = ws.intake.projects().some((p) => p.id === item.projectId) ? item.projectId : null
+        const kind = account ? { kind: ACCOUNT } : {}
         const next = previous
-          ? { ...previous, email, credential, revision: previous.revision + 1 }
-          : { id: randomUUID(), account, email, credential, projectId: project, enabled: false, owned: false, personal: false, revision: 1 }
+          ? { ...previous, ...kind, email: drive.email, credential, revision: previous.revision + 1 }
+          : { id: randomUUID(), ...kind, account: drive.account, email: drive.email, credential, projectId: project, enabled: false, owned: false, personal: false, revision: 1 }
+        if (!account) delete next.kind
         save(next)
         statuses.delete(next.id)
         if (previous) settle(previous)
         run(next.id)
+        return { id: next.id }
       } catch (e) {
         if (!closed) settle({ credential })
         invalid(explain(e))
