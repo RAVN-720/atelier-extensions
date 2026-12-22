@@ -1,3 +1,4 @@
+import { msg, t as uiText, useLocale as useUiLocale } from '../../messages'
 import { forwardRef, type CSSProperties, type ReactNode } from 'react'
 import { Calendar, Check } from 'lucide-react'
 import type { DayBlock, DayPlan, TimeboxNow } from '../../src/shared/contracts/timebox'
@@ -58,7 +59,7 @@ type Props = {
  * Palette: current = accent tint with accent ring, upcoming focus = surface,
  * fragments = sky tint, meetings and breaks = canvas-deep, done = sage tint.
  */
-export const DayAxis = forwardRef<HTMLDivElement, Props>(function DayAxis({ plan, minute, at, now, variant, decorate, children, range = 'plan', label = '今天的行程' }, ref) {
+export const DayAxis = forwardRef<HTMLDivElement, Props>(function DayAxis({ plan, minute, at, now, variant, decorate, children, range = 'plan', label = uiText('今天的行程') }, ref) {
   const axis = dayAxis(plan, variant === 'calendar', range)
   const hours: number[] = []
   for (let hour = axis.start / 60; hour * 60 <= axis.end; hour++) hours.push(hour)
@@ -84,6 +85,7 @@ export const DayAxis = forwardRef<HTMLDivElement, Props>(function DayAxis({ plan
 const meetingLike = (block: DayBlock) => block.kind === 'meeting' || block.kind === 'break'
 
 function AxisBlock({ entry, axisStart, minute, at, now, variant, decoration: deco }: { entry: PlacedBlock; axisStart: number; minute: number | null; at: number; now?: TimeboxNow; variant: AxisVariant; decoration?: AxisDecoration }) {
+  useUiLocale()
   const { block, start, end, freed } = entry
   const top = (start - axisStart) * PX + 1
   const height = Math.max(deco?.minHeight ?? 20, (end - start) * PX - 2)
@@ -111,10 +113,10 @@ function AxisBlock({ entry, axisStart, minute, at, now, variant, decoration: dec
     const overrun = live?.state === 'overrun' ? live.overrunMinutes : null
     const held = block.kind === 'focus' ? live?.heldFragmentCount ?? 0 : 0
     const detail = calendar
-      ? `${calendarRange(block.start, block.end)} · ${block.kind === 'focus' ? '專注中' : '零碎'}`
-      : [clockRange(block.start, block.end), block.kind === 'focus' ? '專注' : '零碎', ...(held > 0 ? [`${held} 件零碎在等`] : [])].join(' · ')
+      ? `${calendarRange(block.start, block.end)} · ${block.kind === 'focus' ? uiText('專注中') : uiText('零碎')}`
+      : [clockRange(block.start, block.end), block.kind === 'focus' ? uiText('專注') : uiText('零碎'), ...(held > 0 ? [msg`${held} 件零碎在等`] : [])].join(' · ')
     return <div {...common} data-tall>
-      <div className="tb-block-top"><strong>{title}</strong><span className="tb-left" data-overrun={overrun !== null || undefined}>{overrun !== null ? `超時 +${overrun} 分` : left === null ? '' : left === 0 ? '時間到' : `剩 ${left} 分`}</span></div>
+      <div className="tb-block-top"><strong>{title}</strong><span className="tb-left" data-overrun={overrun !== null || undefined}>{overrun !== null ? msg`超時 +${overrun} 分` : left === null ? '' : left === 0 ? uiText('時間到') : msg`剩 ${left} 分`}</span></div>
       <span className="tb-block-detail">{detail}</span>
       {minute !== null && <BlockProgress start={block.start} end={block.end} minute={minute}/>}
       {deco?.extra}
@@ -123,22 +125,22 @@ function AxisBlock({ entry, axisStart, minute, at, now, variant, decoration: dec
 
   if (block.kind === 'free') {
     return <div {...common}>
-      <span className="tb-block-title">{freed ? `空出 ${duration(end - start)} · 由你決定` : `空檔 ${duration(end - start)}`}</span>
+      <span className="tb-block-title">{freed ? msg`空出 ${duration(end - start)} · 由你決定` : msg`空檔 ${duration(end - start)}`}</span>
       <span className="tb-block-time">{range}</span>
     </div>
   }
 
-  const icon = done ? <Check size={calendar ? 12 : 14} strokeWidth={2.4} role="img" aria-label="完成"/>
-    : block.kind === 'meeting' ? <Calendar size={calendar ? 12 : 14} role="img" aria-label="會議"/> : null
+  const icon = done ? <Check size={calendar ? 12 : 14} strokeWidth={2.4} role="img" aria-label={uiText("完成")}/>
+    : block.kind === 'meeting' ? <Calendar size={calendar ? 12 : 14} role="img" aria-label={uiText("會議")}/> : null
   const nextAfterEarly = now?.state === 'earlyDone' && now.next?.id === block.id
   // Phone rows lead with the start time for short items, as the canvas does.
   const time = deco?.time ?? (!calendar && !tall && (block.kind === 'fragment' || (block.kind === 'meeting' && end - start <= 30)) ? clock(start)
-    : nextAfterEarly ? `${range} · 沒有提前` : range)
+    : nextAfterEarly ? msg`${range} · 沒有提前` : range)
 
   if (column && !calendar) {
     return <div {...common}>
       <span className="tb-block-title">{icon}{title}</span>
-      <span className="tb-block-detail">{range} · {block.extendedMinutes ? `延長 ${block.extendedMinutes} 分後完成` : '完成'}</span>
+      <span className="tb-block-detail">{range} · {block.extendedMinutes ? msg`延長 ${block.extendedMinutes} 分後完成` : uiText('完成')}</span>
     </div>
   }
   if (column) {
@@ -153,7 +155,7 @@ function AxisBlock({ entry, axisStart, minute, at, now, variant, decoration: dec
   return <div {...common}>
     {icon}
     <span className="tb-block-title" data-quiet={meetingLike(block) || undefined}>{title}</span>
-    {early !== null && <span className="tb-early">提早 {early} 分</span>}
+    {early !== null && <span className="tb-early">{uiText("提早")} {early} {uiText("分")}</span>}
     {badge}
     {block.kind === 'fragment' && !done && <StaleMark since={block.oldestWaitingSince} now={at} chipsOnly/>}
     {time && <span className="tb-block-time">{time}</span>}

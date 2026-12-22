@@ -1,3 +1,4 @@
+import { t as uiText, useLocale as useUiLocale } from './messages'
 import { useRef, useState, type ReactNode } from 'react'
 import { Button, Dialog, DialogTrigger, Popover } from 'react-aria-components'
 import type { LucideIcon } from 'lucide-react'
@@ -76,6 +77,7 @@ export function PropertyNumber({ name, Icon, value, display, max, integer, disab
   name: string; Icon: LucideIcon; value: number; display: string; max: number; integer?: boolean
   disabled?: boolean; onCommit: (next: number) => void
 }) {
+  useUiLocale()
   const [error, setError] = useState('')
   const draft = useRef<string | null>(null)
   const commit = () => {
@@ -84,7 +86,7 @@ export function PropertyNumber({ name, Icon, value, display, max, integer, disab
     draft.current = null
     const next = Number(text)
     if (!text || !Number.isFinite(next) || (integer && !Number.isInteger(next)) || next < 0 || next > max) {
-      setError(name + ' 請輸入 0 到 ' + max + (integer ? ' 之間的整數。' : ' 之間的數字。'))
+      setError(name + uiText(' 請輸入 0 到 ') + max + (integer ? uiText(' 之間的整數。') : uiText(' 之間的數字。')))
     } else if (next !== value) onCommit(next)
   }
   return <>

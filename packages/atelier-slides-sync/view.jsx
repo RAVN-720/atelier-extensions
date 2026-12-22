@@ -1,3 +1,4 @@
+import { t as uiText, useLocale as useUiLocale } from './messages'
 import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Button, Checkbox } from '../../view-ui/Controls'
@@ -16,31 +17,32 @@ function rowOf(data, projects) {
   return {
     id: data.id,
     name: data.email,
-    state: data.enabled ? '同步中' : '已暫停',
+    state: data.enabled ? uiText('同步中') : uiText('已暫停'),
     project: projectName(projects, data.projectId),
     synced: status?.at,
     error:
       status?.error ||
-      (!data.saved && !data.credential ? '保管庫項目已刪除' : '') ||
-      (status?.failures > 0 ? status.failures + ' 份簡報讀取失敗，會自動重試。' : ''),
+      (!data.saved && !data.credential ? uiText('保管庫項目已刪除') : '') ||
+      (status?.failures > 0 ? status.failures + uiText(' 份簡報讀取失敗，會自動重試。') : ''),
   }
 }
 
 function Connection({ data, projects, disabled, run, onError, back, notice }) {
+  useUiLocale()
   const { id, email, enabled, saved, status } = data
   return (
     <ConnectionDetail
-      title="Google 簡報留言"
+      title={uiText("Google 簡報留言")}
       name={email}
-      state={enabled ? '同步中' : '已暫停'}
+      state={enabled ? uiText('同步中') : uiText('已暫停')}
       onBack={back}
       alerts={
         <>
           {notice}
           {status?.error && <p role="alert">{status.error}</p>}
-          {status?.discoveryError && <p role="alert">簡報清單讀取失敗，這輪只同步專案監看的簡報，會自動重試。</p>}
-          {status?.failures > 0 && <p role="alert">{status.failures} 份簡報讀取失敗，會自動重試。</p>}
-          {!saved && !data.credential && <p role="alert">保管庫項目已刪除</p>}
+          {status?.discoveryError && <p role="alert">{uiText("簡報清單讀取失敗，這輪只同步專案監看的簡報，會自動重試。")}</p>}
+          {status?.failures > 0 && <p role="alert">{status.failures} {uiText("份簡報讀取失敗，會自動重試。")}</p>}
+          {!saved && !data.credential && <p role="alert">{uiText("保管庫項目已刪除")}</p>}
         </>
       }
       remove={
@@ -48,9 +50,9 @@ function Connection({ data, projects, disabled, run, onError, back, notice }) {
           disabled={disabled}
           onRemove={() => run('disconnect', { id })}
           note={
-            '停止同步並清除讀取紀錄' +
-            (saved ? '和先前輸入的授權，無法復原。' : '，無法復原。保管庫項目和') +
-            '已開的任務會保留。'
+            uiText('停止同步並清除讀取紀錄') +
+            (saved ? uiText('和先前輸入的授權，無法復原。') : uiText('，無法復原。保管庫項目和')) +
+            uiText('已開的任務會保留。')
           }
         />
       }
@@ -68,6 +70,7 @@ function Connection({ data, projects, disabled, run, onError, back, notice }) {
 }
 
 function Fields({ data, projects, disabled, run, onError }) {
+  useUiLocale()
   const { id, enabled, saved, credential, status, busy } = data
   const [projectId, setProject] = useState(data.projectId || '')
   const [owned, setOwned] = useState(data.owned)
@@ -77,28 +80,28 @@ function Fields({ data, projects, disabled, run, onError }) {
     <section>
       {status?.at && (
         <span>
-          {new Date(status.at).toLocaleString()} · {status.scanned} 份簡報 · 接收 {status.delivered} 則
+          {new Date(status.at).toLocaleString()} · {status.scanned} {uiText("份簡報 · 接收")} {status.delivered} {uiText("則")}
         </span>
       )}
       <div data-part="credential">
         <span>
-          保管庫項目
-          <strong>{saved ? '先前輸入的授權' : credentialLabel(credential) || '已刪除'}</strong>
+          {uiText("保管庫項目")}
+          <strong>{saved ? uiText('先前輸入的授權') : credentialLabel(credential) || uiText('已刪除')}</strong>
         </span>
         <CredentialButton
-          title={pickTitle}
+          title={uiText(pickTitle)}
           disabled={disabled}
           onPick={(item) => run('connect', { id, credential: item.id })}
           onError={onError}
         >
-          {saved ? '改用保管庫項目' : '更換'}
+          {saved ? uiText('改用保管庫項目') : uiText('更換')}
         </CredentialButton>
       </div>
       <label>
-        專案
+        {uiText("專案")}
         <select value={projectId} onChange={(e) => setProject(e.target.value)}>
           <option value="" disabled>
-            選擇專案
+            {uiText("選擇專案")}
           </option>
           {projects.map((p) => (
             <option key={p.id} value={p.id}>
@@ -108,14 +111,14 @@ function Fields({ data, projects, disabled, run, onError }) {
         </select>
       </label>
       <fieldset>
-        <legend>除了專案監看的簡報，也同步</legend>
+        <legend>{uiText("除了專案監看的簡報，也同步")}</legend>
         <label>
           <Checkbox name="owned" checked={owned} onChange={(e) => setOwned(e.target.checked)} />
-          我擁有的簡報
+          {uiText("我擁有的簡報")}
         </label>
         <label>
           <Checkbox name="personal" checked={personal} onChange={(e) => setPersonal(e.target.checked)} />
-          提及我、指派給我或我參與的討論
+          {uiText("提及我、指派給我或我參與的討論")}
         </label>
       </fieldset>
       <footer>
@@ -125,26 +128,27 @@ function Fields({ data, projects, disabled, run, onError }) {
             disabled={disabled || !projectId}
             onClick={() => run('configure', { id, projectId, owned, personal, enabled: true })}
           >
-            {enabled ? '儲存' : '啟用同步'}
+            {enabled ? uiText('儲存') : uiText('啟用同步')}
           </Button>
         )}
         {enabled && (
           <>
             <Button disabled={disabled || busy} onClick={() => run('sync', { id })}>
-              {busy ? '同步中…' : '立即同步'}
+              {busy ? uiText('同步中…') : uiText('立即同步')}
             </Button>
             <Button disabled={disabled} onClick={() => run('configure', { id, enabled: false })}>
-              暫停同步
+              {uiText("暫停同步")}
             </Button>
           </>
         )}
-        {!enabled && <span>只同步啟用後的留言。</span>}
+        {!enabled && <span>{uiText("只同步啟用後的留言。")}</span>}
       </footer>
     </section>
   )
 }
 
 function App() {
+  useUiLocale()
   const [data, setData] = useState(null), [error, setError] = useState(''), [pending, setPending] = useState(false)
   const latest = useRef(0), failures = useRef(0)
   const nav = useConnectionNav(data ? data.connections.map((c) => c.id) : [])
@@ -156,7 +160,7 @@ function App() {
       failures.current = 0
       setData((old) => (JSON.stringify(old) === JSON.stringify(next) ? old : next))
     } catch {
-      if (id === latest.current && ++failures.current >= 2) setError('無法讀取設定。')
+      if (id === latest.current && ++failures.current >= 2) setError(uiText('無法讀取設定。'))
     }
   }
   useEffect(() => {
@@ -176,12 +180,12 @@ function App() {
       await call(op, input)
       await load()
     } catch (e) {
-      setError(e.message || '請檢查連線。')
+      setError(e.message || uiText('請檢查連線。'))
     } finally {
       setPending(false)
     }
   }
-  if (!data) return error ? <p role="alert">{error}</p> : <LoadingSkeleton label="Google 簡報留言" />
+  if (!data) return error ? <p role="alert">{error}</p> : <LoadingSkeleton label={uiText("Google 簡報留言")} />
   const notice = error && <p role="alert">{error}</p>
   const current = data.connections.find((c) => c.id === nav.selected)
   if (current)
@@ -199,19 +203,19 @@ function App() {
     )
   return (
     <ConnectionList
-      title="Google 簡報留言"
+      title={uiText("Google 簡報留言")}
       rows={data.connections.map((c) => rowOf(c, data.projects))}
       onOpen={nav.open}
       focus={nav.returnTo}
       add={
         <CredentialButton
-          title={pickTitle}
+          title={uiText(pickTitle)}
           variant={data.connections.length ? undefined : 'primary'}
           disabled={pending}
           onPick={(item) => (nav.expectNew(), run('connect', { credential: item.id }))}
           onError={setError}
         >
-          {pending ? '連線中…' : '新增連線'}
+          {pending ? uiText('連線中…') : uiText('新增連線')}
         </CredentialButton>
       }
     >

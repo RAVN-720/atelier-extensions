@@ -1,3 +1,4 @@
+import { t as uiText, useLocale as useUiLocale } from '../messages'
 import { Pressable } from '../../../view-ui/Controls'
 import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -10,6 +11,7 @@ import './client/screens/workflows/pages/workflow-pages.css'
 import './style.css'
 const bridge = (globalThis as any).atelierView
 function App(){
+  useUiLocale()
  const [state,setState]=useState<any>(),[error,setError]=useState<string|null>(null),[ready,setReady]=useState(false)
  // This view is its own document: Escape reaches the pane's layers (sheet, card, rewrite) only through a listener here.
  const root=useRef<HTMLDivElement>(null)
@@ -22,6 +24,6 @@ function App(){
  const api:any={url:p.url,view:(target:unknown)=>bridge.call('workflowPrompt.view',{target,locales})}
  for(const name of ['decide','saveDraft','discardDraft','optimize','applyProposal','dismissProposal','seeDropped','undo'])api[name]=(input:object,id?:string)=>write('workflowPrompt.'+name,input,id)
  const props={...p,api,text:pageMessages(locales),on:state.active,wanted:state.active,onChanged:()=>bridge.emit('changed'),onLanguage:(value:string)=>bridge.emit('language',value)}
- return <div ref={root} className={`ui-surface wfp ${p.phone ? "wfp-phone-skill" : "wfp-pane"}`} data-in="" data-kind={p.target.kind} data-fitted={p.fitted ? "" : undefined} data-device={p.phone?'phone':'desktop'}>{error&&<p role="alert">{error}<Pressable onClick={()=>void flushDrafts().then(()=>{setError(null);if(!ready)void initializeDrafts().then(()=>setReady(true))},e=>setError(e.message))}>重試儲存</Pressable></p>}{ready&&(p.phone?<PhonePrompt {...props}/>:<PromptPane {...props}/>)}</div>
+ return <div ref={root} className={`ui-surface wfp ${p.phone ? "wfp-phone-skill" : "wfp-pane"}`} data-in="" data-kind={p.target.kind} data-fitted={p.fitted ? "" : undefined} data-device={p.phone?'phone':'desktop'}>{error&&<p role="alert">{error}<Pressable onClick={()=>void flushDrafts().then(()=>{setError(null);if(!ready)void initializeDrafts().then(()=>setReady(true))},e=>setError(e.message))}>{uiText("重試儲存")}</Pressable></p>}{ready&&(p.phone?<PhonePrompt {...props}/>:<PromptPane {...props}/>)}</div>
 }
 createRoot(document.getElementById('root')!).render(<App/>)

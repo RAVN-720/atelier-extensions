@@ -1,3 +1,4 @@
+import { msg, t as uiText, useLocale as useUiLocale } from '../messages'
 import { Pressable } from '../../../view-ui/Controls'
 import { List, ListItem, PageHeader } from '../../../view-ui/Layout'
 import { Dialog } from '../../../view-ui/Overlay'
@@ -60,6 +61,7 @@ type Phase = 'drawing' | 'result'
 export function InspirationRound({ host, state: viewState, now = Date.now, random = Math.random }: {
   host: ViewBridge; state: ViewState; now?: () => number; random?: () => number
 }) {
+  useUiLocale()
   const { state } = useSchedule(host, viewState.active, now)
   const [phase, setPhase] = useState<Phase>('drawing')
   const [chore, setChore] = useState<InspirationChore | null>(null)
@@ -109,7 +111,7 @@ export function InspirationRound({ host, state: viewState, now = Date.now, rando
       await finishRound(host, now(), hiddenUntil, accepted)
       host.emit('dismiss')
     } catch {
-      setError('沒有存到這次抽選。')
+      setError(uiText('沒有存到這次抽選。'))
       finishing.current = false
     }
   }, [host, now])
@@ -122,20 +124,20 @@ export function InspirationRound({ host, state: viewState, now = Date.now, rando
   const band = chore ? INSPIRATION_BANDS[chore.band] : null
   const rerollsLeft = INSPIRATION_MAX_REROLLS - rerolls
   return <Dialog as="section" className="inspiration-panel" data-placement={viewState.params.placement}
-    aria-label="靈感抽選" onEscape={dismiss}>
+    aria-label={uiText("靈感抽選")} onEscape={dismiss}>
       <PageHeader className="inspiration-header">
         <div>
-          <span><Sparkles size={14} /> 靈感</span>
-          <h2>{phase === 'drawing' ? '來抽一件小事' : '這件如何？'}</h2>
-          <p>{state.doneCount > 0 ? `今天已經做掉 ${state.doneCount} 件。` : '不適用的話，可以再抽一次。'}</p>
+          <span><Sparkles size={14} /> {uiText("靈感")}</span>
+          <h2>{phase === 'drawing' ? uiText('來抽一件小事') : uiText('這件如何？')}</h2>
+          <p>{state.doneCount > 0 ? msg`今天已經做掉 ${state.doneCount} 件。` : uiText('不適用的話，可以再抽一次。')}</p>
         </div>
-        <Pressable ref={close} data-atelier-view-autofocus className="inspiration-close" type="button" aria-label="關閉靈感" onClick={dismiss}><X size={16} /></Pressable>
+        <Pressable ref={close} data-atelier-view-autofocus className="inspiration-close" type="button" aria-label={uiText("關閉靈感")} onClick={dismiss}><X size={16} /></Pressable>
       </PageHeader>
 
       <div className="inspiration-stage" aria-busy={phase === 'drawing'}>
         {phase === 'drawing' && chore ? <>
           <DrawReel result={chore} decoys={decoys} />
-          <p className="inspiration-spinning">輪盤轉動中…</p>
+          <p className="inspiration-spinning">{uiText("輪盤轉動中…")}</p>
         </> : chore && band && <>
           <article className="inspiration-result" aria-live="polite">
             <span className="inspiration-band">{band.duration} · {band.kind}</span>
@@ -147,18 +149,18 @@ export function InspirationRound({ host, state: viewState, now = Date.now, rando
               className="inspiration-reroll"
               type="button"
               disabled={rerollsLeft <= 0}
-              title={rerollsLeft > 0 ? `還可以換 ${rerollsLeft} 次` : '這一輪的重抽用完了'}
+              title={rerollsLeft > 0 ? msg`還可以換 ${rerollsLeft} 次` : uiText('這一輪的重抽用完了')}
               onClick={reroll}
             >
-              <RotateCcw size={14} /> 換一個
+              <RotateCcw size={14} /> {uiText("換一個")}
             </Pressable>
             <Pressable className="inspiration-accept" type="button" onClick={() => finish(now() + ROUND_COOLDOWN_MS, true)}>
-              <Check size={14} /> 好，我做這個
+              <Check size={14} /> {uiText("好，我做這個")}
             </Pressable>
           </div>
           <div className="inspiration-foot">
-            <span>{rerolls > 0 ? `已重抽 ${rerolls} 次，還剩 ${rerollsLeft} 次` : `可以換 ${rerollsLeft} 次`}</span>
-            <Pressable className="inspiration-snooze" type="button" onClick={() => finish(endOfLocalDay(now()), false)}>今天先不要</Pressable>
+            <span>{rerolls > 0 ? msg`已重抽 ${rerolls} 次，還剩 ${rerollsLeft} 次` : msg`可以換 ${rerollsLeft} 次`}</span>
+            <Pressable className="inspiration-snooze" type="button" onClick={() => finish(endOfLocalDay(now()), false)}>{uiText("今天先不要")}</Pressable>
           </div>
         </>}
       </div>

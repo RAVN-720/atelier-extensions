@@ -1,3 +1,4 @@
+import { msg } from '../../../messages'
 import type { RunTranscriptMessage } from './contracts/transcripts'
 
 export type ExecutionActivity = { kind: 'thinking' } | { kind: 'tool'; name: string }
@@ -9,7 +10,7 @@ export function executionActivity(messages: RunTranscriptMessage[], pending = ne
       if (row.parentExecutionId) continue
       if (row.kind === 'tool' || row.kind === 'command' || row.kind === 'subagent') {
         const id = row.executionId ?? row.id
-        if (row.pending) pending.set(id, row.kind === 'command' ? 'Terminal' : row.kind === 'subagent' ? `子代理 · ${row.text}` : row.text)
+        if (row.pending) pending.set(id, row.kind === 'command' ? 'Terminal' : row.kind === 'subagent' ? msg`子代理 · ${row.text}` : row.text)
         else pending.delete(id)
       }
       if (row.children) visit(row.children)

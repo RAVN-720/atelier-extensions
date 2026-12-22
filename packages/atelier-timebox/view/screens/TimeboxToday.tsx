@@ -1,3 +1,4 @@
+import { t as uiText, useLocale as useUiLocale } from '../../messages'
 import { useEffect, type ReactNode } from 'react'
 import { LoadingSkeleton } from '../controls/LoadingSkeleton'
 import type { WorkspaceClient } from '../client/transport'
@@ -12,6 +13,7 @@ import './timebox.css'
 export function TimeboxToday({ client, headerEnd }: {
   client: WorkspaceClient; headerEnd?: ReactNode
 }) {
+  useUiLocale()
   const { now, clock, error: nowError } = useTimeboxNow(client)
   const date = timeboxToday(now, clock)
   const { plan, error } = useTimeboxDay(client, date)
@@ -22,15 +24,15 @@ export function TimeboxToday({ client, headerEnd }: {
   useEffect(() => { if (plan === null && view !== 'main') close() }, [plan, view, close])
   if (plan === undefined) {
     const failed = error || nowError
-    return <section className="tb-screen" aria-label="今天">
-      {failed ? <p className="tb-error" role="alert">讀不到今天的行程：{failed}</p> : <LoadingSkeleton label="今天的時間"/>}
+    return <section className="tb-screen" aria-label={uiText("今天")}>
+      {failed ? <p className="tb-error" role="alert">{uiText("讀不到今天的行程：")}{failed}</p> : <LoadingSkeleton label={uiText("今天的時間")}/>}
     </section>
   }
   if (plan === null) return <TimeboxPlanning client={client} date={date} commands={commands} at={clock} headerEnd={headerEnd}/>
   if (flow.view === 'replan' && flow.proposal) return <TimeboxReplan client={client} proposal={flow.proposal} plan={plan} at={clock} commands={commands} flow={flow} headerEnd={headerEnd}/>
   if (flow.view === 'report') return <TimeboxReport client={client} plan={plan} now={now} at={clock} commands={commands} flow={flow} onBack={flow.close} headerEnd={headerEnd}/>
   return <>
-    {error && <p className="tb-note" role="status">最新行程讀取失敗，顯示的是上次結果。</p>}
+    {error && <p className="tb-note" role="status">{uiText("最新行程讀取失敗，顯示的是上次結果。")}</p>}
     <TimeboxTimeline plan={plan} now={now} at={clock} today={plan.date === date} onReport={flow.openReport} headerEnd={headerEnd}/>
   </>
 }

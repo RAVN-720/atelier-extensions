@@ -1,3 +1,4 @@
+import { msg, t as uiText } from '../../../../../../messages'
 import type { CanvasStore } from '../../../canvas/canvas-store'
 import { CallError, plainFailure } from '../../../transport'
 import { bridge } from '../../../../../bridge'
@@ -139,11 +140,11 @@ const OVER = '，最近的改動沒有存下；刪掉一些後會自動儲存。
 function drawioTrouble(xml: string): string {
   try { parseDrawio(xml) } catch (error) {
     const limit = error instanceof DrawioError ? error.limit : undefined
-    if (limit === 'pages') return `這張圖超過 ${DRAWIO_LIMITS.pages} 頁的上限${OVER}`
-    if (limit === 'cells') return `這張圖超過 ${DRAWIO_LIMITS.cells} 個圖形的上限${OVER}`
-    return '編輯器傳來的內容讀不懂，最近的改動沒有存下。'
+    if (limit === 'pages') return msg`這張圖超過 ${DRAWIO_LIMITS.pages} 頁的上限${uiText(OVER)}`
+    if (limit === 'cells') return msg`這張圖超過 ${DRAWIO_LIMITS.cells} 個圖形的上限${uiText(OVER)}`
+    return uiText('編輯器傳來的內容讀不懂，最近的改動沒有存下。')
   }
-  return new TextEncoder().encode(xml).length > DRAWIO_LIMITS.bytes ? `這張圖超過 ${DRAWIO_LIMITS.bytes / 1024} KB 的上限${OVER}` : ''
+  return new TextEncoder().encode(xml).length > DRAWIO_LIMITS.bytes ? msg`這張圖超過 ${DRAWIO_LIMITS.bytes / 1024} KB 的上限${uiText(OVER)}` : ''
 }
 /** Each page's settings, cells and stacking order, and the order of the pages, by key, as a file holds them. */
 function drawioParts(xml: string): Map<string, string> {
@@ -365,9 +366,9 @@ export class PageEdits {
       const result = await this.call<TaskPageEditResult>('taskPage.edit', { canvasId: this.canvasId, baseRev, blockId, op }, attempt ? crypto.randomUUID() : key)
       if (result?.ok) { this.acked(baseRev, result.rev, result.wrote); return result.rev }
       if (result && 'changed' in result && result.changed) { baseRev = result.rev; continue }
-      throw refusal(result, '主機沒有存下這個變更')
+      throw refusal(result, uiText('主機沒有存下這個變更'))
     }
-    throw new CallError('頁面一直在更新，請稍後再試', true)
+    throw new CallError(uiText('頁面一直在更新，請稍後再試'), true)
   }
 
   // ---- ask -------------------------------------------------------------------
@@ -394,14 +395,14 @@ export class PageEdits {
           if (this.answers.get(blockId) === overlay) this.answers.delete(blockId)
           this.owed.delete(blockId)
           await this.readAtLeast(result.rev)
-          this.failures.set(blockId, { message: '問題已更新，請看過再選。', retry: null })
+          this.failures.set(blockId, { message: uiText('問題已更新，請看過再選。'), retry: null })
           return
         }
-        if (!result?.ok) throw refusal(result, '主機沒有收下這個回答')
+        if (!result?.ok) throw refusal(result, uiText('主機沒有收下這個回答'))
         overlay.rev = result.rev
         this.acked(null, result.rev, result.wrote)
         if (result.posted) { this.owed.delete(blockId); this.failures.delete(blockId) }
-        else { this.owed.add(blockId); this.failures.set(blockId, { message: '回答已記下，對話裡的訊息沒有送出。', retry: again }) }
+        else { this.owed.add(blockId); this.failures.set(blockId, { message: uiText('回答已記下，對話裡的訊息沒有送出。'), retry: again }) }
       } catch (error) {
         const lost = !(error instanceof CallError && error.definitive)
         // A refused answer goes back to what the page says; a lost one stays chosen. Either can be sent again.
@@ -513,7 +514,7 @@ export class PageEdits {
           // Someone changed this field meanwhile: the person's words stay, and they choose which text stays.
           if (result.current === after) { field.base = after; field.rev = result.rev } else field.conflict = { current: result.current ?? null }
           void this.store.reread()
-        } else throw refusal(result, '主機沒有存下這段文字')
+        } else throw refusal(result, uiText('主機沒有存下這段文字'))
       } catch (error) {
         field.failure = { message: failureText(error), retry: () => { field.failure = null; this.saveText(field) } }
       } finally {
@@ -544,11 +545,11 @@ export class PageEdits {
     try {
       for (const field of this.texts.values()) if (field.timer) this.saveText(field)
       await this.flushed()
-      if ([...this.texts.values()].some(field => field.conflict || field.failure || field.text !== field.base)) throw new CallError('有文字還沒存好，先處理標出的那幾段。', true)
+      if ([...this.texts.values()].some(field => field.conflict || field.failure || field.text !== field.base)) throw new CallError(uiText('有文字還沒存好，先處理標出的那幾段。'), true)
       const handed = new Set(this.textUnsent)
       const result = await this.call<TaskPageSendEditsResult>('taskPage.sendEdits', { canvasId: this.canvasId }, crypto.randomUUID())
-      if (!result?.ok) throw refusal(result, '沒有交出去')
-      if (!result.posted) throw new CallError('變更已記下，對話裡的訊息沒有送出。', true)
+      if (!result?.ok) throw refusal(result, uiText('沒有交出去'))
+      if (!result.posted) throw new CallError(uiText('變更已記下，對話裡的訊息沒有送出。'), true)
       for (const path of handed) this.textUnsent.delete(path)
       this.textSentRev = result.rev
       this.textSent = this.textUnsent.size === 0
@@ -571,7 +572,7 @@ export class PageEdits {
   async comment(input: { anchor?: CanvasAnchor; rev?: number; threadId?: string; body: string; requestId: string }): Promise<TaskPageCommentResult> {
     const { rev, ...rest } = input
     const result = await this.call<TaskPageCommentResult>('taskPage.comment', { canvasId: this.canvasId, rev: rev ?? this.detail()?.canvas.rev ?? this.rev(), ...rest }, input.requestId)
-    if (!result?.ok) throw refusal(result, '主機沒有收下這則留言')
+    if (!result?.ok) throw refusal(result, uiText('主機沒有收下這則留言'))
     const list = this.sentMessages.get(result.threadId) ?? []
     const message = { messageId: result.messageId, body: input.body.trim(), at: Date.now(), posted: result.posted }
     this.sentMessages.set(result.threadId, list.some(entry => entry.messageId === result.messageId) ? list.map(entry => entry.messageId === result.messageId ? { ...entry, posted: result.posted } : entry) : [...list, message])
@@ -642,7 +643,7 @@ export class PageEdits {
       if (!diagram.local) return
       const drawing = diagram.local
       if (drawing.length > DRAWING_LIMITS.elements || drawingBytes(drawing) > DRAWING_LIMITS.bytes) {
-        diagram.notice = `這張圖太大了（最多 ${DRAWING_LIMITS.elements} 個圖形、${DRAWING_LIMITS.bytes / 1024} KB），最近的改動沒有存下。`
+        diagram.notice = msg`這張圖太大了（最多 ${DRAWING_LIMITS.elements} 個圖形、${DRAWING_LIMITS.bytes / 1024} KB），最近的改動沒有存下。`
         this.restore(diagram)
         return
       }
@@ -660,17 +661,17 @@ export class PageEdits {
             this.acked(baseRev, result.rev, result.wrote, diagram)
             return
           }
-          if (!(result && 'changed' in result && result.changed)) throw refusal(result, '主機沒有存下這個變更')
+          if (!(result && 'changed' in result && result.changed)) throw refusal(result, uiText('主機沒有存下這個變更'))
           // Someone else wrote meanwhile: read their version and lay this drawing on it.
           await this.readAtLeast(result.rev)
-          if (!this.rebase(blockId, diagram)) throw new CallError('讀不到新版本，變更還在這台裝置上', false)
+          if (!this.rebase(blockId, diagram)) throw new CallError(uiText('讀不到新版本，變更還在這台裝置上'), false)
           if (!diagram.local) return
         }
-        throw new CallError('頁面一直在更新，變更還在這台裝置上', false)
+        throw new CallError(uiText('頁面一直在更新，變更還在這台裝置上'), false)
       } catch (error) {
         if (error instanceof CallError && error.definitive) {
           // Refused: the drawing goes back to what was last saved, so the same content is never sent again.
-          diagram.notice = `主機沒有收下最近的改動（${error.message}），已回到上次存下的樣子。`
+          diagram.notice = msg`主機沒有收下最近的改動（${error.message}），已回到上次存下的樣子。`
           this.restore(diagram)
         } else diagram.failure = { message: failureText(error), retry: () => { this.save(blockId, diagram); diagram.project(); this.changed() } }
       } finally {
@@ -714,7 +715,7 @@ export class PageEdits {
       if (!sameScene(diagram.local ?? diagram.base, shown)) diagram.sceneVersion++
     } else if (JSON.stringify([nodes, edges]) !== JSON.stringify([diagram.nodes, diagram.edges])) {
       // The agent wrote steps and connections without a drawing: the editor draws them anew.
-      if (diagram.local) diagram.notice = 'agent 重畫了這張圖，你剛才的改動沒有套上。'
+      if (diagram.local) diagram.notice = uiText('agent 重畫了這張圖，你剛才的改動沒有套上。')
       diagram.local = null
       diagram.base = null
       diagram.nodes = nodes; diagram.edges = edges
@@ -822,7 +823,7 @@ export class PageEdits {
     if (xml === drawio.held) return
     if (drawio.timer) { clearTimeout(drawio.timer); drawio.timer = null }
     drawio.held = xml
-    drawio.failure = { message: drawioTrouble(xml) || '編輯器傳來的內容讀不懂，最近的改動沒有存下。', retry: null }
+    drawio.failure = { message: drawioTrouble(xml) || uiText('編輯器傳來的內容讀不懂，最近的改動沒有存下。'), retry: null }
     this.keepDrawio(drawio)
     drawio.project()
     this.changed()
@@ -842,7 +843,7 @@ export class PageEdits {
   drawioBroken(blockId: string, port: DrawioPort, error: unknown) {
     const drawio = this.drawios.get(blockId)
     if (!drawio || drawio.holder !== port) return
-    drawio.failure = { message: `編輯器的一次改動沒有處理好（${error instanceof Error ? error.message : String(error)}），可能沒有存下；再改一下會整份重新儲存。`, retry: null }
+    drawio.failure = { message: msg`編輯器的一次改動沒有處理好（${error instanceof Error ? error.message : String(error)}），可能沒有存下；再改一下會整份重新儲存。`, retry: null }
     drawio.project()
     this.changed()
   }
@@ -924,17 +925,17 @@ export class PageEdits {
             this.acked(baseRev, result.rev, result.wrote, drawio)
             return
           }
-          if (!(result && 'changed' in result && result.changed)) throw refusal(result, '主機沒有存下這個變更')
+          if (!(result && 'changed' in result && result.changed)) throw refusal(result, uiText('主機沒有存下這個變更'))
           // The page no longer holds this diagram at that revision: read the newest and save on it.
           await this.readAtLeast(result.rev)
-          if (!this.bringIn(blockId, drawio)) throw new CallError('讀不到新版本，變更還在這台裝置上', false)
+          if (!this.bringIn(blockId, drawio)) throw new CallError(uiText('讀不到新版本，變更還在這台裝置上'), false)
           if (!drawio.local) return
         }
-        throw new CallError('頁面一直在更新，變更還在這台裝置上', false)
+        throw new CallError(uiText('頁面一直在更新，變更還在這台裝置上'), false)
       } catch (error) {
         const retry = () => { this.saveDrawio(blockId, drawio); drawio.project(); this.changed() }
         drawio.failure = error instanceof CallError && error.definitive
-          ? { message: `主機沒有收下最近的改動（${error.message}），改動還在這台裝置上。`, retry }
+          ? { message: msg`主機沒有收下最近的改動（${error.message}），改動還在這台裝置上。`, retry }
           : { message: failureText(error), retry }
       } finally {
         drawio.saving = false
@@ -990,8 +991,8 @@ export class PageEdits {
       const retry = drawio.failure?.retry, reason = error instanceof Error ? error.message : String(error)
       drawio.keepFailure = {
         message: drawio.keep === null
-          ? `這台裝置沒有刪掉已不需要的改動（${reason}），重新整理前請再試一次，否則下次開啟時它會回來。`
-          : `這台裝置沒有存下還沒儲存的改動（${reason}），重新整理前請再試一次。`,
+          ? msg`這台裝置沒有刪掉已不需要的改動（${reason}），重新整理前請再試一次，否則下次開啟時它會回來。`
+          : msg`這台裝置沒有存下還沒儲存的改動（${reason}），重新整理前請再試一次。`,
         retry: () => { void this.persist(drawio); retry?.() }
       }
     } finally {
@@ -1015,7 +1016,7 @@ export class PageEdits {
         drawio.project(); this.changed()
         drawio.adopted = this.adopt(drawio)
       }
-      drawio.takeFailure = { message: `這台裝置上有之前關掉的畫面沒存的改動，這次沒能接手（${error instanceof Error ? error.message : String(error)}），它們還留在裝置上，編輯器先顯示上次存下的圖；請再試一次。`, retry }
+      drawio.takeFailure = { message: msg`這台裝置上有之前關掉的畫面沒存的改動，這次沒能接手（${error instanceof Error ? error.message : String(error)}），它們還留在裝置上，編輯器先顯示上次存下的圖；請再試一次。`, retry }
     }
     drawio.project()
     this.changed()
@@ -1044,7 +1045,7 @@ export class PageEdits {
           next = file === null ? xml : from === now ? file : mergeDrawio(from ?? drawio.base, file, now)
         } catch (error) {
           // Not laid on: it stays taken and in storage; 再試一次 lays it on again.
-          drawio.failure = { message: `之前關掉的畫面留下的改動沒能併入（${error instanceof Error ? error.message : String(error)}），它還留在這台裝置上。`, retry: () => { drawio.failure = null; this.absorb(drawio); drawio.project(); this.changed() } }
+          drawio.failure = { message: msg`之前關掉的畫面留下的改動沒能併入（${error instanceof Error ? error.message : String(error)}），它還留在這台裝置上。`, retry: () => { drawio.failure = null; this.absorb(drawio); drawio.project(); this.changed() } }
           drawio.project(); this.changed()
           break
         }
@@ -1115,8 +1116,8 @@ export class PageEdits {
       if (diagram.failure || diagram.local) return
       const handed = new Set(diagram.changed)
       const result = await this.call<TaskPageSendEditsResult>('taskPage.sendEdits', { canvasId: this.canvasId, blockId }, crypto.randomUUID())
-      if (!result?.ok) throw refusal(result, '沒有交出去')
-      if (!result.posted) throw new CallError('變更已記下，對話裡的訊息沒有送出。', true)
+      if (!result?.ok) throw refusal(result, uiText('沒有交出去'))
+      if (!result.posted) throw new CallError(uiText('變更已記下，對話裡的訊息沒有送出。'), true)
       // What was made while it went is still to hand over.
       for (const id of handed) diagram.changed.delete(id)
       diagram.sentRev = result.rev

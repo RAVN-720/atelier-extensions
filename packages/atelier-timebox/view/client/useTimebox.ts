@@ -1,3 +1,4 @@
+import { t as uiText } from '../../messages'
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from 'react'
 import type { CalendarSources, DayPlan, DayView, PlanningDraft, ReplanProposal, ScheduleRuleEffect, ScheduleRules, TimeboxNow, TimeboxProcedureName, TimeboxProcedures } from '../../src/shared/contracts/timebox'
 import { CommandAttempts } from './command-attempts'
@@ -330,12 +331,12 @@ export function useCalendarSources(client: WorkspaceTransport | null): CalendarS
   }, [flush, update])
 
   const startAuth = useCallback(async () => {
-    if (!client) return { ok: false as const, error: '還沒連上主機' }
+    if (!client) return { ok: false as const, error: uiText('還沒連上主機') }
     try { return { ok: true as const, url: (await callTimebox(client, 'timebox.googleAuthStart', undefined)).url } }
     catch (failure) { return { ok: false as const, error: message(failure) } }
   }, [client])
   const finishAuth = useCallback(async (address: string) => {
-    if (!client) return { ok: false as const, error: '還沒連上主機' }
+    if (!client) return { ok: false as const, error: uiText('還沒連上主機') }
     try { confirm(await callTimebox(client, 'timebox.googleAuthFinish', { address })); return { ok: true as const } }
     catch (failure) { return { ok: false as const, error: message(failure) } }
   }, [client, confirm])
@@ -361,7 +362,7 @@ export interface ScheduleRulesRead {
 export function useScheduleRules(client: WorkspaceTransport | null): ScheduleRulesRead {
   const { value, error } = useQuery<ScheduleRules>(client, RULES_KEY, (c, signal) => callTimebox(c, 'timebox.scheduleRules', undefined, undefined, signal), DAY_POLL_MS)
   const write = useCallback(async (send: (c: WorkspaceTransport) => Promise<ScheduleRules>): Promise<RuleWrite> => {
-    if (!client) return { ok: false, error: '還沒連上主機' }
+    if (!client) return { ok: false, error: uiText('還沒連上主機') }
     try {
       const next = await send(client)
       const registry = registries.get(client)

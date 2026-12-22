@@ -1,3 +1,4 @@
+import { msg, t as uiText } from '../../../../messages'
 /**
  * Screen comments (畫面意見): the user's notes drawn on a test report's screenshots,
  * kept as a per-device draft and sent with the stage decision. Pure model only;
@@ -105,7 +106,7 @@ export function readComments(value: unknown): ScreenComment[] {
   })
 }
 
-export const SIDE_LABEL: Record<Exclude<NoteSide, 'screen'>, string> = { before: '修改前', after: '修改後' }
+export const SIDE_LABEL: Record<Exclude<NoteSide, 'screen'>, string> = { get before() { return uiText('修改前') }, get after() { return uiText('修改後') } }
 
 
 /** One attached picture: a case's screenshot with its pins burned in. */
@@ -125,7 +126,7 @@ export interface NoteGroup {
  */
 export function noteGroups(comments: ScreenComment[], cases: Array<{ id: string; title: string; hasBefore: boolean; hasAfter: boolean }>): NoteGroup[] {
   const gone = [...new Set(comments.map(comment => comment.caseId))].filter(id => !cases.some(item => item.id === id))
-    .map(id => ({ id, title: `已不在報告中的案例 ${id}`, hasBefore: false, hasAfter: false }))
+    .map(id => ({ id, title: msg`已不在報告中的案例 ${id}`, hasBefore: false, hasAfter: false }))
   return [...cases, ...gone].flatMap(item => {
     const numbered = caseComments(comments, item.id)
     if (!numbered.length) return []
@@ -153,13 +154,13 @@ export function feedbackBlock(groups: NoteGroup[], figures: Array<number | null>
   const all = groups.flatMap(group => group.comments)
   if (!all.length) return ''
   const screens = new Set(groups.map(group => group.caseId)).size
-  const lines = [`畫面意見（${all.length} 則，${screens} 個畫面）`]
+  const lines = [msg`畫面意見（${all.length} 則，${screens} 個畫面）`]
   groups.forEach((group, index) => {
     const figure = figures[index]
-    lines.push(`【${group.title} · ${SIDE_LABEL[group.side]}】${figure ? `附圖 ${figure}` : ''}`.trimEnd())
+    lines.push(`【${group.title} · ${SIDE_LABEL[group.side]}】${figure ? msg`附圖 ${figure}` : ''}`.trimEnd())
     for (const comment of group.comments) {
       const text = comment.text.trim().replace(/\s*\n\s*/g, ' ')
-      const where = comment.side === 'screen' ? '整個畫面：' : ''
+      const where = comment.side === 'screen' ? uiText('整個畫面：') : ''
       lines.push(`${comment.number}. ${where}${text}`)
     }
   })

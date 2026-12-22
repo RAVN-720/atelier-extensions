@@ -1,6 +1,6 @@
 {
   "name": "atelier-quota-policy",
-  "version": "1.0.6",
+  "version": "1.0.7",
   "private": true,
   "description": "Optional automatic quota sprint, pacing, reminders and controls",
   "engines": {

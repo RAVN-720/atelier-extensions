@@ -1,3 +1,4 @@
+import { msg, t as uiText, useLocale as useUiLocale } from '../../../../../../messages'
 import { Pressable } from '../../../../../../../../view-ui/Controls'
 import { List, ListItem } from '../../../../../../../../view-ui/Layout'
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
@@ -20,7 +21,7 @@ import { BlockPath, Field } from './fields'
 import { BlockNote, CommentList, FeedbackLayer, TextHandoverFailure } from './feedback-ui'
 import './blocks.css'
 
-export const LAYOUT_LABEL: Record<BlocksDoc['layout'], string> = { longform: '長文', dashboard: '儀表', slides: '簡報', columns: '並排' }
+export const LAYOUT_LABEL: Record<BlocksDoc['layout'], string> = { get longform() { return uiText('長文') }, get dashboard() { return uiText('儀表') }, get slides() { return uiText('簡報') }, get columns() { return uiText('並排') } }
 
 /** One block by its type; an extension's block (or a type this view does not know) shows its data in the generic output view. */
 export function BlockView({ block }: { block: Block }) {
@@ -78,6 +79,7 @@ const sectionId = (canvasId: string, index: number) => `bk-${canvasId}-s${index}
 
 /** Long form: one column; a table of contents beside it once the page is wide enough. */
 function Longform({ sections }: { sections: BlocksSection[] }) {
+  useUiLocale()
   const { canvasId, size } = useBlocksEnv()
   const [current, setCurrent] = useState<number | null>(null)
   const toc = sections.map((section, index) => ({ index, title: section.title })).filter(entry => entry.title)
@@ -108,7 +110,7 @@ function Longform({ sections }: { sections: BlocksSection[] }) {
     return () => { window.removeEventListener('scroll', onScroll); if (frame) cancelAnimationFrame(frame) }
   }, [withToc, canvasId, toc.map(entry => entry.index).join(',')])
   return <div className="bk-longform">
-    {withToc && <nav className="bk-toc" aria-label="目錄"><List ordered>{toc.map(entry => <ListItem key={entry.index}>
+    {withToc && <nav className="bk-toc" aria-label={uiText("目錄")}><List ordered>{toc.map(entry => <ListItem key={entry.index}>
       <Pressable type="button" aria-current={current === entry.index ? 'location' : undefined}
         onClick={() => { setCurrent(entry.index); document.getElementById(sectionId(canvasId, entry.index))?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }}>{entry.title}</Pressable>
     </ListItem>)}</List></nav>}
@@ -130,6 +132,7 @@ function Dashboard({ sections }: { sections: BlocksSection[] }) {
 const SLIDE_W = 960, SLIDE_H = 540
 /** One section per 16:9 slide, scaled to the room it has; ←/→ while the slide area has focus. */
 export function Slides({ sections, index, onIndex, full = false }: { sections: BlocksSection[]; index: number; onIndex: (index: number) => void; full?: boolean }) {
+  useUiLocale()
   const area = useRef<HTMLDivElement>(null), width = useWidth(area)
   const [height, setHeight] = useState(0)
   useEffect(() => {
@@ -152,8 +155,8 @@ export function Slides({ sections, index, onIndex, full = false }: { sections: B
   if (!section) return null
   return <div className="bk-slides" data-full={full || undefined}>
     <div className="bk-slide-row">
-      <Pressable type="button" className="bk-slide-nav" aria-label="上一張" disabled={at === 0} onClick={() => go(at - 1)}><ChevronLeft size={20} aria-hidden="true"/></Pressable>
-      <div ref={area} className="bk-slide-area" tabIndex={0} role="region" aria-roledescription="投影片" aria-label={`${section.title ?? '投影片'}（${at + 1} / ${count}）`} onKeyDown={key}>
+      <Pressable type="button" className="bk-slide-nav" aria-label={uiText("上一張")} disabled={at === 0} onClick={() => go(at - 1)}><ChevronLeft size={20} aria-hidden="true"/></Pressable>
+      <div ref={area} className="bk-slide-area" tabIndex={0} role="region" aria-roledescription={uiText("投影片")} aria-label={`${section.title ?? uiText('投影片')}（${at + 1} / ${count}）`} onKeyDown={key}>
         <div className="bk-slide-box" style={{ width: SLIDE_W * scale, height: SLIDE_H * scale }}>
           <section key={at} className="bk-slide" style={{ width: SLIDE_W, height: SLIDE_H, transform: `scale(${scale})` }}>
             <SectionTitle section={section} index={at} className="bk-slide-title"/>
@@ -161,11 +164,11 @@ export function Slides({ sections, index, onIndex, full = false }: { sections: B
           </section>
         </div>
       </div>
-      <Pressable type="button" className="bk-slide-nav" aria-label="下一張" disabled={at >= count - 1} onClick={() => go(at + 1)}><ChevronRight size={20} aria-hidden="true"/></Pressable>
+      <Pressable type="button" className="bk-slide-nav" aria-label={uiText("下一張")} disabled={at >= count - 1} onClick={() => go(at + 1)}><ChevronRight size={20} aria-hidden="true"/></Pressable>
     </div>
-    <nav className="bk-slide-thumbs" aria-label="投影片">
+    <nav className="bk-slide-thumbs" aria-label={uiText("投影片")}>
       <span className="bk-slide-count">{at + 1} / {count}</span>
-      {sections.map((entry, number) => <Pressable key={entry.id ?? number} type="button" aria-label={`第 ${number + 1} 張${entry.title ? `：${entry.title}` : ''}`} aria-current={number === at || undefined} onClick={() => go(number)}>
+      {sections.map((entry, number) => <Pressable key={entry.id ?? number} type="button" aria-label={msg`第 ${number + 1} 張${entry.title ? `：${entry.title}` : ''}`} aria-current={number === at || undefined} onClick={() => go(number)}>
         <span>{entry.title ?? number + 1}</span>
       </Pressable>)}
     </nav>

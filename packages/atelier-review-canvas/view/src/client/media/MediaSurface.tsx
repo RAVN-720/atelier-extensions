@@ -1,3 +1,4 @@
+import { msg, t as uiText, useLocale as useUiLocale } from '../../../../messages'
 import { Pressable } from '../../../../../../view-ui/Controls'
 import { Dialog } from '../../../../../../view-ui/Overlay'
 import { PageHeader } from '../../../../../../view-ui/Layout'
@@ -77,7 +78,7 @@ export function MediaSurface({ children, rootRef, closeRef, label, className, cl
 }
 
 /** Common heading and page controls, with each adapter supplying only its nouns and content. */
-export function MediaHeader({ closeRef, onClose, closeLabel, title, subtitle, index, count, onGo, previousLabel = '上一頁（←）', nextLabel = '下一頁（→）', children }: {
+export function MediaHeader({ closeRef, onClose, closeLabel, title, subtitle, index, count, onGo, previousLabel = uiText('上一頁（←）'), nextLabel = uiText('下一頁（→）'), children }: {
   closeRef: RefObject<HTMLButtonElement | null>
   onClose: () => void
   closeLabel: string
@@ -90,11 +91,12 @@ export function MediaHeader({ closeRef, onClose, closeLabel, title, subtitle, in
   nextLabel?: string
   children?: ReactNode
 }) {
+  useUiLocale()
   return <PageHeader className="test-report-viewer-head">
     <Pressable ref={closeRef} type="button" className="test-report-viewer-btn" aria-label={closeLabel} title={closeLabel} onClick={onClose}><X size={18}/></Pressable>
     <span className="test-report-viewer-divider" aria-hidden="true"/>
     <div className="test-report-viewer-heading">{subtitle && <small>{subtitle}</small>}<h2>{title}</h2></div>
-    {count > 1 && <><span className="test-report-viewer-count" aria-label={`第 ${index + 1} 個，共 ${count} 個`}>{index + 1} / {count}</span>
+    {count > 1 && <><span className="test-report-viewer-count" aria-label={msg`第 ${index + 1} 個，共 ${count} 個`}>{index + 1} / {count}</span>
       <Pressable type="button" className="test-report-viewer-btn" aria-label={previousLabel} title={previousLabel} disabled={index <= 0} onClick={() => onGo(-1)}><ChevronLeft size={18}/></Pressable>
       <Pressable type="button" className="test-report-viewer-btn" aria-label={nextLabel} title={nextLabel} disabled={index >= count - 1} onClick={() => onGo(1)}><ChevronRight size={18}/></Pressable></>}
     {children}

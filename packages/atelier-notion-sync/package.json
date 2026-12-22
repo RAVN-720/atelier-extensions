@@ -1,6 +1,6 @@
 {
   "name": "atelier-notion-sync",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "displayName": "Notion 同步",
   "category": "integration",
   "description": "你的 Notion 頁面有人留言時，開任務或接到正在處理該頁的任務。",

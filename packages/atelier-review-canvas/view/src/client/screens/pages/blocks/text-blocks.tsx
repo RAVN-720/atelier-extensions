@@ -1,3 +1,4 @@
+import { t as uiText } from '../../../../../../messages'
 import { List, ListItem, PageHeader } from '../../../../../../../../view-ui/Layout'
 import { Check, ExternalLink, FileText, Info, TriangleAlert } from 'lucide-react'
 import { MobileMarkdown } from '../../MobileConversation'
@@ -14,7 +15,7 @@ export function TextBlock({ block }: { block: BlockOf<'text'> }) {
   return <Field at="markdown" mode="markdown" value={block.markdown}/>
 }
 
-const CALLOUT = { conclusion: { title: '結論', Icon: Check }, warning: { title: '注意', Icon: TriangleAlert }, info: { title: '資訊', Icon: Info } } as const
+const CALLOUT = { conclusion: { get title() { return uiText('結論') }, Icon: Check }, warning: { get title() { return uiText('注意') }, Icon: TriangleAlert }, info: { get title() { return uiText('資訊') }, Icon: Info } } as const
 export function CalloutBlock({ block }: { block: BlockOf<'callout'> }) {
   const tone = CALLOUT[block.tone] ? block.tone : 'info', { title, Icon } = CALLOUT[tone]
   return <aside className="bk-callout" data-tone={tone} aria-label={block.title ?? title}>

@@ -1,0 +1,35 @@
+import { messages } from '../../view-ui/i18n'
+export { getLocale, useLocale } from '../../view-ui/i18n'
+
+export const { t, msg } = messages({
+  "主機可能已收到變更。請重試確認結果。": "The host may have already received the changes. Please try again to confirm the result.",
+  "使用率降到 {0}%": "Reduction in usage rate to {0}%",
+  "在等可用帳號": "Accounts available for reservation",
+  "對話失敗，需要查看": "Conversation failed. Please view.",
+  "尚未量測": "Not yet measured",
+  "已儲存": "Saved",
+  "已刪除": "Deleted",
+  "已取消": "Canceled",
+  "已通知：今日次數已滿": "Notified: Limit reached today",
+  "已通知：在等可用帳號": "Notified: An available account is being processed.",
+  "已通知：清理沒有釋出空間": "Notified: Cleanup with no available space",
+  "最新磁碟清理資料讀取失敗，顯示的是上次結果：": "Failed to read the latest disk cleanup data. The displayed result is from the previous attempt:",
+  "最近紀錄": "Recent Records",
+  "正在儲存…": "Saving...",
+  "沒有釋出空間": "No space to be released",
+  "目前使用率 {0}%，剩 {1} GB · {2} 量測": "Current usage: {0}%, remaining: {1} GB · {2} measurements",
+  "確認上次變更": "Confirm last change",
+  "磁碟清理": "Disk Cleaning",
+  "磁碟清理設定": "Disk Cleaning Settings",
+  "自動清理": "Automatic cleanup",
+  "請先在主機啟用磁碟清理擴充。": "Please enable disk cleanup expansion on the host first.",
+  "讀不到磁碟清理設定：": "Unable to read disk cleanup settings:",
+  "進行中": "In progress",
+  "還沒有觸發過": "Not triggered yet",
+  "釋出 {0} GB": "Released {0} GB",
+  "重試讀取": "Retry to read",
+  "開啟": "Open",
+  "開清理任務 · {0}%": "Open Cleanup Task · {0}%",
+  "關閉": "Close",
+  "（模擬）": "(Simulate)"
+})

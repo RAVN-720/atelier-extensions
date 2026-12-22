@@ -1,3 +1,4 @@
+import { t as uiText } from '../messages'
 import type { OwnerMetric } from '@atelier-shared/contracts/owners'
 
 const WIDTH = 120, HEIGHT = 32, PAD = 3
@@ -26,5 +27,5 @@ export function MetricSparkline({ metric }: { metric: OwnerMetric }) {
 /** Today's reading: the last sample, or why it is missing. */
 export function metricToday(metric: OwnerMetric): { value: number | null; error?: string } {
   const last = metric.samples.at(-1)
-  return last ? { value: last.value, error: last.value === null ? last.error ?? '量測失敗' : undefined } : { value: null }
+  return last ? { value: last.value, error: last.value === null ? last.error ?? uiText('量測失敗') : undefined } : { value: null }
 }

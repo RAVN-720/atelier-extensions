@@ -1,3 +1,4 @@
+import { t as uiText, useLocale as useUiLocale } from '../messages'
 import { Pressable } from '../../../view-ui/Controls'
 import { LoadingSkeleton } from '../../../view-ui/LoadingSkeleton'
 import { createRoot } from 'react-dom/client'
@@ -16,6 +17,7 @@ type Host = {
 }
 
 export function App({ host }: { host: Host }) {
+  useUiLocale()
   const [monthly, setMonthly] = useState(false)
   const [activeView, setActive] = useState(false)
   const [data, setData] = useState<Snapshot>()
@@ -36,7 +38,7 @@ export function App({ host }: { host: Host }) {
         setError('')
       } catch (e) {
         if (disposed) return
-        const message = e instanceof Error && e.message.startsWith('團隊時間軸') ? e.message : '無法更新 Asana 資料。'
+        const message = e instanceof Error && e.message.startsWith('團隊時間軸') ? e.message : uiText('無法更新 Asana 資料。')
         if (++failures >= 2 || !confirmed) setError(message)
       } finally {
         busy = false
@@ -59,8 +61,8 @@ export function App({ host }: { host: Host }) {
   return <>
     {monthly && <Monthly host={host} active={activeView} back={() => setMonthly(false)}/>}
     <div style={{display:monthly ? "none" : "contents"}}>
-    {error && <div className="team-warning" role="status">{error}{data && ' 顯示上次讀取的資料。'} <Pressable onClick={() => retry(n => n + 1)}>重試</Pressable></div>}
-    {data ? <Timeline showMetrics={() => setMonthly(true)} {...data} open={url => host.emit('openAsana', url)}/> : !error && <LoadingSkeleton className="team-first" label="讀取團隊時間軸"/>}
+    {error && <div className="team-warning" role="status">{error}{data && uiText(' 顯示上次讀取的資料。')} <Pressable onClick={() => retry(n => n + 1)}>{uiText("重試")}</Pressable></div>}
+    {data ? <Timeline showMetrics={() => setMonthly(true)} {...data} open={url => host.emit('openAsana', url)}/> : !error && <LoadingSkeleton className="team-first" label={uiText("讀取團隊時間軸")}/>}
     </div>
   </>
 }

@@ -1,3 +1,4 @@
+import { msg, t as uiText, useLocale as useUiLocale } from '../../../../../messages'
 import { Pressable } from '../../../../../../../view-ui/Controls'
 import { PageHeader } from '../../../../../../../view-ui/Layout'
 import { Drawer, Menu } from '../../../../../../../view-ui/Overlay'
@@ -51,6 +52,7 @@ function useHeldDoc(detail: CanvasDetail | null, busy: boolean): CanvasDetail | 
 }
 
 function Viewer({ store, view, closing, parked }: { store: CanvasStore; view: CanvasView; closing: boolean; parked: boolean }) {
+  useUiLocale()
   const phone = usePhone()
   const listed = useCanvasState(store, useCallback((state: CanvasState) => state.list?.canvases ?? NO_CANVASES, []))
   // Task pages of other kinds (doc, html, ext) are not canvases: the viewer turns only between canvases.
@@ -108,7 +110,7 @@ function Viewer({ store, view, closing, parked }: { store: CanvasStore; view: Ca
     setSectionId(null); setShow(view.sectionId ? { id: view.sectionId } : null)
   }, [view, detail, place.canvasId, voice])
   const gone = !!detail && pageThreads(detail.doc, detail.threads, GONE_PAGE).some(thread => isCurrent(thread, detail.canvas.rev))
-  const pages = detail ? gone ? [...detail.doc.pages, { id: GONE_PAGE, title: '已經拿掉的頁', blocks: [] }] : detail.doc.pages : NO_PAGES
+  const pages = detail ? gone ? [...detail.doc.pages, { id: GONE_PAGE, title: uiText('已經拿掉的頁'), blocks: [] }] : detail.doc.pages : NO_PAGES
   // A page that left keeps the reader near where it was.
   const lastIndex = useRef(0)
   const found = place.pageId === null || !detail ? -1 : pages.findIndex(page => page.id === place.pageId || page.id === pageWith(detail.doc, place.pageId!)?.id)
@@ -267,10 +269,10 @@ function Viewer({ store, view, closing, parked }: { store: CanvasStore; view: Ca
   const decides = decision && store.carried(decision.visitId).length ? decision : null
   const openTotal = decides ? store.openCount(decides.visitId) : detail ? openItems(detail.threads) : 0
   const hasPendingReply = (decides ? store.carried(decides.visitId).map(canvas => store.get().details[canvas.id]) : [detail]).some(entry => entry?.threads.some(thread => thread.items.some(item => item.state === 'open' && item.pendingReply)))
-  const openLabel = hasPendingReply ? '意見' : '要改'
+  const openLabel = hasPendingReply ? uiText('意見') : uiText('要改')
   const origin = view.from?.getBoundingClientRect()
   const style = origin && origin.width ? { '--test-report-origin': `${origin.left + origin.width / 2}px ${origin.top + origin.height / 2}px` } as CSSProperties : undefined
-  const title = round ? '上一輪的意見' : page?.title ?? summary?.title ?? ''
+  const title = round ? uiText('上一輪的意見') : page?.title ?? summary?.title ?? ''
   // A page whose only words are its title says them once, where it is read.
   const titleInBody = !round && !!page && page.id !== GONE_PAGE && !isList(page) && ((page.blocks.length > 0 && page.blocks.some(block => block.nature === 'source')) || (!pageLines(page).length && !pageImage(page)))
   const updated = !!detail && !round && !!page && updatedPages(detail).includes(page.id)
@@ -278,44 +280,44 @@ function Viewer({ store, view, closing, parked }: { store: CanvasStore; view: Ca
   const threadList = detail && page ? <CanvasThreads key={page.id} store={store} detail={detail} ops={ops} pageId={page.id} activeId={activeId} onPick={setActiveId} openId={openId}
     onOpen={id => { if (id) openThreadOf(id); else { closeThread(); rootRef.current?.focus({ preventScroll: true }) } }} onWrite={() => { setListOpen(false); setSectionId(null); write() }}/> : null
   const stats = roundStats(items)
-  const stat = <div className="cv-stat">{(round ? [['ok', stats.ok, '可以'], ['item', stats.again, '還要改'], ['', stats.left, '待看'], ['item', stats.notDone, '沒做到']] as const : [['item', openTotal, openLabel]] as const)
+  const stat = <div className="cv-stat">{(round ? [['ok', stats.ok, uiText('可以')], ['item', stats.again, uiText('還要改')], ['', stats.left, uiText('待看')], ['item', stats.notDone, uiText('沒做到')]] as const : [['item', openTotal, openLabel]] as const)
     .map(([kind, count, label]) => count > 0 && <span key={label} data-k={kind || undefined}><b>{count}</b>{label}</span>)}</div>
   const choices = decides ? <div className="cv-opts">{decides.choices.map(choice => <Pressable type="button" key={choice.key} className="cv-opt" data-tone={choice.primary ? 'primary' : undefined}
-    disabled={decides.busy || decides.locked || choice.refused} onClick={() => decides.choose(choice.key)}>{choice.label}{choice.returns && openTotal > 0 ? `，帶 ${openTotal} 項` : ''}</Pressable>)}</div> : null
+    disabled={decides.busy || decides.locked || choice.refused} onClick={() => decides.choose(choice.key)}>{choice.label}{choice.returns && openTotal > 0 ? msg`，帶 ${openTotal} 項` : ''}</Pressable>)}</div> : null
   const problem = notice || (decides && !sheetOpen ? decides.error : '')
   const tabs = canvases.length > 1
 
   return <MediaSurface rootRef={rootRef} closeRef={closeRef} className="test-report-viewer cv" closing={closing} hidden={parked} phone={phone} style={style} portal={false}
     returnFocus={() => returnFocus.current?.isConnected ? returnFocus.current : document.querySelector<HTMLElement>(`[data-canvas-card="${CSS.escape(live.current.canvasId)}"]`)}
-    label={`${summary?.title ?? '畫布'}：${title}`}>
+    label={`${summary?.title ?? uiText('畫布')}：${title}`}>
     <PageHeader className="test-report-viewer-head">
-      <Pressable ref={closeRef} type="button" className="test-report-viewer-btn" aria-label="返回任務（Esc）" title="返回任務（Esc）" onClick={close}><X size={18}/></Pressable>
+      <Pressable ref={closeRef} type="button" className="test-report-viewer-btn" aria-label={uiText("返回任務（Esc）")} title={uiText("返回任務（Esc）")} onClick={close}><X size={18}/></Pressable>
       {phone ? <>
         <Pressable type="button" className="cv-switch" aria-haspopup="menu" aria-expanded={menuOpen} disabled={!tabs && !items.length} onClick={() => setMenuOpen(value => !value)}>
-          <span><b>{round ? '上一輪的意見' : summary?.title}</b>{detail && <small>第 {roundOf(detail, detail.canvas.rev)} 輪</small>}</span>{(tabs || items.length > 0) && <ChevronsUpDown size={16} aria-hidden="true"/>}
+          <span><b>{round ? uiText('上一輪的意見') : summary?.title}</b>{detail && <small>{uiText("第")} {roundOf(detail, detail.canvas.rev)} {uiText("輪")}</small>}</span>{(tabs || items.length > 0) && <ChevronsUpDown size={16} aria-hidden="true"/>}
         </Pressable>
-        {total > 0 && <span className="test-report-viewer-count" aria-label={`第 ${at + 1} 個，共 ${total} 個`}>{at + 1} / {total}</span>}
+        {total > 0 && <span className="test-report-viewer-count" aria-label={msg`第 ${at + 1} 個，共 ${total} 個`}>{at + 1} / {total}</span>}
       </> : <>
         <span className="test-report-viewer-divider" aria-hidden="true"/>
         {tabs ? <CanvasTabs currentId={place.canvasId}>{canvases.map(canvas => <CanvasTab key={canvas.id} canvas={canvas} count={store.get().details[canvas.id]?.canvas.counts.open ?? canvas.counts.open} current={canvas.id === place.canvasId} onPick={() => openCanvas(canvas.id)}/>)}</CanvasTabs>
           : summary && <span className="cv-tab-single"><CanvasIcon/>{summary.title}</span>}
         <div className="test-report-viewer-heading cv-title"><h2>{!titleInBody && <span lang={textLang(title)}>{title}</span>}
-          {round && detail && <em className="cv-rev">第 {roundOf(detail, detail.canvas.rev)} 輪</em>}
+          {round && detail && <em className="cv-rev">{uiText("第")} {roundOf(detail, detail.canvas.rev)} {uiText("輪")}</em>}
           {!round && page?.result && <span className="test-report-chip" data-result={page.result}>{page.result !== 'not_run' && <span className="test-report-mark" data-result={page.result}><ResultIcon result={page.result}/></span>}{RESULT_LABEL[page.result]}</span>}
-          {updated && <em className="cv-new">有更新</em>}</h2></div>
-        {total > 0 && <span className="test-report-viewer-count" aria-label={`第 ${at + 1} 個，共 ${total} 個`}>{at + 1} / {total}</span>}
-        <Pressable type="button" className="test-report-viewer-btn" aria-label={round ? '上一項（←）' : '上一頁（←）'} title={round ? '上一項（←）' : '上一頁（←）'} disabled={at <= 0} onClick={() => go(-1)}><ChevronLeft size={18}/></Pressable>
-        <Pressable type="button" className="test-report-viewer-btn" aria-label={round ? '下一項（→）' : '下一頁（→）'} title={round ? '下一項（→）' : '下一頁（→）'} disabled={at >= total - 1} onClick={() => go(1)}><ChevronRight size={18}/></Pressable>
+          {updated && <em className="cv-new">{uiText("有更新")}</em>}</h2></div>
+        {total > 0 && <span className="test-report-viewer-count" aria-label={msg`第 ${at + 1} 個，共 ${total} 個`}>{at + 1} / {total}</span>}
+        <Pressable type="button" className="test-report-viewer-btn" aria-label={round ? uiText('上一項（←）') : uiText('上一頁（←）')} title={round ? uiText('上一項（←）') : uiText('上一頁（←）')} disabled={at <= 0} onClick={() => go(-1)}><ChevronLeft size={18}/></Pressable>
+        <Pressable type="button" className="test-report-viewer-btn" aria-label={round ? uiText('下一項（→）') : uiText('下一頁（→）')} title={round ? uiText('下一項（→）') : uiText('下一頁（→）')} disabled={at >= total - 1} onClick={() => go(1)}><ChevronRight size={18}/></Pressable>
       </>}
-      {detail?.decisions && <Pressable type="button" className="cv-act" aria-pressed={decisionsOpen} onClick={() => { setDecisionsOpen(value => !value); if (phone) setListOpen(true) }}>決定紀錄</Pressable>}
+      {detail?.decisions && <Pressable type="button" className="cv-act" aria-pressed={decisionsOpen} onClick={() => { setDecisionsOpen(value => !value); if (phone) setListOpen(true) }}>{uiText("決定紀錄")}</Pressable>}
     </PageHeader>
     {menuOpen && <PhoneMenu>
-      {items.length > 0 && <Pressable type="button" role="menuitem" onClick={() => { setMenuOpen(false); if (voice) return; leave(); setPlace({ ...place, mode: round ? 'pages' : 'round', itemId: null }) }}>{round ? `全部 ${pages.length} 頁` : `上一輪的意見 ${items.length}`}</Pressable>}
+      {items.length > 0 && <Pressable type="button" role="menuitem" onClick={() => { setMenuOpen(false); if (voice) return; leave(); setPlace({ ...place, mode: round ? 'pages' : 'round', itemId: null }) }}>{round ? msg`全部 ${pages.length} 頁` : msg`上一輪的意見 ${items.length}`}</Pressable>}
       {tabs && canvases.map(canvas => <Pressable type="button" role="menuitem" key={canvas.id} aria-current={canvas.id === place.canvasId || undefined} onClick={() => openCanvas(canvas.id)}><CanvasIcon/>{canvas.title}<CountBadge count={canvas.counts.open}/></Pressable>)}
     </PhoneMenu>}
     {!detail ? <main className="cv-first" aria-busy={!error || undefined}>{error
-      ? <p className="cv-failed" role="alert">{error}<Pressable type="button" className="cv-act" onClick={() => void store.refresh()}>重試</Pressable></p>
-      : <LoadingSkeleton label={summary?.title ?? '畫布'}/>}</main>
+      ? <p className="cv-failed" role="alert">{error}<Pressable type="button" className="cv-act" onClick={() => void store.refresh()}>{uiText("重試")}</Pressable></p>
+      : <LoadingSkeleton label={summary?.title ?? uiText('畫布')}/>}</main>
       : round ? phone
         ? <main className="cv-pmain" data-round="true"><CanvasRoundItem store={store} detail={detail} entry={entry} ops={ops} phone onAnswered={answered} onOpenPage={goPage} inactive={closing || sheetOpen}/></main>
         : <main className="test-report-viewer-main cv-r2">
@@ -332,12 +334,12 @@ function Viewer({ store, view, closing, parked }: { store: CanvasStore; view: Ca
               onPick={goPage} onRound={() => { if (voice) return; leave(); setPlace({ ...place, mode: 'round', itemId: null }) }}/>
             <section className="cv-center">
               {page && <CanvasStage key={page.id} sectionId={section} show={show} onComment={commentOn} page={page} client={store.client} detail={detail} threads={threads} draft={stageDraft} activeId={activeId} onShape={draw} onPick={pick} onDrawing={setDrawing}/>}
-              <div className="cv-under"><span>第 {roundOf(detail, detail.canvas.rev)} 輪{detail.doc.completedAt ? ` · ${formatDecisionTime(detail.doc.completedAt)}` : ''}</span>
+              <div className="cv-under"><span>{uiText("第")} {roundOf(detail, detail.canvas.rev)} {uiText("輪")}{detail.doc.completedAt ? ` · ${formatDecisionTime(detail.doc.completedAt)}` : ''}</span>
               </div>
             </section>
-            <Drawer as="aside" className="cv-side" aria-label="這一頁的意見">
-              {(decisionsOpen || !openThread) && <div className="test-report-column-head"><h3>{decisionsOpen ? '決定紀錄' : '對話串'}</h3>{!decisionsOpen && shownThreads.length > 0 && <small>這一頁 {shownThreads.length} 則</small>}
-                {decisionsOpen && <Pressable type="button" className="cv-act" onClick={() => setDecisionsOpen(false)}>回到留言</Pressable>}</div>}
+            <Drawer as="aside" className="cv-side" aria-label={uiText("這一頁的意見")}>
+              {(decisionsOpen || !openThread) && <div className="test-report-column-head"><h3>{decisionsOpen ? uiText('決定紀錄') : uiText('對話串')}</h3>{!decisionsOpen && shownThreads.length > 0 && <small>{uiText("這一頁")} {shownThreads.length} {uiText("則")}</small>}
+                {decisionsOpen && <Pressable type="button" className="cv-act" onClick={() => setDecisionsOpen(false)}>{uiText("回到留言")}</Pressable>}</div>}
               {decisionsOpen ? <CanvasDecisions store={store} detail={detail}/> : threadList}
               {decisionsOpen ? null : composer}
             </Drawer>
@@ -347,17 +349,17 @@ function Viewer({ store, view, closing, parked }: { store: CanvasStore; view: Ca
     {phone && !round && writing && composer ? null
       : phone && round && (answerable(entry.item, detail!.canvas.decisionVisitId) || drafts.some(draft => draft.slot === reopenSlot(entry.item.id))) ? null
       : phone ? <footer className="cv-pfoot">
-        {!round && <Pressable type="button" className="cv-pill" onClick={() => { setSectionId(null); if (threads.length) setListOpen(true); else write() }}><MessageCircle size={17} aria-hidden="true"/>{threads.length ? `這一頁 ${threads.length} 則` : '對這一頁留言'}</Pressable>}
-        {decides && <Pressable type="button" className="cv-pill" data-main={round ? undefined : 'true'} disabled={decides.busy} onClick={() => decides.choose(null)}>{openTotal > 0 ? `${openLabel} ${openTotal} · 決定` : '決定'}</Pressable>}
-        {round && <Pressable type="button" className="cv-pill" disabled={itemIndex >= items.length - 1} onClick={() => go(1)}>下一項<ChevronRight size={17} aria-hidden="true"/></Pressable>}
+        {!round && <Pressable type="button" className="cv-pill" onClick={() => { setSectionId(null); if (threads.length) setListOpen(true); else write() }}><MessageCircle size={17} aria-hidden="true"/>{threads.length ? msg`這一頁 ${threads.length} 則` : uiText('對這一頁留言')}</Pressable>}
+        {decides && <Pressable type="button" className="cv-pill" data-main={round ? undefined : 'true'} disabled={decides.busy} onClick={() => decides.choose(null)}>{openTotal > 0 ? msg`${openLabel} ${openTotal} · 決定` : uiText('決定')}</Pressable>}
+        {round && <Pressable type="button" className="cv-pill" disabled={itemIndex >= items.length - 1} onClick={() => go(1)}>{uiText("下一項")}<ChevronRight size={17} aria-hidden="true"/></Pressable>}
       </footer>
         : <footer className="test-report-viewer-foot cv-foot">{stat}{choices}</footer>}
-    {(problem || stale) && <p className="cv-toast" role={problem ? 'alert' : 'status'}>{problem || '暫時無法更新'}{notice && <Pressable type="button" className="cv-x" aria-label="關閉" onClick={store.clearNotice}><X size={15} aria-hidden="true"/></Pressable>}</p>}
-    {phone && listOpen && detail && page && <PhoneSheet label={decisionsOpen ? '決定紀錄' : '這一頁的意見'} onClose={() => { setListOpen(false); setDecisionsOpen(false) }}>
+    {(problem || stale) && <p className="cv-toast" role={problem ? 'alert' : 'status'}>{problem || uiText('暫時無法更新')}{notice && <Pressable type="button" className="cv-x" aria-label={uiText("關閉")} onClick={store.clearNotice}><X size={15} aria-hidden="true"/></Pressable>}</p>}
+    {phone && listOpen && detail && page && <PhoneSheet label={decisionsOpen ? uiText('決定紀錄') : uiText('這一頁的意見')} onClose={() => { setListOpen(false); setDecisionsOpen(false) }}>
       {decisionsOpen ? <CanvasDecisions store={store} detail={detail}/> : threadList}
       {!decisionsOpen && openThread && opening !== null
-        ? <Pressable type="button" className="cv-pill" onClick={() => { setListOpen(false); write() }}><MessageCircle size={17} aria-hidden="true"/>回覆</Pressable>
-        : <Pressable type="button" className="cv-pill" onClick={() => { closeThread(); setListOpen(false); setDecisionsOpen(false); setSectionId(null); write() }}><MessageCircle size={17} aria-hidden="true"/>對這一頁留言</Pressable>}
+        ? <Pressable type="button" className="cv-pill" onClick={() => { setListOpen(false); write() }}><MessageCircle size={17} aria-hidden="true"/>{uiText("回覆")}</Pressable>
+        : <Pressable type="button" className="cv-pill" onClick={() => { closeThread(); setListOpen(false); setDecisionsOpen(false); setSectionId(null); write() }}><MessageCircle size={17} aria-hidden="true"/>{uiText("對這一頁留言")}</Pressable>}
     </PhoneSheet>}
   </MediaSurface>
 }
@@ -367,9 +369,10 @@ const NO_PAGES: CanvasDetail['doc']['pages'] = []
 const NO_THREADS: CanvasDetail['threads'] = []
 
 function PhoneMenu({ children }: { children: ReactNode }) {
+  useUiLocale()
   const ref = useRef<HTMLDivElement>(null)
   useFocusInside(ref)
-  return <Menu ref={ref} className="cv-menu" aria-label="畫布">{children}</Menu>
+  return <Menu ref={ref} className="cv-menu" aria-label={uiText("畫布")}>{children}</Menu>
 }
 
 function ResultIcon({ result }: { result: 'pass' | 'fail' | 'not_run' }) {
@@ -378,6 +381,7 @@ function ResultIcon({ result }: { result: 'pass' | 'fail' | 'not_run' }) {
 }
 
 function CanvasTabs({ currentId, children }: { currentId: string; children: ReactNode }) {
+  useUiLocale()
   const ref = useRef<HTMLElement>(null)
   useLayoutEffect(() => {
     const nav = ref.current
@@ -397,7 +401,7 @@ function CanvasTabs({ currentId, children }: { currentId: string; children: Reac
     nav.addEventListener('wheel', onWheel, { passive: false })
     return () => nav.removeEventListener('wheel', onWheel)
   }, [])
-  return <nav ref={ref} className="cv-tabs" aria-label="畫布">{children}</nav>
+  return <nav ref={ref} className="cv-tabs" aria-label={uiText("畫布")}>{children}</nav>
 }
 
 function CanvasTab({ canvas, count, current, onPick }: { canvas: CanvasSummary; count: number; current: boolean; onPick: () => void }) {

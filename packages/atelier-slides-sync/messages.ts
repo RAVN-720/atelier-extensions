@@ -1,0 +1,38 @@
+import { messages } from '../../view-ui/i18n'
+export { getLocale, useLocale } from '../../view-ui/i18n'
+
+export const { t, msg } = messages({
+  "Google 簡報留言": "Google Meeting Messages",
+  "份簡報 · 接收": "Presentation · Receipt",
+  "份簡報讀取失敗，會自動重試。": "If the report reading fails, it will automatically retry.",
+  "保管庫項目": "Warehouse Project",
+  "保管庫項目已刪除": "Storage Library Item Deleted",
+  "停止同步並清除讀取紀錄": "Stop synchronization and clear the read records.",
+  "儲存": "Save",
+  "先前輸入的授權": "Previously entered authorization",
+  "則": "then",
+  "只同步啟用後的留言。": "Only sync comments posted after you enable this.",
+  "同步中": "Synchronizing",
+  "同步中…": "Syncing...",
+  "和先前輸入的授權，無法復原。": "It cannot be restored, unlike the previously entered permissions.",
+  "啟用同步": "Enable Synchronization",
+  "專案": "Projects",
+  "已刪除": "Deleted",
+  "已暫停": "Paused",
+  "已開的任務會保留。": "Opened tasks will be retained.",
+  "我擁有的簡報": "The presentation I own",
+  "提及我、指派給我或我參與的討論": "Discussions that mention me, are assigned to me, or in which I participate",
+  "改用保管庫項目": "Switch to Warehouse Project",
+  "新增連線": "Add connection",
+  "暫停同步": "Pause Synchronization",
+  "更換": "Replace",
+  "無法讀取設定。": "The settings cannot be read.",
+  "立即同步": "Sync now",
+  "簡報清單讀取失敗，這輪只同步專案監看的簡報，會自動重試。": "Failed to read the presentation list. This round will only synchronize the presentations monitored by the project, and it will automatically retry.",
+  "請檢查連線。": "Please check the connection.",
+  "連線中…": "Connecting...",
+  "選擇 Google 授權 JSON": "Select Google authorization JSON",
+  "選擇專案": "Select Project",
+  "除了專案監看的簡報，也同步": "In addition to the project monitoring briefing, it is also synchronized.",
+  "，無法復原。保管庫項目和": ", cannot be restored. Warehouse items and"
+})

@@ -1,3 +1,4 @@
+import { msg, t as uiText, useLocale as useUiLocale } from '../messages'
 import { QuotaProperties } from './QuotaProperties'
 import { useCallback, useRef, useState } from 'react'
 import { noResourceSubscription, useRefreshResource } from './useRefreshResource'
@@ -8,6 +9,7 @@ import { errorText, FirstRead, Notice } from './settings-parts'
 
 /** Every change saves itself; the page keeps the last confirmed values. */
 export function QuotaReminders({ client }: { client: WorkspaceClient }) {
+  useUiLocale()
   const read = useCallback(() => client.call<QuotaSettings>('system.quotaSettings'), [client])
   const { value, error, refresh, commit } = useRefreshResource(read, noResourceSubscription, true, null, { scope: client, key: 'quotaSettings' })
   const [failed, setFailed] = useState<{ reason: string; retry: () => void } | null>(null)
@@ -25,9 +27,9 @@ export function QuotaReminders({ client }: { client: WorkspaceClient }) {
       finally { setPending(current => Object.fromEntries(Object.entries(current).filter(([key, item]) => patch[key as keyof QuotaSettings] !== item))) }
     })
   }
-  if (!value) return error ? <Notice tone="bad" onRetry={refresh}>{`讀不到額度提醒：${error}`}</Notice> : <FirstRead label="額度提醒"/>
+  if (!value) return error ? <Notice tone="bad" onRetry={refresh}>{msg`讀不到額度提醒：${error}`}</Notice> : <FirstRead label={uiText("額度提醒")}/>
   return <>
-    {failed && <Notice tone="bad" onRetry={failed.retry}>{`額度提醒沒有存到：${failed.reason}`}</Notice>}
+    {failed && <Notice tone="bad" onRetry={failed.retry}>{msg`額度提醒沒有存到：${failed.reason}`}</Notice>}
     <QuotaProperties value={{ ...value, ...pending }} save={save}/>
   </>
 }

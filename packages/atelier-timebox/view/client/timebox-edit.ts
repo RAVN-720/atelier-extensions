@@ -1,3 +1,4 @@
+import { getLocale, msg, t as uiText } from '../../messages'
 import type {
   DayBlock, DayPlan, ItemComplexity, ItemDeadline, ItemPriority, MovedItem, NewItem, RepeatRule, ReplanChange, ReplanProposal, Weekday
 } from '../../src/shared/contracts/timebox'
@@ -17,10 +18,10 @@ export const DEFAULT_FIELDS: ItemFields = {
 export const ITEM_FIELDS: readonly ItemField[] = ['estimateMinutes', 'priority', 'deadline', 'complexity', 'fixedStart', 'repeat']
 
 export const DURATION_CHOICES = [15, 30, 45, 60, 90, 120, 180] as const
-export const PRIORITY_LABEL: Record<ItemPriority, string> = { high: '高', normal: '中', low: '低' }
-export const COMPLEXITY_LABEL: Record<ItemComplexity, string> = { high: '高', medium: '中', low: '低' }
+export const PRIORITY_LABEL: Record<ItemPriority, string> = { get high() { return uiText('高') }, get normal() { return uiText('中') }, get low() { return uiText('低') } }
+export const COMPLEXITY_LABEL: Record<ItemComplexity, string> = { get high() { return uiText('高') }, get medium() { return uiText('中') }, get low() { return uiText('低') } }
 /** Menu wording under each complexity level. */
-export const COMPLEXITY_HINT: Record<ItemComplexity, string | null> = { high: '要整段專心', medium: null, low: '隨時能停' }
+export const COMPLEXITY_HINT: Record<ItemComplexity, string | null> = { get high() { return uiText('要整段專心') }, medium: null, get low() { return uiText('隨時能停') } }
 
 /** Click-create: a 60-minute ghost on a 15-minute grid. */
 export const CREATE_STEP = 15
@@ -41,29 +42,29 @@ export function shortTime(minute: number): string {
   return calendarTime(minute).replace(/^(上午|中午|下午)/, '')
 }
 
-export const minutesLabel = (minutes: number) => `${minutes} 分`
+export const minutesLabel = (minutes: number) => msg`${minutes} 分`
 
 /** 17:00, 今天, 明天, 沒有. On another day (`onToday` false) the day is 當天 and the next one 隔天. */
 export function deadlineLabel(deadline: ItemDeadline, onToday = true): string {
   switch (deadline.kind) {
     case 'time': return clock(deadline.minute)
-    case 'today': return onToday ? '今天' : '當天'
-    case 'tomorrow': return onToday ? '明天' : '隔天'
-    default: return '沒有'
+    case 'today': return onToday ? uiText('今天') : uiText('當天')
+    case 'tomorrow': return onToday ? uiText('明天') : uiText('隔天')
+    default: return uiText('沒有')
   }
 }
 
 /** For screen readers and titles: 截止 今天 17:00 (another day: 當天 17:00). */
 export function deadlineSentence(deadline: ItemDeadline, onToday = true): string {
-  const day = onToday ? '今天' : '當天'
-  return deadline.kind === 'time' ? `${day} ${clock(deadline.minute)}` : deadline.kind === 'today' ? `${day}內` : deadlineLabel(deadline, onToday)
+  const day = onToday ? uiText('今天') : uiText('當天')
+  return deadline.kind === 'time' ? `${day} ${clock(deadline.minute)}` : deadline.kind === 'today' ? msg`${day}內` : deadlineLabel(deadline, onToday)
 }
 
 // ─── Repeat ──────────────────────────────────────────────────────────────────
 
 const DAY_CHARS = ['日', '一', '二', '三', '四', '五', '六'] as const
 export const WEEKDAYS: readonly Weekday[] = [0, 1, 2, 3, 4, 5, 6]
-export const weekdayChar = (day: Weekday) => DAY_CHARS[day]
+export const weekdayChar = (day: Weekday) => getLocale() === 'en' ? ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][day] : DAY_CHARS[day]
 export function dateWeekday(date: string): Weekday {
   const [year, month, day] = date.split('-').map(Number)
   return new Date(Date.UTC(year, month - 1, day)).getUTCDay() as Weekday
@@ -72,25 +73,26 @@ const sortedDays = (days: readonly Weekday[] | undefined) => [...new Set(days ??
 
 /** The short value on the repeat button: 每天, 每個工作日, 每週一, 每週一三五, 每 2 週二, 每月 9 日. */
 export function repeatLabel(rule: RepeatRule | null): string {
-  if (!rule) return '不重複'
+  if (!rule) return uiText('不重複')
   const interval = Math.max(1, rule.interval)
-  if (rule.freq === 'daily') return interval > 1 ? `每 ${interval} 天` : '每天'
+  if (rule.freq === 'daily') return interval > 1 ? msg`每 ${interval} 天` : uiText('每天')
   if (rule.freq === 'weekly') {
     const days = sortedDays(rule.weekdays)
-    if (interval === 1 && days.length === 7) return '每天'
-    if (interval === 1 && days.join() === '1,2,3,4,5') return '每個工作日'
-    return `${interval > 1 ? `每 ${interval} 週` : '每週'}${days.map(weekdayChar).join('')}`
+    if (interval === 1 && days.length === 7) return uiText('每天')
+    if (interval === 1 && days.join() === '1,2,3,4,5') return uiText('每個工作日')
+    const every = interval > 1 ? msg`每 ${interval} 週` : uiText('每週')
+    return getLocale() === 'en' ? [every, days.map(weekdayChar).join(', ')].filter(Boolean).join(' · ') : every + days.map(weekdayChar).join('')
   }
-  return `${interval > 1 ? `每 ${interval} 個月` : '每月'} ${rule.monthDay ?? 1} 日`
+  return msg`${interval > 1 ? msg`每 ${interval} 個月` : uiText('每月')} ${rule.monthDay ?? 1} 日`
 }
 
 /** How a series ends, for the block card: 到 12/31, 共 10 次; never → ''. */
 export function repeatEnds(rule: RepeatRule): string {
   if (rule.ends.kind === 'on') {
     const [, month, day] = rule.ends.date.split('-').map(Number)
-    return `到 ${month}/${day}`
+    return msg`到 ${month}/${day}`
   }
-  return rule.ends.kind === 'after' ? `共 ${rule.ends.count} 次` : ''
+  return rule.ends.kind === 'after' ? msg`共 ${rule.ends.count} 次` : ''
 }
 
 export function repeatSentence(rule: RepeatRule): string {
@@ -105,11 +107,11 @@ export interface RepeatPreset { key: RepeatPresetKey; label: string; rule: Repea
 export function repeatPresets(date: string): RepeatPreset[] {
   const never = { kind: 'never' } as const
   return [
-    { key: 'none', label: '不重複', rule: null },
-    { key: 'daily', label: '每天', rule: { freq: 'daily', interval: 1, ends: never } },
-    { key: 'workdays', label: '每個工作日（週一到週五）', rule: { freq: 'weekly', interval: 1, weekdays: [1, 2, 3, 4, 5], ends: never } },
-    { key: 'weekly', label: `每${weekday(date)}`, rule: { freq: 'weekly', interval: 1, weekdays: [dateWeekday(date)], ends: never } },
-    { key: 'monthly', label: `每月 ${dayOfMonth(date)} 日`, rule: { freq: 'monthly', interval: 1, monthDay: dayOfMonth(date), ends: never } }
+    { key: 'none', label: uiText('不重複'), rule: null },
+    { key: 'daily', label: uiText('每天'), rule: { freq: 'daily', interval: 1, ends: never } },
+    { key: 'workdays', label: uiText('每個工作日（週一到週五）'), rule: { freq: 'weekly', interval: 1, weekdays: [1, 2, 3, 4, 5], ends: never } },
+    { key: 'weekly', label: msg`每${weekday(date)}`, rule: { freq: 'weekly', interval: 1, weekdays: [dateWeekday(date)], ends: never } },
+    { key: 'monthly', label: msg`每月 ${dayOfMonth(date)} 日`, rule: { freq: 'monthly', interval: 1, monthDay: dayOfMonth(date), ends: never } }
   ]
 }
 
@@ -137,14 +139,14 @@ export function customRepeatDraft(rule: RepeatRule | null, date: string): Repeat
 
 /** The custom form's result as a contract rule; null with a reason when it cannot be saved. */
 export function finishCustomRepeat(draft: RepeatRule, date: string): { rule: RepeatRule } | { error: string } {
-  if (!Number.isInteger(draft.interval) || draft.interval < 1) return { error: '「每」要是 1 以上的整數' }
+  if (!Number.isInteger(draft.interval) || draft.interval < 1) return { error: uiText('「每」要是 1 以上的整數') }
   const ends = draft.ends
-  if (ends.kind === 'after' && (!Number.isInteger(ends.count) || ends.count < 1)) return { error: '重複次數要是 1 以上的整數' }
-  if (ends.kind === 'on' && !(ends.date >= date)) return { error: '結束日期要在開始那天或之後' }
+  if (ends.kind === 'after' && (!Number.isInteger(ends.count) || ends.count < 1)) return { error: uiText('重複次數要是 1 以上的整數') }
+  if (ends.kind === 'on' && !(ends.date >= date)) return { error: uiText('結束日期要在開始那天或之後') }
   const base = { freq: draft.freq, interval: draft.interval, ends }
   if (draft.freq === 'weekly') {
     const days = sortedDays(draft.weekdays)
-    return days.length ? { rule: { ...base, weekdays: days } } : { error: '至少選一天' }
+    return days.length ? { rule: { ...base, weekdays: days } } : { error: uiText('至少選一天') }
   }
   if (draft.freq === 'monthly') return { rule: { ...base, monthDay: draft.monthDay ?? dayOfMonth(date) } }
   return { rule: base }

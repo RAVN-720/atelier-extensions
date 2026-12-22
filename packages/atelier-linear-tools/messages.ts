@@ -1,0 +1,36 @@
+import { messages } from '../../view-ui/i18n'
+export { getLocale, useLocale } from '../../view-ui/i18n'
+
+export const { t, msg } = messages({
+  "Linear 團隊代號": "Linear Team Code",
+  "Linear 工單": "Linear Order",
+  "Linear 建單": "Linear Ordering",
+  "不建 Linear 工單": "Do not create a Linear order form",
+  "保管庫項目": "Warehouse Project",
+  "保管庫項目已刪除": "Storage Library Item Deleted",
+  "停止這個專案的 Linear 建單，並清除連線設定與各任務的選擇，無法復原。Linear 工單、任務和保管庫項目會保留。": "Stop the Linear build of this project, and clear the connection settings and selections for all tasks. The Linear build, tasks, and storage bucket items will be retained.",
+  "儲存": "Save",
+  "啟用": "Enable",
+  "專案": "Projects",
+  "工單編號": "Order Number",
+  "已刪除": "Deleted",
+  "已連線": "Connected",
+  "建立 Linear 工單": "Create a Linear order",
+  "建立中…": "Being established...",
+  "復原": "Repair",
+  "找相似工單": "Find Similar Work Orders",
+  "操作未完成，請稍後再試。": "The operation is not completed. Please try again later.",
+  "新增連線": "Add connection",
+  "更換": "Replace",
+  "沒有標題相近的工單。": "No job orders with similar titles.",
+  "留空指派給自己": "Leave it blank for self-assignment",
+  "略過": "Skip",
+  "目前無法讀取 Linear 建單。": "The Linear creation form cannot be read currently.",
+  "負責人 ID": "Person In Charge ID",
+  "連結": "Link",
+  "連結既有工單": "Existing Work Orders Link",
+  "選擇 Linear API 金鑰": "Select a Linear API key",
+  "選擇專案": "Select Project",
+  "重試": "Retry",
+  "需要設定": "It needs to be configured."
+})

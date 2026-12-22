@@ -1,3 +1,4 @@
+import { getLocale, t as uiText, useLocale as useUiLocale } from './messages'
 // 訊息匣: every outgoing message by conversation thread, this package's proposals and core task-outbox drafts alike.
 import { Fragment, useState, useEffect, useLayoutEffect, useRef } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -16,16 +17,16 @@ import { Voice } from './voice'
 const { names, fromOutbox, fromCore, groupThreads, orders, groupRows, messageRef, slackRef, slackText, slackMarkup, peopleTitle } = threadsModule
 const bridge = globalThis.atelierView
 const call = (method, args = {}) => bridge.call('atelier-outbox.' + method, args)
-const tabs = { pending: '需要我處理', working: '正在處理中', scheduled: '已排程', sent: '已完成', sending: '傳送中', attention: '需處理', superseded: '已失效', dismissed: '已略過' }
+const tabs = { get pending() { return uiText('需要我處理') }, get working() { return uiText('正在處理中') }, get scheduled() { return uiText('已排程') }, get sent() { return uiText('已完成') }, get sending() { return uiText('傳送中') }, get attention() { return uiText('需處理') }, get superseded() { return uiText('已失效') }, get dismissed() { return uiText('已略過') } }
 const mainTabs = ['pending', 'working', 'scheduled', 'sent']
 // What the task behind a message is doing now.
 const work = {
   replying: ['Agent 正在回覆', MessageSquareReply], working: ['Agent 正在處理', Bot], person: ['等你處理', CircleHelp],
   queued: ['等待中', Hourglass], paused: ['已暫停', CirclePause], idle: ['目前沒有執行', Clock]
 }
-const groupings = { project: '專案', task: '任務', source: '來源', none: '不分組' }
-const orderings = { activity: '最新活動', send: '送出時間', waiting: '等最久' }
-const categories = { notify: '只通知指定任務', availability: '行程與出勤', received: '確認收到', thanks: '回應致謝', other: '其他' }
+const groupings = { get project() { return uiText('專案') }, get task() { return uiText('任務') }, get source() { return uiText('來源') }, get none() { return uiText('不分組') } }
+const orderings = { get activity() { return uiText('最新活動') }, get send() { return uiText('送出時間') }, get waiting() { return uiText('等最久') } }
+const categories = { get notify() { return uiText('只通知指定任務') }, get availability() { return uiText('行程與出勤') }, get received() { return uiText('確認收到') }, get thanks() { return uiText('回應致謝') }, get other() { return uiText('其他') } }
 // A draft's Slack text and place with names for ids; `body` stays what is sent, `text` is what people read and edit.
 const named = known => d => {
   const ref = slackRef(d)
@@ -37,11 +38,11 @@ const named = known => d => {
 // A message someone sent, with names for ids.
 const received = known => m => {
   const ref = messageRef(m), slack = slackText(known, ref.workspace)
-  return { ...m, author: known?.[m.workspace + '/' + m.author] || 'Slack 成員', text: slack.read(m.text), place: slack.channel(ref.ids[1]) }
+  return { ...m, author: known?.[m.workspace + '/' + m.author] || uiText('Slack 成員'), text: slack.read(m.text), place: slack.channel(ref.ids[1]) }
 }
 // The agent's proposed time, while it can still be met.
 const proposal = d => d.proposedAt && d.proposedAt > Date.now() + 60000 ? d.proposedAt : null
-const failure = error => error?.message || '目前無法完成操作，請再試一次。'
+const failure = error => error?.message || uiText('目前無法完成操作，請再試一次。')
 // A refusal that 直接送出設定 fixes: no Slack account for the DM, or its vault item is gone.
 const needsAccount = error => error?.code === 'slack_account_missing'
 const stamp = row => ({ id: row.id, revision: row.revision })
@@ -63,14 +64,14 @@ function instant(value, zone) {
   return local(t, zone) === value ? t : null
 }
 const dayAfter = (zone, n) => new Date(Date.parse(local(Date.now(), zone).slice(0, 10) + 'T00:00Z') + n * 86400000).toISOString().slice(0, 10)
-const weekday = day => new Intl.DateTimeFormat('zh-TW', { timeZone: 'UTC', weekday: 'short' }).format(Date.parse(day + 'T12:00Z'))
+const weekday = day => new Intl.DateTimeFormat(getLocale(), { timeZone: 'UTC', weekday: 'short' }).format(Date.parse(day + 'T12:00Z'))
 function presets(zone) {
-  const options = [[dayAfter(zone, 1), '09:00', '明天 09:00'], [dayAfter(zone, 1), '13:30', '明天 13:30'], [dayAfter(zone, 2), '09:00', weekday(dayAfter(zone, 2)) + ' 09:00']]
+  const options = [[dayAfter(zone, 1), '09:00', uiText('明天 09:00')], [dayAfter(zone, 1), '13:30', uiText('明天 13:30')], [dayAfter(zone, 2), '09:00', weekday(dayAfter(zone, 2)) + ' 09:00']]
   return options.map(([day, time, label]) => ({ label, at: instant(day + 'T' + time, zone) })).filter(o => o.at && o.at > Date.now() + 60000)
 }
 const formatters = new Map()
 function hm(t, zone) {
-  if (!formatters.has(zone)) formatters.set(zone, new Intl.DateTimeFormat('zh-TW', { timeZone: zone, month: 'numeric', day: 'numeric', weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }))
+  if (!formatters.has(zone)) formatters.set(zone, new Intl.DateTimeFormat(getLocale(), { timeZone: zone, month: 'numeric', day: 'numeric', weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }))
   return formatters.get(zone).format(t)
 }
 // The Slack conversations drafts answer, read live and kept in this page's memory only (never stored).
@@ -132,10 +133,10 @@ function talkRef(t) {
 function talkTitle(t, talk, known) {
   if (!talk || !t.drafts.length || !['dm', 'group'].includes(talk.kind)) return null
   const who = peopleTitle(talk.peers.map(id => talk.people[id] || known?.[talk.workspace + '/' + id]))
-  return who ? '回覆 ' + who : null
+  return who ? uiText('回覆 ') + who : null
 }
 
-const ago = t => { const m = Math.round((Date.now() - t) / 60000); return m < 1 ? '剛剛' : m < 60 ? m + ' 分鐘前' : m < 1440 ? Math.round(m / 60) + ' 小時前' : Math.round(m / 1440) + ' 天前' }
+const ago = t => { const m = Math.round((Date.now() - t) / 60000); return m < 1 ? uiText('剛剛') : m < 60 ? m + uiText(' 分鐘前') : m < 1440 ? Math.round(m / 60) + uiText(' 小時前') : Math.round(m / 1440) + uiText(' 天前') }
 
 function AsanaMark(props) {
   return <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" {...props}>
@@ -146,7 +147,7 @@ function NotionMark(props) {
     <rect x="3.5" y="3.5" width="17" height="17" rx="2.5"/><path d="M8.5 16.5v-9l7 9v-9"/></svg>
 }
 const marks = { slack: Slack, github: Github, asana: AsanaMark, slides: Presentation, notion: NotionMark, other: MessageSquare }
-const sourceName = (source, service) => names[source] || service || '其他'
+const sourceName = (source, service) => names[source] || service || uiText('其他')
 function SourceMark({ source, name, size = 'md' }) {
   const Icon = marks[source] || MessageSquare
   return <span className="source-mark" data-source={source} data-size={size} title={name} aria-label={name} role="img"><Icon/></span>
@@ -188,44 +189,48 @@ function SlidingTabs({ tab, counts, onChange }) {
 }
 
 function DisplayMenu({ grouping, setGrouping, ordering, setOrdering }) {
+  useUiLocale()
   const menu = useMenu()
   return <div className="anchor">
     <Button ref={menu.trigger} className="display-trigger" aria-expanded={menu.open} aria-haspopup="dialog" onClick={() => menu.setOpen(!menu.open)}>
-      <SlidersHorizontal/>顯示</Button>
-    {menu.mounted && <Popover label="顯示設定" trigger={menu.trigger} align="end" className="pop display-menu" data-state={menu.state} onClose={menu.close}>
-      <div className="line setting"><span><Rows3/>分組</span>
-        <SelectField aria-label="分組" size="sm" value={grouping} onChange={setGrouping} options={Object.entries(groupings).map(([value, label]) => ({ value, label }))}/></div>
-      <div className="line setting"><span><ArrowDownUp/>排序</span>
-        <SelectField aria-label="排序" size="sm" value={ordering} onChange={setOrdering} options={Object.entries(orderings).map(([value, label]) => ({ value, label }))}/></div>
+      <SlidersHorizontal/>{uiText("顯示")}</Button>
+    {menu.mounted && <Popover label={uiText("顯示設定")} trigger={menu.trigger} align="end" className="pop display-menu" data-state={menu.state} onClose={menu.close}>
+      <div className="line setting"><span><Rows3/>{uiText("分組")}</span>
+        <SelectField aria-label={uiText("分組")} size="sm" value={grouping} onChange={setGrouping} options={Object.entries(groupings).map(([value, label]) => ({ value, label }))}/></div>
+      <div className="line setting"><span><ArrowDownUp/>{uiText("排序")}</span>
+        <SelectField aria-label={uiText("排序")} size="sm" value={ordering} onChange={setOrdering} options={Object.entries(orderings).map(([value, label]) => ({ value, label }))}/></div>
     </Popover>}
   </div>
 }
 
 function WorkState({ state }) {
+  useUiLocale()
   const [label, Icon] = work[state] || work.idle
-  return <span className="line work-state" data-state={state}><Icon/>{label}</span>
+  return <span className="line work-state" data-state={state}><Icon/>{uiText(label)}</span>
 }
 /** The tasks handling this conversation's messages; each opens its task. */
 function Working({ tasks, openTask }) {
-  return <section className="working" aria-label="處理這則訊息的任務">
-    {tasks.map(t => <Pressable key={t.id} className="line work-task" title={'前往任務：' + t.title} onClick={() => openTask(t.id)}>
+  useUiLocale()
+  return <section className="working" aria-label={uiText("處理這則訊息的任務")}>
+    {tasks.map(t => <Pressable key={t.id} className="line work-task" title={uiText('前往任務：') + t.title} onClick={() => openTask(t.id)}>
       <WorkState state={t.state}/>
       <span className="identity"><strong>{t.title}</strong>{(t.step || t.detail) && <small>{[t.step, t.detail].filter(Boolean).join(' · ')}</small>}</span>
-      <span className="line end go">前往任務<ArrowRight/></span>
+      <span className="line end go">{uiText("前往任務")}<ArrowRight/></span>
     </Pressable>)}
   </section>
 }
 
 function ThreadRow({ t, zone, current, onSelect, picked, toggle, selectable, leaving, skip, busy }) {
+  useUiLocale()
   const scheduled = t.drafts.find(d => d.state === 'scheduled' && d.sendAt)
   const context = [...t.drafts].reverse().find(d => d.context)
   const message = t.messages[t.messages.length - 1]
   const lead = [...t.drafts].reverse().find(d => d.state === t.state) || t.drafts[t.drafts.length - 1]
   const speaker = context?.recipient && context.recipient !== t.place ? context.recipient + '：' : ''
-  const snippet = t.state === 'working' ? (t.drafts.length ? message.author + '：' : '') + message.text : context ? speaker + context.context : '新訊息：' + (lead.text || lead.actions?.[0]?.title || '')
+  const snippet = t.state === 'working' ? (t.drafts.length ? message.author + '：' : '') + message.text : context ? speaker + context.context : uiText('新訊息：') + (lead.text || lead.actions?.[0]?.title || '')
   const soon = scheduled && scheduled.sendAt - Date.now() < 6 * 86400000
   return <div className="row-wrap" data-leaving={leaving || undefined}><div className="line row thread-row" data-current={current}>
-    {selectable && <Checkbox checked={picked} onChange={() => toggle([t])} aria-label={'選取 ' + t.title}/>}
+    {selectable && <Checkbox checked={picked} onChange={() => toggle([t])} aria-label={uiText('選取 ') + t.title}/>}
     <Pressable aria-current={current} onClick={() => onSelect(t.id)}>
       <SourceMark source={t.source} name={sourceName(t.source, t.service)}/>
       <span className="identity">
@@ -237,14 +242,15 @@ function ThreadRow({ t, zone, current, onSelect, picked, toggle, selectable, lea
         {scheduled && !t.pending ? <small className="line"><CalendarClock/>{soon ? hm(scheduled.sendAt, zone).replace(/^\d+\/\d+（(.+?)）\s*/, '$1 ') : hm(scheduled.sendAt, zone)}</small>
           : <small>{ago(t.latest)}</small>}
         {t.state === 'working' && <WorkState state={t.tasks[0].state}/>}
-        {t.pending > 0 && <em className="count" aria-label={t.pending + ' 則草稿'}>{t.pending}</em>}
+        {t.pending > 0 && <em className="count" aria-label={t.pending + uiText(' 則草稿')}>{t.pending}</em>}
       </span>
     </Pressable>
-    {skip && t.state === 'working' && <Button variant="icon" className="row-skip" title="略過" aria-label={'略過 ' + t.title} disabled={busy} onClick={() => skip([t])}><SkipForward/></Button>}
+    {skip && t.state === 'working' && <Button variant="icon" className="row-skip" title={uiText("略過")} aria-label={uiText('略過 ') + t.title} disabled={busy} onClick={() => skip([t])}><SkipForward/></Button>}
   </div></div>
 }
 
 function Queue({ rows, grouping, current, leaving, picked, ...rest }) {
+  useUiLocale()
   const [folded, fold] = useState(new Set())
   return <div className="queue">{groupRows(rows, grouping).map(([key, items]) => {
     const name = grouping === 'source' ? sourceName(key, items[0].service) : grouping === 'task' ? items[0].task : key
@@ -254,7 +260,7 @@ function Queue({ rows, grouping, current, leaving, picked, ...rest }) {
           <ChevronDown className="fold"/>
           {grouping === 'source' && <SourceMark source={key} name={name} size="sm"/>}<strong>{name}</strong>
           {grouping === 'task' && <small>{items[0].project}</small>}
-          <small className="end">{items.length} 串</small>
+          <small className="end">{items.length} {uiText("串")}</small>
         </Pressable>
       </div>}
       <div className="group-body" data-folded={folded.has(key) || undefined}><div>
@@ -266,6 +272,7 @@ function Queue({ rows, grouping, current, leaving, picked, ...rest }) {
 
 const photo = type => /^image\/(png|jpeg|gif|webp|avif)$/i.test(type)
 function FilePreview({ file, item, show }) {
+  useUiLocale()
   const [src, setSrc] = useState(null)
   const [error, setError] = useState(false)
   const [attempt, retry] = useState(0)
@@ -284,98 +291,105 @@ function FilePreview({ file, item, show }) {
     if (error) { setError(false); setSrc(null); retry(n => n + 1) }
     else show({ src, name: file.name, size: file.size })
   }}>{src && !error ? <img alt="" src={src} onError={() => setError(true)}/> : <FileText/>}
-    <span>{error ? '重試預覽' : file.name}</span></Pressable>
+    <span>{error ? uiText('重試預覽') : file.name}</span></Pressable>
 }
 function encode(file) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader()
     reader.onload = () => resolve({ name: file.name, size: file.size, mimeType: file.type || 'application/octet-stream', dataBase64: reader.result.split(',')[1] })
-    reader.onerror = () => reject(Error('無法讀取附件。'))
+    reader.onerror = () => reject(Error(uiText('無法讀取附件。')))
     reader.readAsDataURL(file)
   })
 }
 function Modal({ children, close, label }) {
+  useUiLocale()
   const ref = useRef(null)
   useEffect(() => { ref.current.showModal() }, [])
   return <dialog ref={ref} aria-label={label} onCancel={event => { event.preventDefault(); close() }}>
-    <header className="line"><h2>{label}</h2><Button className="end" variant="icon" onClick={close} aria-label="關閉"><X/></Button></header>
+    <header className="line"><h2>{label}</h2><Button className="end" variant="icon" onClick={close} aria-label={uiText("關閉")}><X/></Button></header>
     {children}
   </dialog>
 }
 
 /** Send times: now, the agent's proposal, presets and a custom time, all in the reader's own zone. */
-function TimeMenu({ menu, zone, proposal, selected, onPick, title = '送出時間', now = true }) {
+function TimeMenu({ menu, zone, proposal, selected, onPick, title = uiText('送出時間'), now = true }) {
+  useUiLocale()
   const [custom, setCustom] = useState(false)
   const [time, setTime] = useState(dayAfter(zone, 1) + 'T10:00')
   const at = instant(time, zone)
   const invalid = !at || at <= Date.now() + 60000
   const options = presets(zone)
-  const listed = proposal && !options.some(o => o.at === proposal) ? [{ label: 'Agent 建議', at: proposal }, ...options] : options
+  const listed = proposal && !options.some(o => o.at === proposal) ? [{ label: uiText('Agent 建議'), at: proposal }, ...options] : options
   const pick = when => { menu.close(false); onPick(when) }
   return <Popover role="menu" label={title} trigger={menu.trigger} align="end" className="pop send-menu" data-state={menu.state} onClose={menu.close}>
     <small className="menu-title">{title}</small>
-    {now && <Pressable role="menuitemradio" aria-checked={selected === null} onClick={() => pick(null)}><Send/>立即送出</Pressable>}
+    {now && <Pressable role="menuitemradio" aria-checked={selected === null} onClick={() => pick(null)}><Send/>{uiText("立即送出")}</Pressable>}
     {listed.map(o => <Pressable key={o.at} role="menuitemradio" aria-checked={selected === o.at} onClick={() => pick(o.at)}>
       <CalendarClock/>{o.label}<small className="end">{hm(o.at, zone)}</small></Pressable>)}
-    <Pressable role="menuitem" aria-expanded={custom} onClick={() => setCustom(!custom)}><Clock/>自訂時間</Pressable>
+    <Pressable role="menuitem" aria-expanded={custom} onClick={() => setCustom(!custom)}><Clock/>{uiText("自訂時間")}</Pressable>
     <div className="reveal" data-open={custom || undefined}><div><div className="line custom-time">
-      <Input type="datetime-local" aria-label="自訂送出時間" value={time} onChange={e => setTime(e.target.value)} tabIndex={custom ? 0 : -1}/>
-      <Button variant="primary" disabled={invalid} tabIndex={custom ? 0 : -1} onClick={() => pick(at)}>排程</Button>
+      <Input type="datetime-local" aria-label={uiText("自訂送出時間")} value={time} onChange={e => setTime(e.target.value)} tabIndex={custom ? 0 : -1}/>
+      <Button variant="primary" disabled={invalid} tabIndex={custom ? 0 : -1} onClick={() => pick(at)}>{uiText("排程")}</Button>
     </div><small className="zone">{zone}</small></div></div>
   </Popover>
 }
 
 // Slack-style: the main half approves as proposed, the arrow changes when.
 function SendButton({ d, zone, busy, send }) {
+  useUiLocale()
   const menu = useMenu()
   const at = proposal(d)
-  const label = d.actions?.length ? '核准並執行' : '核准並送出'
+  const label = d.actions?.length ? uiText('核准並執行') : uiText('核准並送出')
   return <div className="anchor split-send" data-open={menu.open || undefined}>
     <Button variant="primary" disabled={busy} onClick={() => send(at)}>
-      {at ? <CalendarClock/> : <Send/>}{at ? '核准，' + hm(at, zone) + ' 送出' : label}</Button>
-    <Button variant="primary" ref={menu.trigger} className="split-arrow" disabled={busy} aria-label="修改送出時間" aria-haspopup="menu" aria-expanded={menu.open}
+      {at ? <CalendarClock/> : <Send/>}{at ? uiText('核准，') + hm(at, zone) + uiText(' 送出') : label}</Button>
+    <Button variant="primary" ref={menu.trigger} className="split-arrow" disabled={busy} aria-label={uiText("修改送出時間")} aria-haspopup="menu" aria-expanded={menu.open}
       onClick={() => menu.setOpen(!menu.open)}><ChevronDown/></Button>
     {menu.mounted && <TimeMenu menu={menu} zone={zone} proposal={at} selected={at} onPick={send}/>}
   </div>
 }
 
 function RescheduleButton({ d, zone, busy, move }) {
+  useUiLocale()
   const menu = useMenu()
   return <div className="anchor reschedule" data-open={menu.open || undefined}>
     <Button ref={menu.trigger} disabled={busy} aria-haspopup="menu" aria-expanded={menu.open} onClick={() => menu.setOpen(!menu.open)}>
-      <CalendarClock/>變更時間<ChevronDown className="chevron"/></Button>
-    {menu.mounted && <TimeMenu menu={menu} zone={zone} title="變更送出時間" selected={d.sendAt} now={d.origin === 'outbox'} onPick={move}/>}
+      <CalendarClock/>{uiText("變更時間")}<ChevronDown className="chevron"/></Button>
+    {menu.mounted && <TimeMenu menu={menu} zone={zone} title={uiText("變更送出時間")} selected={d.sendAt} now={d.origin === 'outbox'} onPick={move}/>}
   </div>
 }
 
 // A calendar invite as Google receives it: the event's own time zone, the rules in words, every guest.
 function Invite({ d }) {
+  useUiLocale()
   const v = d.invite
   return <dl className="invite" data-part="invite">
-    <dt>標題</dt><dd><strong>{v.title}</strong></dd>
-    <dt>時間</dt><dd>{v.when} <small>{v.timeZone}</small></dd>
-    {v.repeat.length > 0 && <><dt>重複</dt><dd>{v.repeat.join('\n')}</dd></>}
-    <dt>邀請</dt><dd>{v.attendees.join('、')}</dd>
-    {v.location && <><dt>地點</dt><dd>{v.location}</dd></>}
-    <dt>Meet</dt><dd>{v.meet ? '附會議連結' : '不附'}</dd>
-    {v.account && <><dt>寄件帳號</dt><dd>{v.account}</dd></>}
-    {d.item.body && <><dt>說明</dt><dd>{d.item.body}</dd></>}
+    <dt>{uiText("標題")}</dt><dd><strong>{v.title}</strong></dd>
+    <dt>{uiText("時間")}</dt><dd>{v.when} <small>{v.timeZone}</small></dd>
+    {v.repeat.length > 0 && <><dt>{uiText("重複")}</dt><dd>{v.repeat.join('\n')}</dd></>}
+    <dt>{uiText("邀請")}</dt><dd>{v.attendees.join('、')}</dd>
+    {v.location && <><dt>{uiText("地點")}</dt><dd>{v.location}</dd></>}
+    <dt>Meet</dt><dd>{v.meet ? uiText('附會議連結') : uiText('不附')}</dd>
+    {v.account && <><dt>{uiText("寄件帳號")}</dt><dd>{v.account}</dd></>}
+    {d.item.body && <><dt>{uiText("說明")}</dt><dd>{d.item.body}</dd></>}
   </dl>
 }
 
 const SlackText = ({ d }) => d.parts ? d.parts.map((p, i) => p.mention ? <mark key={i} className="mention">{p.text}</mark> : p.text) : d.text
 
 function DmState({ d, rule, settings }) {
+  useUiLocale()
   const r = d.item
   if (!r.workspace && !r.learningScope) return null
   return <div className="line dm-state" data-part="dm-category">
     <strong className="domain">{r.learningScope || r.workspace}</strong><span>{categories[r.category]}</span>
-    {r.automatic ? <span>自動核准</span> : !r.eligible || r.issue ? <small>需本人核准</small> : rule?.enabled && <small>連續直接核准 {rule.streaks[r.category]}/3</small>}
-    <Button className="end" onClick={settings}>核准規則</Button>
+    {r.automatic ? <span>{uiText("自動核准")}</span> : !r.eligible || r.issue ? <small>{uiText("需本人核准")}</small> : rule?.enabled && <small>{uiText("連續直接核准")} {rule.streaks[r.category]}/3</small>}
+    <Button className="end" onClick={settings}>{uiText("核准規則")}</Button>
   </div>
 }
 
 function Draft({ d, zone, rule, settings, act, busy, update, save, revert, uploading, setBody, openTask }) {
+  useUiLocale()
   const input = useRef(null), box = useRef(null)
   const [preview, show] = useState(null)
   const [adding, setAdding] = useState(false)
@@ -395,39 +409,39 @@ function Draft({ d, zone, rule, settings, act, busy, update, save, revert, uploa
     if (!files.length) return
     uploading(n => n + 1); setAdding(true)
     try {
-      if (files.length + r.attachments.length > 8 || [...files, ...r.attachments].reduce((sum, f) => sum + f.size, 0) > 3 * 1024 * 1024) throw Error('每則訊息最多 8 個附件，合計上限 3 MB。')
+      if (files.length + r.attachments.length > 8 || [...files, ...r.attachments].reduce((sum, f) => sum + f.size, 0) > 3 * 1024 * 1024) throw Error(uiText('每則訊息最多 8 個附件，合計上限 3 MB。'))
       const additions = await Promise.all(files.map(encode))
       update(r, current => ({ attachments: [...current.attachments, ...additions] }), true)
     } catch (e) { act.fail(e) } finally { uploading(n => n - 1); setAdding(false) }
   }
   if (d.state === 'sent') return <div className="msg mine" data-state="sent">
-    <span className="avatar" aria-hidden="true">我</span>
-    <div><div className="line"><strong>我</strong>{d.sentAt && <small>{hm(d.sentAt, zone)}</small>}
-      <small className="sent"><Check/>{d.invite ? '已建立活動並寄出邀請' : '已送出並核對'}</small>
+    <span className="avatar" aria-hidden="true">{uiText("我")}</span>
+    <div><div className="line"><strong>{uiText("我")}</strong>{d.sentAt && <small>{hm(d.sentAt, zone)}</small>}
+      <small className="sent"><Check/>{d.invite ? uiText('已建立活動並寄出邀請') : uiText('已送出並核對')}</small>
       {/^https:\/\//.test(d.receipt) && <a className="receipt" href={d.receipt}><ExternalLink/></a>}</div>
       {d.invite ? <Invite d={d}/> : <p>{d.text ? <SlackText d={d}/> : d.actions?.map(a => a.title).join('、')}</p>}</div>
   </div>
   const scheduled = d.state === 'scheduled', pending = d.state === 'pending'
   return <section className="draft" data-state={d.state}>
     <div className="line draft-head">
-      <h3>✦ {pending ? (d.invite ? '日曆邀請' : '回覆草稿') : tabs[d.state]}</h3>
-      <Pressable className="task-pill" title={'開啟任務：' + d.task} onClick={() => openTask(d.taskId)}><ListTodo/><span>{d.task}</span></Pressable>
-      {outbox && r.mode === 'agent' && !r.workspace && <small className="line agent"><Bot/>Agent 代送</small>}
+      <h3>✦ {pending ? (d.invite ? uiText('日曆邀請') : uiText('回覆草稿')) : tabs[d.state]}</h3>
+      <Pressable className="task-pill" title={uiText('開啟任務：') + d.task} onClick={() => openTask(d.taskId)}><ListTodo/><span>{d.task}</span></Pressable>
+      {outbox && r.mode === 'agent' && !r.workspace && <small className="line agent"><Bot/>{uiText("Agent 代送")}</small>}
       {scheduled && d.sendAt && <small className="end line"><CalendarClock/>{hm(d.sendAt, zone)}</small>}
-      {pending && d.proposedAt && !proposal(d) && <small className="end line"><CalendarClock/>建議時間 {hm(d.proposedAt, zone)} 已過</small>}
+      {pending && d.proposedAt && !proposal(d) && <small className="end line"><CalendarClock/>{uiText("建議時間")} {hm(d.proposedAt, zone)} {uiText("已過")}</small>}
     </div>
     {outbox && <DmState d={d} rule={rule} settings={settings}/>}
     {d.reason && !pending && <p className="warning">{d.reason}</p>}
-    {d.invite?.note && <p className="note" data-part="invite-note">請先確認：{d.invite.note}</p>}
+    {d.invite?.note && <p className="note" data-part="invite-note">{uiText("請先確認：")}{d.invite.note}</p>}
     {d.invite ? <Invite d={d}/> : editable ? <div className="body-edit">
       {d.parts && <div className="body mentions" aria-hidden="true"><SlackText d={d}/>{'\n'}</div>}
-      <MultilineInput ref={box} className="body" aria-label="回覆草稿" placeholder="輸入回覆" value={d.text} readOnly={busy}
+      <MultilineInput ref={box} className="body" aria-label={uiText("回覆草稿")} placeholder={uiText("輸入回覆")} value={d.text} readOnly={busy}
         onChange={e => setBody(d, d.save ? d.save(e.target.value) : e.target.value)} onBlur={() => outbox && save(r.id)}/>
     </div> : d.text && <p className="body"><SlackText d={d}/></p>}
-    {r.issue && <div className="line warning" role="alert">{r.issue}<Button onClick={() => save(r.id)}>重試</Button><Button onClick={() => revert(r.id)}>捨棄修改</Button></div>}
+    {r.issue && <div className="line warning" role="alert">{r.issue}<Button onClick={() => save(r.id)}>{uiText("重試")}</Button><Button onClick={() => revert(r.id)}>{uiText("捨棄修改")}</Button></div>}
     {d.actions?.map((a, i) => <div key={i} className="follow-up" data-part="follow-up">
       <div className="line"><strong>{i + 1}. {a.title}</strong>
-        {editable && <Button className="end" disabled={busy} onClick={() => update(r, v => ({ actions: v.actions.filter((_, j) => i !== j) }), true)}>移除操作</Button>}</div>
+        {editable && <Button className="end" disabled={busy} onClick={() => update(r, v => ({ actions: v.actions.filter((_, j) => i !== j) }), true)}>{uiText("移除操作")}</Button>}</div>
       {editable && a.kind !== 'task.notify' ? <MultilineInput aria-label={a.title} readOnly={busy} value={a.body}
         onChange={e => { const body = e.target.value; update(r, v => ({ actions: v.actions.map((x, j) => i === j ? { ...x, body } : x) })) }}
         onBlur={() => save(r.id)}/> : <p>{a.body}</p>}
@@ -435,25 +449,25 @@ function Draft({ d, zone, rule, settings, act, busy, update, save, revert, uploa
     {outbox && r.attachments.length > 0 && <div className="attachments">
       <div className="files">{r.attachments.map((file, i) => <div className="line asset" key={file.id || i + file.name}>
         <FilePreview file={file} item={r} show={show}/>
-        {editable && <Button variant="icon" title="移除附件" aria-label={'移除附件 ' + file.name} disabled={busy || adding}
+        {editable && <Button variant="icon" title={uiText("移除附件")} aria-label={uiText('移除附件 ') + file.name} disabled={busy || adding}
           onClick={() => update(r, () => ({ attachments: r.attachments.filter(f => f !== file) }), true)}><X/></Button>}
       </div>)}</div>
     </div>}
     {outbox && editable && r.mode === 'agent' && <input type="file" hidden multiple ref={input} onChange={e => { add(Array.from(e.target.files)); e.target.value = '' }}/>}
     {pending && <div className="reveal" data-open={asking || undefined}><div><div className="line feedback">
-      <Input aria-label="給 Agent 的修改意見" placeholder="輸入修改意見" value={feedback} onChange={e => setFeedback(e.target.value)} tabIndex={asking ? 0 : -1}/>
-      <Button disabled={!feedback.trim() || busy} tabIndex={asking ? 0 : -1} onClick={async () => { if (await act('revise', d, feedback)) { setAsking(false); setFeedback('') } }}>送出意見</Button>
+      <Input aria-label={uiText("給 Agent 的修改意見")} placeholder={uiText("輸入修改意見")} value={feedback} onChange={e => setFeedback(e.target.value)} tabIndex={asking ? 0 : -1}/>
+      <Button disabled={!feedback.trim() || busy} tabIndex={asking ? 0 : -1} onClick={async () => { if (await act('revise', d, feedback)) { setAsking(false); setFeedback('') } }}>{uiText("送出意見")}</Button>
     </div></div></div>}
     {(pending || scheduled) && <div className="line draft-actions">
       {scheduled ? <>
-        <Button disabled={busy} onClick={() => act('cancel', d)}><Undo2/>{r.automatic ? '取消自動送出' : '取消排程'}</Button>
+        <Button disabled={busy} onClick={() => act('cancel', d)}><Undo2/>{r.automatic ? uiText('取消自動送出') : uiText('取消排程')}</Button>
         {d.reschedulable && <><RescheduleButton d={d} zone={zone} busy={busy} move={when => act(when === null ? 'send' : 'reschedule', d, when)}/></>}
       </> : <>
-        <Button disabled={busy} onClick={() => act('dismiss', d)}>略過</Button>
-        <Button aria-pressed={asking} disabled={busy} onClick={() => setAsking(!asking)}><MessageSquareReply/>請 Agent 修改</Button>
-        {outbox && editable && r.mode === 'agent' && <Button variant="icon" className="attach" title="新增附件" aria-label="新增附件" disabled={busy || adding}
+        <Button disabled={busy} onClick={() => act('dismiss', d)}>{uiText("略過")}</Button>
+        <Button aria-pressed={asking} disabled={busy} onClick={() => setAsking(!asking)}><MessageSquareReply/>{uiText("請 Agent 修改")}</Button>
+        {outbox && editable && r.mode === 'agent' && <Button variant="icon" className="attach" title={uiText("新增附件")} aria-label={uiText("新增附件")} disabled={busy || adding}
           onClick={() => input.current.click()}><Paperclip/></Button>}
-        {d.invite ? <Button variant="primary" disabled={busy} onClick={() => act('send', d)}><Send/>核准並寄出邀請</Button>
+        {d.invite ? <Button variant="primary" disabled={busy} onClick={() => act('send', d)}><Send/>{uiText("核准並寄出邀請")}</Button>
           : <SendButton d={d} zone={zone} busy={busy} send={when => act(when ? 'schedule' : 'send', d, when)}/>}
       </>}
     </div>}
@@ -470,15 +484,16 @@ function Markup({ parts }) {
 const SHOWN = 10
 /** The Slack conversation above the draft: the latest messages up to the one it answers, the owner's own marked. */
 function Conversation({ talk: ref, zone, known, connections }) {
+  useUiLocale()
   const all = useTalks()
   const key = talkKey(ref), entry = all.get(key)
   const [expanded, expand] = useState(false)
   useEffect(() => { loadTalk(ref) }, [key])
   if (!entry?.data) {
     if (entry?.error && !entry.loading) return needsAccount(entry.error)
-      ? <div className="line talk-note" role="status" data-part="conversation-missing">{failure(entry.error)}<Button onClick={connections}>直接送出設定</Button></div>
-      : <div className="line warning" role="alert" data-part="conversation-error">{failure(entry.error)}<Button onClick={() => loadTalk(ref)}>重試</Button></div>
-    return <LoadingSkeleton label="對話"/>
+      ? <div className="line talk-note" role="status" data-part="conversation-missing">{failure(entry.error)}<Button onClick={connections}>{uiText("直接送出設定")}</Button></div>
+      : <div className="line warning" role="alert" data-part="conversation-error">{failure(entry.error)}<Button onClick={() => loadTalk(ref)}>{uiText("重試")}</Button></div>
+    return <LoadingSkeleton label={uiText("對話")}/>
   }
   const talk = entry.data, messages = talk.messages
   const people = { ...Object.fromEntries(Object.entries(known || {}).filter(([k]) => k.startsWith(talk.workspace + '/')).map(([k, v]) => [k.slice(talk.workspace.length + 1), v])), ...talk.people }
@@ -490,30 +505,31 @@ function Conversation({ talk: ref, zone, known, connections }) {
   for (let i = upto; i >= start; i--) if (messages[i].mine) { start = i; break }
   if (expanded) start = head
   const hidden = start - head
-  const name = m => m.mine ? '我' : m.bot || people[m.user] || 'Slack 成員'
+  const name = m => m.mine ? uiText('我') : m.bot || people[m.user] || uiText('Slack 成員')
   const line = m => <div key={m.ts} className={'msg talk-msg' + (m.mine ? ' mine' : '')} data-part="conversation-message" data-mine={m.mine || undefined} data-target={m.ts === talk.target || undefined}>
     <span className="avatar" aria-hidden="true">{[...name(m)][0]}</span>
     <div><div className="line"><strong>{name(m)}</strong><small>{hm(Number(m.ts) * 1000, zone)}</small>
-      {m.edited && <small>已編輯</small>}{m.ts === talk.target && <small className="talk-target">回覆這則</small>}</div>
+      {m.edited && <small>{uiText("已編輯")}</small>}{m.ts === talk.target && <small className="talk-target">{uiText("回覆這則")}</small>}</div>
       {m.text && <p><Markup parts={slackMarkup(m.text, people)}/></p>}
       {m.files.length > 0 && <small className="line talk-files"><Paperclip/>{m.files.join('、')}</small>}
-      {!talk.threaded && m.replies > 0 && <small>{m.replies} 則討論串回覆</small>}</div>
+      {!talk.threaded && m.replies > 0 && <small>{m.replies} {uiText("則討論串回覆")}</small>}</div>
   </div>
   // A thread keeps its first message on top; earlier replies fold under it.
-  return <section className="conversation" aria-label="Slack 對話" data-part="conversation">
+  return <section className="conversation" aria-label={uiText("Slack 對話")} data-part="conversation">
     {head > 0 && line(messages[0])}
-    {hidden > 0 ? <Button className="talk-more" onClick={() => expand(true)}>顯示較早的 {hidden} 則訊息</Button>
-      : !talk.threaded && talk.earlier && <Button className="talk-more" onClick={() => { expand(true); loadEarlier(ref) }}>載入較早的訊息</Button>}
-    {entry.pageError && <div className="line warning" role="alert">{failure(entry.pageError)}<Button onClick={() => loadEarlier(ref)}>重試</Button></div>}
+    {hidden > 0 ? <Button className="talk-more" onClick={() => expand(true)}>{uiText("顯示較早的")} {hidden} {uiText("則訊息")}</Button>
+      : !talk.threaded && talk.earlier && <Button className="talk-more" onClick={() => { expand(true); loadEarlier(ref) }}>{uiText("載入較早的訊息")}</Button>}
+    {entry.pageError && <div className="line warning" role="alert">{failure(entry.pageError)}<Button onClick={() => loadEarlier(ref)}>{uiText("重試")}</Button></div>}
     {messages.slice(start).map((m, i) => <Fragment key={m.ts}>
-      {start + i === upto + 1 && <small className="talk-divider">之後的訊息</small>}
+      {start + i === upto + 1 && <small className="talk-divider">{uiText("之後的訊息")}</small>}
       {line(m)}
     </Fragment>)}
-    {entry.failures >= 2 && <div className="line warning" role="alert">{failure(entry.error)}<Button onClick={() => loadTalk(ref)}>重試</Button></div>}
+    {entry.failures >= 2 && <div className="line warning" role="alert">{failure(entry.error)}<Button onClick={() => loadTalk(ref)}>{uiText("重試")}</Button></div>}
   </section>
 }
 
 function Thread({ t, tab, zone, learning, skip, back, known, connections, ...rest }) {
+  useUiLocale()
   const shownTalk = useTalks().get(t.talk ? talkKey(t.talk) : '')?.data
   const inTalk = new Set(shownTalk?.messages.map(m => m.ts.replace('.', '')) || [])
   const heard = new Set(t.messages.map(m => m.text.trim()))
@@ -525,11 +541,11 @@ function Thread({ t, tab, zone, learning, skip, back, known, connections, ...res
   const rule = d => learning?.find(r => r.projectId === d.projectId && r.workspace === (d.item.learningScope || d.item.workspace))
   return <article className="panel thread">
     <header className="line">
-      <Button variant="icon" className="thread-back" aria-label="返回列表" title="返回列表" onClick={back}><ArrowLeft/></Button>
+      <Button variant="icon" className="thread-back" aria-label={uiText("返回列表")} title={uiText("返回列表")} onClick={back}><ArrowLeft/></Button>
       <SourceMark source={t.source} name={sourceName(t.source, t.service)} size="lg"/>
       <div><small>{t.project}</small><h2>{t.title}</h2><small>{sourceName(t.source, t.service)}{t.place ? ' · ' + t.place : ''}</small></div>
-      {/^https:\/\//.test(t.target) && <a className="btn end open-thread" href={t.target} title={t.target}><ExternalLink/>開啟原串</a>}
-      {skip && t.state === 'working' && <Button className={/^https:\/\//.test(t.target) ? 'thread-skip' : 'end thread-skip'} disabled={rest.busy} onClick={() => skip([t])}><SkipForward/>略過</Button>}
+      {/^https:\/\//.test(t.target) && <a className="btn end open-thread" href={t.target} title={t.target}><ExternalLink/>{uiText("開啟原串")}</a>}
+      {skip && t.state === 'working' && <Button className={/^https:\/\//.test(t.target) ? 'thread-skip' : 'end thread-skip'} disabled={rest.busy} onClick={() => skip([t])}><SkipForward/>{uiText("略過")}</Button>}
     </header>
     {(t.talk || working.length > 0 || contexts.length > 0 || sent.length > 0) && <div className="timeline">
       {t.talk && <Conversation talk={t.talk} zone={zone} known={known} connections={connections}/>}
@@ -629,28 +645,30 @@ function useQueue() {
 const accountOf = ({ projectId, service, workspace }) => ({ projectId, service, workspace })
 
 function Account({ account, project, disabled, connect, onError }) {
+  useUiLocale()
   const { service, workspace, userId, credential, saved } = account
   const [removing, setRemoving] = useState(false)
   const slack = service === 'Slack'
   return <section aria-label={project + ' · ' + service}>
     <strong>{project} · {service}</strong>
     {slack && <small>{workspace} · {userId}</small>}
-    <div className="line"><span>{saved ? '先前儲存的權杖' : credential ? credentialLabel(credential) + (credential.sharedBy ? ' · 來自 ' + credential.sharedBy.name : '') : '保管庫項目已刪除'}</span>
-      <CredentialButton className="end" title={'選擇 ' + service + ' 權杖'} disabled={disabled} onError={onError}
-        onPick={item => connect({ ...accountOf(account), credential: item.id })}>更換</CredentialButton>
+    <div className="line"><span>{saved ? uiText('先前儲存的權杖') : credential ? credentialLabel(credential) + (credential.sharedBy ? uiText(' · 來自 ') + credential.sharedBy.name : '') : uiText('保管庫項目已刪除')}</span>
+      <CredentialButton className="end" title={uiText('選擇 ') + service + uiText(' 權杖')} disabled={disabled} onError={onError}
+        onPick={item => connect({ ...accountOf(account), credential: item.id })}>{uiText("更換")}</CredentialButton>
       <Button variant={removing ? 'danger' : 'secondary'} disabled={disabled} onBlur={() => setRemoving(false)}
-        onClick={() => removing ? connect({ ...accountOf(account), credential: null }) : setRemoving(true)}>{removing ? '確認移除' : '移除連線'}</Button></div>
-    {removing && <small role="status">已排程的直接發送不會送出，會移到「需處理」。</small>}
-    {slack && <small>更換或移除會清除這個工作區的核准次數，並關閉自動核准。</small>}
+        onClick={() => removing ? connect({ ...accountOf(account), credential: null }) : setRemoving(true)}>{removing ? uiText('確認移除') : uiText('移除連線')}</Button></div>
+    {removing && <small role="status">{uiText("已排程的直接發送不會送出，會移到「需處理」。")}</small>}
+    {slack && <small>{uiText("更換或移除會清除這個工作區的核准次數，並關閉自動核准。")}</small>}
   </section>
 }
 
 function Connections({ close }) {
+  useUiLocale()
   const [data, setData] = useState(null), [problem, warn] = useState('')
   const [projectId, setProject] = useState(''), [service, setService] = useState(''), [domain, setDomain] = useState('')
   const [busy, lock] = useState(false)
   async function load() { setData(await call('connections')) }
-  useEffect(() => { load().catch(() => warn('無法讀取連線。')) }, [])
+  useEffect(() => { load().catch(() => warn(uiText('無法讀取連線。'))) }, [])
   async function connect(input) {
     warn(''); lock(true)
     try {
@@ -664,26 +682,26 @@ function Connections({ close }) {
   const workspaces = data?.workspaces.filter(w => w.projectId === projectId && free({ ...w, service: 'Slack' })) || []
   const services = !projectId ? [] : [...['GitHub', 'Asana'].filter(name => free({ service: name })), ...(workspaces.length ? ['Slack'] : [])]
   const slack = service === 'Slack'
-  return <Modal label="直接送出設定" close={() => { if (!busy) close() }}>
+  return <Modal label={uiText("直接送出設定")} close={() => { if (!busy) close() }}>
     <div className="connections">
       {!data && !problem && <LoadingSkeleton/>}
       {data && <>
         {data.connections.map(a => <Account key={[a.projectId, a.service, a.workspace].join(':')} account={a} disabled={busy} connect={connect} onError={warn}
           project={data.projects.find(p => p.id === a.projectId)?.name || a.projectId}/>)}
-        <section aria-label="新增連線">
-          <strong>新增連線</strong>
-          <label>專案<select value={projectId} disabled={busy} onChange={e => { setProject(e.target.value); setService(''); setDomain('') }}>
-            <option value="" disabled>選擇專案</option>
+        <section aria-label={uiText("新增連線")}>
+          <strong>{uiText("新增連線")}</strong>
+          <label>{uiText("專案")}<select value={projectId} disabled={busy} onChange={e => { setProject(e.target.value); setService(''); setDomain('') }}>
+            <option value="" disabled>{uiText("選擇專案")}</option>
             {data.projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
-          <label>服務<select value={service} disabled={busy || !projectId} onChange={e => { setService(e.target.value); setDomain('') }}>
-            <option value="" disabled>選擇服務</option>
+          <label>{uiText("服務")}<select value={service} disabled={busy || !projectId} onChange={e => { setService(e.target.value); setDomain('') }}>
+            <option value="" disabled>{uiText("選擇服務")}</option>
             {services.map(name => <option key={name}>{name}</option>)}</select></label>
-          {slack && <label>Slack 工作區<select value={domain} disabled={busy} onChange={e => setDomain(e.target.value)}>
-            <option value="" disabled>選擇工作區</option>
+          {slack && <label>{uiText("Slack 工作區")}<select value={domain} disabled={busy} onChange={e => setDomain(e.target.value)}>
+            <option value="" disabled>{uiText("選擇工作區")}</option>
             {workspaces.map(w => <option key={w.workspace} value={w.workspace}>{w.workspace}</option>)}</select></label>}
-          {projectId && !data.workspaces.some(w => w.projectId === projectId) && <small>專案收到第一則 Slack 私訊草稿後，才能連接原工作區。</small>}
-          <CredentialButton variant="primary" title={'選擇 ' + service + ' 權杖'} disabled={busy || !service || (slack && !domain)} onError={warn}
-            onPick={item => connect({ projectId, service, ...(slack ? { workspace: domain } : {}), credential: item.id })}>選擇保管庫項目</CredentialButton>
+          {projectId && !data.workspaces.some(w => w.projectId === projectId) && <small>{uiText("專案收到第一則 Slack 私訊草稿後，才能連接原工作區。")}</small>}
+          <CredentialButton variant="primary" title={uiText('選擇 ') + service + uiText(' 權杖')} disabled={busy || !service || (slack && !domain)} onError={warn}
+            onPick={item => connect({ projectId, service, ...(slack ? { workspace: domain } : {}), credential: item.id })}>{uiText("選擇保管庫項目")}</CredentialButton>
         </section>
       </>}
       {problem && <p role="alert">{problem}</p>}
@@ -692,6 +710,7 @@ function Connections({ close }) {
 }
 
 function Learning({ data, read, close }) {
+  useUiLocale()
   const [problem, warn] = useState(''), [busy, lock] = useState(false)
   const pending = useRef(false)
   async function toggle({ projectId, workspace, enabled }) {
@@ -705,20 +724,20 @@ function Learning({ data, read, close }) {
     } catch (e) { warn(failure(e)) }
     finally { pending.current = false; clearTimeout(timer); lock(false) }
   }
-  return <Modal label="自動核准規則" close={close}>
+  return <Modal label={uiText("自動核准規則")} close={close}>
     <div className="learning" data-part="dm-learning">
-      <p>各工作區分開計算。開啟後，同類原稿連續 3 次直接送出，第 4 次起可自動核准下列短回覆或指定任務的連結通知，60 秒後核對來源再執行。可在「已排程」取消。</p>
-      <small>短回覆限一小時內的有效來源，簡報自建稿起算，批次核准同類只算一次。修改、排程或取消會重算該類次數。需要決策、含敏感內容或附件的草稿仍需本人核准。</small>
+      <p>{uiText("各工作區分開計算。開啟後，同類原稿連續 3 次直接送出，第 4 次起可自動核准下列短回覆或指定任務的連結通知，60 秒後核對來源再執行。可在「已排程」取消。")}</p>
+      <small>{uiText("短回覆限一小時內的有效來源，簡報自建稿起算，批次核准同類只算一次。修改、排程或取消會重算該類次數。需要決策、含敏感內容或附件的草稿仍需本人核准。")}</small>
       {(data.learning || []).map(rule => <section key={rule.projectId + ':' + rule.workspace}>
         <h3>{data.items.find(x => x.projectId === rule.projectId)?.project || rule.projectId}</h3>
-        <small>{rule.workspace.replace(':notify:', ' → 任務 ')}</small>
+        <small>{rule.workspace.replace(':notify:', uiText(' → 任務 '))}</small>
         {Object.entries(rule.streaks).filter(([k]) => k !== 'availability' || !rule.workspace.includes(':')).map(([key, n]) => <div key={key} className="line">
-          <div className="phrases">{categories[key]}<small>{key === 'notify' ? '僅轉交原始連結，不變更工作方向' : replies[key]?.join(' ／ ')}</small></div>
-          <span className="end" data-active={rule.enabled && n >= 3}>{!rule.enabled ? '需本人核准' : n >= 3 ? '自動核准' : n + ' / 3'}</span>
+          <div className="phrases">{categories[key]}<small>{key === 'notify' ? uiText('僅轉交原始連結，不變更工作方向') : replies[key]?.join(' ／ ')}</small></div>
+          <span className="end" data-active={rule.enabled && n >= 3}>{!rule.enabled ? uiText('需本人核准') : n >= 3 ? uiText('自動核准') : n + ' / 3'}</span>
         </div>)}
-        {rule.enabled && <small>關閉會清除次數，尚未領取的自動送出會回到待確認。</small>}
+        {rule.enabled && <small>{uiText("關閉會清除次數，尚未領取的自動送出會回到待確認。")}</small>}
         <Button disabled={busy} variant={rule.enabled ? 'secondary' : 'primary'} onClick={() => toggle(rule)}>
-          {rule.enabled ? '關閉並清除次數' : '開始記錄核准並依規則自動送出'}
+          {rule.enabled ? uiText('關閉並清除次數') : uiText('開始記錄核准並依規則自動送出')}
         </Button>
       </section>)}
       {problem && <p role="alert">{problem}</p>}
@@ -728,26 +747,28 @@ function Learning({ data, read, close }) {
 
 /** Several threads at once: their texts are not on screen, so the person reads them here first. */
 function Batch({ batch, zone, close, submit, busy, problem, settings }) {
+  useUiLocale()
   const { action, drafts } = batch
-  const title = action === 'cancel' ? '取消排程' : action === 'send' ? '立即送出' : '依建議時間排程'
-  return <Modal label={title + ' · ' + drafts.length + ' 則'} close={() => { if (!busy) close() }}>
+  const title = action === 'cancel' ? uiText('取消排程') : action === 'send' ? uiText('立即送出') : uiText('依建議時間排程')
+  return <Modal label={title + ' · ' + drafts.length + uiText(' 則')} close={() => { if (!busy) close() }}>
     <div className="review">{drafts.map(({ d, when }) => <section key={d.key}>
       <small>{d.project} › {d.task}</small>
       <h3>{d.title}</h3>
       <div>{sourceName(d.source, d.service)}{d.place ? ' · ' + d.place : ''}</div>
-      <p>{d.text ? <SlackText d={d}/> : '僅執行下列操作，不回覆原串。'}</p>
+      <p>{d.text ? <SlackText d={d}/> : uiText('僅執行下列操作，不回覆原串。')}</p>
       {d.actions?.map((a, i) => <div key={i}><strong>{i + 1}. {a.title}</strong><p>{a.body}</p></div>)}
       {d.attachments.map(file => <small className="line" key={file.id}><Paperclip/>{file.name}</small>)}
-      <strong>{action === 'cancel' ? '取消排程，不會送出' : when ? hm(when, zone) + ' 送出' : '立即送出'}</strong>
+      <strong>{action === 'cancel' ? uiText('取消排程，不會送出') : when ? hm(when, zone) + uiText(' 送出') : uiText('立即送出')}</strong>
     </section>)}</div>
     {problem && <p role="alert">{problem}</p>}
-    <footer className="line">{settings && <Button disabled={busy} onClick={settings}>直接送出設定</Button>}
-      <Button className="end" disabled={busy} onClick={close}>返回</Button>
-      <Button variant="primary" disabled={busy} onClick={submit}>確認{title}</Button></footer>
+    <footer className="line">{settings && <Button disabled={busy} onClick={settings}>{uiText("直接送出設定")}</Button>}
+      <Button className="end" disabled={busy} onClick={close}>{uiText("返回")}</Button>
+      <Button variant="primary" disabled={busy} onClick={submit}>{uiText("確認")}{title}</Button></footer>
   </Modal>
 }
 
 function Inbox() {
+  useUiLocale()
   const [settings, configure] = useState(false)
   const { data, error, read, put, edits, save, update, revert, unsaved } = useQueue()
   const [tab, setTab] = useState('pending'), [grouping, setGrouping] = useState('project'), [ordering, setOrdering] = useState('activity')
@@ -795,7 +816,7 @@ function Inbox() {
     ;(async () => { for (const ref of unread) { if (stopped) return; await loadTalk(ref) } })()
     return () => { stopped = true }
   }, [unread.map(talkKey).join()])
-  if (!data) return error ? <div role="alert">{error}<Button onClick={read}>重試</Button></div> : <LoadingSkeleton label="訊息匣"/>
+  if (!data) return error ? <div role="alert">{error}<Button onClick={read}>{uiText("重試")}</Button></div> : <LoadingSkeleton label={uiText("訊息匣")}/>
   const present = [...new Set(threads.filter(t => t.state === tab).map(t => t.source))]
   const failed = [...edits.values()].filter(r => r.issue)
   const state = tab === 'scheduled' ? 'scheduled' : 'pending'
@@ -842,7 +863,7 @@ function Inbox() {
   // Decisions enter only saved revisions.
   async function confirmed(d) {
     if (unsaved(d.id)) await save(d.id)
-    if (unsaved(d.id)) throw Error('修改尚未儲存，請先重試或捨棄修改。')
+    if (unsaved(d.id)) throw Error(uiText('修改尚未儲存，請先重試或捨棄修改。'))
     const latest = data.items.find(r => r.id === d.id)
     return latest && latest.revision >= d.ref.revision ? stamp(latest) : d.ref
   }
@@ -851,10 +872,10 @@ function Inbox() {
     if (result?.items) put(result.items)
   }
   const moves = (kind, d) => kind !== 'reschedule' && !(kind === 'revise' && d.origin === 'outbox')
-  const said = (kind, d, value) => kind === 'send' ? '已核准送出'
-    : kind === 'schedule' || kind === 'reschedule' ? '已排程 ' + hm(value, zone) + '，可在「已排程」取消'
-    : kind === 'cancel' ? (d.origin === 'outbox' ? '已取消排程，回到需要我處理' : '已取消排程，訊息沒有送出')
-    : kind === 'dismiss' ? '已略過' : '已交回「' + d.task + '」修改'
+  const said = (kind, d, value) => kind === 'send' ? uiText('已核准送出')
+    : kind === 'schedule' || kind === 'reschedule' ? uiText('已排程 ') + hm(value, zone) + uiText('，可在「已排程」取消')
+    : kind === 'cancel' ? (d.origin === 'outbox' ? uiText('已取消排程，回到需要我處理') : uiText('已取消排程，訊息沒有送出'))
+    : kind === 'dismiss' ? uiText('已略過') : uiText('已交回「') + d.task + uiText('」修改')
   // A decision that moves the thread to another tab collapses its row, then the list updates.
   async function act(kind, d, value) {
     if (running.current) return false
@@ -906,7 +927,7 @@ function Inbox() {
     running.current = false; lock(false)
     if (problems.length) { warn(problems.join('\n')); setFix(account); return }
     review(null); pick(new Set())
-    flash(batch.action === 'cancel' ? '已取消排程' : batch.action === 'send' ? '已核准送出' : '已排程，可在「已排程」取消')
+    flash(batch.action === 'cancel' ? uiText('已取消排程') : batch.action === 'send' ? uiText('已核准送出') : uiText('已排程，可在「已排程」取消'))
   }
   // 略過 closes every task handling the conversation, also when a task handles other messages too; nothing is sent.
   async function skip(list) {
@@ -923,8 +944,8 @@ function Inbox() {
       await Promise.all([read(), sleep(LEAVE_MS)])
       if (result.failed.length) {
         clearTimeout(toastTimer.current)
-        setToast({ text: (result.skipped.length ? result.failed.length + ' 個任務無法略過：' : '') + result.failed[0].reason, open: true, bad: true, undo })
-      } else flash(list.length > 1 ? '已略過 ' + list.length + ' 串' : '已略過', undo)
+        setToast({ text: (result.skipped.length ? result.failed.length + uiText(' 個任務無法略過：') : '') + result.failed[0].reason, open: true, bad: true, undo })
+      } else flash(list.length > 1 ? uiText('已略過 ') + list.length + uiText(' 串') : uiText('已略過'), undo)
     } catch (e) { fail(e); read() }
     finally {
       setLeaving(s => { const n = new Set(s); ids.forEach(id => n.delete(id)); return n })
@@ -938,7 +959,7 @@ function Inbox() {
     try {
       await call('taskRestore', { taskIds })
       await read()
-      flash('已復原')
+      flash(uiText('已復原'))
     } catch (e) { fail(e) }
     finally { running.current = false; lock(false) }
   }
@@ -949,24 +970,24 @@ function Inbox() {
       <SlidingTabs tab={tab} counts={counts} onChange={key => { setTab(key); pick(new Set()); choose('') }}/>
       <span className="end"/>
       <DisplayMenu grouping={grouping} setGrouping={value => display({ grouping: value })} ordering={ordering} setOrdering={value => display({ ordering: value })}/>
-      {!!data.learning?.length && <Button className="display-trigger" onClick={() => configure('learning')}>自動核准規則</Button>}
-      <Button className="display-trigger voice-trigger" onClick={() => configure('voice')}><PenLine/>代寫語氣</Button>
-      <Button variant="icon" aria-label="直接送出設定" title="直接送出設定" onClick={() => configure(true)}><Settings2/></Button>
+      {!!data.learning?.length && <Button className="display-trigger" onClick={() => configure('learning')}>{uiText("自動核准規則")}</Button>}
+      <Button className="display-trigger voice-trigger" onClick={() => configure('voice')}><PenLine/>{uiText("代寫語氣")}</Button>
+      <Button variant="icon" aria-label={uiText("直接送出設定")} title={uiText("直接送出設定")} onClick={() => configure(true)}><Settings2/></Button>
     </header>
     {settings === 'learning' && <Learning data={data} read={read} close={() => configure(false)}/>}
     {settings === true && <Connections close={() => configure(false)}/>}
-    {error && <div role="alert">{error} <Button onClick={read}>重試</Button></div>}
-    {failed.length > 0 && <div role="alert">{failed.length} 則修改尚未儲存 <Button onClick={() => { setTab('pending'); choose(threads.find(t => t.drafts.some(d => d.id === failed[0].id))?.id || '') }}>查看</Button></div>}
+    {error && <div role="alert">{error} <Button onClick={read}>{uiText("重試")}</Button></div>}
+    {failed.length > 0 && <div role="alert">{failed.length} {uiText("則修改尚未儲存")} <Button onClick={() => { setTab('pending'); choose(threads.find(t => t.drafts.some(d => d.id === failed[0].id))?.id || '') }}>{uiText("查看")}</Button></div>}
     {/* A narrow page shows the list or the open thread, not both squeezed. */}
     <main data-pane={current && rows.some(t => t.id === current) ? 'detail' : 'list'}>
       <aside>
         <div className="line rail">
-          {selectable && <Checkbox aria-label="選取全部" ref={el => { if (el) el.indeterminate = chosen.length > 0 && chosen.length < rows.length }}
+          {selectable && <Checkbox aria-label={uiText("選取全部")} ref={el => { if (el) el.indeterminate = chosen.length > 0 && chosen.length < rows.length }}
             checked={rows.length > 0 && chosen.length === rows.length} disabled={!rows.length} onChange={() => toggle(rows)}/>}
-          <Search/><Input type="search" placeholder="搜尋訊息串、專案或內容" aria-label="搜尋" value={query} onChange={e => { search(e.target.value); pick(new Set()) }}/>
+          <Search/><Input type="search" placeholder={uiText("搜尋訊息串、專案或內容")} aria-label={uiText("搜尋")} value={query} onChange={e => { search(e.target.value); pick(new Set()) }}/>
         </div>
-        <div className="line source-filter" role="group" aria-label="來源">
-          <Pressable aria-pressed={!source} onClick={() => setSource('')}>全部</Pressable>
+        <div className="line source-filter" role="group" aria-label={uiText("來源")}>
+          <Pressable aria-pressed={!source} onClick={() => setSource('')}>{uiText("全部")}</Pressable>
           {[...threadsModule.sources, 'other'].filter(s => present.includes(s) || source === s).map(s =>
             <Pressable key={s} aria-pressed={source === s} onClick={() => { setSource(source === s ? '' : s); pick(new Set()) }} title={sourceName(s)}>
               <SourceMark source={s} name={sourceName(s)} size="sm"/>{sourceName(s)}</Pressable>)}
@@ -977,16 +998,16 @@ function Inbox() {
       {item ? <Thread key={item.id} t={item} tab={tab} zone={zone} learning={data.learning} settings={() => configure('learning')} act={act} busy={busy} skip={skippable ? skip : null}
         back={() => choose('')} known={data.names} connections={() => configure(true)}
         update={update} save={save} revert={revert} uploading={setUploads} setBody={setBody} openTask={openTask}/>
-        : <div className="panel empty">{query || source ? '沒有符合的訊息串' : '目前沒有' + tabs[tab] + '的訊息'}</div>}
+        : <div className="panel empty">{query || source ? uiText('沒有符合的訊息串') : uiText('目前沒有') + tabs[tab] + uiText('的訊息')}</div>}
     </main>
     {barExit.mounted && <footer className="line bar panel" data-state={barExit.state}>
-      <strong>已選 {chosen.length} 串</strong>
-      {tab !== 'working' && <small>{chosen.reduce((n, t) => n + t.drafts.filter(d => d.state === state).length, 0)} 則草稿</small>}
+      <strong>{uiText("已選")} {chosen.length} {uiText("串")}</strong>
+      {tab !== 'working' && <small>{chosen.reduce((n, t) => n + t.drafts.filter(d => d.state === state).length, 0)} {uiText("則草稿")}</small>}
       <div className="line actions end">
-        {tab === 'working' ? <Button variant="primary" disabled={busy} onClick={() => skip(chosen)}><SkipForward/>略過</Button>
-          : tab === 'scheduled' ? <Button disabled={busy} onClick={() => ask('cancel')}><Undo2/>取消排程</Button> : <>
-          <Button disabled={busy || uploads > 0} onClick={() => ask('send')}><Send/>立即送出</Button>
-          <Button variant="primary" disabled={busy || uploads > 0} onClick={() => ask('schedule')}><CalendarClock/>依建議時間排程</Button>
+        {tab === 'working' ? <Button variant="primary" disabled={busy} onClick={() => skip(chosen)}><SkipForward/>{uiText("略過")}</Button>
+          : tab === 'scheduled' ? <Button disabled={busy} onClick={() => ask('cancel')}><Undo2/>{uiText("取消排程")}</Button> : <>
+          <Button disabled={busy || uploads > 0} onClick={() => ask('send')}><Send/>{uiText("立即送出")}</Button>
+          <Button variant="primary" disabled={busy || uploads > 0} onClick={() => ask('schedule')}><CalendarClock/>{uiText("依建議時間排程")}</Button>
         </>}
       </div>
     </footer>}
@@ -994,9 +1015,9 @@ function Inbox() {
       settings={fix ? () => { review(null); warn(''); configure(true) } : null}/>}
     {toastExit.mounted && toast && <div className="toast" role={toast.bad ? 'alert' : 'status'} data-tone={toast.bad ? 'bad' : undefined} data-state={toastExit.state}>
       {toast.bad ? <CircleAlert/> : <Check/>}{toast.text}
-      {toast.settings && <Button onClick={() => { setToast(v => ({ ...v, open: false })); configure(true) }}>直接送出設定</Button>}
-      {toast.undo && <Button disabled={busy} onClick={toast.undo}><Undo2/>復原</Button>}
-      <Button variant="icon" aria-label="關閉" onClick={() => setToast(v => ({ ...v, open: false }))}><X/></Button></div>}
+      {toast.settings && <Button onClick={() => { setToast(v => ({ ...v, open: false })); configure(true) }}>{uiText("直接送出設定")}</Button>}
+      {toast.undo && <Button disabled={busy} onClick={toast.undo}><Undo2/>{uiText("復原")}</Button>}
+      <Button variant="icon" aria-label={uiText("關閉")} onClick={() => setToast(v => ({ ...v, open: false }))}><X/></Button></div>}
   </div>
 }
 createRoot(document.getElementById('root')).render(<Inbox/>)

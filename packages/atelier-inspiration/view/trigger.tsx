@@ -1,3 +1,4 @@
+import { t as uiText, useLocale as useUiLocale } from '../messages'
 import { Pressable } from '../../../view-ui/Controls'
 import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -8,6 +9,7 @@ import './theme.css'
 import './trigger.css'
 
 export function Trigger({ host, state, now = Date.now }: { host: ViewBridge; state: ViewState; now?: () => number }) {
+  useUiLocale()
   const open = state.params.open === 'true'
   const wasOpen = useRef(open)
   const closing = wasOpen.current && !open
@@ -25,7 +27,7 @@ export function Trigger({ host, state, now = Date.now }: { host: ViewBridge; sta
     if (open && ready && !available) host.emit('dismiss')
   }, [host, open, ready, available])
   if (!ready || !available || closing || settling) return null
-  const label = '靈感：抽一件現在可以做的小事'
+  const label = uiText('靈感：抽一件現在可以做的小事')
   return <Pressable type="button" className="inspiration-trigger" data-active={open || undefined}
     aria-expanded={open} aria-label={label} title={label}
     onClick={() => host.emit(open ? 'dismiss' : 'open')}

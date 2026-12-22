@@ -1,3 +1,4 @@
+import { getLocale, msg, t as uiText, useLocale as useUiLocale } from '../messages'
 import { Pressable, Input, Button } from '../../../view-ui/Controls'
 import { LoadingSkeleton } from '../../../view-ui/LoadingSkeleton'
 import { PageHeader } from '../../../view-ui/Layout'
@@ -17,13 +18,16 @@ type Host = {
 const automatic = (m:Metric) => m.id==='points' || m.id==='billing'
 const number = (v:number) => v.toLocaleString('en-US',{maximumFractionDigits:2})
 const format = (v:number,m:Metric) => ['NT$','USD'].includes(m.unit) ? m.unit+' '+number(v) : number(v)+m.unit
-const monthName = (month:string) => month.replace('-',' 年 ')+' 月'
+const monthName = (month:string, short = false) => getLocale() === 'en'
+  ? new Date(month + '-01T00:00:00Z').toLocaleDateString('en', { timeZone: 'UTC', month: short ? 'short' : 'long', ...(short ? {} : {year: 'numeric' as const}) })
+  : (short ? String(Number(month.slice(5))) : month.replace('-',' 年 ')) + '月'
 
 type Edit = { month:string; id:string; previous:number|null }
 function Trend({m,report,months,selected,select,failed,editing,edit,commit,host}:{
   editing:Edit|null;edit:(value:Edit|null)=>void;commit:(ledger:Ledger)=>void;host:Host
   m:Metric;report:Report;months:string[];selected:string;select:(s:string)=>void;failed:boolean
 }) {
+  useUiLocale()
   const source = m.id==='points' ? report.points : m.id==='billing' ? report.billing : undefined
   const rows = months.map(month => {
     if (automatic(m)) return source?.find(r=>r.month===month)
@@ -50,28 +54,28 @@ function Trend({m,report,months,selected,select,failed,editing,edit,commit,host}
   const loading=automatic(m)&&source===undefined&&!failed
   const has=values.some(v=>v!=null)
   const partial=current?.partial || (points && selected===report.today.slice(0,7))
-  const label=points?'月均參考':m.quarter?'每季上限':m.id==='billing'?'換算參考':'目標'
+  const label=points?uiText('月均參考'):m.quarter?uiText('每季上限'):m.id==='billing'?uiText('換算參考'):uiText('目標')
   const editable = !report.snapshot && !automatic(m)
-  const value = current ? format(current.value,m) : loading ? '讀取中…' : '—'
+  const value = current ? format(current.value,m) : loading ? uiText('讀取中…') : '—'
   return <article className="k-card" data-part="monthly-metric">
     <div className="k-info">
-      <PageHeader><h3>{m.name}{points?' · 估算':''}</h3></PageHeader>
+      <PageHeader><h3>{m.name}{points?uiText(' · 估算'):''}</h3></PageHeader>
       <div className="k-stat">
         {editing?.id===m.id
           ? <MetricValue metric={m} editing={editing} host={host} cancel={()=>edit(null)} finish={commit}/>
           : editable
-            ? <Pressable className="k-value" disabled={!!editing} aria-label={`${m.name}，${monthName(selected)}，${current?value:'尚無實績'}，記錄實績`}
+            ? <Pressable className="k-value" disabled={!!editing} aria-label={msg`${m.name}，${monthName(selected)}，${current?value:uiText('尚無實績')}，記錄實績`}
                 onClick={()=>edit({id:m.id,month:selected,previous:current?.value??null})}>
-                <b>{current ? value : '記錄實績'}</b><PencilLine size={14} aria-hidden="true"/>
+                <b>{current ? value : uiText('記錄實績')}</b><PencilLine size={14} aria-hidden="true"/>
               </Pressable>
             : <b>{value}</b>}
-        {partial && <small>{selected===report.today.slice(0,7)?'本月累計':'部分月份'}{current?.estimated?' · 預估':''}</small>}
-        {current?.missing ? <small>{current.missing} 件未估</small> : null}
+        {partial && <small>{selected===report.today.slice(0,7)?uiText('本月累計'):uiText('部分月份')}{current?.estimated?uiText(' · 預估'):''}</small>}
+        {current?.missing ? <small>{current.missing} {uiText("件未估")}</small> : null}
       </div>
       <div className="k-target">{label} {order} {format(target,m)}</div>
-      {m.quarter && <small>季累計 {cumulative==null?'—':number(cumulative)} / {format(m.target,m)}</small>}
-      {failed && <div role="status">來源暫時無法更新{source?'，保留上次資料':''}</div>}
-      <footer>{m.quarter&&!points?'圖示季累計。':''}{m.note}{points?' Asana PM 功能票按完成月加總 Cost，排除母票。':''}</footer>
+      {m.quarter && <small>{uiText("季累計")} {cumulative==null?'—':number(cumulative)} / {format(m.target,m)}</small>}
+      {failed && <div role="status">{uiText("來源暫時無法更新")}{source?uiText('，保留上次資料'):''}</div>}
+      <footer>{m.quarter&&!points?uiText('圖示季累計。'):''}{m.note}{points?uiText(' Asana PM 功能票按完成月加總 Cost，排除母票。'):''}</footer>
     </div>
     <div className="k-plot">
       <svg viewBox="0 0 480 112" preserveAspectRatio="none" aria-hidden="true">
@@ -83,10 +87,10 @@ function Trend({m,report,months,selected,select,failed,editing,edit,commit,host}
           <circle cx={x(i)} cy={y(v)} r={months[i]===selected?5:3.3} fill={rows[i]?.partial?'var(--surface)':'var(--accent)'} stroke="var(--accent)" strokeWidth="2"/>
         </g>)}
       </svg>
-      {!has&&!loading&&<span className="k-missing">{m.quarter&&rows.some(Boolean)?'季累計缺少月份':'尚無實績'}</span>}
+      {!has&&!loading&&<span className="k-missing">{m.quarter&&rows.some(Boolean)?uiText('季累計缺少月份'):uiText('尚無實績')}</span>}
       <div className="k-months">{months.map((month,i)=>{
-        const title=monthName(month)+' · '+(rows[i]?format(rows[i]!.value,m):'無資料')
-        return <Pressable key={month} aria-label={title} title={title} disabled={!!editing} aria-pressed={selected===month} onClick={()=>select(month)}><span>{Number(month.slice(5))}月</span></Pressable>
+        const title=monthName(month)+' · '+(rows[i]?format(rows[i]!.value,m):uiText('無資料'))
+        return <Pressable key={month} aria-label={title} title={title} disabled={!!editing} aria-pressed={selected===month} onClick={()=>select(month)}><span>{monthName(month, true)}</span></Pressable>
       })}</div>
     </div>
   </article>
@@ -95,6 +99,7 @@ function Trend({m,report,months,selected,select,failed,editing,edit,commit,host}
 function MetricValue({metric,editing,host,finish,cancel}:{
   metric:Metric;editing:Edit;host:Host;finish:(v:Ledger)=>void;cancel:()=>void
 }) {
+  useUiLocale()
   const input = useRef<HTMLInputElement>(null)
   const lock = useRef(false)
   const [busy,setBusy] = useState(false)
@@ -112,7 +117,7 @@ function MetricValue({metric,editing,host,finish,cancel}:{
     setBusy(true)
     try { finish(await host.call('atelier-team-timeline.record',{month,changes:[{id,previous,value}]})) }
     catch {
-      setError('無法儲存，請取消後重新確認實績。')
+      setError(uiText('無法儲存，請取消後重新確認實績。'))
       lock.current = false
       setBusy(false)
     }
@@ -125,14 +130,15 @@ function MetricValue({metric,editing,host,finish,cancel}:{
         if(event.key==='Enter'){event.preventDefault();void save()}
         if(event.key==='Escape'){event.preventDefault();event.stopPropagation();cancel()}
       }}/>
-    <Pressable disabled={busy} aria-label={clearing?'確認清除實績，無法復原':'儲存'} title={clearing?'確認清除實績，無法復原':'儲存'} onClick={()=>void save()}><Check size={16}/></Pressable>
-    <Pressable disabled={busy} aria-label="取消" title="取消" onClick={cancel}><X size={16}/></Pressable>
-    {empty && <span role="alert">將清除{monthName(month)}的「{metric.name}」實績，無法復原。{clearing && '再按一次確認。'}</span>}
+    <Pressable disabled={busy} aria-label={clearing?uiText('確認清除實績，無法復原'):uiText('儲存')} title={clearing?uiText('確認清除實績，無法復原'):uiText('儲存')} onClick={()=>void save()}><Check size={16}/></Pressable>
+    <Pressable disabled={busy} aria-label={uiText("取消")} title={uiText("取消")} onClick={cancel}><X size={16}/></Pressable>
+    {empty && <span role="alert">{uiText("將清除")}{monthName(month)}{uiText("的「")}{metric.name}{uiText("」實績，無法復原。")}{clearing && uiText('再按一次確認。')}</span>}
     {error && <span role="alert">{error}</span>}
   </div>
 }
 
 export default function Monthly({host,active,back}:{host:Host;active:boolean;back:()=>void}) {
+  useUiLocale()
   const [report,setReport]=useState<Report>()
   const [error,setError]=useState(false)
   const [failed,setFailed]=useState<string[]>([])
@@ -172,16 +178,16 @@ export default function Monthly({host,active,back}:{host:Host;active:boolean;bac
   const month=editing?.month ?? (months.includes(selected)?selected:now)
   return <section className="k-page">
     <div className="k-toolbar">
-      <Button variant="icon" aria-label="團隊時間軸" title="返回團隊時間軸" disabled={!!editing} onClick={back}><ArrowLeft size={18}/></Button>
-      <h2>{report?.title??'每月 KPI'}</h2>
-      {report&&<SelectField isDisabled={!!editing} size="compact" aria-label="檢視月份" value={month} onChange={select}
+      <Button variant="icon" aria-label={uiText("團隊時間軸")} title={uiText("返回團隊時間軸")} disabled={!!editing} onClick={back}><ArrowLeft size={18}/></Button>
+      <h2>{report?.title??uiText('每月 KPI')}</h2>
+      {report&&<SelectField isDisabled={!!editing} size="compact" aria-label={uiText("檢視月份")} value={month} onChange={select}
         options={[...months].reverse().map(value => ({ value, label: monthName(value) }))}/>}
     </div>
-    {error&&<div className="team-warning" role="alert">無法更新每月 KPI。<Pressable onClick={()=>retry(n=>n+1)}>重試</Pressable></div>}
+    {error&&<div className="team-warning" role="alert">{uiText("無法更新每月 KPI。")}<Pressable onClick={()=>retry(n=>n+1)}>{uiText("重試")}</Pressable></div>}
     {report?<main>
       <div className="k-grid">{report.metrics.map(m=><Trend key={m.id} m={m} report={report} months={months} selected={month} select={select} failed={failed.includes(m.id)}
         editing={editing} edit={value=>{edit(value);if (!value) retry(n=>n+1)}} host={host}
         commit={values=>{select(month);edit(null);setReport(old=>({...old!,values}));retry(n=>n+1)}}/>)}</div>
-    </main>:!error&&<LoadingSkeleton className="team-first" label="讀取每月 KPI"/>}
+    </main>:!error&&<LoadingSkeleton className="team-first" label={uiText("讀取每月 KPI")}/>}
   </section>
 }

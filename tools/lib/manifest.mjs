@@ -17,7 +17,7 @@ const CONTRIBUTION_KEYS = new Set([...EXECUTABLE_KEYS, 'background', 'commands',
 const SLOTS = new Set(['chat.footer', 'settings.page', 'workspace.page', 'overlay.utility-trigger', 'overlay.utility-panel', 'task.detail', 'review.host-list'])
 const PACKAGE_PATH = /^(?:\.\/)?[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*$/
 /** Fields the daemon reads from an SDK package.json; stage-dist keeps exactly these. */
-export const NORMALIZED_FIELDS = ['name', 'displayName', 'version', 'description', 'type', 'main', 'engines', 'category', 'icon', 'contributes']
+export const NORMALIZED_FIELDS = ['name', 'displayName', 'displayNames', 'descriptions', 'version', 'description', 'type', 'main', 'engines', 'category', 'icon', 'contributes']
 
 const record = value => !!value && typeof value === 'object' && !Array.isArray(value)
 const versionParts = value => (typeof value === 'string' ? VERSION.exec(value)?.slice(1).map(Number) : undefined)

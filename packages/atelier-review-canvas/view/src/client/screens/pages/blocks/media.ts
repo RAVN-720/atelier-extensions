@@ -1,3 +1,4 @@
+import { t as uiText } from '../../../../../../messages'
 import type { Img } from '../../../../shared/page-blocks'
 
 /** The host's full-screen gallery (the extension bridge's `openMedia`); set by the view's entry, absent in tests and the preview. */
@@ -21,7 +22,7 @@ export function openPictures(canvasId: string, title: string, images: readonly I
   const first = shown.find(entry => entry.image.sha256 === opened) ?? shown[0]
   if (!opener || !first) return
   void opener({
-    title: title.slice(0, 100) || '圖片',
+    title: title.slice(0, 100) || uiText('圖片'),
     items: shown.map(({ img, index, image }) => ({ id: image.sha256, page: String(index), width: image.width, height: image.height, label: clip(img.label, 40), caption: clip(img.caption, 2000) })),
     openId: first.image.sha256,
     image: { procedure: 'canvas.asset', input: { canvasId }, key: 'sha256', progressive: true }

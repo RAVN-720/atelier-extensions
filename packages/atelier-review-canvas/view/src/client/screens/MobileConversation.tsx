@@ -1,3 +1,4 @@
+import { t as uiText, useLocale as useUiLocale } from '../../../../messages'
 import { Button, Pressable, Input } from '../../../../../../view-ui/Controls'
 // Vendored subset of the host's src/client/screens/MobileConversation.tsx: the Markdown
 // renderer canvas replies and task pages use (canvas references, links, tables, copyable code and quotes).
@@ -12,19 +13,20 @@ import { Check, Copy } from 'lucide-react'
 import { remarkOwnerMentions, remarkCanvasReferences, type CanvasReference } from '../owners/mention-pill'
 
 function CopyBlock({ children, quote = false }: { children: ReactNode; quote?: boolean }) {
+  useUiLocale()
   const ref = useRef<HTMLDivElement>(null)
   const [status, setStatus] = useState('')
   return (
     <div className="mobile-copy-block" ref={ref}>
       <Button variant="icon"
         type="button"
-        aria-label={quote ? '複製引用' : '複製程式碼'}
+        aria-label={quote ? uiText('複製引用') : uiText('複製程式碼')}
         onClick={() => {
           const text = ref.current?.querySelector(quote ? 'blockquote' : 'pre')?.textContent ?? ''
           void Promise.resolve()
             .then(() => navigator.clipboard.writeText(text))
-            .then(() => setStatus('已複製'))
-            .catch(() => setStatus('無法複製'))
+            .then(() => setStatus(uiText('已複製')))
+            .catch(() => setStatus(uiText('無法複製')))
         }}
       >
         <Copy size={16} />
@@ -52,7 +54,7 @@ const markdownComponents: Components = {
     if (match && onCanvasReference && canvasReferences?.some(canvas => canvas.id === canvasId)) return <Pressable type="button" className="cv-reference" onClick={event => { event.stopPropagation(); onCanvasReference(canvasId, match[2] ? Number(match[2]) : null) }}>{children}</Pressable>
     return /^https?:\/\//.test(href ?? '') ? <a href={href} target="_blank" rel="noreferrer">{children}</a> : <span>{children}</span>
   },
-  img: ({ alt }) => <span>{alt || '圖片附件'}</span>
+  img: ({ alt }) => <span>{alt || uiText('圖片附件')}</span>
 }
 
 // The rich tone (task notes and doc pages): task-list boxes as coloured check marks, colours from rich-markdown.css.
@@ -61,7 +63,7 @@ const richMarkdownComponents: Components = {
   ...markdownComponents,
   blockquote: ({ children }) => <blockquote>{children}</blockquote>,
   input: ({ type, checked }) => type === 'checkbox'
-    ? <span className="rich-check" data-checked={checked || undefined} role="img" aria-label={checked ? '已完成' : '未完成'}>{checked && <Check size={12} strokeWidth={3} aria-hidden="true"/>}</span>
+    ? <span className="rich-check" data-checked={checked || undefined} role="img" aria-label={checked ? uiText('已完成') : uiText('未完成')}>{checked && <Check size={12} strokeWidth={3} aria-hidden="true"/>}</span>
     : <Input type={type} disabled/>
 }
 

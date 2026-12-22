@@ -1,3 +1,4 @@
+import { msg, t as uiText, useLocale as useUiLocale } from '../../messages'
 import { Pressable } from '../../../../view-ui/Controls'
 import { Dialog } from '../../../../view-ui/Overlay'
 import { List, ListItem, PageHeader } from '../../../../view-ui/Layout'
@@ -32,9 +33,9 @@ type Props = {
 }
 
 type SideView = 'calendars' | 'rules'
-const SIDE_LABEL: Record<SideView, string> = { calendars: '日曆來源', rules: '排程規則' }
+const SIDE_LABEL: Record<SideView, string> = { get calendars() { return uiText('日曆來源') }, get rules() { return uiText('排程規則') } }
 
-const LEGEND = [{ kind: 'current', label: '現在' }, { kind: 'focus', label: '專注' }, { kind: 'fragment', label: '零碎' }, { kind: 'meeting', label: '會議' }, { kind: 'done', label: '完成' }]
+const LEGEND = [{ kind: 'current', get label() { return uiText('現在') } }, { kind: 'focus', get label() { return uiText('專注') } }, { kind: 'fragment', get label() { return uiText('零碎') } }, { kind: 'meeting', get label() { return uiText('會議') } }, { kind: 'done', get label() { return uiText('完成') } }]
 
 /** Screen 7: a day's calendar in a Google Calendar day view (0:00–24:00), anchored under the badge.
  * Nonmodal: the desktop stays usable; the same button or the close control closes it.
@@ -42,6 +43,7 @@ const LEGEND = [{ kind: 'current', label: '現在' }, { kind: 'focus', label: '�
  * Every day, past or future, is where they add and edit (screens 8–11); a day not planned yet shows its projection
  * with the items that have no time listed under the header. */
 export const TimeboxDayPanel = forwardRef<HTMLElement, Props>(function TimeboxDayPanel({ client, now, at, today, commands, flow, onClose, onOpenCalendarAuth, onLayoutChange }, ref) {
+  useUiLocale()
   const [offset, setOffset] = useState(0)
   const isToday = offset === 0
   const date = isToday ? today : shiftDate(today, offset)
@@ -120,8 +122,8 @@ export const TimeboxDayPanel = forwardRef<HTMLElement, Props>(function TimeboxDa
     else { event.preventDefault(); onClose() }
   }
 
-  const close = <Pressable type="button" className="tbh-panel-icon" aria-label="關閉行事曆" title="關閉行事曆" onClick={onClose}><X size={18} aria-hidden="true"/></Pressable>
-  const label = `${longDate(date)}的行事曆`
+  const close = <Pressable type="button" className="tbh-panel-icon" aria-label={uiText("關閉行事曆")} title={uiText("關閉行事曆")} onClick={onClose}><X size={18} aria-hidden="true"/></Pressable>
+  const label = msg`${longDate(date)}的行事曆`
   const sideButton = (view: SideView) => <Pressable ref={sideButtons[view]} type="button" className="tbh-panel-icon"
     aria-label={SIDE_LABEL[view]} title={SIDE_LABEL[view]} aria-disabled={Boolean(preview) || undefined} onClick={() => openSide(view)}>
     {view === 'calendars' ? <CalendarCog size={18} aria-hidden="true"/> : <ListChecks size={18} aria-hidden="true"/>}</Pressable>
@@ -143,24 +145,24 @@ export const TimeboxDayPanel = forwardRef<HTMLElement, Props>(function TimeboxDa
     ? { start: pinned, minutes: draft.fields.estimateMinutes, title: typed && draft.guessedTitle ? draft.guessedTitle : typed } : null
   const shownPlan = !view ? undefined : !preview ? view.plan : dayPlan ? previewPlan(dayPlan, preview.proposal) : preview.proposal.preview ?? view.plan
 
-  return <Dialog as="section" ref={own} className="tbh-panel" aria-label={side ? SIDE_LABEL[side] : body ? '今天的時間' : preview ? `${label}，預覽` : label} onKeyDown={keyDown}>
+  return <Dialog as="section" ref={own} className="tbh-panel" aria-label={side ? SIDE_LABEL[side] : body ? uiText('今天的時間') : preview ? msg`${label}，預覽` : label} onKeyDown={keyDown}>
     {body ? <div className="tbh-panel-screen">{body}</div> : <>
       <PageHeader className="tbh-panel-head">
-        <Pressable type="button" className="tbh-day" data-today={isToday || undefined} aria-label={isToday ? '今天' : '回到今天'} title={isToday ? undefined : '回到今天'} onClick={() => setOffset(0)} disabled={isToday}>
+        <Pressable type="button" className="tbh-day" data-today={isToday || undefined} aria-label={isToday ? uiText('今天') : uiText('回到今天')} title={isToday ? undefined : uiText('回到今天')} onClick={() => setOffset(0)} disabled={isToday}>
           <span>{weekday(date)}</span><b>{dayOfMonth(date)}</b>
         </Pressable>
         <div className="tbh-day-text">
           <strong>{longDate(date)}</strong>
-          {preview ? <span className="tbh-preview-sub">預覽 · 還沒套用</span>
-            : isToday ? <span>現在 {clock(minute)}{now?.next ? ` · 接下來 ${clock(now.next.start)} ${now.next.kind === 'fragment' ? fragmentCountLabel(now.next.fragmentIds.length) : blockTitle(now.next)}` : ''}</span>
-              : view && !view.planned && <span>{pastDay ? '沒有排計畫' : '還沒排計畫'}</span>}
+          {preview ? <span className="tbh-preview-sub">{uiText("預覽 · 還沒套用")}</span>
+            : isToday ? <span>{uiText("現在")} {clock(minute)}{now?.next ? msg` · 接下來 ${clock(now.next.start)} ${now.next.kind === 'fragment' ? fragmentCountLabel(now.next.fragmentIds.length) : blockTitle(now.next)}` : ''}</span>
+              : view && !view.planned && <span>{pastDay ? uiText('沒有排計畫') : uiText('還沒排計畫')}</span>}
         </div>
         <div className="tbh-head-actions">
-          <Pressable ref={plus} type="button" className="tbh-panel-plus" aria-label="新增一件事" title="新增一件事" aria-pressed={composing}
+          <Pressable ref={plus} type="button" className="tbh-panel-plus" aria-label={uiText("新增一件事")} title={uiText("新增一件事")} aria-pressed={composing}
             aria-disabled={Boolean(preview) || undefined} onClick={() => { if (preview) return; if (composing) closeComposer(true); else openComposer() }}><Plus size={18} strokeWidth={2.4} aria-hidden="true"/></Pressable>
           {sideButtonsShown}
-          <Pressable type="button" className="tbh-panel-icon" aria-label="前一天" title="前一天" aria-disabled={Boolean(preview) || undefined} onClick={() => { if (!preview) setOffset(value => value - 1) }}><ChevronLeft size={18} aria-hidden="true"/></Pressable>
-          <Pressable type="button" className="tbh-panel-icon" aria-label="後一天" title="後一天" aria-disabled={Boolean(preview) || undefined} onClick={() => { if (!preview) setOffset(value => value + 1) }}><ChevronRight size={18} aria-hidden="true"/></Pressable>
+          <Pressable type="button" className="tbh-panel-icon" aria-label={uiText("前一天")} title={uiText("前一天")} aria-disabled={Boolean(preview) || undefined} onClick={() => { if (!preview) setOffset(value => value - 1) }}><ChevronLeft size={18} aria-hidden="true"/></Pressable>
+          <Pressable type="button" className="tbh-panel-icon" aria-label={uiText("後一天")} title={uiText("後一天")} aria-disabled={Boolean(preview) || undefined} onClick={() => { if (!preview) setOffset(value => value + 1) }}><ChevronRight size={18} aria-hidden="true"/></Pressable>
           {close}
         </div>
       </PageHeader>
@@ -177,7 +179,7 @@ export const TimeboxDayPanel = forwardRef<HTMLElement, Props>(function TimeboxDa
           {edit.note ? <p className="tbh-foot-note" role={edit.note.tone === 'error' ? 'alert' : 'status'} data-tone={edit.note.tone}>{edit.note.text}</p>
             : hint ? <p className="tbh-foot-note">{hint}</p>
               : <div className="tbh-legend">{LEGEND.map(item => <span key={item.kind}><i data-kind={item.kind} aria-hidden="true"/>{item.label}</span>)}</div>}
-          {isToday && todayPlan && <Pressable type="button" className="tbh-panel-report" onClick={flow.openReport}>回報延誤</Pressable>}
+          {isToday && todayPlan && <Pressable type="button" className="tbh-panel-report" onClick={flow.openReport}>{uiText("回報延誤")}</Pressable>}
         </>}
       </footer>
     </>}
@@ -186,20 +188,21 @@ export const TimeboxDayPanel = forwardRef<HTMLElement, Props>(function TimeboxDa
 
 /** 「排計畫時放進去」: items saved for a day not planned yet that have no set time; planning places them. Shown directly, each with 刪除. */
 function Unplaced({ items, onRemove }: { items: UnplacedItem[]; onRemove: (item: UnplacedItem, scope?: RepeatScope) => Promise<unknown> }) {
+  useUiLocale()
   const [asking, setAsking] = useState<string | null>(null)
   const root = useRef<HTMLElement>(null)
   const refocus = (id: string) => queueMicrotask(() => {
     const button = [...root.current?.querySelectorAll<HTMLButtonElement>('.tbh-unplaced-remove') ?? []].find(entry => entry.dataset.item === id)
     button?.focus({ preventScroll: true })
   })
-  return <section ref={root} className="tbh-unplaced" aria-label="排計畫時放進去">
-    <span className="tbh-unplaced-label">排計畫時放進去</span>
+  return <section ref={root} className="tbh-unplaced" aria-label={uiText("排計畫時放進去")}>
+    <span className="tbh-unplaced-label">{uiText("排計畫時放進去")}</span>
     <List>
       {items.map(item => <ListItem key={item.id} className="tbh-unplaced-row">
         <strong>{item.title}</strong>
-        <span>{item.estimateMinutes} 分</span>
+        <span>{item.estimateMinutes} {uiText("分")}</span>
         {item.repeat && <span className="tbh-unplaced-repeat"><Repeat size={12} aria-hidden="true"/>{repeatLabel(item.repeat)}</span>}
-        <Pressable type="button" className="tbh-panel-icon tbh-unplaced-remove" data-item={item.id} aria-label={`刪除${item.title}`} title="刪除"
+        <Pressable type="button" className="tbh-panel-icon tbh-unplaced-remove" data-item={item.id} aria-label={msg`刪除${item.title}`} title={uiText("刪除")}
           aria-expanded={item.seriesId ? asking === item.id : undefined} onClick={() => { if (item.seriesId) setAsking(open => open === item.id ? null : item.id); else void onRemove(item) }}>
           <Trash2 size={16} aria-hidden="true"/>
         </Pressable>
@@ -222,6 +225,7 @@ type CalendarProps = {
 }
 
 function Calendar({ date, today, pastDay, planned, plan, error, now, at, editable, preview, ghost, onCreate, onGhostLength, onResize, onRemove, onHint, onLayoutChange }: CalendarProps) {
+  useUiLocale()
   const scroller = useRef<HTMLDivElement>(null)
   const minute = today ? minuteOfDay(at) : null
   // Open like a calendar's day view: on the now line today, at the work start (or an earlier first block) on other days.
@@ -235,11 +239,11 @@ function Calendar({ date, today, pastDay, planned, plan, error, now, at, editabl
     scroller.current.scrollTop = Math.max(0, Math.floor(first / 60) * 60 - 4)
   }, [plan, date, minute])
   return <div ref={scroller} className="tbh-panel-scroll" aria-busy={plan === undefined || undefined}>
-    {plan ? <TimeboxEditAxis plan={plan} minute={minute} at={at} now={today ? now : undefined} pastDay={pastDay} planned={planned} label={today ? '今天的行程' : `${longDate(date)}的行程`}
+    {plan ? <TimeboxEditAxis plan={plan} minute={minute} at={at} now={today ? now : undefined} pastDay={pastDay} planned={planned} label={today ? uiText('今天的行程') : msg`${longDate(date)}的行程`}
       editable={editable} preview={preview?.proposal ?? null} ghost={ghost}
       onCreate={onCreate} onGhostLength={onGhostLength} onResize={onResize} onRemove={onRemove} onHint={onHint} onLayoutChange={onLayoutChange}/>
-      : error ? <p className="tb-error" role="alert">讀不到這天的行程：{error}</p>
-      : <LoadingSkeleton label="這天的行程"/>}
+      : error ? <p className="tb-error" role="alert">{uiText("讀不到這天的行程：")}{error}</p>
+      : <LoadingSkeleton label={uiText("這天的行程")}/>}
   </div>
 }
 
@@ -256,22 +260,23 @@ function PreviewNotes({ preview, error }: { preview: EditPreview; error: string 
 
 /** 「移到明天」: what this preview moves out of today, with the reason; a cancelled meeting or a lunch with no room is a plain removed row. */
 function PreviewTomorrow({ preview, plan }: { preview: EditPreview; plan: DayPlan | null | undefined }) {
+  useUiLocale()
   const { moved, removed } = previewOut(preview.proposal, plan)
   if (!moved.length && !removed.length) return null
   const estimate = preview.request.kind === 'add' ? preview.request.item.estimateMinutes : 0
-  return <section className="tbh-tomorrow" aria-label={moved.length ? '移到明天' : '今天拿掉'}>
-    {moved.length > 0 && <span className="tbh-tomorrow-label">移到明天</span>}
+  return <section className="tbh-tomorrow" aria-label={moved.length ? uiText('移到明天') : uiText('今天拿掉')}>
+    {moved.length > 0 && <span className="tbh-tomorrow-label">{uiText("移到明天")}</span>}
     {moved.map(item => {
       const minutes = item.minutes || estimate
       return <div key={item.key} className="tbh-tomorrow-row">
         <ArrowRight size={14} aria-hidden="true"/>
         <strong>{item.title}</strong>
-        {minutes > 0 && <span>{minutes} 分</span>}
+        {minutes > 0 && <span>{minutes} {uiText("分")}</span>}
         {item.reason && <em>{item.reason}</em>}
       </div>
     })}
     {removed.map(item => <div key={item.key} className="tbh-tomorrow-row" data-removed>
-      <Minus size={14} role="img" aria-label="拿掉"/>
+      <Minus size={14} role="img" aria-label={uiText("拿掉")}/>
       <strong>{item.title}</strong>
       {item.note && <em>{item.note}</em>}
     </div>)}
@@ -280,18 +285,19 @@ function PreviewTomorrow({ preview, plan }: { preview: EditPreview; plan: DayPla
 
 /** ⊕ n · ↶ n · → 明天 n, then 取消 / 套用. */
 function PreviewFooter({ preview, plan, edit }: { preview: EditPreview; plan: DayPlan | null | undefined; edit: TimeboxEdit }) {
+  useUiLocale()
   const counts = previewCounts(preview.proposal, plan)
   const apply = useRef<HTMLButtonElement>(null)
   // The preview replaces the composer the user typed in: 套用 takes the focus.
   useLayoutEffect(() => { apply.current?.focus({ preventScroll: true }) }, [])
-  const parts = [counts.added && `新增 ${counts.added}`, counts.moved && `移動 ${counts.moved}`, counts.tomorrow && `移到明天 ${counts.tomorrow}`].filter(Boolean).join('、')
+  const parts = [counts.added && msg`新增 ${counts.added}`, counts.moved && msg`移動 ${counts.moved}`, counts.tomorrow && msg`移到明天 ${counts.tomorrow}`].filter(Boolean).join('、')
   return <>
-    <span className="tbh-preview-counts" role="img" aria-label={parts || '沒有其他變動'}>
-      {counts.added > 0 && <span title="新增"><CirclePlus size={14} strokeWidth={2.2} aria-hidden="true"/>{counts.added}</span>}
-      {counts.moved > 0 && <span title="移動"><Undo2 size={13} strokeWidth={2.2} aria-hidden="true"/>{counts.moved}</span>}
-      {counts.tomorrow > 0 && <span title="移到明天"><ArrowRight size={14} aria-hidden="true"/>明天 {counts.tomorrow}</span>}
+    <span className="tbh-preview-counts" role="img" aria-label={parts || uiText('沒有其他變動')}>
+      {counts.added > 0 && <span title={uiText("新增")}><CirclePlus size={14} strokeWidth={2.2} aria-hidden="true"/>{counts.added}</span>}
+      {counts.moved > 0 && <span title={uiText("移動")}><Undo2 size={13} strokeWidth={2.2} aria-hidden="true"/>{counts.moved}</span>}
+      {counts.tomorrow > 0 && <span title={uiText("移到明天")}><ArrowRight size={14} aria-hidden="true"/>{uiText("明天")} {counts.tomorrow}</span>}
     </span>
-    <Pressable type="button" className="tbh-panel-report" onClick={() => void edit.discard()}>取消</Pressable>
-    <Pressable ref={apply} type="button" className="tbh-panel-apply" aria-disabled={edit.applying || undefined} onClick={() => void edit.apply()}>套用</Pressable>
+    <Pressable type="button" className="tbh-panel-report" onClick={() => void edit.discard()}>{uiText("取消")}</Pressable>
+    <Pressable ref={apply} type="button" className="tbh-panel-apply" aria-disabled={edit.applying || undefined} onClick={() => void edit.apply()}>{uiText("套用")}</Pressable>
   </>
 }

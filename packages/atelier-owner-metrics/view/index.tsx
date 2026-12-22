@@ -1,3 +1,4 @@
+import { t as uiText, useLocale as useUiLocale } from '../messages'
 import { Button } from '../../../view-ui/Controls'
 import {createRoot} from 'react-dom/client'
 import {useEffect,useMemo,useState} from 'react'
@@ -11,7 +12,9 @@ import './metrics.css'
 interface State {active:boolean;params?:{mode?:string;metrics?:OwnerMetric[];retired?:OwnerMetric[];owner?:OwnerSummary;variant?:'panel'|'page';canOpenTask?:boolean;canOpenChat?:boolean;canAsk?:boolean}}
 interface Bridge {onState(fn:(state:State)=>void):()=>void;call<T>(path:string,input?:unknown,requestId?:string):Promise<T>;emit(name:string,value?:unknown):void}
 declare global {var atelierView:Bridge}
-function DayChip({client,open}:{client:WorkspaceClient;open:()=>void}) {const {value}=useUserDay(client);return value?<Button type="button" className="user-score-chip" onClick={open}>今天 {value.score} 分</Button>:null}
+function DayChip({client,open}:{client:WorkspaceClient;open:()=>void}) {
+  useUiLocale()
+  const {value}=useUserDay(client);return value?<Button type="button" className="user-score-chip" onClick={open}>{uiText("今天")} {value.score} {uiText("分")}</Button>:null}
 export function MetricsView({view}:{view:Bridge}) {
  const [state,setState]=useState<State>({active:false});useEffect(()=>view.onState(setState),[view])
  const client=useMemo<WorkspaceClient>(()=>({call:(path,input,requestId,signal)=>{if(signal?.aborted)return Promise.reject(new Error('Read canceled'));return view.call(path,input,requestId)},watch:(fn,signal)=>new Promise<void>(resolve=>{if(signal.aborted){resolve();return}const stop=view.onState(()=>fn());signal.addEventListener('abort',()=>{stop();resolve()},{once:true})})}),[view])

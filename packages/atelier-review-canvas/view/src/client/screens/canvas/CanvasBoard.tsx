@@ -1,3 +1,4 @@
+import { msg, t as uiText, useLocale as useUiLocale } from '../../../../../messages'
 import { LoadingSkeleton } from '../../../../../../../view-ui/LoadingSkeleton'
 import { Pressable, MultilineInput, Checkbox } from '../../../../../../../view-ui/Controls'
 import { Dialog } from '../../../../../../../view-ui/Overlay'
@@ -37,7 +38,7 @@ const SEND_KEY = 'sendToAgent'
 const clampZoom = (z: number) => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, z))
 const reducedMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
 const coarse = () => window.matchMedia?.('(pointer: coarse)').matches ?? false
-const placeLabel = (anchor: CanvasAnchor) => anchor.shape.kind === 'region' ? '區域' : anchor.shape.kind === 'point' ? '位置' : ''
+const placeLabel = (anchor: CanvasAnchor) => anchor.shape.kind === 'region' ? uiText('區域') : anchor.shape.kind === 'point' ? uiText('位置') : ''
 
 /** What the person is making: where, and the words. */
 type Note = { anchor: CanvasAnchor; at: { x: number; y: number } }
@@ -70,6 +71,7 @@ async function keyedCall<T>(client: WorkspaceClient, path: string, input: unknow
 }
 
 export function CanvasBoard({ store, canvas, detail, shown }: { store: CanvasStore; canvas: CanvasSummary; detail: CanvasDetail; shown: boolean }) {
+  useUiLocale()
   const surface = useRef<HTMLDivElement>(null), world = useRef<HTMLDivElement>(null)
   const rev = detail.canvas.rev
   // Boards placed here but not read back yet are drawn where the person put them.
@@ -227,7 +229,7 @@ export function CanvasBoard({ store, canvas, detail, shown }: { store: CanvasSto
         if (result.wrote) void store.refresh()
       } catch {
         unplace(pageId, entry)
-        setError('沒有存到位置')
+        setError(uiText('沒有存到位置'))
       }
     })
   }
@@ -423,7 +425,7 @@ export function CanvasBoard({ store, canvas, detail, shown }: { store: CanvasSto
       // In the chat now: it no longer waits for the decision.
       store.write(canvas.id, { kind: 'drop', threadId: thread.id, itemId: thread.itemId }, thread.anchor.pageId)
     } catch (caught) {
-      setError(`沒有送到對話：${caught instanceof Error && caught.message ? caught.message : '請再試一次。'}留言還在畫布上。`)
+      setError(msg`沒有送到對話：${caught instanceof Error && caught.message ? caught.message : uiText('請再試一次。')}留言還在畫布上。`)
     } finally { sending.remove(thread.id) }
   }
   const save = async (body: string, send: boolean) => {
@@ -439,7 +441,7 @@ export function CanvasBoard({ store, canvas, detail, shown }: { store: CanvasSto
     if (!send) return
     sending.add(id)
     const done = await store.settled(canvas.id, op.key)
-    if (done?.state !== 'acked') { sending.remove(id); setError('留言沒有存到主機，請重試。'); return }
+    if (done?.state !== 'acked') { sending.remove(id); setError(uiText('留言沒有存到主機，請重試。')); return }
     await sendToAgent({ id, itemId: `${id}-item`, anchor: note.anchor, body: text, number, cropPath: done.cropPath ?? null, at: done.at })
   }
   const ops = useCanvasState(store, useCallback((state: CanvasState) => state.ops[canvas.id], [canvas.id]))
@@ -457,7 +459,7 @@ export function CanvasBoard({ store, canvas, detail, shown }: { store: CanvasSto
     return { x: (sx - c.x) / z, y: (Math.max(8, top) - c.y) / z }
   }
   const touch = coarse()
-  return <div ref={surface} className="cv-board" tabIndex={0} aria-label={`${canvas.title}：${detail.doc.pages.length} 頁`} data-marking={marking ? '' : undefined} data-dragging={dragging ?? undefined} data-editing={editing ? '' : undefined}
+  return <div ref={surface} className="cv-board" tabIndex={0} aria-label={msg`${canvas.title}：${detail.doc.pages.length} 頁`} data-marking={marking ? '' : undefined} data-dragging={dragging ?? undefined} data-editing={editing ? '' : undefined}
     onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp} onLostPointerCapture={event => { if (pointers.current.has(event.pointerId)) onPointerUp(event) }}
     onPointerLeave={() => setHover(null)} onContextMenu={event => event.preventDefault()} onKeyDown={onKeyDown} onDoubleClick={onDoubleClick}>
     <div ref={world} className="cv-board-world">
@@ -476,31 +478,32 @@ export function CanvasBoard({ store, canvas, detail, shown }: { store: CanvasSto
         onRemove={() => { setOpen(null); store.write(canvas.id, { kind: 'remove', threadId: openMark.thread.id }, openMark.thread.anchor.pageId) }}
         onClose={() => setOpen(null)}/>}
     </div>
-    <div className="cv-board-controls" role="group" aria-label="縮放">
-      <Pressable type="button" aria-label="縮小" title="縮小" onClick={() => zoomAt(0.8, center(), true)}><Minus size={14} aria-hidden="true"/></Pressable>
+    <div className="cv-board-controls" role="group" aria-label={uiText("縮放")}>
+      <Pressable type="button" aria-label={uiText("縮小")} title={uiText("縮小")} onClick={() => zoomAt(0.8, center(), true)}><Minus size={14} aria-hidden="true"/></Pressable>
       <output aria-live="off">{Math.round(zoom * 100)}%</output>
-      <Pressable type="button" aria-label="放大" title="放大" onClick={() => zoomAt(1.25, center(), true)}><Plus size={14} aria-hidden="true"/></Pressable>
+      <Pressable type="button" aria-label={uiText("放大")} title={uiText("放大")} onClick={() => zoomAt(1.25, center(), true)}><Plus size={14} aria-hidden="true"/></Pressable>
       <i aria-hidden="true"/>
-      <Pressable type="button" aria-label="符合畫面" title="符合畫面" onClick={() => glide(fit(true))}><Maximize size={14} aria-hidden="true"/></Pressable>
+      <Pressable type="button" aria-label={uiText("符合畫面")} title={uiText("符合畫面")} onClick={() => glide(fit(true))}><Maximize size={14} aria-hidden="true"/></Pressable>
     </div>
     {(error || failed.length > 0) ? <p className="cv-board-status" role="alert">
-      {error || `${failed.length} 則留言沒有存到主機。`}
-      {failed.length > 0 && <Pressable type="button" onClick={() => { setError(''); for (const op of failed) store.retry(canvas.id, op.key) }}>重試</Pressable>}
-      {error && !failed.length && <Pressable type="button" onClick={() => setError('')}>知道了</Pressable>}
-    </p> : <p className="cv-board-hint">{touch ? '拖曳移動 · 長按留言 · 長按後拖曳圈選' : editing ? '點圖外或按 Esc 結束編輯' : '拖曳移動 · 右鍵留言 · 右鍵拖曳圈選'}</p>}
+      {error || msg`${failed.length} 則留言沒有存到主機。`}
+      {failed.length > 0 && <Pressable type="button" onClick={() => { setError(''); for (const op of failed) store.retry(canvas.id, op.key) }}>{uiText("重試")}</Pressable>}
+      {error && !failed.length && <Pressable type="button" onClick={() => setError('')}>{uiText("知道了")}</Pressable>}
+    </p> : <p className="cv-board-hint">{touch ? uiText('拖曳移動 · 長按留言 · 長按後拖曳圈選') : editing ? uiText('點圖外或按 Esc 結束編輯') : uiText('拖曳移動 · 右鍵留言 · 右鍵拖曳圈選')}</p>}
   </div>
 }
 
 type BoardPageProps = { store: CanvasStore; canvasId: string; board: Board; full: boolean; updated: boolean; editable: boolean; handle: boolean; editing: string | null; onEnd: () => void }
 /** Redrawn only when its own board changed: a drag redraws the board it moves, not every page. */
 const BoardPage = memo(function BoardPage({ store, canvasId, board, full, updated, editable, handle, editing, onEnd }: BoardPageProps) {
+  useUiLocale()
   const { page } = board
   return <>
     <div className="cv-board-label" style={{ left: board.x, top: board.y, width: board.w, '--w': `${board.w}px` } as CSSProperties} data-page={page.id}>
       <span data-move={editable ? page.id : undefined}>
         {page.result && <i className="cv-board-result" data-result={page.result} role="img" aria-label={RESULT_LABEL[page.result]}/>}
         <span className="cv-board-title">{page.title}</span>
-        {updated && <i className="cv-board-updated" role="img" aria-label="有更新"/>}
+        {updated && <i className="cv-board-updated" role="img" aria-label={uiText("有更新")}/>}
       </span>
     </div>
     {board.blocks.map(entry => entry.kind === 'image'
@@ -534,32 +537,34 @@ function drawioBlock(detail: CanvasDetail | null | undefined, ref: CanvasDrawioR
  * that page edits. A picture of it until it is edited here; then the editor itself.
  */
 function BoardDrawio({ store, entry, editing, onEnd }: { store: CanvasStore; entry: BoardBlock; editing: boolean; onEnd: () => void }) {
+  useUiLocale()
   const ref = entry.block.drawio!
   const target = useCanvasState(store, useCallback((state: CanvasState) => drawioPage(state, ref), [ref.page]))
   const targetId = target?.id ?? null
   useEffect(() => { if (targetId) store.open(targetId) }, [store, targetId])
   const detail = useCanvasState(store, useCallback((state: CanvasState) => targetId ? state.details[targetId] ?? null : null, [targetId]))
   const block = drawioBlock(detail, ref)
-  const title = entry.caption || block?.title || 'draw.io 圖'
+  const title = entry.caption || block?.title || uiText('draw.io 圖')
   return <>
     {entry.caption && <div className="cv-board-caption" data-editing={editing ? '' : undefined} style={{ left: entry.x, top: entry.y, width: entry.w, '--w': `${entry.w}px` } as CSSProperties}><span>{entry.caption}</span></div>}
     <div className="cv-board-drawio" data-editing={editing && block ? '' : undefined} style={{ left: entry.x, top: entry.y, width: entry.w, height: entry.h }} aria-label={title}>
       {block && detail ? <DrawioCard edits={pageEdits(store, detail.canvas.id)} detail={detail} block={block} title={title} editing={editing} onEnd={onEnd}/>
-        : target === undefined || (target && !detail) ? <LoadingSkeleton label={title}/> : <p className="bk-drawio-empty">找不到這張 draw.io 圖</p>}
+        : target === undefined || (target && !detail) ? <LoadingSkeleton label={title}/> : <p className="bk-drawio-empty">{uiText("找不到這張 draw.io 圖")}</p>}
     </div>
   </>
 }
 
 function DrawioCard({ edits, detail, block, title, editing, onEnd }: { edits: PageEdits; detail: CanvasDetail; block: DrawioBlock; title: string; editing: boolean; onEnd: () => void }) {
+  useUiLocale()
   useSyncExternalStore(edits.subscribe, edits.getVersion)
   // The page may be open in its own tab too: every read settles the edits both places share.
   useEffect(() => { edits.settle() }, [edits, detail])
   const session = edits.drawio(block, detail.canvas.rev)
-  if (!editing) return <div className="cv-board-drawio-still" title={drawioUrl.get() ? '雙擊編輯' : undefined}><DrawioPreview xml={session.xml} title={title}/></div>
+  if (!editing) return <div className="cv-board-drawio-still" title={drawioUrl.get() ? uiText('雙擊編輯') : undefined}><DrawioPreview xml={session.xml} title={title}/></div>
   // At the screen's own scale, whatever the zoom: the editor's menus and text stay their usual size.
   return <div className="cv-board-drawio-screen">
     <div className="cv-board-drawio-head">
-      <Pressable type="button" className="cv-board-drawio-badge" title="結束編輯（Esc）" onClick={onEnd}>編輯中 · Esc 結束</Pressable>
+      <Pressable type="button" className="cv-board-drawio-badge" title={uiText("結束編輯（Esc）")} onClick={onEnd}>{uiText("編輯中 · Esc 結束")}</Pressable>
       <span role="status">{savedText(session)}</span>
     </div>
     <div className="cv-board-drawio-status"><DrawioStatus edits={edits} blockId={block.id} session={session}/></div>
@@ -570,11 +575,12 @@ function DrawioCard({ edits, detail, block, title, editing, onEnd }: { edits: Pa
 }
 
 function MarkView({ mark, sent, open, onOpen }: { mark: BoardMark; sent: boolean; open: boolean; onOpen: () => void }) {
+  useUiLocale()
   const state = sent ? 'sent' : 'unsent'
   return <>
     {mark.rect && <div className="cv-board-region" data-state={state} style={{ left: mark.rect.x, top: mark.rect.y, width: mark.rect.w, height: mark.rect.h }}/>}
     <Pressable type="button" className="cv-board-pin" data-state={state} aria-expanded={open} style={{ left: mark.at.x, top: mark.at.y }}
-      aria-label={`留言 ${mark.thread.number}${sent ? '，已送到對話' : '，退回時一起帶'}`} onClick={onOpen}>{mark.thread.number}</Pressable>
+      aria-label={msg`留言 ${mark.thread.number}${sent ? uiText('，已送到對話') : uiText('，退回時一起帶')}`} onClick={onOpen}>{mark.thread.number}</Pressable>
   </>
 }
 
@@ -599,36 +605,38 @@ function NoteMark({ layout, anchor }: { layout: BoardLayout; anchor: CanvasAncho
 }
 
 function NoteForm({ note, at, title, send: initial, onSave, onCancel }: { note: Note; at: { x: number; y: number }; title: string; send: boolean; onSave: (body: string, send: boolean) => void; onCancel: () => void }) {
+  useUiLocale()
   const [text, setText] = useState(''), [send, setSend] = useState(initial)
   const place = placeLabel(note.anchor)
   const submit = (event?: FormEvent) => { event?.preventDefault(); if (text.trim()) onSave(text, send) }
-  return <form className="cv-board-note" style={{ left: at.x, top: at.y }} onSubmit={submit} onPointerDown={event => event.stopPropagation()} aria-label="留言">
+  return <form className="cv-board-note" style={{ left: at.x, top: at.y }} onSubmit={submit} onPointerDown={event => event.stopPropagation()} aria-label={uiText("留言")}>
     <div className="cv-board-note-ref">{[title, place].filter(Boolean).join(' · ')}</div>
-    <MultilineInput autoFocus rows={2} value={text} maxLength={MAX_BODY} aria-label="留言內容" placeholder="留言"
+    <MultilineInput autoFocus rows={2} value={text} maxLength={MAX_BODY} aria-label={uiText("留言內容")} placeholder={uiText("留言")}
       onChange={event => setText(event.target.value)}
       onKeyDown={event => {
         if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); onCancel() }
         else if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); submit() }
       }}/>
     <div className="cv-board-note-foot">
-      <label className="cv-board-send"><Checkbox checked={send} onChange={event => setSend(event.target.checked)}/>送給 agent</label>
-      <span>{send ? '送到這一步的對話' : '留在畫布，退回時一起帶'}</span>
-      <Pressable type="submit" className="cv-board-save" disabled={!text.trim()} aria-label="儲存留言" title="儲存（↵）"><kbd>↵</kbd></Pressable>
+      <label className="cv-board-send"><Checkbox checked={send} onChange={event => setSend(event.target.checked)}/>{uiText("送給 agent")}</label>
+      <span>{send ? uiText('送到這一步的對話') : uiText('留在畫布，退回時一起帶')}</span>
+      <Pressable type="submit" className="cv-board-save" disabled={!text.trim()} aria-label={uiText("儲存留言")} title={uiText("儲存（↵）")}><kbd>↵</kbd></Pressable>
     </div>
   </form>
 }
 
 function ThreadCard({ mark, at, title, sending, onSend, onRemove, onClose }: { mark: BoardMark; at: { x: number; y: number }; title: string; sending: boolean; onSend: () => void; onRemove: () => void; onClose: () => void }) {
+  useUiLocale()
   const { thread } = mark, words = thread.messages.filter(message => message.author.kind === 'user')
   const unsent = mark.unsent && !sending
-  return <Dialog className="cv-board-note" aria-label={`留言 ${thread.number}`} style={{ left: at.x, top: at.y }} onPointerDown={event => event.stopPropagation()}
+  return <Dialog className="cv-board-note" aria-label={msg`留言 ${thread.number}`} style={{ left: at.x, top: at.y }} onPointerDown={event => event.stopPropagation()}
     onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); onClose() } }}>
     <div className="cv-board-note-ref">{[`${thread.number}`, title, placeLabel(thread.anchor)].filter(Boolean).join(' · ')}</div>
     {words.map(message => <p key={message.id} className="cv-board-note-text">{message.body}</p>)}
     <div className="cv-board-note-foot">
-      <span>{unsent ? '留在畫布，退回時一起帶' : '已送到這一步的對話'}</span>
-      {unsent && <Pressable type="button" onClick={onRemove}>刪除</Pressable>}
-      {unsent && <Pressable type="button" data-primary="" autoFocus onClick={onSend}>送給 agent</Pressable>}
+      <span>{unsent ? uiText('留在畫布，退回時一起帶') : uiText('已送到這一步的對話')}</span>
+      {unsent && <Pressable type="button" onClick={onRemove}>{uiText("刪除")}</Pressable>}
+      {unsent && <Pressable type="button" data-primary="" autoFocus onClick={onSend}>{uiText("送給 agent")}</Pressable>}
     </div>
   </Dialog>
 }

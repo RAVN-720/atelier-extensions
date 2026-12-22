@@ -1,3 +1,4 @@
+import { t as uiText, useLocale as useUiLocale } from '../../../../../messages'
 import { Pressable } from '../../../../../../../view-ui/Controls'
 import { useLayoutEffect, useRef } from 'react'
 import { ListChecks } from 'lucide-react'
@@ -19,6 +20,7 @@ export function CanvasPageRail({ client, detail, pages, pageId, round, onPick, o
   onPick: (id: string) => void
   onRound: () => void
 }) {
+  useUiLocale()
   const ref = useRef<HTMLElement>(null)
   useLayoutEffect(() => {
     const rail = ref.current, current = rail?.querySelector<HTMLElement>('[aria-current="true"]')
@@ -26,8 +28,8 @@ export function CanvasPageRail({ client, detail, pages, pageId, round, onPick, o
     rail.scrollTo({ top: current.offsetTop - (rail.clientHeight - current.offsetHeight) / 2, behavior: reducedMotion() ? 'auto' : 'smooth' })
   }, [pageId])
   const updated = updatedPages(detail)
-  return <nav ref={ref} className="cv-rail" aria-label="頁">
-    {round && <Pressable type="button" className="cv-round-link" onClick={onRound}><ListChecks size={15} aria-hidden="true"/><span>上一輪的意見</span><b>{round.answered}/{round.total}</b></Pressable>}
+  return <nav ref={ref} className="cv-rail" aria-label={uiText("頁")}>
+    {round && <Pressable type="button" className="cv-round-link" onClick={onRound}><ListChecks size={15} aria-hidden="true"/><span>{uiText("上一輪的意見")}</span><b>{round.answered}/{round.total}</b></Pressable>}
     {pages.map((page, index) => {
       const fresh = updated.includes(page.id)
       const seen = detail.seen[page.id] !== undefined && !fresh
@@ -35,7 +37,7 @@ export function CanvasPageRail({ client, detail, pages, pageId, round, onPick, o
         <PageFace client={client} canvasId={detail.canvas.id} page={page}/>
         <span className="cv-thumb-row">
           <b>{index + 1}</b><span lang={textLang(page.title)}>{page.title}</span>
-          {fresh ? <i className="cv-new">有更新</i> : !seen && <i className="cv-unseen" role="img" aria-label="新的頁"/>}
+          {fresh ? <i className="cv-new">{uiText("有更新")}</i> : !seen && <i className="cv-unseen" role="img" aria-label={uiText("新的頁")}/>}
           <CountBadge count={openItems(pageThreads(detail.doc, detail.threads, page.id))}/>
         </span>
       </Pressable>

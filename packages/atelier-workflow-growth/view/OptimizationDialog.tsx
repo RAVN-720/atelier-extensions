@@ -1,3 +1,4 @@
+import { t as uiText, useLocale as useUiLocale } from '../messages'
 import { Pressable } from '../../../view-ui/Controls'
 import { Dialog } from '../../../view-ui/Overlay'
 import { useEffect,useRef,useState } from 'react'
@@ -8,7 +9,7 @@ import { X } from 'lucide-react'
 import { SelectField,TextArea } from './ui'
 import { useWorkflowEnvironment } from './context'
 import type { Target,OptimizationIntent,OptimizationReceipt,WorkflowGrowthDetail,WorkflowSkillSummaries } from './types'
-const unavailable=()=>new Error('此 daemon 尚未支援流程養成，請更新後重試。')
+const unavailable=()=>new Error(uiText('此 daemon 尚未支援流程養成，請更新後重試。'))
 export function OptimizationDialog({
   active,
   target,
@@ -28,6 +29,7 @@ export function OptimizationDialog({
   onClose: () => void
   onAccepted: () => void
 }) {
+  useUiLocale()
   const { api, openTask, pendingPrefix, view,session } = useWorkflowEnvironment()
   const [seed]=useState(()=>{try {const data=JSON.parse(session??'{}');return {goal:typeof data.goal==='string'?data.goal:'',taskId:typeof data.taskId==='string'?data.taskId:''}}catch{return {goal:'',taskId:''}}})
   const [goal, setGoal] = useState(pending?.goal ?? seed.goal),
@@ -70,10 +72,10 @@ export function OptimizationDialog({
       if (!mounted.current) return
       if (!result) {
         setCheckedAbsent(true)
-        setError('尚無接受紀錄。可用原請求重試，不會重複建立任務。')
+        setError(uiText('尚無接受紀錄。可用原請求重試，不會重複建立任務。'))
         return
       }
-      if (result.requestId !== command.requestId) throw new Error('回覆與原請求不符，請保留原請求並重試確認')
+      if (result.requestId !== command.requestId) throw new Error(uiText('回覆與原請求不符，請保留原請求並重試確認'))
       await view.setDrafts({ [pendingPrefix + command.requestId]: null })
       setReceipt(result)
       onAccepted()
@@ -92,8 +94,8 @@ export function OptimizationDialog({
     try {
       const result = await api.workflow.cancelOptimization(intent)
       if (!mounted.current) return
-      if (!result.cancelled && !result.receipt) throw new Error('尚未確認取消，請保留原請求')
-      if (result.receipt && result.receipt.requestId !== intent.requestId) throw new Error('回覆與原請求不符')
+      if (!result.cancelled && !result.receipt) throw new Error(uiText('尚未確認取消，請保留原請求'))
+      if (result.receipt && result.receipt.requestId !== intent.requestId) throw new Error(uiText('回覆與原請求不符'))
       await view.setDrafts({ [pendingPrefix + intent.requestId]: null })
       if (result.receipt) setReceipt(result.receipt)
       else {
@@ -111,18 +113,18 @@ export function OptimizationDialog({
   const source = library?.skills.find((s) => s.workflow.id === target.workflowId)
   if (!active) return null
   return (
-    <Dialog className="optimization-dialog" aria-label="優化流程" onEscape={onClose}>
+    <Dialog className="optimization-dialog" aria-label={uiText("優化流程")} onEscape={onClose}>
       <div className="skill-inline">
-        <h2>優化流程</h2>
-        <Pressable className="icon-btn" aria-label="關閉" onClick={onClose}>
+        <h2>{uiText("優化流程")}</h2>
+        <Pressable className="icon-btn" aria-label={uiText("關閉")} onClick={onClose}>
           <X size={18} />
         </Pressable>
       </div>
       {receipt ? (
         <div role="status">
           <ClaySprite mood="happy"/>
-          <h3>已建立優化任務</h3>
-          <p>任務已加入待辦，由排程器接手。</p>
+          <h3>{uiText("已建立優化任務")}</h3>
+          <p>{uiText("任務已加入待辦，由排程器接手。")}</p>
           <Pressable
             className="wf-add-btn"
             onClick={() => {
@@ -130,7 +132,7 @@ export function OptimizationDialog({
               onClose()
             }}
           >
-            查看任務
+            {uiText("查看任務")}
           </Pressable>
         </div>
       ) : (
@@ -140,28 +142,28 @@ export function OptimizationDialog({
             {target.nodeId ? ` › ${target.nodeName ?? target.nodeId}` : ''}
           </p>
           <SelectField
-            label="指定任務（可選）"
+            label={uiText("指定任務（可選）")}
             value={taskId}
             onChange={value=>{setTaskId(value);saveSession(goal,value)}}
             isDisabled={!!intent}
             options={[
-              { value: '', label: '整個流程／步驟' },
+              { value: '', label: uiText('整個流程／步驟') },
               ...(detail?.workflowId === target.workflowId
                 ? detail.tasks.map((t) => ({ value: t.id, label: t.title }))
                 : [])
             ]}
           />
           <TextArea
-            label="改善目標"
+            label={uiText("改善目標")}
             value={goal}
             onChange={value=>{setGoal(value);saveSession(value,taskId)}}
             isDisabled={!!intent}
-            placeholder="例如：減少開發階段的反覆確認"
+            placeholder={uiText("例如：減少開發階段的反覆確認")}
           />
           <p className="skill-note">
-            建立待辦優化任務，產出分析、改善與驗證方案。原流程變更另待批准。
+            {uiText("建立待辦優化任務，產出分析、改善與驗證方案。原流程變更另待批准。")}
           </p>
-          {busy && <LoadingSkeleton label="優化請求結果" compact/>}
+          {busy && <LoadingSkeleton label={uiText("優化請求結果")} compact/>}
           {error && <p role="alert">{error}</p>}
           {intent ? (
             <>
@@ -170,15 +172,15 @@ export function OptimizationDialog({
                 disabled={busy || !api.workflow.cancelOptimization}
                 onClick={() => void cancel()}
               >
-                取消未接受的請求
+                {uiText("取消未接受的請求")}
               </Pressable>
-              <p className="skill-note">原請求已保存；關閉後仍可確認，不會重複建立任務。</p>
+              <p className="skill-note">{uiText("原請求已保存；關閉後仍可確認，不會重複建立任務。")}</p>
               <Pressable className="wf-retry-btn" disabled={busy} onClick={() => void submit(true)}>
-                確認原請求結果
+                {uiText("確認原請求結果")}
               </Pressable>
               {checkedAbsent && (
                 <Pressable className="wf-add-btn" disabled={busy} onClick={() => void submit()}>
-                  以原請求重試
+                  {uiText("以原請求重試")}
                 </Pressable>
               )}
             </>
@@ -189,7 +191,7 @@ export function OptimizationDialog({
                 disabled={busy || !goal.trim() || goal.length > 2000 || !library}
                 onClick={() => void submit()}
               >
-                建立優化任務
+                {uiText("建立優化任務")}
               </Pressable>
             </>
           )}

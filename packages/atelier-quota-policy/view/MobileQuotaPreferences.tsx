@@ -1,3 +1,4 @@
+import { t as uiText, useLocale as useUiLocale } from '../messages'
 import { Button } from '../../../view-ui/Controls'
 import { QuotaProperties } from './QuotaProperties'
 import { useEffect, useRef, useState } from 'react'
@@ -48,13 +49,14 @@ function useSettings<T, Input = T>(client: SettingsHost, read: string, write: st
   }
   const feedback = <>
     {error && <p className="mobile-error" role="alert">{error}</p>}
-    {uncertain && <><p>主機可能已收到變更。請重試確認結果。</p><Button disabled={busy} onClick={() => pending.current && void save(pending.current.value)}>確認上次變更</Button></>}
-    {!value && !busy && <Button onClick={() => setRetry(value => value + 1)}>重試讀取</Button>}
-    {busy && !value ? <LoadingSkeleton label="設定"/> : (busy || saved) && <p className="page-subtitle" role="status">{busy ? '正在儲存…' : '已儲存'}</p>}
+    {uncertain && <><p>{uiText("主機可能已收到變更。請重試確認結果。")}</p><Button disabled={busy} onClick={() => pending.current && void save(pending.current.value)}>{uiText("確認上次變更")}</Button></>}
+    {!value && !busy && <Button onClick={() => setRetry(value => value + 1)}>{uiText("重試讀取")}</Button>}
+    {busy && !value ? <LoadingSkeleton label={uiText("設定")}/> : (busy || saved) && <p className="page-subtitle" role="status">{busy ? uiText('正在儲存…') : uiText('已儲存')}</p>}
   </>
   return { value, busy: busy || uncertain, save, feedback }
 }
 export function MobileQuotaPreferences({ client }: { client: ViewClient }) {
+  useUiLocale()
   const settings = useSettings<QuotaSettings, QuotaSettingsUpdate>(client, 'system.quotaSettings', 'system.saveQuotaSettings')
   const { value } = settings
   return <section className="mobile-stack mobile-settings-section">
@@ -63,7 +65,7 @@ export function MobileQuotaPreferences({ client }: { client: ViewClient }) {
         const keys = Object.keys(patch) as (keyof QuotaSettings)[]
         void settings.save(quotaSettingsPatch(validateQuotaSettings({ ...value, ...patch }), keys))
       }}/>
-      <p className="page-subtitle">每 5 分鐘檢查週額度，每個帳號、週期與規則提醒一次。請在「工作通知」啟用手機推播。</p>
+      <p className="page-subtitle">{uiText("每 5 分鐘檢查週額度，每個帳號、週期與規則提醒一次。請在「工作通知」啟用手機推播。")}</p>
     </>}
     {settings.feedback}
   </section>

@@ -1,3 +1,4 @@
+import { t as uiText, useLocale as useUiLocale } from '../../../../../messages'
 import { Pressable } from '../../../../../../../view-ui/Controls'
 import { Drawer } from '../../../../../../../view-ui/Overlay'
 import { useEffect, useId, useRef, useState } from 'react'
@@ -20,6 +21,7 @@ export const canvasTrayContents = (detail: CanvasDetail, pageId?: string) => ({
 
 /** A constant-height summary; the expanded panel overlays the page without resizing it. */
 export function CanvasTray({ store, detail, pageId, open, onOpen }: { store: CanvasStore; detail: CanvasDetail; pageId?: string; open: boolean; onOpen: (open: boolean) => void }) {
+  useUiLocale()
   const id = useId(), button = useRef<HTMLButtonElement>(null)
   const { edits, proposals } = canvasTrayContents(detail, pageId)
   const pending = proposals.filter(proposal => !detail.selections?.some(choice => choice.proposalId === proposal.id && choice.rev === detail.canvas.rev))
@@ -28,18 +30,19 @@ export function CanvasTray({ store, detail, pageId, open, onOpen }: { store: Can
   useEffect(() => { if (open) setSeen(fingerprint) }, [open, fingerprint])
   if (!edits.length && !proposals.length) return null
   const close = () => { onOpen(false); button.current?.focus({ preventScroll: true }) }
-  return <section className="cv-tray" data-open={open || undefined} aria-label="畫布修改與提案">
+  return <section className="cv-tray" data-open={open || undefined} aria-label={uiText("畫布修改與提案")}>
     <div className="cv-tray-summary" data-unseen={seen !== fingerprint || undefined}>
-      {!!edits.length && <span>agent 改了這頁</span>}{!!pending.length && <span>{pending.length} 個提案待選</span>}
-      {!pending.length && !!proposals.length && <span>已選擇 {proposals.length} 個提案</span>}
-      <Pressable ref={button} type="button" className="cv-act" aria-expanded={open} aria-controls={id} onClick={() => onOpen(!open)}>{open ? '收合' : '展開'}</Pressable>
+      {!!edits.length && <span>{uiText("agent 改了這頁")}</span>}{!!pending.length && <span>{pending.length} {uiText("個提案待選")}</span>}
+      {!pending.length && !!proposals.length && <span>{uiText("已選擇")} {proposals.length} {uiText("個提案")}</span>}
+      <Pressable ref={button} type="button" className="cv-act" aria-expanded={open} aria-controls={id} onClick={() => onOpen(!open)}>{open ? uiText('收合') : uiText('展開')}</Pressable>
     </div>
-    {open && <><Pressable type="button" className="cv-tray-scrim" tabIndex={-1} aria-label="收合畫布修改與提案" onClick={close}/>
+    {open && <><Pressable type="button" className="cv-tray-scrim" tabIndex={-1} aria-label={uiText("收合畫布修改與提案")} onClick={close}/>
       <TrayPanel id={id} onClose={close}><CanvasEdits store={store} detail={detail} pageId={pageId}/><CanvasProposals store={store} detail={detail}/></TrayPanel></>}
   </section>
 }
 function TrayPanel({ id, onClose, children }: { id: string; onClose: () => void; children: React.ReactNode }) {
+  useUiLocale()
   const root = useRef<HTMLDivElement>(null)
   useFocusInside(root)
-  return <Drawer ref={root} id={id} aria-modal="true" aria-label="畫布修改與提案" className="cv-tray-panel"><Pressable type="button" className="cv-act" onClick={onClose}>收合</Pressable>{children}</Drawer>
+  return <Drawer ref={root} id={id} aria-modal="true" aria-label={uiText("畫布修改與提案")} className="cv-tray-panel"><Pressable type="button" className="cv-act" onClick={onClose}>{uiText("收合")}</Pressable>{children}</Drawer>
 }

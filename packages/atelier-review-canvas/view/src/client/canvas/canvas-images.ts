@@ -1,3 +1,4 @@
+import { t as uiText } from '../../../../messages'
 import { useEffect, useState } from 'react'
 import type { CanvasAssetImage, CanvasImage } from '../../shared/contracts/canvas'
 import type { WorkspaceClient } from '../transport'
@@ -51,7 +52,7 @@ export function loadCanvasImage(client: WorkspaceClient, canvasId: string, image
   if (running) return running
   const read = new Promise<CanvasAssetImage>(resolve => resolve(client.call<CanvasAssetImage>('canvas.asset', { canvasId, sha256: image.sha256, size })))
     .then(asset => {
-      if (!asset?.dataBase64) throw new Error('無法讀取截圖')
+      if (!asset?.dataBase64) throw new Error(uiText('無法讀取截圖'))
       const src = `data:${asset.mimeType};base64,${asset.dataBase64}`
       const known = touch(size, key)
       if (known) return known

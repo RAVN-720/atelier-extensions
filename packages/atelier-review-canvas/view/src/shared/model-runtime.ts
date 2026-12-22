@@ -1,3 +1,4 @@
+import { msg, t as uiText } from '../../../messages'
 /**
  * The one rule for model names.
  *
@@ -43,8 +44,8 @@ export function modelRuntimeMismatch(
 /** The same rule in the settings' words. */
 export function modelNameError(vendor: ModelRuntime, model: string): string | null {
   const name = model.trim()
-  if (MODEL_TIER_NAME.test(name)) return `${name} 不是模型名稱，請直接選主力或輕量。`
-  if (!MODEL_NAME.test(name)) return '模型名稱只能用英數字和 . : / @ _ - [ ]。'
+  if (MODEL_TIER_NAME.test(name)) return msg`${name} 不是模型名稱，請直接選主力或輕量。`
+  if (!MODEL_NAME.test(name)) return uiText('模型名稱只能用英數字和 . : / @ _ - [ ]。')
   const belongs = modelRuntime(name)
-  return belongs && belongs !== vendor ? `${name} 是 ${belongs === 'claude' ? 'Claude' : 'Codex'} 的模型，不能用在 ${vendor === 'claude' ? 'Claude' : 'Codex'}。` : null
+  return belongs && belongs !== vendor ? msg`${name} 是 ${belongs === 'claude' ? 'Claude' : 'Codex'} 的模型，不能用在 ${vendor === 'claude' ? 'Claude' : 'Codex'}。` : null
 }
