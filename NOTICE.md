@@ -22,3 +22,6 @@ changing a file.
   dark grey. The others are drawn without a tile.
 - Slack (atelier-slack-triage) has no icon: Simple Icons does not carry the Slack mark, and Slack's media kit gives
   revocable permission under its guidelines and Terms of Service that does not cover shipping the logo file in a package.
+
+`atelier-slack-triage/icon.svg` is not a Slack logo file: it draws the `slack` glyph of [Lucide](https://lucide.dev)
+(ISC license), white on Slack's aubergine #4A154B, the same mark Outbox shows for Slack sources.
