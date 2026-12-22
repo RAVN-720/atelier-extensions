@@ -267,6 +267,39 @@ test('connections list each account with its project and vault item; a new one n
   assert.equal(titles[0],'選擇 Slack 權杖')
 })
 
+test('a failed decision looks like an error, stays until closed, and opens 直接送出設定 when the DM has no account',async t=>{
+  const items=[{id:'east',projectId:'p',project:'Ops',taskId:'east',task:'Inbox',workspace:'east.slack.com',category:'received',revision:1,service:'Slack',
+    recipient:'Example',title:'Receipt',target:'https://east.slack.com/archives/D01/p1766200000000100',body:'Hello',attachments:[],mode:'direct',state:'pending',createdAt:1}]
+  let refusal=Object.assign(new Error('找不到能回覆這則私訊的 Slack 帳號，請在「直接送出設定」連接收到私訊的帳號。'),{code:'slack_account_missing'})
+  const {$,button}=mount(t,{
+    async call(path){
+      if(path==='atelier-outbox.list')return structuredClone({items,timeZone:'UTC'})
+      if(path==='atelier-outbox.decide')throw refusal
+      if(path==='atelier-outbox.connections')return {projects:[{id:'p',name:'Ops'}],workspaces:[],connections:[{projectId:'p',service:'Slack',workspace:'east.slack.com',userId:'UEAST',
+        credential:{id:'s1',name:'EAST_TOKEN',projectName:null,sharedBy:{id:'atelier-slack-triage',name:'Slack 同步'}}}]}
+      assert.fail('Unexpected procedure '+path)
+    }
+  })
+  await waitFor(()=>{const b=button('核准並送出');return b&&!b.disabled})
+  button('核准並送出').click()
+  const toast=await waitFor(()=>$('.toast[data-tone=bad]'))
+  assert.equal(toast.getAttribute('role'),'alert')
+  assert.match(toast.textContent,/直接送出設定/)
+  await new Promise(r=>setTimeout(r,2800))
+  assert.ok($('.toast[data-tone=bad]'))
+  ;[...toast.querySelectorAll('button')].find(b=>b.textContent==='直接送出設定').click()
+  assert.match((await waitFor(()=>$('.connections section'))).textContent,/EAST_TOKEN · 全域 · 來自 Slack 同步/)
+  await waitFor(()=>!$('.toast'))
+  // Other failures are errors too, without the shortcut.
+  $('dialog [aria-label="關閉"]').click()
+  await waitFor(()=>!$('dialog'))
+  refusal=new Error('訊息已變更，請重新確認。')
+  await waitFor(()=>{const b=button('核准並送出');return b&&!b.disabled})
+  button('核准並送出').click()
+  const plain=await waitFor(()=>$('.toast[data-tone=bad]'))
+  assert.equal([...plain.querySelectorAll('button')].some(b=>b.textContent==='直接送出設定'),false)
+})
+
 test('review a bound plan, remove a follow-up and confirm only what remains', async t=>{
   const plan={projectId:'p',project:'Sample',taskId:'t',task:'Inbox',id:'1',revision:1,service:'Google Slides',
     recipient:'Example',title:'Plan',target:'https://docs.google.com/presentation/d/file/edit?disco=abc',state:'pending',body:'Thank you',attachments:[],mode:'agent',

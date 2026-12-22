@@ -1,7 +1,7 @@
 // 訊息匣: every outgoing message by conversation thread, this package's proposals and core task-outbox drafts alike.
 import { useState, useEffect, useLayoutEffect, useRef } from 'react'
 import { createRoot } from 'react-dom/client'
-import { ArrowDownUp, ArrowRight, Bot, CalendarClock, Check, PenLine, ChevronDown, CircleHelp, CirclePause, Clock, ExternalLink, FileText, Github, Hourglass, ListTodo, MessageSquare, MessageSquareReply,
+import { ArrowDownUp, ArrowRight, Bot, CalendarClock, Check, PenLine, ChevronDown, CircleAlert, CircleHelp, CirclePause, Clock, ExternalLink, FileText, Github, Hourglass, ListTodo, MessageSquare, MessageSquareReply,
   Paperclip, Presentation, Rows3, Search, Send, Settings2, Slack, SlidersHorizontal, Undo2, X } from 'lucide-react'
 import { Button, Checkbox, Input, MultilineInput, Pressable } from '../../view-ui/Controls'
 import { CredentialButton, credentialLabel } from '../../view-ui/CredentialButton'
@@ -42,6 +42,8 @@ const received = known => m => {
 // The agent's proposed time, while it can still be met.
 const proposal = d => d.proposedAt && d.proposedAt > Date.now() + 60000 ? d.proposedAt : null
 const failure = error => error?.message || '目前無法完成操作，請再試一次。'
+// A refusal that 直接送出設定 fixes: no Slack account for the DM, or its vault item is gone.
+const needsAccount = error => error?.code === 'slack_account_missing'
 const stamp = row => ({ id: row.id, revision: row.revision })
 const matches = (a, b) => a.id === b.id && a.revision === b.revision
 const LEAVE_MS = 220, MENU_MS = 160
@@ -313,7 +315,7 @@ function Draft({ d, zone, rule, settings, act, busy, update, save, revert, uploa
       if (files.length + r.attachments.length > 8 || [...files, ...r.attachments].reduce((sum, f) => sum + f.size, 0) > 3 * 1024 * 1024) throw Error('每則訊息最多 8 個附件，合計上限 3 MB。')
       const additions = await Promise.all(files.map(encode))
       update(r, current => ({ attachments: [...current.attachments, ...additions] }), true)
-    } catch (e) { act.notice(failure(e)) } finally { uploading(n => n - 1); setAdding(false) }
+    } catch (e) { act.fail(e) } finally { uploading(n => n - 1); setAdding(false) }
   }
   if (d.state === 'sent') return <div className="msg mine" data-state="sent">
     <span className="avatar" aria-hidden="true">我</span>
@@ -490,7 +492,7 @@ function Account({ account, project, disabled, connect, onError }) {
   return <section aria-label={project + ' · ' + service}>
     <strong>{project} · {service}</strong>
     {slack && <small>{workspace} · {userId}</small>}
-    <div className="line"><span>{saved ? '先前儲存的權杖' : credentialLabel(credential) || '保管庫項目已刪除'}</span>
+    <div className="line"><span>{saved ? '先前儲存的權杖' : credential ? credentialLabel(credential) + (credential.sharedBy ? ' · 來自 ' + credential.sharedBy.name : '') : '保管庫項目已刪除'}</span>
       <CredentialButton className="end" title={'選擇 ' + service + ' 權杖'} disabled={disabled} onError={onError}
         onPick={item => connect({ ...accountOf(account), credential: item.id })}>更換</CredentialButton>
       <Button variant={removing ? 'danger' : 'secondary'} disabled={disabled} onBlur={() => setRemoving(false)}
@@ -582,7 +584,7 @@ function Learning({ data, read, close }) {
 }
 
 /** Several threads at once: their texts are not on screen, so the person reads them here first. */
-function Batch({ batch, zone, close, submit, busy, problem }) {
+function Batch({ batch, zone, close, submit, busy, problem, settings }) {
   const { action, drafts } = batch
   const title = action === 'cancel' ? '取消排程' : action === 'send' ? '立即送出' : '依建議時間排程'
   return <Modal label={title + ' · ' + drafts.length + ' 則'} close={() => { if (!busy) close() }}>
@@ -596,7 +598,8 @@ function Batch({ batch, zone, close, submit, busy, problem }) {
       <strong>{action === 'cancel' ? '取消排程，不會送出' : when ? hm(when, zone) + ' 送出' : '立即送出'}</strong>
     </section>)}</div>
     {problem && <p role="alert">{problem}</p>}
-    <footer className="line"><Button className="end" disabled={busy} onClick={close}>返回</Button>
+    <footer className="line">{settings && <Button disabled={busy} onClick={settings}>直接送出設定</Button>}
+      <Button className="end" disabled={busy} onClick={close}>返回</Button>
       <Button variant="primary" disabled={busy} onClick={submit}>確認{title}</Button></footer>
   </Modal>
 }
@@ -609,6 +612,7 @@ function Inbox() {
   const [picked, pick] = useState(new Set()), [leaving, setLeaving] = useState(new Set())
   const [coreBodies, setCoreBodies] = useState(new Map()), [uploads, setUploads] = useState(0)
   const [busy, lock] = useState(false), [toast, setToast] = useState(null), [batch, review] = useState(null), [problem, warn] = useState('')
+  const [fix, setFix] = useState(false)
   const toastExit = useExit(!!toast?.open, 200)
   const toastTimer = useRef(null), running = useRef(false)
   useEffect(() => {
@@ -648,6 +652,11 @@ function Inbox() {
     setToast({ text, open: true })
     clearTimeout(toastTimer.current)
     toastTimer.current = setTimeout(() => setToast(v => v && { ...v, open: false }), 2600)
+  }
+  // A failure stays until closed, with the place that fixes it when there is one.
+  function fail(e) {
+    clearTimeout(toastTimer.current)
+    setToast({ text: failure(e), open: true, bad: true, settings: needsAccount(e) })
   }
   function toggle(list) {
     const remove = list.every(t => picked.has(t.id)), next = new Set(picked)
@@ -701,18 +710,18 @@ function Inbox() {
       flash(said(kind, d, value))
       await Promise.all([read(), sleep(LEAVE_MS)])
       return true
-    } catch (e) { flash(failure(e)); read(); return false }
+    } catch (e) { fail(e); read(); return false }
     finally {
       if (thread) setLeaving(s => { const n = new Set(s); n.delete(thread.id); return n })
       running.current = false; lock(false)
     }
   }
-  act.notice = flash
+  act.fail = fail
   function ask(action) {
     const drafts = chosen.flatMap(t => t.drafts.filter(d => d.state === state))
       .map(d => ({ d, when: action === 'schedule' ? proposal(d) || instant(dayAfter(zone, 1) + 'T10:00', zone) : null }))
     if (!drafts.length) return
-    warn(''); review({ action, drafts })
+    warn(''); setFix(false); review({ action, drafts })
   }
   async function submitBatch() {
     if (running.current) return
@@ -720,6 +729,7 @@ function Inbox() {
     const ids = new Set(chosen.map(t => t.id))
     setLeaving(s => new Set([...s, ...ids]))
     const problems = []
+    let account = false
     // This package's drafts go in one decision per time and Slack workspace, so a batch counts once toward approval rules.
     const groups = new Map()
     for (const entry of batch.drafts) {
@@ -732,12 +742,12 @@ function Inbox() {
       try {
         if (d.origin === 'core') await run(batch.action, d, when)
         else await decide(await Promise.all(entries.map(entry => confirmed(entry.d))), batch.action, when)
-      } catch (e) { problems.push(entries.map(entry => entry.d.title).join('、') + '：' + failure(e)) }
+      } catch (e) { account ||= needsAccount(e); problems.push(entries.map(entry => entry.d.title).join('、') + '：' + failure(e)) }
     }
     await Promise.all([read(), sleep(LEAVE_MS)])
     setLeaving(s => { const n = new Set(s); ids.forEach(id => n.delete(id)); return n })
     running.current = false; lock(false)
-    if (problems.length) { warn(problems.join('\n')); return }
+    if (problems.length) { warn(problems.join('\n')); setFix(account); return }
     review(null); pick(new Set())
     flash(batch.action === 'cancel' ? '已取消排程' : batch.action === 'send' ? '已核准送出' : '已排程，可在「已排程」取消')
   }
@@ -785,8 +795,11 @@ function Inbox() {
         </>}
       </div>
     </footer>}
-    {batch && <Batch batch={batch} zone={zone} busy={busy} problem={problem} submit={submitBatch} close={() => { review(null); warn('') }}/>}
-    {toastExit.mounted && toast && <div className="toast" role="status" data-state={toastExit.state}><Check/>{toast.text}
+    {batch && <Batch batch={batch} zone={zone} busy={busy} problem={problem} submit={submitBatch} close={() => { review(null); warn('') }}
+      settings={fix ? () => { review(null); warn(''); configure(true) } : null}/>}
+    {toastExit.mounted && toast && <div className="toast" role={toast.bad ? 'alert' : 'status'} data-tone={toast.bad ? 'bad' : undefined} data-state={toastExit.state}>
+      {toast.bad ? <CircleAlert/> : <Check/>}{toast.text}
+      {toast.settings && <Button onClick={() => { setToast(v => ({ ...v, open: false })); configure(true) }}>直接送出設定</Button>}
       <Button variant="icon" aria-label="關閉" onClick={() => setToast(v => ({ ...v, open: false }))}><X/></Button></div>}
   </div>
 }
