@@ -266,3 +266,56 @@ test('automatic DM checks earlier adjacent messages before sending',async()=>{
   await assert.rejects(f.dispatch(north,{automatic:true,eligible:true}))
   assert.equal(f.writes.length,0)
 })
+
+test('an approval without a connected account uses the Slack item the DM reader shared when it received the DM',async t=>{
+  const f=fixture(),tokens=[]
+  t.mock.method(globalThis,'fetch',(url,options)=>{ tokens.push(options.headers.Authorization); return f.fetch(url,options) })
+  const reader={id:'atelier-slack-triage',name:'Slack 同步'}
+  let shared=[{id:'south',name:'SOUTH_TOKEN',sharedBy:reader},{id:'north',name:'NORTH_TOKEN',sharedBy:reader},{id:'other',name:'OTHER_TOKEN',sharedBy:{id:'atelier-notes',name:'Notes'}}]
+  f.vault.other='not-a-slack-token'
+  f.credentials.list=()=>shared.map(item=>({...item,scope:'global',projectId:null,projectName:null,available:true}))
+  f.credentials.describe=k=>shared.find(item=>item.id===k) ?? null
+  let origin
+  const commands={},clean=[]
+  const context={
+    id:'atelier-outbox',features:{register(){}},timeZone:()=> 'UTC',onDispose:fn=>clean.push(fn),
+    commands:{ValidationError:class extends Error{constructor(message,code){super(message);this.code=code}},register:(name,handler)=>commands[name]=handler},
+    workspace:{openStore:()=>new DatabaseSync(':memory:'),fromOwnView:()=>!!origin.person,currentTask:()=>origin,
+      verify:()=>{},secrets:f.secrets,credentials:f.credentials,intake:{projects:()=>[{id:projectId,name:'Example',workflows:[]}],tracked:()=>true,current:()=>true},resume:async()=>{}}
+  }
+  t.after(()=>clean.reverse().forEach(fn=>fn()))
+  require('./index.cjs').activate(context)
+  const call=(k,v)=>commands['atelier-outbox.'+k](v)
+  const propose=async data=>{ origin=data.origin; const item=await call('agent.propose',data); origin={...origin,person:true}; return item }
+  const send=items=>call('decide',{action:'send',items})
+  const idle=()=>new Promise(resolve=>setImmediate(resolve))
+
+  // Only the reader's Slack items are tried; another package's item never reaches Slack.
+  const first=await propose(draft(north))
+  await send([first])
+  await idle()
+  assert.equal(f.writes.length,1)
+  assert.deepEqual(f.calls.filter(c=>c.method==='auth.test').map(c=>c.workspace).slice(0,2),[south.workspace,north.workspace])
+  assert.ok(!tokens.includes('Bearer not-a-slack-token'))
+  const {connections}=await call('connections')
+  assert.deepEqual(connections.map(c=>[c.workspace,c.userId,c.credential.name,c.credential.sharedBy.name]),[[north.workspace,north.userId,'NORTH_TOKEN','Slack 同步']])
+  // Once connected it binds directly.
+  const before=f.calls.length
+  await send([await propose(draft(north,2))])
+  await idle()
+  assert.equal(f.writes.length,2)
+  assert.ok(f.calls.slice(before).every(c=>c.workspace===north.workspace))
+
+  // Nobody shared the recipient's account: the page is told where to fix it.
+  shared=shared.filter(item=>item.id!=='south')
+  const southDraft=await propose(draft(south,3))
+  await assert.rejects(send([southDraft]),error=>error.code==='slack_account_missing' && /直接送出設定/.test(error.message))
+  // The recipient's shared account cannot send: say so instead of asking for another account.
+  shared.push({id:'south',name:'SOUTH_TOKEN',sharedBy:reader})
+  f.scope('im:history')
+  await assert.rejects(send([southDraft]),/chat:write/)
+  f.scope('im:history,chat:write')
+  await send([southDraft])
+  await idle()
+  assert.equal(f.writes.at(-1).workspace,south.workspace)
+})

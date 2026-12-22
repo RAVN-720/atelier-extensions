@@ -24,7 +24,7 @@ function open(t, { db = new DatabaseSync(':memory:'), secrets = {}, granted = []
   const commands = {},
     grants = new Set(granted),
     receipts = new Map(events),
-    f = { db, secrets, grants, tasks, commands, time: 1780000000000, said: [], notes: [], invalid: [], watched: [], linear: [] }
+    f = { db, secrets, grants, tasks, commands, time: 1780000000000, said: [], notes: [], invalid: [], watched: [], routed: [], released: [] }
   let dispose
   const access = (id) => {
     if (!grants.has(id)) throw new Error('no grant for ' + id)
@@ -70,6 +70,7 @@ function open(t, { db = new DatabaseSync(':memory:'), secrets = {}, granted = []
     invalidate: (input) => access(input.projectId) || f.invalid.push(input),
     route: async (input) =>
       once('event', input, () => {
+        f.routed.push(input)
         const { projectId, scope } = input
         const watch = f.watched.find((x) => x.projectId === projectId && x.url === scope)
         const owner = watch || tasks.find((x) => x.projectId === projectId && x.scope === scope && x.status === 'in_progress')
@@ -89,7 +90,6 @@ function open(t, { db = new DatabaseSync(':memory:'), secrets = {}, granted = []
   t.mock.method(Date, 'now', () => f.time)
   t.mock.method(globalThis, 'fetch', async (url, init) => {
     const address = new URL(url)
-    if (address.hostname === 'api.linear.app') return Response.json({ data: linear(f, JSON.parse(init.body)) })
     const token = init.headers.Authorization.slice(7)
     const { teamId: team_id, userId: user_id, url: home } = accounts[token]
     const method = address.pathname.split('/').at(-1)
@@ -124,7 +124,7 @@ function open(t, { db = new DatabaseSync(':memory:'), secrets = {}, granted = []
           write: async (k, v) => (secrets[k] = v),
           remove: (k) => delete secrets[k],
         },
-        credentials: { describe: (id) => ({ id, name: id }), read: async (id) => (id === 'linear' ? 'key' : id), release() {} },
+        credentials: { describe: (id) => ({ id, name: id }), read: async (id) => id, release: (id) => f.released.push(id) },
         intake,
       },
     })
@@ -152,35 +152,6 @@ function open(t, { db = new DatabaseSync(':memory:'), secrets = {}, granted = []
   /** Each delivered item once, as kind, project and key. */
   f.delivered = () => [...receipts.keys()].map((id) => id.split('|'))
   return f
-}
-
-function linear(f, { query, variables: { input, id, key } }) {
-  const issues = f.linear.filter((x) => x.identifier)
-  const comments = f.linear.filter((x) => x.body)
-  if (query.includes('viewer { id active'))
-    return { viewer: { id: 'person', active: true, organization: { id: 'org' } } }
-  if (query.includes('teams(')) return { teams: { nodes: [{ id: 'team' }] }, viewer: { id: 'person' } }
-  if (query.includes('issueCreate(')) {
-    const identifier = 'CASE-' + (issues.length + 7)
-    f.linear.push({
-      ...input,
-      identifier,
-      assignee: { id: 'person' },
-      team: { key: 'CASE' },
-      url: 'https://linear.app/example/issue/' + identifier,
-      attachments: { nodes: [] },
-    })
-    return { issueCreate: { success: true, issue: input } }
-  }
-  if (query.includes('commentCreate(')) {
-    f.linear.push({ ...input, issue: { id: input.issueId } })
-    return { commentCreate: { success: true, comment: input } }
-  }
-  if (query.includes('comment(')) return { comment: comments.find((x) => x.id === id) }
-  if (query.includes('comments('))
-    return { issue: { comments: { nodes: comments.filter((x) => x.issueId === id), pageInfo: {} } } }
-  if (query.includes('issue(')) return { issue: issues.find((x) => x.identifier === id) }
-  return { issues: { nodes: key ? [] : issues.filter((x) => x.id === id) } }
 }
 
 module.exports = { open }
