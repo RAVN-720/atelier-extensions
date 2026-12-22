@@ -151,6 +151,7 @@ export const { t, msg } = messages({
   "選取全部": "Select All",
   "選擇": "Choose",
   "選擇保管庫項目": "Select the repository item",
+  "使用 ": "Use ",
   "選擇專案": "Select Project",
   "選擇工作區": "Select workspace",
   "選擇服務": "Select Services",

@@ -84,3 +84,11 @@ The page also decides Atelier's own task-outbox drafts through `workspace.taskOu
 ## Slack DM accounts shared by Slack 同步
 
 With Atelier API 1.30, `workspace.credentials.list()` returns the items the package holds, each with `sharedBy`. A DM approval that no connection binds tries, in order, the available items whose `sharedBy.id` equals the proof's `packageId` (`atelier-slack-triage`); items another package shared are never sent to Slack. The first whose `auth.test` identity binds the proof's key (same workspace, team and user) becomes the connection for that project and workspace, as `atelier-outbox.connect` would make it, and the approval binds to it. A connected account for another user is kept and the approval refused. A refusal for no usable account carries the error code `slack_account_missing`.
+
+## GitHub replies from a received comment
+
+A wake of `atelier-github-pr` proposes with its exact source key (`github:<GitHub user id>:<kind>:<id>`) and target, service `GitHub` and mode `direct`; anything else is refused. The draft follows its source like the other intake drafts: a newer event on the same source supersedes it, and only the page or feedback changes its text.
+
+On approval the project's GitHub account must be the user in the key, confirmed with `GET /user`. Without an account, the available items whose `sharedBy.id` is `atelier-github-pr` are tried in order, and the first of that user becomes the connection. Items other packages shared are never sent to GitHub. A refusal carries the code `account_missing`.
+
+For an item that is a connection (`workspace.oauth`, API 1.34) the package never reads the item itself. The approval's `connectionId` covers the connection, the item, the provider and the GitHub user id. Before the write the token is fetched again, `GET /user` must return that id, and the connection must still be the approved one with that same token; a token that rotated in between is checked again.

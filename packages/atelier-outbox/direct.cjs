@@ -26,12 +26,70 @@ function validate({ service, body, target, attachments }) {
   return { target, body: '<body>' + escaped + '</body>', action: 'asana.comment' }
 }
 
+const RECEIVER = 'atelier-github-pr'
+const GONE = ['credential_not_granted', 'oauth_not_connected']
+const refuse = message => Object.assign(new Error(message), { code: 'account_missing' })
+
 function createDirect({ github, asana, accounts, fetch = globalThis.fetch }) {
+  /** The GitHub user a token belongs to: the numeric id, which a rename keeps. */
+  async function identify(token) {
+    const response = await fetch('https://api.github.com/user', {
+      method: 'GET', redirect: 'error', signal: AbortSignal.timeout(20_000),
+      headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }
+    })
+    check(response.ok, '無法確認 GitHub 帳號，請稍後再試。')
+    const user = await response.json()
+    check(Number.isSafeInteger(user?.id) && user.id > 0, '無法確認 GitHub 帳號，請稍後再試。')
+    return String(user.id)
+  }
+  /** What an item can send with: a connection made through Atelier, or a token in the vault. */
+  async function open(credential) {
+    const link = accounts.link(credential)
+    if (!link) {
+      const token = await accounts.value(credential)
+      check(/^[!-~]{1,8192}$/.test(token), '這個保管庫項目不是有效的權杖。')
+      return { token }
+    }
+    check(link.provider === 'github', '這個連線不能用來送出到 GitHub。')
+    const token = await accounts.accessToken(credential)
+    return { token, oauth: link.provider, userId: await identify(token) }
+  }
+
   async function connect({ projectId, service, credential }) {
     const name = key(projectId, service)
     if (credential === null) return accounts.remove(name)
-    check(/^[!-~]{1,8192}$/.test(await accounts.value(credential)), '這個保管庫項目不是有效的權杖。')
-    accounts.write(name, { projectId, service, credential })
+    check(service === 'GitHub' || !accounts.link(credential), '請選擇保管庫裡的權杖。')
+    const { token, ...identity } = await open(credential)
+    accounts.write(name, { projectId, service, credential, ...identity })
+  }
+
+  /**
+   * A reply to a comment the GitHub package received goes out as the account that received it. Without an account for
+   * the project, the item that package shared connects itself when it is that account.
+   */
+  async function receive(projectId, proof) {
+    const receiver = proof?.packageId === RECEIVER && /^github:([1-9]\d*):/.exec(proof.key)?.[1]
+    if (!receiver) return
+    const name = key(projectId, 'GitHub')
+    const account = await accounts.known(name)
+    if (account) {
+      let current = null
+      try { current = await accounts.read(name) } catch (error) {
+        // The item is gone; the shared one may stand in only for the same user.
+        if (!GONE.includes(error?.code)) throw error
+        if (account.userId !== receiver) throw refuse(error.message)
+      }
+      const user = current?.oauth ? current.userId : current && await identify(current.token)
+      if (user === receiver) return
+      if (user) throw refuse('這個專案連接的 GitHub 帳號不是收到留言的帳號，請在「直接送出設定」更換。')
+    }
+    for (const item of accounts.shared(RECEIVER)) {
+      const found = await open(item.id).catch(() => null)
+      if (!found || (found.userId ?? await identify(found.token).catch(() => null)) !== receiver) continue
+      const { token, ...identity } = found
+      return accounts.write(name, { projectId, service: 'GitHub', credential: item.id, ...identity })
+    }
+    throw refuse('找不到收到這則留言的 GitHub 帳號，請在「直接送出設定」連接。')
   }
 
   const known = (projectId, service) => accounts.known(key(projectId, service))
@@ -59,8 +117,13 @@ function createDirect({ github, asana, accounts, fetch = globalThis.fetch }) {
   async function dispatch(item) {
     const draft = validate(item)
     const name = key(item.projectId, item.service)
-    const account = await accounts.read(name)
-    check(item.connectionId && account?.id === item.connectionId && account.token, '原核准的服務連線已變更。')
+    /** The approved account with its current token, or a refusal. */
+    async function approved() {
+      const account = await accounts.read(name)
+      check(item.connectionId && account?.id === item.connectionId && account.token, '原核准的服務連線已變更。')
+      return account
+    }
+    const account = await approved()
     const isGitHub = item.service === 'GitHub'
     const api = isGitHub ? 'https://api.github.com' : 'https://app.asana.com/api/1.0'
     let wrote = false
@@ -68,14 +131,22 @@ function createDirect({ github, asana, accounts, fetch = globalThis.fetch }) {
       check(typeof path === 'string' && /^\/[a-zA-Z0-9]/.test(path) && !/[\\\s#]/.test(path))
       const url = new URL(api + path)
       check(url.href === api + path && ['GET','POST'].includes(method))
+      // A connection's token may rotate at any time and voids the previous one, so every request takes the newest.
+      let { token } = account.oauth ? await approved() : account
       if (method === 'POST') {
         check(!wrote)
-        check((await accounts.read(name))?.id === item.connectionId, '原核准的服務連線已變更。')
+        for (let turn = 0; account.oauth; turn++) {
+          check(turn < 3 && await identify(token) === account.userId, '原核准的服務連線已變更。')
+          const latest = (await approved()).token
+          if (latest === token) break
+          token = latest
+        }
+        if (!account.oauth) await approved()
         wrote = true
       }
       const result = await fetch(url.href, {
         method, redirect: 'error', signal: AbortSignal.timeout(20_000),
-        headers: { Authorization: 'Bearer ' + account.token, 'Content-Type': 'application/json' },
+        headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
         body: method === 'POST' ? JSON.stringify(body) : undefined
       })
       check(result.ok, '無法確認服務回應。')
@@ -89,6 +160,6 @@ function createDirect({ github, asana, accounts, fetch = globalThis.fetch }) {
     return { receipt:read.url }
   }
 
-  return {validate, dispatch, connect, known, bind}
+  return {validate, dispatch, connect, known, bind, receive}
 }
 module.exports = {createDirect}

@@ -6,8 +6,9 @@ const fingerprint = parts => createHash('sha256').update(JSON.stringify(parts)).
 /**
  * The accounts messages go out with, one per name. The store keeps the person's vault item as a grant id and never
  * its value. A token saved before 2.10 stays in use under the same name until the person picks an item for it.
+ * An account connected through Atelier (`oauth`, API 1.34) keeps its grant too; its short-lived token comes from the host.
  */
-function createAccounts({ db, secrets, credentials }) {
+function createAccounts({ db, secrets, credentials, oauth }) {
   db.exec('CREATE TABLE IF NOT EXISTS outbox_accounts (name TEXT PRIMARY KEY, data TEXT NOT NULL)')
   const find = name => JSON.parse(db.prepare('SELECT data FROM outbox_accounts WHERE name=?').get(name)?.data ?? 'null')
   const all = () => db.prepare('SELECT data FROM outbox_accounts ORDER BY rowid').all().map(row => JSON.parse(row.data))
@@ -17,17 +18,36 @@ function createAccounts({ db, secrets, credentials }) {
   }
   /** Who the account is, without reading the vault. A saved token carries its value. */
   const known = async name => find(name) ?? await secrets.read(name)
+  const link = credential => oauth?.connection?.(credential) ?? null
+  /** The value of a vault item. A connection's item reads as a description of the account, never as a token. */
+  async function value(credential) {
+    if (link(credential)) throw new Error('請選擇保管庫裡的權杖。')
+    return credentials.read(credential)
+  }
   return {
-    all, known, release,
+    all, known, link, release,
+    /** Gives back an item that no account took, except one another package shared: the person did not pick it here. */
+    discard(credential) {
+      if (credential && !credentials.describe(credential)?.sharedBy) release(credential)
+    },
     describe: account => account.credential ? credentials.describe(account.credential) : null,
     /** Readable items the package `from` shared with this one through the host (API 1.30). */
     shared: from => (credentials.list?.() ?? []).filter(item => item.available && item.sharedBy?.id === from),
-    value: credential => credentials.read(credential),
-    /** The account with its token. `id` changes with the connection, the item and the item's value, so an approval names all three. */
+    value,
+    /** The newest token of a connection. */
+    accessToken: async credential => (await oauth.accessToken(credential)).token,
+    /**
+     * The account with its token. `id` changes with the connection, the item and the item's value, so an approval names
+     * all three. A connection's token rotates by itself, so there `id` names the service's user instead of the value.
+     */
     async read(name) {
       const account = find(name)
       if (!account) return secrets.read(name)
-      const token = await credentials.read(account.credential)
+      if (account.oauth) {
+        const { token } = await oauth.accessToken(account.credential)
+        return { ...account, token, id: fingerprint([account.id, account.credential, account.oauth, account.userId]) }
+      }
+      const token = await value(account.credential)
       return { ...account, token, id: fingerprint([account.id, account.credential, token]) }
     },
     write(name, account) {

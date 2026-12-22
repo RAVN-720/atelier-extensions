@@ -43,8 +43,8 @@ const received = known => m => {
 // The agent's proposed time, while it can still be met.
 const proposal = d => d.proposedAt && d.proposedAt > Date.now() + 60000 ? d.proposedAt : null
 const failure = error => error?.message || uiText('目前無法完成操作，請再試一次。')
-// A refusal that 直接送出設定 fixes: no Slack account for the DM, or its vault item is gone.
-const needsAccount = error => error?.code === 'slack_account_missing'
+// A refusal that 直接送出設定 fixes: no account for the DM or the GitHub comment, or its vault item is gone.
+const needsAccount = error => ['slack_account_missing', 'account_missing'].includes(error?.code)
 const stamp = row => ({ id: row.id, revision: row.revision })
 const matches = (a, b) => a.id === b.id && a.revision === b.revision
 const LEAVE_MS = 220, MENU_MS = 160, TOAST_MS = 2600, UNDO_MS = 6000
@@ -651,13 +651,13 @@ const accountOf = ({ projectId, service, workspace }) => ({ projectId, service, 
 
 function Account({ account, project, disabled, connect, onError }) {
   useUiLocale()
-  const { service, workspace, userId, credential, saved } = account
+  const { service, workspace, userId, credential, saved, account: login } = account
   const [removing, setRemoving] = useState(false)
   const slack = service === 'Slack'
   return <section aria-label={project + ' · ' + service}>
     <strong>{project} · {service}</strong>
     {slack && <small>{workspace} · {userId}</small>}
-    <div className="line"><span>{saved ? uiText('先前儲存的權杖') : credential ? credentialLabel(credential) + (credential.sharedBy ? uiText(' · 來自 ') + credential.sharedBy.name : '') : uiText('保管庫項目已刪除')}</span>
+    <div className="line"><span>{saved ? uiText('先前儲存的權杖') : credential ? (login || credentialLabel(credential)) + (credential.sharedBy ? uiText(' · 來自 ') + credential.sharedBy.name : '') : uiText('保管庫項目已刪除')}</span>
       <CredentialButton className="end" title={uiText('選擇 ') + service + uiText(' 權杖')} disabled={disabled} onError={onError}
         onPick={item => connect({ ...accountOf(account), credential: item.id })}>{uiText("更換")}</CredentialButton>
       <Button variant={removing ? 'danger' : 'secondary'} disabled={disabled} onBlur={() => setRemoving(false)}
@@ -705,7 +705,9 @@ function Connections({ close }) {
             <option value="" disabled>{uiText("選擇工作區")}</option>
             {workspaces.map(w => <option key={w.workspace} value={w.workspace}>{w.workspace}</option>)}</select></label>}
           {projectId && !data.workspaces.some(w => w.projectId === projectId) && <small>{uiText("專案收到第一則 Slack 私訊草稿後，才能連接原工作區。")}</small>}
-          <CredentialButton variant="primary" title={uiText('選擇 ') + service + uiText(' 權杖')} disabled={busy || !service || (slack && !domain)} onError={warn}
+          {service === 'GitHub' && data.github?.map(item => <Button key={item.id} variant="primary" disabled={busy}
+            onClick={() => connect({ projectId, service, credential: item.id })}>{uiText('使用 ') + (item.account || credentialLabel(item))}</Button>)}
+          <CredentialButton variant={service === 'GitHub' && data.github?.length ? undefined : 'primary'} title={uiText('選擇 ') + service + uiText(' 權杖')} disabled={busy || !service || (slack && !domain)} onError={warn}
             onPick={item => connect({ projectId, service, ...(slack ? { workspace: domain } : {}), credential: item.id })}>{uiText("選擇保管庫項目")}</CredentialButton>
         </section>
       </>}

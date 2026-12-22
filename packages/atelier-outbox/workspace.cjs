@@ -35,7 +35,7 @@ function activateWorkspace(context, providers) {
   let closed = false, running = false
   context.onDispose(() => { closed = true; if (!running) db.close() })
   db.exec('PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL')
-  const accounts = createAccounts({db,secrets:ws.secrets,credentials:ws.credentials})
+  const accounts = createAccounts({db,secrets:ws.secrets,credentials:ws.credentials,oauth:ws.oauth})
   const slack = createSlackDM({accounts})
   const direct = createDirect({...providers,accounts})
   const talk = createConversation({accounts})
@@ -169,8 +169,10 @@ function activateWorkspace(context, providers) {
       const account = await (place.service === 'Slack' ? slack.known(place.projectId,place.workspace) : direct.known(place.projectId,place.service))
       return account?.token && {...place,userId:account.userId,saved:true}
     }))
-    return {projects:offered, workspaces, connections:[
-      ...picked.map(a => ({projectId:a.projectId,service:a.service,workspace:a.workspace,userId:a.userId,credential:accounts.describe(a)})),
+    // GitHub accounts the GitHub package shared can be chosen without picking a vault item.
+    const github = ws.credentials ? accounts.shared('atelier-github-pr').map(item => ({...item,account:accounts.link(item.id)?.account ?? null})) : []
+    return {projects:offered, workspaces, github, connections:[
+      ...picked.map(a => ({projectId:a.projectId,service:a.service,workspace:a.workspace,userId:a.userId,credential:accounts.describe(a),account:a.oauth ? accounts.link(a.credential)?.account ?? null : null})),
       ...saved.filter(Boolean)]}
   })
   view('connect', async input => {
@@ -185,7 +187,7 @@ function activateWorkspace(context, providers) {
         await slack.connect(input,matches.map(item => queue.proof(item.id)))
         queue.learning({projectId,workspace,enabled:false})
       }
-    } finally { accounts.release(credential) }
+    } finally { accounts.discard(credential) }
     return {ok:true}
   })
   view('decide', async ({items,action,sendAt}) => {
@@ -196,6 +198,12 @@ function activateWorkspace(context, providers) {
       if (!value || value.revision !== revision) throw new Error('訊息已變更，請重新確認。')
       return value
     })
+    if (action !== 'cancel') {
+      const received = new Map(refs.filter(item => item.mode === 'direct' && item.service === 'GitHub')
+        .map(item => [item,queue.proof(item.id)]).filter(([,proof]) => proof)
+        .map(([item,proof]) => [JSON.stringify([item.projectId,proof.key.split(':')[1]]),[item.projectId,proof]]))
+      for (const [projectId,proof] of received.values()) await direct.receive(projectId,proof)
+    }
     const bound = action === 'cancel' ? refs : await direct.bind(refs.filter(item => !isDM(item)))
     if (action !== 'cancel') for (const item of refs.filter(value => isDM(value))) {
       const proof = queue.proof(item.id)
