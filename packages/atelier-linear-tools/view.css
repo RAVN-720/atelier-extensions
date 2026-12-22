@@ -1,0 +1,52 @@
+main[data-part='linear-settings'] {
+  display: grid;
+  gap: 16px;
+  padding: 16px;
+  max-width: 640px;
+}
+main[data-part='linear-settings'] > section {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--hud-line, rgba(127, 127, 127, 0.3));
+  border-radius: 8px;
+}
+main[data-part='linear-settings'] label {
+  display: grid;
+  gap: 4px;
+}
+main[data-part='linear-settings'] select {
+  font: inherit;
+  padding: 6px 8px;
+}
+[data-part='credential'],
+[data-part='row'],
+main[data-part='linear-settings'] footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+[data-part='credential'] > span {
+  display: grid;
+  flex: 1;
+}
+[data-part='linear-task'] {
+  display: grid;
+  gap: 8px;
+  padding: 8px 0;
+}
+[data-part='link'] {
+  display: grid;
+  gap: 6px;
+}
+[data-part='candidate'] {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-start;
+  text-align: left;
+}
+[role='alert'] {
+  color: var(--hud-danger, #c0392b);
+  margin: 0;
+}

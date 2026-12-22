@@ -1,0 +1,117 @@
+'use strict'
+
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const { readFileSync } = require('node:fs')
+const { JSDOM } = require('jsdom')
+const view = readFileSync(__dirname + '/dist/view.js', 'utf8')
+
+async function waitFor(read) {
+  for (let i = 0; i < 120; i++) {
+    const value = read()
+    if (value) return value
+    await new Promise((r) => setTimeout(r, 10))
+  }
+  assert.fail('Expected view did not appear')
+}
+
+async function mount(t, params, answers) {
+  const dom = new JSDOM('<div id="root"></div>', { runScripts: 'outside-only', pretendToBeVisual: true })
+  const w = dom.window
+  t.after(() => w.close())
+  const calls = []
+  w.atelierView = {
+    async requestHost(kind) {
+      assert.equal(kind, 'pick-credential')
+      return { id: 'north', name: 'NORTH', scope: 'global' }
+    },
+    onState(cb) {
+      cb({ active: true, revision: 1, params })
+      return () => {}
+    },
+    async call(path, input) {
+      const method = path.replace('atelier-linear-tools.', '')
+      calls.push([method, input])
+      return structuredClone(answers[method]?.(input) ?? { ok: true })
+    },
+  }
+  w.eval(view)
+  const button = (text) => [...w.document.querySelectorAll('button')].find((b) => b.textContent === text)
+  const change = (node, value) => {
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(node), 'value').set.call(node, value)
+    node.dispatchEvent(new w.Event(node.nodeName === 'SELECT' ? 'change' : 'input', { bubbles: true }))
+  }
+  return { w, calls, button, change }
+}
+
+const connection = {
+  id: 'l1',
+  credential: { id: 'north', name: 'NORTH', scope: 'global' },
+  who: { name: 'Mira', orgName: 'Northwind' },
+  projectId: '',
+  teamKey: '',
+  assignee: '',
+}
+const projects = [{ id: 'store', name: 'Store' }]
+
+test('settings: pick a vault item, choose project and team, and removal asks twice and says it cannot be undone', async (t) => {
+  const { w, calls, button, change } = await mount(t, {}, { list: () => ({ projects, connections: [connection] }) })
+  await waitFor(() => button('啟用'))
+  const page = w.document.querySelector('[data-part=linear-settings]').textContent
+  assert.match(page, /Mira · Northwind/)
+  assert.doesNotMatch(page, /Slack/)
+  change(w.document.querySelector('select'), 'store')
+  change(w.document.querySelector('input[placeholder=ENG]'), 'eng')
+  button('啟用').click()
+  await waitFor(() => calls.some(([m]) => m === 'configure'))
+  assert.deepEqual(JSON.parse(JSON.stringify(calls.find(([m]) => m === 'configure')[1])), {
+    id: 'l1',
+    projectId: 'store',
+    teamKey: 'eng',
+    assignee: '',
+  })
+
+  button('移除連線').click()
+  await waitFor(() => /無法復原/.test(w.document.body.textContent))
+  assert.equal(calls.some(([m]) => m === 'disconnect'), false)
+  button('確認移除').click()
+  await waitFor(() => calls.some(([m]) => m === 'disconnect'))
+
+  button('新增連線').click()
+  await waitFor(() => calls.some(([m, input]) => m === 'connect' && input.credential === 'north' && !input.id))
+})
+
+test('task: create, link with a found issue, or skip; a linked task shows its issue', async (t) => {
+  let state = { taskId: 'task-1', teamKey: 'ENG', open: true, state: 'none', issue: null, error: null, retry: null, busy: false }
+  const { w, calls, button } = await mount(
+    t,
+    { taskId: 'task-1' },
+    {
+      task: () => state,
+      search: () => ({ issues: [{ ticket: 'ENG-7', title: 'Export fails on large files', url: 'https://linear.app/x' }] }),
+    },
+  )
+  await waitFor(() => button('建立 Linear 工單'))
+  button('建立 Linear 工單').click()
+  await waitFor(() => calls.some(([m, i]) => m === 'decide' && i.action === 'create'))
+  await new Promise((r) => setTimeout(r, 20))
+
+  button('連結既有工單').click()
+  await waitFor(() => button('找相似工單'))
+  button('找相似工單').click()
+  const candidate = await waitFor(() => w.document.querySelector('[data-part=candidate]'))
+  candidate.click()
+  await waitFor(() => w.document.querySelector('input[aria-label=工單編號]').value === 'ENG-7')
+  state = { ...state, state: 'linked', issue: { ticket: 'ENG-7', url: 'https://linear.app/x' } }
+  button('連結').click()
+  await waitFor(() => calls.some(([m, i]) => m === 'decide' && i.action === 'link' && i.ticket === 'ENG-7'))
+  await waitFor(() => /Linear 工單 ENG-7/.test(w.document.body.textContent))
+  assert.equal(button('略過'), undefined)
+})
+
+test('a task outside the connected projects shows nothing', async (t) => {
+  const { w, calls } = await mount(t, { taskId: 'task-9' }, { task: () => null })
+  await waitFor(() => calls.length)
+  await new Promise((r) => setTimeout(r, 20))
+  assert.equal(w.document.getElementById('root').textContent, '')
+})

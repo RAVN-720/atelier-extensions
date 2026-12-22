@@ -113,7 +113,7 @@ const events = [
   ["submit|second|triage-0c6c41657f938c7cb1c229f3bf2c24b9c94ee402a228f0515fb11dc0a126610f", {"taskId": "task-4", "action": "created"}],
 ]
 
-test('version 1.5.0 data keeps its items, sends nothing twice and goes on after a vault item replaces the token', async (t) => {
+test('version 1.5.0 data keeps its routes and history, sends nothing twice and goes on after a vault item replaces the token', async (t) => {
   const db = new DatabaseSync(':memory:')
   db.exec(database)
   const f = open(t, {
@@ -135,12 +135,11 @@ test('version 1.5.0 data keeps its items, sends nothing twice and goes on after 
       [['*', 'third', true], ['dm', 'third', true]],
     ],
   )
+  // Its history stays in the store.
+  const count = (table) => db.prepare('SELECT count(*) AS n FROM ' + table).get().n
   assert.deepEqual(
-    [one, two].map((c) => c.items.map((x) => [x.kind, x.state, x.projectId, x.taskId ?? null]).sort()),
-    [
-      [['mention', 'linked', 'first', 'task-1'], ['request', 'linked', 'second', 'task-4'], ['request', 'review', 'second', null]],
-      [['dm', 'linked', 'third', 'task-3'], ['mention', 'linked', 'third', 'task-2']],
-    ],
+    ['cases', 'events', 'slack_notifications', 'secondary_slack_notifications'].map(count),
+    [2, 2, 1, 2],
   )
 
   await f.read()
@@ -165,11 +164,12 @@ test('version 1.5.0 data keeps its items, sends nothing twice and goes on after 
   await f.read()
   assert.deepEqual(
     f.delivered().slice(events.length).map(([kind, project]) => [kind, project]).sort(),
-    [['event', 'first'], ['event', 'third'], ['submit', 'second']],
+    [['event', 'first'], ['event', 'second'], ['event', 'third']],
   )
   // The reply joined the task that has its thread.
   assert.equal(f.tasks.length, tasks.length + 2)
-  assert.deepEqual((await read()).map((c) => [c.items.length, c.sync.error]), [[5, null], [3, null]])
+  assert.deepEqual((await read()).map((c) => c.sync.error), [null, null])
+  assert.deepEqual(['cases', 'slack_notifications', 'secondary_slack_notifications'].map(count), [2, 3, 3])
 
   // Its routes take a new project like any other.
   await f.commands.route({ ...one.routes[0], slot: 'primary', projectId: 'third' })
@@ -178,4 +178,115 @@ test('version 1.5.0 data keeps its items, sends nothing twice and goes on after 
   await f.read()
   await f.read()
   assert.deepEqual(f.delivered().slice(-2).map(([, project]) => project).sort(), ['first', 'third'])
+})
+
+// What version 1.6.0 stored for a connection that also wrote Linear issues: a vault item for the Linear key,
+// a channel whose reports waited for review with a Linear team, and one that opened tasks by itself.
+const linked = {
+  id: 'c1',
+  mid: 'TALPHA:C100003:1780000059.002000',
+  root: 'TALPHA:C100003:1780000059.002000',
+  channel: 'C100003',
+  routeKey: 'C100003',
+  projectId: 'second',
+  url: 'https://alpha.slack.com/archives/C100003/p1780000059002000?thread_ts=1780000059.002000',
+  createdAt: 1780000059002,
+  revision: 3,
+  title: 'The export fails with an error',
+  text: 'The export fails with an error',
+  kind: 'request',
+  state: 'linked',
+  taskId: 'task-4',
+  ticket: 'CASE-7',
+  updatedAt: 1780000260000,
+}
+const waiting = {
+  ...linked,
+  id: 'c2',
+  mid: 'TALPHA:C100001:1780000060.000000',
+  root: 'TALPHA:C100001:1780000060.000000',
+  channel: 'C100001',
+  routeKey: 'C100001',
+  url: 'https://alpha.slack.com/archives/C100001/p1780000060000000?thread_ts=1780000060.000000',
+  state: 'review',
+  taskId: null,
+  ticket: null,
+}
+const binding = { teamId: 'TALPHA', userId: 'UALPHA', host: 'alpha.slack.com' }
+const route = (channel, more) =>
+  JSON.stringify({
+    channel,
+    projectId: 'second',
+    workflowId: '',
+    teamKey: '',
+    owner: '',
+    rules: '',
+    days: 30,
+    auto: true,
+    enabled: true,
+    binding: { ...binding, projectId: 'second' },
+    since: 1777408000000,
+    autoSince: 1780000000000,
+    ...more,
+  })
+
+test('version 1.6.0 data: Linear is let go, a review channel waits to be enabled again, old tasks still get their replies', async (t) => {
+  const db = new DatabaseSync(':memory:')
+  db.exec(`CREATE TABLE connections(id TEXT PRIMARY KEY, data TEXT NOT NULL);
+    CREATE TABLE s1_routes(channel TEXT PRIMARY KEY, data TEXT NOT NULL);
+    CREATE TABLE s1_slot_guard(id INTEGER PRIMARY KEY, data TEXT NOT NULL);
+    CREATE TABLE s1_cases(id TEXT PRIMARY KEY,mid TEXT,root TEXT,updated INTEGER,payload TEXT);
+    CREATE TABLE s1_events(mid TEXT PRIMARY KEY, root TEXT NOT NULL, rev TEXT, deleted INTEGER, refs TEXT, stamp TEXT);`)
+  db.prepare('INSERT INTO connections VALUES(?,?)').run(
+    's1',
+    JSON.stringify({ items: { user: 'alpha', linear: 'linear' }, who: { id: 'person', org: 'org' } }),
+  )
+  db.prepare('INSERT INTO s1_slot_guard VALUES(1,?)').run(JSON.stringify(binding))
+  db.prepare('INSERT INTO s1_routes VALUES(?,?)').run('C100001', route('C100001', { auto: false, teamKey: 'CASE', rules: '+fails' }))
+  db.prepare('INSERT INTO s1_routes VALUES(?,?)').run('C100003', route('C100003', { teamKey: 'CASE' }))
+  for (const x of [linked, waiting]) {
+    db.prepare('INSERT INTO s1_cases VALUES(?,?,?,?,?)').run(x.id, x.mid, x.root, x.updatedAt, JSON.stringify(x))
+    db.prepare("INSERT INTO s1_events VALUES(?,?,?,0,'[]','')").run(x.mid, x.root, x.mid.split(':')[2])
+  }
+  const f = open(t, {
+    db,
+    granted: ['second'],
+    tasks: [{ taskId: 'task-4', projectId: 'second', status: 'in_progress', title: linked.title }],
+  })
+  f.time = 1780000360000
+  f.said.push(
+    { to: 'alpha', channel: 'C100003', text: linked.text, user: 'UOTHER', ts: '1780000059.002000' },
+    { to: 'alpha', channel: 'C100001', text: waiting.text, user: 'UOTHER', ts: '1780000060.000000' },
+  )
+  const [one] = (await f.commands.list()).connections
+  assert.deepEqual(Object.keys(one.credentials), ['user', 'app', 'dm'])
+  assert.deepEqual(
+    one.routes.map((r) => [r.channel, r.enabled, !!r.held]),
+    [['C100001', false, true], ['C100003', true, false]],
+  )
+  assert.match(one.sync.error, /重新啟用/)
+  assert.deepEqual(one.routes.map((r) => Object.keys(r).filter((k) => /team|owner|rules|auto/.test(k))), [[], []])
+
+  // A reply to the task the old version opened reaches that task; the paused channel sends nothing.
+  f.say('alpha', 'C100003', 'Also for CSV', { thread_ts: '1780000059.002000' })
+  f.say('alpha', 'C100001', 'The import fails')
+  await f.read()
+  await f.read()
+  assert.deepEqual(f.routed.map((x) => [x.projectId, x.taskId]), [['second', 'task-4']])
+  assert(f.grants.has('second'))
+
+  // Enabling it again sends what arrives from then on.
+  await f.commands.route({ slot: 's1', channel: 'C100001', projectId: 'second', enabled: true })
+  f.say('alpha', 'C100001', 'The print button fails')
+  await f.read()
+  await f.read()
+  assert.deepEqual(f.routed.map((x) => x.projectId), ['second', 'second'])
+  assert.match(f.routed.at(-1).target, /C100001/)
+
+  // The Linear vault item goes with the next change; the history stays.
+  assert.deepEqual(f.released, [])
+  await f.commands.connect({ slot: 's1', credential: 'alpha' })
+  assert.deepEqual(f.released, ['linear'])
+  assert.deepEqual(JSON.parse(db.prepare("SELECT data FROM connections WHERE id='s1'").get().data), { items: { user: 'alpha' } })
+  assert.equal(db.prepare('SELECT count(*) AS n FROM s1_cases').get().n, 2)
 })
