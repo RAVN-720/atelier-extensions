@@ -30,7 +30,7 @@ whether bots count. Turning sync on starts from that moment; older comments open
 - Issue comments, review comments and submitted reviews count. A review that only wraps inline comments does not count
   a second time. The account's own comments never open a task, and settle what came before them in the same place.
 - A review comment counts from the moment its review was submitted. The comments of a new review are read with it, since
-  submitting does not always move them in the repository's own listing.
+  submitting does not always move them in the repository's own listing. One whose review is not listed yet waits for it.
 - Two accounts with the same destination project each get their own events (`recipient` is the numeric account id).
 - A mention is the exact login outside code and quoted text, so `@mei-ling` does not mention `mei`.
 - A review requested from a team opens nothing: the App's permissions do not include reading teams, so membership
@@ -45,8 +45,11 @@ whether bots count. Turning sync on starts from that moment; older comments open
   that, or at once when no retry can help, the page names it with a link and 略過; 立即同步 tries it once more. When the
   refusal is about a stored secret, the title and file path are left out.
 - When the destination project or workflow is gone, reading stops and the page says what to choose.
+- A pull request or listing that cannot be read is named on the page and holds back nothing else. The pull request is
+  read again every round at first and less often the longer it lasts; its own items wait 10 minutes to keep their order.
 - A repository is checked by its id, so another one that took over its name is never read or delivered.
-- Pausing, changing or removing a connection stops its current round.
+- Pausing, changing or removing a connection stops its current round. What was already waiting to become a task, and
+  what the page names, stays over a pause and goes to the destination chosen by then. Reading starts at the new moment.
 
 A task reads its pull request with
 
@@ -60,10 +63,16 @@ is the task's own project can be read. Replies go through 訊息匣 (`atelier-ou
 
 ## Readers for Atelier
 
-These work without a connection, with the credentials Atelier passes in. Pull request status and events are read with a
-connection instead when the task's project (`projectId`, API 1.35) is that connection's destination and it covers the
-repository, syncing or not. When the connection may not read the pull request, Atelier's credentials do. A connection's
-quota never counts against Atelier's.
+These work without a connection, with the credentials Atelier passes in. A connection can help when its destination is
+the task's project (`projectId`, API 1.35) and it covers the repository, syncing or not. Its quota never counts against
+Atelier's.
+
+- Status is read with the connection first. When it may not read the pull request, Atelier's credentials do.
+- Events are read with Atelier's credentials first, because `byViewer` must mean the account the agents work with. The
+  connection is used only when those are missing, refused or cannot see the pull request; `byViewer` then means the
+  person who connected. A cursor stays valid across both.
+
+What they return:
 
 - `github` pull request status: up to 20 pull requests per GraphQL request, at most four at a time, one result per URL.
   Preview environments count only for the exact current head. The newest deployment of each environment wins;

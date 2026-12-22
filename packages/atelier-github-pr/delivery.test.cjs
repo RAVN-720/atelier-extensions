@@ -262,3 +262,169 @@ test('two accounts in one project do not outdate each other’s events', async (
   await h.read()
   assert.equal(h.answerable('github:1002:comment:' + c.id), false)
 })
+
+test('a pull request that cannot be read holds back neither the others nor what was collected, and is read again', async (t) => {
+  for (const status of [422, 404]) {
+    const { g, repo, h } = world(t)
+    await h.enabled()
+    const c = g.comment(repo, 5, kai, 'mine')
+    g.now += 1000
+    const review = g.review(repo, 6, kai, 'COMMENTED', '@mei what do you think?')
+    const nit = g.inline(repo, 6, kai, '@mei and here?')
+    g.pull(repo, 7, mei)
+    g.now += 1000
+    const other = g.review(repo, 7, kai, 'APPROVED', 'fine')
+    g.fail = (path) => path.endsWith('/pulls/6/reviews') && { status, message: 'x' }
+    await h.read()
+    assert.deepEqual(h.keys(), [comment(c), 'github:1001:review:' + other.id], String(status))
+    assert.deepEqual((await h.list())[0].unreadable, [{ id: 1, name: 'harbor/ship', retry: true }])
+    // Long after the listing has moved on.
+    for (let i = 0; i < 20; i++) await h.read(minutes(30))
+    g.fail = () => null
+    for (let i = 0; i < 10; i++) await h.read(minutes(30))
+    assert.deepEqual(h.keys().slice(2).sort(), ['github:1001:review:' + review.id, inline(nit)].sort())
+    assert.deepEqual((await h.list())[0].unreadable, [])
+    g.calls.length = 0
+    await h.read()
+    assert.equal(g.calls.filter((path) => path.startsWith('/repos/')).length, 3)
+    t.mock.restoreAll()
+  }
+})
+
+test('a listing that keeps failing leaves the others at work', async (t) => {
+  for (const listing of ['/pulls', '/issues/comments', '/pulls/comments']) {
+    const { g, repo, h } = world(t)
+    await h.enabled()
+    const c = g.comment(repo, 5, kai, 'one'), nit = g.inline(repo, 5, kai, 'two')
+    g.fail = (path) => path.endsWith('/ship' + listing) && { status: 403, message: 'Resource not accessible' }
+    for (let i = 0; i < 4; i++) await h.read()
+    const expected = { '/pulls': [comment(c), inline(nit)], '/issues/comments': [inline(nit)], '/pulls/comments': [comment(c), inline(nit)] }[listing]
+    assert.deepEqual(h.keys(), expected, listing)
+    assert.equal((await h.list())[0].unreadable.length, 1)
+    g.fail = () => null
+    await h.read()
+    assert.deepEqual(h.keys().sort(), [comment(c), inline(nit)].sort())
+    t.mock.restoreAll()
+  }
+})
+
+test('a comment whose pull request cannot be read yet waits by itself', async (t) => {
+  const { g, repo, h } = world(t)
+  await h.enabled()
+  g.pull(repo, 8, mei)
+  g.pull(repo, 9, kai)
+  const named = g.comment(repo, 9, kai, '@mei look')
+  const mine = g.comment(repo, 8, kai, 'on mine'), theirs = g.comment(repo, 9, kai, 'on theirs'), c = g.comment(repo, 5, kai, 'one')
+  g.fail = (path) => /\/ship\/pulls(\/[89])?$/.test(path) && { status: 422 }
+  await h.read()
+  // A mention counts whoever opened the pull request.
+  assert.deepEqual(h.keys(), [comment(named), comment(c)])
+  g.fail = (path) => path.endsWith('/ship/pulls') && { status: 422 }
+  await h.read()
+  assert.deepEqual(h.keys(), [comment(named), comment(c), comment(mine)])
+  g.edit(theirs, '@mei on theirs')
+  await h.read()
+  assert.deepEqual(h.keys(), [comment(named), comment(c), comment(mine), comment(theirs)])
+})
+
+test('a review comment whose review is not listed yet waits for it instead of counting from its draft', async (t) => {
+  const { g, repo, h } = world(t)
+  await h.enabled()
+  const root = g.inline(repo, 5, kai, 'question')
+  await h.read()
+  const draft = g.draft(repo, 5, kai)
+  const reply = g.inline(repo, 5, kai, 'one more thing', root.id, draft)
+  g.now += minutes(1)
+  g.inline(repo, 5, mei, 'done', root.id)
+  await h.read()
+  g.now += minutes(10)
+  g.submit(repo, 5, draft)
+  reply.updated_at = draft.submitted_at
+  const pr = repo.pulls.get(5), listed = pr.reviews
+  pr.reviews = listed.filter((r) => r !== draft)
+  for (let i = 0; i < 4; i++) await h.read()
+  assert.deepEqual(h.keys(), [inline(root)])
+  pr.reviews = listed
+  await h.read()
+  await h.read()
+  assert.deepEqual(h.keys(), [inline(root), inline(reply)])
+  assert.equal(h.routed[1].at, Date.parse(draft.submitted_at))
+  await h.read(minutes(10))
+  g.calls.length = 0
+  await h.read()
+  assert.equal(g.calls.filter((path) => path.startsWith('/repos/')).length, 3)
+})
+
+test('立即同步 tries a given-up item every time, also while a round runs', async (t) => {
+  const { g, repo, h } = world(t)
+  const id = await h.enabled()
+  h.refuse = () => 'intake_secret'
+  const c = g.comment(repo, 5, kai, 'one')
+  await h.read()
+  h.refuse = () => true
+  for (let i = 0; i < 3; i++) {
+    let tries = 0
+    h.beforeRoute = () => { tries++ }
+    await h.sync(id)
+    assert.equal(tries, 1)
+  }
+  h.refuse = () => false
+  g.before = async (path) => {
+    if (!path.endsWith('/user')) return
+    g.before = async () => {}
+    await h.commands.sync({ id })
+  }
+  await h.read()
+  assert.deepEqual(h.keys(), [comment(c)])
+})
+
+test('what waited before a pause is delivered after it, to the destination chosen meanwhile; alerts stay', async (t) => {
+  const { g, repo, h } = world(t)
+  const id = await h.enabled({ workflowId: 'flow' })
+  const lost = g.comment(repo, 5, kai, 'one')
+  h.refuse = () => 'intake_invalid'
+  await h.read()
+  const waiting = g.comment(repo, 5, kai, 'two')
+  h.refuse = () => true
+  await h.read()
+  const alert = [comment(lost)]
+  const shown = async () => (await h.list())[0].undelivered.map((x) => x.key)
+  assert.deepEqual(await shown(), alert)
+  await h.configure(id, { enabled: false })
+  assert.deepEqual(await shown(), alert)
+  h.refuse = () => false
+  g.now += minutes(1)
+  g.comment(repo, 5, kai, 'while paused')
+  g.now += minutes(1)
+  await h.configure(id, { enabled: true, projectId: 'two', workflowId: null })
+  await h.read()
+  assert.deepEqual(h.routed.map((e) => [e.key, e.projectId]), [[comment(waiting), 'two']])
+  assert.deepEqual(await shown(), alert)
+  await h.sync(id)
+  assert.deepEqual(h.keys(), [comment(waiting), comment(lost)])
+})
+
+test('reading again what could not be read costs less the longer it lasts', async (t) => {
+  const { g, repo, h } = world(t)
+  await h.enabled()
+  g.review(repo, 5, kai, 'APPROVED', 'x')
+  g.fail = (path) => path.endsWith('/reviews') && { status: 422 }
+  await h.read()
+  await h.read(minutes(60 * 24 * 10))
+  g.calls.length = 0
+  for (let i = 0; i < 100; i++) await h.read()
+  assert.ok(g.calls.filter((path) => path.includes('/reviews')).length <= 1)
+})
+
+test('a brief failure keeps the order within its pull request', async (t) => {
+  const { g, repo, h } = world(t)
+  await h.enabled()
+  const review = g.review(repo, 5, kai, 'CHANGES_REQUESTED', 'first')
+  g.now += 1000
+  const c = g.comment(repo, 5, kai, 'second')
+  g.fail = (path) => path.endsWith('/reviews') && { status: 422 }
+  await h.read()
+  g.fail = () => null
+  await h.read()
+  assert.deepEqual(h.keys(), ['github:1001:review:' + review.id, comment(c)])
+})

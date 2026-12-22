@@ -192,7 +192,10 @@ function install(t, { github = createGitHub(), db = new DatabaseSync(':memory:')
             const c = h.broker.get(id)
             if (!c || !usable(id)) throw deny('credential_not_granted')
             if (c.status !== 'ok') throw deny('oauth_reauth')
-            if (!c.token || options?.fresh) {
+            // GitHub ends the old token on every refresh, so the broker renews only the one that was refused.
+            if (options) assert.deepEqual([options.fresh, typeof options.rejected], [true, 'string'])
+            await null
+            if (!c.token || options?.rejected === c.token) {
               github.tokens.delete(c.token)
               c.token = 'ghu-' + ++h.tokens
               github.tokens.set(c.token, c.person)

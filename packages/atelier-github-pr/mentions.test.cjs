@@ -16,6 +16,8 @@ const yes = {
   emphasised: '_@mei_ look',
   'strong emphasis': '__@mei__ and _**@mei**_',
   'after another login': 'cc @amy/@mei',
+  'at the end of a list': '@amy/@bob/@mei',
+  'inside a list': 'cc @amy/@mei/@bob and @kai',
   'before another login': 'cc @mei/@amy',
   'end of a sentence': 'ask @mei. Thanks',
   'after a comment opener in code': 'Use `<!--` here. @mei can you check?',
@@ -43,6 +45,7 @@ const no = {
   'comment over paragraphs': '<!-- a\n\n@mei\n\nb -->',
   'comment in a sentence': 'Done <!-- @mei --> now',
   'unclosed comment': '<!-- a\n\n@mei',
+  'after a team in a list': '@amy/team/@mei',
   link: 'https://example.com/@mei',
   nothing: null,
 }

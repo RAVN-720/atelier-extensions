@@ -43,8 +43,7 @@ for (const kind of ['token', 'oauth'])
   test('a project’s pull requests are read with its own connection, also while sync is off: ' + kind, async (t) => {
     const w = await world(t, { kind })
     assert.deepEqual(await w.status('one'), ['merged'])
-    assert.equal((await w.events('one')).events[0].id, 'R1')
-    assert.equal(own(w.g), 2)
+    assert.equal(own(w.g), 1)
     // The connection's quota is not Atelier's.
     assert.deepEqual([w.gh, w.limits], [[], []])
   })
@@ -76,9 +75,8 @@ test('a connection that may not read, or whose name leads elsewhere, leaves the 
     const w = await world(t)
     change(w)
     assert.deepEqual(await w.status('one'), ['open'], name)
-    assert.equal((await w.events('one')).events.length, 1, name)
-    assert.equal(w.gh.length, 2, name)
-    assert.equal(w.limits.length, 2, name)
+    assert.equal(w.gh.length, 1, name)
+    assert.equal(w.limits.length, 1, name)
     t.mock.restoreAll()
   }
 })
@@ -87,10 +85,96 @@ test('a connection out of quota or out of reach is reported, not replaced and no
   const w = await world(t)
   w.g.fail = (path) => path === '/graphql' && { status: 403, message: 'API rate limit exceeded', headers: { 'retry-after': '600' } }
   assert.deepEqual(await w.status('one'), [{ error: 'rate_limited' }])
-  await assert.rejects(w.events('one'), /rate_limited/)
   assert.equal(own(w.g), 1)
   w.g.now += 601_000
   w.g.fail = () => null
   assert.deepEqual(await w.status('one'), ['merged'])
   assert.deepEqual([w.gh, w.limits], [[], []])
+})
+
+/** One pull request as two people see it: the owner, whose connection it is, and the account Atelier's agents use. */
+function twoViewers(w) {
+  const said = [['C1', 'mei', 'please fix'], ['C2', 'harbor-agent', 'pushed']]
+  const comments = said.map(([id, login, body], i) => ({ id, login, body, createdAt: `2026-03-02T08:0${i}:00Z` }))
+  const seen = (viewer) => ({ data: { repository: { databaseId: 1, pullRequest: { state: 'OPEN', comments: { nodes: comments.map(({ login, ...c }) => ({ ...c, author: { login }, viewerDidAuthor: login === viewer })) } } } } })
+  w.g.reply = () => seen('mei')
+  w.fails = null
+  const limits = []
+  const read = (cursor = null) =>
+    w.h.registered['feature:github-pr-events'].readEvents({
+      url, cursor, projectId: 'one', onRateLimit: (value) => limits.push(value),
+      readGraphql: async () => {
+        if (w.fails) return w.fails()
+        return JSON.stringify(seen('harbor-agent'))
+      },
+    })
+  return { read, comments, limits }
+}
+const refuse = (stderr, more) => () => { throw Object.assign(new Error('Command failed: gh api graphql'), { stderr, ...more }) }
+
+test('events are read as the account Atelier works with, so the owner’s words reach a waiting stage and its own do not', async (t) => {
+  const w = await world(t)
+  const { read } = twoViewers(w)
+  const { events } = await read()
+  assert.deepEqual(events.filter((e) => !e.byViewer).map((e) => e.id), ['C1'])
+  assert.equal(own(w.g), 0)
+})
+
+test('events come through the connection only where Atelier’s account is missing, refused or cannot see the pull request', async (t) => {
+  const w = await world(t)
+  const { read, limits } = twoViewers(w)
+  const barred = {
+    'not signed in': refuse('To get started with GitHub CLI, please run:  gh auth login'),
+    'no gh': refuse('', { code: 'ENOENT' }),
+    refused: refuse('gh: Bad credentials (HTTP 401)'),
+    forbidden: refuse('gh: Resource not accessible by personal access token (HTTP 403)'),
+    'cannot see': refuse("gh: Could not resolve to a Repository with the name 'harbor/ship'."),
+    'cannot see, as an answer': async () => JSON.stringify({ data: { repository: null }, errors: [{ type: 'NOT_FOUND', path: ['repository'], message: 'Could not resolve' }] }),
+    'no pull request': async () => JSON.stringify({ data: { repository: { pullRequest: null } } }),
+  }
+  for (const [name, fails] of Object.entries(barred)) {
+    w.fails = fails
+    const before = own(w.g)
+    assert.deepEqual((await read()).events.map((e) => e.id), ['C1', 'C2'], name)
+    assert.equal(own(w.g), before + 1, name)
+  }
+  assert.ok(limits.every((value) => value === null))
+  const other = {
+    offline: refuse('error connecting to api.github.com: Could not resolve host'),
+    quota: refuse('gh: API rate limit exceeded (HTTP 403)'),
+    'server error': refuse('gh: Something went wrong (HTTP 502)'),
+    'failed answer': async () => JSON.stringify({ data: null, errors: [{ message: 'Something went wrong' }] }),
+  }
+  const before = own(w.g)
+  for (const [name, fails] of Object.entries(other)) {
+    w.fails = fails
+    await assert.rejects(read(), undefined, name)
+  }
+  assert.equal(own(w.g), before)
+  // Neither account can read: the caller hears about its own.
+  w.fails = barred.refused
+  w.g.tokens.delete('pat-mei')
+  await assert.rejects(read(), /gh api graphql/)
+})
+
+test('an event cursor stays valid when the source changes between reads', async (t) => {
+  const w = await world(t)
+  const { read, comments } = twoViewers(w)
+  const add = (id, at) => comments.push({ id, login: 'kai-lin', body: id, createdAt: at })
+  const ids = ({ events }) => events.map((e) => e.id)
+  let result = await read()
+  assert.deepEqual(ids(result), ['C1', 'C2'])
+  w.fails = refuse('gh: Bad credentials (HTTP 401)')
+  result = await read(result.cursor)
+  assert.deepEqual(ids(result), [])
+  // In the same second as the newest one read.
+  add('C3', '2026-03-02T08:01:00Z')
+  add('C4', '2026-03-02T08:02:00Z')
+  result = await read(result.cursor)
+  assert.deepEqual(ids(result), ['C3', 'C4'])
+  w.fails = null
+  assert.deepEqual(ids(await read(result.cursor)), [])
+  add('C5', '2026-03-02T08:02:00Z')
+  result = await read(result.cursor)
+  assert.deepEqual(ids(result), ['C5'])
 })

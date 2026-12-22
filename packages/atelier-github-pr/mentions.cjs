@@ -54,7 +54,7 @@ function spoken(markdown) {
  */
 function mentions(markdown, login) {
   if (!/^[A-Za-z0-9_-]{1,100}$/.test(login || '')) return false
-  const before = '(?:(?<![\\w@./`-])|(?<=(?<![\\w@./`-])_{1,3})|(?<=(?<![\\w@./`-])@[\\w-]+/))'
+  const before = '(?:(?<![\\w@./`-])|(?<=(?<![\\w@./`-])_{1,3})|(?<=(?<![\\w@./`-])(?:@[\\w-]+/){1,50}))'
   return new RegExp(before + '@' + login + '(?!_*[A-Za-z0-9-]|/[\\w-]|\\.+\\w)', 'i').test(spoken(markdown))
 }
 

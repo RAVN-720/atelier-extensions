@@ -3,12 +3,14 @@ const { readPullRequests, readEvents, PULL_URL } = require('./readers.cjs')
 
 /** Answers that can mean the connection may not see the pull request; GitHub does not tell the two apart. */
 const unseen = ['not_found', 'graphql_error']
+/** What `gh` or GitHub says when the account is missing, refused or may not see the pull request. */
+const barred = /HTTP 40[134]|bad credentials|gh auth (?:login|refresh)|could not resolve to an? |resource not accessible|"type":\s*"(?:NOT_FOUND|FORBIDDEN|INSUFFICIENT_SCOPES)"/i
 /** The connection's quota is its own: `onRateLimit` describes the credential every project shares. */
 const own = { onRateLimit() {} }
 
 /**
- * The readers with a project's own connection first, where one covers the repository, syncing or not. A connection that
- * may not read leaves the pull request to `readGraphql`, as does every read without a project or a connection.
+ * The readers with a project's own connection, where one covers the repository, syncing or not. Status is read with it
+ * first; a connection that may not read leaves the pull request to `readGraphql`, as does every read without one.
  */
 function connectedReaders({ covering, graphql, refused }) {
   return {
@@ -36,15 +38,32 @@ function connectedReaders({ covering, graphql, refused }) {
       if (rest.length) for (const [url, read] of await readPullRequests({ ...input, targets: rest })) reads.set(url, read)
       return reads
     },
+    /**
+     * Events as the account Atelier works with sees them: `byViewer` tells its own words from the person's. The
+     * connection, whose viewer is the person, stands in only where that account is missing, refused or cannot see the
+     * pull request. A cursor holds times and GitHub's ids, so it carries over.
+     */
     async readEvents(input) {
-      const [, owner, repo] = PULL_URL.exec(input.url) ?? []
-      for (const { connection, repositoryId } of owner ? covering(input.projectId, owner + '/' + repo) : [])
+      let said = ''
+      const readGraphql = async (query) => {
         try {
-          return await readEvents({ ...input, ...own, repositoryId, readGraphql: (query) => graphql(connection, query) })
+          return (said = await input.readGraphql(query))
         } catch (error) {
-          if (!refused(error) && !unseen.includes(error.message)) throw error
+          said = error?.code === 'ENOENT' ? 'gh auth login' : String(error?.stderr || error?.message || '')
+          throw error
         }
-      return readEvents(input)
+      }
+      try {
+        return await readEvents({ ...input, readGraphql })
+      } catch (failure) {
+        if (failure.message !== 'not_found' && (/rate limit/i.test(said) || !barred.test(said))) throw failure
+        const [, owner, repo] = PULL_URL.exec(input.url)
+        for (const { connection, repositoryId } of covering(input.projectId, owner + '/' + repo))
+          try {
+            return await readEvents({ ...input, ...own, repositoryId, readGraphql: (query) => graphql(connection, query) })
+          } catch {}
+        throw failure
+      }
     },
   }
 }

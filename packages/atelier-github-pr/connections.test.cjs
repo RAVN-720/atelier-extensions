@@ -111,6 +111,29 @@ test('a broker token that expired early is replaced once; a refused one asks for
   assert.deepEqual(h.keys().slice(1), ['github:1001:comment:' + missed.id])
 })
 
+test('two callers of one connection renew a refused token once', async (t) => {
+  const { g, repo, h } = world(t)
+  const credential = h.authorize()
+  await h.enabled({}, credential)
+  g.graphql = () => ({ data: { p0: { databaseId: 1, pullRequest: { state: 'OPEN' } } } })
+  const target = { url: 'https://github.com/harbor/ship/pull/5', owner: 'harbor', repo: 'ship', number: 5 }
+  const status = async () => {
+    const reads = await h.registered['status:github']({ projectId: 'one', targets: [target], readGraphql: () => assert.fail(), onRateLimit() {} })
+    return reads.get(target.url).state
+  }
+  const issued = h.tokens
+  g.tokens.delete(h.broker.get(credential).token)
+  // Both send the old token before either learns that it ended.
+  let waiting = 0, open
+  const both = new Promise((resolve) => (open = resolve))
+  g.before = async () => {
+    if (waiting < 2 && ++waiting === 2) open()
+    await both
+  }
+  assert.deepEqual(await Promise.all([status(), status()]), ['open', 'open'])
+  assert.equal(h.tokens, issued + 1)
+})
+
 test('a vault item is read anew each round: a new token goes on, one of another account stops', async (t) => {
   const { g, repo, h } = world(t)
   await h.enabled()

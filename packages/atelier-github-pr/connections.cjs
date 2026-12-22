@@ -38,7 +38,7 @@ exports.activateConnections = (context) => {
   db.exec('CREATE TABLE IF NOT EXISTS connections(id TEXT PRIMARY KEY, data TEXT NOT NULL)')
   const closing = new AbortController()
   /** Rounds and list refreshes under way, by connection. Changing or removing the connection aborts them. */
-  const running = new Map(), listing = new Map(), statuses = new Map()
+  const running = new Map(), repeat = new Set(), listing = new Map(), statuses = new Map()
   let closed = false, pending = 0
   /** Runs work as this package's own timers do, without the person whose call started it: rounds act the same either way. */
   const background = AsyncLocalStorage.snapshot()
@@ -86,8 +86,9 @@ exports.activateConnections = (context) => {
       signal: signal ? AbortSignal.any([closing.signal, signal]) : closing.signal,
       budget,
       token: kind === 'oauth'
-        ? async (fresh) => (await ws.oauth.accessToken(credential, fresh ? { fresh: true } : undefined)).token
-        : (fresh) => (fresh ? Promise.reject(new GitHubError('unauthorized')) : (saved ??= vaultToken(credential))),
+        // A refresh ends the old token for everyone, so the broker must know which one was refused.
+        ? async (rejected) => (await ws.oauth.accessToken(credential, rejected ? { fresh: true, rejected } : undefined)).token
+        : (rejected) => (rejected ? Promise.reject(new GitHubError('unauthorized')) : (saved ??= vaultToken(credential))),
     })
   }
   async function vaultToken(credential) {
@@ -147,17 +148,19 @@ exports.activateConnections = (context) => {
     }
   }
   function run(id, again = false) {
-    if (running.has(id)) return
+    // The round under way may have passed the items the person wants tried.
+    if (running.has(id)) return void (again && createStore(db, id).undelivered().length && repeat.add(id))
     const controller = new AbortController(), config = read(id)
     const revision = config?.revision, gone = config?.enabled ? destination(config) : undefined
     running.set(id, controller)
     background(() => hold(() => sync(id, controller.signal, { again, gone }))).catch(() => {}).finally(() => {
       running.delete(id)
+      const asked = repeat.delete(id)
       if (closed) return
       const now = read(id)
       // The round of a removed connection may have written after the removal.
       if (!now) createStore(db, id).clear()
-      else if (now.enabled && now.revision !== revision) run(id)
+      else if (now.enabled && (asked || now.revision !== revision)) run(id, asked)
     })
   }
   const runAll = () => {

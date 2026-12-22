@@ -31,17 +31,18 @@ function retryTime(response, message, now) {
 }
 
 /**
- * GitHub reads for one connection. `token(fresh)` gives the current access token; `fresh` follows a 401.
+ * GitHub reads for one connection. `token(refused)` gives the current access token; after a 401
+ * `refused` is the token GitHub did not accept.
  * Redirects are never followed: a renamed repository answers with one, and the token must not travel.
  */
 function createGitHub({ token, signal, budget = Infinity, fetch: request = globalThis.fetch, now = Date.now, wait = delay }) {
   let left = budget, pausedUntil = 0
   async function call(path, { etag, body } = {}) {
-    let refreshed = false
+    let refused
     for (let attempt = 0; ; attempt++) {
       if (pausedUntil > now()) throw new GitHubError('rate_limited', { retryAt: pausedUntil })
       if (left-- <= 0) throw new GitHubError('budget')
-      const value = await token(refreshed)
+      const value = await token(refused)
       signal?.throwIfAborted()
       let response, data
       try {
@@ -77,8 +78,8 @@ function createGitHub({ token, signal, budget = Infinity, fetch: request = globa
       if (status === 304) return { notModified: true }
       if (response.ok) return { data, etag: headers.get('etag'), next: linked(headers.get('link'), 'next'), last: linked(headers.get('link'), 'last') }
       if (status === 401) {
-        if (refreshed) throw new GitHubError('unauthorized', { status })
-        refreshed = true
+        if (refused) throw new GitHubError('unauthorized', { status })
+        refused = value
         continue
       }
       if (status === 403 || status === 429) {
