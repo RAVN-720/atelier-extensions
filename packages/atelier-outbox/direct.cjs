@@ -17,7 +17,7 @@ function validate({ service, body, target, attachments }) {
   check(typeof target === 'string' && target.length <= 4000 && !/[\s\\\x00-\x1f\x7f]/.test(target))
   check(!attachments || (Array.isArray(attachments) && !attachments.length))
   if (service === 'GitHub') {
-    const parts = /^https:\/\/github\.com\/[a-zA-Z0-9-]+\/([a-zA-Z0-9_.-]+)\/pull\/[1-9]\d*\/?(?:#discussion_r[1-9]\d*)?$/.exec(target)
+    const parts = /^https:\/\/github\.com\/[a-zA-Z0-9_-]+\/([a-zA-Z0-9_.-]+)\/pull\/[1-9]\d*\/?(?:#discussion_r[1-9]\d*)?$/.exec(target)
     check(parts && parts[1] !== '.' && parts[1] !== '..')
     return { target, body, action: parts[0].includes('#') ? 'github.reply' : 'github.comment' }
   }
@@ -27,16 +27,18 @@ function validate({ service, body, target, attachments }) {
 }
 
 const RECEIVER = 'atelier-github-pr'
-const GONE = ['credential_not_granted', 'oauth_not_connected']
+/** The account's item is gone or no longer works. */
+const GONE = ['credential_not_granted', 'credential_not_found', 'oauth_not_connected', 'account_missing']
 const refuse = message => Object.assign(new Error(message), { code: 'account_missing' })
 
 function createDirect({ github, asana, accounts, fetch = globalThis.fetch }) {
   /** The GitHub user a token belongs to: the numeric id, which a rename keeps. */
   async function identify(token) {
     const response = await fetch('https://api.github.com/user', {
-      method: 'GET', redirect: 'error', signal: AbortSignal.timeout(20_000),
+      method: 'GET', redirect: 'manual', signal: AbortSignal.timeout(20_000),
       headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }
     })
+    if (response.status === 401) throw refuse('這個專案的 GitHub 權杖已失效，請在「直接送出設定」更換。')
     check(response.ok, '無法確認 GitHub 帳號，請稍後再試。')
     const user = await response.json()
     check(Number.isSafeInteger(user?.id) && user.id > 0, '無法確認 GitHub 帳號，請稍後再試。')
@@ -73,13 +75,15 @@ function createDirect({ github, asana, accounts, fetch = globalThis.fetch }) {
     const name = key(projectId, 'GitHub')
     const account = await accounts.known(name)
     if (account) {
-      let current = null
-      try { current = await accounts.read(name) } catch (error) {
+      let user = null
+      try {
+        const current = await accounts.read(name)
+        user = current?.oauth ? current.userId : current && await identify(current.token)
+      } catch (error) {
         // The item is gone; the shared one may stand in only for the same user.
         if (!GONE.includes(error?.code)) throw error
         if (account.userId !== receiver) throw refuse(error.message)
       }
-      const user = current?.oauth ? current.userId : current && await identify(current.token)
       if (user === receiver) return
       if (user) throw refuse('這個專案連接的 GitHub 帳號不是收到留言的帳號，請在「直接送出設定」更換。')
     }
@@ -145,10 +149,14 @@ function createDirect({ github, asana, accounts, fetch = globalThis.fetch }) {
         wrote = true
       }
       const result = await fetch(url.href, {
-        method, redirect: 'error', signal: AbortSignal.timeout(20_000),
+        method, redirect: 'manual', signal: AbortSignal.timeout(20_000),
         headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
         body: method === 'POST' ? JSON.stringify(body) : undefined
       })
+      // GitHub answers a renamed or transferred repository with a redirect. The person approved this address, so the
+      // message and its token go nowhere else.
+      if (isGitHub && result.status >= 300 && result.status < 400)
+        throw Object.assign(new Error('這個儲存庫已改名或移轉，訊息沒有送出。請到 GitHub 上的原 PR 直接回覆。'), { code: 'target_moved' })
       check(result.ok, '無法確認服務回應。')
       return result.json()
     }

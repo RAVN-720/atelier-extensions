@@ -401,9 +401,9 @@ function createQueue({ db, now = Date.now, dispatch, validate, intake }) {
         if (dm) check(get(id).claimed !== null)
         if (token) check(result?.pending === true)
         else finish(id, text(result?.receipt, 4000), '')
-      } catch {
-        // Never expose transport exceptions (which may contain credentials).
-        interrupt(id, '無法確認送達，請先查看原討論串。', token, revision)
+      } catch (error) {
+        // Never expose transport exceptions (which may contain credentials). A moved target has our own words.
+        interrupt(id, error?.code === 'target_moved' ? error.message : '無法確認送達，請先查看原討論串。', token, revision)
       }
     }
   }

@@ -28,7 +28,7 @@ function host(t,{grants = ['grant'],caller} = {}) {
       credentials:{
         describe:id=>known(id)?{id,name:id,scope:'global',projectId:null,projectName:null,available:true,sharedBy:known(id).sharedBy}:null,
         list:()=>Object.keys(state.items).filter(known).map(id=>ctx.workspace.credentials.describe(id)),
-        read:async id=>{if(id==='grant')assert.fail('A connection’s item is never read');if(!known(id))throw missing('credential_not_granted');return known(id).value},
+        read:async id=>{if(id==='grant')assert.fail('A connection’s item is never read');if(!known(id))throw missing(state.code ?? 'credential_not_granted');return known(id).value},
         release:id=>released.push(id)
       },
       oauth:{
@@ -40,8 +40,10 @@ function host(t,{grants = ['grant'],caller} = {}) {
   const real = globalThis.fetch
   globalThis.fetch = async (url,init) => {
     const token = init.headers.Authorization.slice(7), path = url.slice(api.length)
-    assert.ok(url.startsWith(api+'/') && init.redirect === 'error')
+    assert.ok(url.startsWith(api+'/') && init.redirect === 'manual')
     calls.push([init.method,path,token])
+    const refusal = state.refuse?.(init.method,path,token)
+    if (refusal) return {ok:false,status:refusal,json:async()=>({message:'refused'})}
     const parent = {id:7,pull_request_url:api+'/repos/harbor/ship/pulls/6'}
     const json = path === '/user' ? {id:state.users[token],login:'any'} : init.method === 'POST' ? {id:8}
       : path.endsWith('/8') ? {...parent,id:8,in_reply_to_id:7,body:'Fixed.'} : path.endsWith('/6') ? {number:6} : parent
@@ -146,4 +148,37 @@ test('shared accounts are offered for any project; a failed choice keeps the sha
   h.state.link = 'github'
   await h.call('connect',{projectId:'studio',service:'GitHub',credential:'grant'})
   assert.equal((await h.call('connections')).connections[0].account,'mei')
+})
+
+test('disconnecting, replacing or reconnecting never gives up an account the GitHub package shared',async t=>{
+  const h = host(t)
+  const connect = credential => h.call('connect',{projectId:'harbor',service:'GitHub',credential})
+  await connect('grant')
+  await connect('mei')
+  await connect('grant')
+  assert.deepEqual(h.released,['mei'])
+  await connect(null)
+  assert.deepEqual(h.released,['mei'])
+  assert.deepEqual((await h.call('connections')).github.map(i=>i.id),['grant'])
+})
+
+test('a deleted vault item or a revoked token asks for an account',async t=>{
+  for (const lose of [h=>{h.state.items.mei=undefined;h.state.code='credential_not_found'},h=>{h.state.refuse=(m,path,token)=>token==='pat-mei'&&401}]) {
+    const h = host(t,{grants:[]}), item = await h.propose()
+    await h.call('connect',{projectId:'harbor',service:'GitHub',credential:'mei'})
+    lose(h)
+    await assert.rejects(h.send(item),{code:'account_missing'})
+    assert.deepEqual(posts(h.calls),[])
+  }
+})
+
+test('a renamed repository is not written to; the reason is shown and the token follows no redirect',async t=>{
+  const h = host(t), item = await h.propose()
+  h.state.refuse = (method,path) => path.startsWith('/repos/') && 301
+  await h.send(item)
+  const {state,reason} = await h.settled()
+  assert.equal(state,'attention')
+  assert.match(reason,/儲存庫已改名或移轉/)
+  assert.deepEqual(posts(h.calls),[])
+  assert.equal(h.calls.filter(([,path])=>path.startsWith('/repos/')).length,1)
 })

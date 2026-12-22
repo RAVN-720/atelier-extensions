@@ -32,7 +32,7 @@ function fixture(responses) {
   const direct = createDirect({
     github:providers.get('github-outbox'), asana:providers.get('asana-outbox'), accounts,
     fetch:async (url,init)=>{
-      assert.equal(init.redirect,'error')
+      assert.equal(init.redirect,'manual')
       calls.push([url,init.method,init.body && JSON.parse(init.body),init.headers.Authorization])
       const json=responses.shift()
       paused()
@@ -144,4 +144,12 @@ test('a failed read does not replay a write',async()=>{
   await assert.rejects(direct.dispatch(await approve(direct,item)))
   assert.equal(calls.length,3)
   assert.equal(calls.filter(c=>c[1]==='POST').length,1)
+})
+
+test('an owner name may contain an underscore, as enterprise-managed users have',async()=>{
+  const target='https://github.com/ray_corp/project/pull/6', root='https://api.github.com/repos/ray_corp/project'
+  const {direct,calls}=fixture([{number:6},{id:12},{id:12,issue_url:root+'/issues/6',body:item.body}])
+  const result=await direct.dispatch(await approve(direct,{...item,target}))
+  assert.equal(result.receipt,target+'#issuecomment-12')
+  assert.equal(calls[0][0],root+'/pulls/6')
 })
