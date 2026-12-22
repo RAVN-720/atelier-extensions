@@ -89,11 +89,24 @@ legend {
   gap: 12px;
   flex-wrap: wrap;
 }
-/* The choice stays in view at either edge while the list scrolls. */
-[data-part='scopes'] > [data-part='check']:has(:checked) {
-  position: sticky;
-  inset-block: 0;
-  background: var(--surface);
+[data-part='chosen'] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  max-height: 124px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+[data-part='chosen'] button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+[data-part='chosen'] svg {
+  flex: none;
 }
 [data-part='rules'] > ul {
   display: grid;

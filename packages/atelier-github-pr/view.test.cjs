@@ -144,7 +144,7 @@ test('without a readable repository choosing some on GitHub comes first and no r
 
 test('a new rule: owners before repositories, those with a rule cannot be chosen, and the saved rule opens', async (t) => {
   const page = mount(t, [connection({ projectId: 'one', owners: [{ id: 501, name: 'harbor' }, { id: 502, name: 'studio' }] })], {
-    result: (op) => { if (op === 'configure') { page.data.connections[0].rules.push(rule({ id: 'r2', scope: { type: 'repository', id: 2, name: 'harbor/ship' }, replaces: 'harbor' })); return { rule: 'r2' } } },
+    result: (op) => { if (op === 'configure') { page.data.connections[0].rules.push(rule({ id: 'r2', scope: { type: 'repository', id: 2, name: 'harbor/ship' }, replaces: 'harbor' })); return { rules: ['r2'] } } },
   })
   await page.open()
   await page.press('新增同步規則')
@@ -159,7 +159,7 @@ test('a new rule: owners before repositories, those with a rule cannot be chosen
   page.toggle('留言提及我').click()
   await page.press('啟用同步')
   await waitFor(() => page.button('移除規則'))
-  assert.deepEqual(page.saves()[0][1], { id: 'a', scope: { type: 'repository', id: 2 }, projectId: 'one', workflowId: '', triggers: { own: true, mention: false, review: true }, bots: false, enabled: true })
+  assert.deepEqual(page.saves()[0][1], { id: 'a', scopes: [{ type: 'repository', id: 2 }], projectId: 'one', workflowId: '', triggers: { own: true, mention: false, review: true }, bots: false, enabled: true })
   assert.equal(page.all('h1')[0].textContent, 'harbor/ship')
   assert.equal(page.all('[data-part=scopes]').length, 0)
   page.all('[data-part=connection-back]')[0].click()
@@ -185,13 +185,59 @@ test('a long choice can be searched, and the choice stays', async (t) => {
   await waitFor(() => page.all('[data-part=scopes] label').length === 31)
   const checked = () => page.all('[data-part=scopes] input:checked').map((i) => i.closest('label').textContent)
   assert.deepEqual(checked(), ['harbor/dock-17'])
-  // What would be saved stays in sight whatever is searched.
+  // What would be saved stays in sight whatever is searched, and can be taken back there.
+  const chosen = () => page.all('[data-part=chosen] button')
   type('dock-21')
-  await waitFor(() => page.all('[data-part=scopes] label').length === 2)
-  assert.deepEqual(checked(), ['harbor/dock-17'])
+  await waitFor(() => page.all('[data-part=scopes] label').length === 1)
+  page.all('[data-part=scopes] input')[0].click()
+  await waitFor(() => chosen().length === 2)
   type('nothing like it')
   await waitFor(() => /沒有符合搜尋的帳號或儲存庫。/.test(page.text()))
-  assert.deepEqual(page.all('[data-part=scopes] label').map((l) => l.textContent), ['harbor/dock-17'])
+  assert.equal(page.all('[data-part=scopes]').length, 0)
+  assert.deepEqual(chosen().map((b) => b.textContent), ['harbor/dock-17', 'harbor/dock-21'])
+  assert.equal(chosen()[0].getAttribute('aria-label'), '取消選取 harbor/dock-17')
+  chosen()[0].click()
+  await waitFor(() => chosen().length === 1)
+  type('')
+  await waitFor(() => page.all('[data-part=scopes] label').length === 31)
+  assert.deepEqual(checked(), ['harbor/dock-21'])
+})
+
+test('several are saved at once, a chosen owner brings its repositories, and the account shows the new rules', async (t) => {
+  const studio = { id: 3, name: 'studio/site', private: true, owner: 502 }
+  const value = connection({ projectId: 'one', rules: [], owners: [{ id: 501, name: 'harbor' }, { id: 502, name: 'studio' }] })
+  value.available.push(studio)
+  const page = mount(t, [value], {
+    result: (op) => { if (op === 'configure') { page.data.connections[0].rules = [rule(), rule({ id: 'r2', scope: { type: 'repository', id: 3, name: 'studio/site' } })]; return { rules: ['r1', 'r2'] } } },
+  })
+  await page.open()
+  await page.press('新增同步規則')
+  const rows = () => page.all('[data-part=scopes] label').map((l) => { const i = l.querySelector('input'); return [l.textContent, i.checked, i.disabled] })
+  const click = (index) => page.all('[data-part=scopes] input')[index].click()
+  await waitFor(() => rows().length === 5)
+  click(2)
+  click(4)
+  await waitFor(() => page.all('[data-part=chosen] button').length === 2)
+  click(0)
+  await waitFor(() => page.all('[data-part=chosen] button')[0].textContent === 'harbor（所有儲存庫）')
+  assert.deepEqual(rows(), [['harbor（所有儲存庫）', true, false], ['studio（所有儲存庫）', false, false], ['harbor/docs已包含', true, true], ['harbor/ship已包含', true, true], ['studio/site', true, false]])
+  await page.press('啟用同步')
+  await waitFor(() => page.all('[data-part=rules] [data-part=connection-row]').length === 2)
+  assert.deepEqual(page.saves().map(([, input]) => input.scopes), [[{ type: 'owner', id: 501 }, { type: 'repository', id: 3 }]])
+  assert.equal(page.all('h1')[0].textContent, 'mei')
+  assert.equal(page.w.document.activeElement.dataset.id, 'r1')
+})
+
+test('several repositories under a rule of their owner say that it stops counting for them', async (t) => {
+  const page = mount(t, [connection({ projectId: 'one' })])
+  await page.open()
+  await page.press('新增同步規則')
+  await waitFor(() => page.all('[data-part=scopes] input').length === 3)
+  // The owner's rule exists, so its repositories are free to get their own.
+  assert.deepEqual(page.all('[data-part=scopes] input').map((i) => i.disabled), [true, false, false])
+  page.all('[data-part=scopes] input')[1].click()
+  page.all('[data-part=scopes] input')[2].click()
+  await waitFor(() => /選取的儲存庫會有自己的規則，不套用 harbor 的規則/.test(page.text()))
 })
 
 test('a rule is saved with its own id, and tried or paused by itself', async (t) => {
@@ -338,7 +384,7 @@ test('an error stays on the page it belongs to and is gone after leaving it', as
 })
 
 test('a save that ends after the person left does not bring them back', async (t) => {
-  const save = slow(connection(), { rule: 'r1' })
+  const save = slow(connection(), { rules: ['r1'] })
   const page = (save.page = mount(t, [connection({ rules: [], projectId: 'one' })], save))
   await page.open()
   await page.press('新增同步規則')
@@ -356,7 +402,7 @@ test('a save that ends after the person left does not bring them back', async (t
 test('a switch changed while a save is under way stays as an edit, also on the page of a new rule', async (t) => {
   const bots = connection({ rules: [rule({ bots: true })] })
   for (const made of [false, true]) {
-    const save = slow(bots, { rule: 'r1' })
+    const save = slow(bots, { rules: ['r1'] })
     const page = (save.page = mount(t, [connection(made ? { rules: [], projectId: 'one' } : {})], save))
     if (made) {
       await page.open()

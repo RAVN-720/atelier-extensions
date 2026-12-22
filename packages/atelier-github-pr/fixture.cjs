@@ -303,11 +303,11 @@ function install(t, { github = createGitHub(), db = new DatabaseSync(':memory:')
     await h.settle()
     return now.id
   }
-  /** Another rule, syncing to project one from this moment. */
+  /** Another rule, or one for each of several scopes, syncing to project one from this moment. */
   h.add = async (id, scope, change = {}) => {
-    const { rule } = await h.commands.configure({ id, projectId: 'one', workflowId: null, enabled: true, triggers: { own: true, mention: true, review: true }, bots: false, ...change, scope })
+    const { rules } = await h.commands.configure({ id, projectId: 'one', workflowId: null, enabled: true, triggers: { own: true, mention: true, review: true }, bots: false, ...change, scopes: [scope].flat() })
     await h.settle()
-    return rule
+    return rules[0]
   }
   h.remove = async (id, rule) => {
     await h.commands.removeRule({ id, rule })

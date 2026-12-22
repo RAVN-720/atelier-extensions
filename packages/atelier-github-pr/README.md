@@ -29,6 +29,8 @@ project, a workflow for new tasks and four switches: comments and reviews on my 
 me, reviews requested from me, and whether bots count. Turning a rule or a switch on starts from that moment; older
 comments open nothing.
 
+- Adding rules for several owners and repositories at once gives each its own rule with the same settings, to be changed
+  apart afterwards.
 - Each owner and each repository has at most one rule. A repository's own rule replaces its owner's entirely, also while
   it is paused, which keeps one repository out of an owner's rule. A repository without a rule is not read.
 - Changing a rule ends the reading of its own repositories only. The other rules go on where they are.
