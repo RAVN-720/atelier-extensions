@@ -1,0 +1,56 @@
+.inbox-top .btn.voice-trigger { gap:6px; padding-inline:4px; min-height:44px }
+.outbox.voice { max-width:1190px; margin:auto; gap:14px; padding-top:4px }
+.voice-top { flex-wrap:wrap; min-height:54px; gap:12px; padding-bottom:8px; border-bottom:1px solid var(--hairline) }
+.voice-back { align-self:flex-start }
+.voice-top h2 { font-size:var(--text-lg); font-weight:650 }
+.voice-project { max-width:min(300px, 36vw) }
+.voice-project .atelier-select-trigger { border-radius:var(--r-full); background:var(--hover-wash); box-shadow:none; padding-inline:14px }
+.voice-actions .btn { border-radius:var(--r-full) }
+.voice-sheet { display:flex; flex-direction:column; flex:1; min-height:0; padding:26px 32px; box-shadow:none }
+.voice-title { flex-wrap:wrap; gap:6px 16px; padding-bottom:18px; border-bottom:1px solid var(--hairline) }
+.voice-title h3 { font-weight:650; font-size:var(--text-xl) }
+.voice-body { flex:1; min-height:0; display:grid; grid-template-columns:minmax(0,1fr) minmax(220px,26%); gap:26px; padding-top:22px }
+.voice-page { position:relative; min-height:0; display:flex; flex-direction:column }
+.voice-paper { position:relative; flex:1; min-height:0; display:flex; flex-direction:column }
+.voice-paper[data-empty=true]::before { content:"直接寫下你平常怎麼回覆，或從對話學習。"; position:absolute; top:0; left:2px; pointer-events:none; color:var(--ink-3); line-height:1.8; font-size:var(--text-lg) }
+.voice-paper .prompt-editor { flex:1; max-height:none; min-height:0; padding:0 10px 60px 2px; font-size:var(--text-lg); line-height:1.8; background:none; border-radius:0; box-shadow:none; scrollbar-width:thin }
+.voice-paper .prompt-editor:focus-visible { box-shadow:none; outline:2px solid var(--accent-tint); outline-offset:5px }
+.voice-paper .prompt-editor h2 { font-size:var(--text-lg); font-weight:650; margin:22px 0 6px }
+.voice-paper .prompt-editor h2:first-child { margin-top:0 }
+.voice-paper .prompt-editor li { margin-bottom:6px }
+.voice-paper .prompt-editor li::before { top:.8em }
+.voice-paper ::highlight(voice-quote) { background:var(--clay-butter-tint); text-decoration:underline var(--gold) }
+.voice-add { position:absolute; right:8px; bottom:6px; box-shadow:var(--shadow-raised); border-radius:var(--r-full); background:var(--surface) }
+.voice-notes { overflow:auto; scrollbar-width:thin; border-left:1px solid var(--hairline); padding-left:24px; gap:12px; overflow-wrap:anywhere }
+.voice-notes h3 { font-weight:600; font-size:var(--text-md); min-height:28px }
+.voice-notes section { border-top:1px solid var(--hairline); padding-block:10px; white-space:pre-wrap }
+.voice-notes section button:first-child { min-width:0; white-space:normal; text-align:left; padding-block:6px }
+.voice-notes q { display:block; color:var(--ink-2); border-left:2px solid var(--gold); padding-left:10px; font-size:var(--text-sm); quotes:none; max-height:6em; overflow:auto }
+.voice-notes .icon-btn { min-width:36px; min-height:36px; border-radius:var(--r-full) }
+.voice-compose { display:grid; gap:9px; min-width:0 }
+.voice-compose textarea { width:100%; resize:vertical }
+.voice-dialog { display:grid; gap:14px; margin-top:16px; line-height:1.7 }
+.voice-dialog footer { margin:0 }
+.voice-result { padding-block:8px; flex-wrap:wrap; border-bottom:1px solid var(--hairline) }
+.voice-preview { overflow:auto; white-space:pre-wrap; max-height:50vh; padding-block:12px; border-block:1px solid var(--hairline) }
+@media(max-width:740px) {
+  .outbox.voice { height:auto; min-height:100dvh }
+  .voice-top { gap:6px }
+  .voice-project { flex:1; max-width:none }
+  .voice-project .atelier-select-trigger { min-height:48px; font-size:var(--text-lg) }
+  .voice-top .voice-actions { flex-basis:100%; justify-content:flex-end; gap:6px }
+  .voice-actions .btn { min-height:44px; padding-inline:12px; font-size:var(--text-sm) }
+  .voice-sheet { padding:18px 14px }
+  .voice-body { display:flex; flex-direction:column; gap:12px; padding-top:16px }
+  .voice-page { min-height:280px }
+  .voice-paper .prompt-editor { min-height:280px; max-height:54dvh }
+  .voice-notes { border-left:0; border-top:1px solid var(--hairline); padding:12px 0 0 }
+  .voice-notes .icon-btn,.voice-notes section button,.voice-result button { min-height:44px; min-width:44px }
+  .voice-compose textarea { font-size:var(--text-lg) }
+}
+.voice .btn.primary:hover:enabled { background-color:var(--btn-primary-bg,var(--accent)); filter:brightness(1.07) }
+@media(max-width:540px) {
+  .voice-top .voice-project { flex:1 1 100% }
+  .voice-project .atelier-select-value { white-space:normal; overflow-wrap:anywhere }
+  .voice-actions { flex-wrap:wrap }
+}
