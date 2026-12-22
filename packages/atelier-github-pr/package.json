@@ -1,14 +1,23 @@
 {
   "name": "atelier-github-pr",
-  "displayName": "GitHub PR Status",
-  "displayNames": {"zh-TW": "GitHub PR 狀態", "en": "GitHub PR Status"},
-  "tags": ["github", "pr", "status"],
-  "version": "1.4.1",
-  "description": "GitHub pull request status, Preview and review event provider for Atelier",
+  "displayName": "GitHub",
+  "displayNames": {
+    "zh-TW": "GitHub",
+    "en": "GitHub"
+  },
+  "tags": [
+    "github",
+    "pr",
+    "sync"
+  ],
+  "category": "integration",
+  "version": "2.0.0",
+  "description": "連接 GitHub 帳號，把 PR 留言和審查邀請變成任務。也提供 PR 狀態、預覽、部署與發佈的讀取。",
   "private": true,
   "main": "./index.cjs",
   "engines": {
-    "atelier": "^1.32.0"
+    "atelier": "^1.35.0",
+    "node": ">=22.13.0"
   },
   "icon": "icon.svg",
   "contributes": {
@@ -20,16 +29,81 @@
     ],
     "deploymentVerifiers": [
       "github-commit-status"
+    ],
+    "repositoryPublicationProviders": [
+      "github"
+    ],
+    "background": true,
+    "commands": [
+      "atelier-github-pr.list",
+      "atelier-github-pr.connect",
+      "atelier-github-pr.configure",
+      "atelier-github-pr.disconnect",
+      "atelier-github-pr.sync",
+      "atelier-github-pr.dismiss",
+      "atelier-github-pr.repositories",
+      "atelier-github-pr.agent.read"
+    ],
+    "views": [
+      {
+        "script": "./dist/view.js",
+        "style": "./dist/view.css",
+        "id": "atelier-github-pr.settings",
+        "slot": "settings.page",
+        "title": "GitHub",
+        "procedures": [
+          "atelier-github-pr.list",
+          "atelier-github-pr.connect",
+          "atelier-github-pr.configure",
+          "atelier-github-pr.disconnect",
+          "atelier-github-pr.sync",
+          "atelier-github-pr.dismiss",
+          "atelier-github-pr.repositories"
+        ],
+        "hostRequests": [
+          "connect-account",
+          "pick-credential"
+        ]
+      }
+    ],
+    "oauth": [
+      {
+        "provider": "github",
+        "scopes": [
+          "pull_requests:write",
+          "contents:read",
+          "statuses:read",
+          "deployments:read",
+          "metadata:read"
+        ]
+      }
+    ],
+    "shareCredentialsWith": [
+      "atelier-outbox"
     ]
   },
   "files": [
     "README.md",
-    "commit-status.cjs",
     "index.cjs",
+    "readers.cjs",
+    "commit-status.cjs",
+    "publication.cjs",
+    "connections.cjs",
+    "connected.cjs",
+    "github.cjs",
+    "mentions.cjs",
+    "sync.cjs",
+    "pull-request.cjs",
+    "dist/view.js",
+    "dist/view.css",
     "icon.svg"
   ],
   "scripts": {
     "test": "node --test *.test.cjs",
-    "test:pack": "node --test pack-smoke.cjs"
+    "build": "esbuild view.jsx --bundle --platform=browser --format=iife --target=safari15 --jsx=automatic --minify --legal-comments=eof --outfile=dist/view.js"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.12",
+    "jsdom": "^26.1.0"
   }
 }

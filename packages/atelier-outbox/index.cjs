@@ -32,7 +32,7 @@ function recent(item, since) {
 async function github(input) {
   validate(input)
   const { draft: { action, target, body }, request, mode, externalId, since } = input
-  const match = /^https:\/\/github\.com\/([a-zA-Z0-9-]+\/[a-zA-Z0-9_.-]+)\/pull\/([1-9]\d*)\/?(?:#discussion_r([1-9]\d*))?$/.exec(target)
+  const match = /^https:\/\/github\.com\/([a-zA-Z0-9_-]+\/[a-zA-Z0-9_.-]+)\/pull\/([1-9]\d*)\/?(?:#discussion_r([1-9]\d*))?$/.exec(target)
   const reply = action === 'github.reply'
   check(match && !/\/\.{1,2}$/.test(match[1]) && reply === Boolean(match[3]))
   const [, repo, number, thread] = match

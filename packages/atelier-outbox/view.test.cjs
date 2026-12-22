@@ -791,6 +791,29 @@ test('a narrow page shows the list or the open thread, with a way back',async t=
   await waitFor(()=>$('main').dataset.pane==='list')
 })
 
+test('a shared GitHub account is chosen without the vault picker',async t=>{
+  const connected=[]
+  const {$,all,button}=mount(t,{
+    async call(path,input){
+      if(path==='atelier-outbox.list')return {items:[],timeZone:'UTC'}
+      if(path==='atelier-outbox.connections')return {projects:[{id:'p',name:'Ops'}],workspaces:[],github:[{id:'grant',name:'GitHub',account:'mei'}],
+        connections:connected.length?[{projectId:'p',service:'GitHub',account:'mei',credential:{id:'grant',name:'GitHub',scope:'global',sharedBy:{id:'atelier-github-pr',name:'GitHub'}}}]:[]}
+      if(path==='atelier-outbox.connect'){connected.push(JSON.parse(JSON.stringify(input)));return {ok:true}}
+      assert.fail('Unexpected procedure '+path)
+    }
+  })
+  ;(await waitFor(()=>$('button[aria-label=直接送出設定]'))).click()
+  const pick=async(index,value)=>{
+    const select=await waitFor(()=>all('dialog select')[index]&&!all('dialog select')[index].disabled&&all('dialog select')[index])
+    select.value=value;select.dispatchEvent(new select.ownerDocument.defaultView.Event('change',{bubbles:true}))
+  }
+  await pick(0,'p');await pick(1,'GitHub')
+  ;(await waitFor(()=>button('使用 mei'))).click()
+  await waitFor(()=>$('section[aria-label="Ops · GitHub"]'))
+  assert.deepEqual(connected,[{projectId:'p',service:'GitHub',credential:'grant'}])
+  assert.match($('section[aria-label="Ops · GitHub"]').textContent,/mei · 來自 GitHub/)
+})
+
 test('phone editor returns to the same draft and keeps multiline feedback separate from delivery',async t=>{
   const item={projectId:'cloud',project:'Cloud',id:'1',task:'Sample',taskId:'task',revision:1,
     service:'Desk',recipient:'Example',target:'Case',title:'Reply',body:'Hello',attachments:[],mode:'agent',state:'pending',createdAt:1}

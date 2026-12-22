@@ -194,9 +194,11 @@ function createQueue({ db, now = Date.now, dispatch, validate, intake }) {
       check(draft.service === 'Google Slides' && proof.key === key && proof.target === draft.target, '請使用原簡報留言。')
     if (proof?.packageId === 'atelier-notion-sync')
       check(draft.service === 'Notion' && proof.key === key && proof.target === draft.target, '請使用原 Notion 留言。')
-    if (proof && ['atelier-slack-triage','atelier-slides-sync','atelier-notion-sync'].includes(proof.packageId)) {
+    if (proof?.packageId === 'atelier-github-pr')
+      check(draft.service === 'GitHub' && draft.mode === 'direct' && proof.key === key && proof.target === draft.target, '請使用原 GitHub 留言，並以 direct 送出。')
+    if (proof && ['atelier-slack-triage','atelier-slides-sync','atelier-notion-sync','atelier-github-pr'].includes(proof.packageId)) {
       const query = {projectId:source.projectId,key,target:draft.target}
-      if (/^(slack|slides|notion):/.test(key) || intake?.tracked?.(query)) {
+      if (/^(slack|slides|notion|github):/.test(key) || intake?.tracked?.(query)) {
         check(intake?.current(query) === true, '來源已更新，請重新閱讀。')
         source.tracked = true
         source.intakeProposal = {packageId:proof.packageId,key,target:proof.target}
@@ -399,9 +401,9 @@ function createQueue({ db, now = Date.now, dispatch, validate, intake }) {
         if (dm) check(get(id).claimed !== null)
         if (token) check(result?.pending === true)
         else finish(id, text(result?.receipt, 4000), '')
-      } catch {
-        // Never expose transport exceptions (which may contain credentials).
-        interrupt(id, '無法確認送達，請先查看原討論串。', token, revision)
+      } catch (error) {
+        // Never expose transport exceptions (which may contain credentials). A moved target has our own words.
+        interrupt(id, error?.code === 'target_moved' ? error.message : '無法確認送達，請先查看原討論串。', token, revision)
       }
     }
   }

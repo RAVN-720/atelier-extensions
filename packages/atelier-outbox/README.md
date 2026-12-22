@@ -15,7 +15,7 @@ node "$ATELIER_TASK_HELPER" extension atelier-outbox.agent.propose '{"key":"case
 node "$ATELIER_TASK_HELPER" extension atelier-outbox.agent.status '{"id":"<returned id>"}'
 ```
 
-Use @file.json instead of inline JSON for attachments. Supply attachments as objects with name, mimeType and dataBase64 (8 files, 3 MiB combined). Keep the same key for repeat calls. The same content returns the existing proposal, and nothing sends twice. Different content from the same task replaces a proposal that still waits for approval: its revision goes up, a click on the older version is refused, and leaving out `attachments` keeps the current files (`[]` removes them). Approved, scheduled, claimed, sent, failed and dismissed proposals keep their words. Proposals bound to a host-attested Slack or Slides message change only through your edit or feedback in 訊息匣.
+Use @file.json instead of inline JSON for attachments. Supply attachments as objects with name, mimeType and dataBase64 (8 files, 3 MiB combined). Keep the same key for repeat calls. The same content returns the existing proposal, and nothing sends twice. Different content from the same task replaces a proposal that still waits for approval: its revision goes up, a click on the older version is refused, and leaving out `attachments` keeps the current files (`[]` removes them). Approved, scheduled, claimed, sent, failed and dismissed proposals keep their words. Proposals bound to a host-attested Slack, Slides, Notion or GitHub message change only through your edit or feedback in 訊息匣.
 
 The `slack-outbox` feature also carries `proposals` (`propose`, `status`, `pending(taskId?)`). Atelier shows a task's waiting proposals to each of its runs and wakes the task once when related work finishes. Submitted drafts stay in the package data directory until managed by the operator.
 
@@ -33,7 +33,9 @@ A running coordinator checks due work every five seconds. A late start over ten 
 - An approval is bound to the connection, the item and a digest of its value, checked again right before the single write. A replaced value, another item or a removed connection stops a scheduled delivery under 需處理.
 - Tokens saved before 2.10 keep working, scheduled approvals included. They show as 先前儲存的權杖 until an item is picked, which deletes the saved token.
 - Since 2.13 (API 1.30) Slack 同步 shares the Slack item it reads DMs with (its manifest's `shareCredentialsWith`). Approving a DM with no connected account tries those items: the one whose user received the DM is connected for that project and workspace, and the send goes ahead. It shows here as 來自 Slack 同步. An account connected for another user stays; the approval is refused.
-- A refused approval shows as an error until closed. When the DM has no usable account, it offers 直接送出設定.
+- Since 2.18 (API 1.35) an account connected in GitHub (`atelier-github-pr`) can send too. Approving a reply to a comment that package received connects the shared item whose GitHub user received it; 新增連線 also offers the shared accounts for any project. An account of another GitHub user stays, and the reply is refused with 直接送出設定. Disconnecting here does not take back what GitHub shared. A renamed or transferred repository refuses the reply, because the token follows no redirect.
+- A connection made through Atelier has a token that changes every few hours. Its approval is therefore bound to the connection, the item and the numeric GitHub user instead of the token's value. Each request uses the newest token, and `GET /user` must return the approved user right before the single write.
+- A refused approval shows as an error until closed. When the DM or GitHub comment has no usable account, it offers 直接送出設定.
 
 ## 訊息匣 (API 1.25)
 
