@@ -2,6 +2,13 @@ import { messages } from '../../view-ui/i18n'
 export { getLocale, useLocale } from '../../view-ui/i18n'
 
 export const { t, msg } = messages({
+  "選擇一個帳號來寫入新時間盒。": "Choose an account for new Timebox blocks.",
+  "Google 日曆授權已失效，請到 設定 → Google 日曆 重新連接。": "Your Google Calendar connection expired. Reconnect in Settings → Google Calendar.",
+  "Google 帳號缺少日曆權限，請到 設定 → Google 日曆 重新連接同一個帳號。": "Calendar permissions are missing. Reconnect this account in Settings → Google Calendar.",
+  "Google 帳號的連線已移除，請到 設定 → Google 日曆 重新連接。": "The account was disconnected. Reconnect it in Settings → Google Calendar.",
+  "Google 日曆授權已變更，請重試。": "Your Google Calendar authorization changed. Try again.",
+  "Google 日曆操作失敗，請稍後重試。": "The Google Calendar request failed. Try again later.",
+  "日曆選擇的格式不正確。": "Check your calendar selection.",
   "帳號設定": "Account settings",
   "Google 拒絕了這項操作，請檢查帳號權限。": "Google refused this action. Check your account permissions.",
   "請重新連接 Google 帳號。": "Reconnect your Google account.",
@@ -18,6 +25,25 @@ export const { t, msg } = messages({
   "請檢查連線。": "Please check the connection.",
   "OAuth 用戶端": "OAuth client",
   "重新連接": "Reconnect",
-  "時間盒不再讀寫 Google 日曆，無法復原。沒有其他擴充使用這個帳號時，Atelier 會撤銷 Google 授權。Google 日曆裡的「{0}」會保留。": "Timebox stops reading and writing Google Calendar. This cannot be undone. If no other extension uses this account, Atelier revokes Google access. “{0}” stays in Google Calendar.",
-  "時間盒不再讀寫 Google 日曆並刪除儲存的授權，無法復原。Google 日曆裡的「{0}」會保留。": "Timebox stops reading and writing Google Calendar and deletes the stored credentials. This cannot be undone. “{0}” stays in Google Calendar."
+  "時間盒不再讀寫此帳號，無法復原。沒有其他擴充使用這個帳號時，Atelier 會撤銷 Google 授權。「{0}」會保留。": "Timebox stops reading and writing this account. This cannot be undone. If no other extension uses this account, Atelier revokes Google access. “{0}” stays in Google Calendar.",
+  "時間盒不再讀寫此帳號並刪除儲存的授權，無法復原。「{0}」會保留。": "Timebox stops reading and writing this account and deletes its saved credentials. This cannot be undone. “{0}” stays in Google Calendar.",
+  "無法更新日曆來源。": "Couldn’t refresh calendars.",
+  "重試": "Retry",
+  "日曆來源": "Calendar sources",
+  "日曆": "Calendar",
+  "新增活動": "New event",
+  "日曆已無法使用": "Calendar unavailable",
+  "找不到可用的日曆。": "No calendars available.",
+  "已選擇 {0} 個日曆": "Selected calendars · {0}",
+  "時間盒的日曆來源": "Calendars for Timebox",
+  "時間盒寫入帳號": "Timebox destination",
+  "時間盒寫入位置": "Timebox destination",
+  "新時間盒會寫入此帳號": "New blocks are saved here",
+  "將新時間盒寫入此帳號": "Save new blocks here",
+  "只顯示忙碌時段": "Busy times only",
+  "儲存": "Save",
+  "取消": "Cancel",
+  "連線已變更，請重新整理。": "The connection changed. Refresh and try again.",
+  "請選擇可寫入的日曆。": "Choose a calendar you can edit.",
+  "請選擇要移除的帳號。": "Select an account to disconnect."
 })

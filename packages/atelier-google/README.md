@@ -7,7 +7,7 @@ Connects Google accounts so Atelier can act in Google for the person after they 
 1. Open 設定 → Google 帳號 and press 連接 Google 帳號.
 2. Choose where Atelier keeps the account (全域 or one project), then press 連接 Google. Google's sign-in page opens in your browser.
 3. Sign in, press 允許, and return to Atelier. The account appears in the list.
-4. Open the account and choose the project its invitations belong to. Press 連接 Google 帳號 again for another account (for example a work and a personal one).
+4. Open the account and choose which projects may send its invitations. Press 連接 Google 帳號 again for another account (for example a work and a personal one).
 
 An administrator sets up Google once in 設定 → 憑證 → 連線應用程式.
 
@@ -15,7 +15,7 @@ An administrator sets up Google once in 設定 → 憑證 → 連線應用程式
 
 - Each connection is one Google account. An account connects once: connecting it again refreshes the same connection.
 - When Google stops accepting the connection (password change, removed access, missing permission), it shows 需要重新連接. 重新連接 opens Google's page for the same account; another account is refused.
-- Each connection has its own destination project, which can change later.
+- Choose one or more projects for each account. Clear all of them to pause invitations without disconnecting. Existing single-project settings are preserved.
 - Permission: `https://www.googleapis.com/auth/calendar.events` (declared in `contributes.oauth`; Atelier adds the sign-in identity itself).
 - Atelier keeps the Google grant. The package asks Atelier for a short-lived access token per use and never sees the refresh token or the client secret.
 - 移除連線 deletes the connection. Atelier revokes the grant at Google once no other extension uses the account.
@@ -54,7 +54,7 @@ The package registers the feature `google-outbox` (`contractVersion: 1`), which 
 
 - `start`/`end` are wall-clock times (`YYYY-MM-DDTHH:MM[:SS]`) in the IANA `timeZone`. `body` becomes the event description and may be empty.
 - `attendees`: 1–100 addresses (strings or `{email}`). `recurrence`: an RFC 5545 line or a list (`FREQ=…` gets `RRULE:`). `meet: true` adds a Google Meet link. `location`, `recurrence`, `meet`, `account`, `key` and `target` (a `https://calendar.google.com/…` link, ignored) are optional.
-- The event goes on the primary calendar of the connection whose project is the draft's project; `account` picks one when several share the project. No matching connection, several without `account`, or one that needs re-authorization is refused.
+- The event goes on the primary calendar of the connection that includes the draft's project; `account` picks one when several share the project. No matching connection, several without `account`, or one that needs re-authorization is refused.
 - Google sends the invitations (`sendUpdates=all`).
 
 `execute({ mode, draft, request?, projectId?, externalId?, since? })`:

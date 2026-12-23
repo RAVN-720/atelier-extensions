@@ -571,7 +571,7 @@ test('connect-account: a refused token is replaced once with a fresh one; a refu
   assert.deepEqual(f.released, [])
 })
 
-test('connect-account: one account at a time, refused grants go back to Atelier, and removal releases it', async t => {
+test('connect-account: refused grants go back to Atelier, reconnect is pinned and disconnect is per account', async t => {
   const f = fixture(t, request => {
     if (request.method === 'POST' && request.path === '/calendar/v3/calendars') return json({ id: 'atelier@group.test' })
     if (request.method === 'GET' && request.path === '/calendar/v3/calendars/atelier%40group.test') return json({ id: 'atelier@group.test' })
@@ -580,8 +580,12 @@ test('connect-account: one account at a time, refused grants go back to Atelier,
   await assert.rejects(f.connectAccount('kai@example.org', { grantScopes: scopes.slice(0, 2) }), /缺少日曆權限/)
   assert.deepEqual(f.released, ['grant-kai'])
   assert.equal(f.files.has('account.json'), false)
-  await f.connectAccount('mei@example.com')
-  await assert.rejects(f.connectAccount('kai@example.org'), /已連接 mei@example\.com。要換帳號，請先移除連線。/)
+  const mei = await f.connectAccount('mei@example.com')
+  const kai = await f.connectAccount('kai@example.org')
+  await assert.rejects(f.commands.link({ credential: 'grant-kai', id: mei.id }), /連線已變更/)
+  await assert.rejects(f.commands.disconnect(), /選擇要移除/)
+  assert.deepEqual(f.released, ['grant-kai'])
+  await f.commands.disconnect({ id: kai.id })
   assert.deepEqual(f.released, ['grant-kai', 'grant-kai'])
   f.broker.view = false
   await assert.rejects(f.commands.status(), /設定 → Google 日曆/)
@@ -593,7 +597,7 @@ test('connect-account: one account at a time, refused grants go back to Atelier,
   assert.equal(f.provider.source(), null)
   // A later connection finds Atelier's calendar again through state.json.
   await f.connectAccount('kai@example.org')
-  assert.equal(f.requests.filter(request => request.method === 'POST').length, 1)
+  assert.equal(f.requests.filter(request => request.method === 'POST').length, 2)
 })
 
 test('migration: a grant from the paste flow keeps working, and connecting an account supersedes it', async t => {
@@ -646,7 +650,8 @@ test('the settings view connects with one press and reconnects pinned to the acc
       const op = name.split('.')[1]
       calls.push([op, plain(args)])
       if (op === 'link') status = { ...status, state: 'reauth', kind: 'account', account: 'mei@example.com', error: 'Google 日曆授權已失效。' }
-      return plain(status)
+      if (op === 'link') return { id: 'default' }
+      return plain({ connections: status.account ? [{ ...status, id: 'default', selectedCount: 1 }] : [] })
     }
   }
   w.eval(fs.readFileSync(__dirname + '/dist/view.js', 'utf8'))
@@ -671,9 +676,9 @@ test('the settings view connects with one press and reconnects pinned to the acc
   await settle()
   assert.deepEqual(calls.filter(([op]) => !['status', 'requests'].includes(op)), [
     ['connect-account', { provider: 'google', title: '連接 Google 帳號' }],
-    ['link', { credential: 'grant-mei' }],
+    ['link', { credential: 'grant-mei', add: true }],
     ['connect-account', { provider: 'google', title: '連接 Google 帳號', account: 'mei@example.com' }],
-    ['link', { credential: 'grant-mei' }]
+    ['link', { credential: 'grant-mei', id: 'default' }]
   ])
 })
 
@@ -697,19 +702,30 @@ test('Calendar keeps an event draft during refresh and validates times across la
         return { url: 'https://calendar.google.com/event?eid=demo' }
       }
       if (offline) throw new Error('fixture offline')
-      return { state: 'connected', canCreate: true, kind: 'account', account: 'mei@example.com', calendarName: 'Studio' }
+      if (name.endsWith('.sources')) return { state: 'connected', calendars: [
+        { id: 'work', selected: true, name: 'Studio', writable: true },
+        { id: 'read', selected: false, name: 'Team', writable: false }
+      ] }
+      return { connections: [{ id: 'default', write: true, selectedCount: 1, state: 'connected', canCreate: true, kind: 'account', account: 'mei@example.com', calendarName: 'Studio' }] }
     }
   }
   w.eval(fs.readFileSync(__dirname + '/dist/view.js', 'utf8'))
   const settle = () => new Promise(resolve => setTimeout(resolve, 20))
+  for (let i = 0; i < 100 && !w.document.querySelector('[data-part=connection-row]'); i++) await settle()
+  w.document.querySelector('[data-part=connection-row]').click()
   for (let i = 0; i < 100 && !w.document.querySelector('form'); i++) await settle()
+  const destination = w.document.querySelector('select')
+  assert.deepEqual([...destination.options].map(o => o.value), ['primary', 'work'])
+  destination.value = 'work'
+  destination.dispatchEvent(new w.Event('change', { bubbles: true }))
+  w.document.querySelector('input[value="read"]').click()
   const [title, start, end] = w.document.querySelectorAll('form input')
   const set = (input, value) => {
     Object.getOwnPropertyDescriptor(w.HTMLInputElement.prototype, 'value').set.call(input, value)
     input.dispatchEvent(new w.Event('input', { bubbles: true }))
   }
   const button = w.document.querySelector('form button')
-  assert.equal(w.document.querySelector('[data-part=connection-back]'), null)
+  assert.ok(w.document.querySelector('[data-part=connection-back]'))
   set(title, 'Demo')
   set(start, '2030-04-21T11:00')
   set(end, '2030-04-21T10:00')
@@ -736,6 +752,8 @@ test('Calendar keeps an event draft during refresh and validates times across la
   await settle()
   assert.equal(writes.length, 1)
   assert.equal(writes[0].title, 'Demo')
+  assert.equal(writes[0].calendarId, 'work')
+  assert.equal(w.document.querySelector('input[value="read"]').checked, true)
   assert.equal(writes[0].account, 'mei@example.com')
   assert.equal(w.document.querySelector('form a').href, 'https://calendar.google.com/event?eid=demo')
 })
@@ -777,4 +795,88 @@ test('Calendar operations require the full grant and run against a fixed API aft
   assert.deepEqual((await f.commands.operations()).accounts, [])
   assert.deepEqual(await f.provider.source().busyEvents(date), [])
   await assert.rejects(f.commands.create(event))
+})
+
+test('independent accounts share a picker and a deduplicated busy feed, with writes pinned across switches and restarts', async t => {
+  const receive = request => {
+    const account = bearer(request).includes('mei') ? 'mei' : 'kai'
+    if (request.path === '/calendar/v3/calendars') return json({ id: 'managed-' + account })
+    if (request.path.endsWith('/calendarList')) return json({ items: [
+      { id: 'personal', summary: 'Primary', primary: true, accessRole: 'owner' },
+      { id: 'team', summary: 'Team', accessRole: 'writer' },
+      { id: 'readonly', summary: 'Other', accessRole: 'reader' }
+    ] })
+    if (request.method === 'GET' && request.path.endsWith('/events')) return json({ items: [
+      event('same', 600, 660, { summary: 'Shared', iCalUID: 'meeting' }),
+      event('unique-' + account, 720, 730, { summary: account })
+    ] })
+    if (request.path === '/calendar/v3/calendars/team/events') return json({ htmlLink: 'https://calendar.google.com/event' })
+    assert.ok(request.path.startsWith('/calendar/v3/calendars/managed-' + account + '/events'))
+    return json({ id: 'eventremote' })
+  }
+  const first = fixture(t, receive, { configured: false })
+  const mei = await first.connectAccount('mei@example.com')
+  const kai = await first.connectAccount('kai@example.org')
+  const { connections } = await first.commands.status({ all: true })
+  assert.deepEqual(connections.map(c => [c.id, c.write]), [[mei.id, true], [kai.id, false]])
+  assert.equal((await first.commands.operations()).accounts.length, 2)
+  await first.commands.select({ id: kai.id, calendarIds: ['personal', 'team'] })
+  assert.deepEqual((await first.commands.sources({ id: mei.id })).calendars.map(c => c.selected), [true, false, false])
+  const list = await first.provider.listSources()
+  assert.equal(new Set(list.calendars.map(c => c.id)).size, 6)
+  assert.equal(list.calendars.filter(c => c.selected).length, 3)
+  const chosen = list.calendars.filter(c => c.name.endsWith('Team')).map(c => c.id)
+  await first.provider.selectCalendars({ calendarIds: chosen })
+  assert.deepEqual((await first.commands.sources({ id: kai.id })).calendars.map(c => c.selected), [false, true, false])
+  await assert.rejects(first.provider.selectCalendars({ calendarIds: ['team'] }), /連線已變更/)
+  const meetings = await first.provider.source().busyEvents(date)
+  assert.deepEqual(meetings.map(m => m.title), ['Shared', 'mei', 'kai'])
+  const eventInput = { account: kai.account, title: 'User-created', start: 1900000000000, end: 1900003600000 }
+  await assert.rejects(first.commands.create({ ...eventInput, calendarId: 'readonly' }), /可寫入/)
+  assert.equal((await first.commands.create({ ...eventInput, calendarId: 'team' })).url, 'https://calendar.google.com/event')
+  assert.equal(bearer(first.requests.at(-1)), 'broker-kai')
+  const original = await first.provider.source().createBlock(block)
+  await first.commands.destination({ id: kai.id })
+  const second = await first.provider.source().createBlock(block)
+  assert.equal(original, 'eventremote')
+  assert.notEqual(original, second)
+  first.dispose()
+
+  const next = fixture(t, receive, { files: first.files, configured: false })
+  next.broker.grants = first.broker.grants
+  assert.equal(next.provider.status().calendarId, 'managed-kai')
+  assert.deepEqual((await next.provider.listSources()).calendars.filter(c => c.selected).map(c => c.id), chosen)
+  await next.provider.source().updateBlock(original, block)
+  assert.equal(bearer(next.requests.at(-1)), 'broker-mei')
+  await next.provider.source().removeBlock(second)
+  assert.equal(bearer(next.requests.at(-1)), 'broker-kai')
+  await next.commands.disconnect({ id: kai.id })
+  await assert.rejects(next.provider.source().updateBlock(second, block), /連線已變更/)
+  await assert.rejects(next.provider.source().createBlock(block), /寫入帳號/)
+  await next.commands.destination({ id: mei.id })
+  assert.equal((await next.provider.source().createBlock(block)), original)
+  assert.equal(bearer(next.requests.at(-1)), 'broker-mei')
+  assert.deepEqual(next.released, ['grant-kai'])
+  assert.equal((await next.commands.operations()).accounts.length, 1)
+})
+
+test('adding a broker account keeps a migrated client and survives a refused secondary grant', async t => {
+  const f = fixture(t, request => {
+    if (request.path === '/token') return refresh()
+    if (request.path === '/calendar/v3/calendars') return json({ id: 'managed-second' })
+    if (request.path.endsWith('/events')) return json({ items: [event('still-available', 660, 680)] })
+    return unexpected(request)
+  }, { connected: true })
+  f.broker.grants.set('grant-kai', {
+    account: 'kai@example.org', status: 'ok', scopes: [...scopes, require('./operations.cjs').scope], token: 'broker-kai'
+  })
+  const kai = await f.commands.link({ credential: 'grant-kai', add: true })
+  assert.equal(f.files.has('token.enc.json'), true)
+  assert.deepEqual((await f.commands.status({ all: true })).connections.map(c => c.kind), ['client', 'account'])
+  f.broker.grants.get('grant-kai').status = 'reauth'
+  assert.equal((await f.provider.source().busyEvents(date)).length, 1)
+  await assert.rejects(f.commands.destination({ id: kai.id }), /連線已變更/)
+  await f.commands.disconnect({ id: kai.id })
+  assert.equal(f.provider.status().calendarId, 'managed@group.test')
+  assert.deepEqual(f.released, ['grant-kai'])
 })
