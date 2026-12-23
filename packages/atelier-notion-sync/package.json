@@ -1,6 +1,6 @@
 {
   "name": "atelier-notion-sync",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "displayName": "Notion",
   "displayNames": {"zh-TW": "Notion", "en": "Notion"},
   "tags": ["notion", "comments", "sync"],

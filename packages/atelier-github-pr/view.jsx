@@ -9,6 +9,7 @@ import { CredentialButton, credentialLabel } from '../../view-ui/CredentialButto
 import { LoadingSkeleton } from '../../view-ui/LoadingSkeleton'
 import { SelectField } from '../../view-ui/SelectField'
 import { Switch } from '../../view-ui/Switch'
+import { SettingsSection } from '../../view-ui/Settings'
 import './view.css'
 
 const call = (op, input = {}) => globalThis.atelierView.call('atelier-github-pr.' + op, input)
@@ -100,19 +101,12 @@ function SignInButton({ data, connect, onError, ...props }) {
   return <Button type="button" onClick={signIn} {...props} />
 }
 
-/** Both ways to authorize; with `id` they renew that account. */
-function Authorize({ data, disabled, primary, connect, onError }) {
+function VaultButton({ data, disabled, connect, onError }) {
   useUiLocale()
-  const id = data?.id
   return (
-    <>
-      <SignInButton data={data} connect={connect} onError={onError} variant={primary ? 'primary' : undefined} disabled={disabled}>
-        {data ? (data.kind === 'oauth' ? uiText('重新連接') : uiText('改用 GitHub 登入')) : uiText(connectTitle)}
-      </SignInButton>
-      <CredentialButton title={uiText(pickTitle)} disabled={disabled} onPick={(item) => connect({ id, credential: item.id })} onError={onError}>
-        {data?.kind === 'token' ? uiText('更換憑證') : uiText('指定憑證')}
-      </CredentialButton>
-    </>
+    <CredentialButton title={uiText(pickTitle)} disabled={disabled} onPick={(item) => connect({ id: data?.id, credential: item.id })} onError={onError}>
+      {data?.kind === 'token' ? uiText('更換憑證') : uiText('指定憑證')}
+    </CredentialButton>
   )
 }
 
@@ -153,7 +147,7 @@ function Account({ data, projects, disabled, run, connect, onError, onOpen, back
         />
       }
     >
-      <section aria-label={uiText('授權')}>
+      <SettingsSection title={uiText('帳號設定')}>
         {data.kind === 'token' && (
           <div data-part="credential">
             <span>
@@ -163,23 +157,32 @@ function Account({ data, projects, disabled, run, connect, onError, onOpen, back
           </div>
         )}
         <footer>
-          <Authorize data={data} primary={data.reauth} disabled={disabled} connect={connect} onError={onError} />
+          <SignInButton data={data} connect={connect} onError={onError} variant={data.reauth ? 'primary' : undefined} disabled={disabled}>
+            {data.kind === 'oauth' ? uiText('重新連接') : uiText('改用 GitHub 登入')}
+          </SignInButton>
+          <VaultButton data={data} disabled={disabled} connect={connect} onError={onError} />
         </footer>
-      </section>
-      <div data-part="rules" role="group" aria-label={uiText('同步規則')}>
-        {data.pending && <p>{pendingText(data.pending, projects)}</p>}
-        {rules.length > 0 && <Rules rules={rules} projects={projects} onOpen={onOpen} />}
-        <footer>
+      </SettingsSection>
+      <SettingsSection
+        title={uiText('同步規則')}
+        action={
           <Button variant={readable && !rules.length ? 'primary' : undefined} disabled={disabled || !readable} onClick={() => onOpen(adding)}>
             {uiText('新增同步規則')}
           </Button>
-          {data.installUrl && (
+        }
+      >
+        {data.pending && <small>{pendingText(data.pending, projects)}</small>}
+        {!data.pending && !readable && <small>{uiText('目前沒有可讀取的儲存庫。')}</small>}
+        {!data.pending && readable && !rules.length && <small>{uiText('尚未新增同步規則。')}</small>}
+        {rules.length > 0 && <Rules rules={rules} projects={projects} onOpen={onOpen} />}
+        {data.installUrl && (
+          <footer>
             <Button variant={readable ? undefined : 'primary'} onClick={() => globalThis.atelierView.openExternal(data.installUrl)}>
               {uiText('在 GitHub 選擇儲存庫')}
             </Button>
-          )}
-        </footer>
-      </div>
+          </footer>
+        )}
+      </SettingsSection>
     </ConnectionDetail>
   )
 }
@@ -194,7 +197,7 @@ function pendingText({ projectId, enabled }, projects) {
 function Rules({ rules, projects, onOpen }) {
   useUiLocale()
   return (
-    <ul role="list">
+    <ul role="list" data-part="rules">
       {rules.map((rule) => (
         <li key={rule.id}>
           <Pressable data-part="connection-row" data-id={rule.id} onClick={() => onOpen(rule.id)}>
@@ -361,8 +364,8 @@ function Fields({ data, rule, projects, disabled, run, onSaved }) {
     if (!rule && result?.rules && shown.current) onSaved(result.rules)
   }
   return (
-    <section aria-label={uiText('同步規則')}>
-      {rule?.synced && <span data-part="status">{msg`上次同步 ${syncTime(rule.synced)} · 接收 ${rule.delivered} 則`}</span>}
+    <SettingsSection title={uiText('同步規則')}>
+      {rule?.synced && <small data-part="status">{msg`上次同步 ${syncTime(rule.synced)} · 接收 ${rule.delivered} 則`}</small>}
       {!rule && <Scopes options={options} value={chosen.map(({ scope }) => scope)} onChange={setPicked} />}
       {replaced.length > 0 && (
         <p data-part="replaces">
@@ -420,7 +423,7 @@ function Fields({ data, rule, projects, disabled, run, onSaved }) {
           </>
         )}
       </footer>
-    </section>
+    </SettingsSection>
   )
 }
 
@@ -481,9 +484,12 @@ function App() {
     window.addEventListener('focus', renew)
     return () => window.removeEventListener('focus', renew)
   }, [account])
+  const writing = useRef(false)
   async function run(op, input) {
+    if (writing.current) return
+    writing.current = true
     const from = here.current
-    setPending(true)
+    const timer = setTimeout(() => setPending(true), 1000)
     setError('', from)
     try {
       const result = await call(op, input)
@@ -492,6 +498,8 @@ function App() {
     } catch (e) {
       setError(uiText(e.message || '請檢查連線。'), from)
     } finally {
+      clearTimeout(timer)
+      writing.current = false
       setPending(false)
     }
   }
@@ -533,7 +541,17 @@ function App() {
       rows={data.connections.map((c) => rowOf(c, data.projects))}
       onOpen={open}
       focus={nav.returnTo}
-      add={<Authorize primary disabled={pending} connect={connect} onError={setError} />}
+      add={
+        <SignInButton variant="primary" disabled={pending} connect={connect} onError={setError}>
+          {uiText(connectTitle)}
+        </SignInButton>
+      }
+      advanced={
+        <details data-part="advanced">
+          <summary>{uiText('進階 · GitHub 權杖')}</summary>
+          <VaultButton disabled={pending} connect={connect} onError={setError} />
+        </details>
+      }
     >
       {notice}
       <Review call={call} />

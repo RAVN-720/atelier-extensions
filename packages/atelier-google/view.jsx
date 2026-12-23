@@ -1,10 +1,11 @@
-import { t as uiText, useLocale as useUiLocale } from './messages'
+import { getLocale, t as uiText, useLocale as useUiLocale } from './messages'
 import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Button, Input } from '../../view-ui/Controls'
 import { ConnectionDetail, ConnectionList, RemoveConnection, useConnectionNav } from '../../view-ui/Connections'
 import { ConnectAccountButton } from '../../view-ui/ConnectAccountButton'
 import { CredentialButton, credentialLabel } from '../../view-ui/CredentialButton'
+import { SettingsSection } from '../../view-ui/Settings'
 import { LoadingSkeleton } from '../../view-ui/LoadingSkeleton'
 import './view.css'
 
@@ -98,11 +99,28 @@ function Fields({ data, projects, disabled, run, begin, link, onError }) {
   const [projectId, setProject] = useState(data.projectId || '')
   const changed = projectId !== (data.projectId || '')
   const account = kind === 'account'
+  const reconnect = !pending && (
+    <ConnectAccountButton
+      provider="google"
+      account={email}
+      title={uiText(connectTitle)}
+      variant={state === 'reauth' && !changed ? 'primary' : undefined}
+      disabled={disabled}
+      onConnect={(grant) => link({ id, credential: grant.id })}
+      onError={onError}
+    >
+      {uiText("重新連接")}
+    </ConnectAccountButton>
+  )
   return (
-    <section>
-      <span>{uiText("權限")} {capabilities.length ? capabilities.join('、') : uiText('只有帳號身分')}</span>
+    <SettingsSection title={uiText('帳號設定')} action={reconnect}>
+      {pending && <Authorization id={id} pending={pending} disabled={disabled} run={run} />}
+      <div data-part="google-permissions">
+        <span>{uiText("權限")}</span>
+        <strong>{capabilities.length ? capabilities.map(uiText).join(getLocale() === 'en' ? ', ' : '、') : uiText('只有帳號身分')}</strong>
+      </div>
       <label>
-        {uiText("專案")}
+        {uiText("可寄送日曆邀請的專案")}
         <select value={projectId} disabled={disabled} onChange={(e) => setProject(e.target.value)}>
           <option value="" disabled>
             {uiText("選擇專案")}
@@ -114,27 +132,13 @@ function Fields({ data, projects, disabled, run, begin, link, onError }) {
           ))}
         </select>
       </label>
-      {pending && <Authorization id={id} pending={pending} disabled={disabled} run={run} />}
-      <footer>
-        {changed && (
+      {changed && (
+        <footer>
           <Button variant="primary" disabled={disabled || !projectId} onClick={() => run('configure', { id, projectId })}>
             {uiText("儲存")}
           </Button>
-        )}
-        {!pending && (
-          <ConnectAccountButton
-            provider="google"
-            account={email}
-            title={uiText(connectTitle)}
-            variant={state === 'reauth' && !changed ? 'primary' : undefined}
-            disabled={disabled}
-            onConnect={(grant) => link({ id, credential: grant.id })}
-            onError={onError}
-          >
-            {uiText("重新連接")}
-          </ConnectAccountButton>
-        )}
-      </footer>
+        </footer>
+      )}
       {!account && !pending && (
         <details data-part="advanced">
           <summary>{uiText("進階 · 自己的 OAuth 用戶端")}</summary>
@@ -159,13 +163,14 @@ function Fields({ data, projects, disabled, run, begin, link, onError }) {
           </footer>
         </details>
       )}
-    </section>
+    </SettingsSection>
   )
 }
 
 function App() {
   useUiLocale()
   const [data, setData] = useState(null), [error, setError] = useState(''), [pending, setPending] = useState(false)
+  const [unavailable, setUnavailable] = useState(false)
   const latest = useRef(0), failures = useRef(0)
   const nav = useConnectionNav(data ? [...data.connections.map((c) => c.id), ...(data.pending ? [adding] : [])] : [])
   async function load() {
@@ -174,9 +179,10 @@ function App() {
       const next = await call('list')
       if (id !== latest.current) return
       failures.current = 0
+      setUnavailable(false)
       setData((old) => (JSON.stringify(old) === JSON.stringify(next) ? old : next))
     } catch {
-      if (id === latest.current && ++failures.current >= 2) setError(uiText('無法讀取設定。'))
+      if (id === latest.current && ++failures.current >= 2) setUnavailable(true)
     }
   }
   useEffect(() => {
@@ -210,8 +216,11 @@ function App() {
     const result = await run('link', input)
     if (result?.id) nav.open(result.id)
   }
-  if (!data) return error ? <p role="alert">{error}</p> : <LoadingSkeleton label={uiText("Google 帳號")} />
-  const notice = error && <p role="alert">{error}</p>
+  const notice = <>
+    {unavailable && <p role="alert">{uiText('無法讀取設定。')}</p>}
+    {error && <p role="alert">{error}</p>}
+  </>
+  if (!data) return unavailable ? notice : <LoadingSkeleton label={uiText("Google 帳號")} />
   if (nav.selected === adding && data.pending)
     return (
       <ConnectionDetail
@@ -221,9 +230,9 @@ function App() {
         onBack={nav.back}
         alerts={notice}
       >
-        <section>
+        <SettingsSection title={uiText('Google 授權')}>
           <Authorization pending={data.pending} disabled={pending} run={run} />
-        </section>
+        </SettingsSection>
       </ConnectionDetail>
     )
   const current = data.connections.find((c) => c.id === nav.selected)
@@ -251,31 +260,31 @@ function App() {
       onOpen={nav.open}
       focus={nav.returnTo}
       add={
-        <>
-          <ConnectAccountButton
-            provider="google"
-            title={uiText(connectTitle)}
-            variant="primary"
-            disabled={pending}
-            onConnect={(grant) => link({ credential: grant.id })}
-            onError={setError}
-          >
-            {uiText("連接 Google 帳號")}
-          </ConnectAccountButton>
-          {!data.pending && (
-            <details data-part="advanced">
-              <summary>{uiText("進階 · 自己的 OAuth 用戶端")}</summary>
-              <CredentialButton
-                title={uiText(pickTitle)}
-                disabled={pending}
-                onPick={(item) => (nav.expectNew(), begin({ credential: item.id }))}
-                onError={setError}
-              >
-                {uiText("用 OAuth 用戶端新增連線")}
-              </CredentialButton>
-            </details>
-          )}
-        </>
+        <ConnectAccountButton
+          provider="google"
+          title={uiText(connectTitle)}
+          variant="primary"
+          disabled={pending}
+          onConnect={(grant) => link({ credential: grant.id })}
+          onError={setError}
+        >
+          {uiText("連接 Google 帳號")}
+        </ConnectAccountButton>
+      }
+      advanced={
+        !data.pending && (
+          <details data-part="advanced">
+            <summary>{uiText("進階 · 自己的 OAuth 用戶端")}</summary>
+            <CredentialButton
+              title={uiText(pickTitle)}
+              disabled={pending}
+              onPick={(item) => (nav.expectNew(), begin({ credential: item.id }))}
+              onError={setError}
+            >
+              {uiText("用 OAuth 用戶端新增連線")}
+            </CredentialButton>
+          </details>
+        )
       }
     >
       {notice}

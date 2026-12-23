@@ -1,87 +1,12 @@
-body {
-  font: 500 var(--text-md) / 1.5 var(--font);
-  color: var(--ink);
-  margin: 0;
-}
-section {
+[data-part='comment-sources'] {
   display: grid;
-  gap: 14px;
   min-width: 0;
-  padding: 18px;
-  border: 1px solid var(--hairline);
-  background: var(--glass-panel, var(--surface));
-  border-radius: var(--r-card);
-}
-section > :is(header, footer, div) {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-[data-part='credential'] {
-  justify-content: space-between;
-}
-[data-part='credential'] > span {
-  display: grid;
-  gap: 4px;
-}
-[data-part='credential'] strong {
-  color: var(--ink);
-}
-p {
-  margin: 0;
-}
-section > label {
-  display: grid;
-  gap: 6px;
-  font-weight: 600;
-}
-fieldset {
-  display: grid;
   gap: 8px;
-  margin: 0;
   padding: 0;
   border: 0;
 }
-legend {
+[data-part='comment-sources'] > legend {
   margin-bottom: 8px;
   padding: 0;
-}
-fieldset > label {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-select {
-  box-sizing: border-box;
-  width: 100%;
-  font: inherit;
-  padding: 8px;
-  background: var(--surface);
-  border: 1px solid var(--hairline);
-  color: inherit;
-  border-radius: var(--r-control);
-}
-section span {
-  color: var(--ink-2);
-}
-[role='alert'] {
-  color: var(--danger, var(--accent));
-}
-[data-part='advanced'] {
-  flex-basis: 100%;
-  display: grid;
-  gap: 10px;
-  color: var(--ink-2);
-}
-[data-part='advanced'] > summary {
-  cursor: pointer;
-  width: max-content;
-  font-size: var(--text-sm);
-}
-[data-part='advanced'] > div {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
+  font-weight: 550;
 }

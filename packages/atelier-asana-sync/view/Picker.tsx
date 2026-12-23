@@ -1,7 +1,7 @@
 import { msg, t as uiText, useLocale as useUiLocale } from '../messages'
 import { LoadingSkeleton } from '../../../view-ui/LoadingSkeleton'
 import { EmptyState } from '../../../view-ui/Layout'
-import { Pressable, Input, Checkbox } from '../../../view-ui/Controls'
+import { Button, Input, Checkbox } from '../../../view-ui/Controls'
 import { PopoverSegment } from '../../../view-ui/Properties'
 import type { LucideIcon } from 'lucide-react'
 import { useState } from 'react'
@@ -52,8 +52,8 @@ function Choices({ title, note, choices, selected, max, exclusive, loading, onAp
     </div>
     <div className="actions">
       <span className="count" role="status">{count}</span>
-      <Pressable type="button" className="as-btn" onClick={onCancel}>{uiText("取消")}</Pressable>
-      <Pressable type="button" className="as-btn primary" disabled={!values.length || values.length > max} onClick={() => onApply(values)}>{uiText("套用")}</Pressable>
+      <Button onClick={onCancel}>{uiText("取消")}</Button>
+      <Button variant="primary" disabled={!values.length || values.length > max} onClick={() => onApply(values)}>{uiText("套用")}</Button>
     </div>
   </div>
 }

@@ -1,46 +1,25 @@
 import { Review } from '../../../service/Review'
-import { getLocale, msg, t as uiText, useLocale as useUiLocale } from '../messages'
-import { Pressable } from '../../../view-ui/Controls'
-import { PageHeader } from '../../../view-ui/Layout'
+import { msg, t as uiText, useLocale as useUiLocale } from '../messages'
+import { Button, Pressable } from '../../../view-ui/Controls'
+import { SettingsSection } from '../../../view-ui/Settings'
+import { syncTime } from '../../../view-ui/Connections'
 import { Dialog } from '../../../view-ui/Overlay'
-import { ArrowLeftRight, ArrowRight, ChevronRight, Import, Link2, Plus, Repeat2 } from 'lucide-react'
+import { ArrowLeftRight, ArrowRight, Plus } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { ViewBridge } from './bridge'
 import type { Rule, SyncView } from './contracts'
 import { ConnectionPanel } from './ConnectionPanel'
 import { LoadingSkeleton } from './LoadingSkeleton'
-import { blankRule, directionText, failureText, heroSubtitle, ruleTitle, sameRule } from './rule-model'
+import { blankRule, directionText, failureText, ruleTitle, sameRule } from './rule-model'
 import { RuleEditor } from './RuleEditor'
 import { useAsanaSync, type AsanaSync } from './useAsanaSync'
 import './asana-sync.css'
-
-const date = new Intl.DateTimeFormat(getLocale(), { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }).format
-
-function AsanaLogo() {
-  return <span className="as-logo" aria-hidden="true">
-    <svg viewBox="0 0 32 32" fill="#ed647d"><circle cx="16" cy="8.6" r="6.3"/><circle cx="8.6" cy="21.8" r="6.3"/><circle cx="23.4" cy="21.8" r="6.3"/></svg>
-  </span>
-}
 
 export function AsanaSyncSettings({ view }: { view: ViewBridge }) {
   useUiLocale()
   const sync = useAsanaSync(view)
   const { data, active, readError, staleError, writeError, uncertain, writing } = sync
-  const [connectionOpen, setConnectionOpen] = useState<boolean | null>(null)
-  const showConnection = data !== null && (connectionOpen ?? !data.accounts.some(row => row.connected))
-  return <section className="asana-sync" aria-label={uiText("Asana 設定")} aria-busy={!data && !readError} inert={!active || undefined}>
-    <PageHeader className="hero">
-      <AsanaLogo/>
-      <div>
-        <h1>Asana</h1>
-        <p>{data ? heroSubtitle(data) : uiText('正在讀取…')}</p>
-      </div>
-      <span className="as-spacer"/>
-      {data && !showConnection && <Pressable type="button" className="as-btn" onClick={() => setConnectionOpen(true)}>
-        <Link2 aria-hidden="true"/>{data.accounts.length ? uiText('連線設定') : uiText('連結 Asana')}
-      </Pressable>}
-    </PageHeader>
-    {active && data && <Review call={(name: string, input: unknown) => view.call('atelier-asana-sync.' + name, input)} />}
+  const alerts = <>
     {staleError && <p className="as-error" role="alert">{uiText("最新同步資料讀取失敗，顯示的是上次結果：")}{staleError}</p>}
     {writeError && <div className="as-error" role="alert">
       <span>{writeError}</span>
@@ -48,11 +27,13 @@ export function AsanaSyncSettings({ view }: { view: ViewBridge }) {
         ? <><span>{uiText("主機可能已收到變更，請確認結果。")}</span><Pressable type="button" className="as-link" disabled={Boolean(writing)} onClick={() => void sync.retryWrite()}>{uiText("確認上次變更")}</Pressable></>
         : <Pressable type="button" className="as-link" onClick={sync.clearWriteError}>{uiText("知道了")}</Pressable>}
     </div>}
-    {data ? <>
-      {showConnection && <ConnectionPanel sync={sync} onClose={() => setConnectionOpen(false)}/>}
+  </>
+  return <section className="asana-sync" aria-label={uiText("Asana 設定")} aria-busy={!data && !readError} inert={!active || undefined}>
+    {active && data && <Review call={(name: string, input: unknown) => view.call('atelier-asana-sync.' + name, input)} />}
+    {data ? <ConnectionPanel sync={sync} alerts={alerts}>
       <Rules sync={sync} data={data}/>
-    </> : readError
-      ? <><p className="as-error" role="alert">{uiText("讀不到 Asana 設定：")}{readError}</p><Pressable type="button" className="as-btn" onClick={sync.retryRead}>{uiText("重試讀取")}</Pressable></>
+    </ConnectionPanel> : readError
+      ? <><p className="as-error" role="alert">{uiText("讀不到 Asana 設定：")}{readError}</p><Button onClick={sync.retryRead}>{uiText("重試讀取")}</Button></>
       : <LoadingSkeleton label={uiText("Asana 設定")}/>}
   </section>
 }
@@ -65,6 +46,7 @@ function Rules({ sync, data }: { sync: AsanaSync; data: SyncView }) {
   const { rules, accounts } = data
   const [selection, setSelection] = useState<Selection>(() => rules[0] ? select(rules[0]) : select(blankRule(accounts), true))
   const [discard, setDiscard] = useState<(() => void) | null>(null)
+  const [creating, setCreating] = useState<string | null>(null)
   const { draft, base, fresh } = selection
   const dirty = !sameRule(draft, base)
 
@@ -96,14 +78,24 @@ function Rules({ sync, data }: { sync: AsanaSync; data: SyncView }) {
   const run = data.lastRun
   const failure = run && !data.running ? failureText(run.failure, run.httpStatus) : null
 
-  return <div className="as-layout">
-    <nav className="as-list" aria-label={uiText("同步規則")}>
-      <div className="as-split">
-        <h2>{uiText("同步規則")}<span className="as-n">{rules.length}</span></h2>
-        <Pressable type="button" className="as-btn" disabled={rules.length >= 20} onClick={() => guard(() => setSelection(select(blankRule(accounts), true)))}>
-          <Plus aria-hidden="true"/>{uiText("新增")}
-        </Pressable>
-      </div>
+  const connected = accounts.some(account => account.connected)
+  const showEditor = rules.length > 0 || creating === draft.id
+  if (!connected && !showEditor) return null
+  const add = () => guard(() => {
+    const rule = blankRule(accounts)
+    setCreating(rule.id)
+    setSelection(select(rule, true))
+  })
+  const cancel = () => guard(() => {
+    setCreating(null)
+    setSelection(rules[0] ? select(rules[0]) : select(blankRule(accounts), true))
+  })
+  return <SettingsSection title={uiText("同步規則")} action={showEditor && fresh
+    ? <Button onClick={cancel}>{uiText("取消")}</Button>
+    : connected && <Button disabled={rules.length >= 20} onClick={add}>
+      <Plus size={16} aria-hidden="true"/>{uiText('新增規則')}
+    </Button>}>
+    {rules.length > 0 && <nav className="as-list" aria-label={uiText("同步規則")}>
       {rules.map(rule => {
         const current = rule.id === draft.id
         const result = data.lastRun?.rules[rule.id]
@@ -112,40 +104,34 @@ function Rules({ sync, data }: { sync: AsanaSync; data: SyncView }) {
           <span className="rule-ico">{rule.writeback ? <ArrowLeftRight aria-hidden="true"/> : <ArrowRight aria-hidden="true"/>}</span>
           <span className="rule-text">
             <strong>{ruleTitle(rule, rules)}</strong>
-            <small>{rule.labels.atelierProject ?? uiText('Atelier 專案')}{rule.enabled ? '' : uiText(' · 已暫停')}</small>
-            <span className="dir">{rule.writeback ? <Repeat2 aria-hidden="true"/> : <Import aria-hidden="true"/>}{directionText(rule)}</span>
+            <small>{rule.labels.atelierProject ?? uiText('Atelier 專案')} · {directionText(rule)}{rule.enabled ? '' : uiText(' · 已暫停')}</small>
             {problem && <small className="rule-problem">{problem}</small>}
           </span>
-          {current && <ChevronRight className="rule-mark" aria-hidden="true"/>}
         </Pressable>
       })}
-      {fresh && <div className="rule" aria-current="true">
-        <span className="rule-ico"><Plus aria-hidden="true"/></span>
-        <span className="rule-text"><strong>{uiText("新規則")}</strong><small>{uiText("尚未儲存")}</small></span>
-      </div>}
       {rules.length > 1 && <>
         <p className="priority">{uiText("同一張任務符合多條規則時，採用最上方的規則。")}</p>
         <div className="priority-controls">
-          <Pressable type="button" disabled={lock || fresh || index <= 0} aria-disabled={busy || undefined} onClick={() => void move(-1)}>{uiText("上移規則")}</Pressable>
-          <Pressable type="button" disabled={lock || fresh || index < 0 || index >= rules.length - 1} aria-disabled={busy || undefined} onClick={() => void move(1)}>{uiText("下移規則")}</Pressable>
+          <Button disabled={lock || fresh || index <= 0} aria-disabled={busy || undefined} onClick={() => void move(-1)}>{uiText("上移規則")}</Button>
+          <Button disabled={lock || fresh || index < 0 || index >= rules.length - 1} aria-disabled={busy || undefined} onClick={() => void move(1)}>{uiText("下移規則")}</Button>
         </div>
       </>}
       <div className="last-run">
-        <p role="status">{data.running ? uiText('正在同步…') : run ? msg`上次同步 ${date(run.at)}${run.idle ? uiText(' · 沒有啟用的規則') : msg` · 匯入 ${run.totals.imported} 張`}${run.totals.mentions ? msg` · tag 我的留言 ${run.totals.mentions} 筆` : ''}${run.writeback.completed ? msg` · 回寫 ${run.writeback.completed} 張` : ''}` : uiText('還沒有同步過')}</p>
+        <p role="status">{data.running ? uiText('正在同步…') : run ? msg`上次同步 ${syncTime(run.at)}${run.idle ? uiText(' · 沒有啟用的規則') : msg` · 匯入 ${run.totals.imported} 張`}${run.totals.mentions ? msg` · tag 我的留言 ${run.totals.mentions} 筆` : ''}${run.writeback.completed ? msg` · 回寫 ${run.writeback.completed} 張` : ''}` : uiText('還沒有同步過')}</p>
         {failure && <p className="rule-problem">{failure}</p>}
-        <Pressable type="button" className="as-btn" disabled={lock || data.running || !rules.some(rule => rule.enabled)} aria-disabled={busy || undefined}
-          onClick={() => { if (!busy) void sync.write('runNow') }}>{uiText("立即同步")}</Pressable>
+        <Button disabled={lock || data.running || !rules.some(rule => rule.enabled)} aria-disabled={busy || undefined}
+          onClick={() => { if (!busy) void sync.write('runNow') }}>{uiText("立即同步")}</Button>
       </div>
-    </nav>
-    <RuleEditor key={draft.id} sync={sync} accounts={accounts} saved={rules} draft={draft} isNew={fresh} dirty={dirty} title={title}
+    </nav>}
+    {showEditor && <RuleEditor key={draft.id} sync={sync} accounts={accounts} saved={rules} draft={draft} isNew={fresh} dirty={dirty} title={title}
       onChange={rule => setSelection(current => ({ ...current, draft: rule }))}
       notice={discard && <Dialog onEscape={() => setDiscard(null)} className="confirm" role="alertdialog" aria-labelledby="as-discard">
         <strong id="as-discard">{uiText("捨棄變更？")}</strong>
         <p className="hint">{uiText("目前規則的修改尚未儲存。")}</p>
         <div className="actions">
-          <Pressable type="button" className="as-btn" onClick={() => setDiscard(null)}>{uiText("繼續編輯")}</Pressable>
-          <Pressable type="button" className="as-btn danger" onClick={() => { const next = discard; setDiscard(null); next() }}>{uiText("捨棄變更")}</Pressable>
+          <Button onClick={() => setDiscard(null)}>{uiText("繼續編輯")}</Button>
+          <Button variant="danger" onClick={() => { const next = discard; setDiscard(null); next() }}>{uiText("捨棄變更")}</Button>
         </div>
-      </Dialog>}/>
-  </div>
+      </Dialog>}/>}
+  </SettingsSection>
 }

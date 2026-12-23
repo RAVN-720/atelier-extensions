@@ -79,7 +79,7 @@ async function mount(t) {
   const openRow = async (name = 'example.slack.com') => {
     const row = [...w.document.querySelectorAll('[data-part=connection-row]')].find((r) => r.textContent.startsWith(name))
     row.click()
-    return waitFor(() => $('[data-part=connection]'))
+    return waitFor(() => $('[data-part=connection-detail]'))
   }
   const reactivate = () => {
     state({ active: false, revision: 2, params: {} })
@@ -93,7 +93,7 @@ test('the list shows each workspace with its state and project; its page holds t
   const list = $('[data-part=connection-list]')
   assert.equal(list.querySelector('h1').textContent, 'Slack')
   assert.match(list.querySelector('[data-part=connection-row]').textContent, /^example\.slack\.comStore · 上次同步 .+即時接收$/)
-  assert.equal($('[data-part=token]'), null)
+  assert.equal($('[data-part=credential]'), null)
   await openRow()
   const page = $('[data-part=connection-detail]').textContent
   assert.equal($('[data-part=connection-detail] h1').textContent, 'example.slack.com')
@@ -102,7 +102,8 @@ test('the list shows each workspace with its state and project; its page holds t
   assert.match(page, /沿用 Slack 使用者權杖/)
   assert.doesNotMatch(page, /Linear|回報|待判斷|分類規則/)
   assert.equal($('input[type=password]'), null)
-  const tokens = [...$('[data-part=connection]').querySelectorAll('[data-part=token]')]
+  assert.deepEqual([...w.document.querySelectorAll('[data-part=section-heading] h2')].map((h) => h.textContent), ['帳號設定', '標註我', '私訊', '頻道'])
+  const tokens = [...$('[data-part=connection-detail]').querySelectorAll('[data-part=credential]')]
   const events = tokens.find((row) => row.textContent.startsWith('即時接收權杖'))
   button('選擇', events).click()
   await new Promise((r) => setTimeout(r, 20))
@@ -117,7 +118,7 @@ test('the list shows each workspace with its state and project; its page holds t
 test('a held channel waits for 重新啟用; a new channel and a moved project are saved as routes', async (t) => {
   const { $, button, field, change, calls, openRow } = await mount(t)
   await openRow()
-  const channels = [...$('[data-part=channels]').querySelectorAll('details')]
+  const channels = [...$('[data-part=connection-detail]').querySelectorAll('[data-part=channel]')]
   assert.deepEqual(
     channels.map((d) => d.querySelector('summary').textContent),
     ['# C12345678Store接收中', '# C99999999Studio待重新啟用'],
@@ -149,7 +150,7 @@ test('a held channel waits for 重新啟用; a new channel and a moved project a
   })
   await new Promise((r) => setTimeout(r, 20))
 
-  const mentions = $('[data-part=mentions]')
+  const mentions = $('[data-kind=mention]')
   change(field('專案', mentions), 'q')
   assert.match(mentions.textContent, /標註和私訊會一起改到這個專案/)
   assert.match(mentions.textContent, /進行中的工作留在原專案/)
@@ -169,7 +170,7 @@ test('a held channel waits for 重新啟用; a new channel and a moved project a
 test('refreshes keep the page and edits; removing a connection says it cannot be undone, needs a second press and returns to the list', async (t) => {
   const { $, button, field, change, calls, server, reactivate, openRow } = await mount(t)
   await openRow()
-  const dm = $('[data-part=dm]')
+  const dm = $('[data-kind=dm]')
   change(field('專案', dm), 'q')
   let resolve
   server.read = () => new Promise((r) => (resolve = r))
@@ -178,7 +179,7 @@ test('refreshes keep the page and edits; removing a connection says it cannot be
   assert.equal($('[data-part=loading-skeleton]'), null)
   resolve(structuredClone({ connections: [connection()] }))
   await new Promise((r) => setTimeout(r, 20))
-  assert.equal(field('專案', $('[data-part=dm]')).value, 'q')
+  assert.equal(field('專案', $('[data-kind=dm]')).value, 'q')
 
   button('移除連線').click()
   await waitFor(() => /無法復原/.test($('[data-part=connection-remove]').textContent))
@@ -203,7 +204,7 @@ test('a stopped workspace shows its error on the row; Escape goes back; a new co
   await waitFor(() => $('[data-part=connection-detail]'))
   assert.equal($('[data-part=connection-detail] h1').textContent, 'south.slack.com')
   assert.match($('[role=alert]').textContent, /綁定衝突/)
-  assert.equal($('[data-part=token]'), null)
+  assert.equal($('[data-part=credential]'), null)
   w.document.body.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
   await waitFor(() => $('[data-part=connection-list]'))
   const rows = [...w.document.querySelectorAll('[data-part=connection-row]')]
