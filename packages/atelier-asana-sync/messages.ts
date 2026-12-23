@@ -10,6 +10,7 @@ export const { t, msg } = messages({
   "重新連接": "Reconnect",
   "中斷「{0}」？": "Disconnect “{0}”?",
   "中斷連線": "Disconnect",
+  "帳號設定": "Account settings",
   "新增連線": "Add connection",
   "用 Asana 登入": "Sign in with Asana",
   "完成連線": "Finish connecting",

@@ -1,5 +1,4 @@
 import { Activity, useEffect, useState, type ReactNode } from 'react'
-import { Plus } from 'lucide-react'
 import { t as uiText, msg, useLocale as useUiLocale } from '../messages'
 import { Button, Input } from '../../../view-ui/Controls'
 import { ConnectionList, ConnectionDetail, useConnectionNav } from '../../../view-ui/Connections'
@@ -70,7 +69,7 @@ export function ConnectionPanel({ sync, alerts, children }: { sync: AsanaSync; a
     onPick={async (item: { id: string }) => {
       setPickError(null)
       if (await sync.write('connectItem', { credential: item.id, ...(accountId ? { accountId } : {}) })) cancelConnect()
-    }}>{!accountId && <Plus aria-hidden="true" size={16}/>}{label}</CredentialButton>
+    }}>{label}</CredentialButton>
   const disconnect = async (accountId: string) => {
     if (busy) return
     if (await sync.write('disconnect', { accountId })) setConfirmDisconnect(null)
@@ -97,7 +96,7 @@ export function ConnectionPanel({ sync, alerts, children }: { sync: AsanaSync; a
     setEditingApp(true)
   }}>{app ? uiText('變更應用程式設定') : uiText('設定 Asana 應用程式')}</Button>
   const login = <Button variant={vault ? 'secondary' : 'primary'} disabled={lock} aria-disabled={busy || undefined} onClick={() => void connect(null)}>
-    {vault ? uiText('用 Asana 登入') : <><Plus aria-hidden="true" size={16}/>{uiText('新增連線')}</>}
+    {vault ? uiText('用 Asana 登入') : uiText('新增連線')}
   </Button>
   const choosing = data.supported.oauth && !connecting && !editingApp
   const appForm = editingApp && <SettingsSection title={uiText('Asana 應用程式')}>
@@ -134,7 +133,7 @@ export function ConnectionPanel({ sync, alerts, children }: { sync: AsanaSync; a
     {account && row && <ConnectionDetail title="Asana" name={row.name} state={row.state} attention={row.attention}
       onBack={nav.back} alerts={warnings}
       remove={data.supported.oauth && account.connected && <>
-        <Button variant="danger" disabled={lock} aria-disabled={busy || undefined} onClick={() => setConfirmDisconnect(account.id)}>{uiText("中斷連線")}</Button>
+        <Button variant="secondary" disabled={lock} aria-disabled={busy || undefined} onClick={() => setConfirmDisconnect(account.id)}>{uiText("中斷連線")}</Button>
         <small>{uiText("中斷後這個帳號的規則停止同步，已匯入的任務保留。")}</small>
         {confirmDisconnect === account.id && <Dialog onEscape={() => setConfirmDisconnect(null)} className="confirm" role="alertdialog" aria-labelledby="as-disconnect">
           <strong id="as-disconnect">{msg`中斷「${row.name}」？`}</strong>
@@ -145,12 +144,14 @@ export function ConnectionPanel({ sync, alerts, children }: { sync: AsanaSync; a
           </div>
         </Dialog>}
       </>}>
-      {row.project && <p>{row.project}</p>}
-      {account.credential && <p>{credentialLabel(account.credential)}</p>}
-      {data.supported.oauth && (connecting?.accountId === account.id ? codeForm : <div className="account-actions">
-        {vault && pickItem(account.kind !== 'vault' ? uiText('改用保管庫項目') : account.connected ? uiText('更換保管庫項目') : uiText('選擇保管庫項目'), account.id)}
-        {(account.kind !== 'vault' || !account.connected) && app && <Button disabled={lock} aria-disabled={busy || undefined} onClick={() => void connect(account.id)}>{uiText("重新連接")}</Button>}
-      </div>)}
+      <SettingsSection title={uiText('帳號設定')}>
+        {row.project && <p>{row.project}</p>}
+        {account.credential && <p>{credentialLabel(account.credential)}</p>}
+        {data.supported.oauth && (connecting?.accountId === account.id ? codeForm : <div className="account-actions">
+          {vault && pickItem(account.kind !== 'vault' ? uiText('改用保管庫項目') : account.connected ? uiText('更換保管庫項目') : uiText('選擇保管庫項目'), account.id)}
+          {(account.kind !== 'vault' || !account.connected) && app && <Button disabled={lock} aria-disabled={busy || undefined} onClick={() => void connect(account.id)}>{uiText("重新連接")}</Button>}
+        </div>)}
+      </SettingsSection>
     </ConnectionDetail>}
   </>
 }
