@@ -21,6 +21,7 @@
       "atelier-linear-tools.requests",
       "atelier-linear-tools.review",
       "atelier-linear-tools.list",
+      "atelier-linear-tools.sources",
       "atelier-linear-tools.connect",
       "atelier-linear-tools.configure",
       "atelier-linear-tools.disconnect",
@@ -39,6 +40,7 @@
           "atelier-linear-tools.requests",
           "atelier-linear-tools.review",
           "atelier-linear-tools.list",
+          "atelier-linear-tools.sources",
           "atelier-linear-tools.connect",
           "atelier-linear-tools.configure",
           "atelier-linear-tools.disconnect"
