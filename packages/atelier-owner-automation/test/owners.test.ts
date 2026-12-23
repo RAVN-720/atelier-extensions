@@ -227,6 +227,36 @@ describe('project progress', () => {
       VALUES (?, 'p-project', 'root', 'conflict', 'pull', ?, '{"taskId":"root"}', 0, 0)`).run(id, id)
   }
 
+  it('reviews convergence once per local day when both the loop and project monitoring opt in', async () => {
+    const owner = project()
+    const monitor = { development: null, verification: null, monitorOnly: true }
+    writeOwnerState(db, 'delivery-limits:p-project', monitor)
+    await sweepOwners()
+    expect(runRows(owner.id)).toEqual([])
+    db.prepare("UPDATE owners SET loop='Observe workflowConvergence' WHERE id=?").run(owner.id)
+    db.prepare("DELETE FROM owner_state WHERE id='delivery-limits:p-project'").run()
+    writeOwnerState(db, 'delivery-limits:p-other', monitor)
+    await sweepOwners()
+    expect(runRows(owner.id)).toEqual([])
+    writeOwnerState(db, 'delivery-limits:p-project', monitor)
+    at('2026-10-20T00:59:00Z')
+    await sweepOwners()
+    expect(runRows(owner.id)).toEqual([])
+    at('2026-10-20T01:00:00Z')
+    await Promise.all([sweepOwners(), sweepOwners()])
+    await vi.waitFor(() => expect(wakeRows(owner.id)).toEqual([{ date: '2026-10-20', reason: 'daily_review' }]))
+    expect(turns()).toHaveLength(1)
+    expect(turns()[0]).toMatchObject({ internal: true, content: expect.stringContaining('Review workflowConvergence') })
+    at('2026-10-21T15:00:00Z')
+    await sweepOwners()
+    expect(turns()).toHaveLength(1)
+    at('2026-10-22T01:00:00Z')
+    signal('batch')
+    await sweepOwners()
+    expect(turns()).toHaveLength(2)
+    expect(turns()[1].content).toContain('project_progress, daily_review')
+  })
+
   it('leaves old hosts quiet while still consuming ordinary state changes', async () => {
     const owner = project()
     const loop = createOwnerAutomationHost().loop
