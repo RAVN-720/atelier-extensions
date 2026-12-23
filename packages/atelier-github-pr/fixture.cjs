@@ -173,6 +173,7 @@ function install(t, { github = createGitHub(), db = new DatabaseSync(':memory:')
   let round
   t.mock.method(globalThis, 'setInterval', (fn) => ((round = fn), { unref() {} }))
   const launch = () => {
+    let active = false
     activate({
       id: 'atelier-github-pr',
       onDispose: (fn) => (dispose = fn),
@@ -221,6 +222,7 @@ function install(t, { github = createGitHub(), db = new DatabaseSync(':memory:')
             return h.projects
           },
           watched({ projectId }) {
+            if (!active) throw deny('intake_inactive')
             allowed(projectId)
             return []
           },
@@ -270,6 +272,7 @@ function install(t, { github = createGitHub(), db = new DatabaseSync(':memory:')
         },
       },
     })
+    active = true
   }
   /** Whether Atelier still takes a draft for this event: nothing newer was recorded for the same place and recipient. */
   h.answerable = (key) => {

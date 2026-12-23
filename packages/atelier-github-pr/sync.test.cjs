@@ -111,7 +111,9 @@ test('upgrading an existing rule finds an unchanged pending invitation behind it
   const { pulls } = JSON.parse(h.db.prepare('SELECT marks FROM repositories').get().marks)
   assert.ok(pulls.etag && pulls.at > Date.parse(request.created_at))
   h.restart()
-  await h.read()
+  // The host accepts background reads only once activate() returns. No timer tick is needed.
+  await h.settle()
+  assert.equal((await h.list())[0].error, null)
   assert.deepEqual(h.keys(), ['github:1001:review_request:' + request.id])
   h.restart()
   await h.sync(id)
