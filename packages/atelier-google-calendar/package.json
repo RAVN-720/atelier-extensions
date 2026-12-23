@@ -3,7 +3,7 @@
   "displayName": "Google Calendar",
   "displayNames": {"zh-TW": "Google 日曆", "en": "Google Calendar"},
   "tags": ["google", "calendar", "events", "sync"],
-  "version": "1.3.1",
+  "version": "1.4.0",
   "description": "管理日曆、活動、分享權限與時間盒。",
   "private": true,
   "main": "./index.cjs",

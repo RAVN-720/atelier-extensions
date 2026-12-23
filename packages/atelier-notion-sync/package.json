@@ -1,6 +1,6 @@
 {
   "name": "atelier-notion-sync",
-  "version": "1.5.1",
+  "version": "1.6.0",
   "displayName": "Notion",
   "displayNames": {"zh-TW": "Notion", "en": "Notion"},
   "tags": ["notion", "comments", "sync"],
@@ -9,7 +9,7 @@
   "private": true,
   "main": "./index.cjs",
   "engines": {
-    "atelier": "^1.32.0",
+    "atelier": "^1.35.0",
     "node": ">=22.13.0"
   },
   "icon": "icon.svg",
