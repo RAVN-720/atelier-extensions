@@ -332,7 +332,7 @@ function createProvider(storage, time, workspace = null) {
   }
 
   /** Finishes an authorization with the pasted redirect URL or code; stores the refresh token encrypted. */
-  async function connectGoogleCalendar(input) {
+  async function connectGoogleCalendar(input, verifyOwner) {
     requireActive()
     const client = readClient()
     const authorization = parseAuthorization(input?.code)
@@ -367,6 +367,13 @@ function createProvider(storage, time, workspace = null) {
       throw new GoogleCalendarError(`授權沒有包含全部的 Google 日曆權限；${START_AUTH}，並在同意畫面勾選所有權限。`)
     }
     stillPending()
+    if (verifyOwner) {
+      const primary = (await listCalendars(null, access.value)).find(row => row.primary)
+      stillPending()
+      if (!primary) throw new GoogleCalendarError('無法確認這是原本的 Google 帳號，請從帳號列表新增連線。')
+      await verifyOwner(primary.id)
+      stillPending()
+    }
     const calendarId = await ensureCalendar(access.value)
     stillPending()
     // Remember a newly created calendar even if storing the token fails, so a retry reuses it instead of creating another.
@@ -598,14 +605,15 @@ function createProvider(storage, time, workspace = null) {
   }
 
   /** Every calendar on the user's list (all pages), primary first, without deleted, hidden or Atelier's own. */
-  async function listCalendars(s) {
-    const own = new Set([s.token.calendarId, readState().calendarId].filter(nonEmpty))
+  async function listCalendars(s, freshToken) {
+    const own = new Set([s?.token.calendarId, readState().calendarId].filter(nonEmpty))
     const calendars = []
     let pageToken = null
     for (let page = 0; page < MAX_LIST_PAGES; page += 1) {
       const query = new URLSearchParams({ maxResults: '250' })
       if (pageToken) query.set('pageToken', pageToken)
-      const result = await authorized(s, 'GET', `${CALENDAR_API}/${CALENDAR_LIST}?${query}`)
+      const url = `${CALENDAR_API}/${CALENDAR_LIST}?${query}`
+      const result = freshToken ? await calendarFetch('GET', url, freshToken) : await authorized(s, 'GET', url)
       if (!isSuccess(result)) {
         const reason = googleReason(result.body) ?? ''
         if (result.status === 403 && /insufficient|scope/i.test(reason)) throw new GoogleCalendarError(GOOGLE_NEEDS_LIST_SCOPE_MESSAGE, 403, true)
@@ -778,7 +786,7 @@ function createProvider(storage, time, workspace = null) {
       throw new GoogleCalendarError(BROKER_ERRORS.oauth_not_connected[0])
     }
     const account = connection.account.toLowerCase()
-    if (previous && previous.account !== account) {
+    if (input.expectedAccount !== account || (previous && previous.account !== account)) {
       if (!keep) releaseAccount(credential)
       throw new GoogleCalendarError('連線已變更，請重新整理。')
     }
@@ -836,7 +844,8 @@ function createProvider(storage, time, workspace = null) {
   }
   return {
     provider, dispose,
-    account: { status: accountStatus, link: linkAccount, read: readAccount, count: () => readTargets().length },
+    account: { status: accountStatus, link: linkAccount, read: readAccount, count: () => readTargets().length,
+      used: () => !!readState().calendarId || storage.exists(files.token) || storage.exists(files.account) },
     busy: date => track(() => busyEvents(date, true)),
     loadSources, saveSelection, calendarIdsInput,
     generation: () => generation

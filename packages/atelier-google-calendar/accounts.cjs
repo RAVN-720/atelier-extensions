@@ -5,6 +5,7 @@ const tag = value => createHash('sha256').update(value).digest('hex').slice(0, 3
 const INDEX = 'accounts.json'
 const DEFAULT = 'default'
 const CHANGED = '連線已變更，請重新整理。'
+const UNKNOWN_OWNER = '無法確認這是原本的 Google 帳號，請從帳號列表新增連線。'
 const DESTINATION = '請到設定選擇時間盒的寫入帳號。'
 
 // Keep existing artifacts and untagged Timebox event IDs bound to the original account.
@@ -47,13 +48,23 @@ function createDirectory(storage, time, ws, createProvider, Failure) {
     }))
   })
 
+  // A pasted grant has no account.json. Calendar visibility does not prove
+  // identity (another user can have write access to a shared calendar).
+  async function clientOwner() {
+    if (index.clientOwner) return index.clientOwner
+    if (original.account.status().kind !== 'client') return null
+    const { fresh } = await original.loadSources()
+    const primary = fresh?.find(row => row.primary)?.id
+    return primary ? tag(primary.toLowerCase()) : null
+  }
+
   let linking = null
   async function link({ id, credential, add }) {
     const broker = typeof credential === 'string' && ws.oauth.connection(credential)
     const email = broker?.account?.toLowerCase()
-    const reject = () => {
+    const reject = (message = CHANGED) => {
       if (broker && linking !== credential && !linked().some(row => row.credential === credential)) ws.credentials.release(credential)
-      invalid(CHANGED)
+      invalid(message)
     }
     if (!email || broker.provider !== 'google' || linking) reject()
     const key = tag(email)
@@ -61,18 +72,29 @@ function createDirectory(storage, time, ws, createProvider, Failure) {
     const legacy = original.account.status().kind === 'client'
     // The old link command explicitly migrated a pasted grant. Adding from the list
     // keeps the client connection unless the person selected it for migration.
-    const useOriginal = index.owner === key || (!index.owner && (!legacy || !add))
+    // A disconnected slot with only state.json can still own untagged
+    // Timebox event IDs. An unrelated new account always gets a new prefix.
+    const used = original.account.used() || storage.exists('state.json') || index.clientOwner
+    const useOriginal = index.owner === key || (!index.owner && (legacy ? !add : !used || index.clientOwner === key))
     const slot = existing?.[0] ?? (useOriginal ? DEFAULT : key)
     if (id !== undefined && (id !== slot || !entries.get(id)?.provider.status().connected)) reject()
     if (linked().some(row => row.credential === credential && row.account !== email)) reject()
     linking = credential
     try {
+      if (slot === DEFAULT && legacy) {
+        const before = original.generation()
+        const identity = await clientOwner()
+        if (identity !== key || before !== original.generation()) {
+          linking = null
+          reject(UNKNOWN_OWNER)
+        }
+      }
       const entry = slot === DEFAULT ? original : mount(slot)
       if (slot !== DEFAULT && !index.ids.includes(slot)) {
         // Persist the storage prefix before writing a grant so a crash cannot orphan it.
         save({ ids: [...index.ids, slot] })
       }
-      const result = await entry.account.link({ credential })
+      const result = await entry.account.link({ credential, expectedAccount: email })
       if (slot === DEFAULT && index.owner !== key) save({ owner: key })
       return { ...result, id: slot }
     } finally {
@@ -87,7 +109,10 @@ function createDirectory(storage, time, ws, createProvider, Failure) {
     const entry = id === undefined ? entries.get(key) : get(key)
     // Reserve the legacy slot before erasing its identity. Never adopt its previous
     // calendar or untagged event ids for a newly added, unrelated account.
-    if (key === DEFAULT && index.owner && !storage.exists(INDEX)) save({})
+    if (key === DEFAULT) {
+      const account = entry.account.read()?.account
+      if (account && (!storage.exists(INDEX) || index.owner !== tag(account))) save({ owner: tag(account) })
+    }
     entry.provider.disconnect()
     return entry.account.status()
   }
@@ -117,21 +142,28 @@ function createDirectory(storage, time, ws, createProvider, Failure) {
 
   // The Timebox host has one flat calendar picker. Only the settings view sees
   // provider-local ids. Opaque ids keep even long Google IDs within the host limit.
-  const selectionId = (slot, id) => tag(slot + '\n' + id)
-  function flatten(groups) {
+  // Timebox submits the entire selection. Bind its ids to the visible roster
+  // so clearing a box from an older picker cannot deselect an unseen account.
+  const selectionId = (roster, slot, id) => tag(roster + '\n' + slot + '\n' + id)
+  let listedRoster
+  function flatten(groups, roster) {
     const usable = groups.some(group => group.sources.state === 'connected')
     return {
       state: usable ? 'connected' : 'needs_reauth',
       error: groups.map(g => g.sources.error).find(Boolean) ?? null,
       calendars: groups.flatMap(({ slot, label, sources }) => sources.calendars.map(calendar => ({
-        ...calendar, id: selectionId(slot, calendar.id), name: label + ' · ' + calendar.name
+        ...calendar, id: selectionId(roster, slot, calendar.id), name: label + ' · ' + calendar.name
       })))
     }
   }
   async function calendars(input) {
     const rows = active()
-    if (!rows.length || (rows.length === 1 && rows[0][0] === DEFAULT))
-      return input === undefined ? original.provider.listSources() : original.provider.selectCalendars(input)
+    if (!rows.length || (rows.length === 1 && rows[0][0] === DEFAULT)) {
+      if (input !== undefined && listedRoster && listedRoster !== DEFAULT) invalid(CHANGED)
+      const result = await (input === undefined ? original.provider.listSources() : original.provider.selectCalendars(input))
+      listedRoster = DEFAULT
+      return result
+    }
     const ids = input === undefined ? null : original.calendarIdsInput(input?.calendarIds)
     const groups = await Promise.all(rows.map(async ([slot, entry]) => {
       const before = entry.generation()
@@ -139,20 +171,23 @@ function createDirectory(storage, time, ws, createProvider, Failure) {
       if (before !== entry.generation()) invalid(CHANGED)
       return { slot, entry, before, label: entry.account.read()?.account ?? 'OAuth', sources, fresh }
     }))
+    const roster = tag(JSON.stringify(groups.map(g => [g.slot, !!g.fresh])))
     if (ids) {
+      if (!ids.length && listedRoster !== roster) invalid(CHANGED)
       const known = new Set()
       for (const group of groups) {
         if (!group.fresh) invalid(group.sources.error ?? CHANGED)
         if (group.before !== group.entry.generation()) invalid(CHANGED)
-        for (const c of group.fresh) known.add(selectionId(group.slot, c.id))
+        for (const c of group.fresh) known.add(selectionId(roster, group.slot, c.id))
       }
       if (ids.some(id => !known.has(id))) invalid(CHANGED)
       for (const group of groups) {
-        const selected = group.fresh.filter(c => ids.includes(selectionId(group.slot, c.id))).map(c => c.id)
+        const selected = group.fresh.filter(c => ids.includes(selectionId(roster, group.slot, c.id))).map(c => c.id)
         group.sources = group.entry.saveSelection(group.fresh, selected)
       }
     }
-    return flatten(groups)
+    listedRoster = roster
+    return flatten(groups, roster)
   }
 
   async function route(eventId, method, ...args) {
@@ -173,7 +208,20 @@ function createDirectory(storage, time, ws, createProvider, Failure) {
     },
     async connect(input) {
       if (index.owner) invalid('請從設定連接 Google 帳號。')
-      return original.provider.connect(input)
+      if (linking) invalid(CHANGED)
+      linking = true
+      try {
+        const before = original.generation()
+        return await original.provider.connect(input, async primary => {
+          const key = tag(primary.toLowerCase())
+          if ((original.account.used() || index.clientOwner) && await clientOwner() !== key) invalid(UNKNOWN_OWNER)
+          if (before !== original.generation() || index.ids.includes(key)) invalid(CHANGED)
+          // Persist before creating the calendar, including a retry after a vault failure.
+          save({ clientOwner: key })
+        })
+      } finally {
+        linking = null
+      }
     },
     status() {
       const rows = active()

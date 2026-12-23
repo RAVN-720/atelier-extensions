@@ -133,6 +133,7 @@ const token = (extra = {}) => ({ access_token: 'fixture-access', refresh_token: 
 
 test('PKCE binds the pasted redirect and stores a verified grant through host artifacts', async t => {
   const f = fixture(t, request => {
+    if (request.path.endsWith('/calendarList')) return json({ items: [{ primary: true, id: 'mei@example.com' }] })
     if (request.path === '/token') {
       const body = new URLSearchParams(request.body)
       assert.equal(body.get('code'), 'fixture-code')
@@ -172,7 +173,7 @@ test('PKCE binds the pasted redirect and stores a verified grant through host ar
   assert.equal(f.files.has('pending.json'), false)
   assert.match(f.files.get('token.enc.json'), /^fixture-encrypted:/)
   assert.deepEqual(f.secrets, ['encrypt', 'decrypt'])
-  assert.deepEqual(f.requests.map(request => request.path), ['/token', '/calendar/v3/calendars'])
+  assert.deepEqual(f.requests.map(request => request.path), ['/token', '/calendar/v3/users/me/calendarList', '/calendar/v3/calendars'])
   assert.ok([...f.files.values()].every(data => !data.includes('fixture-refresh')))
 
   assert.equal(f.provider.disconnect().connected, false)
@@ -379,6 +380,7 @@ test('keeps no grant when encrypted storage fails, then reuses the managed calen
   const selection = { selectedCalendarIds: ['work'], primaryCalendarId: 'primary-id' }
   const files = new Map([['state.json', JSON.stringify(selection)]])
   const f = fixture(t, request => {
+    if (request.path.endsWith('/calendarList')) return json({ items: [{ primary: true, id: 'mei@example.com' }] })
     if (request.path === '/token') return json(token())
     if (request.method === 'POST' && request.path === '/calendar/v3/calendars') return json({ id: 'managed@group.test' })
     if (request.method === 'GET' && request.path === '/calendar/v3/calendars/managed%40group.test') return json({ id: 'managed@group.test' })
@@ -398,7 +400,7 @@ test('keeps no grant when encrypted storage fails, then reuses the managed calen
   f.vault.encrypt = original
   f.provider.startAuth()
   assert.equal((await f.provider.connect({ code: 'second-authorization-code' })).calendarId, 'managed@group.test')
-  assert.deepEqual(f.requests.filter(request => request.path !== '/token').map(request => [request.method, request.path]), [
+  assert.deepEqual(f.requests.filter(request => request.path !== '/token' && !request.path.endsWith('/calendarList')).map(request => [request.method, request.path]), [
     ['POST', '/calendar/v3/calendars'], ['GET', '/calendar/v3/calendars/managed%40group.test']
   ])
   assert.deepEqual(f.secrets, ['encrypt', 'decrypt'])
@@ -602,6 +604,7 @@ test('connect-account: refused grants go back to Atelier, reconnect is pinned an
 
 test('migration: a grant from the paste flow keeps working, and connecting an account supersedes it', async t => {
   const f = fixture(t, request => {
+    if (request.path.endsWith('/calendarList')) return json({ items: [{ primary: true, id: 'mei@example.com' }] })
     if (request.path === '/token') return refresh()
     if (request.path === '/calendar/v3/calendars/primary/events') return json({ items: [] })
     // Google lets an app reach only the calendars it created, so the old calendar may be out of reach.
@@ -879,4 +882,80 @@ test('adding a broker account keeps a migrated client and survives a refused sec
   await f.commands.disconnect({ id: kai.id })
   assert.equal(f.provider.status().calendarId, 'managed@group.test')
   assert.deepEqual(f.released, ['grant-kai'])
+})
+
+test('disconnected legacy client state and untagged events cannot move to an unrelated new account', async t => {
+  const old = fixture(t, unexpected, { connected: true, state: { selectedCalendarIds: ['old-source'] } })
+  await old.commands.disconnect({ id: 'default' })
+  old.dispose()
+  const f = fixture(t, request => {
+    if (request.path === '/calendar/v3/calendars') return json({ id: 'managed-new' })
+    if (request.path.endsWith('/events')) return json({ id: 'new-event' })
+    return unexpected(request)
+  }, { files: old.files })
+  f.broker.grants.set('grant-kai', { account: 'kai@example.org', status: 'ok',
+    scopes: [...scopes, require('./operations.cjs').scope], token: 'broker-kai' })
+  const added = await f.commands.link({ credential: 'grant-kai', add: true })
+  assert.notEqual(added.id, 'default')
+  const source = f.provider.source()
+  await assert.rejects(source.createBlock(block), /寫入帳號/)
+  await f.commands.destination({ id: added.id })
+  await assert.rejects(source.updateBlock('old-event', block), /連線已變更/)
+  await assert.rejects(source.removeBlock('old-event'), /連線已變更/)
+  assert.deepEqual(f.requests.map(r => r.path), ['/calendar/v3/calendars'])
+  assert.deepEqual(JSON.parse(f.files.get('state.json')).selectedCalendarIds, ['old-source'])
+  assert.equal(JSON.parse(f.files.get(added.id + '.state.json')).selectedCalendarIds, undefined)
+  assert.match(await source.createBlock(block), /^g:[a-f0-9]{32}:new-event$/)
+})
+
+test('migration refuses another broker account even when it can access the original shared calendar', async t => {
+  const f = fixture(t, request => {
+    if (request.path === '/token') return refresh()
+    if (request.path.endsWith('/calendarList')) return json({ items: [{ id: 'mei@example.com', primary: true }] })
+    return unexpected(request)
+  }, { connected: true })
+  f.broker.grants.set('grant-kai', { account: 'kai@example.org', status: 'ok',
+    scopes: [...scopes, require('./operations.cjs').scope], token: 'broker-kai' })
+  await assert.rejects(f.commands.link({ id: 'default', credential: 'grant-kai' }), /原本的 Google 帳號/)
+  assert.equal(f.files.has('token.enc.json'), true)
+  assert.equal(f.files.has('account.json'), false)
+  assert.deepEqual(f.released, ['grant-kai'])
+  assert.equal(f.broker.calls.length, 0)
+  assert.equal(f.provider.status().calendarId, 'managed@group.test')
+})
+
+test('pasted credentials cannot replace a different client account on reauthorization', async t => {
+  const f = fixture(t, request => {
+    if (request.path === '/token') return new URLSearchParams(request.body).get('grant_type') === 'refresh_token'
+      ? refresh('old-client') : json(token())
+    if (request.path.endsWith('/calendarList'))
+      return json({ items: [{ id: bearer(request) === 'old-client' ? 'mei@example.com' : 'kai@example.org', primary: true }] })
+    return unexpected(request)
+  }, { connected: true })
+  const before = f.files.get('token.enc.json')
+  f.provider.startAuth()
+  await assert.rejects(f.provider.connect({ code: 'another-person' }), /原本的 Google 帳號/)
+  assert.equal(f.files.get('token.enc.json'), before)
+  assert.equal(f.provider.status().calendarId, 'managed@group.test')
+  assert.ok(f.requests.every(request => request.path === '/token' || request.path.endsWith('/calendarList')))
+})
+
+test('an old Timebox picker cannot clear the calendars of a newly added account', async t => {
+  const f = fixture(t, request => {
+    if (request.path.endsWith('/calendarList')) return json({ items: [{ id: 'personal', primary: true }] })
+    if (request.path === '/calendar/v3/calendars') return json({ id: 'managed' })
+    return unexpected(request)
+  }, { configured: false })
+  await f.connectAccount('mei@example.com')
+  await f.connectAccount('kai@example.org')
+  const earlier = await f.provider.listSources()
+  const third = await f.connectAccount('lin@example.org')
+  const selected = async () => (await f.commands.sources({ id: third.id })).calendars[0].selected
+  assert.equal(await selected(), true)
+  await assert.rejects(f.provider.selectCalendars({ calendarIds: [] }), /連線已變更/)
+  const latest = await f.provider.listSources()
+  await assert.rejects(f.provider.selectCalendars({ calendarIds: [earlier.calendars[0].id] }), /連線已變更/)
+  assert.equal(await selected(), true)
+  await f.provider.selectCalendars({ calendarIds: [latest.calendars[0].id] })
+  assert.equal(await selected(), false)
 })

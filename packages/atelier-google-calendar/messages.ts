@@ -2,6 +2,7 @@ import { messages } from '../../view-ui/i18n'
 export { getLocale, useLocale } from '../../view-ui/i18n'
 
 export const { t, msg } = messages({
+  "無法確認這是原本的 Google 帳號，請從帳號列表新增連線。": "The original Google account could not be verified. Add a separate connection from the account list.",
   "選擇一個帳號來寫入新時間盒。": "Choose an account for new Timebox blocks.",
   "Google 日曆授權已失效，請到 設定 → Google 日曆 重新連接。": "Your Google Calendar connection expired. Reconnect in Settings → Google Calendar.",
   "Google 帳號缺少日曆權限，請到 設定 → Google 日曆 重新連接同一個帳號。": "Calendar permissions are missing. Reconnect this account in Settings → Google Calendar.",

@@ -42,7 +42,7 @@ An administrator sets up Google once in 設定 → 憑證 → 連線應用程式
 
 ## 進階: your own OAuth client
 
-A grant made with the paste flow keeps working unchanged. Adding another account from the list keeps the legacy grant. Choosing 連接 Google 帳號 inside the legacy connection replaces it: the stored grant is forgotten (revoke it at myaccount.google.com/permissions) and the calendar choice is kept. If the original calendar is unavailable, the account connection may create a new 「Atelier 時間盒」; the old one stays in Google Calendar and can be deleted there.
+A grant made with the paste flow keeps working unchanged. Adding another account from the list keeps the legacy grant. Choosing 連接 Google 帳號 inside the legacy connection verifies its primary calendar against the Google account before replacing it. If ownership cannot be verified, add a separate connection from the list. Disconnected, unidentified legacy calendars stay reserved for their original account. After a verified migration, the stored grant is forgotten (revoke it at myaccount.google.com/permissions) and the calendar choice is kept. If the original calendar is unavailable, the account connection may create a new 「Atelier 時間盒」; the old one stays in Google Calendar and can be deleted there.
 
 1. In Google Cloud Console create a project, enable **Google Calendar API**, set up the consent screen and create a **Desktop app** client. Download its JSON.
 2. Copy it to the daemon host with owner-only permissions:
