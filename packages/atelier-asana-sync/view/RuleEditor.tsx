@@ -5,7 +5,7 @@ import { Switch } from '../../../view-ui/Switch'
 import { List, ListItem } from '../../../view-ui/Layout'
 import { Dialog } from '../../../view-ui/Overlay'
 import { InlineName, PropertyBar, PropertySelect } from '../../../view-ui/Properties'
-import { ArrowLeftRight, AtSign, Building2, CircleUser, Folder, FolderInput, ListChecks, ListFilter, ScanSearch, Users, Workflow } from 'lucide-react'
+import { ArrowLeftRight, AtSign, Building2, Folder, FolderInput, ListChecks, ListFilter, ScanSearch, Users, Workflow } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { Account, Choice, Options, Preview, Rule } from './contracts'
 import { Picker } from './Picker'
@@ -46,8 +46,8 @@ export function Toggle({ label, on, onText, offText, disabled, onChange }: { lab
   </span>
 }
 
-export function RuleEditor({ sync, accounts, saved, draft, isNew, dirty, title, notice, onChange }: {
-  sync: AsanaSync; accounts: Account[]; saved: Rule[]; draft: Rule; isNew: boolean; dirty: boolean; title: string; notice?: ReactNode
+export function RuleEditor({ sync, account, saved, draft, isNew, dirty, title, notice, onChange }: {
+  sync: AsanaSync; account: Account; saved: Rule[]; draft: Rule; isNew: boolean; dirty: boolean; title: string; notice?: ReactNode
   onChange: (rule: Rule) => void
 }) {
   useUiLocale()
@@ -59,7 +59,6 @@ export function RuleEditor({ sync, accounts, saved, draft, isNew, dirty, title, 
   const busy = Boolean(sync.writing) || sync.uncertain
   const lock = sync.lockedLook || sync.uncertain
 
-  const account = accounts.find(row => row.id === draft.accountId)
   const asanaKey = `${draft.accountId}|${draft.workspaceGid}|${draft.projectGid ?? ''}`
   const asana = useOptions(sync, asanaKey, { accountId: draft.accountId, workspaceGid: draft.workspaceGid, projectGid: draft.projectGid }, sync.active && Boolean(draft.accountId))
   const atelier = useOptions(sync, draft.atelierProjectId, { atelierProjectId: draft.atelierProjectId }, sync.active)
@@ -159,13 +158,6 @@ export function RuleEditor({ sync, accounts, saved, draft, isNew, dirty, title, 
     <section className="form-section" aria-labelledby="as-match">
       <h3 className="form-title" id="as-match"><ListFilter aria-hidden="true"/>{uiText("匯入條件")}</h3>
       <PropertyBar name={uiText("Asana 匯入條件")}>
-        {accounts.length > 1 && <PropertySelect name={uiText("Asana 帳號")} Icon={CircleUser} value={draft.accountId}
-          options={accounts.map(row => ({ value: row.id, label: row.name ?? row.email ?? uiText('Asana 帳號') }))}
-          onChange={accountId => {
-            const next = accounts.find(row => row.id === accountId)
-            edit({ accountId, workspaceGid: next?.workspaces?.[0]?.gid ?? '', projectGid: null, assigneeGids: [], sectionGids: [],
-              labels: { ...draft.labels, project: null, assignees: {}, sections: {} } })
-          }}/>}
         {workspaces.length > 1 && <PropertySelect name={uiText("Asana 工作區")} Icon={Building2} value={draft.workspaceGid}
           options={workspaces.map(row => ({ value: row.gid, label: row.name ?? uiText('工作區') }))}
           onChange={workspaceGid => edit({ workspaceGid, projectGid: null, assigneeGids: [], sectionGids: [], labels: { ...draft.labels, project: null, assignees: {}, sections: {} } })}/>}

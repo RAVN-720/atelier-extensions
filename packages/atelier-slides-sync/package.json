@@ -1,6 +1,6 @@
 {
   "name": "atelier-slides-sync",
-  "version": "1.5.1",
+  "version": "1.6.0",
   "displayName": "Google Slides",
   "displayNames": {"zh-TW": "Google 簡報", "en": "Google Slides"},
   "tags": ["google", "slides", "presentations", "comments"],
@@ -66,6 +66,7 @@
     "operations.cjs",
     "google-service.cjs",
     "requests.cjs",
+    "comment-rules.cjs",
     "drive.cjs",
     "sync.cjs",
     "dist/view.js",
@@ -75,7 +76,7 @@
   ],
   "scripts": {
     "test": "node --test *.test.cjs",
-    "build": "esbuild view.jsx --bundle --platform=browser --format=iife --target=safari15 --jsx=automatic --minify --legal-comments=eof --outfile=dist/view.js && node ../../service/build.cjs && node -e \"require('node:fs').copyFileSync('../../google-service/google.cjs','google-service.cjs')\""
+    "build": "esbuild view.jsx --bundle --platform=browser --format=iife --target=safari15 --jsx=automatic --minify --legal-comments=eof --outfile=dist/view.js && node ../../service/build.cjs && node -e \"require('node:fs').copyFileSync('../../google-service/google.cjs','google-service.cjs')\" && node -e \"require('node:fs').copyFileSync('../../service/comment-rules.cjs','comment-rules.cjs')\""
   },
   "devDependencies": {
     "esbuild": "^0.25.12",

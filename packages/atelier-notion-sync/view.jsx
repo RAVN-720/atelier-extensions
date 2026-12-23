@@ -1,9 +1,9 @@
+import { CommentRules, ruleCount } from '../../view-ui/CommentRules'
 import { Review } from '../../service/Review'
-import { msg, t as uiText, useLocale as useUiLocale } from './messages'
+import { t as uiText, useLocale as useUiLocale } from './messages'
 import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { Button } from '../../view-ui/Controls'
-import { ConnectionDetail, ConnectionList, RemoveConnection, syncTime, useConnectionNav } from '../../view-ui/Connections'
+import { ConnectionDetail, ConnectionList, RemoveConnection, useConnectionNav } from '../../view-ui/Connections'
 import { CredentialButton, credentialLabel } from '../../view-ui/CredentialButton'
 import { LoadingSkeleton } from '../../view-ui/LoadingSkeleton'
 import { SettingsSection } from '../../view-ui/Settings'
@@ -12,18 +12,16 @@ const call = (op, input = {}) => globalThis.atelierView.call('atelier-notion-syn
 const pickTitle = '選擇 Notion 權杖'
 
 const titleOf = (data) => [data.name, data.workspace].filter(Boolean).join(' · ') || 'Notion'
-const projectName = (projects, id) => projects.find((p) => p.id === id)?.name || ''
-
-function rowOf(data, projects) {
+function rowOf(data) {
   const { status } = data
   return {
     id: data.id,
     name: titleOf(data),
     state: data.enabled ? uiText('同步中') : uiText('已暫停'),
-    project: projectName(projects, data.projectId),
+    project: data.rules?.length ? ruleCount(data) : '',
     synced: status?.at,
     error:
-      status?.error ||
+      (status?.error && uiText(status.error)) ||
       (!data.credential ? uiText('保管庫項目已刪除') : '') ||
       (status?.failures > 0 ? status.failures + uiText(' 頁讀取失敗，會自動重試。') : ''),
   }
@@ -31,7 +29,7 @@ function rowOf(data, projects) {
 
 function Connection({ data, projects, disabled, run, onError, back, notice }) {
   useUiLocale()
-  const { id, enabled, status } = data
+  const { id, enabled, credential } = data
   return (
     <ConnectionDetail
       title="Notion"
@@ -41,9 +39,7 @@ function Connection({ data, projects, disabled, run, onError, back, notice }) {
       alerts={
         <>
           {notice}
-          {status?.error && <p role="alert">{status.error}</p>}
           {!data.credential && <p role="alert">{uiText("保管庫項目已刪除")}</p>}
-          {status?.failures > 0 && <p role="alert">{status.failures} {uiText("頁讀取失敗，會自動重試。")}</p>}
         </>
       }
       remove={
@@ -54,27 +50,6 @@ function Connection({ data, projects, disabled, run, onError, back, notice }) {
         />
       }
     >
-      <Fields
-        key={[data.projectId, data.workflowId, enabled].join(':')}
-        data={data}
-        projects={projects}
-        disabled={disabled}
-        run={run}
-        onError={onError}
-      />
-    </ConnectionDetail>
-  )
-}
-
-function Fields({ data, projects, disabled, run, onError }) {
-  useUiLocale()
-  const { id, enabled, credential, status, busy } = data
-  const [projectId, setProject] = useState(data.projectId || '')
-  const [workflowId, setWorkflow] = useState(data.workflowId || '')
-  const workflows = projects.find((p) => p.id === projectId)?.workflows || []
-  const changed = projectId !== (data.projectId || '') || workflowId !== (data.workflowId || '')
-  return (
-    <>
       <SettingsSection title={uiText('帳號設定')}>
         <div data-part="credential">
           <span>
@@ -91,58 +66,8 @@ function Fields({ data, projects, disabled, run, onError }) {
           </CredentialButton>
         </div>
       </SettingsSection>
-      <SettingsSection title={uiText('同步設定')}>
-        {status?.at && <small>{msg`上次同步 ${syncTime(status.at)} · ${status.pages} 頁 · 收到 ${status.delivered} 則留言`}</small>}
-        <label>
-          {uiText("專案")}
-          <select value={projectId} onChange={(e) => (setProject(e.target.value), setWorkflow(''))}>
-            <option value="" disabled>
-              {uiText("選擇專案")}
-            </option>
-            {projects.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          {uiText("新任務的工作流程")}
-          <select value={workflowId} onChange={(e) => setWorkflow(e.target.value)}>
-            <option value="">{uiText("預設")}</option>
-            {workflows.map((w) => (
-              <option key={w.id} value={w.id}>
-                {w.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <footer>
-          {(!enabled || changed) && (
-            <Button
-              variant="primary"
-              disabled={disabled || !projectId}
-              onClick={() => run('configure', { id, projectId, workflowId, enabled: true })}
-            >
-              {enabled ? uiText('儲存') : uiText('啟用同步')}
-            </Button>
-          )}
-          {enabled && (
-            <>
-              <Button disabled={disabled || busy} onClick={() => run('sync', { id })}>
-                {busy ? uiText('同步中…') : uiText('立即同步')}
-              </Button>
-              <Button
-                disabled={disabled}
-                onClick={() => run('configure', { id, projectId: data.projectId, workflowId: data.workflowId, enabled: false })}
-              >
-                {uiText("暫停同步")}
-              </Button>
-            </>
-          )}
-        </footer>
-      </SettingsSection>
-    </>
+      <CommentRules notion data={data} projects={projects} disabled={disabled} run={run} uiText={uiText} />
+    </ConnectionDetail>
   )
 }
 
@@ -181,10 +106,11 @@ function App() {
     const timer = setTimeout(() => setPending(true), 1000)
     setError('')
     try {
-      await call(op, input)
+      const result = await call(op, input)
       await load()
+      return result
     } catch (e) {
-      setError(e.message || uiText('請檢查連線。'))
+      setError(uiText(e.message || '請檢查連線。'))
     } finally {
       clearTimeout(timer)
       writing.current = false
@@ -210,7 +136,7 @@ function App() {
   return (
     <ConnectionList
       title="Notion"
-      rows={data.connections.map((c) => rowOf(c, data.projects))}
+      rows={data.connections.map(rowOf)}
       onOpen={nav.open}
       focus={nav.returnTo}
       add={

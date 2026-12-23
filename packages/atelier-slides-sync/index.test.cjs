@@ -55,6 +55,7 @@ test('mentions, assignment, self participation, reopens and action-only replies'
     message('four', 7, { deleted: true, assigneeEmailAddress: config.email }),
   ]
   const rows = events({ ...file, comments }, config, [])
+  assert.ok(rows.every(r => r.recipient === config.account))
   assert.deepEqual(
     rows.map((row) => row.at),
     [1, 2, 4, 5, 6],
@@ -428,6 +429,7 @@ test('the view waits for the host, opens a connection from the list, keeps edits
     for (const receive of subscribers) receive(state)
   }
   const connection = { id: 'one', email: config.email, projectId: 'sample', enabled: true, owned: false, personal: false, saved: true, credential: null, status: null, busy: false }
+  connection.rules = [{ id: 'r1', projectId: 'sample', enabled: true, owned: false, personal: false }]
   const state = { projects: [{ id: 'sample', name: 'Sample' }, { id: 'other', name: 'Other' }], connections: [connection] }
   const calls = [], plain = (value) => JSON.parse(JSON.stringify(value))
   w.setInterval = (fn) => ((refresh ??= fn), 1)
@@ -444,6 +446,8 @@ test('the view waits for the host, opens a connection from the list, keeps edits
       if (op === 'list') return held ? new Promise((r) => (held = r)) : plain(state)
     },
   }
+  w.CSS = { supports: () => false, escape: value => value }
+  w.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} }
   w.eval(fs.readFileSync(__dirname + '/dist/view.js', 'utf8'))
   const settle = () => new Promise((r) => setTimeout(r, 20))
   const find = (selector) => w.document.querySelector(selector)
@@ -456,9 +460,11 @@ test('the view waits for the host, opens a connection from the list, keeps edits
   assert.equal(w.document.documentElement.hasAttribute('data-settings-titled'), false)
   activateView({ active: true, params: { settingsTitleVisible: '1' } })
   assert.equal(w.document.documentElement.hasAttribute('data-settings-titled'), true)
-  assert.equal(find('[data-part=connection-row]').textContent, config.email + 'Sample同步中')
+  assert.equal(find('[data-part=connection-row]').textContent, config.email + '1 條同步規則同步中')
   assert.equal(find('select'), null)
   find('[data-part=connection-row]').click()
+  for (let i = 0; i < 100 && !find('[data-part=comment-rules] button'); i++) await settle()
+  find('[data-part=comment-rules] button').click()
   for (let i = 0; i < 100 && !find('select'); i++) await settle()
   assert.match(w.document.body.textContent, /先前輸入的授權/)
   const box = find('[name=owned]')
@@ -469,7 +475,7 @@ test('the view waits for the host, opens a connection from the list, keeps edits
   assert.equal(find('[role=status]'), null)
   const answer = held
   held = null
-  answer(plain({ ...state, connections: [{ ...connection, busy: true }] }))
+  answer(plain({ ...state, connections: [{ ...connection, rules: [{ ...connection.rules[0], busy: true }], busy: true }] }))
   await settle()
   assert.equal(find('[name=owned]'), box)
   assert.ok(box.checked)
@@ -482,7 +488,7 @@ test('the view waits for the host, opens a connection from the list, keeps edits
   assert.equal(calls.filter(([op]) => op === 'list').length, 2)
   button('Save').click()
   await settle()
-  assert.deepEqual(calls.filter(([op]) => op === 'configure'), [['configure', { id: 'one', projectId: 'sample', owned: true, personal: false, enabled: true }]])
+  assert.deepEqual(calls.filter(([op]) => op === 'configure'), [['configure', { id: 'one', rule: 'r1', label: '', fileId: null, projectId: 'sample', owned: true, personal: false, enabled: true }]])
   button('Switch to a vault item').click()
   await settle()
   assert.deepEqual(calls.filter(([op]) => op === 'pick-credential').length, 1)
@@ -521,7 +527,7 @@ test('the list connects a Google account with one press and keeps the vault JSON
       const op = name.split('.')[1]
       calls.push([op, plain(args)])
       if (op === 'connect') {
-        state.connections = [{ id: 'c1', canCreate: true, kind: 'account', email: 'alex@example.invalid', projectId: null, enabled: false, owned: false, personal: false,
+        state.connections = [{ id: 'c1', rules: [], canCreate: true, kind: 'account', email: 'alex@example.invalid', projectId: null, enabled: false, owned: false, personal: false,
           saved: false, credential: { id: 'grant-alex', name: 'Google · alex', projectName: null }, reauth: false, status: null, busy: false }]
         return { id: 'c1' }
       }
@@ -529,6 +535,8 @@ test('the list connects a Google account with one press and keeps the vault JSON
       if (op === 'list') return plain(state)
     },
   }
+  w.CSS = { supports: () => false, escape: value => value }
+  w.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} }
   w.eval(fs.readFileSync(__dirname + '/dist/view.js', 'utf8'))
   const settle = () => new Promise((r) => setTimeout(r, 20))
   const button = (text) => [...w.document.querySelectorAll('button')].find((b) => b.textContent === text)
@@ -537,6 +545,8 @@ test('the list connects a Google account with one press and keeps the vault JSON
   assert.equal(button('連接 Google 帳號').dataset.variant, 'primary')
   assert.ok(w.document.querySelector('[data-part=advanced]:not([open])'))
   button('連接 Google 帳號').click()
+  for (let i = 0; i < 100 && !button('新增同步規則'); i++) await settle()
+  button('新增同步規則').click()
   for (let i = 0; i < 100 && !w.document.querySelector('select'); i++) await settle()
   assert.match(w.document.querySelector('h1').textContent, /alex@example\.invalid/)
   assert.equal(w.document.querySelector('[data-part=advanced]'), null)
@@ -548,15 +558,24 @@ test('the list connects a Google account with one press and keeps the vault JSON
   Object.getOwnPropertyDescriptor(w.HTMLInputElement.prototype, 'value').set.call(input, 'Roadmap')
   input.dispatchEvent(new w.Event('input', { bubbles: true }))
   await settle()
-  const draftProject = w.document.querySelector('select')
+  const deck = w.document.querySelector('[name=fileId]')
+  Object.getOwnPropertyDescriptor(w.HTMLInputElement.prototype, 'value').set.call(deck, 'pitch')
+  deck.dispatchEvent(new w.Event('input', { bubbles: true }))
+  const draftProject = w.document.querySelector('[name=projectId]')
   draftProject.value = 'one'
   draftProject.dispatchEvent(new w.Event('change', { bubbles: true }))
   await settle()
   assert.equal(button('啟用同步').disabled, false)
   button('新增簡報').click()
   await settle()
-  assert.equal(w.document.querySelector('select').value, 'one')
+  assert.equal(w.document.querySelector('[name=projectId]').value, 'one')
   assert.equal(calls.some(([op]) => op === 'configure'), false)
+  assert.equal(w.document.querySelector('[name=fileId]').value, 'pitch')
+  button('啟用同步').click()
+  await settle()
+  assert.deepEqual(calls.filter(([op]) => op === 'configure'), [['configure', {
+    id: 'c1', rule: null, label: '', fileId: 'pitch', projectId: 'one', enabled: true, owned: false, personal: false,
+  }]])
   assert.deepEqual(calls.filter(([op]) => op === 'create'), [['create', { id: 'c1', title: 'Roadmap' }]])
   assert.equal(w.document.querySelector('.google-create a').href, 'https://docs.google.com/presentation/d/sample/edit')
 })
@@ -683,4 +702,51 @@ test('Drive-only legacy consent cannot write, and a pending request cannot switc
   p.broker.grants.get(grant).account = 'another'
   await assert.rejects(p.commands.review({ id: proposal.id, approve: true }))
   assert.equal(p.slides.length, 0)
+})
+
+test('Slides routes each selected presentation independently, including while a broad rule is enabled', async t => {
+  const p = installed(t)
+  p.decks = { plan: { readers: ['alex'], comments: [] }, pitch: { readers: ['alex'], comments: [] } }
+  p.watched.one = ['plan', 'pitch']
+  await p.commands.connect({ credential: 'c' })
+  const [{ id }] = await p.list()
+  await p.enable(id, 'one', { rule: null, fileId: null, owned: true })
+  const specific = { rule: null, fileId: 'https://docs.google.com/presentation/d/pitch/edit#slide=id.x' }
+  await assert.rejects(p.enable(id, 'two'), /重新整理/)
+  await p.enable(id, 'two', specific)
+  await p.idle()
+  const [broad, exact] = (await p.list())[0].rules
+  assert.equal(exact.fileId, 'pitch')
+  assert.equal(broad.status.scanned, 1)
+  assert.equal(exact.status.scanned, 1)
+  await assert.rejects(p.enable(id, 'one', { rule: null, fileId: 'pitch' }), /已有同步規則/)
+  await assert.rejects(p.enable(id, 'two', { rule: null, fileId: 'https://example.invalid/pitch' }), /簡報連結/)
+  await assert.rejects(p.commands.configure({ id, rule: 'foreign', remove: true }), /重新整理/)
+  await assert.rejects(p.commands.sync({ id, rule: 'foreign' }), /重新整理/)
+  p.say('plan', 'one', 'kai')
+  p.say('pitch', 'two', 'kai')
+  await p.commands.sync({ id, rule: exact.id })
+  await p.idle()
+  assert.deepEqual(p.got(), [['two', 'slides:alex:pitch:two:root']])
+  await p.round()
+  await p.round()
+  assert.deepEqual(p.got(), [['one', 'slides:alex:plan:one:root'], ['two', 'slides:alex:pitch:two:root']])
+  await p.commands.configure({ id, rule: exact.id, enabled: false })
+  p.say('pitch', 'paused', 'kai')
+  await p.round()
+  assert.equal(p.routed.length, 2)
+  assert.deepEqual([...p.grants], ['one'])
+  await p.enable(id, 'two', { ...specific, rule: exact.id })
+  await p.idle()
+  assert.equal(p.routed.length, 2)
+  await p.commands.configure({ id, rule: exact.id, remove: true })
+  await p.idle()
+  assert.equal(p.routed.length, 2)
+  assert.deepEqual((await p.list())[0].rules.map(r => r.id), [broad.id])
+  assert.deepEqual(p.released, [])
+  assert.deepEqual([...p.grants], ['one'])
+  assert.equal(p.db.prepare('SELECT COUNT(*) n FROM connection_cursors WHERE connection=?').get(exact.id).n, 0)
+  await p.commands.disconnect({ id })
+  assert.deepEqual(p.released, ['c'])
+  assert.equal(p.db.prepare('SELECT COUNT(*) n FROM connection_cursors').get().n, 0)
 })

@@ -1,8 +1,9 @@
 import { Review } from '../../service/Review'
-import { t as uiText, useLocale as useUiLocale } from './messages'
+import { msg, t as uiText, useLocale as useUiLocale } from './messages'
 import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { Button, Input } from '../../view-ui/Controls'
+import { ChevronRight } from 'lucide-react'
+import { Button, Checkbox, Input, Pressable } from '../../view-ui/Controls'
 import { ConnectionDetail, ConnectionList, RemoveConnection, useConnectionNav } from '../../view-ui/Connections'
 import { CredentialButton, credentialLabel } from '../../view-ui/CredentialButton'
 import { LoadingSkeleton } from '../../view-ui/LoadingSkeleton'
@@ -75,7 +76,7 @@ function useWriting(after) {
       report('')
       done?.(result)
     } catch (e) {
-      report(e?.message || uiText('操作未完成，請稍後再試。'))
+      report(e?.message || '操作未完成，請稍後再試。')
     } finally {
       clearTimeout(timer)
       writing.current = false
@@ -87,27 +88,37 @@ function useWriting(after) {
 }
 
 const titleOf = (data) => [data.who.name, data.who.orgName].filter(Boolean).join(' · ') || 'Linear'
-const configuredOf = (data) => !!(data.projectId && data.teamKey)
+const rulesOf = data => data.rules ?? (data.projectId && data.teamKey ? [{ ...data, enabled: true }] : [])
+const stateOf = rules => !rules.length ? uiText('需要設定') : rules.some(r => r.enabled) ? uiText('已連線') : uiText('已暫停')
+const projectName = (projects, id) => projects.find(p => p.id === id)?.name || uiText('已刪除')
+const sourceName = r => [r.teamKey, r.linearProjectName || r.linearProjectId].filter(Boolean).join(' · ')
 
 function rowOf(data, projects) {
+  const rules = rulesOf(data)
   return {
     id: data.id,
     name: titleOf(data),
-    state: configuredOf(data) ? uiText('已連線') : uiText('需要設定'),
-    attention: !configuredOf(data),
-    project: [projects.find((p) => p.id === data.projectId)?.name, data.teamKey].filter(Boolean).join(' · '),
+    state: stateOf(rules),
+    attention: !rules.length,
+    project: rules.length > 1 ? msg`${rules.length} 條工單規則` :
+      rules.length ? [projectName(projects, rules[0].projectId), sourceName(rules[0])].join(' · ') : '',
     error: data.credential.missing ? uiText('保管庫項目已刪除') : '',
   }
 }
 
-function Connection({ data, projects, busy, run, report, back, notice }) {
+function Connection({ active, data, projects, busy, run, report, back, notice }) {
   useUiLocale()
+  const rules = rulesOf(data)
+  const [editing, edit] = useState(null)
+  const rule = rules.find(r => r.id === editing)
+  const adding = editing === 'new'
+  const close = () => edit(null)
   return (
     <ConnectionDetail
       title="Linear"
       name={titleOf(data)}
-      state={configuredOf(data) ? uiText('已連線') : uiText('需要設定')}
-      attention={!configuredOf(data)}
+      state={stateOf(rules)}
+      attention={!rules.length}
       onBack={back}
       alerts={
         <>
@@ -119,25 +130,10 @@ function Connection({ data, projects, busy, run, report, back, notice }) {
         <RemoveConnection
           disabled={busy}
           onRemove={() => run('disconnect', { id: data.id })}
-          note={uiText("停止這個專案的 Linear 建單，並清除連線設定與各任務的選擇，無法復原。Linear 工單、任務和保管庫項目會保留。")}
+          note={uiText("移除這個帳號的所有規則與任務選擇，無法復原。Linear 工單、任務和保管庫項目會保留。")}
         />
       }
     >
-      {/* A saved change resets the form to what was saved. */}
-      <Fields key={JSON.stringify([data.projectId, data.teamKey, data.assignee])} data={data} projects={projects} busy={busy} run={run} report={report} />
-    </ConnectionDetail>
-  )
-}
-
-function Fields({ data, projects, busy, run, report }) {
-  useUiLocale()
-  const [projectId, setProject] = useState(data.projectId)
-  const [teamKey, setTeam] = useState(data.teamKey)
-  const [assignee, setAssignee] = useState(data.assignee)
-  const configured = configuredOf(data)
-  const changed = projectId !== data.projectId || teamKey.trim().toUpperCase() !== data.teamKey || assignee.trim() !== data.assignee
-  return (
-    <>
       <SettingsSection title={uiText('帳號設定')}>
         <div data-part="credential">
           <span>
@@ -154,40 +150,128 @@ function Fields({ data, projects, busy, run, report }) {
           </CredentialButton>
         </div>
       </SettingsSection>
-      <SettingsSection title={uiText('工單設定')}>
-        <label>
-          {uiText("專案")}
-          <select value={projectId} onChange={(e) => setProject(e.target.value)}>
-            <option value="" disabled>
-              {uiText("選擇專案")}
-            </option>
-            {projects.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          {uiText("Linear 團隊代號")}
-          <Input value={teamKey} placeholder="ENG" onChange={(e) => setTeam(e.target.value)} />
-        </label>
-        <label>
-          {uiText("負責人 ID")}
-          <Input value={assignee} placeholder={uiText("留空指派給自己")} onChange={(e) => setAssignee(e.target.value)} />
-        </label>
-        {(!configured || changed) && (
-          <footer>
-            <Button
-              variant="primary"
-              disabled={busy || !projectId || !teamKey.trim()}
-              onClick={() => run('configure', { id: data.id, projectId, teamKey, assignee })}
-            >
-              {configured ? uiText('儲存') : uiText('啟用')}
-            </Button>
-          </footer>
+      <SettingsSection
+        title={uiText('工單規則')}
+        action={!rule && !adding && (
+          <Button variant={rules.length ? 'secondary' : 'primary'} disabled={busy} onClick={() => edit('new')}>
+            {uiText('新增工單規則')}
+          </Button>
         )}
+      >
+        {rule || adding ? (
+          <Fields key={editing} active={active} id={data.id} rule={rule} projects={projects} busy={busy} run={run} close={close} />
+        ) : rules.length ? (
+          <ul role="list" data-part="rules">
+            {rules.map(r => (
+              <li key={r.id}>
+                <Pressable data-part="connection-row" data-id={r.id} onClick={() => edit(r.id)}>
+                  <span data-part="connection-row-text">
+                    <strong>{sourceName(r)}</strong>
+                    <small>{projectName(projects, r.projectId)}</small>
+                  </span>
+                  <small data-part="connection-state">{r.enabled ? uiText('已啟用') : uiText('已暫停')}</small>
+                  <ChevronRight size={18} aria-hidden="true" />
+                </Pressable>
+              </li>
+            ))}
+          </ul>
+        ) : <small>{uiText('尚未新增工單規則。')}</small>}
       </SettingsSection>
+    </ConnectionDetail>
+  )
+}
+
+// Read available teams and projects only when a person opens the editor.
+// Keep the selected value visible even if access has changed or the request fails.
+function Options({ active, id, teamKey, value, fallback, onPick }) {
+  const [rows, setRows] = useState([])
+  const [failed, fail] = useState(false)
+  const [retry, again] = useState(0)
+  useEffect(() => {
+    if (!active) return
+    let closed = false
+    async function read() {
+      const options = []
+      let cursor
+      do {
+        const page = await call('sources', { id, teamKey, cursor })
+        if (closed) return
+        options.push(...page.options)
+        cursor = page.cursor
+      } while (cursor)
+      setRows(options)
+      fail(false)
+    }
+    read().catch(() => { if (!closed) fail(true) })
+    return () => { closed = true }
+  }, [active, id, teamKey, retry])
+  return (
+    <>
+      <label>{teamKey ? uiText('Linear 專案') : uiText('Linear 團隊')}
+        <select value={value} onChange={e => onPick(e.target.value)}>
+          <option value="" disabled={!teamKey}>{teamKey ? uiText('不限專案') : uiText('選擇團隊')}</option>
+          {value && !rows.some(r => r.id === value) && <option value={value}>{fallback || value}</option>}
+          {rows.map(row => <option key={row.id} value={row.id}>{teamKey ? row.name : [row.id, row.name].join(' · ')}</option>)}
+        </select>
+      </label>
+      {failed && <footer><small role="alert">{uiText('無法取得 Linear 來源。')}</small><Button onClick={() => again(x => x + 1)}>{uiText('重試')}</Button></footer>}
+    </>
+  )
+}
+
+function Fields({ active, id, rule, projects, busy, run, close }) {
+  useUiLocale()
+  const [projectId, setProject] = useState(rule?.projectId || '')
+  const [teamKey, setTeam] = useState(rule?.teamKey || '')
+  const [linearProjectId, setLinearProject] = useState(rule?.linearProjectId || '')
+  const [assignee, setAssignee] = useState(rule?.assignee || '')
+  const [enabled, enable] = useState(rule?.enabled ?? true)
+  const [manual, setManual] = useState(false)
+  const [confirm, ask] = useState(false)
+  const chooseTeam = value => {
+    setTeam(value)
+    setLinearProject('')
+  }
+  return (
+    <>
+      <label>{uiText('Atelier 專案')}
+        <select value={projectId} onChange={e => setProject(e.target.value)}>
+          <option value="" disabled>{uiText('選擇專案')}</option>
+          {projectId && !projects.some(p => p.id === projectId) && <option value={projectId} disabled>{uiText('已刪除')}</option>}
+          {projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+        </select>
+      </label>
+      {manual ? <>
+        <label>{uiText('Linear 團隊代號')}
+          <Input value={teamKey} placeholder="ENG" onChange={e => chooseTeam(e.target.value.toUpperCase().trim())} />
+        </label>
+        <label>{uiText('Linear 專案 ID')}
+          <Input value={linearProjectId} placeholder={uiText('不限專案')} onChange={e => setLinearProject(e.target.value.trim())} />
+        </label>
+      </> : <>
+        <Options active={active} id={id} value={teamKey} onPick={chooseTeam} />
+        {teamKey && <Options key={teamKey} active={active} id={id} teamKey={teamKey} value={linearProjectId}
+          fallback={rule?.linearProjectId === linearProjectId ? rule?.linearProjectName : ''} onPick={setLinearProject} />}
+      </>}
+      <Button onClick={() => setManual(!manual)}>{manual ? uiText('從清單選擇') : uiText('手動輸入')}</Button>
+      <label>{uiText('負責人 ID')}
+        <Input value={assignee} placeholder={uiText('留空指派給自己')} onChange={e => setAssignee(e.target.value)} />
+      </label>
+      <label><Checkbox checked={enabled} onChange={e => enable(e.target.checked)} />{uiText('啟用規則')}</label>
+      <footer>
+        <Button disabled={busy} onClick={close}>{uiText('取消')}</Button>
+        <Button variant="primary" disabled={busy || !projectId || !teamKey}
+          onClick={() => run('configure', { id, ruleId: rule?.id ?? null, projectId, teamKey, linearProjectId, assignee, enabled }, close)}>
+          {uiText('儲存')}
+        </Button>
+      </footer>
+      {rule && <footer>
+        <Button variant="danger" disabled={busy} onBlur={() => ask(false)}
+          onClick={() => confirm ? run('configure', { id, ruleId: rule.id, remove: true }, close) : ask(true)}>
+          {confirm ? uiText('確認移除') : uiText('移除規則')}
+        </Button>
+        <small role={confirm ? 'status' : undefined}>{uiText('規則移除後無法復原。已有的工單與任務連結會保留。')}</small>
+      </footer>}
     </>
   )
 }
@@ -198,12 +282,13 @@ function Settings({ active }) {
   const { busy, error, report, run } = useWriting(refresh)
   const nav = useConnectionNav(data ? data.connections.map((c) => c.id) : [])
   if (data === undefined) return warning ? <p role="alert">{warning}</p> : <LoadingSkeleton label="Linear" />
-  const notice = (warning || error) && <p role="alert">{warning || error}</p>
+  const notice = (warning || error) && <p role="alert">{uiText(warning || error)}</p>
   const current = data.connections.find((c) => c.id === nav.selected)
   if (current)
     return (
       <Connection
         key={current.id}
+        active={active}
         data={current}
         projects={data.projects}
         busy={busy}
@@ -237,7 +322,7 @@ function Settings({ active }) {
   )
 }
 
-function Link({ taskId, teamKey, run, busy, close }) {
+function Link({ taskId, teamKey, sourceId, run, busy, close }) {
   useUiLocale()
   const [ticket, setTicket] = useState('')
   const [found, setFound] = useState(null)
@@ -245,10 +330,10 @@ function Link({ taskId, teamKey, run, busy, close }) {
     <div data-part="link">
       <div data-part="row">
         <Input aria-label={uiText("工單編號")} placeholder={teamKey + '-12'} value={ticket} onChange={(e) => setTicket(e.target.value)} />
-        <Button variant="primary" disabled={busy || !ticket.trim()} onClick={() => run('decide', { taskId, action: 'link', ticket }, close)}>
+        <Button variant="primary" disabled={busy || !ticket.trim()} onClick={() => run('decide', { taskId, sourceId, action: 'link', ticket }, close)}>
           {uiText("連結")}
         </Button>
-        <Button disabled={busy} onClick={() => run('search', { taskId }, (r) => setFound(r.issues))}>
+        <Button disabled={busy} onClick={() => run('search', { taskId, sourceId }, (r) => setFound(r.issues))}>
           {uiText("找相似工單")}
         </Button>
       </div>
@@ -268,9 +353,12 @@ function TaskSection({ active, taskId }) {
   const [data, , refresh] = useReading(active, () => call('task', { taskId }), [taskId])
   const { busy, error, run } = useWriting(refresh)
   const [linking, setLinking] = useState(false)
+  const [choice, choose] = useState('')
   // A task outside the connected projects shows nothing.
   if (!data) return null
-  const pending = busy || data.busy
+  const source = data.sources?.find(s => s.id === (data.sourceId || (!data.retry && choice)))
+  const sourceId = source?.id
+  const pending = busy || data.busy || (!!data.sources && !source)
   if (data.state === 'linked')
     return (
       <div data-part="linear-task">
@@ -283,7 +371,7 @@ function TaskSection({ active, taskId }) {
     return (
       <div data-part="linear-task">
         <span>{uiText("不建 Linear 工單")}</span>
-        <Button disabled={pending} onClick={() => run('decide', { taskId, action: 'undo' })}>
+        <Button disabled={busy || data.busy} onClick={() => run('decide', { taskId, action: 'undo' })}>
           {uiText("復原")}
         </Button>
       </div>
@@ -291,27 +379,35 @@ function TaskSection({ active, taskId }) {
   if (!data.open) return null
   return (
     <div data-part="linear-task">
-      {(error || data.error) && <p role="alert">{error || data.error}</p>}
+      {data.sources?.length > 1 && (
+        <label>{uiText('Linear 來源')}
+          <select value={sourceId || ''} disabled={busy || data.busy || !!data.retry} onChange={e => { choose(e.target.value); setLinking(false) }}>
+            <option value="" disabled>{uiText('選擇來源')}</option>
+            {data.sources.map(s => <option key={s.id} value={s.id}>{s.label}</option>)}
+          </select>
+        </label>
+      )}
+      {(error || data.error) && <p role="alert">{uiText(error || data.error)}</p>}
       <div data-part="row">
         {data.retry ? (
-          <Button variant="primary" disabled={pending} onClick={() => run('decide', { taskId, action: data.retry })}>
+          <Button variant="primary" disabled={pending} onClick={() => run('decide', { taskId, sourceId, action: data.retry })}>
             {uiText("重試")}
           </Button>
         ) : (
-          <Button variant="primary" disabled={pending} onClick={() => run('decide', { taskId, action: 'create' })}>
+          <Button variant="primary" disabled={pending} onClick={() => run('decide', { taskId, sourceId, action: 'create' })}>
             {data.state === 'creating' || data.busy ? uiText('建立中…') : uiText('建立 Linear 工單')}
           </Button>
         )}
-        {!linking && (
+        {!data.retry && !linking && (
           <Button disabled={pending} onClick={() => setLinking(true)}>
             {uiText("連結既有工單")}
           </Button>
         )}
-        <Button disabled={pending} onClick={() => run('decide', { taskId, action: 'skip' })}>
+        {!data.retry && <Button disabled={pending} onClick={() => run('decide', { taskId, sourceId, action: 'skip' })}>
           {uiText("略過")}
-        </Button>
+        </Button>}
       </div>
-      {linking && <Link taskId={taskId} teamKey={data.teamKey} run={run} busy={pending} close={() => setLinking(false)} />}
+      {!data.retry && linking && <Link key={sourceId} taskId={taskId} teamKey={source?.teamKey || data.teamKey} sourceId={sourceId} run={run} busy={pending} close={() => setLinking(false)} />}
     </div>
   )
 }

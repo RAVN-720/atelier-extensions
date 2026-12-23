@@ -12,7 +12,7 @@ class LinearError extends Error {}
 function check(ok, message = '請確認 Linear 金鑰、團隊和負責人。') {
   if (!ok) throw new LinearError(message)
 }
-const fields = 'id identifier url title team { key } state { type } assignee { id }'
+const fields = 'id identifier url title project { id } team { key } state { type } assignee { id }'
 
 /** The few Linear GraphQL calls issue writing needs. `token` may be a function read for every call. */
 function linear(token, request = globalThis.fetch) {
@@ -37,7 +37,8 @@ function linear(token, request = globalThis.fetch) {
     check(!r.errors?.length && r.data)
     return r.data
   }
-  function item(issue, team) {
+  function item(issue, team, project) {
+    check(!project || issue?.project?.id === project, '找不到這個專案的工單。')
     check(
       issue?.team?.key === team &&
         issue.identifier.startsWith(team + '-') &&
@@ -58,35 +59,44 @@ function linear(token, request = globalThis.fetch) {
     check(viewer?.active && viewer.organization?.id, 'Linear 金鑰無效，請更換保管庫項目。')
     return { id: viewer.id, name: viewer.name || '', org: viewer.organization.id, orgName: viewer.organization.name || '' }
   }
-  async function teamInfo(team, owner) {
-    const data = await query('query($key:String!){teams(filter:{key:{eq:$key}}){nodes{id}} viewer {id}}', {
-      key: team,
-    })
+  async function sources(team, cursor) {
+    const page = 'pageInfo { hasNextPage endCursor }'
+    const data = team
+      ? await query('query($key:String!,$after:String){teams(filter:{key:{eq:$key}}){nodes{projects(first:50,after:$after){nodes{id name} ' + page + '}}}}', { key: team, after: cursor })
+      : await query('query($after:String){teams(first:50,after:$after){nodes{key name} ' + page + '}}', { after: cursor })
+    const result = team ? data.teams.nodes[0]?.projects : data.teams
+    check(result, '找不到這個 Linear 團隊代號。')
+    return { options: result.nodes.map(n => ({ id: team ? n.id : n.key, name: n.name })), cursor: result.pageInfo.hasNextPage ? result.pageInfo.endCursor : null }
+  }
+  async function teamInfo(team, owner, project) {
+    const data = project
+      ? await query('query($key:String!,$project:ID!){teams(filter:{key:{eq:$key}}){nodes{id projects(first:1,filter:{id:{eq:$project}}){nodes{id name}}}} viewer {id}}', { key: team, project })
+      : await query('query($key:String!){teams(filter:{key:{eq:$key}}){nodes{id}} viewer {id}}', { key: team })
     check(data.teams.nodes.length === 1, '找不到這個 Linear 團隊代號。')
+    const target = data.teams.nodes[0].projects?.nodes[0]
+    check(!project || target?.id === project, '請選擇此團隊的 Linear 專案。')
     if (owner) {
       const { user } = await query('query($id:String!){user(id:$id){id active}}', { id: owner })
       check(user?.id === owner && user.active, '找不到這位 Linear 負責人。')
     }
-    return { teamId: data.teams.nodes[0].id, assigneeId: owner || data.viewer.id }
+    return { teamId: data.teams.nodes[0].id, assigneeId: owner || data.viewer.id, projectName: target?.name || '' }
   }
-  async function lookup(team, code) {
+  async function lookup(team, code, project) {
     check(code.startsWith(team + '-'), '請輸入這個團隊的工單編號，例如 ' + team + '-12。')
     const { issue } = await query('query($id:String!){issue(id:$id){' + fields + '}}', { id: code })
-    return item(issue, team)
+    return item(issue, team, project)
   }
-  async function search(team, text) {
+  async function search(team, text, project) {
     const { issues } = await query(
-      'query($key:String!,$text:String!){issues(first:10,filter:{team:{key:{eq:$key}},title:{containsIgnoreCase:$text}}){nodes{' +
-        fields +
-        '}}}',
-      { key: team, text },
+      'query($filter:IssueFilter!){issues(first:10,filter:$filter){nodes{' + fields + '}}}',
+      { filter: { team: { key: { eq: team } }, title: { containsIgnoreCase: text }, ...(project && { project: { id: { eq: project } } }) } },
     )
-    return issues.nodes.map((issue) => item(issue, team))
+    return issues.nodes.map((issue) => item(issue, team, project))
   }
   /** Creates the issue once for a key: a retry reads it back first. */
-  async function create({ teamKey, assignee }, key, title, description, guard) {
+  async function create({ teamKey, assignee, linearProjectId }, key, title, description, guard) {
     const id = uuid(key),
-      { teamId, assigneeId } = await teamInfo(teamKey, assignee)
+      { teamId, assigneeId } = await teamInfo(teamKey, assignee, linearProjectId)
     const read = async () =>
       (await query('query($id:ID!){issues(filter:{id:{eq:$id}}){nodes{' + fields + ' description}}}', { id }))
         .issues.nodes[0]
@@ -94,16 +104,16 @@ function linear(token, request = globalThis.fetch) {
     if (!saved) {
       const { issueCreate } = await query(
         'mutation($input:IssueCreateInput!){issueCreate(input:$input){success issue{id}}}',
-        { input: { id, teamId, assigneeId, title, description } },
+        { input: { id, teamId, assigneeId, title, description, ...(linearProjectId && { projectId: linearProjectId }) } },
         guard,
       )
       check(issueCreate?.success && issueCreate.issue?.id === id)
       saved = await read()
     }
     check(saved?.id === id && saved.title === title && saved.description?.includes(key))
-    return item(saved, teamKey)
+    return item(saved, teamKey, linearProjectId)
   }
-  return { identity, teamInfo, lookup, search, create }
+  return { identity, sources, teamInfo, lookup, search, create }
 }
 
 module.exports = { linear, uuid, LinearError }

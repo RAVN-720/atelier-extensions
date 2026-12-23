@@ -68,6 +68,7 @@ function createNotion({ token, signal, fetch: request = globalThis.fetch, wait =
       account: plain(person.id),
       name: person.name || me.name || '',
       workspace: me.bot?.workspace_name || '',
+      workspaceId: me.bot?.workspace_id ? plain(me.bot.workspace_id) : null,
       self: [...new Set([plain(me.id), plain(person.id)])],
     }
   }

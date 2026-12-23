@@ -23,3 +23,25 @@
   color: var(--danger, var(--hud-danger, #c0392b));
   margin: 0;
 }
+[data-part='rules'] {
+  display: grid;
+  gap: 8px;
+  padding: 0;
+  list-style: none;
+}
+[data-part='linear-task'] label {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+[data-part='linear-task'] select {
+  width: 100%;
+  min-width: 0;
+  min-height: var(--touch-target, 44px);
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-control);
+  padding: 8px;
+  background: var(--field-bg, var(--surface));
+  color: var(--ink);
+  font: inherit;
+}

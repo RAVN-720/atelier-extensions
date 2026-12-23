@@ -174,3 +174,17 @@ test('two connections share a project, and its access ends with the last one tha
   await f.commands.disconnect({ slot: b })
   assert.deepEqual([...f.grants], [])
 })
+
+test('a shared workspace can route direct messages separately without leaking a tagged DM to mentions', async t => {
+  const f = open(t)
+  const slot = await f.connect('alpha')
+  await f.commands.route({ ...direct, slot, independent: true })
+  await f.commands.route({ ...direct, slot, channel: 'dm', independent: true, projectId: 'second' })
+  f.say('alpha', 'D200001', '<@UALPHA> direct')
+  f.say('alpha', 'C200002', '<@UALPHA> group', { mpim: true })
+  f.say('alpha', 'C200003', '<@UALPHA> public')
+  await f.read()
+  assert.deepEqual(projects(f).sort(), ['first', 'second', 'second'])
+  f.restart()
+  assert.deepEqual((await f.connection(slot)).routes.map(r => r.projectId), ['first', 'second'])
+})

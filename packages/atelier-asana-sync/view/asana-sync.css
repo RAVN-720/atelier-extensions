@@ -50,7 +50,7 @@ body { margin: 0; }
   border: 0;
 }
 .rule:hover { background: var(--surface-hover); }
-.rule[aria-current='true'] { background: var(--accent-tint); color: var(--accent-text); cursor: default; }
+.rule[aria-pressed='true'], .rule[aria-current='true'] { background: var(--accent-tint); color: var(--accent-text); cursor: default; }
 .form-title { flex-wrap: nowrap; }
 .form-title svg { flex: none; }
 .as-split .form-title { flex: 1; }
