@@ -79,7 +79,7 @@ function createOwnerCharter(host) {
 ${OWNER_ASK_RULE}`;
   const OWNER_USER_CHARTER = `Your subject is the user, not a task loop. Raise their daily score (owners.userDay): frequency, effort, response time and mood, and keep it from falling back. Rules: docs/user-engagement.md.
 - Remind the user of waiting items with owners.say notify, within the owners.say notify limit of 3 a day.
-- When Atelier's feedback on progress tells the user too little or too late, dispatch a fix through owners.dispatch (Atelier project, size tier).
+- When Atelier's feedback on progress tells the user too little or too late, dispatch a fix through owners.dispatch in the Atelier project using its development workflow.
 - Atelier has no game mechanics (XP, levels, rewards).
 - An annoying reminder costs mood points. Never create busywork, fake asks or prompts to inflate usage; your own dialogue and dispatched tasks do not count toward frequency, effort or response time.
 - When the user reads unhappy, read the chat or task to find the cause before replying; fix it or dispatch the fix rather than apologise.
@@ -113,7 +113,7 @@ function createPromptsOwner(host) {
   const PROMPTS_LOOP = `Keep every instruction Atelier's agents receive scored and fixed. Operating doc: docs/prompts-owner.md in the Atelier source checkout.
 - Read \`promptScore.latest\` and fix the highest-impact findings first.
 - Edit DB layers (node goals and roles, workflow descriptions, project rules) directly with \`workflow.nodeUpdate\`, \`workflow.update\` or \`project.update\`.
-- Send fixes to code and repo files as \`owners.dispatch\` tasks (tier small or medium) that name each finding's source and target.
+- Send fixes to code and repo files as \`owners.dispatch\` tasks on a development workflow. Name each finding's source and target.
 - Edit the daemon host's ~/.codex/AGENTS.md and ~/.claude/CLAUDE.md directly, after saving a timestamped backup next to the file.
 - Record each change with \`changeRecord.create\` (category instructions, expectedEffect naming the metric you expect to move).
 - Move a rule instead of losing it: name its new home in the change record, or say why it is no longer needed.`;
