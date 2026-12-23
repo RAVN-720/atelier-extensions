@@ -306,3 +306,68 @@ test('settings: replacing an item keeps the account, and a refused item is relea
   p.view = false
   await assert.rejects(p.commands.list(), /設定操作/)
 })
+
+test('one Notion account routes exact pages before catch-all, keeps receipts, and removes only the selected rule', async t => {
+  const w = world(t)
+  w.add(1)
+  w.add(2)
+  const p = installed(t, w)
+  await p.commands.connect({ credential: 'c' })
+  const [{ id: account }] = await p.list()
+  const input = { id: account, rule: null, projectId: 'one', pageId: 'https://www.notion.so/Plan-' + id(1) + '?p=1', workflowId: 'flow', enabled: true }
+  await p.commands.configure(input)
+  await p.commands.configure({ id: account, rule: null, projectId: 'two', pageId: null, enabled: true })
+  w.say(id(1), id(1), 1, 1, 1)
+  w.say(id(2), id(2), 2, 2, 2)
+  await p.idle()
+  const [exact, broad] = (await p.list())[0].rules
+  assert.deepEqual(p.routed.map(e => [e.resource, e.projectId, e.workflowId]).sort(), [
+    [link(id(1)), 'one', 'flow'], [link(id(2)), 'two', undefined],
+  ])
+  assert.equal(exact.pageId, id(1))
+  assert.equal(exact.status.delivered, 1)
+  assert.equal(broad.status.delivered, 1)
+  await assert.rejects(p.commands.configure({ ...input, pageId: dashed(id(1)) }), /已有同步規則/)
+  await assert.rejects(p.commands.configure({ ...input, pageId: 'https://example.invalid/' + id(2) }), /頁面連結/)
+  await assert.rejects(p.commands.configure({ ...input, rule: 'foreign' }), /重新整理/)
+  await assert.rejects(p.commands.configure({ ...input, rule: undefined }), /重新整理/)
+  await p.commands.configure({ id: account, rule: exact.id, enabled: false })
+  w.say(id(1), id(1), 1, 3, 3)
+  await p.idle()
+  assert.equal(p.routed.length, 2)
+  assert.deepEqual([...p.grants], ['two'])
+  await p.commands.configure({ ...input, rule: exact.id })
+  await p.idle()
+  assert.equal(p.routed.length, 3)
+  assert.equal(p.routed[2].projectId, 'one')
+  await p.commands.configure({ id: account, rule: exact.id, remove: true })
+  assert.deepEqual((await p.list())[0].rules.map(r => r.id), [broad.id])
+  assert.deepEqual(p.released, [])
+  await p.idle()
+  assert.equal(p.routed.length, 3)
+  await p.commands.disconnect({ id: account })
+  assert.deepEqual(p.released, ['c'])
+  assert.equal(p.db.prepare('SELECT COUNT(*) n FROM connection_routed').get().n, 0)
+})
+
+test('a legacy Notion connection keeps its checkpoint and refuses a replaced token from another account', async t => {
+  const w = world(t)
+  w.add(1)
+  w.say(id(1), id(1), 1, 1, 1)
+  const p = installed(t, w)
+  const account = 'legacy'
+  const old = { id: account, account: ME, self: [ME], name: 'Sample', workspace: '', enabled: true, projectId: 'one', credential: 'c', revision: 1 }
+  p.db.prepare('INSERT INTO connections VALUES(?,?)').run(account, JSON.stringify(old))
+  createStore(p.db, account).markRouted(id(1, 'c'))
+  p.grants.add('one')
+  const [{ rules: [migrated] }] = await p.list()
+  assert.equal(migrated.id, account)
+  await p.commands.configure({ id: account, rule: migrated.id, pageId: link(id(1)), enabled: true, projectId: 'one' })
+  await p.idle()
+  assert.equal(p.routed.length, 0)
+  await assert.rejects(p.commands.configure({ id: account, projectId: 'two', enabled: true }), /重新整理/)
+  p.items.c.value = 'other'
+  await p.commands.sync({ id: account, rule: migrated.id })
+  await p.idle()
+  assert.match((await p.list())[0].rules[0].status.error, /另一個 Notion 帳號/)
+})

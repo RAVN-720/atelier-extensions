@@ -6,7 +6,7 @@ const { randomUUID } = require('node:crypto')
 const { authorizedUser, openDrive, openDriveWith } = require('./drive.cjs')
 const { prepare, createStore, round } = require('./sync.cjs')
 
-const interval = 5 * 60_000
+const { commentRules } = require('./comment-rules.cjs')
 /** Where version 1 kept its only connection's credentials. */
 const savedSecret = 'oauth'
 const reasons = {
@@ -36,16 +36,11 @@ exports.activate = (context) => {
   const db = ws.openStore()
   prepare(db)
   const controller = new AbortController()
-  const running = new Map(), statuses = new Map()
   let closed = false
   const invalid = (message) => {
     throw new context.commands.ValidationError(message)
   }
 
-  const all = () => db.prepare('SELECT data FROM connections ORDER BY rowid').all().map((r) => JSON.parse(r.data))
-  const read = (id) => JSON.parse(db.prepare('SELECT data FROM connections WHERE id=?').get(String(id))?.data ?? 'null')
-  const save = (c) =>
-    db.prepare('INSERT INTO connections VALUES(?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').run(c.id, JSON.stringify(c))
   /** The broker's view of an account connection, or null when the item is no broker connection. */
   const brokerOf = (credential) => {
     try {
@@ -66,76 +61,59 @@ exports.activate = (context) => {
           controller.signal,
         )
 
-  // Deliveries and settings changes take turns: two connections to one project never hand over the same
-  // comment twice, and a comment on its way arrives before its connection moves.
-  let turn = Promise.resolve()
-  const inTurn = (work) => {
-    const next = turn.then(work)
-    turn = next.catch(() => {})
-    return next
-  }
-
-  /** Connections share the package's grants, so one goes away only with the last connection that uses it. */
-  function settle(before) {
-    const rows = all()
-    if (before.projectId && !rows.some((c) => c.enabled && c.projectId === before.projectId))
-      ws.intake.authorize(before.projectId, false)
-    if (rows.some((c) => c.credential === before.credential)) return
-    if (before.credential) ws.credentials.release(before.credential)
-    else ws.secrets.remove(savedSecret)
-  }
-
-  async function sync(config) {
-    const { id, projectId, revision } = config
-    const alive = () => !closed && !!read(id)?.enabled && read(id).revision === revision
-    try {
-      const result = await round({
-        client: await open(config.credential, config.kind === ACCOUNT),
-        store: createStore(db, id),
-        config,
-        intake: ws.intake,
-        shared: all().some((c) => c.id !== id && c.enabled && c.projectId === projectId),
-        alive,
-        deliver: inTurn,
+  const rules = commentRules({
+    ws, db, controller, invalid,
+    release: credential => credential ? ws.credentials.release(credential) : ws.secrets.remove(savedSecret),
+    clear: key => createStore(db, key).clear(),
+    open: c => open(c.credential, c.kind === ACCOUNT),
+    explain: e => ({ error: explain(e), reconnect: reconnect.has(e?.code) }),
+    settings({ input, old, other }) {
+      const { projectId } = input
+      const source = input.fileId === undefined ? old?.fileId ?? null : input.fileId
+      let fileId = null
+      if (source !== null) {
+        const match = typeof source === 'string' && source.trim().match(/^(?:([\w-]{1,256})|https:\/\/docs\.google\.com\/presentation\/(?:u\/\d+\/)?d\/([\w-]{1,256})(?:[/?#].*)?)$/)
+        if (!match) invalid('請貼上 Google 簡報連結或識別碼。')
+        fileId = match[1] || match[2]
+      }
+      const owned = fileId ? false : input.owned
+      const personal = fileId ? false : input.personal
+      if (typeof owned !== 'boolean' || typeof personal !== 'boolean') invalid('請重新整理設定。')
+      if (other.some(r => fileId ? r.fileId === fileId : !r.fileId && r.projectId === projectId)) invalid('這個來源已有同步規則。')
+      const now = Date.now()
+      const restart = !old?.enabled || (old.fileId ?? null) !== fileId
+      const watchSince = restart || projectId !== old.projectId ? now : old.watchSince
+      const scopeSince = restart || (owned && !old.owned) || (personal && !old.personal) ? now : old.scopeSince
+      return { fileId, owned, personal, watchSince, scopeSince }
+    },
+    checkpoints(before, rules) {
+      const released = before.filter(r => r.fileId && !rules.some(n => n.fileId === r.fileId))
+      for (const rule of rules) {
+        const old = before.find(r => r.id === rule.id)
+        if ((!old?.enabled && rule.enabled) || (old?.fileId ?? null) !== (rule.fileId ?? null)) createStore(db, rule.id).restart()
+        // Returning a deck to a project watch must not replay the exact rule's window.
+        if (!rule.fileId && rule.enabled) for (const { fileId } of released) {
+          const now = Date.now()
+          db.prepare('INSERT OR REPLACE INTO connection_cursors VALUES(?,?,?,?)').run(rule.id, fileId, now, now)
+        }
+      }
+    },
+    sync({ account, rule, client, alive, deliver }) {
+      return round({
+        client, store: createStore(db, rule.id), config: { ...account, ...rule },
+        intake: ws.intake, alive, deliver,
+        shared: !rule.fileId && all().some(c => c.id !== account.id && c.rules.some(r => r.enabled && r.projectId === rule.projectId)),
       })
-      if (alive()) statuses.set(id, { ...result, at: Date.now() })
-    } catch (e) {
-      if (alive()) statuses.set(id, { ...statuses.get(id), error: explain(e), reconnect: reconnect.has(e?.code) })
-    }
-  }
-  /** A change during a round ends it and starts another with the new settings. */
-  async function syncCurrent(id) {
-    for (let done; !closed; ) {
-      const config = read(id)
-      if (!config?.enabled || config.revision === done) return
-      await sync(config)
-      done = config.revision
-    }
-  }
-  function finish(id) {
-    running.delete(id)
-    if (!closed) {
-      // A round that ended for a removed connection may have written after the removal.
-      if (!read(id)) createStore(db, id).clear()
-    } else if (!running.size) db.close()
-  }
-  function run(id) {
-    if (!running.has(id)) running.set(id, syncCurrent(id).finally(() => finish(id)))
-  }
-  const runAll = () => {
-    for (const c of all()) if (c.enabled) run(c.id)
-  }
-  const timer = setInterval(runAll, interval)
-  timer.unref()
-  runAll()
+    },
+  })
+  const { all, read, settle } = rules
+  rules.runAll()
   const service = googleService(context, () =>
     all().filter(c => c.kind === ACCOUNT).map(c => ({ credential: c.credential, account: c.email })))
   context.onDispose(() => {
     service.dispose()
-    clearInterval(timer)
     closed = true
-    controller.abort()
-    if (!running.size) db.close()
+    rules.dispose()
   })
 
   const commands = {
@@ -151,19 +129,19 @@ exports.activate = (context) => {
     },
     list: () => ({
       projects: ws.intake.projects().map(({ id, name }) => ({ id, name })),
-      connections: all().map(({ id, kind, email, projectId, enabled, owned, personal, credential }) => {
+      connections: all().map(c => {
+        const { kind, email, credential } = c
+        const summary = rules.summary(c)
         const account = kind === ACCOUNT
         const broker = account ? brokerOf(credential) : null
-        const reauth = account && (!broker || broker.status === 'reauth' || broker.missingScopes?.includes(driveScope) || !!statuses.get(id)?.reconnect)
+        const reauth = account && (!broker || broker.status === 'reauth' || broker.missingScopes?.includes(driveScope) || summary.rules.some(r => r.status?.reconnect))
         return {
-          id, email, projectId, enabled, owned, personal,
+          ...summary, email,
           kind: account ? ACCOUNT : 'item',
           saved: !credential,
           credential: credential ? ws.credentials.describe(credential) : null,
           reauth,
           canCreate: !reauth && !!broker?.scopes.includes(slidesScope),
-          status: statuses.get(id) ?? null,
-          busy: running.has(id),
         }
       }),
     }),
@@ -191,57 +169,14 @@ exports.activate = (context) => {
           ? { ...previous, ...kind, email: drive.email, credential, revision: previous.revision + 1 }
           : { id: randomUUID(), ...kind, account: drive.account, email: drive.email, credential, projectId: project, enabled: false, owned: false, personal: false, revision: 1 }
         if (!account) delete next.kind
-        save(next)
-        statuses.delete(next.id)
-        if (previous) settle(previous)
-        run(next.id)
+        rules.connect(next, previous)
         return { id: next.id }
       } catch (e) {
         if (!closed) settle({ credential })
         invalid(explain(e))
       }
     },
-    /**
-     * Enabling starts at this moment. A change while enabled keeps every read position, so nothing is lost
-     * or delivered again; files that only the new project or scope adds start now.
-     */
-    configure: ({ id, projectId, enabled, owned, personal }) =>
-      inTurn(() => {
-        const previous = closed ? null : read(id)
-        if (!previous) invalid(reasons.connection_removed)
-        const revision = previous.revision + 1
-        if (enabled === false) save({ ...previous, enabled, revision })
-        else {
-          if (![enabled, owned, personal].every((v) => typeof v === 'boolean')) invalid('請重新整理設定。')
-          if (!ws.intake.projects().some((p) => p.id === projectId)) invalid('請選擇專案。')
-          ws.intake.authorize(projectId, true)
-          const now = Date.now()
-          const wider = (owned && !previous.owned) || (personal && !previous.personal)
-          const next = { ...previous, projectId, enabled, owned, personal, revision }
-          if (!previous.enabled) {
-            createStore(db, id).restart()
-            Object.assign(next, { watchSince: now, scopeSince: now })
-          }
-          if (projectId !== previous.projectId) next.watchSince = now
-          if (wider) next.scopeSince = now
-          save(next)
-        }
-        settle(previous)
-        statuses.delete(id)
-        run(id)
-      }),
-    disconnect: ({ id }) =>
-      inTurn(() => {
-        const previous = closed ? null : read(id)
-        if (!previous) return
-        db.prepare('DELETE FROM connections WHERE id=?').run(id)
-        statuses.delete(id)
-        settle(previous)
-        if (!running.has(id)) createStore(db, id).clear()
-      }),
-    sync({ id }) {
-      run(id)
-    },
+    ...rules.commands,
   }
   for (const [name, handler] of Object.entries(commands))
     context.commands.register(context.id + '.' + name, async (input) => {

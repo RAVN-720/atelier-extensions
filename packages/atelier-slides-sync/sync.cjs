@@ -125,7 +125,7 @@ function createStore(db, connection) {
 async function round({ client, store, config, intake, shared = false, alive = () => true, deliver = (work) => work() }) {
   const { projectId, account, watchSince, scopeSince } = config
   if (client.account !== account) throw Object.assign(new Error('Another Google account'), { code: 'other_account' })
-  const watched = (await intake.watched({ projectId })).filter((url) =>
+  const watched = config.fileId ? [root(config.fileId)] : (await intake.watched({ projectId })).filter((url) =>
     url.startsWith('https://docs.google.com/presentation/'),
   )
   const explicit = new Set()
@@ -137,7 +137,7 @@ async function round({ client, store, config, intake, shared = false, alive = ()
   let failures = 0,
     delivered = 0,
     discoveryError = false
-  if (config.owned || config.personal) {
+  if (!config.fileId && (config.owned || config.personal)) {
     try {
       // Comments need not update file.modifiedTime. Poll comments directly with
       // per-file watermarks even on decks untouched since the preceding run.
@@ -158,6 +158,8 @@ async function round({ client, store, config, intake, shared = false, alive = ()
       discoveryError = true
     }
   }
+  // A specific deck, even when paused, overrides project and account discovery.
+  if (!config.fileId) for (const rule of config.rules || []) if (rule.fileId) files.delete(rule.fileId)
   for (const file of files.values()) {
     if (!alive()) break
     try {

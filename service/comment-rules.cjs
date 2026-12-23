@@ -3,7 +3,7 @@ const { randomUUID } = require('node:crypto')
 
 // Rules keep their own checkpoints. Legacy accounts use the old account ID as
 // their first rule ID, so the first read after upgrading resumes in place.
-exports.commentRules = ({ db, ws, invalid, controller, explain, release, open, sync, settings, clear }) => {
+exports.commentRules = ({ db, ws, invalid, controller, explain, release, open, sync, settings, clear, checkpoints }) => {
   const running = new Map(), statuses = new Map()
   const closed = () => controller.signal.aborted
   function decode(row) {
@@ -16,8 +16,7 @@ exports.commentRules = ({ db, ws, invalid, controller, explain, release, open, s
     return c
   }
   const all = () => db.prepare('SELECT data FROM connections ORDER BY rowid').all().map(decode)
-  const read = id => db.prepare('SELECT data FROM connections WHERE id=?').get(String(id))
-  const get = id => decode(read(id))
+  const get = id => decode(typeof id === 'string' && db.prepare('SELECT data FROM connections WHERE id=?').get(id))
   function save(c) {
     const { workflowId, enabled, owned, personal, watchSince, scopeSince, ...account } = c
     db.prepare('INSERT INTO connections VALUES(?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data')
@@ -118,33 +117,45 @@ exports.commentRules = ({ db, ws, invalid, controller, explain, release, open, s
       return inTurn(() => {
         const { id, rule, enabled } = input
         const before = !closed() && get(id)
-        if (!before || (rule === undefined && before.rules.length > 1)) invalid('請重新整理設定。')
-        // Older views edit the single rule without supplying an identifier.
+        if (!before) invalid('請重新整理設定。')
+        // Legacy clients only know the original, account-wide rule.
         const old = rule === undefined ? before.rules[0] : before.rules.find(r => r.id === rule)
+        if (rule === undefined && old && (before.rules.length !== 1 || old.id !== id || old.fileId || old.pageId))
+          invalid('請重新整理設定。')
         if (rule != null && !old) invalid('請重新整理設定。')
         const rules = before.rules.slice()
         if (input.remove === true) {
           if (!old || !rule) invalid('請重新整理設定。')
           rules.splice(rules.indexOf(old), 1)
-          statuses.delete(rule)
         } else {
           if (typeof enabled !== 'boolean') invalid('請重新整理設定。')
           const key = old?.id ?? (rule === undefined ? id : randomUUID())
+          const label = input.label ?? old?.label ?? ''
+          if (typeof label !== 'string' || label.length > 120) invalid('請重新整理設定。')
           let next
           if (!enabled && old && !input.projectId) next = { ...old, enabled }
           else {
             const project = ws.intake.projects().find(p => p.id === input.projectId)
             if (!project) invalid('請選擇專案。')
             const other = rules.filter(r => r.id !== key)
-            next = { id: key, projectId: project.id, enabled, ...settings({ input, key, old, other, project }) }
+            next = { id: key, projectId: project.id, enabled, label: label.trim(), ...settings({ input, old, other, project }) }
             if (enabled) ws.intake.authorize(project.id, true)
           }
           if (old) rules[rules.indexOf(old)] = next
           else rules.push(next)
-          statuses.delete(key)
         }
-        save({ ...before, rules, revision: before.revision + 1 })
-        if (input.remove === true) clear(rule)
+        // Change read positions with the rule, after all validation and grants.
+        db.exec('BEGIN IMMEDIATE')
+        try {
+          save({ ...before, rules, revision: before.revision + 1 })
+          checkpoints?.(before.rules, rules)
+          if (input.remove === true) clear(rule)
+          db.exec('COMMIT')
+        } catch (e) {
+          db.exec('ROLLBACK')
+          throw e
+        }
+        if (old) statuses.delete(old.id)
         settle(before)
         run(id, undefined, true)
       })
@@ -158,6 +169,7 @@ exports.commentRules = ({ db, ws, invalid, controller, explain, release, open, s
           statuses.delete(rule.id)
           clear(rule.id)
         }
+        clear(id, true)
         settle(previous)
       })
     },
