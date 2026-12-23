@@ -1,64 +1,66 @@
+// Typed host bridge for rust/pace.rs. The SDK supplies the gain algorithm.
 import { automationCapPercent } from './shared/quota'
 import type { BudgetProvider } from './shared/contracts/system'
 import type { QuotaSample, QuotaReading, PaceReading } from './contracts'
-export const PACE_WINDOW_MS = 3 * 3_600_000
-export const PACE_MIN_COVERAGE_MS = 2 * 3_600_000
-export const PACE_FIRE_RATIO = 3
-export const PACE_CLEAR_RATIO = 1.5
-export function createPacePolicy(usedGains: (readings: QuotaReading[]) => Array<{ gain: number; elapsedMs: number } | null>) {
-const validUsed = (used: number | null | undefined): used is number => used != null && Number.isFinite(used) && used >= 0 && used <= 100
-const accountSamples = (samples: QuotaSample[], accountKey: string) =>
-  samples.filter(sample => sample.accountKey === accountKey && sample.connected && validUsed(sample.usedPercent)).sort((a, b) => a.at - b.at)
+import { wasm } from './pace-wasm.json'
 
-const paceKey = (providerId: string, accountKey: string) => `${providerId}:${accountKey}:pace`
+type Gains = (readings: QuotaReading[]) => Array<{ gain: number; elapsedMs: number } | null>
+type Verdict = { active: boolean; reading: PaceReading } | { active: false; reading: null; overCap: true }
+type Frame = { samples: QuotaReading[]; usedGains: Gains; gains: ReturnType<Gains>; reading?: PaceReading }
 
-/**
- * The pace at one sample: used % gained per hour over the window before it,
- * against what the remaining automation headroom allows until the weekly
- * reset. Null without enough coverage, a known reset, or headroom left.
- */
-function paceAt(samples: QuotaSample[], providerId: BudgetProvider['id'], accountKey: string, at: number, cap = automationCapPercent(providerId)): PaceReading | null {
-  const valid = accountSamples(samples, accountKey).filter(sample => sample.at <= at)
-  const current = valid.at(-1)
-  if (!current || current.at !== at || current.resetAtMs == null || current.resetAtMs <= at) return null
-  // Readings before the window only set the high-water mark, so a flicker
-  // point already reached is not counted again when the window slides.
-  const gains = usedGains(valid as QuotaReading[])
-  let burn = 0, coverageMs = 0
-  for (let i = 1; i < valid.length; i++) {
-    const step = gains[i]
-    if (step && valid[i - 1].at > at - PACE_WINDOW_MS) { burn += step.gain; coverageMs += step.elapsedMs }
+// All calls are synchronous. Restore the previous frame on reentry or exception
+// and never retain account history between calls.
+let frame: Frame | undefined
+const pace = new WebAssembly.Instance(new WebAssembly.Module(Buffer.from(wasm, 'base64')), {
+  env: {
+    at: (i: number) => frame!.samples[i].at,
+    used: (i: number) => frame!.samples[i].usedPercent,
+    has_reset: (i: number) => frame!.samples[i].resetAtMs != null,
+    reset: (i: number) => frame!.samples[i].resetAtMs!,
+    prepare: (n: number) => { const { samples, usedGains } = frame!; frame!.gains = usedGains(samples.slice(0, n)) },
+    gain: (i: number) => frame!.gains[i]?.gain ?? 0,
+    elapsed: (i: number) => frame!.gains[i]?.elapsedMs ?? 0,
+    emit(at: number, usedPercent: number, recentPerHour: number, sustainablePerHour: number, ratio: number, coverageMs: number) {
+      frame!.reading = { at, usedPercent, recentPerHour, sustainablePerHour, ratio, coverageMs }
+    }
   }
-  const headroom = cap - current.usedPercent!
-  if (coverageMs < PACE_MIN_COVERAGE_MS || headroom <= 0) return null
-  const recentPerHour = burn / coverageMs * 3_600_000
-  const sustainablePerHour = headroom / ((current.resetAtMs - at) / 3_600_000)
-  return { at, usedPercent: current.usedPercent!, recentPerHour, sustainablePerHour, ratio: recentPerHour / sustainablePerHour, coverageMs }
+}).exports as {
+  window(): number; minimum(): number; fire(): number; clear(): number
+  accept(matches: boolean, connected: boolean, used: number, at: number, now: number): number
+  decide(count: number, cap: number, latched: boolean, exact: boolean, now: number): -1 | 0 | 1 | 2
 }
+export const PACE_WINDOW_MS = pace.window()
+export const PACE_MIN_COVERAGE_MS = pace.minimum()
+export const PACE_FIRE_RATIO = pace.fire()
+export const PACE_CLEAR_RATIO = pace.clear()
 
-/**
- * Fires when the last two samples (two monitor ticks) both read at least 3x
- * the sustainable rate; once latched it holds until a reading drops below
- * 1.5x. Undefined: no confident reading either way, so a latch stays put.
- */
-function paceVerdict(samples: QuotaSample[], providerId: BudgetProvider['id'], accountKey: string, now: number, latched: boolean, cap = automationCapPercent(providerId)):
-  { active: boolean; reading: PaceReading } | { active: false; reading: null; overCap: true } | undefined {
-  const valid = accountSamples(samples, accountKey).filter(sample => sample.at <= now)
-  const last = valid.at(-1), previous = valid.at(-2)
-  if (!last) return undefined
-  if (last.usedPercent! >= cap) return { active: false, reading: null, overCap: true }
-  const reading = paceAt(samples, providerId, accountKey, last.at, cap)
-  if (!reading) return undefined
-  if (latched) return { active: reading.ratio >= PACE_CLEAR_RATIO, reading }
-  const before = previous ? paceAt(samples, providerId, accountKey, previous.at, cap) : null
-  return { active: reading.ratio >= PACE_FIRE_RATIO && (before?.ratio ?? 0) >= PACE_FIRE_RATIO, reading }
-}
+export function createPacePolicy(usedGains: Gains) {
+  function evaluate(history: QuotaSample[], accountKey: string, now: number, cap: number, latched: boolean, exact: boolean): Verdict | undefined {
+    const samples = history.filter((s): s is QuotaSample & QuotaReading =>
+      !!pace.accept(s.accountKey === accountKey, s.connected, typeof s.usedPercent === 'number' ? s.usedPercent : NaN, s.at, now)
+    ).sort((a, b) => a.at - b.at)
+    const previous = frame
+    frame = { samples, usedGains, gains: [] }
+    try {
+      const status = pace.decide(samples.length, cap, latched, exact, now)
+      if (status === -1) return undefined
+      if (status === 2) return { active: false, reading: null, overCap: true }
+      return { active: status === 1, reading: frame.reading! }
+    } finally { frame = previous }
+  }
 
-function paceMessage(reading: PaceReading): string {
-  const rate = (value: number) => value >= 10 ? Math.round(value) : Math.round(value * 10) / 10
-  return `近 3 小時每小時用掉 ${rate(reading.recentPerHour)}%，是可持續速度（每小時 ${rate(reading.sustainablePerHour)}%）的 ${rate(reading.ratio)} 倍。新的自動工作先暫停，執行中的不受影響。`
-}
+  function paceAt(samples: QuotaSample[], providerId: BudgetProvider['id'], accountKey: string, at: number, cap = automationCapPercent(providerId)) {
+    return evaluate(samples, accountKey, at, cap, false, true)?.reading ?? null
+  }
 
+  function paceVerdict(samples: QuotaSample[], providerId: BudgetProvider['id'], accountKey: string, now: number, latched: boolean, cap = automationCapPercent(providerId)) {
+    return evaluate(samples, accountKey, now, cap, latched, false)
+  }
 
-return { paceKey, paceAt, paceVerdict, paceMessage }
+  const paceKey = (providerId: string, accountKey: string) => `${providerId}:${accountKey}:pace`
+  function paceMessage(reading: PaceReading): string {
+    const rate = (value: number) => value >= 10 ? Math.round(value) : Math.round(value * 10) / 10
+    return `近 3 小時每小時用掉 ${rate(reading.recentPerHour)}%，是可持續速度（每小時 ${rate(reading.sustainablePerHour)}%）的 ${rate(reading.ratio)} 倍。新的自動工作先暫停，執行中的不受影響。`
+  }
+  return { paceKey, paceAt, paceVerdict, paceMessage }
 }

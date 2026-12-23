@@ -34,45 +34,55 @@ var QUOTA_SPRINT_LEAD_MS = 4 * 36e5;
 var CODEX_DAY_MS = 864e5;
 var CODEX_WEEK_MS = 7 * CODEX_DAY_MS;
 
+// src/pace-wasm.json
+var wasm = "AGFzbQEAAAABNAhgAX8BfGABfwF/YAF/AGAGfHx8fHx8AGADf398AGAFf398fHwBf2AAAXxgBX98f398AX8CYwgDZW52AmF0AAADZW52CWhhc19yZXNldAABA2VudgVyZXNldAAAA2VudgdwcmVwYXJlAAIDZW52BGdhaW4AAANlbnYHZWxhcHNlZAAAA2VudgR1c2VkAAADZW52BGVtaXQAAwMIBwQFBgcGBgYFAwEAAQYIAX8BQYCAAQsHPgcGbWVtb3J5AgAGYWNjZXB0AAkFY2xlYXIACgZkZWNpZGUACwRmaXJlAAwHbWluaW11bQANBndpbmRvdwAOCvYFB8cCBgF+AX8EfAF/AXwCf0IAIQMCQCABRQ0AIAFBf2oiBBCAgICAACEFIAQQgYCAgABFDQAgBBCCgICAACIGIAVlDQAgARCDgICAACAFRAAAAABwmWTBoCEHRAAAAAAAAAAAIQhBASEJRAAAAAAAAAAAIQoCQANAIAEgCUYNASAJQX9qIQsgCUEBaiIMIQkgCxCAgICAACAHZEUNACAIIAxBf2oiCRCEgICAAKAhCCAKIAkQhYCAgACgIQogDCEJDAALCyAEEIaAgIAAIQcgCkQAAAAAQHdbQWMNACACIAehIgJEAAAAAAAAAABlDQAgACAKOQMwIAAgBzkDECAAIAU5AwggACAIIAqjRAAAAABAd0tBoiIHOQMYIAAgAiAGIAWhRAAAAABAd0tBo6MiBTkDICAAIAcgBaM5AyhCASEDCyAAIAM3AwALOAEBf0EAIQUCQCAARQ0AIAFFDQAgAkQAAAAAAABZQGUgAyAEZXEgAkQAAAAAAAAAAGZxIQULIAULCwBEAAAAAAAA+D8LwQICA38FfCOAgICAAEHAAGsiBSSAgICAAEF/IQYCQCAARQ0AIABBf2ohBwJAAkAgA0UNACAHEICAgIAAIARhDQEMAgtBAiEGIAcQhoCAgAAgAWYNAQsgBUEIaiAAIAEQiICAgAACQCAFKAIIDQBBfyEGDAELIAUrAzghCCAFKwMwIQQgBSsDKCEJIAUrAyAhCiAFKwMYIQsgBSsDECEMQQAhBgJAIAMNAAJAAkACQCACDQAgB0UNASAAQX5qEICAgIAAIAcQgICAgABiDQEMAgsgBEQAAAAAAAD4P2YhBgwCCyAHIQALIAVBCGogACABEIiAgIAAQQAhBiAERAAAAAAAAAhAZkUNACAFKAIIIAUrAzBEAAAAAAAACEBmcSEGCyAMIAsgCiAJIAQgCBCHgICAAAsgBUHAAGokgICAgAAgBgsLAEQAAAAAAAAIQAsLAEQAAAAAQHdbQQsLAEQAAAAAcJlkQQs=";
+
 // src/pace.ts
-var PACE_WINDOW_MS = 3 * 36e5;
-var PACE_MIN_COVERAGE_MS = 2 * 36e5;
-var PACE_FIRE_RATIO = 3;
-var PACE_CLEAR_RATIO = 1.5;
-function createPacePolicy(usedGains) {
-  const validUsed = (used) => used != null && Number.isFinite(used) && used >= 0 && used <= 100;
-  const accountSamples = (samples, accountKey) => samples.filter((sample) => sample.accountKey === accountKey && sample.connected && validUsed(sample.usedPercent)).sort((a, b) => a.at - b.at);
-  const paceKey = (providerId, accountKey) => `${providerId}:${accountKey}:pace`;
-  function paceAt(samples, providerId, accountKey, at, cap = automationCapPercent(providerId)) {
-    const valid = accountSamples(samples, accountKey).filter((sample) => sample.at <= at);
-    const current = valid.at(-1);
-    if (!current || current.at !== at || current.resetAtMs == null || current.resetAtMs <= at) return null;
-    const gains = usedGains(valid);
-    let burn = 0, coverageMs = 0;
-    for (let i = 1; i < valid.length; i++) {
-      const step = gains[i];
-      if (step && valid[i - 1].at > at - PACE_WINDOW_MS) {
-        burn += step.gain;
-        coverageMs += step.elapsedMs;
-      }
+var frame;
+var pace = new WebAssembly.Instance(new WebAssembly.Module(Buffer.from(wasm, "base64")), {
+  env: {
+    at: (i) => frame.samples[i].at,
+    used: (i) => frame.samples[i].usedPercent,
+    has_reset: (i) => frame.samples[i].resetAtMs != null,
+    reset: (i) => frame.samples[i].resetAtMs,
+    prepare: (n) => {
+      const { samples, usedGains } = frame;
+      frame.gains = usedGains(samples.slice(0, n));
+    },
+    gain: (i) => frame.gains[i]?.gain ?? 0,
+    elapsed: (i) => frame.gains[i]?.elapsedMs ?? 0,
+    emit(at, usedPercent, recentPerHour, sustainablePerHour, ratio, coverageMs) {
+      frame.reading = { at, usedPercent, recentPerHour, sustainablePerHour, ratio, coverageMs };
     }
-    const headroom = cap - current.usedPercent;
-    if (coverageMs < PACE_MIN_COVERAGE_MS || headroom <= 0) return null;
-    const recentPerHour = burn / coverageMs * 36e5;
-    const sustainablePerHour = headroom / ((current.resetAtMs - at) / 36e5);
-    return { at, usedPercent: current.usedPercent, recentPerHour, sustainablePerHour, ratio: recentPerHour / sustainablePerHour, coverageMs };
+  }
+}).exports;
+var PACE_WINDOW_MS = pace.window();
+var PACE_MIN_COVERAGE_MS = pace.minimum();
+var PACE_FIRE_RATIO = pace.fire();
+var PACE_CLEAR_RATIO = pace.clear();
+function createPacePolicy(usedGains) {
+  function evaluate(history, accountKey, now, cap, latched, exact) {
+    const samples = history.filter(
+      (s) => !!pace.accept(s.accountKey === accountKey, s.connected, typeof s.usedPercent === "number" ? s.usedPercent : NaN, s.at, now)
+    ).sort((a, b) => a.at - b.at);
+    const previous = frame;
+    frame = { samples, usedGains, gains: [] };
+    try {
+      const status = pace.decide(samples.length, cap, latched, exact, now);
+      if (status === -1) return void 0;
+      if (status === 2) return { active: false, reading: null, overCap: true };
+      return { active: status === 1, reading: frame.reading };
+    } finally {
+      frame = previous;
+    }
+  }
+  function paceAt(samples, providerId, accountKey, at, cap = automationCapPercent(providerId)) {
+    return evaluate(samples, accountKey, at, cap, false, true)?.reading ?? null;
   }
   function paceVerdict(samples, providerId, accountKey, now, latched, cap = automationCapPercent(providerId)) {
-    const valid = accountSamples(samples, accountKey).filter((sample) => sample.at <= now);
-    const last = valid.at(-1), previous = valid.at(-2);
-    if (!last) return void 0;
-    if (last.usedPercent >= cap) return { active: false, reading: null, overCap: true };
-    const reading = paceAt(samples, providerId, accountKey, last.at, cap);
-    if (!reading) return void 0;
-    if (latched) return { active: reading.ratio >= PACE_CLEAR_RATIO, reading };
-    const before = previous ? paceAt(samples, providerId, accountKey, previous.at, cap) : null;
-    return { active: reading.ratio >= PACE_FIRE_RATIO && (before?.ratio ?? 0) >= PACE_FIRE_RATIO, reading };
+    return evaluate(samples, accountKey, now, cap, latched, false);
   }
+  const paceKey = (providerId, accountKey) => `${providerId}:${accountKey}:pace`;
   function paceMessage(reading) {
     const rate = (value) => value >= 10 ? Math.round(value) : Math.round(value * 10) / 10;
     return `\u8FD1 3 \u5C0F\u6642\u6BCF\u5C0F\u6642\u7528\u6389 ${rate(reading.recentPerHour)}%\uFF0C\u662F\u53EF\u6301\u7E8C\u901F\u5EA6\uFF08\u6BCF\u5C0F\u6642 ${rate(reading.sustainablePerHour)}%\uFF09\u7684 ${rate(reading.ratio)} \u500D\u3002\u65B0\u7684\u81EA\u52D5\u5DE5\u4F5C\u5148\u66AB\u505C\uFF0C\u57F7\u884C\u4E2D\u7684\u4E0D\u53D7\u5F71\u97FF\u3002`;
@@ -123,17 +133,17 @@ function createObservationPolicy(usedGains) {
         }
       }
       if (!readable2 || !provider.accountKey || reset == null || !Number.isFinite(reset) || reset <= now) continue;
-      const pace = provider.sprint?.active ? null : paceVerdict(samples, provider.id, provider.accountKey, now, latched.has(paceKey(provider.id, provider.accountKey)), providerCap(provider));
-      if (pace) observations.push({
+      const pace2 = provider.sprint?.active ? null : paceVerdict(samples, provider.id, provider.accountKey, now, latched.has(paceKey(provider.id, provider.accountKey)), providerCap(provider));
+      if (pace2) observations.push({
         key: paceKey(provider.id, provider.accountKey),
         accountName: provider.name,
         rule: "pace",
-        active: pace.active,
+        active: pace2.active,
         usedPercent: used,
         remainingPercent: 100 - used,
         resetAtMs: reset,
         episodeAtMs: now,
-        ...pace.reading ? { message: paceMessage(pace.reading) } : {}
+        ...pace2.reading ? { message: paceMessage(pace2.reading) } : {}
       });
       const remaining = 100 - used;
       const rules = [
