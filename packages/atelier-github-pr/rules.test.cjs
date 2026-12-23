@@ -410,6 +410,27 @@ test('what could not become a task is shown with its rule, and on the account on
   assert.deepEqual([await where(), h.keys()], [[[], []], [comment(waiting)]])
 })
 
+test('a repository with pull requests turned off is no problem, and goes on where it was once they are back', async (t) => {
+  const { g, ship, crane, h } = world(t)
+  const id = await h.connect()
+  await h.add(id, harbor)
+  await h.read()
+  ship.pullsOff = true
+  await h.read()
+  assert.deepEqual((await h.rule()).unreadable, [])
+  const meanwhile = g.comment(crane, 1, kai, 'the others go on')
+  await h.read()
+  assert.deepEqual(h.keys(), [comment(meanwhile)])
+  ship.pullsOff = false
+  const back = g.comment(ship, 1, kai, 'and this one')
+  await h.read()
+  assert.deepEqual(h.keys(), [comment(meanwhile), comment(back)])
+  // Any other 404 of the listing is still a problem.
+  g.fail = (path) => path === '/repos/harbor/ship/pulls' && { status: 404 }
+  await h.read()
+  assert.deepEqual((await h.rule()).unreadable.map((r) => r.name), ['harbor/ship'])
+})
+
 test('repositories that cannot be read are named on their rule', async (t) => {
   const { g, ship, site, h } = world(t)
   const id = await h.connect()

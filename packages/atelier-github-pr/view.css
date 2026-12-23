@@ -3,6 +3,13 @@ body {
   color: var(--ink);
   margin: 0;
 }
+/* The page starts at the edge of its frame, which cuts off what is outside it. */
+[data-part='connection-back'] {
+  margin-left: 0;
+}
+:is([data-part='connection-list'], [data-part='connection-detail']) [data-control]:focus-visible {
+  outline-offset: -2px;
+}
 section {
   display: grid;
   gap: 14px;

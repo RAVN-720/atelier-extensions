@@ -70,6 +70,8 @@ comments open nothing.
 - An item Atelier does not take is tried again after 4 and 15 minutes, 1, 4 and 12 hours, while the others go on. After
   that, or at once when no retry can help, the page names it with a link and 略過; 立即同步 tries it once more. When the
   refusal is about a stored secret, the title and file path are left out.
+- A repository with GitHub's Pull requests feature turned off has nothing to read and is not reported as a problem. When
+  the feature is turned on again, reading goes on from the same place.
 - A pull request or listing that cannot be read is named on the page and holds back nothing else. The pull request is
   read again every round at first and less often the longer it lasts, at most 50 per repository and round; 立即同步 does
   not wait. Its own items wait 10 minutes to keep their order. One that is gone from a readable repository is given up.
