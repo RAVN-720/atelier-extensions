@@ -125,7 +125,11 @@ function createGitHub() {
     if (match[2] === 'pulls/comments') return listed(recent(published))
     const own = /^pulls\/(\d+)\/reviews\/(\d+)\/comments$/.exec(match[2])
     if (own) return listed(published.filter((c) => c.pull_request_review_id === Number(own[2])))
-    if (match[2] === 'pulls') return listed(recent([...repo.pulls.values()]).map(bare))
+    if (match[2] === 'pulls') {
+      const state = q.get('state') || 'open'
+      const rows = [...repo.pulls.values()].filter((p) => state === 'all' || p.state === state)
+      return listed((q.get('sort') === 'created' && q.get('direction') === 'asc' ? rows : recent(rows)).map(bare))
+    }
     const [, number, rest] = /^(?:pulls|issues)\/(\d+)(?:\/(\w+))?$/.exec(match[2]) ?? []
     const pr = repo.pulls.get(Number(number))
     if (!pr) return reply({ message: 'Not Found' }, 404)

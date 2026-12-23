@@ -247,7 +247,7 @@ async function round({ client, store, account, login, rules, only, again, broken
     return true
   }
   let stopped = null, me = null
-  /** Nothing before the first of these switches was turned on matters, so a listing never starts earlier. */
+  /** Incremental listings start at the earliest active switch. Pending invitations have a separate scan. */
   const started = (repo, names) => Math.min(...names.filter((name) => repo.rule.triggers[name]).map((name) => second(repo.switches[name] ?? 0)))
   const startOf = (repo, saved, names) => Math.max(saved ?? 0, repo.since, started(repo, names))
   /** Names that no longer lead to their repository, by id. */
@@ -309,12 +309,12 @@ async function round({ client, store, account, login, rules, only, again, broken
   }
 
   /**
-   * Why an item may concern the person; every switch counts only what came after it was turned on. `author` is null
+   * Why an item may concern the person; only outstanding requests can predate their switch. `author` is null
    * when it is not known who opened the pull request.
    */
   function reasons({ rule, switches }, item, author) {
     const named = (list) => list.filter((name) => rule.triggers[name] && item.at >= second(switches[name] ?? 0))
-    if (item.kind === 'review_request') return named(['review'])
+    if (item.kind === 'review_request') return rule.triggers.review ? ['review'] : []
     if (isBot(item.user) && !(rule.bots && item.at >= second(switches.bots ?? 0))) return []
     const found = named([...(author === null || author === account ? ['own'] : []), ...(mentions(item.body, me.login) ? ['mention'] : [])])
     return found.includes('mention') || author === account ? found : [...found, ...named(['joined'])]
@@ -349,7 +349,7 @@ async function round({ client, store, account, login, rules, only, again, broken
   /** Queues what concerns the person. Their own words settle what came before them in the same place. */
   async function collect(repo, items) {
     for (const { user, body, ...item } of items) {
-      if (item.at < repo.since) continue
+      if (item.kind !== 'review_request' && item.at < repo.since) continue
       const own = user?.id === account
       item.key = keyOf(item)
       if (store.known(item.key)) continue
@@ -377,7 +377,7 @@ async function round({ client, store, account, login, rules, only, again, broken
       if (own) {
         store.answer(place(repo, item), item.at)
         for (const { item: waiting } of store.queue(repo.id, Number.MAX_SAFE_INTEGER, true))
-          if (!waiting.own && waiting.at < item.at && place(repo, waiting) === place(repo, item)) {
+          if (!waiting.own && waiting.kind !== 'review_request' && waiting.at < item.at && place(repo, waiting) === place(repo, item)) {
             store.handle(waiting.key)
             store.dequeue(waiting.key)
           }
@@ -449,7 +449,7 @@ async function round({ client, store, account, login, rules, only, again, broken
             store.postpone(row, now())
             continue
           }
-        } else if (item.at >= store.answered(place(repo, item))) {
+        } else if (item.kind === 'review_request' || item.at >= store.answered(place(repo, item))) {
           // Whether it is new enough was settled when it was read.
           const wanted = item.triggers.filter((name) => repo.rule.triggers[name])
           let trigger = item.unsure ? wanted.find((name) => !['own', 'joined'].includes(name)) : wanted[0]
@@ -460,6 +460,19 @@ async function round({ client, store, account, login, rules, only, again, broken
           if (!trigger) {
             store.dequeue(item.key)
             continue
+          }
+          // An invitation can disappear while the queue waits, even without a review.
+          if (item.kind === 'review_request' && !row.event?.recorded) {
+            const { data } = await client.call(`/repos/${repo.name}/pulls/${item.number}`)
+            live(repo)
+            same(repo, data)
+            const current = pending(data) && (await request(repo, data))[0]
+            live(repo)
+            if (pending(data) && !current) throw new GitHubError('invalid_response')
+            if (!current || current.id !== item.id) {
+              store.dequeue(item.key)
+              continue
+            }
           }
           await deliver(repo, row, trigger)
         }
@@ -598,6 +611,35 @@ async function round({ client, store, account, login, rules, only, again, broken
       : []
   }
 
+  const pending = (p) => p.state === 'open' && p.requested_reviewers?.some((r) => r?.id === account)
+
+  /** One pass per activation, including rules installed before this marker existed. Keep the
+   * incremental cursor intact. A partial pass can replay safely using GitHub event ids. */
+  async function pendingReviews(repo) {
+    const enabledAt = repo.switches.review ?? repo.since
+    if (!repo.rule.triggers.review || repo.marks.pendingReviews === enabledAt) return
+    const cursor = repo.marks.pendingReviews
+    let page = cursor?.enabledAt === enabledAt ? cursor.page : 1
+    for (;;) {
+      const { data, next } = await client.call(`/repos/${repo.name}/pulls?state=open&sort=created&direction=asc&per_page=100&page=${page}`)
+      live(repo)
+      if (!Array.isArray(data)) throw new GitHubError('invalid_response')
+      for (const p of data) {
+        same(repo, p)
+        if (!pending(p)) continue
+        store.savePull(repo.id, p)
+        const items = await request(repo, p)
+        live(repo)
+        if (!items.length) throw new GitHubError('invalid_response')
+        await collect(repo, items)
+        live(repo)
+      }
+      if (!next) break
+      store.mark(repo.id, 'pendingReviews', { enabledAt, page: ++page })
+    }
+    store.mark(repo.id, 'pendingReviews', enabledAt)
+  }
+
   async function pulls(repo) {
     const saved = repo.marks.pulls ?? {}, on = repo.rule.triggers
     const start = startOf(repo, saved.at, triggers)
@@ -625,7 +667,7 @@ async function round({ client, store, account, login, rules, only, again, broken
     async function one(p) {
       const wanted = on.mention || (p.user?.id === account ? on.own : on.joined)
       if (wanted) await reviews(repo, p)
-      if (on.review && p.state === 'open' && p.requested_reviewers?.some((r) => r?.id === account)) await collect(repo, await request(repo, p))
+      if (on.review && pending(p)) await collect(repo, await request(repo, p))
       live(repo)
       if (unread(repo)[p.number]) delete unread(repo)[p.number].error
       const listed = wanted ? (await submitted(repo, p.number)).map((r) => r.id) : null
@@ -711,6 +753,7 @@ async function round({ client, store, account, login, rules, only, again, broken
         await attempt(() => comments(repo, 'reviewComments', 'pulls/comments', reviewComments))
       }
       const left = await attempt(async () => finish?.())
+      await attempt(() => pendingReviews(repo))
       failure ??= left
       live(repo)
       await flush(repo)
