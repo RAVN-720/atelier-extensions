@@ -2,6 +2,7 @@ import { messages } from '../../view-ui/i18n'
 export { getLocale, useLocale } from '../../view-ui/i18n'
 
 export const { t, msg } = messages({
+  "此規則有尚未完成的工單操作。請先在原任務重試，或暫停這條規則。": "This rule has a pending issue operation. Retry it on the original task or pause this rule.",
   "帳號設定": "Account settings",
   "{0} 條工單規則": "Issue rules: {0}",
   "Atelier 專案": "Atelier project",

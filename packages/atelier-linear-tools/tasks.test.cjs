@@ -370,3 +370,48 @@ test('a source cannot be removed or switched while its issue is being written', 
   await action
   assert.equal(f.issues.length, 2)
 })
+
+test('a legacy create without a source id cannot be redirected by changing the original team', async t => {
+  const f = open(t)
+  const { id } = await f.commands.connect({ credential: 'north' })
+  const account = JSON.parse(f.db.prepare('SELECT data FROM linear_connections').get().data)
+  const taskId = 'task-1'
+  f.db.prepare('UPDATE linear_connections SET data=?').run(JSON.stringify({ ...account, projectId: 'store', teamKey: 'ENG' }))
+  f.grants.add('store')
+  f.db.prepare('INSERT INTO linear_decisions VALUES(?,?,?)').run(taskId, id,
+    JSON.stringify({ taskId, state: 'creating', action: 'create', key: 'task:task-1:1234' }))
+  const change = { id, ruleId: id, projectId: 'store', teamKey: 'OPS' }
+  await assert.rejects(f.commands.configure(change), /尚未完成/)
+  await assert.rejects(f.commands.configure({ id, ruleId: id, remove: true }), /尚未完成/)
+  assert.equal((await f.commands.task({ taskId })).teamKey, 'ENG')
+  await f.commands.decide({ taskId, action: 'create' })
+  assert.deepEqual(f.submitted.map(row => row.external.key), ['ENG-2'])
+  await f.commands.configure(change)
+  assert.equal((await f.commands.list()).connections[0].rules[0].teamKey, 'OPS')
+})
+
+test('pending creates and bindings keep their rule recoverable while other rules can change', async t => {
+  for (const failure of ['loseCreate', 'loseSubmit']) await t.test(failure, async t => {
+    const f = open(t)
+    const taskId = 'task-1'
+    const { id } = await f.commands.connect({ credential: 'north' })
+    const cfg = { id, projectId: 'store', teamKey: 'ENG' }
+    const { ruleId } = await f.commands.configure(cfg)
+    const remove = { id, ruleId, remove: true }
+    f[failure] = true
+    await assert.rejects(f.commands.decide({ taskId, action: 'create' }))
+    await assert.rejects(f.commands.configure(remove), /尚未完成/)
+    await assert.rejects(f.commands.configure({ ...cfg, ruleId, projectId: 'studio' }), /尚未完成/)
+    const other = await f.commands.configure({ id, ruleId: null, projectId: 'studio', teamKey: 'OPS' })
+    await f.commands.configure({ id, ruleId: other.ruleId, remove: true })
+    await f.commands.configure({ ...cfg, ruleId, enabled: false })
+    assert.equal(await f.commands.task({ taskId }), null)
+    await assert.rejects(f.commands.configure(remove), /尚未完成/)
+    await f.commands.configure({ ...cfg, ruleId, enabled: true })
+    await f.commands.decide({ taskId, action: 'create' })
+    assert.equal(f.issues.length, 2)
+    assert.deepEqual(f.submitted.map(row => row.external.key), ['ENG-2'])
+    await f.commands.configure(remove)
+    assert.equal(f.grants.size, 0)
+  })
+})

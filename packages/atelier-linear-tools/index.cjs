@@ -111,6 +111,18 @@ exports.activate = (context) => {
     if (!record) return
     return choices.find(c => record.sourceId ? sourceId(c) === record.sourceId : c.id === record.accountId && c.ruleId === c.id)
   }
+  // A lost response may already represent a real Linear issue. Keep its route
+  // recoverable until the same operation finishes. Legacy rows without a sourceId
+  // belong to the original single-team rule, whose id is the connection id.
+  function requireSettled(c, rule) {
+    const current = route(c, rule)
+    const pending = db.prepare('SELECT data FROM linear_decisions WHERE connection=?').all(c.id).some(row => {
+      const record = JSON.parse(row.data)
+      return record.key && ['creating', 'binding', 'failed'].includes(record.state) &&
+        pinned([current], { ...record, accountId: c.id })
+    })
+    valid(!pending, '此規則有尚未完成的工單操作。請先在原任務重試，或暫停這條規則。')
+  }
   function select(choices, record, selected) {
     const locked = pinned(choices, record)
     if (record && record.key) valid(locked && (!selected || selected === sourceId(locked)), '請先恢復原本的 Linear 來源。')
@@ -194,6 +206,7 @@ exports.activate = (context) => {
       valid(previous || (ruleId === null && !remove), stale)
       const rules = [...c.rules]
       if (remove) {
+        requireSettled(c, previous)
         rules.splice(rules.indexOf(previous), 1)
       } else {
         const teamKey = String(rawKey || '').trim().toUpperCase()
@@ -206,6 +219,7 @@ exports.activate = (context) => {
           '這個來源與專案已有規則。')
         const same = previous && previous.teamKey === teamKey && previous.linearProjectId === linearProjectId &&
           previous.projectId === projectId && previous.assignee === assignee
+        if (previous && !same) requireSettled(c, previous)
         let linearProjectName = previous?.linearProjectName || ''
         if (on || !same) {
           editing.add(id)
