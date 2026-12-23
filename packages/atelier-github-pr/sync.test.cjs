@@ -52,15 +52,17 @@ test('a finished task is left alone: the next comment opens another', async (t) 
   assert.deepEqual(h.routed.map((e) => e.routedTo), ['task-1', 'task-2'])
 })
 
-test('nothing older than the moment sync was turned on opens a task, also after a pause', async (t) => {
+test('only pending direct review requests count before sync starts, including after a pause', async (t) => {
   const { g, repo, h } = world(t)
   g.comment(repo, 5, kai, 'old')
   g.review(repo, 5, kai, 'APPROVED', 'old')
+  g.inline(repo, 6, kai, '@mei old')
   g.ask(repo, 6, mei, kai)
-  g.now += 60_000
+  const request = 'github:1001:review_request:' + repo.pulls.get(6).events[0].id
+  g.now += 5 * 86_400_000
   const id = await h.enabled()
   await h.read()
-  assert.deepEqual(h.keys(), [])
+  assert.deepEqual(h.keys(), [request])
   await h.configure(id, { enabled: false })
   g.comment(repo, 5, kai, 'while paused')
   g.now += 60_000
@@ -70,7 +72,52 @@ test('nothing older than the moment sync was turned on opens a task, also after 
   // The request from before is still there and the pull request changed again.
   g.comment(repo, 6, kai, 'ping')
   await h.read()
-  assert.deepEqual(h.keys(), ['github:1001:comment:' + fresh.id])
+  assert.deepEqual(h.keys(), [request, 'github:1001:comment:' + fresh.id])
+})
+
+test('turning on review requests checks all open pages and skips withdrawn, completed and unrelated invitations', async (t) => {
+  const { g, repo, h } = world(t)
+  g.perPage = 2
+  for (const n of [7, 8, 9, 10, 11]) g.pull(repo, n, kai)
+  for (const n of [6, 7, 8, 11]) g.ask(repo, n, mei, kai)
+  repo.pulls.get(6).state = 'closed'
+  repo.pulls.get(7).requested_reviewers = []
+  g.review(repo, 8, mei, 'APPROVED')
+  g.ask(repo, 9, kai, mei)
+  repo.pulls.get(10).requested_teams = [{ id: 3, slug: 'crew' }]
+  g.now += 86_400_000
+  const triggers = { own: true, mention: true, joined: true, review: false }
+  const id = await h.enabled({ triggers })
+  await h.read()
+  assert.deepEqual(h.keys(), [])
+  await h.configure(id, { triggers: { ...triggers, review: true } })
+  await h.read()
+  assert.deepEqual(h.keys(), ['github:1001:review_request:' + repo.pulls.get(11).events[0].id])
+})
+
+test('upgrading an existing rule finds an unchanged pending invitation behind its saved cursor just once', async (t) => {
+  const { g, repo, h } = world(t)
+  g.ask(repo, 6, mei, kai)
+  const request = repo.pulls.get(6).events[0]
+  g.now += 86_400_000
+  const id = await h.enabled({ triggers: { own: true, mention: true, joined: false, review: false } })
+  g.pull(repo, 7, kai)
+  await h.read()
+  // Recreate the old version's persisted rule with review on but no record of checking pending invitations.
+  const stored = JSON.parse(h.db.prepare('SELECT data FROM connections').get().data)
+  stored.rules[0].triggers.review = true
+  h.db.prepare('UPDATE connections SET data=?').run(JSON.stringify(stored))
+  h.db.prepare("UPDATE repositories SET switches=json_set(switches, '$.review', since)").run()
+  const { pulls } = JSON.parse(h.db.prepare('SELECT marks FROM repositories').get().marks)
+  assert.ok(pulls.etag && pulls.at > Date.parse(request.created_at))
+  h.restart()
+  await h.read()
+  assert.deepEqual(h.keys(), ['github:1001:review_request:' + request.id])
+  h.restart()
+  await h.sync(id)
+  await h.read()
+  assert.equal(h.routed.length, 1)
+  assert.equal(h.tasks.length, 1)
 })
 
 test('switches: each trigger counts from when it was turned on; mentions reach any pull request but not issues', async (t) => {
@@ -364,4 +411,33 @@ test('work per round is bounded and the rest follows', async (t) => {
     assert.ok(g.calls.length - before <= 601)
   }
   assert.equal(new Set(h.keys()).size, 901)
+})
+
+test('a partial invitation scan resumes after restart, even if the reviewer left an ordinary comment', async (t) => {
+  const { g, repo, h } = world(t)
+  g.ask(repo, 6, mei, kai)
+  g.now += 86_400_000
+  g.perPage = 1
+  g.fail = (path, q) => q.get('state') === 'open' && q.get('page') === '2' && { status: 403 }
+  await h.enabled()
+  assert.deepEqual(h.keys(), [])
+  g.comment(repo, 6, mei, 'I will review this later')
+  g.fail = () => null
+  h.restart()
+  await h.read()
+  assert.deepEqual(h.keys(), ['github:1001:review_request:' + repo.pulls.get(6).events[0].id])
+  assert.equal(g.calls.filter(c => c.includes('state=open') && c.endsWith('&page=1')).length, 1)
+})
+
+test('only the latest still-pending invitation survives a failed handoff', async (t) => {
+  const { g, repo, h } = world(t)
+  g.ask(repo, 6, mei, kai)
+  g.now += 86_400_000
+  h.failRoute = 1
+  await h.enabled()
+  assert.equal(h.db.prepare('SELECT count(*) n FROM queue').get().n, 1)
+  repo.pulls.get(6).requested_reviewers = []
+  g.ask(repo, 6, mei, kai)
+  await h.read()
+  assert.deepEqual(h.keys(), ['github:1001:review_request:' + repo.pulls.get(6).events[1].id])
 })
