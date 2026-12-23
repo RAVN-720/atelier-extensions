@@ -61,6 +61,7 @@ function events(file, config, watched) {
         id: [file.id, comment.id, reply].join(':'),
         self,
         projectId,
+        recipient: account,
         key,
         at,
         scope,
@@ -184,7 +185,7 @@ async function round({ client, store, config, intake, shared = false, alive = ()
           requireValue(alive())
           const { scope, key, at } = event
           if (self) {
-            if (!store.routed(id)) await intake.invalidate({ projectId, scope, key, at })
+            if (!store.routed(id)) await intake.invalidate({ projectId, recipient: account, scope, key, at })
           } else if (!store.routed(id, projectId) && (await intake.route(event)).action !== 'duplicate') delivered++
           store.markRouted(id, projectId)
         })

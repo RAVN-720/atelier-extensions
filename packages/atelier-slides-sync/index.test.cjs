@@ -55,6 +55,7 @@ test('mentions, assignment, self participation, reopens and action-only replies'
     message('four', 7, { deleted: true, assigneeEmailAddress: config.email }),
   ]
   const rows = events({ ...file, comments }, config, [])
+  assert.ok(rows.every(r => r.recipient === config.account))
   assert.deepEqual(
     rows.map((row) => row.at),
     [1, 2, 4, 5, 6],

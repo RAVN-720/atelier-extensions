@@ -147,7 +147,7 @@ exports.commentRules = ({ db, ws, invalid, controller, explain, release, open, s
         // Change read positions with the rule, after all validation and grants.
         db.exec('BEGIN IMMEDIATE')
         try {
-          save({ ...before, rules, revision: before.revision + 1 })
+          save({ ...before, rules, configured: true, revision: before.revision + 1 })
           checkpoints?.(before.rules, rules)
           if (input.remove === true) clear(rule)
           db.exec('COMMIT')

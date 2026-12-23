@@ -91,6 +91,7 @@ test('an inline comment on an owned page is one event with the owned pages above
   await w.round()
   assert.equal(w.routed.length, 1)
   const [event] = w.routed
+  assert.equal(event.recipient, ME)
   assert.equal(event.scope, link(id(2)) + '?d=' + id(1, 'd'))
   assert.equal(event.resource, link(id(2)))
   assert.deepEqual(event.parents, [link(id(1))])
@@ -180,6 +181,10 @@ function installed(t, w) {
   const people = { sample: ME, other: OTHER }
   t.mock.method(globalThis, 'fetch', async (address, init) => {
     const token = init.headers.Authorization.slice(7)
+    if (address.endsWith('users/me') && p.bots?.[token])
+      return Response.json({ id: BOT, type: 'bot', bot: {
+        owner: { type: 'user', user: { id: ME, name: 'Sample' } }, workspace_name: 'Studio', workspace_id: p.bots[token],
+      } })
     if (address.endsWith('users/me'))
       return people[token]
         ? Response.json({ id: people[token], type: 'person', name: token })
@@ -370,4 +375,15 @@ test('a legacy Notion connection keeps its checkpoint and refuses a replaced tok
   await p.commands.sync({ id: account, rule: migrated.id })
   await p.idle()
   assert.match((await p.list())[0].rules[0].status.error, /另一個 Notion 帳號/)
+})
+
+test('same owner in identically named workspaces connects twice but a token cannot switch workspaces', async t => {
+  const p = installed(t, world(t))
+  p.bots = { sample: id(10), other: id(11) }
+  await p.commands.connect({ credential: 'a' })
+  await p.commands.connect({ credential: 'b' })
+  const { connections } = await p.commands.list()
+  assert.equal(connections.length, 2)
+  await assert.rejects(p.commands.connect({ id: connections[0].id, credential: 'b' }), /另一個/)
+  await assert.rejects(p.commands.connect({ credential: 'c' }), /已/)
 })

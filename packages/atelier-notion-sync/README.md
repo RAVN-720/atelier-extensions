@@ -1,6 +1,6 @@
 # Notion
 
-Comments on Notion pages you created become work in Atelier. Requires Atelier API 1.29 and an administrator.
+Comments on Notion pages you created become work in Atelier. Requires Atelier API 1.35 and an administrator.
 
 - **Whose pages.** Every page the token's person created, including pages an agent created with the same token. Pages by other people are not read, so a mention there does not arrive.
 - **Which task.** The task already handling the discussion, then an open task working on the page or on a page above it. Otherwise one new task for the whole group of pages; comments on its other pages join it. "Above" stops at the last page the person created.

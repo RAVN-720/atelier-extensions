@@ -874,7 +874,11 @@ function createSlot({ ws, db: store, id, release, revoke, others }) {
     conflict: () => conflict || unknown,
     blocked,
     proposal(origin) {
-      if (!pin || blocked() || !items.user || !require('./requests.cjs').allowed(ws, origin, items.user, routes().filter(r => !r.removed).map(r => r.projectId))) return null
+      if (!pin || blocked() || !items.user) return null
+      const saved = routes()
+      const projects = saved.filter(r => !r.removed).map(r => r.projectId)
+      if (saved.length && !projects.length) return null
+      if (!require('./requests.cjs').allowed(ws, origin, items.user, projects)) return null
       return {
         account: id, credential: items.user, label: pin.host + ' · ' + pin.userId,
         authorize: async () => {

@@ -152,6 +152,7 @@ function events(page, comments, { self, account, projectId, workflowId }) {
         self: c.self,
         event: {
           projectId,
+          recipient: account,
           ...(workflowId && { workflowId }),
           key,
           at: c.at,
