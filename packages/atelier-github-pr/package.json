@@ -11,7 +11,7 @@
     "sync"
   ],
   "category": "integration",
-  "version": "2.2.0",
+  "version": "2.3.0",
   "description": "連接 GitHub 帳號，把 PR 留言和審查邀請變成任務。也提供 PR 狀態、預覽、部署與發佈的讀取。",
   "private": true,
   "main": "./index.cjs",

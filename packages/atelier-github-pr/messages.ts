@@ -5,6 +5,7 @@ export const { t, msg } = messages({
   "選擇 GitHub 權杖": "Choose a GitHub token",
   "連接 GitHub": "Connect GitHub",
   "我開的 PR 有新留言或審查": "New comments or reviews on my pull requests",
+  "我審查或留過言的 PR 有新回覆": "New replies on pull requests I review or commented on",
   "留言提及我": "Comments that mention me",
   "有人請我審查": "Review requests for me",
   "需要重新連接": "Reconnect needed",

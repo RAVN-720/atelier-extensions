@@ -14,7 +14,7 @@ async function waitFor(read) {
   assert.fail('Expected view did not appear')
 }
 const projects = [{ id: 'one', name: 'Harbor', workflows: [{ id: 'flow', name: 'Review' }] }, { id: 'two', name: 'Studio', workflows: [] }]
-const on = { own: true, mention: true, review: true }
+const on = { own: true, joined: true, mention: true, review: true }
 const rule = (patch) => ({
   id: 'r1', scope: { type: 'owner', id: 501, name: 'harbor' }, projectId: 'one', workflowId: null, enabled: true, triggers: on, bots: false,
   replaces: null, error: null, unreadable: [], undelivered: [], synced: 1000, delivered: 3, busy: false, ...patch,
@@ -159,7 +159,7 @@ test('a new rule: owners before repositories, those with a rule cannot be chosen
   page.toggle('留言提及我').click()
   await page.press('啟用同步')
   await waitFor(() => page.button('移除規則'))
-  assert.deepEqual(page.saves()[0][1], { id: 'a', scopes: [{ type: 'repository', id: 2 }], projectId: 'one', workflowId: '', triggers: { own: true, mention: false, review: true }, bots: false, enabled: true })
+  assert.deepEqual(page.saves()[0][1], { id: 'a', scopes: [{ type: 'repository', id: 2 }], projectId: 'one', workflowId: '', triggers: { own: true, joined: true, mention: false, review: true }, bots: false, enabled: true })
   assert.equal(page.all('h1')[0].textContent, 'harbor/ship')
   assert.equal(page.all('[data-part=scopes]').length, 0)
   page.all('[data-part=connection-back]')[0].click()
@@ -248,7 +248,7 @@ test('a rule is saved with its own id, and tried or paused by itself', async (t)
   page.toggle('包含機器人的留言').click()
   await page.press('儲存')
   await waitFor(() => page.saves().length)
-  assert.deepEqual(page.saves()[0][1], { id: 'a', rule: 'r2', projectId: 'one', workflowId: '', triggers: { own: true, mention: false, review: true }, bots: true, enabled: true })
+  assert.deepEqual(page.saves()[0][1], { id: 'a', rule: 'r2', projectId: 'one', workflowId: '', triggers: { own: true, joined: true, mention: false, review: true }, bots: true, enabled: true })
   await page.press('立即同步')
   await waitFor(() => page.calls.some(([op]) => op === 'sync'))
   assert.deepEqual(page.calls.find(([op]) => op === 'sync')[1], { id: 'a', rule: 'r2' })

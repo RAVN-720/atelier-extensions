@@ -13,7 +13,7 @@ function world(t) {
   return { g: github, repo, h: install(t, { github }) }
 }
 const minutes = (n) => n * 60_000
-const own = { own: true, mention: false, review: false }
+const own = { own: true, mention: false, joined: false, review: false }
 const comment = (c) => 'github:1001:comment:' + c.id, inline = (c) => 'github:1001:review_comment:' + c.id
 
 test('one item that cannot be handed over does not hold back the others; after its last try it is shown with its link', async (t) => {
