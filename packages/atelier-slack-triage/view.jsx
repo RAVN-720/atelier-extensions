@@ -54,13 +54,51 @@ function Token({ field, title, data, run, report, busy, fallback }) {
   )
 }
 
-/**
- * Where one route sends its messages. Mentions and private messages share one project: the package
- * moves the other one with it.
- */
+function ChannelPicker({ data, channel, onChange }) {
+  const [pages, setPages] = useState({})
+  const [kind, select] = useState('public')
+  const [reading, setReading] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const page = pages[kind]
+  async function load(nextKind, cursor = '') {
+    if (reading) return
+    select(nextKind)
+    setReading(true)
+    setFailed(false)
+    try {
+      const result = await call('channels', { slot: data.id, privateChannels: nextKind === 'private', cursor })
+      const options = [...(cursor ? pages[nextKind].options : []), ...result.options]
+      setPages({ ...pages, [nextKind]: { options: [...new Map(options.map(row => [row.id, row])).values()], cursor: result.cursor } })
+    } catch {
+      setFailed(true)
+    } finally {
+      setReading(false)
+    }
+  }
+  return <>
+    <footer>
+      <Button disabled={reading} onClick={() => load('public')}>{uiText('公開頻道')}</Button>
+      <Button disabled={reading} onClick={() => load('private')}>{uiText('私人頻道')}</Button>
+      {page?.cursor && <Button disabled={reading} onClick={() => load(kind, page.cursor)}>{uiText('載入更多')}</Button>}
+    </footer>
+    {reading && <small role="status">{uiText('正在讀取頻道…')}</small>}
+    {failed && <small role="alert">{uiText('無法讀取頻道，請確認權杖權限或輸入頻道 ID。')}</small>}
+    {page && <label>{uiText('選擇頻道')}
+      <select value={page.options.some(row => row.id === channel) ? channel : ''} onChange={e => onChange(e.target.value)}>
+        <option value="">{uiText('選擇頻道')}</option>
+        {page.options.map(row => <option key={row.id} disabled={data.routes.some(r => r.channel === row.id)} value={row.id}># {row.name}</option>)}
+      </select>
+    </label>}
+    <label>{uiText('Slack 頻道 ID')}
+      <Input value={channel} onChange={e => onChange(e.target.value.trim().toUpperCase())} />
+    </label>
+  </>
+}
+
 function Route({ kind, route, data, run, busy }) {
   useUiLocale()
   const initialProject = route?.projectId || (kind === 'channel' ? '' : data.pinnedProjectId || '')
+  const [removing, confirm] = useState(false)
   const [channel, setChannel] = useState(route?.channel || '')
   const [projectId, setProject] = useState(initialProject)
   const [workflowId, setWorkflow] = useState(route?.workflowId || '')
@@ -73,13 +111,16 @@ function Route({ kind, route, data, run, busy }) {
     projectId !== initialProject ||
     workflowId !== (route?.workflowId || '') ||
     (kind === 'mention' && (count !== (route?.days ?? 30) || groups !== !!route?.groups))
+  const duplicate = kind === 'channel' && !route && data.routes.some(r => r.channel === key)
   const ready =
+    !duplicate &&
     !!project &&
     (kind !== 'mention' || (Number.isInteger(count) && count >= 1 && count <= 365)) &&
     (kind !== 'channel' || /^[CG][A-Z0-9]{5,24}$/.test(key)) &&
     (kind !== 'dm' || !!data.dmConnection?.teamId)
   const input = (enabled) => ({
     channel: key,
+    ...(kind !== 'channel' ? { independent: true } : !route ? { create: true } : {}),
     projectId,
     enabled,
     ...(kind !== 'dm' && { workflowId }),
@@ -87,12 +128,8 @@ function Route({ kind, route, data, run, busy }) {
   })
   return (
     <div data-part="route" data-kind={kind}>
-      {kind === 'channel' && !route && (
-        <label>
-          {uiText("Slack 頻道 ID")}
-          <Input value={channel} onChange={(e) => setChannel(e.target.value.toUpperCase())} />
-        </label>
-      )}
+      {kind === 'channel' && !route && <ChannelPicker data={data} channel={channel} onChange={setChannel} />}
+      {duplicate && <small role="alert">{uiText('這個頻道已有同步規則。')}</small>}
       <label>
         {uiText("專案")}
         <select value={projectId} onChange={(e) => (setProject(e.target.value), setWorkflow(''))}>
@@ -132,9 +169,6 @@ function Route({ kind, route, data, run, busy }) {
         </>
       )}
       {route?.enabled && projectId !== route.projectId && <small role="status">{uiText(moved)}</small>}
-      {kind !== 'channel' && initialProject && projectId !== initialProject && (
-        <small role="status">{uiText("標註和私訊會一起改到這個專案。")}</small>
-      )}
       <footer>
         {(!route?.enabled || changed) && (
           <Button variant="primary" disabled={busy || !ready} onClick={() => run('route', input(true))}>
@@ -149,21 +183,29 @@ function Route({ kind, route, data, run, busy }) {
             {uiText("暫停")}
           </Button>
         )}
+        {route && kind === 'channel' && (
+          <Button variant={removing ? 'danger' : 'secondary'} disabled={busy} onBlur={() => confirm(false)}
+            onClick={() => removing
+              ? run('route', { channel: route.channel, projectId: route.projectId, enabled: false, remove: true })
+              : confirm(true)}>
+            {removing ? uiText('確認移除') : uiText('移除頻道')}
+          </Button>
+        )}
       </footer>
+      {route && kind === 'channel' && <small role={removing ? 'status' : undefined}>{uiText('移除後停止接收此頻道，既有任務會保留。')}</small>}
     </div>
   )
 }
 
 const nameOf = (data) => {
   const account = accountOf(data)
-  return domainOf(account.url) || account.teamId || 'Slack'
+  return [domainOf(account.url) || account.teamId || 'Slack', account.userId].filter(Boolean).join(' · ')
 }
 const receivingOf = (data) => data.routes.some((r) => r.enabled)
 /** The list row: where mentions and private messages go, and anything that needs the person. */
 function rowOf(data) {
   const { sync, routes } = data
-  const main = routes.find((r) => r.channel === '*') || routes.find((r) => r.channel === 'dm')
-  const project = main?.projectId || data.pinnedProjectId
+  const projects = [...new Set(routes.map(r => projectName(data.projects, r.projectId)))]
   const held = routes.some((r) => r.held)
   return {
     id: data.id,
@@ -180,7 +222,7 @@ function rowOf(data) {
               ? uiText('已暫停')
               : uiText('已連線'),
     attention: data.blocked || (held && !receivingOf(data)),
-    project: project ? projectName(data.projects, project) : '',
+    project: projects.length > 1 ? msg`${routes.length} 個來源 · ${projects.length} 個專案` : projects[0],
     synced: sync.lastSync,
     error: sync.error || '',
   }
@@ -221,7 +263,7 @@ function Connection({ data, run, report, busy, back, notice }) {
         <RemoveConnection
           disabled={busy}
           onRemove={() => run('disconnect', {})}
-          note={uiText("停止同步，並清除這個工作區的同步紀錄與設定，無法復原。已開的任務和保管庫項目會保留。")}
+          note={uiText("停止同步，並清除這個帳號的同步紀錄與設定，無法復原。已開的任務和保管庫項目會保留。")}
         />
       }
     >
@@ -241,14 +283,14 @@ function Connection({ data, run, report, busy, back, notice }) {
           </SettingsSection>
           <SettingsSection title={uiText('標註我')} action={mention && <small>{stateOf(mention)}</small>}>
             {connection.teamId ? (
-              <Route key={JSON.stringify([mention, data.pinnedProjectId])} kind="mention" route={mention} {...props} />
+              <Route key={JSON.stringify(mention)} kind="mention" route={mention} {...props} />
             ) : (
               <p>{uiText("請先選擇 Slack 使用者權杖。")}</p>
             )}
           </SettingsSection>
           <SettingsSection title={uiText('私訊')} action={dm && <small>{stateOf(dm)}</small>}>
             <Token data={data} run={run} report={report} busy={busy} field="dm" title={uiText("私訊專用權杖")} fallback={uiText("沿用 Slack 使用者權杖")} />
-            <Route key={JSON.stringify([dm, data.pinnedProjectId])} kind="dm" route={dm} {...props} />
+            <Route key={JSON.stringify(dm)} kind="dm" route={dm} {...props} />
           </SettingsSection>
           <SettingsSection
             title={uiText('頻道')}
@@ -347,7 +389,7 @@ function App() {
       report('')
       after?.()
     } catch (e) {
-      report(e?.message || uiText('操作未完成，請稍後再試。'))
+      report(e?.message ? uiText(e.message) : uiText('操作未完成，請稍後再試。'))
     } finally {
       clearTimeout(timer)
       writing.current = false

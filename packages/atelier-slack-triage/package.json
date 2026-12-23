@@ -10,7 +10,7 @@
   "private": true,
   "main": "./index.cjs",
   "engines": {
-    "atelier": "^1.32.0",
+    "atelier": "^1.35.0",
     "node": ">=22.13.0"
   },
   "contributes": {
@@ -22,6 +22,7 @@
       "atelier-slack-triage.requests",
       "atelier-slack-triage.review",
       "atelier-slack-triage.list",
+      "atelier-slack-triage.channels",
       "atelier-slack-triage.route",
       "atelier-slack-triage.sync",
       "atelier-slack-triage.connect",
@@ -38,6 +39,7 @@
           "atelier-slack-triage.requests",
           "atelier-slack-triage.review",
           "atelier-slack-triage.list",
+          "atelier-slack-triage.channels",
           "atelier-slack-triage.route",
           "atelier-slack-triage.sync",
           "atelier-slack-triage.connect",

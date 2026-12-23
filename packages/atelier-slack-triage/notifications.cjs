@@ -230,6 +230,7 @@ function createNotifications({
       done.add(project + ' ' + scope)
       try {
         await intake.invalidate?.({
+          recipient: owner,
           projectId: project,
           scope,
           at,
@@ -482,6 +483,7 @@ function createNotifications({
       link: (x) => link(channel, x.ts, x.threadTs),
     })
     const result = await intake.route({
+      recipient: owner,
       at: createdAt,
       ...(taskId ? { taskId } : {}),
       projectId,

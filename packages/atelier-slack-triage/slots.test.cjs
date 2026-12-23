@@ -54,6 +54,7 @@ function fixture(t, initial = {}, legacy) {
     const ok = (data) => Response.json({ ok: true, ...data })
     if (method === 'auth.test')
       return ok({ team_id: account.teamId, user_id: account.userId, url: account.url })
+    if (method === 'conversations.list' && f.channels) return ok(f.channels(token, address.searchParams))
     if (method === 'apps.connections.open') return ok({ url: 'wss://events.slack.com/link' })
     if (method === 'search.messages') return ok({ messages: { matches: f.results(token, query) } })
     if (method === 'conversations.history') return ok({ messages: f.results(token, 'is:dm') })
@@ -212,9 +213,9 @@ test('pin team, owner and domain. Unknown connections and raced changes fail clo
     otherUser: { ...accounts.alpha, userId: 'UTHIRD' },
   }
   for (const token of ['sameHost', 'sameTeam', 'otherUser']) f.vault[token] = token
-  for (const token of ['sameHost', 'sameTeam', 'otherUser', 'alpha2']) await assert.rejects(f.add(token), /已經連線/)
+  for (const token of ['sameHost', 'sameTeam', 'alpha2']) await assert.rejects(f.add(token), /已經連線/)
   await assert.rejects(f.add('missing'), /已刪除/)
-  assert.deepEqual(f.released, ['sameHost', 'sameTeam', 'otherUser', 'alpha2', 'missing'])
+  assert.deepEqual(f.released, ['sameHost', 'sameTeam', 'alpha2', 'missing'])
   assert.equal((await f.commands.list()).connections.length, 1)
   const present = f.db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 's%_cases' AND name<>'secondary_cases'").all()
   assert.deepEqual(present.map((r) => r.name), [slot + '_cases'])
@@ -507,4 +508,54 @@ test('group tags need the switch, start when it is turned on, and stop with it',
   say()
   await sync({ slot })
   assert.equal(f.notices.length, 1)
+})
+
+test('two members in one workspace keep separate channel lists, events, projects and tokens across a restart', async t => {
+  const f = fixture(t)
+  f.accounts = { ...accounts, other: { ...accounts.alpha, userId: 'UOTHER' } }
+  f.vault.other = 'other'
+  const first = await f.add('alpha')
+  const next = await f.add('other')
+  f.channels = (token, params) => {
+    assert.equal(params.get('team_id'), 'TALPHA')
+    assert.equal(params.get('types'), 'private_channel')
+    return { channels: [{ id: 'CABC123', name: token }, { id: 'G000003', is_mpim: true },
+      { id: 'C000009', context_team_id: 'TBETA' }], response_metadata: { next_cursor: 'more' } }
+  }
+  for (const [slot, name] of [[first, 'alpha'], [next, 'other']]) {
+    assert.deepEqual(await f.commands.channels({ slot, privateChannels: true }),
+      { options: [{ id: 'CABC123', name }], cursor: 'more' })
+    await f.commands.route({ ...direct, slot, independent: true })
+    await f.commands.route({ ...direct, slot, channel: 'dm', projectId: 'second', independent: true })
+  }
+  await tick()
+  f.restart()
+  const rows = (await f.commands.list()).connections
+  assert.deepEqual(rows.map(r => [r.blocked, r.connection.userId]), [[false, 'UALPHA'], [false, 'UOTHER']])
+  for (const row of rows) assert.deepEqual(row.routes.map(r => r.projectId), ['first', 'second'])
+  const ts = ((f.time + 1000) / 1000).toFixed(6)
+  f.time += 80000
+  f.results = (token, q) => q === 'is:dm' ? [] : [
+    { ts, user: 'UAUTHOR', type: 'message', channel: { id: 'C123456' }, team_id: 'TALPHA', text: '<@UALPHA> <@UOTHER> review' },
+  ]
+  for (const slot of [first, next]) await f.commands.sync({ slot })
+  f.time += 60000
+  for (const slot of [first, next]) await f.commands.sync({ slot })
+  assert.deepEqual(f.notices.map(n => n.recipient).sort(), ['TALPHA:UALPHA', 'TALPHA:UOTHER'])
+  assert.equal(new Set(f.notices.map(n => n.key)).size, 2)
+  await f.commands.disconnect({ slot: first })
+  assert.equal((await f.get(next)).connection.userId, 'UOTHER')
+  assert.deepEqual(f.released, ['alpha'])
+})
+
+test('a channel can be removed and added again without overriding another active rule', async t => {
+  const f = fixture(t)
+  const slot = await f.add('alpha')
+  const input = { ...direct, slot, channel: 'CABC123', create: true }
+  await f.commands.route(input)
+  await assert.rejects(f.commands.route({ ...input, projectId: 'second' }), /已有同步規則/)
+  await f.commands.route({ ...input, create: false, remove: true, enabled: false })
+  assert.deepEqual((await f.get(slot)).routes, [])
+  await f.commands.route({ ...input, projectId: 'second' })
+  assert.equal((await f.get(slot)).routes[0].projectId, 'second')
 })

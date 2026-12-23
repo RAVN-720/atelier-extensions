@@ -71,7 +71,7 @@ async function mount(t) {
     async call(path, args) {
       const method = path.replace('atelier-slack-triage.', '')
       calls.push([method, structuredClone(args)])
-      return method === 'list' ? server.read() : { ok: true }
+      return method === 'list' ? server.read() : method === 'channels' ? server.channels(args) : { ok: true }
     },
   }
   w.eval(view)
@@ -92,11 +92,11 @@ test('the list shows each workspace with its state and project; its page holds t
   const { w, $, button, calls, picks, server, openRow } = await mount(t)
   const list = $('[data-part=connection-list]')
   assert.equal(list.querySelector('h1').textContent, 'Slack')
-  assert.match(list.querySelector('[data-part=connection-row]').textContent, /^example\.slack\.comStore · 上次同步 .+即時接收$/)
+  assert.match(list.querySelector('[data-part=connection-row]').textContent, /^example\.slack\.com · U1111113 個來源 · 2 個專案 · 上次同步 .+即時接收$/)
   assert.equal($('[data-part=credential]'), null)
   await openRow()
   const page = $('[data-part=connection-detail]').textContent
-  assert.equal($('[data-part=connection-detail] h1').textContent, 'example.slack.com')
+  assert.equal($('[data-part=connection-detail] h1').textContent, 'example.slack.com · U111111')
   assert.equal(w.document.activeElement, $('[data-part=connection-back]'))
   assert.match(page, /NORTH_TOKEN · 全域/)
   assert.match(page, /沿用 Slack 使用者權杖/)
@@ -144,6 +144,7 @@ test('a held channel waits for 重新啟用; a new channel and a moved project a
   assert.deepEqual(calls.filter(([m]) => m === 'route')[1][1], {
     slot: 'one',
     channel: 'C87654321',
+    create: true,
     projectId: 'p',
     enabled: true,
     workflowId: 'flow',
@@ -152,13 +153,14 @@ test('a held channel waits for 重新啟用; a new channel and a moved project a
 
   const mentions = $('[data-kind=mention]')
   change(field('專案', mentions), 'q')
-  assert.match(mentions.textContent, /標註和私訊會一起改到這個專案/)
+  assert.doesNotMatch(mentions.textContent, /標註和私訊會一起改到這個專案/)
   assert.match(mentions.textContent, /進行中的工作留在原專案/)
   button('儲存', mentions).click()
   await waitFor(() => calls.filter(([m]) => m === 'route').length === 3)
   assert.deepEqual(calls.filter(([m]) => m === 'route')[2][1], {
     slot: 'one',
     channel: '*',
+    independent: true,
     projectId: 'q',
     enabled: true,
     workflowId: '',
@@ -202,7 +204,7 @@ test('a stopped workspace shows its error on the row; Escape goes back; a new co
   server.pick = () => grant('g3', 'SOUTH')
   button('新增連線').click()
   await waitFor(() => $('[data-part=connection-detail]'))
-  assert.equal($('[data-part=connection-detail] h1').textContent, 'south.slack.com')
+  assert.equal($('[data-part=connection-detail] h1').textContent, 'south.slack.com · U2')
   assert.match($('[role=alert]').textContent, /綁定衝突/)
   assert.equal($('[data-part=credential]'), null)
   w.document.body.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
@@ -213,5 +215,21 @@ test('a stopped workspace shows its error on the row; Escape goes back; a new co
   assert.equal(rows[1].querySelector('[data-part=connection-state]').dataset.tone, 'error')
   assert.equal(w.document.activeElement, rows[1])
   await openRow()
-  assert.equal($('[data-part=connection-detail] h1').textContent, 'example.slack.com')
+  assert.equal($('[data-part=connection-detail] h1').textContent, 'example.slack.com · U111111')
+})
+
+test('browsing a private source is scoped to this account and prevents duplicate rules', async t => {
+  const { button, field, change, calls, server, openRow } = await mount(t)
+  server.channels = () => ({ options: [{ id: 'C12345678', name: 'used' }, { id: 'C0000007', name: 'design' }] })
+  await openRow()
+  button('新增頻道').click()
+  ;(await waitFor(() => button('私人頻道'))).click()
+  const select = await waitFor(() => field('選擇頻道'))
+  assert.deepEqual(calls.find(([m]) => m === 'channels')[1], { slot: 'one', privateChannels: true, cursor: '' })
+  assert.ok(select.options[1].disabled)
+  change(select, 'C0000007')
+  await waitFor(() => field('Slack 頻道 ID').value === 'C0000007')
+  change(field('Slack 頻道 ID'), 'C12345678')
+  await waitFor(() => button('啟用', select.closest('[data-part=route]')).disabled)
+  assert.equal(calls.filter(([m]) => m === 'route').length, 0)
 })

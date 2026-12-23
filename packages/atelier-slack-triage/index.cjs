@@ -3,7 +3,7 @@
 const { randomBytes } = require('node:crypto')
 const { createNotifications, watchedThreads } = require('./notifications.cjs')
 const { createHistory, earlier, taskStatus, valid } = require('./history.cjs')
-const { identify, createSlack, SlackError, api } = require('./slack.cjs')
+const { identify, createSlack, SlackError, api, assertOrigin } = require('./slack.cjs')
 const { createMentions } = require('./mentions.cjs')
 const { createGroupMentions } = require('./groups.cjs')
 const { createDirectMessages } = require('./dm.cjs')
@@ -66,7 +66,8 @@ function descriptor({ teamId, userId, url }) {
   return { teamId, userId, host: new URL(url).hostname }
 }
 const same = (a, b) => a.teamId === b.teamId && a.userId === b.userId && a.host === b.host
-const overlaps = (a, b) => a.teamId === b.teamId || a.host === b.host
+// Two users may share a workspace. A workspace id and its verified host must still agree.
+const overlaps = (a, b) => a.teamId === b.teamId ? a.host !== b.host || a.userId === b.userId : a.host === b.host
 // Work that ended keeps its project for a while: its last draft may still wait for the person, and
 // Outbox drops a draft once the project's access ends.
 const grace = 7 * 86400000
@@ -151,7 +152,7 @@ exports.activate = (context) => {
       settle(slots.filter((s) => s.conflict()))
     },
   }
-  for (const name of ['list', 'connect', 'disconnect', 'route', 'sync']) {
+  for (const name of ['list', 'channels', 'connect', 'disconnect', 'route', 'sync']) {
     context.commands.register(context.id + '.' + name, async (input = {}) => {
       try {
         valid(ws.fromOwnView(), '請從 設定 → Slack 操作。')
@@ -172,6 +173,7 @@ exports.activate = (context) => {
         else if (name !== 'disconnect') valid(!selected.blocked(), disabled)
         valid(!configuring, '正在核對工作，請稍後重試。')
         if (name === 'sync') return await selected.sync()
+        if (name === 'channels') return await selected.channels(input)
         valid(!selected?.busy(), '正在核對工作，請稍後重試。')
         configuring = true
         try {
@@ -245,7 +247,7 @@ function createSlot({ ws, db: store, id, release, revoke, others }) {
     )
     valid(
       !others().some((s) => s.accounts().some((a) => overlaps(a, owner))),
-      '這個 Slack 工作區已經連線。',
+      '這個 Slack 帳號已經連線，或工作區網址與現有連線不符。',
     )
     if (!pin) {
       db.prepare('INSERT INTO slot_guard VALUES(1,?)').run(JSON.stringify(owner))
@@ -264,7 +266,8 @@ function createSlot({ ws, db: store, id, release, revoke, others }) {
       for (const row of rows) {
         const cred = row.channel === 'dm' ? dmConnection : connection
         valid(cred.teamId)
-        if (direct(row.channel)) valid(row.projectId === pinnedProject())
+        if (direct(row.channel) && row.projectId !== pinnedProject())
+          valid(rows.some(r => direct(r.channel) && r.independent === true && r.binding))
         if (row.dmOwner) valid(row.dmOwner === dmOwner(cred))
         if (row.binding) valid(pin && same(pin, row.binding) && row.binding.projectId === row.projectId)
       }
@@ -427,6 +430,15 @@ function createSlot({ ws, db: store, id, release, revoke, others }) {
     const tagged = routes().find((r) => r.channel === '*' && r.enabled)
     const enabled = routes().filter((r) => r.enabled && !direct(r.channel))
     const notify = tagged && notifier(connection, '*')
+    const fromMentions = m => {
+      if (closed || !notify) return false
+      // Direct messages have their own reader. Do not send a tagged DM to a different project.
+      if (m.channel.startsWith('D') || m.mpim) {
+        const dmRoute = routes().find(r => r.channel === 'dm')
+        if (dmRoute && dmRoute.projectId !== tagged.projectId) return false
+      }
+      return notify.deliver(m)
+    }
     const channels = new Map(enabled.map((r) => [r.channel, notifier(connection, r.channel, true)]))
     notifiers.main = [notify, ...channels.values()].filter(Boolean)
     const reader = { ...connection, db, userToken: () => tokens.user, verify: verify('user') }
@@ -434,23 +446,24 @@ function createSlot({ ws, db: store, id, release, revoke, others }) {
       // Discover recent thread roots without submitting historical messages.
       const since = Math.max(0, tagged.autoSince - tagged.days * 86400000)
       participation = createMentions({ ...reader, since, participation: true, onMessage: (m) => {
-        if (!closed && !m.channel.startsWith('D')) return notify.deliver(m)
+        if (!m.channel.startsWith('D')) return fromMentions(m)
       } })
       participation.start()
       if (tagged.groups) {
         groups = createGroupMentions({ ...reader, since: tagged.groupsSince, onMessage: (m) => {
-          if (!closed) return notify.deliver(m)
+          return fromMentions(m)
         } })
         groups.start()
       }
       mentions = createMentions({ ...reader, since, onMessage: (m) => {
-        if (!closed) return notify.deliver(m)
+        return fromMentions(m)
       } })
       mentions.start()
     }
     if (!enabled.length && !tagged) return
     transport = createSlack({
       ...reader,
+      sharedWorkspace: () => others().some(s => s.accounts().some(a => a.teamId === connection.teamId)),
       appToken: has('app') ? () => tokens.app : undefined,
       mentions: !!tagged,
       channels: enabled.map((r) => r.channel),
@@ -460,7 +473,7 @@ function createSlot({ ws, db: store, id, release, revoke, others }) {
       // A mention or a thread the owner takes part in goes where mentions go; the rest of a routed
       // channel goes to the channel's project.
       onMessage: async (m) => {
-        if (notify && (await notify.deliver(m))) return
+        if (await fromMentions(m)) return
         // A message an earlier version already took in stays with the work it did for it.
         if (history.known(m)) return
         await channels.get(m.channel)?.deliver(m)
@@ -642,6 +655,26 @@ function createSlot({ ws, db: store, id, release, revoke, others }) {
     } catch {} // Archived: nothing there can be reached.
     return [...(row.previous || []).filter((p) => p.projectId !== projectId), { projectId: from, workflowId, threads }]
   }
+  // Fetch just one page, only on request, with this connection's verified token.
+  async function channels({ cursor = '', privateChannels = false }) {
+    valid(connection.teamId && typeof cursor === 'string' && cursor.length <= 2048 && typeof privateChannels === 'boolean')
+    const before = generation
+    await verify('user')()
+    const response = await api(globalThis.fetch, tokens.user, 'conversations.list', {
+      team_id: pin.teamId, types: privateChannels ? 'private_channel' : 'public_channel',
+      exclude_archived: 'true', limit: '150', ...(cursor && { cursor }),
+    }, new AbortController().signal)
+    valid(!closed && before === generation && !blocked() && Array.isArray(response.channels))
+    assertOrigin(response, pin.teamId, connection.url)
+    const options = []
+    for (const row of response.channels) {
+      if (!row || row.is_im || row.is_mpim || row.is_archived || !/^[CG][A-Z0-9]{5,24}$/.test(row.id)) continue
+      if (row.context_team_id && row.context_team_id !== pin.teamId) continue
+      options.push({ id: row.id, name: typeof row.name === 'string' ? row.name.slice(0, 128) : row.id })
+    }
+    const next = response.response_metadata?.next_cursor
+    return { options, cursor: typeof next === 'string' && next && next !== cursor ? next : null }
+  }
   async function route(input) {
     const { channel, projectId, enabled } = input
     const workflowId = input.workflowId || ''
@@ -652,6 +685,8 @@ function createSlot({ ws, db: store, id, release, revoke, others }) {
     )
     const rows = routes(),
       old = rows.find((r) => r.channel === channel)
+    if (input.remove === true) valid(!direct(channel) && old && !enabled && old.projectId === projectId)
+    if (input.create === true) valid(!old || old.removed, '這個頻道已有同步規則。')
     // Channels look back as far as before to find threads people still answer; private messages only
     // take what arrives.
     const days = input.days ?? old?.days ?? (channel === 'dm' ? 1 : 30)
@@ -662,8 +697,9 @@ function createSlot({ ws, db: store, id, release, revoke, others }) {
     if (enabled) await (channel === 'dm' ? verify('dm', dmScopes) : verify('user'))()
     const available = intake.projects()
     const project = available.find((p) => p.id === projectId)
-    // Direct mentions and direct messages share one project, so they move together.
-    const together = direct(channel)
+    // Older settings forms explicitly promised to move these routes together.
+    // Once separated, a stale form must never silently redirect the other source.
+    const together = direct(channel) && input.independent !== true && !rows.some(r => direct(r.channel) && r.independent)
     const affected = () =>
       stored().filter((r) => r.channel === channel || (together && direct(r.channel)))
     if (enabled || affected().some((r) => r.projectId !== projectId)) valid(project)
@@ -675,6 +711,8 @@ function createSlot({ ws, db: store, id, release, revoke, others }) {
     const kept = old?.enabled && enabled
     const value = {
       unified: true,
+      ...(direct(channel) && !together && { independent: true }),
+      ...(!direct(channel) && input.remove === true && { removed: true }),
       ...(tagsGroups ? { groups: true, groupsSince: kept && old.groups ? old.groupsSince : time } : {}),
       channel,
       projectId,
@@ -782,7 +820,7 @@ function createSlot({ ws, db: store, id, release, revoke, others }) {
       pinnedProjectId: pinnedProject(),
       projects: intake.projects(),
       dmConnection: teamId ? { teamId, userId, url } : {},
-      routes: routes().map(({ channel, projectId, workflowId, days, enabled, groups, held, previous }) => {
+      routes: routes().filter(r => !r.removed).map(({ channel, projectId, workflowId, days, enabled, groups, held, previous }) => {
         const open = earlier({ previous }).map(({ projectId }) => ({ projectId }))
         return {
           channel,
@@ -828,6 +866,7 @@ function createSlot({ ws, db: store, id, release, revoke, others }) {
     stop,
     list,
     sync,
+    channels,
     needs,
     tidy,
     accounts,
@@ -835,7 +874,7 @@ function createSlot({ ws, db: store, id, release, revoke, others }) {
     conflict: () => conflict || unknown,
     blocked,
     proposal(origin) {
-      if (!pin || blocked() || !items.user || !require('./requests.cjs').allowed(ws, origin, items.user, routes().map(r => r.projectId))) return null
+      if (!pin || blocked() || !items.user || !require('./requests.cjs').allowed(ws, origin, items.user, routes().filter(r => !r.removed).map(r => r.projectId))) return null
       return {
         account: id, credential: items.user, label: pin.host + ' · ' + pin.userId,
         authorize: async () => {
