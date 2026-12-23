@@ -109,9 +109,11 @@ function createGitHub() {
     if (path === '/user/installations') return token.startsWith('ghu') ? listed(g.installed ?? [{ id: 7 }], (installations) => ({ installations })) : reply({ message: 'not an app' }, 403)
     if (/^\/user\/installations\/\d+\/repositories$/.test(path)) return listed(shown, (repositories) => ({ repositories }))
     if (path === '/graphql') return reply(g.graphql(JSON.parse(init.body)))
-    const match = /^\/repos\/([^/]+\/[^/]+)\/(.+)$/.exec(path)
+    const match = /^\/repos\/([^/]+\/[^/]+)(?:\/(.+))?$/.exec(path)
     const repo = match && [...g.repos.values()].find((r) => !r.hidden && r.name.toLowerCase() === match[1].toLowerCase())
     if (!repo) return [...g.repos.values()].some((r) => match && r.formerly === match[1]) ? reply({}, 301, { location: 'https://api.github.com/repositories/1' }) : reply({ message: 'Not Found' }, 404)
+    if (!match[2]) return reply({ id: repo.id, full_name: repo.name, has_pull_requests: !repo.pullsOff })
+    if (repo.pullsOff && /^pulls(\/\d|$)/.test(match[2])) return reply({ message: 'Not Found' }, 404)
     const recent = (rows) => {
       const sign = q.get('direction') === 'asc' ? 1 : -1
       return rows.filter((r) => !q.get('since') || r.updated_at >= q.get('since').replace(/\.\d+Z/, 'Z'))
@@ -303,11 +305,11 @@ function install(t, { github = createGitHub(), db = new DatabaseSync(':memory:')
     await h.settle()
     return now.id
   }
-  /** Another rule, syncing to project one from this moment. */
+  /** Another rule, or one for each of several scopes, syncing to project one from this moment. */
   h.add = async (id, scope, change = {}) => {
-    const { rule } = await h.commands.configure({ id, projectId: 'one', workflowId: null, enabled: true, triggers: { own: true, mention: true, review: true }, bots: false, ...change, scope })
+    const { rules } = await h.commands.configure({ id, projectId: 'one', workflowId: null, enabled: true, triggers: { own: true, mention: true, review: true }, bots: false, ...change, scopes: [scope].flat() })
     await h.settle()
-    return rule
+    return rules[0]
   }
   h.remove = async (id, rule) => {
     await h.commands.removeRule({ id, rule })

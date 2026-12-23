@@ -1,8 +1,8 @@
 import { getLocale, msg, t as uiText, useLocale as useUiLocale } from './messages'
 import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { ChevronRight } from 'lucide-react'
-import { Button, Input, Pressable, Radio } from '../../view-ui/Controls'
+import { ChevronRight, X } from 'lucide-react'
+import { Button, Checkbox, Input, Pressable } from '../../view-ui/Controls'
 import { ConnectionDetail, ConnectionList, RemoveConnection, syncTime, useConnectionNav } from '../../view-ui/Connections'
 import { CredentialButton, credentialLabel } from '../../view-ui/CredentialButton'
 import { LoadingSkeleton } from '../../view-ui/LoadingSkeleton'
@@ -264,17 +264,23 @@ function RemoveRule({ rule, disabled, onRemove }) {
 }
 
 const same = (a, b) => a?.type === b?.type && a?.id === b?.id
-/** Which owner or repository a new rule is for. One that has a rule already cannot be chosen again. */
-function Scope({ data, value, onChange }) {
+/** What new rules can be for: owners first, then repositories. One with a rule already cannot be chosen again. */
+const optionsOf = (data) =>
+  [
+    ...data.owners.map(({ id, name }) => ({ scope: { type: 'owner', id }, name, label: msg`${name}（所有儲存庫）` })),
+    ...data.available.map(({ id, name, owner }) => ({ scope: { type: 'repository', id }, owner, name, label: name })),
+  ].map((option) => ({ ...option, taken: data.rules.some((rule) => same(rule.scope, option.scope)) }))
+const picks = (scopes, scope) => scopes.some((s) => same(s, scope))
+/** All repositories of a chosen owner come with it. */
+const covered = (scopes, { owner }) => !!owner && picks(scopes, { type: 'owner', id: owner })
+
+/** The owners and repositories to add a rule for, each its own. */
+function Scopes({ options, value, onChange }) {
   useUiLocale()
   const [filter, setFilter] = useState('')
-  const options = [
-    ...data.owners.map(({ id, name }) => ({ scope: { type: 'owner', id }, name, label: msg`${name}（所有儲存庫）` })),
-    ...data.available.map(({ id, name }) => ({ scope: { type: 'repository', id }, name, label: name })),
-  ]
   const found = options.filter(({ name }) => name.toLowerCase().includes(filter.trim().toLowerCase()))
-  // What a save would use never leaves the list.
-  const shown = options.filter((option) => found.includes(option) || same(option.scope, value))
+  const chosen = options.filter(({ scope }) => picks(value, scope))
+  const drop = (scope) => onChange((old) => old.filter((s) => !same(s, scope)))
   return (
     <fieldset>
       <legend>{uiText('同步對象')}</legend>
@@ -282,18 +288,33 @@ function Scope({ data, value, onChange }) {
         <Input type="search" aria-label={uiText('搜尋同步對象')} placeholder={uiText('搜尋')} value={filter} onChange={(e) => setFilter(e.target.value)} />
       )}
       {!found.length && filter && <p role="status">{uiText('沒有符合搜尋的帳號或儲存庫。')}</p>}
-      {shown.length > 0 && (
+      {found.length > 0 && (
         <div data-part="scopes">
-          {shown.map(({ scope, label }) => {
-            const taken = data.rules.some((rule) => same(rule.scope, scope))
+          {found.map((option) => {
+            const { scope, label, taken } = option, included = !taken && covered(value, option)
             return (
               <label key={scope.type + scope.id} data-part="check">
-                <Radio name="scope" disabled={taken} checked={same(scope, value)} onChange={() => onChange(scope)} />
+                <Checkbox
+                  disabled={taken || included}
+                  checked={included || picks(value, scope)}
+                  onChange={(e) => (e.target.checked ? onChange((old) => [...old, scope]) : drop(scope))}
+                />
                 <span>{label}</span>
-                {taken && <small>{uiText('已有規則')}</small>}
+                {(taken || included) && <small>{taken ? uiText('已有規則') : uiText('已包含')}</small>}
               </label>
             )
           })}
+        </div>
+      )}
+      {/* What a save would use, whatever is searched. */}
+      {chosen.length > 0 && (
+        <div data-part="chosen" role="group" aria-label={uiText('已選的同步對象')}>
+          {chosen.map(({ scope, label }) => (
+            <Button key={scope.type + scope.id} aria-label={msg`取消選取 ${label}`} onClick={() => drop(scope)}>
+              {label}
+              <X aria-hidden="true" size={14} />
+            </Button>
+          ))}
         </div>
       )}
     </fieldset>
@@ -311,7 +332,10 @@ function Fields({ data, rule, projects, disabled, run, onSaved }) {
   const stored = rule ?? { ...fresh, projectId: projects.some((p) => p.id === data.projectId) ? data.projectId : null }
   const { enabled } = stored
   const saved = formOf(stored)
-  const [scope, setScope] = useState(null)
+  const [picked, setPicked] = useState([])
+  const options = rule ? [] : optionsOf(data)
+  // Without what is gone, got a rule meanwhile, or comes with its owner.
+  const chosen = options.filter((option) => picks(picked, option.scope) && !option.taken && !covered(picked, option))
   // Only what the person changed, so that a save or a refresh renews the rest and never takes an edit away.
   const [edits, setEdits] = useState({})
   const edit = (values) => setEdits((old) => ({ ...old, ...values }))
@@ -320,24 +344,31 @@ function Fields({ data, rule, projects, disabled, run, onSaved }) {
   const { projectId, workflowId, bots } = values
   const workflows = projects.find((p) => p.id === projectId)?.workflows || []
   const changed = !rule || Object.keys(saved).some((name) => values[name] !== saved[name])
-  const complete = projectId && (rule || scope) && names.some((name) => values[name])
+  const complete = projectId && (rule || chosen.length) && names.some((name) => values[name])
   const shown = useRef(false)
   useEffect(() => {
     shown.current = true
     return () => void (shown.current = false)
   }, [])
-  const owner = scope?.type === 'repository' && data.available.find((r) => r.id === scope.id)?.owner
-  const replaced = rule ? rule.replaces : data.rules.find((r) => owner && same(r.scope, { type: 'owner', id: owner }))?.scope.name
+  const replaced = rule
+    ? [rule.replaces].filter(Boolean)
+    : data.rules.filter((r) => r.scope.type === 'owner' && chosen.some(({ owner }) => owner === r.scope.id)).map((r) => r.scope.name)
   const save = async (values) => {
-    const result = await run('configure', { id, ...(rule ? { rule: rule.id } : { scope }), ...values })
+    const result = await run('configure', { id, ...(rule ? { rule: rule.id } : { scopes: chosen.map(({ scope }) => scope) }), ...values })
     // Not after the person went elsewhere meanwhile.
-    if (!rule && result?.rule && shown.current) onSaved(result.rule)
+    if (!rule && result?.rules && shown.current) onSaved(result.rules)
   }
   return (
     <section aria-label={uiText('同步規則')}>
       {rule?.synced && <span data-part="status">{msg`上次同步 ${syncTime(rule.synced)} · 接收 ${rule.delivered} 則`}</span>}
-      {!rule && <Scope data={data} value={scope} onChange={setScope} />}
-      {replaced && <p data-part="replaces">{msg`這個儲存庫不套用 ${replaced} 的規則；暫停這條規則時也不會同步。`}</p>}
+      {!rule && <Scopes options={options} value={chosen.map(({ scope }) => scope)} onChange={setPicked} />}
+      {replaced.length > 0 && (
+        <p data-part="replaces">
+          {rule || chosen.length === 1
+            ? msg`這個儲存庫不套用 ${replaced[0]} 的規則；暫停這條規則時也不會同步。`
+            : msg`選取的儲存庫會有自己的規則，不套用 ${replaced.join(getLocale() === 'en' ? ', ' : '、')} 的規則；暫停時也不會同步。`}
+        </p>
+      )}
       <SelectField
         label={uiText('專案')}
         placeholder={uiText('選擇專案')}
@@ -372,7 +403,7 @@ function Fields({ data, rule, projects, disabled, run, onSaved }) {
           </Button>
         )}
         {!enabled && changed && (
-          <Button disabled={disabled || !projectId || !(rule || scope)} onClick={() => save({ ...inputOf(values), enabled: false })}>
+          <Button disabled={disabled || !projectId || !(rule || chosen.length)} onClick={() => save({ ...inputOf(values), enabled: false })}>
             {uiText('只儲存')}
           </Button>
         )}
@@ -483,7 +514,13 @@ function App() {
         {...common}
         rule={current.rules.find((r) => r.id === rule)}
         back={() => nav.open(account)}
-        onSaved={(id) => (setMade(id), nav.open(account + '/' + id))}
+        onSaved={([id, ...more]) => {
+          // Several are shown together, on the account's page.
+          opened.current = id
+          if (more.length) return nav.open(account)
+          setMade(id)
+          nav.open(account + '/' + id)
+        }}
       />
     )
   if (current)

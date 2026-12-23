@@ -451,17 +451,22 @@ exports.activateConnections = (context) => {
         invalid(explain(e))
       }
     },
-    /** Changes the rule `rule`, or adds one for `scope`. */
-    async configure({ id, rule: ruleId, scope, projectId, workflowId, enabled, triggers: chosen, bots }) {
+    /** Changes the rule `rule`, or adds one with these settings for each of `scopes`: all of them or none. */
+    async configure({ id, rule: ruleId, scopes, projectId, workflowId, enabled, triggers: chosen, bots }) {
       const c = read(id)
       if (!c) invalid('請重新整理連線。')
       const previous = ruleId === undefined ? null : c.rules.find((rule) => rule.id === ruleId)
       if (previous === undefined) invalid('請重新整理連線。')
-      if (previous && scope !== undefined && (scope?.type !== previous.scope.type || scope.id !== previous.scope.id)) invalid('同步對象不能更改，請新增另一條規則。')
-      const store = createStore(db, id)
-      const target = previous?.scope ?? scopeOf(scope, store.repositories())
-      if (!target) invalid('請選擇同步對象。')
-      if (!previous && c.rules.some((rule) => rule.scope.type === target.type && rule.scope.id === target.id)) invalid('這個同步對象已經有規則。')
+      if (previous && scopes !== undefined) invalid('同步對象不能更改，請新增另一條規則。')
+      let targets = [previous?.scope]
+      if (!previous) {
+        const rows = createStore(db, id).repositories()
+        targets = Array.isArray(scopes) ? scopes.map((scope) => scopeOf(scope, rows)) : []
+        if (!targets.length || targets.includes(null)) invalid('請選擇同步對象。')
+        targets = [...new Map(targets.map((scope) => [scope.type + scope.id, scope])).values()]
+        const taken = targets.find((target) => c.rules.some(({ scope }) => scope.type === target.type && scope.id === target.id))
+        if (taken) invalid('這個同步對象已經有規則。')
+      }
       if (typeof enabled !== 'boolean') invalid('請選擇專案。')
       // A rule whose project or workflow is gone can still be paused.
       if (!previous || enabled || projectId !== previous.projectId || (workflowId || null) !== previous.workflowId) {
@@ -471,18 +476,18 @@ exports.activateConnections = (context) => {
       }
       if (typeof bots !== 'boolean' || !triggers.every((name) => typeof chosen?.[name] === 'boolean')) invalid('請重新選擇開任務的時機。')
       if (enabled && !triggers.some((name) => chosen[name])) invalid('請至少開啟一個開任務的時機。')
-      const next = {
-        id: previous?.id ?? randomUUID(), scope: target, projectId, workflowId: workflowId || null, enabled,
+      const next = targets.map((scope) => ({
+        id: previous?.id ?? randomUUID(), scope, projectId, workflowId: workflowId || null, enabled,
         triggers: Object.fromEntries(triggers.map((name) => [name, chosen[name]])), bots, revision: (previous?.revision ?? 0) + 1,
-      }
+      }))
       if (enabled) ws.intake.authorize(projectId, true)
-      follow(c, previous ? c.rules.map((rule) => (rule === previous ? next : rule)) : [...c.rules, next])
+      follow(c, previous ? c.rules.map((rule) => (rule === previous ? next[0] : rule)) : [...c.rules, ...next])
       await outdateOwn(id)
       settle({ rules: previous ? [previous] : [] })
-      const last = ruleStatuses.get(next.id)
-      if (last) ruleStatuses.set(next.id, { ...last, error: null })
-      if (enabled) run(id, [next.id], { changed: true })
-      return { rule: next.id }
+      const ids = next.map((rule) => rule.id), last = previous && ruleStatuses.get(previous.id)
+      if (last) ruleStatuses.set(previous.id, { ...last, error: null })
+      if (enabled) run(id, ids, { changed: true })
+      return { rules: ids }
     },
     async removeRule({ id, rule: ruleId }) {
       const c = read(id), previous = c?.rules.find((rule) => rule.id === ruleId)

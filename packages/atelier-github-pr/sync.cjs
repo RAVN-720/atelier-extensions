@@ -636,6 +636,13 @@ async function round({ client, store, account, login, rules, only, again, broken
     }
   }
 
+  /** GitHub answers a pull request listing with 404 also when the repository has the Pull requests feature turned off. */
+  async function withoutPulls(repo) {
+    const { data } = await client.call('/repos/' + repo.name)
+    live(repo)
+    return data?.id === repo.id && data.has_pull_requests === false
+  }
+
   async function visit(repo) {
     let failure = null
     /** One listing that fails leaves the others, and what is already queued, at work. */
@@ -650,7 +657,15 @@ async function round({ client, store, account, login, rules, only, again, broken
     }
     try {
       const { own, mention } = repo.rule.triggers
-      const finish = await attempt(() => pulls(repo))
+      let off = false
+      const finish = await attempt(() =>
+        pulls(repo).catch(async (error) => {
+          if (error.code !== 'not_found' || !(await withoutPulls(repo))) throw error
+          off = true
+        }),
+      )
+      // There is nothing to read; its place stays for when the feature is turned on again.
+      if (off) return store.read(repo.id, now(), null)
       if (own || mention) {
         await attempt(() => comments(repo, 'comments', 'issues/comments', issueComments))
         await attempt(() => comments(repo, 'reviewComments', 'pulls/comments', reviewComments))

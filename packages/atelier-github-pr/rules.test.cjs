@@ -41,6 +41,30 @@ test('one account follows a rule per owner and per repository, each with its own
   assert.deepEqual(rules.map((r) => [r.scope, r.replaces, r.delivered]), [[{ ...harbor, name: 'harbor' }, null, 1], [{ ...repository(1), name: 'harbor/ship' }, 'harbor', 2]])
 })
 
+test('rules for several scopes are added together, each its own, or none when one cannot be', async (t) => {
+  const h = install(t)
+  const ship = h.github.repo(1, 'harbor/ship'), site = h.github.repo(3, 'studio/site')
+  for (const [repo, number] of [[ship, 6], [site, 7]]) h.github.pull(repo, number, people.mei)
+  const id = await h.connect()
+  const rules = async () => (await h.list())[0].rules
+  for (const scopes of [undefined, [], [repository(1), repository(99)], [repository(1), null]]) {
+    await assert.rejects(h.commands.configure({ id, scopes, projectId: 'one', enabled: true, triggers: only('own'), bots: false }), /請選擇同步對象/)
+    assert.deepEqual(await rules(), [])
+  }
+  // The same one twice is one rule.
+  await h.add(id, [repository(1), owner(502), repository(1)])
+  assert.deepEqual((await rules()).map((r) => [r.scope.name, r.projectId, r.enabled]), [['harbor/ship', 'one', true], ['studio', 'one', true]])
+  await assert.rejects(h.add(id, [owner(501), repository(1)]), /已經有規則/)
+  assert.equal((await rules()).length, 2)
+  h.github.now += 60_000
+  const first = h.github.comment(ship, 6, people.kai, 'one'), second = h.github.comment(site, 7, people.kai, 'two')
+  await h.read()
+  assert.deepEqual(h.keys().sort(), [first, second].map((c) => 'github:1001:comment:' + c.id).sort())
+  // Changing one leaves the other.
+  await h.configure(id, { enabled: false }, (await rules())[0].id)
+  assert.deepEqual((await rules()).map((r) => r.enabled), [false, true])
+})
+
 test('a paused rule of a repository keeps it out of its owner’s rule', async (t) => {
   const { g, ship, crane, h } = world(t)
   const id = await h.connect()
@@ -300,7 +324,7 @@ test('changing one rule leaves the round to the others; only its own repositorie
     let done
     g.before = async (path) => {
       if (done || !path.startsWith('/repos/harbor/ship/')) return
-      done = act === 'add' ? h.commands.configure({ id, scope: repository(2), projectId: 'two', enabled: true, triggers: only('own'), bots: false })
+      done = act === 'add' ? h.commands.configure({ id, scopes: [repository(2)], projectId: 'two', enabled: true, triggers: only('own'), bots: false })
         : act === 'change' ? h.configure(id, { bots: true }, rule)
         : act === 'pause' ? h.configure(id, { enabled: false }, rule) : h.commands.removeRule({ id, rule })
       await null
@@ -384,6 +408,27 @@ test('what could not become a task is shown with its rule, and on the account on
   assert.deepEqual(await where(), [[], [comment(waiting)]])
   await h.sync(id)
   assert.deepEqual([await where(), h.keys()], [[[], []], [comment(waiting)]])
+})
+
+test('a repository with pull requests turned off is no problem, and goes on where it was once they are back', async (t) => {
+  const { g, ship, crane, h } = world(t)
+  const id = await h.connect()
+  await h.add(id, harbor)
+  await h.read()
+  ship.pullsOff = true
+  await h.read()
+  assert.deepEqual((await h.rule()).unreadable, [])
+  const meanwhile = g.comment(crane, 1, kai, 'the others go on')
+  await h.read()
+  assert.deepEqual(h.keys(), [comment(meanwhile)])
+  ship.pullsOff = false
+  const back = g.comment(ship, 1, kai, 'and this one')
+  await h.read()
+  assert.deepEqual(h.keys(), [comment(meanwhile), comment(back)])
+  // Any other 404 of the listing is still a problem.
+  g.fail = (path) => path === '/repos/harbor/ship/pulls' && { status: 404 }
+  await h.read()
+  assert.deepEqual((await h.rule()).unreadable.map((r) => r.name), ['harbor/ship'])
 })
 
 test('repositories that cannot be read are named on their rule', async (t) => {
