@@ -1,9 +1,9 @@
 {
   "name": "atelier-railway",
-  "displayName": "Railway Deployment Checks",
-  "displayNames": {"zh-TW": "Railway 部署驗證", "en": "Railway Deployment Checks"},
+  "displayName": "Railway",
+  "displayNames": {"zh-TW": "Railway", "en": "Railway"},
   "tags": ["railway", "deployment", "checks"],
-  "version": "1.1.1",
+  "version": "1.1.2",
   "description": "Railway deployment verification for Atelier",
   "private": true,
   "main": "./index.cjs",
