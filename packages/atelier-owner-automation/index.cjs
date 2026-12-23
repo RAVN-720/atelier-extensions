@@ -805,8 +805,11 @@ function createOwnerLoop(host) {
         });
       }
     }
-    if (ownerHour(now) >= OWNERS_TIMING.dailyReviewHour && !projectOwner && !db.prepare("SELECT 1 FROM owner_wake_log w LEFT JOIN owner_runs r ON r.id=w.run_id WHERE w.owner_id=? AND w.date=? AND w.reason='daily_review' AND (w.run_id IS NULL OR r.id IS NULL OR r.status<>'failed')").get(owner.id, today)) {
-      due.push({ reason: "daily_review", standalone: true, detail: `daily_review: ${today}`, commit: { reason: "daily_review" } });
+    const reviewDelivery = projectOwner && owner.loop.includes("workflowConvergence") && process.env.ATELIER_OWNER_PROJECT_PROGRESS !== "off" && !isQuietHour(now) && db.prepare(`SELECT 1 FROM project_owners p JOIN owner_state s ON s.id='delivery-limits:'||p.project_id
+        WHERE p.owner_id=?`).get(owner.id);
+    if (ownerHour(now) >= OWNERS_TIMING.dailyReviewHour && (!projectOwner || reviewDelivery) && !db.prepare("SELECT 1 FROM owner_wake_log w LEFT JOIN owner_runs r ON r.id=w.run_id WHERE w.owner_id=? AND w.date=? AND w.reason='daily_review' AND (w.run_id IS NULL OR r.id IS NULL OR r.status<>'failed')").get(owner.id, today)) {
+      const detail = reviewDelivery ? `daily_review: ${today}. Review workflowConvergence against verified delivery. Keep routine findings in this internal run.` : `daily_review: ${today}`;
+      due.push({ reason: "daily_review", standalone: true, detail, commit: { reason: "daily_review" } });
     }
     const recoveryTasks = new Set(taskRecoveries(db).filter((row) => row.resolvedAt === null).map((row) => row.taskId));
     const links = db.prepare("SELECT task_id AS id FROM owner_loop_tasks WHERE owner_id=? ORDER BY created_at DESC LIMIT 200").all(owner.id);
