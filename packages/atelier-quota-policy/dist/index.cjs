@@ -39,7 +39,8 @@ var wasm = "AGFzbQEAAAABNAhgAX8BfGABfwF/YAF/AGAGfHx8fHx8AGADf398AGAFf398fHwBf2AA
 
 // src/pace.ts
 var frame;
-var pace = new WebAssembly.Instance(new WebAssembly.Module(Buffer.from(wasm, "base64")), {
+var compiled = new WebAssembly.Module(Buffer.from(wasm, "base64"));
+var instantiate = () => new WebAssembly.Instance(compiled, {
   env: {
     at: (i) => frame.samples[i].at,
     used: (i) => frame.samples[i].usedPercent,
@@ -56,6 +57,7 @@ var pace = new WebAssembly.Instance(new WebAssembly.Module(Buffer.from(wasm, "ba
     }
   }
 }).exports;
+var pace = instantiate();
 var PACE_WINDOW_MS = pace.window();
 var PACE_MIN_COVERAGE_MS = pace.minimum();
 var PACE_FIRE_RATIO = pace.fire();
@@ -66,12 +68,16 @@ function createPacePolicy(usedGains) {
       (s) => !!pace.accept(s.accountKey === accountKey, s.connected, typeof s.usedPercent === "number" ? s.usedPercent : NaN, s.at, now)
     ).sort((a, b) => a.at - b.at);
     const previous = frame;
+    const instance = previous ? instantiate() : pace;
     frame = { samples, usedGains, gains: [] };
     try {
-      const status = pace.decide(samples.length, cap, latched, exact, now);
+      const status = instance.decide(samples.length, cap, latched, exact, now);
       if (status === -1) return void 0;
       if (status === 2) return { active: false, reading: null, overCap: true };
       return { active: status === 1, reading: frame.reading };
+    } catch (error) {
+      if (instance === pace) pace = instantiate();
+      throw error;
     } finally {
       frame = previous;
     }

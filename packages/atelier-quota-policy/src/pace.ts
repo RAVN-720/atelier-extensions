@@ -11,7 +11,8 @@ type Frame = { samples: QuotaReading[]; usedGains: Gains; gains: ReturnType<Gain
 // All calls are synchronous. Restore the previous frame on reentry or exception
 // and never retain account history between calls.
 let frame: Frame | undefined
-const pace = new WebAssembly.Instance(new WebAssembly.Module(Buffer.from(wasm, 'base64')), {
+const compiled = new WebAssembly.Module(Buffer.from(wasm, 'base64'))
+const instantiate = () => new WebAssembly.Instance(compiled, {
   env: {
     at: (i: number) => frame!.samples[i].at,
     used: (i: number) => frame!.samples[i].usedPercent,
@@ -29,6 +30,7 @@ const pace = new WebAssembly.Instance(new WebAssembly.Module(Buffer.from(wasm, '
   accept(matches: boolean, connected: boolean, used: number, at: number, now: number): number
   decide(count: number, cap: number, latched: boolean, exact: boolean, now: number): -1 | 0 | 1 | 2
 }
+let pace = instantiate()
 export const PACE_WINDOW_MS = pace.window()
 export const PACE_MIN_COVERAGE_MS = pace.minimum()
 export const PACE_FIRE_RATIO = pace.fire()
@@ -40,12 +42,19 @@ export function createPacePolicy(usedGains: Gains) {
       !!pace.accept(s.accountKey === accountKey, s.connected, typeof s.usedPercent === 'number' ? s.usedPercent : NaN, s.at, now)
     ).sort((a, b) => a.at - b.at)
     const previous = frame
+    // Reentrant callbacks must not share the suspended caller's linear stack.
+    const instance = previous ? instantiate() : pace
     frame = { samples, usedGains, gains: [] }
     try {
-      const status = pace.decide(samples.length, cap, latched, exact, now)
+      const status = instance.decide(samples.length, cap, latched, exact, now)
       if (status === -1) return undefined
       if (status === 2) return { active: false, reading: null, overCap: true }
       return { active: status === 1, reading: frame.reading! }
+    } catch (error) {
+      // A throwing host import skips the Rust stack-pointer restoration.
+      // Discard that instance, retaining the compiled module for the retry.
+      if (instance === pace) pace = instantiate()
+      throw error
     } finally { frame = previous }
   }
 
