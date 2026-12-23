@@ -677,6 +677,69 @@ test('the settings view connects with one press and reconnects pinned to the acc
   ])
 })
 
+test('Calendar keeps an event draft during refresh and validates times across languages', async t => {
+  const { JSDOM } = require('jsdom')
+  const fs = require('node:fs')
+  const dom = new JSDOM('<div id="root"></div>', { runScripts: 'outside-only', pretendToBeVisual: true })
+  const w = dom.window
+  t.after(() => w.close())
+  const listeners = new Set()
+  let locale = 'en', offline = false
+  const activate = active => { for (const fn of listeners) fn({ locale, active }) }
+  const writes = []
+  w.setInterval = () => 1
+  w.atelierView = {
+    onState(fn) { listeners.add(fn); fn({ active: true, locale }); return () => listeners.delete(fn) },
+    async call(name, args) {
+      if (name.endsWith('.requests')) return []
+      if (name.endsWith('.create')) {
+        writes.push(args)
+        return { url: 'https://calendar.google.com/event?eid=demo' }
+      }
+      if (offline) throw new Error('fixture offline')
+      return { state: 'connected', canCreate: true, kind: 'account', account: 'mei@example.com', calendarName: 'Studio' }
+    }
+  }
+  w.eval(fs.readFileSync(__dirname + '/dist/view.js', 'utf8'))
+  const settle = () => new Promise(resolve => setTimeout(resolve, 20))
+  for (let i = 0; i < 100 && !w.document.querySelector('form'); i++) await settle()
+  const [title, start, end] = w.document.querySelectorAll('form input')
+  const set = (input, value) => {
+    Object.getOwnPropertyDescriptor(w.HTMLInputElement.prototype, 'value').set.call(input, value)
+    input.dispatchEvent(new w.Event('input', { bubbles: true }))
+  }
+  const button = w.document.querySelector('form button')
+  assert.equal(w.document.querySelector('[data-part=connection-back]'), null)
+  set(title, 'Demo')
+  set(start, '2030-04-21T11:00')
+  set(end, '2030-04-21T10:00')
+  await settle()
+  assert.equal(button.disabled, true)
+  assert.equal(end.getAttribute('aria-invalid'), 'true')
+  assert.match(w.document.getElementById(end.getAttribute('aria-describedby')).textContent, /after/)
+  set(end, '2030-04-21T12:00')
+  locale = 'zh-TW'
+  const refresh = async () => { activate(false); activate(true); await settle() }
+  offline = true
+  await refresh()
+  assert.equal(w.document.querySelector('[role=alert]'), null)
+  await refresh()
+  assert.match(w.document.querySelector('[role=alert]').textContent, /無法讀取/)
+  offline = false
+  await refresh()
+  assert.equal(w.document.querySelector('[role=alert]'), null)
+  assert.equal(w.document.querySelector('form input'), title)
+  assert.equal(title.value, 'Demo')
+  assert.equal(button.disabled, false)
+  assert.equal(writes.length, 0)
+  button.click()
+  await settle()
+  assert.equal(writes.length, 1)
+  assert.equal(writes[0].title, 'Demo')
+  assert.equal(writes[0].account, 'mei@example.com')
+  assert.equal(w.document.querySelector('form a').href, 'https://calendar.google.com/event?eid=demo')
+})
+
 test('Calendar operations require the full grant and run against a fixed API after approval', async t => {
   const f = fixture(t, request => {
     if (request.path === '/calendar/v3/calendars') return json({ id: 'atelier@group.test' })

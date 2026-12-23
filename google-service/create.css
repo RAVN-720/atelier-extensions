@@ -13,7 +13,7 @@
 .google-create label {
   display: grid;
   gap: 6px;
-  flex: 1 1 180px;
+  flex: 1 1 220px;
   min-width: 0;
   font-weight: 600;
 }
@@ -21,12 +21,6 @@
   box-sizing: border-box;
   width: 100%;
   min-width: 0;
-  padding: 8px;
-  border: 1px solid var(--hairline);
-  border-radius: var(--r-control);
-  background: var(--surface);
-  color: inherit;
-  font: inherit;
 }
 .google-create a {
   color: var(--accent);
