@@ -1,6 +1,6 @@
 import { msg, t as uiText, useLocale as useUiLocale } from '../messages'
 import { LoadingSkeleton } from '../../../view-ui/LoadingSkeleton'
-import { Pressable } from '../../../view-ui/Controls'
+import { Button, Pressable } from '../../../view-ui/Controls'
 import { Switch } from '../../../view-ui/Switch'
 import { List, ListItem } from '../../../view-ui/Layout'
 import { Dialog } from '../../../view-ui/Overlay'
@@ -40,9 +40,10 @@ function withSelected(choices: Choice[], ids: string[], labels: Record<string, s
 }
 
 export function Toggle({ label, on, onText, offText, disabled, onChange }: { label: string; on: boolean; onText: string; offText: string; disabled?: boolean; onChange: (on: boolean) => void }) {
-  return <Switch className="toggle" checked={on} aria-label={label} disabled={disabled} onClick={() => onChange(!on)}>
-    <span className="track" aria-hidden="true"><i/></span>{on ? onText : offText}
-  </Switch>
+  return <span className="toggle">
+    {on ? onText : offText}
+    <Switch checked={on} aria-label={label} disabled={disabled} onClick={() => onChange(!on)}/>
+  </span>
 }
 
 export function RuleEditor({ sync, accounts, saved, draft, isNew, dirty, title, notice, onChange }: {
@@ -122,6 +123,7 @@ export function RuleEditor({ sync, accounts, saved, draft, isNew, dirty, title, 
   }
 
   if (preview) return <div className="editor">
+    {notice}
     <div className="edit-head"><h2>{uiText("預覽：")}{title}</h2></div>
     <p className="example">{[title, assigneeText(draft), statusText(draft)].join(' · ')}</p>
     {preview.result ? <>
@@ -133,14 +135,14 @@ export function RuleEditor({ sync, accounts, saved, draft, isNew, dirty, title, 
           <small>{previewStatus(task.status, task.section, task.owner)}</small>
         </ListItem>)}
       </List>
-      {preview.result.total > preview.result.tasks.length && <p className="hint">{uiText("列出前")} {preview.result.tasks.length} {uiText("張。")}</p>}
-      <p className="hint">{uiText("目的地為「")}{draft.labels.atelierProject ?? uiText('選取的專案')}」，{directionText(draft)}。</p>
+      {preview.result.total > preview.result.tasks.length && <p className="hint">{msg`列出前 ${preview.result.tasks.length} 張。`}</p>}
+      <p className="hint">{msg`目的地為「${draft.labels.atelierProject ?? uiText('選取的專案')}」，${directionText(draft)}。`}</p>
     </> : preview.error
       ? <p className="as-error" role="alert">{uiText("預覽沒有完成：")}{preview.error}</p>
       : <LoadingSkeleton label={uiText("Asana 任務")}/>}
     <div className="actions">
-      {preview.error && <Pressable type="button" className="as-btn" onClick={() => void runPreview()}>{uiText("重試預覽")}</Pressable>}
-      <Pressable type="button" className="as-btn primary" onClick={() => setPreview(null)}>{uiText("返回規則")}</Pressable>
+      {preview.error && <Button onClick={() => void runPreview()}>{uiText("重試預覽")}</Button>}
+      <Button variant="primary" onClick={() => setPreview(null)}>{uiText("返回規則")}</Button>
     </div>
   </div>
 
@@ -228,17 +230,17 @@ export function RuleEditor({ sync, accounts, saved, draft, isNew, dirty, title, 
 
     <div className="actions">
       <span className="msg" role="status">{note ?? (sync.writing === 'atelier-asana-sync.saveRules' ? uiText('正在儲存…') : justSaved && !dirty ? uiText('已儲存') : dirty ? uiText('有尚未儲存的變更') : '')}</span>
-      <Pressable type="button" className="as-btn" onClick={() => void runPreview()}><ScanSearch aria-hidden="true"/>{uiText("預覽符合任務")}</Pressable>
-      <Pressable type="button" className="as-btn primary" disabled={lock || (!dirty && !isNew)} aria-disabled={busy || undefined} onClick={() => void save()}>{uiText("儲存規則")}</Pressable>
+      <Button onClick={() => void runPreview()}><ScanSearch size={16} aria-hidden="true"/>{uiText("預覽符合任務")}</Button>
+      <Button variant="primary" disabled={lock || (!dirty && !isNew)} aria-disabled={busy || undefined} onClick={() => void save()}>{uiText("儲存規則")}</Button>
     </div>
 
     {!isNew && <div className="delete">
       {confirmDelete ? <Dialog onEscape={() => setConfirmDelete(false)} className="confirm" role="alertdialog" aria-labelledby="as-delete">
-        <strong id="as-delete">{uiText("刪除「")}{title}」？</strong>
+        <strong id="as-delete">{msg`刪除「${title}」？`}</strong>
         <p className="hint">{uiText("已匯入的任務會留在 Atelier，但這條規則不再匯入或回寫。")}</p>
         <div className="actions">
-          <Pressable type="button" className="as-btn" onClick={() => setConfirmDelete(false)}>{uiText("取消")}</Pressable>
-          <Pressable type="button" className="as-btn danger" disabled={lock} aria-disabled={busy || undefined} onClick={() => void remove()}>{uiText("刪除規則")}</Pressable>
+          <Button onClick={() => setConfirmDelete(false)}>{uiText("取消")}</Button>
+          <Button variant="danger" disabled={lock} aria-disabled={busy || undefined} onClick={() => void remove()}>{uiText("刪除規則")}</Button>
         </div>
       </Dialog> : <>
         <Pressable type="button" className="as-link danger" onClick={() => setConfirmDelete(true)}>{uiText("刪除規則")}</Pressable>

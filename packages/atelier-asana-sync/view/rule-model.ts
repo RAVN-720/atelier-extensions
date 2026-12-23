@@ -1,5 +1,5 @@
 import { msg, t as uiText } from '../messages'
-import type { Account, Failure, Rule, SyncView } from './contracts'
+import type { Account, Failure, Rule } from './contracts'
 import { nextId } from './useAsanaSync'
 
 /** The status picker's "every status" choice; it excludes the named statuses. */
@@ -86,14 +86,4 @@ export function failureText(failure: Failure | undefined, httpStatus?: number): 
 export function accountLabel(account: Account): string {
   if (account.kind === 'legacy' && !account.name) return uiText('原本的 Asana 連線')
   return account.name ?? account.email ?? uiText('Asana 帳號')
-}
-
-export function heroSubtitle(data: SyncView): string {
-  const { accounts } = data
-  if (!accounts.length) return uiText('尚未連結 Asana')
-  const attention = accounts.some(row => row.needsReconnect || !row.connected) ? uiText(' · 需要重新連結') : ''
-  if (accounts.length > 1) return msg`${accounts.length} 個 Asana 帳號${attention}`
-  const [account] = accounts
-  const workspaces = account.workspaces?.map(row => row.name).filter(Boolean).join('、')
-  return [accountLabel(account), workspaces].filter(Boolean).join(' · ') + attention
 }
