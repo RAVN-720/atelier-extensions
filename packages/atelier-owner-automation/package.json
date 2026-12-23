@@ -3,7 +3,7 @@
   "displayName": "Owner Automation",
   "displayNames": {"zh-TW": "負責人自動化", "en": "Owner Automation"},
   "tags": ["owners", "automation", "scheduling"],
-  "version": "1.4.2",
+  "version": "1.4.3",
   "description": "Optional owner charters, role policies, schedules and status view",
   "private": true,
   "type": "commonjs",
