@@ -4,7 +4,7 @@ Imports Asana tasks into Atelier by rules and, per rule, completes the original 
 
 ## Connect with a vault item
 
-Click 「選擇 Asana 個人存取權杖」 (under 「進階」 when an OAuth app is configured) and pick the vault item that holds the account's [personal access token](https://app.asana.com/0/my-apps). Requires Atelier API 1.29. The package keeps only a handle to the item and reads the token from the vault for each run, so a replaced token applies at the next one. A token of another Asana user is refused. 「改用保管庫項目」 on a connected account switches it: its rules, imported tasks and read comments stay, and a previous OAuth grant is revoked and removed.
+Click 「選擇 Asana 個人存取權杖」 (under 「權杖與應用程式設定」 when an OAuth app is configured) and pick the vault item that holds the account's [personal access token](https://app.asana.com/0/my-apps). Requires Atelier API 1.29. The package keeps only a handle to the item and reads the token from the vault for each run, so a replaced token applies at the next one. A token of another Asana user is refused. 「改用保管庫項目」 on a connected account switches it: its rules, imported tasks and read comments stay, and a previous OAuth grant is revoked and removed.
 
 ## Connect over OAuth
 

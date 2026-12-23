@@ -5,7 +5,7 @@
     "zh-TW": "自動磁碟清理",
     "en": "Automatic Disk Cleanup"
   },
-  "version": "1.4.3",
+  "version": "1.4.4",
   "description": "Disk-pressure sampling and cleanup task lifecycle for Atelier",
   "main": "./index.cjs",
   "engines": {

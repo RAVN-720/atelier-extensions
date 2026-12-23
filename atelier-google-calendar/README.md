@@ -40,7 +40,7 @@ An administrator sets up Google once in 設定 → 憑證 → 連線應用程式
 - Atelier keeps the Google grant and hands the package short-lived access tokens; a refused token is replaced once with a fresh one. Errors and logs carry Google's status and short reason only.
 - 移除連線 stops Timebox from using only that account. Atelier revokes the grant once no other extension uses the account. The 「Atelier 時間盒」 calendar stays in Google Calendar.
 
-## 進階: your own OAuth client
+## Your own OAuth client
 
 A grant made with the paste flow keeps working unchanged. Adding another account from the list keeps the legacy grant. Choosing 連接 Google 帳號 inside the legacy connection verifies its primary calendar against the Google account before replacing it. If ownership cannot be verified, add a separate connection from the list. Disconnected, unidentified legacy calendars stay reserved for their original account. After a verified migration, the stored grant is forgotten (revoke it at myaccount.google.com/permissions) and the calendar choice is kept. If the original calendar is unavailable, the account connection may create a new 「Atelier 時間盒」; the old one stays in Google Calendar and can be deleted there.
 
