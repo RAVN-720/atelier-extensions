@@ -48,6 +48,8 @@ exports.activate = (context) => {
     if (current) save({ ...current, ...patch })
   }
   const projects = () => ws.intake.projects()
+  // Old rows have a single project. An explicit empty list disables sending without losing the grant.
+  const projectIdsOf = c => c.projectIds ?? (c.projectId ? [c.projectId] : [])
 
   /** Picking an item twice gives the same handle, so it goes back only when nothing uses it. */
   async function release(credential) {
@@ -69,7 +71,8 @@ exports.activate = (context) => {
   /** The broker's view of an account connection, or null when Atelier no longer has it. */
   const brokerOf = (c) => {
     try {
-      return ws.oauth.connection(c.credential)
+      const grant = ws.oauth.connection(c.credential)
+      return c.email && (grant?.provider !== 'google' || grant.account?.toLowerCase() !== c.email) ? null : grant
     } catch {
       return null
     }
@@ -78,6 +81,8 @@ exports.activate = (context) => {
   async function brokerToken(connection, fresh) {
     try {
       const token = await ws.oauth.accessToken(connection.credential, fresh ? { fresh: true } : undefined)
+      if (token.provider !== 'google' || token.account?.toLowerCase() !== connection.email)
+        throw Object.assign(new Error('Unexpected account'), { code: 'oauth_not_connected' })
       return { value: token.token, expiresAt: token.expiresAt }
     } catch (e) {
       const known = BROKER[e?.code]
@@ -132,13 +137,15 @@ exports.activate = (context) => {
    * calendar's events. A 401 refreshes the token and tries once more (Google wrote nothing). Other failures reject with
    * Google's status and short reason only.
    */
-  function transport(id) {
+  function transport(id, projectId, email) {
     return async function request(path, method = 'GET', body) {
       if (typeof path !== 'string' || !path.startsWith(calendar.EVENTS) || /[\\\s#]|\.\./.test(path)) throw new Error('Invalid Google path')
       const url = new URL(CALENDAR_API + path)
       if (url.href !== CALENDAR_API + path || !['GET', 'POST'].includes(method)) throw new Error('Invalid Google request')
       let token = await accessToken(id)
       for (let attempt = 0; ; attempt++) {
+        // A request returned earlier cannot send after its project is removed.
+        if (choose({ projectId, account: email }).id !== id) throw new google.GoogleError('failed', { message: '請重新整理連線。' })
         const result = await google.call(url.href, {
           method,
           headers: {
@@ -170,7 +177,7 @@ exports.activate = (context) => {
   function choose({ projectId, account }) {
     if (typeof projectId !== 'string' || !projectId) throw new google.GoogleError('failed', { message: '請指定專案。' })
     const email = account ? String(account).toLowerCase() : null
-    const matches = all().filter((c) => c.projectId === projectId && (!email || c.email === email))
+    const matches = all().filter((c) => projectIdsOf(c).includes(projectId) && (!email || c.email === email))
     if (!matches.length)
       throw new google.GoogleError('failed', { message: email ? '這個專案沒有連線 ' + email + '。' : '這個專案沒有連線的 Google 帳號。' })
     if (matches.length > 1) throw new google.GoogleError('failed', { message: '這個專案連了多個 Google 帳號，請指定 account。' })
@@ -191,7 +198,7 @@ exports.activate = (context) => {
   function connect(input) {
     if (closed) throw new google.GoogleError('failed', { message: 'Google 擴充已停止。' })
     const connection = choose(input ?? {})
-    return { connection: { id: connection.id, email: connection.email }, request: transport(connection.id) }
+    return { connection: { id: connection.id, email: connection.email }, request: transport(connection.id, input.projectId, connection.email) }
   }
 
   context.features.register('google-outbox', {
@@ -252,10 +259,11 @@ exports.activate = (context) => {
       id: c.id,
       kind: isAccount(c) ? ACCOUNT : 'client',
       email: c.email,
-      projectId: c.projectId,
+      projectId: projectIdsOf(c)[0] ?? null,
+      projectIds: projectIdsOf(c),
       credential: ws.credentials.describe(c.credential),
       capabilities: granted.map((name) => google.CAPABILITIES[name].label),
-      state: c.reauth || lost || missing ? 'reauth' : !c.projectId ? 'project' : 'ready',
+      state: c.reauth || lost || missing ? 'reauth' : !projectIdsOf(c).length ? 'project' : 'ready',
       error,
       connectedAt: c.connectedAt,
       usedAt: c.usedAt ?? null,
@@ -297,6 +305,7 @@ exports.activate = (context) => {
         invalid('這是另一個 Google 帳號（' + email + '）。要連這個帳號，請按連接 Google 帳號。')
       }
       const target = pinned ?? all().find((c) => c.credential === credential) ?? all().find((c) => c.email === email) ?? null
+      if (target && target.email !== email) invalid('請重新整理連線。')
       const replaced = isAccount(target) && target.credential !== credential ? target.credential : null
       if (replaced && !pinned) {
         await release(credential)
@@ -411,11 +420,13 @@ exports.activate = (context) => {
       if (stored?.credential) await release(stored.credential)
     },
 
-    configure({ id, projectId }) {
+    configure({ id, projectId, projectIds }) {
       const connection = read(id)
       if (!connection) invalid('請重新整理連線。')
-      if (!projects().some((p) => p.id === projectId)) invalid('請選擇專案。')
-      save({ ...connection, projectId })
+      const ids = projectIds === undefined ? [projectId] : projectIds
+      const valid = new Set(projects().map(p => p.id))
+      if (!Array.isArray(ids) || ids.some(key => !valid.has(key))) invalid('請選擇專案。')
+      save({ ...connection, projectId: ids[0] ?? null, projectIds: [...new Set(ids)] })
     },
 
     async disconnect({ id }) {

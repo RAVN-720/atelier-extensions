@@ -19,6 +19,8 @@ Each person connects their own Asana account. Click 「用 Asana 登入連結」
 
 ## Rules
 
+Open a connected account and use 新增規則 for each source project. Each account keeps its own rules and unsaved edits. With several accounts, use 同步優先順序 on the account list to reorder rules across accounts. 同步所有帳號 runs all enabled rules.
+
 A rule imports the open tasks that match all of these:
 
 - in its Asana project,

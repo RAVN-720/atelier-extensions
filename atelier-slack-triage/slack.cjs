@@ -65,7 +65,7 @@ function assertOrigin(raw, teamId, workspace, channel) {
       throw new SlackError('invalid_identity')
   }
 }
-function createSlack({db,teamId,userId,userToken,appToken,verify,url:workspace,channels,mentions=false,subscriptions,privateType,since,days=30,daysByChannel={},onMessage,
+function createSlack({db,teamId,userId,userToken,appToken,verify,url:workspace,channels,mentions=false,subscriptions,privateType,sharedWorkspace=()=>false,since,days=30,daysByChannel={},onMessage,
   fetch: request=globalThis.fetch, WebSocket: Socket=globalThis.WebSocket, now=Date.now}) {
   if (!Array.isArray(channels) || !channels.every(allowedChannel) || !Number.isInteger(days) || days < 1 || days > 365
       || !/^T[A-Z0-9]+$/.test(teamId) || !/^[UW][A-Z0-9]+$/.test(userId)) throw new SlackError('invalid_settings')
@@ -301,7 +301,11 @@ function createSlack({db,teamId,userId,userToken,appToken,verify,url:workspace,c
             return
           }
           const p = envelope.payload
-          if (envelope.type === 'events_api' && p?.team_id === teamId && p.event?.type === 'message'
+          // With several users in a team an app event alone is not evidence of access.
+          // Unattributed events fall back to each user's authenticated polling rounds.
+          const forUser = !sharedWorkspace() || p?.authorizations?.some(a =>
+            a.user_id === userId && !a.is_bot && (!a.team_id || a.team_id === teamId))
+          if (forUser && envelope.type === 'events_api' && p?.team_id === teamId && p.event?.type === 'message'
             && (scope.has(p.event.channel)||(mentions&&/^[CGD][A-Z0-9]+$/.test(p.event.channel))) && !accepted.get(owner,p.event_id)) {
             await deliver(p.event.channel,p.event,p.event_id)
             if (!signal.aborted) accept.run(owner,p.event_id,now())

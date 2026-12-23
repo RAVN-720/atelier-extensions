@@ -180,7 +180,7 @@ function createProvider(storage, time, workspace = null) {
   /** Why an account connection needs 重新連接, or null while it works; `seen` adds the last token refusal. */
   function accountProblem(linked, seen = true) {
     const connection = brokerConnection(linked.credential)
-    if (!connection) return BROKER_ERRORS.oauth_not_connected[0]
+    if (!connection || connection.provider !== 'google' || connection.account?.toLowerCase() !== linked.account) return BROKER_ERRORS.oauth_not_connected[0]
     if (connection.status === 'reauth') return BROKER_ERRORS.oauth_reauth[0]
     if (connection.missingScopes?.some(s => s !== calendarScope)) return BROKER_ERRORS.oauth_scope_missing[0]
     return seen ? accountRefused : null
@@ -332,7 +332,7 @@ function createProvider(storage, time, workspace = null) {
   }
 
   /** Finishes an authorization with the pasted redirect URL or code; stores the refresh token encrypted. */
-  async function connectGoogleCalendar(input) {
+  async function connectGoogleCalendar(input, verifyOwner) {
     requireActive()
     const client = readClient()
     const authorization = parseAuthorization(input?.code)
@@ -367,6 +367,13 @@ function createProvider(storage, time, workspace = null) {
       throw new GoogleCalendarError(`授權沒有包含全部的 Google 日曆權限；${START_AUTH}，並在同意畫面勾選所有權限。`)
     }
     stillPending()
+    if (verifyOwner) {
+      const primary = (await listCalendars(null, access.value)).find(row => row.primary)
+      stillPending()
+      if (!primary) throw new GoogleCalendarError('無法確認這是原本的 Google 帳號，請從帳號列表新增連線。')
+      await verifyOwner(primary.id)
+      stillPending()
+    }
     const calendarId = await ensureCalendar(access.value)
     stillPending()
     // Remember a newly created calendar even if storing the token fails, so a retry reuses it instead of creating another.
@@ -424,7 +431,7 @@ function createProvider(storage, time, workspace = null) {
       const linked = readAccount()
       if (linked) {
         // Atelier keeps the grant; the session holds the handle and the managed calendar only.
-        const loaded = { broker: linked.credential, token: { calendarId: linked.calendarId, scopes: [...GOOGLE_CALENDAR_SCOPES] }, access: null, refreshing: null }
+        const loaded = { broker: linked.credential, account: linked.account, token: { calendarId: linked.calendarId, scopes: [...GOOGLE_CALENDAR_SCOPES] }, access: null, refreshing: null }
         session = loaded
         return loaded
       }
@@ -455,6 +462,8 @@ function createProvider(storage, time, workspace = null) {
         throw failure
       }
       if (started !== generation) throw new GoogleCalendarError('Google 日曆授權已變更，請重試。')
+      if (token.provider !== 'google' || token.account?.toLowerCase() !== s.account)
+        throw new GoogleCalendarError(BROKER_ERRORS.oauth_not_connected[0], null, true)
       accountRefused = null
       s.access = { value: token.token, expiresAt: token.expiresAt }
       return token.token
@@ -554,7 +563,7 @@ function createProvider(storage, time, workspace = null) {
 
   /** Every chosen calendar, merged; one meeting on two calendars counts once. One calendar failing leaves the others
    * (its error shows in `calendarSources`); only when all fail, or the grant itself fails, does the read throw. */
-  async function busyEvents(date) {
+  async function busyEvents(date, includeIdentity = false) {
     if (!isTimeboxDate(date)) throw new GoogleCalendarError('日期格式不正確，請用 YYYY-MM-DD。')
     const targets = readTargets()
     if (targets.length === 0) return []
@@ -582,6 +591,7 @@ function createProvider(storage, time, workspace = null) {
         if (!events[seen].titled && copy.titled) events[seen] = { ...events[seen], title: copy.title, titled: true }
       }
     })
+    if (includeIdentity) return events
     return events
       .map(({ id, title, start, end }) => ({ id, title, start, end }))
       .sort((a, b) => a.start - b.start || a.end - b.end)
@@ -591,18 +601,19 @@ function createProvider(storage, time, workspace = null) {
     if (!isRecord(item) || !nonEmpty(item.id) || item.deleted === true || item.hidden === true || ownCalendarIds.has(item.id)) return null
     const name = [item.summaryOverride, item.summary].find((value) => typeof value === 'string' && value.trim().length > 0)?.trim() ?? item.id
     const color = typeof item.backgroundColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(item.backgroundColor) ? item.backgroundColor.toLowerCase() : null
-    return { id: item.id, name, color, primary: item.primary === true, busyOnly: item.accessRole === 'freeBusyReader' }
+    return { id: item.id, name, color, primary: item.primary === true, busyOnly: item.accessRole === 'freeBusyReader', writable: ['writer', 'owner'].includes(item.accessRole) }
   }
 
   /** Every calendar on the user's list (all pages), primary first, without deleted, hidden or Atelier's own. */
-  async function listCalendars(s) {
-    const own = new Set([s.token.calendarId, readState().calendarId].filter(nonEmpty))
+  async function listCalendars(s, freshToken) {
+    const own = new Set([s?.token.calendarId, readState().calendarId].filter(nonEmpty))
     const calendars = []
     let pageToken = null
     for (let page = 0; page < MAX_LIST_PAGES; page += 1) {
       const query = new URLSearchParams({ maxResults: '250' })
       if (pageToken) query.set('pageToken', pageToken)
-      const result = await authorized(s, 'GET', `${CALENDAR_API}/${CALENDAR_LIST}?${query}`)
+      const url = `${CALENDAR_API}/${CALENDAR_LIST}?${query}`
+      const result = freshToken ? await calendarFetch('GET', url, freshToken) : await authorized(s, 'GET', url)
       if (!isSuccess(result)) {
         const reason = googleReason(result.body) ?? ''
         if (result.status === 403 && /insufficient|scope/i.test(reason)) throw new GoogleCalendarError(GOOGLE_NEEDS_LIST_SCOPE_MESSAGE, 403, true)
@@ -674,6 +685,10 @@ function createProvider(storage, time, workspace = null) {
     if (!fresh) throw new GoogleCalendarError(sources.error ?? '還沒連上 Google 日曆，無法選擇日曆。')
     const unknown = ids.filter(id => !fresh.some(calendar => calendar.id === id))
     if (unknown.length) throw new GoogleCalendarError(`有 ${unknown.length} 個日曆不在你目前的 Google 日曆清單上，請重新整理後再選。`)
+    return saveSelection(fresh, ids)
+  }
+
+  function saveSelection(fresh, ids) {
     writeState({ selectedCalendarIds: ids, primaryCalendarId: fresh.find(calendar => calendar.primary)?.id ?? null })
     for (const id of [...readErrors.keys()]) if (!ids.includes(id)) readErrors.delete(id)
     return sourcesOf(fresh, null)
@@ -756,7 +771,7 @@ function createProvider(storage, time, workspace = null) {
 
   /**
    * Keeps the account the person connected through Atelier (connect-account) and makes sure Atelier's calendar exists
-   * for it. One account at a time: connecting it again refreshes the connection; another account needs 移除連線 first.
+   * for it. The directory pins each instance to one account.
    * A grant from the paste flow is superseded and forgotten.
    */
   async function linkAccount(input) {
@@ -771,15 +786,19 @@ function createProvider(storage, time, workspace = null) {
       throw new GoogleCalendarError(BROKER_ERRORS.oauth_not_connected[0])
     }
     const account = connection.account.toLowerCase()
-    if (previous && !keep && previous.account !== account) {
-      releaseAccount(credential)
-      throw new GoogleCalendarError(`已連接 ${previous.account}。要換帳號，請先移除連線。`)
+    if (input.expectedAccount !== account || (previous && previous.account !== account)) {
+      if (!keep) releaseAccount(credential)
+      throw new GoogleCalendarError('連線已變更，請重新整理。')
     }
     const started = generation
     let calendarId
     try {
       let token
       try { token = await workspace.oauth.accessToken(credential, { fresh: true }) } catch (error) { throw brokerError(error) }
+      if (token.provider !== 'google' || token.account?.toLowerCase() !== account)
+        throw new GoogleCalendarError(BROKER_ERRORS.oauth_not_connected[0])
+      requireActive()
+      if (started !== generation) throw new GoogleCalendarError('Google 日曆授權已變更，請重試。')
       calendarId = await ensureCalendar(token.token)
     } catch (error) {
       if (!keep) releaseAccount(credential)
@@ -823,33 +842,37 @@ function createProvider(storage, time, workspace = null) {
     connect: connectGoogleCalendar,
     disconnect: disconnectGoogleCalendar
   }
-  return { provider, dispose, account: { status: accountStatus, link: linkAccount, read: readAccount } }
+  return {
+    provider, dispose,
+    account: { status: accountStatus, link: linkAccount, read: readAccount, count: () => readTargets().length,
+      used: () => !!readState().calendarId || storage.exists(files.token) || storage.exists(files.account) },
+    busy: date => track(() => busyEvents(date, true)),
+    loadSources, saveSelection, calendarIdsInput,
+    generation: () => generation
+  }
 }
 
 function activate(context) {
   const ws = context.workspace
-  const { provider, dispose, account } = createProvider(context.calendars.storage('google'), context.calendars.time, ws)
-  context.calendars.registerProvider('google', provider)
-  const service = googleService(context, () => {
-    const linked = account.read()
-    return linked ? [linked] : []
-  })
-  context.onDispose(() => { dispose(); service.dispose() })
+  const { createDirectory } = require('./accounts.cjs')
+  const directory = createDirectory(context.calendars.storage('google'), context.calendars.time, ws, createProvider, GoogleCalendarError)
+  context.calendars.registerProvider('google', directory.provider)
+  const service = googleService(context, directory.linked)
+  context.onDispose(() => { directory.dispose(); service.dispose() })
   const commands = {
-    status: () => account.status(),
-    async create({ account, title, start, end }) {
+    ...directory.commands,
+    async create({ account, calendarId = 'primary', title, start, end }) {
       if (typeof title !== 'string' || !title.trim() || title.length > 512 ||
         !Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start >= end ||
         !Number.isFinite(new Date(start).getTime()) || !Number.isFinite(new Date(end).getTime()))
         throw new GoogleCalendarError('請填寫活動名稱和起迄時間。')
+      if (calendarId !== 'primary') await directory.validateDestination(account, calendarId)
       const event = await service.create(account, {
-        operation: 'events.insert', path: { calendarId: 'primary' }, query: { fields: 'id,htmlLink' },
+        operation: 'events.insert', path: { calendarId }, query: { fields: 'id,htmlLink' },
         body: { summary: title.trim(), start: { dateTime: new Date(start).toISOString() }, end: { dateTime: new Date(end).toISOString() } },
       })
       return { url: /^https:\/\/([a-z]+\.)?google\.com\//.test(event?.htmlLink) ? event.htmlLink : 'https://calendar.google.com/' }
-    },
-    link: input => account.link(input),
-    disconnect: () => (provider.disconnect(), account.status())
+    }
   }
   for (const [name, run] of Object.entries(commands)) {
     context.commands.register(`${context.id}.${name}`, async input => {

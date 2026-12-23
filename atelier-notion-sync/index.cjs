@@ -3,11 +3,12 @@ const { randomUUID } = require('node:crypto')
 const { createNotion } = require('./notion.cjs')
 const { createStore, round } = require('./sync.cjs')
 
-const interval = 5 * 60_000
+const { commentRules } = require('./comment-rules.cjs')
 const reasons = {
   unauthorized: 'Notion 權杖無效，請更換保管庫項目。',
   restricted_resource: 'Notion 權杖沒有讀取留言的權限。',
   personal_token_required: '請選擇你本人的 Notion 權杖。',
+  not_mine: '請選擇由這個帳號建立的頁面。',
   other_account: '這個權杖屬於另一個 Notion 帳號，請新增連線。',
   connected: '這個 Notion 帳號已經連線。',
   credential_not_granted: '請重新選擇保管庫項目。',
@@ -16,90 +17,86 @@ const reasons = {
 }
 const explain = (e) => reasons[e?.code] || '目前無法讀取 Notion，稍後會重試。'
 
+// A workspace display name can change or coincide with another one.
+// On older records retain the original bot identity until a verified reconnect.
+const matchesAccount = (stored, person) => {
+  if ((stored.owner ?? stored.account) !== person.account) return false
+  if (stored.workspaceId) return stored.workspaceId === person.workspaceId
+  return stored.workspace === person.workspace &&
+    (!stored.self?.length || stored.self[0] === person.self[0])
+}
+
 exports.activate = (context) => {
   const ws = context.workspace
   const db = ws.openStore()
   db.exec('CREATE TABLE IF NOT EXISTS connections(id TEXT PRIMARY KEY, data TEXT NOT NULL)')
   const controller = new AbortController()
-  const running = new Map(), statuses = new Map()
   let closed = false
   const invalid = (message) => {
     throw new context.commands.ValidationError(message)
   }
 
-  const all = () => db.prepare('SELECT data FROM connections ORDER BY rowid').all().map((r) => JSON.parse(r.data))
-  const read = (id) => JSON.parse(db.prepare('SELECT data FROM connections WHERE id=?').get(String(id))?.data ?? 'null')
-  const save = (c) =>
-    db.prepare('INSERT INTO connections VALUES(?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').run(c.id, JSON.stringify(c))
   const client = async (credential) => createNotion({ token: await ws.credentials.read(credential), signal: controller.signal })
 
-  /** Connections share the package's grants, so one goes away only with the last connection that uses it. */
-  function settle(before) {
-    const rows = all()
-    if (before.projectId && !rows.some((c) => c.enabled && c.projectId === before.projectId))
-      ws.intake.authorize(before.projectId, false)
-    if (before.credential && !rows.some((c) => c.credential === before.credential)) ws.credentials.release(before.credential)
-  }
-
-  async function sync(id) {
-    const config = read(id)
-    if (closed || !config?.enabled) return
-    try {
-      const result = await round({
-        client: await client(config.credential),
-        store: createStore(db, id),
-        config,
-        intake: ws.intake,
-        // Pausing, removing or changing the connection ends its running round.
-        alive: () => !closed && !!read(id)?.enabled && read(id).revision === config.revision,
+  const rules = commentRules({
+    ws, db, controller, invalid, explain: e => ({ error: explain(e) }),
+    release: credential => ws.credentials.release(credential),
+    clear: (key, account) => createStore(db, key).clear(account),
+    open: async account => {
+      const api = await client(account.credential)
+      const person = await api.identify()
+      if (!matchesAccount(account, person)) throw { code: 'other_account' }
+      return api
+    },
+    settings({ input, old, other, project }) {
+      const workflowId = input.workflowId || null
+      if (workflowId && !project.workflows.some(w => w.id === workflowId)) invalid('請選擇這個專案的工作流程。')
+      const source = input.pageId === undefined ? old?.pageId ?? null : input.pageId
+      let pageId = null
+      if (source !== null) {
+        const value = typeof source === 'string' && source.trim().split(/[?#]/)[0]
+        const match = value && value.match(/^(?:https:\/\/(?:[\w-]+\.)*notion\.(?:so|site|com)\/(?:[^\s]*?[/-])?)?([\da-f]{32}|[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12})\/?$/i)
+        if (!match) invalid('請貼上 Notion 頁面連結或識別碼。')
+        pageId = match[1].toLowerCase().replaceAll('-', '')
+      }
+      if (other.some(r => (r.pageId ?? null) === pageId)) invalid('這個來源已有同步規則。')
+      return { pageId, workflowId }
+    },
+    sync({ account, rule, client, alive, deliver }) {
+      return round({
+        client, store: createStore(db, rule.id, account.id), config: { ...account, ...rule },
+        intake: ws.intake, alive, deliver,
       })
-      statuses.set(id, { ...result, at: Date.now() })
-    } catch (e) {
-      if (!closed) statuses.set(id, { ...statuses.get(id), error: explain(e) })
-    }
-  }
-  function finish(id) {
-    running.delete(id)
-    if (!closed) {
-      // A round that ended for a removed connection may have written after the removal.
-      if (!read(id)) createStore(db, id).clear()
-    } else if (!running.size) db.close()
-  }
-  function run(id) {
-    if (!running.has(id)) running.set(id, sync(id).finally(() => finish(id)))
-  }
-  const runAll = () => {
-    for (const c of all()) if (c.enabled) run(c.id)
-  }
-  const timer = setInterval(runAll, interval)
-  timer.unref()
-  runAll()
+    },
+  })
+  const { all, read, settle } = rules
+  rules.runAll()
   context.onDispose(() => {
-    clearInterval(timer)
     closed = true
-    controller.abort()
-    if (!running.size) db.close()
+    rules.dispose()
   })
 
   const { allowed } = require('./requests.cjs')
   context.onDispose(require('./operations.cjs').register(context,
-    origin => all().filter(c => allowed(ws, origin, c.credential, [c.projectId]))
-      .map(c => ({ ...c, account: c.id, owner: c.account, label: [c.name, c.workspace].filter(Boolean).join(' · ') })),
+    origin => all().filter(c => {
+      // Deleting the last project rule must not turn a project-bound connection into a global one.
+      if (c.configured && !c.rules.length) return false
+      return allowed(ws, origin, c.credential, c.rules.length ? c.rules.map(r => r.projectId) : [c.projectId])
+    })
+      .map(c => ({ ...c, projectId: origin.projectId, account: c.id, owner: c.account, label: [c.name, c.workspace].filter(Boolean).join(' · ') })),
     async c => {
       const token = await ws.credentials.read(c.credential)
       const person = await createNotion({ token, signal: controller.signal }).identify()
-      if (person.account !== c.owner || person.workspace !== c.workspace) invalid(reasons.other_account)
+      if (!matchesAccount(c, person)) invalid(reasons.other_account)
       return 'Bearer ' + token
     }))
 
   const commands = {
     list: () => ({
       projects: ws.intake.projects(),
-      connections: all().map(({ id, name, workspace, projectId, workflowId, enabled, credential }) => ({
-        id, name, workspace, projectId, workflowId, enabled,
-        credential: ws.credentials.describe(credential),
-        status: statuses.get(id) ?? null,
-        busy: running.has(id),
+      connections: all().map(c => ({
+        ...rules.summary(c), name: c.name, workspace: c.workspace || (c.workspaceId ? ws.credentials.describe(c.credential)?.name : ''),
+        credential: ws.credentials.describe(c.credential),
       })),
     }),
     /** A new connection, or another vault item for the same Notion account. */
@@ -110,7 +107,7 @@ exports.activate = (context) => {
       try {
         person = await (await client(credential)).identify()
         if (closed) return
-        const same = (c) => c.account === person.account && c.workspace === person.workspace
+        const same = (c) => matchesAccount(c, person)
         const previous = id === undefined ? null : read(id)
         if (id !== undefined && !previous) throw { code: 'credential_not_granted' }
         if (previous && !same(previous)) throw { code: 'other_account' }
@@ -119,38 +116,13 @@ exports.activate = (context) => {
         const next = previous
           ? { ...previous, ...person, credential, revision: previous.revision + 1 }
           : { id: randomUUID(), ...person, credential, projectId: project, workflowId: null, enabled: false, revision: 1 }
-        save(next)
-        statuses.delete(next.id)
-        if (previous) settle(previous)
-        run(next.id)
+        rules.connect(next, previous)
       } catch (e) {
         if (!closed) settle({ credential })
         invalid(explain(e))
       }
     },
-    configure({ id, projectId, workflowId, enabled }) {
-      const previous = read(id)
-      const project = ws.intake.projects().find((p) => p.id === projectId)
-      if (!previous) invalid('請重新整理連線。')
-      if (typeof enabled !== 'boolean' || !project) invalid('請選擇專案。')
-      if (workflowId && !project.workflows.some((w) => w.id === workflowId)) invalid('請選擇這個專案的工作流程。')
-      if (enabled) ws.intake.authorize(projectId, true)
-      save({ ...previous, projectId, workflowId: workflowId || null, enabled, revision: previous.revision + 1 })
-      settle(previous)
-      statuses.delete(id)
-      if (enabled) run(id)
-    },
-    disconnect({ id }) {
-      const previous = read(id)
-      if (!previous) return
-      db.prepare('DELETE FROM connections WHERE id=?').run(id)
-      statuses.delete(id)
-      settle(previous)
-      if (!running.has(id)) createStore(db, id).clear()
-    },
-    sync({ id }) {
-      if (read(id)?.enabled) run(id)
-    },
+    ...rules.commands,
   }
   for (const [name, handler] of Object.entries(commands))
     context.commands.register(context.id + '.' + name, async (input) => {

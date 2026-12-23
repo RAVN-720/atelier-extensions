@@ -5,11 +5,11 @@
     "zh-TW": "Slack",
     "en": "Slack"
   },
-  "version": "1.10.1",
+  "version": "1.11.0",
   "description": "連接 Slack，搜尋訊息、管理頻道、同步私訊和標註，並確認任務提出的操作。",
   "main": "./index.cjs",
   "engines": {
-    "atelier": "^1.32.0",
+    "atelier": "^1.35.0",
     "node": ">=22.13.0"
   },
   "category": "integration",
@@ -28,6 +28,7 @@
       "atelier-slack-triage.requests",
       "atelier-slack-triage.review",
       "atelier-slack-triage.list",
+      "atelier-slack-triage.channels",
       "atelier-slack-triage.route",
       "atelier-slack-triage.sync",
       "atelier-slack-triage.connect",
@@ -44,6 +45,7 @@
           "atelier-slack-triage.requests",
           "atelier-slack-triage.review",
           "atelier-slack-triage.list",
+          "atelier-slack-triage.channels",
           "atelier-slack-triage.route",
           "atelier-slack-triage.sync",
           "atelier-slack-triage.connect",
