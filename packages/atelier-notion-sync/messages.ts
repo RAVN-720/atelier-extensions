@@ -9,7 +9,6 @@ export const { t, msg } = messages({
   "同步中": "Syncing",
   "已刪除": "Deleted",
   "已暫停": "Paused",
-  "新增連線": "Add connection",
   "更換": "Replace",
   "無法讀取設定。": "Couldn’t load settings.",
   "請檢查連線。": "Please check the connection.",

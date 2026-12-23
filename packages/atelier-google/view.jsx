@@ -15,19 +15,20 @@ const connectTitle = '連接 Google 帳號'
 const states = { get ready() { return uiText('已連線') }, get reauth() { return uiText('需要重新連接') }, get project() { return uiText('選擇專案') } }
 const open = (url) => globalThis.atelierView.openExternal(url)
 
-/** The consent page is open in the browser; the person pastes back the address it could not load. */
+/** Only the custom client needs the redirect address pasted back into Atelier. */
 function Authorization({ id, pending, disabled, run }) {
   useUiLocale()
   const [address, setAddress] = useState('')
   return (
     <div data-part="authorize">
-      <span>
-        {uiText("授權後瀏覽器會顯示無法連線，把網址列的網址貼到這裡。")}
-        <a href={pending.url} onClick={(e) => (e.preventDefault(), open(pending.url))}>
-          {uiText("再次開啟授權頁")}
-        </a>
-      </span>
+      <div>
+        <Button disabled={disabled} onClick={() => open(pending.url)}>{uiText("開啟 Google 授權頁")}</Button>
+      </div>
+      <span>{uiText("同意後，瀏覽器可能顯示無法連線。請在 15 分鐘內複製網址列的完整網址，貼到下方。")}</span>
       <Input
+        autoComplete="off"
+        spellCheck={false}
+        autoCapitalize="none"
         aria-label={uiText("授權後的網址")}
         placeholder="http://127.0.0.1:8765/?state=…&code=…"
         value={address}
@@ -223,7 +224,7 @@ function App() {
     return (
       <ConnectionDetail
         title={uiText("Google 帳號")}
-        name={uiText("新增連線")}
+        name={uiText('等待 Google 授權')}
         state={credentialLabel(data.pending.credential)}
         onBack={nav.back}
         alerts={notice}
@@ -250,7 +251,7 @@ function App() {
       />
     )
   const rows = data.connections.map((c) => rowOf(c, data.projects))
-  if (data.pending) rows.push({ id: adding, name: uiText('新增連線'), state: credentialLabel(data.pending.credential) })
+  if (data.pending) rows.push({ id: adding, name: uiText('等待 Google 授權'), state: credentialLabel(data.pending.credential) })
   return (
     <ConnectionList
       title={uiText("Google 帳號")}

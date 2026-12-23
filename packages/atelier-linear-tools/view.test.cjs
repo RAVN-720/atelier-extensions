@@ -94,7 +94,7 @@ test('settings: pick a vault item, choose project and team, and removal asks twi
   await waitFor(() => w.document.querySelector('[data-part=connection-list]'))
 
   connections = [{ ...connection, id: 'l2', projectId: 'store', teamKey: 'ENG' }]
-  button('新增連線').click()
+  button('選擇 Linear API 金鑰').click()
   await waitFor(() => calls.some(([m, input]) => m === 'connect' && input.credential === 'north' && !input.id))
   await waitFor(() => w.document.querySelector('[data-part=connection-detail]'))
   assert.match(w.document.querySelector('[data-part=connection-state]').textContent, /已連線/)

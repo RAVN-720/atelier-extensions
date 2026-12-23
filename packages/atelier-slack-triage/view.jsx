@@ -426,7 +426,7 @@ function App() {
           onPick={(item) => (nav.expectNew(), run('connect', { credential: item.id }))}
           onError={report}
         >
-          {uiText("新增連線")}
+          {uiText("選擇 Slack 使用者權杖")}
         </CredentialButton>
       }
     >

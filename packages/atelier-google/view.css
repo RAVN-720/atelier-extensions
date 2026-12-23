@@ -12,7 +12,3 @@
   display: grid;
   gap: 10px;
 }
-[data-part='authorize'] a {
-  margin-inline-start: 8px;
-  color: var(--accent);
-}
