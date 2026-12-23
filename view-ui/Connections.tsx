@@ -1,9 +1,19 @@
-import { getLocale, t as uiText, useLocale as useUiLocale } from './messages'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { ChevronLeft, ChevronRight } from 'lucide-react'
+import { getLocale, messages, useLocale as useUiLocale } from './i18n'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { ChevronLeft, ChevronRight, CircleAlert, UserRound, UserRoundPlus } from 'lucide-react'
 import { Button, Pressable } from './Controls'
 import { PageHeader } from './Layout'
+import { SettingsPage, SettingsSection } from './Settings'
 import './connections.css'
+
+const { t: uiText } = messages({
+  '連線帳號': 'Connected accounts',
+  '尚未連線': 'No accounts connected',
+  '上次同步': 'Last synced',
+  '返回': 'Back to ',
+  '移除連線': 'Disconnect',
+  '確認移除': 'Confirm removal'
+})
 
 export type ConnectionRow = {
   id: string
@@ -68,12 +78,14 @@ export function useConnectionNav(ids: string[]) {
 }
 
 /** The outer level: the page title, one row per connection and the add action. */
-export function ConnectionList({ title, rows, onOpen, add, focus, children }: {
+export function ConnectionList({ title, rows, onOpen, add, focus, children, advanced, after }: {
   title: string
   rows: ConnectionRow[]
   onOpen: (id: string) => void
   /** The 新增連線 action. */
   add: ReactNode
+  advanced?: ReactNode
+  after?: ReactNode
   /** The row to focus when returning from its detail. */
   focus?: string | null
   /** Page-level alerts, above the list. */
@@ -87,38 +99,44 @@ export function ConnectionList({ title, rows, onOpen, add, focus, children }: {
     row?.focus()
   }, [])
   return (
-    <main data-part="connection-list">
-      <PageHeader>
-        <h1>{title}</h1>
-      </PageHeader>
+    <SettingsPage title={title} data-part="connection-list">
       {children}
-      {rows.length > 0 && (
-        <ul role="list" ref={list}>
-          {rows.map((row) => (
-            <li key={row.id}>
-              <Pressable data-part="connection-row" data-id={row.id} onClick={() => onOpen(row.id)}>
-                <span data-part="connection-row-text">
-                  <strong>{row.name}</strong>
-                  {(row.project || row.synced) && (
-                    <small>{[row.project, row.synced ? uiText('上次同步 ') + syncTime(row.synced) : ''].filter(Boolean).join(' · ')}</small>
-                  )}
-                  {row.error && <small data-tone="error">{row.error}</small>}
-                </span>
-                {row.state && <small data-part="connection-state" data-tone={row.attention ? 'error' : undefined}>{row.state}</small>}
-                <ChevronRight aria-hidden="true" size={18} />
-              </Pressable>
-            </li>
-          ))}
-        </ul>
-      )}
-      <footer>{add}</footer>
-    </main>
+      <SettingsSection title={uiText('連線帳號')} action={rows.length > 0 ? add : undefined}>
+        {rows.length > 0 ? (
+          <ul role="list" ref={list}>
+            {rows.map((row) => (
+              <li key={row.id}>
+                <Pressable data-part="connection-row" data-id={row.id} onClick={() => onOpen(row.id)}>
+                  <UserRound size={19} aria-hidden="true" />
+                  <span data-part="connection-row-text">
+                    <strong>{row.name}</strong>
+                    {(row.project || row.synced) && (
+                      <small>{[row.project, row.synced ? uiText('上次同步 ') + syncTime(row.synced) : ''].filter(Boolean).join(' · ')}</small>
+                    )}
+                    {row.error && <small data-tone="error">{row.error}</small>}
+                  </span>
+                  {row.state && <small data-part="connection-state" data-tone={row.attention ? 'error' : undefined}>{row.attention && <CircleAlert size={14} aria-hidden="true" />}{row.state}</small>}
+                  <ChevronRight aria-hidden="true" size={18} />
+                </Pressable>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <div data-part="connection-empty">
+            <span><UserRoundPlus size={18} aria-hidden="true" />{uiText('尚未連線')}</span>
+            {add}
+          </div>
+        )}
+        {advanced}
+      </SettingsSection>
+      {after}
+    </SettingsPage>
   )
 }
 
 /** The inner level: back to the list, the connection's name, alerts first, its settings, removal last. */
 export function ConnectionDetail({ title, name, state, attention, alerts, remove, onBack, children }: {
-  /** The list page's title, used as the back control. */
+  /** The service heading when the account opens directly. */
   title: string
   name: string
   state?: ReactNode
@@ -126,21 +144,22 @@ export function ConnectionDetail({ title, name, state, attention, alerts, remove
   /** Errors and blockers; kept on top. */
   alerts?: ReactNode
   remove?: ReactNode
-  onBack: () => void
+  onBack?: () => void
   children?: ReactNode
 }) {
   useUiLocale()
   const backButton = useRef<HTMLButtonElement>(null)
   useEffect(() => backButton.current?.focus(), [])
   return (
-    <main data-part="connection-detail">
+    <main data-part="connection-detail" data-settings-root="">
       <PageHeader>
-        <Pressable ref={backButton} data-part="connection-back" aria-label={uiText('返回') + title} onClick={onBack}>
+        {onBack ? <Pressable ref={backButton} data-part="connection-back" aria-label={uiText('返回') + uiText('連線帳號')} onClick={onBack}>
           <ChevronLeft aria-hidden="true" size={18} />
-          {title}
-        </Pressable>
-        <div>
-          <h1>{name}</h1>
+          {uiText('連線帳號')}
+        </Pressable> : <h1 data-settings-title="">{title}</h1>}
+        <div data-part="account-identity">
+          <UserRound size={19} aria-hidden="true" />
+          {onBack ? <h1>{name}</h1> : <strong>{name}</strong>}
           {state && <small data-part="connection-state" data-tone={attention ? 'error' : undefined}>{state}</small>}
         </div>
       </PageHeader>
@@ -155,17 +174,19 @@ export function ConnectionDetail({ title, name, state, attention, alerts, remove
 export function RemoveConnection({ note, disabled, onRemove }: { note: ReactNode; disabled?: boolean; onRemove: () => void }) {
   useUiLocale()
   const [removing, confirm] = useState(false)
+  const noteId = useId()
   return (
     <>
       <Button
         variant={removing ? 'danger' : 'secondary'}
+        aria-describedby={noteId}
         disabled={disabled}
         onBlur={() => confirm(false)}
         onClick={() => (removing ? onRemove() : confirm(true))}
       >
         {removing ? uiText('確認移除') : uiText('移除連線')}
       </Button>
-      {removing && <small role="status">{note}</small>}
+      <small id={noteId} role={removing ? 'status' : undefined}>{note}</small>
     </>
   )
 }

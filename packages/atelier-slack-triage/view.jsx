@@ -1,18 +1,16 @@
 import { Review } from '../../service/Review'
-import { getLocale, t as uiText, useLocale as useUiLocale } from './messages'
+import { msg, t as uiText, useLocale as useUiLocale } from './messages'
 import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
+import { ChevronRight } from 'lucide-react'
 import { Button, Checkbox, Input } from '../../view-ui/Controls'
-import { ConnectionDetail, ConnectionList, RemoveConnection, useConnectionNav } from '../../view-ui/Connections'
+import { ConnectionDetail, ConnectionList, RemoveConnection, syncTime, useConnectionNav } from '../../view-ui/Connections'
 import { CredentialButton, credentialLabel } from '../../view-ui/CredentialButton'
 import { LoadingSkeleton } from '../../view-ui/LoadingSkeleton'
+import { SettingsSection } from '../../view-ui/Settings'
 import './view.css'
 
 const call = (method, input) => globalThis.atelierView.call('atelier-slack-triage.' + method, input)
-const time = (value) =>
-  value
-    ? new Date(value).toLocaleString(getLocale(), { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })
-    : ''
 const moved = '之後的新訊息會進入新專案，進行中的工作留在原專案。'
 const projectName = (projects, id) => projects.find((p) => p.id === id)?.name || id
 const stateOf = (route) => (!route ? '' : route.held ? uiText('待重新啟用') : route.enabled ? uiText('接收中') : uiText('已暫停'))
@@ -34,7 +32,7 @@ function Token({ field, title, data, run, report, busy, fallback }) {
   const optional = field === 'dm' ? !!data.connection.teamId : field !== 'user'
   const label = !item ? fallback : item.saved ? uiText('先前儲存的權杖') : item.missing ? uiText('保管庫項目已刪除') : credentialLabel(item)
   return (
-    <div data-part="token">
+    <div data-part="credential">
       <span>
         {title}
         {label && <strong>{label}</strong>}
@@ -45,7 +43,7 @@ function Token({ field, title, data, run, report, busy, fallback }) {
         </Button>
       )}
       <CredentialButton
-        title={uiText('選擇') + title}
+        title={msg`選擇${title}`}
         disabled={busy || (field === 'app' && !data.connection.teamId)}
         onError={report}
         onPick={(picked) => run('connect', { field, credential: picked.id })}
@@ -161,15 +159,6 @@ const nameOf = (data) => {
   return domainOf(account.url) || account.teamId || 'Slack'
 }
 const receivingOf = (data) => data.routes.some((r) => r.enabled)
-const statusOf = (data) =>
-  data.blocked
-    ? ''
-    : data.sync.connected
-      ? uiText('即時接收')
-      : receivingOf(data) && data.sync.lastSync
-        ? uiText('上次同步 ') + time(data.sync.lastSync)
-        : ''
-
 /** The list row: where mentions and private messages go, and anything that needs the person. */
 function rowOf(data) {
   const { sync, routes } = data
@@ -189,7 +178,7 @@ function rowOf(data) {
             ? uiText('待重新啟用')
             : routes.length
               ? uiText('已暫停')
-              : '',
+              : uiText('已連線'),
     attention: data.blocked || (held && !receivingOf(data)),
     project: project ? projectName(data.projects, project) : '',
     synced: sync.lastSync,
@@ -206,13 +195,15 @@ function Connection({ data, run, report, busy, back, notice }) {
   const mention = data.routes.find((r) => r.channel === '*')
   const dm = data.routes.find((r) => r.channel === 'dm')
   const channels = data.routes.filter((r) => r.channel !== '*' && r.channel !== 'dm')
+  const row = rowOf(data)
   const receiving = receivingOf(data)
   const gap = receiving && typeof sync.gap === 'string' && sync.gap
   return (
     <ConnectionDetail
       title="Slack"
-      name={nameOf(data)}
-      state={statusOf(data)}
+      name={row.name}
+      state={row.state}
+      attention={row.attention}
       onBack={back}
       alerts={
         <>
@@ -221,7 +212,7 @@ function Connection({ data, run, report, busy, back, notice }) {
             <div role="alert">
               {sync.error && <p>{sync.error}</p>}
               {gap && <p>{gap}</p>}
-              {sync.retryAt > Date.now() && <p>{uiText("下次重試")} {time(sync.retryAt)}</p>}
+              {sync.retryAt > Date.now() && <p>{uiText("下次重試")} {syncTime(sync.retryAt)}</p>}
             </div>
           )}
         </>
@@ -235,57 +226,55 @@ function Connection({ data, run, report, busy, back, notice }) {
       }
     >
       {!data.conflict && (
-        <section data-part="connection">
-          <Token data={data} run={run} report={report} busy={busy} field="user" title={uiText("Slack 使用者權杖")} />
-          <Token data={data} run={run} report={report} busy={busy} field="app" title={uiText("即時接收權杖（Socket Mode）")} />
-          <article data-part="mentions">
-            <header>
-              <h2>{uiText("標註我")}</h2>
-              <small>{stateOf(mention)}</small>
-            </header>
+        <>
+          <SettingsSection
+            title={uiText('帳號設定')}
+            action={
+              <Button disabled={locked || !receiving} onClick={() => run('sync', {})}>
+                {uiText('立即同步')}
+              </Button>
+            }
+          >
+            {!!sync.lastSync && <small>{msg`上次同步 ${syncTime(sync.lastSync)}`}</small>}
+            <Token data={data} run={run} report={report} busy={busy} field="user" title={uiText("Slack 使用者權杖")} />
+            <Token data={data} run={run} report={report} busy={busy} field="app" title={uiText("即時接收權杖（Socket Mode）")} />
+          </SettingsSection>
+          <SettingsSection title={uiText('標註我')} action={mention && <small>{stateOf(mention)}</small>}>
             {connection.teamId ? (
               <Route key={JSON.stringify([mention, data.pinnedProjectId])} kind="mention" route={mention} {...props} />
             ) : (
               <p>{uiText("請先選擇 Slack 使用者權杖。")}</p>
             )}
-          </article>
-          <article data-part="dm">
-            <header>
-              <h2>{uiText("私訊")}</h2>
-              <small>{stateOf(dm)}</small>
-            </header>
+          </SettingsSection>
+          <SettingsSection title={uiText('私訊')} action={dm && <small>{stateOf(dm)}</small>}>
             <Token data={data} run={run} report={report} busy={busy} field="dm" title={uiText("私訊專用權杖")} fallback={uiText("沿用 Slack 使用者權杖")} />
             <Route key={JSON.stringify([dm, data.pinnedProjectId])} kind="dm" route={dm} {...props} />
-          </article>
-          <article data-part="channels">
-            <header>
-              <h2>{uiText("頻道")}</h2>
-              {connection.teamId && !adding && (
-                <Button disabled={locked} onClick={() => setAdding(true)}>
-                  {uiText("新增頻道")}
-                </Button>
-              )}
-            </header>
+          </SettingsSection>
+          <SettingsSection
+            title={uiText('頻道')}
+            action={connection.teamId && (
+              <Button disabled={locked} onClick={() => setAdding(!adding)}>
+                {adding ? uiText('取消') : uiText('新增頻道')}
+              </Button>
+            )}
+          >
+            {!channels.length && !adding && <small>{uiText('尚未新增頻道。')}</small>}
+            {adding && (
+              <Route kind="channel" {...props} run={(method, input) => run(method, input, () => setAdding(false))} />
+            )}
             {channels.map((route) => (
               <details key={route.channel} data-part="channel">
                 <summary>
                   <strong># {route.channel}</strong>
                   <span>{projectName(data.projects, route.projectId)}</span>
                   <small>{stateOf(route)}</small>
+                  <ChevronRight size={18} aria-hidden="true" />
                 </summary>
                 <Route key={JSON.stringify(route)} kind="channel" route={route} {...props} />
               </details>
             ))}
-            {adding && (
-              <Route kind="channel" {...props} run={(method, input) => run(method, input, () => setAdding(false))} />
-            )}
-          </article>
-          <footer>
-            <Button disabled={locked || !receiving} onClick={() => run('sync', {})}>
-              {uiText("立即同步")}
-            </Button>
-          </footer>
-        </section>
+          </SettingsSection>
+        </>
       )}
     </ConnectionDetail>
   )
@@ -390,7 +379,7 @@ function App() {
       add={
         <CredentialButton
           title={uiText("選擇 Slack 使用者權杖")}
-          variant={data.connections.length ? undefined : 'primary'}
+          variant="primary"
           disabled={busy}
           onPick={(item) => (nav.expectNew(), run('connect', { credential: item.id }))}
           onError={report}

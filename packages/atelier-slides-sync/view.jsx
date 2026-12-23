@@ -1,10 +1,11 @@
-import { getLocale, t as uiText, useLocale as useUiLocale } from './messages'
+import { getLocale, msg, t as uiText, useLocale as useUiLocale } from './messages'
 import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Button, Checkbox } from '../../view-ui/Controls'
 import { ConnectionDetail, ConnectionList, RemoveConnection, useConnectionNav } from '../../view-ui/Connections'
 import { ConnectAccountButton } from '../../view-ui/ConnectAccountButton'
 import { CredentialButton, credentialLabel } from '../../view-ui/CredentialButton'
+import { SettingsSection } from '../../view-ui/Settings'
 import { LoadingSkeleton } from '../../view-ui/LoadingSkeleton'
 import { Create } from '../../google-service/Create'
 import { Review } from '../../service/Review'
@@ -68,11 +69,11 @@ function Connection({ data, projects, disabled, run, onError, back, notice }) {
       }
     >
       <Review call={call} />
-      {data.canCreate ? (
-        <section>
+      {data.canCreate && (
+        <SettingsSection title={uiText('簡報')}>
           <Create disabled={disabled} submit={input => run('create', { id, ...input })} />
-        </section>
-      ) : !data.reauth && <p>{uiText('重新連接 Google 帳號以新增與編輯簡報。')}</p>}
+        </SettingsSection>
+      )}
       <Fields
         key={[data.projectId, data.owned, data.personal, enabled].join(':')}
         data={data}
@@ -87,18 +88,31 @@ function Connection({ data, projects, disabled, run, onError, back, notice }) {
 
 function Fields({ data, projects, disabled, run, onError }) {
   useUiLocale()
-  const { id, email, enabled, saved, credential, status, busy, kind, reauth } = data
+  const { id, email, enabled, saved, credential, status, busy, kind, reauth, canCreate } = data
   const [projectId, setProject] = useState(data.projectId || '')
   const [owned, setOwned] = useState(data.owned)
   const [personal, setPersonal] = useState(data.personal)
   const changed = projectId !== (data.projectId || '') || owned !== data.owned || personal !== data.personal
-  return (
-    <section>
-      {status?.at && (
-        <span>
-          {new Date(status.at).toLocaleString(getLocale())} · {status.scanned} {uiText("份簡報 · 接收")} {status.delivered} {uiText("則")}
-        </span>
-      )}
+  const reconnect = (
+    <ConnectAccountButton
+      provider="google"
+      account={email}
+      title={uiText(connectTitle)}
+      variant={reauth ? 'primary' : undefined}
+      disabled={disabled}
+      onConnect={(grant) => run('connect', { id, credential: grant.id })}
+      onError={onError}
+    >
+      {uiText("重新連接")}
+    </ConnectAccountButton>
+  )
+  return <>
+    <SettingsSection title={uiText('留言同步')}>
+      {status?.at ? (
+        <small>
+          {msg`上次同步 ${new Date(status.at).toLocaleString(getLocale())} · 檢查 ${status.scanned} 份簡報，收到 ${status.delivered} 則留言`}
+        </small>
+      ) : null}
       <label>
         {uiText("專案")}
         <select value={projectId} onChange={(e) => setProject(e.target.value)}>
@@ -112,7 +126,7 @@ function Fields({ data, projects, disabled, run, onError }) {
           ))}
         </select>
       </label>
-      <fieldset>
+      <fieldset data-part="comment-sources">
         <legend>{uiText("除了專案監看的簡報，也同步")}</legend>
         <label>
           <Checkbox name="owned" checked={owned} onChange={(e) => setOwned(e.target.checked)} />
@@ -143,19 +157,11 @@ function Fields({ data, projects, disabled, run, onError }) {
             </Button>
           </>
         )}
-        <ConnectAccountButton
-          provider="google"
-          account={email}
-          title={uiText(connectTitle)}
-          variant={reauth && enabled && !changed ? 'primary' : undefined}
-          disabled={disabled}
-          onConnect={(grant) => run('connect', { id, credential: grant.id })}
-          onError={onError}
-        >
-          {uiText("重新連接")}
-        </ConnectAccountButton>
-        {!enabled && <span>{uiText("只同步啟用後的留言。")}</span>}
       </footer>
+      {!enabled && <small>{uiText("只同步啟用後的留言。")}</small>}
+    </SettingsSection>
+    <SettingsSection title={uiText('帳號設定')} action={reconnect}>
+      {!canCreate && !reauth && <p>{uiText('重新連接 Google 帳號以新增與編輯簡報。')}</p>}
       {kind !== 'account' && (
         <details data-part="advanced">
           <summary>{uiText("進階 · Google 授權 JSON")}</summary>
@@ -175,13 +181,14 @@ function Fields({ data, projects, disabled, run, onError }) {
           </div>
         </details>
       )}
-    </section>
-  )
+    </SettingsSection>
+  </>
 }
 
 function App() {
   useUiLocale()
   const [data, setData] = useState(null), [error, setError] = useState(''), [pending, setPending] = useState(false)
+  const [unavailable, setUnavailable] = useState(false)
   const latest = useRef(0), failures = useRef(0)
   const nav = useConnectionNav(data ? data.connections.map((c) => c.id) : [])
   async function load() {
@@ -190,9 +197,10 @@ function App() {
       const next = await call('list')
       if (id !== latest.current) return
       failures.current = 0
+      setUnavailable(false)
       setData((old) => (JSON.stringify(old) === JSON.stringify(next) ? old : next))
     } catch {
-      if (id === latest.current && ++failures.current >= 2) setError(uiText('無法讀取設定。'))
+      if (id === latest.current && ++failures.current >= 2) setUnavailable(true)
     }
   }
   useEffect(() => {
@@ -222,8 +230,11 @@ function App() {
     const result = await run('connect', input)
     if (result?.id) nav.open(result.id)
   }
-  if (!data) return error ? <p role="alert">{error}</p> : <LoadingSkeleton label={uiText("Google 簡報")} />
-  const notice = error && <p role="alert">{error}</p>
+  const notice = <>
+    {unavailable && <p role="alert">{uiText('無法讀取設定。')}</p>}
+    {error && <p role="alert">{error}</p>}
+  </>
+  if (!data) return unavailable ? notice : <LoadingSkeleton label={uiText("Google 簡報")} />
   const current = data.connections.find((c) => c.id === nav.selected)
   if (current)
     return (
@@ -245,24 +256,24 @@ function App() {
       onOpen={nav.open}
       focus={nav.returnTo}
       add={
-        <>
-          <ConnectAccountButton
-            provider="google"
-            title={uiText(connectTitle)}
-            variant="primary"
-            disabled={pending}
-            onConnect={(grant) => connect({ credential: grant.id })}
-            onError={setError}
-          >
-            {pending ? uiText('連線中…') : uiText('連接 Google 帳號')}
-          </ConnectAccountButton>
-          <details data-part="advanced">
-            <summary>{uiText("進階 · Google 授權 JSON")}</summary>
-            <CredentialButton title={uiText(pickTitle)} disabled={pending} onPick={(item) => connect({ credential: item.id })} onError={setError}>
-              {uiText("用授權 JSON 新增連線")}
-            </CredentialButton>
-          </details>
-        </>
+        <ConnectAccountButton
+          provider="google"
+          title={uiText(connectTitle)}
+          variant="primary"
+          disabled={pending}
+          onConnect={(grant) => connect({ credential: grant.id })}
+          onError={setError}
+        >
+          {pending ? uiText('連線中…') : uiText('連接 Google 帳號')}
+        </ConnectAccountButton>
+      }
+      advanced={
+        <details data-part="advanced">
+          <summary>{uiText("進階 · Google 授權 JSON")}</summary>
+          <CredentialButton title={uiText(pickTitle)} disabled={pending} onPick={(item) => connect({ credential: item.id })} onError={setError}>
+            {uiText("用授權 JSON 新增連線")}
+          </CredentialButton>
+        </details>
       }
     >
       {notice}

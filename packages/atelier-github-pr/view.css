@@ -1,43 +1,3 @@
-body {
-  font: 500 var(--text-md) / 1.5 var(--font);
-  color: var(--ink);
-  margin: 0;
-}
-/* The page starts at the edge of its frame, which cuts off what is outside it. */
-[data-part='connection-back'] {
-  margin-left: 0;
-}
-:is([data-part='connection-list'], [data-part='connection-detail']) [data-control]:focus-visible {
-  outline-offset: -2px;
-}
-section {
-  display: grid;
-  gap: 14px;
-  min-width: 0;
-  padding: 18px;
-  border: 1px solid var(--hairline);
-  background: var(--glass-panel, var(--surface));
-  border-radius: var(--r-card);
-}
-section > :is(footer, [data-part='credential']) {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-[data-part='credential'] {
-  justify-content: space-between;
-}
-[data-part='credential'] > span {
-  display: grid;
-  gap: 4px;
-}
-[data-part='credential'] strong {
-  color: var(--ink);
-}
-p {
-  margin: 0;
-}
 fieldset {
   display: grid;
   gap: 8px;
@@ -86,16 +46,6 @@ legend {
 [data-part='check']:has(:disabled) {
   cursor: default;
 }
-[data-part='rules'] {
-  display: grid;
-  gap: 14px;
-}
-[data-part='rules'] > footer {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-}
 [data-part='chosen'] {
   display: flex;
   flex-wrap: wrap;
@@ -115,7 +65,7 @@ legend {
 [data-part='chosen'] svg {
   flex: none;
 }
-[data-part='rules'] > ul {
+[data-part='rules'] {
   display: grid;
   gap: 8px;
   margin: 0;
@@ -125,15 +75,9 @@ legend {
 [data-part='status'] {
   font-variant-numeric: tabular-nums;
 }
-section > span,
 [data-part='replaces'],
-[data-part='rules'] > p,
-fieldset > p,
-[data-part='credential'] > span {
+fieldset > p {
   color: var(--ink-2);
-}
-[role='alert'] {
-  color: var(--danger, var(--accent));
 }
 [role='alert'] a {
   color: inherit;

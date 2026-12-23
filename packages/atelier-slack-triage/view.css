@@ -1,112 +1,37 @@
-* {
-  box-sizing: border-box;
-}
-body {
-  margin: 0;
-  color: var(--ink);
-  font: 500 var(--text-md) / 1.5 var(--font);
-}
-section,
-article,
 [data-part='route'] {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
-  min-width: 0;
 }
-section {
-  padding: 18px;
-  border: 1px solid var(--hairline);
-  background: var(--glass-panel, var(--surface));
-  border-radius: var(--r-card);
+[data-part='credential'] > span {
+  flex: 1 1 14ch;
 }
-article {
-  padding-top: 14px;
-  border-top: 1px solid var(--hairline);
-}
-h2,
-p {
-  margin: 0;
-}
-h2 {
-  font-size: var(--text-md);
-  font-weight: 700;
-}
-section header,
-section footer,
-summary,
-[data-part='token'] {
+[data-part='channel'] summary {
   display: flex;
   align-items: center;
-  gap: 12px;
   flex-wrap: wrap;
-}
-section header,
-[data-part='token'] {
-  justify-content: space-between;
-}
-[data-part='token'] > span {
-  display: grid;
-  gap: 4px;
-  flex: 1;
-  min-width: 14ch;
-}
-[data-part='token'] strong {
-  color: var(--ink);
-}
-summary {
-  cursor: pointer;
-  padding: 10px 12px;
+  gap: 12px;
+  min-height: 44px;
+  padding: 0 12px;
   border-radius: var(--r-control);
   box-shadow: 0 0 0 1px var(--hairline);
 }
-summary small {
+[data-part='channel'] summary strong {
+  color: var(--ink);
+}
+[data-part='channel'] summary small {
   margin-inline-start: auto;
 }
-details[open] > summary {
+[data-part='channel'][open] > summary svg {
+  transform: rotate(90deg);
+}
+[data-part='channel'][open] > summary {
   margin-bottom: 14px;
 }
-label:not([data-part='check']) {
-  display: grid;
-  gap: 6px;
-  font-weight: 600;
-}
-[data-part='check'] {
+[data-part='route'] [data-part='check'] {
   display: flex;
   align-items: center;
   gap: 8px;
-}
-input:not([type='checkbox']),
-select {
-  box-sizing: border-box;
-  width: 100%;
-  min-width: 0;
-  font: inherit;
-  font-weight: 500;
-  padding: 8px;
-  background: var(--surface);
-  border: 1px solid var(--hairline);
-  color: inherit;
-  border-radius: var(--r-control);
-}
-section span,
-section small {
-  color: var(--ink-2);
-}
-small {
-  font-size: var(--text-sm);
-}
-[role='alert'] {
-  color: var(--danger, var(--accent));
-  display: grid;
-  gap: 4px;
-}
-@media (max-width: 800px) {
-  .btn {
-    min-height: 44px;
-  }
-  input:not([type='checkbox']),
-  select {
-    min-height: 48px;
-    font-size: var(--text-lg);
-  }
+  min-height: 44px;
+  cursor: pointer;
 }

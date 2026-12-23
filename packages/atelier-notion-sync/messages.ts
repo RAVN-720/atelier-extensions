@@ -2,11 +2,13 @@ import { messages } from '../../view-ui/i18n'
 export { getLocale, useLocale } from '../../view-ui/i18n'
 
 export const { t, msg } = messages({
+  "帳號設定": "Account settings",
+  "同步設定": "Sync settings",
+  "上次同步 {0} · {1} 頁 · 收到 {2} 則留言": "Last sync {0} · Pages {1} · Comments {2}",
   "保管庫項目": "Vault item",
   "保管庫項目已刪除": "Vault item deleted",
   "停止同步並清除讀取紀錄，無法復原。保管庫項目和已開的任務會保留。": "This stops syncing and permanently clears the read history. The vault item and existing tasks will remain.",
   "儲存": "Save",
-  "則": "comments",
   "同步中": "Syncing",
   "同步中…": "Syncing…",
   "啟用同步": "Enable sync",
@@ -23,7 +25,6 @@ export const { t, msg } = messages({
   "連線中…": "Connecting...",
   "選擇 Notion 權杖": "Select a Notion token",
   "選擇專案": "Select a project",
-  "頁 · 接收": "pages · Received",
   "頁讀取失敗，會自動重試。": "pages failed to load. Retrying automatically.",
   "預設": "Default"
 })

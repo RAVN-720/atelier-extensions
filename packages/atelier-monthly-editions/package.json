@@ -3,7 +3,7 @@
   "displayName": "Monthly Themes",
   "displayNames": {"zh-TW": "每月主題", "en": "Monthly Themes"},
   "tags": ["themes"],
-  "version": "1.0.6",
+  "version": "1.0.7",
   "private": true,
   "main": "./dist/index.cjs",
   "engines": {

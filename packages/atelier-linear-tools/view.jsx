@@ -6,6 +6,7 @@ import { Button, Input } from '../../view-ui/Controls'
 import { ConnectionDetail, ConnectionList, RemoveConnection, useConnectionNav } from '../../view-ui/Connections'
 import { CredentialButton, credentialLabel } from '../../view-ui/CredentialButton'
 import { LoadingSkeleton } from '../../view-ui/LoadingSkeleton'
+import { SettingsSection } from '../../view-ui/Settings'
 import './view.css'
 
 const call = (method, input) => globalThis.atelierView.call('atelier-linear-tools.' + method, input)
@@ -123,7 +124,7 @@ function Connection({ data, projects, busy, run, report, back, notice }) {
       }
     >
       {/* A saved change resets the form to what was saved. */}
-      <Fields key={JSON.stringify(data)} data={data} projects={projects} busy={busy} run={run} report={report} />
+      <Fields key={JSON.stringify([data.projectId, data.teamKey, data.assignee])} data={data} projects={projects} busy={busy} run={run} report={report} />
     </ConnectionDetail>
   )
 }
@@ -136,54 +137,58 @@ function Fields({ data, projects, busy, run, report }) {
   const configured = configuredOf(data)
   const changed = projectId !== data.projectId || teamKey.trim().toUpperCase() !== data.teamKey || assignee.trim() !== data.assignee
   return (
-    <section>
-      <div data-part="credential">
-        <span>
-          {uiText("保管庫項目")}
-          <strong>{data.credential.missing ? uiText('已刪除') : credentialLabel(data.credential)}</strong>
-        </span>
-        <CredentialButton
-          title={uiText(pickTitle)}
-          disabled={busy}
-          onPick={(item) => run('connect', { id: data.id, credential: item.id })}
-          onError={report}
-        >
-          {uiText("更換")}
-        </CredentialButton>
-      </div>
-      <label>
-        {uiText("專案")}
-        <select value={projectId} onChange={(e) => setProject(e.target.value)}>
-          <option value="" disabled>
-            {uiText("選擇專案")}
-          </option>
-          {projects.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.name}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label>
-        {uiText("Linear 團隊代號")}
-        <Input value={teamKey} placeholder="ENG" onChange={(e) => setTeam(e.target.value)} />
-      </label>
-      <label>
-        {uiText("負責人 ID")}
-        <Input value={assignee} placeholder={uiText("留空指派給自己")} onChange={(e) => setAssignee(e.target.value)} />
-      </label>
-      {(!configured || changed) && (
-        <footer>
-          <Button
-            variant="primary"
-            disabled={busy || !projectId || !teamKey.trim()}
-            onClick={() => run('configure', { id: data.id, projectId, teamKey, assignee })}
+    <>
+      <SettingsSection title={uiText('帳號設定')}>
+        <div data-part="credential">
+          <span>
+            {uiText("保管庫項目")}
+            <strong>{data.credential.missing ? uiText('已刪除') : credentialLabel(data.credential)}</strong>
+          </span>
+          <CredentialButton
+            title={uiText(pickTitle)}
+            disabled={busy}
+            onPick={(item) => run('connect', { id: data.id, credential: item.id })}
+            onError={report}
           >
-            {configured ? uiText('儲存') : uiText('啟用')}
-          </Button>
-        </footer>
-      )}
-    </section>
+            {uiText("更換")}
+          </CredentialButton>
+        </div>
+      </SettingsSection>
+      <SettingsSection title={uiText('工單設定')}>
+        <label>
+          {uiText("專案")}
+          <select value={projectId} onChange={(e) => setProject(e.target.value)}>
+            <option value="" disabled>
+              {uiText("選擇專案")}
+            </option>
+            {projects.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          {uiText("Linear 團隊代號")}
+          <Input value={teamKey} placeholder="ENG" onChange={(e) => setTeam(e.target.value)} />
+        </label>
+        <label>
+          {uiText("負責人 ID")}
+          <Input value={assignee} placeholder={uiText("留空指派給自己")} onChange={(e) => setAssignee(e.target.value)} />
+        </label>
+        {(!configured || changed) && (
+          <footer>
+            <Button
+              variant="primary"
+              disabled={busy || !projectId || !teamKey.trim()}
+              onClick={() => run('configure', { id: data.id, projectId, teamKey, assignee })}
+            >
+              {configured ? uiText('儲存') : uiText('啟用')}
+            </Button>
+          </footer>
+        )}
+      </SettingsSection>
+    </>
   )
 }
 
@@ -217,7 +222,7 @@ function Settings({ active }) {
       add={
         <CredentialButton
           title={uiText(pickTitle)}
-          variant={data.connections.length ? undefined : 'primary'}
+          variant="primary"
           disabled={busy}
           onPick={(item) => (nav.expectNew(), run('connect', { credential: item.id }))}
           onError={report}

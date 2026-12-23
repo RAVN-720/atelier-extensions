@@ -62,6 +62,9 @@ async function mount(t, initial = ['a', 'b']) {
   const w = dom.window
   t.after(() => w.close())
   w.initial = initial
+  const subscribers = new Set()
+  w.atelierView = { onState(fn) { subscribers.add(fn); return () => subscribers.delete(fn) } }
+  w.update = (state) => subscribers.forEach(fn => fn(state))
   w.removed = []
   w.eval(bundle)
   const $ = (selector) => w.document.querySelector(selector)
@@ -92,7 +95,7 @@ test('a row opens its page; back, Escape and refreshes behave', async (t) => {
   await act(() => rows()[1].click())
   assert.equal(heading(), 'Account b')
   assert.equal(w.document.activeElement, $('[data-part=connection-back]'))
-  assert.equal($('[data-part=connection-back]').getAttribute('aria-label'), '返回Sample sync')
+  assert.equal($('[data-part=connection-back]').getAttribute('aria-label'), '返回連線帳號')
   // Alerts come before the settings, removal last.
   const parts = [...$('[data-part=connection-detail]').children].map((n) => n.getAttribute('role') || n.dataset.part || n.tagName)
   assert.deepEqual(parts, ['page-header', 'alert', 'LABEL', 'connection-remove'])
@@ -112,7 +115,7 @@ test('a row opens its page; back, Escape and refreshes behave', async (t) => {
 
   await act(() => rows()[2].click())
   assert.equal(heading(), 'Account a')
-  await act(() => button('Sample sync').click())
+  await act(() => button('連線帳號').click())
   assert.equal(heading(), 'Sample sync')
   assert.equal(w.document.activeElement, rows()[2])
 })
@@ -147,10 +150,29 @@ test('a removed connection returns to the list; one replaced by a single new con
   assert.equal(heading(), 'Account d')
 })
 
-test('with no connections the list is just the add action', async (t) => {
+test('an empty account group keeps its single connect action visible', async (t) => {
   const { $, rows, button } = await mount(t, [])
   assert.equal(rows().length, 0)
   assert.equal($('ul'), null)
   assert.ok(button('新增連線'))
-  assert.equal($('[data-part=connection-list]').textContent, 'Sample sync新增連線')
+  assert.equal($('[data-part=settings-section] h2').textContent, '連線帳號')
+  assert.equal($('[data-part=connection-empty]').textContent, '尚未連線新增連線')
+})
+
+
+test('a host title avoids double headings and locale changes retain the account and edit', async t => {
+  const { w, $, act, rows, heading, button } = await mount(t)
+  await act(() => w.update({ locale: 'en', params: { settingsTitleVisible: '1' } }))
+  assert.ok(w.document.documentElement.hasAttribute('data-settings-titled'))
+  assert.equal($('h2').textContent, 'Connected accounts')
+  await act(() => rows()[0].click())
+  const input = $('input')
+  input.value = 'Edited'
+  assert.equal(heading(), 'Account a')
+  assert.ok(button('Disconnect'))
+  await act(() => w.update({ locale: 'zh-TW', params: {} }))
+  assert.equal(w.document.documentElement.hasAttribute('data-settings-titled'), false)
+  assert.equal($('input').value, 'Edited')
+  assert.ok(button('移除連線'))
+  assert.match(w.document.getElementById(button('移除連線').getAttribute('aria-describedby')).textContent, /無法復原/)
 })
