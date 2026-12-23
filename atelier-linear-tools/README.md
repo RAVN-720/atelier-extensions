@@ -4,7 +4,7 @@ Creates or links a Linear issue for any Atelier task in a connected project, wha
 
 ## 設定 → Linear
 
-- **新增連線** picks the vault item with a Linear personal API key. The connection pins that Linear account; another account's key is refused. The package keeps a handle to the item and reads the value for each call, so a rotated key applies at once.
+- **選擇 Linear API 金鑰** picks the vault item with a Linear personal API key. The connection pins that Linear account; another account's key is refused. The package keeps a handle to the item and reads the value for each call, so a rotated key applies at once.
 - Open an account and choose **新增工單規則** to map a Linear team to an Atelier project. Optionally select a Linear project and assignee. The team and project lists use that account’s credential. You can also enter a team key and project ID manually. Leave the assignee blank to assign new issues to the key’s owner.
 - Repeat for additional teams, projects or destinations. An earlier single-team connection appears as its first rule. Each rule can be edited, paused or removed separately. Removing a rule permanently deletes its settings and keeps existing issue links.
 - **移除連線** permanently deletes this account’s rules and per-task choices. Linear issues, tasks, vault items and other accounts’ settings stay.

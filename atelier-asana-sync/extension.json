@@ -1,6 +1,6 @@
 {
   "id": "atelier-asana-sync",
-  "version": "2.5.0",
+  "version": "2.5.1",
   "engine": { "api": 2 },
   "name": {"zh-TW": "Asana", "en": "Asana"},
   "tags": ["asana", "tasks", "sync"],

@@ -10,7 +10,7 @@ Comments on Notion pages you created become work in Atelier. Requires Atelier AP
 
 **Accounts and rules.** Connect each account once. Choose Add sync rule to map a page you created to a project and workflow. Paste a Notion page URL or ID. Add another rule for each separate page. One optional account-wide rule covers all other pages you created. A page rule takes priority, even when paused. Removing it returns the page to the account-wide rule. Already delivered comments keep their original destination. The previous single destination becomes a rule with its existing progress.
 
-Open 設定 → Notion, press 新增連線, and pick a personal Notion token that can read pages and comments. Open the account and choose 新增同步規則. The package keeps only a handle to the item and reads the value from the vault each round, so a replaced token applies at once.
+Open 設定 → Notion, press 選擇 Notion 權杖, and pick a personal Notion token that can read pages and comments. Open the account and choose 新增同步規則. The package keeps only a handle to the item and reads the value from the vault each round, so a replaced token applies at once.
 
 
 ## Task operations

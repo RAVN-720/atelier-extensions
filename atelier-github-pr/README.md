@@ -11,8 +11,9 @@ connection). Each is authorized in one of two ways, and either can replace the o
 
 - 連接 GitHub signs in through the workspace's GitHub App. Choose a project under 誰能使用: a connection kept to one
   person is refused, because background sync runs without that person. 重新連接 accepts only the same person, also after
-  their GitHub login was renamed. 在 GitHub 選擇儲存庫 opens the App's page, where the person
-  chooses what Atelier may read. The App needs Pull requests (read and write), Contents, Commit statuses, Deployments
+  their GitHub login was renamed. If no repositories are accessible yet, choose them in the browser.
+  The open account page checks for access automatically. Once repositories are visible, add a sync rule directly.
+  管理 GitHub 儲存庫權限 lets the person change access later. The App needs Pull requests (read and write), Contents, Commit statuses, Deployments
   and Metadata (read) for sync. Additional task operations depend on the installed App's grants. For example, opening an issue needs Issues write, creating a release needs Contents write, dispatching a workflow needs Actions write and creating a repository needs Administration write. An unavailable grant leaves the action unavailable even when a request was approved here.
 - 指定憑證 takes a personal access token from the vault. It reads the repositories the token can.
 

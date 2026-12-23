@@ -323,7 +323,8 @@ exports.activateConnections = (context) => {
   for (const c of all()) if (!c.rules) transact(() => save(migrate(db, c)))
   const timer = setInterval(runAll, interval)
   timer.unref()
-  runAll()
+  // Host intake and credential access become available only after activate() returns.
+  queueMicrotask(() => { if (!closed) runAll() })
   context.onDispose(() => {
     clearInterval(timer)
     closed = true

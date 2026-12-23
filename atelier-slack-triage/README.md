@@ -2,7 +2,7 @@
 
 Slack messages become work in Atelier: a message that mentions you, a private message, or any message people post in a channel you route opens a task in its project, or follows up the task that already has its thread. Replies are proposed through 訊息匣 (atelier-outbox) and sent only after approval. Requires Atelier API 1.30 and an administrator. The package id stays `atelier-slack-triage`, so earlier installs update in place.
 
-Setup: 設定 → Slack → 新增連線, pick the vault item with the person's Slack **user** token, then enable 標註我, 私訊 and any channels.
+Setup: 設定 → Slack → 選擇 Slack 使用者權杖, pick the vault item with the person's Slack **user** token, then enable 標註我, 私訊 and any channels.
 
 - **Connections.** Each connection is one Slack workspace and user, with its own vault items and projects. Several users can connect the same workspace. Each user connects once per workspace. When the workspace is shared, socket events need a matching user authorization. Polling still uses the individual user token. The package keeps a handle to each item, never its value, and reads the value every round, so a rotated token applies within a minute. A value of another Slack account stops only that connection until another item is picked; a deleted item pauses reading and says so.
 - **Tokens.** The user token needs search:read and history scopes for the conversation types it reads. 即時接收權杖 is an optional app-level token with connections:write for Socket Mode; without it, reading is polled every minute. 私訊專用權杖 is optional and must belong to the same workspace and user; without it, private messages use the user token, which then needs im:history (and im:read, mpim:read, mpim:history for full coverage).
