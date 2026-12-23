@@ -3046,6 +3046,32 @@ async function removeCheckout(plan, deps) {
   return { absent, registered, failed: failed || !absent || registered !== false }
 }
 
+const bytecodeName = name => /^([^/]+)\.(cpython-3\d+)(?:\.opt-([12]))?\.pyc$/.exec(name)
+
+// A tag can rule out a proof, never establish one. Discard this inspection
+// even on a match: only the normal proof may provide a guard for deletion.
+function incompatibleBytecode(item, entry, tag, inspect, now) {
+  const { path, minIdleMs } = item
+  if (!entry || entry.group.members.length !== 1 || entry.group.fingerprint !== item.entry.group.fingerprint ||
+      !minIdleMs || cacheMinimum(entry) !== minIdleMs || item.entry.group.unsafe) return false
+  try {
+    if (!safeTarget(path, entry.path) || targetIdentity(path) !== item.key ||
+        projectEvidence(entry.path, path) !== item.source) return false
+    const guard = inspect(path)
+    if (now() - changedAt(guard) < minIdleMs) return false
+    const hits = payloadHits(guard.entries)
+    if (hits.hard.length || hits.deep.length) return false
+    let mismatch = false
+    for (const [name, stat] of guard.entries) {
+      if (!name) continue
+      const match = bytecodeName(name)
+      if (!match || stat.type !== 'file' || stat.nlink !== 1n) return false
+      if (match[2] !== tag) mismatch = true
+    }
+    return mismatch
+  } catch { return false }
+}
+
 async function pressurePass({ data, deps, release, repositories, manifest, report, result, started, queue, refreshScan, scanState, initial, markIncomplete, hostIncomplete, policyIntact, hostRestricted, actions }) {
   const p = result.pressure, removal = report.domains['worktree-removal'], merged = removal.merged
   if (p.mode === 'off') return
@@ -3140,20 +3166,49 @@ async function pressurePass({ data, deps, release, repositories, manifest, repor
       if (!initial.hostIntact() || !inventory.hostIntact()) return 'host'
       return 'group'
     }
+    const ready = async () => {
+      if (!current() || !sample(false)) return false
+      if (deps.now() - scanState().at >= WORKTREE_CACHES.scanMaxAgeMs / 2) {
+        try { await refreshScan() } catch { return stop('process-scan-failed', true) }
+      }
+      return canMutate()
+    }
+    const inspect = path => inspectGuard(path, device, canMutate, deps.maxTargetEntries)
     // Prepare only the next local batch after the preceding one finishes.
     // Each proof still compares the original candidate to both inventories.
     async function* candidates() {
       yield* slots
       for (const batch of continuation) {
-        if (!current() || !sample(false)) return
-        groups = await prepareGroups(batch, deps, repositories, removal, current, markIncomplete, release)
-        if (!groups || !current()) return
+        if (!await ready()) return
         actions.pycache.count = 0
-        yield* batch
+        const pending = []
+        for (const item of batch) {
+          const tag = actions.pycache.systemTag
+          if (tag && item.kind === 'cache' && basename(item.path) === '__pycache__' &&
+              slotGroup(item) === item.path && !failedGroups.has(item.entry.group)) {
+            if (!canMutate() || !sample(false)) return
+            const entry = inventory.byIdentity.get(item.entry.key)
+            const change = boundary(item, entry)
+            if (change === 'host') return stop('refresh-error', true)
+            if (!change && incompatibleBytecode(item, entry, tag, inspect, deps.now)) {
+              if (!canMutate()) return
+              p.considered++
+              p.deferred--
+              item.detail = 'interpreter-mismatch'
+              decide(item, 'proof-rejected')
+              continue
+            }
+          }
+          pending.push(item)
+        }
+        if (!canMutate()) return
+        if (!pending.length) continue
+        groups = await prepareGroups(pending, deps, repositories, removal, current, markIncomplete, release)
+        if (!groups || !current()) return
+        yield* pending
       }
     }
     const inspected = new Map()
-    const inspect = path => inspectGuard(path, device, canMutate, deps.maxTargetEntries)
     // A peer's activity proof consumes its own slot. Never walk an extra
     // subtree for a group spanning the cap, or replace a rejected slot.
     const inspectGroup = state => {
@@ -3173,10 +3228,7 @@ async function pressurePass({ data, deps, release, repositories, manifest, repor
     }
     for await (const item of candidates()) {
       if (deps.stopReason?.()) return stop('ordinary-incomplete')
-      if (!current() || !sample(false)) return
-      if (deps.now() - scanState().at >= WORKTREE_CACHES.scanMaxAgeMs / 2) {
-        try { await refreshScan() } catch { return stop('process-scan-failed', true) }
-      }
+      if (!await ready()) return
       active = item
       const { path, record, kind } = item, entry = inventory.byIdentity.get(item.entry.key)
       const state = groups.get(slotGroup(item)), whole = kind === 'checkout'
@@ -4318,9 +4370,10 @@ def matches(row):
             return True
     return False
 try:
-    print('match' if all(map(matches, json.load(sys.stdin.buffer))) else 'mismatch')
+    matched = all(map(matches, json.load(sys.stdin.buffer)))
 except (SyntaxError, ValueError, TypeError, OverflowError):
-    print('mismatch')
+    matched = False
+print('match' if matched else 'mismatch', sys.implementation.cache_tag)
 `]
 }
 
@@ -4495,7 +4548,7 @@ async function provePycache(proof, state, current, virtualenv = false) {
       if (match) index.set(match[2], match[1])
     }
   }
-  const rows = [], hooks = new Map(), sources = new Map()
+  const rows = [], hooks = new Map(), sources = new Map(), tags = new Set()
   let hookRows = 0
   let available = 16 * MiB - 2
   const stamp = stat => [stat.dev, stat.ino, stat.mode, stat.nlink, stat.size, stat.mtimeNs, stat.ctimeNs].join(':')
@@ -4504,7 +4557,7 @@ async function provePycache(proof, state, current, virtualenv = false) {
     if (known.has(key) || (virtualenv && !key.endsWith('.pyc'))) continue
     const cache = dirname(join(target, key))
     const rewrite = virtualenv ? importHookCache(basename(key)) : null
-    const match = rewrite?.match || /^([^/]+)\.(cpython-3\d+)(?:\.opt-([12]))?\.pyc$/.exec(basename(key))
+    const match = rewrite?.match || bytecodeName(basename(key))
     requireProof((virtualenv ? basename(cache) === '__pycache__' : cache === target) &&
       match && current() && accept(key).nlink === 1n)
     const source = join(dirname(cache), match[1] + '.py')
@@ -4539,6 +4592,7 @@ async function provePycache(proof, state, current, virtualenv = false) {
       requireProof(gitBlobId(bytes, oid.length) === oid)
       sources.set(join(target, key), { source, expected: stamp(stat) })
     }
+    tags.add(match[2])
     const row = JSON.stringify([match[2], Number(match[3] || 0), source, file, Number(stat.mtimeNs / 1000000000n),
       bytes.toString('base64'), content(key, available).toString('base64')])
     available -= Buffer.byteLength(row) + (rows.length ? 1 : 0)
@@ -4560,11 +4614,12 @@ async function provePycache(proof, state, current, virtualenv = false) {
   state.detail = 'verifier-unavailable'
   // A virtualenv has thousands of modules; each is compiled once.
   const deadline = performance.now() + (virtualenv ? 60_000 : 5000)
-  const run = (tool, args, input) => {
+  const run = (tool, args, input, raw = false) => {
     const timeout = Math.floor(Math.min(deadline - performance.now(), budget.deadline - budget.now()))
     requireProof(current() && timeout > 0)
-    return queryCache(tool, args, { input, timeout, cwd: '/', env: { PATH: '/usr/bin:/bin' }, encoding: 'utf8',
-      killSignal: 'SIGKILL', maxBuffer: 4096, stdio: ['pipe', 'pipe', 'pipe'] }).trim()
+    const output = queryCache(tool, args, { input, timeout, cwd: '/', env: { PATH: '/usr/bin:/bin' }, encoding: 'utf8',
+      killSignal: 'SIGKILL', maxBuffer: 4096, stdio: ['pipe', 'pipe', 'pipe'] })
+    return raw ? output : output.trim()
   }
   try {
     let result
@@ -4601,7 +4656,16 @@ async function provePycache(proof, state, current, virtualenv = false) {
         requireProof(isAbsolute(developer) && lexicalExists(join(developer, 'usr/bin/python3')))
       }
       budget.count++
-      result = run('/usr/bin/python3', pycacheQuery(), '[' + rows.join(',') + ']')
+      const output = run('/usr/bin/python3', pycacheQuery(), '[' + rows.join(',') + ']', true)
+      const response = /^(match|mismatch) (cpython-3\d+)\n?$/.exec(output)
+      if (!response) return false
+      const [, verdict, tag] = response
+      if (budget.systemTag && budget.systemTag !== tag) {
+        delete budget.systemTag
+        budget.systemTagDisabled = true
+      } else if (!budget.systemTagDisabled) budget.systemTag = tag
+      if (verdict === 'match' && (tags.size !== 1 || !tags.has(tag))) return false
+      result = verdict
     }
     if (result === 'mismatch') state.detail = 'source-mismatch'
     return result === 'match' && current() && state.sourceIntact?.() !== false
