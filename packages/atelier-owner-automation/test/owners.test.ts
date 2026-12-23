@@ -227,34 +227,32 @@ describe('project progress', () => {
       VALUES (?, 'p-project', 'root', 'conflict', 'pull', ?, '{"taskId":"root"}', 0, 0)`).run(id, id)
   }
 
-  it('reviews convergence once per local day when both the loop and project monitoring opt in', async () => {
+  it('keeps project progress independent of legacy review markers', async () => {
     const owner = project()
-    const monitor = { development: null, verification: null, monitorOnly: true }
-    writeOwnerState(db, 'delivery-limits:p-project', monitor)
-    await sweepOwners()
-    expect(runRows(owner.id)).toEqual([])
+    writeOwnerState(db, 'delivery-limits:p-project', { development: null, verification: null, monitorOnly: true })
     db.prepare("UPDATE owners SET loop='Observe workflowConvergence' WHERE id=?").run(owner.id)
-    db.prepare("DELETE FROM owner_state WHERE id='delivery-limits:p-project'").run()
-    writeOwnerState(db, 'delivery-limits:p-other', monitor)
-    await sweepOwners()
-    expect(runRows(owner.id)).toEqual([])
-    writeOwnerState(db, 'delivery-limits:p-project', monitor)
-    at('2026-10-20T00:59:00Z')
-    await sweepOwners()
-    expect(runRows(owner.id)).toEqual([])
     at('2026-10-20T01:00:00Z')
-    await Promise.all([sweepOwners(), sweepOwners()])
-    await vi.waitFor(() => expect(wakeRows(owner.id)).toEqual([{ date: '2026-10-20', reason: 'daily_review' }]))
-    expect(turns()).toHaveLength(1)
-    expect(turns()[0]).toMatchObject({ internal: true, content: expect.stringContaining('Review workflowConvergence') })
-    at('2026-10-21T15:00:00Z')
     await sweepOwners()
-    expect(turns()).toHaveLength(1)
-    at('2026-10-22T01:00:00Z')
+    expect(runRows(owner.id)).toEqual([])
     signal('batch')
     await sweepOwners()
-    expect(turns()).toHaveLength(2)
-    expect(turns()[1].content).toContain('project_progress, daily_review')
+    await vi.waitFor(() => expect(wakeRows(owner.id)).toMatchObject([{ reason: 'project_progress' }]))
+  })
+
+  it('delegates contributed owner scheduling and uses the host brief', async () => {
+    const owner = project()
+    const loop = createOwnerAutomationHost().loop
+    let review = false
+    Object.assign(loop, { extensionOwnerDue: (id: string) => id !== owner.id ? undefined : review
+      ? { detail: 'Inspect the repeated stage', fingerprint: 'first' } : null })
+    const custom = createOwnerLoop(loop)
+    at('2026-10-20T01:00:00Z')
+    await custom.sweepOwners(Date.now())
+    expect(runRows(owner.id)).toEqual([])
+    review = true
+    await custom.sweepOwners(Date.now())
+    await vi.waitFor(() => expect(wakeRows(owner.id)).toMatchObject([{ reason: 'daily_review' }]))
+    expect(turns()[0]).toMatchObject({ internal: true, content: expect.stringContaining('Inspect the repeated stage') })
   })
 
   it('leaves old hosts quiet while still consuming ordinary state changes', async () => {
