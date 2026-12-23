@@ -1,11 +1,10 @@
 // The public repository must never run code on the private scanner's runner.
-// A maintainer dispatches a hosted build with the digest of the already scanned output.
+// The private scanner dispatches a hosted rebuild with the digest of the approved output.
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { lstatSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { publishDist } from './ci-publish.mjs'
 
 export function fingerprint(out) {
   const hash = createHash('sha256')
@@ -41,6 +40,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const sourceSha = git('rev-parse', 'HEAD')
   const digest = () => fingerprint(join(root, 'out'))
   if (process.argv[2] === 'publish') {
+    const { publishDist } = await import('./ci-publish.mjs')
     const check = () => {
       validate(process.env, sourceSha, digest())
       if (git('ls-remote', 'origin', 'refs/heads/main').split(/\s/)[0] !== sourceSha) throw new Error('main advanced')
