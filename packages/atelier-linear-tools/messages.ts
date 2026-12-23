@@ -4,7 +4,6 @@ export { getLocale, useLocale } from '../../view-ui/i18n'
 export const { t, msg } = messages({
   "Linear 團隊代號": "Linear team key",
   "Linear 工單": "Linear issue",
-  "Linear 建單": "Create Linear Issues",
   "不建 Linear 工單": "Don’t create a Linear issue",
   "保管庫項目": "Vault item",
   "保管庫項目已刪除": "Vault item deleted",

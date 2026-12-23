@@ -1,3 +1,4 @@
+import { Review } from '../../../service/Review'
 import { getLocale, msg, t as uiText, useLocale as useUiLocale } from '../messages'
 import { Pressable } from '../../../view-ui/Controls'
 import { PageHeader } from '../../../view-ui/Layout'
@@ -27,11 +28,11 @@ export function AsanaSyncSettings({ view }: { view: ViewBridge }) {
   const { data, active, readError, staleError, writeError, uncertain, writing } = sync
   const [connectionOpen, setConnectionOpen] = useState<boolean | null>(null)
   const showConnection = data !== null && (connectionOpen ?? !data.accounts.some(row => row.connected))
-  return <section className="asana-sync" aria-label={uiText("Asana 同步設定")} aria-busy={!data && !readError} inert={!active || undefined}>
+  return <section className="asana-sync" aria-label={uiText("Asana 設定")} aria-busy={!data && !readError} inert={!active || undefined}>
     <PageHeader className="hero">
       <AsanaLogo/>
       <div>
-        <h1>Asana Sync</h1>
+        <h1>Asana</h1>
         <p>{data ? heroSubtitle(data) : uiText('正在讀取…')}</p>
       </div>
       <span className="as-spacer"/>
@@ -39,6 +40,7 @@ export function AsanaSyncSettings({ view }: { view: ViewBridge }) {
         <Link2 aria-hidden="true"/>{data.accounts.length ? uiText('連線設定') : uiText('連結 Asana')}
       </Pressable>}
     </PageHeader>
+    {active && data && <Review call={(name: string, input: unknown) => view.call('atelier-asana-sync.' + name, input)} />}
     {staleError && <p className="as-error" role="alert">{uiText("最新同步資料讀取失敗，顯示的是上次結果：")}{staleError}</p>}
     {writeError && <div className="as-error" role="alert">
       <span>{writeError}</span>
@@ -50,8 +52,8 @@ export function AsanaSyncSettings({ view }: { view: ViewBridge }) {
       {showConnection && <ConnectionPanel sync={sync} onClose={() => setConnectionOpen(false)}/>}
       <Rules sync={sync} data={data}/>
     </> : readError
-      ? <><p className="as-error" role="alert">{uiText("讀不到 Asana 同步設定：")}{readError}</p><Pressable type="button" className="as-btn" onClick={sync.retryRead}>{uiText("重試讀取")}</Pressable></>
-      : <LoadingSkeleton label={uiText("Asana 同步設定")}/>}
+      ? <><p className="as-error" role="alert">{uiText("讀不到 Asana 設定：")}{readError}</p><Pressable type="button" className="as-btn" onClick={sync.retryRead}>{uiText("重試讀取")}</Pressable></>
+      : <LoadingSkeleton label={uiText("Asana 設定")}/>}
   </section>
 }
 

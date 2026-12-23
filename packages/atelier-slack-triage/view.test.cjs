@@ -55,7 +55,8 @@ async function mount(t) {
   const calls = [],
     picks = []
   const server = { read: () => structuredClone(data) }
-  let state
+  const listeners = new Set()
+  const state = value => listeners.forEach(listener => listener(value))
   w.atelierView = {
     async requestHost(kind, { title }) {
       assert.equal(kind, 'pick-credential')
@@ -63,9 +64,9 @@ async function mount(t) {
       return server.pick?.() ?? null
     },
     onState(cb) {
-      state = cb
+      listeners.add(cb)
       cb({ active: true, revision: 1, params: {} })
-      return () => {}
+      return () => listeners.delete(cb)
     },
     async call(path, args) {
       const method = path.replace('atelier-slack-triage.', '')
@@ -90,7 +91,7 @@ async function mount(t) {
 test('the list shows each workspace with its state and project; its page holds tokens, mentions, private messages and channels', async (t) => {
   const { w, $, button, calls, picks, server, openRow } = await mount(t)
   const list = $('[data-part=connection-list]')
-  assert.equal(list.querySelector('h1').textContent, 'Slack 同步')
+  assert.equal(list.querySelector('h1').textContent, 'Slack')
   assert.match(list.querySelector('[data-part=connection-row]').textContent, /^example\.slack\.comStore · 上次同步 .+即時接收$/)
   assert.equal($('[data-part=token]'), null)
   await openRow()

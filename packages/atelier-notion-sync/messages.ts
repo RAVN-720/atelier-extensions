@@ -2,7 +2,6 @@ import { messages } from '../../view-ui/i18n'
 export { getLocale, useLocale } from '../../view-ui/i18n'
 
 export const { t, msg } = messages({
-  "Notion 同步": "Notion Sync",
   "保管庫項目": "Vault item",
   "保管庫項目已刪除": "Vault item deleted",
   "停止同步並清除讀取紀錄，無法復原。保管庫項目和已開的任務會保留。": "This stops syncing and permanently clears the read history. The vault item and existing tasks will remain.",

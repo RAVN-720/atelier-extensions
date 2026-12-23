@@ -7,3 +7,6 @@ node_modules/
 /.dist/
 coverage/
 .DS_Store
+# Standalone copies bundled by service/build.cjs.
+packages/*/requests.cjs
+packages/*/google-service.cjs

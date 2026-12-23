@@ -66,6 +66,11 @@ exports.activate = (context) => {
     }
     return value
   }
+  const { allowed } = require('./requests.cjs')
+  context.onDispose(require('./operations.cjs').register(context,
+    origin => connections().filter(c => allowed(ws, origin, c.credential, [c.projectId]))
+      .map(c => ({ ...c, account: c.id, label: [c.who.name, c.who.orgName].filter(Boolean).join(' · ') })),
+    token))
   const client = (c) => linear(() => token(c))
   /** The connection whose project has the task, with the task. */
   function locate(taskId) {
@@ -245,7 +250,7 @@ exports.activate = (context) => {
   for (const [name, run] of Object.entries(commands))
     context.commands.register(context.id + '.' + name, async (input = {}) => {
       try {
-        valid(ws.fromOwnView(), '請從 Linear 建單畫面操作。')
+        valid(ws.fromOwnView(), '請從 Linear畫面操作。')
         valid(input && typeof input === 'object')
         return await run(input)
       } catch (e) {

@@ -536,6 +536,14 @@ export function createEngine({ dir, secrets, credentials = null, legacyToken, ca
     return view()
   }
 
-  return { store, load, run, writebackOnly, view, saveApp, startConnect, finishConnect, connectItem, disconnect, options, preview, saveRules,
+  async function authorizeService({ account, userGid, credential }) {
+    const row = (await load()).accounts.find(c => c.id === account && c.connected && !c.needsReconnect)
+    if (!row || row.userGid !== userGid || (row.credential ?? row.kind) !== credential) throw accountError()
+    const token = await tokenProvider(row)()
+    if ((await userOf(token))?.gid !== row.userGid) throw accountError()
+    return 'Bearer ' + token
+  }
+
+  return { store, load, authorizeService, run, writebackOnly, view, saveApp, startConnect, finishConnect, connectItem, disconnect, options, preview, saveRules,
     isRunning: () => active }
 }

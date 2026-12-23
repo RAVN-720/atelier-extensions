@@ -1,14 +1,16 @@
 {
   "name": "atelier-asana-sync",
-  "displayName": "Asana Task Sync",
+  "displayName": "Asana",
   "category": "integration",
-  "version": "2.3.2",
+  "version": "2.4.0",
   "private": true,
-  "description": "Import Asana tasks into Atelier by rules, with optional writeback of completion",
+  "description": "Connect Asana to work with tasks, projects and teams, import tasks by rule and review changes before an agent runs them.",
   "engines": {
     "node": ">=22.13.0"
   },
   "files": [
+    "requests.cjs",
+    "operations.cjs",
     "index.cjs",
     "client.mjs",
     "engine.mjs",
@@ -26,7 +28,7 @@
     "icon.svg"
   ],
   "scripts": {
-    "build": "npm run build:view",
+    "build": "npm run build:view && node ../../service/build.cjs",
     "build:view": "esbuild view/index.tsx --bundle --platform=browser --format=iife --target=safari15 --jsx=automatic --preserve-symlinks --minify --legal-comments=eof --outfile=dist/asana-sync-view.js",
     "test": "node --test test/*.test.mjs test/*.test.cjs && npm run test:view",
     "test:view": "vitest run --config vitest.view.config.mjs"

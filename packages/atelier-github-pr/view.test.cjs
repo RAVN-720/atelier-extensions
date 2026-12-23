@@ -41,6 +41,7 @@ function mount(t, connections, options = {}) {
     async requestHost(kind, input) { asked.push([kind, input.provider, input.account, ...(input.connection ? [input.connection] : [])]); return options.grant ?? null },
     async call(name, input) {
       const op = name.replace('atelier-github-pr.', '')
+      if (op === 'requests') return options.requests || []
       if (op === 'list') { if (data.fail) throw Error('offline'); return structuredClone({ projects: data.projects, connections: data.connections }) }
       calls.push([op, JSON.parse(JSON.stringify(input))])
       if (data.refuse && op !== 'repositories') throw Error(data.refuse)
@@ -439,4 +440,18 @@ test('a setting that waits for repositories is shown on the list and the account
   assert.equal((await waitFor(() => page.all('[data-part=connection-row]')[0])).textContent, 'meiHarbor等待儲存庫')
   await page.open()
   assert.match(page.text(), /讀到儲存庫後會開始同步，專案：Harbor。/)
+})
+
+
+test('a service request shows the exact account, task and payload and submits only the decision', async t => {
+  const page = mount(t, [connection()], { requests: [{
+    id: 'request-1', project: 'Studio', task: 'Open issue', account: 'casey',
+    request: { operation: 'issues.create', path: { owner: 'studio', repo: 'sample' }, body: { title: 'Investigate export' } },
+  }], result: () => ({ state: 'completed' }) })
+  await waitFor(() => page.button('執行一次'))
+  for (const text of ['issues.create', 'casey', 'Studio / Open issue', 'sample', 'Investigate export']) assert.ok(page.text().includes(text))
+  assert.deepEqual(page.calls, [])
+  await page.press('執行一次')
+  await waitFor(() => page.calls.length)
+  assert.deepEqual(page.calls[0], ['review', { id: 'request-1', approve: true }])
 })

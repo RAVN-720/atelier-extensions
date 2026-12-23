@@ -21,8 +21,8 @@ test('every declared contribution is registered, the publication reader included
   assert.deepEqual(contributes.features, ['github-pr-events'])
   assert.deepEqual(contributes.deploymentVerifiers, ['github-commit-status'])
   assert.deepEqual(Object.keys(h.commands).map((c) => 'atelier-github-pr.' + c).sort(), [...contributes.commands].sort())
-  // The view can call everything except the command for tasks.
-  assert.deepEqual([...contributes.views[0].procedures, 'atelier-github-pr.agent.read'].sort(), [...contributes.commands].sort())
+  // The view can call everything except the commands for tasks.
+  assert.deepEqual([...contributes.views[0].procedures, ...['read', 'operations', 'request', 'result'].map(name => 'atelier-github-pr.agent.' + name)].sort(), [...contributes.commands].sort())
   assert.deepEqual(contributes.shareCredentialsWith, ['atelier-outbox'])
 })
 

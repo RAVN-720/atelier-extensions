@@ -3,7 +3,6 @@ export { getLocale, useLocale } from '../../view-ui/i18n'
 
 export const { t, msg } = messages({
   "Slack 使用者權杖": "Slack user token",
-  "Slack 同步": "Slack Sync",
   "Slack 頻道 ID": "Slack channel ID",
   "上次同步": "Last sync",
   "下次重試": "Next retry",
