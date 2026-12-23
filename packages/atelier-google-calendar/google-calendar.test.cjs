@@ -63,12 +63,19 @@ function fixture(t, receive, { files = new Map(), configured = true, connected =
     const grant = broker.grants.get(id)
     if (!grant) return null
     return { id, provider: 'google', account: grant.account, scopes: [...grant.scopes], status: grant.status,
-      missingScopes: scopes.filter(scope => !grant.scopes.includes(scope)) }
+      missingScopes: [...scopes, require('./operations.cjs').scope].filter(scope => !grant.scopes.includes(scope)) }
   }
-  assert.equal(manifest.engines.atelier, '^1.34.0')
+  assert.equal(manifest.engines.atelier, '^1.36.0')
   activate({ id: manifest.name, workspace: {
     fromOwnView: () => broker.view,
-    credentials: { release: id => released.push(id) },
+    credentials: {
+      release: id => released.push(id),
+      describe: id => brokerView(id) && { id, available: true, scope: 'global' }
+    },
+    currentTask: () => ({ task: 'Review', project: 'Example', projectId: 'one', taskId: 't1' }),
+    verify: () => {},
+    resume: async () => {},
+    openStore: () => new (require('node:sqlite').DatabaseSync)(':memory:'),
     oauth: {
       connection: brokerView,
       list: () => [...broker.grants.keys()].map(brokerView),
@@ -79,7 +86,7 @@ function fixture(t, receive, { files = new Map(), configured = true, connected =
         const grant = brokerView(id)
         if (!grant) throw failure('credential_not_granted')
         if (grant.status === 'reauth') throw failure('oauth_reauth')
-        if (grant.missingScopes.length) throw failure('oauth_scope_missing')
+        if (grant.missingScopes.some(scope => !options?.requiredScopes || options.requiredScopes.includes(scope))) throw failure('oauth_scope_missing')
         const token = broker.grants.get(id).token
         return { token: options?.fresh ? token + '-fresh' : token, expiresAt: Date.now() + 3600_000, provider: 'google', account: grant.account, scopes: grant.scopes }
       }
@@ -109,7 +116,7 @@ function fixture(t, receive, { files = new Map(), configured = true, connected =
     return receive(request)
   })
   /** The person connects `account` in Atelier's dialog; the same account always comes back as the same grant id. */
-  const connectAccount = (account, { grantScopes = scopes } = {}) => {
+  const connectAccount = (account, { grantScopes = [...scopes, require('./operations.cjs').scope] } = {}) => {
     const name = account.split('@')[0].toLowerCase()
     const id = 'grant-' + name
     broker.grants.set(id, { account, scopes: [...grantScopes], status: 'ok', token: 'broker-' + name })
@@ -662,10 +669,49 @@ test('the settings view connects with one press and reconnects pinned to the acc
   assert.ok(button('移除連線'))
   button('重新連接').click()
   await settle()
-  assert.deepEqual(calls.filter(([op]) => op !== 'status'), [
+  assert.deepEqual(calls.filter(([op]) => !['status', 'requests'].includes(op)), [
     ['connect-account', { provider: 'google', title: '連接 Google 帳號' }],
     ['link', { credential: 'grant-mei' }],
     ['connect-account', { provider: 'google', title: '連接 Google 帳號', account: 'mei@example.com' }],
     ['link', { credential: 'grant-mei' }]
   ])
+})
+
+test('Calendar operations require the full grant and run against a fixed API after approval', async t => {
+  const f = fixture(t, request => {
+    if (request.path === '/calendar/v3/calendars') return json({ id: 'atelier@group.test' })
+    if (request.path === '/calendar/v3/calendars/primary/events')
+      return json({ id: 'abc', htmlLink: 'https://calendar.google.com/event?eid=abc' })
+    if (request.path === '/calendar/v3/calendars/primary/acl/user%3Amei%40example.org') return new Response(null, { status: 204 })
+    return unexpected(request)
+  })
+  t.after(() => f.dispose())
+  const account = 'mei@example.org'
+  const status = await f.connectAccount(account)
+  assert.equal(status.canCreate, true)
+  assert.equal((await f.commands.operations()).operations.length, 38)
+  const event = { account, title: 'Focus', start: 1900000000000, end: 1900003600000 }
+  await assert.rejects(f.commands.create({ ...event, account: 'different@example.org' }))
+  await assert.rejects(f.commands.create({ ...event, end: event.start }))
+  assert.equal((await f.commands.create({ ...event, attendees: [{ email: 'guest@example.org' }] })).url, 'https://calendar.google.com/event?eid=abc')
+  assert.deepEqual(JSON.parse(f.requests[1].body), { summary: event.title, start: { dateTime: new Date(event.start).toISOString() }, end: { dateTime: new Date(event.end).toISOString() } })
+  f.broker.view = false
+  const request = { key: 'revoke', account, operation: 'acl.delete', path: { calendarId: 'primary', ruleId: 'user:mei@example.org' } }
+  for (const bad of [{ operation: 'other' }, { query: { access_token: 'fake' } }, { body: {} },
+    ...['..', '%2f', 'https://example.invalid', '../confusion'].map(calendarId => ({ path: { ...request.path, calendarId } }))])
+    await assert.rejects(f.commands.request({ ...request, ...bad }))
+  const draft = await f.commands.request(request)
+  assert.equal(draft.state, 'pending')
+  assert.equal(f.requests.length, 2)
+  await assert.rejects(f.commands.review({ id: draft.id, approve: true }))
+  f.broker.view = true
+  assert.equal((await f.commands.review({ id: draft.id, approve: true })).state, 'completed')
+  assert.equal(f.requests.length, 3)
+  assert.equal(f.requests.at(-1).method, 'DELETE')
+  assert.equal(f.requests.at(-1).path, '/calendar/v3/calendars/primary/acl/user%3Amei%40example.org')
+  f.broker.grants.get('grant-mei').scopes = [...scopes]
+  assert.equal((await f.commands.status()).canCreate, false)
+  assert.deepEqual((await f.commands.operations()).accounts, [])
+  assert.deepEqual(await f.provider.source().busyEvents(date), [])
+  await assert.rejects(f.commands.create(event))
 })

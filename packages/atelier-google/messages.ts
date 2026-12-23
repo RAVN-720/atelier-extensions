@@ -2,6 +2,7 @@ import { messages } from '../../view-ui/i18n'
 export { getLocale, useLocale } from '../../view-ui/i18n'
 
 export const { t, msg } = messages({
+  "Google 帳號": "Google Account",
   "OAuth 用戶端": "OAuth Client",
   "OAuth 用戶端已刪除": "OAuth Client has been deleted",
   "儲存": "Save",

@@ -2,7 +2,13 @@ import { messages } from '../../view-ui/i18n'
 export { getLocale, useLocale } from '../../view-ui/i18n'
 
 export const { t, msg } = messages({
-  "Google 簡報留言": "Google Slides Comments",
+  "Google 拒絕了這項操作，請檢查帳號權限。": "Google refused this action. Check your account permissions.",
+  "請重新連接 Google 帳號。": "Reconnect your Google account.",
+  "無法確認新增結果，請先到 Google 查看。": "Check Google before trying again. We couldn’t confirm if this was created.",
+  "重新連接 Google 帳號以新增與編輯簡報。": "Reconnect your Google account to create and edit presentations.",
+  "請填寫簡報名稱。": "Enter a presentation name.",
+  "已連線": "Connected",
+  "Google 簡報": "Google Slides",
   "份簡報 · 接收": "presentations · Received",
   "份簡報讀取失敗，會自動重試。": "presentations failed to load. Retrying automatically.",
   "保管庫項目": "Vault item",

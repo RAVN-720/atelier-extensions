@@ -441,7 +441,7 @@ exports.activate = (context) => {
   }
   for (const [name, handler] of Object.entries(commands))
     context.commands.register(context.id + '.' + name, async (input) => {
-      if (closed || !ws.fromOwnView()) invalid('請從設定 → Google 操作。')
+      if (closed || !ws.fromOwnView()) invalid('請從設定 → Google 帳號 操作。')
       return (await handler(input || {})) ?? { ok: true }
     })
 }

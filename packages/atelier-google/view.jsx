@@ -64,7 +64,7 @@ function Connection({ data, projects, disabled, run, begin, link, onError, back,
   const { id, email, state, error, kind } = data
   return (
     <ConnectionDetail
-      title="Google"
+      title={uiText("Google 帳號")}
       name={email}
       state={states[state]}
       attention={state !== 'ready'}
@@ -210,12 +210,12 @@ function App() {
     const result = await run('link', input)
     if (result?.id) nav.open(result.id)
   }
-  if (!data) return error ? <p role="alert">{error}</p> : <LoadingSkeleton label="Google" />
+  if (!data) return error ? <p role="alert">{error}</p> : <LoadingSkeleton label={uiText("Google 帳號")} />
   const notice = error && <p role="alert">{error}</p>
   if (nav.selected === adding && data.pending)
     return (
       <ConnectionDetail
-        title="Google"
+        title={uiText("Google 帳號")}
         name={uiText("新增連線")}
         state={credentialLabel(data.pending.credential)}
         onBack={nav.back}
@@ -246,7 +246,7 @@ function App() {
   if (data.pending) rows.push({ id: adding, name: uiText('新增連線'), state: credentialLabel(data.pending.credential) })
   return (
     <ConnectionList
-      title="Google"
+      title={uiText("Google 帳號")}
       rows={rows}
       onOpen={nav.open}
       focus={nav.returnTo}

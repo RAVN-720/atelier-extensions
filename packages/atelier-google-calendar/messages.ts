@@ -2,6 +2,11 @@ import { messages } from '../../view-ui/i18n'
 export { getLocale, useLocale } from '../../view-ui/i18n'
 
 export const { t, msg } = messages({
+  "Google 拒絕了這項操作，請檢查帳號權限。": "Google refused this action. Check your account permissions.",
+  "請重新連接 Google 帳號。": "Reconnect your Google account.",
+  "無法確認新增結果，請先到 Google 查看。": "Check Google before trying again. We couldn’t confirm if this was created.",
+  "重新連接 Google 帳號以管理日曆和活動。": "Reconnect your Google account to manage calendars and events.",
+  "請填寫活動名稱和起迄時間。": "Enter an event name, start and end time.",
   "Google 日曆": "Google Calendar",
   "連接 Google 帳號": "Connect Google account",
   "已連線": "Connected",

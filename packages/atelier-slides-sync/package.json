@@ -1,15 +1,15 @@
 {
   "name": "atelier-slides-sync",
-  "version": "1.4.1",
-  "displayName": "Google Slides Comments",
-  "displayNames": {"zh-TW": "Google 簡報留言", "en": "Google Slides Comments"},
-  "tags": ["google", "slides", "comments"],
+  "version": "1.5.0",
+  "displayName": "Google Slides",
+  "displayNames": {"zh-TW": "Google 簡報", "en": "Google Slides"},
+  "tags": ["google", "slides", "presentations", "comments"],
   "category": "integration",
-  "description": "追蹤 Google 簡報的留言與回覆，接續原任務。",
+  "description": "新增與編輯簡報，將留言和回覆同步到專案。",
   "private": true,
   "main": "./index.cjs",
   "engines": {
-    "atelier": "^1.34.0",
+    "atelier": "^1.36.0",
     "node": ">=22.13.0"
   },
   "icon": "icon.svg",
@@ -20,7 +20,13 @@
       "atelier-slides-sync.connect",
       "atelier-slides-sync.configure",
       "atelier-slides-sync.disconnect",
-      "atelier-slides-sync.sync"
+      "atelier-slides-sync.sync",
+      "atelier-slides-sync.requests",
+      "atelier-slides-sync.review",
+      "atelier-slides-sync.create",
+      "atelier-slides-sync.agent.operations",
+      "atelier-slides-sync.agent.request",
+      "atelier-slides-sync.agent.result"
     ],
     "views": [
       {
@@ -28,13 +34,16 @@
         "style": "./dist/view.css",
         "id": "atelier-slides-sync.settings",
         "slot": "settings.page",
-        "title": "Google 簡報留言",
+        "title": "Google 簡報",
         "procedures": [
           "atelier-slides-sync.list",
           "atelier-slides-sync.connect",
           "atelier-slides-sync.configure",
           "atelier-slides-sync.disconnect",
-          "atelier-slides-sync.sync"
+          "atelier-slides-sync.sync",
+          "atelier-slides-sync.requests",
+          "atelier-slides-sync.review",
+          "atelier-slides-sync.create"
         ],
         "hostRequests": [
           "connect-account",
@@ -46,13 +55,17 @@
       {
         "provider": "google",
         "scopes": [
-          "https://www.googleapis.com/auth/drive.readonly"
+          "https://www.googleapis.com/auth/drive.readonly",
+          "https://www.googleapis.com/auth/presentations"
         ]
       }
     ]
   },
   "files": [
     "index.cjs",
+    "operations.cjs",
+    "google-service.cjs",
+    "requests.cjs",
     "drive.cjs",
     "sync.cjs",
     "dist/view.js",
@@ -62,7 +75,7 @@
   ],
   "scripts": {
     "test": "node --test *.test.cjs",
-    "build": "esbuild view.jsx --bundle --platform=browser --format=iife --target=safari15 --jsx=automatic --minify --legal-comments=eof --outfile=dist/view.js"
+    "build": "esbuild view.jsx --bundle --platform=browser --format=iife --target=safari15 --jsx=automatic --minify --legal-comments=eof --outfile=dist/view.js && node ../../service/build.cjs && node -e \"require('node:fs').copyFileSync('../../google-service/google.cjs','google-service.cjs')\""
   },
   "devDependencies": {
     "esbuild": "^0.25.12",

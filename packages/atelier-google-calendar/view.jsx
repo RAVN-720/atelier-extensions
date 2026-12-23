@@ -5,6 +5,8 @@ import { ConnectAccountButton } from '../../view-ui/ConnectAccountButton'
 import { RemoveConnection } from '../../view-ui/Connections'
 import { PageHeader } from '../../view-ui/Layout'
 import { LoadingSkeleton } from '../../view-ui/LoadingSkeleton'
+import { Create } from '../../google-service/Create'
+import { Review } from '../../service/Review'
 import './view.css'
 
 const call = (op, input = {}) => globalThis.atelierView.call('atelier-google-calendar.' + op, input)
@@ -42,10 +44,11 @@ function App() {
     setPending(true)
     setError('')
     try {
-      await call(op, input)
+      const result = await call(op, input)
       await load()
+      return result
     } catch (e) {
-      setError(e.message || uiText('請檢查連線。'))
+      setError(uiText(e.message || '請檢查連線。'))
     } finally {
       setPending(false)
     }
@@ -59,6 +62,7 @@ function App() {
       <PageHeader>
         <h1>{uiText(title)}</h1>
       </PageHeader>
+      <Review call={call} />
       {error && <p role="alert">{error}</p>}
       {connected && data.error && <p role="alert">{data.error}</p>}
       {connected && (
@@ -68,6 +72,9 @@ function App() {
             <small data-tone={state === 'reauth' ? 'error' : undefined}>{states[state]}</small>
           </div>
           <span>{data.calendarName}</span>
+          {data.canCreate ? (
+            <Create event key={account} disabled={pending} submit={input => run('create', { account, ...input })} />
+          ) : state === 'connected' && <p>{uiText('重新連接 Google 帳號以管理日曆和活動。')}</p>}
         </section>
       )}
       <footer>

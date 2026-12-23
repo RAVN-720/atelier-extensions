@@ -126,6 +126,8 @@ function installed(t, { db = new DatabaseSync(':memory:'), secrets = {} } = {}) 
   // Atelier's OAuth broker: `connectAccount` is the person allowing the consent page; the same account keeps one id.
   p.broker = { grants: new Map(), calls: [], fail: null, stale: false }
   p.hosts = []
+  p.origin = { taskId: 't1', projectId: 'one', task: 'Review', project: 'Example' }
+  p.slides = []
   p.connectAccount = (account, { projectId = null, scopes = [p.scope] } = {}) => {
     const id = 'grant-' + account
     p.items[id] = { id, name: 'Google · ' + account, scope: projectId ? 'project' : 'global', projectId, projectName: projectId,
@@ -137,7 +139,7 @@ function installed(t, { db = new DatabaseSync(':memory:'), secrets = {} } = {}) 
     const grant = p.broker.grants.get(id)
     if (!grant || !p.items[id]) return null
     return { id, provider: 'google', account: grant.account + '@example.invalid', scopes: grant.scopes, status: grant.status,
-      missingScopes: grant.scopes.includes(p.scope) ? [] : [p.scope] }
+      missingScopes: [p.scope, require('./operations.cjs').scope].filter(scope => !grant.scopes.includes(scope)) }
   }
   /** `author` writes on a deck now; `minutes` moves it into the past. */
   p.say = (id, name, author, minutes = 0) =>
@@ -145,6 +147,10 @@ function installed(t, { db = new DatabaseSync(':memory:'), secrets = {} } = {}) 
   t.mock.method(global, 'fetch', async (url, options) => {
     const u = new URL(url)
     p.hosts.push(u.hostname)
+    if (u.hostname === 'slides.googleapis.com') {
+      p.slides.push({ u, options })
+      return Response.json({ presentationId: 'example-01' })
+    }
     if (u.hostname === 'oauth2.googleapis.com') {
       assert.equal(options.body.get('grant_type'), 'refresh_token')
       const account = options.body.get('refresh_token')
@@ -169,10 +175,14 @@ function installed(t, { db = new DatabaseSync(':memory:'), secrets = {} } = {}) 
   activate({
     id: 'sync',
     onDispose: (fn) => (p.dispose = fn),
-    commands: { register: (name, fn) => (p.commands[name.split('.')[1]] = fn), ValidationError: Error },
+    commands: { register: (name, fn) => (p.commands[name.slice(5)] = fn), ValidationError: Error },
     workspace: {
       fromOwnView: () => p.view,
-      openStore: () => db,
+      currentTask: () => p.origin,
+      verify: origin => assert.deepEqual(origin, p.origin),
+      resume: async () => {},
+
+      openStore: () => p.opened ? new DatabaseSync(':memory:') : (p.opened = true, db),
       secrets: { read: async (k) => p.secrets[k] ?? null, remove: (k) => delete p.secrets[k] },
       credentials: {
         describe: (k) => {
@@ -196,7 +206,7 @@ function installed(t, { db = new DatabaseSync(':memory:'), secrets = {} } = {}) 
           const grant = brokerView(id)
           if (!grant) throw failure('credential_not_granted')
           if (grant.status === 'reauth') throw failure('oauth_reauth')
-          if (grant.missingScopes.length) throw failure('oauth_scope_missing')
+          if (grant.missingScopes.some(scope => !options?.requiredScopes || options.requiredScopes.includes(scope))) throw failure('oauth_scope_missing')
           const token = p.broker.stale && !options?.fresh ? 'stale' : p.broker.grants.get(id).account
           return { token, expiresAt: Date.now() + 3600_000, provider: 'google', account: grant.account, scopes: grant.scopes }
         },
@@ -420,7 +430,7 @@ test('the view waits for the host, opens a connection from the list, keeps edits
   const connection = { id: 'one', email: config.email, projectId: 'sample', enabled: true, owned: false, personal: false, saved: true, credential: null, status: null, busy: false }
   const state = { projects: [{ id: 'sample', name: 'Sample' }, { id: 'other', name: 'Other' }], connections: [connection] }
   const calls = [], plain = (value) => JSON.parse(JSON.stringify(value))
-  w.setInterval = (fn) => ((refresh = fn), 1)
+  w.setInterval = (fn) => ((refresh ??= fn), 1)
   w.atelierView = {
     onState(fn) {
       subscribers.add(fn)
@@ -461,7 +471,7 @@ test('the view waits for the host, opens a connection from the list, keeps edits
   assert.ok(box.checked)
   activateView({ active: true, locale: 'en' })
   for (let i = 0; i < 100 && !button('Save'); i++) await settle()
-  assert.match(w.document.body.textContent, /Google Slides Comments/)
+  assert.match(w.document.body.textContent, /Google Slides/)
   assert.equal(find('[name=owned]'), box)
   assert.ok(box.checked)
   assert.equal(calls.filter(([op]) => op === 'list').length, 2)
@@ -506,10 +516,11 @@ test('the list connects a Google account with one press and keeps the vault JSON
       const op = name.split('.')[1]
       calls.push([op, plain(args)])
       if (op === 'connect') {
-        state.connections = [{ id: 'c1', kind: 'account', email: 'alex@example.invalid', projectId: null, enabled: false, owned: false, personal: false,
+        state.connections = [{ id: 'c1', canCreate: true, kind: 'account', email: 'alex@example.invalid', projectId: null, enabled: false, owned: false, personal: false,
           saved: false, credential: { id: 'grant-alex', name: 'Google · alex', projectName: null }, reauth: false, status: null, busy: false }]
         return { id: 'c1' }
       }
+      if (op === 'create') return { url: 'https://docs.google.com/presentation/d/sample/edit' }
       if (op === 'list') return plain(state)
     },
   }
@@ -524,10 +535,18 @@ test('the list connects a Google account with one press and keeps the vault JSON
   for (let i = 0; i < 100 && !w.document.querySelector('select'); i++) await settle()
   assert.match(w.document.querySelector('h1').textContent, /alex@example\.invalid/)
   assert.equal(w.document.querySelector('[data-part=advanced]'), null)
-  assert.deepEqual(calls.filter(([op]) => op !== 'list'), [
+  assert.deepEqual(calls.filter(([op]) => !['list', 'requests'].includes(op)), [
     ['connect-account', { provider: 'google', title: '連接 Google 帳號' }],
     ['connect', { credential: 'grant-alex' }],
   ])
+  const input = w.document.querySelector('.google-create input')
+  Object.getOwnPropertyDescriptor(w.HTMLInputElement.prototype, 'value').set.call(input, 'Roadmap')
+  input.dispatchEvent(new w.Event('input', { bubbles: true }))
+  await settle()
+  button('新增簡報').click()
+  await settle()
+  assert.deepEqual(calls.filter(([op]) => op === 'create'), [['create', { id: 'c1', title: 'Roadmap' }]])
+  assert.equal(w.document.querySelector('.google-create a').href, 'https://docs.google.com/presentation/d/sample/edit')
 })
 
 test('an account connected through Atelier reads Drive with broker tokens and connects once', async (t) => {
@@ -600,4 +619,56 @@ test('an older connection of the account moves onto the Atelier connection and k
   p.say('plan', 'c2', 'kai')
   await p.round()
   assert.deepEqual(p.got(), [['two', 'slides:alex:plan:c1:root'], ['two', 'slides:alex:plan:c2:root']])
+})
+
+test('create without comment sync and edit only the approved deck in the account’s project', async t => {
+  const p = installed(t)
+  const grant = p.connectAccount('alex', { projectId: 'one', scopes: [p.scope, require('./operations.cjs').scope] })
+  const { id } = await p.commands.connect({ credential: grant })
+  const [connection] = await p.list()
+  assert.equal(connection.enabled, false)
+  assert.ok(connection.canCreate)
+  assert.deepEqual(await p.commands.create({ id, title: '  Sprint  ', body: { title: 'Other' } }),
+    { url: 'https://docs.google.com/presentation/d/example-01/edit' })
+  assert.equal(p.slides[0].u.pathname, '/v1/presentations')
+  assert.equal(p.slides[0].options.method, 'POST')
+  assert.deepEqual(JSON.parse(p.slides[0].options.body), { title: 'Sprint' })
+  p.view = false
+  await assert.rejects(p.commands.create({ id, title: 'Other' }), /設定操作/)
+  const request = { operation: 'presentations.batchUpdate', path: { presentationId: 'example-01' },
+    body: { requests: [{ createSlide: {} }] }, key: 'slide' }
+  p.origin.projectId = 'two'
+  assert.deepEqual((await p.commands['agent.operations']()).accounts, [])
+  await assert.rejects(p.commands['agent.request'](request))
+  p.origin.projectId = 'one'
+  const info = await p.commands['agent.operations']()
+  assert.equal(info.operations.length, 5)
+  assert.deepEqual(info.accounts.map(c => c.account), ['alex@example.invalid'])
+  const draft = await p.commands['agent.request'](request)
+  assert.equal(draft.state, 'pending')
+  await assert.rejects(p.commands.review({ id: draft.id, approve: true }))
+  assert.equal(p.slides.length, 1)
+  p.view = true
+  assert.equal((await p.commands.review({ id: draft.id, approve: true })).state, 'completed')
+  await assert.rejects(p.commands.review({ id: draft.id, approve: true }))
+  assert.equal(p.slides.length, 2)
+  const { u, options } = p.slides[1]
+  assert.equal(u.pathname, '/v1/presentations/example-01:batchUpdate')
+  assert.equal(options.redirect, 'error')
+  assert.deepEqual(JSON.parse(options.body), request.body)
+  assert.deepEqual((await p.commands['agent.result']({ id: draft.id })).result, { presentationId: 'example-01' })
+})
+
+test('Drive-only legacy consent cannot write, and a pending request cannot switch account', async t => {
+  const p = installed(t)
+  const grant = p.connectAccount('alex')
+  const { id } = await p.commands.connect({ credential: grant })
+  assert.equal((await p.list())[0].canCreate, false)
+  await assert.rejects(p.commands.create({ id, title: 'Sample' }))
+  assert.equal(p.slides.length, 0)
+  p.broker.grants.get(grant).scopes.push(require('./operations.cjs').scope)
+  const proposal = await p.commands['agent.request']({ key: 'new', operation: 'presentations.create', body: { title: 'Test' } })
+  p.broker.grants.get(grant).account = 'another'
+  await assert.rejects(p.commands.review({ id: proposal.id, approve: true }))
+  assert.equal(p.slides.length, 0)
 })
