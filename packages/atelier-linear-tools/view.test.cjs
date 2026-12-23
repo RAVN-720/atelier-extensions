@@ -63,6 +63,7 @@ test('settings: pick a vault item, choose project and team, and removal asks twi
   await waitFor(() => button('啟用'))
   const page = w.document.querySelector('[data-part=connection-detail]').textContent
   assert.match(page, /Mira · Northwind/)
+  assert.deepEqual([...w.document.querySelectorAll('[data-part=section-heading] h2')].map((h) => h.textContent), ['帳號設定', '工單設定'])
   assert.doesNotMatch(page, /Slack/)
   change(w.document.querySelector('select'), 'store')
   change(w.document.querySelector('input[placeholder=ENG]'), 'eng')
@@ -75,8 +76,10 @@ test('settings: pick a vault item, choose project and team, and removal asks twi
     assignee: '',
   })
 
+  assert.match(w.document.querySelector('[data-part=connection-remove]').textContent, /無法復原/)
   button('移除連線').click()
-  await waitFor(() => /無法復原/.test(w.document.body.textContent))
+  await waitFor(() => button('確認移除'))
+  assert.match(w.document.querySelector('[data-part=connection-remove] [role=status]').textContent, /無法復原/)
   assert.equal(calls.some(([m]) => m === 'disconnect'), false)
   connections = []
   button('確認移除').click()

@@ -2,6 +2,9 @@ import { messages } from '../../view-ui/i18n'
 export { getLocale, useLocale } from '../../view-ui/i18n'
 
 export const { t, msg } = messages({
+  "帳號設定": "Account settings",
+  "目前沒有可讀取的儲存庫。": "No repositories are accessible yet.",
+  "尚未新增同步規則。": "No sync rules added yet.",
   "選擇 GitHub 權杖": "Choose a GitHub token",
   "連接 GitHub": "Connect GitHub",
   "我開的 PR 有新留言或審查": "New comments or reviews on my pull requests",
@@ -34,7 +37,7 @@ export const { t, msg } = messages({
   "這個連線只有你能使用，背景同步讀不到。請再按一次連接 GitHub，在「誰能使用」選擇專案共用。": "Only you can use this connection, so background sync can’t read with it. Choose Connect GitHub again and share it with a project under “Who can use it”.",
   "目的專案已封存或刪除，請選擇另一個專案。": "The destination project was archived or deleted. Choose another.",
   "新任務的工作流程已停用，或不適用這個專案，請重新選擇。": "The workflow for new tasks was turned off or no longer applies to this project. Choose again.",
-  "授權": "Authorization",
+  "進階 · GitHub 權杖": "Advanced · GitHub token",
   "保管庫項目": "Vault item",
   "已刪除": "Deleted",
   "已連線": "Connected",

@@ -2,9 +2,14 @@ import { messages } from '../../view-ui/i18n'
 export { getLocale, useLocale } from '../../view-ui/i18n'
 
 export const { t, msg } = messages({
+  "帳號設定": "Account settings",
   "Slack 使用者權杖": "Slack user token",
   "Slack 頻道 ID": "Slack channel ID",
-  "上次同步": "Last sync",
+  "上次同步 {0}": "Last sync {0}",
+  "選擇{0}": "Choose {0}",
+  "取消": "Cancel",
+  "已連線": "Connected",
+  "尚未新增頻道。": "No channels added yet.",
   "下次重試": "Next retry",
   "之後的新訊息會進入新專案，進行中的工作留在原專案。": "New messages will go to the new project. Work in progress stays in the original project.",
   "保管庫項目已刪除": "Vault item deleted",
@@ -12,19 +17,19 @@ export const { t, msg } = messages({
   "儲存": "Save",
   "先前儲存的權杖": "Previously saved token",
   "包含標註我所在的 Slack 群組": "Include mentions of Slack groups I belong to",
-  "即時接收": "Receive immediately",
+  "即時接收": "Receiving in real time",
   "即時接收權杖（Socket Mode）": "Real-time events token (Socket Mode)",
   "啟用": "Enable",
   "專案": "Project",
   "已停止同步": "Synchronization stopped",
   "已暫停": "Paused",
-  "待重新啟用": "To be re-enabled later",
+  "待重新啟用": "Needs reactivation",
   "找回幾天內參與過的討論串": "Days of recent threads to retrieve",
   "接收中": "Receiving",
   "操作未完成，請稍後再試。": "Couldn’t complete the action. Try again later.",
   "新任務的工作流程": "Workflow for new tasks",
   "新增連線": "Add connection",
-  "新增頻道": "Add Channel",
+  "新增頻道": "Add channel",
   "暫停": "Pause",
   "更換": "Replace",
   "標註和私訊會一起改到這個專案。": "Mentions and direct messages will both go to this project.",
@@ -41,5 +46,5 @@ export const { t, msg } = messages({
   "選擇專案": "Select a project",
   "重新啟用": "Reactivate",
   "預設": "Default",
-  "頻道": "Channel"
+  "頻道": "Channels"
 })

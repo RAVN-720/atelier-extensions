@@ -1,12 +1,12 @@
 import { Review } from '../../service/Review'
-import { getLocale, t as uiText, useLocale as useUiLocale } from './messages'
+import { msg, t as uiText, useLocale as useUiLocale } from './messages'
 import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Button } from '../../view-ui/Controls'
-import { ConnectionDetail, ConnectionList, RemoveConnection, useConnectionNav } from '../../view-ui/Connections'
+import { ConnectionDetail, ConnectionList, RemoveConnection, syncTime, useConnectionNav } from '../../view-ui/Connections'
 import { CredentialButton, credentialLabel } from '../../view-ui/CredentialButton'
 import { LoadingSkeleton } from '../../view-ui/LoadingSkeleton'
-import './view.css'
+import { SettingsSection } from '../../view-ui/Settings'
 
 const call = (op, input = {}) => globalThis.atelierView.call('atelier-notion-sync.' + op, input)
 const pickTitle = '選擇 Notion 權杖'
@@ -74,81 +74,83 @@ function Fields({ data, projects, disabled, run, onError }) {
   const workflows = projects.find((p) => p.id === projectId)?.workflows || []
   const changed = projectId !== (data.projectId || '') || workflowId !== (data.workflowId || '')
   return (
-    <section>
-      {status?.at && (
-        <span>
-          {new Date(status.at).toLocaleString(getLocale())} · {status.pages} {uiText("頁 · 接收")} {status.delivered} {uiText("則")}
-        </span>
-      )}
-      <div data-part="credential">
-        <span>
-          {uiText("保管庫項目")}
-          <strong>{credentialLabel(credential) || uiText('已刪除')}</strong>
-        </span>
-        <CredentialButton
-          title={uiText(pickTitle)}
-          disabled={disabled}
-          onPick={(item) => run('connect', { id, credential: item.id })}
-          onError={onError}
-        >
-          {uiText("更換")}
-        </CredentialButton>
-      </div>
-      <label>
-        {uiText("專案")}
-        <select value={projectId} onChange={(e) => (setProject(e.target.value), setWorkflow(''))}>
-          <option value="" disabled>
-            {uiText("選擇專案")}
-          </option>
-          {projects.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.name}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label>
-        {uiText("新任務的工作流程")}
-        <select value={workflowId} onChange={(e) => setWorkflow(e.target.value)}>
-          <option value="">{uiText("預設")}</option>
-          {workflows.map((w) => (
-            <option key={w.id} value={w.id}>
-              {w.name}
-            </option>
-          ))}
-        </select>
-      </label>
-      <footer>
-        {(!enabled || changed) && (
-          <Button
-            variant="primary"
-            disabled={disabled || !projectId}
-            onClick={() => run('configure', { id, projectId, workflowId, enabled: true })}
+    <>
+      <SettingsSection title={uiText('帳號設定')}>
+        <div data-part="credential">
+          <span>
+            {uiText("保管庫項目")}
+            <strong>{credentialLabel(credential) || uiText('已刪除')}</strong>
+          </span>
+          <CredentialButton
+            title={uiText(pickTitle)}
+            disabled={disabled}
+            onPick={(item) => run('connect', { id, credential: item.id })}
+            onError={onError}
           >
-            {enabled ? uiText('儲存') : uiText('啟用同步')}
-          </Button>
-        )}
-        {enabled && (
-          <>
-            <Button disabled={disabled || busy} onClick={() => run('sync', { id })}>
-              {busy ? uiText('同步中…') : uiText('立即同步')}
-            </Button>
+            {uiText("更換")}
+          </CredentialButton>
+        </div>
+      </SettingsSection>
+      <SettingsSection title={uiText('同步設定')}>
+        {status?.at && <small>{msg`上次同步 ${syncTime(status.at)} · ${status.pages} 頁 · 收到 ${status.delivered} 則留言`}</small>}
+        <label>
+          {uiText("專案")}
+          <select value={projectId} onChange={(e) => (setProject(e.target.value), setWorkflow(''))}>
+            <option value="" disabled>
+              {uiText("選擇專案")}
+            </option>
+            {projects.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          {uiText("新任務的工作流程")}
+          <select value={workflowId} onChange={(e) => setWorkflow(e.target.value)}>
+            <option value="">{uiText("預設")}</option>
+            {workflows.map((w) => (
+              <option key={w.id} value={w.id}>
+                {w.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <footer>
+          {(!enabled || changed) && (
             <Button
-              disabled={disabled}
-              onClick={() => run('configure', { id, projectId: data.projectId, workflowId: data.workflowId, enabled: false })}
+              variant="primary"
+              disabled={disabled || !projectId}
+              onClick={() => run('configure', { id, projectId, workflowId, enabled: true })}
             >
-              {uiText("暫停同步")}
+              {enabled ? uiText('儲存') : uiText('啟用同步')}
             </Button>
-          </>
-        )}
-      </footer>
-    </section>
+          )}
+          {enabled && (
+            <>
+              <Button disabled={disabled || busy} onClick={() => run('sync', { id })}>
+                {busy ? uiText('同步中…') : uiText('立即同步')}
+              </Button>
+              <Button
+                disabled={disabled}
+                onClick={() => run('configure', { id, projectId: data.projectId, workflowId: data.workflowId, enabled: false })}
+              >
+                {uiText("暫停同步")}
+              </Button>
+            </>
+          )}
+        </footer>
+      </SettingsSection>
+    </>
   )
 }
 
 function App() {
   useUiLocale()
-  const [data, setData] = useState(null), [error, setError] = useState(''), [pending, setPending] = useState(false)
+  const [data, setData] = useState(null), [error, setError] = useState(''), [offline, setOffline] = useState(false)
+  const [pending, setPending] = useState(false)
+  const writing = useRef(false)
   const latest = useRef(0), failures = useRef(0)
   const nav = useConnectionNav(data ? data.connections.map((c) => c.id) : [])
   async function load() {
@@ -157,9 +159,10 @@ function App() {
       const next = await call('list')
       if (id !== latest.current) return
       failures.current = 0
+      setOffline(false)
       setData((old) => (JSON.stringify(old) === JSON.stringify(next) ? old : next))
     } catch {
-      if (id === latest.current && ++failures.current >= 2) setError(uiText('無法讀取設定。'))
+      if (id === latest.current && ++failures.current >= 2) setOffline(true)
     }
   }
   useEffect(() => {
@@ -173,7 +176,9 @@ function App() {
     return () => (stop(), clearInterval(timer))
   }, [])
   async function run(op, input) {
-    setPending(true)
+    if (writing.current) return
+    writing.current = true
+    const timer = setTimeout(() => setPending(true), 1000)
     setError('')
     try {
       await call(op, input)
@@ -181,11 +186,13 @@ function App() {
     } catch (e) {
       setError(e.message || uiText('請檢查連線。'))
     } finally {
+      clearTimeout(timer)
+      writing.current = false
       setPending(false)
     }
   }
-  if (!data) return error ? <p role="alert">{error}</p> : <LoadingSkeleton label="Notion" />
-  const notice = error && <p role="alert">{error}</p>
+  const notice = <>{offline && <p role="alert">{uiText('無法讀取設定。')}</p>}{error && <p role="alert">{error}</p>}</>
+  if (!data) return offline ? notice : <LoadingSkeleton label="Notion" />
   const current = data.connections.find((c) => c.id === nav.selected)
   if (current)
     return (
@@ -209,7 +216,7 @@ function App() {
       add={
         <CredentialButton
           title={uiText(pickTitle)}
-          variant={data.connections.length ? undefined : 'primary'}
+          variant="primary"
           disabled={pending}
           onPick={(item) => (nav.expectNew(), run('connect', { credential: item.id }))}
           onError={setError}

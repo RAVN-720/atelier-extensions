@@ -2,6 +2,8 @@ import { messages } from '../../view-ui/i18n'
 export { getLocale, useLocale } from '../../view-ui/i18n'
 
 export const { t, msg } = messages({
+  "帳號設定": "Account settings",
+  "工單設定": "Issue settings",
   "Linear 團隊代號": "Linear team key",
   "Linear 工單": "Linear issue",
   "不建 Linear 工單": "Don’t create a Linear issue",
