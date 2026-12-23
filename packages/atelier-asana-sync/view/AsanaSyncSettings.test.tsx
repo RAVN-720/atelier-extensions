@@ -62,6 +62,11 @@ function mount(call: ViewBridge['call']) {
   return { openExternal }
 }
 
+async function openAccount(index = 0) {
+  await waitFor(() => expect(document.querySelectorAll('[data-part=connection-row]').length).toBeGreaterThan(index))
+  fireEvent.click(document.querySelectorAll('[data-part=connection-row]')[index])
+}
+
 const editor = () => screen.getByRole('button', { name: '儲存規則' }).closest('.editor') as HTMLElement
 const saveCalls = (call: ReturnType<typeof host>['call']) => call.mock.calls.filter(([path]) => path === 'atelier-asana-sync.saveRules')
 
@@ -81,6 +86,7 @@ async function pick(field: RegExp, choices: RegExp[]) {
 it('builds rule A (one assignee, all statuses, one workflow, import only) and rule B (two assignees and statuses, Jev picks, writeback)', async () => {
   const { call, current } = host(view())
   mount(call)
+  await openAccount()
   fireEvent.click(await screen.findByRole('button', { name: '新增規則' }))
   expect(await screen.findByRole('heading', { name: '新增規則' })).toBeInTheDocument()
 
@@ -123,6 +129,7 @@ it('builds rule A (one assignee, all statuses, one workflow, import only) and ru
 it('requires another workflow after switching projects and prevents clearing the last choice', async () => {
   const { call, current } = host(view({ rules: [rule('rule-a')] }))
   mount(call)
+  await openAccount()
   fireEvent.click(await screen.findByRole('button', { name: /^工作流程/ }))
   const picker = within(screen.getByRole('dialog'))
   const selected = await picker.findByRole('checkbox', { name: 'Code change' })
@@ -151,6 +158,7 @@ it('previews a rule with the rules above it and names the rule that owns an over
   ] }
   const { call } = host(view({ rules: [a, b] }), { preview: () => { if (++previews === 1) throw new Error('Asana 讀取失敗，請稍後再試。'); return preview } })
   mount(call)
+  await openAccount()
   fireEvent.click(await screen.findByRole('button', { name: /Launch/ }))
   fireEvent.click(screen.getByRole('button', { name: '預覽符合任務' }))
   expect(await screen.findByText('預覽沒有完成：Asana 讀取失敗，請稍後再試。')).toBeInTheDocument()
@@ -169,6 +177,7 @@ it('asks before discarding edits, reorders by saving the new order, and deletes 
   const a = rule('rule-a'), b = rule('rule-b', { projectGid: 'p2', labels: { ...rule('x').labels, project: 'Launch' } })
   const { call, current } = host(view({ rules: [a, b] }))
   mount(call)
+  await openAccount()
   expect(await screen.findByRole('heading', { name: 'Course Ops' })).toBeInTheDocument()
 
   fireEvent.click(screen.getByRole('switch', { name: '回寫 Asana' }))
@@ -214,27 +223,30 @@ it('connects an account: saves the Asana app, opens consent in the browser, then
   await waitFor(() => expect(call).toHaveBeenCalledWith('atelier-asana-sync.finishConnect', { code: 'code-1' }, expect.any(String)))
   expect(await screen.findByRole('button', { name: /^Alex/ })).toHaveTextContent('已連線')
   expect(screen.queryByRole('heading', { name: '新增規則' })).not.toBeInTheDocument()
+  await openAccount()
   fireEvent.click(screen.getByRole('button', { name: '新增規則' }))
   expect(screen.getByRole('heading', { name: '新增規則' })).toBeInTheDocument()
   await choose('Asana 專案', 'Course Ops')
   expect(within(editor()).getByRole('button', { name: /Asana 專案/ })).toHaveTextContent('Course Ops')
 })
 
-it('keeps an unsaved rule when opening an account and returning to the list', async () => {
+it('keeps an unsaved rule when returning to the list and reopening the account', async () => {
   const { call } = host(view({ rules: [rule('rule-a')] }))
   mount(call)
+  await openAccount()
   fireEvent.click(await screen.findByRole('switch', { name: '回寫 Asana' }))
-  fireEvent.click(screen.getByRole('button', { name: /^Alex/ }))
-  expect(screen.queryByRole('switch', { name: '回寫 Asana' })).not.toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: '返回連線帳號' }))
-  expect(await screen.findByRole('switch', { name: '回寫 Asana' })).toHaveAttribute('aria-checked', 'true')
+  expect(screen.queryByRole('switch', { name: '回寫 Asana' })).not.toBeInTheDocument()
   expect(screen.getByRole('button', { name: /^Alex/ })).toHaveFocus()
+  await openAccount()
+  expect(await screen.findByRole('switch', { name: '回寫 Asana' })).toHaveAttribute('aria-checked', 'true')
   expect(saveCalls(call)).toHaveLength(0)
 })
 
 it('leaves rule options unloaded until requested and guards cancellation of the first draft', async () => {
   const { call } = host(view())
   mount(call)
+  await openAccount()
   const add = await screen.findByRole('button', { name: '新增規則' })
   expect(call.mock.calls.some(([path]) => path.endsWith('.options'))).toBe(false)
   fireEvent.click(add)
@@ -319,6 +331,7 @@ it('retries a save whose answer was lost as the same request, and a refused save
     }
   })
   mount(call)
+  await openAccount()
   await screen.findByRole('heading', { name: 'Course Ops' })
   fireEvent.click(screen.getByRole('switch', { name: '回寫 Asana' }))
   fireEvent.click(screen.getByRole('button', { name: '儲存規則' }))
@@ -353,6 +366,7 @@ it('shows only the newest option answer, and keeps a saved choice the account no
     }
   })
   mount(call)
+  await openAccount()
   await screen.findByRole('heading', { name: 'Course Ops' })
   await choose('Asana 專案', 'Launch')
   await choose('Asana 專案', 'Course Ops')
@@ -377,6 +391,7 @@ it('offers a workspace the account joined after it connected, from the live opti
       : { atelierProjects, ...(input.atelierProjectId ? { workflows: workflows[input.atelierProjectId] } : {}) }
   })
   mount(call)
+  await openAccount()
   await screen.findByRole('heading', { name: 'Course Ops' })
   await choose('Asana 工作區', 'Marketing')
   await waitFor(() => expect(call.mock.calls.some(([path, input]) => path === 'atelier-asana-sync.options' && input?.workspaceGid === 'w2')).toBe(true))
@@ -391,6 +406,7 @@ it('reads the last run and starts a sync on request', async () => {
     totals: { imported: 1 }, writeback: { completed: 2, failed: 0 } }
   const { call } = host(view({ rules: [rule('rule-a')], lastRun }), { runNow: () => view({ rules: [rule('rule-a')], lastRun, running: true }) })
   mount(call)
+  await openAccount()
   expect(await screen.findByText(/^上次同步 .* · 匯入 1 張 · 回寫 2 張$/)).toBeInTheDocument()
   expect(screen.getAllByText('Jev 無法選流程，請確認 Jev 選路擴充已啟用')).toHaveLength(2)
   fireEvent.click(screen.getByRole('button', { name: '立即同步' }))
@@ -403,6 +419,7 @@ it.each(['wf-dev', undefined])('opens a migrated rule with workflow %s and saves
   const legacy: Account = { id: migrated.accounts[0].id, kind: 'legacy', name: null, email: null, workspaces: [{ gid: '10', name: null }], connected: true, needsReconnect: false }
   const { call, current } = host(view({ accounts: [legacy], rules: migrated.rules as Rule[] }))
   mount(call)
+  await openAccount()
   expect(await screen.findByRole('button', { name: '儲存規則' })).toBeInTheDocument()
   expect(screen.getAllByText('指派給我的工作').length).toBeGreaterThan(0)
   fireEvent.click(within(editor()).getByRole('button', { name: /^工作流程/ }))
@@ -428,6 +445,7 @@ it.each(['900', undefined])('pauses a migrated rule without a workflow (assignee
   const legacy: Account = { id: migrated.accounts[0].id, kind: 'legacy', name: null, email: null, workspaces: [{ gid: '10', name: null }], connected: true, needsReconnect: false }
   const { call, current } = host(view({ accounts: [legacy], rules: migrated.rules as Rule[] }))
   mount(call)
+  await openAccount()
   fireEvent.click(await screen.findByRole('switch', { name: '啟用這條規則' }))
   fireEvent.click(screen.getByRole('button', { name: '預覽符合任務' }))
   expect(call).not.toHaveBeenCalledWith('atelier-asana-sync.preview', expect.anything(), expect.anything())
@@ -445,6 +463,7 @@ it.each(['900', undefined])('pauses a migrated rule without a workflow (assignee
 it('edits the rule name where it is shown without publishing unsaved sync policy changes', async () => {
   const { call, current } = host(view({ rules: [rule('rule-a')] }))
   mount(call)
+  await openAccount()
   const input = await screen.findByRole('textbox', { name: '規則名稱' })
   expect(input).toHaveValue('Course Ops')
   expect(editor().querySelectorAll('.prop-bar')).toHaveLength(2)
@@ -469,6 +488,7 @@ it('edits the rule name where it is shown without publishing unsaved sync policy
 it('turns on comments that tag me per rule, only where Atelier supports it, and names a refused search', async () => {
   const older = host(view({ rules: [rule('r1')] }))
   mount(older.call)
+  await openAccount()
   await screen.findByRole('switch', { name: '回寫 Asana' })
   expect(screen.queryByRole('switch', { name: '處理 tag 我的留言' })).toBeNull()
   cleanup()
@@ -477,6 +497,7 @@ it('turns on comments that tag me per rule, only where Atelier supports it, and 
     rules: { r1: { fetched: 0, eligible: 0, imported: 0, alreadyLinked: 0, claimedByHigher: 0, deferred: 0, failed: 0, mentionFailure: 'mentions' as const, mentionStatus: 402 } } }
   const current = host(view({ supported: { oauth: true, mentions: true }, rules: [rule('r1')], lastRun: run }))
   mount(current.call)
+  await openAccount()
   const toggle = await screen.findByRole('switch', { name: '處理 tag 我的留言' })
   expect(toggle).not.toBeChecked()
   expect(screen.getByText(/tag 我的留言 2 筆/)).toBeInTheDocument()
@@ -485,4 +506,35 @@ it('turns on comments that tag me per rule, only where Atelier supports it, and 
   expect(toggle).toBeChecked()
   fireEvent.click(screen.getByRole('button', { name: '儲存規則' }))
   await waitFor(() => expect(current.current().rules[0].mentions).toBe(true))
+})
+
+it('opens only the chosen account’s sources, preserves other rules and orders across accounts', async () => {
+  const second = { ...account, id: 'acct-2', name: 'Mina', email: 'mina@example.org' }
+  const a = rule('rule-a', { name: 'First' })
+  const b = rule('rule-b', { name: 'Second', accountId: second.id })
+  const c = rule('rule-c', { name: 'Other project', projectGid: 'p2', accountId: second.id })
+  const { call, current } = host(view({ accounts: [account, second], rules: [a, b, c] }))
+  mount(call)
+  expect(await screen.findByRole('button', { name: /^Mina/ })).toHaveTextContent('2 條同步規則')
+  fireEvent.click(screen.getByRole('button', { name: /Second/ }))
+  fireEvent.click(screen.getByRole('button', { name: '上移規則' }))
+  await waitFor(() => expect(current().rules).toEqual([b, a, c]))
+  await openAccount(1)
+  expect(screen.queryByRole('button', { name: /First/ })).toBeNull()
+  expect(screen.getByRole('button', { name: /Other project/ })).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('switch', { name: '啟用這條規則' }))
+  fireEvent.click(screen.getByRole('button', { name: '儲存規則' }))
+  await waitFor(() => expect(current().rules).toEqual([{ ...b, enabled: false }, a, c]))
+  fireEvent.click(screen.getByRole('button', { name: '新增規則' }))
+  await choose('Asana 專案', 'Launch')
+  expect(call.mock.calls.filter(([path, args]) => path.endsWith('.options') && args.accountId)
+    .every(([, args]) => args.accountId === second.id)).toBe(true)
+  fireEvent.click(screen.getByRole('button', { name: '返回連線帳號' }))
+  await openAccount(0)
+  expect(screen.getByRole('heading', { name: 'First' })).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: /Second/ })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: '返回連線帳號' }))
+  await openAccount(1)
+  expect(screen.getByRole('heading', { name: '新增規則' })).toBeInTheDocument()
+  expect(within(editor()).getByRole('button', { name: /Asana 專案/ })).toHaveTextContent('Launch')
 })
