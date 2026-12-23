@@ -217,6 +217,8 @@ Ordinary cache cleanup waits 24 hours after the later of task completion or sour
 
 每批最多檢查八項。快取、編譯目錄、工作目錄與同組成員各占一個名額，查驗失敗也計入。同類本機快取優先查占用空間較大者，有 webpack 或整個工作目錄時，每 30 分鐘輪換起點。同組名額不足就整組延後，超過八項的群組不拆開回收。單一目錄有超過八個分散的 `__pycache__` 時，分批檢查。1.7.4 起，若上次因保護規則或證據不足而保留整組，且目錄與任務紀錄未變，兩小時內會先查其他組。有空位時仍會重查。上次的結果只影響順序，每次刪除都要重新驗證。1.7.5 起，有快取等待時，工作目錄合計最多先占四個名額，快取用不完的名額再分給工作目錄。
 
+從 1.13.5 起，系統 Python 在驗證一般位元碼時會回報自己的版本標記。後續批次遇到獨立且閒置的 `__pycache__`，若裡面全是可辨識的標準位元碼檔，且任一檔案的版本標記與驗證器不同，就保留整個目錄。該項仍占一個名額。同版快取仍須完整驗證。自訂檔名、同組工作目錄和虛擬環境照原流程查驗。若驗證器在同輪回報不同版本，該輪剩餘項目恢復完整查驗。下一輪重新取得版本。
+
 ### 可重建證據及復原方式
 
 掃描器在本機比對完整內容，不下載、不安裝，也不執行專案的重建指令。證據不符就保留。
@@ -228,7 +230,7 @@ Ordinary cache cleanup waits 24 hours after the later of task completion or sour
 | `__pycache__` | 受追蹤且無修改的同層來源、CPython 版本與最佳化等級、時間或雜湊標頭、完整編譯結果 | 下次載入 Python 模組 |
 | `.mypy_cache` | 受追蹤的 Python 專案、mypy 標記及可辨識的 JSON 或 SQLite 結構 | 執行專案的 mypy 檢查 |
 
-例如 `src/__pycache__/item.cpython-311.pyc` 必須能從 `src/item.py` 重新編譯出完全相同的位元組。系統 `/usr/bin/python3 -I -S -B` 在記憶體內編譯，既不執行來源也不載入位元碼。每個目錄只啟動一次，每批最多八次，每次五秒，輸入最多 16 MiB。缺開發工具、版本不符或有額外檔案就保留。
+例如 `src/__pycache__/item.cpython-311.pyc` 必須能從 `src/item.py` 重新編譯出完全相同的位元組。系統 `/usr/bin/python3 -I -S -B` 在記憶體內編譯，既不執行來源也不載入位元碼。需要編譯驗證時每個目錄最多啟動一次，每批最多八次，每次五秒，輸入最多 16 MiB。缺開發工具、版本不符或有額外檔案就保留。
 
 In version 1.7.2, early cleanup and ordinary cache-only cleanup use the same name checks. A nested file such as `certs/cacert.pem` or `package/credentials.py` can share a protected name if the runner verifies the entire cache. Protected names at the cache root, credential stores such as `.ssh` and `.env`, SSH identity keys and `.git` always keep the cache.
 
@@ -280,6 +282,8 @@ Match the UTC `at` value in the latest report with a `worktree-caches` history e
 | `pressure.considered`, `planned`, `deleted` | Caches and compiler directories inspected, eligible and fully removed. Preview records eligible targets without deleting them. |
 | `domains["worktree-removal"].merged` | Early checkout counts for `considered`, `planned`, `deleted`, `failed` and `deferred`, with checkout reasons in `reasons` and cache reasons in `cacheReasons`. History carries this breakdown under `merged`. |
 | `plannedWorktrees`, `removedWorktrees` | Host summary counts for whole checkouts across both passes. These already contribute to the host's overall planned and deleted counts. |
+
+In the latest report, `detail: interpreter-mismatch` identifies a directory retained because the system Python cannot reproduce its bytecode version. It counts once under `merged.cacheReasons["proof-rejected"]` and contributes no freed bytes. History and older reports group several causes under that reason. Use the latest per-directory detail to count version mismatches.
 
 If `pressure.reason` is `target-cap`, check `merged.considered` and `merged.reasons` for first-batch checkout limits and oversized groups. Local cache checks can span multiple batches. Check `pressure.deferred` for remaining caches and `merged.deferred` for remaining checkouts. A checkout-only run can report `no-candidates` for caches and still remove a worktree. A zero plan with `ordinary-incomplete` requires checking the blockers. A zero plan with `below-threshold` means the volume had enough free space. Compare `availableBefore` and `availableAfter` in GiB by dividing bytes by 1,073,741,824. Count `pressure.allocatedBytes` once within `freedBytes`.
 

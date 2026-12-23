@@ -9,7 +9,7 @@ import { createHash } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { acquireCleanupLock } from '../bin/worktree-lock.mjs'
 import { buildWorktreeOwnersManifest, manifestFromOwners } from '../bin/worktree-owners.mjs'
-import { execFile, execFileSync, spawn } from 'node:child_process'
+import childProcess, { execFile, execFileSync, spawn } from 'node:child_process'
 import { createRequire, syncBuiltinESMExports } from 'node:module'
 import { auditCacheActions, classifyWorktree, mypyQuery, CACHE_NAMES,matchCacheEntry,pruneWorktreeCaches,WORKTREE_CACHES } from '../bin/worktree-caches.mjs'
 const DAY = 86400000, HOUR = DAY / 24, NOW = 2_000_000_000_000
@@ -5304,6 +5304,144 @@ function compileBytecode(files) {
   return () => { releaseTools(); releasePython() }
 }
 
+// Run the registered isolated verifier. Charge simulated time once per
+// source directory, even if the final unlink rechecks the same proof.
+function observeVerifier(verify) {
+  const run = childProcess.execFileSync
+  const spy = vi.spyOn(childProcess, 'execFileSync').mockImplementation((tool, args, options) => {
+    if (tool !== '/usr/bin/python3' || !options?.input) return run(tool, args, options)
+    return verify(JSON.parse(options.input)[0][2], () => run(tool, args, options))
+  })
+  syncBuiltinESMExports()
+  return () => { spy.mockRestore(); syncBuiltinESMExports() }
+}
+
+function foreignCaches(count) {
+  const tree = pythonCaches(Array.from({ length: count + 1 }, (_, i) => 'pkg' + String(i).padStart(2, '0') + '/item'))
+  for (const cache of tree.caches.slice(0, count))
+    renameSync(join(cache, readdirSync(cache)[0]), join(cache, 'item.cpython-3999.pyc'))
+  age(tree.path)
+  return tree
+}
+const equalSizes = async paths => paths.map(path => '4\t' + path).join('\n')
+
+it.each([16, 24])('reaches a valid Python cache before ownership expires after %i foreign caches', async count => {
+  const { caches, files, release } = foreignCaches(count)
+  owners.generatedAt = NOW - WORKTREE_CACHES.manifestMaxAgeMs + 100_000
+  const sources = files.map(path => readFileSync(path))
+  const checked = new Set()
+  let calls = 0
+  const restore = observeVerifier((source, run) => {
+    const output = run()
+    checked.add(source)
+    calls++
+    return output
+  })
+  const now = () => NOW + checked.size * 8000
+  const sweep = async dry => {
+    checked.clear()
+    calls = 0
+    return pressureRun(dry, { du: equalSizes, now,
+      statfs: () => volume(existsSync(caches.at(-1)) ? 10 : 9),
+      refreshOwners: async () => ({ ...structuredClone(owners), generatedAt: now() }) })
+  }
+  try {
+    const preview = await sweep(true)
+    expect(domain(preview).pressure).toMatchObject({ reason: 'completed', considered: count + 1, deleted: 0, allocatedBytes: 0, deferred: 0 })
+    expect(preview.freedBytes).toBe(0)
+    expect(domain(preview).planned).toEqual([caches.at(-1)])
+    expect(caches.every(existsSync)).toBe(true)
+    const firstCalls = calls
+    const report = await sweep(false)
+    expect(deleted(report)).toEqual(domain(preview).planned)
+    expect(domain(report).pressure).toMatchObject({ considered: count + 1, deferred: 0, failed: 0, deleted: 1 })
+    expect(report.freedBytes).toBeGreaterThan(0)
+    expect(domain(report).pressure).toMatchObject({ allocatedBytes: report.freedBytes, deltaBytes: -percentBytes })
+    expect(removal(report).merged.cacheReasons['proof-rejected']).toBe(count)
+    expect(domain(report).kept.filter(row => row.detail === 'interpreter-mismatch').map(row => row.name)).toEqual(caches.slice(8, -1))
+    expect(checked.size).toBe(9)
+    expect([firstCalls, calls]).toEqual([9, 9])
+    expect(caches.slice(0, -1).every(existsSync)).toBe(true)
+    expect(existsSync(caches.at(-1))).toBe(false)
+    expect(files.map(path => readFileSync(path))).toEqual(sources)
+  } finally { restore(); release() }
+}, 60000)
+
+it('discards conflicting interpreter tags for the sweep and does not reuse a prior report as proof', async () => {
+  const { path, caches, files, release } = foreignCaches(9)
+  const last = caches.at(-1)
+  renameSync(join(last, readdirSync(last)[0]), join(last, 'item.cpython-3999.pyc'))
+  age(path)
+  const calls = []
+  let mode = 'changed'
+  const restore = observeVerifier((source, run) => {
+    calls.push(source)
+    if (mode === 'changed' && calls.length === 2) return 'mismatch cpython-3988\n'
+    if (mode === 'missing') throw new Error('no verifier')
+    return run()
+  })
+  try {
+    for (mode of ['changed', 'stable', 'missing']) {
+      calls.length = 0
+      const report = await pressureRun(false, { du: equalSizes })
+      expect(calls).toEqual(mode === 'stable' ? files.slice(0, 8) : files)
+      expect(domain(report).planned).toEqual([])
+      expect(deleted(report)).toEqual([])
+      expect(caches.every(existsSync)).toBe(true)
+    }
+  } finally { restore(); release() }
+}, 60000)
+
+it.each(['disabled', 'owners-stale', 'relief'])('stops during a batch of incompatible bytecode on %s', async reason => {
+  const { caches, release } = foreignCaches(16)
+  let calls = 0, interrupted = false
+  const restore = observeVerifier((_, run) => { calls++; return run() })
+  const read = fs.readdirSync
+  const spy = vi.spyOn(fs, 'readdirSync').mockImplementation((path, ...args) => {
+    const names = read(path, ...args)
+    if (!interrupted && calls === 8 && path === caches[12]) {
+      interrupted = true
+      if (reason === 'disabled') file(join(data, 'artifact-retention/worktree-pressure.disabled'))
+    }
+    return names
+  })
+  syncBuiltinESMExports()
+  try {
+    const report = await pressureRun(false, {
+      du: equalSizes,
+      now: () => NOW + (interrupted && reason === 'owners-stale' ? WORKTREE_CACHES.manifestMaxAgeMs : 0),
+      statfs: () => volume(interrupted && reason === 'relief' ? 25 : 10)
+    })
+    expect(interrupted).toBe(true)
+    expect(domain(report).pressure).toMatchObject({ reason, deleted: 0, failed: 0, allocatedBytes: 0 })
+    expect(domain(report).pressure.deferred).toBeGreaterThan(1)
+    expect(calls).toBe(8)
+    expect(caches.every(existsSync)).toBe(true)
+  } finally { spy.mockRestore(); restore(); release() }
+}, 30000)
+
+it('retains mixed tags early but checks unknown, protected and forged contents normally in later batches', async () => {
+  const { caches, path, files, release } = foreignCaches(12)
+  const [mixed, rewritten, unknown, protectedCache, forged] = caches.slice(8)
+  const original = join(forged, readdirSync(forged)[0])
+  copyFileSync(original, join(mixed, readdirSync(forged)[0]))
+  file(join(rewritten, 'item.cpython-3999-pytest-1.0.0.pyc'))
+  file(join(unknown, 'notes.txt'))
+  file(join(protectedCache, 'key.pem'))
+  file(original, Buffer.concat([readFileSync(original), Buffer.from('forged')]))
+  age(path)
+  const calls = []
+  const restore = observeVerifier((source, run) => { calls.push(source); return run() })
+  try {
+    const report = await pressureRun(false, { du: equalSizes })
+    expect(domain(report).kept.filter(row => row.detail === 'interpreter-mismatch').map(row => row.name)).toEqual([mixed])
+    expect(calls).toEqual([...files.slice(0, 8), files.at(-1)])
+    expect(domain(report).kept).toContainEqual(expect.objectContaining({ name: forged, detail: 'source-mismatch' }))
+    expect(deleted(report)).toEqual([])
+    expect(caches.every(existsSync)).toBe(true)
+  } finally { restore(); release() }
+}, 30000)
+
 it('continues root and nested Python caches across batches and verifies timestamp and hash bytecode before unlink', async () => {
   const { caches, files, release } = pythonCaches(['top', ...Array.from({ length: 9 }, (_, i) => 'pkg' + i + '/item')])
   try {
@@ -5320,9 +5458,15 @@ it('continues root and nested Python caches across batches and verifies timestam
 }, 60000)
 
 it.each(['forged payload', 'invalid flags', 'bad magic', 'wrong timestamp', 'other interpreter', 'missing source',
+  'no verifier', 'no tag', 'wrong tag', 'extra line', 'invalid tag',
   'edited source', 'tracked', 'extra', 'symlink', 'nested', 'unknown optimization', 'oversize'])(
   'preserves Python cache and source on %s', async kind => {
     const { path, files: [source], caches: [cache], release } = pythonCaches(['src/a'])
+    const responses = { 'no tag': 'match\n', 'wrong tag': 'match cpython-3999\n', 'extra line': 'match cpython-39\n\n', 'invalid tag': 'match pypy-39\n' }
+    const restore = observeVerifier((_, run) => {
+      if (kind === 'no verifier') throw new Error('unavailable')
+      return responses[kind] ?? run()
+    })
     try {
       const bytecode = join(cache, readdirSync(cache)[0])
       const data = readFileSync(bytecode)
@@ -5346,7 +5490,7 @@ it.each(['forged payload', 'invalid flags', 'bad magic', 'wrong timestamp', 'oth
       expect(readdirSync(cache)).toEqual(before)
       expect(existsSync(source)).toBe(kind !== 'missing source')
       if (kind === 'forged payload') expect(domain(report).kept).toContainEqual(expect.objectContaining({ name: cache, detail: 'source-mismatch' }))
-    } finally { release() }
+    } finally { restore(); release() }
   }, 30000)
 
 it('stops at the unlink if the verified Python source is replaced with identical bytes', async () => {
