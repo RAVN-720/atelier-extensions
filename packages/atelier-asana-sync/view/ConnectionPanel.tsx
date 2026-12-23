@@ -2,6 +2,7 @@ import { Activity, useEffect, useState, type ReactNode } from 'react'
 import { t as uiText, msg, useLocale as useUiLocale } from '../messages'
 import { Button, Input } from '../../../view-ui/Controls'
 import { ConnectionList, ConnectionDetail, useConnectionNav } from '../../../view-ui/Connections'
+import { SettingRow } from '../../../view-ui/Layout'
 import { SettingsSection } from '../../../view-ui/Settings'
 import { CredentialButton, credentialLabel } from '../../../view-ui/CredentialButton'
 import { Dialog } from '../../../view-ui/Overlay'
@@ -129,11 +130,10 @@ export function ConnectionPanel({ sync, alerts, children, detail }: { detail: (a
         return { ...row, project: [row.project, msg`${count} 條同步規則`].filter(Boolean).join(' · ') }
       })} onOpen={nav.open} focus={nav.returnTo}
         add={choosing && (app ? login : vault ? pickItem(uiText('選擇 Asana 個人存取權杖')) : setup)}
-        advanced={choosing && (app || vault) && <details data-part="advanced">
-          <summary>{vault && app ? uiText('進階 · 權杖與應用程式設定') : uiText('進階 · Asana OAuth 應用程式')}</summary>
+        advanced={choosing && (app || vault) && <SettingRow label={vault && app ? uiText('權杖與應用程式設定') : uiText('Asana OAuth 應用程式')}>
           <div className="account-actions">{vault && app && pickItem(uiText('選擇 Asana 個人存取權杖'))}{setup}</div>
-        </details>}
-        after={<>{!connecting?.accountId && codeForm}{appForm}{children}</>}
+        </SettingRow>}
+        after={<>{!connecting?.accountId && codeForm && <div data-part="settings-plate">{codeForm}</div>}{appForm}{children}</>}
       >{!account && warnings}</ConnectionList>
     </Activity>
     {account && row && <ConnectionDetail title="Asana" name={row.name} state={row.state} attention={row.attention}

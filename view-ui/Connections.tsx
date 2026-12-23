@@ -1,6 +1,6 @@
 import { getLocale, messages, useLocale as useUiLocale } from './i18n'
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
-import { ChevronLeft, ChevronRight, CircleAlert, UserRound, UserRoundPlus } from 'lucide-react'
+import { ChevronLeft, ChevronRight, CircleAlert, UserRound } from 'lucide-react'
 import { Button, Pressable } from './Controls'
 import { PageHeader } from './Layout'
 import { SettingsPage, SettingsSection } from './Settings'
@@ -8,7 +8,6 @@ import './connections.css'
 
 const { t: uiText } = messages({
   '連線帳號': 'Connected accounts',
-  '尚未連線': 'No accounts connected',
   '上次同步': 'Last synced',
   '返回': 'Back to ',
   '移除連線': 'Disconnect',
@@ -123,7 +122,6 @@ export function ConnectionList({ title, rows, onOpen, add, focus, children, adva
           </ul>
         ) : (
           <div data-part="connection-empty">
-            <span><UserRoundPlus size={18} aria-hidden="true" />{uiText('尚未連線')}</span>
             {add}
           </div>
         )}

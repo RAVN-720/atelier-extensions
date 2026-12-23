@@ -41,9 +41,6 @@ test('only a custom client needs the redirect URL, and its existing consent page
   standard.click()
   assert.deepEqual(requests, ['connect-account'])
   assert.equal(w.document.querySelector('input'), null)
-  const advanced = w.document.querySelector('details')
-  assert.equal(advanced.open, false)
-  advanced.open = true
   button('用 OAuth 用戶端新增連線').click()
   const retry = await waitFor(() => button('開啟 Google 授權頁'))
   assert.deepEqual(requests, ['connect-account', 'pick-credential'])

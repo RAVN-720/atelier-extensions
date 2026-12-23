@@ -156,7 +156,7 @@ test('an empty account group keeps its single connect action visible', async (t)
   assert.equal($('ul'), null)
   assert.ok(button('新增連線'))
   assert.equal($('[data-part=settings-section] h2').textContent, '連線帳號')
-  assert.equal($('[data-part=connection-empty]').textContent, '尚未連線新增連線')
+  assert.equal($('[data-part=connection-empty]').textContent, '新增連線')
 })
 
 

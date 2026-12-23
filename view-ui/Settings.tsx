@@ -16,6 +16,7 @@ export function SettingsPage({ title, children, ...props }: ComponentPropsWithou
   </main>
 }
 
+/** A heading over one plate. Each direct child is a row of the plate: a label with its control, a list, a note or a footer. */
 export function SettingsSection({ title, action, children, ...props }: ComponentPropsWithoutRef<'section'> & { title: string; action?: ReactNode }) {
   const id = useId()
   return <section data-part="settings-section" aria-labelledby={id} {...props}>
@@ -23,6 +24,6 @@ export function SettingsSection({ title, action, children, ...props }: Component
       <h2 id={id}>{title}</h2>
       {action != null && <div data-part="section-actions">{action}</div>}
     </header>
-    {children}
+    <div data-part="settings-plate">{children}</div>
   </section>
 }

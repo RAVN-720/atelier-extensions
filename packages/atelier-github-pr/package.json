@@ -11,7 +11,7 @@
     "sync"
   ],
   "category": "integration",
-  "version": "2.4.3",
+  "version": "2.4.4",
   "description": "連接 GitHub，查看儲存庫、管理議題與 PR、追蹤部署和發佈，並確認任務提出的操作。",
   "private": true,
   "main": "./index.cjs",

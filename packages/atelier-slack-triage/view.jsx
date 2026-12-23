@@ -3,12 +3,14 @@ import { msg, t as uiText, useLocale as useUiLocale } from './messages'
 import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { ChevronRight } from 'lucide-react'
-import { Button, Checkbox, Input } from '../../view-ui/Controls'
+import { Button, Input, Pressable } from '../../view-ui/Controls'
 import { ConnectionDetail, ConnectionList, RemoveConnection, syncTime, useConnectionNav } from '../../view-ui/Connections'
 import { CredentialButton, credentialLabel } from '../../view-ui/CredentialButton'
 import { LoadingSkeleton } from '../../view-ui/LoadingSkeleton'
+import { SelectField } from '../../view-ui/SelectField'
 import { SettingsSection } from '../../view-ui/Settings'
-import './view.css'
+import { SettingRow } from '../../view-ui/Layout'
+import { Switch } from '../../view-ui/Switch'
 
 const call = (method, input) => globalThis.atelierView.call('atelier-slack-triage.' + method, input)
 const moved = '之後的新訊息會進入新專案，進行中的工作留在原專案。'
@@ -83,12 +85,9 @@ function ChannelPicker({ data, channel, onChange }) {
     </footer>
     {reading && <small role="status">{uiText('正在讀取頻道…')}</small>}
     {failed && <small role="alert">{uiText('無法讀取頻道，請確認權杖權限或輸入頻道 ID。')}</small>}
-    {page && <label>{uiText('選擇頻道')}
-      <select value={page.options.some(row => row.id === channel) ? channel : ''} onChange={e => onChange(e.target.value)}>
-        <option value="">{uiText('選擇頻道')}</option>
-        {page.options.map(row => <option key={row.id} disabled={data.routes.some(r => r.channel === row.id)} value={row.id}># {row.name}</option>)}
-      </select>
-    </label>}
+    {page && <SelectField label={uiText('選擇頻道')} placeholder={uiText('選擇頻道')}
+      value={page.options.some(row => row.id === channel) ? channel : ''} onChange={onChange}
+      options={page.options.map(row => ({ value: row.id, label: '# ' + row.name, disabled: data.routes.some(r => r.channel === row.id) }))} />}
     <label>{uiText('Slack 頻道 ID')}
       <Input value={channel} onChange={e => onChange(e.target.value.trim().toUpperCase())} />
     </label>
@@ -127,34 +126,23 @@ function Route({ kind, route, data, run, busy }) {
     ...(kind === 'mention' && { days: count, groups }),
   })
   return (
-    <div data-part="route" data-kind={kind}>
+    <>
       {kind === 'channel' && !route && <ChannelPicker data={data} channel={channel} onChange={setChannel} />}
       {duplicate && <small role="alert">{uiText('這個頻道已有同步規則。')}</small>}
-      <label>
-        {uiText("專案")}
-        <select value={projectId} onChange={(e) => (setProject(e.target.value), setWorkflow(''))}>
-          <option value="" disabled>
-            {uiText("選擇專案")}
-          </option>
-          {data.projects.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.name}
-            </option>
-          ))}
-        </select>
-      </label>
+      <SelectField
+        label={uiText("專案")}
+        placeholder={uiText("選擇專案")}
+        value={projectId}
+        onChange={(value) => (setProject(value), setWorkflow(''))}
+        options={data.projects.map((p) => ({ value: p.id, label: p.name }))}
+      />
       {kind !== 'dm' && (
-        <label>
-          {uiText("新任務的工作流程")}
-          <select value={workflowId} onChange={(e) => setWorkflow(e.target.value)}>
-            <option value="">{uiText("預設")}</option>
-            {(project?.workflows || []).map((w) => (
-              <option key={w.id} value={w.id}>
-                {w.name}
-              </option>
-            ))}
-          </select>
-        </label>
+        <SelectField
+          label={uiText("新任務的工作流程")}
+          value={workflowId}
+          onChange={setWorkflow}
+          options={[{ value: '', label: uiText("預設") }, ...(project?.workflows || []).map((w) => ({ value: w.id, label: w.name }))]}
+        />
       )}
       {kind === 'mention' && (
         <>
@@ -162,10 +150,9 @@ function Route({ kind, route, data, run, busy }) {
             {uiText("找回幾天內參與過的討論串")}
             <Input type="number" min={1} max={365} value={days} onChange={(e) => setDays(e.target.value)} />
           </label>
-          <label data-part="check">
-            <Checkbox checked={groups} onChange={(e) => setGroups(e.target.checked)} />
-            {uiText("包含標註我所在的 Slack 群組")}
-          </label>
+          <SettingRow label={uiText("包含標註我所在的 Slack 群組")}>
+            <Switch checked={groups} aria-label={uiText("包含標註我所在的 Slack 群組")} onClick={() => setGroups(!groups)} />
+          </SettingRow>
         </>
       )}
       {route?.enabled && projectId !== route.projectId && <small role="status">{uiText(moved)}</small>}
@@ -183,17 +170,19 @@ function Route({ kind, route, data, run, busy }) {
             {uiText("暫停")}
           </Button>
         )}
-        {route && kind === 'channel' && (
+      </footer>
+      {route && kind === 'channel' && (
+        <div data-part="rule-remove">
           <Button variant={removing ? 'danger' : 'secondary'} disabled={busy} onBlur={() => confirm(false)}
             onClick={() => removing
               ? run('route', { channel: route.channel, projectId: route.projectId, enabled: false, remove: true })
               : confirm(true)}>
             {removing ? uiText('確認移除') : uiText('移除頻道')}
           </Button>
-        )}
-      </footer>
-      {route && kind === 'channel' && <small role={removing ? 'status' : undefined}>{uiText('移除後停止接收此頻道，既有任務會保留。')}</small>}
-    </div>
+          <small role={removing ? 'status' : undefined}>{uiText('移除後停止接收此頻道，既有任務會保留。')}</small>
+        </div>
+      )}
+    </>
   )
 }
 
@@ -230,13 +219,16 @@ function rowOf(data) {
 
 function Connection({ data, run, report, busy, back, notice }) {
   useUiLocale()
-  const [adding, setAdding] = useState(false)
+  // The channel whose rule is open, or 'new' for the one being added.
+  const [editing, edit] = useState(null)
   const { sync, connection } = data
   const locked = busy || data.blocked
   const props = { data, run, busy: locked }
   const mention = data.routes.find((r) => r.channel === '*')
   const dm = data.routes.find((r) => r.channel === 'dm')
   const channels = data.routes.filter((r) => r.channel !== '*' && r.channel !== 'dm')
+  const channel = channels.find((r) => r.channel === editing)
+  const adding = editing === 'new'
   const row = rowOf(data)
   const receiving = receivingOf(data)
   const gap = receiving && typeof sync.gap === 'string' && sync.gap
@@ -281,40 +273,49 @@ function Connection({ data, run, report, busy, back, notice }) {
             <Token data={data} run={run} report={report} busy={busy} field="user" title={uiText("Slack 使用者權杖")} />
             <Token data={data} run={run} report={report} busy={busy} field="app" title={uiText("即時接收權杖（Socket Mode）")} />
           </SettingsSection>
-          <SettingsSection title={uiText('標註我')} action={mention && <small>{stateOf(mention)}</small>}>
+          <SettingsSection data-kind="mention" title={uiText('標註我')} action={mention && <small>{stateOf(mention)}</small>}>
             {connection.teamId ? (
               <Route key={JSON.stringify(mention)} kind="mention" route={mention} {...props} />
             ) : (
               <p>{uiText("請先選擇 Slack 使用者權杖。")}</p>
             )}
           </SettingsSection>
-          <SettingsSection title={uiText('私訊')} action={dm && <small>{stateOf(dm)}</small>}>
+          <SettingsSection data-kind="dm" title={uiText('私訊')} action={dm && <small>{stateOf(dm)}</small>}>
             <Token data={data} run={run} report={report} busy={busy} field="dm" title={uiText("私訊專用權杖")} fallback={uiText("沿用 Slack 使用者權杖")} />
             <Route key={JSON.stringify(dm)} kind="dm" route={dm} {...props} />
           </SettingsSection>
           <SettingsSection
-            title={uiText('頻道')}
-            action={connection.teamId && (
-              <Button disabled={locked} onClick={() => setAdding(!adding)}>
-                {adding ? uiText('取消') : uiText('新增頻道')}
-              </Button>
+            data-kind="channel"
+            title={channel ? '# ' + channel.channel : uiText('頻道')}
+            action={channel || adding ? (
+              <>
+                {channel && <small>{stateOf(channel)}</small>}
+                <Button onClick={() => edit(null)}>{channel ? uiText('所有頻道') : uiText('取消')}</Button>
+              </>
+            ) : connection.teamId && (
+              <Button disabled={locked} onClick={() => edit('new')}>{uiText('新增頻道')}</Button>
             )}
           >
-            {!channels.length && !adding && <small>{uiText('尚未新增頻道。')}</small>}
             {adding && (
-              <Route kind="channel" {...props} run={(method, input) => run(method, input, () => setAdding(false))} />
+              <Route kind="channel" {...props} run={(method, input) => run(method, input, () => edit(null))} />
             )}
-            {channels.map((route) => (
-              <details key={route.channel} data-part="channel">
-                <summary>
-                  <strong># {route.channel}</strong>
-                  <span>{projectName(data.projects, route.projectId)}</span>
-                  <small>{stateOf(route)}</small>
-                  <ChevronRight size={18} aria-hidden="true" />
-                </summary>
-                <Route key={JSON.stringify(route)} kind="channel" route={route} {...props} />
-              </details>
-            ))}
+            {channel && <Route key={JSON.stringify(channel)} kind="channel" route={channel} {...props} />}
+            {!channel && !adding && channels.length > 0 && (
+              <ul role="list">
+                {channels.map((route) => (
+                  <li key={route.channel}>
+                    <Pressable data-part="connection-row" data-id={route.channel} onClick={() => edit(route.channel)}>
+                      <span data-part="connection-row-text">
+                        <strong># {route.channel}</strong>
+                        <small>{projectName(data.projects, route.projectId)}</small>
+                      </span>
+                      <small data-part="connection-state">{stateOf(route)}</small>
+                      <ChevronRight size={18} aria-hidden="true" />
+                    </Pressable>
+                  </li>
+                ))}
+              </ul>
+            )}
           </SettingsSection>
         </>
       )}

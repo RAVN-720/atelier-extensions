@@ -5,10 +5,11 @@ import { ConnectAccountButton } from '../../view-ui/ConnectAccountButton'
 import { Button, Checkbox } from '../../view-ui/Controls'
 import { ConnectionList, ConnectionDetail, RemoveConnection, useConnectionNav } from '../../view-ui/Connections'
 import { SettingsSection } from '../../view-ui/Settings'
+import { SettingRow } from '../../view-ui/Layout'
+import { SelectField } from '../../view-ui/SelectField'
 import { LoadingSkeleton } from '../../view-ui/LoadingSkeleton'
 import { Create } from '../../google-service/Create'
 import { Review } from '../../service/Review'
-import './view.css'
 
 const call = (op, input = {}) => globalThis.atelierView.call('atelier-google-calendar.' + op, input)
 const title = 'Google 日曆'
@@ -96,20 +97,16 @@ function Sources({ data, pending, run }) {
       </footer>}
     </SettingsSection>
     <SettingsSection title={uiText('時間盒寫入位置')}>
-      <div data-part="calendar-source">
-        <strong>{data.calendarName}</strong>
-        {write ? <span>{uiText('新時間盒會寫入此帳號')}</span>
+      <SettingRow label={data.calendarName}>
+        {write ? <small>{uiText('新時間盒會寫入此帳號')}</small>
           : <Button disabled={pending} onClick={() => run('destination', { id })}>{uiText('將新時間盒寫入此帳號')}</Button>}
-      </div>
+      </SettingRow>
     </SettingsSection>
     {canCreate && <SettingsSection title={uiText('新增活動')}>
-      <label>{uiText('日曆')}
-        <select disabled={pending} value={destination} onChange={e => setDestination(e.target.value)}>
-          <option value="primary">{uiText('主要日曆')}</option>
-          {missing && <option value={destination} disabled>{uiText('日曆已無法使用')}</option>}
-          {writable.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
-        </select>
-      </label>
+      <SelectField label={uiText('日曆')} isDisabled={pending} value={destination} onChange={setDestination}
+        options={[{ value: 'primary', label: uiText('主要日曆') },
+          ...(missing ? [{ value: destination, label: uiText('日曆已無法使用'), disabled: true }] : []),
+          ...writable.map(c => ({ value: c.id, label: c.name }))]} />
       <Create event disabled={pending || missing} submit={input => run('create', { account, calendarId: destination, ...input })}/>
     </SettingsSection>}
   </>

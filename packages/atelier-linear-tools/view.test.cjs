@@ -35,6 +35,8 @@ async function mount(t, params, answers) {
       return structuredClone(answers[method]?.(input) ?? { ok: true })
     },
   }
+  w.CSS = { supports: () => false, escape: value => value }
+  w.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} }
   w.eval(view)
   const button = (text) => [...w.document.querySelectorAll('button')].find((b) => b.textContent === text)
   const change = (node, value) => {
@@ -159,7 +161,8 @@ test('settings: team and project choices follow the selected account and editing
   await waitFor(() => w.document.querySelector('option[value=p1]'))
   assert.deepEqual(calls.filter(([m]) => m === 'sources').map(([, i]) => i.id), ['l2', 'l2'])
   change(w.document.querySelectorAll('select')[2], 'p1')
-  w.document.querySelector('input[type=checkbox]').click()
+  w.document.querySelector('[role=switch]').click()
+  await waitFor(() => w.document.querySelector('[role=switch][aria-checked=true]'))
   button('儲存').click()
   const saved = await waitFor(() => open()?.textContent.includes('Reports') && open())
   assert.match(saved.textContent, /已啟用/)

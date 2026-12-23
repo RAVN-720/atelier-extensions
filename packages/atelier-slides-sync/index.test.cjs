@@ -500,7 +500,7 @@ test('the view waits for the host, opens a connection from the list, keeps edits
   assert.deepEqual(calls.filter(([op]) => op === 'connect').at(-1), ['connect', { id: 'one', credential: 'grant' }])
 })
 
-test('the list connects a Google account with one press and keeps the vault JSON under 進階', async (t) => {
+test('the list connects a Google account with one press and offers the vault JSON beside it', async (t) => {
   const { JSDOM } = require('jsdom')
   const fs = require('node:fs')
   const dom = new JSDOM('<div id="root"></div>', { runScripts: 'outside-only', pretendToBeVisual: true })
@@ -543,13 +543,13 @@ test('the list connects a Google account with one press and keeps the vault JSON
   activateView({ active: true })
   for (let i = 0; i < 100 && !button('連接 Google 帳號'); i++) await settle()
   assert.equal(button('連接 Google 帳號').dataset.variant, 'primary')
-  assert.ok(w.document.querySelector('[data-part=advanced]:not([open])'))
+  assert.ok(button('用授權 JSON 新增連線'))
   button('連接 Google 帳號').click()
   for (let i = 0; i < 100 && !button('新增同步規則'); i++) await settle()
   button('新增同步規則').click()
   for (let i = 0; i < 100 && !w.document.querySelector('select'); i++) await settle()
   assert.match(w.document.querySelector('h1').textContent, /alex@example\.invalid/)
-  assert.equal(w.document.querySelector('[data-part=advanced]'), null)
+  assert.doesNotMatch(w.document.body.textContent, /授權 JSON/)
   assert.deepEqual(calls.filter(([op]) => !['list', 'requests'].includes(op)), [
     ['connect-account', { provider: 'google', title: '連接 Google 帳號' }],
     ['connect', { credential: 'grant-alex' }],

@@ -6,6 +6,7 @@ import { ConnectionDetail, ConnectionList, RemoveConnection, useConnectionNav } 
 import { ConnectAccountButton } from '../../view-ui/ConnectAccountButton'
 import { CredentialButton, credentialLabel } from '../../view-ui/CredentialButton'
 import { SettingsSection } from '../../view-ui/Settings'
+import { SettingRow } from '../../view-ui/Layout'
 import { LoadingSkeleton } from '../../view-ui/LoadingSkeleton'
 import './view.css'
 
@@ -119,37 +120,30 @@ function Fields({ data, projects, disabled, run, begin, link, onError }) {
     <>
       <SettingsSection title={uiText('帳號設定')} action={reconnect}>
         {pending && <Authorization id={id} pending={pending} disabled={disabled} run={run} />}
-        <div data-part="google-permissions">
-          <span>{uiText("權限")}</span>
-          <strong>{capabilities.length ? capabilities.map(uiText).join(getLocale() === 'en' ? ', ' : '、') : uiText('只有帳號身分')}</strong>
-        </div>
+        <SettingRow label={uiText("權限")}>
+          <span data-part="setting-value">{capabilities.length ? capabilities.map(uiText).join(getLocale() === 'en' ? ', ' : '、') : uiText('只有帳號身分')}</span>
+        </SettingRow>
         {!account && !pending && (
-          <details data-part="advanced">
-            <summary>{uiText("進階 · 自己的 OAuth 用戶端")}</summary>
-            <div data-part="credential">
-              <span>
-                {uiText("OAuth 用戶端")}
-                <strong>{credentialLabel(credential) || uiText('已刪除')}</strong>
-              </span>
-              <CredentialButton
-                title={uiText(pickTitle)}
-                disabled={disabled}
-                onPick={(item) => begin({ id, credential: item.id })}
-                onError={onError}
-              >
-                {uiText("更換")}
-              </CredentialButton>
-            </div>
-            <footer>
-              <Button disabled={disabled} onClick={() => begin({ id })}>
-                {uiText("用這個用戶端重新授權")}
-              </Button>
-            </footer>
-          </details>
+          <div data-part="credential">
+            <span>
+              {uiText("OAuth 用戶端")}
+              <strong>{credentialLabel(credential) || uiText('已刪除')}</strong>
+            </span>
+            <CredentialButton
+              title={uiText(pickTitle)}
+              disabled={disabled}
+              onPick={(item) => begin({ id, credential: item.id })}
+              onError={onError}
+            >
+              {uiText("更換")}
+            </CredentialButton>
+            <Button disabled={disabled} onClick={() => begin({ id })}>
+              {uiText("用這個用戶端重新授權")}
+            </Button>
+          </div>
         )}
       </SettingsSection>
-      <SettingsSection title={uiText('可寄送日曆邀請的專案')}>
-        {!projects.length && <p>{uiText('尚無可選擇的專案。')}</p>}
+      {projects.length > 0 && <SettingsSection title={uiText('可寄送日曆邀請的專案')}>
         {projects.map(p => (
           <label key={p.id}>
             <Checkbox value={p.id} checked={projectIds.includes(p.id)} disabled={disabled}
@@ -161,7 +155,7 @@ function Fields({ data, projects, disabled, run, begin, link, onError }) {
           <Button variant="primary" disabled={disabled} onClick={() => run('configure', { id, projectIds: projectIds.filter(key => projects.some(p => p.id === key)) })}>{uiText('儲存')}</Button>
           <Button disabled={disabled} onClick={() => setProjects(saved)}>{uiText('取消')}</Button>
         </footer>}
-      </SettingsSection>
+      </SettingsSection>}
     </>
   )
 }
@@ -272,8 +266,7 @@ function App() {
       }
       advanced={
         !data.pending && (
-          <details data-part="advanced">
-            <summary>{uiText("進階 · 自己的 OAuth 用戶端")}</summary>
+          <SettingRow label={uiText("自己的 OAuth 用戶端")}>
             <CredentialButton
               title={uiText(pickTitle)}
               disabled={pending}
@@ -282,7 +275,7 @@ function App() {
             >
               {uiText("用 OAuth 用戶端新增連線")}
             </CredentialButton>
-          </details>
+          </SettingRow>
         )
       }
     >

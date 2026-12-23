@@ -18,7 +18,6 @@ export const { t, msg } = messages({
   "取消": "Cancel",
   "只能替進行中或待辦的任務建立工單。": "Only active tasks and backlog tasks can get a new issue.",
   "啟用規則": "Enable rule",
-  "尚未新增工單規則。": "No issue rules yet.",
   "工單規則": "Issue rules",
   "已啟用": "Enabled",
   "已暫停": "Paused",

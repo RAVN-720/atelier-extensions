@@ -235,8 +235,8 @@ export function RuleEditor({ sync, account, saved, draft, isNew, dirty, title, n
           <Button variant="danger" disabled={lock} aria-disabled={busy || undefined} onClick={() => void remove()}>{uiText("刪除規則")}</Button>
         </div>
       </Dialog> : <>
-        <Pressable type="button" className="as-link danger" onClick={() => setConfirmDelete(true)}>{uiText("刪除規則")}</Pressable>
         <p className="hint">{uiText("已匯入的任務會留在 Atelier，但這條規則不再匯入或回寫。")}</p>
+        <Button className="delete-rule" onClick={() => setConfirmDelete(true)}>{uiText("刪除規則")}</Button>
       </>}
     </div>}
   </div>
