@@ -23,6 +23,10 @@ records the outcome after checking evidence. The parent keeps local decisions
 and human approvals stay with the user. Set `ATELIER_OWNER_PROJECT_PROGRESS=off`
 on the daemon to stop new progress wakes.
 
+### Daily workflow review
+
+Add `workflowConvergence` to the loop of a project owner with delivery monitoring enabled to review the rolling workflow measures once a day. The internal review shares the first eligible sweep from 09:00 Taipei with any due progress signals. Quiet hours, the progress switch and the existing wake budget apply. Remove the marker or disable delivery monitoring to stop these reviews.
+
 ## Accepted-work recovery
 
 Core owns persisted monitor execution, original script deadlines, trigger delivery receipts, and both legacy and pending wake settlement. This package selects new work and creates monitor requests; removing it does not abandon accepted work. Version 1.1.1 delegates accepted script launches, monitor timers and wake settlement to the host.
