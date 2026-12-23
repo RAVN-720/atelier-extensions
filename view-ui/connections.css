@@ -1,11 +1,3 @@
-[data-part="connection-list"] [data-part="settings-section"] > ul {
-  list-style: none;
-  padding: 0;
-  min-width: 0;
-}
-[data-part="connection-list"] [data-part="settings-section"] > ul > li + li {
-  border-top: 1px solid var(--hairline);
-}
 [data-part="connection-row"], [data-part="connection-empty"], [data-part="account-identity"] {
   display: flex;
   align-items: center;
@@ -16,28 +8,23 @@
   flex-wrap: wrap;
   justify-content: space-between;
 }
-[data-part="connection-empty"] > span, [data-part="connection-state"] {
+[data-part="connection-state"] {
   display: inline-flex;
   align-items: center;
   gap: 8px;
   color: var(--ink-2);
 }
-[data-part="connection-empty"] > span { min-height: var(--touch-target, 44px); }
-[data-part="connection-empty"] {
-  border-block-start: 1px solid var(--hairline);
-  padding-top: 14px;
-}
 [data-part="connection-row"] {
   width: 100%;
-  padding: 12px 4px;
-  min-height: var(--touch-target, 44px);
+  padding: 10px 0;
+  min-height: 60px;
   border: 0;
   border-radius: var(--r-control);
   background: transparent;
   color: var(--ink);
   text-align: start;
 }
-[data-part="connection-row"]:hover, [data-part="connection-back"]:hover { background: var(--surface-hover); }
+button[data-part="connection-row"]:hover, [data-part="connection-back"]:hover { background: var(--surface-hover); }
 [data-part="connection-row"] > svg, [data-part="account-identity"] > svg {
   flex: none;
   color: var(--ink-2);
@@ -69,7 +56,14 @@
   font-size: var(--text-lg);
   margin: 0;
 }
-[data-part="connection-remove"] > small { flex: 1 1 220px; }
-[data-part="connection-remove"] > .btn { color: var(--danger); }
-[data-part="connection-list"] [data-part="advanced"] { display: grid; gap: 10px; }
-[data-part="connection-list"] [data-part="advanced"] > summary { padding: 8px 0; }
+/* What a removal takes with it, beside the button that does it. */
+[data-part="connection-remove"], [data-part="settings-plate"] > [data-part="rule-remove"] {
+  display: flex;
+  flex-flow: row-reverse wrap;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px 16px;
+  padding-block: 12px;
+}
+[data-part$="-remove"] > small { flex: 1 1 220px; }
+[data-part$="-remove"] > .btn { color: var(--danger); }

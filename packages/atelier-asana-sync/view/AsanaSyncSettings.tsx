@@ -155,7 +155,7 @@ function Rules({ sync, data, account, drafts }: { sync: AsanaSync; data: SyncVie
         </div>
       </>}
       <div className="last-run">
-        <p role="status">{data.running ? uiText('正在同步…') : run ? msg`上次同步 ${syncTime(run.at)}${run.idle ? uiText(' · 沒有啟用的規則') : msg` · 匯入 ${run.totals.imported} 張`}${run.totals.mentions ? msg` · tag 我的留言 ${run.totals.mentions} 筆` : ''}${run.writeback.completed ? msg` · 回寫 ${run.writeback.completed} 張` : ''}` : uiText('還沒有同步過')}</p>
+        <p role="status">{data.running ? uiText('正在同步…') : run ? msg`上次同步 ${syncTime(run.at)}${run.idle ? uiText(' · 沒有啟用的規則') : msg` · 匯入 ${run.totals.imported} 張`}${run.totals.mentions ? msg` · tag 我的留言 ${run.totals.mentions} 筆` : ''}${run.writeback.completed ? msg` · 回寫 ${run.writeback.completed} 張` : ''}` : null}</p>
         {failure && <p className="rule-problem">{failure}</p>}
         <Button disabled={lock || data.running || !rules.some(rule => rule.enabled)} aria-disabled={busy || undefined}
           onClick={() => { if (!busy) void sync.write('runNow') }}>{data.accounts.length > 1 ? uiText('同步所有帳號') : uiText('立即同步')}</Button>

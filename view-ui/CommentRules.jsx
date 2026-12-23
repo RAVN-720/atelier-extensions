@@ -5,12 +5,10 @@ import { Button, Checkbox, Pressable, Input } from './Controls'
 import { SelectField } from './SelectField'
 import { SettingsSection } from './Settings'
 import { messages, useLocale } from './i18n'
-import './comment-rules.css'
 
 const { t, msg } = messages({
   '同步規則': 'Sync rules',
   '新增同步規則': 'Add sync rule',
-  '尚未新增同步規則。': 'No sync rules yet.',
   '{0} 條同步規則': 'Sync rules: {0}',
   '來源': 'Source',
   '規則名稱（選填）': 'Rule name (optional)',
@@ -70,7 +68,7 @@ export function CommentRules({ data, projects, run, disabled, notion = false, ui
     <SettingsSection title={t('同步規則')} action={
       <Button variant={rules.length ? 'secondary' : 'primary'} disabled={disabled} onClick={() => select('+')}>{t('新增同步規則')}</Button>
     }>
-      {!rules.length ? <small>{t('尚未新增同步規則。')}</small> : (
+      {rules.length > 0 && (
         <ul role="list" data-part="comment-rules">
           {rules.map(rule => {
             const error = ruleError(rule.status, uiText)
@@ -167,14 +165,14 @@ function Editor({ account, rule, projects, notion, broad, source, disabled, run,
           <Button disabled={disabled || changed} onClick={() => save({ ...ref, enabled: false })}>{t('暫停同步')}</Button>
         </>}
       </footer>
-      {rule && <footer data-part="connection-remove">
+      {rule && <div data-part="rule-remove">
         <Button aria-describedby={note} disabled={disabled} onBlur={() => setConfirm(false)}
           variant={confirm ? 'danger' : 'secondary'}
           onClick={() => confirm ? save({ ...ref, remove: true }) : setConfirm(true)}>
           {confirm ? t('確認移除規則') : t('移除規則')}
         </Button>
         <small id={note} role={confirm ? 'status' : undefined}>{t('移除後無法復原，已建立的任務會保留。符合其他規則的來源會改用該規則。')}</small>
-      </footer>}
+      </div>}
     </SettingsSection>
   )
 }

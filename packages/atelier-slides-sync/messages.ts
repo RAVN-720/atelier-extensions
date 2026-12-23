@@ -30,7 +30,7 @@ export const { t, msg } = messages({
   "請重新連接這個 Google 帳號。": "Reconnect this Google account.",
   "停止同步並清除讀取紀錄，無法復原。已開的任務會保留；沒有其他擴充使用這個帳號時，Atelier 會撤銷 Google 授權。": "This stops syncing and permanently clears the read history. Existing tasks remain. If no other extension uses this account, Atelier revokes Google access.",
   "重新連接": "Reconnect",
-  "進階 · Google 授權 JSON": "Advanced · Google credentials JSON",
+  "Google 授權 JSON": "Google credentials JSON",
   "連接 Google 帳號": "Connect Google account",
   "用授權 JSON 新增連線": "Add a connection with credentials JSON",
   "這個來源已有同步規則。": "A rule already exists for this source.",

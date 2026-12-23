@@ -657,6 +657,8 @@ test('the settings view connects with one press and reconnects pinned to the acc
       return plain({ connections: status.account ? [{ ...status, id: 'default', selectedCount: 1 }] : [] })
     }
   }
+  w.CSS = { supports: () => false, escape: value => value }
+  w.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} }
   w.eval(fs.readFileSync(__dirname + '/dist/view.js', 'utf8'))
   const settle = () => new Promise(resolve => setTimeout(resolve, 20))
   const button = text => [...w.document.querySelectorAll('button')].find(b => b.textContent === text)
@@ -712,13 +714,16 @@ test('Calendar keeps an event draft during refresh and validates times across la
       return { connections: [{ id: 'default', write: true, selectedCount: 1, state: 'connected', canCreate: true, kind: 'account', account: 'mei@example.com', calendarName: 'Studio' }] }
     }
   }
+  w.CSS = { supports: () => false, escape: value => value }
+  w.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} }
   w.eval(fs.readFileSync(__dirname + '/dist/view.js', 'utf8'))
   const settle = () => new Promise(resolve => setTimeout(resolve, 20))
   for (let i = 0; i < 100 && !w.document.querySelector('[data-part=connection-row]'); i++) await settle()
   w.document.querySelector('[data-part=connection-row]').click()
   for (let i = 0; i < 100 && !w.document.querySelector('form'); i++) await settle()
+  for (let i = 0; i < 100 && !w.document.querySelector('option[value=work]'); i++) await settle()
   const destination = w.document.querySelector('select')
-  assert.deepEqual([...destination.options].map(o => o.value), ['primary', 'work'])
+  assert.deepEqual([...destination.options].map(o => o.value).filter(Boolean), ['primary', 'work'])
   destination.value = 'work'
   destination.dispatchEvent(new w.Event('change', { bubbles: true }))
   w.document.querySelector('input[value="read"]').click()

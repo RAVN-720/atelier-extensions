@@ -28,57 +28,77 @@ body:has([data-settings-root]) {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   min-width: 0;
-  gap: 14px;
+  gap: 10px;
 }
-[data-part="settings-section"] + [data-part="settings-section"],
-[data-part="connection-remove"] {
-  border-top: 1px solid var(--hairline);
-  padding-top: 18px;
-}
-[data-part="section-heading"], [data-part="section-actions"],
-[data-part="settings-section"] :where(footer, [data-part="credential"]),
-[data-part="connection-remove"] {
+[data-part="section-heading"], [data-part="section-actions"] {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 10px;
   min-width: 0;
 }
-[data-part="section-heading"], [data-part="settings-section"] [data-part="credential"] {
-  justify-content: space-between;
+[data-part="section-heading"] { justify-content: space-between; min-height: 32px; }
+[data-settings-root] [data-part="section-heading"] h2 {
+  color: var(--section-label-ink, var(--ink-2));
+  font-size: var(--section-label-size, var(--text-lg));
+  font-weight: var(--section-label-weight, 600);
 }
-[data-part="settings-section"] [data-part="credential"] > span { display: grid; gap: 3px; min-width: 0; }
-[data-part="settings-section"] :where(label) {
-  display: grid;
-  gap: 6px;
-  min-width: 0;
-  font-weight: 550;
-}
-[data-part="settings-section"] :where(label:has(> input[data-control="choice"])) {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-weight: 450;
-}
-[data-part="settings-section"] :where(select, input[data-control="input"], textarea) {
-  width: 100%;
-  min-width: 0;
-  font-weight: 450;
-  min-height: var(--touch-target, 44px);
-}
-[data-part="settings-section"] :where(select) {
+
+/* The host's settings plate: one surface per section, its rows parted by hairlines. */
+[data-part="settings-plate"], [data-part="connection-remove"] {
   box-sizing: border-box;
-  background: var(--field-bg, var(--surface));
-  color: var(--field-ink, var(--ink));
-  border: 1px solid var(--hairline);
-  border-radius: var(--field-radius, var(--r-control));
-  padding: 8px 10px;
-  font: inherit;
+  min-width: 0;
+  padding: 4px 16px;
+  border-radius: var(--settings-plate-radius, var(--r-card));
+  background: var(--settings-plate-bg, var(--glass-panel, var(--surface)));
+  box-shadow: var(--settings-plate-shadow, var(--shadow-card));
 }
-[data-settings-root] :where(select, summary):focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
+[data-part="settings-plate"] { display: grid; grid-template-columns: minmax(0, 1fr); }
+[data-part="settings-plate"]:empty { display: none; }
+[data-part="settings-plate"] > * { box-sizing: border-box; min-width: 0; padding-block: 8px; }
+/* React Aria leaves an empty template beside a select; it is not a row. */
+[data-part="settings-plate"] > :not(template) ~ :not(template), [data-part="settings-plate"] > ul > li + li { border-top: 1px solid var(--hairline); }
+/* A note belongs to the row above it. */
+[data-part="settings-plate"] > * + :is(small, p):not([role="alert"]) { border-top: 0; padding-top: 0; }
+[data-part="settings-plate"] > ul { padding: 0; list-style: none; }
+
+/* Label on the left, value or control on the right. */
+[data-part="settings-plate"] > :is(label, footer, [data-part="credential"], [data-part="settings-row"], .atelier-field[data-part="select"]) {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  min-height: 50px;
+  color: var(--ink);
+  font-size: var(--text-md);
 }
-[data-settings-root] :where(.btn) { max-width: 100%; justify-self: start; }
+[data-part="settings-plate"] > :is(label, [data-part="credential"], [data-part="settings-row"], [data-part="select"]) { justify-content: space-between; }
+[data-part="settings-plate"] > label:has(> input[data-control="choice"]) { justify-content: flex-start; cursor: pointer; }
+[data-part="settings-plate"] > footer { justify-content: flex-end; }
+[data-part="settings-plate"] > [data-part="credential"] > span { display: grid; flex: 1 1 12em; min-width: 0; gap: 2px; }
+[data-part="settings-plate"] > [data-part="credential"] strong { color: var(--ink-2); font-size: var(--text-sm); font-weight: 450; }
+[data-part="setting-value"] { max-width: 60%; color: var(--ink-2); text-align: end; }
+[data-part="settings-plate"] > .atelier-field[data-part="select"] > .atelier-field-label { flex: 1 1 9em; color: inherit; font-size: inherit; font-weight: inherit; }
+[data-part="settings-plate"] > .atelier-field[data-part="select"] > .atelier-select-trigger { flex: 0 1 auto; width: 220px; }
+[data-part="settings-plate"] > label > :is(input[data-control="input"], textarea) { flex: 0 1 auto; width: 280px; max-width: 100%; min-height: 38px; font-weight: 450; }
+[data-part="settings-plate"] > label > input[type="number"] { width: 96px; }
+
+/* A page of its own inside a plate, such as an authorization step, keeps its labels above its fields. */
+[data-part="settings-plate"] form label:not(:has(> input[data-control="choice"])), [data-part="authorize"] label { display: grid; gap: 6px; min-width: 0; }
+
+[data-settings-root] :where(.btn) { max-width: 100%; }
+[data-settings-root] :where(.btn:not(.primary, .danger, .icon-btn, :disabled)) { box-shadow: var(--btn-shadow, none); }
 [data-settings-root] :where(.btn) > svg { flex: none; }
-[data-settings-root] :where(summary) { cursor: pointer; color: var(--ink-2); font-size: var(--text-sm); }
+[data-settings-root] :is([data-part="settings-plate"], [data-part="section-actions"], [data-part="connection-remove"]) .btn { min-height: 36px; }
+@media (pointer: coarse) {
+  [data-settings-root] :is([data-part="settings-plate"], [data-part="section-actions"], [data-part="connection-remove"]) .btn,
+  [data-part="settings-plate"] > label > :is(input[data-control="input"], textarea) { min-height: var(--touch-target, 44px); }
+}
+@media (max-width: 480px) {
+  [data-part="settings-plate"], [data-part="connection-remove"] { padding-inline: 12px; }
+  [data-settings-root] [data-part$="-remove"] { flex-flow: column-reverse nowrap; align-items: flex-end; }
+  [data-settings-root] [data-part$="-remove"] > small { flex: none; width: 100%; }
+  [data-part="settings-plate"] > label > :is(input[data-control="input"]:not([type="number"]), textarea),
+  [data-part="settings-plate"] > .atelier-field[data-part="select"] > .atelier-select-trigger { width: 100%; }
+}

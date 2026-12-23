@@ -3,11 +3,14 @@ import { msg, t as uiText, useLocale as useUiLocale } from './messages'
 import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { ChevronRight } from 'lucide-react'
-import { Button, Checkbox, Input, Pressable } from '../../view-ui/Controls'
+import { Button, Input, Pressable } from '../../view-ui/Controls'
 import { ConnectionDetail, ConnectionList, RemoveConnection, useConnectionNav } from '../../view-ui/Connections'
 import { CredentialButton, credentialLabel } from '../../view-ui/CredentialButton'
 import { LoadingSkeleton } from '../../view-ui/LoadingSkeleton'
+import { SelectField } from '../../view-ui/SelectField'
+import { SettingRow } from '../../view-ui/Layout'
 import { SettingsSection } from '../../view-ui/Settings'
+import { Switch } from '../../view-ui/Switch'
 import './view.css'
 
 const call = (method, input) => globalThis.atelierView.call('atelier-linear-tools.' + method, input)
@@ -161,7 +164,7 @@ function Connection({ active, data, projects, busy, run, report, back, notice })
         {rule || adding ? (
           <Fields key={editing} active={active} id={data.id} rule={rule} projects={projects} busy={busy} run={run} close={close} />
         ) : rules.length ? (
-          <ul role="list" data-part="rules">
+          <ul role="list">
             {rules.map(r => (
               <li key={r.id}>
                 <Pressable data-part="connection-row" data-id={r.id} onClick={() => edit(r.id)}>
@@ -175,7 +178,7 @@ function Connection({ active, data, projects, busy, run, report, back, notice })
               </li>
             ))}
           </ul>
-        ) : <small>{uiText('尚未新增工單規則。')}</small>}
+        ) : null}
       </SettingsSection>
     </ConnectionDetail>
   )
@@ -207,13 +210,10 @@ function Options({ active, id, teamKey, value, fallback, onPick }) {
   }, [active, id, teamKey, retry])
   return (
     <>
-      <label>{teamKey ? uiText('Linear 專案') : uiText('Linear 團隊')}
-        <select value={value} onChange={e => onPick(e.target.value)}>
-          <option value="" disabled={!teamKey}>{teamKey ? uiText('不限專案') : uiText('選擇團隊')}</option>
-          {value && !rows.some(r => r.id === value) && <option value={value}>{fallback || value}</option>}
-          {rows.map(row => <option key={row.id} value={row.id}>{teamKey ? row.name : [row.id, row.name].join(' · ')}</option>)}
-        </select>
-      </label>
+      <SelectField label={teamKey ? uiText('Linear 專案') : uiText('Linear 團隊')} placeholder={uiText('選擇團隊')} value={value} onChange={onPick}
+        options={[...(teamKey ? [{ value: '', label: uiText('不限專案') }] : []),
+          ...(value && !rows.some(r => r.id === value) ? [{ value, label: fallback || value }] : []),
+          ...rows.map(row => ({ value: row.id, label: teamKey ? row.name : [row.id, row.name].join(' · ') }))]} />
       {failed && <footer><small role="alert">{uiText('無法取得 Linear 來源。')}</small><Button onClick={() => again(x => x + 1)}>{uiText('重試')}</Button></footer>}
     </>
   )
@@ -234,13 +234,9 @@ function Fields({ active, id, rule, projects, busy, run, close }) {
   }
   return (
     <>
-      <label>{uiText('Atelier 專案')}
-        <select value={projectId} onChange={e => setProject(e.target.value)}>
-          <option value="" disabled>{uiText('選擇專案')}</option>
-          {projectId && !projects.some(p => p.id === projectId) && <option value={projectId} disabled>{uiText('已刪除')}</option>}
-          {projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
-        </select>
-      </label>
+      <SelectField label={uiText('Atelier 專案')} placeholder={uiText('選擇專案')} value={projectId} onChange={setProject}
+        options={[...(projectId && !projects.some(p => p.id === projectId) ? [{ value: projectId, label: uiText('已刪除'), disabled: true }] : []),
+          ...projects.map(p => ({ value: p.id, label: p.name }))]} />
       {manual ? <>
         <label>{uiText('Linear 團隊代號')}
           <Input value={teamKey} placeholder="ENG" onChange={e => chooseTeam(e.target.value.toUpperCase().trim())} />
@@ -253,11 +249,13 @@ function Fields({ active, id, rule, projects, busy, run, close }) {
         {teamKey && <Options key={teamKey} active={active} id={id} teamKey={teamKey} value={linearProjectId}
           fallback={rule?.linearProjectId === linearProjectId ? rule?.linearProjectName : ''} onPick={setLinearProject} />}
       </>}
-      <Button onClick={() => setManual(!manual)}>{manual ? uiText('從清單選擇') : uiText('手動輸入')}</Button>
+      <footer><Button onClick={() => setManual(!manual)}>{manual ? uiText('從清單選擇') : uiText('手動輸入')}</Button></footer>
       <label>{uiText('負責人 ID')}
         <Input value={assignee} placeholder={uiText('留空指派給自己')} onChange={e => setAssignee(e.target.value)} />
       </label>
-      <label><Checkbox checked={enabled} onChange={e => enable(e.target.checked)} />{uiText('啟用規則')}</label>
+      <SettingRow label={uiText('啟用規則')}>
+        <Switch checked={enabled} aria-label={uiText('啟用規則')} onClick={() => enable(!enabled)} />
+      </SettingRow>
       <footer>
         <Button disabled={busy} onClick={close}>{uiText('取消')}</Button>
         <Button variant="primary" disabled={busy || !projectId || !teamKey}
@@ -265,13 +263,13 @@ function Fields({ active, id, rule, projects, busy, run, close }) {
           {uiText('儲存')}
         </Button>
       </footer>
-      {rule && <footer>
+      {rule && <div data-part="rule-remove">
         <Button variant="danger" disabled={busy} onBlur={() => ask(false)}
           onClick={() => confirm ? run('configure', { id, ruleId: rule.id, remove: true }, close) : ask(true)}>
           {confirm ? uiText('確認移除') : uiText('移除規則')}
         </Button>
         <small role={confirm ? 'status' : undefined}>{uiText('規則移除後無法復原。已有的工單與任務連結會保留。')}</small>
-      </footer>}
+      </div>}
     </>
   )
 }
@@ -380,12 +378,8 @@ function TaskSection({ active, taskId }) {
   return (
     <div data-part="linear-task">
       {data.sources?.length > 1 && (
-        <label>{uiText('Linear 來源')}
-          <select value={sourceId || ''} disabled={busy || data.busy || !!data.retry} onChange={e => { choose(e.target.value); setLinking(false) }}>
-            <option value="" disabled>{uiText('選擇來源')}</option>
-            {data.sources.map(s => <option key={s.id} value={s.id}>{s.label}</option>)}
-          </select>
-        </label>
+        <SelectField label={uiText('Linear 來源')} placeholder={uiText('選擇來源')} value={sourceId || ''} isDisabled={busy || data.busy || !!data.retry}
+          onChange={value => { choose(value); setLinking(false) }} options={data.sources.map(s => ({ value: s.id, label: s.label }))} />
       )}
       {(error || data.error) && <p role="alert">{uiText(error || data.error)}</p>}
       <div data-part="row">

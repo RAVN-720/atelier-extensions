@@ -1,13 +1,3 @@
-[data-part='google-permissions'] {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  align-items: baseline;
-  gap: 4px 12px;
-}
-[data-part='google-permissions'] > span {
-  color: var(--ink-2);
-}
 [data-part='authorize'] {
   display: grid;
   gap: 10px;

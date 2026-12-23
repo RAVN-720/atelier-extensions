@@ -1,5 +1,5 @@
 .service-requests { display: grid; gap: 12px; min-width: 0; overflow-wrap: anywhere }
-.service-requests article { display: grid; gap: 8px; min-width: 0; padding: 12px; border: 1px solid var(--border); border-radius: 12px }
+.service-requests article { display: grid; gap: 8px; min-width: 0; padding: 12px; border-radius: var(--settings-plate-radius, var(--r-card)); background: var(--settings-plate-bg, var(--glass-panel, var(--surface))); box-shadow: var(--settings-plate-shadow, var(--shadow-card)) }
 .service-requests :is(h2, p, pre) { margin: 0 }
 .service-requests h2 { font-size: var(--text-md) }
 .service-requests pre { font-size: var(--text-sm); white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0 }

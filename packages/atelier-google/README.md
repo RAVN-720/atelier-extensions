@@ -21,14 +21,14 @@ An administrator sets up Google once in 設定 → 憑證 → 連線應用程式
 - 移除連線 deletes the connection. Atelier revokes the grant at Google once no other extension uses the account.
 - Every six hours, and a minute after start, each connection checks its token so a lapsed grant shows up before an invite needs it.
 
-### 進階: your own OAuth client
+### Your own OAuth client
 
 Connections made before 1.2.0 used a Google OAuth client from the vault and a pasted address. They keep working unchanged. Pressing 重新連接 on one moves it onto an Atelier connection of the same account: the connection keeps its project, its old grant is revoked at Google and its client vault item is released.
 
-The same flow is still available under 進階 on the settings page:
+The same flow is still available on the settings page, beside 自己的 OAuth 用戶端:
 
 1. In Google Cloud Console, create a project, enable **Google Calendar API**, set up the consent screen and create an OAuth client of type **Desktop app**. Put its JSON in the vault as one item.
-2. Under 進階, press 用 OAuth 用戶端新增連線 and pick that item. After 允許, the browser fails to load `http://127.0.0.1:8765/?…`: paste that address in Atelier and press 完成連線 within 15 minutes.
+2. Press 用 OAuth 用戶端新增連線 and pick that item. After 允許, the browser fails to load `http://127.0.0.1:8765/?…`: paste that address in Atelier and press 完成連線 within 15 minutes.
 3. Such a connection keeps its refresh token in the package's encrypted secret store; 移除連線 revokes it at Google and keeps the vault item.
 
 ## Calendar invites for the outbox

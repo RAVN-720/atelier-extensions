@@ -46,7 +46,7 @@ async function mount(t) {
   const $ = (sel) => w.document.querySelector(sel)
   const button = (text, root = w.document) => [...root.querySelectorAll('button')].find((b) => b.textContent === text)
   const field = (label, root = w.document) =>
-    [...root.querySelectorAll('label')].find((l) => l.textContent.startsWith(label))?.querySelector('input,select')
+    [...root.querySelectorAll('label, .atelier-field-label')].filter((l) => l.textContent.startsWith(label)).map((l) => (l.closest('[data-part=select]') ?? l).querySelector('input,select')).find(Boolean)
   const change = (node, value) => {
     Object.getOwnPropertyDescriptor(Object.getPrototypeOf(node), 'value').set.call(node, value)
     node.dispatchEvent(new w.Event(node.nodeName === 'SELECT' ? 'change' : 'input', { bubbles: true }))
@@ -74,6 +74,8 @@ async function mount(t) {
       return method === 'list' ? server.read() : method === 'channels' ? server.channels(args) : { ok: true }
     },
   }
+  w.CSS = { supports: () => false, escape: value => value }
+  w.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} }
   w.eval(view)
   await waitFor(() => $('[data-part=connection-row]'))
   const openRow = async (name = 'example.slack.com') => {
@@ -118,12 +120,11 @@ test('the list shows each workspace with its state and project; its page holds t
 test('a held channel waits for 重新啟用; a new channel and a moved project are saved as routes', async (t) => {
   const { $, button, field, change, calls, openRow } = await mount(t)
   await openRow()
-  const channels = [...$('[data-part=connection-detail]').querySelectorAll('[data-part=channel]')]
-  assert.deepEqual(
-    channels.map((d) => d.querySelector('summary').textContent),
-    ['# C12345678Store接收中', '# C99999999Studio待重新啟用'],
-  )
-  button('重新啟用', channels[1]).click()
+  const section = $('[data-kind=channel]')
+  const channels = [...section.querySelectorAll('[data-part=connection-row]')]
+  assert.deepEqual(channels.map((row) => row.textContent), ['# C12345678Store接收中', '# C99999999Studio待重新啟用'])
+  channels[1].click()
+  ;(await waitFor(() => button('重新啟用', section))).click()
   await waitFor(() => calls.some(([m]) => m === 'route'))
   assert.deepEqual(calls.find(([m]) => m === 'route')[1], {
     slot: 'one',
@@ -134,8 +135,9 @@ test('a held channel waits for 重新啟用; a new channel and a moved project a
   })
   await new Promise((r) => setTimeout(r, 20))
 
-  button('新增頻道').click()
-  const added = await waitFor(() => field('Slack 頻道 ID')?.closest('[data-part=route]'))
+  button('所有頻道').click()
+  ;(await waitFor(() => button('新增頻道'))).click()
+  const added = await waitFor(() => field('Slack 頻道 ID') && section)
   change(field('Slack 頻道 ID', added), 'c87654321')
   change(field('專案', added), 'p')
   change(field('新任務的工作流程', added), 'flow')
@@ -207,6 +209,7 @@ test('a stopped workspace shows its error on the row; Escape goes back; a new co
   assert.equal($('[data-part=connection-detail] h1').textContent, 'south.slack.com · U2')
   assert.match($('[role=alert]').textContent, /綁定衝突/)
   assert.equal($('[data-part=credential]'), null)
+  await waitFor(() => w.document.activeElement === $('[data-part=connection-back]'))
   w.document.body.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
   await waitFor(() => $('[data-part=connection-list]'))
   const rows = [...w.document.querySelectorAll('[data-part=connection-row]')]
@@ -226,10 +229,9 @@ test('browsing a private source is scoped to this account and prevents duplicate
   ;(await waitFor(() => button('私人頻道'))).click()
   const select = await waitFor(() => field('選擇頻道'))
   assert.deepEqual(calls.find(([m]) => m === 'channels')[1], { slot: 'one', privateChannels: true, cursor: '' })
-  assert.ok(select.options[1].disabled)
   change(select, 'C0000007')
   await waitFor(() => field('Slack 頻道 ID').value === 'C0000007')
   change(field('Slack 頻道 ID'), 'C12345678')
-  await waitFor(() => button('啟用', select.closest('[data-part=route]')).disabled)
+  await waitFor(() => button('啟用', select.closest('[data-kind=channel]')).disabled)
   assert.equal(calls.filter(([m]) => m === 'route').length, 0)
 })

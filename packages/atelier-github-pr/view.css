@@ -6,13 +6,17 @@ fieldset {
   padding: 0;
   border: 0;
 }
+/* Floated so it stays inside the row instead of on its top border. */
 legend {
+  float: left;
+  width: 100%;
   margin-bottom: 8px;
   padding: 0;
   color: var(--ink-2);
   font-size: var(--text-xs);
   font-weight: 550;
 }
+legend + * { clear: both; }
 [data-part='check'] {
   display: flex;
   align-items: center;
@@ -64,13 +68,6 @@ legend {
 }
 [data-part='chosen'] svg {
   flex: none;
-}
-[data-part='rules'] {
-  display: grid;
-  gap: 8px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
 }
 [data-part='status'] {
   font-variant-numeric: tabular-nums;

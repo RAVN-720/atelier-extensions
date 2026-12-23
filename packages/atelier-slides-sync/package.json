@@ -1,6 +1,6 @@
 {
   "name": "atelier-slides-sync",
-  "version": "1.6.0",
+  "version": "1.6.1",
   "displayName": "Google Slides",
   "displayNames": {"zh-TW": "Google 簡報", "en": "Google Slides"},
   "tags": ["google", "slides", "presentations", "comments"],

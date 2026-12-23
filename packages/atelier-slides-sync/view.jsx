@@ -6,6 +6,7 @@ import { ConnectionDetail, ConnectionList, RemoveConnection, useConnectionNav } 
 import { ConnectAccountButton } from '../../view-ui/ConnectAccountButton'
 import { CredentialButton, credentialLabel } from '../../view-ui/CredentialButton'
 import { SettingsSection } from '../../view-ui/Settings'
+import { SettingRow } from '../../view-ui/Layout'
 import { LoadingSkeleton } from '../../view-ui/LoadingSkeleton'
 import { Create } from '../../google-service/Create'
 import { Review } from '../../service/Review'
@@ -79,23 +80,20 @@ function Connection({ data, projects, disabled, run, onError, back, notice }) {
       <SettingsSection title={uiText('帳號設定')} action={reconnect}>
         {!canCreate && !reauth && <p>{uiText('重新連接 Google 帳號以新增與編輯簡報。')}</p>}
         {kind !== 'account' && (
-          <details data-part="advanced">
-            <summary>{uiText("進階 · Google 授權 JSON")}</summary>
-            <div data-part="credential">
-              <span>
-                {uiText("保管庫項目")}
-                <strong>{saved ? uiText('先前輸入的授權') : credentialLabel(credential) || uiText('已刪除')}</strong>
-              </span>
-              <CredentialButton
-                title={uiText(pickTitle)}
-                disabled={disabled}
-                onPick={(item) => run('connect', { id, credential: item.id })}
-                onError={onError}
-              >
-                {saved ? uiText('改用保管庫項目') : uiText('更換')}
-              </CredentialButton>
-            </div>
-          </details>
+          <div data-part="credential">
+            <span>
+              {uiText("保管庫項目")}
+              <strong>{saved ? uiText('先前輸入的授權') : credentialLabel(credential) || uiText('已刪除')}</strong>
+            </span>
+            <CredentialButton
+              title={uiText(pickTitle)}
+              disabled={disabled}
+              onPick={(item) => run('connect', { id, credential: item.id })}
+              onError={onError}
+            >
+              {saved ? uiText('改用保管庫項目') : uiText('更換')}
+            </CredentialButton>
+          </div>
         )}
       </SettingsSection>
       <CommentRules data={data} projects={projects} disabled={disabled} run={run} uiText={uiText} />
@@ -195,12 +193,11 @@ function App() {
         </ConnectAccountButton>
       }
       advanced={
-        <details data-part="advanced">
-          <summary>{uiText("進階 · Google 授權 JSON")}</summary>
+        <SettingRow label={uiText("Google 授權 JSON")}>
           <CredentialButton title={uiText(pickTitle)} disabled={pending} onPick={(item) => connect({ credential: item.id })} onError={setError}>
             {uiText("用授權 JSON 新增連線")}
           </CredentialButton>
-        </details>
+        </SettingRow>
       }
     >
       {notice}

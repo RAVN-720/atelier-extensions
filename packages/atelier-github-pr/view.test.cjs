@@ -78,11 +78,7 @@ test('shows a skeleton until the first list, then both ways to connect; a chosen
 
 test('a vault item connects through the picker', async (t) => {
   const page = mount(t, [], { grant: { id: 'grant-2' } })
-  const advanced = await waitFor(() => page.all('[data-part=advanced]')[0])
-  assert.equal(advanced.open, false)
-  advanced.querySelector('summary').click()
-  assert.equal(advanced.open, true)
-  page.button('指定憑證').click()
+  ;(await waitFor(() => page.button('指定憑證'))).click()
   await waitFor(() => page.calls.length)
   assert.equal(page.asked[0][0], 'pick-credential')
   assert.deepEqual(page.calls[0], ['connect', { credential: 'grant-2' }])

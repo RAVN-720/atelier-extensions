@@ -6,6 +6,7 @@ import { ChevronRight, X } from 'lucide-react'
 import { Button, Checkbox, Input, Pressable } from '../../view-ui/Controls'
 import { ConnectionDetail, ConnectionList, RemoveConnection, syncTime, useConnectionNav } from '../../view-ui/Connections'
 import { CredentialButton, credentialLabel } from '../../view-ui/CredentialButton'
+import { SettingRow } from '../../view-ui/Layout'
 import { LoadingSkeleton } from '../../view-ui/LoadingSkeleton'
 import { SelectField } from '../../view-ui/SelectField'
 import { Switch } from '../../view-ui/Switch'
@@ -184,7 +185,6 @@ function Account({ data, projects, disabled, run, connect, onError, onOpen, back
             </footer>
           </>
         ) : !data.pending && !readable && <small>{uiText('目前沒有可讀取的儲存庫。')}</small>}
-        {!data.pending && readable && !rules.length && <small>{uiText('尚未新增同步規則。')}</small>}
         {rules.length > 0 && <Rules rules={rules} projects={projects} onOpen={onOpen} />}
       </SettingsSection>
     </ConnectionDetail>
@@ -574,10 +574,9 @@ function App() {
         </SignInButton>
       }
       advanced={
-        <details data-part="advanced">
-          <summary>{uiText('進階 · GitHub 權杖')}</summary>
+        <SettingRow label={uiText('GitHub 權杖')}>
           <VaultButton disabled={pending} connect={connect} onError={setError} />
-        </details>
+        </SettingRow>
       }
     >
       {notice}
