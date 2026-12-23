@@ -27,8 +27,9 @@ An account has any number of rules. A rule is for one owner (an organization or 
 every repository the connection can read there, also ones added later) or for one repository. It has a destination
 project, a workflow for new tasks and five switches: comments and reviews on my pull requests, new
 ones on pull requests I review or took part in, comments that mention me, reviews requested from me, and whether bots
-count. Turning a rule or a switch on starts from that moment; older
-comments open nothing.
+count. Comments and reviews count from the moment their switch turns on. When review requests are enabled,
+the first sync also picks up outstanding personal requests on open pull requests, regardless of age. Existing rules
+get the same pass on upgrade. The original request id prevents duplicate tasks across retries and reactivation.
 
 - Adding rules for several owners and repositories at once gives each its own rule with the same settings, to be changed
   apart afterwards.
