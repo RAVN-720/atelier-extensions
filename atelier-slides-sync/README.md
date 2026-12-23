@@ -1,12 +1,25 @@
-# Google Slides comment sync
+# Google Slides
 
-Comments and replies on Google Slides become work in Atelier. Requires Atelier API 1.34.
+Connect your account in 設定 → Google 簡報. Enter a title and choose 新增簡報 to create a deck. Open the link to edit it in Google Slides. Comment sync is optional. Requires Atelier API 1.36.
+
+## Task requests
+
+Use `atelier-slides-sync.agent.operations` for connected accounts and [Google Slides v1 methods](https://developers.google.com/workspace/slides/api/reference/rest). Specify `account` if multiple accounts are listed. Request a new deck or use its ID to read, edit, inspect a single page or retrieve a thumbnail.
+
+```sh
+node "$ATELIER_TASK_HELPER" extension atelier-slides-sync.agent.request '{"key":"deck","operation":"presentations.create","body":{"title":"Product plan"}}'
+node "$ATELIER_TASK_HELPER" extension atelier-slides-sync.agent.request '{"key":"first-page","operation":"presentations.batchUpdate","path":{"presentationId":"DECK_ID"},"body":{"requests":[{"createSlide":{"slideLayoutReference":{"predefinedLayout":"TITLE"}}}]}}'
+```
+
+The person reviews the exact request in 設定 → Google 簡報 before Google receives it, including reads. Check `atelier-slides-sync.agent.result` with the returned `id`. Use the new `presentationId` in place of `DECK_ID` for the second request. Keep the same key on retry and check Google before repeating an uncertain write. Limit large reads with `query.fields`.
+
+## Accounts and comment sync
 
 **Connections.** Each connection is one Google account with its own vault item, destination project, scope and read positions. The same account connects once. The project can change at any time: comments not delivered yet and later ones go to the new project, delivered ones stay where they are, and decks that only the new project watches start at the change.
 
-**Setup.** Open 設定 → Google 簡報留言 and press 連接 Google 帳號. Choose where Atelier keeps the account (全域 or one project), press 連接 Google, sign in on Google's page and press 允許. Back in Atelier, open the account, choose the project and press 啟用同步. An administrator sets up Google once in 設定 → 憑證 → 連線應用程式.
+**Setup.** Open 設定 → Google 簡報 and press 連接 Google 帳號. Choose where Atelier keeps the account (全域 or one project), press 連接 Google, sign in on Google's page and press 允許. To sync comments, open the account, choose the project and press 啟用同步. An administrator enables the Google Drive and Slides APIs and sets up Google once in 設定 → 憑證 → 連線應用程式.
 
-**Connection through Atelier.** The package declares `https://www.googleapis.com/auth/drive.readonly` in `contributes.oauth`: listing presentations and reading their comments needs it, and this extension writes nothing to Drive. Atelier keeps the Google grant and hands the package short-lived access tokens; a refused token is replaced once with a fresh one. Connecting the same account again refreshes its connection. A lapsed grant or a missing permission shows 需要重新連接; 重新連接 opens Google's page for the same account. 移除連線 hands the account back to Atelier, which revokes it at Google once no other extension uses it.
+**Connection through Atelier.** Approve `https://www.googleapis.com/auth/presentations` to create and edit presentations. Existing `https://www.googleapis.com/auth/drive.readonly` grants continue to support comment sync until you reconnect to enable editing. Atelier keeps the Google grant and hands the package short-lived access tokens; a refused token is replaced once with a fresh one. Connecting the same account again refreshes its connection. A lapsed grant or a missing permission shows 需要重新連接; 重新連接 opens Google's page for the same account. 移除連線 hands the account back to Atelier, which revokes it at Google once no other extension uses it.
 
 **進階: authorized-user JSON.** Connections that read a vault item keep working. The item holds the authorized-user JSON Google's own tools write, `{"client_id","client_secret","refresh_token"}`; other keys are ignored, and the grant needs `https://www.googleapis.com/auth/drive.readonly`. The package keeps only a handle to the item and reads the value from the vault each round, so a replaced value applies at once; a value of another Google account is refused. The 進階 section on the settings page adds such a connection or replaces a connection's item. Pressing 重新連接 on one moves it onto an Atelier connection of the same account: it keeps its project, scope and read positions, and its vault item is released.
 

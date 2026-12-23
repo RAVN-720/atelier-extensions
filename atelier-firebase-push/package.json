@@ -1,11 +1,11 @@
 {
   "name": "atelier-firebase-push",
-  "displayName": "Firebase Push Notifications",
+  "displayName": "Firebase",
   "displayNames": {
-    "zh-TW": "Firebase 推播通知",
-    "en": "Firebase Push Notifications"
+    "zh-TW": "Firebase",
+    "en": "Firebase"
   },
-  "version": "1.0.5",
+  "version": "1.0.6",
   "description": "Firebase Cloud Messaging transport for Atelier mobile notifications",
   "main": "./dist/index.cjs",
   "engines": {

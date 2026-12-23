@@ -405,6 +405,17 @@ exports.activateConnections = (context) => {
     return name === undefined ? null : { ...picked, name }
   }
 
+  const { allowed } = require('./requests.cjs')
+  context.onDispose(require('./operations.cjs').register(context,
+    origin => all().filter(c => allowed(ws, origin, c.credential, followed(c).map(rule => rule.projectId)))
+      .map(c => ({ ...c, account: c.id, owner: c.account, label: c.login })),
+    async c => {
+      const value = c.kind === 'oauth' ? (await ws.oauth.accessToken(c.credential)).token : await vaultToken(c.credential)
+      const person = await createGitHub({ signal: closing.signal, token: () => value }).user()
+      if (person.account !== c.owner) invalid(reasons.other_account)
+      return 'Bearer ' + value
+    }))
+
   const commands = {
     list() {
       if (held.get('held')?.length) settle({})

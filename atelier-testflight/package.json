@@ -1,11 +1,11 @@
 {
   "name": "atelier-testflight",
-  "displayName": "TestFlight Build Checks",
+  "displayName": "TestFlight",
   "displayNames": {
-    "zh-TW": "TestFlight 建置驗證",
-    "en": "TestFlight Build Checks"
+    "zh-TW": "TestFlight",
+    "en": "TestFlight"
   },
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Read-only TestFlight build verification for Atelier",
   "main": "./index.cjs",
   "engines": {

@@ -1,12 +1,12 @@
 {
   "name": "atelier-slack-triage",
-  "displayName": "Slack Message Sync",
+  "displayName": "Slack",
   "displayNames": {
-    "zh-TW": "Slack 訊息同步",
-    "en": "Slack Message Sync"
+    "zh-TW": "Slack",
+    "en": "Slack"
   },
-  "version": "1.9.2",
-  "description": "Slack 上標註你、私訊你或發在指定頻道的訊息，開任務或接到正在處理的任務。",
+  "version": "1.10.0",
+  "description": "連接 Slack，搜尋訊息、管理頻道、同步私訊和標註，並確認任務提出的操作。",
   "main": "./index.cjs",
   "engines": {
     "atelier": "^1.32.0",
@@ -22,6 +22,11 @@
   "contributes": {
     "background": true,
     "commands": [
+      "atelier-slack-triage.agent.operations",
+      "atelier-slack-triage.agent.request",
+      "atelier-slack-triage.agent.result",
+      "atelier-slack-triage.requests",
+      "atelier-slack-triage.review",
       "atelier-slack-triage.list",
       "atelier-slack-triage.route",
       "atelier-slack-triage.sync",
@@ -34,8 +39,10 @@
         "style": "./dist/view.css",
         "id": "atelier-slack-triage.settings",
         "slot": "settings.page",
-        "title": "Slack 同步",
+        "title": "Slack",
         "procedures": [
+          "atelier-slack-triage.requests",
+          "atelier-slack-triage.review",
           "atelier-slack-triage.list",
           "atelier-slack-triage.route",
           "atelier-slack-triage.sync",

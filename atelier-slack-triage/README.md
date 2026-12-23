@@ -1,8 +1,8 @@
-# Slack 同步
+# Slack
 
 Slack messages become work in Atelier: a message that mentions you, a private message, or any message people post in a channel you route opens a task in its project, or follows up the task that already has its thread. Replies are proposed through 訊息匣 (atelier-outbox) and sent only after approval. Requires Atelier API 1.30 and an administrator. The package id stays `atelier-slack-triage`, so earlier installs update in place.
 
-Setup: 設定 → Slack 同步 → 新增連線, pick the vault item with the person's Slack **user** token, then enable 標註我, 私訊 and any channels.
+Setup: 設定 → Slack → 新增連線, pick the vault item with the person's Slack **user** token, then enable 標註我, 私訊 and any channels.
 
 - **Connections.** Each connection is one Slack workspace and user, with its own vault items and projects. A workspace connects once. The package keeps a handle to each item, never its value, and reads the value every round, so a rotated token applies within a minute. A value of another Slack account stops only that connection until another item is picked; a deleted item pauses reading and says so.
 - **Tokens.** The user token needs search:read and history scopes for the conversation types it reads. 即時接收權杖 is an optional app-level token with connections:write for Socket Mode; without it, reading is polled every minute. 私訊專用權杖 is optional and must belong to the same workspace and user; without it, private messages use the user token, which then needs im:history (and im:read, mpim:read, mpim:history for full coverage).
@@ -13,7 +13,7 @@ Setup: 設定 → Slack 同步 → 新增連線, pick the vault item with the pe
 - **One conversation, one task.** A private conversation (one-to-one or group DM, including the replies in its threads) is one unit of work; in a channel, a thread is. New messages of one unit wait until two minutes pass without another (at most ten minutes after the first) and then go as one event, keyed and linked by the latest of them: "Slack DM … has 12 new messages from … from … to …". The agent reads them in Slack and drafts at most one reply, to the latest message.
 - **Which task.** The conversation's newest open task gets the batch as a follow-up; for a channel thread, the host finds the task that has the thread, then a task bound to it with a watch. Otherwise a task opens. The task gets only source identifiers, times, counts and links; the agent reads the messages in Slack with the project's own credential.
 - **Your own answer.** A message you write in a conversation answers what waits there before it, so those messages go nowhere, and it outdates drafts already waiting for that conversation in 訊息匣.
-- **Changing a project.** New messages, including ones not read yet, go to the new project. Open work keeps its task and project; later replies in its thread reach that task until it is done, then continue in the new project. The earlier project keeps its intake access until that work is done and nothing happened there for 7 days, so drafts waiting in 訊息匣 stay valid. Atelier lets only this package's own page end an access grant, so it ends the next time 設定 → Slack 同步 is open.
+- **Changing a project.** New messages, including ones not read yet, go to the new project. Open work keeps its task and project; later replies in its thread reach that task until it is done, then continue in the new project. The earlier project keeps its intake access until that work is done and nothing happened there for 7 days, so drafts waiting in 訊息匣 stay valid. Atelier lets only this package's own page end an access grant, so it ends the next time 設定 → Slack is open.
 - **移除連線** ends synchronization, revokes the projects' access and deletes the connection's records and settings. It cannot be undone. Tasks and vault items stay.
 
 Gaps: Slack search indexing, permissions and request limits can delay or miss a mention; the page shows these. This version stores no message text; reports kept by earlier versions stay until the connection is removed.
@@ -26,10 +26,15 @@ Gaps: Slack search indexing, permissions and request limits can delay or miss a 
 ## Upgrading from 1.6 and earlier
 
 - Connections, vault items, tokens saved by 1.5 and earlier, channel and mention projects, private-message settings and the records of what was already delivered carry over. Nothing is delivered twice.
-- Linear 建單已移到 Linear tools（`atelier-linear-tools`）. The Linear key, team key, assignee and the 回報 queue (review, split, create, link, skip, automatic mode and phrase rules) are gone from this package and are not migrated. Set up Linear again under 設定 → Linear 建單; open queue items are not carried over.
+- Linear 建單已移到 Linear tools（`atelier-linear-tools`）. The Linear key, team key, assignee and the 回報 queue (review, split, create, link, skip, automatic mode and phrase rules) are gone from this package and are not migrated. Set up Linear again under 設定 → Linear; open queue items are not carried over.
 - A channel that waited for review (人工確認), and mentions or private messages still on the intake of version 1.3 and earlier, show 待重新啟用 and receive nothing until you press 重新啟用, because from now on every message opens or follows up a task.
 - Tasks that earlier versions opened from a channel keep getting the replies of their thread.
 - An enabled 私訊 route looks back once after the upgrade, so private messages from the 7 days before it that you have not answered are delivered too.
 - The 回報 page and the Slack section on tasks are gone: the tasks themselves and 訊息匣 show the conversations.
 
 Build with `npm run build` and run `npm test` from the package directory.
+
+
+## Task operations
+
+Connect the account in Settings → Slack. From the task, call `atelier-slack-triage.agent.operations` to list operations and available accounts. Submit `atelier-slack-triage.agent.request` with the account identifier, operation, a unique key for that action and the listed parameters. Review the exact request in the same settings page. Approval runs it once with the connected account and returns the result to this task only. The provider's existing grants still apply. Use `atelier-slack-triage.agent.result` with the returned id for up to 24 hours. If the outcome is uncertain, check the remote state before starting another request.

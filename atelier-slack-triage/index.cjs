@@ -121,6 +121,11 @@ exports.activate = (context) => {
     }
     finish()
   })
+  context.onDispose(require('./operations.cjs').register(context,
+    async origin => {
+      await ready
+      return slots.map(slot => slot.proposal(origin)).filter(Boolean)
+    }, c => c.authorize()))
   const configure = {
     /** A new connection starts with the person's own Slack token. */
     async connect(selected, input) {
@@ -149,7 +154,7 @@ exports.activate = (context) => {
   for (const name of ['list', 'connect', 'disconnect', 'route', 'sync']) {
     context.commands.register(context.id + '.' + name, async (input = {}) => {
       try {
-        valid(ws.fromOwnView(), '請從 設定 → Slack 同步 操作。')
+        valid(ws.fromOwnView(), '請從 設定 → Slack 操作。')
         await ready
         valid(!closed)
         const { slot } = input
@@ -829,6 +834,16 @@ function createSlot({ ws, db: store, id, release, revoke, others }) {
     unknown: () => unknown,
     conflict: () => conflict || unknown,
     blocked,
+    proposal(origin) {
+      if (!pin || blocked() || !items.user || !require('./requests.cjs').allowed(ws, origin, items.user, routes().map(r => r.projectId))) return null
+      return {
+        account: id, credential: items.user, label: pin.host + ' · ' + pin.userId,
+        authorize: async () => {
+          await verify('user')()
+          return 'Bearer ' + tokens.user
+        },
+      }
+    },
     uses: (grant) => Object.values(items).includes(grant),
     block: () => {
       conflict = true

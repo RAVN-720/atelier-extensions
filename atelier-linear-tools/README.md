@@ -1,8 +1,8 @@
-# Atelier Linear tools (Linear 建單)
+# Linear
 
 Creates or links a Linear issue for any Atelier task in a connected project, whatever opened the task (Slack, Asana, a person). It also ships local commands for importing assigned issues, creating a work-linked issue and mirroring task progress back to Linear. Requires Atelier API 1.29 and an administrator for the settings page. [Command and data guide](GUIDE.md)
 
-## 設定 → Linear 建單
+## 設定 → Linear
 
 - **新增連線** picks the vault item with a Linear personal API key. The connection pins that Linear account; another account's key is refused. The package keeps a handle to the item and reads the value for each call, so a rotated key applies at once.
 - Each connection serves one Atelier project (a project has at most one connection) and names the Linear team key for new issues and, optionally, the assignee's Linear user ID (empty means the key's owner).
@@ -96,3 +96,8 @@ Import can resume from existing `external_links` and its attempt files. Create
 reuses the same request file and `requestKey` after an interrupted publication.
 Writeback uses the original `linear-writeback-state.json` unless `--state` was
 supplied, and reads back an uncertain comment using the stored UUID and body.
+
+
+## Task operations
+
+Connect the account in Settings → Linear. From the task, call `atelier-linear-tools.agent.operations` to list operations and available accounts. Submit `atelier-linear-tools.agent.request` with the account identifier, operation, a unique key for that action and the listed parameters. Review the exact request in the same settings page. Approval runs it once with the connected account and returns the result to this task only. The provider's existing grants still apply. Use `atelier-linear-tools.agent.result` with the returned id for up to 24 hours. If the outcome is uncertain, check the remote state before starting another request.

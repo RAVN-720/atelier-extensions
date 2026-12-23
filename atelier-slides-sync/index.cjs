@@ -1,4 +1,7 @@
 'use strict'
+const { googleService } = require('./google-service.cjs')
+const { scope: slidesScope } = require('./operations.cjs')
+const driveScope = 'https://www.googleapis.com/auth/drive.readonly'
 const { randomUUID } = require('node:crypto')
 const { authorizedUser, openDrive, openDriveWith } = require('./drive.cjs')
 const { prepare, createStore, round } = require('./sync.cjs')
@@ -57,7 +60,7 @@ exports.activate = (context) => {
    */
   const open = async (credential, account) =>
     account
-      ? openDriveWith(async (fresh) => (await ws.oauth.accessToken(credential, fresh ? { fresh: true } : undefined)).token, controller.signal)
+      ? openDriveWith(async (fresh) => (await ws.oauth.accessToken(credential, { requiredScopes: [driveScope], fresh })).token, controller.signal)
       : openDrive(
           credential ? authorizedUser(await ws.credentials.read(credential)) : await ws.secrets.read(savedSecret),
           controller.signal,
@@ -125,7 +128,10 @@ exports.activate = (context) => {
   const timer = setInterval(runAll, interval)
   timer.unref()
   runAll()
+  const service = googleService(context, () =>
+    all().filter(c => c.kind === ACCOUNT).map(c => ({ credential: c.credential, account: c.email })))
   context.onDispose(() => {
+    service.dispose()
     clearInterval(timer)
     closed = true
     controller.abort()
@@ -133,18 +139,29 @@ exports.activate = (context) => {
   })
 
   const commands = {
+    async create({ id, title }) {
+      const connection = read(id)
+      if (connection?.kind !== ACCOUNT) invalid(reasons.oauth_not_connected)
+      if (typeof title !== 'string' || !title.trim() || title.length > 512) invalid('請填寫簡報名稱。')
+      const deck = await service.create(connection.email, {
+        operation: 'presentations.create', body: { title: title.trim() }, query: { fields: 'presentationId' },
+      })
+      if (!/^[a-zA-Z0-9_-]+$/.test(deck?.presentationId || '')) invalid('無法確認新增結果，請先到 Google 查看。')
+      return { url: 'https://docs.google.com/presentation/d/' + deck.presentationId + '/edit' }
+    },
     list: () => ({
       projects: ws.intake.projects().map(({ id, name }) => ({ id, name })),
       connections: all().map(({ id, kind, email, projectId, enabled, owned, personal, credential }) => {
         const account = kind === ACCOUNT
         const broker = account ? brokerOf(credential) : null
-        const reauth = account && (!broker || broker.status === 'reauth' || broker.missingScopes?.length > 0 || !!statuses.get(id)?.reconnect)
+        const reauth = account && (!broker || broker.status === 'reauth' || broker.missingScopes?.includes(driveScope) || !!statuses.get(id)?.reconnect)
         return {
           id, email, projectId, enabled, owned, personal,
           kind: account ? ACCOUNT : 'item',
           saved: !credential,
           credential: credential ? ws.credentials.describe(credential) : null,
           reauth,
+          canCreate: !reauth && !!broker?.scopes.includes(slidesScope),
           status: statuses.get(id) ?? null,
           busy: running.has(id),
         }
@@ -228,7 +245,7 @@ exports.activate = (context) => {
   }
   for (const [name, handler] of Object.entries(commands))
     context.commands.register(context.id + '.' + name, async (input) => {
-      if (closed || !ws.fromOwnView()) invalid('請從 Google 簡報留言設定操作。')
+      if (closed || !ws.fromOwnView()) invalid('請從 Google 簡報設定操作。')
       return (await handler(input || {})) ?? { ok: true }
     })
 }

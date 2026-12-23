@@ -1,10 +1,10 @@
-# Google
+# Google Account
 
 Connects Google accounts so Atelier can act in Google for the person after they approve each action. First use: a Google Calendar invitation sent from the person's own calendar, approved in 訊息匣. Requires Atelier API 1.34.
 
 ## Setup
 
-1. Open 設定 → Google and press 連接 Google 帳號.
+1. Open 設定 → Google 帳號 and press 連接 Google 帳號.
 2. Choose where Atelier keeps the account (全域 or one project), then press 連接 Google. Google's sign-in page opens in your browser.
 3. Sign in, press 允許, and return to Atelier. The account appears in the list.
 4. Open the account and choose the project its invitations belong to. Press 連接 Google 帳號 again for another account (for example a work and a personal one).

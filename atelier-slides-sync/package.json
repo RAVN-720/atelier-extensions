@@ -1,21 +1,22 @@
 {
   "name": "atelier-slides-sync",
-  "displayName": "Google Slides Comments",
+  "displayName": "Google Slides",
   "displayNames": {
-    "zh-TW": "Google 簡報留言",
-    "en": "Google Slides Comments"
+    "zh-TW": "Google 簡報",
+    "en": "Google Slides"
   },
-  "version": "1.4.1",
-  "description": "追蹤 Google 簡報的留言與回覆，接續原任務。",
+  "version": "1.5.0",
+  "description": "新增與編輯簡報，將留言和回覆同步到專案。",
   "main": "./index.cjs",
   "engines": {
-    "atelier": "^1.34.0",
+    "atelier": "^1.36.0",
     "node": ">=22.13.0"
   },
   "category": "integration",
   "tags": [
     "google",
     "slides",
+    "presentations",
     "comments"
   ],
   "icon": "icon.svg",
@@ -26,7 +27,13 @@
       "atelier-slides-sync.connect",
       "atelier-slides-sync.configure",
       "atelier-slides-sync.disconnect",
-      "atelier-slides-sync.sync"
+      "atelier-slides-sync.sync",
+      "atelier-slides-sync.requests",
+      "atelier-slides-sync.review",
+      "atelier-slides-sync.create",
+      "atelier-slides-sync.agent.operations",
+      "atelier-slides-sync.agent.request",
+      "atelier-slides-sync.agent.result"
     ],
     "views": [
       {
@@ -34,13 +41,16 @@
         "style": "./dist/view.css",
         "id": "atelier-slides-sync.settings",
         "slot": "settings.page",
-        "title": "Google 簡報留言",
+        "title": "Google 簡報",
         "procedures": [
           "atelier-slides-sync.list",
           "atelier-slides-sync.connect",
           "atelier-slides-sync.configure",
           "atelier-slides-sync.disconnect",
-          "atelier-slides-sync.sync"
+          "atelier-slides-sync.sync",
+          "atelier-slides-sync.requests",
+          "atelier-slides-sync.review",
+          "atelier-slides-sync.create"
         ],
         "hostRequests": [
           "connect-account",
@@ -52,7 +62,8 @@
       {
         "provider": "google",
         "scopes": [
-          "https://www.googleapis.com/auth/drive.readonly"
+          "https://www.googleapis.com/auth/drive.readonly",
+          "https://www.googleapis.com/auth/presentations"
         ]
       }
     ]

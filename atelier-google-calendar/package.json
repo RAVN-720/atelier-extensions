@@ -1,19 +1,21 @@
 {
   "name": "atelier-google-calendar",
-  "displayName": "Google Calendar Sync",
+  "displayName": "Google Calendar",
   "displayNames": {
-    "zh-TW": "Google 日曆同步",
-    "en": "Google Calendar Sync"
+    "zh-TW": "Google 日曆",
+    "en": "Google Calendar"
   },
-  "version": "1.2.1",
-  "description": "Google Calendar source for Atelier Timebox",
+  "version": "1.3.0",
+  "description": "管理日曆、活動、分享權限與時間盒。",
   "main": "./index.cjs",
   "engines": {
-    "atelier": "^1.34.0"
+    "atelier": "^1.36.0"
   },
+  "category": "integration",
   "tags": [
     "google",
     "calendar",
+    "events",
     "sync"
   ],
   "icon": "icon.svg",
@@ -24,7 +26,13 @@
     "commands": [
       "atelier-google-calendar.status",
       "atelier-google-calendar.link",
-      "atelier-google-calendar.disconnect"
+      "atelier-google-calendar.disconnect",
+      "atelier-google-calendar.requests",
+      "atelier-google-calendar.review",
+      "atelier-google-calendar.create",
+      "atelier-google-calendar.agent.operations",
+      "atelier-google-calendar.agent.request",
+      "atelier-google-calendar.agent.result"
     ],
     "views": [
       {
@@ -36,7 +44,10 @@
         "procedures": [
           "atelier-google-calendar.status",
           "atelier-google-calendar.link",
-          "atelier-google-calendar.disconnect"
+          "atelier-google-calendar.disconnect",
+          "atelier-google-calendar.requests",
+          "atelier-google-calendar.review",
+          "atelier-google-calendar.create"
         ],
         "hostRequests": [
           "connect-account"
@@ -49,7 +60,8 @@
         "scopes": [
           "https://www.googleapis.com/auth/calendar.events.readonly",
           "https://www.googleapis.com/auth/calendar.app.created",
-          "https://www.googleapis.com/auth/calendar.calendarlist.readonly"
+          "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
+          "https://www.googleapis.com/auth/calendar"
         ]
       }
     ]

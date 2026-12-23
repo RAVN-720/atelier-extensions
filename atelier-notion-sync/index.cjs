@@ -81,6 +81,17 @@ exports.activate = (context) => {
     if (!running.size) db.close()
   })
 
+  const { allowed } = require('./requests.cjs')
+  context.onDispose(require('./operations.cjs').register(context,
+    origin => all().filter(c => allowed(ws, origin, c.credential, [c.projectId]))
+      .map(c => ({ ...c, account: c.id, owner: c.account, label: [c.name, c.workspace].filter(Boolean).join(' · ') })),
+    async c => {
+      const token = await ws.credentials.read(c.credential)
+      const person = await createNotion({ token, signal: controller.signal }).identify()
+      if (person.account !== c.owner || person.workspace !== c.workspace) invalid(reasons.other_account)
+      return 'Bearer ' + token
+    }))
+
   const commands = {
     list: () => ({
       projects: ws.intake.projects(),
@@ -143,7 +154,7 @@ exports.activate = (context) => {
   }
   for (const [name, handler] of Object.entries(commands))
     context.commands.register(context.id + '.' + name, async (input) => {
-      if (closed || !ws.fromOwnView()) invalid('請從 Notion 同步設定操作。')
+      if (closed || !ws.fromOwnView()) invalid('請從 Notion設定操作。')
       return (await handler(input || {})) ?? { ok: true }
     })
 }

@@ -1,12 +1,12 @@
 {
   "name": "atelier-google",
-  "displayName": "Google Calendar Invitations",
+  "displayName": "Google Account",
   "displayNames": {
-    "zh-TW": "Google 日曆邀請",
-    "en": "Google Calendar Invitations"
+    "zh-TW": "Google 帳號",
+    "en": "Google Account"
   },
-  "version": "1.2.1",
-  "description": "連接你的 Google 帳號，讓 Atelier 在你核准後替你寄送日曆邀請。",
+  "version": "1.2.2",
+  "description": "連接 Google 帳號，選擇可寄送日曆邀請的專案。",
   "main": "./index.cjs",
   "engines": {
     "atelier": "^1.34.0",
@@ -15,6 +15,7 @@
   "category": "integration",
   "tags": [
     "google",
+    "account",
     "calendar",
     "invitations"
   ],
@@ -39,7 +40,7 @@
         "style": "./dist/view.css",
         "id": "atelier-google.settings",
         "slot": "settings.page",
-        "title": "Google",
+        "title": "Google 帳號",
         "procedures": [
           "atelier-google.list",
           "atelier-google.link",

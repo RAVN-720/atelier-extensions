@@ -1,11 +1,11 @@
 {
   "name": "atelier-vercel",
-  "displayName": "Vercel Deployment Status",
+  "displayName": "Vercel",
   "displayNames": {
-    "zh-TW": "Vercel 部署狀態",
-    "en": "Vercel Deployment Status"
+    "zh-TW": "Vercel",
+    "en": "Vercel"
   },
-  "version": "1.2.2",
+  "version": "1.2.3",
   "description": "Vercel deployment and preview status providers for Atelier",
   "main": "./index.cjs",
   "engines": {

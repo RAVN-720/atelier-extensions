@@ -1,4 +1,4 @@
-# Notion Sync
+# Notion
 
 Comments on Notion pages you created become work in Atelier. Requires Atelier API 1.29 and an administrator.
 
@@ -10,4 +10,9 @@ Comments on Notion pages you created become work in Atelier. Requires Atelier AP
 
 **Connections.** Each connection is one Notion account: its own vault item, destination project, workflow and progress. The same account connects once.
 
-Setup: open 設定 → Notion 同步, press 新增連線, pick the vault item with a personal Notion token that can read content and comments, choose the project and enable. The package keeps only a handle to the item and reads the value from the vault each round, so a replaced token applies at once.
+Setup: open 設定 → Notion, press 新增連線, pick the vault item with a personal Notion token that can read content and comments, choose the project and enable. The package keeps only a handle to the item and reads the value from the vault each round, so a replaced token applies at once.
+
+
+## Task operations
+
+Connect the account in Settings → Notion. From the task, call `atelier-notion-sync.agent.operations` to list operations and available accounts. Submit `atelier-notion-sync.agent.request` with the account identifier, operation, a unique key for that action and the listed parameters. Review the exact request in the same settings page. Approval runs it once with the connected account and returns the result to this task only. The provider's existing grants still apply. Use `atelier-notion-sync.agent.result` with the returned id for up to 24 hours. If the outcome is uncertain, check the remote state before starting another request.

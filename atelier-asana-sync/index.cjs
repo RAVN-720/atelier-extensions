@@ -40,7 +40,7 @@ function register(host) {
    */
   function fromView(action) {
     return async input => {
-      if (!fromOwnView()) throw new ValidationError('只能從 Asana 同步的設定頁操作。')
+      if (!fromOwnView()) throw new ValidationError('只能從 Asana 的設定頁操作。')
       const current = await load()
       try {
         return await action(current, input ?? {})
@@ -53,7 +53,23 @@ function register(host) {
     }
   }
 
+  const serviceCommands = {}
+  const { allowed } = require('./requests.cjs')
+  const context = { id, workspace: host.caller,
+    commands: { ValidationError, register(name, handler) { serviceCommands[name] = handler } } }
+  const stop = require('./operations.cjs').register(context, async origin => {
+    const { accounts, rules } = await (await load()).load()
+    return accounts.filter(c => {
+      if (!c.connected || c.needsReconnect || !c.userGid || c.kind === 'legacy') return false
+      const projects = rules.filter(rule => rule.accountId === c.id).map(rule => rule.atelierProjectId)
+      return c.kind === 'vault' ? allowed(host, origin, c.credential, projects)
+        : !projects.length || projects.includes(origin.projectId)
+    }).map(c => ({ account: c.id, credential: c.credential ?? c.kind, userGid: c.userGid, label: c.email || c.name }))
+  }, async c => (await load()).authorizeService(c))
+  host.caller?.onDispose?.(stop)
+
   host.hooks.handlers({
+    ...serviceCommands,
     [`${id}.state`]: fromView(current => current.view()),
     [`${id}.saveApp`]: fromView((current, input) => current.saveApp(input)),
     [`${id}.startConnect`]: fromView((current, input) => current.startConnect(input)),
