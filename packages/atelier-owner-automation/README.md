@@ -25,7 +25,7 @@ on the daemon to stop new progress wakes.
 
 ### Daily workflow review
 
-Add `workflowConvergence` to the loop of a project owner with delivery monitoring enabled to review the rolling workflow measures once a day. The internal review shares the first eligible sweep from 09:00 Taipei with any due progress signals. Quiet hours, the progress switch and the existing wake budget apply. Remove the marker or disable delivery monitoring to stop these reviews.
+Version 1.5 supports scheduled reviews for extension owners. Workflow Optimization contributes a workspace-wide @workflow owner. Project owners continue to receive their own progress signals.
 
 ## Accepted-work recovery
 

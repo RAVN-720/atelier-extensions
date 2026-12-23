@@ -776,6 +776,13 @@ function createOwnerLoop(host) {
     return part("hour") * 60 + part("minute");
   };
   function collectDue(db, owner, now) {
+    const extensionReview = host.extensionOwnerDue?.(owner.id, now);
+    if (extensionReview !== void 0) return extensionReview ? [{
+      reason: "daily_review",
+      standalone: true,
+      detail: extensionReview.detail,
+      commit: { reason: "daily_review", extensionFingerprint: extensionReview.fingerprint }
+    }] : [];
     const due = [];
     const recoveries = dueTaskRecoveries(db, owner.id, now);
     if (recoveries.length) due.push({
@@ -805,10 +812,8 @@ function createOwnerLoop(host) {
         });
       }
     }
-    const reviewDelivery = projectOwner && owner.loop.includes("workflowConvergence") && process.env.ATELIER_OWNER_PROJECT_PROGRESS !== "off" && !isQuietHour(now) && db.prepare(`SELECT 1 FROM project_owners p JOIN owner_state s ON s.id='delivery-limits:'||p.project_id
-        WHERE p.owner_id=?`).get(owner.id);
-    if (ownerHour(now) >= OWNERS_TIMING.dailyReviewHour && (!projectOwner || reviewDelivery) && !db.prepare("SELECT 1 FROM owner_wake_log w LEFT JOIN owner_runs r ON r.id=w.run_id WHERE w.owner_id=? AND w.date=? AND w.reason='daily_review' AND (w.run_id IS NULL OR r.id IS NULL OR r.status<>'failed')").get(owner.id, today)) {
-      const detail = reviewDelivery ? `daily_review: ${today}. Review workflowConvergence against verified delivery. Keep routine findings in this internal run.` : `daily_review: ${today}`;
+    if (ownerHour(now) >= OWNERS_TIMING.dailyReviewHour && !projectOwner && !db.prepare("SELECT 1 FROM owner_wake_log w LEFT JOIN owner_runs r ON r.id=w.run_id WHERE w.owner_id=? AND w.date=? AND w.reason='daily_review' AND (w.run_id IS NULL OR r.id IS NULL OR r.status<>'failed')").get(owner.id, today)) {
+      const detail = `daily_review: ${today}`;
       due.push({ reason: "daily_review", standalone: true, detail, commit: { reason: "daily_review" } });
     }
     const recoveryTasks = new Set(taskRecoveries(db).filter((row) => row.resolvedAt === null).map((row) => row.taskId));
@@ -970,6 +975,7 @@ function createOwnerLoop(host) {
     await sweepOwnerMaintenance(now, hooks);
   }
   const hooks = {
+    supportsExtensionOwners: true,
     async sampleMetrics(db, now) {
       if (ownerMinuteOfDay(now) >= OWNERS_TIMING.sampleMinuteOfDay) {
         try {
