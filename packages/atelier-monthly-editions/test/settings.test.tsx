@@ -21,7 +21,7 @@ it('keeps a month or resumes the calendar through the shared listboxes', async (
   const month = await screen.findByRole('button', { name: /選擇月份/ })
   expect(month.textContent).toContain('11 月 · 墨林')
   expect(bar.querySelectorAll('button.prop-seg .prop-disc')).toHaveLength(2)
-  expect(document.querySelector('h2, .atelier-field-label')).toBeNull()
+  expect(screen.getByRole('heading', { level: 2, name: '外觀更新' })).toBeTruthy()
   expect(screen.getByRole('img', { name: /目前樣式/ })).toBeTruthy()
   const trigger = screen.getByRole('button', { name: /外觀更新/ })
   await user.click(trigger)
