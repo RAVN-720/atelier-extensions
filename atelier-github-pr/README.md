@@ -25,8 +25,9 @@ item is refused, what that pick gave `atelier-outbox` is taken back.
 
 An account has any number of rules. A rule is for one owner (an organization or a personal account, by its id, with
 every repository the connection can read there, also ones added later) or for one repository. It has a destination
-project, a workflow for new tasks and four switches: comments and reviews on my pull requests, comments that mention
-me, reviews requested from me, and whether bots count. Turning a rule or a switch on starts from that moment; older
+project, a workflow for new tasks and five switches: comments and reviews on my pull requests, new
+ones on pull requests I review or took part in, comments that mention me, reviews requested from me, and whether bots
+count. Turning a rule or a switch on starts from that moment; older
 comments open nothing.
 
 - Adding rules for several owners and repositories at once gives each its own rule with the same settings, to be changed
@@ -58,6 +59,9 @@ comments open nothing.
 - A review comment counts from the moment its review was submitted. The comments of a new review are read with it, since
   submitting does not always move them in the repository's own listing. One whose review is not listed yet waits for it.
 - Two accounts with the same destination project each get their own events (`recipient` is the numeric account id).
+- Taking part means that the person's review is being asked for, or that they reviewed or commented there before the new
+  words. Finding out costs a few requests, only for a pull request of someone else with new words that do not mention
+  the person. In rules made before 2.3.0 this switch is off.
 - A mention is the exact login outside code and quoted text, so `@mei-ling` does not mention `mei`.
 - A review requested from a team opens nothing: the App's permissions do not include reading teams, so membership
   cannot be checked. A request to the person does.
