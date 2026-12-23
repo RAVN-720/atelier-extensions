@@ -75,7 +75,7 @@ test('nothing older than the moment sync was turned on opens a task, also after 
 
 test('switches: each trigger counts from when it was turned on; mentions reach any pull request but not issues', async (t) => {
   const { g, repo, h } = world(t)
-  const id = await h.enabled({ triggers: { own: false, mention: true, review: false } })
+  const id = await h.enabled({ triggers: { own: false, mention: true, joined: false, review: false } })
   g.comment(repo, 5, kai, 'no mention')
   const mention = g.comment(repo, 6, kai, '@Mei look')
   const inReview = g.review(repo, 6, kai, 'COMMENTED', 'ask @mei')
@@ -83,7 +83,7 @@ test('switches: each trigger counts from when it was turned on; mentions reach a
   g.ask(repo, 6, mei, kai)
   await h.read()
   assert.deepEqual(h.keys().sort(), ['github:1001:comment:' + mention.id, 'github:1001:review:' + inReview.id].sort())
-  await h.configure(id, { triggers: { own: true, mention: false, review: false } })
+  await h.configure(id, { triggers: { own: true, mention: false, joined: false, review: false } })
   g.now += 60_000
   g.comment(repo, 6, kai, '@mei again')
   const own = g.comment(repo, 5, kai, 'now it counts')

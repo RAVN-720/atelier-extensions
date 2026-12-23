@@ -15,6 +15,7 @@ const pickTitle = '選擇 GitHub 權杖'
 const connectTitle = '連接 GitHub'
 const triggers = [
   ['own', '我開的 PR 有新留言或審查'],
+  ['joined', '我審查或留過言的 PR 有新回覆'],
   ['mention', '留言提及我'],
   ['review', '有人請我審查'],
 ]
@@ -325,7 +326,7 @@ const names = triggers.map(([name]) => name)
 /** A rule's settings as the form edits them. */
 const formOf = (rule) => ({ projectId: rule.projectId || '', workflowId: rule.workflowId || '', ...rule.triggers, bots: rule.bots })
 const inputOf = ({ projectId, workflowId, bots, ...when }) => ({ projectId, workflowId, triggers: Object.fromEntries(names.map((name) => [name, when[name]])), bots })
-const fresh = { workflowId: null, enabled: false, triggers: { own: true, mention: true, review: true }, bots: false }
+const fresh = { workflowId: null, enabled: false, triggers: { own: true, joined: true, mention: true, review: true }, bots: false }
 function Fields({ data, rule, projects, disabled, run, onSaved }) {
   useUiLocale()
   const { id } = data

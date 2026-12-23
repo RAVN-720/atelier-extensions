@@ -370,7 +370,9 @@ exports.activateConnections = (context) => {
         const unreadable = (mine.get(rule.id) ?? []).filter((r) => r.missing !== null || (rule.enabled && r.error)).map((r) => ({ id: r.id, name: r.name, retry: r.missing === null && r.error === 'failed' }))
         return {
           id: rule.id, scope,
-          projectId: rule.projectId, workflowId: rule.workflowId, enabled: rule.enabled, triggers: rule.triggers, bots: rule.bots,
+          projectId: rule.projectId, workflowId: rule.workflowId, enabled: rule.enabled,
+          // A switch added by a later version is off in the rules from before.
+          triggers: Object.fromEntries(triggers.map((name) => [name, rule.triggers[name] === true])), bots: rule.bots,
           /** The owner's rule that a repository's own rule stands in for. */
           replaces: scope.type === 'repository' ? ((known.has(scope.id) && ownerRule(known.get(scope.id))?.scope.name) || null) : null,
           error: reasons[gone] ?? last?.error ?? null,

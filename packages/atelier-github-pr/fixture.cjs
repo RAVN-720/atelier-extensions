@@ -129,6 +129,7 @@ function createGitHub() {
     const [, number, rest] = /^(?:pulls|issues)\/(\d+)(?:\/(\w+))?$/.exec(match[2]) ?? []
     const pr = repo.pulls.get(Number(number))
     if (!pr) return reply({ message: 'Not Found' }, 404)
+    if (rest === 'comments') return listed(repo.comments.filter((c) => c.html_url.includes(`/pull/${number}#`)))
     return rest ? listed(pr[rest] ?? []) : reply(bare(pr))
   }
   return g
@@ -307,7 +308,7 @@ function install(t, { github = createGitHub(), db = new DatabaseSync(':memory:')
   }
   /** Another rule, or one for each of several scopes, syncing to project one from this moment. */
   h.add = async (id, scope, change = {}) => {
-    const { rules } = await h.commands.configure({ id, projectId: 'one', workflowId: null, enabled: true, triggers: { own: true, mention: true, review: true }, bots: false, ...change, scopes: [scope].flat() })
+    const { rules } = await h.commands.configure({ id, projectId: 'one', workflowId: null, enabled: true, triggers: { own: true, mention: true, joined: false, review: true }, bots: false, ...change, scopes: [scope].flat() })
     await h.settle()
     return rules[0]
   }

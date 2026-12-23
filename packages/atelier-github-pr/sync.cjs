@@ -26,7 +26,9 @@ const hold = 10 * 60_000
 /** Pull requests read again per repository and round, so that many unreadable ones leave requests for the rest. */
 const retries = 50
 const command = 'atelier-outbox.agent.propose'
-const triggers = ['own', 'mention', 'review']
+const triggers = ['own', 'mention', 'joined', 'review']
+/** The switches that comments and reviews can come under. */
+const spoken = ['own', 'mention', 'joined']
 
 const second = (ms) => Math.floor(ms / 1000) * 1000
 const time = (value) => Date.parse(value) || 0
@@ -171,12 +173,15 @@ function createStore(db, connection) {
   return store
 }
 
+const reasonOf = {
+  own: 'pull request opened by the owner', mention: 'mentions the owner', joined: 'pull request the owner reviews or took part in', review: 'review requested from the owner',
+}
 function prompt(source) {
   const review = source.kind === 'review_request'
   return [
     review
       ? 'Someone asked the owner to review a GitHub pull request. Prepare the review privately. Do not comment, approve, request changes, merge, resolve or promise anything on GitHub without approval.'
-      : 'Someone wrote to the owner on a GitHub pull request. Handle it privately. Do not post, edit, resolve, merge or promise anything on GitHub without approval.',
+      : (source.trigger === reasonOf.joined ? 'Someone wrote on a GitHub pull request the owner reviews or took part in. It may not be meant for the owner.' : 'Someone wrote to the owner on a GitHub pull request.') + ' Handle it privately. Do not post, edit, resolve, merge or promise anything on GitHub without approval.',
     'Source metadata: ' + JSON.stringify(source),
     `Read the pull request with node "$ATELIER_TASK_HELPER" extension atelier-github-pr.agent.read '${JSON.stringify({ url: source.pull })}'. ` +
       (source.thread ? `Add "thread":${source.thread} to read this review thread in full. ` : '') +
@@ -184,7 +189,7 @@ function prompt(source) {
     ...(review
       ? ['Check that the change does what it says, and look for bugs, missing cases and missing tests. Verify each finding against the code. If the review is no longer requested or the pull request is closed, record that and stop without a draft.',
         "Draft the review as one comment in the owner's voice and the pull request's language, with the file and line of each finding. The owner approves or requests changes on GitHub."]
-      : ['If the owner has answered, the thread is resolved, or no reply or change is needed, record that and stop without a draft.',
+      : ['If the owner has answered, the thread is resolved, the message is meant for someone else, or no reply or change is needed, record that and stop without a draft.',
         "Otherwise work out what the commenter needs, check the facts, and draft the reply in the owner's voice and the commenter's language. When the code should change, follow this project's own rules for changes, and say in the reply only what is done and verified."]),
     'Propose once via node "$ATELIER_TASK_HELPER" extension atelier-outbox.agent.propose @draft.json with JSON {key,service:"GitHub",mode:"direct",recipient,title,target,context,body}. Use the exact key and target, a plain Markdown body and no attachments. Remove the temporary file. The owner approves it in 訊息匣, which posts it from the owner\'s account. Never claim delivery.',
   ].join('\n')
@@ -280,12 +285,39 @@ async function round({ client, store, account, login, rules, only, again, broken
     return store.pull(repo.id, number)
   }
 
-  /** Why an item concerns the person; every switch counts only what came after it was turned on. */
+  /**
+   * From when on the person takes part in a pull request: 0 while their review is asked for, else their first review
+   * or comment there. Infinity when they do not. Asked only for what may concern them by nothing else.
+   */
+  const taking = new Map()
+  function joined(repo, number) {
+    const key = `joined:${repo.id}:${number}`, known = store.get(key)
+    if (known !== null) return known
+    if (!taking.has(key))
+      taking.set(key, (async () => {
+        const { data } = await client.call(`/repos/${repo.name}/pulls/${number}`)
+        same(repo, data)
+        if (data.requested_reviewers?.some((r) => r?.id === account)) return 0
+        const times = (await submitted(repo, number)).filter((r) => r.user?.id === account).map((r) => time(r.submitted_at))
+        for await (const rows of client.pages(`/repos/${repo.name}/issues/${number}/comments?per_page=100`))
+          times.push(...rows.filter((c) => c.user?.id === account).map((c) => time(c.created_at)))
+        live(repo)
+        if (times.length) store.set(key, Math.min(...times))
+        return Math.min(...times)
+      })())
+    return taking.get(key)
+  }
+
+  /**
+   * Why an item may concern the person; every switch counts only what came after it was turned on. `author` is null
+   * when it is not known who opened the pull request.
+   */
   function reasons({ rule, switches }, item, author) {
     const named = (list) => list.filter((name) => rule.triggers[name] && item.at >= second(switches[name] ?? 0))
     if (item.kind === 'review_request') return named(['review'])
     if (isBot(item.user) && !(rule.bots && item.at >= second(switches.bots ?? 0))) return []
-    return named([...(author === account ? ['own'] : []), ...(mentions(item.body, me.login) ? ['mention'] : [])])
+    const found = named([...(author === null || author === account ? ['own'] : []), ...(mentions(item.body, me.login) ? ['mention'] : [])])
+    return found.includes('mention') || author === account ? found : [...found, ...named(['joined'])]
   }
   /**
    * Pull requests to read again although they do not change: one could not be read, or a comment named a review that
@@ -328,11 +360,17 @@ async function round({ client, store, account, login, rules, only, again, broken
           author = (await pull(repo, item.number)).author
         } catch (error) {
           if (ends.includes(error.code) || error.code === 'moved') throw error
-          // Perhaps the person's own: settled when it is handed over.
-          author = account
+          // Settled when it is handed over.
           unsure = true
         }
-      const found = own ? [] : reasons(repo, { ...item, user, body }, author)
+      let found = own ? [] : reasons(repo, { ...item, user, body }, author)
+      if (found.includes('joined') && !unsure)
+        try {
+          if ((await joined(repo, item.number)) > item.at) found = found.filter((name) => name !== 'joined')
+        } catch (error) {
+          if (ends.includes(error.code) || error.code === 'moved') throw error
+          unsure = true
+        }
       // Not recorded: an edit that adds the mention still counts.
       if (!own && !found.length) continue
       live(repo)
@@ -364,7 +402,7 @@ async function round({ client, store, account, login, rules, only, again, broken
       proposalCommand: command,
       content: prompt({
         key: item.key, target, pull, ...(title && { title }), kind: item.kind,
-        trigger: { own: 'pull request opened by the owner', mention: 'mentions the owner', review: 'review requested from the owner' }[trigger],
+        trigger: reasonOf[trigger],
         from: item.from, ...(item.state && { state: item.state }), ...(item.thread && { thread: item.thread }),
         ...(item.path && !reduced && { path: oneLine(item.path) }), link: item.url, at: new Date(item.at).toISOString(),
       }),
@@ -414,8 +452,11 @@ async function round({ client, store, account, login, rules, only, again, broken
         } else if (item.at >= store.answered(place(repo, item))) {
           // Whether it is new enough was settled when it was read.
           const wanted = item.triggers.filter((name) => repo.rule.triggers[name])
-          let trigger = item.unsure ? wanted.find((name) => name !== 'own') : wanted[0]
-          if (!trigger && wanted.length && (await pull(repo, item.number)).author === account) trigger = 'own'
+          let trigger = item.unsure ? wanted.find((name) => !['own', 'joined'].includes(name)) : wanted[0]
+          if (!trigger && wanted.length) {
+            const mine = (await pull(repo, item.number)).author === account
+            if (wanted.includes(mine ? 'own' : 'joined') && (mine || (await joined(repo, item.number)) <= item.at)) trigger = mine ? 'own' : 'joined'
+          }
           if (!trigger) {
             store.dequeue(item.key)
             continue
@@ -444,7 +485,7 @@ async function round({ client, store, account, login, rules, only, again, broken
    */
   async function comments(repo, listing, path, shape) {
     const saved = repo.marks[listing] ?? {}
-    const start = startOf(repo, saved.at, ['own', 'mention'])
+    const start = startOf(repo, saved.at, spoken)
     let from = start - overlap
     const base = `/repos/${repo.name}/${path}?sort=updated&per_page=100`
     const first = await client.call(base + '&direction=desc', { etag: saved.etag })
@@ -524,7 +565,7 @@ async function round({ client, store, account, login, rules, only, again, broken
    * review need not move its comments in their listing, so a new review's comments are read with it.
    */
   async function reviews(repo, pr) {
-    const from = Math.max(repo.since, started(repo, ['own', 'mention']))
+    const from = Math.max(repo.since, started(repo, spoken))
     for (const r of await submitted(repo, pr.number)) {
       const at = time(r.submitted_at), seen = `seen:review:${r.id}`
       if (at < from) continue
@@ -582,7 +623,7 @@ async function round({ client, store, account, login, rules, only, again, broken
     for (const p of changed) store.savePull(repo.id, p)
     const settled = (p) => now() - time(p.updated_at) > overlap
     async function one(p) {
-      const wanted = on.mention || (on.own && p.user?.id === account)
+      const wanted = on.mention || (p.user?.id === account ? on.own : on.joined)
       if (wanted) await reviews(repo, p)
       if (on.review && p.state === 'open' && p.requested_reviewers?.some((r) => r?.id === account)) await collect(repo, await request(repo, p))
       live(repo)
@@ -656,7 +697,6 @@ async function round({ client, store, account, login, rules, only, again, broken
       }
     }
     try {
-      const { own, mention } = repo.rule.triggers
       let off = false
       const finish = await attempt(() =>
         pulls(repo).catch(async (error) => {
@@ -666,7 +706,7 @@ async function round({ client, store, account, login, rules, only, again, broken
       )
       // There is nothing to read; its place stays for when the feature is turned on again.
       if (off) return store.read(repo.id, now(), null)
-      if (own || mention) {
+      if (spoken.some((name) => repo.rule.triggers[name])) {
         await attempt(() => comments(repo, 'comments', 'issues/comments', issueComments))
         await attempt(() => comments(repo, 'reviewComments', 'pulls/comments', reviewComments))
       }

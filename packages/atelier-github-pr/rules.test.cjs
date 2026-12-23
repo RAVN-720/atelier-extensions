@@ -8,7 +8,7 @@ const { mei, kai, bot } = people
 const minutes = (n) => n * 60_000
 const comment = (c) => 'github:1001:comment:' + c.id
 const harbor = owner(501), studio = owner(502)
-const only = (...names) => ({ own: names.includes('own'), mention: names.includes('mention'), review: names.includes('review') })
+const only = (...names) => ({ own: names.includes('own'), mention: names.includes('mention'), joined: names.includes('joined'), review: names.includes('review') })
 /** Two repositories of harbor and one of studio, each with a pull request by the owner. */
 function world(t, options) {
   const g = createGitHub()
@@ -408,6 +408,72 @@ test('what could not become a task is shown with its rule, and on the account on
   assert.deepEqual(await where(), [[], [comment(waiting)]])
   await h.sync(id)
   assert.deepEqual([await where(), h.keys()], [[[], []], [comment(waiting)]])
+})
+
+test('replies on a pull request the person reviews or took part in come with their own switch, from then on', async (t) => {
+  const { g, ship, h } = world(t)
+  for (const number of [3, 4, 5, 6]) g.pull(ship, number, kai)
+  // From before the rule: a request, a comment and a review. Nothing on 5 and 6.
+  g.ask(ship, 2, mei, kai)
+  g.comment(ship, 3, mei, 'earlier')
+  g.review(ship, 4, mei, 'APPROVED')
+  const id = await h.connect()
+  await h.add(id, harbor, { triggers: only('joined') })
+  g.now += minutes(1)
+  const wanted = [2, 3, 4].map((number) => g.comment(ship, number, kai, 'changed as you asked'))
+  const inline = g.inline(ship, 3, kai, 'here too'), review = g.review(ship, 4, kai, 'COMMENTED', 'and a review')
+  g.comment(ship, 5, kai, 'not for them')
+  g.comment(ship, 1, kai, 'their own pull request has its own switch')
+  g.comment(ship, 2, bot, 'automatic')
+  await h.read()
+  const expected = [...wanted.map(comment), 'github:1001:review_comment:' + inline.id, 'github:1001:review:' + review.id]
+  assert.deepEqual(h.keys().sort(), expected.sort())
+  assert.match(h.routed[0].content, /reviews or took part in/)
+  // Only what comes after the person joins counts, and their own words open nothing.
+  g.comment(ship, 5, mei, 'let me help')
+  g.now += minutes(1)
+  const later = g.comment(ship, 5, kai, 'thanks')
+  g.comment(ship, 6, kai, 'still not')
+  await h.read()
+  assert.deepEqual(h.keys().slice(expected.length), [comment(later)])
+})
+
+test('whether the person takes part is settled later when GitHub cannot say it, without a loss or a stray task', async (t) => {
+  const { g, ship, h } = world(t)
+  g.pull(ship, 3, kai)
+  g.comment(ship, 3, mei, 'earlier')
+  const id = await h.connect()
+  await h.add(id, harbor, { triggers: only('own', 'joined') })
+  g.now += minutes(1)
+  g.fail = (path) => /\/issues\/\d+\/comments$/.test(path) && { status: 422 }
+  const kept = g.comment(ship, 3, kai, 'for them')
+  g.comment(ship, 2, kai, 'not for them')
+  await h.read()
+  assert.deepEqual(h.keys(), [])
+  g.fail = () => null
+  for (let i = 0; i < 4; i++) await h.read()
+  assert.deepEqual(h.keys(), [comment(kept)])
+  assert.deepEqual((await h.rule()).undelivered, [])
+})
+
+test('a rule from before the switch has it off until the person turns it on', async (t) => {
+  const { g, ship, h } = world(t)
+  g.ask(ship, 2, mei, kai)
+  const id = await h.connect()
+  const added = await h.add(id, harbor, { triggers: only('mention') })
+  const stored = JSON.parse(h.db.prepare('SELECT data FROM connections').get().data)
+  delete stored.rules[0].triggers.joined
+  h.db.prepare('UPDATE connections SET data=?').run(JSON.stringify(stored))
+  h.restart()
+  assert.equal((await h.rule()).triggers.joined, false)
+  g.now += minutes(1)
+  g.comment(ship, 2, kai, 'before')
+  await h.read()
+  await h.configure(id, { triggers: only('mention', 'joined') }, added)
+  g.now += minutes(1)
+  const after = g.comment(ship, 2, kai, 'after')
+  await h.read()
+  assert.deepEqual(h.keys(), [comment(after)])
 })
 
 test('a repository with pull requests turned off is no problem, and goes on where it was once they are back', async (t) => {

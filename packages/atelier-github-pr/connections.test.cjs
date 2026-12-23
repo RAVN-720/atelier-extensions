@@ -154,7 +154,7 @@ test('a vault item is read anew each round: a new token goes on, one of another 
 
 test('a renamed login follows the account and its mentions', async (t) => {
   const { g, repo, h } = world(t)
-  await h.enabled({ triggers: { own: false, mention: true, review: false } })
+  await h.enabled({ triggers: { own: false, mention: true, joined: false, review: false } })
   g.tokens.set('pat-mei', { ...mei, login: 'mei-harbor' })
   g.comment(repo, 5, kai, '@mei is someone else now')
   const c = g.comment(repo, 5, kai, '@mei-harbor hello')
@@ -174,7 +174,7 @@ test('settings are checked, and project access goes with the last rule that uses
   await assert.rejects(h.add(id, repository(1), { bots: 'yes' }), /重新選擇開任務/)
   await assert.rejects(h.commands.configure({ id, rule: 'gone', projectId: 'one' }), /重新整理/)
   await assert.rejects(h.commands.configure({ id: 'gone', scopes: [owner(501)], projectId: 'one' }), /重新整理/)
-  await assert.rejects(h.configure(id, { enabled: true, triggers: { own: false, mention: false, review: false } }), /至少開啟一個/)
+  await assert.rejects(h.configure(id, { enabled: true, triggers: { own: false, mention: false, joined: false, review: false } }), /至少開啟一個/)
   await h.configure(id, { enabled: true })
   await assert.rejects(h.add(id, owner(501)), /已經有規則/)
   await assert.rejects(h.configure(id, { scopes: [repository(1)] }), /不能更改/)
