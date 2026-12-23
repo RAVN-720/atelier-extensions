@@ -48,6 +48,11 @@ function mount(t, connections, options = {}) {
       return options.result?.(op, input) ?? { ok: true }
     },
   }
+  const interval = w.setInterval.bind(w)
+  w.setInterval = (fn, ms, ...args) => {
+    if (ms === 15000 && options.poll) options.poll(fn)
+    return interval(fn, ms, ...args)
+  }
   w.eval(view)
   const all = (s) => [...w.document.querySelectorAll(s)]
   const button = (text) => all('button').find((b) => b.textContent === text)
@@ -86,7 +91,8 @@ test('a vault item connects through the picker', async (t) => {
 test('an OAuth connection reconnects as the same account and opens its own repository page', async (t) => {
   const page = mount(t, [connection()], { grant: { id: 'again' } })
   await page.open()
-  page.button('在 GitHub 選擇儲存庫').click()
+  assert.ok(!page.button('在 GitHub 選擇儲存庫'))
+  page.button('管理 GitHub 儲存庫權限').click()
   assert.deepEqual(page.opened, ['https://github.com/apps/harbor-atelier/installations/new'])
   page.button('重新連接').click()
   await waitFor(() => page.calls.some(([op]) => op === 'connect'))
@@ -108,7 +114,7 @@ test('without an install page there is no button for it, and only an OAuth conne
   for (const [value, mentions] of [[connection({ installUrl: null }), true], [vault(), false]]) {
     const page = mount(t, [value])
     await page.open()
-    assert.equal(page.button('在 GitHub 選擇儲存庫'), undefined)
+    assert.ok(!page.button('在 GitHub 選擇儲存庫'))
     page.button('移除連線').click()
     await waitFor(() => page.button('確認移除'))
     assert.match(page.text(), /無法復原/)
@@ -138,7 +144,7 @@ test('the account lists its rules with their project, state and problems; its ro
   assert.equal(rows[2], 'studioHarbor目的專案已封存或刪除，請選擇另一個專案。已停止')
   // Another rule's problem is not the account's.
   assert.equal(page.all('[role=alert]').length, 0)
-  assert.equal(page.button('在 GitHub 選擇儲存庫').dataset.variant, 'secondary')
+  assert.equal(page.button('管理 GitHub 儲存庫權限').dataset.variant, 'secondary')
 })
 
 test('without a readable repository choosing some on GitHub comes first and no rule can be made', async (t) => {
@@ -146,6 +152,48 @@ test('without a readable repository choosing some on GitHub comes first and no r
   await page.open()
   assert.equal(page.button('在 GitHub 選擇儲存庫').dataset.variant, 'primary')
   assert.equal(page.button('新增同步規則').disabled, true)
+  assert.match(page.text(), /請在 GitHub 選擇/)
+  assert.deepEqual(page.opened, [])
+})
+
+test('installation completes in the browser without a second click, even when the frame never receives focus', async (t) => {
+  let poll, installed = false
+  const page = mount(t, [connection({ available: [], owners: [], rules: [] })], {
+    poll: (tick) => { poll = tick },
+    result: (op) => { if (op === 'repositories' && installed) page.data.connections = [connection({ rules: [] })] },
+  })
+  await page.open()
+  await waitFor(() => page.calls.length)
+  const add = page.button('新增同步規則')
+  assert.equal(add.disabled, true)
+  installed = true
+  poll()
+  await waitFor(() => !add.disabled)
+  assert.equal(page.button('新增同步規則'), add)
+  assert.equal(add.dataset.variant, 'primary')
+  assert.ok(!page.button('在 GitHub 選擇儲存庫'))
+  assert.deepEqual(page.opened, [])
+  const count = page.calls.length
+  assert.equal(count, 2)
+  poll()
+  await settled()
+  assert.equal(page.calls.length, count)
+})
+
+test('refreshes access when the view becomes active again and skips polling while inactive', async (t) => {
+  let poll
+  const page = mount(t, [connection({ available: [], owners: [], rules: [] })], { poll: (tick) => { poll = tick } })
+  await page.open()
+  await waitFor(() => page.calls.length)
+  page.state({ active: false, locale: 'zh-TW' })
+  const count = page.calls.length
+  poll()
+  page.w.dispatchEvent(new page.w.Event('focus'))
+  await settled()
+  assert.equal(page.calls.length, count)
+  page.state({ active: true, locale: 'zh-TW' })
+  await waitFor(() => page.calls.length > count)
+  assert.deepEqual(page.calls.at(-1), ['repositories', { id: 'a' }])
 })
 
 test('a new rule: owners before repositories, those with a rule cannot be chosen, and the saved rule opens', async (t) => {

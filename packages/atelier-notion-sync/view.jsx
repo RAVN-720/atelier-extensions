@@ -147,7 +147,7 @@ function App() {
           onPick={(item) => (nav.expectNew(), run('connect', { credential: item.id }))}
           onError={setError}
         >
-          {pending ? uiText('連線中…') : uiText('新增連線')}
+          {pending ? uiText('連線中…') : uiText(pickTitle)}
         </CredentialButton>
       }
     >

@@ -28,7 +28,6 @@ export const { t, msg } = messages({
   "接收中": "Receiving",
   "操作未完成，請稍後再試。": "Couldn’t complete the action. Try again later.",
   "新任務的工作流程": "Workflow for new tasks",
-  "新增連線": "Add connection",
   "新增頻道": "Add channel",
   "暫停": "Pause",
   "更換": "Replace",

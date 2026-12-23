@@ -312,7 +312,7 @@ function Settings({ active }) {
           onPick={(item) => (nav.expectNew(), run('connect', { credential: item.id }))}
           onError={report}
         >
-          {uiText("新增連線")}
+          {uiText(pickTitle)}
         </CredentialButton>
       }
     >

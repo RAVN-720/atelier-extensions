@@ -53,7 +53,7 @@ test('account and sync settings keep an edited project during refresh and langua
   const button = (title) => all('button').find((node) => node.textContent === title)
   const headings = () => all('[data-part=section-heading] h2').map((h) => h.textContent)
   const row = await waitFor(() => all('[data-part=connection-row]')[0])
-  assert.ok(button('Add connection'))
+  assert.ok(button('Select a Notion token'))
   row.click()
   const rule = await waitFor(() => all('[data-part=comment-rules] button')[0])
   assert.ok(button('Add sync rule'))

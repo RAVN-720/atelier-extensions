@@ -67,6 +67,8 @@ export const { t, msg } = messages({
   "選擇工作流程": "Choose a workflow",
   "無法連接帳號。": "Couldn’t connect the account.",
   "預設": "Default",
+  "管理 GitHub 儲存庫權限": "Manage repository access on GitHub",
+  "請在 GitHub 選擇要授權的儲存庫，完成後這裡會自動更新。": "Choose which repositories to share on GitHub. This list will update automatically.",
   "在 GitHub 選擇儲存庫": "Choose repositories on GitHub",
   "什麼時候開任務": "Open a task for",
   "包含機器人的留言": "Include comments from bots",

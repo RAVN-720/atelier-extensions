@@ -78,7 +78,6 @@ export const { t, msg } = messages({
   "復原": "Undo",
   "找相似工單": "Find similar issues",
   "操作未完成，請稍後再試。": "Couldn’t complete the action. Try again later.",
-  "新增連線": "Add connection",
   "更換": "Replace",
   "沒有標題相近的工單。": "No issues with similar titles.",
   "留空指派給自己": "Leave blank to assign to yourself",

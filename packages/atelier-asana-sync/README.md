@@ -4,7 +4,7 @@ Imports Asana tasks into Atelier by rules and, per rule, completes the original 
 
 ## Connect with a vault item
 
-Click 「用保管庫項目連結」 and pick the vault item that holds the account's [personal access token](https://app.asana.com/0/my-apps). Requires Atelier API 1.29. The package keeps only a handle to the item and reads the token from the vault for each run, so a replaced token applies at the next one. A token of another Asana user is refused. 「改用保管庫項目」 on a connected account switches it: its rules, imported tasks and read comments stay, and a previous OAuth grant is revoked and removed.
+Click 「選擇 Asana 個人存取權杖」 (under 「進階」 when an OAuth app is configured) and pick the vault item that holds the account's [personal access token](https://app.asana.com/0/my-apps). Requires Atelier API 1.29. The package keeps only a handle to the item and reads the token from the vault for each run, so a replaced token applies at the next one. A token of another Asana user is refused. 「改用保管庫項目」 on a connected account switches it: its rules, imported tasks and read comments stay, and a previous OAuth grant is revoked and removed.
 
 ## Connect over OAuth
 
@@ -15,7 +15,7 @@ Each installation uses its own Asana app. In the [Asana developer console](https
 
 Enter the app's client ID and secret in settings. The secret and every account's tokens are stored encrypted on the host and never sent to the page.
 
-Each person connects their own Asana account. Click 「用 Asana 登入連結」 (「連結 Asana」 on hosts without the vault picker), approve access on Asana, and paste the code back within ten minutes. Reconnecting must use the same Asana user. Disconnecting revokes the grant at Asana, or releases the vault item, and keeps the rules, which stop until the account is connected again.
+Each person connects their own Asana account. Click 「用 Asana 登入」, approve access on Asana, and paste the code back within ten minutes. Reconnecting must use the same Asana user. Disconnecting revokes the grant at Asana, or releases the vault item, and keeps the rules, which stop until the account is connected again.
 
 ## Rules
 

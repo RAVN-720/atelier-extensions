@@ -1,6 +1,6 @@
 {
   "name": "atelier-google",
-  "version": "1.3.0",
+  "version": "1.3.1",
   "displayName": "Google Account",
   "displayNames": {"zh-TW": "Google 帳號", "en": "Google Account"},
   "tags": ["google", "account", "calendar", "invitations"],

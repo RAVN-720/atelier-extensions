@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { AsanaSyncSettings } from './AsanaSyncSettings'
 import type { ViewBridge } from './bridge'
 import type { Account, Options, Preview, Rule, SyncView } from './contracts'
+import { SCOPES } from '../oauth.mjs'
 import { migrateLegacy } from '../store.mjs'
 
 afterEach(cleanup)
@@ -208,7 +209,7 @@ it('connects an account: saves the Asana app, opens consent in the browser, then
   expect(await screen.findByRole('heading', { name: '連線帳號' })).toBeInTheDocument()
   expect(screen.queryByRole('heading', { name: '同步規則' })).not.toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: '設定 Asana 應用程式' }))
-  expect(screen.getByText(/urn:ietf:wg:oauth:2.0:oob/)).toBeInTheDocument()
+  expect(screen.getByText(/urn:ietf:wg:oauth:2.0:oob/)).toHaveTextContent(SCOPES)
   fireEvent.change(screen.getByRole('textbox', { name: '用戶端 ID' }), { target: { value: 'client-1' } })
   fireEvent.change(screen.getByLabelText('用戶端密鑰'), { target: { value: 'secret-1' } })
   fireEvent.click(screen.getByRole('button', { name: /授權範圍/ }))
@@ -216,8 +217,12 @@ it('connects an account: saves the Asana app, opens consent in the browser, then
   fireEvent.click(screen.getByRole('button', { name: '儲存應用程式設定' }))
   await waitFor(() => expect(call).toHaveBeenCalledWith('atelier-asana-sync.saveApp', { clientId: 'client-1', clientSecret: 'secret-1', scopeMode: 'full' }, expect.any(String)))
 
-  fireEvent.click(await screen.findByRole('button', { name: '新增連線' }))
+  fireEvent.click(await screen.findByRole('button', { name: '用 Asana 登入' }))
   await waitFor(() => expect(openExternal).toHaveBeenCalledWith('https://app.asana.com/-/oauth_authorize?client_id=client&state=s1'))
+  fireEvent.click(screen.getByRole('button', { name: '開啟 Asana 授權頁' }))
+  expect(openExternal).toHaveBeenCalledTimes(2)
+  expect(openExternal.mock.calls[1]).toEqual(openExternal.mock.calls[0])
+  expect(call.mock.calls.filter(([path]) => path.endsWith('.startConnect'))).toHaveLength(1)
   fireEvent.change(screen.getByRole('textbox', { name: '貼上 Asana 顯示的授權碼' }), { target: { value: 'code-1' } })
   fireEvent.click(screen.getByRole('button', { name: '完成連線' }))
   await waitFor(() => expect(call).toHaveBeenCalledWith('atelier-asana-sync.finishConnect', { code: 'code-1' }, expect.any(String)))
@@ -281,7 +286,7 @@ it('connects and switches accounts through the vault picker, without an Asana ap
   const requestHost = vi.fn().mockResolvedValueOnce(null).mockRejectedValueOnce(new Error('保管庫選擇視窗已開啟。')).mockResolvedValue({ id: 'grant-1' })
   vi.stubGlobal('atelierView', { requestHost })
   mount(call)
-  const add = await screen.findByRole('button', { name: '新增連線' })
+  const add = await screen.findByRole('button', { name: '選擇 Asana 個人存取權杖' })
   expect(screen.queryByRole('textbox', { name: '用戶端 ID' })).not.toBeInTheDocument()
   fireEvent.click(add)
   fireEvent.click(add)
@@ -301,9 +306,11 @@ it('connects and switches accounts through the vault picker, without an Asana ap
 it('keeps an edited OAuth app intact while checking an account', async () => {
   const { call } = host(view({ supported: { oauth: true, vault: true } }))
   mount(call)
-  const advanced = await screen.findByText('進階 · Asana OAuth 應用程式')
+  expect(await screen.findByRole('button', { name: '用 Asana 登入' })).toBeEnabled()
+  const advanced = await screen.findByText('進階 · 權杖與應用程式設定')
   expect(advanced.closest('details')).not.toHaveAttribute('open')
   fireEvent.click(advanced)
+  expect(screen.getByRole('button', { name: '選擇 Asana 個人存取權杖' })).toBeEnabled()
   fireEvent.click(screen.getByRole('button', { name: '變更應用程式設定' }))
   fireEvent.change(screen.getByRole('textbox', { name: '用戶端 ID' }), { target: { value: 'new-client' } })
   fireEvent.click(screen.getByRole('button', { name: /^Alex/ }))

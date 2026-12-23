@@ -26,9 +26,11 @@ const triggers = [
 const stopped = (rule) => rule.enabled && !!rule.error
 const allStopped = ({ rules }) => rules.some(stopped) && !rules.some((rule) => rule.enabled && !stopped(rule))
 const ruleState = (rule) => (stopped(rule) ? uiText('已停止') : rule.enabled ? uiText('同步中') : uiText('已暫停'))
+const needsAccess = (data) => !!data.installUrl && !data.available.length && !data.reauth
 function stateOf(data) {
   if (data.reauth) return uiText('需要重新連接')
   if (data.pending) return data.pending.enabled ? uiText('等待儲存庫') : uiText('已暫停')
+  if (needsAccess(data)) return uiText('等待儲存庫')
   if (!data.rules.length) return uiText('已連線')
   return allStopped(data) ? uiText('已停止') : data.rules.some((rule) => rule.enabled) ? uiText('同步中') : uiText('已暫停')
 }
@@ -115,6 +117,7 @@ function Account({ data, projects, disabled, run, connect, onError, onOpen, back
   useUiLocale()
   const { id, rules } = data
   const readable = data.available.length > 0
+  const manage = () => globalThis.atelierView.openExternal(data.installUrl)
   // After the detail page has put the focus on its back control.
   useEffect(() => {
     if (focus) [...document.querySelectorAll('[data-part=connection-row]')].find((row) => row.dataset.id === focus)?.focus()
@@ -157,6 +160,7 @@ function Account({ data, projects, disabled, run, connect, onError, onOpen, back
           </div>
         )}
         <footer>
+          {readable && data.installUrl && <Button onClick={manage}>{uiText('管理 GitHub 儲存庫權限')}</Button>}
           <SignInButton data={data} connect={connect} onError={onError} variant={data.reauth ? 'primary' : undefined} disabled={disabled}>
             {data.kind === 'oauth' ? uiText('重新連接') : uiText('改用 GitHub 登入')}
           </SignInButton>
@@ -172,16 +176,16 @@ function Account({ data, projects, disabled, run, connect, onError, onOpen, back
         }
       >
         {data.pending && <small>{pendingText(data.pending, projects)}</small>}
-        {!data.pending && !readable && <small>{uiText('目前沒有可讀取的儲存庫。')}</small>}
+        {needsAccess(data) ? (
+          <>
+            <small>{uiText('請在 GitHub 選擇要授權的儲存庫，完成後這裡會自動更新。')}</small>
+            <footer>
+              <Button variant="primary" onClick={manage}>{uiText('在 GitHub 選擇儲存庫')}</Button>
+            </footer>
+          </>
+        ) : !data.pending && !readable && <small>{uiText('目前沒有可讀取的儲存庫。')}</small>}
         {!data.pending && readable && !rules.length && <small>{uiText('尚未新增同步規則。')}</small>}
         {rules.length > 0 && <Rules rules={rules} projects={projects} onOpen={onOpen} />}
-        {data.installUrl && (
-          <footer>
-            <Button variant={readable ? undefined : 'primary'} onClick={() => globalThis.atelierView.openExternal(data.installUrl)}>
-              {uiText('在 GitHub 選擇儲存庫')}
-            </Button>
-          </footer>
-        )}
       </SettingsSection>
     </ConnectionDetail>
   )
@@ -466,23 +470,47 @@ function App() {
       if (id === latest.current && ++failures.current >= 2) setOffline(true)
     }
   }
+  const current = data?.connections.find((c) => c.id === account)
+  const waiting = useRef(false)
+  waiting.current = current && needsAccess(current) && !current.retryAt
   useEffect(() => {
-    // Calls are refused until the host marks the view active, so the first read waits for that.
-    let active = false
+    // The browser may finish installation without giving focus back to this frame.
+    // Refresh the live list while waiting, then go back to local reads.
+    let active = false, reading = false
+    const renew = async () => {
+      if (!active || !account || document.hidden || reading) return
+      reading = true
+      try {
+        await call('repositories', { id: account })
+        if (active) await load()
+      } catch {
+        // Keep the confirmed list during a transient GitHub failure.
+      } finally {
+        reading = false
+      }
+    }
     const stop = globalThis.atelierView.onState((state) => {
-      if (state.active && !active) load()
+      const opened = state.active && !active
       active = state.active
+      if (opened) {
+        load()
+        renew()
+      }
     })
-    const timer = setInterval(() => active && load(), 15000)
-    return () => (stop(), clearInterval(timer))
-  }, [])
-  useEffect(() => {
-    if (!account) return
-    // The person may have changed the repositories on GitHub; the list renews in place when they come back.
-    const renew = () => void call('repositories', { id: account }).then(load, () => {})
-    renew()
+    const timer = setInterval(() => {
+      if (!active) return
+      load()
+      if (waiting.current) renew()
+    }, 15000)
     window.addEventListener('focus', renew)
-    return () => window.removeEventListener('focus', renew)
+    document.addEventListener('visibilitychange', renew)
+    return () => {
+      active = false
+      stop()
+      clearInterval(timer)
+      window.removeEventListener('focus', renew)
+      document.removeEventListener('visibilitychange', renew)
+    }
   }, [account])
   const writing = useRef(false)
   async function run(op, input) {
@@ -515,7 +543,6 @@ function App() {
   const error = [offline && uiText('無法讀取設定。'), errors[page]].filter(Boolean).join(' ')
   if (!data) return error ? <p role="alert">{error}</p> : <LoadingSkeleton label="GitHub" />
   const notice = error && <p role="alert">{error}</p>
-  const current = data.connections.find((c) => c.id === account)
   const common = { data: current, projects: data.projects, disabled: pending, run, notice }
   if (current && rule)
     return (

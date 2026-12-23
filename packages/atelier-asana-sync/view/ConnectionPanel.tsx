@@ -10,7 +10,7 @@ import type { Account } from './contracts'
 import { accountLabel } from './rule-model'
 import type { AsanaSync } from './useAsanaSync'
 
-const SCOPES = 'users:read workspaces:read projects:read tasks:read tasks:write'
+const SCOPES = 'users:read workspaces:read projects:read tasks:read stories:read tasks:write'
 
 function rowOf(account: Account) {
   const name = accountLabel(account)
@@ -32,7 +32,7 @@ export function ConnectionPanel({ sync, alerts, children, detail }: { detail: (a
   const [clientId, setClientId] = useState(app?.clientId ?? '')
   const [clientSecret, setClientSecret] = useState('')
   const [scopeMode, setScopeMode] = useState<'scoped' | 'full'>(app?.scopeMode ?? 'scoped')
-  const [connecting, setConnecting] = useState<{ accountId: string | null } | null>(null)
+  const [connecting, setConnecting] = useState<{ accountId: string | null; url: string } | null>(null)
   const [code, setCode] = useState('')
   const [confirmDisconnect, setConfirmDisconnect] = useState<string | null>(null)
   // Escape, back and a removed account must leave the same clean detail state.
@@ -55,9 +55,9 @@ export function ConnectionPanel({ sync, alerts, children, detail }: { detail: (a
     if (busy) return
     const result = await sync.write<{ url: string }>('startConnect', accountId ? { accountId } : {})
     if (!result?.url) return
-    sync.openExternal(result.url)
     setCode('')
-    setConnecting({ accountId })
+    setConnecting({ accountId, url: result.url })
+    sync.openExternal(result.url)
   }
   const cancelConnect = () => { setConnecting(null); setCode('') }
   const finish = async () => {
@@ -65,7 +65,7 @@ export function ConnectionPanel({ sync, alerts, children, detail }: { detail: (a
     if (await sync.write('finishConnect', { code })) cancelConnect()
   }
   const pickItem = (label: string, accountId?: string) => <CredentialButton title={uiText("選擇 Asana 個人存取權杖")}
-    variant={accountId ? 'secondary' : 'primary'} disabled={lock} aria-disabled={busy || undefined} onError={setPickError}
+    variant={accountId || app ? 'secondary' : 'primary'} disabled={lock} aria-disabled={busy || undefined} onError={setPickError}
     onPick={async (item: { id: string }) => {
       setPickError(null)
       if (await sync.write('connectItem', { credential: item.id, ...(accountId ? { accountId } : {}) })) cancelConnect()
@@ -81,7 +81,9 @@ export function ConnectionPanel({ sync, alerts, children, detail }: { detail: (a
     {!data.supported.oauth && <p role="alert">{uiText("這版 Atelier 不支援在設定頁連結 Asana，請先更新 Atelier。")}</p>}
   </>
   const codeForm = connecting && <form className="connect-code" onSubmit={event => { event.preventDefault(); void finish() }}>
-    <p className="hint">{uiText("已在瀏覽器開啟 Asana 授權頁。同意後，Asana 會顯示一組授權碼。")}</p>
+    <div className="account-actions">
+      <Button disabled={lock} aria-disabled={busy || undefined} onClick={() => sync.openExternal(connecting.url)}>{uiText("開啟 Asana 授權頁")}</Button>
+    </div>
     <label>{uiText("貼上 Asana 顯示的授權碼")}
       <Input type="text" required value={code} autoFocus autoComplete="off" spellCheck={false} onChange={event => setCode(event.currentTarget.value)}/>
     </label>
@@ -95,8 +97,8 @@ export function ConnectionPanel({ sync, alerts, children, detail }: { detail: (a
     setScopeMode(app?.scopeMode ?? 'scoped')
     setEditingApp(true)
   }}>{app ? uiText('變更應用程式設定') : uiText('設定 Asana 應用程式')}</Button>
-  const login = <Button variant={vault ? 'secondary' : 'primary'} disabled={lock} aria-disabled={busy || undefined} onClick={() => void connect(null)}>
-    {vault ? uiText('用 Asana 登入') : uiText('新增連線')}
+  const login = <Button variant="primary" disabled={lock} aria-disabled={busy || undefined} onClick={() => void connect(null)}>
+    {uiText('用 Asana 登入')}
   </Button>
   const choosing = data.supported.oauth && !connecting && !editingApp
   const appForm = editingApp && <SettingsSection title={uiText('Asana 應用程式')}>
@@ -126,10 +128,10 @@ export function ConnectionPanel({ sync, alerts, children, detail }: { detail: (a
         const count = data.rules.filter(rule => rule.accountId === item.id).length
         return { ...row, project: [row.project, msg`${count} 條同步規則`].filter(Boolean).join(' · ') }
       })} onOpen={nav.open} focus={nav.returnTo}
-        add={choosing && (vault ? pickItem(uiText('新增連線')) : app ? login : setup)}
+        add={choosing && (app ? login : vault ? pickItem(uiText('選擇 Asana 個人存取權杖')) : setup)}
         advanced={choosing && (app || vault) && <details data-part="advanced">
-          <summary>{uiText('進階 · Asana OAuth 應用程式')}</summary>
-          <div className="account-actions">{vault && app && login}{setup}</div>
+          <summary>{vault && app ? uiText('進階 · 權杖與應用程式設定') : uiText('進階 · Asana OAuth 應用程式')}</summary>
+          <div className="account-actions">{vault && app && pickItem(uiText('選擇 Asana 個人存取權杖'))}{setup}</div>
         </details>}
         after={<>{!connecting?.accountId && codeForm}{appForm}{children}</>}
       >{!account && warnings}</ConnectionList>

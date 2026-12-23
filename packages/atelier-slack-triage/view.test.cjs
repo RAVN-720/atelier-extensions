@@ -192,7 +192,7 @@ test('refreshes keep the page and edits; removing a connection says it cannot be
   assert.deepEqual(calls.find(([m]) => m === 'disconnect')[1], { slot: 'one' })
   await waitFor(() => $('[data-part=connection-list]'))
   assert.equal($('[data-part=connection-row]'), null)
-  assert.ok(button('新增連線'))
+  assert.ok(button('選擇 Slack 使用者權杖'))
 })
 
 test('a stopped workspace shows its error on the row; Escape goes back; a new connection opens its page', async (t) => {
@@ -202,7 +202,7 @@ test('a stopped workspace shows its error on the row; Escape goes back; a new co
   stopped.sync = { error: '工作區或專案綁定衝突，已停止同步。請核對原設定。' }
   server.read = () => ({ connections: [connection(), stopped] })
   server.pick = () => grant('g3', 'SOUTH')
-  button('新增連線').click()
+  button('選擇 Slack 使用者權杖').click()
   await waitFor(() => $('[data-part=connection-detail]'))
   assert.equal($('[data-part=connection-detail] h1').textContent, 'south.slack.com · U2')
   assert.match($('[role=alert]').textContent, /綁定衝突/)
