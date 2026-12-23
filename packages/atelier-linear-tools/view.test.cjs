@@ -60,19 +60,26 @@ test('settings: pick a vault item, choose project and team, and removal asks twi
   const row = await waitFor(() => w.document.querySelector('[data-part=connection-row]'))
   assert.equal(row.textContent, 'Mira · Northwind需要設定')
   row.click()
-  await waitFor(() => button('啟用'))
+  await waitFor(() => button('新增工單規則'))
+  button('新增工單規則').click()
+  await waitFor(() => button('手動輸入'))
+  button('手動輸入').click()
+  await waitFor(() => button('從清單選擇'))
   const page = w.document.querySelector('[data-part=connection-detail]').textContent
   assert.match(page, /Mira · Northwind/)
-  assert.deepEqual([...w.document.querySelectorAll('[data-part=section-heading] h2')].map((h) => h.textContent), ['帳號設定', '工單設定'])
+  assert.deepEqual([...w.document.querySelectorAll('[data-part=section-heading] h2')].map((h) => h.textContent), ['帳號設定', '工單規則'])
   assert.doesNotMatch(page, /Slack/)
   change(w.document.querySelector('select'), 'store')
   change(w.document.querySelector('input[placeholder=ENG]'), 'eng')
-  button('啟用').click()
+  button('儲存').click()
   await waitFor(() => calls.some(([m]) => m === 'configure'))
   assert.deepEqual(JSON.parse(JSON.stringify(calls.find(([m]) => m === 'configure')[1])), {
     id: 'l1',
     projectId: 'store',
-    teamKey: 'eng',
+    teamKey: 'ENG',
+    ruleId: null,
+    linearProjectId: '',
+    enabled: true,
     assignee: '',
   })
 
@@ -126,4 +133,72 @@ test('a task outside the connected projects shows nothing', async (t) => {
   await waitFor(() => calls.length)
   await new Promise((r) => setTimeout(r, 20))
   assert.equal(w.document.getElementById('root').textContent, '')
+})
+
+test('settings: team and project choices follow the selected account and editing one rule preserves siblings', async t => {
+  const first = { id: 'r1', teamKey: 'ENG', projectId: 'store', enabled: true }
+  const second = { id: 'r2', teamKey: 'OPS', projectId: 'store', enabled: false }
+  const account = { ...connection, id: 'l2', who: { name: 'Ola' }, rules: [first, second] }
+  const { w, calls, button, change } = await mount(t, {}, {
+    list: () => ({ projects, connections: [connection, account] }),
+    sources: ({ teamKey }) => ({
+      options: teamKey ? [{ id: 'p1', name: 'Reports' }] : [{ id: 'ENG', name: 'Engineering' }, { id: 'OPS', name: 'Operations' }],
+    }),
+    configure: input => {
+      if (input.remove) account.rules = account.rules.filter(r => r.id !== input.ruleId)
+      else Object.assign(second, input, { id: input.ruleId, linearProjectName: 'Reports' })
+    },
+  })
+  const row = await waitFor(() => w.document.querySelector('[data-id=l2]'))
+  assert.match(row.textContent, /2 條工單規則/)
+  row.click()
+  const open = () => w.document.querySelector('[data-id=r2]')
+  const rule = await waitFor(open)
+  assert.match(rule.textContent, /已暫停/)
+  rule.click()
+  await waitFor(() => w.document.querySelector('option[value=p1]'))
+  assert.deepEqual(calls.filter(([m]) => m === 'sources').map(([, i]) => i.id), ['l2', 'l2'])
+  change(w.document.querySelectorAll('select')[2], 'p1')
+  w.document.querySelector('input[type=checkbox]').click()
+  button('儲存').click()
+  const saved = await waitFor(() => open()?.textContent.includes('Reports') && open())
+  assert.match(saved.textContent, /已啟用/)
+  assert.deepEqual(JSON.parse(JSON.stringify(calls.find(([m]) => m === 'configure')[1])), {
+    id: 'l2', ruleId: 'r2', projectId: 'store', teamKey: 'OPS', linearProjectId: 'p1', assignee: '', enabled: true,
+  })
+  saved.click()
+  const remove = await waitFor(() => button('移除規則'))
+  remove.click()
+  const confirm = await waitFor(() => button('確認移除'))
+  assert.match(w.document.querySelector('[role=status]').textContent, /無法復原/)
+  assert.equal(account.rules.length, 2)
+  confirm.click()
+  await waitFor(() => w.document.querySelector('[data-id=r1]'))
+  assert.deepEqual(account.rules, [first])
+  assert.equal(open(), null)
+})
+
+test('task: select a source before searching or writing and discard links from the previous team', async t => {
+  const taskId = 'task-5'
+  const { w, calls, button, change } = await mount(t, { taskId }, {
+    task: () => ({ taskId, open: true, state: 'none', sources: [
+      { id: 'one', label: 'Mira · ENG', teamKey: 'ENG' },
+      { id: 'two', label: 'Ola · OPS', teamKey: 'OPS' },
+    ] }),
+    search: () => ({ issues: [{ ticket: 'ENG-5', title: 'Report' }] }),
+  })
+  const choose = await waitFor(() => w.document.querySelector('select'))
+  assert.equal(button('建立 Linear 工單').disabled, true)
+  change(choose, 'one')
+  await waitFor(() => !button('連結既有工單').disabled)
+  button('連結既有工單').click()
+  const search = await waitFor(() => button('找相似工單'))
+  search.click()
+  await waitFor(() => w.document.querySelector('[data-part=candidate]'))
+  assert.equal(calls.find(([method]) => method === 'search')[1].sourceId, 'one')
+  change(choose, 'two')
+  await waitFor(() => !w.document.querySelector('[data-part=candidate]'))
+  button('建立 Linear 工單').click()
+  const created = await waitFor(() => calls.find(([method]) => method === 'decide'))
+  assert.equal(created[1].sourceId, 'two')
 })

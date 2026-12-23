@@ -5,12 +5,13 @@ Creates or links a Linear issue for any Atelier task in a connected project, wha
 ## 設定 → Linear
 
 - **新增連線** picks the vault item with a Linear personal API key. The connection pins that Linear account; another account's key is refused. The package keeps a handle to the item and reads the value for each call, so a rotated key applies at once.
-- Each connection serves one Atelier project (a project has at most one connection) and names the Linear team key for new issues and, optionally, the assignee's Linear user ID (empty means the key's owner).
-- **移除連線** ends issue writing for that project and deletes the connection's settings and per-task choices. It cannot be undone. Linear issues, tasks and vault items stay.
+- Open an account and choose **新增工單規則** to map a Linear team to an Atelier project. Optionally select a Linear project and assignee. The team and project lists use that account’s credential. You can also enter a team key and project ID manually. Leave the assignee blank to assign new issues to the key’s owner.
+- Repeat for additional teams, projects or destinations. An earlier single-team connection appears as its first rule. Each rule can be edited, paused or removed separately. Removing a rule permanently deletes its settings and keeps existing issue links.
+- **移除連線** permanently deletes this account’s rules and per-task choices. Linear issues, tasks, vault items and other accounts’ settings stay.
 
 ## On a task
 
-A task in a connected project shows a Linear section while it is in progress or in the backlog:
+A task in a connected project shows a Linear section while it is in progress or in the backlog. When multiple rules match, choose the account and source first. Searches and links are limited to the selected team and optional Linear project. New issues use the same destination. Retries stay on the original account and rule.
 
 - **建立 Linear 工單** creates one issue titled after the task. A retry after a lost answer reads the issue back instead of creating another.
 - **連結既有工單** takes an issue key of the team; 找相似工單 lists open issues whose title contains the task title. An issue already linked to another task is refused.

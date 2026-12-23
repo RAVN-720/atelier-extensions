@@ -91,6 +91,7 @@ test('an inline comment on an owned page is one event with the owned pages above
   await w.round()
   assert.equal(w.routed.length, 1)
   const [event] = w.routed
+  assert.equal(event.recipient, ME)
   assert.equal(event.scope, link(id(2)) + '?d=' + id(1, 'd'))
   assert.equal(event.resource, link(id(2)))
   assert.deepEqual(event.parents, [link(id(1))])
@@ -180,6 +181,10 @@ function installed(t, w) {
   const people = { sample: ME, other: OTHER }
   t.mock.method(globalThis, 'fetch', async (address, init) => {
     const token = init.headers.Authorization.slice(7)
+    if (address.endsWith('users/me') && p.bots?.[token])
+      return Response.json({ id: BOT, type: 'bot', bot: {
+        owner: { type: 'user', user: { id: ME, name: 'Sample' } }, workspace_name: 'Studio', workspace_id: p.bots[token],
+      } })
     if (address.endsWith('users/me'))
       return people[token]
         ? Response.json({ id: people[token], type: 'person', name: token })
@@ -305,4 +310,80 @@ test('settings: replacing an item keeps the account, and a refused item is relea
   assert.deepEqual([gone.credential, gone.status.error], [null, '請重新選擇保管庫項目。'])
   p.view = false
   await assert.rejects(p.commands.list(), /設定操作/)
+})
+
+test('one Notion account routes exact pages before catch-all, keeps receipts, and removes only the selected rule', async t => {
+  const w = world(t)
+  w.add(1)
+  w.add(2)
+  const p = installed(t, w)
+  await p.commands.connect({ credential: 'c' })
+  const [{ id: account }] = await p.list()
+  const input = { id: account, rule: null, projectId: 'one', pageId: 'https://www.notion.so/Plan-' + id(1) + '?p=1', workflowId: 'flow', enabled: true }
+  await p.commands.configure(input)
+  await p.commands.configure({ id: account, rule: null, projectId: 'two', pageId: null, enabled: true })
+  w.say(id(1), id(1), 1, 1, 1)
+  w.say(id(2), id(2), 2, 2, 2)
+  await p.idle()
+  const [exact, broad] = (await p.list())[0].rules
+  assert.deepEqual(p.routed.map(e => [e.resource, e.projectId, e.workflowId]).sort(), [
+    [link(id(1)), 'one', 'flow'], [link(id(2)), 'two', undefined],
+  ])
+  assert.equal(exact.pageId, id(1))
+  assert.equal(exact.status.delivered, 1)
+  assert.equal(broad.status.delivered, 1)
+  await assert.rejects(p.commands.configure({ ...input, pageId: dashed(id(1)) }), /已有同步規則/)
+  await assert.rejects(p.commands.configure({ ...input, pageId: 'https://example.invalid/' + id(2) }), /頁面連結/)
+  await assert.rejects(p.commands.configure({ ...input, rule: 'foreign' }), /重新整理/)
+  await assert.rejects(p.commands.configure({ ...input, rule: undefined }), /重新整理/)
+  await p.commands.configure({ id: account, rule: exact.id, enabled: false })
+  w.say(id(1), id(1), 1, 3, 3)
+  await p.idle()
+  assert.equal(p.routed.length, 2)
+  assert.deepEqual([...p.grants], ['two'])
+  await p.commands.configure({ ...input, rule: exact.id })
+  await p.idle()
+  assert.equal(p.routed.length, 3)
+  assert.equal(p.routed[2].projectId, 'one')
+  await p.commands.configure({ id: account, rule: exact.id, remove: true })
+  assert.deepEqual((await p.list())[0].rules.map(r => r.id), [broad.id])
+  assert.deepEqual(p.released, [])
+  await p.idle()
+  assert.equal(p.routed.length, 3)
+  await p.commands.disconnect({ id: account })
+  assert.deepEqual(p.released, ['c'])
+  assert.equal(p.db.prepare('SELECT COUNT(*) n FROM connection_routed').get().n, 0)
+})
+
+test('a legacy Notion connection keeps its checkpoint and refuses a replaced token from another account', async t => {
+  const w = world(t)
+  w.add(1)
+  w.say(id(1), id(1), 1, 1, 1)
+  const p = installed(t, w)
+  const account = 'legacy'
+  const old = { id: account, account: ME, self: [ME], name: 'Sample', workspace: '', enabled: true, projectId: 'one', credential: 'c', revision: 1 }
+  p.db.prepare('INSERT INTO connections VALUES(?,?)').run(account, JSON.stringify(old))
+  createStore(p.db, account).markRouted(id(1, 'c'))
+  p.grants.add('one')
+  const [{ rules: [migrated] }] = await p.list()
+  assert.equal(migrated.id, account)
+  await p.commands.configure({ id: account, rule: migrated.id, pageId: link(id(1)), enabled: true, projectId: 'one' })
+  await p.idle()
+  assert.equal(p.routed.length, 0)
+  await assert.rejects(p.commands.configure({ id: account, projectId: 'two', enabled: true }), /重新整理/)
+  p.items.c.value = 'other'
+  await p.commands.sync({ id: account, rule: migrated.id })
+  await p.idle()
+  assert.match((await p.list())[0].rules[0].status.error, /另一個 Notion 帳號/)
+})
+
+test('same owner in identically named workspaces connects twice but a token cannot switch workspaces', async t => {
+  const p = installed(t, world(t))
+  p.bots = { sample: id(10), other: id(11) }
+  await p.commands.connect({ credential: 'a' })
+  await p.commands.connect({ credential: 'b' })
+  const { connections } = await p.commands.list()
+  assert.equal(connections.length, 2)
+  await assert.rejects(p.commands.connect({ id: connections[0].id, credential: 'b' }), /另一個/)
+  await assert.rejects(p.commands.connect({ credential: 'c' }), /已/)
 })

@@ -26,7 +26,7 @@ function prompt(source) {
 }
 
 /** What one connection has read. Connections never share pages or progress. */
-function createStore(db, connection) {
+function createStore(db, connection, account = connection) {
   db.exec(`CREATE TABLE IF NOT EXISTS connection_pages(
     connection TEXT NOT NULL, id TEXT NOT NULL, title TEXT NOT NULL, parents TEXT NOT NULL, is_row INTEGER NOT NULL,
     seen_at INTEGER NOT NULL, read_at INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(connection, id));
@@ -52,10 +52,11 @@ function createStore(db, connection) {
         ...sql('SELECT * FROM connection_pages WHERE connection=? AND is_row=1 ORDER BY read_at LIMIT ?').all(connection, rowsPerRound),
       ].map((p) => ({ ...p, parents: JSON.parse(p.parents) })),
     read: (id, at) => sql('UPDATE connection_pages SET read_at=? WHERE connection=? AND id=?').run(at, connection, id),
-    routed: (id) => !!sql('SELECT 1 FROM connection_routed WHERE connection=? AND id=?').get(connection, id),
-    markRouted: (id) => sql('INSERT OR IGNORE INTO connection_routed VALUES(?,?)').run(connection, id),
-    clear: () => {
-      for (const table of ['pages', 'routed', 'state']) sql(`DELETE FROM connection_${table} WHERE connection=?`).run(connection)
+    routed: (id) => !!sql('SELECT 1 FROM connection_routed WHERE connection=? AND id=?').get(account, id),
+    markRouted: (id) => sql('INSERT OR IGNORE INTO connection_routed VALUES(?,?)').run(account, id),
+    clear: (disconnect = false) => {
+      if (disconnect) sql('DELETE FROM connection_routed WHERE connection=?').run(account)
+      for (const table of ['pages', 'state']) sql(`DELETE FROM connection_${table} WHERE connection=?`).run(connection)
     },
   }
 }
@@ -111,6 +112,7 @@ async function discover({ client, store, self, now, alive }) {
     newest = Math.max(newest, edited || 0)
     if (page.archived || page.in_trash || !self.has(plain(page.created_by?.id))) continue
     const above = await ancestors(page)
+    if (!alive()) return
     store.save({
       id: plain(page.id),
       title: titleOf(page),
@@ -119,6 +121,7 @@ async function discover({ client, store, self, now, alive }) {
       at: now,
     })
   }
+  if (!alive()) return
   store.set('listed', newest)
   if (full) {
     store.prune(now)
@@ -149,6 +152,7 @@ function events(page, comments, { self, account, projectId, workflowId }) {
         self: c.self,
         event: {
           projectId,
+          recipient: account,
           ...(workflowId && { workflowId }),
           key,
           at: c.at,
@@ -172,9 +176,30 @@ function events(page, comments, { self, account, projectId, workflowId }) {
     })
 }
 
-async function round({ client, store, config, intake, now = Date.now(), alive = () => true }) {
+async function round({ client, store, config, intake, now = Date.now(), alive = () => true, deliver = work => work() }) {
   const self = new Set(config.self)
-  await discover({ client, store, self, now, alive })
+  let due, total
+  if (config.pageId) {
+    // An exact source never lists or routes sibling pages.
+    const page = await client.page(config.pageId)
+    if (page.archived || page.in_trash || plain(page.id) !== config.pageId || !self.has(plain(page.created_by?.id)))
+      throw { code: 'not_mine' }
+    due = [{ id: config.pageId, title: titleOf(page), parents: [] }]
+    total = 1
+  } else {
+    await discover({ client, store, self, now, alive })
+    if (!alive()) return
+    // Paused page rules keep their page out of the account-wide rule.
+    const reserved = new Set(config.rules?.map(rule => rule.pageId))
+    total = store.count()
+    due = store.due().filter(page => {
+      if (!reserved.has(page.id)) return true
+      // Keep reserved database rows from crowding out the next batch.
+      store.read(page.id, now)
+      total--
+      return false
+    })
+  }
   let delivered = 0, failures = 0
   let stopped = null
   async function read(page) {
@@ -193,30 +218,32 @@ async function round({ client, store, config, intake, now = Date.now(), alive = 
       for (const thread of threads.values())
         for (const { id, self: own, event } of events(page, [...thread.values()], { ...config, self })) {
           if (!alive()) break
-          if (store.routed(id)) continue
-          if (own) await intake.invalidate(event)
-          else if ((await intake.route(event)).action !== 'duplicate') delivered++
-          store.markRouted(id)
+          await deliver(async () => {
+            if (!alive() || store.routed(id)) return
+            if (own) await intake.invalidate(event)
+            else if ((await intake.route(event)).action !== 'duplicate') delivered++
+            store.markRouted(id)
+          })
         }
-      store.read(page.id, now)
+      if (alive() && !config.pageId) store.read(page.id, now)
     } catch (e) {
       if (e.status === 401 || e.code === 'restricted_resource') stopped = e
-      else if (e.code === 'object_not_found') store.drop(page.id)
+      else if (e.code === 'object_not_found' && !config.pageId && alive()) { store.drop(page.id); total-- }
       else failures++
     }
   }
   // The client spaces the requests; reading a few pages at once only hides the waiting for answers.
-  const due = store.due().values()
+  const pages = due.values()
   await Promise.all(
     Array.from({ length: 4 }, async () => {
-      for (const page of due) {
+      for (const page of pages) {
         if (stopped || !alive()) return
         await read(page)
       }
     }),
   )
   if (stopped) throw stopped
-  return { delivered, failures, pages: store.count() }
+  return { delivered, failures, pages: total, ...(config.pageId && { title: due[0].title }) }
 }
 
 module.exports = { createStore, round, events }

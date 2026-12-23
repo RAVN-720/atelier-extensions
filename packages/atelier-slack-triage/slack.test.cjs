@@ -215,3 +215,18 @@ test('oldest due channels are checked first when one cycle cannot process all ch
   await f.client.poll()
   assert.equal(new Set(f.calls.map(c=>c.fields.channel)).size,26)
 })
+
+test('app events for another person in a shared workspace fall back to user-token polling', async t => {
+  const f = fixture(t, () => ok({ messages: [] }), { appToken: 'app-key', sharedWorkspace: () => true })
+  f.client.start()
+  await f.client.poll()
+  const socket = f.sockets[0]
+  await socket.emit({ type: 'hello' })
+  const emit = (id, authorizations) => socket.emit({ type: 'events_api', envelope_id: id,
+    payload: { team_id: teamId, event_id: id, event: { channel, ...message(root) }, authorizations } })
+  await emit('other', [{ user_id: 'U444' }])
+  await emit('unknown')
+  await emit('mine', [{ user_id: userId, team_id: teamId }])
+  assert.deepEqual(f.messages.map(message => message.eventId), ['mine'])
+  assert.equal(socket.sent.length, 3)
+})

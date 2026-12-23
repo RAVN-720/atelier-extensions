@@ -1,7 +1,7 @@
 import { getLocale, t as uiText, useLocale as useUiLocale } from './messages'
 import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { Button, Input } from '../../view-ui/Controls'
+import { Button, Checkbox, Input } from '../../view-ui/Controls'
 import { ConnectionDetail, ConnectionList, RemoveConnection, useConnectionNav } from '../../view-ui/Connections'
 import { ConnectAccountButton } from '../../view-ui/ConnectAccountButton'
 import { CredentialButton, credentialLabel } from '../../view-ui/CredentialButton'
@@ -46,6 +46,7 @@ function Authorization({ id, pending, disabled, run }) {
   )
 }
 
+const projectIdsOf = data => data.projectIds ?? (data.projectId ? [data.projectId] : [])
 const projectName = (projects, id) => projects.find((p) => p.id === id)?.name || ''
 const adding = 'pending'
 
@@ -55,7 +56,7 @@ function rowOf(data, projects) {
     name: data.email,
     state: states[data.state],
     attention: data.state !== 'ready',
-    project: projectName(projects, data.projectId),
+    project: projectIdsOf(data).map(id => projectName(projects, id)).filter(Boolean).join(getLocale() === 'en' ? ', ' : '、'),
     error: data.error || (!data.credential && data.kind !== 'account' ? uiText('OAuth 用戶端已刪除') : ''),
   }
 }
@@ -88,7 +89,7 @@ function Connection({ data, projects, disabled, run, begin, link, onError, back,
         />
       }
     >
-      <Fields key={data.projectId} data={data} projects={projects} disabled={disabled} run={run} begin={begin} link={link} onError={onError} />
+      <Fields key={JSON.stringify(projectIdsOf(data))} data={data} projects={projects} disabled={disabled} run={run} begin={begin} link={link} onError={onError} />
     </ConnectionDetail>
   )
 }
@@ -96,8 +97,9 @@ function Connection({ data, projects, disabled, run, begin, link, onError, back,
 function Fields({ data, projects, disabled, run, begin, link, onError }) {
   useUiLocale()
   const { id, email, state, credential, capabilities, pending, kind } = data
-  const [projectId, setProject] = useState(data.projectId || '')
-  const changed = projectId !== (data.projectId || '')
+  const saved = projectIdsOf(data)
+  const [projectIds, setProjects] = useState(saved)
+  const changed = projectIds.length !== saved.length || saved.some(id => !projectIds.includes(id))
   const account = kind === 'account'
   const reconnect = !pending && (
     <ConnectAccountButton
@@ -113,57 +115,53 @@ function Fields({ data, projects, disabled, run, begin, link, onError }) {
     </ConnectAccountButton>
   )
   return (
-    <SettingsSection title={uiText('帳號設定')} action={reconnect}>
-      {pending && <Authorization id={id} pending={pending} disabled={disabled} run={run} />}
-      <div data-part="google-permissions">
-        <span>{uiText("權限")}</span>
-        <strong>{capabilities.length ? capabilities.map(uiText).join(getLocale() === 'en' ? ', ' : '、') : uiText('只有帳號身分')}</strong>
-      </div>
-      <label>
-        {uiText("可寄送日曆邀請的專案")}
-        <select value={projectId} disabled={disabled} onChange={(e) => setProject(e.target.value)}>
-          <option value="" disabled>
-            {uiText("選擇專案")}
-          </option>
-          {projects.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.name}
-            </option>
-          ))}
-        </select>
-      </label>
-      {changed && (
-        <footer>
-          <Button variant="primary" disabled={disabled || !projectId} onClick={() => run('configure', { id, projectId })}>
-            {uiText("儲存")}
-          </Button>
-        </footer>
-      )}
-      {!account && !pending && (
-        <details data-part="advanced">
-          <summary>{uiText("進階 · 自己的 OAuth 用戶端")}</summary>
-          <div data-part="credential">
-            <span>
-              {uiText("OAuth 用戶端")}
-              <strong>{credentialLabel(credential) || uiText('已刪除')}</strong>
-            </span>
-            <CredentialButton
-              title={uiText(pickTitle)}
-              disabled={disabled}
-              onPick={(item) => begin({ id, credential: item.id })}
-              onError={onError}
-            >
-              {uiText("更換")}
-            </CredentialButton>
-          </div>
-          <footer>
-            <Button disabled={disabled} onClick={() => begin({ id })}>
-              {uiText("用這個用戶端重新授權")}
-            </Button>
-          </footer>
-        </details>
-      )}
-    </SettingsSection>
+    <>
+      <SettingsSection title={uiText('帳號設定')} action={reconnect}>
+        {pending && <Authorization id={id} pending={pending} disabled={disabled} run={run} />}
+        <div data-part="google-permissions">
+          <span>{uiText("權限")}</span>
+          <strong>{capabilities.length ? capabilities.map(uiText).join(getLocale() === 'en' ? ', ' : '、') : uiText('只有帳號身分')}</strong>
+        </div>
+        {!account && !pending && (
+          <details data-part="advanced">
+            <summary>{uiText("進階 · 自己的 OAuth 用戶端")}</summary>
+            <div data-part="credential">
+              <span>
+                {uiText("OAuth 用戶端")}
+                <strong>{credentialLabel(credential) || uiText('已刪除')}</strong>
+              </span>
+              <CredentialButton
+                title={uiText(pickTitle)}
+                disabled={disabled}
+                onPick={(item) => begin({ id, credential: item.id })}
+                onError={onError}
+              >
+                {uiText("更換")}
+              </CredentialButton>
+            </div>
+            <footer>
+              <Button disabled={disabled} onClick={() => begin({ id })}>
+                {uiText("用這個用戶端重新授權")}
+              </Button>
+            </footer>
+          </details>
+        )}
+      </SettingsSection>
+      <SettingsSection title={uiText('可寄送日曆邀請的專案')}>
+        {!projects.length && <p>{uiText('尚無可選擇的專案。')}</p>}
+        {projects.map(p => (
+          <label key={p.id}>
+            <Checkbox value={p.id} checked={projectIds.includes(p.id)} disabled={disabled}
+              onChange={e => setProjects(e.target.checked ? [...projectIds, p.id] : projectIds.filter(k => k !== p.id))} />
+            {p.name}
+          </label>
+        ))}
+        {changed && <footer>
+          <Button variant="primary" disabled={disabled} onClick={() => run('configure', { id, projectIds: projectIds.filter(key => projects.some(p => p.id === key)) })}>{uiText('儲存')}</Button>
+          <Button disabled={disabled} onClick={() => setProjects(saved)}>{uiText('取消')}</Button>
+        </footer>}
+      </SettingsSection>
+    </>
   )
 }
 

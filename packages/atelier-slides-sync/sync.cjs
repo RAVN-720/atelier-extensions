@@ -61,6 +61,7 @@ function events(file, config, watched) {
         id: [file.id, comment.id, reply].join(':'),
         self,
         projectId,
+        recipient: account,
         key,
         at,
         scope,
@@ -125,7 +126,7 @@ function createStore(db, connection) {
 async function round({ client, store, config, intake, shared = false, alive = () => true, deliver = (work) => work() }) {
   const { projectId, account, watchSince, scopeSince } = config
   if (client.account !== account) throw Object.assign(new Error('Another Google account'), { code: 'other_account' })
-  const watched = (await intake.watched({ projectId })).filter((url) =>
+  const watched = config.fileId ? [root(config.fileId)] : (await intake.watched({ projectId })).filter((url) =>
     url.startsWith('https://docs.google.com/presentation/'),
   )
   const explicit = new Set()
@@ -137,7 +138,7 @@ async function round({ client, store, config, intake, shared = false, alive = ()
   let failures = 0,
     delivered = 0,
     discoveryError = false
-  if (config.owned || config.personal) {
+  if (!config.fileId && (config.owned || config.personal)) {
     try {
       // Comments need not update file.modifiedTime. Poll comments directly with
       // per-file watermarks even on decks untouched since the preceding run.
@@ -158,6 +159,8 @@ async function round({ client, store, config, intake, shared = false, alive = ()
       discoveryError = true
     }
   }
+  // A specific deck, even when paused, overrides project and account discovery.
+  if (!config.fileId) for (const rule of config.rules || []) if (rule.fileId) files.delete(rule.fileId)
   for (const file of files.values()) {
     if (!alive()) break
     try {
@@ -182,7 +185,7 @@ async function round({ client, store, config, intake, shared = false, alive = ()
           requireValue(alive())
           const { scope, key, at } = event
           if (self) {
-            if (!store.routed(id)) await intake.invalidate({ projectId, scope, key, at })
+            if (!store.routed(id)) await intake.invalidate({ projectId, recipient: account, scope, key, at })
           } else if (!store.routed(id, projectId) && (await intake.route(event)).action !== 'duplicate') delivered++
           store.markRouted(id, projectId)
         })

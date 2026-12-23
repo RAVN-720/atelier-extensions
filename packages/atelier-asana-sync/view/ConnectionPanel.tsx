@@ -19,8 +19,8 @@ function rowOf(account: Account) {
   return { id: account.id, name, state, project, attention: !account.connected || account.needsReconnect }
 }
 
-/** Keep an unsaved rule mounted when someone opens an account to reconnect it. */
-export function ConnectionPanel({ sync, alerts, children }: { sync: AsanaSync; alerts: ReactNode; children: ReactNode }) {
+/** Keep the OAuth setup form mounted when checking an existing account. */
+export function ConnectionPanel({ sync, alerts, children, detail }: { detail: (account: Account) => ReactNode; sync: AsanaSync; alerts: ReactNode; children: ReactNode }) {
   useUiLocale()
   const data = sync.data!
   const { app, accounts } = data
@@ -121,7 +121,11 @@ export function ConnectionPanel({ sync, alerts, children }: { sync: AsanaSync; a
   const row = account && rowOf(account)
   return <>
     <Activity mode={account ? 'hidden' : 'visible'}>
-      <ConnectionList title="Asana" rows={accounts.map(rowOf)} onOpen={nav.open} focus={nav.returnTo}
+      <ConnectionList title="Asana" rows={accounts.map(item => {
+        const row = rowOf(item)
+        const count = data.rules.filter(rule => rule.accountId === item.id).length
+        return { ...row, project: [row.project, msg`${count} 條同步規則`].filter(Boolean).join(' · ') }
+      })} onOpen={nav.open} focus={nav.returnTo}
         add={choosing && (vault ? pickItem(uiText('新增連線')) : app ? login : setup)}
         advanced={choosing && (app || vault) && <details data-part="advanced">
           <summary>{uiText('進階 · Asana OAuth 應用程式')}</summary>
@@ -152,6 +156,7 @@ export function ConnectionPanel({ sync, alerts, children }: { sync: AsanaSync; a
           {(account.kind !== 'vault' || !account.connected) && app && <Button disabled={lock} aria-disabled={busy || undefined} onClick={() => void connect(account.id)}>{uiText("重新連接")}</Button>}
         </div>)}
       </SettingsSection>
+      {detail(account)}
     </ConnectionDetail>}
   </>
 }
