@@ -1,0 +1,170 @@
+'use strict'
+const { randomUUID } = require('node:crypto')
+
+// Rules keep their own checkpoints. Legacy accounts use the old account ID as
+// their first rule ID, so the first read after upgrading resumes in place.
+exports.commentRules = ({ db, ws, invalid, controller, explain, release, open, sync, settings, clear }) => {
+  const running = new Map(), statuses = new Map()
+  const closed = () => controller.signal.aborted
+  function decode(row) {
+    if (!row) return null
+    const c = JSON.parse(row.data)
+    if (!c.rules) {
+      const { projectId, workflowId, enabled, owned, personal, watchSince, scopeSince } = c
+      c.rules = projectId ? [{ id: c.id, projectId, workflowId, enabled, owned, personal, watchSince, scopeSince }] : []
+    }
+    return c
+  }
+  const all = () => db.prepare('SELECT data FROM connections ORDER BY rowid').all().map(decode)
+  const read = id => db.prepare('SELECT data FROM connections WHERE id=?').get(String(id))
+  const get = id => decode(read(id))
+  function save(c) {
+    const { workflowId, enabled, owned, personal, watchSince, scopeSince, ...account } = c
+    db.prepare('INSERT INTO connections VALUES(?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data')
+      .run(c.id, JSON.stringify({ ...account, rules: c.rules ?? [] }))
+  }
+  const active = c => c?.rules?.filter(r => r.enabled) || []
+  function settle(before) {
+    const rows = all()
+    const needed = new Set(rows.flatMap(active).map(r => r.projectId))
+    for (const project of new Set(active(before).map(r => r.projectId)))
+      if (!needed.has(project)) ws.intake.authorize(project, false)
+    if (!rows.some(c => c.credential === before.credential)) release(before.credential)
+  }
+
+  // A delivery and a rule edit cannot pass each other. Never hold the queue
+  // during discovery or while waiting for a provider's network response.
+  let turn = Promise.resolve()
+  const inTurn = work => {
+    const next = turn.then(work)
+    turn = next.catch(() => {})
+    return next
+  }
+
+  // Run one client per account, including its rate limiter, across selected
+  // rules. Edits cancel stale work and queue a fresh pass for that account.
+  async function drain(id, job) {
+    while (!closed() && job.pending.size) {
+      const account = get(id)
+      const rules = active(account).filter(r => job.pending.has(r.id))
+      job.pending.clear()
+      if (!rules.length) continue
+      job.current = new Set(rules.map(r => r.id))
+      const alive = () => !closed() && get(id)?.revision === account.revision
+      const client = open(account)
+      for (const rule of rules) {
+        if (!alive()) break
+        try {
+          const api = await client
+          if (!alive()) break
+          const result = await sync({ account, rule, client: api, alive, deliver: inTurn })
+          if (alive()) statuses.set(rule.id, { ...result, at: Date.now() })
+        } catch (e) {
+          if (alive()) statuses.set(rule.id, { ...statuses.get(rule.id), ...explain(e) })
+        }
+        job.current.delete(rule.id)
+      }
+    }
+  }
+  function run(id, rule, restart = false) {
+    const ids = active(get(id)).map(r => r.id).filter(key => rule === undefined || key === rule)
+    if (!ids.length) return
+    const existing = running.get(id)
+    if (existing) {
+      for (const key of ids) if (restart || !existing.current.has(key)) existing.pending.add(key)
+      return
+    }
+    const job = { current: new Set(), pending: new Set(ids) }
+    running.set(id, job)
+    void drain(id, job).finally(() => {
+      running.delete(id)
+      if (closed()) {
+        if (!running.size) db.close()
+      } else if (job.pending.size) run(id)
+    })
+  }
+  const runAll = () => { for (const c of all()) if (active(c).length) run(c.id) }
+  const timer = setInterval(runAll, 5 * 60_000)
+  timer.unref()
+  function dispose() {
+    clearInterval(timer)
+    controller.abort()
+    if (!running.size) db.close()
+  }
+
+  function summary(c) {
+    const job = running.get(c.id)
+    const rules = c.rules.map(({ watchSince, scopeSince, ...r }) => ({
+      ...r, status: statuses.get(r.id) ?? null, busy: !!r.enabled && !!(job?.current.has(r.id) || job?.pending.has(r.id)),
+    }))
+    const first = rules[0]
+    return {
+      id: c.id, projectId: first?.projectId ?? c.projectId, workflowId: first?.workflowId ?? null,
+      owned: !!first?.owned, personal: !!first?.personal, enabled: rules.some(r => r.enabled), rules,
+      status: rules.find(r => r.status?.error)?.status ?? first?.status ?? null, busy: !!job,
+    }
+  }
+
+  function connect(next, previous) {
+    save(next)
+    if (previous) {
+      for (const r of previous.rules) statuses.delete(r.id)
+      settle(previous)
+      run(next.id, undefined, true)
+    }
+  }
+  const commands = {
+    configure(input) {
+      return inTurn(() => {
+        const { id, rule, enabled } = input
+        const before = !closed() && get(id)
+        if (!before || (rule === undefined && before.rules.length > 1)) invalid('請重新整理設定。')
+        // Older views edit the single rule without supplying an identifier.
+        const old = rule === undefined ? before.rules[0] : before.rules.find(r => r.id === rule)
+        if (rule != null && !old) invalid('請重新整理設定。')
+        const rules = before.rules.slice()
+        if (input.remove === true) {
+          if (!old || !rule) invalid('請重新整理設定。')
+          rules.splice(rules.indexOf(old), 1)
+          statuses.delete(rule)
+        } else {
+          if (typeof enabled !== 'boolean') invalid('請重新整理設定。')
+          const key = old?.id ?? (rule === undefined ? id : randomUUID())
+          let next
+          if (!enabled && old && !input.projectId) next = { ...old, enabled }
+          else {
+            const project = ws.intake.projects().find(p => p.id === input.projectId)
+            if (!project) invalid('請選擇專案。')
+            const other = rules.filter(r => r.id !== key)
+            next = { id: key, projectId: project.id, enabled, ...settings({ input, key, old, other, project }) }
+            if (enabled) ws.intake.authorize(project.id, true)
+          }
+          if (old) rules[rules.indexOf(old)] = next
+          else rules.push(next)
+          statuses.delete(key)
+        }
+        save({ ...before, rules, revision: before.revision + 1 })
+        if (input.remove === true) clear(rule)
+        settle(before)
+        run(id, undefined, true)
+      })
+    },
+    disconnect({ id }) {
+      return inTurn(() => {
+        const previous = !closed() && get(id)
+        if (!previous) return
+        db.prepare('DELETE FROM connections WHERE id=?').run(id)
+        for (const rule of previous.rules) {
+          statuses.delete(rule.id)
+          clear(rule.id)
+        }
+        settle(previous)
+      })
+    },
+    sync({ id, rule }) {
+      if (rule !== undefined && !get(id)?.rules.some(r => r.id === rule)) invalid('請重新整理設定。')
+      run(id, rule)
+    },
+  }
+  return { all, read: get, summary, settle, connect, runAll, dispose, commands }
+}
