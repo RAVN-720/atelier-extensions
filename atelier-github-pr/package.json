@@ -5,7 +5,7 @@
     "zh-TW": "GitHub",
     "en": "GitHub"
   },
-  "version": "2.4.0",
+  "version": "2.4.1",
   "description": "連接 GitHub，查看儲存庫、管理議題與 PR、追蹤部署和發佈，並確認任務提出的操作。",
   "main": "./index.cjs",
   "engines": {
