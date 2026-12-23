@@ -1,0 +1,31 @@
+{
+  "name": "atelier-workflow-optimization",
+  "displayName": "Workflow Optimization",
+  "displayNames": {
+    "zh-TW": "工作流程最佳化",
+    "en": "Workflow Optimization"
+  },
+  "descriptions": {
+    "zh-TW": "加入 @workflow，跨專案找出重工、簡化流程，並追蹤每次調整後的交付品質。",
+    "en": "Adds @workflow to find repeated work across projects, simplify workflows and check delivery after each change."
+  },
+  "version": "1.0.0",
+  "description": "Adds @workflow to find repeated work across projects, simplify workflows and check delivery after each change.",
+  "type": "commonjs",
+  "main": "./index.cjs",
+  "engines": {
+    "node": ">=22.13.0",
+    "atelier": "^1.37.0"
+  },
+  "category": "workflow",
+  "tags": [
+    "owners",
+    "workflow",
+    "optimization"
+  ],
+  "contributes": {
+    "features": [
+      "loop-owner-workflow"
+    ]
+  }
+}
