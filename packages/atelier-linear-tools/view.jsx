@@ -1,3 +1,4 @@
+import { Review } from '../../service/Review'
 import { t as uiText, useLocale as useUiLocale } from './messages'
 import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -102,7 +103,7 @@ function Connection({ data, projects, busy, run, report, back, notice }) {
   useUiLocale()
   return (
     <ConnectionDetail
-      title={uiText("Linear 建單")}
+      title="Linear"
       name={titleOf(data)}
       state={configuredOf(data) ? uiText('已連線') : uiText('需要設定')}
       attention={!configuredOf(data)}
@@ -191,7 +192,7 @@ function Settings({ active }) {
   const [data, warning, refresh] = useReading(active, () => call('list', {}), [])
   const { busy, error, report, run } = useWriting(refresh)
   const nav = useConnectionNav(data ? data.connections.map((c) => c.id) : [])
-  if (data === undefined) return warning ? <p role="alert">{warning}</p> : <LoadingSkeleton label={uiText("Linear 建單")} />
+  if (data === undefined) return warning ? <p role="alert">{warning}</p> : <LoadingSkeleton label="Linear" />
   const notice = (warning || error) && <p role="alert">{warning || error}</p>
   const current = data.connections.find((c) => c.id === nav.selected)
   if (current)
@@ -209,7 +210,7 @@ function Settings({ active }) {
     )
   return (
     <ConnectionList
-      title={uiText("Linear 建單")}
+      title="Linear"
       rows={data.connections.map((c) => rowOf(c, data.projects))}
       onOpen={nav.open}
       focus={nav.returnTo}
@@ -226,6 +227,7 @@ function Settings({ active }) {
       }
     >
       {notice}
+      <Review call={call} />
     </ConnectionList>
   )
 }

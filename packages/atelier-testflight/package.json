@@ -1,9 +1,9 @@
 {
   "name": "atelier-testflight",
-  "displayName": "TestFlight Build Checks",
-  "displayNames": {"zh-TW": "TestFlight 建置驗證", "en": "TestFlight Build Checks"},
+  "displayName": "TestFlight",
+  "displayNames": {"zh-TW": "TestFlight", "en": "TestFlight"},
   "tags": ["testflight", "ios", "checks"],
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Read-only TestFlight build verification for Atelier",
   "private": true,
   "main": "./index.cjs",

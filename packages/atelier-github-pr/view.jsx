@@ -1,3 +1,4 @@
+import { Review } from '../../service/Review'
 import { getLocale, msg, t as uiText, useLocale as useUiLocale } from './messages'
 import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -535,6 +536,7 @@ function App() {
       add={<Authorize primary disabled={pending} connect={connect} onError={setError} />}
     >
       {notice}
+      <Review call={call} />
     </ConnectionList>
   )
 }

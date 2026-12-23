@@ -8,7 +8,7 @@ const { activate } = require('./index.cjs')
 // A fictional Linear workspace: two people, one team, and the issues created through it.
 function linearServer(f) {
   return async (url, init) => {
-    assert.equal(url, 'https://api.linear.app/graphql')
+    assert.equal(String(url), 'https://api.linear.app/graphql')
     const { query, variables } = JSON.parse(init.body)
     const key = init.headers.authorization
     f.linearCalls.push(query.split('{')[0].trim() || query.slice(0, 20))
@@ -83,14 +83,21 @@ function open(t) {
   activate({
     id: 'atelier-linear-tools',
     workspace: {
-      openStore: () => f.db,
+      openStore: () => {
+        if (f.opened) return new DatabaseSync(':memory:')
+        f.opened = true
+        return f.db
+      },
+      currentTask: () => f.origin,
+      verify: origin => assert.equal(origin.taskId, f.origin.taskId),
+      resume: async origin => { f.resumed = origin.taskId },
       fromOwnView: () => true,
       credentials: {
         read: async (id) => {
           if (!(id in f.vault)) throw Object.assign(new Error('gone'), { code: 'credential_not_found' })
           return f.vault[id]
         },
-        describe: (id) => (id in f.vault ? { id, name: id.toUpperCase(), scope: 'global' } : null),
+        describe: (id) => (id in f.vault ? { id, name: id.toUpperCase(), scope: 'global', available: true } : null),
         release: (id) => f.released.push(id),
       },
       intake: {
@@ -144,7 +151,7 @@ test('a connection is a vault item, one project and a team; removing it gives ba
   assert.deepEqual(listed.connections, [
     {
       id,
-      credential: { id: 'north', name: 'NORTH', scope: 'global' },
+      credential: { id: 'north', name: 'NORTH', scope: 'global', available: true },
       who: { name: 'Mira', orgName: 'Northwind' },
       projectId: 'store',
       teamKey: 'ENG',
@@ -230,4 +237,24 @@ test('a deleted vault item says so', async (t) => {
   delete f.vault.north
   await assert.rejects(f.commands.decide({ taskId: 'task-1', action: 'create' }), /保管庫項目已刪除/)
   assert.deepEqual((await f.commands.list()).connections[0].credential, { missing: true })
+})
+
+
+test('service requests reuse the connected Linear account, restrict project and require review', async t => {
+  const f = open(t)
+  const { id } = await f.commands.connect({ credential: 'north' })
+  f.origin = { taskId: 'task-1', projectId: 'store' }
+  assert.deepEqual((await f.commands.operations()).accounts.map(row => row.account), [id])
+  await f.commands.configure({ id, projectId: 'store', teamKey: 'eng' })
+  const proposal = await f.commands.request({ key: 'one', operation: 'issues.create',
+    body: { input: { title: 'A new issue', teamId: 'team-1' } } })
+  assert.equal(f.issues.length, 1)
+  f.origin.projectId = 'studio'
+  assert.deepEqual((await f.commands.operations()).accounts, [])
+  await assert.rejects(f.commands.result(proposal))
+  f.origin.projectId = 'store'
+  assert.equal((await f.commands.review({ id: proposal.id, approve: true })).state, 'completed')
+  assert.equal(f.issues[1].title, 'A new issue')
+  assert.equal(f.resumed, 'task-1')
+  assert.equal((await f.commands.result(proposal)).result.data.issueCreate.success, true)
 })

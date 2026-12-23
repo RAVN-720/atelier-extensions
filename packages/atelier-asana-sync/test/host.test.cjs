@@ -12,7 +12,7 @@ const manifest = require('../extension.json')
 async function fixture(t) {
   const dir = await mkdtemp(join(tmpdir(), 'asana-sync-host-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
-  for (const file of ['index.cjs', 'extension.json', 'rules.mjs']) await copyFile(join(__dirname, '..', file), join(dir, file))
+  for (const file of ['index.cjs', 'extension.json', 'requests.cjs', 'operations.cjs', 'rules.mjs']) await copyFile(join(__dirname, '..', file), join(dir, file))
   await writeFile(join(dir, 'client.mjs'), 'export const daemonClient = () => () => {}')
   await writeFile(join(dir, 'engine.mjs'), `
     export const calls = []
@@ -53,9 +53,9 @@ async function fixture(t) {
 test('the settings procedures answer only the extension\'s own settings page', async t => {
   const h = await fixture(t)
   const [view] = manifest.contributes.views
-  assert.deepEqual(Object.keys(h.host.handlers).filter(name => name !== 'asanaSync.status').sort(), [...view.procedures].sort())
+  assert.deepEqual(Object.keys(h.host.handlers).filter(name => name !== 'asanaSync.status' && !name.includes('.agent.')).sort(), [...view.procedures].sort())
   h.host.caller.view = false
-  for (const name of view.procedures) await assert.rejects(h.call(name, {}), /只能從 Asana 同步的設定頁操作/)
+  for (const name of view.procedures) await assert.rejects(h.call(name, {}), /從(?: Asana 的|服務)設定頁操作/)
   assert.deepEqual(h.stub.calls, [])
   h.host.caller.view = true
   assert.deepEqual(await h.call(`${manifest.id}.saveRules`, { rules: [] }), { from: 'saveRules' })

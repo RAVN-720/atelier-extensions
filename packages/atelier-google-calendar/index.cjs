@@ -1,5 +1,7 @@
 'use strict'
 
+const { googleService } = require('./google-service.cjs')
+const { scope: calendarScope } = require('./operations.cjs')
 const { createHash, randomBytes } = require('node:crypto')
 
 // Host storage keeps the existing calendar settings and encrypted OAuth grant. `account.json` names the account connected
@@ -180,7 +182,7 @@ function createProvider(storage, time, workspace = null) {
     const connection = brokerConnection(linked.credential)
     if (!connection) return BROKER_ERRORS.oauth_not_connected[0]
     if (connection.status === 'reauth') return BROKER_ERRORS.oauth_reauth[0]
-    if (connection.missingScopes?.length) return BROKER_ERRORS.oauth_scope_missing[0]
+    if (connection.missingScopes?.some(s => s !== calendarScope)) return BROKER_ERRORS.oauth_scope_missing[0]
     return seen ? accountRefused : null
   }
 
@@ -445,7 +447,7 @@ function createProvider(storage, time, workspace = null) {
       const started = generation
       let token
       try {
-        token = await workspace.oauth.accessToken(s.broker, fresh ? { fresh: true } : undefined)
+        token = await workspace.oauth.accessToken(s.broker, { requiredScopes: GOOGLE_CALENDAR_SCOPES, fresh })
       } catch (error) {
         s.access = null
         const failure = brokerError(error)
@@ -804,7 +806,8 @@ function createProvider(storage, time, workspace = null) {
     const linked = readAccount()
     if (linked) {
       const problem = accountProblem(linked)
-      return { state: problem ? 'reauth' : 'connected', kind: 'account', account: linked.account, error: problem ?? lastError, calendarName: GOOGLE_CALENDAR_NAME }
+      const canCreate = !problem && brokerConnection(linked.credential).scopes.includes(calendarScope)
+      return { canCreate, state: problem ? 'reauth' : 'connected', kind: 'account', account: linked.account, error: problem ?? lastError, calendarName: GOOGLE_CALENDAR_NAME }
     }
     const status = googleCalendarStatus()
     if (status.clientConfigured && status.connected) return { state: 'connected', kind: 'client', account: null, error: lastError, calendarName: GOOGLE_CALENDAR_NAME }
@@ -820,16 +823,31 @@ function createProvider(storage, time, workspace = null) {
     connect: connectGoogleCalendar,
     disconnect: disconnectGoogleCalendar
   }
-  return { provider, dispose, account: { status: accountStatus, link: linkAccount } }
+  return { provider, dispose, account: { status: accountStatus, link: linkAccount, read: readAccount } }
 }
 
 function activate(context) {
   const ws = context.workspace
   const { provider, dispose, account } = createProvider(context.calendars.storage('google'), context.calendars.time, ws)
   context.calendars.registerProvider('google', provider)
-  context.onDispose(dispose)
+  const service = googleService(context, () => {
+    const linked = account.read()
+    return linked ? [linked] : []
+  })
+  context.onDispose(() => { dispose(); service.dispose() })
   const commands = {
     status: () => account.status(),
+    async create({ account, title, start, end }) {
+      if (typeof title !== 'string' || !title.trim() || title.length > 512 ||
+        !Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start >= end ||
+        !Number.isFinite(new Date(start).getTime()) || !Number.isFinite(new Date(end).getTime()))
+        throw new GoogleCalendarError('請填寫活動名稱和起迄時間。')
+      const event = await service.create(account, {
+        operation: 'events.insert', path: { calendarId: 'primary' }, query: { fields: 'id,htmlLink' },
+        body: { summary: title.trim(), start: { dateTime: new Date(start).toISOString() }, end: { dateTime: new Date(end).toISOString() } },
+      })
+      return { url: /^https:\/\/([a-z]+\.)?google\.com\//.test(event?.htmlLink) ? event.htmlLink : 'https://calendar.google.com/' }
+    },
     link: input => account.link(input),
     disconnect: () => (provider.disconnect(), account.status())
   }
@@ -839,6 +857,7 @@ function activate(context) {
       try {
         return await run(input ?? {})
       } catch (error) {
+        if (error instanceof context.commands.ValidationError) throw error
         throw new context.commands.ValidationError(error instanceof GoogleCalendarError ? error.message : 'Google 日曆操作失敗，請稍後重試。')
       }
     })

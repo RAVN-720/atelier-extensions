@@ -1,6 +1,6 @@
-# Asana Sync
+# Asana
 
-Imports Asana tasks into Atelier by rules and, per rule, completes the original Asana task when its Atelier task is done. Everything is set up in **Settings → Extensions → Asana 同步**.
+Imports Asana tasks into Atelier by rules and, per rule, completes the original Asana task when its Atelier task is done. Everything is set up in **Settings → Extensions → Asana**.
 
 ## Connect with a vault item
 
@@ -11,7 +11,7 @@ Click 「用保管庫項目連結」 and pick the vault item that holds the acco
 Each installation uses its own Asana app. In the [Asana developer console](https://app.asana.com/0/my-apps), create an app and set:
 
 - **Redirect URL:** `urn:ietf:wg:oauth:2.0:oob`. Asana then shows the authorization code on its own page, and you paste it into settings.
-- **Permissions:** `users:read`, `workspaces:read`, `projects:read`, `tasks:read`, `stories:read`, `tasks:write`. `stories:read` reads the comments that tag you. `tasks:write` is used only to complete a task on writeback. An app with full permissions works too; choose 「完整權限（舊應用程式）」 in settings.
+- **Permissions:** `users:read`, `workspaces:read`, `projects:read`, `tasks:read`, `stories:read`, `tasks:write`. `stories:read` reads the comments that tag you. `tasks:write` enables task completion on writeback and reviewed task changes. An app with full permissions works too; choose 「完整權限（舊應用程式）」 in settings.
 
 Enter the app's client ID and secret in settings. The secret and every account's tokens are stored encrypted on the host and never sent to the page.
 
@@ -52,10 +52,15 @@ Every run refreshes Asana blockers and parents for imported tasks, including com
 
 ## Upgrading from version 1
 
-Your existing tasks stay linked. The old configuration becomes one import-only rule named 「指派給我的工作」 and keeps using the project's `ASANA_TOKEN` from the vault until you pick a vault item for it. If the old configuration specified an eligible workflow, that workflow stays selected. Otherwise, open the rule in Settings → Extensions → Asana Sync, choose an eligible workflow under 「工作流程」 and click 「儲存規則」 to resume imports.
+Your existing tasks stay linked. The old configuration becomes one import-only rule named 「指派給我的工作」 and keeps using the project's `ASANA_TOKEN` from the vault until you pick a vault item for it. If the old configuration specified an eligible workflow, that workflow stays selected. Otherwise, open the rule in Settings → Extensions → Asana, choose an eligible workflow under 「工作流程」 and click 「儲存規則」 to resume imports.
 
 ## Requirements
 
 Update Atelier before installing Asana Sync 2.0. The daemon must support extension settings pages, extension secrets and version 1 of both `external.capabilities.workflowOnlyRouting` and `trackerAsanaRelations`.
 
 `asanaSync.status` takes no arguments and reports whether rules exist and are enabled, whether a run is active, and the last run's counts.
+
+
+## Task operations
+
+Connect the account in Settings → Asana. From the task, call `atelier-asana-sync.agent.operations` to list operations and available accounts. Submit `atelier-asana-sync.agent.request` with the account identifier, operation, a unique key for that action and the listed parameters. Review the exact request in the same settings page. Approval runs it once with the connected account and returns the result to this task only. The provider's existing grants still apply. Use `atelier-asana-sync.agent.result` with the returned id for up to 24 hours. If the outcome is uncertain, check the remote state before starting another request.

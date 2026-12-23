@@ -11,8 +11,8 @@
     "sync"
   ],
   "category": "integration",
-  "version": "2.3.0",
-  "description": "連接 GitHub 帳號，把 PR 留言和審查邀請變成任務。也提供 PR 狀態、預覽、部署與發佈的讀取。",
+  "version": "2.4.0",
+  "description": "連接 GitHub，查看儲存庫、管理議題與 PR、追蹤部署和發佈，並確認任務提出的操作。",
   "private": true,
   "main": "./index.cjs",
   "engines": {
@@ -35,6 +35,11 @@
     ],
     "background": true,
     "commands": [
+      "atelier-github-pr.agent.operations",
+      "atelier-github-pr.agent.request",
+      "atelier-github-pr.agent.result",
+      "atelier-github-pr.requests",
+      "atelier-github-pr.review",
       "atelier-github-pr.list",
       "atelier-github-pr.connect",
       "atelier-github-pr.configure",
@@ -53,6 +58,8 @@
         "slot": "settings.page",
         "title": "GitHub",
         "procedures": [
+          "atelier-github-pr.requests",
+          "atelier-github-pr.review",
           "atelier-github-pr.list",
           "atelier-github-pr.connect",
           "atelier-github-pr.configure",
@@ -74,6 +81,13 @@
         "scopes": [
           "pull_requests:write",
           "contents:read",
+          "contents:write",
+          "issues:write",
+          "actions:write",
+          "administration:write",
+          "checks:read",
+          "members:read",
+          "notifications:read",
           "statuses:read",
           "deployments:read",
           "metadata:read"
@@ -85,6 +99,8 @@
     ]
   },
   "files": [
+    "requests.cjs",
+    "operations.cjs",
     "README.md",
     "index.cjs",
     "readers.cjs",
@@ -103,7 +119,7 @@
   ],
   "scripts": {
     "test": "node --test *.test.cjs",
-    "build": "esbuild view.jsx --bundle --platform=browser --format=iife --target=safari15 --jsx=automatic --minify --legal-comments=eof --outfile=dist/view.js"
+    "build": "esbuild view.jsx --bundle --platform=browser --format=iife --target=safari15 --jsx=automatic --minify --legal-comments=eof --outfile=dist/view.js && node ../../service/build.cjs"
   },
   "devDependencies": {
     "esbuild": "^0.25.12",

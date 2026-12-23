@@ -6,12 +6,14 @@ import { ConnectionDetail, ConnectionList, RemoveConnection, useConnectionNav } 
 import { ConnectAccountButton } from '../../view-ui/ConnectAccountButton'
 import { CredentialButton, credentialLabel } from '../../view-ui/CredentialButton'
 import { LoadingSkeleton } from '../../view-ui/LoadingSkeleton'
+import { Create } from '../../google-service/Create'
+import { Review } from '../../service/Review'
 import './view.css'
 
 const call = (op, input = {}) => globalThis.atelierView.call('atelier-slides-sync.' + op, input)
 const pickTitle = '選擇 Google 授權 JSON'
 const connectTitle = '連接 Google 帳號'
-const stateOf = (data) => (data.reauth ? uiText('需要重新連接') : data.enabled ? uiText('同步中') : uiText('已暫停'))
+const stateOf = (data) => (data.reauth ? uiText('需要重新連接') : data.enabled ? uiText('同步中') : data.canCreate ? uiText('已連線') : uiText('已暫停'))
 
 const projectName = (projects, id) => projects.find((p) => p.id === id)?.name || ''
 
@@ -36,7 +38,7 @@ function Connection({ data, projects, disabled, run, onError, back, notice }) {
   const { id, email, enabled, saved, status, kind } = data
   return (
     <ConnectionDetail
-      title={uiText("Google 簡報留言")}
+      title={uiText("Google 簡報")}
       name={email}
       state={stateOf(data)}
       attention={data.reauth}
@@ -65,6 +67,12 @@ function Connection({ data, projects, disabled, run, onError, back, notice }) {
         />
       }
     >
+      <Review call={call} />
+      {data.canCreate ? (
+        <section>
+          <Create disabled={disabled} submit={input => run('create', { id, ...input })} />
+        </section>
+      ) : !data.reauth && <p>{uiText('重新連接 Google 帳號以新增與編輯簡報。')}</p>}
       <Fields
         key={[data.projectId, data.owned, data.personal, enabled].join(':')}
         data={data}
@@ -205,7 +213,7 @@ function App() {
       await load()
       return result
     } catch (e) {
-      setError(e.message || uiText('請檢查連線。'))
+      setError(uiText(e.message || '請檢查連線。'))
     } finally {
       setPending(false)
     }
@@ -214,7 +222,7 @@ function App() {
     const result = await run('connect', input)
     if (result?.id) nav.open(result.id)
   }
-  if (!data) return error ? <p role="alert">{error}</p> : <LoadingSkeleton label={uiText("Google 簡報留言")} />
+  if (!data) return error ? <p role="alert">{error}</p> : <LoadingSkeleton label={uiText("Google 簡報")} />
   const notice = error && <p role="alert">{error}</p>
   const current = data.connections.find((c) => c.id === nav.selected)
   if (current)
@@ -232,7 +240,7 @@ function App() {
     )
   return (
     <ConnectionList
-      title={uiText("Google 簡報留言")}
+      title={uiText("Google 簡報")}
       rows={data.connections.map((c) => rowOf(c, data.projects))}
       onOpen={nav.open}
       focus={nav.returnTo}
@@ -258,6 +266,7 @@ function App() {
       }
     >
       {notice}
+      <Review call={call} />
     </ConnectionList>
   )
 }

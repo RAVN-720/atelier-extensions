@@ -2,7 +2,7 @@
 
 Connects GitHub accounts to Atelier. New pull request comments, reviews and review requests become tasks, and the
 package reads pull request status, review events, deployments and publication evidence for the rest of Atelier. It
-needs Atelier API 1.35 and runs in the workspace's daemon; nothing here writes to GitHub.
+needs Atelier API 1.35 and runs in the workspace's daemon. Sync is read-only. The service can also submit reviewed actions allowed by the connected account.
 
 ## Connections
 
@@ -13,7 +13,7 @@ connection). Each is authorized in one of two ways, and either can replace the o
   person is refused, because background sync runs without that person. 重新連接 accepts only the same person, also after
   their GitHub login was renamed. 在 GitHub 選擇儲存庫 opens the App's page, where the person
   chooses what Atelier may read. The App needs Pull requests (read and write), Contents, Commit statuses, Deployments
-  and Metadata (read).
+  and Metadata (read) for sync. Additional task operations depend on the installed App's grants. For example, opening an issue needs Issues write, creating a release needs Contents write, dispatching a workflow needs Actions write and creating a repository needs Administration write. An unavailable grant leaves the action unavailable even when a request was approved here.
 - 指定憑證 takes a personal access token from the vault. It reads the repositories the token can.
 
 The package stores a handle and never a token. Each round takes the current token from the host and uses it only
@@ -134,3 +134,8 @@ refused; `context` is reserved by Atelier.
 ## Development
 
 `npm run build` builds the settings page and `npm test` runs offline: `fixture.cjs` stands in for GitHub and the host.
+
+
+## Task operations
+
+Connect the account in Settings → GitHub. From the task, call `atelier-github-pr.agent.operations` to list operations and available accounts. Submit `atelier-github-pr.agent.request` with the account identifier, operation, a unique key for that action and the listed parameters. Review the exact request in the same settings page. Approval runs it once with the connected account and returns the result to this task only. The provider's existing grants still apply. Use `atelier-github-pr.agent.result` with the returned id for up to 24 hours. If the outcome is uncertain, check the remote state before starting another request.

@@ -1,14 +1,14 @@
 {
   "name": "atelier-google-calendar",
-  "displayName": "Google Calendar Sync",
-  "displayNames": {"zh-TW": "Google 日曆同步", "en": "Google Calendar Sync"},
-  "tags": ["google", "calendar", "sync"],
-  "version": "1.2.1",
-  "description": "Google Calendar source for Atelier Timebox",
+  "displayName": "Google Calendar",
+  "displayNames": {"zh-TW": "Google 日曆", "en": "Google Calendar"},
+  "tags": ["google", "calendar", "events", "sync"],
+  "version": "1.3.0",
+  "description": "管理日曆、活動、分享權限與時間盒。",
   "private": true,
   "main": "./index.cjs",
   "engines": {
-    "atelier": "^1.34.0"
+    "atelier": "^1.36.0"
   },
   "icon": "icon.svg",
   "contributes": {
@@ -18,7 +18,13 @@
     "commands": [
       "atelier-google-calendar.status",
       "atelier-google-calendar.link",
-      "atelier-google-calendar.disconnect"
+      "atelier-google-calendar.disconnect",
+      "atelier-google-calendar.requests",
+      "atelier-google-calendar.review",
+      "atelier-google-calendar.create",
+      "atelier-google-calendar.agent.operations",
+      "atelier-google-calendar.agent.request",
+      "atelier-google-calendar.agent.result"
     ],
     "views": [
       {
@@ -30,7 +36,10 @@
         "procedures": [
           "atelier-google-calendar.status",
           "atelier-google-calendar.link",
-          "atelier-google-calendar.disconnect"
+          "atelier-google-calendar.disconnect",
+          "atelier-google-calendar.requests",
+          "atelier-google-calendar.review",
+          "atelier-google-calendar.create"
         ],
         "hostRequests": [
           "connect-account"
@@ -43,13 +52,17 @@
         "scopes": [
           "https://www.googleapis.com/auth/calendar.events.readonly",
           "https://www.googleapis.com/auth/calendar.app.created",
-          "https://www.googleapis.com/auth/calendar.calendarlist.readonly"
+          "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
+          "https://www.googleapis.com/auth/calendar"
         ]
       }
     ]
   },
   "files": [
     "index.cjs",
+    "operations.cjs",
+    "google-service.cjs",
+    "requests.cjs",
     "dist/view.js",
     "dist/view.css",
     "README.md",
@@ -57,10 +70,11 @@
   ],
   "scripts": {
     "test": "node --test *.test.cjs",
-    "build": "esbuild view.jsx --bundle --platform=browser --format=iife --target=safari15 --jsx=automatic --minify --legal-comments=eof --outfile=dist/view.js"
+    "build": "esbuild view.jsx --bundle --platform=browser --format=iife --target=safari15 --jsx=automatic --minify --legal-comments=eof --outfile=dist/view.js && node ../../service/build.cjs && node -e \"require('node:fs').copyFileSync('../../google-service/google.cjs','google-service.cjs')\""
   },
   "devDependencies": {
     "esbuild": "^0.25.12",
     "jsdom": "^26.1.0"
-  }
+  },
+  "category": "integration"
 }

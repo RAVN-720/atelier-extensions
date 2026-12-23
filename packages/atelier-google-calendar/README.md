@@ -1,6 +1,18 @@
-# Google Calendar for Atelier
+# Google Calendar
 
-This extension supplies the Google calendar source for Timebox. It reads busy events from the chosen calendars and synchronizes Timebox blocks to the calendar created by Atelier. The account connects through Atelier (API 1.34); a desktop OAuth client with a pasted address still works under 進階.
+Connect your account in 設定 → Google 日曆. Enter a title and times to add an event to your primary calendar. Timebox continues to read busy events and synchronize blocks in its own calendar. Requires Atelier API 1.36.
+
+## Task requests
+
+Use `atelier-google-calendar.agent.operations` for accounts and [Google Calendar v3 methods](https://developers.google.com/workspace/calendar/api/v3/reference), including calendar settings, free/busy, event changes, sharing, calendar lists and notification channels. Use the exact operation name, a map of path parameters, query parameters and the documented JSON body when needed.
+
+```sh
+node "$ATELIER_TASK_HELPER" extension atelier-google-calendar.agent.request '{"key":"next-events","operation":"events.list","path":{"calendarId":"primary"},"query":{"maxResults":5,"singleEvents":true,"orderBy":"startTime","fields":"items(id,summary,start,end)"}}'
+```
+
+Specify `account` if multiple accounts are listed. The person reviews the exact request in 設定 → Google 日曆 before Google receives it, including reads. Check `atelier-google-calendar.agent.result` with the returned `id`. Keep the same key on retry and check Google before repeating an uncertain write. Use the Outbox invitation flow for invitations requiring message review. Only use accounts and calendars you have permission to access.
+
+## Timebox
 
 The package requires an Atelier host with the calendar extension API declared in `engines.atelier`. It registers `google` with `context.calendars.registerProvider`. The host supplies calendar time conversion and scoped artifact storage with its existing encrypted vault. The connector retains the `client.json`, `pending.json`, `token.enc.json`, and `state.json` keys, plus `account.json` for an account connected through Atelier (a vault handle and the email, no token), under the legacy `google-calendar` data directory so existing connections and selections survive the move.
 
@@ -22,13 +34,13 @@ An administrator sets up Google once in 設定 → 憑證 → 連線應用程式
 
 - Timebox uses one Google account. Connecting it again refreshes the connection; another account needs 移除連線 first.
 - When Google stops accepting the connection, the settings page shows 需要重新連接 and the 日曆 view says where to go. 重新連接 opens Google's page for the same account.
-- Permissions (declared in `contributes.oauth`): `calendar.events.readonly` (read meetings), `calendar.app.created` (Atelier's own calendar), `calendar.calendarlist.readonly` (list calendars to pick from).
+- Approve `https://www.googleapis.com/auth/calendar` to manage calendars, events and sharing as your account. Existing Timebox grants remain usable until you reconnect to enable broader operations. Timebox uses `calendar.events.readonly` (read meetings), `calendar.app.created` (Atelier's own calendar), `calendar.calendarlist.readonly` (list calendars to pick from).
 - Atelier keeps the Google grant and hands the package short-lived access tokens; a refused token is replaced once with a fresh one. Errors and logs carry Google's status and short reason only.
 - 移除連線 stops Timebox from using Google. Atelier revokes the grant once no other extension uses the account. The 「Atelier 時間盒」 calendar stays in Google Calendar.
 
 ## 進階: your own OAuth client
 
-A grant made with the paste flow keeps working unchanged. Connecting an account in 設定 → Google 日曆 replaces it: the stored grant is forgotten (revoke it at myaccount.google.com/permissions) and the calendar choice is kept. Google lets an app manage only the calendars it created, so the account connection may create a new 「Atelier 時間盒」; the old one stays in Google Calendar and can be deleted there.
+A grant made with the paste flow keeps working unchanged. Connecting an account in 設定 → Google 日曆 replaces it: the stored grant is forgotten (revoke it at myaccount.google.com/permissions) and the calendar choice is kept. If the original calendar is unavailable, the account connection may create a new 「Atelier 時間盒」; the old one stays in Google Calendar and can be deleted there.
 
 1. In Google Cloud Console create a project, enable **Google Calendar API**, set up the consent screen and create a **Desktop app** client. Download its JSON.
 2. Copy it to the daemon host with owner-only permissions:

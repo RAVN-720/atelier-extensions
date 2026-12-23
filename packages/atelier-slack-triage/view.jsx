@@ -1,3 +1,4 @@
+import { Review } from '../../service/Review'
 import { getLocale, t as uiText, useLocale as useUiLocale } from './messages'
 import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -209,7 +210,7 @@ function Connection({ data, run, report, busy, back, notice }) {
   const gap = receiving && typeof sync.gap === 'string' && sync.gap
   return (
     <ConnectionDetail
-      title={uiText("Slack 同步")}
+      title="Slack"
       name={nameOf(data)}
       state={statusOf(data)}
       onBack={back}
@@ -365,7 +366,7 @@ function App() {
       refresh.current()
     }
   }
-  if (!data) return warning ? <p role="alert">{warning}</p> : <LoadingSkeleton label={uiText("Slack 同步")} />
+  if (!data) return warning ? <p role="alert">{warning}</p> : <LoadingSkeleton label="Slack" />
   const alert = (warning || notice) && <p role="alert">{warning || notice}</p>
   const current = data.connections.find((c) => c.id === nav.selected)
   if (current)
@@ -382,7 +383,7 @@ function App() {
     )
   return (
     <ConnectionList
-      title={uiText("Slack 同步")}
+      title="Slack"
       rows={data.connections.map(rowOf)}
       onOpen={nav.open}
       focus={nav.returnTo}
@@ -399,6 +400,7 @@ function App() {
       }
     >
       {alert}
+      <Review call={call} />
     </ConnectionList>
   )
 }

@@ -1,3 +1,4 @@
+import { Review } from '../../service/Review'
 import { getLocale, t as uiText, useLocale as useUiLocale } from './messages'
 import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -33,7 +34,7 @@ function Connection({ data, projects, disabled, run, onError, back, notice }) {
   const { id, enabled, status } = data
   return (
     <ConnectionDetail
-      title={uiText("Notion 同步")}
+      title="Notion"
       name={titleOf(data)}
       state={enabled ? uiText('同步中') : uiText('已暫停')}
       onBack={back}
@@ -183,7 +184,7 @@ function App() {
       setPending(false)
     }
   }
-  if (!data) return error ? <p role="alert">{error}</p> : <LoadingSkeleton label={uiText("Notion 同步")} />
+  if (!data) return error ? <p role="alert">{error}</p> : <LoadingSkeleton label="Notion" />
   const notice = error && <p role="alert">{error}</p>
   const current = data.connections.find((c) => c.id === nav.selected)
   if (current)
@@ -201,7 +202,7 @@ function App() {
     )
   return (
     <ConnectionList
-      title={uiText("Notion 同步")}
+      title="Notion"
       rows={data.connections.map((c) => rowOf(c, data.projects))}
       onOpen={nav.open}
       focus={nav.returnTo}
@@ -218,6 +219,7 @@ function App() {
       }
     >
       {notice}
+      <Review call={call} />
     </ConnectionList>
   )
 }
