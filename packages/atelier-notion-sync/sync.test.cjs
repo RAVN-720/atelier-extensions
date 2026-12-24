@@ -72,6 +72,7 @@ function world(t) {
     route: async (e) => (w.routed.push(e), { taskId: 'task', action: 'created' }),
     invalidate: (e) => w.dropped.push(e),
   }
+  w.intake = intake
   w.round = (config = {}) =>
     round({
       client: w.client, store: w.store, intake, now: (w.now += 300_000),
@@ -386,4 +387,26 @@ test('same owner in identically named workspaces connects twice but a token cann
   assert.equal(connections.length, 2)
   await assert.rejects(p.commands.connect({ id: connections[0].id, credential: 'b' }), /另一個/)
   await assert.rejects(p.commands.connect({ credential: 'c' }), /已/)
+})
+
+test('ignore individual comments without retaining text or suppressing self invalidation', async t => {
+  const w = world(t)
+  w.add(1)
+  for (let n = 1; n <= 4; n++) w.say(id(1), id(1), n === 4 ? 2 : 1, n, n, n === 4 ? ME : OTHER)
+  const rows = w.comments[id(1) + '/' + id(1)]
+  rows[0].rich_text = [{ plain_text: 'thank' }, { plain_text: 's' }]
+  rows[1].rich_text = [{ plain_text: 'hello' }]
+  w.intake.messageCategory = text => ({ thanks: '致謝', hello: '閒聊' })[text] ?? null
+  const checked = []
+  w.intake.ignored = input => { checked.push(input); return input.category === '致謝' }
+  assert.deepEqual(await w.round(), { delivered: 2, failures: 0, pages: 1 })
+  assert.deepEqual(checked, ['致謝', '閒聊', null].map(category => ({
+    projectId: 'project', url: link(id(1)) + '?d=' + id(1, 'd'), category,
+  })))
+  assert.equal(w.routed[0].messageCategory, '閒聊')
+  assert.ok(!('messageCategory' in w.routed[1]))
+  assert.equal(w.dropped.length, 1)
+  assert.doesNotMatch(JSON.stringify([w.routed, w.dropped]), /private words|thanks|hello/)
+  delete w.intake.ignored
+  assert.equal((await w.round()).delivered, 0)
 })

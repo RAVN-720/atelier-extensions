@@ -213,7 +213,7 @@ async function round({ client, store, config, intake, now = Date.now(), alive = 
         for (const comment of await client.comments(block)) {
           const id = plain(comment.discussion_id)
           if (!threads.has(id)) threads.set(id, new Map())
-          threads.get(id).set(comment.id, comment)
+          threads.get(id).set(plain(comment.id), comment)
         }
       for (const thread of threads.values())
         for (const { id, self: own, event } of events(page, [...thread.values()], { ...config, self })) {
@@ -221,7 +221,15 @@ async function round({ client, store, config, intake, now = Date.now(), alive = 
           await deliver(async () => {
             if (!alive() || store.routed(id)) return
             if (own) await intake.invalidate(event)
-            else if ((await intake.route(event)).action !== 'duplicate') delivered++
+            else {
+              // Only the category can leave this round. Do not copy the body into the task.
+              const category = intake.messageCategory?.((thread.get(id).rich_text ?? [])
+                .map(part => part.plain_text ?? part.text?.content ?? '').join('')) ?? null
+              if (!intake.ignored?.({ projectId: event.projectId, url: event.target, category })) {
+                if (category) event.messageCategory = category
+                if ((await intake.route(event)).action !== 'duplicate') delivered++
+              }
+            }
             store.markRouted(id)
           })
         }

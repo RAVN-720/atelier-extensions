@@ -27,6 +27,8 @@ The person reviews the exact request in 設定 → Google 簡報 before Google r
 
 **Rounds.** The background job checks every five minutes. It reads paginated comments directly, including replies and actions to resolve or reopen a thread. File modification time is not a reliable signal for comments. Broad discovery scans every matching Drive file and can take longer than one interval. Only files returned by the Drive user corpus or explicitly watched by URL are reachable. Aliases, edits to existing comments and deletions are not new events. Failure leaves a file's checkpoint unchanged. Retries overlap by five minutes and skip what was delivered. The host selects the responsible task. Own replies invalidate older proposals.
 
+**Inbox ignores.** On supported hosts, the sync checks each incoming message against the project’s ignored threads and categories. It classifies text in memory and passes only the category with the usual source metadata. Ignored messages count as read. Removing a rule affects future messages.
+
 **Upgrading from 1.0.** The connection keeps its project, scope and read positions, and keeps using the credentials entered before. Picking a vault item for it deletes them from the extension's secret store.
 
 The task stores a link and source identifiers. The task agent needs independent project-authorized access to read the discussion in context. Install Outbox for approval and delivery. A missing grant, ambiguous identity or a superseding reply must stop delivery.
