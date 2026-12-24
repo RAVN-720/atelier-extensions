@@ -101,7 +101,7 @@ function createSlackDM({accounts,fetch = globalThis.fetch}) {
     if (refused) throw new Error('無法用「' + refused + '」的 Slack 帳號送出：缺少 chat:write 權限。')
     return null
   }
-  async function dispatch(item, beforeWrite) {
+  async function delivery(item) {
     const {projectId,workspace,connectionId,origin,body,attachments} = item
     check(connectionId && workspace && !attachments.length && body.trim() && body.length <= 32000)
     const proof = origin.intakeProposal
@@ -112,7 +112,7 @@ function createSlackDM({accounts,fetch = globalThis.fetch}) {
     const who = await identify(token,workspace)
     check(who.teamId === account.teamId && who.userId === account.userId)
     const dm = binding(who,proof)
-    check(dm)
+    check(dm && (!proof.recipient || proof.recipient === who.teamId + ':' + who.userId))
     const {channel, ts, root} = dm
     function checkHints(value) {
       for (const field of ['team','team_id','user_team','source_team'])
@@ -120,15 +120,39 @@ function createSlackDM({accounts,fetch = globalThis.fetch}) {
       for (const field of ['channel','channel_id'])
         if (Object.hasOwn(value,field)) check(value[field] === channel)
     }
-    const messages = async (thread, oldest) => {
+    const messages = async (thread, oldest, latest) => {
       const data = await request(token,thread ? 'conversations.replies' : 'conversations.history',
-        {channel,oldest,inclusive:'true',limit:'15',...(thread ? {ts:root} : {})})
+        {channel,oldest,inclusive:'true',limit:'15',...(thread ? {ts:root} : {}),...(latest ? {latest} : {})})
       checkHints(data)
       check(!data.has_more && !data.response_metadata?.next_cursor && Array.isArray(data.messages))
       data.messages.forEach(checkHints)
       check(data.messages.every(m => timestamp(m.ts) && (!thread || m.ts === root || m.thread_ts === root)))
       return data.messages
     }
+    async function checkAccount() {
+      const latest = await read(projectId,workspace)
+      check(latest?.id === connectionId && latest.token === token && latest.projectId === projectId &&
+        latest.workspace === workspace && latest.teamId === who.teamId && latest.userId === who.userId)
+    }
+    const text = body.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
+    async function receipt(id) {
+      check(timestamp(id) && id > ts)
+      // A later message cannot invalidate a receipt. Request only the acknowledged timestamp.
+      const matches = (await messages(root !== ts,id,id)).filter(m=>m.ts === id)
+      check(matches.length === 1 && matches[0].user === who.userId && matches[0].text === text &&
+        !matches[0].edited && (matches[0].thread_ts || id) === (root === ts ? id : root))
+      await checkAccount()
+      return {receipt:'https://' + workspace + '/archives/' + channel + '/p' + id.replace('.','') +
+        (root === ts ? '' : '?thread_ts=' + root + '&cid=' + channel)}
+    }
+    return {proof,who,token,channel,ts,root,text,messages,checkHints,checkAccount,receipt}
+  }
+  async function verifyReceipt(item,{id}) {
+    const {receipt} = await delivery(item)
+    return receipt(id)
+  }
+  async function dispatch(item, beforeWrite, checkpoint) {
+    const {proof,who,token,channel,ts,root,text,messages,checkHints,checkAccount,receipt} = await delivery(item)
     const thread = await messages(true,ts)
     const history = await messages(false,ts)
     const context = [...thread,...history]
@@ -155,10 +179,7 @@ function createSlackDM({accounts,fetch = globalThis.fetch}) {
         typeof m.text === 'string' && m.text.trim() && !/[<>]|https?:\/\/|不舒服|就醫|發燒|頭暈|假單|生理假|簽核|保密/iu.test(m.text) &&
         !review.test(m.text.normalize('NFKC'))))
     }
-    const latest = await read(projectId,workspace)
-    check(latest?.id === connectionId && latest.token === token && latest.projectId === projectId &&
-      latest.workspace === workspace && latest.teamId === who.teamId && latest.userId === who.userId)
-    const text = body.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
+    await checkAccount()
     // No await between the durable one-shot claim and the only external write.
     beforeWrite()
     const post = await request(token,'chat.postMessage',{channel,text,mrkdwn:false,parse:'none',
@@ -168,14 +189,12 @@ function createSlackDM({accounts,fetch = globalThis.fetch}) {
     if (post.message) {
       checkHints(post.message)
       check((!post.message.user || post.message.user === who.userId) &&
-        (!post.message.ts || post.message.ts === post.ts) && (!post.message.thread_ts || post.message.thread_ts === root))
+        (!post.message.ts || post.message.ts === post.ts) &&
+        (!post.message.thread_ts || post.message.thread_ts === (root === ts ? post.ts : root)))
     }
-    const matches = (await messages(root !== ts,post.ts)).filter(m=>m.ts === post.ts)
-    check(matches.length === 1 && matches[0].user === who.userId && matches[0].text === text &&
-      !matches[0].edited && (matches[0].thread_ts || post.ts) === (root === ts ? post.ts : root))
-    return {receipt:'https://' + workspace + '/archives/' + channel + '/p' + post.ts.replace('.','') +
-      (root === ts ? '' : '?thread_ts=' + root + '&cid=' + channel)}
+    checkpoint?.({id:post.ts})
+    return receipt(post.ts)
   }
-  return {connect,known,bind,adopt,dispatch}
+  return {connect,known,bind,adopt,dispatch,verifyReceipt}
 }
 module.exports = {createSlackDM,parseDM,isDM,verified,binding,secretName,review}

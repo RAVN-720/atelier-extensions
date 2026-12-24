@@ -53,6 +53,7 @@ function fixture() {
       assert.equal(args.channel,channel)
       assert.ok(['conversations.history','conversations.replies'].includes(method))
       const posted=writes.find(w=>w.workspace===workspace && w.message.ts===args.oldest)
+      if (posted) assert.equal(args.latest,posted.message.ts)
       const message={type:'message',channel,team_id:teamId,user:'UOTHER',text:'Updated',ts:args.oldest,
         ...(args.ts && args.ts!==args.oldest?{thread_ts:args.ts}:{})}
       Object.assign(data,{messages:posted?[{...posted.message}]:[message]})
@@ -181,6 +182,70 @@ test('a wrong post envelope, conflicting message or uncertain receipt never retr
     await assert.rejects(f.dispatch(north))
     assert.equal(f.writes.length,1)
   }
+})
+
+for (const thread of [false,true]) test('recover a Slack '+(thread?'thread':'DM')+' receipt by timestamp after a failed read without posting again',async()=>{
+  const f=fixture()
+  await f.connect(north)
+  const item=draft(north,1,{thread})
+  item.body='A < B & C'
+  item.connectionId=await f.client.bind(projectId,item.origin.intakeProposal)
+  let checkpoint
+  f.change((method,data)=>{
+    if (data.messages && f.writes.length) {
+      assert.deepEqual(checkpoint,{id:stamp(500)})
+      throw Error('read interrupted')
+    }
+  })
+  await assert.rejects(f.client.dispatch(item,()=>{},value=>{ checkpoint=value }),/read interrupted/)
+  const before=f.calls.length
+  f.change((method,data)=>{
+    if (data.messages) data.messages.unshift({...data.messages[0],ts:stamp(501),user:'UOTHER',text:'Later'})
+  })
+  assert.deepEqual(await f.client.verifyReceipt(item,checkpoint),{
+    receipt:'https://'+north.workspace+'/archives/'+channel+'/p'+stamp(500).replace('.','')+
+      (thread?'?thread_ts='+stamp(0)+'&cid='+channel:'')
+  })
+  assert.deepEqual(f.calls.slice(before).map(c=>c.method),['auth.test',thread?'conversations.replies':'conversations.history'])
+  assert.equal(f.writes.length,1)
+})
+
+test('receipt recovery rejects mismatched sender, message, thread, proof and replaced account',async()=>{
+  const f=fixture()
+  await f.connect(north)
+  const item=draft(north,1,{thread:true})
+  item.connectionId=await f.client.bind(projectId,item.origin.intakeProposal)
+  let checkpoint
+  await f.client.dispatch(item,()=>{},value=>{ checkpoint=value })
+  const verify=()=>f.client.verifyReceipt(item,checkpoint)
+  for (const bad of [{user:'UOTHER'},{text:'Changed'},{thread_ts:stamp(2)},{channel:'DOTHER'},
+    {ts:stamp(502)},{team:'TOTHER'},{edited:{ts:stamp(502)}}]) {
+    f.change((method,data)=>{if (data.messages) Object.assign(data.messages[0],bad)})
+    await assert.rejects(verify())
+  }
+  f.change(()=>{})
+  await assert.rejects(f.client.verifyReceipt(item,{id:stamp(1)}))
+  await assert.rejects(f.client.verifyReceipt({...item,origin:draft(north,2).origin},checkpoint))
+  const calls=f.calls.length
+  f.vault.north=south.token
+  await assert.rejects(verify())
+  assert.equal(f.calls.length,calls)
+  f.vault.north=north.token
+  f.change((method,data)=>{if (data.messages) f.db.exec("UPDATE outbox_accounts SET data=json_set(data,'$.id','replaced')")})
+  await assert.rejects(verify())
+  assert.equal(f.writes.length,1)
+})
+
+test('a malformed post cannot leave a checkpoint for recovery',async()=>{
+  const f=fixture()
+  await f.connect(north)
+  const item=draft(north)
+  item.connectionId=await f.client.bind(projectId,item.origin.intakeProposal)
+  f.change((method,data)=>{if (method==='chat.postMessage') data.message.user='UOTHER'})
+  let checkpoint
+  await assert.rejects(f.client.dispatch(item,()=>{},value=>{ checkpoint=value }))
+  assert.equal(checkpoint,undefined)
+  assert.equal(f.writes.length,1)
 })
 
 test('workspace routes manual and automatic DM deliveries directly, forbids mixed approval, preserves channel delivery',async t=>{

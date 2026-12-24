@@ -22,7 +22,7 @@ function fixture(t, overrides = {}) {
     },
     ...overrides
   }
-  return { queue: createQueue(options), restart: () => createQueue(options), attempts, advance: ms => { at += ms } }
+  return { db, queue: createQueue(options), restart: () => createQueue(options), attempts, advance: ms => { at += ms } }
 }
 
 test('idempotent proposals preserve edits, file order, and owner scope', t => {
@@ -362,4 +362,200 @@ test('a Notion comment reply keeps its source and always waits for a person',t=>
   assert.equal(item.automatic,false)
   current=false
   assert.throws(()=>queue.propose({...host,intakeProposal:{...host.intakeProposal,key:key+'2'}},{...proposal,key:key+'2'}))
+})
+
+test('a restarted queue only reads a saved receipt even when verification fails twice', async t => {
+  let writes=0, reads=0
+  const proof={id:'81',url:'https://example.org/comments/81'}
+  const {db,queue,restart,advance}=fixture(t,{
+    async dispatch(value,claim,checkpoint) {
+      claim()
+      writes++
+      checkpoint({...proof,ignored:'private'})
+      throw Error('private')
+    },
+    async verifyReceipt(value,ref) {
+      assert.equal(value.connectionId,'original')
+      assert.deepEqual(ref,proof)
+      if (++reads===1) throw Error('interrupted')
+      return {receipt:ref.url}
+    }
+  })
+  const item=queue.propose(origin,direct)
+  queue.decide({items:[{...item,connectionId:'original'}],action:'send'})
+  await queue.tick()
+  assert.equal(queue.status(origin,item).state,'sending')
+  assert.match(queue.status(origin,item).reason,/重新核對/)
+  assert.ok(!JSON.stringify(db.prepare('SELECT * FROM outbox_delivery').all()).includes('private'))
+  advance(15000)
+  await Promise.all([queue.tick(),restart().tick()])
+  assert.equal(reads,1)
+  advance(60000)
+  await restart().tick()
+  assert.equal(queue.status(origin,item).state,'sent')
+  assert.equal(queue.status(origin,item).receipt,proof.url)
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM outbox_delivery').get().n,0)
+  assert.deepEqual([writes,reads],[1,2])
+})
+
+test('an application restart during an in-flight read fences late results, with or without a receipt', async t => {
+  for (const saved of [true,false]) {
+    let stop, writes=0, reads=0
+    const {queue,advance,restart}=fixture(t,{
+      dispatch(value,claim,checkpoint) {
+        claim()
+        writes++
+        if (saved) checkpoint({id:'7'})
+        return new Promise(resolve=>{stop=()=>resolve({receipt:'late'})})
+      },
+      verifyReceipt(){reads++;return {receipt:'matched'}}
+    })
+    const item=queue.propose(origin,direct)
+    queue.decide({items:[{...item,connectionId:'example'}],action:'send'})
+    const waiting=queue.tick()
+    advance(121000)
+    await restart().tick()
+    stop()
+    await waiting
+    assert.equal(queue.status(origin,item).state,saved?'sent':'attention')
+    assert.equal(queue.status(origin,item).receipt,saved?'matched':'')
+    assert.deepEqual([writes,reads],[1,saved?1:0])
+  }
+})
+
+test('a receipt that cannot be verified has bounded reads and never repeats the write',async t=>{
+  let sends=0, reads=0
+  const {queue,advance,restart}=fixture(t,{
+    dispatch(value,claim,checkpoint) {
+      claim()
+      sends++
+      checkpoint({id:'8'})
+      throw Error('secret')
+    },
+    verifyReceipt(){reads++;throw Error('secret')}
+  })
+  const item=queue.propose(origin,direct)
+  queue.decide({items:[{...item,connectionId:'example'}],action:'send'})
+  await queue.tick()
+  for(let i=0;i<4;i++){advance(61000);await restart().tick()}
+  assert.equal(queue.status(origin,item).state,'attention')
+  assert.ok(!JSON.stringify(queue.list()).includes('secret'))
+  assert.deepEqual([sends,reads],[1,2])
+})
+
+test('restarting before a direct write replaces the pending attempt once and fences its old callback',async t=>{
+  let finish, deliveries=0, writes=0
+  const {queue,advance,restart}=fixture(t,{
+    dispatch(value,claim) {
+      if (++deliveries===1) return new Promise(resolve=>{finish=()=>{
+        assert.throws(claim)
+        resolve({receipt:'late'})
+      }})
+      claim()
+      writes++
+      return {receipt:'only'}
+    }
+  })
+  const item=queue.propose(origin,direct)
+  queue.decide({items:[{...item,connectionId:'example'}],action:'send'})
+  const old=queue.tick()
+  advance(61000)
+  await restart().tick()
+  finish()
+  await old
+  assert.equal(writes,1)
+  assert.equal(queue.status(origin,item).receipt,'only')
+})
+
+test('a failed wake can resume once before claim, never after claim, and only with the new token',async t=>{
+  const {queue,attempts,advance,restart}=fixture(t)
+  const item=queue.propose(origin,draft)
+  queue.decide({items:[item],action:'send'})
+  await queue.tick()
+  const first=attempts[0]
+  queue.interrupted(first.id,first.token)
+  advance(29999)
+  await queue.tick()
+  assert.equal(attempts.length,1)
+  advance(1)
+  await restart().tick()
+  assert.equal(attempts.length,2)
+  assert.notEqual(first.token,attempts[1].token)
+  assert.throws(()=>queue.claim(origin,first))
+  queue.interrupted(first.id,first.token)
+  queue.claim(origin,attempts[1])
+  advance(61000)
+  await restart().tick()
+  assert.equal(attempts.length,2)
+  queue.interrupted(item.id,attempts[1].token)
+  assert.equal(queue.status(origin,item).state,'attention')
+  queue.report(origin,{...attempts[1],receipt:'verified'})
+  assert.equal(queue.status(origin,item).state,'sent')
+})
+
+test('legacy attempts, expired approvals and repeat interruptions never wake a new sender',async t=>{
+  for (const scenario of ['legacy','late','second']) {
+    const {queue,db,attempts,advance,restart}=fixture(t)
+    const item=queue.propose(origin,draft)
+    queue.decide({items:[item],action:'send'})
+    await queue.tick()
+    if (scenario==='legacy') db.exec('DELETE FROM outbox_delivery')
+    advance(scenario==='late'?601000:61000)
+    await restart().tick()
+    if(scenario==='second') {
+      assert.equal(attempts.length,2)
+      queue.interrupted(item.id,attempts[1].token)
+      advance(61000)
+      await restart().tick()
+    }
+    assert.equal(attempts.length,scenario==='second'?2:1)
+    assert.equal(queue.status(origin,item).state,scenario==='legacy'?'sending':'attention')
+  }
+})
+
+test('a disposed queue preserves preflight and leaves subsequent drafts for the next instance',async t=>{
+  let closed=false, preparations=0
+  const writes=[]
+  const {queue,advance,restart}=fixture(t,{
+    isClosed:()=>closed,
+    dispatch(item,claim) {
+      if (++preparations===1) closed=true
+      claim()
+      writes.push(item.id)
+      return {receipt:'ok'}
+    }
+  })
+  const a=queue.propose(origin,direct), b=queue.propose(origin,{...direct,key:'after'})
+  queue.decide({items:[a,b].map(item=>({...item,connectionId:'example'})),action:'send'})
+  await queue.tick()
+  assert.deepEqual(writes,[])
+  assert.equal(preparations,1)
+  assert.equal(queue.status(origin,b).state,'scheduled')
+  closed=false
+  advance(61000)
+  await restart().tick()
+  assert.deepEqual(writes.sort(),[a.id,b.id].sort())
+})
+
+test('a claim made after a slow preflight still has time to record the response through reload',async t=>{
+  let complete
+  const {queue,advance,restart}=fixture(t,{
+    dispatch(item,claim,checkpoint) {
+      advance(58000)
+      claim()
+      return new Promise(resolve=>{complete=()=>{
+        checkpoint({id:'44'})
+        resolve({receipt:'ok'})
+      }})
+    }
+  })
+  const item=queue.propose(origin,direct)
+  queue.decide({items:[{...item,connectionId:'example'}],action:'send'})
+  const first=queue.tick()
+  advance(5000)
+  await restart().tick()
+  assert.equal(queue.status(origin,item).state,'sending')
+  complete()
+  await first
+  assert.equal(queue.status(origin,item).state,'sent')
 })
