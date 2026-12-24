@@ -212,6 +212,18 @@ function fromInvite(item) {
   }
 }
 
+function coreSentAt(item) {
+  if (item.state !== 'sent') return null
+  if (item.action === 'slack.post') {
+    // For scheduled posts the attempt can predate delivery. Use the verified
+    // post permalink, never the incoming message or the parent thread timestamp.
+    const receipt = slackLink.exec(item.url || '')
+    if (receipt?.[3]) return Number(receipt[3] + receipt[4].slice(0, 3))
+    if (item.proposedAt) return Math.max(item.proposedAt, item.sentAt || 0)
+  }
+  return item.sentAt ?? item.createdAt
+}
+
 function fromCore(item) {
   if (item.action === 'calendar.invite' && item.invite) return fromInvite(item)
   const source = sourceOf(item.action)
@@ -224,15 +236,24 @@ function fromCore(item) {
     target: item.target, thread: where.key, body: rich(item) ? textOf(item.body) : item.body ?? '',
     editable: item.state === 'pending' && typeof item.body === 'string',
     state: item.state, proposedAt: item.proposedAt ?? null, sendAt: item.sendAt ?? null, createdAt: item.createdAt,
-    sentAt: item.state === 'sent' ? item.sentAt ?? item.createdAt : null, receipt: item.url || '', reason: item.reason || '',
+    sentAt: coreSentAt(item), receipt: item.url || '', reason: item.reason || '',
     actions: undefined, attachments: [], reschedulable: !!item.reschedulable
   }
 }
 
 const rank = state => states.indexOf(state)
-/** The tab a thread belongs to: its most urgent draft, or the task still handling its message. */
+// An open task may span several discussions. Only a delivered reply in this
+// conversation answers its messages. Edits, invitations and action-only runs do not.
+const replyActions = new Set(['slack.post', 'github.comment', 'github.reply', 'asana.comment'])
+function replyTime(d) {
+  if (d.state !== 'sent' || !Number.isFinite(d.sentAt)) return 0
+  const reply = d.origin === 'core' ? replyActions.has(d.item?.action) : d.body?.trim() || d.attachments?.length
+  return reply ? d.sentAt : 0
+}
 function threadState(thread) {
-  return thread.drafts.reduce((best, d) => rank(d.state) < rank(best) ? d.state : best, thread.messages?.some(m => !m.completed) ? 'working' : 'dismissed')
+  const answered = thread.drafts.reduce((at, d) => Math.max(at, replyTime(d)), 0)
+  const open = thread.messages.some(m => !m.completed && !(answered && m.postedAt > 0 && m.postedAt <= answered))
+  return thread.drafts.reduce((best, d) => rank(d.state) < rank(best) ? d.state : best, open ? 'working' : 'dismissed')
 }
 const latest = thread => Math.max(0, ...(thread.messages || []).map(m => m.postedAt), ...thread.drafts.map(d => Math.max(d.createdAt || 0, d.sentAt || 0)))
 const nextSend = thread => Math.min(Infinity, ...thread.drafts.filter(d => d.sendAt && ['scheduled', 'pending'].includes(d.state)).map(d => d.sendAt),
