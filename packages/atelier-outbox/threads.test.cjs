@@ -148,3 +148,29 @@ test('Slack mrkdwn reads as text with names, links and the basic styles; snake_c
   assert.equal(peopleTitle(['A', undefined, 'B', 'C', 'D']), 'A、B、C 等 4 人')
   assert.equal(peopleTitle([undefined]), '')
 })
+
+test('synced messages share their own project and conversation with each queue',()=>{
+  const {messageRef}=require('./threads.cjs')
+  for (const [service,source,url,target] of [
+    ['Asana','asana','https://app.asana.com/1/4/project/1/task/7','https://app.asana.com/0/1/7'],
+    ['GitHub','github','https://github.com/Sample-Org/App/pull/7#discussion_r5','https://github.com/sample-org/app/pull/7#discussion_r5'],
+    ['Google Slides','slides','https://docs.google.com/presentation/d/Deck/edit?disco=abc','https://docs.google.com/presentation/d/Deck?disco=abc'],
+    ['Notion','notion','https://app.notion.com/p/'+'a'.repeat(32)+'?d='+'b'.repeat(32),'https://www.notion.so/team/Plan-'+'a'.repeat(32)+'?d='+'b'.repeat(32)]
+  ]) {
+    const m=message('1766200300',[doing('a','queued')],{url,service,author:'Casey'})
+    assert.equal(messageRef(m),null)
+    const [row]=groupThreads([],[m])
+    assert.deepEqual([row.source,row.state,row.title,row.target],[source,'working','Casey',url])
+    const draft=fromOutbox({id:'d',projectId:m.projectId,service,target,state:'pending'})
+    for(const state of ['pending','scheduled','sending','attention']) {
+      const list=groupThreads([{...draft,state}],[m])
+      assert.deepEqual(list.map(t=>[t.source,t.state,t.tasks.length]),[[source,state,1]])
+    }
+    assert.equal(groupThreads([draft],[{...m,projectId:'another'}]).length,2)
+    const done={...m,completed:true}
+    assert.equal(groupThreads([],[done])[0].state,'sent')
+    assert.equal(groupThreads([draft],[done])[0].state,'pending')
+    assert.equal(groupThreads([draft],[done,m])[0].tasks[0].state,'queued')
+    assert.equal(groupThreads([draft],[m,done])[0].tasks[0].state,'queued')
+  }
+})

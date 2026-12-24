@@ -123,10 +123,13 @@ test('messages tasks are handling come from the host with their names and never 
     id:'atelier-outbox',features:{register(){}},timeZone:()=> 'UTC',onDispose:f=>clean.push(f),
     commands:{ValidationError:Error,register:(k,f)=>commands[k]=f},
     workspace:{openStore:()=>new (require('node:sqlite').DatabaseSync)(':memory:'),fromOwnView:()=>person,currentTask:()=>({}),verify(){},resume:async()=>{},
-      taskOutbox:{list:()=>[],messages:()=>({items:[message],pending:true}),names(refs){asked.push(refs);return {names:{},pending:false}}}}
+      taskOutbox:{list:()=>[],messages:options=>{
+        assert.equal(options.includeSynced,true)
+        return {items:[message,{...message,id:'a',service:'Asana',author:'Casey',workspace:'Design',url:'https://app.asana.com/0/1/2'}],pending:true}
+      },names(refs){asked.push(refs);return {names:{},pending:false}}}}
   })
   const result=await commands['atelier-outbox.list']()
-  assert.deepEqual([result.messages,result.namesPending],[[message],true])
+  assert.deepEqual([result.messages[0],result.messages[1].service,result.namesPending],[message,'Asana',true])
   assert.deepEqual(asked,[[{projectId:'project',workspace:'sample-team.slack.com',ids:['U0SAMPLE1','C0SAMPLE1','C0SAMPLE2']}]])
   assert.equal(await commands['atelier-outbox.count'](),0)
   person=false
