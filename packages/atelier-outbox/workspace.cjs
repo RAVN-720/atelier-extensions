@@ -4,7 +4,7 @@ const { createVoice } = require('./voice.cjs')
 const { createQueue } = require('./queue.cjs')
 const { createSlackDM, isDM } = require('./slack-dm.cjs')
 const { createDirect } = require('./direct.cjs')
-const { fromOutbox, fromCore, groupThreads, messageRef, slackRef } = require('./threads.cjs')
+const { fromOutbox, fromCore, groupThreads, messageRef, messageSource, slackRef } = require('./threads.cjs')
 const { isInvite, proposeInvite } = require('./invites.cjs')
 const { createConversation, place } = require('./conversation.cjs')
 
@@ -89,7 +89,7 @@ function activateWorkspace(context, providers) {
   view('list', () => {
     const queued = queue.list(), drafts = core ? core.list() : []
     // Slack names come from the host (API 1.26); without them the page shows the ids.
-    const working = core?.messages ? core.messages() : {items:[],pending:false}
+    const working = core?.messages ? core.messages({includeSynced:true}) : {items:[],pending:false}
     const people = core?.names ? core.names([...[...queued.items.map(fromOutbox),...drafts.map(fromCore)].map(slackRef),...working.items.map(messageRef)].filter(ref => ref?.ids.length)) : {names:{},pending:false}
     return {...queued,core:drafts,messages:working.items,names:people.names,namesPending:people.pending || working.pending,timeZone:context.timeZone(),
       canSkip:typeof core?.skip === 'function' && typeof core?.restore === 'function'}
@@ -114,7 +114,7 @@ function activateWorkspace(context, providers) {
       const draft = core.list().find(value => value.id === id)
       if (draft) { projectId = draft.projectId; target = draft.action === 'calendar.invite' ? draft.conversation : draft.target }
     } else if (kind === 'message' && core?.messages) {
-      const message = core.messages().items.find(value => value.url === id)
+      const message = core.messages({includeSynced:true}).items.find(value => value.url === id && messageSource(value) === 'slack')
       if (message) { projectId = message.projectId; target = message.url }
     }
     const where = place(target)

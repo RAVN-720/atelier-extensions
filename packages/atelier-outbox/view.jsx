@@ -22,7 +22,7 @@ const mainTabs = ['pending', 'working', 'scheduled', 'sent']
 // What the task behind a message is doing now.
 const work = {
   replying: ['Agent 正在回覆', MessageSquareReply], working: ['Agent 正在處理', Bot], person: ['等你處理', CircleHelp],
-  queued: ['等待中', Hourglass], paused: ['已暫停', CirclePause], idle: ['目前沒有執行', Clock]
+  queued: ['等待中', Hourglass], paused: ['已暫停', CirclePause], idle: ['目前沒有執行', Clock], completed: ['已完成', Check]
 }
 const groupings = { get project() { return uiText('專案') }, get task() { return uiText('任務') }, get source() { return uiText('來源') }, get none() { return uiText('不分組') } }
 const orderings = { get activity() { return uiText('最新活動') }, get send() { return uiText('送出時間') }, get waiting() { return uiText('等最久') } }
@@ -37,7 +37,9 @@ const named = known => d => {
 }
 // A message someone sent, with names for ids.
 const received = known => m => {
-  const ref = messageRef(m), slack = slackText(known, ref.workspace)
+  const ref = messageRef(m)
+  if (!ref) return { ...m, place: m.workspace }
+  const slack = slackText(known, ref.workspace)
   return { ...m, author: known?.[m.workspace + '/' + m.author] || uiText('Slack 成員'), text: slack.read(m.text), place: slack.channel(ref.ids[1]) }
 }
 // The agent's proposed time, while it can still be met.
@@ -123,6 +125,7 @@ async function loadEarlier(ref) {
 const permalink = /^https:\/\/[a-z0-9-]+\.slack\.com\/archives\/[CDG][A-Z0-9]+\/p\d{16}/
 /** The conversation a thread answers: its newest Slack draft, this package's first, or the message a task handles. */
 function talkRef(t) {
+  if (t.source !== 'slack') return null
   const drafts = [...t.drafts].reverse().filter(d => d.source === 'slack' && permalink.test(d.target))
   const d = drafts.find(x => x.origin === 'outbox' && x.state === t.state) || drafts.find(x => x.origin === 'outbox') || drafts[0]
   if (d) return { origin: d.origin, id: d.id }
@@ -220,6 +223,8 @@ function Working({ tasks, openTask }) {
   </section>
 }
 
+const canSkip = t => t.source === 'slack' && t.state === 'working'
+
 function ThreadRow({ t, zone, current, onSelect, picked, toggle, selectable, leaving, skip, busy }) {
   useUiLocale()
   const scheduled = t.drafts.find(d => d.state === 'scheduled' && d.sendAt)
@@ -227,16 +232,18 @@ function ThreadRow({ t, zone, current, onSelect, picked, toggle, selectable, lea
   const message = t.messages[t.messages.length - 1]
   const lead = [...t.drafts].reverse().find(d => d.state === t.state) || t.drafts[t.drafts.length - 1]
   const speaker = context?.recipient && context.recipient !== t.place ? context.recipient + '：' : ''
-  const snippet = t.state === 'working' ? (t.drafts.length ? message.author + '：' : '') + message.text : context ? speaker + context.context : uiText('新訊息：') + (lead.text || lead.actions?.[0]?.title || '')
+  const snippet = !lead || t.state === 'working'
+    ? (lead && message.author && message.text ? message.author + '：' : '') + message.text
+    : context ? speaker + context.context : uiText('新訊息：') + (lead.text || lead.actions?.[0]?.title || '')
   const soon = scheduled && scheduled.sendAt - Date.now() < 6 * 86400000
   return <div className="row-wrap" data-leaving={leaving || undefined}><div className="line row thread-row" data-current={current}>
-    {selectable && <Checkbox checked={picked} onChange={() => toggle([t])} aria-label={uiText('選取 ') + t.title}/>}
+    {selectable && (!skip || canSkip(t)) && <Checkbox checked={picked} onChange={() => toggle([t])} aria-label={uiText('選取 ') + t.title}/>}
     <Pressable aria-current={current} onClick={() => onSelect(t.id)}>
       <SourceMark source={t.source} name={sourceName(t.source, t.service)}/>
       <span className="identity">
         <span className="line"><strong>{t.title}</strong></span>
         {t.place && <small>{t.place}</small>}
-        <small className="snippet">{snippet}</small>
+        {snippet && <small className="snippet">{snippet}</small>}
       </span>
       <span className="row-meta">
         {scheduled && !t.pending ? <small className="line"><CalendarClock/>{soon ? hm(scheduled.sendAt, zone).replace(/^\d+\/\d+（(.+?)）\s*/, '$1 ') : hm(scheduled.sendAt, zone)}</small>
@@ -245,7 +252,7 @@ function ThreadRow({ t, zone, current, onSelect, picked, toggle, selectable, lea
         {t.pending > 0 && <em className="count" aria-label={t.pending + uiText(' 則草稿')}>{t.pending}</em>}
       </span>
     </Pressable>
-    {skip && t.state === 'working' && <Button variant="icon" className="row-skip" title={uiText("略過")} aria-label={uiText('略過 ') + t.title} disabled={busy} onClick={() => skip([t])}><SkipForward/></Button>}
+    {skip && canSkip(t) && <Button variant="icon" className="row-skip" title={uiText("略過")} aria-label={uiText('略過 ') + t.title} disabled={busy} onClick={() => skip([t])}><SkipForward/></Button>}
   </div></div>
 }
 
@@ -579,7 +586,7 @@ function Thread({ t, tab, zone, learning, skip, back, known, connections, ...res
   const shownTalk = useTalks().get(t.talk ? talkKey(t.talk) : '')?.data
   const inTalk = new Set(shownTalk?.messages.map(m => m.ts.replace('.', '')) || [])
   const heard = new Set(t.messages.map(m => m.text.trim()))
-  const working = t.messages.filter(m => !inTalk.has(/\/p(\d{16})/.exec(m.url)?.[1]))
+  const working = t.messages.filter(m => m.text && !inTalk.has(/\/p(\d{16})/.exec(m.url)?.[1]))
   const contexts = [...new Map(t.drafts.filter(d => d.context && !heard.has(d.context.trim())).map(d => [d.recipient + '\u0000' + d.context, d])).values()]
   const sent = t.drafts.filter(d => d.state === 'sent')
   const hidden = ['dismissed', 'superseded']
@@ -591,7 +598,7 @@ function Thread({ t, tab, zone, learning, skip, back, known, connections, ...res
       <SourceMark source={t.source} name={sourceName(t.source, t.service)} size="lg"/>
       <div><small>{t.project}</small><h2>{t.title}</h2><small>{sourceName(t.source, t.service)}{t.place ? ' · ' + t.place : ''}</small></div>
       {/^https:\/\//.test(t.target) && <a className="btn end open-thread" href={t.target} title={t.target}><ExternalLink/>{uiText("開啟原串")}</a>}
-      {skip && t.state === 'working' && <Button className={/^https:\/\//.test(t.target) ? 'thread-skip' : 'end thread-skip'} disabled={rest.busy} onClick={() => skip([t])}><SkipForward/>{uiText("略過")}</Button>}
+      {skip && canSkip(t) && <Button className={/^https:\/\//.test(t.target) ? 'thread-skip' : 'end thread-skip'} disabled={rest.busy} onClick={() => skip([t])}><SkipForward/>{uiText("略過")}</Button>}
     </header>
     {(t.talk || working.length > 0 || contexts.length > 0 || sent.length > 0) && <div className="timeline">
       {t.talk && <Conversation talk={t.talk} zone={zone} known={known} connections={connections}/>}
@@ -866,7 +873,8 @@ function Inbox() {
   // 略過 needs host API 1.31; an older host lists 正在處理中 without it.
   const skippable = tab === 'working' && !!data?.canSkip
   const selectable = tab === 'pending' || tab === 'scheduled' || skippable
-  const chosen = rows.filter(t => picked.has(t.id))
+  const eligible = skippable ? rows.filter(canSkip) : rows
+  const chosen = eligible.filter(t => picked.has(t.id))
   const barExit = useExit(selectable && chosen.length > 0, 200)
   // Rows name the people of a DM, so the conversations on this tab load one at a time, the newest first.
   const unread = rows.filter(t => t.talk && t.drafts.length && !talkCache.has(talkKey(t.talk))).slice(0, 12).map(t => t.talk)
@@ -996,10 +1004,10 @@ function Inbox() {
   }
   // 略過 closes every task handling the conversation, also when a task handles other messages too; nothing is sent.
   async function skip(list) {
-    if (running.current || !list.length) return
+    if (running.current || !list.length || !list.every(canSkip)) return
     running.current = true; lock(true)
     const ids = new Set(list.map(t => t.id))
-    const taskIds = [...new Set(list.flatMap(t => t.tasks.map(x => x.id)))]
+    const taskIds = [...new Set(list.flatMap(t => t.tasks.filter(x => x.state !== 'completed').map(x => x.id)))]
     setLeaving(s => new Set([...s, ...ids]))
     try {
       const result = await call('taskSkip', { taskIds })
@@ -1047,8 +1055,8 @@ function Inbox() {
     <main data-pane={selected ? 'detail' : 'list'}>
       <aside>
         <div className="line rail">
-          {selectable && <Checkbox aria-label={uiText("選取全部")} ref={el => { if (el) el.indeterminate = chosen.length > 0 && chosen.length < rows.length }}
-            checked={rows.length > 0 && chosen.length === rows.length} disabled={!rows.length} onChange={() => toggle(rows)}/>}
+          {selectable && (!skippable || eligible.length > 0) && <Checkbox aria-label={uiText("選取全部")} ref={el => { if (el) el.indeterminate = chosen.length > 0 && chosen.length < eligible.length }}
+            checked={eligible.length > 0 && chosen.length === eligible.length} disabled={!eligible.length} onChange={() => toggle(eligible)}/>}
           <Search/><Input type="search" placeholder={uiText("搜尋訊息串、專案或內容")} aria-label={uiText("搜尋")} value={query} onChange={e => { search(e.target.value); pick(new Set()) }}/>
         </div>
         <div className="line source-filter" role="group" aria-label={uiText("來源")}>

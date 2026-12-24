@@ -855,3 +855,45 @@ test('phone editor returns to the same draft and keeps multiline feedback separa
   await waitFor(()=>!$('dialog'))
   assert.deepEqual(actions,[])
 })
+
+test('synced conversations use their source, leave skip to Slack and open completed work without a draft',async t=>{
+  const opened=[],calls=[]
+  const sample={projectId:'p',project:'Shop',author:'Casey',workspace:'Policy',text:'Check availability',postedAt:1766200300000}
+  const make=(id,service,url,props={})=>({...sample,id,service,url,tasks:[{id,title:'Check '+id,state:'queued'}],...props})
+  const messages=[
+    make('a','Asana','https://app.asana.com/1/4/project/1/task/7'),
+    make('b','GitHub','https://github.com/Sample-Org/App/pull/7',{author:'',text:'',workspace:'Sample-Org/App #7'}),
+    make('c','Notion','https://app.notion.com/p/'+'a'.repeat(32),{completed:true}),
+    make('d','Slack',thread,{workspace:'sample-team.slack.com',author:'U0SAMPLE1'})
+  ]
+  const {$,all,button}=mount(t,{
+    emit(name,value){opened.push([name,value])},
+    async call(path,args){
+      if(path==='atelier-outbox.list')return {items:[],core:[],timeZone:'UTC',canSkip:true,names:{},messages}
+      calls.push([path,args])
+    }
+  })
+  await waitFor(()=>$('.inbox-tabs'))
+  const tab=name=>all('[role=tab]').find(b=>b.textContent.startsWith(name))
+  tab('正在處理中').click()
+  await waitFor(()=>all('.thread-row').length===3)
+  assert.equal(all('.thread-row input').length,1)
+  assert.equal(all('.row-skip').length,1)
+  button('Asana').click()
+  await waitFor(()=>all('.thread-row').length===1)
+  assert.match($('.thread-row').textContent,/Casey.*Policy.*Check availability.*等待中/)
+  assert.equal($('.thread .open-thread').href,messages[0].url)
+  assert.equal($('.thread-skip'),null)
+  assert.equal($('.rail input[type=checkbox]'),null)
+  $('.work-task').click()
+  assert.deepEqual(opened,[['openTask','a']])
+  button('GitHub').click()
+  await waitFor(()=>$('.thread h2')?.textContent==='Check b')
+  assert.equal($('.thread blockquote'),null)
+  tab('已完成').click()
+  ;(await waitFor(()=>button('Notion'))).click()
+  await waitFor(()=>$('.thread .open-thread')?.href===messages[2].url)
+  assert.match($('.work-task').textContent,/已完成.*Check c/)
+  assert.equal($('.msg.mine'),null)
+  assert.deepEqual(calls,[])
+})

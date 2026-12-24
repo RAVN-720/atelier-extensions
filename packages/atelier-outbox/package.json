@@ -1,6 +1,6 @@
 {
   "name": "atelier-outbox",
-  "version": "2.18.0",
+  "version": "2.19.0",
   "displayName": "Outbox",
   "displayNames": {"zh-TW": "待發送匣", "en": "Outbox"},
   "tags": ["messages", "review"],
