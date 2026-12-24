@@ -152,7 +152,7 @@ test('connections with the same channel and message IDs share no tasks, grants, 
     },
   ]
   for (const slot of ids) await sync({ slot })
-  // New messages wait two minutes for more of the same conversation.
+  // Another search covers the same messages.
   f.time += 60000
   for (const slot of ids) await sync({ slot })
   await tick()
@@ -463,7 +463,7 @@ test('unified connections discover recent participation without backfill and rou
   await sync({ slot: a })
   await sync({ slot: b })
   assert.equal(f.notices.length, 0)
-  // New messages wait two minutes for more of the same thread.
+  // Allow the new replies to settle.
   f.time += 120000
   await sync({ slot: a })
   await sync({ slot: b })

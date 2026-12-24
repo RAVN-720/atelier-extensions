@@ -38,36 +38,38 @@ test('a burst of private messages opens one task with one wake; later ones and t
   await f.read()
   assert.equal(f.routed.length, 1)
 
-  // A later burst, ending in a reply in one of the conversation's threads, follows up the same task.
-  f.say('alpha', 'D400001', 'One more thing')
+  // Top-level messages and explicit replies follow up the same task with separate targets.
+  const top = f.say('alpha', 'D400001', 'One more thing')
   const reply = f.say('alpha', 'D400001', 'About this one', { thread_ts: burst[3].ts })
   await f.read()
-  assert.equal(f.routed.length, 2)
-  assert.equal(f.routed[1].taskId, 'task-1')
-  assert.equal(f.routed[1].target, link('D400001', reply) + '?thread_ts=' + burst[3].ts + '&cid=D400001')
-  assert.match(f.routed[1].content, /has 2 new messages/)
+  assert.equal(f.routed.length, 3)
+  assert.equal(f.routed[1].target, link('D400001', top))
+  assert.equal(f.routed[2].target, link('D400001', reply) + '?thread_ts=' + burst[3].ts + '&cid=D400001')
+  assert.match(f.routed[1].content, /has 1 new message/)
+  assert.match(f.routed[1].content, /latest source key and target/)
   f.say('alpha', 'D400001', 'And this', { thread_ts: burst[3].ts })
   await f.read()
-  assert.deepEqual(f.routed.map((x) => x.taskId), [undefined, 'task-1', 'task-1'])
+  assert.deepEqual(f.routed.map((x) => x.taskId), [undefined, 'task-1', 'task-1', 'task-1'])
   assert.equal(f.tasks.length, 1)
 })
 
-test('new messages wait two minutes for more of the same conversation', async (t) => {
+test('DM bursts wait ten seconds after the latest message, then use its target', async (t) => {
   const { f } = await connected(t, dm)
   f.say('alpha', 'D400002', 'Hi')
-  await f.read(30000)
-  f.say('alpha', 'D400002', 'Are you there?')
-  await f.read(60000)
+  await f.read(5000)
+  const latest = f.say('alpha', 'D400002', 'Are you there?')
+  await f.read(10500)
   assert.equal(f.routed.length, 0)
-  await f.read(120000)
+  await f.read(600)
   assert.equal(f.routed.length, 1)
+  assert.equal(f.routed[0].target, link('D400002', latest))
   assert.match(f.routed[0].content, /has 2 new messages/)
 })
 
 test('waiting messages survive a restart and go once', async (t) => {
   const { f } = await connected(t, dm)
   f.say('alpha', 'D400003', 'Hi')
-  await f.read(30000)
+  await f.read(5000)
   f.restart()
   await f.read()
   f.restart()
@@ -165,4 +167,16 @@ test('messages version 1.7 delivered one by one are not sent again; what follows
   assert.equal(f.routed.length, 1)
   assert.equal(f.routed[0].taskId, 'task-2')
   assert.equal(f.tasks.length, 3)
+})
+
+test('a continuous DM burst reaches its task after thirty seconds even with a recent message', async t => {
+  const { f } = await connected(t, dm)
+  for (let i = 0; i < 5; i++) {
+    f.say('alpha', 'D400010', 'More')
+    await f.read(6000)
+  }
+  assert.equal(f.routed.length, 0)
+  await f.read(1100)
+  assert.equal(f.routed.length, 1)
+  assert.match(f.routed[0].content, /has 5 new messages/)
 })

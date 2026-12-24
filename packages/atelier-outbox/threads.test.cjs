@@ -196,3 +196,24 @@ test('scheduled Slack replies use the delivered post within the thread, not the 
   assert.equal(groupThreads([d],[m])[0].state,'sent')
   assert.equal(groupThreads([d],[m,message('1766200302',m.tasks)])[0].state,'working')
 })
+
+test('a DM reply covers previous top-level messages of its task but not a follow-up or explicit thread',()=>{
+  const dm = 'https://sample-team.slack.com/archives/D0SAMPLE1/p'
+  const row = n => message(String(1766200000+n),[doing('a','idle')],{url:dm+(1766200000+n)+'000100'})
+  const first=row(1), second=row(5), next=row(12)
+  const draft = (m,state) => fromOutbox({id:m.id,taskId:'a',projectId:'p',service:'Slack',target:m.url,
+    state,body:'Reply',createdAt:m.postedAt+1,sentAt:second.postedAt+1000})
+  const drafts=[draft(first,'superseded'),draft(second,'sent')]
+  const states = rows => groupThreads(drafts,rows).map(t=>t.state)
+  assert.deepEqual(states([first,second]),['sent'])
+  assert.deepEqual(states([first,second,next]),['working'])
+  assert.equal(groupThreads(drafts,[first,second,next])[0].target,next.url)
+  assert.deepEqual(states([{...next,completed:true}]),['sent'])
+  assert.deepEqual(states([{...next,attention:true}]),['attention'])
+  assert.deepEqual(states([{...first,tasks:[doing('b','queued')]}]),['sent','working'])
+  assert.deepEqual(states([{...first,url:first.url+'?thread_ts=1766200000.000100'}]),['sent','working'])
+  assert.deepEqual(states([{...first,url:first.url.replace('sample-team','other')}]),['sent','working'])
+  assert.equal(groupThreads([],[first,second]).length,1)
+  assert.equal(groupThreads([],[{...first,attention:true}])[0].state,'attention')
+  assert.equal(groupThreads([],[{...first,completed:true},{...second,completed:true}])[0].state,'sent')
+})
