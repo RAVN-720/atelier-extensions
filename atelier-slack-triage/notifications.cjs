@@ -315,7 +315,10 @@ function createNotifications({
     if (known?.task) return { action: 'duplicate', taskId: known.task }
     if (row) return { action: row.state === 'sent' ? 'duplicate' : row.state === 'answered' ? 'answered' : 'queued' }
     const state = answeredLater.get(owner, conversation, ts) ? 'answered' : 'pending'
+    // The queue never stores message bodies. Check each member before combining a DM burst.
+    const category = intake.messageCategory?.(text)
     const data = {
+      ...(category && { category }),
       threadTs,
       user: m.user || '',
       together,
@@ -423,6 +426,19 @@ function createNotifications({
     const source = [teamId, channel, threadTs].join(':')
     const claimed = known && [r, ...earlier(r)].some((p) => p.projectId === known.project) && known.project
     const projectId = claimed || home(r, thread, bound, source)
+    if (intake.ignored) {
+      const keep = members.filter(x => {
+        const ignored = intake.ignored({ projectId, url: link(x.channel, x.ts, x.data.threadTs), category: x.data.category })
+        if (ignored) take.run('ignored', null, owner, x.channel, x.ts)
+        return !ignored
+      })
+      if (keep.length !== members.length) {
+        if (known) forget.run(owner, key)
+        if (!keep.length) return
+        // A different last message changes the key, thread and possibly the destination.
+        return send(r, keep)
+      }
+    }
     const dm = channel.startsWith('D')
     const createdAt = last.data.at
     const scope = base(channel) + threadTs.replace('.', '')
@@ -483,6 +499,7 @@ function createNotifications({
       link: (x) => link(channel, x.ts, x.threadTs),
     })
     const result = await intake.route({
+      ...(last.data.category && members.every(x => x.data.category === last.data.category) && { messageCategory: last.data.category }),
       recipient: owner,
       at: createdAt,
       ...(taskId ? { taskId } : {}),

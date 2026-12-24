@@ -23,7 +23,7 @@ function prompt(source) {
 
 // Keep message bodies out of durable metadata. A reply can change the root's
 // modifiedTime; use immutable message IDs and creation times for event order.
-function events(file, config, watched) {
+function events(file, config, watched, classify) {
   const { account, email, projectId, since } = config
   requireValue(file.id && idPattern.test(file.id) && Array.isArray(file.comments))
   const resource = root(file.id)
@@ -56,7 +56,9 @@ function events(file, config, watched) {
             : m.action === 'resolve'
               ? 'Google 簡報留言已解決'
               : 'Google 簡報新回覆'
+      const category = self ? null : classify?.(m.content ?? '')
       result.push({
+        ...(category && { messageCategory: category }),
         // The host's key names the account; the same message reads alike in every connection.
         id: [file.id, comment.id, reply].join(':'),
         self,
@@ -170,23 +172,28 @@ async function round({ client, store, config, intake, shared = false, alive = ()
       // A file read for the first time starts where its project or its scope was chosen.
       const first = explicit.has(file.id) ? watchSince : scopeSince
       const start = cursor ? Math.max(cursor.start, cursor.at - overlap) : first
+      // Older hosts need only metadata. Content stays in memory for classification.
+      const fields = intake.messageCategory ? messageFields + ',content' : messageFields
       const comments = await pages(
         client.get,
         'files/' + file.id + '/comments',
         {
           startModifiedTime: new Date(start).toISOString(),
-          fields: 'nextPageToken,comments(' + messageFields + ',replies(' + messageFields + ',action))',
+          fields: 'nextPageToken,comments(' + fields + ',replies(' + fields + ',action))',
         },
         'comments',
       )
-      const found = events({ ...file, comments }, { ...config, email: client.email, since: start }, watched)
+      const found = events({ ...file, comments }, { ...config, email: client.email, since: start }, watched, text => intake.messageCategory?.(text))
       for (const { id, self, ...event } of found)
         await deliver(async () => {
           requireValue(alive())
           const { scope, key, at } = event
           if (self) {
             if (!store.routed(id)) await intake.invalidate({ projectId, recipient: account, scope, key, at })
-          } else if (!store.routed(id, projectId) && (await intake.route(event)).action !== 'duplicate') delivered++
+          } else if (!store.routed(id, projectId) &&
+            !intake.ignored?.({ projectId, url: event.target, category: event.messageCategory ?? null })) {
+            if ((await intake.route(event)).action !== 'duplicate') delivered++
+          }
           store.markRouted(id, projectId)
         })
       if (alive() && !discoveryError) store.setCursor(file.id, first, now)

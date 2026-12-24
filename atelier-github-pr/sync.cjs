@@ -382,7 +382,10 @@ async function round({ client, store, account, login, rules, only, again, broken
             store.dequeue(waiting.key)
           }
       }
-      store.enqueue(repo.id, { ...item, name: repo.name, from: user?.login ?? 'ghost', ...(own ? { own } : { triggers: found }), ...(unsure && { unsure }) })
+      // Do not turn an approval, change request or review invitation into an ignored acknowledgment.
+      const category = !own && (item.kind === 'comment' || item.kind === 'review_comment' || item.state === 'COMMENTED')
+        ? intake.messageCategory?.(body ?? '') : null
+      store.enqueue(repo.id, { ...item, ...(category && { category }), name: repo.name, from: user?.login ?? 'ghost', ...(own ? { own } : { triggers: found }), ...(unsure && { unsure }) })
     }
   }
   const keyOf = (item) => ['github', account, item.kind, item.id].join(':')
@@ -421,9 +424,10 @@ async function round({ client, store, account, login, rules, only, again, broken
     let { projectId: first, recorded, ...event } = row.event ?? eventOf(repo, item, trigger, false)
     // Under an earlier destination Atelier may have recorded it although the answer was lost: it is finished there.
     const destination = (row.destination = first && first !== projectId && tracked(first, item.key, event.target) ? first : projectId)
+    if (intake.ignored?.({ projectId: destination, url: event.target, category: item.category })) return
     if (first !== destination) store.prepare(item.key, { ...event, projectId: destination }, row.reduced)
     const send = (event) =>
-      intake.route({ ...event, projectId: destination, recipient, ...(workflowId && destination === projectId && { workflowId }), taskId: openTask(destination, repo, item.number) })
+      intake.route({ ...event, ...(item.category && { messageCategory: item.category }), projectId: destination, recipient, ...(workflowId && destination === projectId && { workflowId }), taskId: openTask(destination, repo, item.number) })
     let result
     try {
       result = await send(event)

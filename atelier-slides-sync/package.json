@@ -5,7 +5,7 @@
     "zh-TW": "Google 簡報",
     "en": "Google Slides"
   },
-  "version": "1.6.1",
+  "version": "1.7.0",
   "description": "新增與編輯簡報，將留言和回覆同步到專案。",
   "main": "./index.cjs",
   "engines": {

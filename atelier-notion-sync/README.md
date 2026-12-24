@@ -5,6 +5,7 @@ Comments on Notion pages you created become work in Atelier. Requires Atelier AP
 - **Whose pages.** Every page the token's person created, including pages an agent created with the same token. Pages by other people are not read, so a mention there does not arrive.
 - **Which task.** The task already handling the discussion, then an open task working on the page or on a page above it. Otherwise one new task for the whole group of pages; comments on its other pages join it. "Above" stops at the last page the person created.
 - **Which comments.** Every unresolved comment by other people that the person has not answered, however old. Each arrives once; comments written during a pause arrive after it. An own reply invalidates older drafts.
+- **Inbox ignores.** On supported hosts, the sync checks each incoming message against the project’s ignored threads and categories. It classifies text in memory and passes only the category with the usual source metadata. Ignored messages count as read. Removing a rule affects future messages.
 - **Timing.** Notion does not mark a page as edited when someone comments, so each round reads the pages again: ordinary pages every five minutes, database rows 200 at a time. A round stays under 120 requests a minute.
 - **Replies.** The task proposes a reply through 訊息匣 and posts only after approval, with the project's own Notion credential.
 

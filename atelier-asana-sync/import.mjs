@@ -153,13 +153,15 @@ export const linkMatches = (link, projectId) => link?.outcome === 'task' && type
  * routing and confirmed after, so a crash, restart or lost response is settled
  * from the Atelier link on the next run and never imports the task twice.
  */
-export async function importRule({ rule, rules, fetched, asana, call, store, links, counts }) {
+export async function importRule({ rule, rules, intake, fetched, asana, call, store, links, counts }) {
   const allowed = await eligibleWorkflows(call, rule)
   const copyOf = copiesFor(fetched, rule)
   const { ownership } = await store.read()
+  // Only an explicit task ignore suppresses assignments, including promotion to writeback ownership.
+  const ignored = task => intake?.ignored?.({ projectId: rule.atelierProjectId, url: taskUrl(task), text: '' })
   // Someone else's task that a comment brought in becomes this rule's once it is assigned here.
   const assigned = [...fetched.get(rule.id).values()].filter(task => ownership[task.gid]?.mention && !ownership[task.gid].pending
-    && matchesRule(task, rule) && ownerOf(task, rules, copyOf, rule.accountId)?.rule.id === rule.id && linkMatches(links.get(task.gid), rule.atelierProjectId))
+    && matchesRule(task, rule) && ownerOf(task, rules, copyOf, rule.accountId)?.rule.id === rule.id && linkMatches(links.get(task.gid), rule.atelierProjectId) && !ignored(task))
   if (assigned.length) await store.update(state => {
     for (const task of assigned) {
       const { mention, ...entry } = state.ownership[task.gid] ?? {}
@@ -167,7 +169,7 @@ export async function importRule({ rule, rules, fetched, asana, call, store, lin
     }
   })
   const candidates = [...fetched.get(rule.id).values()]
-    .filter(task => matchesRule(task, rule) && !links.has(task.gid) && !ownership[task.gid])
+    .filter(task => matchesRule(task, rule) && !links.has(task.gid) && !ownership[task.gid] && !ignored(task))
     .sort((a, b) => String(a.created_at ?? '').localeCompare(String(b.created_at ?? '')) || a.gid.localeCompare(b.gid))
   counts.eligible = candidates.length
   const parents = []

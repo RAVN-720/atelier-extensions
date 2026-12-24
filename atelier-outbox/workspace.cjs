@@ -86,13 +86,14 @@ function activateWorkspace(context, providers) {
   }
   // Core task-outbox drafts share the page (API 1.25); an older host has none to show.
   const core = ws.taskOutbox
+  const canIgnore = ['ignoreOptions','ignore','ignored','unignore'].every(name => typeof core?.[name] === 'function')
   view('list', () => {
     const queued = queue.list(), drafts = core ? core.list() : []
     // Slack names come from the host (API 1.26); without them the page shows the ids.
     const working = core?.messages ? core.messages({includeSynced:true}) : {items:[],pending:false}
     const people = core?.names ? core.names([...[...queued.items.map(fromOutbox),...drafts.map(fromCore)].map(slackRef),...working.items.map(messageRef)].filter(ref => ref?.ids.length)) : {names:{},pending:false}
     return {...queued,core:drafts,messages:working.items,names:people.names,namesPending:people.pending || working.pending,timeZone:context.timeZone(),
-      canSkip:typeof core?.skip === 'function' && typeof core?.restore === 'function'}
+      canIgnore,canSkip:typeof core?.skip === 'function' && typeof core?.restore === 'function'}
   })
   // The page's badge (API 1.27): the number 需要我處理 shows, in conversations.
   view('count', () => groupThreads([...queue.list().items.map(fromOutbox),...(core ? core.list() : []).map(fromCore)]).filter(t => t.state === 'pending').length)
@@ -141,6 +142,17 @@ function activateWorkspace(context, providers) {
     if (!core?.restore) throw new Error('請更新 Atelier 後再略過訊息。')
     return core.restore({taskIds:input?.taskIds})
   })
+  // Only the host resolves a current message into an allowed scope. Never accept a project or source from the page.
+  function ignoreCommand(name, command) {
+    view(name, input => {
+      if (!canIgnore) throw new Error('請更新 Atelier 後再設定忽略規則。')
+      return command(input || {})
+    })
+  }
+  ignoreCommand('ignoreOptions', ({messageId}) => core.ignoreOptions({messageId}))
+  ignoreCommand('ignore', ({messageId,kind,subject}) => core.ignore({messageId,kind,subject}))
+  ignoreCommand('ignored', () => core.ignored())
+  ignoreCommand('unignore', ({id}) => core.unignore({id}))
   const voice = createVoice({db,ws,ValidationError:context.commands.ValidationError,closed:() => closed})
   view('voiceProjects', voice.projects)
   view('voice', voice.get)
