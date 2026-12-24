@@ -36,6 +36,7 @@ function fixture(responses) {
       calls.push([url,init.method,init.body && JSON.parse(init.body),init.headers.Authorization])
       const json=responses.shift()
       paused()
+      if (json instanceof Error) throw json
       return {ok:!!json,json:async()=>json}
     }
   })
@@ -144,6 +145,95 @@ test('a failed read does not replay a write',async()=>{
   await assert.rejects(direct.dispatch(await approve(direct,item)))
   assert.equal(calls.length,3)
   assert.equal(calls.filter(c=>c[1]==='POST').length,1)
+})
+
+for (const {draft, preflight, created, saved, confirmed} of [
+  {draft:item, preflight:[{number:6}], created:{id:12}, saved:{id:'12',url:item.target+'#issuecomment-12'},
+    confirmed:{id:12,issue_url:pr+'/issues/6',body:item.body}},
+  {draft:{...item,service:'Asana',target:'https://app.asana.com/1/5/project/9/task/11/f/?view=full'},
+    preflight:[], created:{data:{gid:'42'}}, saved:{id:'42',url:'https://app.asana.com/0/0/11/42'},
+    confirmed:{data:{gid:'42',target:{gid:'11'},resource_subtype:'comment_added',html_text:'<body>Ready &lt;tag&gt; &amp; done</body>'}}}
+]) test(draft.service+' recovers a lost read from the saved receipt without repeating the write',async()=>{
+  const {direct,calls,vault}=fixture([...preflight,created,Error('network'),confirmed])
+  const ready=await approve(direct,draft)
+  const events=[]
+  await assert.rejects(direct.dispatch(ready,()=>events.push(['claim',calls.length]),
+    receipt=>events.push(['saved',calls.length,receipt])),/network/)
+  assert.deepEqual(events,[['claim',preflight.length],['saved',preflight.length+1,saved]])
+  assert.deepEqual(await direct.verifyReceipt(ready,saved),{receipt:saved.url})
+  assert.deepEqual(calls.map(c=>c[1]),[...preflight.map(()=>'GET'),'POST','GET','GET'])
+  assert.deepEqual(calls.at(-1),calls.at(-2))
+  const count=calls.length
+  for (const bad of [null,undefined,{...saved,id:'../12'},{...saved,url:saved.url+'?other=1'}])
+    await assert.rejects(direct.verifyReceipt(ready,bad))
+  vault['vault-one']='changed'
+  await assert.rejects(direct.verifyReceipt(ready,saved),/連線已變更/)
+  assert.equal(calls.length,count)
+})
+
+test('a failed claim blocks the post and a lost post response saves no receipt',async()=>{
+  const {direct,calls}=fixture([{number:6},{number:6},Error('network')])
+  const ready=await approve(direct,item)
+  await assert.rejects(direct.dispatch(ready,()=>{throw Error('stale')},assert.fail),/stale/)
+  assert.deepEqual(calls.map(c=>c[1]),['GET'])
+  await assert.rejects(direct.dispatch(ready,undefined,assert.fail),/network/)
+  assert.deepEqual(calls.map(c=>c[1]),['GET','GET','POST'])
+})
+
+test('verification requires the approved thread and text and cannot call a write method',async()=>{
+  const parent={id:7,pull_request_url:pr+'/pulls/6'}
+  const comment={...parent,id:8,in_reply_to_id:7,body:item.body}
+  const {direct,calls}=fixture([parent,{...comment,in_reply_to_id:9},parent,{...comment,body:'changed'},parent,comment])
+  const ready=await approve(direct,{...item,target:item.target+'#discussion_r7'})
+  const saved={id:'8',url:item.target+'#discussion_r8'}
+  await assert.rejects(direct.verifyReceipt(ready,saved))
+  await assert.rejects(direct.verifyReceipt(ready,saved))
+  assert.deepEqual(await direct.verifyReceipt(ready,saved),{receipt:saved.url})
+  assert.ok(calls.every(c=>c[1]==='GET'))
+  const blocked=createDirect({
+    accounts:{read:async()=>({id:ready.connectionId,token:'dummy'})},
+    github:({request})=>request('/comments','POST',{}),fetch:async()=>calls.push(['unexpected','POST'])
+  })
+  await assert.rejects(blocked.verifyReceipt(ready,saved))
+  assert.equal(calls.length,6)
+})
+
+test('a post without a valid receipt does not checkpoint or confirm delivery',async()=>{
+  const {direct,calls}=fixture([{number:6},{id:'not-a-number'}])
+  const approved=await approve(direct,item)
+  let checkpoints=0
+  await assert.rejects(direct.dispatch(approved,undefined,()=>checkpoints++))
+  assert.equal(checkpoints,0)
+  assert.deepEqual(calls.map(c=>c[1]),['GET','POST'])
+})
+
+test('a definitive GitHub 401 renews the token under one claim and one checkpoint',async()=>{
+  const events=[]
+  let token='old', user=9
+  const direct=createDirect({
+    github:providers.get('github-outbox'),
+    accounts:{read:async(_,rejected)=>{
+      if(rejected==='old') token='renewed'
+      return {id:'approved',userId:'9',oauth:'github',token}
+    }},
+    fetch:async(url,init)=>{
+      if(url.endsWith('/user')) return {ok:true,json:async()=>({id:user})}
+      if(init.method==='POST'){
+        events.push('post')
+        if(token==='old') return {status:401,ok:false}
+        return {ok:true,json:async()=>({id:12})}
+      }
+      if(url.endsWith('/pulls/6')) return {ok:true,json:async()=>({number:6})}
+      events.push('read')
+      return {ok:true,json:async()=>({id:12,issue_url:pr+'/issues/6',body:item.body})}
+    }
+  })
+  const saved={id:'12',url:item.target+'#issuecomment-12'}
+  await direct.dispatch({...item,connectionId:'approved'},()=>events.push('claim'),r=>events.push(r))
+  assert.deepEqual(events,['claim','post','post',saved,'read'])
+  user=17
+  await assert.rejects(direct.verifyReceipt({...item,connectionId:'approved'},saved),/連線已變更/)
+  assert.deepEqual(events,['claim','post','post',saved,'read'])
 })
 
 test('an owner name may contain an underscore, as enterprise-managed users have',async()=>{

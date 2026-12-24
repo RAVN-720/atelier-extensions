@@ -42,6 +42,17 @@ const RECEIVER = 'atelier-github-pr'
 const GONE = ['credential_not_granted', 'credential_not_found', 'oauth_not_connected', 'account_missing']
 const refuse = message => Object.assign(new Error(message), { code: 'account_missing' })
 
+// Only the canonical public comment link and its numeric id belong in a checkpoint.
+function checkedReceipt(draft, receipt) {
+  const { id, url } = receipt ?? {}
+  check(typeof id === 'string' && /^[1-9]\d{0,63}$/.test(id), '訊息核對失敗。')
+  const prefix = draft.action === 'asana.comment'
+    ? 'https://app.asana.com/0/0/' + draft.target.split('?')[0].replace(/(?:\/f)?\/?$/, '').split('/').at(-1) + '/'
+    : draft.target.split('#')[0].replace(/\/$/, '') + (draft.action === 'github.reply' ? '#discussion_r' : '#issuecomment-')
+  check(url === prefix + id, '訊息核對失敗。')
+  return { id, url }
+}
+
 function createDirect({ github, asana, accounts, fetch = globalThis.fetch }) {
   /** The GitHub user a token belongs to: the numeric id, which a rename keeps. */
   async function identify(token) {
@@ -167,8 +178,17 @@ function createDirect({ github, asana, accounts, fetch = globalThis.fetch }) {
     return refs
   }
 
-  async function dispatch(item) {
+  function dispatch(item, beforeWrite, checkpoint) {
+    return deliver(item, { beforeWrite, checkpoint })
+  }
+
+  function verifyReceipt(item, receipt) {
+    return deliver(item, { readOnly: true, receipt })
+  }
+
+  async function deliver(item, { readOnly = false, receipt, beforeWrite, checkpoint }) {
     const draft = validate(item)
+    let sent = readOnly ? checkedReceipt(draft, receipt) : null
     const name = key(item.projectId, item.service)
     /** The approved account with its current token, or a refusal. */
     async function approved(rejected) {
@@ -179,15 +199,14 @@ function createDirect({ github, asana, accounts, fetch = globalThis.fetch }) {
     const account = await approved()
     const isGitHub = item.service === 'GitHub'
     const api = isGitHub ? 'https://api.github.com' : 'https://app.asana.com/api/1.0'
-    let wrote = false
+    let claimed = false, wrote = false
     async function request(path, method = 'GET', body, rejected) {
       check(typeof path === 'string' && /^\/[a-zA-Z0-9]/.test(path) && !/[\\\s#]/.test(path))
       const url = new URL(api + path)
-      check(url.href === api + path && ['GET','POST'].includes(method))
+      check(url.href === api + path && (method === 'GET' || (method === 'POST' && !readOnly)))
       // A connection's token may rotate at any time and voids the previous one, so every request takes the newest.
       let { token } = account.oauth ? await approved(rejected) : account
-      if (method === 'POST') {
-        check(!wrote)
+      if (method === 'POST' || readOnly) {
         for (let turn = 0; account.oauth; turn++) {
           const current = turn < 3 && await accepted(async refused => refused ? (await approved(refused)).token : token)
           check(current && current.userId === account.userId, '原核准的服務連線已變更。')
@@ -195,6 +214,12 @@ function createDirect({ github, asana, accounts, fetch = globalThis.fetch }) {
           if (token === current.token) break
         }
         if (!account.oauth) await approved()
+      }
+      if (method === 'POST') {
+        // A definitive OAuth refusal can renew the token under this same claim.
+        check(!wrote)
+        if (!claimed) beforeWrite?.()
+        claimed = true
         wrote = true
       }
       const result = await fetch(url.href, {
@@ -209,19 +234,26 @@ function createDirect({ github, asana, accounts, fetch = globalThis.fetch }) {
       }
       // GitHub answers a renamed or transferred repository with a redirect. The person approved this address, so the
       // message and its token go nowhere else. After the write a redirect says nothing about what was sent.
-      if (isGitHub && (method === 'POST' || !wrote) && result.status >= 300 && result.status < 400)
+      if (isGitHub && result.status >= 300 && result.status < 400) {
+        if (readOnly || (wrote && method !== 'POST')) throw Object.assign(new Error('無法核對原位置。'), { code: 'receipt_redirect' })
         throw Object.assign(new Error('這個儲存庫已改名或移轉，訊息沒有送出。請到 GitHub 上的原 PR 直接回覆。'), { code: 'target_moved' })
+      }
       check(result.ok, '無法確認服務回應。')
       return result.json()
     }
     const execute = isGitHub ? github : asana
-    const sent = await execute({ draft, request, mode:'send' })
-    check(wrote && sent?.id)
+    if (!readOnly) {
+      const result = await execute({ draft, request, mode:'send' })
+      check(wrote)
+      sent = checkedReceipt(draft, result)
+      checkpoint?.({ ...sent })
+    }
     const read = await execute({ draft, request, mode:'read', externalId:sent.id })
     check(read?.match === true && read.id === sent.id && read.url === sent.url && read.url, '訊息核對失敗。')
+    if (readOnly) await approved()
     return { receipt:read.url }
   }
 
-  return {validate, dispatch, connect, known, bind, receive, mentions}
+  return {validate, dispatch, verifyReceipt, connect, known, bind, receive, mentions}
 }
 module.exports = {createDirect}

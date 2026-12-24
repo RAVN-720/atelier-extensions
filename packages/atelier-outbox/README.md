@@ -23,7 +23,9 @@ Agent delivery is the default. A due item wakes the originating chat or a follow
 
 For direct delivery specify mode "direct" with service "GitHub" or "Asana" and a supported URL above. Supply plain text, without attachments. Connect that project's service account under [直接送出設定](#connections-api-129) before approval. Existing provider API users keep the original execution contract and approval forms.
 
-A running coordinator checks due work every five seconds. A late start over ten minutes or an unverified attempt after one hour goes to 需處理. Investigate the original destination before any manual resend. Disabling the extension stops new dispatches. It cannot recall an operation already handed off.
+A running coordinator checks due work every five seconds. Since 2.22.1 the queue records a claim immediately before a direct write. A restart can resume an unclaimed handoff once within the original ten-minute window. The previous callback and agent token expire before the new handoff. An interrupted agent wake can also use that single retry after 30 seconds. Claims never grant a replay. Acknowledged Slack DMs, GitHub and Asana comments retain their provider reference across restarts. Failed verification allows two further read-only checks with the original connection. Missing proof after a possible write requires manual review. Older attempts are never replayed.
+
+A late start over ten minutes or an unverified attempt after one hour goes to 需處理. Investigate the original destination before any manual resend. Disabling the extension stops new dispatches. It cannot recall an operation already handed off.
 
 ## Connections (API 1.29)
 
