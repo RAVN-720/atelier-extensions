@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.6.0
+
+- Honor inbox ignore rules before importing assignments or routing mentions. Check each mention separately so other requests on the same task still arrive.
+
 ## 2.3.0
 
 - Shows the Asana mark as its icon in 設定 → 擴充 and its settings entry (Atelier 1.32; earlier versions show the default glyph).

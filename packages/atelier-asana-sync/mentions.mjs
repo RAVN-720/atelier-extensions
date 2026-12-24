@@ -124,10 +124,16 @@ export async function importMentions({ rules, accounts, clientFor, call, intake,
       const gids = [...new Set(found.flatMap(({ task }) => [task.gid, task.parent?.gid]).filter(gid))]
       const links = new Map(gids.length ? (await call('external.links', { source: SOURCE, externalIds: gids })).map(link => [link.externalId, link]) : [])
       const workflows = new Map(), stopped = new Set()
-      for (const { task, waiting } of found) {
+      for (const { task, waiting: batch } of found) {
         const rule = scoped.find(row => row.projectGid == null || task.memberships?.some(entry => entry?.project?.gid === row.projectGid))
+        // Settle ignored comments individually, even when other comments in this batch must retry.
+        const waiting = batch.filter(row => {
+          if (rule && !intake.ignored?.({ projectId: rule.atelierProjectId, url: taskUrl(task), text: row.text })) return true
+          done[row.id] = row.at
+          return false
+        })
+        if (!waiting.length) continue
         const settle = () => { for (const row of waiting) done[row.id] = row.at }
-        if (!rule) { settle(); continue }
         const counts = countsFor(rule), link = links.get(task.gid)
         // The import reads the live Asana task, so it has seen anything written before it.
         if (linkMatches(link, rule.atelierProjectId) && link.createdAt >= waiting.at(-1).at) { settle(); continue }
