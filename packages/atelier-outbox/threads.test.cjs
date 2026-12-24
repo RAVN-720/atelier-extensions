@@ -152,13 +152,27 @@ test('Slack mrkdwn reads as text with names, links and the basic styles; snake_c
 test('synced messages share their own project and conversation with each queue',()=>{
   const {messageRef}=require('./threads.cjs')
   for (const [service,source,url,target] of [
+    ['Slack','slack',message('1766200300',[]).url,message('1766200000',[]).url],
     ['Asana','asana','https://app.asana.com/1/4/project/1/task/7','https://app.asana.com/0/1/7'],
     ['GitHub','github','https://github.com/Sample-Org/App/pull/7#discussion_r5','https://github.com/sample-org/app/pull/7#discussion_r5'],
     ['Google Slides','slides','https://docs.google.com/presentation/d/Deck/edit?disco=abc','https://docs.google.com/presentation/d/Deck?disco=abc'],
     ['Notion','notion','https://app.notion.com/p/'+'a'.repeat(32)+'?d='+'b'.repeat(32),'https://www.notion.so/team/Plan-'+'a'.repeat(32)+'?d='+'b'.repeat(32)]
   ]) {
     const m=message('1766200300',[doing('a','queued')],{url,service,author:'Casey'})
-    assert.equal(messageRef(m),null)
+    if (source !== 'slack') assert.equal(messageRef(m),null)
+    const sent=fromOutbox({id:'s',projectId:m.projectId,service,target,state:'sent',body:'Answered',createdAt:1,sentAt:m.postedAt+1})
+    const state=(drafts,rows=[m])=>groupThreads(drafts,rows)[0].state
+    assert.equal(state([sent]),'sent')
+    assert.equal(state([sent],[m,{...m,postedAt:m.postedAt+2}]),'working')
+    assert.equal(state([sent,{...sent,sentAt:m.postedAt+3}],[{...m,postedAt:m.postedAt+2}]),'sent')
+    assert.equal(state([{...sent,body:'',actions:[{}]}]),'working')
+    assert.equal(state([sent,{...sent,state:'pending'}]),'pending')
+    const action={slack:'slack.post',github:'github.reply',asana:'asana.comment'}[source]
+    if(action) {
+      const core=fromCore({...sent.item,action})
+      assert.equal(state([core]),'sent')
+      assert.equal(state([{...core,item:{action:'calendar.invite'}}]),'working')
+    }
     const [row]=groupThreads([],[m])
     assert.deepEqual([row.source,row.state,row.title,row.target],[source,'working','Casey',url])
     const draft=fromOutbox({id:'d',projectId:m.projectId,service,target,state:'pending'})
@@ -173,4 +187,12 @@ test('synced messages share their own project and conversation with each queue',
     assert.equal(groupThreads([draft],[done,m])[0].tasks[0].state,'queued')
     assert.equal(groupThreads([draft],[m,done])[0].tasks[0].state,'queued')
   }
+})
+
+test('scheduled Slack replies use the delivered post within the thread, not the scheduling attempt',()=>{
+  const m=message('1766200300',[doing('a','idle')])
+  const d=fromCore({action:'slack.post',projectId:m.projectId,target:m.url,state:'sent',sentAt:1,
+    url:message('1766200301',[]).url,createdAt:1})
+  assert.equal(groupThreads([d],[m])[0].state,'sent')
+  assert.equal(groupThreads([d],[m,message('1766200302',m.tasks)])[0].state,'working')
 })

@@ -80,7 +80,7 @@ test('approval is revision-bound and atomic, cancellation preserves drafts', asy
 })
 
 test('approved agent claim survives restart once and report is bound to the task and token', async t => {
-  const { queue, attempts, restart } = fixture(t)
+  const { queue, attempts, restart, advance } = fixture(t)
   const item = queue.propose(origin,draft)
   const edited = queue.save({...item,body:'Approved',attachments:[attachment]})
   queue.decide({items:[edited],action:'send'})
@@ -92,12 +92,14 @@ test('approved agent claim survives restart once and report is bound to the task
   assert.throws(() => queue.report(origin,{id,token,receipt:'x'}))
   assert.throws(() => queue.claim({...origin,projectId:'two'},{id,token}))
   assert.throws(() => queue.claim(origin,{id,token:'invalid'}))
+  advance(30)
   const approved = restart().claim(origin,{id,token})
   assert.equal(approved.body,'Approved')
   assert.equal(approved.attachments[0].dataBase64,attachment.dataBase64)
   assert.throws(() => queue.claim(origin,{id,token}))
   const status = queue.report(origin,{id,token,receipt:'remote-id'})
   assert.equal(status.state,'sent')
+  assert.equal(restart().list().items[0].sentAt,130)
   assert.throws(() => queue.report(origin,{id,token,receipt:'different'}))
 })
 
