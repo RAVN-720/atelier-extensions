@@ -113,6 +113,7 @@ function createQueue({ db, now = Date.now, dispatch, validate, intake }) {
     return {
       id: row.id, project, projectId, task, taskId, ...draft, ...policy.describe(row),
       revision: row.revision, state: row.state, createdAt: row.created_at,
+      ...(row.state === 'sent' && { sentAt: row.claimed ?? row.attempted ?? row.due ?? row.created_at }),
       sendAt: row.due, reason: row.reason, receipt: row.receipt
     }
   }
