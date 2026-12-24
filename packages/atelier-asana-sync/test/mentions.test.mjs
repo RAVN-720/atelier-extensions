@@ -37,6 +37,7 @@ test('a tag on someone else\'s task opens one task that never completes theirs',
   const [route] = e.atelier.routes
   assert.deepEqual([route.allowedProjectIds, route.allowedWorkflowIds, route.workflowOnly, route.externalSource.externalId], [['atelier-a'], ['wf-a'], true, '20'])
   assert.match(route.notes, /Mina 在 Asana 任務「Task 20」tag 了 Alex/)
+  assert.match(route.notes, /\d+:\d{2}:\d{2}（台北時間）/)
   assert.match(route.notes, /please review item 10/)
   assert.match(route.notes, /負責人：Kai/)
 

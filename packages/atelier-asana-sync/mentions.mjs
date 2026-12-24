@@ -64,7 +64,7 @@ async function waitingMentions(asana, task, userGid, after) {
 
 function describe(task, waiting, account) {
   const name = (typeof task.name === 'string' && task.name.trim()) || `Asana ${task.gid}`
-  const time = new Intl.DateTimeFormat('zh-TW', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Taipei' }).format
+  const time = new Intl.DateTimeFormat('zh-TW', { dateStyle: 'medium', timeStyle: 'medium', timeZone: 'Asia/Taipei' }).format
   const who = account.name || '你'
   const comments = waiting.map(row => `${row.author} · ${time(row.at)}（台北時間）\n${row.text}`)
   return {
