@@ -24,6 +24,158 @@ __export(index_exports, {
 });
 module.exports = __toCommonJS(index_exports);
 
+// src/efficiency/calibration.ts
+var DAY_MS = 864e5;
+var MIN_HISTORY = 10;
+var NEIGHBORS = 8;
+var dimensions = ["effort", "uncertainty", "scope", "verification"];
+function valid(s) {
+  return s.points > 0 && s.points <= 9 && s.created > 0 && s.assessed != null && s.assessed >= s.created && (s.credited == null || s.assessed < s.credited) && dimensions.every((k) => Number.isInteger(s[k]) && s[k] >= 0 && s[k] <= 2) && dimensions.reduce((n, k) => n + s[k], 1) === s.points;
+}
+function distance(s, t) {
+  return Math.abs(s.points - t.points) + (s.workflow === t.workflow ? 0 : 2) + (s.project === t.project ? 0 : 2) + dimensions.reduce((n, k) => n + Math.abs(s[k] - t[k]), 0);
+}
+function medianRate(group) {
+  const rates = group.map((t) => t.actual / t.points).sort((a, b) => a - b);
+  const mid = Math.floor(rates.length / 2);
+  return rates.length % 2 ? rates[mid] : (rates[mid - 1] + rates[mid]) / 2;
+}
+function forecast(task, history) {
+  if (!valid(task)) return null;
+  const prior = history.filter((s) => s.id !== task.id && s.credited != null && s.credited < task.created && s.credited >= task.created - 30 * DAY_MS && s.lastAt < task.created && s.actual > 0 && valid(s));
+  if (prior.length < MIN_HISTORY) return null;
+  const globalRate = medianRate(prior);
+  const peers = prior.map((s) => ({ s, d: distance(s, task) })).sort((a, b) => a.d - b.d || b.s.credited - a.s.credited || a.s.id.localeCompare(b.s.id)).slice(0, NEIGHBORS).map((item) => item.s);
+  const rate = (medianRate(peers) + globalRate) / 2;
+  return {
+    baseline: Math.round(task.points * globalRate),
+    expected: Math.round(task.points * rate),
+    calibratedPoints: task.points * rate / globalRate,
+    samples: peers.length
+  };
+}
+function calibrate(samples, from, to, eligible) {
+  const rows = [], active = [];
+  let actual = 0, expected = 0, error = 0, baselineError = 0, evaluated = 0, activeEvaluated = 0;
+  const history = samples.filter((s) => s.credited != null && valid(s) && s.actual > 0);
+  for (const s of samples) {
+    if (s.created < to - 60 * DAY_MS || s.credited != null && (s.credited < from || s.credited > to) || s.actual <= 0 || s.lastAt > to || s.assessed == null || s.assessed > to) continue;
+    const prediction = forecast(s, history);
+    if (!prediction) continue;
+    const { baseline, ...estimate } = prediction;
+    if (s.credited !== null) {
+      evaluated++;
+      actual += s.actual;
+      expected += estimate.expected;
+      error += Math.abs(s.actual - estimate.expected);
+      baselineError += Math.abs(s.actual - baseline);
+    } else activeEvaluated++;
+    if (s.actual <= estimate.expected) continue;
+    const list = s.credited !== null ? rows : active;
+    list.push({
+      taskId: s.id,
+      title: "",
+      points: s.points,
+      ...estimate,
+      actual: s.actual,
+      excess: s.actual - estimate.expected,
+      rework: 0,
+      retry: 0,
+      unclassified: 0,
+      step: null,
+      stepTokens: 0
+    });
+  }
+  const top = (list, n) => list.sort((a, b) => b.excess - a.excess || a.taskId.localeCompare(b.taskId)).slice(0, n);
+  return {
+    eligible,
+    evaluated,
+    actual,
+    expected,
+    wape: evaluated >= 5 ? error / actual : null,
+    baselineWape: evaluated >= 5 ? baselineError / actual : null,
+    overruns: rows.length,
+    activeOverruns: active.length,
+    activeEvaluated,
+    rows: top(rows, 20),
+    active: top(active, 10),
+    trend: []
+  };
+}
+function deliveryTrend(live, days, to) {
+  return Array.from({ length: days }, (_, i) => {
+    const at = to - (days - 1 - i) * DAY_MS;
+    const batch = live.filter((t) => t.at > at - 7 * DAY_MS && t.at <= at);
+    const points = batch.reduce((n, t) => n + t.points, 0);
+    const tokens2 = batch.reduce((n, t) => n + t.tokens, 0);
+    const tasks = batch.filter((t) => t.points > 0).length;
+    return { at, points, tokens: tokens2, tasks, perPoint: tasks >= 5 && points > 0 && tokens2 > 0 ? tokens2 / points : null };
+  });
+}
+
+// src/efficiency/forecast-reads.ts
+function readForecasts({ read, params, cte, taskKind, rework, version, days, eligible }) {
+  const { from, to } = params;
+  const headline = "(MAX(0,l.input_tokens-l.cached_input_tokens)+l.output_tokens)";
+  const query = (sql, extra = {}) => read.all(cte + sql, [{ ...params, ...extra }]);
+  const samples = query(`, candidates AS MATERIALIZED (
+    SELECT w.task_id AS id, w.points, w.assessed_at AS assessed, w.credited_at AS credited,
+      t.created_at AS created, t.project_id AS project, COALESCE(f.forked_from_workflow_id,t.workflow_id) AS workflow,
+      CASE WHEN json_valid(w.assessment) THEN w.assessment END AS score
+    FROM work_units w JOIN tasks t ON t.id=w.task_id LEFT JOIN workflows f ON f.id=t.workflow_id
+    WHERE w.points BETWEEN 1 AND 9 AND w.assessed_at <= @to AND
+      ((w.status='credited' AND w.credited_at BETWEEN @history AND @to)
+        OR (w.status='open' AND t.status='in_progress' AND w.credited_at IS NULL AND t.created_at>=@oldest))
+  ), costs AS (
+    SELECT l.task_id, SUM(${headline}) AS actual, MAX(l.at) AS lastAt
+    FROM ledger l
+    WHERE l.task_id IN (SELECT id FROM candidates) AND ${taskKind} AND l.at<=COALESCE((SELECT w.credited_at FROM work_units w WHERE w.task_id=l.task_id),@to)
+    GROUP BY l.task_id
+  ) SELECT id,points,assessed,credited,created,project,workflow,actual,lastAt,
+    json_extract(score,'$.dimensions.effort') AS effort, json_extract(score,'$.dimensions.scope') AS scope,
+    json_extract(score,'$.dimensions.uncertainty') AS uncertainty, json_extract(score,'$.dimensions.verification') AS verification
+    FROM candidates JOIN costs ON costs.task_id=candidates.id`, { history: to - 90 * DAY_MS, oldest: to - 60 * DAY_MS });
+  const result = calibrate(samples, from, to, eligible);
+  const selected = new Map([...result.rows, ...result.active].map((r) => [r.taskId, r]));
+  if (selected.size) {
+    const detail = query(`,
+      detail AS MATERIALIZED (
+        SELECT l.task_id AS id, COALESCE(l.node_id,r.node_id) AS node, ${headline} AS cost,
+          ${rework} AS redo,l.attempt
+        FROM ledger l LEFT JOIN task_stage_records r ON r.id=l.stage_record_id
+        WHERE l.task_id IN (SELECT value FROM json_each(@ids)) AND ${taskKind}
+          AND l.at<=COALESCE((SELECT w.credited_at FROM work_units w WHERE w.task_id=l.task_id),@to)
+      )
+      SELECT d.id,substr(t.title,1,240) AS title,n.name AS step,SUM(d.cost) AS cost,
+        SUM(CASE WHEN d.redo=1 THEN d.cost ELSE 0 END) AS rework,
+        SUM(CASE WHEN d.redo=0 AND d.attempt>1 THEN d.cost ELSE 0 END) AS retry,
+        SUM(CASE WHEN d.redo IS NULL THEN d.cost ELSE 0 END) AS unknown
+      FROM detail d JOIN tasks t ON t.id=d.id LEFT JOIN workflow_nodes n ON n.id=d.node
+      GROUP BY d.id,d.node ORDER BY d.id,d.node`, { ids: JSON.stringify([...selected.keys()]) });
+    for (const part of detail) {
+      const row = selected.get(part.id);
+      row.title = part.title;
+      row.rework += part.rework;
+      row.retry += part.retry;
+      row.unclassified += part.unknown;
+      if (part.step && part.cost > row.stepTokens) {
+        row.step = part.step;
+        row.stepTokens = part.cost;
+      }
+    }
+  }
+  const live = query(`, live AS (
+    SELECT task_id,live_at AS at,CASE WHEN state='credited' THEN COALESCE(credited_points,0) ELSE 0 END AS points
+    FROM work_points_v2 WHERE version=@version AND state IN ('credited','covered') AND live_at BETWEEN @start AND @to
+  ), costs AS (
+    SELECT l.task_id, SUM(${headline}) AS tokens FROM ledger l
+    WHERE l.task_id IN (SELECT task_id FROM live) AND ${taskKind} AND l.at<=@to GROUP BY l.task_id
+  ) SELECT live.at,live.points,COALESCE(costs.tokens,0) AS tokens
+    FROM live LEFT JOIN costs ON costs.task_id=live.task_id`, { version, start: from - 6 * DAY_MS });
+  result.trend = deliveryTrend(live, days, to);
+  return result;
+}
+
 // src/efficiency/report.ts
 var DAY = 864e5;
 var THIN = 5;
@@ -324,7 +476,8 @@ function buildTokenEfficiencyReport(host, input, now) {
     (SELECT COALESCE(SUM(MAX(0,input_tokens-cached_input_tokens)+output_tokens),0) FROM ledger WHERE task_id IN (SELECT task_id FROM live) AND ${TASK_KIND}) AS headline`,
     [{ ...params, v2: host.workPointsVersion }]
   );
-  return { days, from, to, totals: {
+  const calibration = readForecasts({ read, params, cte, taskKind: TASK_KIND, rework, version: host.workPointsVersion, days, eligible: tasks.length });
+  return { days, from, to, calibration, totals: {
     tasksDelivered: tasks.length,
     creditedPoints,
     tokens: totals,
@@ -358,7 +511,8 @@ function calculatePacing(window, now, host) {
     const rows = work.filter((row) => row.bucket === bucket);
     const tokens2 = rows.reduce((sum, row) => sum + row.tokens, 0);
     const hourPoints = rows.reduce((sum, row) => sum + (points.get(row.taskId) ?? 0), 0);
-    hours.push({ at, usedPercent: last?.used ?? null, burnPercent: burn, sustainablePercent: sustainable, tasks: rows.length, points: hourPoints, tokens: tokens2, tokensPerPoint: hourPoints > 0 ? tokens2 / hourPoints : null });
+    const scoredTokens = rows.reduce((sum, row) => sum + ((points.get(row.taskId) ?? 0) > 0 ? row.tokens : 0), 0);
+    hours.push({ at, usedPercent: last?.used ?? null, burnPercent: burn, sustainablePercent: sustainable, tasks: rows.length, points: hourPoints, tokens: tokens2, tokensPerPoint: hourPoints > 0 ? scoredTokens / hourPoints : null });
   }
   const accountKey = samples.at(-1)?.accountKey;
   return { ...window, hours, alarmSince: accountKey ? host.paceAlarmSince(providerId, accountKey) : null };

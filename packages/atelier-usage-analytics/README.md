@@ -1,17 +1,17 @@
 # Atelier Usage Analytics
 
-This optional Atelier SDK 1.17 extension owns the usage ranking and hourly quota pacing calculations and dashboard for the desktop and mobile clients. The daemon supplies read-only range projections, provider account rules, quota gains, and the existing alarm receipt.
+This optional Atelier SDK 1.18 extension owns the usage ranking and hourly quota pacing calculations and dashboard for the desktop and mobile clients. The daemon supplies read-only range projections, provider account rules, quota gains, and the existing alarm receipt.
 
 The `atelier-usage-analytics.panel` view reads ranking, pacing, and account labels through the sandbox bridge. Its chart and ranking retain confirmed values while the workspace refreshes. The only navigation events are `openTask` and `openChat`, which the workspace handles.
 
 Both analytics RPC names keep their existing response shapes on a clean host. Ranking gives empty entries and pacing gives the requested hourly range with missing samples and zero recorded work. Installing the extension adds the view and restores the analytics against the same history.
 
-With the package development dependencies available, run `npm run build` and `npm pack --offline --ignore-scripts`. The archive ships `index.cjs`, the built views in `dist/` and this README, with runtime and browser dependencies bundled. Install it on an Atelier host with SDK 1.17 or later.
+With the package development dependencies available, run `npm run build` and `npm pack --offline --ignore-scripts`. The archive ships `index.cjs`, the built views in `dist/` and this README, with runtime and browser dependencies bundled. Install it on an Atelier host with SDK 1.18 or later.
 
 Run the browser view tests with `npm run test:view`. To run the backend regression tests with temporary SQLite fixtures, use the Atelier checkout as the core root:
 
 ```sh
-ATELIER_CORE_ROOT=<core checkout> npm test
+ATELIER_CORE_ROOT=<core checkout> npm run test:integration
 ```
 
 Version 1.2 also provides `efficiency.tokens` and the `atelier-usage-analytics.efficiency`
@@ -22,3 +22,13 @@ capture usage and delivery receipts independently so re-enabling the report
 can read the same history.
 
 Version 1.3 follows the core rename of the user's chat usage kind to `user_chat`; core moves stored request kinds on start.
+
+### Intake calibration and delivery trend (1.5)
+
+The hourly panel plots task tokens (uncached input plus output). Its legacy per-point field uses scored tasks on both sides. Ranking still uses provider weights.
+
+Efficiency replays each task against the preceding 30 days of already delivered work. It requires ten prior tasks with positive recorded usage, intact intake dimensions summing to the original score and estimates predating credit. Closed tasks use only usage through credit. Later conversations cannot change their forecast or training cost. No task trains its own estimate. Current project and workflow family stand in for intake metadata. Historical reports can change with corrected attribution or metadata. Unscored tasks, missing creation times and targets older than 60 days are excluded. This is retrospective analysis, not a frozen dispatch quote.
+
+The reference is the workspace median tokens per original point times the intake points. The forecast averages this rate and the median rate of eight nearest tasks. Distance sums absolute point and dimension differences, plus two for each mismatch of project and workflow family. More recent deliveries break ties. Calibrated points express the forecast in units of the workspace rate and can exceed nine. Neither the original score nor delivery credit or scheduling changes. The paired weighted absolute percentage error is total absolute error over total observed tokens, available for at least five comparable deliveries. Open tasks are tracked separately. The largest positive differences show the largest identifiable step, rework and retry shares. These are investigation leads, not causal findings.
+
+Each trend bar divides tokens for the trailing seven days of live deliveries (including covered duplicates) by net v2 credit for those same deliveries. At least five positive-credit tasks are required. Totals above the chart retain v1 credit, adjusted for rework and reopens.

@@ -64,7 +64,8 @@ it('counts tasks, points and tokens per point on the account each hour', () => {
   const last = getQuotaPacing({ days: 1, account: 'codex2' }, NOW).hours.at(-1)!
   // Headline is fresh input (half of each fixture's input) + output (none). The parentless subagent row and the helper are not task work.
   expect(last).toMatchObject({ tasks: 3, points: 8, tokens: 1_000_000 + 500_000 + 250_000 })
-  expect(last.tokensPerPoint).toBeCloseTo(1_750_000 / 8)
+  // Task C has no score, so only its raw usage is displayed.
+  expect(last.tokensPerPoint).toBeCloseTo(1_500_000 / 8)
 })
 
 it('covers seven days hourly and marks the current pace alarm', () => {

@@ -1,4 +1,6 @@
 /** Exact request tokens vs. delivered work. Prices and quota are never inputs. */
+import { readForecasts } from './forecast-reads'
+import type { Calibration } from './calibration'
 import type { EfficiencyReportHost } from '@atelier-main/efficiency-report-host'
 import type { WorkflowTier } from '@atelier-shared/workflow-tiers'
 import type { EfficiencyDays, EfficiencyDimension, EfficiencyGroup, EfficiencyReport, EfficiencyReportInput, EfficiencyStep, EfficiencyStepCell, ModelTokens, TokenCounts, UsageKind } from '@atelier-shared/contracts/efficiency'
@@ -21,7 +23,7 @@ function tokens(row: Partial<TokenCounts>): TokenCounts { return Object.fromEntr
 const modelKey = (runtime: string, model: string, effort: string | null) => JSON.stringify([runtime, model, effort])
 
 
-export function buildTokenEfficiencyReport(host: EfficiencyReportHost, input: EfficiencyReportInput, now: number): EfficiencyReport {
+export function buildTokenEfficiencyReport(host: EfficiencyReportHost, input: EfficiencyReportInput, now: number): EfficiencyReport & { calibration: Calibration } {
   const read = host.reportReads()
   const days: EfficiencyDays = input.days === 7 || input.days === 30 ? input.days : 14
   const from = now - days * DAY, to = now
@@ -213,7 +215,8 @@ export function buildTokenEfficiencyReport(host: EfficiencyReportHost, input: Ef
     SELECT (SELECT COALESCE(SUM(credited_points),0) FROM live WHERE state='credited') AS points,
     (SELECT COALESCE(SUM(MAX(0,input_tokens-cached_input_tokens)+output_tokens),0) FROM ledger WHERE task_id IN (SELECT task_id FROM live) AND ${TASK_KIND}) AS headline`,
     [{...params,v2:host.workPointsVersion}])!
-  return {days,from,to,totals:{tasksDelivered:tasks.length,creditedPoints,tokens:totals,headlinePerTask:ratio(totals.headline,tasks.length),pointsPerMTok:ratio(creditedPoints,totals.headline/1e6),
+  const calibration = readForecasts({read,params,cte,taskKind:TASK_KIND,rework,version:host.workPointsVersion,days,eligible:tasks.length})
+  return {days,from,to,calibration,totals:{tasksDelivered:tasks.length,creditedPoints,tokens:totals,headlinePerTask:ratio(totals.headline,tasks.length),pointsPerMTok:ratio(creditedPoints,totals.headline/1e6),
     pointsV2:v2.points,pointsV2PerMTok:ratio(v2.points,v2.headline/1e6),firstPassShare:totals.headline>0?1-(shares.rework+shares.retry+shares.unclassified)/totals.headline:0,reworkTokenShare:ratio(shares.rework,totals.headline) ?? 0,
     retryTokenShare:ratio(shares.retry,totals.headline) ?? 0,unclassifiedTokenShare:ratio(shares.unclassified,totals.headline) ?? 0,overheadTokenShare:ratio(overhead.reduce((n,r)=>n+r.tokens.headline,0),windowHeadline),models:[...taskModels.values()]},groups,steps,stepCells,stepCellCoverage,kinds,overhead,models,coverage}
 }
