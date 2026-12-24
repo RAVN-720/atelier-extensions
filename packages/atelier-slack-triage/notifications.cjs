@@ -6,11 +6,12 @@ const { earlier, taskStatus } = require('./history.cjs')
 const stamp = /^\d{10}\.\d{6}$/
 const command = 'atelier-outbox.agent.propose'
 /** Settings of one batch: new messages of one conversation or thread arrive together, and wait this long after the latest. */
-const settle = 2 * 60000
+const settle = 10000
 /** A batch still goes this long after its first message, so a long conversation reaches its task meanwhile. */
-const longest = 10 * 60000
+const longest = 30000
 /** A background round leaves a conversation alone this long after a reader handed it a message: it may still be reading. */
-const quiet = 15000
+const quiet = 2000
+const parallel = 4
 /** How far back an own message outdates drafts that wait for the same private conversation. */
 const outdates = 14 * 86400000
 /** Delivered and answered messages are remembered this long, so a reader that sees them again skips them. */
@@ -52,7 +53,7 @@ function summary({ host, channel, together, members, link }) {
     'Please read ' +
       (count === 1 ? 'it' : 'them') +
       ' in Slack, from the first one through the latest' +
-      (together ? ' including replies in its threads' : '') +
+      (together ? ' in this discussion, keeping other threads separate' : '') +
       ', and handle them together as one under the rules below: at most one draft, for the latest message. Do not handle them one by one.',
   ].join('\n')
 }
@@ -67,15 +68,15 @@ function prompt({ key, url, channel, ts, threadTs, teamId, userId, group, routed
     'Verify auth.test matches the team, user and exact workspace host before reading. Use only the authorized project account. Stop on mismatch. Check the full discussion, existing related tasks and prior decisions. Do not disclose private content elsewhere.',
     ...(routed
       ? [
-          'These messages were posted in a Slack channel the owner routes to this project; it does not necessarily name the owner. Treat a request, report or question about this project as work for it, joining an existing related task where one fits. Record chatter, acknowledgements and messages that need nothing silently.',
+          'These messages were posted in a Slack channel the owner routes to this project; it does not necessarily name the owner. Treat a request, report or question about this project as work for it, joining an existing related task where one fits. Use the host’s no-action completion instructions for chatter, acknowledgements and messages that need nothing.',
         ]
       : []),
     ...(group
       ? [
-          'These messages tag a user group the owner belongs to, not the owner by name. Prepare a reply or action only when it needs the owner specifically or nobody in the group has taken it. When someone else has taken it or it is an announcement, record that silently.',
+          'These messages tag a user group the owner belongs to, not the owner by name. Prepare a reply or action only when it needs the owner specifically or nobody in the group has taken it. When someone else has taken it or it is an announcement, use the host’s no-action completion instructions.',
         ]
       : []),
-    'If already handled or no action is needed, record that silently. Otherwise prepare a concise reply matching the owner’s tone and language, plus any necessary follow-up actions. Prefer existing tasks. Include affected task IDs, concrete changes and verification steps. Flag decisions and commitments for review.',
+    'If already handled or no action is needed, use the host’s no-action completion instructions. Otherwise prepare a concise reply matching the owner’s tone and language, plus any necessary follow-up actions. Prefer existing tasks. Include affected task IDs, concrete changes and verification steps. Flag decisions and commitments for review.',
     'Recheck the latest thread before proposing. If superseded, stop. Propose once via node "$ATELIER_TASK_HELPER" extension atelier-outbox.agent.propose @draft.json with JSON {key,service:"Slack",mode:"agent",recipient,title,target,context,body,category,risk,actions:[{title,body}]}. Use the exact source key and URL as target. Provide a brief non-sensitive context summary. Omit actions when empty. Only omit reply text (body:"") for actions alone. Use category received or thanks and risk low only for routine acknowledgments without sensitive information or decisions. Where appropriate use exact received wording "Received, thanks!" or "收到，謝謝！", thanks wording "You\'re welcome!" or "不客氣！". Otherwise use category other and risk review. Remove the temporary file. Never claim delivery.',
   ].join('\n')
 }
@@ -109,6 +110,7 @@ function createNotifications({
   url,
   route,
   legacy,
+  dispatching = new Set(),
   groups = () => [],
   channel: routed = false,
   now = () => Date.now(),
@@ -133,9 +135,9 @@ function createNotifications({
   const seen = db.prepare(
     "SELECT project,task,data FROM slack_notifications WHERE owner=? AND event=? ORDER BY task='' LIMIT 1",
   )
-  const inThread = db.prepare(`SELECT project,task,data FROM slack_notifications WHERE owner=? AND task<>''
+  const inThread = db.prepare(`SELECT project,task,data FROM slack_notifications WHERE owner=?
     AND (json_extract(data,'$.url')=? OR json_extract(data,'$.url') LIKE '%?thread_ts=' || ?) ORDER BY rowid DESC`)
-  const inConversation = db.prepare(`SELECT project,task,data FROM slack_notifications WHERE owner=? AND task<>''
+  const inConversation = db.prepare(`SELECT project,task,data FROM slack_notifications WHERE owner=?
     AND json_extract(data,'$.channel')=? ORDER BY rowid DESC`)
   // Written before the host is called and without a task, so a retry goes to the same project.
   const claim = db.prepare("INSERT OR IGNORE INTO slack_notifications VALUES(?,?,?,'',?)")
@@ -145,12 +147,16 @@ function createNotifications({
   const message = db.prepare('SELECT * FROM slack_messages WHERE owner=? AND channel=? AND ts=?')
   const remember = db.prepare('INSERT OR IGNORE INTO slack_messages VALUES(?,?,?,?,?,?,NULL,?)')
   const restate = db.prepare('UPDATE slack_messages SET state=?, data=? WHERE owner=? AND channel=? AND ts=?')
+  // A top-level reply covers previous top-level messages. A thread reply covers its root and its own thread.
+  const sameDiscussion = `(json_extract(data,'$.threadTs')=? OR (? AND json_extract(data,'$.threadTs')=ts))`
   const answeredLater = db.prepare(
-    "SELECT 1 FROM slack_messages WHERE owner=? AND conversation=? AND state='self' AND ts>? LIMIT 1",
+    `SELECT 1 FROM slack_messages WHERE owner=? AND conversation=? AND state='self' AND ts>? AND ${sameDiscussion} LIMIT 1`,
   )
   const answer = db.prepare(
-    "UPDATE slack_messages SET state='answered' WHERE owner=? AND conversation=? AND state='pending' AND ts<?",
+    `UPDATE slack_messages SET state='answered' WHERE owner=? AND conversation=? AND state='pending' AND ts<? AND ${sameDiscussion}`,
   )
+  const answered = (conversation, ts, threadTs) =>
+    answeredLater.get(owner, conversation, ts, threadTs, Number(ts === threadTs))
   const waiting = db.prepare(
     "SELECT * FROM slack_messages WHERE owner=? AND route=? AND state IN ('pending','claimed') ORDER BY ts",
   )
@@ -187,7 +193,7 @@ function createNotifications({
       return []
     }
   }
-  const open = ({ project, task }) => taskStatus(intake, project, task) === 'in_progress'
+  const open = ({ project, task }) => task && taskStatus(intake, project, task) === 'in_progress'
   /** Open work on the thread keeps its project; everything else goes to the route's own. */
   function home(r, thread, bound, root) {
     const held = earlier(r).map((p) => p.projectId)
@@ -210,7 +216,7 @@ function createNotifications({
       : inThread.all(owner, base(channel) + threadTs.replace('.', ''), threadTs + '&cid=' + channel)
     return rows.map(({ project, task, data }) => {
       const x = JSON.parse(data)
-      return { project, task, scope: x.scope || scopeOf(x.url), createdAt: x.createdAt }
+      return { project, task, scope: x.scope || scopeOf(x.url), createdAt: x.createdAt, top: !x.url.includes('?thread_ts=') }
     })
   }
   /** The newest open task of the conversation in a project, including those versions 1.6 and 1.7 opened per message. */
@@ -286,13 +292,18 @@ function createNotifications({
         const revision = m.editedTs || ts
         // Seen before: what it outdates is already outdated.
         if (row?.state === 'self' && JSON.parse(row.data).revision === revision) return true
-        // Drafts that wait for the conversation are outdated by an answer anywhere in it.
-        if (together)
+        // Include claims whose host call is in flight. Editing an older answer never clears a newer question.
+        if (together && threadTs === ts) {
+          // Slack uses the same scope for a root and its replies. A later reply already superseded
+          // that root. Invalidating its scope again would also clear the separate thread's draft.
+          const explicit = new Set(thread.filter(t => !t.top).map(t => t.project + ' ' + t.scope))
           for (const t of thread)
-            if (t.createdAt <= at && t.createdAt >= at - outdates) pairs.push({ project: t.project, scope: t.scope })
-        await outdate(at, key + ':' + reason, projectId, scope, pairs)
-        // What waits from before it is answered and goes nowhere.
-        answer.run(owner, conversation, ts)
+            if (t.top && t.createdAt <= createdAt && t.createdAt >= createdAt - outdates &&
+                !explicit.has(t.project + ' ' + t.scope))
+              pairs.push({ project: t.project, scope: t.scope })
+        }
+        await outdate(createdAt, key + ':' + reason, projectId, scope, pairs)
+        answer.run(owner, conversation, ts, threadTs, Number(ts === threadTs))
         const data = JSON.stringify({ threadTs, revision, at: createdAt })
         if (row) restate.run('self', data, owner, channel, ts)
         else remember.run(owner, channel, ts, conversation, r.channel || '', 'self', data)
@@ -314,7 +325,7 @@ function createNotifications({
     }
     if (known?.task) return { action: 'duplicate', taskId: known.task }
     if (row) return { action: row.state === 'sent' ? 'duplicate' : row.state === 'answered' ? 'answered' : 'queued' }
-    const state = answeredLater.get(owner, conversation, ts) ? 'answered' : 'pending'
+    const state = answered(conversation, ts, threadTs) ? 'answered' : 'pending'
     // The queue never stores message bodies. Check each member before combining a DM burst.
     const category = intake.messageCategory?.(text)
     const data = {
@@ -340,13 +351,16 @@ function createNotifications({
     return settled ? time : Math.max(time, Math.max(...members.map((x) => x.data.arrived)) + quiet)
   }
   function pending(r) {
-    const conversations = new Map()
+    const batches = new Map()
     for (const row of waiting.all(owner, r.channel || '')) {
-      const x = { ...row, data: JSON.parse(row.data) }
-      if (!conversations.has(row.conversation)) conversations.set(row.conversation, [])
-      conversations.get(row.conversation).push(x)
+      const data = JSON.parse(row.data)
+      // Keep an existing claim intact on retry, including a batch made by an earlier version.
+      const key = row.batch || (data.together && data.threadTs !== row.ts
+        ? row.channel + ':' + data.threadTs : row.conversation)
+      if (!batches.has(key)) batches.set(key, [])
+      batches.get(key).push({ ...row, data })
     }
-    return [...conversations.values()]
+    return [...batches.values()]
   }
   let timer = null,
     stopped = false,
@@ -390,22 +404,41 @@ function createNotifications({
     if (!r?.enabled) return
     prune.run(owner, ((now() - keep) / 1000).toFixed(6))
     let error = null
+    const conversations = new Map()
     for (const group of pending(r)) {
-      if (stopped) break
-      const claimed = group.find((x) => x.state === 'claimed')
-      let members = claimed && group.filter((x) => x.batch === claimed.batch)
-      if (!members) {
-        // A route enabled again starts a fresh window: older messages stay out, except unanswered private ones.
-        members = group.filter((x) => x.data.at >= r.autoSince || x.data.backfill)
-        for (const x of group) if (!members.includes(x)) restate.run('expired', JSON.stringify(x.data), owner, x.channel, x.ts)
-        if (!members.length || now() < due(members, settled)) continue
-      }
-      try {
-        await send(r, members)
-      } catch (e) {
-        error ||= e
+      const key = owner + ':' + group[0].conversation
+      if (!conversations.has(key)) conversations.set(key, [])
+      conversations.get(key).push(group)
+    }
+    // The slot shares locks between its DM, socket and mention readers. Resolve the original task
+    // before handing the next batch of the same conversation to the host.
+    const work = conversations.entries()
+    async function worker() {
+      for (const [key, groups] of work) {
+        if (stopped) return
+        if (dispatching.has(key)) continue
+        dispatching.add(key)
+        try {
+          for (const group of groups) {
+            if (stopped) return
+            const members = group.filter(x => {
+              // While an earlier call awaited the host, a person may have replied or deleted a message.
+              const current = message.get(owner, x.channel, x.ts)
+              if (current?.state !== x.state || current.batch !== x.batch) return false
+              if (x.state === 'claimed' || x.data.at >= r.autoSince || x.data.backfill) return true
+              restate.run('expired', JSON.stringify(x.data), owner, x.channel, x.ts)
+              return false
+            })
+            if (members.length && now() >= due(members, settled)) await send(r, members)
+          }
+        } catch (e) {
+          error ||= e
+        } finally {
+          dispatching.delete(key)
+        }
       }
     }
+    await Promise.all(Array.from({ length: Math.min(parallel, conversations.size) }, worker))
     failure = error
     if (error) throw error
   }
@@ -421,6 +454,7 @@ function createNotifications({
     }
     // Delivered already, by this version or as a single message by an earlier one.
     if (known?.task) return mark('sent')
+    if (answered(last.conversation, ts, threadTs)) return mark('answered')
     const thread = related(together, channel, threadTs)
     const bound = watched.get(channel + ':' + threadTs)
     const source = [teamId, channel, threadTs].join(':')
@@ -485,6 +519,8 @@ function createNotifications({
       scope,
       [...new Set(moved.map((t) => t.project))].map((project) => ({ project, scope })).concat(together ? moved : []),
     )
+    if (stopped) return
+    if (answered(last.conversation, ts, threadTs)) return mark('answered')
     const taskId =
       (!bound && legacy?.(projectId, source, projectId !== r.projectId)) ||
       (together && !bound && latestOpen(thread, projectId)) ||

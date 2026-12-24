@@ -319,3 +319,155 @@ test('an approval without a connected account uses the Slack item the DM reader 
   await idle()
   assert.equal(f.writes.at(-1).workspace,south.workspace)
 })
+
+function intakeQueue(t) {
+  const db = new DatabaseSync(':memory:')
+  t.after(() => db.close())
+  const retired = new Set(), sent = []
+  const options = {
+    db, now: () => at,
+    intake: { tracked: () => true, current: ({key}) => !retired.has(key) },
+    dispatch: async (item,claim) => {
+      claim()
+      sent.push(item.body)
+      return { receipt: draft(north, 30).target }
+    }
+  }
+  const queue = require('./queue.cjs').createQueue(options)
+  const propose = (n, body, {account = north, legacy, thread, parent, recipient} = {}) => {
+    const d = draft(account, n, {thread})
+    if (!legacy) d.origin.intakeProposal.recipient = recipient || account.teamId + ':' + account.userId
+    return queue.propose({...d.origin, ...parent}, {...d, body}, 'connected')
+  }
+  const send = item => queue.decide({action:'send', items:[{...item,connectionId:'connected'}]})
+  return {queue, propose, send, sent, retired, restart: () => require('./queue.cjs').createQueue({
+    ...options, dmAccounts: () => [{projectId, teamId:north.teamId, userId:north.userId, workspace:north.workspace}]
+  })}
+}
+
+test('a later verified DM advances one pending reply and never accepts an older click or retry', async t => {
+  const {queue, propose, send, sent} = intakeQueue(t)
+  const initial = propose(1, 'First answer', {legacy:true})
+  const second = propose(2, 'Combined answer')
+  assert.equal(second.id, initial.id)
+  assert.equal(second.revision, initial.revision + 1)
+  assert.equal(second.target, draft(north,2).target)
+  assert.equal(queue.proof(second.id).key, draft(north,2).key)
+  assert.equal(second.body, 'Combined answer')
+  assert.equal(second.eligible, false)
+  assert.equal(second.automatic, false)
+  assert.throws(() => send(initial))
+  const third = propose(3, 'Answer covering three')
+  assert.equal(third.body, 'Answer covering three')
+  assert.deepEqual(propose(2, 'Old wording'), third)
+  assert.deepEqual(propose(3, 'Answer covering three'), third)
+  assert.equal(queue.list().items.length, 1)
+  send(third)
+  await queue.tick()
+  assert.deepEqual(sent, ['Answer covering three'])
+  assert.equal(propose(12, 'Late delivery from before the answer').state, 'sent')
+  assert.equal(propose(1, 'Late retry').state, 'sent')
+  assert.equal(propose(31, 'New question').state, 'pending')
+})
+
+test('a saved edit is preserved across new sources, which invalidate stale revision tokens', t => {
+  const {queue,propose} = intakeQueue(t)
+  const initial = propose(1,'Initial')
+  const edited = queue.save({...initial, body:'Personal wording'})
+  const request = queue.feedback({...edited, feedback:'Shorter'})
+  const latest = propose(2,'New suggestion')
+  assert.equal(latest.body, edited.body)
+  assert.equal(latest.target, draft(north,2).target)
+  assert.deepEqual(propose(2,'New suggestion'), latest)
+  assert.throws(() => queue.revise(request.origin, {...request,body:'Stale feedback'}))
+  const next = propose(3, '收到，謝謝！')
+  assert.equal(next.body, edited.body)
+  assert.equal(next.risk, 'review')
+  assert.equal(next.state, 'pending')
+  assert.equal(next.eligible, false)
+  assert.throws(() => queue.save({...edited,body:'Stale edit'}))
+})
+
+test('DM consolidation isolates real threads, workspace, recipient, task and project', t => {
+  const {queue,propose} = intakeQueue(t)
+  const first = propose(1,'Top level')
+  const thread = propose(2,'Thread', {thread:true})
+  assert.notEqual(thread.id, first.id)
+  assert.equal(propose(3,'Thread update', {thread:true}).id,thread.id)
+  assert.throws(() => propose(4,'Forged', {recipient:'TNORTH:UOTHER'}))
+  propose(4,'Other recipient',{account:{...north,userId:'UOTHER'}})
+  propose(5,'Other workspace',{account:south})
+  propose(6,'Other task',{parent:{taskId:'second'}})
+  propose(7,'Other project',{parent:{projectId:'other'}})
+  assert.equal(propose(8,'Latest top level').id,first.id)
+  assert.equal(queue.list().items.filter(i=>i.state==='pending').length,6)
+})
+
+test('a verified DM send retires pending older sources and a late reply never hides a newer question', async t => {
+  const {queue,propose,send,sent,restart} = intakeQueue(t)
+  const old = propose(1,'Old', {legacy:true})
+  const latest = propose(2,'Reply', {legacy:true})
+  const after = propose(31,'Later question', {legacy:true})
+  send(latest)
+  await queue.tick()
+  assert.deepEqual(sent,['Reply'])
+  // The connected account is known on upgrade, without needing another message or a token.
+  const list = restart().list().items
+  assert.equal(list.find(i=>i.id===old.id).state,'superseded')
+  assert.equal(list.find(i=>i.id===latest.id).state,'sent')
+  assert.equal(list.find(i=>i.id===after.id).state,'pending')
+})
+
+test('new pending reply never inherits an earlier approval and invalidated sources stay withdrawn', async t => {
+  const {queue,propose,send,sent,retired} = intakeQueue(t)
+  const first = propose(1,'Old')
+  send(first)
+  const next = propose(2,'Revised')
+  await queue.tick()
+  assert.deepEqual(sent,[])
+  assert.equal(next.state,'pending')
+  assert.deepEqual(propose(2,'Revised'),next)
+  assert.equal(queue.list().items.find(i=>i.id===first.id).state,'superseded')
+  retired.add(draft(north,2).key)
+  assert.equal(queue.list().items.find(i=>i.id===next.id).state,'superseded')
+  assert.throws(() => propose(2,'Replay'))
+})
+
+test('an answer outside Outbox never carries an invalidated edit over to a new question', t => {
+  const {queue,propose,retired} = intakeQueue(t)
+  const old = queue.save({...propose(1,'Old'),body:'Personal edit'})
+  retired.add(draft(north,1).key)
+  // No list refresh between the external reply and the next question.
+  const next = propose(2,'New answer')
+  assert.notEqual(old.id,next.id)
+  assert.equal(next.body,'New answer')
+  const previous = queue.list().items.find(item => item.id === old.id)
+  assert.equal(previous.state,'superseded')
+  assert.equal(previous.body,'Personal edit')
+})
+
+test('a verified send settles incoming drafts that arrived while the receipt was being checked', async t => {
+  const db = new DatabaseSync(':memory:')
+  t.after(() => db.close())
+  let later
+  const queue = require('./queue.cjs').createQueue({
+    db, now: () => at, intake:{tracked:()=>true,current:()=>true},
+    dispatch: async (item,claim) => {
+      claim()
+      later = propose(2)
+      return {receipt:draft(north,3).target}
+    }
+  })
+  function propose(n) {
+    const d = draft(north,n)
+    d.origin.intakeProposal.recipient = north.teamId + ':' + north.userId
+    return queue.propose(d.origin,d,'connected')
+  }
+  const first = propose(1)
+  queue.decide({action:'send',items:[{...first,connectionId:'connected'}]})
+  await queue.tick()
+  const rows = queue.list().items
+  assert.equal(rows.find(item => item.id === first.id).state,'sent')
+  assert.equal(rows.find(item => item.id === later.id).state,'superseded')
+  assert.equal(propose(4).state,'pending')
+})

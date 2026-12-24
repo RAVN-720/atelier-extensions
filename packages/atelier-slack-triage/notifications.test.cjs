@@ -201,3 +201,81 @@ test('ignore each DM before batching, including rules added after collection, wi
   await reader.flush()
   assert.equal(routed.length, 1)
 })
+
+test('independent DMs can start together, while a follow-up waits for its original task', async t => {
+  const { open, intake } = setup(t)
+  const reader = open()
+  const calls = []
+  const gate = Promise.withResolvers()
+  const ready = Promise.withResolvers()
+  intake.status = () => ({ status: 'in_progress' })
+  intake.route = async input => {
+    calls.push(input)
+    if (calls.length === 4) ready.resolve()
+    await gate.promise
+    return { taskId: input.taskId || new URL(input.target).pathname.split('/')[2] }
+  }
+  for (let i = 1; i <= 5; i++)
+    await reader.deliver({ channel: 'D00000' + i, user: 'UOTHER', dm: true, ts })
+  const first = reader.flush()
+  await ready.promise
+  assert.equal(calls.length, 4)
+  await reader.deliver({ channel: 'D000001', user: 'UOTHER', dm: true, ts: reply })
+  const again = reader.flush()
+  assert.equal(calls.length, 4)
+  gate.resolve()
+  await Promise.all([first, again])
+  await reader.flush()
+  assert.equal(calls.length, 6)
+  assert.equal(calls.at(-1).taskId, 'D000001')
+  assert.equal(calls.at(-1).target, account.url + '/archives/D000001/p1780000002000002')
+})
+
+test('an app reply while a task is being created invalidates the in-flight source', async t => {
+  const { open, intake, invalid } = setup(t)
+  const reader = open()
+  const dm = { channel: 'D000003', dm: true }
+  intake.route = async input => {
+    await reader.deliver({ ...dm, ts: reply, user: 'UME', bot: true })
+    assert(invalid.some(x => x.scope === input.scope && x.recipient === input.recipient))
+    return { taskId: 'existing' }
+  }
+  await reader.deliver({ ...dm, ts, user: 'UOTHER' })
+  await reader.flush()
+})
+
+test('a DM reply leaves other threads and later questions intact, including after a delayed read', async t => {
+  const { open, invalid, routed } = setup(t)
+  const reader = open()
+  const dm = { channel: 'D000005', dm: true, user: 'UOTHER' }
+  await reader.deliver({ ...dm, ts })
+  await reader.deliver({ ...dm, ts: reply, threadTs: root })
+  await reader.flush()
+  assert.equal(routed.length, 2)
+  await reader.deliver({ ...dm, ts: '1780000003.000000', user: 'UME' })
+  assert(invalid.some(x => x.scope === routed[0].scope))
+  assert(!invalid.some(x => x.scope === routed[1].scope))
+  const earlier = await reader.deliver({ ...dm, ts: '1780000002.500000' })
+  assert.equal(earlier.action, 'answered')
+  await reader.deliver({ ...dm, ts: '1780000002.600000', threadTs: root })
+  await reader.deliver({ ...dm, ts: '1780000004.000000' })
+  await reader.deliver({ ...dm, ts: '1780000005.000000', user: 'UME', threadTs: root })
+  await reader.flush()
+  assert.equal(routed.length, 3)
+  assert(invalid.some(x => x.scope === routed[1].scope))
+  assert(!invalid.some(x => x.scope === routed[2].scope))
+  assert.match(routed[2].target, /p1780000004000000$/)
+})
+
+test('a top-level DM answer does not invalidate the separate thread on a previously delivered root', async t => {
+  const { open, invalid, routed } = setup(t)
+  const reader = open()
+  const dm = { channel: 'D000006', dm: true, user: 'UOTHER' }
+  await reader.deliver({ ...dm, ts })
+  await reader.flush()
+  await reader.deliver({ ...dm, ts: reply, threadTs: ts })
+  await reader.flush()
+  assert.equal(routed[0].scope, routed[1].scope)
+  await reader.deliver({ ...dm, ts: '1780000003.000000', user: 'UME' })
+  assert(!invalid.some(x => x.scope === routed[1].scope))
+})

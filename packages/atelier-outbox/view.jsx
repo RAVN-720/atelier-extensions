@@ -127,6 +127,8 @@ const permalink = /^https:\/\/[a-z0-9-]+\.slack\.com\/archives\/[CDG][A-Z0-9]+\/
 /** The conversation a thread answers: its newest Slack draft, this package's first, or the message a task handles. */
 function talkRef(t) {
   if (t.source !== 'slack') return null
+  const latest = t.messages.at(-1)
+  if (latest && (t.state === 'working' || latest.attention) && permalink.test(latest.url)) return { origin: 'message', id: latest.url }
   const drafts = [...t.drafts].reverse().filter(d => d.source === 'slack' && permalink.test(d.target))
   const d = drafts.find(x => x.origin === 'outbox' && x.state === t.state) || drafts.find(x => x.origin === 'outbox') || drafts[0]
   if (d) return { origin: d.origin, id: d.id }
@@ -233,7 +235,7 @@ function ThreadRow({ ignore, t, zone, current, onSelect, picked, toggle, selecta
   const message = t.messages[t.messages.length - 1]
   const lead = [...t.drafts].reverse().find(d => d.state === t.state) || t.drafts[t.drafts.length - 1]
   const speaker = context?.recipient && context.recipient !== t.place ? context.recipient + '：' : ''
-  const snippet = !lead || t.state === 'working'
+  const snippet = !lead || t.state === 'working' || (t.state === 'attention' && message?.attention)
     ? (lead && message.author && message.text ? message.author + '：' : '') + message.text
     : context ? speaker + context.context : uiText('新訊息：') + (lead.text || lead.actions?.[0]?.title || '')
   const soon = scheduled && scheduled.sendAt - Date.now() < 6 * 86400000

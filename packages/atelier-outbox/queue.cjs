@@ -3,7 +3,7 @@
 const { createHash, randomUUID, randomBytes } = require('node:crypto')
 
 const { validateMentions } = require('./serialize.cjs')
-const { isDM, verified } = require('./slack-dm.cjs')
+const { isDM, verified, parseDM, binding } = require('./slack-dm.cjs')
 const { createPolicy, knownCategory } = require('./policy.cjs')
 
 const MiB = 1024 * 1024
@@ -56,7 +56,7 @@ function actions(input) {
   })
 }
 
-function createQueue({ db, now = Date.now, dispatch, validate, intake }) {
+function createQueue({ db, now = Date.now, dispatch, validate, intake, dmAccounts = () => [] }) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS outbox_items (
       id TEXT PRIMARY KEY, project_id TEXT NOT NULL, task_id TEXT NOT NULL, proposal_key TEXT NOT NULL,
@@ -98,6 +98,61 @@ function createQueue({ db, now = Date.now, dispatch, validate, intake }) {
     const { key, target } = origin.intakeProposal
     return intake?.current({projectId:origin.projectId,key,target}) === true
   }
+  // The host supplies the Slack recipient. Verify the message key against it,
+  // including on old rows that recorded a digest but not the account name.
+  function dmAccount(origin, accounts) {
+    const proof = origin.intakeProposal
+    const dm = parseDM(proof?.target)
+    if (!dm) return
+    if (proof.recipient) {
+      if (!/^T[A-Z0-9]+:[UW][A-Z0-9]+$/.test(proof.recipient)) return
+      const [teamId,userId] = proof.recipient.split(':')
+      const account = {teamId,userId,workspace:dm.workspace}
+      if (binding(account,proof)) return account
+    } else return accounts?.find(a => a.projectId === origin.projectId && binding(a,proof))
+  }
+  const thread = dm => dm.root === dm.ts ? null : dm.root
+  function relatedDM(origin, account) {
+    const dm = binding(account,origin.intakeProposal)
+    if (!dm) return []
+    return db.prepare(`SELECT * FROM outbox_items WHERE project_id=? AND task_id=?
+      AND json_extract(origin,'$.intakeProposal.packageId')='atelier-slack-triage'`)
+      .all(origin.projectId,origin.taskId).flatMap(row => {
+        const proof = JSON.parse(row.origin).intakeProposal
+        const other = binding(account,proof)
+        if (!other || other.channel !== dm.channel || thread(other) !== thread(dm)) return []
+        const receipt = row.state === 'sent' && parseDM(row.receipt)
+        const through = receipt && receipt.workspace === dm.workspace && receipt.channel === dm.channel &&
+          thread(receipt) === thread(dm) && receipt.ts > other.ts ? receipt.ts : other.ts
+        return [{row,through}]
+      }).sort((a,b) => b.through.localeCompare(a.through))
+  }
+  function supersede(row) {
+    if (row.claimed !== null || !['pending','scheduled','sending'].includes(row.state)) return
+    db.prepare(`UPDATE outbox_items SET state='superseded',revision=revision+1,token_hash=NULL,
+      reason='已回覆或有更新的私訊，未執行。' WHERE id=?`).run(row.id)
+    policy.failure(row.id)
+  }
+  // Clean up earlier versions' duplicate proposals, including a DM answered
+  // under another message key. Never retry or withdraw a claimed delivery.
+  function reconcileDM(origin,account) {
+    const [, ...older] = relatedDM(origin,account)
+    for (const {row} of older) supersede(row)
+  }
+  transact(() => {
+    const accounts = dmAccounts(), seen = new Set()
+    for (const row of db.prepare(`SELECT origin FROM outbox_items WHERE state IN ('pending','scheduled','sending')
+      AND claimed IS NULL AND json_extract(origin,'$.intakeProposal.packageId')='atelier-slack-triage'`).all()) {
+      const origin = JSON.parse(row.origin)
+      const account = dmAccount(origin,accounts)
+      if (!account) continue
+      const dm = parseDM(origin.intakeProposal.target)
+      const key = JSON.stringify([origin.projectId,origin.taskId,account.teamId,account.userId,dm.workspace,dm.channel,thread(dm)])
+      if (seen.has(key)) continue
+      seen.add(key)
+      reconcileDM(origin,account)
+    }
+  })
   function invalidate() {
     const rows = db.prepare(`SELECT * FROM outbox_items WHERE state IN ('pending','scheduled','sending')
       AND claimed IS NULL AND json_extract(origin,'$.tracked')=1`).all()
@@ -170,6 +225,40 @@ function createQueue({ db, now = Date.now, dispatch, validate, intake }) {
         draft:{ service, recipient, title, target, context, body, mode, attachments:value.attachments.map(f => f.name) } }]
     })
   }
+  // A later, independently attested message may advance the same draft.
+  // Neither an earlier retry nor the previous source's approvals travel with it.
+  function followUpDM(source,draft,files,fingerprint) {
+    const account = dmAccount(source)
+    if (!account) return
+    const [latest,...older] = relatedDM(source,account)
+    if (!latest) return
+    const {row,through} = latest
+    const dm = parseDM(draft.target)
+    if (through >= dm.ts) return item(row)
+    for (const other of older) supersede(other.row)
+    // An invalidated source may have been answered outside Atelier. Do
+    // not reattach its contents to a fresh question, even across a restart.
+    if (row.state !== 'pending' || row.claimed !== null || !current(row)) {
+      supersede(row)
+      if (['scheduled','sending','attention'].includes(row.state)) draft.risk = 'review'
+      return
+    }
+    // Only uninterrupted intake revisions may replace the person's wording.
+    const edited = row.revision !== (JSON.parse(row.origin).intakeRevision ?? 1)
+    if (edited) draft.body = JSON.parse(row.payload).body
+    else source.intakeRevision = row.revision + 1
+    const payload = payloadFor(row.id,draft,files)
+    const proof = source.intakeProposal
+    policy.edited(row.id)
+    db.prepare('DELETE FROM outbox_dm WHERE id=?').run(row.id)
+    const created = now()
+    db.prepare(`UPDATE outbox_items SET proposal_key=?,origin=?,payload=?,fingerprint=?,created_at=?,revision=revision+1,
+      due=NULL,attempted=NULL,token_hash=NULL,connection_id=NULL,reason='' WHERE id=?`)
+      .run(proof.key,JSON.stringify(source),payload,fingerprint,created,row.id)
+    policy.register(row.id,source.projectId,JSON.parse(payload),proof.key,created,proof,null)
+    policy.edited(row.id)
+    return item(get(row.id))
+  }
   function propose(origin, input, connectionId) {
     const source = {
       projectId: text(origin.projectId), project: text(origin.project), taskId: text(origin.taskId),
@@ -214,6 +303,10 @@ function createQueue({ db, now = Date.now, dispatch, validate, intake }) {
     if (isDM(draft,proof) && proof) {
       check(verified(draft,proof,key), '請使用原 Slack 私訊的工作區、連結和識別碼。')
       source.intakeProposal = {packageId:proof.packageId,key,target:proof.target}
+      if (source.tracked && proof.recipient) {
+        source.intakeProposal.recipient = proof.recipient
+        check(dmAccount(source), '無法核對原始 Slack 私訊與帳號。')
+      }
       if (intake && !source.tracked) draft.risk = 'review'
     }
     const given = readFiles(input.attachments ?? [])
@@ -228,13 +321,18 @@ function createQueue({ db, now = Date.now, dispatch, validate, intake }) {
         if ([fingerprint, identity(given)].includes(prior.fingerprint)) return item(prior)
         return replace(prior, source, draft, files, fingerprint)
       }
+      const fingerprint = identity(given)
+      if (source.intakeProposal?.recipient) {
+        const existing = followUpDM(source,draft,given,fingerprint)
+        if (existing) return existing
+      }
       const id = randomUUID()
       const payload = payloadFor(id, draft, given)
       const created = now()
       db.prepare(`INSERT INTO outbox_items
         (id,project_id,task_id,proposal_key,fingerprint,origin,payload,revision,state,created_at)
         VALUES(?,?,?,?,?,?,?,1,'pending',?)`).run(id, source.projectId, source.taskId, key,
-        identity(given), JSON.stringify(source), payload, created)
+        fingerprint, JSON.stringify(source), payload, created)
       policy.register(id, source.projectId, JSON.parse(payload), key, created, source.intakeProposal, connectionId)
       return item(get(id))
     })
@@ -409,7 +507,10 @@ function createQueue({ db, now = Date.now, dispatch, validate, intake }) {
           dm ? () => claimDM(row) : undefined)
         if (dm) check(get(id).claimed !== null)
         if (token) check(result?.pending === true)
-        else finish(id, text(result?.receipt, 4000), '')
+        else transact(() => {
+          finish(id, text(result?.receipt, 4000), '')
+          if (dm) reconcileDM(origin,dmAccount(origin,dmAccounts()))
+        })
       } catch (error) {
         // Never expose transport exceptions (which may contain credentials). A moved target has our own words.
         interrupt(id, error?.code === 'target_moved' ? error.message : '無法確認送達，請先查看原討論串。', token, revision)

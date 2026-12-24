@@ -1109,3 +1109,23 @@ test('a direct draft retains chips through autosave and rejects a batch if only 
   await waitFor(()=>$('dialog [role=alert]')||decisions.length)
   assert.equal(decisions.length,0)
 })
+
+test('a sent DM and a settled event leave working, while failed intake remains actionable',async t=>{
+  const message=(id,url,state)=>({id,url,workspace:talk.workspace,projectId:'p',project:'Ops',postedAt:1766300200000,
+    author:'UPEER01',text:'Question',tasks:[{id:'task',title:'Inbox',state:'idle'}],...state})
+  const items=[{...dmItem(),state:'sent',sentAt:1766300500000}]
+  const messages=[message('before',dmTarget.replace('0400','0200')),message('done',thread,{completed:true}),
+    message('failed',thread.replace('SAMPLE1','SAMPLE2'),{attention:true,tasks:[{id:'failed',title:'Review',state:'person',detail:'Retry limit reached'}]})]
+  const {$,all}=mount(t,{async call(path){
+    if(path==='atelier-outbox.list')return structuredClone({items,messages,timeZone:'UTC'})
+    if(path==='atelier-outbox.conversation')return structuredClone(talk)
+    assert.fail('Unexpected call '+path)
+  }})
+  const tab=name=>all('[role=tab]').find(b=>b.textContent.startsWith(name))
+  await waitFor(()=>tab('需處理'))
+  assert.match(tab('正在處理中').textContent,/0$/)
+  assert.match(tab('已完成').textContent,/2$/)
+  tab('需處理').click()
+  await waitFor(()=>$('.work-task')?.textContent.includes('Retry limit reached'))
+  assert.equal(all('.thread-row').length,1)
+})

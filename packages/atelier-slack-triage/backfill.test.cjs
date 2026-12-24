@@ -25,6 +25,8 @@ test('private messages still waiting for an answer when collection starts are de
     { to: 'alpha', channel: 'D400003', text: 'Plan for Friday', user: 'UOTHER', ts: at(start - 60000) },
     { to: 'alpha', channel: 'D400003', text: 'Looks fine', user: 'UALPHA', ts: at(start - 55000), thread_ts: at(start - 60000) },
     { to: 'alpha', channel: 'D400003', text: 'One more change', user: 'UOTHER', ts: at(start - 5000), thread_ts: at(start - 60000) },
+    { to: 'alpha', channel: 'D400007', text: 'Ready?', user: 'UOTHER', ts: at(start - 50000) },
+    { to: 'alpha', channel: 'D400007', text: 'Yes', user: 'UALPHA', bot_id: 'BAPP', ts: at(start - 40000) },
     { to: 'alpha', channel: 'D400004', text: 'Old question', user: 'UOTHER', ts: at(start - unansweredWindow - 60000) },
   )
   f.time += 60000

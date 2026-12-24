@@ -366,6 +366,7 @@ function createSlot({ ws, db: store, id, release, revoke, others }) {
     dmConnection = items.dm ? pinned() : savedDm.teamId ? known(savedDm) : connection
   }
   const history = createHistory({ db, intake })
+  const dispatching = new Set()
   const dmOwner = (account) => account.teamId + ':' + account.userId
   /** Routes what one route collects to the host, which opens a task or finds the one that has the thread. */
   function notifier(account, channel, routed = false) {
@@ -374,6 +375,7 @@ function createSlot({ ws, db: store, id, release, revoke, others }) {
       db,
       intake,
       ...account,
+      dispatching,
       channel: routed,
       groups: () => groups?.ids() || [],
       route: () => alive() && routes().find((r) => r.channel === channel),
@@ -436,6 +438,8 @@ function createSlot({ ws, db: store, id, release, revoke, others }) {
       if (m.channel.startsWith('D') || m.mpim) {
         const dmRoute = routes().find(r => r.channel === 'dm')
         if (dmRoute && dmRoute.projectId !== tagged.projectId) return false
+        if (dmRoute?.enabled && dmRoute.dmOwner === dmOwner(connection) && notifiers.dm[0])
+          return notifiers.dm[0].deliver({ ...m, dm: true })
       }
       return notify.deliver(m)
     }

@@ -272,8 +272,9 @@ function replyTime(d) {
 }
 function threadState(thread) {
   const answered = thread.drafts.reduce((at, d) => Math.max(at, replyTime(d)), 0)
-  const open = thread.messages.some(m => !m.completed && !(answered && m.postedAt > 0 && m.postedAt <= answered))
-  return thread.drafts.reduce((best, d) => rank(d.state) < rank(best) ? d.state : best, open ? 'working' : 'dismissed')
+  const open = thread.messages.filter(m => !m.completed && !(answered && m.postedAt > 0 && m.postedAt <= answered))
+  const state = open.some(m => m.attention) ? 'attention' : open.length ? 'working' : thread.drafts.length ? 'dismissed' : 'sent'
+  return thread.drafts.reduce((best, d) => rank(d.state) < rank(best) ? d.state : best, state)
 }
 const latest = thread => Math.max(0, ...(thread.messages || []).map(m => m.postedAt), ...thread.drafts.map(d => Math.max(d.createdAt || 0, d.sentAt || 0)))
 const nextSend = thread => Math.min(Infinity, ...thread.drafts.filter(d => d.sendAt && ['scheduled', 'pending'].includes(d.state)).map(d => d.sendAt),
@@ -289,16 +290,25 @@ function threadTasks(messages) {
   }
   return [...tasks.values()].sort((a, b) => taskOrder.indexOf(a.state) - taskOrder.indexOf(b.state))
 }
+// A DM permalink identifies one incoming message, not a new conversation.
+// Keep the owning task boundary and explicit Slack reply threads separate.
+function conversationKey(project, key, url, task) {
+  const match = slackLink.exec(url || '')
+  if (task && match?.[2].startsWith('D') && match[3] && (!match[5] || match[5] === match[3] + '.' + match[4])) {
+    key = 'dm:' + match[1] + ':' + match[2] + ':' + task
+  }
+  return project + '\u0000' + key
+}
 /** One thread per conversation: its drafts, and the messages in it that tasks in progress are handling. */
 function groupThreads(drafts, messages = []) {
   const map = new Map()
   for (const d of drafts) {
-    const key = d.projectId + '\u0000' + d.thread
+    const key = conversationKey(d.projectId, d.thread, d.target, d.taskId)
     if (!map.has(key)) map.set(key, { id: key, drafts: [] })
     map.get(key).drafts.push(d)
   }
   for (const m of messages) {
-    const key = m.projectId + '\u0000' + locate(messageSource(m), m.url).key
+    const key = conversationKey(m.projectId, locate(messageSource(m), m.url).key, m.url, m.tasks.length === 1 && m.tasks[0].id)
     if (!map.has(key)) map.set(key, { id: key, drafts: [] })
     const t = map.get(key)
     t.messages = [...t.messages || [], m]
@@ -311,15 +321,17 @@ function groupThreads(drafts, messages = []) {
       const source = messageSource(last)
       return { ...t, source, service: names[source], project: last.project, projectId: last.projectId, task: t.tasks[0].title, taskId: t.tasks[0].id,
         title: last.author || t.tasks[0].title, place: last.place || locate(source, last.url).place, target: last.url,
-        state: t.messages.every(m => m.completed) ? 'sent' : 'working', latest: latest(t), nextSend: Infinity, pending: 0 }
+        state: threadState(t), latest: latest(t), nextSend: Infinity, pending: 0 }
     }
     t.drafts.sort((a, b) => a.createdAt - b.createdAt)
     // This package's drafts carry a written title; core drafts only name their action.
     const open = [...t.drafts].reverse().filter(d => d.state === 'pending')
     const lead = open.find(d => d.origin === 'outbox') || open.find(d => !d.invite) || open[0] ||
       [...t.drafts].reverse().find(d => d.origin === 'outbox') || t.drafts[t.drafts.length - 1]
+    const state = threadState(t)
+    const incoming = (state === 'working' || (state === 'attention' && lead.state !== 'attention')) && t.messages.at(-1)
     return { ...t, source: lead.source, service: lead.service, project: lead.project, projectId: lead.projectId, task: lead.task, taskId: lead.taskId,
-      title: lead.title, place: lead.place, target: lead.target, state: threadState(t), latest: latest(t), nextSend: nextSend(t),
+      title: lead.title, place: lead.place, target: incoming?.url || lead.target, state, latest: latest(t), nextSend: nextSend(t),
       pending: t.drafts.filter(d => d.state === 'pending').length }
   })
 }
