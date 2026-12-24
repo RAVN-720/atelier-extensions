@@ -2,6 +2,11 @@ import { messages } from '../../view-ui/i18n'
 export { getLocale, useLocale } from '../../view-ui/i18n'
 
 export const { t, msg } = messages({
+  "可標註的成員": "People you can mention",
+  "找不到符合的成員": "No matching people",
+  "無法查詢可標註的成員": "Could not look up people to mention",
+  "發送帳號已變更，請重新選擇標註的成員。": "The sending account changed. Select the people to mention again.",
+  "標註對象或文字已變更，請重新選擇。": "The mention changed. Select the person again.",
   "忽略": "Ignore",
   "取消": "Cancel",
   "忽略訊息": "Ignore messages",

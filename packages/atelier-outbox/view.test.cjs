@@ -948,3 +948,164 @@ test('ignore confirms the chosen scope for the active message, keeps tasks and d
   await waitFor(()=>$('dialog')?.textContent.includes('目前沒有忽略規則。'))
   assert.deepEqual(writes[1],['atelier-outbox.unignore',{id:'i'}])
 })
+
+const mentionScope='a'.repeat(64)
+const samplePull='https://github.com/sample-org/app/pull/7'
+
+function mentionDraft(t,platform,lookup,{mobile=false}={}){
+  const draft={projectId:'cloud',project:'Cloud',taskId:'t',task:'Plan',id:'d',revision:'v1',state:'pending',createdAt:1,
+    mentionPlatform:platform,action:platform==='slack'?'slack.post':platform+'.comment',body:platform==='asana'?'<body>OK</body>':'OK',
+    target:platform==='slack'?thread:platform==='asana'?'https://app.asana.com/0/1/2':samplePull}
+  const requests=[],decisions=[]
+  const ui=mount(t,{
+    onState(cb){cb({active:true,params:mobile?{mode:'mobile'}:{}});return ()=>{}},
+    async setExpanded(){},
+    async call(path,input){
+      if(path==='atelier-outbox.list')return {items:[],core:[{...draft}]}
+      if(path==='atelier-outbox.mentions'){requests.push(JSON.parse(JSON.stringify(input)));return lookup(input.query)}
+      if(path==='atelier-outbox.taskDecide'){decisions.push(JSON.parse(JSON.stringify(input)));return null}
+      if(path==='atelier-outbox.conversation')return null
+      assert.fail('Unexpected procedure '+path)
+    }
+  })
+  ui.w.HTMLDialogElement.prototype.close=function(){this.open=false}
+  const key=(field,key)=>field.dispatchEvent(new ui.w.KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}))
+  return {...ui,requests,decisions,key}
+}
+
+test('GitHub suggestions ignore emails, code and IME composition, discard late results and restore the caret',async t=>{
+  let finish
+  const {$,all,w,type,key,requests,button,decisions}=mentionDraft(t,'github',query=>query===''?
+    new Promise(resolve=>{finish=resolve}):{people:[{id:'fin',label:'@fin'},{id:'finch',label:'@finch',detail:'S. Finch',scope:mentionScope}]})
+  const field=await waitFor(()=>$('.thread textarea.body'))
+  field.focus()
+  for(const value of ['user@example','/path/@file','\\@sample','`code @sample','```\n@sample']){
+    type(field,value)
+    await new Promise(resolve=>setTimeout(resolve,10))
+    assert.equal($('.mention-menu'),null)
+  }
+  field.dispatchEvent(new w.CompositionEvent('compositionstart',{bubbles:true}))
+  type(field,'OK。@')
+  await new Promise(resolve=>setTimeout(resolve,220))
+  assert.equal(requests.length,0)
+  field.dispatchEvent(new w.CompositionEvent('compositionend',{bubbles:true}))
+  await waitFor(()=>finish)
+  assert.deepEqual(requests[0],{origin:'core',id:'d',revision:'v1',query:''})
+  type(field,'OK。@fin')
+  await waitFor(()=>all('.mention-menu [role=option]').length===2)
+  finish({people:[{id:'stale',label:'@stale'}]})
+  await new Promise(resolve=>setTimeout(resolve,10))
+  assert.doesNotMatch($('.mention-menu').textContent,/stale/)
+  assert.equal(key(field,'ArrowDown'),false)
+  await waitFor(()=>$('.mention-menu [aria-selected=true]')?.textContent.includes('Finch'))
+  assert.equal(field.getAttribute('aria-activedescendant'),$('.mention-menu [aria-selected=true]').id)
+  assert.equal(key(field,'Enter'),false)
+  await waitFor(()=>$('.mention[data-platform=github]'))
+  assert.equal(field.value,'OK。@finch ')
+  assert.equal(field.selectionStart,field.value.length)
+  assert.equal($('.mention-menu'),null)
+  assert.equal(decisions.length,0)
+  type(field,field.value+'please check')
+  button('核准並送出').click()
+  await waitFor(()=>decisions.length)
+  assert.equal(decisions[0].mentionScope,mentionScope)
+  assert.equal(decisions[0].body,'OK。@finch please check')
+})
+
+test('Asana retains the selected identity among duplicate names when a chip is deleted and text moves',async t=>{
+  const {w,$,all,type,key,button,decisions}=mentionDraft(t,'asana',()=>({people:['101','102'].map(id=>({label:'@June',id,detail:id,scope:mentionScope}))}))
+  const field=await waitFor(()=>$('.thread textarea.body'))
+  field.focus()
+  for(const i of [0,1]){
+    type(field,field.value+' @Jun')
+    await waitFor(()=>all('.mention-menu [role=option]').length===2)
+    all('.mention-menu [role=option]')[i].click()
+    await waitFor(()=>all('.mentions .mention').length===i+1)
+  }
+  assert.equal(w.document.activeElement,field)
+  field.setSelectionRange(3,3)
+  key(field,'Delete')
+  await waitFor(()=>all('.mentions .mention').length===1)
+  type(field,'📌\n'+field.value)
+  await waitFor(()=>$('.mentions .mention')?.textContent==='@June')
+  $('.rail input[type=checkbox]').click()
+  ;(await waitFor(()=>button('依建議時間排程'))).click()
+  await waitFor(()=>$('dialog .mention[data-platform=asana]'))
+  $('dialog footer .primary').click()
+  await waitFor(()=>decisions.length)
+  assert.match(decisions[0].body,/data-asana-gid="102"/)
+  assert.doesNotMatch(decisions[0].body,/101/)
+})
+
+test('phone Slack editor dismisses only the people menu and keeps the selected chip for review',async t=>{
+  const {$,type,key,button,decisions}=mentionDraft(t,'slack',()=>({people:[{id:'U12345678',label:'@Pine',scope:mentionScope}]}),{mobile:true})
+  ;(await waitFor(()=>$('.thread-row button[aria-current]'))).click()
+  ;(await waitFor(()=>$('.phone-preview.body'))).click()
+  const field=await waitFor(()=>$('dialog textarea:focus'))
+  type(field,'OK @')
+  await waitFor(()=>$('dialog [role=option]'))
+  assert.equal(key(field,'Escape'),false)
+  await waitFor(()=>!$('.mention-menu'))
+  assert.equal($('dialog textarea'),field)
+  type(field,'OK @pi')
+  ;(await waitFor(()=>$('dialog [role=option]'))).click()
+  await waitFor(()=>$('dialog .mention'))
+  button('完成').click()
+  await waitFor(()=>!$('dialog'))
+  assert.equal($('.phone-preview .mention').textContent,'@Pine')
+  assert.equal(decisions.length,0)
+  button('核准並送出').click()
+  await waitFor(()=>decisions.length)
+  assert.equal(decisions[0].body,'OK <@U12345678> ')
+})
+
+test('a direct draft retains chips through autosave and rejects a batch if only the person changed',async t=>{
+  const item={projectId:'p',project:'Sample',taskId:'t',task:'Docs',id:'1',revision:1,service:'Asana',recipient:'Example',
+    target:'https://app.asana.com/0/1/2',title:'Reply',body:'Hi',attachments:[],mode:'direct',state:'pending',createdAt:1}
+  const decisions=[]
+  let notify,refresh
+  const {$,button,type,w}=mount(t,{
+    onState(cb){notify=cb;cb({active:true,revision:1});return ()=>{}},
+    async call(path,input){
+      if(path==='atelier-outbox.list')return structuredClone({items:[item],timeZone:'UTC'})
+      if(path==='atelier-outbox.mentions'){
+        assert.equal(input.origin,'outbox')
+        if(input.revision===2)await new Promise(resolve=>{refresh=resolve})
+        return {people:[{id:'123',label:'@Cam',scope:mentionScope}]}
+      }
+      if(path==='atelier-outbox.save'){
+        item.revision++
+        item.body=input.body
+        item.mentions=structuredClone(input.mentions)
+        return structuredClone(item)
+      }
+      if(path==='atelier-outbox.decide'){decisions.push(input);return {items:[]}}
+      assert.fail('Unexpected procedure '+path)
+    }
+  })
+  const field=await waitFor(()=>$('.thread textarea.body'))
+  field.focus()
+  type(field,'Hi @c')
+  const option=await waitFor(()=>$('.mention-menu [role=option]'))
+  await waitFor(()=>refresh)
+  assert.equal($('.mention-menu [role=option]'),option)
+  assert.equal(option.getAttribute('aria-disabled'),'true')
+  assert.equal($('.mention-menu [aria-busy=true]'),null)
+  refresh()
+  await waitFor(()=>option.getAttribute('aria-disabled')==='false')
+  option.click()
+  await waitFor(()=>$('.mentions .mention'))
+  field.dispatchEvent(new w.FocusEvent('focusout',{bubbles:true}))
+  await waitFor(()=>item.revision===3)
+  assert.deepEqual(item.mentions,[{start:3,end:7,id:'123',label:'@Cam',scope:mentionScope}])
+  $('.rail input[type=checkbox]').click()
+  ;(await waitFor(()=>button('立即送出'))).click()
+  await waitFor(()=>$('dialog .mention'))
+  item.mentions[0].id='456'
+  item.revision++
+  notify({active:true,revision:2})
+  await new Promise(resolve=>setTimeout(resolve,250))
+  $('dialog footer .primary').click()
+  await waitFor(()=>$('dialog [role=alert]')||decisions.length)
+  assert.equal(decisions.length,0)
+})

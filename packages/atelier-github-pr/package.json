@@ -11,7 +11,7 @@
     "sync"
   ],
   "category": "integration",
-  "version": "2.5.0",
+  "version": "2.6.0",
   "description": "連接 GitHub，查看儲存庫、管理議題與 PR、追蹤部署和發佈，並確認任務提出的操作。",
   "private": true,
   "main": "./index.cjs",
@@ -25,7 +25,8 @@
       "github"
     ],
     "features": [
-      "github-pr-events"
+      "github-pr-events",
+      "github-mentions"
     ],
     "deploymentVerifiers": [
       "github-commit-status"
@@ -103,6 +104,7 @@
     "operations.cjs",
     "README.md",
     "index.cjs",
+    "dist/github-mentions.cjs",
     "readers.cjs",
     "commit-status.cjs",
     "publication.cjs",
@@ -119,7 +121,7 @@
   ],
   "scripts": {
     "test": "node --test *.test.cjs",
-    "build": "esbuild view.jsx --bundle --platform=browser --format=iife --target=safari15 --jsx=automatic --minify --legal-comments=eof --outfile=dist/view.js && node ../../service/build.cjs"
+    "build": "esbuild view.jsx --bundle --platform=browser --format=iife --target=safari15 --jsx=automatic --minify --legal-comments=eof --outfile=dist/view.js && cp ../atelier-outbox/github-mentions.cjs dist/github-mentions.cjs && node ../../service/build.cjs"
   },
   "devDependencies": {
     "esbuild": "^0.25.12",
