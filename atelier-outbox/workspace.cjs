@@ -41,6 +41,7 @@ function activateWorkspace(context, providers) {
   const talk = createConversation({accounts})
   const queue = createQueue({
     db, intake:ws.intake,
+    dmAccounts: () => accounts.all().filter(account => account.service === 'Slack'),
     validate: direct.validate,
     async dispatch(item, claim) {
       ws.verify(item.origin)

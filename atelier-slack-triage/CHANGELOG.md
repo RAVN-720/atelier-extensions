@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.13.0
+
+- Dispatch up to four conversations at once after a shorter batching window. Reuse the original DM task and recognize replies sent by the owner through an app.
+
 ## 1.9.0
 
 - Shows its own icon (the Slack glyph Outbox uses, from Lucide, ISC) in 設定 and the extension list. Requires Atelier API 1.32.

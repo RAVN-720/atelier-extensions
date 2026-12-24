@@ -5,7 +5,7 @@
     "zh-TW": "待發送匣",
     "en": "Outbox"
   },
-  "version": "2.21.0",
+  "version": "2.22.0",
   "description": "依對話串審核所有待送訊息，包含任務草稿。Slack 私訊使用原工作區帳號送出。",
   "main": "./index.cjs",
   "engines": {

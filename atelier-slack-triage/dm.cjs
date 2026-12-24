@@ -2,7 +2,8 @@
 
 const { api, SlackError, assertOrigin, createSlack } = require('./slack.cjs')
 
-const interval = 60000
+const interval = 15000
+const historyInterval = 60000
 /** How far back collection looks, when it starts, for conversations the person has not answered yet. */
 const unansweredWindow = 7 * 86400000
 const second = (ms) => (ms / 1000).toFixed(6)
@@ -146,7 +147,9 @@ function createDirectMessages({
   /** What others wrote after the person's own latest message: the part they have not answered. */
   function unanswered(messages, lower) {
     const said = messages
-      .filter((m) => stamp(m.ts) && m.user && !m.bot_id && spoken.has(m.subtype))
+      // Slack includes a bot_id on replies sent by an app with the owner's user token.
+      .filter((m) => stamp(m.ts) && m.user && (m.user === userId
+        ? spoken.has(m.subtype) || m.subtype === 'bot_message' : !m.bot_id && spoken.has(m.subtype)))
       .sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0))
     const last = said.findLastIndex((m) => m.user === userId)
     return said.slice(last + 1).filter((m) => Number(m.ts) * 1000 >= lower)
@@ -215,13 +218,17 @@ function createDirectMessages({
     }
   }
 
+  let nextHistory = 0
   async function sync() {
     const high = now()
     if (signal.aborted || retryAt > high) return
     try {
       if (verify) await verify()
       if (signal.aborted) return
-      await Promise.all([...readers.map((reader) => reader.poll()), discover(high)])
+      // Search often for new DMs. Keep the more expensive history repair pass at its normal cadence.
+      const history = high >= nextHistory
+      if (history) nextHistory = high + historyInterval
+      await Promise.all([...(history ? readers.map((reader) => reader.poll()) : []), discover(high)])
       if (signal.aborted) return
       if (!backfilled.get(owner, since)) {
         await backfill(high)
@@ -236,7 +243,7 @@ function createDirectMessages({
     } catch (e) {
       if (signal.aborted) return
       error = e instanceof SlackError ? e.message : 'dm_sync_failed'
-      retryAt = now() + (e instanceof SlackError ? e.delay : interval)
+      retryAt = now() + (e instanceof SlackError ? e.delay : historyInterval)
     }
     save.run(owner, since, lastSync, retryAt, error)
   }
