@@ -87,7 +87,10 @@ function PeopleMenu({ id, anchor, mobile, found, ready, retry, index, pick }) {
       const rect = anchor.current.getBoundingClientRect(), view = window.visualViewport
       const top = view?.offsetTop || 0, bottom = top + (view?.height || window.innerHeight)
       const above = rect.top - top - 14, below = bottom - rect.bottom - 14
-      const up = above > below && below < 240
+      const send = anchor.current.closest('.draft')?.querySelector('.split-send')?.getBoundingClientRect()
+      const overlaps = send && rect.bottom < send.bottom && rect.bottom + 6 + el.scrollHeight > send.top &&
+        Math.min(rect.left, window.innerWidth - el.offsetWidth - 8) + el.offsetWidth > send.left
+      const up = (overlaps && above >= Math.min(el.scrollHeight, 240)) || (above > below && below < 240)
       el.style.maxHeight = Math.max(44, Math.min(240, up ? above : below)) + 'px'
       el.style.top = (up ? rect.top - el.offsetHeight - 6 : rect.bottom + 6) + 'px'
       el.style.left = Math.max(8, Math.min(rect.left, window.innerWidth - el.offsetWidth - 8)) + 'px'
