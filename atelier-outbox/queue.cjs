@@ -56,8 +56,14 @@ function actions(input) {
   })
 }
 
-function createQueue({ db, now = Date.now, dispatch, validate, intake, dmAccounts = () => [] }) {
+function createQueue({ db, now = Date.now, dispatch, verifyReceipt, isClosed = () => false, validate, intake, dmAccounts = () => [] }) {
+  const instance = randomUUID()
   db.exec(`
+    CREATE TABLE IF NOT EXISTS outbox_delivery (
+      id TEXT PRIMARY KEY, revision INTEGER NOT NULL, owner TEXT NOT NULL, resumed INTEGER NOT NULL,
+      check_at INTEGER NOT NULL, proof TEXT, checks INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX IF NOT EXISTS outbox_check_at ON outbox_delivery(check_at);
     CREATE TABLE IF NOT EXISTS outbox_items (
       id TEXT PRIMARY KEY, project_id TEXT NOT NULL, task_id TEXT NOT NULL, proposal_key TEXT NOT NULL,
       fingerprint TEXT NOT NULL, origin TEXT NOT NULL, payload TEXT NOT NULL,
@@ -66,6 +72,8 @@ function createQueue({ db, now = Date.now, dispatch, validate, intake, dmAccount
       reason TEXT NOT NULL DEFAULT '', receipt TEXT NOT NULL DEFAULT '',
       UNIQUE(project_id,task_id,proposal_key)
     );
+    CREATE TRIGGER IF NOT EXISTS outbox_clear_delivery AFTER UPDATE OF state ON outbox_items
+      WHEN NEW.state <> 'sending' BEGIN DELETE FROM outbox_delivery WHERE id=NEW.id; END;
     CREATE INDEX IF NOT EXISTS outbox_due ON outbox_items(state,due);
     CREATE TABLE IF NOT EXISTS outbox_files (
       item TEXT NOT NULL, id TEXT NOT NULL, data BLOB NOT NULL, PRIMARY KEY(item,id)
@@ -450,15 +458,20 @@ function createQueue({ db, now = Date.now, dispatch, validate, intake, dmAccount
     })
   }
 
-  function claimDM(row) {
+  function claimDirect(row, dm) {
     transact(() => {
       const active = get(row.id)
-      check(active.revision === row.revision && active.state === 'sending' && !active.claimed &&
+      check(active.revision === row.revision && active.state === 'sending' && active.claimed === null &&
         active.connection_id && active.connection_id === row.connection_id && active.payload === row.payload &&
         active.origin === row.origin && current(active) && policy.authorized(active))
-      check(!db.prepare(`SELECT 1 FROM outbox_dm d JOIN outbox_items i ON d.id=i.id
+      check(!isClosed())
+      if (dm) check(!db.prepare(`SELECT 1 FROM outbox_dm d JOIN outbox_items i ON d.id=i.id
         WHERE d.source=(SELECT source FROM outbox_dm WHERE id=?) AND (i.claimed IS NOT NULL OR i.state='sent')`).get(row.id))
-      db.prepare('UPDATE outbox_items SET claimed=? WHERE id=?').run(now(),row.id)
+      const at = now()
+      db.prepare('UPDATE outbox_items SET claimed=? WHERE id=?').run(at,row.id)
+      // A slow preflight must not consume the window for the POST response.
+      check(db.prepare('UPDATE outbox_delivery SET check_at=? WHERE id=? AND revision=?')
+        .run(at+2*minute,row.id,row.revision).changes)
     })
   }
 
@@ -471,8 +484,31 @@ function createQueue({ db, now = Date.now, dispatch, validate, intake, dmAccount
     })
   }
 
-  // Persist the attempt before any network action. A crash or a timeout only
-  // permits investigation, never automatic replay of a potentially visible write.
+  // A claimed delivery may already be visible. Keep only the provider's
+  // reference, never a credential, response body or agent handoff token.
+  function checkpoint(row, proof) {
+    const ref = {id:text(proof.id,100)}
+    if (proof.url !== undefined) ref.url = text(proof.url,4000)
+    check(db.prepare(`UPDATE outbox_delivery SET proof=?,check_at=? WHERE id=? AND revision=? AND proof IS NULL
+      AND EXISTS (SELECT 1 FROM outbox_items WHERE id=? AND state='sending' AND revision=? AND claimed IS NOT NULL)`)
+      .run(JSON.stringify(ref),now()+15000,row.id,row.revision,row.id,row.revision).changes)
+  }
+  const unconfirmed = '無法確認送達，請先查看原討論串。'
+  const checking = '已收到服務回覆，正在重新核對送達狀態，請勿重送。'
+  function begin(row,at,resumed) {
+    const token = item(row).mode === 'agent' ? randomBytes(32).toString('hex') : null
+    const revision = row.revision+1
+    db.prepare(`UPDATE outbox_items SET state='sending',revision=?,attempted=COALESCE(attempted,?),token_hash=?,reason=''
+      WHERE id=?`).run(revision,at,token ? hash(token) : null,row.id)
+    db.prepare('INSERT OR REPLACE INTO outbox_delivery(id,revision,owner,resumed,check_at) VALUES(?,?,?,?,?)')
+      .run(row.id,revision,instance,+resumed,at+minute)
+    return {id:row.id,token,revision}
+  }
+  // Only deliveries started under this protocol have a reliable pre-write
+  // boundary. Older versions did not mark every write, so never replay them.
+  const recoverable = `FROM outbox_delivery d JOIN outbox_items i ON i.id=d.id AND i.revision=d.revision
+    WHERE i.state='sending' AND d.check_at<=? AND
+      (d.proof IS NOT NULL OR (d.owner<>? AND (i.claimed IS NULL OR i.token_hash IS NULL)))`
   function take() {
     return transact(() => {
       const at = now()
@@ -482,45 +518,81 @@ function createQueue({ db, now = Date.now, dispatch, validate, intake, dmAccount
         .all(at - 10 * minute, at - 60 * minute)
       for (const {id} of expired) policy.failure(id)
       const row = db.prepare("SELECT * FROM outbox_items WHERE state='scheduled' AND due<=? ORDER BY due,created_at LIMIT 1").get(at)
-      if (!row) return
-      const token = item(row).mode === 'agent' ? randomBytes(32).toString('hex') : null
-      db.prepare("UPDATE outbox_items SET state='sending',revision=revision+1,attempted=?,token_hash=? WHERE id=?")
-        .run(at, token ? hash(token) : null, row.id)
-      return { id: row.id, token, revision:row.revision+1 }
+      if (row) return begin(row,at,false)
+      const prior = db.prepare(`SELECT i.*,d.resumed,d.proof,d.checks ${recoverable} ORDER BY d.check_at LIMIT 1`).get(at,instance)
+      if (!prior) return
+      const {id,revision,proof,checks} = prior
+      if (proof && checks<2) {
+        db.prepare('UPDATE outbox_delivery SET checks=checks+1,check_at=? WHERE id=?').run(at+minute,id)
+        return {id,revision,proof,checks:checks+1}
+      }
+      // Fence off the old callback and token before issuing another wake.
+      // Only an unclaimed attempt within the original schedule can resume.
+      if (!proof && prior.claimed===null && !prior.resumed && prior.due>=at-10*minute &&
+          current(prior) && policy.authorized(prior)) return begin(prior,at,true)
+      db.prepare("UPDATE outbox_items SET state='attention',revision=revision+1,token_hash=NULL,reason=? WHERE id=?")
+        .run(prior.claimed===null ? '發送前連線中斷，訊息未送出。' : unconfirmed,id)
+      policy.failure(id)
+      return {stopped:true}
     })
   }
   async function tick() {
-    if (!db.prepare("SELECT 1 FROM outbox_items WHERE (state='scheduled' AND due<=?) OR (state='sending' AND attempted<=?) LIMIT 1").get(now(),now()-60*minute)) return
-    for (let i = 0; i < 20; i++) {
+    const at = now()
+    if (!db.prepare("SELECT 1 FROM outbox_items WHERE (state='scheduled' AND due<=?) OR (state='sending' AND attempted<=?) LIMIT 1").get(at,at-60*minute)
+      && !db.prepare(`SELECT 1 ${recoverable} LIMIT 1`).get(at,instance)) return
+    for (let i = 0; i < 20 && !isClosed(); i++) {
       const attempt = take()
       if (!attempt) break
-      const { id, token, revision } = attempt
+      if (attempt.stopped) continue
+      const { id, token, revision, proof, checks } = attempt
       try {
         const row = get(id)
-        check(current(row) && policy.authorized(row), '自動核准已失效。')
         const value = attached(row)
         const origin = JSON.parse(row.origin)
         const dm = isDM(value,origin.intakeProposal)
-        if (dm) check(verified(value,origin.intakeProposal,row.proposal_key) && row.connection_id && !token)
-        else if (!token) validate(value)
-        const result = await dispatch({ ...value, token, connectionId: row.connection_id, origin },
-          dm ? () => claimDM(row) : undefined)
-        if (dm) check(get(id).claimed !== null)
+        let result
+        if (proof) {
+          // Read only. A newer incoming message does not undo a prior post.
+          check(row.claimed!==null && value.mode==='direct' && !row.token_hash)
+          result = await verifyReceipt({...value,connectionId:row.connection_id,origin},JSON.parse(proof))
+        } else {
+          check(current(row) && policy.authorized(row), '自動核准已失效。')
+          if (dm) check(verified(value,origin.intakeProposal,row.proposal_key) && row.connection_id && !token)
+          else if (!token) validate(value)
+          result = await dispatch({ ...value, token, connectionId: row.connection_id, origin },
+            token ? undefined : () => claimDirect(row,dm), token ? undefined : ref => checkpoint(row,ref))
+        }
         if (token) check(result?.pending === true)
         else transact(() => {
+          const active = get(id)
+          if (active.revision!==revision || active.state!=='sending') return
+          if (dm || verifyReceipt) check(active.claimed !== null)
           finish(id, text(result?.receipt, 4000), '')
           if (dm) reconcileDM(origin,dmAccount(origin,dmAccounts()))
         })
       } catch (error) {
-        // Never expose transport exceptions (which may contain credentials). A moved target has our own words.
-        interrupt(id, error?.code === 'target_moved' ? error.message : '無法確認送達，請先查看原討論串。', token, revision)
+        if (isClosed()) return // Leave the claim or receipt for the next instance.
+        // Never expose transport exceptions. A stored reference only permits reads.
+        const pending = db.prepare('SELECT proof FROM outbox_delivery WHERE id=? AND revision=?').get(id,revision)
+        if (pending?.proof && checks!==2 && error?.code!=='receipt_redirect') {
+          db.prepare("UPDATE outbox_items SET reason=? WHERE id=? AND revision=? AND state='sending'").run(checking,id,revision)
+          continue
+        }
+        const unsent = !token && verifyReceipt && get(id).claimed===null
+        interrupt(id, error?.code === 'target_moved' ? error.message :
+          unsent ? '送出前無法核對帳號或原討論串，訊息未送出。' : unconfirmed, token, revision)
       }
     }
   }
   return {
     propose, pending, save, decide, tick, claim, report, file,
     interrupted(id, token) {
-      interrupt(id, '無法確認原任務的執行結果，請先查看原討論串。', token)
+      const row = get(id)
+      if (!token || row.token_hash !== hash(token) || row.state!=='sending') return
+      if (row.claimed===null && db.prepare(`UPDATE outbox_delivery SET owner='',check_at=?
+        WHERE id=? AND revision=? AND resumed=0 AND owner<>''`).run(now()+30000,id,row.revision).changes) return
+      interrupt(id, row.claimed===null ? '原任務未能領取訊息，訊息未送出。' :
+        '無法確認原任務的執行結果，請先查看原討論串。', token)
     },
     proof: id => JSON.parse(get(id).origin).intakeProposal,
     learning: input => transact(() => policy.learning(input)),

@@ -40,17 +40,25 @@ function activateWorkspace(context, providers) {
   const direct = createDirect({...providers,accounts})
   const talk = createConversation({accounts})
   const queue = createQueue({
-    db, intake:ws.intake,
+    db, intake:ws.intake, isClosed:()=>closed,
     dmAccounts: () => accounts.all().filter(account => account.service === 'Slack'),
     validate: direct.validate,
-    async dispatch(item, claim) {
+    verifyReceipt(item, proof) {
+      if (closed) throw new Error()
       ws.verify(item.origin)
-      if (isDM(item,item.origin.intakeProposal)) return slack.dispatch(item, () => {
-        if (closed) throw new Error()
-        ws.verify(item.origin)
-        claim()
-      })
-      if (item.mode === 'direct') return direct.dispatch(item)
+      const provider = isDM(item,item.origin.intakeProposal) ? slack : direct
+      return provider.verifyReceipt(item,proof)
+    },
+    async dispatch(item, claim, checkpoint) {
+      ws.verify(item.origin)
+      if (item.mode === 'direct') {
+        const provider = isDM(item,item.origin.intakeProposal) ? slack : direct
+        return provider.dispatch(item, () => {
+          if (closed) throw new Error()
+          ws.verify(item.origin)
+          claim()
+        }, checkpoint)
+      }
       // Never hold up another project's delivery while an agent waits for capacity.
       void ws.resume(item.origin, handoff(item)).catch(() => {
         if (!closed) queue.interrupted(item.id, item.token)
