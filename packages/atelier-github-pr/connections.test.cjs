@@ -14,11 +14,12 @@ function world(t) {
 
 test('every declared contribution is registered, the publication reader included', (t) => {
   const { h } = world(t)
-  assert.deepEqual(Object.keys(h.registered).sort(), ['feature:github-pr-events', 'publication:github', 'status:github', 'verifier:github-commit-status'])
+  assert.deepEqual(Object.keys(h.registered).sort(), ['feature:github-mentions', 'feature:github-pr-events', 'publication:github', 'status:github', 'verifier:github-commit-status'])
   const { contributes } = manifest
   assert.deepEqual(contributes.pullRequestStatusProviders, ['github'])
   assert.deepEqual(contributes.repositoryPublicationProviders, ['github'])
-  assert.deepEqual(contributes.features, ['github-pr-events'])
+  assert.deepEqual(contributes.features, ['github-pr-events', 'github-mentions'])
+  assert.equal(typeof h.registered['feature:github-mentions'].mentions, 'function')
   assert.deepEqual(contributes.deploymentVerifiers, ['github-commit-status'])
   assert.deepEqual(Object.keys(h.commands).map((c) => 'atelier-github-pr.' + c).sort(), [...contributes.commands].sort())
   // The view can call everything except the commands for tasks.

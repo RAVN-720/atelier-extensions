@@ -215,7 +215,6 @@ dialog footer { margin-top:16px }
 .inbox .timeline { gap:18px }
 .inbox .draft { box-shadow:none; background:color-mix(in srgb,var(--gold) 9%,transparent); border-radius:14px; padding:14px 16px 10px; gap:6px }
 .inbox .draft[data-state=scheduled] { background:var(--hover-wash) }
-.inbox .draft textarea.body:focus { background:color-mix(in srgb,var(--surface) 80%,transparent) }
 .inbox .draft-actions { border-top:0; padding-top:4px }
 .inbox .draft-actions .btn:not(.primary) { box-shadow:none }
 .inbox .bar { box-shadow:none }
@@ -280,11 +279,22 @@ dialog footer { margin-top:16px }
 .reveal > div { margin-inline:-4px; padding-inline:4px }
 .reveal > div > .line { margin-block:4px }
 
-/* names in Slack text: the editor keeps plain text, so a copy underneath carries the tint */
-.mention { color:var(--clay-sky-text); background:var(--clay-sky-tint); border-radius:4px; box-shadow:0 0 0 1px var(--clay-sky-tint) }
+/* Match the native field metrics exactly. Chip decoration never shifts text. */
+.mention {
+  --chip-bg:var(--clay-sky-tint); color:var(--clay-sky-text); background:var(--chip-bg);
+  border-radius:calc(var(--r-control)*.33); box-shadow:0 0 0 1px var(--chip-bg);
+  -webkit-box-decoration-break:clone; box-decoration-break:clone;
+}
+.mention[data-platform=github] { --chip-bg:var(--hover-wash); color:var(--ink); font-weight:650 }
+.mention[data-platform=asana] { border-radius:var(--r-full); box-shadow:0 0 0 2px var(--chip-bg) }
 .body-edit { position:relative }
 .inbox .body-edit .mentions { position:absolute; inset:0; color:transparent; pointer-events:none; overflow:hidden; overflow-wrap:break-word; border:1px solid transparent; min-height:0; resize:none }
-.body-edit .mention { color:transparent }
+.body-edit .mention { color:transparent; font-weight:inherit }
+.inbox .body-edit:focus-within::before {
+  content:""; position:absolute; inset:0 -8px; border-radius:var(--field-radius,var(--r-control));
+  background:color-mix(in srgb,var(--surface) 80%,transparent);
+}
+.inbox .body-edit textarea.body:focus { background:transparent }
 .inbox .body-edit textarea.body { position:relative; overflow-wrap:break-word; border:1px solid transparent; overflow:hidden }
 
 /* rows leaving the tab, folding groups */
@@ -463,6 +473,7 @@ dialog footer { margin-top:16px }
 
 .inbox[data-phone] { padding-inline:0 }
 .inbox[data-phone] .thread { padding:10px 4px }
+.inbox[data-phone] .talk-msg[data-target] { margin-inline:-4px }
 .inbox[data-phone] .draft { padding:12px 10px }
 .inbox[data-phone] .timeline blockquote { padding-inline:10px 4px }
 .inbox[data-phone] .draft-actions { gap:10px }
@@ -479,7 +490,28 @@ dialog footer { margin-top:16px }
 }
 .phone-editor .line > div { min-width:0 }
 .phone-editor strong,.phone-editor small { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
-.phone-editor textarea[data-control] {
+.phone-editor .body-edit { display:flex; flex:1; min-height:0 }
+.phone-editor textarea[data-control], .inbox .phone-editor .body-edit .body {
   flex:1; min-height:0; width:100%; padding:8px 0; resize:none; font-size:max(16px,var(--text-lg));
   line-height:1.65; border:0; border-top:1px solid var(--hairline); border-radius:0; background:transparent; color:var(--ink);
 }
+.inbox .phone-editor .body-edit .body { margin:0; overflow-wrap:break-word }
+.inbox .phone-editor .body-edit .mentions { color:transparent }
+.inbox .phone-editor .body-edit textarea.body { overflow-y:auto }
+.inbox .phone-editor .body-edit:focus-within::before { content:none }
+
+.mention-menu {
+  position:fixed; z-index:25; width:min(320px,calc(100vw - 16px)); overflow-y:auto; overscroll-behavior:contain;
+  background:var(--surface); color:var(--ink); box-shadow:var(--shadow-raised),0 0 0 1px var(--hairline);
+  border-radius:var(--r-control); padding:4px;
+}
+.mention-menu [role=option] {
+  width:100%; min-height:44px; justify-content:flex-start; padding:6px 10px;
+  border-radius:calc(var(--r-control)*.75); text-align:start;
+}
+.mention-menu [role=option][aria-selected=true] { background:var(--accent-tint); color:var(--accent-text) }
+.mention-menu [role=option] > * { min-width:0; overflow:hidden; text-overflow:ellipsis }
+.mention-menu [role=option] small, .mention-menu [role=option] span + kbd { margin-inline-start:auto }
+.mention-menu [role=option] kbd { flex:none; font:inherit }
+.mention-menu [role=status], .mention-menu [role=alert] { display:flex; align-items:center; min-height:44px; gap:8px; padding:6px 10px }
+.mention-menu [role=alert] button { margin-inline-start:auto; text-decoration:underline }

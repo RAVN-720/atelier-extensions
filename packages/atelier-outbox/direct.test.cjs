@@ -153,3 +153,23 @@ test('an owner name may contain an underscore, as enterprise-managed users have'
   assert.equal(result.receipt,target+'#issuecomment-12')
   assert.equal(calls[0][0],root+'/pulls/6')
 })
+
+test('Asana suggestions bind the project, task, account and person before a native comment is sent',async()=>{
+  const target='https://app.asana.com/0/0/11', service='Asana'
+  const draft={...item,service,target}
+  const {direct,calls}=fixture([
+    {data:{gid:'11',workspace:{gid:'12'}}},{data:[{gid:'13',name:'Sky'}]},
+    {data:{gid:'42'}},{data:{gid:'42',target:{gid:'11'},resource_subtype:'comment_added',
+      html_text:'<body>Hi <a data-asana-gid="13">Sky</a> &amp; co</body>'}}
+  ])
+  await direct.connect({...place,service})
+  const {people:[person]}=await direct.mentions(draft,'Sky')
+  const edited={...draft,body:'Hi @Sky & co',mentions:[{...person,start:3,end:7}]}
+  await assert.rejects(direct.bind([{...edited,mentions:[{...edited.mentions[0],id:'14'}]}]))
+  await assert.rejects(direct.bind([{...edited,target:'https://app.asana.com/0/0/21'}]))
+  const [ref]=await direct.bind([edited])
+  await direct.dispatch({...edited,...ref})
+  assert.equal(calls[2][2].data.html_text,'<body>Hi <a data-asana-gid="13" data-asana-type="user">@Sky</a> &amp; co</body>')
+  await direct.connect({...place,service,credential:'vault-two'})
+  await assert.rejects(direct.bind([edited]),/發送帳號/)
+})

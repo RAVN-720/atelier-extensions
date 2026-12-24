@@ -92,3 +92,22 @@ A wake of `atelier-github-pr` proposes with its exact source key (`github:<GitHu
 On approval the project's GitHub account must be the user in the key, confirmed with `GET /user`. Without an account, the available items whose `sharedBy.id` is `atelier-github-pr` are tried in order, and the first of that user becomes the connection. Items other packages shared are never sent to GitHub. A refusal carries the code `account_missing`.
 
 For an item that is a connection (`workspace.oauth`, API 1.34) the package never reads the item itself. The approval's `connectionId` covers the connection, the item, the provider and the GitHub user id. Before the write the token is fetched again, `GET /user` must return that id, and the connection must still be the approved one with that same token; a token that rotated in between is checked again.
+
+## People in the draft editor
+
+API 1.38 resolves a pending task draft through `workspace.taskOutbox.mentions({id, revision, query})`.
+An installed platform extension may register `<service>-mentions` with `contractVersion: 1` and
+`async mentions({ target, query, request, scope })`. Return up to ten `{ id, label, detail? }`
+records, with the leading @ in the label. The GitHub extension registers this feature. If absent,
+the host asks the corresponding Outbox delivery feature. Never retry a failed search under another
+account. The host selects the sender and allows only destination-specific reads. Its opaque scope
+travels with the selected chips and must still match at approval and dispatch.
+
+Outbox direct proposals use their own connection and the same provider code. Selecting a shared
+GitHub grant for lookup never adopts it. Only approval may do that. A draft with no verifiable
+sender (such as an agent handoff) keeps the regular editor. Slack DM delivery remains plain text.
+
+Offsets are UTF-16. GitHub uses the login, Asana uses the selected user GID in an HTML anchor,
+and Slack uses the member ID. Editing a label removes the association. Changing display text
+never selects a different person with the same name. No search adds followers, changes access,
+or posts a message.

@@ -50,8 +50,9 @@ function host(t,{grants = ['grant'],caller} = {}) {
     const refusal = state.refuse?.(init.method,path,token)
     if (refusal) return {ok:false,status:refusal,json:async()=>({message:'refused'})}
     const parent = {id:7,pull_request_url:api+'/repos/harbor/ship/pulls/6'}
-    const json = path === '/user' ? {id:state.users[token],login:'any'} : init.method === 'POST' ? {id:8}
-      : path.endsWith('/8') ? {...parent,id:8,in_reply_to_id:7,body:'Fixed.'} : path.endsWith('/6') ? {number:6} : parent
+    const json = path === '/graphql' ? {data:{repository:{nameWithOwner:'harbor/ship',mentionableUsers:{nodes:[{login:'kai'}]}}}}
+      : path === '/user' ? {id:state.users[token],login:'any'} : init.method === 'POST' ? {id:8}
+      : path.endsWith('/8') ? {...parent,id:8,in_reply_to_id:7,body:state.sentBody || 'Fixed.'} : path.endsWith('/6') ? {number:6} : parent
     const response = {ok:true,status:200,json:async()=>json}
     state.after(init.method,path)
     return response
@@ -227,4 +228,21 @@ test('two replies sharing a connection renew its refused token once',async t=>{
   await Promise.all([connect('harbor'),connect('studio')])
   assert.equal(h.state.renewed,1)
   assert.equal((await h.call('connections')).connections.length,2)
+})
+
+test('autocomplete uses the receiving GitHub grant without adopting it before approval',async t=>{
+  const h = host(t)
+  const draft = await h.propose()
+  const input = {origin:'outbox',id:draft.id,revision:draft.revision,query:'ka',projectId:'studio',target:'https://github.com/elsewhere/app/pull/2'}
+  const {people:[person]} = await h.call('mentions',input)
+  assert.equal(person.label,'@kai')
+  assert.deepEqual(posts(h.calls),[['POST','/graphql','gho-1']])
+  assert.deepEqual((await h.call('connections')).connections,[])
+  h.state.sentBody = 'Fixed. @kai'
+  const saved = await h.call('save',{...input,body:h.state.sentBody,mentions:[{...person,start:7,end:11}]})
+  await assert.rejects(h.call('mentions',input),/已變更/)
+  assert.equal((await h.call('list')).items[0].mentions[0].id,'kai')
+  await h.send(saved)
+  assert.equal((await h.settled()).state,'sent')
+  assert.deepEqual(posts(h.calls).slice(1),[['POST','/repos/harbor/ship/pulls/6/comments/7/replies','gho-1']])
 })
