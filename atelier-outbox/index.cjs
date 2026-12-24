@@ -259,8 +259,8 @@ async function slack(input) {
 }
 
 exports.activate = context => {
-  context.features.register('github-outbox', { contractVersion: 1, execute: github })
-  context.features.register('asana-outbox', { contractVersion: 1, execute: asana })
+  context.features.register('github-outbox', { contractVersion: 1, execute: github, mentions: require('./github-mentions.cjs').githubMentions })
+  context.features.register('asana-outbox', { contractVersion: 1, execute: asana, mentions: require('./asana-mentions.cjs').asanaMentions })
   const proposals = context.workspace && require('./workspace.cjs').activateWorkspace(context, { github, asana })
-  context.features.register('slack-outbox', { contractVersion: 1, execute: slack, ...(proposals ? { proposals } : {}) })
+  context.features.register('slack-outbox', { contractVersion: 1, execute: slack, mentions: require('./slack-mentions.cjs').slackMentions, ...(proposals ? { proposals } : {}) })
 }

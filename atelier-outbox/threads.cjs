@@ -166,6 +166,7 @@ function fromOutbox(item) {
     source, service: item.service, project: item.project, projectId: item.projectId, task: item.task, taskId: item.taskId,
     title: item.title, place: item.recipient || where.place, recipient: item.recipient, context: item.context || '',
     target: item.target, thread: where.key, body: item.body ?? '', editable: item.state === 'pending',
+    ...(item.mode === 'direct' && ['GitHub','Asana'].includes(item.service) ? { mentionPlatform: source, mentions: item.mentions || [] } : {}),
     state: states.includes(item.state) ? item.state : 'pending', proposedAt: null,
     sendAt: item.state === 'scheduled' ? item.sendAt ?? null : null, createdAt: item.createdAt ?? 0,
     sentAt: item.state === 'sent' ? item.sentAt ?? item.sendAt ?? item.createdAt ?? 0 : null,
@@ -175,14 +176,19 @@ function fromOutbox(item) {
 }
 
 // Only Asana uses HTML. A GitHub or Slack post may contain literal HTML examples.
-const { textOf, withText } = require('./rich-text.cjs')
+const { validateMentions, slackDisplay, slackBody, githubBoundary } = require('./serialize.cjs')
+const { textOf, withText, mentionsOf } = require('./rich-text.cjs')
 const rich = item => (item.action === 'asana.comment' || item.action === 'asana.description') && typeof item.body === 'string'
 
 /** Rebuild the wire body only at approval, from the original revision and the reviewed text. */
 function coreEdit(d) {
   if (!d.editable) return {}
-  const body = rich(d.item) ? withText(d.item.body, d.body) : d.body
-  return body === d.item.body ? {} : { body }
+  const chips = d.mentionPlatform ? validateMentions(d.mentionPlatform, d.body, d.mentions) : undefined
+  const scopes = new Set(chips?.map(m => m.scope).filter(Boolean))
+  if (scopes.size > 1) throw new Error('發送帳號已變更，請重新選擇標註的成員。')
+  const body = rich(d.item) ? withText(d.item.body, d.body, chips)
+    : d.mentionPlatform === 'slack' ? slackBody(d.body, chips) : d.body
+  return { ...(body === d.item.body ? {} : { body }), ...(scopes.size ? { mentionScope: [...scopes][0] } : {}) }
 }
 
 /** The conversation a link opens: the first source whose links it matches. */
@@ -224,16 +230,30 @@ function coreSentAt(item) {
   return item.sentAt ?? item.createdAt
 }
 
-function fromCore(item) {
+function githubChips(body) {
+  const chips = []
+  for (const { 0: label, 1: id, index: start } of body.matchAll(/@([a-z0-9][a-z0-9_-]{0,38})/gi)) {
+    const end = start + label.length
+    if (githubBoundary(body, start, end)) chips.push({ start, end, label, id })
+    if (chips.length === 100) break
+  }
+  return chips
+}
+
+function fromCore(item, directory) {
   if (item.action === 'calendar.invite' && item.invite) return fromInvite(item)
   const source = sourceOf(item.action)
   const where = locate(source, item.target)
   const title = coreTitles[item.action] || item.action
+  const platform = item.mentionPlatform === source && typeof item.body === 'string' ? source : null
+  const slack = platform === 'slack' && slackDisplay(item.body, directory, slackHost.exec(item.target)?.[1])
   return {
     key: 'c:' + item.id, origin: 'core', id: item.id, ref: { id: item.id, revision: item.revision }, item,
     source, service: names[source], project: item.project, projectId: item.projectId, task: item.task, taskId: item.taskId,
     title: source === 'slack' && !where.thread ? 'Slack 頻道訊息' : title, place: where.place, recipient: '', context: '',
-    target: item.target, thread: where.key, body: rich(item) ? textOf(item.body) : item.body ?? '',
+    target: item.target, thread: where.key, body: rich(item) ? textOf(item.body) : slack ? slack.text : item.body ?? '',
+    ...(platform ? { mentionPlatform: platform, mentions: slack ? slack.mentions : rich(item) ? mentionsOf(item.body)
+      : source === 'github' && item.state !== 'pending' ? githubChips(item.body) : [] } : {}),
     editable: item.state === 'pending' && typeof item.body === 'string',
     state: item.state, proposedAt: item.proposedAt ?? null, sendAt: item.sendAt ?? null, createdAt: item.createdAt,
     sentAt: coreSentAt(item), receipt: item.url || '', reason: item.reason || '',

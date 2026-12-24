@@ -2,6 +2,7 @@
 
 const { createHash, randomUUID, randomBytes } = require('node:crypto')
 
+const { validateMentions } = require('./serialize.cjs')
 const { isDM, verified } = require('./slack-dm.cjs')
 const { createPolicy, knownCategory } = require('./policy.cjs')
 
@@ -250,6 +251,13 @@ function createQueue({ db, now = Date.now, dispatch, validate, intake }) {
       const existing = storedFiles(row)
       const files = readFiles(input.attachments ?? draft.attachments, existing)
       draft.body = text(input.body, 32000, draft.mode === 'agent')
+      delete draft.mentions
+      if (input.mentions !== undefined) {
+        check(draft.mode === 'direct' && ['GitHub', 'Asana'].includes(draft.service))
+        const chips = validateMentions(draft.service.toLowerCase(), draft.body, input.mentions)
+        check(chips.every(m => typeof m.scope === 'string' && /^[a-f0-9]{64}$/.test(m.scope)))
+        if (chips.length) draft.mentions = chips
+      }
       check(current(row), '來源已更新。')
       if (input.actions !== undefined && draft.actions) {
         if (input.actions.length) check(draft.bound && !isDM(draft))
@@ -449,6 +457,7 @@ function createQueue({ db, now = Date.now, dispatch, validate, intake }) {
           draft.actions = actions(input.actions)
         }
         draft.body = text(input.body,32000,!!draft.actions?.length)
+        delete draft.mentions
         db.prepare(`UPDATE outbox_items SET revision=revision+1,token_hash=NULL,reason='',payload=? WHERE id=?`)
           .run(JSON.stringify(draft),row.id)
         return item(get(row.id))

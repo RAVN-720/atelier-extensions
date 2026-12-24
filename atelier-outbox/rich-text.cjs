@@ -1,6 +1,8 @@
 'use strict'
 
-// Only the original draft supplies markup. Text from the editor is never parsed as HTML.
+const { validateMentions } = require('./serialize.cjs')
+
+// Only the original draft and validated people supply markup. Editor text is never parsed as HTML.
 const names = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: '\u00a0' }
 const decode = text => text.replace(/&(amp|lt|gt|quot|apos|nbsp|#\d+|#x[\da-fA-F]+);/g, (all, name) => {
   if (name[0] !== '#') return names[name]
@@ -15,20 +17,37 @@ const block = /^(?:p|h[1-6]|li|div|blockquote|pre|ul|ol)$/
 function partsOf(body) {
   const parts = []
   let boundary = false, seen = false
-  for (const [raw, slash, tag] of body.matchAll(/<!--[^]*?-->|<(\/?)([a-z][\w:-]*)\b(?:[^<>"']|"[^"]*"|'[^']*')*>|[^<]+|</gi)) {
+  const tokens = /<!--[^]*?-->|<(\/?)([a-z][\w:-]*)\b(?:[^<>"']|"[^"]*"|'[^']*')*>|[^<]+|</gi
+  const anchorEnd = /([^<]*)<\/a>/iy
+  let token
+  while ((token = tokens.exec(body))) {
+    let [raw, slash, tag] = token
     const name = tag?.toLowerCase()
     const structural = block.test(name)
-    // A self-closing mention has no label. Make it visible so deleting it removes the tag.
-    const gid = name === 'a' && /\/>$/.test(raw) && /\sdata-asana-gid=["'](\d+)["']/i.exec(raw)?.[1]
     let text = tag || raw.startsWith('<!--') ? '' : decode(raw)
-    if (gid) text = '@' + gid
+    let person
+    const gid = name === 'a' && /\sdata-asana-gid=["']([1-9]\d{0,31})["']/i.exec(raw)?.[1]
+    if (gid) {
+      const type = /\sdata-asana-type=["']([^"']+)["']/i.exec(raw)?.[1]
+      const empty = raw.endsWith('/>')
+      anchorEnd.lastIndex = tokens.lastIndex
+      const end = !empty && anchorEnd.exec(body)
+      const label = end ? decode(end[1]) : ''
+      // A task or project can also have a GID. Keep its regular link intact.
+      const user = type === 'user' || (!type && label.startsWith('@'))
+      if ((empty || end) && (!label || (user && label.trim() && !/[\u0000-\u001f\u007f]/.test(label)))) {
+        if (user) person = gid
+        if (end) { raw += end[0]; tokens.lastIndex = anchorEnd.lastIndex }
+        text = label || '@' + gid
+      }
+    }
     if (name === 'br') text = '\n'
     if (text) {
       if (boundary && !text.startsWith('\n')) parts.push({ raw: '', text: '\n', implicit: true })
       boundary = false
       seen = !text.endsWith('\n')
     }
-    parts.push({ raw, text, structural, close: !!slash, name })
+    parts.push({ raw, text, structural, close: !!slash, name: gid && text ? undefined : name, person })
     if (structural) boundary = seen
   }
   return parts
@@ -36,6 +55,30 @@ function partsOf(body) {
 
 const visible = parts => parts.map(p => p.text).join('')
 const textOf = body => visible(partsOf(body))
+
+function mentionsOf(body) {
+  let start = 0
+  const mentions = []
+  for (const { text: label, person: id } of partsOf(body)) {
+    const end = start + label.length
+    if (id) mentions.push({ start, end, id, label })
+    start = end
+  }
+  return mentions
+}
+
+function anchor({ id, label }) {
+  return '<a data-asana-gid="' + id + '" data-asana-type="user">' + escape(label) + '</a>'
+}
+
+function plainHtml(text, mentions) {
+  let html = '<body>', at = 0
+  for (const mention of validateMentions('asana', text, mentions)) {
+    html += escape(text.slice(at, mention.start)) + anchor(mention)
+    at = mention.end
+  }
+  return html + escape(text.slice(at)) + '</body>'
+}
 
 // Strip the common prefix and suffix first. For several changes in one draft, use
 // a bounded longest common subsequence to keep the unchanged runs in their own tags.
@@ -66,8 +109,8 @@ function changes(a, b) {
   return edits
 }
 
-function withText(body, newText) {
-  const parts = partsOf(body), original = visible(parts)
+function editText(body, parts, newText) {
+  const original = visible(parts)
   if (original === newText) return body
   if (!newText) return '<body></body>'
   const positions = []
@@ -127,4 +170,39 @@ function withText(body, newText) {
   return textOf(result) === newText ? result : render(true)
 }
 
-module.exports = { textOf, withText }
+function withText(body, text, mentions) {
+  const parts = partsOf(body)
+  // Omitting spans keeps compatibility with drafts edited before chip support.
+  if (mentions === undefined) return editText(body, parts, text)
+  const selected = validateMentions('asana', text, mentions)
+  if (!selected.length && !parts.some(p => p.person)) return editText(body, parts, text)
+
+  // Diff each chip as one character absent from both revisions. Rebuild by
+  // selection order, so even identical labels cannot swap IDs or acquire a link.
+  const taken = new Set(body + visible(parts) + text)
+  let code = 0xe000
+  while (taken.has(String.fromCodePoint(code))) code++
+  const marker = String.fromCodePoint(code)
+  const saved = new Map()
+  for (const part of parts) {
+    if (!part.person) continue
+    const key = part.person + ':' + part.text
+    if (!saved.has(key)) saved.set(key, [])
+    saved.get(key).push(part.raw)
+    part.raw = part.text = marker
+  }
+  let masked = '', at = 0
+  const links = selected.map(mention => {
+    masked += text.slice(at, mention.start) + marker
+    at = mention.end
+    return saved.get(mention.id + ':' + mention.label)?.shift() || anchor(mention)
+  })
+  const source = parts.map(p => p.raw).join('')
+  const edited = editText(source, parts, masked + text.slice(at))
+  let index = 0
+  const result = edited.replaceAll(marker, () => links[index++])
+  if (index !== links.length || textOf(result) !== text) throw new Error('無法保留標註，請重新選擇。')
+  return result
+}
+
+module.exports = { textOf, withText, mentionsOf, plainHtml }

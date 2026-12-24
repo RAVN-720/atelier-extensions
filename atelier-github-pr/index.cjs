@@ -14,6 +14,7 @@ function registerReaders(context, readers = { readPullRequests, readEvents }) {
 }
 
 function activate(context) {
+  context.features.register('github-mentions', { contractVersion: 1, mentions: require('./dist/github-mentions.cjs').githubMentions })
   registerReaders(context, connectedReaders(activateConnections(context)))
 }
 

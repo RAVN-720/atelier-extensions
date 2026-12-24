@@ -92,7 +92,12 @@ function activateWorkspace(context, providers) {
     // Slack names come from the host (API 1.26); without them the page shows the ids.
     const working = core?.messages ? core.messages({includeSynced:true}) : {items:[],pending:false}
     const people = core?.names ? core.names([...[...queued.items.map(fromOutbox),...drafts.map(fromCore)].map(slackRef),...working.items.map(messageRef)].filter(ref => ref?.ids.length)) : {names:{},pending:false}
-    return {...queued,core:drafts,messages:working.items,names:people.names,namesPending:people.pending || working.pending,timeZone:context.timeZone(),
+    const visible = core?.mentions ? drafts.map(draft => {
+      const platform = draft.action.split('.')[0]
+      return typeof draft.body === 'string' && ['github','asana','slack'].includes(platform)
+        ? {...draft,mentionPlatform:platform} : draft
+    }) : drafts
+    return {...queued,core:visible,messages:working.items,names:people.names,namesPending:people.pending || working.pending,timeZone:context.timeZone(),
       canIgnore,canSkip:typeof core?.skip === 'function' && typeof core?.restore === 'function'}
   })
   // The page's badge (API 1.27): the number 需要我處理 shows, in conversations.
@@ -128,6 +133,22 @@ function activateWorkspace(context, providers) {
     for (const user of missing) if (known[where.workspace + '/' + user]) people[user] = known[where.workspace + '/' + user]
     const {ids,...rest} = result
     return {...rest,people}
+  })
+  // The view can name a draft, never a token, project, account or endpoint.
+  view('mentions', async ({origin,id,revision,query}) => {
+    if (typeof id !== 'string' || typeof query !== 'string' || query.length > 64 || /[\x00-\x1f]/.test(query))
+      throw new Error('請確認搜尋文字。')
+    if (origin === 'core' && core?.mentions) return core.mentions({id,revision,query})
+    const current = () => {
+      const item = origin === 'outbox' && queue.list().items.find(row => row.id === id)
+      if (!item || item.revision !== revision || item.state !== 'pending' || item.mode !== 'direct' || !['GitHub','Asana'].includes(item.service))
+        throw new Error('訊息已變更，請重新確認。')
+      ws.verify(item)
+      return item
+    }
+    const result = await direct.mentions(current(),query,queue.proof(id))
+    current()
+    return result
   })
   view('taskDecide', input => {
     if (!core) throw new Error('請更新 Atelier 後再處理任務草稿。')

@@ -12,18 +12,29 @@ function key(projectId, service) {
   return service.toLowerCase() + '.' + createHash('sha256').update(projectId).digest('hex')
 }
 
-function validate({ service, body, target, attachments }) {
+const { plainHtml } = require('./rich-text.cjs')
+const { validateMentions } = require('./serialize.cjs')
+const { githubMentions } = require('./github-mentions.cjs')
+const { asanaMentions } = require('./asana-mentions.cjs')
+// Shared GitHub grants are adopted only at approval. Pin the grant, its
+// identity and the chosen person even before that connection has a local id.
+const scopeFor = (item, account, person) => createHash('sha256').update(JSON.stringify([
+  item.projectId, item.target, account.credential || account.id, account.oauth || null,
+  account.oauth ? account.userId : account.token, person.id, person.label
+])).digest('hex')
+
+function validate({ service, body, target, attachments, mentions }) {
   check(typeof body === 'string' && body.trim() && body.length <= 32000 && !body.includes('\0'))
   check(typeof target === 'string' && target.length <= 4000 && !/[\s\\\x00-\x1f\x7f]/.test(target))
   check(!attachments || (Array.isArray(attachments) && !attachments.length))
   if (service === 'GitHub') {
+    validateMentions('github', body, mentions)
     const parts = /^https:\/\/github\.com\/[a-zA-Z0-9_-]+\/([a-zA-Z0-9_.-]+)\/pull\/[1-9]\d*\/?(?:#discussion_r[1-9]\d*)?$/.exec(target)
     check(parts && parts[1] !== '.' && parts[1] !== '..')
     return { target, body, action: parts[0].includes('#') ? 'github.reply' : 'github.comment' }
   }
   check(service === 'Asana' && /^https:\/\/app\.asana\.com\/(?:0\/\d+|1\/\d+\/(?:project\/\d+\/)?task)\/[1-9]\d*(?:\/f)?\/?(?:\?[^#\s]*)?$/.test(target))
-  const escaped = body.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
-  return { target, body: '<body>' + escaped + '</body>', action: 'asana.comment' }
+  return { target, body: plainHtml(body, mentions), action: 'asana.comment' }
 }
 
 const RECEIVER = 'atelier-github-pr'
@@ -79,27 +90,28 @@ function createDirect({ github, asana, accounts, fetch = globalThis.fetch }) {
    * A reply to a comment the GitHub package received goes out as the account that received it. Without an account for
    * the project, the item that package shared connects itself when it is that account.
    */
-  async function receive(projectId, proof) {
+  async function receive(projectId, proof, preview = false) {
     const receiver = proof?.packageId === RECEIVER && /^github:([1-9]\d*):/.exec(proof.key)?.[1]
     if (!receiver) return
     const name = key(projectId, 'GitHub')
     const account = await accounts.known(name)
     if (account) {
-      let user = null
+      let user = null, current
       try {
-        const current = await accounts.read(name)
+        current = await accounts.read(name)
         user = current?.oauth ? current.userId : current && await identify(current.token)
       } catch (error) {
         // The item is gone; the shared one may stand in only for the same user.
         if (!GONE.includes(error?.code)) throw error
         if (account.userId !== receiver) throw refuse(error.message)
       }
-      if (user === receiver) return
+      if (user === receiver) return current
       if (user) throw refuse('這個專案連接的 GitHub 帳號不是收到留言的帳號，請在「直接送出設定」更換。')
     }
     for (const item of accounts.shared(RECEIVER)) {
       const found = await open(item.id).catch(() => null)
       if (!found || (found.userId ?? await identify(found.token).catch(() => null)) !== receiver) continue
+      if (preview) return { ...found, credential: item.id }
       const { token, ...identity } = found
       return accounts.write(name, { projectId, service: 'GitHub', credential: item.id, ...identity })
     }
@@ -107,6 +119,32 @@ function createDirect({ github, asana, accounts, fetch = globalThis.fetch }) {
   }
 
   const known = (projectId, service) => accounts.known(key(projectId, service))
+
+  async function mentions(item, query, proof) {
+    validate(item)
+    const git = item.service === 'GitHub'
+    const name = key(item.projectId, item.service)
+    const read = async () => (git && await receive(item.projectId, proof, true)) || accounts.read(name)
+    const account = await read()
+    check((account?.credential || account?.id) && account.token, '請先連接此專案的服務帳號。')
+    if (account.oauth) check(await identify(account.token) === account.userId, '發送帳號已變更，請重新搜尋。')
+    const api = git ? 'https://api.github.com' : 'https://app.asana.com/api/1.0'
+    async function request(path, method = 'GET', body) {
+      check(git ? path === '/graphql' && method === 'POST' : method === 'GET' && /^\/(tasks|workspaces)\/[1-9]\d*[?\/]/.test(path))
+      const response = await fetch(api + path, {
+        method, redirect: 'manual', signal: AbortSignal.timeout(15000),
+        headers: { Authorization: 'Bearer ' + account.token, 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      })
+      check(response.ok, '無法查詢可標註的成員，請確認發送帳號的權限。')
+      return response.json()
+    }
+    const lookup = git ? githubMentions : asanaMentions
+    const people = await lookup({ target: item.target, query, request })
+    const latest = await read()
+    check(latest && people.every(p => scopeFor(item, account, p) === scopeFor(item, latest, p)), '發送帳號已變更，請重新搜尋。')
+    return { people: people.map(person => ({ ...person, scope: scopeFor(item, account, person) })) }
+  }
 
   // Freeze the account's id in the approval: it stands for the connection, the vault item and its value.
   async function bind(items) {
@@ -123,6 +161,7 @@ function createDirect({ github, asana, accounts, fetch = globalThis.fetch }) {
       if (!seen.has(name)) seen.set(name, await accounts.read(name))
       const account = seen.get(name)
       check(account?.id && account.token, '請先連接此專案的服務帳號。')
+      check(!item.mentions?.some(m => m.scope !== scopeFor(item, account, m)), '發送帳號已變更，請重新選擇標註的成員。')
       refs.push({id, revision, connectionId: account.id})
     }
     return refs
@@ -183,6 +222,6 @@ function createDirect({ github, asana, accounts, fetch = globalThis.fetch }) {
     return { receipt:read.url }
   }
 
-  return {validate, dispatch, connect, known, bind, receive}
+  return {validate, dispatch, connect, known, bind, receive, mentions}
 }
 module.exports = {createDirect}
