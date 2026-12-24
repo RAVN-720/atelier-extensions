@@ -1050,7 +1050,7 @@ test('phone Slack editor dismisses only the people menu and keeps the selected c
   type(field,'OK @pi')
   ;(await waitFor(()=>$('dialog [role=option]'))).click()
   await waitFor(()=>$('dialog .mention'))
-  button('完成').click()
+  button('完成編輯').click()
   await waitFor(()=>!$('dialog'))
   assert.equal($('.phone-preview .mention').textContent,'@Pine')
   assert.equal(decisions.length,0)

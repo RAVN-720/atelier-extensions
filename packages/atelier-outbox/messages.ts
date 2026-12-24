@@ -2,6 +2,7 @@ import { messages } from '../../view-ui/i18n'
 export { getLocale, useLocale } from '../../view-ui/i18n'
 
 export const { t, msg } = messages({
+  "完成編輯": "Done editing",
   "可標註的成員": "People you can mention",
   "找不到符合的成員": "No matching people",
   "無法查詢可標註的成員": "Could not look up people to mention",

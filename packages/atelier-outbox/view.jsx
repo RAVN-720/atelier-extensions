@@ -422,7 +422,7 @@ function PhoneEditor({ d, label, value, change, done, busy, opinion }) {
     <div className="line">
       <div><strong>{d.recipient || d.place || d.title}</strong>
         <small>{sourceName(d.source, d.service)} · {label}</small></div>
-      <Button className="end" onClick={done}>{uiText("完成")}</Button>
+      <Button className="end" onClick={done}>{d.mentionPlatform && !opinion ? uiText("完成編輯") : uiText("完成")}</Button>
     </div>
     {issue && <small role="alert">{issue}</small>}
     {opinion ? <MultilineInput ref={field} aria-label={label} value={value} readOnly={busy} onChange={e => change(e.target.value)}/>

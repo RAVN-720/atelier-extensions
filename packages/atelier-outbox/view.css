@@ -473,6 +473,7 @@ dialog footer { margin-top:16px }
 
 .inbox[data-phone] { padding-inline:0 }
 .inbox[data-phone] .thread { padding:10px 4px }
+.inbox[data-phone] .talk-msg[data-target] { margin-inline:-4px }
 .inbox[data-phone] .draft { padding:12px 10px }
 .inbox[data-phone] .timeline blockquote { padding-inline:10px 4px }
 .inbox[data-phone] .draft-actions { gap:10px }
@@ -510,6 +511,7 @@ dialog footer { margin-top:16px }
 }
 .mention-menu [role=option][aria-selected=true] { background:var(--accent-tint); color:var(--accent-text) }
 .mention-menu [role=option] > * { min-width:0; overflow:hidden; text-overflow:ellipsis }
-.mention-menu [role=option] small { margin-inline-start:auto }
+.mention-menu [role=option] small, .mention-menu [role=option] span + kbd { margin-inline-start:auto }
+.mention-menu [role=option] kbd { flex:none; font:inherit }
 .mention-menu [role=status], .mention-menu [role=alert] { display:flex; align-items:center; min-height:44px; gap:8px; padding:6px 10px }
 .mention-menu [role=alert] button { margin-inline-start:auto; text-decoration:underline }

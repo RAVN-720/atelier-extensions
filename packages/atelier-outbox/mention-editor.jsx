@@ -87,13 +87,18 @@ function PeopleMenu({ id, anchor, mobile, found, ready, retry, index, pick }) {
       const rect = anchor.current.getBoundingClientRect(), view = window.visualViewport
       const top = view?.offsetTop || 0, bottom = top + (view?.height || window.innerHeight)
       const above = rect.top - top - 14, below = bottom - rect.bottom - 14
-      const send = anchor.current.closest('.draft')?.querySelector('.split-send')?.getBoundingClientRect()
-      const overlaps = send && rect.bottom < send.bottom && rect.bottom + 6 + el.scrollHeight > send.top &&
-        Math.min(rect.left, window.innerWidth - el.offsetWidth - 8) + el.offsetWidth > send.left
-      const up = (overlaps && above >= Math.min(el.scrollHeight, 240)) || (above > below && below < 240)
+      // Fit the menu between the action groups on wide screens. Keep the
+      // text above the caret readable and the approval button uncovered.
+      const button = anchor.current.closest('.draft')?.querySelector('.split-send')
+      const send = button?.getBoundingClientRect(), previous = button?.previousElementSibling?.getBoundingClientRect()
+      const gap = send && previous && send.left - previous.right - 16
+      const beside = gap >= 212 && rect.left >= previous.right - 50 && rect.left < send.right
+      el.style.maxWidth = beside ? gap + 'px' : ''
+      const left = beside ? Math.min(rect.left, send.left - el.offsetWidth - 8) : rect.left
+      const up = above > below && below < Math.min(240, el.scrollHeight)
       el.style.maxHeight = Math.max(44, Math.min(240, up ? above : below)) + 'px'
       el.style.top = (up ? rect.top - el.offsetHeight - 6 : rect.bottom + 6) + 'px'
-      el.style.left = Math.max(8, Math.min(rect.left, window.innerWidth - el.offsetWidth - 8)) + 'px'
+      el.style.left = Math.max(8, Math.min(left, window.innerWidth - el.offsetWidth - 8)) + 'px'
       el.style.visibility = rect.bottom < top || rect.top > bottom ? 'hidden' : ''
     }
     place()
@@ -116,8 +121,9 @@ function PeopleMenu({ id, anchor, mobile, found, ready, retry, index, pick }) {
     {found?.people?.length === 0 && !found.error && <div role="status">{uiText('找不到符合的成員')}</div>}
     <div role="listbox" id={id} aria-label={label}>
       {found?.people?.map((p, i) => <Pressable role="option" key={p.id} id={id+'-'+i} tabIndex={-1} aria-selected={index === i}
-        aria-disabled={!ready} onClick={() => pick(p)}>
+        aria-keyshortcuts={index === i ? "Enter Tab" : undefined} aria-disabled={!ready} onClick={() => pick(p)}>
         <span>{p.label}</span>{p.detail && <small>{p.detail}</small>}
+        {!mobile && index === i && <kbd aria-hidden="true">↵</kbd>}
       </Pressable>)}
     </div>
   </div>
