@@ -265,3 +265,33 @@ test('a calendar invite from a Slack DM wake goes to Atelier’s task outbox, bo
   await assert.rejects(propose(invite),/請更新 Atelier/)
   assert.equal(drafts.length,1)
 })
+
+test('ignore rules use the host only from this view and forward only the confirmed scope',async t=>{
+  const commands={}, clean=[], calls=[]
+  let own=false
+  const option={kind:'thread',label:'這個任務 · Checklist',subject:'https://app.asana.com/0/1/7'}
+  const core={list:()=>[],ignoreOptions:input=>{calls.push(['options',input]);return [option]},
+    ignore:async input=>{calls.push(['ignore',input])},ignored:()=>[{...option,id:'r1',project:'Shop',service:'Asana'}],
+    unignore:input=>{calls.push(['remove',input])}}
+  const setup=taskOutbox=>require('./index.cjs').activate({
+    id:'atelier-outbox',features:{register(){}},timeZone:()=> 'UTC',onDispose:f=>clean.push(f),
+    commands:{ValidationError:Error,register:(k,f)=>commands[k]=f},
+    workspace:{openStore:()=>new (require('node:sqlite').DatabaseSync)(':memory:'),fromOwnView:()=>own,currentTask:()=>({}),verify(){},resume:async()=>{},taskOutbox}
+  })
+  t.after(()=>clean.reverse().forEach(f=>f()))
+  const call=(k,v)=>commands['atelier-outbox.'+k](v)
+  setup(core)
+  const input={...option,messageId:'m1',id:'r1',projectId:'another'}
+  for(const name of ['ignoreOptions','ignore','ignored','unignore'])await assert.rejects(call(name,input),/訊息匣/)
+  assert.equal(calls.length,0)
+  own=true
+  assert.equal((await call('list')).canIgnore,true)
+  assert.deepEqual(await call('ignoreOptions',input),[option])
+  await call('ignore',input)
+  assert.equal((await call('ignored'))[0].id,'r1')
+  await call('unignore',input)
+  assert.deepEqual(calls,[['options',{messageId:'m1'}],['ignore',{messageId:'m1',kind:'thread',subject:option.subject}],['remove',{id:'r1'}]])
+  setup({list:()=>[]})
+  assert.equal((await call('list')).canIgnore,false)
+  await assert.rejects(call('ignore',input),/請更新 Atelier/)
+})

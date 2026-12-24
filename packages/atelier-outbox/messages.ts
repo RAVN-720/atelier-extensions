@@ -2,6 +2,18 @@ import { messages } from '../../view-ui/i18n'
 export { getLocale, useLocale } from '../../view-ui/i18n'
 
 export const { t, msg } = messages({
+  "忽略": "Ignore",
+  "取消": "Cancel",
+  "忽略訊息": "Ignore messages",
+  "忽略規則": "Ignore rules",
+  "忽略範圍": "What to ignore",
+  "確認忽略": "Confirm ignore",
+  "取消忽略": "Stop ignoring",
+  "這則訊息目前沒有可用的忽略選項。": "No ignore options are available for this message.",
+  "目前沒有忽略規則。": "No ignore rules yet.",
+  "符合的訊息會從「正在處理中」隱藏，之後也不再同步。既有任務會繼續執行，草稿會保留。這項操作不會送出訊息。": "Matching messages will be hidden from In progress and will no longer sync. Existing tasks will continue and drafts will stay available. No message will be sent.",
+  "取消忽略後會恢復同步新訊息。既有任務不受影響。": "Removing a rule resumes syncing new messages. Existing tasks are unaffected.",
+  "已忽略，可到「忽略規則」恢復同步。": "Ignored. To resume syncing, open Ignore rules.",
   "訊息已變更，請重新確認。": "The message changed. Review it again.",
   "請先填寫訊息內容。": "Enter a message before sending.",
   "Agent 代送": "Agent Delivery",
