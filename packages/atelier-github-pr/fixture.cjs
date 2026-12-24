@@ -217,6 +217,8 @@ function install(t, { github = createGitHub(), db = new DatabaseSync(':memory:')
           },
         },
         intake: {
+          ignored: input => h.ignored?.(input) ?? false,
+          messageCategory: text => h.messageCategory?.(text) ?? null,
           projects() {
             if (caller.getStore() !== 'person') throw deny('intake_not_authorized')
             return h.projects

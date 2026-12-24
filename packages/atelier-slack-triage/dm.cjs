@@ -117,6 +117,7 @@ function createDirectMessages({
           ts: raw.ts,
           threadTs: root || raw.ts,
           user: raw.user,
+          text: raw.text,
           dm: true,
           editedTs: raw.edited?.ts,
         })
@@ -201,10 +202,10 @@ function createDirectMessages({
         ).filter((m) => m.ts === root || m.thread_ts === root)
         if (thread.some((m) => m.ts !== root && m.user === userId)) answered.add(root)
         for (const m of unanswered(thread, lower))
-          if (m.ts !== root) found.push({ channel, ts: m.ts, threadTs: root, user: m.user })
+          if (m.ts !== root) found.push({ channel, ts: m.ts, threadTs: root, user: m.user, text: m.text })
       }
       for (const m of unanswered(top, lower))
-        if (!answered.has(m.ts)) found.push({ channel, ts: m.ts, threadTs: m.ts, user: m.user })
+        if (!answered.has(m.ts)) found.push({ channel, ts: m.ts, threadTs: m.ts, user: m.user, text: m.text })
     }
     found.sort((a, b) => (a.ts < b.ts ? -1 : 1))
     // The same event keys as live reading, so what was already delivered is not delivered again.

@@ -134,6 +134,7 @@ test('self participation, subscriptions, and retries do not require a configured
 test('DM search results go as one batch per conversation; group history goes too; search and history share a key', async (t) => {
   const { db, intake, routed, invalid, open } = setup(t)
   const notifications = open()
+  intake.messageCategory = text => text === 'OK' ? '簡短確認' : null
   const dm = { type: 'message', user: 'UOTHER', ts, text: 'OK' }
   const client = createDirectMessages({
     ...account,
@@ -174,8 +175,29 @@ test('DM search results go as one batch per conversation; group history goes too
   assert.equal(invalid.length, 1)
   assert.equal(routed.length, 2)
   const [direct] = routed.filter((e) => e.key.startsWith('slack-dm-'))
+  assert.equal(direct.messageCategory, '簡短確認')
   assert.equal(direct.target, account.url + '/archives/D222/p1780000002000002')
   assert.match(direct.content, /^Slack DM https:\/\/example\.slack\.com\/archives\/D222 has 2 new messages from UOTHER/)
   assert.equal(routed.filter((e) => e.key.includes('G111')).length, 1)
   assert.deepEqual(notifications.threads(), [])
+})
+
+test('ignore each DM before batching, including rules added after collection, without saving the words', async t => {
+  const { intake, open, routed, db } = setup(t)
+  intake.messageCategory = text => text === 'morning' ? '閒聊' : null
+  const reader = open()
+  const dm = { ...message, channel: 'D123', dm: true }
+  await reader.deliver({ ...dm, text: 'Please review' })
+  await reader.deliver({ ...dm, ts: reply, text: 'morning' })
+  intake.ignored = input => input.category === '閒聊'
+  await reader.flush()
+  assert.equal(routed.length, 1)
+  assert.equal(routed[0].target.includes(ts.replace('.', '')), true)
+  assert.doesNotMatch(JSON.stringify(db.prepare('SELECT * FROM slack_messages').all()), /morning|Please review/)
+  intake.ignored = input => input.projectId === 'project' && input.url.includes('/D123/')
+  await reader.deliver({ ...dm, ts: '1780000004.000001' })
+  await reader.flush()
+  intake.ignored = () => false
+  await reader.flush()
+  assert.equal(routed.length, 1)
 })
