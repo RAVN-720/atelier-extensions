@@ -385,13 +385,26 @@ dialog footer { margin-top:16px }
 .invite dd { margin:0; white-space:pre-wrap; overflow-wrap:anywhere }
 .note { color:var(--clay-butter-text,var(--ink)); background:color-mix(in srgb,var(--gold) 16%,transparent); padding:8px; border-radius:var(--small); overflow-wrap:anywhere }
 
-/* 略過 on a 正在處理中 row: shown on hover, keyboard focus or the selected row; always on touch */
-.inbox .thread-row .row-skip { flex:none; width:30px; height:30px; min-height:30px; padding:0; justify-content:center; align-items:center; border-radius:var(--r-full); color:var(--ink-2); transition:opacity var(--in-fast) var(--in-ease),background-color var(--in-fast) var(--in-ease) }
-.inbox .thread-row .row-skip svg { width:15px; height:15px }
-.inbox .thread-row .row-skip:hover:enabled { background:var(--hover-wash); color:var(--ink) }
+/* Keep the two independent actions in a single column on narrow screens. */
+.thread-tools { flex:none; display:grid; gap:4px }
+.ignore-rules { display:grid; gap:12px; margin-top:12px }
+.ignore-rules label,.ignore-rules section { min-height:44px; padding-block:8px; flex-wrap:nowrap }
+.ignore-rules label { cursor:pointer }
+.ignore-rules label + label,.ignore-rules section { border-top:1px solid var(--hairline) }
+.ignore-rules label span,.ignore-rules section div { min-width:0 }
+.ignore-rules section .btn { flex:none }
+.ignore-rules footer { margin-top:0 }
+.ignore-rules [role=alert] { flex:1 }
+.thread-ignore { flex:none; box-shadow:none }
+.inbox .thread-row :is(.row-skip,.row-ignore) { flex:none; width:30px; height:30px; min-height:30px; padding:0; justify-content:center; align-items:center; border-radius:var(--r-full); color:var(--ink-2); transition:opacity var(--in-fast) var(--in-ease),background-color var(--in-fast) var(--in-ease) }
+.inbox .thread-row :is(.row-skip,.row-ignore) svg { width:15px; height:15px }
+.inbox .thread-row :is(.row-skip,.row-ignore):hover:enabled { background:var(--hover-wash); color:var(--ink) }
 @media (hover:hover) {
-  .inbox .thread-row .row-skip { opacity:0 }
-  .inbox .thread-row:is(:hover,:focus-within,[data-current=true]) .row-skip { opacity:1 }
+  .inbox .thread-row :is(.row-skip,.row-ignore) { opacity:0 }
+  .inbox .thread-row:is(:hover,:focus-within,[data-current=true]) :is(.row-skip,.row-ignore) { opacity:1 }
+}
+@media (pointer:coarse) {
+  .inbox .thread-row :is(.row-skip,.row-ignore) { width:40px; height:40px }
 }
 .thread header .thread-skip { box-shadow:none }
 

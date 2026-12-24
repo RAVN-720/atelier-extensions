@@ -750,3 +750,33 @@ test('Slides routes each selected presentation independently, including while a 
   assert.deepEqual(p.released, ['c'])
   assert.equal(p.db.prepare('SELECT COUNT(*) n FROM connection_cursors').get().n, 0)
 })
+
+test('classify comments and replies in memory, consume ignored events and retain self invalidation', async t => {
+  const store = connectionStore(t)
+  const comments = [message('test.second', 1, { content: 'thanks', replies: [
+    message('response', 2, { content: 'hello' }),
+    message('question', 3, { content: 'private words' }),
+    message('mine', 4, { author: { me: true } }),
+  ] })]
+  let fields
+  const client = { ...config, get: async (_, q) => { fields = q.fields; return { comments } } }
+  const checked = [], routed = [], dropped = []
+  const intake = {
+    messageCategory: text => ({ thanks: '致謝', hello: '閒聊' })[text] ?? null,
+    ignored: input => { checked.push(input); return input.category === '致謝' },
+    route: event => { routed.push(event); return { action: 'created' } },
+    invalidate: event => dropped.push(event),
+  }
+  const run = () => round({ client, config: { ...config, fileId: 'deck' }, intake, store })
+  assert.deepEqual(await run(), { delivered: 2, failures: 0, scanned: 1 })
+  assert.equal(fields.match(/\bcontent\b/g).length, 2)
+  assert.deepEqual(checked, ['致謝', '閒聊', null].map(category => ({ projectId: 'sample', url: thread, category })))
+  assert.equal(routed[0].messageCategory, '閒聊')
+  assert.ok(!('messageCategory' in routed[1]))
+  assert.equal(dropped.length, 1)
+  assert.doesNotMatch(JSON.stringify([routed, dropped]), /private words|hello|content":"thanks"/)
+  assert.ok(store.cursor('deck'))
+  store.restart()
+  delete intake.ignored
+  assert.equal((await run()).delivered, 0)
+})

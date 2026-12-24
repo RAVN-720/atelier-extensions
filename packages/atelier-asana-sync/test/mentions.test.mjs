@@ -205,3 +205,44 @@ test('a tag joins the open task that already wrote on the Asana task', async t =
   assert.equal(e.atelier.submits[0].taskId, 'answering')
   assert.equal(e.atelier.tasks.size, 1)
 })
+
+test('ignored mentions settle individually, including on linked tasks and during overlap', async t => {
+  const e = await env(t)
+  e.add('20')
+  e.add('21')
+  e.atelier.intake.ignored = ({ projectId, url, text }) =>
+    projectId === 'atelier-a' && (url.endsWith('/21') || text === '@Alex routine')
+  e.asana.comment('20', USERS.other, `${alex} review`, at(-4))
+  e.asana.comment('20', USERS.mina, `${alex} <strong>routine</strong>`, at(-3))
+  e.asana.comment('21', USERS.other, `${alex} review`, at(-2))
+  const first = await e.run()
+  assert.equal(first.rule.mentioned, 1)
+  assert.equal(e.atelier.routes.length, 1)
+  assert.match(e.atelier.routes[0].notes, /review/)
+  assert.doesNotMatch(e.atelier.routes[0].notes, /routine|Mina/)
+  e.asana.comment('20', USERS.mina, `${alex} routine`, at(6))
+  e.asana.comment('20', USERS.other, `${alex} confirm`, at(7))
+  await e.run()
+  assert.equal(e.atelier.submits.length, 1)
+  assert.match(e.atelier.submits[0].notes, /confirm/)
+  assert.doesNotMatch(e.atelier.submits[0].notes, /routine|Mina/)
+  delete e.atelier.intake.ignored
+  await e.run()
+  assert.equal(e.atelier.routes.length, 1)
+  assert.equal(e.atelier.submits.length, 1)
+})
+
+test('an ignored task cannot be imported by assignment or promoted to writeback ownership', async t => {
+  const e = await env(t)
+  e.add('20')
+  e.asana.comment('20', USERS.mina, `${alex} review`, at(-2))
+  await e.run()
+  e.atelier.taskFor('20').status = 'done'
+  for (const gid of ['20', '21', '22']) e.asana.add(asanaTask(gid, USERS.alex, SECTIONS.doing))
+  e.atelier.intake.ignored = ({ projectId, url, text }) =>
+    projectId === 'atelier-a' && text === '' && /\/(20|21)$/.test(url)
+  const next = await e.run()
+  assert.equal(next.rule.imported, 1)
+  assert.deepEqual(e.atelier.routes.map(route => route.externalSource.externalId), ['20', '22'])
+  assert.deepEqual(e.asana.puts, [])
+})

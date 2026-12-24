@@ -194,7 +194,7 @@ export function createEngine({ dir, secrets, credentials = null, legacyToken, ca
         const counts = result.rules[rule.id]
         try {
           state = await store.read()
-          const imported = await importRule({ rule, rules: enabled, fetched, asana: clientOf(state, rule.accountId), call, store, links, counts })
+          const imported = await importRule({ rule, rules: enabled, intake, fetched, asana: clientOf(state, rule.accountId), call, store, links, counts })
           parents.push(...imported.map(parent => ({ projectId: rule.atelierProjectId, parent })))
         } catch (error) {
           Object.assign(counts, failureOf(error))

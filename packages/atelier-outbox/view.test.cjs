@@ -897,3 +897,54 @@ test('synced conversations use their source, leave skip to Slack and open comple
   assert.equal($('.msg.mine'),null)
   assert.deepEqual(calls,[])
 })
+
+test('ignore confirms the chosen scope for the active message, keeps tasks and drafts, and can be removed from an empty list',async t=>{
+  let ignored=false,active
+  const writes=[]
+  const sample={projectId:'p',project:'Shop',author:'Casey',workspace:'Review',text:'Please check',postedAt:1766200300000,
+    service:'Asana',url:'https://app.asana.com/1/4/project/1/task/7',tasks:[{id:'a',title:'Checklist',state:'queued'}]}
+  const messages=[{...sample,id:'m1'},{...sample,id:'m2',postedAt:sample.postedAt+1}]
+  const options=[{kind:'thread',label:'這個任務 · Checklist',subject:sample.url},
+    {kind:'category',label:'這類訊息 · 閒聊',subject:'閒聊'},{kind:'category',label:'這類訊息 · 提醒',subject:'提醒'}]
+  const draft={projectId:'p',project:'Shop',id:'r1',task:'Request',taskId:'other',revision:1,service:'Asana',recipient:'Casey',
+    target:'https://app.asana.com/0/1/9',title:'Reply',body:'Done',attachments:[],mode:'agent',state:'pending',createdAt:1000}
+  const {$,all,button}=mount(t,{
+    onState(cb){active=cb;cb({active:true,params:{mode:'mobile'}});return ()=>{}},
+    async call(path,args){
+      if(path==='atelier-outbox.list')return {items:[draft],core:[],timeZone:'UTC',canSkip:true,canIgnore:true,names:{},messages:ignored?[]:messages}
+      if(path==='atelier-outbox.ignoreOptions'){assert.equal(args.messageId,'m2');return options}
+      if(path==='atelier-outbox.ignored')return ignored?[{...options[1],project:'Shop',service:'Asana',id:'i'}]:[]
+      writes.push([path,JSON.parse(JSON.stringify(args))])
+      if(path==='atelier-outbox.ignore'){ignored=true;return}
+      if(path==='atelier-outbox.unignore'){ignored=false;return}
+      assert.fail(path)
+    }
+  })
+  await waitFor(()=>$('.inbox-tabs'))
+  assert.equal($('.row-ignore'),null)
+  const tab=name=>all('[role=tab]').find(b=>b.textContent.startsWith(name))
+  tab('正在處理中').click()
+  ;(await waitFor(()=>$('.row-ignore'))).click()
+  await waitFor(()=>all('dialog input[type=radio]').length===3)
+  assert.match($('dialog').textContent,/Shop.*Asana.*Casey.*Checklist.*既有任務會繼續執行.*草稿會保留/)
+  assert.equal(button('確認忽略').disabled,true)
+  all('dialog input[type=radio]')[2].click()
+  button('取消').click()
+  await waitFor(()=>!$('dialog'))
+  assert.deepEqual(writes,[])
+  $('.thread-row button').click()
+  ;(await waitFor(()=>$('.thread-ignore'))).click()
+  await waitFor(()=>all('dialog input[type=radio]').length===3)
+  all('dialog input[type=radio]')[1].click()
+  active({active:true,revision:2,params:{mode:'mobile'}})
+  ;(await waitFor(()=>!button('確認忽略').disabled&&button('確認忽略'))).click()
+  await waitFor(()=>!$('dialog')&&!$('.thread-row'))
+  assert.deepEqual(writes,[['atelier-outbox.ignore',{messageId:'m2',kind:'category',subject:'閒聊'}]])
+  assert.equal(tab('需要我處理').querySelector('small').textContent,'1')
+  button('忽略規則').click()
+  await waitFor(()=>button('取消忽略'))
+  assert.match($('dialog').textContent,/恢復同步新訊息.*Shop.*Asana.*閒聊/)
+  button('取消忽略').click()
+  await waitFor(()=>$('dialog')?.textContent.includes('目前沒有忽略規則。'))
+  assert.deepEqual(writes[1],['atelier-outbox.unignore',{id:'i'}])
+})

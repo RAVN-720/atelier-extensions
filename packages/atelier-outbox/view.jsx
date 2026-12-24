@@ -2,9 +2,9 @@ import { getLocale, t as uiText, useLocale as useUiLocale } from './messages'
 // 訊息匣: every outgoing message by conversation thread, this package's proposals and core task-outbox drafts alike.
 import { Fragment, useState, useEffect, useLayoutEffect, useRef } from 'react'
 import { createRoot } from 'react-dom/client'
-import { ArrowDownUp, ArrowLeft, ArrowRight, Bot, CalendarClock, Check, PenLine, ChevronDown, CircleAlert, CircleHelp, CirclePause, Clock, ExternalLink, FileText, Github, Hourglass, ListTodo, MessageSquare, MessageSquareReply,
+import { ArrowDownUp, ArrowLeft, ArrowRight, Bot, CalendarClock, Check, EyeOff, PenLine, ChevronDown, CircleAlert, CircleHelp, CirclePause, Clock, ExternalLink, FileText, Github, Hourglass, ListTodo, MessageSquare, MessageSquareReply,
   Paperclip, Presentation, Rows3, Search, Send, Settings2, SkipForward, Slack, SlidersHorizontal, Undo2, X } from 'lucide-react'
-import { Button, Checkbox, Input, MultilineInput, Pressable } from '../../view-ui/Controls'
+import { Button, Checkbox, Input, MultilineInput, Pressable, Radio } from '../../view-ui/Controls'
 import { CredentialButton, credentialLabel } from '../../view-ui/CredentialButton'
 import { LoadingSkeleton } from '../../view-ui/LoadingSkeleton'
 import { Popover } from '../../view-ui/Overlay'
@@ -225,7 +225,7 @@ function Working({ tasks, openTask }) {
 
 const canSkip = t => t.source === 'slack' && t.state === 'working'
 
-function ThreadRow({ t, zone, current, onSelect, picked, toggle, selectable, leaving, skip, busy }) {
+function ThreadRow({ ignore, t, zone, current, onSelect, picked, toggle, selectable, leaving, skip, busy }) {
   useUiLocale()
   const scheduled = t.drafts.find(d => d.state === 'scheduled' && d.sendAt)
   const context = [...t.drafts].reverse().find(d => d.context)
@@ -252,7 +252,11 @@ function ThreadRow({ t, zone, current, onSelect, picked, toggle, selectable, lea
         {t.pending > 0 && <em className="count" aria-label={t.pending + uiText(' 則草稿')}>{t.pending}</em>}
       </span>
     </Pressable>
-    {skip && canSkip(t) && <Button variant="icon" className="row-skip" title={uiText("略過")} aria-label={uiText('略過 ') + t.title} disabled={busy} onClick={() => skip([t])}><SkipForward/></Button>}
+    {t.state === 'working' && (ignore || (skip && canSkip(t))) && <div className="thread-tools">
+      {ignore && <Button variant="icon" className="row-ignore" title={uiText('忽略訊息')} aria-haspopup="dialog"
+        aria-label={uiText('忽略訊息') + ' ' + t.title} disabled={busy} onClick={() => ignore(t)}><EyeOff/></Button>}
+      {skip && canSkip(t) && <Button variant="icon" className="row-skip" title={uiText("略過")} aria-label={uiText('略過 ') + t.title} disabled={busy} onClick={() => skip([t])}><SkipForward/></Button>}
+    </div>}
   </div></div>
 }
 
@@ -581,7 +585,7 @@ function Conversation({ talk: ref, zone, known, connections }) {
   </section>
 }
 
-function Thread({ t, tab, zone, learning, skip, back, known, connections, ...rest }) {
+function Thread({ t, tab, zone, learning, skip, ignore, back, known, connections, ...rest }) {
   useUiLocale()
   const shownTalk = useTalks().get(t.talk ? talkKey(t.talk) : '')?.data
   const inTalk = new Set(shownTalk?.messages.map(m => m.ts.replace('.', '')) || [])
@@ -598,6 +602,7 @@ function Thread({ t, tab, zone, learning, skip, back, known, connections, ...res
       <SourceMark source={t.source} name={sourceName(t.source, t.service)} size="lg"/>
       <div><small>{t.project}</small><h2>{t.title}</h2><small>{sourceName(t.source, t.service)}{t.place ? ' · ' + t.place : ''}</small></div>
       {/^https:\/\//.test(t.target) && <a className="btn end open-thread" href={t.target} title={t.target}><ExternalLink/>{uiText("開啟原串")}</a>}
+      {ignore && t.state === 'working' && <Button aria-haspopup="dialog" className="thread-ignore" disabled={rest.busy} onClick={() => ignore(t)}><EyeOff/>{uiText('忽略')}</Button>}
       {skip && canSkip(t) && <Button className={/^https:\/\//.test(t.target) ? 'thread-skip' : 'end thread-skip'} disabled={rest.busy} onClick={() => skip([t])}><SkipForward/>{uiText("略過")}</Button>}
     </header>
     {(t.talk || working.length > 0 || contexts.length > 0 || sent.length > 0) && <div className="timeline">
@@ -631,7 +636,7 @@ function useQueue() {
       if (seq !== version.current) return
       next.core = next.core || []
       next.messages = next.messages || []
-      setData(old => old && JSON.stringify(old.messages) === JSON.stringify(next.messages) && JSON.stringify(old.names) === JSON.stringify(next.names) && JSON.stringify(old.learning) === JSON.stringify(next.learning) && old.items.length === next.items.length &&
+      setData(old => old && old.canIgnore === next.canIgnore && JSON.stringify(old.messages) === JSON.stringify(next.messages) && JSON.stringify(old.names) === JSON.stringify(next.names) && JSON.stringify(old.learning) === JSON.stringify(next.learning) && old.items.length === next.items.length &&
         old.items.every((r, i) => matches(r, next.items[i]) && r.state === next.items[i].state && r.eligible === next.items[i].eligible && r.automatic === next.items[i].automatic) &&
         old.core.length === next.core.length && old.core.every((r, i) => matches(r, next.core[i])) ? old : next)
       errors.current = 0; setError('')
@@ -769,6 +774,71 @@ function Connections({ close }) {
   </Modal>
 }
 
+/** Keep the source pinned to the selected message even if a newer reply arrives during confirmation. */
+function IgnoreRules({ target, close, changed }) {
+  useUiLocale()
+  const [rows, setRows] = useState(null), [problem, warn] = useState(''), [attempt, retry] = useState(0)
+  const [choice, select] = useState(null), [busy, lock] = useState(false)
+  const pending = useRef(false)
+  const messageId = target?.messageId
+  useEffect(() => {
+    let disposed = false
+    const result = messageId ? call('ignoreOptions', { messageId }) : call('ignored')
+    result.then(value => {
+      if (disposed) return
+      setRows(value)
+      warn('')
+    }, e => { if (!disposed) warn(failure(e)) })
+    return () => { disposed = true }
+  }, [messageId, attempt])
+  async function apply(rule) {
+    if (!rule || pending.current) return
+    pending.current = true
+    const timer = setTimeout(() => lock(true), 1000)
+    try {
+      if (messageId) {
+        await call('ignore', { messageId, kind: rule.kind, subject: rule.subject })
+        close()
+      } else {
+        await call('unignore', { id: rule.id })
+        setRows(old => old.filter(item => item.id !== rule.id))
+      }
+      warn('')
+      changed()
+    } catch (e) { warn(failure(e)) }
+    finally { pending.current = false; clearTimeout(timer); lock(false) }
+  }
+  const dismiss = () => { if (!pending.current) close() }
+  return <Modal label={messageId ? uiText('忽略訊息') : uiText('忽略規則')} close={dismiss}>
+    <div data-part="ignore-rules" className="ignore-rules">
+      {messageId && <strong>{target.project} · {target.service} · {target.title}</strong>}
+      {!rows && !problem && <LoadingSkeleton label={uiText('忽略規則')}/>}
+      {problem && <div className="line"><p role="alert">{problem}</p>
+        {!rows && <Button className="end" onClick={() => retry(n => n + 1)}>{uiText('重試')}</Button>}</div>}
+      {rows && !rows.length && <p>{messageId ? uiText('這則訊息目前沒有可用的忽略選項。') : uiText('目前沒有忽略規則。')}</p>}
+      {rows?.length > 0 && (messageId ? <>
+        <div role="radiogroup" aria-label={uiText('忽略範圍')}>
+          {rows.map(rule => <label key={rule.kind + ':' + rule.subject} className="line">
+            <Radio name="scope" checked={choice === rule} disabled={busy} onChange={() => { if (!pending.current) select(rule) }}/>
+            <span>{rule.label}</span>
+          </label>)}
+        </div>
+        <p>{uiText('符合的訊息會從「正在處理中」隱藏，之後也不再同步。既有任務會繼續執行，草稿會保留。這項操作不會送出訊息。')}</p>
+        <footer className="line">
+          <Button className="end" disabled={busy} onClick={dismiss}>{uiText('取消')}</Button>
+          <Button variant="primary" disabled={!choice || busy} onClick={() => apply(choice)}>{uiText('確認忽略')}</Button>
+        </footer>
+      </> : <>
+        <p>{uiText('取消忽略後會恢復同步新訊息。既有任務不受影響。')}</p>
+        {rows.map(rule => <section className="line" key={rule.id}>
+          <div><small>{rule.project} · {rule.service}</small><p>{rule.label}</p></div>
+          <Button className="end" disabled={busy} aria-label={uiText('取消忽略') + ' ' + rule.label} onClick={() => apply(rule)}>{uiText('取消忽略')}</Button>
+        </section>)}
+      </>)}
+    </div>
+  </Modal>
+}
+
 function Learning({ data, read, close }) {
   useUiLocale()
   const [problem, warn] = useState(''), [busy, lock] = useState(false)
@@ -871,6 +941,10 @@ function Inbox() {
   const selected = (mobile ? threads : rows).find(t => t.id === current && (t.state === tab || leaving.has(t.id)))
   const item = selected || rows[0]
   // 略過 needs host API 1.31; an older host lists 正在處理中 without it.
+  const ignore = tab === 'working' && data?.canIgnore ? thread => {
+    const message = [...thread.messages].reverse().find(m => !m.completed)
+    if (message) configure({ messageId: message.id, project: thread.project, service: thread.service, title: thread.title })
+  } : null
   const skippable = tab === 'working' && !!data?.canSkip
   const selectable = tab === 'pending' || tab === 'scheduled' || skippable
   const eligible = skippable ? rows.filter(canSkip) : rows
@@ -1047,6 +1121,8 @@ function Inbox() {
       <Button className="display-trigger voice-trigger" onClick={() => configure('voice')}><PenLine/>{uiText("代寫語氣")}</Button>
       <Button variant="icon" aria-label={uiText("直接送出設定")} title={uiText("直接送出設定")} onClick={() => configure(true)}><Settings2/></Button>
     </header>
+    {(settings === 'ignored' || settings?.messageId) && <IgnoreRules target={settings === 'ignored' ? null : settings}
+      close={() => configure(false)} changed={() => { pick(new Set()); read(); if (settings?.messageId) flash(uiText('已忽略，可到「忽略規則」恢復同步。')) }}/>}
     {settings === 'learning' && <Learning data={data} read={read} close={() => configure(false)}/>}
     {settings === true && <Connections close={() => configure(false)}/>}
     {error && <div role="alert">{error} <Button onClick={read}>{uiText("重試")}</Button></div>}
@@ -1064,11 +1140,12 @@ function Inbox() {
           {[...threadsModule.sources, 'other'].filter(s => present.includes(s) || source === s).map(s =>
             <Pressable key={s} aria-pressed={source === s} onClick={() => { setSource(source === s ? '' : s); pick(new Set()) }} title={sourceName(s)}>
               <SourceMark source={s} name={sourceName(s)} size="sm"/>{sourceName(s)}</Pressable>)}
+          {ignore && <Pressable className="end" aria-haspopup="dialog" onClick={() => configure('ignored')}><EyeOff/>{uiText('忽略規則')}</Pressable>}
         </div>
-        <Queue rows={rows} zone={zone} current={item?.id} onSelect={choose} grouping={grouping} picked={picked} toggle={toggle} selectable={selectable} leaving={leaving}
+        <Queue ignore={ignore} rows={rows} zone={zone} current={item?.id} onSelect={choose} grouping={grouping} picked={picked} toggle={toggle} selectable={selectable} leaving={leaving}
           skip={skippable ? skip : null} busy={busy}/>
       </aside>
-      {item ? <Thread mobile={mobile} key={item.id} t={item} tab={tab} zone={zone} learning={data.learning} settings={() => configure('learning')} act={act} busy={busy} skip={skippable ? skip : null}
+      {item ? <Thread ignore={ignore} mobile={mobile} key={item.id} t={item} tab={tab} zone={zone} learning={data.learning} settings={() => configure('learning')} act={act} busy={busy} skip={skippable ? skip : null}
         back={() => choose('')} known={data.names} connections={() => configure(true)}
         update={update} save={save} revert={revert} uploading={setUploads} setBody={setBody} openTask={openTask}/>
         : <div className="panel empty">{query || source ? uiText('沒有符合的訊息串') : uiText('目前沒有') + tabs[tab] + uiText('的訊息')}</div>}

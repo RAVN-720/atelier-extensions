@@ -443,3 +443,19 @@ test('only the latest still-pending invitation survives a failed handoff', async
   await h.read()
   assert.deepEqual(h.keys(), ['github:1001:review_request:' + repo.pulls.get(6).events[1].id])
 })
+
+test('ignored discussions and short comments are consumed once, keeping actionable reviews', async t => {
+  const { g, repo, h } = world(t)
+  await h.enabled()
+  h.messageCategory = text => text === 'thanks' ? '致謝' : null
+  h.ignored = input => input.category === '致謝' || input.url.includes('#discussion_r')
+  g.comment(repo, 5, kai, 'thanks')
+  g.inline(repo, 5, kai, 'muted')
+  g.review(repo, 5, kai, 'CHANGES_REQUESTED', 'thanks')
+  await h.read()
+  assert.equal(h.routed.length, 1)
+  assert.match(h.routed[0].key, /:review:/)
+  h.ignored = () => false
+  await h.read()
+  assert.equal(h.routed.length, 1)
+})
