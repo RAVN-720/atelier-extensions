@@ -9,6 +9,10 @@ import type { ViewBridge, ViewState } from '../bridge'
 import type { ProviderAccountList } from '../contracts'
 import { useSustainedText, useViewResource } from '../useViewResource'
 import type { EfficiencyDays, EfficiencyDimension, EfficiencyReport as Report } from './contracts'
+import { DeliveryTrend } from './DeliveryTrend'
+import { CalibrationReport } from './CalibrationReport'
+import { share, tokens, trim } from './format'
+export { share, tokens } from './format'
 import '../dashboard.css'
 import './efficiency-report.css'
 
@@ -18,11 +22,7 @@ const REASON_LABEL: Record<string, string> = { get ledger_pending() { return uiT
 const ACCOUNT_ID = /^(?:codex1|codex2|claude|(?:codex|claude)-[0-9a-f]{8})$/
 const isAccountId = (id: string) => ACCOUNT_ID.test(id)
 const DASH = '—'
-const trim = (value: number, digits: number) => String(Number(value.toFixed(digits)))
-export const tokens = (value: number | null): string => value === null ? DASH : value < 10_000 ? Math.round(value).toLocaleString('en-US') : value < 100_000_000 ? msg`${trim(value / 10_000, 1)} 萬` : msg`${trim(value / 100_000_000, 2)} 億`
 const ratio = (value: number | null) => value === null ? DASH : trim(value, 2)
-/** Fraction 0–1 as a whole percent; a non-zero value below 1% stays visible. */
-export const share = (value: number | null) => value === null ? DASH : value > 0 && value < 0.01 ? '<1%' : `${Math.round(value * 100)}%`
 const coveragePercent = (value: number | null) => value === null ? uiText('未掃描') : `${trim(value * 100, 1)}%`
 const thinLast = <T extends { thin: boolean }>(rows: T[]) => [...rows.filter(row => !row.thin), ...rows.filter(row => row.thin)]
 
@@ -58,11 +58,15 @@ export function EfficiencyReport({ view }: { view: ViewBridge }) {
         : <>
           <dl className="efficiency-totals" aria-label={uiText("交付摘要")}>
             <div><dt>{uiText("已交付")}</dt><dd>{report.totals.tasksDelivered} {uiText("件")}</dd></div>
-            <div><dt>{uiText("完成點數")}</dt><dd>{trim(report.totals.creditedPoints, 1)} {uiText("點")}</dd></div>
+            <div><dt>{uiText("折算估點")}</dt><dd>{trim(report.totals.creditedPoints, 1)} {uiText("點")}</dd></div>
             <div><dt>{uiText("每件 token")}</dt><dd>{tokens(report.totals.headlinePerTask)}</dd></div>
             <div><dt>{uiText("每百萬 token")}</dt><dd>{ratio(report.totals.pointsPerMTok)} {uiText("點")}</dd></div>
           </dl>
           <p className="page-subtitle">{uiText("用量採未快取輸入＋輸出，快取輸入")} {tokens(report.totals.tokens.cachedInput)}{uiText("（另計）· 重做")} {share(report.totals.reworkTokenShare)} {uiText("· 重試")} {share(report.totals.retryTokenShare)} {uiText("· 固定開銷")} {share(report.totals.overheadTokenShare)}{report.totals.unclassifiedTokenShare > 0 && <> {uiText("· 未分類")} {share(report.totals.unclassifiedTokenShare)}{uiText("（缺少歷史重做紀錄）")}</>}</p>
+        </>}
+      <DeliveryTrend trend={report.calibration?.trend}/>
+      {report.calibration && <CalibrationReport data={report.calibration} coverage={report.coverage}/>}
+      {report.totals.tasksDelivered > 0 && <>
           <div className="usage-ranking-controls">
             <h3 className="section-label">{uiText("分組效率")}</h3>
             <div className="usage-ranking-segment" role="group" aria-label={uiText("分組方式")}>{DIMENSIONS.map(option => <Button key={option.id} type="button" aria-pressed={dimension === option.id} onClick={() => setDimension(option.id)}>{option.label}</Button>)}</div>

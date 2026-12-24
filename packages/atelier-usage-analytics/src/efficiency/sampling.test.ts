@@ -153,6 +153,8 @@ it('samples points per MTok only once the window\'s deliveries are judged, from 
   expect(samples()).toHaveLength(3)
   expect(db.prepare("SELECT state FROM work_points_v2 WHERE task_id='delivered'").get()).toEqual({ state: 'pending' })
   db.prepare("UPDATE work_points_v2 SET state='credited', points=6, credited_points=6, judged_key=evidence_key").run()
+  // Simulate the next report refresh after changing the ledger directly.
+  ;(await import('@atelier-main/efficiency-report')).clearEfficiencyReportCache()
   await sample()
   expect(samples()).toContainEqual({ key: 'eff_points_v2_per_mtok', value: 20_000 })
 })
@@ -172,6 +174,7 @@ it('stores a provisional points sample while a judgment failed and measures it a
   // The daily retry succeeds: the credit lands and the next sweep measures the date again.
   db.prepare("UPDATE work_points_v2 SET state='credited', points=6, judged_key=evidence_key").run()
   points.attributeWorkPoints(db, NOW + 2)
+  ;(await import('@atelier-main/efficiency-report')).clearEfficiencyReportCache()
   await metrics.sampleOwnerMetrics(db, DATE, NOW + 3)
   expect(v2()).toEqual({ value: 20_000, error: null })
 })

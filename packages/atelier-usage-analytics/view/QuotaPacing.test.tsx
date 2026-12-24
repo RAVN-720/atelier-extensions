@@ -21,7 +21,7 @@ function pacing(input: QuotaPacingInput = {}, empty = false): Pacing {
     const fromEnd = count - index, burn = fromEnd <= 4 ? 10 : 2
     return empty
       ? { at: END - fromEnd * HOUR, usedPercent: null, burnPercent: null, sustainablePercent: null, tasks: 0, points: 0, tokens: 0, tokensPerPoint: null }
-      : { at: END - fromEnd * HOUR, usedPercent: 50, burnPercent: index === 0 ? 0.5 : burn, sustainablePercent: 0.4, tasks: fromEnd <= 4 ? 12 : 5, points: fromEnd <= 4 ? 36 : 15, tokens: 0, tokensPerPoint: fromEnd <= 4 ? 800_000 : 300_000 }
+      : { at: END - fromEnd * HOUR, usedPercent: 50, burnPercent: index === 0 ? 0.5 : burn, sustainablePercent: 0.4, tasks: fromEnd <= 4 ? 12 : 5, points: fromEnd <= 4 ? 36 : 15, tokens: fromEnd <= 4 ? 540_000 : 120_000, tokensPerPoint: fromEnd <= 4 ? 800_000 : 300_000 }
   })
   return { rangeStart: END - count * HOUR, rangeEnd: END, account: input.account ?? 'codex2', cap: 95, hours, alarmSince: empty ? null : END - 5 * HOUR }
 }
@@ -39,7 +39,7 @@ it('shows the latest hour against the sustainable rate, the brake, and the hour 
   expect(panelValue('每小時用掉額度')).toBe('10%／時')
   expect(panelValue('進行中任務')).toBe('12')
   expect(panelValue('進行中點數')).toBe('36')
-  expect(panelValue('每點 token')).toBe('800K')
+  expect(panelValue('每小時任務 token')).toBe('540K')
   expect(screen.getByText(/虛線：可持續速度 0\.40%／時/)).toBeInTheDocument()
   expect(within(screen.getByRole('table', { name: '每小時額度節奏' })).getAllByRole('row')).toHaveLength(25)
 
@@ -48,7 +48,7 @@ it('shows the latest hour against the sustainable rate, the brake, and the hour 
   fireEvent.click(screen.getByRole('button', { name: /進行中任務/ }))
   expect(graph()).toEqual(['tasks'])
   fireEvent.click(screen.getByRole('button', { name: '比較全部' }))
-  expect(graph()).toEqual(['burn', 'tasks', 'points', 'tokensPerPoint'])
+  expect(graph()).toEqual(['burn', 'tasks', 'points', 'tokens'])
   // The first hour, read from any of the four charts.
   const charts = document.querySelectorAll('.quota-pacing-svg')
   // jsdom has no PointerEvent; a MouseEvent carries clientX under the same event name.

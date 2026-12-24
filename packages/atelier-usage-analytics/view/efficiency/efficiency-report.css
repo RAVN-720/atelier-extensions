@@ -28,3 +28,38 @@
   .efficiency-totals { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
   .efficiency-table :is(td,th):first-child { max-width: 8em; }
 }
+
+.calibration {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; padding-block: 14px;
+  border-block: 1px solid var(--hairline); font-size: var(--text-sm); font-variant-numeric: tabular-nums;
+}
+.calibration .page-subtitle { color: var(--ink-2); }
+.calibration-warning { margin: 0; color: var(--clay-butter-text); background: var(--clay-butter-tint); padding: 6px 8px; border-radius: var(--r-control); }
+.calibration-tasks { margin-top: 6px; }
+.calibration ol { margin: 0; padding: 0; list-style: none; }
+.calibration-row {
+  display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 3fr) minmax(0, 2fr);
+  gap: 8px 18px; align-items: start; padding-block: 10px; overflow-wrap: anywhere;
+}
+.calibration-row + .calibration-row { border-top: 1px solid var(--hairline); }
+.calibration-row > div { display: grid; gap: 3px; }
+.calibration-row .page-subtitle { font-size: var(--text-xs); }
+.calibration-task button {
+  width: fit-content; border: 0; padding: 0; background: none; color: var(--ink); font-size: var(--text-md);
+  text-align: start; cursor: text; -webkit-user-select: text; user-select: text; font-weight: 550; overflow-wrap: anywhere;
+}
+.calibration-task button:hover { text-decoration: underline; text-decoration-color: var(--accent); }
+.calibration-cost { text-align: end; }
+.calibration-cost strong { color: var(--accent-text); font-weight: 600; font-size: var(--text-md); }
+.calibration-more { justify-self: center; color: var(--accent-text); }
+.calibration-more:hover { background: var(--surface-hover); }
+.efficiency-report[data-mode='mobile'] .calibration-task button { min-height: var(--touch-target); }
+@container (max-width: 760px) {
+  .calibration-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .calibration-task { grid-column: 1 / -1; }
+}
+@container (max-width: 440px) {
+  .calibration-row { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  .calibration-row > div { gap: 0; }
+  .calibration-cost { grid-row: 2; text-align: start; }
+}

@@ -4,7 +4,7 @@ import type { QuotaPacingHour } from './contracts'
 
 /** One hourly series of the pacing view; every chart in the view shares the same hours. */
 export interface PacingSeries {
-  id: 'burn' | 'tasks' | 'points' | 'tokensPerPoint'
+  id: 'burn' | 'tasks' | 'points' | 'tokens'
   label: string
   value: (hour: QuotaPacingHour) => number | null
   format: (value: number) => string

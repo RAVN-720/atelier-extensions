@@ -4,7 +4,7 @@
   --pacing-burn: #c26a26;
   --pacing-tasks: #2f6fb5;
   --pacing-points: #4f8a3a;
-  --pacing-per-point: #7b55a8;
+  --pacing-tokens: #7b55a8;
   color: var(--ink);
   container-type: inline-size;
 }
@@ -12,12 +12,12 @@
   --pacing-burn: #cf7a32;
   --pacing-tasks: #4b93dc;
   --pacing-points: #5f9e3f;
-  --pacing-per-point: #9a6fcf;
+  --pacing-tokens: #9a6fcf;
 }
 .quota-pacing [data-series='burn'] { --series-color: var(--pacing-burn); }
 .quota-pacing [data-series='tasks'] { --series-color: var(--pacing-tasks); }
 .quota-pacing [data-series='points'] { --series-color: var(--pacing-points); }
-.quota-pacing [data-series='tokensPerPoint'] { --series-color: var(--pacing-per-point); }
+.quota-pacing [data-series='tokens'] { --series-color: var(--pacing-tokens); }
 
 .quota-pacing-alarm { display: flex; align-items: center; gap: 6px; margin: 0; font-size: var(--text-sm); color: var(--ink); }
 .quota-pacing-alarm svg { flex: none; color: var(--danger); }
