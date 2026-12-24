@@ -1,0 +1,10 @@
+.delivery-trend { display:grid; gap:4px; font-size:var(--text-sm); font-variant-numeric:tabular-nums; }
+.delivery-readout, .delivery-dates { display:flex; align-items:baseline; flex-wrap:wrap; gap:4px 12px; }
+.delivery-readout span, .delivery-dates { color:var(--ink-3); font-size:var(--text-xs); }
+.delivery-readout strong:last-child { margin-left:auto; font-size:var(--text-lg); }
+.delivery-dates { justify-content:space-between; }
+.delivery-bars { display:flex; height:64px; border-bottom:1px solid var(--hairline); }
+.delivery-bars button { flex:1; display:flex; align-items:flex-end; padding:0 1px; min-width:0; cursor:pointer; background:transparent; border:0; }
+.delivery-bars button span { display:block; width:100%; background:var(--accent); opacity:.5; }
+.delivery-bars button[aria-pressed=true] span { opacity:1; }
+.delivery-bars button:is(:hover,:focus-visible) { background:var(--surface-hover); }

@@ -21,7 +21,9 @@ export function calculatePacing(window: PacingWindow, now: number, host: UsageAn
     const rows = work.filter(row => row.bucket === bucket)
     const tokens = rows.reduce((sum, row) => sum + row.tokens, 0)
     const hourPoints = rows.reduce((sum, row) => sum + (points.get(row.taskId) ?? 0), 0)
-    hours.push({ at, usedPercent: last?.used ?? null, burnPercent: burn, sustainablePercent: sustainable, tasks: rows.length, points: hourPoints, tokens, tokensPerPoint: hourPoints > 0 ? tokens / hourPoints : null })
+    // Retain the legacy field for older clients. Missing scores cannot contribute to either side.
+    const scoredTokens = rows.reduce((sum, row) => sum + ((points.get(row.taskId) ?? 0) > 0 ? row.tokens : 0), 0)
+    hours.push({ at, usedPercent: last?.used ?? null, burnPercent: burn, sustainablePercent: sustainable, tasks: rows.length, points: hourPoints, tokens, tokensPerPoint: hourPoints > 0 ? scoredTokens / hourPoints : null })
   }
   const accountKey = samples.at(-1)?.accountKey
   return { ...window, hours, alarmSince: accountKey ? host.paceAlarmSince(providerId, accountKey) : null }

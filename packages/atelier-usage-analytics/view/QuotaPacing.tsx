@@ -19,7 +19,7 @@ const SERIES: PacingSeries[] = [
   { id: 'burn', get label() { return uiText('每小時用掉額度') }, value: hour => hour.burnPercent, format: percentPerHour },
   { id: 'tasks', get label() { return uiText('進行中任務') }, value: hour => hour.usedPercent === null && !hour.tasks ? null : hour.tasks, format: count },
   { id: 'points', get label() { return uiText('進行中點數') }, value: hour => hour.usedPercent === null && !hour.tasks ? null : hour.points, format: count },
-  { id: 'tokensPerPoint', get label() { return uiText('每點 token') }, value: hour => hour.tokensPerPoint, format: formatTokens }
+  { id: 'tokens', get label() { return uiText('每小時任務 token') }, value: hour => !hour.tasks && hour.usedPercent === null ? null : hour.tokens, format: formatTokens }
 ]
 const clockOptions = { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' } as const
 const clock = new Intl.DateTimeFormat(getLocale(), clockOptions)
@@ -99,6 +99,7 @@ export function QuotaPacing({ view, active, revision, list, listError }: {
               {compare && <div className="quota-pacing-title"><span>{series.label}</span><strong>{shownValue(series, shownHour)}</strong></div>}
               <QuotaPacingChart series={series} hours={hours} hovered={hovered} onHover={setHovered} axis={!compare || series === SERIES.at(-1)} compact={compare}
                 {...series.id === 'burn' ? { reference: (hour: QuotaPacingHour) => hour.sustainablePercent, alarmSince: pacing.alarmSince } : {}}/>
+              {series.id === 'tokens' && <p className="page-subtitle">{uiText('未快取輸入＋輸出。每點用量請看「效率」的交付趨勢。')}</p>}
               {series.id === 'burn' && sustainable !== null && <p className="quota-pacing-legend"><span aria-hidden="true"/>{uiText("虛線：可持續速度")} {percentPerHour(sustainable)}{uiText("（上限")} {pacing.cap}{uiText("% 前用到重置）")}</p>}
             </div>)}
         </div>}

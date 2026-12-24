@@ -29,7 +29,7 @@ const rowLabels = (table: HTMLElement) => within(table).getAllByRole('row').slic
 it('shows exact-token headlines, separate cache reads, model columns and coverage', async () => {
   const { call, accountRead } = setup()
   const summary = await screen.findByLabelText('交付摘要')
-  expect(summary).toHaveTextContent('已交付27 件完成點數118.5 點每件 token50 萬每百萬 token8.78 點')
+  expect(summary).toHaveTextContent('已交付27 件折算估點118.5 點每件 token50 萬每百萬 token8.78 點')
   expect(call).toHaveBeenCalledWith('efficiency.tokens', { days: 14 })
   expect(screen.getByText('用量採未快取輸入＋輸出，快取輸入 6750 萬（另計）· 重做 24% · 重試 4% · 固定開銷 25%')).toBeInTheDocument()
   const models = screen.getByRole('table', { name: '模型用量' })

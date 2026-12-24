@@ -1,3 +1,5 @@
+import type { Calibration } from '../../src/efficiency/calibration'
+
 /** Exact-token efficiency. Cached input is reported separately from the headline. */
 export type EfficiencyDays = 7 | 14 | 30
 export type EfficiencyDimension = 'tier' | 'lane' | 'model' | 'project'
@@ -26,7 +28,7 @@ export interface EfficiencyCoverage { coverage: number | null; target: 0.98; met
   unattributed: Array<{ reason: 'ledger_pending' | 'temp_dir' | 'no_atelier_run' | 'before_first_run' | 'missing_attribution'; tokens: number }>
   byLane: Array<{ lane: string; coverage: number | null; sessionTokens: number }>; days: EfficiencyCoverageCell[]
   runTotalTokens: number; scanBacklogBytes: number; scanPending?: boolean; deliveredTasks: number; deliveredTasksScored: number }
-export interface EfficiencyReport { days: EfficiencyDays; from: number; to: number
+export interface EfficiencyReport { calibration?: Calibration; days: EfficiencyDays; from: number; to: number
   totals: { tasksDelivered: number; creditedPoints: number; tokens: TokenCounts; headlinePerTask: number | null; pointsPerMTok: number | null
     /** Work points v2 credited in the window (live work only) and per million headline tokens of the live tasks, covered parents included. */
     pointsV2: number; pointsV2PerMTok: number | null

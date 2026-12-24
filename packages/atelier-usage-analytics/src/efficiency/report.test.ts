@@ -4,13 +4,19 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { getDb, initDb } from '@atelier-main/db'
-import { buildTokenEfficiencyReport } from '@atelier-main/efficiency-report'
+import { buildTokenEfficiencyReport as cachedReport, clearEfficiencyReportCache } from '@atelier-main/efficiency-report'
 import { setModelTaskProfile } from '@atelier-main/model-routing'
 import { scanModelRequests } from '@atelier-main/model-request-ledger'
 import { ATELIER_TIER_WORKFLOWS } from '@atelier-shared/workflow-tiers'
 import { currentWorkPointsVersion } from '@atelier-main/work-points-v2'
 import { resetExtensionsForTest } from '@atelier-main/extensions/registry'
 import { registerAnalytics, registerReportDependencies } from '../../test/extension'
+
+// Fixture mutations simulate different ledger snapshots at the same wall time.
+function buildTokenEfficiencyReport(...args: Parameters<typeof cachedReport>) {
+  clearEfficiencyReportCache()
+  return cachedReport(...args)
+}
 
 const DAY = 86_400_000
 const NOW = Date.parse('2026-11-02T12:00:00+08:00')
@@ -86,6 +92,35 @@ describe('buildTokenEfficiencyReport', () => {
     db().prepare(`INSERT INTO model_requests (id,runtime,at,home,lane,root_session_id,thread_id,model,reasoning_effort,input_tokens,cached_input_tokens,cache_write_tokens,output_tokens,reasoning_tokens,kind,parent_kind,task_id,stage_record_id,visit_id,attempt,helper_purpose,created_at)
       VALUES (?,'codex',?,'/fixture',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0)`)
       .run(o.id,o.at??AT,o.lane??'codex2',o.session??o.id,o.id,o.model??'gpt-6.1-sol',o.effort??'high',o.input??1000,o.cached??0,o.write??0,o.output??100,o.reasoning??0,o.kind??'stage',o.parent??null,o.task??null,o.stage??null,o.visit??null,o.attempt??1,o.purpose??null)
+
+  it('replays independent intake estimates, ranks extra usage and separates ongoing work', () => {
+    workflow('build', 'Build')
+    node('verify', 'build', 'Verify')
+    for (let i=0;i<12;i++) {
+      const id='job-'+i
+      const prior = i<10
+      const created = NOW - (prior ? 15 : 2)*DAY
+      task(id,{workflowId:'build',creditedAt:created+DAY,credited:4})
+      db().prepare('UPDATE tasks SET created_at=? WHERE id=?').run(created,id)
+      db().prepare('UPDATE work_units SET assessed_at=?,assessment=? WHERE task_id=?')
+        .run(created+100,JSON.stringify({dimensions:{effort:2,uncertainty:1,scope:1,verification:1}}),id)
+      stage('stage-'+i,id,'verify','visit-'+i)
+      request({id:'first-'+i,task:id,stage:'stage-'+i,at:created+300,input:prior?1000:2000,cached:100})
+    }
+    db().exec(`UPDATE tasks SET status='in_progress',completed_at=NULL WHERE id='job-11';
+      UPDATE work_units SET status='open',credited_at=NULL WHERE task_id='job-11';
+      UPDATE model_requests SET is_rework=0;`)
+    request({id:'again',task:'job-10',stage:'stage-10',at:AT,attempt:2,input:300})
+    request({id:'redo',task:'job-10',stage:'stage-10',at:AT,attempt:2,input:500,kind:'subagent',parent:'stage'})
+    // Later conversations must not change peers, forecasts or measured delivery usage.
+    for (let i=0;i<=10;i++) request({id:'late-'+i,task:'job-'+i,at:NOW,kind:'task_chat',input:999999})
+    request({id:'extra',task:'job-10',at:AT,kind:'helper',input:999999})
+    db().exec("UPDATE model_requests SET is_rework=(id='redo') WHERE id IN ('again','redo')")
+    const report=buildTokenEfficiencyReport({days:7},NOW)
+    expect(report).toMatchObject({calibration:{eligible:1,evaluated:1,actual:3000,expected:1000,wape:null,
+      rows:[{title:'job-10',step:'Verify',stepTokens:3000,rework:600,retry:400,unclassified:0,excess:2000}],
+      active:[{taskId:'job-11',actual:2000,expected:1000,excess:1000}]}})
+  })
 
   const assess = (id: string, uncertainty: number, estimatedSteps: number) => db().prepare('UPDATE tasks SET complexity=? WHERE id=?')
     .run(JSON.stringify({reason:'Assessed fixture',dimensions:{uncertainty},estimatedSteps}),id)
