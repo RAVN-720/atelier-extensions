@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { MatterRow, StoreBinding } from './host'
-const { MATTER_CLOSE_KEY, ATTENTION_COLUMNS, appendMatterLog, createMatterStore, lastMatterLogLine, matterTimestamp } = require('../dist/matter-store.js') as StoreBinding
+const { MATTER_CLOSE_KEY, summarySql, matterSlug, appendMatterLog, createMatterStore, lastMatterLogLine, matterTimestamp } = require('../dist/matter-store.js') as StoreBinding
 const { buildMatterTimeline, matterLogMarker, parseMatterAgents, readMatterLog } = require('../dist/matter-log.js') as {
   matterLogMarker(kind: 'start'): string
   parseMatterAgents(text: string): Pick<MatterDetail, 'summary' | 'doneCondition' | 'identifiers'>
@@ -91,13 +91,9 @@ export function createMatterService({
   }
   type MatterDraft = ReturnType<typeof createProjection>
 
-  function slugOf(title: string): string {
-    return title.normalize('NFKD').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48).replace(/-+$/, '') || 'matter'
-  }
-
   /** `<dataDir>/matters/<yyyy-mm-dd>-<slug>`, suffixed when that name is taken. */
   function reserveDirectory(title: string, now: number): string {
-    const base = `${matterTimestamp(now).slice(0, 10)}-${slugOf(title)}`
+    const base = `${matterTimestamp(now).slice(0, 10)}-${matterSlug(title)}`
     mkdirSync(mattersDir(), { recursive: true })
     for (let index = 1; ; index++) {
       const directory = join(mattersDir(), index === 1 ? base : `${base}-${index}`)
@@ -163,15 +159,6 @@ export function createMatterService({
     return conversation
   }
 
-  // Resolve the same first non-workflow schedule as monitorSchedule. Complete
-  // the statement before reading any log, so slow storage holds no SQL cursor.
-  const summaryQuery = `SELECT p.id AS projectId, p.name AS title, p.directory, p.status,
-    p.closed_at AS closedAt, p.created_at AS createdAt, s.id AS scheduleId, s.enabled,
-    s.last_conversation_id AS conversationId, s.next_run_at AS nextCheckAt, s.next_reason AS nextReason,
-    ${ATTENTION_COLUMNS}
-    FROM projects p LEFT JOIN agent_schedules s ON s.id = (
-      SELECT id FROM agent_schedules WHERE project_id = p.id AND workflow_id IS NULL ORDER BY created_at LIMIT 1
-    ) WHERE p.kind = 'matter'`
   type Projection = Omit<MatterSummary, 'attention' | 'unread' | 'lastLogLine'> & {
     enabled: number | null; closeOpen: number; noticeUnread: number; questionUnread: number
   }
@@ -182,14 +169,16 @@ export function createMatterService({
       projectId: row.projectId, title: row.title, status: row.status, directory: row.directory,
       conversationId: row.conversationId, scheduleId: row.scheduleId,
       nextCheckAt: watching ? row.nextCheckAt : null, nextReason: watching ? row.nextReason : null,
-      lastLogLine: lastMatterLogLine(row.directory), closedAt: row.closedAt, createdAt: row.createdAt,
+      lastLogLine: null, closedAt: row.closedAt, createdAt: row.createdAt,
       attention, unread
     }
   }
   function summary(matter: MatterRow): MatterSummary {
-    const row = database().prepare(summaryQuery + ' AND p.id = ?').get(matter.id) as Projection | undefined
+    const row = database().prepare(summarySql(0)).get(matter.id) as Projection | undefined
     if (!row) throw new ValidationError('That matter does not exist')
-    return project(row)
+    const result = project(row)
+    result.lastLogLine = lastMatterLogLine(result.directory)
+    return result
   }
 
   const changed = (projectId: string) => broadcast('project:changed', { projectId })
@@ -337,9 +326,14 @@ export function createMatterService({
 
   function listMatters(input?: { status?: ProjectStatus }): MatterSummary[] {
     if (input?.status !== undefined && input.status !== 'active' && input.status !== 'closed') throw new ValidationError('status must be active or closed')
-    const rows = database().prepare(`${summaryQuery} ${input?.status ? 'AND p.status = ?' : ''} ORDER BY p.created_at DESC`)
-      .all(...(input?.status ? [input.status] : [])) as Projection[]
-    return rows.map(project)
+    const statement = database().prepare(summarySql(input?.status ? 2 : 1))
+    const values = input?.status ? [input.status] : []
+    const rows = statement.iterate ? statement.iterate(...values) : statement.all(...values)
+    const result: MatterSummary[] = []
+    for (const row of rows) result.push(project(row as Projection))
+    // Release the SQL cursor before any filesystem read, including slow volumes.
+    for (const item of result) item.lastLogLine = lastMatterLogLine(item.directory)
+    return result
   }
 
 

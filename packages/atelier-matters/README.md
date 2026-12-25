@@ -15,6 +15,8 @@ Service tests use in-memory Node SQLite and temporary synthetic matter folders.
 The browser view specs exercise the panel against a mock host bridge. Node.js
 22.13 or later provides the SQLite test adapter.
 
+The Rust module supplies the notice migration and summary queries, and derives the ASCII directory component after host Unicode normalization. List reads consume a synchronous iterator when available and close it before reading any log files. Earlier hosts use the existing array interface.
+
 ## Host contract
 
 The manifest declares the `matters` feature. On activation, the package

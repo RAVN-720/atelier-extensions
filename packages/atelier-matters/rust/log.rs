@@ -346,3 +346,47 @@ fn tail_edges() {
     assert!(recent_line(&[32, 13, 10]).is_empty());
     assert!(recent_line(&[]).is_empty());
 }
+
+// Host normalization uses the installed Unicode tables. Generate the ASCII
+// path component in-place, preserving the old 48-character cut and trim.
+fn slug(buf: &mut [u16]) -> usize {
+    let mut count = 0;
+    let mut separator = false;
+    for i in 0..buf.len() {
+        let unit = buf[i];
+        if !(48..=57).contains(&unit) && !(97..=122).contains(&unit) {
+            separator = count != 0;
+            continue;
+        }
+        if count + usize::from(separator) >= 48 {
+            break;
+        }
+        if separator {
+            buf[count] = 45;
+            count += 1;
+            separator = false;
+        }
+        buf[count] = unit;
+        count += 1;
+    }
+    count
+}
+
+#[no_mangle]
+pub extern "C" fn matter_slug() -> usize {
+    SOURCE.with_borrow_mut(|buf| slug(buf))
+}
+
+#[test]
+fn ascii_directory_components() {
+    for (text, expected) in [
+        (" --- a -- bc...4/5 ", "a-bc-4-5"),
+        ("😀試", ""),
+        ("12345678901234567890123456789012345678901234567 9", "12345678901234567890123456789012345678901234567"),
+        ("1234567890123456789012345678901234567890123456 89", "1234567890123456789012345678901234567890123456-8"),
+    ] {
+        let mut data: Vec<u16> = text.encode_utf16().collect();
+        let count = slug(&mut data);
+        assert_eq!(String::from_utf16(&data[..count]).unwrap(), expected);
+    }
+}
