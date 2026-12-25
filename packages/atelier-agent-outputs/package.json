@@ -1,6 +1,6 @@
 {
   "name": "atelier-agent-outputs",
-  "version": "1.3.1",
+  "version": "1.3.2",
   "displayName": "Agent Output Archive",
   "displayNames": {"zh-TW": "代理輸出封存", "en": "Agent Output Archive"},
   "tags": ["archive", "storage"],
@@ -26,7 +26,7 @@
     "README.md"
   ],
   "scripts": {
-    "build": "esbuild src/index.ts --bundle --platform=node --target=node22 --format=cjs --outfile=index.cjs"
+    "build": "shasum -a 256 -c rust/archive.sha256 && esbuild src/index.ts --bundle --platform=node --target=node22 --format=cjs --outfile=index.cjs"
   },
   "devDependencies": {
     "esbuild": "^0.25.12"

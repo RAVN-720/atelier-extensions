@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto'
+import { wasm } from './archive-wasm.json'
 import { fork, type ChildProcess } from 'node:child_process'
 import { existsSync, rmSync, statfsSync } from 'node:fs'
 import { join } from 'node:path'
@@ -5,10 +7,21 @@ import type { AgentOutputsHost, AgentOutputsRefs, AgentOutputsSummary, ArchiveOp
 
 export type { AgentOutputsHost, AgentOutputsRefs, AgentOutputsSummary, ArchiveOptions, CodexSessionsHost, CodexSessionsRefs, CodexSessionsSummary, CodexSessionHomeSummary } from './host'
 
+interface ArchivePolicy {
+  warn(a: bigint, b: bigint, c: bigint, d: bigint): number
+  count(value: number, minimum: number): number
+  capacity(freed: number, before: number, after: number): number
+  failed(statusFailed: boolean, uploadFailed: boolean, error: boolean): number
+  max_stdout(): number
+}
+const compiled = new WebAssembly.Module(Buffer.from(wasm, 'base64'))
+const instance = () => new WebAssembly.Instance(compiled).exports as unknown as ArchivePolicy
+const policy = instance()
+
 export const AGENT_OUTPUTS_CHILD_TIMEOUT_MS = 2 * 3_600_000
 export const AGENT_OUTPUTS_ADMISSION_WAIT_MS = 10_000
 export const AGENT_OUTPUTS_STOP_GRACE_MS = 10_000
-export const AGENT_OUTPUTS_MAX_STDOUT = 64 * 1024 ** 2
+export const AGENT_OUTPUTS_MAX_STDOUT = policy.max_stdout()
 
 interface ChildReport {
   freedBytes: number
@@ -25,7 +38,7 @@ interface ChildReport {
     archive: { bucket: string; prefix: string; objectName: string; bytes: number } | null
   }>
 }
-const count = (value: unknown, min = 0) => Number.isSafeInteger(value) && (value as number) >= min
+const count = (value: unknown, min = 0) => typeof value === 'number' && !!policy.count(value, min)
 
 /** Per-host values a profile package contributes for `atelier-agent-outputs` (SDK 1.17 `contributes.profiles`). */
 export interface AgentOutputsProfile {
@@ -77,10 +90,24 @@ function createArchiveService<Admission extends object, Refs extends AgentOutput
         resolve()
       }))
       activeChild = { child, closed }
-      let stdout = '', bytes = 0, failure: Error | null = null
+      let stdout = '', partial = '', bytes = 0, failure: Error | null = null
       child.stdout!.setEncoding('utf8').on('data', (chunk: string) => {
         bytes += Buffer.byteLength(chunk)
-        if (bytes > AGENT_OUTPUTS_MAX_STDOUT) { failure ??= new Error(`${label} report too large`); child.kill() } else stdout += chunk
+        if (bytes > AGENT_OUTPUTS_MAX_STDOUT) {
+          stdout = partial = ''
+          failure ??= new Error(`${label} report too large`)
+          child.kill()
+          return
+        }
+        // Only the last nonblank line is the report. Keep the incomplete line
+        // across chunks without retaining an array of diagnostics.
+        const last = chunk.lastIndexOf('\n')
+        if (last < 0) { partial += chunk; return }
+        const first = chunk.indexOf('\n')
+        const complete = chunk.slice(first + 1, last).trimEnd()
+        const latest = complete ? complete.slice(complete.lastIndexOf('\n') + 1) : (partial + chunk.slice(0, first)).trimEnd()
+        if (latest) stdout = latest
+        partial = chunk.slice(last + 1)
       })
       child.on('message', (message: { type?: unknown; id?: unknown }) => {
         if (typeof message?.id !== 'string') return
@@ -97,15 +124,19 @@ function createArchiveService<Admission extends object, Refs extends AgentOutput
       child.on('error', error => { failure ??= error })
       child.on('close', (code, signal) => {
         if (failure) reject(failure)
-        else if (code === 0 || code === 1) resolvePromise({ stdout, exitCode: code })
+        else if (code === 0 || code === 1) resolvePromise({ stdout: partial.trim() || stdout.trim(), exitCode: code })
         else reject(new Error(`${label} child exited with ${signal ?? code}`))
       })
     })
   }
-  const errors = new Set<string>()
+  let warnings: ArchivePolicy | undefined
   function logError(error: unknown): void {
     const message = error instanceof Error ? error.message : String(error)
-    if (!errors.has(message)) { errors.add(message); console.warn(`[${domain}]`, message) }
+    const digest = createHash('sha256').update(message, 'utf16le').digest()
+    warnings ??= instance()
+    if (warnings.warn(digest.readBigInt64LE(0), digest.readBigInt64LE(8), digest.readBigInt64LE(16), digest.readBigInt64LE(24))) {
+      console.warn(`[${domain}]`, message)
+    }
   }
   const marker = () => join(host.retentionDirectory(), `${domain}-last-run.json`)
   async function admitArchive(): Promise<Admission> {
@@ -144,15 +175,16 @@ function createArchiveService<Admission extends object, Refs extends AgentOutput
       }
       const { stdout, exitCode } = await runChild(script, ['--json', '--data', host.dataPath(), ...refsArgs,
         ...(options.dryRun ? ['--dry-run'] : []), ...spec.profileArgs()], replies)
-      const report = JSON.parse(stdout.trim().split('\n').at(-1) ?? '') as ChildReport
+      const report = JSON.parse(stdout) as ChildReport
       const result = report.domains?.[domain]
       const archived = result?.archive
-      if (!Number.isFinite(report.freedBytes) || report.freedBytes < 0 || !result || !['archived', 'skipped', 'failed'].includes(result.status)
+      if (!result || !['archived', 'skipped', 'failed'].includes(result.status)
         || ![result.deleted, result.planned, result.failed, result.kept].every(Array.isArray)
         || (result.deletedCount !== undefined && !count(result.deletedCount, result.deleted.length))
         || (result.keptCount !== undefined && !count(result.keptCount, result.kept.length))
         || (archived != null && (typeof archived.prefix !== 'string' || typeof archived.objectName !== 'string' || !count(archived.bytes)))
-        || ![report.availableBefore, report.availableAfter].every(value => Number.isFinite(value) && value >= 0)) throw new Error(`Invalid ${domain} report`)
+        || ![report.freedBytes, report.availableBefore, report.availableAfter].every(value => typeof value === 'number')
+        || !policy.capacity(report.freedBytes, report.availableBefore, report.availableAfter)) throw new Error(`Invalid ${domain} report`)
       if (domain === 'agent-outputs' && (
         (result.pruned !== undefined && !Array.isArray(result.pruned))
         || (result.prunePlanned !== undefined && !Array.isArray(result.prunePlanned))
@@ -161,7 +193,7 @@ function createArchiveService<Admission extends object, Refs extends AgentOutput
         || (result.prunePlannedBytes !== undefined && !count(result.prunePlannedBytes)))) throw new Error('Invalid agent-outputs prune report')
       if (exitCode !== 0 && !report.error) throw new Error(`${label} child exited with ${exitCode}`)
       // Older installed scripts reported upload failures as skips.
-      const failure = result.status === 'failed' || result.reason === 'upload-failed' || !!report.error
+      const failure = !!policy.failed(result.status === 'failed', result.reason === 'upload-failed', !!report.error)
       const failures = failure ? { [domain]: result.reason ?? 'archive-failed' } : undefined
       // Disabled and preflight-failure reports may precede home inspection.
       const homes = report.homes ?? [], removedDirectories = report.removedDirectories ?? []
@@ -262,19 +294,27 @@ export function createCodexSessionsService<Admission extends object>(host: Codex
 
 export function activate(context: { features: { register(id: string, implementation: object): void }; onDispose(dispose: () => void): void; profile?(): Readonly<Record<string, unknown>> }): void {
   const running = new Set<() => Promise<void>>()
+  // Keep a disposal callback only while callers still depend on the service.
+  // Equal requests may share a child and different modes can queue behind it.
+  function track<T>(service: { marker(): string; stopForUpdate(): Promise<void>; run(options: ArchiveOptions): Promise<T> }) {
+    let callers = 0
+    return { ...service, async run(options: ArchiveOptions) {
+      if (++callers === 1) running.add(service.stopForUpdate)
+      try { return await service.run(options) }
+      finally { if (--callers === 0) running.delete(service.stopForUpdate) }
+    } }
+  }
   context.features.register('agent-outputs', {
     createService<Admission extends object>(host: AgentOutputsHost<Admission>) {
       // Read on every run: a profile package may load after this one.
       const service = createAgentOutputsService(host, join(__dirname, 'bin', 'agent-outputs.mjs'), () => context.profile?.() ?? {})
-      running.add(service.stopForUpdate)
-      return service
+      return track(service)
     }
   })
   context.features.register('codex-sessions', {
     createService<Admission extends object>(host: CodexSessionsHost<Admission>) {
       const service = createCodexSessionsService(host, join(__dirname, 'bin', 'codex-sessions.mjs'), () => context.profile?.() ?? {})
-      running.add(service.stopForUpdate)
-      return service
+      return track(service)
     }
   })
   context.onDispose(() => {

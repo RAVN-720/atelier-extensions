@@ -1,6 +1,6 @@
 {
   "name": "atelier-worktree-caches",
-  "version": "1.13.5",
+  "version": "1.13.6",
   "displayName": "Worktree Cache Retention",
   "displayNames": {"zh-TW": "工作樹快取保留", "en": "Worktree Cache Retention"},
   "tags": ["cleanup", "storage"],
@@ -25,7 +25,7 @@
     "README.md"
   ],
   "scripts": {
-    "build": "esbuild src/index.ts --bundle --platform=node --target=node22 --format=cjs --outfile=index.cjs"
+    "build": "shasum -a 256 -c rust/report.sha256 && esbuild src/index.ts --bundle --platform=node --target=node22 --format=cjs --outfile=index.cjs"
   },
   "devDependencies": {
     "esbuild": "^0.25.12"

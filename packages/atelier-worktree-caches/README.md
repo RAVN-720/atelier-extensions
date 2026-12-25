@@ -298,3 +298,9 @@ To restore an early removal, save the matching entry in `domains["worktree-remov
 要暫停提前回收，在主機資料目錄的 `artifact-retention/` 建立 `worktree-pressure.disabled`。要停止所有回收，建立 `disabled` 或 `worktree-caches.disabled`。解除自己建立的對應檔案即可恢復。回退前先停止所有回收，透過 PR 用更高且未使用的版本重發前一版入口及全部腳本。確認政策與載入版本後再恢復。已移除的快取由鎖檔或下次建置重建，沒有備份。
 
 The offline rebuild tests also need npm, python3, uv and uvx with Python 3.12 and mypy 1.19.1 available offline, plus the system SQLite CLI on macOS.
+
+## Report validation
+
+Rust checks the ownership timestamp, pressure counters, volume delta and preview consistency. The host still owns the filesystem, process groups, live ownership checks and final reporting. Completion reports retain the first 20 distinct blocked task IDs while counting every blocked worktree. The disposal registry tracks services only while calls are pending.
+
+After changing the kernel, run `sh rust/build.sh` with the Rust `wasm32-unknown-unknown` target installed. Run `npm run build` and the isolated integration suite above before publication.

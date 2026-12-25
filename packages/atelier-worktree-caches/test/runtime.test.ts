@@ -1138,3 +1138,13 @@ it.each([
     expect(db).not.toHaveBeenCalled()
   } finally { vi.unstubAllEnvs(); release() }
 }, 60_000)
+
+it('counts every blocked worktree while retaining only the first twenty distinct task IDs', async () => {
+  const worktrees = Array.from({ length: 80 }, (_, i) => ({
+    owner: 'finished', taskIds: ['first', 'task-' + i], removal: 'uncommitted-changes'
+  }))
+  host.output = output({ worktrees })
+  await expect(runWorktreeCachePrune({ source: 'completed' })).resolves.toMatchObject({
+    blockedWorktrees: 80, blockedTaskIds: ['first', ...Array.from({ length: 19 }, (_, i) => 'task-' + i)]
+  })
+})

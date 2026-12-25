@@ -1,3 +1,4 @@
+import { wasm } from './report-wasm.json'
 import type { ChildProcess } from 'node:child_process'
 import { existsSync, rmSync } from 'node:fs'
 import { createHash, randomUUID } from 'node:crypto'
@@ -8,6 +9,21 @@ import type { WorktreeCacheHost, WorktreeCacheSummary, WorktreeOwnersManifest, W
 
 export type { WorktreeCacheHost, WorktreeCacheSummary, WorktreePressureSummary, WorktreePruneOptions } from './host'
 export const WORKTREE_CHILD_TIMEOUT_MS = 30 * 60_000
+
+interface ReportPolicy {
+  count(value: number, min: number): number
+  owner_age(): number
+  fresh(generated: number, now: number): number
+  volume(before: number, after: number, delta: number): number
+  pressure(mode: number, early: boolean, dry: boolean, disabled: boolean, queued: number,
+    considered: number, planned: number, deleted: number, failed: number, deferred: number,
+    allocated: number, freed: number, allDeleted: number, allPlanned: number): number
+  consistent(hasDry: boolean, dry: boolean, expected: boolean, deleted: number, freed: number,
+    cacheOnly: boolean, removal: boolean, plannedTrees: number, removedTrees: number): number
+}
+const policy = new WebAssembly.Instance(new WebAssembly.Module(Buffer.from(wasm, 'base64'))).exports as unknown as ReportPolicy
+const numeric = (value: unknown) => typeof value === 'number' ? value : NaN
+const count = (value: unknown, minimum = 0) => !!policy.count(numeric(value), minimum)
 
 function normalized(value: unknown, home: string): string | null {
   if (typeof value !== 'string' || !value.trim() || value.includes('\0')) return null
@@ -64,8 +80,8 @@ interface ChildReport {
 }
 const validDomain = (domain: ChildDomain | undefined): domain is ChildDomain => !!domain && Array.isArray(domain.deleted)
   && Array.isArray(domain.planned) && ['pruned', 'checked', 'skipped'].includes(domain.status)
-  && [[domain.deletedCount, domain.deleted], [domain.plannedCount, domain.planned]].every(([count, paths]) =>
-    count === undefined || (Number.isSafeInteger(count) && (count as number) >= (paths as unknown[]).length))
+  && (domain.deletedCount === undefined || count(domain.deletedCount, domain.deleted.length))
+  && (domain.plannedCount === undefined || count(domain.plannedCount, domain.planned.length))
 
 const exclusions = new Set(['stale-gitdir', 'stale-registration', 'missing-repository', 'main-checkout', 'protected-group'])
 const blockers = new Set(['boundary-changed', 'discovery', 'ownership', 'process', 'budget', 'interrupted', 'peer', 'source-walk',
@@ -73,7 +89,6 @@ const blockers = new Set(['boundary-changed', 'discovery', 'ownership', 'process
   'report-write', 'internal'])
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value)
-const count = (n: unknown) => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0
 const validCounts = (values: unknown, codes: Set<string>) =>
   isRecord(values) && Object.entries(values).every(([key, value]) => codes.has(key) && count(value))
 const validScan = (scan: unknown): scan is ChildScan =>
@@ -133,11 +148,11 @@ function runEvidence(report: ChildReport, home: string, started: number, dryRun:
 const CONTROL = 'ATELIER_REFRESH_OWNERS_V1'
 const COMPLETION = 'ATELIER_REFRESH_OWNERS_V2'
 const MAX_CONTROL = COMPLETION.length + 2
-const MAX_OWNER_AGE = 10 * 60_000
+const MAX_OWNER_AGE = policy.owner_age()
 const OWNER_REQUEST_MS = 90_000
 const MAX_REFRESH_BYTES = 16 * 1024 ** 2
 const fresh = (manifest: WorktreeOwnersManifest, now: number) =>
-  Number.isSafeInteger(manifest.generatedAt) && manifest.generatedAt <= now && now - manifest.generatedAt < MAX_OWNER_AGE
+  !!policy.fresh(numeric(manifest.generatedAt), now)
 
 function transientOwnerRead(error: unknown) {
   // The worker wraps a failed read after its archive poll in this error.
@@ -234,18 +249,15 @@ function relay(child: ChildProcess, initial: WorktreeOwnersManifest, started: nu
 }
 
 function validPressure(p: WorktreePressureSummary, domain: ChildDomain, freedBytes: number, dryRun: boolean, early: boolean, queued = 0) {
-  if (!p || !['off', ...(early ? [dryRun ? 'preview' : 'apply'] : [])].includes(p.mode) ||
-      typeof p.reason !== 'string' || !/^[a-z0-9-]{1,80}$/.test(p.reason) ||
-      ![p.considered, p.planned, p.deleted, p.failed, p.deferred, p.allocatedBytes].every(count) ||
-      p.considered > queued || p.planned > p.considered || p.deleted > p.planned || p.failed + p.deleted > p.considered ||
-      p.deleted > (domain.deletedCount ?? domain.deleted.length) || p.allocatedBytes > freedBytes ||
-      p.mode === 'off' && (p.considered !== 0 || p.deferred !== 0 || !['disabled', 'caller-excluded'].includes(p.reason)) ||
-      p.mode !== 'apply' && (p.deleted !== 0 || p.allocatedBytes !== 0) ||
-      dryRun && p.planned > (domain.plannedCount ?? domain.planned.length)) return false
+  if (!p || typeof p.reason !== 'string' || !/^[a-z0-9-]{1,80}$/.test(p.reason)) return false
+  const mode = ['off', 'preview', 'apply'].indexOf(p.mode)
+  if (!policy.pressure(mode, early, dryRun, p.reason === 'disabled' || p.reason === 'caller-excluded', queued,
+    numeric(p.considered), numeric(p.planned), numeric(p.deleted), numeric(p.failed), numeric(p.deferred),
+    numeric(p.allocatedBytes), freedBytes, domain.deletedCount ?? domain.deleted.length, domain.plannedCount ?? domain.planned.length)) return false
   const { availableBefore, availableAfter, deltaBytes } = p
-  if (availableBefore !== null && !count(availableBefore) || availableAfter !== null && !count(availableAfter)) return false
-  return availableBefore === null || availableAfter === null ? deltaBytes === null :
-    Number.isSafeInteger(deltaBytes) && deltaBytes === availableAfter - availableBefore
+  if (availableBefore === null || availableAfter === null) return deltaBytes === null &&
+    (availableBefore === null || count(availableBefore)) && (availableAfter === null || count(availableAfter))
+  return !!policy.volume(numeric(availableBefore), numeric(availableAfter), numeric(deltaBytes))
 }
 
 export function createWorktreeCacheService(host: WorktreeCacheHost, script: string, profile: () => WorktreeCacheProfile = () => ({})) {
@@ -351,18 +363,26 @@ export function createWorktreeCacheService(host: WorktreeCacheHost, script: stri
       const removedWorktrees = removal ? removal.deletedCount ?? removal.deleted.length : 0
       const plannedWorktrees = removal ? removal.plannedCount ?? removal.planned.length : 0
       const deleted = (domain.deletedCount ?? domain.deleted.length) + removedWorktrees
-      if (report.dryRun !== undefined && report.dryRun !== !!options.dryRun ||
-          report.dryRun && (deleted || report.freedBytes) ||
-          domain.cacheOnly === true && (!removal || plannedWorktrees || removedWorktrees)) {
+      if ((report.dryRun !== undefined && typeof report.dryRun !== 'boolean') ||
+          !policy.consistent(report.dryRun !== undefined, !!report.dryRun, !!options.dryRun, deleted, report.freedBytes,
+            domain.cacheOnly === true, !!removal, plannedWorktrees, removedWorktrees)) {
         throw new Error('Inconsistent worktree cache report')
       }
       const evidence = runEvidence(report, host.home(), started, !!options.dryRun, authorityIntact)
-      const blocked = domain.worktrees?.filter(row => row.owner === 'finished' &&
-        (['uncommitted-changes', 'untracked-files', 'unpushed-commits', 'not-merged', 'hidden-index-flags', 'stash'].includes(row.removal ?? '') ||
-          ['outputs-evidence', 'protected-content', 'nested-repository', 'git-in-progress', 'worktree-refs'].includes(row.retire ?? ''))) ?? []
+      const blockedIds = new Set<string>()
+      let blockedWorktrees = 0
+      if (domain.worktrees !== undefined && !Array.isArray(domain.worktrees)) throw new Error('Invalid worktree list')
+      for (const row of domain.worktrees ?? []) {
+        if (row.owner !== 'finished' || !(
+          ['uncommitted-changes', 'untracked-files', 'unpushed-commits', 'not-merged', 'hidden-index-flags', 'stash'].includes(row.removal ?? '') ||
+          ['outputs-evidence', 'protected-content', 'nested-repository', 'git-in-progress', 'worktree-refs'].includes(row.retire ?? ''))) continue
+        blockedWorktrees++
+        if (options.source === 'completed' && blockedIds.size < 20) {
+          for (const id of row.taskIds) { blockedIds.add(id); if (blockedIds.size === 20) break }
+        }
+      }
       const summary: WorktreeCacheSummary = {
-        ...(options.source === 'completed' && { blockedWorktrees: blocked.length,
-          blockedTaskIds: [...new Set(blocked.flatMap(row => row.taskIds))].slice(0, 20) }),
+        ...(options.source === 'completed' && { blockedWorktrees, blockedTaskIds: [...blockedIds] }),
         freedBytes: report.freedBytes, deleted,
         skipped: domain.status === 'skipped' ? { 'worktree-caches': domain.reason ?? 'unknown' } : {},
         ...((report.stopped || domain.status !== 'skipped' && incomplete) && { failures: { 'worktree-caches': report.stopped ? 'stopped' : 'scan-incomplete' } }),
@@ -410,13 +430,19 @@ export function createWorktreeCacheService(host: WorktreeCacheHost, script: stri
 
 export function activate(context: { features: { register(id: string, implementation: object): void }; profile?(): Readonly<Record<string, unknown>>; onDispose?(fn: () => void): void }): void {
   const stops = new Set<() => Promise<void>>()
-  context.onDispose?.(() => { for (const stop of stops) void stop(); stops.clear() })
+  let disposed = false
+  context.onDispose?.(() => { disposed = true; for (const stop of stops) void stop(); stops.clear() })
   context.features.register('worktree-caches', {
     createService(host: WorktreeCacheHost) {
       // Read on every run: a profile package may load after this one.
       const service = createWorktreeCacheService(host, join(__dirname, 'bin', 'worktree-caches.mjs'), () => context.profile?.() ?? {})
-      stops.add(service.stopChildren)
-      return service
+      let callers = 0
+      return { ...service, async run(options: WorktreePruneOptions) {
+        if (disposed) return null
+        if (++callers === 1) stops.add(service.stopChildren)
+        try { return await service.run(options) }
+        finally { if (--callers === 0) stops.delete(service.stopChildren) }
+      } }
     }
   })
 }
