@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.sourceKey = exports.confirmPrompt = exports.pairQuestion = exports.scopedText = exports.isInvalidChoice = exports.isMaxTokensExceeded = exports.scorableScope = exports.revisit = exports.retainView = exports.viewedMs = exports.createScorePass = exports.scoreOrder = exports.scorePassSize = exports.clarityQuestion = exports.routesOnly = exports.pairKey = exports.VERDICT_VERSIONS = exports.ROUTING_CLARITY = exports.QUESTIONS = exports.NARROWER = exports.CURRENT_PLACEMENT = exports.LAYER_CHOICES = exports.RUN_BUDGETS = exports.BLOCK_BUDGETS = exports.shrunkTokenLimit = exports.PROMPT_SCORE_LIMITS = exports.DIMENSION_WEIGHTS = exports.PROMPT_DIMENSIONS = exports.SCORER_VERSION = void 0;
+exports.sourceKey = exports.confirmPrompt = exports.pairQuestion = exports.scopedText = exports.isInvalidChoice = exports.isMaxTokensExceeded = exports.scorableScope = exports.revisit = exports.retainView = exports.viewedMs = exports.createScorePass = exports.scoreOrder = exports.scorePassSize = exports.calibrationMoves = exports.clarityQuestion = exports.routesOnly = exports.pairKey = exports.VERDICT_VERSIONS = exports.ROUTING_CLARITY = exports.QUESTIONS = exports.NARROWER = exports.CURRENT_PLACEMENT = exports.LAYER_CHOICES = exports.RUN_BUDGETS = exports.BLOCK_BUDGETS = exports.shrunkTokenLimit = exports.PROMPT_SCORE_LIMITS = exports.DIMENSION_WEIGHTS = exports.PROMPT_DIMENSIONS = exports.SCORER_VERSION = void 0;
 exports.estimateTokens = estimateTokens;
 exports.memoryTokenLimit = memoryTokenLimit;
 exports.layerCriteria = layerCriteria;
@@ -14,6 +14,7 @@ exports.unitClarity = unitClarity;
 exports.pointerPaths = pointerPaths;
 exports.brokenPointers = brokenPointers;
 exports.repoPointerChecks = repoPointerChecks;
+exports.calibrationTotals = calibrationTotals;
 exports.exitOwnership = exitOwnership;
 exports.scoreDisplayNames = scoreDisplayNames;
 exports.sentenceShape = sentenceShape;
@@ -31,7 +32,6 @@ exports.heldRules = heldRules;
 exports.snapshotRules = snapshotRules;
 exports.retainsRule = retainsRule;
 exports.rulesLost = rulesLost;
-const scorer_wasm_json_1 = require("./scorer-wasm.json");
 const node_os_1 = require("node:os");
 const node_path_1 = require("node:path");
 const prompt_corpus_1 = require("./prompt-corpus");
@@ -373,13 +373,17 @@ function lengthFindings(corpus) {
     }
     return { score: clamp(100 - penalty), findings };
 }
-const compiled = new WebAssembly.Module(Buffer.from(scorer_wasm_json_1.wasm, 'base64'));
 function kernel(together, compare) {
-    return new WebAssembly.Instance(compiled, { env: {
+    return new WebAssembly.Instance((0, prompt_corpus_1.scorerModule)(), { env: {
             together, compare, idf: (n, frequency) => Math.log(n / frequency) + 1
         } }).exports;
 }
 const rules = kernel(() => false, () => 0);
+exports.calibrationMoves = rules.calibration_moved;
+function calibrationTotals(answered, same, second, agree) {
+    const counts = rules.calibration_result(answered, same, second, agree);
+    return { caught: counts & 255, falsePositives: (counts >>> 8) & 255, missing: (counts >>> 16) & 255, misplaced: counts >>> 24 };
+}
 function writeSentence(guest, value, size) {
     const ptr = guest.sentence_input(size);
     const units = new Uint16Array(guest.memory.buffer, ptr, size);
