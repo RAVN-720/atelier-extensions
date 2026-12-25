@@ -3,7 +3,7 @@
  * text, its score, the places at fault, and every way to change it. Shared by
  * the daemon handlers (`workflowPrompt.*`, `skill.*`) and the workflow pages.
  */
-import type { LocaleTexts } from '../localized-text'
+export type LocaleTexts = Record<string, string>
 export const PROMPT_LAYER_KEYS = ['global', 'atelier', 'project', 'workflow', 'step', 'skill', 'doc', 'schema', 'task', 'routing'] as const
 export const PROMPT_DIMENSION_KEYS = ['contradiction', 'layering', 'duplication', 'clarity', 'length'] as const
 

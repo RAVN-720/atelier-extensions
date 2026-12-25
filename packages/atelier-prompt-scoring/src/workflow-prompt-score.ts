@@ -2,12 +2,11 @@ import type Database from 'better-sqlite3'
 import { PROMPT_LAYER_KEYS, type PromptIssue, type PromptLayerKey, type PromptScoreView } from './shared/contracts/workflow-prompts'
 import { lastJsonValue } from '../dist/model-json.js'
 import { promptSentences, withoutFinalPunctuation, type SentenceForm } from '../dist/shared/prompt-text'
-import { resolveText, type LocaleTexts } from './shared/localized-text'
 import type { Decide } from './contracts'
 import type { WorkflowPromptReadHost, StepRow, StoredPrompt } from './contracts'
 import { hashText, normalizeUnit, unitsOf, type Corpus, type CorpusBlock, type CorpusUnit } from './prompt-corpus'
 import {
-  sentenceShape, renderRule, buildRequest, candidatePairs, clarityQuestion, DIMENSION_WEIGHTS, isInvalidChoice, isMaxTokensExceeded, pairKey, pairQuestion, PROMPT_SCORE_LIMITS, QUESTIONS, scopedText, unitClarity, VERDICT_VERSIONS,
+  exitOwnership, scoreDisplayNames, sentenceShape, renderRule, buildRequest, candidatePairs, clarityQuestion, DIMENSION_WEIGHTS, isInvalidChoice, isMaxTokensExceeded, pairKey, pairQuestion, PROMPT_SCORE_LIMITS, QUESTIONS, scopedText, unitClarity, VERDICT_VERSIONS,
   type CacheKind, type ConfirmJudge, type ConfirmVerdict, type PointerChecks, type Question, type RequestBudget, type TokenLimit
 } from './prompt-scorer'
 /**
@@ -184,7 +183,9 @@ async function ask(asks: readonly Ask[], verdicts: Verdicts, deps: PromptScoreDe
 
 /** Every value a step's output may take, and its exits' conditions. */
 export function exitValues(db: Database.Database, step: Pick<StepRow, 'id' | 'output_schema'>): Set<string> {
-  const out = new Set((db.prepare('SELECT label FROM workflow_edges WHERE from_node_id = ? AND label IS NOT NULL').all(step.id) as Array<{ label: string }>).map(row => row.label))
+  const out = new Set<string>()
+  const edges = db.prepare('SELECT label FROM workflow_edges WHERE from_node_id = ? AND label IS NOT NULL')
+  for (const row of edges.iterate(step.id) as Iterable<{ label: string }>) out.add(row.label)
   const visit = (value: unknown) => {
     if (!value || typeof value !== 'object') return
     if (Array.isArray(value)) { value.forEach(visit); return }
@@ -199,22 +200,11 @@ export function exitValues(db: Database.Database, step: Pick<StepRow, 'id' | 'ou
 }
 /** The one other step whose exit a sentence names. Ordinary words count only as code. */
 export function exitOwner(text: string, values: ReadonlyMap<string, ReadonlySet<string>>, current: string | null): { step: string; value: string } | null {
-  const owners = new Map<string, string[]>()
-  for (const [step, set] of values) for (const value of set) owners.set(value, [...owners.get(value) ?? [], step])
-  for (const [value, steps] of owners) {
-    if (steps.length !== 1 || steps[0] === current) continue
-    const escaped = value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-    const named = /[_-]/.test(value) ? new RegExp(`(?<![\\w-])${escaped}(?![\\w-])`) : new RegExp(`[\`"「]${escaped}[\`"」]`)
-    if (named.test(text)) return { step: steps[0], value }
-  }
-  return null
+  return exitOwnership([{ text }], values, current)[0]
 }
 
 interface Source { layer: PromptLayerKey; id: string | null; name: string | null; label: string }
-const ZH = ['zh-Hant']
 const clip = (text: string, limit: number) => text.length > limit ? `${text.slice(0, limit)}…` : text
-const display = (name: string, names: LocaleTexts) => resolveText('name', name, { texts: { name: names } }, ZH).text
-
 /** Where a context unit comes from, as a person names it. */
 function sourceOf(blockId: string, names: ReadonlyMap<string, Source>): Source {
   const known = names.get(blockId)
@@ -240,6 +230,7 @@ export async function scorePrompt(prompt: StoredPrompt, nodeId: string | null, d
   const kept = keptSentences(db, prompt.kind, prompt.id)
 
   // What the same run receives: the corpus' blocks of its steps, the workflow prompt and the other skills.
+  const display = scoreDisplayNames()
   const names = new Map<string, Source>(), extra: CorpusBlock[] = []
   const block = (id: string, kind: 'node_goal' | 'shared_goal', label: string, value: string): CorpusBlock =>
     ({ id, kind, label, source: id, file: null, text: value, placement: kind === 'shared_goal' ? 'stage_family' : 'one_stage', reaches: ['stage'], scope: {} })
@@ -290,7 +281,8 @@ export async function scorePrompt(prompt: StoredPrompt, nodeId: string | null, d
   const sitsIn = prompt.kind === 'workflow' ? `the prompt of workflow "${workflow.name}", sent to each of its steps` : prompt.kind === 'step' ? `the prompt of step "${near[0]?.name}" of workflow "${workflow.name}"` : `a skill bound to step "${near[0]?.name}" of workflow "${workflow.name}"`
   const stepList = steps.slice(0, LIMITS.steps).map(step => `${step.name}: ${clip((step.goal ?? '').split('\n')[0], LIMITS.stepChars)}`).join('\n')
   const skillList = [...new Map(bound.map(skill => [skill.slug, `${skill.slug}: ${clip(skill.text.replace(/^---[\s\S]*?---\n/, '').trim().split('\n')[0], 80)}`])).values()].join('\n')
-  const exits = new Map(judged.map(row => [row.unit.hash, exitOwner(row.text, values, current)]))
+  const matches = exitOwnership(judged, values, current)
+  const exits = new Map(judged.map((row, i) => [row.unit.hash, matches[i]]))
   const placed = judged.filter(row => !exits.get(row.unit.hash)), surroundings = hashText(JSON.stringify([prompt.kind, sitsIn, steps.map(step => step.name), [...new Set(bound.map(skill => skill.slug))].sort()]))
   const placeKey = (hash: string) => hashText(`${surroundings}:${hash}`)
   for (const { unit } of placed) asks.push({ kind: 'place', question: placeQuestion(placeKey(unit.hash), { text: clip(unit.text, PROMPT_SCORE_LIMITS.textChars), sitsIn, steps: stepList, skills: skillList }) })
