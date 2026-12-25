@@ -1,5 +1,5 @@
 import { wasm } from './policy-wasm.json'
-import type { SkillEvaluation } from './contracts'
+import type { SkillEvaluation } from '../view/types'
 export type GrowthNode = { id: string; name: string; kind: string }
 export type GrowthTask = { id: string; title: string }
 export type GrowthRecord = { id: string; taskId: string; nodeId: string; status: string; createdAt: number; completedAt: number | null; visitId: string | null; attempt: number; decidedBy: string | null; model: string | null }
@@ -18,6 +18,8 @@ interface Engine {
   output(): number
   valid_budget(value: number): number
   sample_limit(): number
+  more(): number
+  proposal_match(sameNode: boolean, sameTask: boolean, kept: number): number
 }
 
 const moduleBytes = new WebAssembly.Module(Buffer.from(wasm, 'base64'))
@@ -26,10 +28,9 @@ function engine() {
   return instance ??= new WebAssembly.Instance(moduleBytes).exports as unknown as Engine
 }
 
-function evaluate<T>(method: number, input: unknown, write?: (view: DataView) => void): T {
+function evaluate<T>(method: number, input: unknown, write?: (view: DataView) => void, guest = engine()): T {
   const bytes = write ? null : Buffer.from(JSON.stringify(input))
   const sizeIn = bytes?.length ?? Number(input)
-  const guest = engine()
   try {
     const ptr = guest.reserve(sizeIn)
     if (bytes) new Uint8Array(guest.memory.buffer, ptr, sizeIn).set(bytes)
@@ -38,11 +39,11 @@ function evaluate<T>(method: number, input: unknown, write?: (view: DataView) =>
     if (!size) throw new Error('Invalid workflow evidence')
     return JSON.parse(Buffer.from(guest.memory.buffer, guest.output(), size).toString('utf8'))
   } catch (error) {
-    instance = undefined
+    if (guest === instance) instance = undefined
     throw error
   } finally {
     // A single historical backfill should not retain a large linear memory.
-    if (guest.memory.buffer.byteLength > 8 * 1024 * 1024) instance = undefined
+    if (guest === instance && guest.memory.buffer.byteLength > 8 * 1024 * 1024) instance = undefined
   }
 }
 
@@ -72,7 +73,10 @@ export function syncGrowthEvidence({ nodes, workflowTasks, records, interactions
   // Mirror decode() in Rust. Numeric rows avoid serializing thousands of
   // complete records and allow null timings without losing zero readings.
   const cells = 5 + stages.length * 2 + records.length * 9 + interactions.length * 3 + existing.length * 6
-  const plan = evaluate<Plan[]>(0, cells * 8, view => {
+  // The insert callback can run another sync. Keep its cursor independent
+  // and release this pass even if the host throws halfway through a page.
+  const guest = new WebAssembly.Instance(moduleBytes).exports as unknown as Engine
+  let plan = evaluate<Plan[]>(0, cells * 8, view => {
     let pos = 0
     const put = (n: number) => { view.setFloat64(pos, n, true); pos += 8 }
     put(observedSince); put(stages.length); put(records.length); put(interactions.length); put(existing.length)
@@ -88,21 +92,27 @@ export function syncGrowthEvidence({ nodes, workflowTasks, records, interactions
     for (const e of existing) {
       put(key(e.recordId)); put(key(e.taskId)); put(key(e.nodeId)); put(e.completedAt); put(Number(!!e.success)); put(e.durationMs ?? NaN)
     }
-  })
-  const byTask = new Map(workflowTasks.map(t => [t.id, t.title]))
-  const byNode = new Map(stages.map(n => [n.id, n.name]))
-  for (const { index, ...values } of plan) {
-    const r = records[index]
-    if (!r || !byTask.has(r.taskId) || !byNode.has(r.nodeId)) throw new Error('Unknown workflow record')
-    const snapshot = {
-      recordId: r.id, taskId: r.taskId, taskTitle: byTask.get(r.taskId)!, nodeId: r.nodeId, nodeName: byNode.get(r.nodeId)!,
-      completedAt: r.completedAt!, success: values.success, durationMs: values.durationMs, model: r.model,
-      interventions: values.interventions, budget: values.budget, retries: values.retries, reworks: values.reworks,
-      efficiency: values.efficiency, attention: values.attention, smoothness: values.smoothness,
-      score: values.score, coverage: values.coverage, missing: values.missing, ruleVersion: values.ruleVersion
+  }, guest)
+  ids.clear()
+  const byTask = new Map<string, string>(), byNode = new Map<string, string>()
+  for (const task of workflowTasks) byTask.set(task.id, task.title)
+  for (const node of stages) byNode.set(node.id, node.name)
+  for (;;) {
+    for (const { index, ...values } of plan) {
+      const r = records[index]
+      if (!r || !byTask.has(r.taskId) || !byNode.has(r.nodeId)) throw new Error('Unknown workflow record')
+      const snapshot = {
+        recordId: r.id, taskId: r.taskId, taskTitle: byTask.get(r.taskId)!, nodeId: r.nodeId, nodeName: byNode.get(r.nodeId)!,
+        completedAt: r.completedAt!, success: values.success, durationMs: values.durationMs, model: r.model,
+        interventions: values.interventions, budget: values.budget, retries: values.retries, reworks: values.reworks,
+        efficiency: values.efficiency, attention: values.attention, smoothness: values.smoothness,
+        score: values.score, coverage: values.coverage, missing: values.missing, ruleVersion: values.ruleVersion
+      }
+      insert(snapshot)
+      existing.push(snapshot)
     }
-    insert(snapshot)
-    existing.push(snapshot)
+    if (!guest.more()) break
+    plan = evaluate<Plan[]>(3, 0, () => {}, guest)
   }
 }
 
@@ -111,9 +121,15 @@ export function proposal({ source, node, targetTask, goal, evaluations }: {
   source: { id: string; name: string }; node: { id: string; name: string } | null
   targetTask: { id: string; title: string } | null; goal: string; evaluations: SkillEvaluation[]
 }) {
+  const policy = engine()
+  const latest: SkillEvaluation[] = []
+  for (let i = evaluations.length - 1; i >= 0 && latest.length < policy.sample_limit(); i--) {
+    const e = evaluations[i]
+    if (policy.proposal_match(!node || e.nodeId === node.id, !targetTask || e.taskId === targetTask.id, latest.length)) latest.push(e)
+  }
   return {
     name: `優化：${source.name}`, title: `優化 ${targetTask?.title ?? node?.name ?? source.name}`,
-    notes: `來源 workflow: ${source.id}\n來源 step: ${node?.id ?? '全部'}\n來源 task: ${targetTask?.id ?? '全部'}\n改善目標：${goal.trim()}\n評分規則 v1；注意力為介入次數，耗時為周轉時間。\n評分快照：\n${JSON.stringify(evaluations.filter(e => (!node || e.nodeId === node.id) && (!targetTask || e.taskId === targetTask.id)).slice(-20))}`,
+    notes: `來源 workflow: ${source.id}\n來源 step: ${node?.id ?? '全部'}\n來源 task: ${targetTask?.id ?? '全部'}\n改善目標：${goal.trim()}\n評分規則 v1；注意力為介入次數，耗時為周轉時間。\n評分快照：\n${JSON.stringify(latest.reverse())}`,
     stage: { name: '分析與改善方案', role: '流程優化工程師', goal: "Read the source task/workflow and the evidence in task notes. Diagnose execution efficiency, human intervention and retry/rework friction. Produce a concrete optimization proposal, verification plan and measurable before/after acceptance criteria. Save long reports under outputs/. Do not mutate the source workflow or production state. Any application of the proposal requires explicit user approval through the durable ask-user helper after presenting a reviewable proposal. Do not create another optimization task. Report the proposal path and evidence honestly.",
       outputSchema: { type: 'object', additionalProperties: false, required: ['summary', 'proposalPath'],
         properties: { summary: { type: 'string' }, proposalPath: { type: 'string' } } } }

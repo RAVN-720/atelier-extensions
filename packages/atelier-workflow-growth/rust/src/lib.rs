@@ -122,13 +122,15 @@ struct Snapshot {
     rule_version: u8,
 }
 
-fn plan(h: History) -> Vec<Snapshot> {
+// Own only the numeric input and running history while a page is being sent.
+// Host inserts may perform another measurement, so each pass has its own guest.
+fn plan(h: History) -> impl Iterator<Item = Snapshot> {
     let stages: BTreeMap<_, _> = h.stages.into_iter().collect();
     let mut groups = BTreeMap::<_, Vec<_>>::new();
     let mut answers = BTreeMap::<_, Vec<_>>::new();
-    for r in &h.records {
+    for (index, r) in h.records.iter().enumerate() {
         if r.end.is_some() && stages.contains_key(&r.node) {
-            groups.entry((r.task, r.node)).or_default().push(r);
+            groups.entry((r.task, r.node)).or_default().push(index);
         }
     }
     for (t, n, time) in h.answers {
@@ -142,24 +144,23 @@ fn plan(h: History) -> Vec<Snapshot> {
         known.insert(e.id);
         history.entry(e.node).or_default().push(e);
     }
-    let mut out = Vec::new();
-    for (index, r) in h.records.iter().enumerate() {
-        let Some(end) = r.end.filter(|v| *v != 0.) else {
-            continue;
-        };
-        let Some(budget) = stages.get(&r.node) else {
-            continue;
-        };
-        let budget = budget.unwrap_or(1.);
+    for times in answers.values_mut() {
+        times.sort_unstable_by(f64::total_cmp);
+    }
+    (0..h.records.len()).filter_map(move |index| {
+        let r = &h.records[index];
+        let end = r.end.filter(|v| *v != 0.)?;
+        let budget = stages.get(&r.node)?.unwrap_or(1.);
         if known.contains(&r.id) || !matches!(r.status, 1 | 2) {
-            continue;
+            return None;
         }
         let key = (r.task, r.node);
         let mut visits = BTreeMap::<_, usize>::new();
         let mut visits_known = true;
         let mut start = r.start;
         let mut human = 0;
-        for p in &groups[&key] {
+        for &position in &groups[&key] {
+            let p = &h.records[position];
             if p.end.is_none_or(|t| t > end) {
                 continue;
             }
@@ -178,10 +179,7 @@ fn plan(h: History) -> Vec<Snapshot> {
             human
                 + answers
                     .get(&key)
-                    .into_iter()
-                    .flatten()
-                    .filter(|&&t| t <= end)
-                    .count()
+                    .map_or(0, |a| a.partition_point(|&t| t <= end))
         });
         let duration_ms = (end > r.start).then_some(end - r.start);
         let success = r.status == 1;
@@ -210,7 +208,7 @@ fn plan(h: History) -> Vec<Snapshot> {
             success,
             visits_known,
         });
-        out.push(Snapshot {
+        let snapshot = Snapshot {
             index,
             success,
             duration_ms,
@@ -220,7 +218,7 @@ fn plan(h: History) -> Vec<Snapshot> {
             reworks,
             grade,
             rule_version: 1,
-        });
+        };
         node.push(Evidence {
             id: r.id,
             task: r.task,
@@ -229,8 +227,32 @@ fn plan(h: History) -> Vec<Snapshot> {
             success,
             duration: duration_ms,
         });
-    }
-    out
+        Some(snapshot)
+    })
+}
+
+const PAGE: usize = 64;
+type Pending = Option<Box<dyn Iterator<Item = Snapshot>>>;
+thread_local! { static PENDING:std::cell::RefCell<Pending> = const {std::cell::RefCell::new(None)}; }
+
+fn page() -> Option<Vec<u8>> {
+    PENDING.with_borrow_mut(|pending| {
+        let rows: Vec<_> = pending.as_mut()?.take(PAGE).collect();
+        if rows.len() < PAGE {
+            *pending = None;
+        }
+        serde_json::to_vec(&rows).ok()
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn more() -> bool {
+    PENDING.with_borrow(|pending| pending.is_some())
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn proposal_match(same_node: bool, same_task: bool, kept: usize) -> bool {
+    same_node && same_task && kept < LIMIT
 }
 
 fn summary(scores: &[Option<f64>]) -> (Option<f64>, usize) {
@@ -315,7 +337,13 @@ fn decode(data: &[u8]) -> Option<History> {
 }
 fn run(method: u32, data: &[u8]) -> Option<Vec<u8>> {
     match method {
-        0 => serde_json::to_vec(&plan(decode(data)?)).ok(),
+        0 => {
+            PENDING.with_borrow_mut(|pending| *pending = None);
+            let rows = plan(decode(data)?);
+            PENDING.with_borrow_mut(|pending| *pending = Some(Box::new(rows)));
+            page()
+        }
+        3 => page(),
         1 => serde_json::to_vec(&grade(serde_json::from_slice(data).ok()?)).ok(),
         2 => serde_json::to_vec(&summary(
             &serde_json::from_slice::<Vec<Option<f64>>>(data).ok()?,
@@ -347,6 +375,17 @@ pub extern "C" fn output() -> *const u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn proposal_and_page_boundaries() {
+        assert!(proposal_match(true, true, LIMIT - 1));
+        assert!(!proposal_match(true, true, LIMIT));
+        assert!(!proposal_match(false, true, 0));
+        assert!(page().is_none());
+        let empty = [0u8; 40];
+        assert_eq!(run(0, &empty).unwrap(), b"[]");
+        assert!(!more());
+        assert!(run(3, &[]).is_none());
+    }
     #[test]
     fn malformed_rows_do_not_produce_writes() {
         assert!(decode(&[0; 39]).is_none());

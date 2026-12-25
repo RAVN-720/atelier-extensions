@@ -199,3 +199,13 @@ test('streams the same fingerprint for a partial multilingual job', async () => 
   const old = JSON.stringify(rows.map(row => [row.sentence, row.text, row.words]))
   assert.equal(stateOf(f).missing_sha, require('node:crypto').createHash('sha256').update(old).digest('hex'))
 })
+
+test('keeps exact UTF-16 whitespace and row identity in long model replies', () => {
+  const rows = [{ sentence: 'first', text: null, words: [] }]
+  const raw = '\ufeff🚀\t\rA' + ' '.repeat(24000) + '\n\n\u3000B\ud800\u2029'
+  const reply = JSON.stringify([
+    { id: 't00000', text: raw }, { id: 't', text: 'invalid' }, { id: 't0\n', text: 'invalid' },
+    { id: 't4294967296', text: 'overflow' }, { id: 't0', text: '\u00a0\n\t' }
+  ])
+  assert.deepEqual(translationAnswers(rows, reply), [{ sentence: 'first', text: '🚀\t\rA B\ud800', words: [] }])
+})
