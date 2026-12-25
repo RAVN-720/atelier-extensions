@@ -28,3 +28,9 @@ Append `?theme=dark` to the preview URL to inspect the dark palette. To run the 
 ```sh
 ATELIER_CORE_ROOT="$PWD" npm test -- --run --config "$HOME/.codex/local-extensions/atelier-disk-cleanup/vitest.config.mjs" test/
 ```
+
+## Disk accounting
+
+Rust validates disk samples and decides the pressure thresholds, cooldown, history window and recovery deduction. The host reads one record at a time from each bounded history buffer and keeps conditional SQLite writes and cleanup actions in the daemon.
+
+Run `sh rust/build.sh` with the Rust `wasm32-unknown-unknown` target installed to test the kernel and refresh the embedded module and checksums. Run `npm run build` and `npm test` afterwards.

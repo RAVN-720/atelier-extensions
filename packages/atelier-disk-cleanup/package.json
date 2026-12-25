@@ -1,6 +1,6 @@
 {
   "name": "atelier-disk-cleanup",
-  "version": "1.4.4",
+  "version": "1.4.5",
   "displayName": "Automatic Disk Cleanup",
   "displayNames": {"zh-TW": "自動磁碟清理", "en": "Automatic Disk Cleanup"},
   "tags": ["cleanup", "storage"],
@@ -36,7 +36,7 @@
     "README.md"
   ],
   "scripts": {
-    "build": "esbuild src/index.ts --bundle --platform=node --format=cjs --target=node22 --preserve-symlinks --outfile=index.cjs && npm run build:view",
+    "build": "shasum -a 256 -c rust/accounting.sha256 && esbuild src/index.ts --bundle --platform=node --format=cjs --target=node22 --preserve-symlinks --outfile=index.cjs && npm run build:view",
     "build:view": "esbuild view/index.tsx --bundle --platform=browser --format=iife --target=safari15 --jsx=automatic --preserve-symlinks --minify --legal-comments=eof --outfile=dist/disk-cleanup-view.js",
     "test": "npm run test:view",
     "test:view": "vitest run --config vitest.view.config.mjs",
