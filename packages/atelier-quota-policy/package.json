@@ -3,7 +3,7 @@
   "displayName": "Quota Management",
   "displayNames": {"zh-TW": "額度管理", "en": "Quota Management"},
   "tags": ["quota", "automation"],
-  "version": "1.0.13",
+  "version": "1.0.14",
   "private": true,
   "description": "Optional automatic quota sprint, pacing, reminders and controls",
   "engines": {
@@ -39,6 +39,7 @@
   "scripts": {
     "build": "shasum -a 256 -c rust/pace.sha256 && esbuild src/index.ts --bundle --platform=node --format=cjs --target=node22 --preserve-symlinks --outfile=dist/index.cjs && npm run build:view",
     "build:view": "esbuild view/index.tsx --bundle --platform=browser --format=iife --target=safari15 --jsx=automatic --preserve-symlinks --outfile=dist/view.js",
+    "test": "node --test test/report.test.mjs",
     "test:integration": "vitest run --config vitest.integration.config.mts"
   },
   "devDependencies": {
