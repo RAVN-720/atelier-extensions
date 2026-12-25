@@ -77,6 +77,7 @@ impl Pool {
 #[cfg(target_arch = "wasm32")]
 mod bridge {
     use super::*;
+    #[link(wasm_import_module = "env")]
     extern "C" {
         fn select(i: usize) -> bool;
         fn sample_time(i: usize) -> f64;
@@ -116,6 +117,7 @@ mod bridge {
             return;
         }
         let mut pool = Pool::default();
+        let order = if providers > 0 { crate::history::prepare(samples) } else { None };
         // The host supplies scalar values and consumes reports synchronously.
         // No borrowed slices or host objects cross the ABI.
         unsafe {
@@ -124,7 +126,8 @@ mod bridge {
                     continue;
                 }
                 let mut account = Account::default();
-                for i in 0..samples {
+                for pos in 0..order.map_or(samples, |rows| rows.len()) {
+                    let i = order.map_or(pos, |rows| rows[pos] as usize);
                     let at = sample_time(i);
                     if at <= now {
                         account.sample(now, at, sample_usage(i), same_account(i));

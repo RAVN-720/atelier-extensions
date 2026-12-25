@@ -71,3 +71,35 @@ test('a nested report cannot corrupt the outer cursor or count', () => {
   assert.equal(quotaPolicy.cause(source), expected)
   assert.deepEqual(source.stats(), { active: 0, closed: 7, arrays: 0 })
 })
+
+test('out-of-order history skips invalid timestamps and preserves ties for the gain callback', () => {
+  const hour = 3600000, now = 6 * hour, resetAtMs = 20 * hour
+  const provider = { id: 'codex', accountKey: 'demo', name: 'Account', connected: true, weekly: { usedPercent: 30, resetAtMs } }
+  const snapshot = { checkedAt: now, providers: [provider] }
+  const history = [now, now-hour, NaN, now-hour, now-2*hour].map((at, i) => Object.freeze({
+    at, providerId: provider.id, connected: true, accountKey: provider.accountKey, usedPercent: 20+i, resetAtMs
+  }))
+  const groups = []
+  const usedGains = readings => {
+    groups.push(readings.map(x => x.usedPercent))
+    return readings.map(() => ({gain:1, elapsedMs:hour}))
+  }
+  const read = rows => quotaPolicy.observations({ snapshot, settings: {}, now, history: rows, usedGains })
+  const output = read(Object.freeze(history))
+  assert.deepEqual(groups[0], [24,21,23,20])
+  assert.deepEqual(output, read([history[4],history[1],history[3],history[0]]))
+})
+
+test('an exception or nested gain read cannot leak an index into the next poll', () => {
+  const hour = 3600000, now = 6 * hour, resetAtMs = 20 * hour
+  const provider = { id: 'codex', accountKey: 'demo', name: 'Account', connected: true, weekly: { usedPercent: 30, resetAtMs } }
+  const history = [now, now-hour, now-2*hour].map((at, i) => ({
+    at, providerId: 'codex', connected: true, accountKey: 'demo', usedPercent: 30-i, resetAtMs
+  }))
+  const snapshot = { checkedAt: now, providers: [provider] }
+  const read = usedGains => quotaPolicy.observations({ snapshot, settings: {}, now, history, usedGains })
+  const gains = rows => rows.map(() => ({gain:1, elapsedMs:hour}))
+  const first = read(gains)
+  assert.throws(() => read(() => { throw Error('fixture') }), /fixture/)
+  assert.deepEqual(read(rows => { assert.deepEqual(read(gains), first); return gains(rows) }), first)
+})
