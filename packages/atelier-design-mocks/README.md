@@ -35,3 +35,7 @@ npm test               # node:test with an in-memory node:sqlite host
 npm run test:view      # vitest, view with a fake bridge
 npm pack --ignore-scripts
 ```
+
+Rust checks image counts, decoded dimensions, task limits and base64 form
+budgets. The host retains decoding and approval. Rebuild the embedded rules
+with `sh rust/build.sh` (Rust 1.91.1 and `wasm32-unknown-unknown`) before bundling.

@@ -1,3 +1,4 @@
+import { wasm } from './budget-wasm.json'
 import { createHash } from 'node:crypto'
 import type {
   DesignMockImage, DesignMockImageSize, DesignMockList, DesignMockMime, DesignMockPage, DesignMockView, DesignProposalOutcome,
@@ -6,12 +7,19 @@ import type {
 import type { DesignMockHost, MockRow } from './host'
 
 // Rules: the host's docs/design-mocks.md. One current image per page; superseded versions are deleted.
-const MAX_IMAGE_BYTES = 10 * 1024 * 1024
-const MAX_IMAGES_PER_PROPOSAL = 8
-const MAX_ROWS_PER_TASK = 64
-/** Base64 budget for the images embedded in the proposal form (the form limit is 8 MB). */
-const FORM_IMAGE_BUDGET = 7 * 1024 * 1024
-const PREVIEW_BYTES = 160 * 1024
+interface Budget {
+  image_limit(): number
+  preview_limit(): number
+  next_count(total: number, length: number): number
+  capacity(current: number, adding: number): number
+  dimensions(width: number, height: number): number
+  encoded(bytes: number): number
+  share(total: number, count: number): number
+  cacheable(bytes: number): number
+}
+const budget = new WebAssembly.Instance(new WebAssembly.Module(Buffer.from(wasm, 'base64'))).exports as unknown as Budget
+const MAX_IMAGE_BYTES = budget.image_limit()
+const PREVIEW_BYTES = budget.preview_limit()
 const MIMES: readonly DesignMockMime[] = ['image/png', 'image/jpeg', 'image/webp']
 export const DESIGN_REVISE = 'revise'
 export const DESIGN_APPROVE = 'approve'
@@ -23,7 +31,14 @@ const digest = (value: Buffer | string) => createHash('sha256').update(value).di
 const escapeHtml = (value: string) => value.replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]!)
 /** Field ids carry the page name so stored answers stay readable in later prompts. */
 const pageField = (page: string) => `page:${page.replace(/\s+/g, '_')}`
-const base64Length = (bytes: number) => Math.ceil(bytes / 3) * 4
+// Byte estimates include ignored whitespace. Decode into a bounded buffer
+// before rejecting, preserving Node's valid wrapped and unpadded inputs.
+function decodeBase64(data: string) {
+  if (data.length <= budget.encoded(MAX_IMAGE_BYTES)) return Buffer.from(data, 'base64')
+  const scratch = Buffer.allocUnsafe(MAX_IMAGE_BYTES + 1)
+  const length = scratch.write(data, 'base64')
+  return length > MAX_IMAGE_BYTES ? scratch : Buffer.from(scratch.subarray(0, length))
+}
 
 interface PreparedImage { label: string | null; caption: string | null; sourcePath: string | null; bytes: Buffer; sha256: string; mime: DesignMockMime; width: number; height: number }
 interface PreparedPage { page: string; field: string; images: PreparedImage[] }
@@ -46,10 +61,10 @@ export function createDesignMockService(host: DesignMockHost) {
     if (!raw || typeof raw !== 'object') throw new ValidationError(`${what}格式無效。`)
     const input = raw as Record<string, unknown>
     if (typeof input.dataBase64 !== 'string' || !input.dataBase64) throw new ValidationError(`${what}沒有圖片內容；請用 helper 的 path 欄位指定檔案。`)
-    const bytes = Buffer.from(input.dataBase64, 'base64')
+    const bytes = decodeBase64(input.dataBase64)
     if (!bytes.length || bytes.length > MAX_IMAGE_BYTES) throw new ValidationError(`${what}超過 10 MB 或是空的。`)
     const image = host.decodeImage(bytes)
-    if (!image || !MIMES.includes(image.mime as DesignMockMime) || !image.width || !image.height || image.width * image.height > 40_000_000) {
+    if (!image || !MIMES.includes(image.mime as DesignMockMime) || !budget.dimensions(image.width, image.height)) {
       throw new ValidationError(`${what}只接受 PNG、JPEG 或 WebP 圖片。`)
     }
     return {
@@ -61,7 +76,15 @@ export function createDesignMockService(host: DesignMockHost) {
 
   function preparePages(input: { page?: unknown; images?: unknown; pages?: unknown }): PreparedPage[] {
     const raw = Array.isArray(input.pages) ? input.pages : [{ page: input.page, images: input.images }]
-    if (!raw.length || raw.length > MAX_IMAGES_PER_PROPOSAL) throw new ValidationError('一次提案需要 1 到 8 個頁面。')
+    if (!budget.next_count(0, raw.length)) throw new ValidationError('一次提案需要 1 到 8 個頁面。')
+    // Reject excess options before allocating or decoding any image.
+    let total = 0
+    for (const entry of raw) {
+      const images = entry?.images
+      if (!Array.isArray(images) || !images.length) continue
+      total = budget.next_count(total, images.length)
+      if (!total) throw new ValidationError('一次提案最多 8 張圖。')
+    }
     const pages = raw.map((entry: unknown): PreparedPage => {
       const value = (entry ?? {}) as Record<string, unknown>
       const page = text(value.page, '頁面名稱', 40)!
@@ -75,7 +98,6 @@ export function createDesignMockService(host: DesignMockHost) {
       return { page, field: pageField(page), images }
     })
     if (new Set(pages.map(page => page.field)).size !== pages.length) throw new ValidationError('同一次提案的頁面名稱不能重複。')
-    if (pages.reduce((sum, page) => sum + page.images.length, 0) > MAX_IMAGES_PER_PROPOSAL) throw new ValidationError('一次提案最多 8 張圖。')
     return pages
   }
 
@@ -83,15 +105,19 @@ export function createDesignMockService(host: DesignMockHost) {
   async function formImages(pages: PreparedPage[]): Promise<Map<PreparedImage, { mime: string; bytes: Buffer }>> {
     const images = pages.flatMap(page => page.images)
     const result = new Map(images.map(image => [image, { mime: image.mime as string, bytes: image.bytes }]))
-    const total = () => [...result.values()].reduce((sum, value) => sum + base64Length(value.bytes.length), 0)
-    if (total() <= FORM_IMAGE_BUDGET) return result
-    const share = Math.floor((FORM_IMAGE_BUDGET / images.length) * 3 / 4)
+    const requiredShare = () => {
+      let total = 0
+      for (const value of result.values()) total += budget.encoded(value.bytes.length)
+      return budget.share(total, images.length)
+    }
+    const share = requiredShare()
+    if (!share) return result
     for (const image of images) {
       if (image.bytes.length <= share) continue
       const smaller = await host.shrinkImage(image.bytes, { maxBytes: share, sizes: [2400, 1800, 1400, 1000], mimes: MIMES })
       if (smaller) result.set(image, smaller)
     }
-    if (total() > FORM_IMAGE_BUDGET) throw new ValidationError('設計稿圖片太大，表單放不下；請縮小圖片或分成幾次提出。')
+    if (requiredShare()) throw new ValidationError('設計稿圖片太大，表單放不下；請縮小圖片或分成幾次提出。')
     return result
   }
 
@@ -124,7 +150,7 @@ export function createDesignMockService(host: DesignMockHost) {
 
   function assertCapacity(taskId: string, adding: number): void {
     const count = host.countMocks(taskId)
-    if (count + adding > MAX_ROWS_PER_TASK) throw new ValidationError(`這張任務已有 ${count} 張設計稿；請先移除不再需要的頁面。`)
+    if (!budget.capacity(count, adding)) throw new ValidationError(`這張任務已有 ${count} 張設計稿；請先移除不再需要的頁面。`)
   }
 
   /** Open proposals that offer options for any of these pages lose all their options and their form. */
@@ -311,13 +337,17 @@ export function createDesignMockService(host: DesignMockHost) {
     if (size === 'preview' && bytes.length > PREVIEW_BYTES) {
       let pending = previews.get(row.sha256)
       if (!pending) {
-        pending = host.shrinkImage(bytes, { maxBytes: PREVIEW_BYTES, sizes: [960, 720, 480], mimes: MIMES }).catch(() => null)
+        pending = host.shrinkImage(bytes, { maxBytes: PREVIEW_BYTES, sizes: [960, 720, 480], mimes: MIMES }).then(preview => {
+          // A small view into a large allocation must not pin its parent.
+          if (!preview || preview.bytes.buffer.byteLength <= PREVIEW_BYTES || !budget.cacheable(preview.bytes.length)) return preview
+          return { mime: preview.mime, bytes: Buffer.from(preview.bytes) }
+        }).catch(() => null)
         previews.set(row.sha256, pending)
         if (previews.size > 48) previews.delete(previews.keys().next().value!)
       }
       const preview = await pending
+      if ((!preview || !budget.cacheable(preview.bytes.length)) && previews.get(row.sha256) === pending) previews.delete(row.sha256)
       if (preview) return { id: row.id, sha256: row.sha256, size, mimeType: preview.mime, dataBase64: preview.bytes.toString('base64') }
-      previews.delete(row.sha256)
     }
     return { id: row.id, sha256: row.sha256, size, mimeType: row.mime, dataBase64: bytes.toString('base64') }
   }

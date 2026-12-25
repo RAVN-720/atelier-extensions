@@ -254,3 +254,53 @@ test('rejects unlabeled options, other image types and calls without the stage c
   await assert.rejects(service.proposeDesign({ ...s, token: '0'.repeat(64), key: 'design-bad', page: '頁', images: [image(null, 72)] }), { code: 'stage_capability' })
   assert.deepEqual(service.listDesignMocks({ taskId: s.taskId }).pages, [])
 })
+
+test('refuses excessive options across pages before any decoding', async t => {
+  const { host, service, stage } = setup(t)
+  let calls = 0
+  host.decodeImage = () => { calls++; throw new Error('unexpected decode') }
+  const pages = [4, 5].map((n, page) => ({ page: String(page), images: Array.from({ length: n }, (_, i) => image(String(i), i)) }))
+  await assert.rejects(service.proposeDesign({ ...stage(), key: 'design-extra', pages }), /最多 8 張圖/)
+  assert.equal(calls, 0)
+})
+
+test('stores only preview bytes when the host returns a view into a large buffer', async t => {
+  const { host, service } = setup(t)
+  const original = Buffer.alloc(200 * 1024, 3)
+  const backing = Buffer.alloc(300 * 1024, 7)
+  host.ready = () => true
+  host.mocks = () => [{ id: 'mock', sha256: digest(original), mime: 'image/png' }]
+  host.readMockFile = () => original
+  let shrinks = 0
+  host.shrinkImage = async () => { shrinks++; return { mime: 'image/png', bytes: backing.subarray(0, 4) } }
+  const input = { taskId: 't', mockId: 'mock', size: 'preview' }
+  const initial = await service.readDesignMockImage(input)
+  backing.fill(8)
+  assert.deepEqual(await service.readDesignMockImage(input), initial)
+  assert.equal(shrinks, 1)
+})
+
+test('bounds decoding while accepting base64 with extra whitespace', t => {
+  const { service, stage, host } = setup(t)
+  const input = { ...stage(), page: 'Page' }
+  const dataBase64 = ' '.repeat(14 * 1024 * 1024) + png(30)
+  service.setDesignMock({ ...input, image: { dataBase64 } })
+  host.decodeImage = () => { throw new Error('oversized image decoded') }
+  assert.throws(() => service.setDesignMock({ ...input, image: { dataBase64: 'A'.repeat(14 * 1024 * 1024) } }), /10 MB/)
+})
+
+test('shares concurrent preview work and retries oversized results', async t => {
+  const { host, service } = setup(t)
+  const original = Buffer.alloc(200 * 1024, 3)
+  host.ready = () => true
+  host.mocks = () => [{ id: 'mock', sha256: digest(original), mime: 'image/png' }]
+  host.readMockFile = () => original
+  let shrinks = 0
+  host.shrinkImage = async () => ({ mime: 'image/png', bytes: ++shrinks === 1 ? original : original.subarray(0, 4) })
+  const read = () => service.readDesignMockImage({ taskId: 't', mockId: 'mock', size: 'preview' })
+  const pair = await Promise.all([read(), read()])
+  assert.deepEqual(pair[0], pair[1])
+  assert.equal(shrinks, 1)
+  assert.deepEqual(await read(), await read())
+  assert.equal(shrinks, 2)
+})
