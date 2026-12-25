@@ -64,3 +64,36 @@ mod tests {
         }
     }
 }
+
+// Response chunks stay in a bounded per-request host buffer. Every byte,
+// including framing and trailing data after a ready event, counts.
+const MAX_REPLY: usize = 64 * 1024;
+#[no_mangle]
+pub extern "C" fn response_limit() -> usize {
+    MAX_REPLY
+}
+#[no_mangle]
+pub extern "C" fn response_step(events: bool, done: bool, used: f64, chunk: f64) -> u32 {
+    if done {
+        return if events { 0 } else { 1 };
+    }
+    if !(used >= 0. && chunk >= 0. && used + chunk <= MAX_REPLY as f64) {
+        return 0;
+    }
+    if events {
+        3
+    } else {
+        2
+    }
+}
+#[test]
+fn bounded_replies_and_explicit_stream_completion() {
+    assert_eq!(response_step(false, false, 65535., 1.), 2);
+    assert_eq!(response_step(true, false, 65536., 0.), 3);
+    assert_eq!(response_step(false, true, 65536., 0.), 1);
+    assert_eq!(response_step(true, true, 22., 0.), 0);
+    for size in [65537., 4294967297., -1., f64::NAN] {
+        assert_eq!(response_step(true, false, 0., size), 0);
+        assert_eq!(response_step(false, false, 0., size), 0);
+    }
+}

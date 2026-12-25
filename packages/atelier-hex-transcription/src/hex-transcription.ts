@@ -26,7 +26,6 @@ export function normalizeDictationText(text: string): string {
 }
 
 const MODEL = 'qwen3_asr06_b'
-const MAX_RESPONSE = 64 * 1024
 const BINARY_HASH = '583d7310f38f3b79dc151f366c3f134d6a4f9978275d01e7993e78983adb2945'
 const MODEL_HASH = 'f081b2d5e23bd669d92cc331d722a8a0681943b8e6f34b48996fd5c319b5acd8'
 const binary = (directory: string) => join(directory, 'Hex.app', 'Contents', 'MacOS', 'hex')
@@ -61,6 +60,8 @@ async function verifyProvisioned(directory: string) {
 // slice once. Fetch can send that immutable body without another typed array.
 const wire = new WebAssembly.Instance(new WebAssembly.Module(Buffer.from(wavBytes, 'base64'))).exports as unknown as {
   memory: WebAssembly.Memory
+  response_limit(): number
+  response_step(events: boolean, done: boolean, used: number, chunk: number): number
   wav_header(length: number): number
 }
 function wav(pcm: Buffer): Blob {
@@ -147,18 +148,32 @@ export function createHexVoiceRuntime(overrides: Partial<Dependencies> = {}) {
     if (!response.ok || response.redirected) { await response.body?.cancel(); throw failure() }
     return response
   }
-  async function text(response: Response): Promise<string> {
+  async function text(response: Response, events = false): Promise<string> {
     const reader = response.body?.getReader()
     if (!reader) throw failure()
-    const parts: Uint8Array[] = []
-    let size = 0
+    // Copy only the exposed bytes. A one-byte view may otherwise retain a
+    // whole transport buffer until the final read. No helper data enters Wasm.
+    const bytes = Buffer.alloc(wire.response_limit())
+    let size = 0, start = 0
     try {
       while (true) {
         const { done, value } = await reader.read()
-        if (done) return Buffer.concat(parts).toString('utf8')
-        size += value.byteLength
-        if (size > MAX_RESPONSE) throw failure()
-        parts.push(value)
+        const action = wire.response_step(events, done, size, value?.byteLength ?? 0)
+        if (!action) throw failure()
+        if (action === 1) return bytes.toString('utf8', 0, size)
+        const offset = size
+        bytes.set(value!, offset)
+        size += value!.byteLength
+        if (action !== 3) continue
+        for (let i = offset; i < size; i++) {
+          if (bytes[i] !== 10) continue
+          const line = bytes.toString('utf8', start, i).trim()
+          start = i + 1
+          if (!line.startsWith('data:')) continue
+          const event = JSON.parse(line.slice(5).trim())
+          if (event.type === 'error') throw failure()
+          if (event.type === 'ok') return ''
+        }
       }
     } finally { await reader.cancel().catch(() => {}); reader.releaseLock() }
   }
@@ -166,28 +181,7 @@ export function createHexVoiceRuntime(overrides: Partial<Dependencies> = {}) {
     const models: unknown = JSON.parse(await text(await request(current, '/models?language=zh', signal)))
     if (!Array.isArray(models) || !models.some(m => m?.id === MODEL && m.installed === true && m.verified === true)) throw unavailable()
     // Never call preparation for an absent/unverified model: that endpoint can download.
-    const response = await request(current, `/models/${MODEL}/prepare?language=zh`, signal, '{}')
-    const reader = response.body?.getReader()
-    if (!reader) throw failure()
-    let pending = '', total = 0
-    const decoder = new TextDecoder()
-    try {
-      while (true) {
-        const { value, done } = await reader.read()
-        if (done) throw failure()
-        total += value.byteLength
-        if (total > MAX_RESPONSE) throw failure()
-        pending += decoder.decode(value, { stream: true })
-        let newline: number
-        while ((newline = pending.indexOf('\n')) !== -1) {
-          const line = pending.slice(0, newline).trim(); pending = pending.slice(newline + 1)
-          if (!line.startsWith('data:')) continue
-          const event = JSON.parse(line.slice(5).trim())
-          if (event.type === 'error') throw failure()
-          if (event.type === 'ok') return
-        }
-      }
-    } finally { await reader.cancel().catch(() => {}); reader.releaseLock() }
+    await text(await request(current, `/models/${MODEL}/prepare?language=zh`, signal, '{}'), true)
   }
   function ready(current: Owner, signal: AbortSignal): Promise<void> {
     return new Promise((resolve, reject) => {

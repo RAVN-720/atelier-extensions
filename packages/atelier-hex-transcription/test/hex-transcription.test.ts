@@ -227,3 +227,29 @@ it('matches full-snapshot Taiwan conversion for mixed scripts, phrase context an
     expect(normalizeDictationText(text)).toBe(reference(text))
   }
 })
+
+describe('bounded helper frames', () => {
+  const fragmented = (input: string) => new Response(new ReadableStream({
+    start(controller) {
+      controller.enqueue(new Uint8Array(0))
+      for (const byte of Buffer.from(input)) {
+        const view = new Uint8Array(512).subarray(42, 43)
+        view[0] = byte
+        controller.enqueue(view)
+      }
+      controller.close()
+    }
+  }))
+  it('reads split UTF-8, event boundaries, empty chunks and the first terminal event', async () => {
+    const h = harness({ response: async path => path === '/models' ? models() : path.endsWith('/prepare')
+      ? fragmented('\uFEFFdata: {"type":"loading","message":"語音"}\r\ndata: {"type":"ok"}\ninvalid')
+      : fragmented('{"transcript":"确认🙂"}') })
+    expect((await h.runtime.transcribe(Buffer.from([0, 0]))).text).toBe('確認🙂')
+  })
+  it.each([65536,65537])('enforces a byte limit on the full event chunk (%i)', async size => {
+    const h = harness({ response: async path => path === '/models' ? models()
+      : new Response('data: {"type":"ok"}\n'.padEnd(size)) })
+    if (size === 65536) await expect(h.runtime.prepare()).resolves.toEqual({ ready: true })
+    else await expect(h.runtime.prepare()).rejects.toThrow('Hex')
+  })
+})

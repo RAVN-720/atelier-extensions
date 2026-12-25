@@ -13,5 +13,5 @@ The package validates the pinned files before launching the helper.
 Whole transcript snapshots use Rust and the s2tw tables from opencc-js 1.4.0.
 The build indexes the dictionaries by UTF-16 key and keeps their segmentation,
 normalization and Taiwan variant order. See THIRD_PARTY_NOTICES.md for licenses.
-Regenerate with `sh rust/build.sh` (Rust 1.91.1 and `wasm32-unknown-unknown`)
+Regenerate with `sh rust/build.sh` (Rust 1.100.1, Node 22.24.0 and `wasm32-unknown-unknown`)
 before bundling if the converter or dictionary dependency changes.
