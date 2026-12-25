@@ -24,6 +24,11 @@ __export(index_exports, {
   createWorktreeCacheService: () => createWorktreeCacheService
 });
 module.exports = __toCommonJS(index_exports);
+
+// src/report-wasm.json
+var wasm = "AGFzbQEAAAABMQVgCX9/f3x8f398fAF/YAJ8fAF/YAABfGAOf39/f3x8fHx8fHx8fHwBf2ADfHx8AX8DBwYAAQECAwQFAwEAAQYWA38BQYCABAt/AEGAgAQLfwBBgIAECwdiCQZtZW1vcnkCAApjb25zaXN0ZW50AAAFY291bnQAAQVmcmVzaAACCW93bmVyX2FnZQADCHByZXNzdXJlAAQGdm9sdW1lAAUKX19kYXRhX2VuZAMBC19faGVhcF9iYXNlAwIKtgYGbgACQCAARQ0AIAEgAnNFDQBBAA8LAkACQAJAIAENACAFDQFBAQ8LIANEAAAAAAAAAABhIAREAAAAAAAAAABhcSEBIAVFDQEgAUUNAQsgBiAHRAAAAAAAAAAAYXEgCEQAAAAAAAAAAGFxIQELIAELLgEBf0EAIQICQCAAmUT///////8/Q2VFDQAgACAA/Aa5Yg0AIAAgAWYhAgsgAgtAAQF/QQAhAgJAIACZRP///////z9DZUUNACAAIAFlRQ0AIAAgAPwGuWINACABIAChRAAAAACATyJBYyECCyACCwsARAAAAACATyJBC8MDAQF/QQAhDgJAIABBAksNAAJAAkAgAA0AIAWZRP///////z9DZQ0BDAILIAFFDQEgAEEBRyACc0UNASAFmUT///////8/Q2VFDQELIAaZRP///////z9DZUUNACAFRAAAAAAAAAAAZkUNACAFIAX8BrliDQAgB5lE////////P0NlRQ0AIAZEAAAAAAAAAABmRQ0AIAYgBvwGuWINACAImUT///////8/Q2VFDQAgB0QAAAAAAAAAAGZFDQAgByAH/Aa5Yg0AIAmZRP///////z9DZUUNACAIRAAAAAAAAAAAZkUNACAIIAj8BrliDQAgCplE////////P0NlRQ0AIAlEAAAAAAAAAABmRQ0AIAkgCfwGuWINACAKRAAAAAAAAAAAZkUNACAKIAr8BrliDQAgBSAEZUUNACAGIAVlRQ0AIAcgBmVFDQAgCiALZUUNACAHIAigIAVlRQ0AIAcgDGVFDQACQAJAAkAgAA4DAAECAQsgA0UNAiAFRAAAAAAAAAAAYg0CIAlEAAAAAAAAAABiDQILIAdEAAAAAAAAAABiDQEgCkQAAAAAAAAAAGINAQsgBiANZSACQQFzciEOCyAOC4MBAQF/QQAhAwJAIACZRP///////z9DZUUNACABmUT///////8/Q2VFDQAgAEQAAAAAAAAAAGZFDQAgACAA/Aa5Yg0AIAEgAfwGuWINACABRAAAAAAAAAAAZkUNACACmUT///////8/Q2VFDQAgAiAC/Aa5Yg0AIAEgAKEgAmEhAwsgAws=";
+
+// src/index.ts
 var import_node_fs = require("node:fs");
 var import_node_crypto = require("node:crypto");
 var import_node_path2 = require("node:path");
@@ -194,12 +199,15 @@ function foldOwners(owners, { home, source, dataDir, excludedRoots, maxIdleWorkt
 
 // src/index.ts
 var WORKTREE_CHILD_TIMEOUT_MS = 30 * 6e4;
+var policy = new WebAssembly.Instance(new WebAssembly.Module(Buffer.from(wasm, "base64"))).exports;
+var numeric = (value) => typeof value === "number" ? value : NaN;
+var count = (value, minimum = 0) => !!policy.count(numeric(value), minimum);
 function normalized2(value, home) {
   if (typeof value !== "string" || !value.trim() || value.includes("\0")) return null;
   const expanded = value.startsWith("~/") ? (0, import_node_path2.join)(home, value.slice(2)) : value;
   return (0, import_node_path2.isAbsolute)(expanded) ? (0, import_node_path2.resolve)(expanded) : null;
 }
-var validDomain = (domain) => !!domain && Array.isArray(domain.deleted) && Array.isArray(domain.planned) && ["pruned", "checked", "skipped"].includes(domain.status) && [[domain.deletedCount, domain.deleted], [domain.plannedCount, domain.planned]].every(([count2, paths]) => count2 === void 0 || Number.isSafeInteger(count2) && count2 >= paths.length);
+var validDomain = (domain) => !!domain && Array.isArray(domain.deleted) && Array.isArray(domain.planned) && ["pruned", "checked", "skipped"].includes(domain.status) && (domain.deletedCount === void 0 || count(domain.deletedCount, domain.deleted.length)) && (domain.plannedCount === void 0 || count(domain.plannedCount, domain.planned.length));
 var exclusions = /* @__PURE__ */ new Set(["stale-gitdir", "stale-registration", "missing-repository", "main-checkout", "protected-group"]);
 var blockers = /* @__PURE__ */ new Set([
   "boundary-changed",
@@ -222,7 +230,6 @@ var blockers = /* @__PURE__ */ new Set([
   "internal"
 ]);
 var isRecord = (value) => !!value && typeof value === "object" && !Array.isArray(value);
-var count = (n) => typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
 var validCounts = (values, codes) => isRecord(values) && Object.entries(values).every(([key, value]) => codes.has(key) && count(value));
 var validScan = (scan) => isRecord(scan) && Object.keys(scan).length === 3 && count(scan.queued) && validCounts(scan.exclusions, exclusions) && validCounts(scan.blockers, blockers);
 function validAvailability(report) {
@@ -277,10 +284,10 @@ function runEvidence(report, home, started, dryRun, relaySucceeded) {
 var CONTROL = "ATELIER_REFRESH_OWNERS_V1";
 var COMPLETION = "ATELIER_REFRESH_OWNERS_V2";
 var MAX_CONTROL = COMPLETION.length + 2;
-var MAX_OWNER_AGE = 10 * 6e4;
+var MAX_OWNER_AGE = policy.owner_age();
 var OWNER_REQUEST_MS = 9e4;
 var MAX_REFRESH_BYTES = 16 * 1024 ** 2;
-var fresh = (manifest, now) => Number.isSafeInteger(manifest.generatedAt) && manifest.generatedAt <= now && now - manifest.generatedAt < MAX_OWNER_AGE;
+var fresh = (manifest, now) => !!policy.fresh(numeric(manifest.generatedAt), now);
 function transientOwnerRead(error) {
   if (!(error instanceof Error)) return false;
   const code = error.code;
@@ -362,10 +369,27 @@ function relay(child, initial, started, read, completion) {
   };
 }
 function validPressure(p, domain, freedBytes, dryRun, early, queued = 0) {
-  if (!p || !["off", ...early ? [dryRun ? "preview" : "apply"] : []].includes(p.mode) || typeof p.reason !== "string" || !/^[a-z0-9-]{1,80}$/.test(p.reason) || ![p.considered, p.planned, p.deleted, p.failed, p.deferred, p.allocatedBytes].every(count) || p.considered > queued || p.planned > p.considered || p.deleted > p.planned || p.failed + p.deleted > p.considered || p.deleted > (domain.deletedCount ?? domain.deleted.length) || p.allocatedBytes > freedBytes || p.mode === "off" && (p.considered !== 0 || p.deferred !== 0 || !["disabled", "caller-excluded"].includes(p.reason)) || p.mode !== "apply" && (p.deleted !== 0 || p.allocatedBytes !== 0) || dryRun && p.planned > (domain.plannedCount ?? domain.planned.length)) return false;
+  if (!p || typeof p.reason !== "string" || !/^[a-z0-9-]{1,80}$/.test(p.reason)) return false;
+  const mode = ["off", "preview", "apply"].indexOf(p.mode);
+  if (!policy.pressure(
+    mode,
+    early,
+    dryRun,
+    p.reason === "disabled" || p.reason === "caller-excluded",
+    queued,
+    numeric(p.considered),
+    numeric(p.planned),
+    numeric(p.deleted),
+    numeric(p.failed),
+    numeric(p.deferred),
+    numeric(p.allocatedBytes),
+    freedBytes,
+    domain.deletedCount ?? domain.deleted.length,
+    domain.plannedCount ?? domain.planned.length
+  )) return false;
   const { availableBefore, availableAfter, deltaBytes } = p;
-  if (availableBefore !== null && !count(availableBefore) || availableAfter !== null && !count(availableAfter)) return false;
-  return availableBefore === null || availableAfter === null ? deltaBytes === null : Number.isSafeInteger(deltaBytes) && deltaBytes === availableAfter - availableBefore;
+  if (availableBefore === null || availableAfter === null) return deltaBytes === null && (availableBefore === null || count(availableBefore)) && (availableAfter === null || count(availableAfter));
+  return !!policy.volume(numeric(availableBefore), numeric(availableAfter), numeric(deltaBytes));
 }
 function createWorktreeCacheService(host, script, profile = () => ({})) {
   let live;
@@ -495,16 +519,35 @@ function createWorktreeCacheService(host, script, profile = () => ({})) {
       const removedWorktrees = removal ? removal.deletedCount ?? removal.deleted.length : 0;
       const plannedWorktrees = removal ? removal.plannedCount ?? removal.planned.length : 0;
       const deleted = (domain.deletedCount ?? domain.deleted.length) + removedWorktrees;
-      if (report.dryRun !== void 0 && report.dryRun !== !!options.dryRun || report.dryRun && (deleted || report.freedBytes) || domain.cacheOnly === true && (!removal || plannedWorktrees || removedWorktrees)) {
+      if (report.dryRun !== void 0 && typeof report.dryRun !== "boolean" || !policy.consistent(
+        report.dryRun !== void 0,
+        !!report.dryRun,
+        !!options.dryRun,
+        deleted,
+        report.freedBytes,
+        domain.cacheOnly === true,
+        !!removal,
+        plannedWorktrees,
+        removedWorktrees
+      )) {
         throw new Error("Inconsistent worktree cache report");
       }
       const evidence = runEvidence(report, host.home(), started, !!options.dryRun, authorityIntact);
-      const blocked = domain.worktrees?.filter((row) => row.owner === "finished" && (["uncommitted-changes", "untracked-files", "unpushed-commits", "not-merged", "hidden-index-flags", "stash"].includes(row.removal ?? "") || ["outputs-evidence", "protected-content", "nested-repository", "git-in-progress", "worktree-refs"].includes(row.retire ?? ""))) ?? [];
+      const blockedIds = /* @__PURE__ */ new Set();
+      let blockedWorktrees = 0;
+      if (domain.worktrees !== void 0 && !Array.isArray(domain.worktrees)) throw new Error("Invalid worktree list");
+      for (const row of domain.worktrees ?? []) {
+        if (row.owner !== "finished" || !(["uncommitted-changes", "untracked-files", "unpushed-commits", "not-merged", "hidden-index-flags", "stash"].includes(row.removal ?? "") || ["outputs-evidence", "protected-content", "nested-repository", "git-in-progress", "worktree-refs"].includes(row.retire ?? ""))) continue;
+        blockedWorktrees++;
+        if (options.source === "completed" && blockedIds.size < 20) {
+          for (const id of row.taskIds) {
+            blockedIds.add(id);
+            if (blockedIds.size === 20) break;
+          }
+        }
+      }
       const summary = {
-        ...options.source === "completed" && {
-          blockedWorktrees: blocked.length,
-          blockedTaskIds: [...new Set(blocked.flatMap((row) => row.taskIds))].slice(0, 20)
-        },
+        ...options.source === "completed" && { blockedWorktrees, blockedTaskIds: [...blockedIds] },
         freedBytes: report.freedBytes,
         deleted,
         skipped: domain.status === "skipped" ? { "worktree-caches": domain.reason ?? "unknown" } : {},
@@ -571,15 +614,25 @@ function createWorktreeCacheService(host, script, profile = () => ({})) {
 }
 function activate(context) {
   const stops = /* @__PURE__ */ new Set();
+  let disposed = false;
   context.onDispose?.(() => {
+    disposed = true;
     for (const stop of stops) void stop();
     stops.clear();
   });
   context.features.register("worktree-caches", {
     createService(host) {
       const service = createWorktreeCacheService(host, (0, import_node_path2.join)(__dirname, "bin", "worktree-caches.mjs"), () => context.profile?.() ?? {});
-      stops.add(service.stopChildren);
-      return service;
+      let callers = 0;
+      return { ...service, async run(options) {
+        if (disposed) return null;
+        if (++callers === 1) stops.add(service.stopChildren);
+        try {
+          return await service.run(options);
+        } finally {
+          if (--callers === 0) stops.delete(service.stopChildren);
+        }
+      } };
     }
   });
 }
