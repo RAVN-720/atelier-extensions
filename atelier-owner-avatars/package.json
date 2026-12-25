@@ -5,7 +5,7 @@
     "zh-TW": "負責人頭像",
     "en": "Owner Avatars"
   },
-  "version": "1.1.3",
+  "version": "1.1.4",
   "description": "Owner avatar generation, prepared artwork and user-selected replacement for Atelier",
   "main": "./index.cjs",
   "engines": {
