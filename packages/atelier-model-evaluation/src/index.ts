@@ -1,6 +1,4 @@
-import { compareBenchmarks } from './comparisons'
-import { deriveModelCell } from './classifier'
-import { createBenchmarks } from './benchmarks'
+import { compareBenchmarks, createBenchmarks, deriveModelCell } from './benchmarks'
 import { createTrialPolicy } from './trials'
 type Context = { features: { register(id: string, feature: object): void } }
 export function activate(context: Context): void {

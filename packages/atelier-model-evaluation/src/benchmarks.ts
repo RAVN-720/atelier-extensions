@@ -1,4 +1,6 @@
 import type { ModelBenchmarkCell, ModelPresetSummary, ModelBenchmarkResult, ModelBenchmarkCaseResult } from '@atelier-main/model-benchmark-contract'
+import { wasm } from './evaluation-wasm.json'
+import type { ModelTaskCell } from '@atelier-shared/contracts/model-routing'
 import type { BenchmarkHost } from '@atelier-main/model-evaluation-feature'
 interface BenchmarkCase { id: string; prompt: string; expected: unknown; source?: string; expectedSource?: string }
 interface Preset { id: string; title: string; version: number; cell: ModelBenchmarkCell; cases: BenchmarkCase[] }
@@ -137,4 +139,71 @@ async function runModelBenchmark(input: { runtime: 'codex' | 'claude'; model: st
 }
 
 return { listModelPresets, runModelBenchmark }
+}
+
+interface Evaluation {
+  edge(from: number, to: number): void
+  downstream(nodes: number, start: number, goal: number): number
+  cell(evidence: boolean, uncertainty: number, steps: number): number
+  reset(): void
+  observe(passed: boolean, input: number, output: number, cached: number): void
+  passed(): number
+  coverage(): number
+  tokens(which: number): number
+}
+const compiled = new WebAssembly.Module(Buffer.from(wasm, 'base64'))
+const instance = () => new WebAssembly.Instance(compiled).exports as unknown as Evaluation
+const policy = instance()
+
+export function deriveModelCell(assessment: unknown, category: ModelTaskCell['category']): ModelTaskCell | null {
+  if (!assessment || typeof assessment !== 'object') return null
+  const a = assessment as Record<string, unknown>
+  const uncertainty = (a.dimensions as Record<string, unknown> | undefined)?.uncertainty
+  // Missing evidence distinguishes legacy parser defaults from an actual assessment.
+  const code = policy.cell(typeof a.reason === 'string' && !!a.reason.trim(),
+    typeof uncertainty === 'number' ? uncertainty : NaN, typeof a.estimatedSteps === 'number' ? a.estimatedSteps : NaN)
+  return code ? { category, complexity: (code >> 2) as 1 | 2 | 3, workload: (code & 3) as 1 | 2 | 3 } : null
+}
+
+export function downstream(edges: Iterable<{ from_node_id: string; to_node_id: string }>, start: string, goal: string) {
+  const ids = new Map<string, number>()
+  function id(key: string) {
+    if (!ids.has(key)) ids.set(key, ids.size)
+    return ids.get(key)!
+  }
+  const from = id(start), to = id(goal)
+  // The edge array and graph scratch space die with this validation call.
+  const guest = instance()
+  for (const edge of edges) guest.edge(id(edge.from_node_id), id(edge.to_node_id))
+  return !!guest.downstream(ids.size, from, to)
+}
+
+export function compareBenchmarks(benchmarks: Array<Record<string, unknown>>) {
+  const comparisons: Array<Record<string, unknown>> = []
+  for (const b of benchmarks) {
+    if (b.status !== 'done' || !b.result_json) continue
+    try {
+      const r = JSON.parse(String(b.result_json)) as ModelBenchmarkResult
+      if (!Array.isArray(r.cases)) continue
+      policy.reset()
+      let legacyCache = false
+      for (const c of r.cases) {
+        const usage = c.usage
+        if (usage === undefined) throw new Error('Missing benchmark usage')
+        const cached = usage?.cachedInputTokens ?? 0
+        if (typeof cached !== 'number') legacyCache = true
+        policy.observe(!!c.passed, typeof usage?.inputTokens === 'number' ? usage.inputTokens : NaN,
+          typeof usage?.outputTokens === 'number' ? usage.outputTokens : NaN, typeof cached === 'number' ? cached : 0)
+      }
+      const coverage = policy.coverage()
+      const cachedInputTokens = coverage !== 1 ? null : legacyCache
+        ? r.cases.reduce((n, c) => n + (c.usage?.cachedInputTokens ?? 0), 0) : policy.tokens(2)
+      comparisons.push({ benchmarkId: b.id, model: r.model, runtime: r.runtime, cell: r.cell, presetHash: r.presetHash,
+        qualityPassed: r.passed, passedCases: policy.passed(), totalCases: r.cases.length,
+        elapsedMs: r.completedAt - r.startedAt, inputTokens: coverage === 1 ? policy.tokens(0) : null,
+        outputTokens: coverage === 1 ? policy.tokens(1) : null, cachedInputTokens,
+        usageCoverage: coverage, limitations: r.limitations, costRank: null })
+    } catch { /* Ignore unreadable saved results. */ }
+  }
+  return comparisons
 }

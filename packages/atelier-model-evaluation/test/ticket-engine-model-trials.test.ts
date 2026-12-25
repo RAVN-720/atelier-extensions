@@ -19,7 +19,7 @@ import { startHoldReason } from '@atelier-main/start-holds'
 /** The engine with the real trial rules: which model and session a retry of a trial's candidate gets. */
 const script = vi.hoisted(() => ({ budget: null as unknown, spawns: [] as { model?: string; home?: string; resume?: string; effort?: string }[] }))
 vi.mock('@atelier-main/stage-runner', async original => ({ ...await original<typeof import('@atelier-main/stage-runner')>(),
-  spawnStageRun: vi.fn((opts: { model?: string; resumeSessionId?: string; reasoningEffort?: string; environment?: Record<string, string> }) => {
+  spawnStageRunAsync: vi.fn(async (opts: { model?: string; resumeSessionId?: string; reasoningEffort?: string; environment?: Record<string, string> }) => {
     script.spawns.push({ model: opts.model, home: opts.environment?.CODEX_HOME, resume: opts.resumeSessionId, effort: opts.reasoningEffort })
     return { pid: 4242, outFile: '/tmp/none' }
   }),
@@ -177,10 +177,15 @@ describe('a start that throws before its record exists', () => {
   })
   describe('nor one that ends without a record and changes nothing', () => {
     const attempts = () => vi.mocked(console.warn).mock.calls.filter(([text]) => String(text).includes('lost its fallback')).length
-    /** The sweep plans without a time, the start with one. */
+    /** The sweep and start both plan without a timestamp. For an unstable
+     * destination, let each sweep through and park the following start. */
     const planPark = (inSweep: boolean) => {
       const real = retryState.planAttempt
-      return vi.spyOn(retryState, 'planAttempt').mockImplementation((...args) => { const planned = real(...args); return (args[1]?.now === undefined) === inSweep ? { ...planned, park: true } : planned })
+      let calls = 0
+      return vi.spyOn(retryState, 'planAttempt').mockImplementation((...args) => {
+        const planned = real(...args)
+        return inSweep || ++calls % 2 === 0 ? { ...planned, park: true } : planned
+      })
     }
     beforeEach(() => { vi.spyOn(console, 'warn').mockImplementation(() => {}) })
     afterEach(() => { vi.mocked(console.warn).mockRestore() })
