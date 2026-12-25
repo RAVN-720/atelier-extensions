@@ -1,5 +1,6 @@
 //! Minute-based calendar math. Host retains the calendar, clock, ids and labels.
 mod repeat;
+mod replan;
 mod report;
 mod triage;
 use std::cell::RefCell;
@@ -317,6 +318,9 @@ fn now(input: &[f64]) -> Option<Vec<f64>> {
     Some(result)
 }
 fn run(method: u32, v: &[f64]) -> Option<Vec<f64>> {
+    if method == 7 {
+        return replan::replan(v);
+    }
     if method == 6 {
         return triage::learned(v);
     }
@@ -339,6 +343,10 @@ fn run(method: u32, v: &[f64]) -> Option<Vec<f64>> {
         slots.sort_by(|a, b| a.start.total_cmp(&b.start))
     }
     match method {
+        8 => {
+            let (from, to) = replan::gap(&slots, a, hi);
+            Some(vec![from, to])
+        }
         3 => Some(vec![
             fits(&slots, work != 0., a, b, buffer, lo, hi) as u8 as f64
         ]),

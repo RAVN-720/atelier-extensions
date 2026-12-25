@@ -382,3 +382,13 @@ export type TimeboxProcedureName = keyof TimeboxProcedures
 
 /** Bus/SSE event that invalidates timebox reads: `timebox:changed` with `{ date }`. */
 export type TimeboxChangedEvent = { name: 'timebox:changed'; payload: { date: string } }
+
+export type ReplanEvent =
+  /** 「還要 40 分」/ 完成或還要多久: the block (default: the one the user is in) ends N minutes later. */
+  | { kind: 'extend'; minutes: number; blockId?: string | null }
+  /** 「晚 20 分」: the block the user is in runs N minutes long; between blocks, the next one starts N later. */
+  | { kind: 'delay'; minutes: number }
+  /** 「插一件事 1 小時」: a new focus item after the current block. */
+  | { kind: 'insert'; minutes: number; title: string }
+  /** 「這件今天做不完」: stop the block now; what is left of it goes to tomorrow. */
+  | { kind: 'cantFinish'; blockId?: string | null }

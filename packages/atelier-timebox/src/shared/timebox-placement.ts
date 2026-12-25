@@ -168,9 +168,12 @@ export function placeDay(input: PlacementInput): PlacementResult {
 
 /** The free gap a block's original slot sits in, for notes like 「13:40–14:00 只剩 20 分，放不下」. */
 export function gapNote(occupied: readonly Interval[], originalStart: number, minutes: number, workEnd: number): string | null {
-  const before = occupied.filter(other => other.start <= originalStart).reduce((end, other) => Math.max(end, other.end), -1)
+  const [from, to] = query(8, occupied, [0, originalStart, 0, 0, workEnd, 0])
+  return describeGap(from, to, minutes)
+}
+
+export function describeGap(before: number, after: number, minutes: number): string | null {
   if (before < 0) return null
-  const after = occupied.filter(other => other.start >= before).reduce((start, other) => Math.min(start, other.start), workEnd)
   const room = after - before
   if (room <= 0) return null
   return room < minutes ? `${formatRange(before, after)} 只剩 ${room} 分，放不下` : `${formatRange(before, after)} 扣掉緩衝放不下`
