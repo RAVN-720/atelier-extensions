@@ -5,10 +5,25 @@ interface Engine {
   reserve(length: number): number
   evaluate(method: number): number
   output(): number
+  rank_run(model: number, input: number, cache: number, output: number, at: number, account: number, group: number): number
 }
 
 const moduleBytes = new WebAssembly.Module(Buffer.from(wasm, 'base64'))
 let instance: Engine | undefined
+
+// A ranking owns its aggregation state. Dropping the instance on success or
+// error also releases the largest window and isolates reentrant host calls.
+export function evaluateRanking<T>(feed: (push: Engine['rank_run']) => void): T {
+  const guest = new WebAssembly.Instance(moduleBytes).exports as unknown as Engine
+  feed(guest.rank_run)
+  return result<T>(guest, 0)
+}
+
+function result<T>(guest: Engine, method: number): T {
+  const size = guest.evaluate(method)
+  if (!size) throw new Error('Invalid usage records')
+  return JSON.parse(Buffer.from(guest.memory.buffer, guest.output(), size).toString('utf8'))
+}
 
 export function evaluate<T>(method: number, capacity: number, write: (put: (n: number) => void) => void): T {
   // The writer can call a host labeler or classifier which itself needs the
@@ -22,11 +37,9 @@ export function evaluate<T>(method: number, capacity: number, write: (put: (n: n
   let offset = 0
   write(value => { data.setFloat64(offset, value, true); offset += 8 })
   if (offset < bytes) guest.reserve(offset)
-  const size = guest.evaluate(method)
-  if (!size) throw new Error('Invalid usage records')
-  const result = JSON.parse(Buffer.from(guest.memory.buffer, guest.output(), size).toString('utf8'))
+  const value = result<T>(guest, method)
   if (guest.memory.buffer.byteLength <= 8 * 1024 * 1024) instance = guest
-  return result
+  return value
 }
 
 /** Reconstruct forecasts at intake, independently of delivery credit and retries. */
