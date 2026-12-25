@@ -1,4 +1,6 @@
-import { msg, t as uiText, useLocale as useUiLocale } from './messages'
+import viewCatalog from './messages.compiled.json'
+import { compiledMessages, useLocale as useUiLocale } from '../../view-ui/i18n'
+const { msg, t: uiText } = compiledMessages(viewCatalog)
 import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { ConnectAccountButton } from '../../view-ui/ConnectAccountButton'

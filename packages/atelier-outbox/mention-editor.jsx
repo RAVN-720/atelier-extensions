@@ -2,7 +2,9 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { MultilineInput, Pressable } from '../../view-ui/Controls'
 import { LoadingSkeleton } from '../../view-ui/LoadingSkeleton'
-import { t as uiText } from './messages'
+import viewCatalog from './messages.compiled.json'
+import { compiledMessages } from '../../view-ui/i18n'
+const { t: uiText } = compiledMessages(viewCatalog)
 import { githubBoundary } from './serialize.cjs'
 
 // Keep the native textarea for selection, copy, IME and mobile keyboards. Its

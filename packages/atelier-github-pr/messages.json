@@ -1,7 +1,4 @@
-import { messages } from '../../view-ui/i18n'
-export { getLocale, useLocale } from '../../view-ui/i18n'
-
-export const { t, msg } = messages({
+{
   "帳號設定": "Account settings",
   "目前沒有可讀取的儲存庫。": "No repositories are accessible yet.",
   "選擇 GitHub 權杖": "Choose a GitHub token",
@@ -101,4 +98,4 @@ export const { t, msg } = messages({
   "請至少開啟一個開任務的時機。": "Turn on at least one reason to open a task.",
   "請從 設定 → GitHub 操作。": "Do this from Settings → GitHub.",
   "請重新整理連線。": "Refresh the connection."
-})
+}

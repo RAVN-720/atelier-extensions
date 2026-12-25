@@ -1,4 +1,6 @@
-import { getLocale, t as uiText, useLocale as useUiLocale } from './messages'
+import viewCatalog from './messages.compiled.json'
+import { compiledMessages, getLocale, useLocale as useUiLocale } from '../../view-ui/i18n'
+const { t: uiText } = compiledMessages(viewCatalog)
 import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Button, Checkbox, Input } from '../../view-ui/Controls'

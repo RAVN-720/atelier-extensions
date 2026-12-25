@@ -1,7 +1,4 @@
-import { messages } from '../../view-ui/i18n'
-export { getLocale, useLocale } from '../../view-ui/i18n'
-
-export const { t, msg } = messages({
+{
   "帳號設定": "Account settings",
   "Google 拒絕了這項操作，請檢查帳號權限。": "Google refused this action. Check your account permissions.",
   "請重新連接 Google 帳號。": "Reconnect your Google account.",
@@ -52,4 +49,4 @@ export const { t, msg } = messages({
   "這個 Google 帳號的連線已移除，請重新連接。": "This Google connection was removed. Reconnect the account.",
   "管理員移除了 Atelier 的 Google 設定，請管理員到 設定 → 憑證 → 連線應用程式 重新設定。": "Ask an administrator to set up Google again in Settings → Credentials → Connected apps.",
   "無法連上 Google，稍後會重試。": "Could not connect to Google. Retrying automatically."
-})
+}

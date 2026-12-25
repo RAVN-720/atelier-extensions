@@ -1,7 +1,4 @@
-import { messages } from '../../view-ui/i18n'
-export { getLocale, useLocale } from '../../view-ui/i18n'
-
-export const { t, msg } = messages({
+{
   "帳號設定": "Account settings",
   "Google 帳號": "Google Account",
   "OAuth 用戶端": "OAuth Client",
@@ -33,4 +30,4 @@ export const { t, msg } = messages({
   "選擇專案": "Select a project",
   "重新連接": "Reconnect",
   "需要重新連接": "Reconnect required"
-})
+}
