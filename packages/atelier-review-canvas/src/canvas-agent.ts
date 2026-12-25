@@ -475,14 +475,19 @@ interface ImageReference {
 }
 
 // Reuse only the current revision, never historical reads or image authorizations.
-// Each index is private to this async staging run. No content crosses into Wasm.
-function currentPlaces(doc: CanvasDoc, threads: CanvasThread[], revision: number) {
+// Keep only a compact page number per current thread across image reads.
+// The subject map and private Wasm instance never escape this synchronous call.
+function currentPages(doc: CanvasDoc, threads: CanvasThread[], revision: number) {
   const slots = new Map<string, number>()
+  const guest = canvasKernel()
+  let count = 0
   for (const thread of threads) if (thread.anchorRev === revision) {
     const id = subjectId(thread.anchor)
-    if (!slots.has(id)) slots.set(id, slots.size)
+    let slot = slots.get(id)
+    if (slot === undefined) { slot = slots.size; slots.set(id, slot) }
+    guest.anchor_slot(slot)
+    count++
   }
-  const guest = canvasKernel()
   let remaining = slots.size
   const visit = (id: string, page: number) => {
     const slot = slots.get(id)
@@ -493,10 +498,9 @@ function currentPlaces(doc: CanvasDoc, threads: CanvasThread[], revision: number
     visit(page.id, i)
     for (const section of page.sections ?? []) visit(section.id, i)
   }
-  return (thread: CanvasThread) => {
-    const page = guest.anchor_page(slots.get(subjectId(thread.anchor))!)
-    return page ? canvasPlace({ pages: [doc.pages[page - 1]] }, thread.anchor) : null
-  }
+  if (!count) return null
+  const ptr = guest.anchor_project()
+  return new Uint32Array(guest.memory.buffer, ptr, count).slice()
 }
 
 export function createCanvasImageStager(host: CanvasReplyHost) {
@@ -525,7 +529,8 @@ export function createCanvasImageStager(host: CanvasReplyHost) {
       for (const page of doc?.pages ?? []) for (const block of page.blocks) {
         if (block.image) await add(block.image, { kind: 'page-image', pageId: page.id, blockId: block.id, revision: canvas.current_rev })
       }
-      const lookup = doc && settlement.needs_index(doc.pages.length, threads.length) ? currentPlaces(doc, threads, canvas.current_rev) : null
+      const lookup = doc && settlement.needs_index(doc.pages.length, threads.length) ? currentPages(doc, threads, canvas.current_rev) : null
+      let currentIndex = 0
       for (const thread of threads) {
         // Text-only anchors have no attachment references, regardless of conversation length.
         let ids: string[] | undefined
@@ -534,7 +539,9 @@ export function createCanvasImageStager(host: CanvasReplyHost) {
         if (thread.crop) await add(thread.crop, { ...reference(), kind: 'comment-crop' })
         const current = thread.anchorRev === canvas.current_rev
         const original = current ? doc : canvasDoc(canvas.id, thread.anchorRev)
-        const place = current && lookup ? lookup(thread) : original && canvasPlace(original, thread.anchor)
+        const page = current && lookup ? lookup[currentIndex++] : undefined
+        const place = page === undefined ? original && canvasPlace(original, thread.anchor)
+          : page ? canvasPlace({ pages: [doc!.pages[page - 1]] }, thread.anchor) : null
         const blocks = place?.block ? [place.block] : (place?.section ?? place?.page)?.blocks ?? []
         for (const block of blocks) if (block.image) await add(block.image, { ...reference(), blockId: block.id, kind: 'comment-image' })
       }

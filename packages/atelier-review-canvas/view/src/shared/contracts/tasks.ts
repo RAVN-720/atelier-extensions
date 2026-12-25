@@ -1,6 +1,9 @@
 import type { TaskAppearance } from '../task-appearance'
-import type { PreviewState, PullRequestState, QuickLinkIssueState } from '../../../packages/extension-sdk/index'
-export type { PreviewState, PullRequestState } from '../../../packages/extension-sdk/index'
+// The three wire types used by this view's task snapshot. Keep the original
+// issue states here because newer SDKs include additional values.
+export type PreviewState = 'queued' | 'building' | 'ready' | 'failed' | 'not_deployed' | 'skipped'
+export type PullRequestState = 'draft' | 'open' | 'conflict' | 'merged' | 'closed'
+type QuickLinkIssueState = 'backlog' | 'todo' | 'in_progress' | 'in_review' | 'done' | 'canceled' | 'duplicate'
 export type TaskStatus = 'backlog' | 'in_progress' | 'done' | 'canceled'
 
 export type TaskReportSource = 'gleap' | 'slack_customer' | 'slack_bm'

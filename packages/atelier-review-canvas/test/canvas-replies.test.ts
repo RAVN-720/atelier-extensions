@@ -438,3 +438,22 @@ it('checks raw UTF-16 length before trimming and accepts the exact limit on repa
   expect(JSON.parse(runs[1]).correction.validationError).toBe('回覆太長，請重試。')
   expect(f.replies()).toEqual([{ id: 'agent:size', body: '🚀' }])
 })
+
+it('projects only current-revision anchors in thread order between historical image reads', async () => {
+  const image = { sha256: 'a'.repeat(64), mime: 'image/png' as const, width: 1, height: 1, bytes: 3 }
+  const current: CanvasDoc = { pages: ['p', 'q'].map(id => ({ id, title: id, blocks: [{ id, nature: 'source', image }] })) }
+  const previous: CanvasDoc = { pages: [{ id: 'p', title: 'old', blocks: [{ id: 'previous', nature: 'source', image }] }] }
+  const canvasDoc = vi.fn(() => previous)
+  const { host } = fixture({
+    canvasDoc, canvasImage: () => image,
+    readCanvasImage: async () => ({ sha256: image.sha256, mimeType: image.mime, dataBase64: 'YWJj', size: 'full' })
+  })
+  const p = host.threadView('p')
+  const q = { ...p, anchor: { ...p.anchor, pageId: 'q' } }
+  const old = { ...p, anchorRev: 0 }
+  const staged = await createCanvasImageStager(host).prepareCanvasImages(canvas('allowed'), current, [q, old, p, old, q])
+  try {
+    expect(staged.references.map(ref => ref.blockId)).toEqual(['p', 'q', 'q', 'previous', 'p', 'previous', 'q'])
+    expect(canvasDoc.mock.calls).toEqual([['allowed', 0], ['allowed', 0]])
+  } finally { staged.dispose() }
+})
