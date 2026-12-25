@@ -54,3 +54,11 @@ it("charts the Atelier Owner's four KPIs from rolling windows, oldest first, wit
   expect(series[3].breakdown).toEqual(['Atelier 30 · 無專案 5'])
   expect(scoreboardKpiSeries({} as unknown as OwnerScoreboard)).toEqual([])
 })
+
+it('keeps the server metric order and date axis aligned with the chart', async () => {
+  const { default: schema } = await import('../src/kpi-keys.json')
+  const { default: display } = await import('./kpi-display.json')
+  expect(Object.keys(display.metrics)).toEqual(schema.keys)
+  expect(KPI_DAYS).toBe(schema.days)
+  expect(KPI_DAYS).toBe(30)
+})

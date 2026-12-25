@@ -9,13 +9,22 @@ import { ArrowDown, ArrowLeft, ArrowUp, ChevronDown, ChevronRight, X } from 'luc
 import { LoadingSkeleton } from '../../../view-ui/LoadingSkeleton'
 import type { OwnerScoreboard } from '@atelier-shared/contracts/atelier-owner'
 import type { OwnerSummary } from '@atelier-shared/contracts/owners'
-import { ownerAvatarColor } from './owner-avatar-palette'
+import display from './kpi-display.json'
 import type { WorkspaceClient } from './transport'
 import { OwnerAvatar } from './OwnerAuthor'
 import { useConfirmedRead, useOwnerProfile } from './useOwners'
 import { formatKpi, KPI_DAYS, metricKpiSeries, scoreboardKpiSeries, type KpiSeries } from './owner-kpi-series'
 
 export { formatKpi }
+
+// Browser handles can be arbitrary Unicode. Preserve the shared code point hash.
+export function ownerTint(handle: string): string {
+  if (Object.hasOwn(display.reserved, handle)) return display.reserved[handle as keyof typeof display.reserved]
+  let hash = 0
+  for (const char of handle) hash = (hash * 31 + char.codePointAt(0)!) >>> 0
+  return display.tints[hash % display.tints.length]
+}
+
 const SCOREBOARD_POLL_MS = 60_000
 const HEIGHT = 112, LEFT = 40, RIGHT = 10, TOP = 8, BOTTOM = 22
 const shortDate = (date: string) => `${Number(date.slice(5, 7))}/${Number(date.slice(8, 10))}`
@@ -38,7 +47,7 @@ export function OwnerKpi({ client, owner, variant, onClose }: {
   const close = variant === 'panel'
     ? <Button variant="icon" type="button" aria-label={uiText("關閉 KPI 趨勢")} onClick={onClose}><X size={18}/></Button>
     : <Button variant="icon" type="button" aria-label={uiText("返回對話")} onClick={onClose}><ArrowLeft size={20}/></Button>
-  return <Drawer as="aside" className="owner-kpi" data-variant={variant} data-tint={ownerAvatarColor(owner.handle).tint} aria-label={msg`${owner.name} KPI 趨勢`}>
+  return <Drawer as="aside" className="owner-kpi" data-variant={variant} data-tint={ownerTint(owner.handle)} aria-label={msg`${owner.name} KPI 趨勢`}>
     <PageHeader className="owner-kpi-head">
       {variant === 'page' && close}
       <OwnerAvatar owner={owner} size={40}/>

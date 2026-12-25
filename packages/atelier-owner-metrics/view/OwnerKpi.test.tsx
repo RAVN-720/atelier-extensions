@@ -2,7 +2,7 @@
 import '@testing-library/jest-dom/vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, it } from 'vitest'
-import { OwnerKpi } from './OwnerKpi'
+import { OwnerKpi, ownerTint } from './OwnerKpi'
 import { OwnerAvatar } from './OwnerAuthor'
 import { ownersTestClient } from '@atelier-client/test-fixtures/owners-client'
 import { ownerFixtures } from '@atelier-client/test-fixtures/owners'
@@ -50,4 +50,13 @@ it('shows the latest value of every metric while opening independent charts in p
   expect(container.querySelectorAll('.owner-kpi-svg')).toHaveLength(2)
   fireEvent.click(summaries[0])
   expect(container.querySelectorAll('.owner-kpi-svg')).toHaveLength(1)
+})
+
+it('keeps reserved tints and legacy Unicode handle colours', () => {
+  expect(['atelier', 'release', 'capacity', 'coach', 'dispatch', 'hr'].map(ownerTint))
+    .toEqual(['sky', 'terracotta', 'sage', 'lilac', 'butter', 'sage'])
+  for (const handle of ['__proto__', 'toString', 'constructor', '測試', '🌱空間', 'e\u0301', '']) {
+    const hash = [...handle].reduce((n, char) => (n * 31 + char.codePointAt(0)!) >>> 0, 0)
+    expect(ownerTint(handle)).toBe(['sky', 'terracotta', 'sage', 'lilac', 'butter', 'rose'][hash % 6])
+  }
 })
