@@ -10,3 +10,5 @@ Build with `npm run build`, verify with `npm test`, and pack with
 `npm pack --offline`. The archive bundles the messaging dependency.
 Install the unpacked package using the Atelier extension CLI and restart the
 daemon. Existing device registrations and delivery receipts remain in use.
+
+The bundled SDK initializes on the first send. Rust defines the allowed data keys and classifies error codes without accessing tokens, credentials or message bodies. Rebuild the embedded policy with `sh rust/build.sh` before `npm run build` when its source changes.

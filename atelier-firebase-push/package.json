@@ -5,7 +5,7 @@
     "zh-TW": "Firebase",
     "en": "Firebase"
   },
-  "version": "1.0.6",
+  "version": "1.0.7",
   "description": "Firebase Cloud Messaging transport for Atelier mobile notifications",
   "main": "./dist/index.cjs",
   "engines": {
