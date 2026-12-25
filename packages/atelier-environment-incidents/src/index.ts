@@ -1,8 +1,188 @@
-import type { IncidentContext } from '@atelier-shared/incident-evidence'
 import type { RunTranscriptMessage } from '@atelier-shared/contracts/transcripts'
+import type Database from 'better-sqlite3'
+import type { IncidentObservation, OpenIncident } from '@atelier-main/environment-incident-store'
 import type { EnvironmentIncidentHost } from '@atelier-main/environment-incident-runtime'
-import type { IncidentObservation } from '@atelier-main/environment-incident-store'
-import { assessIncidentEvidence, decideIncident, observerPolicy } from './environment-incident-decision'
+import { createHash } from 'node:crypto'
+import type { IncidentContext, IncidentProblem } from '@atelier-shared/incident-evidence'
+import { incident, match as matchQuestion, reasons } from './questions.json'
+import { wasm } from './evidence-wasm.json'
+
+export type EvidenceGate = { verdict: 'none' | 'needs_evidence'; reason: string } | { verdict: 'candidate'; problem: IncidentProblem }
+
+type Kernel = {
+  memory: WebAssembly.Memory
+  query_ptr(index: number): number
+  query_len(index: number): number
+  inspect(kind: number, pending: boolean): number
+  finish(completed: boolean, next: number, size: number): number
+  retry_at(now: number): number
+  more(count: number, stopped: boolean): boolean
+  gate(version: boolean, observed: number, now: number, ...facts: boolean[]): number
+  history_start(now: number): number
+  can_retry(attempt: number): boolean
+  match_index(index: number, len: number): number
+  admit(rows: number, matched: boolean, resolved: boolean, shadow: boolean): number
+}
+// Preserve JS regexp semantics for Unicode, multiline commands and exact wait
+// messages. The Rust kernel requests predicates synchronously in Fact order.
+const expressions = new Map<number, RegExp>()
+let current: ((pattern: RegExp, source: number) => boolean) | undefined
+type Snapshot = { same(i: number): boolean; count(i: number, window: number): number }
+let snapshot: Snapshot | undefined
+const kernel = new WebAssembly.Instance(new WebAssembly.Module(Buffer.from(wasm, 'base64')), {
+  evidence: {
+    matches(index: number, ptr: number, bytes: number, insensitive: boolean, source: number) {
+      let pattern = expressions.get(index)
+      if (!pattern) {
+        pattern = new RegExp(Buffer.from(kernel.memory.buffer, ptr, bytes).toString(), source === 1 ? 'gi' : insensitive ? 'i' : '')
+        expressions.set(index, pattern)
+      }
+      return current!(pattern, source)
+    },
+    same: (index: number) => snapshot!.same(index),
+    count: (index: number, window: number) => snapshot!.count(index, window)
+  }
+}).exports as unknown as Kernel
+const messageKinds: readonly string[] = ['command', 'tool', 'agent', 'error']
+export function assessIncidentEvidence(message: string, context?: IncidentContext | null, now = Date.now()): EvidenceGate {
+  const previous = current
+  let residual = ''
+  current = (pattern, source) => {
+    if (source === 1) { residual = message.replace(pattern, '').trim(); return !residual }
+    return pattern.test(source === 2 ? residual : source === 3 ? context!.command! : message)
+  }
+  let code: number
+  try {
+    code = kernel.gate(context?.version === 1, Number.isFinite(context?.observedAt) ? context!.observedAt : NaN,
+      now, !!context?.recovered, context?.exitCode === 0, context?.kind === 'agent',
+      context?.kind !== 'error' && context?.exitCode == null, !!context?.runtime, !!context?.cwd, !!context?.command)
+  } finally { current = previous }
+  const candidate = (type: IncidentProblem['type'], resource: string, title: string): EvidenceGate =>
+    ({ verdict: 'candidate', problem: { type, resource, title, fingerprint: '' } })
+  switch (code) {
+    case 15: return candidate('memory_pressure', 'memory', '記憶體壓力阻止執行')
+    case 16: return candidate('disk_space', context!.cwd ?? 'host-filesystem', '磁碟空間不足')
+    case 17: return candidate('provider_rate_limit', context!.runtime!, '模型服務請求受限')
+    case 18: return candidate('dependency_missing', context!.cwd!, '工作目錄缺少依賴套件')
+    case 19: return candidate('permission_denied', context!.cwd!, '工作目錄存取權限受阻')
+    default:
+      if (!reasons[Math.abs(code)]) throw new Error('Unknown incident outcome')
+      return { verdict: code < 0 ? 'none' : 'needs_evidence', reason: reasons[Math.abs(code)] }
+  }
+}
+export function incidentFingerprint(host: string, problem: Pick<IncidentProblem, 'type' | 'resource'>): string {
+  return createHash('sha256').update(JSON.stringify([host, problem.type, problem.resource])).digest('hex')
+}
+
+const reads = Array.from({ length: 6 }, (_, i) =>
+  Buffer.from(kernel.memory.buffer, kernel.query_ptr(i), kernel.query_len(i)).toString())
+const history = reads[4]
+enum Action { Retry, Closed, Duplicate, Shadow, Capacity, Link, Create }
+
+/** JEV supplies triage and matching; only the transaction can admit a repair. */
+export async function decideIncident(db: Database.Database, observation: IncidentObservation,
+  create: (evidence: IncidentObservation) => { taskId: string; nodeId: string; title: string },
+  host: Pick<EnvironmentIncidentHost, 'policy' | 'decide' | 'store'>,
+  running: () => boolean = () => true): Promise<string | null> {
+  if (!running()) return null
+  const { decide, store, policy } = host
+  const { incidentMode, incidentGeneration, incidentCircuitOpen, reserveIncidentDecision, tripIncidentCircuit } = policy
+  const { observationIsCurrent } = store
+  const processed = () => db.prepare('SELECT state,incident_id FROM environment_observations WHERE id=?').get(observation.id) as { state: string; incident_id: string | null } | undefined
+  const prior = processed()
+  if (!prior || prior.state !== 'pending') return prior?.incident_id ?? null
+  const mode = incidentMode(db), generation = incidentGeneration(db)
+  if (mode === 'off' || incidentCircuitOpen(db)) return null
+  const valid = () => running() && incidentMode(db) === mode && incidentGeneration(db) === generation && !incidentCircuitOpen(db)
+  const save = (state: string, reason: string, fingerprint: string | null = null) => {
+    db.prepare("UPDATE environment_observations SET state=?,error=NULL,decision_json=?,fingerprint=? WHERE id=? AND state='pending'")
+      .run(state, JSON.stringify({ verdict: state, reason, mode, at: Date.now() }), fingerprint, observation.id)
+  }
+  if (!observationIsCurrent(db, observation)) { save('stale', 'source_step_no_longer_current'); return null }
+  // Reload context: a later successful command may have arrived after this item was selected.
+  const contextRow = db.prepare('SELECT context_json FROM environment_observations WHERE id=?').get(observation.id) as { context_json: string | null }
+  try { observation = { ...observation, context: contextRow.context_json ? JSON.parse(contextRow.context_json) : null } } catch { observation = { ...observation, context: null } }
+  const gate = assessIncidentEvidence(observation.message, observation.context)
+  if (gate.verdict !== 'candidate') { save(gate.verdict, gate.reason); return null }
+  const fingerprint = incidentFingerprint(observation.host, gate.problem)
+  if (!reserveIncidentDecision(db)) return null
+  db.prepare('UPDATE environment_observations SET attempts=attempts+1 WHERE id=?').run(observation.id)
+  const first = await decide({ state: { message: observation.message, host: observation.host, taskId: observation.taskId,
+    stepId: observation.stepId, execution: observation.context, problem: gate.problem }, questions: {
+    incident: { type: 'choice', instructions: incident.instructions, criteria: { ...incident.criteria } }
+  } })
+  if (!valid()) return null
+  if (!['none', 'needs_evidence', 'environmental'].includes(first.incident)) throw new Error('Invalid incident classification')
+  if (first.incident !== 'environmental') { save(first.incident, 'jev_triage', fingerprint); return null }
+  for (let attempt = 0; kernel.can_retry(attempt); attempt++) {
+    const source = observation.host
+    const candidates = db.prepare(history).all(source, fingerprint, kernel.history_start(Date.now())) as OpenIncident[]
+    const criteria: Record<string, unknown> = { ...matchQuestion.criteria }
+    candidates.forEach((candidate, index) => { criteria[`i${index}`] = candidate })
+    const second = await decide({ state: { message: observation.message, execution: observation.context, host: observation.host, problem: gate.problem }, questions: {
+      match: { type: 'choice', instructions: matchQuestion.instructions, criteria }
+    } })
+    if (!valid()) return null
+    if (second.match === 'uncertain') { save('needs_evidence', 'uncertain_identity', fingerprint); return null }
+    const match = second.match === 'new' ? null : /^i\d+$/.test(second.match)
+      ? candidates[kernel.match_index(Number(second.match.slice(1)), candidates.length)] : undefined
+    if (second.match !== 'new' && !match) throw new Error('Invalid incident match')
+    const result = db.transaction(() => {
+      if (!valid()) return { id: null }
+      const current = processed()
+      if (current?.state !== 'pending') return { id: current?.incident_id ?? null }
+      if (!observationIsCurrent(db, observation)) { save('stale', 'source_step_no_longer_current'); return { id: null } }
+      const fresh = db.prepare('SELECT context_json FROM environment_observations WHERE id=?').get(observation.id) as { context_json: string | null }
+      const finalGate = assessIncidentEvidence(observation.message, fresh.context_json ? JSON.parse(fresh.context_json) : null)
+      if (finalGate.verdict !== 'candidate') { save(finalGate.verdict, finalGate.reason, fingerprint); return { id: null } }
+      // Compare one SQLite row at a time in the original JSON key order.
+      // A second full array and two complete evidence strings can be very large.
+      const rows = db.prepare(history).iterate(source, fingerprint, kernel.history_start(Date.now()))
+      const previous = snapshot
+      let action: Action
+      try {
+        snapshot = {
+          same(i) {
+            const row = rows.next()
+            if (row.done || i === candidates.length) return !!row.done && i === candidates.length
+            const value = row.value as OpenIncident, expected = candidates[i]
+            const keys = Object.keys(value) as (keyof OpenIncident)[], original = Object.keys(expected)
+            return keys.length === original.length && keys.every((k, n) => k === original[n] && value[k] === expected[k])
+          },
+          count(i, window) {
+            const args = i === 0 ? [fingerprint, Date.now() - window, kernel.history_start(Date.now())]
+              : i === 1 ? [fingerprint] : i === 2 ? [Date.now() - window] : []
+            return (db.prepare(reads[i]).get(source, ...args) as { n: number } | undefined)?.n ?? 0
+          }
+        }
+        action = kernel.admit(candidates.length, !!match, match?.resolvedAt != null, mode === 'shadow')
+      } finally { snapshot = previous; rows.return?.() }
+      switch (action) {
+        case Action.Retry: return null
+        case Action.Closed: save('needs_evidence', 'recent_closed_or_dismissed_identity', fingerprint); return { id: null }
+        case Action.Duplicate: save('needs_evidence', 'same_fingerprint_already_open', fingerprint); return { id: null }
+        case Action.Shadow: save('shadow', match ? `would_link:${match.id}` : 'would_create', fingerprint); return { id: null }
+        case Action.Capacity: tripIncidentCircuit(db, 'Creation cap: 3 in 10 minutes or 2 open per host'); return { id: null }
+        case Action.Link: case Action.Create: break
+        default: throw new Error('Invalid incident admission')
+      }
+      let id = match?.id
+      if (action === Action.Create) {
+        const task = create(observation); id = crypto.randomUUID()
+        db.prepare(`INSERT INTO environment_incidents (id,task_id,node_id,title,evidence,host,created_at,fingerprint) VALUES (?,?,?,?,?,?,?,?)`)
+          .run(id, task.taskId, task.nodeId, task.title, observation.message, observation.host, Date.now(), fingerprint)
+      }
+      if (id == null) throw new Error('Missing admitted incident')
+      db.prepare(`INSERT OR IGNORE INTO environment_incident_links (incident_id,task_id,step_id,node_id,visit_id,created_at) VALUES (?,?,?,?,?,?)`)
+        .run(id, observation.taskId, observation.stepId, observation.nodeId, observation.visitId, Date.now())
+      db.prepare("UPDATE environment_observations SET state='linked',incident_id=?,error=NULL,decision_json=?,fingerprint=? WHERE id=?")
+        .run(id, JSON.stringify({ verdict: 'environmental', match: second.match, mode }), fingerprint, observation.id)
+      return { id }
+    }).immediate()
+    if (result) return result.id
+  }
+  throw new Error('Incident candidates changed; retry observation')
+}
 
 /** Visit messages in order, retaining one cursor per nesting level. */
 export function* transcriptRows(rows: RunTranscriptMessage[]): Generator<RunTranscriptMessage> {
@@ -23,28 +203,14 @@ export function collectEnvironmentObservations(host: EnvironmentIncidentHost): v
   const since = (db.prepare("SELECT value FROM environment_observer_meta WHERE key='since'").get() as { value: number }).value
   // Filter completed cursors in SQLite. Snapshot before changing a cursor,
   // keeping the existing stage-then-chat traversal and one chunk per source.
-  const sources = db.prepare(`
-    SELECT s.*, c.offset AS cursorOffset FROM (
-    SELECT 'stage:' || r.id AS source, r.id AS runId, r.task_id AS taskId, r.node_id AS nodeId, r.visit_id AS visitId,
-      'agent-runs' AS directory, r.completed_at AS completedAt
-      FROM task_stage_records r JOIN task_node_visits v ON v.id=r.visit_id
-      WHERE v.status='active' AND r.created_at>=? AND NOT EXISTS (SELECT 1 FROM task_stage_records newer WHERE newer.visit_id=r.visit_id AND newer.created_at>r.created_at)
-    UNION ALL
-    SELECT 'chat:' || r.id, r.id, c.task_id, sr.node_id, sr.visit_id, 'chat-runs', r.completed_at
-      FROM chat_turns r JOIN conversations c ON c.id=r.conversation_id JOIN tasks t ON t.id=c.task_id
-      LEFT JOIN task_stage_records sr ON sr.id=c.task_record_id
-      WHERE t.status!='done' AND (t.workflow_id IS NULL OR sr.visit_id IS NOT NULL)
-      AND r.started_at>=? AND NOT EXISTS (SELECT 1 FROM chat_turns newer WHERE newer.conversation_id=r.conversation_id AND newer.started_at>r.started_at)
-    ) s LEFT JOIN environment_observer_cursors c ON c.id=s.source
-    WHERE COALESCE(c.finished,0)=0
-  `).all(since, since) as Array<{ cursorOffset: number | null; source: string; runId: string; taskId: string; nodeId: string | null; visitId: string | null; directory: Parameters<EnvironmentIncidentHost['readCapture']>[0]; completedAt: number | null }>
+  const sources = db.prepare(reads[5]).all(since, since) as Array<{ cursorOffset: number | null; source: string; runId: string; taskId: string; nodeId: string | null; visitId: string | null; directory: Parameters<EnvironmentIncidentHost['readCapture']>[0]; completedAt: number | null }>
   // One bounded chunk per source per sweep; no whole transcript retained.
   for (const source of sources) {
     const { origin, transcript } = host.readCapture(source.directory, source.runId, source.completedAt == null, source.cursorOffset ?? 0)
     const stepId = source.visitId ? `visit:${source.visitId}` : `task:${source.taskId}`
     db.transaction(() => {
       for (const message of transcriptRows(transcript.messages)) {
-        const action = observerPolicy.inspect(message.kind, !!message.pending)
+        const action = kernel.inspect(messageKinds.indexOf(message.kind), !!message.pending)
         if (!action) continue
         const context: IncidentContext = { version: 1, sourceId: source.source, kind: message.kind as IncidentContext['kind'],
           command: action === 1 ? message.text : null, cwd: origin.cwd, runtime: origin.runtime,
@@ -61,7 +227,7 @@ export function collectEnvironmentObservations(host: EnvironmentIncidentHost): v
           stepId, host: host.hostname(), message: text, createdAt: Date.now(), context })
       }
       db.prepare(`INSERT INTO environment_observer_cursors VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET offset=excluded.offset,finished=excluded.finished`)
-        .run(source.source, transcript.nextOffset, observerPolicy.finish(source.completedAt != null, transcript.nextOffset, transcript.size))
+        .run(source.source, transcript.nextOffset, kernel.finish(source.completedAt != null, transcript.nextOffset, transcript.size))
     }).immediate()
   }
 }
@@ -86,7 +252,7 @@ export function startObserver(host: EnvironmentIncidentHost): () => void {
       deliverIncidentEvents(db, host.publish)
       if (incidentMode(db) === 'off') return
       collectEnvironmentObservations(host)
-      for (let count = 0; observerPolicy.more(count, stopped); count++) {
+      for (let count = 0; kernel.more(count, stopped); count++) {
         const observation = pendingObservation(db)
         if (!observation || incidentCircuitOpen(db) || incidentMode(db) === 'off') break
         const generation = incidentGeneration(db)
@@ -98,7 +264,7 @@ export function startObserver(host: EnvironmentIncidentHost): () => void {
           recordIncidentDecisionFailure(db)
           // Persist retry, never silently classify provider failure as non-incident.
           db.prepare('UPDATE environment_observations SET retry_at=?,error=? WHERE id=? AND state=\'pending\'')
-            .run(observerPolicy.retryAt(Date.now()), 'JEV 判斷未完成，將重試', observation.id)
+            .run(kernel.retry_at(Date.now()), 'JEV 判斷未完成，將重試', observation.id)
         }
       }
     } catch (error) { console.warn('[environment-observer] Sweep failed:', error instanceof Error ? error.message : 'unknown') }
