@@ -1,0 +1,84 @@
+//! A service remembers the last 128 distinct warning digests. Never retain
+//! original error text, child output, or host references in this module.
+use std::cell::RefCell;
+const WARNING_LIMIT: usize = 128;
+type Digest = [i64; 4];
+struct Warnings {
+    entries: [Digest; WARNING_LIMIT],
+    next: usize,
+    size: usize,
+}
+impl Warnings {
+    const fn new() -> Self {
+        Self {
+            entries: [[0; 4]; WARNING_LIMIT],
+            next: 0,
+            size: 0,
+        }
+    }
+    fn remember(&mut self, digest: Digest) -> bool {
+        if self.entries[..self.size].contains(&digest) {
+            return false;
+        }
+        self.entries[self.next] = digest;
+        self.next = (self.next + 1) % WARNING_LIMIT;
+        self.size = (self.size + 1).min(WARNING_LIMIT);
+        true
+    }
+}
+thread_local! {static WARNINGS:RefCell<Warnings>=const{RefCell::new(Warnings::new())};}
+#[no_mangle]
+pub extern "C" fn warn(a: i64, b: i64, c: i64, d: i64) -> bool {
+    WARNINGS.with_borrow_mut(|w| w.remember([a, b, c, d]))
+}
+#[no_mangle]
+pub extern "C" fn count(value: f64, minimum: f64) -> bool {
+    value >= minimum && value <= 9007199254740991. && value.fract() == 0.
+}
+#[no_mangle]
+pub extern "C" fn capacity(freed: f64, before: f64, after: f64) -> bool {
+    [freed, before, after]
+        .iter()
+        .all(|value| value.is_finite() && *value >= 0.)
+}
+#[no_mangle]
+pub extern "C" fn failed(status_failed: bool, upload_failed: bool, error: bool) -> bool {
+    status_failed || upload_failed || error
+}
+#[no_mangle]
+pub extern "C" fn max_stdout() -> u32 {
+    64 * 1024 * 1024
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn distinct_ring() {
+        let mut warnings = Warnings::new();
+        for i in 0..128 {
+            assert!(warnings.remember([i; 4]));
+            assert!(!warnings.remember([i; 4]));
+        }
+        assert!(!warnings.remember([0; 4]));
+        assert!(warnings.remember([128; 4]));
+        assert!(warnings.remember([0; 4]));
+        assert!(!warnings.remember([127; 4]));
+        assert_eq!(warnings.size, WARNING_LIMIT);
+    }
+    #[test]
+    fn counters() {
+        assert!(count(5., 5.));
+        for x in [4., 5.1, 9007199254740992., f64::NAN, f64::INFINITY] {
+            assert!(!count(x, 5.));
+        }
+        assert!(capacity(8., 10., 6.));
+        assert!(!capacity(0., -1., 2.));
+        assert!(!capacity(0., 0., f64::NAN));
+    }
+    #[test]
+    fn prior_upload_failures() {
+        assert!(failed(false, true, false));
+        assert!(failed(false, false, true));
+        assert!(!failed(false, false, false));
+    }
+}
