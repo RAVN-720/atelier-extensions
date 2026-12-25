@@ -1,5 +1,6 @@
 import { gunzipSync } from 'node:zlib'
 import dictation from './dictation-wasm.json'
+import wavBytes from './wav-wasm.json'
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { createReadStream } from 'node:fs'
 import { chmod, stat } from 'node:fs/promises'
@@ -25,7 +26,6 @@ export function normalizeDictationText(text: string): string {
 }
 
 const MODEL = 'qwen3_asr06_b'
-const MAX_PCM = 24_000 * 2 * 60
 const MAX_RESPONSE = 64 * 1024
 const BINARY_HASH = '583d7310f38f3b79dc151f366c3f134d6a4f9978275d01e7993e78983adb2945'
 const MODEL_HASH = 'f081b2d5e23bd669d92cc331d722a8a0681943b8e6f34b48996fd5c319b5acd8'
@@ -57,15 +57,21 @@ async function verifyProvisioned(directory: string) {
   } catch { throw unavailable() }
 }
 
-/** The wire PCM is always mono signed 16-bit little-endian at 24 kHz. */
-function wav(pcm: Buffer): Buffer {
-  const body = Buffer.allocUnsafe(pcm.length + 44)
-  body.write('RIFF', 0); body.writeUInt32LE(body.length - 8, 4); body.write('WAVEfmt ', 8)
-  body.writeUInt32LE(16, 16); body.writeUInt16LE(1, 20); body.writeUInt16LE(1, 22)
-  body.writeUInt32LE(24_000, 24); body.writeUInt32LE(48_000, 28)
-  body.writeUInt16LE(2, 32); body.writeUInt16LE(16, 34)
-  body.write('data', 36); body.writeUInt32LE(pcm.length, 40); pcm.copy(body, 44)
-  return body
+// Rust sees only the length. Blob copies the header and the requested PCM
+// slice once. Fetch can send that immutable body without another typed array.
+const wire = new WebAssembly.Instance(new WebAssembly.Module(Buffer.from(wavBytes, 'base64'))).exports as unknown as {
+  memory: WebAssembly.Memory
+  wav_header(length: number): number
+}
+function wav(pcm: Buffer): Blob {
+  const address = wire.wav_header(pcm.length)
+  if (!address) throw failure()
+  const header = new Uint8Array(wire.memory.buffer, address, 44)
+  // Node Blob cannot directly accept views backed by SharedArrayBuffer.
+  const samples = pcm.buffer instanceof ArrayBuffer
+    ? new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.length)
+    : Uint8Array.from(pcm)
+  return new Blob([header, samples], { type: 'audio/wav' })
 }
 
 type Owner = { child: ChildProcessWithoutNullStreams; controller: AbortController; url: string; token: string }
@@ -132,11 +138,11 @@ export function createHexVoiceRuntime(overrides: Partial<Dependencies> = {}) {
       if (rejectAbort) controller.signal.removeEventListener('abort', rejectAbort)
     }
   }
-  async function request(current: Owner, path: string, signal: AbortSignal, body?: Buffer | string) {
+  async function request(current: Owner, path: string, signal: AbortSignal, body?: Blob | string) {
     const response = await deps.fetch(current.url + path, {
       method: body === undefined ? 'GET' : 'POST', redirect: 'error', signal,
-      headers: { Authorization: `Bearer ${current.token}`, ...(body === undefined ? {} : { 'Content-Type': Buffer.isBuffer(body) ? 'audio/wav' : 'application/json' }) },
-      body: body === undefined ? undefined : typeof body === 'string' ? body : new Uint8Array(body),
+      headers: { Authorization: `Bearer ${current.token}`, ...(body === undefined ? {} : { 'Content-Type': typeof body === 'string' ? 'application/json' : body.type }) },
+      body,
     })
     if (!response.ok || response.redirected) { await response.body?.cancel(); throw failure() }
     return response
@@ -246,7 +252,7 @@ export function createHexVoiceRuntime(overrides: Partial<Dependencies> = {}) {
     return promise
   }
   async function transcribe(pcm: Buffer): Promise<{ text: string; warning: string }> {
-    if (!Buffer.isBuffer(pcm) || !pcm.length || pcm.length % 2 || pcm.length > MAX_PCM) throw new Error('錄音格式無效或超過 60 秒，原錄音仍保留。')
+    if (!Buffer.isBuffer(pcm) || !wire.wav_header(pcm.length)) throw new Error('錄音格式無效或超過 60 秒，原錄音仍保留。')
     if (busy) throw new Error('Hex 正在處理另一段錄音，原錄音仍保留，請稍後重試。')
     busy = true
     let current: Owner | null = null

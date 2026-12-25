@@ -65,7 +65,8 @@ describe('Hex local voice runtime', () => {
     expect(String(url)).toBe('http://127.0.0.1:41379/transcriptions?model=qwen3_asr06_b&language=zh')
     expect(init?.redirect).toBe('error')
     expect(init?.headers).toEqual({ Authorization: 'Bearer secret-test-token-only', 'Content-Type': 'audio/wav' })
-    const body = Buffer.from(init!.body as Uint8Array)
+    expect(init!.body).toBeInstanceOf(Blob)
+    const body = Buffer.from(await (init!.body as Blob).arrayBuffer())
     expect(body.subarray(0, 4).toString()).toBe('RIFF')
     expect(body.readUInt32LE(24)).toBe(24_000)
     expect(body.readUInt16LE(22)).toBe(1)
@@ -123,7 +124,26 @@ describe('Hex local voice runtime', () => {
     expect(cancel).toHaveBeenCalledTimes(1)
   })
 
+  it('snapshots the exact PCM slice, including shared buffers and the full minute boundary', async () => {
+    const h = harness()
+    for (const buffer of [new ArrayBuffer(2_880_016), new SharedArrayBuffer(20)]) {
+      const pcm = Buffer.from(buffer, 8, buffer.byteLength - 16)
+      pcm.fill(37)
+      await h.runtime.transcribe(pcm)
+      const body = h.fetch.mock.calls.at(-1)![1]!.body as Blob
+      pcm.fill(99)
+      expect(body.size).toBe(44 + pcm.length)
+      expect(body.type).toBe('audio/wav')
+      const bytes = Buffer.from(await body.arrayBuffer())
+      expect(bytes.readUInt32LE(4)).toBe(36 + pcm.length)
+      expect(bytes.readUInt32LE(28)).toBe(48000)
+      expect(bytes.readUInt32LE(40)).toBe(pcm.length)
+      expect(bytes.subarray(44).equals(Buffer.alloc(pcm.length, 37))).toBe(true)
+    }
+  })
+
   it.each([
+  Buffer.alloc(1),
   Buffer.alloc(0),
   Buffer.alloc(2_880_002)
 ])('rejects malformed/overlong PCM before any helper effect', async pcm => {
