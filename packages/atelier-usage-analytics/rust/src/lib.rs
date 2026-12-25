@@ -1,4 +1,5 @@
 mod delivery;
+mod steps;
 mod calibration;
 use serde::Serialize;
 use std::cmp::Ordering;
@@ -210,6 +211,7 @@ fn run(method: u32, data: &[u8]) -> Option<Vec<u8>> {
         2 if data.len() == 32 => serde_json::to_vec(&weight(numbers(data))).ok(),
         3..=5 => calibration::run(method, data),
         6 => delivery::run(data),
+        7 => steps::run(data),
         _ => None,
     }
 }

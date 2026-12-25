@@ -42,3 +42,9 @@ The host reads the ledger, identifies accounts, maps display labels, preserves l
 ### Delivery groups
 
 Rust credits each delivered task to its project and tier, then allocates points to lanes and models by headline tokens. Cache-only tasks keep their cached input in the unknown groups. The host retains the SQL queries, dimensions and display labels. Task parts remain adjacent in the numeric input, so a group only needs the most recent task ordinal to count distinct tasks. Module memory is reused only when idle and below the retention limit.
+
+The Rust kernel groups stage attempts and routed cells using dense local
+IDs. Text stays on the host. A delivery report reads each task assessment
+once and caches each selected profile only until that report returns.
+SQLite returns one forecast detail row per selected task, breaking ties
+between equally costly named steps by node ID.

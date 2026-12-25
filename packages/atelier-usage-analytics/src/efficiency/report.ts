@@ -1,6 +1,9 @@
+/// <reference types="vite/client" />
 /** Exact request tokens vs. delivered work. Prices and quota are never inputs. */
-import { readForecasts } from './forecast-reads'
-import { evaluate, type Calibration } from './calibration'
+import sampleSql from './samples.sql?raw'
+import breakdownSql from './breakdown.sql?raw'
+import deliveriesSql from './deliveries.sql?raw'
+import { evaluate, calibrate, deliveryTrend, type LiveDelivery, type Sample, type Calibration } from './calibration'
 import type { EfficiencyReportHost } from '@atelier-main/efficiency-report-host'
 import type { WorkflowTier } from '@atelier-shared/workflow-tiers'
 import type { EfficiencyDays, EfficiencyDimension, EfficiencyGroup, EfficiencyReport, EfficiencyReportInput, EfficiencyStep, EfficiencyStepCell, ModelTokens, TokenCounts, UsageKind } from '@atelier-shared/contracts/efficiency'
@@ -41,7 +44,7 @@ export function buildTokenEfficiencyReport(host: EfficiencyReportHost, input: Ef
   const params = { fallback: JSON.stringify(fallback, columns), from, to }
   const all = <T>(sql: string): T[] => read.all<T>(`${cte} ${sql}`, [params])
   const one = <T>(sql: string): T => read.one<T>(`${cte} ${sql}`, [params])!
-  const tasks = all<{ id: string; points: number; projectId: string | null; projectName: string | null; workflowName: string | null; forkedFromName: string | null }>(`SELECT d.task_id AS id, COALESCE(w.credited_points,0) AS points,
+  const tasks = all<{ id: string; assessment: string | null; points: number; projectId: string | null; projectName: string | null; workflowName: string | null; forkedFromName: string | null }>(`SELECT d.task_id AS id, t.complexity AS assessment, COALESCE(w.credited_points,0) AS points,
     t.project_id AS projectId,p.name AS projectName,wf.name AS workflowName,f.name AS forkedFromName
     FROM delivered d JOIN work_units w ON w.task_id=d.task_id LEFT JOIN tasks t ON t.id=d.task_id
     LEFT JOIN projects p ON p.id=t.project_id LEFT JOIN workflows wf ON wf.id=t.workflow_id LEFT JOIN workflows f ON f.id=wf.forked_from_workflow_id`)
@@ -111,8 +114,8 @@ export function buildTokenEfficiencyReport(host: EfficiencyReportHost, input: Ef
   const shares = one<{ rework: number; retry: number; unclassified: number }>(`SELECT COALESCE(SUM(CASE WHEN (${rework})=1 THEN MAX(0,input_tokens-cached_input_tokens)+output_tokens ELSE 0 END),0) AS rework,
     COALESCE(SUM(CASE WHEN attempt>1 AND (${rework})=0 THEN MAX(0,input_tokens-cached_input_tokens)+output_tokens ELSE 0 END),0) AS retry,
     COALESCE(SUM(CASE WHEN (${rework}) IS NULL THEN MAX(0,input_tokens-cached_input_tokens)+output_tokens ELSE 0 END),0) AS unclassified FROM task_ledger l`)
-  type RecordRow = { taskId: string; assessment: string | null; id: string; nodeId: string; visitKey: string; rework: number | null; workflowId: string; workflowName: string; nodeName: string; runtime: string; retained: number }
-  const records = all<RecordRow>(`SELECT r.task_id AS taskId,t.complexity AS assessment,r.id,r.node_id AS nodeId,COALESCE(r.visit_id,r.id) AS visitKey,
+  type RecordRow = { taskId: string; id: string; nodeId: string; visitKey: string; rework: number | null; workflowId: string; workflowName: string; nodeName: string; runtime: string; retained: number }
+  const records = all<RecordRow>(`SELECT r.task_id AS taskId,r.id,r.node_id AS nodeId,COALESCE(r.visit_id,r.id) AS visitKey,
     COALESCE((SELECT MAX(l.is_rework) FROM task_ledger l WHERE l.stage_record_id=r.id),
       CASE WHEN v.id IS NOT NULL THEN CASE WHEN ${host.reworkVisitSql} THEN 1 ELSE 0 END END) AS rework,
     COALESCE(n.workflow_id,t.workflow_id,'') AS workflowId,COALESCE(w.name,'') AS workflowName,
@@ -120,7 +123,7 @@ export function buildTokenEfficiencyReport(host: EfficiencyReportHost, input: Ef
     FROM task_stage_records r JOIN delivered d ON d.task_id=r.task_id LEFT JOIN tasks t ON t.id=r.task_id
     LEFT JOIN task_node_visits v ON v.id=r.visit_id LEFT JOIN workflow_nodes n ON n.id=r.node_id LEFT JOIN workflows w ON w.id=COALESCE(n.workflow_id,t.workflow_id)
     UNION ALL
-    SELECT l.task_id AS taskId,t.complexity AS assessment,l.stage_record_id AS id,l.node_id AS nodeId,COALESCE(l.visit_id,l.stage_record_id) AS visitKey,MAX(l.is_rework) AS rework,
+    SELECT l.task_id AS taskId,l.stage_record_id AS id,l.node_id AS nodeId,COALESCE(l.visit_id,l.stage_record_id) AS visitKey,MAX(l.is_rework) AS rework,
       COALESCE(n.workflow_id,'') AS workflowId,COALESCE(w.name,'') AS workflowName,COALESCE(n.name,l.node_id) AS nodeName,
       COALESCE(n.assignee_type,MAX(CASE WHEN l.kind<>'subagent' THEN l.runtime END),MAX(l.runtime),'') AS runtime,1 AS retained
     FROM task_ledger l LEFT JOIN tasks t ON t.id=l.task_id LEFT JOIN workflow_nodes n ON n.id=l.node_id LEFT JOIN workflows w ON w.id=n.workflow_id
@@ -139,20 +142,6 @@ export function buildTokenEfficiencyReport(host: EfficiencyReportHost, input: Ef
       AND k.source_visit_id IN (SELECT visit_id FROM task_stage_records WHERE task_id IN (SELECT task_id FROM delivered)) GROUP BY s.node_id`).map(r=>[r.nodeId,r.rejections]))
   const usageByRecord = new Map<string, typeof recordUsage>()
   for (const p of recordUsage) { const list=usageByRecord.get(p.stageRecordId) ?? []; list.push(p); usageByRecord.set(p.stageRecordId,list) }
-  interface StepAcc { meta: RecordRow; visits: Set<string>; reworkVisits: Set<string>; unknownVisits: Set<string>; retained: boolean; attempts: number; tokens: TokenCounts; subagent: number; retry: number; rework: number; unclassified: number; models: Map<string,ModelTokens> }
-  const stepAccs = new Map<string,StepAcc>()
-  for (const r of records) {
-    const key=JSON.stringify([r.workflowId,r.nodeId])
-    let s=stepAccs.get(key); if (!s) { s={meta:r,visits:new Set(),reworkVisits:new Set(),unknownVisits:new Set(),retained:false,attempts:0,tokens:empty(),subagent:0,retry:0,rework:0,unclassified:0,models:new Map()}; stepAccs.set(key,s) }
-    s.retained ||= Boolean(r.retained)
-    s.visits.add(r.visitKey); s.attempts++; if(r.rework===1) s.reworkVisits.add(r.visitKey); if(r.rework===null)s.unknownVisits.add(r.visitKey)
-    for (const p of usageByRecord.get(r.id) ?? []) { add(s.tokens,tokens(p)); s.subagent+=p.subagent; s.retry+=p.retry; if(r.rework===1)s.rework+=p.headline; if(r.rework===null)s.unclassified+=p.headline; mergeModel(s.models,p) }
-  }
-  const steps: EfficiencyStep[]=[...stepAccs.values()].map(s=>({workflowId:s.meta.workflowId,workflowName:s.meta.workflowName,nodeId:s.meta.nodeId,nodeName:s.meta.nodeName,runtime:s.meta.runtime,
-    visits:s.visits.size,attempts:s.attempts,tokensPerVisit:Object.fromEntries(COUNTS.map(k=>[k,Math.round(s.tokens[k]/s.visits.size)])) as unknown as TokenCounts,
-    subagentShare:ratio(s.subagent,s.tokens.headline) ?? 0,reworkShare:s.unknownVisits.size ? null : s.reworkVisits.size/s.visits.size,reworkTokenShare:ratio(s.rework,s.tokens.headline) ?? 0,
-    retryTokenShare:ratio(s.retry,s.tokens.headline) ?? 0,unclassifiedTokenShare:ratio(s.unclassified,s.tokens.headline) ?? 0,rejectionRate:!s.retained && emissions.has(s.meta.nodeId) ? emissions.get(s.meta.nodeId)!/s.visits.size : null,
-    models:[...s.models.values()],thin:s.visits.size<THIN})).sort((a,b)=>b.reworkTokenShare-a.reworkTokenShare)
   // Assignment vectors survive retries and deleted tasks. Read only groups for
   // delivered tasks, never join assignments onto requests (which would multiply cost).
   const routedByRecord = new Map<string,string>(), routedByVisit = new Map<string,string>(), routedByNode = new Map<string,string>()
@@ -171,30 +160,70 @@ export function buildTokenEfficiencyReport(host: EfficiencyReportHost, input: Ef
   const profiles = new Map(all<{ taskId: string; nodeId: string; cell: string }>(`SELECT task_id AS taskId,node_id AS nodeId,cell_json AS cell
     FROM model_task_profiles WHERE task_id IN (SELECT task_id FROM delivered)`)
     .map(p=>[vectorKey(p.taskId,p.nodeId),p.cell]))
-  interface CellAcc { meta: RecordRow; complexity: EfficiencyStepCell['complexity']; workload: EfficiencyStepCell['workload']; visits: Set<string>; tasks: Set<string>; tokens: TokenCounts; rework: number; retry: number }
-  const cellAccs = new Map<string,CellAcc>()
-  for (const r of records) {
-    const saved = routedByVisit.get(vectorKey(r.taskId,r.nodeId,r.visitKey)) ?? routedByRecord.get(vectorKey(r.taskId,r.nodeId,r.id))
-      ?? routedByNode.get(vectorKey(r.taskId,r.nodeId)) ?? profiles.get(vectorKey(r.taskId,r.nodeId))
-    const vector = host.selectedCell(saved, r.assessment)
-    const complexity = vector?.complexity ?? null, workload = vector?.workload ?? null
-    const key = vectorKey(r.workflowId,r.nodeId,String(complexity),String(workload))
-    let c = cellAccs.get(key)
-    if (!c) { c={meta:r,complexity,workload,visits:new Set(),tasks:new Set(),tokens:empty(),rework:0,retry:0}; cellAccs.set(key,c) }
-    c.visits.add(r.visitKey); c.tasks.add(r.taskId)
-    for (const p of usageByRecord.get(r.id) ?? []) { add(c.tokens,tokens(p)); c.retry+=p.retry; if(r.rework===1)c.rework+=p.headline }
+  // Read each assessment once per delivered task. Keep host classification
+  // results local to this report, including null for an invalid saved profile.
+  const byTask = new Map(tasks.map((t, i) => [t.id, i]))
+  type Vector = ReturnType<typeof host.selectedCell>
+  const defaults = new Map<string, Vector>(), frozen = new Map<string, Vector>()
+  const stepIds = new Map<string, number>(), cellIds = new Map<string, number>()
+  const visits = new Map<string, number>(), taskIds = new Map<string, number>(), modelsSeen = new Map<string, number>()
+  const stepMeta: RecordRow[] = [], cellMeta: Array<{ row: RecordRow; vector: Vector }> = [], modelMeta: Part[] = []
+  const intern = (map: Map<string, number>, key: string) => {
+    const found = map.get(key)
+    if (found !== undefined) return found
+    map.set(key, map.size)
+    return map.size - 1
   }
-  const stepCells: EfficiencyStepCell[] = [...cellAccs.values()].map(c=>({workflowId:c.meta.workflowId,workflowName:c.meta.workflowName,nodeId:c.meta.nodeId,nodeName:c.meta.nodeName,
-    complexity:c.complexity,workload:c.workload,visits:c.visits.size,tasks:c.tasks.size,
-    tokensPerVisit:Object.fromEntries(COUNTS.map(k=>[k,Math.round(c.tokens[k]/c.visits.size)])) as unknown as TokenCounts,
-    reworkTokenShare:ratio(c.rework,c.tokens.headline) ?? 0,retryTokenShare:ratio(c.retry,c.tokens.headline) ?? 0,thin:c.tasks.size<THIN}))
-  const stepCellCoverage: EfficiencyReport['stepCellCoverage'] = {visits:0,knownVisits:0,visitShare:null,tokens:0,knownTokens:0,tokenShare:null}
-  for (const c of cellAccs.values()) {
-    stepCellCoverage.visits+=c.visits.size; stepCellCoverage.tokens+=c.tokens.headline
-    if(c.complexity!==null && c.workload!==null) { stepCellCoverage.knownVisits+=c.visits.size; stepCellCoverage.knownTokens+=c.tokens.headline }
+  type Totals = { visits: number; perVisit: number[]; reworkTokenShare: number; retryTokenShare: number }
+  type Summary = {
+    steps: Array<Totals & { attempts: number; retained: boolean; subagentShare: number; reworkShare: number | null
+      unclassifiedTokenShare: number; models: Array<[number, number[]]> }>
+    cells: Array<Totals & { tasks: number }>
+    coverage: EfficiencyReport['stepCellCoverage']
   }
-  stepCellCoverage.visitShare=ratio(stepCellCoverage.knownVisits,stepCellCoverage.visits)
-  stepCellCoverage.tokenShare=ratio(stepCellCoverage.knownTokens,stepCellCoverage.tokens)
+  const capacity = records.reduce((n, row) => n + 8 + 10 * (usageByRecord.get(row.id)?.length ?? 0), 0)
+  const summary = evaluate<Summary>(7, capacity, put => {
+    for (const row of records) {
+      const task = byTask.get(row.taskId)!
+      const node = vectorKey(row.taskId, row.nodeId)
+      const saved = routedByVisit.get(vectorKey(row.taskId,row.nodeId,row.visitKey))
+        ?? routedByRecord.get(vectorKey(row.taskId,row.nodeId,row.id)) ?? routedByNode.get(node) ?? profiles.get(node)
+      const cache = saved === undefined ? defaults : frozen
+      const key = saved ?? row.taskId
+      if (!cache.has(key)) cache.set(key, host.selectedCell(saved, tasks[task]?.assessment ?? null))
+      const vector = cache.get(key)!
+      const step = intern(stepIds, vectorKey(row.workflowId, row.nodeId))
+      const cell = intern(cellIds, vectorKey(String(step), String(vector?.complexity ?? null), String(vector?.workload ?? null)))
+      if (step === stepMeta.length) stepMeta.push(row)
+      if (cell === cellMeta.length) cellMeta.push({ row, vector })
+      const usage = usageByRecord.get(row.id) ?? []
+      put(step); put(cell); put(intern(visits, row.visitKey)); put(intern(taskIds, row.taskId))
+      put(row.rework ?? -1); put(row.retained)
+      put(Number(vector?.complexity != null && vector?.workload != null)); put(usage.length)
+      for (const part of usage) {
+        const model = intern(modelsSeen, modelKey(part.runtime, part.model, part.effort))
+        if (model === modelMeta.length) modelMeta.push(part)
+        put(model); put(part.subagent); put(part.retry)
+        for (const name of COUNTS) put(Number(part[name] ?? 0))
+      }
+    }
+  })
+  const identity = ({ workflowId, workflowName, nodeId, nodeName }: RecordRow) => ({ workflowId, workflowName, nodeId, nodeName })
+  const steps: EfficiencyStep[] = summary.steps.map(({ retained, perVisit, models, ...stats }, i) => {
+    const row = stepMeta[i]
+    return { ...identity(row), runtime: row.runtime, ...stats, tokensPerVisit: counts(perVisit),
+      rejectionRate: !retained && emissions.has(row.nodeId) ? emissions.get(row.nodeId)! / stats.visits : null,
+      models: models.map(([id, totals]) => {
+        const { runtime, model, effort } = modelMeta[id]
+        return { runtime, model, effort, tokens: counts(totals) }
+      }), thin: stats.visits < THIN }
+  }).sort((a,b) => b.reworkTokenShare - a.reworkTokenShare)
+  const stepCells: EfficiencyStepCell[] = summary.cells.map(({ perVisit, ...stats }, i) => {
+    const { row, vector } = cellMeta[i]
+    return { ...identity(row), complexity: vector?.complexity ?? null, workload: vector?.workload ?? null,
+      ...stats, tokensPerVisit: counts(perVisit), thin: stats.tasks < THIN }
+  })
+  const stepCellCoverage = summary.coverage
   const windowRows = all<TokenCounts & { kind: UsageKind; task: number; label: string }>(`SELECT kind,CASE WHEN ${TASK_KIND} THEN 1 ELSE 0 END AS task,
     CASE WHEN kind='helper' THEN COALESCE(NULLIF(helper_purpose,''),'輔助呼叫') ELSE kind END AS label,${TOKEN_SUM}
     FROM ledger WHERE at>=@from AND at<=@to AND kind NOT IN ('outside','unknown') GROUP BY kind,task,label`)
@@ -228,7 +257,29 @@ export function buildTokenEfficiencyReport(host: EfficiencyReportHost, input: Ef
     SELECT (SELECT COALESCE(SUM(credited_points),0) FROM live WHERE state='credited') AS points,
     (SELECT COALESCE(SUM(MAX(0,input_tokens-cached_input_tokens)+output_tokens),0) FROM ledger WHERE task_id IN (SELECT task_id FROM live) AND ${TASK_KIND}) AS headline`,
     [{...params,v2:host.workPointsVersion}])!
-  const calibration = readForecasts({read,params,cte,taskKind:TASK_KIND,rework,version:host.workPointsVersion,days,eligible:tasks.length})
+  // Keep SQL and account labels on the host. Only inject fixed report
+  // expressions into the templates. Values remain bound parameters.
+  const forecast = <T>(query: string, extra: Record<string, unknown>) => read.all<T>(cte + query
+    .replaceAll('__HEADLINE__', '(MAX(0,l.input_tokens-l.cached_input_tokens)+l.output_tokens)')
+    .replaceAll('__TASK__', () => TASK_KIND)
+    .replaceAll('__REWORK__', () => rework), [{ ...params, ...extra }])
+  const calibration = calibrate(forecast<Sample>(sampleSql, { history: to - 90 * DAY, oldest: to - 60 * DAY }), from, to, tasks.length)
+  const selected = new Map([...calibration.rows, ...calibration.active].map(r => [r.taskId, r]))
+  if (selected.size) {
+    type Breakdown = { id: string; title: string; step: string | null; cost: number; rework: number; retry: number; unknown: number }
+    for (const part of forecast<Breakdown>(breakdownSql, { ids: JSON.stringify([...selected.keys()]) })) {
+      const row = selected.get(part.id)!
+      row.title = part.title
+      row.rework += part.rework
+      row.retry += part.retry
+      row.unclassified += part.unknown
+      if (part.step && part.cost > row.stepTokens) {
+        row.step = part.step
+        row.stepTokens = part.cost
+      }
+    }
+  }
+  calibration.trend = deliveryTrend(forecast<LiveDelivery>(deliveriesSql, { version: host.workPointsVersion, start: from - 6 * DAY }), days, to)
   return {days,from,to,calibration,totals:{tasksDelivered:tasks.length,creditedPoints,tokens:totals,headlinePerTask:ratio(totals.headline,tasks.length),pointsPerMTok:ratio(creditedPoints,totals.headline/1e6),
     pointsV2:v2.points,pointsV2PerMTok:ratio(v2.points,v2.headline/1e6),firstPassShare:totals.headline>0?1-(shares.rework+shares.retry+shares.unclassified)/totals.headline:0,reworkTokenShare:ratio(shares.rework,totals.headline) ?? 0,
     retryTokenShare:ratio(shares.retry,totals.headline) ?? 0,unclassifiedTokenShare:ratio(shares.unclassified,totals.headline) ?? 0,overheadTokenShare:ratio(overhead.reduce((n,r)=>n+r.tokens.headline,0),windowHeadline),models:[...taskModels.values()]},groups,steps,stepCells,stepCellCoverage,kinds,overhead,models,coverage}
