@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.sourceKey = exports.confirmPrompt = exports.pairQuestion = exports.scopedText = exports.isInvalidChoice = exports.isMaxTokensExceeded = exports.clarityQuestion = exports.routesOnly = exports.pairKey = exports.VERDICT_VERSIONS = exports.ROUTING_CLARITY = exports.QUESTIONS = exports.NARROWER = exports.CURRENT_PLACEMENT = exports.LAYER_CHOICES = exports.RUN_BUDGETS = exports.BLOCK_BUDGETS = exports.shrunkTokenLimit = exports.PROMPT_SCORE_LIMITS = exports.DIMENSION_WEIGHTS = exports.PROMPT_DIMENSIONS = exports.SCORER_VERSION = void 0;
+exports.sourceKey = exports.confirmPrompt = exports.pairQuestion = exports.scopedText = exports.isInvalidChoice = exports.isMaxTokensExceeded = exports.scorableScope = exports.revisit = exports.retainView = exports.viewedMs = exports.clarityQuestion = exports.routesOnly = exports.pairKey = exports.VERDICT_VERSIONS = exports.ROUTING_CLARITY = exports.QUESTIONS = exports.NARROWER = exports.CURRENT_PLACEMENT = exports.LAYER_CHOICES = exports.RUN_BUDGETS = exports.BLOCK_BUDGETS = exports.shrunkTokenLimit = exports.PROMPT_SCORE_LIMITS = exports.DIMENSION_WEIGHTS = exports.PROMPT_DIMENSIONS = exports.SCORER_VERSION = void 0;
 exports.estimateTokens = estimateTokens;
 exports.memoryTokenLimit = memoryTokenLimit;
 exports.layerCriteria = layerCriteria;
@@ -14,6 +14,7 @@ exports.unitClarity = unitClarity;
 exports.pointerPaths = pointerPaths;
 exports.brokenPointers = brokenPointers;
 exports.repoPointerChecks = repoPointerChecks;
+exports.instructionWriteReason = instructionWriteReason;
 exports.candidatePairs = candidatePairs;
 exports.parseConfirmReply = parseConfirmReply;
 exports.buildRequest = buildRequest;
@@ -26,19 +27,19 @@ exports.heldRules = heldRules;
 exports.snapshotRules = snapshotRules;
 exports.retainsRule = retainsRule;
 exports.rulesLost = rulesLost;
+const scorer_wasm_json_1 = require("./scorer-wasm.json");
 const node_os_1 = require("node:os");
 const node_path_1 = require("node:path");
 const prompt_corpus_1 = require("./prompt-corpus");
 const model_json_1 = require("./model-json");
 const WORKFLOW_PROMPT_BUDGETS = { workflow_prompt: 1500, skill: 6000 };
 /**
- * Scores the instruction corpus (docs/prompts-owner.md). Deterministic checks run in
- * Node; the contradiction search within each run bundle, pair confirmation, clarity and
+ * Scores the instruction corpus (docs/prompts-owner.md). Candidate ranking runs in Rust; the contradiction search within each run bundle, pair confirmation, clarity and
  * layering are Jev `choice` questions, cached by content hash; a second judge confirms each
  * contradiction Jev finds. Protected measurement code (OWNER_METRIC_PATHS);
  * a change here bumps SCORER_VERSION, and VERDICT_VERSIONS re-asks only the question kinds that changed.
  */
-exports.SCORER_VERSION = 'prompt-scorer-v16';
+exports.SCORER_VERSION = 'prompt-scorer-v17';
 exports.PROMPT_DIMENSIONS = ['duplication', 'contradiction', 'length', 'clarity', 'layering'];
 const SEMANTIC = ['duplication', 'contradiction', 'clarity', 'layering'];
 exports.DIMENSION_WEIGHTS = { contradiction: 0.3, layering: 0.2, duplication: 0.2, clarity: 0.15, length: 0.15 };
@@ -368,50 +369,77 @@ function lengthFindings(corpus) {
     }
     return { score: clamp(100 - penalty), findings };
 }
+const compiled = new WebAssembly.Module(Buffer.from(scorer_wasm_json_1.wasm, 'base64'));
+function kernel(together, compare) {
+    return new WebAssembly.Instance(compiled, { env: {
+            together, compare, idf: (n, frequency) => Math.log(n / frequency) + 1
+        } }).exports;
+}
+const rules = kernel(() => false, () => 0);
+exports.viewedMs = rules.viewed_ms();
+const retainView = (age, size) => !!rules.retain(age, size);
+exports.retainView = retainView;
+const revisit = (age) => !!rules.revisit(age);
+exports.revisit = revisit;
+const scorableScope = (workflow, text, skill, node) => !!rules.scope(workflow, text, skill, node);
+exports.scorableScope = scorableScope;
+function instructionWriteReason(path, input) {
+    if (!input || typeof input !== 'object')
+        return null;
+    const pathIndex = ['workflow.nodeUpdate', 'workflow.update', 'project.update'].indexOf(path);
+    const has = (field) => Object.hasOwn(input, field);
+    return rules.instruction(pathIndex, has('goal'), has('role'), has('description'), has('instructions')) ? 'instructions_changed' : null;
+}
 /** Pairs worth asking about: units one run receives together that share key terms or near-identical wording. */
 function candidatePairs(units, limit = exports.PROMPT_SCORE_LIMITS.maxPairs, together = prompt_corpus_1.sameRun) {
-    const termSets = units.map(unit => terms(unit.text)), shingleSets = units.map(unit => shingles(unit.text));
-    const df = new Map();
-    termSets.forEach((set, index) => { for (const term of set) {
-        const list = df.get(term);
-        if (list)
-            list.push(index);
-        else
-            df.set(term, [index]);
-    } });
-    const maxDf = Math.max(8, Math.floor(units.length * 0.15));
-    const shared = new Map();
-    for (const [term, list] of df) {
-        if (list.length < 2 || list.length > maxDf)
-            continue;
-        const idf = Math.log(units.length / list.length) + 1;
-        for (let i = 0; i < list.length; i++)
-            for (let j = i + 1; j < list.length; j++) {
-                const key = list[i] * units.length + list[j], entry = shared.get(key);
-                if (entry) {
-                    entry.count++;
-                    entry.weight += idf;
-                }
-                else
-                    shared.set(key, { count: 1, weight: idf });
-            }
+    // One numeric id per distinct token. Preserve term encounter order so
+    // floating-point additions match the original document-frequency pass.
+    const words = new Map(), grams = new Map(), layers = new Map();
+    const id = (map, value) => {
+        if (!map.has(value))
+            map.set(value, map.size);
+        return map.get(value);
+    };
+    const rows = [0];
+    for (const unit of units) {
+        const tokens = terms(unit.text), triples = shingles(unit.text);
+        rows.push(id(layers, unit.layer), Number(unit.placement === 'doc'), tokens.size, triples.size);
+        for (const token of tokens)
+            rows.push(id(words, token));
+        for (const triple of triples)
+            rows.push(id(grams, triple));
     }
+    rows[0] = words.size;
+    if (rows.length > 0x1fffffff)
+        throw new RangeError('Prompt corpus exceeds Wasm address space');
+    // The ranking instance and bounded tie-break cache belong to this pass.
+    // A nested call or thrown predicate cannot leak state into the next pass.
+    const cache = new Map();
+    const key = (i, j) => {
+        const slot = i * units.length + j;
+        const known = cache.get(slot);
+        if (known)
+            return known;
+        const value = (0, exports.pairKey)(units[i].hash, units[j].hash);
+        if (cache.size >= 2048)
+            cache.clear();
+        cache.set(slot, value);
+        return value;
+    };
+    const guest = kernel((i, j) => together(units[i], units[j]), (a, b, c, d) => key(a, b).localeCompare(key(c, d)));
+    const ptr = guest.reserve(rows.length);
+    new Uint32Array(guest.memory.buffer, ptr, rows.length).set(rows);
+    const cap = limit < 0 ? 0xffffffff : Math.min(limit, 0xffffffff);
+    const n = guest.evaluate(cap, exports.PROMPT_SCORE_LIMITS.sharedTerms, exports.PROMPT_SCORE_LIMITS.duplicateJaccard);
+    if (n < 0)
+        throw new Error('Invalid prompt corpus');
+    const output = new Float64Array(guest.memory.buffer, guest.result(), n * 3);
     const pairs = [];
-    for (const [key, entry] of shared) {
-        const i = Math.floor(key / units.length), j = key % units.length, a = units[i], b = units[j];
-        if (a.placement === 'doc' && b.placement === 'doc')
-            continue;
-        if (!together(a, b))
-            continue;
-        const near = jaccard(shingleSets[i], shingleSets[j]) >= exports.PROMPT_SCORE_LIMITS.duplicateJaccard;
-        if (!near && entry.count < exports.PROMPT_SCORE_LIMITS.sharedTerms)
-            continue;
-        // Normalized by size, so long units do not crowd out short rules that share their key terms.
-        pairs.push({ a, b, key: (0, exports.pairKey)(a.hash, b.hash), weight: entry.weight / Math.sqrt(termSets[i].size * termSets[j].size) + (near ? 100 : 0) });
+    for (let k = 0; k < output.length; k += 3) {
+        const i = output[k], j = output[k + 1];
+        pairs.push({ a: units[i], b: units[j], key: key(i, j), weight: output[k + 2] });
     }
-    // Near-identical wording first, then rules from two different layers (where conflicts come from), then the rest; docs last.
-    const tier = (pair) => pair.weight >= 100 ? 0 : pair.a.placement === 'doc' || pair.b.placement === 'doc' ? 3 : pair.a.layer !== pair.b.layer ? 1 : 2;
-    return pairs.sort((x, y) => tier(x) - tier(y) || y.weight - x.weight || x.key.localeCompare(y.key)).slice(0, limit);
+    return limit < 0 ? pairs.slice(0, limit) : pairs;
 }
 /**
  * The same text in blocks of different layers and different sources: a duplicate without asking.
@@ -578,8 +606,7 @@ async function ask(questions, input, tokens) {
     return out;
 }
 // ─── Contradiction search ────────────────────────────────────────────────────
-/** For each unit loaded into some run bundle, the other units of every bundle it is in. */
-function bundleMates(corpus) {
+function bundleIndex(corpus) {
     const byBlock = new Map();
     for (const unit of corpus.units) {
         if (unit.placement === 'doc')
@@ -592,18 +619,52 @@ function bundleMates(corpus) {
                 byBlock.set(id, [unit.hash]);
         }
     }
-    const mates = new Map();
+    const indices = new Map(), hashes = [];
+    const guest = kernel(() => false, () => 0);
+    let length = corpus.bundles.length;
+    for (const bundle of corpus.bundles)
+        for (const block of bundle.blocks)
+            length += byBlock.get(block)?.length ?? 0;
+    const ptr = guest.reserve(length);
+    const input = new Uint32Array(guest.memory.buffer, ptr, length);
+    let pos = 0;
     for (const bundle of corpus.bundles) {
-        const members = [...new Set(bundle.blocks.flatMap(id => byBlock.get(id) ?? []))];
-        for (const hash of members) {
-            const set = mates.get(hash) ?? new Set();
-            for (const other of members)
-                if (other !== hash)
-                    set.add(other);
-            mates.set(hash, set);
+        const start = pos++;
+        for (const block of bundle.blocks)
+            for (const hash of byBlock.get(block) ?? []) {
+                let id = indices.get(hash);
+                if (id === undefined) {
+                    id = hashes.length;
+                    indices.set(hash, id);
+                    hashes.push(hash);
+                }
+                input[pos++] = id;
+            }
+        input[start] = pos - start - 1;
+    }
+    if (!guest.index_bundles(hashes.length))
+        throw new Error('Invalid scorer bundle index');
+    function has(a, b) {
+        const i = indices.get(a), j = indices.get(b);
+        return i !== undefined && j !== undefined && !!guest.co_bundled(i, j);
+    }
+    // Consume one borrowed row synchronously before the next neighbors call.
+    function* entries() {
+        for (let i = 0; i < hashes.length; i++) {
+            const count = guest.neighbors(i);
+            const row = new Uint32Array(guest.memory.buffer, guest.neighbor_ids(), count);
+            yield [hashes[i], (function* () { for (const id of row)
+                    yield hashes[id]; })()];
         }
     }
-    return mates;
+    return { keys: () => hashes.values(), has, entries };
+}
+/** Compatibility snapshot for callers that need a materialized map. */
+function bundleMates(corpus) {
+    const snapshot = new Map();
+    for (const [hash, neighbors] of bundleIndex(corpus).entries())
+        snapshot.set(hash, new Set(neighbors));
+    return snapshot;
 }
 /** The search question for `rule` against `remainder`: `none`, or the one of them (`c0`…) it cannot be followed with. */
 function conflictQuestion(rule, remainder) {
@@ -666,7 +727,7 @@ function contradictionSearch(input, units, mates, tokens) {
     const rowOf = (hash) => { let row = rows.get(hash); if (!row)
         rows.set(hash, row = { covered: new Set(), hits: new Set() }); return row; };
     const assigned = new Map();
-    for (const [u, set] of mates)
+    for (const [u, set] of mates.entries())
         for (const v of set) {
             if (u > v || covered(u, v))
                 continue;
@@ -677,7 +738,7 @@ function contradictionSearch(input, units, mates, tokens) {
         }
     for (const list of assigned.values())
         list.sort();
-    const hitPairs = () => [...rows].flatMap(([hash, row]) => [...row.hits].filter(hit => mates.get(hash)?.has(hit)).map(hit => [hash, hit]));
+    const hitPairs = () => [...rows].flatMap(([hash, row]) => [...row.hits].filter(hit => mates.has(hash, hit)).map(hit => [hash, hit]));
     function round() {
         const questions = [], asked = new Set();
         for (const [a, b] of hitPairs()) {
@@ -724,7 +785,14 @@ function contradictionSearch(input, units, mates, tokens) {
         dirty.clear();
         return questions;
     }
-    const coveredPairs = () => [...mates].reduce((sum, [u, set]) => sum + [...set].filter(v => u < v && covered(u, v)).length, 0);
+    const coveredPairs = () => {
+        let total = 0;
+        for (const [u, set] of mates.entries())
+            for (const v of set)
+                if (u < v && covered(u, v))
+                    total++;
+        return total;
+    };
     return { round, hitPairs, coveredPairs, unjudgeable: () => unjudgeable };
 }
 // ─── Scoring ─────────────────────────────────────────────────────────────────
@@ -735,8 +803,8 @@ async function scoreCorpus(input) {
     const blocks = new Map(corpus.blocks.map(block => [block.id, block]));
     const units = new Map(corpus.units.map(unit => [unit.hash, unit]));
     const judged = corpus.units.filter(unit => unit.placement !== 'doc');
-    const mates = bundleMates(corpus);
-    const coBundled = (a, b) => Boolean(mates.get(a.hash)?.has(b.hash));
+    const mates = bundleIndex(corpus);
+    const coBundled = (a, b) => mates.has(a.hash, b.hash);
     // Duplication pairs: co-bundled, or a doc that repeats a rule of a run it is linked from.
     const pairs = candidatePairs(corpus.units, exports.PROMPT_SCORE_LIMITS.maxPairs, (a, b) => a.placement === 'doc' || b.placement === 'doc' ? (0, prompt_corpus_1.sameRun)(a, b) : coBundled(a, b));
     const internalPairs = judged.filter(unit => (unit.rules?.length ?? 0) > 1).map(unit => ({ a: unit, b: unit, key: (0, exports.pairKey)(unit.hash, unit.hash), weight: 0 }));

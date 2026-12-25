@@ -1,4 +1,4 @@
-import { instructionWriteReason } from '../src/instruction-policy'
+import { instructionWriteReason } from '../src/prompt-scorer'
 import Database from 'better-sqlite3'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'

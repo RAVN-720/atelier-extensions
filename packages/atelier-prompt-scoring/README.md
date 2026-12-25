@@ -9,3 +9,11 @@ Calibration (`promptScore.calibrate`) runs against a synthetic fixture set about
 Use the standard Atelier extension installer with the local package archive, then restart the daemon. Previously recorded scores, calibration results, and verdicts use the same storage. `ATELIER_PROMPT_SCORE=off` stops automatic scoring, and `ATELIER_PROMPT_CONFIRM=off` disables the second judge. The optional corpus scorer does not control workflow prompt editing, delivery, or translation. Workflow prompt scoring currently uses the host's score pipeline and shares this feature's persisted budget and verdict cache conventions.
 
 For development, use Node 22.13 or later. Install the development dependencies, then use `npm run build` to emit the CommonJS entrypoint and `npm test` to exercise the scorer and service offline with synthetic judges and isolated SQLite. `npm run test:integration` runs the host-integration tests against the core checkout named by `ATELIER_CHECKOUT`.
+
+## Candidate ranking
+
+Rust keeps an inverted index, one row of overlap counts and a heap of the best candidate pairs. The host supplies normalized terms and shingles, run membership, document-frequency logarithms and locale ordering of the established pair hashes. Each pass has an isolated instance. Scorer v17 retains the previous question versions for cached judgments.
+
+Rust indexes bundle membership and streams one row of co-bundled rules at a time. The index retains the memberships and one row even when every rule shares a bundle. Pending conflict questions and cached coverage remain separate and can still grow with the pair count.
+
+After changing the kernel, run `sh rust/build.sh` with the Rust `wasm32-unknown-unknown` target installed. This runs native tests and updates the embedded module and checksums. Then run `npm run build` and `npm test`.

@@ -4,6 +4,19 @@ import { type ConfirmJudge, type RequestBudget } from './prompt-scorer';
 import { type PlaceCalibration } from './workflow-prompt-calibration';
 import { type PassStop, type PlaceJudge, type PromptScoreDeps } from './workflow-prompt-score';
 import type { WorkflowPromptHost, PromptModel, PromptKind, StoredPrompt, ProposalRow } from './workflow-contracts';
+export declare const VIEWED_MS: number;
+export declare const viewedPrompts: Map<string, number>;
+export declare const policy: {
+    judge: {
+        available: boolean;
+    };
+    scoringNow: Set<string>;
+    noteViewed(key: string, now?: number): boolean;
+    scorable(db: Database.Database, prompt: StoredPrompt, { workflowId, nodeId }: {
+        workflowId: string | null;
+        nodeId: string | null;
+    }): boolean;
+};
 export interface ScoreJob {
     kind: PromptKind;
     id: string;
