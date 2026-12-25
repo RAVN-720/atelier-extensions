@@ -1,6 +1,7 @@
 //! UTF-16 keeps host offsets exact, including split surrogate pairs. This
 //! synchronous, import-free Wasm module never receives environment values.
 use std::cell::UnsafeCell;
+mod recovery;
 const SIZE: usize = 8192;
 thread_local! {static DATA: UnsafeCell<[u16; SIZE]> = const { UnsafeCell::new([0; SIZE]) };}
 #[no_mangle]

@@ -9,9 +9,8 @@ import {
   releaseSubject,
   acceptedReleaseRound,
 } from './release-runtime'
-import { registerReleaseEvidence, recheckReleaseEvidence } from './release-evidence'
+import { registerReleaseEvidence, recheckReleaseEvidence, recordReleaseMergeHandoff } from './release-evidence'
 import { enrollRelease, freshReleaseVersion, adoptReleaseEvidence, verifyRoundImages } from './release-provider-proof'
-import { recordReleaseMergeHandoff } from './release-merge-handoff'
 import { executeReleaseEffect } from './release-effects'
 import type { ObservationDecision, ReleaseRoundSubmission } from '@atelier-shared/release-lifecycle'
 

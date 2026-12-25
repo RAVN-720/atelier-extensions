@@ -1,5 +1,10 @@
 # atelier-release-lifecycle
 
+Rust validates merge replay windows and selects the only resumable release position.
+The host verifies the human approval, graph, consumed tokens, receipt and plan identity before any write.
+Recovery reads at most two candidates in each state and fetches output only for the selected completed visit.
+Review evidence resolves the newest record only after proving that all matching records came from one visit.
+
 Release lifecycle engine for pinned release graphs (core `docs/release-verification.md`): merge-evidence handoffs, production and observation rounds, tracker effects (through `releaseTrackerProviders` such as `atelier-linear-release`), completion readback and rollout control. Requires an Atelier SDK 1.16 host.
 
 Contributes the `release-lifecycle` feature (contract version 1). Core keeps the `release_*`, `workflow_replacements` and `workflow_replacement_audit` tables, the `releasePolicy` hook, the replacement guard, the procedure names and the evidence readers (`src/main/release-feature.ts`, `src/main/release-lifecycle-host.ts`). The engine runs only while a release policy is registered as well.
