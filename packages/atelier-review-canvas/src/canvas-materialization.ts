@@ -1,7 +1,8 @@
 import type { CanvasMaterializer } from '@atelier-main/canvas-materializer'
 import type { TestReportCase, TestReportShot, TestReportSide } from '@atelier-shared/stage-review-content'
-import { agentPage, canvasKernel, sectionBlockId, sectionOf } from './shared/canvas-doc'
-import type { CanvasBlock, CanvasImage, CanvasPage, CanvasSection } from './shared/contracts/canvas'
+import { canvasKernel } from './host'
+import { agentPage, sectionBlockId, sectionOf } from '../view/src/shared/canvas-doc'
+import type { CanvasBlock, CanvasImage, CanvasPage, CanvasSection } from '../view/src/shared/contracts/canvas'
 
 /** Give other daemon work an event-loop turn between disk-backed picture copies. */
 const PICTURE_PAUSE_MS = 50

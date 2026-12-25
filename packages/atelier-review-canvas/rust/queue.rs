@@ -63,18 +63,27 @@ pub extern "C" fn active(canvas: usize, host: usize) {
 pub extern "C" fn admit(canvas: usize, host: usize, responder: usize) -> usize {
     QUEUE.with_borrow_mut(|s| s.admit(canvas, host, responder))
 }
-// The low bits distinguish queued, done, failed and disabled. A queued
-// recipient delays completion even if another recipient has already failed.
+// A disabled first recipient must not block later responders.
 #[no_mangle]
-pub extern "C" fn settlement(queued: bool, failed: i32, disabled: i32) -> u32 {
-    let (outcome, index) = if failed >= 0 {
-        (2, failed + 1)
-    } else if disabled >= 0 {
-        (3, disabled + 1)
-    } else {
-        (1, 0)
-    };
-    ((index as u32) << 2) | if queued { 0 } else { outcome }
+pub extern "C" fn start_queued(enabled: bool, recipients: usize) -> bool {
+    enabled || recipients > 1
+}
+
+// The low bits track the most severe completed outcome, bit 2 records
+// pending work, and the upper bits identify the first error at that severity.
+#[no_mangle]
+pub extern "C" fn recipient(state: u32, status: u32, index: u32) -> u32 {
+    match status {
+        0 => state | 4,
+        2 if state & 3 != 2 => ((index + 1) << 3) | (state & 4) | 2,
+        3 if state & 3 == 1 => ((index + 1) << 3) | (state & 4) | 3,
+        _ => state,
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn settlement(state: u32) -> u32 {
+    ((state >> 3) << 2) | if state & 4 != 0 { 0 } else { state & 3 }
 }
 #[cfg(test)]
 mod tests {
@@ -96,9 +105,21 @@ mod tests {
     }
     #[test]
     fn settled_status_and_error_priority() {
-        assert_eq!(settlement(false, -1, -1), 1);
-        assert_eq!(settlement(false, -1, 0), 7);
-        assert_eq!(settlement(false, 2, 0), 14);
-        assert_eq!(settlement(true, 2, 0), 12);
+        assert!(!start_queued(false, 1));
+        assert!(start_queued(false, 2));
+        assert!(start_queued(true, 1));
+        for input in 0u32..4096 {
+            let statuses: Vec<u32> = (0..6).map(|i| (input >> (2 * i)) & 3u32).collect();
+            let state = statuses.iter().enumerate().fold(1, |s, (i, &v)| recipient(s, v, i as u32));
+            let mut outcome = 1;
+            for status in [2, 3] {
+                if let Some(i) = statuses.iter().position(|&v| v == status) {
+                    outcome = ((i as u32 + 1) << 2) | status;
+                    break;
+                }
+            }
+            if statuses.contains(&0) { outcome &= !3; }
+            assert_eq!(settlement(state), outcome);
+        }
     }
 }
