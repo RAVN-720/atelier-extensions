@@ -5,7 +5,7 @@ import type {
   OwnerBet, OwnerBetMeasurement, OwnerCounterDay, OwnerCounterId, OwnerRate, OwnerScoreboard
 } from '@atelier-shared/contracts/atelier-owner'
 import type { OwnerMetricsHost } from '@atelier-main/owner-metrics-host'
-import type { OwnerMetricsEnv } from './env'
+import type { OwnerMetricsEnv } from './index'
 
 export function createAtelierOwnerScoreboard(host: OwnerMetricsHost, modules: {  }, env: OwnerMetricsEnv) {
 const { parseDate } = host["_internationalized_date"]

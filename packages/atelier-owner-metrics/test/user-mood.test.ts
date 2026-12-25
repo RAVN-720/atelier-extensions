@@ -48,6 +48,21 @@ describe('User mood classification', () => {
     expect(await classifyUserMoods(db,at(10) + USER_MOOD_LIMITS.passEveryMs,decide)).toEqual({ requests: 2, classified: 15, failed: false })
     expect(db.prepare('SELECT COUNT(*) AS n FROM user_message_moods WHERE mood IS NOT NULL').get()).toEqual({ n: 45 })
   })
+  it('fetches the earliest pending texts by locale order and tracks every candidate at quota', async () => {
+    owner()
+    const ids = texts(55)
+    db.prepare("UPDATE messages SET created_at=?, content=id").run(at(9))
+    writeOwnerState(db,`user-mood:day:${D}`,39)
+    const decide = choose()
+    await classifyUserMoods(db, at(10), decide)
+    const first = decide.mock.calls[0][0].state as { texts: { text: string }[] }
+    expect(first.texts.map(row => row.text)).toEqual(ids.sort((a, b) => a.localeCompare(b)).slice(0, 10))
+    texts(5)
+    await classifyUserMoods(db, at(11), decide)
+    expect(decide).toHaveBeenCalledTimes(1)
+    expect(db.prepare("SELECT COUNT(*) AS n FROM user_message_moods").get()).toEqual({ n: 60 })
+    expect(userMoodDone(db, D)).toBe(false)
+  })
   it('caps daily requests at forty, counting failures and forced passes', async () => {
     owner(); texts(50); writeOwnerState(db,`user-mood:day:${D}`,39)
     const decide = choose()

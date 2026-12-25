@@ -8,6 +8,9 @@ import type {
 import type { OwnerMetricsHost } from '@atelier-main/owner-metrics-host'
 
 interface Kernel {
+  mood_limit(index: number): number
+  mood_pending(classified: boolean, attempts: number): number
+  mood_capacity(now: number, last: number, backoff: number, force: boolean, used: number): number
   delivery_stage(previous: number, commit: boolean, dev: boolean, changed: boolean, deployment: boolean,
     completed: boolean, deployed: boolean, merged: boolean): number
   delivery_time(state: number, latest: number, onMain: boolean, completion: number): number
@@ -46,6 +49,9 @@ function kernel() { return guest ??= new WebAssembly.Instance(moduleBytes).expor
 export function intakePolicy(): Pick<Kernel, 'dimension' | 'intake_points' | 'intake_credit' | 'next_attempt' | 'ledger_action'> {
   return kernel()
 }
+export function moodPolicy(): Pick<Kernel, 'mood_limit' | 'mood_pending' | 'mood_capacity'> {
+  return kernel()
+}
 export function pointsPolicy(): Pick<Kernel, 'delivery_stage' | 'delivery_time'> {
   return kernel()
 }
@@ -80,7 +86,7 @@ function compute(method: number, size: number, write: (v: Float64Array) => void,
   }
 }
 
-export function createOwnerKpi(host: OwnerMetricsHost, modules: { 'atelier-owner-scoreboard': ReturnType<typeof import('./atelier-owner-scoreboard').createAtelierOwnerScoreboard>, 'user-engagement': ReturnType<typeof import('./user-engagement').createUserEngagement>, 'work-points-v2': ReturnType<typeof import('./work-points-v2').createWorkPointsV2> }) {
+export function createOwnerKpi(host: OwnerMetricsHost, modules: { 'atelier-owner-scoreboard': ReturnType<typeof import('./atelier-owner-scoreboard').createAtelierOwnerScoreboard>, 'user-engagement': ReturnType<typeof import('./user-engagement').createUserServices>['user-engagement'], 'work-points-v2': ReturnType<typeof import('./work-points-v2').createWorkPointsV2> }) {
 const { dayEnd, dayStart, ownerBetVerdict, ownerDateOf, shiftDate, verdictReadyAt, VERDICT_RULES } = modules["atelier-owner-scoreboard"]
 const { userActivityTimes } = modules["user-engagement"]
 const workPoints = modules["work-points-v2"], { workPointsDrift } = workPoints
