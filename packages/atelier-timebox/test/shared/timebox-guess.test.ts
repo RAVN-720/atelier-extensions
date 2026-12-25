@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe,expect,it } from 'vitest'
 import type { NewItem } from '../../src/shared/contracts/timebox'
-import { guessNewItem,NEW_ITEM_DEFAULTS } from '../../src/shared/timebox-guess'
+import { guessNewItem,NEW_ITEM_DEFAULTS } from '../../src/shared/timebox-rules'
 
 /** 2026-11-09 is a Monday. */
 const DATE = '2026-11-09'
@@ -35,4 +35,25 @@ describe('guessNewItem', () => {
   it('reads full-width digits', () => {
     expect(guess('交稿，１７：００前').item.deadline).toEqual({ kind: 'time', minute: 1020 })
   })
+})
+
+it('keeps the original title while claiming concurrent clock, deadline, repeat and duration spans', () => {
+  const result = guess('急件改稿，下午五點前，3點半，30分鐘，每週五、三、三、日')
+  expect(result.item).toEqual({
+    title: '急件改稿', priority: 'high', complexity: 'medium', fixedStart: 930, estimateMinutes: 30,
+    deadline: { kind: 'time', minute: 1020 },
+    repeat: { freq: 'weekly', interval: 1, weekdays: [0,3,5], ends: never },
+  })
+  expect(result.read).toEqual(['title', 'estimateMinutes', 'priority', 'deadline', 'fixedStart', 'repeat'])
+})
+
+it('uses the complete display as a fallback when every clause is recognized', () => {
+  const result = guess('急件 ３０ 分')
+  expect(result.item.title).toBe('急件 ３０ 分')
+  expect(result.read).toEqual(['estimateMinutes', 'priority'])
+})
+
+it('retains UTF-16 truncation of original display characters', () => {
+  const text = '稿'.repeat(119) + '🌛'
+  expect(guess(text).item.title).toBe(text.slice(0,120))
 })

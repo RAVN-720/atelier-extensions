@@ -5,7 +5,7 @@ type Text<'a> = &'a [u16];
 fn ws(c: u16) -> bool {
     matches!(c,9..=13|32|160|0x1680|0x2000..=0x200a|0x2028|0x2029|0x202f|0x205f|0x3000|0xfeff)
 }
-fn normalized(t: Text) -> Vec<u16> {
+pub(super) fn normalized(t: Text) -> Vec<u16> {
     let mut out = Vec::with_capacity(t.len());
     let mut space = false;
     for &c in t {
@@ -42,7 +42,7 @@ fn digit(c: u16) -> Option<u32> {
 const TEN: u16 = '十' as u16;
 const HALF: u16 = '半' as u16;
 const GE: u16 = '個' as u16;
-fn number(t: Text) -> Option<f64> {
+pub(super) fn number(t: Text) -> Option<f64> {
     if matches!(t.first(), Some(48..=57)) {
         return String::from_utf16(t).ok()?.parse().ok();
     }
@@ -191,7 +191,7 @@ fn halves(t: Text, total: &mut f64) -> Vec<u16> {
     }
     out
 }
-fn duration(t: Text) -> f64 {
+pub(super) fn duration(t: Text) -> f64 {
     let mut total = 0.;
     let rest = replace_units(t, Unit::Hour, &mut total);
     let rest = halves(&rest, &mut total);
