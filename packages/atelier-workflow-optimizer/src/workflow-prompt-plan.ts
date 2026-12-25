@@ -235,14 +235,17 @@ export class PromptPlan {
     }
     // Hidden content may be edited in place alongside paired sentences/headings, but may not
     // become an unaccounted-for visible instruction. All refused text remains in the draft.
-    if (hiddenRows.length) {
+    if (hiddenRows.length || delta) {
       const known = new Set<string | null>(base)
       for (const value of draft.shown) known.add(value)
-      if (removedHidden && (cells.some(cell => !known.has(cell.edited) && (!sameHomes || cell.base === null))
-        || lines.some(line => line !== null && !known.has(line.edited) && !heads.has(line.edited) && (!sameHomes || line.base === null)))) throw new PlanError(UNREAD)
-      if (exposesHiddenText(hiddenRows, next, lines, known, heads)) throw new PlanError(UNREAD)
+      let state = 0
+      if (delta) {
+        for (const cell of cells) state = guest.draft_row(state, delta, sameHomes, false, cell.base !== null, known.has(cell.edited))
+        for (const line of lines) if (line) state = guest.draft_row(state, delta, sameHomes, true, line.base !== null, known.has(line.edited) || heads.has(line.edited))
+      }
+      if (!guest.draft_readable(state, delta, base.length) ||
+        (hiddenRows.length && exposesHiddenText(hiddenRows, next, lines, known, heads))) throw new PlanError(UNREAD)
     }
-    if ((delta & 2) && cells.reduce((count, cell) => count + Number(cell.base !== null), 0) < base.length) throw new PlanError(UNREAD)
     let text = '', at = 0
     ranges.forEach(({ start, end }, index) => {
       const gap = between(at, start)

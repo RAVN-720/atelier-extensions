@@ -277,3 +277,55 @@ fn failure_keeps_search_cursor_even_on_collisions() {
     }
     assert_eq!((r.first, r.cursor, r.missing), (1, 5, 0));
 }
+
+// Reject a translated draft when hidden content disappeared and a new
+// visible sentence or heading has no corresponding position in the source.
+// The high bit records any rejected row, the remaining bits count homes.
+#[no_mangle]
+pub extern "C" fn draft_row(
+    state: u32,
+    delta: u32,
+    same: bool,
+    line: bool,
+    has_base: bool,
+    known: bool,
+) -> u32 {
+    if delta & 1 != 0 && !known && (!same || !has_base) {
+        return state | SAME;
+    }
+    state + u32::from(!line && has_base)
+}
+
+#[no_mangle]
+pub extern "C" fn draft_readable(state: u32, delta: u32, original: u32) -> bool {
+    state & SAME == 0 && (delta & 2 == 0 || state >= original)
+}
+
+#[test]
+fn hidden_edits_need_a_home_and_new_hidden_rows_preserve_sentence_count() {
+    assert!(!draft_readable(
+        draft_row(0, 1, false, false, true, false),
+        1,
+        1
+    ));
+    assert!(!draft_readable(
+        draft_row(0, 1, true, true, false, false),
+        1,
+        1
+    ));
+    assert!(draft_readable(
+        draft_row(0, 1, false, true, false, true),
+        1,
+        1
+    ));
+    assert!(!draft_readable(
+        draft_row(0, 2, false, true, true, true),
+        2,
+        1
+    ));
+    assert!(draft_readable(
+        draft_row(0, 3, true, false, true, false),
+        3,
+        1
+    ));
+}

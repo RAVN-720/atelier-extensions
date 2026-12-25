@@ -336,3 +336,13 @@ it('orders crowded findings stably and ignores invalid sentence offsets', () => 
   for (let i = links[1]; i; i = links[sentences.length + i - 1]) order.push(i)
   expect(order).toEqual([2, 4, 3, 1])
 })
+
+it('checks later word boundaries and cancels only matching normalized visible rows', () => {
+  const check = (row: string, ...known: string[]) =>
+    serverReader.exposesHiddenText(['word', 'WORD!'], [row], [], new Set(known), new Set())
+  expect(check('wording sword')).toBe(false)
+  expect(check('wording word.')).toBe(true)
+  expect(check('wording word.', 'wording WORD!')).toBe(false)
+  expect(check('a word\nb word', 'A WORD')).toBe(true)
+  expect(check('a word\nb word', 'A WORD', 'B-WORD!')).toBe(false)
+})
