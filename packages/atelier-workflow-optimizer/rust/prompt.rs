@@ -1,5 +1,6 @@
 //! Preserve the editor's LCS tie-breaking with one short score row and a
 //! single direction bit per cell. Equal ends remain outside the cell budget.
+mod proposal;
 mod exposure;
 mod index;
 mod groups;
@@ -211,6 +212,7 @@ fn diff(
 }
 
 fn run(data: &[u32], mode: u32) -> Option<Vec<u32>> {
+    if mode == 6 { return proposal::conflicts(data); }
     if mode == 4 { return words::draft(data); }
     if mode == 3 { return groups::groups(data); }
     let (h, data) = data.split_at_checked(3)?;
@@ -223,8 +225,10 @@ fn run(data: &[u32], mode: u32) -> Option<Vec<u32>> {
     }
     let (a, data) = data.split_at_checked(n * 2)?;
     let (b, data) = data.split_at_checked(m.checked_mul(2)?)?;
-    let [next_len] = *data else { return None };
-    Some(diff(left, right, a, b, h[2] as usize, next_len as usize, ranges::shared))
+    let (&next_len, cells) = data.split_first()?;
+    let edits = diff(left, right, a, b, h[2] as usize, next_len as usize, ranges::shared);
+    if cells.is_empty() { return Some(edits); }
+    Some(proposal::attach(a, cells, &edits[1..]))
 }
 thread_local! {static BUFFER:RefCell<Vec<u32>>=const{RefCell::new(Vec::new())};}
 #[no_mangle]

@@ -30,6 +30,8 @@ export declare function draftCells(base: readonly string[], next: readonly strin
 export declare function draftSentences(text: string, shown: ReadonlyArray<string | null>): PromptSentence[]
 export declare function matches(text: string, words: string, mode: 'exact'|'fold'|'plain'): number
 export declare function diffText(base: string, next: string): TextEdit[]
+export declare function diffText<T extends { base:number|null; decisionId:unknown; issueId:unknown; movedTo:unknown }>(base: string, next: string, sentences: readonly PromptSentence[], cells: readonly T[]): (TextEdit & { cell:T|undefined })[]
+export declare function supersededByOverlap<T extends {span:PromptSpan|null; decidedAt:number}>(decisions: readonly T[]): Set<T>
 export declare function instructionGroups<T>(rows: readonly { decision: T; sentences: number[] }[]): Array<{ asked: T[]; sentences: Set<number> }>
 export declare function proposal(phase:number, running:boolean, pending:boolean): string
 export declare function limits(): { runsPerDay:number }
