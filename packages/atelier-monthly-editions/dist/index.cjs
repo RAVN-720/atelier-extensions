@@ -24,60 +24,15 @@ __export(index_exports, {
 });
 module.exports = __toCommonJS(index_exports);
 
-// src/chimes.ts
-var EDITION_CHIMES = [
-  [880, 1174.66, 1318.51],
-  [659.25, 880, 987.77],
-  [523.25, 659.25, 783.99],
-  [587.33, 783.99, 880],
-  [493.88, 659.25, 739.99],
-  [440, 587.33, 659.25],
-  [783.99, 987.77, 1174.66],
-  [554.37, 739.99, 830.61],
-  [698.46, 880, 1046.5],
-  [523.25, 698.46, 880],
-  [392, 523.25, 587.33],
-  [659.25, 987.77, 1318.51]
-];
-
-// src/editions.ts
-var EDITION_STYLE_LABELS = {
-  frost: "\u96EA\u7D19",
-  riso: "\u5B54\u7248",
-  sprout: "\u65B0\u82BD",
-  ink: "\u6C34\u58A8",
-  zen: "\u82D4\u5EAD",
-  nautical: "\u6D77\u5716",
-  retro: "\u76DB\u590F",
-  glass: "\u73BB\u7483",
-  papercut: "\u526A\u7D19",
-  clay: "\u9676\u571F",
-  wuwa: "\u9CF4\u6F6E",
-  glisse: "\u6DB2\u614B\u73BB\u7483"
-};
-var EDITIONS = [
-  { name: "\u96EA\u5149", hue: 240, glyph: "\u2727", style: "frost" },
-  { name: "\u82B1\u4FE1", hue: 350, glyph: "\u2740", style: "riso" },
-  { name: "\u65B0\u82BD", hue: 145, glyph: "\u2667", style: "sprout" },
-  { name: "\u6625\u96E8", hue: 210, glyph: "\u2602", style: "ink" },
-  { name: "\u82D4\u5EAD", hue: 165, glyph: "\u2733", style: "zen" },
-  { name: "\u6F6E\u6C50", hue: 225, glyph: "\u2248", style: "nautical" },
-  { name: "\u65E5\u5149", hue: 65, glyph: "\u2600", style: "retro" },
-  { name: "\u66AE\u8272", hue: 305, glyph: "\u2726", style: "glass" },
-  { name: "\u7D19\u6708", hue: 285, glyph: "\u263E", style: "papercut" },
-  { name: "\u9676\u706B", hue: 40, glyph: "\u25C8", style: "clay" },
-  { name: "\u58A8\u6797", hue: 185, glyph: "\u2664", style: "wuwa" },
-  { name: "\u661F\u591C", hue: 260, glyph: "\u22C6", style: "glisse" }
-];
-function parsePinnedEdition(value) {
-  const month = Number(value);
-  return value != null && /^\d+$/.test(value) && month >= 0 && month < EDITIONS.length ? month : null;
-}
+// src/editions.json
+var editions_default = { pins: "^0*(?:0|1|2|3|4|5|6|7|8|9|10|11)$", editions: [{ name: "\u96EA\u5149", hue: 240, glyph: "\u2727", style: "frost", chime: [880, 1174.66, 1318.51] }, { name: "\u82B1\u4FE1", hue: 350, glyph: "\u2740", style: "riso", chime: [659.25, 880, 987.77] }, { name: "\u65B0\u82BD", hue: 145, glyph: "\u2667", style: "sprout", chime: [523.25, 659.25, 783.99] }, { name: "\u6625\u96E8", hue: 210, glyph: "\u2602", style: "ink", chime: [587.33, 783.99, 880] }, { name: "\u82D4\u5EAD", hue: 165, glyph: "\u2733", style: "zen", chime: [493.88, 659.25, 739.99] }, { name: "\u6F6E\u6C50", hue: 225, glyph: "\u2248", style: "nautical", chime: [440, 587.33, 659.25] }, { name: "\u65E5\u5149", hue: 65, glyph: "\u2600", style: "retro", chime: [783.99, 987.77, 1174.66] }, { name: "\u66AE\u8272", hue: 305, glyph: "\u2726", style: "glass", chime: [554.37, 739.99, 830.61] }, { name: "\u7D19\u6708", hue: 285, glyph: "\u263E", style: "papercut", chime: [698.46, 880, 1046.5] }, { name: "\u9676\u706B", hue: 40, glyph: "\u25C8", style: "clay", chime: [523.25, 698.46, 880] }, { name: "\u58A8\u6797", hue: 185, glyph: "\u2664", style: "wuwa", chime: [392, 523.25, 587.33] }, { name: "\u661F\u591C", hue: 260, glyph: "\u22C6", style: "glisse", chime: [659.25, 987.77, 1318.51] }], labels: { frost: "\u96EA\u7D19", riso: "\u5B54\u7248", sprout: "\u65B0\u82BD", ink: "\u6C34\u58A8", zen: "\u82D4\u5EAD", nautical: "\u6D77\u5716", retro: "\u76DB\u590F", glass: "\u73BB\u7483", papercut: "\u526A\u7D19", clay: "\u9676\u571F", wuwa: "\u9CF4\u6F6E", glisse: "\u6DB2\u614B\u73BB\u7483" } };
 
 // src/index.ts
+var pinPattern = new RegExp(editions_default.pins);
 function resolve(input) {
-  const pinned = parsePinnedEdition(input.pinned), month = pinned ?? input.calendarMonth;
-  return { installed: true, month, pinned, editions: EDITIONS.map((edition, index) => ({ ...edition, chime: EDITION_CHIMES[index] })), labels: EDITION_STYLE_LABELS, refreshMs: 6e4 };
+  const pinned = input.pinned != null && pinPattern.test(input.pinned) ? Number(input.pinned) : null;
+  const month = pinned ?? input.calendarMonth;
+  return { installed: true, month, pinned, editions: editions_default.editions.map((edition) => ({ ...edition })), labels: editions_default.labels, refreshMs: 6e4 };
 }
 function activate(context) {
   context.features.register("monthly-editions", { contractVersion: 1, resolve });
