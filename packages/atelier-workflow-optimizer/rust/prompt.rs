@@ -4,6 +4,7 @@ mod exposure;
 mod groups;
 mod ranges;
 mod moves;
+mod layout;
 mod words;
 use std::cell::RefCell;
 const LIMIT: usize = 1_100_000;

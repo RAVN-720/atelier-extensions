@@ -1,6 +1,6 @@
 import type { PromptChoice, PromptDecision, PromptDestination, PromptIssue, PromptMoveTarget, PromptProposal } from '../view/shared/contracts/workflow-prompts'
 import { lastJsonValue } from '../dist/shared/model-json.js'
-import { exposesHiddenText, matches, instructionGroups, diffText, draftSentences, draftCells, pairSentences, sentenceTexts, spansOverlap, applyEdits, hiddenLines, hiddenRegions, orderEdits, promptLines, promptSentences, removalRange, type PromptLine, type PromptSentence } from './shared/prompt-text'
+import { exposesHiddenText, matches, instructionGroups, diffText, draftSentences, draftCells, layoutKernel, sentenceTexts, spansOverlap, applyEdits, hiddenLines, hiddenRegions, orderEdits, promptLines, promptSentences, removalRange, type PromptLine, type PromptSentence } from './shared/prompt-text'
 
 /**
  * 優化, without its model: start from the draft, carry out the decisions, handle
@@ -153,7 +153,7 @@ export class PromptPlan {
   constructor(private readonly input: PlanInput) {
     const base = promptSentences(input.text), places = new Map(base.map((sentence, index) => [sentence.start, index]))
     for (const issue of input.issues) { const at = places.get(issue.sentenceStart); if (at !== undefined) this.issuesAt.set(at, [...this.issuesAt.get(at) ?? [], issue]) }
-    const drafted = input.draft && this.onDraft(input.draft, base.map(({ start, end }) => input.text.slice(start, end)))
+    const drafted = input.draft && this.onDraft(input.draft, base, base.map(({ start, end }) => input.text.slice(start, end)))
     this.work = drafted ? drafted.text : input.text
     this.sentences = promptSentences(this.work)
     this.cells = this.sentences.map(({ start, end }, index) => {
@@ -179,30 +179,38 @@ export class PromptPlan {
   }
 
   /** The draft with its sentences in the original: what it changed outside sentences is in it word for word. */
-  private onDraft(draft: NonNullable<PlanInput['draft']>, base: readonly string[]): { text: string; cells: Array<{ base: number | null; state: Cell['state']; edited: string }>; lines: Array<{ base: string | null; edited: string } | null> } {
+  private onDraft(draft: NonNullable<PlanInput['draft']>, original: PromptSentence[], base: readonly string[]): { text: string; cells: Array<{ base: number | null; state: Cell['state']; edited: string }>; lines: Array<{ base: string | null; edited: string } | null> } {
     const ranges = draftSentences(draft.text, draft.locale === null ? [] : draft.shown), next = ranges.map(({ start, end }) => draft.text.slice(start, end))
     const cells = draftCells(base, next, draft.locale === null ? null : draft.shown)
     if (draft.locale === null) return { text: draft.text, cells, lines: [] }
     // The head of a table that became one of its rows is in the original already.
-    const heads = new Set(promptLines(this.input.text).map(({ start, end }) => this.input.text.slice(start, end)))
+    const marked = promptLines(draft.text), own = promptLines(this.input.text)
+    const heads = new Set<string>(), { guest, ids, intern } = layoutKernel()
+    for (const line of own) {
+      const text = this.input.text.slice(line.start, line.end)
+      heads.add(text)
+      guest.heading(false, line.kind === 'header', intern(text))
+    }
+    for (const line of marked) guest.heading(true, line.kind === 'header', intern(draft.text.slice(line.start, line.end)))
+    for (const word of base) { const id = ids.get(word); if (id !== undefined) guest.promoted(id) }
+    guest.headings()
+    ids.clear()
     for (const cell of cells) if (cell.base === null && heads.has(cell.edited)) cell.state = 'draft'
     const texts = cells.map(cell => cell.base === null ? cell.edited : base[cell.base])
-    // A heading the person wrote in their language is carried like a sentence; everything else between sentences stays word for word.
-    const marked = promptLines(draft.text), own = promptLines(this.input.text), words = (source: string, line: PromptLine) => source.slice(line.start, line.end)
-    const named = (source: string) => (line: PromptLine) => `${line.kind} ${words(source, line)}`
-    const lines = marked.map((line): { base: string | null; edited: string } | null => ({ base: null, edited: words(draft.text, line) }))
-    const lineHomes = new Map<number, number>()
-    pairSentences(own.map(named(this.input.text)), marked.map(named(draft.text))).toNew.forEach((to, index) => {
-      if (to && own[index].kind === marked[to.index].kind) lineHomes.set(to.index, index)
-      if (to?.same) lines[to.index] = null
-      else if (to && own[index].kind === marked[to.index].kind) lines[to.index]!.base = words(this.input.text, own[index])
+    const lines = marked.map((line, index) => {
+      const home = guest.line_home(index)
+      if (home >>> 31) return null
+      const before = own[home - 1]
+      return { base: before ? this.input.text.slice(before.start, before.end) : null, edited: draft.text.slice(line.start, line.end) }
     })
-    // A sentence of the prompt that a list or a table change turned into a head is in the original already.
-    lines.forEach((line, index) => { if (line && base.includes(line.edited)) lines[index] = null })
-    /** The draft between two sentences, with the original's words in the headings that changed. */
+    // Gaps are read in order. Never rescan headings from an earlier gap.
+    let scan = 0
     const between = (from: number, to: number) => {
       let out = '', start = from
-      marked.forEach((line, index) => { const row = lines[index]; if (row?.base != null && line.start >= from && line.end <= to) { out += draft.text.slice(start, line.start) + row.base; start = line.end } })
+      while (scan < marked.length && marked[scan].start < to) {
+        const line = marked[scan], row = lines[scan++]
+        if (row?.base != null && line.start >= from && line.end <= to) { out += draft.text.slice(start, line.start) + row.base; start = line.end }
+      }
       return out + draft.text.slice(start, to)
     }
     // A translation that no longer stands in a sentence (a fence or a table took it in) would reach the original as it is.
@@ -210,26 +218,23 @@ export class PromptPlan {
     const outside = [...gaps, draft.text.slice(ranges[ranges.length - 1]?.end ?? 0)].filter(gap => gap.trim()).join('\n')
     if (outside && draft.shown.some((shown, index) => shown !== null && shown !== base[index] && sentenceTexts(shown).some(words => outside.includes(words)))) throw new PlanError(UNREAD)
     // Nor may what was hidden come out as a sentence, or an edited sentence go in where nothing reads it.
-    const hiddenRows = hiddenLines(this.input.text), keptHidden = new Map<string, number>()
-    for (const row of hiddenLines(draft.text)) keptHidden.set(row, (keptHidden.get(row) ?? 0) + 1)
-    let removedHidden = false
-    for (const row of hiddenRows) {
-      const count = keptHidden.get(row) ?? 0
-      if (!count) removedHidden = true
-      else keptHidden.set(row, count - 1)
+    const hiddenRows = hiddenLines(this.input.text)
+    for (const row of hiddenRows) guest.hidden(false, intern(row))
+    for (const row of hiddenLines(draft.text)) guest.hidden(true, intern(row))
+    const delta = guest.hidden_delta(), removedHidden = !!(delta & 1)
+    // Compare visible homes with the hidden regions between them. A heading
+    // promoted from a sentence may still occupy an existing line's position.
+    let sameHomes = false
+    if (removedHidden) {
+      original.forEach((row, i) => guest.position(false, row.start, 0, i + 1))
+      ranges.forEach((row, i) => guest.position(true, row.start, 0, (cells[i].base ?? -1) + 1))
+      own.forEach((row, i) => guest.position(false, row.start, 1, i + 1))
+      marked.forEach((row, i) => guest.position(true, row.start, 1, i))
+      for (const edited of [false, true]) for (const row of hiddenRegions(edited ? draft.text : this.input.text)) {
+        guest.position(edited, row.start, 2, ['frontmatter', 'code', 'comment'].indexOf(row.kind))
+      }
+      sameHomes = guest.same_homes()
     }
-    // In-place edits keep each hidden region between the same visible homes. Equal fence counts
-    // alone cannot establish this: a fence may have crossed a sentence or replaced a heading.
-    const structure = (text: string, visible: Array<{ start: number; home: string }>) => [...visible,
-      ...hiddenRegions(text).map(region => ({ start: region.start, home: `hidden:${region.kind}` }))
-    ].sort((a, b) => a.start - b.start).map(row => row.home).join('|')
-    const sameHomes = removedHidden && structure(this.input.text, [
-      ...promptSentences(this.input.text).map((range, index) => ({ start: range.start, home: `sentence:${index}` })),
-      ...own.map((range, index) => ({ start: range.start, home: `line:${index}` }))
-    ]) === structure(draft.text, [
-      ...ranges.map((range, index) => ({ start: range.start, home: `sentence:${cells[index].base ?? 'new'}` })),
-      ...marked.map((range, index) => ({ start: range.start, home: `line:${lineHomes.get(index) ?? 'new'}` }))
-    ])
     // Hidden content may be edited in place alongside paired sentences/headings, but may not
     // become an unaccounted-for visible instruction. All refused text remains in the draft.
     if (hiddenRows.length) {
@@ -239,7 +244,7 @@ export class PromptPlan {
         || lines.some(line => line !== null && !known.has(line.edited) && !heads.has(line.edited) && (!sameHomes || line.base === null)))) throw new PlanError(UNREAD)
       if (exposesHiddenText(hiddenRows, next, lines, known, heads)) throw new PlanError(UNREAD)
     }
-    if (cells.reduce((count, cell) => count + Number(cell.base !== null), 0) < base.length && [...keptHidden.values()].some(count => count > 0)) throw new PlanError(UNREAD)
+    if ((delta & 2) && cells.reduce((count, cell) => count + Number(cell.base !== null), 0) < base.length) throw new PlanError(UNREAD)
     let text = '', at = 0
     ranges.forEach(({ start, end }, index) => {
       const gap = between(at, start)
@@ -673,13 +678,7 @@ export class PromptPlan {
   }
   /** Sentences that do not read in the finished text as they have to. */
   private missing(): number {
-    const sentences = sentenceTexts(this.finished().text)
-    let at = 0, missing = 0
-    for (let index = 0; index < this.cells.length; index++) for (const text of this.readAs(index)) {
-      const found = sentences.indexOf(text, at)
-      if (found < 0) missing++; else at = found + 1
-    }
-    return missing
+    return this.readback(this.finished().text)
   }
   /** Every edit fits on its own; together they still have to leave each untouched sentence as it was. */
   private together(): void {
@@ -789,14 +788,24 @@ export class PromptPlan {
 
   /** The sentences of the finished text each cell became. */
   private standings(final: string): Array<[number, number] | null> {
-    const sentences = sentenceTexts(final)
-    let at = 0
-    return this.cells.map((_, index) => {
-      const texts = this.readAs(index)
-      let first = -1, last = -1
-      for (const text of texts) { const found = sentences.indexOf(text, at); if (found >= 0) { if (first < 0) first = found; last = found; at = found + 1 } }
-      return first < 0 ? null : [first, last] as [number, number]
-    })
+    const standing: Array<[number, number] | null> = []
+    this.readback(final, standing)
+    return standing
+  }
+
+  private readback(final: string, standing?: Array<[number, number] | null>): number {
+    const { guest, ids, intern, release } = layoutKernel(true)
+    for (const row of promptSentences(final)) guest.occurrence(intern(final.slice(row.start, row.end)))
+    for (let i = 0; i < this.cells.length; i++) {
+      for (const text of this.readAs(i)) guest.expected(ids.get(text) ?? -1)
+      if (standing) {
+        const first = guest.first_match()
+        standing.push(first ? [first - 1, guest.last_match() - 1] : null)
+      }
+    }
+    const missing = guest.missing()
+    release()
+    return missing
   }
   /** Draft sentences that could not be carried back, with the sentence that stands there now. */
   private held(standing: ReadonlyArray<[number, number] | null>): PlanLeftover[] {

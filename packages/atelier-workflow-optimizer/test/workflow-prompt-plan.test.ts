@@ -273,3 +273,29 @@ it('reclaims moved source and translated sentences while preserving draft edits'
     { base: null, state: 'draft', edited: 'new' },
   ])
 })
+
+it('keeps a hidden edit in its own interval and rejects one that crosses a sentence', () => {
+  const text = '# Plan\n- First.\n<!-- hidden -->\n- Second.'
+  const draft = { text: '# Plan\n- Edited.\n<!-- changed -->\n- Second.', shown: ['First.', 'Second.'], locale: 'zh-Hant' }
+  expect(plan({ text, draft }).items).toMatchObject([{ kind: 'carry', text: 'First.', edited: 'Edited.' }])
+  expect(() => plan({ text, draft: { ...draft, text: '# Plan\n<!-- changed -->\n- Edited.\n- Second.' } })).toThrow(PlanError)
+})
+
+it('isolates nested readbacks and clears prior occurrences, misses and first matches', () => {
+  const first = serverReader.layoutKernel(true)
+  first.guest.occurrence(first.intern('a'))
+  first.guest.expected(-1)
+  const nested = serverReader.layoutKernel(true)
+  nested.guest.occurrence(nested.intern('b'))
+  nested.guest.expected(nested.intern('b'))
+  expect(nested.guest.first_match()).toBe(1)
+  nested.release()
+  first.guest.expected(first.intern('a'))
+  expect(first.guest.missing()).toBe(1)
+  first.release()
+  const other = serverReader.layoutKernel(true)
+  expect([other.guest.first_match(), other.guest.last_match(), other.guest.missing()]).toEqual([0, 0, 0])
+  other.guest.expected(0)
+  expect(other.guest.missing()).toBe(1)
+  other.release()
+})

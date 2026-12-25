@@ -41,3 +41,5 @@ and the unchanged view without a second unshipped TypeScript compilation.
 The server passes paired windows of up to 2,048 UTF-16 code units per string to Rust to locate edits. Offsets use the same units as editor selections, including when a window splits a surrogate pair.
 
 The editor uses a Rust-compiled longest common subsequence table. Each transition advances four cells from a row of one-bit differences, or one reverse cell while locating ambiguous sentences. Only the packed forward rows, right edges and one reverse row are kept. Run `sh rust/alignment.sh` to test and regenerate the data without changing the browser content security policy.
+
+Rust pairs headings by kind and text, checks the order of hidden regions and visible sentences, and indexes the final text for ordered readback. A failed lookup leaves the cursor in place. A readback instance can be reused only after its occurrence index has been cleared and only up to 512 KiB. Draft layouts are always private to the call. The view, permissions and host API are unchanged.

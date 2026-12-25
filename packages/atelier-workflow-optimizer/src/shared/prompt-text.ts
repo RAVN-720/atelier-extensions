@@ -78,6 +78,42 @@ function instantiate(equal: (i: number, j: number) => boolean, texts?: Compariso
   return guest
 }
 
+// Each draft or readback owns its indices. Nothing survives an exception.
+let idleReading: Kernel | undefined
+export function layoutKernel(reading = false) {
+  const available = reading && idleReading
+  if (reading) idleReading = undefined
+  const guest = (available || instantiate(() => false)) as Kernel & {
+    clear_reading(): void
+    heading(edited: boolean, header: boolean, word: number): void
+    promoted(word: number): void
+    headings(): void
+    line_home(index: number): number
+    hidden(edited: boolean, id: number): void
+    hidden_delta(): number
+    position(edited: boolean, start: number, kind: number, home: number): void
+    same_homes(): boolean
+    occurrence(id: number): void
+    expected(id: number): void
+    first_match(): number
+    last_match(): number
+    missing(): number
+  }
+  const ids = new Map<string, number>()
+  const intern = (word: string) => {
+    if (!ids.has(word)) ids.set(word, ids.size)
+    return ids.get(word)!
+  }
+  function release() {
+    ids.clear()
+    if (reading && guest.memory.buffer.byteLength <= 512 * 1024) {
+      guest.clear_reading()
+      idleReading = guest
+    }
+  }
+  return { guest, ids, intern, release }
+}
+
 // Preserve host Unicode folding and Script=Han classification. Rust keeps only
 // plausible matches while checking the draft against existing visible text.
 export function exposesHiddenText(hidden: readonly string[], next: readonly string[],
