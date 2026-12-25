@@ -1,6 +1,6 @@
 'use strict'
 const compiled = new WebAssembly.Module(Buffer.from('__WASM__', 'base64'))
-const instance = () => new WebAssembly.Instance(compiled).exports
+const instance = (env = {}) => new WebAssembly.Instance(compiled, { env: { field() {}, entry() {}, ...env } }).exports
 const policy = instance()
 exports.MATTER_MIN_DELAY_MS = policy.minimum()
 exports.MATTER_MAX_DELAY_MS = policy.maximum()

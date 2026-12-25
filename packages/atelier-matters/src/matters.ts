@@ -2,7 +2,17 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { MATTER_CLOSE_KEY, MATTER_COLUMNS, appendMatterLog, createMatterStore, lastMatterLogLine, matterTimestamp, type MatterRow } from './matter-store'
-import { buildMatterTimeline, matterLogMarker, parseMatterAgents, parseMatterLog } from './matter-log'
+const { buildMatterTimeline, matterLogMarker, parseMatterAgents, parseMatterLog } = require('../dist/matter-log.js') as {
+  matterLogMarker(kind: 'start'): string
+  parseMatterAgents(text: string): Pick<MatterDetail, 'summary' | 'doneCondition' | 'identifiers'>
+  parseMatterLog(text: string): unknown[]
+  buildMatterTimeline(log: unknown[], input: {
+    notices: { at: number; title: string; message: string }[]
+    closeQuestions: { at: number; reason: string | null }[]
+    seenAt: number | null
+    active: boolean
+  }): MatterDetail['timeline']
+}
 import { matterTimeZone } from './settings'
 const { MATTER_CLOSE_CHOICE, MATTER_CONTINUE_CHOICE, clampMatterRunAt } = require('../dist/rules.js') as {
   MATTER_CLOSE_CHOICE: string; MATTER_CONTINUE_CHOICE: string; clampMatterRunAt(at: number, now?: number): number

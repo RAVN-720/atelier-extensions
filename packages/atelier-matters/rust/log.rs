@@ -1,0 +1,282 @@
+//! Parse on UTF-16 boundaries. The host resolves wall-clock instants using
+//! its current time zone and only materializes the selected document fields.
+use super::RefCell;
+type Text<'a> = &'a [u16];
+fn ws(c: u16) -> bool {
+    matches!(c,9..=13|32|160|0x1680|0x2000..=0x200a|0x2028|0x2029|0x202f|0x205f|0x3000|0xfeff)
+}
+fn dot(c: u16) -> bool {
+    !matches!(c, 10 | 13 | 0x2028 | 0x2029)
+}
+fn skip(t: Text, mut i: usize) -> usize {
+    while i < t.len() && ws(t[i]) {
+        i += 1;
+    }
+    i
+}
+fn trim(t: Text) -> (usize, usize) {
+    let a = skip(t, 0);
+    let mut b = t.len();
+    while b > a && ws(t[b - 1]) {
+        b -= 1;
+    }
+    (a, b)
+}
+fn starts(t: Text, s: &str) -> bool {
+    s.encode_utf16()
+        .enumerate()
+        .all(|(i, x)| t.get(i) == Some(&x))
+}
+fn contains(t: Text, s: &str) -> bool {
+    t.iter()
+        .enumerate()
+        .any(|(i, &c)| c == 60 && starts(&t[i..], s))
+}
+fn number(t: Text, i: &mut usize, n: usize) -> Option<usize> {
+    let mut value = 0;
+    for _ in 0..n {
+        let d = *t.get(*i)?;
+        if !(48..=57).contains(&d) {
+            return None;
+        }
+        value = value * 10 + (d - 48) as usize;
+        *i += 1;
+    }
+    Some(value)
+}
+fn heading(t: Text) -> Option<([usize; 5], usize)> {
+    if !matches!(t,[35,35,c,..] if ws(*c)) {
+        return None;
+    }
+    let mut i = skip(t, 2);
+    let year = number(t, &mut i, 4)?;
+    if *t.get(i)? != 45 {
+        return None;
+    }
+    i += 1;
+    let month = number(t, &mut i, 2)?;
+    if *t.get(i)? != 45 {
+        return None;
+    }
+    i += 1;
+    let day = number(t, &mut i, 2)?;
+    if !matches!(t.get(i), Some(32 | 84)) {
+        return None;
+    }
+    i += 1;
+    let mut hour = number(t, &mut i, 1)?;
+    if *t.get(i)? != 58 {
+        hour = hour * 10 + number(t, &mut i, 1)?;
+    }
+    if *t.get(i)? != 58 {
+        return None;
+    }
+    i += 1;
+    let minute = number(t, &mut i, 2)?;
+    if matches!(t.get(i), Some(48..=57 | 65..=90 | 95 | 97..=122))
+        || !t[i..].iter().copied().all(dot)
+    {
+        return None;
+    }
+    let marker = [
+        "<!-- matter:start -->",
+        "<!-- matter:fallback -->",
+        "<!-- matter:close-asked -->",
+        "<!-- matter:closed -->",
+        "<!-- matter:reopened -->",
+    ]
+    .iter()
+    .position(|s| contains(&t[i..], s))
+    .map_or(0, |k| k + 1);
+    Some(([year, month, day, hour, minute], marker))
+}
+fn legacy(line: Text, name: Text) -> usize {
+    if starts(line, "Atelier：這次監看沒有排下次檢查") {
+        return 2;
+    }
+    let closed = |at| starts(&line[skip(line, at)..], "確認結案");
+    if (starts(line, "使用者") && closed(3))
+        || (!name.is_empty() && line.starts_with(name) && closed(name.len()))
+    {
+        return 4;
+    }
+    if starts(line, "重新追蹤：") {
+        return 5;
+    }
+    0
+}
+type Emit<'a> = &'a mut dyn FnMut([usize; 7]);
+fn log(t: Text, name: Text, emit: Emit) {
+    let (mut offset, mut active, mut first) = (0, false, false);
+    for raw in t.split(|&c| c == 10) {
+        let (a, b) = trim(raw);
+        let line = &raw[a..b];
+        if let Some(([y, m, d, h, min], marker)) = heading(line) {
+            emit([0, y, m, d, h, min, marker]);
+            active = true;
+            first = marker == 0;
+        } else if matches!(line,[35,c,..]|[35,35,c,..] if ws(*c)) {
+            active = false;
+        } else if active && !line.is_empty() {
+            let bullet = matches!(line,[45|42|43,c,..] if ws(*c));
+            let start = if bullet { skip(line, 1) } else { 0 };
+            emit([
+                1,
+                offset + a + start,
+                offset + b,
+                if first {
+                    legacy(&line[start..], name)
+                } else {
+                    0
+                },
+                0,
+                0,
+                0,
+            ]);
+            first = false;
+        }
+        offset += raw.len() + 1;
+    }
+}
+
+fn same(t: Text, s: &[u8]) -> bool {
+    t.len() == s.len()
+        && t.iter()
+            .zip(s)
+            .all(|(&a, &b)| a < 128 && (a as u8).eq_ignore_ascii_case(&b))
+}
+fn section(t: Text) -> Option<usize> {
+    if !matches!(t,[35,35,c,..] if ws(*c)) {
+        return None;
+    }
+    let (a, b) = trim(&t[2..]);
+    let title = &t[2 + a..2 + b];
+    if title.is_empty() {
+        return (t.len() >= 4).then_some(3);
+    }
+    if !title.iter().copied().all(dot) {
+        return None;
+    }
+    Some(if same(title, b"what this is") {
+        0
+    } else if same(title, b"done condition") {
+        1
+    } else if same(title, b"identifiers") {
+        2
+    } else {
+        3
+    })
+}
+fn agents(t: Text, emit: Emit) {
+    // Last duplicate section wins. Ignore unrequested sections completely.
+    let mut spans = [(0, 0); 3];
+    let mut active = 3;
+    let mut offset = 0;
+    for raw in t.split(|&c| c == 10) {
+        let line = if offset + raw.len() < t.len() {
+            raw.strip_suffix(&[13]).unwrap_or(raw)
+        } else {
+            raw
+        };
+        let next = (offset + raw.len() + 1).min(t.len());
+        if let Some(id) = section(line) {
+            active = id;
+            if id < 3 {
+                spans[id] = (next, next);
+            }
+        } else if matches!(line,[35,c,..] if ws(*c)) {
+            active = 3;
+        } else if active < 3 {
+            spans[active].1 = offset + line.len();
+        }
+        offset = next;
+    }
+    for (id, &(a, b)) in spans[..2].iter().enumerate() {
+        emit([id + 2, a, b, 0, 0, 0, 0]);
+    }
+    let (a, b) = spans[2];
+    let mut offset = a;
+    for raw in t[a..b].split(|&c| c == 10) {
+        let line = if offset + raw.len() < b {
+            raw.strip_suffix(&[13]).unwrap_or(raw)
+        } else {
+            raw
+        };
+        let i = skip(line, 0);
+        if matches!(&line[i..],[45|42,c,..] if ws(*c)) {
+            let left = skip(line, i + 1);
+            let body = &line[left..];
+            if body.iter().copied().all(dot) {
+                if let Some(p) = body
+                    .windows(2)
+                    .position(|x| x == [58, 32])
+                    .filter(|&p| p > 0)
+                {
+                    emit([
+                        4,
+                        offset + left,
+                        offset + left + p,
+                        offset + left + p + 2,
+                        offset + line.len(),
+                        0,
+                        0,
+                    ]);
+                }
+            }
+        }
+        offset += raw.len() + 1;
+    }
+}
+
+thread_local! {static SOURCE:RefCell<Vec<u16>>=const{RefCell::new(vec![])};}
+#[no_mangle]
+pub extern "C" fn reserve(size: usize) -> *mut u16 {
+    SOURCE.with_borrow_mut(|buf| {
+        buf.resize(size, 0);
+        buf.as_mut_ptr()
+    })
+}
+#[cfg(target_arch = "wasm32")]
+extern "C" {
+    fn field(kind: usize, a: usize, b: usize, c: usize, d: usize, e: usize, f: usize);
+}
+#[cfg(target_arch = "wasm32")]
+#[no_mangle]
+pub extern "C" fn parse(size: usize, brief: bool) {
+    SOURCE.with_borrow(|buf| {
+        let (t, name) = buf.split_at(size);
+        let mut emit = |[k, a, b, c, d, e, f]: [usize; 7]| unsafe { field(k, a, b, c, d, e, f) };
+        if brief {
+            agents(t, &mut emit)
+        } else {
+            log(t, name, &mut emit)
+        }
+    })
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn log_boundaries() {
+        let t: Vec<_> = "## 2026-01-01T8:05\r\n- Ada 確認結案\n# End\nignored"
+            .encode_utf16()
+            .collect();
+        let mut out = vec![];
+        log(&t, &"Ada".encode_utf16().collect::<Vec<_>>(), &mut |row| {
+            out.push(row)
+        });
+        assert_eq!(out[0], [0, 2026, 1, 1, 8, 5, 0]);
+        assert_eq!(out[1][3], 4);
+        assert_eq!(out.len(), 2);
+    }
+    #[test]
+    fn sections() {
+        let t: Vec<_> = "## Identifiers\n- Old: A\n## identifiers\r\n* New: B"
+            .encode_utf16()
+            .collect();
+        let mut out = vec![];
+        agents(&t, &mut |row| out.push(row));
+        assert_eq!(out.len(), 3);
+        assert_eq!(String::from_utf16(&t[out[2][1]..out[2][2]]).unwrap(), "New");
+    }
+}
