@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe,expect,it } from 'vitest'
 import type { ScheduleRuleEffect } from '../../src/shared/contracts/timebox'
-import { checkScheduleRule,ruleHolding,ruleSummary } from '../../src/shared/timebox-schedule-rules'
+import { checkScheduleRule, ruleHolding, ruleSummary, scheduleForDate, weekdaysLabel } from '../../src/shared/timebox-time'
 
 const weekdaysOnly: ScheduleRuleEffect = { kind: 'projectDays', projectIds: ['shop'], weekdays: [1, 2, 3, 4, 5] }
 
@@ -43,4 +43,37 @@ describe('ruleSummary', () => {
     expect(ruleSummary(null, new Map())).toBe('只記錄，排程還不會照做')
   })
 
+})
+
+it('preserves the first blocking rule per project across repeated reads', () => {
+  const a = { effect: weekdaysOnly }
+  const b = { effect: { ...weekdaysOnly, projectIds: ['shop', 'trip'] } }
+  const held = scheduleForDate([a, b], '2026-11-08')
+  expect(held('trip')).toBe(b)
+  expect(held('shop')).toBe(a)
+  expect(held(null)).toBeNull()
+  expect(held('unrelated')).toBeNull()
+  expect(scheduleForDate([a, b], '2026-11-09')('shop')).toBeNull()
+})
+
+it('validates every choice, returning independent Monday-first copies', () => {
+  const known = new Set(['shop'])
+  const days = [1, 2, 3, 4, 5, 6, 0] as const
+  for (let mask = 0; mask < 128; mask++) {
+    const selected = days.filter(d => mask & (1 << d))
+    const input = { text: 'days', effect: { ...weekdaysOnly, weekdays: [...selected, ...selected].reverse() } }
+    const read = () => checkScheduleRule(input, known)
+    if (!mask || mask === 127) expect(read).toThrow()
+    else {
+      const clean = read().effect!.weekdays
+      expect(clean).toEqual(selected)
+      clean.pop()
+      expect(read().effect!.weekdays).toEqual(selected)
+    }
+  }
+  expect(weekdaysLabel([0, 6, 5])).toBe('週五到週日')
+  expect(weekdaysLabel([0, 6, 1])).toBe('週一、六、日')
+  for (const bad of [1.5, true, '2', -1, 7, Infinity, NaN, null]) {
+    expect(() => checkScheduleRule({ text: 'days', effect: { ...weekdaysOnly, weekdays: [1, bad] } }, known)).toThrow('要選至少一天。')
+  }
 })

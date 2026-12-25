@@ -12,10 +12,10 @@ import {
 } from '../client/timebox-edit'
 import { calendarTime, clock, dayName } from '../client/timebox-format'
 import type { ItemDraft } from '../client/useTimeboxEdit'
-import { DatePickerField } from '../controls/DatePickerField'
+import { DatePickerField } from '../../../../view-ui/DatePickerField'
 import { SelectField } from '../../../../view-ui/SelectField'
 import { TextField } from '../../../../view-ui/TextField'
-import { TimeField } from '../controls/TimeField'
+import { TimeField } from '../../../../view-ui/TimeField'
 import { ChoiceMenu, ComplexityBars, PriorityFlag, complexityName, type ChoiceItem } from './TimeboxMenu'
 
 type MenuName = 'duration' | 'priority' | 'deadline' | 'complexity' | 'time' | 'repeat'

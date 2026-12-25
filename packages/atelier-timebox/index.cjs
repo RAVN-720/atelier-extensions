@@ -102,6 +102,9 @@ function migrateTimebox(db) {
   `);
 }
 
+// src/shared/schedule.json
+var schedule_default = { maxText: 300, labels: ["\u9031", "\u9031\u65E5", "\u9031\u4E00", "\u9031\u4E00\u3001\u65E5", "\u9031\u4E8C", "\u9031\u4E8C\u3001\u65E5", "\u9031\u4E00\u3001\u4E8C", "\u9031\u4E00\u3001\u4E8C\u3001\u65E5", "\u9031\u4E09", "\u9031\u4E09\u3001\u65E5", "\u9031\u4E00\u3001\u4E09", "\u9031\u4E00\u3001\u4E09\u3001\u65E5", "\u9031\u4E8C\u3001\u4E09", "\u9031\u4E8C\u3001\u4E09\u3001\u65E5", "\u9031\u4E00\u5230\u9031\u4E09", "\u9031\u4E00\u3001\u4E8C\u3001\u4E09\u3001\u65E5", "\u9031\u56DB", "\u9031\u56DB\u3001\u65E5", "\u9031\u4E00\u3001\u56DB", "\u9031\u4E00\u3001\u56DB\u3001\u65E5", "\u9031\u4E8C\u3001\u56DB", "\u9031\u4E8C\u3001\u56DB\u3001\u65E5", "\u9031\u4E00\u3001\u4E8C\u3001\u56DB", "\u9031\u4E00\u3001\u4E8C\u3001\u56DB\u3001\u65E5", "\u9031\u4E09\u3001\u56DB", "\u9031\u4E09\u3001\u56DB\u3001\u65E5", "\u9031\u4E00\u3001\u4E09\u3001\u56DB", "\u9031\u4E00\u3001\u4E09\u3001\u56DB\u3001\u65E5", "\u9031\u4E8C\u5230\u9031\u56DB", "\u9031\u4E8C\u3001\u4E09\u3001\u56DB\u3001\u65E5", "\u9031\u4E00\u5230\u9031\u56DB", "\u9031\u4E00\u3001\u4E8C\u3001\u4E09\u3001\u56DB\u3001\u65E5", "\u9031\u4E94", "\u9031\u4E94\u3001\u65E5", "\u9031\u4E00\u3001\u4E94", "\u9031\u4E00\u3001\u4E94\u3001\u65E5", "\u9031\u4E8C\u3001\u4E94", "\u9031\u4E8C\u3001\u4E94\u3001\u65E5", "\u9031\u4E00\u3001\u4E8C\u3001\u4E94", "\u9031\u4E00\u3001\u4E8C\u3001\u4E94\u3001\u65E5", "\u9031\u4E09\u3001\u4E94", "\u9031\u4E09\u3001\u4E94\u3001\u65E5", "\u9031\u4E00\u3001\u4E09\u3001\u4E94", "\u9031\u4E00\u3001\u4E09\u3001\u4E94\u3001\u65E5", "\u9031\u4E8C\u3001\u4E09\u3001\u4E94", "\u9031\u4E8C\u3001\u4E09\u3001\u4E94\u3001\u65E5", "\u9031\u4E00\u3001\u4E8C\u3001\u4E09\u3001\u4E94", "\u9031\u4E00\u3001\u4E8C\u3001\u4E09\u3001\u4E94\u3001\u65E5", "\u9031\u56DB\u3001\u4E94", "\u9031\u56DB\u3001\u4E94\u3001\u65E5", "\u9031\u4E00\u3001\u56DB\u3001\u4E94", "\u9031\u4E00\u3001\u56DB\u3001\u4E94\u3001\u65E5", "\u9031\u4E8C\u3001\u56DB\u3001\u4E94", "\u9031\u4E8C\u3001\u56DB\u3001\u4E94\u3001\u65E5", "\u9031\u4E00\u3001\u4E8C\u3001\u56DB\u3001\u4E94", "\u9031\u4E00\u3001\u4E8C\u3001\u56DB\u3001\u4E94\u3001\u65E5", "\u9031\u4E09\u5230\u9031\u4E94", "\u9031\u4E09\u3001\u56DB\u3001\u4E94\u3001\u65E5", "\u9031\u4E00\u3001\u4E09\u3001\u56DB\u3001\u4E94", "\u9031\u4E00\u3001\u4E09\u3001\u56DB\u3001\u4E94\u3001\u65E5", "\u9031\u4E8C\u5230\u9031\u4E94", "\u9031\u4E8C\u3001\u4E09\u3001\u56DB\u3001\u4E94\u3001\u65E5", "\u9031\u4E00\u5230\u9031\u4E94", "\u9031\u4E00\u3001\u4E8C\u3001\u4E09\u3001\u56DB\u3001\u4E94\u3001\u65E5", "\u9031\u516D", "\u9031\u516D\u3001\u65E5", "\u9031\u4E00\u3001\u516D", "\u9031\u4E00\u3001\u516D\u3001\u65E5", "\u9031\u4E8C\u3001\u516D", "\u9031\u4E8C\u3001\u516D\u3001\u65E5", "\u9031\u4E00\u3001\u4E8C\u3001\u516D", "\u9031\u4E00\u3001\u4E8C\u3001\u516D\u3001\u65E5", "\u9031\u4E09\u3001\u516D", "\u9031\u4E09\u3001\u516D\u3001\u65E5", "\u9031\u4E00\u3001\u4E09\u3001\u516D", "\u9031\u4E00\u3001\u4E09\u3001\u516D\u3001\u65E5", "\u9031\u4E8C\u3001\u4E09\u3001\u516D", "\u9031\u4E8C\u3001\u4E09\u3001\u516D\u3001\u65E5", "\u9031\u4E00\u3001\u4E8C\u3001\u4E09\u3001\u516D", "\u9031\u4E00\u3001\u4E8C\u3001\u4E09\u3001\u516D\u3001\u65E5", "\u9031\u56DB\u3001\u516D", "\u9031\u56DB\u3001\u516D\u3001\u65E5", "\u9031\u4E00\u3001\u56DB\u3001\u516D", "\u9031\u4E00\u3001\u56DB\u3001\u516D\u3001\u65E5", "\u9031\u4E8C\u3001\u56DB\u3001\u516D", "\u9031\u4E8C\u3001\u56DB\u3001\u516D\u3001\u65E5", "\u9031\u4E00\u3001\u4E8C\u3001\u56DB\u3001\u516D", "\u9031\u4E00\u3001\u4E8C\u3001\u56DB\u3001\u516D\u3001\u65E5", "\u9031\u4E09\u3001\u56DB\u3001\u516D", "\u9031\u4E09\u3001\u56DB\u3001\u516D\u3001\u65E5", "\u9031\u4E00\u3001\u4E09\u3001\u56DB\u3001\u516D", "\u9031\u4E00\u3001\u4E09\u3001\u56DB\u3001\u516D\u3001\u65E5", "\u9031\u4E8C\u3001\u4E09\u3001\u56DB\u3001\u516D", "\u9031\u4E8C\u3001\u4E09\u3001\u56DB\u3001\u516D\u3001\u65E5", "\u9031\u4E00\u3001\u4E8C\u3001\u4E09\u3001\u56DB\u3001\u516D", "\u9031\u4E00\u3001\u4E8C\u3001\u4E09\u3001\u56DB\u3001\u516D\u3001\u65E5", "\u9031\u4E94\u3001\u516D", "\u9031\u4E94\u5230\u9031\u65E5", "\u9031\u4E00\u3001\u4E94\u3001\u516D", "\u9031\u4E00\u3001\u4E94\u3001\u516D\u3001\u65E5", "\u9031\u4E8C\u3001\u4E94\u3001\u516D", "\u9031\u4E8C\u3001\u4E94\u3001\u516D\u3001\u65E5", "\u9031\u4E00\u3001\u4E8C\u3001\u4E94\u3001\u516D", "\u9031\u4E00\u3001\u4E8C\u3001\u4E94\u3001\u516D\u3001\u65E5", "\u9031\u4E09\u3001\u4E94\u3001\u516D", "\u9031\u4E09\u3001\u4E94\u3001\u516D\u3001\u65E5", "\u9031\u4E00\u3001\u4E09\u3001\u4E94\u3001\u516D", "\u9031\u4E00\u3001\u4E09\u3001\u4E94\u3001\u516D\u3001\u65E5", "\u9031\u4E8C\u3001\u4E09\u3001\u4E94\u3001\u516D", "\u9031\u4E8C\u3001\u4E09\u3001\u4E94\u3001\u516D\u3001\u65E5", "\u9031\u4E00\u3001\u4E8C\u3001\u4E09\u3001\u4E94\u3001\u516D", "\u9031\u4E00\u3001\u4E8C\u3001\u4E09\u3001\u4E94\u3001\u516D\u3001\u65E5", "\u9031\u56DB\u5230\u9031\u516D", "\u9031\u56DB\u5230\u9031\u65E5", "\u9031\u4E00\u3001\u56DB\u3001\u4E94\u3001\u516D", "\u9031\u4E00\u3001\u56DB\u3001\u4E94\u3001\u516D\u3001\u65E5", "\u9031\u4E8C\u3001\u56DB\u3001\u4E94\u3001\u516D", "\u9031\u4E8C\u3001\u56DB\u3001\u4E94\u3001\u516D\u3001\u65E5", "\u9031\u4E00\u3001\u4E8C\u3001\u56DB\u3001\u4E94\u3001\u516D", "\u9031\u4E00\u3001\u4E8C\u3001\u56DB\u3001\u4E94\u3001\u516D\u3001\u65E5", "\u9031\u4E09\u5230\u9031\u516D", "\u9031\u4E09\u5230\u9031\u65E5", "\u9031\u4E00\u3001\u4E09\u3001\u56DB\u3001\u4E94\u3001\u516D", "\u9031\u4E00\u3001\u4E09\u3001\u56DB\u3001\u4E94\u3001\u516D\u3001\u65E5", "\u9031\u4E8C\u5230\u9031\u516D", "\u9031\u4E8C\u5230\u9031\u65E5", "\u9031\u4E00\u5230\u9031\u516D", "\u6BCF\u5929"], days: [[], [0], [1], [1, 0], [2], [2, 0], [1, 2], [1, 2, 0], [3], [3, 0], [1, 3], [1, 3, 0], [2, 3], [2, 3, 0], [1, 2, 3], [1, 2, 3, 0], [4], [4, 0], [1, 4], [1, 4, 0], [2, 4], [2, 4, 0], [1, 2, 4], [1, 2, 4, 0], [3, 4], [3, 4, 0], [1, 3, 4], [1, 3, 4, 0], [2, 3, 4], [2, 3, 4, 0], [1, 2, 3, 4], [1, 2, 3, 4, 0], [5], [5, 0], [1, 5], [1, 5, 0], [2, 5], [2, 5, 0], [1, 2, 5], [1, 2, 5, 0], [3, 5], [3, 5, 0], [1, 3, 5], [1, 3, 5, 0], [2, 3, 5], [2, 3, 5, 0], [1, 2, 3, 5], [1, 2, 3, 5, 0], [4, 5], [4, 5, 0], [1, 4, 5], [1, 4, 5, 0], [2, 4, 5], [2, 4, 5, 0], [1, 2, 4, 5], [1, 2, 4, 5, 0], [3, 4, 5], [3, 4, 5, 0], [1, 3, 4, 5], [1, 3, 4, 5, 0], [2, 3, 4, 5], [2, 3, 4, 5, 0], [1, 2, 3, 4, 5], [1, 2, 3, 4, 5, 0], [6], [6, 0], [1, 6], [1, 6, 0], [2, 6], [2, 6, 0], [1, 2, 6], [1, 2, 6, 0], [3, 6], [3, 6, 0], [1, 3, 6], [1, 3, 6, 0], [2, 3, 6], [2, 3, 6, 0], [1, 2, 3, 6], [1, 2, 3, 6, 0], [4, 6], [4, 6, 0], [1, 4, 6], [1, 4, 6, 0], [2, 4, 6], [2, 4, 6, 0], [1, 2, 4, 6], [1, 2, 4, 6, 0], [3, 4, 6], [3, 4, 6, 0], [1, 3, 4, 6], [1, 3, 4, 6, 0], [2, 3, 4, 6], [2, 3, 4, 6, 0], [1, 2, 3, 4, 6], [1, 2, 3, 4, 6, 0], [5, 6], [5, 6, 0], [1, 5, 6], [1, 5, 6, 0], [2, 5, 6], [2, 5, 6, 0], [1, 2, 5, 6], [1, 2, 5, 6, 0], [3, 5, 6], [3, 5, 6, 0], [1, 3, 5, 6], [1, 3, 5, 6, 0], [2, 3, 5, 6], [2, 3, 5, 6, 0], [1, 2, 3, 5, 6], [1, 2, 3, 5, 6, 0], [4, 5, 6], [4, 5, 6, 0], [1, 4, 5, 6], [1, 4, 5, 6, 0], [2, 4, 5, 6], [2, 4, 5, 6, 0], [1, 2, 4, 5, 6], [1, 2, 4, 5, 6, 0], [3, 4, 5, 6], [3, 4, 5, 6, 0], [1, 3, 4, 5, 6], [1, 3, 4, 5, 6, 0], [2, 3, 4, 5, 6], [2, 3, 4, 5, 6, 0], [1, 2, 3, 4, 5, 6], [1, 2, 3, 4, 5, 6, 0]], errors: { "0": "\u8981\u9078\u81F3\u5C11\u4E00\u5929\u3002", "127": "\u4E03\u5929\u90FD\u6392\u7B49\u65BC\u6C92\u6709\u9650\u5236\uFF0C\u8ACB\u5C11\u9078\u5E7E\u5929\u3002" } };
+
 // src/shared/timebox-time.ts
 var MINUTE_MS = 6e4;
 var pad = (value) => String(value).padStart(2, "0");
@@ -194,6 +197,47 @@ function formatShortDate(date) {
   const [, m, d] = date.split("-").map(Number);
   return `${m}/${d} \u9031${weekdayName(weekdayOf(date))}`;
 }
+var RULE_TEXT_MAX = schedule_default.maxText;
+function dayMask(days, strict) {
+  let mask = 0;
+  for (const day of days) {
+    if (typeof day === "number" && Number.isInteger(day) && day >= 0 && day <= 6) mask |= 1 << day;
+    else if (strict) return 0;
+  }
+  return mask;
+}
+function weekdaysLabel(weekdays) {
+  return schedule_default.labels[dayMask(weekdays, false)];
+}
+function ruleSummary(effect, projectNames) {
+  if (!effect) return "\u53EA\u8A18\u9304\uFF0C\u6392\u7A0B\u9084\u4E0D\u6703\u7167\u505A";
+  const names = effect.projectIds.map((id) => projectNames.get(id) ?? "\u5DF2\u522A\u9664\u7684\u5C08\u6848").join("\u3001");
+  return `${names} \u53EA\u6392\u5728${weekdaysLabel(effect.weekdays)}`;
+}
+function checkScheduleRule(input, knownProjectIds) {
+  const text = typeof input.text === "string" ? input.text.trim() : "";
+  if (!text || text.length > RULE_TEXT_MAX) throw new Error(`\u898F\u5247\u8981\u6709 1\u2013${RULE_TEXT_MAX} \u5B57\u7684\u8AAA\u660E\u3002`);
+  if (input.effect === null || input.effect === void 0) return { text, effect: null };
+  const effect = input.effect;
+  if (effect.kind !== "projectDays") throw new Error("\u9019\u7A2E\u898F\u5247 Atelier \u9084\u4E0D\u6703\u7167\u505A\u3002");
+  const projectIds = Array.isArray(effect.projectIds) ? [...new Set(effect.projectIds)] : [];
+  if (!projectIds.length || projectIds.some((id) => typeof id !== "string" || !knownProjectIds.has(id))) throw new Error("\u8981\u9078\u81F3\u5C11\u4E00\u500B\u73FE\u6709\u7684\u5C08\u6848\u3002");
+  const mask = Array.isArray(effect.weekdays) ? dayMask(effect.weekdays, true) : 0;
+  const error = schedule_default.errors[mask];
+  if (error) throw new Error(error);
+  return { text, effect: { kind: "projectDays", projectIds, weekdays: schedule_default.days[mask].slice() } };
+}
+function scheduleForDate(rules, date) {
+  const weekday = weekdayOf(date);
+  const blocked = /* @__PURE__ */ new Map();
+  for (const rule of rules) {
+    const effect = rule.effect;
+    if (effect?.kind !== "projectDays" || effect.weekdays.includes(weekday)) continue;
+    for (const project of effect.projectIds) if (!blocked.has(project)) blocked.set(project, rule);
+  }
+  return (projectId) => projectId ? blocked.get(projectId) ?? null : null;
+}
+var heldReason = (summary) => `\u6392\u7A0B\u898F\u5247\uFF1A${summary}`;
 
 // src/main/timebox-calendar.ts
 function createTimeboxCalendar(host, store) {
@@ -353,44 +397,6 @@ function createTimeboxHandlers(host, commands, store, rules) {
 
 // src/main/timebox-schedule-rules.ts
 var import_node_crypto = require("node:crypto");
-
-// src/shared/timebox-schedule-rules.ts
-var RULE_TEXT_MAX = 300;
-var WEEK = [1, 2, 3, 4, 5, 6, 0];
-function weekdaysLabel(weekdays) {
-  const days = WEEK.filter((day) => weekdays.includes(day));
-  if (days.length === 7) return "\u6BCF\u5929";
-  const positions = days.map((day) => WEEK.indexOf(day));
-  const consecutive = days.length >= 3 && positions.every((position, index) => index === 0 || position === positions[index - 1] + 1);
-  if (consecutive) return `\u9031${weekdayName(days[0])}\u5230\u9031${weekdayName(days[days.length - 1])}`;
-  return `\u9031${days.map(weekdayName).join("\u3001")}`;
-}
-function ruleSummary(effect, projectNames) {
-  if (!effect) return "\u53EA\u8A18\u9304\uFF0C\u6392\u7A0B\u9084\u4E0D\u6703\u7167\u505A";
-  const names = effect.projectIds.map((id) => projectNames.get(id) ?? "\u5DF2\u522A\u9664\u7684\u5C08\u6848").join("\u3001");
-  return `${names} \u53EA\u6392\u5728${weekdaysLabel(effect.weekdays)}`;
-}
-function checkScheduleRule(input, knownProjectIds) {
-  const text = typeof input.text === "string" ? input.text.trim() : "";
-  if (!text || text.length > RULE_TEXT_MAX) throw new Error(`\u898F\u5247\u8981\u6709 1\u2013${RULE_TEXT_MAX} \u5B57\u7684\u8AAA\u660E\u3002`);
-  if (input.effect === null || input.effect === void 0) return { text, effect: null };
-  const effect = input.effect;
-  if (effect.kind !== "projectDays") throw new Error("\u9019\u7A2E\u898F\u5247 Atelier \u9084\u4E0D\u6703\u7167\u505A\u3002");
-  const projectIds = Array.isArray(effect.projectIds) ? [...new Set(effect.projectIds)] : [];
-  if (!projectIds.length || projectIds.some((id) => typeof id !== "string" || !knownProjectIds.has(id))) throw new Error("\u8981\u9078\u81F3\u5C11\u4E00\u500B\u73FE\u6709\u7684\u5C08\u6848\u3002");
-  const weekdays = Array.isArray(effect.weekdays) ? [...new Set(effect.weekdays)] : [];
-  if (!weekdays.length || weekdays.some((day) => !Number.isInteger(day) || day < 0 || day > 6)) throw new Error("\u8981\u9078\u81F3\u5C11\u4E00\u5929\u3002");
-  if (weekdays.length === 7) throw new Error("\u4E03\u5929\u90FD\u6392\u7B49\u65BC\u6C92\u6709\u9650\u5236\uFF0C\u8ACB\u5C11\u9078\u5E7E\u5929\u3002");
-  return { text, effect: { kind: "projectDays", projectIds, weekdays: WEEK.filter((day) => weekdays.includes(day)) } };
-}
-function ruleHolding(rules, projectId, date) {
-  if (!projectId) return null;
-  const weekday = weekdayOf(date);
-  return rules.find((rule) => rule.effect?.kind === "projectDays" && rule.effect.projectIds.includes(projectId) && !rule.effect.weekdays.includes(weekday)) ?? null;
-}
-var heldReason = (summary) => `\u6392\u7A0B\u898F\u5247\uFF1A${summary}`;
-
-// src/main/timebox-schedule-rules.ts
 var storedAuthor = (author) => author === "agent" ? "agent" : "user";
 var inputAuthor = (author) => author === void 0 || author === null || author === "" || author === "agent" ? "agent" : "user";
 function createTimeboxScheduleRules(host, store) {
@@ -434,11 +440,10 @@ function createTimeboxScheduleRules(host, store) {
     return changed();
   }
   function scheduleRulesOn(date) {
-    const rules = listScheduleRules().filter((rule) => rule.effect);
-    if (!rules.length) return () => null;
+    const holding = scheduleForDate(listScheduleRules(), date);
     let names = null;
     return (projectId) => {
-      const rule = ruleHolding(rules, projectId, date);
+      const rule = holding(projectId);
       if (!rule) return null;
       names ??= projectNames();
       return heldReason(ruleSummary(rule.effect ?? null, names));

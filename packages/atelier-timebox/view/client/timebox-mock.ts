@@ -3,7 +3,7 @@ import type {
   PlanningDraft, RepeatRule, RepeatScope, ReplanChange, ReplanProposal, TimeboxEditResult, TimeboxNow, TimeboxNowState, TimeboxProcedures,
   ScheduleRule, ScheduleRules, UnplacedItem
 } from '../../src/shared/contracts/timebox'
-import { checkScheduleRule, ruleSummary } from '../../src/shared/timebox-schedule-rules'
+import { checkScheduleRule, ruleSummary } from '../../src/shared/timebox-time'
 import { SCOPE_REQUIRED, STALE_PROPOSAL, dateWeekday, shortTime } from './timebox-edit'
 import { calendarRange, calendarTime, dateLabel, dayOfMonth, shiftDate } from './timebox-format'
 

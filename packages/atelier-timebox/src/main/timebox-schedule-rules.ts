@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { ScheduleRule, ScheduleRuleEffect, ScheduleRules } from '../shared/contracts/timebox'
-import { checkScheduleRule, heldReason, ruleHolding, ruleSummary } from '../shared/timebox-schedule-rules'
-import { localDate } from '../shared/timebox-time'
+import { checkScheduleRule, heldReason, scheduleForDate, ruleSummary, localDate } from '../shared/timebox-time'
 
 import type { TimeboxHost } from './host'
 import type { StoredScheduleRule, TimeboxStore } from './timebox-store'
@@ -55,11 +54,10 @@ export function createTimeboxScheduleRules(host: TimeboxHost, store: TimeboxStor
 
   /** For one date: the reason a rule keeps work of a project off it, or null when the date is open to it. */
   function scheduleRulesOn(date: string): (projectId: string | null) => string | null {
-    const rules = listScheduleRules().filter(rule => rule.effect)
-    if (!rules.length) return () => null
+    const holding = scheduleForDate(listScheduleRules(), date)
     let names: Map<string, string> | null = null
     return projectId => {
-      const rule = ruleHolding(rules, projectId, date)
+      const rule = holding(projectId)
       if (!rule) return null
       names ??= projectNames()
       return heldReason(ruleSummary(rule.effect ?? null, names))
