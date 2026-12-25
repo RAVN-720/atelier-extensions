@@ -132,7 +132,7 @@ export function formatShortDate(date: string): string {
 // Rust emits all 128 week selections for the daemon and offline views.
 // Keep unknown values out of bitwise coercion, including booleans and strings.
 export const RULE_TEXT_MAX = schedule.maxText
-function dayMask(days: readonly unknown[], strict: boolean): number {
+export function dayMask(days: readonly unknown[], strict: boolean): number {
   let mask = 0
   for (const day of days) {
     if (typeof day === 'number' && Number.isInteger(day) && day >= 0 && day <= 6) mask |= 1 << day
@@ -166,23 +166,3 @@ export function checkScheduleRule(input: { text: unknown; effect: unknown }, kno
   if (error) throw new Error(error)
   return { text, effect: { kind: 'projectDays', projectIds, weekdays: schedule.days[mask].slice() as Weekday[] } }
 }
-
-/** Index only blocked projects. Earlier rules have priority, including when
- * two rules cover different groups that contain the same project. */
-export function scheduleForDate<R extends { effect: ScheduleRuleEffect | null }>(rules: readonly R[], date: string) {
-  const weekday = weekdayOf(date)
-  const blocked = new Map<string, R>()
-  for (const rule of rules) {
-    const effect = rule.effect
-    if (effect?.kind !== 'projectDays' || effect.weekdays.includes(weekday)) continue
-    for (const project of effect.projectIds) if (!blocked.has(project)) blocked.set(project, rule)
-  }
-  return (projectId: string | null): R | null => projectId ? blocked.get(projectId) ?? null : null
-}
-
-export function ruleHolding<R extends { effect: ScheduleRuleEffect | null }>(rules: readonly R[], projectId: string | null, date: string): R | null {
-  return projectId ? scheduleForDate(rules, date)(projectId) : null
-}
-
-/** Reason on a held item: 「排程規則：工作專案只排在週一到週五」. */
-export const heldReason = (summary: string) => `排程規則：${summary}`

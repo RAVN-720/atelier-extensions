@@ -18,9 +18,8 @@ import { addDays, formatClock, formatClockRange, formatShortDate, isTimeboxDate,
 
 import type { TimeboxHost } from './host'
 import { TimeboxRevisionConflict, type ProposalBasis, type ProposalEdit, type SeriesFields, type SeriesOp, type StoredDay, type StoredFocusItem, type StoredSeries, type TimeboxStore } from './timebox-store'
-import type { OpenTask, TimeboxSources } from '../runtime'
+import type { OpenTask, TimeboxSources, TimeboxScheduleRules } from '../runtime'
 import type { TimeboxCalendar } from './timebox-calendar'
-import type { TimeboxScheduleRules } from './timebox-schedule-rules'
 
 export const REPORT_HELP = '看不懂這句話。可以說「晚 20 分」「還要 40 分」「插一件事 1 小時」或「這件今天做不完」。'
 

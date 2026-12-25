@@ -26,7 +26,7 @@ const taskPriorityRank = (priority?: string | null) => {
   const rank = priorities.indexOf(priority ?? 'none')
   return rank < 0 ? 4 : rank
 }
-const { commands, store, calendar, rules } = createTimeboxRuntime({
+const { commands, store, calendar, rules, handlers } = createTimeboxRuntime({
   storage: timeboxStorage,
   observations: timeboxObservations,
   calendarProvider: id => providers.get(id),
@@ -717,4 +717,17 @@ describe('any day in the day panel', () => {
     current = instantAt('2026-11-11', 9 * 60)
     await expect(timeboxApplyReplan({ proposalId: later.id })).rejects.toMatchObject({ code: 'timebox_stale_proposal' })
   })
+})
+
+it('publishes only planner methods, leaving calendar authorization to the host', async () => {
+  expect(Object.keys(handlers)).toEqual([
+    'timebox.planningDraft', 'timebox.commitPlan', 'timebox.day', 'timebox.now',
+    'timebox.complete', 'timebox.extend', 'timebox.report', 'timebox.applyReplan',
+    'timebox.discardReplan', 'timebox.startNext', 'timebox.pullFragment', 'timebox.reclassify',
+    'timebox.guessItem', 'timebox.dayView', 'timebox.addItem', 'timebox.resizeBlock', 'timebox.removeBlock',
+    'timebox.scheduleRules', 'timebox.saveScheduleRule', 'timebox.removeScheduleRule', 'timebox.saveSettings'
+  ])
+  expect(handlers['timebox.scheduleRules']()).toEqual(timeboxScheduleRules())
+  await expect(handlers['timebox.saveSettings']({ workStart: -1 })).rejects.toBeInstanceOf(ValidationError)
+  await expect(handlers['timebox.saveSettings']({ workStart: 465 })).resolves.toMatchObject({ workStart: 465 })
 })
