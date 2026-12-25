@@ -4,12 +4,12 @@ exports.createMatterService = createMatterService;
 const node_crypto_1 = require("node:crypto");
 const node_fs_1 = require("node:fs");
 const node_path_1 = require("node:path");
-const matter_store_1 = require("./matter-store");
+const { MATTER_CLOSE_KEY, ATTENTION_COLUMNS, appendMatterLog, createMatterStore, lastMatterLogLine, matterTimestamp } = require('../dist/matter-store.js');
 const { buildMatterTimeline, matterLogMarker, parseMatterAgents, readMatterLog } = require('../dist/matter-log.js');
-const settings_1 = require("./settings");
+const { matterTimeZone } = require('../dist/settings.js');
 const { MATTER_CLOSE_CHOICE, MATTER_CONTINUE_CHOICE, clampMatterRunAt, summaryState } = require('../dist/rules.js');
 function createMatterService({ database, dataDir, ValidationError, AgentInteractionValidationError, newChatVendor, creation, insertSchedule, updateSchedule, announceScheduleCreated, createOrGetAgentInteractionResult, answeredByUser, broadcast, now: clock = Date.now }) {
-    const store = (0, matter_store_1.createMatterStore)({ database, dataDir });
+    const store = createMatterStore({ database, dataDir });
     const { matterForSchedule, matterMonitorPrompt } = store;
     /** Matters: temporary projects with a self-paced monitor (docs/matters.md). */
     const mattersDir = () => (0, node_path_1.join)(dataDir(), 'matters');
@@ -50,7 +50,7 @@ function createMatterService({ database, dataDir, ValidationError, AgentInteract
     }
     /** `<dataDir>/matters/<yyyy-mm-dd>-<slug>`, suffixed when that name is taken. */
     function reserveDirectory(title, now) {
-        const base = `${(0, matter_store_1.matterTimestamp)(now).slice(0, 10)}-${slugOf(title)}`;
+        const base = `${matterTimestamp(now).slice(0, 10)}-${slugOf(title)}`;
         (0, node_fs_1.mkdirSync)(mattersDir(), { recursive: true });
         for (let index = 1;; index++) {
             const directory = (0, node_path_1.join)(mattersDir(), index === 1 ? base : `${base}-${index}`);
@@ -82,14 +82,14 @@ function createMatterService({ database, dataDir, ValidationError, AgentInteract
   ## Rules
   - Read-only. Sending a reply, submitting a form or paying needs the user's approval of that exact action first.
   - Notify the user only on a real change (approval, closure, deadline, amount change, reply received) or when they must decide or act; a quiet run only appends to log.md.
-  - Records: log.md (dated entries in ${(0, settings_1.matterTimeZone)()}, newest last) and evidence/ (sanitized screenshots and exports). Secrets never go in this folder.
+  - Records: log.md (dated entries in ${matterTimeZone()}, newest last) and evidence/ (sanitized screenshots and exports). Secrets never go in this folder.
   `;
     }
     function writeFolder(directory, draft, projectId, now, nextCheckAt) {
         (0, node_fs_1.writeFileSync)((0, node_path_1.join)(directory, 'AGENTS.md'), agentsFile(draft, projectId), { flag: 'wx' });
         // Claude loads CLAUDE.md, Codex AGENTS.md: one source, imported.
         (0, node_fs_1.writeFileSync)((0, node_path_1.join)(directory, 'CLAUDE.md'), '@AGENTS.md\n', { flag: 'wx' });
-        (0, node_fs_1.writeFileSync)((0, node_path_1.join)(directory, 'log.md'), `# ${draft.title}：紀錄\n\n## ${(0, matter_store_1.matterTimestamp)(now)} ${matterLogMarker('start')}\n- 開始追蹤。第一次檢查：${(0, matter_store_1.matterTimestamp)(nextCheckAt)}。\n`, { flag: 'wx' });
+        (0, node_fs_1.writeFileSync)((0, node_path_1.join)(directory, 'log.md'), `# ${draft.title}：紀錄\n\n## ${matterTimestamp(now)} ${matterLogMarker('start')}\n- 開始追蹤。第一次檢查：${matterTimestamp(nextCheckAt)}。\n`, { flag: 'wx' });
         (0, node_fs_1.mkdirSync)((0, node_path_1.join)(directory, 'evidence'), { recursive: true });
     }
     /** The matter's monitor: its first non-workflow schedule. */
@@ -121,7 +121,7 @@ function createMatterService({ database, dataDir, ValidationError, AgentInteract
     const summaryQuery = `SELECT p.id AS projectId, p.name AS title, p.directory, p.status,
     p.closed_at AS closedAt, p.created_at AS createdAt, s.id AS scheduleId, s.enabled,
     s.last_conversation_id AS conversationId, s.next_run_at AS nextCheckAt, s.next_reason AS nextReason,
-    ${matter_store_1.ATTENTION_COLUMNS}
+    ${ATTENTION_COLUMNS}
     FROM projects p LEFT JOIN agent_schedules s ON s.id = (
       SELECT id FROM agent_schedules WHERE project_id = p.id AND workflow_id IS NULL ORDER BY created_at LIMIT 1
     ) WHERE p.kind = 'matter'`;
@@ -131,7 +131,7 @@ function createMatterService({ database, dataDir, ValidationError, AgentInteract
             projectId: row.projectId, title: row.title, status: row.status, directory: row.directory,
             conversationId: row.conversationId, scheduleId: row.scheduleId,
             nextCheckAt: watching ? row.nextCheckAt : null, nextReason: watching ? row.nextReason : null,
-            lastLogLine: (0, matter_store_1.lastMatterLogLine)(row.directory), closedAt: row.closedAt, createdAt: row.createdAt,
+            lastLogLine: lastMatterLogLine(row.directory), closedAt: row.closedAt, createdAt: row.createdAt,
             attention, unread
         };
     }
@@ -196,14 +196,14 @@ function createMatterService({ database, dataDir, ValidationError, AgentInteract
         try {
             const { row, created } = createOrGetAgentInteractionResult({
                 scope: { kind: 'chat-turn', conversationId: conversation.id, turnId: conversation.railTurnId ?? '' },
-                key: matter_store_1.MATTER_CLOSE_KEY,
+                key: MATTER_CLOSE_KEY,
                 title: `結案確認：${matter.name}`,
                 description: reason,
                 html: closeForm,
             });
             // A repeated call returns the open question; only the first one is logged.
             if (created) {
-                (0, matter_store_1.appendMatterLog)(matter.directory, row.createdAt, [`詢問使用者是否結案：${reason}`], 'close-asked');
+                appendMatterLog(matter.directory, row.createdAt, [`詢問使用者是否結案：${reason}`], 'close-asked');
                 changed(matter.id);
             }
             return { interactionId: row.id, status: row.status, response: row.response };
@@ -226,7 +226,7 @@ function createMatterService({ database, dataDir, ValidationError, AgentInteract
         WHERE i.id = ?`).get(input.interactionId)
             : undefined;
         const interaction = row && { ...row, response: row.response == null ? null : JSON.parse(row.response) };
-        if (!interaction || interaction.projectId !== matter.id || !interaction.requestKey.endsWith(`:${matter_store_1.MATTER_CLOSE_KEY}`)) {
+        if (!interaction || interaction.projectId !== matter.id || !interaction.requestKey.endsWith(`:${MATTER_CLOSE_KEY}`)) {
             throw new ValidationError('matter.close needs the close question from matter.proposeClose');
         }
         if (interaction.status !== 'answered' || !answeredByUser(interaction))
@@ -247,7 +247,7 @@ function createMatterService({ database, dataDir, ValidationError, AgentInteract
                     .run(now, schedule.id);
             }
         });
-        (0, matter_store_1.appendMatterLog)(matter.directory, now, ['使用者確認結案，停止自動監看；紀錄保留在這個資料夾。'], 'closed');
+        appendMatterLog(matter.directory, now, ['使用者確認結案，停止自動監看；紀錄保留在這個資料夾。'], 'closed');
         if (schedule)
             broadcast('autopilot:changed', { id: schedule.id });
         changed(matter.id);
@@ -267,7 +267,7 @@ function createMatterService({ database, dataDir, ValidationError, AgentInteract
             const created = insertSchedule({ title: `臨時事項：${matter.name}`, prompt: matterMonitorPrompt(matter), runAt, repeat: 'once', projectId: matter.id, nextReason: reason });
             announceScheduleCreated(created.id);
         }
-        (0, matter_store_1.appendMatterLog)(matter.directory, now, [`重新追蹤：${reason}。下次檢查：${(0, matter_store_1.matterTimestamp)(runAt)}。`], 'reopened');
+        appendMatterLog(matter.directory, now, [`重新追蹤：${reason}。下次檢查：${matterTimestamp(runAt)}。`], 'reopened');
         changed(matter.id);
         return summary(requireMatter(matter.id));
     }
@@ -310,7 +310,7 @@ function createMatterService({ database, dataDir, ValidationError, AgentInteract
             .all(matter.id);
         const closeQuestions = sql.prepare(`SELECT i.created_at AS at, i.description AS reason FROM agent_interactions i
       JOIN conversations c ON c.id = i.conversation_id WHERE c.project_id = ? AND i.request_key LIKE ? ORDER BY i.created_at`)
-            .all(matter.id, `%:${matter_store_1.MATTER_CLOSE_KEY}`);
+            .all(matter.id, `%:${MATTER_CLOSE_KEY}`);
         const timeline = buildMatterTimeline(matter.directory ? readMatterLog((0, node_path_1.join)(matter.directory, 'log.md')) : [], { notices, closeQuestions, seenAt: matter.seenAt, active: matter.status === 'active' });
         const row = summary(matter);
         return { ...row, attention: row.attention ?? 'none', summary: brief.summary || matter.description || '', doneCondition: brief.doneCondition,
