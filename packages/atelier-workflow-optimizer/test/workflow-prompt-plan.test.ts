@@ -273,3 +273,21 @@ it('reclaims moved source and translated sentences while preserving draft edits'
     { base: null, state: 'draft', edited: 'new' },
   ])
 })
+
+it('keeps a hidden edit in its own interval and rejects one that crosses a sentence', () => {
+  const text = '# Plan\n- First.\n<!-- hidden -->\n- Second.'
+  const draft = { text: '# Plan\n- Edited.\n<!-- changed -->\n- Second.', shown: ['First.', 'Second.'], locale: 'zh-Hant' }
+  expect(plan({ text, draft }).items).toMatchObject([{ kind: 'carry', text: 'First.', edited: 'Edited.' }])
+  expect(() => plan({ text, draft: { ...draft, text: '# Plan\n<!-- changed -->\n- Edited.\n- Second.' } })).toThrow(PlanError)
+})
+
+it('isolates nested readbacks and clears prior occurrences, misses and first matches', () => {
+  const positions: Array<[number, number] | null> = []
+  expect(serverReader.readPositions('- A.\n- B.\n- A.', 2, i => {
+    expect(serverReader.readPositions('- C.', 1, () => ['C.'])).toBe(0)
+    return i ? ['unknown', 'B.', 'A.'] : ['A.']
+  }, positions)).toBe(1)
+  expect(positions).toEqual([[0, 0], [1, 2]])
+  expect(() => serverReader.readPositions('- A.', 1, () => { throw new Error('stop') })).toThrow('stop')
+  expect(serverReader.readPositions('- B.', 1, () => ['A.'])).toBe(1)
+})
