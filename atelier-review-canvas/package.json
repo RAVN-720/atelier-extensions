@@ -5,7 +5,7 @@
     "zh-TW": "審查畫布",
     "en": "Review Canvas"
   },
-  "version": "1.8.14",
+  "version": "1.8.15",
   "description": "Optional Review Canvas projection, task and non-task review workbench, feedback and reply policy.",
   "main": "./index.cjs",
   "engines": {
