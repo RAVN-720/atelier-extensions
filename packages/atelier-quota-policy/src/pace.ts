@@ -36,7 +36,10 @@ function eventReader(events?: Iterator<Event>) {
     delta: () => current!.delta
   }
 }
-const instantiate = (events?: Iterator<Event>, hours?: Hour[], poll: WebAssembly.ModuleImports = noPoll) => new WebAssembly.Instance(compiled, {
+const noReport = { query: unavailable, advance: unavailable, read: unavailable, setting: unavailable, text: unavailable,
+  field: unavailable, number: unavailable, bookmark: unavailable, count: unavailable }
+const instantiate = (events?: Iterator<Event>, hours?: Hour[], poll: WebAssembly.ModuleImports = noPoll, report: WebAssembly.ModuleImports = noReport) => new WebAssembly.Instance(compiled, {
+  report,
   env: {
     ...poll,
     ...eventReader(events),
@@ -53,6 +56,8 @@ const instantiate = (events?: Iterator<Event>, hours?: Hour[], poll: WebAssembly
     }
   }
 }).exports as {
+  memory: WebAssembly.Memory
+  report(to: number, ratio: number, pending: boolean, unread: number, met: boolean): void
   observe(now: number, checked: number, providers: number, samples: number, lowUsage: number, lowRemaining: number, surplus: number, lead: number, enabled: boolean): void
   peaks(from: number): void
   auto_starts_at(reset: number): number
@@ -201,4 +206,75 @@ export function createObservationPolicy(usedGains: Gains) {
 
 
   return { quotaObservations, quotaNotices }
+}
+
+type Evidence = {
+  alarm: { providerId: string; accountKey: string; since: number }
+  db: { prepare(sql: string): { all(...params: number[]): unknown[]; iterate?(...params: number[]): Iterable<unknown> } }
+  timeZone: string
+  settingModifiedAt(file: string): number
+  ledgerCoverage(from: number, to: number): { coverage: number | null; scanPending: boolean; scanBacklogBytes: number; met: boolean }
+}
+
+// Report instances own their cursor and output. Keep strings on the host to
+// preserve JS UTF-16, Intl dates and exact decimal rounding at ties.
+export function renderSnapshot({ alarm, db, timeZone, settingModifiedAt, ledgerCoverage }: Evidence): string {
+  const clock = new Intl.DateTimeFormat('en-GB', { timeZone, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+  const formats = [String, (n: number) => n.toFixed(1), Math.round, Math.ceil, clock.format]
+  const ledger = ledgerCoverage(alarm.since - PACE_WINDOW_MS, alarm.since)
+  let cursor: Iterator<unknown> | undefined, row: Record<string, unknown> = alarm
+  function close() {
+    const current = cursor
+    cursor = undefined
+    current?.return?.()
+  }
+  const chunks: string[] = [], parts: string[] = []
+  function flush() {
+    chunks.push(parts.join(''))
+    parts.length = 0
+  }
+  function append(text: string) {
+    if (parts.push(text) >= 512) flush()
+  }
+  let bookmark = 0
+  // Only static literals and SQL cross from Rust. Discard this cache with the report.
+  const literals = new Map<number, string>()
+  function literal(ptr: number, size: number): string {
+    const id = ptr + size * 0x100000000
+    let value = literals.get(id)
+    if (value === undefined) {
+      value = Buffer.from(instance.memory.buffer, ptr, size).toString('utf8')
+      literals.set(id, value)
+    }
+    return value
+  }
+  const instance = instantiate(undefined, undefined, noPoll, {
+    query(ptr: number, size: number, args: number, count: number) {
+      close()
+      const statement = db.prepare(literal(ptr, size))
+      const params = new Float64Array(instance.memory.buffer, args, count)
+      // Old hosts expose only all(). Never retry a partially consumed cursor.
+      cursor = (statement.iterate ? statement.iterate(...params) : statement.all(...params))[Symbol.iterator]()
+    },
+    advance() {
+      const step = cursor!.next()
+      row = step.value
+      return !step.done
+    },
+    read: (ptr: number, size: number) => row[literal(ptr, size)],
+    setting(ptr: number, size: number) {
+      try { return settingModifiedAt(literal(ptr, size)) } catch { return NaN }
+    },
+    text: (ptr: number, size: number) => append(literal(ptr, size)),
+    field: (ptr: number, size: number, fallback: number, length: number) =>
+      append(String(row[literal(ptr, size)] ?? literal(fallback, length))),
+    number: (value: number, format: number) => append(String(formats[format](value))),
+    bookmark() { flush(); bookmark = chunks.length; chunks.push('') },
+    count: (n: number) => { chunks[bookmark] = String(n) }
+  })
+  try {
+    instance.report(alarm.since, ledger.coverage ?? NaN, ledger.scanPending, ledger.scanBacklogBytes, ledger.met)
+    flush()
+    return chunks.join('')
+  } finally { close() }
 }

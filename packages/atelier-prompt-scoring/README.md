@@ -30,3 +30,9 @@ Corpus paragraph boundaries and source lines are read in one Rust scan. Scoring 
 A scheduled scoring pass keeps at most eight eligible jobs. The Rust selector preserves queue order for ties. Proposal bodies load after eligibility checks. The inspection API still returns the complete queue.
 
 Rust classifies workflow sentence prefixes, preserving UTF-16 length limits, and renders scored skill rows. Only a short prefix is copied for long sentence classification. Output buffers are wiped after decoding.
+
+The Rust exit matcher builds a single UTF-16 index per workflow score. It
+skips values longer than any sentence, excludes shared and current-step exits,
+and preserves insertion order when multiple exits match. The score view
+uses the host's Intl locale data for script matching and retains label
+priorities only for the current workflow.

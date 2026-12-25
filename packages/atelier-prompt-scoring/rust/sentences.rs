@@ -182,3 +182,11 @@ fn lines_and_cells() {
     );
     assert_eq!(String::from_utf16(&out).unwrap(), "a  b — c d");
 }
+
+pub(super) fn with_input<R>(f: impl FnOnce(&[u16]) -> R) -> R {
+    TEXT.with_borrow_mut(|text| {
+        let result = f(text);
+        text.fill(0);
+        result
+    })
+}

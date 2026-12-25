@@ -61,7 +61,7 @@ export interface PromptScoreHost<DB extends object> {
   touchesCorpus(path: string): boolean
 }
 
-import type { LocaleTexts } from './shared/localized-text'
+import type { LocaleTexts } from './shared/contracts/workflow-prompts'
 import type { PromptProposal } from './shared/contracts/workflow-prompts'
 type Db = Database.Database
 export type PromptKind = 'workflow' | 'step' | 'skill'

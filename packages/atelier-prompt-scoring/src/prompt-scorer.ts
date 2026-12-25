@@ -384,6 +384,10 @@ function lengthFindings(corpus: Corpus): { score: number; findings: Finding[] } 
 // ─── Candidate pairs ─────────────────────────────────────────────────────────
 
 interface Kernel {
+  add_exit(index: number, current: boolean): void
+  seal_exits(): void
+  find_exit(): number
+  label_rank(exact: boolean, chinese: boolean, traditional: boolean): number
   sentence_input(n: number): number
   sentence_shape(fullLength: number, quoted: boolean, emphatic: boolean): number
   render_rule(table: boolean): number
@@ -417,6 +421,51 @@ function writeSentence(guest: Kernel, value: string, size: number) {
   const units = new Uint16Array(guest.memory.buffer, ptr, size)
   for (let i = 0; i < size; i++) units[i] = value.charCodeAt(i)
 }
+/** Resolve every sentence against one workflow. Values stay on this stack and
+ * no Wasm memory crosses the subsequent asynchronous judge calls. */
+export function exitOwnership(rows: readonly { text: string }[], values: ReadonlyMap<string, ReadonlySet<string>>, current: string | null) {
+  if (!rows.length) return []
+  const longest = rows.reduce((n, row) => Math.max(n, row.text.length), 0)
+  const guest = kernel(() => false, () => 0)
+  const labels: Array<{ step: string; value: string }> = []
+  for (const [step, set] of values) for (const value of set) {
+    // A long schema constant cannot match a shorter sentence.
+    if (value.length > longest) continue
+    writeSentence(guest, value, value.length)
+    guest.add_exit(labels.length, step === current)
+    labels.push({ step, value })
+  }
+  guest.seal_exits()
+  return rows.map(({ text }): { step: string; value: string } | null => {
+    writeSentence(guest, text, text.length)
+    return labels[guest.find_exit()] ?? null
+  })
+}
+
+/** The score view always requests Traditional Chinese. Cache only the tags in
+ * this workflow, including invalid ones, while Intl supplies canonical scripts. */
+export function scoreDisplayNames() {
+  const ranks = new Map<string, number>()
+  function priority(tag: string) {
+    const known = ranks.get(tag)
+    if (known !== undefined) return known
+    let locale: Intl.Locale | undefined
+    try { locale = new Intl.Locale(tag).maximize() } catch { /* invalid tags rank last */ }
+    const rank = rules.label_rank(tag.toLowerCase() === 'zh-hant', locale?.language === 'zh', locale?.script === 'Hant')
+    ranks.set(tag, rank)
+    return rank
+  }
+  return (canonical: string, names: Record<string, string>) => {
+    let best = 0, selected = canonical
+    for (const tag of Object.keys(names).sort()) {
+      if (!names[tag]) continue
+      const rank = priority(tag)
+      if (rank > best) { best = rank; selected = names[tag] }
+    }
+    return selected
+  }
+}
+
 export function sentenceShape(text: string, quoted: boolean, emphatic: boolean) {
   writeSentence(rules, text, text.length < 160 ? text.length : 12)
   return rules.sentence_shape(text.length, quoted, emphatic)

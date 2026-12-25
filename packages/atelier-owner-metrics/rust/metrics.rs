@@ -1,5 +1,6 @@
 //! Numeric host ABI. No user identifiers, report details or text enter Wasm.
 mod attribution;
+mod board;
 mod engagement;
 mod counters;
 mod ledger;
@@ -90,68 +91,20 @@ fn verdict(data: &[f64]) -> Option<i32> {
     })
 }
 
-// Input: [priority count, day count, daily attention..., credits...]
-// Each credit is [points,size,lead,user initiated,project slot,priority rank].
-// Output: fixed headline values and three median/count pairs, then sorted
-// project rows [slot,points,weight,weighted]. Missing values use NaN.
+#[cfg(test)]
 fn window(input: &[f64]) -> Option<Vec<f64>> {
     let (h, data) = input.split_at_checked(2)?;
     let (days, credits) = data.split_at_checked(h[1] as usize)?;
-    if credits.len() % 6 != 0 {
+    let (rows, remainder) = credits.as_chunks::<6>();
+    if !remainder.is_empty() {
         return None;
     }
-    let mut leads = Vec::with_capacity(credits.len() / 6);
-    let mut buckets: [Vec<f64>; 3] = Default::default();
-    let mut projects: Vec<[f64; 4]> = vec![];
-    let mut points = 0.;
-    let mut own = 0.;
-    for c in credits.chunks_exact(6) {
-        points += c[0];
-        if c[3] == 0. {
-            own += c[0]
-        }
-        leads.push(c[2]);
-        let size = c[1];
-        if size <= 3. {
-            buckets[0].push(c[2])
-        } else if (5.0..=8.).contains(&size) {
-            buckets[1].push(c[2])
-        } else if size >= 13. {
-            buckets[2].push(c[2])
-        }
-        let id = c[4] as usize;
-        if id == projects.len() {
-            projects.push([c[4], 0., project_weight(h[0] as usize, c[5] as i32), 0.])
-        }
-        projects.get_mut(id)?[1] += c[0];
-    }
-    for p in &mut projects {
-        p[3] = p[1] * p[2]
-    }
-    projects.sort_unstable_by(|a, b| {
-        b[3].total_cmp(&a[3])
-            .then(b[1].total_cmp(&a[1]))
-            .then(a[0].total_cmp(&b[0]))
-    });
-    let hours = days.iter().fold(0., |sum, n| sum + n) / HOUR;
-    let mut output = Vec::with_capacity(HEADER + projects.len() * 4);
-    output.extend([
-        points,
-        leads.len() as f64,
-        median(&mut leads),
-        hours,
-        if hours > 0. { points / hours } else { f64::NAN },
-        own,
-        if points != 0. { own / points } else { f64::NAN },
-        projects.iter().fold(0., |sum, p| sum + p[3]),
-    ]);
-    for list in &mut buckets {
-        output.extend([median(list), list.len() as f64])
-    }
-    for p in projects {
-        output.extend(p)
-    }
-    Some(output)
+    Some(board::summary(
+        h[0] as usize,
+        days.iter().fold(0., |sum, n| sum + n),
+        rows.len(),
+        rows.iter(),
+    ))
 }
 
 thread_local! {static VALUES:RefCell<Vec<f64>>=const{RefCell::new(Vec::new())};}
@@ -172,10 +125,6 @@ pub extern "C" fn evaluate(method: u32, end: f64) -> usize {
                 Some(value) => value as f64,
                 None => return 0,
             },
-            3 => {
-                *v = window(v).unwrap_or_default();
-                return v.len();
-            }
             _ => return 0,
         };
         v.clear();

@@ -1,5 +1,4 @@
-import { autoStartsAt, createObservationPolicy } from './pace'
-import { createCauseSnapshot } from './cause'
+import { autoStartsAt, createObservationPolicy, renderSnapshot } from './pace'
 export const quotaPolicy = {
   contractVersion: 1,
   autoStartsAt,
@@ -8,6 +7,6 @@ export const quotaPolicy = {
     title: `${item.accountName} · ${{ lowRemaining: '剩餘額度偏低', lowUsage: '用量偏低', surplus: '重設前尚有剩餘額度', unreadable: '讀不到額度', poolLow: '自動化額度快用完', pace: '額度消耗過快' }[item.rule]}`,
     message: item.message ?? `已使用 ${item.usedPercent ?? '—'}%，剩餘 ${item.remainingPercent ?? '—'}%。`
   })),
-  cause: ({ alarm, ...host }: any) => createCauseSnapshot(host)(alarm)
+  cause: renderSnapshot
 }
 export function activate(context: { features: { register(id: string, feature: object): void } }) { context.features.register('quota-policy', quotaPolicy) }

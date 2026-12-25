@@ -1044,3 +1044,31 @@ it('preserves paragraph line numbers across blank runs, indentation and repeated
   expect(piece.line).toBe(5)
   expect(piece.rules.map(rule => rule.line)).toEqual([5, 8, 10])
 })
+
+describe('workflow exit and label selection', () => {
+  it('indexes a batch without retaining ambiguous or current-step matches between calls', async () => {
+    const { exitOwnership } = await import('../src/prompt-scorer')
+    const values = new Map([
+      ['one', new Set(['x'.repeat(1_000_000), 'a-b', 'shared', 'ok', '🧩.*'])],
+      ['two', new Set(['shared', 'next_step'])],
+      ['three', new Set(['next'])],
+    ])
+    const rows = ['「shared」', '「next」 a-b', 'prefix_a-b', '🧩.*', '"🧩.*」', 'next_step', '「ok」'].map(text => ({ text }))
+    expect(exitOwnership(rows, values, null)).toEqual([
+      null, { step: 'one', value: 'a-b' }, null, null, { step: 'one', value: '🧩.*' },
+      { step: 'two', value: 'next_step' }, { step: 'one', value: 'ok' }
+    ])
+    expect(exitOwnership(rows, values, 'one')[1]).toEqual({ step: 'three', value: 'next' })
+    expect(exitOwnership(rows, new Map(), null)).toEqual(rows.map(() => null))
+  })
+
+  it('prefers the exact label, then a compatible script, then the first sorted Chinese translation', async () => {
+    const { scoreDisplayNames } = await import('../src/prompt-scorer')
+    const display = scoreDisplayNames()
+    const labels = { 'zh-CN': 'C', 'zh-TW': 'T', 'zh-HK': 'H', 'ZH-HANT': 'exact' }
+    expect(display('fallback', labels)).toBe('exact')
+    expect(display('fallback', { ...labels, 'ZH-HANT': '' })).toBe('H')
+    expect(display('fallback', { 'zh-CN': 'C', en: 'E' })).toBe('C')
+    expect(display('fallback', { en: 'E', 'invalid tag': 'X' })).toBe('fallback')
+  })
+})
