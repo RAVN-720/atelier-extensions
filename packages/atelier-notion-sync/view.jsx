@@ -1,5 +1,7 @@
 import { CommentRules, ruleCount } from '../../view-ui/CommentRules'
-import { t as uiText, useLocale as useUiLocale } from './messages'
+import viewCatalog from './messages.compiled.json'
+import { compiledMessages, useLocale as useUiLocale } from '../../view-ui/catalog'
+const { t: uiText } = compiledMessages(viewCatalog)
 import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { ConnectionDetail, ConnectionList, RemoveConnection, useConnectionNav } from '../../view-ui/Connections'

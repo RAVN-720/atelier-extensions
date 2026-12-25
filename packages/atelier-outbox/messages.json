@@ -1,7 +1,4 @@
-import { messages } from '../../view-ui/i18n'
-export { getLocale, useLocale } from '../../view-ui/i18n'
-
-export const { t, msg } = messages({
+{
   "Google 日曆": "Google Calendar",
   "操作已完成。": "Request completed.",
   "已拒絕操作。": "Request declined.",
@@ -201,4 +198,4 @@ export const { t, msg } = messages({
   "顯示設定": "Display Settings",
   "顯示較早的": "Display earlier",
   "，可在「已排程」取消": ". Cancel in Scheduled."
-})
+}

@@ -1,7 +1,4 @@
-import { messages } from '../../view-ui/i18n'
-export { getLocale, useLocale } from '../../view-ui/i18n'
-
-export const { t, msg } = messages({
+{
   "帳號設定": "Account settings",
   "保管庫項目": "Vault item",
   "保管庫項目已刪除": "Vault item deleted",
@@ -31,4 +28,4 @@ export const { t, msg } = messages({
   "Notion 權杖無效，請更換保管庫項目。": "Invalid Notion token. Replace the vault item.",
   "Notion 權杖沒有讀取留言的權限。": "The Notion token cannot read comments.",
   "請選擇你本人的 Notion 權杖。": "Select your personal Notion token."
-})
+}

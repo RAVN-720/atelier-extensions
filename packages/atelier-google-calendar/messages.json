@@ -1,7 +1,4 @@
-import { messages } from '../../view-ui/i18n'
-export { getLocale, useLocale } from '../../view-ui/i18n'
-
-export const { t, msg } = messages({
+{
   "無法確認這是原本的 Google 帳號，請從帳號列表新增連線。": "The original Google account could not be verified. Add a separate connection from the account list.",
   "選擇一個帳號來寫入新時間盒。": "Choose an account for new Timebox blocks.",
   "Google 日曆授權已失效，請到 設定 → Google 日曆 重新連接。": "Your Google Calendar connection expired. Reconnect in Settings → Google Calendar.",
@@ -47,4 +44,4 @@ export const { t, msg } = messages({
   "連線已變更，請重新整理。": "The connection changed. Refresh and try again.",
   "請選擇可寫入的日曆。": "Choose a calendar you can edit.",
   "請選擇要移除的帳號。": "Select an account to disconnect."
-})
+}
