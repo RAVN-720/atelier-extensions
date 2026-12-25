@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import { MultilineInput, Pressable } from '../../view-ui/Controls'
 import { LoadingSkeleton } from '../../view-ui/LoadingSkeleton'
 import viewCatalog from './messages.compiled.json'
-import { compiledMessages } from '../../view-ui/i18n'
+import { compiledMessages } from '../../view-ui/catalog'
 const { t: uiText } = compiledMessages(viewCatalog)
 import { githubBoundary } from './serialize.cjs'
 

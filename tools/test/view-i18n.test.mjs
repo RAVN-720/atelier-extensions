@@ -41,7 +41,7 @@ test('the Rust catalog compiler and view adapter preserve both locales and every
   let update
   globalThis.atelierView = { onState(listener) { update = listener } }
   try {
-    const result = await build({ entryPoints: ['view-ui/i18n.ts'], format: 'esm', bundle: true, write: false,
+    const result = await build({ stdin: { contents: "export { messages } from './view-ui/i18n'; export { compiledMessages } from './view-ui/catalog'", resolveDir: process.cwd() }, format: 'esm', bundle: true, write: false,
       define: { 'process.env.NODE_ENV': '"production"' }, banner: { js: '// compiled catalog parity' } })
     const { messages, compiledMessages } = await import('data:text/javascript;base64,' + Buffer.from(result.outputFiles[0].contents).toString('base64'))
     let checked = 0

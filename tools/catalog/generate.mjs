@@ -16,7 +16,12 @@ const check = process.argv.includes('--check')
 const packages = join(root, 'packages')
 for (const id of readdirSync(packages)) {
   const input = join(packages, id, 'messages.json')
-  if (!existsSync(input)) continue
+  const file = join(packages, id, 'messages.compiled.json')
+  if (!existsSync(input)) {
+    if (existsSync(file)) throw Error('Missing source catalog for ' + id)
+    continue
+  }
+  if (existsSync(join(packages, id, 'messages.ts'))) throw Error('Duplicate source catalogs for ' + id)
   const catalog = JSON.parse(readFileSync(input, 'utf8'))
   const out = Object.create(null)
   for (const [key, text] of Object.entries(catalog)) {
@@ -31,7 +36,6 @@ for (const id of readdirSync(packages)) {
     const ops = new Uint32Array(engine.memory.buffer, engine.program(), count)
     out[key] = count ? [text, [...ops.subarray(0, count / 2)], [...ops.subarray(count / 2)]] : text
   }
-  const file = join(packages, id, 'messages.compiled.json')
   const data = JSON.stringify(out) + '\n'
   if (check) {
     if (!existsSync(file) || readFileSync(file, 'utf8') !== data) throw Error('Run node tools/catalog/generate.mjs for ' + id)

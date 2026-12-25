@@ -1,5 +1,5 @@
 import viewCatalog from './messages.compiled.json'
-import { compiledMessages, getLocale, useLocale as useUiLocale } from '../../view-ui/i18n'
+import { compiledMessages, getLocale, useLocale as useUiLocale } from '../../view-ui/catalog'
 const { msg, t: uiText } = compiledMessages(viewCatalog)
 import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'

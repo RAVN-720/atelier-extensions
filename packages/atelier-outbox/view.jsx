@@ -1,5 +1,5 @@
 import viewCatalog from './messages.compiled.json'
-import { compiledMessages, getLocale, useLocale as useUiLocale } from '../../view-ui/i18n'
+import { compiledMessages, getLocale, useLocale as useUiLocale } from '../../view-ui/catalog'
 const { t: uiText } = compiledMessages(viewCatalog)
 // 訊息匣: every outgoing message by conversation thread, this package's proposals and core task-outbox drafts alike.
 import { Fragment, useState, useEffect, useLayoutEffect, useRef } from 'react'
