@@ -371,6 +371,17 @@ describe('pace alarm wake', () => {
     input_tokens, cached_input_tokens, cache_write_tokens, output_tokens, reasoning_tokens, task_id, stage_record_id, created_at)
     VALUES (?, 'codex', ?, 'h', 'codex2', 'root', ?, ?, ?, 0, 0, 0, 0, ?, 'record-1', 0)`).run(id, Date.now() - HOUR, `thread-${id}`, depth, tokens, taskId)
 
+  it('prunes inactive pace cursors even when the same alarm is repeated', async () => {
+    const dispatch = addOwner('dispatch'), now = Date.now()
+    const key = `owners-quota-pace:${dispatch.id}`
+    db.prepare("INSERT INTO owner_wake_log (owner_id, date, reason, at) VALUES (?, '2026-10-20', 'daily_review', 0)").run(dispatch.id)
+    writeOwnerState(db, key, { episodes: { old: 1, [alarm(now).key]: now } })
+    mocks.pace.mockReturnValue([alarm(now), alarm(now)])
+    await sweepOwners()
+    expect(readOwnerState(db, key)).toEqual({ episodes: { [alarm(now).key]: now } })
+    expect(runRows(dispatch.id)).toEqual([])
+  })
+
   it('wakes the cost-efficiency owner once per episode with the cause snapshot, past the daily cap', async () => {
     const dispatch = addOwner('dispatch'), other = addOwner('shop')
     for (const owner of [dispatch, other]) db.prepare("INSERT INTO owner_wake_log (owner_id, date, reason, at) VALUES (?, '2026-10-20', 'daily_review', 0)").run(owner.id)

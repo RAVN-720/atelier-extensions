@@ -125,6 +125,17 @@ describe('User mood classification', () => {
     texts(1,at(11)); await classifyUserMoods(db,at(12),vi.fn(async () => { throw new Error('offline') }))
     expect(await classifyUserMoods(db,at(12,'2026-11-03'),decide)).toMatchObject({ requests: 0 })
   })
+  it('preserves split UTF-16 and locale ties when the oldest queue is full', async () => {
+    owner()
+    const long = 'x'.repeat(1499) + '🚀 end'
+    const ids = Array.from({ length: 45 }, () => texts(1, at(9), long)[0])
+    const decide = choose()
+    await classifyUserMoods(db, at(10), decide)
+    const selected = db.prepare('SELECT source_id AS id FROM user_message_moods WHERE mood IS NOT NULL').all() as { id: string }[]
+    expect(selected.map(row => row.id).sort()).toEqual(ids.sort((a, b) => a.localeCompare(b)).slice(0, 30).sort())
+    const { texts: sent } = decide.mock.calls[0][0].state as { texts: { text: string }[] }
+    expect(sent[0].text).toBe(long.slice(0, 1500))
+  })
   it('truncates text/context and sends fixed data-only instructions without website credentials', async () => {
     owner(); texts(1,at(9),'x'.repeat(2000))
     db.prepare("INSERT INTO messages (id,conversation_id,role,content,created_at) VALUES ('a','chat','assistant',?,?)").run('context'.repeat(100),at(8))
