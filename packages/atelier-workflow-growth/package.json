@@ -4,7 +4,7 @@
   "displayNames": {"zh-TW": "流程成效評估", "en": "Workflow Evaluation"},
   "tags": ["workflow", "evaluation"],
   "description": "Optional workflow evidence grading, attention budgets and optimization proposal policy",
-  "version": "1.0.10",
+  "version": "1.0.11",
   "private": true,
   "engines": {
     "atelier": "1.15.0",
@@ -42,6 +42,7 @@
     "test": "vitest run test/policy.test.ts --maxWorkers=1",
     "build": "shasum -a 256 -c rust/policy.sha256 && esbuild rust/host.mjs --bundle --platform=node --format=cjs --target=node22 --preserve-symlinks --outfile=dist/index.cjs && npm run build:view",
     "build:view": "esbuild view/index.tsx --bundle --platform=browser --format=iife --target=safari15 --jsx=automatic --preserve-symlinks --outfile=dist/growth-view.js",
+    "test:integration": "vitest run --config ../../vitest.integration.config.mts",
     "test:view": "vitest run --config vitest.view.config.mts"
   },
   "devDependencies": {

@@ -24,8 +24,8 @@
   "scripts": {
     "build": "shasum -a 256 -c src/policy.sha256",
     "test": "node --test provider.test.cjs",
-    "test:legacy": "ATELIER_LEGACY_ROUTING=1 vitest run --config vitest.integration.config.mts",
-    "test:integration": "vitest run --config vitest.integration.config.mts"
+    "test:legacy": "ATELIER_LEGACY_ROUTING=1 vitest run --config ../../vitest.integration.config.mts",
+    "test:integration": "vitest run --config ../../vitest.integration.config.mts"
   },
   "devDependencies": {
     "esbuild": "^0.25.12",

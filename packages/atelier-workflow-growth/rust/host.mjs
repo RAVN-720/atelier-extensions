@@ -50,20 +50,25 @@ function upload(guest, { nodes, records, interactions, observedSince, existing, 
     guest.answer(a.taskId == null ? 0 : key(a.taskId), a.nodeId == null ? 0 : key(a.nodeId), a.answeredAt ?? NaN)
   for (const e of existing)
     guest.prior(key(e.recordId), key(e.taskId), key(e.nodeId), e.completedAt, !!e.success, e.durationMs ?? NaN)
-  return names
+  const titles = new Map(), missing = Symbol()
+  for (let i = 0; i < records.length; i++) {
+    if (guest.needs_title(i)) titles.set(records[i].taskId, missing)
+  }
+  return { names, titles, missing }
 }
 
 export function syncGrowthEvidence(input) {
   // Inserts may recursively start another pass. Do not share a cursor.
   const { records, workflowTasks, existing, insert } = input
-  const guest = instance(), names = upload(guest, input)
-  const titles = new Map()
-  for (const task of workflowTasks) titles.set(task.id, task.title)
+  const guest = instance(), { names, titles, missing } = upload(guest, input)
+  // Capture the latest matching title before the first insert can mutate
+  // the input. A present undefined title differs from a missing task.
+  for (const task of workflowTasks) if (titles.has(task.id)) titles.set(task.id, task.title)
   let method = 0
   do {
     for (const row of read(guest, method)) {
       const r = records[row.index]
-      if (!r || !titles.has(r.taskId) || !names.has(r.nodeId)) throw new Error('Unknown workflow record')
+      if (!r || !titles.has(r.taskId) || titles.get(r.taskId) === missing || !names.has(r.nodeId)) throw new Error('Unknown workflow record')
       const snapshot = {
         recordId: r.id, taskId: r.taskId, taskTitle: titles.get(r.taskId), nodeId: r.nodeId, nodeName: names.get(r.nodeId),
         completedAt: r.completedAt, success: row.success, durationMs: row.durationMs, model: r.model,

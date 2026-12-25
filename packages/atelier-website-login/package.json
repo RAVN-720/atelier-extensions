@@ -23,7 +23,7 @@
   "scripts": {
     "build": "shasum -a 256 -c rust/policy.sha256 && esbuild rust/host.mjs --bundle --platform=node --format=cjs --target=node22 --outfile=dist/index.cjs",
     "test": "vitest run test/driver.test.ts",
-    "test:integration": "vitest run --config vitest.integration.config.mts"
+    "test:integration": "vitest run --config ../../vitest.integration.config.mts"
   },
   "devDependencies": {
     "esbuild": "^0.25.12",
