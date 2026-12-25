@@ -33,3 +33,28 @@ test('bounded decoding keeps exact bytes and rejects malformed blocks before hos
   }
   assert.equal(checked, 9)
 })
+
+test('a packaged generation job supplies the unchanged private reference to the local host', async t => {
+  const { mkdtempSync, rmSync } = require('node:fs')
+  const dir = mkdtempSync(join(require('node:os').tmpdir(), 'avatar-test-'))
+  t.after(() => rmSync(dir, {recursive: true, force: true}))
+  let seen
+  const service = createOwnerAvatarService({
+    dataPath: () => dir,
+    owner: () => ({handle: 'fixture', persona: '', name: 'Sample', loop: 'loop'}),
+    setGeneratingAvatar() {},
+    emblemStyle: {
+      hasReservedEmblem: () => true,
+      color: () => ({name: 'red', style: 'sample'}), disc: name => name,
+      language: 'sample', fillSquare: 'sample'
+    },
+    runCodex(input) { seen = input; throw new Error('offline fixture') },
+    notify() {}
+  })
+  const job = service.start('sample')
+  const folder = join(dir, 'owner-avatars', job.id)
+  assert.deepEqual(seen.images, [join(folder, 'reference.png')])
+  assert.equal(seen.includeMcp, false)
+  assert.deepEqual(readFileSync(seen.images[0]), readFileSync(join(__dirname, '..', 'emblem.png')))
+  assert.equal(JSON.parse(readFileSync(join(folder, 'job.json'), 'utf8')).status, 'failed')
+})
