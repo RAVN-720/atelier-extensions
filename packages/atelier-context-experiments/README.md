@@ -42,7 +42,10 @@ the guardrail counters read `counters.user`.
 
 ## Build and test
 
-Use a compatible checkout's esbuild to bundle `src/index.ts` with `bundle: true`,
-`platform: node`, `format: cjs`, `target: node22`, `outfile: index.cjs`. Pack with
+The Rust verdict engine computes pooled comparisons and rate regressions. SQLite rows for
+the guardrail windows are streamed by the host. Regenerate the embedded module with
+`npm run build:rust` (Rust 1.91.1 with `wasm32-unknown-unknown`) before bundling.
+
+Run `npm run build` to verify the Rust source and bundle `src/index.ts`. Pack with
 `npm pack --ignore-scripts`; the package ships `index.cjs` and this README. Tests run
 from the source tree with `vitest.integration.config.mts` and `ATELIER_CHECKOUT`.
