@@ -248,21 +248,24 @@ async function readCapped(
       return null
     }
   }
-  const chunks: Uint8Array[] = []
+  // A byte limit alone does not bound the number of retained stream chunks.
+  // Copy each chunk immediately, including streams which reuse a read buffer.
+  let bytes = new Uint8Array(0)
   let total = 0
   let overflowed = false
   for await (const chunk of streamChunks(response)) {
     if (chunk.byteLength === 0) continue
-    if (total + chunk.byteLength > cap) {
-      overflowed = true
-      if (mode === 'truncate') {
-        chunks.push(chunk.subarray(0, cap - total))
-        total = cap
-      }
-      break
+    const length = Math.min(chunk.byteLength, cap - total)
+    overflowed = length < chunk.byteLength
+    if (overflowed && mode === 'reject') break
+    if (total + length > bytes.length) {
+      const next = new Uint8Array(Math.min(cap, Math.max(4096, total + length, bytes.length * 2)))
+      next.set(bytes)
+      bytes = next
     }
-    chunks.push(chunk)
-    total += chunk.byteLength
+    bytes.set(length === chunk.byteLength ? chunk : chunk.subarray(0, length), total)
+    total += length
+    if (overflowed) break
   }
   // Tear the transfer down only after leaving the loop: aborting mid-iteration
   // makes the stream we are reading throw instead of ending.
@@ -271,13 +274,7 @@ async function readCapped(
     discard(response)
     if (mode === 'reject') return null
   }
-  const out = new Uint8Array(total)
-  let offset = 0
-  for (const chunk of chunks) {
-    out.set(chunk, offset)
-    offset += chunk.byteLength
-  }
-  return out
+  return total === bytes.length ? bytes : bytes.slice(0, total)
 }
 
 /**
@@ -425,7 +422,7 @@ export function createProjectFaviconService(host: FaviconHost) {
    * site could land after the fast answer for the new one and leave the project
    * wearing the wrong mark until the next sweep.
    */
-  const resolveGeneration = new Map<string, number>()
+  const resolveGeneration = new Map<string, symbol>()
   let disposed = false
   let stopLoop: (() => void) | undefined
 
@@ -518,33 +515,39 @@ export function createProjectFaviconService(host: FaviconHost) {
     const project = host.readProject(projectId)
     if (!project) return null
 
-    const generation = (resolveGeneration.get(projectId) ?? 0) + 1
+    // A fresh token prevents an old completion from matching a later lookup
+    // after the previous token was removed.
+    const generation = Symbol()
     resolveGeneration.set(projectId, generation)
 
-    const resources = host.readResources(projectId)
-    const webSource = pickFaviconSource(resources)
+    try {
+      const resources = host.readResources(projectId)
+      const webSource = pickFaviconSource(resources)
 
-    const found = await resolveIconSources(project, resources, webSource, fetchImpl, lookupImpl)
-    const resolution: IconResolution | null = found ?? (isPixelProject(project) ? null : {
-      url: generateProjectMonogramIcon(project.name, project.color),
-      sourceKey: monogramSourceKey(project.name, project.color)
-    })
-    const url = resolution?.url ?? null
-    const sourceKey = resolution?.sourceKey ?? null
+      const found = await resolveIconSources(project, resources, webSource, fetchImpl, lookupImpl)
+      const resolution: IconResolution | null = found ?? (isPixelProject(project) ? null : {
+        url: generateProjectMonogramIcon(project.name, project.color),
+        sourceKey: monogramSourceKey(project.name, project.color)
+      })
+      const url = resolution?.url ?? null
+      const sourceKey = resolution?.sourceKey ?? null
 
-    // Latest intent wins: a newer resolve for this project, or a resource edit
-    // that moved the project to another site while we were waiting, both make
-    // this answer stale. Drop it instead of overwriting fresher truth.
-    if (disposed || resolveGeneration.get(projectId) !== generation) return url
+      // Latest intent wins: a newer resolve for this project, or a resource edit
+      // that moved the project to another site while we were waiting, both make
+      // this answer stale. Drop it instead of overwriting fresher truth.
+      if (disposed || resolveGeneration.get(projectId) !== generation) return url
 
-    const stored = host.readProject(projectId)
-    if (!stored) return url
-    const currentResources = host.readResources(projectId)
-    if (resolutionInputs(stored, currentResources) !== resolutionInputs(project, resources)) return url
-    const changed = url !== stored.faviconUrl || sourceKey !== stored.faviconSourceUrl
-    host.writeCache(projectId, { faviconUrl: url, faviconSourceUrl: sourceKey, faviconFetchedAt: now })
-    if (changed) host.changed(projectId)
-    return url
+      const stored = host.readProject(projectId)
+      if (!stored) return url
+      const currentResources = host.readResources(projectId)
+      if (resolutionInputs(stored, currentResources) !== resolutionInputs(project, resources)) return url
+      const changed = url !== stored.faviconUrl || sourceKey !== stored.faviconSourceUrl
+      host.writeCache(projectId, { faviconUrl: url, faviconSourceUrl: sourceKey, faviconFetchedAt: now })
+      if (changed) host.changed(projectId)
+      return url
+    } finally {
+      if (resolveGeneration.get(projectId) === generation) resolveGeneration.delete(projectId)
+    }
   }
 
   /** True when this project's cache is missing, stale, or stands for the wrong thing. */
@@ -604,7 +607,7 @@ export function createProjectFaviconService(host: FaviconHost) {
    */
   function scheduleProjectFaviconRefresh(projectId: string, options: ResolveOptions = {}): void {
     if (disposed) return
-    resolveGeneration.set(projectId, (resolveGeneration.get(projectId) ?? 0) + 1)
+    resolveGeneration.delete(projectId)
     // Persist invalidation even when shutdown interrupts the asynchronous lookup.
     host.invalidateCache(projectId)
     if (!autoRefreshEnabled) return

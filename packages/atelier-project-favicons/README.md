@@ -33,3 +33,7 @@ stops its timers and discards pending writes when Atelier disposes it.
 The tests use in-memory host capabilities, fake fetch and DNS, and optional
 loopback-only fixtures for the HTTP and TLS transport. Native file-root and
 decoder coverage remains in the Atelier host.
+
+The Rust scanner reads declared icon links and sizes. The host resolves URLs
+and enforces the network restrictions. Rebuild the embedded module with
+`sh rust/build.sh` (Rust 1.91.1, `wasm32-unknown-unknown`) before `npm run build`.
