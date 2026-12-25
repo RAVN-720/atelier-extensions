@@ -35,13 +35,30 @@ var CODEX_DAY_MS = 864e5;
 var CODEX_WEEK_MS = 7 * CODEX_DAY_MS;
 
 // src/pace-wasm.json
-var wasm = "AGFzbQEAAAABRAtgAX8BfGABfwF/YAF/AGAGfHx8fHx8AGACfH8AYAJ/fwBgA39/fABgBX9/fHx8AX9gAAF8YAV/fH9/fAF/YAN/f38AAo4BCwNlbnYKZXZlbnRfdGltZQAAA2VudgVkZWx0YQABA2VudgJhdAAAA2VudgloYXNfcmVzZXQAAQNlbnYFcmVzZXQAAANlbnYHcHJlcGFyZQACA2VudgRnYWluAAADZW52B2VsYXBzZWQAAANlbnYEdXNlZAAAA2VudgRlbWl0AAMDZW52B3B1Ymxpc2gABAMNDAIFBgcICQgIBAgFCgQFAXABAQEFAwEAAQYWA38BQYCAAQt/AEGUgQELfwBBoIEBCwdhCgZtZW1vcnkCAAZhY2NlcHQADgVjbGVhcgAPBmRlY2lkZQAQBGZpcmUAEQdtaW5pbXVtABIFcGVha3MAEwZ3aW5kb3cAFApfX2RhdGFfZW5kAwELX19oZWFwX2Jhc2UDAgqGDAwDAAALUQMBfgF/AXxCACECAkAgASgCACIDIAEoAgRPDQAgASADQQFqNgIAIAMQgICAgAAhBCAAIAMQgYCAgAA2AhAgACAEOQMIQgEhAgsgACACNwMAC8cCBgF+AX8EfAF/AXwCf0IAIQMCQCABRQ0AIAFBf2oiBBCCgICAACEFIAQQg4CAgABFDQAgBBCEgICAACIGIAVlDQAgARCFgICAACAFRAAAAABwmWTBoCEHRAAAAAAAAAAAIQhBASEJRAAAAAAAAAAAIQoCQANAIAEgCUYNASAJQX9qIQsgCUEBaiIMIQkgCxCCgICAACAHZEUNACAIIAxBf2oiCRCGgICAAKAhCCAKIAkQh4CAgACgIQogDCEJDAALCyAEEIiAgIAAIQcgCkQAAAAAQHdbQWMNACACIAehIgJEAAAAAAAAAABlDQAgACAKOQMwIAAgBzkDECAAIAU5AwggACAIIAqjRAAAAABAd0tBoiIHOQMYIAAgAiAGIAWhRAAAAABAd0tBo6MiBTkDICAAIAcgBaM5AyhCASEDCyAAIAM3AwALOAEBf0EAIQUCQCAARQ0AIAFFDQAgAkQAAAAAAABZQGUgAyAEZXEgAkQAAAAAAAAAAGZxIQULIAULCwBEAAAAAAAA+D8LvgICA38FfCOAgICAAEHwAGsiBSSAgICAAEF/IQYCQCAARQ0AIABBf2ohBwJAAkACQAJAAkAgA0UNACAHEIKAgIAAIARhDQEMBQsgBxCIgICAACABZg0BCyAFIAAgARCNgICAACAFKAIARQ0DIAUrAzAhCCAFKwMoIQQgBSsDICEJIAUrAxghCiAFKwMQIQsgBSsDCCEMQQAhBiADDQIgAg0BQQAhBkEAIQMCQCAHRQ0AIAchAyAAQX5qEIKAgIAAIAcQgoCAgABiDQAgACEDCyAFQThqIAMgARCNgICAACAERAAAAAAAAAhAZkUNAiAFKAI4IAUrA2BEAAAAAAAACEBmcSEGDAILQQIhBgwCCyAERAAAAAAAAPg/ZiEGCyAMIAsgCiAJIAQgCBCJgICAAAsgBUHwAGokgICAgAAgBgsLAEQAAAAAAAAIQAsLAEQAAAAAQHdbQQu2BAYFfwF8AX4CfwF8AX8jgICAgABBwABrIgIkgICAgAAgAiABNgIkQQAhAyACQQA2AiAgAkICNwMIIAJBKGpBCGohBCACQQhqQQhqIQUgAkEgaiEGQQAhAQJAA0AgA0EDRg0BIAAgA0GA3dsBbLigIQcDQCACKQMIIQggAkICNwMIAkACQCAIQgJRDQAgBCAFKQMANwMAIARBCGogBUEIaikDADcDACACIAg3AygMAQsgAkEoaiAGEIyAgIAAIAIpAyghCAsCQAJAAkAgCKdBAXFFDQAgAisDMCAHZQ0BCyACKQMIQgJRDQFBgICBgABBJ0GEgYGAABCWgICAAAALIAIoAjggAWohAQwBCwsgA0EBaiEDIAJBCGpBEGoiCSACQShqQRBqIgopAwA3AwAgBSAEKQMANwMAIAIgAikDKDcDCCAHRAAAAABAd0tBoCELIAEhDANAIAIpAwghCCACQgI3AwgCQAJAIAhCAlENACAEIAUpAwA3AwAgBEEIaiAFQQhqKQMANwMAIAIgCDcDKAwBCyACQShqIAYQjICAgAAgAikDKCEICwJAAkACQCAIp0EBcUUNACACKwMwIAtjDQELIAIpAwhCAlENAUGAgIGAAEEnQYSBgYAAEJaAgIAAAAsgAigCOCAMaiIMIAEgDCABShshAQwBCwsgCSAKKQMANwMAIAUgBCkDADcDACACIAIpAyg3AwggByABEIqAgIAAIAwhAQwACwsgAkHAAGokgICAgAALCwBEAAAAAHCZZEELNgEBfyOAgICAAEEQayICJICAgIAAIAJBATsBDCACIAE2AgggAiAANgIEIAJBBGoQi4CAgAAAC00BAX8jgICAgABBIGsiAySAgICAACADQQA2AhAgA0EBNgIEIANCBDcCCCADIAE2AhwgAyAANgIYIAMgA0EYajYCACADIAIQlYCAgAAACwudAQEAQYCAAQuUAWFzc2VydGlvbiBmYWlsZWQ6IHNlbGYucGVla2VkLmlzX25vbmUoKS9ydXN0Yy9lZDYxZTdkN2UyNDI0OTRmYjcwNTdmMjY1NzMwMGQ5ZTc3YmI0ZmNiL2xpYnJhcnkvY29yZS9zcmMvaXRlci9hZGFwdGVycy9wZWVrYWJsZS5ycwAAACdAAABaAAAAJAEAABEAAAA=";
+var wasm = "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";
 
 // src/pace.ts
 var frame;
 var compiled = new WebAssembly.Module(Buffer.from(wasm, "base64"));
-var instantiate = (events, hours) => new WebAssembly.Instance(compiled, {
+var unavailable = () => {
+  throw new Error("No quota poll in progress");
+};
+var noPoll = {
+  select: unavailable,
+  sample_time: unavailable,
+  sample_usage: unavailable,
+  same_account: unavailable,
+  weekly_usage: unavailable,
+  weekly_reset: unavailable,
+  cap_percent: unavailable,
+  has_account: unavailable,
+  sprint: unavailable,
+  report_account: unavailable,
+  report_pool: unavailable
+};
+var instantiate = (events, hours, poll = noPoll) => new WebAssembly.Instance(compiled, {
   env: {
+    ...poll,
     event_time: (i) => events[i].at,
     delta: (i) => events[i].delta,
     publish: (hour, peak) => hours.push({ hour, peak }),
@@ -71,10 +88,11 @@ function hourlyPeaks(from, events) {
   return hours;
 }
 function createPacePolicy(usedGains) {
-  function evaluate(history, accountKey, now, cap, latched, exact) {
+  function evaluate(history, accountKey, now, cap, latched, exact, provider) {
     const samples = history.filter(
-      (s) => !!pace.accept(s.accountKey === accountKey, s.connected, typeof s.usedPercent === "number" ? s.usedPercent : NaN, s.at, now)
-    ).sort((a, b) => a.at - b.at);
+      (s) => (provider == null || s.providerId === provider) && !!pace.accept(s.accountKey === accountKey, s.connected, typeof s.usedPercent === "number" ? s.usedPercent : NaN, s.at, now)
+    );
+    if (provider == null) samples.sort((a, b) => a.at - b.at);
     const previous = frame;
     const instance = previous ? instantiate() : pace;
     frame = { samples, usedGains, gains: [] };
@@ -93,8 +111,8 @@ function createPacePolicy(usedGains) {
   function paceAt(samples, providerId, accountKey, at, cap = automationCapPercent(providerId)) {
     return evaluate(samples, accountKey, at, cap, false, true)?.reading ?? null;
   }
-  function paceVerdict(samples, providerId, accountKey, now, latched, cap = automationCapPercent(providerId)) {
-    return evaluate(samples, accountKey, now, cap, latched, false);
+  function paceVerdict(samples, providerId, accountKey, now, latched, cap = automationCapPercent(providerId), orderedPoll = false) {
+    return evaluate(samples, accountKey, now, cap, latched, false, orderedPoll ? providerId : void 0);
   }
   const paceKey = (providerId, accountKey) => `${providerId}:${accountKey}:pace`;
   function paceMessage(reading) {
@@ -103,117 +121,104 @@ function createPacePolicy(usedGains) {
   }
   return { paceKey, paceAt, paceVerdict, paceMessage };
 }
-
-// src/observations.ts
-var QUOTA_POLL_MS = 5 * 6e4;
+var timeLabel = (at) => new Date(at).toLocaleString("zh-TW", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false });
+function unreadableMessage(error, minutes) {
+  const reason = /憑證已過期|token_expired/i.test(error ?? "") ? "\u767B\u5165\u6191\u8B49\u5DF2\u904E\u671F" : /信任|trust this folder|Quick safety check/i.test(error ?? "") ? "\u8CC7\u6599\u593E\u672A\u5B8C\u6210\u4FE1\u4EFB" : /尚未登入|not logged in|\/login/i.test(error ?? "") ? "\u5E33\u865F\u5C1A\u672A\u767B\u5165" : "\u672A\u53D6\u5F97\u7528\u91CF";
+  return `\u5DF2\u9023\u7E8C ${minutes} \u5206\u9418\u8B80\u4E0D\u5230\u984D\u5EA6\uFF1A${reason}\u3002\u6253\u958B\u984D\u5EA6\u67E5\u770B\u8655\u7406\u65B9\u5F0F\u3002`;
+}
+function chronological(history) {
+  let previous = -Infinity;
+  for (const sample of history) {
+    if (sample.at < previous) return history.filter((s) => !Number.isNaN(s.at)).sort((a, b) => a.at - b.at);
+    if (!Number.isNaN(sample.at)) previous = sample.at;
+  }
+  return history;
+}
 function createObservationPolicy(usedGains) {
   const { paceKey, paceMessage, paceVerdict } = createPacePolicy(usedGains);
-  const UNREADABLE_WARN_MS = 30 * 6e4;
-  const BURN_WINDOW_MS = 6 * 36e5;
-  const validUsed = (used) => used != null && Number.isFinite(used) && used >= 0 && used <= 100;
-  const timeLabel = (at) => new Date(at).toLocaleString("zh-TW", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false });
-  function unreadableMessage(error, minutes) {
-    const reason = /憑證已過期|token_expired/i.test(error ?? "") ? "\u767B\u5165\u6191\u8B49\u5DF2\u904E\u671F" : /信任|trust this folder|Quick safety check/i.test(error ?? "") ? "\u8CC7\u6599\u593E\u672A\u5B8C\u6210\u4FE1\u4EFB" : /尚未登入|not logged in|\/login/i.test(error ?? "") ? "\u5E33\u865F\u5C1A\u672A\u767B\u5165" : "\u672A\u53D6\u5F97\u7528\u91CF";
-    return `\u5DF2\u9023\u7E8C ${minutes} \u5206\u9418\u8B80\u4E0D\u5230\u984D\u5EA6\uFF1A${reason}\u3002\u6253\u958B\u984D\u5EA6\u67E5\u770B\u8655\u7406\u65B9\u5F0F\u3002`;
-  }
   function quotaObservations(snapshot, settings, now = Date.now(), history = [], latched = /* @__PURE__ */ new Set()) {
-    if (snapshot.checkedAt > now || now - snapshot.checkedAt > QUOTA_POLL_MS) return [];
-    const observations = [];
-    const providers = snapshot.providers.filter((provider) => !provider.closing);
-    for (const provider of providers) {
-      const used = provider.weekly?.usedPercent, reset = provider.weekly?.resetAtMs;
-      const readable2 = provider.connected && validUsed(used);
-      const samples = history.filter((sample) => sample.providerId === provider.id && sample.at <= now).sort((a, b) => a.at - b.at);
-      let unreadableSince = null;
-      for (const sample of samples) {
-        if (sample.connected && validUsed(sample.usedPercent)) unreadableSince = null;
-        else unreadableSince ??= sample.at;
-      }
-      observations.push({
-        key: `${provider.id}:unreadable`,
-        accountName: provider.name,
-        rule: "unreadable",
-        active: !readable2 && unreadableSince != null && now - unreadableSince >= UNREADABLE_WARN_MS,
-        usedPercent: null,
-        remainingPercent: null,
-        resetAtMs: null,
-        episodeAtMs: unreadableSince ?? void 0,
-        message: unreadableMessage(provider.error, Math.floor((now - (unreadableSince ?? now)) / 6e4))
-      });
-      const unreadableLong = observations.at(-1).active;
-      for (const key of latched) {
-        if (key.startsWith(`${provider.id}:`) && key.endsWith(":pace") && (provider.sprint?.active || unreadableLong || readable2 && provider.accountKey && key !== paceKey(provider.id, provider.accountKey))) {
-          observations.push({ key, accountName: provider.name, rule: "pace", active: false, usedPercent: null, remainingPercent: null, resetAtMs: null });
+    const out = [];
+    let provider;
+    let samples;
+    const usage = (connected, used) => connected && typeof used === "number" ? used : NaN;
+    const instance = instantiate(void 0, void 0, {
+      select(i) {
+        provider = snapshot.providers[i];
+        samples ??= chronological(history);
+        return !provider.closing;
+      },
+      sample_time: (i) => samples[i].providerId === provider.id ? samples[i].at : NaN,
+      sample_usage: (i) => usage(samples[i].connected, samples[i].usedPercent),
+      same_account: (i) => !!samples[i].accountKey && samples[i].accountKey === provider.accountKey,
+      weekly_usage: () => usage(provider.connected, provider.weekly?.usedPercent),
+      weekly_reset: () => typeof provider.weekly?.resetAtMs === "number" ? provider.weekly.resetAtMs : NaN,
+      cap_percent: () => providerCap(provider),
+      has_account: () => !!provider.accountKey,
+      sprint: () => !!provider.sprint?.active,
+      report_account(since, unreadable, releaseAll, releaseOther, eligible, pace2, lowUsage, lowRemaining, surplus) {
+        const { id, name: accountName, accountKey, error } = provider;
+        const episodeAtMs = Number.isNaN(since) ? void 0 : since;
+        const empty = { accountName, usedPercent: null, remainingPercent: null, resetAtMs: null };
+        out.push({
+          ...empty,
+          key: id + ":unreadable",
+          rule: "unreadable",
+          active: !!unreadable,
+          episodeAtMs,
+          message: unreadableMessage(error, Math.floor((now - (episodeAtMs ?? now)) / 6e4))
+        });
+        const key = paceKey(id, accountKey);
+        for (const latch of latched) {
+          if (latch.startsWith(id + ":") && latch.endsWith(":pace") && (releaseAll || releaseOther && latch !== key))
+            out.push({ ...empty, key: latch, rule: "pace", active: false });
         }
-      }
-      if (!readable2 || !provider.accountKey || reset == null || !Number.isFinite(reset) || reset <= now) continue;
-      const pace2 = provider.sprint?.active ? null : paceVerdict(samples, provider.id, provider.accountKey, now, latched.has(paceKey(provider.id, provider.accountKey)), providerCap(provider));
-      if (pace2) observations.push({
-        key: paceKey(provider.id, provider.accountKey),
-        accountName: provider.name,
-        rule: "pace",
-        active: pace2.active,
-        usedPercent: used,
-        remainingPercent: 100 - used,
-        resetAtMs: reset,
-        episodeAtMs: now,
-        ...pace2.reading ? { message: paceMessage(pace2.reading) } : {}
-      });
-      const remaining = 100 - used;
-      const rules = [
-        ["lowUsage", settings.lowUsageEnabled && used < settings.lowUsagePercent],
-        ["lowRemaining", settings.lowRemainingEnabled && remaining < settings.lowRemainingPercent],
-        ["surplus", settings.surplusEnabled && remaining > settings.surplusPercent && reset - now <= settings.leadHours * 36e5]
-      ];
-      observations.push(...rules.map(([rule, active]) => ({
-        key: `${provider.id}:${provider.accountKey}:${rule}`,
-        active,
-        accountName: provider.name,
-        rule,
-        usedPercent: used,
-        remainingPercent: remaining,
-        resetAtMs: reset
-      })));
-    }
-    const readable = providers.filter((provider) => provider.connected && validUsed(provider.weekly?.usedPercent));
-    if (readable.length) {
-      const remaining = readable.reduce((sum, provider) => sum + Math.max(0, providerCap(provider) - provider.weekly.usedPercent), 0);
-      const percent = remaining / readable.reduce((sum, provider) => sum + providerCap(provider), 0) * 100;
-      const resets = readable.map((provider) => provider.weekly.resetAtMs).filter((at) => at != null && Number.isFinite(at) && at > now);
-      const nextReset = resets.length ? Math.min(...resets) : null;
-      let ratePerMs = 0, coverageMs = 0;
-      for (const provider of readable) {
-        const samples = history.filter((sample) => sample.providerId === provider.id && sample.at >= now - BURN_WINDOW_MS && sample.at <= now).sort((a, b) => a.at - b.at);
-        let burn = 0, coverage = 0;
-        for (let i = 1; i < samples.length; i++) {
-          const prev = samples[i - 1], next = samples[i];
-          if (!prev.connected || !next.connected || !validUsed(prev.usedPercent) || !validUsed(next.usedPercent) || !prev.accountKey || prev.accountKey !== next.accountKey || next.accountKey !== provider.accountKey) continue;
-          const elapsed = next.at - prev.at;
-          if (elapsed <= 0 || next.usedPercent < prev.usedPercent) continue;
-          coverage += elapsed;
-          burn += next.usedPercent - prev.usedPercent;
+        if (!eligible) return;
+        const { usedPercent, resetAtMs } = provider.weekly;
+        const details = { accountName, usedPercent, remainingPercent: 100 - usedPercent, resetAtMs };
+        if (pace2) {
+          const verdict = paceVerdict(samples, id, accountKey, now, latched.has(key), providerCap(provider), true);
+          if (verdict) out.push({
+            ...details,
+            key,
+            rule: "pace",
+            active: verdict.active,
+            episodeAtMs: now,
+            ...verdict.reading ? { message: paceMessage(verdict.reading) } : {}
+          });
         }
-        if (coverage >= 36e5) {
-          ratePerMs += burn / coverage;
-          coverageMs = Math.max(coverageMs, coverage);
-        }
+        const flags = { lowUsage, lowRemaining, surplus };
+        for (const rule of Object.keys(flags))
+          out.push({ ...details, key: id + ":" + accountKey + ":" + rule, rule, active: !!flags[rule] });
+      },
+      report_pool(percent, reset, exhaust, coverageMs, active) {
+        const nextReset = Number.isNaN(reset) ? null : reset;
+        const exhaustAt = Number.isNaN(exhaust) ? null : exhaust;
+        out.push({
+          key: "pool:poolLow",
+          accountName: "\u6240\u6709\u5E33\u865F",
+          rule: "poolLow",
+          active: !!active,
+          usedPercent: null,
+          remainingPercent: percent,
+          resetAtMs: nextReset,
+          exhaustAtMs: exhaustAt,
+          episodeAtMs: nextReset ?? now,
+          message: `\u53EF\u7528\u81EA\u52D5\u5316\u984D\u5EA6\u5269 ${Math.round(percent)}%` + (exhaustAt == null ? "\u3002" : `\uFF1B\u7167\u8FD1 ${Math.round(coverageMs / 36e5 * 10) / 10} \u5C0F\u6642\u7684\u7528\u91CF\uFF0C\u7D04 ${timeLabel(exhaustAt)} \u7528\u5B8C\u3002`) + (nextReset == null ? "" : `\u6700\u65E9 ${timeLabel(nextReset)} \u91CD\u8A2D\u3002`)
+        });
       }
-      const eta = ratePerMs > 0 ? remaining / ratePerMs : null;
-      const exhaustAt = eta != null && (nextReset == null || now + eta < nextReset) ? now + eta : null;
-      observations.push({
-        key: "pool:poolLow",
-        accountName: "\u6240\u6709\u5E33\u865F",
-        rule: "poolLow",
-        active: settings.lowRemainingEnabled && (percent < settings.lowRemainingPercent || eta != null && eta <= 24 * 36e5 && nextReset != null && now + eta < nextReset),
-        usedPercent: null,
-        remainingPercent: percent,
-        resetAtMs: nextReset,
-        exhaustAtMs: exhaustAt,
-        episodeAtMs: nextReset ?? now,
-        message: `\u53EF\u7528\u81EA\u52D5\u5316\u984D\u5EA6\u5269 ${Math.round(percent)}%` + (exhaustAt == null ? "\u3002" : `\uFF1B\u7167\u8FD1 ${Math.round(coverageMs / 36e5 * 10) / 10} \u5C0F\u6642\u7684\u7528\u91CF\uFF0C\u7D04 ${timeLabel(exhaustAt)} \u7528\u5B8C\u3002`) + (nextReset == null ? "" : `\u6700\u65E9 ${timeLabel(nextReset)} \u91CD\u8A2D\u3002`)
-      });
-    }
-    return observations;
+    });
+    instance.observe(
+      now,
+      snapshot.checkedAt,
+      snapshot.providers.length,
+      history.length,
+      settings.lowUsageEnabled ? settings.lowUsagePercent : NaN,
+      settings.lowRemainingEnabled ? settings.lowRemainingPercent : NaN,
+      settings.surplusEnabled ? settings.surplusPercent : NaN,
+      settings.leadHours,
+      settings.lowRemainingEnabled
+    );
+    return out;
   }
   function quotaNotices(snapshot, settings, now = Date.now(), history = []) {
     return quotaObservations(snapshot, settings, now, history).filter((item) => item.active).map(({ active: _, episodeAtMs: __, ...notice }) => notice);

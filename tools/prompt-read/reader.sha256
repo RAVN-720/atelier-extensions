@@ -1,5 +1,8 @@
-98b30b4a18ba3201cdb76362c8e8f595fd040b5bec0394579eee1c69aaf7537a  reader.rs
-cc7f3c98845ace465b2a05bdb6c057011adc0bb673e396e994c2535e03c4c57b  build.sh
-15244f3ab9065c0e01d05db665ca83182c9e7f39c13a682fa673e874602b28a7  adapter.cjs
-7de28b2dd03aa738dcd0229a5e51e16ec0c4422e346d12f25f720ed7c52bb2ea  ../../packages/atelier-prompt-scoring/dist/shared/prompt-reader.js
-7de28b2dd03aa738dcd0229a5e51e16ec0c4422e346d12f25f720ed7c52bb2ea  ../../packages/atelier-workflow-optimizer/dist/shared/prompt-reader.js
+23b397c6c1b309ef28595aa79731fe8e4632290a10d37d48b3ce93725d1293e1  reader.rs
+6b4e0b1d2b5eacd764f29826622ac91120d277e2b3e1c93fc7b40435bdc38c2d  edits.rs
+13780b2dc355363fd2e0d32c3ac56c5ecb96aa258e5e22e135552c9662c91a65  build.sh
+82d558402bfb9db164f89e8a04f94016312535db2dd722c3101695923d77c849  adapter.cjs
+4152df91d64540599885f4fb3c03c57eae64ab1248b524e16def5416d6e0efdf  editor.cjs
+4152df91d64540599885f4fb3c03c57eae64ab1248b524e16def5416d6e0efdf  ../../packages/atelier-prompt-scoring/dist/shared/prompt-text.js
+599c336636ecf5892bf6dc656bb5f6ac8429356d1dc92521a060061de2f314a8  ../../packages/atelier-prompt-scoring/dist/shared/prompt-reader.js
+599c336636ecf5892bf6dc656bb5f6ac8429356d1dc92521a060061de2f314a8  ../../packages/atelier-workflow-optimizer/dist/shared/prompt-reader.js

@@ -1,5 +1,6 @@
 //! Scan the exact UTF-16 code units used by the editor. Emit only the requested
 //! projection to avoid allocating sentence arrays for hidden text or headings.
+mod edits;
 use std::cell::RefCell;
 type Text<'a> = &'a [u16];
 fn ws(c: u16) -> bool {

@@ -4,7 +4,7 @@ exports.countsAsRule = exports.EMPHASIS = exports.SENTENCE_KINDS = exports.WORKF
 exports.shapeOf = shapeOf;
 exports.skillRules = skillRules;
 exports.noteSkillRules = noteSkillRules;
-const prompt_text_1 = require("./shared/prompt-text");
+const prompt_text_1 = require("../dist/shared/prompt-text");
 /**
  * Which sentences of a skill are rules: the one classification the page score, the
  * daily corpus and the judges use, so an explanation or an example is judged nowhere.

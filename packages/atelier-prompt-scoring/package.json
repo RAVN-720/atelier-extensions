@@ -5,7 +5,7 @@
   "tags": ["prompts", "evaluation"],
   "description": "Score and calibrate the instruction corpus in Atelier",
   "private": true,
-  "version": "1.4.5",
+  "version": "1.4.6",
   "type": "commonjs",
   "main": "./index.cjs",
   "types": "./dist/index.d.ts",

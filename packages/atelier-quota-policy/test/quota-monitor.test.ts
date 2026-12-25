@@ -1,5 +1,4 @@
-import { createPacePolicy } from '../src/pace'
-import { createObservationPolicy } from '../src/observations'
+import { createPacePolicy, createObservationPolicy } from '../src/pace'
 import { usedGains } from '@atelier-main/quota-pace'
 const { quotaNotices, quotaObservations } = createObservationPolicy(usedGains)
 const UNREADABLE_WARN_MS = 30 * 60_000
@@ -345,4 +344,17 @@ it('ignores retired-account history when the current snapshot excludes that iden
   const value = snapshot(20)
   const history = [{ at: now - UNREADABLE_WARN_MS, providerId: 'codex-primary', accountKey: null, connected: false, usedPercent: null, resetAtMs: null, sessionUsedPercent: null, sessionResetAtMs: null, error: 'expired login' }]
   expect(quotaObservations(value, settings, now, history).some(item => item.key.startsWith('codex-primary:'))).toBe(false)
+})
+
+it('orders mixed histories without mutating the caller and excludes disconnected gaps from the pool', () => {
+  const hour = 3_600_000
+  const sample = (hours: number, usedPercent: number, connected = true) => ({
+    providerId: 'codex-secondary', accountKey: 'account2', at: now - hours * hour,
+    usedPercent, connected, resetAtMs: reset, sessionUsedPercent: null, sessionResetAtMs: null, error: null
+  })
+  const history = [sample(0, 75), sample(3, 10), sample(2, 45, false), sample(1, 70)]
+  const before = history.slice()
+  const pool = quotaObservations(snapshot(75), settings, now, history).find(row => row.rule === 'poolLow')
+  expect(pool?.exhaustAtMs).toBe(now + 4 * hour)
+  expect(history).toEqual(before)
 })

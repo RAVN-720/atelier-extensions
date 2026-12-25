@@ -1,4 +1,4 @@
-import { createObservationPolicy } from './observations'
+import { createObservationPolicy } from './pace'
 import { createCauseSnapshot } from './cause'
 export const quotaPolicy = {
   contractVersion: 1,
