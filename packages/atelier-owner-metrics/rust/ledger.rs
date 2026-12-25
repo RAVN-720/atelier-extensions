@@ -136,6 +136,34 @@ fn revisit_when_credit_changes_or_recovery_is_exhausted() {
 // Preserve the original OR IGNORE and frozen assessments. Order provisional
 // samples by the unique (metric_id, date) key before recovery checks.
 const PLAN: &str = concat!(
+    "builtin:user_asks\0",
+    r#"SELECT count(*) AS n FROM agent_interactions a LEFT JOIN conversations c ON c.id=a.conversation_id
+        WHERE a.created_at>=? AND a.created_at<? AND a.scope_kind IN ('workflow-stage','chat-turn') AND COALESCE(a.task_id, c.task_id) IN (SELECT task_id FROM owner_loop_tasks WHERE owner_id=?)"#,
+    "\0",
+    "builtin:tasks_done\0",
+    r#"SELECT count(*) AS n FROM tasks WHERE status='done' AND completed_at>=? AND completed_at<? AND id IN (SELECT task_id FROM owner_loop_tasks WHERE owner_id=?)"#,
+    "\0",
+    "builtin:comebacks\0",
+    r#"SELECT COALESCE(SUM(extra), 0) AS n FROM (
+          SELECT MAX(COUNT(DISTINCT visit_id) - 1, 0) AS extra FROM task_stage_records
+          WHERE task_id IN (SELECT id FROM tasks WHERE status='done' AND completed_at>=? AND completed_at<? AND id IN (SELECT task_id FROM owner_loop_tasks WHERE owner_id=?))
+            AND visit_id IS NOT NULL AND completed_at IS NOT NULL
+          GROUP BY task_id, node_id)"#,
+    "\0",
+    "builtin:stage_failure_rate\0",
+    r#"SELECT count(*) AS total,
+          COALESCE(SUM(CASE WHEN status='failed' AND error_code IS NOT 'awaiting_user' AND error_code IS NOT 'account_removed' THEN 1 ELSE 0 END), 0) AS failed,
+          COALESCE(SUM(CASE WHEN attempt>1 THEN 1 ELSE 0 END), 0) AS retried
+        FROM task_stage_records WHERE completed_at>=? AND completed_at<? AND status IN ('done','failed') AND decided_by IS NOT 'human'
+          AND task_id IN (SELECT task_id FROM owner_loop_tasks WHERE owner_id=?)"#,
+    "\0",
+    "builtin:hours_to_done\0",
+    r#"SELECT count(*) AS n, AVG(completed_at - created_at) AS avgMs FROM tasks
+        WHERE status='done' AND completed_at>=? AND completed_at<? AND id IN (SELECT task_id FROM owner_loop_tasks WHERE owner_id=?)"#,
+    "\0",
+    "probe_limits\0",
+    "120000,65536,300,80",
+    "\0",
     "pending\0",
     r#"SELECT value FROM efficiency_meta WHERE key='ledger_discovery_pending'"#,
     "\0",
@@ -229,4 +257,47 @@ fn stable_bounds_and_page_cursor() {
         catalog["page"]
     );
     assert!(catalog["assessment"].contains(&format!("substr(t.notes,1,{})", bounds[3])));
+}
+
+// Preserve the JS nearest-integer rule at negative halves and signed zero.
+#[no_mangle]
+pub extern "C" fn daily_value(hours: bool, count: f64, value: f64) -> f64 {
+    if count == 0. || count.is_nan() {
+        return f64::NAN;
+    }
+    if !hours {
+        return value / count;
+    }
+    let x = value / 3_600_000. * 100.;
+    let lower = x.floor();
+    let rounded = if x - lower >= 0.5 { lower + 1. } else { lower };
+    rounded.copysign(x) / 100.
+}
+
+// No probe bytes enter the guest. Keep the first stack's trailing cause
+// since the last throw or caret marker. With no cause, use the last line.
+#[no_mangle]
+pub extern "C" fn probe_line(frame: bool, marker: bool, have_cause: bool, closed: bool) -> u32 {
+    match (closed, frame, have_cause, marker) {
+        (true, ..) => 0,
+        (_, true, true, _) => 1,
+        (_, true, false, _) => 2,
+        (_, _, _, true) => 3,
+        _ => 4,
+    }
+}
+#[test]
+fn probe_stack_boundaries() {
+    assert_eq!(probe_line(false, false, false, false), 4);
+    assert_eq!(probe_line(false, true, true, false), 3);
+    assert_eq!(probe_line(true, false, false, false), 2);
+    assert_eq!(probe_line(false, false, false, true), 0);
+    assert_eq!(probe_line(true, false, true, false), 1);
+    assert!(daily_value(false, 0., 3.).is_nan());
+    assert_eq!(daily_value(false, 9., 3.), 1. / 3.);
+    assert_eq!(daily_value(true, 1., 18000.), 0.01);
+    assert_eq!(
+        daily_value(true, 1., -18000.).to_bits(),
+        (-0.0_f64).to_bits()
+    );
 }

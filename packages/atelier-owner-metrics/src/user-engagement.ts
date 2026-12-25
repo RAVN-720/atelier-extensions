@@ -91,12 +91,12 @@ function answeredForms(db: Database.Database, from: number, to: number, bodies =
     WHERE a.status='answered' AND a.answered_by IS NULL AND a.answered_at>=? AND a.answered_at<?`).iterate(from, to) as Iterable<FormRow>
 }
 
-function formText(response: string | null, mode: 'full' | 'report' | 'keys' | 'probe'): string {
+function formText(response: string | null, mode: 'full' | 'report' | 'keys' | 'probe' | 'snippet'): string {
   try {
     const value: unknown = JSON.parse(response ?? '{}')
     if (!value || typeof value !== 'object' || Array.isArray(value)) return ''
     const policy = moodPolicy()
-    const limit = policy.form_limit(mode === 'report' ? 1 : mode === 'probe' ? 2 : 0)
+    const limit = policy.form_limit(mode === 'report' ? 1 : mode === 'probe' ? 2 : mode === 'snippet' ? 3 : 0)
     let text = ''
     for (const key in value) {
       if (!Object.hasOwn(value, key)) continue
@@ -122,16 +122,26 @@ function userTexts(db: Database.Database, from: number, to: number): UserText[] 
   return [...textStream(db, from, to, 'full')].sort(compareTexts)
 }
 
+/** Unique per source and id. Callers join by key, never by position. */
+function* moodSnippets(db: Database.Database, from: number, to: number) {
+  const limit = moodPolicy().form_limit(3)
+  for (const { source, sourceId, text, ref } of textStream(db, from, to, 'snippet')) {
+    yield { source, sourceId, text: Buffer.from(text.slice(0, limit), 'utf16le').toString('utf16le'),
+      ...(ref.conversationId ? { ref: { conversationId: ref.conversationId } } : {}) }
+  }
+}
+
 function compareTexts(a: MoodKey, b: MoodKey) {
   return a.occurredAt - b.occurredAt || a.sourceId.localeCompare(b.sourceId)
 }
 
-function* textStream(db: Database.Database, from: number, to: number, mode: 'full' | 'actions' | 'report' | 'keys' | 'probe', ownerScope?: OwnerScope): Generator<UserText> {
-  // SQLite counts code points, so the report still slices its label to 40
-  // UTF-16 units. Embedded NUL would truncate substr and needs the full value.
-  const body = mode === 'actions' || mode === 'keys' || mode === 'probe' ? "''" : mode === 'report'
-    ? 'CASE WHEN instr(m.content, char(0)) THEN m.content ELSE substr(m.content, 1, 40) END' : 'm.content'
-  const self = mode === 'keys' || mode === 'probe' ? () => false : (ownerScope ?? ownScope(db))
+function* textStream(db: Database.Database, from: number, to: number, mode: 'full' | 'actions' | 'report' | 'keys' | 'probe' | 'snippet', ownerScope?: OwnerScope): Generator<UserText> {
+  // SQLite counts code points. Both consumers slice again in UTF-16.
+  // Fall back to the full value when a NUL could have shortened the prefix.
+  const limit = mode === 'snippet' ? moodPolicy().form_limit(3) : moodPolicy().form_limit(1)
+  const body = mode === 'actions' || mode === 'keys' || mode === 'probe' ? "''" : mode === 'report' || mode === 'snippet'
+    ? `CASE WHEN instr(m.content, char(0)) THEN m.content ELSE substr(m.content, 1, ${limit}) END` : 'm.content'
+  const self = mode === 'keys' || mode === 'probe' || mode === 'snippet' ? () => false : (ownerScope ?? ownScope(db))
   const chats = db.prepare(`SELECT m.id, m.conversation_id AS conversationId, c.task_id AS taskId, ${body} AS text, m.created_at AS occurredAt,
     ${mode !== 'full' ? 'NULL' : "(SELECT a.content FROM messages a WHERE a.conversation_id=m.conversation_id AND a.role='assistant' AND a.created_at<m.created_at ORDER BY a.created_at DESC,a.id DESC LIMIT 1)"} AS replyingTo
     FROM messages m JOIN conversations c ON c.id=m.conversation_id
@@ -479,6 +489,6 @@ function userMoodDone(db: Database.Database, date: string): boolean {
 return {
   'user-mood': { classifyUserMoods, userMoodDone, migrateMoodState },
   userAttention,
-  'user-engagement': { USER_SCORE_RULES, USER_MOOD_LIMITS, activeWaitMs, isQuietHour, nextWakingStart, userOwnerConversationIds, userOwnerTaskIds, userTexts, userActions, userActivityTimes, userSessions, userWaits, openUserWaits, userDayReport, computeUserMetric }
+  'user-engagement': { USER_SCORE_RULES, USER_MOOD_LIMITS, activeWaitMs, isQuietHour, nextWakingStart, userOwnerConversationIds, userOwnerTaskIds, userTexts, moodSnippets, userActions, userActivityTimes, userSessions, userWaits, openUserWaits, userDayReport, computeUserMetric }
 }
 }

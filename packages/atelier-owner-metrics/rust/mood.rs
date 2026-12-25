@@ -70,6 +70,7 @@ pub extern "C" fn form_limit(mode: u32) -> u32 {
     match mode {
         1 => 40,
         2 => 1,
+        3 => 80,
         _ => mood_limit(6),
     }
 }
@@ -87,4 +88,5 @@ fn form_boundaries() {
     assert_eq!(form_part(form_limit(1), 39, 4), 1);
     assert_eq!(form_part(form_limit(1), 40, 4), 0);
     assert_eq!(form_part(form_limit(2), 0, 4), 1);
+    assert_eq!(form_part(form_limit(3), 75, 8000), 5);
 }

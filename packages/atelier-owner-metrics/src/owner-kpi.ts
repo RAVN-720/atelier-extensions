@@ -58,6 +58,8 @@ interface Kernel {
   day_samples(metric: number, priorities: number): number
   evaluate(method: number, end: number): number
   slice_ms(): number
+  daily_value(hours: boolean, count: number, value: number): number
+  probe_line(frame: boolean, marker: boolean, cause: boolean, closed: boolean): number
   sample_action(points: boolean, measured: number, changed: number): number
   ledger_ptr(): number
   ledger_len(): number
@@ -88,7 +90,7 @@ let guest: Kernel | undefined
 function kernel() { return guest ??= new WebAssembly.Instance(moduleBytes).exports as unknown as Kernel }
 // Resolve on demand. Holding a bound Wasm export in an async ledger closure
 // would keep a discarded, oversized KPI memory alive after a report.
-export function intakePolicy(): Pick<Kernel, 'dimension' | 'intake_points' | 'intake_credit' | 'next_attempt' | 'ledger_action' | 'sample_action'> {
+export function intakePolicy(): Pick<Kernel, 'dimension' | 'intake_points' | 'intake_credit' | 'next_attempt' | 'ledger_action' | 'sample_action' | 'daily_value' | 'probe_line'> {
   return kernel()
 }
 function readLedgerPlan() {

@@ -53,21 +53,11 @@ const defaultMetricsFor = (scope: OwnerScope): OwnerBuiltinMetric[] => scope ===
 const isUserBuiltin = (key: string): key is UserBuiltinMetric => (USER_BUILTIN_METRICS as string[]).includes(key)
 
 
-const PROBE_TIMEOUT_MS = 120_000
-
-const PROBE_MAX_BUFFER = 64 * 1024
-
-const ERROR_CHARS = 300
-
+const [PROBE_TIMEOUT_MS, PROBE_MAX_BUFFER, ERROR_CHARS, BAD_VALUE_CHARS] = ledgerPlan().sql.probe_limits.split(',').map(Number)
 const HOUR_MS = 3_600_000
-
-const OWNER_TASKS = '(SELECT task_id FROM owner_loop_tasks WHERE owner_id=?)'
-
 
 const isBuiltinMetric = (key: string): key is OwnerBuiltinMetric => Object.prototype.hasOwnProperty.call(BUILTIN_METRICS, key)
 
-
-const ratio = (numerator: number, denominator: number) => denominator ? numerator / denominator : null
 
 
 /** Value of a builtin for one owner day over the owner's linked tasks (owner_loop_tasks).
@@ -78,33 +68,15 @@ function computeBuiltinMetric(db: Database.Database, ownerId: string, key: Owner
   if (isPromptMetric(key)) return computePromptMetric(db, key, date)
   const start = dayStart(date), end = dayEnd(date)
   switch (key) {
-    case 'user_asks':
-      return (db.prepare(`SELECT count(*) AS n FROM agent_interactions a LEFT JOIN conversations c ON c.id=a.conversation_id
-        WHERE a.created_at>=? AND a.created_at<? AND a.scope_kind IN ('workflow-stage','chat-turn') AND COALESCE(a.task_id, c.task_id) IN ${OWNER_TASKS}`)
-        .get(start, end, ownerId) as { n: number }).n
-    case 'tasks_done':
-      return (db.prepare(`SELECT count(*) AS n FROM tasks WHERE status='done' AND completed_at>=? AND completed_at<? AND id IN ${OWNER_TASKS}`)
-        .get(start, end, ownerId) as { n: number }).n
-    case 'comebacks':
-      // Extra distinct visits per task and stage node, for tasks finished that day.
-      return (db.prepare(`SELECT COALESCE(SUM(extra), 0) AS n FROM (
-          SELECT MAX(COUNT(DISTINCT visit_id) - 1, 0) AS extra FROM task_stage_records
-          WHERE task_id IN (SELECT id FROM tasks WHERE status='done' AND completed_at>=? AND completed_at<? AND id IN ${OWNER_TASKS})
-            AND visit_id IS NOT NULL AND completed_at IS NOT NULL
-          GROUP BY task_id, node_id)`).get(start, end, ownerId) as { n: number }).n
-    case 'stage_failure_rate':
-    case 'stage_retry_rate': {
-      const row = db.prepare(`SELECT count(*) AS total,
-          COALESCE(SUM(CASE WHEN status='failed' AND error_code IS NOT 'awaiting_user' AND error_code IS NOT 'account_removed' THEN 1 ELSE 0 END), 0) AS failed,
-          COALESCE(SUM(CASE WHEN attempt>1 THEN 1 ELSE 0 END), 0) AS retried
-        FROM task_stage_records WHERE completed_at>=? AND completed_at<? AND status IN ('done','failed') AND decided_by IS NOT 'human'
-          AND task_id IN ${OWNER_TASKS}`).get(start, end, ownerId) as { total: number; failed: number; retried: number }
-      return ratio(key === 'stage_failure_rate' ? row.failed : row.retried, row.total)
-    }
-    case 'hours_to_done': {
-      const row = db.prepare(`SELECT count(*) AS n, AVG(completed_at - created_at) AS avgMs FROM tasks
-        WHERE status='done' AND completed_at>=? AND completed_at<? AND id IN ${OWNER_TASKS}`).get(start, end, ownerId) as { n: number; avgMs: number | null }
-      return row.n && row.avgMs !== null ? Math.round(row.avgMs / HOUR_MS * 100) / 100 : null
+    case 'user_asks': case 'tasks_done': case 'comebacks': case 'hours_to_done':
+    case 'stage_failure_rate': case 'stage_retry_rate': {
+      const sql = ledgerPlan().sql['builtin:' + (key === 'stage_retry_rate' ? 'stage_failure_rate' : key)]
+      const row = db.prepare(sql).get(start, end, ownerId) as { n: number; avgMs: number | null; failed: number; retried: number; total: number }
+      const hours = key === 'hours_to_done'
+      if (!hours && key !== 'stage_failure_rate' && key !== 'stage_retry_rate') return row.n
+      const value = hours ? row.avgMs ?? NaN : key === 'stage_failure_rate' ? row.failed : row.retried
+      const result = intakePolicy().daily_value(hours, hours ? row.n : row.total, value)
+      return Number.isNaN(result) ? null : result
     }
   }
 }
@@ -117,18 +89,24 @@ const run = promisify(execFile)
 
 
 function probeErrorText(stderr: unknown, message: string | undefined, raw: unknown): string {
-  const lines = (typeof stderr === 'string' ? stderr.split('\n') : [])
-    .filter(line => line.trim() && !/^\s*Node\.js v\S+\s*$/.test(line) && !/^\s*\(Use [`']?node --trace-uncaught/.test(line))
-  const frame = lines.findIndex(line => /^\s+at /.test(line))
-  const cause: string[] = []
-  if (frame >= 0) {
-    for (let index = frame - 1; index >= 0; index--) {
-      const line = lines[index].trim()
-      if (/^\^+$/.test(line) || /^throw\b/.test(line)) break
-      cause.unshift(line)
+  let cause = '', last = '', closed = false
+  if (typeof stderr === 'string') {
+    const policy = intakePolicy()
+    for (let i = 0, end = 0; i < stderr.length; i = end + 1) {
+      end = stderr.indexOf('\n', i)
+      if (end < 0) end = stderr.length
+      const rawLine = stderr.slice(i, end), line = rawLine.trim()
+      if (!line || /^Node\.js v\S+$/.test(line) || /^\(Use [`']?node --trace-uncaught/.test(line)) continue
+      last = line.slice(0, ERROR_CHARS)
+      switch (policy.probe_line(/^\s+at /.test(rawLine), /^\^+$/.test(line) || /^throw\b/.test(line), !!cause, closed)) {
+        case 1: return cause
+        case 2: closed = true; break
+        case 3: cause = ''; break
+        case 4: if (cause.length < ERROR_CHARS) cause = (cause ? cause + ' ' + last : last).slice(0, ERROR_CHARS)
+      }
     }
   }
-  return (cause.join(' ') || lines.map(line => line.trim()).filter(Boolean).pop() || message || String(raw)).slice(0, ERROR_CHARS)
+  return last || (message || String(raw)).slice(0, ERROR_CHARS)
 }
 
 
@@ -145,9 +123,10 @@ async function runProbe(metric: { id: string; script: string; scriptSha256: stri
     const { stdout } = await run(process.execPath, [file], {
       cwd: dir, timeout: opts.timeoutMs ?? PROBE_TIMEOUT_MS, maxBuffer: PROBE_MAX_BUFFER, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }
     })
-    const last = stdout.split('\n').map(line => line.trim()).filter(Boolean).pop() ?? ''
+    const end = stdout.trimEnd()
+    const last = end.slice(end.lastIndexOf('\n') + 1).trimStart()
     const value = last === '' ? NaN : Number(last)
-    if (!Number.isFinite(value)) return { value: null, error: `輸出不是數字：${last.slice(0, 80) || '（空）'}` }
+    if (!Number.isFinite(value)) return { value: null, error: `輸出不是數字：${last.slice(0, BAD_VALUE_CHARS) || '（空）'}` }
     return { value }
   } catch (raw) {
     const error = raw as { killed?: boolean; signal?: string; stderr?: string; message?: string; code?: unknown }
@@ -158,8 +137,6 @@ async function runProbe(metric: { id: string; script: string; scriptSha256: stri
 
 
 interface MetricRow { runOn: 'coordinator' | 'home'; id: string; ownerId: string; ownerScope: OwnerScope; ownerCreatedAt: number; kind: string; key: string; script: string | null; scriptSha256: string | null }
-
-const SAMPLE_ERROR_CHARS = 300
 
 
 /** Writes today's missing probe samples and yesterday's missing builtin samples, so a builtin
@@ -200,7 +177,7 @@ async function sampleOwnerMetricsPass(db: Database.Database, date: string, now =
   const update = db.prepare('UPDATE owner_metric_samples SET value=?, error=?, measured_at=? WHERE metric_id=? AND date=?')
   const revise = {run:db.transaction((value:number|null,error:string|null,at:number,metricId:string,date:string)=>{const result=update.run(value,error,at,metricId,date);if(result.changes)host.recordSampleIdentity(db,metricId,date);return result})}
   // One metric that throws stores an error sample for its date; the others are still measured.
-  const sampleError = (error: unknown) => (error instanceof Error ? error.message : String(error)).slice(0, SAMPLE_ERROR_CHARS) || '測量失敗'
+  const sampleError = (error: unknown) => (error instanceof Error ? error.message : String(error)).slice(0, ERROR_CHARS) || '測量失敗'
   await withEfficiencyMetricCache(async () => {
   for (const metric of rows) {
     if (metric.kind === 'builtin' && isBuiltinMetric(metric.key)) {
