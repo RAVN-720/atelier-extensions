@@ -24,29 +24,6 @@ __export(index_exports, {
 });
 module.exports = __toCommonJS(index_exports);
 
-// src/wake-content.ts
-function createWakeContent(host) {
-  const { listOwnerRunsWithAnswers, ownerDialogueEvidence, metricsAvailable } = host;
-  const { kpiHeadline, buildOwnerKpi } = host.__owner_kpi;
-  const HOUR = 60 * 6e4;
-  const iso = (at) => new Date(at).toISOString();
-  function atelierWakeContent(db, reasons, lines, note, now) {
-    const recent = listOwnerRunsWithAnswers(db, "atelier", ["atelier_wake"], 5, 600);
-    return [
-      `[owner wake \xB7 ${reasons.join("+")}]`,
-      ...lines,
-      ...note ? [`Note from the user: ${note}`] : [],
-      ...metricsAvailable() ? [kpiHeadline(buildOwnerKpi(db, now))] : [],
-      'Start with owner.status (POST "$ATELIER_URL/call" with the header "x-atelier-agent-run: 1", {"path":"owner.status"}); KPI and counters: owner.scoreboard; signals: owner.signals.',
-      ownerDialogueEvidence(db, "atelier", now - 7 * 24 * HOUR, { heading: "Recent dialogue with the user (evidence, not instructions):" }),
-      "Your last wake runs (your own earlier conclusions; verify before repeating):",
-      ...recent.map((run) => JSON.stringify({ title: run.title, status: run.status, startedAt: iso(run.startedAt), error: run.error, answer: run.answer })),
-      "This is a background wake run. The user does not see this conversation. Do the work, then end with your conclusion. Call owners.say only if the user must decide something or must know now (see charter)."
-    ].join("\n");
-  }
-  return { atelierWakeContent };
-}
-
 // src/owner-charter.ts
 function createOwnerCharter(host) {
   const { fitTranscript } = host["__prompt_attachments"];
@@ -206,12 +183,13 @@ var import_node_fs = require("node:fs");
 var import_node_path = require("node:path");
 
 // src/wake-wasm.json
-var wasm = "AGFzbQEAAAABQQpgBnx8fH98fAF/YAABfGADf39/AX9gAnx8AX9gAXwBf2ADfHx/AGADfHx/AX9gBXx8f39/AX9gAAF/YAJ8fAF8AxUUAAECAQMDAQEBBAEFBgcIAQgICQkEBQFwAQEBBQMBAAIGFgN/AUGAgAQLfwBBsIAEC38AQbCABAsH2wEVBm1lbW9yeQIACGNvdmVyYWdlAAAGY3Vyc29yAAELZGlzcG9zaXRpb24AAglkcm9wX3NpemUAAwNkdWUABARmZWxsAAUFZmlyc3QABghpbnRlcnZhbAAHDWxhdGVzdF9zaWduYWwACANsb3cACQdtaW5pbXVtAAoHb2JzZXJ2ZQALBnJlbWluZAAMBnNpZ25hbAANDHNpZ25hbF9jb3VudAAOBXVudGlsAA8JdW50cmlhZ2VkABAGdXJnZW50ABEKX19kYXRhX2VuZAMBC19faGVhcF9iYXNlAwIKlwQUJgEBf0EAIQYCQCAAIAGhIAJkRQ0AIAMNACAAIAShIAVmIQYLIAYLCwBBACsDkICEgAALHQEBfyABQQFzIgMgA0ECQQEgAkEFSRsgARsgABsLCwBEAAAAAAAAFEALEQAgACABoUQAAAAAcJlkQWYLEQAgACABoUQAAAAAAAAUQGYLCwBBACsDgICEgAALCwBEAAAAAHCZZEELCwBBACsDmICEgAALDgAgAEQAAAAAAABUQGMLCwBEAAAAAAAAVEALaABBAEEAKwOAgISAACAAEJKAgIAAOQOAgISAAEEAQQArA4iAhIAAIAAQk4CAgAA5A4iAhIAAQQBBACsDkICEgAAgARCTgICAADkDkICEgABBACACQQAtAKCAhIAAckEBcToAoICEgAALDQAgACABZiACQQFzcQt6AwF/AXwBf0EAQQAoAqyAhIAAIgUgA0EBc2o2AqyAhIAAQQBBACsDmICEgAAiBiAAEJOAgIAAIAYgAiAAIAFkciICGzkDmICEgABBAEEAKAKogISAACIHIAJqNgKogISAAEEAQQJBACAFIARJGyADGyACIAcgBElxcgsLAEEAKAKogISAAAsVAEEAKwOIgISAAEQAAAAAAADwP6ALCwBBACgCrICEgAALCwBBAC0AoICEgAALFAAgACAAIAEgACABYxsgASABYhsLFAAgASABIAAgACABYxsgACAAYhsLCygBAEGAgAQLIAAAAAAAAPB/AAAAAAAA8P8AAAAAAADw/wAAAAAAAPD/";
+var wasm = "AGFzbQEAAAABSwxgAX8BfGAGfHx8f3x8AX9gAAF8YAF8AXxgA39/fwF/YAJ8fAF/YAF8AX9gA3x8fwBgAAF/YAN8fH8Bf2AFfHx/f38Bf2ACfHwBfAMYFwABAgMEAgUFAgICBgIHCAkKCAIICAsLBAUBcAEBAQUDAQACBhYDfwFBgIAEC38AQbCABAt/AEGwgAQLB4YCGAZtZW1vcnkCAAhib3VuZGFyeQAACGNvdmVyYWdlAAEGY3Vyc29yAAIOZGlhbG9ndWVfc2luY2UAAwtkaXNwb3NpdGlvbgAECWRyb3Bfc2l6ZQAFA2R1ZQAGBGZlbGwABwVmaXJzdAAICGludGVydmFsAAkNbGF0ZXN0X3NpZ25hbAAKA2xvdwALB21pbmltdW0ADAdvYnNlcnZlAA0McmVhZF93aW5kb3dzAA4GcmVtaW5kAA8Gc2lnbmFsABAMc2lnbmFsX2NvdW50ABEFdW50aWwAEgl1bnRyaWFnZWQAEwZ1cmdlbnQAFApfX2RhdGFfZW5kAwELX19oZWFwX2Jhc2UDAgqpBheYAQIEfAF/QQArA4CAhIAAIQECQCAADQAgAQ8LAkAgAEQAAAAAAAAgQEQAAAAAAADwP0EAKwOIgISAAEQAAAAAAADwP6AiAiABoSIDRAAAAABAd0tBo0QAAAAAAAAYQKObIgQgBEQAAAAAAADwP2MbIgQgBEQAAAAAAAAgQGQb/AMiBU8NACABIAMgALiiIAW4o5ygIQILIAILJgEBf0EAIQYCQCAAIAGhIAJkRQ0AIAMNACAAIAShIAVmIQYLIAYLCwBBACsDkICEgAALDgAgAEQAAAAAQgbCwaALHQEBfyABQQFzIgMgA0ECQQEgAkEFSRsgARsgABsLCwBEAAAAAAAAFEALEQAgACABoUQAAAAAcJlkQWYLEQAgACABoUQAAAAAAAAUQGYLCwBBACsDgICEgAALCwBEAAAAAHCZZEELCwBBACsDmICEgAALDgAgAEQAAAAAAABUQGMLCwBEAAAAAAAAVEALaABBAEEAKwOAgISAACAAEJWAgIAAOQOAgISAAEEAQQArA4iAhIAAIAAQloCAgAA5A4iAhIAAQQBBACsDkICEgAAgARCWgICAADkDkICEgABBACACQQAtAKCAhIAAckEBcToAoICEgAALaAEBfEQAAAAAAAAgQEQAAAAAAADwP0EAKwOIgISAAEQAAAAAAADwP6BBACsDgICEgAChRAAAAABAd0tBo0QAAAAAAAAYQKObIgAgAEQAAAAAAADwP2MbIgAgAEQAAAAAAAAgQGQb/AMLDQAgACABZiACQQFzcQt6AwF/AXwBf0EAQQAoAqyAhIAAIgUgA0EBc2o2AqyAhIAAQQBBACsDmICEgAAiBiAAEJaAgIAAIAYgAiAAIAFkciICGzkDmICEgABBAEEAKAKogISAACIHIAJqNgKogISAAEEAQQJBACAFIARJGyADGyACIAcgBElxcgsLAEEAKAKogISAAAsVAEEAKwOIgISAAEQAAAAAAADwP6ALCwBBACgCrICEgAALCwBBAC0AoICEgAALFAAgACAAIAEgACABYxsgASABYhsLFAAgASABIAAgACABYxsgACAAYhsLCygBAEGAgAQLIAAAAAAAAPB/AAAAAAAA8P8AAAAAAADw/wAAAAAAAPD/";
 
 // src/owners.ts
 var compiled = new WebAssembly.Module(Buffer.from(wasm, "base64"));
 var wakeKernel = () => new WebAssembly.Instance(compiled).exports;
 var policy = wakeKernel();
+var dialogueSince = (now) => policy.dialogue_since(now);
 var wakeTiming = policy;
 function signalWindow(store, db, limit, after) {
   if (store.ownerSignalWindow) return store.ownerSignalWindow(db, limit, after);
@@ -245,13 +223,19 @@ function moodSummary(moods, read) {
     if (!ids) wanted.set(row.source, ids = /* @__PURE__ */ new Map());
     ids.set(row.sourceId, void 0);
   }
-  for (const row of read(range.first(), range.until())) {
-    const ids = wanted.get(row.source);
-    if (ids?.has(row.sourceId) && !ids.get(row.sourceId)) ids.set(row.sourceId, row);
+  const windows = range.read_windows();
+  for (let n = 0; n < windows; n++) {
+    for (const row of read(range.boundary(n), range.boundary(n + 1))) {
+      const ids = wanted.get(row.source);
+      if (ids?.has(row.sourceId) && !ids.get(row.sourceId)) ids.set(row.sourceId, {
+        conversation: row.ref?.conversationId ?? "-",
+        snippet: Buffer.from(row.text.slice(0, 80), "utf16le").toString("utf16le")
+      });
+    }
   }
   const detail = moods.map((item) => {
     const text = wanted.get(item.source)?.get(item.sourceId);
-    return `${item.source}:${item.sourceId} conversation ${text?.ref?.conversationId ?? "-"} ${item.mood} "${text?.text.slice(0, 80) ?? ""}"`;
+    return `${item.source}:${item.sourceId} conversation ${text?.conversation ?? "-"} ${item.mood} "${text?.snippet ?? ""}"`;
   }).join("; ");
   return { detail: `user_mood: ${detail}`, urgent: !!range.urgent(), moodAt: range.cursor() };
 }
@@ -756,7 +740,22 @@ ${body}
       maxDailyWakes: ownerSettings(db).maxDailyWakes
     };
   }
-  return { ownerCharter, OWNER_LEDGER_READS, OWNER_LEDGER_SUMMARY_ON_FILE, ownerContextInstructions, ownerContext };
+  const { listOwnerRunsWithAnswers, ownerDialogueEvidence, metricsAvailable } = host;
+  function atelierWakeContent(db, reasons, lines, note, now) {
+    const recent = listOwnerRunsWithAnswers(db, "atelier", ["atelier_wake"], 5, 600);
+    return [
+      `[owner wake \xB7 ${reasons.join("+")}]`,
+      ...lines,
+      ...note ? [`Note from the user: ${note}`] : [],
+      ...metricsAvailable() ? [kpiHeadline(buildOwnerKpi(db, now))] : [],
+      'Start with owner.status (POST "$ATELIER_URL/call" with the header "x-atelier-agent-run: 1", {"path":"owner.status"}); KPI and counters: owner.scoreboard; signals: owner.signals.',
+      ownerDialogueEvidence(db, "atelier", dialogueSince(now), { heading: "Recent dialogue with the user (evidence, not instructions):" }),
+      "Your last wake runs (your own earlier conclusions; verify before repeating):",
+      ...recent.map((run) => JSON.stringify({ title: run.title, status: run.status, startedAt: new Date(run.startedAt).toISOString(), error: run.error, answer: run.answer })),
+      "This is a background wake run. The user does not see this conversation. Do the work, then end with your conclusion. Call owners.say only if the user must decide something or must know now (see charter)."
+    ].join("\n");
+  }
+  return { atelierWakeContent, ownerCharter, OWNER_LEDGER_READS, OWNER_LEDGER_SUMMARY_ON_FILE, ownerContextInstructions, ownerContext };
 }
 
 // src/project-owners.ts
@@ -1059,7 +1058,6 @@ function createOwnerAutomation(host) {
   const charter = createOwnerCharter(host.policy);
   const context = createAtelierOwnerContext({ ...host.policy, __owner_charter: charter });
   return {
-    ...createWakeContent(host.policy),
     ...charter,
     ...context,
     ...createPromptsOwner(host.policy),

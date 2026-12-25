@@ -192,3 +192,8 @@ After changing the scheduler, use `sh rust/build.sh` with the Rust `wasm32-unkno
 
 The same Rust module parses message recipients once per queued message, skipping code and email addresses. The host resolves active owners and retains its existing fallback rules. Inputs larger than 4096 UTF-8 bytes use disposable Wasm memory.
 Rust normalizes page keys and fallback identities and numbers duplicate digests in producer order. The host still supplies the digest function.
+
+Canvas reply attachments are authorized by the host for the current canvas before staging.
+The Rust decoder reuses a 64 KiB buffer for canonical base64. The host clears it before
+yielding or closing the file, and keeps Node decoding for noncanonical inputs from older hosts.
+This avoids allocating a second full-size binary payload alongside the encoded image.
