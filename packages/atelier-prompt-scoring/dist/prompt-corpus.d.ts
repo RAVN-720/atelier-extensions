@@ -165,6 +165,8 @@ export interface SectionPiece {
         line: number;
     }>;
 }
+/** Both readers share a compiled scorer, with independent memories and callbacks. */
+export declare function scorerModule(): WebAssembly.Module;
 /** Heading-delimited sections; oversized sections pack paragraphs, then lines, then whitespace/codepoints. */
 export declare function splitSections(text: string): SectionPiece[];
 /** Block entries shown in a unit's `where`; the rest are counted. */

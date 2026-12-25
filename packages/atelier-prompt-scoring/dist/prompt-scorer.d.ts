@@ -242,6 +242,13 @@ export declare function repoPointerChecks(repoRoot: string | null, options: {
     procedures?: ReadonlySet<string> | null;
     exists: (path: string) => boolean;
 }): PointerChecks;
+export declare const calibrationMoves: (answered: number, same: number) => number;
+export declare function calibrationTotals(answered: number, same: number, second: number, agree: number): {
+    caught: number;
+    falsePositives: number;
+    missing: number;
+    misplaced: number;
+};
 /** Resolve every sentence against one workflow. Values stay on this stack and
  * no Wasm memory crosses the subsequent asynchronous judge calls. */
 export declare function exitOwnership(rows: readonly {
