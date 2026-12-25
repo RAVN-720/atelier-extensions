@@ -9,9 +9,9 @@
  *   piece longer than `splitMinutes` split into parts (120 → 60 + 60).
  * - What does not fit is returned with a plain reason.
  */
-import type { DayBlock, DayBlockKind, FragmentItem, MovedItem } from './contracts/timebox'
-import { MORNING_END, splitFocusMinutes, type TimeboxSettings } from './timebox-rules'
-import { formatRange } from './timebox-time'
+import type { DayBlock, DayBlockKind, DayBlockStatus, FragmentItem, MovedItem, TimeboxNow } from './contracts/timebox'
+import { MORNING_END, schedule, type TimeboxSettings } from './timebox-rules'
+import { formatRange, instantAt, minuteOfDay } from './timebox-time'
 
 /** A stored block: the contract's DayBlock plus what the planner itself needs. */
 export interface PlanBlock extends DayBlock {
@@ -38,39 +38,36 @@ export function requiredGap(after: DayBlockKind, bufferMinutes: number): number 
 /** Gap needed after `before` for a block of `kind`: none after a 休息, which replaces the buffer. */
 export const gapAfter = (before: Pick<Interval, 'rest'>, kind: DayBlockKind, bufferMinutes: number) => before.rest ? 0 : requiredGap(kind, bufferMinutes)
 
-export function fitsAt(occupied: readonly Interval[], kind: DayBlockKind, start: number, end: number, bufferMinutes: number, lower: number, upper: number): boolean {
-  if (start < lower || end > upper || end <= start) return false
-  return occupied.every(other => {
-    if (other.end <= start) return start - other.end >= gapAfter(other, kind, bufferMinutes)
-    if (other.start >= end) return other.start - end >= requiredGap(other.kind, bufferMinutes)
-    return false
+function intervals(data: Float64Array, offset: number, occupied: readonly Interval[]) {
+  for (const row of occupied) {
+    data[offset++] = row.start
+    data[offset++] = row.end
+    data[offset++] = Number(isWorkBlock(row.kind))
+    data[offset++] = Number(!!row.rest)
+  }
+  return offset
+}
+
+function query(method: number, occupied: readonly Interval[], header: number[]) {
+  return schedule(method, 6 + 4 * occupied.length, data => {
+    data.set(header)
+    intervals(data, 6, occupied)
   })
 }
 
-/** The earliest start in [lower, upper - minutes] where a block of `kind` fits; null when none. */
-export function earliestStart(occupied: readonly Interval[], kind: DayBlockKind, minutes: number, bufferMinutes: number, lower: number, upper: number): number | null {
-  const candidates = [lower, ...occupied.map(other => other.end + gapAfter(other, kind, bufferMinutes))]
-    .filter(start => start >= lower)
-    .sort((a, b) => a - b)
-  for (const start of candidates) if (fitsAt(occupied, kind, start, start + minutes, bufferMinutes, lower, upper)) return start
-  return null
+export function fitsAt(occupied: readonly Interval[], kind: DayBlockKind, start: number, end: number, bufferMinutes: number, lower: number, upper: number): boolean {
+  return !!query(3, occupied, [Number(isWorkBlock(kind)), start, end, lower, upper, bufferMinutes])[0]
 }
 
-/** Free gaps of [from, workEnd] between occupied intervals, without the buffer a work block needs after a block. */
-export function freeGaps(occupied: readonly Interval[], bufferMinutes: number, from: number, workEnd: number): Array<{ start: number; end: number }> {
-  const sorted = [...occupied].sort((a, b) => a.start - b.start)
+export function earliestStart(occupied: readonly Interval[], kind: DayBlockKind, minutes: number, bufferMinutes: number, lower: number, upper: number): number | null {
+  const start = query(4, occupied, [Number(isWorkBlock(kind)), minutes, 0, lower, upper, bufferMinutes])[0]
+  return Number.isNaN(start) ? null : start
+}
+
+export function freeGaps(occupied: readonly Interval[], bufferMinutes: number, from: number, workEnd: number) {
+  const out = query(5, occupied, [0, 0, 0, from, workEnd, bufferMinutes])
   const gaps: Array<{ start: number; end: number }> = []
-  let lastEnd: number | null = null
-  const opening = () => Math.max(from, lastEnd === null ? from : lastEnd + bufferMinutes)
-  for (const other of sorted) {
-    if (other.end > from) {
-      const start = opening()
-      const end = Math.min(other.start, workEnd)
-      if (end > start) gaps.push({ start, end })
-    }
-    lastEnd = Math.max(lastEnd ?? other.end, other.end)
-  }
-  if (workEnd > opening()) gaps.push({ start: opening(), end: workEnd })
+  for (let i = 0; i + 1 < out.length; i += 2) gaps.push({ start: out[i], end: out[i + 1] })
   return gaps
 }
 
@@ -130,60 +127,40 @@ export function placeDay(input: PlacementInput): PlacementResult {
   for (const event of meetings) {
     blocks.push(newPlanBlock({ id: newId(), kind: 'meeting', title: event.title, start: event.start, end: event.end, fixed: true, calendarEventId: event.id }))
   }
-  // Lunch stays at its time unless a meeting covers it; then it starts right after.
-  if (settings.lunchStart !== null && settings.lunchEnd !== null) {
-    const minutes = settings.lunchEnd - settings.lunchStart
-    const start = earliestStart(blocks, 'break', minutes, buffer, settings.lunchStart, upper)
-    if (start !== null) blocks.push(newPlanBlock({ id: newId(), kind: 'break', title: '午餐', start, end: start + minutes }))
-  }
-  const freeMinutes = freeMinutesOf(freeGaps(blocks, buffer, from, upper))
-  const wontFit: MovedItem[] = []
-
-  /** Packs fragments, oldest first, into blocks between lower and deadline; returns those left over. */
-  const packFragments = (items: FragmentItem[], lower: number, deadline: number): FragmentItem[] => {
-    let rest = [...items]
-    while (rest.length) {
-      const start = earliestStart(blocks, 'fragment', rest[0].estimateMinutes, buffer, lower, deadline)
-      if (start === null) return rest
-      const taken: FragmentItem[] = []
-      let end = start
-      for (const item of rest) {
-        if (!fitsAt(blocks, 'fragment', start, end + item.estimateMinutes, buffer, lower, deadline)) break
-        taken.push(item); end += item.estimateMinutes
-      }
-      blocks.push(newPlanBlock({
-        id: newId(), kind: 'fragment', title: fragmentBlockTitle(taken.length), start, end,
-        fragmentIds: taken.map(item => item.id), oldestWaitingSince: Math.min(...taken.map(item => item.waitingSince))
-      }))
-      rest = rest.slice(taken.length)
+  const { fragments, focus } = input
+  // Copy the result before invoking the caller's id generator.
+  const out = schedule(0, 9 + 4 * blocks.length + 3 * fragments.length + focus.length, data => {
+    data.set([from, upper, buffer, settings.lunchStart ?? NaN, settings.lunchEnd ?? NaN, MORNING_END, settings.splitMinutes, blocks.length, fragments.length])
+    let i = intervals(data, 9, blocks)
+    for (const item of fragments) {
+      data[i++] = item.estimateMinutes
+      data[i++] = item.waitingSince
+      data[i++] = item.due === 'morning' ? 1 : item.due === 'today' ? 2 : 0
     }
-    return rest
-  }
-  const oldestFirst = (a: FragmentItem, b: FragmentItem) => a.waitingSince - b.waitingSince
-  const morning = input.fragments.filter(item => item.due === 'morning').sort(oldestFirst)
-  const today = input.fragments.filter(item => item.due === 'today').sort(oldestFirst)
-  const lateMorning = packFragments(morning, from, Math.min(MORNING_END, upper))
-  const afternoon = Math.max(from, settings.lunchEnd ?? from)
-  let leftover = packFragments([...lateMorning, ...today].sort(oldestFirst), afternoon, upper)
-  if (leftover.length) leftover = packFragments(leftover, from, upper)
-  for (const item of leftover) wontFit.push({ id: item.id, title: item.title, estimateMinutes: item.estimateMinutes, reason: `今天${noRoom(item.estimateMinutes)}` })
-
-  for (const item of input.focus) {
-    const parts = splitFocusMinutes(item.estimateMinutes, settings.splitMinutes)
-    let lower = from
-    for (let index = 0; index < parts.length; index++) {
-      const minutes = parts[index]
-      const start = earliestStart(blocks, 'focus', minutes, buffer, lower, upper)
-      if (start === null) {
-        const remaining = parts.slice(index).reduce((sum, value) => sum + value, 0)
-        wontFit.push({ id: item.id, title: parts.length > 1 ? `${item.title} ${index + 1}/${parts.length}` : item.title, estimateMinutes: remaining, reason: noRoom(minutes) })
-        break
+    for (const item of focus) data[i++] = item.estimateMinutes
+  }).slice()
+  const freeMinutes = out[0], wontFit: MovedItem[] = []
+  for (let i = 1; i < out.length;) {
+    const op = out[i++]
+    if (op === 1) {
+      blocks.push(newPlanBlock({ id: newId(), kind: 'break', title: '午餐', start: out[i++], end: out[i++] }))
+    } else if (op === 2) {
+      const start = out[i++], end = out[i++], oldestWaitingSince = out[i++], count = out[i++]
+      const fragmentIds = Array.from(out.subarray(i, i + count), index => fragments[index].id)
+      i += count
+      blocks.push(newPlanBlock({ id: newId(), kind: 'fragment', title: fragmentBlockTitle(count), start, end, fragmentIds, oldestWaitingSince }))
+    } else if (op === 3) {
+      const { id, title, estimateMinutes } = fragments[out[i++]]
+      wontFit.push({ id, title, estimateMinutes, reason: `今天${noRoom(estimateMinutes)}` })
+    } else {
+      const item = focus[out[i++]], index = out[i++], count = out[i++]
+      if (op === 4) {
+        blocks.push(newPlanBlock({ ...item.labels, id: newId(), kind: 'focus', title: item.title, start: out[i++], end: out[i++],
+          focusItemId: item.id, part: count > 1 ? { index, count } : null }))
+      } else {
+        const reason = noRoom(out[i++])
+        wontFit.push({ id: item.id, title: count > 1 ? `${item.title} ${index}/${count}` : item.title, estimateMinutes: out[i++], reason })
       }
-      blocks.push(newPlanBlock({
-        ...item.labels, id: newId(), kind: 'focus', title: item.title, start, end: start + minutes, focusItemId: item.id,
-        part: parts.length > 1 ? { index: index + 1, count: parts.length } : null
-      }))
-      lower = start + minutes
     }
   }
   return { blocks: blocks.sort((a, b) => a.start - b.start || a.end - b.end), wontFit, freeMinutes }
@@ -197,4 +174,102 @@ export function gapNote(occupied: readonly Interval[], originalStart: number, mi
   const room = after - before
   if (room <= 0) return null
   return room < minutes ? `${formatRange(before, after)} 只剩 ${room} 分，放不下` : `${formatRange(before, after)} 扣掉緩衝放不下`
+}
+
+function clockState(blocks: readonly PlanBlock[], now: number, workEnd = NaN, finishedMinute = NaN) {
+  return schedule(1, 3 + 7 * blocks.length, data => {
+    data.set([now, finishedMinute, workEnd])
+    let i = 3
+    for (const block of blocks) {
+      data[i++] = block.start
+      data[i++] = block.end
+      data[i++] = block.kind === 'focus' ? 1 : block.kind === 'fragment' ? 2 : 0
+      data[i++] = block.finishedAt ?? NaN
+      data[i++] = Number(block.closedAt !== null)
+      data[i++] = Number(block.startedAt !== null)
+      data[i++] = Number(!!block.earlyMinutes)
+    }
+  })
+}
+
+export function activeBlock(blocks: readonly PlanBlock[], now: number): PlanBlock | null {
+  return blocks[clockState(blocks, now)[0]] ?? null
+}
+
+export function blockStatus(block: PlanBlock, active: PlanBlock | null, now: number): DayBlockStatus {
+  if (block.finishedAt !== null) return 'done'
+  if (block.id === active?.id) return 'current'
+  if (block.closedAt !== null || block.end <= now) return 'past'
+  return 'upcoming'
+}
+
+/** The contract shape, without the planner's own fields. Labels appear only on blocks that carry them. */
+export function toDayBlock(block: PlanBlock, status: DayBlockStatus): DayBlock {
+  const view: DayBlock = {
+    id: block.id, kind: block.kind, title: block.title, start: block.start, end: block.end, status, part: block.part,
+    focusItemId: block.focusItemId, fragmentIds: block.fragmentIds, oldestWaitingSince: block.oldestWaitingSince,
+    calendarEventId: block.calendarEventId, fixed: block.fixed, finishedAt: block.finishedAt,
+    earlyMinutes: block.earlyMinutes, extendedMinutes: block.extendedMinutes
+  }
+  if (block.priority) view.priority = block.priority
+  if (block.deadline) view.deadline = block.deadline
+  if (block.complexity) view.complexity = block.complexity
+  if (block.rest) view.rest = true
+  if (block.own) view.own = true
+  if (block.seriesId) { view.seriesId = block.seriesId; view.repeat = block.repeat ?? null }
+  return view
+}
+
+/** The instant a block started: when the user started it early, else its planned start. */
+export const blockStartedAt = (date: string, block: PlanBlock) => block.startedAt ?? instantAt(date, block.start)
+
+/** The freed gap after a focus block finished early: from its finish until the next open block. */
+export function earlyGap(blocks: readonly PlanBlock[], now: number, workEnd: number, candidate = clockState(blocks, now)[2]): { block: PlanBlock; freeUntil: number } | null {
+  const block = blocks[candidate]
+  if (!block) return null
+  const freeUntil = clockState(blocks, now, workEnd, minuteOfDay(block.finishedAt!))[3]
+  return Number.isNaN(freeUntil) ? null : { block, freeUntil }
+}
+
+export interface NowInput {
+  at: number
+  date: string
+  /** Today's blocks; null when there is no plan. */
+  blocks: readonly PlanBlock[] | null
+  workEnd: number
+  /** Every fragment waiting for the user now. */
+  fragments: readonly FragmentItem[]
+}
+
+export function computeTimeboxNow(input: NowInput): TimeboxNow {
+  const base: TimeboxNow = {
+    at: input.at, date: input.date, state: 'none', block: null, next: null, minutesLeft: null, overrunMinutes: null,
+    heldFragmentCount: 0, fragments: [], freeUntil: null, staleFragment: null
+  }
+  if (!input.blocks) return base
+  const blocks = input.blocks
+  const now = minuteOfDay(input.at)
+  const [current, following, finished, , mode, left, over] = clockState(blocks, now)
+  const active = blocks[current] ?? null, next = blocks[following]
+  const view = (block: PlanBlock) => toDayBlock(block, blockStatus(block, active, now))
+  const state = (['free', 'focus', 'headsUp', 'timeUp', 'overrun', 'fragment'] as const)[mode]
+  const result: TimeboxNow = { ...base, state, next: next ? view(next) : null }
+  if (active?.kind === 'focus') {
+    const startedAt = blockStartedAt(input.date, active)
+    let heldFragmentCount = 0
+    for (const item of input.fragments) if (item.waitingSince >= startedAt) heldFragmentCount++
+    return { ...result, block: view(active), minutesLeft: left, overrunMinutes: Number.isNaN(over) ? null : over, heldFragmentCount }
+  }
+  if (active?.kind === 'fragment') {
+    const waiting = new Map(input.fragments.map(item => [item.id, item]))
+    const fragments = active.fragmentIds.flatMap(id => waiting.get(id) ?? [])
+    return { ...result, state: 'fragment', block: view(active), minutesLeft: left, fragments }
+  }
+  if (active) return { ...result, block: view(active), minutesLeft: left }
+  const gap = earlyGap(blocks, now, input.workEnd, finished)
+  if (gap) {
+    const staleFragment = input.fragments.reduce<FragmentItem | null>((best, item) => !best || item.waitingSince < best.waitingSince ? item : best, null)
+    return { ...result, state: 'earlyDone', block: view(gap.block), freeUntil: gap.freeUntil, staleFragment }
+  }
+  return result
 }

@@ -1,8 +1,7 @@
 // @vitest-environment node
 import { describe,expect,it } from 'vitest'
 import type { FragmentItem } from '../../src/shared/contracts/timebox'
-import { computeTimeboxNow } from '../../src/shared/timebox-now'
-import { newPlanBlock } from '../../src/shared/timebox-placement'
+import { computeTimeboxNow, newPlanBlock } from '../../src/shared/timebox-placement'
 import {
 classifyWork,CLASS_REASONS,learnedEstimate,splitFocusMinutes,type WorkFacts
 } from '../../src/shared/timebox-rules'

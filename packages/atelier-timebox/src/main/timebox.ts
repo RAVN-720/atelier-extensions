@@ -4,8 +4,7 @@ import type {
   ClassSource, DayPlan, DayView, FocusCandidate, FragmentItem, ItemDeadline, MovedItem, NewItem, PlanningDraft, RepeatScope, ReplanProposal, TimeboxEditResult,
   TimeboxNow, UnplacedItem, WorkClass
 } from '../shared/contracts/timebox'
-import { computeTimeboxNow, activeBlock, blockStartedAt, earlyGap } from '../shared/timebox-now'
-import { isWorkBlock, newPlanBlock, placeDay, type FocusLabels, type PlanBlock } from '../shared/timebox-placement'
+import { computeTimeboxNow, activeBlock, blockStartedAt, earlyGap, isWorkBlock, newPlanBlock, placeDay, type FocusLabels, type PlanBlock } from '../shared/timebox-placement'
 import { buildReplan, displayTitle, ReplanError, type ReplanEvent } from '../shared/timebox-replan'
 import { parseTimeboxReport, REPORT_MAX_MINUTES, type TimeboxReport } from '../shared/timebox-report'
 import { EditError, planEdit, RESIZE_MIN_MINUTES, RESIZE_STEP, type EditAction, type EditOutcome } from '../shared/timebox-edit'
