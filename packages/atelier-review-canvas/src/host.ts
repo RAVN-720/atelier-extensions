@@ -100,6 +100,9 @@ interface QueueKernel {
   attachment_decode(size: number, last: boolean): number
   mention_input(size: number): number
   mentions(): number
+  order_input(words: number): number
+  order_plan(producer: number, cases: number, keys: number): number
+  order_output(): number
   page_input(size: number): number
   page_identity(keyBytes: number, groupBytes: number, agent: boolean): number
   page_id(agent: boolean): number

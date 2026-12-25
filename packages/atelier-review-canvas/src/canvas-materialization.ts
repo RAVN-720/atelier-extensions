@@ -10,11 +10,14 @@ const pause = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, m
 type Sources = Record<string, string>
 
 // Keep only the current identity while the host calculates its digest.
-function pageIds(items: readonly { key?: string; group?: string; title: string }[], digest: (value: string) => string, agent: boolean) {
+function pageIds(items: readonly { key?: string; group?: string; title: string }[], digest: (value: string) => string, agent: boolean, order?: Uint32Array, planner?: ReturnType<typeof canvasKernel>) {
   if (!items.length) return []
-  const kernel = canvasKernel()
+  const kernel = planner ?? canvasKernel()
   const output = (length: number) => Buffer.from(kernel.memory.buffer, kernel.page_output(), length).toString()
-  return items.map(item => {
+  const ids = new Array<string>(items.length)
+  for (let i = 0; i < items.length; i++) {
+    const index = order ? order[i] : i
+    const item = items[index]
     const key = item.key ?? '', group = agent ? '' : item.group ?? ''
     const keyBytes = Buffer.byteLength(key), groupBytes = Buffer.byteLength(group)
     const length = keyBytes + groupBytes + Buffer.byteLength(item.title)
@@ -27,8 +30,41 @@ function pageIds(items: readonly { key?: string; group?: string; title: string }
     const size = Buffer.byteLength(hash)
     const hashPtr = kernel.page_input(size)
     Buffer.from(kernel.memory.buffer, hashPtr, size).write(hash)
-    return output(kernel.page_id(agent))
-  })
+    ids[index] = output(kernel.page_id(agent))
+  }
+  return ids
+}
+
+// Intern ids only while constructing the plan. No index maps or Wasm memory
+// need to stay alive across asynchronous image copies.
+type Report = Parameters<CanvasMaterializer['report']>[0]['report']
+function reportPlan(report: Report, digest: (value: string) => string) {
+  const { cases } = report, producerOrder = report.producerOrder ?? [], pages = report.pages ?? []
+  const kernel = canvasKernel()
+  const words = producerOrder.length + cases.length + pages.reduce((sum, page) => sum + page.items.length, 0)
+  const ptr = kernel.order_input(words)
+  const input = new Uint32Array(kernel.memory.buffer, ptr, words)
+  const keys = new Map<string, number>()
+  let pos = 0
+  const write = (id: string) => {
+    let key = keys.get(id)
+    if (key === undefined) { key = keys.size; keys.set(id, key) }
+    input[pos++] = key
+  }
+  for (const id of producerOrder) write(id)
+  for (const item of cases) write(item.id)
+  for (const page of pages) for (const id of page.items) write(id)
+  const size = kernel.order_plan(producerOrder.length, cases.length, keys.size)
+  // Later identity writes can grow the same memory. Detach before hashing.
+  const plan = new Uint32Array(kernel.memory.buffer, kernel.order_output(), size).slice()
+  const ids = pageIds(cases, digest, false, plan.subarray(1, cases.length + 1), kernel)
+  if (plan[0]) {
+    // Preserve last-id semantics when the exact same object occurs twice.
+    const aliases = new Map<TestReportCase, string>()
+    cases.forEach((item, i) => aliases.set(item, ids[i]))
+    cases.forEach((item, i) => { ids[i] = aliases.get(item)! })
+  }
+  return { ids, plan: plan.slice(1 + cases.length) }
 }
 
 const report: CanvasMaterializer['report'] = async ({ report, previous, digest, copyPicture }) => {
@@ -57,24 +93,22 @@ const report: CanvasMaterializer['report'] = async ({ report, previous, digest, 
     return { id, nature: 'evidence', label, ...(side.text ? { text: side.text } : {}), ...(side.provenance ? { provenance: side.provenance } : {}), ...(image ? { image } : {}) }
   }
   // Ids follow the order the stage listed its cases in: the display order moves with their results.
-  const rank = new Map((report.producerOrder ?? []).map((id, index) => [id, index]))
-  const listed = [...report.cases].sort((a, b) => (rank.get(a.id) ?? rank.size) - (rank.get(b.id) ?? rank.size))
-  const ids = pageIds(listed, digest, false), idOf = new Map(listed.map((item, index) => [item, ids[index]]))
-  // One thing of the report, as a page of its own; also what a section is made of, whoever it shares a page with.
-  const ownPage = async (item: TestReportCase): Promise<CanvasPage> => {
-    const id = idOf.get(item)!
+  const { plan, ids } = reportPlan(report, digest)
+  let cursor = 0
+  const ownPage = async (index: number): Promise<CanvasPage> => {
+    const item = report.cases[index], id = ids[index]
     return { id, title: item.title, group: item.group, result: item.result, ...(item.reason ? { reason: item.reason } : {}),
       blocks: [...(item.before ? [await block(id, 'before', '修改前', item.before)] : []), ...(item.after ? [await block(id, 'after', '修改後', item.after)] : [])],
       sourceCaseId: item.id }
   }
-  const pages: CanvasPage[] = [], byId = new Map(report.cases.map(item => [item.id, item])), grouped = new Set(report.pages?.flatMap(page => page.items))
+  const pages: CanvasPage[] = []
   const agentIds = pageIds(report.pages ?? [], digest, true)
   for (const [index, { title, items }] of (report.pages ?? []).entries()) {
     const sections: CanvasSection[] = []
-    for (const item of items) sections.push(sectionOf(await ownPage(byId.get(item)!)))
+    for (let i = 0; i < items.length; i++) sections.push(sectionOf(await ownPage(plan[cursor++])))
     pages.push(agentPage(agentIds[index], title, sections))
   }
-  for (const item of report.cases) if (!grouped.has(item.id)) pages.push(await ownPage(item))
+  while (cursor < plan.length) pages.push(await ownPage(plan[cursor++]))
   return { sources, doc: { pages, ...(report.previewUrl ? { previewUrl: report.previewUrl } : {}), ...(report.testedSha ? { testedSha: report.testedSha } : {}),
     ...(report.completedAt ? { completedAt: report.completedAt } : {}) } }
 }
