@@ -3,7 +3,7 @@
 import sampleSql from './samples.sql?raw'
 import breakdownSql from './breakdown.sql?raw'
 import deliveriesSql from './deliveries.sql?raw'
-import { evaluateDelivery, evaluateSteps, calibrate, deliveryTrend, type LiveDelivery, type Sample, type Calibration } from './calibration'
+import { evaluateDelivery, evaluateSteps, fallbackCounter, calibrate, deliveryTrend, type LiveDelivery, type Sample, type Calibration } from './calibration'
 import type { EfficiencyReportHost } from '@atelier-main/efficiency-report-host'
 import type { WorkflowTier } from '@atelier-shared/workflow-tiers'
 import type { EfficiencyDays, EfficiencyDimension, EfficiencyGroup, EfficiencyReport, EfficiencyReportInput, EfficiencyStep, EfficiencyStepCell, ModelTokens, TokenCounts, UsageKind } from '@atelier-shared/contracts/efficiency'
@@ -30,7 +30,6 @@ export function buildTokenEfficiencyReport(host: EfficiencyReportHost, input: Ef
   const read = host.reportReads()
   const days: EfficiencyDays = input.days === 7 || input.days === 30 ? input.days : 14
   const from = now - days * DAY, to = now
-  const fallback = read.fallbackLedger()
   const columns = ['runtime','model','reasoning_effort','lane','at','input_tokens','cached_input_tokens','cache_write_tokens','output_tokens','reasoning_tokens',
     'kind','parent_kind','task_id','stage_record_id','visit_id','node_id','attempt','is_rework','helper_purpose']
   // task_ledger filters each branch itself, so SQLite reads delivered tasks' requests by index
@@ -41,7 +40,29 @@ export function buildTokenEfficiencyReport(host: EfficiencyReportHost, input: Ef
     task_ledger AS (SELECT ${columns.join(',')} FROM model_requests WHERE task_id IN (SELECT task_id FROM delivered) AND ${TASK_KIND}
       UNION ALL SELECT * FROM fallback_ledger WHERE task_id IN (SELECT task_id FROM delivered) AND ${TASK_KIND})`
   // SQLite parses this JSON in every statement: send only the columns the ledger reads.
-  const params = { fallback: JSON.stringify(fallback, columns), from, to }
+  // Keep every eligible request for task joins, even outside the coverage
+  // interval. Encode bounded batches so SQLite receives the exact same array
+  // without retaining a full history of attributed objects in the report.
+  type Fallback = ReturnType<typeof read.fallbackLedger>[number]
+  function ledger() {
+    const source: typeof read & { fallbackEntries?(): Iterable<Fallback> } = read
+    const chunks: string[] = [], batch: Fallback[] = []
+    const append = () => {
+      chunks.push(JSON.stringify(batch, columns).slice(1, -1))
+      batch.length = 0
+    }
+    const count = fallbackCounter()
+    let total = 0
+    for (const row of source.fallbackEntries?.() ?? source.fallbackLedger()) {
+      total = count(total, from, to, Number(row.at), Number(row.input_tokens), Number(row.cached_input_tokens), Number(row.output_tokens))
+      batch.push(row)
+      if (batch.length === 128) append()
+    }
+    if (batch.length) append()
+    return { total, json: '[' + chunks.join(',') + ']' }
+  }
+  const { total: runTotalTokens, json: fallback } = ledger()
+  const params = { fallback, from, to }
   const all = <T>(sql: string): T[] => read.all<T>(`${cte} ${sql}`, [params])
   // Older hosts expose only all(). Defer even that call until its
   // consumer runs, so different source arrays never have to overlap.
@@ -240,8 +261,7 @@ export function buildTokenEfficiencyReport(host: EfficiencyReportHost, input: Ef
     FROM ledger WHERE at>=@from AND at<=@to AND kind NOT IN ('unknown','outside') GROUP BY runtime,model,reasoning_effort`)
     .map(r=>({runtime:r.runtime,model:r.model,effort:r.effort,tokens:tokens(r)}))
   const coverage=host.ledgerCoverage(from,to)
-  coverage.runTotalTokens=fallback.reduce((n,r)=>Number(r.at)>=from&&Number(r.at)<=to
-    ? n+Math.max(0,Number(r.input_tokens)-Number(r.cached_input_tokens))+Number(r.output_tokens) : n,0)
+  coverage.runTotalTokens = runTotalTokens
   const scored=read.one<{n:number;scored:number}>(`SELECT COUNT(*) AS n,COUNT(w.points) AS scored FROM tasks t LEFT JOIN work_units w ON w.task_id=t.id
     WHERE t.status='done' AND t.completed_at>=? AND t.completed_at<=?`, [from, to])!
   coverage.deliveredTasks=scored.n; coverage.deliveredTasksScored=scored.scored

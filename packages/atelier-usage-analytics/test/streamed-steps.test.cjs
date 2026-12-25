@@ -96,3 +96,39 @@ test('keeps cache-only credit separate from actual model usage and preserves the
   assert.equal(unknown.tasks, 3)
   assert.equal(unknown.points, 13.5)
 })
+
+test('streams fallback rows in bounded batches without dropping earlier task evidence', () => {
+  const end = 1_900_000_000_000, begin = end - 7 * 86_400_000
+  const rows = Array.from({ length: 257 }, (_, i) => ({
+    task_id: 'task', at: i === 0 ? begin : i === 256 ? end : begin - 1,
+    model: 'm"🧩' + i, input_tokens: 7, cached_input_tokens: i === 0 ? 9 : 3, output_tokens: 2,
+    ignored: 'not a ledger column'
+  }))
+  function run(stream) {
+    const host = reportHost(0, stream)
+    const read = host.efficiency.reportReads()
+    const all = read.all
+    let encoded
+    read.all = (sql, args) => { encoded ??= args[0].fallback; return all(sql) }
+    if (stream) {
+      read.fallbackLedger = () => assert.fail('unexpected array allocation')
+      read.fallbackEntries = function* () { yield* rows }
+    } else read.fallbackLedger = () => rows
+    const result = report(host)
+    assert.equal(result.coverage.runTotalTokens, 8)
+    assert.equal(encoded, JSON.stringify(rows, ['model', 'at', 'input_tokens', 'cached_input_tokens', 'output_tokens', 'task_id']))
+    return result
+  }
+  assert.deepEqual(run(true), run(false))
+})
+
+test('closes fallback entries when JSON encoding fails', () => {
+  const host = reportHost(0, true)
+  let closed = false
+  host.efficiency.reportReads().fallbackEntries = function* () {
+    try { for (let i = 0; i < 257; i++) yield { at: 1, task_id: 1n } }
+    finally { closed = true }
+  }
+  assert.throws(() => report(host), /BigInt/)
+  assert.ok(closed)
+})

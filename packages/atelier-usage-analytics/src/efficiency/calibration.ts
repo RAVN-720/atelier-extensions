@@ -16,11 +16,17 @@ interface Engine extends StepEngine, DeliveryEngine {
   reserve(length: number): number
   evaluate(method: number): number
   output(): number
+  fallback_total(total: number, from: number, to: number, at: number, input: number, cached: number, output: number): number
   rank_run(model: number, input: number, cache: number, output: number, at: number, account: number, group: number): number
 }
 
 const moduleBytes = new WebAssembly.Module(Buffer.from(wasm, 'base64'))
 let instance: Engine | undefined
+
+// No memory or mutable state is shared between ledger calls.
+export function fallbackCounter() {
+  return (new WebAssembly.Instance(moduleBytes).exports as unknown as Engine).fallback_total
+}
 
 // A ranking owns its aggregation state. Dropping the instance on success or
 // error also releases the largest window and isolates reentrant host calls.
