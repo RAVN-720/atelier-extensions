@@ -1,5 +1,50 @@
-//! Shared bounds for each owner sweep. Live authorization, opt-in, admission
-//! and persistence are checked by the host.
+//! Project identity, owner selection and metric migrations. A stored
+//! user-edited loop never crosses into the JS heap just for comparison.
+const SEED:&str=concat!(
+    "missing\0SELECT id, name FROM projects p WHERE kind='standard' AND status='active' AND NOT EXISTS (SELECT 1 FROM project_owners po WHERE po.project_id=p.id) ORDER BY sort_order, created_at, id\0",
+    "link\0INSERT INTO project_owners (project_id, owner_id, created_at) VALUES (?, ?, ?)\0",
+    "existing\0SELECT 1 FROM owners WHERE handle=?\0",
+    "candidates\0SELECT id FROM projects WHERE name=? ORDER BY (id=?) DESC LIMIT 2\0",
+    "pending\0SELECT 1 FROM efficiency_meta WHERE key='dispatch_project_cleared'\0",
+    "clear\0UPDATE owners SET project_id=NULL WHERE handle='dispatch' AND kind='loop'\0",
+    "cleared\0INSERT OR IGNORE INTO efficiency_meta (key,value) VALUES ('dispatch_project_cleared',?)\0",
+    "metrics\0SELECT id, typeof(loop)='text' AND loop=? COLLATE BINARY AS legacy FROM owners WHERE handle='dispatch' AND NOT EXISTS (SELECT 1 FROM efficiency_meta WHERE key='dispatch_metrics_v2')\0",
+    "points\0SELECT id, 0 AS legacy FROM owners WHERE handle='dispatch' AND NOT EXISTS (SELECT 1 FROM efficiency_meta WHERE key='dispatch_metrics_points_v2')\0",
+    "retire\0UPDATE owner_metrics SET status='retired' WHERE owner_id=? AND kind='builtin' AND key=? AND status='active'\0",
+    "replace\0UPDATE owner_metrics SET status='retired' WHERE owner_id=? AND kind='builtin' AND key=? AND status IN ('active','proposed')\0",
+    "present\0SELECT 1 FROM owner_metrics WHERE owner_id=? AND kind='builtin' AND key=? AND status IN ('active','proposed')\0",
+    "revise\0UPDATE owners SET loop=?, updated_at=? WHERE id=?\0",
+    "record\0INSERT INTO efficiency_meta (key, value) VALUES (?, ?)\0",
+    "legacy\0","Raise delivered work per unit of quota across Atelier's workflows. Read `efficiency.report` daily. Own repeated execution errors and extract verified scripts, stage instructions or skills using docs/workflow-friction.md in the Atelier source checkout and existing wakes. You may change workflow stage nodes (runtime, model, fallback model, goal) with `workflow.nodeUpdate`, and the tier routing descriptions of the tier workflows with `workflow.update`. Record every change with `changeRecord.create` (category 'workflow', expectedEffect naming the metric you expect to move) before or right after making it. Never edit measurement files (MEASUREMENT_PATHS) or the price table. Judge a change only after its cell has at least 5 delivered tasks.","\0",
+);
+
+#[no_mangle]
+pub extern "C" fn seed_ptr() -> *const u8 {
+    SEED.as_ptr()
+}
+#[no_mangle]
+pub extern "C" fn seed_len() -> usize {
+    SEED.len()
+}
+
+// Retire v1 points separately. No new series for an owner who never
+// opted into that metric. The general set is installed unconditionally.
+#[no_mangle]
+pub extern "C" fn install_metrics(points: bool, retired: bool) -> bool {
+    !points || retired
+}
+
+#[test]
+fn independent_metric_upgrades() {
+    assert!(install_metrics(false, false));
+    assert!(!install_metrics(true, false));
+    assert!(install_metrics(true, true));
+    let plans: Vec<_> = SEED.split_terminator('\0').collect();
+    assert_eq!(plans.len(), 30);
+    assert!(plans[15].contains("COLLATE BINARY"));
+}
+// Shared bounds for each owner sweep. Live authorization, opt-in, admission
+// and persistence are checked by the host.
 #[no_mangle]
 pub extern "C" fn owner_limit(index: usize) -> u32 {
     [9, 8 * 60 + 30, 4, 150, 200, 40, 8]

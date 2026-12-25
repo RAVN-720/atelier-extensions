@@ -30,7 +30,7 @@ var import_node_fs = require("node:fs");
 var import_node_path = require("node:path");
 
 // src/wake-wasm.json
-var wasm = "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AABsb25nAFNFTEVDVCAxIEZST00gbWVzc2FnZXMgV0hFUkUgY29udmVyc2F0aW9uX2lkPT8gTElNSVQgMSBPRkZTRVQgPwB0dXJuAFNFTEVDVCBjb21wbGV0ZWRfYXQgRlJPTSBjaGF0X3R1cm5zIFdIRVJFIGNvbnZlcnNhdGlvbl9pZD0/IE9SREVSIEJZIHN0YXJ0ZWRfYXQgREVTQywgcm93aWQgREVTQyBMSU1JVCAxAGF0ZWxpZXIAU0VMRUNUIHRhc2tfaWQgRlJPTSBvd25lcl90YXNrX2xpbmtzIE9SREVSIEJZIGNyZWF0ZWRfYXQgREVTQyBMSU1JVCA/AGxpbmtzAFNFTEVDVCB0YXNrX2lkIEZST00gb3duZXJfbG9vcF90YXNrcyBXSEVSRSBvd25lcl9pZD0/IE9SREVSIEJZIGNyZWF0ZWRfYXQgREVTQyBMSU1JVCA/AGJldABTRUxFQ1QgYm9keSBGUk9NIG93bmVyX2JldHMgV0hFUkUgaWQ9PwByZXZpZXcAU0VMRUNUIDEgRlJPTSBvd25lcl93YWtlX2xvZyB3IExFRlQgSk9JTiBvd25lcl9ydW5zIHIgT04gci5pZD13LnJ1bl9pZCBXSEVSRSB3Lm93bmVyX2lkPT8gQU5EIHcuZGF0ZT0/IEFORCB3LnJlYXNvbj0nZGFpbHlfcmV2aWV3JyBBTkQgKHcucnVuX2lkIElTIE5VTEwgT1Igci5pZCBJUyBOVUxMIE9SIHIuc3RhdHVzPD4nZmFpbGVkJykAAEHwhAQLIAAAAAAAAPB/AAAAAAAA8P8AAAAAAADw/wAAAAAAAPD/";
+var wasm = "AGFzbQEAAAABaxFgA3x8fAF/YAF/AXxgBnx8fH98fAF/YAABfGABfAF8YAN/f38Bf2ACfHwBf2ACf38Bf2ABfAF/YAJ8fAF8YAN8fH8AYAF/AX9gAAF/YAN8fH8Bf2ACfH8Bf2AFfHx/f38Bf2AEf398fAF/AyQjAAECAwQFAwYGAwcHAwMIAwAJCgsHDA0OCAwMDxAMDAwDDAwEBQFwAQEBBQMBAAIHrwMkBm1lbW9yeQIAB2JhY2tvZmYAAAhib3VuZGFyeQABCGNvdmVyYWdlAAIGY3Vyc29yAAMOZGlhbG9ndWVfc2luY2UABAtkaXNwb3NpdGlvbgAFCWRyb3Bfc2l6ZQAGA2R1ZQAHBGZlbGwACAVmaXJzdAAJD2luY2lkZW50X2FjdGlvbgAKD2luc3RhbGxfbWV0cmljcwALCGludGVydmFsAAwNbGF0ZXN0X3NpZ25hbAANA2xvdwAOB21pbmltdW0ADw9tb25pdG9yX3RpbWVvdXQAEAtuZXh0X2N1cnNvcgARB29ic2VydmUAEgtvd25lcl9saW1pdAATDXByb2plY3RfbWF0Y2gAFAxyZWFkX3dpbmRvd3MAFQZyZW1pbmQAFgpyZXZpZXdfZHVlABcKc2FtcGxlX2R1ZQAYCHNlZWRfbGVuABkIc2VlZF9wdHIAGgZzaWduYWwAGw1zaWduYWxfYWN0aW9uABwMc2lnbmFsX2NvdW50AB0Jc3dlZXBfbGVuAB4Jc3dlZXBfcHRyAB8FdW50aWwAIAl1bnRyaWFnZWQAIQZ1cmdlbnQAIgrLCSMXACABRAAAAAAAAAAAYiAAIAGhIAJjcQuYAQIEfAF/QQArA6CWhIAAIQECQCAADQAgAQ8LAkAgAEQAAAAAAAAgQEQAAAAAAADwP0EAKwOoloSAAEQAAAAAAADwP6AiAiABoSIDRAAAAABAd0tBo0QAAAAAAAAYQKObIgQgBEQAAAAAAADwP2MbIgQgBEQAAAAAAAAgQGQb/AMiBU8NACABIAMgALiiIAW4o5ygIQILIAILGQAgACAEoSAFZiAAIAGhIAJkIANBAXNxcQsLAEEAKwOwloSAAAsOACAARAAAAABCBsLBoAsdAQF/IAFBAXMiAyADQQJBASACQQVJGyABGyAAGwsLAEQAAAAAAAAUQAsRACAAIAGhRAAAAABwmWRBZgsRACAAIAGhRAAAAAAAABRAZgsLAEEAKwOgloSAAAsOAEEAQQIgARtBASAAGwsKACABIABBAXNyCwsARAAAAABwmWRBCwsAQQArA7iWhIAACw4AIABEAAAAAAAAVEBjCwsARAAAAAAAAFRACygAIACZRP///////z9DZSAAnSAAYXEgACABY0F/cyAAIAJkQQFzcXELigEBAn8CQCAAIABiIgIgASABYiIDckUNAEQAAAAAAAD4fw8LAkACQCAARAAAAAAAAAAAYg0AIAFEAAAAAAAAAABhDQELIAEgACACGyIAIAAgASADGyIBIAAgAWQbDwsCQCAAvUIAUg0ARAAAAAAAAAAADwtEAAAAAAAAAABEAAAAAAAAAIAgAb1QGwuoAQECfEEAQQAtAMCWhIAAIAJyOgDAloSAAEEAIABBACsDoJaEgAAiAyADIANiGyIDIAMgACAAIABiIgIbIgQgAyAEYxs5A6CWhIAAQQAgAEEAKwOoloSAACIDIAMgA2IbIgMgAyAAIAIbIgAgAyAAZBs5A6iWhIAAQQAgAUEAKwOwloSAACIAIAAgAGIbIgAgACABIAEgAWIbIgEgACABZBs5A7CWhIAACyIBAX9BACEBAkAgAEEGSw0AIABBAnQoAoCAhIAAIQELIAELIQEBf0EBIQICQAJAAkAgAA4CAAECC0EAIQILIAIPCyABC2gBAXxEAAAAAAAAIEBEAAAAAAAA8D9BACsDqJaEgABEAAAAAAAA8D+gQQArA6CWhIAAoUQAAAAAQHdLQaNEAAAAAAAAGECjmyIAIABEAAAAAAAA8D9jGyIAIABEAAAAAAAAIEBkG/wDCw0AIAAgAWYgAkEBc3ELFAAgAEQAAAAAAAAiQGYgAUEBc3ELDgAgAEQAAAAAAOB/QGYLBQBBsxELCABBnICEgAALjAECAn8BfEEAQQAoAsiWhIAAIgUgAiAAIAFkciICajYCyJaEgABBAEEAKALMloSAACIGIANBAXNqNgLMloSAAEEAIABBACsDuJaEgAAiASABIAFiGyIHIAcgACAAIABiGyIAIAcgAGQbIAEgAhs5A7iWhIAAQQBBAEECIAYgBE8bIAMbIAIgBSAESXFyCxYAQQJBASACIANmG0EAIAEbQQAgABsLCwBBACgCyJaEgAALBQBB0AQLCABBz5GEgAALFQBBACsDqJaEgABEAAAAAAAA8D+gCwsAQQAoAsyWhIAACwsAQQAtAMCWhIAACwvPFgIAQYCABAufFgkAAAD+AQAABAAAAJYAAADIAAAAKAAAAAgAAABtaXNzaW5nAFNFTEVDVCBpZCwgbmFtZSBGUk9NIHByb2plY3RzIHAgV0hFUkUga2luZD0nc3RhbmRhcmQnIEFORCBzdGF0dXM9J2FjdGl2ZScgQU5EIE5PVCBFWElTVFMgKFNFTEVDVCAxIEZST00gcHJvamVjdF9vd25lcnMgcG8gV0hFUkUgcG8ucHJvamVjdF9pZD1wLmlkKSBPUkRFUiBCWSBzb3J0X29yZGVyLCBjcmVhdGVkX2F0LCBpZABsaW5rAElOU0VSVCBJTlRPIHByb2plY3Rfb3duZXJzIChwcm9qZWN0X2lkLCBvd25lcl9pZCwgY3JlYXRlZF9hdCkgVkFMVUVTICg/LCA/LCA/KQBleGlzdGluZwBTRUxFQ1QgMSBGUk9NIG93bmVycyBXSEVSRSBoYW5kbGU9PwBjYW5kaWRhdGVzAFNFTEVDVCBpZCBGUk9NIHByb2plY3RzIFdIRVJFIG5hbWU9PyBPUkRFUiBCWSAoaWQ9PykgREVTQyBMSU1JVCAyAHBlbmRpbmcAU0VMRUNUIDEgRlJPTSBlZmZpY2llbmN5X21ldGEgV0hFUkUga2V5PSdkaXNwYXRjaF9wcm9qZWN0X2NsZWFyZWQnAGNsZWFyAFVQREFURSBvd25lcnMgU0VUIHByb2plY3RfaWQ9TlVMTCBXSEVSRSBoYW5kbGU9J2Rpc3BhdGNoJyBBTkQga2luZD0nbG9vcCcAY2xlYXJlZABJTlNFUlQgT1IgSUdOT1JFIElOVE8gZWZmaWNpZW5jeV9tZXRhIChrZXksdmFsdWUpIFZBTFVFUyAoJ2Rpc3BhdGNoX3Byb2plY3RfY2xlYXJlZCcsPykAbWV0cmljcwBTRUxFQ1QgaWQsIHR5cGVvZihsb29wKT0ndGV4dCcgQU5EIGxvb3A9PyBDT0xMQVRFIEJJTkFSWSBBUyBsZWdhY3kgRlJPTSBvd25lcnMgV0hFUkUgaGFuZGxlPSdkaXNwYXRjaCcgQU5EIE5PVCBFWElTVFMgKFNFTEVDVCAxIEZST00gZWZmaWNpZW5jeV9tZXRhIFdIRVJFIGtleT0nZGlzcGF0Y2hfbWV0cmljc192MicpAHBvaW50cwBTRUxFQ1QgaWQsIDAgQVMgbGVnYWN5IEZST00gb3duZXJzIFdIRVJFIGhhbmRsZT0nZGlzcGF0Y2gnIEFORCBOT1QgRVhJU1RTIChTRUxFQ1QgMSBGUk9NIGVmZmljaWVuY3lfbWV0YSBXSEVSRSBrZXk9J2Rpc3BhdGNoX21ldHJpY3NfcG9pbnRzX3YyJykAcmV0aXJlAFVQREFURSBvd25lcl9tZXRyaWNzIFNFVCBzdGF0dXM9J3JldGlyZWQnIFdIRVJFIG93bmVyX2lkPT8gQU5EIGtpbmQ9J2J1aWx0aW4nIEFORCBrZXk9PyBBTkQgc3RhdHVzPSdhY3RpdmUnAHJlcGxhY2UAVVBEQVRFIG93bmVyX21ldHJpY3MgU0VUIHN0YXR1cz0ncmV0aXJlZCcgV0hFUkUgb3duZXJfaWQ9PyBBTkQga2luZD0nYnVpbHRpbicgQU5EIGtleT0/IEFORCBzdGF0dXMgSU4gKCdhY3RpdmUnLCdwcm9wb3NlZCcpAHByZXNlbnQAU0VMRUNUIDEgRlJPTSBvd25lcl9tZXRyaWNzIFdIRVJFIG93bmVyX2lkPT8gQU5EIGtpbmQ9J2J1aWx0aW4nIEFORCBrZXk9PyBBTkQgc3RhdHVzIElOICgnYWN0aXZlJywncHJvcG9zZWQnKQByZXZpc2UAVVBEQVRFIG93bmVycyBTRVQgbG9vcD0/LCB1cGRhdGVkX2F0PT8gV0hFUkUgaWQ9PwByZWNvcmQASU5TRVJUIElOVE8gZWZmaWNpZW5jeV9tZXRhIChrZXksIHZhbHVlKSBWQUxVRVMgKD8sID8pAGxlZ2FjeQBSYWlzZSBkZWxpdmVyZWQgd29yayBwZXIgdW5pdCBvZiBxdW90YSBhY3Jvc3MgQXRlbGllcidzIHdvcmtmbG93cy4gUmVhZCBgZWZmaWNpZW5jeS5yZXBvcnRgIGRhaWx5LiBPd24gcmVwZWF0ZWQgZXhlY3V0aW9uIGVycm9ycyBhbmQgZXh0cmFjdCB2ZXJpZmllZCBzY3JpcHRzLCBzdGFnZSBpbnN0cnVjdGlvbnMgb3Igc2tpbGxzIHVzaW5nIGRvY3Mvd29ya2Zsb3ctZnJpY3Rpb24ubWQgaW4gdGhlIEF0ZWxpZXIgc291cmNlIGNoZWNrb3V0IGFuZCBleGlzdGluZyB3YWtlcy4gWW91IG1heSBjaGFuZ2Ugd29ya2Zsb3cgc3RhZ2Ugbm9kZXMgKHJ1bnRpbWUsIG1vZGVsLCBmYWxsYmFjayBtb2RlbCwgZ29hbCkgd2l0aCBgd29ya2Zsb3cubm9kZVVwZGF0ZWAsIGFuZCB0aGUgdGllciByb3V0aW5nIGRlc2NyaXB0aW9ucyBvZiB0aGUgdGllciB3b3JrZmxvd3Mgd2l0aCBgd29ya2Zsb3cudXBkYXRlYC4gUmVjb3JkIGV2ZXJ5IGNoYW5nZSB3aXRoIGBjaGFuZ2VSZWNvcmQuY3JlYXRlYCAoY2F0ZWdvcnkgJ3dvcmtmbG93JywgZXhwZWN0ZWRFZmZlY3QgbmFtaW5nIHRoZSBtZXRyaWMgeW91IGV4cGVjdCB0byBtb3ZlKSBiZWZvcmUgb3IgcmlnaHQgYWZ0ZXIgbWFraW5nIGl0LiBOZXZlciBlZGl0IG1lYXN1cmVtZW50IGZpbGVzIChNRUFTVVJFTUVOVF9QQVRIUykgb3IgdGhlIHByaWNlIHRhYmxlLiBKdWRnZSBhIGNoYW5nZSBvbmx5IGFmdGVyIGl0cyBjZWxsIGhhcyBhdCBsZWFzdCA1IGRlbGl2ZXJlZCB0YXNrcy4AbG9uZwBTRUxFQ1QgMSBGUk9NIG1lc3NhZ2VzIFdIRVJFIGNvbnZlcnNhdGlvbl9pZD0/IExJTUlUIDEgT0ZGU0VUID8AdHVybgBTRUxFQ1QgY29tcGxldGVkX2F0IEZST00gY2hhdF90dXJucyBXSEVSRSBjb252ZXJzYXRpb25faWQ9PyBPUkRFUiBCWSBzdGFydGVkX2F0IERFU0MsIHJvd2lkIERFU0MgTElNSVQgMQBhdGVsaWVyAFNFTEVDVCB0YXNrX2lkIEZST00gb3duZXJfdGFza19saW5rcyBPUkRFUiBCWSBjcmVhdGVkX2F0IERFU0MgTElNSVQgPwBsaW5rcwBTRUxFQ1QgdGFza19pZCBGUk9NIG93bmVyX2xvb3BfdGFza3MgV0hFUkUgb3duZXJfaWQ9PyBPUkRFUiBCWSBjcmVhdGVkX2F0IERFU0MgTElNSVQgPwBiZXQAU0VMRUNUIGJvZHkgRlJPTSBvd25lcl9iZXRzIFdIRVJFIGlkPT8AcmV2aWV3AFNFTEVDVCAxIEZST00gb3duZXJfd2FrZV9sb2cgdyBMRUZUIEpPSU4gb3duZXJfcnVucyByIE9OIHIuaWQ9dy5ydW5faWQgV0hFUkUgdy5vd25lcl9pZD0/IEFORCB3LmRhdGU9PyBBTkQgdy5yZWFzb249J2RhaWx5X3JldmlldycgQU5EICh3LnJ1bl9pZCBJUyBOVUxMIE9SIHIuaWQgSVMgTlVMTCBPUiByLnN0YXR1czw+J2ZhaWxlZCcpAABBoJYECyAAAAAAAADwfwAAAAAAAPD/AAAAAAAA8P8AAAAAAADw/w==";
 
 // src/owners.ts
 var compiled = new WebAssembly.Module(Buffer.from(wasm, "base64"));
@@ -38,12 +38,14 @@ var wakeKernel = () => new WebAssembly.Instance(compiled).exports;
 var policy = wakeKernel();
 var bootstrapPolicy = policy;
 var dialogueSince = (now) => policy.dialogue_since(now);
-var sweep = (() => {
-  const pairs = Buffer.from(policy.memory.buffer, policy.sweep_ptr(), policy.sweep_len()).toString().split("\0");
+function statements(ptr, len) {
+  const pairs = Buffer.from(policy.memory.buffer, ptr, len).toString().split("\0");
   const sql = /* @__PURE__ */ Object.create(null);
   for (let i = 0; i < pairs.length - 1; i += 2) sql[pairs[i]] = pairs[i + 1];
   return Object.freeze(sql);
-})();
+}
+var sweep = statements(policy.sweep_ptr(), policy.sweep_len());
+var seed = statements(policy.seed_ptr(), policy.seed_len());
 function signalWindow(store, db, limit, after) {
   if (store.ownerSignalWindow) return store.ownerSignalWindow(db, limit, after);
   const signals = store.openOwnerSignals(db);
@@ -806,111 +808,86 @@ ${body}
     ownerContext
   };
 }
-
-// src/project-owners.ts
 function createProjectOwners(host) {
   const { createLoopOwnerRows } = host.__owner_create;
   const { defaultMetricsFor, insertBuiltinMetric } = host.__owner_metrics;
   const { projectOwnerHandle, projectOwnerId } = host.__project_owners;
-  const { PROMPT_METRICS } = host.__prompt_score_store;
   const { OWNER_PROJECT } = host.__atelier_owner;
   const { efficiencyMetricRules } = host.__efficiency_metrics;
-  const NAME_CHARS = bootstrapPolicy.owner_limit(5);
   const projectOwnerLoop = (name) => renderOwnerText(charters_compiled_default.project, name);
+  const PROMPTS_HANDLE = "prompts", DISPATCH_HANDLE = "dispatch";
+  const PROMPTS_LOOP = renderOwnerText(charters_compiled_default.prompts), DISPATCH_LOOP = renderOwnerText(charters_compiled_default.dispatch);
+  const LEGACY_DISPATCH_LOOP = seed.legacy;
   function seedProjectOwners(db, now = Date.now()) {
-    const missing = db.prepare(`SELECT id, name FROM projects p WHERE kind='standard' AND status='active'
-    AND NOT EXISTS (SELECT 1 FROM project_owners po WHERE po.project_id=p.id) ORDER BY sort_order, created_at, id`).all();
+    const projects = db.prepare(seed.missing).all();
     const created = [];
-    for (const project of missing) {
-      const ownerId = db.transaction(() => {
+    for (const project of projects) {
+      const id = db.transaction(() => {
         if (projectOwnerId(db, project.id)) return null;
-        const ownerId2 = createLoopOwnerRows(db, {
-          name: `${project.name} \u8CA0\u8CAC\u4EBA`.slice(0, NAME_CHARS),
+        const owner = createLoopOwnerRows(db, {
+          name: (project.name + " \u8CA0\u8CAC\u4EBA").slice(0, bootstrapPolicy.owner_limit(5)),
           handle: projectOwnerHandle(db, project.name),
           loop: projectOwnerLoop(project.name),
           projectId: project.id,
           scope: "loop",
           metrics: defaultMetricsFor("loop")
         }, now);
-        db.prepare("INSERT INTO project_owners (project_id, owner_id, created_at) VALUES (?, ?, ?)").run(project.id, ownerId2, now);
-        return ownerId2;
+        db.prepare(seed.link).run(project.id, owner, now);
+        return owner;
       }).immediate();
-      if (ownerId) created.push(ownerId);
+      if (id) created.push(id);
     }
-    if (created.length) {
-      void (async () => {
-        for (const ownerId of created) await host.draftCreatedOwner(ownerId);
-      })().catch((error) => console.error("[owners] project owner persona draft failed:", error));
-    }
+    if (created.length) void (async () => {
+      for (const id of created) await host.draftCreatedOwner(id);
+    })().catch((error) => console.error("[owners] project owner persona draft failed:", error));
     return created;
   }
-  const PROMPTS_HANDLE = "prompts";
-  const PROMPTS_LOOP = renderOwnerText(charters_compiled_default.prompts);
-  const DISPATCH_HANDLE = "dispatch";
-  const LEGACY_DISPATCH_LOOP = "Raise delivered work per unit of quota across Atelier's workflows. Read `efficiency.report` daily. Own repeated execution errors and extract verified scripts, stage instructions or skills using docs/workflow-friction.md in the Atelier source checkout and existing wakes. You may change workflow stage nodes (runtime, model, fallback model, goal) with `workflow.nodeUpdate`, and the tier routing descriptions of the tier workflows with `workflow.update`. Record every change with `changeRecord.create` (category 'workflow', expectedEffect naming the metric you expect to move) before or right after making it. Never edit measurement files (MEASUREMENT_PATHS) or the price table. Judge a change only after its cell has at least 5 delivered tasks.";
-  const DISPATCH_LOOP = renderOwnerText(charters_compiled_default.dispatch);
   function upgradeDispatchMetrics(db, now = Date.now()) {
-    db.transaction(() => {
-      if (db.prepare("SELECT 1 FROM efficiency_meta WHERE key='dispatch_metrics_v2'").get()) return;
-      const owner = db.prepare("SELECT id, loop FROM owners WHERE handle=?").get(DISPATCH_HANDLE);
+    for (const points of [false, true]) db.transaction(() => {
+      const owner = points ? db.prepare(seed.points).get() : db.prepare(seed.metrics).get(LEGACY_DISPATCH_LOOP);
       if (!owner) return;
-      const retire = db.prepare("UPDATE owner_metrics SET status='retired' WHERE owner_id=? AND kind='builtin' AND key=? AND status='active'");
-      for (const key of efficiencyMetricRules().RETIRED_EFFICIENCY_METRICS) retire.run(owner.id, key);
-      for (const key of efficiencyMetricRules().EFFICIENCY_METRICS) {
-        if (!db.prepare("SELECT 1 FROM owner_metrics WHERE owner_id=? AND kind='builtin' AND key=? AND status IN ('active','proposed')").get(owner.id, key)) {
-          insertBuiltinMetric(db, owner.id, key, null, now);
+      const retire = db.prepare(points ? seed.replace : seed.retire);
+      let retired = false;
+      for (const key of points ? [efficiencyMetricRules().POINTS_V1_METRIC] : efficiencyMetricRules().RETIRED_EFFICIENCY_METRICS) {
+        if (retire.run(owner.id, key).changes) retired = true;
+      }
+      if (bootstrapPolicy.install_metrics(points, retired)) {
+        const present = db.prepare(seed.present);
+        for (const key of points ? ["eff_points_v2_per_mtok"] : efficiencyMetricRules().EFFICIENCY_METRICS) {
+          if (!present.get(owner.id, key)) insertBuiltinMetric(db, owner.id, key, null, now);
         }
       }
-      if (owner.loop === LEGACY_DISPATCH_LOOP) db.prepare("UPDATE owners SET loop=?, updated_at=? WHERE id=?").run(DISPATCH_LOOP, now, owner.id);
-      db.prepare("INSERT INTO efficiency_meta (key, value) VALUES ('dispatch_metrics_v2', ?)").run(String(now));
-    })();
-    upgradeDispatchPointsV2(db, now);
-  }
-  function upgradeDispatchPointsV2(db, now) {
-    db.transaction(() => {
-      if (db.prepare("SELECT 1 FROM efficiency_meta WHERE key='dispatch_metrics_points_v2'").get()) return;
-      const owner = db.prepare("SELECT id FROM owners WHERE handle=?").get(DISPATCH_HANDLE);
-      if (!owner) return;
-      const retired = db.prepare("UPDATE owner_metrics SET status='retired' WHERE owner_id=? AND kind='builtin' AND key=? AND status IN ('active','proposed')").run(owner.id, efficiencyMetricRules().POINTS_V1_METRIC);
-      const key = "eff_points_v2_per_mtok";
-      if (retired.changes && !db.prepare("SELECT 1 FROM owner_metrics WHERE owner_id=? AND kind='builtin' AND key=? AND status IN ('active','proposed')").get(owner.id, key)) {
-        insertBuiltinMetric(db, owner.id, key, null, now);
-      }
-      db.prepare("INSERT INTO efficiency_meta (key, value) VALUES ('dispatch_metrics_points_v2', ?)").run(String(now));
+      if (owner.legacy) db.prepare(seed.revise).run(DISPATCH_LOOP, now, owner.id);
+      db.prepare(seed.record).run(points ? "dispatch_metrics_points_v2" : "dispatch_metrics_v2", String(now));
     })();
   }
-  function seedBuiltIn(db, handle, now) {
-    if (db.prepare("SELECT 1 FROM owners WHERE handle=?").get(handle)) return null;
-    const dispatch = handle === DISPATCH_HANDLE;
-    const ownerId = db.transaction(() => {
+  function seedBuiltIn(db, dispatch, now) {
+    const handle = dispatch ? DISPATCH_HANDLE : PROMPTS_HANDLE;
+    if (db.prepare(seed.existing).get(handle)) return null;
+    const id = db.transaction(() => {
       const preferred = dispatch ? OWNER_PROJECT.id : null;
-      const rows = db.prepare("SELECT id FROM projects WHERE name=? ORDER BY (id=?) DESC LIMIT 2").all(dispatch ? OWNER_PROJECT.name : "Atelier", preferred);
-      const projectId = bootstrapPolicy.project_match(rows.length, preferred !== null && rows[0]?.id === preferred) ? rows[0].id : null;
+      const rows = db.prepare(seed.candidates).pluck().all(dispatch ? OWNER_PROJECT.name : "Atelier", preferred);
+      const projectId = bootstrapPolicy.project_match(rows.length, preferred !== null && rows[0] === preferred) ? rows[0] : null;
       return createLoopOwnerRows(db, {
         name: dispatch ? "\u6D3E\u5DE5\u6548\u7387" : "\u6307\u4EE4\u54C1\u8CEA",
         handle,
         loop: dispatch ? DISPATCH_LOOP : PROMPTS_LOOP,
         projectId,
         scope: "loop",
-        metrics: dispatch ? efficiencyMetricRules().EFFICIENCY_METRICS : PROMPT_METRICS
+        metrics: dispatch ? efficiencyMetricRules().EFFICIENCY_METRICS : host.__prompt_score_store.PROMPT_METRICS
       }, now);
     })();
-    void host.draftCreatedOwner(ownerId).catch((error) => console.error(`[owners] ${handle} owner persona draft failed:`, error));
-    return ownerId;
-  }
-  function seedPromptsOwner(db, now = Date.now()) {
-    return seedBuiltIn(db, PROMPTS_HANDLE, now);
+    void host.draftCreatedOwner(id).catch((error) => console.error(`[owners] ${handle} owner persona draft failed:`, error));
+    return id;
   }
   function seedDispatchOwner(db, now = Date.now()) {
     return db.transaction(() => {
-      const created = seedBuiltIn(db, DISPATCH_HANDLE, now);
-      if (created || !db.prepare("SELECT 1 FROM efficiency_meta WHERE key='dispatch_project_cleared'").get()) {
-        const updated = db.prepare("UPDATE owners SET project_id=NULL WHERE handle='dispatch' AND kind='loop'").run();
-        if (updated.changes) db.prepare("INSERT OR IGNORE INTO efficiency_meta (key,value) VALUES ('dispatch_project_cleared',?)").run(String(now));
-      }
+      const created = seedBuiltIn(db, true, now);
+      if ((created || !db.prepare(seed.pending).get()) && db.prepare(seed.clear).run().changes) db.prepare(seed.cleared).run(String(now));
       return created;
     })();
   }
+  const seedPromptsOwner = (db, now = Date.now()) => seedBuiltIn(db, false, now);
   return {
     projectOwnerLoop,
     seedProjectOwners,

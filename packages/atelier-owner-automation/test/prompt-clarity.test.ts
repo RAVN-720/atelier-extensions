@@ -30,7 +30,7 @@ it('keeps real owner instructions on the generic question', async () => {
 
 it('holds the prompts owner loop text to the scorer\'s own rules', () => {
   const pointers = repoPointerChecks(root, { scripts: {}, procedures: null, exists: existsSync })
-  for (const piece of unitsOf([{ id: 'own', kind: 'charter', label: 'own', source: 'src/project-owners.ts', file: 'src/project-owners.ts', text: PROMPTS_LOOP, placement: 'run_kind', reaches: ['owner'], scope: {} }])) {
+  for (const piece of unitsOf([{ id: 'own', kind: 'charter', label: 'own', source: 'src/atelier-owner-context.ts', file: 'src/atelier-owner-context.ts', text: PROMPTS_LOOP, placement: 'run_kind', reaches: ['owner'], scope: {} }])) {
     for (const rule of piece.rules ?? [{ text: piece.text }]) expect(unitClarity({ ...piece, text: rule.text }, pointers), rule.text).toEqual({ emphatic: 0, long: false, negativeOnly: false, broken: [] })
   }
   expect(PROMPTS_LOOP.length).toBeLessThan(1500)

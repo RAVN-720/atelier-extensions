@@ -1,5 +1,5 @@
 import type { OwnerWakeReason } from '@atelier-shared/contracts/atelier-owner'
-import { dialogueSince, signalWindow } from './owners'
+import { bootstrapPolicy, dialogueSince, seed, signalWindow } from './owners'
 import type Database from 'better-sqlite3'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
@@ -165,4 +165,87 @@ function atelierWakeContent(db: Database.Database, reasons: OwnerWakeReason[], l
 
 return { OWNER_ASK_RULE, OWNER_LOOP_CHARTER, OWNER_USER_CHARTER, ownerLoopContext,
   atelierWakeContent, ownerCharter, OWNER_LEDGER_READS, OWNER_LEDGER_SUMMARY_ON_FILE, ownerContextInstructions, ownerContext }
+}
+
+/** Project identities and both built-in charters share the same creation bindings. */
+export function createProjectOwners(host: OwnerPolicyHost) {
+  const { createLoopOwnerRows } = host.__owner_create
+  const { defaultMetricsFor, insertBuiltinMetric } = host.__owner_metrics
+  const { projectOwnerHandle, projectOwnerId } = host.__project_owners
+  const { OWNER_PROJECT } = host.__atelier_owner
+  const { efficiencyMetricRules } = host.__efficiency_metrics
+  const projectOwnerLoop = (name: string) => renderOwnerText(charters.project, name)
+  const PROMPTS_HANDLE = 'prompts', DISPATCH_HANDLE = 'dispatch'
+  const PROMPTS_LOOP = renderOwnerText(charters.prompts), DISPATCH_LOOP = renderOwnerText(charters.dispatch)
+  const LEGACY_DISPATCH_LOOP = seed.legacy
+
+  function seedProjectOwners(db: Database.Database, now = Date.now()) {
+    const projects = db.prepare(seed.missing).all() as Array<{ id: string; name: string }>
+    const created: string[] = []
+    for (const project of projects) {
+      const id = db.transaction(() => {
+        // Another sweep may have created it before we acquired the lock.
+        if (projectOwnerId(db, project.id)) return null
+        const owner = createLoopOwnerRows(db, {
+          name: (project.name + ' 負責人').slice(0, bootstrapPolicy.owner_limit(5)), handle: projectOwnerHandle(db, project.name),
+          loop: projectOwnerLoop(project.name), projectId: project.id, scope: 'loop', metrics: defaultMetricsFor('loop')
+        }, now)
+        db.prepare(seed.link).run(project.id, owner, now)
+        return owner
+      }).immediate()
+      if (id) created.push(id)
+    }
+    if (created.length) void (async () => { for (const id of created) await host.draftCreatedOwner(id) })()
+      .catch(error => console.error('[owners] project owner persona draft failed:', error))
+    return created
+  }
+
+  function upgradeDispatchMetrics(db: Database.Database, now = Date.now()) {
+    // Commit each migration separately so a restart resumes at the failed step.
+    for (const points of [false, true]) db.transaction(() => {
+      const owner = (points ? db.prepare(seed.points).get() : db.prepare(seed.metrics).get(LEGACY_DISPATCH_LOOP)) as
+        { id: string; legacy: number } | undefined
+      if (!owner) return
+      const retire = db.prepare(points ? seed.replace : seed.retire)
+      let retired = false
+      for (const key of points ? [efficiencyMetricRules().POINTS_V1_METRIC] : efficiencyMetricRules().RETIRED_EFFICIENCY_METRICS) {
+        if (retire.run(owner.id, key).changes) retired = true
+      }
+      if (bootstrapPolicy.install_metrics(points, retired)) {
+        const present = db.prepare(seed.present)
+        for (const key of points ? ['eff_points_v2_per_mtok'] as const : efficiencyMetricRules().EFFICIENCY_METRICS) {
+          if (!present.get(owner.id, key)) insertBuiltinMetric(db, owner.id, key, null, now)
+        }
+      }
+      if (owner.legacy) db.prepare(seed.revise).run(DISPATCH_LOOP, now, owner.id)
+      db.prepare(seed.record).run(points ? 'dispatch_metrics_points_v2' : 'dispatch_metrics_v2', String(now))
+    })()
+  }
+
+  function seedBuiltIn(db: Database.Database, dispatch: boolean, now: number) {
+    const handle = dispatch ? DISPATCH_HANDLE : PROMPTS_HANDLE
+    if (db.prepare(seed.existing).get(handle)) return null
+    const id = db.transaction(() => {
+      const preferred = dispatch ? OWNER_PROJECT.id : null
+      const rows = db.prepare(seed.candidates).pluck().all(dispatch ? OWNER_PROJECT.name : 'Atelier', preferred) as string[]
+      const projectId = bootstrapPolicy.project_match(rows.length, preferred !== null && rows[0] === preferred) ? rows[0] : null
+      return createLoopOwnerRows(db, {
+        name: dispatch ? '派工效率' : '指令品質', handle, loop: dispatch ? DISPATCH_LOOP : PROMPTS_LOOP, projectId, scope: 'loop',
+        metrics: dispatch ? efficiencyMetricRules().EFFICIENCY_METRICS : host.__prompt_score_store.PROMPT_METRICS
+      }, now)
+    })()
+    void host.draftCreatedOwner(id).catch(error => console.error(`[owners] ${handle} owner persona draft failed:`, error))
+    return id
+  }
+
+  function seedDispatchOwner(db: Database.Database, now = Date.now()) {
+    return db.transaction(() => {
+      const created = seedBuiltIn(db, true, now)
+      if ((created || !db.prepare(seed.pending).get()) && db.prepare(seed.clear).run().changes) db.prepare(seed.cleared).run(String(now))
+      return created
+    })()
+  }
+  const seedPromptsOwner = (db: Database.Database, now = Date.now()) => seedBuiltIn(db, false, now)
+  return { projectOwnerLoop, seedProjectOwners, PROMPTS_HANDLE, PROMPTS_LOOP, seedPromptsOwner,
+    DISPATCH_HANDLE, LEGACY_DISPATCH_LOOP, DISPATCH_LOOP, upgradeDispatchMetrics, seedDispatchOwner }
 }

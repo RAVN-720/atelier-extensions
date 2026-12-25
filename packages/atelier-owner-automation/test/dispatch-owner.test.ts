@@ -119,6 +119,17 @@ describe('upgradeDispatchMetrics', () => {
       db().prepare("INSERT INTO owner_metric_samples (metric_id, date, value, measured_at) VALUES (?, '2026-11-04', 12.3, 0)").run(key)
     }
   }
+  it('only replaces the exact legacy charter and leaves completed migrations alone', () => {
+    const custom = LEGACY_DISPATCH_LOOP.toLowerCase()
+    expect(custom).not.toBe(LEGACY_DISPATCH_LOOP)
+    legacy(custom)
+    upgradeDispatchMetrics(db(), 120)
+    expect(db().prepare("SELECT loop FROM owners WHERE id='legacy'").pluck().get()).toBe(custom)
+    const changes = () => db().prepare('SELECT total_changes()').pluck().get()
+    const count = changes()
+    upgradeDispatchMetrics(db(), 240)
+    expect(changes()).toBe(count)
+  })
   it('preserves a custom loop and archived status, and does not duplicate an existing proposed metric', () => {
     legacy('My custom loop', 'archived')
     db().prepare("INSERT INTO owner_metrics (id, owner_id, kind, key, label, direction, status, created_at) VALUES ('proposed', 'legacy', 'builtin', 'eff_tokens_per_task', 'custom label', 'down', 'proposed', 0)").run()

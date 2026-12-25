@@ -1,5 +1,4 @@
-import {createAtelierOwnerContext} from './atelier-owner-context'
-import {createProjectOwners} from './project-owners'
+import {createAtelierOwnerContext, createProjectOwners} from './atelier-owner-context'
 import type { OwnerAutomationHost } from '@atelier-main/owner-automation-host'
 import { createMonitors } from './monitors'
 import { createAtelierOwnerSchedule, createOwnerLoop } from './owners'

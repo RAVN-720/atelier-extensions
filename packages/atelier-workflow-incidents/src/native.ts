@@ -8,7 +8,6 @@ import type { IncidentDatabase, IncidentEnd } from '@atelier-main/workflow-incid
 export const NATIVE_INCIDENT_SCOPE_VERSION = 1
 
 export function createNativeScope(dataPath: () => string) {
-  const HEADER_BYTES = 64 * 1024
   let header: Buffer | undefined
   const record = (value: unknown): Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
   const canonicalDirectory = (path: string) => {
@@ -45,7 +44,7 @@ export function createNativeScope(dataPath: () => string) {
     try {
       fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW)
       if (!fstatSync(fd).isFile()) return null
-      const bytes = header ??= Buffer.alloc(HEADER_BYTES)
+      const bytes = header ??= Buffer.alloc(incidentPolicy.headerBytes)
       const count = readSync(fd, bytes, 0, bytes.length, 0)
       const newline = bytes.subarray(0, count).indexOf(10)
       if (newline < 0) return null
@@ -161,14 +160,14 @@ export function createNativeDiscovery(host: WorkflowIncidentHost, scope: ReturnT
   const { workflowSettings, workflowMayRun } = host.policy
   const { readNativeIncidentScope } = scope
 
-  const READ_BYTES = 1024 * 1024
+  const enum Read { Pending = -1, Scope = -2 }
   /** Incremental bounded reads, with cursor+queue committed together. No watchers
    * or child processes are installed, and no source session is written. */
   async function discoverNativeIncidentEnds(db: IncidentDatabase, roots: string[], host: string, since: number) {
     const generation = workflowSettings(db, host).generation
     const active = () => workflowMayRun(db, host, generation)
     const paths: string[] = [], issues: string[] = [], seen = new Set<string>()
-    const issue = (reason: string) => { if (issues.length < 30) issues.push(reason) }
+    const issue = (reason: string) => { if (issues.length < incidentPolicy.maxIssues) issues.push(reason) }
     async function walk(path: string): Promise<void> {
       for (const entry of await readdir(path, { withFileTypes: true })) {
         if (!active()) return
@@ -185,8 +184,12 @@ export function createNativeDiscovery(host: WorkflowIncidentHost, scope: ReturnT
     // Resume scan after the previous path so one giant rollout cannot starve others.
     const last = incidentState<string>(db, `native-position:${host}`) ?? ''
     paths.sort((a, b) => Number(a <= last) - Number(b <= last) || a.localeCompare(b))
+    // Local to this pass. Never retain file data on the detector or share
+    // it across concurrent scans, and wipe it even on rollback or cancellation.
+    let scratch: Buffer | undefined
     for (const path of paths) {
       if (!active()) break
+      let dirty = 0
       try {
         const info = await lstat(path)
         if (!active()) break
@@ -194,8 +197,9 @@ export function createNativeDiscovery(host: WorkflowIncidentHost, scope: ReturnT
         const key = `file:${host}:${path}`, identity = `${info.dev}:${info.ino}`
         let cursor = incidentState<IncidentCursor>(db, key)
         if (!cursor || cursor.identity !== identity || info.size < cursor.offset) cursor = newIncidentCursor(identity)
-        if (cursor.offset > 0 && cursor.scopeVersion !== NATIVE_INCIDENT_SCOPE_VERSION) {
-          if (processed >= 8) { pending++; continue }
+        const remaining = info.size - cursor.offset, atEnd = info.size === cursor.offset
+        let size = incidentPolicy.readPlan(processed, cursor.offset > 0 && cursor.scopeVersion !== NATIVE_INCIDENT_SCOPE_VERSION, atEnd, remaining)
+        if (size === Read.Scope) {
           const scope = readNativeIncidentScope(path, cursor.sessionId)
           if (scope) {
             cursor.excluded = cursor.excluded || scope.excluded
@@ -205,16 +209,20 @@ export function createNativeDiscovery(host: WorkflowIncidentHost, scope: ReturnT
           } else issue(`Source scope metadata unavailable: ${path}`)
           processed++
           saveIncidentState(db, `native-position:${host}`, path)
+          size = incidentPolicy.readPlan(processed, false, atEnd, remaining)
         }
-        if (info.size === cursor.offset) continue
-        if (processed >= 8) { pending++; continue }
+        if (size === Read.Pending) { pending++; continue }
+        if (size < 0) throw new RangeError('Invalid source offset')
+        if (!size) continue
         const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW)
         let bytes: Buffer
         try {
           const opened = await file.stat()
           if (`${opened.dev}:${opened.ino}` !== identity) { issue('Source changed while opening'); continue }
-          bytes = Buffer.alloc(Math.min(READ_BYTES, info.size - cursor.offset))
-          const read = await file.read(bytes, 0, bytes.length, cursor.offset); bytes = bytes.subarray(0, read.bytesRead)
+          if (!scratch || scratch.length < size) scratch = Buffer.alloc(size)
+          dirty = size
+          const read = await file.read(scratch, 0, size, cursor.offset)
+          bytes = scratch.subarray(0, read.bytesRead)
         } finally { await file.close() }
         if (!active()) break
         // Read up to the first end before opening a transaction. Chunks with
@@ -246,13 +254,14 @@ export function createNativeDiscovery(host: WorkflowIncidentHost, scope: ReturnT
             if (db.prepare('SELECT 1 FROM task_stage_records WHERE session_id=? LIMIT 1').get(end.sessionId)) continue
             enqueueIncidentEnd(db, end)
           }
-          if (!consumed && bytes.length === READ_BYTES) { consumed = bytes.length; cursor.droppingLine = true; cursor.incomplete = true; issue('Oversize source line omitted') }
+          if (incidentPolicy.oversize(consumed, bytes.length)) { consumed = bytes.length; cursor.droppingLine = true; cursor.incomplete = true; issue('Oversize source line omitted') }
           cursor.offset += consumed
           saveIncidentState(db, key, cursor)
           saveIncidentState(db, `native-position:${host}`, path)
         })()
         processed++
       } catch { issue(`Could not inspect source: ${path}`) }
+      finally { if (dirty) scratch?.fill(0, 0, dirty) }
     }
     return { processed, pending, issues, checkedAt: Date.now() }
   }

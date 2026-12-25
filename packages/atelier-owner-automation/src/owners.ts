@@ -15,6 +15,9 @@ import { wasm } from './wake-wasm.json'
 
 type WakeKernel = {
   memory: WebAssembly.Memory
+  seed_ptr(): number
+  seed_len(): number
+  install_metrics(points: boolean, retired: boolean): number
   sweep_ptr(): number
   sweep_len(): number
   signal_action(changed: boolean, hasLatest: boolean, elapsed: number, coalesce: number): number
@@ -49,14 +52,16 @@ type WakeKernel = {
 const compiled = new WebAssembly.Module(Buffer.from(wasm, 'base64'))
 const wakeKernel = () => new WebAssembly.Instance(compiled).exports as unknown as WakeKernel
 const policy = wakeKernel()
-export const bootstrapPolicy: Pick<WakeKernel, 'owner_limit' | 'project_match' | 'monitor_timeout'> = policy
+export const bootstrapPolicy: Pick<WakeKernel, 'owner_limit' | 'project_match' | 'install_metrics' | 'monitor_timeout'> = policy
 export const dialogueSince = (now: number) => policy.dialogue_since(now)
-const sweep = (() => {
-  const pairs = Buffer.from(policy.memory.buffer, policy.sweep_ptr(), policy.sweep_len()).toString().split('\0')
+function statements(ptr: number, len: number) {
+  const pairs = Buffer.from(policy.memory.buffer, ptr, len).toString().split('\0')
   const sql: Record<string, string> = Object.create(null)
   for (let i = 0; i < pairs.length - 1; i += 2) sql[pairs[i]] = pairs[i + 1]
   return Object.freeze(sql)
-})()
+}
+const sweep = statements(policy.sweep_ptr(), policy.sweep_len())
+export const seed = statements(policy.seed_ptr(), policy.seed_len())
 
 type OpenSignals = OwnerAutomationHost['atelier']['openOwnerSignals']
 type Signals = ReturnType<OpenSignals>

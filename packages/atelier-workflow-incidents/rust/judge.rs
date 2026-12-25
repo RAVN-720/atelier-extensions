@@ -1,5 +1,6 @@
 //! Estimate on UTF-16 code units, including lone surrogates, as JavaScript does.
 //! Text stays on the host. Count each region through one fixed, wiped window.
+mod scan;
 mod chat;
 mod events;
 mod scope;
