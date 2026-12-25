@@ -1,12 +1,34 @@
-import { policy, VIEWED_MS, viewedPrompts } from './workflow-prompt-policy'
 import type Database from 'better-sqlite3'
 import type { Decide } from './contracts'
 import type { Corpus } from './prompt-corpus'
-import { confirmPrompt, memoryTokenLimit, parseConfirmReply, PROMPT_SCORE_LIMITS, type ConfirmJudge, type PointerChecks, type RequestBudget } from './prompt-scorer'
+import { viewedMs, retainView, revisit, scorableScope, confirmPrompt, memoryTokenLimit, parseConfirmReply, PROMPT_SCORE_LIMITS, type ConfirmJudge, type PointerChecks, type RequestBudget } from './prompt-scorer'
 import { MAX_FALSE_POSITIVES, runPlaceCalibration, type PlaceCalibration } from './workflow-prompt-calibration'
 import { parsePlaceReply, placePrompt, scorePrompt, type PassStop, type PlaceJudge, type PromptScoreDeps } from './workflow-prompt-score'
 import { WORKFLOW_PROMPT_SCORER_VERSION } from './workflow-prompt-rules'
 import type { WorkflowPromptHost, PromptModel, PromptKind, StoredPrompt, ProposalRow, ScoreContext } from './workflow-contracts'
+
+export const VIEWED_MS = viewedMs
+export const viewedPrompts = new Map<string, number>()
+export const policy = {
+  judge: { available: true },
+  scoringNow: new Set<string>(),
+  noteViewed(key: string, now = Date.now()) {
+    const last = viewedPrompts.get(key) ?? 0
+    viewedPrompts.delete(key)
+    viewedPrompts.set(key, now)
+    for (const [old, at] of viewedPrompts) {
+      if (retainView(now - at, viewedPrompts.size)) break
+      viewedPrompts.delete(old)
+    }
+    return revisit(now - last)
+  },
+  scorable(db: Database.Database, prompt: StoredPrompt, { workflowId, nodeId }: { workflowId: string | null; nodeId: string | null }) {
+    if (!scorableScope(!!workflowId, !!prompt.text.trim(), prompt.kind === 'skill', !!nodeId)) return false
+    if (!db.prepare("SELECT 1 FROM workflows WHERE id = ? AND status = 'active' AND origin = 'library'").get(workflowId)) return false
+    return prompt.kind !== 'step' || !!db.prepare("SELECT 1 FROM workflow_nodes WHERE id = ? AND assignee_type IN ('claude', 'codex')").get(prompt.id)
+  }
+}
+
 export interface ScoreJob { kind: PromptKind; id: string; readonly prompt: StoredPrompt; nodeId: string | null; proposal: ProposalRow | null; viewed: boolean; inputSha: string }
 
 export function createWorkflowPromptService(host: WorkflowPromptHost) {

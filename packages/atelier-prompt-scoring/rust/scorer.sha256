@@ -1,0 +1,3 @@
+d2877c64eb774297b422cc1e55d36ae50dda9754244482a44714fdbd9949bf0d  rust/build.sh
+fd5235dfddd262abd91350cbecbd1fb7c8f7c230eaf6c1b54588f015b6f2d549  rust/scorer.rs
+6e5b6b4e8686fcbcbf7dfe14e65d6634f5ed0913fc30a5acbeaab06bf9795365  src/scorer-wasm.json

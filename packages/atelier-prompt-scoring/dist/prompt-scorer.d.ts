@@ -1,13 +1,12 @@
 import { type BlockKind, type Corpus, type CorpusUnit, type Placement, type UnavailableSource } from './prompt-corpus';
 import type { Decide } from './contracts';
 /**
- * Scores the instruction corpus (docs/prompts-owner.md). Deterministic checks run in
- * Node; the contradiction search within each run bundle, pair confirmation, clarity and
+ * Scores the instruction corpus (docs/prompts-owner.md). Candidate ranking runs in Rust; the contradiction search within each run bundle, pair confirmation, clarity and
  * layering are Jev `choice` questions, cached by content hash; a second judge confirms each
  * contradiction Jev finds. Protected measurement code (OWNER_METRIC_PATHS);
  * a change here bumps SCORER_VERSION, and VERDICT_VERSIONS re-asks only the question kinds that changed.
  */
-export declare const SCORER_VERSION = "prompt-scorer-v16";
+export declare const SCORER_VERSION = "prompt-scorer-v17";
 export declare const PROMPT_DIMENSIONS: readonly ["duplication", "contradiction", "length", "clarity", "layering"];
 export type PromptDimension = (typeof PROMPT_DIMENSIONS)[number];
 export type PromptScores = Record<PromptDimension | 'score', number | null>;
@@ -243,6 +242,11 @@ export declare function repoPointerChecks(repoRoot: string | null, options: {
     procedures?: ReadonlySet<string> | null;
     exists: (path: string) => boolean;
 }): PointerChecks;
+export declare const viewedMs: number;
+export declare const retainView: (age: number, size: number) => boolean;
+export declare const revisit: (age: number) => boolean;
+export declare const scorableScope: (workflow: boolean, text: boolean, skill: boolean, node: boolean) => boolean;
+export declare function instructionWriteReason(path: string, input: unknown): string | null;
 export interface CandidatePair {
     a: CorpusUnit;
     b: CorpusUnit;

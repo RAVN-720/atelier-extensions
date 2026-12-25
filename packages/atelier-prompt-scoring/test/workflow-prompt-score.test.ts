@@ -21,7 +21,7 @@ import { calibratePlaces, contradictionJudge, layeringCounts, placeJudge, PROMPT
 import { takeDaily } from '@atelier-main/workflow-prompt-model'
 import { shapeOf, WORKFLOW_PROMPT_SCORER_VERSION } from '../src/workflow-prompt-rules'
 import { scoreInputSha } from '@atelier-main/workflow-prompt-view'
-import { policy, viewedPrompts } from '../src/workflow-prompt-policy'
+import { policy, viewedPrompts } from '../src/workflow-prompt-service'
 import { skillRules } from '../src/workflow-prompt-rules'
 import { bindSkill, createSkill, readPrompt, sentenceSha, writePrompt } from '@atelier-main/workflow-prompt-store'
 

@@ -1013,3 +1013,14 @@ describe('source availability and worker pointers', () => {
     expect(exists).toHaveBeenCalledWith('docs/sources.md', '~/.codex/AGENTS.md')
   })
 })
+
+it('bounds tied candidate lists and isolates interrupted and nested scorers', () => {
+  const units = corpusOf([{ ...GLOBAL_BLOCK, rules: Array.from({ length: 6 }, (_, i) => `Observe package changes for example${i}.`) }]).units
+  const all = candidatePairs(units, 100, () => true)
+  expect(all.length).toBeGreaterThan(3)
+  expect(() => candidatePairs(units, 2, () => { throw new Error('interrupted') })).toThrow('interrupted')
+  expect(candidatePairs(units, 3, () => {
+    expect(candidatePairs(units, 1, () => true)).toEqual(all.slice(0, 1))
+    return true
+  })).toEqual(all.slice(0, 3))
+})

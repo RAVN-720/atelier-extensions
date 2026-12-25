@@ -5,7 +5,7 @@
   "tags": ["prompts", "evaluation"],
   "description": "Score and calibrate the instruction corpus in Atelier",
   "private": true,
-  "version": "1.4.1",
+  "version": "1.4.2",
   "type": "commonjs",
   "main": "./index.cjs",
   "types": "./dist/index.d.ts",
@@ -25,7 +25,7 @@
     "README.md"
   ],
   "scripts": {
-    "build": "tsc && esbuild src/index.ts --bundle --platform=node --target=node22 --format=cjs --outfile=index.cjs",
+    "build": "shasum -a 256 -c rust/scorer.sha256 && tsc && esbuild src/index.ts --bundle --platform=node --target=node22 --format=cjs --outfile=index.cjs",
     "test": "vitest run --maxWorkers=1",
     "test:integration": "vitest run --config vitest.integration.config.mts --maxWorkers=1"
   },
