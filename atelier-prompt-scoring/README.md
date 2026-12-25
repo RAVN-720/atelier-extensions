@@ -28,3 +28,5 @@ prompt scoring and workflow optimizer. The browser view uses its own reader.
 Corpus paragraph boundaries and source lines are read in one Rust scan. Scoring thresholds, fixtures and evidence are unchanged. Rebuild with `sh rust/build.sh` after editing the paragraph reader.
 
 A scheduled scoring pass keeps at most eight eligible jobs. The Rust selector preserves queue order for ties. Proposal bodies load after eligibility checks. The inspection API still returns the complete queue.
+
+Rust classifies workflow sentence prefixes, preserving UTF-16 length limits, and renders scored skill rows. Only a short prefix is copied for long sentence classification. Output buffers are wiped after decoding.
