@@ -86,17 +86,26 @@ function rankUsage(window: RankingWindow, host: RankingHost): UsageRanking {
   return { ...window, totalWeightedTokens: result.totalWeightedTokens, accounts: accounts(result.accounts), allAccounts: accounts(result.allAccounts), entries }
 }
 
-function calculatePacing(window: PacingWindow, now: number, host: UsageAnalyticsHost): QuotaPacing {
+// Newer hosts attach point credit to each token bucket before crossing the
+// feature boundary. Older hosts supply task IDs and a separate credit map.
+type PacingHost = UsageAnalyticsHost & {
+  pacingRows?(...range: Parameters<UsageAnalyticsHost['pacingWork']>): readonly { bucket: number; tokens: number; points: number | null }[]
+}
+function calculatePacing(window: PacingWindow, now: number, host: PacingHost): QuotaPacing {
   const { rangeStart, rangeEnd, account, cap } = window
   const providerId = host.quotaAccountId(account)
   const samples = host.pacingSamples(providerId, now, rangeStart)
-  const { work, points } = host.pacingWork(account, rangeStart, rangeEnd)
+  const source = host.pacingRows ? host.pacingRows(account, rangeStart, rangeEnd) : host.pacingWork(account, rangeStart, rangeEnd)
   // Same gain rule as the pace alarm: rounding flicker, a reset or a switched account is not use.
   const gains = host.usedGains(samples.map(sample => ({ at: sample.at, usedPercent: sample.used, resetAtMs: sample.resetAt, accountKey: sample.accountKey })))
   const hours = stream<QuotaPacing['hours']>(1, guest => {
     if (!guest.begin_pacing(rangeStart, rangeEnd, cap)) throw new Error('Invalid usage records')
     samples.forEach(({ at, used, resetAt }, i) => guest.pace_sample(at, used, resetAt ?? NaN, gains[i]?.gain ?? 0))
-    for (const row of work) guest.pace_work(row.bucket, row.tokens, points.get(row.taskId) ?? 0)
+    if ('work' in source) {
+      for (const row of source.work) guest.pace_work(row.bucket, row.tokens, source.points.get(row.taskId) ?? 0)
+    } else {
+      for (const row of source) guest.pace_work(row.bucket, row.tokens, row.points ?? 0)
+    }
   })
   const accountKey = samples.at(-1)?.accountKey
   return { ...window, hours, alarmSince: accountKey ? host.paceAlarmSince(providerId, accountKey) : null }

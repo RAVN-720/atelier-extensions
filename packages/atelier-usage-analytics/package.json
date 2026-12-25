@@ -1,6 +1,6 @@
 {
   "name": "atelier-usage-analytics",
-  "version": "1.5.12",
+  "version": "1.5.13",
   "displayName": "Usage Analytics",
   "displayNames": {"zh-TW": "用量分析", "en": "Usage Analytics"},
   "tags": ["quota", "metrics"],

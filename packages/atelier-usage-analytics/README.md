@@ -61,3 +61,7 @@ profile or host assessment. Each report owns these indexes. Neither attempts
 nor retries multiply ledger charges by the number of assignments.
 Delivery metadata streams when supported. Rust counts tasks and ranks groups
 in stable order, with thin groups following the larger samples.
+
+Hosts with `pacingRows` send the numeric bucket, tokens and optional points
+directly to the Rust hourly accumulator. Legacy hosts still supply
+`pacingWork`; a failed read is propagated without a second query.

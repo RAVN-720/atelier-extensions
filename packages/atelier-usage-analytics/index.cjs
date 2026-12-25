@@ -542,12 +542,16 @@ function calculatePacing(window, now, host) {
   const { rangeStart, rangeEnd, account, cap } = window;
   const providerId = host.quotaAccountId(account);
   const samples = host.pacingSamples(providerId, now, rangeStart);
-  const { work, points } = host.pacingWork(account, rangeStart, rangeEnd);
+  const source = host.pacingRows ? host.pacingRows(account, rangeStart, rangeEnd) : host.pacingWork(account, rangeStart, rangeEnd);
   const gains = host.usedGains(samples.map((sample) => ({ at: sample.at, usedPercent: sample.used, resetAtMs: sample.resetAt, accountKey: sample.accountKey })));
   const hours = stream(1, (guest) => {
     if (!guest.begin_pacing(rangeStart, rangeEnd, cap)) throw new Error("Invalid usage records");
     samples.forEach(({ at, used, resetAt }, i) => guest.pace_sample(at, used, resetAt ?? NaN, gains[i]?.gain ?? 0));
-    for (const row of work) guest.pace_work(row.bucket, row.tokens, points.get(row.taskId) ?? 0);
+    if ("work" in source) {
+      for (const row of source.work) guest.pace_work(row.bucket, row.tokens, source.points.get(row.taskId) ?? 0);
+    } else {
+      for (const row of source) guest.pace_work(row.bucket, row.tokens, row.points ?? 0);
+    }
   });
   const accountKey = samples.at(-1)?.accountKey;
   return { ...window, hours, alarmSince: accountKey ? host.paceAlarmSince(providerId, accountKey) : null };
