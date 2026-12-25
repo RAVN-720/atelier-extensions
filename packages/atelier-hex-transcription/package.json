@@ -3,7 +3,7 @@
   "displayName": "Hex Transcription",
   "displayNames": {"zh-TW": "Hex 語音轉文字", "en": "Hex Transcription"},
   "tags": ["voice", "transcription"],
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "Atelier mobile transcription using a provisioned local Hex runtime",
   "private": true,
   "main": "./dist/index.cjs",
@@ -18,10 +18,11 @@
   },
   "files": [
     "dist/index.cjs",
-    "README.md"
+    "README.md",
+    "THIRD_PARTY_NOTICES.md"
   ],
   "scripts": {
-    "build": "esbuild src/hex-transcription.ts --bundle --platform=node --format=cjs --target=node22 --preserve-symlinks --outfile=dist/index.cjs",
+    "build": "shasum -a 256 -c rust/dictation.sha256 && esbuild src/hex-transcription.ts --bundle --platform=node --format=cjs --target=node22 --preserve-symlinks --outfile=dist/index.cjs",
     "test": "vitest run --maxWorkers=1"
   },
   "devDependencies": {
