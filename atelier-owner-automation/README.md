@@ -38,3 +38,5 @@ Version 1.2 ships the model-free friction audit that @dispatch and @prompts run 
 ```sh
 node "<dataDir>/extensions/atelier-owner-automation/scripts/workflow-friction-audit.mjs" --state <checkpoint.json>
 ```
+
+Version 1.5.1 evaluates wake intervals, linked task changes, score drops, reminders and mood ranges in Rust. Only numbers and boolean flags cross the boundary. The host keeps admission, message text and durable cursor updates. Rebuild with `sh rust/build.sh` using Rust with the `wasm32-unknown-unknown` target, then `npm run build`.

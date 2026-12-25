@@ -672,29 +672,55 @@ function createMonitors(host) {
   return { startOwnerMonitors, tickMonitors: ownerMonitorTick, createMonitor };
 }
 
-// src/prompt-wake.ts
-var PROMPT_WAKE_RULES = { below: 80, drop: 5 };
+// src/owners.ts
+var import_node_fs3 = require("node:fs");
+var import_node_path3 = require("node:path");
+
+// src/wake-wasm.json
+var wasm = "AGFzbQEAAAABLghgAAF8YAN/f38Bf2ACfHwBf2ABfAF/YAN8fH8AYAN8fH8Bf2AAAX9gAnx8AXwDEA8AAQACAgAAAwAEBQAGBwcEBQFwAQEBBQMBAAIGFgN/AUGAgAQLfwBBmYAEC38AQaCABAsHnAEQBm1lbW9yeQIABmN1cnNvcgAAC2Rpc3Bvc2l0aW9uAAEJZHJvcF9zaXplAAIDZHVlAAMEZmVsbAAEBWZpcnN0AAUIaW50ZXJ2YWwABgNsb3cABwdtaW5pbXVtAAgHb2JzZXJ2ZQAJBnJlbWluZAAKBXVudGlsAAsGdXJnZW50AAwKX19kYXRhX2VuZAMBC19faGVhcF9iYXNlAwIK0QIPCwBBACsDkICEgAALHQEBfyABQQFzIgMgA0ECQQEgAkEFSRsgARsgABsLCwBEAAAAAAAAFEALEQAgACABoUQAAAAAcJlkQWYLEQAgACABoUQAAAAAAAAUQGYLCwBBACsDgICEgAALCwBEAAAAAHCZZEELDgAgAEQAAAAAAABUQGMLCwBEAAAAAAAAVEALaABBAEEAKwOAgISAACAAEI2AgIAAOQOAgISAAEEAQQArA4iAhIAAIAAQjoCAgAA5A4iAhIAAQQBBACsDkICEgAAgARCOgICAADkDkICEgABBACACQQAtAJiAhIAAckEBcToAmICEgAALDQAgACABZiACQQFzcQsVAEEAKwOIgISAAEQAAAAAAADwP6ALCwBBAC0AmICEgAALFAAgACAAIAEgACABYxsgASABYhsLFAAgASABIAAgACABYxsgACAAYhsLCyABAEGAgAQLGAAAAAAAAPB/AAAAAAAA8P8AAAAAAADw/w==";
+
+// src/owners.ts
+var compiled = new WebAssembly.Module(Buffer.from(wasm, "base64"));
+var kernel = () => new WebAssembly.Instance(compiled).exports;
+var policy = kernel();
+var coalesced = (now, last) => !!policy.due(now, last);
+var PROMPT_WAKE_RULES = { below: policy.minimum(), drop: policy.drop_size() };
+function moodSummary(moods, read) {
+  const range = kernel();
+  const wanted = /* @__PURE__ */ new Map();
+  for (const row of moods) {
+    range.observe(row.occurredAt, row.classifiedAt, row.mood === "upset");
+    let ids = wanted.get(row.source);
+    if (!ids) wanted.set(row.source, ids = /* @__PURE__ */ new Map());
+    ids.set(row.sourceId, void 0);
+  }
+  for (const row of read(range.first(), range.until())) {
+    const ids = wanted.get(row.source);
+    if (ids?.has(row.sourceId) && !ids.get(row.sourceId)) ids.set(row.sourceId, row);
+  }
+  const detail = moods.map((item) => {
+    const text = wanted.get(item.source)?.get(item.sourceId);
+    return `${item.source}:${item.sourceId} conversation ${text?.ref?.conversationId ?? "-"} ${item.mood} "${text?.text.slice(0, 80) ?? ""}"`;
+  }).join("; ");
+  return { detail: `user_mood: ${detail}`, urgent: !!range.urgent(), moodAt: range.cursor() };
+}
 function promptScoreWakeReason(run, previous) {
   const reasons = [];
   const score = run.scores.score;
-  if (typeof score === "number" && score < PROMPT_WAKE_RULES.below) reasons.push(`score ${score} < ${PROMPT_WAKE_RULES.below}`);
+  if (typeof score === "number" && policy.low(score)) reasons.push(`score ${score} < ${PROMPT_WAKE_RULES.below}`);
   if (previous && previous.scorerVersion === run.scorerVersion) {
     for (const [dimension, value] of Object.entries(run.scores)) {
       const before = previous.scores[dimension];
-      if (typeof before === "number" && before - value >= PROMPT_WAKE_RULES.drop) reasons.push(`${dimension} ${before} \u2192 ${value}`);
+      if (typeof before === "number" && policy.fell(before, value)) reasons.push(`${dimension} ${before} \u2192 ${value}`);
     }
   }
   return reasons.length ? reasons.join("; ") : null;
 }
-
-// src/owners.ts
-var import_node_fs3 = require("node:fs");
-var import_node_path3 = require("node:path");
-var OWNERS_TIMING = { taskCoalesceMs: 3 * 36e5, dailyReviewHour: 9, sampleMinuteOfDay: 8 * 60 + 30 };
+var OWNERS_TIMING = { taskCoalesceMs: policy.interval(), dailyReviewHour: 9, sampleMinuteOfDay: 8 * 60 + 30 };
 var OWNER_MAX_DAILY_WAKES = 4;
 var PROMPTS_OWNER_ON_FILE = "prompts-owner-on";
 var OWNER_ROTATE_AFTER_MESSAGES = 150;
-var NOTABLE = /* @__PURE__ */ new Set(["done", "canceled", "failed", "waiting", "missing"]);
+var NOTABLE = ["done", "canceled", "failed", "waiting", "missing"];
 function createOwnerLoop(host) {
   const {
     client,
@@ -795,7 +821,7 @@ function createOwnerLoop(host) {
     const projectOwner = isProjectOwner(db, owner.id);
     if (projectOwner && !isQuietHour(now) && host.projectProgressBrief) {
       const last = readOwnerState(db, `owners-progress-last:${owner.id}`);
-      if (last == null || now - last >= OWNERS_TIMING.taskCoalesceMs) {
+      if (last == null || coalesced(now, last)) {
         const signals = host.dueProjectProgress?.(owner.id, now) ?? [];
         if (signals.length) due.push({
           reason: "project_progress",
@@ -816,24 +842,25 @@ function createOwnerLoop(host) {
       const detail = `daily_review: ${today}`;
       due.push({ reason: "daily_review", standalone: true, detail, commit: { reason: "daily_review" } });
     }
-    const recoveryTasks = new Set(taskRecoveries(db).filter((row) => row.resolvedAt === null).map((row) => row.taskId));
     const links = db.prepare("SELECT task_id AS id FROM owner_loop_tasks WHERE owner_id=? ORDER BY created_at DESC LIMIT 200").all(owner.id);
     if (links.length) {
+      const eligible = new Set(links.map((link) => link.id));
+      for (const row of taskRecoveries(db)) if (row.resolvedAt === null) eligible.delete(row.taskId);
       const cursor = readOwnerState(db, cursorKey(owner.id)) ?? { states: {}, lastTaskWake: 0 };
       const notable = [], quiet = {};
       for (const { id } of links) {
-        if (recoveryTasks.has(id)) continue;
+        if (!eligible.has(id)) continue;
         const state = ownerTaskState(db, id);
-        if (state === cursor.states[id]) continue;
-        if (!projectOwner && NOTABLE.has(state)) notable.push([id, state]);
-        else quiet[id] = state;
+        const action = policy.disposition(projectOwner, state === cursor.states[id], NOTABLE.indexOf(state));
+        if (action === 2) notable.push([id, state]);
+        else if (action === 1) quiet[id] = state;
       }
       if (Object.keys(quiet).length) writeOwnerState(db, cursorKey(owner.id), { ...cursor, states: { ...cursor.states, ...quiet } });
       if (notable.length) {
         const titles = new Map(db.prepare(`SELECT id, title FROM tasks WHERE id IN (${notable.map(() => "?").join(",")})`).all(...notable.map(([id]) => id)).map((row) => [row.id, row.title]));
         due.push({
           reason: "task_update",
-          standalone: now - cursor.lastTaskWake >= OWNERS_TIMING.taskCoalesceMs,
+          standalone: coalesced(now, cursor.lastTaskWake),
           detail: `task_update: ${notable.map(([id, state]) => `${id} "${titles.get(id) ?? ""}" ${state}`).join("; ")}`,
           commit: { reason: "task_update", states: Object.fromEntries(notable) }
         });
@@ -856,7 +883,7 @@ function createOwnerLoop(host) {
         const why = promptScoreWakeReason(run, latestPromptScoreRun(db, run.finishedAt));
         if (why) due.push({
           reason: "prompt_score",
-          standalone: now - cursor.lastWake >= OWNERS_TIMING.taskCoalesceMs,
+          standalone: coalesced(now, cursor.lastWake),
           detail: `prompt_score: run ${run.id} (${run.trigger}${run.partial ? ", partial" : ""}) score ${run.scores.score ?? "n/a"}; ${why}; ${run.findings.length} findings in promptScore.latest`,
           commit: { reason: "prompt_score", runId: run.id, finishedAt: run.finishedAt }
         });
@@ -867,12 +894,17 @@ function createOwnerLoop(host) {
       const waitKey = `owners-user-waits:${owner.id}`;
       const cursor = readOwnerState(db, waitKey) ?? { keys: {}, lastWake: 0 };
       const open = openUserWaits(db, now);
-      const keys = Object.fromEntries(Object.entries(cursor.keys).filter(([key]) => open.some((item) => item.key === key)));
+      const openKeys = new Set(open.map((item) => item.key));
+      const keys = Object.fromEntries(Object.entries(cursor.keys).filter(([key]) => openKeys.has(key)));
       if (Object.keys(keys).length !== Object.keys(cursor.keys).length) writeOwnerState(db, waitKey, { ...cursor, keys });
-      const waiting = open.filter((item) => item.activeWaitMs >= userScoreRules().remindAfterMs && !(item.key in keys)).slice(0, 10);
+      const waiting = [];
+      for (const item of open) {
+        if (policy.remind(item.activeWaitMs, userScoreRules().remindAfterMs, item.key in keys)) waiting.push(item);
+        if (waiting.length === 10) break;
+      }
       if (waiting.length) due.push({
         reason: "user_waiting",
-        standalone: !isQuietHour(now) && now - cursor.lastWake >= OWNERS_TIMING.taskCoalesceMs,
+        standalone: !isQuietHour(now) && coalesced(now, cursor.lastWake),
         detail: `user_waiting: ${waiting.map((item) => `${item.key} "${item.title}" waiting ${(item.activeWaitMs / 36e5).toFixed(1)}h (task ${item.taskId ?? "-"}|conversation ${item.conversationId ?? "-"})`).join("; ")}`,
         commit: { reason: "user_waiting", keys: waiting.map((item) => item.key) }
       });
@@ -880,15 +912,12 @@ function createOwnerLoop(host) {
       const moodCursor = readOwnerState(db, moodKey) ?? { moodAt: owner.createdAt, lastWake: 0 };
       const moods = db.prepare("SELECT source, source_id AS sourceId, occurred_at AS occurredAt, mood, classified_at AS classifiedAt FROM user_message_moods WHERE classified_at>? AND mood IN ('annoyed','upset') ORDER BY classified_at, source, source_id").all(moodCursor.moodAt);
       if (moods.length) {
-        const texts = userTexts(db, Math.min(...moods.map((item) => item.occurredAt)), Math.max(...moods.map((item) => item.occurredAt)) + 1);
+        const summary = moodSummary(moods, (first, until) => userTexts(db, first, until));
         due.push({
           reason: "user_mood",
-          standalone: moods.some((item) => item.mood === "upset") && !isQuietHour(now) && now - moodCursor.lastWake >= OWNERS_TIMING.taskCoalesceMs,
-          detail: `user_mood: ${moods.map((item) => {
-            const text = texts.find((text2) => text2.source === item.source && text2.sourceId === item.sourceId);
-            return `${item.source}:${item.sourceId} conversation ${text?.ref?.conversationId ?? "-"} ${item.mood} "${text?.text.slice(0, 80) ?? ""}"`;
-          }).join("; ")}`,
-          commit: { reason: "user_mood", moodAt: Math.max(...moods.map((item) => item.classifiedAt)) }
+          standalone: summary.urgent && !isQuietHour(now) && coalesced(now, moodCursor.lastWake),
+          detail: summary.detail,
+          commit: { reason: "user_mood", moodAt: summary.moodAt }
         });
       }
     }
