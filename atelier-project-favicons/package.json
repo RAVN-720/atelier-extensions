@@ -5,7 +5,7 @@
     "zh-TW": "專案網站圖示",
     "en": "Project Favicons"
   },
-  "version": "1.0.6",
+  "version": "1.0.7",
   "description": "Automatic project favicon discovery and refresh for Atelier",
   "type": "commonjs",
   "main": "./index.cjs",
