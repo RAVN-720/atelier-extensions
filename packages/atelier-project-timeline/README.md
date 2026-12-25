@@ -69,3 +69,5 @@ header, unless a search, 隱藏已完成, 需處理 or any status filter is on. 
 40% zoom every group shows as its bar; zooming back restores the user's folds.
 A search opens the groups holding its hits, and a sub-project's name or prefix
 finds that group's tasks. The tree rules are ported from Atelier's `src/shared/sub-projects.ts`.
+
+The Rust compiler in `rust/status.rs` resolves all 256 precedence combinations for timeline status, filtering, minor tasks, attention and grouped counts. Run `sh rust/build.sh` to test and regenerate the checked view data. The browser collects live stage flags and combines child summaries into their parents without flattening each subtree.

@@ -1,3 +1,4 @@
+import alignment from '../../../../../alignment.json'
 import type { PromptIssue, PromptSpan, PromptView } from '../../../../../shared/contracts/workflow-prompts'
 import { spanMatches } from '../../../../../shared/prompt-spans'
 import { issuesOf, original, sentenceText } from './document'
@@ -10,7 +11,7 @@ import { issuesOf, original, sentenceText } from './document'
 export type Spot = number | 'gone' | 'unsure'
 
 /** Beyond this many pairs only what differs is compared. */
-const CELLS = 2_000_000
+const { cells: CELLS, four, one } = alignment
 /**
  * Which sentence of the longest common reading each one is. There may be several
  * such readings: a sentence that is not the same one in all of them is unsure.
@@ -22,24 +23,61 @@ function common(a: readonly string[], b: readonly string[]): Spot[] {
     while (head < a.length && head < b.length && a[head] === b[head]) head++
     while (tail < a.length - head && tail < b.length - head && a[a.length - 1 - tail] === b[b.length - 1 - tail]) tail++
   }
-  const left = Int32Array.from(a.slice(head, a.length - tail), id), right = Int32Array.from(b.slice(head, b.length - tail), id), n = left.length, m = right.length
+  const n = a.length - head - tail, m = b.length - head - tail
   const out: Spot[] = a.map((_, index) => index < head ? index : index >= a.length - tail ? index - a.length + b.length : 'unsure')
-  if (n * m > CELLS) return out
-  const table = () => Array.from({ length: n + 1 }, () => new Uint16Array(m + 1)), before = table(), after = table()
-  for (let i = 0; i < n; i++) for (let j = 0; j < m; j++) before[i + 1][j + 1] = left[i] === right[j] ? before[i][j] + 1 : Math.max(before[i][j + 1], before[i + 1][j])
-  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) after[i][j] = left[i] === right[j] ? after[i + 1][j + 1] + 1 : Math.max(after[i + 1][j], after[i][j + 1])
-  const most = after[0][0]
+  if (!n || n * m > CELLS) return out
+  if (!m) return out.fill('gone', head, head + n)
+  const left = new Int32Array(n), right = new Int32Array(m)
+  for (let i = 0; i < n; i++) left[i] = id(a[head + i])
+  for (let j = 0; j < m; j++) right[j] = id(b[head + j])
+
+  // Each row keeps its horizontal differences (one bit per cell) and the
+  // rise at the right edge. Rust resolves four cells from adjacent edges.
+  const stride = Math.ceil(m / 8), rows = new Uint8Array((n + 1) * stride)
+  const rises = new Uint8Array(n)
+  let most = 0
   for (let i = 0; i < n; i++) {
-    let at = -1, several = false, left_ = false
-    for (let j = 0; j <= m; j++) {
-      if (j < m && left[i] === right[j] && before[i][j] + 1 + after[i + 1][j + 1] === most) { several ||= at >= 0; at = j }
-      left_ ||= before[i][j] + after[i + 1][j] === most
+    const row = i * stride, value = left[i]
+    let carry = 0
+    for (let j = 0; j < m; j += 4) {
+      const byte = row + (j >> 3), shift = j & 4
+      const top = (rows[byte] >> shift) & 15
+      // Missing cells in the final four cannot match a numeric id.
+      const matches = Number(value === right[j]) | (Number(value === right[j + 1]) << 1) |
+        (Number(value === right[j + 2]) << 2) | (Number(value === right[j + 3]) << 3)
+      const edges = four[top | (carry << 4) | (matches << 5)]
+      rows[byte + stride] |= (edges & 15) << shift
+      carry = edges >> 4
     }
-    out[head + i] = at < 0 ? 'unsure' : several || left_ ? 'unsure' : head + at
+    rises[i] = carry
+    most += carry
+  }
+
+  // Walk backwards through the packed prefixes and a single suffix row.
+  // A skip or a second optimal placement makes the sentence ambiguous.
+  const below = new Uint8Array(m)
+  let last = most
+  for (let i = n - 1; i >= 0; i--) {
+    last -= rises[i]
+    let prefix = last, suffix = 0, carry = 0, at = -1, unsure = prefix === most
+    for (let j = m - 1; j >= 0; j--) {
+      prefix -= (rows[i * stride + (j >> 3)] >> (j & 7)) & 1
+      const same = left[i] === right[j]
+      if (same && prefix + 1 + suffix === most) { unsure ||= at >= 0; at = j }
+      const edges = one[below[j] | (carry << 1) | (Number(same) << 2)]
+      suffix += below[j]
+      unsure ||= prefix + suffix === most
+      below[j] = edges & 1
+      carry = edges >> 1
+    }
+    if (!unsure && at >= 0) out[head + i] = head + at
   }
   // In no reading, and every copy there is another one for certain: it is gone.
   const taken = new Set(out.filter(spot => typeof spot === 'number'))
-  return out.map((spot, index) => spot === 'unsure' && !b.some((text, at) => text === a[index] && !taken.has(at)) ? 'gone' : spot)
+  const available = new Set<string>()
+  for (let i = head; i < b.length - tail; i++) if (!taken.has(i)) available.add(b[i])
+  for (let i = head; i < a.length - tail; i++) if (out[i] === 'unsure' && !available.has(a[i])) out[i] = 'gone'
+  return out
 }
 
 const known = new WeakMap<readonly string[], WeakMap<readonly string[], Spot[]>>()
@@ -49,12 +87,19 @@ export function align(before: readonly string[], after: readonly string[]): Spot
   known.set(before, own)
   const cached = own.get(after)
   if (cached) return cached
-  const count = (texts: readonly string[]) => { const counts = new Map<string, number>(); for (const text of texts) counts.set(text, (counts.get(text) ?? 0) + 1); return counts }
-  const was = count(before), is = count(after), paired = common(before, after)
+  const positions = (texts: readonly string[]) => {
+    const result = new Map<string, number>()
+    for (let i = 0; i < texts.length; i++) result.set(texts[i], result.has(texts[i]) ? -1 : i)
+    return result
+  }
+  const was = positions(before), is = positions(after)
+  let paired: Spot[] | undefined
   const spots = before.map((text, index): Spot => {
-    // The only one of its kind, before and after, is itself wherever it went.
-    if (was.get(text) === 1 && is.get(text) === 1) return after.indexOf(text)
-    return is.get(text) ? paired[index] : 'gone'
+    const to = is.get(text)
+    if (to === undefined) return 'gone'
+    if (was.get(text)! >= 0 && to >= 0) return to
+    paired ??= common(before, after)
+    return paired[index]
   })
   own.set(after, spots)
   return spots

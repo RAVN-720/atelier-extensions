@@ -1,3 +1,4 @@
+import { bits, stages, states, status as precedence, rules, filters, mix as mixOrder } from './status.json'
 import viewCatalog from '../messages.compiled.json'
 import { compiledMessages, getLocale } from '../../../view-ui/catalog'
 const { msg, t: uiText } = compiledMessages(viewCatalog)
@@ -118,7 +119,7 @@ export function chartTime(time: number, range: { from: number; to: number }) {
  * `waiting` (等待依賴) only waits on other tasks to finish (open `blockedBy`).
  * `scheduled` (排定): its start time, or an ancestor's, is still ahead (docs/task-start-time.md).
  */
-export type TimelineStatus = 'done' | 'blocked' | 'waiting' | 'review' | 'user' | 'paused' | 'scheduled' | 'active' | 'idle'
+export type TimelineStatus = keyof typeof rules
 /** The status filter's chips; 進行中 covers paused work, and not-started work shows only under 全部. */
 export type StatusFilter = 'active' | 'scheduled' | 'waiting' | 'review' | 'user' | 'blocked' | 'done'
 export type TimelineSort = 'start' | 'updated' | 'progress'
@@ -159,20 +160,18 @@ export interface TimelineProject {
   progress: number
 }
 
-type Stage = NonNullable<OverlayTaskItem['currentStages']>[number]
 
 export function taskStatus(task: Pick<Task, 'status' | 'escalation' | 'blockedBy'>, item?: OverlayTaskItem): TimelineStatus {
-  if (task.status === 'done') return 'done'
-  const stages: Stage[] = item?.currentStages ?? []
-  const blockers = (item?.blockedBy ?? task.blockedBy ?? []).filter(blocker => blocker.status !== 'done' && blocker.status !== 'canceled')
-  if (task.escalation || item?.currentStage?.escalation || item?.hasError || stages.some(stage => stage.state === 'failed' || stage.state === 'blocked')) return 'blocked'
-  if (blockers.length) return 'waiting'
-  if (item?.askUserRequest || stages.some(stage => stage.state === 'awaiting_user')) return 'review'
-  // A human stage handed to another member waits on them, not on the owner.
-  if (item?.turn === 'human') return waitsOnViewer(item.humanAssignee) ? 'user' : 'waiting'
-  if (stages.some(stage => stage.state === 'paused')) return 'paused'
-  if (task.status === 'in_progress' || item?.running) return 'active'
-  return 'idle'
+  if (task.status === 'done') return states[precedence[bits.done]] as TimelineStatus
+  let flags = task.status === 'in_progress' || item?.running ? bits.running : 0
+  if (task.escalation || item?.currentStage?.escalation || item?.hasError) flags |= bits.blocked
+  if ((item?.blockedBy ?? task.blockedBy ?? []).some(blocker => blocker.status !== 'done' && blocker.status !== 'canceled')) flags |= bits.depends
+  if (item?.askUserRequest) flags |= bits.ask
+  if (item?.turn === 'human') flags |= waitsOnViewer(item.humanAssignee) ? bits.viewer : bits.other
+  for (const stage of item?.currentStages ?? []) {
+    if (Object.hasOwn(stages, stage.state)) flags |= stages[stage.state as keyof typeof stages]
+  }
+  return states[precedence[flags]] as TimelineStatus
 }
 
 export function taskProgress(task: Pick<Task, 'status'>, item?: Pick<OverlayTaskItem, 'progress'>): number {
@@ -208,7 +207,8 @@ export function taskSpan(task: Pick<Task, 'status' | 'createdAt' | 'completedAt'
 export function buildTimeline({ projects, tasks, items, now }: { projects: Project[]; tasks: Task[]; items: OverlayTaskItem[]; now: number }): TimelineProject[] {
   const byId = new Map<string, Task>()
   for (const task of tasks) if (task.status !== 'canceled') byId.set(task.id, task)
-  const itemOf = new Map(items.map(item => [item.id, item]))
+  const itemOf = new Map<string, OverlayTaskItem>()
+  for (const item of items) itemOf.set(item.id, item)
   const shaped = new Map<string, TimelineTask & { parentId: string | null }>()
   for (const task of byId.values()) {
     if (!task.projectId) continue
@@ -231,26 +231,34 @@ export function buildTimeline({ projects, tasks, items, now }: { projects: Proje
     if (parent && parent.projectId === task.projectId) parent.children.push(task)
     else roots.push(task)
   }
-  // Children first, so a parent's span and progress take in every level below it.
-  const settle = (task: TimelineTask & { parentId: string | null }) => {
-    task.children.forEach(child => settle(child as TimelineTask & { parentId: string | null }))
-    // A fragment: top level, no sub-tasks, nothing waiting on the user.
-    task.minor = !task.parentId && !task.children.length && !needsUser(task) && task.status !== 'blocked' && task.status !== 'waiting'
-    if (!task.children.length) return
-    task.tally = { done: task.children.filter(child => child.status === 'done').length, total: task.children.length }
-    task.start = Math.min(task.start, ...task.children.map(child => child.start))
-    task.end = Math.max(task.end, ...task.children.map(child => child.end).filter(end => end <= horizon(now)))
-    if (task.status !== 'done') task.progress = mean(task.children.map(child => child.progress))
-  }
-  roots.forEach(settle)
-  // A sub-task without a node of its own sits where its parent does (a search lists it on its own).
-  const inherit = (task: TimelineTask, from: string | undefined) => {
+  // Inherit the parent group on descent. Aggregate each child's final span
+  // on the way back, without allocating arrays or spreading wide sibling sets.
+  const latest = horizon(now)
+  const settle = (task: TimelineTask & { parentId?: string | null }, from?: string) => {
     if (!task.subProjectId && from) task.subProjectId = from
-    task.children.forEach(child => inherit(child, task.subProjectId))
+    const total = task.children.length
+    task.minor = !task.parentId && !total && rules[task.status].minor
+    if (!total) return
+    let done = 0, progress = 0
+    for (const child of task.children) {
+      settle(child, task.subProjectId)
+      if (child.status === 'done') done++
+      progress += child.progress
+      task.start = Math.min(task.start, child.start)
+      if (child.end <= latest) task.end = Math.max(task.end, child.end)
+    }
+    task.tally = { done, total }
+    if (task.status !== 'done') task.progress = progress / total
   }
-  roots.forEach(task => inherit(task, undefined))
+  const byProject = new Map<string, typeof roots>()
+  for (const root of roots) {
+    settle(root)
+    const list = byProject.get(root.projectId)
+    if (list) list.push(root)
+    else byProject.set(root.projectId, [root])
+  }
   return projects.filter(project => !isMatter(project)).map(project => {
-    const own = roots.filter(task => task.projectId === project.id).map(strip)
+    const own = (byProject.get(project.id) ?? []).map(strip)
     const major = own.filter(task => !task.minor)
     return { project, tasks: own, progress: mean((major.length ? major : own).map(task => task.progress)) }
   })
@@ -259,10 +267,10 @@ export function buildTimeline({ projects, tasks, items, now }: { projects: Proje
 const strip = ({ parentId: _parentId, children, ...task }: TimelineTask & { parentId?: string | null }): TimelineTask => ({ ...task, children: children.map(strip) })
 const mean = (values: number[]) => values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : 0
 
-export const FILTER_OF: Record<TimelineStatus, StatusFilter | null> = { done: 'done', blocked: 'blocked', waiting: 'waiting', review: 'review', user: 'user', paused: 'active', scheduled: 'scheduled', active: 'active', idle: null }
+export const FILTER_OF = filters as Record<TimelineStatus, StatusFilter | null>
 
 /** Work waiting on the user: their turn, or a form to answer. */
-export const needsUser = (task: Pick<TimelineTask, 'status'>) => task.status === 'user' || task.status === 'review'
+export const needsUser = (task: Pick<TimelineTask, 'status'>) => rules[task.status].attention
 
 export interface TimelineView {
   /** Empty means 全部. */
@@ -305,10 +313,20 @@ export function sortTasks(tasks: TimelineTask[], sort: TimelineSort): TimelineTa
   return [...tasks].sort(order).map(task => task.children.length ? { ...task, children: sortTasks(task.children, sort) } : task)
 }
 
-/** Every task with its sub-tasks, to any depth, parents first. */
-export const flatTasks = (tasks: TimelineTask[]): TimelineTask[] => tasks.flatMap(task => [task, ...flatTasks(task.children)])
-/** The last level: every task without sub-tasks of its own, at any depth (a top-level task without any is one). */
-export const leafTasks = (tasks: TimelineTask[]): TimelineTask[] => tasks.flatMap(task => task.children.length ? leafTasks(task.children) : [task])
+/** Preorder with one output array, even for a deeply nested search result. */
+function collect(tasks: TimelineTask[], leaves: boolean): TimelineTask[] {
+  const out: TimelineTask[] = []
+  const visit = (list: TimelineTask[]) => {
+    for (const task of list) {
+      if (!leaves || !task.children.length) out.push(task)
+      if (task.children.length) visit(task.children)
+    }
+  }
+  visit(tasks)
+  return out
+}
+export const flatTasks = (tasks: TimelineTask[]) => collect(tasks, false)
+export const leafTasks = (tasks: TimelineTask[]) => collect(tasks, true)
 
 /** Tasks (sub-tasks included) waiting on the user: the ⚠ badge's count. */
 export function attentionCount(projects: TimelineProject[]): number {
@@ -531,7 +549,7 @@ export function chartRange(projects: TimelineProject[], now: number, { withMinor
 /*
  * Sub-project grouping (Atelier docs/sub-projects.md). The view cannot import
  * Atelier's core, so the tree rules below are ported from
- * src/shared/sub-projects.ts (subProjectForest, flattenSubProjects,
+ * src/shared/sub-projects.ts (subProjectForest,
  * groupBySubProject, segmentLabel); keep their behaviour identical.
  */
 type SubProject = TimelineSubProjectInput
@@ -553,7 +571,9 @@ function subProjectForest(list: readonly SubProject[], projectId: string): SubPr
   const children = new Map<string | null, SubProject[]>()
   for (const node of own) {
     const parent = node.parentId && ids.has(node.parentId) && node.parentId !== node.id ? node.parentId : null
-    children.set(parent, [...(children.get(parent) ?? []), node])
+    const siblings = children.get(parent)
+    if (siblings) siblings.push(node)
+    else children.set(parent, [node])
   }
   const seen = new Set<string>()
   const build = (parent: string | null, depth: number): SubProjectTreeNode[] =>
@@ -572,7 +592,6 @@ function subProjectForest(list: readonly SubProject[], projectId: string): SubPr
   return forest
 }
 
-const flattenSubProjects = (forest: readonly SubProjectTreeNode[]): SubProjectTreeNode[] => forest.flatMap(entry => [entry, ...flattenSubProjects(entry.children)])
 
 export interface SubProjectGroup<T> {
   /** null: the project's own tasks (未分組). */
@@ -592,11 +611,14 @@ export interface SubProjectGroup<T> {
  */
 export function groupBySubProject<T extends { subProjectId?: string | null }>(tasks: readonly T[], list: readonly SubProject[], projectId: string): SubProjectGroup<T>[] {
   const forest = subProjectForest(list, projectId)
-  const known = new Set(flattenSubProjects(forest).map(entry => entry.node.id))
+  const known = new Set<string>()
+  for (const node of list) if (node.projectId === projectId) known.add(node.id)
   const direct = new Map<string | null, T[]>()
   for (const task of tasks) {
     const key = task.subProjectId && known.has(task.subProjectId) ? task.subProjectId : null
-    direct.set(key, [...(direct.get(key) ?? []), task])
+    const bucket = direct.get(key)
+    if (bucket) bucket.push(task)
+    else direct.set(key, [task])
   }
   const build = (entries: readonly SubProjectTreeNode[]): SubProjectGroup<T>[] => entries.flatMap(entry => {
     const children = build(entry.children)
@@ -626,9 +648,8 @@ export function groupKeys(tasks: readonly TimelineTask[], list: readonly SubProj
 }
 
 /** The summary bar's segments, left to right: finished work first, what stops it last. */
-export const MIX_ORDER = ['done', 'active', 'scheduled', 'idle', 'review', 'waiting', 'blocked'] as const
-export type MixStatus = (typeof MIX_ORDER)[number]
-const MIX_OF: Record<TimelineStatus, MixStatus> = { done: 'done', active: 'active', paused: 'active', scheduled: 'scheduled', idle: 'idle', review: 'review', user: 'review', waiting: 'waiting', blocked: 'blocked' }
+export type MixStatus = Exclude<TimelineStatus, 'paused' | 'user'>
+export const MIX_ORDER = mixOrder as readonly MixStatus[]
 
 /**
  * Where a grouped project's rows sit, counted from the block's head: header
@@ -653,7 +674,9 @@ export type GroupLane<P> =
   | { kind: 'done'; key: string; count: number; open: boolean; start: number; end: number; at: LaneAt }
 
 /** Finished with nothing left open under it: what a group's ✓ 已完成 chip may hold. A done parent with open sub-tasks shown stays out. */
-export const finishedTask = (task: TimelineTask) => task.status === 'done' && flatTasks(task.children).every(child => child.status === 'done')
+export function finishedTask(task: TimelineTask): boolean {
+  return task.status === 'done' && task.children.every(finishedTask)
+}
 
 /** A project's nodes whose name or prefix holds `query`, with every node under them: a search for a group shows its tasks. */
 export function matchingSubProjects(list: readonly SubProject[], projectId: string, query: string): Set<string> {
@@ -681,31 +704,56 @@ export function groupLanes<P extends { rows: number }>(tasks: readonly TimelineT
 }): { lanes: Array<GroupLane<P>>; groups: number; rows: number } {
   const lanes: Array<GroupLane<P>> = []
   let groups = 0, rows = 0
-  const subtree = (group: SubProjectGroup<TimelineTask>): TimelineTask[] => [...group.tasks, ...group.children.flatMap(subtree)]
+  // Postorder summaries are shared by every ancestor. Only the visible
+  // groups run the caller's folding and packing callbacks, in display order.
+  const summaries = new Map<SubProjectGroup<TimelineTask>, ReturnType<typeof summarize>>()
+  function summarize(tasks: readonly TimelineTask[]) {
+    let start = Infinity, end = -Infinity, count = 0
+    const counts = new Array<number>(MIX_ORDER.length).fill(0)
+    const scan = (task: TimelineTask) => {
+      start = Math.min(start, task.start)
+      end = Math.max(end, task.end)
+      if (task.children.length) task.children.forEach(scan)
+      else { count++; counts[rules[task.status].group]++ }
+    }
+    tasks.forEach(scan)
+    return { start, end, count, counts }
+  }
+  const measure = (group: SubProjectGroup<TimelineTask>) => {
+    const total = summarize(group.tasks)
+    for (const child of group.children) {
+      measure(child)
+      const part = summaries.get(child)!
+      total.start = Math.min(total.start, part.start)
+      total.end = Math.max(total.end, part.end)
+      total.count += part.count
+      for (let i = 0; i < total.counts.length; i++) total.counts[i] += part.counts[i]
+    }
+    summaries.set(group, total)
+  }
   const visit = (group: SubProjectGroup<TimelineTask>) => {
     const key = groupKey(group.node, projectId)
-    const all = subtree(group), leaves = leafTasks(all), every = flatTasks(all)
+    const { counts, count, start, end } = summaries.get(group)!
     const isFolded = folded(key)
-    const counts = new Map<MixStatus, number>()
-    for (const task of leaves) counts.set(MIX_OF[task.status], (counts.get(MIX_OF[task.status]) ?? 0) + 1)
     lanes.push({
       kind: 'group', key, name: group.node ? subProjectName(group.node) : uiText(UNGROUPED_LABEL), depth: group.depth, folded: isFolded, at: { groups, rows },
-      count: leaves.length, done: counts.get('done') ?? 0, blocked: counts.get('blocked') ?? 0,
-      mix: MIX_ORDER.filter(status => counts.get(status)).map(status => ({ status, count: counts.get(status)! })),
-      start: Math.min(...every.map(task => task.start)), end: Math.max(...every.map(task => task.end))
+      count, done: counts[rules.done.group], blocked: counts[rules.blocked.group],
+      mix: MIX_ORDER.flatMap((status, index) => counts[index] ? [{ status, count: counts[index] }] : []),
+      start, end
     })
     groups++
     if (isFolded) return
-    const open = foldDone ? group.tasks.filter(task => !finishedTask(task)) : group.tasks
-    const finished = foldDone ? group.tasks.filter(finishedTask) : []
+    const open: TimelineTask[] = foldDone ? [] : group.tasks
+    const finished: TimelineTask[] = []
+    if (foldDone) for (const task of group.tasks) (finishedTask(task) ? finished : open).push(task)
     if (open.length) {
       const packed = pack(open)
       lanes.push({ kind: 'rows', key, done: false, at: { groups, rows }, packed })
       rows += packed.rows
     }
     if (finished.length) {
-      const isOpen = doneOpen(key), spans = flatTasks(finished)
-      lanes.push({ kind: 'done', key, count: leafTasks(finished).length, open: isOpen, start: Math.min(...spans.map(task => task.start)), end: Math.max(...spans.map(task => task.end)), at: { groups, rows } })
+      const isOpen = doneOpen(key), span = summarize(finished)
+      lanes.push({ kind: 'done', key, count: span.count, open: isOpen, start: span.start, end: span.end, at: { groups, rows } })
       rows++
       if (isOpen) {
         const packed = pack(finished)
@@ -718,6 +766,7 @@ export function groupLanes<P extends { rows: number }>(tasks: readonly TimelineT
   const found = groupBySubProject(tasks, list, projectId)
   // Nothing shown sits on a node: no lone 未分組 header, the project draws as it would without sub-projects.
   if (found.every(group => !group.node)) return { lanes: [], groups: 0, rows: 0 }
+  found.forEach(measure)
   found.forEach(visit)
   return { lanes, groups, rows }
 }
