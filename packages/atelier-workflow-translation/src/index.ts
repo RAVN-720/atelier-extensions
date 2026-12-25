@@ -1,4 +1,4 @@
-import { startTranslationScheduler, type TranslationSchedulerHost } from './scheduler'
+import { startTranslationScheduler, type TranslationSchedulerHost } from '../dist/scheduler.js'
 import { createTranslationService } from './translation'
 
 export function activate(context: { features: { register<T extends object>(id: string, feature: T): void }; onDispose(cleanup: () => void): void }) {

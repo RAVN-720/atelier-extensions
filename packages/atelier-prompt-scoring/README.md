@@ -19,3 +19,8 @@ Rust indexes bundle membership and streams one row of co-bundled rules at a time
 After changing the kernel, run `sh rust/build.sh` with the Rust `wasm32-unknown-unknown` target installed. This runs native tests and updates the embedded module and checksums. Then run `npm run build` and `npm test`.
 
 Version 1.4.3 uses the shared Rust scanner for model replies. Rebuild it from the repository root with `sh tools/model-json/build.sh` and the `wasm32-unknown-unknown` target before rebuilding the three consumers. The generated scanner is bundled into the extension.
+
+The server reads prompt structure and language with the shared Rust scanner in
+`tools/prompt-read`. Rebuild with `sh tools/prompt-read/build.sh` from the
+repository root (Rust 1.91.1, `wasm32-unknown-unknown`), then rebuild both
+prompt scoring and workflow optimizer. The browser view uses its own reader.

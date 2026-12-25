@@ -1,3 +1,5 @@
+import * as serverReader from '../src/shared/prompt-text'
+import * as viewReader from '../view/shared/prompt-text'
 import { expect, it } from 'vitest'
 import type { PromptDecision, PromptIssue, PromptMoveTarget } from '../src/shared/contracts/workflow-prompts'
 import { applyEdits, pairSentences, diffText, promptSentences, sentenceSpan, sentenceTexts } from '../src/shared/prompt-text'
@@ -172,4 +174,17 @@ it('preserves alias callbacks across nested plans and interrupted comparisons', 
 it('keeps UTF-16 offsets when different emoji share their first code unit', () => {
   const base = '第一句。🐈 Read. Next.', next = '第一句。🐦 Read. Next.'
   expect(applyEdits(base, diffText(base, next))).toBe(next)
+})
+
+it('keeps Rust offsets and hidden text aligned with the editor across reader sizes', () => {
+  const text = [
+    '---', 'name: Test', '---', '# 😀 標題', '| Title |', '| :- |', '| 內容 |',
+    '1) Hello。', '   延續', '> > Quote', 'A. Next！中文；第二句', '  <!-- note -->',
+    '~~~', 'line 1', ' --- ', '~~~', '***', '<!-- -->', '\ud800', '  @file'
+  ].join('\n')
+  for (const input of [text, 'a'.repeat(33_000) + '\n' + text, '---\n', '', '🌕\n~~~\ncode']) {
+    for (const key of ['promptSentences', 'promptLocale', 'hiddenRegions', 'hiddenLines', 'frontMatter', 'promptLines'] as const) {
+      expect(serverReader[key](input)).toEqual(viewReader[key](input))
+    }
+  }
 })

@@ -7,3 +7,8 @@ The package is separate from prompt scoring. Workflow prompts still use the orig
 Build with `npm run build` on Node 22.13 or later. Run `npm test` to test the installed entrypoint with offline model and storage fixtures.
 
 Version 1.1.3 uses the shared Rust scanner for model replies. Rebuild it from the repository root with `sh tools/model-json/build.sh` and the `wasm32-unknown-unknown` target before rebuilding the three consumers. The generated scanner is bundled into the extension.
+
+The Rust policy owns scheduler admission, wake coalescing, quotas and retry
+timing. Node owns timers, model calls and storage. Rebuild the embedded module
+with `sh rust/build.sh` (Rust 1.91.1 and `wasm32-unknown-unknown`), then run
+`npm run build` and `npm test`.

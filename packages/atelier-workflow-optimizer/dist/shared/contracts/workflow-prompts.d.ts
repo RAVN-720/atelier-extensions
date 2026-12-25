@@ -3,7 +3,7 @@
  * text, its score, the places at fault, and every way to change it. Shared by
  * the daemon handlers (`workflowPrompt.*`, `skill.*`) and the workflow pages.
  */
-import type { LocaleTexts } from '../localized-text';
+type LocaleTexts = Record<string, string>;
 import type { PROMPT_DIMENSION_KEYS, PROMPT_LAYER_KEYS } from '../prompt-keys';
 export type PromptTargetKind = 'workflow' | 'step' | 'skill';
 /** A skill is read inside one step: its findings depend on what else that run receives. */
@@ -476,3 +476,4 @@ export interface SkillAPI {
         locales?: string[];
     }): Promise<PromptWriteResult>;
 }
+export {};

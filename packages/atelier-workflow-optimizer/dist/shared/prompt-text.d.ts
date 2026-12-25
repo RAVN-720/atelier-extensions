@@ -18,24 +18,21 @@ export interface PromptSentence extends TextRange {
 export interface TextEdit extends TextRange {
     text: string;
 }
-/** The front matter block at the top, when there is one. */
-export declare function frontMatter(text: string): {
-    end: number;
-    body: string;
-} | null;
-/** A line that is written in a language and holds no sentence: the words of a heading, or the head of a table. */
 export interface PromptLine extends TextRange {
     kind: 'heading' | 'header';
     lineStart: number;
     lineEnd: number;
 }
-export declare function promptLines(text: string): PromptLine[];
-/** The lines of a text that are not read as instructions: front matter, code fences and comments. */
-export declare function hiddenLines(text: string): string[];
 export interface HiddenRegion extends TextRange {
     kind: 'frontmatter' | 'code' | 'comment';
 }
-/** Structural homes of hidden text, including empty fences and their delimiters. */
+type Front = {
+    end: number;
+    body: string;
+} | null;
+export declare function frontMatter(text: string): Front;
+export declare function promptLines(text: string): PromptLine[];
+export declare function hiddenLines(text: string): string[];
 export declare function hiddenRegions(text: string): HiddenRegion[];
 export declare const promptSentences: (text: string) => PromptSentence[];
 /** The sentence a range belongs to: the one it equals, or the only one that holds it. */
