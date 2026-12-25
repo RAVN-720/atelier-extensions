@@ -544,3 +544,31 @@ it.each(['filesBefore', 'bytesBefore', 'bytesAfter'].flatMap(field =>
   await expect(sessions.run({ source: 'host' })).resolves.toBeNull()
   expect(existsSync(sessions.marker())).toBe(false)
 })
+
+it('keeps just the last nonblank report across fragmented output and trailing blank lines', async () => {
+  holdChild()
+  const pending = runAgentOutputsArchive({ source: 'daily', dryRun: true })
+  await vi.waitFor(() => expect(children).toHaveLength(1))
+  const data = JSON.stringify(report())
+  for (const part of ['diagnostic', '\n'.repeat(200_000), 'tail\n' + data.slice(0, 7), data.slice(7), '\r\n \n']) {
+    children[0].stdout.emit('data', part)
+  }
+  children[0].finish(null, '\t')
+  await expect(pending).resolves.toMatchObject({ deleted: 1, dryRun: true })
+})
+
+it('bounds per-service warning history and logs an evicted error again', async () => {
+  let id = 0
+  const failed = createAgentOutputsService({ ...dependencies, readRefs: () => {
+    throw new Error('fixture failure ' + id)
+  } }, host.script)
+  const run = () => failed.run({ source: 'daily', dryRun: true })
+  await run()
+  await run()
+  expect(warn).toHaveBeenCalledTimes(1)
+  for (id = 1; id <= 128; id++) await run()
+  id = 0
+  await run()
+  expect(warn).toHaveBeenCalledTimes(130)
+  expect(host.fork).not.toHaveBeenCalled()
+})
