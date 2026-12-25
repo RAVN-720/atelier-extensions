@@ -1,5 +1,6 @@
 //! Evidence stays on the host. Request only the pattern matches needed for
 //! this verdict, in priority order. No transcript crosses the Wasm boundary.
+mod admission;
 #[repr(u32)]
 #[derive(Clone, Copy)]
 enum Fact {
@@ -119,10 +120,13 @@ fn assess(
     Unconfirmed
 }
 
+// Rust selects the evidence source and pattern. The host keeps transcript
+// bytes local and supplies the existing ECMAScript regex implementation.
 #[cfg(target_arch = "wasm32")]
 #[link(wasm_import_module = "evidence")]
 extern "C" {
-    fn matches(index: u32) -> i32;
+    fn matches(index: u32, pattern: *const u8, bytes: usize, insensitive: bool, source: u32)
+        -> i32;
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -133,10 +137,71 @@ pub extern "C" fn gate(
     now: f64,
     recovered: bool,
     success: bool,
-) -> u32 {
-    assess(version, observed, now, recovered, success, |fact| unsafe {
-        matches(fact as u32) != 0
-    }) as u32
+    prose: bool,
+    unknown_exit: bool,
+    provider: bool,
+    cwd: bool,
+    command: bool,
+) -> i32 {
+    use Fact::*;
+    let outcome = assess(version, observed, now, recovered, success, |fact| {
+        let find = |p: &'static str, insensitive: bool, source: u32| unsafe {
+            matches(fact as u32, p.as_ptr(), p.len(), insensitive, source) != 0
+        };
+        match fact {
+            Prose => prose,
+            UnknownExit => unknown_exit,
+            Provider => provider,
+            Cwd => cwd,
+            Empty => find(
+                r#"(?:RESOURCE BLOCKED: Another task holds (?:desktop|simulator)\.lock; wait, do not bypass\.|RESOURCE BLOCKED: Another task holds simulator\.lock\. Do not poll or write a wait loop; report that the iOS Simulator is busy and stop, or retry once later\.|RESOURCE QUEUED: the iOS Simulator is in use by another task\. Atelier queued this stage \(position \d+\)\. End your turn now: do not poll, sleep or write a wait loop\. Atelier resumes this session when the Simulator is free; then rerun this command\.)"#,
+                true,
+                1,
+            ),
+            Wait => find(
+                r#"Another task holds|RESOURCE QUEUED:|另有任務.*(?:鎖|占用)"#,
+                false,
+                0,
+            ),
+            Blocker => find(r#"ENOSPC|memory pressure|Cannot find module|429"#, false, 2),
+            Diagnostic => {
+                command
+                    && find(
+                        r#"\b(?:cat|head|tail|less|more|rg|grep|find|ls|git\s+(?:show|log)|sqlite3)\b"#,
+                        false,
+                        3,
+                    )
+            }
+            Search => find(
+                r#"no matches found:|(?:rg|grep|find):.*(?:No such file|os error 2)"#,
+                true,
+                0,
+            ),
+            NoSpace => find(r#"ENOSPC"#, false, 0),
+            Test => find(
+                r#"AssertionError|Test Files[^\n]*failed|expected[^\n]*received"#,
+                true,
+                0,
+            ),
+            Memory => find(
+                r#"RESOURCE BLOCKED:.*(?:memory pressure|memory.*(?:free|insufficient))"#,
+                true,
+                0,
+            ),
+            Disk => find(r#"\bENOSPC\b|no space left on device"#, true, 0),
+            Rate => find(r#"\b429\b.*Too Many Requests|rate limit exceeded"#, true, 0),
+            Dependency => find(r#"Cannot find module ['"]([^'"]+)['"]"#, false, 0),
+            ScopedCommand => command && !find(r#"\bcd\s|--prefix\b|\s-C\s"#, false, 3),
+            Permission => find(r#"Permission denied|EACCES"#, false, 0),
+            Service => find(r#"ECONNREFUSED|ENOTFOUND|service unavailable"#, true, 0),
+        }
+    });
+    match outcome {
+        Outcome::Recovered | Outcome::Success | Outcome::Waiting | Outcome::Usage => {
+            -(outcome as i32)
+        }
+        _ => outcome as i32,
+    }
 }
 
 #[no_mangle]

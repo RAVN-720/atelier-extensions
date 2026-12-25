@@ -2,7 +2,7 @@
 import Database from 'better-sqlite3'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { migrateEnvironmentIncidents } from '@atelier-main/db/environment-incidents'
-import { assessIncidentEvidence, decideIncident as decideWithHost } from '../src/environment-incident-decision'
+import { assessIncidentEvidence, decideIncident as decideWithHost } from '../src/index'
 import { environmentIncidentHost, type EnvironmentIncidentHost } from '@atelier-main/environment-incident-runtime'
 import { deliverIncidentEvents, enqueueObservation, incidentBlocked, openIncidents, pendingObservation, type IncidentObservation } from '@atelier-main/environment-incident-store'
 import { setIncidentMode, incidentMode, incidentCircuitOpen, recordIncidentDecisionFailure } from '@atelier-main/environment-incident-policy'
@@ -104,4 +104,36 @@ it('retains a genuine recurrence after cooldown but does not reopen the old even
   expect(next).toBeTruthy()
   expect(next).not.toBe(first)
   expect(openIncidents(db, 'host-a')).toHaveLength(1)
+})
+
+it('closes changed snapshots and rechecks edited evidence before linking', async () => {
+  const first = await link()
+  const item = observation('changed', 'b')
+  enqueueObservation(db, item)
+  const vote = vi.fn().mockResolvedValueOnce({ incident: 'environmental' })
+    .mockImplementationOnce(async () => {
+      db.prepare('UPDATE environment_incidents SET evidence=? WHERE id=?').run('Updated failure', first)
+      return { match: 'i0' }
+    }).mockResolvedValueOnce({ match: 'i0' })
+  expect(await decideIncident(db, item, create, vote)).toBe(first)
+  expect(vote).toHaveBeenCalledTimes(3)
+  expect(vote.mock.calls[2][0].questions.match.criteria.i0.evidence).toBe('Updated failure')
+  // A live SQLite reader from the first, short-circuited pass would block DDL.
+  db.exec('CREATE TABLE cursor_check(value); DROP TABLE cursor_check')
+})
+
+it('keeps a changing snapshot pending and never narrows an overflowing match into i0', async () => {
+  const first = await link()
+  const item = observation('unstable', 'b')
+  enqueueObservation(db, item)
+  const vote = vi.fn().mockResolvedValueOnce({ incident: 'environmental' })
+    .mockImplementation(async () => {
+      db.prepare("UPDATE environment_incidents SET evidence=evidence || '!' WHERE id=?").run(first)
+      return { match: 'i0' }
+    })
+  await expect(decideIncident(db, item, create, vote)).rejects.toThrow('Incident candidates changed')
+  expect(vote).toHaveBeenCalledTimes(5)
+  await expect(decideIncident(db, item, create, decision('i4294967296'))).rejects.toThrow('Invalid incident match')
+  expect(state(item.id)).toBe('pending')
+  expect(incidentBlocked(db, 'b')).toBe(false)
 })
