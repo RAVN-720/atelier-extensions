@@ -180,64 +180,38 @@ function pickVendorAvatarUrls(resources) {
     const urls = ordered.map((resource) => vendorAvatarUrl(resource.url)).filter((url) => Boolean(url));
     return [...new Set(urls)];
 }
-const ICON_REL = /^(?:shortcut\s+icon|icon|apple-touch-icon(?:-precomposed)?|mask-icon)$/i;
-function largestSize(sizes) {
-    if (!sizes)
-        return 0;
-    if (/^any$/i.test(sizes.trim()))
-        return 512;
-    let best = 0;
-    for (const token of sizes.trim().split(/\s+/)) {
-        const match = /^(\d+)[xX](\d+)$/.exec(token);
-        if (match)
-            best = Math.max(best, Number(match[1]));
-    }
-    return best;
-}
-function attribute(tag, name) {
-    const match = new RegExp(`\\b${name}\\s*=\\s*("([^"]*)"|'([^']*)'|([^\\s"'>]+))`, 'i').exec(tag);
-    if (!match)
-        return undefined;
-    return (match[2] ?? match[3] ?? match[4])?.trim();
-}
+const scanLinks = require('../dist/rules.js');
 /**
  * Icon hrefs declared by a page, best first: a declared size closest to a
  * crisp 64px beats an undeclared one, and `.ico` sorts last because it is the
  * legacy catch-all we can always reach at `/favicon.ico` anyway.
  */
 function parseIconLinks(html, pageUrl) {
-    const ranked = [];
-    const tags = html.match(/<link\b[^>]*>/gi) ?? [];
-    tags.forEach((tag, order) => {
-        const rel = attribute(tag, 'rel');
-        if (!rel || !ICON_REL.test(rel.trim()))
-            return;
-        const href = attribute(tag, 'href');
-        if (!href)
-            return;
-        let absolute;
+    // Keep one candidate per absolute URL. A later higher score gets the
+    // later position, just as sorting the full list before deduplication did.
+    const ranked = new Map();
+    let order = 0;
+    scanLinks(html, (start, end, score) => {
+        let link;
         try {
-            absolute = new URL(href, pageUrl).toString();
+            link = new URL(html.slice(start, end), pageUrl);
         }
         catch {
             return;
         }
-        if (!/^https?:$/.test(new URL(absolute).protocol))
+        if (link.protocol !== 'https:' && link.protocol !== 'http:')
             return;
-        const size = largestSize(attribute(tag, 'sizes'));
-        // 64px is the sweet spot: big enough for a 18px icon on a retina panel,
-        // small enough that we do not inline a 512px app icon into the database.
-        let score = size > 0 ? 100 - Math.min(Math.abs(size - 64), 99) : 20;
-        if (/\.svg(?:$|[?#])/i.test(absolute))
+        const href = link.href;
+        if (/\.svg(?:$|[?#])/i.test(href))
             score += 40;
-        if (/\.ico(?:$|[?#])/i.test(absolute))
+        if (/\.ico(?:$|[?#])/i.test(href))
             score -= 30;
-        if (/mask-icon/i.test(rel))
-            score -= 50;
-        ranked.push({ href: absolute, score, order });
+        const previous = ranked.get(href);
+        if (!previous || previous.score < score)
+            ranked.set(href, { href, score, order });
+        order++;
     });
-    ranked.sort((a, b) => (b.score - a.score) || (a.order - b.order));
-    return [...new Set(ranked.map((entry) => entry.href))];
+    return [...ranked.values()].sort((a, b) => b.score - a.score || a.order - b.order).map(entry => entry.href);
 }
 /** True when a fetched body is something an `<img>` can actually paint. */
 function isFaviconContentType(contentType) {
