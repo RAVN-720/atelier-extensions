@@ -1,6 +1,7 @@
 //! URL parsing and DNS remain with the host. Rust checks literal addresses and
 //! scans page-declared icon links at UTF-16 offsets.
 mod addresses;
+mod ranking;
 mod sources;
 use std::cell::RefCell;
 type Text<'a> = &'a [u16];
@@ -144,6 +145,7 @@ pub extern "C" fn reserve(n: usize) -> *mut u16 {
     })
 }
 #[cfg(target_arch = "wasm32")]
+#[link(wasm_import_module = "env")]
 extern "C" {
     fn emit(start: usize, end: usize, score: i32);
 }
