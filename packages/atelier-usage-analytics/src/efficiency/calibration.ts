@@ -1,7 +1,41 @@
+import { wasm } from '../policy-wasm.json'
+
+interface Engine {
+  memory: WebAssembly.Memory
+  reserve(length: number): number
+  evaluate(method: number): number
+  output(): number
+}
+
+const moduleBytes = new WebAssembly.Module(Buffer.from(wasm, 'base64'))
+let instance: Engine | undefined
+function engine() {
+  return instance ??= new WebAssembly.Instance(moduleBytes).exports as unknown as Engine
+}
+
+export function evaluate<T>(method: number, capacity: number, write: (put: (n: number) => void) => void): T {
+  const guest = engine()
+  try {
+    const bytes = capacity * 8
+    if (bytes > 0x7fffffff) throw new RangeError('Usage history exceeds the Wasm address space')
+    const pointer = guest.reserve(bytes)
+    const data = new DataView(guest.memory.buffer, pointer, bytes)
+    let offset = 0
+    write(value => { data.setFloat64(offset, value, true); offset += 8 })
+    if (offset < bytes) guest.reserve(offset)
+    const size = guest.evaluate(method)
+    if (!size) throw new Error('Invalid usage records')
+    return JSON.parse(Buffer.from(guest.memory.buffer, guest.output(), size).toString('utf8'))
+  } catch (error) {
+    instance = undefined
+    throw error
+  } finally {
+    if (guest.memory.buffer.byteLength > 8 * 1024 * 1024) instance = undefined
+  }
+}
+
 /** Reconstruct forecasts at intake, independently of delivery credit and retries. */
 export const DAY_MS = 86_400_000
-const MIN_HISTORY = 10
-const NEIGHBORS = 8
 const dimensions = ['effort', 'uncertainty', 'scope', 'verification'] as const
 type Dimensions = Record<typeof dimensions[number], number>
 export interface Sample extends Partial<Dimensions> {
@@ -46,81 +80,59 @@ export interface Calibration {
   trend: DeliveryDay[]
 }
 
-function valid(s: Sample): boolean {
-  return s.points > 0 && s.points <= 9 && s.created > 0 && s.assessed != null && s.assessed >= s.created &&
-    (s.credited == null || s.assessed < s.credited) &&
-    dimensions.every(k => Number.isInteger(s[k]) && s[k]! >= 0 && s[k]! <= 2) &&
-    dimensions.reduce((n,k) => n + s[k]!, 1) === s.points
-}
+type Prediction = Pick<CalibrationRow, 'expected' | 'calibratedPoints' | 'samples'> & { baseline: number }
+type RawRow = Pick<CalibrationRow, 'points' | 'calibratedPoints' | 'samples' | 'expected' | 'actual' | 'excess'> & { taskId: number }
+type RawReport = Omit<Calibration, 'rows' | 'active' | 'trend' | 'eligible'> & { rows: RawRow[]; active: RawRow[] }
 
-function distance(s: Sample, t: Sample) {
-  // A different workflow or project costs one full dimension. Total points
-  // also matter: tasks of equal size can have quite different risk profiles.
-  return Math.abs(s.points - t.points) + (s.workflow === t.workflow ? 0 : 2) +
-    (s.project === t.project ? 0 : 2) +
-    dimensions.reduce((n,k) => n + Math.abs(s[k]! - t[k]!), 0)
-}
-
-function medianRate(group: Sample[]) {
-  const rates = group.map(t => t.actual / t.points).sort((a,b) => a-b)
-  const mid = Math.floor(rates.length / 2)
-  return rates.length % 2 ? rates[mid] : (rates[mid - 1] + rates[mid]) / 2
+// Preserve the host locale for tie breaks without passing strings into Wasm.
+function evaluateSamples<T>(method: number, samples: Sample[], from: number, to: number) {
+  const names = [...new Set(samples.map(s => s.id))].sort((a, b) => a.localeCompare(b))
+  const ids = new Map(names.map((name, i) => [name, i]))
+  const keys = new Map<string | null, number>()
+  function intern(key: string | null) {
+    if (!keys.has(key)) keys.set(key, keys.size)
+    return keys.get(key)!
+  }
+  const result = evaluate<T>(method, 2 + samples.length * 13, put => {
+    put(from)
+    put(to)
+    for (const s of samples) {
+      put(ids.get(s.id)!)
+      put(intern(s.project))
+      put(intern(s.workflow))
+      put(s.points)
+      put(s.created)
+      put(s.assessed ?? NaN)
+      put(s.credited ?? NaN)
+      put(s.lastAt)
+      put(s.actual)
+      for (const key of dimensions) put(typeof s[key] === 'number' ? s[key] : NaN)
+    }
+  })
+  return { result, names }
 }
 
 export function forecast(task: Sample, history: Sample[]) {
-  if (!valid(task)) return null
-  const prior = history.filter(s => s.id !== task.id && s.credited != null && s.credited < task.created &&
-    s.credited >= task.created - 30 * DAY_MS && s.lastAt < task.created && s.actual > 0 && valid(s))
-  if (prior.length < MIN_HISTORY) return null
-  const globalRate = medianRate(prior)
-  const peers = prior.map(s => ({s, d: distance(s,task)}))
-    .sort((a,b) => a.d - b.d || b.s.credited! - a.s.credited! || a.s.id.localeCompare(b.s.id))
-    .slice(0, NEIGHBORS).map(item => item.s)
-  // Shrink the small local sample toward the workspace rate. Neither actual
-  // consumption nor the final delivery score of this task is a predictor.
-  const rate = (medianRate(peers) + globalRate) / 2
-  return { baseline: Math.round(task.points * globalRate), expected: Math.round(task.points * rate),
-    calibratedPoints: task.points * rate / globalRate, samples: peers.length }
+  return evaluateSamples<Prediction | null>(3, [task, ...history], 0, 0).result
 }
 
 export function calibrate(samples: Sample[], from: number, to: number, eligible: number): Calibration {
-  const rows: CalibrationRow[] = [], active: CalibrationRow[] = []
-  let actual = 0, expected = 0, error = 0, baselineError = 0, evaluated = 0, activeEvaluated = 0
-  const history = samples.filter(s => s.credited != null && valid(s) && s.actual > 0)
-  for (const s of samples) {
-    if (s.created < to - 60*DAY_MS || (s.credited != null && (s.credited < from || s.credited > to)) ||
-        s.actual <= 0 || s.lastAt > to || s.assessed == null || s.assessed > to) continue
-    const prediction = forecast(s, history)
-    if (!prediction) continue
-    const {baseline, ...estimate} = prediction
-    if (s.credited !== null) {
-      evaluated++
-      actual += s.actual
-      expected += estimate.expected
-      error += Math.abs(s.actual - estimate.expected)
-      baselineError += Math.abs(s.actual - baseline)
-    } else activeEvaluated++
-    if (s.actual <= estimate.expected) continue
-    const list = s.credited !== null ? rows : active
-    list.push({taskId:s.id, title:'', points:s.points, ...estimate, actual:s.actual, excess:s.actual-estimate.expected,
-      rework:0, retry:0, unclassified:0, step:null, stepTokens:0})
-  }
-  const top = (list: CalibrationRow[], n: number) =>
-    list.sort((a,b) => b.excess-a.excess || a.taskId.localeCompare(b.taskId)).slice(0,n)
-  return {eligible, evaluated, actual, expected, wape:evaluated >= 5 ? error/actual : null,
-    baselineWape:evaluated >= 5 ? baselineError/actual : null, overruns:rows.length, activeOverruns:active.length,
-    activeEvaluated, rows:top(rows,20), active:top(active,10), trend:[]}
+  const { result, names } = evaluateSamples<RawReport>(4, samples, from, to)
+  const hydrate = ({ taskId, ...row }: RawRow): CalibrationRow => ({
+    ...row, taskId: names[taskId], title: '', rework: 0, retry: 0, unclassified: 0, step: null, stepTokens: 0
+  })
+  return { ...result, eligible, rows: result.rows.map(hydrate), active: result.active.map(hydrate), trend: [] }
 }
 
-export interface LiveDelivery { at:number; points:number; tokens:number }
-/** Window ends one day apart. Count covered work's tokens, but never credit it twice. */
-export function deliveryTrend(live: LiveDelivery[], days:number, to:number): DeliveryDay[] {
-  return Array.from({length:days}, (_,i) => {
-    const at = to - (days-1-i)*DAY_MS
-    const batch = live.filter(t => t.at > at-7*DAY_MS && t.at <= at)
-    const points = batch.reduce((n,t) => n+t.points,0)
-    const tokens = batch.reduce((n,t) => n+t.tokens,0)
-    const tasks = batch.filter(t => t.points > 0).length
-    return {at,points,tokens,tasks,perPoint:tasks >= 5 && points > 0 && tokens > 0 ? tokens/points : null}
+export interface LiveDelivery { at: number; points: number; tokens: number }
+export function deliveryTrend(live: LiveDelivery[], days: number, to: number): DeliveryDay[] {
+  return evaluate(5, 2 + live.length * 3, put => {
+    put(days)
+    put(to)
+    for (const t of live) {
+      put(t.at)
+      put(t.points)
+      put(t.tokens)
+    }
   })
 }

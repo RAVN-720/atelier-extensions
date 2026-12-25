@@ -1,8 +1,109 @@
 import type { PacingWindow, RankingWindow, UsageAnalyticsHost } from '@atelier-main/usage-analytics'
 import type { EfficiencyReportInput } from '@atelier-shared/contracts/efficiency'
 import { buildTokenEfficiencyReport } from './efficiency/report'
-import { calculatePacing } from './pacing'
-import { rankUsage } from './ranking'
+import { evaluate } from './efficiency/calibration'
+import type { QuotaPacing, UsageAccount, UsageRankEntry, UsageRanking, UsageRankKind } from '@atelier-shared/contracts/system'
+type Row = ReturnType<UsageAnalyticsHost['rankingRows']>[number]
+
+type Tokens = Pick<Row, 'runtime' | 'inputTokens' | 'cachedInputTokens' | 'outputTokens'>
+function tokens(row: Tokens, put: (n: number) => void) {
+  put(row.runtime?.startsWith('claude') ? 2 : row.runtime === 'codex' ? 1 : 0)
+  put(row.inputTokens ?? 0)
+  put(row.cachedInputTokens ?? NaN)
+  put(row.outputTokens ?? 0)
+}
+export function runWeight(row: Tokens) {
+  const [weight, estimated] = evaluate<[number, boolean]>(2, 4, put => tokens(row, put))
+  return { weight, estimated }
+}
+
+/** Group a run under the task, chat or automation it belongs to. A task's own chat counts as the task. */
+function owner(row: Row): { kind: UsageRankKind; id: string; label: string; detail: string | null; openable: boolean } {
+  if (row.source === 'task') return row.taskTitle != null
+    ? { kind: 'task', id: row.sourceId, label: row.taskTitle, detail: row.projectName, openable: true }
+    : { kind: 'task', id: row.sourceId, label: '已刪除的任務', detail: row.sourceId.slice(0, 8), openable: false }
+  if (row.source === 'chat') {
+    if (row.chatTaskId && row.chatTaskTitle != null) return { kind: 'task', id: row.chatTaskId, label: row.chatTaskTitle, detail: row.chatProjectName, openable: true }
+    if (row.ownerName) return { kind: 'session', id: row.sourceId, label: `負責人：${row.ownerName}`, detail: '負責人對話', openable: true }
+    return row.chatTitle != null
+      ? { kind: 'chat', id: row.sourceId, label: row.chatTitle, detail: row.chatProjectName, openable: true }
+      : { kind: 'chat', id: row.sourceId, label: '已刪除的對話', detail: row.sourceId.slice(0, 8), openable: false }
+  }
+  const label = row.label || (row.source === 'voice' ? '語音' : row.source === 'narration' ? '旁白' : '其他自動化')
+  return { kind: 'session', id: `label:${label}`, label, detail: row.source === 'voice' || row.source === 'narration' ? '語音' : '自動化', openable: false }
+}
+
+type AccountRow = [number, number, number]
+type Entry = Omit<UsageRankEntry, keyof ReturnType<typeof owner> | 'accounts'> & { row: number; accounts: number[] }
+type Ranked = { totalWeightedTokens: number; entries: Entry[]; accounts: AccountRow[]; allAccounts: AccountRow[] }
+
+function rankUsage(window: RankingWindow, { rankingRows, isAccountId, seededAccounts }: UsageAnalyticsHost): UsageRanking {
+  const rows = rankingRows(window.rangeStart, window.rangeEnd)
+  const groups = [new Map<string, number>(), new Map<string, number>(), new Map<string, number>()]
+  const ids = new Map<UsageAccount | null, number>()
+  let next = 0
+  const result = evaluate<Ranked>(0, rows.length * 8, put => {
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i]
+      const account = isAccountId(row.account) ? row.account : row.runtime?.startsWith('claude') ? 'claude' : null
+      if (window.account && window.account !== account) continue
+      let index = ids.get(account)
+      if (index === undefined) {
+        index = (ids.size + 1) * (account && seededAccounts.includes(account) ? -1 : 1)
+        ids.set(account, index)
+      }
+      const who = owner(row)
+      const kind = who.kind === 'task' ? 0 : who.kind === 'chat' ? 1 : 2
+      const keys = groups[kind]
+      let group = keys.get(who.id)
+      if (group === undefined) keys.set(who.id, group = 3 * next++ + kind)
+      tokens(row, put)
+      put(row.at)
+      put(index)
+      put(group)
+      put(i)
+    }
+  })
+  const names = [...ids.keys()]
+  const order = [...seededAccounts, ...names.filter((id): id is UsageAccount => !!id && !seededAccounts.includes(id)).sort(), 'unknown']
+  const accounts = (values: AccountRow[]) => values.map(([id, weightedTokens, share]) =>
+    ({ account: names[id] ?? 'unknown' as const, weightedTokens, share }))
+    .sort((a, b) => order.indexOf(a.account) - order.indexOf(b.account))
+  const entries = result.entries.map(({ row, accounts, ...entry }) => {
+    const allAccounts = accounts.map(id => names[id]).filter((id): id is UsageAccount => id !== null)
+      .sort((a, b) => order.indexOf(a) - order.indexOf(b))
+    return { ...owner(rows[row]), ...entry, accounts: allAccounts.filter(id => seededAccounts.includes(id)), allAccounts }
+  })
+  return { ...window, totalWeightedTokens: result.totalWeightedTokens, accounts: accounts(result.accounts), allAccounts: accounts(result.allAccounts), entries }
+}
+
+function calculatePacing(window: PacingWindow, now: number, host: UsageAnalyticsHost): QuotaPacing {
+  const { rangeStart, rangeEnd, account, cap } = window
+  const providerId = host.quotaAccountId(account)
+  const samples = host.pacingSamples(providerId, now, rangeStart)
+  const { work, points } = host.pacingWork(account, rangeStart, rangeEnd)
+  // Same gain rule as the pace alarm: rounding flicker, a reset or a switched account is not use.
+  const gains = host.usedGains(samples.map(sample => ({ at: sample.at, usedPercent: sample.used, resetAtMs: sample.resetAt, accountKey: sample.accountKey })))
+  const hours = evaluate<QuotaPacing['hours']>(1, 4 + samples.length * 4 + work.length * 3, put => {
+    put(rangeStart)
+    put(rangeEnd)
+    put(cap)
+    put(samples.length)
+    samples.forEach(({ at, used, resetAt }, i) => {
+      put(at)
+      put(used)
+      put(resetAt ?? NaN)
+      put(gains[i]?.gain ?? 0)
+    })
+    for (const row of work) {
+      put(row.bucket)
+      put(row.tokens)
+      put(points.get(row.taskId) ?? 0)
+    }
+  })
+  const accountKey = samples.at(-1)?.accountKey
+  return { ...window, hours, alarmSince: accountKey ? host.paceAlarmSince(providerId, accountKey) : null }
+}
 
 export function createUsageAnalytics(host: UsageAnalyticsHost) {
   return {
