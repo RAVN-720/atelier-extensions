@@ -4,4 +4,4 @@ Owns ten-minute desktop history, seven-day retention, action-recording enablemen
 
 The daemon publishes a validated `activityHistory.policy` descriptor with the loader's package/version/content identity. The desktop host owns bounded availability polling/recovery and native capture mechanics; without a valid descriptor it schedules no capture. Capture starts and writes recheck the admitted identity; runs never overlap and stop invalidates in-flight writes. Desktop action recording expires without a recent descriptor. The host retains credential-screen suppression, sanitization, private writes and existing daily paths. Removal does not delete legacy history.
 
-Build `npm run build`, then `npm pack --offline --ignore-scripts`. Test source is included but was not executed during migration.
+Run `sh src/build.sh` with Rust 1.100.1 and the wasm32-unknown-unknown target to test and regenerate the CommonJS adapter. The host formats the local date and supplies the private paths. The module has no imports. The package build checks the source and artifact digests, and `npm test` tests the distributed entry point.
