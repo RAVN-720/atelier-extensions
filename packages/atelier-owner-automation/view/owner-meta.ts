@@ -1,4 +1,6 @@
-import { getLocale, msg, t as uiText } from '../messages'
+import viewCatalog from '../messages.compiled.json'
+import { compiledMessages, getLocale } from '../../../view-ui/catalog'
+const { msg, t: uiText } = compiledMessages(viewCatalog)
 import { CircleCheck, CircleHelp, CircleMinus, Clock, TrendingDown, type LucideIcon } from 'lucide-react'
 import type { OwnerBetStatus, OwnerBetTarget, OwnerBetVerdict, OwnerCounterId, OwnerKpiId, OwnerRate, OwnerWake, OwnerWakeReason } from '@atelier-shared/contracts/atelier-owner'
 type BadgeTone = 'accent' | 'muted' | 'warning' | 'danger' | 'success'

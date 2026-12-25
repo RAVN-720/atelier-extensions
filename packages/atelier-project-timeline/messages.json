@@ -1,7 +1,4 @@
-import { messages } from '../../view-ui/i18n'
-export { getLocale, useLocale } from '../../view-ui/i18n'
-
-export const { t, msg } = messages({
+{
   "Agent 對話": "Agent chat",
   "Agent 對話{0}{1}": "Agent Conversation {0}{1}",
   "Agent 對話：{0}": "Agent Conversation: {0}",
@@ -118,4 +115,4 @@ export const { t, msg } = messages({
   "，有問題等你回答": "There are questions waiting for your answers.",
   "，有新進度": ", new progress",
   "，還有 {0} 項": "And there are {0} items."
-})
+}

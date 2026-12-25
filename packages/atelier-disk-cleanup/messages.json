@@ -1,7 +1,4 @@
-import { messages } from '../../view-ui/i18n'
-export { getLocale, useLocale } from '../../view-ui/i18n'
-
-export const { t, msg } = messages({
+{
   "主機可能已收到變更。請重試確認結果。": "The host may have already received the changes. Please try again to confirm the result.",
   "使用率降到 {0}%": "Usage dropped to {0}%",
   "在等可用帳號": "Waiting for an available account",
@@ -30,4 +27,4 @@ export const { t, msg } = messages({
   "重試讀取": "Try again",
   "開清理任務 · {0}%": "Open cleanup task · {0}%",
   "（模擬）": " (simulated)"
-})
+}

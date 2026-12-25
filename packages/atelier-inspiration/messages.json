@@ -1,7 +1,4 @@
-import { messages } from '../../view-ui/i18n'
-export { getLocale, useLocale } from '../../view-ui/i18n'
-
-export const { t, msg } = messages({
+{
   "10–30 分鐘": "10–30 minutes",
   "15–30 分鐘": "15–30 minutes",
   "20 仰臥起坐": "Do 20 sit-ups",
@@ -81,4 +78,4 @@ export const { t, msg } = messages({
   "靈感抽選": "Pick a task",
   "靈感：抽一件現在可以做的小事": "Inspiration: Pick a quick task",
   "預約一件該預約的事": "Make an appointment"
-})
+}

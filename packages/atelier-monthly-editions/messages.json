@@ -1,7 +1,4 @@
-import { messages } from '../../view-ui/i18n'
-export { getLocale, useLocale } from '../../view-ui/i18n'
-
-export const { t, msg } = messages({
+{
   "{0} 月 · {1}": "{0} months · {1}",
   "保留目前外觀": "Keep current theme",
   "剪紙": "Paper cut",
@@ -34,4 +31,4 @@ export const { t, msg } = messages({
   "雪紙": "Frost",
   "預覽下一版": "Preview next theme",
   "鳴潮": "Wuthering Waves"
-})
+}

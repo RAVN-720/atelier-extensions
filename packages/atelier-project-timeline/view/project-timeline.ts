@@ -1,4 +1,6 @@
-import { getLocale, msg, t as uiText } from '../messages'
+import viewCatalog from '../messages.compiled.json'
+import { compiledMessages, getLocale } from '../../../view-ui/catalog'
+const { msg, t: uiText } = compiledMessages(viewCatalog)
 /**
  * The rows `projectTimeline.read` returns, narrowed to what the timeline reads.
  * The view never imports Atelier's core; these mirror the host's shapes.

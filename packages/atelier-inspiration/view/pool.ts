@@ -1,4 +1,6 @@
-import { getLocale, t as uiText } from '../messages'
+import viewCatalog from '../messages.compiled.json'
+import { compiledMessages, getLocale } from '../../../view-ui/catalog'
+const { t: uiText } = compiledMessages(viewCatalog)
 /**
  * The "靈感" draw: a fixed pool of small chores the overlay rail offers now
  * and then. It is deliberately a constant table, not an agent call — the whole
