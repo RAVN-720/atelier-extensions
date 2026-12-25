@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const require = createRequire(resolve(root, 'package.json'))
 const { buildSync } = require('esbuild')
-buildSync({ entryPoints: [resolve(root, 'src/index.ts')], outfile: resolve(root, 'index.cjs'),
+buildSync({ entryPoints: [resolve(root, 'rust/service.mjs')], outfile: resolve(root, 'index.cjs'),
   bundle: true, platform: 'node', format: 'cjs', packages: 'external' })
 buildSync({ entryPoints: [resolve(root, 'view/index.tsx')], outfile: resolve(root, 'dist/prompt-view.js'),
   bundle: true, platform: 'browser', format: 'iife', jsx: 'automatic', minify: true,

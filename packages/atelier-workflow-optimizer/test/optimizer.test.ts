@@ -1,8 +1,8 @@
 import { expect, it, vi } from 'vitest'
-import type { ProposalControls, ProposalGeneration } from '../src/index'
-import { activate } from '../src/index'
+import type { ProposalControls, ProposalGeneration } from '../rust/prompt.cjs'
+import { activate } from '../rust/service.mjs'
 import type { PlanInput } from '../src/workflow-prompt-plan'
-import { sentenceSpan } from '../src/shared/prompt-text'
+import { sentenceSpan } from '../rust/prompt.cjs'
 
 interface Optimizer {
   inspect(input: PlanInput): string[]

@@ -1,8 +1,8 @@
-import * as serverReader from '../src/shared/prompt-text'
+import * as serverReader from '../rust/prompt.cjs'
 import * as viewReader from '../view/shared/prompt-text'
 import { expect, it } from 'vitest'
 import type { PromptDecision, PromptIssue, PromptMoveTarget } from '../view/shared/contracts/workflow-prompts'
-import { applyEdits, pairSentences, diffText, promptSentences, sentenceSpan, sentenceTexts } from '../src/shared/prompt-text'
+import { applyEdits, pairSentences, diffText, promptSentences, sentenceSpan, sentenceTexts } from '../rust/prompt.cjs'
 import { PlanError, planPrompt, PromptPlan, type PlanInput } from '../src/workflow-prompt-plan'
 
 const TEXT = '# Dev\n\n- Run the full test suite before you report.\n- ALL slides MUST be short.\n- Push to the remote repository.\n- Cite the file and line for every claim.'
@@ -290,4 +290,13 @@ it('isolates nested readbacks and clears prior occurrences, misses and first mat
   expect(positions).toEqual([[0, 0], [1, 2]])
   expect(() => serverReader.readPositions('- A.', 1, () => { throw new Error('stop') })).toThrow('stop')
   expect(serverReader.readPositions('- B.', 1, () => ['A.'])).toBe(1)
+})
+
+it('keeps empty aliases, absent aliases and exact UTF-16 windows separate', () => {
+  const text = 'a'.repeat(1023) + '🙂' + '\ud800'.repeat(1023)
+  expect(pairSentences([text, 'alt', 'plain'], [text, '', 'other'], [null, '', null]).toNew)
+    .toEqual([{index:0, same:true}, {index:1, same:true}, {index:2, same:false}])
+  const base = '- ' + text + '\n- Other sentence.'
+  const next = base.replace('🙂', '😊')
+  expect(applyEdits(base, diffText(base, next))).toBe(next)
 })

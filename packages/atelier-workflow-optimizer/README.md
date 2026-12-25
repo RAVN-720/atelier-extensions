@@ -4,7 +4,7 @@ This SDK 1.15 extension generates proposals for workflow, step and skill prompts
 
 Install the package locally through Atelier's standard extension installer. Drafts, saved proposals and manual editing remain available when the extension is absent. The extension does not need a translation or scoring extension installed and can read saved translations through the host.
 
-Build with `npm run build` on Node 22.13 or later; it uses only this package's devDependencies. The build emits backend declarations without type checking and a complete production/minified editor bundle. The extension repository checks every declared view asset against the host size limits when it stages and verifies the package. `npm test` runs the planner and model-protocol tests; `npm run test:view` runs the view tests against a core checkout (`ATELIER_CHECKOUT`).
+Build with `npm run build` on Node 22.13 or later; it uses only this package's devDependencies. The build bundles the backend and the minified editor. The server bridge ships with source-level API declarations. The extension repository checks every declared view asset against the host size limits when it stages and verifies the package. `npm test` runs the planner and model-protocol tests; `npm run test:view` runs the view tests against a core checkout (`ATELIER_CHECKOUT`).
 
 The package retains independent planner/model-protocol and view test sources. Test execution and runtime validation are separate from this offline build.
 
@@ -20,7 +20,7 @@ to build the extension. Core-backed integration tests use `ATELIER_CORE_ROOT`.
 
 ## Sentence comparison
 
-The host parses prompt structure, interns sentence text and applies UTF-16 edits. The embedded Rust module matches equal ends, pairs the middle, resolves moved draft sentences using linked spelling indices and computes edit boundaries. It stores a rolling score row and one traceback bit per comparison cell, retaining the existing 1,100,000-cell cap. Custom equality callbacks use separate instances so nested comparisons cannot modify the outer buffer.
+The host supplies sentence ranges and applies UTF-16 edits. Rust assigns sentence IDs from bounded UTF-16 windows, verifying equality before sharing an ID. This avoids making a string for each side of a diff. The embedded Rust module matches equal ends, pairs the middle, resolves moved draft sentences using linked spelling indices and computes edit boundaries. It stores a rolling score row and one traceback bit per comparison cell, retaining the existing 1,100,000-cell cap. Custom equality callbacks use separate instances so nested comparisons cannot modify the outer buffer.
 
 Run `sh rust/build.sh` with Rust and the `wasm32-unknown-unknown` target installed to run native tests and update the module and checksums. Then run `npm run build` and `npm test`.
 

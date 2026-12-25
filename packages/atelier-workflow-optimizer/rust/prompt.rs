@@ -1,6 +1,7 @@
 //! Preserve the editor's LCS tie-breaking with one short score row and a
 //! single direction bit per cell. Equal ends remain outside the cell budget.
 mod exposure;
+mod index;
 mod groups;
 mod ranges;
 mod moves;
@@ -10,7 +11,7 @@ use std::cell::RefCell;
 const LIMIT: usize = 1_100_000;
 const SAME: u32 = 1 << 31;
 
-// Host-interned ids are dense. Skip building a table entirely for
+// Guest-interned ids are dense. Skip building a table entirely for
 // disjoint middles, even if the equal prefix or suffix is very long.
 fn intersects(left: &[u32], right: &[u32], head: usize, tail: usize) -> bool {
     let mut present = vec![0u8; (1 + left.len() + right.len()).div_ceil(8)];
@@ -236,6 +237,10 @@ pub extern "C" fn reserve(n: usize) -> *mut u32 {
 #[no_mangle]
 pub extern "C" fn evaluate(mode: u32) -> usize {
     BUFFER.with_borrow_mut(|v| {
+        #[cfg(target_arch="wasm32")]
+        if matches!(mode, 0 | 2 | 5) && index::prepare(v,mode == 2).is_none() {
+            return 0;
+        }
         *v = run(v, mode).unwrap_or_default();
         v.len()
     })

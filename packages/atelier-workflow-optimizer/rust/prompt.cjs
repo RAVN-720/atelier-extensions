@@ -1,0 +1,301 @@
+// Node bindings for the server-side editor. The browser keeps its separate
+// CSP-safe reader. Only UTF-16 windows and numeric coordinates enter Wasm.
+const reader = require('../dist/shared/prompt-reader.js')
+const binary = require('../src/shared/prompt-wasm.json')
+
+const { promptSentences } = reader.editor
+
+const moduleBytes = new WebAssembly.Module(Buffer.from(binary.wasm, 'base64'))
+const absent = () => -1
+const none = () => false
+function guest({ equal = none, unit = absent, read = absent, copy = absent } = {}) {
+  let view
+  const chars = () => {
+    if (view?.buffer !== exports.memory.buffer) view = new Uint16Array(exports.memory.buffer)
+    return view
+  }
+  const { exports } = new WebAssembly.Instance(moduleBytes, { env: {
+    equal, unit,
+    read_units: (row, offset, ptr, size) => read(row, offset, chars(), ptr >>> 1, size),
+    copy_pair: (i, j, n, ptr) => copy(i, j, n, chars(), ptr >>> 1)
+  } })
+  return exports
+}
+function buffer(engine, size) {
+  if (size > 0x1fffffff) throw new RangeError('Comparison exceeds Wasm address space')
+  const offset = engine.reserve(size)
+  return new Uint32Array(engine.memory.buffer, offset, size)
+}
+function result(engine, method, error) {
+  const n = engine.evaluate(method)
+  if (!n) throw new Error(error)
+  return buffer(engine, n)
+}
+const put = (data, at, text, start, size) => {
+  for (let i = 0; i < size; i++) data[at + i] = text.charCodeAt(start + i)
+  return at + size
+}
+
+const sentenceTexts = text => promptSentences(text).map(({start, end}) => text.slice(start, end))
+function sentenceSpan(text, first, last = first) {
+  const rows = promptSentences(text)
+  if (first < 0 || last >= rows.length || first > last) return null
+  const quote = []
+  for (let i = first; i <= last; i++) quote.push(text.slice(rows[i].start, rows[i].end))
+  return { from: { sentence: first, offset: 0 }, to: { sentence: last, offset: rows[last].end - rows[last].start },
+    locale: null, quote: quote.join(' ') }
+}
+
+let idle
+function spansOverlap(a, b) {
+  if (!a || !b) return !a && !b
+  const engine = idle ??= guest()
+  return !!engine.overlap(a.locale === b.locale, a.from.sentence, a.from.offset, a.to.sentence, a.to.offset,
+    b.from.sentence, b.from.offset, b.to.sentence, b.to.offset)
+}
+
+// Slot numbers interleave left and alternative sentences, then the right
+// side. Exact comparison checks every candidate without copying substrings.
+function dictionary(left, right, alias, base, next) {
+  const cut = left.length * 2
+  if (typeof alias === 'function') return { equal: (i, j) => alias(i, right[j]) }
+  if (base === undefined) {
+    const word = i => i >= cut ? right[i - cut] : (i & 1 ? alias : left)[i >>> 1]
+    return {
+      equal: (i, j) => word(i) === word(j),
+      read(i, offset, data, at, size) {
+        const value = word(i)
+        if (value == null) return -1
+        const n = Math.min(size, value.length - offset)
+        put(data, at, value, offset, n)
+        return n
+      }
+    }
+  }
+  const source = i => i >= cut ? next : base
+  const range = i => i >= cut ? right[i - cut] : left[i >>> 1]
+  return {
+    equal(i, j) {
+      const a = range(i), b = range(j)
+      if (a.end - a.start !== b.end - b.start) return false
+      const x = source(i), y = source(j)
+      for (let k = 0; k < a.end - a.start; k++) {
+        if (x.charCodeAt(a.start + k) !== y.charCodeAt(b.start + k)) return false
+      }
+      return true
+    },
+    read(i, offset, data, at, size) {
+      if (i < cut && (i & 1)) return -1
+      const row = range(i)
+      const n = Math.min(size, row.end - row.start - offset)
+      put(data, at, source(i), row.start + offset, n)
+      return n
+    },
+    copy(i, j, n, data, at) {
+      if (i + n > base.length || j + n > next.length) throw new Error('Invalid comparison range')
+      put(data, at, base, i, n)
+      put(data, at + n, next, j, n)
+    }
+  }
+}
+
+function compare(left, right, alias, mode, base, next) {
+  // Every callback can reenter the editor. Drop the instance and all captured
+  // text after consuming its numeric result, even when a callback throws.
+  const engine = guest(dictionary(left, right, alias, base, next))
+  const count = left.length + right.length
+  const start = 3 + count + left.length
+  const input = buffer(engine, start + (mode === 2 ? count * 2 + 1 : 0))
+  input.set([left.length, right.length, base?.length ?? 0])
+  if (mode === 2) {
+    let at = start
+    for (const list of [left, right]) for (const row of list) {
+      input[at++] = row.start
+      input[at++] = row.end
+    }
+    input[at] = next.length
+  }
+  return result(engine, mode, 'Invalid comparison input').subarray(1)
+}
+
+function diffText(base, next) {
+  const out = compare(promptSentences(base), promptSentences(next), null, 2, base, next)
+  const edits = []
+  for (let i = 0; i < out.length; i += 4) {
+    edits.push({ start: out[i], end: out[i + 1], text: next.slice(out[i + 2], out[i + 3]) })
+  }
+  return edits
+}
+const index = code => (code & 0x7fffffff) - 1
+function draftCells(base, next, shown) {
+  const codes = compare(base, next, shown ?? [], 5)
+  return next.map((edited, i) => ({ base: codes[i] ? index(codes[i]) : null,
+    state: codes[i] >>> 31 ? 'same' : shown === null ? 'draft' : 'pending', edited }))
+}
+function pairSentences(base, next, alias = []) {
+  const codes = compare(base, next, alias, typeof alias === 'function' ? 1 : 0)
+  const toNew = Array.from(codes.subarray(0, base.length), code => code ? {index: index(code), same: !!(code >>> 31)} : null)
+  return { toNew, added: Array.from(codes.subarray(base.length)) }
+}
+
+function layoutKernel() {
+  const ids = new Map()
+  return { guest: guest(), ids, intern(value) {
+    if (!ids.has(value)) ids.set(value, ids.size)
+    return ids.get(value)
+  } }
+}
+
+function reading() {
+  const text = { words: [], final: '', expected: '' }
+  const kernel = guest({
+    equal(i) {
+      const {start, end} = text.words[i]
+      return end - start === text.expected.length && text.final.startsWith(text.expected, start)
+    },
+    unit(i, at) {
+      if (i === -1) return at === -1 ? text.expected.length : text.expected.charCodeAt(at)
+      const {start, end} = text.words[i]
+      return at === -1 ? end - start : text.final.charCodeAt(start + at)
+    }
+  })
+  return { kernel, text }
+}
+
+let idleReader
+function readPositions(final, count, read, standing) {
+  const reader = idleReader ?? reading(), { kernel, text } = reader
+  idleReader = undefined
+  try {
+    text.final = final
+    text.words = promptSentences(final)
+    kernel.begin_reading(text.words.length)
+    for (let i = 0; i < count; i++) {
+      for (const value of read(i)) { text.expected = value; kernel.expected() }
+      if (standing) {
+        const first = kernel.first_match()
+        standing.push(first ? [first - 1, kernel.last_match() - 1] : null)
+      }
+    }
+    const missing = kernel.missing()
+    if (kernel.memory.buffer.byteLength <= 256 * 1024) {
+      kernel.begin_reading(0)
+      idleReader = reader
+    }
+    return missing
+  } finally {
+    text.words = []
+    text.final = text.expected = ''
+  }
+}
+
+// Node supplies Unicode case handling and Unicode property classes. The
+// exposure kernel checks candidate lines, including previously hidden text.
+function exposesHiddenText(hidden, next, lines, known, heads) {
+  const normalize = value => value.toLowerCase().replace(/[^\p{L}\p{N}_]+/gu, ' ').trim()
+  const changed = line => line && !heads.has(line.edited) && !known.has(line.edited)
+  if (!next.some(value => !known.has(value)) && !lines.some(changed)) return false
+  let engine, pending
+  function feed(op, text) {
+    engine ??= guest()
+    const n = Buffer.byteLength(text)
+    const ptr = engine.exposure_input(n)
+    Buffer.from(engine.memory.buffer, ptr, n).write(text)
+    pending = !!engine.exposure(op)
+  }
+  for (const value of hidden) {
+    const words = normalize(value)
+    if (words) feed(/\p{Script=Han}/u.test(words) ? 1 : 0, words)
+  }
+  if (!engine) return false
+  function inspect(text) {
+    for (const line of text.split('\n')) feed(2, normalize(line))
+  }
+  for (const value of next) if (!known.has(value)) inspect(value)
+  for (const line of lines) if (changed(line)) inspect(line.edited)
+  for (const visible of [known, heads]) for (const value of visible) {
+    if (!pending) return false
+    if (value !== null) feed(3, normalize(value))
+  }
+  return pending
+}
+
+function draftSentences(text, shown) {
+  const rows = promptSentences(text)
+  if (rows.length < 2 || !shown.length) return rows
+  const n = shown.reduce((sum, row) => row ? sum + 1 + row.length : sum, 2 + 2 * rows.length + text.length)
+  if (n > 0x1fffffff) throw new RangeError('Draft exceeds Wasm address space')
+  const engine = guest(), data = buffer(engine, n)
+  data.set([rows.length, text.length])
+  let at = 2
+  for (const row of rows) { data[at++] = row.start; data[at++] = row.end }
+  at = put(data, at, text, 0, text.length)
+  for (const value of shown) if (value) {
+    data[at++] = value.length
+    at = put(data, at, value, 0, value.length)
+  }
+  let first = 0
+  return Array.from(result(engine, 4, 'Invalid draft'), last => {
+    const row = { ...rows[first], end: rows[last].end }
+    first = last + 1
+    return row
+  })
+}
+
+function matches(text, words, mode) {
+  if (mode === 'fold') {
+    // Final sigma is contextual. FEFF becomes a boundary before casing.
+    const lower = s => (s.includes('Σ') ? s.replace(/\s+/g, ' ').trim() : s).toLowerCase()
+    words = lower(words)
+    if (!/[\p{L}\p{N}]/u.test(words)) return 1
+    text = lower(text)
+  }
+  const engine = idle ?? guest()
+  idle = undefined
+  put(buffer(engine, words.length), 0, words, 0, words.length)
+  engine.start(mode === 'exact')
+  let at = 0, count
+  do {
+    const size = Math.min(text.length - at, 8192)
+    put(buffer(engine, size), 0, text, at, size)
+    at += size
+    count = engine.feed(at === text.length)
+  } while (at < text.length)
+  if (engine.memory.buffer.byteLength <= 4 * 1024 * 1024) idle = engine
+  return count
+}
+
+function instructionGroups(rows) {
+  if (!rows.length) return []
+  const n = rows.reduce((sum, row) => sum + row.sentences.length + 1, 0)
+  if (n > 0x1fffffff) throw new RangeError('Instruction list exceeds Wasm address space')
+  const engine = guest(), data = buffer(engine, n)
+  let at = 0
+  for (const {sentences} of rows) {
+    data[at++] = sentences.length
+    data.set(sentences, at)
+    at += sentences.length
+  }
+  const out = result(engine, 3, 'Invalid instruction groups'), groups = []
+  let i = 0
+  while (i < out.length) {
+    const count = out[i++], asked = [], sentences = new Set()
+    for (let j = 0; j < count; j++) {
+      const row = rows[out[i++]]
+      asked.push(row.decision)
+      for (const id of row.sentences) sentences.add(id)
+    }
+    groups.push({ asked, sentences })
+  }
+  return groups
+}
+
+const actions = ['dismiss', 'request', 'accept', 'finalize', 'publish']
+function proposal(phase, running, pending) {
+  return actions[(idle ??= guest()).proposal(phase, running, pending)]
+}
+const limits = () => ({ runsPerDay: (idle ??= guest()).daily_limit() })
+module.exports = {
+  ...reader.editor, proposal, limits, sentenceTexts, sentenceSpan, spansOverlap, layoutKernel, readPositions,
+  exposesHiddenText, draftCells, pairSentences, draftSentences, matches, diffText, instructionGroups
+}
