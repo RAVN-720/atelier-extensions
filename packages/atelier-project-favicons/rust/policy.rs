@@ -1,5 +1,6 @@
-//! Scan only page-declared links. The host still parses URLs and owns all
-//! network restrictions. Offsets refer to UTF-16 units in the original page.
+//! URL parsing and DNS remain with the host. Rust checks literal addresses and
+//! scans page-declared icon links at UTF-16 offsets.
+mod addresses;
 use std::cell::RefCell;
 type Text<'a> = &'a [u16];
 fn ws(c: u16) -> bool {

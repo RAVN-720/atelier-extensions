@@ -61,14 +61,6 @@ export declare function pickVendorAvatarUrls(resources: readonly ProjectResource
 export declare function parseIconLinks(html: string, pageUrl: string): string[];
 /** True when a fetched body is something an `<img>` can actually paint. */
 export declare function isFaviconContentType(contentType: string | null | undefined): boolean;
-/**
- * True when an IP literal points somewhere private: loopback, RFC1918, CGNAT,
- * link-local (including the 169.254.169.254 cloud metadata endpoint), unique
- * local IPv6, or a group address. A hostile page can declare any icon URL and any
- * host can redirect anywhere, so every hop is checked against this. An IPv6
- * literal we cannot parse is refused rather than waved through: a spelling the
- * blocklist does not understand is a spelling that walks around it.
- */
 export declare function isBlockedIpAddress(address: string): boolean;
 /**
  * True when a hostname must never be fetched even before DNS runs: a literal

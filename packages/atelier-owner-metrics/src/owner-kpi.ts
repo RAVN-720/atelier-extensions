@@ -12,6 +12,7 @@ interface Kernel {
   reserve(length: number): number
   evaluate(method: number, end: number): number
   slice_ms(): number
+  wait_ms(start: number, end: number, first: number, last: number, days: number, wake: number, sleep: number): number
   project_weight(n: number, rank: number): number
   rate(key: number, lead: number, productivity: number, share: number, progress: number): number
   rework(tasks: number, unknown: number, share: number): number
@@ -311,4 +312,18 @@ function kpiHeadline(board: OwnerKpiBoard): string {
   return `KPI ${w.from}..${w.to} (${board.version}): lead time median ${n(w.leadTimeHours)}h, ${n(w.pointsPerAttentionHour, 2)} points per user attention hour (${w.points} pts / ${n(w.attentionHours)}h), self-initiated ${w.selfShare === null ? 'n/a' : `${Math.round(w.selfShare * 100)}%`}, project progress ${n(w.progress)}; ${w.tasks} credited tasks, ${board.coverage.pending} pending, ${board.coverage.failed} failed to judge, ${board.coverage.unverified} unverified.`
 }
 return { OWNER_KPI_RULES, attentionMs, ownerProjectPriorities, projectWeight, median, buildOwnerKpi, ownerKpiBetVerdict, judgeOwnerBet, kpiHeadline }
+}
+
+// A report owns its counters. Reentrant calls never share deductions.
+interface Day {
+  visit(at: number, gap: number): void
+  sessions(): number
+  deduct(bucket: number, points: number, limit: number): number
+  score(): number
+}
+export const createDay = () => new WebAssembly.Instance(moduleBytes).exports as unknown as Day
+export const medianResponse = (rows: { activeWaitMs: number }[]) =>
+  nullable(compute(1, rows.length, v => rows.forEach((row, i) => { v[i] = row.activeWaitMs / 3_600_000 }))[0])
+export function wakingTime(start: number, end: number, first: number, last: number, days: number, wake: number, sleep: number) {
+  return kernel().wait_ms(start, end, first, last, days, wake, sleep)
 }

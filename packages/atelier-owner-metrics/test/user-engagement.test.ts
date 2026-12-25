@@ -229,3 +229,25 @@ describe('waits and daily score', () => {
     expect(computeUserMetric(db,'user_response_hours',D)).toBeNull(); expect(computeUserMetric(db,'user_mood',D)).toBeNull()
   })
 })
+
+it('preserves UTF-16 labels and full classifier text when only a report preview is needed', () => {
+  conversation('wide')
+  const body = '🪁'.repeat(40) + 'Tail'
+  const id = message('wide', at(12), body)
+  mood(id, 'annoyed')
+  const report = userDayReport(db, D, dayEnd(D))
+  expect(report.deductions.find(row => row.kind === 'mood')?.label).toBe('回覆帶有不滿：' + body.slice(0, 40))
+  expect(userTexts(db, dayStart(D), dayEnd(D))[0].text).toBe(body)
+})
+
+it('streams mixed activity and counts a resolved wait exactly on the day boundary', () => {
+  conversation('stream')
+  message('stream', at(9.25))
+  db.prepare("INSERT INTO user_presence (surface,at) VALUES ('phone',?),('desktop',?),('phone',?)").run(at(10),at(9),at(9.5))
+  form(at(8, '2026-10-31'), at(0))
+  form(at(8, '2026-10-31'), at(0) - 1)
+  expect(userWaits(db, D).resolved).toHaveLength(1)
+  const report = userDayReport(db,D,dayEnd(D))
+  expect(report.sessions).toBe(3)
+  expect(report.actions).toBe(2)
+})

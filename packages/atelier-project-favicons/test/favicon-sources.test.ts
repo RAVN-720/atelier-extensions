@@ -190,3 +190,13 @@ it('ranks duplicates at their first best declaration and preserves UTF-16 href o
     '<link rel=icon href=b sizes=64x64>'
   expect(parseIconLinks(html, 'https://site.example')).toEqual(['b', 'a', 'c'].map(key => 'https://site.example/' + key))
 })
+
+it('keeps address checks bounded and independent of earlier scans and large suffixes', () => {
+  const extra = 'x'.repeat(100_000)
+  expect(isBlockedIpAddress('fe80::1%' + extra)).toBe(true)
+  expect(isBlockedIpAddress('2001:db8::1%' + extra)).toBe(false)
+  expect(isBlockedIpAddress('2001:db8::1' + extra)).toBe(true)
+  expect(isBlockedIpAddress('::ffff:127.0.0.1')).toBe(true)
+  expect(isBlockedIpAddress('2001:db8::1')).toBe(false)
+  expect(isFaviconContentType(' Image/PNG ' + ';'.repeat(100_000))).toBe(true)
+})

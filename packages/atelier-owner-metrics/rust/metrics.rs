@@ -1,5 +1,6 @@
 //! Numeric host ABI. No user identifiers, report details or text enter Wasm.
 mod attribution;
+mod engagement;
 use std::cell::RefCell;
 const HOUR: f64 = 3_600_000.;
 const SLICE: f64 = 300_000.;
