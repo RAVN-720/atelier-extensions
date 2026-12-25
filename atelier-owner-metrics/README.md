@@ -26,3 +26,8 @@ Run `sh rust/build.sh` with the Rust `wasm32-unknown-unknown` target installed a
 The Rust work-point ledger groups deliveries and deducts prior credits in rank
 order. Each pass uses a fresh Wasm instance. The host maps task, evidence and
 commit identifiers to numeric ranks and writes back changed rows only.
+
+The engagement report streams ordered presence times and uses Rust counters
+for sessions and capped deductions. Only numerical values enter the module.
+The action projection skips message bodies. The report reads short labels,
+while the classifier retains its full text and reply context.

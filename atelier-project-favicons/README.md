@@ -34,6 +34,7 @@ The tests use in-memory host capabilities, fake fetch and DNS, and optional
 loopback-only fixtures for the HTTP and TLS transport. Native file-root and
 decoder coverage remains in the Atelier host.
 
-The Rust scanner reads declared icon links and sizes. The host resolves URLs
-and enforces the network restrictions. Rebuild the embedded module with
+Rust reads declared icon links and sizes and checks IPv4 and IPv6 literals in
+fixed-size buffers. The host parses URLs, resolves DNS and pins the approved
+addresses for each connection. Rebuild the embedded module with
 `sh rust/build.sh` (Rust 1.91.1, `wasm32-unknown-unknown`) before `npm run build`.
