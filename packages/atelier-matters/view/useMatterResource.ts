@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { createRefreshChannel } from './refresh-channel'
+import { createRefreshChannel } from '../../../view-ui/reads'
 
 /** Confirmed reads per bridge + key, so a remount shows the last read at once. */
 const confirmed = new WeakMap<object, Map<string, unknown>>()

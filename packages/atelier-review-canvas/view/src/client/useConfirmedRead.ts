@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useRef, useSyncExternalStore } from 'react'
-import { pollInForeground } from './foreground-polling'
-import { watchClient } from './shared-watch'
-import { useSustainedText } from './useSustained'
+import { pollInForeground } from '../../../../../view-ui/reads'
+import { watchClient } from '../../../../../view-ui/watch'
+import { useSustainedText } from '../../../../../view-ui/useSustained'
 import type { WorkspaceTransport } from './transport'
 
 type Snapshot<T> = { value: T | undefined; error: string | null }

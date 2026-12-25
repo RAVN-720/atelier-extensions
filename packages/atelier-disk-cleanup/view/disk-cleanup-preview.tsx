@@ -2,7 +2,7 @@ import { Button } from '../../../view-ui/Controls'
 // This preview uses the actual sandbox view with a synthetic bridge.
 import { useMemo, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import type { ViewBridge } from './bridge'
+import type { ExternalViewBridge as ViewBridge } from '../../../view-ui/bridge'
 import type { DiskCleanupRecord, DiskCleanupStatus } from './contracts'
 import { DiskCleanupSettings } from './DiskCleanupSettings'
 

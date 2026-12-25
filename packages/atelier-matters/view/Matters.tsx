@@ -7,7 +7,7 @@ import { EmptyState, List, ListItem, PageHeader } from '../../../view-ui/Layout'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ArrowLeft, BellRing, CircleCheck, Clock, Flag, MessageCircle, MessageCircleQuestion, RotateCcw, RotateCw, Search, type LucideIcon } from 'lucide-react'
 import type { MatterDetail, MatterSummary, MatterTimelineEntry, MatterTimelineKind } from '../src/contracts'
-import type { ViewBridge, ViewState } from './bridge'
+import type { ViewBridge, ViewState } from '../../../view-ui/bridge'
 import { useMatterResource, useSustainedText } from './useMatterResource'
 import './matters.css'
 

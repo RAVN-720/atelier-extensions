@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { createRefreshChannel } from './refresh-channel'
-import { pollInForeground } from './foreground-polling'
+import { createRefreshChannel } from '../../../view-ui/reads'
+import { pollInForeground } from '../../../view-ui/reads'
 
 type Snapshot<T> = { owner: object; value: T | null; loading: boolean; error: string | null }
 type PendingRead = { generation: number; sequence: number; promise: Promise<unknown> }

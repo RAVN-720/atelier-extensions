@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, expect, it, vi } from 'vitest'
 import { MattersPanel } from './Matters'
 import type { MatterDetail } from '../src/contracts'
-import type { ViewBridge, ViewState } from './bridge'
+import type { ViewBridge, ViewState } from '../../../view-ui/bridge'
 
 afterEach(cleanup)
 

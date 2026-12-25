@@ -12,8 +12,8 @@ import { weekdayName } from '../../src/shared/timebox-time'
 import type { WorkspaceClient } from '../client/transport'
 import { useScheduleRules, type ScheduleRulesRead } from '../client/useTimebox'
 import { ScreenHeader } from '../screens/TimeboxParts'
-import { LoadingSkeleton } from '../controls/LoadingSkeleton'
-import { TextArea } from '../controls/TextArea'
+import { LoadingSkeleton } from '../../../../view-ui/LoadingSkeleton'
+import { TextArea } from '../../../../view-ui/TextArea'
 
 type Props = { client: WorkspaceClient; onBack: () => void; headerEnd?: ReactNode; portal?: HTMLElement | null }
 

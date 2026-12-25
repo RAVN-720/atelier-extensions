@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { LazyBoundary } from './LazyBoundary'
+import { LazyBoundary } from '../../../../../../../view-ui/LazyBoundary'
 
 /**
  * The Glisse month's library material (glisse.kelvinzhang.com), mounted into

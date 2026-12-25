@@ -10,7 +10,7 @@ import { useInputDraft } from '../client/useInputDraft'
 import { blockName, blockTitle, clock, fragmentCountLabel, minuteOfDay, staleness } from '../client/timebox-format'
 import type { TimeboxCommands } from '../client/useTimebox'
 import { REPORT_DRAFT } from '../screens/TimeboxReport'
-import { TextField } from '../controls/TextField'
+import { TextField } from '../../../../view-ui/TextField'
 
 /** What the badge shows beyond the host's state: the user's own openings. */
 export type BadgeMode = 'auto' | 'actions' | 'extend' | 'report'

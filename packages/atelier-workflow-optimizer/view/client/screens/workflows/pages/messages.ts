@@ -1,4 +1,4 @@
-import { matchLocale } from '../../../../shared/localized-text'
+import { matchLocale } from '../../../../../../../view-ui/localized-text'
 import type { PromptChoice, PromptDimensionKey, PromptIssueKind, PromptLayerKey } from '../../../../shared/contracts/workflow-prompts'
 
 type PromptChoiceKind = PromptChoice['kind']

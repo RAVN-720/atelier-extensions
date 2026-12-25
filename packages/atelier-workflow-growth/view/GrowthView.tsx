@@ -3,7 +3,7 @@ import { compiledMessages, useLocale as useUiLocale } from '../../../view-ui/cat
 const { t: uiText } = compiledMessages(viewCatalog)
 import { Pressable } from '../../../view-ui/Controls'
 import { useEffect,useRef,useState,useMemo } from 'react'
-import { LoadingSkeleton } from './LoadingSkeleton'
+import { LoadingSkeleton } from '../../../view-ui/LoadingSkeleton'
 import { WandSparkles } from 'lucide-react'
 import { Environment,environment,type GrowthBridge,type ViewState } from './context'
 import { StageSkillPanel,scoreLabel } from './StageSkillPanel'

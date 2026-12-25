@@ -4,7 +4,7 @@ const { t: uiText } = compiledMessages(viewCatalog)
 import { Pressable } from '../../../view-ui/Controls'
 import { Dialog } from '../../../view-ui/Overlay'
 import { useEffect,useRef,useState } from 'react'
-import { LoadingSkeleton } from './LoadingSkeleton'
+import { LoadingSkeleton } from '../../../view-ui/LoadingSkeleton'
 import { ClaySprite } from './ClaySprite'
 import './sprite.css'
 import { X } from 'lucide-react'

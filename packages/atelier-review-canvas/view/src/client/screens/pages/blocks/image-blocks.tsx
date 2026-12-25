@@ -7,7 +7,7 @@ import { useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
 import { ChevronsLeftRight, Columns2, Maximize2, SplitSquareHorizontal } from 'lucide-react'
 import type { BlockOf, Img } from '../../../../shared/page-blocks'
 import { useCanvasImage } from '../../../canvas/canvas-images'
-import { LoadingSkeleton } from '../../../../renderer/components/LoadingSkeleton'
+import { LoadingSkeleton } from '../../../../../../../../view-ui/LoadingSkeleton'
 import { HIDDEN, useBlocksEnv } from './blocks-env'
 import { openPictures } from './media'
 

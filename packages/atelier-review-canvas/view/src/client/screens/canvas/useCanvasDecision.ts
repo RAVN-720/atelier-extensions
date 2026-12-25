@@ -9,7 +9,7 @@ import { placeOf } from '../../canvas/canvas-place'
 import { canvasStore, type CanvasChoice, type CanvasDecisionHandle, type CanvasState } from '../../canvas/canvas-store'
 import { useCanvasState } from '../../canvas/useCanvases'
 import type { WorkspaceClient } from '../../transport'
-import { useSustained } from '../../useSustained'
+import { useSustained } from '../../../../../../../view-ui/useSustained'
 import type { ScreenCommentsApi } from '../screen-comment-store'
 
 /** What `task.completeStage` says; without the look at the canvas it is what it always was. */

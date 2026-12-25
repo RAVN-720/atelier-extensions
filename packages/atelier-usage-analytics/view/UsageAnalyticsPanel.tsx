@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import type { ViewBridge, ViewState } from './bridge'
+import type { ViewBridge, ViewState } from '../../../view-ui/bridge'
 import type { ProviderAccountList } from './contracts'
 import { QuotaPacing } from './QuotaPacing'
 import { UsageRanking } from './UsageRanking'

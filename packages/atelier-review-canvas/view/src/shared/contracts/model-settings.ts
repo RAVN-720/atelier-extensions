@@ -1,4 +1,4 @@
-import type { LocaleTexts } from '../localized-text'
+import type { LocaleTexts } from '../../../../../../view-ui/localized-text'
 import type { AccountId, ProviderAccountColor, ProviderVendor } from './provider-accounts'
 
 /** 主力 and 輕量. The two vendors' models of one tier stand in for each other. */

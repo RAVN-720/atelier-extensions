@@ -3,7 +3,7 @@
   "displayName": "Quota Management",
   "displayNames": {"zh-TW": "額度管理", "en": "Quota Management"},
   "tags": ["quota", "automation"],
-  "version": "1.0.14",
+  "version": "1.0.15",
   "private": true,
   "description": "Optional automatic quota sprint, pacing, reminders and controls",
   "engines": {

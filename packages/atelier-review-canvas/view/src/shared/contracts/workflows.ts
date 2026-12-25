@@ -1,6 +1,6 @@
 import type { WorkflowCanvasDeclaration } from '../workflow-canvas'
 import type { ModelEffort, ModelTier } from './model-settings'
-import type { LocalizedTexts } from '../localized-text'
+import type { LocalizedTexts } from '../../../../../../view-ui/localized-text'
 import type { Project } from './projects'
 import type { TaskComplexityAssessment } from './tasks'
 

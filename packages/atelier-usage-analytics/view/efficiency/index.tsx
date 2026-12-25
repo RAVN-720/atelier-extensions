@@ -1,5 +1,5 @@
 import { createRoot } from 'react-dom/client'
-import type { ViewBridge } from '../bridge'
+import type { ViewBridge } from '../../../../view-ui/bridge'
 import { EfficiencyReport } from './EfficiencyReport'
 
 declare global {

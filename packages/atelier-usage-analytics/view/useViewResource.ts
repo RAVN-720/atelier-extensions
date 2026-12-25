@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { createRefreshChannel } from './refresh-channel'
+import { createRefreshChannel } from '../../../view-ui/reads'
 
 type ResourceIdentity = { scope: object; key: string }
 const confirmed = new WeakMap<object, Map<string, unknown>>()

@@ -4,7 +4,7 @@ const { t: uiText } = compiledMessages(viewCatalog)
 import { Pressable } from '../../../../view-ui/Controls'
 import { useEffect, useRef, useState } from 'react'
 import { Calendar } from 'lucide-react'
-import type { ViewBridge } from '../bridge'
+import type { ExternalViewBridge as ViewBridge } from '../../../../view-ui/bridge'
 import { useViewClient } from '../client/transport'
 import { useTimeboxCommands, useTimeboxNow } from '../client/useTimebox'
 import { TimeboxBadge, type BadgeMode } from './TimeboxBadge'
