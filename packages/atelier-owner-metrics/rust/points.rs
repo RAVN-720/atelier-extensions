@@ -206,3 +206,150 @@ fn compact_stage_projection_covers_all_fold_keys() {
     }
     assert!(DELIVERY_ROWS.contains(r#"'\u'"#));
 }
+
+// Preserve ECMAScript Math.log at the two adjacent points only. On a tie the
+// lower rank wins. Non-finite historical checks originally chose rank zero.
+const SCALE: [f64; 8] = [1., 2., 3., 5., 8., 13., 21., 34.];
+#[no_mangle]
+pub extern "C" fn point_scale(i: usize) -> f64 {
+    SCALE.get(i).copied().unwrap_or(0.)
+}
+#[no_mangle]
+pub extern "C" fn point_lower(value: f64) -> usize {
+    if !value.is_finite() || value <= 1. {
+        return 0;
+    }
+    SCALE.partition_point(|x| *x <= value) - 1
+}
+
+#[derive(Default)]
+struct Evidence {
+    files: f64,
+    tests: f64,
+    added: f64,
+    deleted: f64,
+    touches: Vec<usize>,
+    top: [usize; 8],
+    drift: [f64; 4],
+}
+thread_local! {static EVIDENCE:std::cell::RefCell<Evidence> = std::cell::RefCell::default();}
+
+#[no_mangle]
+pub extern "C" fn numstat(
+    area: usize,
+    new_file: bool,
+    test: bool,
+    binary: bool,
+    added: f64,
+    deleted: f64,
+) {
+    EVIDENCE.with_borrow_mut(|e| {
+        if new_file {
+            e.files += 1.;
+            if test {
+                e.tests += 1.;
+            }
+        }
+        if !binary {
+            if !added.is_nan() {
+                e.added += added;
+            }
+            if !deleted.is_nan() {
+                e.deleted += deleted;
+            }
+        }
+        if area == e.touches.len() {
+            e.touches.push(0)
+        }
+        e.touches[area] += 1;
+    })
+}
+
+// One-based area handles. Select a bounded prefix with first-touch ties;
+// avoid sorting and materializing a second array of all area entries.
+#[no_mangle]
+pub extern "C" fn numstat_finish() {
+    EVIDENCE.with_borrow_mut(|e| {
+        e.top.fill(0);
+        for (i, &count) in e.touches.iter().enumerate() {
+            if let Some(j) = e
+                .top
+                .iter()
+                .position(|&index| index == 0 || count > e.touches[index - 1])
+            {
+                e.top[j..].rotate_right(1);
+                e.top[j] = i + 1;
+            }
+        }
+    })
+}
+#[no_mangle]
+pub extern "C" fn numstat_read(index: usize) -> f64 {
+    EVIDENCE.with_borrow(|e| match index {
+        0 => e.files,
+        1 => e.added,
+        2 => e.deleted,
+        3 => e.tests,
+        _ => e.top.get(index - 4).copied().unwrap_or(0) as f64,
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn point_check(a: usize, b: usize) {
+    EVIDENCE.with_borrow_mut(|e| {
+        let steps = a.abs_diff(b);
+        e.drift[0] += 1.;
+        if steps == 0 {
+            e.drift[1] += 1.;
+        }
+        if steps <= 1 {
+            e.drift[2] += 1.;
+        }
+        e.drift[3] += steps as f64;
+    })
+}
+#[no_mangle]
+pub extern "C" fn point_drift(i: usize) -> f64 {
+    EVIDENCE.with_borrow(|e| {
+        if i == 3 {
+            e.drift[3] / e.drift[0]
+        } else {
+            e.drift[i]
+        }
+    })
+}
+
+#[test]
+fn binary_and_repeated_files_still_count_as_area_touches() {
+    for i in 0..10 {
+        numstat(i, true, i == 3, false, 1., 2.)
+    }
+    numstat(9, false, true, true, 30., 50.);
+    numstat(8, false, true, false, f64::NAN, 1.);
+    numstat_finish();
+    assert_eq!(
+        (0..13).map(|i| numstat_read(i)).collect::<Vec<_>>(),
+        [10., 10., 21., 1., 9., 10., 1., 2., 3., 4., 5., 6., 0.]
+    );
+}
+
+#[test]
+fn adjacent_scale_and_agreement() {
+    assert_eq!(point_lower(f64::NAN), 0);
+    assert_eq!(point_lower(f64::INFINITY), 0);
+    assert_eq!(point_lower(34.), 7);
+    assert_eq!(point_lower(4.), 2);
+    assert!(point_drift(3).is_nan());
+    point_check(1, 1);
+    point_check(1, 0);
+    point_check(0, 5);
+    assert_eq!(
+        [
+            point_drift(0),
+            point_drift(1),
+            point_drift(2),
+            point_drift(3)
+        ],
+        [3., 1., 2., 2.]
+    );
+}

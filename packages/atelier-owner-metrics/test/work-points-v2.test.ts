@@ -29,6 +29,11 @@ describe('snapPoints / parseWorkJudgment', () => {
     expect(parseWorkJudgment('{"anchor":8}')).toBeNull()
     expect(parseWorkJudgment('no json')).toBeNull()
   })
+  it('preserves first-touch ties, duplicate files, binary stats and opaque labels', () => {
+    const out = '@abc\ud800\n-\t-\tsrc/套件/tests/one.ts\n1\t2\tdocs/guide\n3\t4\tdocs/guide\n1\t0\tsrc/套件/tests/one.ts\tignored'
+    expect(parseNumstat(out)).toEqual({ files: 2, insertions: 5, deletions: 6, testFiles: 1, commits: ['abc\ud800'], areas: ['src/套件', 'docs'] })
+    expect(parseNumstat('')).toEqual({ files: 0, insertions: 0, deletions: 0, testFiles: 0, commits: [], areas: [] })
+  })
   it('totals every commit in the range', () => {
     const out = '@aaa\n10\t2\tsrc/main/x.ts\n5\t0\tsrc/main/x.test.ts\n@bbb\n100\t0\tdocs/y.md\n'
     expect(parseNumstat(out)).toMatchObject({ files: 3, insertions: 115, deletions: 2, testFiles: 1, commits: ['aaa', 'bbb'] })
