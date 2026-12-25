@@ -18,7 +18,7 @@ vi.mock('@atelier-main/dispatch-owner', () => ({ DISPATCH_HANDLE: 'dispatch', se
 vi.mock('@atelier-main/prompts-owner', () => ({ PROMPTS_HANDLE: 'prompts', seedPromptsOwner: mocks.seedPrompts }))
 vi.mock('@atelier-main/project-owners', async importOriginal => ({ ...await importOriginal<typeof import('@atelier-main/project-owners')>(), seedProjectOwners: vi.fn(() => []) }))
 // The pace cause snapshot comes from the quota-policy extension.
-vi.mock('@atelier-main/quota-policy-feature', async () => { const { quotaPolicy } = await import('../../atelier-quota-policy/src/index'); return { quotaPolicyFeature: () => quotaPolicy } })
+vi.mock('@atelier-main/quota-policy-feature', async () => { const { quotaPolicy } = await import('../../atelier-quota-policy/rust/host.mjs'); return { quotaPolicyFeature: () => quotaPolicy } })
 vi.mock('@atelier-main/quota-pace', async importOriginal => ({ ...await importOriginal<typeof import('@atelier-main/quota-pace')>(), activePaceAlarms: mocks.pace }))
 vi.mock('@atelier-main/user-mood', () => ({ classifyUserMoods: vi.fn(async () => ({ requests: 0, classified: 0, failed: false })), userMoodDone: () => true }))
 vi.mock('@atelier-main/db', () => ({ getDb: () => mocks.orm }))

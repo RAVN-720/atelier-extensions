@@ -209,7 +209,7 @@ it('keeps stored monitor views and cancel without an automation extension', asyn
 })
 
 it('summarizes large signal backlogs without committing early or rolling back a newer cursor', async () => {
-  const { createAtelierOwnerSchedule } = await import('../src/atelier')
+  const { createAtelierOwnerSchedule } = await import('../src/owners')
   const state = new Map<string, number>([['cursor:signals', 10]])
   const signal = { id: 'item', updatedAt: 20, kind: 'workflow', ask: 'check' }
   const rows = Array(160000).fill(signal)
@@ -234,7 +234,7 @@ it('summarizes large signal backlogs without committing early or rolling back a 
 })
 
 it('uses the bounded reader for wakes and keeps the cursor at the newest change, including unseen rows', async () => {
-  const { createAtelierOwnerSchedule } = await import('../src/atelier')
+  const { createAtelierOwnerSchedule } = await import('../src/owners')
   const state = new Map<string, number>([['cursor:signals', 15]])
   const ownerSignalWindow = vi.fn(() => ({
     total: 120000, updated: 91000, latest: 500,
@@ -268,4 +268,28 @@ it('samples untriaged signals independently of the change cursor on legacy hosts
   })
   expect(signalWindow(store, db, 3, 30)).toMatchObject({ updated: 0, latest: null, rows: [] })
   expect(signalWindow(store, db, 5)).toMatchObject({ updated: 3, latest: 30, rows })
+})
+
+it('limits recovery lookups to linked tasks and preserves the legacy exclusion set', async () => {
+  const { eligibleTaskIds } = await import('../src/owners')
+  const links = ['done', 'held', 'other', 'held']
+  const history = [
+    { taskId: 'done', resolvedAt: 0 }, { taskId: 'held', resolvedAt: null }, { taskId: 'past', resolvedAt: null },
+  ]
+  const taskRecoveries = vi.fn(() => history)
+  type Host = Parameters<typeof eligibleTaskIds>[0]
+  const legacy = eligibleTaskIds({ taskRecoveries } as unknown as Host, db, links)
+  let closed = false
+  const openTaskRecoveryIds = vi.fn(function* () {
+    try { yield 'held'; yield 'held' } finally { closed = true }
+  })
+  const result = eligibleTaskIds({ taskRecoveries, openTaskRecoveryIds } as unknown as Host, db, links)
+  expect(openTaskRecoveryIds).toHaveBeenCalledWith(db, links)
+  expect(taskRecoveries).toHaveBeenCalledTimes(1)
+  expect(closed).toBe(true)
+  expect([...result]).toEqual(['done', 'other'])
+  expect(result).toEqual(legacy)
+  openTaskRecoveryIds.mockImplementationOnce(function* () { throw new Error('reader failed') })
+  expect(() => eligibleTaskIds({ taskRecoveries, openTaskRecoveryIds } as unknown as Host, db, links)).toThrow('reader failed')
+  expect(taskRecoveries).toHaveBeenCalledTimes(1)
 })
