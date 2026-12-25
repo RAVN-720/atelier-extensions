@@ -3,7 +3,7 @@
   "displayName": "Firebase",
   "displayNames": {"zh-TW": "Firebase", "en": "Firebase"},
   "tags": ["firebase", "notifications", "mobile"],
-  "version": "1.0.6",
+  "version": "1.0.7",
   "description": "Firebase Cloud Messaging transport for Atelier mobile notifications",
   "private": true,
   "main": "./dist/index.cjs",
@@ -21,7 +21,7 @@
     "README.md"
   ],
   "scripts": {
-    "build": "node build.mjs",
+    "build": "shasum -a 256 -c rust/routing.sha256 && node build.mjs",
     "test": "vitest run --maxWorkers=1"
   },
   "devDependencies": {

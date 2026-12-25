@@ -2,7 +2,9 @@
 import { afterEach, expect, it } from 'vitest'
 import { deleteApp, initializeApp, type App } from 'firebase-admin/app'
 import { getMessaging } from 'firebase-admin/messaging'
-import { deliverFirebase, invalidPushToken, pushErrorCode } from '../src/firebase-push'
+import { activate, type MobilePushTransport } from '../src/index'
+let transport: MobilePushTransport
+activate({ features: { register(id, value) { expect(id).toBe('mobile-push'); transport = value } } })
 
 type Request = { url: string; data: unknown }
 let app: App | undefined
@@ -18,8 +20,8 @@ it('retains token/APNs routing and safe error codes through the real SDK without
   let data: unknown = { name: 'projects/isolated-sdk-contract/messages/fixture' }
   // Replace only the HTTP boundary; SDK validation, serialization, named app
   // lookup, and Firebase's real error translation all remain in use.
-  const transport = getMessaging(app) as unknown as { messagingRequestHandler: { httpClient: { send: (request: Request) => Promise<unknown> } } }
-  transport.messagingRequestHandler.httpClient.send = async request => {
+  const sdk = getMessaging(app) as unknown as { messagingRequestHandler: { httpClient: { send: (request: Request) => Promise<unknown> } } }
+  sdk.messagingRequestHandler.httpClient.send = async request => {
     requests.push(request)
     return { status, data, text: JSON.stringify(data), headers: {}, config: request, isJson: () => true }
   }
@@ -51,7 +53,7 @@ it('retains token/APNs routing and safe error codes through the real SDK without
   type Row = typeof successRows[number]
   const send = ({ token, input }: Row) => {
     const target = { ...base, ...input, title: 'private title', unknownKey: 'private value' }
-    return deliverFirebase(token, target, '有工作需要你查看。')
+    return transport.send(token, target, '有工作需要你查看。')
   }
   const messageOf = (request: Request) => (request.data as { message: { token: string; data: unknown } }).message
   const checkRequest = (request: Request, { token, expected }: Row) => {
@@ -93,11 +95,11 @@ it('retains token/APNs routing and safe error codes through the real SDK without
   for (const [providerCode, expectedCode, removeToken, httpStatus] of cases) {
     status = httpStatus
     data = { error: { code: status, message: 'synthetic-sensitive-diagnostic', status: providerCode, details: [{ '@type': 'type.googleapis.com/google.firebase.fcm.v1.FcmError', errorCode: providerCode }] } }
-    const error = await deliverFirebase('synthetic-device', {}, 'fixture').catch(cause => cause)
+    const error = await transport.send('synthetic-device', {}, 'fixture').catch(cause => cause)
     expect(error).toBeInstanceOf(Error)
-    expect(pushErrorCode(error)).toBe(expectedCode)
-    expect(invalidPushToken(error)).toBe(removeToken)
-    expect(pushErrorCode(error)).not.toContain('synthetic-sensitive-diagnostic')
+    expect(transport.failure(error).code).toBe(expectedCode)
+    expect(transport.failure(error).invalidToken).toBe(removeToken)
+    expect(transport.failure(error).code).not.toContain('synthetic-sensitive-diagnostic')
   }
   expect(requests).toHaveLength(successRows.length + cases.length)
 })
