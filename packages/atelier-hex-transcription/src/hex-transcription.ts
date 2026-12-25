@@ -1,9 +1,28 @@
-import { normalizeDictationText } from './dictation-text'
+import { gunzipSync } from 'node:zlib'
+import dictation from './dictation-wasm.json'
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { createReadStream } from 'node:fs'
 import { chmod, stat } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
+
+// Compile once before recording. Only dictionary data is shared. Each transcript
+// gets private memory so the runtime cannot keep the last recording's text.
+const converter = new WebAssembly.Module(gunzipSync(Buffer.from(dictation, 'base64')))
+interface Dictation {
+  memory: WebAssembly.Memory
+  reserve(length: number): number
+  convert(): number
+  length(): number
+}
+export function normalizeDictationText(text: string): string {
+  const guest = new WebAssembly.Instance(converter).exports as unknown as Dictation
+  const address = guest.reserve(text.length)
+  const input = new Uint16Array(guest.memory.buffer, address, text.length)
+  for (let i = 0; i < input.length; i++) input[i] = text.charCodeAt(i)
+  const result = guest.convert()
+  return Buffer.from(guest.memory.buffer, result, guest.length() * 2).toString('utf16le')
+}
 
 const MODEL = 'qwen3_asr06_b'
 const MAX_PCM = 24_000 * 2 * 60

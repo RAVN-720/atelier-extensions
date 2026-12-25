@@ -198,3 +198,12 @@ describe('Hex local voice runtime', () => {
   })
 
 })
+
+it('matches full-snapshot Taiwan conversion for mixed scripts, phrase context and IDS', async () => {
+  const { normalizeDictationText } = await import('../src/hex-transcription')
+  const { Converter } = await import('opencc-js/cn2t')
+  const reference = Converter({ from: 'cn', to: 'tw' })
+  for (const text of ['发展头发 软件鼠标', '⿰⿱发门车 后台', '⿰门', 'PN结 SQL注入', '豈𠮷 🌕', '\ud800门\udc00', '']) {
+    expect(normalizeDictationText(text)).toBe(reference(text))
+  }
+})

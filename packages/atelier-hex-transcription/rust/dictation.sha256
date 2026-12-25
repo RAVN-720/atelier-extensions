@@ -1,0 +1,4 @@
+221f0a559ab9f45503627903cb3651cbd43c27a079214104b6eb95cfe07e0672  rust/build.sh
+f1c705f0b7becb636c22bfa262502ccbf862f7dd33f807bad869e95f1e56cf30  rust/pack.mjs
+fa9c2249316edcda274da5fddfdd8ffe0fb6840d6cc6c0a1163b13e798eafcad  rust/dictation.rs
+475c39fa281b8276cb55797ef64c6ac6dbe314e9563984f8b1be53ced5758209  src/dictation-wasm.json
