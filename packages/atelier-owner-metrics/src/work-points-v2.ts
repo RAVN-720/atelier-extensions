@@ -1,4 +1,4 @@
-import { createSettlement } from './owner-kpi'
+import { createSettlement, pointsPolicy } from './owner-kpi'
 import type Database from 'better-sqlite3'
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
@@ -158,64 +158,70 @@ function parse(output: string | null): Record<string, unknown> {
 }
 
 
-function stagesOf(db: Database.Database, taskId: string): Array<StageRow & { out: Record<string, unknown> }> {
-  return (db.prepare(`SELECT n.name, n.role, r.status, r.output, r.completed_at AS completedAt FROM task_stage_records r
-    LEFT JOIN workflow_nodes n ON n.id = r.node_id WHERE r.task_id = ? ORDER BY r.created_at, r.id`).all(taskId) as StageRow[])
-    .map(row => ({ ...row, out: parse(row.output) }))
-}
-
-
 type Delivery = { id: string; completed_at: number | null; directory: string | null }
+type Highlights = Pick<WorkEvidence, 'stages' | 'tests' | 'verification'>
 
-
-const commitOf = (s: { out: Record<string, unknown> }) => str(s.out.commitSha) ?? str(s.out.mergedCommitSha) ?? str(s.out.pushedCommitSha)
-
-
-/**
- * The commit a code task delivered, the checkouts that hold it and the first
- * stage of that delivery; null when no stage reported a commit. The delivery
- * starts at the first stage reporting the head after the last one that reported
- * another (Dev's commit, or any commit when no Dev stage ran), so an earlier
- * delivery's release never verifies a later one.
- */
-function codeDelivery(stages: ReturnType<typeof stagesOf>, task: Delivery): { base: string | null; head: string; repos: string[]; start: number } | null {
-  const commits = stages.map(commitOf).filter((sha): sha is string => !!sha)
-  if (!commits.length) return null
-  const isDev = (s: { out: Record<string, unknown> }) => !!(str(s.out.baseSha) && str(s.out.commitSha))
-  const dev = stages.filter(isDev)
-  const head = str(dev.at(-1)?.out.commitSha) ?? commits.at(-1)!
-  const reported = (s: { out: Record<string, unknown> }) => dev.length ? isDev(s) ? str(s.out.commitSha) : null : commitOf(s)
-  const last = stages.reduce((at, s, i) => { const sha = reported(s); return sha && sha !== head ? i : at }, -1)
-  const start = stages.findIndex((s, i) => i > last && reported(s) === head)
-  const repos = [...new Set([...stages.map(s => str(s.out.repositoryPath)), ...dev.map(s => str(s.out.worktreePath)), task.directory]
-    .filter((path): path is string => !!path))]
-  return { base: str(dev[0]?.out.baseSha), head, repos, start }
+function highlight(notes: Highlights, name: string | null, out: Record<string, unknown>) {
+  const summary = clip(out.summary ?? out.reason ?? out.decision ?? out.condition, 300)
+  if (summary) {
+    notes.stages.push({ name: name ?? 'stage', summary })
+    if (notes.stages.length > 8) notes.stages.shift()
+  }
+  if (Array.isArray(out.tests)) for (const test of out.tests) {
+    const text = clip(typeof test === 'string' ? test : JSON.stringify(test), 200)
+    if (text) {
+      notes.tests.push(text)
+      if (notes.tests.length > 6) notes.tests.shift()
+    }
+  }
+  const v = out.deploymentVerification
+  if (v) notes.verification = clip(typeof v === 'string' ? v : JSON.stringify(v), 300)
 }
 
+/** Keep only repository names, the current delivery and (when judging) the prompt tail.
+ * Close the synchronous iterator before callers run git or write to the database. */
+function codeDelivery(db: Database.Database, task: Delivery, notes?: Highlights) {
+  const rows = db.prepare(`SELECT n.name, n.role, r.status, r.output, r.completed_at AS completedAt FROM task_stage_records r
+    LEFT JOIN workflow_nodes n ON n.id = r.node_id WHERE r.task_id = ? ORDER BY r.created_at, r.id`).iterate(task.id) as Iterable<StageRow>
+  const paths = new Set<string>(), worktrees = new Set<string>()
+  const policy = pointsPolicy()
+  let state = 0, latest = NaN, head: string | null = null, base: string | null = null
+  for (const row of rows) {
+    const out = parse(row.output)
+    if (notes && row.status === 'done') highlight(notes, row.name, out)
+    const path = str(out.repositoryPath)
+    if (path) paths.add(path)
+    const commit = str(out.commitSha)
+    const sha = commit ?? str(out.mergedCommitSha) ?? str(out.pushedCommitSha)
+    const from = commit && str(out.baseSha)
+    if (from) {
+      base ??= from
+      const worktree = str(out.worktreePath)
+      if (worktree) worktrees.add(worktree)
+    }
+    const condition = str(out.condition)
+    state = policy.delivery_stage(state, !!sha, !!from, sha !== head, !!row.role?.endsWith('deployment'),
+      row.status === 'done' && row.completedAt !== null, DEPLOYED.has(condition ?? ''),
+      MERGED.has(str(out.decision) ?? '') || condition === 'merged')
+    if (state & 16) { head = sha; latest = NaN } // new delivery
+    if (state & 32) latest = Number.isNaN(latest) ? row.completedAt! : Math.max(latest, row.completedAt!)
+  }
+  if (!head) return null
+  for (const path of worktrees) paths.add(path)
+  if (task.directory) paths.add(task.directory)
+  return { head, base, repos: [...paths], state, latest }
+}
 
-/**
- * When a done task went live. A code task (a stage reported a commit) needs
- * release evidence from its current delivery: a successful deployment record
- * when its workflow ran one, else a merged decision. Failing that, its commit found on the default branch
- * (`mainline`, recorded by checkMainline) verifies it as of its completion:
- * the user merged it by hand, or a later release carried it. Without either the
- * task is unverified, never credited. Any other done task was delivered when
- * it was completed.
- */
-function liveEvidence(db: Database.Database, task: Delivery, mainline: string | null = null): Live | null {
-  const stages = stagesOf(db, task.id)
-  const code = codeDelivery(stages, task)
+function liveEvidence(db: Database.Database, task: Delivery, mainline: string | null = null, notes?: Highlights): Live | null {
+  const code = codeDelivery(db, task, notes)
   if (!code) return task.completed_at === null ? null : { kind: 'delivered', at: task.completed_at, key: `delivered:${task.completed_at}`, base: null, head: null, repos: [] }
-  const done = stages.slice(code.start).filter(s => s.status === 'done' && s.completedAt !== null)
-  const deployment = (s: StageRow) => !!s.role && s.role.endsWith('deployment')
-  const merged = (s: { out: Record<string, unknown> }) => MERGED.has(str(s.out.decision) ?? '') || str(s.out.condition) === 'merged'
-  const ranDeployment = stages.some(deployment)
-  const success = done.filter(s => deployment(s) ? DEPLOYED.has(str(s.out.condition) ?? '') : merged(s))
-  const release = { kind: 'release' as const, key: `code:${code.head}`, base: code.base, head: code.head, repos: code.repos }
-  if (ranDeployment ? success.some(deployment) : success.length) return { ...release, at: Math.max(...success.map(s => s.completedAt!)) }
-  return mainline === code.head && task.completed_at !== null ? { ...release, at: task.completed_at, onMain: true } : null
+  const policy = pointsPolicy()
+  const verified = policy.delivery_time(code.state, code.latest, false, NaN)
+  const onMain = Number.isNaN(verified)
+  const at = onMain ? policy.delivery_time(code.state, code.latest, mainline === code.head, task.completed_at ?? NaN) : verified
+  return Number.isNaN(at) ? null : { kind: 'release', key: `code:${code.head}`, base: code.base, head: code.head,
+    repos: code.repos, at, ...(onMain ? { onMain: true } : {}) }
 }
-
 
 const DEFAULT_BRANCHES = ['origin/HEAD', 'origin/main', 'origin/master', 'main', 'master']
 
@@ -246,7 +252,7 @@ async function checkMainline(db: Database.Database, now: number, onMain: OnMain)
     .all(now - WORK_POINT_RULES.mainlineWindowMs, now - WORK_POINT_RULES.mainlineEveryMs, WORK_POINT_RULES.mainlineBatch) as Delivery[]
   let found = false
   for (const task of rows) {
-    const code = codeDelivery(stagesOf(db, task.id), task)
+    const code = codeDelivery(db, task)
     const sha = code && await onMain(code.repos, code.head) ? code.head : null
     if (!host.isCurrent()) return found
     // Mark the row changed so the next settle picks it up.
@@ -467,8 +473,8 @@ async function collectEvidence(db: Database.Database, taskId: string, diffOf: Di
   const task = db.prepare(`SELECT t.id, t.title, t.notes, t.completed_at, t.closure, p.directory, w.mainline_sha FROM tasks t LEFT JOIN projects p ON p.id = t.project_id
     LEFT JOIN work_points_v2 w ON w.task_id = t.id WHERE t.id = ?`)
     .get(taskId) as { id: string; title: string; notes: string | null; completed_at: number | null; closure: string | null; directory: string | null; mainline_sha: string | null }
-  const live = liveEvidence(db, task, task.mainline_sha)
-  const stages = stagesOf(db, taskId).filter(s => s.status === 'done')
+  const notes: Highlights = { stages: [], tests: [], verification: null }
+  const live = liveEvidence(db, task, task.mainline_sha, notes)
   let diff: DiffEvidence | null = null
   if (live?.base && live.head) {
     const out = await diffOf(live.repos, live.base, live.head)
@@ -481,10 +487,8 @@ async function collectEvidence(db: Database.Database, taskId: string, diffOf: Di
     request: clip(task.notes, 1500),
     kind: live?.kind === 'release' ? 'code' : 'delivered',
     diff,
-    stages: stages.map(s => ({ name: s.name ?? 'stage', summary: clip(s.out.summary ?? s.out.reason ?? s.out.decision ?? s.out.condition, 300) })).filter(s => s.summary).slice(-8),
-    tests: stages.flatMap(s => Array.isArray(s.out.tests) ? s.out.tests : []).map(test => clip(typeof test === 'string' ? test : JSON.stringify(test), 200)).filter(Boolean).slice(-6),
-    verification: live?.onMain ? 'the release stage did not succeed; git shows the commit on the default branch'
-      : stages.map(s => s.out.deploymentVerification).filter(Boolean).map(v => clip(typeof v === 'string' ? v : JSON.stringify(v), 300)).at(-1) ?? null,
+    ...notes,
+    verification: live?.onMain ? 'the release stage did not succeed; git shows the commit on the default branch' : notes.verification,
     closure: task.closure ? clip(parse(task.closure).summary, 300) || null : null,
     children: children.slice(0, 10)
   }

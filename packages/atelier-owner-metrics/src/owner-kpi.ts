@@ -8,6 +8,9 @@ import type {
 import type { OwnerMetricsHost } from '@atelier-main/owner-metrics-host'
 
 interface Kernel {
+  delivery_stage(previous: number, commit: boolean, dev: boolean, changed: boolean, deployment: boolean,
+    completed: boolean, deployed: boolean, merged: boolean): number
+  delivery_time(state: number, latest: number, onMain: boolean, completion: number): number
   dimension(value: number): number
   intake_points(effort: number, uncertainty: number, scope: number, verification: number): number
   intake_credit(points: number, rework: number, reopens: number): number
@@ -41,6 +44,9 @@ function kernel() { return guest ??= new WebAssembly.Instance(moduleBytes).expor
 // Resolve on demand. Holding a bound Wasm export in an async ledger closure
 // would keep a discarded, oversized KPI memory alive after a report.
 export function intakePolicy(): Pick<Kernel, 'dimension' | 'intake_points' | 'intake_credit' | 'next_attempt' | 'ledger_action'> {
+  return kernel()
+}
+export function pointsPolicy(): Pick<Kernel, 'delivery_stage' | 'delivery_time'> {
   return kernel()
 }
 function nullable(n: number) { return Number.isNaN(n) ? null : n }
