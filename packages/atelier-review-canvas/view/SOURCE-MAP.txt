@@ -71,14 +71,11 @@ src/main/canvas-client.test.ts
 src/main/canvas-decision-screen.test.tsx
 src/renderer/components/ClaySprite.tsx
 src/renderer/components/LoadingSkeleton.tsx
-src/renderer/components/ui/DatePickerField.tsx
 src/renderer/components/ui/Field.tsx
 src/renderer/components/ui/Glisse.tsx
 src/renderer/components/ui/LazyBoundary.tsx
 src/renderer/components/ui/TextArea.tsx
 src/renderer/components/ui/TextField.tsx
-src/renderer/components/ui/TimeField.tsx
-src/renderer/components/ui/dateValue.ts
 src/renderer/components/ui/index.ts
 src/shared/api.ts
 src/shared/api/canvas.ts

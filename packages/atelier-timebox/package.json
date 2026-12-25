@@ -3,7 +3,7 @@
   "displayName": "Timebox",
   "displayNames": {"zh-TW": "時間規劃", "en": "Timebox"},
   "tags": ["planning", "calendar", "scheduling"],
-  "version": "1.2.12",
+  "version": "1.2.13",
   "private": true,
   "description": "Timebox planning, scheduling, day plans and calendar synchronization for Atelier.",
   "main": "./index.cjs",
@@ -67,7 +67,7 @@
     "README.md"
   ],
   "scripts": {
-    "build": "shasum -a 256 -c rust/timebox.sha256 && esbuild src/index.ts --bundle --platform=node --target=node22 --format=cjs --outfile=index.cjs && npm run build:panel && npm run build:badge",
+    "build": "shasum -a 256 -c rust/timebox.sha256 rust/schedule.sha256 && esbuild src/index.ts --bundle --platform=node --target=node22 --format=cjs --outfile=index.cjs && npm run build:panel && npm run build:badge",
     "test": "vitest run --dir test",
     "prepack": "npm run build",
     "build:panel": "esbuild view/index.tsx --bundle --platform=browser --target=safari15 --format=iife --jsx=automatic --minify --legal-comments=eof --outfile=dist/timebox-panel.js",
