@@ -20,13 +20,16 @@ import { AccountUnavailable } from '@atelier-main/account-routing'
 import { carryCanvases, canvasItemQuotes } from '@atelier-main/canvas-decision'
 import { canvasItem } from '@atelier-main/canvas-store'
 import type { CodexOptions } from '@atelier-main/codex'
-import { initializeCredentialVault, resetCredentialVaultForTests, saveCredential, setCredentialInjectionGuard } from '@atelier-main/credential-vault'
+import { requireExecution } from '@atelier-main/vault-execution'
+import { fetchCredential, initializeCredentialVault, resetCredentialVaultForTests, saveCredential, setCredentialInjectionGuard } from '@atelier-main/credential-vault'
 import type { TextVault } from '@atelier-main/sops-vault'
 vi.mock('@atelier-main/codex', () => ({ runCodex: vi.fn(() => { throw new Error('Unexpected live runtime') }) }))
 vi.mock('@atelier-main/task-complexity-queue', () => ({ taskComplexityPending: () => false, settleTaskComplexity: vi.fn(), recoverTaskComplexities: () => {}, recordTaskTitlePresentation: () => {} }))
 const directory = mkdtempSync(join(tmpdir(), 'canvas-agent-'))
 beforeAll(() => {
   vi.stubEnv('ATELIER_DATA', directory)
+  // The host builds an explicit endpoint even for injected offline runners.
+  vi.stubEnv('ATELIER_URL', 'http://127.0.0.1:1')
   const installed = join(directory, 'extensions', 'atelier-review-canvas')
   mkdirSync(installed, { recursive: true, mode: 0o700 })
   mkdirSync(join(installed, 'dist'), { recursive: true, mode: 0o700 })
@@ -47,9 +50,9 @@ async function fixture(body = '@agent 為什麼這樣？') {
   return { ...seed, id, post }
 }
 it.each([
-  ['audits the attempt once its CLI spawns', true],
+  ['audits a credential fetch after the CLI spawns', true],
   ['audits nothing when the CLI fails to launch', false]
-])('injects the task project vault into a canvas turn and %s', async (_case, spawns) => {
+])('scopes the canvas vault capability to one task turn and %s', async (_case, spawns) => {
   const f = await fixture(), projectId = `${f.taskId}-vault`
   // Reversible stand-in for sops; never a real secret.
   const scramble = (text: string) => Buffer.from(Buffer.from(text).map(byte => byte ^ 0x5a)).toString('base64')
@@ -65,18 +68,25 @@ it.each([
     await initializeCredentialVault()
     await saveCredential({ name: 'WIRED_TOKEN', scope: 'project', projectId, value: 'vault-wired-value-1' })
     f.post()
+    let fetched: string | undefined
     const runner = vi.fn(async (options: CodexOptions) => {
       if (!spawns) throw new Error('launch unavailable')
-      options.onSpawn?.(4242)
+      options.onSpawn?.(process.pid)
+      fetched = (await fetchCredential(options.environment?.ATELIER_EXECUTION_TOKEN, 'WIRED_TOKEN')).value
       return answer()
     })
     await drainCanvasReplies(runner)
-    expect(runner.mock.calls[0][0].environment).toMatchObject({ WIRED_TOKEN: 'vault-wired-value-1', ATELIER_SECRET_NAMES: 'WIRED_TOKEN:project' })
-    expect(db().prepare('SELECT source, run_kind, task_id, project_id FROM credential_injections').all())
-      .toEqual(spawns ? [{ source: 'canvas', run_kind: 'canvas', task_id: f.taskId, project_id: projectId }] : [])
+    const env = runner.mock.calls[0][0].environment!
+    expect(env).not.toHaveProperty('WIRED_TOKEN')
+    expect(env).not.toHaveProperty('ATELIER_SECRET_NAMES')
+    expect(env.ATELIER_EXECUTION_TOKEN).toBeTruthy()
+    expect(() => requireExecution(env.ATELIER_EXECUTION_TOKEN)).toThrow()
+    expect(fetched).toBe(spawns ? 'vault-wired-value-1' : undefined)
+    expect(db().prepare('SELECT name, outcome, execution_kind, task_id, project_id FROM credential_fetches').all())
+      .toEqual(spawns ? [{ name: 'WIRED_TOKEN', outcome: 'issued', execution_kind: 'canvas', task_id: f.taskId, project_id: projectId }] : [])
   } finally {
     resetCredentialVaultForTests()
-    db().exec('DELETE FROM credential_injections; DELETE FROM credential_secrets')
+    db().exec('DELETE FROM credential_fetches; DELETE FROM credential_secrets')
     rmSync(join(directory, 'credential-vault'), { recursive: true, force: true })
   }
 })

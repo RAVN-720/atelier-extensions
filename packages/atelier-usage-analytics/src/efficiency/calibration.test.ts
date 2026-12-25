@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { calibrate, DAY_MS, deliveryTrend, forecast, type Sample } from './calibration'
+import { calibrate, evaluate, DAY_MS, deliveryTrend, forecast, type Sample } from './calibration'
 
 const now = DAY_MS*100
 const task: Sample = { id:'current', created:now-DAY_MS, assessed:now-500, credited:now, lastAt:now-50,
@@ -32,4 +32,15 @@ it('uses seven-day sums, includes covered work once and leaves sparse windows bl
   const trend=deliveryTrend([...live,{at:now,points:0,tokens:100},{at:now-7*DAY_MS,points:0,tokens:700}],2,now)
   expect(trend[0]).toMatchObject({perPoint:null,tasks:4})
   expect(trend[1]).toMatchObject({perPoint:60,tasks:5,points:10,tokens:600})
+})
+
+it('keeps an unfinished report independent of nested host calculations', () => {
+  const outer = evaluate(2, 4, put => {
+    put(2)
+    put(100)
+    expect(evaluate(2, 4, inner => [1, 1, 0, 2].forEach(inner))).toEqual([17, false])
+    put(20)
+    put(3)
+  })
+  expect(outer).toEqual([97, false])
 })

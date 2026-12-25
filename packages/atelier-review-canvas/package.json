@@ -3,7 +3,7 @@
   "displayName": "Review Canvas",
   "displayNames": {"zh-TW": "審查畫布", "en": "Review Canvas"},
   "tags": ["design", "review"],
-  "version": "1.8.2",
+  "version": "1.8.3",
   "private": true,
   "description": "Optional Review Canvas projection, task and non-task review workbench, feedback and reply policy.",
   "main": "./index.cjs",
@@ -72,7 +72,7 @@
     "README.md"
   ],
   "scripts": {
-    "build": "esbuild src/index.ts --bundle --platform=node --target=node22 --format=cjs --outfile=index.cjs && npm run build:view",
+    "build": "shasum -a 256 -c rust/queue.sha256 && esbuild src/index.ts --bundle --platform=node --target=node22 --format=cjs --outfile=index.cjs && npm run build:view",
     "prepack": "npm run build",
     "test": "vitest run 'test/canvas-replies.test.ts' && node view/test-view.mjs --if-checkout",
     "test:integration": "vitest run --config vitest.integration.config.mts",

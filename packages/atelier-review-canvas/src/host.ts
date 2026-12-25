@@ -1,6 +1,13 @@
 import type Database from 'better-sqlite3'
 import type { CanvasAssetImage, CanvasDoc, CanvasHostKind, CanvasImage, CanvasPageEdit, CanvasReplyOutcome, CanvasThread } from './shared/contracts/canvas'
-import type { CanvasResponder, ResponderJob } from './canvas-responders'
+export interface CanvasResponder {
+  ownerId?: string
+  handle: string
+  name?: string
+  status: 'queued' | 'done' | 'failed' | 'disabled'
+  error?: string
+}
+export interface ResponderJob { id: string; canvas_id: string; responders: string }
 
 export type CodexAccountId = 'codex1' | 'codex2' | `codex-${string}`
 export interface CliUsage {

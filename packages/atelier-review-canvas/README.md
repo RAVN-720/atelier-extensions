@@ -183,3 +183,9 @@ Telling the agent about a blocks page, as in the workflow prompt editor (core `d
 - Checklist words are a text field: the box alone ticks.
 - Selection and 告訴 agent work at phone width; editing in place is checked on desktop only.
 - `view/preview/shoot.mjs <out> feedback` photographs the popover, an open thread and a field being edited.
+
+## Reply scheduling
+
+The Rust scheduler admits one responder per canvas, up to three canvases per host and twenty messages per turn. The daemon owns authorization, durable state and cancellation. Each pending turn has one completion listener across repeated queue wakeups.
+
+After changing the scheduler, use `sh rust/build.sh` with the Rust `wasm32-unknown-unknown` target installed, then run `npm run build` and `npm test`.

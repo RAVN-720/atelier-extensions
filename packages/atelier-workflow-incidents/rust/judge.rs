@@ -1,0 +1,136 @@
+//! Estimate on UTF-16 code units, including lone surrogates, as JavaScript does.
+//! Text stays on the host. Count each region through one fixed, wiped window.
+const WINDOW: usize = 4096;
+const MARKER: &str = "\n…[evidence clipped to fit the judge request]…\n";
+fn wide(c: u16) -> bool {
+    matches!(c,0x2e80..=0x9fff|0xac00..=0xd7af|0xf900..=0xfaff|0xff00..=0xffef)
+}
+fn tokens(len: usize, cjk: usize) -> usize {
+    cjk + (len - cjk).div_ceil(4)
+}
+
+fn estimate(len: usize, read: impl Fn(usize, usize) -> usize) -> usize {
+    tokens(len, read(0, len))
+}
+
+// Count both retained ranges together so rounding occurs only once. Recreate
+// the original 90% reduction without building every trial string.
+fn fit(len: usize, budget: usize, read: impl Fn(usize, usize) -> usize) -> usize {
+    let full = estimate(len, &read);
+    if full <= budget {
+        return len;
+    }
+    let mut keep = (len as f64 * budget as f64 / full as f64) as usize;
+    let marker = MARKER.encode_utf16().count();
+    while keep > 0 {
+        let left = keep / 2;
+        let right = keep - left;
+        let cjk = read(0, left) + read(len - right, right);
+        if tokens(keep + marker, cjk) <= budget {
+            break;
+        }
+        keep = (keep as f64 * 0.9) as usize;
+    }
+    keep
+}
+
+#[no_mangle]
+pub extern "C" fn allow_candidate(count: usize, total: usize, extra: usize) -> bool {
+    count < 40 && total.saturating_add(extra) <= 6000
+}
+#[no_mangle]
+pub extern "C" fn request_budget() -> usize {
+    18000
+}
+
+#[cfg(target_arch = "wasm32")]
+#[link(wasm_import_module = "judge")]
+extern "C" {
+    fn fill(offset: usize, length: usize, ptr: *mut u16);
+}
+#[cfg(target_arch = "wasm32")]
+fn count(mut offset: usize, mut length: usize) -> usize {
+    let mut buffer = [0u16; WINDOW];
+    let mut count = 0;
+    while length > 0 {
+        let n = length.min(WINDOW);
+        // The synchronous host callback writes n code units to this stack frame.
+        unsafe { fill(offset, n, buffer.as_mut_ptr()) };
+        count += buffer[..n].iter().filter(|&&c| wide(c)).count();
+        offset += n;
+        length -= n;
+    }
+    for unit in &mut buffer {
+        unsafe { std::ptr::write_volatile(unit, 0) }
+    }
+    count
+}
+#[cfg(target_arch = "wasm32")]
+#[no_mangle]
+pub extern "C" fn estimate_tokens(len: usize) -> usize {
+    estimate(len, count)
+}
+#[cfg(target_arch = "wasm32")]
+#[no_mangle]
+pub extern "C" fn fit_evidence(len: usize, budget: usize) -> usize {
+    fit(len, budget, count)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn ranges_and_rounding() {
+        assert_eq!(
+            (0..=u16::MAX).filter(|c| wide(*c)).count(),
+            0xa000 - 0x2e80 + 0xd7b0 - 0xac00 + 0xfb00 - 0xf900 + 0xfff0 - 0xff00
+        );
+        assert_eq!(tokens(7, 2), 4);
+        assert!(!wide(0xd800));
+        assert!(!MARKER.encode_utf16().any(wide));
+    }
+    #[test]
+    fn keeps_both_ends() {
+        let text: Vec<_> = ("漢".repeat(WINDOW) + &"abc".repeat(9000) + "尾")
+            .encode_utf16()
+            .collect();
+        let read =
+            |start: usize, n: usize| text[start..start + n].iter().filter(|&&c| wide(c)).count();
+        assert_eq!(fit(text.len(), 0, read), 0);
+        assert_eq!(fit(text.len(), request_budget(), read), text.len());
+        let n = fit(text.len(), 2000, read);
+        let kept = [
+            &text[..n / 2],
+            &MARKER.encode_utf16().collect::<Vec<_>>(),
+            &text[text.len() - n.div_ceil(2)..],
+        ]
+        .concat();
+        assert!(tokens(kept.len(), kept.iter().filter(|&&c| wide(c)).count()) <= 2000);
+        assert_eq!(kept.last(), text.last());
+    }
+    #[test]
+    fn bounded_candidates() {
+        assert!(allow_candidate(39, 5500, 500));
+        assert!(!allow_candidate(40, 0, 1));
+        assert!(!allow_candidate(39, 5500, 501));
+        assert!(!allow_candidate(0, usize::MAX, 2));
+    }
+}
+
+/// Compute the exact UTF-16 suffix of previous + newline + redacted input.
+/// The host copies only that region so a tiny cursor cannot pin a large row.
+#[no_mangle]
+pub extern "C" fn skip_units(previous: usize, incoming: usize, history: bool) -> usize {
+    previous
+        .saturating_add(1)
+        .saturating_add(incoming)
+        .saturating_sub(if history { 8000 } else { 24000 })
+}
+
+#[test]
+fn tail_crosses_the_separator_at_exact_boundaries() {
+    assert_eq!(skip_units(1, 23998, false), 0);
+    assert_eq!(skip_units(2, 23999, false), 2);
+    assert_eq!(skip_units(3, 24000, false), 4);
+    assert_eq!(skip_units(0, 9000, true), 1001);
+}

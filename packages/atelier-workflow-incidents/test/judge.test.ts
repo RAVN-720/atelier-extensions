@@ -10,7 +10,7 @@ import { migrateWorkflowIncidents } from '@atelier-main/db/workflow-incidents'
 import { redactIncidentText } from '@atelier-main/workflow-incident-evidence'
 import { saveIncident } from '@atelier-main/workflow-incident-store'
 import { configureWorkflowIncidents } from '@atelier-main/workflow-incident-policy'
-import { judgeIncident, estimateTokens, JUDGE_TOKEN_BUDGET } from '../src/judge'
+import { appendEvidence, judgeIncident, estimateTokens, JUDGE_TOKEN_BUDGET } from '../src/assessment'
 import { parseIncidentResolution } from '@atelier-main/workflow-incident-resolution'
 import { prepareIncidentHandoff, reportedIncidentError } from '@atelier-main/workflow-incident-handoff'
 import type { IncidentEnd, WorkflowIncident } from '@atelier-main/workflow-incident-types'
@@ -70,3 +70,24 @@ const chatEnd: IncidentEnd = { id: 'source', host: 'host', source: 'atelier-chat
   outcome: 'settled', locator: 'chat.history conversationId=original', evidence: '', incomplete: false }
 const repair: WorkflowIncident = { id: 'incident', host: 'host', kind: 'environment', sourceId: 'source', summary: 'unused',
   conversationId: 'repair', status: 'queued', createdAt: 1, updatedAt: 1 }
+
+it('estimates UTF-16 windows without treating split surrogates as CJK', () => {
+  const samples = ['abc', '雙語🚀', 'a'.repeat(4095) + '🚀日', '測試'.repeat(16000), String.fromCharCode(...Array.from({ length: 65536 }, (_, i) => i))]
+  for (const text of samples) {
+    const cjk = text.match(/[\u2e80-\u9fff\uac00-\ud7af\uf900-\ufaff\uff00-\uffef]/g)?.length ?? 0
+    expect(estimateTokens(text)).toBe(cjk + Math.ceil((text.length - cjk) / 4))
+  }
+})
+
+it('retains the exact suffix of redacted evidence even at a split surrogate or newline', () => {
+  for (const history of [false, true]) {
+    const limit = history ? 8000 : 24000
+    for (const prefix of ['', 'first', '前'.repeat(limit)]) {
+      for (const length of [0, limit - 2, limit - 1, limit, limit + 1]) {
+        const input = '🚀' + 'a'.repeat(length)
+        const expected = prefix + '\n' + input
+        expect(appendEvidence(prefix, input, history)).toEqual({ value: expected.slice(-limit), clipped: expected.length > limit })
+      }
+    }
+  }
+})

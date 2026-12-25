@@ -1,6 +1,6 @@
 /** Exact request tokens vs. delivered work. Prices and quota are never inputs. */
 import { readForecasts } from './forecast-reads'
-import type { Calibration } from './calibration'
+import { evaluate, type Calibration } from './calibration'
 import type { EfficiencyReportHost } from '@atelier-main/efficiency-report-host'
 import type { WorkflowTier } from '@atelier-shared/workflow-tiers'
 import type { EfficiencyDays, EfficiencyDimension, EfficiencyGroup, EfficiencyReport, EfficiencyReportInput, EfficiencyStep, EfficiencyStepCell, ModelTokens, TokenCounts, UsageKind } from '@atelier-shared/contracts/efficiency'
@@ -38,7 +38,7 @@ export function buildTokenEfficiencyReport(host: EfficiencyReportHost, input: Ef
     task_ledger AS (SELECT ${columns.join(',')} FROM model_requests WHERE task_id IN (SELECT task_id FROM delivered) AND ${TASK_KIND}
       UNION ALL SELECT * FROM fallback_ledger WHERE task_id IN (SELECT task_id FROM delivered) AND ${TASK_KIND})`
   // SQLite parses this JSON in every statement: send only the columns the ledger reads.
-  const params = { fallback: JSON.stringify(fallback.map(row => Object.fromEntries(columns.map(k => [k, row[k as keyof typeof row]])))), from, to }
+  const params = { fallback: JSON.stringify(fallback, columns), from, to }
   const all = <T>(sql: string): T[] => read.all<T>(`${cte} ${sql}`, [params])
   const one = <T>(sql: string): T => read.one<T>(`${cte} ${sql}`, [params])!
   const tasks = all<{ id: string; points: number; projectId: string | null; projectName: string | null; workflowName: string | null; forkedFromName: string | null }>(`SELECT d.task_id AS id, COALESCE(w.credited_points,0) AS points,
@@ -50,47 +50,59 @@ export function buildTokenEfficiencyReport(host: EfficiencyReportHost, input: Ef
   const parts = all<Part>(`SELECT task_id AS taskId, CASE WHEN lane IN ('codex1','codex2','claude') OR lane GLOB 'codex-*' OR lane GLOB 'claude-*' THEN lane ELSE 'unknown' END AS lane,
     COALESCE(runtime,'unknown') AS runtime,COALESCE(model,'unknown') AS model,reasoning_effort AS effort,${TOKEN_SUM}
     FROM task_ledger GROUP BY task_id,lane,runtime,model,reasoning_effort`)
-  interface Acc { key: string; label: string; tasks: Set<string>; points: number; tokens: TokenCounts }
-  const groups: EfficiencyGroup[] = []
-  const byDimension = new Map<EfficiencyDimension, Map<string, Acc>>()
-  const bucket = (dimension: EfficiencyDimension, key: string, label: string): Acc => {
-    let map = byDimension.get(dimension); if (!map) { map = new Map(); byDimension.set(dimension, map) }
-    let a = map.get(key); if (!a) { a = { key, label, tasks: new Set(), points: 0, tokens: empty() }; map.set(key,a) }
-    return a
-  }
   const labels = { ...LANES, ...host.accountLabels() }
-  const totals = empty(), taskModels = new Map<string, ModelTokens>()
-  let creditedPoints = 0
+  const taskModels = new Map<string, ModelTokens>()
   const mergeModel = (map: Map<string, ModelTokens>, p: Part) => {
     const key = modelKey(p.runtime,p.model,p.effort)
     let m = map.get(key); if (!m) { m = { runtime: p.runtime,model: p.model,effort: p.effort,tokens: empty() }; map.set(key,m) }
     add(m.tokens,tokens(p))
   }
-  const partsByTask = new Map<string, Part[]>()
-  for (const p of parts) { const rows=partsByTask.get(p.taskId) ?? []; rows.push(p); partsByTask.set(p.taskId,rows); mergeModel(taskModels,p) }
-  for (const task of tasks) {
-    creditedPoints += task.points
-    const taskParts = partsByTask.get(task.id) ?? [], whole = empty()
-    for (const p of taskParts) add(whole,tokens(p))
-    add(totals,whole)
-    const tier = host.tierForWorkflow(task.workflowName, task.forkedFromName)
-    for (const a of [bucket('tier',tier,TIERS[tier]),bucket('project',task.projectId ?? 'none',task.projectName ?? '未分專案')]) {
-      a.tasks.add(task.id); a.points += task.points; add(a.tokens,whole)
-    }
-    for (const dimension of ['lane','model'] as const) {
-      if (!taskParts.length || whole.headline === 0) { const a=bucket(dimension,'unknown','未知'); a.tasks.add(task.id); a.points+=task.points
-        // Even a cache-only task must preserve its separately reported cached input.
-        if (!whole.headline) add(a.tokens,whole)
-        continue }
-      for (const p of taskParts) {
-        const key = dimension==='lane' ? p.lane : modelKey(p.runtime,p.model,p.effort)
-        const label = dimension==='lane' ? labels[p.lane] ?? '未知' : `${p.model}${p.effort ? ` · ${p.effort}` : ''}`
-        const a=bucket(dimension,key,label); a.tasks.add(task.id); a.points+=task.points*p.headline/whole.headline; add(a.tokens,tokens(p))
+  // Preserve input order without retaining an array and a Set per task or bucket.
+  for (const part of parts) mergeModel(taskModels, part)
+  const first = new Map<string, number>(), next = new Int32Array(parts.length)
+  for (let i = parts.length - 1; i >= 0; i--) {
+    next[i] = first.get(parts[i].taskId) ?? -1
+    first.set(parts[i].taskId, i)
+  }
+  const metadata: Array<Pick<EfficiencyGroup, 'dimension' | 'key' | 'label'>> = []
+  const ids = new Map<EfficiencyDimension, Map<string, number>>()
+  function bucket(dimension: EfficiencyDimension, key: string, label: string) {
+    let map = ids.get(dimension)
+    if (!map) ids.set(dimension, map = new Map())
+    let id = map.get(key)
+    if (id === undefined) { id = metadata.length; metadata.push({ dimension, key, label }); map.set(key, id) }
+    return id
+  }
+  // Slots 0 and 1 receive the credit for tasks without headline tokens.
+  bucket('lane', 'unknown', '未知')
+  bucket('model', 'unknown', '未知')
+  type Delivery = { totals: number[]; points: number; order: number[][]
+    buckets: Array<{ tasks: number; points: number; tokens: number[] }> }
+  const delivered = evaluate<Delivery>(6, tasks.length * 4 + parts.length * 9, put => {
+    for (const task of tasks) {
+      const tier = host.tierForWorkflow(task.workflowName, task.forkedFromName)
+      put(task.points)
+      put(bucket('tier', tier, TIERS[tier]))
+      put(bucket('project', task.projectId ?? 'none', task.projectName ?? '未分專案'))
+      const start = first.get(task.id) ?? -1
+      let count = 0
+      for (let i = start; i >= 0; i = next[i]) count++
+      put(count)
+      for (let i = start; i >= 0; i = next[i]) {
+        const p = parts[i]
+        put(bucket('lane', p.lane, labels[p.lane] ?? '未知'))
+        put(bucket('model', modelKey(p.runtime, p.model, p.effort), p.model + (p.effort ? ' · ' + p.effort : '')))
+        for (const key of COUNTS) put(Number(p[key] ?? 0))
       }
     }
-  }
-  for (const [dimension,map] of byDimension) for (const a of map.values()) groups.push({ dimension,key:a.key,label:a.label,tasks:a.tasks.size,points:a.points,tokens:a.tokens,
-    headlinePerTask:ratio(a.tokens.headline,a.tasks.size),pointsPerMTok:ratio(a.points,a.tokens.headline/1e6),thin:a.tasks.size<THIN })
+  })
+  const counts = (values: number[]) => Object.fromEntries(COUNTS.map((key, i) => [key, values[i]])) as unknown as TokenCounts
+  const totals = counts(delivered.totals), creditedPoints = delivered.points
+  const groups: EfficiencyGroup[] = delivered.order.flat().map(id => {
+    const group = delivered.buckets[id], tokens = counts(group.tokens)
+    return { ...metadata[id], tasks: group.tasks, points: group.points, tokens,
+      headlinePerTask: ratio(tokens.headline, group.tasks), pointsPerMTok: ratio(group.points, tokens.headline / 1e6), thin: group.tasks < THIN }
+  })
   groups.sort((a,b)=>Number(a.thin)-Number(b.thin)||(b.pointsPerMTok ?? -1)-(a.pointsPerMTok ?? -1))
   // A missing historical visit is unknown, never evidence that the work was a
   // first pass. New requests retain the live classification before deletion.
@@ -204,7 +216,8 @@ export function buildTokenEfficiencyReport(host: EfficiencyReportHost, input: Ef
     FROM ledger WHERE at>=@from AND at<=@to AND kind NOT IN ('unknown','outside') GROUP BY runtime,model,reasoning_effort`)
     .map(r=>({runtime:r.runtime,model:r.model,effort:r.effort,tokens:tokens(r)}))
   const coverage=host.ledgerCoverage(from,to)
-  coverage.runTotalTokens=fallback.filter(r=>Number(r.at)>=from&&Number(r.at)<=to).reduce((n,r)=>n+Math.max(0,Number(r.input_tokens)-Number(r.cached_input_tokens))+Number(r.output_tokens),0)
+  coverage.runTotalTokens=fallback.reduce((n,r)=>Number(r.at)>=from&&Number(r.at)<=to
+    ? n+Math.max(0,Number(r.input_tokens)-Number(r.cached_input_tokens))+Number(r.output_tokens) : n,0)
   const scored=read.one<{n:number;scored:number}>(`SELECT COUNT(*) AS n,COUNT(w.points) AS scored FROM tasks t LEFT JOIN work_units w ON w.task_id=t.id
     WHERE t.status='done' AND t.completed_at>=? AND t.completed_at<=?`, [from, to])!
   coverage.deliveredTasks=scored.n; coverage.deliveredTasksScored=scored.scored

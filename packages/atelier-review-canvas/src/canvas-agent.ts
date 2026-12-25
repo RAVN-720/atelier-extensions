@@ -1,8 +1,60 @@
 import { randomBytes, createHash } from 'node:crypto'
 import { parseOwnerMentions } from './shared/owner-mentions'
-import { createCanvasResponders } from './canvas-responders'
+import { wasm } from './queue-wasm.json'
 import { createCanvasImageStager } from './canvas-agent-images'
-import type { CanvasReplyHost, CliUsage, CodexAccountId, Runner } from './host'
+import type { CanvasResponder, ResponderJob, CanvasReplyHost, CliUsage, CodexAccountId, Runner } from './host'
+
+interface QueueKernel {
+  active(canvas: number, host: number): void
+  admit(canvas: number, host: number, responder: number): number
+  settlement(queued: boolean, failed: number, disabled: number): number
+}
+const compiled = new WebAssembly.Module(Buffer.from(wasm, 'base64'))
+const schedule = () => new WebAssembly.Instance(compiled).exports as unknown as QueueKernel
+const settlement = schedule()
+
+function createCanvasResponders(host: CanvasReplyHost) {
+  const { canvasSql, canvasRow, canvasHostActive, canvasResponders, findOwnerByHandle, getOwner, ownerDecision } = host
+  const nextCanvasResponder = (job: ResponderJob) => canvasResponders(job).find(target => target.status === 'queued')!
+  function mentionedCanvasResponders(body: string): CanvasResponder[] {
+    return parseOwnerMentions(body).flatMap(handle => {
+      if (handle === 'agent') return [{ handle, status: 'queued' as const }]
+      const owner = findOwnerByHandle(handle)
+      return owner?.status === 'active' ? [{ ownerId: owner.id, handle, name: owner.name, status: 'queued' as const }] : []
+    })
+  }
+  function responderAvailability(job: ResponderJob) {
+    const target = nextCanvasResponder(job), canvas = canvasRow(job.canvas_id)
+    if (!canvas || !canvasHostActive(canvas)) return { enabled: false, reason: '主體已結束；重新開啟後才能請代理回覆。' }
+    if (target?.ownerId && getOwner(target.ownerId)?.status !== 'active') return { enabled: false, reason: '這位負責人已封存。' }
+    return { enabled: true }
+  }
+  /** Complete one recipient without losing other answers or consuming the user's original words. */
+  function settleCanvasResponder(job: ResponderJob, status: CanvasResponder['status'], error?: string): boolean {
+    const targets = canvasResponders(job), target = targets.find(target => target.status === 'queued')!
+    target.status = status; target.error = error
+    const outcome = settlement.settlement(targets.some(t => t.status === 'queued'),
+      targets.findIndex(t => t.status === 'failed'), targets.findIndex(t => t.status === 'disabled'))
+    const state = ['queued', 'done', 'failed', 'disabled'][outcome & 3]
+    const failure = targets[(outcome >>> 2) - 1]
+    canvasSql().prepare('UPDATE canvas_reply_jobs SET responders=?,status=?,error=?,token_hash=NULL,completed_at=? WHERE id=?')
+      .run(JSON.stringify(targets), state, failure?.error ?? null, state === 'queued' ? null : Date.now(), job.id)
+    return state === 'done'
+  }
+  /** Canvas owner answers use a fresh Codex turn with the owner's persona. */
+  function canvasOwnerSettings(target: CanvasResponder) {
+    const owner = target.ownerId ? getOwner(target.ownerId) : null
+    if (!owner) return null
+    const decision = ownerDecision(owner.id)
+    return {
+      model: decision.vendor === 'codex' ? decision.model ?? undefined : undefined,
+      account: decision.vendor === 'codex' ? decision.accountId ?? undefined : undefined,
+      instructions: `You are ${owner.name} (@${owner.handle}).\n${owner.persona}`
+    }
+  }
+
+  return { nextCanvasResponder, mentionedCanvasResponders, responderAvailability, settleCanvasResponder, canvasOwnerSettings }
+}
 
 interface Session { canvas_id: string; generation: number; runtime: string; lane: string | null; model: string | null; cwd: string; instructions: string; session_id: string | null; status: string; usage_total: string | null }
 interface Job { id: string; canvas_id: string; thread_id: string; message_id: string; item_id: string; status: string; token_hash: string | null; generation: number; responders: string }
@@ -114,42 +166,77 @@ export function createCanvasReplyService(host: CanvasReplyHost) {
     queueChanged?.()
   }
 
-  /** Serial within a canvas, up to three independent canvases per task. Durable rows own the queue. */
+  /** Build a pass in durable order. The guest and unselected rows can be
+   * released before any agent finishes. Zero is reserved for a missing host. */
+  function pickBatches(running: Iterable<string>) {
+    const queued = canvasSql().prepare("SELECT * FROM canvas_reply_jobs WHERE status='queued' ORDER BY created_at,rowid").all() as Job[]
+    const batches: Job[][] = []
+    if (!queued.length) return batches
+    const pass = schedule()
+    const ids = new Map<string, number>()
+    function id(key: string) {
+      let value = ids.get(key)
+      if (value === undefined) { value = ids.size + 1; ids.set(key, value) }
+      return value
+    }
+    for (const key of running) {
+      const canvas = canvasRow(key)
+      pass.active(id(key), canvas ? id(canvasHostKey(canvas)) : 0)
+    }
+    for (const job of queued) {
+      const canvas = canvasRow(job.canvas_id), item = canvasItem(job.item_id), thread = canvasThread(job.thread_id)
+      if (!canvas || !thread || thread.removed_at || item?.state !== 'open') {
+        canvasSql().prepare("UPDATE canvas_reply_jobs SET status='canceled',token_hash=NULL WHERE id=?").run(job.id)
+        continue
+      }
+      const target = nextCanvasResponder(job)
+      const allowed = target.ownerId ? responderAvailability(job) : canvasAgentAvailability(job.canvas_id)
+      if (!allowed.enabled) {
+        settleCanvasResponder(job, 'disabled', allowed.reason)
+        touchCanvas(canvas.id)
+        announceCanvas(canvas.host_id)
+        continue
+      }
+      const slot = pass.admit(id(canvas.id), id(canvasHostKey(canvas)), id(target.handle))
+      if (slot) (batches[slot - 1] ??= []).push(job)
+    }
+    return batches
+  }
+
+  /** Serial within a canvas, up to three independent canvases per task. */
   async function drainCanvasReplies(run?: Runner): Promise<void> {
     if (draining || !canvasEnabled()) return
     draining = true
     const running = new Map<string, Promise<void>>()
+    let failure: { error: unknown } | undefined
     try {
       while (canvasEnabled()) {
-        const queued = canvasSql().prepare("SELECT * FROM canvas_reply_jobs WHERE status='queued' ORDER BY created_at,rowid").all() as Job[]
-        const picked: Job[] = [], canvases = new Set(running.keys()), counts = new Map<string, number>()
-        for (const id of running.keys()) { const canvas = canvasRow(id); if (canvas) { const hostKey = canvasHostKey(canvas); counts.set(hostKey, (counts.get(hostKey) ?? 0) + 1) } }
-        for (const job of queued) {
-          const canvas = canvasRow(job.canvas_id), item = canvasItem(job.item_id), thread = canvasThread(job.thread_id)
-          if (!canvas || !thread || thread.removed_at || item?.state !== 'open') {
-            canvasSql().prepare("UPDATE canvas_reply_jobs SET status='canceled',token_hash=NULL WHERE id=?").run(job.id); continue
-          }
-          const allowed = nextCanvasResponder(job).ownerId ? responderAvailability(job) : canvasAgentAvailability(job.canvas_id)
-          if (!allowed.enabled) {
-            settleCanvasResponder(job, 'disabled', allowed.reason)
-            touchCanvas(canvas.id); announceCanvas(canvas.host_id); continue
-          }
-          if (canvases.has(canvas.id) || (counts.get(canvasHostKey(canvas)) ?? 0) >= 3) continue
-          picked.push(job); canvases.add(canvas.id); counts.set(canvasHostKey(canvas), (counts.get(canvasHostKey(canvas)) ?? 0) + 1)
-        }
-        for (const job of picked) {
-          const batch = queued.filter(candidate => candidate.canvas_id === job.canvas_id && nextCanvasResponder(candidate)?.handle === nextCanvasResponder(job)?.handle && jobOf(candidate.id)?.status === 'queued').slice(0, 20)
-          const turn = answer(batch, run).finally(() => { running.delete(job.canvas_id) })
-          running.set(job.canvas_id, turn)
+        for (const picked of pickBatches(running.keys())) {
+          const batch = picked.filter(job => jobOf(job.id)?.status === 'queued')
+          if (!batch.length) continue
+          const key = batch[0].canvas_id
+          // A pending turn gets one completion listener for its entire life.
+          // Polls and queue edits wake only the current waiter.
+          const turn = answer(batch, run).catch(error => { failure ??= { error } }).finally(() => {
+            running.delete(key)
+            queueChanged?.()
+          })
+          running.set(key, turn)
         }
         if (!running.size) {
           if (canvasSql().prepare("SELECT 1 FROM canvas_reply_jobs WHERE status='queued'").get()) continue
           break
         }
-        await Promise.race([...running.values(), new Promise<void>(resolve => { queueChanged = resolve })])
+        await new Promise<void>(resolve => { queueChanged = resolve })
         queueChanged = undefined
+        if (failure) throw failure.error
       }
-    } finally { queueChanged = undefined; await Promise.all(running.values()); draining = false }
+    } finally {
+      queueChanged = undefined
+      try { await Promise.all(running.values()) }
+      finally { draining = false }
+    }
+    if (failure) throw failure.error
   }
 
   async function answer(jobs: Job[], run?: Runner, recovery?: { validationError?: string }): Promise<void> {
@@ -280,19 +367,25 @@ export function createCanvasReplyService(host: CanvasReplyHost) {
         console.warn('[canvas] reply failed:', error instanceof Error ? error.message : String(error))
       }
     } finally {
-      context?.release()
-      await mcp?.close()
-      attachments?.dispose()
-      active.delete(canvas.id)
-      if (!disposed) {
-        if (!owner && !committed && sessionOf(canvas.id)?.generation === session.generation) {
-          canvasSql().prepare("UPDATE canvas_sessions SET generation=generation+1,session_id=NULL,usage_total=NULL WHERE canvas_id=?").run(canvas.id)
+      // A failed transport close must not strand files or an active controller.
+      try {
+        try { context?.release() }
+        finally { await mcp?.close() }
+      } finally {
+        active.delete(canvas.id)
+        try { attachments?.dispose() }
+        finally {
+          if (!disposed) {
+            if (!owner && !committed && sessionOf(canvas.id)?.generation === session.generation) {
+              canvasSql().prepare("UPDATE canvas_sessions SET generation=generation+1,session_id=NULL,usage_total=NULL WHERE canvas_id=?").run(canvas.id)
+            }
+            for (const job of jobs) if (jobOf(job.id)?.status === 'running') {
+              canvasSql().prepare("UPDATE canvas_reply_jobs SET status='canceled',token_hash=NULL,completed_at=? WHERE id=?").run(Date.now(), job.id)
+              touchCanvas(canvas.id)
+            }
+            announceCanvas(canvas.host_id)
+          }
         }
-        for (const job of jobs) if (jobOf(job.id)?.status === 'running') {
-          canvasSql().prepare("UPDATE canvas_reply_jobs SET status='canceled',token_hash=NULL,completed_at=? WHERE id=?").run(Date.now(), job.id)
-          touchCanvas(canvas.id)
-        }
-        announceCanvas(canvas.host_id)
       }
     }
   }
