@@ -1,4 +1,4 @@
-import type { PromptChoice, PromptDecision, PromptDestination, PromptIssue, PromptMoveTarget, PromptProposal } from '../view/shared/contracts/workflow-prompts'
+import type { PromptChoice, PromptDecision, PromptDestination, PromptIssue, PromptMoveTarget, PromptProposal } from '../../atelier-prompt-scoring/src/shared/contracts/workflow-prompts'
 import { lastJsonValue } from '../dist/shared/model-json.js'
 import { automaticRewrite, findingLinks, marked, columns, sameLinks, planGuide, exposesHiddenText, matches, instructionGroups, diffText, draftSentences, draftCells, layoutKernel, readPositions, sentenceTexts, supersededByOverlap, applyEdits, hiddenLines, hiddenRegions, orderEdits, promptLines, promptSentences, removalRange, type PromptLine, type PromptSentence } from '../rust/prompt.cjs'
 

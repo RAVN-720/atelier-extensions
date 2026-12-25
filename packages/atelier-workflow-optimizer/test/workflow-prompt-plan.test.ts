@@ -1,7 +1,7 @@
 import * as serverReader from '../rust/prompt.cjs'
 import * as viewReader from '../view/shared/prompt-text'
 import { expect, it } from 'vitest'
-import type { PromptDecision, PromptIssue, PromptMoveTarget } from '../view/shared/contracts/workflow-prompts'
+import type { PromptDecision, PromptIssue, PromptMoveTarget } from '../../atelier-prompt-scoring/src/shared/contracts/workflow-prompts'
 import { applyEdits, pairSentences, diffText, promptSentences, sentenceSpan, sentenceTexts } from '../rust/prompt.cjs'
 import { PlanError, planPrompt, PromptPlan, type PlanInput } from '../src/workflow-prompt-plan'
 

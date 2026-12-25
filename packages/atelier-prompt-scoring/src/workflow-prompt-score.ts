@@ -8,7 +8,7 @@ import type { WorkflowPromptReadHost, StepRow, StoredPrompt } from './contracts'
 import { hashText, normalizeUnit, unitsOf, type Corpus, type CorpusBlock, type CorpusUnit } from './prompt-corpus'
 import {
   calibrationMoves, calibrationTotals, exitOwnership, scoreDisplayNames, sentenceShape, renderRule, buildRequest, candidatePairs, clarityQuestion, createWorkflowScore, isInvalidChoice, isMaxTokensExceeded, pairKey, pairQuestion, PROMPT_SCORE_LIMITS, QUESTIONS, scopedText, unitClarity, VERDICT_VERSIONS,
-  type CacheKind, type ConfirmJudge, type ConfirmVerdict, type PointerChecks, type Question, type RequestBudget, type TokenLimit
+  placement, type CacheKind, type ConfirmJudge, type ConfirmVerdict, type PointerChecks, type Question, type RequestBudget, type TokenLimit
 } from './prompt-scorer'
 /**
  * Which sentences of a skill are rules: the one classification the page score, the
@@ -65,7 +65,7 @@ export const CONTRADICTION_CAP = 69
 export const CONTRADICTION_POINTS = 50
 /** Pairs of one prompt's rules with the rest of its run, most alike first. */
 const MAX_PAIRS = 48
-const LIMITS = { quoteChars: 40, stepChars: 160, steps: 14 } as const
+const LIMITS = { quoteChars: placement.limit(0), steps: placement.limit(2) } as const
 
 export const PLACES: Record<PromptLayerKey, string> = {
   global: 'about the person or this computer; needed by every agent run in any project',
@@ -123,9 +123,10 @@ Reply with only a JSON array, one object per sentence in order: {"id": "<id>", "
 export function parsePlaceReply(reply: string, ids: readonly string[]): Record<string, PlaceVerdict> {
   const out: Record<string, PlaceVerdict> = {}, rows = lastJsonValue(reply, '[')
   if (!Array.isArray(rows)) return out
+  const requested = new Set(ids)
   for (const row of rows as Array<Record<string, unknown> | null>) {
-    if (typeof row?.id !== 'string' || !ids.includes(row.id) || !(PROMPT_LAYER_KEYS as readonly unknown[]).includes(row.place)) continue
-    const name = typeof row.skillName === 'string' ? row.skillName.trim().slice(0, 40) : ''
+    if (typeof row?.id !== 'string' || !requested.has(row.id) || !(PROMPT_LAYER_KEYS as readonly unknown[]).includes(row.place)) continue
+    const name = typeof row.skillName === 'string' ? row.skillName.trim().slice(0, LIMITS.quoteChars) : ''
     out[row.id] = { layer: row.place as PromptLayerKey, skillName: name || null }
   }
   return out
@@ -283,8 +284,8 @@ export async function scorePrompt(prompt: StoredPrompt, nodeId: string | null, d
   // Layering: an exit only another step has needs no question; the rest goes to Jev, then to the second judge.
   const values = new Map(steps.map(step => [step.id, exitValues(db, step)])), current = prompt.kind === 'workflow' ? null : context.nodeId
   const sitsIn = prompt.kind === 'workflow' ? `the prompt of workflow "${workflow.name}", sent to each of its steps` : prompt.kind === 'step' ? `the prompt of step "${near[0]?.name}" of workflow "${workflow.name}"` : `a skill bound to step "${near[0]?.name}" of workflow "${workflow.name}"`
-  const stepList = steps.slice(0, LIMITS.steps).map(step => `${step.name}: ${clip((step.goal ?? '').split('\n')[0], LIMITS.stepChars)}`).join('\n')
-  const skillList = [...new Map(bound.map(skill => [skill.slug, `${skill.slug}: ${clip(skill.text.replace(/^---[\s\S]*?---\n/, '').trim().split('\n')[0], 80)}`])).values()].join('\n')
+  const stepList = steps.slice(0, LIMITS.steps).map(step => `${step.name}: ${placement.firstLine(step.goal ?? '')}`).join('\n')
+  const skillList = [...new Map(bound.map(skill => [skill.slug, `${skill.slug}: ${placement.firstLine(skill.text.replace(/^---[\s\S]*?---\n/, '').trim(), true)}`])).values()].join('\n')
   const matches = exitOwnership(judged, values, current)
   const exits = new Map(judged.map((row, i) => [row.unit.hash, matches[i]]))
   const placed = judged.filter(row => !exits.get(row.unit.hash)), surroundings = hashText(JSON.stringify([prompt.kind, sitsIn, steps.map(step => step.name), [...new Set(bound.map(skill => skill.slug))].sort()]))
@@ -292,7 +293,7 @@ export async function scorePrompt(prompt: StoredPrompt, nodeId: string | null, d
   for (const { unit } of placed) asks.push({ kind: 'place', question: placeQuestion(placeKey(unit.hash), { text: clip(unit.text, PROMPT_SCORE_LIMITS.textChars), sitsIn, steps: stepList, skills: skillList }) })
   if (!await ask(asks, verdicts, deps)) return null
 
-  const elsewhere = placed.filter(row => { const verdict = verdicts.get('place', placeKey(row.unit.hash)); return verdict !== undefined && verdict !== 'unjudgeable' && verdict !== prompt.kind })
+  const elsewhere = placed.filter(row => { const verdict = verdicts.get('place', placeKey(row.unit.hash)); return placement.review(verdict !== undefined, verdict === 'unjudgeable', verdict === prompt.kind) })
   const unplaced = elsewhere.filter(row => verdicts.get('place_confirm', placeKey(row.unit.hash)) === undefined)
   for (let start = 0; start < unplaced.length; start += PROMPT_SCORE_LIMITS.confirmBatch) {
     const batch = unplaced.slice(start, start + PROMPT_SCORE_LIMITS.confirmBatch)
@@ -307,9 +308,17 @@ export async function scorePrompt(prompt: StoredPrompt, nodeId: string | null, d
   if (elsewhere.some(row => verdicts.get('place_confirm', placeKey(row.unit.hash)) === undefined)) return null
 
   // A step or a skill: which one, of this workflow.
-  const options = (layer: PromptLayerKey): Array<{ id: string; name: string; text: string }> => layer === 'step'
-    ? steps.filter(step => isAgentStep(step) && step.id !== current).map(step => ({ id: step.id, name: step.name, text: `${step.name}: ${clip((step.goal ?? '').split('\n')[0], LIMITS.stepChars)}` }))
-    : [...new Map(bound.map(skill => [skill.id, skill])).values()].filter(skill => skill.id !== prompt.id).map(skill => ({ id: skill.id, name: skill.slug, text: `${skill.slug}: ${clip(skill.text.trim().split('\n')[0], LIMITS.stepChars)}` }))
+  type Option = { id: string; name: string; text: string }
+  const lists = new Map<PromptLayerKey, Option[]>()
+  const options = (layer: PromptLayerKey): Option[] => {
+    const previous = lists.get(layer)
+    if (previous) return previous
+    const list = layer === 'step'
+      ? steps.filter(step => isAgentStep(step) && step.id !== current).map(step => ({ id: step.id, name: step.name, text: `${step.name}: ${placement.firstLine(step.goal ?? '')}` }))
+      : [...new Map(bound.map(skill => [skill.id, skill])).values()].filter(skill => skill.id !== prompt.id).map(skill => ({ id: skill.id, name: skill.slug, text: `${skill.slug}: ${placement.firstLine(skill.text.trim())}` }))
+    lists.set(layer, list)
+    return list
+  }
   const which: Ask[] = []
   const whichKey = (hash: string, layer: string) => hashText(`${placeKey(hash)}:${layer}`)
   for (const row of elsewhere) {
@@ -374,11 +383,11 @@ export async function scorePrompt(prompt: StoredPrompt, nodeId: string | null, d
       let target: PromptIssue['target'] = null
       if (verdict) {
         const picked = verdict.layer === 'step' || verdict.layer === 'skill' ? options(verdict.layer)[Number(/^c(\d+)$/.exec(verdicts.get('which', whichKey(row.unit.hash, verdict.layer)) ?? '')?.[1] ?? NaN)] : undefined
-        if (picked) target = { layer: verdict.layer, id: picked.id, name: picked.name, isNew: false }
-        else if (verdict.layer === 'skill') target = { layer: 'skill', id: null, name: verdict.skillName, isNew: true }
-        // A step rule no single other step needs belongs to the workflow, or where it already is.
-        else if (verdict.layer === 'step') target = prompt.kind === 'workflow' ? null : { layer: 'workflow', id: context.workflowId, name: workflow.name, isNew: false }
-        else target = { layer: verdict.layer, id: verdict.layer === 'workflow' || verdict.layer === 'routing' ? context.workflowId : null, name: verdict.layer === 'workflow' ? workflow.name : null, isNew: false }
+        const route = placement.target(PROMPT_LAYER_KEYS.indexOf(verdict.layer), !!picked, prompt.kind === 'workflow')
+        if (route === 1 && picked) target = { layer: verdict.layer, id: picked.id, name: picked.name, isNew: false }
+        else if (route === 2) target = { layer: 'skill', id: null, name: verdict.skillName, isNew: true }
+        else if (route === 3) target = { layer: 'workflow', id: context.workflowId, name: workflow.name, isNew: false }
+        else if (route) target = { layer: verdict.layer, id: route === 4 ? context.workflowId : null, name: null, isNew: false }
       }
       if (target && verdict) {
         if (deps.layeringCounts) counts.layering.add(row.range.start)

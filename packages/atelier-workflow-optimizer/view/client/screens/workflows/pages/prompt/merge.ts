@@ -1,5 +1,5 @@
 import type { DraftBase } from './stored'
-import type { PromptView } from '../../../../../shared/contracts/workflow-prompts'
+import type { PromptView } from '../../../../../../../atelier-prompt-scoring/src/shared/contracts/workflow-prompts'
 import { pairSentences } from '../../../../../shared/prompt-spans'
 import { promptSentences } from '../../../../../shared/prompt-text'
 import { isRaw, parsePrompt } from '@atelier/prompt-editor'

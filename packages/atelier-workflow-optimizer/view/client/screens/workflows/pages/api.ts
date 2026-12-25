@@ -1,4 +1,4 @@
-import type { PromptTarget, PromptView, PromptWriteResult, SkillAPI, SkillRevision, StepSkill, WorkflowPromptAPI, WorkflowPromptOverview } from '../../../../shared/contracts/workflow-prompts'
+import type { PromptTarget, PromptView, PromptWriteResult, SkillAPI, SkillRevision, StepSkill, WorkflowPromptAPI, WorkflowPromptOverview } from '../../../../../../atelier-prompt-scoring/src/shared/contracts/workflow-prompts'
 import type { WorkspaceClient } from '../../../transport'
 
 type Without<T> = Omit<T, 'requestId' | 'locales'>

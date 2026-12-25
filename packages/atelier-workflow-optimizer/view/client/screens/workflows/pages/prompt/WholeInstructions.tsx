@@ -1,6 +1,6 @@
 import { Pressable } from '../../../../../../../../view-ui/Controls'
 import { X } from 'lucide-react'
-import type { PromptDecision, PromptView } from '../../../../../shared/contracts/workflow-prompts'
+import type { PromptDecision, PromptView } from '../../../../../../../atelier-prompt-scoring/src/shared/contracts/workflow-prompts'
 import { SHARP } from '../../../../../renderer/components/scene/icons'
 import type { WorkflowPageMessages } from '../messages'
 import { skippedReason, wholeInstructions } from './document'

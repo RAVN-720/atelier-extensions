@@ -1,5 +1,5 @@
 import { useMemo, useRef } from 'react'
-import type { PromptView } from '../../../../../shared/contracts/workflow-prompts'
+import type { PromptView } from '../../../../../../../atelier-prompt-scoring/src/shared/contracts/workflow-prompts'
 import { align, follow, samePlace, sentencesOf, type Place } from './align'
 import type { Unsent } from './store'
 

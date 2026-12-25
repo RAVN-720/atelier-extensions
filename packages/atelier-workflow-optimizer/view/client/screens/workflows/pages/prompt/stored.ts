@@ -1,5 +1,5 @@
-import type { PromptChoice, PromptSpan } from '../../../../../shared/contracts/workflow-prompts'
-import { PROMPT_LAYER_KEYS } from '../../../../../../../../view-ui/prompt-keys'
+import type { PromptChoice, PromptSpan } from '../../../../../../../atelier-prompt-scoring/src/shared/contracts/workflow-prompts'
+import { PROMPT_LAYER_KEYS } from '../../../../../../../atelier-prompt-scoring/src/shared/contracts/workflow-prompts'
 import type { Place } from './align'
 
 /** Reading what was kept on the device: whatever is not what it should be is no entry. Pure. */

@@ -1,5 +1,5 @@
 import { matchLocale } from '../../../../../../../view-ui/localized-text'
-import type { PromptChoice, PromptDimensionKey, PromptIssueKind, PromptLayerKey } from '../../../../shared/contracts/workflow-prompts'
+import type { PromptChoice, PromptDimensionKey, PromptIssueKind, PromptLayerKey } from '../../../../../../atelier-prompt-scoring/src/shared/contracts/workflow-prompts'
 import catalog from '../../../../page-labels.compiled.json'
 
 type Locale = keyof typeof catalog

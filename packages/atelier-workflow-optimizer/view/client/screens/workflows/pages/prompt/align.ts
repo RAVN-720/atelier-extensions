@@ -1,5 +1,5 @@
 import alignment from '../../../../../alignment.json'
-import type { PromptIssue, PromptSpan, PromptView } from '../../../../../shared/contracts/workflow-prompts'
+import type { PromptIssue, PromptSpan, PromptView } from '../../../../../../../atelier-prompt-scoring/src/shared/contracts/workflow-prompts'
 import { spanMatches } from '../../../../../shared/prompt-spans'
 import { issuesOf, original, sentenceText } from './document'
 

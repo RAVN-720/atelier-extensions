@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { PromptView } from '../../../../../shared/contracts/workflow-prompts'
+import type { PromptView } from '../../../../../../../atelier-prompt-scoring/src/shared/contracts/workflow-prompts'
 import { promptSentences } from '../../../../../shared/prompt-text'
 import { merge3, mergeNewest, mergeOn, settle } from './merge'
 

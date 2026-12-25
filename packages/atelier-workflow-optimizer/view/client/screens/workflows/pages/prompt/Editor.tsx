@@ -1,7 +1,7 @@
 import { forwardRef, useMemo, useRef, type CSSProperties } from 'react'
 import { PromptDocumentEditor, type PromptDocumentEditorHandle } from '@atelier/prompt-editor'
 import { savePage, type EditPage } from './page'
-import type { PromptDecision } from '../../../../../shared/contracts/workflow-prompts'
+import type { PromptDecision } from '../../../../../../../atelier-prompt-scoring/src/shared/contracts/workflow-prompts'
 
 export type EditorHandle = PromptDocumentEditorHandle
 export interface EditorProps {

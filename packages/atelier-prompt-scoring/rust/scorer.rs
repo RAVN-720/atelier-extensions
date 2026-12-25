@@ -3,6 +3,7 @@
 mod bundles;
 mod calibration;
 mod exits;
+mod places;
 mod queue;
 mod ratings;
 mod retention;

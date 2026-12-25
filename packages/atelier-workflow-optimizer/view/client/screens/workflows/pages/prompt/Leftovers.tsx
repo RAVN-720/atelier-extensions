@@ -1,7 +1,7 @@
 import { Pressable, MultilineInput } from '../../../../../../../../view-ui/Controls'
 import { useEffect, useState } from 'react'
 import { X } from 'lucide-react'
-import type { PromptView } from '../../../../../shared/contracts/workflow-prompts'
+import type { PromptView } from '../../../../../../../atelier-prompt-scoring/src/shared/contracts/workflow-prompts'
 import { SHARP } from '../../../../../renderer/components/scene/icons'
 import type { WorkflowPageMessages } from '../messages'
 import type { Choice } from './document'
