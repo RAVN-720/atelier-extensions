@@ -26,3 +26,5 @@ in column and slot order. The same completed plan keeps its receipt.
 Run npm run build:rust with Rust 1.91.1 and the wasm32-unknown-unknown target
 to run native tests and regenerate the embedded module. The normal build
 checks the SHA-256 list before bundling the extension.
+
+The Rust admission policy receives only rolling reservation counts and runner occupancy. Circuit recovery snapshots blocked effect IDs within the repair transaction and reads one checkpoint per effect.

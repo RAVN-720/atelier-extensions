@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { getDb, text, key, repo, commit, timestamp, ValidationError, isDeploymentProviderId, ReleaseInvariantError, ReleaseWait } from './host'
+import { requestAllowed, runnerAllowed, getDb, text, key, repo, commit, timestamp, ValidationError, isDeploymentProviderId, ReleaseInvariantError, ReleaseWait } from './host'
 import type Database from 'better-sqlite3'
 import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeSync } from 'node:fs'
 import { join } from 'node:path'
@@ -603,12 +603,18 @@ export class ReleaseLifecycleStore {
   }
   /** A circuit repair re-arms every effect the circuit blocked; see rearmBlockedEffect. */
   private resumeBlockedEffects(repairReceipt: string): void {
-    const rows = this.db
-      .prepare(
-        "SELECT e.id,e.lifecycle_id,e.payload_hash,e.readback,l.subject_digest FROM release_effects e JOIN release_lifecycles l ON l.id=e.lifecycle_id WHERE e.state='blocked' AND l.state='active'",
-      )
-      .all() as BlockedEffect[]
-    for (const row of rows) this.rearmBlockedEffect(row, repairReceipt, 'circuit')
+    // Keep only the ordered identity snapshot across updates. No live cursor
+    // can observe its own writes, and large checkpoints die after each repair.
+    const ids = this.db.prepare(
+      "SELECT e.id FROM release_effects e JOIN release_lifecycles l ON l.id=e.lifecycle_id WHERE e.state='blocked' AND l.state='active'",
+    ).pluck().all() as string[]
+    const detail = this.db.prepare(
+      "SELECT e.id,e.lifecycle_id,e.payload_hash,e.readback,l.subject_digest FROM release_effects e JOIN release_lifecycles l ON l.id=e.lifecycle_id WHERE e.id=? AND e.state='blocked' AND l.state='active'",
+    )
+    for (const id of ids) {
+      const row = detail.get(id) as BlockedEffect | undefined
+      if (row) this.rearmBlockedEffect(row, repairReceipt, 'circuit')
+    }
   }
   /**
    * Keeps the effect's id, logical key and frozen payload. An intent that provably never left the process
@@ -969,7 +975,7 @@ export class ReleaseLifecycleStore {
           }>),
         )
         const occupied = active.filter((x) => (x.visit_id && runnerAlive(x.visit_id)) || x.lease_until > now)
-        if (occupied.length >= 2 || occupied.some((x) => x.task_id === taskId))
+        if (!runnerAllowed(occupied.length, occupied.some((x) => x.task_id === taskId)))
           throw new ReleaseWait('等待查驗執行名額。', now + 60000)
         const attempts = this.db
           .prepare('SELECT COUNT(*) AS n FROM release_attempts WHERE lifecycle_id=? AND slot_id=? AND started_at>?')
@@ -1022,7 +1028,7 @@ export class ReleaseLifecycleStore {
           )
           .all() as Array<{ visit_id: string; task_id: string; lease_until: number }>
         const active = [...recovery, ...rounds].filter((row) => runnerAlive(row.visit_id) || row.lease_until > now)
-        if (active.length >= 2 || active.some((row) => row.task_id === taskId))
+        if (!runnerAllowed(active.length, active.some((row) => row.task_id === taskId)))
           throw new ReleaseWait('等待查驗回報執行名額。', now + 60000)
         const attempts = this.db
           .prepare(
@@ -1175,23 +1181,18 @@ export class ReleaseLifecycleStore {
         .prepare('UPDATE release_control SET probe_scope=?,probe_until=? WHERE id=1')
         .run(scope, this.now() + 60000)
     }
-    const now = this.now(),
-      rows = this.db
-        .prepare('SELECT kind,scope,created_at FROM release_reservations WHERE created_at>?')
-        .all(now - 3600000) as Array<{
-        kind: string
-        scope: string
-        created_at: number
-      }>
-    const remote = rows.filter((x) => x.kind !== 'model')
-    if (
-      kind === 'model'
-        ? rows.filter((x) => x.kind === 'model').length >= 6
-        : remote.length >= 300 ||
-          remote.filter((x) => x.created_at > now - 60000).length >= 60 ||
-          remote.filter((x) => x.scope === scope).length >= 120 ||
-          (kind === 'write' && rows.filter((x) => x.kind === 'write').length >= 30)
-    )
+    const now = this.now()
+    const counts = this.db.prepare(`
+      SELECT COUNT(*) FILTER (WHERE kind='model') AS models,
+             COUNT(*) FILTER (WHERE kind!='model') AS remote,
+             COUNT(*) FILTER (WHERE kind!='model' AND created_at>?) AS recent,
+             COUNT(*) FILTER (WHERE kind!='model' AND scope=?) AS scoped,
+             COUNT(*) FILTER (WHERE kind='write') AS writes
+      FROM release_reservations WHERE created_at>?
+    `).get(now - 60000, scope, now - 3600000) as {
+      models: number; remote: number; recent: number; scoped: number; writes: number
+    }
+    if (!requestAllowed(kind === 'model', kind === 'write', counts.models, counts.remote, counts.recent, counts.scoped, counts.writes))
       throw new ReleaseWait('發布驗證已達請求額度，稍後續查。', now + 60000)
     this.db.prepare('INSERT INTO release_reservations VALUES(?,?,?,?,?)').run(randomUUID(), l.id, scope, kind, now)
   }
@@ -1402,7 +1403,7 @@ export class ReleaseLifecycleStore {
     if (!this.confirmed(l.id, 'final_report')) return null
     const completion = this.db
       .prepare(
-        "SELECT id,logical_key,state,readback,next_at FROM release_effects WHERE lifecycle_id=? AND kind='complete_issue'",
+        "SELECT id,logical_key,state,readback,next_at FROM release_effects WHERE lifecycle_id=? AND kind='complete_issue' LIMIT 2",
       )
       .all(l.id) as Array<{ id: string; logical_key: string; state: string; readback: string | null; next_at: number }>
     if (completion.length !== 1) return null

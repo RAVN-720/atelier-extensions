@@ -249,6 +249,17 @@ describe('effect durability and controls', () => {
       }),
     ).toThrow()
   })
+  it('checks strict minute and hour boundaries and independent write and scope counts', () => {
+    setup()
+    const put = db.prepare("INSERT INTO release_reservations VALUES(?,?,?,?,?)")
+    for (let i = 0; i < 120; i++)
+      put.run('old-' + i, 'prior', 'issue', i < 30 ? 'write' : 'read', now - 60000)
+    expect(() => store.reserveRemote('task', 1, 'issue')).toThrow(/額度/)
+    expect(() => store.reserveRemote('task', 1, 'other', true)).toThrow(/額度/)
+    store.reserveRemote('task', 1, 'other')
+    now += 3540000
+    store.reserveRemote('task', 1, 'issue', true)
+  })
   it('persists HTTP budgets, retry-after, auth and invariant circuits', () => {
     setup()
     for (let i = 0; i < 60; i++) store.reserveRemote('task', 1, 'issue')
