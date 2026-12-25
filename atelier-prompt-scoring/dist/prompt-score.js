@@ -7,7 +7,7 @@ const node_crypto_1 = require("node:crypto");
 const node_util_1 = require("node:util");
 const prompt_calibration_1 = require("./prompt-calibration");
 const prompt_scorer_1 = require("./prompt-scorer");
-exports.PROMPT_SCORE_TIMING = { debounceMs: 30 * 60_000, tickMs: 60_000, firstTickMs: 45_000, dailyMinuteOfDay: 8 * 60, failureBackoffMs: 30 * 60_000, keepUnitsRuns: 3, manualDebounceMs: 60_000 };
+exports.PROMPT_SCORE_TIMING = { debounceMs: prompt_scorer_1.scoreSchedule.limit(0), tickMs: 60_000, firstTickMs: 45_000, dailyMinuteOfDay: prompt_scorer_1.scoreSchedule.limit(2), failureBackoffMs: prompt_scorer_1.scoreSchedule.limit(1), keepUnitsRuns: 3, manualDebounceMs: 60_000 };
 const run = (0, node_util_1.promisify)(node_child_process_1.execFile);
 async function gitChangedFiles(repo, from, to) {
     const { stdout } = await run('git', ['-C', repo, 'diff', '--name-only', `${from}..${to}`], { timeout: 15_000, maxBuffer: 1024 * 1024 });
@@ -167,25 +167,33 @@ function createPromptScoreService(host, options = {}) {
             console.error('[prompt-score] bundle check failed:', error);
         }
         const failedAt = host.readState(db, FAILED_KEY);
-        if (failedAt && now - failedAt < exports.PROMPT_SCORE_TIMING.failureBackoffMs)
+        if (failedAt && prompt_scorer_1.scoreSchedule.blocked(now, failedAt))
             return null;
         const reasons = [];
         const today = host.ownerDateOf(now);
-        if (taipeiMinuteOfDay(now) >= exports.PROMPT_SCORE_TIMING.dailyMinuteOfDay
+        if (prompt_scorer_1.scoreSchedule.daily(taipeiMinuteOfDay(now))
             && !host.ranDaily(db, today))
             reasons.push('daily');
         const pending = host.readState(db, host.pendingKey) ?? {};
-        const due = Object.entries(pending).filter(([, at]) => now - at >= exports.PROMPT_SCORE_TIMING.debounceMs);
-        reasons.push(...due.map(([reason]) => reason));
+        const first = reasons.length, observed = [];
+        for (const reason of Object.keys(pending)) {
+            const at = pending[reason];
+            if (prompt_scorer_1.scoreSchedule.due(now, at)) {
+                reasons.push(reason);
+                observed.push(at);
+            }
+        }
         if (!reasons.length)
             return null;
         try {
             const result = await runPromptScore(db, reasons.join(','), now, deps);
             // A write seen during the run keeps its reason for the next debounce.
             const latest = host.readState(db, host.pendingKey) ?? {};
-            for (const [reason, at] of due)
-                if (latest[reason] === at)
+            for (let i = first; i < reasons.length; i++) {
+                const reason = reasons[i];
+                if (latest[reason] === observed[i - first])
                     delete latest[reason];
+            }
             host.writeState(db, host.pendingKey, latest);
             host.writeState(db, FAILED_KEY, null);
             return result;
@@ -205,7 +213,7 @@ function createPromptScoreService(host, options = {}) {
                 return run;
         }
         const latest = host.latestRun(db);
-        const result = latest && now - latest.finishedAt < exports.PROMPT_SCORE_TIMING.manualDebounceMs ? latest : await runPromptScore(db, 'manual', now, deps);
+        const result = latest && prompt_scorer_1.scoreSchedule.reuse(now, latest.finishedAt) ? latest : await runPromptScore(db, 'manual', now, deps);
         host.writeState(db, key, result.id);
         return result;
     }
