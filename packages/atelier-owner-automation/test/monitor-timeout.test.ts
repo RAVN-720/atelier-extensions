@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { scriptTimeout } from '../src/monitors'
+import { scriptTimeout } from '../src/owners'
 
 it('uses zero for unlimited watches only on capable hosts', () => {
   const legacy = { timeoutMinutes: 360 }

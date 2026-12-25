@@ -1,7 +1,6 @@
 import {createAtelierOwnerContext, createProjectOwners} from './atelier-owner-context'
 import type { OwnerAutomationHost } from '@atelier-main/owner-automation-host'
-import { createMonitors } from './monitors'
-import { createAtelierOwnerSchedule, createOwnerLoop } from './owners'
+import { createMonitors, createAtelierOwnerSchedule, createOwnerLoop } from './owners'
 
 export function createOwnerAutomation(host: OwnerAutomationHost) {
   const context = createAtelierOwnerContext(host.policy)
