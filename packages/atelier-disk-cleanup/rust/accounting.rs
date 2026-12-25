@@ -320,3 +320,68 @@ mod tests {
         assert_eq!(max_tasks_per_day(), 4);
     }
 }
+
+// Status is a read-only snapshot. Stop at the first failed top-level chat.
+// A cleared rail does not erase a failure of the latest durable turn.
+// Keep the rowid tie-break shared with the separate settlement check.
+const FAILED_CHAT: &str = r"SELECT 1 FROM conversations c
+    WHERE c.task_id=? AND c.task_record_id IS NULL AND (
+        c.rail_state COLLATE BINARY = 'failed' OR EXISTS (
+            SELECT 1 FROM chat_turns t WHERE t.rowid=(
+                SELECT recent.rowid FROM chat_turns recent WHERE recent.conversation_id=c.id
+                ORDER BY recent.started_at DESC,recent.rowid DESC LIMIT 1
+            ) AND EXISTS (
+                SELECT 1 FROM token_usage_events u WHERE u.source='chat'
+                    AND u.ref_id=t.draft_message_id AND u.status='failed'
+            )
+        )
+    ) LIMIT 1";
+#[no_mangle]
+pub extern "C" fn failed_chat_sql() -> *const u8 {
+    FAILED_CHAT.as_ptr()
+}
+#[no_mangle]
+pub extern "C" fn failed_chat_size() -> usize {
+    FAILED_CHAT.len()
+}
+
+#[no_mangle]
+pub extern "C" fn artifact_valid(freed: f64, domains_object: bool) -> bool {
+    domains_object && freed.is_finite() && freed >= 0.
+}
+#[no_mangle]
+pub extern "C" fn artifact_count(deleted: f64, rows: i32) -> f64 {
+    if rows < 0 {
+        -1.
+    } else {
+        deleted + f64::from(rows)
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn simulation_valid(percent: f64) -> bool {
+    (0.0..=100.0).contains(&percent)
+}
+#[no_mangle]
+pub extern "C" fn available_bytes(blocks: f64, size: f64, total: f64, percent: f64) -> f64 {
+    if percent.is_nan() {
+        blocks * size
+    } else {
+        (total * (1. - percent / 100.)).round()
+    }
+}
+
+#[test]
+fn child_counts_and_capacity_samples() {
+    assert!(artifact_valid(0., true));
+    assert!(!artifact_valid(1., false));
+    for n in [-1., f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
+        assert!(!artifact_valid(n, true));
+        assert!(!simulation_valid(n));
+    }
+    assert_eq!(artifact_count(15., 4), 19.);
+    assert_eq!(artifact_count(15., -1), -1.);
+    assert_eq!(available_bytes(10., 4096., 123., f64::NAN), 40960.);
+    assert!(simulation_valid(0.) && simulation_valid(100.) && !simulation_valid(101.));
+    assert_eq!(available_bytes(10., 4096., 123., 50.), 62.);
+}

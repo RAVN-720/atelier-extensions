@@ -10,6 +10,13 @@ import storage from './storage.sql?raw'
 export type { ArtifactPruneSummary, DiskCleanupHost } from './host'
 
 interface DiskPolicy {
+  memory: WebAssembly.Memory
+  failed_chat_sql(): number
+  failed_chat_size(): number
+  artifact_valid(freed: number, domainsObject: boolean): number
+  artifact_count(deleted: number, rows: number): number
+  simulation_valid(percent: number): number
+  available_bytes(blocks: number, size: number, total: number, percent: number): number
   warn(a: bigint, b: bigint, c: bigint, d: bigint): number
   recent(now: number, at: number): number
   interval(): number
@@ -32,6 +39,7 @@ interface DiskPolicy {
 const compiled = new WebAssembly.Module(Buffer.from(wasm, 'base64'))
 const createPolicy = () => new WebAssembly.Instance(compiled).exports as unknown as DiskPolicy
 const policy = createPolicy()
+const failedChatSql = Buffer.from(policy.memory.buffer, policy.failed_chat_sql(), policy.failed_chat_size()).toString()
 function errorChannel() {
   let warnings: DiskPolicy | undefined
   return (message: string) => {
@@ -115,11 +123,11 @@ export function sampleDisk(deps: Pick<DiskCleanupDeps, 'statfs' | 'path' | 'now'
   const totalBytes = [blocks, bavail, bsize].every(Number.isFinite) ? policy.total(blocks, bavail, bsize) : NaN
   if (!Number.isFinite(totalBytes)) throw new Error('Invalid disk capacity sample')
   return { at: deps.now(), path, totalBytes,
-    availableBytes: simulateUsedPercent == null ? bavail * bsize : Math.round(totalBytes * (1 - simulateUsedPercent / 100)),
+    availableBytes: policy.available_bytes(bavail, bsize, totalBytes, simulateUsedPercent ?? NaN),
     usedPercent: simulateUsedPercent ?? policy.usage(blocks, bavail), ...(simulateUsedPercent == null ? {} : { simulated: true }) }
 }
 function validateSimulation(value?: number): void {
-  if (value !== undefined && (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > 100)) throw new TypeError('模擬使用率必須介於 0 到 100。')
+  if (value !== undefined && (typeof value !== 'number' || !policy.simulation_valid(value))) throw new TypeError('模擬使用率必須介於 0 到 100。')
 }
 function noticeText(r: Pick<Run, 'outcome' | 'used_percent' | 'available_bytes' | 'chat_wait'>): { title: string; message: string } {
   if (r.outcome === 'waiting_account') {
@@ -313,14 +321,15 @@ function createService(host: DiskCleanupHost, installation?: Installation) {
         ...(liveCommit ? ['--live-commit', liveCommit] : [])], {
         env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, timeout: 20 * 60_000, maxBuffer: 16 * 1024 ** 2
       })
-      const report = JSON.parse(stdout.trim().split('\n').at(-1) ?? '') as {
+      const output = stdout.trim()
+      const report = JSON.parse(output.slice(output.lastIndexOf('\n') + 1)) as {
         freedBytes: number; domains: Record<string, { status: string; reason?: string; deleted: unknown[] }>
       }
-      if (!Number.isFinite(report.freedBytes) || report.freedBytes < 0 || !report.domains || typeof report.domains !== 'object' || Array.isArray(report.domains)) throw new Error('Invalid artifact retention report')
+      if (typeof report.freedBytes !== 'number' || !policy.artifact_valid(report.freedBytes, !!report.domains && typeof report.domains === 'object' && !Array.isArray(report.domains))) throw new Error('Invalid artifact retention report')
       const summary: ArtifactPruneSummary = { freedBytes: report.freedBytes, deleted: 0, skipped: {} }
       for (const [domain, result] of Object.entries(report.domains)) {
-        if (!Array.isArray(result.deleted)) throw new Error('Invalid artifact retention report')
-        summary.deleted += result.deleted.length
+        summary.deleted = policy.artifact_count(summary.deleted, Array.isArray(result.deleted) ? result.deleted.length : -1)
+        if (summary.deleted < 0) throw new Error('Invalid artifact retention report')
         if (result.status === 'skipped') summary.skipped[domain] = result.reason ?? 'unknown'
       }
       return summary
@@ -352,7 +361,7 @@ function createService(host: DiskCleanupHost, installation?: Installation) {
     const rows = sql().prepare('SELECT * FROM disk_cleanup_runs ORDER BY rowid DESC LIMIT 20').all() as Run[]
     return { enabled: !!s.enabled, thresholdPercent: DISK_CLEANUP_THRESHOLD_PERCENT,
       lastSample: s.last_sample_at == null ? null : { at: s.last_sample_at, path: s.last_path!, totalBytes: s.last_total_bytes!, availableBytes: s.last_available_bytes!, usedPercent: s.last_used_percent!, ...(s.last_simulated ? { simulated: true } : {}) },
-      records: rows.map(r => record({ ...r, chat_failed: Number(r.status === 'open' && !!r.task_id && taskChats(r.task_id).some(c => c.rail_state === 'failed' || latestTurnState(c.id)?.failed)) })) }
+      records: rows.map(r => record({ ...r, chat_failed: Number(r.status === 'open' && !!r.task_id && !!sql().prepare(failedChatSql).get(r.task_id)) })) }
   }
   function saveDiskCleanupSettings(input: { enabled: boolean }): DiskCleanupStatus {
     if (!input || typeof input.enabled !== 'boolean' || Object.keys(input).some(key => key !== 'enabled')) throw new TypeError('自動清理開關必須是布林值。')
