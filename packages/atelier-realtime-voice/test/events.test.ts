@@ -59,4 +59,20 @@ it('reassembles split UTF-8, ignores invalid frames and releases unfinished inpu
     ])
   } finally { bridge.dispose() }
   expect(stdout.listenerCount('data')).toBe(0)
+  expect(proc.listenerCount('exit')).toBe(0)
+  proc.stdin.emit('error', new Error('late write'))
+  proc.emit('error', new Error('late exit'))
+  expect(events).toHaveLength(2)
+})
+
+it('retains split UTF-16 exactly and gives empty final fields precedence', () => {
+  const partials = new Map<string, string>()
+  const next = (kind: string, fields: Record<string, unknown>) =>
+    normalizeVoiceEvent('thread/realtime/transcript/' + kind, { role: 'user', ...fields }, partials)
+  next('delta', { delta: 'x'.repeat(32) + '\ud83d' })
+  next('delta', { delta: '\ude80' + '文'.repeat(32) })
+  expect(next('done', {})).toMatchObject({ params: { text: 'x'.repeat(32) + '🚀' + '文'.repeat(32) } })
+  next('delta', { delta: 'discard' })
+  expect(next('done', { text: '', transcript: 'ignored' })).toMatchObject({ params: { text: '' } })
+  expect(partials.size).toBe(0)
 })

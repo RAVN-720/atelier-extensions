@@ -5,12 +5,18 @@ import { wasm } from './protocol-wasm.json'
 
 type VoiceKernel = {
   event(method: number, user: boolean, assistant: boolean): number
+  transcript_slot(text: boolean, transcript: boolean, nested: boolean): number
+  voice_instruction(custom: boolean, dictation: boolean): number
+  rpc_deadline_ms(): number
   usage(fields: number): number
   dispatch(method: number, addressed: boolean, active: boolean, waiting: boolean, sameWaiter: boolean): number
 }
 const protocol = new WebAssembly.Instance(new WebAssembly.Module(Buffer.from(wasm, 'base64'))).exports as unknown as VoiceKernel
 const methods = ['thread/realtime/error', 'thread/realtime/closed', 'thread/realtime/transcript/delta', 'thread/realtime/transcript/done', 'thread/realtime/sdp']
 const CLIENT = 1, ANSWER = 2, TERMINAL = 4, CLEAR_ACTIVE = 8, FAILED = 16
+
+const deadline = protocol.rpc_deadline_ms()
+function ignoreLateError() { /* A stopped process can still report EPIPE. */ }
 
 export function normalizeVoiceEvent(method: string, params: Record<string, unknown>, partials = new Map<string, string>()): VoiceEvent | null {
   const key = methods.indexOf(method) + 1
@@ -29,7 +35,9 @@ export function normalizeVoiceEvent(method: string, params: Record<string, unkno
     partials.set(role, (partials.get(role) ?? '') + delta)
     return { method: 'voice/transcript/delta', params: { role, delta } }
   }
-  const text = String(params.text ?? params.transcript ?? item?.text ?? partials.get(role) ?? '')
+  const slot = protocol.transcript_slot(params.text != null, params.transcript != null, item?.text != null)
+  const text = slot === 3 ? String(partials.get(role) ?? '')
+    : String([params.text, params.transcript, item?.text][slot])
   partials.delete(role)
   return { method: 'voice/transcript/done', params: { role, text } }
 }
@@ -149,7 +157,7 @@ function call(method: string, params: Record<string, unknown>, proc = child): Pr
         pending.delete(id)
         reject(new Error(`${method} timed out`))
       }
-    }, 20_000)
+    }, deadline)
     pending.set(id, (message) => { clearTimeout(timer); resolve(message) })
     try {
       proc.stdin.write(JSON.stringify({ id, method, params }) + '\n')
@@ -265,10 +273,6 @@ function ensureServer(): Promise<void> {
       }
     }
     proc.stdout.on('data', receive)
-    releaseInput = () => {
-      pieces.length = 0
-      proc.stdout.removeListener('data', receive)
-    }
 
     // Diagnostics may contain credentials or private configuration. Report
     // only process status and known OS error codes, never raw stderr.
@@ -288,9 +292,21 @@ function ensureServer(): Promise<void> {
     }
     proc.on('error', processError)
     proc.stdin.on('error', processError)
-    proc.on('exit', (code, signal) => {
+    const onExit = (code: number | null, signal: NodeJS.Signals | null) => {
       fail(`voice server exited (${signal ? `signal ${signal}` : `code ${code ?? 'unknown'}`})`, false)
-    })
+    }
+    proc.on('exit', onExit)
+    releaseInput = () => {
+      pieces.length = 0
+      proc.stdout.removeListener('data', receive)
+      proc.removeListener('exit', onExit)
+      // A host can retain the child for shutdown bookkeeping. Leave a
+      // static error sink without the bridge, callbacks or its owner.
+      proc.on('error', ignoreLateError)
+      proc.stdin.on('error', ignoreLateError)
+      proc.removeListener('error', processError)
+      proc.stdin.removeListener('error', processError)
+    }
 
     const doInit = async () => {
       const init = await call('initialize', {
@@ -309,6 +325,11 @@ function ensureServer(): Promise<void> {
     })
   })
   return initialized
+}
+
+function instructions(input: VoiceStartInput) {
+  const custom = input.instructions?.trim() ?? ''
+  return [custom, DICTATION_INSTRUCTIONS, DEFAULT_VOICE_INSTRUCTIONS][protocol.voice_instruction(!!custom, input.purpose === 'dictation')]
 }
 
 async function start(input: VoiceStartInput): Promise<{ answer: string; threadId: string }> {
@@ -377,7 +398,7 @@ async function start(input: VoiceStartInput): Promise<{ answer: string; threadId
         // later restart may have replaced it and must not be cleared here.
         if (sdpWaiter === waiter) sdpWaiter = null
         reject(new Error('timed out waiting for SDP answer'))
-      }, 20_000)
+      }, deadline)
     })
 
     // Disposal can reject SDP while the start RPC is still pending.
@@ -389,7 +410,7 @@ async function start(input: VoiceStartInput): Promise<{ answer: string; threadId
       // v3 is the live backend; voices must come from the v1 set
       voice: input.voice || host.preferredVoice(),
       version: 'v3',
-      realtimeStartInstructions: input.instructions?.trim() || (input.purpose === 'dictation' ? DICTATION_INSTRUCTIONS : DEFAULT_VOICE_INSTRUCTIONS),
+      realtimeStartInstructions: instructions(input),
       ...(input.initialItems?.length ? { initialItems: input.initialItems } : {})
     }, proc)
     if (started.error) throw new Error(started.error.message || 'realtime start failed')
