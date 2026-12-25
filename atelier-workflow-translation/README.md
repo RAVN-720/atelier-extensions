@@ -14,3 +14,13 @@ with `sh rust/build.sh` (Rust 1.91.1 and `wasm32-unknown-unknown`), then run
 `npm run build` and `npm test`.
 
 Version 1.1.5 parses row IDs and normalizes multiline replies in a linear Rust scan over UTF-16. Each field is wiped after use. Fields longer than 4,096 units use a separate Wasm instance so subsequent replies keep a small working buffer.
+
+Version 1.1.6 moves prompt assembly, answer alignment, queue selection,
+locale retention, batch admission, refunds and settlement into Rust.
+The existing Node adapter supplies storage, timers, JSON field encoding,
+incremental SHA-256 and asynchronous model calls. Guest bindings are
+synchronous and restored on reentry. The build no longer uses TypeScript.
+The declaration files and standalone import paths remain available. At most
+one extra normalization guest is reused within a batch for fields over
+4,096 UTF-16 units. Inputs are wiped. Guests above 512 KiB are discarded
+immediately and none of these scratch guests survive the batch.

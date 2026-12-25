@@ -5,7 +5,7 @@
     "zh-TW": "流程提示詞翻譯",
     "en": "Workflow Prompt Translation"
   },
-  "version": "1.1.5",
+  "version": "1.1.6",
   "description": "Translate workflow prompts and proposals in Atelier on demand",
   "type": "commonjs",
   "main": "./index.cjs",
