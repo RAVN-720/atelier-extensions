@@ -5,7 +5,7 @@
     "zh-TW": "流程提示詞最佳化",
     "en": "Workflow Prompt Optimization"
   },
-  "version": "1.1.18",
+  "version": "1.1.19",
   "description": "Propose workflow prompt changes from held edits and AI model answers",
   "type": "commonjs",
   "main": "./index.cjs",

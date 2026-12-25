@@ -1,5 +1,9 @@
 # Changes
 
+## 1.3.7
+
+Rebuilt against Project Timeline 1.2.4. The shared day length and text measurement behavior are unchanged.
+
 ## 1.3.2
 
 Rebuilt with the project timeline's 1.2.0 styles (sub-project groups); nothing changes in this view.
