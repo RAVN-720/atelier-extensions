@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { normalizeVoiceEvent } from '../src/events'
+import { normalizeVoiceEvent } from '../src/voice'
 
 describe('provider event boundary', () => {
   it.each([
@@ -17,4 +17,10 @@ describe('provider event boundary', () => {
     for (const method of ['thread/realtime/sdp', 'thread/realtime/usage', 'unrelated']) expect(normalizeVoiceEvent(method, { sdp: 'private' })).toBeNull()
     expect(normalizeVoiceEvent('thread/realtime/transcript/done', { role: 'tool', text: 'ignored' })).toBeNull()
   })
+})
+
+it.each(['error', 'closed'])('drops both partial transcripts on %s', method => {
+  const partials = new Map([['user', 'unfinished'], ['assistant', 'interrupted']])
+  normalizeVoiceEvent('thread/realtime/' + method, {}, partials)
+  expect(partials.size).toBe(0)
 })

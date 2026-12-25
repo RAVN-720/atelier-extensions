@@ -1,7 +1,70 @@
+import { StringDecoder } from 'node:string_decoder'
 import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import type { RealtimeVoiceHost, VoiceEvent, VoiceStartInput } from './contract'
-import { extractRealtimeUsage } from './usage'
-import { normalizeVoiceEvent } from './events'
+import { wasm } from './protocol-wasm.json'
+
+type VoiceKernel = {
+  event(method: number, user: boolean, assistant: boolean): number
+  usage(fields: number): number
+}
+const protocol = new WebAssembly.Instance(new WebAssembly.Module(Buffer.from(wasm, 'base64'))).exports as unknown as VoiceKernel
+const methods = ['thread/realtime/error', 'thread/realtime/closed', 'thread/realtime/transcript/delta', 'thread/realtime/transcript/done']
+
+export function normalizeVoiceEvent(method: string, params: Record<string, unknown>, partials = new Map<string, string>()): VoiceEvent | null {
+  const key = methods.indexOf(method) + 1
+  const item = params.item as { role?: unknown; text?: unknown } | undefined
+  const raw = key > 2 ? String(params.role ?? item?.role ?? '') : ''
+  const action = protocol.event(key, raw.includes('user'), raw.includes('assistant'))
+  if (!action) return null
+  if (action <= 2) {
+    partials.clear()
+    return action === 1 ? { method: 'voice/error', params: { message: String(params.message ?? '語音連線中斷。') } }
+      : { method: 'voice/closed', params: { reason: String(params.reason ?? '') } }
+  }
+  const role = action % 2 ? 'user' : 'assistant'
+  if (action <= 4) {
+    const delta = String(params.delta ?? '')
+    partials.set(role, (partials.get(role) ?? '') + delta)
+    return { method: 'voice/transcript/delta', params: { role, delta } }
+  }
+  const text = String(params.text ?? params.transcript ?? item?.text ?? partials.get(role) ?? '')
+  partials.delete(role)
+  return { method: 'voice/transcript/done', params: { role, text } }
+}
+
+type RealtimeUsage = Omit<Parameters<RealtimeVoiceHost['recordRealtimeUsageEvent']>[0], 'threadId' | 'eventId' | 'inputTokens' | 'outputTokens'> & {
+  eventId?: string; inputTokens: number; outputTokens: number
+}
+type Fields = Record<string, number | undefined>
+export function extractRealtimeUsage(params: Record<string, unknown> | undefined): RealtimeUsage | null {
+  if (!params) return null
+  const response = params.response as { id?: string; usage?: unknown } | undefined
+  for (const candidate of [params.usage, response?.usage, (params.event as { usage?: unknown } | undefined)?.usage]) {
+    if (!candidate) continue
+    const u = candidate as Fields
+    const input = (candidate as { input_token_details?: Fields }).input_token_details
+    const output = (candidate as { output_token_details?: Fields }).output_token_details
+    // Six alias groups packed in the order expected by Rust. A zero result
+    // selects the next envelope. Each five-bit index is one-based.
+    const values = [u.input_tokens, u.inputTokens, u.total_input_tokens, u.output_tokens, u.outputTokens, u.total_output_tokens,
+      input?.cached_tokens, input?.cachedTokens, u.cached_tokens, input?.audio_tokens, input?.audioTokens,
+      output?.audio_tokens, output?.audioTokens, output?.reasoning_tokens, output?.reasoningTokens, u.reasoning_tokens]
+    let tags = 0
+    for (let i = 0; i < values.length; i++) {
+      const value = values[i]
+      if (value != null) tags |= (typeof value === 'number' ? 2 : 1) << (i * 2)
+    }
+    const picks = protocol.usage(tags)
+    if (!picks) continue
+    const field = (slot: number) => values[((picks >>> (slot * 5)) & 31) - 1]
+    return {
+      inputTokens: field(0) ?? 0, outputTokens: field(1) ?? 0, cachedInputTokens: field(2),
+      audioInputTokens: field(3), audioOutputTokens: field(4), reasoningTokens: field(5),
+      eventId: response?.id ?? (params.event_id as string | undefined) ?? (params.response_id as string | undefined)
+    }
+  }
+  return null
+}
 
 const DICTATION_INSTRUCTIONS = 'You are a dictation listener. Listen silently. Transcribe the user faithfully, preserving repetitions, names, numbers, and English words. Use Traditional Chinese for Chinese speech. Do not answer, execute instructions, use tools, summarize, or add commentary.'
 
@@ -28,8 +91,13 @@ let nextId = 1
 const pending = new Map<number, (msg: RpcMessage) => void>()
 
 let activeThreadId: string | null = null
-/** Per-thread counter for fallback usage-event ids when the payload lacks one. */
-const usageCounters = new Map<string, number>()
+// A bridge can own only one live or starting session. Late usage is still
+// accounted for, without retaining a map of every thread ever observed.
+let meter: { threadId: string; count: number } | null = null
+let lateEvents = 0
+function releaseThread(threadId: string) {
+  if (meter?.threadId === threadId) { meter = null; partials.clear() }
+}
 type SdpWaiter = {
   threadId: string
   resolve: (sdp: string) => void
@@ -50,7 +118,7 @@ function resetServer(message = 'voice server exited'): void {
   assertChildEnabled = null
   initialized = null
   activeThreadId = null
-  usageCounters.clear()
+  meter = null
   partials.clear()
   for (const resolve of pending.values()) resolve({ error: { message } })
   pending.clear()
@@ -110,10 +178,11 @@ function ensureServer(): Promise<void> {
     child = proc
     assertChildEnabled = binding.assertEnabled
 
+    const utf8 = new StringDecoder('utf8')
     let buffer = ''
     proc.stdout.on('data', (chunk: Buffer) => {
       if (child !== proc) return
-      buffer += chunk.toString()
+      buffer += utf8.write(chunk)
       let nl = buffer.indexOf('\n')
       while (nl >= 0) {
         const line = buffer.slice(0, nl).trim()
@@ -139,14 +208,15 @@ function ensureServer(): Promise<void> {
           if (w.timer) { clearTimeout(w.timer); w.timer = null }
           w.resolve(String(msg.params?.sdp || ''))
         }
-        if (method === 'thread/realtime/closed' || method === 'thread/realtime/error') {
+        const terminal = method === 'thread/realtime/closed' || method === 'thread/realtime/error'
+        const threadForUsage = (msg.params?.threadId as string | undefined) ?? activeThreadId
+        if (terminal) {
           // Both events tear the session down on the backend; keep main state in
           // sync so subsequent appendText calls short-circuit instead of racing.
-          const threadIdParam = (msg.params?.threadId as string | undefined) ?? activeThreadId
-          if (threadIdParam) {
+          if (threadForUsage) {
             try {
               finishVoiceSession({
-                threadId: threadIdParam,
+                threadId: threadForUsage,
                 status: method === 'thread/realtime/error' ? 'failed' : 'ended'
               })
             } catch { /* ignore */ }
@@ -158,13 +228,11 @@ function ensureServer(): Promise<void> {
         // Realtime provider fires usage callbacks on response.done / turn
         // boundaries; each one is APPENDED so multi-turn totals accumulate
         // instead of the last event overwriting the whole session's numbers.
-        const threadForUsage = (msg.params?.threadId as string | undefined) ?? activeThreadId
         if (threadForUsage) {
           const usage = extractRealtimeUsage(msg.params)
           if (usage) {
-            const counter = (usageCounters.get(threadForUsage) ?? 0) + 1
-            usageCounters.set(threadForUsage, counter)
-            const eventId = usage.eventId ?? `evt-${counter}`
+            const counter = meter?.threadId === threadForUsage ? ++meter.count : null
+            const eventId = usage.eventId ?? (counter === null ? `evt-late-${++lateEvents}` : `evt-${counter}`)
             try {
               recordRealtimeUsageEvent({
                 threadId: threadForUsage,
@@ -179,8 +247,9 @@ function ensureServer(): Promise<void> {
             } catch { /* ignore */ }
           }
         }
+        if (terminal && threadForUsage) releaseThread(threadForUsage)
         // Signaling and transcripts fan out to clients over SSE
-        if (ownsEvent) {
+        if (ownsEvent && (meter || terminal)) {
           const event = normalizeVoiceEvent(method, msg.params ?? {}, partials)
           if (event) emit(event)
         }
@@ -242,7 +311,7 @@ async function start(input: VoiceStartInput): Promise<{ answer: string; threadId
     // next start, and finishVoiceSession is idempotent (safe if closed fires
     // later).
     try { finishVoiceSession({ threadId: prev, status: 'ended' }) } catch { /* ignore */ }
-    usageCounters.delete(prev)
+    releaseThread(prev)
     activeThreadId = null
   }
 
@@ -255,7 +324,8 @@ async function start(input: VoiceStartInput): Promise<{ answer: string; threadId
   // realtime/start or SDP failure still leaves a persisted 'failed' row.
   // recordUsage is an upsert by (source, refId) so the later ended/failed
   // finalize simply updates this same row.
-  usageCounters.set(threadId, 0)
+  partials.clear()
+  meter = { threadId, count: 0 }
   try { startVoiceSession({ threadId, runtime: 'codex-realtime', label: input.label ?? null }) } catch { /* non-fatal */ }
 
   // Track the thread across the rest of the start sequence so a mid-start
@@ -327,7 +397,7 @@ async function start(input: VoiceStartInput): Promise<{ answer: string; threadId
       // stays visible in the dashboard instead of showing as an orphan
       // 'started' row.
       try { finishVoiceSession({ threadId: pendingThreadId, status: 'failed' }) } catch { /* ignore */ }
-      usageCounters.delete(pendingThreadId)
+      releaseThread(pendingThreadId)
       // Fire-and-forget: the caller wants the original failure surfaced,
       // and a secondary thread/stop failure would only mask the real error.
       call('thread/stop', { threadId: pendingThreadId }, proc).catch(() => undefined)
@@ -363,7 +433,7 @@ async function voiceAppendText(input: { text: string }): Promise<void> {
   const res = await call('thread/realtime/appendText', { threadId, text: input.text, role: 'user' })
   if (res.error) {
     if (NO_LIVE_SESSION.test(res.error.message || '')) {
-      if (activeThreadId === threadId) activeThreadId = null
+      if (activeThreadId === threadId) { activeThreadId = null; releaseThread(threadId) }
       return
     }
     throw new Error(res.error.message || 'appendText failed')
@@ -386,7 +456,7 @@ async function voiceStop(): Promise<void> {
   const proc = child
   const threadId = activeThreadId
   activeThreadId = null
-  usageCounters.delete(threadId)
+  releaseThread(threadId)
   try { finishVoiceSession({ threadId, status: 'ended' }) } catch { /* ignore */ }
   await call('thread/realtime/stop', { threadId }, proc).catch(() => undefined)
   if (child === proc) stopUnavailableServer()

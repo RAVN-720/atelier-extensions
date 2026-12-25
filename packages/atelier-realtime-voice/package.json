@@ -3,7 +3,7 @@
   "displayName": "Real-Time Voice",
   "displayNames": {"zh-TW": "即時語音", "en": "Real-Time Voice"},
   "tags": ["voice", "ai"],
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "Optional realtime voice signaling, transcript and usage protocol adapter",
   "private": true,
   "main": "./dist/index.cjs",
@@ -21,7 +21,7 @@
     "README.md"
   ],
   "scripts": {
-    "build": "esbuild src/index.ts --bundle --platform=node --format=cjs --target=node22 --preserve-symlinks --outfile=dist/index.cjs",
+    "build": "shasum -a 256 -c rust/protocol.sha256 && esbuild src/index.ts --bundle --platform=node --format=cjs --target=node22 --preserve-symlinks --outfile=dist/index.cjs",
     "test:integration": "vitest run --config vitest.integration.config.mts"
   },
   "devDependencies": {
