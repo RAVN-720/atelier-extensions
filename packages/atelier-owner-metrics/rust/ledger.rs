@@ -99,3 +99,134 @@ mod tests {
         }
     }
 }
+
+macro_rules! page_query {
+    ($after:literal) => {
+        concat!(r#"SELECT w.task_id AS taskId, w.points, w.reopens,
+      t.completed_at AS completedAt, t.status AS current, w.status AS previous,
+      t.completed_at IS NOT w.completed_at_seen AS changed
+      FROM work_units w JOIN tasks t ON t.id=w.task_id
+      WHERE "#, $after, r#" (
+        (t.status='canceled')<>(w.status='canceled') OR
+        (w.status='credited' AND w.points IS NOT NULL AND (t.status<>'done' OR t.completed_at IS NOT w.completed_at_seen)) OR
+        (w.status='open' AND w.points IS NOT NULL AND t.status='done'))
+      ORDER BY w.task_id LIMIT 256"#)
+    };
+}
+
+// The signal crosses only numeric values, never a task body or a report.
+#[no_mangle]
+pub extern "C" fn sample_action(points: bool, measured: f64, changed: f64) -> u32 {
+    if !points || measured <= changed {
+        1
+    } else {
+        2
+    }
+}
+
+#[test]
+fn revisit_when_credit_changes_or_recovery_is_exhausted() {
+    assert_eq!(sample_action(true, 4., 4.), 1);
+    assert_eq!(sample_action(true, 5., 4.), 2);
+    assert_eq!(sample_action(true, 0., f64::NAN), 2);
+    assert_eq!(sample_action(false, 5., 4.), 1);
+}
+
+// Fixed statements and descriptors only. No user text enters the guest.
+// Preserve the original OR IGNORE and frozen assessments. Order provisional
+// samples by the unique (metric_id, date) key before recovery checks.
+const PLAN: &str = concat!(
+    "pending\0",
+    r#"SELECT value FROM efficiency_meta WHERE key='ledger_discovery_pending'"#,
+    "\0",
+    "samples\0",
+    r#"SELECT date, measured_at AS measuredAt FROM owner_metric_samples WHERE metric_id=? AND error=? ORDER BY date LIMIT 256"#,
+    "\0",
+    "later\0",
+    r#"SELECT date, measured_at AS measuredAt FROM owner_metric_samples WHERE metric_id=? AND error=? AND date>? ORDER BY date LIMIT 256"#,
+    "\0",
+    "project\0",
+    r#"SELECT project_id AS projectId FROM tasks WHERE id = ?"#,
+    "\0",
+    "installed\0",
+    r#"SELECT value FROM efficiency_meta WHERE key='installed_at'"#,
+    "\0",
+    "ensure\0",
+    r#"INSERT OR IGNORE INTO work_units (task_id, origin, status, created_at, updated_at)
+      SELECT id, CASE WHEN created_at < ? THEN 'backfill' ELSE 'live' END, 'open', ?, ? FROM tasks"#,
+    "\0",
+    "cancel\0",
+    r#"UPDATE work_units SET status='canceled', credited_points=0, credited_at=?, updated_at=? WHERE task_id=?"#,
+    "\0",
+    "open\0",
+    r#"UPDATE work_units SET status='open', credited_points=NULL, credited_at=NULL, reopens=?, updated_at=? WHERE task_id=?"#,
+    "\0",
+    "credit\0",
+    r#"UPDATE work_units SET status='credited', credited_points=?, credited_at=?, completed_at_seen=?,
+      rework_rounds=?, reopens=?, updated_at=? WHERE task_id=?"#,
+    "\0",
+    "assessment\0",
+    r#"SELECT w.task_id AS taskId, w.assess_attempts AS attempts, t.title,
+      CASE WHEN instr(t.notes,char(0))>0 THEN t.notes ELSE substr(t.notes,1,2000) END AS notes
+      FROM work_units w JOIN tasks t ON t.id = w.task_id
+      WHERE w.points IS NULL AND w.status <> 'canceled' AND w.assess_attempts < ? AND (w.next_assess_at IS NULL OR w.next_assess_at <= ?)
+      ORDER BY t.created_at DESC LIMIT ?"#,
+    "\0",
+    "freeze\0",
+    r#"UPDATE work_units SET points=?, assessment=?, assessed_at=?, updated_at=? WHERE task_id=? AND points IS NULL"#,
+    "\0",
+    "retry\0",
+    r#"UPDATE work_units SET assess_attempts=?, next_assess_at=?, updated_at=? WHERE task_id=?"#,
+    "\0",
+    "page\0",
+    page_query!(""),
+    "\0",
+    "next\0",
+    page_query!("w.task_id > ? AND"),
+    "\0",
+    "WORK_LEDGER_PROMPT\0",
+    r#"Assess the work a task needs on four dimensions, each an integer 0–2: effort = amount of work; uncertainty = unknowns/research; scope = affected systems/people; verification = cost of proving it works. Judge the task as written, not how it went. Return exactly one JSON object: {"dimensions":{"effort":0,"uncertainty":0,"scope":0,"verification":0},"reason":"one short sentence"}."#,
+    "\0",
+    "live\0",
+    r#"eff_tokens_per_task,eff_points_v2_per_mtok,eff_rework_token_share,eff_overhead_token_share,eff_ledger_coverage"#,
+    "\0",
+    "retired\0",
+    r#"eff_points_per_pct,eff_rework_cost_share,eff_overhead_share,eff_usage_coverage"#,
+    "\0",
+    "legacy\0",
+    r#"eff_points_per_mtok"#,
+    "\0",
+    "POINTS_PROVISIONAL\0",
+    r#"部分交付尚未計入點數，計入後會更新"#,
+    "\0",
+    "limits\0",
+    "256,5,2,2000,180000,604800000",
+);
+
+#[no_mangle]
+pub extern "C" fn ledger_ptr() -> *const u8 {
+    PLAN.as_ptr()
+}
+#[no_mangle]
+pub extern "C" fn ledger_len() -> usize {
+    PLAN.len()
+}
+
+#[test]
+fn stable_bounds_and_page_cursor() {
+    let parts: Vec<_> = PLAN.split('\0').collect();
+    assert_eq!(parts.len() % 2, 0);
+    let catalog: std::collections::BTreeMap<_, _> = parts
+        .chunks_exact(2)
+        .map(|pair| (pair[0], pair[1]))
+        .collect();
+    assert_eq!(catalog.len() * 2, parts.len());
+    let bounds: Vec<_> = catalog["limits"].split(',').collect();
+    assert_eq!(bounds.len(), 6);
+    assert!(catalog["page"].ends_with(&format!("LIMIT {}", bounds[0])));
+    assert_eq!(
+        catalog["next"].replace("w.task_id > ? AND", ""),
+        catalog["page"]
+    );
+    assert!(catalog["assessment"].contains(&format!("substr(t.notes,1,{})", bounds[3])));
+}

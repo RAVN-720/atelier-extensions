@@ -1,13 +1,14 @@
+import { intakePolicy, measuredRework, ledgerPages, ledgerPlan } from './owner-kpi'
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import type Database from 'better-sqlite3'
-import type { OwnerBuiltinMetric, OwnerMetric, OwnerScope, UserBuiltinMetric } from '@atelier-shared/contracts/owners'
+import type { EfficiencyMetric, OwnerBuiltinMetric, OwnerMetric, OwnerScope, UserBuiltinMetric } from '@atelier-shared/contracts/owners'
 import type { OwnerMetricsHost } from '@atelier-main/owner-metrics-host'
 
-export function createOwnerMetrics(host: OwnerMetricsHost, modules: { 'efficiency-metrics':ReturnType<typeof import('./efficiency-metrics').createEfficiencyMetrics>, 'atelier-owner-scoreboard': ReturnType<typeof import('./owner-kpi').createAtelierOwnerScoreboard>, 'user-engagement': ReturnType<typeof import('./user-engagement').createUserServices>['user-engagement'], 'user-mood': ReturnType<typeof import('./user-engagement').createUserServices>['user-mood'] }) {
+export function createOwnerMetrics(host: OwnerMetricsHost, modules: { 'efficiency-metrics':ReturnType<typeof createEfficiencyMetrics>, 'atelier-owner-scoreboard': ReturnType<typeof import('./owner-kpi').createAtelierOwnerScoreboard>, 'user-engagement': ReturnType<typeof import('./user-engagement').createUserServices>['user-engagement'], 'user-mood': ReturnType<typeof import('./user-engagement').createUserServices>['user-mood'] }) {
 const { dayEnd, dayStart, shiftDate } = modules["atelier-owner-scoreboard"]
 const { computeEfficiencyMetric, efficiencyMetricNote, efficiencyMetricReady, isEfficiencyMetric, revisableEfficiencyDates, withEfficiencyMetricCache } = modules["efficiency-metrics"]
 const { computeUserMetric } = modules["user-engagement"]
@@ -267,4 +268,95 @@ function listOwnerMetrics(db: Database.Database, ownerId: string, days = 30, inc
   }))
 }
 return { BUILTIN_METRICS, DEFAULT_BUILTIN_METRICS, USER_BUILTIN_METRICS, defaultMetricsFor, isBuiltinMetric, computeBuiltinMetric, sha256Hex, runProbe, sampleOwnerMetrics, insertBuiltinMetric, listOwnerMetrics }
+}
+
+export function createEfficiencyMetrics(host:OwnerMetricsHost,modules:{'atelier-owner-scoreboard':ReturnType<typeof import('./owner-kpi').createAtelierOwnerScoreboard>;'work-points-v2':ReturnType<typeof import('./work-points-v2').createWorkPointsV2>}){
+const {dayEnd}=modules['atelier-owner-scoreboard']
+const {buildTokenEfficiencyReport}=host['__efficiency_report']
+const {hasEfficiencyAnalytics}=host['__usage_analytics']
+const {workPointsChangedAt,workPointsRecoverable,workPointsSettled}=modules['work-points-v2']
+const {modelRequestDiscoveryCompleted,modelRequestScopePending,modelRequestScanBacklog,modelRequestAttributionPending}=host['__model_request_ledger']
+
+const plan = ledgerPlan()
+const { POINTS_V1_METRIC, POINTS_PROVISIONAL, WINDOW_MS } = plan
+const EFFICIENCY_METRICS = [...plan.EFFICIENCY_METRICS]
+const RETIRED_EFFICIENCY_METRICS = [...plan.RETIRED_EFFICIENCY_METRICS]
+
+// The retired v1 metric stays computable so its history reads keep their meaning.
+const isEfficiencyMetric = (key: string): key is EfficiencyMetric => (EFFICIENCY_METRICS as string[]).includes(key) || key === POINTS_V1_METRIC
+
+/** Daily samples are immutable, except a provisional points sample (POINTS_PROVISIONAL). Wait for this process to discover the session
+ * files and finish their first attribution pass before reserving a sample date.
+ * A processed historical unknown is a measured coverage gap, not pending work. */
+function efficiencyMetricsReady(db: Database.Database): boolean {
+  if (!hasEfficiencyAnalytics() || process.env.ATELIER_MODEL_REQUEST_LEDGER === 'off' || !modelRequestDiscoveryCompleted()) return false
+  const discovery = db.prepare(plan.sql.pending).get() as { value: string } | undefined
+  if (discovery?.value !== '0') return false
+  if (modelRequestScopePending(db)) return false
+  const backlog = modelRequestScanBacklog(db)
+  if (backlog.bytes > 0 || backlog.error) return false
+  return !modelRequestAttributionPending(db)
+}
+
+/** Points per MTok also waits for the window's deliveries to be judged. */
+function efficiencyMetricReady(db: Database.Database, key: EfficiencyMetric, date: string, now: number): boolean {
+  if (!efficiencyMetricsReady(db)) return false
+  if (key !== 'eff_points_v2_per_mtok') return true
+  const end = dayEnd(date)
+  return workPointsSettled(db, end - WINDOW_MS, end, now)
+}
+
+/** The note on a points sample whose window may still gain credit (a failed judgment or a delivery not yet found on its default branch). */
+function efficiencyMetricNote(db: Database.Database, key: EfficiencyMetric, date: string, now: number): string | null {
+  if (key !== 'eff_points_v2_per_mtok') return null
+  const end = dayEnd(date)
+  return workPointsRecoverable(db, end - WINDOW_MS, end, now) ? POINTS_PROVISIONAL : null
+}
+
+/** Limit each read to a page of the unique metric/date key. Close the
+ * read before consulting recovery state, including on older DB facades. */
+function revisableEfficiencyDates(db: Database.Database, metricId: string, key: EfficiencyMetric, now: number): string[] {
+  const changedAt = workPointsChangedAt(db), dates: string[] = []
+  type Sample = { date: string; measuredAt: number }
+  for (const rows of ledgerPages<Sample>(db, plan.sql.samples, plan.sql.later, 'date', metricId, POINTS_PROVISIONAL)) {
+    for (const sample of rows) {
+      if (intakePolicy().sample_action(key === 'eff_points_v2_per_mtok', sample.measuredAt, changedAt) === 1 ||
+          !efficiencyMetricNote(db, key, sample.date, now)) dates.push(sample.date)
+    }
+  }
+  return dates
+}
+
+const samples = new Map<string, Record<EfficiencyMetric, number | null>>()
+
+let sampling = 0
+
+/** Keep one numeric snapshot per date across all metrics in one sampling pass, including asynchronous probes. */
+async function withEfficiencyMetricCache<T>(run: () => Promise<T>): Promise<T> {
+  sampling++
+  try { return await run() }
+  finally { if (--sampling === 0) samples.clear() }
+}
+
+/** The 7 days ending at the end of the owner date. Outside sampling, the cache lives for one tick. */
+function computeEfficiencyMetric(_db: Database.Database, key: EfficiencyMetric, date: string): number | null {
+  if (!hasEfficiencyAnalytics()) return null
+  let values = samples.get(date)
+  if (!values) {
+    // Do not pin the full report and its task detail across async probes.
+    const { totals, coverage } = buildTokenEfficiencyReport({ days: WINDOW_MS / 86_400_000 }, dayEnd(date))
+    values = {
+      eff_tokens_per_task: totals.headlinePerTask,
+      eff_points_per_mtok: totals.pointsPerMTok,
+      eff_points_v2_per_mtok: totals.pointsV2PerMTok,
+      eff_rework_token_share: measuredRework(totals.tasksDelivered, totals.unclassifiedTokenShare, totals.reworkTokenShare),
+      eff_overhead_token_share: totals.overheadTokenShare,
+      eff_ledger_coverage: coverage.coverage
+    }
+    samples.set(date, values)
+    if (!sampling) queueMicrotask(() => { if (!sampling) samples.clear() })
+  }
+  return values[key]
+}
+return {EFFICIENCY_METRICS,RETIRED_EFFICIENCY_METRICS,POINTS_V1_METRIC,isEfficiencyMetric,efficiencyMetricsReady,efficiencyMetricReady,POINTS_PROVISIONAL,efficiencyMetricNote,revisableEfficiencyDates,withEfficiencyMetricCache,computeEfficiencyMetric}
 }

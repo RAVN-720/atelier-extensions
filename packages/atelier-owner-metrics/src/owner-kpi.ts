@@ -1,3 +1,4 @@
+import type { EfficiencyMetric } from '@atelier-shared/contracts/owners'
 import schema from './kpi-keys.json'
 import { wasm } from './metrics-wasm.json'
 import type Database from 'better-sqlite3'
@@ -45,6 +46,9 @@ interface Kernel {
   day_samples(metric: number, priorities: number): number
   evaluate(method: number, end: number): number
   slice_ms(): number
+  sample_action(points: boolean, measured: number, changed: number): number
+  ledger_ptr(): number
+  ledger_len(): number
   waits_ptr(): number
   waits_len(): number
   wait_action(live: boolean, form: boolean, status: number, running: boolean, end: number, stopped: number, from: number, until: number): number
@@ -72,9 +76,39 @@ let guest: Kernel | undefined
 function kernel() { return guest ??= new WebAssembly.Instance(moduleBytes).exports as unknown as Kernel }
 // Resolve on demand. Holding a bound Wasm export in an async ledger closure
 // would keep a discarded, oversized KPI memory alive after a report.
-export function intakePolicy(): Pick<Kernel, 'dimension' | 'intake_points' | 'intake_credit' | 'next_attempt' | 'ledger_action'> {
+export function intakePolicy(): Pick<Kernel, 'dimension' | 'intake_points' | 'intake_credit' | 'next_attempt' | 'ledger_action' | 'sample_action'> {
   return kernel()
 }
+function readLedgerPlan() {
+  const api = kernel()
+  const entries = Buffer.from(api.memory.buffer, api.ledger_ptr(), api.ledger_len()).toString().split('\0')
+  const fields: Record<string, string> = Object.create(null)
+  for (let i = 0; i < entries.length; i += 2) fields[entries[i]] = entries[i + 1]
+  const [pageSize, MAX_ATTEMPTS, BATCH, TEXT_LIMIT, ASSESS_TIMEOUT_MS, WINDOW_MS] = fields.limits.split(',').map(Number)
+  return {
+    sql: fields, WORK_LEDGER_PROMPT: fields.WORK_LEDGER_PROMPT,
+    pageSize, MAX_ATTEMPTS, BATCH, TEXT_LIMIT, ASSESS_TIMEOUT_MS, WINDOW_MS,
+    EFFICIENCY_METRICS: fields.live.split(',') as EfficiencyMetric[],
+    RETIRED_EFFICIENCY_METRICS: fields.retired.split(','),
+    POINTS_V1_METRIC: fields.legacy as EfficiencyMetric, POINTS_PROVISIONAL: fields.POINTS_PROVISIONAL
+  }
+}
+let ledger: ReturnType<typeof readLedgerPlan> | undefined
+export const ledgerPlan = () => ledger ??= readLedgerPlan()
+
+/** The Rust catalog orders each page by its immutable unique key.
+ * Finish each SELECT before running recovery queries or ledger writes. */
+export function* ledgerPages<T>(db: Database.Database, first: string, next: string, key: keyof T, ...params: string[]) {
+  let page = db.prepare(first).all(...params) as T[]
+  let later: Database.Statement | undefined
+  while (page.length) {
+    yield page
+    if (page.length < ledgerPlan().pageSize) return
+    later ??= db.prepare(next)
+    page = later.all(...params, page[page.length - 1][key]) as T[]
+  }
+}
+
 let waits: string[][] | undefined
 export function waitQueries(live: boolean) {
   if (!waits) {
