@@ -1,4 +1,4 @@
-import policy from './status.json'
+import { bits, stages, states, status as precedence, rules, filters, mix as mixOrder } from './status.json'
 import viewCatalog from '../messages.compiled.json'
 import { compiledMessages, getLocale } from '../../../view-ui/catalog'
 const { msg, t: uiText } = compiledMessages(viewCatalog)
@@ -119,7 +119,7 @@ export function chartTime(time: number, range: { from: number; to: number }) {
  * `waiting` (等待依賴) only waits on other tasks to finish (open `blockedBy`).
  * `scheduled` (排定): its start time, or an ancestor's, is still ahead (docs/task-start-time.md).
  */
-export type TimelineStatus = keyof typeof policy.rules
+export type TimelineStatus = keyof typeof rules
 /** The status filter's chips; 進行中 covers paused work, and not-started work shows only under 全部. */
 export type StatusFilter = 'active' | 'scheduled' | 'waiting' | 'review' | 'user' | 'blocked' | 'done'
 export type TimelineSort = 'start' | 'updated' | 'progress'
@@ -162,8 +162,7 @@ export interface TimelineProject {
 
 
 export function taskStatus(task: Pick<Task, 'status' | 'escalation' | 'blockedBy'>, item?: OverlayTaskItem): TimelineStatus {
-  const { bits, stages } = policy
-  if (task.status === 'done') return policy.states[policy.status[bits.done]] as TimelineStatus
+  if (task.status === 'done') return states[precedence[bits.done]] as TimelineStatus
   let flags = task.status === 'in_progress' || item?.running ? bits.running : 0
   if (task.escalation || item?.currentStage?.escalation || item?.hasError) flags |= bits.blocked
   if ((item?.blockedBy ?? task.blockedBy ?? []).some(blocker => blocker.status !== 'done' && blocker.status !== 'canceled')) flags |= bits.depends
@@ -172,7 +171,7 @@ export function taskStatus(task: Pick<Task, 'status' | 'escalation' | 'blockedBy
   for (const stage of item?.currentStages ?? []) {
     if (Object.hasOwn(stages, stage.state)) flags |= stages[stage.state as keyof typeof stages]
   }
-  return policy.states[policy.status[flags]] as TimelineStatus
+  return states[precedence[flags]] as TimelineStatus
 }
 
 export function taskProgress(task: Pick<Task, 'status'>, item?: Pick<OverlayTaskItem, 'progress'>): number {
@@ -238,7 +237,7 @@ export function buildTimeline({ projects, tasks, items, now }: { projects: Proje
   const settle = (task: TimelineTask & { parentId?: string | null }, from?: string) => {
     if (!task.subProjectId && from) task.subProjectId = from
     const total = task.children.length
-    task.minor = !task.parentId && !total && policy.rules[task.status].minor
+    task.minor = !task.parentId && !total && rules[task.status].minor
     if (!total) return
     let done = 0, progress = 0
     for (const child of task.children) {
@@ -268,10 +267,10 @@ export function buildTimeline({ projects, tasks, items, now }: { projects: Proje
 const strip = ({ parentId: _parentId, children, ...task }: TimelineTask & { parentId?: string | null }): TimelineTask => ({ ...task, children: children.map(strip) })
 const mean = (values: number[]) => values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : 0
 
-export const FILTER_OF = policy.filters as Record<TimelineStatus, StatusFilter | null>
+export const FILTER_OF = filters as Record<TimelineStatus, StatusFilter | null>
 
 /** Work waiting on the user: their turn, or a form to answer. */
-export const needsUser = (task: Pick<TimelineTask, 'status'>) => policy.rules[task.status].attention
+export const needsUser = (task: Pick<TimelineTask, 'status'>) => rules[task.status].attention
 
 export interface TimelineView {
   /** Empty means 全部. */
@@ -650,7 +649,7 @@ export function groupKeys(tasks: readonly TimelineTask[], list: readonly SubProj
 
 /** The summary bar's segments, left to right: finished work first, what stops it last. */
 export type MixStatus = Exclude<TimelineStatus, 'paused' | 'user'>
-export const MIX_ORDER = policy.mix as readonly MixStatus[]
+export const MIX_ORDER = mixOrder as readonly MixStatus[]
 
 /**
  * Where a grouped project's rows sit, counted from the block's head: header
@@ -715,7 +714,7 @@ export function groupLanes<P extends { rows: number }>(tasks: readonly TimelineT
       start = Math.min(start, task.start)
       end = Math.max(end, task.end)
       if (task.children.length) task.children.forEach(scan)
-      else { count++; counts[policy.rules[task.status].group]++ }
+      else { count++; counts[rules[task.status].group]++ }
     }
     tasks.forEach(scan)
     return { start, end, count, counts }
@@ -738,7 +737,7 @@ export function groupLanes<P extends { rows: number }>(tasks: readonly TimelineT
     const isFolded = folded(key)
     lanes.push({
       kind: 'group', key, name: group.node ? subProjectName(group.node) : uiText(UNGROUPED_LABEL), depth: group.depth, folded: isFolded, at: { groups, rows },
-      count, done: counts[policy.rules.done.group], blocked: counts[policy.rules.blocked.group],
+      count, done: counts[rules.done.group], blocked: counts[rules.blocked.group],
       mix: MIX_ORDER.flatMap((status, index) => counts[index] ? [{ status, count: counts[index] }] : []),
       start, end
     })
