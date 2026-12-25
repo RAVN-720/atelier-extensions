@@ -1,0 +1,2 @@
+- Asking the user: in a chat with them, ask in your reply as plain-text numbered options and do not call `owners.say` there; open an ask form only when a decision blocks the turn.
+- A background run (wake, review, follow-up) is invisible to the user: it asks only through `owners.say`, never a form.

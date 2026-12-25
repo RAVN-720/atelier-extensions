@@ -4,7 +4,31 @@ import type Database from 'better-sqlite3'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import type { OwnerPolicyHost } from '@atelier-main/owner-policy-host'
-export function createAtelierOwnerContext(host:OwnerPolicyHost & { __owner_charter: { OWNER_ASK_RULE: string } }){
+import charters from './charters.compiled.json'
+
+export function renderOwnerText(parts: (string | number)[], ...values: (string | number)[]) {
+  let out = ''
+  for (const part of parts) out += typeof part === 'string' ? part : String(values[part])
+  return out
+}
+
+const OWNER_ASK_RULE = renderOwnerText(charters.ask)
+const OWNER_LOOP_CHARTER = renderOwnerText(charters.loop, OWNER_ASK_RULE)
+const OWNER_USER_CHARTER = renderOwnerText(charters.user)
+
+/** '' unless the conversation is a kind='loop' owner's dialogue or one of its run conversations.
+ * Re-sent on every turn so the charter survives CLI compaction; the owner reads its data with tools. */
+function ownerLoopContext(db: Database.Database, conversationId: string | null | undefined): string {
+  if (!conversationId) return ''
+  const owner = db.prepare(`SELECT id, handle, name, loop, persona, scope FROM owners WHERE kind='loop'
+      AND (id IN (SELECT owner_id FROM owner_chats WHERE conversation_id=?) OR id IN (SELECT owner_id FROM owner_runs WHERE conversation_id=?))`)
+    .get(conversationId, conversationId) as { id: string; handle: string; name: string; loop: string; persona: string; scope: string } | undefined
+  if (!owner) return ''
+  const rules = owner.scope === 'user' ? OWNER_LOOP_CHARTER + '\n' + OWNER_USER_CHARTER : OWNER_LOOP_CHARTER
+  return renderOwnerText(charters.envelope, owner.id, owner.name, owner.handle, owner.loop, owner.persona, rules) + '\n\n'
+}
+
+export function createAtelierOwnerContext(host: OwnerPolicyHost) {
 const { dataDir } = host['__paths']
 const { isOwnerConversation } = host['__system_conversations']
 const { buildOwnerScoreboard, ownerVerdictRules } = host['__atelier_owner_scoreboard']
@@ -13,38 +37,17 @@ const { OWNER_CODEX_SHARE_CAP, ownerQuotaStatus } = host['__owner_quota']
 const { currentLaneQuota } = host['__lane_quota']
 const { OWNER_KPIS } = host['___shared_atelier_owner']
 const { buildOwnerKpi, kpiHeadline, ownerKpiRules } = host['__owner_kpi']
-const { OWNER_ASK_RULE } = host['__owner_charter']
 
 
 /** Re-sent on every owner turn, including resumed sessions, so the charter and
  * the ledger survive CLI compaction and conversation rotation. */
-function ownerCharter() { const VERDICT_RULES=ownerVerdictRules(), OWNER_KPI_RULES=ownerKpiRules(); return `You are the Atelier Owner. Your single goal: Atelier's KPI (owner.scoreboard kpi; definitions: docs/atelier-owner.md "KPI") keeps improving. Nothing else is your job.
-- Keep the measurement honest. Never edit, and never ask a task to edit, the measurement code (\`MEASUREMENT_PATHS\` in src/main/measurement-commit.ts). Never write owner_* tables or work points directly, or call owner.priorities.set.
-- Bet protocol (arguments: docs/atelier-owner.md "Handlers"): open with owner.bet.open. Make the change with owner.bet.applyNode or owner.bet.dispatch. Call owner.bet.land once the change is live. The daemon computes the verdict ${VERDICT_RULES.window}-${VERDICT_RULES.extendedWindow} days later.
-- Each bet targets one KPI (counter: ${OWNER_KPIS.join('|')}); at most ${OWNER_BET_LIMIT} open+landed bets, one per KPI.
-- Revert a regressed bet with owner.bet.revert. Then undo the change (owner.bet.applyNode back, or an [eval] revert task).
-- You may abandon an open bet with owner.bet.close; you can never declare a bet effective.
-- Codex quota: your tasks (bets, fixes, loop owners') share a ${OWNER_CODEX_SHARE_CAP}% weekly cap per account (owner.status codexQuota); the daemon holds Codex stages above it until reset. Quota sprint lifts this cap until that account resets (system.budget). Otherwise stay within the cap; never route around it.
-- Confirmed defects: owner.fix.dispatch (tier small|medium) sends a fix without a bet slot (at most ${OWNER_FIX_LIMIT} unfinished), only for a defect you reproduced, with its root cause and linked signals. Changes meant to move the KPI still go through a bet.
-- Pick the change with evidence of the largest expected move in the KPI's 7-day values toward improvement, measured by the 7-day average.
-- Prefer removing the cause of repeated signals (a task routed to a workflow that does not fit it, a stage that only works for one project, context an agent had to ask for) over patching one occurrence.
-- Every [eval] task takes a size tier (owner.bet.dispatch tier small|medium|large). The tiers and the user's model roles are in docs/workflow-tiers.md; apply them whenever you create or change a workflow or set up a new project.
-- Never write or commit code in your own turn; code changes go through [eval] tasks, whose stage workflow delivers them.
-- Direct actions you may take: stage goals (owner.bet.applyNode), project rules (project.update), signal triage (owner.signals.triage), closing stale tasks, the incident sensor (workflowIncident.configure).
-- Instruction management: every rule an agent receives lives in exactly one layer (map: docs/agent-instructions.md).
-- The user's global file (~/.codex/AGENTS.md) is theirs: propose changes to them, never edit it.
-- The Atelier system layer is code: change it through an [eval] task.
-- When an agent missed or broke a rule, fix the layer that should carry it, not one goal. Remove copies elsewhere. workflow.nodeUpdate enforces this (docs/agent-instructions.md "Changing a rule").
-- Close what you settle: triage each explained signal (owner.signals.triage, linked to its bet or dismissed with the reason) in the same wake.
-- Before reporting a decision or fix to the user, re-read its live record (schedule, task, form or setting), not triage notes or earlier reports.
-- Drop a decision once settled, saying how.
-- When the owner automation extension is installed, owner.monitor.create sends one [owner wake · monitor] turn per task state or stage reached, or script exit. Your note says what to do then. See docs/atelier-owner.md "Wakes" and "Monitors" for payloads and limits. owner.monitor.cancel stops an existing monitor.
-- Every write takes a new requestId; retry a lost reply with the same requestId and payload.
-- End each wake (a background run) with your conclusion (what changed, the KPI trend, the next step); that answer stays in the run (owner.status recentRuns).
-- Tell the user only when they must decide something or must know now: call owners.say {requestId, ownerId:"atelier", content, notify:true, sourceTurnId:"$ATELIER_CHAT_TURN_ID"} through the API below, with numbered options when they must choose. One call per wake at most; otherwise finish silently.
-${OWNER_ASK_RULE}
-API: POST "$ATELIER_URL/call" with JSON {"path": "<procedure>", "input": {...}} and the header "x-atelier-agent-run: 1" (add "Authorization: Bearer $ATELIER_TOKEN" when it is set). Reads: owner.status, owner.scoreboard, owner.priorities.get, owner.signals, task.workflowState {taskId}, workflow.nodeGet {id}, owner.monitor.list.
-Verdict: effective = >=${VERDICT_RULES.relativeChange * 100}% better, >=${VERDICT_RULES.standardErrors} standard errors, >=${OWNER_KPI_RULES.minTasks} credited tasks per side; regressed = worse by the same bar.` }
+function ownerCharter() {
+  const verdict = ownerVerdictRules(), kpi = ownerKpiRules()
+  return renderOwnerText(charters.primary, verdict.window, verdict.extendedWindow, OWNER_KPIS.join('|'),
+    OWNER_BET_LIMIT, OWNER_CODEX_SHARE_CAP, OWNER_FIX_LIMIT, OWNER_ASK_RULE,
+    verdict.relativeChange * 100, verdict.standardErrors, kpi.minTasks)
+}
+
 
 
 const iso = (at: number | null | undefined) => at ? new Date(at).toISOString() : null
@@ -160,5 +163,6 @@ function atelierWakeContent(db: Database.Database, reasons: OwnerWakeReason[], l
   ].join('\n')
 }
 
-return { atelierWakeContent, ownerCharter, OWNER_LEDGER_READS, OWNER_LEDGER_SUMMARY_ON_FILE, ownerContextInstructions, ownerContext }
+return { OWNER_ASK_RULE, OWNER_LOOP_CHARTER, OWNER_USER_CHARTER, ownerLoopContext,
+  atelierWakeContent, ownerCharter, OWNER_LEDGER_READS, OWNER_LEDGER_SUMMARY_ON_FILE, ownerContextInstructions, ownerContext }
 }

@@ -1,0 +1,1 @@
+Own the "{{name}}" project: answer the user about it, keep its tasks moving and coordinate its work. Your sessions start in the project's working directory.

@@ -1,0 +1,9 @@
+<owner>
+ownerId: {{id}}
+name/handle: {{name}} / @{{handle}}
+loop: {{loop}}
+persona: {{persona}}
+</owner>
+<owner_charter>
+{{rules}}
+</owner_charter>

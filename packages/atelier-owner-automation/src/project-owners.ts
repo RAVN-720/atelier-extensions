@@ -1,3 +1,5 @@
+import { renderOwnerText } from './atelier-owner-context'
+import charters from './charters.compiled.json'
 import type Database from 'better-sqlite3'
 import type { OwnerPolicyHost } from '@atelier-main/owner-policy-host'
 import { bootstrapPolicy } from './owners'
@@ -12,8 +14,7 @@ const { efficiencyMetricRules } = host.__efficiency_metrics
 const NAME_CHARS = bootstrapPolicy.owner_limit(5)
 
 /** The loop text of a project's owner; the project's own brief and checkout carry the rest. */
-const projectOwnerLoop = (projectName: string): string =>
-  `Own the "${projectName}" project: answer the user about it, keep its tasks moving and coordinate its work. Your sessions start in the project's working directory.`
+const projectOwnerLoop = (name: string) => renderOwnerText(charters.project, name)
 
 
 /**
@@ -49,23 +50,14 @@ function seedProjectOwners(db: Database.Database, now = Date.now()): string[] {
 const PROMPTS_HANDLE = 'prompts'
 
 /** Short on purpose; how the owner works lives in docs/prompts-owner.md. */
-const PROMPTS_LOOP = `Keep every instruction Atelier's agents receive scored and fixed. Operating doc: docs/prompts-owner.md in the Atelier source checkout.
-- Read \`promptScore.latest\` and fix the highest-impact findings first.
-- Edit DB layers (node goals and roles, workflow descriptions, project rules) directly with \`workflow.nodeUpdate\`, \`workflow.update\` or \`project.update\`.
-- Send fixes to code and repo files as \`owners.dispatch\` tasks on a development workflow. Name each finding's source and target.
-- Edit the daemon host's ~/.codex/AGENTS.md and ~/.claude/CLAUDE.md directly, after saving a timestamped backup next to the file.
-- Record each change with \`changeRecord.create\` (category instructions, expectedEffect naming the metric you expect to move).
-- Move a rule instead of losing it: name its new home in the change record, or say why it is no longer needed.`
+const PROMPTS_LOOP = renderOwnerText(charters.prompts)
 
 
 const DISPATCH_HANDLE = 'dispatch'
 
 const LEGACY_DISPATCH_LOOP = "Raise delivered work per unit of quota across Atelier's workflows. Read `efficiency.report` daily. Own repeated execution errors and extract verified scripts, stage instructions or skills using docs/workflow-friction.md in the Atelier source checkout and existing wakes. You may change workflow stage nodes (runtime, model, fallback model, goal) with `workflow.nodeUpdate`, and the tier routing descriptions of the tier workflows with `workflow.update`. Record every change with `changeRecord.create` (category 'workflow', expectedEffect naming the metric you expect to move) before or right after making it. Never edit measurement files (MEASUREMENT_PATHS) or the price table. Judge a change only after its cell has at least 5 delivered tasks."
 
-const DISPATCH_LOOP = LEGACY_DISPATCH_LOOP
-  .replace('per unit of quota', 'per million tokens (uncached input + output)')
-  .replace('efficiency.report', 'efficiency.tokens')
-  .replace('Never edit measurement files (MEASUREMENT_PATHS) or the price table.', 'Never edit measurement files (MEASUREMENT_PATHS). Quota percent is for alerts and gates only; never judge efficiency by it or by prices.')
+const DISPATCH_LOOP = renderOwnerText(charters.dispatch)
 
 
 /** Upgrade once, retaining samples and the user's later manual choices. The transaction makes a restart safe. */

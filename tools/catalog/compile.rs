@@ -120,6 +120,58 @@ pub extern "C" fn compile_plans(a: usize, b: usize, c: usize) -> i32 {
     })
 }
 
+// An owner charter binds every declared host field once. Resolve names
+// during generation, so untrusted task names or personas remain plain text.
+fn named(names: &[u16], text: &[u16]) -> Result<Vec<u32>, i32> {
+    let keys: Vec<_> = if names.is_empty() {
+        Vec::new()
+    } else {
+        names.split(|x| *x == 0).collect()
+    };
+    let mut seen = vec![false; keys.len()];
+    let mut code = Vec::new();
+    let mut i = 0;
+    while i + 1 < text.len() {
+        if text[i..i + 2] != [123, 123] {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        i += 2;
+        let len = text[i..]
+            .windows(2)
+            .position(|s| s == [125, 125])
+            .ok_or(-1)?;
+        let key = &text[i..i + len];
+        let slot = keys.iter().position(|k| *k == key).ok_or(-1)?;
+        if key.is_empty() || seen[slot] {
+            return Err(-1);
+        }
+        seen[slot] = true;
+        i += len + 2;
+        code.extend([start as u32, i as u32, slot as u32]);
+    }
+    if seen.contains(&false) {
+        return Err(-1);
+    }
+    Ok(code)
+}
+#[no_mangle]
+pub extern "C" fn compile_named(split: usize) -> i32 {
+    INPUT.with_borrow(|v| {
+        if split > v.len() {
+            return -3;
+        }
+        match named(&v[..split], &v[split..]) {
+            Ok(code) => OUTPUT.with_borrow_mut(|out| {
+                *out = code;
+                out.len() as i32
+            }),
+            Err(reason) => reason,
+        }
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -168,5 +220,17 @@ mod tests {
         assert_eq!(stream.next(), None);
         assert_eq!(plans(&units(",{0}{0}{2}"), [1, 4, 7]), Err(-1));
         assert_eq!(plans(&units(",{0}{1}{2}"), [1, 7, 4]), Err(-3));
+    }
+    #[test]
+    fn named_fields_are_complete_unique_and_exact() {
+        let fields = units("id\0owner");
+        assert_eq!(
+            named(&fields, &units("🦀{{owner}}{{id}}")).unwrap(),
+            [2, 11, 1, 11, 17, 0]
+        );
+        for bad in ["{{id}}", "{{id}}{{id}}", "{{id}}{{owner", "{{name}}{{id}}"] {
+            assert!(named(&fields, &units(bad)).is_err());
+        }
+        assert_eq!(named(&[], &units("plain {json}")).unwrap().len(), 0);
     }
 }
