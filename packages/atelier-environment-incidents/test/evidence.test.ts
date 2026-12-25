@@ -1,6 +1,6 @@
 import { it, expect } from 'vitest'
 import type { RunTranscriptMessage } from '@atelier-shared/contracts/transcripts'
-import { transcriptRows } from '../src/environment-observer'
+import { transcriptRows } from '../src/index'
 import { assessIncidentEvidence } from '../src/environment-incident-decision'
 import { replayContext, incidentStormCases } from './fixtures/incident-storm'
 

@@ -19,7 +19,11 @@ var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: tru
 // src/index.ts
 var index_exports = {};
 __export(index_exports, {
-  activate: () => activate
+  activate: () => activate,
+  collectEnvironmentObservations: () => collectEnvironmentObservations,
+  createIncidentTask: () => createIncidentTask,
+  startObserver: () => startObserver,
+  transcriptRows: () => transcriptRows
 });
 module.exports = __toCommonJS(index_exports);
 
@@ -27,7 +31,7 @@ module.exports = __toCommonJS(index_exports);
 var import_node_crypto = require("node:crypto");
 
 // src/evidence-wasm.json
-var wasm = "AGFzbQEAAAABFQNgAX8Bf2ACf38Bf2AFf3x8f38BfwIUAQhldmlkZW5jZQdtYXRjaGVzAAADAwIBAgQFAXABAQEFAwEAAQYWA38BQYCABAt/AEGAgAQLfwBBgIAECwc6BQZtZW1vcnkCAAthdF9jYXBhY2l0eQABBGdhdGUAAgpfX2RhdGFfZW5kAwELX19oZWFwX2Jhc2UDAgqRAwINACAAQQJLIAFBAUtyC4ADAQF/AkAgAA0AQQAPC0EBQQJBAyADGyABIAJEAAAAAACIs0CgZCACIAGhRAAAAABAdytBZHIgAb1C////////////AINC//////////f/AFVyIgUbIQACQAJAIAMNACAEDQAgBQ0AQQQhAEEAEICAgIAADQACQEEBEICAgIAARQ0AQQIQgICAgABFDQELAkBBAxCAgICAAEUNAEEFDwsCQEEEEICAgIAARQ0AQQYPCwJAQQUQgICAgABFDQBBBhCAgICAAA0AQQcPCwJAQQcQgICAgABFDQBBCA8LAkBBCBCAgICAAEUNAEEJDwsCQEEJEICAgIAARQ0AQQ8PCwJAQQoQgICAgABFDQBBEA8LQQsQgICAgAANAQJAAkACQEENEICAgIAADQBBEBCAgICAAA0BQQ1BDkEREICAgIAAGw8LQQ4QgICAgAANAUELDwtBE0EMQQ4QgICAgAAbDwtBEkELQQ8QgICAgAAbIQALIAAPC0ERQQpBDBCAgICAABsL";
+var wasm = "AGFzbQEAAAABIQVgAX8Bf2ACf38Bf2ADf3x8AX9gBX98fH9/AX9gAXwBfAIUAQhldmlkZW5jZQdtYXRjaGVzAAADBwYBAgMBAQQEBQFwAQEBBQMBAAIHRAcGbWVtb3J5AgALYXRfY2FwYWNpdHkAAQZmaW5pc2gAAgRnYXRlAAMHaW5zcGVjdAAEBG1vcmUABQhyZXRyeV9hdAAGCtIDBg0AIABBAksgAUEBS3ILCgAgACABIAJmcQv1AgEBfwJAIAANAEEADwtBAUECQQMgAxsgASACRAAAAAAAiLNAoGQgAiABoUQAAAAAQHcrQWRyIAG9QgGGQv////////9vVnIiBRshAAJAAkAgAw0AIAQNACAFDQBBBCEAQQAQgICAgAANAAJAQQEQgICAgABFDQBBAhCAgICAAEUNAQsCQEEDEICAgIAARQ0AQQUPCwJAQQQQgICAgABFDQBBBg8LAkBBBRCAgICAAEUNAEEGEICAgIAADQBBBw8LAkBBBxCAgICAAEUNAEEIDwsCQEEIEICAgIAARQ0AQQkPCwJAQQkQgICAgABFDQBBDw8LAkBBChCAgICAAEUNAEEQDwtBCxCAgICAAA0BAkACQAJAQQ0QgICAgAANAEEQEICAgIAADQFBDUEOQREQgICAgAAbDwtBDhCAgICAAA0BQQsPC0ETQQxBDhCAgICAABsPC0ESQQtBDxCAgICAABshAAsgAA8LQRFBCkEMEICAgIAAGwsjAQF/QQAhAgJAIABBA0sNACABDQAgAC0AgICEgAAhAgsgAgsNACAAQQhJIAFBAXNxCw4AIABEAAAAAABM7UCgCwsMAQBBgIAECwQBAQIC";
 
 // src/environment-incident-decision.ts
 var resourceWaitPattern = String.raw`(?:RESOURCE BLOCKED: Another task holds (?:desktop|simulator)\.lock; wait, do not bypass\.|RESOURCE BLOCKED: Another task holds simulator\.lock\. Do not poll or write a wait loop; report that the iOS Simulator is busy and stop, or retry once later\.|RESOURCE QUEUED: the iOS Simulator is in use by another task\. Atelier queued this stage \(position \d+\)\. End your turn now: do not poll, sleep or write a wait loop\. Atelier resumes this session when the Simulator is free; then rerun this command\.)`;
@@ -37,6 +41,13 @@ var current;
 var kernel = new WebAssembly.Instance(new WebAssembly.Module(Buffer.from(wasm, "base64")), {
   evidence: { matches: (index) => current(index) }
 }).exports;
+var messageKinds = ["command", "tool", "agent", "error"];
+var observerPolicy = {
+  inspect: (kind, pending) => kernel.inspect(messageKinds.indexOf(kind), pending),
+  finish: kernel.finish,
+  retryAt: kernel.retry_at,
+  more: kernel.more
+};
 var reasons = [
   "missing_execution_context",
   "stale_evidence",
@@ -255,7 +266,7 @@ async function decideIncident(db, observation, create, host, running = () => tru
   throw new Error("Incident candidates changed; retry observation");
 }
 
-// src/environment-observer.ts
+// src/index.ts
 function* transcriptRows(rows) {
   const stack = [rows.values()];
   while (stack.length) {
@@ -276,6 +287,7 @@ function collectEnvironmentObservations(host) {
   db.prepare("INSERT OR IGNORE INTO environment_observer_meta VALUES ('since',?)").run(Date.now());
   const since = db.prepare("SELECT value FROM environment_observer_meta WHERE key='since'").get().value;
   const sources = db.prepare(`
+    SELECT s.*, c.offset AS cursorOffset FROM (
     SELECT 'stage:' || r.id AS source, r.id AS runId, r.task_id AS taskId, r.node_id AS nodeId, r.visit_id AS visitId,
       'agent-runs' AS directory, r.completed_at AS completedAt
       FROM task_stage_records r JOIN task_node_visits v ON v.id=r.visit_id
@@ -286,20 +298,21 @@ function collectEnvironmentObservations(host) {
       LEFT JOIN task_stage_records sr ON sr.id=c.task_record_id
       WHERE t.status!='done' AND (t.workflow_id IS NULL OR sr.visit_id IS NOT NULL)
       AND r.started_at>=? AND NOT EXISTS (SELECT 1 FROM chat_turns newer WHERE newer.conversation_id=r.conversation_id AND newer.started_at>r.started_at)
+    ) s LEFT JOIN environment_observer_cursors c ON c.id=s.source
+    WHERE COALESCE(c.finished,0)=0
   `).all(since, since);
   for (const source of sources) {
-    const cursor = db.prepare("SELECT offset,finished FROM environment_observer_cursors WHERE id=?").get(source.source);
-    if (cursor?.finished) continue;
-    const { origin, transcript } = host.readCapture(source.directory, source.runId, source.completedAt == null, cursor?.offset ?? 0);
+    const { origin, transcript } = host.readCapture(source.directory, source.runId, source.completedAt == null, source.cursorOffset ?? 0);
     const stepId = source.visitId ? `visit:${source.visitId}` : `task:${source.taskId}`;
     db.transaction(() => {
       for (const message of transcriptRows(transcript.messages)) {
-        if (message.pending || !["command", "tool", "agent", "error"].includes(message.kind)) continue;
+        const action = observerPolicy.inspect(message.kind, !!message.pending);
+        if (!action) continue;
         const context = {
           version: 1,
           sourceId: source.source,
           kind: message.kind,
-          command: ["command", "tool"].includes(message.kind) ? message.text : null,
+          command: action === 1 ? message.text : null,
           cwd: origin.cwd,
           runtime: origin.runtime,
           exitCode: message.exitCode ?? null,
@@ -312,7 +325,7 @@ function collectEnvironmentObservations(host) {
           db.prepare(`UPDATE environment_observations SET context_json=json_set(context_json,'$.recovered',json('true'))
             WHERE state='pending' AND task_id=? AND step_id=? AND json_extract(context_json,'$.command')=? AND json_extract(context_json,'$.cwd')=?`).run(source.taskId, stepId, context.command, context.cwd);
         }
-        const text = ["command", "tool"].includes(message.kind) ? message.output ?? "" : message.text;
+        const text = action === 1 ? message.output ?? "" : message.text;
         if (assessIncidentEvidence(text, context).verdict === "none") continue;
         enqueueObservation(db, {
           id: `${source.source}:${message.id}`,
@@ -326,7 +339,7 @@ function collectEnvironmentObservations(host) {
           context
         });
       }
-      db.prepare(`INSERT INTO environment_observer_cursors VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET offset=excluded.offset,finished=excluded.finished`).run(source.source, transcript.nextOffset, source.completedAt != null && transcript.nextOffset >= transcript.size ? 1 : 0);
+      db.prepare(`INSERT INTO environment_observer_cursors VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET offset=excluded.offset,finished=excluded.finished`).run(source.source, transcript.nextOffset, observerPolicy.finish(source.completedAt != null, transcript.nextOffset, transcript.size));
     }).immediate();
   }
 }
@@ -352,7 +365,7 @@ function startObserver(host) {
       deliverIncidentEvents(db, host.publish);
       if (incidentMode(db) === "off") return;
       collectEnvironmentObservations(host);
-      for (let count = 0; count < 8 && !stopped; count++) {
+      for (let count = 0; observerPolicy.more(count, stopped); count++) {
         const observation = pendingObservation(db);
         if (!observation || incidentCircuitOpen(db) || incidentMode(db) === "off") break;
         const generation = incidentGeneration(db);
@@ -362,7 +375,7 @@ function startObserver(host) {
         } catch {
           if (stopped || incidentGeneration(db) !== generation || incidentMode(db) === "off") break;
           recordIncidentDecisionFailure(db);
-          db.prepare("UPDATE environment_observations SET retry_at=?,error=? WHERE id=? AND state='pending'").run(Date.now() + 6e4, "JEV \u5224\u65B7\u672A\u5B8C\u6210\uFF0C\u5C07\u91CD\u8A66", observation.id);
+          db.prepare("UPDATE environment_observations SET retry_at=?,error=? WHERE id=? AND state='pending'").run(observerPolicy.retryAt(Date.now()), "JEV \u5224\u65B7\u672A\u5B8C\u6210\uFF0C\u5C07\u91CD\u8A66", observation.id);
         }
       }
     } catch (error) {
@@ -386,8 +399,6 @@ function startObserver(host) {
     unsubscribe();
   };
 }
-
-// src/index.ts
 function activate(context) {
   let stop = null;
   const dispose = () => {
@@ -404,5 +415,9 @@ function activate(context) {
 }
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {
-  activate
+  activate,
+  collectEnvironmentObservations,
+  createIncidentTask,
+  startObserver,
+  transcriptRows
 });

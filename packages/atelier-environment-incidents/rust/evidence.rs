@@ -191,3 +191,49 @@ mod tests {
         assert!(at_capacity(3, 0) && at_capacity(0, 2) && !at_capacity(2, 1));
     }
 }
+
+// The host never sends command text through the observer ABI.
+// 0 skip, 1 inspect command output, 2 inspect message text.
+#[no_mangle]
+pub extern "C" fn inspect(kind: i32, pending: bool) -> u32 {
+    if pending {
+        return 0;
+    }
+    match kind {
+        0 | 1 => 1,
+        2 | 3 => 2,
+        _ => 0,
+    }
+}
+#[no_mangle]
+pub extern "C" fn finish(completed: bool, next: f64, size: f64) -> bool {
+    completed && next >= size
+}
+#[no_mangle]
+pub extern "C" fn retry_at(now: f64) -> f64 {
+    now + 60_000.
+}
+#[no_mangle]
+pub extern "C" fn more(count: u32, stopped: bool) -> bool {
+    !stopped && count < 8
+}
+
+#[test]
+fn observer_boundaries() {
+    for kind in -1..=4 {
+        assert_eq!(inspect(kind, true), 0)
+    }
+    assert_eq!(inspect(-1, false), 0);
+    assert_eq!(inspect(0, false), 1);
+    assert_eq!(inspect(1, false), 1);
+    assert_eq!(inspect(2, false), 2);
+    assert_eq!(inspect(3, false), 2);
+    assert_eq!(inspect(4, false), 0);
+    assert!(!finish(false, 5., 5.));
+    assert!(!finish(true, 4., 5.));
+    assert!(finish(true, 5., 5.));
+    assert!(more(7, false));
+    assert!(!more(7, true));
+    assert!(!more(8, false));
+    assert_eq!(retry_at(1.), 60_001.)
+}

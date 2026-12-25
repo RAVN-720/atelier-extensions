@@ -12,6 +12,10 @@ export type EvidenceGate = { verdict: 'none' | 'needs_evidence'; reason: string 
 
 
 type Kernel = {
+  inspect(kind: number, pending: boolean): number
+  finish(completed: boolean, next: number, size: number): number
+  retry_at(now: number): number
+  more(count: number, stopped: boolean): boolean
   gate(version: boolean, observed: number, now: number, recovered: boolean, success: boolean): number
   at_capacity(recent: number, open: number): boolean
 }
@@ -21,6 +25,11 @@ let current: ((index: number) => boolean) | undefined
 const kernel = new WebAssembly.Instance(new WebAssembly.Module(Buffer.from(wasm, 'base64')), {
   evidence: { matches: (index: number) => current!(index) }
 }).exports as unknown as Kernel
+const messageKinds: readonly string[] = ['command', 'tool', 'agent', 'error']
+export const observerPolicy = {
+  inspect: (kind: string, pending: boolean) => kernel.inspect(messageKinds.indexOf(kind), pending),
+  finish: kernel.finish, retryAt: kernel.retry_at, more: kernel.more,
+}
 const reasons = [
   'missing_execution_context', 'stale_evidence', 'later_success', 'successful_operation',
   'normal_resource_wait', 'prose_is_not_execution_proof', 'diagnostic_or_historical_output',
