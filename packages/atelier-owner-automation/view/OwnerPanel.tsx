@@ -1,20 +1,54 @@
 import viewCatalog from '../messages.compiled.json'
-import { compiledMessages, useLocale as useUiLocale } from '../../../view-ui/catalog'
+import { compiledMessages, getLocale, useLocale as useUiLocale } from '../../../view-ui/catalog'
 const { msg, t: uiText } = compiledMessages(viewCatalog)
 import { Button } from '../../../view-ui/Controls'
 import { EmptyState, List, ListItem, PageHeader } from '../../../view-ui/Layout'
 import { useEffect, useRef, useState } from 'react'
-import { Bot, MessageSquare } from 'lucide-react'
+import { Bot, MessageSquare, CircleCheck, CircleHelp, CircleMinus, Clock, TrendingDown } from 'lucide-react'
 import { LoadingSkeleton } from '../../../view-ui/LoadingSkeleton'
 import { pollInForeground } from '../../../view-ui/reads'
 import { useSustainedText } from '../../../view-ui/useSustained'
 import { isOwnerStatus, type OwnerAPI } from './atelier-owner-transport'
-import type { OwnerBet, OwnerStatus } from '@atelier-shared/contracts/atelier-owner'
-import { formatOwnerRate, label, ownerBetStatusLabels, ownerBetTargetLabels, ownerDate, ownerDateTime, ownerVerdicts, ownerWakeOutcomeLabels, ownerWakeReasonLabels } from './owner-meta'
+import type { OwnerBet, OwnerBetTarget, OwnerRate, OwnerStatus } from '@atelier-shared/contracts/atelier-owner'
+import panel from './panel.json'
+
+const icons = { CircleCheck, CircleHelp, CircleMinus, Clock, TrendingDown }
+const label = (table: Record<string, string>, key: string) => Object.hasOwn(table, key) ? uiText(table[key]) : key
+// Times show in the viewer's own zone: the view runs on the host's desktop or a paired phone.
+export const ownerDateTime = (at: number) => new Date(at).toLocaleString(getLocale(), { hour12: false, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
+export const ownerDate = (at: number) => new Date(at).toLocaleDateString(getLocale(), { month: '2-digit', day: '2-digit' })
+
+// The Rust catalog supplies units and precision. Keep host rounding and locale switches live.
+export function formatOwnerRate(counter: OwnerBetTarget, rate: OwnerRate): string {
+  const { plan } = Object.hasOwn(panel.targets, counter) ? panel.targets[counter] : panel.targets.asks
+  const { kpi } = plan
+  const counts = kpi ? msg`${rate.numerator} 點／${rate.denominator} 張` : `${rate.numerator}/${rate.denominator}`
+  if (rate.rate === null) return msg`無資料（${counts}）`
+  const inDays = plan.hours && !(rate.rate < panel.threshold)
+  const value = Math.round((inDays ? rate.rate / panel.day : rate.rate) * plan.times) / plan.scale
+  const unit = plan.hours ? uiText(inDays ? '{0} 天' : '{0} 小時').replace('{0}', String(value)) : String(value)
+  const shown = uiText(plan.pattern).replace('{0}', unit)
+  return shown + '（' + counts + '）'
+}
+
+// Retain every active bet and just the newest closed rows, preserving source order on ties.
+export function visibleBets(bets: readonly OwnerBet[]) {
+  const active: OwnerBet[] = [], ended: OwnerBet[] = []
+  for (const bet of bets) {
+    if (panel.status[bet.status]?.active) { active.push(bet); continue }
+    const at = bet.closedAt ?? bet.openedAt
+    let i = 0
+    while (i < ended.length && (ended[i].closedAt ?? ended[i].openedAt) >= at) i++
+    if (i >= panel.recent) continue
+    if (ended.length === panel.recent) ended.pop()
+    ended.splice(i, 0, bet)
+  }
+  active.sort((a, b) => b.openedAt - a.openedAt)
+  return active.concat(ended)
+}
+
 
 const message = (e: unknown) => e instanceof Error ? e.message : String(e)
-const ACTIVE: ReadonlySet<OwnerBet['status']> = new Set(['open', 'landed'])
-const RECENT_ENDED = 3
 
 /** The Atelier Owner's state on its profile. An older daemon (no owner.*) or a
  * malformed reply hides the section; a later failure keeps the last status. */
@@ -46,8 +80,6 @@ export function OwnerPanel({ owner, disabled, revision, onOpenChat }: { owner: O
   }
   if (!status) return settled ? null : <section className="owner-panel" aria-label="Owner"><LoadingSkeleton label={uiText("Owner 狀態")}/></section>
   const { settings, lastWake } = status
-  const active = status.bets.filter(b => ACTIVE.has(b.status)).sort((a, b) => b.openedAt - a.openedAt)
-  const ended = status.bets.filter(b => !ACTIVE.has(b.status)).sort((a, b) => (b.closedAt ?? b.openedAt) - (a.closedAt ?? a.openedAt))
   const canChat = !!onOpenChat && (settings.enabled || Boolean(status.conversationId))
   return <section className="owner-panel" aria-label="Owner">
     <PageHeader className="owner-panel-head">
@@ -59,7 +91,7 @@ export function OwnerPanel({ owner, disabled, revision, onOpenChat }: { owner: O
     {staleError && <p role="status" className="owner-note">{uiText("Owner 狀態暫時無法讀取：")}{staleError}{uiText("。以下是上次讀到的內容。")}</p>}
     {settings.enabled ? <List className="owner-facts" aria-label={uiText("Owner 狀態")}>
       <ListItem><span>{uiText("今日喚醒")}</span><strong>{status.wakesToday}/{settings.maxDailyWakes}</strong></ListItem>
-      <ListItem><span>{uiText("上次喚醒")}</span><strong>{lastWake ? `${ownerDateTime(lastWake.at)} · ${label(ownerWakeReasonLabels, lastWake.reason)}${lastWake.outcome === 'sent' ? '' : ` · ${label(ownerWakeOutcomeLabels, lastWake.outcome)}`}` : uiText('尚未喚醒')}</strong></ListItem>
+      <ListItem><span>{uiText("上次喚醒")}</span><strong>{lastWake ? `${ownerDateTime(lastWake.at)} · ${label(panel.reasons, lastWake.reason)}${lastWake.outcome === 'sent' ? '' : ` · ${label(panel.outcomes, lastWake.outcome)}`}` : uiText('尚未喚醒')}</strong></ListItem>
       <ListItem><span>{uiText("未處理訊號")}</span><strong>{status.openSignals}</strong></ListItem>
       {status.ownerAsks > 0 && <ListItem><span>{uiText("Owner 工作的提問")}</span><strong>{status.ownerAsks}</strong></ListItem>}
     </List> : <p className="owner-note">{uiText("Owner 未啟用，不會自動喚醒。")}</p>}
@@ -67,7 +99,7 @@ export function OwnerPanel({ owner, disabled, revision, onOpenChat }: { owner: O
     {(settings.enabled || status.bets.length > 0) && <>
       <h4 className="owner-bets-label">{uiText("改善項目")}</h4>
       {status.bets.length === 0 ? <EmptyState className="owner-note">{uiText("目前沒有改善項目。")}</EmptyState> : <>
-        <List className="owner-bets">{[...active, ...ended.slice(0, RECENT_ENDED)].map(bet => <OwnerBetRow key={bet.id} bet={bet}/>)}</List>
+        <List className="owner-bets">{visibleBets(status.bets).map(bet => <OwnerBetRow key={bet.id} bet={bet}/>)}</List>
       </>}
     </>}
     {status.counterCommit && <p className="owner-commit">{uiText("量測版本")} <code>{status.counterCommit.slice(0, 7)}</code></p>}
@@ -77,14 +109,15 @@ export function OwnerPanel({ owner, disabled, revision, onOpenChat }: { owner: O
 function OwnerBetRow({ bet }: { bet: OwnerBet }) {
   useUiLocale()
   const measurement = bet.measurement
-  const verdict = measurement ? ownerVerdicts[measurement.verdict] : undefined
-  const counter = label(ownerBetTargetLabels, bet.counter)
+  const verdict = measurement ? panel.verdicts[measurement.verdict] : undefined
+  const Icon = verdict && icons[verdict.icon as keyof typeof icons]
+  const counter = Object.hasOwn(panel.targets, bet.counter) ? uiText(panel.targets[bet.counter].label) : bet.counter
   return <ListItem className="owner-bet" aria-label={msg`改善項目：${bet.title}`}>
     <div className="owner-bet-head">
       <span className="owner-bet-title">{bet.title}</span>
-      {verdict && <span className="owner-verdict" data-tone={verdict.tone}><verdict.Icon size={14} aria-hidden="true"/>{verdict.label}</span>}
+      {verdict && Icon && <span className="owner-verdict" data-tone={verdict.tone}><Icon size={14} aria-hidden="true"/>{uiText(verdict.label)}</span>}
     </div>
-    <p className="owner-bet-meta">{counter} · {label(ownerBetStatusLabels, bet.status)}{bet.checkAt ? msg` · 驗收日 ${ownerDate(bet.checkAt)}` : ''}</p>
+    <p className="owner-bet-meta">{counter} · {Object.hasOwn(panel.status, bet.status) ? uiText(panel.status[bet.status].label) : bet.status}{bet.checkAt ? msg` · 驗收日 ${ownerDate(bet.checkAt)}` : ''}</p>
     {measurement && <p className="owner-bet-rates"><span>{uiText("上線前")} {measurement.before.days} {uiText("天")} {formatOwnerRate(measurement.counter, measurement.before)}</span> <span>{uiText("→ 上線後")} {measurement.after.days} {uiText("天")} {formatOwnerRate(measurement.counter, measurement.after)}</span></p>}
   </ListItem>
 }

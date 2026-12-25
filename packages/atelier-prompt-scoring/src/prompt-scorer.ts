@@ -1,7 +1,6 @@
-import { wasm } from './scorer-wasm.json'
 import { homedir } from 'node:os'
 import { dirname, join, normalize as normalizePath } from 'node:path'
-import { hashText, itemText, normalizeUnit, splitUnits, SECTION_CHAR_BUDGET, PLACEMENT_LAYER, PROJECT_DESCRIPTION_BLOCK, sameRun, type BlockKind, type Corpus, type CorpusBlock, type CorpusUnit, type Placement, type UnavailableSource } from './prompt-corpus'
+import { scorerModule, hashText, itemText, normalizeUnit, splitUnits, SECTION_CHAR_BUDGET, PLACEMENT_LAYER, PROJECT_DESCRIPTION_BLOCK, sameRun, type BlockKind, type Corpus, type CorpusBlock, type CorpusUnit, type Placement, type UnavailableSource } from './prompt-corpus'
 import type { Decide } from './contracts'
 import { lastJsonValue } from '../dist/model-json.js'
 const WORKFLOW_PROMPT_BUDGETS = { workflow_prompt: 1500, skill: 6000 } as const
@@ -384,6 +383,8 @@ function lengthFindings(corpus: Corpus): { score: number; findings: Finding[] } 
 // ─── Candidate pairs ─────────────────────────────────────────────────────────
 
 interface Kernel {
+  calibration_moved(answered: number, same: number): number
+  calibration_result(answered: number, same: number, second: number, agree: number): number
   add_exit(index: number, current: boolean): void
   seal_exits(): void
   find_exit(): number
@@ -409,13 +410,18 @@ interface Kernel {
   revisit(age: number): number
   scope(workflow: boolean, text: boolean, skill: boolean, node: boolean): number
 }
-const compiled = new WebAssembly.Module(Buffer.from(wasm, 'base64'))
 function kernel(together: (i: number, j: number) => boolean, compare: (a: number, b: number, c: number, d: number) => number) {
-  return new WebAssembly.Instance(compiled, { env: {
+  return new WebAssembly.Instance(scorerModule(), { env: {
     together, compare, idf: (n: number, frequency: number) => Math.log(n / frequency) + 1
   } }).exports as unknown as Kernel
 }
 const rules = kernel(() => false, () => 0)
+export const calibrationMoves = rules.calibration_moved
+export function calibrationTotals(answered: number, same: number, second: number, agree: number) {
+  const counts = rules.calibration_result(answered, same, second, agree)
+  return { caught: counts & 255, falsePositives: (counts >>> 8) & 255, missing: (counts >>> 16) & 255, misplaced: counts >>> 24 }
+}
+
 function writeSentence(guest: Kernel, value: string, size: number) {
   const ptr = guest.sentence_input(size)
   const units = new Uint16Array(guest.memory.buffer, ptr, size)

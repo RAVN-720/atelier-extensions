@@ -2,8 +2,7 @@ import type Database from 'better-sqlite3'
 import type { Decide } from './contracts'
 import type { Corpus } from './prompt-corpus'
 import { scorePassSize, scoreOrder, createScorePass, viewedMs, retainView, revisit, scorableScope, confirmPrompt, memoryTokenLimit, parseConfirmReply, PROMPT_SCORE_LIMITS, type ConfirmJudge, type PointerChecks, type RequestBudget } from './prompt-scorer'
-import { MAX_FALSE_POSITIVES, runPlaceCalibration, type PlaceCalibration } from './workflow-prompt-calibration'
-import { parsePlaceReply, placePrompt, scorePrompt, WORKFLOW_PROMPT_SCORER_VERSION, type PassStop, type PlaceJudge, type PromptScoreDeps } from './workflow-prompt-score'
+import { MAX_FALSE_POSITIVES, runPlaceCalibration, type PlaceCalibration, parsePlaceReply, placePrompt, scorePrompt, WORKFLOW_PROMPT_SCORER_VERSION, type PassStop, type PlaceJudge, type PromptScoreDeps } from './workflow-prompt-score'
 import type { WorkflowPromptHost, PromptModel, PromptKind, StoredPrompt, ProposalRow, ScoreContext } from './contracts'
 
 export const VIEWED_MS = viewedMs

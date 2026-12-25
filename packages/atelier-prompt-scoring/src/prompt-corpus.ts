@@ -198,12 +198,15 @@ interface Reader {
   spans(): number
 }
 let compiled: WebAssembly.Module | undefined
+/** Both readers share a compiled scorer, with independent memories and callbacks. */
+export function scorerModule() {
+  return compiled ??= new WebAssembly.Module(Buffer.from(wasm, 'base64'))
+}
 let reader: Reader | undefined
 function paragraphRanges(text: string) {
   if (!text.includes('\n')) return [0, text.length, 0]
-  compiled ??= new WebAssembly.Module(Buffer.from(wasm, 'base64'))
   const unused = () => { throw new Error('Unexpected score callback during paragraph scan') }
-  const guest = reader ?? new WebAssembly.Instance(compiled, { env: { idf: unused, compare: unused, together: unused } }).exports as unknown as Reader
+  const guest = reader ?? new WebAssembly.Instance(scorerModule(), { env: { idf: unused, compare: unused, together: unused } }).exports as unknown as Reader
   reader = undefined
   const ptr = guest.section_text(text.length)
   Buffer.from(guest.memory.buffer, ptr, text.length * 2).write(text, 'utf16le')

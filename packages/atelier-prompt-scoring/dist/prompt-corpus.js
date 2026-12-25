@@ -2,6 +2,7 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.reach = exports.WHERE_SHOWN = exports.SECTION_CHAR_BUDGET = exports.itemText = exports.normalizeUnit = exports.sectionHash = exports.hashText = exports.PROJECT_DESCRIPTION_BLOCK = exports.NO_PROJECT = exports.PLACEMENT_LAYER = exports.PROMPT_LAYERS = void 0;
 exports.splitUnits = splitUnits;
+exports.scorerModule = scorerModule;
 exports.splitSections = splitSections;
 exports.unitsOf = unitsOf;
 exports.sameRun = sameRun;
@@ -195,13 +196,16 @@ function lineGroups(body, firstLine) {
     return out;
 }
 let compiled;
+/** Both readers share a compiled scorer, with independent memories and callbacks. */
+function scorerModule() {
+    return compiled ??= new WebAssembly.Module(Buffer.from(scorer_wasm_json_1.wasm, 'base64'));
+}
 let reader;
 function paragraphRanges(text) {
     if (!text.includes('\n'))
         return [0, text.length, 0];
-    compiled ??= new WebAssembly.Module(Buffer.from(scorer_wasm_json_1.wasm, 'base64'));
     const unused = () => { throw new Error('Unexpected score callback during paragraph scan'); };
-    const guest = reader ?? new WebAssembly.Instance(compiled, { env: { idf: unused, compare: unused, together: unused } }).exports;
+    const guest = reader ?? new WebAssembly.Instance(scorerModule(), { env: { idf: unused, compare: unused, together: unused } }).exports;
     reader = undefined;
     const ptr = guest.section_text(text.length);
     Buffer.from(guest.memory.buffer, ptr, text.length * 2).write(text, 'utf16le');

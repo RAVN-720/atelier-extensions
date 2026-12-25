@@ -1,3 +1,4 @@
+import { PLACE_FIXTURES, runPlaceCalibration } from '../src/workflow-prompt-score'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -1071,4 +1072,26 @@ describe('workflow exit and label selection', () => {
     expect(display('fallback', { 'zh-CN': 'C', en: 'E' })).toBe('C')
     expect(display('fallback', { en: 'E', 'invalid tag': 'X' })).toBe('fallback')
   })
+})
+
+it('keeps placement ballots private across overlapping calibrations and distinguishes silence from disagreement', async () => {
+  const run = (changed: number) => {
+    let offset = 0
+    return runPlaceCalibration(async () => {
+      const batch = PLACE_FIXTURES.slice(offset, offset + 8)
+      const start = offset
+      offset += batch.length
+      return Object.fromEntries(batch.map((row, i) =>
+        [`q${i}`, start + i === 25 ? '' : start + i === changed ? 'project' : row.in]))
+    }, async rows => {
+      expect(rows.map(row => row.id)).toEqual([`s${changed}`])
+      if (changed === 23) return {}
+      return { [rows[0].id]: { layer: changed === 8 ? 'step' : 'project', skillName: null } }
+    }, 'version', 42)
+  }
+  const [alarm, disagreement, match, silent] = await Promise.all([0, 8, 9, 23].map(run))
+  expect(alarm).toMatchObject({ missing: 1, caught: 0, falsePositives: 1 })
+  expect(disagreement).toMatchObject({ missing: 1, caught: 0, falsePositives: 0 })
+  expect(match).toMatchObject({ missing: 1, caught: 1, falsePositives: 0 })
+  expect(silent).toMatchObject({ missing: 2, caught: 0, falsePositives: 0 })
 })
