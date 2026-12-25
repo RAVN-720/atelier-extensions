@@ -82,18 +82,24 @@ pub extern "C" fn urgent() -> bool {
 // One isolated instance per snapshot. The calling host keeps message text
 // and stores the high-water timestamp only when the wake is acknowledged.
 thread_local! {
-    static SIGNALS:Cell<(u32,f64)>=const{Cell::new((0,f64::NEG_INFINITY))};
+    static SIGNALS:Cell<(u32,f64,u32)>=const{Cell::new((0,f64::NEG_INFINITY,0))};
 }
-const SHOWN: u32 = 8;
+// Bit 0 selects the newest changed records. Bit 1 independently selects
+// untriaged records from all open signals, regardless of the cursor.
 #[no_mangle]
-pub extern "C" fn signal(at: f64, cursor: f64) -> bool {
-    if at > cursor {
-        let (n, latest) = SIGNALS.get();
-        SIGNALS.set((n + 1, latest.max(at)));
-        n < SHOWN
-    } else {
-        false
-    }
+pub extern "C" fn signal(at: f64, cursor: f64, all: bool, triaged: bool, limit: u32) -> u32 {
+    let (n, latest, open) = SIGNALS.get();
+    let changed = all || at > cursor;
+    SIGNALS.set((
+        n + changed as u32,
+        if changed { latest.max(at) } else { latest },
+        open + (!triaged) as u32,
+    ));
+    (changed && n < limit) as u32 | (((!triaged && open < limit) as u32) << 1)
+}
+#[no_mangle]
+pub extern "C" fn untriaged() -> u32 {
+    SIGNALS.get().2
 }
 #[no_mangle]
 pub extern "C" fn signal_count() -> u32 {
@@ -134,11 +140,13 @@ mod tests {
     }
     #[test]
     fn signal_boundaries() {
-        assert!(!signal(10., 10.) && !signal(f64::NAN, 10.));
+        assert_eq!(signal(10., 10., false, false, 1), 2);
+        assert_eq!(signal(f64::NAN, 10., false, true, 1), 0);
         for i in 0..160000 {
-            assert_eq!(signal(11. + i as f64, 10.), i < 8);
+            assert_eq!(signal(11. + i as f64, 10., false, true, 8), (i < 8) as u32);
         }
-        assert!(!signal(20., 10.));
+        assert_eq!(signal(20., 10., false, false, 1), 0);
+        assert_eq!(untriaged(), 2);
         assert_eq!((signal_count(), latest_signal()), (160001, 160010.));
         assert!(!coverage(100., 50., 50., false, 0., 0.));
         assert!(!coverage(100., 49., 50., true, 0., 0.));

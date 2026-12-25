@@ -1,4 +1,4 @@
-import { wakeKernel } from './owners'
+import { signalWindow, wakeTiming } from './owners'
 import type Database from 'better-sqlite3'
 import { hostname } from 'node:os'
 import type { OwnerAutomationHost } from '@atelier-main/owner-automation-host'
@@ -10,7 +10,7 @@ import type { OwnerBet } from '@atelier-shared/contracts/atelier-owner'
 export function createAtelierOwnerSchedule(host: OwnerAutomationHost['atelier']) {
   const {
     client, ATELIER_CHAT_OWNER, OWNER_TIMING, OWNER_ROTATE_AFTER_MESSAGES, archiveOwnerChat, createOwnerChat,
-    pendingChatMessages, openOwnerSignals, readOwnerState, writeOwnerState, ownerTaskState, dueTaskRecoveries,
+    pendingChatMessages, readOwnerState, writeOwnerState, ownerTaskState, dueTaskRecoveries,
     recoveryBrief, noteTaskRecoveryAttempt, incidentState, ownerSettings, prepareAtelierOwnerWake,
     listOwnerChats, runAtelierOwnerWake
   } = host
@@ -35,23 +35,14 @@ export function createAtelierOwnerSchedule(host: OwnerAutomationHost['atelier'])
 
   function collectAtelierDue(db: Database.Database, now: number): AtelierDueWake[] {
     const due: AtelierDueWake[] = []
-    const host = hostname()
+    const machine = hostname()
 
-    const signals = openOwnerSignals(db)
     const signalCursor = readOwnerState<number>(db, 'cursor:signals') ?? 0
-    const snapshot = wakeKernel()
-    const examples: string[] = []
-    for (let i = 0; i < signals.length; i++) {
-      const signal = signals[i]
-      if (snapshot.signal(signal.updatedAt, signalCursor)) {
-        examples.push(`${signal.id} ${signal.kind}${signal.ask ? `/${signal.ask}` : ''}`)
-      }
-    }
-    const updated = snapshot.signal_count()
-    if (updated) {
-      const latest = snapshot.latest_signal()
-      due.push({ reason: 'signals', standalone: !!snapshot.remind(now - (readOwnerState<number>(db, 'last-signals-wake') ?? 0), OWNER_TIMING.signalCoalesceMs, false),
-        detail: `signals: ${updated} new or recurring (${examples.join(', ')}${updated > examples.length ? ', …' : ''}); ${signals.length} open`,
+    const { updated, latest, total, rows } = signalWindow(host, db, 8, signalCursor)
+    if (updated && latest !== null) {
+      const examples = rows.map(signal => `${signal.id} ${signal.kind}${signal.ask ? `/${signal.ask}` : ''}`)
+      due.push({ reason: 'signals', standalone: !!wakeTiming.remind(now - (readOwnerState<number>(db, 'last-signals-wake') ?? 0), OWNER_TIMING.signalCoalesceMs, false),
+        detail: `signals: ${updated} new or recurring (${examples.join(', ')}${updated > examples.length ? ', …' : ''}); ${total} open`,
         commit: () => { writeOwnerState(db, 'cursor:signals', Math.max(latest, readOwnerState<number>(db, 'cursor:signals') ?? 0)); writeOwnerState(db, 'last-signals-wake', now) } })
     }
 
@@ -86,17 +77,17 @@ export function createAtelierOwnerSchedule(host: OwnerAutomationHost['atelier'])
         episodes: recoveries.map(({ taskId, visitId, escalationAt }) => ({ taskId, visitId, escalationAt })) }),
       commit: () => { for (const row of recoveries) noteTaskRecoveryAttempt(db, 'atelier', row, now) } })
 
-    const circuit = incidentState<{ circuit: { at: number; reason: string } | null }>(db, `safety:${host}`)?.circuit ?? null
+    const circuit = incidentState<{ circuit: { at: number; reason: string } | null }>(db, `safety:${machine}`)?.circuit ?? null
     if (circuit && readOwnerState<number>(db, 'cursor:circuit') !== circuit.at) {
       due.push({ reason: 'circuit', standalone: true, priority: true, detail: `circuit: incident sensor circuit open since ${iso(circuit.at)} (${circuit.reason})`,
         commit: () => writeOwnerState(db, 'cursor:circuit', circuit.at) })
     }
 
     // An open circuit stops discovery by design; the circuit wake covers it.
-    if (!circuit && incidentState<{ enabled?: boolean }>(db, `settings:${host}`)?.enabled) {
-      const checkedAt = incidentState<{ checkedAt?: number }>(db, `coverage:${host}`)?.checkedAt ?? 0
+    if (!circuit && incidentState<{ enabled?: boolean }>(db, `settings:${machine}`)?.enabled) {
+      const checkedAt = incidentState<{ checkedAt?: number }>(db, `coverage:${machine}`)?.checkedAt ?? 0
       const notice = readOwnerState<{ checkedAt: number; at: number }>(db, 'cursor:coverage')
-      if (snapshot.coverage(now, checkedAt, OWNER_TIMING.coverageStaleMs, notice?.checkedAt === checkedAt, notice?.at ?? 0, OWNER_TIMING.coverageWakeMs)) {
+      if (wakeTiming.coverage(now, checkedAt, OWNER_TIMING.coverageStaleMs, notice?.checkedAt === checkedAt, notice?.at ?? 0, OWNER_TIMING.coverageWakeMs)) {
         due.push({ reason: 'coverage_stale', standalone: true, detail: `coverage_stale: incident sensor coverage last checked ${checkedAt ? iso(checkedAt) : 'never'}`,
           commit: () => writeOwnerState(db, 'cursor:coverage', { checkedAt, at: now }) })
       }
