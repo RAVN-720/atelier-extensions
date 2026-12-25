@@ -1,8 +1,8 @@
 //! Estimate on UTF-16 code units, including lone surrogates, as JavaScript does.
 //! Text stays on the host. Count each region through one fixed, wiped window.
-mod scan;
 mod chat;
 mod events;
+mod scan;
 mod scope;
 const WINDOW: usize = 4096;
 const MARKER: &str = "\n…[evidence clipped to fit the judge request]…\n";
@@ -137,4 +137,56 @@ fn tail_crosses_the_separator_at_exact_boundaries() {
     assert_eq!(skip_units(2, 23999, false), 2);
     assert_eq!(skip_units(3, 24000, false), 4);
     assert_eq!(skip_units(0, 9000, true), 1001);
+}
+
+#[no_mangle]
+pub extern "C" fn candidate_field_chars() -> usize {
+    600
+}
+
+// Verdict order at the ABI is environment, workflow, none, unknown.
+// Negative results specify invalid verdict, match, or ask in validation order.
+#[no_mangle]
+pub extern "C" fn classify(
+    verdict: i32,
+    matched: bool,
+    uncertain: bool,
+    fresh: bool,
+    asked: bool,
+    valid_ask: bool,
+) -> i32 {
+    match verdict {
+        0..=3 if !(matched || fresh || uncertain) => -2,
+        0..=3 if asked && !valid_ask => -3,
+        0 | 1 if uncertain => 3,
+        0..=3 => verdict,
+        _ => -1,
+    }
+}
+
+#[test]
+fn ambiguous_positive_abstains_only_after_validation() {
+    for verdict in -1..=4 {
+        let valid = (0..=3).contains(&verdict);
+        assert_eq!(
+            classify(verdict, false, false, false, true, false),
+            if valid { -2 } else { -1 }
+        );
+        assert_eq!(
+            classify(verdict, false, true, false, true, false),
+            if valid { -3 } else { -1 }
+        );
+        assert_eq!(
+            classify(verdict, false, true, false, false, false),
+            match verdict {
+                0 | 1 => 3,
+                2 | 3 => verdict,
+                _ => -1,
+            }
+        );
+        assert_eq!(
+            classify(verdict, true, false, false, true, true),
+            if valid { verdict } else { -1 }
+        );
+    }
 }

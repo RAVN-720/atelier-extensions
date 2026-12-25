@@ -91,3 +91,19 @@ it('retains the exact suffix of redacted evidence even at a split surrogate or n
     }
   }
 })
+
+it('checks the candidate index and ask before abstaining on ambiguous incident identity', async () => {
+  const asked = { ...end, outcome: 'awaiting_user' as const }
+  const signals: WorkflowIncident[] = [{ id: 'test', host: 'host', kind: 'environment', sourceId: 'test',
+    summary: 'x'.repeat(599) + '🙂', status: 'open', createdAt: 1, updatedAt: 1 }]
+  const valid = { verdict: 'workflow', existing: 'i000', ask: 'legitimate_decision' }
+  const decide = vi.fn().mockResolvedValue(valid)
+  await expect(judgeIncident(asked, signals, decide)).resolves.toEqual({ verdict: 'workflow', existingId: 'test', ask: valid.ask })
+  expect(decide.mock.calls[0][0].questions.existing.criteria.i0.summary).toBe('x'.repeat(599) + '\ud83d …[clipped]')
+  decide.mockResolvedValue({ ...valid, existing: 'uncertain' })
+  await expect(judgeIncident(asked, signals, decide)).resolves.toEqual({ verdict: 'unknown', existingId: undefined, ask: valid.ask })
+  decide.mockResolvedValue({ ...valid, existing: 'i1', ask: 'bad' })
+  await expect(judgeIncident(asked, signals, decide)).rejects.toThrow('Invalid incident match')
+  decide.mockResolvedValue({ ...valid, existing: 'uncertain', ask: 'bad' })
+  await expect(judgeIncident(asked, signals, decide)).rejects.toThrow('Invalid ask class')
+})
