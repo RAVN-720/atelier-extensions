@@ -9,3 +9,15 @@ Without this package a registered policy serves nothing: its pinned graphs are u
 - `src/host.ts` binds the daemon's own database, error identities and deployment proof; nothing is bundled from core.
 - Build: `npm run build` (bundles `src/index.ts` to a self-contained `index.cjs` requiring only Node built-ins).
 - Test: `ATELIER_CORE_ROOT=<core checkout> vitest run` with the core's Electron runner (better-sqlite3). `test/release-policy.ts` serves the core synthetic policy with this engine.
+
+## Release validation
+
+The import-free Rust kernel checks UTC observation times, identifiers and
+version syntax, locates evidence embeds and maps tracker identifiers to
+environment names. The host resolves secrets, authenticates receipts and
+owns SQLite transactions. It streams round JSON into the existing digest
+in column and slot order. The same completed plan keeps its receipt.
+
+Run npm run build:rust with Rust 1.91.1 and the wasm32-unknown-unknown target
+to run native tests and regenerate the embedded module. The normal build
+checks the SHA-256 list before bundling the extension.
