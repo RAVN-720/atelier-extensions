@@ -1,6 +1,6 @@
 import type { PromptChoice, PromptDecision, PromptDestination, PromptIssue, PromptMoveTarget, PromptProposal } from '../view/shared/contracts/workflow-prompts'
 import { lastJsonValue } from '../dist/shared/model-json.js'
-import { matches, instructionGroups, diffText, draftSentences, pairSentences, sentenceTexts, spansOverlap, applyEdits, hiddenLines, hiddenRegions, orderEdits, promptLines, promptSentences, removalRange, type PromptLine, type PromptSentence } from './shared/prompt-text'
+import { exposesHiddenText, matches, instructionGroups, diffText, draftSentences, pairSentences, sentenceTexts, spansOverlap, applyEdits, hiddenLines, hiddenRegions, orderEdits, promptLines, promptSentences, removalRange, type PromptLine, type PromptSentence } from './shared/prompt-text'
 
 /**
  * 優化, without its model: start from the draft, carry out the decisions, handle
@@ -236,7 +236,7 @@ export class PromptPlan {
     const outside = [...gaps, draft.text.slice(ranges[ranges.length - 1]?.end ?? 0)].filter(gap => gap.trim()).join('\n')
     if (outside && draft.shown.some((shown, index) => shown !== null && shown !== base[index] && sentenceTexts(shown).some(words => outside.includes(words)))) throw new PlanError(UNREAD)
     // Nor may what was hidden come out as a sentence, or an edited sentence go in where nothing reads it.
-    const hiddenRows = hiddenLines(this.input.text), keptHidden = new Map<string, number>(), known = new Set([...base, ...draft.shown])
+    const hiddenRows = hiddenLines(this.input.text), keptHidden = new Map<string, number>()
     for (const row of hiddenLines(draft.text)) keptHidden.set(row, (keptHidden.get(row) ?? 0) + 1)
     let removedHidden = false
     for (const row of hiddenRows) {
@@ -249,7 +249,7 @@ export class PromptPlan {
     const structure = (text: string, visible: Array<{ start: number; home: string }>) => [...visible,
       ...hiddenRegions(text).map(region => ({ start: region.start, home: `hidden:${region.kind}` }))
     ].sort((a, b) => a.start - b.start).map(row => row.home).join('|')
-    const sameHomes = structure(this.input.text, [
+    const sameHomes = removedHidden && structure(this.input.text, [
       ...promptSentences(this.input.text).map((range, index) => ({ start: range.start, home: `sentence:${index}` })),
       ...own.map((range, index) => ({ start: range.start, home: `line:${index}` }))
     ]) === structure(draft.text, [
@@ -258,15 +258,13 @@ export class PromptPlan {
     ])
     // Hidden content may be edited in place alongside paired sentences/headings, but may not
     // become an unaccounted-for visible instruction. All refused text remains in the draft.
-    if (removedHidden && (cells.some(cell => !known.has(cell.edited) && (!sameHomes || cell.base === null))
-      || lines.some(line => line !== null && !known.has(line.edited) && !heads.has(line.edited) && (!sameHomes || line.base === null)))) throw new PlanError(UNREAD)
-    const exposed = [...next.filter(sentence => !known.has(sentence)), ...lines.flatMap(line => line && !heads.has(line.edited) && !known.has(line.edited) ? [line.edited] : [])]
-    const tokens = (value: string) => value.toLowerCase().replace(/[^\p{L}\p{N}_]+/gu, ' ').trim()
-    const hiddenWords = hiddenRows.map(tokens).filter(Boolean), visibleWords = new Set([...base, ...draft.shown, ...heads].filter((value): value is string => value !== null).map(tokens))
-    if (exposed.some(sentence => sentence.split('\n').some(row => {
-      const words = tokens(row)
-      return !visibleWords.has(words) && hiddenWords.some(hidden => /[\p{Script=Han}]/u.test(hidden) ? words.includes(hidden) : ` ${words} `.includes(` ${hidden} `))
-    }))) throw new PlanError(UNREAD)
+    if (hiddenRows.length) {
+      const known = new Set<string | null>(base)
+      for (const value of draft.shown) known.add(value)
+      if (removedHidden && (cells.some(cell => !known.has(cell.edited) && (!sameHomes || cell.base === null))
+        || lines.some(line => line !== null && !known.has(line.edited) && !heads.has(line.edited) && (!sameHomes || line.base === null)))) throw new PlanError(UNREAD)
+      if (exposesHiddenText(hiddenRows, next, lines, known, heads)) throw new PlanError(UNREAD)
+    }
     if (base.some((_, index) => !taken.has(index)) && [...keptHidden.values()].some(count => count > 0)) throw new PlanError(UNREAD)
     let text = '', at = 0
     ranges.forEach(({ start, end }, index) => {
