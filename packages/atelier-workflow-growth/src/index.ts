@@ -26,12 +26,14 @@ function engine() {
   return instance ??= new WebAssembly.Instance(moduleBytes).exports as unknown as Engine
 }
 
-function evaluate<T>(method: number, input: unknown): T {
-  const bytes = Buffer.from(JSON.stringify(input))
+function evaluate<T>(method: number, input: unknown, write?: (view: DataView) => void): T {
+  const bytes = write ? null : Buffer.from(JSON.stringify(input))
+  const sizeIn = bytes?.length ?? Number(input)
   const guest = engine()
   try {
-    const ptr = guest.reserve(bytes.length)
-    new Uint8Array(guest.memory.buffer, ptr, bytes.length).set(bytes)
+    const ptr = guest.reserve(sizeIn)
+    if (bytes) new Uint8Array(guest.memory.buffer, ptr, sizeIn).set(bytes)
+    else write!(new DataView(guest.memory.buffer, ptr, sizeIn))
     const size = guest.evaluate(method)
     if (!size) throw new Error('Invalid workflow evidence')
     return JSON.parse(Buffer.from(guest.memory.buffer, guest.output(), size).toString('utf8'))
@@ -60,19 +62,32 @@ export function syncGrowthEvidence({ nodes, workflowTasks, records, interactions
   // Keep task text, agent output and credentials on the host. Only equality matters for IDs.
   const ids = new Map<string, number>()
   const key = (id: string) => {
-    if (!ids.has(id)) ids.set(id, ids.size)
-    return ids.get(id)!
+    const old = ids.get(id)
+    if (old !== undefined) return old
+    const next = ids.size + 1
+    ids.set(id, next)
+    return next
   }
   const stages = nodes.filter(n => n.kind === 'stage')
-  const plan = evaluate<Plan[]>(0, {
-    stages: stages.map(n => [key(n.id), budgetMap.get(n.id)]),
-    records: records.map(r => ({
-      id: key(r.id), task: key(r.taskId), node: key(r.nodeId), status: r.status, start: r.createdAt, end: r.completedAt,
-      visit: r.visitId ? key(r.visitId) : null, attempt: r.attempt, human: r.decidedBy === 'human'
-    })),
-    answers: interactions.map(i => [i.taskId == null ? null : key(i.taskId), i.nodeId == null ? null : key(i.nodeId), i.answeredAt]),
-    since: observedSince,
-    existing: existing.map(e => ({ id: key(e.recordId), task: key(e.taskId), node: key(e.nodeId), end: e.completedAt, success: !!e.success, duration: e.durationMs }))
+  // Mirror decode() in Rust. Numeric rows avoid serializing thousands of
+  // complete records and allow null timings without losing zero readings.
+  const cells = 5 + stages.length * 2 + records.length * 9 + interactions.length * 3 + existing.length * 6
+  const plan = evaluate<Plan[]>(0, cells * 8, view => {
+    let pos = 0
+    const put = (n: number) => { view.setFloat64(pos, n, true); pos += 8 }
+    put(observedSince); put(stages.length); put(records.length); put(interactions.length); put(existing.length)
+    for (const n of stages) { put(key(n.id)); put(budgetMap.get(n.id) ?? NaN) }
+    for (const r of records) {
+      put(key(r.id)); put(key(r.taskId)); put(key(r.nodeId))
+      put(r.status === 'done' ? 1 : r.status === 'failed' ? 2 : 0)
+      put(r.createdAt); put(r.completedAt ?? NaN); put(r.visitId ? key(r.visitId) : 0); put(r.attempt); put(Number(r.decidedBy === 'human'))
+    }
+    for (const i of interactions) {
+      put(i.taskId == null ? 0 : key(i.taskId)); put(i.nodeId == null ? 0 : key(i.nodeId)); put(i.answeredAt ?? NaN)
+    }
+    for (const e of existing) {
+      put(key(e.recordId)); put(key(e.taskId)); put(key(e.nodeId)); put(e.completedAt); put(Number(!!e.success)); put(e.durationMs ?? NaN)
+    }
   })
   const byTask = new Map(workflowTasks.map(t => [t.id, t.title]))
   const byNode = new Map(stages.map(n => [n.id, n.name]))

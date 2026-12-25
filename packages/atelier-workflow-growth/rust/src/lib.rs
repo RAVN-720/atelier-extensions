@@ -81,19 +81,17 @@ fn grade(mut input: Input) -> Grade {
     }
 }
 type Id = u32;
-#[derive(Deserialize)]
 struct Record {
     id: Id,
     task: Id,
     node: Id,
-    status: String,
+    status: u8,
     start: f64,
     end: Option<f64>,
     visit: Option<Id>,
     attempt: usize,
     human: bool,
 }
-#[derive(Deserialize)]
 struct Evidence {
     id: Id,
     task: Id,
@@ -102,7 +100,6 @@ struct Evidence {
     success: bool,
     duration: Option<f64>,
 }
-#[derive(Deserialize)]
 struct History {
     stages: Vec<(Id, Option<f64>)>,
     records: Vec<Record>,
@@ -154,7 +151,7 @@ fn plan(h: History) -> Vec<Snapshot> {
             continue;
         };
         let budget = budget.unwrap_or(1.);
-        if known.contains(&r.id) || !matches!(r.status.as_str(), "done" | "failed") {
+        if known.contains(&r.id) || !matches!(r.status, 1 | 2) {
             continue;
         }
         let key = (r.task, r.node);
@@ -187,7 +184,7 @@ fn plan(h: History) -> Vec<Snapshot> {
                     .count()
         });
         let duration_ms = (end > r.start).then_some(end - r.start);
-        let success = r.status == "done";
+        let success = r.status == 1;
         let node = history.entry(r.node).or_default();
         let mut seen = BTreeSet::new();
         let baselines = node
@@ -253,9 +250,72 @@ pub extern "C" fn valid_budget(n: f64) -> bool {
     (0.0..=100.).contains(&n) && n.trunc() == n
 }
 
+// All fields are little-endian f64 slots. Null readings are NaN, IDs
+// are positive batch-local integers, and zero denotes a missing ID.
+fn decode(data: &[u8]) -> Option<History> {
+    let mut cells = data.chunks_exact(8);
+    if !cells.remainder().is_empty() {
+        return None;
+    }
+    let mut read = || {
+        cells
+            .next()
+            .map(|b| f64::from_le_bytes(b.try_into().unwrap()))
+    };
+    let optional = |n: f64| n.is_finite().then_some(n);
+    let id = |n: f64| (n > 0.).then_some(n as Id);
+    let since = optional(read()?);
+    let ns = read()? as usize;
+    let nr = read()? as usize;
+    let na = read()? as usize;
+    let ne = read()? as usize;
+    let mut stages = Vec::new();
+    let mut records = Vec::new();
+    let mut answers = Vec::new();
+    let mut existing = Vec::new();
+    for _ in 0..ns {
+        stages.push((read()? as Id, optional(read()?)));
+    }
+    for _ in 0..nr {
+        records.push(Record {
+            id: read()? as Id,
+            task: read()? as Id,
+            node: read()? as Id,
+            status: read()? as u8,
+            start: read()?,
+            end: optional(read()?),
+            visit: id(read()?),
+            attempt: read()? as usize,
+            human: read()? != 0.,
+        });
+    }
+    for _ in 0..na {
+        answers.push((id(read()?), id(read()?), optional(read()?)));
+    }
+    for _ in 0..ne {
+        existing.push(Evidence {
+            id: read()? as Id,
+            task: read()? as Id,
+            node: read()? as Id,
+            end: read()?,
+            success: read()? != 0.,
+            duration: optional(read()?),
+        });
+    }
+    if read().is_some() {
+        return None;
+    }
+    Some(History {
+        stages,
+        records,
+        answers,
+        since,
+        existing,
+    })
+}
 fn run(method: u32, data: &[u8]) -> Option<Vec<u8>> {
     match method {
-        0 => serde_json::to_vec(&plan(serde_json::from_slice(data).ok()?)).ok(),
+        0 => serde_json::to_vec(&plan(decode(data)?)).ok(),
         1 => serde_json::to_vec(&grade(serde_json::from_slice(data).ok()?)).ok(),
         2 => serde_json::to_vec(&summary(
             &serde_json::from_slice::<Vec<Option<f64>>>(data).ok()?,
@@ -287,6 +347,14 @@ pub extern "C" fn output() -> *const u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn malformed_rows_do_not_produce_writes() {
+        assert!(decode(&[0; 39]).is_none());
+        let mut header = vec![0; 40];
+        assert!(decode(&header).is_some());
+        header[16..24].copy_from_slice(&1f64.to_le_bytes());
+        assert!(decode(&header).is_none());
+    }
     #[test]
     fn coverage_and_missing_visits() {
         let g = grade(Input {
