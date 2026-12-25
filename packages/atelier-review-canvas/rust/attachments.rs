@@ -56,9 +56,23 @@ pub extern "C" fn anchor_match(slot: usize, page: u32) -> bool {
         true
     })
 }
+// One private instance per snapshot. During registration each entry identifies
+// a subject slot. At the end resolve those slots in place in thread order.
+thread_local! {static THREADS:RefCell<Vec<u32>>=const{RefCell::new(Vec::new())};}
 #[no_mangle]
-pub extern "C" fn anchor_page(slot: usize) -> u32 {
-    PAGES.with_borrow(|pages| pages.get(slot).copied().unwrap_or(0))
+pub extern "C" fn anchor_slot(slot: u32) {
+    THREADS.with_borrow_mut(|threads| threads.push(slot));
+}
+#[no_mangle]
+pub extern "C" fn anchor_project() -> *const u32 {
+    THREADS.with_borrow_mut(|threads| {
+        PAGES.with_borrow(|pages| {
+            for slot in threads.iter_mut() {
+                *slot = pages.get(*slot as usize).copied().unwrap_or(0);
+            }
+        });
+        threads.as_ptr()
+    })
 }
 #[no_mangle]
 pub extern "C" fn needs_index(pages: u32, threads: u32) -> bool {
@@ -70,7 +84,9 @@ fn overlapping_section_and_page_keep_the_first_page() {
     assert!(needs_index(10, 2));
     assert!(anchor_match(3, 1));
     assert!(!anchor_match(3, 2));
-    assert_eq!(anchor_page(3), 1);
-    assert_eq!(anchor_page(0), 0);
-    assert_eq!(anchor_page(5), 0);
+    for slot in [3, 0, 5, 3] {
+        anchor_slot(slot);
+    }
+    anchor_project();
+    THREADS.with_borrow(|rows| assert_eq!(rows, &[1, 0, 0, 1]));
 }

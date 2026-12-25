@@ -23,7 +23,6 @@ src/client/screens/MobileConversation.tsx (MobileMarkdown subset)
 src/client/screens/NoteComposer.tsx
 src/client/screens/OutputValue.tsx
 src/client/screens/TestReportNotes.tsx
-src/client/screens/VoiceProviderButtons.tsx
 src/client/screens/agent-markdown.css
 src/client/screens/agent-working.css
 src/client/screens/canvas/CanvasAgent.tsx
@@ -34,7 +33,6 @@ src/client/screens/canvas/CanvasReview.test.tsx
 src/client/screens/canvas/CanvasRound.tsx
 src/client/screens/canvas/CanvasShot.tsx
 src/client/screens/canvas/CanvasStage.tsx
-src/client/screens/canvas/CanvasSurface.tsx
 src/client/screens/canvas/CanvasThreads.tsx
 src/client/screens/canvas/CanvasTray.tsx
 src/client/screens/canvas/CanvasViewer.tsx
@@ -69,7 +67,6 @@ src/client/useConfirmedRead.ts
 src/client/useSustained.ts
 src/main/canvas-client.test.ts
 src/main/canvas-decision-screen.test.tsx
-src/renderer/components/ClaySprite.tsx
 src/renderer/components/LoadingSkeleton.tsx
 src/renderer/components/ui/Field.tsx
 src/renderer/components/ui/Glisse.tsx
