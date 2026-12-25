@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { existsSync } from 'node:fs'
-import { createBenchmarks } from '../src/benchmarks'
+import { createBenchmarks, compareBenchmarks, deriveModelCell, downstream } from '../src/benchmarks'
 import { ValidationError } from '@atelier-main/validation'
 const runCodex = vi.fn(), runClaude = vi.fn()
 const { listModelPresets, runModelBenchmark } = createBenchmarks({ runCodex, runClaude, ValidationError, policyIdentity: 'fixture-v1' })
@@ -121,4 +121,36 @@ describe('benchmark execution and grading', () => {
 it('separates benchmark evidence when the installed policy contents change', () => {
   const other = createBenchmarks({ runCodex, runClaude, ValidationError, policyIdentity: 'fixture-v2' })
   expect(other.listModelPresets()[0].presetHash).not.toBe(listModelPresets()[0].presetHash)
+})
+
+describe('evaluation policy', () => {
+  it('requires evidence and exact numeric bins', () => {
+    const cell = (reason: string, uncertainty: unknown, estimatedSteps: unknown) =>
+      deriveModelCell({ reason, dimensions: { uncertainty }, estimatedSteps }, 'review')
+    expect(cell(' ', 0, 1)).toBeNull()
+    expect(cell('checked', '1', 1)).toBeNull()
+    expect(cell('checked', 1, '3')).toBeNull()
+    expect(cell('checked', 0, 3)).toEqual({ category: 'review', complexity: 1, workload: 1 })
+    expect(cell('checked', 1, 7)).toEqual({ category: 'review', complexity: 2, workload: 2 })
+    expect(cell('checked', 2, 8)).toEqual({ category: 'review', complexity: 3, workload: 3 })
+  })
+  it('requires full usage and resets each stored result after malformed records', () => {
+    const row = (cases: unknown[]) => ({ status: 'done', result_json: JSON.stringify({ cases }) })
+    const ok = { passed: true, usage: { inputTokens: 4, outputTokens: 0, cachedInputTokens: 2 } }
+    const rows = compareBenchmarks([row([ok, { usage: null }]), row([ok, {}]), row([ok, ok]), row([])])
+    expect(rows).toHaveLength(3)
+    expect(rows[0]).toMatchObject({ usageCoverage: 0.5, inputTokens: null, outputTokens: null, cachedInputTokens: null, passedCases: 1 })
+    expect(rows[1]).toMatchObject({ usageCoverage: 1, inputTokens: 8, outputTokens: 0, cachedInputTokens: 4, passedCases: 2 })
+    expect(rows[2].usageCoverage).toBeNaN()
+  })
+  it('reads edges once and respects direction through cycles', () => {
+    function *edges() {
+      for (const [from_node_id, to_node_id] of [['middle', 'end'], ['middle', 'first'], ['first', 'middle']]) {
+        yield { from_node_id, to_node_id }
+      }
+    }
+    expect(downstream(edges(), 'first', 'end')).toBe(true)
+    expect(downstream(edges(), 'end', 'first')).toBe(false)
+    expect(downstream(edges(), 'first', 'missing')).toBe(false)
+  })
 })

@@ -1,4 +1,4 @@
-import { deriveModelCell } from './classifier'
+import { deriveModelCell, downstream } from './benchmarks'
 import { randomUUID } from 'node:crypto'
 import type Database from 'better-sqlite3'
 import type { ModelTaskCell, ModelTrialStartInput } from '@atelier-shared/contracts/model-routing'
@@ -29,10 +29,8 @@ function startModelTrial(db: Database.Database, input: ModelTrialStartInput, cur
     const node = row(db, 'SELECT * FROM workflow_nodes WHERE id=?', required(input.nodeId, 'nodeId'))
     const verifier = row(db, 'SELECT * FROM workflow_nodes WHERE id=?', gate.nodeId)
     if (!node || !verifier || node.kind !== 'stage' || verifier.kind !== 'stage' || node.id === verifier.id || node.workflow_id !== verifier.workflow_id || node.assignee_type !== candidate.runtime || (!node.model && !node.model_tier) || (!verifier.model && !verifier.model_tier) || nodeRowModel(verifier) === candidate.model) throw new ValidationError('Explicit incumbent and independent verifier must match this workflow')
-    const edges = db.prepare('SELECT from_node_id,to_node_id FROM workflow_edges WHERE workflow_id=?').all(node.workflow_id) as Array<{ from_node_id: string; to_node_id: string }>
-    const reached = new Set([input.nodeId]); let grew = true
-    while (grew) { grew = false; for (const e of edges) if (reached.has(e.from_node_id) && !reached.has(e.to_node_id)) { reached.add(e.to_node_id); grew = true } }
-    if (!reached.has(gate.nodeId)) throw new ValidationError('Acceptance gate must be downstream')
+    const edges = db.prepare('SELECT from_node_id,to_node_id FROM workflow_edges WHERE workflow_id=?').iterate(node.workflow_id) as Iterable<{ from_node_id: string; to_node_id: string }>
+    if (!downstream(edges, input.nodeId, gate.nodeId)) throw new ValidationError('Acceptance gate must be downstream')
     const schema = JSON.parse(String(verifier.output_schema ?? '{}')) as { properties?: Record<string, { enum?: unknown[] }> }
     const values = schema.properties?.[gate.field]?.enum
     if (!values || ![gate.pass, ...gate.fail].every(v => values.includes(v))) throw new ValidationError('Acceptance values must be declared in the verifier output schema')
