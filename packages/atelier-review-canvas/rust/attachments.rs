@@ -39,3 +39,38 @@ fn padding_stops_the_stream_even_inside_a_block() {
         assert_eq!(result & 0x8000 != 0, chunk.contains('='));
     }
 }
+
+// Only remember requested subjects, scoped to one current-revision snapshot.
+// Zero is missing. A page or section takes precedence over all later matches.
+thread_local! {static PAGES:RefCell<Vec<u32>>=const{RefCell::new(Vec::new())};}
+#[no_mangle]
+pub extern "C" fn anchor_match(slot: usize, page: u32) -> bool {
+    PAGES.with_borrow_mut(|pages| {
+        if slot >= pages.len() {
+            pages.resize(slot + 1, 0);
+        }
+        if pages[slot] != 0 {
+            return false;
+        }
+        pages[slot] = page;
+        true
+    })
+}
+#[no_mangle]
+pub extern "C" fn anchor_page(slot: usize) -> u32 {
+    PAGES.with_borrow(|pages| pages.get(slot).copied().unwrap_or(0))
+}
+#[no_mangle]
+pub extern "C" fn needs_index(pages: u32, threads: u32) -> bool {
+    pages > 1 && threads > 1
+}
+#[test]
+fn overlapping_section_and_page_keep_the_first_page() {
+    assert!(!needs_index(1, 10));
+    assert!(needs_index(10, 2));
+    assert!(anchor_match(3, 1));
+    assert!(!anchor_match(3, 2));
+    assert_eq!(anchor_page(3), 1);
+    assert_eq!(anchor_page(0), 0);
+    assert_eq!(anchor_page(5), 0);
+}

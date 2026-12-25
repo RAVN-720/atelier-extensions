@@ -2,7 +2,7 @@ import viewCatalog from '../../../../messages.compiled.json'
 import { compiledMessages } from '../../../../../../view-ui/catalog'
 const { t: uiText } = compiledMessages(viewCatalog)
 import { useEffect, useState } from 'react'
-import type { OutputFile } from '../../shared/types'
+import type { OutputFile } from '../../shared/contracts/transcripts'
 import type { TestReportShot } from '../../shared/stage-review-content'
 import type { WorkspaceClient } from '../transport'
 

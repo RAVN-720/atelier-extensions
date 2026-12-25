@@ -3,7 +3,7 @@ import { closeSync, mkdtempSync, openSync, rmSync, writeFileSync } from 'node:fs
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { canvasKernel, jobStateSql, generationSql, siblingsSql, threadsSql, smallKernel as settlement } from './host'
-import { canvasPlace } from '../view/src/shared/canvas-doc'
+import { canvasPlace, subjectId } from '../view/src/shared/canvas-doc'
 import type { CanvasDoc, CanvasImage, CanvasShape, CanvasThread } from '../view/src/shared/contracts/canvas'
 import type { CanvasResponder, ResponderJob, CanvasReplyHost, CanvasRow, CliUsage, CodexAccountId, Runner } from './host'
 
@@ -468,6 +468,31 @@ interface ImageReference {
   shape?: CanvasShape
 }
 
+// Reuse only the current revision, never historical reads or image authorizations.
+// Each index is private to this async staging run. No content crosses into Wasm.
+function currentPlaces(doc: CanvasDoc, threads: CanvasThread[], revision: number) {
+  const slots = new Map<string, number>()
+  for (const thread of threads) if (thread.anchorRev === revision) {
+    const id = subjectId(thread.anchor)
+    if (!slots.has(id)) slots.set(id, slots.size)
+  }
+  const guest = canvasKernel()
+  let remaining = slots.size
+  const visit = (id: string, page: number) => {
+    const slot = slots.get(id)
+    if (slot !== undefined && guest.anchor_match(slot, page + 1)) remaining--
+  }
+  for (let i = 0; remaining && i < doc.pages.length; i++) {
+    const page = doc.pages[i]
+    visit(page.id, i)
+    for (const section of page.sections ?? []) visit(section.id, i)
+  }
+  return (thread: CanvasThread) => {
+    const page = guest.anchor_page(slots.get(subjectId(thread.anchor))!)
+    return page ? canvasPlace({ pages: [doc.pages[page - 1]] }, thread.anchor) : null
+  }
+}
+
 export function createCanvasImageStager(host: CanvasReplyHost) {
   const { canvasDoc, canvasImage, canvasHostKey, readCanvasImage } = host
 
@@ -494,15 +519,18 @@ export function createCanvasImageStager(host: CanvasReplyHost) {
       for (const page of doc?.pages ?? []) for (const block of page.blocks) {
         if (block.image) await add(block.image, { kind: 'page-image', pageId: page.id, blockId: block.id, revision: canvas.current_rev })
       }
+      const lookup = doc && settlement.needs_index(doc.pages.length, threads.length) ? currentPlaces(doc, threads, canvas.current_rev) : null
       for (const thread of threads) {
-        const reference = { pageId: thread.anchor.pageId, blockId: thread.anchor.blockId, revision: thread.anchorRev,
-          threadId: thread.id, messageIds: thread.messages.map(message => message.id), shape: thread.anchor.shape }
-        if (thread.crop) await add(thread.crop, { ...reference, kind: 'comment-crop' })
-        // Coordinates belong to the original revision, even after a page is replaced or regrouped.
-        const original = thread.anchorRev === canvas.current_rev ? doc : canvasDoc(canvas.id, thread.anchorRev)
-        const place = original && canvasPlace(original, thread.anchor)
+        // Text-only anchors have no attachment references, regardless of conversation length.
+        let ids: string[] | undefined
+        const reference = () => ({ pageId: thread.anchor.pageId, blockId: thread.anchor.blockId, revision: thread.anchorRev,
+          threadId: thread.id, messageIds: ids ??= thread.messages.map(message => message.id), shape: thread.anchor.shape })
+        if (thread.crop) await add(thread.crop, { ...reference(), kind: 'comment-crop' })
+        const current = thread.anchorRev === canvas.current_rev
+        const original = current ? doc : canvasDoc(canvas.id, thread.anchorRev)
+        const place = current && lookup ? lookup(thread) : original && canvasPlace(original, thread.anchor)
         const blocks = place?.block ? [place.block] : (place?.section ?? place?.page)?.blocks ?? []
-        for (const block of blocks) if (block.image) await add(block.image, { ...reference, blockId: block.id, kind: 'comment-image' })
+        for (const block of blocks) if (block.image) await add(block.image, { ...reference(), blockId: block.id, kind: 'comment-image' })
       }
       return { images, references, outputDirectory: directory, dispose }
     } catch (error) { dispose(); throw error }

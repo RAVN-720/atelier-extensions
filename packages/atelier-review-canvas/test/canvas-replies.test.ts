@@ -406,3 +406,22 @@ it('does not resume a retry after disposal during transport cleanup', async () =
   expect(runner).toHaveBeenCalledTimes(1)
   expect(f.jobs()).toMatchObject([{ status: 'queued', token_hash: null }])
 })
+
+it('uses the first matching page of this revision and ignores missing image anchors', async () => {
+  const image = { sha256: 'b'.repeat(64), mime: 'image/png' as const, width: 1, height: 1, bytes: 3 }
+  const doc: CanvasDoc = { pages: [
+    { id: 'p', title: 'First', blocks: [{ id: 'a', nature: 'source', image }] },
+    { id: 'p', title: 'Second', blocks: [{ id: 'b', nature: 'source', image }] }
+  ] }
+  const { host } = fixture({
+    canvasImage: (_, hash) => hash === image.sha256 ? image : null,
+    readCanvasImage: async () => ({ sha256: image.sha256, mimeType: image.mime, dataBase64: 'YWJj', size: 'full' })
+  })
+  const thread = host.threadView('one')
+  const missing = { ...thread, anchor: { ...thread.anchor, pageId: 'elsewhere' } }
+  const staged = await createCanvasImageStager(host).prepareCanvasImages(canvas('allowed'), doc, [thread, missing, thread])
+  try {
+    expect(staged.references.map(ref => ref.blockId)).toEqual(['a', 'b', 'a', 'a'])
+    expect(staged.images).toHaveLength(1)
+  } finally { staged.dispose() }
+})
