@@ -247,6 +247,7 @@ pub extern "C" fn reserve(size: usize) -> *mut u16 {
     })
 }
 #[cfg(target_arch = "wasm32")]
+#[link(wasm_import_module="env")]
 extern "C" {
     fn field(kind: usize, a: usize, b: usize, c: usize, d: usize, e: usize, f: usize);
 }

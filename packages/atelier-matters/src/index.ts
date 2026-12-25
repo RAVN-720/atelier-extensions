@@ -1,12 +1,12 @@
 import { createMatterService } from './matters'
-import { createMatterStore } from './matter-store'
-import type { MatterDatabase } from './host'
-import { useMatterContext, type MatterContext } from './settings'
+const { createMatterStore } = require('../dist/matter-store.js') as StoreBinding
+import type { MatterDatabase, MatterContext, StoreBinding } from './host'
+const { useMatterContext } = require('../dist/settings.js') as { useMatterContext(value: MatterContext | null): void }
 
 export { createMatterService, createMatterStore, useMatterContext }
 export type { MatterDatabase, MatterHost, MatterReadHost, CreationReply } from './host'
 export type * from './contracts'
-export type { MatterAttentionState, MatterRow } from './matter-store'
+export type { MatterAttentionState, MatterRow } from './host'
 
 /** Add the existing matter notice table and leave project and conversation ownership in the host. */
 export function migrateMatters(database: Pick<MatterDatabase, 'exec'>): void {

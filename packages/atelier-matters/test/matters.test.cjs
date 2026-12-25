@@ -336,3 +336,35 @@ test('one list query keeps the first monitor and separates pending actions from 
   }
   assert.equal(statements, 3)
 })
+
+test('store projections consume cursors synchronously and close on row errors', () => {
+  let closed = 0, broken = false
+  const bindings = []
+  const store = createMatterStore({
+    dataDir: () => '',
+    database: () => ({
+      prepare: sql => ({
+        all() { throw new Error('unexpected materialization') },
+        *iterate(...args) {
+          try {
+            bindings.push(args)
+            if (broken) yield { get id() { throw new Error('bad row') } }
+            yield { id: 'p', nextRunAt: null, closeOpen: 1, noticeUnread: 0, questionUnread: 1 }
+          } finally { closed++ }
+        }
+      })
+    })
+  })
+  assert.deepEqual(store.matterNextChecks(), new Map([['p', null]]))
+  assert.deepEqual(store.matterAttention('p'), new Map([['p', { closeOpen: true, unread: true }]]))
+  assert.deepEqual(bindings, [[], ['p']])
+  assert.equal(closed, 2)
+  broken = true
+  assert.throws(() => store.matterAttention(), /bad row/)
+  assert.equal(closed, 3)
+  const oldHost = createMatterStore({database: () => ({prepare: () => ({
+    all: () => [{ id: 'p', closeOpen: 0, noticeUnread: 1, questionUnread: 0, nextRunAt: 0 }]
+  })})})
+  assert.deepEqual(oldHost.matterNextChecks(), new Map([['p', 0]]))
+  assert.deepEqual(oldHost.matterAttention(), new Map([['p', { closeOpen: false, unread: true }]]))
+})

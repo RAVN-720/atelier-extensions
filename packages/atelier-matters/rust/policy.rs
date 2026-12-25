@@ -2,6 +2,7 @@
 //! within an hour. Equidistant rows prefer the earlier original log position.
 mod log;
 mod timeline;
+mod store;
 use std::cell::RefCell;
 use std::cmp::Ordering;
 use std::collections::BTreeSet;

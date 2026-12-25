@@ -87,3 +87,5 @@ Matter details read log files in 64 KiB chunks, up to the file size at open.
 The Rust parser carries the current heading and first-line marker across chunks.
 Scratch space scales with the longest individual line. The returned timeline still
 contains every displayed entry.
+
+Rust owns monitor rearming, wall-time resolution, read plans and attention flags. The bridge uses the host ICU rules and the existing statement API. Project-list reads consume an optional synchronous iterator inside the call, with the original array API on older hosts. Rebuild the service with `sh rust/build.sh` followed by `npm run build`.

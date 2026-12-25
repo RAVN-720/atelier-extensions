@@ -3,6 +3,7 @@ type SqlValue = string | number | null
 interface MatterStatement {
   get(...values: SqlValue[]): unknown
   all(...values: SqlValue[]): unknown[]
+  iterate?(...values: SqlValue[]): Iterable<unknown>
   run(...values: SqlValue[]): { changes: number | bigint }
 }
 
@@ -60,4 +61,46 @@ export interface MatterHost extends MatterReadHost {
     (channel: 'project:changed', payload: { projectId: string }): void
     (channel: 'autopilot:changed', payload: { id: string }): void
   }
+}
+
+export interface MatterContext {
+  timeZone?(): string
+  profile?(): Readonly<Record<string, unknown>>
+}
+export interface MatterAttentionState {
+  /** A close question the user has not answered yet. */
+  closeOpen: boolean
+  /** A notice or close question arrived after the user last opened the matter. */
+  unread: boolean
+}
+export interface MatterRow {
+  id: string
+  name: string
+  status: 'active' | 'closed'
+  directory: string | null
+  description?: string | null
+  closedAt: number | null
+  /** When the user last opened the matter (`matter.markSeen`). */
+  seenAt: number | null
+  createdAt: number
+}
+
+export interface MatterStore {
+  matterForSchedule(id?: string | null): MatterRow | null
+  matterMonitorPrompt(project: { id: string; name: string }): string
+  matterRearm(current: { id: string; projectId: string | null; enabled: number; nextRunAt: number | null }, armed: number | null, now: number): { nextRunAt: number | null; nextReason?: string }
+  mattersOff(): boolean
+  matterNextChecks(): Map<string, number | null>
+  matterAttention(id?: string): Map<string, MatterAttentionState>
+  matterTurnNotice(id?: string | null): string | null
+  quietMatterMonitorTurn(conversationId: string, id?: string | null): boolean
+}
+
+export interface StoreBinding {
+  createMatterStore(host: MatterReadHost): MatterStore
+  MATTER_CLOSE_KEY: 'matter-close'
+  ATTENTION_COLUMNS: string
+  matterTimestamp(at: number, zone?: string): string
+  appendMatterLog(directory: string | null, at: number, lines: string[], marker?: Exclude<import('./contracts').MatterTimelineKind, 'check' | 'notified'>): void
+  lastMatterLogLine(directory: string | null): string | null
 }
