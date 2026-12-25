@@ -92,20 +92,20 @@ struct Record {
     attempt: usize,
     human: bool,
 }
-struct Evidence {
-    id: Id,
+struct Baseline {
     task: Id,
-    node: Id,
     end: f64,
-    success: bool,
-    duration: Option<f64>,
+    duration: f64,
 }
+
+#[derive(Default)]
 struct History {
-    stages: Vec<(Id, Option<f64>)>,
+    stages: BTreeMap<Id, Option<f64>>,
     records: Vec<Record>,
-    answers: Vec<(Option<Id>, Option<Id>, Option<f64>)>,
+    answers: BTreeMap<(Id, Id), Vec<f64>>,
     since: Option<f64>,
-    existing: Vec<Evidence>,
+    known: BTreeSet<Id>,
+    history: BTreeMap<Id, Vec<Baseline>>,
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -125,24 +125,19 @@ struct Snapshot {
 // Own only the numeric input and running history while a page is being sent.
 // Host inserts may perform another measurement, so each pass has its own guest.
 fn plan(h: History) -> impl Iterator<Item = Snapshot> {
-    let stages: BTreeMap<_, _> = h.stages.into_iter().collect();
+    let History {
+        stages,
+        mut answers,
+        known,
+        mut history,
+        ..
+    } = h;
     let mut groups = BTreeMap::<_, Vec<_>>::new();
-    let mut answers = BTreeMap::<_, Vec<_>>::new();
+
     for (index, r) in h.records.iter().enumerate() {
         if r.end.is_some() && stages.contains_key(&r.node) {
             groups.entry((r.task, r.node)).or_default().push(index);
         }
-    }
-    for (t, n, time) in h.answers {
-        if let (Some(t), Some(n), Some(time)) = (t, n, time) {
-            answers.entry((t, n)).or_default().push(time);
-        }
-    }
-    let mut known = BTreeSet::new();
-    let mut history = BTreeMap::<_, Vec<_>>::new();
-    for e in h.existing {
-        known.insert(e.id);
-        history.entry(e.node).or_default().push(e);
     }
     for times in answers.values_mut() {
         times.sort_unstable_by(f64::total_cmp);
@@ -188,14 +183,8 @@ fn plan(h: History) -> impl Iterator<Item = Snapshot> {
         let baselines = node
             .iter()
             .rev()
-            .filter(|e| {
-                e.task != r.task
-                    && e.success
-                    && e.duration.is_some()
-                    && e.end < end
-                    && seen.insert(e.task)
-            })
-            .filter_map(|e| e.duration)
+            .filter(|e| e.task != r.task && e.end < end && seen.insert(e.task))
+            .map(|e| e.duration)
             .take(LIMIT)
             .collect();
         let grade = grade(Input {
@@ -219,14 +208,13 @@ fn plan(h: History) -> impl Iterator<Item = Snapshot> {
             grade,
             rule_version: 1,
         };
-        node.push(Evidence {
-            id: r.id,
-            task: r.task,
-            node: r.node,
-            end,
-            success,
-            duration: duration_ms,
-        });
+        if let (true, Some(duration)) = (success, duration_ms) {
+            node.push(Baseline {
+                task: r.task,
+                end,
+                duration,
+            });
+        }
         Some(snapshot)
     })
 }
@@ -272,78 +260,116 @@ pub extern "C" fn valid_budget(n: f64) -> bool {
     (0.0..=100.).contains(&n) && n.trunc() == n
 }
 
-// All fields are little-endian f64 slots. Null readings are NaN, IDs
-// are positive batch-local integers, and zero denotes a missing ID.
-fn decode(data: &[u8]) -> Option<History> {
-    let mut cells = data.chunks_exact(8);
-    if !cells.remainder().is_empty() {
-        return None;
-    }
-    let mut read = || {
-        cells
-            .next()
-            .map(|b| f64::from_le_bytes(b.try_into().unwrap()))
-    };
-    let optional = |n: f64| n.is_finite().then_some(n);
-    let id = |n: f64| (n > 0.).then_some(n as Id);
-    let since = optional(read()?);
-    let ns = read()? as usize;
-    let nr = read()? as usize;
-    let na = read()? as usize;
-    let ne = read()? as usize;
-    let mut stages = Vec::new();
-    let mut records = Vec::new();
-    let mut answers = Vec::new();
-    let mut existing = Vec::new();
-    for _ in 0..ns {
-        stages.push((read()? as Id, optional(read()?)));
-    }
-    for _ in 0..nr {
-        records.push(Record {
-            id: read()? as Id,
-            task: read()? as Id,
-            node: read()? as Id,
-            status: read()? as u8,
-            start: read()?,
-            end: optional(read()?),
-            visit: id(read()?),
-            attempt: read()? as usize,
-            human: read()? != 0.,
-        });
-    }
-    for _ in 0..na {
-        answers.push((id(read()?), id(read()?), optional(read()?)));
-    }
-    for _ in 0..ne {
-        existing.push(Evidence {
-            id: read()? as Id,
-            task: read()? as Id,
-            node: read()? as Id,
-            end: read()?,
-            success: read()? != 0.,
-            duration: optional(read()?),
-        });
-    }
-    if read().is_some() {
-        return None;
-    }
-    Some(History {
-        stages,
-        records,
-        answers,
-        since,
-        existing,
+// Ingest rows directly. A historical backfill must never have both a complete
+// serialized input and a decoded copy in linear memory. Every invocation owns
+// its own instance, including while the insert callback re-enters this module.
+thread_local! {
+    static INPUT:std::cell::RefCell<History> = std::cell::RefCell::new(History::default());
+}
+fn optional(value: f64) -> Option<f64> {
+    value.is_finite().then_some(value)
+}
+fn key(id: Id) -> Option<Id> {
+    (id != 0).then_some(id)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn begin(since: f64, records: usize) {
+    PENDING.with_borrow_mut(|p| *p = None);
+    INPUT.with_borrow_mut(|h| {
+        *h = History {
+            since: optional(since),
+            records: Vec::with_capacity(records),
+            ..History::default()
+        }
     })
 }
+
+#[unsafe(no_mangle)]
+pub extern "C" fn stage(id: Id, budget: f64) {
+    INPUT.with_borrow_mut(|h| {
+        h.stages.insert(id, optional(budget));
+    })
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn record(
+    id: Id,
+    task: Id,
+    node: Id,
+    done: bool,
+    failed: bool,
+    start: f64,
+    end: f64,
+    visit: Id,
+    attempt: f64,
+    human: bool,
+) {
+    INPUT.with_borrow_mut(|h| {
+        h.records.push(Record {
+            id,
+            task,
+            node,
+            status: if done {
+                1
+            } else if failed {
+                2
+            } else {
+                0
+            },
+            start,
+            end: optional(end),
+            visit: key(visit),
+            attempt: attempt as usize,
+            human,
+        })
+    })
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn answer(task: Id, node: Id, time: f64) {
+    if let (Some(t), Some(n), Some(at)) = (key(task), key(node), optional(time)) {
+        INPUT.with_borrow_mut(|h| h.answers.entry((t, n)).or_default().push(at))
+    }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn prior(id: Id, task: Id, node: Id, end: f64, success: bool, duration: f64) {
+    INPUT.with_borrow_mut(|h| {
+        // Every earlier snapshot suppresses a duplicate insert, but failures
+        // and missing durations can never contribute to another task's grade.
+        h.known.insert(id);
+        if let (true, Some(duration)) = (success, optional(duration)) {
+            h.history.entry(node).or_default().push(Baseline {
+                task,
+                end,
+                duration,
+            });
+        }
+    })
+}
+
+// Only labels and layout cross this boundary. Text substitutions, including
+// lone UTF-16 surrogates, remain in the JS host along with snapshot data.
+const PROPOSAL: &str = r#"{
+        "name":["優化：","source"],
+        "title":["優化 ",["task","node","source"]],
+        "notes":["來源 workflow: ","workflowId","\n來源 step: ",["nodeId","all"],"\n來源 task: ",["taskId","all"],"\n改善目標：","goal","\n評分規則 v1；注意力為介入次數，耗時為周轉時間。\n評分快照：\n","evidence"],
+        "all":"全部",
+        "stage":{
+            "name":"分析與改善方案","role":"流程優化工程師",
+            "goal":"Read the source task/workflow and the evidence in task notes. Diagnose execution efficiency, human intervention and retry/rework friction. Produce a concrete optimization proposal, verification plan and measurable before/after acceptance criteria. Save long reports under outputs/. Do not mutate the source workflow or production state. Any application of the proposal requires explicit user approval through the durable ask-user helper after presenting a reviewable proposal. Do not create another optimization task. Report the proposal path and evidence honestly.",
+            "outputSchema":{"type":"object","additionalProperties":false,"required":["summary","proposalPath"],
+            "properties":{"summary":{"type":"string"},"proposalPath":{"type":"string"}}}
+        }
+    }"#;
 fn run(method: u32, data: &[u8]) -> Option<Vec<u8>> {
     match method {
         0 => {
             PENDING.with_borrow_mut(|pending| *pending = None);
-            let rows = plan(decode(data)?);
+            let rows = plan(INPUT.take());
             PENDING.with_borrow_mut(|pending| *pending = Some(Box::new(rows)));
             page()
         }
         3 => page(),
+        4 => Some(PROPOSAL.as_bytes().to_vec()),
         1 => serde_json::to_vec(&grade(serde_json::from_slice(data).ok()?)).ok(),
         2 => serde_json::to_vec(&summary(
             &serde_json::from_slice::<Vec<Option<f64>>>(data).ok()?,
@@ -381,19 +407,30 @@ mod tests {
         assert!(!proposal_match(true, true, LIMIT));
         assert!(!proposal_match(false, true, 0));
         assert!(page().is_none());
-        let empty = [0u8; 40];
+        let empty = [];
         assert_eq!(run(0, &empty).unwrap(), b"[]");
         assert!(!more());
         assert!(run(3, &[]).is_none());
     }
     #[test]
-    fn malformed_rows_do_not_produce_writes() {
-        assert!(decode(&[0; 39]).is_none());
-        let mut header = vec![0; 40];
-        assert!(decode(&header).is_some());
-        header[16..24].copy_from_slice(&1f64.to_le_bytes());
-        assert!(decode(&header).is_none());
+    fn streaming_input_resets_and_handles_missing_timings() {
+        begin(0., 1);
+        stage(1, f64::NAN);
+        record(2, 3, 1, true, false, 0., 1., 0, 1., false);
+        begin(0., 2);
+        stage(1, f64::NAN);
+        record(2, 3, 1, true, false, 0., f64::NAN, 0, 1., false);
+        record(3, 3, 1, false, true, 0., 1., 0, 1., false);
+        prior(4, 3, 1, 0., true, f64::NAN);
+        answer(3, 1, 0.);
+        let rows: serde_json::Value = serde_json::from_slice(&run(0, &[]).unwrap()).unwrap();
+        assert_eq!(rows.as_array().unwrap().len(), 1);
+        assert_eq!(rows[0]["index"], 1);
+        assert_eq!(rows[0]["interventions"], 1);
+        assert_eq!(rows[0]["success"], false);
+        assert_eq!(run(0, &[]).unwrap(), b"[]");
     }
+
     #[test]
     fn coverage_and_missing_visits() {
         let g = grade(Input {

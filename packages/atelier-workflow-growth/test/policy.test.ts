@@ -1,6 +1,6 @@
 import { describe,expect,it } from 'vitest'
-import { evaluationScore, skillScore, workflowGrowth, type GrowthInput } from '../src/index'
-import type { SkillEvaluation } from '../view/types'
+import { evaluationScore, skillScore, workflowGrowth } from '../rust/host.mjs'
+import type { GrowthInput, SkillEvaluation } from '../view/types'
 
 describe('workflow scoring', () => {
   it('averages the latest 20 scored evaluations and ignores unscored ones', () => {
@@ -82,4 +82,15 @@ it('proposes the latest twenty matching evaluations in chronological order', () 
     goal: 'fewer retries', evaluations
   })
   expect(result.notes.endsWith(JSON.stringify(evaluations.filter(e => e.nodeId === 's' && e.taskId === 't').slice(-20)))).toBe(true)
+})
+
+it('keeps proposal defaults, approval requirements and fresh output schemas', () => {
+  const input = { source: { name: 'A', id: 'workflow' }, targetTask: null, node: null, goal: '  trim  ', evaluations: [] }
+  const first = workflowGrowth.proposal(input)
+  expect(first.title).toBe('優化 A')
+  expect(first.notes).toContain('來源 step: 全部\n來源 task: 全部\n改善目標：trim\n')
+  expect(first.stage.goal).toContain('requires explicit user approval')
+  first.stage.outputSchema.required.length = 0
+  expect(workflowGrowth.proposal(input).stage.outputSchema.required).toEqual(['summary', 'proposalPath'])
+  expect(workflowGrowth.proposal({ ...input, targetTask: { id: '', title: '' } }).title).toBe('優化 ')
 })
