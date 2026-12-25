@@ -1,7 +1,6 @@
 import type { PromptChoice, PromptDecision, PromptDestination, PromptIssue, PromptMoveTarget, PromptProposal } from './shared/contracts/workflow-prompts'
 import { lastJsonValue } from './shared/model-json'
-import { diffText, draftSentences, pairSentences, sentenceTexts, spansOverlap } from './shared/prompt-spans'
-import { applyEdits, hiddenLines, hiddenRegions, orderEdits, promptLines, promptSentences, removalRange, type PromptLine, type PromptSentence } from './shared/prompt-text'
+import { diffText, draftSentences, pairSentences, sentenceTexts, spansOverlap, applyEdits, hiddenLines, hiddenRegions, orderEdits, promptLines, promptSentences, removalRange, type PromptLine, type PromptSentence } from './shared/prompt-text'
 
 /**
  * 優化, without its model: start from the draft, carry out the decisions, handle

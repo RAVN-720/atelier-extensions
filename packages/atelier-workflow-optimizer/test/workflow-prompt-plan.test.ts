@@ -1,7 +1,6 @@
 import { expect, it } from 'vitest'
 import type { PromptDecision, PromptIssue, PromptMoveTarget } from '../src/shared/contracts/workflow-prompts'
-import { applyEdits, promptSentences } from '../src/shared/prompt-text'
-import { sentenceSpan, sentenceTexts } from '../src/shared/prompt-spans'
+import { applyEdits, pairSentences, diffText, promptSentences, sentenceSpan, sentenceTexts } from '../src/shared/prompt-text'
 import { PlanError, planPrompt, PromptPlan, type PlanInput } from '../src/workflow-prompt-plan'
 
 const TEXT = '# Dev\n\n- Run the full test suite before you report.\n- ALL slides MUST be short.\n- Push to the remote repository.\n- Cite the file and line for every claim.'
@@ -160,4 +159,17 @@ it('H9 checks all edits together, also what they do to each other', () => {
     expect(sentences.filter((sentence, index) => !chosen.includes(index) && !after.includes(sentence)), JSON.stringify([text, result.text])).toEqual([])
   }
   expect(accepted).toBeGreaterThan(500)
+})
+
+it('preserves alias callbacks across nested plans and interrupted comparisons', () => {
+  expect(() => pairSentences(['x'], ['y'], () => { throw new Error('interrupted') })).toThrow('interrupted')
+  expect(pairSentences(['x'], ['y', 'z'], (_i, text) => {
+    expect(pairSentences(['A', 'B'], ['B', 'A', 'C']).toNew).toEqual([null, { index: 0, same: true }])
+    return text === 'z'
+  })).toEqual({ toNew: [{ index: 1, same: true }], added: [0] })
+})
+
+it('keeps UTF-16 offsets when different emoji share their first code unit', () => {
+  const base = '第一句。🐈 Read. Next.', next = '第一句。🐦 Read. Next.'
+  expect(applyEdits(base, diffText(base, next))).toBe(next)
 })
