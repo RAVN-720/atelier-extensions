@@ -1,17 +1,28 @@
 // @vitest-environment node
 import { afterEach, expect, it, vi } from 'vitest'
-const mock = vi.hoisted(() => ({ load: vi.fn(), initialize: vi.fn(() => ({ name: 'atelier-push' })), send: vi.fn(), apps: vi.fn(() => []) }))
-vi.mock('firebase-admin/app', () => { mock.load(); return { applicationDefault: () => 'adc', getApps: mock.apps, initializeApp: mock.initialize } })
-vi.mock('firebase-admin/messaging', () => ({ getMessaging: () => ({ send: mock.send }) }))
-import { activate, type MobilePushTransport } from '../src/index'
+import { activate } from '../rust/sdk.mjs'
+import { register, type MobilePushTransport } from '../rust/transport.mjs'
+
+const mock = { load: vi.fn(), initialize: vi.fn(() => ({ name: 'atelier-push' })), send: vi.fn(), apps: vi.fn(() => []) }
 let transport: MobilePushTransport
-activate({ features: { register(id, value) { expect(id).toBe('mobile-push'); transport = value } } })
+const context = { features: { register(id: string, value: MobilePushTransport) { expect(id).toBe('mobile-push'); transport = value } } }
+activate(context)
+const installed = transport!
+register(context, async () => {
+  mock.load()
+  return [
+    { applicationDefault: () => 'adc', getApps: mock.apps, initializeApp: mock.initialize },
+    { getMessaging: () => ({ send: mock.send }) }
+  ]
+})
 afterEach(() => { vi.unstubAllEnvs(); vi.clearAllMocks() })
 // Routing data, APNs headers and error codes run through the real SDK in firebase-sdk-contract.test.ts.
 it('requires an explicit project and initializes the named app with it, keeping the caller title', async () => {
   vi.stubEnv('ATELIER_FIREBASE_PROJECT_ID', '')
+  expect(installed.configured()).toBe(false)
   expect(transport.configured()).toBe(false)
   vi.stubEnv('ATELIER_FIREBASE_PROJECT_ID', 'configured-project')
+  expect(installed.configured()).toBe(true)
   expect(transport.configured()).toBe(true)
   expect(mock.load).not.toHaveBeenCalled()
   await transport.send('token', { taskId: 'task' }, '請選擇部署環境', '修正推播')
@@ -29,4 +40,15 @@ it('redacts arbitrary diagnostics and retires only exact invalid tokens', () => 
   }
   const code = 'messaging/invalid-registration-token'
   expect(transport.failure({ code })).toEqual({ code, invalidToken: true })
+})
+
+it('releases the active target on nested classification and SDK preparation errors', async () => {
+  const target = { get taskId(): string {
+    expect(transport.failure({ code: 'app/retry' }).code).toBe('app/retry')
+    throw new Error('read failed')
+  } }
+  await expect(transport.send('first', target, 'unused')).rejects.toThrow('read failed')
+  expect(mock.send).not.toHaveBeenCalled()
+  await transport.send('second', { taskId: 'ok' }, 'body')
+  expect(mock.send.mock.calls[0][0].data).toEqual({ taskId: 'ok' })
 })

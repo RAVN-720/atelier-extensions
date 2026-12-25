@@ -3,7 +3,7 @@
   "displayName": "Firebase",
   "displayNames": {"zh-TW": "Firebase", "en": "Firebase"},
   "tags": ["firebase", "notifications", "mobile"],
-  "version": "1.0.7",
+  "version": "1.0.8",
   "description": "Firebase Cloud Messaging transport for Atelier mobile notifications",
   "private": true,
   "main": "./dist/index.cjs",

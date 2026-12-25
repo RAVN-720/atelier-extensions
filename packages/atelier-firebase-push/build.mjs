@@ -24,7 +24,7 @@ const noSupportsColor = {
 }
 
 await build({
-  entryPoints: ['src/index.ts'],
+  entryPoints: ['rust/sdk.mjs'],
   outfile: 'dist/index.cjs',
   bundle: true,
   platform: 'node',
