@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.FAVICON_MAX_REDIRECTS = exports.FAVICON_MAX_BYTES = exports.FAVICON_MIME_TYPES = exports.VENDOR_ICON_HOSTS = void 0;
+exports.FAVICON_MAX_REDIRECTS = exports.FAVICON_MAX_BYTES = exports.FAVICON_MIME_TYPES = exports.VENDOR_ICON_HOSTS = exports.transfers = void 0;
 exports.isVendorIconHost = isVendorIconHost;
 exports.isVendorIconSource = isVendorIconSource;
 exports.vendorAvatarUrl = vendorAvatarUrl;
@@ -17,6 +17,7 @@ exports.isIpLiteral = isIpLiteral;
 // Host adapters for the Rust source policy. WHATWG URLs, canonicalization
 // and callers' resource objects stay on this side of the boundary.
 const policy = require('../dist/rules.js');
+exports.transfers = Object.freeze({ refresh: policy.refresh, grow: policy.grow, transferLimit: policy.transferLimit });
 const KIND_PRIORITY = policy.catalog(2);
 exports.VENDOR_ICON_HOSTS = policy.catalog(0);
 exports.FAVICON_MIME_TYPES = policy.catalog(1);

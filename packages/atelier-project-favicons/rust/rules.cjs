@@ -24,6 +24,9 @@ module.exports.catalog = index => Buffer.from(address.memory.buffer, address.cat
 module.exports.imageLimit = address.image_limit()
 module.exports.redirectLimit = address.redirect_limit()
 module.exports.precedes = address.precedes
+module.exports.refresh = address.refresh
+module.exports.grow = address.grow
+module.exports.transferLimit = address.transfer_limit
 module.exports.hostFlags = host => {
   const length = Math.min(64, host.length)
   const ptr = address.reserve(length)

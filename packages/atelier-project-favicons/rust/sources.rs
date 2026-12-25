@@ -88,3 +88,66 @@ fn exact_and_subdomain() {
     assert!(precedes(1, 1., 1, 3.));
     assert!(!precedes(1, 3., 1, 3.));
 }
+
+// No image, path or address enters the cache decision. A cache hit lives
+// for seven days, a miss for one. Equality at a boundary is still fresh.
+const DAY: f64 = 86_400_000.;
+#[no_mangle]
+pub extern "C" fn transfer_limit(which: usize) -> usize {
+    [6_000, 512 * 1024, 30 * 60_000, 5000][which]
+}
+#[no_mangle]
+pub extern "C" fn refresh(
+    sprite: bool,
+    pinned: bool,
+    has_url: bool,
+    source: bool,
+    fetched: bool,
+    vendor: bool,
+    changed: bool,
+    age: f64,
+) -> bool {
+    if sprite && !pinned {
+        return has_url || source;
+    }
+    !fetched || vendor || changed || age > if has_url { 7. * DAY } else { DAY }
+}
+
+#[no_mangle]
+pub extern "C" fn grow(total: usize, previous: usize, cap: usize) -> usize {
+    cap.min(4096.max(total).max(previous.saturating_mul(2)))
+}
+#[test]
+fn sweep_and_growth() {
+    assert!(!refresh(
+        true,
+        false,
+        false,
+        false,
+        false,
+        true,
+        true,
+        99. * DAY
+    ));
+    assert!(refresh(true, false, false, true, false, false, false, 0.));
+    assert!(refresh(true, true, false, false, false, false, false, 0.));
+    for hit in [false, true] {
+        let age = if hit { 7. * DAY } else { DAY };
+        assert!(!refresh(false, false, hit, true, true, false, false, age));
+        assert!(refresh(
+            false,
+            false,
+            hit,
+            true,
+            true,
+            false,
+            false,
+            age + 1.
+        ));
+        assert!(refresh(false, false, hit, true, true, true, false, 0.));
+        assert!(refresh(false, false, hit, true, true, false, true, 0.));
+    }
+    assert_eq!(grow(200, 0, 128 * 1024), 4096);
+    assert_eq!(grow(14000, 10000, 128 * 1024), 20000);
+    assert_eq!(grow(501000, 300000, 512 * 1024), 512 * 1024);
+}
