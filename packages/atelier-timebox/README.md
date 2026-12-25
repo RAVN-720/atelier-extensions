@@ -68,3 +68,5 @@ Run `sh rust/build.sh` after editing the kernel with the Rust `wasm32-unknown-un
 Replanning sends numeric block slots and event timing to Rust once per preview. The guest holds meetings and settled blocks fixed, moves focus parts in order, fits fragments in the remaining gaps and ranks deferrals. The host formats the comparison, keeps original titles and IDs, and supplies a new ID only for an insertion. No schedule changes are applied during a preview.
 
 Rust chooses how to synchronize an event with its original calendar and bounds its finish minute. After a provider call, the host refreshes the individual link by block ID and date so concurrent changes are visible without reading the full day for each block.
+
+The add and resize planner uses numeric slots in Rust. It refreshes meetings, validates edits, ranks pending and existing blocks, inserts rest periods and returns ordered preview operations. The Node binding assigns opaque IDs and formats labels after copying the result, so a nested preview cannot overwrite its caller's output.

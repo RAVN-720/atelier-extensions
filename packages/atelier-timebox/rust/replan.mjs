@@ -9,7 +9,7 @@ const partOfDay = minute => minute < 720 ? '上午' : minute < 810 ? '中午' : 
 // The guest receives numeric slots only. The host supplies local strings,
 // dates, titles, and the opaque identities that survive proposal acceptance.
 const eventCode = { extend: 1, delay: 2, cantFinish: 3, insert: 4 }
-const kind = { meeting: 0, focus: 1, fragment: 2, break: 3, free: 4 }
+export const kind = { meeting: 0, focus: 1, fragment: 2, break: 3, free: 4 }
 const actions = ['keep', 'extend', 'delay', 'later', 'defer', 'close', 'part', 'add',
   'deferFocus', 'dropBreak', 'shift', 'shiftFragment', 'deferFragment', 'deferAdd']
 
@@ -60,6 +60,15 @@ function note(action, before, start, end, from, to, event) {
   }
 }
 
+export function mergeDeferred(deferred) {
+  const later = new Map()
+  for (const item of deferred) {
+    if (later.has(item.id)) later.get(item.id).estimateMinutes += item.estimateMinutes
+    else later.set(item.id, item)
+  }
+  return [...later.values()]
+}
+
 export function buildReplan(input) {
   const { now, event, blocks: original } = input
   const active = activeBlock(original, now)
@@ -99,12 +108,7 @@ export function buildReplan(input) {
     else changes.push({ ...common, before: added ? { start, end: start } : { start: before.start, end: before.end },
       after: gone ? null : { start, end }, note: message, ...(added ? { added: true } : {}) })
   }
-  const later = new Map()
-  for (const item of deferred) {
-    if (later.has(item.id)) later.get(item.id).estimateMinutes += item.estimateMinutes
-    else later.set(item.id, item)
-  }
-  const movedToTomorrow = [...later.values()]
+  const movedToTomorrow = mergeDeferred(deferred)
   blocks.sort((a,b) => a.start - b.start || a.end - b.end)
   unchanged.sort((a,b) => a.start - b.start)
   changes.sort((a,b) => (a.after?.start ?? a.before.start) - (b.after?.start ?? b.before.start) ||

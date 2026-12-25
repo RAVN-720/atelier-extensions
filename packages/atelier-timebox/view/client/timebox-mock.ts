@@ -142,7 +142,7 @@ function firstHit(rule: RepeatRule, start: string, from = start): string | null 
   return null
 }
 function fail(message: string, code?: string): never { throw Object.assign(new Error(message), code ? { code } : {}) }
-/** The host's wording for edits from the day panel (src/main/timebox.ts, src/shared/timebox-edit.ts). */
+/** The host's wording for edits from the day panel (src/main/timebox.ts, rust/edit.rs). */
 const NOT_FOUND = '找不到這個時段，或它不是這一天的。'
 const PAST_NEEDS_TIME = '過去的日子要選時間。'
 const PAST_DAY_END = '超過這一天了。'

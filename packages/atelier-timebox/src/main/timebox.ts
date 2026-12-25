@@ -1,12 +1,12 @@
 import { createHash, randomUUID } from 'node:crypto'
 import type { CalendarBusyEvent as BusyEvent } from './calendar-contract'
 import type {
-  ClassSource, DayPlan, DayView, FocusCandidate, FragmentItem, ItemDeadline, MovedItem, NewItem, PlanningDraft, RepeatScope, ReplanProposal, TimeboxEditResult,
+  EditAction, EditOutcome, ClassSource, DayPlan, DayView, FocusCandidate, FragmentItem, ItemDeadline, MovedItem, NewItem, PlanningDraft, RepeatScope, ReplanProposal, TimeboxEditResult,
   ReplanEvent, TimeboxNow, UnplacedItem, WorkClass
 } from '../shared/contracts/timebox'
 import { computeTimeboxNow, activeBlock, blockStartedAt, earlyGap, isWorkBlock, newPlanBlock, placeDay, type FocusLabels, type PlanBlock } from '../shared/timebox-placement'
 import { buildReplan, displayTitle, ReplanError } from '../../rust/replan.mjs'
-import { EditError, planEdit, RESIZE_MIN_MINUTES, RESIZE_STEP, type EditAction, type EditOutcome } from '../shared/timebox-edit'
+import { EditError, planEdit, RESIZE_MIN_MINUTES, RESIZE_STEP } from '../../rust/edit.mjs'
 import { GUESS_TEXT_MAX, guessNewItem, ITEM_MINUTES_MAX, ITEM_MINUTES_MIN, ITEM_TITLE_MAX } from '../shared/timebox-guess'
 import {
   parseTimeboxReport, REPORT_MAX_MINUTES, type TimeboxReport,
