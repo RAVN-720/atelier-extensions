@@ -382,8 +382,11 @@ const LIVE_STATES: readonly WorkPointState[] = ['pending', 'failed', 'credited',
 function attributeWorkPoints(db: Database.Database, now: number): void {
   const input = db.prepare(`SELECT task_id AS id, state, points, evidence_key AS key, judged_key AS judgedKey, live_at AS liveAt, commits, covered_by AS coveredBy,
     credited_points AS credited FROM work_points_v2 ORDER BY task_id`)
-  // Keep only the write snapshot. A read cursor must never span a credit update.
-  const rows: Array<Pick<AttributionRow, 'id' | 'state' | 'credited' | 'coveredBy'> & { own: WorkPointState }> = []
+  // Keep one previous cover ID per live delivery. Inactive rows need
+  // a slot only when a repair is due. Preserve mixed write order and
+  // close both read cursors before the first write.
+  const pending: Array<string | null | { id: string; state: WorkPointState }> = []
+  let changed = false
   const live: string[] = [], keyIds: number[] = []
   const ledger = createSettlement()
   // JS string order is part of the tie-break. Only numeric ranks cross into Rust.
@@ -397,16 +400,20 @@ function attributeWorkPoints(db: Database.Database, now: number): void {
   }
   for (const row of input.iterate() as Iterable<AttributionRow>) {
     const state = LIVE_STATES.indexOf(row.state)
-    let own = row.state
+    const previous = row.credited ?? NaN
     if (state >= 0) {
       const id = rank(ids, row.id)
       live.push(row.id)
       keyIds.push(rank(keys, row.key ?? ''))
-      own = LIVE_STATES[ledger.delivery(id, row.liveAt ?? 0, row.points ?? NaN, !!row.key?.startsWith('code:'),
-        state, row.points !== null && row.judgedKey === row.key, row.coveredBy === null && row.credited !== null)]
+      ledger.delivery(id, row.liveAt ?? 0, row.points ?? NaN, !!row.key?.startsWith('code:'),
+        state, row.points !== null && row.judgedKey === row.key, row.coveredBy === null && row.credited !== null, previous)
       if (row.commits) for (const sha of JSON.parse(row.commits) as string[]) ledger.commit(id, rank(commits, sha))
+      pending.push(row.coveredBy)
+    } else {
+      const action = ledger.inactive_update(previous, row.coveredBy !== null)
+      if (action & 1) pending.push({ id: row.id, state: row.state })
+      changed ||= !!(action & 2)
     }
-    rows.push({ id: row.id, state: row.state, coveredBy: row.coveredBy, credited: row.credited, own })
   }
   commits.clear()
   if (live.length) {
@@ -426,16 +433,18 @@ function attributeWorkPoints(db: Database.Database, now: number): void {
     ledger.settle()
   }
   const write = db.prepare('UPDATE work_points_v2 SET state=?, covered_by=?, credited_points=? WHERE task_id=?')
-  let changed = false
-  for (const row of rows) {
-    const id = ids.get(row.id)
-    const active = id !== undefined && id < live.length
-    const primary = active ? ledger.primary(id) : null
-    const coveredBy = primary !== null && primary !== id ? live[primary] : null
-    const state = !active ? row.state : coveredBy === null ? row.own : 'covered'
-    const credited = active ? ledger.credit(id) : 0
-    if (state !== row.state || coveredBy !== row.coveredBy || credited !== row.credited) write.run(state, coveredBy, credited, row.id)
-    changed ||= credited !== (row.credited ?? 0)
+  let id = 0
+  for (const before of pending) {
+    if (before !== null && typeof before === 'object') {
+      write.run(before.state, null, 0, before.id)
+      continue
+    }
+    const primary = ledger.primary(id)
+    const coveredBy = primary === id ? null : live[primary]
+    const action = ledger.delivery_update(id, coveredBy === before)
+    if (action & 1) write.run(LIVE_STATES[action >>> 2], coveredBy, ledger.credit(id), live[id])
+    changed ||= !!(action & 2)
+    id++
   }
   if (changed) db.prepare("INSERT INTO efficiency_meta (key, value) VALUES ('work_points_v2_changed_at', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(String(now))
 }
