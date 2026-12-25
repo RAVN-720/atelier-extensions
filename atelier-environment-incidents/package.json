@@ -5,7 +5,7 @@
     "zh-TW": "環境異常偵測",
     "en": "Environment Incident Detection"
   },
-  "version": "1.0.5",
+  "version": "1.0.6",
   "description": "Optional environment incident observer for Atelier: transcript collection, evidence gate and model triage.",
   "main": "./index.cjs",
   "engines": {

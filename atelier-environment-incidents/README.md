@@ -32,3 +32,9 @@ The Rust observer policy selects message text or command output, checks end
 offsets and bounds each sweep. SQLite filters completed cursors before the
 host reads captures. The host still controls authorization, repairs and
 observer disposal.
+
+Version 1.0.6 streams the transactional recheck against the exact candidates
+reviewed by the model. Rust owns the evidence patterns, bounded retry, history
+reads, duplicate and cooldown checks, shadow policy and creation limits.
+The host runs ECMAScript regexes on local text, closes the SQLite reader
+before writing, and retains all host authorization and transaction checks.
