@@ -8,6 +8,12 @@ import type { DesignMockHost, MockRow } from './host'
 
 // Rules: the host's docs/design-mocks.md. One current image per page; superseded versions are deleted.
 interface Budget {
+  memory: WebAssembly.Memory
+  decode_chunk(carry: number, length: number): number
+  input_ptr(): number
+  input_limit(): number
+  count_digits(digits: number, length: number): number
+  image_size(digits: number): number
   image_limit(): number
   preview_limit(): number
   next_count(total: number, length: number): number
@@ -31,13 +37,31 @@ const digest = (value: Buffer | string) => createHash('sha256').update(value).di
 const escapeHtml = (value: string) => value.replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]!)
 /** Field ids carry the page name so stored answers stay readable in later prompts. */
 const pageField = (page: string) => `page:${page.replace(/\s+/g, '_')}`
-// Byte estimates include ignored whitespace. Decode into a bounded buffer
-// before rejecting, preserving Node's valid wrapped and unpadded inputs.
+// Node ignores whitespace and other non-alphabet bytes. On large requests
+// preflight low UTF-16 bytes in fixed chunks before reserving output space.
+const chunk = Buffer.from(budget.memory.buffer, budget.input_ptr(), budget.input_limit())
 function decodeBase64(data: string) {
   if (data.length <= budget.encoded(MAX_IMAGE_BYTES)) return Buffer.from(data, 'base64')
-  const scratch = Buffer.allocUnsafe(MAX_IMAGE_BYTES + 1)
-  const length = scratch.write(data, 'base64')
-  return length > MAX_IMAGE_BYTES ? scratch : Buffer.from(scratch.subarray(0, length))
+  let digits = 0
+  try {
+    for (let i = 0; i < data.length && digits >= 0; i += chunk.length) {
+      const n = chunk.write(data.slice(i, i + chunk.length), 'latin1')
+      digits = budget.count_digits(digits, n)
+    }
+    const size = budget.image_size(digits)
+    if (!size) return Buffer.alloc(0)
+    const bytes = Buffer.allocUnsafe(size)
+    let at = 0, carry = 0
+    for (let i = 0; i < data.length && at < size; i += chunk.length) {
+      const n = chunk.write(data.slice(i, i + chunk.length), 'latin1')
+      const result = budget.decode_chunk(carry, n)
+      carry = result & 0xffff
+      at += chunk.copy(bytes, at, 0, result >>> 16)
+    }
+    return at === size ? bytes : Buffer.alloc(0)
+  } finally {
+    chunk.fill(0)
+  }
 }
 
 interface PreparedImage { label: string | null; caption: string | null; sourcePath: string | null; bytes: Buffer; sha256: string; mime: DesignMockMime; width: number; height: number }

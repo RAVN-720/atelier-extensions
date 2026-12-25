@@ -413,11 +413,12 @@ export function createCanvasReplyService(host: CanvasReplyHost) {
   return { canvasAgentAvailability, queueCanvasMessage, retryCanvasAgent, abortIfInactive, wakeCanvasReplies, recoverCanvasReplies, startCanvasReplies, drainCanvasReplies, dispose }
 }
 
-// Each synchronous write starts on a quartet boundary. No guest view lives
+// Carry is per attachment. No guest view lives
 // across an await, and the scratch bytes are cleared on I/O failure too.
 async function writeAttachment(file: string, encoded: string) {
   const size = settlement.attachment_size()
   const ptr = settlement.attachment_input()
+  let carry = 0
   const fd = openSync(file, 'wx', 0o600)
   try {
     for (let at = 0; at < encoded.length; at += size) {
@@ -427,12 +428,10 @@ async function writeAttachment(file: string, encoded: string) {
       }
       const bytes = Buffer.from(settlement.memory.buffer, ptr, size)
       const n = bytes.write(encoded.slice(at, at + size), 'latin1')
-      const decoded = settlement.attachment_decode(n, at + n === encoded.length)
-      if (decoded < 0) {
-        writeFileSync(fd, Buffer.from(encoded.slice(at), 'base64'))
-        break
-      }
-      writeFileSync(fd, bytes.subarray(0, decoded))
+      const decoded = settlement.attachment_decode(n, carry)
+      writeFileSync(fd, bytes.subarray(0, decoded >>> 16))
+      if (decoded & 0x8000) break
+      carry = decoded & 0xffff
     }
   } finally {
     Buffer.from(settlement.memory.buffer, ptr, size).fill(0)

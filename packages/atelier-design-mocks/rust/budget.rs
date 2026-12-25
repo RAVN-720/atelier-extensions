@@ -86,3 +86,82 @@ mod tests {
         assert!(!dimensions(f64::NAN, 1.));
     }
 }
+// Count the same alphabet as the host decoder, including URL-safe symbols.
+// A negative result marks the end of the stream (padding or oversize).
+const CHUNK: usize = 16384;
+static mut CHARS: [u8; CHUNK] = [0; CHUNK];
+#[no_mangle]
+pub extern "C" fn input_ptr() -> *mut u8 {
+    core::ptr::addr_of_mut!(CHARS).cast()
+}
+#[no_mangle]
+pub extern "C" fn input_limit() -> usize {
+    CHUNK
+}
+
+fn count(mut digits: i32, data: &[u8]) -> i32 {
+    for &byte in data {
+        match byte {
+            b'=' => return !digits,
+            _ if sextet(byte).is_some() => {
+                digits += 1;
+                if digits > (IMAGE * 4 / 3 + 1) as i32 {
+                    return !digits;
+                }
+            }
+            _ => {}
+        }
+    }
+    digits
+}
+
+#[no_mangle]
+pub extern "C" fn count_digits(digits: i32, len: usize) -> i32 {
+    if digits < 0 || digits > (IMAGE * 4 / 3 + 1) as i32 || len > CHUNK {
+        return -1;
+    }
+    // The import-free instance has a single synchronous caller. Its scratch
+    // space is never exposed to image decoders or asynchronous operations.
+    count(digits, unsafe {
+        core::slice::from_raw_parts(input_ptr(), len)
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn image_size(digits: i32) -> u32 {
+    let n = if digits < 0 { !digits } else { digits } as u32;
+    let size = n.saturating_mul(3) / 4;
+    if size > IMAGE {
+        0
+    } else {
+        size
+    }
+}
+
+#[test]
+fn ignored_bytes_padding_and_partial_quartets() {
+    assert_eq!(image_size(count(0, b"=AAAA")), 0);
+    assert_eq!(image_size(count(0, b"Zg")), 1);
+    assert_eq!(image_size(count(0, b"a+/_-\n#x==rest")), 4);
+    for i in 0..8 {
+        let digits = encoded(IMAGE) as i32 - 4 + i;
+        let n = (digits as u32) * 3 / 4;
+        assert_eq!(image_size(digits), if n > IMAGE { 0 } else { n });
+        assert_eq!(image_size(!digits), image_size(digits));
+    }
+    assert_eq!(image_size(count((IMAGE * 4 / 3) as i32, b"XY")), 0);
+}
+#[path = "../../../tools/image-base64.rs"]
+mod base64;
+use base64::{decode, sextet};
+#[no_mangle]
+pub extern "C" fn decode_chunk(carry: u32, len: usize) -> u32 {
+    if len > CHUNK {
+        return 0;
+    }
+    // Same exclusive synchronous scratch space as the length pass.
+    decode(
+        unsafe { core::slice::from_raw_parts_mut(input_ptr(), len) },
+        carry,
+    )
+}

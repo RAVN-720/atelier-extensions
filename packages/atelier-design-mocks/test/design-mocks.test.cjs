@@ -304,3 +304,18 @@ test('shares concurrent preview work and retries oversized results', async t => 
   assert.deepEqual(await read(), await read())
   assert.equal(shrinks, 2)
 })
+
+test('large wrapped URL-safe images preserve their exact bytes across chunk boundaries', t => {
+  const { service, stage, host } = setup(t)
+  const raw = png(42)
+  const original = host.decodeImage
+  let count = 0
+  host.decodeImage = bytes => {
+    assert.deepEqual(bytes, Buffer.from(raw, 'base64'))
+    count++
+    return original(bytes)
+  }
+  const wrapped = ' '.repeat(14 * 1024 * 1024 - 1) + raw.replaceAll('/', '_').replaceAll('+', '-').replace(/=+$/, '') + '=ignored'
+  service.setDesignMock({ ...stage(), page: 'Page', image: { dataBase64: wrapped } })
+  assert.equal(count, 1)
+})

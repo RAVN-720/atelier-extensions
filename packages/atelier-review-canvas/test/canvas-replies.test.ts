@@ -280,7 +280,9 @@ it('keeps simultaneous attachment staging isolated across yields and legacy line
   await Promise.all([7, 127, 254].map(async value => {
     const data = Buffer.alloc(image.bytes, value)
     const encoded = data.toString('base64')
-    const dataBase64 = value === 127 ? encoded.slice(0, 1048580) + '\n' + encoded.slice(1048580) : encoded
+    const dataBase64 = value === 127 ? encoded.slice(0, 1048580) + '\n' + encoded.slice(1048580)
+      : value === 254 ? ' ' + encoded.replaceAll('/', '_').replaceAll('+', '-').replace(/=+$/, '') + '=ignored'
+      : encoded
     const { host } = fixture({
       canvasImage: () => image,
       readCanvasImage: async () => ({ sha256: image.sha256, mimeType: image.mime, dataBase64, size: 'full' })
