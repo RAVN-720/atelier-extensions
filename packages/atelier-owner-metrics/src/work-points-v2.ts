@@ -1,4 +1,4 @@
-import { intakePolicy, ledgerPages, ledgerPlan, createSettlement, deliveryRows, pointsPolicy } from './owner-kpi'
+import { intakePolicy, ledgerPages, ledgerPlan, createSettlement, createEvidence, deliveryRows, pointsPolicy } from './owner-kpi'
 import type Database from 'better-sqlite3'
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
@@ -27,7 +27,7 @@ const { lastJsonValue } = host["___shared_model_json"]
  * Docs: docs/efficiency.md, docs/atelier-owner.md.
  */
 
-const FIBONACCI = [1, 2, 3, 5, 8, 13, 21, 34] as const
+const FIBONACCI = Array.from({ length: 8 }, (_, i) => pointsPolicy().point_scale(i))
 
 
 interface WorkPointAnchor { readonly points: number; readonly taskId: string; readonly title: string; readonly evidence: string }
@@ -122,11 +122,12 @@ interface WorkPointDeps { judge?: Judge; diff?: Diff; onMain?: OnMain }
 
 
 /** Nearest scale point on a log scale: 4 snaps to 3 or 5, 30 to 34. */
-function snapPoints(value: number): number {
-  const v = Math.max(1, value)
-  return FIBONACCI.reduce((best, p) => Math.abs(Math.log(p / v)) < Math.abs(Math.log(best / v)) ? p : best, FIBONACCI[0] as number)
+function pointRank(value: number): number {
+  const v = Math.max(1, value), low = pointsPolicy().point_lower(v)
+  const high = FIBONACCI[low + 1]
+  return high && Math.abs(Math.log(high / v)) < Math.abs(Math.log(FIBONACCI[low] / v)) ? low + 1 : low
 }
-
+const snapPoints = (value: number) => FIBONACCI[pointRank(value)]
 
 function parseWorkJudgment(text: string, model = smallDecision('points').model!): WorkJudgment | null {
   const value = lastJsonValue(text, '{')
@@ -143,7 +144,7 @@ function parseWorkJudgment(text: string, model = smallDecision('points').model!)
 
 
 /** Scale steps between two point values (5 vs 8 is one step). */
-const pointSteps = (a: number, b: number) => Math.abs(FIBONACCI.indexOf(snapPoints(a) as never) - FIBONACCI.indexOf(snapPoints(b) as never))
+const pointSteps = (a: number, b: number) => Math.abs(pointRank(a) - pointRank(b))
 
 
 interface StageRow { name: string | null; role: string | null; status: string; output: string | null; completedAt: number | null }
@@ -461,21 +462,30 @@ const TEST_FILE = /(\.test\.|\.spec\.|(^|\/)tests?\/|(^|\/)test_|__tests__)/
 
 /** Diff totals over every commit in the range. */
 function parseNumstat(out: string): DiffEvidence {
-  const diff: DiffEvidence = { files: 0, insertions: 0, deletions: 0, testFiles: 0, areas: [], commits: [] }
-  const files = new Set<string>(), areas = new Map<string, number>()
-  for (const line of out.split('\n')) {
-    if (line.startsWith('@')) { diff.commits.push(line.slice(1).trim()); continue }
-    const [added, deleted, path] = line.split('\t')
+  const { numstat, numstat_finish: finish, numstat_read: read } = createEvidence()
+  const seen = new Set<string>(), ids = new Map<string, number>(), names: string[] = [], commits: string[] = []
+  // Slice strings can pin the entire git output while the remote judge runs.
+  // Only detach values returned to the caller. UTF-16 preserves every code unit.
+  const detach = (text: string) => Buffer.from(text, 'utf16le').toString('utf16le')
+  // RegExp.lastMatch can also retain the full input, including through
+  // a matching path substring. Scan separators and test detached paths.
+  for (let offset = 0; offset < out.length;) {
+    const newline = out.indexOf('\n', offset)
+    const line = out.slice(offset, newline < 0 ? out.length : newline)
+    offset = newline < 0 ? out.length : newline + 1
+    if (line.startsWith('@')) { commits.push(detach(line.slice(1).trim())); continue }
+    const [added, deleted, path] = line.split('\t', 3)
     if (!path) continue
-    files.add(path)
-    if (added !== '-') { diff.insertions += Number(added) || 0; diff.deletions += Number(deleted) || 0 }
-    const area = path.split('/').slice(0, path.startsWith('src/') ? 2 : 1).join('/')
-    areas.set(area, (areas.get(area) ?? 0) + 1)
+    const fresh = !seen.has(path)
+    if (fresh) seen.add(path)
+    const area = path.split('/', path.startsWith('src/') ? 2 : 1).join('/')
+    if (!ids.has(area)) { ids.set(area, names.length); names.push(area) }
+    numstat(ids.get(area)!, fresh, fresh && TEST_FILE.test(detach(path)), added === '-', Number(added), Number(deleted))
   }
-  diff.files = files.size
-  diff.testFiles = [...files].filter(path => TEST_FILE.test(path)).length
-  diff.areas = [...areas].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([area]) => area)
-  return diff
+  finish()
+  const areas: string[] = []
+  for (let i = 4; read(i); i++) areas.push(detach(names[read(i) - 1]))
+  return { files: read(0), insertions: read(1), deletions: read(2), testFiles: read(3), areas, commits }
 }
 
 
@@ -620,15 +630,9 @@ interface WorkPointsDrift { checks: number; same: number; withinOneStep: number;
 function workPointsDrift(db: Database.Database, now: number): WorkPointsDrift {
   const rows = db.prepare('SELECT points, rejudged FROM work_points_v2_checks WHERE version=? AND checked_at>=?')
     .iterate(workPointsVersion(), now - WORK_POINT_RULES.driftWindowMs) as Iterable<{ points: number; rejudged: number }>
-  let checks = 0, same = 0, withinOneStep = 0, total = 0
-  for (const row of rows) {
-    const steps = pointSteps(row.points, row.rejudged)
-    checks++
-    total += steps
-    if (steps === 0) same++
-    if (steps <= 1) withinOneStep++
-  }
-  return { checks, same, withinOneStep, meanSteps: checks ? total / checks : null }
+  const { point_check: check, point_drift: read } = createEvidence()
+  for (const row of rows) check(pointRank(row.points), pointRank(row.rejudged))
+  return { checks: read(0), same: read(1), withinOneStep: read(2), meanSteps: read(0) ? read(3) : null }
 }
 
 

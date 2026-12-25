@@ -12,7 +12,19 @@ import type { OwnerMetricsHost } from '@atelier-main/owner-metrics-host'
 import type { IncidentAssessment, IncidentEnd } from '@atelier-main/workflow-incident-types'
 import type { OwnerMetricsEnv } from './index'
 
+interface Evidence {
+  numstat(area: number, fresh: boolean, test: boolean, binary: boolean, added: number, deleted: number): void
+  numstat_finish(): void
+  numstat_read(index: number): number
+  point_check(a: number, b: number): void
+  point_drift(index: number): number
+}
+// One short-lived fold per input. No commit, path or release output crosses this ABI.
+export const createEvidence = () => new WebAssembly.Instance(moduleBytes).exports as unknown as Evidence
+
 interface Kernel {
+  point_scale(i: number): number
+  point_lower(value: number): number
   point_rule(index: number): number
   delivery_state(canceled: boolean, done: boolean, live: boolean, judged: boolean, failed: boolean): number
   delivery_failed(attempts: number): number
@@ -127,7 +139,7 @@ export function deliveryRows() {
   const reader = kernel()
   return stageQuery ??= Buffer.from(reader.memory.buffer, reader.delivery_rows_ptr(), reader.delivery_rows_len()).toString()
 }
-export function pointsPolicy(): Pick<Kernel, 'delivery_stage' | 'delivery_time' | 'delivery_state' | 'delivery_retry' | 'delivery_failed' | 'point_rule'> {
+export function pointsPolicy(): Pick<Kernel, 'delivery_stage' | 'delivery_time' | 'delivery_state' | 'delivery_retry' | 'delivery_failed' | 'point_rule' | 'point_scale' | 'point_lower'> {
   return kernel()
 }
 function nullable(n: number) { return Number.isNaN(n) ? null : n }
