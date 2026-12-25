@@ -5,7 +5,7 @@
     "zh-TW": "負責人自動化",
     "en": "Owner Automation"
   },
-  "version": "1.5.12",
+  "version": "1.5.13",
   "description": "Optional owner charters, role policies, schedules and status view",
   "type": "commonjs",
   "main": "./index.cjs",
