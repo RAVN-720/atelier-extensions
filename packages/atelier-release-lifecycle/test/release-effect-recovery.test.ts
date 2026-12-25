@@ -5,6 +5,7 @@ import Database from 'better-sqlite3'
 import { migrateReleaseLifecycle } from '@atelier-main/db/release-lifecycle'
 import { ReleaseLifecycleStore } from '../src/release-lifecycle-store'
 import { reconcileStoredReleaseEffects } from '../src/recovery-host'
+import { recoverySql } from '../src/host'
 const mocked = vi.hoisted(() => ({ db: null as unknown as Database.Database, execute: vi.fn() }))
 vi.mock('@atelier-main/db', () => ({ getDb: () => ({ $client: mocked.db }) }))
 vi.mock('../src/release-effects', () => ({ executeReleaseEffect: (input: unknown) => mocked.execute(input) }))
@@ -133,4 +134,21 @@ it.each([65535, 65536, 65537, 1048576])('checks frozen payload bytes before load
   expect(await reconcileStoredReleaseEffects(() => {}, () => {})).toEqual({ checked: expected, confirmed: expected })
   expect(mocked.execute).toHaveBeenCalledTimes(expected)
   expect(!!mocked.db.prepare("SELECT kind FROM release_audit WHERE kind='effect-recovery-invalid'").get()).toBe(!expected)
+})
+
+it('reads only routing metadata until an unpaused completion actually needs output', () => {
+  const db = mocked.db
+  db.exec('CREATE TEMP TABLE task_stage_records(id TEXT, visit_id TEXT, status TEXT, output TEXT, user_paused_at INTEGER, created_at INTEGER)')
+  const put = db.prepare("INSERT INTO task_stage_records VALUES (?, 'visit', ?, ?, ?, 1)")
+  put.run('a', 'done', 'old', null)
+  put.run('b', 'waiting', 'x'.repeat(1024 * 1024), null)
+  const route = db.prepare(recoverySql.previous)
+  const latest = db.prepare(recoverySql.record)
+  expect(route.get('visit')).toEqual({ status: 'waiting', user_paused_at: null, created_at: 1 })
+  expect(latest.get('visit')).toMatchObject({ id: 'b', output: null })
+  put.run('c', 'done', 'paused', 0)
+  expect(latest.get('visit')).toMatchObject({ id: 'c', output: null })
+  put.run('d', 'done', 'committed', null)
+  expect(latest.get('visit')).toMatchObject({ id: 'd', output: 'committed' })
+  expect(route.get('visit')).not.toHaveProperty('output')
 })

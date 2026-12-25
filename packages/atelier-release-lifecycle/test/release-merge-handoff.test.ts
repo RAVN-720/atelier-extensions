@@ -149,7 +149,7 @@ it.each(['active', 'done-unrouted pending signal', 'done-unrouted consumed signa
     const { ReleaseLifecycleStore } = await import('../src/release-lifecycle-store')
   const { executeReleaseEffect } = await import('../src/release-effects')
   const { releaseStageBlocker } = await import('../src/release-runtime')
-  const { reattestRelease, recoverReleaseRoute } = await import('../src/release-route-recovery')
+  const { reattestRelease, recoverReleaseRoute } = await import('../src/recovery-host')
   const { agentDir } = await import('@atelier-main/paths')
   const { mkdirSync, writeFileSync } = await import('node:fs')
   const id = `merge-mode-cycle-${visitState.replace(/ /g, '-')}`, db = getDb(), sql = db.$client

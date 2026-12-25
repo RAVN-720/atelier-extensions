@@ -24,7 +24,7 @@ import { tasks, workflows, workflowNodes, taskNodeVisits, taskStageRecords, work
 import { eq } from 'drizzle-orm'
 import type { ReleaseSubject, ReleaseRoundSubmission } from '@atelier-shared/release-lifecycle'
 import { closeTask } from '@atelier-main/task-closure'
-import { reattestRelease, recoverReleaseRoute } from '../src/release-route-recovery'
+import { reattestRelease, recoverReleaseRoute } from '../src/recovery-host'
 const root = mkdtempSync(join(tmpdir(), 'release-integration-')), old = process.env.ATELIER_DATA
 let now = 1800000000000
 beforeAll(() => { process.env.ATELIER_DATA = root; initDb(); migrateReleaseLifecycle(getDb().$client); migrateReleaseRuntime(getDb().$client) })
