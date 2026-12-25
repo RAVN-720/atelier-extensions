@@ -1,4 +1,4 @@
-import { canvasMaterializer } from '../src/canvas-materialization'
+import { canvasMaterializer } from '../rust/materialize.mjs'
 import Database from 'better-sqlite3'
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -332,4 +332,24 @@ it('keeps partial ranks, grouped cases and remaining display order separate acro
   })
   expect(doc.pages[0].sections?.map(section => section.id)).toEqual(['p-0123456789ab-3', 'p-0123456789ab'])
   expect(doc.pages.slice(1).map(page => page.id)).toEqual(['p-0123456789ab-2', 'p-0123456789ab-4'])
+})
+
+it('reuses the last matching image and skips unrelated historical pages without pictures', async () => {
+  const key = 'p-0123456789ab/before'
+  const digest = () => '0123456789abcdef'
+  const old = { id: 'before', image: { sha256: 'old' } }
+  const current = { id: key, image: { sha256: 'current' } }
+  const previous = { sources: { [key]: 'fixture.png' }, doc: { pages: [
+    { id: 'p-0123456789ab', blocks: [old] }, { id: 'group', sections: [], blocks: [current] }
+  ] } }
+  const copyPicture = vi.fn()
+  const report = { cases: [{ id: 'sample', title: 'Sample', before: { shot: { path: 'fixture.png' } } }] }
+  const first = await canvasMaterializer.report({ report, previous, digest, copyPicture })
+  expect(copyPicture).not.toHaveBeenCalled()
+  expect(first.doc.pages[0].blocks[0].image).toBe(current.image)
+  expect(first.sources).toEqual(previous.sources)
+  const unread = { sources: {}, doc: { pages: [{ get blocks() { throw Error('unnecessary previous read') } }] } }
+  const next = await canvasMaterializer.report({ previous: unread, digest, copyPicture,
+    report: { cases: [{ id: 'sample', title: 'Sample', after: { text: 'text only' } }] } })
+  expect(next.doc.pages[0].blocks[0].text).toBe('text only')
 })

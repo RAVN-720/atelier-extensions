@@ -100,6 +100,9 @@ interface QueueKernel {
   attachment_decode(size: number, last: boolean): number
   mention_input(size: number): number
   mentions(): number
+  rest_ms(elapsed: number): number
+  sides(before: boolean, beforeShot: boolean, after: boolean, afterShot: boolean): number
+  select_images(requests: number, pages: number): void
   order_input(words: number): number
   order_plan(producer: number, cases: number, keys: number): number
   order_output(): number
@@ -114,4 +117,6 @@ interface QueueKernel {
   start_queued(enabled: boolean, recipients: number): boolean
 }
 const compiled = new WebAssembly.Module(Buffer.from(wasm, 'base64'))
-export const canvasKernel = () => new WebAssembly.Instance(compiled).exports as unknown as QueueKernel
+const noImages = { blocks: () => 0, target: () => 0, keep: () => {} }
+export const canvasKernel = (images: WebAssembly.ModuleImports = noImages) => new WebAssembly.Instance(compiled, { images }).exports as unknown as QueueKernel
+export const smallKernel = canvasKernel()
