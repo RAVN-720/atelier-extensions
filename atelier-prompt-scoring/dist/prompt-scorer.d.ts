@@ -249,6 +249,12 @@ export declare function createWorkflowScore(): {
     clarity_penalty: (emphasis: boolean, long: boolean, negative: boolean, vague: boolean, mixed: boolean) => number;
     page_score: (rules: number, conflicts: number, layers: number, copies: number, penalty: number, broken: number, size: number, budget: number, points: number, cap: number) => number;
 };
+export declare const placement: {
+    target: (tag: number, picked: boolean, inWorkflow: boolean) => number;
+    review: (known: boolean, unjudgeable: boolean, current: boolean) => number;
+    limit: (slot: number) => number;
+    firstLine(text: string, short?: boolean): string;
+};
 export declare const scoreSchedule: {
     service: (slot: number) => number;
     reload: (age: number) => number;
