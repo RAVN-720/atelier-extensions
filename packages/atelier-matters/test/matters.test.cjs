@@ -191,6 +191,8 @@ test('preserves monitor scheduling, notices across continuation and seen state',
   assert.equal(summary.unread, true)
   assert.equal(summary.attention, 'notice')
   assert.equal(summary.summary, draft.summary)
+  assert.equal(summary.doneCondition, draft.doneCondition)
+  assert.deepEqual(summary.identifiers, draft.identifiers)
   assert.ok(summary.timeline.some(entry => entry.kind === 'fallback'))
   assert.ok(summary.timeline.some(entry => entry.kind === 'notified' && entry.unread))
   assert.deepEqual(service.markMatterSeen({ projectId }), { ok: true, seenAt: f.now() })

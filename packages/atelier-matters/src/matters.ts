@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { MatterRow, StoreBinding } from './host'
-const { MATTER_CLOSE_KEY, summarySql, matterSlug, appendMatterLog, createMatterStore, lastMatterLogLine, matterTimestamp } = require('../dist/matter-store.js') as StoreBinding
+const { agentsTemplate, MATTER_CLOSE_KEY, summarySql, matterSlug, appendMatterLog, createMatterStore, lastMatterLogLine, matterTimestamp } = require('../dist/matter-store.js') as StoreBinding
 const { buildMatterTimeline, matterLogMarker, parseMatterAgents, readMatterLog } = require('../dist/matter-log.js') as {
   matterLogMarker(kind: 'start'): string
   parseMatterAgents(text: string): Pick<MatterDetail, 'summary' | 'doneCondition' | 'identifiers'>
@@ -104,27 +104,13 @@ export function createMatterService({
   /** The matter's own instruction file; the monitor reads it as its working directory's AGENTS.md. */
   function agentsFile(draft: MatterDraft, projectId: string): string {
     const identifiers = Object.entries(draft.identifiers)
-    return `# Matter: ${draft.title}
-
-  Atelier matter \`${projectId}\`: a temporary project its monitor checks on its own schedule until the user confirms it is done (docs/matters.md in the Atelier repo).
-
-  ## What this is
-  ${draft.summary}
-
-  ## Identifiers
-  ${identifiers.length ? identifiers.map(([label, value]) => `- ${label}: ${value}`).join('\n') : '- (none recorded)'}
-
-  ## Sources to check
-  ${draft.sources.map(source => `- ${source}`).join('\n')}
-
-  ## Done condition
-  ${draft.doneCondition}
-
-  ## Rules
-  - Read-only. Sending a reply, submitting a form or paying needs the user's approval of that exact action first.
-  - Notify the user only on a real change (approval, closure, deadline, amount change, reply received) or when they must decide or act; a quiet run only appends to log.md.
-  - Records: log.md (dated entries in ${matterTimeZone()}, newest last) and evidence/ (sanitized screenshots and exports). Secrets never go in this folder.
-  `
+    const parts = [draft.title, projectId,
+      draft.summary,
+      identifiers.length ? identifiers.map(([label, value]) => `- ${label}: ${value}`).join('\n') : '- (none recorded)',
+      draft.sources.map(source => `- ${source}`).join('\n'),
+      draft.doneCondition,
+      matterTimeZone()]
+    return agentsTemplate.replace(/\{\}/g, () => parts.shift()!)
   }
 
   function writeFolder(directory: string, draft: MatterDraft, projectId: string, now: number, nextCheckAt: number): void {

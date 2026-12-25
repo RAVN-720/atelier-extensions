@@ -58,6 +58,27 @@ Reply in 1–2 Traditional Chinese sentences: what you checked and when the next
     concat!(summary!(), " AND p.id = ?"),
     concat!(summary!(), "  ORDER BY p.created_at DESC"),
     concat!(summary!(), " AND p.status = ? ORDER BY p.created_at DESC"),
+    r##"# Matter: {}
+
+  Atelier matter `{}`: a temporary project its monitor checks on its own schedule until the user confirms it is done (docs/matters.md in the Atelier repo).
+
+  ## What this is
+  {}
+
+  ## Identifiers
+  {}
+
+  ## Sources to check
+  {}
+
+  ## Done condition
+  {}
+
+  ## Rules
+  - Read-only. Sending a reply, submitting a form or paying needs the user's approval of that exact action first.
+  - Notify the user only on a real change (approval, closure, deadline, amount change, reply received) or when they must decide or act; a quiet run only appends to log.md.
+  - Records: log.md (dated entries in {}, newest last) and evidence/ (sanitized screenshots and exports). Secrets never go in this folder.
+  "##,
 ];
 #[no_mangle]
 pub extern "C" fn text_ptr(index: usize) -> *const u8 {

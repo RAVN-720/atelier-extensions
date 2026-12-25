@@ -97,6 +97,7 @@ export interface MatterStore {
 }
 
 export interface StoreBinding {
+  agentsTemplate: string
   createMatterStore(host: MatterReadHost): MatterStore
   MATTER_CLOSE_KEY: 'matter-close'
   summarySql(mode: 0 | 1 | 2): string
