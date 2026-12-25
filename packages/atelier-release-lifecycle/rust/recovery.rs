@@ -38,6 +38,37 @@ pub extern "C" fn recovery_position(
 // has checked its byte length. The host also checks the resulting UTF-8 size.
 // Ship each key with its SQL so reordering reads cannot rebind a write.
 const QUERIES: &str = concat!(
+    "handoffs\0",
+    r"SELECT COUNT(*) AS n FROM release_merge_handoffs WHERE lifecycle_id=? AND generation=? AND mode_generation<?",
+    "\0",
+    "receipts\0",
+    r"SELECT COUNT(*) AS n FROM release_stage_receipts WHERE task_id=? AND generation=? AND kind<>'wait' AND json_valid(payload) AND json_extract(payload,'$.modeGeneration')<?",
+    "\0",
+    "holding\0",
+    r"SELECT id FROM release_effects WHERE lifecycle_id=? AND state IN ('sending','uncertain','blocked') LIMIT 1",
+    "\0",
+    "proof\0",
+    r"SELECT id FROM release_proofs WHERE lifecycle_id=? AND kind='merge'",
+    "\0",
+    "notice\0",
+    r"SELECT id FROM release_effects WHERE lifecycle_id=? AND kind='merged_notice' AND state='confirmed'",
+    "\0",
+    "evidence\0",
+    r"SELECT id FROM release_evidence WHERE lifecycle_id=?",
+    "\0",
+    "running\0",
+    r"SELECT id FROM task_stage_records WHERE visit_id=? AND status='running'",
+    "\0",
+    "visit\0",
+    r"SELECT node_id FROM task_node_visits WHERE id=? AND task_id=? AND status='active'",
+    "\0",
+    "previous\0",
+    r"SELECT status,created_at,user_paused_at FROM task_stage_records WHERE visit_id=? ORDER BY created_at DESC,id DESC LIMIT 1",
+    "\0",
+    "route\0",
+    r"INSERT INTO task_stage_records(id,task_id,node_id,visit_id,status,output,created_at,completed_at)
+      VALUES(?,?,?,?,'done',?,?,?)",
+    "\0",
     "candidates\0",
     r"SELECT e.id,l.task_id,l.generation,e.kind,e.logical_key,e.state,
       COALESCE(json_extract(l.subject,'$.sourceIssue.id'),'local:'||l.task_id) AS scope
@@ -82,7 +113,7 @@ const QUERIES: &str = concat!(
     r"SELECT visit_id FROM work_sessions WHERE visit_id=? AND (paused<>0 OR dialogue_id IS NOT NULL)",
     "\0",
     "record\0",
-    r"SELECT id,status,output,user_paused_at FROM task_stage_records WHERE visit_id=? ORDER BY created_at DESC,id DESC LIMIT 1",
+    r"SELECT id,status,CASE WHEN status='done' AND user_paused_at IS NULL THEN output END AS output,user_paused_at FROM task_stage_records WHERE visit_id=? ORDER BY created_at DESC,id DESC LIMIT 1",
     "\0",
     "committed\0",
     r"SELECT output FROM task_node_visits WHERE id=? AND task_id=? AND status='done'",
@@ -174,6 +205,50 @@ fn no_scan_when_busy_or_on_hold() {
         assert!(!scan_open(true, true, false, busy));
         assert!(!scan_open(true, false, true, busy));
     }
+}
+
+// Route only from an accepted pass. The host must still verify the graph,
+// current scope, saved report and release control before taking this branch.
+#[no_mangle]
+pub extern "C" fn round_route(observation: bool, initial: bool, pending: bool) -> u32 {
+    match (observation, initial, pending) {
+        (true, _, true) => 0,  // observation still due
+        (_, true, true) => 1,  // schedule observation
+        (_, true, false) => 2, // ready
+        _ => 3,                // all checks passed
+    }
+}
+#[no_mangle]
+pub extern "C" fn route_open(paused: bool, done: bool, running: bool) -> bool {
+    !paused && !done && !running
+}
+#[no_mangle]
+pub extern "C" fn attestation_checks(handoff: bool, receipt: bool) -> u32 {
+    if handoff {
+        2
+    } else if receipt {
+        1
+    } else {
+        0
+    }
+}
+
+#[test]
+fn a_handoff_always_needs_merge_proof() {
+    for receipt in [false, true] {
+        assert_eq!(attestation_checks(true, receipt), 2);
+        assert_eq!(attestation_checks(false, receipt), receipt as u32);
+    }
+}
+#[test]
+fn no_overwrite_of_live_paused_or_completed_attempts() {
+    for b in 0..8 {
+        assert_eq!(route_open(b & 1 != 0, b & 2 != 0, b & 4 != 0), b == 0);
+    }
+    assert_eq!(round_route(true, false, true), 0);
+    assert_eq!(round_route(false, true, true), 1);
+    assert_eq!(round_route(false, true, false), 2);
+    assert_eq!(round_route(true, false, false), 3);
 }
 
 #[cfg(test)]

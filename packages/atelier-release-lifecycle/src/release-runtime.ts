@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { getDb, RELEASE_POLICY_MISSING, releaseReplacement, releaseRoleForVisit, unservedReplacement, isReleaseRole, RELEASE_ROLE_KEYS, releaseGraphMatches, releaseRoleNames, ValidationError, incidentCompletionAllowed, releaseIssueLinks, releaseTrackerId } from './host'
+import { getDb, recoverySql, RELEASE_POLICY_MISSING, releaseReplacement, releaseRoleForVisit, unservedReplacement, isReleaseRole, RELEASE_ROLE_KEYS, releaseGraphMatches, releaseRoleNames, ValidationError, incidentCompletionAllowed, releaseIssueLinks, releaseTrackerId } from './host'
 import { ReleaseInvariantError, ReleaseLifecycleStore, ReleaseWait, latchReleaseFailure } from './release-lifecycle-store'
 import type { ReleaseRoundClaim, ReleaseSubject } from '@atelier-shared/release-lifecycle'
 import { recheckReleaseEvidence } from './release-evidence'
@@ -42,6 +42,11 @@ export function assertReleasePolicy(taskId: string): void {
   if (control.mode !== 'active' || control.circuitReason)
     throw new ReleaseWait('發布驗證尚未啟用或已暫停。', Date.now() + 60_000)
 }
+// Materialize only IDs and close the read before a failed recheck can latch the circuit.
+export function retainedIds(db: ReleaseLifecycleStore['db'], lifecycleId: string) {
+  return db.prepare(recoverySql.evidence).pluck().all(lifecycleId) as string[]
+}
+
 /** Every successful task exit shares this predicate, including missing enrollment. */
 export function releaseCompletionBlocker(taskId: string, finishingVisitId?: string): string | null {
   const { task, enrolled, hasLifecycle } = releasePolicy(taskId)
@@ -58,7 +63,7 @@ export function releaseCompletionBlocker(taskId: string, finishingVisitId?: stri
   const sql = getDb().$client
   if (!incidentCompletionAllowed(sql, taskId)) return '環境事件尚未排除並驗證。'
   if (
-    sql.prepare("SELECT id FROM workflow_tokens WHERE task_id=? AND status='pending'").get(taskId) ||
+    sql.prepare(recoverySql.pending).get(taskId) ||
     sql
       .prepare("SELECT id FROM agent_interactions WHERE (task_id=? OR scope_id=?) AND status='pending'")
       .get(taskId, taskId) ||
@@ -76,10 +81,7 @@ export function releaseCompletionBlocker(taskId: string, finishingVisitId?: stri
     return '仍有人工確認或其他分支尚未完成。'
   if (!releaseSourceLinkIntact(taskId)) return '原始議題關聯已變更，不能沿用完成證據。'
   try {
-    for (const row of getDb()
-      .$client.prepare('SELECT id FROM release_evidence WHERE lifecycle_id=?')
-      .all(lifecycle.id) as Array<{ id: string }>)
-      recheckReleaseEvidence(row.id, taskId)
+    for (const id of retainedIds(getDb().$client, lifecycle.id)) recheckReleaseEvidence(id, taskId)
   } catch {
     return '結案截圖已遺失或變更。'
   }

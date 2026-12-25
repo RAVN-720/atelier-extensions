@@ -4,7 +4,7 @@
   "displayNames": {"zh-TW": "發佈驗證", "en": "Release Verification"},
   "tags": ["releases", "checks"],
   "category": "workflow",
-  "version": "1.1.6",
+  "version": "1.1.7",
   "description": "Release lifecycle engine for pinned release graphs: merge evidence, production rounds, tracker effects and rollout control",
   "private": true,
   "type": "commonjs",
