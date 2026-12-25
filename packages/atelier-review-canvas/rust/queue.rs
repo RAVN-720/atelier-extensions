@@ -1,5 +1,10 @@
 //! IDs are local to one durable queue snapshot. Slot zero represents a
 //! running canvas or a row deferred to the next pass.
+mod mentions;
+mod pages;
+fn whitespace(c: char) -> bool {
+    c == '\u{feff}' || (c.is_whitespace() && c != '\u{85}')
+}
 use std::cell::RefCell;
 const PER_HOST: usize = 3;
 const PER_TURN: usize = 20;
