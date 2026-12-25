@@ -5,7 +5,7 @@ import { QuotaProperties } from './QuotaProperties'
 import { useCallback, useRef, useState } from 'react'
 import { noResourceSubscription, useRefreshResource } from './useRefreshResource'
 import { quotaSettingsPatch, validateQuotaSettings } from '../src/shared/quota'
-import type { QuotaSettings } from '../src/shared/contracts/system'
+import type { QuotaSettings } from '../src/shared/quota'
 import type { ViewClient as WorkspaceClient } from './bridge'
 import { errorText, FirstRead, Notice } from './settings-parts'
 

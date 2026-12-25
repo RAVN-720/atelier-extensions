@@ -5,7 +5,7 @@ import { Button } from '../../../view-ui/Controls'
 import { QuotaProperties } from './QuotaProperties'
 import { useEffect, useRef, useState } from 'react'
 import { LoadingSkeleton } from '../../../view-ui/LoadingSkeleton'
-import type { QuotaSettings } from '../src/shared/contracts/system'
+import type { QuotaSettings } from '../src/shared/quota'
 import { quotaSettingsPatch, validateQuotaSettings, type QuotaSettingsUpdate } from '../src/shared/quota'
 import type { ViewClient } from './bridge'
 const message = (error: unknown) => error instanceof Error ? error.message : String(error)

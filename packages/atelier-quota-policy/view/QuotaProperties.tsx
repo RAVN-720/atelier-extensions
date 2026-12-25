@@ -4,7 +4,7 @@ const { msg, t: uiText } = compiledMessages(viewCatalog)
 import { Clock3, Gauge, Hourglass, TrendingDown, Zap } from 'lucide-react'
 import { Switch } from '../../../view-ui/Switch'
 import { PropertyNumber } from '../../../view-ui/Properties'
-import type { QuotaSettings } from '../src/shared/contracts/system'
+import type { QuotaSettings } from '../src/shared/quota'
 import { QUOTA_SPRINT_AUTO_KEYS } from '../src/shared/quota'
 import { SettingsSection } from './settings-parts'
 

@@ -215,10 +215,6 @@ mod wasm {
         CLEAR
     }
     #[no_mangle]
-    pub extern "C" fn accept(matches: bool, connected: bool, used: f64, at: f64, now: f64) -> bool {
-        matches && connected && (0.0..=100.0).contains(&used) && at <= now
-    }
-    #[no_mangle]
     pub extern "C" fn decide(count: usize, cap: f64, latched: bool, exact: bool, now: f64) -> i32 {
         match evaluate(&mut Host, count, cap, latched, exact.then_some(now)) {
             None => -1,
@@ -233,3 +229,47 @@ mod wasm {
 
 #[cfg(test)]
 mod tests;
+
+#[no_mangle]
+pub extern "C" fn default_cap(claude: bool) -> f64 {
+    if claude {
+        90.0
+    } else {
+        95.0
+    }
+}
+
+// Only the newest eligible reading in a chronologically ordered poll
+// can settle the cap early. Unordered callers still sort before deciding.
+#[no_mangle]
+pub extern "C" fn sample(
+    matches: bool,
+    connected: bool,
+    used: f64,
+    at: f64,
+    now: f64,
+    latest: bool,
+    cap: f64,
+) -> u32 {
+    if !(matches && connected && (0.0..=100.0).contains(&used) && at <= now) {
+        0
+    } else if latest && used >= cap {
+        2
+    } else {
+        1
+    }
+}
+
+#[test]
+fn only_latest_valid_sample_can_clear_a_capped_account() {
+    assert_eq!(default_cap(false), 95.);
+    assert_eq!(default_cap(true), 90.);
+    for cap in [0., 72., 90., 95., 100.] {
+        assert_eq!(sample(true, true, cap, 1., 1., true, cap), 2);
+        assert_eq!(sample(true, true, cap, 1., 1., false, cap), 1);
+        assert_eq!(sample(true, false, cap, 1., 1., true, cap), 0);
+        assert_eq!(sample(false, true, cap, 1., 1., true, cap), 0);
+        assert_eq!(sample(true, true, cap, 2., 1., true, cap), 0);
+        assert_eq!(sample(true, true, f64::NAN, 1., 1., true, cap), 0);
+    }
+}
