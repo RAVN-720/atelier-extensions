@@ -2,7 +2,7 @@ import {afterEach,beforeEach,describe,expect,it} from 'vitest'
 import type Database from 'better-sqlite3'
 import {migratedMemoryDb} from '@atelier-test/migrated-db'
 import {latestPromptScoreRun} from '@atelier-main/prompt-score-store'
-import {moodSummary, promptScoreWakeReason, unreadPromptScore} from '../src/owners'
+import {readMoodWake, moodSummary, promptScoreWakeReason, unreadPromptScore} from '../src/owners'
 const taipei = (hhmm: string, day = '2026-11-13') => new Date(`${day}T${hhmm}:00+08:00`).getTime()
 let db: Database.Database
 beforeEach(() => { db = migratedMemoryDb() })
@@ -87,4 +87,29 @@ it('reads adjacent windows and preserves a mood whose source timestamp moved bet
   for (let i = 1; i < reads.length; i++) expect(reads[i][0]).toBe(reads[i - 1][1])
   expect(summary).toEqual({ moodAt: end + 2, urgent: true,
     detail: `user_mood: message:later conversation chat annoyed "${text.slice(0, 80)}"; message:earlier conversation chat upset "moved"` })
+})
+
+
+it('consumes projected mood text synchronously with the same order and cursor as legacy reads', () => {
+  const insert = db.prepare("INSERT INTO user_message_moods(source,source_id,occurred_at,mood,classified_at) VALUES (?,?,?,?,?)")
+  insert.run('message', 'a', 20, 'upset', 32)
+  insert.run('message', 'b', 10, 'annoyed', 31)
+  insert.run('message', 'seen', 19, 'upset', 30)
+  const full = ['a', 'b'].map(sourceId => ({ source: 'message' as const, sourceId, occurredAt: 20, text: sourceId.repeat(90), ref: { conversationId: 'chat' }, replyingTo: null, selfOwner: false }))
+  let closed = false
+  const legacy = readMoodWake({ userTexts: () => full }, db, 30)
+  const host = {
+    userTexts: () => { throw new Error('unexpected legacy read') },
+    *moodSnippets(_db: Database.Database, from: number, until: number) {
+      expect([from, until]).toEqual([10, 21])
+      try {
+        for (const row of full) yield { ...row, text: row.text.slice(0, 80) }
+      } finally { closed = true }
+    }
+  }
+  expect(readMoodWake(host, db, 30)).toEqual(legacy)
+  expect(closed).toBe(true)
+  expect(legacy?.moodAt).toBe(32)
+  expect(legacy?.detail.startsWith('user_mood: message:b ')).toBe(true)
+  expect(readMoodWake(host, db, 32)).toBeNull()
 })

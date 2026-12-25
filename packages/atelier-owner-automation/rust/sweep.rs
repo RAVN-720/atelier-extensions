@@ -1,6 +1,7 @@
 //! Shared read plans for Atelier and loop-owner sweeps. The host still
 //! decides who owns the conversation and performs the atomic replacement.
 const QUERIES:&str=concat!(
+    "moods\0SELECT source, source_id AS sourceId, occurred_at AS occurredAt, mood, classified_at AS classifiedAt FROM user_message_moods WHERE classified_at>? AND mood IN ('annoyed','upset') ORDER BY classified_at, source, source_id\0",
     "long\0SELECT 1 FROM messages WHERE conversation_id=? LIMIT 1 OFFSET ?\0",
     "turn\0SELECT completed_at FROM chat_turns WHERE conversation_id=? ORDER BY started_at DESC, rowid DESC LIMIT 1\0",
     "atelier\0SELECT task_id FROM owner_task_links ORDER BY created_at DESC LIMIT ?\0",

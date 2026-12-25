@@ -101,9 +101,9 @@ export const PROMPT_WAKE_RULES = { below: policy.minimum(), drop: policy.drop_si
 // Keep time ranges separate for overlapping reads and avoid spreading an
 // entire backlog onto the JavaScript call stack.
 type MoodRow = { source: string; sourceId: string; occurredAt: number; mood: string; classifiedAt: number }
-type UserText = ReturnType<OwnerAutomationHost['loop']['userTexts']>[number]
-export function moodSummary(moods: MoodRow[], read: (start: number, end: number) => UserText[]) {
-  const range = wakeKernel()
+type Snippet = { source: string; sourceId: string; text: string; ref?: { conversationId?: string } }
+export function moodSummary(moods: MoodRow[], read: (start: number, end: number) => Iterable<Snippet>) {
+  const range = wakeKernel(), limit = range.owner_limit(7)
   const wanted = new Map<string, Map<string, { conversation: string; snippet: string } | undefined>>()
   for (const row of moods) {
     range.observe(row.occurredAt, row.classifiedAt, row.mood === 'upset')
@@ -119,7 +119,7 @@ export function moodSummary(moods: MoodRow[], read: (start: number, end: number)
       const ids = wanted.get(row.source)
       if (ids?.has(row.sourceId) && !ids.get(row.sourceId)) ids.set(row.sourceId, {
         conversation: row.ref?.conversationId ?? '-',
-        snippet: Buffer.from(row.text.slice(0, 80), 'utf16le').toString('utf16le')
+        snippet: Buffer.from(row.text.slice(0, limit), 'utf16le').toString('utf16le')
       })
     }
   }
@@ -160,9 +160,18 @@ type OwnerWakeReason = 'daily_review' | 'task_update' | 'user_waiting' | 'user_m
 const NOTABLE: TaskState[] = ['done', 'canceled', 'failed', 'waiting', 'missing']
 
 
-type LoopHost = Omit<OwnerAutomationHost['loop'], 'latestPromptScoreAfter' | 'openTaskRecoveryIds'> & {
+type LoopHost = Omit<OwnerAutomationHost['loop'], 'latestPromptScoreAfter' | 'openTaskRecoveryIds' | 'moodSnippets'> & {
+  moodSnippets?(db: Database.Database, from: number, to: number): Iterable<Snippet>
   latestPromptScoreAfter?(db: Database.Database, after: number): PromptScoreRun | null
   openTaskRecoveryIds?(db: Database.Database, taskIds: readonly string[]): Iterable<string>
+}
+
+// Snapshot the small ordered classification rows before opening any text
+// cursor. Both optional and legacy reads are consumed synchronously.
+export function readMoodWake(host: Pick<LoopHost, 'moodSnippets' | 'userTexts'>, db: Database.Database, after: number) {
+  const moods = db.prepare(sweep.moods).all(after) as MoodRow[]
+  return moods.length ? moodSummary(moods, (from, to) =>
+    host.moodSnippets ? host.moodSnippets(db, from, to) : host.userTexts(db, from, to)) : null
 }
 
 /** Older hosts and malformed cursors retain the original JavaScript comparison.
@@ -201,7 +210,7 @@ export function createOwnerLoop(host: LoopHost) {
   const {
     client, dataDir, ensureOpenOwnerChat, listOwnerChats, residentBusy,
     notifyOwner, ownerDateOf, OWNER_TIME_ZONE, readOwnerState, writeOwnerState, upgradeDispatchMetrics,
-    seedDispatchOwner, listOwnerRows, getOwnerRow, seedAtelierOwner, isQuietHour, openUserWaits, userTexts,
+    seedDispatchOwner, listOwnerRows, getOwnerRow, seedAtelierOwner, isQuietHour, openUserWaits,
     userScoreRules, metricsAvailable, classifyUserMoods, sampleOwnerMetrics, admitOwnerRun, OwnerRunLimited,
     ownerQuotaUntil, AUTOMATIC_WAKE_KINDS, noteOwnerWakeFailure, OWNER_WAKE_FAILURE_BACKOFF_MS, hasRunningOwnerRun,
     OWNER_RUN_TITLES, startOwnerRun, DISPATCH_HANDLE, currentLaneQuota, activePaceAlarms, paceCauseSnapshot,
@@ -339,10 +348,8 @@ export function createOwnerLoop(host: LoopHost) {
       })
       const moodKey = `owners-user-mood:${owner.id}`
       const moodCursor = readOwnerState<{ moodAt: number; lastWake: number }>(db, moodKey) ?? { moodAt: owner.createdAt, lastWake: 0 }
-      const moods = db.prepare("SELECT source, source_id AS sourceId, occurred_at AS occurredAt, mood, classified_at AS classifiedAt FROM user_message_moods WHERE classified_at>? AND mood IN ('annoyed','upset') ORDER BY classified_at, source, source_id")
-        .all(moodCursor.moodAt) as MoodRow[]
-      if (moods.length) {
-        const summary = moodSummary(moods, (first, until) => userTexts(db, first, until))
+      const summary = readMoodWake(host, db, moodCursor.moodAt)
+      if (summary) {
         due.push({
           reason: 'user_mood', standalone: summary.urgent && !isQuietHour(now) && coalesced(now, moodCursor.lastWake),
           detail: summary.detail,
