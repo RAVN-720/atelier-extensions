@@ -3,7 +3,7 @@ import type Database from 'better-sqlite3'
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import type { OwnerMetricsHost } from '@atelier-main/owner-metrics-host'
-import type { OwnerMetricsEnv } from './env'
+import type { OwnerMetricsEnv } from './index'
 
 export function createWorkPointsV2(host: OwnerMetricsHost, modules: {  }, env: OwnerMetricsEnv) {
 const { getDb } = host["__db"]

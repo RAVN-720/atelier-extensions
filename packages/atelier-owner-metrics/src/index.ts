@@ -3,18 +3,22 @@ import { createAtelierOwnerScoreboard } from './atelier-owner-scoreboard'
 import { createOwnerKpi } from './owner-kpi'
 import { createOwnerMetrics as createMetricsModule } from './owner-metrics'
 import { createWorkPointsV2 } from './work-points-v2'
-import { createUserEngagement } from './user-engagement'
-import { createUserMood } from './user-mood'
+import { createUserServices } from './user-engagement'
 import type { OwnerMetricsHost } from '@atelier-main/owner-metrics-host'
-import { ownerMetricsEnv, type OwnerMetricsEnv } from './env'
+
+/** Read the active profile and host time zone on demand. */
+export type OwnerMetricsEnv = Required<Pick<ActivationContext, 'profile' | 'timeZone'>>
+
 export function createOwnerMetrics(host: OwnerMetricsHost, options: Partial<OwnerMetricsEnv> = {}) {
-const env = ownerMetricsEnv(options)
+const env: OwnerMetricsEnv = {
+  profile: options.profile ?? (() => ({})),
+  timeZone: options.timeZone ?? (() => Intl.DateTimeFormat().resolvedOptions().timeZone)
+}
 const modules0 = { ...{}, 'atelier-owner-scoreboard': createAtelierOwnerScoreboard(host, {}, env) }
 const modules1 = { ...modules0, 'work-points-v2': createWorkPointsV2(host, modules0, env) }
-const modules2 = { ...modules1, 'user-engagement': createUserEngagement(host, modules1, env) }
+const modules2 = { ...modules1, ...createUserServices(host, modules1, env) }
 const modules3 = { ...modules2, 'owner-kpi': createOwnerKpi(host, modules2) }
-const modules4 = { ...modules3, 'user-mood': createUserMood(host, modules3) }
-const modulesEfficiency = {...modules4,'efficiency-metrics':createEfficiencyMetrics(host,modules4)}
+const modulesEfficiency = {...modules3,'efficiency-metrics':createEfficiencyMetrics(host,modules3)}
 const modules5 = { ...modulesEfficiency, 'owner-metrics': createMetricsModule(host, modulesEfficiency) }
 const modules6 = { ...modules5, 'work-ledger': createWorkLedger(host) }
 return modules6

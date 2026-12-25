@@ -9,6 +9,10 @@ Deployment presence spans the workflow, while proof of success starts over at ea
 The host retains distinct checkout paths and the latest eight stage summaries, six test results and last verification for the prompt.
 Raw outputs stay out of Wasm and are discarded as the iterator advances.
 
+Rust applies the mood retry and request limits. The host streams source keys and keeps at most the next thirty eligible entries in timestamp and locale order.
+It reads chat and work-session content only for the selected batch, inside the same transaction. Eligible forms still need parsing to detect human text.
+Login and secret-request responses remain excluded by the SQL query.
+
 ## Host data
 
 - Owner days, quiet hours and day reports follow the host time zone (`context.timeZone()`). The view uses the browser's zone.
