@@ -10,8 +10,12 @@ export type { AgentOutputsHost, AgentOutputsRefs, AgentOutputsSummary, ArchiveOp
 interface ArchivePolicy {
   warn(a: bigint, b: bigint, c: bigint, d: bigint): number
   count(value: number, minimum: number): number
-  capacity(freed: number, before: number, after: number): number
-  failed(statusFailed: boolean, uploadFailed: boolean, error: boolean): number
+  output_size(previous: number, added: number): number
+  line_action(first: number, trimmedEnd: number): number
+  detach(units: number, parent: number): number
+  report(status: number, deleted: number, deletedTotal: number, planned: number, failed: number, kept: number, keptTotal: number,
+    archiveBytes: number, freed: number, before: number, after: number, outputs: boolean, pruned: number, prunedTotal: number,
+    queued: number, prunedBytes: number, plannedBytes: number, nonzero: boolean, error: boolean, uploadFailed: boolean): number
   max_stdout(): number
 }
 const compiled = new WebAssembly.Module(Buffer.from(wasm, 'base64'))
@@ -39,6 +43,10 @@ interface ChildReport {
   }>
 }
 const count = (value: unknown, min = 0) => typeof value === 'number' && !!policy.count(value, min)
+
+const size = (rows: unknown) => Array.isArray(rows) ? rows.length : -1
+const numeric = (value: unknown, fallback = NaN) => value === undefined ? fallback : typeof value === 'number' ? value : NaN
+const retain = (line: string, parent: number) => policy.detach(line.length, parent) ? Buffer.from(line, 'utf16le').toString('utf16le') : line
 
 /** Per-host values a profile package contributes for `atelier-agent-outputs` (SDK 1.17 `contributes.profiles`). */
 export interface AgentOutputsProfile {
@@ -91,9 +99,9 @@ function createArchiveService<Admission extends object, Refs extends AgentOutput
       }))
       activeChild = { child, closed }
       let stdout = '', partial = '', bytes = 0, failure: Error | null = null
-      child.stdout!.setEncoding('utf8').on('data', (chunk: string) => {
-        bytes += Buffer.byteLength(chunk)
-        if (bytes > AGENT_OUTPUTS_MAX_STDOUT) {
+      const read = (chunk: string) => {
+        bytes = policy.output_size(bytes, Buffer.byteLength(chunk))
+        if (bytes < 0) {
           stdout = partial = ''
           failure ??= new Error(`${label} report too large`)
           child.kill()
@@ -101,15 +109,16 @@ function createArchiveService<Admission extends object, Refs extends AgentOutput
         }
         // Only the last nonblank line is the report. Keep the incomplete line
         // across chunks without retaining an array of diagnostics.
-        const last = chunk.lastIndexOf('\n')
-        if (last < 0) { partial += chunk; return }
-        const first = chunk.indexOf('\n')
-        const complete = chunk.slice(first + 1, last).trimEnd()
-        const latest = complete ? complete.slice(complete.lastIndexOf('\n') + 1) : (partial + chunk.slice(0, first)).trimEnd()
-        if (latest) stdout = latest
-        partial = chunk.slice(last + 1)
-      })
-      child.on('message', (message: { type?: unknown; id?: unknown }) => {
+        const first = chunk.indexOf('\n'), last = chunk.lastIndexOf('\n')
+        const complete = first < 0 ? '' : chunk.slice(0, last).trimEnd()
+        const action = policy.line_action(first, complete.length)
+        if (!action) { partial += chunk; return }
+        const latest = action === 2 ? complete.slice(complete.lastIndexOf('\n') + 1) : (partial + chunk.slice(0, first)).trimEnd()
+        if (latest) stdout = retain(latest, chunk.length + partial.length)
+        partial = retain(chunk.slice(last + 1), chunk.length)
+      }
+      child.stdout!.setEncoding('utf8').on('data', read)
+      const respond = (message: { type?: unknown; id?: unknown }) => {
         if (typeof message?.id !== 'string') return
         let reply: Record<string, unknown>
         if (message.type === `${domain}-refs-request`) {
@@ -120,12 +129,19 @@ function createArchiveService<Admission extends object, Refs extends AgentOutput
           catch (error) { logError(error); reply = { type: `${domain}-homes`, id: message.id, error: 'Homes request failed' } }
         } else return
         try { child.send(reply, error => { if (error) logError(error) }) } catch (error) { logError(error) }
-      })
-      child.on('error', error => { failure ??= error })
-      child.on('close', (code, signal) => {
+      }
+      const failed = (error: Error) => { failure ??= error }
+      child.on('message', respond)
+      child.on('error', failed)
+      child.once('close', (code, signal) => {
+        // A retained ChildProcess must not keep the resolved stdout promise or IPC readers.
+        child.stdout!.off('data', read)
+        child.off('message', respond)
+        child.off('error', failed)
         if (failure) reject(failure)
         else if (code === 0 || code === 1) resolvePromise({ stdout: partial.trim() || stdout.trim(), exitCode: code })
         else reject(new Error(`${label} child exited with ${signal ?? code}`))
+        stdout = partial = ''
       })
     })
   }
@@ -178,22 +194,18 @@ function createArchiveService<Admission extends object, Refs extends AgentOutput
       const report = JSON.parse(stdout) as ChildReport
       const result = report.domains?.[domain]
       const archived = result?.archive
-      if (!result || !['archived', 'skipped', 'failed'].includes(result.status)
-        || ![result.deleted, result.planned, result.failed, result.kept].every(Array.isArray)
-        || (result.deletedCount !== undefined && !count(result.deletedCount, result.deleted.length))
-        || (result.keptCount !== undefined && !count(result.keptCount, result.kept.length))
-        || (archived != null && (typeof archived.prefix !== 'string' || typeof archived.objectName !== 'string' || !count(archived.bytes)))
-        || ![report.freedBytes, report.availableBefore, report.availableAfter].every(value => typeof value === 'number')
-        || !policy.capacity(report.freedBytes, report.availableBefore, report.availableAfter)) throw new Error(`Invalid ${domain} report`)
-      if (domain === 'agent-outputs' && (
-        (result.pruned !== undefined && !Array.isArray(result.pruned))
-        || (result.prunePlanned !== undefined && !Array.isArray(result.prunePlanned))
-        || (result.prunedCount !== undefined && !count(result.prunedCount, result.pruned?.length ?? 0))
-        || (result.prunedBytes !== undefined && !count(result.prunedBytes))
-        || (result.prunePlannedBytes !== undefined && !count(result.prunePlannedBytes)))) throw new Error('Invalid agent-outputs prune report')
-      if (exitCode !== 0 && !report.error) throw new Error(`${label} child exited with ${exitCode}`)
-      // Older installed scripts reported upload failures as skips.
-      const failure = !!policy.failed(result.status === 'failed', result.reason === 'upload-failed', !!report.error)
+      if (!result) throw new Error(`Invalid ${domain} report`)
+      const deleted = size(result.deleted), kept = size(result.kept), pruned = result.pruned === undefined ? 0 : size(result.pruned)
+      const state = policy.report(['archived', 'skipped', 'failed'].indexOf(result.status),
+        deleted, numeric(result.deletedCount, deleted), size(result.planned), size(result.failed), kept, numeric(result.keptCount, kept),
+        archived == null ? 0 : typeof archived.prefix === 'string' && typeof archived.objectName === 'string' ? numeric(archived.bytes) : NaN,
+        numeric(report.freedBytes), numeric(report.availableBefore), numeric(report.availableAfter), domain === 'agent-outputs',
+        pruned, numeric(result.prunedCount, pruned), result.prunePlanned === undefined ? 0 : size(result.prunePlanned),
+        numeric(result.prunedBytes, 0), numeric(result.prunePlannedBytes, 0), exitCode !== 0, !!report.error, result.reason === 'upload-failed')
+      if (state === 0) throw new Error(`Invalid ${domain} report`)
+      if (state === 1) throw new Error('Invalid agent-outputs prune report')
+      if (state === 2) throw new Error(`${label} child exited with ${exitCode}`)
+      const failure = state === 3
       const failures = failure ? { [domain]: result.reason ?? 'archive-failed' } : undefined
       // Disabled and preflight-failure reports may precede home inspection.
       const homes = report.homes ?? [], removedDirectories = report.removedDirectories ?? []

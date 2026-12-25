@@ -82,3 +82,113 @@ mod tests {
         assert!(!failed(false, false, false));
     }
 }
+
+// Negative sizes mean a required array was missing or malformed. Optional
+// counters default to the visible row count in the host. Never pass paths,
+// keys or child output across the Wasm boundary.
+#[no_mangle]
+pub extern "C" fn report(
+    status: i32,
+    deleted: f64,
+    deleted_total: f64,
+    planned: f64,
+    failed_rows: f64,
+    kept: f64,
+    kept_total: f64,
+    archive_bytes: f64,
+    freed: f64,
+    before: f64,
+    after: f64,
+    outputs: bool,
+    pruned: f64,
+    pruned_total: f64,
+    queued: f64,
+    pruned_bytes: f64,
+    planned_bytes: f64,
+    nonzero: bool,
+    error: bool,
+    upload_failed: bool,
+) -> u32 {
+    if !(0..=2).contains(&status)
+        || ![deleted, planned, failed_rows, kept, archive_bytes]
+            .into_iter()
+            .all(|n| count(n, 0.))
+        || !count(deleted_total, deleted)
+        || !count(kept_total, kept)
+        || !capacity(freed, before, after)
+    {
+        return 0;
+    }
+    if outputs
+        && (![pruned, queued, pruned_bytes, planned_bytes]
+            .into_iter()
+            .all(|n| count(n, 0.))
+            || !count(pruned_total, pruned))
+    {
+        return 1;
+    }
+    if nonzero && !error {
+        return 2;
+    }
+    // Older installed scripts reported upload failures as skips.
+    if failed(status == 2, upload_failed, error) {
+        3
+    } else {
+        4
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn output_size(previous: f64, added: f64) -> f64 {
+    let size = previous + added;
+    if previous < 0. || size > f64::from(max_stdout()) {
+        -1.
+    } else {
+        size
+    }
+}
+
+// No newline: append. No nonblank line after the first newline: join
+// the first line to the previous tail. Otherwise replace both fragments.
+#[no_mangle]
+pub extern "C" fn line_action(first: i32, trimmed_end: i32) -> u32 {
+    if first < 0 {
+        0
+    } else if trimmed_end <= first {
+        1
+    } else {
+        2
+    }
+}
+
+// Avoid pinning large diagnostic chunks through short V8 sliced strings.
+#[no_mangle]
+pub extern "C" fn detach(units: u32, parent: u32) -> bool {
+    parent >= 4096 && units >= 13 && units <= parent / 2
+}
+
+#[test]
+fn report_precedence() {
+    let run = |status, outputs, pruned, error| {
+        report(
+            status, 0., 0., 0., 0., 0., 0., 0., 1., 1., 2., outputs, pruned, 0., 0., 0., 0., true,
+            error, false,
+        )
+    };
+    assert_eq!(run(-1, true, -1., false), 0);
+    assert_eq!(run(0, true, -1., false), 1);
+    assert_eq!(run(0, false, -1., false), 2);
+    assert_eq!(run(0, false, -1., true), 3);
+}
+#[test]
+fn tail_limits() {
+    assert_eq!(line_action(-1, 0), 0);
+    assert_eq!(line_action(3, 3), 1);
+    assert_eq!(line_action(0, 2), 2);
+    let cap = f64::from(max_stdout());
+    assert_eq!(output_size(cap - 1., 1.), cap);
+    assert_eq!(output_size(cap, 1.), -1.);
+    assert_eq!(output_size(-1., 1.), -1.);
+    assert!(detach(13, 4096));
+    assert!(!detach(4096, 4096));
+}
