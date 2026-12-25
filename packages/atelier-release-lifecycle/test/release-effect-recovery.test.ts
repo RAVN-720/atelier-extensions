@@ -4,7 +4,7 @@ import { beforeEach, afterEach, it, expect, vi } from 'vitest'
 import Database from 'better-sqlite3'
 import { migrateReleaseLifecycle } from '@atelier-main/db/release-lifecycle'
 import { ReleaseLifecycleStore } from '../src/release-lifecycle-store'
-import { reconcileStoredReleaseEffects } from '../src/release-effect-recovery'
+import { reconcileStoredReleaseEffects } from '../src/recovery-host'
 const mocked = vi.hoisted(() => ({ db: null as unknown as Database.Database, execute: vi.fn() }))
 vi.mock('@atelier-main/db', () => ({ getDb: () => ({ $client: mocked.db }) }))
 vi.mock('../src/release-effects', () => ({ executeReleaseEffect: (input: unknown) => mocked.execute(input) }))
@@ -123,4 +123,14 @@ it('paces and reports malformed frozen payload instead of silently swallowing it
     (mocked.db.prepare('SELECT next_at FROM release_effects WHERE id=?').get(effect.id) as { next_at: number }).next_at,
   ).toBeGreaterThan(Date.now())
   expect(mocked.db.prepare("SELECT kind FROM release_audit WHERE kind='effect-recovery-held'").get()).toBeTruthy()
+})
+it.each([65535, 65536, 65537, 1048576])('checks frozen payload bytes before loading a %i-byte intent', async (size) => {
+  const { effect } = add('task')
+  const prefix = '{"evidenceId":"image","caption":"驗證"}'
+  const payload = prefix.padEnd(prefix.length + size - Buffer.byteLength(prefix))
+  mocked.db.prepare('UPDATE release_effects SET payload=? WHERE id=?').run(payload, effect.id)
+  const expected = size <= 65536 ? 1 : 0
+  expect(await reconcileStoredReleaseEffects(() => {}, () => {})).toEqual({ checked: expected, confirmed: expected })
+  expect(mocked.execute).toHaveBeenCalledTimes(expected)
+  expect(!!mocked.db.prepare("SELECT kind FROM release_audit WHERE kind='effect-recovery-invalid'").get()).toBe(!expected)
 })

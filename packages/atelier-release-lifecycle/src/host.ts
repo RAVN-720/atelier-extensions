@@ -79,8 +79,27 @@ const policy = new WebAssembly.Instance(new WebAssembly.Module(Buffer.from(wasm,
   marker(size: number): number
   tracker(size: number): number
   handoff_open(active: boolean, done: boolean, routed: boolean, generation: number, idLength: number): number
+  scan_open(active: boolean, circuit: boolean, cooling: boolean, busy: number): number
+  has_capacity(busy: number): number
+  effect_current(sameMode: boolean, sending: boolean, uncertain: boolean, confirmed: boolean, wasPending: boolean,
+    pending: boolean, noDispatch: boolean, sameGeneration: boolean, repaired: boolean, hashMatches: boolean): number
+  signals_valid(emitted: boolean, allConsumed: boolean): number
+  receipt_matches(verified: boolean, samePlan: boolean, numericMode: boolean): number
+  recovery_ptr(): number
+  recovery_len(): number
   recovery_position(active: number, unrouted: number, emitted: number, activeEnd: boolean): number
 }
+export const recovery = {
+  scanOpen: policy.scan_open, hasCapacity: policy.has_capacity, effectCurrent: policy.effect_current,
+  signalsValid: policy.signals_valid, receiptMatches: policy.receipt_matches,
+}
+function recoveryStatements() {
+  const tokens = Buffer.from(policy.memory.buffer, policy.recovery_ptr(), policy.recovery_len()).toString().split('\0')
+  const queries: Record<string, string> = Object.create(null)
+  for (let i = 0; i < tokens.length - 1; i += 2) queries[tokens[i]] = tokens[i + 1]
+  return Object.freeze(queries)
+}
+export const recoverySql = recoveryStatements()
 export const requestAllowed = policy.request_allowed
 export const runnerAllowed = policy.runner_allowed
 export function handoffOpen(status: string, routedAt: number | null, generation: number, id: string) {

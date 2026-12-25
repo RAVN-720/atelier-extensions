@@ -34,6 +34,148 @@ pub extern "C" fn recovery_position(
     }
 }
 
+// Return a frozen payload across the database boundary only after SQLite
+// has checked its byte length. The host also checks the resulting UTF-8 size.
+// Ship each key with its SQL so reordering reads cannot rebind a write.
+const QUERIES: &str = concat!(
+    "candidates\0",
+    r"SELECT e.id,l.task_id,l.generation,e.kind,e.logical_key,e.state,
+      COALESCE(json_extract(l.subject,'$.sourceIssue.id'),'local:'||l.task_id) AS scope
+    FROM release_effects e JOIN release_lifecycles l ON l.id=e.lifecycle_id JOIN tasks t ON t.id=l.task_id
+    WHERE (e.state IN ('uncertain','sending') OR (e.state='pending' AND json_valid(e.readback)
+      AND json_extract(e.readback,'$.safeRetry.kind')='no_mutation_dispatched'
+      AND (json_extract(e.readback,'$.safeRetry.modeGeneration')=? OR json_type(e.readback,'$.safeRetry.repairReceipt')='text')
+      AND json_extract(e.readback,'$.safeRetry.payloadHash')=e.payload_hash
+      AND json_extract(e.readback,'$.safeRetry.subjectDigest')=l.subject_digest)) AND e.next_at<=? AND e.id>? AND l.state='active'
+      AND t.status='in_progress' AND t.workflow_id=l.workflow_id
+      AND (json_type(l.subject,'$.sourceIssue.id') IS NOT 'text'
+        OR COALESCE(json_extract(l.subject,'$.sourceIssue.provider'),?) IN (SELECT value FROM json_each(?)))
+    ORDER BY e.id LIMIT 100",
+    "\0",
+    "payload\0",
+    r"SELECT payload FROM release_effects WHERE id=? AND length(CAST(payload AS BLOB))<=65536",
+    "\0",
+    "defer\0",
+    r"UPDATE release_effects SET next_at=MAX(next_at,?) WHERE id=? AND state IN ('uncertain','sending','pending')",
+    "\0",
+    "current\0",
+    r"SELECT state,readback,payload_hash FROM release_effects WHERE id=?",
+    "\0",
+    "active\0",
+    r"SELECT v.id,n.kind,v.status FROM task_node_visits v JOIN workflow_nodes n ON n.id=v.node_id WHERE v.task_id=? AND v.status='active' LIMIT 2",
+    "\0",
+    "unrouted\0",
+    r"SELECT v.id,n.kind,v.status FROM task_node_visits v JOIN workflow_nodes n ON n.id=v.node_id WHERE v.task_id=? AND v.status='done' AND v.routed_at IS NULL AND n.kind<>'end' AND NOT EXISTS (SELECT 1 FROM workflow_tokens t WHERE t.source_visit_id=v.id) LIMIT 2",
+    "\0",
+    "unmarked\0",
+    r"SELECT v.id,n.kind,v.status FROM task_node_visits v JOIN workflow_nodes n ON n.id=v.node_id WHERE v.task_id=? AND v.status='done' AND v.routed_at IS NULL AND n.kind<>'end' AND EXISTS (SELECT 1 FROM workflow_tokens t WHERE t.source_visit_id=v.id) LIMIT 2",
+    "\0",
+    "pending\0",
+    r"SELECT id FROM workflow_tokens WHERE task_id=? AND status='pending'",
+    "\0",
+    "signals\0",
+    r"SELECT COUNT(*) AS total,
+        SUM(status IS NOT 'consumed' OR consumed_by_visit_id IS NOT ?) AS invalid
+      FROM workflow_tokens WHERE source_visit_id=?",
+    "\0",
+    "paused\0",
+    r"SELECT visit_id FROM work_sessions WHERE visit_id=? AND (paused<>0 OR dialogue_id IS NOT NULL)",
+    "\0",
+    "record\0",
+    r"SELECT id,status,output,user_paused_at FROM task_stage_records WHERE visit_id=? ORDER BY created_at DESC,id DESC LIMIT 1",
+    "\0",
+    "committed\0",
+    r"SELECT output FROM task_node_visits WHERE id=? AND task_id=? AND status='done'",
+    "\0",
+    "receipt\0",
+    r"SELECT kind,generation,payload FROM release_stage_receipts WHERE id=? AND task_id=? AND visit_id=? AND record_id=?",
+    "\0",
+    "state\0",
+    r"SELECT state FROM release_effects WHERE id=?",
+    "\0",
+    "clear\0",
+    r"UPDATE task_node_visits SET merge_handoff_reason=NULL WHERE id=? AND (status='active' OR routed_at IS NULL OR ?)",
+    "\0",
+    "hold\0",
+    r"UPDATE task_node_visits SET merge_handoff_reason=? WHERE id=? AND (status='active' OR routed_at IS NULL OR ?)",
+    "\0",
+);
+
+#[no_mangle]
+pub extern "C" fn recovery_ptr() -> *const u8 {
+    QUERIES.as_ptr()
+}
+#[no_mangle]
+pub extern "C" fn recovery_len() -> usize {
+    QUERIES.len()
+}
+#[no_mangle]
+pub extern "C" fn has_capacity(busy: u32) -> bool {
+    busy < 2
+}
+#[no_mangle]
+pub extern "C" fn scan_open(active: bool, circuit: bool, cooling: bool, busy: u32) -> bool {
+    active && !circuit && !cooling && has_capacity(busy)
+}
+
+/// A pending intent needs a no-dispatch marker for the original payload
+/// from this generation or one bound to a circuit repair.
+#[no_mangle]
+pub extern "C" fn effect_current(
+    same_mode: bool,
+    sending: bool,
+    uncertain: bool,
+    confirmed: bool,
+    was_pending: bool,
+    pending: bool,
+    no_dispatch: bool,
+    same_generation: bool,
+    repaired: bool,
+    hash_matches: bool,
+) -> bool {
+    same_mode
+        && (sending
+            || uncertain
+            || confirmed
+            || (was_pending
+                && pending
+                && no_dispatch
+                && (same_generation || repaired)
+                && hash_matches))
+}
+
+#[no_mangle]
+pub extern "C" fn signals_valid(emitted: bool, all_consumed: bool) -> bool {
+    emitted && all_consumed
+}
+
+#[no_mangle]
+pub extern "C" fn receipt_matches(verified: bool, same_plan: bool, numeric_mode: bool) -> bool {
+    verified && same_plan && numeric_mode
+}
+
+#[test]
+fn pending_is_never_retried_without_unchanged_intent_and_authority() {
+    for bits in 0u32..1024 {
+        let b = |n: u32| bits & (1u32 << n) != 0;
+        let retry = bits & 0x270 == 0x270 && bits & 0x180 != 0;
+        assert_eq!(
+            effect_current(b(0), b(1), b(2), b(3), b(4), b(5), b(6), b(7), b(8), b(9)),
+            b(0) && (bits & 14 != 0 || retry)
+        );
+    }
+}
+
+#[test]
+fn no_scan_when_busy_or_on_hold() {
+    for busy in 0..=3 {
+        assert_eq!(scan_open(true, false, false, busy), busy < 2);
+        assert!(!scan_open(false, false, false, busy));
+        assert!(!scan_open(true, true, false, busy));
+        assert!(!scan_open(true, false, true, busy));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
