@@ -1,6 +1,6 @@
 import type { PromptChoice, PromptDecision, PromptDestination, PromptIssue, PromptMoveTarget, PromptProposal } from '../view/shared/contracts/workflow-prompts'
 import { lastJsonValue } from '../dist/shared/model-json.js'
-import { exposesHiddenText, matches, instructionGroups, diffText, draftSentences, draftCells, layoutKernel, readPositions, sentenceTexts, spansOverlap, applyEdits, hiddenLines, hiddenRegions, orderEdits, promptLines, promptSentences, removalRange, type PromptLine, type PromptSentence } from '../rust/prompt.cjs'
+import { exposesHiddenText, matches, instructionGroups, diffText, draftSentences, draftCells, layoutKernel, readPositions, sentenceTexts, supersededByOverlap, applyEdits, hiddenLines, hiddenRegions, orderEdits, promptLines, promptSentences, removalRange, type PromptLine, type PromptSentence } from '../rust/prompt.cjs'
 
 /**
  * 優化, without its model: start from the draft, carry out the decisions, handle
@@ -153,17 +153,19 @@ export class PromptPlan {
   constructor(private readonly input: PlanInput) {
     const base = promptSentences(input.text), places = new Map(base.map((sentence, index) => [sentence.start, index]))
     for (const issue of input.issues) { const at = places.get(issue.sentenceStart); if (at !== undefined) this.issuesAt.set(at, [...this.issuesAt.get(at) ?? [], issue]) }
-    const drafted = input.draft && this.onDraft(input.draft, base, base.map(({ start, end }) => input.text.slice(start, end)))
+    const original = input.draft || input.decisions.length ? base.map(({ start, end }) => input.text.slice(start, end)) : []
+    const drafted = input.draft && this.onDraft(input.draft, base, original)
     this.work = drafted ? drafted.text : input.text
-    this.sentences = promptSentences(this.work)
+    this.sentences = this.work === input.text ? base : promptSentences(this.work)
     this.cells = this.sentences.map(({ start, end }, index) => {
       const text = this.work.slice(start, end), from = drafted ? drafted.cells[index] : { base: index, state: 'same' as const }, kept = from.state === 'same' && input.kept(text)
       if (from.base !== null) this.cellOf.set(from.base, index)
       if (kept) this.keeps.add(index)
       return { text, base: from.base, state: from.state, whole: null, parts: [], decisionId: null, issueId: null, movedTo: null, settled: kept || from.state !== 'same', edited: from.state === 'pending' ? (from as { edited: string }).edited : null }
     })
+    const older = supersededByOverlap(input.decisions)
     for (const decision of input.decisions) if (decision.span) {
-      try { this.decide(decision) } catch (error) { if (!(error instanceof ItemError)) throw error; this.fail(decision.id, error.message) }
+      try { this.decide(decision, older.has(decision), original) } catch (error) { if (!(error instanceof ItemError)) throw error; this.fail(decision.id, error.message) }
     }
     this.instructions()
     // After the decisions: one of them may have settled what becomes of a sentence edited in the translation.
@@ -277,9 +279,9 @@ export class PromptPlan {
     for (const { whole } of this.cells) if (whole?.needs?.includes(op)) this.back(whole.op, '同一句的另一個決定沒有做到，再優化一次就會處理')
   }
 
-  private decide(decision: PromptDecision): void {
-    const { choice } = decision, span = decision.span!, newer = this.input.decisions.some(other => other !== decision && other.span && spansOverlap(other.span, span) && (other.decidedAt - decision.decidedAt || this.input.decisions.indexOf(other) - this.input.decisions.indexOf(decision)) > 0)
-    const shown = span.locale ? this.input.translations(span.locale) : sentenceTexts(this.input.text), places: Array<{ index: number; from: number; to: number; complete: boolean; words: string; shown: string }> = []
+  private decide(decision: PromptDecision, newer: boolean, original: readonly string[]): void {
+    const { choice } = decision, span = decision.span!
+    const shown = span.locale ? this.input.translations(span.locale) : original, places: Array<{ index: number; from: number; to: number; complete: boolean; words: string; shown: string }> = []
     let gone = 0
     // Whatever becomes of the decision, nothing automatic happens to what it is about.
     for (let at = span.from.sentence; at <= span.to.sentence; at++) { const index = this.cellOf.get(at); if (index !== undefined) { this.cells[index].settled = true; this.keeps.delete(index) } }
@@ -768,20 +770,18 @@ export class PromptPlan {
     for (const cell of this.cells) if (cell.decisionId && this.off.has(byDecision(cell.decisionId))) Object.assign(cell, { decisionId: cell.parts.find(part => part.op.startsWith('d:') && !this.off.has(part.op))?.op.slice(2) ?? null, issueId: null, movedTo: null })
     const { text: final, edits } = this.finished(), issueOf = (id: string) => this.input.decisions.find(row => row.id === id)?.issueId ?? null
     const unusable = [...this.skipped, ...[...this.failed, ...[...this.partly].filter(([id]) => !this.failed.has(id))].map(([decisionId, reason]) => ({ decisionId, issueId: issueOf(decisionId), reason }))]
-    const standing = this.standings(final)
+    const standing = this.standings(final), base = this.work === text ? this.sentences : promptSentences(text)
     const result = {
       text: final, handovers: on(this.handovers).map(({ op: _op, ...row }) => row), moves: on(this.moves).map(({ quote, target }) => ({ quote, target })),
       kept: [...this.keeps].flatMap(index => this.compose(index) ?? []), written: on(this.carried).map(({ op: _op, ...row }) => row),
       leaving: on(this.leaving).filter(row => this.compose(row.cell) === null).map(({ cell, target }) => ({ rule: this.cells[cell].text, target })),
       skipped: [...unusable, ...this.left], unusable: unusable[0]?.reason ?? null, leftover: this.held(standing), draft: this.keptDraft(), superseded: this.gaveWay(), answered: [...this.answered].filter(id => !this.failed.has(id)),
-      standing: promptSentences(text).map((_, index) => { const cell = this.cellOf.get(index); return cell === undefined ? null : standing[cell] })
+      standing: base.map((_, index) => { const cell = this.cellOf.get(index); return cell === undefined ? null : standing[cell] })
     }
     // A draft that changed nothing but words in their places needs no comparison: each sentence keeps its own edit.
     if (this.work === text) return { ...result, edits }
     // The proposal is the difference to the revision; what the plan did about a sentence goes with the edit that holds it.
-    const base = promptSentences(text), touched = this.cells.flatMap(cell => cell.base !== null && (cell.decisionId || cell.issueId || cell.movedTo) ? [{ cell, ...base[cell.base] }] : [])
-    return { ...result, edits: diffText(text, final).map(edit => {
-      const cell = touched.find(row => row.start < Math.max(edit.end, edit.start + 1) && edit.start < row.end)?.cell
+    return { ...result, edits: diffText(text, final, base, this.cells).map(({ cell, ...edit }) => {
       return { ...edit, decisionId: cell?.decisionId ?? null, issueId: cell?.issueId ?? null, movedTo: cell?.movedTo ? moved(cell.movedTo) : null, translated: null }
     }) }
   }

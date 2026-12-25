@@ -300,3 +300,12 @@ it('keeps empty aliases, absent aliases and exact UTF-16 windows separate', () =
   const next = base.replace('🙂', '😊')
   expect(applyEdits(base, diffText(base, next))).toBe(next)
 })
+
+it('orders overlapping decisions by time then first occurrence, with locale-specific boundaries', () => {
+  const left = decision({ kind: 'keep' }, span(1, 0, 2))
+  const right = decision({ kind: 'keep' }, span(1, 2, 4))
+  const other = decision({ kind: 'keep' }, zhSpan(1, 4, 6))
+  const before = { ...other, decidedAt: 0.5 }
+  expect([...serverReader.supersededByOverlap([left, right, left, before])]).toEqual([before])
+  expect([...serverReader.supersededByOverlap([left, right, other, left])]).toEqual([left, right])
+})

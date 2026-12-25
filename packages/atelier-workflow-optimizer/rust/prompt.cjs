@@ -99,13 +99,13 @@ function dictionary(left, right, alias, base, next) {
   }
 }
 
-function compare(left, right, alias, mode, base, next) {
+function compare(left, right, alias, mode, base, next, cells) {
   // Every callback can reenter the editor. Drop the instance and all captured
   // text after consuming its numeric result, even when a callback throws.
   const engine = guest(dictionary(left, right, alias, base, next))
   const count = left.length + right.length
   const start = 3 + count + left.length
-  const input = buffer(engine, start + (mode === 2 ? count * 2 + 1 : 0))
+  const input = buffer(engine, start + (mode === 2 ? count * 2 + 1 + (cells?.length ?? 0) : 0))
   input.set([left.length, right.length, base?.length ?? 0])
   if (mode === 2) {
     let at = start
@@ -113,16 +113,21 @@ function compare(left, right, alias, mode, base, next) {
       input[at++] = row.start
       input[at++] = row.end
     }
-    input[at] = next.length
+    input[at++] = next.length
+    if (cells) for (const cell of cells) {
+      input[at++] = cell.base !== null && (cell.decisionId || cell.issueId || cell.movedTo) ? cell.base + 1 : 0
+    }
   }
   return result(engine, mode, 'Invalid comparison input').subarray(1)
 }
 
-function diffText(base, next) {
-  const out = compare(promptSentences(base), promptSentences(next), null, 2, base, next)
+function diffText(base, next, sentences = promptSentences(base), cells) {
+  const out = compare(sentences, promptSentences(next), null, 2, base, next, cells)
   const edits = []
-  for (let i = 0; i < out.length; i += 4) {
-    edits.push({ start: out[i], end: out[i + 1], text: next.slice(out[i + 2], out[i + 3]) })
+  for (let i = 0; i < out.length; i += cells?.length ? 5 : 4) {
+    const edit = { start: out[i], end: out[i + 1], text: next.slice(out[i + 2], out[i + 3]) }
+    if (cells) edit.cell = cells.length ? cells[out[i + 4] - 1] : undefined
+    edits.push(edit)
   }
   return edits
 }
@@ -265,6 +270,27 @@ function matches(text, words, mode) {
   return count
 }
 
+function supersededByOverlap(decisions) {
+  const ids = new Map(), locales = new Map()
+  for (const row of decisions) if (row.span && !ids.has(row)) ids.set(row, ids.size)
+  const superseded = new Set()
+  if (ids.size < 2) return superseded
+  const engine = guest(), input = buffer(engine, ids.size * 11)
+  const view = new DataView(input.buffer, input.byteOffset, input.byteLength)
+  for (const [{ span: { from, to, locale }, decidedAt }, i] of ids) {
+    if (!locales.has(locale)) locales.set(locale, locales.size)
+    input[i * 11] = locales.get(locale)
+    let at = i * 44 + 4
+    for (const value of [from.sentence, from.offset, to.sentence, to.offset, decidedAt]) {
+      view.setFloat64(at, value, true)
+      at += 8
+    }
+  }
+  const out = result(engine, 6, 'Invalid decision spans')
+  for (const [row, i] of ids) if (out[i+1]) superseded.add(row)
+  return superseded
+}
+
 function instructionGroups(rows) {
   if (!rows.length) return []
   const n = rows.reduce((sum, row) => sum + row.sentences.length + 1, 0)
@@ -297,5 +323,5 @@ function proposal(phase, running, pending) {
 const limits = () => ({ runsPerDay: (idle ??= guest()).daily_limit() })
 module.exports = {
   ...reader.editor, proposal, limits, sentenceTexts, sentenceSpan, spansOverlap, layoutKernel, readPositions,
-  exposesHiddenText, draftCells, pairSentences, draftSentences, matches, diffText, instructionGroups
+  exposesHiddenText, draftCells, pairSentences, draftSentences, matches, diffText, supersededByOverlap, instructionGroups
 }
