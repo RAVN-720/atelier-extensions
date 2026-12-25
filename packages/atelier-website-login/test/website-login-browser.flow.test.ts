@@ -9,7 +9,7 @@ const mocks = vi.hoisted(() => ({ launch: vi.fn() }))
 vi.mock('node:child_process', () => ({ spawn: mocks.launch }))
 import { openVerifiedChromeTab, privateWebsiteLogin } from '@atelier-main/website-login-browser'
 import { ValidationError } from '@atelier-main/validation'
-import { websiteLoginDriver } from '../src/index'
+import { websiteLoginDriver } from '../dist/index.cjs'
 vi.mock('@atelier-main/website-login-feature', () => ({ websiteLoginDriver: () => websiteLoginDriver }))
 const input = { origin: 'https://example.com', profileEmail: 'samlower@mail.example', username: 'FAKE_ACCOUNT_ONLY', password: 'FAKE_PASSWORD_ONLY', loginUrl: 'https://example.com/login', usernameSelector: '#email', passwordSelector: '#password', submitSelector: '#submit' }
 const initialBrowser = { pid: 123, started: 'Fri Nov 13 15:29:58 2026' }
@@ -152,15 +152,30 @@ describe('private browser login through its whole shared daily session', () => {
   it.each([
     ['a live session redirected away from login', 'https://example.com/sign-in', '<main>Dashboard</main>', { submitted: false, alreadySignedIn: true, path: '/login' }],
     ['login fields are absent', input.loginUrl, '<main>Loading</main>', '登入欄位尚未出現'],
-    ['another step has a password', 'https://example.com/sign-in', '<input type=password>', '登入欄位尚未出現'],
-    ['navigation leaves the authorized origin', input.loginUrl, form, '網站跳到另一個 origin']
-  ])('fills nothing when %s', async (label, loginUrl, html, expected) => {
+    ['another step has a password', 'https://example.com/sign-in', '<input type=password>', '登入欄位尚未出現']
+  ])('fills nothing when %s', async (_label, loginUrl, html, expected) => {
     vi.useFakeTimers()
-    dom!.window.close(); page(html, label.includes('origin') ? 'https://other.example/login' : input.loginUrl)
+    dom!.window.close(); page(html, input.loginUrl)
     const login = privateWebsiteLogin({ ...input, loginUrl })
     const settled = typeof expected === 'string' ? expect(login).rejects.toThrow(expected) : expect(login).resolves.toEqual(expected)
     await vi.runAllTimersAsync(); await settled
     expect(submits()).toHaveLength(0)
+  })
+  it('fills nothing when navigation leaves the authorized origin', async () => {
+    vi.useFakeTimers()
+    dom!.window.close(); page(form, 'https://other.example/login')
+    const result = privateWebsiteLogin(input).catch(error => error)
+    await vi.runAllTimersAsync()
+    const error = await result
+    expect(error).toBeInstanceOf(Error)
+    // Newer hosts replace the driver's generic error with the rejected destination.
+    if (error.code === 'website_login_redirected') {
+      expect(error.message).toContain('登入頁轉到 https://other.example，帳密尚未填入。')
+    } else {
+      expect(error.message).toContain('網站跳到另一個 origin，帳密尚未填入。')
+    }
+    expect(submits()).toHaveLength(0)
+    for (const id of ['email', 'password']) expect((dom!.window.document.getElementById(id) as HTMLInputElement).value).toBe('')
   })
   it.each([
     '<form action="https://other.example/login"><input id=email><input id=password type=password><button id=submit></button></form>',
