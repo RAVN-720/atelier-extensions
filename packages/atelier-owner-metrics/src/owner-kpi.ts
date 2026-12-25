@@ -45,6 +45,9 @@ interface Kernel {
   day_samples(metric: number, priorities: number): number
   evaluate(method: number, end: number): number
   slice_ms(): number
+  waits_ptr(): number
+  waits_len(): number
+  wait_action(live: boolean, form: boolean, status: number, running: boolean, end: number, stopped: number, from: number, until: number): number
   wait_ms(start: number, end: number, first: number, last: number, days: number, wake: number, sleep: number): number
   project_weight(n: number, rank: number): number
   rate(key: number, lead: number, productivity: number, share: number, progress: number): number
@@ -72,6 +75,16 @@ function kernel() { return guest ??= new WebAssembly.Instance(moduleBytes).expor
 export function intakePolicy(): Pick<Kernel, 'dimension' | 'intake_points' | 'intake_credit' | 'next_attempt' | 'ledger_action'> {
   return kernel()
 }
+let waits: string[][] | undefined
+export function waitQueries(live: boolean) {
+  if (!waits) {
+    const api = kernel()
+    const sql = Buffer.from(api.memory.buffer, api.waits_ptr(), api.waits_len()).toString().split('\0')
+    waits = [sql.slice(0, 2), sql.slice(2, 4)]
+  }
+  return waits[Number(live)]
+}
+export function waitPolicy(): Pick<Kernel, 'wait_action'> { return kernel() }
 export function moodPolicy(): Pick<Kernel, 'form_limit' | 'form_part' | 'mood_limit' | 'mood_pending' | 'mood_capacity'> {
   return kernel()
 }

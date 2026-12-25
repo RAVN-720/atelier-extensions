@@ -277,3 +277,14 @@ it('merges unordered action times and ordered presence without retaining action 
   expect(userDayReport(db, D, dayEnd(D)).actions).toBe(6)
   expect(userActivityTimes(db, '2026-11-02')).toEqual([])
 })
+
+it('orders stale candidates across both cursors and retains all resolved rows', () => {
+  task('mixed')
+  const start = at(0, '2026-10-31')
+  const stageId = stage('mixed', start - H, null)
+  const tied = Array.from({ length: 14 }, () => form(start))
+  const resolved = Array.from({ length: 12 }, () => form(start, at(18)))
+  const waits = userWaits(db, D)
+  expect(waits.stale.map(row => row.key)).toEqual(['stage:' + stageId, ...tied.map(id => 'form:' + id).sort((a, b) => a.localeCompare(b)).slice(0, 4)])
+  expect(waits.resolved.map(row => row.interactionId)).toEqual(resolved.sort((a, b) => a.localeCompare(b)))
+})
