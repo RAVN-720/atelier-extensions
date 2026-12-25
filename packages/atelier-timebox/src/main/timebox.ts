@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import type { BusyEvent } from './timebox-calendar-source'
+import type { CalendarBusyEvent as BusyEvent } from './calendar-contract'
 import type {
   ClassSource, DayPlan, DayView, FocusCandidate, FragmentItem, ItemDeadline, MovedItem, NewItem, PlanningDraft, RepeatScope, ReplanProposal, TimeboxEditResult,
   TimeboxNow, UnplacedItem, WorkClass
@@ -11,14 +11,14 @@ import { GUESS_TEXT_MAX, guessNewItem, ITEM_MINUTES_MAX, ITEM_MINUTES_MIN, ITEM_
 import {
   parseTimeboxReport, REPORT_MAX_MINUTES, type TimeboxReport,
   checkRepeatRule, nextOccurrence, occursOn, remainingRule, repeatLabel,
-  classifyWork, CLASS_REASONS, defaultFocusEstimate, FRAGMENT_ESTIMATES, fragmentKindKey,
+  askAgain, KIND_OVERRIDE_MIN, classifyWork, CLASS_REASONS, defaultFocusEstimate, FRAGMENT_ESTIMATES, fragmentKindKey,
   FREE_KIND_KEY, learnedEstimate, taskKindKey, type ClassDecision, type TimeboxSettings, type WorkFacts
 } from '../shared/timebox-rules'
 import { addDays, formatClock, formatClockRange, formatShortDate, isTimeboxDate, localDate, MINUTE_MS, minuteOfDay } from '../shared/timebox-time'
 
 import type { TimeboxHost } from './host'
 import { TimeboxRevisionConflict, type ProposalBasis, type ProposalEdit, type SeriesFields, type SeriesOp, type StoredDay, type StoredFocusItem, type StoredSeries, type TimeboxStore } from './timebox-store'
-import type { OpenTask, TimeboxSources } from './timebox-sources'
+import type { OpenTask, TimeboxSources } from '../runtime'
 import type { TimeboxCalendar } from './timebox-calendar'
 import type { TimeboxScheduleRules } from './timebox-schedule-rules'
 
@@ -50,8 +50,6 @@ export function createTimeboxCommands(host: TimeboxHost, store: TimeboxStore, so
   const ESTIMATE_MIN = 5
   const ESTIMATE_MAX = 600
   const MAX_CANDIDATES = 40
-  const MAX_JEV_QUESTIONS = 10
-  const JEV_RETRY_MS = 30 * MINUTE_MS
   const STALE_CODE = 'timebox_stale_proposal'
 
   function requireDate(value: unknown, today: string): string {
@@ -80,8 +78,18 @@ export function createTimeboxCommands(host: TimeboxHost, store: TimeboxStore, so
   async function classifyAll(items: Array<{ facts: WorkFacts; notes: string | null; projectName: string | null }>, at: number): Promise<Map<string, ClassDecision>> {
     const decisions = new Map<string, ClassDecision>()
     const ask: Array<{ facts: WorkFacts; notes: string | null; projectName: string | null; fallback: ClassDecision; key: string }> = []
+    // A direct override always wins. All other items of the same kind have identical
+    // counts because none of their IDs occurs in the override table.
+    const byKind = new Map<string, { focus: number; fragment: number }>()
     for (const item of items) {
-      const outcome = classifyWork(item.facts, readOverride(item.facts.itemId), kindOverrideCounts(item.facts.kindKey, item.facts.itemId))
+      const { itemId, kindKey } = item.facts
+      const manual = readOverride(itemId)
+      let counts = byKind.get(kindKey)
+      if (!manual && !counts) {
+        counts = kindOverrideCounts(kindKey, itemId, KIND_OVERRIDE_MIN)
+        byKind.set(kindKey, counts)
+      }
+      const outcome = classifyWork(item.facts, manual, counts ?? { focus: 0, fragment: 0 })
       if (outcome.settled) { decisions.set(item.facts.itemId, outcome.decision); continue }
       const key = digest(item.facts)
       const cached = readClassCache(item.facts.itemId)
@@ -90,8 +98,8 @@ export function createTimeboxCommands(host: TimeboxHost, store: TimeboxStore, so
         continue
       }
       decisions.set(item.facts.itemId, outcome.fallback)
-      const recentlyFailed = cached?.factsDigest === key && !cached.workClass && at - cached.decidedAt < JEV_RETRY_MS
-      if (!recentlyFailed && ask.length < MAX_JEV_QUESTIONS) ask.push({ ...item, fallback: outcome.fallback, key })
+      const lastFailure = cached?.factsDigest === key && !cached.workClass ? cached.decidedAt : NaN
+      if (askAgain(at, lastFailure, ask.length)) ask.push({ ...item, fallback: outcome.fallback, key })
     }
     if (!ask.length || !jevEnabled()) return decisions
     const questions = Object.fromEntries(ask.map((_, index) => [`q${index}`, {
@@ -141,7 +149,9 @@ export function createTimeboxCommands(host: TimeboxHost, store: TimeboxStore, so
     const saved = new Map(listFocusItems(date).map(item => [item.itemId, item]))
     const previous = previousStoredDay(date)
     const carried = new Map((previous?.movedToTomorrow ?? []).map(item => [item.id, item]))
-    const open = openTaskFacts(at)
+    // Copy only the prompt prefix and one truncation marker unit from a long note.
+    const open = openTaskFacts(at, notes => notes && notes.length > 401
+      ? Buffer.from(notes.slice(0, 401), 'utf16le').toString('utf16le') : notes)
     const decisions = await classifyAll(open.map(({ task, facts }) => ({ facts, notes: task.notes, projectName: task.projectName })), at)
     const taskCandidate = ({ task, facts }: { task: OpenTask; facts: WorkFacts }): Candidate | null => {
       const decision = decisions.get(task.id)!

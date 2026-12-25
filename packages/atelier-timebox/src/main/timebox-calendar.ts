@@ -1,4 +1,4 @@
-import type { BusyEvent, CalendarBlockWrite, TimeboxCalendarSource } from './timebox-calendar-source'
+import type { CalendarBusyEvent as BusyEvent, CalendarBlockWrite, CalendarSource as TimeboxCalendarSource } from './calendar-contract'
 import { minuteOfDay } from '../shared/timebox-time'
 
 import type { TimeboxHost } from './host'

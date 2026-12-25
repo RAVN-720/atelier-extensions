@@ -3,7 +3,7 @@ import { describe,expect,it } from 'vitest'
 import type { FragmentItem } from '../../src/shared/contracts/timebox'
 import { computeTimeboxNow, newPlanBlock } from '../../src/shared/timebox-placement'
 import {
-classifyWork,CLASS_REASONS,learnedEstimate,splitFocusMinutes,type WorkFacts
+askAgain,blockingInteraction,fragmentDue,humanStageKind,classifyWork,CLASS_REASONS,learnedEstimate,splitFocusMinutes,type WorkFacts
 } from '../../src/shared/timebox-rules'
 import { instantAt } from '../../src/shared/timebox-time'
 
@@ -58,4 +58,21 @@ describe('computeTimeboxNow', () => {
     expect(read(700, undefined, [item('old', at(600)), item('new', at(660))]).heldFragmentCount).toBe(1)
     expect(read(700, undefined, [item('ask', at(670), true)])).toMatchObject({ state: 'focus', heldFragmentCount: 1 })
   })
+})
+
+it('keeps stage precedence, blocking state and exact time boundaries across the Rust ABI', () => {
+  expect(humanStageKind('review UAT')).toBe('uat')
+  expect(humanStageKind('驗證')).toBe('uat')
+  expect(humanStageKind('🚀'.repeat(4097) + 'ReVIEW')).toBe('review')
+  expect(humanStageKind('')).toBe('approval')
+  expect(blockingInteraction(true, false, true, true, true)).toBe(false)
+  expect(blockingInteraction(false, false, false, true, true)).toBe(true)
+  expect(fragmentDue({ blocking: false, waitingSince: 1 }, 86400001)).toBe('morning')
+  expect(askAgain(1800000, 1, 0)).toBe(false)
+  expect(askAgain(1800000, 0, 9)).toBe(true)
+  expect(askAgain(1800000, NaN, 10)).toBe(false)
+  expect(askAgain(1800000, NaN, 0)).toBe(true)
+  const invalid = { estimateMinutes: 0, actualMinutes: 1 }
+  const valid = { estimateMinutes: 10, actualMinutes: 5 }
+  expect(learnedEstimate(60, [...Array(8).fill(invalid), valid, valid, valid])).toEqual({ estimateMinutes: 60, note: null })
 })
