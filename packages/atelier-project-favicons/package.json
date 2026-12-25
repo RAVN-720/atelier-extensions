@@ -3,7 +3,7 @@
   "displayName": "Project Favicons",
   "displayNames": {"zh-TW": "專案網站圖示", "en": "Project Favicons"},
   "tags": ["project", "icons"],
-  "version": "1.0.6",
+  "version": "1.0.7",
   "description": "Automatic project favicon discovery and refresh for Atelier",
   "private": true,
   "type": "commonjs",

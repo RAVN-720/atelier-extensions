@@ -45,6 +45,11 @@ export interface FaviconHost {
     } | null>;
     decodePaintableIcon(bytes: Uint8Array, declaredMime?: string | null): Promise<unknown>;
 }
+export declare const transfers: Readonly<{
+    refresh: (pixel: boolean, pinned: boolean, hit: boolean, hasSource: boolean, fetched: boolean, vendor: boolean, changed: boolean, age: number) => number;
+    grow: (total: number, previous: number, cap: number) => number;
+    transferLimit: (which: number) => number;
+}>;
 export declare const VENDOR_ICON_HOSTS: string[];
 export declare const FAVICON_MIME_TYPES: string[];
 export declare const FAVICON_MAX_BYTES: number;

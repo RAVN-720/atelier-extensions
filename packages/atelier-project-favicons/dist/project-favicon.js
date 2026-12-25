@@ -3,11 +3,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.nodeFetch = void 0;
 exports.createProjectFaviconService = createProjectFaviconService;
 const host_1 = require("./host");
-/** A resolved favicon is re-checked once a week; a miss is retried after a day. */
-const HIT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
-const MISS_TTL_MS = 24 * 60 * 60 * 1000;
-const REQUEST_TIMEOUT_MS = 6_000;
-const MAX_HTML_BYTES = 512 * 1024;
+const REQUEST_TIMEOUT_MS = host_1.transfers.transferLimit(0), MAX_HTML_BYTES = host_1.transfers.transferLimit(1);
 const systemLookup = async (hostname) => {
     const { lookup } = await import('node:dns/promises');
     return lookup(hostname, { all: true, verbatim: true });
@@ -83,7 +79,7 @@ const nodeFetch = async (url, init) => {
 exports.nodeFetch = nodeFetch;
 function dataUrl(contentType, bytes) {
     const mime = contentType.split(';')[0].trim().toLowerCase();
-    return `data:${mime};base64,${Buffer.from(bytes).toString('base64')}`;
+    return `data:${mime};base64,${Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64')}`;
 }
 async function withTimeout(run) {
     const controller = new AbortController();
@@ -204,7 +200,7 @@ async function readCapped(response, cap, controller, mode) {
         if (overflowed && mode === 'reject')
             break;
         if (total + length > bytes.length) {
-            const next = new Uint8Array(Math.min(cap, Math.max(4096, total + length, bytes.length * 2)));
+            const next = new Uint8Array(host_1.transfers.grow(total + length, bytes.length, cap));
             next.set(bytes);
             bytes = next;
         }
@@ -343,7 +339,7 @@ async function fetchIconCandidates(source, fetchImpl, lookupImpl) {
             return null;
         }
         const bytes = await readCapped(response, MAX_HTML_BYTES, controller, 'truncate');
-        return bytes ? Buffer.from(bytes).toString('utf8') : null;
+        return bytes ? Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('utf8') : null;
     });
     const declared = html ? (0, host_1.parseIconLinks)(html, source.pageUrl) : [];
     return [...declared, `${source.origin}/favicon.ico`];
@@ -431,7 +427,7 @@ function createProjectFaviconService(host) {
         const now = options.now ?? Date.now();
         if (disposed)
             return null;
-        const project = host.readProject(projectId);
+        const project = requestProject(projectId);
         if (!project)
             return null;
         // A fresh token prevents an old completion from matching a later lookup
@@ -470,29 +466,22 @@ function createProjectFaviconService(host) {
                 resolveGeneration.delete(projectId);
         }
     }
-    /** True when this project's cache is missing, stale, or stands for the wrong thing. */
+    // Keep the complete cache row out of the suspended request. The write
+    // still re-reads the current row and checks all inputs on completion.
+    function requestProject(id) {
+        const row = host.readProject(id);
+        return row && { name: row.name, directory: row.directory, color: row.color, iconPath: row.iconPath };
+    }
+    // A sweep can span many asynchronous reads. Preserve its order and initial
+    // cache facts without pinning every cached data URL and full project row.
+    const sweep = () => host.listProjects().map(({ id, name, directory, iconPath, faviconUrl, faviconFetchedAt, faviconSourceUrl }) => ({ id, name, directory, iconPath, hit: !!faviconUrl, fetched: faviconFetchedAt, source: faviconSourceUrl }));
     function needsResolve(project, resources, now) {
-        // Pixel is drawn from the sprite, so the only work left is clearing a mark
-        // this project should never have had.
-        if (isPixelProject(project) && !project.iconPath)
-            return Boolean(project.faviconUrl || project.faviconSourceUrl);
-        if (project.faviconFetchedAt == null)
-            return true;
-        const kind = iconSourceKind(project.faviconSourceUrl);
-        // A mark cached before vendor sites were refused is exactly the Octocat this
-        // rule exists to get rid of: re-resolve it now rather than in a week.
-        if (kind === 'vendor')
-            return true;
-        // Likewise a local file cached before vendor brand assets were excluded: the
-        // borrowed `github-logo.svg` goes now, not in a week's time. Only the file's
-        // own name is tested — the folders above it are the user's, not the repo's.
-        if (!project.iconPath && kind === 'file' && isVendorBrandPath(project.faviconSourceUrl?.split('/').pop() ?? ''))
-            return true;
-        // A site mark stops standing for the project the moment the site changes or
-        // is removed. Marks from a file, an avatar or a drawing only age out.
-        if (kind === 'web' && (0, host_1.pickFaviconSource)(resources)?.pageUrl !== project.faviconSourceUrl)
-            return true;
-        return now - project.faviconFetchedAt > (project.faviconUrl ? HIT_TTL_MS : MISS_TTL_MS);
+        const { source, fetched, hit } = project;
+        const pixel = isPixelProject(project), pinned = !!project.iconPath;
+        const kind = (pixel && !pinned) || fetched == null ? 'none' : iconSourceKind(source);
+        const changed = kind === 'web' ? (0, host_1.pickFaviconSource)(resources)?.pageUrl !== source
+            : !pinned && kind === 'file' && isVendorBrandPath(source?.split('/').pop() ?? '');
+        return !!host_1.transfers.refresh(pixel, pinned, hit, !!source, fetched != null, kind === 'vendor', changed, now - (fetched ?? now));
     }
     /**
      * Bring every project's cached favicon up to date, skipping the ones that were
@@ -503,7 +492,7 @@ function createProjectFaviconService(host) {
         const now = options.now ?? Date.now();
         if (disposed)
             return 0;
-        const rows = host.listProjects();
+        const rows = sweep();
         let resolvedCount = 0;
         for (const project of rows) {
             if (disposed)
@@ -537,7 +526,7 @@ function createProjectFaviconService(host) {
         void resolveProjectFavicon(projectId, options).catch(() => { });
     }
     /** Sweep every half hour so a site that changed its mark eventually catches up. */
-    const SWEEP_INTERVAL_MS = 30 * 60 * 1000;
+    const SWEEP_INTERVAL_MS = host_1.transfers.transferLimit(2);
     /**
      * Start the background sweep that backfills favicons for projects that already
      * existed before this feature. Returns a stop function.
@@ -558,7 +547,7 @@ function createProjectFaviconService(host) {
                 .finally(() => { running = false; });
         };
         // Let startup settle before touching the network.
-        const first = setTimeout(tick, 5_000);
+        const first = setTimeout(tick, host_1.transfers.transferLimit(3));
         const timer = setInterval(tick, SWEEP_INTERVAL_MS);
         first.unref?.();
         timer.unref?.();
