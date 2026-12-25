@@ -9,6 +9,7 @@ import { configureWorkflowIncidents, workflowSafety, reserveWorkflowRequest, res
 import { enqueueIncidentEnd, listIncidents, readAssessment, saveIncident, incidentState, circuitTrips } from '@atelier-main/workflow-incident-store'
 import { watchWorkflowRepairs } from '@atelier-main/workflow-incident-watch'
 import { discoverAtelierIncidentEnds } from './detector'
+import { redactIncidentText } from '@atelier-main/workflow-incident-evidence'
 import type { IncidentEnd } from '@atelier-main/workflow-incident-types'
 
 let db: Database.Database, root: string
@@ -97,3 +98,30 @@ it('excludes loop owners\' resident chats and dispatched tasks but still judges 
   expect(readAssessment(db, 'atelier-chat:host:turn')?.status).not.toBe('excluded')
 })
 
+
+it('preserves chronological UTF-16 tails across the earlier and current chat windows', () => {
+  chatFixture()
+  const insert = db.prepare("INSERT INTO messages (id,role,content,created_at,conversation_id) VALUES (?, 'assistant', ?, ?, 'conv')")
+  insert.run('past', '前'.repeat(9200), 1100)
+  insert.run('work1', 'a'.repeat(12000), 2100)
+  insert.run('work2', '🚀'.repeat(6800), 2200)
+  discoverAtelierIncidentEnds(db, 'host', 0)
+  const end = readAssessment(db, 'atelier-chat:host:turn')!.end
+  expect(end.incomplete).toBe(true)
+  // The host may additionally clip redacted evidence. Compare to its normal redaction.
+  const current = ['assistant: ' + 'a'.repeat(12000), 'assistant: ' + '🚀'.repeat(6800), 'assistant: Current build passed.'].join('\n')
+  expect(end.evidence).toBe(redactIncidentText('Earlier context (reference only, not current failure):\n' + '前'.repeat(8000)
+    + '\nCurrent execution (2000..3000):\n' + current.slice(-24000)))
+})
+
+it('keeps the newest tied messages with exact rowids and counts truncated history', () => {
+  chatFixture()
+  db.prepare('DELETE FROM messages').run()
+  const insert = db.prepare("INSERT INTO messages (rowid,id,role,content,created_at,conversation_id) VALUES (?, ?, 'assistant', ?, 2500, 'conv')")
+  for (let i = 0; i < 32; i++) insert.run(9007199254740992n + BigInt(i), 'message-' + i, String(i) + '-'.repeat(11997))
+  discoverAtelierIncidentEnds(db, 'host', 0)
+  const end = readAssessment(db, 'atelier-chat:host:turn')!.end
+  expect(end.incomplete).toBe(true)
+  const execution = ['30', '31'].map(value => 'assistant: ' + value + '-'.repeat(11997)).join('\n').slice(-24000)
+  expect(end.evidence).toBe('Earlier context (reference only, not current failure):\n\nCurrent execution (2000..3000):\n' + execution)
+})

@@ -52,3 +52,8 @@ Rust classifies source exclusions and native replay scope from host-verified
 facts. Discovery snapshots stage identities before writing receipts. Only
 eligible stages load a bounded evidence record. Native header reads share one
 64 KiB buffer per detector, erased after each read.
+
+Version 1.2.6 streams chat evidence newest first. Rust distinguishes earlier
+messages from current execution, identifies automated prompts, and limits the
+retained history to 8,000 and 24,000 UTF-16 units respectively. The host still
+redacts the chronological tails before handing them to the assessor.
