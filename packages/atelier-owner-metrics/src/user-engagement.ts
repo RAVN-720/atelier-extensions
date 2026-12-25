@@ -82,17 +82,31 @@ function ownScope(db: Database.Database) {
 
 interface FormRow { id: string; taskId: string | null; conversationId: string | null; title: string; response: string | null; occurredAt: number; login: number }
 
-function answeredForms(db: Database.Database, from: number, to: number, bodies = true): Iterable<FormRow> {
-  return db.prepare(`SELECT a.id, COALESCE(a.task_id,c.task_id) AS taskId, a.conversation_id AS conversationId, ${bodies ? 'a.title, CASE WHEN a.website_login IS NULL AND a.secret_request IS NULL THEN a.response END' : "'' AS title, NULL"} AS response, a.answered_at AS occurredAt,
+function answeredForms(db: Database.Database, from: number, to: number, bodies = true, title = bodies): Iterable<FormRow> {
+  return db.prepare(`SELECT a.id, COALESCE(a.task_id,c.task_id) AS taskId, a.conversation_id AS conversationId, ${title ? 'a.title' : "'' AS title"}, ${bodies ? 'CASE WHEN a.website_login IS NULL AND a.secret_request IS NULL THEN a.response END' : "NULL"} AS response, a.answered_at AS occurredAt,
     (a.website_login IS NOT NULL OR a.secret_request IS NOT NULL) AS login FROM agent_interactions a LEFT JOIN conversations c ON c.id=a.conversation_id
     WHERE a.status='answered' AND a.answered_by IS NULL AND a.answered_at>=? AND a.answered_at<?`).iterate(from, to) as Iterable<FormRow>
 }
 
-function formText(response: string | null): string {
+function formText(response: string | null, mode: 'full' | 'report' | 'keys' | 'probe'): string {
   try {
     const value: unknown = JSON.parse(response ?? '{}')
     if (!value || typeof value !== 'object' || Array.isArray(value)) return ''
-    return Object.values(value).filter((part): part is string => typeof part === 'string' && part.length >= 4).join('\n').slice(0, 1500)
+    const policy = moodPolicy()
+    const limit = policy.form_limit(mode === 'report' ? 1 : mode === 'probe' ? 2 : 0)
+    let text = ''
+    for (const key in value) {
+      if (!Object.hasOwn(value, key)) continue
+      const part = (value as Record<string, unknown>)[key]
+      if (typeof part !== 'string') continue
+      const n = policy.form_part(limit, text.length, part.length)
+      if (!n) continue
+      const prefix = text ? '\n' : ''
+      text += prefix + part.slice(0, n - prefix.length)
+      if (text.length === limit) break
+    }
+    // A V8 substring can retain the entire decoded response.
+    return text ? Buffer.from(text, 'utf16le').toString('utf16le') : ''
   } catch { return '' }
 }
 
@@ -102,24 +116,19 @@ function references(taskId: string | null, conversationId: string | null): NonNu
 
 /** Read-only measurement. Do not reuse SYSTEM_CONVERSATION_IDS_SQL: the user speaks in owner dialogues. */
 function userTexts(db: Database.Database, from: number, to: number): UserText[] {
-  return readTexts(db, from, to, 'full')
-}
-
-function readTexts(db: Database.Database, from: number, to: number, mode: 'full' | 'actions' | 'report'): UserText[] {
-  const result = [...textStream(db, from, to, mode)]
-  return mode === 'actions' ? result : result.sort(compareTexts)
+  return [...textStream(db, from, to, 'full')].sort(compareTexts)
 }
 
 function compareTexts(a: MoodKey, b: MoodKey) {
   return a.occurredAt - b.occurredAt || a.sourceId.localeCompare(b.sourceId)
 }
 
-function* textStream(db: Database.Database, from: number, to: number, mode: 'full' | 'actions' | 'report' | 'keys'): Generator<UserText> {
+function* textStream(db: Database.Database, from: number, to: number, mode: 'full' | 'actions' | 'report' | 'keys' | 'probe'): Generator<UserText> {
   // SQLite counts code points, so the report still slices its label to 40
   // UTF-16 units. Embedded NUL would truncate substr and needs the full value.
-  const body = mode === 'actions' || mode === 'keys' ? "''" : mode === 'report'
+  const body = mode === 'actions' || mode === 'keys' || mode === 'probe' ? "''" : mode === 'report'
     ? 'CASE WHEN instr(m.content, char(0)) THEN m.content ELSE substr(m.content, 1, 40) END' : 'm.content'
-  const self = mode === 'keys' ? () => false : ownScope(db)
+  const self = mode === 'keys' || mode === 'probe' ? () => false : ownScope(db)
   const chats = db.prepare(`SELECT m.id, m.conversation_id AS conversationId, c.task_id AS taskId, ${body} AS text, m.created_at AS occurredAt,
     ${mode !== 'full' ? 'NULL' : "(SELECT a.content FROM messages a WHERE a.conversation_id=m.conversation_id AND a.role='assistant' AND a.created_at<m.created_at ORDER BY a.created_at DESC,a.id DESC LIMIT 1)"} AS replyingTo
     FROM messages m JOIN conversations c ON c.id=m.conversation_id
@@ -136,16 +145,20 @@ function* textStream(db: Database.Database, from: number, to: number, mode: 'ful
     WHERE m.created_at>=? AND m.created_at<? AND m.author_owner_id IS NULL`).iterate(from, to) as Iterable<{ id: string; visitId: string; taskId: string | null; text: string; occurredAt: number }>
   for (const row of work) yield { source: 'work_session', sourceId: row.id, text: row.text, occurredAt: row.occurredAt, replyingTo: null,
     selfOwner: self(row.taskId, null), ref: { ...references(row.taskId, null), visitId: row.visitId, messageId: row.id } }
-  if (mode !== 'actions') for (const row of answeredForms(db, from, to)) {
+  if (mode !== 'actions') for (const row of answeredForms(db, from, to, true, mode === 'full' || mode === 'keys')) {
     // Sign-in responses may contain credentials: they count as effort but never leave the daemon.
-    const text = row.login ? '' : formText(row.response)
-    if (text) yield { source: 'form', sourceId: row.id, text, occurredAt: row.occurredAt, replyingTo: row.title,
+    const text = row.login ? '' : formText(row.response, mode)
+    if (text) yield { source: 'form', sourceId: row.id, text, occurredAt: row.occurredAt, replyingTo: mode === 'keys' && row.title ? Buffer.from(row.title.slice(0, USER_MOOD_LIMITS.contextChars), 'utf16le').toString('utf16le') : row.title,
       selfOwner: self(row.taskId, row.conversationId), ref: { ...references(row.taskId, row.conversationId), interactionId: row.id } }
   }
 }
 
 function notUserKeys(db: Database.Database, from: number, to: number): Set<string> {
-  return new Set((db.prepare("SELECT source,source_id FROM user_message_moods WHERE occurred_at>=? AND occurred_at<? AND mood='not_user'").all(from, to) as { source: string; source_id: string }[]).map(row => `${row.source}:${row.source_id}`))
+  const keys = new Set<string>()
+  const rows = db.prepare("SELECT source,source_id FROM user_message_moods WHERE occurred_at>=? AND occurred_at<? AND mood='not_user'")
+    .iterate(from, to) as Iterable<{ source: string; source_id: string }>
+  for (const row of rows) keys.add(`${row.source}:${row.source_id}`)
+  return keys
 }
 
 /** The user's actions that day. `others` (the personal score) leaves out their own
@@ -153,15 +166,18 @@ function notUserKeys(db: Database.Database, from: number, to: number): Set<strin
 function userActions(db: Database.Database, date: string, scope: 'others' | 'all' = 'others'): UserAction[] {
   const from = dayStart(date), to = dayEnd(date), own = ownScope(db), notUser = notUserKeys(db, from, to)
   const self = scope === 'all' ? () => false : own
-  const actions = readTexts(db, from, to, 'actions').filter(text => text.source !== 'form' && (scope === 'all' || !text.selfOwner) && !notUser.has(`${text.source}:${text.sourceId}`))
-    .map(text => ({ key: `${text.source}:${text.sourceId}`, at: text.occurredAt, ref: text.ref }))
+  const actions: UserAction[] = []
+  for (const text of textStream(db, from, to, 'actions')) {
+    const key = `${text.source}:${text.sourceId}`
+    if ((scope === 'all' || !text.selfOwner) && !notUser.has(key)) actions.push({ key, at: text.occurredAt, ref: text.ref })
+  }
   for (const row of answeredForms(db, from, to, false)) if (!self(row.taskId, row.conversationId) && !notUser.has(`form:${row.id}`)) {
     actions.push({ key: `form:${row.id}`, at: row.occurredAt, ref: { ...references(row.taskId, row.conversationId), interactionId: row.id } })
   }
   // Only the user's own decisions; another member's are theirs (null = before multi-user, the user).
   const stages = db.prepare(`SELECT id,task_id AS taskId,visit_id AS visitId,completed_at AS at FROM task_stage_records WHERE decided_by='human'
     AND (decided_by_member_id IS NULL OR decided_by_member_id='${PRIMARY_ADMIN_MEMBER_ID}') AND completed_at>=? AND completed_at<?`)
-    .all(from, to) as { id: string; taskId: string; visitId: string | null; at: number }[]
+    .iterate(from, to) as Iterable<{ id: string; taskId: string; visitId: string | null; at: number }>
   for (const row of stages) if (!self(row.taskId, null)) actions.push({ key: `decision:${row.id}`, at: row.at, ref: { taskId: row.taskId, ...(row.visitId ? { visitId: row.visitId } : {}) } })
   return actions.sort((a, b) => a.at - b.at || a.key.localeCompare(b.key))
 }
@@ -243,22 +259,37 @@ function userDayReport(db: Database.Database, date: string, now: number): UserDa
   }
   // An unfinished day must never be penalised for hours that have not happened.
   if (final) for (const row of waits.stale) add({ kind: 'stale', points: USER_SCORE_RULES.timeliness.stalePoints, label: `${row.title}：當天結束仍未處理`, at: dayEnd(date), ref: waitRef(row) }, USER_SCORE_RULES.timeliness.cap)
-  const texts = readTexts(db, dayStart(date), Math.min(dayEnd(date), now + 1), 'report'), textMap = new Map(texts.map(text => [`${text.source}:${text.sourceId}`, text]))
-  const moods = db.prepare('SELECT source,source_id,mood,occurred_at,attempts FROM user_message_moods WHERE occurred_at>=? AND occurred_at<?').all(dayStart(date), Math.min(dayEnd(date), now + 1)) as { source: string; source_id: string; mood: UserMood | null; occurred_at: number; attempts: number }[]
-  const classified = moods.filter(row => row.mood && row.mood !== 'not_user' && textMap.has(`${row.source}:${row.source_id}`))
+  const start = dayStart(date), end = Math.min(dayEnd(date), now + 1)
+  type Mood = { source: string; source_id: string; mood: UserMood | null; occurred_at: number; attempts: number; found?: boolean; label?: UserText }
+  const moods = new Map<string, Mood>()
+  const rows = db.prepare('SELECT source,source_id,mood,occurred_at,attempts FROM user_message_moods WHERE occurred_at>=? AND occurred_at<?')
+    .iterate(start, end) as Iterable<Mood>
+  for (const row of rows) moods.set(`${row.source}:${row.source_id}`, row)
+  const active = db.prepare("SELECT created_at AS createdAt FROM owners WHERE scope='user' AND status='active' LIMIT 1").get() as { createdAt: number } | undefined
+  const pendingFrom = active ? Math.max(active.createdAt, now - USER_MOOD_LIMITS.lookbackMs) : Infinity
+  let moodPending = 0
+  const policy = moodPolicy()
+  // Each source ID is unique. Preserve the mood query order for same-time
+  // deductions and keep a preview only if the report can display it.
+  for (const text of textStream(db, start, end, 'report')) {
+    const row = moods.get(`${text.source}:${text.sourceId}`)
+    if (text.occurredAt >= pendingFrom && (!row || policy.mood_pending(row.mood !== null, row.attempts))) moodPending++
+    if (!row) continue
+    row.found = true
+    if (row.mood === 'annoyed' || row.mood === 'upset') row.label = text
+  }
+  const classified: Mood[] = []
+  for (const row of moods.values()) if (row.found && row.mood && row.mood !== 'not_user') classified.push(row)
   for (const row of classified.sort((a, b) => a.occurred_at - b.occurred_at || a.source_id.localeCompare(b.source_id))) {
     if (row.mood !== 'annoyed' && row.mood !== 'upset') continue
-    const text = textMap.get(`${row.source}:${row.source_id}`)!
+    const text = row.label!
     add({ kind: 'mood', points: USER_SCORE_RULES.mood[row.mood], label: `${row.mood === 'annoyed' ? '回覆帶有不滿' : '回覆明顯不開心'}：${text.text.slice(0, 40)}`, at: row.occurred_at, ref: text.ref }, USER_SCORE_RULES.mood.cap)
   }
   const median = medianResponse(resolved)
   const responseHours = median == null ? null : Math.round(median * 100) / 100
-  const done = new Set(moods.filter(row => !moodPolicy().mood_pending(row.mood !== null, row.attempts)).map(row => `${row.source}:${row.source_id}`))
-  const active = db.prepare("SELECT created_at AS createdAt FROM owners WHERE scope='user' AND status='active' LIMIT 1").get() as { createdAt: number } | undefined
-  const pendingFrom = active ? Math.max(active.createdAt, now - USER_MOOD_LIMITS.lookbackMs) : Infinity
   return { date, final, score: day.score(), sessions, actions, responseHours,
     mood: classified.length ? Math.round(classified.reduce((n, row) => n + USER_SCORE_RULES.mood.value[row.mood as keyof typeof USER_SCORE_RULES.mood.value], 0) / classified.length * 100) / 100 : null,
-    moodPending: texts.filter(text => text.occurredAt >= pendingFrom && !done.has(`${text.source}:${text.sourceId}`)).length, deductions, rulesVersion: USER_SCORE_RULES.version }
+    moodPending, deductions, rulesVersion: USER_SCORE_RULES.version }
 }
 
 function computeUserMetric(db: Database.Database, key: UserBuiltinMetric, date: string): number | null {
@@ -334,7 +365,7 @@ function pendingTexts(db: Database.Database, from: number, to: number, capacity:
     // better-sqlite3 forbids writes during iteration. Buffer only newly
     // discovered identifiers, with no bodies, form responses or context.
     const missing: [string, string, number][] = []
-    for (const item of textStream(db, from, to, 'keys')) {
+    for (const item of textStream(db, from, to, capacity ? 'keys' : 'probe')) {
       const row = get.get(item.source, item.sourceId) as MoodRow | undefined
       if (!row) missing.push([item.source, item.sourceId, item.occurredAt])
       if (!capacity || (row && !policy.mood_pending(row.mood !== null, row.attempts))) continue
@@ -411,7 +442,7 @@ function userMoodDone(db: Database.Database, date: string): boolean {
   if (!owner) return true
   const get = db.prepare('SELECT mood,attempts FROM user_message_moods WHERE source=? AND source_id=?')
   const policy = moodPolicy()
-  for (const text of textStream(db, Math.max(dayStart(date), owner.createdAt), dayEnd(date), 'keys')) {
+  for (const text of textStream(db, Math.max(dayStart(date), owner.createdAt), dayEnd(date), 'probe')) {
     const row = get.get(text.source, text.sourceId) as MoodRow | undefined
     if (!row || policy.mood_pending(row.mood !== null, row.attempts)) return false
   }

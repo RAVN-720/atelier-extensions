@@ -251,3 +251,16 @@ it('streams mixed activity and counts a resolved wait exactly on the day boundar
   expect(report.sessions).toBe(3)
   expect(report.actions).toBe(2)
 })
+
+it('applies form limits after field filtering and before retaining a report label', () => {
+  const body = 'a'.repeat(39) + '🗂'.repeat(30000)
+  const response = JSON.stringify({ short: 'abc', number: 9, nested: ['hidden'], first: body, extra: 'later' })
+  const id = form(at(9), at(10), { response })
+  form(at(9), at(10), { response, login: true })
+  form(at(9), at(10), { response: JSON.stringify({ first: 'a'.repeat(1499), second: 'last' }) })
+  mood(id, 'annoyed', at(10), 'form')
+  const texts = userTexts(db, dayStart(D), dayEnd(D))
+  expect(texts.map(row => row.text)).toEqual([body.slice(0, 1500), 'a'.repeat(1499) + '\n'])
+  expect(userDayReport(db, D, dayEnd(D)).deductions.find(row => row.kind === 'mood')?.label)
+    .toBe('回覆帶有不滿：' + body.slice(0, 40))
+})
