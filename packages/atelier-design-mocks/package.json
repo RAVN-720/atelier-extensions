@@ -3,7 +3,7 @@
   "displayName": "Design Mockups",
   "displayNames": {"zh-TW": "設計稿", "en": "Design Mockups"},
   "tags": ["design", "review"],
-  "version": "1.1.4",
+  "version": "1.1.5",
   "description": "Optional design mock proposals, choice forms and task mock projections for Atelier",
   "private": true,
   "type": "commonjs",
@@ -37,7 +37,7 @@
     "README.md"
   ],
   "scripts": {
-    "build": "esbuild src/index.ts --bundle --platform=node --format=cjs --target=node22 --preserve-symlinks --outfile=index.cjs && npm run build:view",
+    "build": "shasum -a 256 -c rust/budget.sha256 && esbuild src/index.ts --bundle --platform=node --format=cjs --target=node22 --preserve-symlinks --outfile=index.cjs && npm run build:view",
     "build:view": "esbuild view/index.tsx --bundle --platform=browser --format=iife --target=safari15 --jsx=automatic --preserve-symlinks --minify --legal-comments=eof --outfile=dist/design-mocks-view.js",
     "prepack": "npm run build",
     "test": "node --test test/*.test.cjs && npm run test:view",

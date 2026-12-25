@@ -1,0 +1,88 @@
+//! Numeric limits shared by proposals, direct uploads and previews.
+//! Byte buffers, decoding and approval remain in the host.
+#![no_std]
+const IMAGE: u32 = 10 * 1024 * 1024;
+const COUNT: u32 = 8;
+const ROWS: u32 = 64;
+const FORM: u32 = 7 * 1024 * 1024;
+const PREVIEW: u32 = 160 * 1024;
+#[no_mangle]
+pub extern "C" fn image_limit() -> u32 {
+    IMAGE
+}
+#[no_mangle]
+pub extern "C" fn preview_limit() -> u32 {
+    PREVIEW
+}
+#[no_mangle]
+pub extern "C" fn next_count(total: u32, length: u32) -> u32 {
+    let sum = total.saturating_add(length);
+    if length > 0 && sum <= COUNT {
+        sum
+    } else {
+        0
+    }
+}
+#[no_mangle]
+pub extern "C" fn capacity(current: u32, adding: u32) -> bool {
+    current.saturating_add(adding) <= ROWS
+}
+#[no_mangle]
+pub extern "C" fn dimensions(width: f64, height: f64) -> bool {
+    width.is_finite()
+        && height.is_finite()
+        && width > 0.
+        && height > 0.
+        && width * height <= 40_000_000.
+}
+#[no_mangle]
+pub extern "C" fn encoded(bytes: u32) -> u32 {
+    bytes.div_ceil(3).saturating_mul(4)
+}
+#[no_mangle]
+pub extern "C" fn share(total: u32, count: u32) -> u32 {
+    if total <= FORM || count == 0 || count > COUNT {
+        0
+    } else {
+        (FORM * 3) / (count * 4)
+    }
+}
+#[no_mangle]
+pub extern "C" fn cacheable(bytes: u32) -> bool {
+    bytes <= PREVIEW
+}
+#[cfg(all(target_arch = "wasm32", not(test)))]
+#[panic_handler]
+fn panic(_: &core::panic::PanicInfo) -> ! {
+    core::arch::wasm32::unreachable()
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn limits() {
+        assert_eq!(next_count(7, 1), 8);
+        assert_eq!(next_count(7, 2), 0);
+        assert_eq!(next_count(1, u32::MAX), 0);
+        assert!(capacity(63, 1));
+        assert!(!capacity(63, 2));
+    }
+    #[test]
+    fn sizes() {
+        assert_eq!(encoded(1), 4);
+        assert_eq!(encoded(2), 4);
+        assert_eq!(encoded(3), 4);
+        assert_eq!(encoded(4), 8);
+        assert_eq!(share(FORM, 2), 0);
+        assert_eq!(share(FORM + 1, 8), 688128);
+        assert!(cacheable(PREVIEW));
+        assert!(!cacheable(PREVIEW + 1));
+    }
+    #[test]
+    fn pixels() {
+        assert!(dimensions(8000., 5000.));
+        assert!(!dimensions(8001., 5000.));
+        assert!(!dimensions(-1., 1.));
+        assert!(!dimensions(f64::NAN, 1.));
+    }
+}

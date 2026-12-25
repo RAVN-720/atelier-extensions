@@ -27,13 +27,14 @@ __export(index_exports, {
 });
 module.exports = __toCommonJS(index_exports);
 
+// src/budget-wasm.json
+var wasm = "AGFzbQEAAAABFgRgAX8Bf2ACf38Bf2ACfHwBf2AAAX8DCQgAAQIAAwEDAQUDAQABBhYDfwFBgIAEC38AQYCABAt/AEGAgAQLB4YBCwZtZW1vcnkCAAljYWNoZWFibGUAAAhjYXBhY2l0eQABCmRpbWVuc2lvbnMAAgdlbmNvZGVkAAMLaW1hZ2VfbGltaXQABApuZXh0X2NvdW50AAUNcHJldmlld19saW1pdAAGBXNoYXJlAAcKX19kYXRhX2VuZAMBC19faGVhcF9iYXNlAwIKuQIICQAgAEGBgApJCxUAQX8gACABaiIBIAEgAEkbQcEASQuMAQIBfwF+QQAhAgJAIAC9Qv///////////wCDQv/////////3/wBVDQAgAEQAAAAAAAAAAGRFDQAgAb0iA0J/fEL/////////B1QgA0L///////////8Ag0KAgICAgICAeHxCgICAgICAgPD/AFQgA0J/VXFyRQ0AIAAgAaJEAAAAANASg0FlIQILIAILKAEBf0F/IABBA24iASAAIAFBA2xrQQBHaiIAQQJ0IABB/////wNLGwsHAEGAgIAFCyIBAX9BfyAAIAFqIgIgAiAASRsiAEEAIABBCUkbQQAgARsLBgBBgIAKCy4BAX9BACECAkAgAEGBgMADSQ0AIAFBd2pBeEkNAEGAgMAKIAFBAnRuIQILIAIL";
+
 // src/design-mocks.ts
 var import_node_crypto = require("node:crypto");
-var MAX_IMAGE_BYTES = 10 * 1024 * 1024;
-var MAX_IMAGES_PER_PROPOSAL = 8;
-var MAX_ROWS_PER_TASK = 64;
-var FORM_IMAGE_BUDGET = 7 * 1024 * 1024;
-var PREVIEW_BYTES = 160 * 1024;
+var budget = new WebAssembly.Instance(new WebAssembly.Module(Buffer.from(wasm, "base64"))).exports;
+var MAX_IMAGE_BYTES = budget.image_limit();
+var PREVIEW_BYTES = budget.preview_limit();
 var MIMES = ["image/png", "image/jpeg", "image/webp"];
 var DESIGN_REVISE = "revise";
 var DESIGN_APPROVE = "approve";
@@ -41,7 +42,12 @@ var DESIGN_FEEDBACK_FIELD = "design_feedback";
 var digest = (value) => (0, import_node_crypto.createHash)("sha256").update(value).digest("hex");
 var escapeHtml = (value) => value.replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
 var pageField = (page) => `page:${page.replace(/\s+/g, "_")}`;
-var base64Length = (bytes) => Math.ceil(bytes / 3) * 4;
+function decodeBase64(data) {
+  if (data.length <= budget.encoded(MAX_IMAGE_BYTES)) return Buffer.from(data, "base64");
+  const scratch = Buffer.allocUnsafe(MAX_IMAGE_BYTES + 1);
+  const length = scratch.write(data, "base64");
+  return length > MAX_IMAGE_BYTES ? scratch : Buffer.from(scratch.subarray(0, length));
+}
 function createDesignMockService(host) {
   const { ValidationError } = host;
   function text(value, what, max, optional = false) {
@@ -58,10 +64,10 @@ function createDesignMockService(host) {
     if (!raw || typeof raw !== "object") throw new ValidationError(`${what}\u683C\u5F0F\u7121\u6548\u3002`);
     const input = raw;
     if (typeof input.dataBase64 !== "string" || !input.dataBase64) throw new ValidationError(`${what}\u6C92\u6709\u5716\u7247\u5167\u5BB9\uFF1B\u8ACB\u7528 helper \u7684 path \u6B04\u4F4D\u6307\u5B9A\u6A94\u6848\u3002`);
-    const bytes = Buffer.from(input.dataBase64, "base64");
+    const bytes = decodeBase64(input.dataBase64);
     if (!bytes.length || bytes.length > MAX_IMAGE_BYTES) throw new ValidationError(`${what}\u8D85\u904E 10 MB \u6216\u662F\u7A7A\u7684\u3002`);
     const image = host.decodeImage(bytes);
-    if (!image || !MIMES.includes(image.mime) || !image.width || !image.height || image.width * image.height > 4e7) {
+    if (!image || !MIMES.includes(image.mime) || !budget.dimensions(image.width, image.height)) {
       throw new ValidationError(`${what}\u53EA\u63A5\u53D7 PNG\u3001JPEG \u6216 WebP \u5716\u7247\u3002`);
     }
     return {
@@ -77,7 +83,14 @@ function createDesignMockService(host) {
   }
   function preparePages(input) {
     const raw = Array.isArray(input.pages) ? input.pages : [{ page: input.page, images: input.images }];
-    if (!raw.length || raw.length > MAX_IMAGES_PER_PROPOSAL) throw new ValidationError("\u4E00\u6B21\u63D0\u6848\u9700\u8981 1 \u5230 8 \u500B\u9801\u9762\u3002");
+    if (!budget.next_count(0, raw.length)) throw new ValidationError("\u4E00\u6B21\u63D0\u6848\u9700\u8981 1 \u5230 8 \u500B\u9801\u9762\u3002");
+    let total = 0;
+    for (const entry of raw) {
+      const images = entry?.images;
+      if (!Array.isArray(images) || !images.length) continue;
+      total = budget.next_count(total, images.length);
+      if (!total) throw new ValidationError("\u4E00\u6B21\u63D0\u6848\u6700\u591A 8 \u5F35\u5716\u3002");
+    }
     const pages = raw.map((entry) => {
       const value = entry ?? {};
       const page = text(value.page, "\u9801\u9762\u540D\u7A31", 40);
@@ -91,21 +104,24 @@ function createDesignMockService(host) {
       return { page, field: pageField(page), images };
     });
     if (new Set(pages.map((page) => page.field)).size !== pages.length) throw new ValidationError("\u540C\u4E00\u6B21\u63D0\u6848\u7684\u9801\u9762\u540D\u7A31\u4E0D\u80FD\u91CD\u8907\u3002");
-    if (pages.reduce((sum, page) => sum + page.images.length, 0) > MAX_IMAGES_PER_PROPOSAL) throw new ValidationError("\u4E00\u6B21\u63D0\u6848\u6700\u591A 8 \u5F35\u5716\u3002");
     return pages;
   }
   async function formImages(pages) {
     const images = pages.flatMap((page) => page.images);
     const result = new Map(images.map((image) => [image, { mime: image.mime, bytes: image.bytes }]));
-    const total = () => [...result.values()].reduce((sum, value) => sum + base64Length(value.bytes.length), 0);
-    if (total() <= FORM_IMAGE_BUDGET) return result;
-    const share = Math.floor(FORM_IMAGE_BUDGET / images.length * 3 / 4);
+    const requiredShare = () => {
+      let total = 0;
+      for (const value of result.values()) total += budget.encoded(value.bytes.length);
+      return budget.share(total, images.length);
+    };
+    const share = requiredShare();
+    if (!share) return result;
     for (const image of images) {
       if (image.bytes.length <= share) continue;
       const smaller = await host.shrinkImage(image.bytes, { maxBytes: share, sizes: [2400, 1800, 1400, 1e3], mimes: MIMES });
       if (smaller) result.set(image, smaller);
     }
-    if (total() > FORM_IMAGE_BUDGET) throw new ValidationError("\u8A2D\u8A08\u7A3F\u5716\u7247\u592A\u5927\uFF0C\u8868\u55AE\u653E\u4E0D\u4E0B\uFF1B\u8ACB\u7E2E\u5C0F\u5716\u7247\u6216\u5206\u6210\u5E7E\u6B21\u63D0\u51FA\u3002");
+    if (requiredShare()) throw new ValidationError("\u8A2D\u8A08\u7A3F\u5716\u7247\u592A\u5927\uFF0C\u8868\u55AE\u653E\u4E0D\u4E0B\uFF1B\u8ACB\u7E2E\u5C0F\u5716\u7247\u6216\u5206\u6210\u5E7E\u6B21\u63D0\u51FA\u3002");
     return result;
   }
   function buildForm(pages, embedded, question) {
@@ -133,7 +149,7 @@ function createDesignMockService(host) {
   const ids = (rows) => rows.map((row) => row.id);
   function assertCapacity(taskId, adding) {
     const count = host.countMocks(taskId);
-    if (count + adding > MAX_ROWS_PER_TASK) throw new ValidationError(`\u9019\u5F35\u4EFB\u52D9\u5DF2\u6709 ${count} \u5F35\u8A2D\u8A08\u7A3F\uFF1B\u8ACB\u5148\u79FB\u9664\u4E0D\u518D\u9700\u8981\u7684\u9801\u9762\u3002`);
+    if (!budget.capacity(count, adding)) throw new ValidationError(`\u9019\u5F35\u4EFB\u52D9\u5DF2\u6709 ${count} \u5F35\u8A2D\u8A08\u7A3F\uFF1B\u8ACB\u5148\u79FB\u9664\u4E0D\u518D\u9700\u8981\u7684\u9801\u9762\u3002`);
   }
   function dropOpenProposals(taskId, pages, except) {
     if (!pages.length) return;
@@ -333,13 +349,16 @@ function createDesignMockService(host) {
     if (size === "preview" && bytes.length > PREVIEW_BYTES) {
       let pending = previews.get(row.sha256);
       if (!pending) {
-        pending = host.shrinkImage(bytes, { maxBytes: PREVIEW_BYTES, sizes: [960, 720, 480], mimes: MIMES }).catch(() => null);
+        pending = host.shrinkImage(bytes, { maxBytes: PREVIEW_BYTES, sizes: [960, 720, 480], mimes: MIMES }).then((preview2) => {
+          if (!preview2 || preview2.bytes.buffer.byteLength <= PREVIEW_BYTES || !budget.cacheable(preview2.bytes.length)) return preview2;
+          return { mime: preview2.mime, bytes: Buffer.from(preview2.bytes) };
+        }).catch(() => null);
         previews.set(row.sha256, pending);
         if (previews.size > 48) previews.delete(previews.keys().next().value);
       }
       const preview = await pending;
+      if ((!preview || !budget.cacheable(preview.bytes.length)) && previews.get(row.sha256) === pending) previews.delete(row.sha256);
       if (preview) return { id: row.id, sha256: row.sha256, size, mimeType: preview.mime, dataBase64: preview.bytes.toString("base64") };
-      previews.delete(row.sha256);
     }
     return { id: row.id, sha256: row.sha256, size, mimeType: row.mime, dataBase64: bytes.toString("base64") };
   }
