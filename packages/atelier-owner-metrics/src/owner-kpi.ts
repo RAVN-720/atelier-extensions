@@ -43,6 +43,8 @@ interface Kernel {
   mood_capacity(now: number, last: number, backoff: number, force: boolean, used: number): number
   delivery_rows_ptr(): number
   delivery_rows_len(): number
+  stage_evidence(condition: number, decision: number): number
+  evidence_limit(slot: number): number
   delivery_stage(previous: number, commit: boolean, dev: boolean, changed: boolean, deployment: boolean,
     completed: boolean, deployed: boolean, merged: boolean): number
   delivery_time(state: number, latest: number, onMain: boolean, completion: number): number
@@ -143,7 +145,7 @@ export function deliveryRows() {
   const reader = kernel()
   return stageQuery ??= Buffer.from(reader.memory.buffer, reader.delivery_rows_ptr(), reader.delivery_rows_len()).toString()
 }
-export function pointsPolicy(): Pick<Kernel, 'delivery_stage' | 'delivery_time' | 'delivery_state' | 'delivery_retry' | 'delivery_failed' | 'point_rule' | 'point_scale' | 'point_lower'> {
+export function pointsPolicy(): Pick<Kernel, 'stage_evidence' | 'evidence_limit' | 'delivery_stage' | 'delivery_time' | 'delivery_state' | 'delivery_retry' | 'delivery_failed' | 'point_rule' | 'point_scale' | 'point_lower'> {
   return kernel()
 }
 function nullable(n: number) { return Number.isNaN(n) ? null : n }

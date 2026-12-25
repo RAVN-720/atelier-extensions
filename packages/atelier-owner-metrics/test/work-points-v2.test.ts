@@ -136,6 +136,20 @@ describe('work points v2 against the database', () => {
     expect(notes.stages).toHaveLength(3)
   })
 
+  it('clips retained highlights exactly and keeps the last stage and test windows', () => {
+    const id = task(), row = { id, completed_at: NOW, directory: null }
+    for (let n = 0; n < 13; n++) stage(id, 'dev', {
+      summary: String(n).padStart(3, '0') + 'x'.repeat(296) + '🚀',
+      tests: ['t' + n], deploymentVerification: 'a'.repeat(321)
+    })
+    const notes = { stages: [] as Array<{ name: string; summary: string }>, tests: [] as string[], verification: null }
+    liveEvidence(db(), row, null, notes)
+    expect(notes.stages).toHaveLength(8)
+    expect(notes.stages[0].summary).toBe('005' + 'x'.repeat(296) + '\ud83d')
+    expect(notes.tests).toEqual(['t7', 't8', 't9', 't10', 't11', 't12'])
+    expect(notes.verification).toBe('a'.repeat(300))
+  })
+
   it('checks the first Dev report even when an earlier release used the same SHA', async () => {
     const id = task()
     stage(id, 'deploy', { pushedCommitSha: 'h1', condition: 'deployed' })

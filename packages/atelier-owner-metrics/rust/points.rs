@@ -353,3 +353,25 @@ fn adjacent_scale_and_agreement() {
         [3., 1., 2., 2.]
     );
 }
+
+// Host maps exact, trimmed labels to stable tags. A "merged" condition
+// alone can qualify a merge, while "merged_needs_uat" is decision-only.
+#[no_mangle]
+pub extern "C" fn stage_evidence(condition: i32, decision: i32) -> u32 {
+    let deployed = matches!(condition, 0..=3);
+    let merged = matches!(decision, 4 | 5) || condition == 4;
+    deployed as u32 | ((merged as u32) << 1)
+}
+#[no_mangle]
+pub extern "C" fn evidence_limit(slot: usize) -> u32 {
+    [300, 200, 1500, 8, 6, 10][slot]
+}
+#[test]
+fn deploy_and_merge_are_independent() {
+    assert_eq!(stage_evidence(-1, -1), 0);
+    assert_eq!(stage_evidence(5, -1), 0);
+    assert_eq!(stage_evidence(4, -1), 2);
+    assert_eq!(stage_evidence(3, 5), 3);
+    assert_eq!(stage_evidence(0, 3), 1);
+    assert_eq!(evidence_limit(5), 10);
+}
