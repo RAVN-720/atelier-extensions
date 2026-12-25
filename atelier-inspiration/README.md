@@ -18,3 +18,5 @@ npm run build
 npm test
 npm pack --offline --ignore-scripts
 ```
+
+Edit rust/chores.tsv and run sh rust/build.sh to regenerate the card order and the lookup tables for rerolls. Keep each existing entry in its band and position so stored IDs remain stable.
