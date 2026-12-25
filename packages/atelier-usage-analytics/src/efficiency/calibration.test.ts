@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { calibrate, evaluate, DAY as DAY_MS, deliveryTrend, forecast, type Sample } from './report'
+import { calibrate, measureWeight, DAY as DAY_MS, deliveryTrend, forecast, type Sample } from './report'
 
 const now = DAY_MS*100
 const task: Sample = { id:'current', created:now-DAY_MS, assessed:now-500, credited:now, lastAt:now-50,
@@ -34,13 +34,20 @@ it('uses seven-day sums, includes covered work once and leaves sparse windows bl
   expect(trend[1]).toMatchObject({perPoint:60,tasks:5,points:10,tokens:600})
 })
 
-it('keeps an unfinished report independent of nested host calculations', () => {
-  const outer = evaluate(2, 4, put => {
-    put(2)
-    put(100)
-    expect(evaluate(2, 4, inner => [1, 1, 0, 2].forEach(inner))).toEqual([17, false])
-    put(20)
-    put(3)
-  })
-  expect(outer).toEqual([97, false])
+it('keeps a streaming report independent of nested host calculations', () => {
+  function* nested() {
+    yield prior[0]
+    expect(measureWeight(1, 1, 0, 2)).toEqual({ weight: 17, estimated: false })
+    expect(measureWeight(2, 100, 20, 3)).toEqual({ weight: 97, estimated: false })
+    expect(measureWeight(1, 100, NaN, 3)).toEqual({ weight: 124, estimated: true })
+    expect(measureWeight(1, Infinity, 0, 0)).toEqual({ weight: null, estimated: false })
+    yield* prior.slice(1)
+  }
+  expect(forecast(task, nested())).toEqual(forecast(task, prior))
+})
+
+it('discards invalid context labels without changing the identity of accepted rows', () => {
+  const shared = prior.map((row, i) => ({ ...row, project: i % 2 ? null : row.workflow, workflow: i % 3 ? row.workflow : null }))
+  const rejected = shared.flatMap((row, i) => [{ ...row, id: 'bad' + i, project: 'orphan' + i, workflow: 'w' + i, points: -1 }, row])
+  expect(forecast(task, rejected)).toEqual(forecast(task, shared))
 })

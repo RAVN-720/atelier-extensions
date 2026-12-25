@@ -1,13 +1,10 @@
-import { buildTokenEfficiencyReport, stream, evaluate } from '../src/efficiency/report'
+import { buildTokenEfficiencyReport, stream, measureWeight } from '../src/efficiency/report'
 
 // The SDK owns account identifiers, strings and cursors. The guest only sees
 // numeric slots and presence flags. Never keep a cursor row beyond its step.
 const model = runtime => runtime?.startsWith('claude') ? 2 : runtime === 'codex' ? 1 : 0
 export function runWeight(row) {
-  const [weight, estimated] = evaluate(2, 4, put => {
-    put(model(row.runtime)); put(row.inputTokens ?? 0); put(row.cachedInputTokens ?? NaN); put(row.outputTokens ?? 0)
-  })
-  return { weight, estimated }
+  return measureWeight(model(row.runtime), row.inputTokens ?? 0, row.cachedInputTokens ?? NaN, row.outputTokens ?? 0)
 }
 const kinds = ['task', 'chat', 'session']
 let formats
