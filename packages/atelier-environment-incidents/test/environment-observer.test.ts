@@ -8,7 +8,7 @@ import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest'
 import { initDb, getDb } from '@atelier-main/db'
 import { insertTaskRow } from '@atelier-main/task-persistence'
 import { createOneOffWorkflowForTask } from '@atelier-main/one-off-workflow'
-import { collectEnvironmentObservations, createIncidentTask } from '../src/environment-observer'
+import { collectEnvironmentObservations, createIncidentTask } from '../src/index'
 import { enqueueObservation, incidentBlocked, incidentLinks, pendingObservation } from '@atelier-main/environment-incident-store'
 import { decideIncident } from '../src/environment-incident-decision'
 import { environmentIncidentHost } from '@atelier-main/environment-incident-runtime'
@@ -102,4 +102,23 @@ it('supports explicit incident lookup and dismissal', async () => {
   expect(environmentIncidentHandlers['incident.resolve']({ id: incident.id, kind: 'false_positive', verification: 'Verified this was a fixture error, not a current external failure.', verifiedAt: Date.now() })).toEqual({ ok: true })
   taskHandlers['task.update']({ id: incident.taskId, status: 'done' })
   expect(incidentBlocked(db.$client, task.id)).toBe(false)
+})
+
+it('reads only unfinished sources and resumes each at its own cursor', () => {
+  const db = getDb(), now = Date.now()
+  const capture = vi.fn(environmentIncidentHost.readCapture)
+  const host = { ...environmentIncidentHost, readCapture: capture }
+  for (const suffix of ['closed', 'live']) {
+    const task = insertTaskRow({ title: 'Cursor ' + suffix, priority: 'none' })
+    const id = 'cursor-' + suffix
+    db.insert(conversations).values({ id, taskId: task.id, title: 'Cursor', createdAt: now, updatedAt: now }).run()
+    db.insert(chatTurns).values({ id, conversationId: id, runtime: 'codex', draftMessageId: id, startedAt: now }).run()
+    db.$client.prepare('INSERT INTO environment_observer_cursors (id,offset,finished) VALUES (?,?,?)')
+      .run('chat:' + id, 12, Number(suffix === 'closed'))
+    mkdirSync(join(dir, 'chat-runs'), { recursive: true })
+    writeFileSync(join(dir, 'chat-runs', id + '.out'), ' '.repeat(11) + '\n')
+  }
+  collectEnvironmentObservations(host)
+  expect(capture.mock.calls.filter(([, id]) => id.startsWith('cursor-')))
+    .toEqual([['chat-runs', 'cursor-live', true, 12]])
 })

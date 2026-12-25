@@ -49,3 +49,7 @@ the guardrail windows are streamed by the host. Regenerate the embedded module w
 Run `npm run build` to verify the Rust source and bundle `src/index.ts`. Pack with
 `npm pack --ignore-scripts`; the package ships `index.cjs` and this README. Tests run
 from the source tree with `vitest.integration.config.mts` and `ATELIER_CHECKOUT`.
+
+The Rust evaluator pools guardrail observations in 30 baseline date slots
+and one watch total per metric. Host calendar helpers assign the dates.
+Each report owns its counters and discards them on return.

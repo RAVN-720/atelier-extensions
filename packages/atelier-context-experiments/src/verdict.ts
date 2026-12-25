@@ -13,6 +13,12 @@ import type {
  * the owner counters, work_units). Docs: docs/experiments.md. */
 
 type VerdictKernel = {
+  baseline_days(): number
+  record_rate(key: number, day: number, n: number, d: number): void
+  pool_rate(key: number, clean: number): number
+  rate_value(index: number): number
+  volume(before: number, after: number): number
+  settled(ready: number, eligible: number): boolean
   standard_errors(): number
   min_events(): number
   min_runs(): number
@@ -43,7 +49,7 @@ const EXPERIMENT_RULES = {
   /** Guardrail events (numerator + denominator) per side. */
   minEvents: policy.min_events(),
   /** Farthest a baseline reaches back before the start when it is short since the last switch change. */
-  baselineMaxDays: 30,
+  baselineMaxDays: policy.baseline_days(),
   /** Longest a kept experiment's guardrails are watched before it is kept with what it has. */
   watchMaxDays: 30,
   /** Hard guardrails revert on regression while watching; soft ones (noisy week to week) only notify. */
@@ -161,6 +167,7 @@ function primaryResult(db: Database.Database, exp: ExperimentSubject, metric: Ex
   const after = inputMoments(db, exp.scope, exp.filter, metric, start, now)
   const min = EXPERIMENT_RULES.minRuns
   const strata: ExperimentStratum[] = []
+  let eligible = 0, readyRuns = 0, baselineContaminated = false
   const readyBefore = new Map<string, Moments>(), readyAfter = new Map<string, Moments>()
   for (const key of [...after.keys()].sort()) {
     let b = before.get(key), contaminated = false
@@ -169,18 +176,20 @@ function primaryResult(db: Database.Database, exp: ExperimentSubject, metric: Ex
       if (values.length > (b?.n ?? 0)) { b = momentsOf(values); contaminated = true }
     }
     const a = after.get(key)!
-    const noBaseline = (b?.n ?? 0) < min
-    const ready = !noBaseline && a.n >= min
-    if (ready) { readyBefore.set(key, b!); readyAfter.set(key, a) }
+    const volume = policy.volume(b?.n ?? 0, a.n)
+    const noBaseline = volume === 0, ready = volume === 2
+    if (!noBaseline) eligible += a.n
+    if (ready) {
+      readyBefore.set(key, b!)
+      readyAfter.set(key, a)
+      readyRuns += a.n
+      baselineContaminated ||= contaminated
+    }
     strata.push({ key, before: side(b), after: side(a), ready, noBaseline, contaminated })
   }
-  const eligible = strata.filter(s => !s.noBaseline).reduce((sum, s) => sum + s.after.n, 0)
-  const readyRuns = strata.filter(s => s.ready).reduce((sum, s) => sum + s.after.n, 0)
-  const readyShare = eligible ? readyRuns / eligible : null
-  const settled = readyRuns > 0 && readyShare! >= EXPERIMENT_RULES.readyShare
   return {
-    metric, strata, minRuns: min, readyShare, settled,
-    baselineContaminated: strata.some(s => s.ready && s.contaminated),
+    metric, strata, minRuns: min, readyShare: eligible ? readyRuns / eligible : null,
+    settled: !!policy.settled(readyRuns, eligible), baselineContaminated,
     ...compareGroups(readyBefore, readyAfter, exp.expectedDirection, exp.minRelativeChange)
   }
 }
@@ -205,17 +214,17 @@ function evaluatePrimary(db: Database.Database, exp: ExperimentSubject, baseline
 // ─── Guardrails ──────────────────────────────────────────────────────────────
 
 const rate = (numerator: number, denominator: number): ExperimentRateSide => ({ numerator, denominator, rate: denominator ? numerator / denominator : null })
-type Counts = { numerator: number; denominator: number }
+const rateKeys = Object.keys(RATE_LABELS) as ExperimentGuardrail[]
 
 /** Per owner date (host zone) counts of each rate guardrail over inclusive dates. Stage counters reuse the
  * owner scoreboard (both origins: a context switch reaches the user's and owners' work alike). */
-function dailyCounts(db: Database.Database, keys: ExperimentGuardrail[], from: string, to: string): Map<string, Map<string, Counts>> {
-  const out = new Map<string, Map<string, Counts>>(keys.map(key => [key, new Map<string, Counts>()]))
-  if (to < from || !keys.length) return out
-  const add = (key: string, date: string, numerator: number, denominator: number) => {
-    const day = out.get(key)?.get(date) ?? { numerator: 0, denominator: 0 }
-    day.numerator += numerator; day.denominator += denominator
-    out.get(key)?.set(date, day)
+function dailyCounts(db: Database.Database, keys: ExperimentGuardrail[], from: string, to: string,
+  rates: VerdictKernel, days?: Map<string, number>) {
+  if (to < from || !keys.length) return
+  const add = (key: ExperimentGuardrail, date: string, numerator: number, denominator: number) => {
+    if (!keys.includes(key) || date < from || date > to) return
+    const index = days ? days.get(date) : EXPERIMENT_RULES.baselineMaxDays
+    if (index !== undefined) rates.record_rate(rateKeys.indexOf(key), index, numerator, denominator)
   }
   const start = dayStart(from), end = dayEnd(to)
   if (keys.some(key => key === 'stage_failures' || key === 'stage_retries' || key === 'asks' || key === 'task_reworks')) {
@@ -227,16 +236,15 @@ function dailyCounts(db: Database.Database, keys: ExperimentGuardrail[], from: s
       add('task_reworks', day.date, day.taskReworks, day.tasksDone)
     }
   }
-  if (out.has('review_rounds')) {
+  if (keys.includes('review_rounds')) {
     for (const row of db.prepare("SELECT credited_at, rework_rounds FROM work_units WHERE status = 'credited' AND credited_at >= ? AND credited_at < ?").iterate(start, end) as Iterable<{ credited_at: number; rework_rounds: number }>) {
       add('review_rounds', ownerDateOf(row.credited_at), row.rework_rounds, 1)
     }
   }
-  if (out.has('chat_asks')) {
+  if (keys.includes('chat_asks')) {
     for (const row of db.prepare("SELECT created_at FROM agent_interactions WHERE scope_kind = 'chat-turn' AND created_at >= ? AND created_at < ?").iterate(start, end) as Iterable<{ created_at: number }>) add('chat_asks', ownerDateOf(row.created_at), 1, 0)
     for (const row of db.prepare(`SELECT MIN(at) AS at FROM model_requests WHERE depth = 0 AND kind IN ('user_chat','task_chat') AND chat_turn_id IS NOT NULL AND at >= ? AND at < ? GROUP BY chat_turn_id`).iterate(start, end) as Iterable<{ at: number }>) add('chat_asks', ownerDateOf(row.at), 0, 1)
   }
-  return out
 }
 
 /** The owner bets' bar (Rust policy): >= 20 events (numerator + denominator) and a non-zero
@@ -244,12 +252,6 @@ function dailyCounts(db: Database.Database, keys: ExperimentGuardrail[], from: s
 function judgeRate(before: ExperimentRateSide, after: ExperimentRateSide): { sufficient: boolean; regressed: boolean } {
   const result = policy.judge(before.numerator, before.denominator, after.numerator, after.denominator)
   return { sufficient: result !== 0, regressed: result === 2 }
-}
-
-const sum = (days: Map<string, Counts>, from: string, to: string) => {
-  let numerator = 0, denominator = 0
-  for (const [date, c] of days) if (date >= from && date <= to) { numerator += c.numerator; denominator += c.denominator }
-  return rate(numerator, denominator)
 }
 
 /**
@@ -263,13 +265,17 @@ function evaluateGuardrails(db: Database.Database, exp: ExperimentSubject, basel
   const floor = shiftDate(startDate, -EXPERIMENT_RULES.baselineMaxDays)
   const clean = baselineFrom === null ? floor : [shiftDate(ownerDateOf(baselineFrom), 1), floor].sort().reverse()[0]
   const after = { from: shiftDate(ownerDateOf(watchFrom), 1), to: shiftDate(ownerDateOf(now), -1) }
-  const beforeDays = dailyCounts(db, exp.guardrails, floor, beforeTo), afterDays = dailyCounts(db, exp.guardrails, after.from, after.to)
+  // A private instance protects an outer report if a host read reenters it.
+  const rates = new WebAssembly.Instance(compiled).exports as unknown as VerdictKernel
+  const dates = Array.from({ length: EXPERIMENT_RULES.baselineMaxDays }, (_, i) => shiftDate(floor, i))
+  const slots = new Map(dates.map((date, i) => [date, i]))
+  dailyCounts(db, exp.guardrails, floor, beforeTo, rates, slots)
+  dailyCounts(db, exp.guardrails, after.from, after.to, rates)
   const guardrails: ExperimentGuardrailResult[] = exp.guardrails.map(key => {
     const cls = EXPERIMENT_RULES.guardrailClass[key]
-    const a = sum(afterDays.get(key)!, after.from, after.to)
-    // Reach back day by day until the before side has enough events.
-    let from = clean, b = sum(beforeDays.get(key)!, from, beforeTo)
-    while (b.numerator + b.denominator < EXPERIMENT_RULES.minEvents && from > floor) { from = shiftDate(from, -1); b = sum(beforeDays.get(key)!, from, beforeTo) }
+    const from = dates[rates.pool_rate(rateKeys.indexOf(key), slots.get(clean) ?? dates.length)]
+    const b = rate(rates.rate_value(0), rates.rate_value(1))
+    const a = rate(rates.rate_value(2), rates.rate_value(3))
     return { key, class: cls, label: RATE_LABELS[key], before: b, after: a, minEvents: EXPERIMENT_RULES.minEvents, beforeFrom: from, contaminated: from < clean, ...judgeRate(b, a) } satisfies ExperimentRateGuardrail
   })
   const named = (cls: ExperimentGuardrailClass) => guardrails.filter(g => g.regressed && g.class === cls).map(describe)
