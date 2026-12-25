@@ -97,3 +97,26 @@ fn bounded_replies_and_explicit_stream_completion() {
         assert_eq!(response_step(false, false, 0., size), 0);
     }
 }
+
+// Grow geometrically for fragmented helper replies. The total framing
+// budget is checked separately by response_step before any allocation.
+#[no_mangle]
+pub extern "C" fn response_capacity(size: usize) -> usize {
+    size.clamp(256, MAX_REPLY).next_power_of_two()
+}
+
+#[no_mangle]
+pub extern "C" fn transcript_valid(units: usize, trimmed_units: usize) -> bool {
+    trimmed_units > 0 && trimmed_units <= units && units <= 20_000
+}
+
+#[test]
+fn bounds_response_buffers_and_transcripts() {
+    assert_eq!(response_capacity(0), 256);
+    assert_eq!(response_capacity(256), 256);
+    assert_eq!(response_capacity(257), 512);
+    assert_eq!(response_capacity(65535), MAX_REPLY);
+    assert!(transcript_valid(20000, 1));
+    assert!(!transcript_valid(20001, 1));
+    assert!(!transcript_valid(2, 0));
+}

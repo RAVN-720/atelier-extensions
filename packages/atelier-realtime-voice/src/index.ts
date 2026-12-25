@@ -1,5 +1,5 @@
 import { createVoiceBridge } from './voice'
-import type { RealtimeVoiceFeature, VoiceBridge } from './contract'
+import type { RealtimeVoiceFeature, VoiceBridge } from '@atelier/extension-sdk'
 
 export function activate(context: { features: { register(id: string, feature: RealtimeVoiceFeature): void }; onDispose(callback: () => void): void }) {
   const bridges = new Set<VoiceBridge>()

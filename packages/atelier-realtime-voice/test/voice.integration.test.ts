@@ -489,6 +489,27 @@ describe('voice.appendText — live session teardown races', () => {
     await expect(voiceAppendText({ text: `after ${event}` })).resolves.toBeUndefined()
   })
 
+  it('leaves the replacement session live after an old append response', async () => {
+    await bringUpLiveSession('prior')
+    const fake = currentFake()
+    const append = voiceAppendText(Object.freeze({ text: 'prior text' }))
+    const appendId = fake.allRpc().find(m => m.method === 'thread/realtime/appendText')!.id!
+    const next = voiceStart(Object.freeze({ sdp: 'offer' }))
+    const respond = async (method: string, result: Record<string, unknown>) => {
+      await new Promise(r => setImmediate(r))
+      const rpc = fake.allRpc().filter(m => m.method === method).at(-1)!
+      fake.emitLine({ id: rpc.id!, result })
+    }
+    await respond('thread/realtime/stop', {})
+    await respond('thread/start', { thread: { id: 'current' } })
+    await respond('thread/realtime/start', {})
+    fake.emitLine({ method: 'thread/realtime/sdp', params: { threadId: 'current', sdp: 'answer' } })
+    await expect(next).resolves.toEqual({ answer: 'answer', threadId: 'current' })
+    fake.emitLine({ id: appendId, error: { message: 'No live voice session' } })
+    await expect(append).resolves.toBeUndefined()
+    expect(isVoiceLive()).toBe(true)
+  })
+
   it('append-during-close race: backend replies "no live voice session" and it is swallowed', async () => {
     await bringUpLiveSession('thr-race')
     expect(isVoiceLive()).toBe(true)

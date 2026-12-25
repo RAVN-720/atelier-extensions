@@ -164,3 +164,22 @@ fn provider_fields_and_instructions() {
     assert_eq!(voice_instruction(false, false), 2);
     assert_eq!(rpc_deadline_ms(), 20_000);
 }
+
+// A late response for a replaced session must not clear a newer session.
+// 0 = accepted/obsolete, 1 = clear this closed session, 2 = propagate.
+#[no_mangle]
+pub extern "C" fn append_result(failed: bool, expired: bool, current: bool) -> u32 {
+    match (failed, expired, current) {
+        (true, false, _) => 2,
+        (true, true, true) => 1,
+        _ => 0,
+    }
+}
+#[test]
+fn append_failure_is_scoped_to_its_thread() {
+    assert_eq!(append_result(false, false, true), 0);
+    assert_eq!(append_result(true, true, false), 0);
+    assert_eq!(append_result(true, true, true), 1);
+    assert_eq!(append_result(true, false, true), 2);
+    assert_eq!(append_result(true, false, false), 2);
+}

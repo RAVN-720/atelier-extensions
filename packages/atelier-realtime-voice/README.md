@@ -13,7 +13,7 @@ Optional Atelier realtime signaling adapter, API 1.14.0. Contributes `realtime-v
 
 ## Build and sources
 
-`esbuild src/index.ts --bundle --platform=node --format=cjs --target=node22 --outfile=dist/index.cjs` produces the standalone backend bundle with no runtime imports into Atelier. Package using `npm pack --ignore-scripts` after building. `src/contract.ts` mirrors `packages/extension-sdk/voice.ts` in the compatible host checkout.
+`esbuild src/index.ts --bundle --platform=node --format=cjs --target=node22 --outfile=dist/index.cjs` produces the standalone backend bundle with no runtime imports into Atelier. Package using `npm pack --ignore-scripts` after building. Voice contracts come from type-only imports of the vendored SDK. It is a build dependency only.
 
 `test/voice.integration.test.ts` carries the prior provider lifecycle/authorization source, using `ATELIER_CHECKOUT` aliases for the real host boundary; `events.test.ts` and `usage.test.ts` are package-local protocol cases. Core retains native capture, mobile recovery and one fake-provider wiring suite. `npm test` runs all three with `ATELIER_CHECKOUT` set.
 

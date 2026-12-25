@@ -69,6 +69,7 @@ interface Kernel {
   ledger_len(): number
   waits_ptr(): number
   waits_len(): number
+  quiet_hour(hour: number, sleep: number, wake: number): number
   wait_action(live: boolean, form: boolean, status: number, running: boolean, end: number, stopped: number, from: number, until: number): number
   wait_ms(start: number, end: number, first: number, last: number, days: number, wake: number, sleep: number): number
   project_weight(n: number, rank: number): number
@@ -136,7 +137,7 @@ export function waitQueries(live: boolean) {
   }
   return waits[Number(live)]
 }
-export function waitPolicy(): Pick<Kernel, 'wait_action'> { return kernel() }
+export function waitPolicy(): Pick<Kernel, 'wait_action' | 'quiet_hour'> { return kernel() }
 export function moodPolicy(): Pick<Kernel, 'form_limit' | 'form_part' | 'mood_limit' | 'mood_pending' | 'mood_capacity' | 'mood_cut' | 'mood_probe'> {
   return kernel()
 }
@@ -433,14 +434,14 @@ interface Day {
   day_start(gap: number, end: number, collect: boolean): void
   day_presence(at: number): void
   day_finish(): number
+  day_response(end: number, now: number, elapsed: number, slow: number, verySlow: number): number
+  response_median(): number
   day_times(): number
   sessions(): number
   deduct(bucket: number, points: number, limit: number): number
   score(): number
 }
 export const createDay = () => new WebAssembly.Instance(moduleBytes).exports as unknown as Day
-export const medianResponse = (rows: { activeWaitMs: number }[]) =>
-  nullable(compute(1, rows.length, v => rows.forEach((row, i) => { v[i] = row.activeWaitMs / 3_600_000 }))[0])
 export function wakingTime(start: number, end: number, first: number, last: number, days: number, wake: number, sleep: number) {
   return kernel().wait_ms(start, end, first, last, days, wake, sleep)
 }

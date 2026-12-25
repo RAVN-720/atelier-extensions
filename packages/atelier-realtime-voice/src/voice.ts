@@ -1,6 +1,6 @@
 import { StringDecoder } from 'node:string_decoder'
 import type { ChildProcessWithoutNullStreams } from 'node:child_process'
-import type { RealtimeVoiceHost, VoiceEvent, VoiceStartInput } from './contract'
+import type { RealtimeVoiceHost, VoiceEvent, VoiceStartInput } from '@atelier/extension-sdk'
 import { wasm } from './protocol-wasm.json'
 
 type VoiceKernel = {
@@ -8,6 +8,7 @@ type VoiceKernel = {
   transcript_slot(text: boolean, transcript: boolean, nested: boolean): number
   voice_instruction(custom: boolean, dictation: boolean): number
   rpc_deadline_ms(): number
+  append_result(failed: boolean, expired: boolean, current: boolean): number
   usage(fields: number): number
   dispatch(method: number, addressed: boolean, active: boolean, waiting: boolean, sameWaiter: boolean): number
 }
@@ -147,18 +148,22 @@ function assertCurrentServer(proc: ChildProcessWithoutNullStreams | null, requir
   if (requireEnabled) assertChildEnabled?.()
 }
 
+// Timers and pending replies outlive the write. Keep their closures separate
+// from the SDP, instructions and text that were serialized to the child.
+function trackReply(id: number, method: string, resolve: (msg: RpcMessage) => void, reject: (error: Error) => void) {
+  const timer = setTimeout(() => {
+    if (pending.delete(id)) reject(new Error(`${method} timed out`))
+  }, deadline)
+  pending.set(id, message => { clearTimeout(timer); resolve(message) })
+  return timer
+}
+
 function call(method: string, params: Record<string, unknown>, proc = child): Promise<RpcMessage> {
   // A suspended start/cleanup belongs to its original process, never a replacement.
   try { assertCurrentServer(proc, !method.endsWith('/stop')) } catch (error) { return Promise.reject(error) }
   const id = nextId++
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      if (pending.has(id)) {
-        pending.delete(id)
-        reject(new Error(`${method} timed out`))
-      }
-    }, deadline)
-    pending.set(id, (message) => { clearTimeout(timer); resolve(message) })
+    const timer = trackReply(id, method, resolve, reject)
     try {
       proc.stdin.write(JSON.stringify({ id, method, params }) + '\n')
     } catch {
@@ -332,7 +337,20 @@ function instructions(input: VoiceStartInput) {
   return [custom, DICTATION_INSTRUCTIONS, DEFAULT_VOICE_INSTRUCTIONS][protocol.voice_instruction(!!custom, input.purpose === 'dictation')]
 }
 
-async function start(input: VoiceStartInput): Promise<{ answer: string; threadId: string }> {
+function submitStart(proc: ChildProcessWithoutNullStreams, threadId: string, input: VoiceStartInput) {
+  return call('thread/realtime/start', {
+    threadId,
+    transport: { type: 'webrtc', sdp: input.sdp },
+    outputModality: 'audio',
+    // v3 is the live backend; voices must come from the v1 set
+    voice: input.voice || host.preferredVoice(),
+    version: 'v3',
+    realtimeStartInstructions: instructions(input),
+    ...(input.initialItems?.length ? { initialItems: input.initialItems } : {})
+  }, proc)
+}
+
+async function start(request: { input?: VoiceStartInput }): Promise<{ answer: string; threadId: string }> {
   const ready = ensureServer()
   const proc = child
   await ready
@@ -361,7 +379,7 @@ async function start(input: VoiceStartInput): Promise<{ answer: string; threadId
   // finalize simply updates this same row.
   partials.clear()
   meter = { threadId, count: 0 }
-  try { startVoiceSession({ threadId, runtime: 'codex-realtime', label: input.label ?? null }) } catch { /* non-fatal */ }
+  try { startVoiceSession({ threadId, runtime: 'codex-realtime', label: request.input!.label ?? null }) } catch { /* non-fatal */ }
 
   // Track the thread across the rest of the start sequence so a mid-start
   // failure (realtime/start or SDP) tears down the backend session; without
@@ -403,16 +421,9 @@ async function start(input: VoiceStartInput): Promise<{ answer: string; threadId
 
     // Disposal can reject SDP while the start RPC is still pending.
     void answerPromise.catch(() => undefined)
-    const started = await call('thread/realtime/start', {
-      threadId,
-      transport: { type: 'webrtc', sdp: input.sdp },
-      outputModality: 'audio',
-      // v3 is the live backend; voices must come from the v1 set
-      voice: input.voice || host.preferredVoice(),
-      version: 'v3',
-      realtimeStartInstructions: instructions(input),
-      ...(input.initialItems?.length ? { initialItems: input.initialItems } : {})
-    }, proc)
+    const submitted = submitStart(proc, threadId, request.input!)
+    request.input = undefined
+    const started = await submitted
     if (started.error) throw new Error(started.error.message || 'realtime start failed')
 
     const answer = await answerPromise
@@ -465,14 +476,14 @@ async function voiceAppendText(input: { text: string }): Promise<void> {
   // role 'user' makes this a user turn the model answers aloud; the default
   // ('developer') is silent context injection (binary: ThreadRealtimeAppendTextParams
   // { threadId, text, role: developer|user })
-  const res = await call('thread/realtime/appendText', { threadId, text: input.text, role: 'user' })
-  if (res.error) {
-    if (NO_LIVE_SESSION.test(res.error.message || '')) {
-      if (activeThreadId === threadId) { activeThreadId = null; releaseThread(threadId) }
-      return
-    }
-    throw new Error(res.error.message || 'appendText failed')
-  }
+  return settleAppend(threadId, call('thread/realtime/appendText', { threadId, text: input.text, role: 'user' }))
+}
+
+async function settleAppend(threadId: string, reply: Promise<RpcMessage>) {
+  const { error } = await reply
+  const action = protocol.append_result(!!error, !!error && NO_LIVE_SESSION.test(error.message || ''), activeThreadId === threadId)
+  if (action === 1) { activeThreadId = null; releaseThread(threadId) }
+  if (action === 2) throw new Error(error!.message || 'appendText failed')
 }
 
 function stopUnavailableServer(): boolean {
@@ -509,12 +520,12 @@ function dispose() {
   disposed = true
   terminateServer()
 }
-async function voiceStart(input: VoiceStartInput) {
-  if (starting) throw new Error('語音連線正在建立，請稍後重試。')
+function voiceStart(input: VoiceStartInput) {
+  if (starting) return Promise.reject(new Error('語音連線正在建立，請稍後重試。'))
   const token = {}
   starting = token
   partials.clear()
-  try { return await start(input) } finally { if (starting === token) starting = null }
+  return start({ input }).finally(() => { if (starting === token) starting = null })
 }
 return { voiceStart, voiceStop, voiceAppendText, isVoiceLive, dispose }
 }
