@@ -129,6 +129,7 @@ struct Usage {
 }
 #[derive(Default)]
 struct Report {
+    routes: crate::routes::Routes,
     steps: Vec<Step>,
     cells: Vec<Cell>,
     records: Vec<(usize, usize)>,
@@ -161,6 +162,7 @@ impl Report {
             cells,
             records,
             usage,
+            ..
         } = self;
         // IDs are assigned in insertion order, so a missing ID is malformed.
         if step == steps.len() {
@@ -292,29 +294,57 @@ pub extern "C" fn step_usage(
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn assignment(task: u32, node: u32, record: u32, visit: u32, vector: u32) {
+    REPORT.with_borrow_mut(|r| r.routes.assign(task, node, record, visit, vector));
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn profile(task: u32, node: u32, vector: u32) {
+    REPORT.with_borrow_mut(|r| r.routes.profile(task, node, vector));
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn saved_vector(task: u32, node: u32, record: u32, visit: u32) -> u32 {
+    REPORT.with_borrow(|r| r.routes.resolve(task, node, record, visit))
+}
+
+// One synchronous result: success plus which display labels the host should keep.
+#[unsafe(no_mangle)]
 pub extern "C" fn step_attempt(
     record: usize,
-    step: usize,
-    cell: usize,
-    visit: usize,
-    task: usize,
+    workflow: u32,
+    node: u32,
+    visit: u32,
+    task: u32,
+    complexity: u32,
+    workload: u32,
     redo: f64,
     retained: f64,
-    known: f64,
-) -> bool {
+) -> u32 {
     REPORT.with_borrow_mut(|report| {
-        report
+        let (step, cell) = report.routes.group(workflow, node, complexity, workload);
+        let step_label = step == report.steps.len();
+        let cell_label = cell == report.cells.len();
+        let known = if complexity != 0 && workload != 0 {
+            1.
+        } else {
+            0.
+        };
+        if report
             .attempt(
                 record.checked_sub(1),
-                [step, cell, visit, task],
+                [step, cell, visit as usize, task as usize],
                 redo,
                 retained,
                 known,
             )
-            .is_some()
+            .is_none()
+        {
+            return 0;
+        }
+        1 | (u32::from(step_label) << 1) | (u32::from(cell_label) << 2)
     })
 }
-
 fn summarize(mut data: &[u8]) -> Option<Summary> {
     let limit = data.len() / 8;
     let index = |x: f64| (x >= 0. && x.fract() == 0. && x < limit as f64).then_some(x as usize);
@@ -406,7 +436,10 @@ mod tests {
             ));
         }
         for (visit, record) in [(0, 1), (1, 1), (2, 0), (3, 2)] {
-            assert!(step_attempt(record, 0, 0, visit, 0, 0., 0., 1.));
+            assert_eq!(
+                step_attempt(record, 1, 2, visit, 3, 1, 1, 0., 0.),
+                if visit == 0 { 7 } else { 1 }
+            );
         }
         let mut packet_data = vec![];
         for visit in [0., 1.] {

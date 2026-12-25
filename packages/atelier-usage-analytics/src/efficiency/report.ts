@@ -16,8 +16,11 @@ interface Engine {
   delivery_task(task: number, points: number, tier: number, project: number): boolean
   step_usage(record: number, model: number, subagent: number, retry: number, requests: number, input: number,
     write: number, cached: number, output: number, reasoning: number, headline: number): boolean
-  step_attempt(record: number, step: number, cell: number, visit: number, task: number,
-    redo: number, retained: number, known: number): boolean
+  assignment(task: number, node: number, record: number, visit: number, vector: number): void
+  profile(task: number, node: number, vector: number): void
+  saved_vector(task: number, node: number, record: number, visit: number): number
+  step_attempt(record: number, workflow: number, node: number, visit: number, task: number,
+    complexity: number, workload: number, redo: number, retained: number): number
   window_usage(kind: number, task: boolean, requests: number, input: number, write: number,
     cached: number, output: number, reasoning: number, headline: number): void
   begin_pacing(start: number, end: number, cap: number): boolean
@@ -193,7 +196,6 @@ export function buildTokenEfficiencyReport(host: EfficiencyReportHost, input: Ef
   }
   const { total: runTotalTokens, json: fallback } = ledger()
   const params = { fallback, from, to }
-  const all = <T>(sql: string): T[] => read.all<T>(`${cte} ${sql}`, [params])
   // Older hosts expose only all(). Defer even that call until its
   // consumer runs, so different source arrays never have to overlap.
   function* entries<T>(sql: string, extra?: Record<string, unknown>): Generator<T> {
@@ -203,7 +205,8 @@ export function buildTokenEfficiencyReport(host: EfficiencyReportHost, input: Ef
     yield* source.iterate ? source.iterate<T>(query, args) : read.all<T>(query, args)
   }
   const one = <T>(sql: string): T => read.one<T>(`${cte} ${sql}`, [params])!
-  const tasks = all<{ id: string; assessment: string | null; points: number; projectId: string | null; projectName: string | null; workflowName: string | null; forkedFromName: string | null }>(`SELECT d.task_id AS id, t.complexity AS assessment, COALESCE(w.credited_points,0) AS points,
+  const assessments = new Map<string, string>()
+  const tasks = entries<{ id: string; assessment: string | null; points: number; projectId: string | null; projectName: string | null; workflowName: string | null; forkedFromName: string | null }>(`SELECT d.task_id AS id, t.complexity AS assessment, COALESCE(w.credited_points,0) AS points,
     t.project_id AS projectId,p.name AS projectName,wf.name AS workflowName,f.name AS forkedFromName
     FROM delivered d JOIN work_units w ON w.task_id=d.task_id LEFT JOIN tasks t ON t.id=d.task_id
     LEFT JOIN projects p ON p.id=t.project_id LEFT JOIN workflows wf ON wf.id=t.workflow_id LEFT JOIN workflows f ON f.id=wf.forked_from_workflow_id`)
@@ -226,8 +229,8 @@ export function buildTokenEfficiencyReport(host: EfficiencyReportHost, input: Ef
   // Slots 0 and 1 receive the credit for tasks without headline tokens.
   bucket('lane', 'unknown', '未知')
   bucket('model', 'unknown', '未知')
-  type Delivery = { models?: Record<number, number[]>; totals: number[]; points: number; order: number[][]
-    buckets: Array<{ tasks: number; points: number; tokens: number[] }> }
+  type Delivery = { tasks: number; models: Record<number, number[]>; totals: number[]; points: number
+    groups: Array<[number, number, number, number[], number, number | null, boolean]> }
   const delivered = stream<Delivery>(6, engine => {
     const costs = new Map<string, number>()
     for (const p of parts) {
@@ -239,7 +242,11 @@ export function buildTokenEfficiencyReport(host: EfficiencyReportHost, input: Ef
       if (!engine.delivery_usage(id, lane, model, p.requests, p.uncachedInput, p.cacheWrite, p.cachedInput,
         p.output, p.reasoning, p.headline)) throw Error('Invalid delivery usage')
     }
+    // Only the assessment may be needed by later attempts. Drop full task
+    // metadata as soon as Rust has assigned credit to the display groups.
     for (const task of tasks) {
+      if (task.assessment != null) assessments.set(task.id, task.assessment)
+      else assessments.delete(task.id)
       const tier = host.tierForWorkflow(task.workflowName, task.forkedFromName)
       if (!engine.delivery_task((costs.get(task.id) ?? -1) + 1, task.points,
         bucket('tier', tier, TIERS[tier]), bucket('project', task.projectId ?? 'none', task.projectName ?? '未分專案'))) {
@@ -248,14 +255,10 @@ export function buildTokenEfficiencyReport(host: EfficiencyReportHost, input: Ef
     }
   })
   const counts = (values: number[]) => Object.fromEntries(COUNTS.map((key, i) => [key, values[i]])) as unknown as TokenCounts
-  const taskModels = Array.from(modelLabels, ([id, model]) => ({ ...model, tokens: counts(delivered.models![id]) }))
+  const taskModels = Array.from(modelLabels, ([id, model]) => ({ ...model, tokens: counts(delivered.models[id]) }))
   const totals = counts(delivered.totals), creditedPoints = delivered.points
-  const groups: EfficiencyGroup[] = delivered.order.flat().map(id => {
-    const group = delivered.buckets[id], tokens = counts(group.tokens)
-    return { ...metadata[id], tasks: group.tasks, points: group.points, tokens,
-      headlinePerTask: ratio(tokens.headline, group.tasks), pointsPerMTok: ratio(group.points, tokens.headline / 1e6), thin: group.tasks < THIN }
-  })
-  groups.sort((a,b)=>Number(a.thin)-Number(b.thin)||(b.pointsPerMTok ?? -1)-(a.pointsPerMTok ?? -1))
+  const groups: EfficiencyGroup[] = delivered.groups.map(([id, tasks, points, values, headlinePerTask, pointsPerMTok, thin]) =>
+    ({ ...metadata[id], tasks, points, tokens: counts(values), headlinePerTask, pointsPerMTok, thin }))
   // A missing historical visit is unknown, never evidence that the work was a
   // first pass. New requests retain the live classification before deletion.
   const rework = `COALESCE(l.is_rework,(SELECT CASE WHEN ${host.reworkVisitSql} THEN 1 ELSE 0 END FROM task_node_visits v WHERE v.id=l.visit_id),
@@ -290,31 +293,9 @@ export function buildTokenEfficiencyReport(host: EfficiencyReportHost, input: Ef
     FROM workflow_tokens k JOIN workflow_edges g ON g.id=k.edge_id JOIN task_node_visits s ON s.id=k.source_visit_id
     WHERE k.task_id IN (SELECT task_id FROM delivered) AND ${host.guardedEmissionSql}
       AND k.source_visit_id IN (SELECT visit_id FROM task_stage_records WHERE task_id IN (SELECT task_id FROM delivered)) GROUP BY s.node_id`)) emissions.set(row.nodeId, row.rejections)
-  // Assignment vectors survive retries and deleted tasks. Read only groups for
-  // delivered tasks, never join assignments onto requests (which would multiply cost).
-  const routedByRecord = new Map<string,string>(), routedByVisit = new Map<string,string>(), routedByNode = new Map<string,string>()
-  const vectorKey = (...parts: string[]) => JSON.stringify(parts)
-  for (const a of entries<{ taskId: string; nodeId: string; recordId: string; visitId: string; cell: string }>(`SELECT task_id AS taskId,node_id AS nodeId,
-    record_id AS recordId,visit_id AS visitId,cell_json AS cell FROM model_routing_assignments
-    WHERE task_id IN (SELECT task_id FROM delivered) ORDER BY created_at,id`)) {
-    routedByRecord.set(vectorKey(a.taskId,a.nodeId,a.recordId),a.cell)
-    // The first dispatch freezes a visit's vector, including every later attempt.
-    // A later trial must not split one visit across cells or inflate coverage.
-    const visitKey=vectorKey(a.taskId,a.nodeId,a.visitId)
-    if(!routedByVisit.has(visitKey)) routedByVisit.set(visitKey,a.cell)
-    routedByNode.set(vectorKey(a.taskId,a.nodeId),a.cell)
-  }
-  // Profiles are the authoritative mirror of the immutable profile receipts.
-  const profiles = new Map<string, string>()
-  for (const p of entries<{ taskId: string; nodeId: string; cell: string }>(`SELECT task_id AS taskId,node_id AS nodeId,cell_json AS cell
-    FROM model_task_profiles WHERE task_id IN (SELECT task_id FROM delivered)`)) profiles.set(vectorKey(p.taskId,p.nodeId),p.cell)
-  // Read each assessment once per delivered task. Keep host classification
-  // results local to this report, including null for an invalid saved profile.
-  const byTask = new Map(tasks.map((t, i) => [t.id, i]))
   type Vector = ReturnType<typeof host.selectedCell>
   const defaults = new Map<string, Vector>(), frozen = new Map<string, Vector>()
-  const stepIds = new Map<string, number>(), cellIds = new Map<string, number>()
-  const visits = new Map<string, number>(), taskIds = new Map<string, number>(), modelsSeen = new Map<string, number>()
+  const modelsSeen = new Map<string, number>()
   const stepMeta: RecordRow[] = [], cellMeta: Array<{ row: RecordRow; vector: Vector }> = [], modelMeta: Part[] = []
   const intern = (map: Map<string, number>, key: string) => {
     const found = map.get(key)
@@ -330,6 +311,24 @@ export function buildTokenEfficiencyReport(host: EfficiencyReportHost, input: Ef
     coverage: EfficiencyReport['stepCellCoverage']
   }
   const summary = stream<Summary>(7, engine => {
+    // Composite joins and first-seen groups are local to this Rust report.
+    // Atom zero denotes absence. Host text, including malformed vectors, stays opaque.
+    const atoms = new Map<string, number>(), savedIds = new Map<string, number>(), values: string[] = []
+    const atom = (key: string) => intern(atoms, key) + 1
+    const vectorId = (cell: string) => {
+      if (cell == null) return 0
+      const id = intern(savedIds, cell)
+      if (id === values.length) values.push(cell)
+      return id + 1
+    }
+    for (const a of entries<{ taskId: string; nodeId: string; recordId: string; visitId: string; cell: string }>(`SELECT task_id AS taskId,node_id AS nodeId,
+      record_id AS recordId,visit_id AS visitId,cell_json AS cell FROM model_routing_assignments
+      WHERE task_id IN (SELECT task_id FROM delivered) ORDER BY created_at,id`)) {
+      engine.assignment(atom(a.taskId), atom(a.nodeId), atom(a.recordId), atom(a.visitId), vectorId(a.cell))
+    }
+    for (const p of entries<{ taskId: string; nodeId: string; cell: string }>(`SELECT task_id AS taskId,node_id AS nodeId,cell_json AS cell
+      FROM model_task_profiles WHERE task_id IN (SELECT task_id FROM delivered)`))
+      engine.profile(atom(p.taskId), atom(p.nodeId), vectorId(p.cell))
     const recordIds = new Map<string, number>()
     for (const p of recordUsage) {
       const model = intern(modelsSeen, modelKey(p.runtime, p.model, p.effort))
@@ -338,22 +337,17 @@ export function buildTokenEfficiencyReport(host: EfficiencyReportHost, input: Ef
         p.cacheWrite, p.cachedInput, p.output, p.reasoning, p.headline)) throw Error('Invalid step usage')
     }
     for (const row of records) {
-      const task = byTask.get(row.taskId)!
-      const node = vectorKey(row.taskId, row.nodeId)
-      const saved = routedByVisit.get(vectorKey(row.taskId,row.nodeId,row.visitKey))
-        ?? routedByRecord.get(vectorKey(row.taskId,row.nodeId,row.id)) ?? routedByNode.get(node) ?? profiles.get(node)
+      const task = atom(row.taskId), node = atom(row.nodeId), visit = atom(row.visitKey)
+      const saved = values[engine.saved_vector(task, node, (atoms.get(row.id) ?? -1) + 1, visit) - 1]
       const cache = saved === undefined ? defaults : frozen
       const key = saved ?? row.taskId
-      if (!cache.has(key)) cache.set(key, host.selectedCell(saved, tasks[task]?.assessment ?? null))
+      if (!cache.has(key)) cache.set(key, host.selectedCell(saved, assessments.get(row.taskId) ?? null))
       const vector = cache.get(key)!
-      const step = intern(stepIds, vectorKey(row.workflowId, row.nodeId))
-      const cell = intern(cellIds, vectorKey(String(step), String(vector?.complexity ?? null), String(vector?.workload ?? null)))
-      if (step === stepMeta.length) stepMeta.push(row)
-      if (cell === cellMeta.length) cellMeta.push({ row, vector })
-      // Zero represents a record with no charges. Other handles are one-based.
-      if (!engine.step_attempt((recordIds.get(row.id) ?? -1) + 1, step, cell,
-        intern(visits, row.visitKey), intern(taskIds, row.taskId), row.rework ?? -1, row.retained,
-        Number(vector?.complexity != null && vector?.workload != null))) throw Error('Invalid step attempt')
+      const labels = engine.step_attempt((recordIds.get(row.id) ?? -1) + 1, atom(row.workflowId), node, visit, task,
+        vector?.complexity ?? 0, vector?.workload ?? 0, row.rework ?? -1, row.retained)
+      if (!labels) throw Error('Invalid step attempt')
+      if (labels & 2) stepMeta.push(row)
+      if (labels & 4) cellMeta.push({ row, vector })
     }
   })
   const identity = ({ workflowId, workflowName, nodeId, nodeName }: RecordRow) => ({ workflowId, workflowName, nodeId, nodeName })
@@ -411,7 +405,7 @@ export function buildTokenEfficiencyReport(host: EfficiencyReportHost, input: Ef
     .replaceAll('__HEADLINE__', '(MAX(0,l.input_tokens-l.cached_input_tokens)+l.output_tokens)')
     .replaceAll('__TASK__', () => TASK_KIND)
     .replaceAll('__REWORK__', () => rework), extra)
-  const calibration = calibrate(forecast<Sample>(sampleSql, { history: to - 90 * DAY, oldest: to - 60 * DAY }), from, to, tasks.length)
+  const calibration = calibrate(forecast<Sample>(sampleSql, { history: to - 90 * DAY, oldest: to - 60 * DAY }), from, to, delivered.tasks)
   const selected = new Map([...calibration.rows, ...calibration.active].map(r => [r.taskId, r]))
   if (selected.size) {
     type Breakdown = { id: string; title: string; step: string | null; cost: number; rework: number; retry: number; unknown: number }
@@ -428,7 +422,7 @@ export function buildTokenEfficiencyReport(host: EfficiencyReportHost, input: Ef
     }
   }
   calibration.trend = deliveryTrend(forecast<LiveDelivery>(deliveriesSql, { version: host.workPointsVersion, start: from - 6 * DAY }), days, to)
-  return {days,from,to,calibration,totals:{tasksDelivered:tasks.length,creditedPoints,tokens:totals,headlinePerTask:ratio(totals.headline,tasks.length),pointsPerMTok:ratio(creditedPoints,totals.headline/1e6),
+  return {days,from,to,calibration,totals:{tasksDelivered:delivered.tasks,creditedPoints,tokens:totals,headlinePerTask:ratio(totals.headline,delivered.tasks),pointsPerMTok:ratio(creditedPoints,totals.headline/1e6),
     pointsV2:v2.points,pointsV2PerMTok:ratio(v2.points,v2.headline/1e6),firstPassShare:totals.headline>0?1-(shares.rework+shares.retry+shares.unclassified)/totals.headline:0,reworkTokenShare:ratio(shares.rework,totals.headline) ?? 0,
     retryTokenShare:ratio(shares.retry,totals.headline) ?? 0,unclassifiedTokenShare:ratio(shares.unclassified,totals.headline) ?? 0,overheadTokenShare:ratio(overhead.reduce((n,r)=>n+r.tokens.headline,0),windowHeadline),models:taskModels},groups,steps,stepCells,stepCellCoverage,kinds,overhead,models,coverage}
 }
