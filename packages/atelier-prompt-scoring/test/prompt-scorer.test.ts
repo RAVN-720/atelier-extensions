@@ -1112,3 +1112,19 @@ it('keeps one grammar across chunk boundaries, continuation rows and tables', ()
   expect(splitUnits(text)).toEqual(expected)
   expect(splitSections(text).flatMap(piece => piece.rules)).toEqual(expected)
 })
+
+it('uses the earliest exact duplicate across different layers and sources', async () => {
+  const rules = ['Keep a backup before each migration.']
+  const corpus = corpusOf([
+    { ...GLOBAL_BLOCK, id: 'a', rules }, { ...GLOBAL_BLOCK, id: 'b', rules },
+    { ...CORE_BLOCK, id: 'c', rules }, { ...CORE_BLOCK, id: 'd', rules }
+  ])
+  corpus.blocks[2].source = 'a'
+  const exact = async () => (await scoreCorpus(input({ corpus }))).findings
+    .filter(f => f.dimension === 'duplication').map(f => [f.source, f.other?.source])
+  expect(await exact()).toEqual([['a', 'd']])
+  corpus.blocks[3].source = 'a'
+  expect(await exact()).toEqual([['b', 'c']])
+  corpus.blocks[1].source = 'a'
+  expect(await exact()).toEqual([])
+})

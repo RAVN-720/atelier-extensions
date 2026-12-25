@@ -406,6 +406,11 @@ interface Kernel {
   reserve(n: number): number
   evaluate(limit: number, shared: number, threshold: number): number
   result(): number
+  copy_at(text: number, source: number, layer: number, unit: number, slot: number): void
+  exact_pairs(): number
+  retention_statement(old: boolean, key: number, block: number): void
+  retention_next(): number
+  retention_reset(): void
   index_bundles(count: number): number
   co_bundled(a: number, b: number): number
   neighbors(id: number): number
@@ -562,21 +567,27 @@ export function candidatePairs(units: CorpusUnit[], limit: number = PROMPT_SCORE
  */
 function exactDuplicates(units: CorpusUnit[], blocks: Map<string, CorpusBlock>): Finding[] {
   const findings: Finding[] = []
-  const local = new Map<string, CorpusUnit>()
-  for (const unit of units) for (const rule of unit.rules ?? [{ text: unit.text, source: first(unit) }]) {
-    const existing = local.get(rule.text)
-    if (!existing) local.set(rule.text, { ...unit, text: rule.text, sources: [...unit.sources], blocks: [...unit.blocks] })
-    else for (let i = 0; i < unit.blocks.length; i++) if (!existing.blocks.includes(unit.blocks[i])) {
-      existing.blocks.push(unit.blocks[i]); existing.sources.push(unit.sources[i])
+  const guest = kernel(() => false, () => 0)
+  const texts = new Map<string, number>(), sources = new Map<string, number>(), layers = new Map<string, number>()
+  const intern = (map: Map<string, number>, key: string) => {
+    if (!map.has(key)) map.set(key, map.size)
+    return map.get(key)!
+  }
+  for (const [i, unit] of units.entries()) {
+    const labels = new Set((unit.rules ?? [unit]).map(rule => intern(texts, rule.text)))
+    for (const [j, id] of unit.blocks.entries()) {
+      const block = blocks.get(id)
+      if (block) for (const label of labels)
+        guest.copy_at(label, intern(sources, block.source), intern(layers, PLACEMENT_LAYER[block.placement]), i, j)
     }
   }
-  for (const unit of local.values()) {
-    const placed = unit.blocks.map((id, index) => ({ index, block: blocks.get(id) })).filter((item): item is { index: number; block: CorpusBlock } => !!item.block)
-    const layer = (block: CorpusBlock) => PLACEMENT_LAYER[block.placement]
-    const copy = placed.flatMap(a => placed.filter(b => b.index > a.index && a.block.source !== b.block.source && layer(a.block) !== layer(b.block)).map(b => [a, b] as const))[0]
-    if (copy) {
-      findings.push({ dimension: 'duplication', source: unit.sources[copy[0].index], quote: clip(unit.text, 200), other: { source: unit.sources[copy[1].index], quote: clip(unit.text, 200) }, fix: 'Keep the rule in the layer where it applies and delete the copy.' })
-    }
+  const n = guest.exact_pairs()
+  if (!n) return findings
+  const names = [...texts.keys()], pairs = new Float64Array(guest.memory.buffer, guest.result(), n * 5)
+  for (let i = 0; i < pairs.length; i += 5) {
+    const quote = clip(names[pairs[i]], 200)
+    findings.push({ dimension: 'duplication', source: units[pairs[i + 1]].sources[pairs[i + 2]], quote,
+      other: { source: units[pairs[i + 3]].sources[pairs[i + 4]], quote }, fix: 'Keep the rule in the layer where it applies and delete the copy.' })
   }
   return findings
 }
@@ -1146,6 +1157,7 @@ function retainedRequirement(oldText: string, currentText: string): boolean {
   return true
 }
 
+let alignment: Kernel | undefined
 interface RetentionStatement { text: string; key: string; terms: Set<string>; block: number }
 function retentionStatements(text: string): RetentionStatement[] {
   const tokens = retentionTokens(text)
@@ -1174,69 +1186,48 @@ function retained(oldText: string, currentText: string): boolean {
   if (share(shingles(oldText), shingles(currentText)) < PROMPT_SCORE_LIMITS.duplicateJaccard
     && !splitUnits(currentText).some(rule => jaccard(terms(oldText), terms(rule.text)) >= PROMPT_SCORE_LIMITS.duplicateJaccard)
     && retentionTokens(oldText).length >= 3) return false
-  const intact = new Map<number, number>(), remaining: number[] = []
-  const owner = new Map<number, number>()
-  const spans = new Map<number, number[]>()
-  for (let o = 0; o < old.length; o++) {
-    const index = current.findIndex(candidate => candidate.key === old[o].key)
-    if (index < 0) remaining.push(o)
-    // One intact copy satisfies repeated old statements: deduplication loses no rule.
-    else if (!intact.has(index)) intact.set(index, o)
-  }
-  // Highest-confidence assignments go first, independently of old rule order.
-  while (remaining.length) {
-    let best: { old: number; parts: number[]; coverage: number; score: number; text: string } | undefined
-    for (const o of remaining) {
-      const statement = old[o]
-      let candidate: typeof best
-      for (let start = 0; start < current.length; start++) {
-        if (intact.has(start)) continue
-        const startOwner = owner.get(start)
-        if (startOwner !== undefined && !(old[startOwner].block === statement.block
-          && ((startOwner === o - 1 && spans.get(startOwner)!.at(-1) === start)
-            || (startOwner === o + 1 && spans.get(startOwner)![0] === start)))) continue
-        const terms = new Set<string>(), parts: number[] = []
-        let text = ''
-        for (let end = start; end < current.length; end++) {
-          const intactOwner = intact.get(end)
-          if (intactOwner !== undefined) {
-            if (old[intactOwner].block !== statement.block) break
-            // The intact sibling keeps its own home and contributes nothing to this span.
-            continue
-          }
-          const endOwner = owner.get(end)
-          const sharedEnd = endOwner !== undefined && endOwner === o + 1
-            && old[endOwner].block === statement.block && spans.get(endOwner)![0] === end
-          if (endOwner !== undefined && !(end === start && endOwner === startOwner) && !sharedEnd) break
-          parts.push(end)
-          for (const term of current[end].terms) terms.add(term)
-          text += `${text ? '\n' : ''}${current[end].text}`
-          const coverage = share(statement.terms, terms), score = jaccard(statement.terms, terms)
-          // Added clarification must not make a complete split lose to a shorter, incomplete span.
-          if (!candidate || coverage > candidate.coverage || (coverage === candidate.coverage && score > candidate.score)) candidate = { old: o, parts: [...parts], coverage, score, text }
-          // After full coverage, extension can only add unrelated terms or preserve the same score.
-          if (coverage === 1 || sharedEnd) break
-        }
-      }
-      if (candidate && (!best || candidate.score > best.score)) best = candidate
+  const guest = alignment ?? kernel(() => false, () => 0)
+  alignment = undefined
+  try { return aligned(guest, old, current) }
+  finally {
+    if (guest.memory.buffer.byteLength <= 1024 * 1024) {
+      guest.retention_reset()
+      alignment = guest
     }
-    if (!best) return false
-    const requirement = old[best.old]
-    // Standalone short instructions must remain instructions, rather than incidental mentions.
-    if (retentionTokens(requirement.text).length <= 2 && !best.text.toLowerCase().startsWith(requirement.text.toLowerCase())) return false
-    if (!retainedRequirement(requirement.text, best.text)) return false
-    // Check both facing edges jointly, preserving quantity/action order across the shared sentence.
-    const partners = new Set(best.parts.flatMap(index => owner.has(index) ? [owner.get(index)!] : []))
-    for (const partner of partners) {
-      const requirements = [best.old, partner].sort((a, b) => a - b).map(index => old[index].text).join('\n')
-      const union = [...new Set([...best.parts, ...spans.get(partner)!])].sort((a, b) => a - b).map(index => current[index].text).join('\n')
-      if (!retainedRequirement(requirements, union)) return false
-    }
-    remaining.splice(remaining.indexOf(best.old), 1)
-    for (const index of best.parts) if (!owner.has(index)) owner.set(index, best.old)
-    spans.set(best.old, best.parts)
   }
-  return true
+}
+
+function aligned(guest: Kernel, old: RetentionStatement[], current: RetentionStatement[]): boolean {
+  const ids = new Map<string, number>()
+  function id(value: string) {
+    if (!ids.has(value)) ids.set(value, ids.size)
+    return ids.get(value)!
+  }
+  for (const rows of [old, current]) for (const row of rows) {
+    const p = guest.reserve(row.terms.size)
+    const slots = new Uint32Array(guest.memory.buffer, p, row.terms.size)
+    let i = 0
+    for (const term of row.terms) slots[i++] = id(term)
+    guest.retention_statement(rows === old, id(row.key), row.block)
+  }
+  // One primary requirement followed by joint checks for shared edges.
+  // Consume the offsets before advancing, and stop at the first failed match.
+  for (;;) {
+    const count = guest.retention_next()
+    if (count <= 0) return count === 0
+    const spans = new Float64Array(guest.memory.buffer, guest.result(), count)
+    const primary = spans[0]
+    for (let i = 0; i < count;) {
+      const index = spans[i++], length = spans[i++]
+      const text = Array.from(spans.subarray(i, i + length), n => current[n].text).join('\n')
+      i += length
+      if (index === primary) {
+        const requirement = old[index].text
+        if (retentionTokens(requirement).length <= 2 && !text.toLowerCase().startsWith(requirement.toLowerCase())) return false
+        if (!retainedRequirement(requirement, text)) return false
+      } else if (!retainedRequirement(old[Math.min(index, primary)].text + '\n' + old[Math.max(index, primary)].text, text)) return false
+    }
+  }
 }
 
 /** v12 persisted heading paths but not their source lines; retain that context during the upgrade. */
