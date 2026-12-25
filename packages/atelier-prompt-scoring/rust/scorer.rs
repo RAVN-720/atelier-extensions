@@ -2,6 +2,7 @@
 //! candidates survive each row. The host owns text normalization and hashes.
 mod queue;
 mod sections;
+mod sentences;
 use std::cell::RefCell;
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;

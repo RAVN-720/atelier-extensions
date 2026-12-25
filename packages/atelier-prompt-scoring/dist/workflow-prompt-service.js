@@ -5,7 +5,6 @@ exports.createWorkflowPromptService = createWorkflowPromptService;
 const prompt_scorer_1 = require("./prompt-scorer");
 const workflow_prompt_calibration_1 = require("./workflow-prompt-calibration");
 const workflow_prompt_score_1 = require("./workflow-prompt-score");
-const workflow_prompt_rules_1 = require("./workflow-prompt-rules");
 exports.VIEWED_MS = prompt_scorer_1.viewedMs;
 exports.viewedPrompts = new Map();
 exports.policy = {
@@ -126,11 +125,11 @@ function createWorkflowPromptService(host) {
     const latestPlaceCalibration = (db) => readOwnerState(db, CALIBRATION_KEY);
     function layeringCounts(db) {
         const result = latestPlaceCalibration(db);
-        return !!result && result.version === workflow_prompt_rules_1.WORKFLOW_PROMPT_SCORER_VERSION && result.missing === 0 && result.falsePositives <= workflow_prompt_calibration_1.MAX_FALSE_POSITIVES;
+        return !!result && result.version === workflow_prompt_score_1.WORKFLOW_PROMPT_SCORER_VERSION && result.missing === 0 && result.falsePositives <= workflow_prompt_calibration_1.MAX_FALSE_POSITIVES;
     }
     /** `workflowPrompt.calibrate` (native host only): asks the real judges once and records what they said. */
     async function calibratePlaces(db, decide = decideWithJev, run = runPromptModel, now = Date.now()) {
-        const result = await (0, workflow_prompt_calibration_1.runPlaceCalibration)(decide, async (rows) => (0, workflow_prompt_score_1.parsePlaceReply)(await run({ purpose: 'workflow-prompt-place', model: 'sonnet', prompt: (0, workflow_prompt_score_1.placePrompt)(rows), timeoutMs: 3 * 60_000 }), rows.map(row => row.id)), workflow_prompt_rules_1.WORKFLOW_PROMPT_SCORER_VERSION, now);
+        const result = await (0, workflow_prompt_calibration_1.runPlaceCalibration)(decide, async (rows) => (0, workflow_prompt_score_1.parsePlaceReply)(await run({ purpose: 'workflow-prompt-place', model: 'sonnet', prompt: (0, workflow_prompt_score_1.placePrompt)(rows), timeoutMs: 3 * 60_000 }), rows.map(row => row.id)), workflow_prompt_score_1.WORKFLOW_PROMPT_SCORER_VERSION, now);
         writeOwnerState(db, CALIBRATION_KEY, result);
         return result;
     }

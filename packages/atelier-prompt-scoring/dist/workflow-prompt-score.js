@@ -1,18 +1,63 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.placeQuestion = exports.placePrompt = exports.PLACES = exports.CONTRADICTION_POINTS = exports.CONTRADICTION_CAP = exports.PROMPT_LENGTH = void 0;
+exports.placeQuestion = exports.placePrompt = exports.PLACES = exports.CONTRADICTION_POINTS = exports.CONTRADICTION_CAP = exports.PROMPT_LENGTH = exports.countsAsRule = exports.EMPHASIS = exports.SENTENCE_KINDS = exports.WORKFLOW_PROMPT_BUDGETS = exports.WORKFLOW_PROMPT_SCORER_VERSION = void 0;
+exports.shapeOf = shapeOf;
+exports.skillRules = skillRules;
+exports.noteSkillRules = noteSkillRules;
 exports.parsePlaceReply = parsePlaceReply;
 exports.promptVerdicts = promptVerdicts;
 exports.exitValues = exitValues;
 exports.exitOwner = exitOwner;
 exports.scorePrompt = scorePrompt;
-const prompt_keys_1 = require("./shared/prompt-keys");
+const workflow_prompts_1 = require("./shared/contracts/workflow-prompts");
 const model_json_js_1 = require("../dist/model-json.js");
 const prompt_text_1 = require("../dist/shared/prompt-text");
 const localized_text_1 = require("./shared/localized-text");
 const prompt_corpus_1 = require("./prompt-corpus");
 const prompt_scorer_1 = require("./prompt-scorer");
-const workflow_prompt_rules_1 = require("./workflow-prompt-rules");
+/**
+ * Which sentences of a skill are rules: the one classification the page score, the
+ * daily corpus and the judges use, so an explanation or an example is judged nowhere.
+ */
+exports.WORKFLOW_PROMPT_SCORER_VERSION = 'workflow-prompt-v1';
+/** Characters of the corpus blocks a workflow page writes (prompt-scorer.ts BLOCK_BUDGETS). */
+exports.WORKFLOW_PROMPT_BUDGETS = { workflow_prompt: 1500, skill: 6000 };
+exports.SENTENCE_KINDS = {
+    rule: 'it tells the agent to do, check, choose or avoid something', explanation: 'it explains, introduces or gives a reason; nothing to follow', example: 'an example or sample of something',
+    quote: "someone else's words or a sample of text to produce", pointer: 'it only says where to read more'
+};
+/** The corpus scorer's emphasis words (prompt-scorer.ts EMPHASIS), for the words at fault. */
+exports.EMPHASIS = /\b(?:MUST|NEVER|ALWAYS|IMPORTANT|CRITICAL|REQUIRED|ONLY|BEFORE|AFTER|NOT|ALL|EVERY)\b|\*\*(?:never|always|must|do not|don't|only)\*\*|必須|禁止|絕對|不可|不得|務必/;
+const shapes = [null, 'quote', 'pointer', 'example', 'explanation'];
+function shapeOf(text, form) {
+    return shapes[(0, prompt_scorer_1.sentenceShape)(text, form === 'quote', text.length <= 60 && exports.EMPHASIS.test(text))];
+}
+/** A judged kind that counts as a rule; what the judge could not say counts too. */
+const countsAsRule = (verdict) => verdict === undefined || verdict === 'rule' || verdict === 'unjudgeable';
+exports.countsAsRule = countsAsRule;
+/**
+ * A skill's rule sentences, one a line, the way the page reads them. One the judge has not classified
+ * stays out: binding a skill asks the corpus nothing before this service asked about it.
+ */
+function skillRules(db, text, hash) {
+    const verdict = db.prepare("SELECT verdict FROM prompt_judgements WHERE question_kind = 'wp_kind' AND key_hash = ? AND scorer_version = ?");
+    const lines = [];
+    for (const range of (0, prompt_text_1.promptSentences)(text)) {
+        const sentence = text.slice(range.start, range.end);
+        if (shapeOf(sentence, range.form) !== null)
+            continue;
+        const judged = verdict.get(hash(sentence), exports.WORKFLOW_PROMPT_SCORER_VERSION);
+        if (judged && (0, exports.countsAsRule)(judged.verdict))
+            lines.push('- ' + (0, prompt_scorer_1.renderRule)(sentence, range.form === 'row'));
+    }
+    return lines.join('\n');
+}
+/** A rule that moves into a skill is one there too: it keeps its place in the daily score without being asked about again. */
+function noteSkillRules(db, sentences, hash, now = Date.now()) {
+    const put = db.prepare("INSERT OR IGNORE INTO prompt_judgements (question_kind, key_hash, verdict, scorer_version, judged_at) VALUES ('wp_kind', ?, 'rule', ?, ?)");
+    for (const sentence of sentences)
+        put.run(hash(sentence), exports.WORKFLOW_PROMPT_SCORER_VERSION, now);
+}
 /**
  * The score of one prompt: the corpus scorer's dimensions, weights and judges, as
  * ratios over this prompt's own rules, with the ten-place layering question
@@ -47,7 +92,7 @@ const REASONS = {
 const placePrompt = (rows) => `You decide where instructions that Atelier gives its AI agents belong. ${DATA_RULE}
 
 The places:
-${prompt_keys_1.PROMPT_LAYER_KEYS.map(key => `- ${key}: ${exports.PLACES[key]}`).join('\n')}
+${workflow_prompts_1.PROMPT_LAYER_KEYS.map(key => `- ${key}: ${exports.PLACES[key]}`).join('\n')}
 
 For each sentence, choose the one place it belongs, given where it sits now. A sentence that only makes sense inside one step's work stays with that step; choose skill only when it describes a method. When you choose skill and no bound skill fits, give "skillName": a short name in the sentence's language.
 
@@ -60,7 +105,7 @@ function parsePlaceReply(reply, ids) {
     if (!Array.isArray(rows))
         return out;
     for (const row of rows) {
-        if (typeof row?.id !== 'string' || !ids.includes(row.id) || !prompt_keys_1.PROMPT_LAYER_KEYS.includes(row.place))
+        if (typeof row?.id !== 'string' || !ids.includes(row.id) || !workflow_prompts_1.PROMPT_LAYER_KEYS.includes(row.place))
             continue;
         const name = typeof row.skillName === 'string' ? row.skillName.trim().slice(0, 40) : '';
         out[row.id] = { layer: row.place, skillName: name || null };
@@ -73,9 +118,9 @@ function promptVerdicts(db) {
     const put = db.prepare('INSERT OR REPLACE INTO prompt_judgements (question_kind, key_hash, verdict, scorer_version, judged_at) VALUES (?, ?, ?, ?, ?)');
     const read = (kind, key, version) => get.get(kind, key, version)?.verdict;
     return {
-        get: (kind, key) => read(`wp_${kind}`, key, workflow_prompt_rules_1.WORKFLOW_PROMPT_SCORER_VERSION)
+        get: (kind, key) => read(`wp_${kind}`, key, exports.WORKFLOW_PROMPT_SCORER_VERSION)
             ?? (['clarity', 'pair', 'confirm', 'conflict_covered'].includes(kind) ? read(kind, key, prompt_scorer_1.VERDICT_VERSIONS[kind]) : undefined),
-        set: (kind, key, verdict) => { put.run(`wp_${kind}`, key, verdict, workflow_prompt_rules_1.WORKFLOW_PROMPT_SCORER_VERSION, Date.now()); }
+        set: (kind, key, verdict) => { put.run(`wp_${kind}`, key, verdict, exports.WORKFLOW_PROMPT_SCORER_VERSION, Date.now()); }
     };
 }
 /** The ten-place question, as scoring and its calibration both ask it. */
@@ -230,10 +275,10 @@ async function scorePrompt(prompt, nodeId, deps, text = prompt.text, now = Date.
         const label = prompt.kind === 'workflow' ? `${workflow.name} workflow prompt: every step of the workflow` : prompt.kind === 'skill' ? `${skillRow(db, prompt.id)?.slug ?? 'a'} skill: the steps it is bound to` : `${near[0]?.name ?? 'step'} goal: that one stage`;
         return { hash: (0, prompt_corpus_1.hashText)(normal), text: normal, layer: 'stage', placement: prompt.kind === 'workflow' ? 'stage_family' : 'one_stage', sources: [ownBlock], blocks: [ownBlock], files: [null], reaches: ['stage'], scope: {}, where: label };
     };
-    const units = own.map(sentence => ({ ...sentence, unit: unitOf(sentence.text), shape: (0, workflow_prompt_rules_1.shapeOf)(sentence.text, sentence.range.form) }));
-    if (prompt.kind === 'skill' && !await ask(units.filter(row => row.shape === null).map(row => ({ kind: 'kind', question: { kind: 'clarity', key: row.unit.hash, item: { text: clip(row.unit.text, prompt_scorer_1.PROMPT_SCORE_LIMITS.textChars) }, instructions: KIND_QUESTION, criteria: workflow_prompt_rules_1.SENTENCE_KINDS } })), verdicts, deps))
+    const units = own.map(sentence => ({ ...sentence, unit: unitOf(sentence.text), shape: shapeOf(sentence.text, sentence.range.form) }));
+    if (prompt.kind === 'skill' && !await ask(units.filter(row => row.shape === null).map(row => ({ kind: 'kind', question: { kind: 'clarity', key: row.unit.hash, item: { text: clip(row.unit.text, prompt_scorer_1.PROMPT_SCORE_LIMITS.textChars) }, instructions: KIND_QUESTION, criteria: exports.SENTENCE_KINDS } })), verdicts, deps))
         return null;
-    const rules = units.filter(row => row.shape === null && (prompt.kind !== 'skill' || (0, workflow_prompt_rules_1.countsAsRule)(verdicts.get('kind', row.unit.hash))));
+    const rules = units.filter(row => row.shape === null && (prompt.kind !== 'skill' || (0, exports.countsAsRule)(verdicts.get('kind', row.unit.hash))));
     const judged = rules.filter(row => !kept.has(sentenceSha(row.text)));
     const asks = [];
     // Duplication and contradiction, against everything the same run receives and within the prompt.
@@ -385,7 +430,7 @@ async function scorePrompt(prompt, nodeId, deps, text = prompt.text, now = Date.
         // The corpus' own deductions per rule.
         penalty += Math.min(1, (check.emphatic ? 0.5 : 0) + (check.long ? 0.3 : 0) + (check.negativeOnly ? 0.3 : 0) + (verdict === 'vague' ? 0.7 : verdict === 'several_rules_in_one' ? 0.4 : 0));
         broken += check.broken.length;
-        const shouted = workflow_prompt_rules_1.EMPHASIS.exec(row.text);
+        const shouted = exports.EMPHASIS.exec(row.text);
         const at = (words, index) => index < 0 ? undefined : { start: row.range.start + index, end: row.range.start + index + words.length };
         if (check.broken.length)
             add(row, 'clarity', `找不到 ${check.broken[0]}`, null, 'rewrite', at(check.broken[0], row.text.indexOf(check.broken[0])));
