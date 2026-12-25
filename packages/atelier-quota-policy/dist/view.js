@@ -13497,7 +13497,7 @@
           } while (1);
           ensureRootIsScheduled(root2);
         }
-        function commitRootWhenReady(root2, finishedWork, recoverableErrors, transitions, didIncludeRenderPhaseUpdate, lanes, spawnedLane, updatedLanes, suspendedRetryLanes, didSkipSuspendedSiblings, exitStatus, suspendedCommitReason, completedRenderStartTime, completedRenderEndTime) {
+        function commitRootWhenReady(root2, finishedWork, recoverableErrors, transitions2, didIncludeRenderPhaseUpdate, lanes, spawnedLane, updatedLanes, suspendedRetryLanes, didSkipSuspendedSiblings, exitStatus, suspendedCommitReason, completedRenderStartTime, completedRenderEndTime) {
           root2.timeoutHandle = noTimeout;
           var subtreeFlags = finishedWork.subtreeFlags, suspendedState = null;
           if (subtreeFlags & 8192 || 16785408 === (subtreeFlags & 16785408)) {
@@ -13519,7 +13519,7 @@
                   finishedWork,
                   lanes,
                   recoverableErrors,
-                  transitions,
+                  transitions2,
                   didIncludeRenderPhaseUpdate,
                   spawnedLane,
                   updatedLanes,
@@ -13545,7 +13545,7 @@
             finishedWork,
             lanes,
             recoverableErrors,
-            transitions,
+            transitions2,
             didIncludeRenderPhaseUpdate,
             spawnedLane,
             updatedLanes,
@@ -14240,7 +14240,7 @@
           workInProgressRootExitStatus = RootSuspendedAtTheShell;
           workInProgress = null;
         }
-        function commitRoot(root2, finishedWork, lanes, recoverableErrors, transitions, didIncludeRenderPhaseUpdate, spawnedLane, updatedLanes, suspendedRetryLanes, exitStatus, suspendedState, suspendedCommitReason, completedRenderStartTime, completedRenderEndTime) {
+        function commitRoot(root2, finishedWork, lanes, recoverableErrors, transitions2, didIncludeRenderPhaseUpdate, spawnedLane, updatedLanes, suspendedRetryLanes, exitStatus, suspendedState, suspendedCommitReason, completedRenderStartTime, completedRenderEndTime) {
           root2.cancelPendingCommit = null;
           do
             flushPendingEffects();
@@ -14291,7 +14291,7 @@
             pendingEffectsRoot = root2;
             pendingEffectsLanes = lanes;
             pendingEffectsRemainingLanes = didIncludeRenderPhaseUpdate;
-            pendingPassiveTransitions = transitions;
+            pendingPassiveTransitions = transitions2;
             pendingRecoverableErrors = recoverableErrors;
             pendingEffectsRenderEndTime = completedRenderEndTime;
             pendingSuspendedCommitReason = suspendedCommitReason;
@@ -14315,14 +14315,14 @@
             if (0 !== (finishedWork.subtreeFlags & 13878) || recoverableErrors) {
               recoverableErrors = ReactSharedInternals.T;
               ReactSharedInternals.T = null;
-              transitions = ReactDOMSharedInternals.p;
+              transitions2 = ReactDOMSharedInternals.p;
               ReactDOMSharedInternals.p = DiscreteEventPriority;
               spawnedLane = executionContext;
               executionContext |= CommitContext;
               try {
                 commitBeforeMutationEffects(root2, finishedWork, lanes);
               } finally {
-                executionContext = spawnedLane, ReactDOMSharedInternals.p = transitions, ReactSharedInternals.T = recoverableErrors;
+                executionContext = spawnedLane, ReactDOMSharedInternals.p = transitions2, ReactSharedInternals.T = recoverableErrors;
               }
             }
             pendingEffectsStatus = PENDING_MUTATION_PHASE;
@@ -14624,7 +14624,7 @@
           try {
             ReactDOMSharedInternals.p = priority;
             ReactSharedInternals.T = null;
-            var transitions = pendingPassiveTransitions;
+            var transitions2 = pendingPassiveTransitions;
             pendingPassiveTransitions = null;
             priority = pendingEffectsRoot;
             var lanes = pendingEffectsLanes;
@@ -14678,7 +14678,7 @@
               priority,
               finishedWork$jscomp$0,
               lanes,
-              transitions,
+              transitions2,
               finishedWork
             );
             commitDoubleInvokeEffectsInDEV(priority);
@@ -23791,13 +23791,13 @@
   function $081cb5757e08788e$var$onTransitionStart(e) {
     let eventTarget = (0, $23f2114a1b82827e$export$e58f029f0fbfdb29)(e);
     if (!$081cb5757e08788e$var$isTransitionEvent(e) || !eventTarget) return;
-    let transitions = $081cb5757e08788e$var$transitionsByElement.get(eventTarget);
-    if (!transitions) {
-      transitions = /* @__PURE__ */ new Set();
-      $081cb5757e08788e$var$transitionsByElement.set(eventTarget, transitions);
+    let transitions2 = $081cb5757e08788e$var$transitionsByElement.get(eventTarget);
+    if (!transitions2) {
+      transitions2 = /* @__PURE__ */ new Set();
+      $081cb5757e08788e$var$transitionsByElement.set(eventTarget, transitions2);
       eventTarget.addEventListener("transitioncancel", $081cb5757e08788e$var$onTransitionEnd);
     }
-    transitions.add(e.propertyName);
+    transitions2.add(e.propertyName);
   }
   function $081cb5757e08788e$var$onTransitionEnd(e) {
     let eventTarget = (0, $23f2114a1b82827e$export$e58f029f0fbfdb29)(e);
@@ -28709,20 +28709,59 @@
   // view/useRefreshResource.ts
   var import_react58 = __toESM(require_react());
 
-  // view/refresh-channel.ts
+  // ../../tools/view-reads/transitions.json
+  var transitions_default = {
+    mask: 15,
+    busy: 1,
+    paused: 4,
+    dead: 8,
+    start: 16,
+    join: 32,
+    invalidate: 64,
+    abort: 128,
+    notify: 256,
+    schedule: 512,
+    immediate: 1024,
+    Refresh: [17, 35, 17, 35, 6, 7, 6, 7, 8, 8, 8, 8, 8, 8, 8, 8],
+    Invalidate: [66, 67, 66, 67, 70, 71, 70, 71, 8, 8, 8, 8, 8, 8, 8, 8],
+    Enable: [0, 1, 2, 3, 64, 65, 66, 67, 8, 8, 8, 8, 8, 8, 8, 8],
+    Disable: [68, 69, 70, 71, 4, 5, 6, 7, 8, 8, 8, 8, 8, 8, 8, 8],
+    Finish: [0, 0, 17, 17, 4, 4, 6, 6, 8, 8, 8, 8, 8, 8, 8, 8],
+    Reset: [0, 0, 2, 2, 4, 4, 6, 6, 8, 8, 8, 8, 8, 8, 8, 8],
+    Stop: [72, 72, 72, 72, 72, 72, 72, 72, 8, 8, 8, 8, 8, 8, 8, 8],
+    Wake: [17, 3, 19, 3, 4, 5, 6, 7, 8, 8, 8, 8, 8, 8, 8, 8],
+    Tick: [17, 1, 19, 3, 4, 5, 6, 7, 8, 8, 8, 8, 8, 8, 8, 8],
+    Hide: [388, 388, 390, 390, 4, 5, 6, 7, 8, 8, 8, 8, 8, 8, 8, 8],
+    Show: [0, 1, 2, 3, 256, 256, 258, 258, 8, 8, 8, 8, 8, 8, 8, 8],
+    Failed: [0, 0, 0, 0, 4, 5, 6, 7, 8, 8, 8, 8, 8, 8, 8, 8],
+    Delay: [512, 512, 1536, 1536, 4, 5, 6, 7, 8, 8, 8, 8, 8, 8, 8, 8],
+    Idle: [0, 0, 1536, 1536, 4, 5, 6, 7, 8, 8, 8, 8, 8, 8, 8, 8],
+    StopOnNull: [0, 0, 0, 0, 4, 5, 6, 7, 8, 8, 8, 8, 8, 8, 8, 8],
+    Dispose: [136, 136, 136, 136, 136, 136, 136, 136, 8, 8, 8, 8, 8, 8, 8, 8]
+  };
+
+  // ../../view-ui/reads.ts
+  function transitions(initial = 0) {
+    let state = initial;
+    return (event) => {
+      const action = event[state];
+      state = action & transitions_default.mask;
+      return action;
+    };
+  }
   function createRefreshChannel(read, apply, onError) {
-    let active = true;
-    let running = false;
-    let dirty = false;
-    let enabled = true;
-    let generation = 0;
+    let readNow = read;
+    let publish = apply;
+    const move = transitions();
+    let version = 0;
     let drain = null;
-    const refresh = () => {
-      if (!active) return Promise.resolve();
-      dirty = true;
-      if (!enabled) return Promise.resolve();
-      if (running) return drain;
-      running = true;
+    function change(event) {
+      if (move(event) & transitions_default.invalidate) version++;
+    }
+    function refresh() {
+      const action = move(transitions_default.Refresh);
+      if (action & transitions_default.join) return drain;
+      if (!(action & transitions_default.start)) return Promise.resolve();
       let finish;
       const receipt = new Promise((resolve) => {
         finish = resolve;
@@ -28730,94 +28769,77 @@
       drain = receipt;
       void (async () => {
         try {
-          while (active && enabled && dirty) {
-            dirty = false;
-            const version = generation;
+          do {
+            const current = version;
             try {
-              const value = await read();
-              if (active && enabled && version === generation) apply(value);
+              const value = await readNow();
+              if (version === current) publish?.(value);
             } catch (error) {
-              if (active && enabled && version === generation) onError?.(error);
+              if (version === current) onError?.(error);
             }
-          }
+          } while (move(transitions_default.Finish) & transitions_default.start);
         } finally {
-          running = false;
+          move(transitions_default.Reset);
           drain = null;
           finish();
         }
       })();
       return receipt;
-    };
+    }
     return {
       refresh,
-      // A mutation receipt supersedes any read started before it.
-      invalidate: () => {
-        generation++;
-        dirty = true;
-      },
-      // Visibility is owned by the caller. Pausing invalidates an in-flight
-      // snapshot and retains one dirty bit; the caller refreshes on resume.
-      setEnabled: (next) => {
-        if (enabled !== next) {
-          enabled = next;
-          generation++;
-        }
-      },
-      stop: () => {
-        active = false;
-        dirty = false;
+      invalidate: () => change(transitions_default.Invalidate),
+      setEnabled: (next) => change(next ? transitions_default.Enable : transitions_default.Disable),
+      stop() {
+        change(transitions_default.Stop);
+        readNow = void 0;
+        publish = void 0;
+        onError = void 0;
       }
     };
   }
-
-  // view/foreground-polling.ts
-  function pollInForeground({ read, onForegroundChange }) {
-    let nativeActive = true;
-    let disposed = false;
-    let foreground = document.visibilityState !== "hidden";
-    let reading = false;
-    let again = false;
+  function pollInForeground({ read, onForegroundChange, isActive, stopOnNull = false }) {
+    let readNow = read;
+    let nativeActive = isActive?.() ?? true;
+    const visible = () => nativeActive && document.visibilityState !== "hidden";
+    const foreground = visible();
+    const move = transitions(foreground ? 0 : transitions_default.paused);
     let request = null;
     let timer;
-    const stop = () => {
+    function stop() {
       clearTimeout(timer);
       request?.abort();
       request = null;
-      reading = false;
-    };
-    const load = async () => {
-      if (disposed || !foreground || reading) return;
+    }
+    async function load() {
       clearTimeout(timer);
       const current = new AbortController();
       request = current;
-      reading = true;
+      let delay;
       try {
-        const delay = await read(current.signal);
-        if (!disposed && foreground && request === current && !current.signal.aborted && (again || delay !== null)) {
-          timer = setTimeout(() => void load(), again ? 0 : delay);
-        }
+        delay = await readNow(current.signal);
       } finally {
-        if (request === current) {
-          reading = false;
-          again = false;
+        if (request === current && !current.signal.aborted) {
+          const event = delay === void 0 ? transitions_default.Failed : delay !== null ? transitions_default.Delay : stopOnNull ? transitions_default.StopOnNull : transitions_default.Idle;
+          const action = move(event);
+          if (action & transitions_default.schedule) timer = setTimeout(tick, action & transitions_default.immediate ? 0 : delay);
         }
       }
+    }
+    const tick = () => {
+      if (move(transitions_default.Tick) & transitions_default.start) void load();
     };
     const now = () => {
-      if (disposed || !foreground) return;
-      if (reading) {
-        again = true;
-        return;
-      }
-      void load();
+      if (move(transitions_default.Wake) & transitions_default.start) void load();
     };
     const update = () => {
-      const next = nativeActive && document.visibilityState !== "hidden";
-      if (next === foreground) return;
-      foreground = next;
-      if (!next) stop();
-      onForegroundChange?.(next);
-      if (next) void load();
+      const next = visible();
+      const action = move(next ? transitions_default.Show : transitions_default.Hide);
+      if (action & transitions_default.abort) stop();
+      if (action & transitions_default.notify) {
+        onForegroundChange?.(next);
+        if (next) tick();
+      }
     };
     const background = () => {
       nativeActive = false;
@@ -28831,10 +28853,11 @@
     document.addEventListener("atelier:background", background);
     document.addEventListener("atelier:resume", resume);
     onForegroundChange?.(foreground);
-    if (foreground) void load();
+    if (foreground) tick();
     const dispose = () => {
-      disposed = true;
-      stop();
+      if (move(transitions_default.Dispose) & transitions_default.abort) stop();
+      readNow = void 0;
+      onForegroundChange = void 0;
       document.removeEventListener("visibilitychange", update);
       document.removeEventListener("atelier:background", background);
       document.removeEventListener("atelier:resume", resume);

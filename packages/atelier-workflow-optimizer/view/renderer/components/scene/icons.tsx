@@ -1,6 +1,6 @@
 import { lazy, Suspense } from 'react'
 import { BookOpenCheck, Brush, Hand, LayoutDashboard, Lightbulb, Palette, Search, Sparkles, Workflow, type LucideIcon } from 'lucide-react'
-import { LazyBoundary } from '../ui/LazyBoundary'
+import { LazyBoundary } from '../../../../../../view-ui/LazyBoundary'
 
 const COMMON: Record<string, LucideIcon> = { BookOpenCheck, Brush, Hand, LayoutDashboard, Lightbulb, Palette, Search, Sparkles, Workflow }
 /** Every icon on these pages is drawn with square ends and mitred corners. */

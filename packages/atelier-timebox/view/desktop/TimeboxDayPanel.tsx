@@ -15,7 +15,7 @@ import { useItemDraft, useTimeboxEdit, type EditPreview, type TimeboxEdit } from
 import { TimeboxPlanning } from '../screens/TimeboxPlanning'
 import { TimeboxReplan } from '../screens/TimeboxReplan'
 import { TimeboxReport } from '../screens/TimeboxReport'
-import { LoadingSkeleton } from '../controls/LoadingSkeleton'
+import { LoadingSkeleton } from '../../../../view-ui/LoadingSkeleton'
 import { TimeboxCalendars } from './TimeboxCalendars'
 import { TimeboxScheduleRules } from './TimeboxScheduleRules'
 import { TimeboxComposer } from './TimeboxComposer'

@@ -1,5 +1,5 @@
 import type { WorkflowEdge } from './contracts/workflows'
-import { resolveText, type LocaleTexts, type LocalizedTexts } from './localized-text'
+import { resolveText, type LocaleTexts, type LocalizedTexts } from '../../../../../view-ui/localized-text'
 
 /** Display names of workflow content, resolved from its localized texts. */
 

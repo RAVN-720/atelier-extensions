@@ -3,7 +3,7 @@
   "displayName": "Matter Tracking",
   "displayNames": {"zh-TW": "臨時事項追蹤", "en": "Matter Tracking"},
   "tags": ["project", "tracking"],
-  "version": "1.2.11",
+  "version": "1.2.12",
   "description": "Temporary monitored projects, notices, and matter timelines for Atelier",
   "private": true,
   "type": "commonjs",

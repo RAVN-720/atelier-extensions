@@ -7,7 +7,7 @@ import { useEffect, useRef, useState } from 'react'
 import { ChevronRight } from 'lucide-react'
 import type { AgentInteractionRequest, AgentInteractionSummary } from '@atelier-shared/contracts/interactions'
 import type { UserDeduction } from '@atelier-shared/contracts/owners'
-import { LoadingSkeleton } from './LoadingSkeleton'
+import { LoadingSkeleton } from '../../../view-ui/LoadingSkeleton'
 import type { WorkspaceClient } from './transport'
 import { useUserDay } from './useUserDay'
 

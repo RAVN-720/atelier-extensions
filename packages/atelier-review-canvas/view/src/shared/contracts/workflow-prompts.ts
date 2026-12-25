@@ -3,8 +3,8 @@
  * text, its score, the places at fault, and every way to change it. Shared by
  * the daemon handlers (`workflowPrompt.*`, `skill.*`) and the workflow pages.
  */
-import type { LocaleTexts } from '../localized-text'
-import type { PROMPT_DIMENSION_KEYS, PROMPT_LAYER_KEYS } from '../prompt-keys'
+import type { LocaleTexts } from '../../../../../../view-ui/localized-text'
+import type { PROMPT_DIMENSION_KEYS, PROMPT_LAYER_KEYS } from '../../../../../../view-ui/prompt-keys'
 
 export type PromptTargetKind = 'workflow' | 'step' | 'skill'
 /** A skill is read inside one step: its findings depend on what else that run receives. */

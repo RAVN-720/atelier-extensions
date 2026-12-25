@@ -4,7 +4,7 @@ const { t: uiText } = compiledMessages(viewCatalog)
 import { Button } from '../../../view-ui/Controls'
 import { QuotaProperties } from './QuotaProperties'
 import { useEffect, useRef, useState } from 'react'
-import { LoadingSkeleton } from './LoadingSkeleton'
+import { LoadingSkeleton } from '../../../view-ui/LoadingSkeleton'
 import type { QuotaSettings } from '../src/shared/contracts/system'
 import { quotaSettingsPatch, validateQuotaSettings, type QuotaSettingsUpdate } from '../src/shared/quota'
 import type { ViewClient } from './bridge'

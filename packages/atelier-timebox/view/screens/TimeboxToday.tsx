@@ -2,7 +2,7 @@ import viewCatalog from '../../messages.compiled.json'
 import { compiledMessages, useLocale as useUiLocale } from '../../../../view-ui/catalog'
 const { t: uiText } = compiledMessages(viewCatalog)
 import { useEffect, type ReactNode } from 'react'
-import { LoadingSkeleton } from '../controls/LoadingSkeleton'
+import { LoadingSkeleton } from '../../../../view-ui/LoadingSkeleton'
 import type { WorkspaceClient } from '../client/transport'
 import { timeboxToday, useReplanFlow, useTimeboxCommands, useTimeboxDay, useTimeboxNow } from '../client/useTimebox'
 import { TimeboxPlanning } from './TimeboxPlanning'

@@ -1,5 +1,5 @@
 import { createRoot } from 'react-dom/client'
-import type { ViewBridge } from './bridge'
+import type { ExternalViewBridge as ViewBridge } from '../../../view-ui/bridge'
 import { DiskCleanupSettings } from './DiskCleanupSettings'
 
 declare global {

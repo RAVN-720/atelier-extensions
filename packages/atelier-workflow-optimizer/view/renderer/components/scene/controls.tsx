@@ -2,7 +2,7 @@ import { Pressable } from '../../../../../../view-ui/Controls'
 import { PageHeader } from '../../../../../../view-ui/Layout'
 import { type ButtonHTMLAttributes, type CSSProperties, type HTMLAttributes, type ReactNode, type Ref } from 'react'
 import { Search } from 'lucide-react'
-import { TextField, type TextFieldProps } from '../ui/TextField'
+import { TextField, type TextFieldProps } from '../../../../../../view-ui/TextField'
 import { Ring, SHARP } from './icons'
 import './scene.css'
 

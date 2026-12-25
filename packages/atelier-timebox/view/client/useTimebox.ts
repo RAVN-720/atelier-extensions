@@ -4,10 +4,10 @@ const { t: uiText } = compiledMessages(viewCatalog)
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from 'react'
 import type { CalendarSources, DayPlan, DayView, PlanningDraft, ReplanProposal, ScheduleRuleEffect, ScheduleRules, TimeboxNow, TimeboxProcedureName, TimeboxProcedures } from '../../src/shared/contracts/timebox'
 import { CommandAttempts } from './command-attempts'
-import { pollInForeground } from './foreground-polling'
+import { pollInForeground } from '../../../../view-ui/reads'
 import { watchClient } from './shared-watch'
 import type { WorkspaceTransport } from './transport'
-import { useSustainedText } from './useSustained'
+import { useSustainedText } from '../../../../view-ui/useSustained'
 import { localDate } from './timebox-format'
 import { liveNow, nextBoundary, NO_EDITS, type PlanningEdits } from './timebox-live'
 
@@ -62,7 +62,7 @@ function queryFor<T>(client: WorkspaceTransport, key: string, read: (signal: Abo
     const intent = ++generation
     poll?.(); poll = null
     if (!listeners.size) return
-    poll = pollInForeground({ isActive: () => client.active !== false, read: async signal => {
+    poll = pollInForeground({ stopOnNull: true, isActive: () => client.active !== false, read: async signal => {
       try {
         const value = await read(signal)
         if (signal.aborted || intent !== generation) return null

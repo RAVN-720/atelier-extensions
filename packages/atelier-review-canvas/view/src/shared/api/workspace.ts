@@ -9,7 +9,7 @@ import type {
   ProjectStatus
 } from '../contracts/projects'
 import type { ModelEffort, ModelTier } from '../contracts/model-settings'
-import type { LocaleTexts } from '../localized-text'
+import type { LocaleTexts } from '../../../../../../view-ui/localized-text'
 import type { MatterDetail, MatterSummary } from '../contracts/matters'
 import type { ClayColor, ProjectIcon } from '../contracts/visual'
 import type { TaskFollowUpHistory, TaskFollowUpHistoryInput } from '../contracts/chat'

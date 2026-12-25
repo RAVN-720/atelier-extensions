@@ -2,7 +2,7 @@ import '@testing-library/jest-dom/vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { QuotaPacing } from './QuotaPacing'
-import type { ViewBridge } from './bridge'
+import type { ViewBridge } from '../../../view-ui/bridge'
 import type { QuotaPacing as Pacing, QuotaPacingInput } from './contracts'
 import { accounts } from './test-fixtures'
 afterEach(cleanup)

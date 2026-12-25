@@ -1,7 +1,7 @@
 import '@testing-library/jest-dom/vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
-import type { ViewBridge, ViewState } from './bridge'
+import type { ViewBridge, ViewState } from '../../../view-ui/bridge'
 import type { UsageRankingInput } from './contracts'
 import { UsageAnalyticsPanel } from './UsageAnalyticsPanel'
 import { accounts, ranking } from './test-fixtures'

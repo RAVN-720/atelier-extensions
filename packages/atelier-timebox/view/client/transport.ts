@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import type { ViewBridge, ViewState } from '../bridge'
+import type { ExternalViewBridge as ViewBridge, ViewState } from '../../../../view-ui/bridge'
 
 export interface WorkspaceTransport {
   readonly active?: boolean

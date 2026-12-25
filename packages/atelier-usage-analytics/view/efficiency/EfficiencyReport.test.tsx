@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { EfficiencyReport } from './EfficiencyReport'
 import { efficiencyReportFixture } from './fixture'
 import type { EfficiencyReport as Report } from './contracts'
-import type { ViewBridge, ViewState } from '../bridge'
+import type { ViewBridge, ViewState } from '../../../../view-ui/bridge'
 import { accounts } from '../test-fixtures'
 afterEach(() => { cleanup(); vi.useRealTimers() })
 

@@ -1,6 +1,6 @@
 {
   "name": "atelier-disk-cleanup",
-  "version": "1.4.8",
+  "version": "1.4.9",
   "displayName": "Automatic Disk Cleanup",
   "displayNames": {"zh-TW": "自動磁碟清理", "en": "Automatic Disk Cleanup"},
   "tags": ["cleanup", "storage"],

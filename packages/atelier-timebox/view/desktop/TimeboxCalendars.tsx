@@ -9,8 +9,8 @@ import type { CalendarOption, CalendarSources } from '../../src/shared/contracts
 import type { WorkspaceClient } from '../client/transport'
 import { useCalendarSources, type CalendarSourcesRead } from '../client/useTimebox'
 import { ScreenHeader } from '../screens/TimeboxParts'
-import { LoadingSkeleton } from '../controls/LoadingSkeleton'
-import { TextField } from '../controls/TextField'
+import { LoadingSkeleton } from '../../../../view-ui/LoadingSkeleton'
+import { TextField } from '../../../../view-ui/TextField'
 
 type Props = { client: WorkspaceClient; onBack: () => void; headerEnd?: ReactNode; onOpenAuth?: (url: string) => void }
 

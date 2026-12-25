@@ -3,7 +3,7 @@ import { compiledMessages, useLocale as useUiLocale } from '../../../view-ui/cat
 const { t: uiText } = compiledMessages(viewCatalog)
 import { Button } from '../../../view-ui/Controls'
 import { useId, type ReactNode } from 'react'
-import { LoadingSkeleton } from './LoadingSkeleton'
+import { LoadingSkeleton } from '../../../view-ui/LoadingSkeleton'
 export const errorText = (error: unknown) => error instanceof Error ? error.message : String(error)
 export function SettingsSection({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
   const id = useId()

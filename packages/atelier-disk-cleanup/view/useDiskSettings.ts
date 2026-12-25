@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { ViewBridge, ViewState } from './bridge'
+import type { ExternalViewBridge as ViewBridge, ViewState } from '../../../view-ui/bridge'
 import type { DiskCleanupStatus } from './contracts'
-import { createRefreshChannel } from './refresh-channel'
-import { useSustainedText } from './useSustainedText'
+import { createRefreshChannel } from '../../../view-ui/reads'
+import { useSustainedText } from '../../../view-ui/useSustainedText'
 
 type Request = { id: string; input: { enabled: boolean } }
 const nextId = () => typeof crypto.randomUUID === 'function' ? crypto.randomUUID()

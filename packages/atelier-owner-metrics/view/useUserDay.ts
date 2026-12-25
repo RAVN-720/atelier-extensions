@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import type { UserDayReport } from '@atelier-shared/contracts/owners'
 import type { WorkspaceClient } from './transport'
-import { pollInForeground } from './foreground-polling'
+import { pollInForeground } from '../../../view-ui/reads'
 import { watchClient } from './shared-watch'
-import { useSustainedText } from './useSustained'
+import { useSustainedText } from '../../../view-ui/useSustained'
 import { localDate, shiftDate } from './local-date'
 
 export const userDate = (at = Date.now()) => localDate(at)

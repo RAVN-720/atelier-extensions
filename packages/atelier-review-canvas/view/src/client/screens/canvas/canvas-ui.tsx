@@ -4,7 +4,7 @@ const { msg, t: uiText } = compiledMessages(viewCatalog)
 import { Check, Images, Minus, X } from 'lucide-react'
 import { useEffect, useRef, useState, useSyncExternalStore, type RefObject } from 'react'
 import type { CanvasImage, CanvasPage } from '../../../shared/contracts/canvas'
-import { LoadingSkeleton } from '../../../renderer/components/LoadingSkeleton'
+import { LoadingSkeleton } from '../../../../../../../view-ui/LoadingSkeleton'
 import { textLang } from '../../../shared/stage-decision'
 import { useCanvasImage } from '../../canvas/canvas-images'
 import { mainBlock, pageLines } from '../../canvas/canvas-model'

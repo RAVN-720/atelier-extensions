@@ -1,4 +1,4 @@
-import { setSustainedDelayScaleForTests } from '../client/useSustained'
+import { setSustainedDelayScaleForTests } from '../../../../view-ui/useSustained'
 import { StrictMode } from 'react'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'

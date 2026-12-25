@@ -13,8 +13,8 @@ import {
 import { calendarTime, clock, dayName } from '../client/timebox-format'
 import type { ItemDraft } from '../client/useTimeboxEdit'
 import { DatePickerField } from '../controls/DatePickerField'
-import { SelectField } from '../controls/SelectField'
-import { TextField } from '../controls/TextField'
+import { SelectField } from '../../../../view-ui/SelectField'
+import { TextField } from '../../../../view-ui/TextField'
 import { TimeField } from '../controls/TimeField'
 import { ChoiceMenu, ComplexityBars, PriorityFlag, complexityName, type ChoiceItem } from './TimeboxMenu'
 

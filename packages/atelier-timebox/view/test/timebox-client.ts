@@ -1,4 +1,4 @@
-import type { ViewBridge, ViewState } from '../bridge'
+import type { ExternalViewBridge as ViewBridge, ViewState } from '../../../../view-ui/bridge'
 import { createTimeboxMock, type TimeboxScenario } from '../client/timebox-mock'
 import type { WorkspaceClient } from '../client/transport'
 
