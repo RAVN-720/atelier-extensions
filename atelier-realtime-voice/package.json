@@ -5,7 +5,7 @@
     "zh-TW": "即時語音",
     "en": "Real-Time Voice"
   },
-  "version": "1.0.4",
+  "version": "1.0.5",
   "description": "Optional realtime voice signaling, transcript and usage protocol adapter",
   "main": "./dist/index.cjs",
   "engines": {
