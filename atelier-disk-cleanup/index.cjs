@@ -44,82 +44,14 @@ __export(index_exports, {
   sampleDisk: () => sampleDisk
 });
 module.exports = __toCommonJS(index_exports);
-var import_node_fs2 = __toESM(require("node:fs"));
+var import_node_fs = __toESM(require("node:fs"));
 var import_node_child_process = require("node:child_process");
 var import_node_util = require("node:util");
-var import_node_path2 = require("node:path");
+var import_node_path = require("node:path");
 var import_node_crypto = require("node:crypto");
 
-// src/prune-accounting.ts
-var import_node_fs = __toESM(require("node:fs"));
-var import_node_path = require("node:path");
-function recoveredBytes(root, start, end) {
-  let bytes = 0;
-  for (const file of ["history.1.jsonl", "history.jsonl"]) {
-    const path = (0, import_node_path.join)(root, "artifact-retention", file);
-    let lines;
-    try {
-      const stat = import_node_fs.default.lstatSync(path);
-      if (!stat.isFile() || stat.size > 4 * 1024 ** 2) continue;
-      lines = import_node_fs.default.readFileSync(path, "utf8").split("\n");
-    } catch {
-      continue;
-    }
-    for (const line of lines) {
-      if (!line) continue;
-      try {
-        const row = JSON.parse(line);
-        const at = Date.parse(row.at);
-        if (row.domain === "worktree-caches" && row.source === "disk-check" && at >= start && at <= end && Number.isSafeInteger(row.freedBytes) && row.freedBytes > 0) bytes += row.freedBytes;
-      } catch {
-      }
-    }
-  }
-  return bytes;
-}
-function pruneAccounting(host, sample, starting, onWriteFailure) {
-  const sql = host.db;
-  const row = sql().prepare(`SELECT id,pending_prune,latest_used_percent FROM disk_cleanup_runs
-    WHERE kind='task' AND status='open'`).get();
-  if (!row || !starting && !row.pending_prune) return;
-  const { id } = row;
-  let previous = row.pending_prune;
-  const recovering = !!previous;
-  const pending = previous ? JSON.parse(previous) : {
-    at: sample.at,
-    before: sample.availableBytes,
-    worktrees: 0,
-    other: 0
-  };
-  function save() {
-    const value = JSON.stringify(pending);
-    try {
-      if (sql().prepare(`UPDATE disk_cleanup_runs SET pending_prune=?
-        WHERE id=? AND status='open' AND pending_prune IS ?`).run(value, id, previous).changes) previous = value;
-    } catch (error) {
-      onWriteFailure(error);
-    }
-  }
-  if (!recovering) save();
-  return {
-    recovering,
-    previousUsage: row.latest_used_percent,
-    record(domain, bytes) {
-      if (!bytes) return;
-      pending[domain] += bytes;
-      save();
-    },
-    settle(after) {
-      const history = recovering ? recoveredBytes(host.dataPath(), pending.at, after.at) : 0;
-      const reported = pending.other + Math.max(history, pending.worktrees);
-      const gain = Math.min(reported, Math.max(0, after.availableBytes - pending.before));
-      return sql().prepare(`UPDATE disk_cleanup_runs SET pending_prune=NULL,
-        baseline_available_bytes=COALESCE(baseline_available_bytes,available_bytes)+?,
-        latest_at=?,latest_available_bytes=?,latest_used_percent=?
-        WHERE id=? AND status='open' AND pending_prune IS ?`).run(gain, after.at, after.availableBytes, after.usedPercent, id, previous).changes === 1;
-    }
-  };
-}
+// src/accounting-wasm.json
+var wasm = "AGFzbQEAAAABPAhgBHx8f3wBf2AAAXxgBXx8fHx8AXxgAXwBfGAGf398fHx8AXxgBn9/fHx8fAF/YAN8fHwBfGACfHwBfAMODQABAgEDAAQFAQYHBwcFAwEAAQYWA38BQYCABAt/AEGAgAQLfwBBgIAECweaAQ4GbWVtb3J5AgAFYmVsb3cAAAhjb29sZG93bgABCWRlZHVjdGlvbgACCmVzY2FsYXRpb24AAwptZWFuaW5nZnVsAAQIcHJlc3N1cmUABQlyZWNvdmVyZWQABgZyZW9wZW4ABwl0aHJlc2hvbGQACAV0b3RhbAAJBXVzYWdlAAoKX19kYXRhX2VuZAMBC19faGVhcF9iYXNlAwIKtgQNFgAgASADZiAARAAAAAAAgFZAYyACGwsLAEQAAAAAcJl0QQteAQF8RAAAAAAAAPh/IQUCQCAAIABiIAEgAWJyDQAgAyADYiACIAJicg0AIAQgBGINACADIAQgAhCMgICAAKAgASAAoUQAAAAAAAAAABCMgICAABCLgICAACEFCyAFCwsARAAAAAAAAAhACysAAkAgACAAYg0AIABEexSuR+F6hD+iRAAAAAAAAOBBEIyAgIAAIQALIAALFgAgASADYyAARAAAAAAAgFZAZiACGwtnAQF8RAAAAAAAAAAAIQYCQCAFRP///////z9DZUUNACAFRAAAAAAAAAAAZEUNACAEIANlRQ0AIABFDQAgAUUNACAEIAJmRQ0AAkAgBSAF/Ae6YQ0ARAAAAAAAAAAADwsgBSEGCyAGC0QAAkAgAA0AIAJEAAAAAHCZdEFmDwsCQCABRQ0AQQEPCwJAIAUgBEQAAAAAAAAIQKBmDQBBAA8LIANEAAAAAHCZdEFmCwsARAAAAAAAgFZAC2sBAnxEAAAAAAAA+H8hAwJAIAAgAqIiBET///////8/Q2VFDQAgASAAZUUNACABRAAAAAAAAAAAZkUNACAARAAAAAAAAAAAZEUNACACRAAAAAAAAAAAZEUNACAEIAT8B7piDQAgBCEDCyADCxQAIAAgAaEgAKNEAAAAAAAAWUCiCxQAIAAgACABIAAgAWMbIAEgAWIbCxQAIAEgASAAIAAgAWMbIAAgAGIbCw==";
 
 // src/migration.ts
 function migrateDiskCleanup(sqlite) {
@@ -160,15 +92,16 @@ function migrateDiskCleanup(sqlite) {
 }
 
 // src/index.ts
-var DISK_CLEANUP_THRESHOLD_PERCENT = 90;
+var policy = new WebAssembly.Instance(new WebAssembly.Module(Buffer.from(wasm, "base64"))).exports;
+var DISK_CLEANUP_THRESHOLD_PERCENT = policy.threshold();
 var DISK_POLL_MS = 5 * 6e4;
 var PRUNE_INTERVAL_MS = 30 * 6e4;
 var SETTLE_GRACE_MS = 10 * 6e4;
-var COOLDOWN_MS = 6 * 36e5;
-var ESCALATION_POINTS = 3;
+var COOLDOWN_MS = policy.cooldown();
+var ESCALATION_POINTS = policy.escalation();
 var MAX_TASKS_PER_DAY = 4;
 var SKILL_PATH = "~/.codex/skills/disk-space-recovery/SKILL.md";
-var meaningfulFreedBytes = (total) => Math.max(2 * 1024 ** 3, total * 0.01);
+var meaningfulFreedBytes = (total) => policy.meaningful(total);
 var record = (r) => ({
   id: r.id,
   kind: r.kind,
@@ -222,14 +155,14 @@ function combinePruneSummaries(...summaries) {
 function sampleDisk(deps, simulateUsedPercent) {
   validateSimulation(simulateUsedPercent);
   const path = deps.path(), { blocks, bavail, bsize } = deps.statfs(path);
-  if (![blocks, bavail, bsize].every(Number.isFinite) || blocks <= 0 || bsize <= 0 || bavail < 0 || bavail > blocks || !Number.isSafeInteger(blocks * bsize)) throw new Error("Invalid disk capacity sample");
-  const totalBytes = blocks * bsize;
+  const totalBytes = [blocks, bavail, bsize].every(Number.isFinite) ? policy.total(blocks, bavail, bsize) : NaN;
+  if (!Number.isFinite(totalBytes)) throw new Error("Invalid disk capacity sample");
   return {
     at: deps.now(),
     path,
     totalBytes,
     availableBytes: simulateUsedPercent == null ? bavail * bsize : Math.round(totalBytes * (1 - simulateUsedPercent / 100)),
-    usedPercent: simulateUsedPercent ?? (blocks - bavail) / blocks * 100,
+    usedPercent: simulateUsedPercent ?? policy.usage(blocks, bavail),
     ...simulateUsedPercent == null ? {} : { simulated: true }
   };
 }
@@ -249,13 +182,90 @@ function measured(run, sample, below) {
   const summary = outcome === "freed" ? `\u6E05\u7406\u5B8C\u6210\uFF1A\u53EF\u7528\u7A7A\u9593 ${gb(base)} GB \u2192 ${gb(sample.availableBytes)} GB\uFF08\u91CB\u51FA ${gb(freed)} GB\uFF09\uFF0C\u4F7F\u7528\u7387 ${Math.round(100 - base / run.total_bytes * 100)}% \u2192 ${Math.round(sample.usedPercent)}%\u3002` : outcome === "below_threshold" ? `\u6E05\u7406\u7D50\u675F\uFF1A\u4F7F\u7528\u7387 ${Math.round(run.used_percent)}% \u2192 ${Math.round(sample.usedPercent)}%\uFF0C\u5DF2\u56DE\u5230\u6E05\u7406\u9580\u6ABB\u4EE5\u4E0B\uFF08\u53EF\u7528 ${gb(run.available_bytes)} GB \u2192 ${gb(sample.availableBytes)} GB\uFF09\u3002\u6E05\u7406\u5C0D\u8A71\u958B\u59CB\u5F8C\u7684\u8B8A\u5316 ${freed >= 0 ? "+" : ""}${gb(freed)} GB\u3002` : `\u6E05\u7406\u7D50\u675F\uFF0C\u4F46\u6C92\u6709\u91CB\u51FA\u660E\u986F\u7A7A\u9593\uFF08${freed >= 0 ? "+" : ""}${gb(freed)} GB\uFF09\u3002\u4F7F\u7528\u7387 ${Math.round(sample.usedPercent)}%\u3002`;
   return { freed, outcome, summary };
 }
+function recoveredBytes(root, start, end) {
+  let bytes = 0;
+  for (const file of ["history.1.jsonl", "history.jsonl"]) {
+    const path = (0, import_node_path.join)(root, "artifact-retention", file);
+    let data;
+    try {
+      const stat = import_node_fs.default.lstatSync(path);
+      if (!stat.isFile() || stat.size > 4 * 1024 ** 2) continue;
+      data = import_node_fs.default.readFileSync(path);
+    } catch {
+      continue;
+    }
+    for (let pos = 0; pos < data.length; ) {
+      while (pos < data.length && data[pos] === 10) pos++;
+      if (pos === data.length) break;
+      const next = data.indexOf(10, pos);
+      const line = data.toString("utf8", pos, next < 0 ? data.length : next);
+      pos = next < 0 ? data.length : next + 1;
+      try {
+        const row = JSON.parse(line);
+        if (typeof row.freedBytes !== "number") continue;
+        bytes += policy.recovered(
+          row.domain === "worktree-caches",
+          row.source === "disk-check",
+          start,
+          end,
+          Date.parse(row.at),
+          row.freedBytes
+        );
+      } catch {
+      }
+    }
+  }
+  return bytes;
+}
+function pruneAccounting(host, sample, starting, onWriteFailure) {
+  const sql = host.db;
+  const row = sql().prepare(`SELECT id,pending_prune,latest_used_percent FROM disk_cleanup_runs
+    WHERE kind='task' AND status='open'`).get();
+  if (!row || !starting && !row.pending_prune) return;
+  const { id } = row;
+  let previous = row.pending_prune;
+  const recovering = !!previous;
+  const pending = previous ? JSON.parse(previous) : {
+    at: sample.at,
+    before: sample.availableBytes,
+    worktrees: 0,
+    other: 0
+  };
+  function save() {
+    const value = JSON.stringify(pending);
+    try {
+      if (sql().prepare(`UPDATE disk_cleanup_runs SET pending_prune=?
+        WHERE id=? AND status='open' AND pending_prune IS ?`).run(value, id, previous).changes) previous = value;
+    } catch (error) {
+      onWriteFailure(error);
+    }
+  }
+  if (!recovering) save();
+  return {
+    recovering,
+    previousUsage: row.latest_used_percent,
+    record(domain, bytes) {
+      if (!bytes) return;
+      pending[domain] += bytes;
+      save();
+    },
+    settle(after) {
+      const history = recovering ? recoveredBytes(host.dataPath(), pending.at, after.at) : 0;
+      const gain = policy.deduction(pending.before, after.availableBytes, pending.worktrees, pending.other, history);
+      return sql().prepare(`UPDATE disk_cleanup_runs SET pending_prune=NULL,
+        baseline_available_bytes=COALESCE(baseline_available_bytes,available_bytes)+?,
+        latest_at=?,latest_available_bytes=?,latest_used_percent=?
+        WHERE id=? AND status='open' AND pending_prune IS ?`).run(gain, after.at, after.availableBytes, after.usedPercent, id, previous).changes === 1;
+    }
+  };
+}
 function diskFull(error) {
   const code = error?.code;
   return code === "SQLITE_FULL" || code === "ENOSPC";
 }
 function pressureThrottle(host, deps) {
-  const dir = (0, import_node_path2.join)(host.dataPath(), "artifact-retention");
-  const marker = (0, import_node_path2.join)(dir, "disk-pressure-prune.json");
+  const dir = (0, import_node_path.join)(host.dataPath(), "artifact-retention");
+  const marker = (0, import_node_path.join)(dir, "disk-pressure-prune.json");
   let lastStartedAt;
   let consecutiveErrors = 0;
   let warned = false;
@@ -264,7 +274,7 @@ function pressureThrottle(host, deps) {
     due(at) {
       if (recent(at, lastStartedAt)) return false;
       try {
-        return !recent(at, JSON.parse(import_node_fs2.default.readFileSync(marker, "utf8")).finishedAt);
+        return !recent(at, JSON.parse(import_node_fs.default.readFileSync(marker, "utf8")).finishedAt);
       } catch {
         return true;
       }
@@ -279,13 +289,13 @@ function pressureThrottle(host, deps) {
       if (skipped === "cleanup-busy" || skipped === "refs-unavailable" || skipped === "extension-unavailable" || summary.failures?.["worktree-caches"] === "stopped") return;
       const temp = marker + "." + (0, import_node_crypto.randomUUID)() + ".tmp";
       try {
-        import_node_fs2.default.mkdirSync(dir, { recursive: true });
-        import_node_fs2.default.writeFileSync(temp, JSON.stringify({ finishedAt: deps.now() }), { mode: 384, flag: "wx" });
-        import_node_fs2.default.renameSync(temp, marker);
+        import_node_fs.default.mkdirSync(dir, { recursive: true });
+        import_node_fs.default.writeFileSync(temp, JSON.stringify({ finishedAt: deps.now() }), { mode: 384, flag: "wx" });
+        import_node_fs.default.renameSync(temp, marker);
         lastStartedAt = void 0;
       } catch (error) {
         try {
-          import_node_fs2.default.unlinkSync(temp);
+          import_node_fs.default.unlinkSync(temp);
         } catch {
         }
         lastStartedAt = start;
@@ -302,7 +312,7 @@ function createDiskCleanupService(host) {
   const taskLine = (sample) => host.taskFreeBytes?.(sample.totalBytes);
   const belowTaskLine = (sample) => {
     const line = taskLine(sample);
-    return line == null ? sample.usedPercent < DISK_CLEANUP_THRESHOLD_PERCENT : sample.availableBytes >= line;
+    return !!policy.below(sample.usedPercent, sample.availableBytes, line != null, line ?? 0);
   };
   const state = () => sql().prepare("SELECT * FROM disk_cleanup_state WHERE id=1").get();
   const latestTask = () => sql().prepare("SELECT rowid,* FROM disk_cleanup_runs WHERE kind='task' ORDER BY rowid DESC LIMIT 1").get();
@@ -330,10 +340,10 @@ function createDiskCleanupService(host) {
   async function pruneArtifactRoots() {
     try {
       const repo = host.sourceRepository();
-      if (!repo || !(0, import_node_fs2.existsSync)((0, import_node_path2.join)(repo, "scripts/artifact-retention.mjs"))) throw new Error("Artifact retention script unavailable");
+      if (!repo || !(0, import_node_fs.existsSync)((0, import_node_path.join)(repo, "scripts/artifact-retention.mjs"))) throw new Error("Artifact retention script unavailable");
       const liveCommit = host.bundleCommit();
       const { stdout } = await (host.runChild ?? runChild)(process.execPath, [
-        (0, import_node_path2.join)(repo, "scripts/artifact-retention.mjs"),
+        (0, import_node_path.join)(repo, "scripts/artifact-retention.mjs"),
         "--json",
         "--data",
         host.dataPath(),
@@ -367,7 +377,7 @@ function createDiskCleanupService(host) {
     sql().prepare(`UPDATE disk_cleanup_state SET last_sample_at=?,last_path=?,last_total_bytes=?,last_available_bytes=?,last_used_percent=?,last_simulated=?,last_below_at=CASE WHEN ?=1 THEN ? ELSE last_below_at END WHERE id=1`).run(sample.at, sample.path, sample.totalBytes, sample.availableBytes, sample.usedPercent, Number(!!sample.simulated), Number(belowTaskLine(sample)), sample.at);
   }
   const defaults = {
-    statfs: import_node_fs2.statfsSync,
+    statfs: import_node_fs.statfsSync,
     path: host.dataPath,
     now: Date.now,
     createTask: host.createTask,
@@ -452,7 +462,7 @@ function createDiskCleanupService(host) {
     let retry;
     const due = (sample) => {
       const line = host.pressureFreeBytes?.(sample.totalBytes);
-      return !sample.simulated && (line == null ? sample.usedPercent >= DISK_CLEANUP_THRESHOLD_PERCENT : sample.availableBytes < line) && throttle.due(sample.at);
+      return !sample.simulated && !!policy.pressure(sample.usedPercent, sample.availableBytes, line != null, line ?? 0) && throttle.due(sample.at);
     };
     async function pressurePass(at, accounting) {
       async function attempt(start) {
@@ -635,9 +645,15 @@ function createDiskCleanupService(host) {
             if (last) {
               const notices = sql().prepare("SELECT rowid,* FROM disk_cleanup_runs WHERE kind='notice' AND outcome!='waiting_account' AND rowid>? ORDER BY rowid DESC").all(last.rowid);
               const continuous = s.last_below_at == null || s.last_below_at < last.triggered_at;
-              const cooled = sample.at - (last.finished_at ?? sample.at) >= COOLDOWN_MS;
-              if (last.outcome === "freed") shouldOpen = continuous || cooled;
-              else shouldOpen = !continuous ? cooled : sample.usedPercent >= (last.final_used_percent ?? last.used_percent) + ESCALATION_POINTS && sample.at - (notices[0]?.triggered_at ?? last.finished_at ?? sample.at) >= COOLDOWN_MS;
+              const finished = last.finished_at ?? sample.at;
+              shouldOpen = !!policy.reopen(
+                continuous,
+                last.outcome === "freed",
+                sample.at - finished,
+                sample.at - (notices[0]?.triggered_at ?? finished),
+                last.final_used_percent ?? last.used_percent,
+                sample.usedPercent
+              );
               if (!shouldOpen) {
                 if (continuous && last.outcome === "nothing_freed" && !notices.some((n) => n.outcome === "nothing_freed")) notice = insertRun("notice", last.task_id, sample, "nothing_freed");
                 return;
