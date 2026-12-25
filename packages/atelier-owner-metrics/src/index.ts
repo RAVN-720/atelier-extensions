@@ -1,6 +1,5 @@
 import { createEfficiencyMetrics, createWorkLedger } from './efficiency-metrics'
-import { createAtelierOwnerScoreboard } from './atelier-owner-scoreboard'
-import { createOwnerKpi } from './owner-kpi'
+import { createAtelierOwnerScoreboard, createOwnerKpi } from './owner-kpi'
 import { createOwnerMetrics as createMetricsModule } from './owner-metrics'
 import { createWorkPointsV2 } from './work-points-v2'
 import { createUserServices } from './user-engagement'

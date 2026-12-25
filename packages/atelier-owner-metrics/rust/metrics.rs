@@ -1,6 +1,7 @@
 //! Numeric host ABI. No user identifiers, report details or text enter Wasm.
 mod attribution;
 mod engagement;
+mod counters;
 mod ledger;
 mod points;
 mod mood;

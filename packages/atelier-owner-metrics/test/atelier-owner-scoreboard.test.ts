@@ -5,7 +5,7 @@ beforeMetrics(registerOwnerMetrics)
 import Database from 'better-sqlite3'
 import { migratedMemoryDb } from '@atelier-test/migrated-db'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { dayStart, ownerBetVerdict, ownerCounterDays, ownerRate, settleOwnerBet, shiftDate, verdictReadyAt } from './modules/atelier-owner-scoreboard'
+import { buildOwnerScoreboard, dayStart, ownerBetVerdict, ownerCounterDays, ownerRate, settleOwnerBet, shiftDate, verdictReadyAt } from './modules/atelier-owner-scoreboard'
 import type { OwnerBet } from '@atelier-shared/contracts/atelier-owner'
 import { attentionMs, buildOwnerKpi, judgeOwnerBet, OWNER_KPI_RULES } from './modules/owner-kpi'
 import { WORK_POINTS_VERSION } from './modules/work-points-v2'
@@ -42,6 +42,39 @@ function conversation(conversationId: string, taskId: string | null = null) {
   db.prepare('INSERT INTO conversations (id, task_id, title, created_at, updated_at) VALUES (?, ?, ?, 0, 0)').run(conversationId, taskId, conversationId)
 }
 describe('owner counters', () => {
+  it('reuses only the previous seven complete days and keeps counters separate per task', () => {
+    const D = '2026-10-20'
+    const first = at(shiftDate(D, -7)), last = at(shiftDate(D, -1))
+    task('a', 'done', first)
+    task('b', 'done', last)
+    for (const visitId of ['x', 'y', 'y', 'z']) record('a', first, { visitId })
+    record('b', last, { status: 'failed', errorCode: 'account_removed', attempt: 2 })
+    record('b', last, { status: 'failed' })
+    record('b', at(D), { status: 'failed' })
+    record('b', at(shiftDate(D, -8)), { status: 'failed' })
+    const usage = db.prepare("INSERT INTO token_usage_events (id, source, source_id, ref_id, input_tokens, started_at, created_at, updated_at) VALUES (?, 'task', ?, ?, ?, 0, 0, 0)")
+    usage.run('u1', 'a', '1', 11)
+    usage.run('u2', 'a', '2', 17)
+    usage.run('u3', 'b', '3', 19)
+    for (const days of [1, 7, 8, 14]) {
+      const board = buildOwnerScoreboard(db, { now: at(D), days })
+      expect(board.rates.stage_failures).toEqual({ numerator: 1, denominator: 6, rate: 1 / 6, days: 7 })
+      expect(board.rates.stage_retries.numerator).toBe(1)
+      if (days >= 8) {
+        expect(board.counters.user[7]).toMatchObject({ inputTokens: 28, taskReworks: 2 })
+        expect(board.counters.user[1]).toMatchObject({ inputTokens: 19, taskReworks: 0 })
+      }
+    }
+  })
+
+  it('releases a failed assessment cursor before the next write', () => {
+    const D = '2026-10-20'
+    db.prepare('INSERT INTO workflow_incident_ends VALUES (?, ?, ?, ?, ?, ?)').run('bad', 'h', at(D), 'assessed', 0, JSON.stringify({ ask: 'avoidable_wrong_workflow', end: null }))
+    expect(() => ownerCounterDays(db, D, D)).toThrow()
+    db.prepare('DELETE FROM workflow_incident_ends').run()
+    expect(ownerCounterDays(db, D, D).user[0].avoidableAsks).toBe(0)
+  })
+
   it('counts each owner day and splits user from owner work', () => {
     const D = '2026-10-20'
     task('user-task', 'done', at(D, 20)); task('owner-task', 'done', at(D, 21)); task('other')
