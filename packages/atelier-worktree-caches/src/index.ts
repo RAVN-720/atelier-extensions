@@ -1,9 +1,8 @@
-import { wasm } from './report-wasm.json'
 import type { ChildProcess } from 'node:child_process'
 import { existsSync, rmSync } from 'node:fs'
 import { createHash, randomUUID } from 'node:crypto'
 import { isAbsolute, join, resolve } from 'node:path'
-import { runChild } from './child'
+import { compiled, runChild } from './child.mjs'
 import { manifestFromOwners } from '../bin/worktree-owners.mjs'
 import type { WorktreeCacheHost, WorktreeCacheSummary, WorktreeOwnersManifest, WorktreePressureSummary, WorktreePruneOptions } from './host'
 
@@ -21,7 +20,7 @@ interface ReportPolicy {
   consistent(hasDry: boolean, dry: boolean, expected: boolean, deleted: number, freed: number,
     cacheOnly: boolean, removal: boolean, plannedTrees: number, removedTrees: number): number
 }
-const policy = new WebAssembly.Instance(new WebAssembly.Module(Buffer.from(wasm, 'base64'))).exports as unknown as ReportPolicy
+const policy = new WebAssembly.Instance(compiled).exports as unknown as ReportPolicy
 const numeric = (value: unknown) => typeof value === 'number' ? value : NaN
 const count = (value: unknown, minimum = 0) => !!policy.count(numeric(value), minimum)
 
