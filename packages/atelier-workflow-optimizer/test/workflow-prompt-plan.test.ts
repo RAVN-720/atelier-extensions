@@ -282,20 +282,12 @@ it('keeps a hidden edit in its own interval and rejects one that crosses a sente
 })
 
 it('isolates nested readbacks and clears prior occurrences, misses and first matches', () => {
-  const first = serverReader.layoutKernel(true)
-  first.guest.occurrence(first.intern('a'))
-  first.guest.expected(-1)
-  const nested = serverReader.layoutKernel(true)
-  nested.guest.occurrence(nested.intern('b'))
-  nested.guest.expected(nested.intern('b'))
-  expect(nested.guest.first_match()).toBe(1)
-  nested.release()
-  first.guest.expected(first.intern('a'))
-  expect(first.guest.missing()).toBe(1)
-  first.release()
-  const other = serverReader.layoutKernel(true)
-  expect([other.guest.first_match(), other.guest.last_match(), other.guest.missing()]).toEqual([0, 0, 0])
-  other.guest.expected(0)
-  expect(other.guest.missing()).toBe(1)
-  other.release()
+  const positions: Array<[number, number] | null> = []
+  expect(serverReader.readPositions('- A.\n- B.\n- A.', 2, i => {
+    expect(serverReader.readPositions('- C.', 1, () => ['C.'])).toBe(0)
+    return i ? ['unknown', 'B.', 'A.'] : ['A.']
+  }, positions)).toBe(1)
+  expect(positions).toEqual([[0, 0], [1, 2]])
+  expect(() => serverReader.readPositions('- A.', 1, () => { throw new Error('stop') })).toThrow('stop')
+  expect(serverReader.readPositions('- B.', 1, () => ['A.'])).toBe(1)
 })

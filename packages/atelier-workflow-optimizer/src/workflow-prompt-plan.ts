@@ -1,6 +1,6 @@
 import type { PromptChoice, PromptDecision, PromptDestination, PromptIssue, PromptMoveTarget, PromptProposal } from '../view/shared/contracts/workflow-prompts'
 import { lastJsonValue } from '../dist/shared/model-json.js'
-import { exposesHiddenText, matches, instructionGroups, diffText, draftSentences, draftCells, layoutKernel, sentenceTexts, spansOverlap, applyEdits, hiddenLines, hiddenRegions, orderEdits, promptLines, promptSentences, removalRange, type PromptLine, type PromptSentence } from './shared/prompt-text'
+import { exposesHiddenText, matches, instructionGroups, diffText, draftSentences, draftCells, layoutKernel, readPositions, sentenceTexts, spansOverlap, applyEdits, hiddenLines, hiddenRegions, orderEdits, promptLines, promptSentences, removalRange, type PromptLine, type PromptSentence } from './shared/prompt-text'
 
 /**
  * 優化, without its model: start from the draft, carry out the decisions, handle
@@ -678,7 +678,7 @@ export class PromptPlan {
   }
   /** Sentences that do not read in the finished text as they have to. */
   private missing(): number {
-    return this.readback(this.finished().text)
+    return readPositions(this.finished().text, this.cells.length, i => this.readAs(i))
   }
   /** Every edit fits on its own; together they still have to leave each untouched sentence as it was. */
   private together(): void {
@@ -789,24 +789,10 @@ export class PromptPlan {
   /** The sentences of the finished text each cell became. */
   private standings(final: string): Array<[number, number] | null> {
     const standing: Array<[number, number] | null> = []
-    this.readback(final, standing)
+    readPositions(final, this.cells.length, i => this.readAs(i), standing)
     return standing
   }
 
-  private readback(final: string, standing?: Array<[number, number] | null>): number {
-    const { guest, ids, intern, release } = layoutKernel(true)
-    for (const row of promptSentences(final)) guest.occurrence(intern(final.slice(row.start, row.end)))
-    for (let i = 0; i < this.cells.length; i++) {
-      for (const text of this.readAs(i)) guest.expected(ids.get(text) ?? -1)
-      if (standing) {
-        const first = guest.first_match()
-        standing.push(first ? [first - 1, guest.last_match() - 1] : null)
-      }
-    }
-    const missing = guest.missing()
-    release()
-    return missing
-  }
   /** Draft sentences that could not be carried back, with the sentence that stands there now. */
   private held(standing: ReadonlyArray<[number, number] | null>): PlanLeftover[] {
     const rows: PlanLeftover[] = this.leftover.map(({ cell, choice }) => ({ sentence: standing[cell]?.[0] ?? null, choice }))

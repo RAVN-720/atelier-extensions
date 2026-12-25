@@ -63,7 +63,7 @@ interface Kernel {
   feed(last: boolean): number
 }
 const compiled = new WebAssembly.Module(Buffer.from(wasm, 'base64'))
-function instantiate(equal: (i: number, j: number) => boolean, texts?: Comparison) {
+function instantiate(equal: (i: number, j: number) => boolean, texts?: Comparison, unit = (_row: number, _index: number) => 0) {
   // Only diff guests capture source strings. Read bounded UTF-16 windows
   // synchronously and let the private guest go as soon as the edits return.
   function copy_pair(a: number, b: number, length: number, offset: number) {
@@ -74,17 +74,13 @@ function instantiate(equal: (i: number, j: number) => boolean, texts?: Compariso
       data[length + i] = texts.next.charCodeAt(b + i)
     }
   }
-  const guest = new WebAssembly.Instance(compiled, { env: { equal, copy_pair } }).exports as unknown as Kernel
+  const guest = new WebAssembly.Instance(compiled, { env: { equal, copy_pair, unit } }).exports as unknown as Kernel
   return guest
 }
 
-// Each draft or readback owns its indices. Nothing survives an exception.
-let idleReading: Kernel | undefined
-export function layoutKernel(reading = false) {
-  const available = reading && idleReading
-  if (reading) idleReading = undefined
-  const guest = (available || instantiate(() => false)) as Kernel & {
-    clear_reading(): void
+// Draft indexes are private to the call.
+export function layoutKernel() {
+  const guest = instantiate(() => false) as Kernel & {
     heading(edited: boolean, header: boolean, word: number): void
     promoted(word: number): void
     headings(): void
@@ -93,25 +89,59 @@ export function layoutKernel(reading = false) {
     hidden_delta(): number
     position(edited: boolean, start: number, kind: number, home: number): void
     same_homes(): boolean
-    occurrence(id: number): void
-    expected(id: number): void
-    first_match(): number
-    last_match(): number
-    missing(): number
   }
   const ids = new Map<string, number>()
   const intern = (word: string) => {
     if (!ids.has(word)) ids.set(word, ids.size)
     return ids.get(word)!
   }
-  function release() {
-    ids.clear()
-    if (reading && guest.memory.buffer.byteLength <= 512 * 1024) {
-      guest.clear_reading()
-      idleReading = guest
-    }
+  return { guest, ids, intern }
+}
+
+function makeReading() {
+  const frame = { words: [] as PromptSentence[], final: '', expected: '' }
+  const guest = instantiate(i => {
+    const { start, end } = frame.words[i]
+    return end - start === frame.expected.length && frame.final.startsWith(frame.expected, start)
+  }, undefined, (row, index) => {
+    if (row === -1) return index === -1 ? frame.expected.length : frame.expected.charCodeAt(index)
+    const { start, end } = frame.words[row]
+    return index === -1 ? end - start : frame.final.charCodeAt(start + index)
+  }) as Kernel & {
+    begin_reading(count: number): void
+    expected(): void
+    first_match(): number
+    last_match(): number
+    missing(): number
   }
-  return { guest, ids, intern, release }
+  return { frame, guest }
+}
+
+let idleReading: ReturnType<typeof makeReading> | undefined
+export function readPositions(final: string, count: number, read: (index: number) => string[], standing?: Array<[number, number] | null>) {
+  const reader = idleReading ?? makeReading(), { frame, guest } = reader
+  idleReading = undefined
+  try {
+    frame.final = final
+    frame.words = promptSentences(final)
+    guest.begin_reading(frame.words.length)
+    for (let i = 0; i < count; i++) {
+      for (const text of read(i)) { frame.expected = text; guest.expected() }
+      if (standing) {
+        const first = guest.first_match()
+        standing.push(first ? [first - 1, guest.last_match() - 1] : null)
+      }
+    }
+    const missing = guest.missing()
+    if (guest.memory.buffer.byteLength <= 256 * 1024) {
+      guest.begin_reading(0)
+      idleReading = reader
+    }
+    return missing
+  } finally {
+    frame.words = []
+    frame.final = frame.expected = ''
+  }
 }
 
 // Preserve host Unicode folding and Script=Han classification. Rust keeps only

@@ -136,68 +136,94 @@ pub extern "C" fn same_homes() -> bool {
     LAYOUT.with_borrow_mut(Layout::compatible)
 }
 
-// Index every occurrence once. A missing word must not consume its
-// neighbours. Each occurrence is examined at most once across all cells.
+// The usual case follows the text in order with no index at all. On the
+// first mismatch, index the remaining positions, never the sentence strings.
+// The host verifies full UTF-16 equality even if two keys collide.
 #[derive(Default)]
 struct Reading {
-    ends: Vec<(usize, usize)>,
-    next: Vec<usize>,
+    buckets: Vec<usize>,
+    links: Vec<(u32, usize)>,
+    count: usize,
     cursor: usize,
     first: usize,
     missing: usize,
 }
 impl Reading {
-    fn push(&mut self, id: usize) {
-        if id == self.ends.len() {
-            self.ends.push((0, 0));
+    fn start(&mut self, count: usize) {
+        self.buckets.clear();
+        self.links.clear();
+        self.count = count;
+        self.cursor = 0;
+        self.first = 0;
+        self.missing = 0;
+    }
+    fn find(&mut self, key: impl Fn(usize) -> u32, eq: impl Fn(usize) -> bool) -> Option<usize> {
+        if self.cursor >= self.count {
+            return None;
         }
-        self.next.push(0);
-        let n = self.next.len();
-        let (first, last) = &mut self.ends[id];
-        if *last == 0 {
-            *first = n;
+        if eq(self.cursor) {
+            return Some(self.cursor);
+        }
+        if self.buckets.is_empty() {
+            let width = (self.count - self.cursor).next_power_of_two();
+            self.buckets.resize(width, 0);
+            self.links.reserve(self.count - self.cursor);
+            for i in (self.cursor..self.count).rev() {
+                let h = key(i);
+                let bucket = &mut self.buckets[h as usize & (width - 1)];
+                self.links.push((h, *bucket));
+                *bucket = i + 1;
+            }
+        }
+        let h = key(usize::MAX);
+        let mask = self.buckets.len() - 1;
+        let head = &mut self.buckets[h as usize & mask];
+        while *head != 0 && *head <= self.cursor {
+            *head = self.links[self.count - *head].1;
+        }
+        let mut pos = *head;
+        while pos != 0 {
+            let (word, next) = self.links[self.count - pos];
+            if word == h && eq(pos - 1) {
+                return Some(pos - 1);
+            }
+            pos = next;
+        }
+        None
+    }
+    fn expect(&mut self, key: impl Fn(usize) -> u32, eq: impl Fn(usize) -> bool) {
+        if let Some(i) = self.find(key, eq) {
+            self.cursor = i + 1;
+            if self.first == 0 {
+                self.first = i + 1;
+            }
         } else {
-            self.next[*last - 1] = n;
+            self.missing += 1;
         }
-        *last = n;
-    }
-    fn expect(&mut self, id: usize) {
-        if let Some((head, _)) = self.ends.get_mut(id) {
-            while *head != 0 && *head <= self.cursor {
-                *head = self.next[*head - 1];
-            }
-            if *head != 0 {
-                self.cursor = *head;
-                if self.first == 0 {
-                    self.first = *head;
-                }
-                *head = self.next[*head - 1];
-                return;
-            }
-        }
-        self.missing += 1;
     }
 }
-thread_local! {
- static READING:RefCell<Reading>=RefCell::new(Reading::default());
-}
+thread_local! {static READING:RefCell<Reading>=RefCell::new(Reading::default());}
 #[no_mangle]
-pub extern "C" fn clear_reading() {
-    READING.with_borrow_mut(|r| {
-        r.ends.clear();
-        r.next.clear();
-        r.first = 0;
-        r.cursor = 0;
-        r.missing = 0;
-    })
+pub extern "C" fn begin_reading(count: usize) {
+    READING.with_borrow_mut(|r| r.start(count))
 }
-#[no_mangle]
-pub extern "C" fn occurrence(id: usize) {
-    READING.with_borrow_mut(|r| r.push(id))
+#[cfg(target_arch = "wasm32")]
+fn key(row: usize) -> u32 {
+    #[link(wasm_import_module = "env")]
+    extern "C" {
+        fn unit(row: usize, i: usize) -> u32;
+    }
+    let length = unsafe { unit(row, usize::MAX) } as usize;
+    let mut value = 0x811c9dc5u32;
+    for i in 0..length {
+        value = (value ^ unsafe { unit(row, i) }).wrapping_mul(0x01000193);
+    }
+    value ^ (value >> 16)
 }
+#[cfg(target_arch = "wasm32")]
 #[no_mangle]
-pub extern "C" fn expected(id: usize) {
-    READING.with_borrow_mut(|r| r.expect(id))
+pub extern "C" fn expected() {
+    READING.with_borrow_mut(|r| r.expect(key, |i| super::alias(i, 0)))
 }
 #[no_mangle]
 pub extern "C" fn first_match() -> usize {
@@ -234,13 +260,20 @@ fn changed_kind_and_promoted_lines() {
     assert_eq!(l.homes, [SAME | 1, 0, SAME | 3]);
 }
 #[test]
-fn failure_keeps_search_cursor() {
+fn failure_keeps_search_cursor_even_on_collisions() {
     let mut r = Reading::default();
-    for id in [0, 1, 0, 1, 0] {
-        r.push(id);
-    }
+    let words = [0, 1, 0, 1, 0];
+    r.start(words.len());
     for id in [1, 99, 1, 1, 0] {
-        r.expect(id);
+        r.expect(|_| 3, |i| words[i] == id);
     }
     assert_eq!((r.first, r.cursor, r.missing), (2, 5, 2));
+    r.start(words.len());
+    for &id in &words {
+        r.expect(
+            |_| panic!("ordered reading should not build an index"),
+            |i| words[i] == id,
+        );
+    }
+    assert_eq!((r.first, r.cursor, r.missing), (1, 5, 0));
 }
