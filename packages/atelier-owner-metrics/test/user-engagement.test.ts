@@ -1,5 +1,5 @@
 import {beforeEach as beforeMetrics} from 'vitest'
-import {registerOwnerMetrics} from './extension'
+import {metrics, registerOwnerMetrics} from './extension'
 beforeMetrics(registerOwnerMetrics)
 // @vitest-environment node
 import Database from 'better-sqlite3'
@@ -41,6 +41,35 @@ function mood(id: string, value: string, time = at(12), source = 'message', atte
 }
 beforeEach(() => { seq = 0; db = migratedMemoryDb() })
 afterEach(() => db.close())
+
+it('streams the exact wake prefix without assistant replies, login text or retained cursors', () => {
+  conversation('chat')
+  const long = 'a'.repeat(79) + '🌱'.repeat(12500)
+  message('chat', at(9), long)
+  message('chat', at(10), 'a\0b' + long)
+  message('chat', dayEnd(D), 'after range')
+  task('t')
+  const visit = stage('t', at(9), null)
+  db.prepare('INSERT INTO work_session_messages (id,visit_id,content,created_at) VALUES (?,?,?,?)').run('work', visit, long, at(11))
+  const response = JSON.stringify({ a: 'one', b: 'body', c: long })
+  form(at(9), at(11), { response })
+  for (const key of ['website_login', 'secret_request']) {
+    const id = form(at(9), at(11), { response })
+    db.prepare(`UPDATE agent_interactions SET ${key}='{}' WHERE id=?`).run(id)
+  }
+  const from = dayStart(D), to = dayEnd(D)
+  const expected = userTexts(db, from, to).map(({ source, sourceId, text, ref }) => ({
+    source, sourceId, text: text.slice(0, 80),
+    ...(ref.conversationId ? { ref: { conversationId: ref.conversationId } } : {})
+  }))
+  expect(expected).toHaveLength(4)
+  const read = () => metrics['user-engagement'].moodSnippets(db, from, to)
+  const rows = [...read()]
+  expect(rows).toHaveLength(expected.length)
+  expect(rows).toEqual(expect.arrayContaining(expected))
+  for (const _ of read()) break
+  db.prepare('UPDATE messages SET content=content').run()
+})
 
 describe('waking time', () => {
   it('counts waking overlap, quiet hours, midnight and multiple days from one rule', () => {
