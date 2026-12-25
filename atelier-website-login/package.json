@@ -5,7 +5,7 @@
     "zh-TW": "網站登入",
     "en": "Website Sign-In"
   },
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "Optional website sign-in orchestration through request-scoped secret-free host capabilities",
   "main": "./dist/index.cjs",
   "engines": {
