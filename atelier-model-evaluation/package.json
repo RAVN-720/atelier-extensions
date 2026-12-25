@@ -5,7 +5,7 @@
     "zh-TW": "模型評估",
     "en": "Model Evaluation"
   },
-  "version": "1.0.3",
+  "version": "1.0.4",
   "type": "commonjs",
   "main": "./index.cjs",
   "engines": {
