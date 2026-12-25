@@ -4,7 +4,7 @@
  * leaves unread. Reference: docs/timeboxing.md, design brief 「Adding and editing」.
  */
 import type { ItemDeadline, ItemPriority, NewItem, RepeatRule, Weekday } from './contracts/timebox'
-import { normalizeReport, parseDuration, toNumber } from './timebox-report'
+import { normalizeReport, parseDuration, toNumber } from './timebox-rules'
 import { weekdayOf } from './timebox-time'
 
 export type GuessField = 'title' | 'estimateMinutes' | 'priority' | 'deadline' | 'complexity' | 'fixedStart' | 'repeat'

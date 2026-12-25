@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe,expect,it } from 'vitest'
 import type { RepeatRule } from '../../src/shared/contracts/timebox'
-import { checkRepeatRule,occursOn,remainingRule,repeatLabel } from '../../src/shared/timebox-repeat'
+import { checkRepeatRule,occursOn,remainingRule,repeatLabel,nextOccurrence,occurrencesThrough,REPEAT_HORIZON_DAYS } from '../../src/shared/timebox-rules'
 import { addDays } from '../../src/shared/timebox-time'
 
 const never = { kind: 'never' } as const
@@ -58,4 +58,12 @@ describe('labels and validation', () => {
     expect(() => checkRepeatRule({ freq: 'daily', interval: 1, ends: { kind: 'on', date: '2026-11-01' } }, '2026-11-09')).toThrow('結束日期')
     expect(checkRepeatRule({ freq: 'weekly', interval: 1, weekdays: [5, 1, 1], ends: never, extra: 1 }, '2026-11-09')).toEqual({ freq: 'weekly', interval: 1, weekdays: [1, 5], ends: never })
   })
+})
+
+it('jumps across distant weekdays and respects the original count limit after a split', () => {
+  const rule: RepeatRule = { freq: 'weekly', interval: 2, weekdays: [1, 3], ends: never }
+  expect(nextOccurrence(rule, '2026-11-11', '2026-11-12')).toBe('2026-11-23')
+  expect(nextOccurrence({ ...rule, ends: { kind: 'after', count: 1 } }, '2026-11-11', '2026-11-12')).toBeNull()
+  expect(occurrencesThrough({ freq: 'daily', interval: 1, ends: never }, '2020-01-01', '2100-01-01')).toBe(REPEAT_HORIZON_DAYS + 1)
+  expect(nextOccurrence({ freq: 'monthly', interval: 12, monthDay: 29, ends: never }, '2024-02-29', '2024-03-01')).toBe('2028-02-29')
 })

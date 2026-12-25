@@ -3,23 +3,32 @@
  * estimates and due windows, and estimate learning. Pure and shared by
  * the daemon and clients. Reference: docs/timeboxing.md.
  */
-import type { ClassSource, FragmentDue, WorkClass } from './contracts/timebox'
-import { DAY_MS } from './timebox-time'
+import type { ClassSource, FragmentDue, WorkClass, RepeatRule, Weekday } from './contracts/timebox'
+import { DAY_MS, addDays, isTimeboxDate, weekdayName } from './timebox-time'
 
 import { wasm } from './timebox-wasm.json'
 
 interface Engine {
+  max_report(): number
+  text_input(size: number): number
+  text_length(): number
+  read_report(method: number): number
+  minutes(): number
+  horizon(): number
+  recurrence(mode: number, kind: number, interval: number, weekdays: number, monthDay: number,
+    first: number, target: number, until: number, count: number): number
   memory: WebAssembly.Memory
   reserve(count: number): number
   evaluate(method: number): number
 }
 const compiled = new WebAssembly.Module(Buffer.from(wasm, 'base64'))
 let instance: Engine | undefined
+const current = () => instance ??= new WebAssembly.Instance(compiled).exports as unknown as Engine
 
 /** Numeric planner ABI. Read results before calling another method. */
 export function schedule(method: number, size: number, write: (data: Float64Array) => void): Float64Array {
   if (size > 0xfffffff) throw new RangeError('Timebox input exceeds Wasm address space')
-  const engine = instance ??= new WebAssembly.Instance(compiled).exports as unknown as Engine
+  const engine = current()
   function buffer(count: number) {
     const offset = engine.reserve(count)
     return new Float64Array(engine.memory.buffer, offset, count)
@@ -210,4 +219,109 @@ export function learnedEstimate(estimateMinutes: number, records: readonly Durat
   const shrunk = round5(estimateMinutes * median)
   if (shrunk >= estimateMinutes) return { estimateMinutes, note: null }
   return { estimateMinutes: shrunk, note: `這類工作通常比預估快 ${Math.round((1 - median) * 100)}%` }
+}
+
+
+// Rust returns a count, a predicate, or a day offset from the first date.
+export const REPEAT_HORIZON_DAYS = current().horizon()
+const packedDate = (date: string) => Number(date.replaceAll('-', ''))
+function recurrence(mode: number, rule: RepeatRule, start: string, date: string) {
+  const mask = rule.weekdays?.reduce<number>((bits, day) => bits | (1 << day), 0) ?? 0
+  return current().recurrence(mode, ['daily', 'weekly', 'monthly'].indexOf(rule.freq), rule.interval, mask,
+    rule.monthDay ?? 0, packedDate(start), packedDate(date), rule.ends.kind === 'on' ? packedDate(rule.ends.date) : 0,
+    rule.ends.kind === 'after' ? rule.ends.count : 0)
+}
+export const occurrencesThrough = (rule: RepeatRule, start: string, date: string) => recurrence(0, rule, start, date)
+export const occursOn = (rule: RepeatRule, start: string, date: string) => !!recurrence(1, rule, start, date)
+export function nextOccurrence(rule: RepeatRule, start: string, from: string): string | null {
+  const offset = recurrence(2, rule, start, from)
+  return offset < 0 ? null : addDays(start, offset)
+}
+export function remainingRule(rule: RepeatRule, start: string, date: string): RepeatRule {
+  if (rule.ends.kind !== 'after') return rule
+  return { ...rule, ends: { kind: 'after', count: Math.max(1, rule.ends.count - recurrence(3, rule, start, date)) } }
+}
+
+const WEEKDAYS: Weekday[] = [1, 2, 3, 4, 5, 6, 0]
+
+/** 「每天」「每個工作日」「每週一三五」「每 2 週一」「每月 9 日」. */
+export function repeatLabel(rule: RepeatRule): string {
+  const every = (unit: string) => rule.interval === 1 ? `每${unit}` : `每 ${rule.interval} ${unit}`
+  switch (rule.freq) {
+    case 'daily': return rule.interval === 1 ? '每天' : `每 ${rule.interval} 天`
+    case 'weekly': {
+      const days = WEEKDAYS.filter(day => rule.weekdays?.includes(day))
+      if (rule.interval === 1 && days.length === 5 && days.every(day => day >= 1 && day <= 5)) return '每個工作日'
+      if (rule.interval === 1 && days.length === 7) return '每天'
+      return `${every('週')}${days.map(weekdayName).join('')}`
+    }
+    case 'monthly': return `${rule.interval === 1 ? '每月' : `每 ${rule.interval} 個月`} ${rule.monthDay} 日`
+  }
+}
+
+/** Validates a rule's shape; returns a clean copy or throws a plain Chinese message. `from`: the day the series is created on. */
+export function checkRepeatRule(value: unknown, from: string): RepeatRule {
+  const rule = value as Partial<RepeatRule> | null
+  if (!rule || typeof rule !== 'object' || Array.isArray(rule)) throw new Error('重複規則格式不正確。')
+  if (rule.freq !== 'daily' && rule.freq !== 'weekly' && rule.freq !== 'monthly') throw new Error('重複只能是每天、每週或每月。')
+  if (!Number.isInteger(rule.interval) || rule.interval! < 1 || rule.interval! > 99) throw new Error('重複間隔要是 1–99。')
+  const ends = rule.ends as RepeatRule['ends'] | undefined
+  let cleanEnds: RepeatRule['ends']
+  if (ends?.kind === 'never') cleanEnds = { kind: 'never' }
+  else if (ends?.kind === 'on') {
+    if (!isTimeboxDate(ends.date) || ends.date < from) throw new Error('結束日期要在開始那天或之後。')
+    cleanEnds = { kind: 'on', date: ends.date }
+  } else if (ends?.kind === 'after') {
+    if (!Number.isInteger(ends.count) || ends.count < 1 || ends.count > 999) throw new Error('重複次數要是 1–999。')
+    cleanEnds = { kind: 'after', count: ends.count }
+  } else throw new Error('重複要設定結束方式。')
+  const clean: RepeatRule = { freq: rule.freq, interval: rule.interval!, ends: cleanEnds }
+  if (rule.freq === 'weekly') {
+    const days = rule.weekdays
+    if (!Array.isArray(days) || !days.length || days.some(day => !Number.isInteger(day) || day < 0 || day > 6)) throw new Error('每週重複要選星期幾。')
+    clean.weekdays = [...new Set(days)].sort((a, b) => a - b) as Weekday[]
+  }
+  if (rule.freq === 'monthly') {
+    if (!Number.isInteger(rule.monthDay) || rule.monthDay! < 1 || rule.monthDay! > 31) throw new Error('每月重複要選 1–31 日。')
+    clean.monthDay = rule.monthDay
+  }
+  return clean
+}
+
+export type TimeboxReport =
+  | { kind: 'extend'; minutes: number }
+  | { kind: 'delay'; minutes: number }
+  | { kind: 'insert'; minutes: number; title: string | null }
+  | { kind: 'cantFinish' }
+
+
+export const REPORT_MAX_MINUTES = current().max_report()
+
+// A large report gets temporary Wasm memory. Host display and editor offsets
+// stay in UTF-16 units, including an unpaired surrogate at the title limit.
+function reportText(input: string, method: number) {
+  const engine = input.length > 4096 ? new WebAssembly.Instance(compiled).exports as unknown as Engine : current()
+  const offset = engine.text_input(input.length)
+  const units = new Uint16Array(engine.memory.buffer, offset, input.length)
+  for (let i = 0; i < input.length; i++) units[i] = input.charCodeAt(i)
+  const value = engine.read_report(method)
+  const output = () => {
+    const length = engine.text_length(), start = engine.text_input(length)
+    return Buffer.from(engine.memory.buffer, start, length * 2).toString('utf16le')
+  }
+  return { engine, value, output }
+}
+export const normalizeReport = (text: string) => reportText(text, 1).output()
+export function toNumber(text: string): number | null {
+  if (/^\d/.test(text)) return Number(text)
+  const n = reportText(text, 0).value
+  return Number.isNaN(n) ? null : n
+}
+export const parseDuration = (text: string) => reportText(text, 2).value || null
+export function parseTimeboxReport(text: string): TimeboxReport | null {
+  const { engine, value, output } = reportText(text, 3)
+  if (value === 1) return { kind: 'cantFinish' }
+  if (value === 2) return { kind: 'insert', minutes: engine.minutes(), title: output() || null }
+  if (value === 3 || value === 4) return { kind: value === 3 ? 'delay' : 'extend', minutes: engine.minutes() }
+  return null
 }
