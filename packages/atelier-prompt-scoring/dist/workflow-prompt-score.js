@@ -1,6 +1,9 @@
 "use strict";
+var __importDefault = (this && this.__importDefault) || function (mod) {
+    return (mod && mod.__esModule) ? mod : { "default": mod };
+};
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.placeQuestion = exports.placePrompt = exports.PLACES = exports.CONTRADICTION_POINTS = exports.CONTRADICTION_CAP = exports.PROMPT_LENGTH = exports.countsAsRule = exports.EMPHASIS = exports.SENTENCE_KINDS = exports.WORKFLOW_PROMPT_BUDGETS = exports.WORKFLOW_PROMPT_SCORER_VERSION = void 0;
+exports.MAX_FALSE_POSITIVES = exports.PLACE_FIXTURES = exports.PLACE_SKILLS = exports.PLACE_STEPS = exports.placeQuestion = exports.placePrompt = exports.PLACES = exports.CONTRADICTION_POINTS = exports.CONTRADICTION_CAP = exports.PROMPT_LENGTH = exports.countsAsRule = exports.EMPHASIS = exports.SENTENCE_KINDS = exports.WORKFLOW_PROMPT_BUDGETS = exports.WORKFLOW_PROMPT_SCORER_VERSION = void 0;
 exports.shapeOf = shapeOf;
 exports.skillRules = skillRules;
 exports.noteSkillRules = noteSkillRules;
@@ -9,6 +12,8 @@ exports.promptVerdicts = promptVerdicts;
 exports.exitValues = exitValues;
 exports.exitOwner = exitOwner;
 exports.scorePrompt = scorePrompt;
+exports.runPlaceCalibration = runPlaceCalibration;
+const calibration_json_1 = __importDefault(require("./calibration.json"));
 const workflow_prompts_1 = require("./shared/contracts/workflow-prompts");
 const model_json_js_1 = require("../dist/model-json.js");
 const prompt_text_1 = require("../dist/shared/prompt-text");
@@ -445,4 +450,50 @@ async function scorePrompt(prompt, nodeId, deps, text = prompt.text, now = Date.
     const total = counts.contradiction.size ? Math.min(exports.CONTRADICTION_CAP, weighted) : weighted;
     issues.sort((a, b) => a.start - b.start || a.end - b.end);
     return { score: { total, dimensions, optimizable: total < 80 || Object.values(dimensions).some(value => value < 70), scoredAt: now }, issues };
+}
+/**
+ * Sentences whose place is known, for the ten-place layering question
+ * (docs/workflow-prompts.md). `workflowPrompt.calibrate` asks Jev and the second
+ * judge about them once; more than one sentence wrongly moved keeps judged
+ * layering findings out of the score, so they are only shown. Unit tests use a fake judge.
+ */
+exports.PLACE_STEPS = `Dev: Implement the task in your own git worktree and report the commit.
+Review: Review the reported commit, then merge and push it when it passes.
+Agent UAT: Verify the published commit against the original request on the running app.`;
+exports.PLACE_SKILLS = 'apple-design: gestures and interruptible motion\nverify-and-ship: check quality before handing over';
+const SITS = {
+    workflow: 'the prompt of workflow "Feature delivery", sent to each of its steps', step: 'the prompt of step "Dev" of workflow "Feature delivery"', skill: 'a skill bound to step "Dev" of workflow "Feature delivery"'
+};
+exports.PLACE_FIXTURES = calibration_json_1.default.fixtures;
+exports.MAX_FALSE_POSITIVES = 1;
+/** Ask once, outside the daily budget, and count. A sentence counts as moved only when both judges name the same other place. */
+async function runPlaceCalibration(decide, judge, version, now = Date.now()) {
+    const rows = exports.PLACE_FIXTURES.map((fixture, index) => ({ id: `s${index}`, text: fixture.text, sitsIn: SITS[fixture.in], steps: exports.PLACE_STEPS, skills: exports.PLACE_SKILLS }));
+    const first = [];
+    let answered = 0, same = 0;
+    for (let start = 0; start < rows.length; start += 8) {
+        const batch = rows.slice(start, start + 8);
+        const answers = await decide((0, prompt_scorer_1.buildRequest)(batch.map(({ id, ...item }) => (0, exports.placeQuestion)(id, item))).request);
+        batch.forEach((_, offset) => {
+            const value = answers[`q${offset}`], i = start + offset;
+            if (typeof value !== 'string' || !value)
+                return;
+            first[i] = value;
+            answered |= 1 << i;
+            if (value === exports.PLACE_FIXTURES[i].in)
+                same |= 1 << i;
+        });
+    }
+    // Keep masks local to this call across awaits. The shared kernel is stateless.
+    const mask = (0, prompt_scorer_1.calibrationMoves)(answered, same);
+    const second = mask ? await judge(rows.filter((_, i) => mask & (1 << i))) : {};
+    let judged = 0, agree = 0;
+    rows.forEach(({ id }, i) => {
+        if (!second[id])
+            return;
+        judged |= 1 << i;
+        if (second[id].layer === first[i])
+            agree |= 1 << i;
+    });
+    return { version, at: now, asked: rows.length, placed: calibration_json_1.default.placed, ...(0, prompt_scorer_1.calibrationTotals)(answered, same, judged, agree) };
 }

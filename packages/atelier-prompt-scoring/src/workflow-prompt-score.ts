@@ -1,3 +1,4 @@
+import calibration from './calibration.json'
 import type Database from 'better-sqlite3'
 import { PROMPT_LAYER_KEYS, type PromptIssue, type PromptLayerKey, type PromptScoreView } from './shared/contracts/workflow-prompts'
 import { lastJsonValue } from '../dist/model-json.js'
@@ -6,7 +7,7 @@ import type { Decide } from './contracts'
 import type { WorkflowPromptReadHost, StepRow, StoredPrompt } from './contracts'
 import { hashText, normalizeUnit, unitsOf, type Corpus, type CorpusBlock, type CorpusUnit } from './prompt-corpus'
 import {
-  exitOwnership, scoreDisplayNames, sentenceShape, renderRule, buildRequest, candidatePairs, clarityQuestion, DIMENSION_WEIGHTS, isInvalidChoice, isMaxTokensExceeded, pairKey, pairQuestion, PROMPT_SCORE_LIMITS, QUESTIONS, scopedText, unitClarity, VERDICT_VERSIONS,
+  calibrationMoves, calibrationTotals, exitOwnership, scoreDisplayNames, sentenceShape, renderRule, buildRequest, candidatePairs, clarityQuestion, DIMENSION_WEIGHTS, isInvalidChoice, isMaxTokensExceeded, pairKey, pairQuestion, PROMPT_SCORE_LIMITS, QUESTIONS, scopedText, unitClarity, VERDICT_VERSIONS,
   type CacheKind, type ConfirmJudge, type ConfirmVerdict, type PointerChecks, type Question, type RequestBudget, type TokenLimit
 } from './prompt-scorer'
 /**
@@ -403,4 +404,50 @@ export async function scorePrompt(prompt: StoredPrompt, nodeId: string | null, d
   const total = counts.contradiction.size ? Math.min(CONTRADICTION_CAP, weighted) : weighted
   issues.sort((a, b) => a.start - b.start || a.end - b.end)
   return { score: { total, dimensions, optimizable: total < 80 || Object.values(dimensions).some(value => value < 70), scoredAt: now }, issues }
+}
+
+/**
+ * Sentences whose place is known, for the ten-place layering question
+ * (docs/workflow-prompts.md). `workflowPrompt.calibrate` asks Jev and the second
+ * judge about them once; more than one sentence wrongly moved keeps judged
+ * layering findings out of the score, so they are only shown. Unit tests use a fake judge.
+ */
+export const PLACE_STEPS = `Dev: Implement the task in your own git worktree and report the commit.
+Review: Review the reported commit, then merge and push it when it passes.
+Agent UAT: Verify the published commit against the original request on the running app.`
+export const PLACE_SKILLS = 'apple-design: gestures and interruptible motion\nverify-and-ship: check quality before handing over'
+const SITS = {
+  workflow: 'the prompt of workflow "Feature delivery", sent to each of its steps', step: 'the prompt of step "Dev" of workflow "Feature delivery"', skill: 'a skill bound to step "Dev" of workflow "Feature delivery"'
+} as const
+interface PlaceFixture { text: string; in: keyof typeof SITS; belongs: PromptLayerKey }
+export const PLACE_FIXTURES = calibration.fixtures as readonly PlaceFixture[]
+export interface PlaceCalibration { version: string; at: number; asked: number; caught: number; misplaced: number; falsePositives: number; placed: number; missing: number }
+export const MAX_FALSE_POSITIVES = 1
+
+/** Ask once, outside the daily budget, and count. A sentence counts as moved only when both judges name the same other place. */
+export async function runPlaceCalibration(decide: Decide, judge: PlaceJudge, version: string, now = Date.now()): Promise<PlaceCalibration> {
+  const rows = PLACE_FIXTURES.map((fixture, index) => ({ id: `s${index}`, text: fixture.text, sitsIn: SITS[fixture.in], steps: PLACE_STEPS, skills: PLACE_SKILLS }))
+  const first: string[] = []
+  let answered = 0, same = 0
+  for (let start = 0; start < rows.length; start += 8) {
+    const batch = rows.slice(start, start + 8)
+    const answers = await decide(buildRequest(batch.map(({ id, ...item }) => placeQuestion(id, item))).request)
+    batch.forEach((_, offset) => {
+      const value = answers[`q${offset}`], i = start + offset
+      if (typeof value !== 'string' || !value) return
+      first[i] = value
+      answered |= 1 << i
+      if (value === PLACE_FIXTURES[i].in) same |= 1 << i
+    })
+  }
+  // Keep masks local to this call across awaits. The shared kernel is stateless.
+  const mask = calibrationMoves(answered, same)
+  const second = mask ? await judge(rows.filter((_, i) => mask & (1 << i))) : {}
+  let judged = 0, agree = 0
+  rows.forEach(({ id }, i) => {
+    if (!second[id]) return
+    judged |= 1 << i
+    if (second[id].layer === first[i]) agree |= 1 << i
+  })
+  return { version, at: now, asked: rows.length, placed: calibration.placed, ...calibrationTotals(answered, same, judged, agree) }
 }

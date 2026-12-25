@@ -317,3 +317,19 @@ it('retries failed recipients and preserves completed replies and other threads'
   const recipients = f.db.prepare('SELECT responders FROM canvas_reply_jobs WHERE thread_id=?').pluck().get(one.threadId) as string
   expect(JSON.parse(recipients)).toEqual([done, { handle: 'agent', status: 'queued' }])
 })
+
+it('keeps partial ranks, grouped cases and remaining display order separate across memory growth', async () => {
+  const cases = ['unlisted', 'last', 'first', 'other'].map((id, i) => ({
+    id, title: i === 2 ? 'x'.repeat(200_000) : id, result: 'pass' as const
+  }))
+  const { doc } = await canvasMaterializer.report({
+    report: {
+      cases, producerOrder: ['first', 'first', 'last'],
+      pages: [{ title: 'Group', items: ['last', 'first'] }],
+      feedback: [], files: [], registered: false
+    },
+    digest: () => '0123456789abcdef', copyPicture: () => null
+  })
+  expect(doc.pages[0].sections?.map(section => section.id)).toEqual(['p-0123456789ab-3', 'p-0123456789ab'])
+  expect(doc.pages.slice(1).map(page => page.id)).toEqual(['p-0123456789ab-2', 'p-0123456789ab-4'])
+})
