@@ -136,3 +136,10 @@ fn sweep_matches_sampling_each_start() {
         }
     }
 }
+
+#[test]
+fn independent_alarm_windows() {
+    assert_eq!(auto_starts_at(5.0*HOUR), HOUR);
+    assert_eq!(changes_since(25.0*HOUR), HOUR);
+    assert_eq!(auto_starts_at(0.), -4.0*HOUR);
+}

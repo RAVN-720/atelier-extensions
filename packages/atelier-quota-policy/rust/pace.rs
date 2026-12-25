@@ -4,6 +4,16 @@
 
 mod observations;
 const HOUR: f64 = 3_600_000.0;
+#[no_mangle]
+pub extern "C" fn auto_starts_at(reset: f64) -> f64 {
+    reset - 4.0 * HOUR
+}
+
+#[no_mangle]
+pub extern "C" fn changes_since(alarm: f64) -> f64 {
+    alarm - 24.0 * HOUR
+}
+
 const WINDOW: f64 = 3.0 * HOUR;
 const MIN_COVERAGE: f64 = 2.0 * HOUR;
 const FIRE: f64 = 3.0;
@@ -133,8 +143,8 @@ mod wasm {
 
     #[link(wasm_import_module = "env")]
     extern "C" {
-        fn event_time(i: usize) -> f64;
-        fn delta(i: usize) -> i32;
+        fn next_event_time() -> f64;
+        fn delta() -> i32;
         fn publish(hour: f64, peak: i32);
         fn at(i: usize) -> f64;
         fn used(i: usize) -> f64;
@@ -146,10 +156,18 @@ mod wasm {
         fn emit(at: f64, used: f64, recent: f64, sustainable: f64, ratio: f64, coverage: f64);
     }
     #[no_mangle]
-    pub extern "C" fn peaks(from: f64, count: usize) {
+    pub extern "C" fn peaks(from: f64) {
         hourly_peaks(
             from,
-            (0..count).map(|i| unsafe { (event_time(i), delta(i)) }),
+            core::iter::from_fn(|| unsafe {
+                let at = next_event_time();
+                if at.is_nan() {
+                    None
+                } else {
+                    Some((at, delta()))
+                }
+            })
+            .fuse(),
             |hour, peak| unsafe { publish(hour, peak) },
         );
     }

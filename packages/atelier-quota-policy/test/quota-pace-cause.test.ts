@@ -121,3 +121,33 @@ it('combines simultaneous hour boundaries and counts distinct subagents includin
   expect(peaks).toEqual([peaks[2] + 1, peaks[2] + 1, peaks[2]])
   expect(snapshot).toContain('Sub-agents per stage run: 2 runs, average 1.0, max 2')
 })
+
+it('streams ordered event deltas and closes the cursor at the end of the alarm window', async () => {
+  const { hourlyPeaks } = await import('../src/pace')
+  const closed = vi.fn()
+  function* events() {
+    try {
+      yield { at: 0, delta: 2 }
+      yield { at: HOUR, delta: -1 }
+      yield { at: HOUR * 2 + 1, delta: 3 }
+      yield { at: HOUR * 3, delta: 10 }
+      throw new Error('read past window')
+    } finally { closed() }
+  }
+  expect(hourlyPeaks(0, events()).map(row => row.peak)).toEqual([2, 1, 4])
+  expect(closed).toHaveBeenCalledOnce()
+})
+
+it('propagates cursor failures and isolates the next snapshot', async () => {
+  const { hourlyPeaks } = await import('../src/pace')
+  const closed = vi.fn()
+  function* broken() {
+    try {
+      yield { at: 0, delta: 2 }
+      throw new Error('cursor failed')
+    } finally { closed() }
+  }
+  expect(() => hourlyPeaks(0, broken())).toThrow('cursor failed')
+  expect(closed).toHaveBeenCalledOnce()
+  expect(hourlyPeaks(0, []).map(row => row.peak)).toEqual([0, 0, 0])
+})
