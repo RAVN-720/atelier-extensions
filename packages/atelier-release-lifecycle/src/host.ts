@@ -76,7 +76,17 @@ const policy = new WebAssembly.Instance(new WebAssembly.Module(Buffer.from(wasm,
   prefix(): number
   marker(size: number): number
   tracker(size: number): number
+  handoff_open(active: boolean, done: boolean, routed: boolean, generation: number, idLength: number): number
+  recovery_position(active: number, unrouted: number, emitted: number, activeEnd: boolean): number
 }
+export function handoffOpen(status: string, routedAt: number | null, generation: number, id: string) {
+  return typeof generation === 'number' && typeof id === 'string' &&
+    !!policy.handoff_open(status === 'active', status === 'done', routedAt != null, generation, id.length)
+}
+export function recoveryPosition(active: number, unrouted: number, emitted: number, activeEnd: boolean) {
+  return ['blocked', 'settled', 'active', 'unrouted', 'emitted'][policy.recovery_position(active, unrouted, emitted, activeEnd)] ?? 'blocked'
+}
+
 const scratch = new Uint16Array(policy.memory.buffer, policy.buffer(), 8192)
 function copy(value: string, start = 0) {
   const length = Math.min(value.length - start, scratch.length)

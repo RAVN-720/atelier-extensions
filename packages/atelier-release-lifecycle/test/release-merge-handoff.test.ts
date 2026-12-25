@@ -14,7 +14,7 @@ import { eq } from 'drizzle-orm'
 import { initDb, getDb } from '@atelier-main/db'
 import { tasks, taskNodeVisits, taskStageRecords, workflowNodes, workflows, workflowTokens } from '@atelier-main/db/schema'
 import { readDeploymentClaim } from '@atelier-main/deployment-watch-routing'
-import { recordReleaseMergeHandoff } from '../src/release-merge-handoff'
+import { recordReleaseMergeHandoff } from '../src/release-evidence'
 const root = mkdtempSync(join(tmpdir(), 'release-merge-handoff-'))
 const old = process.env.ATELIER_DATA
 beforeAll(() => { process.env.ATELIER_DATA = root; initDb() })
@@ -71,6 +71,10 @@ it('accepts exactly one receipt-bound serial merge stage and rejects tampering o
   db.$client.prepare('INSERT INTO workflow_replacements(old_workflow_id,new_workflow_id,policy,project_id,before_digest,after_digest,before_json,after_json,created_at) VALUES(?,?,?,?,?,?,?,?,1)').run('old-' + id, id, RELEASE_POLICY, 'shop', digest, digest, '{}', '{}')
   const before = readDeploymentClaim(mergeId)
   expect(before?.humanMergeApproved).toBe(true)
+  for (const value of [Number.NaN, 1.5, Number.MAX_SAFE_INTEGER + 1, '1' as unknown as number]) {
+    expect(() => recordReleaseMergeHandoff(mergeId, 'lifecycle', value)).toThrow()
+  }
+  expect(() => recordReleaseMergeHandoff(mergeId, 'x'.repeat(201), 1)).toThrow()
   const receiptId = recordReleaseMergeHandoff(mergeId, 'lifecycle', 1)
   expect(recordReleaseMergeHandoff(mergeId, 'lifecycle', 1)).toBe(receiptId)
   const output = { decision: 'verified', summary: 'Confirmed', receiptId }

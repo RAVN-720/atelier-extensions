@@ -31,7 +31,24 @@ beforeAll(() => {
   db.prepare("INSERT INTO task_stage_records(id,task_id,node_id,visit_id,status,output,created_at,completed_at) VALUES('review-record','task','review-node','review','done',?,1,1)").run(JSON.stringify({ pullRequestUrl: url, pushedCommitSha: head }))
 })
 afterAll(() => { getDb().$client.close(); if (previous === undefined) delete process.env.ATELIER_DATA; else process.env.ATELIER_DATA = previous; rmSync(dir, { recursive: true, force: true }) })
+it('rejects reviews from two consumed visits even when their outputs match', async () => {
+  const db = getDb().$client
+  db.exec(`INSERT INTO task_node_visits(id,task_id,node_id,status,arrived_at,created_at,round) VALUES('other-review','task','review-node','done',0,0,2);
+    INSERT INTO workflow_tokens(id,task_id,edge_id,from_node_id,to_node_id,source_visit_id,source_key,status,consumed_by_visit_id,created_at)
+      VALUES('other-token','task','edge','review-node','preview-node','other-review','other-review','consumed','preview',1);
+    INSERT INTO task_stage_records(id,task_id,node_id,visit_id,status,output,created_at,completed_at)
+      SELECT 'other-record','task','review-node','other-review','done',output,0,0 FROM task_stage_records WHERE id='review-record'`)
+  try {
+    await expect(register()).rejects.toThrow()
+  } finally {
+    db.exec(`DELETE FROM task_stage_records WHERE id='other-record';
+      DELETE FROM workflow_tokens WHERE id='other-token'; DELETE FROM task_node_visits WHERE id='other-review'`)
+  }
+})
 it('decodes and retains a task-bound screenshot and audits reads', async () => {
+  const db = getDb().$client
+  db.exec(`INSERT INTO task_stage_records(id,task_id,node_id,visit_id,status,output,created_at,completed_at)
+    VALUES('old-record','task','review-node','review','done','invalid',0,0)`)
   const receipt = await register()
   expect(receipt).toMatchObject({ taskId: 'task', reviewRecordId: 'review-record', mimeType: 'image/png', width: 1, height: 1 })
   expect(receipt.path).not.toBe(manifest().path)

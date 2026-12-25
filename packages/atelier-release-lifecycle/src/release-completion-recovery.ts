@@ -1,4 +1,4 @@
-import { getDb, isReleaseRole, releaseRoleForVisit } from './host'
+import { getDb, recoveryPosition, isReleaseRole, releaseRoleForVisit } from './host'
 import { assertReleasePolicy, releaseCompletedSinceEnd, releaseCompletionBlocker, releaseEndAwaitingTask, releaseOwned, releaseStore } from './release-runtime'
 import { executeReleaseEffect } from './release-effects'
 
@@ -24,34 +24,30 @@ function finalPosition(taskId: string, lifecycle: { generation: number; plan_rev
   const open = (where: string) =>
     db
       .prepare(
-        `SELECT v.id,n.kind,v.status,v.output FROM task_node_visits v JOIN workflow_nodes n ON n.id=v.node_id WHERE v.task_id=? AND ${where}`,
+        `SELECT v.id,n.kind,v.status FROM task_node_visits v JOIN workflow_nodes n ON n.id=v.node_id WHERE v.task_id=? AND ${where} LIMIT 2`,
       )
-      .all(taskId) as Array<{ id: string; kind: string; status: string; output: string | null }>
+      .all(taskId) as Array<{ id: string; kind: string; status: string }>
   const emitted = "EXISTS (SELECT 1 FROM workflow_tokens t WHERE t.source_visit_id=v.id)"
   const active = open("v.status='active'"),
     unrouted = open(`v.status='done' AND v.routed_at IS NULL AND n.kind<>'end' AND NOT ${emitted}`),
     unmarked = open(`v.status='done' AND v.routed_at IS NULL AND n.kind<>'end' AND ${emitted}`)
   if (db.prepare("SELECT id FROM workflow_tokens WHERE task_id=? AND status='pending'").get(taskId)) return null
-  // An End the task completed after (then was reopened on purpose) is not waiting on this recovery.
-  if (releaseCompletedSinceEnd(taskId, active.filter((visit) => visit.kind === 'end').map((visit) => visit.id))) return null
-  if (!active.length && !unrouted.length && !unmarked.length) {
+  const position = recoveryPosition(active.length, unrouted.length, unmarked.length, active[0]?.kind === 'end')
+  if (position === 'blocked') return null
+  // A previously completed task may have been reopened on purpose.
+  if (active[0]?.kind === 'end' && releaseCompletedSinceEnd(taskId, [active[0].id])) return null
+  if (position === 'settled') {
     const settled = releaseEndAwaitingTask(taskId)
     return settled ? { visitId: settled[0], kind: 'end', settled: true } : null
   }
-  if (unmarked.length) {
-    // Emitted but unmarked: only the finalize result handing straight to the active End qualifies.
-    if (unmarked.length !== 1 || unrouted.length || active.length !== 1 || active[0].kind !== 'end') return null
-    const signals = db
-      .prepare('SELECT status,consumed_by_visit_id AS consumer FROM workflow_tokens WHERE source_visit_id=?')
-      .all(unmarked[0].id) as Array<{ status: string; consumer: string | null }>
-    if (!signals.length || signals.some((signal) => signal.status !== 'consumed' || signal.consumer !== active[0].id))
-      return null
+  if (position === 'emitted') {
+    const signals = db.prepare(`SELECT COUNT(*) AS total,
+        SUM(status IS NOT 'consumed' OR consumed_by_visit_id IS NOT ?) AS invalid
+      FROM workflow_tokens WHERE source_visit_id=?`).get(active[0].id, unmarked[0].id) as { total: number; invalid: number | null }
+    if (!signals.total || signals.invalid !== 0) return null
     return finalizeResult(taskId, unmarked[0], lifecycle)
   }
-  // Either the one active visit, or the engine committed the finalize visit as done and stopped before routing it.
-  const parked = active.length === 1 && !unrouted.length ? active : !active.length && unrouted.length === 1 ? unrouted : null
-  if (!parked) return null
-  const [visit] = parked
+  const visit = position === 'active' ? active[0] : unrouted[0]
   if (visit.kind === 'end') return { visitId: visit.id, kind: 'end' }
   return finalizeResult(taskId, visit, lifecycle)
 }
@@ -59,7 +55,7 @@ function finalPosition(taskId: string, lifecycle: { generation: number; plan_rev
 /** The finalize visit's own committed, host-receipted `verified` result for the current plan, or null. */
 function finalizeResult(
   taskId: string,
-  visit: { id: string; kind: string; status: string; output: string | null },
+  visit: { id: string; kind: string; status: string },
   lifecycle: { generation: number; plan_revision: number },
 ): Position | null {
   const db = getDb().$client
@@ -86,7 +82,9 @@ function finalizeResult(
   if (visit.status === 'done') {
     // The engine routes the visit's committed output; it must be this record's result.
     try {
-      if (JSON.stringify(JSON.parse(visit.output ?? '')) !== JSON.stringify(output)) return null
+      const committed = db.prepare("SELECT output FROM task_node_visits WHERE id=? AND task_id=? AND status='done'")
+        .pluck().get(visit.id, taskId) as string | null | undefined
+      if (JSON.stringify(JSON.parse(committed ?? '')) !== JSON.stringify(output)) return null
     } catch {
       return null
     }
