@@ -1,4 +1,6 @@
-import { t as uiText } from '../../messages'
+import viewCatalog from '../../messages.compiled.json'
+import { compiledMessages } from '../../../../view-ui/catalog'
+const { t: uiText } = compiledMessages(viewCatalog)
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from 'react'
 import type { CalendarSources, DayPlan, DayView, PlanningDraft, ReplanProposal, ScheduleRuleEffect, ScheduleRules, TimeboxNow, TimeboxProcedureName, TimeboxProcedures } from '../../src/shared/contracts/timebox'
 import { CommandAttempts } from './command-attempts'

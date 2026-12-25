@@ -4,7 +4,7 @@
   "displayNames": {"zh-TW": "流程成效評估", "en": "Workflow Evaluation"},
   "tags": ["workflow", "evaluation"],
   "description": "Optional workflow evidence grading, attention budgets and optimization proposal policy",
-  "version": "1.0.8",
+  "version": "1.0.9",
   "private": true,
   "engines": {
     "atelier": "1.15.0",

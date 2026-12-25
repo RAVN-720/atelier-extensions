@@ -1,4 +1,6 @@
-import { msg, t as uiText, useLocale as useUiLocale } from '../messages'
+import viewCatalog from '../messages.compiled.json'
+import { compiledMessages, useLocale as useUiLocale } from '../../../view-ui/catalog'
+const { msg, t: uiText } = compiledMessages(viewCatalog)
 import { LoadingSkeleton } from '../../../view-ui/LoadingSkeleton'
 import { EmptyState } from '../../../view-ui/Layout'
 import { Button, Input, Checkbox } from '../../../view-ui/Controls'

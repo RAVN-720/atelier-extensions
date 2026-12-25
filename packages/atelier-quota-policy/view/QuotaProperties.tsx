@@ -1,4 +1,6 @@
-import { msg, t as uiText, useLocale as useUiLocale } from '../messages'
+import viewCatalog from '../messages.compiled.json'
+import { compiledMessages, useLocale as useUiLocale } from '../../../view-ui/catalog'
+const { msg, t: uiText } = compiledMessages(viewCatalog)
 import { Clock3, Gauge, Hourglass, TrendingDown, Zap } from 'lucide-react'
 import { Switch } from '../../../view-ui/Switch'
 import { PropertyNumber } from '../../../view-ui/Properties'

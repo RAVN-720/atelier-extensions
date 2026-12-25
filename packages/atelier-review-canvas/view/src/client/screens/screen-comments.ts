@@ -1,4 +1,6 @@
-import { msg, t as uiText } from '../../../../messages'
+import viewCatalog from '../../../../messages.compiled.json'
+import { compiledMessages } from '../../../../../../view-ui/catalog'
+const { msg, t: uiText } = compiledMessages(viewCatalog)
 /**
  * Screen comments (畫面意見): the user's notes drawn on a test report's screenshots,
  * kept as a per-device draft and sent with the stage decision. Pure model only;

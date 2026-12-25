@@ -1,7 +1,4 @@
-import { messages } from '../../view-ui/i18n'
-export { getLocale, useLocale } from '../../view-ui/i18n'
-
-export const { t, msg } = messages({
+{
   "刪除「{0}」？": "Delete “{0}”?",
   "目的地為「{0}」，{1}。": "Destination “{0}” · {1}",
   "列出前 {0} 張。": "Showing the first {0} tasks.",
@@ -161,4 +158,4 @@ export const { t, msg } = messages({
   "預覽符合任務": "Preview matching tasks",
   "預覽：": "Preview:",
   "（沒有標題）": "(No title)"
-})
+}

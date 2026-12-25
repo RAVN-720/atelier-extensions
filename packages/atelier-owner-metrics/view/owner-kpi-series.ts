@@ -1,4 +1,6 @@
-import { msg, t as uiText } from '../messages'
+import viewCatalog from '../messages.compiled.json'
+import { compiledMessages } from '../../../view-ui/catalog'
+const { msg, t: uiText } = compiledMessages(viewCatalog)
 import type { OwnerKpiId, OwnerKpiWindow, OwnerScoreboard } from '@atelier-shared/contracts/atelier-owner'
 import type { OwnerMetric } from '@atelier-shared/contracts/owners'
 import { OWNER_KPI_BETTER } from './metric-labels'

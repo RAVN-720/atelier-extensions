@@ -1,4 +1,6 @@
-import { msg } from '../../../messages'
+import viewCatalog from '../../../messages.compiled.json'
+import { compiledMessages } from '../../../../../view-ui/catalog'
+const { msg } = compiledMessages(viewCatalog)
 import type { RunTranscriptMessage } from './contracts/transcripts'
 
 export type ExecutionActivity = { kind: 'thinking' } | { kind: 'tool'; name: string }

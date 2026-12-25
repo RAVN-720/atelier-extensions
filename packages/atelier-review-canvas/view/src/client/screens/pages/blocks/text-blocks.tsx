@@ -1,4 +1,6 @@
-import { t as uiText } from '../../../../../../messages'
+import viewCatalog from '../../../../../../messages.compiled.json'
+import { compiledMessages } from '../../../../../../../../view-ui/catalog'
+const { t: uiText } = compiledMessages(viewCatalog)
 import { List, ListItem, PageHeader } from '../../../../../../../../view-ui/Layout'
 import { Check, ExternalLink, FileText, Info, TriangleAlert } from 'lucide-react'
 import { MobileMarkdown } from '../../MobileConversation'

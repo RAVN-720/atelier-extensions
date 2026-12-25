@@ -1,4 +1,6 @@
-import { t as uiText } from '../../../../../../messages'
+import viewCatalog from '../../../../../../messages.compiled.json'
+import { compiledMessages } from '../../../../../../../../view-ui/catalog'
+const { t: uiText } = compiledMessages(viewCatalog)
 import type { Img } from '../../../../shared/page-blocks'
 
 /** The host's full-screen gallery (the extension bridge's `openMedia`); set by the view's entry, absent in tests and the preview. */

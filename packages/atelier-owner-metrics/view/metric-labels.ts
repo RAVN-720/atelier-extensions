@@ -1,4 +1,6 @@
-import { t as uiText } from '../messages'
+import viewCatalog from '../messages.compiled.json'
+import { compiledMessages } from '../../../view-ui/catalog'
+const { t: uiText } = compiledMessages(viewCatalog)
 import type {OwnerKpiId} from '@atelier-shared/contracts/atelier-owner'
 export const ownerKpiLabels: Record<OwnerKpiId, string> = {
   get lead_time() { return uiText('交付前置時間') },

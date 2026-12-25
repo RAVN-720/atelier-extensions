@@ -1,4 +1,6 @@
-import { msg, t as uiText, useLocale as useUiLocale } from '../../messages'
+import viewCatalog from '../../messages.compiled.json'
+import { compiledMessages, useLocale as useUiLocale } from '../../../../view-ui/catalog'
+const { msg, t: uiText } = compiledMessages(viewCatalog)
 import { Pressable } from '../../../../view-ui/Controls'
 import { forwardRef, useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react'
 import { ArrowUp, Check, Timer } from 'lucide-react'

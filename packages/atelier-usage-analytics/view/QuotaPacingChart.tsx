@@ -1,4 +1,4 @@
-import { useLocale } from '../messages'
+import { useLocale } from '../../../view-ui/catalog'
 import { useEffect, useRef, useState, type PointerEvent } from 'react'
 import type { QuotaPacingHour } from './contracts'
 

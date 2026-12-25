@@ -1,4 +1,6 @@
-import { t as uiText, useLocale as useUiLocale } from '../../messages'
+import viewCatalog from '../../messages.compiled.json'
+import { compiledMessages, useLocale as useUiLocale } from '../../../../view-ui/catalog'
+const { t: uiText } = compiledMessages(viewCatalog)
 import { useEffect, type ReactNode } from 'react'
 import { LoadingSkeleton } from '../controls/LoadingSkeleton'
 import type { WorkspaceClient } from '../client/transport'

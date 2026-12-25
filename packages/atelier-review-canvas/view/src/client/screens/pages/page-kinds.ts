@@ -1,4 +1,6 @@
-import { msg, t as uiText } from '../../../../../messages'
+import viewCatalog from '../../../../../messages.compiled.json'
+import { compiledMessages } from '../../../../../../../view-ui/catalog'
+const { msg, t: uiText } = compiledMessages(viewCatalog)
 import { createContext } from 'react'
 import { CodeXml, FileText, FlaskConical, Images, LayoutTemplate, Puzzle, ScrollText, type LucideIcon } from 'lucide-react'
 import type { CanvasDetail, CanvasSummary, TaskPageKind } from '../../../shared/contracts/canvas'

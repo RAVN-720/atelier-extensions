@@ -1,4 +1,6 @@
-import { t as uiText } from '../../../messages'
+import viewCatalog from '../../../messages.compiled.json'
+import { compiledMessages } from '../../../../../view-ui/catalog'
+const { t: uiText } = compiledMessages(viewCatalog)
 import { CHAT_ATTACHMENT_CHUNK_BYTES, CHAT_ATTACHMENT_UPLOAD_EXPIRED_MESSAGE, type ChatAttachmentFile, type ChatAttachmentReadInput, type ChatAttachmentUploadInput } from './chat-attachments'
 
 /** Electron serializes daemon failures as plain errors with an IPC prefix. */

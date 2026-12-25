@@ -1,4 +1,6 @@
-import { t as uiText } from '../../../../messages'
+import viewCatalog from '../../../../messages.compiled.json'
+import { compiledMessages } from '../../../../../../view-ui/catalog'
+const { t: uiText } = compiledMessages(viewCatalog)
 import type { CanvasAnchor, CanvasBlock, CanvasDetail, CanvasDoc, CanvasImage, CanvasItem, CanvasItemState, CanvasMessage, CanvasPage, CanvasRect, CanvasSection, CanvasShape, CanvasThread } from '../../shared/contracts/canvas'
 import { isMentionOnly } from '../../shared/owner-mentions'
 import { anchorAt, anchorExists, canvasPlace, ownText, pageWith, subjectId } from '../../shared/canvas-doc'

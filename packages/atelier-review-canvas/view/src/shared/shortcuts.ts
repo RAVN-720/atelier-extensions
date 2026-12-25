@@ -1,4 +1,6 @@
-import { msg, t as uiText } from '../../../messages'
+import viewCatalog from '../../../messages.compiled.json'
+import { compiledMessages } from '../../../../../view-ui/catalog'
+const { msg, t: uiText } = compiledMessages(viewCatalog)
 /**
  * One source of truth for Atelier's configurable keyboard shortcuts, shared by
  * the main process (Electron `globalShortcut` registration), the preload bridge

@@ -1,4 +1,6 @@
-import { msg, t as uiText, useLocale as useUiLocale } from '../messages'
+import viewCatalog from '../messages.compiled.json'
+import { compiledMessages, useLocale as useUiLocale } from '../../../view-ui/catalog'
+const { msg, t: uiText } = compiledMessages(viewCatalog)
 import { Pressable } from '../../../view-ui/Controls'
 import { useEffect, useRef, useState } from 'react'
 import type { BudgetSnapshot, QuotaSprintMode, QuotaSprintProvider } from '../src/shared/contracts/system'

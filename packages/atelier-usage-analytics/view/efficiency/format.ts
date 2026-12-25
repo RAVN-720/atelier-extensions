@@ -1,4 +1,6 @@
-import { getLocale, msg } from '../../messages'
+import viewCatalog from '../../messages.compiled.json'
+import { compiledMessages, getLocale } from '../../../../view-ui/catalog'
+const { msg } = compiledMessages(viewCatalog)
 
 export const trim = (value: number, digits: number) => String(Number(value.toFixed(digits)))
 const compact = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 2 })

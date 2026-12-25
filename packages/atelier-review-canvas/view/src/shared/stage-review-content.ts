@@ -1,4 +1,6 @@
-import { t as uiText } from '../../../messages'
+import viewCatalog from '../../../messages.compiled.json'
+import { compiledMessages } from '../../../../../view-ui/catalog'
+const { t: uiText } = compiledMessages(viewCatalog)
 import type { ReleaseEvidenceView } from './release-evidence'
 import type { Task } from './contracts/tasks'
 import type { TaskStageRecord, TaskWorkflowStage } from './contracts/workflow-execution'

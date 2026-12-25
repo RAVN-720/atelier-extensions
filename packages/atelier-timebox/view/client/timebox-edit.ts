@@ -1,4 +1,6 @@
-import { getLocale, msg, t as uiText } from '../../messages'
+import viewCatalog from '../../messages.compiled.json'
+import { compiledMessages, getLocale } from '../../../../view-ui/catalog'
+const { msg, t: uiText } = compiledMessages(viewCatalog)
 import type {
   DayBlock, DayPlan, ItemComplexity, ItemDeadline, ItemPriority, MovedItem, NewItem, RepeatRule, ReplanChange, ReplanProposal, Weekday
 } from '../../src/shared/contracts/timebox'

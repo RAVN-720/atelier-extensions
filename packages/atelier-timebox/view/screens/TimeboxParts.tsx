@@ -1,4 +1,6 @@
-import { msg, useLocale as useUiLocale } from '../../messages'
+import viewCatalog from '../../messages.compiled.json'
+import { compiledMessages, useLocale as useUiLocale } from '../../../../view-ui/catalog'
+const { msg } = compiledMessages(viewCatalog)
 import { Pressable } from '../../../../view-ui/Controls'
 import { PageHeader } from '../../../../view-ui/Layout'
 import type { ReactNode } from 'react'

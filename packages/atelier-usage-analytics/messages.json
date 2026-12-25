@@ -1,7 +1,4 @@
-import { messages } from '../../view-ui/i18n'
-export { getLocale, useLocale } from '../../view-ui/i18n'
-
-export const { t, msg } = messages({
+{
   "% 前用到重置）": "% Used for reset before",
   "14 天": "14 days",
   "24 小時": "24 Hours",
@@ -117,4 +114,4 @@ export const { t, msg } = messages({
   "（上限": "(limit",
   "（另計）· 重做": "(Additional) · Redo",
   "（缺少歷史重做紀錄）": "(No historical redo records)"
-})
+}

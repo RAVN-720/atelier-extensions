@@ -1,4 +1,6 @@
-import { t as uiText, useLocale as useUiLocale } from '../messages'
+import viewCatalog from '../messages.compiled.json'
+import { compiledMessages, useLocale as useUiLocale } from '../../../view-ui/catalog'
+const { t: uiText } = compiledMessages(viewCatalog)
 import { SelectField } from '../../../view-ui/SelectField'
 import type { CSSProperties } from 'react'
 import type { AccountColor, ProviderAccountList, UsageAccount } from './contracts'

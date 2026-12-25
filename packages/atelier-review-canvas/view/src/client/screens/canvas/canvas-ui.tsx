@@ -1,4 +1,6 @@
-import { msg, t as uiText, useLocale as useUiLocale } from '../../../../../messages'
+import viewCatalog from '../../../../../messages.compiled.json'
+import { compiledMessages, useLocale as useUiLocale } from '../../../../../../../view-ui/catalog'
+const { msg, t: uiText } = compiledMessages(viewCatalog)
 import { Check, Images, Minus, X } from 'lucide-react'
 import { useEffect, useRef, useState, useSyncExternalStore, type RefObject } from 'react'
 import type { CanvasImage, CanvasPage } from '../../../shared/contracts/canvas'

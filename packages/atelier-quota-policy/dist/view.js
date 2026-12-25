@@ -21794,6 +21794,9 @@
     }
   });
 
+  // messages.compiled.json
+  var messages_compiled_default = { "{0} \u885D\u523A\u6A21\u5F0F": ["{0} Running Mode", [0, 3, 0], [0, 3, 0]], "{0} \u885D\u523A\u6A21\u5F0F\u9078\u64C7": ["{0} Sprint Mode Selection", [0, 3, 0], [0, 3, 0]], "{0}\uFF1A{1}\u885D\u523A\u4E2D{2}": ["{0}: {1} charge {2}", [0, 3, 0, 4, 7, 1, 10, 13, 2], [0, 3, 0, 5, 8, 1, 16, 19, 2]], "{0}\uFF1A\u5C1A\u672A\u53D6\u5F97\u885D\u523A\u72C0\u614B": ["{0}: Not yet obtained the sprint state", [0, 3, 0], [0, 3, 0]], "{0}\uFF1A\u672A\u958B\u555F\u885D\u523A\uFF0C\u4F7F\u7528\u4E00\u822C\u9650\u5236": ["{0}: No optimization enabled, using general limits", [0, 3, 0], [0, 3, 0]], "{0}\uFF1A\u6BCF\u9031\u984D\u5EA6\u91CD\u7F6E\u524D 4 \u5C0F\u6642\uFF08{1}\uFF09\u81EA\u52D5\u958B\u555F\u885D\u523A": ["{0}: Auto start of the burst before the weekly quota resets, 4 hours ({1}) in advance.", [0, 3, 0, 17, 20, 1], [0, 3, 0, 70, 73, 1]], "{0}\uFF1A\u8B80\u4E0D\u5230\u984D\u5EA6\uFF0C\u66AB\u4E0D\u885D\u523A": ["{0}: Unable to read the quota. No boost for now.", [0, 3, 0], [0, 3, 0]], "{0}\uFF1A\u91CD\u7F6E\u6642\u9593\u672A\u77E5\uFF0C\u66AB\u4E0D\u885D\u523A": ["{0} has no known reset time. Sprint paused.", [0, 3, 0], [0, 3, 0]], "{0}\uFF1A\u984D\u5EA6\u5DF2\u7528\u5B8C\uFF0C\u7121\u6CD5\u885D\u523A": ["{0}: The quota has been used up, and no boost is available.", [0, 3, 0], [0, 3, 0]], "\u4E3B\u6A5F\u53EF\u80FD\u5DF2\u6536\u5230\u8B8A\u66F4\u3002\u8ACB\u91CD\u8A66\u78BA\u8A8D\u7D50\u679C\u3002": "The host may have already received the changes. Please try again to confirm the result.", \u5269\u9918\u4F4E\u65BC: "Remaining less than", \u5269\u9918\u9AD8\u65BC: "Remaining is higher than", \u5DF2\u4F7F\u7528\u4F4E\u65BC: "Used less than", \u5DF2\u5132\u5B58: "Saved", \u624B\u52D5: "Manual", "\u6B63\u5728\u5132\u5B58\u2026": "Saving...", "\u6BCF 5 \u5206\u9418\u6AA2\u67E5\u9031\u984D\u5EA6\uFF0C\u6BCF\u500B\u5E33\u865F\u3001\u9031\u671F\u8207\u898F\u5247\u63D0\u9192\u4E00\u6B21\u3002\u8ACB\u5728\u300C\u5DE5\u4F5C\u901A\u77E5\u300D\u555F\u7528\u624B\u6A5F\u63A8\u64AD\u3002": 'Check the weekly quota every 5 minutes, and remind each account, period, and rule once. Please enable the email push notification in "Work Notifications".', \u7528\u91CF\u504F\u4F4E: "Low usage", \u78BA\u8A8D\u4E0A\u6B21\u8B8A\u66F4: "Confirm last change", \u81EA\u52D5: "Automatic", \u885D\u523A\u6A21\u5F0F: "Sprint mode", \u8A2D\u5B9A: "Settings", "\u8B80\u4E0D\u5230\u984D\u5EA6\u63D0\u9192\uFF1A{0}": ["Unreadable quota reminder: {0}", [8, 11, 0], [27, 30, 0]], \u9031\u984D\u5EA6\u63D0\u9192: "Weekly quota reminder", "\u91CD\u7F6E\u524D 4 \u5C0F\u6642\u81EA\u52D5\u885D\u523A": "Auto sprint before reset 4 hours", "\u91CD\u8A2D\u524D {0} \u5C0F\u6642": ["Previous Reset Time: {0} Hours", [4, 7, 0], [21, 24, 0]], \u91CD\u8A2D\u524D\u5E7E\u5C0F\u6642\u63D0\u9192: "Reset previous hours' reminders", \u91CD\u8A2D\u524D\u9084\u6709\u984D\u5EA6: "There is still quota before reset", \u91CD\u8A66: "Retry", \u91CD\u8A66\u8B80\u53D6: "Retry to read", \u958B\u555F: "Open", "\u958B\u555F\u5F8C\u53EF\u8D85\u904E\u4E00\u822C\u984D\u5EA6\u4E0A\u9650\uFF0C\u76F4\u5230\u5E33\u865F\u91CD\u7F6E\u3002\u95DC\u9589\u6703\u6062\u5FA9\u4E00\u822C\u9650\u5236\uFF0C\u5305\u542B\u6D88\u8017\u904E\u5FEB\u715E\u8ECA\u3002": "Once enabled, it can exceed the general limit until the account is reset. When disabled, the general restrictions will be restored, including the overspeed braking.", \u95DC\u9589: "Close", \u984D\u5EA6: "Quota", \u984D\u5EA6\u5FEB\u7528\u5B8C: "The quota is about to run out", \u984D\u5EA6\u63D0\u9192: "Quota alerts", "\u984D\u5EA6\u63D0\u9192\u6C92\u6709\u5B58\u5230\uFF1A{0}": ["The quota reminder has not been saved: {0}", [9, 12, 0], [39, 42, 0]], "\uFF0C\u5230 {0} \u91CD\u7F6E": [", reset to {0}", [3, 6, 0], [11, 14, 0]] };
+
   // ../../view-ui/i18n.ts
   var import_react = __toESM(require_react(), 1);
   var host = globalThis.atelierView;
@@ -21814,59 +21817,53 @@
   var getLocale = () => locale;
   var useLocale = () => (0, import_react.useSyncExternalStore)(subscribe, getLocale, getLocale);
   function messages(catalog) {
-    function t3(source) {
+    function t2(source) {
       if (locale !== "en") return source;
       const key = source.trim();
       return Object.hasOwn(catalog, key) ? source.replace(key, () => catalog[key]) : source;
     }
-    function msg3(parts, ...values) {
+    function msg6(parts, ...values) {
       const key = parts.reduce((text, part, i) => text + "{" + (i - 1) + "}" + part);
-      return t3(key).replace(/\{(\d+)\}/g, (_, index) => String(values[Number(index)]));
+      return t2(key).replace(/\{(\d+)\}/g, (_, index) => String(values[Number(index)]));
     }
-    return { t: t3, msg: msg3 };
+    return { t: t2, msg: msg6 };
   }
 
-  // messages.ts
-  var { t, msg } = messages({
-    "{0} \u885D\u523A\u6A21\u5F0F": "{0} Running Mode",
-    "{0} \u885D\u523A\u6A21\u5F0F\u9078\u64C7": "{0} Sprint Mode Selection",
-    "{0}\uFF1A{1}\u885D\u523A\u4E2D{2}": "{0}: {1} charge {2}",
-    "{0}\uFF1A\u5C1A\u672A\u53D6\u5F97\u885D\u523A\u72C0\u614B": "{0}: Not yet obtained the sprint state",
-    "{0}\uFF1A\u672A\u958B\u555F\u885D\u523A\uFF0C\u4F7F\u7528\u4E00\u822C\u9650\u5236": "{0}: No optimization enabled, using general limits",
-    "{0}\uFF1A\u6BCF\u9031\u984D\u5EA6\u91CD\u7F6E\u524D 4 \u5C0F\u6642\uFF08{1}\uFF09\u81EA\u52D5\u958B\u555F\u885D\u523A": "{0}: Auto start of the burst before the weekly quota resets, 4 hours ({1}) in advance.",
-    "{0}\uFF1A\u8B80\u4E0D\u5230\u984D\u5EA6\uFF0C\u66AB\u4E0D\u885D\u523A": "{0}: Unable to read the quota. No boost for now.",
-    "{0}\uFF1A\u91CD\u7F6E\u6642\u9593\u672A\u77E5\uFF0C\u66AB\u4E0D\u885D\u523A": "{0} has no known reset time. Sprint paused.",
-    "{0}\uFF1A\u984D\u5EA6\u5DF2\u7528\u5B8C\uFF0C\u7121\u6CD5\u885D\u523A": "{0}: The quota has been used up, and no boost is available.",
-    "\u4E3B\u6A5F\u53EF\u80FD\u5DF2\u6536\u5230\u8B8A\u66F4\u3002\u8ACB\u91CD\u8A66\u78BA\u8A8D\u7D50\u679C\u3002": "The host may have already received the changes. Please try again to confirm the result.",
-    "\u5269\u9918\u4F4E\u65BC": "Remaining less than",
-    "\u5269\u9918\u9AD8\u65BC": "Remaining is higher than",
-    "\u5DF2\u4F7F\u7528\u4F4E\u65BC": "Used less than",
-    "\u5DF2\u5132\u5B58": "Saved",
-    "\u624B\u52D5": "Manual",
-    "\u6B63\u5728\u5132\u5B58\u2026": "Saving...",
-    "\u6BCF 5 \u5206\u9418\u6AA2\u67E5\u9031\u984D\u5EA6\uFF0C\u6BCF\u500B\u5E33\u865F\u3001\u9031\u671F\u8207\u898F\u5247\u63D0\u9192\u4E00\u6B21\u3002\u8ACB\u5728\u300C\u5DE5\u4F5C\u901A\u77E5\u300D\u555F\u7528\u624B\u6A5F\u63A8\u64AD\u3002": 'Check the weekly quota every 5 minutes, and remind each account, period, and rule once. Please enable the email push notification in "Work Notifications".',
-    "\u7528\u91CF\u504F\u4F4E": "Low usage",
-    "\u78BA\u8A8D\u4E0A\u6B21\u8B8A\u66F4": "Confirm last change",
-    "\u81EA\u52D5": "Automatic",
-    "\u885D\u523A\u6A21\u5F0F": "Sprint mode",
-    "\u8A2D\u5B9A": "Settings",
-    "\u8B80\u4E0D\u5230\u984D\u5EA6\u63D0\u9192\uFF1A{0}": "Unreadable quota reminder: {0}",
-    "\u9031\u984D\u5EA6\u63D0\u9192": "Weekly quota reminder",
-    "\u91CD\u7F6E\u524D 4 \u5C0F\u6642\u81EA\u52D5\u885D\u523A": "Auto sprint before reset 4 hours",
-    "\u91CD\u8A2D\u524D {0} \u5C0F\u6642": "Previous Reset Time: {0} Hours",
-    "\u91CD\u8A2D\u524D\u5E7E\u5C0F\u6642\u63D0\u9192": "Reset previous hours' reminders",
-    "\u91CD\u8A2D\u524D\u9084\u6709\u984D\u5EA6": "There is still quota before reset",
-    "\u91CD\u8A66": "Retry",
-    "\u91CD\u8A66\u8B80\u53D6": "Retry to read",
-    "\u958B\u555F": "Open",
-    "\u958B\u555F\u5F8C\u53EF\u8D85\u904E\u4E00\u822C\u984D\u5EA6\u4E0A\u9650\uFF0C\u76F4\u5230\u5E33\u865F\u91CD\u7F6E\u3002\u95DC\u9589\u6703\u6062\u5FA9\u4E00\u822C\u9650\u5236\uFF0C\u5305\u542B\u6D88\u8017\u904E\u5FEB\u715E\u8ECA\u3002": "Once enabled, it can exceed the general limit until the account is reset. When disabled, the general restrictions will be restored, including the overspeed braking.",
-    "\u95DC\u9589": "Close",
-    "\u984D\u5EA6": "Quota",
-    "\u984D\u5EA6\u5FEB\u7528\u5B8C": "The quota is about to run out",
-    "\u984D\u5EA6\u63D0\u9192": "Quota alerts",
-    "\u984D\u5EA6\u63D0\u9192\u6C92\u6709\u5B58\u5230\uFF1A{0}": "The quota reminder has not been saved: {0}",
-    "\uFF0C\u5230 {0} \u91CD\u7F6E": ", reset to {0}"
-  });
+  // ../../view-ui/catalog.ts
+  var catalogs;
+  function compiledMessages(data) {
+    const cache = catalogs ??= /* @__PURE__ */ new WeakMap();
+    const existing = cache.get(data);
+    if (existing) return existing;
+    const lookup = (key) => Object.hasOwn(data, key) ? data[key] : void 0;
+    const fallback = messages({});
+    function t2(source) {
+      if (getLocale() !== "en") return source;
+      const key = source.trim();
+      const entry = lookup(key);
+      if (entry === void 0) return source;
+      return source.replace(key, () => typeof entry === "string" ? entry : entry[0]);
+    }
+    function msg6(parts, ...values) {
+      const source = parts.reduce((text2, part, i) => text2 + "{" + (i - 1) + "}" + part);
+      const key = source.trim();
+      const entry = lookup(key);
+      if (entry === void 0) return fallback.msg(parts, ...values);
+      if (typeof entry === "string") return t2(source);
+      const locale2 = getLocale();
+      const text = locale2 === "en" ? entry[0] : key;
+      const code = locale2 === "en" ? entry[2] : entry[1];
+      let result = "", cursor = 0;
+      for (let i = 0; i < code.length; i += 3) {
+        result += text.slice(cursor, code[i]) + String(values[code[i + 2]]);
+        cursor = code[i + 1];
+      }
+      return source.replace(key, () => result + text.slice(cursor));
+    }
+    const bound = { t: t2, msg: msg6 };
+    cache.set(data, bound);
+    return bound;
+  }
 
   // ../../view-ui/Controls.tsx
   var import_jsx_runtime = __toESM(require_jsx_runtime(), 1);
@@ -22093,7 +22090,7 @@
   }
 
   // ../../view-ui/messages.ts
-  var { t: t2, msg: msg2 } = messages({
+  var { t, msg } = messages({
     "\u4E0A\u6B21\u540C\u6B65": "Last Synchronization",
     "\u4E4B\u9593\u7684\u6574\u6578\u3002": "The integer between them.",
     "\u4E4B\u9593\u7684\u6578\u5B57\u3002": "The numbers between them.",
@@ -22327,16 +22324,16 @@
 
   // ../../node_modules/clsx/dist/clsx.mjs
   function r(e) {
-    var t3, f, n = "";
+    var t2, f, n = "";
     if ("string" == typeof e || "number" == typeof e) n += e;
     else if ("object" == typeof e) if (Array.isArray(e)) {
       var o = e.length;
-      for (t3 = 0; t3 < o; t3++) e[t3] && (f = r(e[t3])) && (n && (n += " "), n += f);
+      for (t2 = 0; t2 < o; t2++) e[t2] && (f = r(e[t2])) && (n && (n += " "), n += f);
     } else for (f in e) e[f] && (n && (n += " "), n += f);
     return n;
   }
   function clsx() {
-    for (var e, t3, f = 0, n = "", o = arguments.length; f < o; f++) (e = arguments[f]) && (t3 = r(e)) && (n && (n += " "), n += t3);
+    for (var e, t2, f = 0, n = "", o = arguments.length; f < o; f++) (e = arguments[f]) && (t2 = r(e)) && (n && (n += " "), n += t2);
     return n;
   }
   var clsx_default = clsx;
@@ -28427,7 +28424,7 @@
       draft.current = null;
       const next = Number(text);
       if (!text || !Number.isFinite(next) || integer && !Number.isInteger(next) || next < 0 || next > max) {
-        setError(name + t2(" \u8ACB\u8F38\u5165 0 \u5230 ") + max + (integer ? t2(" \u4E4B\u9593\u7684\u6574\u6578\u3002") : t2(" \u4E4B\u9593\u7684\u6578\u5B57\u3002")));
+        setError(name + t(" \u8ACB\u8F38\u5165 0 \u5230 ") + max + (integer ? t(" \u4E4B\u9593\u7684\u6574\u6578\u3002") : t(" \u4E4B\u9593\u7684\u6578\u5B57\u3002")));
       } else if (next !== value) onCommit(next);
     };
     return /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(import_jsx_runtime6.Fragment, { children: [
@@ -28524,7 +28521,7 @@
 
   // ../../view-ui/LoadingSkeleton.tsx
   var import_jsx_runtime7 = __toESM(require_jsx_runtime(), 1);
-  function LoadingSkeleton({ label = t2("\u5167\u5BB9"), compact = false, lines = 3, className }) {
+  function LoadingSkeleton({ label = t("\u5167\u5BB9"), compact = false, lines = 3, className }) {
     return /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(
       "span",
       {
@@ -28545,6 +28542,7 @@
 
   // view/settings-parts.tsx
   var import_jsx_runtime8 = __toESM(require_jsx_runtime());
+  var { t: uiText } = compiledMessages(messages_compiled_default);
   var errorText = (error) => error instanceof Error ? error.message : String(error);
   function SettingsSection({ title, action, children }) {
     const id = (0, import_react56.useId)();
@@ -28566,46 +28564,47 @@
       /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { children }),
       onRetry && /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Button, { type: "button", "aria-disabled": busy || void 0, onClick: () => {
         if (!busy) onRetry();
-      }, children: t("\u91CD\u8A66") })
+      }, children: uiText("\u91CD\u8A66") })
     ] });
   }
 
   // view/QuotaProperties.tsx
   var import_jsx_runtime9 = __toESM(require_jsx_runtime());
+  var { msg: msg2, t: uiText2 } = compiledMessages(messages_compiled_default);
   var rules = [
     { enabled: "lowRemainingEnabled", percent: "lowRemainingPercent", get title() {
-      return t("\u984D\u5EA6\u5FEB\u7528\u5B8C");
+      return uiText2("\u984D\u5EA6\u5FEB\u7528\u5B8C");
     }, get label() {
-      return t("\u5269\u9918\u4F4E\u65BC");
+      return uiText2("\u5269\u9918\u4F4E\u65BC");
     }, Icon: TrendingDown },
     { enabled: "lowUsageEnabled", percent: "lowUsagePercent", get title() {
-      return t("\u7528\u91CF\u504F\u4F4E");
+      return uiText2("\u7528\u91CF\u504F\u4F4E");
     }, get label() {
-      return t("\u5DF2\u4F7F\u7528\u4F4E\u65BC");
+      return uiText2("\u5DF2\u4F7F\u7528\u4F4E\u65BC");
     }, Icon: Gauge },
     { enabled: "surplusEnabled", percent: "surplusPercent", get title() {
-      return t("\u91CD\u8A2D\u524D\u9084\u6709\u984D\u5EA6");
+      return uiText2("\u91CD\u8A2D\u524D\u9084\u6709\u984D\u5EA6");
     }, get label() {
-      return t("\u5269\u9918\u9AD8\u65BC");
+      return uiText2("\u5269\u9918\u9AD8\u65BC");
     }, Icon: Hourglass }
   ];
   function QuotaProperties({ value, disabled, save }) {
     useLocale();
     return /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { className: "quota-properties", "data-part": "quota-preferences", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(SettingsSection, { title: t("\u9031\u984D\u5EA6\u63D0\u9192"), children: /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("div", { className: "set-plate", "data-part": "settings-list", children: rules.map(({ enabled, percent, title, label, Icon: Icon2 }) => /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { className: "quota-rule", role: "group", "aria-label": title, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(SettingsSection, { title: uiText2("\u9031\u984D\u5EA6\u63D0\u9192"), children: /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("div", { className: "set-plate", "data-part": "settings-list", children: rules.map(({ enabled, percent, title, label, Icon: Icon2 }) => /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { className: "quota-rule", role: "group", "aria-label": title, children: [
         /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("strong", { children: title }),
         /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { className: "quota-conditions", children: [
-          enabled === "surplusEnabled" && /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(PropertyNumber, { Icon: Clock3, name: t("\u91CD\u8A2D\u524D\u5E7E\u5C0F\u6642\u63D0\u9192"), display: msg`重設前 ${value.leadHours} 小時`, value: value.leadHours, max: 168, disabled, onCommit: (leadHours) => save({ leadHours }) }),
+          enabled === "surplusEnabled" && /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(PropertyNumber, { Icon: Clock3, name: uiText2("\u91CD\u8A2D\u524D\u5E7E\u5C0F\u6642\u63D0\u9192"), display: msg2`重設前 ${value.leadHours} 小時`, value: value.leadHours, max: 168, disabled, onCommit: (leadHours) => save({ leadHours }) }),
           /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(PropertyNumber, { Icon: Icon2, name: label + "\uFF08%\uFF09", display: `${label} ${value[percent]}%`, value: value[percent], max: 100, disabled, onCommit: (next) => save({ [percent]: next }) })
         ] }),
         /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Switch, { "aria-label": title, checked: value[enabled], disabled, onClick: () => save({ [enabled]: !value[enabled] }) })
       ] }, enabled)) }) }),
-      /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(SettingsSection, { title: t("\u91CD\u7F6E\u524D 4 \u5C0F\u6642\u81EA\u52D5\u885D\u523A"), children: /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("div", { className: "set-plate quota-providers", "data-part": "settings-list", children: QUOTA_SPRINT_AUTO_KEYS.map((key) => {
+      /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(SettingsSection, { title: uiText2("\u91CD\u7F6E\u524D 4 \u5C0F\u6642\u81EA\u52D5\u885D\u523A"), children: /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("div", { className: "set-plate quota-providers", "data-part": "settings-list", children: QUOTA_SPRINT_AUTO_KEYS.map((key) => {
         const provider = key === "sprintAutoCodexEnabled" ? "Codex" : "Claude";
         return /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { className: "quota-provider", children: [
           /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Zap, { size: 16, "aria-hidden": "true" }),
           /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("strong", { children: provider }),
-          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Switch, { "aria-label": provider + t(" \u91CD\u7F6E\u524D 4 \u5C0F\u6642\u81EA\u52D5\u885D\u523A"), checked: value[key], disabled, onClick: () => save({ [key]: !value[key] }) })
+          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Switch, { "aria-label": provider + uiText2(" \u91CD\u7F6E\u524D 4 \u5C0F\u6642\u81EA\u52D5\u885D\u523A"), checked: value[key], disabled, onClick: () => save({ [key]: !value[key] }) })
         ] }, key);
       }) }) })
     ] });
@@ -28614,6 +28613,7 @@
   // view/MobileQuotaPreferences.tsx
   var import_react57 = __toESM(require_react());
   var import_jsx_runtime10 = __toESM(require_jsx_runtime());
+  var { t: uiText3 } = compiledMessages(messages_compiled_default);
   var message = (error) => error instanceof Error ? error.message : String(error);
   function useSettings(client, read, write) {
     const [value, setValue] = (0, import_react57.useState)(null);
@@ -28679,11 +28679,11 @@
     const feedback = /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(import_jsx_runtime10.Fragment, { children: [
       error && /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("p", { className: "mobile-error", role: "alert", children: error }),
       uncertain && /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(import_jsx_runtime10.Fragment, { children: [
-        /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("p", { children: t("\u4E3B\u6A5F\u53EF\u80FD\u5DF2\u6536\u5230\u8B8A\u66F4\u3002\u8ACB\u91CD\u8A66\u78BA\u8A8D\u7D50\u679C\u3002") }),
-        /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Button, { disabled: busy, onClick: () => pending.current && void save(pending.current.value), children: t("\u78BA\u8A8D\u4E0A\u6B21\u8B8A\u66F4") })
+        /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("p", { children: uiText3("\u4E3B\u6A5F\u53EF\u80FD\u5DF2\u6536\u5230\u8B8A\u66F4\u3002\u8ACB\u91CD\u8A66\u78BA\u8A8D\u7D50\u679C\u3002") }),
+        /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Button, { disabled: busy, onClick: () => pending.current && void save(pending.current.value), children: uiText3("\u78BA\u8A8D\u4E0A\u6B21\u8B8A\u66F4") })
       ] }),
-      !value && !busy && /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Button, { onClick: () => setRetry((value2) => value2 + 1), children: t("\u91CD\u8A66\u8B80\u53D6") }),
-      busy && !value ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(LoadingSkeleton, { label: t("\u8A2D\u5B9A") }) : (busy || saved) && /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("p", { className: "page-subtitle", role: "status", children: busy ? t("\u6B63\u5728\u5132\u5B58\u2026") : t("\u5DF2\u5132\u5B58") })
+      !value && !busy && /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Button, { onClick: () => setRetry((value2) => value2 + 1), children: uiText3("\u91CD\u8A66\u8B80\u53D6") }),
+      busy && !value ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(LoadingSkeleton, { label: uiText3("\u8A2D\u5B9A") }) : (busy || saved) && /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("p", { className: "page-subtitle", role: "status", children: busy ? uiText3("\u6B63\u5728\u5132\u5B58\u2026") : uiText3("\u5DF2\u5132\u5B58") })
     ] });
     return { value, busy: busy || uncertain, save, feedback };
   }
@@ -28697,7 +28697,7 @@
           const keys = Object.keys(patch);
           void settings.save(quotaSettingsPatch(validateQuotaSettings({ ...value, ...patch }), keys));
         } }),
-        /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("p", { className: "page-subtitle", children: t("\u6BCF 5 \u5206\u9418\u6AA2\u67E5\u9031\u984D\u5EA6\uFF0C\u6BCF\u500B\u5E33\u865F\u3001\u9031\u671F\u8207\u898F\u5247\u63D0\u9192\u4E00\u6B21\u3002\u8ACB\u5728\u300C\u5DE5\u4F5C\u901A\u77E5\u300D\u555F\u7528\u624B\u6A5F\u63A8\u64AD\u3002") })
+        /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("p", { className: "page-subtitle", children: uiText3("\u6BCF 5 \u5206\u9418\u6AA2\u67E5\u9031\u984D\u5EA6\uFF0C\u6BCF\u500B\u5E33\u865F\u3001\u9031\u671F\u8207\u898F\u5247\u63D0\u9192\u4E00\u6B21\u3002\u8ACB\u5728\u300C\u5DE5\u4F5C\u901A\u77E5\u300D\u555F\u7528\u624B\u6A5F\u63A8\u64AD\u3002") })
       ] }),
       settings.feedback
     ] });
@@ -28971,6 +28971,7 @@
 
   // view/QuotaReminders.tsx
   var import_jsx_runtime11 = __toESM(require_jsx_runtime());
+  var { msg: msg3, t: uiText4 } = compiledMessages(messages_compiled_default);
   function QuotaReminders({ client }) {
     useLocale();
     const read = (0, import_react59.useCallback)(() => client.call("system.quotaSettings"), [client]);
@@ -28993,9 +28994,9 @@
         }
       });
     };
-    if (!value) return error ? /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Notice, { tone: "bad", onRetry: refresh, children: msg`讀不到額度提醒：${error}` }) : /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(FirstRead, { label: t("\u984D\u5EA6\u63D0\u9192") });
+    if (!value) return error ? /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Notice, { tone: "bad", onRetry: refresh, children: msg3`讀不到額度提醒：${error}` }) : /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(FirstRead, { label: uiText4("\u984D\u5EA6\u63D0\u9192") });
     return /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(import_jsx_runtime11.Fragment, { children: [
-      failed && /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Notice, { tone: "bad", onRetry: failed.retry, children: msg`額度提醒沒有存到：${failed.reason}` }),
+      failed && /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Notice, { tone: "bad", onRetry: failed.retry, children: msg3`額度提醒沒有存到：${failed.reason}` }),
       /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(QuotaProperties, { value: { ...value, ...pending }, save })
     ] });
   }
@@ -29004,20 +29005,22 @@
   var import_react60 = __toESM(require_react());
 
   // view/quota-sprint-label.ts
+  var { msg: msg4, t: uiText5 } = compiledMessages(messages_compiled_default);
   var date = (at) => new Date(at).toLocaleString(getLocale(), { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
   function quotaSprintLabel(provider) {
     const sprint = provider.sprint;
-    if (!sprint) return msg`${provider.name}：尚未取得衝刺狀態`;
-    if (sprint.active) return msg`${provider.name}：${sprint.source === "manual" ? t("\u624B\u52D5") : t("\u81EA\u52D5")}衝刺中${sprint.until != null ? msg`，到 ${date(sprint.until)} 重置` : ""}`;
-    if (sprint.blocked === "unreadable") return msg`${provider.name}：讀不到額度，暫不衝刺`;
-    if (sprint.blocked === "exhausted") return msg`${provider.name}：額度已用完，無法衝刺`;
-    if (sprint.blocked === "no_reset") return msg`${provider.name}：重置時間未知，暫不衝刺`;
-    if (sprint.autoStartsAt != null) return msg`${provider.name}：每週額度重置前 4 小時（${date(sprint.autoStartsAt)}）自動開啟衝刺`;
-    return msg`${provider.name}：未開啟衝刺，使用一般限制`;
+    if (!sprint) return msg4`${provider.name}：尚未取得衝刺狀態`;
+    if (sprint.active) return msg4`${provider.name}：${sprint.source === "manual" ? uiText5("\u624B\u52D5") : uiText5("\u81EA\u52D5")}衝刺中${sprint.until != null ? msg4`，到 ${date(sprint.until)} 重置` : ""}`;
+    if (sprint.blocked === "unreadable") return msg4`${provider.name}：讀不到額度，暫不衝刺`;
+    if (sprint.blocked === "exhausted") return msg4`${provider.name}：額度已用完，無法衝刺`;
+    if (sprint.blocked === "no_reset") return msg4`${provider.name}：重置時間未知，暫不衝刺`;
+    if (sprint.autoStartsAt != null) return msg4`${provider.name}：每週額度重置前 4 小時（${date(sprint.autoStartsAt)}）自動開啟衝刺`;
+    return msg4`${provider.name}：未開啟衝刺，使用一般限制`;
   }
 
   // view/QuotaSprintControls.tsx
   var import_jsx_runtime12 = __toESM(require_jsx_runtime());
+  var { msg: msg5, t: uiText6 } = compiledMessages(messages_compiled_default);
   function QuotaSprintControls({ snapshot, scope, provider, onChange }) {
     useLocale();
     const [busy, setBusy] = (0, import_react60.useState)(false);
@@ -29050,19 +29053,19 @@
         }
       }
     }
-    return /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("section", { className: "quota-sprint-controls", "aria-label": t("\u885D\u523A\u6A21\u5F0F"), children: [
+    return /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("section", { className: "quota-sprint-controls", "aria-label": uiText6("\u885D\u523A\u6A21\u5F0F"), children: [
       (provider ? [provider] : ["codex", "claude"]).map((selected) => {
         const providers = snapshot.providers.filter((account) => quotaSprintProvider(account.id) === selected);
         if (!providers.length) return null;
         const name = selected === "codex" ? "Codex" : "Claude";
         const current = snapshot.sprintModes?.[selected] ?? snapshot.sprintMode ?? "auto";
-        return /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("section", { className: "quota-sprint-provider", "aria-label": msg`${name} 衝刺模式`, children: [
+        return /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("section", { className: "quota-sprint-provider", "aria-label": msg5`${name} 衝刺模式`, children: [
           /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("h2", { children: [
             name,
             " ",
-            t("\u885D\u523A\u6A21\u5F0F")
+            uiText6("\u885D\u523A\u6A21\u5F0F")
           ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("div", { className: "quota-sprint-choices", role: "group", "aria-label": msg`${name} 衝刺模式選擇`, children: [["auto", t("\u81EA\u52D5")], ["on", t("\u958B\u555F")], ["off", t("\u95DC\u9589")]].map(([mode, label]) => /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("div", { className: "quota-sprint-choices", role: "group", "aria-label": msg5`${name} 衝刺模式選擇`, children: [["auto", uiText6("\u81EA\u52D5")], ["on", uiText6("\u958B\u555F")], ["off", uiText6("\u95DC\u9589")]].map(([mode, label]) => /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
             Pressable,
             {
               className: `btn ${current === mode ? "primary" : ""}`,
@@ -29076,14 +29079,15 @@
           /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("div", { className: "quota-sprint-status", "aria-live": "polite", children: providers.map((account) => /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("p", { children: quotaSprintLabel(account) }, account.id)) })
         ] }, selected);
       }),
-      /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("p", { className: "page-subtitle", children: t("\u958B\u555F\u5F8C\u53EF\u8D85\u904E\u4E00\u822C\u984D\u5EA6\u4E0A\u9650\uFF0C\u76F4\u5230\u5E33\u865F\u91CD\u7F6E\u3002\u95DC\u9589\u6703\u6062\u5FA9\u4E00\u822C\u9650\u5236\uFF0C\u5305\u542B\u6D88\u8017\u904E\u5FEB\u715E\u8ECA\u3002") }),
-      busy && /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("p", { role: "status", className: "page-subtitle", children: t("\u6B63\u5728\u5132\u5B58\u2026") }),
+      /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("p", { className: "page-subtitle", children: uiText6("\u958B\u555F\u5F8C\u53EF\u8D85\u904E\u4E00\u822C\u984D\u5EA6\u4E0A\u9650\uFF0C\u76F4\u5230\u5E33\u865F\u91CD\u7F6E\u3002\u95DC\u9589\u6703\u6062\u5FA9\u4E00\u822C\u9650\u5236\uFF0C\u5305\u542B\u6D88\u8017\u904E\u5FEB\u715E\u8ECA\u3002") }),
+      busy && /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("p", { role: "status", className: "page-subtitle", children: uiText6("\u6B63\u5728\u5132\u5B58\u2026") }),
       error && /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("p", { role: "alert", children: error })
     ] });
   }
 
   // view/index.tsx
   var import_jsx_runtime13 = __toESM(require_jsx_runtime());
+  var { t: uiText7 } = compiledMessages(messages_compiled_default);
   var view = globalThis.atelierView;
   function Sprint({ state }) {
     useLocale();
@@ -29099,8 +29103,8 @@
     };
     return value ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(QuotaSprintControls, { snapshot: { ...value, providers: value.accounts ?? value.providers }, scope: view, provider: state.params.provider === "codex" || state.params.provider === "claude" ? state.params.provider : void 0, onChange: choose }) : error ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("p", { role: "alert", children: [
       error,
-      /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Pressable, { onClick: refresh, children: t("\u91CD\u8A66") })
-    ] }) : /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(LoadingSkeleton, { label: t("\u984D\u5EA6") });
+      /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Pressable, { onClick: refresh, children: uiText7("\u91CD\u8A66") })
+    ] }) : /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(LoadingSkeleton, { label: uiText7("\u984D\u5EA6") });
   }
   function App() {
     const [state, setState] = (0, import_react61.useState)({ active: false, params: {} });

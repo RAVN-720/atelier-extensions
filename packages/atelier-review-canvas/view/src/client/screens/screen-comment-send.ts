@@ -1,4 +1,6 @@
-import { msg, t as uiText } from '../../../../messages'
+import viewCatalog from '../../../../messages.compiled.json'
+import { compiledMessages } from '../../../../../../view-ui/catalog'
+const { msg, t: uiText } = compiledMessages(viewCatalog)
 import type { WorkspaceClient } from '../transport'
 import type { TestReport, TestReportShot } from '../../shared/stage-review-content'
 import { STAGE_DECISION_MAX_ATTACHMENTS } from '../../shared/chat-attachments'

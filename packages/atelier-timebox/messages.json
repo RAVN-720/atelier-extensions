@@ -1,7 +1,4 @@
-import { messages } from '../../view-ui/i18n'
-export { getLocale, useLocale } from '../../view-ui/i18n'
-
-export const { t, msg } = messages({
+{
   "Google 上沒有可以選的日曆。": "There are no calendars to choose from on Google.",
   "Google 授權已失效，請重新連線。": "Google Authorization has expired. Please reconnect.",
   "Google 日曆": "Google Calendar",
@@ -317,4 +314,4 @@ export const { t, msg } = messages({
   "，接著 {0} {1}": "Then {0} {1}",
   "，會移到明天。": "It will be moved to tomorrow.",
   "，空出 {0}": ", leave {0} available"
-})
+}
