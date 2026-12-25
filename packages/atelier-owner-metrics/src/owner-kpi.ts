@@ -11,6 +11,10 @@ import type { IncidentAssessment, IncidentEnd } from '@atelier-main/workflow-inc
 import type { OwnerMetricsEnv } from './index'
 
 interface Kernel {
+  point_rule(index: number): number
+  delivery_state(canceled: boolean, done: boolean, live: boolean, judged: boolean, failed: boolean): number
+  delivery_failed(attempts: number): number
+  delivery_retry(attempts: number): number
   counter_rule(index: number): number
   counter_days(days: number): number
   stage_flags(failed: boolean, awaiting: boolean, removed: boolean, attempt: number): number
@@ -60,7 +64,7 @@ export function intakePolicy(): Pick<Kernel, 'dimension' | 'intake_points' | 'in
 export function moodPolicy(): Pick<Kernel, 'mood_limit' | 'mood_pending' | 'mood_capacity'> {
   return kernel()
 }
-export function pointsPolicy(): Pick<Kernel, 'delivery_stage' | 'delivery_time'> {
+export function pointsPolicy(): Pick<Kernel, 'delivery_stage' | 'delivery_time' | 'delivery_state' | 'delivery_retry' | 'delivery_failed' | 'point_rule'> {
   return kernel()
 }
 function nullable(n: number) { return Number.isNaN(n) ? null : n }

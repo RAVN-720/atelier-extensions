@@ -400,6 +400,21 @@ describe('work points v2 against the database', () => {
   })
 
   const settled = () => workPointsSettled(db(), NOW - 7 * DAY, NOW, NOW)
+  it('keeps complete complexity payloads while syncing a snapshot and rolls back failed writes', () => {
+    const ids = Array.from({ length: 16 }, () => task())
+    const text = JSON.stringify({ evidence: '大'.repeat(16000) })
+    db().prepare('UPDATE tasks SET complexity=?').run(text)
+    db().exec(`CREATE TEMP TRIGGER stop_sync BEFORE INSERT ON work_points_v2
+      WHEN (SELECT count(*) FROM work_points_v2) = 5 BEGIN SELECT RAISE(ABORT, 'test rollback'); END`)
+    try {
+      expect(settled).toThrow('test rollback')
+      expect(db().prepare('SELECT count(*) FROM work_points_v2').pluck().get()).toBe(0)
+    } finally { db().exec('DROP TRIGGER stop_sync') }
+    expect(settled()).toBe(false)
+    for (const id of ids) expect(JSON.parse(row(id)!.estimate as string)).toEqual({ v1Points: null, complexity: text })
+    expect(workPointsDrift(db(), NOW)).toEqual({ checks: 0, same: 0, withinOneStep: 0, meanSteps: null })
+  })
+
   const provisional = () => workPointsRecoverable(db(), NOW - 7 * DAY, NOW, NOW)
   it.each([
     ['a judgment still to come', () => { task() }, false, [false, false]],

@@ -6,6 +6,8 @@ The package owns policy and rendering. Metric judgments use the loader's package
 
 The scoreboard streams stage attempts, asks and incident assessments from SQLite. It aggregates task reworks and tokens per completed task and reuses complete days for the seven-day rates. Rust classifies failures and retries, tests counter significance and applies the shared readiness rules for seven- and fourteen-day verdicts.
 
+Work point synchronization snapshots eligible IDs and origins, then reads one complexity payload at a time within the same transaction. Rust selects the delivery state and retry delay. Drift readings stream from SQLite.
+
 Stage histories stream from SQLite. Rust tracks the current delivery and checks release evidence.
 Deployment presence spans the workflow, while proof of success starts over at each new Dev head.
 The host retains distinct checkout paths and the latest eight stage summaries, six test results and last verification for the prompt.
