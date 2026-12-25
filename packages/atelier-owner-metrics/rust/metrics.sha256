@@ -1,0 +1,3 @@
+262fcdb32da0bb435600c5882f3a112b0fd4262d005e5e2315a0cb8ac45d161e  rust/build.sh
+7ab22fa3b2b9c86bc6df134fec7d6a914a2aaa60c0e4c5287821af2f97e6c29f  rust/metrics.rs
+b2f5960bc43c835c415c5ee89969b3dfe4abcf4d69a1e35a1833397986a3d791  src/metrics-wasm.json

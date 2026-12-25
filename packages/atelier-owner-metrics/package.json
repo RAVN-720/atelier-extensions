@@ -3,7 +3,7 @@
   "displayName": "Owner Metrics",
   "displayNames": {"zh-TW": "負責人指標", "en": "Owner Metrics"},
   "tags": ["owners", "metrics"],
-  "version": "1.3.2",
+  "version": "1.3.3",
   "description": "Optional owner metrics, scoring, work assessment and analytics views",
   "private": true,
   "type": "commonjs",
@@ -37,7 +37,7 @@
     "README.md"
   ],
   "scripts": {
-    "build": "esbuild src/index.ts --bundle --platform=node --target=node22 --format=cjs --outfile=index.cjs && npm run build:view",
+    "build": "shasum -a 256 -c rust/metrics.sha256 && esbuild src/index.ts --bundle --platform=node --target=node22 --format=cjs --outfile=index.cjs && npm run build:view",
     "build:view": "esbuild view/index.tsx --bundle --platform=browser --format=iife --target=safari15 --jsx=automatic --minify --legal-comments=eof --outfile=dist/metrics-view.js",
     "test:integration": "vitest run"
   },

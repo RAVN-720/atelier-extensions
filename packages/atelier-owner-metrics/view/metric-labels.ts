@@ -8,4 +8,7 @@ export const ownerKpiLabels: Record<OwnerKpiId, string> = {
 }
 
 
-export {OWNER_KPI_BETTER} from '../src/kpi-policy'
+/** Lead time improves downward; the other KPIs upward. */
+export const OWNER_KPI_BETTER: Record<OwnerKpiId, 'lower' | 'higher'> = {
+  lead_time: 'lower', points_per_attention_hour: 'higher', self_initiated_share: 'higher', project_progress: 'higher'
+}
