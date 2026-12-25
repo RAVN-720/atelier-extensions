@@ -1,6 +1,6 @@
 {
   "name": "atelier-usage-analytics",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "displayName": "Usage Analytics",
   "displayNames": {"zh-TW": "用量分析", "en": "Usage Analytics"},
   "tags": ["quota", "metrics"],
@@ -43,7 +43,7 @@
     "README.md"
   ],
   "scripts": {
-    "build": "esbuild src/index.ts --bundle --platform=node --target=node22 --format=cjs --outfile=index.cjs && npm run build:view && npm run build:efficiency",
+    "build": "shasum -a 256 -c rust/policy.sha256 && esbuild src/index.ts --bundle --platform=node --target=node22 --format=cjs --outfile=index.cjs && npm run build:view && npm run build:efficiency",
     "build:view": "esbuild view/index.tsx --bundle --platform=browser --target=safari15 --format=iife --jsx=automatic --minify --legal-comments=eof --outfile=dist/usage-analytics-view.js",
     "test": "npm run test:view",
     "test:view": "vitest run --config vitest.view.config.mjs",

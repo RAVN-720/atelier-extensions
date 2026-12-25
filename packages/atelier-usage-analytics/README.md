@@ -32,3 +32,9 @@ Efficiency replays each task against the preceding 30 days of already delivered 
 The reference is the workspace median tokens per original point times the intake points. The forecast averages this rate and the median rate of eight nearest tasks. Distance sums absolute point and dimension differences, plus two for each mismatch of project and workflow family. More recent deliveries break ties. Calibrated points express the forecast in units of the workspace rate and can exceed nine. Neither the original score nor delivery credit or scheduling changes. The paired weighted absolute percentage error is total absolute error over total observed tokens, available for at least five comparable deliveries. Open tasks are tracked separately. The largest positive differences show the largest identifiable step, rework and retry shares. These are investigation leads, not causal findings.
 
 Each trend bar divides tokens for the trailing seven days of live deliveries (including covered duplicates) by net v2 credit for those same deliveries. At least five positive-credit tasks are required. Totals above the chart retain v1 credit, adjusted for rework and reopens.
+
+## Rebuild the analytics kernel
+
+Run `sh rust/build.sh` with Rust and the `wasm32-unknown-unknown` target installed. This runs native tests, rebuilds the embedded module and updates checksums. Then run `npm run build`. The package build checks both Rust sources and the embedded module before bundling.
+
+The host reads the ledger, identifies accounts, maps display labels, preserves locale ordering and supplies alarm gains. Rust computes ranking, hourly summaries, forecasts, calibration errors and trend windows from numeric rows. The adapter releases the instance after errors or when its linear memory exceeds 8 MiB.

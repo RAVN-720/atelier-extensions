@@ -1,0 +1,311 @@
+mod calibration;
+use serde::Serialize;
+use std::cmp::Ordering;
+
+const HOUR: f64 = 3_600_000.;
+const LIMIT: usize = 30;
+
+// Input is fixed-width little-endian numeric rows. Labels and identifiers
+// never cross the Wasm boundary. NaN denotes a missing reading.
+fn numbers<const N: usize>(row: &[u8]) -> [f64; N] {
+    std::array::from_fn(|i| f64::from_le_bytes(row[i * 8..i * 8 + 8].try_into().unwrap()))
+}
+fn weight([model, input, cache, output]: [f64; 4]) -> (f64, bool) {
+    let input = input.max(0.);
+    let cached = cache.max(0.).min(input);
+    let rate = if model == 2. { 5. } else { 8. };
+    (
+        input - cached + cached * 0.1 + output.max(0.) * rate,
+        model != 0. && cache.is_nan() && input > 0.,
+    )
+}
+
+#[derive(Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Entry {
+    row: usize,
+    accounts: Vec<usize>,
+    runs: usize,
+    input_tokens: f64,
+    cached_input_tokens: f64,
+    output_tokens: f64,
+    weighted_tokens: f64,
+    last_at: f64,
+    estimated: bool,
+    share: f64,
+    #[serde(skip)]
+    kind: usize,
+}
+fn order(a: &Entry, b: &Entry) -> Ordering {
+    b.weighted_tokens
+        .total_cmp(&a.weighted_tokens)
+        .then(b.last_at.total_cmp(&a.last_at))
+        .then(a.kind.cmp(&b.kind))
+        .then(a.row.cmp(&b.row))
+}
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Ranking {
+    total_weighted_tokens: f64,
+    accounts: Vec<(usize, f64, f64)>,
+    all_accounts: Vec<(usize, f64, f64)>,
+    entries: Vec<Entry>,
+}
+fn ranking(data: &[u8]) -> Option<Ranking> {
+    if data.len() % 64 != 0 {
+        return None;
+    }
+    let mut groups: Vec<Entry> = vec![];
+    let mut weights: Vec<(bool, f64)> = vec![];
+    let mut total = 0.;
+    for raw in data.chunks_exact(64) {
+        let [model, input, cache, output, at, account, group, row] = numbers(raw);
+        let (cost, estimated) = weight([model, input, cache, output]);
+        // Negative one-based indices identify seeded accounts.
+        let seeded = account < 0.;
+        let account = (account.abs() as usize).checked_sub(1)?;
+        if account == weights.len() {
+            weights.push((seeded, 0.))
+        }
+        weights.get_mut(account)?.1 += cost;
+        total += cost;
+        let id = group as usize / 3;
+        if id == groups.len() {
+            groups.push(Entry {
+                row: row as usize,
+                kind: group as usize % 3,
+                last_at: at,
+                ..Default::default()
+            });
+        }
+        let e = groups.get_mut(id)?;
+        if !e.accounts.contains(&account) {
+            e.accounts.push(account)
+        }
+        e.runs += 1;
+        e.input_tokens += input;
+        e.cached_input_tokens += if cache.is_nan() { 0. } else { cache };
+        e.output_tokens += output;
+        e.weighted_tokens += cost;
+        e.last_at = e.last_at.max(at);
+        e.estimated |= estimated;
+    }
+    let share = |cost: f64| {
+        if total > 0. {
+            (cost / total * 1000.).round() / 10.
+        } else {
+            0.
+        }
+    };
+    let mut top: [Vec<Entry>; 3] = Default::default();
+    for e in groups.into_iter().filter(|e| e.weighted_tokens > 0.) {
+        let list = &mut top[e.kind];
+        let pos = list.partition_point(|item| order(item, &e).is_lt());
+        if pos < LIMIT {
+            list.insert(pos, e);
+            list.truncate(LIMIT)
+        }
+    }
+    let mut entries: Vec<_> = top.into_iter().flatten().collect();
+    entries.sort_unstable_by(order);
+    for e in &mut entries {
+        e.share = share(e.weighted_tokens);
+        e.weighted_tokens = e.weighted_tokens.round();
+    }
+    let mut accounts = vec![];
+    let mut all_accounts = vec![];
+    let mut unknown = 0.;
+    for (i, (seeded, w)) in weights.into_iter().enumerate() {
+        if w <= 0. {
+            continue;
+        }
+        let item = (i, w.round(), share(w));
+        all_accounts.push(item);
+        if seeded {
+            accounts.push(item)
+        } else {
+            unknown += w
+        }
+    }
+    if unknown > 0. {
+        accounts.push((usize::MAX, unknown.round(), share(unknown)))
+    }
+    Some(Ranking {
+        total_weighted_tokens: total.round(),
+        accounts,
+        all_accounts,
+        entries,
+    })
+}
+
+#[derive(Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Hour {
+    at: f64,
+    used_percent: Option<f64>,
+    burn_percent: Option<f64>,
+    sustainable_percent: Option<f64>,
+    tasks: usize,
+    points: f64,
+    tokens: f64,
+    tokens_per_point: Option<f64>,
+    #[serde(skip)]
+    scored: f64,
+}
+
+fn pacing(data: &[u8]) -> Option<Vec<Hour>> {
+    let (header, data) = data.split_at_checked(32)?;
+    let [start, end, cap, count] = numbers(header);
+    let n = ((end - start) / HOUR).ceil() as usize;
+    if n > 24 * 366 {
+        return None;
+    }
+    let (samples, work) = data.split_at_checked((count as usize).checked_mul(32)?)?;
+    if work.len() % 24 != 0 {
+        return None;
+    }
+    let mut hours: Vec<_> = (0..n)
+        .map(|i| Hour {
+            at: start + HOUR * i as f64,
+            ..Default::default()
+        })
+        .collect();
+    for raw in samples.chunks_exact(32) {
+        let [at, used, reset, gain] = numbers(raw);
+        if at < start {
+            continue;
+        }
+        if let Some(h) = hours.get_mut(((at - start) / HOUR) as usize) {
+            h.used_percent = Some(used);
+            *h.burn_percent.get_or_insert(0.) += gain;
+            h.sustainable_percent =
+                (reset > at).then(|| (cap - used).max(0.) / ((reset - at) / HOUR));
+        }
+    }
+    for raw in work.chunks_exact(24) {
+        let [bucket, tokens, points] = numbers(raw);
+        if bucket < 0. || bucket.fract() != 0. {
+            continue;
+        }
+        if let Some(h) = hours.get_mut(bucket as usize) {
+            h.tasks += 1;
+            h.tokens += tokens;
+            h.points += points;
+            if points > 0. {
+                h.scored += tokens
+            }
+        }
+    }
+    for h in &mut hours {
+        h.tokens_per_point = (h.points > 0.).then(|| h.scored / h.points)
+    }
+    Some(hours)
+}
+
+fn run(method: u32, data: &[u8]) -> Option<Vec<u8>> {
+    match method {
+        0 => serde_json::to_vec(&ranking(data)?).ok(),
+        1 => serde_json::to_vec(&pacing(data)?).ok(),
+        2 if data.len() == 32 => serde_json::to_vec(&weight(numbers(data))).ok(),
+        3..=5 => calibration::run(method, data),
+        _ => None,
+    }
+}
+thread_local! { static BUFFER:std::cell::RefCell<Vec<u8>>=const{std::cell::RefCell::new(Vec::new())}; }
+#[unsafe(no_mangle)]
+pub extern "C" fn reserve(n: usize) -> *mut u8 {
+    BUFFER.with_borrow_mut(|b| {
+        b.resize(n, 0);
+        b.as_mut_ptr()
+    })
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn evaluate(method: u32) -> usize {
+    BUFFER.with_borrow_mut(|b| {
+        *b = run(method, b).unwrap_or_default();
+        b.len()
+    })
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn output() -> *const u8 {
+    BUFFER.with_borrow(|b| b.as_ptr())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn bytes(v: &[f64]) -> Vec<u8> {
+        v.iter().flat_map(|v| v.to_le_bytes()).collect()
+    }
+    #[test]
+    fn weights() {
+        assert_eq!(weight([1., 100., 900., 10.]), (90., false));
+        assert_eq!(weight([2., 100., f64::NAN, 10.]), (150., true));
+        assert_eq!(weight([0., -100., -1., -1.]), (0., false));
+    }
+    #[test]
+    fn stable_cutoff_and_legacy_accounts() {
+        let mut v = vec![];
+        for i in 0..99 {
+            v.extend([
+                1.,
+                1.,
+                0.,
+                0.,
+                1.,
+                if i % 2 == 0 { -1. } else { 2. },
+                (i * 3 + 2 - i % 3) as f64,
+                i as f64,
+            ]);
+        }
+        let r = ranking(&bytes(&v)).unwrap();
+        assert_eq!(r.accounts, [(0, 50., 50.5), (usize::MAX, 49., 49.5)]);
+        assert_eq!(r.entries.len(), 90);
+        assert_eq!(r.entries[0].row, 2);
+        assert_eq!(r.entries[89].row, 87);
+    }
+    #[test]
+    fn hourly_boundaries_and_missing_data() {
+        let h = pacing(&bytes(&[
+            0.,
+            3. * HOUR,
+            95.,
+            4.,
+            -1.,
+            4.,
+            HOUR,
+            1.,
+            0.,
+            5.,
+            HOUR,
+            1.,
+            HOUR,
+            10.,
+            HOUR,
+            5.,
+            3. * HOUR,
+            50.,
+            0.,
+            40.,
+            0.,
+            100.,
+            0.,
+            0.,
+            20.,
+            2.,
+        ]))
+        .unwrap();
+        assert_eq!(h[0].sustainable_percent, Some(90.));
+        assert_eq!(h[0].burn_percent, Some(1.));
+        assert_eq!(h[0].tokens, 120.);
+        assert_eq!(h[0].tokens_per_point, Some(10.));
+        assert_eq!(h[1].sustainable_percent, None);
+        assert_eq!(h[2].used_percent, None);
+    }
+    #[test]
+    fn malformed_input() {
+        assert!(ranking(&[0; 63]).is_none());
+        assert!(ranking(&[0; 64]).is_none());
+        assert!(pacing(&[0; 33]).is_none());
+    }
+}

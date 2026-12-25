@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { initDb, getDb } from '@atelier-main/db'
 import { getUsageRanking } from '@atelier-main/usage-analytics'
 import { resetExtensionsForTest } from '@atelier-main/extensions/registry'
-import { runWeight } from '../src/ranking'
+import { runWeight } from '../src/index'
 import { registerAnalytics } from './extension'
 
 const directory = mkdtempSync(join(tmpdir(), 'atelier-usage-ranking-')), previous = process.env.ATELIER_DATA
