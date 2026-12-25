@@ -7,4 +7,4 @@ rustc --edition 2021 --test rust/timebox.rs -o "$tmp/tests"
 "$tmp/tests"
 rustc --edition 2021 --crate-type cdylib --target wasm32-unknown-unknown -C opt-level=z -C strip=symbols -C panic=abort -C link-arg=-zstack-size=65536 rust/timebox.rs -o "$tmp/timebox.wasm"
 printf '{"wasm":"%s"}\n' "$(base64 < "$tmp/timebox.wasm" | tr -d '\n')" > src/shared/timebox-wasm.json
-shasum -a 256 rust/build.sh rust/timebox.rs src/shared/timebox-wasm.json > rust/timebox.sha256
+shasum -a 256 rust/build.sh rust/timebox.rs rust/repeat.rs rust/report.rs src/shared/timebox-wasm.json > rust/timebox.sha256

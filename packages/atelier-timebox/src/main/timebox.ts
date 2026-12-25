@@ -6,11 +6,11 @@ import type {
 } from '../shared/contracts/timebox'
 import { computeTimeboxNow, activeBlock, blockStartedAt, earlyGap, isWorkBlock, newPlanBlock, placeDay, type FocusLabels, type PlanBlock } from '../shared/timebox-placement'
 import { buildReplan, displayTitle, ReplanError, type ReplanEvent } from '../shared/timebox-replan'
-import { parseTimeboxReport, REPORT_MAX_MINUTES, type TimeboxReport } from '../shared/timebox-report'
 import { EditError, planEdit, RESIZE_MIN_MINUTES, RESIZE_STEP, type EditAction, type EditOutcome } from '../shared/timebox-edit'
 import { GUESS_TEXT_MAX, guessNewItem, ITEM_MINUTES_MAX, ITEM_MINUTES_MIN, ITEM_TITLE_MAX } from '../shared/timebox-guess'
-import { checkRepeatRule, nextOccurrence, occursOn, remainingRule, repeatLabel } from '../shared/timebox-repeat'
 import {
+  parseTimeboxReport, REPORT_MAX_MINUTES, type TimeboxReport,
+  checkRepeatRule, nextOccurrence, occursOn, remainingRule, repeatLabel,
   classifyWork, CLASS_REASONS, defaultFocusEstimate, FRAGMENT_ESTIMATES, fragmentKindKey,
   FREE_KIND_KEY, learnedEstimate, taskKindKey, type ClassDecision, type TimeboxSettings, type WorkFacts
 } from '../shared/timebox-rules'

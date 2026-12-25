@@ -1,4 +1,6 @@
 //! Minute-based calendar math. Host retains the calendar, clock, ids and labels.
+mod repeat;
+mod report;
 use std::cell::RefCell;
 
 #[derive(Debug, Clone, Copy)]
