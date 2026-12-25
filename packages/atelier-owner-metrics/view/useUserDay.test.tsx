@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { WorkspaceClient } from '@atelier-client/transport'
 import type { UserDayReport } from '@atelier-shared/contracts/owners'
 import { userDayFixture } from '@atelier-client/test-fixtures/user-day'
-import { useUserDay } from './useUserDay'
+import { useOwnerMetrics, useUserDay } from './useUserDay'
 
 beforeEach(() => Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true }))
 afterEach(cleanup)
@@ -122,4 +122,45 @@ it('evicts old detached reports without dropping active dates or the two most re
   render(<><Consumer client={t.client} name="today"/><Consumer client={t.client} name="yesterday" offset={-1}/>
     <Consumer client={t.client} name="older" offset={-2}/></>)
   expect(['active', 'second', 'today', 'yesterday', 'older'].map(score)).toEqual(['91', '91', '50', '49', 'pending'])
+})
+
+function Metrics({ client, owner, name }: { client: WorkspaceClient; owner: string; name: string }) {
+  const { value } = useOwnerMetrics(client, owner)
+  return <output aria-label={name}>{value?.map(metric => metric.label).join(',') ?? 'pending'}</output>
+}
+
+it('shares a profile read and keeps the newer active metrics on both surfaces', async () => {
+  const t = fixture()
+  const sample = (label: string) => ({ metrics: [{ status: 'paused', label: 'skip' }, { status: 'active', label }] } as unknown as UserDayReport)
+  render(<><Metrics client={t.client} name="left" owner="A"/><Metrics client={t.client} name="right" owner="A"/></>)
+  expect(t.requests).toHaveLength(1)
+  await waitFor(() => expect(t.watch).toHaveBeenCalledTimes(1))
+  act(() => t.change())
+  expect(t.requests[0].signal?.aborted).toBe(true)
+  await act(async () => t.requests[1].resolve(sample('New')))
+  await act(async () => t.requests[0].resolve(sample('Old')))
+  expect([score('left'), score('right')]).toEqual(['New', 'New'])
+  act(() => t.change())
+  await act(async () => t.requests[2].reject(new Error('Offline')))
+  expect([score('left'), score('right')]).toEqual(['New', 'New'])
+})
+
+it('bounds inactive profiles separately and keeps mounted readers and recent values on remount', async () => {
+  const t = fixture()
+  const ui = (owner: string) => <><Metrics client={t.client} name="pinned" owner="pinned"/><Metrics client={t.client} name="other" owner={owner}/></>
+  const { rerender } = render(ui('0'))
+  const resolve = (index: number, label: string) => act(async () => {
+    t.requests[index].resolve({ metrics: [{ status: 'active', label }] } as unknown as UserDayReport)
+  })
+  await resolve(0, 'held')
+  await resolve(1, '0')
+  for (let i = 1; i <= 12; i++) {
+    rerender(ui(String(i)))
+    await resolve(i + 1, String(i))
+  }
+  rerender(ui('11'))
+  expect(score('other')).toBe('11')
+  rerender(ui('0'))
+  expect(score('other')).toBe('pending')
+  expect(score('pinned')).toBe('held')
 })
