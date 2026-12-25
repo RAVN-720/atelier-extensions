@@ -1,6 +1,6 @@
 import type { PromptChoice, PromptDecision, PromptDestination, PromptIssue, PromptMoveTarget, PromptProposal } from '../view/shared/contracts/workflow-prompts'
 import { lastJsonValue } from '../dist/shared/model-json.js'
-import { exposesHiddenText, matches, instructionGroups, diffText, draftSentences, draftCells, layoutKernel, readPositions, sentenceTexts, supersededByOverlap, applyEdits, hiddenLines, hiddenRegions, orderEdits, promptLines, promptSentences, removalRange, type PromptLine, type PromptSentence } from '../rust/prompt.cjs'
+import { marked, columns, sameLinks, planGuide, exposesHiddenText, matches, instructionGroups, diffText, draftSentences, draftCells, layoutKernel, readPositions, sentenceTexts, supersededByOverlap, applyEdits, hiddenLines, hiddenRegions, orderEdits, promptLines, promptSentences, removalRange, type PromptLine, type PromptSentence } from '../rust/prompt.cjs'
 
 /**
  * 優化, without its model: start from the draft, carry out the decisions, handle
@@ -533,10 +533,10 @@ export class PromptPlan {
     if (item.kind === 'locate') { this.locate(item, answer); return }
     const text = typeof answer.text === 'string' ? line(answer.text) : ''
     if (!text) throw new ItemError('沒有拿到可用的結果')
-    if (item.kind !== 'rewrite' && links(text) !== links(item.edited)) throw new ItemError('結果改到了連結')
+    if (item.kind !== 'rewrite' && !sameLinks(text, item.edited)) throw new ItemError('結果改到了連結')
     if (item.kind === 'carry_line') {
       const line = this.lines.find(row => row.op === item.id)!
-      if (text.includes('\n') || (line.range.kind === 'header' ? columns(text) !== columns(item.edited) : MARKED.test(text))) throw new ItemError('結果不是同樣格式的一行')
+      if (text.includes('\n') || (line.range.kind === 'header' ? columns(text) !== columns(item.edited) : marked(text))) throw new ItemError('結果不是同樣格式的一行')
       line.text = text
       return
     }
@@ -547,7 +547,7 @@ export class PromptPlan {
       this.cells[place].whole = { text, op }
       if (item.kind === 'carry') this.cells[place].decisionId = owner.decision?.id ?? null
     } else if (item.kind === 'carry_new') {
-      if (text.includes('\n') || MARKED.test(text) || !this.fits(owner.cell!, text, 1)) throw new ItemError('結果不是一句話')
+      if (text.includes('\n') || marked(text) || !this.fits(owner.cell!, text, 1)) throw new ItemError('結果不是一句話')
       this.cells[owner.cell!].whole = { text, op }
     } else {
       const most = item.kind === 'rewrite' ? 1 : Math.max(1, pieces(sentenceTexts(item.edited))), cell = this.cells[item.sentence]
@@ -611,7 +611,7 @@ export class PromptPlan {
   }
   /** `fits`, as one sentence in the original's own form: no marker of its own, and lines only where the original has them. */
   private oneSentence(index: number, text: string, most: number): boolean {
-    return (!text.includes('\n') || this.cells[index].text.includes('\n')) && !MARKED.test(text) && this.fits(index, text, most)
+    return (!text.includes('\n') || this.cells[index].text.includes('\n')) && !marked(text) && this.fits(index, text, most)
   }
 
   private locate(item: Extract<PlanItem, { kind: 'locate' }>, answer: Record<string, unknown>): void {
@@ -818,14 +818,8 @@ const told = (asked: readonly PromptDecision[]): string => asked.map(({ span, ch
 const add = (kept: Map<string, number>, text: string) => { kept.set(text, (kept.get(text) ?? 0) + 1) }
 const take = (kept: Map<string, number>, text: string) => { const count = (kept.get(text) ?? 0) - 1; if (count > 0) kept.set(text, count); else kept.delete(text) }
 
-/** What would make a line something other than a sentence: a heading, a list, a quote, a table, a fence, a comment, a rule. */
-const MARKED = /^\s*(?:#|[-*+]\s|\d+[.)]\s|>|\||```|~~~|<!--|@\S|---)/
 /** Sentences, counting clauses a semicolon joins as one. */
 const pieces = (sentences: readonly string[]): number => sentences.filter((text, index) => index === sentences.length - 1 || !/[；;]$/.test(text)).length
-
-/** The cells of a table row, and where a text's links lead: what a carried text has to keep. */
-const columns = (text: string) => /^\|.*\|$/.test(text) ? text.split(/(?<!\\)\|/).length : 0
-const links = (text: string) => [...text.matchAll(/\]\(([^)\s]*)/g)].map(match => match[1]).sort().join('\n')
 
 /** A sentence as it is stored: one line of text, its own continuation lines kept. */
 const line = (text: string) => text.replace(/\r\n?/g, '\n').trim()
@@ -844,15 +838,5 @@ ${input.kept.length ? `\nThese sentences stay exactly as they are:\n${input.kept
 Items:
 ${input.items.map(item => JSON.stringify(item)).join('\n')}
 
-What each kind of item asks for:
-- rewrite: fix the fault named in "reason" in that sentence, keeping its meaning and staying one sentence. Answer {"id", "text"}; leave the item out when you cannot fix it without inventing a requirement.
-- instruct: follow "instruction" (any language) in the named sentences, about the quoted words. Answer {"id", "edits": [{"sentence": <number>, "text": <the whole new sentence, or "" to remove it>}]}; when "instruction" is a numbered list also "done": the numbers you carried out in full.
-- whole: follow "instruction" for the prompt as a whole, changing only the named sentences. Answer {"id", "edits": [...]} as above; to add a rule, put it on a new line after the sentence it follows. Text marked 照寫 is written exactly as it is.
-- carry: "edited" is how the person rewrote the sentence "shown", a translation of "text". Answer {"id", "text"}: "text" changed to say what "edited" says, in the language of "text", untouched where the meaning is the same.
-- carry_new: answer {"id", "text"}: "edited" written in the language of the instructions.
-- carry_line: a heading or the head of a table. Answer {"id", "text"}: "edited" written in the language of the instructions as one line in the same form, without a heading marker; "text", when not null, is what it says now.
-Carried texts keep the cells of a table row and every link's address as "edited" has them.
-- locate: "words" were selected in "shown", a translation of "text". Answer {"id", "words"}: the exact part of "text" that says them, copied character for character and occurring once; when "edited" is not null also "text": what replaces that part, saying what "edited" says in the language of the instructions.
-
-Reply with only a JSON array holding one answer per item.`
+${planGuide()}`
 }

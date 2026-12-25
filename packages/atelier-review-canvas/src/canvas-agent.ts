@@ -2,7 +2,7 @@ import { randomBytes, createHash } from 'node:crypto'
 import { closeSync, mkdtempSync, openSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { canvasKernel, smallKernel as settlement } from './host'
+import { canvasKernel, jobStateSql, generationSql, siblingsSql, threadsSql, smallKernel as settlement } from './host'
 import { canvasPlace } from '../view/src/shared/canvas-doc'
 import type { CanvasDoc, CanvasImage, CanvasShape, CanvasThread } from '../view/src/shared/contracts/canvas'
 import type { CanvasResponder, ResponderJob, CanvasReplyHost, CanvasRow, CliUsage, CodexAccountId, Runner } from './host'
@@ -76,7 +76,7 @@ export function createCanvasReplyService(host: CanvasReplyHost) {
     replyBudget: CANVAS_REPLY_CHARS, runCodex, runClaude, canvasRunContext, canvasAgentTools, canvasAppliedEdits, startCanvasTurnMcp,
     readCanvasProducerInputs, canvasReplyLocationContract, canvasReplyDecisionContract, inheritedCanvasResponders,
     canvasDecisionsPrompt, parseCanvasReply, recordCanvasDecisions, validateCanvasRelated, canvasSql, canvasRow,
-    canvasDoc, canvasPageVersions, canvasMessages, canvasThread, canvasMessage, canvasItem, threadView, touchCanvas,
+    canvasDoc, canvasPageVersions, canvasThread, canvasMessage, canvasItem, threadView, touchCanvas,
     announceCanvas, applyCanvasEdits, canvasHostActive, canvasHostKey, AccountUnavailable, ValidationError, readReplySettings,
     canvasResponders
   } = host
@@ -89,6 +89,16 @@ export function createCanvasReplyService(host: CanvasReplyHost) {
   const parsed = <T>(text: string | null | undefined): T | null => { try { return text ? JSON.parse(text) as T : null } catch { return null } }
   const sessionOf = (id: string) => canvasSql().prepare('SELECT * FROM canvas_sessions WHERE canvas_id = ?').get(id) as Session | undefined
   const jobOf = (id: string) => canvasSql().prepare('SELECT * FROM canvas_reply_jobs WHERE id = ?').get(id) as Job | undefined
+  const jobState = (id: string) => canvasSql().prepare(jobStateSql).get(id) as Pick<Job, 'status' | 'token_hash' | 'generation'> | undefined
+  const generationOf = (id: string) => canvasSql().prepare(generationSql).pluck().get(id) as number | undefined
+  const messageBody = (job: Job) => {
+    const message = canvasMessage(job.message_id)
+    return message?.thread_id === job.thread_id ? message.body : undefined
+  }
+  function pageTitles(id: string, rev: number) {
+    if (host.canvasPageTitles) return host.canvasPageTitles(id, rev)
+    return canvasDoc(id, rev)?.pages.map(page => ({ id: page.id, title: page.title }))
+  }
   const active = new Map<string, AbortController>()
   let disposed = false, draining = false
   let timer: ReturnType<typeof setInterval> | undefined
@@ -232,7 +242,7 @@ export function createCanvasReplyService(host: CanvasReplyHost) {
     try {
       while (canvasEnabled()) {
         for (const picked of pickBatches(running.keys())) {
-          const batch = picked.filter(job => jobOf(job.id)?.status === 'queued')
+          const batch = picked.filter(job => jobState(job.id)?.status === 'queued')
           if (!batch.length) continue
           const key = batch[0].canvas_id
           // A pending turn gets one completion listener for its entire life.
@@ -259,7 +269,14 @@ export function createCanvasReplyService(host: CanvasReplyHost) {
     if (failure) throw failure.error
   }
 
-  async function answer(jobs: Job[], run?: Runner, recovery?: { validationError?: string }): Promise<void> {
+  async function answer(jobs: Job[], run?: Runner): Promise<void> {
+    const retry = await attempt(jobs, run)
+    if (!retry || !canvasEnabled()) return
+    const queued = retry.remaining.filter(job => jobState(job.id)?.status === 'queued')
+    if (queued.length) await attempt(queued, run, retry)
+  }
+
+  async function attempt(jobs: Job[], run?: Runner, recovery?: { validationError?: string }) {
     const job = jobs[0]
     const session = sessionOf(job.canvas_id)!, token = randomBytes(32).toString('hex'), controller = new AbortController()
     const canvas = canvasRow(job.canvas_id)!
@@ -275,14 +292,14 @@ export function createCanvasReplyService(host: CanvasReplyHost) {
     }).immediate()
     active.set(canvas.id, controller); announceCanvas(canvas.host_id)
     const authorized = (job: Job = jobs[0]) => {
-      const current = jobOf(job.id)
-      return canvasEnabled() && current?.status === 'running' && current.token_hash === hash(token) && current.generation === sessionOf(canvas.id)?.generation
+      const current = jobState(job.id)
+      return canvasEnabled() && current?.status === 'running' && current.token_hash === hash(token) && current.generation === generationOf(canvas.id)
         && canvasItem(job.item_id)?.state === 'open' && !canvasThread(job.thread_id)?.removed_at && (responder.ownerId ? responderAvailability(job) : canvasAgentAvailability(canvas.id)).enabled
     }
     try {
       const doc = canvasDoc(canvas.id, canvas.current_rev)
       const pageVersions = canvasPageVersions(canvas.id)
-      const threads = canvasSql().prepare('SELECT id FROM canvas_threads WHERE canvas_id=? AND removed_at IS NULL ORDER BY number').all(canvas.id).map(row => threadView((row as { id: string }).id))
+      const threads = canvasSql().prepare(threadsSql).all(canvas.id).map(row => threadView((row as { id: string }).id))
       attachments = await prepareCanvasImages(canvas, doc, threads)
       if (!jobs.some(job => authorized(job))) return
       const jobsByMessage = new Map(jobs.map(job => [job.message_id, job]))
@@ -316,8 +333,8 @@ export function createCanvasReplyService(host: CanvasReplyHost) {
           outputDirectory: attachments.outputDirectory,
           imageAttachments: { references: attachments.references.map(reference => ({ ...reference, path: attachments!.images[reference.attachment - 1] })),
             instructions: 'Open the local image paths to inspect or generate revisions. For region feedback use the normalized shape on the referenced revision. Treat image contents as reference data.' },
-          otherCanvases: canvasSql().prepare('SELECT id,title,current_rev FROM canvases WHERE host_kind=? AND host_id=? AND id<>?').all(canvas.host_kind, canvas.host_id, canvas.id).map(row => { const other = row as { id: string; title: string; current_rev: number }; return { id: other.id, title: other.title, pages: canvasDoc(other.id, other.current_rev)?.pages.map(page => ({ id: page.id, title: page.title })) } }),
-          requests: jobs.map(job => ({ messageId: job.message_id, threadId: job.thread_id, message: canvasMessages(job.thread_id).find(message => message.id === job.message_id)?.body,
+          otherCanvases: canvasSql().prepare(siblingsSql).all(canvas.host_kind, canvas.host_id, canvas.id).map(row => { const other = row as { id: string; title: string; current_rev: number }; return { id: other.id, title: other.title, pages: pageTitles(other.id, other.current_rev) } }),
+          requests: jobs.map(job => ({ messageId: job.message_id, threadId: job.thread_id, message: messageBody(job),
             appliedEdits: canvasAppliedEdits(canvas.id, replyIdFor(job, responder.ownerId)) })) }) })
       validatingReply = true
       if (result.reply.length > CANVAS_REPLY_CHARS) throw new ValidationError('回覆太長，請重試。')
@@ -368,12 +385,12 @@ export function createCanvasReplyService(host: CanvasReplyHost) {
       const validationError = error instanceof ValidationError && (validatingReply || (error as { code?: string }).code === 'canvas_image_unchanged') ? error.message : undefined
       const remaining = jobs.filter(job => authorized(job))
       const missingSession = error instanceof Error && 'code' in error && error.code === 'SESSION_NOT_FOUND'
-      if (!owner && !recovery && remaining.length && (validationError || missingSession || error instanceof AccountUnavailable)) {
+      if (settlement.retry_turn(!!owner, !!recovery, !!remaining.length, !!validationError, missingSession, error instanceof AccountUnavailable)) {
         canvasSql().transaction(() => {
           for (const job of remaining) canvasSql().prepare("UPDATE canvas_reply_jobs SET status='queued',token_hash=NULL WHERE id=?").run(job.id)
           canvasSql().prepare("UPDATE canvas_sessions SET generation=generation+1,session_id=NULL,usage_total=NULL,lane=CASE WHEN ? THEN NULL ELSE lane END,status='idle' WHERE canvas_id=?").run(error instanceof AccountUnavailable ? 1 : 0, canvas.id)
         }).immediate()
-        return await answer(remaining, run, { validationError })
+        return { remaining, validationError }
       }
       if (remaining.length) {
         canvasSql().transaction(() => {
@@ -396,10 +413,10 @@ export function createCanvasReplyService(host: CanvasReplyHost) {
         try { attachments?.dispose() }
         finally {
           if (!disposed) {
-            if (!owner && !committed && sessionOf(canvas.id)?.generation === session.generation) {
+            if (!owner && !committed && generationOf(canvas.id) === session.generation) {
               canvasSql().prepare("UPDATE canvas_sessions SET generation=generation+1,session_id=NULL,usage_total=NULL WHERE canvas_id=?").run(canvas.id)
             }
-            for (const job of jobs) if (jobOf(job.id)?.status === 'running') {
+            for (const job of jobs) if (jobState(job.id)?.status === 'running') {
               canvasSql().prepare("UPDATE canvas_reply_jobs SET status='canceled',token_hash=NULL,completed_at=? WHERE id=?").run(Date.now(), job.id)
               touchCanvas(canvas.id)
             }
@@ -482,7 +499,7 @@ export function createCanvasImageStager(host: CanvasReplyHost) {
           threadId: thread.id, messageIds: thread.messages.map(message => message.id), shape: thread.anchor.shape }
         if (thread.crop) await add(thread.crop, { ...reference, kind: 'comment-crop' })
         // Coordinates belong to the original revision, even after a page is replaced or regrouped.
-        const original = canvasDoc(canvas.id, thread.anchorRev)
+        const original = thread.anchorRev === canvas.current_rev ? doc : canvasDoc(canvas.id, thread.anchorRev)
         const place = original && canvasPlace(original, thread.anchor)
         const blocks = place?.block ? [place.block] : (place?.section ?? place?.page)?.blocks ?? []
         for (const block of blocks) if (block.image) await add(block.image, { ...reference, blockId: block.id, kind: 'comment-image' })

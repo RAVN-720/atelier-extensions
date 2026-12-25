@@ -73,6 +73,7 @@ export interface CanvasReplyHost {
   canvasMessages(id: string): Array<{ id: string; body: string }>
   canvasItem(id: string): { id: string; state: string } | undefined
   canvasDoc(id: string, revision: number): CanvasDoc | null
+  canvasPageTitles?(id: string, revision: number): Array<{ id: string; title: string }> | undefined
   canvasPageVersions(id: string): Record<string, number>
   canvasImage(id: string, sha256: string): CanvasImage | null
   readCanvasImage(hostId: string, image: CanvasImage, size: CanvasAssetImage['size']): Promise<CanvasAssetImage>
@@ -95,6 +96,9 @@ export interface CanvasReplyHost {
 
 interface QueueKernel {
   memory: WebAssembly.Memory
+  reads_ptr(): number
+  reads_len(): number
+  retry_turn(owner: boolean, recovery: boolean, remaining: boolean, validation: boolean, missing: boolean, unavailable: boolean): number
   attachment_size(): number
   attachment_input(): number
   attachment_decode(size: number, carry: number): number
@@ -120,3 +124,6 @@ const compiled = new WebAssembly.Module(Buffer.from(wasm, 'base64'))
 const noImages = { blocks: () => 0, target: () => 0, keep: () => {} }
 export const canvasKernel = (images: WebAssembly.ModuleImports = noImages) => new WebAssembly.Instance(compiled, { images }).exports as unknown as QueueKernel
 export const smallKernel = canvasKernel()
+
+export const [jobStateSql, generationSql, siblingsSql, threadsSql] =
+  Buffer.from(smallKernel.memory.buffer, smallKernel.reads_ptr(), smallKernel.reads_len()).toString().split('\0')

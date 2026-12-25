@@ -309,3 +309,14 @@ it('orders overlapping decisions by time then first occurrence, with locale-spec
   expect([...serverReader.supersededByOverlap([left, right, left, before])]).toEqual([before])
   expect([...serverReader.supersededByOverlap([left, right, other, left])]).toEqual([left, right])
 })
+
+it('keeps destination multiplicity and distinguishes inline escapes from row boundaries', () => {
+  expect(serverReader.sameLinks('](a) ](b comment)', '](b) ](a)')).toBe(true)
+  expect(serverReader.sameLinks('](a) ](a)', '](a)')).toBe(false)
+  expect(serverReader.sameLinks(']()', '')).toBe(true)
+  expect(serverReader.columns('|a\\|b|')).toBe(3)
+  expect(serverReader.columns('|a\u2028b|')).toBe(0)
+  expect(serverReader.marked('　123) list')).toBe(true)
+  expect(serverReader.columns('|' + 'x'.repeat(4095) + '\\|x|')).toBe(3)
+  expect(serverReader.marked('  3.14')).toBe(false)
+})
