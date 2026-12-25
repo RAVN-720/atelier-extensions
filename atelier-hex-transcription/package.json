@@ -5,7 +5,7 @@
     "zh-TW": "Hex 語音轉文字",
     "en": "Hex Transcription"
   },
-  "version": "1.0.3",
+  "version": "1.0.4",
   "description": "Atelier mobile transcription using a provisioned local Hex runtime",
   "main": "./dist/index.cjs",
   "engines": {
