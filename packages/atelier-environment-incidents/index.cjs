@@ -23,57 +23,115 @@ __export(index_exports, {
 });
 module.exports = __toCommonJS(index_exports);
 
-// src/environment-incident-evidence.ts
+// src/environment-incident-decision.ts
 var import_node_crypto = require("node:crypto");
+
+// src/evidence-wasm.json
+var wasm = "AGFzbQEAAAABFQNgAX8Bf2ACf38Bf2AFf3x8f38BfwIUAQhldmlkZW5jZQdtYXRjaGVzAAADAwIBAgQFAXABAQEFAwEAAQYWA38BQYCABAt/AEGAgAQLfwBBgIAECwc6BQZtZW1vcnkCAAthdF9jYXBhY2l0eQABBGdhdGUAAgpfX2RhdGFfZW5kAwELX19oZWFwX2Jhc2UDAgqRAwINACAAQQJLIAFBAUtyC4ADAQF/AkAgAA0AQQAPC0EBQQJBAyADGyABIAJEAAAAAACIs0CgZCACIAGhRAAAAABAdytBZHIgAb1C////////////AINC//////////f/AFVyIgUbIQACQAJAIAMNACAEDQAgBQ0AQQQhAEEAEICAgIAADQACQEEBEICAgIAARQ0AQQIQgICAgABFDQELAkBBAxCAgICAAEUNAEEFDwsCQEEEEICAgIAARQ0AQQYPCwJAQQUQgICAgABFDQBBBhCAgICAAA0AQQcPCwJAQQcQgICAgABFDQBBCA8LAkBBCBCAgICAAEUNAEEJDwsCQEEJEICAgIAARQ0AQQ8PCwJAQQoQgICAgABFDQBBEA8LQQsQgICAgAANAQJAAkACQEENEICAgIAADQBBEBCAgICAAA0BQQ1BDkEREICAgIAAGw8LQQ4QgICAgAANAUELDwtBE0EMQQ4QgICAgAAbDwtBEkELQQ8QgICAgAAbIQALIAAPC0ERQQpBDBCAgICAABsL";
+
+// src/environment-incident-decision.ts
 var resourceWaitPattern = String.raw`(?:RESOURCE BLOCKED: Another task holds (?:desktop|simulator)\.lock; wait, do not bypass\.|RESOURCE BLOCKED: Another task holds simulator\.lock\. Do not poll or write a wait loop; report that the iOS Simulator is busy and stop, or retry once later\.|RESOURCE QUEUED: the iOS Simulator is in use by another task\. Atelier queued this stage \(position \d+\)\. End your turn now: do not poll, sleep or write a wait loop\. Atelier resumes this session when the Simulator is free; then rerun this command\.)`;
 var lockWait = new RegExp(resourceWaitPattern, "gi");
 var readCommand = /\b(?:cat|head|tail|less|more|rg|grep|find|ls|git\s+(?:show|log)|sqlite3)\b/;
+var current;
+var kernel = new WebAssembly.Instance(new WebAssembly.Module(Buffer.from(wasm, "base64")), {
+  evidence: { matches: (index) => current(index) }
+}).exports;
+var reasons = [
+  "missing_execution_context",
+  "stale_evidence",
+  "later_success",
+  "successful_operation",
+  "normal_resource_wait",
+  "prose_is_not_execution_proof",
+  "diagnostic_or_historical_output",
+  "search_or_shell_usage",
+  "unknown_exit_status",
+  "mixed_test_failure_requires_probe",
+  "unknown_provider",
+  "unknown_dependency_scope",
+  "unknown_permission_scope",
+  "service_scope_requires_verification",
+  "unconfirmed_environment_failure"
+];
 function assessIncidentEvidence(message, context, now = Date.now()) {
-  if (!context || context.version !== 1) return { verdict: "needs_evidence", reason: "missing_execution_context" };
-  if (!Number.isFinite(context.observedAt) || context.observedAt > now + 5e3 || now - context.observedAt > 9e5) return { verdict: "needs_evidence", reason: "stale_evidence" };
-  if (context.recovered) return { verdict: "none", reason: "later_success" };
-  if (context.exitCode === 0) return { verdict: "none", reason: "successful_operation" };
-  const residual = message.replace(lockWait, "").trim();
-  if (!residual || /Another task holds|RESOURCE QUEUED:|另有任務.*(?:鎖|占用)/.test(message) && !/ENOSPC|memory pressure|Cannot find module|429/.test(residual)) return { verdict: "none", reason: "normal_resource_wait" };
-  if (context.kind === "agent") return { verdict: "needs_evidence", reason: "prose_is_not_execution_proof" };
-  if (context.command && readCommand.test(context.command)) return { verdict: "needs_evidence", reason: "diagnostic_or_historical_output" };
-  if (/no matches found:|(?:rg|grep|find):.*(?:No such file|os error 2)/i.test(message) && !/ENOSPC/.test(message)) return { verdict: "none", reason: "search_or_shell_usage" };
-  if (context.kind !== "error" && context.exitCode == null) return { verdict: "needs_evidence", reason: "unknown_exit_status" };
-  if (/AssertionError|Test Files[^\n]*failed|expected[^\n]*received/i.test(message)) return { verdict: "needs_evidence", reason: "mixed_test_failure_requires_probe" };
-  let type, resource, title;
-  if (/RESOURCE BLOCKED:.*(?:memory pressure|memory.*(?:free|insufficient))/i.test(message)) {
-    type = "memory_pressure";
-    resource = "memory";
-    title = "\u8A18\u61B6\u9AD4\u58D3\u529B\u963B\u6B62\u57F7\u884C";
-  } else if (/\bENOSPC\b|no space left on device/i.test(message)) {
-    type = "disk_space";
-    resource = context.cwd ?? "host-filesystem";
-    title = "\u78C1\u789F\u7A7A\u9593\u4E0D\u8DB3";
-  } else if (/\b429\b.*Too Many Requests|rate limit exceeded/i.test(message)) {
-    if (!context.runtime) return { verdict: "needs_evidence", reason: "unknown_provider" };
-    type = "provider_rate_limit";
-    resource = context.runtime;
-    title = "\u6A21\u578B\u670D\u52D9\u8ACB\u6C42\u53D7\u9650";
-  } else if (/Cannot find module ['"]([^'"]+)['"]/.test(message)) {
-    if (!context.cwd || !context.command || /\bcd\s|--prefix\b|\s-C\s/.test(context.command)) return { verdict: "needs_evidence", reason: "unknown_dependency_scope" };
-    type = "dependency_missing";
-    resource = context.cwd;
-    title = "\u5DE5\u4F5C\u76EE\u9304\u7F3A\u5C11\u4F9D\u8CF4\u5957\u4EF6";
-  } else if (/Permission denied|EACCES/.test(message)) {
-    if (!context.cwd) return { verdict: "needs_evidence", reason: "unknown_permission_scope" };
-    type = "permission_denied";
-    resource = context.cwd;
-    title = "\u5DE5\u4F5C\u76EE\u9304\u5B58\u53D6\u6B0A\u9650\u53D7\u963B";
-  } else if (/ECONNREFUSED|ENOTFOUND|service unavailable/i.test(message)) {
-    return { verdict: "needs_evidence", reason: "service_scope_requires_verification" };
-  } else return { verdict: "needs_evidence", reason: "unconfirmed_environment_failure" };
-  return { verdict: "candidate", problem: { type, resource, title, fingerprint: "" } };
+  const previous = current;
+  let residual = "";
+  current = (index) => {
+    switch (index) {
+      case 0:
+        residual = message.replace(lockWait, "").trim();
+        return !residual;
+      case 1:
+        return /Another task holds|RESOURCE QUEUED:|另有任務.*(?:鎖|占用)/.test(message);
+      case 2:
+        return /ENOSPC|memory pressure|Cannot find module|429/.test(residual);
+      case 3:
+        return context?.kind === "agent";
+      case 4:
+        return !!context?.command && readCommand.test(context.command);
+      case 5:
+        return /no matches found:|(?:rg|grep|find):.*(?:No such file|os error 2)/i.test(message);
+      case 6:
+        return /ENOSPC/.test(message);
+      case 7:
+        return context?.kind !== "error" && context?.exitCode == null;
+      case 8:
+        return /AssertionError|Test Files[^\n]*failed|expected[^\n]*received/i.test(message);
+      case 9:
+        return /RESOURCE BLOCKED:.*(?:memory pressure|memory.*(?:free|insufficient))/i.test(message);
+      case 10:
+        return /\bENOSPC\b|no space left on device/i.test(message);
+      case 11:
+        return /\b429\b.*Too Many Requests|rate limit exceeded/i.test(message);
+      case 12:
+        return !!context?.runtime;
+      case 13:
+        return /Cannot find module ['"]([^'"]+)['"]/.test(message);
+      case 14:
+        return !!context?.cwd;
+      case 15:
+        return !!context?.command && !/\bcd\s|--prefix\b|\s-C\s/.test(context.command);
+      case 16:
+        return /Permission denied|EACCES/.test(message);
+      case 17:
+        return /ECONNREFUSED|ENOTFOUND|service unavailable/i.test(message);
+      default:
+        throw new Error("Unknown incident predicate");
+    }
+  };
+  let code;
+  try {
+    code = kernel.gate(
+      context?.version === 1,
+      Number.isFinite(context?.observedAt) ? context.observedAt : NaN,
+      now,
+      !!context?.recovered,
+      context?.exitCode === 0
+    );
+  } finally {
+    current = previous;
+  }
+  const candidate = (type, resource, title) => ({ verdict: "candidate", problem: { type, resource, title, fingerprint: "" } });
+  switch (code) {
+    case 15:
+      return candidate("memory_pressure", "memory", "\u8A18\u61B6\u9AD4\u58D3\u529B\u963B\u6B62\u57F7\u884C");
+    case 16:
+      return candidate("disk_space", context.cwd ?? "host-filesystem", "\u78C1\u789F\u7A7A\u9593\u4E0D\u8DB3");
+    case 17:
+      return candidate("provider_rate_limit", context.runtime, "\u6A21\u578B\u670D\u52D9\u8ACB\u6C42\u53D7\u9650");
+    case 18:
+      return candidate("dependency_missing", context.cwd, "\u5DE5\u4F5C\u76EE\u9304\u7F3A\u5C11\u4F9D\u8CF4\u5957\u4EF6");
+    case 19:
+      return candidate("permission_denied", context.cwd, "\u5DE5\u4F5C\u76EE\u9304\u5B58\u53D6\u6B0A\u9650\u53D7\u963B");
+    default:
+      if (!reasons[code]) throw new Error("Unknown incident outcome");
+      return { verdict: [2, 3, 4, 7].includes(code) ? "none" : "needs_evidence", reason: reasons[code] };
+  }
 }
 function incidentFingerprint(host, problem) {
   return (0, import_node_crypto.createHash)("sha256").update(JSON.stringify([host, problem.type, problem.resource])).digest("hex");
 }
-
-// src/environment-incident-decision.ts
 function candidatesFor(db, host, fingerprint, now) {
   return db.prepare(`SELECT id,task_id AS taskId,node_id AS nodeId,title,evidence,host,fingerprint,
     resolved_at AS resolvedAt,resolution_kind AS resolutionKind FROM environment_incidents
@@ -148,8 +206,8 @@ async function decideIncident(db, observation, create, host, running = () => tru
     if (second.match !== "new" && (!/^i\d+$/.test(second.match) || !candidates[Number(second.match.slice(1))])) throw new Error("Invalid incident match");
     const result = db.transaction(() => {
       if (!valid()) return { id: null };
-      const current = processed();
-      if (current?.state !== "pending") return { id: current?.incident_id ?? null };
+      const current2 = processed();
+      if (current2?.state !== "pending") return { id: current2?.incident_id ?? null };
       if (!observationIsCurrent(db, observation)) {
         save("stale", "source_step_no_longer_current");
         return { id: null };
@@ -180,7 +238,7 @@ async function decideIncident(db, observation, create, host, running = () => tru
       if (!id) {
         const count = db.prepare("SELECT count(*) AS n FROM environment_incidents WHERE host=? AND created_at>=?").get(observation.host, Date.now() - 6e5).n;
         const open = db.prepare("SELECT count(*) AS n FROM environment_incidents WHERE host=? AND resolved_at IS NULL").get(observation.host).n;
-        if (count >= 3 || open >= 2) {
+        if (kernel.at_capacity(count, open)) {
           tripIncidentCircuit(db, "Creation cap: 3 in 10 minutes or 2 open per host");
           return { id: null };
         }
@@ -197,12 +255,18 @@ async function decideIncident(db, observation, create, host, running = () => tru
   throw new Error("Incident candidates changed; retry observation");
 }
 
-// src/environment-step.ts
-var environmentStepId = (taskId, visitId) => visitId ? `visit:${visitId}` : `task:${taskId}`;
-
 // src/environment-observer.ts
-function flatten(rows) {
-  return rows.flatMap((row) => [row, ...flatten(row.children ?? [])]);
+function* transcriptRows(rows) {
+  const stack = [rows.values()];
+  while (stack.length) {
+    const next = stack[stack.length - 1].next();
+    if (next.done) {
+      stack.pop();
+      continue;
+    }
+    yield next.value;
+    if (next.value.children?.length) stack.push(next.value.children.values());
+  }
 }
 function collectEnvironmentObservations(host) {
   const db = host.database();
@@ -227,8 +291,9 @@ function collectEnvironmentObservations(host) {
     const cursor = db.prepare("SELECT offset,finished FROM environment_observer_cursors WHERE id=?").get(source.source);
     if (cursor?.finished) continue;
     const { origin, transcript } = host.readCapture(source.directory, source.runId, source.completedAt == null, cursor?.offset ?? 0);
+    const stepId = source.visitId ? `visit:${source.visitId}` : `task:${source.taskId}`;
     db.transaction(() => {
-      for (const message of flatten(transcript.messages)) {
+      for (const message of transcriptRows(transcript.messages)) {
         if (message.pending || !["command", "tool", "agent", "error"].includes(message.kind)) continue;
         const context = {
           version: 1,
@@ -245,7 +310,7 @@ function collectEnvironmentObservations(host) {
         };
         if (context.exitCode === 0 && context.command && context.cwd) {
           db.prepare(`UPDATE environment_observations SET context_json=json_set(context_json,'$.recovered',json('true'))
-            WHERE state='pending' AND task_id=? AND step_id=? AND json_extract(context_json,'$.command')=? AND json_extract(context_json,'$.cwd')=?`).run(source.taskId, environmentStepId(source.taskId, source.visitId), context.command, context.cwd);
+            WHERE state='pending' AND task_id=? AND step_id=? AND json_extract(context_json,'$.command')=? AND json_extract(context_json,'$.cwd')=?`).run(source.taskId, stepId, context.command, context.cwd);
         }
         const text = ["command", "tool"].includes(message.kind) ? message.output ?? "" : message.text;
         if (assessIncidentEvidence(text, context).verdict === "none") continue;
@@ -254,7 +319,7 @@ function collectEnvironmentObservations(host) {
           taskId: source.taskId,
           nodeId: source.nodeId,
           visitId: source.visitId,
-          stepId: environmentStepId(source.taskId, source.visitId),
+          stepId,
           host: host.hostname(),
           message: text,
           createdAt: Date.now(),
