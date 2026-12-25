@@ -1,4 +1,6 @@
-import { getLocale, msg, t as uiText } from '../../../../messages'
+import viewCatalog from '../../../../messages.compiled.json'
+import { compiledMessages, getLocale } from '../../../../../../view-ui/catalog'
+const { msg, t: uiText } = compiledMessages(viewCatalog)
 import { hostRequest } from '../../../bridge'
 import type { CanvasAnchor, CanvasHost, CanvasChanged, CanvasDetail, CanvasImage, CanvasList, CanvasSummary, CanvasTaskDecision } from '../../shared/contracts/canvas'
 import { pageWith } from '../../shared/canvas-doc'

@@ -1,4 +1,6 @@
-import { t as uiText } from '../../../../../messages'
+import viewCatalog from '../../../../../messages.compiled.json'
+import { compiledMessages } from '../../../../../../../view-ui/catalog'
+const { t: uiText } = compiledMessages(viewCatalog)
 import { useEffect, useMemo, useRef } from 'react'
 import type { CanvasChanged } from '../../../shared/contracts/canvas'
 import { returnOption, type DecisionOption } from '../../../shared/stage-decision'

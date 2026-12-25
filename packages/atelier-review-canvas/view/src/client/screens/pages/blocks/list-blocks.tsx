@@ -1,4 +1,6 @@
-import { t as uiText, useLocale as useUiLocale } from '../../../../../../messages'
+import viewCatalog from '../../../../../../messages.compiled.json'
+import { compiledMessages, useLocale as useUiLocale } from '../../../../../../../../view-ui/catalog'
+const { t: uiText } = compiledMessages(viewCatalog)
 import { List, ListItem, PageHeader } from '../../../../../../../../view-ui/Layout'
 import { Check, Minus } from 'lucide-react'
 import type { BlockOf, Cell } from '../../../../shared/page-blocks'

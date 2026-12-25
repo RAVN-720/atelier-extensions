@@ -1,4 +1,6 @@
-import { getLocale, msg, t as uiText, useLocale as useUiLocale } from '../../../../../../messages'
+import viewCatalog from '../../../../../../messages.compiled.json'
+import { compiledMessages, getLocale, useLocale as useUiLocale } from '../../../../../../../../view-ui/catalog'
+const { msg, t: uiText } = compiledMessages(viewCatalog)
 import { List, ListItem } from '../../../../../../../../view-ui/Layout'
 import { ArrowRight, TrendingDown, TrendingUp } from 'lucide-react'
 import type { BlockOf } from '../../../../shared/page-blocks'

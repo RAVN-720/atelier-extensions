@@ -1,4 +1,6 @@
-import { msg, t as uiText, useLocale as useUiLocale } from '../../messages'
+import viewCatalog from '../../messages.compiled.json'
+import { compiledMessages, useLocale as useUiLocale } from '../../../../view-ui/catalog'
+const { msg, t: uiText } = compiledMessages(viewCatalog)
 import { forwardRef, type CSSProperties, type ReactNode } from 'react'
 import { Calendar, Check } from 'lucide-react'
 import type { DayBlock, DayPlan, TimeboxNow } from '../../src/shared/contracts/timebox'

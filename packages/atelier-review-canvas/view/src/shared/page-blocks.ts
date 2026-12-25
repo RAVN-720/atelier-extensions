@@ -1,4 +1,6 @@
-import { msg, t as uiText } from '../../../messages'
+import viewCatalog from '../../../messages.compiled.json'
+import { compiledMessages } from '../../../../../view-ui/catalog'
+const { msg, t: uiText } = compiledMessages(viewCatalog)
 /**
  * Vendored from the core's src/shared/page-blocks.ts (docs/page-blocks.md): the `blocks` task page kind,
  * a layout of sections (or columns × rows) holding typed blocks. Types, the drawing reader and the text fields the

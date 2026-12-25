@@ -1,4 +1,6 @@
-import { t as uiText } from '../../../../messages'
+import viewCatalog from '../../../../messages.compiled.json'
+import { compiledMessages } from '../../../../../../view-ui/catalog'
+const { t: uiText } = compiledMessages(viewCatalog)
 import { useEffect, useState } from 'react'
 import type { CanvasAssetImage, CanvasImage } from '../../shared/contracts/canvas'
 import type { WorkspaceClient } from '../transport'

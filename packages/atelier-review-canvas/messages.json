@@ -1,7 +1,4 @@
-import { messages } from '../../view-ui/i18n'
-export { getLocale, useLocale } from '../../view-ui/i18n'
-
-export const { t, msg } = messages({
+{
   "### 原本哪裡壞了\n\n{0}": "### What went wrong\n\n{0}",
   "### 實際改了哪些東西\n\n{0}": "### What changed\n\n{0}",
   "GPT 訂閱": "GPT Subscribe",
@@ -531,4 +528,4 @@ export const { t, msg } = messages({
   "，帶 {0} 項": ", with {0} items",
   "，最近的改動沒有存下；刪掉一些後會自動儲存。": ". Recent edits were not saved. Remove some content to resume autosaving.",
   "，退回時一起帶": "It will be brought back together with the return."
-})
+}

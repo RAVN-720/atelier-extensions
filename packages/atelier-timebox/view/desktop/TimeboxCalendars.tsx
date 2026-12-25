@@ -1,4 +1,6 @@
-import { t as uiText, useLocale as useUiLocale } from '../../messages'
+import viewCatalog from '../../messages.compiled.json'
+import { compiledMessages, useLocale as useUiLocale } from '../../../../view-ui/catalog'
+const { t: uiText } = compiledMessages(viewCatalog)
 import { Checkbox, Pressable } from '../../../../view-ui/Controls'
 import { EmptyState, List, ListItem } from '../../../../view-ui/Layout'
 import { useId, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react'

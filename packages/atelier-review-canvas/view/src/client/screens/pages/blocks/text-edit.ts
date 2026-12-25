@@ -1,4 +1,6 @@
-import { t as uiText } from '../../../../../../messages'
+import viewCatalog from '../../../../../../messages.compiled.json'
+import { compiledMessages } from '../../../../../../../../view-ui/catalog'
+const { t: uiText } = compiledMessages(viewCatalog)
 import { fromMarkdown } from 'mdast-util-from-markdown'
 import { toMarkdown } from 'mdast-util-to-markdown'
 import { gfmFromMarkdown, gfmToMarkdown } from 'mdast-util-gfm'

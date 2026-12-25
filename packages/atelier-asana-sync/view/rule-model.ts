@@ -1,4 +1,6 @@
-import { msg, t as uiText } from '../messages'
+import viewCatalog from '../messages.compiled.json'
+import { compiledMessages } from '../../../view-ui/catalog'
+const { msg, t: uiText } = compiledMessages(viewCatalog)
 import type { Account, Failure, Rule } from './contracts'
 import { nextId } from './useAsanaSync'
 

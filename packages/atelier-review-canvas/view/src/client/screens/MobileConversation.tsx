@@ -1,4 +1,6 @@
-import { t as uiText, useLocale as useUiLocale } from '../../../../messages'
+import viewCatalog from '../../../../messages.compiled.json'
+import { compiledMessages, useLocale as useUiLocale } from '../../../../../../view-ui/catalog'
+const { t: uiText } = compiledMessages(viewCatalog)
 import { Button, Pressable, Input } from '../../../../../../view-ui/Controls'
 // Vendored subset of the host's src/client/screens/MobileConversation.tsx: the Markdown
 // renderer canvas replies and task pages use (canvas references, links, tables, copyable code and quotes).

@@ -1,5 +1,7 @@
 import { Activity, useEffect, useState, type ReactNode } from 'react'
-import { t as uiText, msg, useLocale as useUiLocale } from '../messages'
+import viewCatalog from '../messages.compiled.json'
+import { compiledMessages, useLocale as useUiLocale } from '../../../view-ui/catalog'
+const { t: uiText, msg } = compiledMessages(viewCatalog)
 import { Button, Input } from '../../../view-ui/Controls'
 import { ConnectionList, ConnectionDetail, useConnectionNav } from '../../../view-ui/Connections'
 import { SettingRow } from '../../../view-ui/Layout'

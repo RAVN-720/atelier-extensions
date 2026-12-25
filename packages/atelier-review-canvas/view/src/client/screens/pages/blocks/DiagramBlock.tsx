@@ -1,4 +1,6 @@
-import { getLocale, t as uiText, useLocale as useUiLocale } from '../../../../../../messages'
+import viewCatalog from '../../../../../../messages.compiled.json'
+import { compiledMessages, getLocale, useLocale as useUiLocale } from '../../../../../../../../view-ui/catalog'
+const { t: uiText } = compiledMessages(viewCatalog)
 import { Button } from '../../../../../../../../view-ui/Controls'
 import { PageHeader } from '../../../../../../../../view-ui/Layout'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type MutableRefObject } from 'react'

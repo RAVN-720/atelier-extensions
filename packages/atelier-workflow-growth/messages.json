@@ -1,7 +1,4 @@
-import { messages } from '../../view-ui/i18n'
-export { getLocale, useLocale } from '../../view-ui/i18n'
-
-export const { t, msg } = messages({
+{
   "介入預算 {0} 次": "Intervention budget: {0} times",
   "以原請求重試": "Retry with the original request",
   "任務已加入待辦，由排程器接手。": "The task has been added to the pending list, and it will be handled by the scheduler.",
@@ -47,4 +44,4 @@ export const { t, msg } = messages({
   "重試": "Retry",
   "關閉": "Close",
   "順暢度": "Slippage"
-})
+}

@@ -1,4 +1,6 @@
-import { msg, t as uiText, useLocale as useUiLocale } from '../../../../../../messages'
+import viewCatalog from '../../../../../../messages.compiled.json'
+import { compiledMessages, useLocale as useUiLocale } from '../../../../../../../../view-ui/catalog'
+const { msg, t: uiText } = compiledMessages(viewCatalog)
 import { Pressable, Button } from '../../../../../../../../view-ui/Controls'
 import { List, ListItem } from '../../../../../../../../view-ui/Layout'
 import { useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'

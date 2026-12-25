@@ -1,4 +1,6 @@
-import { t as uiText, useLocale as useUiLocale } from '../../../../../../messages'
+import viewCatalog from '../../../../../../messages.compiled.json'
+import { compiledMessages, useLocale as useUiLocale } from '../../../../../../../../view-ui/catalog'
+const { t: uiText } = compiledMessages(viewCatalog)
 import { Button, Checkbox, Pressable } from '../../../../../../../../view-ui/Controls'
 import { List, ListItem } from '../../../../../../../../view-ui/Layout'
 import { useSyncExternalStore } from 'react'

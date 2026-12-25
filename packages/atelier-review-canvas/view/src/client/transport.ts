@@ -1,4 +1,6 @@
-import { msg, t as uiText } from '../../../messages'
+import viewCatalog from '../../../messages.compiled.json'
+import { compiledMessages } from '../../../../../view-ui/catalog'
+const { msg, t: uiText } = compiledMessages(viewCatalog)
 /**
  * The one way a client reaches the daemon's workspace API (`/mobile/call`).
  * The phone implements it over HTTPS, the desktop overlay over IPC; everything

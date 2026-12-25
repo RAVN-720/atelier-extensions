@@ -1,4 +1,6 @@
-import { t as uiText } from '../messages'
+import viewCatalog from '../messages.compiled.json'
+import { compiledMessages } from '../../../view-ui/catalog'
+const { t: uiText } = compiledMessages(viewCatalog)
 import type { OwnerMetric } from '@atelier-shared/contracts/owners'
 
 const WIDTH = 120, HEIGHT = 32, PAD = 3

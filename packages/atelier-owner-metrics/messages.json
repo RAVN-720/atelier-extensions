@@ -1,7 +1,4 @@
-import { messages } from '../../view-ui/i18n'
-export { getLocale, useLocale } from '../../view-ui/i18n'
-
-export const { t, msg } = messages({
+{
   "13+ 點": "13+ points",
   "1–3 點": "1–3 o'clock",
   "5–8 點": "5–8 o'clock",
@@ -63,4 +60,4 @@ export const { t, msg } = messages({
   "量測失敗": "Measurement failure",
   "關閉 KPI 趨勢": "Disable KPI trend",
   "點": "pts"
-})
+}

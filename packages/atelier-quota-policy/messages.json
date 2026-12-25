@@ -1,7 +1,4 @@
-import { messages } from '../../view-ui/i18n'
-export { getLocale, useLocale } from '../../view-ui/i18n'
-
-export const { t, msg } = messages({
+{
   "{0} 衝刺模式": "{0} Running Mode",
   "{0} 衝刺模式選擇": "{0} Sprint Mode Selection",
   "{0}：{1}衝刺中{2}": "{0}: {1} charge {2}",
@@ -40,4 +37,4 @@ export const { t, msg } = messages({
   "額度提醒": "Quota alerts",
   "額度提醒沒有存到：{0}": "The quota reminder has not been saved: {0}",
   "，到 {0} 重置": ", reset to {0}"
-})
+}

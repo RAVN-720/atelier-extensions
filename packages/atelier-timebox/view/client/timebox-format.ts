@@ -1,4 +1,6 @@
-import { getLocale, msg, t as uiText } from '../../messages'
+import viewCatalog from '../../messages.compiled.json'
+import { compiledMessages, getLocale } from '../../../../view-ui/catalog'
+const { msg, t: uiText } = compiledMessages(viewCatalog)
 import type { DayBlock, FocusCandidate, FragmentItem } from '../../src/shared/contracts/timebox'
 
 /** Wording and time arithmetic for timeboxing. Times of day are minutes from local

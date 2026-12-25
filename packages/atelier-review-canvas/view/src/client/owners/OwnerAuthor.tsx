@@ -1,4 +1,6 @@
-import { getLocale, msg, t as uiText, useLocale as useUiLocale } from '../../../../messages'
+import viewCatalog from '../../../../messages.compiled.json'
+import { compiledMessages, getLocale, useLocale as useUiLocale } from '../../../../../../view-ui/catalog'
+const { msg, t: uiText } = compiledMessages(viewCatalog)
 import { Pressable, Button } from '../../../../../../view-ui/Controls'
 import { PageHeader } from '../../../../../../view-ui/Layout'
 import { AgentWorking } from '../screens/AgentWorking'

@@ -1,4 +1,6 @@
-import { msg, t as uiText } from '../../messages'
+import viewCatalog from '../../messages.compiled.json'
+import { compiledMessages } from '../../../../view-ui/catalog'
+const { msg, t: uiText } = compiledMessages(viewCatalog)
 import type { DayBlock, DayPlan, MovedItem, PlanningDraft, TimeboxNow, TimeboxNowState } from '../../src/shared/contracts/timebox'
 import { minuteOfDay } from './timebox-format'
 

@@ -21797,6 +21797,9 @@
   // view/index.tsx
   var import_client = __toESM(require_client());
 
+  // messages.compiled.json
+  var messages_compiled_default = { "\u4ECB\u5165\u9810\u7B97 {0} \u6B21": ["Intervention budget: {0} times", [5, 8, 0], [21, 24, 0]], \u4EE5\u539F\u8ACB\u6C42\u91CD\u8A66: "Retry with the original request", "\u4EFB\u52D9\u5DF2\u52A0\u5165\u5F85\u8FA6\uFF0C\u7531\u6392\u7A0B\u5668\u63A5\u624B\u3002": "The task has been added to the pending list, and it will be handled by the scheduler.", "\u4F8B\u5982\uFF1A\u6E1B\u5C11\u958B\u767C\u968E\u6BB5\u7684\u53CD\u8986\u78BA\u8A8D": "For example: Reduce the repetition of confirmation during the development phase.", "\u4F9D\u4EBA\u5DE5\u6C7A\u7B56\u548C\u586B\u5BEB\u8868\u55AE\u7684\u6B21\u6578\u8A08\u7B97\uFF0C\u53EA\u5F71\u97FF\u4E4B\u5F8C\u7684\u8A55\u5206\u3002": "Calculated based on the number of manual decisions and form fills, it only affects the subsequent ratings.", \u512A\u5316\u6B64\u6B65\u9A5F: "Optimize this step", \u512A\u5316\u6D41\u7A0B: "Optimize the process", \u512A\u5316\u8ACB\u6C42\u7D50\u679C: "Optimize the result of the request.", "\u539F\u8ACB\u6C42\u5DF2\u4FDD\u5B58\uFF1B\u95DC\u9589\u5F8C\u4ECD\u53EF\u78BA\u8A8D\uFF0C\u4E0D\u6703\u91CD\u8907\u5EFA\u7ACB\u4EFB\u52D9\u3002": "The original request has been saved; it can still be confirmed after being closed, and no duplicate tasks will be created.", \u53D6\u6D88\u672A\u63A5\u53D7\u7684\u8ACB\u6C42: "Cancel Unaccepted Requests", \u56DE\u8986\u8207\u539F\u8ACB\u6C42\u4E0D\u7B26: "The response does not match the original request.", "\u56DE\u8986\u8207\u539F\u8ACB\u6C42\u4E0D\u7B26\uFF0C\u8ACB\u4FDD\u7559\u539F\u8ACB\u6C42\u4E26\u91CD\u8A66\u78BA\u8A8D": "The response does not match the original request. Please retain the original request and try again.", "\u5C1A\u672A\u78BA\u8A8D\u53D6\u6D88\uFF0C\u8ACB\u4FDD\u7559\u539F\u8ACB\u6C42": "The cancellation has not been confirmed. Please retain the original request.", "\u5C1A\u7121\u63A5\u53D7\u7D00\u9304\u3002\u53EF\u7528\u539F\u8ACB\u6C42\u91CD\u8A66\uFF0C\u4E0D\u6703\u91CD\u8907\u5EFA\u7ACB\u4EFB\u52D9\u3002": "No records have been accepted yet. The original request can be tried again, and the task will not be created twice.", \u5C1A\u7121\u8A55\u5206: "No ratings yet", "\u5C1A\u7121\u8A55\u5206\u3002\u5B8C\u6210\u6B65\u9A5F\u5F8C\u6703\u7559\u4E0B\u53EF\u8FFD\u6EAF\u7D00\u9304\u3002": "No ratings yet. A traceable record will be left after completing the steps.", \u5DF2\u5EFA\u7ACB\u512A\u5316\u4EFB\u52D9: "Optimization task established", \u5EFA\u7ACB\u512A\u5316\u4EFB\u52D9: "Create optimization task", "\u5EFA\u7ACB\u5F85\u8FA6\u512A\u5316\u4EFB\u52D9\uFF0C\u7522\u51FA\u5206\u6790\u3001\u6539\u5584\u8207\u9A57\u8B49\u65B9\u6848\u3002\u539F\u6D41\u7A0B\u8B8A\u66F4\u53E6\u5F85\u6279\u51C6\u3002": "Create a pending optimization task for analysis, improvement, and validation of the solution. The change in the original process requires further approval.", "\u5F85\u78BA\u8A8D\u8ACB\u6C42\u683C\u5F0F\u932F\u8AA4\uFF0C\u8ACB\u4FDD\u7559\u672C\u6A5F\u8CC7\u6599": "Please confirm that the request format is correct. Please keep the local data.", \u6210\u6548: "Results", "\u6307\u5B9A\u4EFB\u52D9\uFF08\u53EF\u9078\uFF09": "Specified Task (Optional)", \u6539\u5584\u76EE\u6A19: "Improve objectives", "\u6548\u7387 \xB7 \u5468\u8F49\u6642\u9593": "Efficiency \xB7 Turnaround Time", \u6574\u500B\u6D41\u7A0B: "Entire process", "\u6574\u500B\u6D41\u7A0B\uFF0F\u6B65\u9A5F": "Entire process/steps", \u6700\u8FD1: "Recent", \u6700\u8FD1\u7D00\u9304\u8986\u84CB\u7387: "Recent Record Cover Rate", \u672A\u91CF\u6E2C: "Not measured", \u67E5\u770B\u4EFB\u52D9: "View Tasks", \u6A23\u672C: "Sample", "\u6B64 daemon \u5C1A\u672A\u652F\u63F4\u6D41\u7A0B\u990A\u6210\uFF0C\u8ACB\u66F4\u65B0\u5F8C\u91CD\u8A66\u3002": "This daemon does not support process training yet. Please update the software and try again.", \u6B64\u6B65\u9A5F: "This step", \u6B65\u9A5F\u6210\u6548: "Step Results", \u6BCF\u6B21\u6B65\u9A5F\u7684\u4ECB\u5165\u9810\u7B97: "Budget for each step of the intervention", "\u6CE8\u610F\u529B \xB7 \u4ECB\u5165\u6B21\u6578": "Attention \xB7 Intervention Count", \u6D41\u7A0B\u6210\u6548: "Process effectiveness", \u78BA\u8A8D\u4E0A\u6B21\u512A\u5316\u8ACB\u6C42: "Confirm last optimization request", \u78BA\u8A8D\u539F\u8ACB\u6C42\u7D50\u679C: "Confirm the original request result", \u7B46\u6709\u6548\u6A23\u672C: "Valid sample of the pen", \u8A55\u5206\u8A2D\u5B9A: "Score Settings", "\u8ACB\u66F4\u65B0 daemon": "Please update the daemon", \u91CD\u8A66: "Retry", \u95DC\u9589: "Close", \u9806\u66A2\u5EA6: "Slippage" };
+
   // ../../view-ui/i18n.ts
   var import_react = __toESM(require_react(), 1);
   var host = globalThis.atelierView;
@@ -21817,66 +21820,53 @@
   var getLocale = () => locale;
   var useLocale = () => (0, import_react.useSyncExternalStore)(subscribe, getLocale, getLocale);
   function messages(catalog) {
-    function t3(source) {
+    function t2(source) {
       if (locale !== "en") return source;
       const key = source.trim();
       return Object.hasOwn(catalog, key) ? source.replace(key, () => catalog[key]) : source;
     }
     function msg3(parts, ...values) {
       const key = parts.reduce((text, part, i) => text + "{" + (i - 1) + "}" + part);
-      return t3(key).replace(/\{(\d+)\}/g, (_, index) => String(values[Number(index)]));
+      return t2(key).replace(/\{(\d+)\}/g, (_, index) => String(values[Number(index)]));
     }
-    return { t: t3, msg: msg3 };
+    return { t: t2, msg: msg3 };
   }
 
-  // messages.ts
-  var { t, msg } = messages({
-    "\u4ECB\u5165\u9810\u7B97 {0} \u6B21": "Intervention budget: {0} times",
-    "\u4EE5\u539F\u8ACB\u6C42\u91CD\u8A66": "Retry with the original request",
-    "\u4EFB\u52D9\u5DF2\u52A0\u5165\u5F85\u8FA6\uFF0C\u7531\u6392\u7A0B\u5668\u63A5\u624B\u3002": "The task has been added to the pending list, and it will be handled by the scheduler.",
-    "\u4F8B\u5982\uFF1A\u6E1B\u5C11\u958B\u767C\u968E\u6BB5\u7684\u53CD\u8986\u78BA\u8A8D": "For example: Reduce the repetition of confirmation during the development phase.",
-    "\u4F9D\u4EBA\u5DE5\u6C7A\u7B56\u548C\u586B\u5BEB\u8868\u55AE\u7684\u6B21\u6578\u8A08\u7B97\uFF0C\u53EA\u5F71\u97FF\u4E4B\u5F8C\u7684\u8A55\u5206\u3002": "Calculated based on the number of manual decisions and form fills, it only affects the subsequent ratings.",
-    "\u512A\u5316\u6B64\u6B65\u9A5F": "Optimize this step",
-    "\u512A\u5316\u6D41\u7A0B": "Optimize the process",
-    "\u512A\u5316\u8ACB\u6C42\u7D50\u679C": "Optimize the result of the request.",
-    "\u539F\u8ACB\u6C42\u5DF2\u4FDD\u5B58\uFF1B\u95DC\u9589\u5F8C\u4ECD\u53EF\u78BA\u8A8D\uFF0C\u4E0D\u6703\u91CD\u8907\u5EFA\u7ACB\u4EFB\u52D9\u3002": "The original request has been saved; it can still be confirmed after being closed, and no duplicate tasks will be created.",
-    "\u53D6\u6D88\u672A\u63A5\u53D7\u7684\u8ACB\u6C42": "Cancel Unaccepted Requests",
-    "\u56DE\u8986\u8207\u539F\u8ACB\u6C42\u4E0D\u7B26": "The response does not match the original request.",
-    "\u56DE\u8986\u8207\u539F\u8ACB\u6C42\u4E0D\u7B26\uFF0C\u8ACB\u4FDD\u7559\u539F\u8ACB\u6C42\u4E26\u91CD\u8A66\u78BA\u8A8D": "The response does not match the original request. Please retain the original request and try again.",
-    "\u5C1A\u672A\u78BA\u8A8D\u53D6\u6D88\uFF0C\u8ACB\u4FDD\u7559\u539F\u8ACB\u6C42": "The cancellation has not been confirmed. Please retain the original request.",
-    "\u5C1A\u7121\u63A5\u53D7\u7D00\u9304\u3002\u53EF\u7528\u539F\u8ACB\u6C42\u91CD\u8A66\uFF0C\u4E0D\u6703\u91CD\u8907\u5EFA\u7ACB\u4EFB\u52D9\u3002": "No records have been accepted yet. The original request can be tried again, and the task will not be created twice.",
-    "\u5C1A\u7121\u8A55\u5206": "No ratings yet",
-    "\u5C1A\u7121\u8A55\u5206\u3002\u5B8C\u6210\u6B65\u9A5F\u5F8C\u6703\u7559\u4E0B\u53EF\u8FFD\u6EAF\u7D00\u9304\u3002": "No ratings yet. A traceable record will be left after completing the steps.",
-    "\u5DF2\u5EFA\u7ACB\u512A\u5316\u4EFB\u52D9": "Optimization task established",
-    "\u5EFA\u7ACB\u512A\u5316\u4EFB\u52D9": "Create optimization task",
-    "\u5EFA\u7ACB\u5F85\u8FA6\u512A\u5316\u4EFB\u52D9\uFF0C\u7522\u51FA\u5206\u6790\u3001\u6539\u5584\u8207\u9A57\u8B49\u65B9\u6848\u3002\u539F\u6D41\u7A0B\u8B8A\u66F4\u53E6\u5F85\u6279\u51C6\u3002": "Create a pending optimization task for analysis, improvement, and validation of the solution. The change in the original process requires further approval.",
-    "\u5F85\u78BA\u8A8D\u8ACB\u6C42\u683C\u5F0F\u932F\u8AA4\uFF0C\u8ACB\u4FDD\u7559\u672C\u6A5F\u8CC7\u6599": "Please confirm that the request format is correct. Please keep the local data.",
-    "\u6210\u6548": "Results",
-    "\u6307\u5B9A\u4EFB\u52D9\uFF08\u53EF\u9078\uFF09": "Specified Task (Optional)",
-    "\u6539\u5584\u76EE\u6A19": "Improve objectives",
-    "\u6548\u7387 \xB7 \u5468\u8F49\u6642\u9593": "Efficiency \xB7 Turnaround Time",
-    "\u6574\u500B\u6D41\u7A0B": "Entire process",
-    "\u6574\u500B\u6D41\u7A0B\uFF0F\u6B65\u9A5F": "Entire process/steps",
-    "\u6700\u8FD1": "Recent",
-    "\u6700\u8FD1\u7D00\u9304\u8986\u84CB\u7387": "Recent Record Cover Rate",
-    "\u672A\u91CF\u6E2C": "Not measured",
-    "\u67E5\u770B\u4EFB\u52D9": "View Tasks",
-    "\u6A23\u672C": "Sample",
-    "\u6B64 daemon \u5C1A\u672A\u652F\u63F4\u6D41\u7A0B\u990A\u6210\uFF0C\u8ACB\u66F4\u65B0\u5F8C\u91CD\u8A66\u3002": "This daemon does not support process training yet. Please update the software and try again.",
-    "\u6B64\u6B65\u9A5F": "This step",
-    "\u6B65\u9A5F\u6210\u6548": "Step Results",
-    "\u6BCF\u6B21\u6B65\u9A5F\u7684\u4ECB\u5165\u9810\u7B97": "Budget for each step of the intervention",
-    "\u6CE8\u610F\u529B \xB7 \u4ECB\u5165\u6B21\u6578": "Attention \xB7 Intervention Count",
-    "\u6D41\u7A0B\u6210\u6548": "Process effectiveness",
-    "\u78BA\u8A8D\u4E0A\u6B21\u512A\u5316\u8ACB\u6C42": "Confirm last optimization request",
-    "\u78BA\u8A8D\u539F\u8ACB\u6C42\u7D50\u679C": "Confirm the original request result",
-    "\u7B46\u6709\u6548\u6A23\u672C": "Valid sample of the pen",
-    "\u8A55\u5206\u8A2D\u5B9A": "Score Settings",
-    "\u8ACB\u66F4\u65B0 daemon": "Please update the daemon",
-    "\u91CD\u8A66": "Retry",
-    "\u95DC\u9589": "Close",
-    "\u9806\u66A2\u5EA6": "Slippage"
-  });
+  // ../../view-ui/catalog.ts
+  var catalogs;
+  function compiledMessages(data) {
+    const cache = catalogs ??= /* @__PURE__ */ new WeakMap();
+    const existing = cache.get(data);
+    if (existing) return existing;
+    const lookup = (key) => Object.hasOwn(data, key) ? data[key] : void 0;
+    const fallback = messages({});
+    function t2(source) {
+      if (getLocale() !== "en") return source;
+      const key = source.trim();
+      const entry = lookup(key);
+      if (entry === void 0) return source;
+      return source.replace(key, () => typeof entry === "string" ? entry : entry[0]);
+    }
+    function msg3(parts, ...values) {
+      const source = parts.reduce((text2, part, i) => text2 + "{" + (i - 1) + "}" + part);
+      const key = source.trim();
+      const entry = lookup(key);
+      if (entry === void 0) return fallback.msg(parts, ...values);
+      if (typeof entry === "string") return t2(source);
+      const locale2 = getLocale();
+      const text = locale2 === "en" ? entry[0] : key;
+      const code = locale2 === "en" ? entry[2] : entry[1];
+      let result = "", cursor = 0;
+      for (let i = 0; i < code.length; i += 3) {
+        result += text.slice(cursor, code[i]) + String(values[code[i + 2]]);
+        cursor = code[i + 1];
+      }
+      return source.replace(key, () => result + text.slice(cursor));
+    }
+    const bound = { t: t2, msg: msg3 };
+    cache.set(data, bound);
+    return bound;
+  }
 
   // ../../view-ui/Controls.tsx
   var import_jsx_runtime = __toESM(require_jsx_runtime(), 1);
@@ -21901,7 +21891,7 @@
   var import_react102 = __toESM(require_react());
 
   // ../../view-ui/messages.ts
-  var { t: t2, msg: msg2 } = messages({
+  var { t, msg } = messages({
     "\u4E0A\u6B21\u540C\u6B65": "Last Synchronization",
     "\u4E4B\u9593\u7684\u6574\u6578\u3002": "The integer between them.",
     "\u4E4B\u9593\u7684\u6578\u5B57\u3002": "The numbers between them.",
@@ -21916,7 +21906,7 @@
 
   // ../../view-ui/LoadingSkeleton.tsx
   var import_jsx_runtime2 = __toESM(require_jsx_runtime(), 1);
-  function LoadingSkeleton({ label = t2("\u5167\u5BB9"), compact = false, lines = 3, className }) {
+  function LoadingSkeleton({ label = t("\u5167\u5BB9"), compact = false, lines = 3, className }) {
     return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(
       "span",
       {
@@ -22318,16 +22308,16 @@
 
   // ../../node_modules/clsx/dist/clsx.mjs
   function r(e) {
-    var t3, f, n = "";
+    var t2, f, n = "";
     if ("string" == typeof e || "number" == typeof e) n += e;
     else if ("object" == typeof e) if (Array.isArray(e)) {
       var o = e.length;
-      for (t3 = 0; t3 < o; t3++) e[t3] && (f = r(e[t3])) && (n && (n += " "), n += f);
+      for (t2 = 0; t2 < o; t2++) e[t2] && (f = r(e[t2])) && (n && (n += " "), n += f);
     } else for (f in e) e[f] && (n && (n += " "), n += f);
     return n;
   }
   function clsx() {
-    for (var e, t3, f = 0, n = "", o = arguments.length; f < o; f++) (e = arguments[f]) && (t3 = r(e)) && (n && (n += " "), n += t3);
+    for (var e, t2, f = 0, n = "", o = arguments.length; f < o; f++) (e = arguments[f]) && (t2 = r(e)) && (n && (n += " "), n += t2);
     return n;
   }
   var clsx_default = clsx;
@@ -34166,7 +34156,7 @@
       draft.current = null;
       const next = Number(text);
       if (!text || !Number.isFinite(next) || integer && !Number.isInteger(next) || next < 0 || next > max) {
-        setError(name + t2(" \u8ACB\u8F38\u5165 0 \u5230 ") + max + (integer ? t2(" \u4E4B\u9593\u7684\u6574\u6578\u3002") : t2(" \u4E4B\u9593\u7684\u6578\u5B57\u3002")));
+        setError(name + t(" \u8ACB\u8F38\u5165 0 \u5230 ") + max + (integer ? t(" \u4E4B\u9593\u7684\u6574\u6578\u3002") : t(" \u4E4B\u9593\u7684\u6578\u5B57\u3002")));
       } else if (next !== value) onCommit(next);
     };
     return /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(import_jsx_runtime6.Fragment, { children: [
@@ -34243,8 +34233,9 @@
 
   // view/StageSkillPanel.tsx
   var import_jsx_runtime7 = __toESM(require_jsx_runtime());
+  var { msg: msg2, t: uiText } = compiledMessages(messages_compiled_default);
   function scoreLabel(score) {
-    return score === null ? t("\u5C1A\u7121\u8A55\u5206") : `${score} / 100`;
+    return score === null ? uiText("\u5C1A\u7121\u8A55\u5206") : `${score} / 100`;
   }
   function StageSkillPanel({
     nodeId,
@@ -34259,35 +34250,35 @@
     const action = useAsyncAction();
     if (!stage) return null;
     const records = growth.evaluations.filter((e) => e.nodeId === nodeId).slice(-20).reverse(), latest = records[0];
-    return /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("section", { className: "stage-skill-panel", "aria-label": t("\u6B65\u9A5F\u6210\u6548"), children: [
+    return /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("section", { className: "stage-skill-panel", "aria-label": uiText("\u6B65\u9A5F\u6210\u6548"), children: [
       /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("h3", { className: "stage-skill-heading", children: [
-        t("\u6B65\u9A5F\u6210\u6548"),
+        uiText("\u6B65\u9A5F\u6210\u6548"),
         " ",
         /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { className: "workflow-disclosure-value", children: scoreLabel(stage.score) })
       ] }),
       /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { className: "skill-inline", children: /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("span", { children: [
-        t("\u6700\u8FD1"),
+        uiText("\u6700\u8FD1"),
         " ",
         stage.samples,
         " ",
-        t("\u7B46\u6709\u6548\u6A23\u672C")
+        uiText("\u7B46\u6709\u6548\u6A23\u672C")
       ] }) }),
       latest ? /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(import_jsx_runtime7.Fragment, { children: [
         /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("dl", { className: "skill-score-list", children: [
           /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { children: [
-            /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("dt", { children: t("\u6548\u7387 \xB7 \u5468\u8F49\u6642\u9593") }),
-            /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("dd", { children: latest.efficiency ?? t("\u672A\u91CF\u6E2C") })
+            /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("dt", { children: uiText("\u6548\u7387 \xB7 \u5468\u8F49\u6642\u9593") }),
+            /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("dd", { children: latest.efficiency ?? uiText("\u672A\u91CF\u6E2C") })
           ] }),
           /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { children: [
-            /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("dt", { children: t("\u6CE8\u610F\u529B \xB7 \u4ECB\u5165\u6B21\u6578") }),
-            /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("dd", { children: latest.attention ?? t("\u672A\u91CF\u6E2C") })
+            /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("dt", { children: uiText("\u6CE8\u610F\u529B \xB7 \u4ECB\u5165\u6B21\u6578") }),
+            /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("dd", { children: latest.attention ?? uiText("\u672A\u91CF\u6E2C") })
           ] }),
           /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { children: [
-            /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("dt", { children: t("\u9806\u66A2\u5EA6") }),
-            /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("dd", { children: latest.smoothness ?? t("\u672A\u91CF\u6E2C") })
+            /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("dt", { children: uiText("\u9806\u66A2\u5EA6") }),
+            /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("dd", { children: latest.smoothness ?? uiText("\u672A\u91CF\u6E2C") })
           ] }),
           /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { children: [
-            /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("dt", { children: t("\u6700\u8FD1\u7D00\u9304\u8986\u84CB\u7387") }),
+            /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("dt", { children: uiText("\u6700\u8FD1\u7D00\u9304\u8986\u84CB\u7387") }),
             /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("dd", { children: [
               latest.coverage,
               "%"
@@ -34295,29 +34286,29 @@
           ] })
         ] }),
         latest.missing.map((reason) => /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("p", { className: "skill-note", children: reason }, reason))
-      ] }) : /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(EmptyState, { className: "skill-note", children: t("\u5C1A\u7121\u8A55\u5206\u3002\u5B8C\u6210\u6B65\u9A5F\u5F8C\u6703\u7559\u4E0B\u53EF\u8FFD\u6EAF\u7D00\u9304\u3002") }),
-      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(PropertyBar, { name: t("\u8A55\u5206\u8A2D\u5B9A"), children: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+      ] }) : /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(EmptyState, { className: "skill-note", children: uiText("\u5C1A\u7121\u8A55\u5206\u3002\u5B8C\u6210\u6B65\u9A5F\u5F8C\u6703\u7559\u4E0B\u53EF\u8FFD\u6EAF\u7D00\u9304\u3002") }),
+      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(PropertyBar, { name: uiText("\u8A55\u5206\u8A2D\u5B9A"), children: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
         PropertyNumber,
         {
-          name: t("\u6BCF\u6B21\u6B65\u9A5F\u7684\u4ECB\u5165\u9810\u7B97"),
+          name: uiText("\u6BCF\u6B21\u6B65\u9A5F\u7684\u4ECB\u5165\u9810\u7B97"),
           Icon: Gauge,
           value: stage.budget,
           max: 100,
           integer: true,
-          display: msg`介入預算 ${stage.budget} 次`,
+          display: msg2`介入預算 ${stage.budget} 次`,
           disabled: action.busy,
           onCommit: (budget) => void action.run(async () => {
-            if (!api.workflow.attentionBudget) throw new Error(t("\u8ACB\u66F4\u65B0 daemon"));
+            if (!api.workflow.attentionBudget) throw new Error(uiText("\u8ACB\u66F4\u65B0 daemon"));
             await api.workflow.attentionBudget({ nodeId, budget });
           }, refresh)
         }
       ) }),
-      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("p", { className: "skill-note", children: t("\u4F9D\u4EBA\u5DE5\u6C7A\u7B56\u548C\u586B\u5BEB\u8868\u55AE\u7684\u6B21\u6578\u8A08\u7B97\uFF0C\u53EA\u5F71\u97FF\u4E4B\u5F8C\u7684\u8A55\u5206\u3002") }),
+      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("p", { className: "skill-note", children: uiText("\u4F9D\u4EBA\u5DE5\u6C7A\u7B56\u548C\u586B\u5BEB\u8868\u55AE\u7684\u6B21\u6578\u8A08\u7B97\uFF0C\u53EA\u5F71\u97FF\u4E4B\u5F8C\u7684\u8A55\u5206\u3002") }),
       action.error && /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("p", { role: "alert", children: action.error }),
       /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(Pressable, { className: "wf-retry-btn", disabled: !canOptimize, onClick: () => onOptimize(nodeId), children: [
         /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(WandSparkles, { size: 15, "aria-hidden": "true" }),
         " ",
-        t("\u512A\u5316\u6B64\u6B65\u9A5F")
+        uiText("\u512A\u5316\u6B64\u6B65\u9A5F")
       ] })
     ] });
   }
@@ -34561,7 +34552,8 @@
 
   // view/OptimizationDialog.tsx
   var import_jsx_runtime13 = __toESM(require_jsx_runtime());
-  var unavailable = () => new Error(t("\u6B64 daemon \u5C1A\u672A\u652F\u63F4\u6D41\u7A0B\u990A\u6210\uFF0C\u8ACB\u66F4\u65B0\u5F8C\u91CD\u8A66\u3002"));
+  var { t: uiText2 } = compiledMessages(messages_compiled_default);
+  var unavailable = () => new Error(uiText2("\u6B64 daemon \u5C1A\u672A\u652F\u63F4\u6D41\u7A0B\u990A\u6210\uFF0C\u8ACB\u66F4\u65B0\u5F8C\u91CD\u8A66\u3002"));
   function OptimizationDialog({
     active,
     target,
@@ -34617,10 +34609,10 @@
         if (!mounted.current) return;
         if (!result) {
           setCheckedAbsent(true);
-          setError(t("\u5C1A\u7121\u63A5\u53D7\u7D00\u9304\u3002\u53EF\u7528\u539F\u8ACB\u6C42\u91CD\u8A66\uFF0C\u4E0D\u6703\u91CD\u8907\u5EFA\u7ACB\u4EFB\u52D9\u3002"));
+          setError(uiText2("\u5C1A\u7121\u63A5\u53D7\u7D00\u9304\u3002\u53EF\u7528\u539F\u8ACB\u6C42\u91CD\u8A66\uFF0C\u4E0D\u6703\u91CD\u8907\u5EFA\u7ACB\u4EFB\u52D9\u3002"));
           return;
         }
-        if (result.requestId !== command.requestId) throw new Error(t("\u56DE\u8986\u8207\u539F\u8ACB\u6C42\u4E0D\u7B26\uFF0C\u8ACB\u4FDD\u7559\u539F\u8ACB\u6C42\u4E26\u91CD\u8A66\u78BA\u8A8D"));
+        if (result.requestId !== command.requestId) throw new Error(uiText2("\u56DE\u8986\u8207\u539F\u8ACB\u6C42\u4E0D\u7B26\uFF0C\u8ACB\u4FDD\u7559\u539F\u8ACB\u6C42\u4E26\u91CD\u8A66\u78BA\u8A8D"));
         await view.setDrafts({ [pendingPrefix + command.requestId]: null });
         setReceipt(result);
         onAccepted();
@@ -34639,8 +34631,8 @@
       try {
         const result = await api.workflow.cancelOptimization(intent);
         if (!mounted.current) return;
-        if (!result.cancelled && !result.receipt) throw new Error(t("\u5C1A\u672A\u78BA\u8A8D\u53D6\u6D88\uFF0C\u8ACB\u4FDD\u7559\u539F\u8ACB\u6C42"));
-        if (result.receipt && result.receipt.requestId !== intent.requestId) throw new Error(t("\u56DE\u8986\u8207\u539F\u8ACB\u6C42\u4E0D\u7B26"));
+        if (!result.cancelled && !result.receipt) throw new Error(uiText2("\u5C1A\u672A\u78BA\u8A8D\u53D6\u6D88\uFF0C\u8ACB\u4FDD\u7559\u539F\u8ACB\u6C42"));
+        if (result.receipt && result.receipt.requestId !== intent.requestId) throw new Error(uiText2("\u56DE\u8986\u8207\u539F\u8ACB\u6C42\u4E0D\u7B26"));
         await view.setDrafts({ [pendingPrefix + intent.requestId]: null });
         if (result.receipt) setReceipt(result.receipt);
         else {
@@ -34657,15 +34649,15 @@
     };
     const source = library?.skills.find((s) => s.workflow.id === target.workflowId);
     if (!active) return null;
-    return /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(Dialog2, { className: "optimization-dialog", "aria-label": t("\u512A\u5316\u6D41\u7A0B"), onEscape: onClose, children: [
+    return /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(Dialog2, { className: "optimization-dialog", "aria-label": uiText2("\u512A\u5316\u6D41\u7A0B"), onEscape: onClose, children: [
       /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "skill-inline", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("h2", { children: t("\u512A\u5316\u6D41\u7A0B") }),
-        /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Pressable, { className: "icon-btn", "aria-label": t("\u95DC\u9589"), onClick: onClose, children: /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(X, { size: 18 }) })
+        /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("h2", { children: uiText2("\u512A\u5316\u6D41\u7A0B") }),
+        /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Pressable, { className: "icon-btn", "aria-label": uiText2("\u95DC\u9589"), onClick: onClose, children: /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(X, { size: 18 }) })
       ] }),
       receipt ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { role: "status", children: [
         /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(ClaySprite, { mood: "happy" }),
-        /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("h3", { children: t("\u5DF2\u5EFA\u7ACB\u512A\u5316\u4EFB\u52D9") }),
-        /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("p", { children: t("\u4EFB\u52D9\u5DF2\u52A0\u5165\u5F85\u8FA6\uFF0C\u7531\u6392\u7A0B\u5668\u63A5\u624B\u3002") }),
+        /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("h3", { children: uiText2("\u5DF2\u5EFA\u7ACB\u512A\u5316\u4EFB\u52D9") }),
+        /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("p", { children: uiText2("\u4EFB\u52D9\u5DF2\u52A0\u5165\u5F85\u8FA6\uFF0C\u7531\u6392\u7A0B\u5668\u63A5\u624B\u3002") }),
         /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
           Pressable,
           {
@@ -34674,7 +34666,7 @@
               openTask(receipt.taskId);
               onClose();
             },
-            children: t("\u67E5\u770B\u4EFB\u52D9")
+            children: uiText2("\u67E5\u770B\u4EFB\u52D9")
           }
         )
       ] }) : /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(import_jsx_runtime13.Fragment, { children: [
@@ -34685,7 +34677,7 @@
         /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
           SelectField,
           {
-            label: t("\u6307\u5B9A\u4EFB\u52D9\uFF08\u53EF\u9078\uFF09"),
+            label: uiText2("\u6307\u5B9A\u4EFB\u52D9\uFF08\u53EF\u9078\uFF09"),
             value: taskId,
             onChange: (value) => {
               setTaskId(value);
@@ -34693,26 +34685,26 @@
             },
             isDisabled: !!intent,
             options: [
-              { value: "", label: t("\u6574\u500B\u6D41\u7A0B\uFF0F\u6B65\u9A5F") },
-              ...detail?.workflowId === target.workflowId ? detail.tasks.map((t3) => ({ value: t3.id, label: t3.title })) : []
+              { value: "", label: uiText2("\u6574\u500B\u6D41\u7A0B\uFF0F\u6B65\u9A5F") },
+              ...detail?.workflowId === target.workflowId ? detail.tasks.map((t2) => ({ value: t2.id, label: t2.title })) : []
             ]
           }
         ),
         /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
           TextArea2,
           {
-            label: t("\u6539\u5584\u76EE\u6A19"),
+            label: uiText2("\u6539\u5584\u76EE\u6A19"),
             value: goal,
             onChange: (value) => {
               setGoal(value);
               saveSession(value, taskId);
             },
             isDisabled: !!intent,
-            placeholder: t("\u4F8B\u5982\uFF1A\u6E1B\u5C11\u958B\u767C\u968E\u6BB5\u7684\u53CD\u8986\u78BA\u8A8D")
+            placeholder: uiText2("\u4F8B\u5982\uFF1A\u6E1B\u5C11\u958B\u767C\u968E\u6BB5\u7684\u53CD\u8986\u78BA\u8A8D")
           }
         ),
-        /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("p", { className: "skill-note", children: t("\u5EFA\u7ACB\u5F85\u8FA6\u512A\u5316\u4EFB\u52D9\uFF0C\u7522\u51FA\u5206\u6790\u3001\u6539\u5584\u8207\u9A57\u8B49\u65B9\u6848\u3002\u539F\u6D41\u7A0B\u8B8A\u66F4\u53E6\u5F85\u6279\u51C6\u3002") }),
-        busy && /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(LoadingSkeleton, { label: t("\u512A\u5316\u8ACB\u6C42\u7D50\u679C"), compact: true }),
+        /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("p", { className: "skill-note", children: uiText2("\u5EFA\u7ACB\u5F85\u8FA6\u512A\u5316\u4EFB\u52D9\uFF0C\u7522\u51FA\u5206\u6790\u3001\u6539\u5584\u8207\u9A57\u8B49\u65B9\u6848\u3002\u539F\u6D41\u7A0B\u8B8A\u66F4\u53E6\u5F85\u6279\u51C6\u3002") }),
+        busy && /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(LoadingSkeleton, { label: uiText2("\u512A\u5316\u8ACB\u6C42\u7D50\u679C"), compact: true }),
         error && /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("p", { role: "alert", children: error }),
         intent ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(import_jsx_runtime13.Fragment, { children: [
           /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
@@ -34721,19 +34713,19 @@
               className: "wf-retry-btn",
               disabled: busy || !api.workflow.cancelOptimization,
               onClick: () => void cancel(),
-              children: t("\u53D6\u6D88\u672A\u63A5\u53D7\u7684\u8ACB\u6C42")
+              children: uiText2("\u53D6\u6D88\u672A\u63A5\u53D7\u7684\u8ACB\u6C42")
             }
           ),
-          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("p", { className: "skill-note", children: t("\u539F\u8ACB\u6C42\u5DF2\u4FDD\u5B58\uFF1B\u95DC\u9589\u5F8C\u4ECD\u53EF\u78BA\u8A8D\uFF0C\u4E0D\u6703\u91CD\u8907\u5EFA\u7ACB\u4EFB\u52D9\u3002") }),
-          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Pressable, { className: "wf-retry-btn", disabled: busy, onClick: () => void submit(true), children: t("\u78BA\u8A8D\u539F\u8ACB\u6C42\u7D50\u679C") }),
-          checkedAbsent && /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Pressable, { className: "wf-add-btn", disabled: busy, onClick: () => void submit(), children: t("\u4EE5\u539F\u8ACB\u6C42\u91CD\u8A66") })
+          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("p", { className: "skill-note", children: uiText2("\u539F\u8ACB\u6C42\u5DF2\u4FDD\u5B58\uFF1B\u95DC\u9589\u5F8C\u4ECD\u53EF\u78BA\u8A8D\uFF0C\u4E0D\u6703\u91CD\u8907\u5EFA\u7ACB\u4EFB\u52D9\u3002") }),
+          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Pressable, { className: "wf-retry-btn", disabled: busy, onClick: () => void submit(true), children: uiText2("\u78BA\u8A8D\u539F\u8ACB\u6C42\u7D50\u679C") }),
+          checkedAbsent && /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Pressable, { className: "wf-add-btn", disabled: busy, onClick: () => void submit(), children: uiText2("\u4EE5\u539F\u8ACB\u6C42\u91CD\u8A66") })
         ] }) : /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(import_jsx_runtime13.Fragment, { children: /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
           Pressable,
           {
             className: "wf-add-btn",
             disabled: busy || !goal.trim() || goal.length > 2e3 || !library,
             onClick: () => void submit(),
-            children: t("\u5EFA\u7ACB\u512A\u5316\u4EFB\u52D9")
+            children: uiText2("\u5EFA\u7ACB\u512A\u5316\u4EFB\u52D9")
           }
         ) })
       ] })
@@ -34742,11 +34734,12 @@
 
   // view/GrowthView.tsx
   var import_jsx_runtime14 = __toESM(require_jsx_runtime());
+  var { t: uiText3 } = compiledMessages(messages_compiled_default);
   function pendingIntent(drafts, prefix) {
     const key = Object.keys(drafts).filter((key2) => key2.startsWith(prefix)).sort()[0];
     if (!key) return null;
     const input = JSON.parse(drafts[key]);
-    if (!input.requestId || !input.authority || !input.workflowId || typeof input.goal !== "string" || key !== prefix + input.requestId) throw Error(t("\u5F85\u78BA\u8A8D\u8ACB\u6C42\u683C\u5F0F\u932F\u8AA4\uFF0C\u8ACB\u4FDD\u7559\u672C\u6A5F\u8CC7\u6599"));
+    if (!input.requestId || !input.authority || !input.workflowId || typeof input.goal !== "string" || key !== prefix + input.requestId) throw Error(uiText3("\u5F85\u78BA\u8A8D\u8ACB\u6C42\u683C\u5F0F\u932F\u8AA4\uFF0C\u8ACB\u4FDD\u7559\u672C\u6A5F\u8CC7\u6599"));
     return input;
   }
   function GrowthView({ view }) {
@@ -34810,29 +34803,29 @@
     };
     if (mode === "recovery") return /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(import_jsx_runtime14.Fragment, { children: [
       (error || draftError || recovered.error) && /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("p", { role: "alert", children: error || draftError || recovered.error }),
-      pending && /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Pressable, { className: "wf-retry-btn", onClick: () => open(pending), children: t("\u78BA\u8A8D\u4E0A\u6B21\u512A\u5316\u8ACB\u6C42") })
+      pending && /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Pressable, { className: "wf-retry-btn", onClick: () => open(pending), children: uiText3("\u78BA\u8A8D\u4E0A\u6B21\u512A\u5316\u8ACB\u6C42") })
     ] });
     if (!current) return /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(import_jsx_runtime14.Fragment, { children: error ? /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("p", { role: "alert", children: [
       error,
       " ",
-      /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Pressable, { onClick: () => retry((n) => n + 1), children: t("\u91CD\u8A66") })
-    ] }) : /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(LoadingSkeleton, { label: t("\u6D41\u7A0B\u6210\u6548") }) });
+      /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Pressable, { onClick: () => retry((n) => n + 1), children: uiText3("\u91CD\u8A66") })
+    ] }) : /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(LoadingSkeleton, { label: uiText3("\u6D41\u7A0B\u6210\u6548") }) });
     return /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(Environment.Provider, { value: environment(view, pendingPrefix ?? "", state.params.session), children: [
       (error || draftError || recovered.error) && /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("p", { role: "alert", children: [
         error || draftError || recovered.error,
         " ",
-        /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Pressable, { onClick: () => retry((n) => n + 1), children: t("\u91CD\u8A66") })
+        /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Pressable, { onClick: () => retry((n) => n + 1), children: uiText3("\u91CD\u8A66") })
       ] }),
       mode === "summary" && current.detail?.available && /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { className: "skill-inline", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("span", { "aria-label": t("\u6D41\u7A0B\u6210\u6548"), children: scoreLabel(current.detail.progress.score) }),
+        /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("span", { "aria-label": uiText3("\u6D41\u7A0B\u6210\u6548"), children: scoreLabel(current.detail.progress.score) }),
         /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(Pressable, { className: "wf-add-btn", disabled: !drafts || !!error || !!recovered.error, onClick: () => open(target), children: [
           /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(WandSparkles, { size: 16 }),
           " ",
-          t("\u512A\u5316\u6D41\u7A0B")
+          uiText3("\u512A\u5316\u6D41\u7A0B")
         ] })
       ] }),
       mode === "stage" && current.detail?.available && nodeId && /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(StageSkillPanel, { nodeId, growth: current.detail, canOptimize: !!drafts && !draftError && !recovered.error, onOptimize: () => open(target), refresh }, nodeId),
-      mode === "performance" && /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(PerformanceTab, { on: true, growth: current.detail, step: { id: nodeId ?? "" }, text: state.params.text ? JSON.parse(state.params.text) : { performance: t("\u6210\u6548"), thisStep: t("\u6B64\u6B65\u9A5F"), wholeWorkflow: t("\u6574\u500B\u6D41\u7A0B"), samples: t("\u6A23\u672C") } }),
+      mode === "performance" && /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(PerformanceTab, { on: true, growth: current.detail, step: { id: nodeId ?? "" }, text: state.params.text ? JSON.parse(state.params.text) : { performance: uiText3("\u6210\u6548"), thisStep: uiText3("\u6B64\u6B65\u9A5F"), wholeWorkflow: uiText3("\u6574\u500B\u6D41\u7A0B"), samples: uiText3("\u6A23\u672C") } }),
       mode === "dialog" && drafts && !recovered.error && /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(OptimizationDialog, { active: state.active, target: pending ?? target, library: current.library, detail: current.detail, pending, onCaptured: () => {
       }, onClose: () => view.emit("close"), onAccepted: refresh }, `${workflowId}:${nodeId}`)
     ] });

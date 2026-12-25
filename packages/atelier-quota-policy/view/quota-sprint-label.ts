@@ -1,4 +1,6 @@
-import { getLocale, msg, t as uiText } from '../messages'
+import viewCatalog from '../messages.compiled.json'
+import { compiledMessages, getLocale } from '../../../view-ui/catalog'
+const { msg, t: uiText } = compiledMessages(viewCatalog)
 import type { BudgetProvider } from '../src/shared/contracts/system'
 
 const date = (at: number) => new Date(at).toLocaleString(getLocale(), { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
