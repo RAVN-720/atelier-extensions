@@ -1,6 +1,6 @@
 {
   "name": "atelier-owner-avatars",
-  "version": "1.1.4",
+  "version": "1.1.5",
   "displayName": "Owner Avatars",
   "displayNames": {"zh-TW": "負責人頭像", "en": "Owner Avatars"},
   "tags": ["owners", "avatars"],
