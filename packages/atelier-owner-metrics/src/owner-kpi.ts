@@ -17,6 +17,19 @@ interface Kernel {
   rework(tasks: number, unknown: number, share: number): number
 }
 const moduleBytes = new WebAssembly.Module(Buffer.from(wasm, 'base64'))
+interface Settlement {
+  delivery(id: number, key: number, time: number, points: number, code: number, kept: number): void
+  commit(id: number, sha: number): void
+  parent(id: number, parent: number): void
+  settle(): void
+  primary(id: number): number
+  credit(id: number): number
+}
+// Keep the attribution graph out of the persistent KPI instance.
+export function createSettlement() {
+  return new WebAssembly.Instance(moduleBytes).exports as unknown as Settlement
+}
+
 let guest: Kernel | undefined
 function kernel() { return guest ??= new WebAssembly.Instance(moduleBytes).exports as unknown as Kernel }
 function nullable(n: number) { return Number.isNaN(n) ? null : n }

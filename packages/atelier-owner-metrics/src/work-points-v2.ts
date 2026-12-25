@@ -1,3 +1,4 @@
+import { createSettlement } from './owner-kpi'
 import type Database from 'better-sqlite3'
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
@@ -370,74 +371,43 @@ const LIVE_STATES = new Set<WorkPointState>(['pending', 'failed', 'credited', 'c
 function attributeWorkPoints(db: Database.Database, now: number): void {
   const rows = db.prepare(`SELECT task_id AS id, state, points, evidence_key AS key, judged_key AS judgedKey, live_at AS liveAt, commits, covered_by AS coveredBy,
     credited_points AS credited FROM work_points_v2 ORDER BY task_id`).all() as AttributionRow[]
-  const parentOf = new Map((db.prepare('SELECT id, parent_task_id AS parent FROM tasks WHERE parent_task_id IS NOT NULL').all() as Array<{ id: string; parent: string }>)
-    .map(task => [task.id, task.parent]))
-  const live = rows.filter(row => LIVE_STATES.has(row.state))
-  const byId = new Map(live.map(row => [row.id, row]))
-  const ancestors = new Map(live.map(row => {
-    const up: string[] = []
-    for (let id = parentOf.get(row.id); id && id !== row.id && !up.includes(id); id = parentOf.get(id)) up.push(id)
-    return [row.id, up]
-  }))
+  const live = rows.filter(row => LIVE_STATES.has(row.state)).sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+  const ledger = createSettlement()
+  // JS string order is part of the tie-break. Only numeric ranks cross into Rust.
+  const ids = new Map<string, number>(), keys = new Map<string, number>(), commits = new Map<string, number>()
+  const rank = (map: Map<string, number>, value: string) => {
+    const existing = map.get(value)
+    if (existing !== undefined) return existing
+    const index = map.size
+    map.set(value, index)
+    return index
+  }
+  for (const key of [...new Set(live.map(row => row.key ?? ''))].sort()) rank(keys, key)
   const judged = (row: AttributionRow) => row.points !== null && row.judgedKey === row.key
   const own = (row: AttributionRow): WorkPointState => row.state !== 'covered' ? row.state : judged(row) ? 'credited' : 'pending'
-
-  const shasOf = (row: AttributionRow) => row.commits ? JSON.parse(row.commits) as string[] : []
-  const next = new Map<string, { state: WorkPointState; coveredBy: string | null }>()
-  // Union rows that share a head or a work commit set; the root names the delivery.
-  const root = new Map<string, string>(), find = (id: string): string => root.get(id) === id ? id : find(root.get(id)!)
-  const claimed = new Map<string, string>()
   for (const row of live) {
-    if (!row.key?.startsWith('code:')) { next.set(row.id, { state: own(row), coveredBy: null }); continue }
-    root.set(row.id, row.id)
-    const shas = shasOf(row)
-    for (const identity of [row.key, ...shas.length ? [`set:${[...shas].sort().join(',')}`] : []]) {
-      const other = claimed.get(identity)
-      if (other) root.set(find(row.id), find(other)); else claimed.set(identity, row.id)
+    const id = rank(ids, row.id)
+    const kept = row.state === 'credited' && row.coveredBy === null && row.credited !== null && judged(row)
+    ledger.delivery(id, keys.get(row.key ?? '')!, row.liveAt ?? 0, own(row) === 'credited' ? row.points ?? NaN : NaN,
+      Number(!!row.key?.startsWith('code:')), Number(kept))
+    if (row.commits) for (const sha of JSON.parse(row.commits) as string[]) ledger.commit(id, rank(commits, sha))
+  }
+  if (live.length) {
+    const parents = db.prepare('SELECT id, parent_task_id AS parent FROM tasks WHERE parent_task_id IS NOT NULL')
+    for (const task of parents.iterate() as Iterable<{ id: string; parent: string }>) {
+      if (task.parent) ledger.parent(rank(ids, task.id), rank(ids, task.parent))
     }
+    ledger.settle()
   }
-  const heads = new Map<string, AttributionRow[]>()
-  for (const id of root.keys()) heads.set(find(id), [...heads.get(find(id)) ?? [], byId.get(id)!])
-  // A row just judged, or back from a reopen, has no credit yet (the judgment or the sync cleared it), so it does not take the credit over.
-  const kept = (row: AttributionRow) => Number(row.state === 'credited' && row.coveredBy === null && row.credited !== null && judged(row))
-  for (const group of heads.values()) {
-    const [primary, ...rest] = group.sort((a, b) => kept(b) - kept(a) || ancestors.get(b.id)!.length - ancestors.get(a.id)!.length
-      || (a.liveAt ?? 0) - (b.liveAt ?? 0) || (a.id < b.id ? -1 : 1))
-    next.set(primary.id, { state: own(primary), coveredBy: null })
-    for (const row of rest) next.set(row.id, { state: 'covered', coveredBy: primary.id })
-  }
-
-  const primaries = live.filter(row => next.get(row.id)!.state !== 'covered')
-  const carried = new Map(primaries.map(row => [row.id, new Set<string>()]))
-  const depth = new Map(primaries.map(row => [row.id, 0]))
-  for (const row of live) {
-    const delivery = next.get(row.id)!.coveredBy ?? row.id
-    depth.set(delivery, Math.max(depth.get(delivery)!, ancestors.get(row.id)!.length))
-    for (const id of ancestors.get(row.id)!) if (id !== delivery) carried.get(id)?.add(delivery)
-  }
-  const commits = new Map(primaries.map(row => [row.id, new Set(shasOf(row))]))
-  // One fixed order from content alone, so deductions only ever point back and never form a cycle.
-  const ranked = [...primaries].sort((a, b) => depth.get(b.id)! - depth.get(a.id)! || commits.get(a.id)!.size - commits.get(b.id)!.size
-    || (a.liveAt ?? 0) - (b.liveAt ?? 0) || ((a.key ?? '') < (b.key ?? '') ? -1 : (a.key ?? '') > (b.key ?? '') ? 1 : 0) || (a.id < b.id ? -1 : 1))
-  const net = new Map<string, number>()
-  for (const [index, row] of ranked.entries()) {
-    if (row.points === null || next.get(row.id)!.state !== 'credited') { net.set(row.id, 0); continue }
-    const shas = commits.get(row.id)!
-    let taken = 0
-    for (const earlier of ranked.slice(0, index)) {
-      const theirs = commits.get(earlier.id)!, common = [...theirs].filter(sha => shas.has(sha)).length
-      if (carried.get(row.id)!.has(earlier.id) || (theirs.size > 0 && common === theirs.size)) taken += net.get(earlier.id)!
-      else if (common > 0) taken += net.get(earlier.id)! * common / theirs.size
-    }
-    net.set(row.id, Math.max(0, Math.round(row.points - taken)))
-  }
-  const netOf = (id: string) => net.get(id) ?? 0
-
   const write = db.prepare('UPDATE work_points_v2 SET state=?, covered_by=?, credited_points=? WHERE task_id=?')
   let changed = false
   for (const row of rows) {
-    const settled = next.get(row.id)
-    const state = settled?.state ?? row.state, coveredBy = settled?.coveredBy ?? null, credited = settled ? netOf(row.id) : 0
+    const id = ids.get(row.id)
+    const active = id !== undefined && id < live.length
+    const primary = active ? ledger.primary(id) : null
+    const coveredBy = primary !== null && primary !== id ? live[primary].id : null
+    const state = !active ? row.state : coveredBy === null ? own(row) : 'covered'
+    const credited = active ? ledger.credit(id) : 0
     if (state !== row.state || coveredBy !== row.coveredBy || credited !== row.credited) write.run(state, coveredBy, credited, row.id)
     changed ||= credited !== (row.credited ?? 0)
   }

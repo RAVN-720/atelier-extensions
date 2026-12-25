@@ -22,3 +22,7 @@ The package owns policy and rendering. Metric judgments use the loader's package
 The embedded Rust module computes attention, project weighting, medians, KPI windows, significance and rework eligibility. The adapter sends numeric data only and drops instances above 8 MiB after the call. During asynchronous sampling, each date retains six scalar metric values. Detailed reports remain owned by the host.
 
 Run `sh rust/build.sh` with the Rust `wasm32-unknown-unknown` target installed after changing the kernel. It runs native tests and updates the embedded module and checksums. The package build verifies those checksums before bundling.
+
+The Rust work-point ledger groups deliveries and deducts prior credits in rank
+order. Each pass uses a fresh Wasm instance. The host maps task, evidence and
+commit identifiers to numeric ranks and writes back changed rows only.

@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { getDb, initDb } from '@atelier-main/db'
 import { runCodex } from '@atelier-main/codex'
 import {
-  parseNumstat, parseWorkJudgment, reconcileWorkPoints, snapPoints, workPointsDrift, workPointsIdle, workPointsRecoverable, workPointsSettled,
+  attributeWorkPoints, parseNumstat, parseWorkJudgment, reconcileWorkPoints, snapPoints, workPointsDrift, workPointsIdle, workPointsRecoverable, workPointsSettled,
   WORK_POINT_RULES, WORK_POINTS_VERSION, type WorkJudgment
 } from './modules/work-points-v2'
 import { createOwnerMetrics } from '../src/index'
@@ -412,5 +412,34 @@ describe('work points v2 against the database', () => {
     db().prepare("INSERT INTO task_follow_up_links (source_task_id, proposal_key, title, created_task_id, created_at) VALUES ('src', 'k', 'x', ?, 0)").run(atelier)
     await pass()
     expect([row(user)?.origin_kind, row(owner)?.origin_kind, row(atelier)?.origin_kind]).toEqual(['user', 'owner', 'atelier'])
+  })
+})
+
+describe('delivery attribution', () => {
+  it('retains the credited member of a transitive group and deducts it only once across an inactive parent', () => {
+    const records = [
+      ['first', 'code:a', ['one', 'two'], 8, null],
+      ['second', 'code:b', ['two', 'one'], 5, null],
+      ['kept', 'code:b', ['one'], 3, 3],
+      ['ancestor', 'code:c', ['one', 'three'], 8, null],
+    ].map(([id, key, commits, points, credited]) => ({
+      id, key, judgedKey: key, commits: JSON.stringify(commits), points, credited,
+      coveredBy: null, liveAt: 1, state: 'credited'
+    }))
+    const writes: unknown[][] = []
+    const db = {
+      prepare(sql: string) {
+        return {
+          all: () => records,
+          iterate: () => [{ id: 'first', parent: 'inactive' }, { id: 'inactive', parent: 'ancestor' }],
+          run: (...args: unknown[]) => { if (sql.startsWith('UPDATE ')) writes.push(args) }
+        }
+      }
+    } as unknown as ReturnType<typeof getDb>
+    attributeWorkPoints(db, NOW)
+    expect(writes).toEqual([
+      ['covered', 'kept', 0, 'first'], ['covered', 'kept', 0, 'second'],
+      ['credited', null, 5, 'ancestor']
+    ])
   })
 })
