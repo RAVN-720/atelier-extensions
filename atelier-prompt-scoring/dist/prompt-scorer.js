@@ -67,8 +67,13 @@ exports.PROMPT_SCORE_LIMITS = {
 const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu;
 /** Rough request size: four characters per token, one per CJK character. */
 function estimateTokens(text) {
-    const cjk = text.match(CJK) ?? [];
-    return Math.ceil((text.length - cjk.reduce((sum, char) => sum + char.length, 0)) / 4) + cjk.length;
+    let units = 0, count = 0;
+    while (CJK.test(text)) {
+        const end = CJK.lastIndex;
+        units += (text.charCodeAt(end - 1) & 0xfc00) === 0xdc00 ? 2 : 1;
+        count++;
+    }
+    return rules.estimate_tokens(text.length, units, count);
 }
 const shrunkTokenLimit = (limit, size) => Math.max(exports.PROMPT_SCORE_LIMITS.tokenLimitFloor, Math.min(limit, Math.floor(size * 0.75)));
 exports.shrunkTokenLimit = shrunkTokenLimit;
@@ -181,33 +186,42 @@ const first = (unit) => unit.sources[0];
 const pairKey = (a, b) => (0, prompt_corpus_1.hashText)(a < b ? `${a}:${b}` : `${b}:${a}`);
 exports.pairKey = pairKey;
 // ─── Deterministic checks ────────────────────────────────────────────────────
-const STOP = new Set(('the and that this with from into when then than only each every your their there what which while where before after '
-    + 'does done have has will would should could must never always also about over under once more most other others same such them they '
-    + 'this these those been being were was are not any all its it\'s for you use used using run runs ask asks').split(' '));
-const stem = (word) => word.replace(/(?:ing|ed|es|s)$/, '');
+// Pack three ASCII characters, padding short words with zeroes.
+function triple(word, i) {
+    return word.charCodeAt(i) | word.charCodeAt(i + 1) << 8 | word.charCodeAt(i + 2) << 16;
+}
 function terms(text) {
     const lower = text.toLowerCase().replace(/(\w)-(\w)/g, '$1$2');
     const out = new Set();
-    for (const word of lower.match(/[a-z][a-z0-9_]{3,}/g) ?? []) {
-        const root = stem(word);
-        if (!STOP.has(word) && !STOP.has(root))
-            out.add(root);
+    const words = /[a-z][a-z0-9_]{3,}/g;
+    for (let match; (match = words.exec(lower));) {
+        const word = match[0];
+        const n = rules.term_length(word.length, triple(word, 0), triple(word, 3), triple(word, word.length - 3));
+        if (n)
+            out.add(word.slice(0, n));
     }
-    for (const run of lower.match(/[㐀-鿿]{2,}/g) ?? [])
+    const runs = /[㐀-鿿]{2,}/g;
+    for (let match; (match = runs.exec(lower));) {
+        const run = match[0];
         for (let i = 0; i + 1 < run.length; i++)
             out.add(run.slice(i, i + 2));
+    }
     return out;
 }
 function shingles(text) {
-    const words = text.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').split(/\s+/).filter(Boolean);
+    const lower = text.toLowerCase();
+    const words = /[\p{L}\p{N}]+/gu;
     const out = new Set();
-    if (words.length < 3) {
-        if (words.length)
-            out.add(words.join(' '));
-        return out;
+    let a = '', b = '';
+    for (let match; (match = words.exec(lower));) {
+        const word = match[0];
+        if (a)
+            out.add(a + ' ' + b + ' ' + word);
+        a = b;
+        b = word;
     }
-    for (let i = 0; i + 2 < words.length; i++)
-        out.add(words.slice(i, i + 3).join(' '));
+    if (!out.size && b)
+        out.add(a ? a + ' ' + b : b);
     return out;
 }
 function jaccard(a, b) {
