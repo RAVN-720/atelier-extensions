@@ -5,3 +5,5 @@ Install this SDK 1.9 extension to generate translations of workflow, step and sk
 The package is separate from prompt scoring. Workflow prompts still use the original text, and saved translations and word marks remain available if this extension is removed. Existing switches `ATELIER_PROMPT_SCORE=off` and `ATELIER_WORKFLOW_PROMPT_SCORE=off` still disable new translations.
 
 Build with `npm run build` on Node 22.13 or later. Run `npm test` to test the installed entrypoint with offline model and storage fixtures.
+
+Version 1.1.3 uses the shared Rust scanner for model replies. Rebuild it from the repository root with `sh tools/model-json/build.sh` and the `wasm32-unknown-unknown` target before rebuilding the three consumers. The generated scanner is bundled into the extension.

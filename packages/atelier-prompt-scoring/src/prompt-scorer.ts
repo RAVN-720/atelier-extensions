@@ -3,7 +3,7 @@ import { homedir } from 'node:os'
 import { dirname, join, normalize as normalizePath } from 'node:path'
 import { hashText, itemText, normalizeUnit, splitUnits, SECTION_CHAR_BUDGET, PLACEMENT_LAYER, PROJECT_DESCRIPTION_BLOCK, sameRun, type BlockKind, type Corpus, type CorpusBlock, type CorpusUnit, type Placement, type UnavailableSource } from './prompt-corpus'
 import type { Decide } from './contracts'
-import { lastJsonValue } from './model-json'
+import { lastJsonValue } from '../dist/model-json.js'
 const WORKFLOW_PROMPT_BUDGETS = { workflow_prompt: 1500, skill: 6000 } as const
 
 /**

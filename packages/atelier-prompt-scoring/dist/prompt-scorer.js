@@ -31,7 +31,7 @@ const scorer_wasm_json_1 = require("./scorer-wasm.json");
 const node_os_1 = require("node:os");
 const node_path_1 = require("node:path");
 const prompt_corpus_1 = require("./prompt-corpus");
-const model_json_1 = require("./model-json");
+const model_json_js_1 = require("../dist/model-json.js");
 const WORKFLOW_PROMPT_BUDGETS = { workflow_prompt: 1500, skill: 6000 };
 /**
  * Scores the instruction corpus (docs/prompts-owner.md). Candidate ranking runs in Rust; the contradiction search within each run bundle, pair confirmation, clarity and
@@ -495,7 +495,7 @@ ${pairs.map(pair => `id: ${pair.id}\nA: ${pair.a}\nB: ${pair.b}`).join('\n\n')}`
 exports.confirmPrompt = confirmPrompt;
 /** The verdicts of a reply for the ids sent; `contradicts` without a named step is `compatible`, anything else is dropped. */
 function parseConfirmReply(reply, ids) {
-    const parsed = (0, model_json_1.lastJsonValue)(reply, '[');
+    const parsed = (0, model_json_js_1.lastJsonValue)(reply, '[');
     const verdicts = {};
     if (!Array.isArray(parsed))
         return verdicts;

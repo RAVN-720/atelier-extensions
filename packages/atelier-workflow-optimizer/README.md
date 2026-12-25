@@ -23,3 +23,5 @@ to build the extension. Core-backed integration tests use `ATELIER_CORE_ROOT`.
 The host parses prompt structure, interns sentence text and applies UTF-16 edits. The embedded Rust module matches equal ends, pairs the middle and computes edit boundaries. It stores a rolling score row and one traceback bit per comparison cell, retaining the existing 1,100,000-cell cap. Custom equality callbacks use separate instances so nested comparisons cannot modify the outer buffer.
 
 Run `sh rust/build.sh` with Rust and the `wasm32-unknown-unknown` target installed to run native tests and update the module and checksums. Then run `npm run build` and `npm test`.
+
+Version 1.1.9 uses the shared Rust scanner for model replies. Rebuild it from the repository root with `sh tools/model-json/build.sh` and the `wasm32-unknown-unknown` target before rebuilding the three consumers. The generated scanner is bundled into the extension.

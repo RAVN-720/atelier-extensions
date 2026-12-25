@@ -1,0 +1,6 @@
+6a9917097752d979653899260a2c8c1a8d40af110308580d50dbe9f6e863ce20  reply.rs
+3d63c44235e9ebadad453075fb4fff3f3fbea8ca2c750f31963295daf5dcfa9c  build.sh
+3b343e65b2b28eba6660e6f828289e690531963dd56dd5d1c0ae90c30a4228a0  adapter.cjs
+bba2fcac6123900140bfc40f045bb1f295035d3252b7090a2186bc927a36c04a  ../../packages/atelier-prompt-scoring/dist/model-json.js
+bba2fcac6123900140bfc40f045bb1f295035d3252b7090a2186bc927a36c04a  ../../packages/atelier-workflow-translation/dist/model-json.js
+bba2fcac6123900140bfc40f045bb1f295035d3252b7090a2186bc927a36c04a  ../../packages/atelier-workflow-optimizer/dist/shared/model-json.js
