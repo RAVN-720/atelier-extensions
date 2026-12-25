@@ -76,11 +76,10 @@ const WORK_POINT_RULES = {
 } as const
 
 
-/** Deploy Watch conditions that mean the change runs where it ships. */
-const DEPLOYED = new Set(['deployed', 'deployed_needs_uat', 'merged_no_deployment', 'merged_no_deployment_needs_uat'])
+const evidenceLimit = pointsPolicy().evidence_limit
+// Exact tags for stage_evidence. Do not pass task or stage bodies to Wasm.
+const stageTags = ['deployed', 'deployed_needs_uat', 'merged_no_deployment', 'merged_no_deployment_needs_uat', 'merged', 'merged_needs_uat']
 
-/** Review / Release Verify decisions and Merge Previewed Frontend conditions that mean merged. */
-const MERGED = new Set(['merged', 'merged_needs_uat'])
 
 
 type WorkPointState = 'pending' | 'failed' | 'credited' | 'covered' | 'unverified' | 'waiting' | 'excluded'
@@ -163,20 +162,20 @@ type Delivery = { id: string; completed_at: number | null; directory: string | n
 type Highlights = Pick<WorkEvidence, 'stages' | 'tests' | 'verification'>
 
 function highlight(notes: Highlights, name: string | null, out: Record<string, unknown>) {
-  const summary = clip(out.summary ?? out.reason ?? out.decision ?? out.condition, 300)
+  const summary = clip(out.summary ?? out.reason ?? out.decision ?? out.condition, 0)
   if (summary) {
     notes.stages.push({ name: name ?? 'stage', summary })
-    if (notes.stages.length > 8) notes.stages.shift()
+    if (notes.stages.length > evidenceLimit(3)) notes.stages.shift()
   }
   if (Array.isArray(out.tests)) for (const test of out.tests) {
-    const text = clip(typeof test === 'string' ? test : JSON.stringify(test), 200)
+    const text = clip(typeof test === 'string' ? test : JSON.stringify(test), 1)
     if (text) {
       notes.tests.push(text)
-      if (notes.tests.length > 6) notes.tests.shift()
+      if (notes.tests.length > evidenceLimit(4)) notes.tests.shift()
     }
   }
   const v = out.deploymentVerification
-  if (v) notes.verification = clip(typeof v === 'string' ? v : JSON.stringify(v), 300)
+  if (v) notes.verification = clip(typeof v === 'string' ? v : JSON.stringify(v), 0)
 }
 
 /** Keep only repository names, the current delivery and (when judging) the prompt tail.
@@ -199,10 +198,9 @@ function codeDelivery(db: Database.Database, task: Delivery, notes?: Highlights)
       const worktree = str(out.worktreePath)
       if (worktree) worktrees.add(worktree)
     }
-    const condition = str(out.condition)
+    const flags = policy.stage_evidence(stageTags.indexOf(str(out.condition) ?? ''), stageTags.indexOf(str(out.decision) ?? ''))
     state = policy.delivery_stage(state, !!sha, !!from, sha !== head, !!row.role?.endsWith('deployment'),
-      row.status === 'done' && row.completedAt !== null, DEPLOYED.has(condition ?? ''),
-      MERGED.has(str(out.decision) ?? '') || condition === 'merged')
+      row.status === 'done' && row.completedAt !== null, !!(flags & 1), !!(flags & 2))
     if (state & 16) { head = sha; latest = NaN } // new delivery
     if (state & 32) latest = Number.isNaN(latest) ? row.completedAt! : Math.max(latest, row.completedAt!)
   }
@@ -443,7 +441,13 @@ function attributeWorkPoints(db: Database.Database, now: number): void {
 }
 
 
-const clip = (value: unknown, n: number) => (str(value) ?? '').slice(0, n)
+// A shortened V8 string may otherwise pin a full stage or task until
+// the repository diff and the subsequent judgment both finish.
+const clip = (value: unknown, field: number) => {
+  if (typeof value !== 'string') return ''
+  const text = value.trim().slice(0, evidenceLimit(field))
+  return text.length === value.length ? text : Buffer.from(text, 'utf16le').toString('utf16le')
+}
 
 
 /** Commits between base and head on the first-parent line, merges skipped, so
@@ -500,28 +504,38 @@ function evidenceText(e: WorkEvidence): string {
 
 
 /** The evidence for the task's current delivery, its key and the commits it delivered (null for a non-code task). */
-async function collectEvidence(db: Database.Database, taskId: string, diffOf: Diff): Promise<{ evidence: WorkEvidence; key: string | null; commits: string[] | null }> {
+function evidenceSnapshot(db: Database.Database, taskId: string) {
   const task = db.prepare(`SELECT t.id, t.title, t.notes, t.completed_at, t.closure, p.directory, w.mainline_sha FROM tasks t LEFT JOIN projects p ON p.id = t.project_id
     LEFT JOIN work_points_v2 w ON w.task_id = t.id WHERE t.id = ?`)
     .get(taskId) as { id: string; title: string; notes: string | null; completed_at: number | null; closure: string | null; directory: string | null; mainline_sha: string | null }
   const notes: Highlights = { stages: [], tests: [], verification: null }
   const live = liveEvidence(db, task, task.mainline_sha, notes)
+  return { title: task.title, request: clip(task.notes, 2), live, notes,
+    closure: task.closure ? clip(parse(task.closure).summary, 0) || null : null }
+}
+
+async function collectEvidence(db: Database.Database, taskId: string, diffOf: Diff): Promise<{ evidence: WorkEvidence; key: string | null; commits: string[] | null }> {
+  const { title, request, closure, live, notes } = evidenceSnapshot(db, taskId)
   let diff: DiffEvidence | null = null
   if (live?.base && live.head) {
     const out = await diffOf(live.repos, live.base, live.head)
     if (out !== null) diff = parseNumstat(out)
   }
-  const children = db.prepare(`SELECT t.title, t.status, w.credited_points AS points FROM tasks t LEFT JOIN work_points_v2 w ON w.task_id = t.id
-    WHERE t.parent_task_id = ? ORDER BY t.created_at`).all(taskId) as WorkEvidence['children']
+  const rows = db.prepare(`SELECT t.title, t.status, w.credited_points AS points FROM tasks t LEFT JOIN work_points_v2 w ON w.task_id = t.id
+    WHERE t.parent_task_id = ? ORDER BY t.created_at`).iterate(taskId) as Iterable<WorkEvidence['children'][number]>
+  const children: WorkEvidence['children'] = []
+  const limit = evidenceLimit(5)
+  for (const child of rows) {
+    children.push(child)
+    if (children.length === limit) break
+  }
   const evidence: WorkEvidence = {
-    title: task.title,
-    request: clip(task.notes, 1500),
+    title, request,
     kind: live?.kind === 'release' ? 'code' : 'delivered',
     diff,
     ...notes,
     verification: live?.onMain ? 'the release stage did not succeed; git shows the commit on the default branch' : notes.verification,
-    closure: task.closure ? clip(parse(task.closure).summary, 300) || null : null,
-    children: children.slice(0, 10)
+    closure, children
   }
   const commits = live?.head ? diff?.commits.length ? diff.commits : [live.head] : null
   return { evidence, key: live?.key ?? null, commits }
