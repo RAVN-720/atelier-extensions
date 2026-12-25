@@ -3,6 +3,7 @@
 const { existsSync, readFileSync } = require('node:fs')
 const { join } = require('node:path')
 
+const { timeoutMs, acceptsCount, acceptsAnswer } = require('./routing.cjs')
 const model = 'jev-latest'
 
 /** The daemon's auto-routing switch is independent of credential availability. */
@@ -31,12 +32,12 @@ class JevResponseError extends Error {}
 async function decide(input, dependencies, context) {
   const key = dependencies.key ?? credential(context)
   for (const question of Object.values(input.questions)) {
-    if (Object.keys(question.criteria).length > 255) throw new Error('Jev 候選項目超過 255 個')
+    if (!acceptsCount(Object.keys(question.criteria).length)) throw new Error('Jev 候選項目超過 255 個')
   }
   try {
     const response = await (dependencies.request ?? fetch)('https://api.typesafe.ai/v1/systemone', {
       method: 'POST',
-      signal: AbortSignal.timeout(20_000),
+      signal: AbortSignal.timeout(timeoutMs),
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
       body: JSON.stringify({ model, ...input })
     })
@@ -48,7 +49,8 @@ async function decide(input, dependencies, context) {
     const result = await response.json(), choices = {}
     for (const [id, question] of Object.entries(input.questions)) {
       const answer = result?.answers?.[id]
-      if (answer?.type !== 'choice' || typeof answer.choice !== 'string' || !Object.hasOwn(question.criteria, answer.choice)) {
+      const text = typeof answer?.choice === 'string'
+      if (!acceptsAnswer(answer?.type === 'choice', text, text && Object.hasOwn(question.criteria, answer.choice))) {
         throw new JevResponseError('Jev 回傳無效的路由選項')
       }
       choices[id] = answer.choice

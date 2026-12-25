@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { routeWithJev as route } from '../src/routing'
+import { routeWithJev as route } from '../routing.cjs'
 import { ROUTING_INTENTS, ROUTING_INTENT_CRITERIA, NON_DEVELOPMENT_WORKFLOW_RULE } from '@atelier-main/routing-intents'
 import type { RoutingDecide } from '@atelier/extension-sdk/routing'
 const routeWithJev = (input: Parameters<typeof route>[0], decide: RoutingDecide) => route(input, decide, { intents: ROUTING_INTENTS, criteria: ROUTING_INTENT_CRITERIA, nonDevelopmentWorkflowRule: NON_DEVELOPMENT_WORKFLOW_RULE })

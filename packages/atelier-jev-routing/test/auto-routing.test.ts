@@ -2,7 +2,7 @@ import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
 import { autoRouteOverlayInitialMessage, autoRouteTask } from '@atelier-main/auto-task-router'
 import { registerExtension, resetExtensionsForTest } from '@atelier-main/extensions/registry'
 import type { AutoTaskRouteInput } from '@atelier-shared/types'
-import { routeWithJev } from '../src/routing'
+import { routeWithJev } from '../routing.cjs'
 beforeEach(() => registerExtension({ id: 'routing-integration', version: '1.0.0', source: 'installed' }, hooks => {
   hooks.feature('jev-routing', () => ({ isEnabled: () => true, credential: () => 'fixture', decide: vi.fn(), route: routeWithJev }))
 }))
