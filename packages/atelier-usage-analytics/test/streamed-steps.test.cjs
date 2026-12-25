@@ -333,3 +333,26 @@ test('shares frozen classifications across tasks but keeps default and unknown r
   assert.deepEqual(calls, [[undefined, '1'], ['2','1'], ['bad','1'], [undefined,'3']])
   assert.deepEqual(out.stepCells.map(c => [c.complexity, c.tasks]), [[1,1], [2,2], [null,2], [3,1]])
 })
+
+test('retains first-seen labels for equal rework shares and missing rate denominators', () => {
+  const host = reportHost(0, true)
+  host.efficiency.reportReads().iterate = function* (sql) {
+    if (sql.includes('SELECT r.task_id AS taskId,r.id,r.node_id AS nodeId')) {
+      for (const key of ['first', 'third', 'second']) yield {
+        taskId: key, id: key, visitKey: key, nodeId: key, workflowId: 'wf', nodeName: key,
+        workflowName: 'Demo', runtime: 'local', rework: Number(key !== 'first'), retained: 0
+      }
+    } else if (sql.includes('SELECT stage_record_id AS stageRecordId,COALESCE(runtime')) {
+      for (const stageRecordId of ['first', 'second', 'third']) yield {
+        stageRecordId, runtime: 'local', model: 'm', effort: null,
+        requests: 1, uncachedInput: 1, output: 0, reasoning: 0, cacheWrite: 0, cachedInput: 0, headline: 1, retry: 0, subagent: 0
+      }
+    }
+  }
+  const out = report(host)
+  assert.deepEqual(out.steps.map(s => s.nodeName), ['third', 'second', 'first'])
+  assert.equal(out.totals.headlinePerTask, null)
+  assert.equal(out.totals.pointsV2PerMTok, null)
+  assert.equal(out.totals.firstPassShare, 0)
+  assert.equal(out.totals.overheadTokenShare, null)
+})

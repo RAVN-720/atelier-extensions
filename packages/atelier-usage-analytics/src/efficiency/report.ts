@@ -12,6 +12,8 @@ import type { EfficiencyDays, EfficiencyDimension, EfficiencyGroup, EfficiencyRe
 
 interface Engine {
   report_days(days: number): EfficiencyDays
+  report_ratios(headline: number, tasks: number, points: number, v2: number, v2Headline: number, rework: number,
+    retry: number, unclassified: number, overhead: number, window: number): number
   run_weight(model: number, input: number, cache: number, output: number): number
   weight_estimated(model: number, input: number, cache: number): number
   delivery_usage(task: number, lane: number, model: number, requests: number, input: number, write: number,
@@ -144,7 +146,6 @@ export const DAY = 86_400_000
 const LABELS: Record<UsageKind, string> = { stage: '階段', subagent: '子代理', task_chat: '任務對話', user_chat: '對話', helper: '輔助呼叫', schedule: '排程', owner: 'Owner' }
 const LANES: Record<string, string> = { claude: 'Claude', codex1: 'Codex 1', codex2: 'Codex 2' }
 const TIERS: Record<WorkflowTier | 'other', string> = { small: '小型', medium: '中型', large: '大型／前端', other: '其他 workflow' }
-const ratio = (a: number, b: number) => b > 0 ? a / b : null
 const COUNTS = ['requests', 'uncachedInput', 'cacheWrite', 'cachedInput', 'output', 'reasoning', 'headline'] as const
 function tokens(row: Partial<TokenCounts>): TokenCounts {
   return {
@@ -296,7 +297,7 @@ export function buildTokenEfficiencyReport(host: EfficiencyReportHost, input: Ef
   }
   type Totals = { thin: boolean; visits: number; perVisit: number[]; reworkTokenShare: number; retryTokenShare: number }
   type Summary = {
-    steps: Array<Totals & { attempts: number; retained: boolean; subagentShare: number; reworkShare: number | null
+    steps: Array<Totals & { slot: number; attempts: number; retained: boolean; subagentShare: number; reworkShare: number | null
       unclassifiedTokenShare: number; models: Array<[number, number[]]> }>
     cells: Array<Totals & { tasks: number }>
     coverage: EfficiencyReport['stepCellCoverage']
@@ -320,6 +321,9 @@ export function buildTokenEfficiencyReport(host: EfficiencyReportHost, input: Ef
     for (const p of entries<{ taskId: string; nodeId: string; cell: string }>(`SELECT task_id AS taskId,node_id AS nodeId,cell_json AS cell
       FROM model_task_profiles WHERE task_id IN (SELECT task_id FROM delivered)`))
       engine.profile(atom(p.taskId), atom(p.nodeId), vectorId(p.cell))
+    // The ordinal table has frozen the assignment lookup. Retain text
+    // only until the first classification of each saved vector.
+    savedIds.clear()
     const recordIds = new Map<string, number>()
     for (const p of recordUsage) {
       const model = intern(modelsSeen, modelKey(p.runtime, p.model, p.effort))
@@ -336,6 +340,7 @@ export function buildTokenEfficiencyReport(host: EfficiencyReportHost, input: Ef
         const cell = host.selectedCell(values[request - 1], assessments.get(row.taskId) ?? null)
         const present = Number(cell?.complexity != null) + 2 * Number(cell?.workload != null)
         slot = engine.remember_vector(task, request, cell?.complexity ?? 0, cell?.workload ?? 0, present)
+        if (request) values[request - 1] = ''
         if (slot > vectors.length) vectors.push(cell)
       }
       const vector = vectors[slot - 1]
@@ -345,17 +350,18 @@ export function buildTokenEfficiencyReport(host: EfficiencyReportHost, input: Ef
       if (labels & 2) stepMeta.push(row)
       if (labels & 4) cellMeta.push({ row, vector })
     }
+    assessments.clear()
   })
   const identity = ({ workflowId, workflowName, nodeId, nodeName }: RecordRow) => ({ workflowId, workflowName, nodeId, nodeName })
-  const steps: EfficiencyStep[] = summary.steps.map(({ thin, retained, perVisit, models, ...stats }, i) => {
-    const row = stepMeta[i]
+  const steps: EfficiencyStep[] = summary.steps.map(({ slot, thin, retained, perVisit, models, ...stats }) => {
+    const row = stepMeta[slot]
     return { ...identity(row), runtime: row.runtime, ...stats, tokensPerVisit: counts(perVisit),
       rejectionRate: !retained && emissions.has(row.nodeId) ? emissions.get(row.nodeId)! / stats.visits : null,
       models: models.map(([id, totals]) => {
         const { runtime, model, effort } = modelMeta[id]
         return { runtime, model, effort, tokens: counts(totals) }
       }), thin }
-  }).sort((a,b) => b.reworkTokenShare - a.reworkTokenShare)
+  })
   const stepCells: EfficiencyStepCell[] = summary.cells.map(({ thin, perVisit, ...stats }, i) => {
     const { row, vector } = cellMeta[i]
     return { ...identity(row), complexity: vector?.complexity ?? null, workload: vector?.workload ?? null,
@@ -376,7 +382,7 @@ export function buildTokenEfficiencyReport(host: EfficiencyReportHost, input: Ef
     const kind = windowKinds[id]
     return { kind, label: LABELS[kind], task, tokens: counts(values), share }
   })
-  for (const row of overhead) row.share = ratio(row.tokens.headline, windowHeadline) ?? 0
+  for (const row of overhead) row.share = windowHeadline > 0 ? row.tokens.headline / windowHeadline : 0
   overhead.sort((a,b) => b.tokens.headline - a.tokens.headline)
   const models: EfficiencyReport['models'] = []
   for (const r of entries<Part>(`SELECT COALESCE(runtime,'unknown') AS runtime,COALESCE(model,'unknown') AS model,reasoning_effort AS effort,${TOKEN_SUM}
@@ -418,7 +424,13 @@ export function buildTokenEfficiencyReport(host: EfficiencyReportHost, input: Ef
     }
   }
   calibration.trend = deliveryTrend(forecast<LiveDelivery>(deliveriesSql, { version: host.workPointsVersion, start: from - 6 * DAY }), days, to)
-  return {days,from,to,calibration,totals:{tasksDelivered:delivered.tasks,creditedPoints,tokens:totals,headlinePerTask:ratio(totals.headline,delivered.tasks),pointsPerMTok:ratio(creditedPoints,totals.headline/1e6),
-    pointsV2:v2.points,pointsV2PerMTok:ratio(v2.points,v2.headline/1e6),firstPassShare:totals.headline>0?1-(shares.rework+shares.retry+shares.unclassified)/totals.headline:0,reworkTokenShare:ratio(shares.rework,totals.headline) ?? 0,
-    retryTokenShare:ratio(shares.retry,totals.headline) ?? 0,unclassifiedTokenShare:ratio(shares.unclassified,totals.headline) ?? 0,overheadTokenShare:ratio(overhead.reduce((n,r)=>n+r.tokens.headline,0),windowHeadline),models:taskModels},groups,steps,stepCells,stepCellCoverage,kinds,overhead,models,coverage}
+  const address = projection.report_ratios(totals.headline, delivered.tasks, creditedPoints, v2.points, v2.headline,
+    shares.rework, shares.retry, shares.unclassified, overhead.reduce((sum, row) => sum + row.tokens.headline, 0), windowHeadline)
+  const rates = new Float64Array(projection.memory.buffer, address, 8)
+  const rate = (slot: number) => Number.isNaN(rates[slot]) ? null : rates[slot]
+  return { days, from, to, calibration,
+    totals: { tasksDelivered: delivered.tasks, creditedPoints, tokens: totals, headlinePerTask: rate(0), pointsPerMTok: rate(1),
+      pointsV2: v2.points, pointsV2PerMTok: rate(2), firstPassShare: rates[3], reworkTokenShare: rates[4],
+      retryTokenShare: rates[5], unclassifiedTokenShare: rates[6], overheadTokenShare: rate(7), models: taskModels },
+    groups, steps, stepCells, stepCellCoverage, kinds, overhead, models, coverage }
 }

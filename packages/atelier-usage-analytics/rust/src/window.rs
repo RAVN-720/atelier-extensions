@@ -92,3 +92,68 @@ mod tests {
         assert_eq!(rows[3], (2, true, [0.; 7], 0.));
     }
 }
+
+// Output order: per task, points per million, v2 points per million,
+// first pass, rework, retry, unclassified and overhead. Absent denominators
+// produce missing unit rates but zero component shares.
+fn metrics(
+    head: f64,
+    tasks: f64,
+    points: f64,
+    v2: f64,
+    v2_head: f64,
+    rework: f64,
+    retry: f64,
+    unknown: f64,
+    overhead: f64,
+    window: f64,
+) -> [f64; 8] {
+    let rate = |n: f64, d: f64| if d > 0. { n / d } else { f64::NAN };
+    let share = |n: f64| if head > 0. { n / head } else { 0. };
+    [
+        rate(head, tasks),
+        rate(points, head / 1e6),
+        rate(v2, v2_head / 1e6),
+        if head > 0. {
+            1. - (rework + retry + unknown) / head
+        } else {
+            0.
+        },
+        share(rework),
+        share(retry),
+        share(unknown),
+        rate(overhead, window),
+    ]
+}
+
+thread_local! { static METRICS:std::cell::Cell<[f64;8]>=const{std::cell::Cell::new([0.;8])}; }
+#[unsafe(no_mangle)]
+pub extern "C" fn report_ratios(
+    head: f64,
+    tasks: f64,
+    points: f64,
+    v2: f64,
+    v2_head: f64,
+    rework: f64,
+    retry: f64,
+    unknown: f64,
+    overhead: f64,
+    window: f64,
+) -> *const f64 {
+    METRICS.with(|result| {
+        result.set(metrics(
+            head, tasks, points, v2, v2_head, rework, retry, unknown, overhead, window,
+        ));
+        result.as_ptr().cast()
+    })
+}
+#[test]
+fn distinguish_missing_rates_and_empty_shares() {
+    let empty = metrics(0., 0., 0., 0., 0., 0., 0., 0., 0., 0.);
+    assert!(empty[..3].iter().all(|v| v.is_nan()) && empty[7].is_nan());
+    assert_eq!(empty[3..7], [0.; 4]);
+    assert_eq!(
+        metrics(16., 4., 2., 1., 8., 2., 1., 1., 4., 32.),
+        [4., 125000., 125000., 0.75, 0.125, 0.0625, 0.0625, 0.125]
+    );
+}
