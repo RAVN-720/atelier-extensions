@@ -35,13 +35,16 @@ var CODEX_DAY_MS = 864e5;
 var CODEX_WEEK_MS = 7 * CODEX_DAY_MS;
 
 // src/pace-wasm.json
-var wasm = "AGFzbQEAAAABNAhgAX8BfGABfwF/YAF/AGAGfHx8fHx8AGADf398AGAFf398fHwBf2AAAXxgBX98f398AX8CYwgDZW52AmF0AAADZW52CWhhc19yZXNldAABA2VudgVyZXNldAAAA2VudgdwcmVwYXJlAAIDZW52BGdhaW4AAANlbnYHZWxhcHNlZAAAA2VudgR1c2VkAAADZW52BGVtaXQAAwMIBwQFBgcGBgYFAwEAAQYIAX8BQYCAAQsHPgcGbWVtb3J5AgAGYWNjZXB0AAkFY2xlYXIACgZkZWNpZGUACwRmaXJlAAwHbWluaW11bQANBndpbmRvdwAOCvYFB8cCBgF+AX8EfAF/AXwCf0IAIQMCQCABRQ0AIAFBf2oiBBCAgICAACEFIAQQgYCAgABFDQAgBBCCgICAACIGIAVlDQAgARCDgICAACAFRAAAAABwmWTBoCEHRAAAAAAAAAAAIQhBASEJRAAAAAAAAAAAIQoCQANAIAEgCUYNASAJQX9qIQsgCUEBaiIMIQkgCxCAgICAACAHZEUNACAIIAxBf2oiCRCEgICAAKAhCCAKIAkQhYCAgACgIQogDCEJDAALCyAEEIaAgIAAIQcgCkQAAAAAQHdbQWMNACACIAehIgJEAAAAAAAAAABlDQAgACAKOQMwIAAgBzkDECAAIAU5AwggACAIIAqjRAAAAABAd0tBoiIHOQMYIAAgAiAGIAWhRAAAAABAd0tBo6MiBTkDICAAIAcgBaM5AyhCASEDCyAAIAM3AwALOAEBf0EAIQUCQCAARQ0AIAFFDQAgAkQAAAAAAABZQGUgAyAEZXEgAkQAAAAAAAAAAGZxIQULIAULCwBEAAAAAAAA+D8LwQICA38FfCOAgICAAEHAAGsiBSSAgICAAEF/IQYCQCAARQ0AIABBf2ohBwJAAkAgA0UNACAHEICAgIAAIARhDQEMAgtBAiEGIAcQhoCAgAAgAWYNAQsgBUEIaiAAIAEQiICAgAACQCAFKAIIDQBBfyEGDAELIAUrAzghCCAFKwMwIQQgBSsDKCEJIAUrAyAhCiAFKwMYIQsgBSsDECEMQQAhBgJAIAMNAAJAAkACQCACDQAgB0UNASAAQX5qEICAgIAAIAcQgICAgABiDQEMAgsgBEQAAAAAAAD4P2YhBgwCCyAHIQALIAVBCGogACABEIiAgIAAQQAhBiAERAAAAAAAAAhAZkUNACAFKAIIIAUrAzBEAAAAAAAACEBmcSEGCyAMIAsgCiAJIAQgCBCHgICAAAsgBUHAAGokgICAgAAgBgsLAEQAAAAAAAAIQAsLAEQAAAAAQHdbQQsLAEQAAAAAcJlkQQs=";
+var wasm = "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";
 
 // src/pace.ts
 var frame;
 var compiled = new WebAssembly.Module(Buffer.from(wasm, "base64"));
-var instantiate = () => new WebAssembly.Instance(compiled, {
+var instantiate = (events, hours) => new WebAssembly.Instance(compiled, {
   env: {
+    event_time: (i) => events[i].at,
+    delta: (i) => events[i].delta,
+    publish: (hour, peak) => hours.push({ hour, peak }),
     at: (i) => frame.samples[i].at,
     used: (i) => frame.samples[i].usedPercent,
     has_reset: (i) => frame.samples[i].resetAtMs != null,
@@ -62,6 +65,11 @@ var PACE_WINDOW_MS = pace.window();
 var PACE_MIN_COVERAGE_MS = pace.minimum();
 var PACE_FIRE_RATIO = pace.fire();
 var PACE_CLEAR_RATIO = pace.clear();
+function hourlyPeaks(from, events) {
+  const hours = [];
+  instantiate(events, hours).peaks(from, events.length);
+  return hours;
+}
 function createPacePolicy(usedGains) {
   function evaluate(history, accountKey, now, cap, latched, exact) {
     const samples = history.filter(
@@ -221,7 +229,8 @@ function createCauseSnapshot(host) {
   const TOP = 5;
   const SETTINGS_FILES = ["execution-settings.json", "quota-settings.json"];
   const headline = (alias = "") => `MAX(0, ${alias}input_tokens - ${alias}cached_input_tokens) + ${alias}output_tokens`;
-  const clock = (at) => new Intl.DateTimeFormat("en-GB", { timeZone: OWNER_TIME_ZONE, month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(at);
+  const formatter = new Intl.DateTimeFormat("en-GB", { timeZone: OWNER_TIME_ZONE, month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  const clock = (at) => formatter.format(at);
   const tokens = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : `${Math.round(n / 1e3)}k`;
   function ledgerLine(from, to) {
     const ledger = ledgerCoverage(from, to);
@@ -231,16 +240,15 @@ function createCauseSnapshot(host) {
     return `Token ledger: ${Math.round(ledger.coverage * 100)}% of session tokens attributed to Atelier work${caveats.length ? ` (${caveats.join(", ")})` : ""}${partial ? "; figures below are partial." : "."}`;
   }
   function concurrentRuns(db2, from, to) {
-    const runs = db2.prepare(`SELECT start, "end" FROM (SELECT r.created_at AS start, CASE WHEN r.completed_at IS NOT NULL THEN r.completed_at
+    const events = db2.prepare(`WITH runs AS (SELECT r.created_at AS start, CASE WHEN r.completed_at IS NOT NULL THEN r.completed_at
       WHEN r.status = 'running' THEN ? WHEN r.status = 'failed' THEN COALESCE(r.user_paused_at, CAST(r.output_submitted_at AS INTEGER), r.created_at) END AS "end"
-    FROM task_stage_records r JOIN workflow_nodes n ON n.id = r.node_id WHERE r.created_at < ? AND n.assignee_type IN ('codex','claude')) WHERE "end" > ?`).all(to, to, from);
-    const hours = [];
-    for (let hour = from; hour < to; hour += HOUR_MS) {
-      const end = Math.min(hour + HOUR_MS, to);
-      const points = [hour, ...runs.filter((run) => run.start >= hour && run.start < end).map((run) => run.start)];
-      const peak = Math.max(...points.map((at) => runs.filter((run) => run.start <= at && run.end > at).length));
-      hours.push(`${clock(hour)} ${peak}`);
-    }
+    FROM task_stage_records r JOIN workflow_nodes n ON n.id = r.node_id WHERE r.created_at < ? AND n.assignee_type IN ('codex','claude')), valid AS (
+      SELECT start, "end" FROM runs WHERE "end" > ? AND "end" > start
+    ), events AS (
+      SELECT MAX(start, ?) AS at, 1 AS delta FROM valid
+      UNION ALL SELECT "end", -1 FROM valid WHERE "end" < ?
+    ) SELECT at, SUM(delta) AS delta FROM events GROUP BY at ORDER BY at`).all(to, to, from, from, to);
+    const hours = hourlyPeaks(from, events).map(({ hour, peak }) => `${clock(hour)} ${peak}`);
     return `Concurrent stage runs (peak per hour): ${hours.join("; ")}`;
   }
   function openRuns(db2, from, to) {
@@ -268,11 +276,11 @@ function createCauseSnapshot(host) {
     const lanes = db.prepare(`SELECT COALESCE(lane, '-') AS lane, SUM(${headline()}) AS tokens FROM model_requests
     WHERE at > ? AND at <= ? GROUP BY lane ORDER BY tokens DESC`).all(from, to);
     lines.push(`Tokens by lane: ${lanes.map((row) => `${row.lane} ${tokens(row.tokens)}`).join("; ") || "none recorded"}`);
-    const subagents = db.prepare(`SELECT stage_record_id AS recordId, COUNT(DISTINCT CASE WHEN depth > 0 THEN thread_id END) AS n FROM model_requests
-    WHERE at > ? AND at <= ? AND stage_record_id IS NOT NULL GROUP BY stage_record_id`).all(from, to);
-    if (subagents.length) {
-      const counts = subagents.map((row) => row.n);
-      lines.push(`Sub-agents per stage run: ${subagents.length} runs, average ${(counts.reduce((a, b) => a + b, 0) / counts.length).toFixed(1)}, max ${Math.max(...counts)}`);
+    const [summary] = db.prepare(`SELECT COUNT(*) AS runs, SUM(n) AS total, MAX(n) AS peak FROM (
+    SELECT COUNT(DISTINCT CASE WHEN depth > 0 THEN thread_id END) AS n FROM model_requests
+    WHERE at > ? AND at <= ? AND stage_record_id IS NOT NULL GROUP BY stage_record_id)`).all(from, to);
+    if (summary.runs) {
+      lines.push(`Sub-agents per stage run: ${summary.runs} runs, average ${(summary.total / summary.runs).toFixed(1)}, max ${summary.peak}`);
     } else lines.push("Sub-agents per stage run: no stage runs recorded");
     const topTasks = db.prepare(`SELECT r.task_id AS taskId, t.title, SUM(${headline("r.")}) AS tokens,
     COALESCE(w.rework_rounds, 0) AS rework FROM model_requests r LEFT JOIN tasks t ON t.id = r.task_id LEFT JOIN work_units w ON w.task_id = r.task_id
@@ -283,7 +291,9 @@ function createCauseSnapshot(host) {
     WHERE r.at > ? AND r.at <= ? AND r.node_id IS NOT NULL GROUP BY COALESCE(n.name, r.node_id) ORDER BY tokens DESC LIMIT ?`).all(from, to, TOP);
     lines.push("Top stages by tokens:", ...topStages.length ? topStages.map((row) => `- ${row.name}: ${tokens(row.tokens)} over ${row.runs} runs`) : ["- none"]);
     const changes = db.prepare(`SELECT occurred_at AS at, category, title FROM change_records WHERE occurred_at > ? AND occurred_at <= ? ORDER BY occurred_at`).all(to - CHANGE_WINDOW_MS, to);
-    lines.push("Change records, last 24h:", ...changes.length ? changes.map((row) => `- ${clock(row.at)} [${row.category}] ${row.title}`) : ["- none"]);
+    lines.push("Change records, last 24h:");
+    if (!changes.length) lines.push("- none");
+    for (const row of changes) lines.push(`- ${clock(row.at)} [${row.category}] ${row.title}`);
     const settings = SETTINGS_FILES.flatMap((file) => {
       try {
         const mtime = host.settingModifiedAt(file);
