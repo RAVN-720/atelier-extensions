@@ -65,3 +65,5 @@ in stable order, with thin groups following the larger samples.
 Hosts with `pacingRows` send the numeric bucket, tokens and optional points
 directly to the Rust hourly accumulator. Legacy hosts still supply
 `pacingWork`; a failed read is propagated without a second query.
+
+Rust selects task, chat and automation identities, orders account projections and keeps the first account inline per group. Only final ranking entries receive fully formed display labels. The host bridge keeps the first original label and opaque identifiers, closes each synchronous cursor before returning and supports both legacy array and compact usage hosts.

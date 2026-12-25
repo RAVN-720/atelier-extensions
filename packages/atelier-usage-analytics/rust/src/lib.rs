@@ -1,5 +1,6 @@
 mod calibration;
 mod delivery;
+mod identity;
 mod routes;
 mod steps;
 mod window;
@@ -28,6 +29,10 @@ fn weight([model, input, cache, output]: [f64; 4]) -> (f64, bool) {
 #[serde(rename_all = "camelCase")]
 struct Entry {
     row: usize,
+    // Most groups have a single account. Allocate the list only for a
+    // second distinct account, or when returning a final top entry.
+    #[serde(skip)]
+    first_account: usize,
     accounts: Vec<usize>,
     runs: usize,
     input_tokens: f64,
@@ -61,6 +66,7 @@ struct Ranking {
 struct Ranker {
     groups: Vec<Entry>,
     weights: Vec<(bool, f64)>,
+    positions: Vec<usize>,
     total: f64,
 }
 impl Ranker {
@@ -72,6 +78,7 @@ impl Ranker {
             groups,
             weights,
             total,
+            ..
         } = self;
         let (cost, estimated) = weight([model, input, cache, output]);
         // Negative one-based indices identify seeded accounts.
@@ -86,13 +93,14 @@ impl Ranker {
         if id == groups.len() {
             groups.push(Entry {
                 row: row as usize,
+                first_account: account,
                 kind: group as usize % 3,
                 last_at: at,
                 ..Default::default()
             });
         }
         let e = groups.get_mut(id)?;
-        if !e.accounts.contains(&account) {
+        if e.first_account != account && !e.accounts.contains(&account) {
             e.accounts.push(account)
         }
         e.runs += 1;
@@ -109,7 +117,9 @@ impl Ranker {
             groups,
             weights,
             total,
+            positions,
         } = self;
+        let position = |id: usize| positions.get(id).copied().unwrap_or(usize::MAX);
         let share = |cost: f64| {
             if total > 0. {
                 (cost / total * 1000.).round() / 10.
@@ -129,6 +139,8 @@ impl Ranker {
         let mut entries: Vec<_> = top.into_iter().flatten().collect();
         entries.sort_unstable_by(order);
         for e in &mut entries {
+            e.accounts.insert(0, e.first_account);
+            e.accounts.sort_by_key(|&id| position(id));
             e.share = share(e.weighted_tokens);
             e.weighted_tokens = e.weighted_tokens.round();
         }
@@ -150,6 +162,8 @@ impl Ranker {
         if unknown > 0. {
             accounts.push((usize::MAX, unknown.round(), share(unknown)))
         }
+        accounts.sort_by_key(|item| position(item.0));
+        all_accounts.sort_by_key(|item| position(item.0));
         Ranking {
             total_weighted_tokens: total.round(),
             accounts,
@@ -161,6 +175,13 @@ impl Ranker {
 
 thread_local! {
     static RANKER: std::cell::RefCell<Ranker> = std::cell::RefCell::new(Ranker::default());
+}
+
+// Hosts know the order of their seeded and custom account names. Accept
+// only their numeric ordinals and keep any unknown totals at the end.
+#[unsafe(no_mangle)]
+pub extern "C" fn account_position(position: usize) {
+    RANKER.with_borrow_mut(|r| r.positions.push(position))
 }
 
 // Attribution is host-owned. Keep coverage in the same order as the
@@ -364,6 +385,21 @@ mod tests {
         assert_eq!(weight([1., 100., 900., 10.]), (90., false));
         assert_eq!(weight([2., 100., f64::NAN, 10.]), (150., true));
         assert_eq!(weight([0., -100., -1., -1.]), (0., false));
+    }
+    #[test]
+    fn single_account_storage_and_display_order() {
+        let mut r = Ranker::default();
+        for id in [1., 1., 2., 1., 3., 2.] {
+            r.push([1., 1., 0., 0., 7., -id, 0., 0.]).unwrap();
+            if id == 1. && r.groups[0].runs <= 2 {
+                assert_eq!(r.groups[0].accounts.capacity(), 0);
+            }
+        }
+        r.positions = vec![2, 0, 1];
+        let result = r.finish();
+        assert_eq!(result.entries[0].accounts, [1, 2, 0]);
+        assert_eq!(result.accounts[0].0, 1);
+        assert_eq!(result.all_accounts[1].0, 2);
     }
     #[test]
     fn stable_cutoff_and_legacy_accounts() {

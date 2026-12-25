@@ -2,7 +2,7 @@ import { extensionFeature, registerExtension } from '@atelier-main/extensions/re
 import { MODEL_EVALUATION_FEATURE } from '@atelier-main/model-evaluation-feature'
 import { activate as activateEvaluation } from '../../atelier-model-evaluation/src/index'
 import { registerOwnerMetrics } from '../../atelier-owner-metrics/test/extension'
-import { activate } from '../src/index'
+import { activate } from '../rust/host.mjs'
 
 export function registerAnalytics(): void {
   registerExtension({ id: 'atelier-usage-analytics', source: 'installed', version: '1.0.0' }, hooks => {
