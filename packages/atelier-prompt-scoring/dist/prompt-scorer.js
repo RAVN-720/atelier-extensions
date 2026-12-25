@@ -391,6 +391,7 @@ function createWorkflowScore() {
 }
 const { clarity_penalty, clarity_score } = rules;
 exports.scoreSchedule = {
+    service: rules.service_limit, reload: rules.reload_corpus, wait: rules.workflow_wait,
     limit: rules.schedule_limit, due: rules.due_trigger, daily: rules.daily_slot,
     blocked: rules.retry_blocked, reuse: rules.reuse_run, retry: rules.workflow_retry
 };

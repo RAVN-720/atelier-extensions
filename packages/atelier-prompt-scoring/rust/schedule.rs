@@ -50,3 +50,62 @@ fn score_and_retry_boundaries() {
     assert_eq!(workflow_retry(9., true, true), 0.);
     assert_eq!(workflow_retry(9., true, false), 600009.);
 }
+
+const ATTEMPT: f64 = 10. * MINUTE;
+const DAY: f64 = 24. * 60. * MINUTE;
+const CORPUS: f64 = 10. * MINUTE;
+#[no_mangle]
+pub extern "C" fn service_limit(slot: usize) -> f64 {
+    [
+        MINUTE,
+        1500.,
+        MINUTE,
+        10. * MINUTE,
+        4.,
+        CORPUS,
+        20.,
+        5.,
+        6.,
+        6.,
+        ATTEMPT,
+        DAY,
+        BACKOFF,
+        2.,
+        BACKOFF,
+    ][slot]
+}
+#[no_mangle]
+pub extern "C" fn reload_corpus(age: f64) -> bool {
+    age >= CORPUS
+}
+
+#[no_mangle]
+pub extern "C" fn workflow_wait(lane: bool, remaining: f64, attempts: f64) -> f64 {
+    if lane {
+        return if remaining < MINUTE {
+            MINUTE
+        } else {
+            remaining
+        };
+    }
+    if attempts.is_nan() {
+        return f64::NAN;
+    }
+    if attempts >= 9. {
+        return DAY;
+    }
+    (ATTEMPT * 2f64.powf(attempts - 1.)).min(DAY)
+}
+
+#[test]
+fn service_boundaries() {
+    assert!(!reload_corpus(CORPUS - 1.));
+    assert!(reload_corpus(CORPUS));
+    assert_eq!(workflow_wait(true, 0., 42.), MINUTE);
+    assert_eq!(workflow_wait(true, 123456., 0.), 123456.);
+    assert!(workflow_wait(true, f64::NAN, 0.).is_nan());
+    assert_eq!(workflow_wait(false, 0., 1.), ATTEMPT);
+    assert_eq!(workflow_wait(false, 0., 8.), 128. * ATTEMPT);
+    assert_eq!(workflow_wait(false, 0., 9.), DAY);
+    assert_eq!(workflow_wait(false, 0., 4096.), DAY);
+}

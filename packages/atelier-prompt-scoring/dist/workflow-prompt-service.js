@@ -37,15 +37,11 @@ function createWorkflowPromptService(host) {
      * queue is what differs from its stored score, so a restart forgets nothing. It
      * shares the corpus scorer's daily requests and leaves the corpus its part.
      */
+    const limit = prompt_scorer_1.scoreSchedule.service;
     const PROMPT_SERVICE = {
-        tickMs: 60_000, wakeMs: 1_500, settleMs: 60_000, retryMs: 10 * 60_000, perPass: 4, triedPerPass: prompt_scorer_1.scorePassSize, corpusMs: 10 * 60_000,
-        /** Requests of the day left to the corpus scorer: by the queue, and by a prompt someone is looking at. */
-        reserve: 20, viewedReserve: 5,
-        placeCallsPerDay: 6, confirmCallsPerDay: 6,
-        /** A prompt that could not be finished waits this long, then twice that, up to a day; without a lane to ask, always this long. */
-        attemptMs: 10 * 60_000, attemptMaxMs: 24 * 60 * 60_000, laneMs: 30 * 60_000,
-        /** Refused requests in a row before the service itself waits. */
-        failuresInARow: 2, backoffMs: 30 * 60_000
+        tickMs: limit(0), wakeMs: limit(1), settleMs: limit(2), retryMs: limit(3), perPass: limit(4), triedPerPass: prompt_scorer_1.scorePassSize, corpusMs: limit(5),
+        reserve: limit(6), viewedReserve: limit(7), placeCallsPerDay: limit(8), confirmCallsPerDay: limit(9),
+        attemptMs: limit(10), attemptMaxMs: limit(11), laneMs: limit(12), failuresInARow: limit(13), backoffMs: limit(14)
     };
     const CALIBRATION_KEY = 'workflow-prompt:calibration', BACKOFF_KEY = 'workflow-prompt:jev-backoff';
     /**
@@ -249,12 +245,23 @@ function createWorkflowPromptService(host) {
     }
     /** The system, project and global blocks of the corpus, kept between passes: a pass reads the workflow's own texts live. */
     let kept = null;
+    function releaseCorpus() {
+        if (kept)
+            clearTimeout(kept.expiry);
+        kept = null;
+    }
     function passCorpus(db, now) {
-        if (!kept || kept.db !== db || now - kept.at >= PROMPT_SERVICE.corpusMs) {
+        if (!kept || kept.db !== db || prompt_scorer_1.scoreSchedule.reload(now - kept.at)) {
             const corpus = instructionCorpus(db);
-            kept = { db, at: now, corpus };
-            corpus.catch(() => { if (kept?.corpus === corpus)
-                kept = null; });
+            releaseCorpus();
+            // A quiet queue may not read again. Release the previous snapshot even
+            // if no subsequent score pass observes that it is stale.
+            const drop = () => { if (kept?.expiry === expiry)
+                releaseCorpus(); };
+            const expiry = setTimeout(drop, PROMPT_SERVICE.corpusMs);
+            expiry.unref();
+            kept = { db, at: now, corpus, expiry };
+            corpus.catch(drop);
         }
         return kept.corpus;
     }
@@ -270,7 +277,7 @@ function createWorkflowPromptService(host) {
         const before = db.prepare('SELECT attempts FROM prompt_score_attempts WHERE kind = ? AND target_id = ? AND node_id = ? AND input_sha = ?').get(job.kind, job.id, node, job.inputSha);
         const attempts = (before?.attempts ?? 0) + (reason === 'lane' ? 0 : 1);
         // The lane's own reset, so nothing asks before it can be answered.
-        const wait = reason === 'lane' ? Math.max(60_000, (until ?? now + PROMPT_SERVICE.laneMs) - now) : Math.min(PROMPT_SERVICE.attemptMaxMs, PROMPT_SERVICE.attemptMs * 2 ** (attempts - 1));
+        const wait = prompt_scorer_1.scoreSchedule.wait(reason === 'lane', (until ?? now + PROMPT_SERVICE.laneMs) - now, attempts);
         db.prepare('INSERT OR REPLACE INTO prompt_score_attempts (kind, target_id, node_id, input_sha, attempts, next_at) VALUES (?, ?, ?, ?, ?, ?)').run(job.kind, job.id, node, job.inputSha, attempts, now + wait);
     }
     const breathe = () => new Promise(resolve => setImmediate(resolve));
@@ -349,28 +356,36 @@ function createWorkflowPromptService(host) {
                 scoring = false;
             }
         };
-        const timers = new Set();
-        /** A wake already due is not pushed back by the next one. */
-        const waker = (work) => {
-            let due;
-            return () => {
-                if (stopped || due)
-                    return;
-                const timer = setTimeout(() => { due = undefined; timers.delete(timer); if (!stopped)
-                    void work(); }, PROMPT_SERVICE.wakeMs);
-                timer.unref();
-                timers.add(due = timer);
-            };
+        // One wake is enough. Do not postpone the first one when another arrives.
+        let due;
+        const wake = () => {
+            if (stopped || due)
+                return;
+            due = setTimeout(() => {
+                due = undefined;
+                if (!stopped) {
+                    retryAt = 0;
+                    void score();
+                }
+            }, PROMPT_SERVICE.wakeMs);
+            due.unref();
         };
         const tick = () => { timer = setTimeout(() => { if (stopped)
             return; void score(); tick(); }, PROMPT_SERVICE.tickMs); timer.unref(); };
         // Something new is looked at or written: what could not be finished before may be tried again.
-        const wake = waker(() => { retryAt = 0; return score(); });
         promptServiceWake.score = wake;
         tick();
-        return () => { stopped = true; started = false; clearTimeout(timer); for (const due of timers)
-            clearTimeout(due); if (promptServiceWake.score === wake)
-            promptServiceWake.score = () => undefined; };
+        return () => {
+            if (stopped)
+                return;
+            stopped = true;
+            started = false;
+            clearTimeout(timer);
+            clearTimeout(due);
+            releaseCorpus();
+            if (promptServiceWake.score === wake)
+                promptServiceWake.score = () => undefined;
+        };
     }
     return { PROMPT_SERVICE, sharedBudget, placeJudge, contradictionJudge, latestPlaceCalibration, layeringCounts, calibratePlaces, scoreQueue, runScoreJob, scorePass, startWorkflowPromptService };
 }
