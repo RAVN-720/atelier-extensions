@@ -5,3 +5,7 @@ Optional automatic sprint timing, pacing alarms, reminder rules, cause summaries
 The backend receives read-only facts and a pure usage-gain function. The browser uses only manifest-declared procedures through the sandbox bridge; settings writes retain the existing patch/receipt validation. Contracts mirror the host DTO; no package runtime imports the core checkout. Versions before contractVersion 1 are unavailable.
 
 Build the two explicit compile-only scripts before `npm pack --ignore-scripts`. `npm test` runs the integration tests against the compatible checkout named by `ATELIER_CHECKOUT`.
+
+## Rust pacing policy
+
+Run `sh rust/build.sh` here after editing `rust/pace.rs`. It runs the native tests and regenerates the embedded Wasm and build checksums. Use Rust 1.100.1 with the `wasm32-unknown-unknown` target. The normal package build checks the sources and artifact before bundling so distribution runners need no Rust toolchain. The synchronous SDK bridge supplies the ordered account samples and the host's gain callback. The Rust module controls sample eligibility, interval coverage, rate calculations, cap handling and alarm thresholds. The bridge formats notifications for the Node host.
