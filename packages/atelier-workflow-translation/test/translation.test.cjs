@@ -209,3 +209,56 @@ test('keeps exact UTF-16 whitespace and row identity in long model replies', () 
   ])
   assert.deepEqual(translationAnswers(rows, reply), [{ sentence: 'first', text: '🚀\t\rA B\ud800', words: [] }])
 })
+
+test('restores the outer guest through nested host callbacks and fresh calls after failures', () => {
+  const outer = fixture(), inner = fixture()
+  for (const f of [outer, inner]) {
+    f.texts.set(target.id, ['A'])
+    f.service.ask(f.db, target, start)
+  }
+  const read = outer.host.missing
+  outer.host.missing = (...args) => {
+    assert.equal(inner.service.next(inner.db, start).id, target.id)
+    assert.throws(() => translationPrompt('en', [{ get sentence() { throw Error('bad row') } }]), /bad row/)
+    return read(...args)
+  }
+  assert.equal(outer.service.next(outer.db, start).id, target.id)
+  assert.match(translationPrompt('en', [{ sentence: 'A', text: null, words: [] }]), /"id":"t0","sentence":"A"/)
+})
+
+test('retains the removal snapshot when the host mutates its recency array', () => {
+  const f = fixture(), locales = ['en', 'fr', 'de', 'it', 'zh', 'ja']
+  f.host.localesByRecency = () => locales
+  f.host.removeLocale = (_db, locale) => { locales.splice(locales.indexOf(locale), 1) }
+  f.service.ask(f.db, target, start)
+  assert.deepEqual(locales, ['en', 'fr', 'de'])
+})
+
+test('binds interleaved model promises to the correct storage and job', async () => {
+  const first = fixture(), second = fixture()
+  let release
+  for (const f of [first, second]) {
+    f.texts.set(target.id, [f === first ? 'One' : 'Two'])
+    f.service.ask(f.db, target, start)
+  }
+  const pending = first.service.translate(first.db, target, prompt => new Promise(resolve => {
+    release = () => resolve(replyTo(prompt))
+  }), start)
+  await second.service.translate(second.db, target, async prompt => replyTo(prompt), start)
+  release()
+  await pending
+  assert.equal([...first.saved.values()][0].sentence, 'One')
+  assert.equal([...second.saved.values()][0].sentence, 'Two')
+})
+
+test('keeps long reply storage separate across alternating short and oversized fields', () => {
+  const { policy, replyText } = require('../dist/scheduler.js')
+  assert.equal(replyText(' x '), 'x')
+  const bytes = policy.memory.buffer.byteLength
+  for (const length of [8192, 24000, 300000, 5000, 24000]) {
+    const source = 'x'.repeat(length)
+    assert.equal(replyText('  ' + source + '\n\n已完成  '), source + ' 已完成')
+    assert.equal(replyText(' y '), 'y')
+  }
+  assert.equal(policy.memory.buffer.byteLength, bytes)
+})

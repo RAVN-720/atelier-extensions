@@ -1,4 +1,5 @@
 //! Translation admission and retry rules. Host owns timers, model calls and storage.
+mod jobs;
 mod reply;
 use std::cell::Cell;
 const POLL: u32 = 60_000;
