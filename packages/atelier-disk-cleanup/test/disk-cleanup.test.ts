@@ -508,7 +508,7 @@ it.each(['settling', 'running', 'before pickup'] as const)('excludes automatic g
   }
   expect(taskRuns().find(row => row.taskId === id)).toMatchObject({ outcome: 'below_threshold', freedBytes: 0 })
 })
-it.each(['stop', 'lost parent', 'late history', 'resample', 'resample and restart', 'resample at closure'] as const)(
+it.each(['stop', 'lost parent', 'unframed history', 'late history', 'resample', 'resample and restart', 'resample at closure'] as const)(
   'deducts an interrupted automatic gain once from the original chat after %s', async failure => {
     const service = createDiskCleanupService(diskCleanupHost)
     tick = service.createMonitor(deps())
@@ -522,6 +522,12 @@ it.each(['stop', 'lost parent', 'late history', 'resample', 'resample and restar
     const writeHistory = () => {
       const entry = { domain: 'worktree-caches', at: new Date(started).toISOString(), source: 'disk-check', stopped: 'orphaned', freedBytes: 20e9 }
       const unrelated = [{ ...entry, source: 'daily' }, { ...entry, domain: 'other' }, { ...entry, at: new Date(started - 1).toISOString() }]
+      if (failure === 'unframed history') {
+        const records = ['', '', '{', JSON.stringify({ ...entry, freedBytes: '90000000000' }),
+          JSON.stringify({ ...entry, freedBytes: 0.5 }), JSON.stringify({ ...entry, detail: '清理完成' })]
+        fs.writeFileSync(join(directory, 'artifact-retention', 'history.jsonl'), records.join('\n'))
+        return
+      }
       fs.writeFileSync(join(directory, 'artifact-retention', 'history.1.jsonl'), JSON.stringify(entry) + '\n')
       fs.writeFileSync(join(directory, 'artifact-retention', 'history.jsonl'), unrelated.map(row => JSON.stringify(row)).join('\n') + '\n{')
     }
@@ -530,7 +536,7 @@ it.each(['stop', 'lost parent', 'late history', 'resample', 'resample and restar
       if (failure.startsWith('resample')) {
         statfs.mockImplementationOnce(() => { throw new Error('volume unavailable') })
       } else service.stop()
-      if (failure === 'lost parent') { writeHistory(); return null }
+      if (failure === 'lost parent' || failure === 'unframed history') { writeHistory(); return null }
       if (failure === 'late history') return null
       if (failure.startsWith('resample')) return { ...completed, freedBytes: 20e9 }
       return { freedBytes: 20e9, deleted: 1, skipped: {}, failures: { 'worktree-caches': 'stopped' } }

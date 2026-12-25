@@ -4,20 +4,35 @@ import { promisify } from 'node:util'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import type { ArtifactPruneSummary, DiskCleanupHost, DiskCleanupChatWait, DiskCleanupRecord, DiskCleanupStatus, DiskSample, DiskCleanupOutcome } from './host'
-import { pruneAccounting } from './prune-accounting'
+import { wasm } from './accounting-wasm.json'
 import { migrateDiskCleanup } from './migration'
 
 export type { ArtifactPruneSummary, DiskCleanupHost } from './host'
 
-export const DISK_CLEANUP_THRESHOLD_PERCENT = 90
+interface DiskPolicy {
+  threshold(): number
+  cooldown(): number
+  escalation(): number
+  meaningful(total: number): number
+  total(blocks: number, available: number, size: number): number
+  usage(blocks: number, available: number): number
+  pressure(usage: number, available: number, hasLine: boolean, line: number): number
+  below(usage: number, available: number, hasLine: boolean, line: number): number
+  reopen(continuous: boolean, freed: boolean, elapsed: number, noticeElapsed: number, previous: number, current: number): number
+  recovered(worktrees: boolean, diskCheck: boolean, start: number, end: number, at: number, bytes: number): number
+  deduction(before: number, after: number, worktrees: number, other: number, history: number): number
+}
+const policy = new WebAssembly.Instance(new WebAssembly.Module(Buffer.from(wasm, 'base64'))).exports as unknown as DiskPolicy
+
+export const DISK_CLEANUP_THRESHOLD_PERCENT = policy.threshold()
 export const DISK_POLL_MS = 5 * 60_000
 export const PRUNE_INTERVAL_MS = 30 * 60_000
 export const SETTLE_GRACE_MS = 10 * 60_000
-export const COOLDOWN_MS = 6 * 3_600_000
-export const ESCALATION_POINTS = 3
+export const COOLDOWN_MS = policy.cooldown()
+export const ESCALATION_POINTS = policy.escalation()
 export const MAX_TASKS_PER_DAY = 4
 export const SKILL_PATH = '~/.codex/skills/disk-space-recovery/SKILL.md'
-export const meaningfulFreedBytes = (total: number) => Math.max(2 * 1024 ** 3, total * 0.01)
+export const meaningfulFreedBytes = (total: number) => policy.meaningful(total)
 
 export interface DiskCleanupDeps {
   prune: () => Promise<ArtifactPruneSummary | null>
@@ -80,12 +95,11 @@ export function combinePruneSummaries(...summaries: Array<ArtifactPruneSummary |
 export function sampleDisk(deps: Pick<DiskCleanupDeps, 'statfs' | 'path' | 'now'>, simulateUsedPercent?: number): DiskSample {
   validateSimulation(simulateUsedPercent)
   const path = deps.path(), { blocks, bavail, bsize } = deps.statfs(path)
-  if (![blocks, bavail, bsize].every(Number.isFinite) || blocks <= 0 || bsize <= 0 || bavail < 0 || bavail > blocks
-    || !Number.isSafeInteger(blocks * bsize)) throw new Error('Invalid disk capacity sample')
-  const totalBytes = blocks * bsize
+  const totalBytes = [blocks, bavail, bsize].every(Number.isFinite) ? policy.total(blocks, bavail, bsize) : NaN
+  if (!Number.isFinite(totalBytes)) throw new Error('Invalid disk capacity sample')
   return { at: deps.now(), path, totalBytes,
     availableBytes: simulateUsedPercent == null ? bavail * bsize : Math.round(totalBytes * (1 - simulateUsedPercent / 100)),
-    usedPercent: simulateUsedPercent ?? ((blocks - bavail) / blocks * 100), ...(simulateUsedPercent == null ? {} : { simulated: true }) }
+    usedPercent: simulateUsedPercent ?? policy.usage(blocks, bavail), ...(simulateUsedPercent == null ? {} : { simulated: true }) }
 }
 function validateSimulation(value?: number): void {
   if (value !== undefined && (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > 100)) throw new TypeError('模擬使用率必須介於 0 到 100。')
@@ -108,6 +122,91 @@ function measured(run: Run, sample: DiskSample, below: boolean) {
       ? `清理結束：使用率 ${Math.round(run.used_percent)}% → ${Math.round(sample.usedPercent)}%，已回到清理門檻以下（可用 ${gb(run.available_bytes)} GB → ${gb(sample.availableBytes)} GB）。清理對話開始後的變化 ${freed >= 0 ? '+' : ''}${gb(freed)} GB。`
       : `清理結束，但沒有釋出明顯空間（${freed >= 0 ? '+' : ''}${gb(freed)} GB）。使用率 ${Math.round(sample.usedPercent)}%。`
   return { freed, outcome, summary }
+}
+
+interface Pending {
+  at: number
+  before: number
+  worktrees: number
+  other: number
+}
+
+// The CLI can outlive its parent. Its history is written under the cleanup lock
+// before exit, even if the parent never received stdout. Only read on recovery.
+function recoveredBytes(root: string, start: number, end: number) {
+  let bytes = 0
+  for (const file of ['history.1.jsonl', 'history.jsonl']) {
+    const path = join(root, 'artifact-retention', file)
+    let data: Buffer
+    try {
+      const stat = fs.lstatSync(path)
+      // The writer rotates at 2 MiB plus the last record.
+      if (!stat.isFile() || stat.size > 4 * 1024 ** 2) continue
+      data = fs.readFileSync(path)
+    } catch { continue }
+    // Decode just the current record, even for a large history of tiny rows.
+    for (let pos = 0; pos < data.length;) {
+      while (pos < data.length && data[pos] === 10) pos++
+      if (pos === data.length) break
+      const next = data.indexOf(10, pos)
+      const line = data.toString('utf8', pos, next < 0 ? data.length : next)
+      pos = next < 0 ? data.length : next + 1
+      try {
+        const row = JSON.parse(line)
+        if (typeof row.freedBytes !== 'number') continue
+        bytes += policy.recovered(row.domain === 'worktree-caches', row.source === 'disk-check',
+          start, end, Date.parse(row.at), row.freedBytes)
+      } catch { /* A torn history line is not evidence. */ }
+    }
+  }
+  return bytes
+}
+
+// Keep the pre-prune sample on the open run. A restart can see both the saved
+// summary and its history line, or just one of them. Never add the two together.
+function pruneAccounting(host: DiskCleanupHost, sample: DiskSample, starting: boolean,
+  onWriteFailure: (error: unknown) => void) {
+  const sql = host.db
+  const row = sql().prepare(`SELECT id,pending_prune,latest_used_percent FROM disk_cleanup_runs
+    WHERE kind='task' AND status='open'`).get() as { id: string; pending_prune: string | null; latest_used_percent: number | null } | undefined
+  if (!row || (!starting && !row.pending_prune)) return
+  const { id } = row
+  let previous = row.pending_prune
+  const recovering = !!previous
+  const pending: Pending = previous ? JSON.parse(previous) : {
+    at: sample.at, before: sample.availableBytes, worktrees: 0, other: 0
+  }
+  function save() {
+    const value = JSON.stringify(pending)
+    try {
+      if (sql().prepare(`UPDATE disk_cleanup_runs SET pending_prune=?
+        WHERE id=? AND status='open' AND pending_prune IS ?`).run(value, id, previous).changes) previous = value
+    } catch (error) {
+      // Keep the in-memory totals even when the initial write hits SQLITE_FULL.
+      onWriteFailure(error)
+    }
+  }
+  if (!recovering) save()
+  return {
+    recovering,
+    previousUsage: row.latest_used_percent,
+    record(domain: 'worktrees' | 'other', bytes: number) {
+      if (!bytes) return
+      pending[domain] += bytes
+      save()
+    },
+    settle(after: DiskSample) {
+      const history = recovering ? recoveredBytes(host.dataPath(), pending.at, after.at) : 0
+      // Cap the deduction if the chat also freed space during recovery.
+      const gain = policy.deduction(pending.before, after.availableBytes, pending.worktrees, pending.other, history)
+      // Consume the checkpoint and adjust the same task in one conditional write.
+      return sql().prepare(`UPDATE disk_cleanup_runs SET pending_prune=NULL,
+        baseline_available_bytes=COALESCE(baseline_available_bytes,available_bytes)+?,
+        latest_at=?,latest_available_bytes=?,latest_used_percent=?
+        WHERE id=? AND status='open' AND pending_prune IS ?`)
+        .run(gain, after.at, after.availableBytes, after.usedPercent, id, previous).changes === 1
+    }
+  }
 }
 
 function diskFull(error: unknown) {
@@ -160,7 +259,7 @@ export function createDiskCleanupService(host: DiskCleanupHost) {
   const taskLine = (sample: DiskSample) => host.taskFreeBytes?.(sample.totalBytes)
   const belowTaskLine = (sample: DiskSample) => {
     const line = taskLine(sample)
-    return line == null ? sample.usedPercent < DISK_CLEANUP_THRESHOLD_PERCENT : sample.availableBytes >= line
+    return !!policy.below(sample.usedPercent, sample.availableBytes, line != null, line ?? 0)
   }
   const state = () => sql().prepare('SELECT * FROM disk_cleanup_state WHERE id=1').get() as State
   const latestTask = () => sql().prepare("SELECT rowid,* FROM disk_cleanup_runs WHERE kind='task' ORDER BY rowid DESC LIMIT 1").get() as Run | undefined
@@ -276,8 +375,7 @@ export function createDiskCleanupService(host: DiskCleanupHost) {
     let retry: ((at: number) => Promise<void>) | undefined
     const due = (sample: DiskSample) => {
       const line = host.pressureFreeBytes?.(sample.totalBytes)
-      return !sample.simulated && (line == null ? sample.usedPercent >= DISK_CLEANUP_THRESHOLD_PERCENT
-        : sample.availableBytes < line) && throttle.due(sample.at)
+      return !sample.simulated && !!policy.pressure(sample.usedPercent, sample.availableBytes, line != null, line ?? 0) && throttle.due(sample.at)
     }
     async function pressurePass(at: number, accounting: ReturnType<typeof pruneAccounting>) {
       async function attempt(start: number) {
@@ -453,10 +551,9 @@ export function createDiskCleanupService(host: DiskCleanupHost) {
             const notices = sql().prepare("SELECT rowid,* FROM disk_cleanup_runs WHERE kind='notice' AND outcome!='waiting_account' AND rowid>? ORDER BY rowid DESC").all(last.rowid) as Run[]
             // Dips during an open run also break the episode; using finish time loses them.
             const continuous = s.last_below_at == null || s.last_below_at < last.triggered_at
-            const cooled = sample.at - (last.finished_at ?? sample.at) >= COOLDOWN_MS
-            if (last.outcome === 'freed') shouldOpen = continuous || cooled
-            else shouldOpen = !continuous ? cooled : sample.usedPercent >= (last.final_used_percent ?? last.used_percent) + ESCALATION_POINTS
-              && sample.at - (notices[0]?.triggered_at ?? last.finished_at ?? sample.at) >= COOLDOWN_MS
+            const finished = last.finished_at ?? sample.at
+            shouldOpen = !!policy.reopen(continuous, last.outcome === 'freed', sample.at - finished,
+              sample.at - (notices[0]?.triggered_at ?? finished), last.final_used_percent ?? last.used_percent, sample.usedPercent)
             if (!shouldOpen) {
               if (continuous && last.outcome === 'nothing_freed' && !notices.some(n => n.outcome === 'nothing_freed')) notice = insertRun('notice', last.task_id, sample, 'nothing_freed')
               return
