@@ -7,6 +7,16 @@ const { matterTimeZone, zonedParts } = require('./settings.js')
 const text = i => Buffer.from(store.memory.buffer, store.text_ptr(i), store.text_len(i)).toString()
 const [MATTER_COLUMNS, ATTENTION_COLUMNS, lookup, attention, next, notice, monitor, prompt, nextReason, MATTER_CLOSE_KEY, MATTERS_OFF_FILE] =
   Array.from({ length: 11 }, (_, i) => text(i))
+function migrateMatters(database) { database.exec(text(11)) }
+function summarySql(mode) { return text(12 + mode) }
+function matterSlug(title) {
+  const normalized = title.normalize('NFKD').toLowerCase()
+  const pointer = store.reserve(normalized.length)
+  const view = Buffer.from(store.memory.buffer, pointer, normalized.length * 2)
+  view.write(normalized, 'utf16le')
+  const count = store.matter_slug()
+  return count ? view.toString('utf16le', 0, count * 2) : 'matter'
+}
 function matterMonitorPrompt(project) {
   const args = [project.name, project.id, join(__dirname, '../README.md'), matterTimeZone()]
   return prompt.replace(/\{\}/g, () => args.shift())
@@ -85,5 +95,5 @@ function createMatterStore({ database, dataDir }) {
   }
   return { matterForSchedule, matterMonitorPrompt, matterRearm, mattersOff, matterNextChecks, matterAttention, matterTurnNotice, quietMatterMonitorTurn }
 }
-module.exports = { MATTERS_OFF_FILE, MATTER_COLUMNS, ATTENTION_COLUMNS, MATTER_CLOSE_KEY, matterTimestamp,
+module.exports = { migrateMatters, summarySql, matterSlug, MATTERS_OFF_FILE, MATTER_COLUMNS, ATTENTION_COLUMNS, MATTER_CLOSE_KEY, matterTimestamp,
   appendMatterLog, lastMatterLogLine, matterMonitorPrompt, createMatterStore }
