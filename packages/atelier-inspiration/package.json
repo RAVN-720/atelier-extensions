@@ -3,7 +3,7 @@
   "displayName": "Break Ideas",
   "displayNames": {"zh-TW": "休息靈感", "en": "Break Ideas"},
   "tags": ["breaks"],
-  "version": "1.0.5",
+  "version": "1.0.6",
   "description": "A desktop utility that draws small chores between work sessions",
   "private": true,
   "engines": {
@@ -35,7 +35,7 @@
     ]
   },
   "scripts": {
-    "build": "esbuild view/trigger.tsx view/panel.tsx --bundle --platform=browser --format=iife --target=safari15 --jsx=automatic --preserve-symlinks --minify --legal-comments=eof --outdir=dist",
+    "build": "shasum -a 256 -c rust/draw.sha256 && esbuild view/trigger.tsx view/panel.tsx --bundle --platform=browser --format=iife --target=safari15 --jsx=automatic --preserve-symlinks --minify --legal-comments=eof --outdir=dist",
     "test": "vitest run view/"
   },
   "devDependencies": {
