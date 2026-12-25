@@ -50,3 +50,7 @@ SQLite returns one forecast detail row per selected task, breaking ties
 between equally costly named steps by node ID.
 
 The efficiency report consumes the kind and model windows through synchronous `iterate` when available, falling back to `all` on older hosts. Rust maintains fixed counters for seven kinds and the two subagent populations. Model and overhead rows are copied directly into the response. No database cursor crosses an asynchronous boundary.
+
+The efficiency report streams calibration observations, overrun details and live deliveries when the host exposes a cursor. Older hosts retain their array reads. Rust validates the numeric samples on arrival, keeps only accepted records and updates rolling delivery buckets directly. Task labels stay on the host. A single 32-bit rank per task preserves the host locale's ordering after the cursor closes. Each report owns its Wasm instance, including during nested reads and errors.
+
+Pacing folds quota samples and work into the displayed hours directly. The gain algorithm still receives the full sample window from the host, but the guest no longer needs a second packed copy of samples or work.

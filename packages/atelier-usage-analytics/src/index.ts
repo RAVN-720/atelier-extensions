@@ -1,8 +1,8 @@
 import type { PacingWindow, RankingWindow, UsageAnalyticsHost } from '@atelier-main/usage-analytics'
 import type { EfficiencyReportInput } from '@atelier-shared/contracts/efficiency'
-import { buildTokenEfficiencyReport } from './efficiency/report'
-import { evaluate, evaluateRanking } from './efficiency/calibration'
+import { buildTokenEfficiencyReport, stream, evaluate } from './efficiency/report'
 import type { QuotaPacing, UsageAccount, UsageRankEntry, UsageRanking, UsageRankKind } from '@atelier-shared/contracts/system'
+
 type Row = ReturnType<UsageAnalyticsHost['rankingRows']>[number]
 
 type Tokens = Pick<Row, 'runtime' | 'inputTokens' | 'cachedInputTokens' | 'outputTokens'>
@@ -46,7 +46,7 @@ function rankUsage(window: RankingWindow, host: RankingHost): UsageRanking {
   const groups = [new Map<string, number>(), new Map<string, number>(), new Map<string, number>()]
   const ids = new Map<UsageAccount | null, number>()
   const owners: ReturnType<typeof owner>[] = []
-  const result = evaluateRanking<Ranked>(push => {
+  const result = stream<Ranked>(0, guest => {
     // Finish the cursor before returning to the host. IteratorClose also runs
     // when classification or the guest throws partway through a ranking.
     const rows = host.rankingEntries
@@ -69,7 +69,7 @@ function rankUsage(window: RankingWindow, host: RankingHost): UsageRanking {
         keys.set(who.id, group)
         owners.push(who)
       }
-      if (!push(modelCode(row.runtime), row.inputTokens ?? 0, row.cachedInputTokens ?? NaN,
+      if (!guest.rank_run(modelCode(row.runtime), row.inputTokens ?? 0, row.cachedInputTokens ?? NaN,
         row.outputTokens ?? 0, row.at, index, group)) throw new Error('Invalid usage records')
     }
   })
@@ -93,22 +93,10 @@ function calculatePacing(window: PacingWindow, now: number, host: UsageAnalytics
   const { work, points } = host.pacingWork(account, rangeStart, rangeEnd)
   // Same gain rule as the pace alarm: rounding flicker, a reset or a switched account is not use.
   const gains = host.usedGains(samples.map(sample => ({ at: sample.at, usedPercent: sample.used, resetAtMs: sample.resetAt, accountKey: sample.accountKey })))
-  const hours = evaluate<QuotaPacing['hours']>(1, 4 + samples.length * 4 + work.length * 3, put => {
-    put(rangeStart)
-    put(rangeEnd)
-    put(cap)
-    put(samples.length)
-    samples.forEach(({ at, used, resetAt }, i) => {
-      put(at)
-      put(used)
-      put(resetAt ?? NaN)
-      put(gains[i]?.gain ?? 0)
-    })
-    for (const row of work) {
-      put(row.bucket)
-      put(row.tokens)
-      put(points.get(row.taskId) ?? 0)
-    }
+  const hours = stream<QuotaPacing['hours']>(1, guest => {
+    if (!guest.begin_pacing(rangeStart, rangeEnd, cap)) throw new Error('Invalid usage records')
+    samples.forEach(({ at, used, resetAt }, i) => guest.pace_sample(at, used, resetAt ?? NaN, gains[i]?.gain ?? 0))
+    for (const row of work) guest.pace_work(row.bucket, row.tokens, points.get(row.taskId) ?? 0)
   })
   const accountKey = samples.at(-1)?.accountKey
   return { ...window, hours, alarmSince: accountKey ? host.paceAlarmSince(providerId, accountKey) : null }

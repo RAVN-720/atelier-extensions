@@ -236,49 +236,72 @@ struct Hour {
     scored: f64,
 }
 
-fn pacing(data: &[u8]) -> Option<Vec<Hour>> {
-    let (header, data) = data.split_at_checked(32)?;
-    let [start, end, cap, count] = numbers(header);
+struct Pace {
+    start: f64,
+    cap: f64,
+    hours: Vec<Hour>,
+}
+thread_local! {
+    static PACE: std::cell::RefCell<Option<Pace>> = const { std::cell::RefCell::new(None) };
+}
+
+// Keep one accumulator per displayed hour, regardless of work volume.
+#[unsafe(no_mangle)]
+pub extern "C" fn begin_pacing(start: f64, end: f64, cap: f64) -> bool {
     let n = ((end - start) / HOUR).ceil() as usize;
     if n > 24 * 366 {
-        return None;
+        return false;
     }
-    let (samples, work) = data.split_at_checked((count as usize).checked_mul(32)?)?;
-    if work.len() % 24 != 0 {
-        return None;
-    }
-    let mut hours: Vec<_> = (0..n)
+    let hours = (0..n)
         .map(|i| Hour {
             at: start + HOUR * i as f64,
             ..Default::default()
         })
         .collect();
-    for raw in samples.chunks_exact(32) {
-        let [at, used, reset, gain] = numbers(raw);
-        if at < start {
-            continue;
+    PACE.set(Some(Pace { start, cap, hours }));
+    true
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn pace_sample(at: f64, used: f64, reset: f64, gain: f64) {
+    PACE.with_borrow_mut(|state| {
+        let Some(p) = state else {
+            return;
+        };
+        if at < p.start {
+            return;
         }
-        if let Some(h) = hours.get_mut(((at - start) / HOUR) as usize) {
+        if let Some(h) = p.hours.get_mut(((at - p.start) / HOUR) as usize) {
             h.used_percent = Some(used);
             *h.burn_percent.get_or_insert(0.) += gain;
             h.sustainable_percent =
-                (reset > at).then(|| (cap - used).max(0.) / ((reset - at) / HOUR));
+                (reset > at).then(|| (p.cap - used).max(0.) / ((reset - at) / HOUR));
         }
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn pace_work(bucket: f64, tokens: f64, points: f64) {
+    if bucket < 0. || bucket.fract() != 0. {
+        return;
     }
-    for raw in work.chunks_exact(24) {
-        let [bucket, tokens, points] = numbers(raw);
-        if bucket < 0. || bucket.fract() != 0. {
-            continue;
-        }
-        if let Some(h) = hours.get_mut(bucket as usize) {
+    PACE.with_borrow_mut(|state| {
+        let Some(p) = state else {
+            return;
+        };
+        if let Some(h) = p.hours.get_mut(bucket as usize) {
             h.tasks += 1;
             h.tokens += tokens;
             h.points += points;
             if points > 0. {
-                h.scored += tokens
+                h.scored += tokens;
             }
         }
-    }
+    })
+}
+
+fn pacing() -> Option<Vec<Hour>> {
+    let mut hours = PACE.take()?.hours;
     for h in &mut hours {
         h.tokens_per_point = (h.points > 0.).then(|| h.scored / h.points)
     }
@@ -290,7 +313,7 @@ fn run(method: u32, data: &[u8]) -> Option<Vec<u8>> {
         0 if data.is_empty() => {
             RANKER.with_borrow_mut(|state| serde_json::to_vec(&std::mem::take(state).finish()).ok())
         }
-        1 => serde_json::to_vec(&pacing(data)?).ok(),
+        1 if data.is_empty() => serde_json::to_vec(&pacing()?).ok(),
         2 if data.len() == 32 => serde_json::to_vec(&weight(numbers(data))).ok(),
         3..=5 => calibration::run(method, data),
         6 if data.is_empty() => delivery::run(),
@@ -379,35 +402,17 @@ mod tests {
     }
     #[test]
     fn hourly_boundaries_and_missing_data() {
-        let h = pacing(&bytes(&[
-            0.,
-            3. * HOUR,
-            95.,
-            4.,
-            -1.,
-            4.,
-            HOUR,
-            1.,
-            0.,
-            5.,
-            HOUR,
-            1.,
-            HOUR,
-            10.,
-            HOUR,
-            5.,
-            3. * HOUR,
-            50.,
-            0.,
-            40.,
-            0.,
-            100.,
-            0.,
-            0.,
-            20.,
-            2.,
-        ]))
-        .unwrap();
+        assert!(begin_pacing(0., 3. * HOUR, 95.));
+        pace_sample(-1., 4., HOUR, 1.);
+        pace_sample(0., 5., HOUR, 1.);
+        pace_sample(HOUR, 10., HOUR, 5.);
+        pace_sample(3. * HOUR, 50., 0., 40.);
+        pace_work(0., 100., 0.);
+        pace_work(0., 20., 2.);
+        pace_work(-1., 10., 1.);
+        pace_work(0.5, 10., 1.);
+        let h = pacing().unwrap();
+        assert!(pacing().is_none());
         assert_eq!(h[0].sustainable_percent, Some(90.));
         assert_eq!(h[0].burn_percent, Some(1.));
         assert_eq!(h[0].tokens, 120.);
@@ -419,6 +424,7 @@ mod tests {
     fn malformed_input() {
         assert!(ranking(&[0; 63]).is_none());
         assert!(ranking(&[0; 64]).is_none());
-        assert!(pacing(&[0; 33]).is_none());
+        assert!(run(1, &[0; 33]).is_none());
+        assert!(!begin_pacing(0., 24. * 367. * HOUR, 90.));
     }
 }

@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { calibrate, evaluate, DAY_MS, deliveryTrend, forecast, type Sample } from './calibration'
+import { calibrate, evaluate, DAY as DAY_MS, deliveryTrend, forecast, type Sample } from './report'
 
 const now = DAY_MS*100
 const task: Sample = { id:'current', created:now-DAY_MS, assessed:now-500, credited:now, lastAt:now-50,
