@@ -5,7 +5,7 @@
     "zh-TW": "用量分析",
     "en": "Usage Analytics"
   },
-  "version": "1.5.13",
+  "version": "1.5.14",
   "description": "Atelier usage ranking, quota pacing, and token efficiency reports",
   "main": "./index.cjs",
   "engines": {
