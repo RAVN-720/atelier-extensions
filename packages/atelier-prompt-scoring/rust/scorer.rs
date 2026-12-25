@@ -3,6 +3,7 @@
 mod calibration;
 mod exits;
 mod queue;
+mod ratings;
 mod retention;
 mod schedule;
 mod sections;

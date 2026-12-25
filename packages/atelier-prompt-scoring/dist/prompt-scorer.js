@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.sourceKey = exports.confirmPrompt = exports.pairQuestion = exports.scopedText = exports.isInvalidChoice = exports.isMaxTokensExceeded = exports.scorableScope = exports.revisit = exports.retainView = exports.viewedMs = exports.createScorePass = exports.scoreOrder = exports.scorePassSize = exports.calibrationMoves = exports.scoreSchedule = exports.clarityQuestion = exports.routesOnly = exports.pairKey = exports.VERDICT_VERSIONS = exports.ROUTING_CLARITY = exports.QUESTIONS = exports.NARROWER = exports.CURRENT_PLACEMENT = exports.LAYER_CHOICES = exports.RUN_BUDGETS = exports.BLOCK_BUDGETS = exports.shrunkTokenLimit = exports.PROMPT_SCORE_LIMITS = exports.DIMENSION_WEIGHTS = exports.PROMPT_DIMENSIONS = exports.SCORER_VERSION = void 0;
+exports.sourceKey = exports.confirmPrompt = exports.pairQuestion = exports.scopedText = exports.isInvalidChoice = exports.isMaxTokensExceeded = exports.scorableScope = exports.revisit = exports.retainView = exports.viewedMs = exports.createScorePass = exports.scoreOrder = exports.scorePassSize = exports.calibrationMoves = exports.scoreSchedule = exports.DIMENSION_WEIGHTS = exports.clarityQuestion = exports.routesOnly = exports.pairKey = exports.VERDICT_VERSIONS = exports.ROUTING_CLARITY = exports.QUESTIONS = exports.NARROWER = exports.CURRENT_PLACEMENT = exports.LAYER_CHOICES = exports.RUN_BUDGETS = exports.BLOCK_BUDGETS = exports.shrunkTokenLimit = exports.PROMPT_SCORE_LIMITS = exports.PROMPT_DIMENSIONS = exports.SCORER_VERSION = void 0;
 exports.estimateTokens = estimateTokens;
 exports.memoryTokenLimit = memoryTokenLimit;
 exports.layerCriteria = layerCriteria;
@@ -14,6 +14,7 @@ exports.unitClarity = unitClarity;
 exports.pointerPaths = pointerPaths;
 exports.brokenPointers = brokenPointers;
 exports.repoPointerChecks = repoPointerChecks;
+exports.createWorkflowScore = createWorkflowScore;
 exports.calibrationTotals = calibrationTotals;
 exports.exitOwnership = exitOwnership;
 exports.scoreDisplayNames = scoreDisplayNames;
@@ -46,7 +47,6 @@ const WORKFLOW_PROMPT_BUDGETS = { workflow_prompt: 1500, skill: 6000 };
 exports.SCORER_VERSION = 'prompt-scorer-v17';
 exports.PROMPT_DIMENSIONS = ['duplication', 'contradiction', 'length', 'clarity', 'layering'];
 const SEMANTIC = ['duplication', 'contradiction', 'clarity', 'layering'];
-exports.DIMENSION_WEIGHTS = { contradiction: 0.3, layering: 0.2, duplication: 0.2, clarity: 0.15, length: 0.15 };
 exports.PROMPT_SCORE_LIMITS = {
     /** Questions per Jev request, and the section text budget applied before questions are built. */
     batch: 8, textChars: prompt_corpus_1.SECTION_CHAR_BUDGET, pairTextChars: prompt_corpus_1.SECTION_CHAR_BUDGET,
@@ -358,7 +358,7 @@ function lengthFindings(corpus) {
     const over = (label, source, size, budget) => {
         if (size <= budget)
             return;
-        penalty += Math.min(20, 5 + Math.round(20 * (size / budget - 1)));
+        penalty += rules.length_penalty(size, budget);
         findings.push({ dimension: 'length', source, quote: `${label}: ${size} characters`, target: `${budget} characters`, fix: 'Move situational detail to a doc behind a one-line pointer, or remove repeated rules.' });
     };
     for (const block of corpus.blocks) {
@@ -379,6 +379,16 @@ function kernel(together, compare) {
         } }).exports;
 }
 const rules = kernel(() => false, () => 0);
+exports.DIMENSION_WEIGHTS = {
+    contradiction: rules.dimension_weight(0), layering: rules.dimension_weight(1),
+    duplication: rules.dimension_weight(2), clarity: rules.dimension_weight(3), length: rules.dimension_weight(4)
+};
+// A separate instance releases the sentence index with its page.
+function createWorkflowScore() {
+    const { memory, page_position, page_duplicate, clarity_penalty, page_score } = kernel(() => false, () => 0);
+    return { memory, page_position, page_duplicate, clarity_penalty, page_score };
+}
+const { clarity_penalty, clarity_score } = rules;
 exports.scoreSchedule = {
     limit: rules.schedule_limit, due: rules.due_trigger, daily: rules.daily_slot,
     blocked: rules.retry_blocked, reuse: rules.reuse_run, retry: rules.workflow_retry
@@ -893,7 +903,6 @@ function contradictionSearch(input, units, mates, tokens) {
     return { round, hitPairs, coveredPairs, unjudgeable: () => unjudgeable };
 }
 // ─── Scoring ─────────────────────────────────────────────────────────────────
-const CLARITY_WEIGHTS = { emphatic: 0.5, long: 0.3, negativeOnly: 0.3, vague: 0.7, several_rules_in_one: 0.4 };
 async function scoreCorpus(input) {
     const { corpus } = input;
     const tokens = input.tokens ?? memoryTokenLimit();
@@ -1021,7 +1030,7 @@ async function scoreCorpus(input) {
                 notes.push('a long sentence');
             if (check.negativeOnly)
                 notes.push('a prohibition with no positive rule');
-            penalty += Math.min(1, (check.emphatic ? CLARITY_WEIGHTS.emphatic : 0) + (check.long ? CLARITY_WEIGHTS.long : 0) + (check.negativeOnly ? CLARITY_WEIGHTS.negativeOnly : 0));
+            penalty += clarity_penalty(!!check.emphatic, !!check.long, !!check.negativeOnly, false, false);
             for (const path of check.broken) {
                 broken++;
                 findings.push({ dimension: 'clarity', source: rule.source, quote: clip(rule.text, 200), fix: `Point at something that exists: ${path} was not found.` });
@@ -1035,12 +1044,12 @@ async function scoreCorpus(input) {
             if (verdict === undefined)
                 complete.clarity = false;
             else if (verdict === 'vague' || verdict === 'several_rules_in_one') {
-                penalty += CLARITY_WEIGHTS[verdict];
+                penalty += clarity_penalty(false, false, false, verdict === 'vague', verdict === 'several_rules_in_one');
                 findings.push({ dimension: 'clarity', source, quote: clip((0, prompt_corpus_1.itemText)(text), 200), fix: `Review this item: ${verdict === 'vague' ? (0, exports.routesOnly)(unit) ? 'does not say which work belongs to this project' : 'vague wording' : 'several rules in one item'}.` });
             }
         }
     }
-    computed.clarity = clamp(100 * (1 - penalty / Math.max(1, clarityItems)) - Math.min(30, broken));
+    computed.clarity = clarity_score(penalty, clarityItems, broken);
     const length = lengthFindings(corpus);
     computed.length = length.score;
     findings.push(...length.findings);

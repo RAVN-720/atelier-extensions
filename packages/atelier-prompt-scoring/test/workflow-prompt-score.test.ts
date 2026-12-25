@@ -184,6 +184,15 @@ it('finds a rule another text of the same run already has, by name', async () =>
   expect((await score(DEV))!.issues).toMatchObject([{ kind: 'duplication', reason: '這份提示詞前面已經說過', target: null, sentenceStart: A.length + B.length + 2 }])
 })
 
+it('keeps stable, distinct issue IDs for every later occurrence', async () => {
+  goal([A, B, A, B, A].join(' '))
+  const first = (await score(DEV))!
+  expect(first.issues.map(row => row.kind)).toEqual(['duplication', 'duplication', 'duplication'])
+  expect(new Set(first.issues.map(row => row.id)).size).toBe(3)
+  expect(first.score.dimensions.duplication).toBe(40)
+  expect((await score(DEV))!.issues).toEqual(first.issues)
+})
+
 it('reads only the rules of a skill, in the step that runs it', async () => {
   const text = `---\ndescription: x\n---\n# Skill\n\nThis skill helps you ship quality work to everyone.\n\n- ${A}\n- ${C}\n- Load: references/more.md\n> A quoted line of someone.\n\n\`\`\`\nnot a rule MUST\n\`\`\``
   const id = createSkill(sql(), { workflowId: 'wf', slug: 'ship', text })!

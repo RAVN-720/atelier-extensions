@@ -10,7 +10,6 @@ export declare const SCORER_VERSION = "prompt-scorer-v17";
 export declare const PROMPT_DIMENSIONS: readonly ["duplication", "contradiction", "length", "clarity", "layering"];
 export type PromptDimension = (typeof PROMPT_DIMENSIONS)[number];
 export type PromptScores = Record<PromptDimension | 'score', number | null>;
-export declare const DIMENSION_WEIGHTS: Record<PromptDimension, number>;
 export declare const PROMPT_SCORE_LIMITS: {
     /** Questions per Jev request, and the section text budget applied before questions are built. */
     readonly batch: 8;
@@ -242,6 +241,14 @@ export declare function repoPointerChecks(repoRoot: string | null, options: {
     procedures?: ReadonlySet<string> | null;
     exists: (path: string) => boolean;
 }): PointerChecks;
+export declare const DIMENSION_WEIGHTS: Record<PromptDimension, number>;
+export declare function createWorkflowScore(): {
+    memory: WebAssembly.Memory;
+    page_position: (slot: number, at: number) => number;
+    page_duplicate: (ordinal: number, other: boolean, inside: number, at: number) => number;
+    clarity_penalty: (emphasis: boolean, long: boolean, negative: boolean, vague: boolean, mixed: boolean) => number;
+    page_score: (rules: number, conflicts: number, layers: number, copies: number, penalty: number, broken: number, size: number, budget: number, points: number, cap: number) => number;
+};
 export declare const scoreSchedule: {
     limit: (index: number) => number;
     due: (now: number, at: number) => number;
