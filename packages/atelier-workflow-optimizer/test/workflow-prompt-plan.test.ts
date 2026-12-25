@@ -217,3 +217,15 @@ it('isolates nested readers and discards a failed edit instance', () => {
   expect(() => serverReader.orderEdits('A', [{ start: 0, end: 1, get text(): string { throw new Error('getter') } }])).toThrow('getter')
   expect(serverReader.rebaseRange('Test.', '- Test.', { start: 0, end: 5 })).toEqual({ start: 2, end: 7 })
 })
+
+it('retains split UTF-16 matches and translation groups', () => {
+  const prefix = 'x'.repeat(8191)
+  expect(serverReader.matches(prefix + '🧪🧪', '🧪', 'exact')).toBe(2)
+  expect(serverReader.matches(prefix + 'A\n\t B', 'a b', 'fold')).toBe(1)
+  expect(serverReader.matches('A\ufeffΣ', 'Σ', 'fold')).toBe(1)
+  expect(serverReader.matches('aaaaa', 'aa', 'plain')).toBe(2)
+  expect(serverReader.matches('X', '?!', 'fold')).toBe(1)
+  const text = 'Alpha. Beta. Gamma. Delta.'
+  const rows = serverReader.draftSentences(text, [null, 'Alpha. Beta.', 'Alpha. Beta. Gamma.'])
+  expect(rows.map(row => text.slice(row.start, row.end))).toEqual(['Alpha. Beta. Gamma.', 'Delta.'])
+})

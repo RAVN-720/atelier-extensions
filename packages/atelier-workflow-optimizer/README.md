@@ -32,3 +32,8 @@ repository root (Rust 1.91.1, `wasm32-unknown-unknown`), then rebuild both
 prompt scoring and workflow optimizer. The browser view uses its own reader.
 
 The Rust optimizer merges overlapping instruction groups in their original planner order. It works on sentence and decision indices, without receiving prompt text. Run `sh rust/build.sh` after changes to the kernel.
+
+The Rust scanner counts non-overlapping edits across UTF-16 chunks and
+reconstructs translated draft groups. The host keeps Unicode casing and
+passes the original sentence offsets. The build emits the installed entry
+and the unchanged view without a second unshipped TypeScript compilation.

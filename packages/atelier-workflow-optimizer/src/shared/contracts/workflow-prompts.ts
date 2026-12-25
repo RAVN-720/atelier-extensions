@@ -4,14 +4,13 @@
  * the daemon handlers (`workflowPrompt.*`, `skill.*`) and the workflow pages.
  */
 type LocaleTexts = Record<string, string>
-import type { PROMPT_DIMENSION_KEYS, PROMPT_LAYER_KEYS } from '../prompt-keys'
 
 export type PromptTargetKind = 'workflow' | 'step' | 'skill'
 /** A skill is read inside one step: its findings depend on what else that run receives. */
 export interface PromptTarget { kind: PromptTargetKind; id: string; nodeId?: string }
 
-export type PromptLayerKey = (typeof PROMPT_LAYER_KEYS)[number]
-export type PromptDimensionKey = (typeof PROMPT_DIMENSION_KEYS)[number]
+export type PromptLayerKey = 'global' | 'atelier' | 'project' | 'workflow' | 'step' | 'skill' | 'doc' | 'schema' | 'task' | 'routing'
+export type PromptDimensionKey = 'contradiction' | 'layering' | 'duplication' | 'clarity' | 'length'
 export type PromptIssueKind = Exclude<PromptDimensionKey, 'length'>
 
 export interface PromptScoreView {

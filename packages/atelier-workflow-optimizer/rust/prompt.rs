@@ -1,6 +1,7 @@
 //! Preserve the editor's LCS tie-breaking with one short score row and a
 //! single direction bit per cell. Equal ends remain outside the cell budget.
 mod groups;
+mod words;
 use std::cell::RefCell;
 const LIMIT: usize = 1_100_000;
 const SAME: u32 = 1 << 31;
@@ -204,6 +205,7 @@ fn diff(left: &[u32], right: &[u32], a: &[u32], b: &[u32], base: &[u32], next: &
 }
 
 fn run(data: &[u32], mode: u32) -> Option<Vec<u32>> {
+    if mode == 4 { return words::draft(data); }
     if mode == 3 { return groups::groups(data); }
     let (h, data) = data.split_at_checked(3)?;
     let (n, m) = (h[0] as usize, h[1] as usize);

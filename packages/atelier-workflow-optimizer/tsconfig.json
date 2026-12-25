@@ -3,7 +3,7 @@
     "target": "ES2022",
     "module": "Node16",
     "strict": true,
-    "declaration": true,
+    "noEmit": true,
     "resolveJsonModule": true,
     "noEmitOnError": true,
     "rootDir": "src",
