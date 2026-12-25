@@ -3,12 +3,136 @@
 import sampleSql from './samples.sql?raw'
 import breakdownSql from './breakdown.sql?raw'
 import deliveriesSql from './deliveries.sql?raw'
-import { evaluateWindow, evaluateDelivery, evaluateSteps, fallbackCounter, calibrate, deliveryTrend, type LiveDelivery, type Sample, type Calibration } from './calibration'
+import { wasm } from '../policy-wasm.json'
+
+import type { Calibration, CalibrationRow, DeliveryDay } from '../../view/efficiency/contracts'
 import type { EfficiencyReportHost } from '@atelier-main/efficiency-report-host'
 import type { WorkflowTier } from '@atelier-shared/workflow-tiers'
 import type { EfficiencyDays, EfficiencyDimension, EfficiencyGroup, EfficiencyReport, EfficiencyReportInput, EfficiencyStep, EfficiencyStepCell, ModelTokens, TokenCounts, UsageKind } from '@atelier-shared/contracts/efficiency'
 
-const DAY = 86_400_000
+interface Engine {
+  delivery_usage(task: number, lane: number, model: number, requests: number, input: number, write: number,
+    cached: number, output: number, reasoning: number, headline: number): boolean
+  delivery_task(task: number, points: number, tier: number, project: number): boolean
+  step_usage(record: number, model: number, subagent: number, retry: number, requests: number, input: number,
+    write: number, cached: number, output: number, reasoning: number, headline: number): boolean
+  step_attempt(record: number, step: number, cell: number, visit: number, task: number,
+    redo: number, retained: number, known: number): boolean
+  window_usage(kind: number, task: boolean, requests: number, input: number, write: number,
+    cached: number, output: number, reasoning: number, headline: number): void
+  begin_pacing(start: number, end: number, cap: number): boolean
+  pace_sample(at: number, used: number, reset: number, gain: number): void
+  pace_work(bucket: number, tokens: number, points: number): void
+  sample(id: number, project: number, workflow: number, points: number, created: number, assessed: number,
+    credited: number, last: number, actual: number, effort: number, uncertainty: number, scope: number, verification: number): boolean
+  begin_trend(days: number, to: number): boolean
+  delivery_day(at: number, points: number, tokens: number): void
+  memory: WebAssembly.Memory
+  reserve(length: number): number
+  evaluate(method: number): number
+  output(): number
+  fallback_total(total: number, from: number, to: number, at: number, input: number, cached: number, output: number): number
+  rank_run(model: number, input: number, cache: number, output: number, at: number, account: number, group: number): number
+}
+
+const moduleBytes = new WebAssembly.Module(Buffer.from(wasm, 'base64'))
+
+const createGuest = () => new WebAssembly.Instance(moduleBytes).exports as unknown as Engine
+// Every streaming operation owns its guest, including on nested reads and errors.
+export function stream<T>(method: number, feed: (guest: Engine) => void): T {
+  const guest = createGuest()
+  feed(guest)
+  return result<T>(guest, method)
+}
+
+type WindowSummary = [number, Array<[number, boolean, number[], number]>]
+function result<T>(guest: Engine, method: number): T {
+  const size = guest.evaluate(method)
+  if (!size) throw new Error('Invalid usage records')
+  return JSON.parse(Buffer.from(guest.memory.buffer, guest.output(), size).toString('utf8'))
+}
+
+let instance: Engine | undefined
+export function evaluate<T>(method: number, capacity: number, write: (put: (n: number) => void) => void): T {
+  // The writer can call a host labeler or classifier which itself needs the
+  // module. Only idle instances may be reused during these nested calls.
+  const guest = instance ?? createGuest()
+  instance = undefined
+  const bytes = capacity * 8
+  if (bytes > 0x7fffffff) throw new RangeError('Usage history exceeds the Wasm address space')
+  const pointer = guest.reserve(bytes)
+  const data = new DataView(guest.memory.buffer, pointer, bytes)
+  let offset = 0
+  write(value => { data.setFloat64(offset, value, true); offset += 8 })
+  if (offset < bytes) guest.reserve(offset)
+  const value = result<T>(guest, method)
+  if (guest.memory.buffer.byteLength <= 8 * 1024 * 1024) instance = guest
+  return value
+}
+
+export interface Sample {
+  effort?: number; uncertainty?: number; scope?: number; verification?: number
+  id: string
+  project: string | null
+  workflow: string | null
+  points: number
+  created: number
+  assessed: number | null
+  credited: number | null
+  lastAt: number
+  actual: number
+}
+type Prediction = Pick<CalibrationRow, 'expected' | 'calibratedPoints' | 'samples'> & { baseline: number }
+type RawRow = Pick<CalibrationRow, 'points' | 'calibratedPoints' | 'samples' | 'expected' | 'actual' | 'excess'> & { taskId: number }
+type RawReport = Omit<Calibration, 'rows' | 'active' | 'trend' | 'eligible'> & { rows: RawRow[]; active: RawRow[] }
+
+// Rust filters the rows as they arrive. Remap the accepted samples to
+// locale order after the cursor closes, without buffering the input objects.
+function observations(rows: Iterable<Sample>, from: number, to: number, task?: Sample) {
+  const guest = createGuest(), ids = new Map<string, number>(), keys = new Map<string | null, number>()
+  function intern<T>(map: Map<T, number>, key: T) {
+    if (!map.has(key)) map.set(key, map.size)
+    return map.get(key)!
+  }
+  const score = (x?: number) => typeof x === 'number' ? x : NaN
+  const push = (s: Sample) => guest.sample(intern(ids, s.id), intern(keys, s.project), intern(keys, s.workflow),
+    s.points, s.created, s.assessed ?? NaN, s.credited ?? NaN, s.lastAt, s.actual,
+    score(s.effort), score(s.uncertainty), score(s.scope), score(s.verification))
+  const valid = !task || push(task)
+  for (const row of rows) push(row)
+  const names = Array.from(ids.keys()).sort((a, b) => a.localeCompare(b))
+  const size = 16 + 4 * names.length
+  if (size > 0x7fffffff) throw new RangeError('Usage history exceeds the Wasm address space')
+  const p = guest.reserve(size), data = new DataView(guest.memory.buffer, p, size)
+  data.setFloat64(0, from, true)
+  data.setFloat64(8, to, true)
+  names.forEach((name, i) => data.setUint32(16 + 4 * ids.get(name)!, i, true))
+  return { guest, names, valid }
+}
+
+export function forecast(task: Sample, history: Iterable<Sample>) {
+  const { guest, valid } = observations(history, 0, 0, task)
+  return valid ? result<Prediction | null>(guest, 3) : null
+}
+
+export function calibrate(samples: Iterable<Sample>, from: number, to: number, eligible: number): Calibration {
+  const { guest, names } = observations(samples, from, to)
+  const report = result<RawReport>(guest, 4)
+  const hydrate = ({ taskId, ...row }: RawRow): CalibrationRow => ({
+    ...row, taskId: names[taskId], title: '', rework: 0, retry: 0, unclassified: 0, step: null, stepTokens: 0
+  })
+  return { ...report, eligible, rows: report.rows.map(hydrate), active: report.active.map(hydrate), trend: [] }
+}
+
+export interface LiveDelivery { at: number; points: number; tokens: number }
+export function deliveryTrend(live: Iterable<LiveDelivery>, days: number, to: number): DeliveryDay[] {
+  return stream(5, guest => {
+    if (!guest.begin_trend(days, to)) throw new Error('Invalid usage records')
+    for (const row of live) guest.delivery_day(row.at, row.points, row.tokens)
+  })
+}
+
+export const DAY = 86_400_000
 const THIN = 5
 const LABELS: Record<UsageKind, string> = { stage: '階段', subagent: '子代理', task_chat: '任務對話', user_chat: '對話', helper: '輔助呼叫', schedule: '排程', owner: 'Owner' }
 const LANES: Record<string, string> = { claude: 'Claude', codex1: 'Codex 1', codex2: 'Codex 2' }
@@ -57,7 +181,7 @@ export function buildTokenEfficiencyReport(host: EfficiencyReportHost, input: Ef
       chunks.push(JSON.stringify(batch, columns).slice(1, -1))
       batch.length = 0
     }
-    const count = fallbackCounter()
+    const count = createGuest().fallback_total
     let total = 0
     for (const row of source.fallbackEntries?.() ?? source.fallbackLedger()) {
       total = count(total, from, to, Number(row.at), Number(row.input_tokens), Number(row.cached_input_tokens), Number(row.output_tokens))
@@ -72,9 +196,11 @@ export function buildTokenEfficiencyReport(host: EfficiencyReportHost, input: Ef
   const all = <T>(sql: string): T[] => read.all<T>(`${cte} ${sql}`, [params])
   // Older hosts expose only all(). Defer even that call until its
   // consumer runs, so different source arrays never have to overlap.
-  function* entries<T>(sql: string): Generator<T> {
+  function* entries<T>(sql: string, extra?: Record<string, unknown>): Generator<T> {
     const source: { iterate?<R>(query: string, args: unknown[]): Iterable<R> } & typeof read = read
-    yield* source.iterate ? source.iterate<T>(`${cte} ${sql}`, [params]) : all<T>(sql)
+    const query = extra ? cte + sql : `${cte} ${sql}`
+    const args = [extra ? { ...params, ...extra } : params]
+    yield* source.iterate ? source.iterate<T>(query, args) : read.all<T>(query, args)
   }
   const one = <T>(sql: string): T => read.one<T>(`${cte} ${sql}`, [params])!
   const tasks = all<{ id: string; assessment: string | null; points: number; projectId: string | null; projectName: string | null; workflowName: string | null; forkedFromName: string | null }>(`SELECT d.task_id AS id, t.complexity AS assessment, COALESCE(w.credited_points,0) AS points,
@@ -102,7 +228,7 @@ export function buildTokenEfficiencyReport(host: EfficiencyReportHost, input: Ef
   bucket('model', 'unknown', '未知')
   type Delivery = { models?: Record<number, number[]>; totals: number[]; points: number; order: number[][]
     buckets: Array<{ tasks: number; points: number; tokens: number[] }> }
-  const delivered = evaluateDelivery<Delivery>(engine => {
+  const delivered = stream<Delivery>(6, engine => {
     const costs = new Map<string, number>()
     for (const p of parts) {
       let id = costs.get(p.taskId)
@@ -203,7 +329,7 @@ export function buildTokenEfficiencyReport(host: EfficiencyReportHost, input: Ef
     cells: Array<Totals & { tasks: number }>
     coverage: EfficiencyReport['stepCellCoverage']
   }
-  const summary = evaluateSteps<Summary>(engine => {
+  const summary = stream<Summary>(7, engine => {
     const recordIds = new Map<string, number>()
     for (const p of recordUsage) {
       const model = intern(modelsSeen, modelKey(p.runtime, p.model, p.effort))
@@ -247,7 +373,7 @@ export function buildTokenEfficiencyReport(host: EfficiencyReportHost, input: Ef
   })
   const stepCellCoverage = summary.coverage
   const overhead: EfficiencyReport['overhead'] = []
-  const [windowHeadline, buckets] = evaluateWindow(engine => {
+  const [windowHeadline, buckets] = stream<WindowSummary>(8, engine => {
     for (const r of entries<TokenCounts & { kind: UsageKind; task: number; label: string }>(`SELECT kind,CASE WHEN ${TASK_KIND} THEN 1 ELSE 0 END AS task,
     CASE WHEN kind='helper' THEN COALESCE(NULLIF(helper_purpose,''),'輔助呼叫') ELSE kind END AS label,${TOKEN_SUM}
     FROM ledger WHERE at>=@from AND at<=@to AND kind NOT IN ('outside','unknown') GROUP BY kind,task,label`)) {
@@ -281,10 +407,10 @@ export function buildTokenEfficiencyReport(host: EfficiencyReportHost, input: Ef
     [{...params,v2:host.workPointsVersion}])!
   // Keep SQL and account labels on the host. Only inject fixed report
   // expressions into the templates. Values remain bound parameters.
-  const forecast = <T>(query: string, extra: Record<string, unknown>) => read.all<T>(cte + query
+  const forecast = <T>(query: string, extra: Record<string, unknown>) => entries<T>(query
     .replaceAll('__HEADLINE__', '(MAX(0,l.input_tokens-l.cached_input_tokens)+l.output_tokens)')
     .replaceAll('__TASK__', () => TASK_KIND)
-    .replaceAll('__REWORK__', () => rework), [{ ...params, ...extra }])
+    .replaceAll('__REWORK__', () => rework), extra)
   const calibration = calibrate(forecast<Sample>(sampleSql, { history: to - 90 * DAY, oldest: to - 60 * DAY }), from, to, tasks.length)
   const selected = new Map([...calibration.rows, ...calibration.active].map(r => [r.taskId, r]))
   if (selected.size) {

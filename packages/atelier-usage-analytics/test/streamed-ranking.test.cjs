@@ -65,3 +65,25 @@ test('classification failure closes the cursor and cannot leak prior totals into
   assert.equal(service.ranking(window).totalWeightedTokens, 20)
   assert.equal(closed, 3)
 })
+
+test('paces a one-shot work source without retaining a partial or nested calculation', () => {
+  const hour = 3600000
+  const range = { ...window, cap: 100, rangeEnd: 2 * hour }
+  const rows = [{ taskId: 'same', bucket: 0, tokens: 4 }, { taskId: 'unscored', bucket: 0, tokens: 3 }]
+  const pacing = work => createUsageAnalytics({
+    quotaAccountId: () => 'account', usedGains: () => [{ gain: 3 }],
+    pacingWork: () => ({ work, points: new Map([['same', 2]]) }),
+    pacingSamples: () => [{ at: 0, used: 10, resetAt: hour, accountKey: null }]
+  }).pacing(range, hour)
+  const expected = pacing(rows)
+  function* nested() {
+    yield rows[0]
+    assert.deepEqual(pacing(rows), expected)
+    yield rows[1]
+  }
+  assert.deepEqual(pacing(nested()), expected)
+  assert.equal(expected.hours[0].tokens, 7)
+  assert.equal(expected.hours[0].tokensPerPoint, 2)
+  assert.throws(() => pacing((function* () { yield rows[0]; throw Error('incomplete work') })()), /incomplete work/)
+  assert.deepEqual(pacing(rows), expected)
+})

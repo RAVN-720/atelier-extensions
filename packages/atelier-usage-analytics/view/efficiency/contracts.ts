@@ -1,4 +1,33 @@
-import type { Calibration } from '../../src/efficiency/calibration'
+export interface CalibrationRow {
+  taskId: string
+  title: string
+  points: number
+  calibratedPoints: number
+  samples: number
+  expected: number
+  actual: number
+  excess: number
+  rework: number
+  retry: number
+  unclassified: number
+  step: string | null
+  stepTokens: number
+}
+export interface DeliveryDay { at: number; points: number; tokens: number; tasks: number; perPoint: number | null }
+export interface Calibration {
+  eligible: number
+  evaluated: number
+  actual: number
+  expected: number
+  baselineWape: number | null
+  wape: number | null
+  overruns: number
+  activeOverruns: number
+  activeEvaluated: number
+  rows: CalibrationRow[]
+  active: CalibrationRow[]
+  trend: DeliveryDay[]
+}
 
 /** Exact-token efficiency. Cached input is reported separately from the headline. */
 export type EfficiencyDays = 7 | 14 | 30

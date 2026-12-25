@@ -1,7 +1,7 @@
 import { Pressable } from '../../../../view-ui/Controls'
 import { useState } from 'react'
 import { messages, useLocale } from '../../../../view-ui/i18n'
-import type { DeliveryDay } from '../../src/efficiency/calibration'
+import type { DeliveryDay } from './contracts'
 import { tokens } from './format'
 import './delivery-trend.css'
 

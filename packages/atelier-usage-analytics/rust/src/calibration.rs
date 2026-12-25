@@ -1,60 +1,27 @@
-use super::numbers;
 use serde::Serialize;
+use std::cell::RefCell;
 const DAY: f64 = 86_400_000.;
 const K: usize = 8;
 
 struct Sample {
-    // The host assigns numeric ids in locale order.
+    // Arrival order during ingestion, then remapped to stable host locale order.
     id: usize,
-    project: f64,
-    workflow: f64,
+    project: usize,
+    workflow: usize,
     points: f64,
     created: f64,
     assessed: f64,
     credited: f64,
     last: f64,
     actual: f64,
-    dimensions: [f64; 4],
+    dimensions: [u8; 4],
 }
 impl Sample {
-    fn decode(row: &[u8]) -> Self {
-        let [
-            id,
-            project,
-            workflow,
-            points,
-            created,
-            assessed,
-            credited,
-            last,
-            actual,
-            a,
-            b,
-            c,
-            d,
-        ] = numbers(row);
-        Self {
-            id: id as usize,
-            project,
-            workflow,
-            points,
-            created,
-            assessed,
-            credited,
-            last,
-            actual,
-            dimensions: [a, b, c, d],
-        }
-    }
     fn valid(&self) -> bool {
         self.created > 0.
             && self.assessed >= self.created
             && (self.credited.is_nan() || self.assessed < self.credited)
-            && self
-                .dimensions
-                .iter()
-                .all(|&x| (0.0..=2.).contains(&x) && x.fract() == 0.)
-            && self.points == 1. + self.dimensions.iter().sum::<f64>()
+            && self.points == 1. + f64::from(self.dimensions.iter().sum::<u8>())
     }
     fn distance(&self, s: &Self) -> u8 {
         (self.points - s.points).abs() as u8
@@ -64,7 +31,7 @@ impl Sample {
                 .dimensions
                 .iter()
                 .zip(s.dimensions)
-                .map(|(a, b)| (a - b).abs() as u8)
+                .map(|(a, b)| a.abs_diff(b))
                 .sum::<u8>()
     }
 }
@@ -240,19 +207,79 @@ struct Day {
     tasks: usize,
     per_point: Option<f64>,
 }
-fn trend(data: &[u8], days: usize, to: f64) -> Option<Vec<Day>> {
-    if days > 366 || data.len() % 24 != 0 {
-        return None;
+// Each report owns one instance. Keep only valid numeric samples and
+// the rolling day buckets. There is no second copy of the cursor rows.
+thread_local! {
+    static SAMPLES: RefCell<Vec<Sample>> = const { RefCell::new(Vec::new()) };
+    static DAYS: RefCell<Option<Vec<Day>>> = const { RefCell::new(None) };
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn sample(
+    id: usize,
+    project: usize,
+    workflow: usize,
+    points: f64,
+    created: f64,
+    assessed: f64,
+    credited: f64,
+    last: f64,
+    actual: f64,
+    a: f64,
+    b: f64,
+    c: f64,
+    d: f64,
+) -> bool {
+    let dims = [a, b, c, d];
+    if !dims
+        .iter()
+        .all(|&x| (0.0..=2.).contains(&x) && x.fract() == 0.)
+    {
+        return false;
+    }
+    let row = Sample {
+        id,
+        project,
+        workflow,
+        points,
+        created,
+        assessed,
+        credited,
+        last,
+        actual,
+        dimensions: dims.map(|x| x as u8),
+    };
+    if !row.valid() {
+        return false;
+    }
+    SAMPLES.with_borrow_mut(|v| v.push(row));
+    true
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn begin_trend(days: f64, to: f64) -> bool {
+    let days = days as usize;
+    if days > 366 {
+        return false;
     }
     let first = to - (days as f64 - 1.) * DAY;
-    let mut windows: Vec<_> = (0..days)
-        .map(|i| Day {
-            at: first + i as f64 * DAY,
-            ..Default::default()
-        })
-        .collect();
-    for row in data.chunks_exact(24) {
-        let [at, points, tokens] = numbers(row);
+    DAYS.set(Some(
+        (0..days)
+            .map(|i| Day {
+                at: first + i as f64 * DAY,
+                ..Default::default()
+            })
+            .collect(),
+    ));
+    true
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn delivery_day(at: f64, points: f64, tokens: f64) {
+    DAYS.with_borrow_mut(|state| {
+        let Some(windows) = state else {
+            return;
+        };
         let begin = windows.partition_point(|d| d.at < at);
         for d in windows[begin..]
             .iter_mut()
@@ -262,28 +289,39 @@ fn trend(data: &[u8], days: usize, to: f64) -> Option<Vec<Day>> {
             d.points += points;
             d.tasks += usize::from(points > 0.);
         }
-    }
-    for d in &mut windows {
-        d.per_point = (d.tasks >= 5 && d.points > 0. && d.tokens > 0.).then(|| d.tokens / d.points);
-    }
-    Some(windows)
+    })
 }
 
 pub(super) fn run(method: u32, data: &[u8]) -> Option<Vec<u8>> {
-    let (header, data) = data.split_at_checked(16)?;
-    let [from, to] = numbers(header);
-    if method == 5 {
-        return serde_json::to_vec(&trend(data, from as usize, to)?).ok();
+    if method == 5 && data.is_empty() {
+        let mut windows = DAYS.take()?;
+        for d in &mut windows {
+            d.per_point =
+                (d.tasks >= 5 && d.points > 0. && d.tokens > 0.).then(|| d.tokens / d.points);
+        }
+        return serde_json::to_vec(&windows).ok();
     }
-    if data.len() % 104 != 0 {
+    let mut rows = SAMPLES.take();
+    let (header, ranks) = data.split_at_checked(16)?;
+    let [from, to] = super::numbers(header);
+    if ranks.len() % 4 != 0 {
         return None;
     }
-    let rows: Vec<_> = data.chunks_exact(104).map(Sample::decode).collect();
-    if method == 3 {
-        let (task, history) = rows.split_first()?;
-        serde_json::to_vec(&History::new(history).forecast(task)).ok()
-    } else {
-        serde_json::to_vec(&calibrate(&rows, from, to)).ok()
+    for row in &mut rows {
+        let offset = row.id.checked_mul(4)?;
+        let rank = u32::from_le_bytes(ranks.get(offset..)?.get(..4)?.try_into().ok()?) as usize;
+        if rank >= ranks.len() / 4 {
+            return None;
+        }
+        row.id = rank;
+    }
+    match method {
+        3 => {
+            let (task, history) = rows.split_first()?;
+            serde_json::to_vec(&History::new(history).forecast(task)).ok()
+        }
+        4 => serde_json::to_vec(&calibrate(&rows, from, to)).ok(),
+        _ => None,
     }
 }
 
@@ -299,15 +337,15 @@ mod tests {
     fn history_requires_ten_completed_before_creation() {
         let sample = |id| Sample {
             id,
-            project: 1.,
-            workflow: 1.,
+            project: 1,
+            workflow: 1,
             points: 1.,
             created: 1.,
             assessed: 2.,
             credited: 3.,
             last: 2.,
             actual: id as f64,
-            dimensions: [0.; 4],
+            dimensions: [0; 4],
         };
         let tasks: Vec<_> = (1..=10).map(sample).collect();
         let mut t = Sample {
@@ -321,5 +359,42 @@ mod tests {
         assert_eq!((p.baseline, p.expected), (6., 5.));
         t.created = 3.;
         assert!(History::new(&tasks).forecast(&t).is_none());
+    }
+
+    #[test]
+    fn rejects_invalid_rows_and_bad_ranks() {
+        assert!(!sample(
+            0,
+            0,
+            0,
+            1.,
+            1.,
+            2.,
+            3.,
+            2.,
+            5.,
+            0.,
+            0.,
+            f64::NAN,
+            0.
+        ));
+        assert!(!sample(0, 0, 0, 1., 1., 2., 3., 2., 5., 0., 0., 0.5, 0.));
+        assert!(SAMPLES.take().is_empty());
+        assert!(sample(1, 0, 0, 1., 1., 2., 3., 2., 5., 0., 0., 0., 0.));
+        assert!(run(4, &[0; 20]).is_none());
+        assert!(SAMPLES.take().is_empty());
+    }
+
+    #[test]
+    fn trend_consumes_rows_once() {
+        assert!(!begin_trend(367., 0.));
+        assert!(begin_trend(1., 8. * DAY));
+        for _ in 0..5 {
+            delivery_day(8. * DAY, 2., 10.);
+        }
+        delivery_day(DAY, 2., 100.);
+        let out: serde_json::Value = serde_json::from_slice(&run(5, &[]).unwrap()).unwrap();
+        assert_eq!(out[0]["perPoint"], 5.);
+        assert!(run(5, &[]).is_none());
     }
 }

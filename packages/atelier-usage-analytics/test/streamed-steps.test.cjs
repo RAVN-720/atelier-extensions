@@ -44,7 +44,7 @@ test('keeps repeated records, retries, empty attempts and model order on both ho
   let closed = 0
   const current = report(reportHost(6, true, { close: () => { closed++ } }))
   assert.deepEqual(current, legacy)
-  assert.equal(closed, 8) // Includes the kind and model windows.
+  assert.equal(closed, 10) // Includes the sample and delivery windows. No overruns here.
   assert.equal(current.steps[0].attempts, 6)
   assert.equal(current.steps[0].visits, 3)
   assert.deepEqual(current.steps[0].models.map(m => [m.model, m.tokens.headline]), [['m0', 5], ['m1', 10]])
@@ -186,4 +186,59 @@ test('closes an interrupted kind cursor and gives a nested report independent wi
   assert.ok(closed)
   abort = false
   assert.equal(report(host).kinds[0].tokens.headline, 9)
+})
+
+test('streams samples, overrun details and deliveries, preserving locale ties and closing each cursor', () => {
+  function run(stream) {
+    const host = reportHost(0, stream)
+    const read = host.efficiency.reportReads()
+    const old = read.all
+    const day = 86400000, now = 1900000000000
+    const names = ['β','Å','文','a','Å'.normalize('NFD')]
+    const isStudy = sql => /candidates AS MATERIALIZED|detail AS MATERIALIZED|FROM live LEFT JOIN costs/.test(sql)
+    let closed = 0
+    function *rows(sql, args) {
+      if (!isStudy(sql)) { yield* old(sql, args); return }
+      try {
+        if (sql.includes('candidates AS MATERIALIZED')) {
+          assert.equal(args[0].history, now - 90 * day)
+          const sample = { project: null, workflow: 'w', points: 1, effort: 0, uncertainty: 0, scope: 0, verification: 0 }
+          for (let i = 0; i < 10; i++) yield { ...sample, id: 'prior'+i, created: now-15*day, assessed: now-14*day,
+            lastAt: now-13*day, credited: now-12*day, actual: 2 }
+          for (const id of names) yield { ...sample, id, created: now-day, assessed: now-10, lastAt: now-5, credited: now, actual: 8 }
+        } else if (sql.includes('detail AS MATERIALIZED')) {
+          assert.deepEqual(JSON.parse(args[0].ids), [...names].sort((a,b) => a.localeCompare(b)))
+          for (const id of names) yield { id, title: id, step: 'check', cost: 8, rework: 1, retry: 2, unknown: 3 }
+        } else {
+          assert.equal(args[0].start, now - 13 * day)
+          for (let i = 0; i < 5; i++) yield { at: now, points: 1, tokens: 2 }
+        }
+      } finally { closed++ }
+    }
+    read.all = (sql, args) => {
+      if (stream && isStudy(sql)) throw Error('unexpected buffered calibration')
+      return [...rows(sql,args)]
+    }
+    if (stream) read.iterate = rows
+    const result = report(host).calibration
+    assert.equal(closed, 3)
+    assert.equal(result.trend.at(-1).perPoint, 2)
+    assert.equal(result.rows[0].stepTokens, 8)
+    return result
+  }
+  assert.deepEqual(run(true),run(false))
+})
+
+test('closes a failing calibration cursor, and discards the partial guest', () => {
+  const host = reportHost(0, true)
+  const read = host.efficiency.reportReads(), iterate = read.iterate
+  let closed = false
+  read.iterate = function* (sql, args) {
+    if (!sql.includes('candidates AS MATERIALIZED')) { yield* iterate(sql, args); return }
+    try { yield { get created() { throw Error('bad sample') } } } finally { closed = true }
+  }
+  assert.throws(() => report(host), /bad sample/)
+  assert.ok(closed)
+  read.iterate = iterate
+  assert.deepEqual(report(host), report(reportHost(0,false)))
 })
