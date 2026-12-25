@@ -14,6 +14,8 @@ exports.unitClarity = unitClarity;
 exports.pointerPaths = pointerPaths;
 exports.brokenPointers = brokenPointers;
 exports.repoPointerChecks = repoPointerChecks;
+exports.exitOwnership = exitOwnership;
+exports.scoreDisplayNames = scoreDisplayNames;
 exports.sentenceShape = sentenceShape;
 exports.renderRule = renderRule;
 exports.instructionWriteReason = instructionWriteReason;
@@ -383,6 +385,60 @@ function writeSentence(guest, value, size) {
     const units = new Uint16Array(guest.memory.buffer, ptr, size);
     for (let i = 0; i < size; i++)
         units[i] = value.charCodeAt(i);
+}
+/** Resolve every sentence against one workflow. Values stay on this stack and
+ * no Wasm memory crosses the subsequent asynchronous judge calls. */
+function exitOwnership(rows, values, current) {
+    if (!rows.length)
+        return [];
+    const longest = rows.reduce((n, row) => Math.max(n, row.text.length), 0);
+    const guest = kernel(() => false, () => 0);
+    const labels = [];
+    for (const [step, set] of values)
+        for (const value of set) {
+            // A long schema constant cannot match a shorter sentence.
+            if (value.length > longest)
+                continue;
+            writeSentence(guest, value, value.length);
+            guest.add_exit(labels.length, step === current);
+            labels.push({ step, value });
+        }
+    guest.seal_exits();
+    return rows.map(({ text }) => {
+        writeSentence(guest, text, text.length);
+        return labels[guest.find_exit()] ?? null;
+    });
+}
+/** The score view always requests Traditional Chinese. Cache only the tags in
+ * this workflow, including invalid ones, while Intl supplies canonical scripts. */
+function scoreDisplayNames() {
+    const ranks = new Map();
+    function priority(tag) {
+        const known = ranks.get(tag);
+        if (known !== undefined)
+            return known;
+        let locale;
+        try {
+            locale = new Intl.Locale(tag).maximize();
+        }
+        catch { /* invalid tags rank last */ }
+        const rank = rules.label_rank(tag.toLowerCase() === 'zh-hant', locale?.language === 'zh', locale?.script === 'Hant');
+        ranks.set(tag, rank);
+        return rank;
+    }
+    return (canonical, names) => {
+        let best = 0, selected = canonical;
+        for (const tag of Object.keys(names).sort()) {
+            if (!names[tag])
+                continue;
+            const rank = priority(tag);
+            if (rank > best) {
+                best = rank;
+                selected = names[tag];
+            }
+        }
+        return selected;
+    };
 }
 function sentenceShape(text, quoted, emphatic) {
     writeSentence(rules, text, text.length < 160 ? text.length : 12);

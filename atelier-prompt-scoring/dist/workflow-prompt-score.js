@@ -12,7 +12,6 @@ exports.scorePrompt = scorePrompt;
 const workflow_prompts_1 = require("./shared/contracts/workflow-prompts");
 const model_json_js_1 = require("../dist/model-json.js");
 const prompt_text_1 = require("../dist/shared/prompt-text");
-const localized_text_1 = require("./shared/localized-text");
 const prompt_corpus_1 = require("./prompt-corpus");
 const prompt_scorer_1 = require("./prompt-scorer");
 /**
@@ -177,7 +176,10 @@ async function ask(asks, verdicts, deps) {
 }
 /** Every value a step's output may take, and its exits' conditions. */
 function exitValues(db, step) {
-    const out = new Set(db.prepare('SELECT label FROM workflow_edges WHERE from_node_id = ? AND label IS NOT NULL').all(step.id).map(row => row.label));
+    const out = new Set();
+    const edges = db.prepare('SELECT label FROM workflow_edges WHERE from_node_id = ? AND label IS NOT NULL');
+    for (const row of edges.iterate(step.id))
+        out.add(row.label);
     const visit = (value) => {
         if (!value || typeof value !== 'object')
             return;
@@ -203,23 +205,9 @@ function exitValues(db, step) {
 }
 /** The one other step whose exit a sentence names. Ordinary words count only as code. */
 function exitOwner(text, values, current) {
-    const owners = new Map();
-    for (const [step, set] of values)
-        for (const value of set)
-            owners.set(value, [...owners.get(value) ?? [], step]);
-    for (const [value, steps] of owners) {
-        if (steps.length !== 1 || steps[0] === current)
-            continue;
-        const escaped = value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        const named = /[_-]/.test(value) ? new RegExp(`(?<![\\w-])${escaped}(?![\\w-])`) : new RegExp(`[\`"「]${escaped}[\`"」]`);
-        if (named.test(text))
-            return { step: steps[0], value };
-    }
-    return null;
+    return (0, prompt_scorer_1.exitOwnership)([{ text }], values, current)[0];
 }
-const ZH = ['zh-Hant'];
 const clip = (text, limit) => text.length > limit ? `${text.slice(0, limit)}…` : text;
-const display = (name, names) => (0, localized_text_1.resolveText)('name', name, { texts: { name: names } }, ZH).text;
 /** Where a context unit comes from, as a person names it. */
 function sourceOf(blockId, names) {
     const known = names.get(blockId);
@@ -248,6 +236,7 @@ async function scorePrompt(prompt, nodeId, deps, text = prompt.text, now = Date.
     const own = (0, prompt_text_1.promptSentences)(text).map(range => ({ range, text: text.slice(range.start, range.end) }));
     const kept = keptSentences(db, prompt.kind, prompt.id);
     // What the same run receives: the corpus' blocks of its steps, the workflow prompt and the other skills.
+    const display = (0, prompt_scorer_1.scoreDisplayNames)();
     const names = new Map(), extra = [];
     const block = (id, kind, label, value) => ({ id, kind, label, source: id, file: null, text: value, placement: kind === 'shared_goal' ? 'stage_family' : 'one_stage', reaches: ['stage'], scope: {} });
     for (const step of steps)
@@ -315,7 +304,8 @@ async function scorePrompt(prompt, nodeId, deps, text = prompt.text, now = Date.
     const sitsIn = prompt.kind === 'workflow' ? `the prompt of workflow "${workflow.name}", sent to each of its steps` : prompt.kind === 'step' ? `the prompt of step "${near[0]?.name}" of workflow "${workflow.name}"` : `a skill bound to step "${near[0]?.name}" of workflow "${workflow.name}"`;
     const stepList = steps.slice(0, LIMITS.steps).map(step => `${step.name}: ${clip((step.goal ?? '').split('\n')[0], LIMITS.stepChars)}`).join('\n');
     const skillList = [...new Map(bound.map(skill => [skill.slug, `${skill.slug}: ${clip(skill.text.replace(/^---[\s\S]*?---\n/, '').trim().split('\n')[0], 80)}`])).values()].join('\n');
-    const exits = new Map(judged.map(row => [row.unit.hash, exitOwner(row.text, values, current)]));
+    const matches = (0, prompt_scorer_1.exitOwnership)(judged, values, current);
+    const exits = new Map(judged.map((row, i) => [row.unit.hash, matches[i]]));
     const placed = judged.filter(row => !exits.get(row.unit.hash)), surroundings = (0, prompt_corpus_1.hashText)(JSON.stringify([prompt.kind, sitsIn, steps.map(step => step.name), [...new Set(bound.map(skill => skill.slug))].sort()]));
     const placeKey = (hash) => (0, prompt_corpus_1.hashText)(`${surroundings}:${hash}`);
     for (const { unit } of placed)

@@ -242,6 +242,17 @@ export declare function repoPointerChecks(repoRoot: string | null, options: {
     procedures?: ReadonlySet<string> | null;
     exists: (path: string) => boolean;
 }): PointerChecks;
+/** Resolve every sentence against one workflow. Values stay on this stack and
+ * no Wasm memory crosses the subsequent asynchronous judge calls. */
+export declare function exitOwnership(rows: readonly {
+    text: string;
+}[], values: ReadonlyMap<string, ReadonlySet<string>>, current: string | null): ({
+    step: string;
+    value: string;
+} | null)[];
+/** The score view always requests Traditional Chinese. Cache only the tags in
+ * this workflow, including invalid ones, while Intl supplies canonical scripts. */
+export declare function scoreDisplayNames(): (canonical: string, names: Record<string, string>) => string;
 export declare function sentenceShape(text: string, quoted: boolean, emphatic: boolean): number;
 export declare function renderRule(text: string, table: boolean): string;
 export declare const scorePassSize: number;
