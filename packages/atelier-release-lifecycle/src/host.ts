@@ -1,3 +1,6 @@
+import type { ReleaseSubject } from '@atelier-shared/release-lifecycle'
+import type Database from 'better-sqlite3'
+import { wasm } from './policy-wasm.json'
 import type { ReleaseLifecycleHost } from '@atelier-main/release-lifecycle-host'
 
 /**
@@ -61,3 +64,73 @@ export function bindReleaseHost(host: Host): void {
   ;({ getDb, ValidationError, ReleaseRemoteError, ReleaseTrackerUnavailable, ReleaseInvariantError, ReleaseWait, isReleaseRole, RELEASE_ROLE_KEYS, registeredReleasePolicy, releaseGraphMatches, releaseRoleNames, releaseTrackerProvider, releaseTrackerProviderIds, RELEASE_POLICY_MISSING, releaseReplacement, releaseRoleForVisit, setReleaseWorkflowMode, unservedReplacement, assertStageAttemptCapability, hasPendingAgentInteraction, incidentCompletionAllowed, readDeploymentClaim, deploymentTargetDigest, releasePrSetDigest, deploymentActor, beginDeploymentRound, deploymentControl, reserveDeploymentProbe, reserveDeploymentRemote, companionPullRequests, companionReview, verifyPublicationTargets, verifyRepositoryDeployment, verifyRepositoryTargets, deployedDaemonBundle, resolveSourceRepo, loadProjectEnvironment, resolveRunningCommit, hostOperatorSecret, isDeploymentProviderId, agentDir, decodeImageBytes, decodeImageFormat, EVIDENCE_MAX_BYTES, evidenceText, failEvidence, readVerifiedEvidence, retainedEvidenceBytes } = host)
 }
 export const releaseHostBound = (): boolean => !!bound
+
+
+// The import-free kernel cannot call back into a host while it reads this
+// fixed scratch space. No retained input strings or per-task Wasm instances.
+const policy = new WebAssembly.Instance(new WebAssembly.Module(Buffer.from(wasm, 'base64'))).exports as unknown as {
+  memory: WebAssembly.Memory
+  buffer(): number
+  valid(kind: number, size: number): number
+  timestamp(size: number): number
+  prefix(): number
+  marker(size: number): number
+  tracker(size: number): number
+}
+const scratch = new Uint16Array(policy.memory.buffer, policy.buffer(), 8192)
+function copy(value: string, start = 0) {
+  const length = Math.min(value.length - start, scratch.length)
+  for (let i = 0; i < length; i++) scratch[i] = value.charCodeAt(start + i)
+  return length
+}
+export const text = (v: unknown, max = 4000): v is string =>
+  typeof v === 'string' && v.length <= max && v.length <= scratch.length && !!policy.valid(0, copy(v))
+export const key = (v: unknown): v is string =>
+  typeof v === 'string' && v.length <= 160 && !!policy.valid(1, copy(v))
+export const commit = (v: unknown): v is string =>
+  typeof v === 'string' && v.length === 40 && !!policy.valid(2, copy(v))
+export const repo = (v: unknown): v is string =>
+  typeof v === 'string' && (v.length <= scratch.length ? !!policy.valid(3, copy(v)) :
+    /^github\.com\/[a-z0-9_.-]+\/[a-z0-9_.-]+$/.test(v))
+export function timestamp(v: unknown) {
+  const time = typeof v === 'string' && v.length <= 24 ? policy.timestamp(copy(v)) : -70000000000000
+  if (time === -70000000000000) throw new ValidationError('觀察時間須為有效的絕對 UTC 時間。')
+  if (time === -70000000000001) throw new ValidationError('觀察日期不存在。')
+  return time
+}
+
+const prefix = String.fromCharCode(...scratch.subarray(0, policy.prefix()))
+export function releaseEvidenceEmbed(assetUrl: string) {
+  return `${prefix}${assetUrl})`
+}
+
+/** Only the writer appends evidence embeds. Overlap chunks for split markers. */
+export function releaseReportProse(body: string) {
+  if (typeof body !== 'string') throw new TypeError('Expected a report string')
+  for (let offset = 0; offset < body.length; offset += scratch.length - prefix.length + 1) {
+    const index = policy.marker(copy(body, offset))
+    if (index >= 0) return body.slice(0, offset + index)
+  }
+  return body
+}
+
+/** Stored release subjects created before provider declarations used this tracker. */
+export const legacyReleaseTrackerId = 'linear'
+
+export function releaseTrackerId(issue: Exclude<ReleaseSubject['sourceIssue'], { none: string }>): string {
+  return issue.provider ?? legacyReleaseTrackerId
+}
+
+export function releaseIssueLinks(db: Database.Database, taskId: string, sources: readonly string[] = [legacyReleaseTrackerId]): Array<{ source: string; externalId: string }> {
+  return db.prepare(`SELECT source, external_id AS externalId FROM external_links WHERE task_id=? AND outcome='task'
+    AND source IN (SELECT value FROM json_each(?))`)
+    .all(taskId, JSON.stringify(sources)) as Array<{ source: string; externalId: string }>
+}
+
+export function releaseTrackerKey(id: string, projectEnv: Record<string, string>, hostEnv = process.env): string {
+  const symbol = id.length <= scratch.length && policy.tracker(copy(id))
+    ? String.fromCharCode(...scratch.subarray(0, id.length))
+    : id.replaceAll('-', '_').toUpperCase()
+  const name = `${symbol}_API_KEY`
+  return projectEnv[name] ?? hostEnv[name] ?? ''
+}

@@ -1,0 +1,3 @@
+ec3102e4b077712ce97a0bc7c920087758ced6e58ec602abdb9e4d1f955c5e88  rust/build.sh
+498c9ac5bb0deb15d1ad4ec7cc996f961b22cf6f6371fa6054fec0eb08d2bc5f  rust/policy.rs
+9aee166f7b53c5dfe4f423914a4beb55d88a404315d49f5953f3a7549970582b  src/policy-wasm.json

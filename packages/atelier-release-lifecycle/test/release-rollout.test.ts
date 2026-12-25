@@ -14,7 +14,7 @@ import { migrateReleaseLifecycle } from '@atelier-main/db/release-lifecycle'
 import { assertReleasePolicy } from '../src/release-runtime'
 import { agentDir } from '@atelier-main/paths'
 import { readReleaseRolloutArtifact, captureReleaseShadowSample, setReleaseRolloutMode, repairReleaseCircuit, repairReleaseEffect } from '../src/release-rollout'
-import { getReleaseLifecycleStore } from '../src/release-lifecycle'
+import { getReleaseLifecycleStore } from '../src/release-lifecycle-store'
 import { readDeploymentClaim, deploymentTargetDigest } from '@atelier-main/deployment-watch-routing'
 import { deploymentReceipt } from '@atelier-main/deployment-watch-control'
 const operatorToken = 'f'.repeat(64), oldOperator = process.env.ATELIER_RELEASE_OPERATOR_TOKEN

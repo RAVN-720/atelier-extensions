@@ -3,7 +3,7 @@ import { getDb, agentDir, ValidationError, deploymentActor, assertStageAttemptCa
 import { openSync, readFileSync, realpathSync, fstatSync, closeSync, constants } from 'node:fs'
 import { isAbsolute, join, relative } from 'node:path'
 import type { DeploymentActor } from '@atelier-main/deployment-watch-actor'
-import { getReleaseLifecycleStore } from './release-lifecycle'
+import { getReleaseLifecycleStore } from './release-lifecycle-store'
 
 type Input = { taskId?: string; visitId?: string; recordId?: string; token?: string; actor?: 'local-operator'; operatorToken?: string; expectedGeneration: number }
 type Artifact = { path: string; sha256: string; value: Record<string, any> }

@@ -1,9 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { getDb, RELEASE_POLICY_MISSING, releaseReplacement, releaseRoleForVisit, unservedReplacement, isReleaseRole, RELEASE_ROLE_KEYS, releaseGraphMatches, releaseRoleNames, ValidationError, incidentCompletionAllowed } from './host'
+import { getDb, RELEASE_POLICY_MISSING, releaseReplacement, releaseRoleForVisit, unservedReplacement, isReleaseRole, RELEASE_ROLE_KEYS, releaseGraphMatches, releaseRoleNames, ValidationError, incidentCompletionAllowed, releaseIssueLinks, releaseTrackerId } from './host'
 import { ReleaseInvariantError, ReleaseLifecycleStore, ReleaseWait, latchReleaseFailure } from './release-lifecycle-store'
 import type { ReleaseRoundClaim, ReleaseSubject } from '@atelier-shared/release-lifecycle'
 import { recheckReleaseEvidence } from './release-evidence'
-import { releaseIssueLinks, releaseTrackerId } from './release-tracker-source'
 
 export const releaseStore = () => new ReleaseLifecycleStore(getDb().$client)
 export function releasePolicy(taskId: string) {
