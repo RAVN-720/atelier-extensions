@@ -1,7 +1,7 @@
 //! Locate Markdown paragraph ranges and their zero-based line offsets in
 //! one pass, using UTF-16 positions and JavaScript whitespace semantics.
 use std::cell::RefCell;
-fn space(c: u16) -> bool {
+pub(super) fn space(c: u16) -> bool {
     matches!(c,9..=13|32|160|0x1680|0x2000..=0x200a|0x2028|0x2029|0x202f|0x205f|0x3000|0xfeff)
 }
 fn scan(body: &[u16], out: &mut Vec<u32>) {

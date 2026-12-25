@@ -1,17 +1,57 @@
 import type Database from 'better-sqlite3'
-import { PROMPT_LAYER_KEYS } from './shared/prompt-keys'
-import type { PromptIssue, PromptLayerKey, PromptScoreView } from './shared/contracts/workflow-prompts'
+import { PROMPT_LAYER_KEYS, type PromptIssue, type PromptLayerKey, type PromptScoreView } from './shared/contracts/workflow-prompts'
 import { lastJsonValue } from '../dist/model-json.js'
-import { promptSentences, withoutFinalPunctuation } from '../dist/shared/prompt-text'
+import { promptSentences, withoutFinalPunctuation, type SentenceForm } from '../dist/shared/prompt-text'
 import { resolveText, type LocaleTexts } from './shared/localized-text'
 import type { Decide } from './contracts'
 import type { WorkflowPromptReadHost, StepRow, StoredPrompt } from './contracts'
 import { hashText, normalizeUnit, unitsOf, type Corpus, type CorpusBlock, type CorpusUnit } from './prompt-corpus'
 import {
-  buildRequest, candidatePairs, clarityQuestion, DIMENSION_WEIGHTS, isInvalidChoice, isMaxTokensExceeded, pairKey, pairQuestion, PROMPT_SCORE_LIMITS, QUESTIONS, scopedText, unitClarity, VERDICT_VERSIONS,
+  sentenceShape, renderRule, buildRequest, candidatePairs, clarityQuestion, DIMENSION_WEIGHTS, isInvalidChoice, isMaxTokensExceeded, pairKey, pairQuestion, PROMPT_SCORE_LIMITS, QUESTIONS, scopedText, unitClarity, VERDICT_VERSIONS,
   type CacheKind, type ConfirmJudge, type ConfirmVerdict, type PointerChecks, type Question, type RequestBudget, type TokenLimit
 } from './prompt-scorer'
-import { countsAsRule, EMPHASIS, SENTENCE_KINDS, shapeOf, WORKFLOW_PROMPT_SCORER_VERSION } from './workflow-prompt-rules'
+/**
+ * Which sentences of a skill are rules: the one classification the page score, the
+ * daily corpus and the judges use, so an explanation or an example is judged nowhere.
+ */
+export const WORKFLOW_PROMPT_SCORER_VERSION = 'workflow-prompt-v1'
+/** Characters of the corpus blocks a workflow page writes (prompt-scorer.ts BLOCK_BUDGETS). */
+export const WORKFLOW_PROMPT_BUDGETS = { workflow_prompt: 1500, skill: 6000 } as const
+export type SentenceKind = 'rule' | 'explanation' | 'example' | 'quote' | 'pointer'
+export const SENTENCE_KINDS: Record<SentenceKind, string> = {
+  rule: 'it tells the agent to do, check, choose or avoid something', explanation: 'it explains, introduces or gives a reason; nothing to follow', example: 'an example or sample of something',
+  quote: "someone else's words or a sample of text to produce", pointer: 'it only says where to read more'
+}
+/** The corpus scorer's emphasis words (prompt-scorer.ts EMPHASIS), for the words at fault. */
+export const EMPHASIS = /\b(?:MUST|NEVER|ALWAYS|IMPORTANT|CRITICAL|REQUIRED|ONLY|BEFORE|AFTER|NOT|ALL|EVERY)\b|\*\*(?:never|always|must|do not|don't|only)\*\*|必須|禁止|絕對|不可|不得|務必/
+
+const shapes = [null, 'quote', 'pointer', 'example', 'explanation'] as const
+export function shapeOf(text: string, form: SentenceForm): SentenceKind | null {
+  return shapes[sentenceShape(text, form === 'quote', text.length <= 60 && EMPHASIS.test(text))]
+}
+/** A judged kind that counts as a rule; what the judge could not say counts too. */
+export const countsAsRule = (verdict: string | undefined) => verdict === undefined || verdict === 'rule' || verdict === 'unjudgeable'
+
+/**
+ * A skill's rule sentences, one a line, the way the page reads them. One the judge has not classified
+ * stays out: binding a skill asks the corpus nothing before this service asked about it.
+ */
+export function skillRules(db: Database.Database, text: string, hash: (sentence: string) => string): string {
+  const verdict = db.prepare("SELECT verdict FROM prompt_judgements WHERE question_kind = 'wp_kind' AND key_hash = ? AND scorer_version = ?")
+  const lines: string[] = []
+  for (const range of promptSentences(text)) {
+    const sentence = text.slice(range.start, range.end)
+    if (shapeOf(sentence, range.form) !== null) continue
+    const judged = verdict.get(hash(sentence), WORKFLOW_PROMPT_SCORER_VERSION) as { verdict: string } | undefined
+    if (judged && countsAsRule(judged.verdict)) lines.push('- ' + renderRule(sentence, range.form === 'row'))
+  }
+  return lines.join('\n')
+}
+/** A rule that moves into a skill is one there too: it keeps its place in the daily score without being asked about again. */
+export function noteSkillRules(db: Database.Database, sentences: readonly string[], hash: (sentence: string) => string, now = Date.now()): void {
+  const put = db.prepare("INSERT OR IGNORE INTO prompt_judgements (question_kind, key_hash, verdict, scorer_version, judged_at) VALUES ('wp_kind', ?, 'rule', ?, ?)")
+  for (const sentence of sentences) put.run(hash(sentence), WORKFLOW_PROMPT_SCORER_VERSION, now)
+}
 
 /**
  * The score of one prompt: the corpus scorer's dimensions, weights and judges, as

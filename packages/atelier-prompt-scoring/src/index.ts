@@ -1,5 +1,5 @@
 import { instructionWriteReason } from './prompt-scorer'
-import { skillRules } from './workflow-prompt-rules'
+import { skillRules } from './workflow-prompt-score'
 import { createWorkflowPromptService, policy } from './workflow-prompt-service'
 import type { WorkflowPromptHost } from './contracts'
 import type { PromptScoreHost } from './contracts'

@@ -384,6 +384,10 @@ function lengthFindings(corpus: Corpus): { score: number; findings: Finding[] } 
 // ─── Candidate pairs ─────────────────────────────────────────────────────────
 
 interface Kernel {
+  sentence_input(n: number): number
+  sentence_shape(fullLength: number, quoted: boolean, emphatic: boolean): number
+  render_rule(table: boolean): number
+  rule_output(): number
   pass_size(): number
   offer_score(tried: number, viewed: boolean, at: number, limit: number): number
   score_order(tried: number, viewed: boolean, at: number, prev: number, seen: boolean, written: number): number
@@ -408,6 +412,23 @@ function kernel(together: (i: number, j: number) => boolean, compare: (a: number
   } }).exports as unknown as Kernel
 }
 const rules = kernel(() => false, () => 0)
+function writeSentence(guest: Kernel, value: string, size: number) {
+  const ptr = guest.sentence_input(size)
+  const units = new Uint16Array(guest.memory.buffer, ptr, size)
+  for (let i = 0; i < size; i++) units[i] = value.charCodeAt(i)
+}
+export function sentenceShape(text: string, quoted: boolean, emphatic: boolean) {
+  writeSentence(rules, text, text.length < 160 ? text.length : 12)
+  return rules.sentence_shape(text.length, quoted, emphatic)
+}
+export function renderRule(text: string, table: boolean): string {
+  const guest = text.length <= 4096 ? rules : kernel(() => false, () => 0)
+  writeSentence(guest, text, text.length)
+  const n = guest.render_rule(table)
+  const ptr = guest.rule_output()
+  const output = Buffer.from(guest.memory.buffer, ptr, n * 2)
+  try { return output.toString('utf16le') } finally { output.fill(0) }
+}
 export const scorePassSize = rules.pass_size()
 export const scoreOrder = rules.score_order
 export const createScorePass = () => kernel(() => false, () => 0).offer_score

@@ -19,10 +19,10 @@ import { promptServiceWake, workflowPromptHandlers as handlers } from '@atelier-
 import { exitOwner, exitValues, parsePlaceReply, placePrompt, scorePrompt, type PlaceJudge, type PromptScoreDeps } from './workflow-fixture'
 import { calibratePlaces, contradictionJudge, layeringCounts, placeJudge, PROMPT_SERVICE, runScoreJob, scorePass, scoreQueue, sharedBudget } from './workflow-fixture'
 import { takeDaily } from '@atelier-main/workflow-prompt-model'
-import { shapeOf, WORKFLOW_PROMPT_SCORER_VERSION } from '../src/workflow-prompt-rules'
+import { shapeOf, skillRules, WORKFLOW_PROMPT_SCORER_VERSION } from '../src/workflow-prompt-score'
 import { scoreInputSha } from '@atelier-main/workflow-prompt-view'
 import { policy, viewedPrompts } from '../src/workflow-prompt-service'
-import { skillRules } from '../src/workflow-prompt-rules'
+import { renderRule } from '../src/prompt-scorer'
 import { bindSkill, createSkill, readPrompt, sentenceSha, writePrompt } from '@atelier-main/workflow-prompt-store'
 
 const dir = mkdtempSync(join(tmpdir(), 'atelier-wf-score-')), previous = process.env.ATELIER_DATA
@@ -494,4 +494,13 @@ it('a closed second judge names its own reset', async () => {
   await placeJudge(sql(), NOW, vi.fn() as never)([{ id: 'p0', text: 'x', sitsIn: '', steps: '', skills: '' }], stop)
   expect(new Date(stop.until!).toISOString()).toMatch(/T16:00:00/)
   expect(stop.until! - NOW).toBeLessThanOrEqual(24 * 60 * 60_000)
+})
+
+it('keeps sentence length, marker boundaries and table text in UTF-16 units', () => {
+  expect(shapeOf('see:' + '🗂'.repeat(77) + 'x', 'bullet')).toBe('pointer')
+  expect(shapeOf('see:' + '🗂'.repeat(78), 'bullet')).toBeNull()
+  expect(shapeOf('FOR EXAMPLE：' + '見'.repeat(25000), 'bullet')).toBe('example')
+  expect(shapeOf('for example：', 'quote')).toBe('quote')
+  expect(renderRule('| x   y |  | z \n 漢字 |', true)).toBe('x   y — z 漢字')
+  expect(renderRule('\ud800\rA\n\tB\udfff', false)).toBe('\ud800\rA B\udfff')
 })

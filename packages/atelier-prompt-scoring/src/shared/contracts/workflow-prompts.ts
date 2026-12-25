@@ -4,7 +4,8 @@
  * the daemon handlers (`workflowPrompt.*`, `skill.*`) and the workflow pages.
  */
 import type { LocaleTexts } from '../localized-text'
-import type { PROMPT_DIMENSION_KEYS, PROMPT_LAYER_KEYS } from '../prompt-keys'
+export const PROMPT_LAYER_KEYS = ['global', 'atelier', 'project', 'workflow', 'step', 'skill', 'doc', 'schema', 'task', 'routing'] as const
+export const PROMPT_DIMENSION_KEYS = ['contradiction', 'layering', 'duplication', 'clarity', 'length'] as const
 
 export type PromptTargetKind = 'workflow' | 'step' | 'skill'
 /** A skill is read inside one step: its findings depend on what else that run receives. */

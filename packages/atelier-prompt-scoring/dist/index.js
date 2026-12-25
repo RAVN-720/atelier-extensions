@@ -2,7 +2,7 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.activate = activate;
 const prompt_scorer_1 = require("./prompt-scorer");
-const workflow_prompt_rules_1 = require("./workflow-prompt-rules");
+const workflow_prompt_score_1 = require("./workflow-prompt-score");
 const workflow_prompt_service_1 = require("./workflow-prompt-service");
 const prompt_score_1 = require("./prompt-score");
 function activate(context) {
@@ -12,7 +12,7 @@ function activate(context) {
             stop();
         timers.clear();
     });
-    context.features.register('workflow-prompt-scoring', { policy: workflow_prompt_service_1.policy, skillRules: workflow_prompt_rules_1.skillRules,
+    context.features.register('workflow-prompt-scoring', { policy: workflow_prompt_service_1.policy, skillRules: workflow_prompt_score_1.skillRules,
         createWorkflowPromptService(host) {
             const service = (0, workflow_prompt_service_1.createWorkflowPromptService)(host);
             return { ...service, startWorkflowPromptService() {
