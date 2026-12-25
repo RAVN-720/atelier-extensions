@@ -280,7 +280,7 @@ export declare function buildRequest(batch: Question[]): {
     request: Parameters<Decide>[0];
     size: number;
 };
-/** For each unit loaded into some run bundle, the other units of every bundle it is in. */
+/** Compatibility snapshot for callers that need a materialized map. */
 export declare function bundleMates(corpus: Corpus): Map<string, Set<string>>;
 /** The search question for `rule` against `remainder`: `none`, or the one of them (`c0`…) it cannot be followed with. */
 export declare function conflictQuestion(rule: CorpusUnit, remainder: CorpusUnit[]): Question;

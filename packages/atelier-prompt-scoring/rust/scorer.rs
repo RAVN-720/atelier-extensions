@@ -279,3 +279,110 @@ mod tests {
         assert!(!scope(true, true, true, false));
     }
 }
+
+// Bundle membership is linear in the input. A dense bundle must not turn
+// into a permanent set for every pair of hashes in a scoring session.
+#[derive(Default)]
+struct Bundles {
+    groups: Vec<Vec<u32>>,
+    postings: Vec<Vec<usize>>,
+    seen: Vec<bool>,
+    row: Vec<u32>,
+}
+
+impl Bundles {
+    fn build(count: usize, mut input: &[u32]) -> Option<Self> {
+        let mut postings = vec![vec![]; count];
+        let mut groups = vec![];
+        while let Some((&len, rest)) = input.split_first() {
+            let (members, tail) = rest.split_at_checked(len as usize)?;
+            input = tail;
+            let mut group = vec![];
+            for &id in members {
+                let list = postings.get_mut(id as usize)?;
+                if list.last() != Some(&groups.len()) {
+                    list.push(groups.len());
+                    group.push(id);
+                }
+            }
+            groups.push(group);
+        }
+        Some(Self {
+            groups,
+            postings,
+            seen: vec![false; count],
+            row: Vec::with_capacity(count),
+        })
+    }
+
+    fn together(&self, a: usize, b: usize) -> bool {
+        if a == b {
+            return false;
+        }
+        let (Some(left), Some(right)) = (self.postings.get(a), self.postings.get(b)) else {
+            return false;
+        };
+        let (short, long) = if left.len() <= right.len() {
+            (left, right)
+        } else {
+            (right, left)
+        };
+        short.iter().any(|id| long.binary_search(id).is_ok())
+    }
+
+    fn neighbors(&mut self, id: usize) -> &[u32] {
+        self.row.clear();
+        let Some(groups) = self.postings.get(id) else {
+            return &[];
+        };
+        self.seen[id] = true;
+        for &group in groups {
+            for &other in &self.groups[group] {
+                if !std::mem::replace(&mut self.seen[other as usize], true) {
+                    self.row.push(other);
+                }
+            }
+        }
+        self.seen[id] = false;
+        for &other in &self.row {
+            self.seen[other as usize] = false;
+        }
+        &self.row
+    }
+}
+
+thread_local! {static BUNDLES:RefCell<Bundles>=RefCell::new(Bundles::default());}
+#[no_mangle]
+pub extern "C" fn index_bundles(count: usize) -> bool {
+    let Some(index) = INPUT.with_borrow(|v| Bundles::build(count, v)) else {
+        return false;
+    };
+    BUNDLES.set(index);
+    true
+}
+#[no_mangle]
+pub extern "C" fn co_bundled(a: usize, b: usize) -> bool {
+    BUNDLES.with_borrow(|index| index.together(a, b))
+}
+#[no_mangle]
+pub extern "C" fn neighbors(id: usize) -> usize {
+    BUNDLES.with_borrow_mut(|index| index.neighbors(id).len())
+}
+#[no_mangle]
+pub extern "C" fn neighbor_ids() -> *const u32 {
+    BUNDLES.with_borrow(|index| index.row.as_ptr())
+}
+
+#[test]
+fn ordered_unique_neighbors() {
+    let mut groups = Bundles::build(5, &[0, 4, 0, 1, 0, 2, 3, 2, 3, 0, 1, 4]).unwrap();
+    assert_eq!(groups.neighbors(0), &[1, 2, 3]);
+    assert_eq!(groups.neighbors(2), &[0, 1, 3]);
+    assert_eq!(groups.neighbors(4), &[]);
+    assert_eq!(groups.neighbors(0), &[1, 2, 3]);
+    assert!(groups.together(0, 3));
+    assert!(!groups.together(0, 0));
+    assert!(!groups.together(1, 3));
+    assert!(Bundles::build(2, &[1, 2]).is_none());
+    assert!(Bundles::build(2, &[3, 1]).is_none());
+}

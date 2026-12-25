@@ -14,4 +14,6 @@ For development, use Node 22.13 or later. Install the development dependencies, 
 
 Rust keeps an inverted index, one row of overlap counts and a heap of the best candidate pairs. The host supplies normalized terms and shingles, run membership, document-frequency logarithms and locale ordering of the established pair hashes. Each pass has an isolated instance. Scorer v17 retains the previous question versions for cached judgments.
 
+Rust indexes bundle membership and streams one row of co-bundled rules at a time. The index retains the memberships and one row even when every rule shares a bundle. Pending conflict questions and cached coverage remain separate and can still grow with the pair count.
+
 After changing the kernel, run `sh rust/build.sh` with the Rust `wasm32-unknown-unknown` target installed. This runs native tests and updates the embedded module and checksums. Then run `npm run build` and `npm test`.

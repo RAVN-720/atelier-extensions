@@ -606,8 +606,7 @@ async function ask(questions, input, tokens) {
     return out;
 }
 // ─── Contradiction search ────────────────────────────────────────────────────
-/** For each unit loaded into some run bundle, the other units of every bundle it is in. */
-function bundleMates(corpus) {
+function bundleIndex(corpus) {
     const byBlock = new Map();
     for (const unit of corpus.units) {
         if (unit.placement === 'doc')
@@ -620,18 +619,52 @@ function bundleMates(corpus) {
                 byBlock.set(id, [unit.hash]);
         }
     }
-    const mates = new Map();
+    const indices = new Map(), hashes = [];
+    const guest = kernel(() => false, () => 0);
+    let length = corpus.bundles.length;
+    for (const bundle of corpus.bundles)
+        for (const block of bundle.blocks)
+            length += byBlock.get(block)?.length ?? 0;
+    const ptr = guest.reserve(length);
+    const input = new Uint32Array(guest.memory.buffer, ptr, length);
+    let pos = 0;
     for (const bundle of corpus.bundles) {
-        const members = [...new Set(bundle.blocks.flatMap(id => byBlock.get(id) ?? []))];
-        for (const hash of members) {
-            const set = mates.get(hash) ?? new Set();
-            for (const other of members)
-                if (other !== hash)
-                    set.add(other);
-            mates.set(hash, set);
+        const start = pos++;
+        for (const block of bundle.blocks)
+            for (const hash of byBlock.get(block) ?? []) {
+                let id = indices.get(hash);
+                if (id === undefined) {
+                    id = hashes.length;
+                    indices.set(hash, id);
+                    hashes.push(hash);
+                }
+                input[pos++] = id;
+            }
+        input[start] = pos - start - 1;
+    }
+    if (!guest.index_bundles(hashes.length))
+        throw new Error('Invalid scorer bundle index');
+    function has(a, b) {
+        const i = indices.get(a), j = indices.get(b);
+        return i !== undefined && j !== undefined && !!guest.co_bundled(i, j);
+    }
+    // Consume one borrowed row synchronously before the next neighbors call.
+    function* entries() {
+        for (let i = 0; i < hashes.length; i++) {
+            const count = guest.neighbors(i);
+            const row = new Uint32Array(guest.memory.buffer, guest.neighbor_ids(), count);
+            yield [hashes[i], (function* () { for (const id of row)
+                    yield hashes[id]; })()];
         }
     }
-    return mates;
+    return { keys: () => hashes.values(), has, entries };
+}
+/** Compatibility snapshot for callers that need a materialized map. */
+function bundleMates(corpus) {
+    const snapshot = new Map();
+    for (const [hash, neighbors] of bundleIndex(corpus).entries())
+        snapshot.set(hash, new Set(neighbors));
+    return snapshot;
 }
 /** The search question for `rule` against `remainder`: `none`, or the one of them (`c0`…) it cannot be followed with. */
 function conflictQuestion(rule, remainder) {
@@ -694,7 +727,7 @@ function contradictionSearch(input, units, mates, tokens) {
     const rowOf = (hash) => { let row = rows.get(hash); if (!row)
         rows.set(hash, row = { covered: new Set(), hits: new Set() }); return row; };
     const assigned = new Map();
-    for (const [u, set] of mates)
+    for (const [u, set] of mates.entries())
         for (const v of set) {
             if (u > v || covered(u, v))
                 continue;
@@ -705,7 +738,7 @@ function contradictionSearch(input, units, mates, tokens) {
         }
     for (const list of assigned.values())
         list.sort();
-    const hitPairs = () => [...rows].flatMap(([hash, row]) => [...row.hits].filter(hit => mates.get(hash)?.has(hit)).map(hit => [hash, hit]));
+    const hitPairs = () => [...rows].flatMap(([hash, row]) => [...row.hits].filter(hit => mates.has(hash, hit)).map(hit => [hash, hit]));
     function round() {
         const questions = [], asked = new Set();
         for (const [a, b] of hitPairs()) {
@@ -752,7 +785,14 @@ function contradictionSearch(input, units, mates, tokens) {
         dirty.clear();
         return questions;
     }
-    const coveredPairs = () => [...mates].reduce((sum, [u, set]) => sum + [...set].filter(v => u < v && covered(u, v)).length, 0);
+    const coveredPairs = () => {
+        let total = 0;
+        for (const [u, set] of mates.entries())
+            for (const v of set)
+                if (u < v && covered(u, v))
+                    total++;
+        return total;
+    };
     return { round, hitPairs, coveredPairs, unjudgeable: () => unjudgeable };
 }
 // ─── Scoring ─────────────────────────────────────────────────────────────────
@@ -763,8 +803,8 @@ async function scoreCorpus(input) {
     const blocks = new Map(corpus.blocks.map(block => [block.id, block]));
     const units = new Map(corpus.units.map(unit => [unit.hash, unit]));
     const judged = corpus.units.filter(unit => unit.placement !== 'doc');
-    const mates = bundleMates(corpus);
-    const coBundled = (a, b) => Boolean(mates.get(a.hash)?.has(b.hash));
+    const mates = bundleIndex(corpus);
+    const coBundled = (a, b) => mates.has(a.hash, b.hash);
     // Duplication pairs: co-bundled, or a doc that repeats a rule of a run it is linked from.
     const pairs = candidatePairs(corpus.units, exports.PROMPT_SCORE_LIMITS.maxPairs, (a, b) => a.placement === 'doc' || b.placement === 'doc' ? (0, prompt_corpus_1.sameRun)(a, b) : coBundled(a, b));
     const internalPairs = judged.filter(unit => (unit.rules?.length ?? 0) > 1).map(unit => ({ a: unit, b: unit, key: (0, exports.pairKey)(unit.hash, unit.hash), weight: 0 }));

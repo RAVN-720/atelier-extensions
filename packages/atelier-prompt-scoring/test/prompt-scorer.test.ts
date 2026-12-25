@@ -5,7 +5,7 @@ import { basename, join } from 'node:path'
 import { CALIBRATION_FIXTURES, calibrationCorpus, calibrationExpectations, runCalibration } from '../src/prompt-calibration'
 import { hashText, sectionHash, normalizeUnit, runBundles, splitUnits, unitsOf, type Corpus, type CorpusBlock, type StageNodeRun } from '../src/prompt-corpus'
 import {
-  sourceKey, originOf, heldRules, brokenPointers, pointerPaths, buildRequest, clarityQuestion, clarityQuestions, roleOnly, ROUTING_CLARITY, routingClarityQuestion, candidatePairs, CURRENT_PLACEMENT, estimateTokens, layerCriteria, memoryTokenLimit, pairQuestion, parseConfirmReply, PROMPT_SCORE_LIMITS, QUESTIONS, repoPointerChecks, rulesLost, snapshotRules, scoreCorpus, unitClarity,
+  bundleMates, sourceKey, originOf, heldRules, brokenPointers, pointerPaths, buildRequest, clarityQuestion, clarityQuestions, roleOnly, ROUTING_CLARITY, routingClarityQuestion, candidatePairs, CURRENT_PLACEMENT, estimateTokens, layerCriteria, memoryTokenLimit, pairQuestion, parseConfirmReply, PROMPT_SCORE_LIMITS, QUESTIONS, repoPointerChecks, rulesLost, snapshotRules, scoreCorpus, unitClarity,
   type ConfirmJudge, type JudgementCache, type PointerChecks, type QuestionKind, type ScoreInput
 } from '../src/prompt-scorer'
 import type { Decide } from '../src/contracts'
@@ -423,6 +423,19 @@ describe('Jev usage', () => {
 
 describe('contradiction search', () => {
   const ENGLISH = 'Always reply in English.', CHINESE = '回覆時一律使用繁體中文書寫。'
+
+  it('retains first occurrence order across overlapping bundles and skips documentation', () => {
+    const corpus = corpusOf([{ ...GLOBAL_BLOCK, rules: [ENGLISH, CHINESE] }, { ...CORE_BLOCK, rules: ['Keep commits small.'] }])
+    const [a, b, c] = corpus.units
+    corpus.units.push({ ...a, placement: 'doc', hash: 'guide' })
+    corpus.bundles = [
+      { id: 'first', kind: 'chat', project: null, blocks: [CORE_BLOCK.id, CORE_BLOCK.id] },
+      { id: 'second', kind: 'chat', project: null, blocks: [GLOBAL_BLOCK.id, CORE_BLOCK.id, GLOBAL_BLOCK.id] }
+    ]
+    expect([...bundleMates(corpus)].map(([key, values]) => [key, ...values])).toEqual([
+      [c.hash, a.hash, b.hash], [a.hash, b.hash, c.hash], [b.hash, a.hash, c.hash]
+    ])
+  })
 
   it('finds a contradiction that shares no words, which the duplicate candidates never propose', async () => {
     const corpus = corpusOf([{ ...GLOBAL_BLOCK, rules: [ENGLISH, 'Keep commits small.'] }, { ...CORE_BLOCK, rules: [CHINESE, 'Run the tests before you push.'] }])
