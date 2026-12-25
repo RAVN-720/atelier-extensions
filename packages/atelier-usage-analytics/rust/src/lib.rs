@@ -161,6 +161,26 @@ thread_local! {
     static RANKER: std::cell::RefCell<Ranker> = std::cell::RefCell::new(Ranker::default());
 }
 
+// Attribution is host-owned. Keep coverage in the same order as the
+// ledger and leave out-of-window requests available for delivery joins.
+#[unsafe(no_mangle)]
+pub extern "C" fn fallback_total(
+    total: f64,
+    from: f64,
+    to: f64,
+    at: f64,
+    input: f64,
+    cached: f64,
+    output: f64,
+) -> f64 {
+    if at >= from && at <= to {
+        let delta = input - cached;
+        total + (if delta < 0. { 0. } else { delta }) + output
+    } else {
+        total
+    }
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn rank_run(
     model: f64,
@@ -300,6 +320,16 @@ pub extern "C" fn output() -> *const u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn fallback_counts_include_both_endpoints_and_preserve_invalid_counts() {
+        let fold = |at, input| fallback_total(5., 1., 4., at, input, 3., 2.);
+        assert_eq!(fold(1., 1.), 7.);
+        assert_eq!(fold(4., 7.), 11.);
+        assert_eq!(fold(0., 7.), 5.);
+        assert_eq!(fold(5., 7.), 5.);
+        assert_eq!(fold(f64::NAN, 7.), 5.);
+        assert!(fold(2., f64::NAN).is_nan());
+    }
     fn bytes(v: &[f64]) -> Vec<u8> {
         v.iter().flat_map(|v| v.to_le_bytes()).collect()
     }
