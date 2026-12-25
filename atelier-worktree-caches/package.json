@@ -5,7 +5,7 @@
     "zh-TW": "工作樹快取保留",
     "en": "Worktree Cache Retention"
   },
-  "version": "1.13.7",
+  "version": "1.13.8",
   "description": "Ownership-aware worktree cache and idle worktree housekeeping for Atelier",
   "main": "./index.cjs",
   "engines": {
