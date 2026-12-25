@@ -209,3 +209,16 @@ it('orders duplicate vendor avatars by the winning resource, keeping stable ties
     entry('repo', 'first', 3), entry('repo', 'third', 1)
   ])).toEqual(['third', 'second', 'first'].map(owner => 'https://github.com/' + owner + '.png?size=128'))
 })
+
+it('isolates nested ranking calls and restores ranking state after input errors', () => {
+  const page = 'https://fixture.example'
+  const icon = '<link rel="icon" href="icon.svg">'
+  const nested = { ...resource('repo', null), get url() {
+    expect(parseIconLinks(icon, page)).toEqual([page + '/icon.svg'])
+    return 'https://github.com/bravo/repo'
+  } }
+  expect(pickVendorAvatarUrls([resource('repo', 'https://github.com/alpha/repo'), nested]))
+    .toEqual(['alpha', 'bravo'].map(owner => 'https://github.com/' + owner + '.png?size=128'))
+  expect(() => pickVendorAvatarUrls([nested, { ...nested, get url(): string { throw Error('fixture') } }])).toThrow('fixture')
+  expect(parseIconLinks(icon, page)).toEqual([page + '/icon.svg'])
+})

@@ -53,6 +53,7 @@ export interface FaviconHost {
 // and callers' resource objects stay on this side of the boundary.
 const policy = require('../dist/rules.js') as {
   (html: string, emit: (start: number, end: number, score: number) => void): void
+  rank(visit: (add: (url: string, priority: number, order: number, svg?: boolean, ico?: boolean) => void) => void): string[]
   catalog(index: number): string[]
   imageLimit: number
   redirectLimit: number
@@ -197,37 +198,22 @@ export function pickVendorAvatarUrls(resources: readonly ProjectResource[]): str
   const source = resources.some(item => !Number.isFinite(item.sortOrder))
     ? [...resources].sort((a, b) => rank(a) - rank(b) || a.sortOrder - b.sortOrder)
     : resources
-  const candidates = new Map<string, { rank: number; order: number; index: number }>()
-  for (let index = 0; index < source.length; index++) {
-    const item = source[index]
-    const href = vendorAvatarUrl(item.url)
-    if (!href) continue
-    const previous = candidates.get(href)
-    const order = source === resources ? item.sortOrder : index
-    if (!previous || policy.precedes(rank(item), order, previous.rank, previous.order))
-      candidates.set(href, { rank: rank(item), order, index })
-  }
-  return [...candidates].sort(([, a], [, b]) => a.rank - b.rank || a.order - b.order || a.index - b.index)
-    .map(([href]) => href)
+  return policy.rank(add => {
+    for (let index = 0; index < source.length; index++) {
+      const item = source[index], href = vendorAvatarUrl(item.url)
+      if (href) add(href, rank(item), source === resources ? item.sortOrder : index)
+    }
+  })
 }
 
 export function parseIconLinks(html: string, pageUrl: string): string[] {
-  // Keep one candidate per absolute URL. A later higher score gets the
-  // later position, just as sorting the full list before deduplication did.
-  const ranked = new Map<string, { href: string; score: number; order: number }>()
-  let order = 0
-  policy(html, (start, end, score) => {
+  return policy.rank(add => policy(html, (start, end, score) => {
     let link: URL
     try { link = new URL(html.slice(start, end), pageUrl) } catch { return }
     if (link.protocol !== 'https:' && link.protocol !== 'http:') return
     const href = link.href
-    if (/\.svg(?:$|[?#])/i.test(href)) score += 40
-    if (/\.ico(?:$|[?#])/i.test(href)) score -= 30
-    const previous = ranked.get(href)
-    if (!previous || previous.score < score) ranked.set(href, { href, score, order })
-    order++
-  })
-  return [...ranked.values()].sort((a, b) => b.score - a.score || a.order - b.order).map(entry => entry.href)
+    add(href, -score, 0, /\.svg(?:$|[?#])/i.test(href), /\.ico(?:$|[?#])/i.test(href))
+  }))
 }
 
 /** True when a fetched body is something an `<img>` can actually paint. */
