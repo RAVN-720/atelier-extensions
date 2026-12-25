@@ -1,5 +1,5 @@
 import type Database from 'better-sqlite3';
-import { type SentenceForm } from './shared/prompt-text';
+import { type SentenceForm } from '../dist/shared/prompt-text';
 /**
  * Which sentences of a skill are rules: the one classification the page score, the
  * daily corpus and the judges use, so an explanation or an example is judged nowhere.

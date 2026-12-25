@@ -11,4 +11,5 @@ for destination in ../../packages/atelier-prompt-scoring/dist/shared ../../packa
   mkdir -p "$destination"
   cp "$tmp/prompt-reader.js" "$destination/prompt-reader.js"
 done
-shasum -a 256 reader.rs build.sh adapter.cjs ../../packages/atelier-prompt-scoring/dist/shared/prompt-reader.js ../../packages/atelier-workflow-optimizer/dist/shared/prompt-reader.js >reader.sha256
+cp editor.cjs ../../packages/atelier-prompt-scoring/dist/shared/prompt-text.js
+shasum -a 256 reader.rs edits.rs build.sh adapter.cjs editor.cjs ../../packages/atelier-prompt-scoring/dist/shared/prompt-text.js ../../packages/atelier-prompt-scoring/dist/shared/prompt-reader.js ../../packages/atelier-workflow-optimizer/dist/shared/prompt-reader.js >reader.sha256

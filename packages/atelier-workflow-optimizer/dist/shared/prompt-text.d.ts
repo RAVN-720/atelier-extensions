@@ -1,10 +1,4 @@
 import type { PromptDraft, PromptSpan } from './contracts/workflow-prompts';
-/**
- * Sentences of a prompt as UTF-16 ranges in the original text, and the edits
- * made by sentence. Pure and shared: the daemon scores and edits with it, the
- * preview mocks it. A sentence is one bullet, one table row or one sentence of
- * a paragraph; headings, code fences, comments and front matter hold none.
- */
 export interface TextRange {
     start: number;
     end: number;
@@ -26,39 +20,10 @@ export interface PromptLine extends TextRange {
 export interface HiddenRegion extends TextRange {
     kind: 'frontmatter' | 'code' | 'comment';
 }
-type Front = {
+export declare const frontMatter: (text: string) => {
     end: number;
     body: string;
-} | null;
-export declare function frontMatter(text: string): Front;
-export declare function promptLines(text: string): PromptLine[];
-export declare function hiddenLines(text: string): string[];
-export declare function hiddenRegions(text: string): HiddenRegion[];
-export declare const promptSentences: (text: string) => PromptSentence[];
-/** The sentence a range belongs to: the one it equals, or the only one that holds it. */
-export declare const sentenceAt: (sentences: readonly PromptSentence[], range: TextRange) => PromptSentence | null;
-/**
- * What goes away with a sentence: a bullet, row or quote takes its whole line,
- * a sentence of a paragraph takes the space that separated it.
- */
-export declare function removalRange(text: string, sentence: PromptSentence): TextRange;
-/** Ordered edits whose removals no longer overlap; a run of removals to the end of a line takes the space before it. */
-export declare function orderEdits<T extends TextEdit>(text: string, edits: readonly T[]): T[];
-export declare function applyEdits(text: string, edits: readonly TextEdit[]): string;
-/** A rule at the end of a prompt: the form its last line uses, or a bullet. */
-export declare const appendSentence: (text: string, sentence: string) => string;
-export declare function appendSentences(text: string, sentences: readonly string[]): string;
-/**
- * The same sentence in another version of the text: by its exact words and which
- * occurrence of them it was. Null when it is gone.
- */
-export declare function rebaseRange(before: string, after: string, range: TextRange): TextRange | null;
-/** The sentence without its closing punctuation: the words underlined when a check names none. */
-export declare function withoutFinalPunctuation(text: string, sentence: TextRange): TextRange;
-/** One line that says what a skill is for: its front matter description, else its first sentence. */
-export declare function skillSummary(text: string): string;
-/** The language a prompt is written in, as far as its letters tell. */
-export declare function promptLocale(text: string): string | null;
+} | null, promptLines: (text: string) => PromptLine[], hiddenLines: (text: string) => string[], hiddenRegions: (text: string) => HiddenRegion[], promptSentences: (text: string) => PromptSentence[], sentenceAt: (sentences: readonly PromptSentence[], range: TextRange) => PromptSentence | null, removalRange: (text: string, row: PromptSentence) => TextRange, orderEdits: <T extends TextEdit>(text: string, edits: readonly T[]) => T[], applyEdits: (text: string, edits: readonly TextEdit[]) => string, appendSentence: (text: string, sentence: string) => string, appendSentences: (text: string, sentences: readonly string[]) => string, rebaseRange: (before: string, after: string, range: TextRange) => TextRange | null, withoutFinalPunctuation: (text: string, row: TextRange) => TextRange, skillSummary: (text: string) => string, promptLocale: (text: string) => string | null;
 /** The sentences of a text as they read. */
 export declare const sentenceTexts: (text: string) => string[];
 /** What a span selects of the given sentences, as its quote is written; null when it does not fit them. */

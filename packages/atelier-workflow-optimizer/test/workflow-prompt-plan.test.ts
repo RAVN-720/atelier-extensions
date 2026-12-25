@@ -195,3 +195,25 @@ it('orders joined instruction groups by their latest merge, not by first appeara
   expect(groups.map(group => group.asked)).toEqual([[3], [1, 0, 2, 4]])
   expect([...groups[1].sentences]).toEqual([1, 0, 2])
 })
+
+it('matches the CSP-safe editor on repeated sentences, UTF-16 ranges and adjacent removals', () => {
+  const text = '🪁。同一句！同一句！\n\n- Run.\r\n- Done.'
+  const next = '- First.\n' + text
+  const rows = viewReader.promptSentences(text)
+  for (const row of rows) {
+    expect(serverReader.rebaseRange(text, next, row)).toEqual(viewReader.rebaseRange(text, next, row))
+    expect(serverReader.removalRange(text, row)).toEqual(viewReader.removalRange(text, row))
+    expect(serverReader.withoutFinalPunctuation(text, row)).toEqual(viewReader.withoutFinalPunctuation(text, row))
+  }
+  const edits = [{ start: 5, end: 9, text: '', tag: 'later' }, { start: 3, end: 7, text: '', tag: 'first' }]
+  expect(serverReader.orderEdits(text, edits)).toEqual(viewReader.orderEdits(text, edits))
+  expect(edits[0].start).toBe(5)
+  expect(serverReader.skillSummary('---\ndescription: "Alpha"\n---\nBeta.')).toBe('Alpha')
+})
+
+it('isolates nested readers and discards a failed edit instance', () => {
+  const edit = { start: 0, end: 1, get text() { return serverReader.promptSentences('Ok.')[0].form } }
+  expect(serverReader.orderEdits('A', [edit])[0]).toBe(edit)
+  expect(() => serverReader.orderEdits('A', [{ start: 0, end: 1, get text(): string { throw new Error('getter') } }])).toThrow('getter')
+  expect(serverReader.rebaseRange('Test.', '- Test.', { start: 0, end: 5 })).toEqual({ start: 2, end: 7 })
+})
