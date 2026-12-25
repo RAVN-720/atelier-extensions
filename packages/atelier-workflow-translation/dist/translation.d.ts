@@ -1,8 +1,8 @@
 import type { MissingTranslation, TranslateWithModel, TranslationAnswer, TranslationHost, TranslationTarget } from './contracts';
-export declare const TRANSLATION_BATCH = 40;
+export declare const TRANSLATION_BATCH: number;
 export declare const TRANSLATION_LIMITS: {
-    readonly runsPerDay: 60;
-    readonly locales: 3;
+    readonly runsPerDay: number;
+    readonly locales: number;
     readonly longestWaitMs: number;
 };
 export declare const translationPrompt: (locale: string, rows: readonly MissingTranslation[]) => string;

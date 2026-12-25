@@ -188,3 +188,14 @@ test('disposes only its own scheduler wake when a replacement is present', () =>
   assert.equal(host.wake.translate, wake)
   newer()
 })
+
+test('streams the same fingerprint for a partial multilingual job', async () => {
+  const f = fixture()
+  f.texts.set(target.id, ['First', '讀取 "file"\n🌕', '\ud800', '\\'])
+  f.service.ask(f.db, target, start)
+  await f.service.translate(f.db, target, async prompt => replyTo(prompt, 1), start)
+  const rows = f.host.missing(f.db, target)
+  assert.equal(rows.length, 3)
+  const old = JSON.stringify(rows.map(row => [row.sentence, row.text, row.words]))
+  assert.equal(stateOf(f).missing_sha, require('node:crypto').createHash('sha256').update(old).digest('hex'))
+})

@@ -1,0 +1,5 @@
+98b30b4a18ba3201cdb76362c8e8f595fd040b5bec0394579eee1c69aaf7537a  reader.rs
+cc7f3c98845ace465b2a05bdb6c057011adc0bb673e396e994c2535e03c4c57b  build.sh
+15244f3ab9065c0e01d05db665ca83182c9e7f39c13a682fa673e874602b28a7  adapter.cjs
+7de28b2dd03aa738dcd0229a5e51e16ec0c4422e346d12f25f720ed7c52bb2ea  ../../packages/atelier-prompt-scoring/dist/shared/prompt-reader.js
+7de28b2dd03aa738dcd0229a5e51e16ec0c4422e346d12f25f720ed7c52bb2ea  ../../packages/atelier-workflow-optimizer/dist/shared/prompt-reader.js

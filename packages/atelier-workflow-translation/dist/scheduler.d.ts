@@ -9,3 +9,12 @@ export interface TranslationSchedulerHost {
     };
 }
 export declare function startTranslationScheduler(host: TranslationSchedulerHost): () => void;
+export declare const policy: {
+    batch(): number
+    daily(): number
+    locales(): number
+    recent(): number
+    cap(): number
+    attempts(error: number, previous: number, blocked: number): number
+    retry(attempts: number, failed: number, asked: number, now: number): number
+}
