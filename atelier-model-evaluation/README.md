@@ -21,4 +21,7 @@ Offline build: use a compatible checkout's esbuild to bundle `src/index.ts` with
 `bundle: true`, `platform: node`, `format: cjs`, `target: node22`, `outfile: index.cjs`.
 Pack with `npm pack --ignore-scripts`. Test sources were transferred with the policy;
 `vitest.integration.config.mts` needs `ATELIER_CHECKOUT` and the checkout's development
-dependencies. The migration intentionally did not execute tests or typecheck.
+dependencies.
+The Rust module classifies evidenced task assessments, summarizes benchmark usage and checks whether an independent verifier is downstream. It receives interned workflow node IDs one edge at a time and retains graph memory only during trial validation. The host owns database operations and model calls.
+
+After changing the kernel, use `sh rust/build.sh` with the Rust `wasm32-unknown-unknown` target installed, then `npm run build` and `npm run test:integration` with the checkout above.
