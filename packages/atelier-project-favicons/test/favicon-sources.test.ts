@@ -1,8 +1,8 @@
 import { describe,expect,it } from 'vitest'
 import {
 faviconOrigin,faviconPageUrl,isBlockedHostname,isBlockedIpAddress,isFaviconContentType,
-isIpLiteral,parseIconLinks,pickFaviconSource,vendorAvatarUrl
-} from '../src/favicon-sources'
+isIpLiteral,parseIconLinks,pickFaviconSource,pickVendorAvatarUrls,vendorAvatarUrl
+} from '../src/host'
 import type { ProjectResource,ProjectResourceKind } from '../src/host'
 
 function resource(kind: ProjectResourceKind, url: string | null, sortOrder = 0): ProjectResource {
@@ -199,4 +199,13 @@ it('keeps address checks bounded and independent of earlier scans and large suff
   expect(isBlockedIpAddress('::ffff:127.0.0.1')).toBe(true)
   expect(isBlockedIpAddress('2001:db8::1')).toBe(false)
   expect(isFaviconContentType(' Image/PNG ' + ';'.repeat(100_000))).toBe(true)
+})
+
+it('orders duplicate vendor avatars by the winning resource, keeping stable ties', () => {
+  const entry = (kind: ProjectResourceKind, owner: string, sortOrder: number): ProjectResource =>
+    ({ kind, url: 'https://github.com/' + owner + '/project', sortOrder, path: null })
+  expect(pickVendorAvatarUrls([
+    entry('deploy', 'first', 1), entry('repo', 'second', 3),
+    entry('repo', 'first', 3), entry('repo', 'third', 1)
+  ])).toEqual(['third', 'second', 'first'].map(owner => 'https://github.com/' + owner + '.png?size=128'))
 })

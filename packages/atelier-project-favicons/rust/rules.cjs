@@ -20,3 +20,15 @@ module.exports.literal = host => {
   for (let i = 0; i < length; i++) units[i] = host.charCodeAt(i)
   return address.literal(colon)
 }
+
+module.exports.catalog = index => Buffer.from(address.memory.buffer, address.catalog(index), address.catalog_size(index)).toString('ascii').split(',')
+module.exports.imageLimit = address.image_limit()
+module.exports.redirectLimit = address.redirect_limit()
+module.exports.precedes = address.precedes
+module.exports.hostFlags = host => {
+  const length = Math.min(64, host.length)
+  const ptr = address.reserve(length)
+  const units = new Uint16Array(address.memory.buffer, ptr, length)
+  for (let i = 0; i < length; i++) units[i] = host.charCodeAt(host.length - length + i)
+  try { return address.host_flags() } finally { units.fill(0) }
+}
