@@ -6,7 +6,54 @@ import { List, ListItem, PageHeader } from '../../../view-ui/Layout'
 import { Dialog } from '../../../view-ui/Overlay'
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import { Check, RotateCcw, Sparkles, X } from 'lucide-react'
-import { drawInspirationChore, INSPIRATION_BANDS, inspirationTicker, type InspirationChore } from './pool'
+import draw from './draw.json'
+
+export const INSPIRATION_CHORES = draw.cards.map(({ id, band, text }) => ({
+  id, band: band as keyof typeof draw.bands, get label() { return uiText(text) }
+}))
+type InspirationChore = typeof INSPIRATION_CHORES[number]
+const indices = new Map(INSPIRATION_CHORES.map((card, index) => [card.id, index]))
+export function inspirationChoreById(id: string) {
+  const index = indices.get(id)
+  return index === undefined ? undefined : INSPIRATION_CHORES[index]
+}
+
+function drawRank(random: () => number, blocked: Uint8Array, total: number) {
+  let rank = Math.min(total - 1, Math.max(0, Math.floor(random() * total)))
+  for (let block = 0; block < blocked.length; block++) {
+    const available = draw.ranks[blocked[block]]
+    if (rank >= available.length) { rank -= available.length; continue }
+    return INSPIRATION_CHORES[block * draw.width + available[rank]]
+  }
+  throw new RangeError('Invalid inspiration rank table')
+}
+
+export function drawInspirationChore(random: () => number = Math.random, exclude: readonly string[] = []) {
+  const blocked = new Uint8Array(draw.blocks)
+  let total = INSPIRATION_CHORES.length
+  for (const id of exclude) {
+    const index = indices.get(id)
+    if (index === undefined) continue
+    const block = Math.floor(index / draw.width), bit = 1 << (index % draw.width)
+    if (!(blocked[block] & bit)) { blocked[block] |= bit; total-- }
+  }
+  if (!total) { blocked.fill(0); total = INSPIRATION_CHORES.length }
+  return drawRank(random, blocked, total)
+}
+
+// Draw from bottom to top so the last decoy differs from the winner.
+export function inspirationTicker(random: () => number = Math.random, count = 12, followedBy?: string) {
+  const blocked = new Uint8Array(draw.blocks), rows: InspirationChore[] = []
+  let below = followedBy === undefined ? undefined : indices.get(followedBy)
+  for (let i = 0; i < count; i++) {
+    blocked.fill(0)
+    if (below !== undefined) blocked[Math.floor(below / draw.width)] = 1 << (below % draw.width)
+    const card = drawRank(random, blocked, INSPIRATION_CHORES.length - Number(below !== undefined))
+    rows.push(card)
+    below = indices.get(card.id)
+  }
+  return rows.reverse()
+}
 import { endOfLocalDay } from './state'
 import { finishRound, ROUND_COOLDOWN_MS, useSchedule } from './useSchedule'
 import type { ViewBridge, ViewState } from './bridge'
@@ -123,7 +170,7 @@ export function InspirationRound({ host, state: viewState, now = Date.now, rando
     setRerolls(count => count + 1)
     runDraw(drawnIds)
   }
-  const band = chore ? INSPIRATION_BANDS[chore.band] : null
+  const band = chore ? draw.bands[chore.band] : null
   const rerollsLeft = INSPIRATION_MAX_REROLLS - rerolls
   return <Dialog as="section" className="inspiration-panel" data-placement={viewState.params.placement}
     aria-label={uiText("靈感抽選")} onEscape={dismiss}>
@@ -142,9 +189,9 @@ export function InspirationRound({ host, state: viewState, now = Date.now, rando
           <p className="inspiration-spinning">{uiText("輪盤轉動中…")}</p>
         </> : chore && band && <>
           <article className="inspiration-result" aria-live="polite">
-            <span className="inspiration-band">{band.duration} · {band.kind}</span>
+            <span className="inspiration-band">{uiText(band.duration)} · {uiText(band.kind)}</span>
             <h3>{chore.label}</h3>
-            <p>{band.blurb}</p>
+            <p>{uiText(band.blurb)}</p>
           </article>
           <div className="inspiration-actions">
             <Pressable
