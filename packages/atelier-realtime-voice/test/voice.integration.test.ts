@@ -73,7 +73,8 @@ import { registerExtension } from '@atelier-main/extensions/registry'
 import { createVoiceBridge as createProviderBridge } from '../src/voice'
 registerExtension({ id: 'voice-test', version: '1.0.0', source: 'installed' }, hooks => hooks.feature('realtime-voice', () => ({ createBridge: createProviderBridge })))
 import { DEFAULT_MODEL_SETTINGS } from '@atelier-shared/model-settings'
-import { createVoiceBridge, isVoiceLive, voiceAppendText, voiceStart, voiceStop } from '@atelier-main/voice'
+import { createVoiceBridge } from '@atelier-main/voice'
+const { isVoiceLive, voiceAppendText, voiceStart, voiceStop } = createVoiceBridge()
 
 /**
  * Drive voiceStart to completion against the fake child. Answers the
@@ -648,4 +649,30 @@ describe('voice.appendText — live session teardown races', () => {
     // Real backend error left activeThreadId intact for the caller to decide.
     expect(isVoiceLive()).toBe(true)
   })
+})
+
+it('decodes split UTF-8 transcripts and accounts for late events without publishing closed turns', async () => {
+  const events: unknown[] = []
+  const bridge = createVoiceBridge(event => events.push(event))
+  const record = vi.spyOn(usage, 'recordRealtimeUsageEvent').mockImplementation(() => undefined)
+  try {
+    await bringUpLiveSession('local', undefined, bridge.voiceStart)
+    const fake = currentFake()
+    const frame = Buffer.from(JSON.stringify({ method: 'thread/realtime/transcript/delta', params: { role: 'user', delta: '語音' } }) + '\n')
+    const split = frame.indexOf('語') + 1
+    fake.stdout.emit('data', frame.subarray(0, split))
+    fake.stdout.emit('data', frame.subarray(split))
+    const report = { method: 'thread/realtime/usage', params: { threadId: 'local', usage: { input_tokens: 3 } } }
+    fake.emitLine(report)
+    fake.emitLine({ method: 'thread/realtime/closed', params: { usage: { output_tokens: 8 } } })
+    fake.emitLine(report)
+    fake.emitLine({ method: 'thread/realtime/transcript/done', params: { role: 'user' } })
+    expect(record.mock.calls.map(([row]) => [row.threadId, row.eventId, row.inputTokens, row.outputTokens])).toEqual([
+      ['local', 'evt-1', 3, 0], ['local', 'evt-2', 0, 8], ['local', 'evt-late-1', 3, 0]
+    ])
+    expect(events).toEqual([
+      { method: 'voice/transcript/delta', params: { role: 'user', delta: '語音' } },
+      { method: 'voice/closed', params: { reason: '' } }
+    ])
+  } finally { bridge.dispose(); record.mockRestore() }
 })

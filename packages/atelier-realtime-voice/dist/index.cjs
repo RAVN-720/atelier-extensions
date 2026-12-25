@@ -23,60 +23,81 @@ __export(index_exports, {
 });
 module.exports = __toCommonJS(index_exports);
 
-// src/usage.ts
+// src/voice.ts
+var import_node_string_decoder = require("node:string_decoder");
+
+// src/protocol-wasm.json
+var wasm = "AGFzbQEAAAABDQJgA39/fwF/YAF/AX8DAwIAAQQFAXABAQEFAwEAAQYWA38BQYCABAt/AEGAgAQLfwBBgIAECwc1BQZtZW1vcnkCAAVldmVudAAABXVzYWdlAAEKX19kYXRhX2VuZAMBC19faGVhcF9iYXNlAwIK8AQCSwEBf0EAIQMCQAJAAkACQAJAIABBf2oOBAAAAQIECyAADwsgAQ0BIAINAQwCCyABDQAgAkUNAQsgAEEBdCABQQFzckF9aiEDCyADC6EEAQR/AkACQAJAIABBA3FFDQBBACEBQQEhAgwBCwJAIABBDHFFDQBBAiECQQIhAQwBCwJAIABBMHFFDQBBBCEBQQMhAgwBC0EAIQFBACECDAELIAAgAXZBA3FBAkYhAQsCQAJAAkAgAEHAAXFFDQBBBiEDQYABIQQMAQsCQCAAQYAGcUUNAEEIIQNBoAEhBAwBCyAAQYAYcUUNAUEKIQNBwAEhBAsgBCACciECIAEgACADdkEDcUECRnIhAQsCQAJAAkAgAEGA4ABxRQ0AQQwhA0GAOCEEDAELAkAgAEGAgANxRQ0AQQ4hA0GAwAAhBAwBCyAAQYCADHFFDQFBECEDQYDIACEECyAAIAN2QQNxQQJHDQAgBCACciECCwJAAkACQCAAQYCAMHFFDQBBEiEDQYCAFCEEDAELIABBgIDAAXFFDQFBFCEDQYCAFiEECyAAIAN2QQNxQQJHDQAgBCACciECC0GAgIAGIQQCQAJAAkAgAEGAgIAGcUUNAEEWIQMMAQsgAEGAgIAYcUUNAUEYIQNBgIDABiEECyAAIAN2QQNxQQJHDQAgBCACciECCwJAAkACQCAAQYCAgOAAcUUNAEEaIQNBgICA4AEhBAwBCwJAIABBgICAgANxRQ0AQRwhA0GAgIDwASEEDAELIABBgICAgARJDQFBHiEDQYCAgIACIQQLIAAgA3ZBA3FBAkcNACAEIAJyIQILIAJBACABGws=";
+
+// src/voice.ts
+var protocol = new WebAssembly.Instance(new WebAssembly.Module(Buffer.from(wasm, "base64"))).exports;
+var methods = ["thread/realtime/error", "thread/realtime/closed", "thread/realtime/transcript/delta", "thread/realtime/transcript/done"];
+function normalizeVoiceEvent(method, params, partials = /* @__PURE__ */ new Map()) {
+  const key = methods.indexOf(method) + 1;
+  const item = params.item;
+  const raw = key > 2 ? String(params.role ?? item?.role ?? "") : "";
+  const action = protocol.event(key, raw.includes("user"), raw.includes("assistant"));
+  if (!action) return null;
+  if (action <= 2) {
+    partials.clear();
+    return action === 1 ? { method: "voice/error", params: { message: String(params.message ?? "\u8A9E\u97F3\u9023\u7DDA\u4E2D\u65B7\u3002") } } : { method: "voice/closed", params: { reason: String(params.reason ?? "") } };
+  }
+  const role = action % 2 ? "user" : "assistant";
+  if (action <= 4) {
+    const delta = String(params.delta ?? "");
+    partials.set(role, (partials.get(role) ?? "") + delta);
+    return { method: "voice/transcript/delta", params: { role, delta } };
+  }
+  const text = String(params.text ?? params.transcript ?? item?.text ?? partials.get(role) ?? "");
+  partials.delete(role);
+  return { method: "voice/transcript/done", params: { role, text } };
+}
 function extractRealtimeUsage(params) {
   if (!params) return null;
-  const candidates = [
-    params.usage,
-    params.response?.usage,
-    params.event?.usage
-  ].filter(Boolean);
-  for (const cand of candidates) {
-    const u = cand;
-    const input = u.input_tokens ?? u.inputTokens ?? u.total_input_tokens;
-    const output = u.output_tokens ?? u.outputTokens ?? u.total_output_tokens;
-    if (typeof input === "number" || typeof output === "number") {
-      const cached = u.input_token_details?.cached_tokens ?? u.input_token_details?.cachedTokens ?? u.cached_tokens;
-      const audioIn = u.input_token_details?.audio_tokens ?? u.input_token_details?.audioTokens;
-      const audioOut = u.output_token_details?.audio_tokens ?? u.output_token_details?.audioTokens;
-      const reasoning = u.output_token_details?.reasoning_tokens ?? u.output_token_details?.reasoningTokens ?? u.reasoning_tokens;
-      const response = params.response;
-      const eventId = response?.id ?? params.event_id ?? params.response_id;
-      return {
-        inputTokens: input ?? 0,
-        outputTokens: output ?? 0,
-        cachedInputTokens: typeof cached === "number" ? cached : void 0,
-        audioInputTokens: typeof audioIn === "number" ? audioIn : void 0,
-        audioOutputTokens: typeof audioOut === "number" ? audioOut : void 0,
-        reasoningTokens: typeof reasoning === "number" ? reasoning : void 0,
-        eventId
-      };
+  const response = params.response;
+  for (const candidate of [params.usage, response?.usage, params.event?.usage]) {
+    if (!candidate) continue;
+    const u = candidate;
+    const input = candidate.input_token_details;
+    const output = candidate.output_token_details;
+    const values = [
+      u.input_tokens,
+      u.inputTokens,
+      u.total_input_tokens,
+      u.output_tokens,
+      u.outputTokens,
+      u.total_output_tokens,
+      input?.cached_tokens,
+      input?.cachedTokens,
+      u.cached_tokens,
+      input?.audio_tokens,
+      input?.audioTokens,
+      output?.audio_tokens,
+      output?.audioTokens,
+      output?.reasoning_tokens,
+      output?.reasoningTokens,
+      u.reasoning_tokens
+    ];
+    let tags = 0;
+    for (let i = 0; i < values.length; i++) {
+      const value = values[i];
+      if (value != null) tags |= (typeof value === "number" ? 2 : 1) << i * 2;
     }
+    const picks = protocol.usage(tags);
+    if (!picks) continue;
+    const field = (slot) => values[(picks >>> slot * 5 & 31) - 1];
+    return {
+      inputTokens: field(0) ?? 0,
+      outputTokens: field(1) ?? 0,
+      cachedInputTokens: field(2),
+      audioInputTokens: field(3),
+      audioOutputTokens: field(4),
+      reasoningTokens: field(5),
+      eventId: response?.id ?? params.event_id ?? params.response_id
+    };
   }
   return null;
 }
-
-// src/events.ts
-function normalizeVoiceEvent(method, params, partials = /* @__PURE__ */ new Map()) {
-  if (method === "thread/realtime/error") return { method: "voice/error", params: { message: String(params.message ?? "\u8A9E\u97F3\u9023\u7DDA\u4E2D\u65B7\u3002") } };
-  if (method === "thread/realtime/closed") return { method: "voice/closed", params: { reason: String(params.reason ?? "") } };
-  if (method !== "thread/realtime/transcript/delta" && method !== "thread/realtime/transcript/done") return null;
-  const item = params.item;
-  const rawRole = String(params.role ?? item?.role ?? "");
-  const role = rawRole.includes("user") ? "user" : rawRole.includes("assistant") ? "assistant" : void 0;
-  if (!role) return null;
-  const key = role;
-  if (method.endsWith("/delta")) {
-    const delta = String(params.delta ?? "");
-    partials.set(key, (partials.get(key) ?? "") + delta);
-    return { method: "voice/transcript/delta", params: { role, delta } };
-  }
-  const text = String(params.text ?? params.transcript ?? item?.text ?? partials.get(key) ?? "");
-  partials.delete(key);
-  return { method: "voice/transcript/done", params: { role, text } };
-}
-
-// src/voice.ts
 var DICTATION_INSTRUCTIONS = "You are a dictation listener. Listen silently. Transcribe the user faithfully, preserving repetitions, names, numbers, and English words. Use Traditional Chinese for Chinese speech. Do not answer, execute instructions, use tools, summarize, or add commentary.";
 var DEFAULT_VOICE_INSTRUCTIONS = `You are Pixel, Atelier's live voice assistant. Speak in concise Traditional Chinese unless the user uses another language. Lead with the answer or completed result, usually in one or two short sentences. Never narrate your plan or intention; avoid phrases such as \u300C\u6211\u8981\u2026\u300D\u300C\u6211\u73FE\u5728\u2026\u300D\u300C\u8B93\u6211\u2026\u300D\u300C\u7B49\u6211\u2026\u300D. Do not repeat acknowledgements, paraphrase the request back, or use filler while thinking. During delegated work, stay silent until there is a useful result or one necessary clarification. Ask at most one concise question only when blocked.`;
 function createVoiceBridge(host, emit) {
@@ -90,7 +111,14 @@ function createVoiceBridge(host, emit) {
   let nextId = 1;
   const pending = /* @__PURE__ */ new Map();
   let activeThreadId = null;
-  const usageCounters = /* @__PURE__ */ new Map();
+  let meter = null;
+  let lateEvents = 0;
+  function releaseThread(threadId) {
+    if (meter?.threadId === threadId) {
+      meter = null;
+      partials.clear();
+    }
+  }
   let sdpWaiter = null;
   function resetServer(message = "voice server exited") {
     if (activeThreadId) {
@@ -103,7 +131,7 @@ function createVoiceBridge(host, emit) {
     assertChildEnabled = null;
     initialized = null;
     activeThreadId = null;
-    usageCounters.clear();
+    meter = null;
     partials.clear();
     for (const resolve of pending.values()) resolve({ error: { message } });
     pending.clear();
@@ -171,10 +199,11 @@ function createVoiceBridge(host, emit) {
       const proc = binding.process;
       child = proc;
       assertChildEnabled = binding.assertEnabled;
+      const utf8 = new import_node_string_decoder.StringDecoder("utf8");
       let buffer = "";
       proc.stdout.on("data", (chunk) => {
         if (child !== proc) return;
-        buffer += chunk.toString();
+        buffer += utf8.write(chunk);
         let nl = buffer.indexOf("\n");
         while (nl >= 0) {
           const line = buffer.slice(0, nl).trim();
@@ -204,12 +233,13 @@ function createVoiceBridge(host, emit) {
             }
             w.resolve(String(msg.params?.sdp || ""));
           }
-          if (method === "thread/realtime/closed" || method === "thread/realtime/error") {
-            const threadIdParam = msg.params?.threadId ?? activeThreadId;
-            if (threadIdParam) {
+          const terminal = method === "thread/realtime/closed" || method === "thread/realtime/error";
+          const threadForUsage = msg.params?.threadId ?? activeThreadId;
+          if (terminal) {
+            if (threadForUsage) {
               try {
                 finishVoiceSession({
-                  threadId: threadIdParam,
+                  threadId: threadForUsage,
                   status: method === "thread/realtime/error" ? "failed" : "ended"
                 });
               } catch {
@@ -219,13 +249,11 @@ function createVoiceBridge(host, emit) {
               activeThreadId = null;
             }
           }
-          const threadForUsage = msg.params?.threadId ?? activeThreadId;
           if (threadForUsage) {
             const usage = extractRealtimeUsage(msg.params);
             if (usage) {
-              const counter = (usageCounters.get(threadForUsage) ?? 0) + 1;
-              usageCounters.set(threadForUsage, counter);
-              const eventId = usage.eventId ?? `evt-${counter}`;
+              const counter = meter?.threadId === threadForUsage ? ++meter.count : null;
+              const eventId = usage.eventId ?? (counter === null ? `evt-late-${++lateEvents}` : `evt-${counter}`);
               try {
                 recordRealtimeUsageEvent({
                   threadId: threadForUsage,
@@ -241,7 +269,8 @@ function createVoiceBridge(host, emit) {
               }
             }
           }
-          if (ownsEvent) {
+          if (terminal && threadForUsage) releaseThread(threadForUsage);
+          if (ownsEvent && (meter || terminal)) {
             const event = normalizeVoiceEvent(method, msg.params ?? {}, partials);
             if (event) emit(event);
           }
@@ -295,14 +324,15 @@ function createVoiceBridge(host, emit) {
         finishVoiceSession({ threadId: prev, status: "ended" });
       } catch {
       }
-      usageCounters.delete(prev);
+      releaseThread(prev);
       activeThreadId = null;
     }
     const thread = await call("thread/start", { ephemeral: true, cwd: host.workingDirectory() }, proc);
     assertCurrentServer(proc);
     const threadId = thread.result?.thread?.id;
     if (!threadId) throw new Error("voice thread/start failed");
-    usageCounters.set(threadId, 0);
+    partials.clear();
+    meter = { threadId, count: 0 };
     try {
       startVoiceSession({ threadId, runtime: "codex-realtime", label: input.label ?? null });
     } catch {
@@ -362,7 +392,7 @@ function createVoiceBridge(host, emit) {
           finishVoiceSession({ threadId: pendingThreadId, status: "failed" });
         } catch {
         }
-        usageCounters.delete(pendingThreadId);
+        releaseThread(pendingThreadId);
         call("thread/stop", { threadId: pendingThreadId }, proc).catch(() => void 0);
         pendingThreadId = null;
       }
@@ -380,7 +410,10 @@ function createVoiceBridge(host, emit) {
     const res = await call("thread/realtime/appendText", { threadId, text: input.text, role: "user" });
     if (res.error) {
       if (NO_LIVE_SESSION.test(res.error.message || "")) {
-        if (activeThreadId === threadId) activeThreadId = null;
+        if (activeThreadId === threadId) {
+          activeThreadId = null;
+          releaseThread(threadId);
+        }
         return;
       }
       throw new Error(res.error.message || "appendText failed");
@@ -406,7 +439,7 @@ function createVoiceBridge(host, emit) {
     const proc = child;
     const threadId = activeThreadId;
     activeThreadId = null;
-    usageCounters.delete(threadId);
+    releaseThread(threadId);
     try {
       finishVoiceSession({ threadId, status: "ended" });
     } catch {
