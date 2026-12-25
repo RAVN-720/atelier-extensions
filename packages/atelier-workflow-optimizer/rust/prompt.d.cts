@@ -21,6 +21,8 @@ export declare function layoutKernel(): { ids: Map<string,number>; intern(word: 
     line_home(index: number): number
     hidden(edited: boolean, id: number): void
     hidden_delta(): number
+    draft_row(state: number, delta: number, same: boolean, line: boolean, hasBase: boolean, known: boolean): number
+    draft_readable(state: number, delta: number, original: number): boolean
     position(edited: boolean, start: number, kind: number, home: number): void
     same_homes(): boolean
 }}

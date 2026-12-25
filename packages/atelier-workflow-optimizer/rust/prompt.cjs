@@ -8,14 +8,14 @@ const { promptSentences } = reader.editor
 const moduleBytes = new WebAssembly.Module(Buffer.from(binary.wasm, 'base64'))
 const absent = () => -1
 const none = () => false
-function guest({ equal = none, unit = absent, read = absent, copy = absent } = {}) {
+function guest({ equal = none, unit = absent, read = absent, copy = absent, hiddenIndex = absent, hiddenUnit = absent } = {}) {
   let view
   const chars = () => {
     if (view?.buffer !== exports.memory.buffer) view = new Uint16Array(exports.memory.buffer)
     return view
   }
   const { exports } = new WebAssembly.Instance(moduleBytes, { env: {
-    equal, unit,
+    equal, unit, hidden_index: hiddenIndex, hidden_unit: hiddenUnit,
     read_units: (row, offset, ptr, size) => read(row, offset, chars(), ptr >>> 1, size),
     copy_pair: (i, j, n, ptr) => copy(i, j, n, chars(), ptr >>> 1)
   } })
@@ -200,27 +200,41 @@ function exposesHiddenText(hidden, next, lines, known, heads) {
   const normalize = value => value.toLowerCase().replace(/[^\p{L}\p{N}_]+/gu, ' ').trim()
   const changed = line => line && !heads.has(line.edited) && !known.has(line.edited)
   if (!next.some(value => !known.has(value)) && !lines.some(changed)) return false
-  let engine, pending
-  function feed(op, text) {
-    engine ??= guest()
-    const n = Buffer.byteLength(text)
-    const ptr = engine.exposure_input(n)
-    Buffer.from(engine.memory.buffer, ptr, n).write(text)
-    pending = !!engine.exposure(op)
-  }
+  let row = ''
+  const unique = new Set()
   for (const value of hidden) {
     const words = normalize(value)
-    if (words) feed(/\p{Script=Han}/u.test(words) ? 1 : 0, words)
+    if (words) unique.add(words)
   }
-  if (!engine) return false
+  const phrases = [...unique]
+  if (!phrases.length) return false
+  const engine = guest({
+    hiddenIndex: (id, from) => row.indexOf(phrases[id], from),
+    hiddenUnit: at => row.charCodeAt(at)
+  })
+  for (const words of phrases) engine.exposure_phrase(words.length, /\p{Script=Han}/u.test(words))
+  const hits = new Map()
+  let pending = false
   function inspect(text) {
-    for (const line of text.split('\n')) feed(2, normalize(line))
+    let start = 0
+    for (;;) {
+      const end = text.indexOf('\n', start)
+      row = normalize(end < 0 ? text.slice(start) : text.slice(start, end))
+      if (row && !hits.has(row) && engine.exposure_matches(row.length)) {
+        const id = hits.size
+        hits.set(row, id)
+        pending = !!engine.exposure_account(id, false)
+      }
+      if (end < 0) break
+      start = end + 1
+    }
   }
   for (const value of next) if (!known.has(value)) inspect(value)
   for (const line of lines) if (changed(line)) inspect(line.edited)
   for (const visible of [known, heads]) for (const value of visible) {
     if (!pending) return false
-    if (value !== null) feed(3, normalize(value))
+    const id = value === null ? undefined : hits.get(normalize(value))
+    if (id !== undefined) pending = !!engine.exposure_account(id, true)
   }
   return pending
 }
