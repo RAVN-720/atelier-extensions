@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { resolve } from '../src/index'
+import { resolve } from '../dist/index.cjs'
 import months from '../view/months.json'
 describe('monthly edition policy', () => {
   it('owns all twelve palettes and their voices', () => { const value = resolve({ calendarMonth: 9, pinned: null }); expect(value.month).toBe(9); expect(value.editions[9].name).toBe('陶火'); expect(value.editions).toHaveLength(12); expect(value.editions[9].chime).toEqual([523.25, 698.46, 880]) })

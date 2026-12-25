@@ -20,4 +20,4 @@ The package owns sequencing, the 30 attempts / 200 ms wait policy and timeout / 
 
 ## Source and offline delivery
 
-`src/index.ts` bundles to `dist/index.cjs` with esbuild. Package integration sources were moved from core `website-login-browser.flow.test.ts`, retaining native safety coverage while exercising the real optional driver. Core keeps native inventory/profile tests and host authorization tests. Set `ATELIER_CHECKOUT` to a compatible checkout to run the integration suite when separately authorized. No tests, typecheck, browser/native launch or runtime checks were performed for this migration.
+The Rust policy processes only a count, a numeric readiness state and a wait flag. The Node binding holds the session and timer. Rebuild with `sh ../../tools/feature-policy.sh` using Rust 1.100.1 and wasm32-unknown-unknown, then run `npm run build`. The driver tests use fake timers and sessions. Set `ATELIER_CHECKOUT` to a compatible checkout to run the separate mocked integration suite.

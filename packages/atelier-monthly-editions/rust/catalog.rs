@@ -19,9 +19,9 @@ fn safe(s: &str) -> bool {
 
 fn compile(year: &[Month; 12]) -> Result<(String, String), &'static str> {
     let mut styles = HashSet::new();
-    let (mut months, mut labels, mut view, mut pins) =
-        (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-    for (pin, &Month(name, hue, glyph, style, label, notes)) in year.iter().enumerate() {
+    let (mut months, mut labels, mut view) =
+        (Vec::new(), Vec::new(), Vec::new());
+    for &Month(name, hue, glyph, style, label, notes) in year {
         if ![name, glyph, style, label].into_iter().all(safe)
             || hue > 360
             || name.encode_utf16().count() > 80
@@ -39,12 +39,9 @@ fn compile(year: &[Month; 12]) -> Result<(String, String), &'static str> {
         months.push(format!(r#"{{"name":"{name}","hue":{hue},"glyph":"{glyph}","style":"{style}","chime":[{a},{b},{c}]}}"#));
         labels.push(format!(r#""{style}":"{label}""#));
         view.push(format!(r#"{{"name":"{name}","label":"{label}"}}"#));
-        pins.push(pin.to_string());
     }
-    // A stored pin permits leading zeroes but never whitespace, signs or fractions.
     let runtime = format!(
-        r#"{{"pins":"^0*(?:{})$","editions":[{}],"labels":{{{}}}}}"#,
-        pins.join("|"),
+        r#"{{"editions":[{}],"labels":{{{}}}}}"#,
         months.join(","),
         labels.join(",")
     );
