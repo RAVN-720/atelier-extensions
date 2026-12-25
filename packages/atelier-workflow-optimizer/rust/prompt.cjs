@@ -345,7 +345,25 @@ function planGuide() {
   const api = idle ??= guest()
   return guide ??= Buffer.from(api.memory.buffer, api.guide_ptr(), api.guide_len()).toString()
 }
+function findingLinks(sentences, issues) {
+  if (!issues.length) return new Uint32Array(0)
+  const engine = idle ?? guest(), n = sentences.length
+  idle = undefined
+  const data = buffer(engine, n + 2 * issues.length)
+  for (let i = 0; i < n; i++) data[i] = sentences[i].start
+  for (let i = 0; i < issues.length; i++) {
+    const { sentenceStart: at, kind } = issues[i]
+    data[n + 2*i] = Number.isInteger(at) && at >= 0 && at < 0xffffffff ? at : 0xffffffff
+    data[n + 2*i + 1] = kind === 'clarity' ? 1 : kind === 'contradiction' ? 2 : kind === 'duplication' ? 3 : kind === 'layering' ? 4 : 0
+  }
+  engine.link_findings(n)
+  const links = data.slice(0, n + issues.length)
+  if (engine.memory.buffer.byteLength <= 4 * 1024 * 1024) idle = engine
+  return links
+}
+const automaticRewrite = (table, count) => (idle ??= guest()).automatic_rewrite(table, count)
 module.exports = {
+  automaticRewrite, findingLinks,
   marked, columns, sameLinks, planGuide,
   ...reader.editor, proposal, limits, sentenceTexts, sentenceSpan, spansOverlap, layoutKernel, readPositions,
   exposesHiddenText, draftCells, pairSentences, draftSentences, matches, diffText, supersededByOverlap, instructionGroups

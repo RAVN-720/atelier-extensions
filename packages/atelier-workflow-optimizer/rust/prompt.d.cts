@@ -1,4 +1,4 @@
-import type { PromptSpan } from '../view/shared/contracts/workflow-prompts'
+import type { PromptIssue, PromptSpan } from '../view/shared/contracts/workflow-prompts'
 import type { PlanResult } from '../src/workflow-prompt-plan'
 import type { HiddenRegion, PromptLine, PromptSentence, TextEdit, TextRange } from '../view/shared/prompt-text'
 export type { PromptLine, PromptSentence } from '../view/shared/prompt-text'
@@ -56,3 +56,6 @@ export declare function marked(text: string): boolean
 export declare function columns(text: string): number
 export declare function sameLinks(left: string, right: string): boolean
 export declare function planGuide(): string
+
+export declare function findingLinks(sentences: readonly PromptSentence[], issues: readonly PromptIssue[]): Uint32Array
+export declare function automaticRewrite(table: boolean, count: number): number

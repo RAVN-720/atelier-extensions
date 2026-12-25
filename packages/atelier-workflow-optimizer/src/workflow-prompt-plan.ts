@@ -1,6 +1,6 @@
 import type { PromptChoice, PromptDecision, PromptDestination, PromptIssue, PromptMoveTarget, PromptProposal } from '../view/shared/contracts/workflow-prompts'
 import { lastJsonValue } from '../dist/shared/model-json.js'
-import { marked, columns, sameLinks, planGuide, exposesHiddenText, matches, instructionGroups, diffText, draftSentences, draftCells, layoutKernel, readPositions, sentenceTexts, supersededByOverlap, applyEdits, hiddenLines, hiddenRegions, orderEdits, promptLines, promptSentences, removalRange, type PromptLine, type PromptSentence } from '../rust/prompt.cjs'
+import { automaticRewrite, findingLinks, marked, columns, sameLinks, planGuide, exposesHiddenText, matches, instructionGroups, diffText, draftSentences, draftCells, layoutKernel, readPositions, sentenceTexts, supersededByOverlap, applyEdits, hiddenLines, hiddenRegions, orderEdits, promptLines, promptSentences, removalRange, type PromptLine, type PromptSentence } from '../rust/prompt.cjs'
 
 /**
  * 優化, without its model: start from the draft, carry out the decisions, handle
@@ -27,7 +27,6 @@ export class PlanError extends Error {}
 /** One answer, or one decision, that cannot be carried out; the rest goes on. */
 class ItemError extends Error {}
 /** Automatic rewrites asked for in one run; the rest of the findings stay for the next. */
-const MAX_REWRITES = 100
 
 const CARRY_FIRST = '這一句的草稿要先寫回原文，再優化一次就會處理', NOT_IN_DRAFT = '草稿改過這一句，裡面沒有選取的字', SUPERSEDED = '你之後在草稿改了同一段字，以草稿為準'
 /** A line between sentences that a translated draft wrote: what the prompt has there (null = nothing) until it is carried. */
@@ -111,7 +110,6 @@ type ItemInput = PlanItem extends infer Item ? Item extends PlanItem ? Omit<Item
 /** Whose decision an item carries out, the words its answer goes into, and the text that is already known. */
 interface Owner { decision: PromptDecision | null; /** Every instruction one answer follows. */ asked: PromptDecision[]; part: Cell['parts'][number] | null; text: string | null; /** The language the person wrote in. */ locale: string | null; /** The cell of a `carry_new`. */ cell: number | null }
 
-const ORDER: PromptIssue['kind'][] = ['contradiction', 'layering', 'duplication', 'clarity']
 const toTarget = (target: PromptMoveTarget): PromptMoveTarget => ({ layer: target.layer, id: target.id, name: target.name })
 const moved = (target: PromptMoveTarget): PromptIssue['target'] => ({ ...target, isNew: target.layer === 'skill' && !target.id })
 const byDecision = (id: string) => `d:${id}`
@@ -148,11 +146,9 @@ export class PromptPlan {
   private readonly lines: Line[] = []
   /** Instructions about sentences, until it is known which meet in one. */
   private readonly asked: Array<{ decision: PromptDecision; sentences: number[] }> = []
-  private readonly issuesAt = new Map<number, PromptIssue[]>()
 
   constructor(private readonly input: PlanInput) {
-    const base = promptSentences(input.text), places = new Map(base.map((sentence, index) => [sentence.start, index]))
-    for (const issue of input.issues) { const at = places.get(issue.sentenceStart); if (at !== undefined) this.issuesAt.set(at, [...this.issuesAt.get(at) ?? [], issue]) }
+    const base = promptSentences(input.text)
     const original = input.draft || input.decisions.length ? base.map(({ start, end }) => input.text.slice(start, end)) : []
     const drafted = input.draft && this.onDraft(input.draft, base, original)
     this.work = drafted ? drafted.text : input.text
@@ -177,7 +173,7 @@ export class PromptPlan {
       else this.item({ kind: 'carry', sentence: index, text: cell.text, shown: input.draft!.shown[from.base] ?? cell.text, edited: from.edited }, null, { locale })
     })
     for (const line of drafted ? this.linesOf(drafted.lines) : []) this.lines.push({ ...line, blank: false, op: this.item({ kind: 'carry_line', text: line.base, edited: line.edited }, null) })
-    this.automatic()
+    this.automatic(base)
   }
 
   /** The draft with its sentences in the original: what it changed outside sentences is in it word for word. */
@@ -386,18 +382,21 @@ export class PromptPlan {
     cell.parts.push({ from, to, text: '', op })
   }
 
-  private automatic(): void {
+  private automatic(base: readonly PromptSentence[]): void {
+    const links = findingLinks(base, this.input.issues)
     const kept = this.keptTexts()
     let rewrites = 0
     this.cells.forEach((cell, index) => {
       if (cell.settled || cell.base === null) return
-      const own = [...this.issuesAt.get(cell.base) ?? []].sort((a, b) => ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind)), op = `auto:${index}`
+      const op = `auto:${index}`
       const left: PlanResult['skipped'] = [], leave = (issue: PromptIssue, reason: string) => { left.push({ decisionId: null, issueId: issue.id, reason }) }
-      for (const issue of own) {
+      for (let link = links[cell.base]; link; link = links[base.length + link - 1]) {
+        const issue = this.input.issues[link - 1]
         if (issue.action === 'rewrite') {
           // A table row is cells, not a sentence to write anew.
-          if (this.sentences[index].form === 'row') { leave(issue, '表格的一列不會自動改寫'); continue }
-          if (rewrites >= MAX_REWRITES) { leave(issue, '這次要改的太多，留到下一次優化'); continue }
+          const blocked = automaticRewrite(this.sentences[index].form === 'row', rewrites)
+          if (blocked === 1) { leave(issue, '表格的一列不會自動改寫'); continue }
+          if (blocked === 2) { leave(issue, '這次要改的太多，留到下一次優化'); continue }
           rewrites++
           this.item({ kind: 'rewrite', sentence: index, text: cell.text, reason: issue.reason }, null)
           cell.issueId = issue.id
@@ -422,7 +421,7 @@ export class PromptPlan {
         cell.parts.push({ from: 0, to: cell.text.length, text: '', op })
         return
       }
-      this.left.push(...left)
+      for (const entry of left) this.left.push(entry)
     })
   }
 
