@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { getDb, recoverySql, RELEASE_POLICY_MISSING, releaseReplacement, releaseRoleForVisit, unservedReplacement, isReleaseRole, RELEASE_ROLE_KEYS, releaseGraphMatches, releaseRoleNames, ValidationError, incidentCompletionAllowed, releaseIssueLinks, releaseTrackerId } from './host'
+import { getDb, recovery, recoverySql, RELEASE_POLICY_MISSING, releaseReplacement, releaseRoleForVisit, unservedReplacement, isReleaseRole, RELEASE_ROLE_KEYS, releaseGraphMatches, releaseRoleNames, ValidationError, incidentCompletionAllowed, releaseIssueLinks, releaseTrackerId } from './host'
 import { ReleaseInvariantError, ReleaseLifecycleStore, ReleaseWait, latchReleaseFailure } from './release-lifecycle-store'
 import type { ReleaseRoundClaim, ReleaseSubject } from '@atelier-shared/release-lifecycle'
 import { recheckReleaseEvidence } from './release-evidence'
@@ -122,12 +122,15 @@ export function releaseCompletedSinceEnd(taskId: string, endVisitIds: string[]):
   const lifecycle = releaseStore().lifecycle(taskId)
   if (!lifecycle) return false
   const db = getDb().$client
-  const arrived = endVisitIds.map(
-    (id) => (db.prepare('SELECT arrived_at AS arrivedAt FROM task_node_visits WHERE id=? AND task_id=?').get(id, taskId) as { arrivedAt: number } | undefined)?.arrivedAt ?? 0,
-  )
+  const arrival = db.prepare('SELECT arrived_at AS arrivedAt FROM task_node_visits WHERE id=? AND task_id=?')
+  let earliest = Infinity
+  for (const id of endVisitIds) {
+    const row = arrival.get(id, taskId) as { arrivedAt: number } | undefined
+    earliest = recovery.earliestArrival(earliest, row?.arrivedAt ?? 0)
+  }
   return !!db
     .prepare("SELECT 1 FROM release_audit WHERE lifecycle_id=? AND kind='task-completed' AND created_at>=?")
-    .get(lifecycle.id, Math.min(...arrived))
+    .get(lifecycle.id, earliest)
 }
 /**
  * The engine now settles End and completes the task in one transaction. A split left by an earlier,
@@ -150,11 +153,25 @@ export function releaseEndAwaitingTask(taskId: string): string[] | null {
     .prepare(
       'SELECT v.id,n.kind,v.completed_at AS completedAt,v.routed_at AS routedAt FROM task_node_visits v JOIN workflow_nodes n ON n.id=v.node_id WHERE v.task_id=?',
     )
-    .all(taskId) as Array<{ id: string; kind: string; completedAt: number | null; routedAt: number | null }>
-  const latestOther = Math.max(0, ...visits.filter((v) => v.kind !== 'end').map((v) => v.completedAt ?? 0))
-  const ends = visits.filter((v) => v.kind === 'end' && v.routedAt != null && (v.completedAt ?? 0) >= latestOther)
-  if (!ends.length) return null
-  const ids = ends.map((end) => end.id)
+    .iterate(taskId) as Iterable<{ id: string; kind: string; completedAt: number | null; routedAt: number | null }>
+  // SQL has no ordering guarantee. Only hold plausible End IDs and their times,
+  // then recheck against the final watermark before querying completion markers.
+  let latest = 0
+  const ids: string[] = [], times: number[] = []
+  for (const visit of visits) {
+    const end = visit.kind === 'end', completed = visit.completedAt ?? 0
+    latest = recovery.latestNonEnd(latest, end, completed)
+    if (recovery.eligibleEnd(end, visit.routedAt != null, completed, latest)) {
+      ids.push(visit.id)
+      times.push(completed)
+    }
+  }
+  let kept = 0
+  for (let i = 0; i < ids.length; i++) {
+    if (recovery.eligibleEnd(true, true, times[i], latest)) ids[kept++] = ids[i]
+  }
+  if (!kept) return null
+  ids.length = kept
   return releaseCompletedSinceEnd(taskId, ids) ? null : ids
 }
 /**

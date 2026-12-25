@@ -90,11 +90,15 @@ const policy = new WebAssembly.Instance(new WebAssembly.Module(Buffer.from(wasm,
   attestation_checks(staleHandoff: boolean, staleReceipt: boolean): number
   round_route(observation: boolean, initial: boolean, pending: boolean): number
   route_open(paused: boolean, done: boolean, running: boolean): number
+  latest_non_end(latest: number, end: boolean, completed: number): number
+  eligible_end(end: boolean, routed: boolean, completed: number, latest: number): number
+  earliest_arrival(earliest: number, arrived: number): number
   recovery_ptr(): number
   recovery_len(): number
   recovery_position(active: number, unrouted: number, emitted: number, activeEnd: boolean): number
 }
 export const recovery = {
+  latestNonEnd: policy.latest_non_end, eligibleEnd: policy.eligible_end, earliestArrival: policy.earliest_arrival,
   attestationChecks: policy.attestation_checks, roundRoute: policy.round_route, routeOpen: policy.route_open,
   scanOpen: policy.scan_open, hasCapacity: policy.has_capacity, effectCurrent: policy.effect_current,
   signalsValid: policy.signals_valid, receiptMatches: policy.receipt_matches,

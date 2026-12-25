@@ -325,3 +325,57 @@ mod tests {
         }
     }
 }
+
+/// A later non-End visit supersedes earlier Ends. Ties remain eligible.
+/// Propagate invalid numeric timestamps as in Math.max/Math.min.
+#[no_mangle]
+pub extern "C" fn latest_non_end(latest: f64, end: bool, completed: f64) -> f64 {
+    if end {
+        latest
+    } else if latest.is_nan() || completed.is_nan() {
+        f64::NAN
+    } else {
+        latest.max(completed)
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn eligible_end(end: bool, routed: bool, completed: f64, latest: f64) -> bool {
+    end && routed && completed >= latest
+}
+
+#[no_mangle]
+pub extern "C" fn earliest_arrival(earliest: f64, arrived: f64) -> f64 {
+    if earliest.is_nan() || arrived.is_nan() {
+        f64::NAN
+    } else {
+        earliest.min(arrived)
+    }
+}
+
+#[test]
+fn settled_ends_require_routing_and_no_newer_work() {
+    let latest = latest_non_end(10., true, 30.);
+    assert_eq!(latest, 10.);
+    assert!(eligible_end(true, true, 10., latest));
+    assert!(!eligible_end(false, true, 20., latest));
+    assert!(!eligible_end(true, false, 20., latest));
+    assert!(!eligible_end(
+        true,
+        true,
+        10.,
+        latest_non_end(latest, false, 11.)
+    ));
+    assert!(!eligible_end(
+        true,
+        true,
+        30.,
+        latest_non_end(latest, false, f64::NAN)
+    ));
+    assert_eq!(
+        earliest_arrival(earliest_arrival(f64::INFINITY, 51.), 21.),
+        21.
+    );
+    assert_eq!(earliest_arrival(21., 0.), 0.);
+    assert!(earliest_arrival(f64::NAN, 21.).is_nan());
+}
