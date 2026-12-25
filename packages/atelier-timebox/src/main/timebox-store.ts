@@ -363,6 +363,9 @@ export function createTimeboxStore(host: Pick<TimeboxHost, 'storage'>) {
     readTimeboxSettings,
     saveTimeboxSettings,
     listScheduleRules,
+    // Planning never consumes text, attribution, or modification history.
+    ruleEffects: () => getDb().select({ effect: timeboxScheduleRules.effect }).from(timeboxScheduleRules)
+      .orderBy(asc(timeboxScheduleRules.createdAt)).all(),
     writeScheduleRule,
     migrateScheduleRuleAuthors,
     deleteScheduleRule,

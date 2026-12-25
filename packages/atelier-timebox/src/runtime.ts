@@ -1,15 +1,15 @@
 import { createTimeboxCalendar } from './main/timebox-calendar'
-import { createTimeboxHandlers } from './main/timebox-handlers'
-import { createTimeboxScheduleRules } from './main/timebox-schedule-rules'
+import { randomUUID } from 'node:crypto'
+import { checkScheduleRule, ruleSummary, localDate } from './shared/timebox-time'
 import { createTimeboxStore } from './main/timebox-store'
 import { createTimeboxCommands } from './main/timebox'
 import type { TimeboxHost, TimeboxObservations } from './main/host'
-import type { FragmentItem } from './shared/contracts/timebox'
+import type { FragmentItem, ScheduleRule, ScheduleRuleEffect, ScheduleRules, TimeboxProcedures } from './shared/contracts/timebox'
 import {
   blockingInteraction, FRAGMENT_ESTIMATES, fragmentDue, fragmentKindKey, humanStageKind, learnedEstimate, USER_STEERING_WINDOW_MS, taskKindKey,
-  type FragmentKind, type WorkFacts
+  type FragmentKind, type WorkFacts, type TimeboxSettings, heldReason, scheduleForDate, ruleAuthor, timeboxActions
 } from './shared/timebox-rules'
-import type { TimeboxStore } from './main/timebox-store'
+import type { StoredScheduleRule, TimeboxStore } from './main/timebox-store'
 
 export interface OpenTask {
   id: string; title: string; notes: string | null; projectId: string | null; projectName: string | null; workflowId: string | null
@@ -93,4 +93,96 @@ export function createTimeboxRuntime(host: TimeboxHost) {
   const commands = createTimeboxCommands(host, store, sources, calendar, rules)
   const handlers = createTimeboxHandlers(host, commands, store, rules)
   return { handlers, store, rules, calendar, commands }
+}
+
+export function createTimeboxScheduleRules(host: TimeboxHost, store: TimeboxStore) {
+  const { ValidationError, observations } = host
+  const { listProjectNames } = observations
+  const { deleteScheduleRule, listScheduleRules, writeScheduleRule } = store
+  /**
+   * The user's scheduling rules (docs/timeboxing.md § Scheduling rules): the 排程規則
+   * view, agent edits over /call, and the per-date check planning applies.
+   */
+
+  function projectNames(projects = listProjectNames()) {
+    const result = new Map<string, string>()
+    for (const project of projects) result.set(project.id, project.name)
+    return result
+  }
+
+  const toRule = (row: StoredScheduleRule, names: ReadonlyMap<string, string>): ScheduleRule => ({
+    id: row.id, text: row.text, effect: row.effect ?? null, summary: ruleSummary(row.effect ?? null, names), author: ruleAuthor(true, row.author), createdAt: row.createdAt, updatedAt: row.updatedAt
+  })
+
+  function timeboxScheduleRules(): ScheduleRules {
+    const projects = listProjectNames()
+    const names = projectNames(projects)
+    return { rules: listScheduleRules().map(row => toRule(row, names)), projects }
+  }
+
+  /** Open plans and drafts read again; a day already planned keeps its blocks until it is planned or edited next. */
+  const changed = () => { host.announce(localDate(Date.now())); return timeboxScheduleRules() }
+
+  function timeboxSaveScheduleRule(input: { id?: string; text: string; effect: ScheduleRuleEffect | null; author?: string }): ScheduleRules {
+    let clean: { text: string; effect: ScheduleRuleEffect | null }
+    try { clean = checkScheduleRule({ text: input?.text, effect: input?.effect }, new Set(listProjectNames().map(project => project.id))) }
+    catch (error) { throw new ValidationError(error instanceof Error ? error.message : '規則格式不正確。') }
+    const author = ruleAuthor(false, input.author)
+    if (input.id !== undefined && typeof input.id !== 'string') throw new ValidationError('規則編號格式不正確。')
+    const isNew = input.id === undefined
+    if (!writeScheduleRule({ id: input.id ?? `rule-${randomUUID()}`, ...clean, author }, isNew)) throw new ValidationError('這條規則已經不存在，請重新整理。')
+    return changed()
+  }
+
+  function timeboxRemoveScheduleRule(input: { id: string }): ScheduleRules {
+    if (typeof input?.id !== 'string' || !deleteScheduleRule(input.id)) throw new ValidationError('這條規則已經不存在，請重新整理。')
+    return changed()
+  }
+
+  /** For one date: the reason a rule keeps work of a project off it, or null when the date is open to it. */
+  function scheduleRulesOn(date: string): (projectId: string | null) => string | null {
+    const holding = scheduleForDate(store.ruleEffects(), date)
+    let names: Map<string, string> | null = null
+    return projectId => {
+      const rule = holding(projectId)
+      if (!rule) return null
+      names ??= projectNames()
+      return heldReason(ruleSummary(rule.effect ?? null, names))
+    }
+  }
+
+  return {
+    timeboxScheduleRules,
+    timeboxSaveScheduleRule,
+    timeboxRemoveScheduleRule,
+    scheduleRulesOn
+  }
+}
+
+export type TimeboxScheduleRules = ReturnType<typeof createTimeboxScheduleRules>
+
+type HandlerMap = {
+  [K in Exclude<keyof TimeboxProcedures, 'timebox.calendarSources' | 'timebox.selectCalendars' | 'timebox.googleAuthStart' | 'timebox.googleAuthFinish'>]: (...args: undefined extends TimeboxProcedures[K]['input']
+    ? [input?: TimeboxProcedures[K]['input']] : [input: TimeboxProcedures[K]['input']]) =>
+      TimeboxProcedures[K]['output'] | Promise<TimeboxProcedures[K]['output']>
+}
+
+export function createTimeboxHandlers(host: TimeboxHost, commands: ReturnType<typeof createTimeboxCommands>, store: TimeboxStore, rules: TimeboxScheduleRules) {
+  const { ValidationError } = host
+  const { saveTimeboxSettings } = store
+  const handlers = Object.fromEntries(timeboxActions().map(action => {
+    const [source, mode, name, method] = action.split(' ')
+    const methods = source === 'rule' ? rules : commands
+    const call = (methods as Record<string, (...args: never[]) => unknown>)[method]
+    if (typeof call !== 'function') throw new Error(`Missing timebox action: ${method}`)
+    return [`timebox.${name}`, mode === 'empty' ? () => call() : (input: never) => call(input)]
+  })) as HandlerMap
+  // Rejected settings are caller errors. Keep the asynchronous boundary.
+  return { ...handlers, 'timebox.saveSettings': async (input: Partial<TimeboxSettings>) => {
+    try { return await saveTimeboxSettings(input) }
+    catch (error) {
+      if (error instanceof ValidationError) throw error
+      throw new ValidationError(error instanceof Error ? error.message : '時間盒設定失敗。')
+    }
+  } }
 }

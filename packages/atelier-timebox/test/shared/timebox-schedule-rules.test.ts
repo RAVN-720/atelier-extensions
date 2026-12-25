@@ -1,7 +1,8 @@
 // @vitest-environment node
 import { describe,expect,it } from 'vitest'
 import type { ScheduleRuleEffect } from '../../src/shared/contracts/timebox'
-import { checkScheduleRule, ruleHolding, ruleSummary, scheduleForDate, weekdaysLabel } from '../../src/shared/timebox-time'
+import { ruleHolding, scheduleForDate } from '../../src/shared/timebox-rules'
+import { checkScheduleRule, ruleSummary, weekdaysLabel } from '../../src/shared/timebox-time'
 
 const weekdaysOnly: ScheduleRuleEffect = { kind: 'projectDays', projectIds: ['shop'], weekdays: [1, 2, 3, 4, 5] }
 

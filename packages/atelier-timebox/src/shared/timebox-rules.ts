@@ -3,8 +3,8 @@
  * estimates and due windows, and estimate learning. Pure and shared by
  * the daemon and clients. Reference: docs/timeboxing.md.
  */
-import type { NewItem, ClassSource, FragmentDue, WorkClass, RepeatRule, Weekday } from './contracts/timebox'
-import { addDays, isTimeboxDate, weekdayName, weekdayOf } from './timebox-time'
+import type { ScheduleRuleEffect, NewItem, ClassSource, FragmentDue, WorkClass, RepeatRule, Weekday } from './contracts/timebox'
+import { dayMask, addDays, isTimeboxDate, weekdayName, weekdayOf } from './timebox-time'
 
 import { wasm } from './timebox-wasm.json'
 
@@ -14,6 +14,12 @@ interface CalendarPolicy {
   calendar_end(start: number, end: number, minute: number): number
 }
 interface Engine extends CalendarPolicy {
+  settings_error(start: number, end: number, noStart: boolean, noEnd: boolean, lunchStart: number, lunchEnd: number,
+    buffer: number, split: number, restAfter: number, rest: number): number
+  actions_ptr(): number
+  actions_len(): number
+  agent_author(stored: boolean, empty: boolean, agent: boolean): number
+  day_blocked(mask: number, weekday: number): number
   triage_limit(key: number): number
   blocking(stage: boolean, visit: boolean, running: boolean, awaiting: boolean, same: boolean): number
   morning(blocking: boolean, elapsed: number): number
@@ -34,6 +40,36 @@ interface Engine extends CalendarPolicy {
 const compiled = new WebAssembly.Module(Buffer.from(wasm, 'base64'))
 let instance: Engine | undefined
 const current = () => instance ??= new WebAssembly.Instance(compiled).exports as unknown as Engine
+
+export function timeboxActions() {
+  const api = current()
+  return Buffer.from(api.memory.buffer, api.actions_ptr(), api.actions_len()).toString().split('\0').filter(Boolean)
+}
+
+export function ruleAuthor(stored: boolean, author: unknown): 'user' | 'agent' {
+  return current().agent_author(stored, author == null || author === '', author === 'agent') ? 'agent' : 'user'
+}
+
+/** Index only blocked projects. Earlier rules have priority, including when
+ * two rules cover different groups that contain the same project. */
+export function scheduleForDate<R extends { effect: ScheduleRuleEffect | null }>(rules: readonly R[], date: string) {
+  const weekday = weekdayOf(date)
+  const blocked = new Map<string, R>()
+  for (const rule of rules) {
+    const effect = rule.effect
+    if (effect?.kind !== 'projectDays') continue
+    if (Number.isNaN(weekday) ? effect.weekdays.includes(weekday) : !current().day_blocked(dayMask(effect.weekdays, false), weekday)) continue
+    for (const project of effect.projectIds) if (!blocked.has(project)) blocked.set(project, rule)
+  }
+  return (projectId: string | null): R | null => projectId ? blocked.get(projectId) ?? null : null
+}
+
+export function ruleHolding<R extends { effect: ScheduleRuleEffect | null }>(rules: readonly R[], projectId: string | null, date: string): R | null {
+  return projectId ? scheduleForDate(rules, date)(projectId) : null
+}
+
+/** Reason on a held item: 「排程規則：工作專案只排在週一到週五」. */
+export const heldReason = (summary: string) => `排程規則：${summary}`
 
 export const calendarPolicy = (): CalendarPolicy => current()
 
@@ -77,6 +113,16 @@ export interface TimeboxSettings {
   restMinutes: number
 }
 
+const settingsErrors = ['',
+  '工作時間要是同一天內的開始與結束（分鐘）。',
+  '午休的開始與結束要一起設定或一起關閉。',
+  '午休時間不正確。',
+  '緩衝要是 0–60 分。',
+  '拆分門檻要是 15–240 分。',
+  '連續工作多久要休息，要是 30–480 分。',
+  '休息要是 5–60 分。'
+]
+
 export const DEFAULT_TIMEBOX_SETTINGS: TimeboxSettings = Object.freeze({
   workStart: 9 * 60 + 30,
   workEnd: 18 * 60 + 30,
@@ -92,19 +138,16 @@ export const DEFAULT_TIMEBOX_SETTINGS: TimeboxSettings = Object.freeze({
 export const MORNING_END = 12 * 60
 
 /** Validates a settings patch; returns the merged settings or throws a Chinese message. */
-export function mergeTimeboxSettings(current: TimeboxSettings, patch: Partial<TimeboxSettings>): TimeboxSettings {
+export function mergeTimeboxSettings(previous: TimeboxSettings, patch: Partial<TimeboxSettings>): TimeboxSettings {
   const allowed = Object.keys(DEFAULT_TIMEBOX_SETTINGS)
   if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new Error('時間盒設定格式不正確。')
   if (Object.keys(patch).some(key => !allowed.includes(key))) throw new Error('時間盒設定含有不支援的欄位。')
-  const next = { ...current, ...patch }
-  const minute = (value: unknown) => Number.isInteger(value) && (value as number) >= 0 && (value as number) <= 24 * 60
-  if (!minute(next.workStart) || !minute(next.workEnd) || next.workStart >= next.workEnd) throw new Error('工作時間要是同一天內的開始與結束（分鐘）。')
-  if ((next.lunchStart === null) !== (next.lunchEnd === null)) throw new Error('午休的開始與結束要一起設定或一起關閉。')
-  if (next.lunchStart !== null && (!minute(next.lunchStart) || !minute(next.lunchEnd) || next.lunchStart >= next.lunchEnd!)) throw new Error('午休時間不正確。')
-  if (!Number.isInteger(next.bufferMinutes) || next.bufferMinutes < 0 || next.bufferMinutes > 60) throw new Error('緩衝要是 0–60 分。')
-  if (!Number.isInteger(next.splitMinutes) || next.splitMinutes < 15 || next.splitMinutes > 240) throw new Error('拆分門檻要是 15–240 分。')
-  if (!Number.isInteger(next.restAfterMinutes) || next.restAfterMinutes < 30 || next.restAfterMinutes > 480) throw new Error('連續工作多久要休息，要是 30–480 分。')
-  if (!Number.isInteger(next.restMinutes) || next.restMinutes < 5 || next.restMinutes > 60) throw new Error('休息要是 5–60 分。')
+  const next = { ...previous, ...patch }
+  const number = (value: unknown) => typeof value === 'number' ? value : NaN
+  const error = current().settings_error(number(next.workStart), number(next.workEnd),
+    next.lunchStart === null, next.lunchEnd === null, number(next.lunchStart), number(next.lunchEnd),
+    number(next.bufferMinutes), number(next.splitMinutes), number(next.restAfterMinutes), number(next.restMinutes))
+  if (error) throw new Error(settingsErrors[error])
   return next
 }
 
