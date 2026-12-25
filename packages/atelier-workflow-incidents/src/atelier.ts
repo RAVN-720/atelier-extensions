@@ -1,3 +1,4 @@
+import { incidentPolicy } from './assessment'
 import type Database from 'better-sqlite3'
 import type { IncidentEnd } from '@atelier-main/workflow-incident-types'
 import type { WorkflowIncidentHost } from '@atelier-main/workflow-incident-host'
@@ -12,6 +13,7 @@ const RECOVERY = 'Incident recovery execution; recursive monitoring excluded'
 const SYSTEM = 'System conversation (incident, owner or loop owner); its prompts are automated, not Atelier work for the user'
 const OWNER_TASK = 'Task started by an owner; counted apart from the user\'s work'
 const EXPLICIT = 'Explicitly excluded session'
+const reasons = [null, RECOVERY, SYSTEM, OWNER_TASK, EXPLICIT]
 const AUTOMATED = 'automated prompt (a schedule, an incident repair or the owner; not the user)'
 
 /** Settled DB rows cover both Codex and Claude, including failures before a CLI
@@ -36,8 +38,8 @@ function discoverAtelierIncidentEnds(db: Database.Database, host: string, since:
     for (const row of chats) {
       const identity = { id: `atelier-chat:${host}:${row.id}`, host, source: 'atelier-chat' as const, sessionId: row.session_id,
         turnId: row.id, endedAt: row.completed_at, locator: `chat.history conversationId=${row.conversation_id}` }
-      const reason = isIncidentSession(db, row.session_id, row.conversation_id) ? RECOVERY : row.system_conversation ? SYSTEM
-        : row.owner_task ? OWNER_TASK : row.session_id && excludedSessions.includes(row.session_id) ? EXPLICIT : null
+      const reason = reasons[incidentPolicy.sourceReason(isIncidentSession(db, row.session_id, row.conversation_id),
+        !!row.system_conversation, !!row.owner_task, !!row.session_id && excludedSessions.includes(row.session_id))]
       if (reason) { excludeEnd(db, { ...identity, outcome: 'excluded', evidence: '', incomplete: false }, reason); continue }
       const messages = db.prepare(`SELECT id,role,created_at,substr(content,1,12000) AS content FROM messages WHERE conversation_id=? AND created_at<=?
         ORDER BY created_at DESC,rowid DESC LIMIT 30`).all(row.conversation_id, row.completed_at) as Array<{ id: string; role: string; content: string; created_at: number }>
@@ -62,27 +64,35 @@ function discoverAtelierIncidentEnds(db: Database.Database, host: string, since:
         evidence, incomplete: earlier.length > 8000 || execution.length > 24000 || messages.length === 30 || !execution
           || asked.length > 8000 || task.length > 8000 || !!context?.truncated || hitsBound(questions.flatMap(q => [q.title, q.description])) })) count++
     }
-    const stages = db.prepare(`SELECT r.id,r.task_id,r.node_id,r.visit_id,r.session_id,r.status,substr(r.error,1,12001) AS error,r.error_code,
-      substr(r.output,1,12001) AS output,r.input_tokens,r.completed_at,substr(t.title,1,601) AS title,substr(n.name,1,601) AS node_name,
-      substr(n.goal,1,4001) AS goal,substr(w.name,1,601) AS workflow_name,r.task_id IN (${OWNER_TASK_IDS_SQL}) AS owner_task
-      FROM task_stage_records r JOIN tasks t ON t.id=r.task_id LEFT JOIN workflow_nodes n ON n.id=r.node_id
-      LEFT JOIN workflows w ON w.id=COALESCE(n.workflow_id,t.workflow_id)
+    // Snapshot just the identity and scope before inserting receipts. Load
+    // one eligible stage's potentially large evidence at a time in this transaction.
+    const stages = db.prepare(`SELECT r.id,r.task_id,r.session_id,r.completed_at,r.task_id IN (${OWNER_TASK_IDS_SQL}) AS owner_task
+      FROM task_stage_records r JOIN tasks t ON t.id=r.task_id
       WHERE r.completed_at>=? AND NOT EXISTS (SELECT 1 FROM workflow_incident_ends e WHERE e.id='atelier-stage:'||?||':'||r.id)
       ORDER BY r.completed_at,r.id LIMIT 32`).all(since, host) as Array<{
-        id: string; task_id: string; node_id: string; visit_id: string | null; session_id: string | null; status: string; error: string | null
-        error_code: string | null; output: string | null; input_tokens: number | null; completed_at: number; title: string; node_name: string | null
-        goal: string | null; workflow_name: string | null; owner_task: number | null
+        id: string; task_id: string; session_id: string | null; completed_at: number; owner_task: number | null
       }>
-    for (const row of stages) {
-      const identity = { id: `atelier-stage:${host}:${row.id}`, host, source: 'atelier-stage' as const, sessionId: row.session_id,
-        turnId: row.id, endedAt: row.completed_at, locator: `task=${row.task_id} record=${row.id}` }
-      const reason = isCircuitRecoveryTask(db, row.task_id) || isIncidentSession(db, row.session_id) ? RECOVERY
-        : row.owner_task ? OWNER_TASK : row.session_id && excludedSessions.includes(row.session_id) ? EXPLICIT : null
+    const detail = db.prepare(`SELECT r.node_id,r.visit_id,r.status,substr(r.error,1,12001) AS error,r.error_code,
+      substr(r.output,1,12001) AS output,r.input_tokens,substr(t.title,1,601) AS title,substr(n.name,1,601) AS node_name,
+      substr(n.goal,1,4001) AS goal,substr(w.name,1,601) AS workflow_name
+      FROM task_stage_records r JOIN tasks t ON t.id=r.task_id LEFT JOIN workflow_nodes n ON n.id=r.node_id
+      LEFT JOIN workflows w ON w.id=COALESCE(n.workflow_id,t.workflow_id) WHERE r.id=?`)
+    for (const stage of stages) {
+      const identity = { id: `atelier-stage:${host}:${stage.id}`, host, source: 'atelier-stage' as const, sessionId: stage.session_id,
+        turnId: stage.id, endedAt: stage.completed_at, locator: `task=${stage.task_id} record=${stage.id}` }
+      const reason = reasons[incidentPolicy.sourceReason(isCircuitRecoveryTask(db, stage.task_id) ||
+        isIncidentSession(db, stage.session_id), false, !!stage.owner_task,
+        !!stage.session_id && excludedSessions.includes(stage.session_id))]
       if (reason) { excludeEnd(db, { ...identity, outcome: 'excluded', evidence: '', incomplete: false }, reason); continue }
+      const row = detail.get(stage.id) as {
+        node_id: string; visit_id: string | null; status: string; error: string | null; error_code: string | null
+        output: string | null; input_tokens: number | null; title: string; node_name: string | null
+        goal: string | null; workflow_name: string | null
+      }
       // A stop to ask the user is judged too: was the question avoidable? It
       // gets the task, workflow, stage and earlier answers to decide that.
       const awaiting = row.error_code === 'awaiting_user'
-      const context = awaiting ? taskContextSnapshot(db, row.task_id, { visitId: row.visit_id, nodeId: row.node_id, recordId: row.id }) : null
+      const context = awaiting ? taskContextSnapshot(db, stage.task_id, { visitId: row.visit_id, nodeId: row.node_id, recordId: stage.id }) : null
       // output is the persisted stage result metadata, NOT raw stdout/tool logs.
       const evidence = redactedJson({ task: row.title, workflow: row.workflow_name, node: row.node_name, ...(context ? {} : { goal: row.goal }),
         status: row.status, errorCode: row.error_code, error: row.error, inputTokens: row.input_tokens, ...(context ? { context: context.context } : {}), result: row.output })

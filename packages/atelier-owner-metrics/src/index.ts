@@ -1,8 +1,7 @@
-import {createEfficiencyMetrics} from './efficiency-metrics'
+import { createEfficiencyMetrics, createWorkLedger } from './efficiency-metrics'
 import { createAtelierOwnerScoreboard } from './atelier-owner-scoreboard'
 import { createOwnerKpi } from './owner-kpi'
 import { createOwnerMetrics as createMetricsModule } from './owner-metrics'
-import { createWorkLedger } from './work-ledger'
 import { createWorkPointsV2 } from './work-points-v2'
 import { createUserEngagement } from './user-engagement'
 import { createUserMood } from './user-mood'
@@ -17,7 +16,7 @@ const modules3 = { ...modules2, 'owner-kpi': createOwnerKpi(host, modules2) }
 const modules4 = { ...modules3, 'user-mood': createUserMood(host, modules3) }
 const modulesEfficiency = {...modules4,'efficiency-metrics':createEfficiencyMetrics(host,modules4)}
 const modules5 = { ...modulesEfficiency, 'owner-metrics': createMetricsModule(host, modulesEfficiency) }
-const modules6 = { ...modules5, 'work-ledger': createWorkLedger(host, modules5) }
+const modules6 = { ...modules5, 'work-ledger': createWorkLedger(host) }
 return modules6
 }
 interface ActivationContext {

@@ -59,3 +59,14 @@ it('gives every stage end its error code and workflow name', () => {
   expect(JSON.parse(end.evidence)).toMatchObject({ task: 'Scroll issue', workflow: 'Shop delivery', node: 'Intake', errorCode: 'tool_failure', error: 'Build tool crashed' })
   expect(JSON.parse(end.evidence)).not.toHaveProperty('context')
 })
+
+it('records excluded stage identity without reading its output', () => {
+  insert('owner_task_links', { task_id: 't', bet_id: 'bet', request_id: 'req', created_at: 1 })
+  db.prepare("UPDATE task_stage_records SET output='excluded sentinel' WHERE id='s'").run()
+  db.function('substr', (value: unknown, start: number, count: number) => {
+    if (value === 'excluded sentinel') throw new Error('Unexpected evidence read')
+    return value === null ? null : String(value).slice(start - 1, start - 1 + count)
+  })
+  expect(discoverAtelierIncidentEnds(db, 'host', 0)).toBe(0)
+  expect(readAssessment(db, 'atelier-stage:host:s')).toMatchObject({ status: 'excluded', end: { evidence: '' } })
+})

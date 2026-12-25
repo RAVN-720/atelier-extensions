@@ -115,6 +115,30 @@ describe('ledger against the database', () => {
   })
 
   describe('reconcileWorkLedger', () => {
+    it('settles complete pages once even as writes change the candidate set', async () => {
+      const ids = db().transaction(() => Array.from({ length: 513 }, (_, i) =>
+        task({ status: i % 2 ? 'done' : 'canceled', completedAt: 4200 })))()
+      db().exec("INSERT INTO work_units (task_id,origin,status,points,completed_at_seen,created_at,updated_at) SELECT id,'live','credited',6,4100,0,0 FROM tasks")
+      await reconcileWorkLedger(5000)
+      await idle()
+      await reconcileWorkLedger(5100)
+      await idle()
+      expect(db().prepare("SELECT count(*) FROM work_units WHERE status='credited' AND reopens=1 AND credited_points=4 AND updated_at=5000").pluck().get()).toBe(256)
+      expect(db().prepare("SELECT count(*) FROM work_units WHERE status='canceled' AND credited_points=0 AND updated_at=5000").pluck().get()).toBe(257)
+      setTask(ids[0], 'done', 5300)
+      await reconcileWorkLedger(5400)
+      await idle()
+      expect(unit(ids[0])).toMatchObject({ status: 'credited', credited_points: 6, reopens: 0 })
+    })
+    it('keeps the 2,000 UTF-16 unit note limit with emoji and embedded zeroes', async () => {
+      const notes = '😀'.repeat(999) + 'a😀z'
+      task({ title: 'First', notes })
+      task({ title: 'Second', notes: 'a\u0000b' })
+      const assess = vi.fn(async (_: string) => assessment(1, 0, 1, 0))
+      await reconcileWorkLedger(5000, { assess })
+      await idle()
+      expect(assess.mock.calls.map(([body]) => body)).toEqual(['Second\n\na\u0000b', 'First\n\n' + notes.slice(0, 2000)])
+    })
     it('tags tasks older than installation as backfill', async () => {
       const old = task({ createdAt: 500 }), fresh = task({ createdAt: 5000 })
       await reconcileWorkLedger(10_000, { assess: async () => { throw new Error('skip') } })

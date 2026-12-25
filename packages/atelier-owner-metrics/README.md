@@ -31,3 +31,8 @@ The engagement report streams ordered presence times and uses Rust counters
 for sessions and capped deductions. Only numerical values enter the module.
 The action projection skips message bodies. The report reads short labels,
 while the classifier retains its full text and reply context.
+
+The intake ledger uses the Rust metrics kernel for clamped points, rework
+discounts, reopen decisions and retry timing. The host applies changes in
+pages of 256 keys inside one transaction and retains the existing policy
+identity checks for asynchronous assessments.

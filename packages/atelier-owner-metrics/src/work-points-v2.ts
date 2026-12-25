@@ -22,7 +22,7 @@ const { lastJsonValue } = host["___shared_model_json"]
  * task once its release tail succeeded or git shows its commit on the default
  * branch, any other task once it is done. Credit is attributed again on every
  * settle (attributeWorkPoints), so a reopen or cancel moves it. The
- * v1 ledger (work-ledger.ts) keeps its intake estimate for routing; v2 stores
+ * v1 ledger (efficiency-metrics.ts) keeps its intake estimate for routing; v2 stores
  * that estimate beside the judgment. A reconciler on the owners sweep.
  * Docs: docs/efficiency.md, docs/atelier-owner.md.
  */

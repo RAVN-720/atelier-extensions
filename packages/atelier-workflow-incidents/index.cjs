@@ -19,133 +19,13 @@ var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: tru
 // src/index.ts
 var index_exports = {};
 __export(index_exports, {
-  activate: () => activate
+  activate: () => activate,
+  createDetector: () => createDetector
 });
 module.exports = __toCommonJS(index_exports);
 
-// src/atelier.ts
-function createAtelierDiscovery(capabilities) {
-  const { enqueueIncidentEnd, isIncidentSession, isCircuitRecoveryTask, saveAssessment } = capabilities.store;
-  const { workflowSettings, isProviderRateLimit } = capabilities.policy;
-  const { redactIncidentText, hitsBound, redactedJson, taskContextSnapshot } = capabilities.provenance;
-  const { ownerTaskIdsSql: OWNER_TASK_IDS_SQL, systemConversationIdsSql: SYSTEM_CONVERSATION_IDS_SQL } = capabilities.identity;
-  const RECOVERY = "Incident recovery execution; recursive monitoring excluded";
-  const SYSTEM = "System conversation (incident, owner or loop owner); its prompts are automated, not Atelier work for the user";
-  const OWNER_TASK = "Task started by an owner; counted apart from the user's work";
-  const EXPLICIT = "Explicitly excluded session";
-  const AUTOMATED = "automated prompt (a schedule, an incident repair or the owner; not the user)";
-  function discoverAtelierIncidentEnds(db, host, since) {
-    return db.transaction(() => {
-      let count = 0;
-      const excludedSessions = workflowSettings(db, host).excludedSessionIds;
-      const chats = db.prepare(`SELECT t.id,t.session_id,t.conversation_id,t.user_message_id,t.started_at,t.completed_at,t.interrupted_at,t.internal,c.task_id,
-      t.conversation_id IN (${SYSTEM_CONVERSATION_IDS_SQL}) AS system_conversation,
-      c.task_id IS NOT NULL AND c.task_id IN (${OWNER_TASK_IDS_SQL}) AS owner_task
-      FROM chat_turns t JOIN conversations c ON c.id=t.conversation_id
-      WHERE t.completed_at>=? AND c.session_owner LIKE ?
-      AND NOT EXISTS (SELECT 1 FROM workflow_incidents i WHERE i.conversation_id=t.conversation_id)
-      AND NOT EXISTS (SELECT 1 FROM workflow_incident_ends e WHERE e.id='atelier-chat:'||?||':'||t.id)
-      ORDER BY t.completed_at,t.id LIMIT 32`).all(since, `${host}:%`, host);
-      for (const row of chats) {
-        const identity = {
-          id: `atelier-chat:${host}:${row.id}`,
-          host,
-          source: "atelier-chat",
-          sessionId: row.session_id,
-          turnId: row.id,
-          endedAt: row.completed_at,
-          locator: `chat.history conversationId=${row.conversation_id}`
-        };
-        const reason = isIncidentSession(db, row.session_id, row.conversation_id) ? RECOVERY : row.system_conversation ? SYSTEM : row.owner_task ? OWNER_TASK : row.session_id && excludedSessions.includes(row.session_id) ? EXPLICIT : null;
-        if (reason) {
-          excludeEnd(db, { ...identity, outcome: "excluded", evidence: "", incomplete: false }, reason);
-          continue;
-        }
-        const messages = db.prepare(`SELECT id,role,created_at,substr(content,1,12000) AS content FROM messages WHERE conversation_id=? AND created_at<=?
-        ORDER BY created_at DESC,rowid DESC LIMIT 30`).all(row.conversation_id, row.completed_at);
-        const current = (m) => m.created_at >= row.started_at || m.id === row.user_message_id;
-        messages.reverse();
-        const role = (m) => row.internal && m.role === "user" && m.id === row.user_message_id ? AUTOMATED : m.role;
-        const format = (rows) => rows.map((m) => `${role(m)}: ${m.content}`).join("\n");
-        const earlier = format(messages.filter((m) => !current(m))), execution = format(messages.filter(current));
-        const questions = db.prepare(`SELECT request_key,substr(title,1,601) AS title,substr(description,1,3001) AS description,status FROM agent_interactions
-        WHERE scope_kind='chat-turn' AND scope_id=? AND scope_version=? AND created_at<=? AND (answered_at IS NULL OR answered_at>?)
-        AND NOT (status='cancelled' AND updated_at<=?) ORDER BY created_at DESC,id DESC LIMIT 3`).all(row.conversation_id, row.id, row.completed_at, row.completed_at, row.completed_at);
-        const context = questions.length && row.task_id ? taskContextSnapshot(db, row.task_id) : null;
-        const asked = questions.length ? redactedJson(questions) : "", task = context ? redactedJson(context.context) : "";
-        const raw = `${row.internal ? `This turn was started by an ${AUTOMATED}.
-` : ""}Earlier context (reference only, not current failure):
-${earlier.slice(-8e3)}
-Current execution (${row.started_at}..${row.completed_at}):
-${execution.slice(-24e3)}`;
-        const evidence = redactIncidentText(raw) + (asked ? `
-The turn ended waiting for the user to answer:
-${asked.slice(0, 8e3)}` : "") + (task ? `
-Task context:
-${task.slice(0, 8e3)}` : "");
-        if (enqueueIncidentEnd(db, {
-          ...identity,
-          outcome: row.interrupted_at ? "user-interrupted" : questions.length ? "awaiting_user" : "settled",
-          evidence,
-          incomplete: earlier.length > 8e3 || execution.length > 24e3 || messages.length === 30 || !execution || asked.length > 8e3 || task.length > 8e3 || !!context?.truncated || hitsBound(questions.flatMap((q) => [q.title, q.description]))
-        })) count++;
-      }
-      const stages = db.prepare(`SELECT r.id,r.task_id,r.node_id,r.visit_id,r.session_id,r.status,substr(r.error,1,12001) AS error,r.error_code,
-      substr(r.output,1,12001) AS output,r.input_tokens,r.completed_at,substr(t.title,1,601) AS title,substr(n.name,1,601) AS node_name,
-      substr(n.goal,1,4001) AS goal,substr(w.name,1,601) AS workflow_name,r.task_id IN (${OWNER_TASK_IDS_SQL}) AS owner_task
-      FROM task_stage_records r JOIN tasks t ON t.id=r.task_id LEFT JOIN workflow_nodes n ON n.id=r.node_id
-      LEFT JOIN workflows w ON w.id=COALESCE(n.workflow_id,t.workflow_id)
-      WHERE r.completed_at>=? AND NOT EXISTS (SELECT 1 FROM workflow_incident_ends e WHERE e.id='atelier-stage:'||?||':'||r.id)
-      ORDER BY r.completed_at,r.id LIMIT 32`).all(since, host);
-      for (const row of stages) {
-        const identity = {
-          id: `atelier-stage:${host}:${row.id}`,
-          host,
-          source: "atelier-stage",
-          sessionId: row.session_id,
-          turnId: row.id,
-          endedAt: row.completed_at,
-          locator: `task=${row.task_id} record=${row.id}`
-        };
-        const reason = isCircuitRecoveryTask(db, row.task_id) || isIncidentSession(db, row.session_id) ? RECOVERY : row.owner_task ? OWNER_TASK : row.session_id && excludedSessions.includes(row.session_id) ? EXPLICIT : null;
-        if (reason) {
-          excludeEnd(db, { ...identity, outcome: "excluded", evidence: "", incomplete: false }, reason);
-          continue;
-        }
-        const awaiting = row.error_code === "awaiting_user";
-        const context = awaiting ? taskContextSnapshot(db, row.task_id, { visitId: row.visit_id, nodeId: row.node_id, recordId: row.id }) : null;
-        const evidence = redactedJson({
-          task: row.title,
-          workflow: row.workflow_name,
-          node: row.node_name,
-          ...context ? {} : { goal: row.goal },
-          status: row.status,
-          errorCode: row.error_code,
-          error: row.error,
-          inputTokens: row.input_tokens,
-          ...context ? { context: context.context } : {},
-          result: row.output
-        });
-        if (enqueueIncidentEnd(db, {
-          ...identity,
-          outcome: awaiting ? "awaiting_user" : row.status,
-          evidence: evidence.slice(0, 32e3),
-          incomplete: evidence.length > 32e3 || !!context?.truncated || hitsBound([row.error, row.output, row.title, row.node_name, row.goal, row.workflow_name]),
-          providerRateLimited: isProviderRateLimit(row.error)
-        })) count++;
-      }
-      return count;
-    })();
-  }
-  function excludeEnd(db, end, reason) {
-    enqueueIncidentEnd(db, end);
-    saveAssessment(db, { end, status: "excluded", attempts: 0, nextAt: 0, error: reason });
-  }
-  return discoverAtelierIncidentEnds;
-}
-
 // src/judge-wasm.json
-var wasm = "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IQkgC0EBaiELDAILIAdBH3EhCCAJQYGAhIAAai0AAEE/cUEGdCAJQYKAhIAAai0AAEE/cXIhBQJAAkAgB0FwTw0AIAUgCEEMdHIhByAJQQNqIQkMAQsgBUEGdCAJQYOAhIAAai0AAEE/cXIgCEESdEGAgPAAcXIhByAJQQRqIQkLIAdBgIAESQ0AIAdB/wdxQYC4f3IhCgsgC0EBaiELDAALCyACQYDAAGokgICAgAAgAAsGAEHQjAELNABBAEF/IABBAWoiAEF/IAAbIgAgAWoiASABIABJGyIAQcA+QcC7ASACG2siAiACIABLGwsIAEG0g4SAAAsFAEHqAQtDAQF/QQAgA71C////////////AINC//////////f/AFUgAEEBc3IiAGsiBSAFQQFBAkEBIAMgBGYbIAIbIAAbIAEbC3YBAn9BACEBAkACQCAAQRRLDQAgAEEDdCIAKAKMgoSAACECAkACQCAAKAKQgoSAAEF8ag4IAAICAgICAQMCCyACKAAAQfTK4aMHRg8LIAJB9IGEgABBChCLgICAAEUhAQsgAQ8LIAJB/oGEgABBCxCLgICAAEULSgEDf0EAIQMCQCACRQ0AAkADQCAALQAAIgQgAS0AACIFRw0BIABBAWohACABQQFqIQEgAkF/aiICRQ0CDAALCyAEIAVrIQMLIAMLC6cFAQBBgIAEC54FCuKApltldmlkZW5jZSBjbGlwcGVkIHRvIGZpdCB0aGUganVkZ2UgcmVxdWVzdF3igKYKc2Vzc2lvbl9tZXRhZXZlbnRfbXNncmVzcG9uc2VfaXRlbWVycm9ydGFza19zdGFydGVkdHVybl9mYWlsZWR0YXNrX2NvbXBsZXRldHVybl9hYm9ydGVkbWVzc2FnZWl0ZW1fY29tcGxldGVkdXNlcmFzc2lzdGFudGFuYWx5c2lzQ29tbWFuZEV4ZWN1dGlvbmNvbW1hbmRFeGVjdXRpb25NY3BUb29sQ2FsbG1jcFRvb2xDYWxsZmFpbGVkdGV4dGlucHV0X3RleHRvdXRwdXRfdGV4dAAAADMAAQAMAAAAPwABAAkAAABIAAEADQAAAFUAAQAFAAAAWgABAAwAAABmAAEACwAAAHEAAQANAAAAfgABAAwAAACKAAEABwAAAJEAAQAOAAAAnwABAAQAAACjAAEACQAAAKwAAQAIAAAAtAABABAAAADEAAEAEAAAANQAAQALAAAA3wABAAsAAADqAAEABgAAAPAAAQAEAAAA9AABAAoAAAD+AAEACwAAAHNlc3Npb25fbWV0YSBldmVudF9tc2cgcmVzcG9uc2VfaXRlbSBlcnJvciB0YXNrX3N0YXJ0ZWQgdHVybl9mYWlsZWQgdGFza19jb21wbGV0ZSB0dXJuX2Fib3J0ZWQgbWVzc2FnZSBpdGVtX2NvbXBsZXRlZCB1c2VyIGFzc2lzdGFudCBhbmFseXNpcyBDb21tYW5kRXhlY3V0aW9uIGNvbW1hbmRFeGVjdXRpb24gTWNwVG9vbENhbGwgbWNwVG9vbENhbGwgZmFpbGVkIHRleHQgaW5wdXRfdGV4dCBvdXRwdXRfdGV4dA==";
+var wasm = "AGFzbQEAAAABRwpgA39/fwBgA39/fwF/YAR/fHx/AX9gAX8Bf2AHf39/f39/fwF/YAJ/fwF/YAR/f39/AX9gAnx8AXxgAAF/YAV/f398fAF/Ag4BBWp1ZGdlBGZpbGwAAAMSEQECAwQFBgcBCAEGCAgJAwEHBAUBcAEBAQUDAQACBhYDfwFBgIAEC38AQZ6FBAt/AEGghQQLB/kBEgZtZW1vcnkCAA9hbGxvd19jYW5kaWRhdGUAAQhlbGlnaWJsZQACD2VzdGltYXRlX3Rva2VucwADDGV2ZW50X2FjdGlvbgAEDGZpdF9ldmlkZW5jZQAFDW5hdGl2ZV9yZWFzb24ABgxuYXRpdmVfc2luY2UABwxwcm92ZXNfc2NvcGUACA5yZXF1ZXN0X2J1ZGdldAAJCnNraXBfdW5pdHMACg1zb3VyY2VfcmVhc29uAAsEdGFncwAMCHRhZ3NfbGVuAA0IdGVybWluYWwADgt2aXNpYmxlX3RhZwAPCl9fZGF0YV9lbmQDAQtfX2hlYXBfYmFzZQMCCuUXERsAIABBKElBfyABIAJqIgIgAiABSRtB8S5JcQsQACADIAAgASACY3JyQQFzC+wCAQl/I4CAgIAAQYDAAGsiASSAgICAAEEAIQICQEGAwABFDQAgAUEAQYDAAPwLAAsCQCAARQ0AQQAhAyAAIQRBACECA0AgAyAEQYAgIARBgCBJGyIFIAEQgICAgAAgASEGIAUhB0EAIQgDQCAIIAYvAQAiCUGADmpB//8DcUGABEkgCUGAo39qQf//A3FBgOMBSSAJQYCoAWpB//8DcUGw1wBJcnIgCUGAAmpB//8DcUHwAUlyaiEIIAZBAmohBiAHQX9qIgcNAAsgBSADaiEDIAggAmohAiAEIAVrIgQNAAsLQQAhBgNAIAEgBmoiCUEAOwEAIAlBAmpBADsBACAJQQRqQQA7AQAgCUEGakEAOwEAIAlBCGpBADsBACAJQQpqQQA7AQAgCUEMakEAOwEAIAlBDmpBADsBACAGQRBqIgZBgMAARw0ACyABQYDAAGokgICAgAAgACACayIJQQJ2IAJqIAlBA3FBAEdqC7QGAQR/QQEhB0EAIQhBACEJQQEhCgJAIABBFEsNACAAQQN0IgAoApCChIAAIQkgACgCjIKEgAAhCgsCQCABQRRLDQAgAUEDdCIAKAKQgoSAACEIIAAoAoyChIAAIQcLAkACQAJAAkACQAJAIAlBe2oOCQIEBAQBBAQAAwQLIApBs4CEgABBDBCQgICAAA0DQQEhAAwECyAKQb+AhIAAQQkQkICAgAANAgJAAkACQAJAAkACQCAIQXtqDgoBCAgICAgCAAMFCAsgB0HagISAAEEMEJCAgIAADQNBAg8LIAdB1YCEgABBBRCQgICAAA0GQQQPCyAHQeaAhIAAQQsQkICAgAANBUHEAA8LIAdB8YCEgABBDRCQgICAAA0EQcAADwsgB0H+gISAAEEMEJCAgIAADQNBwAAPCyAHQZGBhIAAQQ4QkICAgAAhACAEQRRLDQIgAA0CIARBA3QiACgCjIKEgAAhAQJAAkAgACgCkIKEgABBdWoOBgEEBAQEAAQLQRAhAAJAIAFBtIGEgABBEBCQgICAAA0AIAYNBQwECyABQcSBhIAAQRAQkICAgAAhASAGRQ0DIAFFDQQMAwsCQAJAIAFB1IGEgABBCxCQgICAAA0AIAVBFU8NBAwBCyABQd+BhIAAQQsQkICAgAAhACAFQRRLDQMgAA0DCyAFQQN0IgAoAoyChIAAIQECQAJAIAAoApCChIAAQXtqDgIBAAQLIAFB6oGEgABBBhCQgICAAA0DQSAPCyABQdWAhIAAQQUQkICAgAANAkEgDwsgCkHVgISAAEEFEJCAgIAADQFBBA8LIApByICEgABBDRCQgICAACEAIAhBB0cNACAADQAgB0GKgYSAAEEHEJCAgIAAIQAgAkEUSw0AIAANACACQQN0IgAoAoyChIAAIQECQAJAAkAgACgCkIKEgABBfGoOBgADAwMDAQMLIAEoAABB9eaVkwdHDQIMAQsgAUGjgYSAAEEJEJCAgIAADQELAkAgA0EVSQ0AQQgPC0EIIQAgA0EDdCIBKAKQgoSAAEEIRw0BIAFBjIKEgABqKAIAKQAAQuHcheOW79y08wBSDQELQQAPCyAAC8kKAQ1/I4CAgIAAQYDAAGsiAiSAgICAAEEAIQMCQEGAwABFDQAgAkEAQYDAAPwLAAsCQCAARQ0AQQAhBCAAIQVBACEDA0AgBCAFQYAgIAVBgCBJGyIGIAIQgICAgAAgAiEHIAYhCEEAIQkDQCAJIAcvAQAiCkGADmpB//8DcUGABEkgCkGAo39qQf//A3FBgOMBSSAKQYCoAWpB//8DcUGw1wBJcnIgCkGAAmpB//8DcUHwAUlyaiEJIAdBAmohByAIQX9qIggNAAsgBiAEaiEEIAkgA2ohAyAFIAZrIgUNAAsLQQAhBwNAIAIgB2oiCkEAOwEAIApBAmpBADsBACAKQQRqQQA7AQAgCkEGakEAOwEAIApBCGpBADsBACAKQQpqQQA7AQAgCkEMakEAOwEAIApBDmpBADsBACAHQRBqIgdBgMAARw0AC0EAIQoCQCAAIANrIgdBAnYgA2ogB0EDcUEAR2oiBiABTQ0AQQAhCUEAIQsDQCAKQf//A3EhB0EAIQoCQCAHDQACQCAJQTNHDQACQCAAuCABuKIgBrij/AMiDEUNAANAAkBBgMAARSINDQAgAkEAQYDAAPwLAAsgDEEBdiEDQQAhDgJAIAxBAUYNAEEAIQQgAyEFQQAhDgNAIAQgBUGAICAFQYAgSRsiBiACEICAgIAAIAIhByAGIQhBACEJA0AgCSAHLwEAIgpBgA5qQf//A3FBgARJIApBgKN/akH//wNxQYDjAUkgCkGAqAFqQf//A3FBsNcASXJyIApBgAJqQf//A3FB8AFJcmohCSAHQQJqIQcgCEF/aiIIDQALIAYgBGohBCAJIA5qIQ4gBSAGayIFDQALCyAMIANrIQVBACEHA0AgAiAHaiIKQQA7AQAgCkECakEAOwEAIApBBGpBADsBACAKQQZqQQA7AQAgCkEIakEAOwEAIApBCmpBADsBACAKQQxqQQA7AQAgCkEOakEAOwEAIAdBEGoiB0GAwABHDQALQQAhAwJAIA0NACACQQBBgMAA/AsACwJAIAVFDQAgACAFayEEQQAhAwNAIAQgBUGAICAFQYAgSRsiBiACEICAgIAAIAIhByAGIQhBACEJA0AgCSAHLwEAIgpBgA5qQf//A3FBgARJIApBgKN/akH//wNxQYDjAUkgCkGAqAFqQf//A3FBsNcASXJyIApBgAJqQf//A3FB8AFJcmohCSAHQQJqIQcgCEF/aiIIDQALIAYgBGohBCAJIANqIQMgBSAGayIFDQALC0EAIQcDQCACIAdqIgpBADsBACAKQQJqQQA7AQAgCkEEakEAOwEAIApBBmpBADsBACAKQQhqQQA7AQAgCkEKakEAOwEAIApBDGpBADsBACAKQQ5qQQA7AQAgB0EQaiIHQYDAAEcNAAsCQCALIAwgA2sgDmtqIgpBAnYgAyAOamogCkEDcUEAR2ogAUsNACAMIQAMBgsgDLhEzczMzMzM7D+i/AMiDA0ACwtBACEADAMLAkAgCUGAgISAAGosAAAiB0F/TA0AIAlBAWohCSALQQFqIQsMAgsCQCAHQWBPDQAgCUECaiEJIAtBAWohCwwCCyAHQR9xIQggCUGBgISAAGotAABBP3FBBnQgCUGCgISAAGotAABBP3FyIQUCQAJAIAdBcE8NACAFIAhBDHRyIQcgCUEDaiEJDAELIAVBBnQgCUGDgISAAGotAABBP3FyIAhBEnRBgIDwAHFyIQcgCUEEaiEJCyAHQYCABEkNACAHQf8HcUGAuH9yIQoLIAtBAWohCwwACwsgAkGAwABqJICAgIAAIAALGABBAUEBQQFBAkEAIAMbIAIbIAEbIAAbCyEARAAAAAAAAPh/IAAgARCRgICAACAAIABiIAEgAWJyGwsNACAAIAIgAUEBc3JxCwYAQdCMAQs0AEEAQX8gAEEBaiIAQX8gABsiACABaiIBIAEgAEkbIgBBwD5BwLsBIAIbayICIAIgAEsbCxgAQQFBAkEDQQRBACADGyACGyABGyAAGwsIAEG0g4SAAAsFAEHqAQtDAQF/QQAgA71C////////////AINC//////////f/AFUgAEEBc3IiAGsiBSAFQQFBAkEBIAMgBGYbIAIbIAAbIAEbC3YBAn9BACEBAkACQCAAQRRLDQAgAEEDdCIAKAKMgoSAACECAkACQCAAKAKQgoSAAEF8ag4IAAICAgICAQMCCyACKAAAQfTK4aMHRg8LIAJB9IGEgABBChCQgICAAEUhAQsgAQ8LIAJB/oGEgABBCxCQgICAAEULSgEDf0EAIQMCQCACRQ0AAkADQCAALQAAIgQgAS0AACIFRw0BIABBAWohACABQQFqIQEgAkF/aiICRQ0CDAALCyAEIAVrIQMLIAMLFAAgASABIAAgACABYxsgACAAYhsLC6cFAQBBgIAEC54FCuKApltldmlkZW5jZSBjbGlwcGVkIHRvIGZpdCB0aGUganVkZ2UgcmVxdWVzdF3igKYKc2Vzc2lvbl9tZXRhZXZlbnRfbXNncmVzcG9uc2VfaXRlbWVycm9ydGFza19zdGFydGVkdHVybl9mYWlsZWR0YXNrX2NvbXBsZXRldHVybl9hYm9ydGVkbWVzc2FnZWl0ZW1fY29tcGxldGVkdXNlcmFzc2lzdGFudGFuYWx5c2lzQ29tbWFuZEV4ZWN1dGlvbmNvbW1hbmRFeGVjdXRpb25NY3BUb29sQ2FsbG1jcFRvb2xDYWxsZmFpbGVkdGV4dGlucHV0X3RleHRvdXRwdXRfdGV4dAAAADMAAQAMAAAAPwABAAkAAABIAAEADQAAAFUAAQAFAAAAWgABAAwAAABmAAEACwAAAHEAAQANAAAAfgABAAwAAACKAAEABwAAAJEAAQAOAAAAnwABAAQAAACjAAEACQAAAKwAAQAIAAAAtAABABAAAADEAAEAEAAAANQAAQALAAAA3wABAAsAAADqAAEABgAAAPAAAQAEAAAA9AABAAoAAAD+AAEACwAAAHNlc3Npb25fbWV0YSBldmVudF9tc2cgcmVzcG9uc2VfaXRlbSBlcnJvciB0YXNrX3N0YXJ0ZWQgdHVybl9mYWlsZWQgdGFza19jb21wbGV0ZSB0dXJuX2Fib3J0ZWQgbWVzc2FnZSBpdGVtX2NvbXBsZXRlZCB1c2VyIGFzc2lzdGFudCBhbmFseXNpcyBDb21tYW5kRXhlY3V0aW9uIGNvbW1hbmRFeGVjdXRpb24gTWNwVG9vbENhbGwgbWNwVG9vbENhbGwgZmFpbGVkIHRleHQgaW5wdXRfdGV4dCBvdXRwdXRfdGV4dA==";
 
 // src/assessment.ts
 var import_node_crypto = require("node:crypto");
@@ -164,7 +44,12 @@ function createIncidentAssessment(host, scope) {
       if (!row) return null;
       const config = workflowSettings(db, host2);
       const exclusion = !inspectionCurrent(db, row.end) ? "Operator inspection is stale; current task state changed" : row.end.source === "codex" && !config.nativeSources ? "Native sources are off; only work Atelier runs is judged" : nativeIncidentExclusion(row.end);
-      if (exclusion || row.end.endedAt < config.since || row.end.sessionId && config.excludedSessionIds.includes(row.end.sessionId)) {
+      if (!kernel.eligible(
+        !!exclusion,
+        row.end.endedAt,
+        config.since,
+        !!row.end.sessionId && config.excludedSessionIds.includes(row.end.sessionId)
+      )) {
         row.status = "excluded";
         row.error = exclusion ?? "Outside the active source scope";
         saveAssessment(db, row);
@@ -312,6 +197,10 @@ var kernel = new WebAssembly.Instance(new WebAssembly.Module(Buffer.from(wasm, "
 }).exports;
 var tags = Buffer.from(kernel.memory.buffer, kernel.tags(), kernel.tags_len()).toString("ascii").split(" ");
 var incidentPolicy = {
+  sourceReason: kernel.source_reason,
+  nativeReason: kernel.native_reason,
+  provesScope: kernel.proves_scope,
+  nativeSince: kernel.native_since,
   tag: (value) => typeof value === "string" ? tags.indexOf(value) : -1,
   action: kernel.event_action,
   visible: kernel.visible_tag,
@@ -399,18 +288,149 @@ function appendEvidence(previous, incoming, history = false) {
   return { value: Buffer.from(tail, "utf16le").toString("utf16le"), clipped: true };
 }
 
-// src/native.ts
-var import_node_fs2 = require("node:fs");
-var import_promises = require("node:fs/promises");
-var import_node_path2 = require("node:path");
+// src/atelier.ts
+function createAtelierDiscovery(capabilities) {
+  const { enqueueIncidentEnd, isIncidentSession, isCircuitRecoveryTask, saveAssessment } = capabilities.store;
+  const { workflowSettings, isProviderRateLimit } = capabilities.policy;
+  const { redactIncidentText, hitsBound, redactedJson, taskContextSnapshot } = capabilities.provenance;
+  const { ownerTaskIdsSql: OWNER_TASK_IDS_SQL, systemConversationIdsSql: SYSTEM_CONVERSATION_IDS_SQL } = capabilities.identity;
+  const RECOVERY = "Incident recovery execution; recursive monitoring excluded";
+  const SYSTEM = "System conversation (incident, owner or loop owner); its prompts are automated, not Atelier work for the user";
+  const OWNER_TASK = "Task started by an owner; counted apart from the user's work";
+  const EXPLICIT = "Explicitly excluded session";
+  const reasons = [null, RECOVERY, SYSTEM, OWNER_TASK, EXPLICIT];
+  const AUTOMATED = "automated prompt (a schedule, an incident repair or the owner; not the user)";
+  function discoverAtelierIncidentEnds(db, host, since) {
+    return db.transaction(() => {
+      let count = 0;
+      const excludedSessions = workflowSettings(db, host).excludedSessionIds;
+      const chats = db.prepare(`SELECT t.id,t.session_id,t.conversation_id,t.user_message_id,t.started_at,t.completed_at,t.interrupted_at,t.internal,c.task_id,
+      t.conversation_id IN (${SYSTEM_CONVERSATION_IDS_SQL}) AS system_conversation,
+      c.task_id IS NOT NULL AND c.task_id IN (${OWNER_TASK_IDS_SQL}) AS owner_task
+      FROM chat_turns t JOIN conversations c ON c.id=t.conversation_id
+      WHERE t.completed_at>=? AND c.session_owner LIKE ?
+      AND NOT EXISTS (SELECT 1 FROM workflow_incidents i WHERE i.conversation_id=t.conversation_id)
+      AND NOT EXISTS (SELECT 1 FROM workflow_incident_ends e WHERE e.id='atelier-chat:'||?||':'||t.id)
+      ORDER BY t.completed_at,t.id LIMIT 32`).all(since, `${host}:%`, host);
+      for (const row of chats) {
+        const identity = {
+          id: `atelier-chat:${host}:${row.id}`,
+          host,
+          source: "atelier-chat",
+          sessionId: row.session_id,
+          turnId: row.id,
+          endedAt: row.completed_at,
+          locator: `chat.history conversationId=${row.conversation_id}`
+        };
+        const reason = reasons[incidentPolicy.sourceReason(
+          isIncidentSession(db, row.session_id, row.conversation_id),
+          !!row.system_conversation,
+          !!row.owner_task,
+          !!row.session_id && excludedSessions.includes(row.session_id)
+        )];
+        if (reason) {
+          excludeEnd(db, { ...identity, outcome: "excluded", evidence: "", incomplete: false }, reason);
+          continue;
+        }
+        const messages = db.prepare(`SELECT id,role,created_at,substr(content,1,12000) AS content FROM messages WHERE conversation_id=? AND created_at<=?
+        ORDER BY created_at DESC,rowid DESC LIMIT 30`).all(row.conversation_id, row.completed_at);
+        const current = (m) => m.created_at >= row.started_at || m.id === row.user_message_id;
+        messages.reverse();
+        const role = (m) => row.internal && m.role === "user" && m.id === row.user_message_id ? AUTOMATED : m.role;
+        const format = (rows) => rows.map((m) => `${role(m)}: ${m.content}`).join("\n");
+        const earlier = format(messages.filter((m) => !current(m))), execution = format(messages.filter(current));
+        const questions = db.prepare(`SELECT request_key,substr(title,1,601) AS title,substr(description,1,3001) AS description,status FROM agent_interactions
+        WHERE scope_kind='chat-turn' AND scope_id=? AND scope_version=? AND created_at<=? AND (answered_at IS NULL OR answered_at>?)
+        AND NOT (status='cancelled' AND updated_at<=?) ORDER BY created_at DESC,id DESC LIMIT 3`).all(row.conversation_id, row.id, row.completed_at, row.completed_at, row.completed_at);
+        const context = questions.length && row.task_id ? taskContextSnapshot(db, row.task_id) : null;
+        const asked = questions.length ? redactedJson(questions) : "", task = context ? redactedJson(context.context) : "";
+        const raw = `${row.internal ? `This turn was started by an ${AUTOMATED}.
+` : ""}Earlier context (reference only, not current failure):
+${earlier.slice(-8e3)}
+Current execution (${row.started_at}..${row.completed_at}):
+${execution.slice(-24e3)}`;
+        const evidence = redactIncidentText(raw) + (asked ? `
+The turn ended waiting for the user to answer:
+${asked.slice(0, 8e3)}` : "") + (task ? `
+Task context:
+${task.slice(0, 8e3)}` : "");
+        if (enqueueIncidentEnd(db, {
+          ...identity,
+          outcome: row.interrupted_at ? "user-interrupted" : questions.length ? "awaiting_user" : "settled",
+          evidence,
+          incomplete: earlier.length > 8e3 || execution.length > 24e3 || messages.length === 30 || !execution || asked.length > 8e3 || task.length > 8e3 || !!context?.truncated || hitsBound(questions.flatMap((q) => [q.title, q.description]))
+        })) count++;
+      }
+      const stages = db.prepare(`SELECT r.id,r.task_id,r.session_id,r.completed_at,r.task_id IN (${OWNER_TASK_IDS_SQL}) AS owner_task
+      FROM task_stage_records r JOIN tasks t ON t.id=r.task_id
+      WHERE r.completed_at>=? AND NOT EXISTS (SELECT 1 FROM workflow_incident_ends e WHERE e.id='atelier-stage:'||?||':'||r.id)
+      ORDER BY r.completed_at,r.id LIMIT 32`).all(since, host);
+      const detail = db.prepare(`SELECT r.node_id,r.visit_id,r.status,substr(r.error,1,12001) AS error,r.error_code,
+      substr(r.output,1,12001) AS output,r.input_tokens,substr(t.title,1,601) AS title,substr(n.name,1,601) AS node_name,
+      substr(n.goal,1,4001) AS goal,substr(w.name,1,601) AS workflow_name
+      FROM task_stage_records r JOIN tasks t ON t.id=r.task_id LEFT JOIN workflow_nodes n ON n.id=r.node_id
+      LEFT JOIN workflows w ON w.id=COALESCE(n.workflow_id,t.workflow_id) WHERE r.id=?`);
+      for (const stage of stages) {
+        const identity = {
+          id: `atelier-stage:${host}:${stage.id}`,
+          host,
+          source: "atelier-stage",
+          sessionId: stage.session_id,
+          turnId: stage.id,
+          endedAt: stage.completed_at,
+          locator: `task=${stage.task_id} record=${stage.id}`
+        };
+        const reason = reasons[incidentPolicy.sourceReason(
+          isCircuitRecoveryTask(db, stage.task_id) || isIncidentSession(db, stage.session_id),
+          false,
+          !!stage.owner_task,
+          !!stage.session_id && excludedSessions.includes(stage.session_id)
+        )];
+        if (reason) {
+          excludeEnd(db, { ...identity, outcome: "excluded", evidence: "", incomplete: false }, reason);
+          continue;
+        }
+        const row = detail.get(stage.id);
+        const awaiting = row.error_code === "awaiting_user";
+        const context = awaiting ? taskContextSnapshot(db, stage.task_id, { visitId: row.visit_id, nodeId: row.node_id, recordId: stage.id }) : null;
+        const evidence = redactedJson({
+          task: row.title,
+          workflow: row.workflow_name,
+          node: row.node_name,
+          ...context ? {} : { goal: row.goal },
+          status: row.status,
+          errorCode: row.error_code,
+          error: row.error,
+          inputTokens: row.input_tokens,
+          ...context ? { context: context.context } : {},
+          result: row.output
+        });
+        if (enqueueIncidentEnd(db, {
+          ...identity,
+          outcome: awaiting ? "awaiting_user" : row.status,
+          evidence: evidence.slice(0, 32e3),
+          incomplete: evidence.length > 32e3 || !!context?.truncated || hitsBound([row.error, row.output, row.title, row.node_name, row.goal, row.workflow_name]),
+          providerRateLimited: isProviderRateLimit(row.error)
+        })) count++;
+      }
+      return count;
+    })();
+  }
+  function excludeEnd(db, end, reason) {
+    enqueueIncidentEnd(db, end);
+    saveAssessment(db, { end, status: "excluded", attempts: 0, nextAt: 0, error: reason });
+  }
+  return discoverAtelierIncidentEnds;
+}
 
-// src/scope.ts
+// src/native.ts
 var import_node_fs = require("node:fs");
+var import_promises = require("node:fs/promises");
 var import_node_path = require("node:path");
 var NATIVE_INCIDENT_SCOPE_VERSION = 1;
 function createNativeScope(dataPath) {
-  const dataDir = dataPath;
   const HEADER_BYTES = 64 * 1024;
+  let header;
   const record = (value) => value !== null && typeof value === "object" && !Array.isArray(value) ? value : {};
   const canonicalDirectory = (path) => {
     try {
@@ -423,14 +443,19 @@ function createNativeScope(dataPath) {
     const metadata = record(value);
     const sessionId = typeof metadata.id === "string" && metadata.id ? metadata.id : typeof metadata.session_id === "string" && metadata.session_id ? metadata.session_id : null;
     const cwd = typeof metadata.cwd === "string" ? metadata.cwd : null;
-    const child = metadata.thread_source === "subagent" || !!record(metadata.source).subagent || !!metadata.parent_thread_id;
-    const helperDirectory = (0, import_node_path.join)(dataDir(), "helper");
+    const helperDirectory = (0, import_node_path.join)(dataPath(), "helper");
     const helper = !!cwd && (0, import_node_path.isAbsolute)(cwd) && ((0, import_node_path.resolve)(cwd) === (0, import_node_path.resolve)(helperDirectory) || canonicalDirectory(cwd) === canonicalDirectory(helperDirectory));
+    const reason = incidentPolicy.nativeReason(
+      metadata.thread_source === "subagent",
+      !!record(metadata.source).subagent,
+      !!metadata.parent_thread_id,
+      helper
+    );
     return {
       sessionId,
       cwd,
-      excluded: child || helper,
-      ...child ? { reason: "Native child session is outside incident monitoring scope" } : helper ? { reason: "Atelier internal helper session is outside incident monitoring scope" } : {}
+      excluded: !!reason,
+      ...reason === 1 ? { reason: "Native child session is outside incident monitoring scope" } : reason === 2 ? { reason: "Atelier internal helper session is outside incident monitoring scope" } : {}
     };
   }
   function readNativeIncidentScope(path, expectedSessionId) {
@@ -438,18 +463,19 @@ function createNativeScope(dataPath) {
     try {
       fd = (0, import_node_fs.openSync)(path, import_node_fs.constants.O_RDONLY | import_node_fs.constants.O_NOFOLLOW);
       if (!(0, import_node_fs.fstatSync)(fd).isFile()) return null;
-      const bytes = Buffer.alloc(HEADER_BYTES);
+      const bytes = header ??= Buffer.alloc(HEADER_BYTES);
       const count = (0, import_node_fs.readSync)(fd, bytes, 0, bytes.length, 0);
       const newline = bytes.subarray(0, count).indexOf(10);
       if (newline < 0) return null;
       const event = record(JSON.parse(bytes.subarray(0, newline).toString("utf8")));
       if (event.type !== "session_meta") return null;
       const scope = nativeMetadataScope(event.payload);
-      if (!scope.sessionId || expectedSessionId && scope.sessionId !== expectedSessionId) return null;
+      if (!incidentPolicy.provesScope(!!scope.sessionId, !!expectedSessionId, scope.sessionId === expectedSessionId)) return null;
       return scope;
     } catch {
       return null;
     } finally {
+      header?.fill(0);
       if (fd !== void 0) (0, import_node_fs.closeSync)(fd);
     }
   }
@@ -459,8 +485,6 @@ function createNativeScope(dataPath) {
   }
   return { nativeMetadataScope, readNativeIncidentScope, nativeIncidentExclusion };
 }
-
-// src/native.ts
 var newIncidentCursor = (identity) => ({ offset: 0, identity, sessionId: null, turnId: null, history: "", current: "", incomplete: false });
 function createIncidentDecoder(host, scope) {
   const { redactIncidentText } = host.provenance;
@@ -556,8 +580,8 @@ function createNativeDiscovery(host, scope, consumeIncidentEvent) {
     async function walk(path) {
       for (const entry of await (0, import_promises.readdir)(path, { withFileTypes: true })) {
         if (!active2()) return;
-        if (entry.isDirectory()) await walk((0, import_node_path2.join)(path, entry.name));
-        else if (entry.isFile() && entry.name.endsWith(".jsonl")) paths.push((0, import_node_path2.join)(path, entry.name));
+        if (entry.isDirectory()) await walk((0, import_node_path.join)(path, entry.name));
+        else if (entry.isFile() && entry.name.endsWith(".jsonl")) paths.push((0, import_node_path.join)(path, entry.name));
       }
     }
     for (const root of roots) {
@@ -604,7 +628,7 @@ function createNativeDiscovery(host, scope, consumeIncidentEvent) {
           pending++;
           continue;
         }
-        const file = await (0, import_promises.open)(path, import_node_fs2.constants.O_RDONLY | import_node_fs2.constants.O_NOFOLLOW);
+        const file = await (0, import_promises.open)(path, import_node_fs.constants.O_RDONLY | import_node_fs.constants.O_NOFOLLOW);
         let bytes;
         try {
           const opened = await file.stat();
@@ -671,7 +695,7 @@ function createNativeDiscovery(host, scope, consumeIncidentEvent) {
   return discoverNativeIncidentEnds;
 }
 
-// src/detector.ts
+// src/index.ts
 function createDetector(authority) {
   let stopped = false, busy = false;
   const host = { ...authority, policy: {
@@ -693,7 +717,7 @@ function createDetector(authority) {
       const config = workflowSettings(db, name);
       discoverAtelierIncidentEnds(db, name, config.since);
       if (config.nativeSources) {
-        const coverage = await discoverNativeIncidentEnds(db, host.nativeSessionRoots(), name, Math.max(config.since, config.nativeSince));
+        const coverage = await discoverNativeIncidentEnds(db, host.nativeSessionRoots(), name, incidentPolicy.nativeSince(config.since, config.nativeSince));
         if (workflowMayRun(db, name, config.generation)) saveIncidentState(db, `coverage:${name}`, { ...coverage, native: true });
       } else saveIncidentState(db, `coverage:${name}`, { processed: 0, pending: 0, issues: [], checkedAt: Date.now(), native: false });
       if (workflowMayRun(db, name, config.generation)) await assessNextIncident(db, name, Date.now());
@@ -705,8 +729,6 @@ function createDetector(authority) {
     stopped = true;
   } };
 }
-
-// src/index.ts
 function activate(context) {
   let detector;
   context.features.register("workflow-incidents", {
@@ -721,5 +743,6 @@ function activate(context) {
 }
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {
-  activate
+  activate,
+  createDetector
 });
