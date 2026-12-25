@@ -1,5 +1,6 @@
+import { wasm } from './queue-wasm.json'
 import type Database from 'better-sqlite3'
-import type { CanvasAssetImage, CanvasDoc, CanvasHostKind, CanvasImage, CanvasPageEdit, CanvasReplyOutcome, CanvasThread } from './shared/contracts/canvas'
+import type { CanvasAssetImage, CanvasDoc, CanvasHostKind, CanvasImage, CanvasPageEdit, CanvasReplyOutcome, CanvasThread } from '../view/src/shared/contracts/canvas'
 export interface CanvasResponder {
   ownerId?: string
   handle: string
@@ -91,3 +92,23 @@ export interface CanvasReplyHost {
   getOwner(id: string): Owner | null
   ownerDecision(id: string): { vendor: string; model: string | null; accountId?: string | null }
 }
+
+interface QueueKernel {
+  memory: WebAssembly.Memory
+  attachment_size(): number
+  attachment_input(): number
+  attachment_decode(size: number, last: boolean): number
+  mention_input(size: number): number
+  mentions(): number
+  page_input(size: number): number
+  page_identity(keyBytes: number, groupBytes: number, agent: boolean): number
+  page_id(agent: boolean): number
+  page_output(): number
+  active(canvas: number, host: number): void
+  admit(canvas: number, host: number, responder: number): number
+  recipient(state: number, status: number, index: number): number
+  settlement(state: number): number
+  start_queued(enabled: boolean, recipients: number): boolean
+}
+const compiled = new WebAssembly.Module(Buffer.from(wasm, 'base64'))
+export const canvasKernel = () => new WebAssembly.Instance(compiled).exports as unknown as QueueKernel
