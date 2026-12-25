@@ -332,12 +332,7 @@ class PromptPlan {
     }
     /** One item for the sentences that instructions share, about the text the exact decisions leave; one for the prompt as a whole. */
     instructions() {
-        const groups = [];
-        for (const { decision, sentences } of this.asked) {
-            const meeting = groups.filter(group => sentences.some(index => group.sentences.has(index)));
-            const joined = { asked: [...meeting.flatMap(group => group.asked), decision], sentences: new Set([...meeting.flatMap(group => [...group.sentences]), ...sentences]) };
-            groups.splice(0, groups.length, ...groups.filter(group => !meeting.includes(group)), joined);
-        }
+        const groups = (0, prompt_text_1.instructionGroups)(this.asked);
         const unknown = new Set(this.items.flatMap(item => item.kind === 'locate' || item.kind === 'carry' ? [item.sentence] : []));
         for (const { asked, sentences } of groups) {
             const left = [...sentences].sort((a, b) => a - b).filter(index => this.compose(index) !== null);

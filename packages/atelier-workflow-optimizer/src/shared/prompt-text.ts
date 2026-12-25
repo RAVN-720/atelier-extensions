@@ -305,3 +305,36 @@ export function diffText(base: string, next: string): TextEdit[] {
   }
   return edits
 }
+
+/** Keep decision text on the host. Rust returns the ordered membership of
+ * each group as indices into the original list, never a copy of the prose. */
+export function instructionGroups<T>(rows: readonly { decision: T; sentences: number[] }[]) {
+  const groups: Array<{ asked: T[]; sentences: Set<number> }> = []
+  if (!rows.length) return groups
+  const n = rows.reduce((total, row) => total + 1 + row.sentences.length, 0)
+  if (n > 0x1fffffff) throw new RangeError('Instruction list exceeds Wasm address space')
+  const engine = instantiate(() => false)
+  const start = engine.reserve(n)
+  const input = new Uint32Array(engine.memory.buffer, start, n)
+  let offset = 0
+  for (const row of rows) {
+    input[offset++] = row.sentences.length
+    input.set(row.sentences, offset)
+    offset += row.sentences.length
+  }
+  const size = engine.evaluate(3)
+  if (!size) throw new Error('Invalid instruction groups')
+  const result = engine.reserve(size)
+  const output = new Uint32Array(engine.memory.buffer, result, size)
+  let i = 0
+  while (i < output.length) {
+    const count = output[i++], asked: T[] = [], sentences = new Set<number>()
+    for (let j = 0; j < count; j++) {
+      const row = rows[output[i++]]
+      asked.push(row.decision)
+      for (const sentence of row.sentences) sentences.add(sentence)
+    }
+    groups.push({ asked, sentences })
+  }
+  return groups
+}

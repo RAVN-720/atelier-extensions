@@ -188,3 +188,10 @@ it('keeps Rust offsets and hidden text aligned with the editor across reader siz
     }
   }
 })
+
+it('orders joined instruction groups by their latest merge, not by first appearance', () => {
+  const rows = [[0], [1], [0, 2], [4], [1, 2, 2]].map((sentences, decision) => ({ decision, sentences }))
+  const groups = serverReader.instructionGroups(rows)
+  expect(groups.map(group => group.asked)).toEqual([[3], [1, 0, 2, 4]])
+  expect([...groups[1].sentences]).toEqual([1, 0, 2])
+})

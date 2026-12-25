@@ -5,7 +5,7 @@
   "tags": ["workflow", "prompts", "optimization"],
   "description": "Propose workflow prompt changes from held edits and AI model answers",
   "private": true,
-  "version": "1.1.10",
+  "version": "1.1.11",
   "type": "commonjs",
   "main": "./index.cjs",
   "engines": {

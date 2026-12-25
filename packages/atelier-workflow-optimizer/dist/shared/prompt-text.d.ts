@@ -98,4 +98,13 @@ export declare function renderTranslation(text: string, sentences: ReadonlyArray
  * everything between two kept sentences that differs is one edit.
  */
 export declare function diffText(base: string, next: string): TextEdit[];
+/** Keep decision text on the host. Rust returns the ordered membership of
+ * each group as indices into the original list, never a copy of the prose. */
+export declare function instructionGroups<T>(rows: readonly {
+    decision: T;
+    sentences: number[];
+}[]): {
+    asked: T[];
+    sentences: Set<number>;
+}[];
 export {};

@@ -1,6 +1,6 @@
 import type { PromptChoice, PromptDecision, PromptDestination, PromptIssue, PromptMoveTarget, PromptProposal } from './shared/contracts/workflow-prompts'
 import { lastJsonValue } from '../dist/shared/model-json.js'
-import { diffText, draftSentences, pairSentences, sentenceTexts, spansOverlap, applyEdits, hiddenLines, hiddenRegions, orderEdits, promptLines, promptSentences, removalRange, type PromptLine, type PromptSentence } from './shared/prompt-text'
+import { instructionGroups, diffText, draftSentences, pairSentences, sentenceTexts, spansOverlap, applyEdits, hiddenLines, hiddenRegions, orderEdits, promptLines, promptSentences, removalRange, type PromptLine, type PromptSentence } from './shared/prompt-text'
 
 /**
  * 優化, without its model: start from the draft, carry out the decisions, handle
@@ -341,12 +341,7 @@ export class PromptPlan {
 
   /** One item for the sentences that instructions share, about the text the exact decisions leave; one for the prompt as a whole. */
   private instructions(): void {
-    const groups: Array<{ asked: PromptDecision[]; sentences: Set<number> }> = []
-    for (const { decision, sentences } of this.asked) {
-      const meeting = groups.filter(group => sentences.some(index => group.sentences.has(index)))
-      const joined = { asked: [...meeting.flatMap(group => group.asked), decision], sentences: new Set([...meeting.flatMap(group => [...group.sentences]), ...sentences]) }
-      groups.splice(0, groups.length, ...groups.filter(group => !meeting.includes(group)), joined)
-    }
+    const groups = instructionGroups(this.asked)
     const unknown = new Set(this.items.flatMap(item => item.kind === 'locate' || item.kind === 'carry' ? [item.sentence] : []))
     for (const { asked, sentences } of groups) {
       const left = [...sentences].sort((a, b) => a - b).filter(index => this.compose(index) !== null)

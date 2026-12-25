@@ -11,6 +11,10 @@ import type { PromptScoreRun } from '@atelier-main/prompt-score-store'
 import { wasm } from './wake-wasm.json'
 
 type WakeKernel = {
+  signal(at: number, cursor: number): number
+  signal_count(): number
+  latest_signal(): number
+  coverage(now: number, checked: number, stale: number, alreadySeen: boolean, last: number, cooldown: number): number
   interval(): number
   minimum(): number
   drop_size(): number
@@ -26,8 +30,8 @@ type WakeKernel = {
   urgent(): number
 }
 const compiled = new WebAssembly.Module(Buffer.from(wasm, 'base64'))
-const kernel = () => new WebAssembly.Instance(compiled).exports as unknown as WakeKernel
-const policy = kernel()
+export const wakeKernel = () => new WebAssembly.Instance(compiled).exports as unknown as WakeKernel
+const policy = wakeKernel()
 const coalesced = (now: number, last: number) => !!policy.due(now, last)
 export const PROMPT_WAKE_RULES = { below: policy.minimum(), drop: policy.drop_size() } as const
 
@@ -36,7 +40,7 @@ export const PROMPT_WAKE_RULES = { below: policy.minimum(), drop: policy.drop_si
 type MoodRow = { source: string; sourceId: string; occurredAt: number; mood: string; classifiedAt: number }
 type UserText = ReturnType<OwnerAutomationHost['loop']['userTexts']>[number]
 export function moodSummary(moods: MoodRow[], read: (start: number, end: number) => UserText[]) {
-  const range = kernel()
+  const range = wakeKernel()
   const wanted = new Map<string, Map<string, UserText | undefined>>()
   for (const row of moods) {
     range.observe(row.occurredAt, row.classifiedAt, row.mood === 'upset')
