@@ -47,3 +47,8 @@ Rust classifies native event tags and terminal records. The Node host retains
 redaction, session identity and filesystem ownership checks. Each read commits
 its complete lines and cursor together. Queue writes consume one event at a
 time, preserving rollback without accumulating a batch of evidence strings.
+
+Rust classifies source exclusions and native replay scope from host-verified
+facts. Discovery snapshots stage identities before writing receipts. Only
+eligible stages load a bounded evidence record. Native header reads share one
+64 KiB buffer per detector, erased after each read.
