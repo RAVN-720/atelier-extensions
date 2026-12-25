@@ -5,7 +5,7 @@
     "zh-TW": "活動紀錄",
     "en": "Activity History"
   },
-  "version": "1.0.2",
+  "version": "1.0.3",
   "main": "./dist/index.cjs",
   "engines": {
     "node": ">=22",
