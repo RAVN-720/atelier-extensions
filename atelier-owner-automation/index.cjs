@@ -109,6 +109,10 @@ var OWNER_MAX_DAILY_WAKES = policy.owner_limit(2);
 var PROMPTS_OWNER_ON_FILE = "prompts-owner-on";
 var OWNER_ROTATE_AFTER_MESSAGES = policy.owner_limit(3);
 var NOTABLE = ["done", "canceled", "failed", "waiting", "missing"];
+function unreadPromptScore(host, db, after) {
+  const run = host.latestPromptScoreAfter && Number.isSafeInteger(after) ? host.latestPromptScoreAfter(db, after) : host.latestPromptScoreRun(db);
+  return run && run.finishedAt > after ? run : null;
+}
 function eligibleTaskIds(host, db, links) {
   const eligible = new Set(links);
   if (host.openTaskRecoveryIds) {
@@ -273,8 +277,8 @@ function createOwnerLoop(host) {
     }
     if (owner.handle === PROMPTS_HANDLE && promptScoreEnabled()) {
       const cursor = readOwnerState(db, promptCursorKey(owner.id)) ?? { runId: null, finishedAt: 0, lastWake: 0 };
-      const run = latestPromptScoreRun(db);
-      if (run && run.finishedAt > cursor.finishedAt) {
+      const run = unreadPromptScore(host, db, cursor.finishedAt);
+      if (run) {
         const why = promptScoreWakeReason(run, latestPromptScoreRun(db, run.finishedAt));
         if (why) due.push({
           reason: "prompt_score",
