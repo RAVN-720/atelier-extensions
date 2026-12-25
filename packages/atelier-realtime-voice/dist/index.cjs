@@ -27,7 +27,7 @@ module.exports = __toCommonJS(index_exports);
 var import_node_string_decoder = require("node:string_decoder");
 
 // src/protocol-wasm.json
-var wasm = "AGFzbQEAAAABFgNgBX9/f39/AX9gA39/fwF/YAF/AX8DBAMAAQIEBQFwAQEBBQMBAAEHJQQGbWVtb3J5AgAIZGlzcGF0Y2gAAAVldmVudAABBXVzYWdlAAIKyAUDVwEBfyACIAFBAXMiAXIiBSADIAQgAXJxIgJyIgFBAnIgASACGyABIABBBUYbIQECQCAAQX9qQQFLDQAgAUEUQQQgAEEBRhtyIgBBCHIgACAFGyEBCyABC0sBAX9BACEDAkACQAJAAkACQCAAQX9qDgQAAAECBAsgAA8LIAENASACDQEMAgsgAQ0AIAJFDQELIABBAXQgAUEBc3JBfWohAwsgAwuhBAEEfwJAAkACQCAAQQNxRQ0AQQAhAUEBIQIMAQsCQCAAQQxxRQ0AQQIhAkECIQEMAQsCQCAAQTBxRQ0AQQQhAUEDIQIMAQtBACEBQQAhAgwBCyAAIAF2QQNxQQJGIQELAkACQAJAIABBwAFxRQ0AQQYhA0GAASEEDAELAkAgAEGABnFFDQBBCCEDQaABIQQMAQsgAEGAGHFFDQFBCiEDQcABIQQLIAQgAnIhAiABIAAgA3ZBA3FBAkZyIQELAkACQAJAIABBgOAAcUUNAEEMIQNBgDghBAwBCwJAIABBgIADcUUNAEEOIQNBgMAAIQQMAQsgAEGAgAxxRQ0BQRAhA0GAyAAhBAsgACADdkEDcUECRw0AIAQgAnIhAgsCQAJAAkAgAEGAgDBxRQ0AQRIhA0GAgBQhBAwBCyAAQYCAwAFxRQ0BQRQhA0GAgBYhBAsgACADdkEDcUECRw0AIAQgAnIhAgtBgICABiEEAkACQAJAIABBgICABnFFDQBBFiEDDAELIABBgICAGHFFDQFBGCEDQYCAwAYhBAsgACADdkEDcUECRw0AIAQgAnIhAgsCQAJAAkAgAEGAgIDgAHFFDQBBGiEDQYCAgOABIQQMAQsCQCAAQYCAgIADcUUNAEEcIQNBgICA8AEhBAwBCyAAQYCAgIAESQ0BQR4hA0GAgICAAiEECyAAIAN2QQNxQQJHDQAgBCACciECCyACQQAgARsL";
+var wasm = "AGFzbQEAAAABIAVgBX9/f39/AX9gA39/fwF/YAABf2ABfwF/YAJ/fwF/AwcGAAECAQMEBAUBcAEBAQUDAQABB10HBm1lbW9yeQIACGRpc3BhdGNoAAAFZXZlbnQAAQ9ycGNfZGVhZGxpbmVfbXMAAg90cmFuc2NyaXB0X3Nsb3QAAwV1c2FnZQAEEXZvaWNlX2luc3RydWN0aW9uAAUK8gUGVwEBfyACIAFBAXMiAXIiBSADIAQgAXJxIgJyIgFBAnIgASACGyABIABBBUYbIQECQCAAQX9qQQFLDQAgAUEUQQQgAEEBRhtyIgBBCHIgACAFGyEBCyABC0sBAX9BACEDAkACQAJAAkACQCAAQX9qDgQAAAECBAsgAA8LIAENASACDQEMAgsgAQ0AIAJFDQELIABBAXQgAUEBc3JBfWohAwsgAwsGAEGgnAELEwBBAEEBQQJBAyACGyABGyAAGwuhBAEEfwJAAkACQCAAQQNxRQ0AQQAhAUEBIQIMAQsCQCAAQQxxRQ0AQQIhAkECIQEMAQsCQCAAQTBxRQ0AQQQhAUEDIQIMAQtBACEBQQAhAgwBCyAAIAF2QQNxQQJGIQELAkACQAJAIABBwAFxRQ0AQQYhA0GAASEEDAELAkAgAEGABnFFDQBBCCEDQaABIQQMAQsgAEGAGHFFDQFBCiEDQcABIQQLIAQgAnIhAiABIAAgA3ZBA3FBAkZyIQELAkACQAJAIABBgOAAcUUNAEEMIQNBgDghBAwBCwJAIABBgIADcUUNAEEOIQNBgMAAIQQMAQsgAEGAgAxxRQ0BQRAhA0GAyAAhBAsgACADdkEDcUECRw0AIAQgAnIhAgsCQAJAAkAgAEGAgDBxRQ0AQRIhA0GAgBQhBAwBCyAAQYCAwAFxRQ0BQRQhA0GAgBYhBAsgACADdkEDcUECRw0AIAQgAnIhAgtBgICABiEEAkACQAJAIABBgICABnFFDQBBFiEDDAELIABBgICAGHFFDQFBGCEDQYCAwAYhBAsgACADdkEDcUECRw0AIAQgAnIhAgsCQAJAAkAgAEGAgIDgAHFFDQBBGiEDQYCAgOABIQQMAQsCQCAAQYCAgIADcUUNAEEcIQNBgICA8AEhBAwBCyAAQYCAgIAESQ0BQR4hA0GAgICAAiEECyAAIAN2QQNxQQJHDQAgBCACciECCyACQQAgARsLDgBBAEEBQQIgARsgABsL";
 
 // src/voice.ts
 var protocol = new WebAssembly.Instance(new WebAssembly.Module(Buffer.from(wasm, "base64"))).exports;
@@ -37,6 +37,9 @@ var ANSWER = 2;
 var TERMINAL = 4;
 var CLEAR_ACTIVE = 8;
 var FAILED = 16;
+var deadline = protocol.rpc_deadline_ms();
+function ignoreLateError() {
+}
 function normalizeVoiceEvent(method, params, partials = /* @__PURE__ */ new Map()) {
   const key = methods.indexOf(method) + 1;
   const item = params.item;
@@ -53,7 +56,8 @@ function normalizeVoiceEvent(method, params, partials = /* @__PURE__ */ new Map(
     partials.set(role, (partials.get(role) ?? "") + delta);
     return { method: "voice/transcript/delta", params: { role, delta } };
   }
-  const text = String(params.text ?? params.transcript ?? item?.text ?? partials.get(role) ?? "");
+  const slot = protocol.transcript_slot(params.text != null, params.transcript != null, item?.text != null);
+  const text = slot === 3 ? String(partials.get(role) ?? "") : String([params.text, params.transcript, item?.text][slot]);
   partials.delete(role);
   return { method: "voice/transcript/done", params: { role, text } };
 }
@@ -166,7 +170,7 @@ function createVoiceBridge(host, emit) {
           pending.delete(id);
           reject(new Error(`${method} timed out`));
         }
-      }, 2e4);
+      }, deadline);
       pending.set(id, (message) => {
         clearTimeout(timer);
         resolve(message);
@@ -285,10 +289,6 @@ function createVoiceBridge(host, emit) {
         }
       };
       proc.stdout.on("data", receive);
-      releaseInput = () => {
-        pieces.length = 0;
-        proc.stdout.removeListener("data", receive);
-      };
       proc.stderr.resume();
       const fail = (message, terminate) => {
         if (child !== proc) return;
@@ -303,9 +303,19 @@ function createVoiceBridge(host, emit) {
       };
       proc.on("error", processError);
       proc.stdin.on("error", processError);
-      proc.on("exit", (code, signal) => {
+      const onExit = (code, signal) => {
         fail(`voice server exited (${signal ? `signal ${signal}` : `code ${code ?? "unknown"}`})`, false);
-      });
+      };
+      proc.on("exit", onExit);
+      releaseInput = () => {
+        pieces.length = 0;
+        proc.stdout.removeListener("data", receive);
+        proc.removeListener("exit", onExit);
+        proc.on("error", ignoreLateError);
+        proc.stdin.on("error", ignoreLateError);
+        proc.removeListener("error", processError);
+        proc.stdin.removeListener("error", processError);
+      };
       const doInit = async () => {
         const init = await call("initialize", {
           clientInfo: { name: "atelier", version: "0.1.0" },
@@ -323,6 +333,10 @@ function createVoiceBridge(host, emit) {
       });
     });
     return initialized;
+  }
+  function instructions(input) {
+    const custom = input.instructions?.trim() ?? "";
+    return [custom, DICTATION_INSTRUCTIONS, DEFAULT_VOICE_INSTRUCTIONS][protocol.voice_instruction(!!custom, input.purpose === "dictation")];
   }
   async function start(input) {
     const ready = ensureServer();
@@ -375,7 +389,7 @@ function createVoiceBridge(host, emit) {
           waiter.timer = null;
           if (sdpWaiter === waiter) sdpWaiter = null;
           reject(new Error("timed out waiting for SDP answer"));
-        }, 2e4);
+        }, deadline);
       });
       void answerPromise.catch(() => void 0);
       const started = await call("thread/realtime/start", {
@@ -385,7 +399,7 @@ function createVoiceBridge(host, emit) {
         // v3 is the live backend; voices must come from the v1 set
         voice: input.voice || host.preferredVoice(),
         version: "v3",
-        realtimeStartInstructions: input.instructions?.trim() || (input.purpose === "dictation" ? DICTATION_INSTRUCTIONS : DEFAULT_VOICE_INSTRUCTIONS),
+        realtimeStartInstructions: instructions(input),
         ...input.initialItems?.length ? { initialItems: input.initialItems } : {}
       }, proc);
       if (started.error) throw new Error(started.error.message || "realtime start failed");

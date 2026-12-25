@@ -122,3 +122,45 @@ fn stale_events_cannot_end_another_thread_or_answer_its_offer() {
     assert_eq!(dispatch(5, false, false, false, false), CLIENT);
     assert_eq!(dispatch(4, true, false, true, true), CLIENT);
 }
+
+// Voice fields are selected from presence bits. No provider text crosses
+// this boundary. Empty strings are present and beat the partial transcript.
+#[no_mangle]
+pub extern "C" fn transcript_slot(text: bool, transcript: bool, nested: bool) -> u32 {
+    match (text, transcript, nested) {
+        (true, _, _) => 0,
+        (_, true, _) => 1,
+        (_, _, true) => 2,
+        _ => 3,
+    }
+}
+#[no_mangle]
+pub extern "C" fn rpc_deadline_ms() -> u32 {
+    20_000
+}
+
+#[no_mangle]
+pub extern "C" fn voice_instruction(custom: bool, dictation: bool) -> u32 {
+    if custom {
+        0
+    } else if dictation {
+        1
+    } else {
+        2
+    }
+}
+
+#[test]
+fn provider_fields_and_instructions() {
+    for bits in 0..8u32 {
+        assert_eq!(
+            transcript_slot(bits & 1 != 0, bits & 2 != 0, bits & 4 != 0),
+            bits.trailing_zeros().min(3)
+        );
+    }
+    assert_eq!(voice_instruction(true, true), 0);
+    assert_eq!(voice_instruction(true, false), 0);
+    assert_eq!(voice_instruction(false, true), 1);
+    assert_eq!(voice_instruction(false, false), 2);
+    assert_eq!(rpc_deadline_ms(), 20_000);
+}
