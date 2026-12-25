@@ -327,3 +327,38 @@ describe('verdict cache', () => {
     expect(asked(next)).toEqual(new Set(kinds))
   })
 })
+
+it('tracks one timer per service and ignores duplicate stops, stale handles and starts after disposal', async () => {
+  const { activate } = await import('../src/index')
+  const impl: Record<string, any> = {}
+  let dispose = () => {}
+  vi.useFakeTimers()
+  try {
+    activate({ features: { register(id, feature) { impl[id] = feature } }, onDispose(fn) { dispose = fn }, profile: () => ({}) })
+    const wake = { score() {} }
+    const starts = [
+      impl['prompt-scoring'].createPromptScoreService({}).startPromptScoreService,
+      impl['workflow-prompt-scoring'].createWorkflowPromptService({ promptServiceWake: wake }).startWorkflowPromptService
+    ]
+    const baseline = vi.getTimerCount()
+    for (const start of starts) {
+      const stop = start(), duplicate = start()
+      expect(start()).toBe(duplicate)
+      duplicate()
+      expect(vi.getTimerCount()).toBe(baseline + 1)
+      stop()
+      const current = start()
+      stop()
+      expect(vi.getTimerCount()).toBe(baseline + 1)
+      current()
+      expect(vi.getTimerCount()).toBe(baseline)
+    }
+    for (const start of starts) start()
+    wake.score()
+    wake.score()
+    expect(vi.getTimerCount()).toBe(baseline + 3)
+    dispose()
+    for (const start of starts) start()
+    expect(vi.getTimerCount()).toBe(baseline)
+  } finally { dispose(); vi.useRealTimers() }
+})

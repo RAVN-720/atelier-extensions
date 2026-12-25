@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.sourceKey = exports.confirmPrompt = exports.pairQuestion = exports.scopedText = exports.isInvalidChoice = exports.isMaxTokensExceeded = exports.scorableScope = exports.revisit = exports.retainView = exports.viewedMs = exports.createScorePass = exports.scoreOrder = exports.scorePassSize = exports.calibrationMoves = exports.clarityQuestion = exports.routesOnly = exports.pairKey = exports.VERDICT_VERSIONS = exports.ROUTING_CLARITY = exports.QUESTIONS = exports.NARROWER = exports.CURRENT_PLACEMENT = exports.LAYER_CHOICES = exports.RUN_BUDGETS = exports.BLOCK_BUDGETS = exports.shrunkTokenLimit = exports.PROMPT_SCORE_LIMITS = exports.DIMENSION_WEIGHTS = exports.PROMPT_DIMENSIONS = exports.SCORER_VERSION = void 0;
+exports.sourceKey = exports.confirmPrompt = exports.pairQuestion = exports.scopedText = exports.isInvalidChoice = exports.isMaxTokensExceeded = exports.scorableScope = exports.revisit = exports.retainView = exports.viewedMs = exports.createScorePass = exports.scoreOrder = exports.scorePassSize = exports.calibrationMoves = exports.scoreSchedule = exports.clarityQuestion = exports.routesOnly = exports.pairKey = exports.VERDICT_VERSIONS = exports.ROUTING_CLARITY = exports.QUESTIONS = exports.NARROWER = exports.CURRENT_PLACEMENT = exports.LAYER_CHOICES = exports.RUN_BUDGETS = exports.BLOCK_BUDGETS = exports.shrunkTokenLimit = exports.PROMPT_SCORE_LIMITS = exports.DIMENSION_WEIGHTS = exports.PROMPT_DIMENSIONS = exports.SCORER_VERSION = void 0;
 exports.estimateTokens = estimateTokens;
 exports.memoryTokenLimit = memoryTokenLimit;
 exports.layerCriteria = layerCriteria;
@@ -379,6 +379,10 @@ function kernel(together, compare) {
         } }).exports;
 }
 const rules = kernel(() => false, () => 0);
+exports.scoreSchedule = {
+    limit: rules.schedule_limit, due: rules.due_trigger, daily: rules.daily_slot,
+    blocked: rules.retry_blocked, reuse: rules.reuse_run, retry: rules.workflow_retry
+};
 exports.calibrationMoves = rules.calibration_moved;
 function calibrationTotals(answered, same, second, agree) {
     const counts = rules.calibration_result(answered, same, second, agree);

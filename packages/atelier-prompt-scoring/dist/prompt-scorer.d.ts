@@ -242,6 +242,14 @@ export declare function repoPointerChecks(repoRoot: string | null, options: {
     procedures?: ReadonlySet<string> | null;
     exists: (path: string) => boolean;
 }): PointerChecks;
+export declare const scoreSchedule: {
+    limit: (index: number) => number;
+    due: (now: number, at: number) => number;
+    daily: (minute: number) => number;
+    blocked: (now: number, failed: number) => number;
+    reuse: (now: number, end: number) => number;
+    retry: (now: number, queued: boolean, done: boolean) => number;
+};
 export declare const calibrationMoves: (answered: number, same: number) => number;
 export declare function calibrationTotals(answered: number, same: number, second: number, agree: number): {
     caught: number;

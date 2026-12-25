@@ -5,7 +5,7 @@ import type { CalibrationResult, Decide, PromptScoreHost, PromptScoreRun } from 
 import type { Corpus } from './prompt-corpus'
 import { calibrationFixtures, runCalibration } from './prompt-calibration'
 import {
-  confirmPrompt, parseConfirmReply, scoreCorpus, snapshotRules, shrunkTokenLimit, SCORER_VERSION, PROMPT_SCORE_LIMITS, VERDICT_VERSIONS,
+  scoreSchedule, confirmPrompt, parseConfirmReply, scoreCorpus, snapshotRules, shrunkTokenLimit, SCORER_VERSION, PROMPT_SCORE_LIMITS, VERDICT_VERSIONS,
   type ConfirmJudge, type JudgementCache, type PointerChecks, type PromptScores, type RequestBudget, type TokenLimit
 } from './prompt-scorer'
 
@@ -17,7 +17,7 @@ export interface PromptScoreDeps<DB> {
   confirm?: ConfirmJudge | null
 }
 
-export const PROMPT_SCORE_TIMING = { debounceMs: 30 * 60_000, tickMs: 60_000, firstTickMs: 45_000, dailyMinuteOfDay: 8 * 60, failureBackoffMs: 30 * 60_000, keepUnitsRuns: 3, manualDebounceMs: 60_000 } as const
+export const PROMPT_SCORE_TIMING = { debounceMs: scoreSchedule.limit(0), tickMs: 60_000, firstTickMs: 45_000, dailyMinuteOfDay: scoreSchedule.limit(2), failureBackoffMs: scoreSchedule.limit(1), keepUnitsRuns: 3, manualDebounceMs: 60_000 } as const
 const run = promisify(execFile)
 async function gitChangedFiles(repo: string, from: string, to: string): Promise<string[]> {
   const { stdout } = await run('git', ['-C', repo, 'diff', '--name-only', `${from}..${to}`], { timeout: 15_000, maxBuffer: 1024 * 1024 })
@@ -171,20 +171,26 @@ export function createPromptScoreService<DB extends object>(host: PromptScoreHos
     if (!host.enabled()) return null
     try { await notePromptBundleCommit(db, now, deps.bundle) } catch (error) { console.error('[prompt-score] bundle check failed:', error) }
     const failedAt = host.readState<number>(db, FAILED_KEY)
-    if (failedAt && now - failedAt < PROMPT_SCORE_TIMING.failureBackoffMs) return null
+    if (failedAt && scoreSchedule.blocked(now, failedAt)) return null
     const reasons: string[] = []
     const today = host.ownerDateOf(now)
-    if (taipeiMinuteOfDay(now) >= PROMPT_SCORE_TIMING.dailyMinuteOfDay
+    if (scoreSchedule.daily(taipeiMinuteOfDay(now))
       && !host.ranDaily(db, today)) reasons.push('daily')
     const pending = host.readState<PendingTriggers>(db, host.pendingKey) ?? {}
-    const due = Object.entries(pending).filter(([, at]) => now - at >= PROMPT_SCORE_TIMING.debounceMs)
-    reasons.push(...due.map(([reason]) => reason))
+    const first = reasons.length, observed: number[] = []
+    for (const reason of Object.keys(pending)) {
+      const at = pending[reason]
+      if (scoreSchedule.due(now, at)) { reasons.push(reason); observed.push(at) }
+    }
     if (!reasons.length) return null
     try {
       const result = await runPromptScore(db, reasons.join(','), now, deps)
       // A write seen during the run keeps its reason for the next debounce.
       const latest = host.readState<PendingTriggers>(db, host.pendingKey) ?? {}
-      for (const [reason, at] of due) if (latest[reason] === at) delete latest[reason]
+      for (let i = first; i < reasons.length; i++) {
+        const reason = reasons[i]
+        if (latest[reason] === observed[i - first]) delete latest[reason]
+      }
       host.writeState(db, host.pendingKey, latest)
       host.writeState(db, FAILED_KEY, null)
       return result
@@ -200,7 +206,7 @@ export function createPromptScoreService<DB extends object>(host: PromptScoreHos
     const done = host.readState<string>(db, key)
     if (done) { const run = host.getRun(db, done); if (run) return run }
     const latest = host.latestRun(db)
-    const result = latest && now - latest.finishedAt < PROMPT_SCORE_TIMING.manualDebounceMs ? latest : await runPromptScore(db, 'manual', now, deps)
+    const result = latest && scoreSchedule.reuse(now, latest.finishedAt) ? latest : await runPromptScore(db, 'manual', now, deps)
     host.writeState(db, key, result.id)
     return result
   }

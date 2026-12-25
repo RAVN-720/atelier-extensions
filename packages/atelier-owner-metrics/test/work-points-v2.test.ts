@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { getDb, initDb } from '@atelier-main/db'
 import { runCodex } from '@atelier-main/codex'
 import {
-  attributeWorkPoints, parseNumstat, parseWorkJudgment, reconcileWorkPoints, snapPoints, workPointsDrift, workPointsIdle, workPointsRecoverable, workPointsSettled,
+  attributeWorkPoints, liveEvidence, parseNumstat, parseWorkJudgment, reconcileWorkPoints, snapPoints, workPointsDrift, workPointsIdle, workPointsRecoverable, workPointsSettled,
   WORK_POINT_RULES, WORK_POINTS_VERSION, type WorkJudgment
 } from './modules/work-points-v2'
 import { createOwnerMetrics } from '../src/index'
@@ -115,6 +115,21 @@ describe('work points v2 against the database', () => {
     db().prepare('UPDATE tasks SET updated_at=MAX(updated_at, ?) WHERE id=?').run(at + 1, taskId)
   }
   const code = (taskId: string, head: string, base = 'base') => stage(taskId, 'dev', { baseSha: base, commitSha: head, worktreePath: '/nowhere' })
+
+  it('keeps escaped and duplicate delivery keys, deployment barriers and highlight-only evidence', () => {
+    const id = task(), row = { id, completed_at: NOW, directory: null }
+    const summary = 'x'.repeat(132000)
+    stage(id, 'dev', { summary })
+    db().prepare("UPDATE task_stage_records SET output=? WHERE task_id=?").run(
+      '{"summary":"' + summary + '","commitSha":"before","commit\\u0053ha":"after"}', id)
+    stage(id, 'review', { summary, decision: 'merged' })
+    expect(liveEvidence(db(), row)?.head).toBe('after')
+    stage(id, 'deploy', { summary })
+    expect(liveEvidence(db(), row)).toBeNull()
+    const notes = { stages: [], tests: [], verification: null }
+    liveEvidence(db(), row, null, notes)
+    expect(notes.stages).toHaveLength(3)
+  })
 
   it('checks the first Dev report even when an earlier release used the same SHA', async () => {
     const id = task()

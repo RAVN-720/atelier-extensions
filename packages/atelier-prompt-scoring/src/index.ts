@@ -12,32 +12,40 @@ export function activate(context: {
   profile(): Readonly<Record<string, unknown>>
 }) {
   const timers = new Set<() => void>()
+  let disposed = false
+  const inactive = () => {}
+  // Repeated starts do not own the live timer and must never stop it.
+  // Register only the original stop, not an unbounded set of no-op closures.
+  const manage = (start: () => () => void) => {
+    let running = false
+    return () => {
+      if (disposed || running) return inactive
+      const stop = start()
+      running = true
+      timers.add(stop)
+      return () => {
+        if (!timers.delete(stop)) return
+        running = false
+        stop()
+      }
+    }
+  }
   context.onDispose(() => {
+    disposed = true
     for (const stop of timers) stop()
     timers.clear()
   })
   context.features.register('workflow-prompt-scoring', { policy, skillRules,
     createWorkflowPromptService(host: WorkflowPromptHost) {
       const service = createWorkflowPromptService(host)
-      return { ...service, startWorkflowPromptService() {
-        const stop = service.startWorkflowPromptService()
-        timers.add(stop)
-        return () => { if (timers.delete(stop)) stop() }
-      } }
+      return { ...service, startWorkflowPromptService: manage(service.startWorkflowPromptService) }
     }
   })
   context.features.register('prompt-scoring', {
     contractVersion: 2, instructionWriteReason,
     createPromptScoreService<DB extends object>(host: PromptScoreHost<DB>) {
       const service = createPromptScoreService(host, { profile: () => context.profile() })
-      return {
-        ...service,
-        startPromptScoreService() {
-          const stop = service.startPromptScoreService()
-          timers.add(stop)
-          return () => { if (timers.delete(stop)) stop() }
-        }
-      }
+      return { ...service, startPromptScoreService: manage(service.startPromptScoreService) }
     }
   })
 }

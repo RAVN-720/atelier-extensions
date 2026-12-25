@@ -26,6 +26,8 @@ interface Kernel {
   mood_limit(index: number): number
   mood_pending(classified: boolean, attempts: number): number
   mood_capacity(now: number, last: number, backoff: number, force: boolean, used: number): number
+  delivery_rows_ptr(): number
+  delivery_rows_len(): number
   delivery_stage(previous: number, commit: boolean, dev: boolean, changed: boolean, deployment: boolean,
     completed: boolean, deployed: boolean, merged: boolean): number
   delivery_time(state: number, latest: number, onMain: boolean, completion: number): number
@@ -72,6 +74,11 @@ export function intakePolicy(): Pick<Kernel, 'dimension' | 'intake_points' | 'in
 }
 export function moodPolicy(): Pick<Kernel, 'form_limit' | 'form_part' | 'mood_limit' | 'mood_pending' | 'mood_capacity'> {
   return kernel()
+}
+let stageQuery: string | undefined
+export function deliveryRows() {
+  const reader = kernel()
+  return stageQuery ??= Buffer.from(reader.memory.buffer, reader.delivery_rows_ptr(), reader.delivery_rows_len()).toString()
 }
 export function pointsPolicy(): Pick<Kernel, 'delivery_stage' | 'delivery_time' | 'delivery_state' | 'delivery_retry' | 'delivery_failed' | 'point_rule'> {
   return kernel()

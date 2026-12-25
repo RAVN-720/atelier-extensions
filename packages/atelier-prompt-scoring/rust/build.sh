@@ -9,4 +9,4 @@ rustc --edition 2021 --test rust/scorer.rs -o "$tmp/tests"
 "$tmp/tests"
 rustc --edition 2021 --crate-type cdylib --target wasm32-unknown-unknown -C opt-level=3 -C strip=symbols -C panic=abort -C link-arg=-zstack-size=65536 rust/scorer.rs -o "$tmp/scorer.wasm"
 printf '{"wasm":"%s"}\n' "$(base64 < "$tmp/scorer.wasm" | tr -d '\n')" > src/scorer-wasm.json
-shasum -a 256 rust/build.sh rust/scorer.rs rust/sections.rs rust/exits.rs rust/queue.rs rust/sentences.rs rust/calibration.rs src/calibration.json src/scorer-wasm.json > rust/scorer.sha256
+shasum -a 256 rust/build.sh rust/scorer.rs rust/sections.rs rust/exits.rs rust/queue.rs rust/schedule.rs rust/sentences.rs rust/calibration.rs src/calibration.json src/scorer-wasm.json > rust/scorer.sha256

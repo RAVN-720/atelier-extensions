@@ -1,7 +1,7 @@
 import type Database from 'better-sqlite3'
 import type { Decide } from './contracts'
 import type { Corpus } from './prompt-corpus'
-import { scorePassSize, scoreOrder, createScorePass, viewedMs, retainView, revisit, scorableScope, confirmPrompt, memoryTokenLimit, parseConfirmReply, PROMPT_SCORE_LIMITS, type ConfirmJudge, type PointerChecks, type RequestBudget } from './prompt-scorer'
+import { scoreSchedule, scorePassSize, scoreOrder, createScorePass, viewedMs, retainView, revisit, scorableScope, confirmPrompt, memoryTokenLimit, parseConfirmReply, PROMPT_SCORE_LIMITS, type ConfirmJudge, type PointerChecks, type RequestBudget } from './prompt-scorer'
 import { MAX_FALSE_POSITIVES, runPlaceCalibration, type PlaceCalibration, parsePlaceReply, placePrompt, scorePrompt, WORKFLOW_PROMPT_SCORER_VERSION, type PassStop, type PlaceJudge, type PromptScoreDeps } from './workflow-prompt-score'
 import type { WorkflowPromptHost, PromptModel, PromptKind, StoredPrompt, ProposalRow, ScoreContext } from './contracts'
 
@@ -293,8 +293,8 @@ function startWorkflowPromptService(): () => void {
       const queue = workflowPromptScoring() ? scoreQueue(host.database(), Date.now(), true) : [], done = await scorePass(host.database(), Date.now(), undefined, queue)
       if (done) tell()
       // Nothing it needs comes back within a minute.
-      retryAt = queue.length && !done ? Date.now() + PROMPT_SERVICE.retryMs : 0
-    } catch (error) { console.error('[workflow-prompts] scoring failed:', error); retryAt = Date.now() + PROMPT_SERVICE.retryMs }
+      retryAt = scoreSchedule.retry(Date.now(), !!queue.length, !!done)
+    } catch (error) { console.error('[workflow-prompts] scoring failed:', error); retryAt = scoreSchedule.retry(Date.now(), true, false) }
     finally { scoring = false }
   }
   const timers = new Set<ReturnType<typeof setTimeout>>()
