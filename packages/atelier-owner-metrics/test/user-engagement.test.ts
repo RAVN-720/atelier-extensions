@@ -197,6 +197,15 @@ describe('waits and daily score', () => {
     expect(report.deductions.filter(row => ['slow', 'stale', 'mood'].includes(row.kind))).toEqual([])
   })
 
+  it('counts fast answers in the median, excludes future ones and preserves complete wait details', () => {
+    form(at(8), at(9)); form(at(8), at(11)); form(at(8), at(15)); form(at(8), at(20))
+    const report = userDayReport(db, D, at(15))
+    expect(report.responseHours).toBe(3)
+    expect(report.deductions.filter(row => row.kind === 'slow')).toHaveLength(1)
+    const rows = userWaits(db, D).resolved
+    expect(rows).toHaveLength(4)
+    expect(rows.every(row => !('penalty' in row))).toBe(true)
+  })
   it('handles slow/very slow boundaries, quiet hours and human stages', () => {
     task('t'); form(at(8),at(12)); form(at(8),at(12) + 1); form(at(8,'2026-10-31'),at(8)); form(at(8,'2026-10-31'),at(8) + 1)
     stage('t',at(22.5,'2026-10-31'),at(8.5))

@@ -6,6 +6,7 @@ use std::cell::RefCell;
 struct Day {
     previous: Option<f64>,
     actions: Vec<f64>,
+    responses: Vec<f64>,
     cursor: usize,
     timeline: Option<Vec<f64>>,
     attention: f64,
@@ -96,6 +97,55 @@ pub extern "C" fn day_finish() -> f64 {
 pub extern "C" fn day_times() -> *const f64 {
     DAY.with_borrow(|day| day.timeline.as_ref().unwrap().as_ptr())
 }
+// Reports need every elapsed duration for the median, but only slow
+// responses need a sorted, labeled row. Future completions count for neither.
+#[no_mangle]
+pub extern "C" fn day_response(end: f64, now: f64, elapsed: f64, slow: f64, very_slow: f64) -> u32 {
+    if end <= now {
+        DAY.with_borrow_mut(|day| day.responses.push(elapsed / HOUR));
+        if elapsed > very_slow {
+            return 2;
+        }
+        if elapsed > slow {
+            return 1;
+        }
+    }
+    0
+}
+
+#[no_mangle]
+pub extern "C" fn response_median() -> f64 {
+    DAY.with_borrow_mut(|day| super::median(&mut day.responses))
+}
+
+#[no_mangle]
+pub extern "C" fn quiet_hour(hour: f64, sleep: f64, wake: f64) -> bool {
+    hour >= sleep || hour < wake
+}
+
+#[test]
+fn response_thresholds_and_report_clock() {
+    assert!(response_median().is_nan());
+    assert_eq!(day_response(11., 10., 99. * HOUR, 4. * HOUR, 15. * HOUR), 0);
+    assert!(response_median().is_nan());
+    for (hours, expected) in [(4., 0), (4.01, 1), (15., 1), (16., 2)] {
+        assert_eq!(
+            day_response(10., 10., hours * HOUR, 4. * HOUR, 15. * HOUR),
+            expected
+        );
+    }
+    assert_eq!(response_median(), (4.01 + 15.) / 2.);
+    for (hour, quiet) in [
+        (0., true),
+        (7., true),
+        (8., false),
+        (22., false),
+        (23., true),
+    ] {
+        assert_eq!(quiet_hour(hour, 23., 8.), quiet)
+    }
+}
+
 #[no_mangle]
 pub extern "C" fn sessions() -> u32 {
     DAY.with_borrow(|day| day.sessions)

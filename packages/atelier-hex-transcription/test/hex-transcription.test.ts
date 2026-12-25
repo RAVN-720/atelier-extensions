@@ -253,3 +253,14 @@ describe('bounded helper frames', () => {
     else await expect(h.runtime.prepare()).rejects.toThrow('Hex')
   })
 })
+
+it('preserves a long transcript split across response capacity boundaries', async () => {
+  const transcript = '🙂'.repeat(10_000)
+  const bytes = Buffer.from(JSON.stringify({ transcript }))
+  const h = harness({ response: async path => path === '/models' ? models() : path.endsWith('/prepare')
+    ? ready() : new Response(new ReadableStream({ start(controller) {
+      for (let i = 0; i < bytes.length; i += 253) controller.enqueue(bytes.subarray(i, i + 253))
+      controller.close()
+    } })) })
+  expect((await h.runtime.transcribe(Buffer.from([1, 2]))).text).toBe(transcript)
+})

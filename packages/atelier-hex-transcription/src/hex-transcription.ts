@@ -32,18 +32,21 @@ const binary = (directory: string) => join(directory, 'Hex.app', 'Contents', 'Ma
 const modelFile = (directory: string) => join(directory, 'support', 'models', 'Qwen3-ASR-0.6B-Q8_0.gguf')
 const unavailable = () => new Error('Hex 語音尚未安裝完成，請先使用 GPT 訂閱；原錄音仍保留。')
 const failure = () => new Error('Hex 轉錄未完成，原錄音仍保留，請重試。')
-const verified = new Map<string, string>()
+// Keep one identity for each of the three fixed artifacts. Changing
+// directory always verifies the new file, even when metadata matches.
+const verified = new Map<string, { path: string; identity: string }>()
 
 async function verifyFile(path: string, bytes: number, expected: string) {
   const before = await stat(path)
   if (!before.isFile() || before.size !== bytes) throw unavailable()
   const identity = `${before.dev}:${before.ino}:${before.size}:${before.mtimeMs}:${before.ctimeMs}`
-  if (verified.get(path) === identity) return
+  const previous = verified.get(expected)
+  if (previous?.path === path && previous.identity === identity) return
   const hash = createHash('sha256')
   for await (const chunk of createReadStream(path)) hash.update(chunk)
   const after = await stat(path)
   if (hash.digest('hex') !== expected || `${after.dev}:${after.ino}:${after.size}:${after.mtimeMs}:${after.ctimeMs}` !== identity) throw unavailable()
-  verified.set(path, identity)
+  verified.set(expected, { path, identity })
 }
 
 async function verifyProvisioned(directory: string) {
@@ -60,7 +63,8 @@ async function verifyProvisioned(directory: string) {
 // slice once. Fetch can send that immutable body without another typed array.
 const wire = new WebAssembly.Instance(new WebAssembly.Module(Buffer.from(wavBytes, 'base64'))).exports as unknown as {
   memory: WebAssembly.Memory
-  response_limit(): number
+  response_capacity(size: number): number
+  transcript_valid(units: number, trimmed: number): number
   response_step(events: boolean, done: boolean, used: number, chunk: number): number
   wav_header(length: number): number
 }
@@ -153,7 +157,7 @@ export function createHexVoiceRuntime(overrides: Partial<Dependencies> = {}) {
     if (!reader) throw failure()
     // Copy only the exposed bytes. A one-byte view may otherwise retain a
     // whole transport buffer until the final read. No helper data enters Wasm.
-    const bytes = Buffer.alloc(wire.response_limit())
+    let bytes = Buffer.alloc(0)
     let size = 0, start = 0
     try {
       while (true) {
@@ -162,6 +166,12 @@ export function createHexVoiceRuntime(overrides: Partial<Dependencies> = {}) {
         if (!action) throw failure()
         if (action === 1) return bytes.toString('utf8', 0, size)
         const offset = size
+        const required = size + value!.byteLength
+        if (required > bytes.length) {
+          const grown = Buffer.alloc(wire.response_capacity(required))
+          bytes.copy(grown, 0, 0, size)
+          bytes = grown
+        }
         bytes.set(value!, offset)
         size += value!.byteLength
         if (action !== 3) continue
@@ -245,6 +255,17 @@ export function createHexVoiceRuntime(overrides: Partial<Dependencies> = {}) {
     prepared = promise
     return promise
   }
+  // The request body snapshots exactly the PCM slice. Release the view
+  // and its potentially larger backing buffer while the helper works.
+  function submit(active: Owner, body: Blob) {
+    return bounded(async signal => {
+      const result = JSON.parse(await text(await request(active, `/transcriptions?model=${MODEL}&language=zh`, signal, body)))
+      if (typeof result?.transcript !== 'string') throw failure()
+      const trimmed = result.transcript.trim()
+      if (!wire.transcript_valid(result.transcript.length, trimmed.length)) throw failure()
+      return { text: normalizeDictationText(trimmed), warning: '' }
+    }, active.controller.signal)
+  }
   async function transcribe(pcm: Buffer): Promise<{ text: string; warning: string }> {
     if (!Buffer.isBuffer(pcm) || !wire.wav_header(pcm.length)) throw new Error('錄音格式無效或超過 60 秒，原錄音仍保留。')
     if (busy) throw new Error('Hex 正在處理另一段錄音，原錄音仍保留，請稍後重試。')
@@ -255,12 +276,9 @@ export function createHexVoiceRuntime(overrides: Partial<Dependencies> = {}) {
       await prepare()
       current = owner
       if (!current) throw failure()
-      const active = current
-      return await bounded(async signal => {
-        const result = JSON.parse(await text(await request(active, `/transcriptions?model=${MODEL}&language=zh`, signal, wav(pcm))))
-        if (typeof result?.transcript !== 'string' || !result.transcript.trim() || result.transcript.length > 20_000) throw failure()
-        return { text: normalizeDictationText(result.transcript.trim()), warning: '' }
-      }, active.controller.signal)
+      const body = wav(pcm)
+      pcm = Buffer.alloc(0)
+      return await submit(current, body)
     } catch (error) {
       if (current && owner === current) dispose()
       throw error instanceof Error && error.message === unavailable().message ? error : failure()

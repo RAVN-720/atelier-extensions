@@ -1,4 +1,4 @@
-import { createDay, medianResponse, wakingTime, moodPolicy, waitPolicy, waitQueries } from './owner-kpi'
+import { createDay, wakingTime, moodPolicy, waitPolicy, waitQueries } from './owner-kpi'
 import type Database from 'better-sqlite3'
 import type { UserBuiltinMetric, UserDayReport, UserDeduction } from '@atelier-shared/contracts/owners'
 import type { OwnerMetricsHost } from '@atelier-main/owner-metrics-host'
@@ -54,9 +54,16 @@ function activeWaitMs(start: number, end: number): number {
   return wakingTime(start, end, dayStart(first), dayStart(last), days, endHour, startHour)
 }
 
+// Bind at most one formatter per service. Re-evaluate the host setting
+// before every check so profile and time-zone changes apply immediately.
+let clock: { zone: string; format: Intl.DateTimeFormat } | undefined
 function isQuietHour(at: number): boolean {
-  const hour = Number(new Intl.DateTimeFormat('en-GB', { timeZone: env.timeZone(), hour: '2-digit', hourCycle: 'h23' }).format(at))
-  return hour >= USER_SCORE_RULES.quietHours.startHour || hour < USER_SCORE_RULES.quietHours.endHour
+  const zone = env.timeZone()
+  if (!clock || clock.zone !== zone) clock = {
+    zone, format: new Intl.DateTimeFormat('en-GB', { timeZone: zone, hour: '2-digit', hourCycle: 'h23' })
+  }
+  const { startHour, endHour } = USER_SCORE_RULES.quietHours
+  return !!waitPolicy().quiet_hour(Number(clock.format.format(at)), startHour, endHour)
 }
 
 function nextWakingStart(at: number): number {
@@ -240,22 +247,32 @@ const statuses = ['active', 'pending', 'answered', 'cancelled']
 type WaitKey = Pick<UserWait, 'start' | 'key'>
 const orderWait = (a: WaitKey, b: WaitKey) => a.start - b.start || a.key.localeCompare(b.key)
 
-function asWait(row: WaitRow, until: number): UserWait {
-  return { key: row.key, title: row.title, start: row.start, end: row.end, activeWaitMs: activeWaitMs(row.start, until),
+function asWait(row: WaitRow, until: number, elapsed = activeWaitMs(row.start, until)): UserWait {
+  return { key: row.key, title: row.title, start: row.start, end: row.end, activeWaitMs: elapsed,
     ...(row.taskId ? { taskId: row.taskId } : {}), ...(row.conversationId ? { conversationId: row.conversationId } : {}),
     ...(row.interactionId ? { interactionId: row.interactionId } : {}), ...(row.visitId ? { visitId: row.visitId } : {}) }
 }
 
 function userWaits(db: Database.Database, date: string) { return waitsForScope(db, date, ownScope(db)) }
-function waitsForScope(db: Database.Database, date: string, self: OwnerScope): { resolved: UserWait[]; stale: UserWait[] } {
+function waitsForScope(db: Database.Database, date: string, self: OwnerScope,
+  report?: { day: ReturnType<typeof createDay>; now: number }) {
   const from = dayStart(date), to = dayEnd(date)
   const { staleMaxItems, staleMs } = USER_SCORE_RULES.timeliness
-  const resolved: UserWait[] = [], stale: UserWait[] = []
+  const resolved: (UserWait & { penalty?: number })[] = [], stale: UserWait[] = []
   const policy = waitPolicy()
   for (const row of waitRows(db, to, from, self)) {
     const action = policy.wait_action(false, !!row.interactionId, statuses.indexOf(row.status), false,
       row.end ?? NaN, row.stoppedAt ?? 0, from, to)
-    if (action === 1) resolved.push(asWait(row, row.end!))
+    if (action === 1) {
+      if (!report) resolved.push(asWait(row, row.end!))
+      else {
+        const elapsed = activeWaitMs(row.start, row.end!)
+        const rules = USER_SCORE_RULES.timeliness
+        const level = report.day.day_response(row.end!, report.now, elapsed, rules.slowMs, rules.verySlowMs)
+        if (level) resolved.push({ ...asWait(row, row.end!, elapsed), penalty: level === 2 ? rules.verySlowPoints : rules.slowPoints })
+      }
+      continue
+    }
     if (action !== 2) continue
     // Keep the oldest qualifying waits. A locale tie favors the earlier
     // cursor entry, as in the original stable sort.
@@ -282,7 +299,7 @@ function openUserWaits(db: Database.Database, now: number): UserWait[] {
 function userDayReport(db: Database.Database, date: string, now: number): UserDayReport {
   const final = now >= dayEnd(date), self = ownScope(db)
   const { day, sessions, actions } = activity(db, date, 'others', false, self)
-  const waits = waitsForScope(db, date, self), resolved = waits.resolved.filter(row => row.end! <= now), deductions: UserDeduction[] = []
+  const waits = waitsForScope(db, date, self, { day, now }), deductions: UserDeduction[] = []
   const buckets = { frequency: 0, effort: 1, slow: 2, stale: 2, mood: 3 }
   const add = (row: UserDeduction, cap: number) => {
     deductions.push({ ...row, points: day.deduct(buckets[row.kind], row.points, cap) })
@@ -290,8 +307,8 @@ function userDayReport(db: Database.Database, date: string, now: number): UserDa
   if (sessions < USER_SCORE_RULES.frequency.target) add({ kind: 'frequency', points: (USER_SCORE_RULES.frequency.target - sessions) * USER_SCORE_RULES.frequency.pointsPerMissing, label: `${final ? '今天' : '目前'}只用了 ${sessions} 次（目標 3 次）`, at: null }, USER_SCORE_RULES.frequency.cap)
   if (actions < USER_SCORE_RULES.effort.target) add({ kind: 'effort', points: (USER_SCORE_RULES.effort.target - actions) * USER_SCORE_RULES.effort.pointsPerMissing, label: `${final ? '今天' : '目前'}投入 ${actions} 次（目標 10 次）`, at: null }, USER_SCORE_RULES.effort.cap)
   const waitRef = (row: UserWait) => ({ ...references(row.taskId ?? null, row.conversationId ?? null), ...(row.interactionId ? { interactionId: row.interactionId } : {}), ...(row.visitId ? { visitId: row.visitId } : {}) })
-  for (const row of resolved) {
-    const points = row.activeWaitMs > USER_SCORE_RULES.timeliness.verySlowMs ? USER_SCORE_RULES.timeliness.verySlowPoints : row.activeWaitMs > USER_SCORE_RULES.timeliness.slowMs ? USER_SCORE_RULES.timeliness.slowPoints : 0
+  for (const row of waits.resolved) {
+    const points = row.penalty
     if (points) add({ kind: 'slow', points, label: `${row.title}：等了 ${Math.round(row.activeWaitMs / H * 10) / 10} 小時才處理`, at: row.end, ref: waitRef(row) }, USER_SCORE_RULES.timeliness.cap)
   }
   // An unfinished day must never be penalised for hours that have not happened.
@@ -322,8 +339,8 @@ function userDayReport(db: Database.Database, date: string, now: number): UserDa
     const text = row.label!
     add({ kind: 'mood', points: USER_SCORE_RULES.mood[row.mood], label: `${row.mood === 'annoyed' ? '回覆帶有不滿' : '回覆明顯不開心'}：${text.text.slice(0, 40)}`, at: row.occurred_at, ref: text.ref }, USER_SCORE_RULES.mood.cap)
   }
-  const median = medianResponse(resolved)
-  const responseHours = median == null ? null : Math.round(median * 100) / 100
+  const median = day.response_median()
+  const responseHours = Number.isNaN(median) ? null : Math.round(median * 100) / 100
   return { date, final, score: day.score(), sessions, actions, responseHours,
     mood: classified.length ? Math.round(classified.reduce((n, row) => n + USER_SCORE_RULES.mood.value[row.mood as keyof typeof USER_SCORE_RULES.mood.value], 0) / classified.length * 100) / 100 : null,
     moodPending, deductions, rulesVersion: USER_SCORE_RULES.version }

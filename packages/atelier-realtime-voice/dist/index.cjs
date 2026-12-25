@@ -27,7 +27,7 @@ module.exports = __toCommonJS(index_exports);
 var import_node_string_decoder = require("node:string_decoder");
 
 // src/protocol-wasm.json
-var wasm = "AGFzbQEAAAABIAVgBX9/f39/AX9gA39/fwF/YAABf2ABfwF/YAJ/fwF/AwcGAAECAQMEBAUBcAEBAQUDAQABB10HBm1lbW9yeQIACGRpc3BhdGNoAAAFZXZlbnQAAQ9ycGNfZGVhZGxpbmVfbXMAAg90cmFuc2NyaXB0X3Nsb3QAAwV1c2FnZQAEEXZvaWNlX2luc3RydWN0aW9uAAUK8gUGVwEBfyACIAFBAXMiAXIiBSADIAQgAXJxIgJyIgFBAnIgASACGyABIABBBUYbIQECQCAAQX9qQQFLDQAgAUEUQQQgAEEBRhtyIgBBCHIgACAFGyEBCyABC0sBAX9BACEDAkACQAJAAkACQCAAQX9qDgQAAAECBAsgAA8LIAENASACDQEMAgsgAQ0AIAJFDQELIABBAXQgAUEBc3JBfWohAwsgAwsGAEGgnAELEwBBAEEBQQJBAyACGyABGyAAGwuhBAEEfwJAAkACQCAAQQNxRQ0AQQAhAUEBIQIMAQsCQCAAQQxxRQ0AQQIhAkECIQEMAQsCQCAAQTBxRQ0AQQQhAUEDIQIMAQtBACEBQQAhAgwBCyAAIAF2QQNxQQJGIQELAkACQAJAIABBwAFxRQ0AQQYhA0GAASEEDAELAkAgAEGABnFFDQBBCCEDQaABIQQMAQsgAEGAGHFFDQFBCiEDQcABIQQLIAQgAnIhAiABIAAgA3ZBA3FBAkZyIQELAkACQAJAIABBgOAAcUUNAEEMIQNBgDghBAwBCwJAIABBgIADcUUNAEEOIQNBgMAAIQQMAQsgAEGAgAxxRQ0BQRAhA0GAyAAhBAsgACADdkEDcUECRw0AIAQgAnIhAgsCQAJAAkAgAEGAgDBxRQ0AQRIhA0GAgBQhBAwBCyAAQYCAwAFxRQ0BQRQhA0GAgBYhBAsgACADdkEDcUECRw0AIAQgAnIhAgtBgICABiEEAkACQAJAIABBgICABnFFDQBBFiEDDAELIABBgICAGHFFDQFBGCEDQYCAwAYhBAsgACADdkEDcUECRw0AIAQgAnIhAgsCQAJAAkAgAEGAgIDgAHFFDQBBGiEDQYCAgOABIQQMAQsCQCAAQYCAgIADcUUNAEEcIQNBgICA8AEhBAwBCyAAQYCAgIAESQ0BQR4hA0GAgICAAiEECyAAIAN2QQNxQQJHDQAgBCACciECCyACQQAgARsLDgBBAEEBQQIgARsgABsL";
+var wasm = "AGFzbQEAAAABIAVgA39/fwF/YAV/f39/fwF/YAABf2ABfwF/YAJ/fwF/AwgHAAEAAgADBAQFAXABAQEFAwEAAQdtCAZtZW1vcnkCAA1hcHBlbmRfcmVzdWx0AAAIZGlzcGF0Y2gAAQVldmVudAACD3JwY19kZWFkbGluZV9tcwADD3RyYW5zY3JpcHRfc2xvdAAEBXVzYWdlAAURdm9pY2VfaW5zdHJ1Y3Rpb24ABgqBBgcOACACQQIgARtBACAAGwtXAQF/IAIgAUEBcyIBciIFIAMgBCABcnEiAnIiAUECciABIAIbIAEgAEEFRhshAQJAIABBf2pBAUsNACABQRRBBCAAQQFGG3IiAEEIciAAIAUbIQELIAELSwEBf0EAIQMCQAJAAkACQAJAIABBf2oOBAAAAQIECyAADwsgAQ0BIAINAQwCCyABDQAgAkUNAQsgAEEBdCABQQFzckF9aiEDCyADCwYAQaCcAQsTAEEAQQFBAkEDIAIbIAEbIAAbC6EEAQR/AkACQAJAIABBA3FFDQBBACEBQQEhAgwBCwJAIABBDHFFDQBBAiECQQIhAQwBCwJAIABBMHFFDQBBBCEBQQMhAgwBC0EAIQFBACECDAELIAAgAXZBA3FBAkYhAQsCQAJAAkAgAEHAAXFFDQBBBiEDQYABIQQMAQsCQCAAQYAGcUUNAEEIIQNBoAEhBAwBCyAAQYAYcUUNAUEKIQNBwAEhBAsgBCACciECIAEgACADdkEDcUECRnIhAQsCQAJAAkAgAEGA4ABxRQ0AQQwhA0GAOCEEDAELAkAgAEGAgANxRQ0AQQ4hA0GAwAAhBAwBCyAAQYCADHFFDQFBECEDQYDIACEECyAAIAN2QQNxQQJHDQAgBCACciECCwJAAkACQCAAQYCAMHFFDQBBEiEDQYCAFCEEDAELIABBgIDAAXFFDQFBFCEDQYCAFiEECyAAIAN2QQNxQQJHDQAgBCACciECC0GAgIAGIQQCQAJAAkAgAEGAgIAGcUUNAEEWIQMMAQsgAEGAgIAYcUUNAUEYIQNBgIDABiEECyAAIAN2QQNxQQJHDQAgBCACciECCwJAAkACQCAAQYCAgOAAcUUNAEEaIQNBgICA4AEhBAwBCwJAIABBgICAgANxRQ0AQRwhA0GAgIDwASEEDAELIABBgICAgARJDQFBHiEDQYCAgIACIQQLIAAgA3ZBA3FBAkcNACAEIAJyIQILIAJBACABGwsOAEEAQQFBAiABGyAAGws=";
 
 // src/voice.ts
 var protocol = new WebAssembly.Instance(new WebAssembly.Module(Buffer.from(wasm, "base64"))).exports;
@@ -157,6 +157,16 @@ function createVoiceBridge(host, emit) {
     if (!proc || child !== proc) throw new Error("voice server not running");
     if (requireEnabled) assertChildEnabled?.();
   }
+  function trackReply(id, method, resolve, reject) {
+    const timer = setTimeout(() => {
+      if (pending.delete(id)) reject(new Error(`${method} timed out`));
+    }, deadline);
+    pending.set(id, (message) => {
+      clearTimeout(timer);
+      resolve(message);
+    });
+    return timer;
+  }
   function call(method, params, proc = child) {
     try {
       assertCurrentServer(proc, !method.endsWith("/stop"));
@@ -165,16 +175,7 @@ function createVoiceBridge(host, emit) {
     }
     const id = nextId++;
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        if (pending.has(id)) {
-          pending.delete(id);
-          reject(new Error(`${method} timed out`));
-        }
-      }, deadline);
-      pending.set(id, (message) => {
-        clearTimeout(timer);
-        resolve(message);
-      });
+      const timer = trackReply(id, method, resolve, reject);
       try {
         proc.stdin.write(JSON.stringify({ id, method, params }) + "\n");
       } catch {
@@ -338,7 +339,19 @@ function createVoiceBridge(host, emit) {
     const custom = input.instructions?.trim() ?? "";
     return [custom, DICTATION_INSTRUCTIONS, DEFAULT_VOICE_INSTRUCTIONS][protocol.voice_instruction(!!custom, input.purpose === "dictation")];
   }
-  async function start(input) {
+  function submitStart(proc, threadId, input) {
+    return call("thread/realtime/start", {
+      threadId,
+      transport: { type: "webrtc", sdp: input.sdp },
+      outputModality: "audio",
+      // v3 is the live backend; voices must come from the v1 set
+      voice: input.voice || host.preferredVoice(),
+      version: "v3",
+      realtimeStartInstructions: instructions(input),
+      ...input.initialItems?.length ? { initialItems: input.initialItems } : {}
+    }, proc);
+  }
+  async function start(request) {
     const ready = ensureServer();
     const proc = child;
     await ready;
@@ -361,7 +374,7 @@ function createVoiceBridge(host, emit) {
     partials.clear();
     meter = { threadId, count: 0 };
     try {
-      startVoiceSession({ threadId, runtime: "codex-realtime", label: input.label ?? null });
+      startVoiceSession({ threadId, runtime: "codex-realtime", label: request.input.label ?? null });
     } catch {
     }
     let pendingThreadId = threadId;
@@ -392,16 +405,9 @@ function createVoiceBridge(host, emit) {
         }, deadline);
       });
       void answerPromise.catch(() => void 0);
-      const started = await call("thread/realtime/start", {
-        threadId,
-        transport: { type: "webrtc", sdp: input.sdp },
-        outputModality: "audio",
-        // v3 is the live backend; voices must come from the v1 set
-        voice: input.voice || host.preferredVoice(),
-        version: "v3",
-        realtimeStartInstructions: instructions(input),
-        ...input.initialItems?.length ? { initialItems: input.initialItems } : {}
-      }, proc);
+      const submitted = submitStart(proc, threadId, request.input);
+      request.input = void 0;
+      const started = await submitted;
       if (started.error) throw new Error(started.error.message || "realtime start failed");
       const answer = await answerPromise;
       assertCurrentServer(proc);
@@ -434,17 +440,16 @@ function createVoiceBridge(host, emit) {
     if (!activeThreadId || !child) return;
     assertChildEnabled?.();
     const threadId = activeThreadId;
-    const res = await call("thread/realtime/appendText", { threadId, text: input.text, role: "user" });
-    if (res.error) {
-      if (NO_LIVE_SESSION.test(res.error.message || "")) {
-        if (activeThreadId === threadId) {
-          activeThreadId = null;
-          releaseThread(threadId);
-        }
-        return;
-      }
-      throw new Error(res.error.message || "appendText failed");
+    return settleAppend(threadId, call("thread/realtime/appendText", { threadId, text: input.text, role: "user" }));
+  }
+  async function settleAppend(threadId, reply) {
+    const { error } = await reply;
+    const action = protocol.append_result(!!error, !!error && NO_LIVE_SESSION.test(error.message || ""), activeThreadId === threadId);
+    if (action === 1) {
+      activeThreadId = null;
+      releaseThread(threadId);
     }
+    if (action === 2) throw new Error(error.message || "appendText failed");
   }
   function stopUnavailableServer() {
     if (!child || !assertChildEnabled) return false;
@@ -490,16 +495,14 @@ function createVoiceBridge(host, emit) {
     disposed = true;
     terminateServer();
   }
-  async function voiceStart(input) {
-    if (starting) throw new Error("\u8A9E\u97F3\u9023\u7DDA\u6B63\u5728\u5EFA\u7ACB\uFF0C\u8ACB\u7A0D\u5F8C\u91CD\u8A66\u3002");
+  function voiceStart(input) {
+    if (starting) return Promise.reject(new Error("\u8A9E\u97F3\u9023\u7DDA\u6B63\u5728\u5EFA\u7ACB\uFF0C\u8ACB\u7A0D\u5F8C\u91CD\u8A66\u3002"));
     const token = {};
     starting = token;
     partials.clear();
-    try {
-      return await start(input);
-    } finally {
+    return start({ input }).finally(() => {
       if (starting === token) starting = null;
-    }
+    });
   }
   return { voiceStart, voiceStop, voiceAppendText, isVoiceLive, dispose };
 }

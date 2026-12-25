@@ -6,7 +6,7 @@ import { basename, join } from 'node:path'
 import { CALIBRATION_FIXTURES, calibrationCorpus, calibrationExpectations, runCalibration } from '../src/prompt-calibration'
 import { hashText, sectionHash, normalizeUnit, runBundles, splitSections, splitUnits, unitsOf, type Corpus, type CorpusBlock, type StageNodeRun } from '../src/prompt-corpus'
 import {
-  bundleMates, largestBundleUnits, sourceKey, originOf, heldRules, brokenPointers, pointerPaths, buildRequest, clarityQuestion, clarityQuestions, roleOnly, ROUTING_CLARITY, routingClarityQuestion, candidatePairs, CURRENT_PLACEMENT, estimateTokens, layerCriteria, memoryTokenLimit, pairQuestion, parseConfirmReply, PROMPT_SCORE_LIMITS, QUESTIONS, repoPointerChecks, rulesLost, snapshotRules, scoreCorpus, unitClarity,
+  terms, shingles, bundleMates, largestBundleUnits, sourceKey, originOf, heldRules, brokenPointers, pointerPaths, buildRequest, clarityQuestion, clarityQuestions, roleOnly, ROUTING_CLARITY, routingClarityQuestion, candidatePairs, CURRENT_PLACEMENT, estimateTokens, layerCriteria, memoryTokenLimit, pairQuestion, parseConfirmReply, PROMPT_SCORE_LIMITS, QUESTIONS, repoPointerChecks, rulesLost, snapshotRules, scoreCorpus, unitClarity,
   type ConfirmJudge, type JudgementCache, type PointerChecks, type QuestionKind, type ScoreInput
 } from '../src/prompt-scorer'
 import type { Decide } from '../src/contracts'
@@ -1141,4 +1141,12 @@ it('uses the earliest exact duplicate across different layers and sources', asyn
   expect(await exact()).toEqual([['b', 'c']])
   corpus.blocks[1].source = 'a'
   expect(await exact()).toEqual([])
+})
+
+it('keeps term discovery order, Unicode word windows and astral token weights', () => {
+  expect([...terms('中文中文 beforeing running passes cloud-sync always online 中文網')])
+    .toEqual(['runn', 'pass', 'cloudsync', 'online', '中文', '文中', '文網'])
+  expect([...shingles('Ｃ！u_23 試用 🙋 𠀀')]).toEqual(['ｃ u 23', 'u 23 試用', '23 試用 𠀀'])
+  expect([...shingles('one.two')]).toEqual(['one two'])
+  expect(estimateTokens('𠀀あ🙂abcd')).toBe(4)
 })
