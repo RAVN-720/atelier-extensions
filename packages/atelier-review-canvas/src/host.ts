@@ -99,6 +99,9 @@ interface QueueKernel {
   reads_ptr(): number
   reads_len(): number
   retry_turn(owner: boolean, recovery: boolean, remaining: boolean, validation: boolean, missing: boolean, unavailable: boolean): number
+  needs_index(pages: number, threads: number): number
+  anchor_match(slot: number, page: number): number
+  anchor_page(slot: number): number
   attachment_size(): number
   attachment_input(): number
   attachment_decode(size: number, carry: number): number

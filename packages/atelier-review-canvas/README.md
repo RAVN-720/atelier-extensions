@@ -203,3 +203,8 @@ The reply scheduler snapshots ordered job IDs before writing back. Only admitted
 Report ordering uses the Rust page kernel. The host interns exact case IDs and hashes page identities synchronously. Rust resolves duplicate producer ranks, stable ties, grouped section indices and remaining display order. Only page IDs and a compact display plan need to survive picture copies. Rebuild and run native tests with `sh rust/build.sh`.
 
 Report materialization uses Rust to walk previous blocks only when a current side requests a picture. Slots identify requested images, with the last prior image winning on duplicate IDs. Host bindings retain the original paths, copy files with a pause between operations and release the temporary planner before the first asynchronous copy.
+
+## 1.8.14
+
+- Index current revision anchors once per image staging pass. Each historical revision still comes from the host and each picture still requires verification.
+- Import the two task and transcript types directly. Retire the unused bridge and its transitive copies from the view source map.
