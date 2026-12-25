@@ -87,3 +87,37 @@ test('paces a one-shot work source without retaining a partial or nested calcula
   assert.throws(() => pacing((function* () { yield rows[0]; throw Error('incomplete work') })()), /incomplete work/)
   assert.deepEqual(pacing(rows), expected)
 })
+
+test('uses host pacing rows without requesting task identities or changing totals', () => {
+  const hour = 3600000, now = 1700000000000
+  const range = { account: 'codex1', rangeStart: now - 3 * hour, rangeEnd: now, cap: 95 }
+  const rows = [
+    { taskId: 'repeat', tokens: 10, bucket: 0 }, { taskId: 'missing', tokens: 13, bucket: 0 },
+    { taskId: 'zero', tokens: 15, bucket: 0 }, { taskId: 'repeat', tokens: 3, bucket: 1 },
+    { taskId: 'partial', tokens: 0, bucket: 2 }, { taskId: 'repeat', tokens: 6, bucket: 4 }
+  ]
+  const points = new Map([['repeat', 2], ['zero', 0], ['partial', 0.25]])
+  const host = {
+    quotaAccountId: () => 'account', usedGains: () => [{ gain: 3 }],
+    pacingWork: () => ({ work: rows, points }),
+    pacingSamples: () => [{ at: now-hour, used: 20, resetAt: now+hour, accountKey: 'key' }],
+    paceAlarmSince: () => now - hour
+  }
+  const expected = createUsageAnalytics(host).pacing(range, now)
+  let reads = 0
+  const current = {
+    ...host, pacingWork() { assert.fail('unexpected legacy read') },
+    pacingRows(...args) {
+      assert.deepEqual(args, [range.account, range.rangeStart, range.rangeEnd])
+      reads++
+      return rows.map(({ bucket, tokens, taskId }) => ({ bucket, tokens, points: points.get(taskId) ?? null }))
+    }
+  }
+  assert.deepEqual(createUsageAnalytics(current).pacing(range, now), expected)
+  assert.equal(reads, 1)
+  assert.equal(expected.hours[0].tokens, 38)
+  assert.equal(expected.hours[0].tokensPerPoint, 5)
+  assert.deepEqual(createUsageAnalytics({ ...current, pacingRows: () => [] }).pacing(range, now),
+    createUsageAnalytics({ ...host, pacingWork: () => ({ work: [], points }) }).pacing(range, now))
+  assert.throws(() => createUsageAnalytics({ ...current, pacingRows() { throw Error('read failed') } }).pacing(range, now), /read failed/)
+})
