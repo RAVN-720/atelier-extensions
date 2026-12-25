@@ -5,7 +5,7 @@
     "zh-TW": "Google 日曆",
     "en": "Google Calendar"
   },
-  "version": "1.4.1",
+  "version": "1.4.2",
   "description": "管理日曆、活動、分享權限與時間盒。",
   "main": "./index.cjs",
   "engines": {
@@ -51,8 +51,6 @@
           "atelier-google-calendar.select",
           "atelier-google-calendar.destination",
           "atelier-google-calendar.disconnect",
-          "atelier-google-calendar.requests",
-          "atelier-google-calendar.review",
           "atelier-google-calendar.create"
         ],
         "hostRequests": [

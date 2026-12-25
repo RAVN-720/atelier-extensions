@@ -96,7 +96,13 @@ function activateWorkspace(context, providers) {
   // Core task-outbox drafts share the page (API 1.25); an older host has none to show.
   const core = ws.taskOutbox
   const canIgnore = ['ignoreOptions','ignore','ignored','unignore'].every(name => typeof core?.[name] === 'function')
-  view('list', () => {
+  // Only the person in Outbox can decide. Providers retain their own payload and single-use checks.
+  const requests = () => ws.serviceRequests?.list() ?? { items: [], failed: [] }
+  view('reviewService', input => {
+    if (!ws.serviceRequests) throw new Error('請更新 Atelier。')
+    return ws.serviceRequests.review(input)
+  })
+  view('list', async () => {
     const queued = queue.list(), drafts = core ? core.list() : []
     // Slack names come from the host (API 1.26); without them the page shows the ids.
     const working = core?.messages ? core.messages({includeSynced:true}) : {items:[],pending:false}
@@ -106,11 +112,11 @@ function activateWorkspace(context, providers) {
       return typeof draft.body === 'string' && ['github','asana','slack'].includes(platform)
         ? {...draft,mentionPlatform:platform} : draft
     }) : drafts
-    return {...queued,core:visible,messages:working.items,names:people.names,namesPending:people.pending || working.pending,timeZone:context.timeZone(),
+    return {...queued,requests:await requests(),core:visible,messages:working.items,names:people.names,namesPending:people.pending || working.pending,timeZone:context.timeZone(),
       canIgnore,canSkip:typeof core?.skip === 'function' && typeof core?.restore === 'function'}
   })
   // The page's badge (API 1.27): the number 需要我處理 shows, in conversations.
-  view('count', () => groupThreads([...queue.list().items.map(fromOutbox),...(core ? core.list() : []).map(fromCore)]).filter(t => t.state === 'pending').length)
+  view('count', async () => (await requests()).items.length + groupThreads([...queue.list().items.map(fromOutbox),...(core ? core.list() : []).map(fromCore)]).filter(t => t.state === 'pending').length)
   // The Slack conversation a draft answers (2.15), read live with the account that sends DM replies. Only conversations
   // this page lists qualify: a draft of either queue, or a message a task in progress handles. Nothing is stored.
   view('conversation', async input => {

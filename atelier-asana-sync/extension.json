@@ -1,6 +1,6 @@
 {
   "id": "atelier-asana-sync",
-  "version": "2.6.1",
+  "version": "2.6.2",
   "engine": { "api": 2 },
   "name": {"zh-TW": "Asana", "en": "Asana"},
   "tags": ["asana", "tasks", "sync"],
@@ -20,8 +20,6 @@
         "script": "./dist/asana-sync-view.js",
         "style": "./dist/asana-sync-view.css",
         "procedures": [
-          "atelier-asana-sync.requests",
-          "atelier-asana-sync.review",
           "atelier-asana-sync.state",
           "atelier-asana-sync.saveApp",
           "atelier-asana-sync.startConnect",
