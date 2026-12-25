@@ -11,17 +11,42 @@ type Snapshot = { value: UserDayReport | undefined; error: string | null }
 type Query = { subscribe(listener: () => void): () => void; getSnapshot(): Snapshot; reload(): void }
 const empty: Snapshot = { value: undefined, error: null }
 const idle = { subscribe: (_listener: () => void) => () => {}, getSnapshot: () => empty, reload: () => {} }
-const queries = new WeakMap<WorkspaceClient, Map<string, Query>>()
+type DayCache = { active: Map<string, Query>; recent: Map<string, Snapshot> }
+const queries = new WeakMap<WorkspaceClient, DayCache>()
 
 /** The profile and chat share one request owner and one immutable snapshot per date.
  * Per-component polling over a shared cache can leave equal reads unrendered or let an older
  * response replace newer evidence. Every refresh here claims one intent for all subscribers. */
 function queryFor(client: WorkspaceClient, date: string): Query {
-  let dates = queries.get(client)
-  if (!dates) { dates = new Map(); queries.set(client, dates) }
-  const found = dates.get(date)
-  if (found) return found
-  let snapshot = empty, generation = 0, nativeActive = true
+  let cache = queries.get(client)
+  if (!cache) {
+    cache = { active: new Map(), recent: new Map() }
+    queries.set(client, cache)
+  }
+  const { active, recent } = cache
+  return {
+    getSnapshot: () => active.get(date)?.getSnapshot() ?? recent.get(date) ?? empty,
+    reload: () => active.get(date)?.reload(),
+    subscribe(listener) {
+      let query = active.get(date)
+      if (!query) {
+        query = openQuery(client, date, recent.get(date) ?? empty, snapshot => {
+          active.delete(date)
+          // The card reads today and yesterday. Keep those two recent snapshots
+          // across remounts, without retaining old requests or subscriptions.
+          if (snapshot !== empty) recent.set(date, snapshot)
+          while (recent.size > 2) recent.delete(recent.keys().next().value!)
+        })
+        recent.delete(date)
+        active.set(date, query)
+      }
+      return query.subscribe(listener)
+    }
+  }
+}
+
+function openQuery(client: WorkspaceClient, date: string, initial: Snapshot, close: (snapshot: Snapshot) => void): Query {
+  let snapshot = initial, generation = 0, nativeActive = true
   let stopPoll = () => {}, stopWatch = () => {}, refreshSoon = () => {}
   const listeners = new Set<() => void>()
   const publish = (next: Snapshot) => {
@@ -64,12 +89,12 @@ function queryFor(client: WorkspaceClient, date: string): Query {
         if (!listeners.delete(listener) || listeners.size) return
         generation++
         stopPoll(); stopWatch()
+        close(snapshot)
         document.removeEventListener('atelier:background', background)
         document.removeEventListener('atelier:resume', resume)
       }
     }
   }
-  dates.set(date, query)
   return query
 }
 

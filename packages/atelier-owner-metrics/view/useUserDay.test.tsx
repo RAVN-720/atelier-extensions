@@ -18,8 +18,8 @@ function fixture() {
   const client = { call, watch, connection: { url: 'user-test' } } as unknown as WorkspaceClient
   return { client, call, watch, requests, change: () => change() }
 }
-function Consumer({ client, name }: { client: WorkspaceClient; name: string }) {
-  const { value, reload } = useUserDay(client)
+function Consumer({ client, name, offset = 0 }: { client: WorkspaceClient; name: string; offset?: number }) {
+  const { value, reload } = useUserDay(client, true, offset)
   return <div><output aria-label={name}>{value?.score ?? 'pending'}</output><button onClick={reload}>{name} refresh</button></div>
 }
 const report = (score: number) => ({ ...userDayFixture(), score })
@@ -104,4 +104,22 @@ it('keeps native background authoritative when stream invalidations arrive', asy
   expect(t.call).toHaveBeenCalledTimes(2)
   await act(async () => t.requests[1].resolve(report(90)))
   expect([score('chat'), score('card')]).toEqual(['90', '90'])
+})
+
+it('evicts old detached reports without dropping active dates or the two most recent snapshots', async () => {
+  const t = fixture()
+  render(<Consumer client={t.client} name="active" offset={-30} />)
+  await act(async () => t.requests[0].resolve(report(91)))
+  for (let day = -8; day <= 0; day++) {
+    const view = render(<Consumer client={t.client} name="date" offset={day} />)
+    await act(async () => t.requests.at(-1)!.resolve(report(day + 50)))
+    view.unmount()
+    expect(t.requests.at(-1)!.signal?.aborted).toBe(true)
+  }
+  const calls = t.call.mock.calls.length
+  render(<Consumer client={t.client} name="second" offset={-30} />)
+  expect(t.call).toHaveBeenCalledTimes(calls)
+  render(<><Consumer client={t.client} name="today"/><Consumer client={t.client} name="yesterday" offset={-1}/>
+    <Consumer client={t.client} name="older" offset={-2}/></>)
+  expect(['active', 'second', 'today', 'yesterday', 'older'].map(score)).toEqual(['91', '91', '50', '49', 'pending'])
 })
