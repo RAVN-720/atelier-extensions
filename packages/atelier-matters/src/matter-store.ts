@@ -2,7 +2,9 @@ import type { MatterReadHost } from './host'
 import { appendFileSync, existsSync, openSync, closeSync, fstatSync, readSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 const { MATTER_FALLBACK_DELAY_MS } = require('../dist/rules.js') as { MATTER_FALLBACK_DELAY_MS: number }
-import { matterLogMarker, type MatterLogMarker } from './matter-log'
+import type { MatterTimelineKind } from './contracts'
+type MatterLogMarker = Exclude<MatterTimelineKind, 'check' | 'notified'>
+const { matterLogMarker } = require('../dist/matter-log.js') as { matterLogMarker(kind: MatterLogMarker): string }
 import { matterTimeZone, zonedParts } from './settings'
 
 /**

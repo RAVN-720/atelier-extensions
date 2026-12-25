@@ -1,5 +1,7 @@
 //! The host keeps the log and user-facing strings. Claim each timestamp once
 //! within an hour. Equidistant rows prefer the earlier original log position.
+mod log;
+mod timeline;
 use std::cell::RefCell;
 use std::cmp::Ordering;
 use std::collections::BTreeSet;

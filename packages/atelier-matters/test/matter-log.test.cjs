@@ -138,3 +138,17 @@ it('claims tied timestamps in log order and indexes newly appended close questio
   assert.deepEqual(timeline.filter(row => row.notice).map(row => [row.lines[0], row.notice.title]), [['1','1'], ['3','3'], ['2','2']])
   assert.deepEqual(timeline.filter(row => row.kind === 'close-asked'), [{ at: 9, kind: 'close-asked', lines: ['first'], unread: true }])
 })
+
+it('keeps marker precedence and literal legacy names across time zone changes', () => {
+  const text = '## 2026-11-20 7:05 <!-- matter:closed --> <!-- matter:start -->\r\n- A+B 確認結案\r\n## 2026-11-20 7:07\r\n* A+B 確認結案'
+  const tokyo = parseMatterLog(text, { userName: 'A+B', timeZone: 'Asia/Tokyo' })
+  const utc = parseMatterLog(text, { userName: 'A+B', timeZone: 'UTC' })
+  assert.deepEqual(tokyo.map(row => row.marker), ['start', 'closed'])
+  assert.equal(utc[0].at - tokyo[0].at, 9 * 3600000)
+  assert.equal(parseMatterLog(text, { userName: 'AAAB' })[1].marker, null)
+})
+
+it('takes the last section, preserves UTF-16 and normalizes CRLF only inside the brief', () => {
+  const text = '## What this is\r\nOld\r\n## WHAT THIS IS\r\n🪁\r\nTwo\r\n## Identifiers\r\n* Name: Alpha: Beta'
+  assert.deepEqual(parseMatterAgents(text), { summary: '🪁\nTwo', doneCondition: '', identifiers: { Name: 'Alpha: Beta' } })
+})

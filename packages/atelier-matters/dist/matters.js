@@ -5,7 +5,7 @@ const node_crypto_1 = require("node:crypto");
 const node_fs_1 = require("node:fs");
 const node_path_1 = require("node:path");
 const matter_store_1 = require("./matter-store");
-const matter_log_1 = require("./matter-log");
+const { buildMatterTimeline, matterLogMarker, parseMatterAgents, parseMatterLog } = require('../dist/matter-log.js');
 const settings_1 = require("./settings");
 const { MATTER_CLOSE_CHOICE, MATTER_CONTINUE_CHOICE, clampMatterRunAt } = require('../dist/rules.js');
 function createMatterService({ database, dataDir, ValidationError, AgentInteractionValidationError, newChatVendor, creation, insertSchedule, updateSchedule, announceScheduleCreated, createOrGetAgentInteractionResult, answeredByUser, broadcast, now: clock = Date.now }) {
@@ -89,7 +89,7 @@ function createMatterService({ database, dataDir, ValidationError, AgentInteract
         (0, node_fs_1.writeFileSync)((0, node_path_1.join)(directory, 'AGENTS.md'), agentsFile(draft, projectId), { flag: 'wx' });
         // Claude loads CLAUDE.md, Codex AGENTS.md: one source, imported.
         (0, node_fs_1.writeFileSync)((0, node_path_1.join)(directory, 'CLAUDE.md'), '@AGENTS.md\n', { flag: 'wx' });
-        (0, node_fs_1.writeFileSync)((0, node_path_1.join)(directory, 'log.md'), `# ${draft.title}：紀錄\n\n## ${(0, matter_store_1.matterTimestamp)(now)} ${(0, matter_log_1.matterLogMarker)('start')}\n- 開始追蹤。第一次檢查：${(0, matter_store_1.matterTimestamp)(nextCheckAt)}。\n`, { flag: 'wx' });
+        (0, node_fs_1.writeFileSync)((0, node_path_1.join)(directory, 'log.md'), `# ${draft.title}：紀錄\n\n## ${(0, matter_store_1.matterTimestamp)(now)} ${matterLogMarker('start')}\n- 開始追蹤。第一次檢查：${(0, matter_store_1.matterTimestamp)(nextCheckAt)}。\n`, { flag: 'wx' });
         (0, node_fs_1.mkdirSync)((0, node_path_1.join)(directory, 'evidence'), { recursive: true });
     }
     /** The matter's monitor: its first non-workflow schedule. */
@@ -302,13 +302,13 @@ function createMatterService({ database, dataDir, ValidationError, AgentInteract
     function getMatter(input) {
         const matter = requireMatter(input?.projectId);
         const sql = database();
-        const brief = (0, matter_log_1.parseMatterAgents)(readText(matter.directory, 'AGENTS.md'));
+        const brief = parseMatterAgents(readText(matter.directory, 'AGENTS.md'));
         const notices = sql.prepare('SELECT created_at AS at, title, message FROM matter_notices WHERE project_id = ? ORDER BY created_at')
             .all(matter.id);
         const closeQuestions = sql.prepare(`SELECT i.created_at AS at, i.description AS reason FROM agent_interactions i
       JOIN conversations c ON c.id = i.conversation_id WHERE c.project_id = ? AND i.request_key LIKE ? ORDER BY i.created_at`)
             .all(matter.id, `%:${matter_store_1.MATTER_CLOSE_KEY}`);
-        const timeline = (0, matter_log_1.buildMatterTimeline)((0, matter_log_1.parseMatterLog)(readText(matter.directory, 'log.md')), { notices, closeQuestions, seenAt: matter.seenAt, active: matter.status === 'active' });
+        const timeline = buildMatterTimeline(parseMatterLog(readText(matter.directory, 'log.md')), { notices, closeQuestions, seenAt: matter.seenAt, active: matter.status === 'active' });
         const row = summary(matter);
         return { ...row, attention: row.attention ?? 'none', summary: brief.summary || matter.description || '', doneCondition: brief.doneCondition,
             identifiers: brief.identifiers, timeline };

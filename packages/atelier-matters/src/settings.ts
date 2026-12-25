@@ -30,10 +30,15 @@ export function matterUserName(): string | null {
   return typeof name === 'string' && name.trim() ? name.trim() : null
 }
 
+// A log contains many wall-clock entries. Retain only the last formatter,
+// never the profile or a map of every time zone a host has used.
+let clock: { zone: string; formatter: Intl.DateTimeFormat } | undefined
+
 /** Wall-clock parts of `at` in `timeZone`. */
 export function zonedParts(at: number, timeZone: string): { year: number; month: number; day: number; hour: number; minute: number; second: number } {
-  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit',
-    hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }).formatToParts(at).map(part => [part.type, part.value]))
+  if (clock?.zone !== timeZone) clock = { zone: timeZone, formatter: new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }) }
+  const parts = Object.fromEntries(clock.formatter.formatToParts(at).map(part => [part.type, part.value]))
   return { year: +parts.year, month: +parts.month, day: +parts.day, hour: +parts.hour, minute: +parts.minute, second: +parts.second }
 }
 
