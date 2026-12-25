@@ -5,7 +5,7 @@
     "zh-TW": "時間規劃",
     "en": "Timebox"
   },
-  "version": "1.2.7",
+  "version": "1.2.8",
   "description": "Timebox planning, scheduling, day plans and calendar synchronization for Atelier.",
   "main": "./index.cjs",
   "engines": {
