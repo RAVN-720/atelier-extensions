@@ -319,3 +319,20 @@ test('large wrapped URL-safe images preserve their exact bytes across chunk boun
   service.setDesignMock({ ...stage(), page: 'Page', image: { dataBase64: wrapped } })
   assert.equal(count, 1)
 })
+
+test('concurrent previews recheck each file and keep originals available on shrink failure', async t => {
+  const { host, service } = setup(t)
+  const original = Buffer.alloc(240 * 1024, 5)
+  let reads = 0, shrinks = 0, release
+  host.ready = () => true
+  host.mocks = () => [{ id: 'mock', sha256: digest(original), mime: 'image/png' }]
+  host.readMockFile = () => ++reads === 4 ? Buffer.from('changed') : Buffer.from(original)
+  host.shrinkImage = () => { shrinks++; return new Promise(resolve => { release = resolve }) }
+  const read = () => service.readDesignMockImage({ taskId: 't', mockId: 'mock', size: 'preview' })
+  const pending = [read(), read(), read()]
+  await assert.rejects(read(), /內容已變更/)
+  release(null)
+  for (const image of await Promise.all(pending)) assert.equal(image.dataBase64, original.toString('base64'))
+  assert.equal(reads, 4)
+  assert.equal(shrinks, 1)
+})

@@ -165,3 +165,58 @@ pub extern "C" fn decode_chunk(carry: u32, len: usize) -> u32 {
         carry,
     )
 }
+
+// Inputs are host values and lengths, never user text or image contents.
+#[no_mangle]
+pub extern "C" fn field(
+    missing: bool,
+    is_text: bool,
+    optional: bool,
+    length: usize,
+    limit: usize,
+    control: bool,
+) -> u32 {
+    if missing || (is_text && optional && length == 0) {
+        return if optional { 0 } else { 1 };
+    }
+    if !is_text || length == 0 || length > limit || control {
+        2
+    } else {
+        3
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn preview_capacity(n: usize) -> bool {
+    n <= 48
+}
+
+#[no_mangle]
+pub extern "C" fn detach(length: u32, allocation: f64) -> bool {
+    cacheable(length) && allocation > PREVIEW as f64
+}
+
+#[no_mangle]
+pub extern "C" fn resize_step(preview: bool, index: usize) -> u32 {
+    let sizes = if preview {
+        [960, 720, 480, 0]
+    } else {
+        [2400, 1800, 1400, 1000]
+    };
+    sizes.get(index).copied().unwrap_or_default()
+}
+#[test]
+fn policy_limits() {
+    assert_eq!(field(true, false, true, 0, 160, false), 0);
+    assert_eq!(field(true, false, false, 0, 160, false), 1);
+    assert_eq!(field(false, true, false, 0, 160, false), 2);
+    assert_eq!(field(false, true, true, 160, 160, false), 3);
+    assert_eq!(field(false, true, true, 160, 160, true), 2);
+    assert!(preview_capacity(48));
+    assert!(!preview_capacity(49));
+    assert!(detach(50, 200000.));
+    assert!(!detach(PREVIEW + 1, 200000.));
+    assert_eq!(resize_step(true, 2), 480);
+    assert_eq!(resize_step(true, 3), 0);
+    assert_eq!(resize_step(false, 3), 1000);
+}
