@@ -1,9 +1,10 @@
+import type { Delivery, MonitorCreateInput, OwnerMonitor, ScriptTarget, TaskTarget } from '@atelier-main/owner-monitors'
 import { hostname } from 'node:os'
 import type { AtelierDueWake } from '@atelier-main/atelier-owner'
 import type { OwnerBet } from '@atelier-shared/contracts/atelier-owner'
 import type { DueCommit, PendingWake } from '@atelier-main/owner-wake-settlement'
-import { existsSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, statSync } from 'node:fs'
+import { join, isAbsolute } from 'node:path'
 import type Database from 'better-sqlite3'
 import type { OwnerAutomationHost } from '@atelier-main/owner-automation-host'
 import type { OwnerMaintenanceHooks } from '@atelier-main/owners'
@@ -25,6 +26,8 @@ type WakeKernel = {
   incident_action(open: boolean, seen: boolean): number
   owner_limit(index: number): number
   project_match(count: number, preferred: boolean): number
+  monitor_task(states: boolean, stage: boolean, repeat: boolean, booleanRepeat: boolean): number
+  monitor_target(validDelivery: boolean, task: boolean, script: boolean): number
   monitor_timeout(value: number, min: number, max: number): number
   review_due(hour: number, project: boolean): number
   sample_due(minute: number): number
@@ -555,4 +558,86 @@ export function createAtelierOwnerSchedule(host: OwnerAutomationHost['atelier'])
   }
 
   return { collectAtelierDue, sweepAtelierOwner: ownerSweep, startAtelierOwner }
+}
+
+const monitorFields: Record<'task' | 'script' | 'create' | 'states' | 'on' | 'delivery' | 'errors', string[]> = JSON.parse(seed.monitorFields)
+
+// Older hosts would kill an unlimited script on the first tick.
+export function scriptTimeout(value: unknown, limits: { minTimeoutMinutes?: number; timeoutMinutes: number }, ErrorType: new (message: string) => Error): number {
+  const min = limits.minTimeoutMinutes ?? 1
+  if (typeof value !== 'number' || !bootstrapPolicy.monitor_timeout(value, min, limits.timeoutMinutes)) {
+    throw new ErrorType(min === 0
+      ? 'script.timeoutMinutes must be a positive safe integer or 0 for no timeout'
+      : `script.timeoutMinutes must be a whole number from ${min} to ${limits.timeoutMinutes}`)
+  }
+  return value
+}
+
+/** A persisted task or script monitor advances its trigger cursor before dispatching any effect. */
+export function createMonitors(host: OwnerAutomationHost['monitors']) {
+  const { client, ValidationError, ownerReceipt, requestIdOf,
+    monitorView, objectInput, only, text, readOwnerMonitor, OWNER_MONITOR_LIMITS,
+    launchScript, stageArrival, kickOwnerMonitors, startOwnerMonitors, ownerMonitorTick } = host
+  function taskTargetOf(raw: unknown): TaskTarget {
+    const input = objectInput(raw, 'task'); only(input, monitorFields.task)
+    const states = input.states === undefined ? [] : input.states
+    if (!Array.isArray(states) || states.some(state => !monitorFields.states.includes(state))) throw new ValidationError(`task.states must list states from ${monitorFields.states.join(', ')}`)
+    const stageNodeId = input.stageNodeId === undefined || input.stageNodeId === null ? null : text(input.stageNodeId, 'task.stageNodeId', 200)
+    const error = policy.monitor_task(states.length > 0, !!stageNodeId, input.repeat !== undefined, typeof input.repeat === 'boolean')
+    if (error) throw new ValidationError(monitorFields.errors[error])
+    return { kind: 'task', taskId: text(input.taskId, 'task.taskId', 200), states: [...new Set(states as TaskState[])], stageNodeId, repeat: input.repeat === true }
+  }
+
+  function scriptTargetOf(raw: unknown): ScriptTarget {
+    const input = objectInput(raw, 'script'); only(input, monitorFields.script)
+    const cwd = text(input.cwd, 'script.cwd', 1000)
+    let directory = false
+    try { directory = isAbsolute(cwd) && statSync(cwd).isDirectory() } catch { /* reported below */ }
+    if (!directory) throw new ValidationError('script.cwd must be an absolute path to an existing directory')
+    const timeoutMinutes = scriptTimeout(input.timeoutMinutes, OWNER_MONITOR_LIMITS, ValidationError)
+    const on = input.on ?? 'exit'
+    if (!monitorFields.on.includes(on as string)) throw new ValidationError(monitorFields.errors[5])
+    return { kind: 'script', command: text(input.command, 'script.command', OWNER_MONITOR_LIMITS.command), cwd, timeoutMinutes, on: on as ScriptTarget['on'] }
+  }
+
+  /** The creating turn must be live in an Atelier Owner chat or run conversation; the monitor answers to that conversation. */
+  function requireLiveOwnerTurn(db: Database.Database, sourceTurnId: string): string {
+    const row = db.prepare(seed.monitorLive).get(sourceTurnId) as { conversationId: string } | undefined
+    if (!row) throw new ValidationError('sourceTurnId must be the Atelier Owner turn that is running now ($ATELIER_CHAT_TURN_ID)')
+    return row.conversationId
+  }
+
+  function createMonitor(raw: MonitorCreateInput) {
+    const input = objectInput(raw); only(input, monitorFields.create)
+    const requestId = requestIdOf(input.requestId)
+    const error = policy.monitor_target(monitorFields.delivery.includes(input.delivery as string), input.task !== undefined, input.script !== undefined)
+    if (error) throw new ValidationError(monitorFields.errors[error])
+    const target = input.task !== undefined ? taskTargetOf(input.task) : scriptTargetOf(input.script)
+    const payload = { sourceTurnId: text(input.sourceTurnId, 'sourceTurnId', 200), delivery: input.delivery as Delivery, note: text(input.note, 'note', OWNER_MONITOR_LIMITS.note), target }
+    const db = client(), now = Date.now()
+    const id = db.transaction(() => ownerReceipt(db, 'owner.monitor.create', requestId, payload, () => {
+      const conversationId = requireLiveOwnerTurn(db, payload.sourceTurnId)
+      const active = (db.prepare(seed.monitorCount).get(OWNER_MONITOR_LIMITS.active) as { n: number }).n
+      if (active >= OWNER_MONITOR_LIMITS.active) throw new ValidationError(`At most ${OWNER_MONITOR_LIMITS.active} active monitors; cancel one with owner.monitor.cancel first`)
+      let cursor: OwnerMonitor['cursor'] = {}
+      if (target.kind === 'task') {
+        const task = db.prepare(seed.monitorTask).get(target.taskId) as { workflowId: string | null } | undefined
+        if (!task) throw new ValidationError(`Task ${target.taskId} does not exist`)
+        if (target.stageNodeId && !db.prepare(seed.monitorNode).get(target.stageNodeId, task.workflowId)) {
+          throw new ValidationError(`stageNodeId ${target.stageNodeId} is not a node of this task's workflow (see task.workflowState)`)
+        }
+        // No last state: a task already in a watched state fires at the first check.
+        cursor = { task: { lastState: null, stageSeenAt: target.stageNodeId ? stageArrival(db, target.taskId, target.stageNodeId, true) : 0 } }
+      }
+      const monitorId = crypto.randomUUID()
+      db.prepare(seed.monitorCreate)
+        .run(monitorId, requestId, conversationId, payload.sourceTurnId, payload.delivery, payload.note, JSON.stringify(target), JSON.stringify(cursor), now, now)
+      return { refs: { monitorId }, result: monitorId }
+    }, refs => refs.monitorId, now)).immediate()
+    if (target.kind === 'script') launchScript(db, id, now)
+    else kickOwnerMonitors()
+    return monitorView(db, readOwnerMonitor(db, id)!)
+  }
+
+  return { startOwnerMonitors, tickMonitors: ownerMonitorTick, createMonitor }
 }

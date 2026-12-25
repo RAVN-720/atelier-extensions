@@ -1,6 +1,12 @@
 //! Project identity, owner selection and metric migrations. A stored
 //! user-edited loop never crosses into the JS heap just for comparison.
 const SEED:&str=concat!(
+    "monitorLive\0SELECT t.conversation_id AS conversationId FROM chat_turns t JOIN conversations c ON c.id=t.conversation_id AND c.rail_turn_id=t.id WHERE t.id=? AND t.completed_at IS NULL AND t.interrupted_at IS NULL AND (EXISTS (SELECT 1 FROM owner_chats WHERE owner_id='atelier' AND t.conversation_id=owner_chats.conversation_id) OR EXISTS (SELECT 1 FROM owner_runs WHERE owner_id='atelier' AND t.conversation_id=owner_runs.conversation_id))\0",
+    "monitorCount\0SELECT count(*) AS n FROM (SELECT 1 FROM owner_monitors WHERE owner_id='atelier' AND status='active' LIMIT ?) AS active_monitors\0",
+    "monitorTask\0SELECT workflow_id AS workflowId FROM tasks WHERE id=?\0",
+    "monitorNode\0SELECT 1 FROM workflow_nodes WHERE id=? AND workflow_id=?\0",
+    "monitorCreate\0INSERT INTO owner_monitors (id, owner_id, request_id, status, conversation_id, source_turn_id, delivery, note, target, cursor, fired, created_at, updated_at) VALUES (?, 'atelier', ?, 'active', ?, ?, ?, ?, ?, ?, 0, ?, ?)\0",
+    "monitorFields\0",r#"{"task":["taskId","states","stageNodeId","repeat"],"script":["command","cwd","timeoutMinutes","on"],"create":["requestId","sourceTurnId","note","delivery","task","script"],"states":["done","canceled","failed","waiting","active","missing"],"on":["exit","success","failure"],"delivery":["same_session","new_session"],"errors":["","delivery must be same_session or new_session","Give exactly one of task or script","task needs states, stageNodeId or both","task.repeat must be a boolean","script.on must be exit, success or failure"]}"#,"\0",
     "missing\0SELECT id, name FROM projects p WHERE kind='standard' AND status='active' AND NOT EXISTS (SELECT 1 FROM project_owners po WHERE po.project_id=p.id) ORDER BY sort_order, created_at, id\0",
     "link\0INSERT INTO project_owners (project_id, owner_id, created_at) VALUES (?, ?, ?)\0",
     "existing\0SELECT 1 FROM owners WHERE handle=?\0",
@@ -40,8 +46,8 @@ fn independent_metric_upgrades() {
     assert!(!install_metrics(true, false));
     assert!(install_metrics(true, true));
     let plans: Vec<_> = SEED.split_terminator('\0').collect();
-    assert_eq!(plans.len(), 30);
-    assert!(plans[15].contains("COLLATE BINARY"));
+    assert_eq!(plans.len(), 42);
+    assert!(plans[27].contains("COLLATE BINARY"));
 }
 // Shared bounds for each owner sweep. Live authorization, opt-in, admission
 // and persistence are checked by the host.
@@ -107,5 +113,42 @@ mod tests {
         assert!(backoff(99., 90., 10.));
         assert!(!backoff(100., 90., 10.));
         assert!(!backoff(1., 0., 10.));
+    }
+}
+
+// Validate in wire order. Reject malformed deliveries before inspecting targets,
+// and empty subscriptions before validating the optional repeat flag.
+#[no_mangle]
+pub extern "C" fn monitor_target(delivery: bool, task: bool, script: bool) -> u32 {
+    if !delivery {
+        1
+    } else if task == script {
+        2
+    } else {
+        0
+    }
+}
+#[no_mangle]
+pub extern "C" fn monitor_task(states: bool, stage: bool, repeat: bool, is_boolean: bool) -> u32 {
+    if !states && !stage {
+        3
+    } else if repeat && !is_boolean {
+        4
+    } else {
+        0
+    }
+}
+#[test]
+fn monitor_constraints() {
+    for bits in 0usize..16 {
+        let flag = |i: i32| (bits & (1 << i)) != 0;
+        assert_eq!(
+            monitor_target(flag(0), flag(1), flag(2)),
+            [1, 2, 1, 0, 1, 0, 1, 2][bits & 7]
+        );
+        assert_eq!(
+            monitor_task(flag(0), flag(1), flag(2), flag(3)),
+            [3, 0, 0, 0, 3, 4, 4, 4, 3, 0, 0, 0, 3, 0, 0, 0][bits]
+        );
     }
 }

@@ -30,7 +30,7 @@ var import_node_fs = require("node:fs");
 var import_node_path = require("node:path");
 
 // src/wake-wasm.json
-var wasm = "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AAAA8D+gCwsAQQAoAsyWhIAACwsAQQAtAMCWhIAACwvPFgIAQYCABAufFgkAAAD+AQAABAAAAJYAAADIAAAAKAAAAAgAAABtaXNzaW5nAFNFTEVDVCBpZCwgbmFtZSBGUk9NIHByb2plY3RzIHAgV0hFUkUga2luZD0nc3RhbmRhcmQnIEFORCBzdGF0dXM9J2FjdGl2ZScgQU5EIE5PVCBFWElTVFMgKFNFTEVDVCAxIEZST00gcHJvamVjdF9vd25lcnMgcG8gV0hFUkUgcG8ucHJvamVjdF9pZD1wLmlkKSBPUkRFUiBCWSBzb3J0X29yZGVyLCBjcmVhdGVkX2F0LCBpZABsaW5rAElOU0VSVCBJTlRPIHByb2plY3Rfb3duZXJzIChwcm9qZWN0X2lkLCBvd25lcl9pZCwgY3JlYXRlZF9hdCkgVkFMVUVTICg/LCA/LCA/KQBleGlzdGluZwBTRUxFQ1QgMSBGUk9NIG93bmVycyBXSEVSRSBoYW5kbGU9PwBjYW5kaWRhdGVzAFNFTEVDVCBpZCBGUk9NIHByb2plY3RzIFdIRVJFIG5hbWU9PyBPUkRFUiBCWSAoaWQ9PykgREVTQyBMSU1JVCAyAHBlbmRpbmcAU0VMRUNUIDEgRlJPTSBlZmZpY2llbmN5X21ldGEgV0hFUkUga2V5PSdkaXNwYXRjaF9wcm9qZWN0X2NsZWFyZWQnAGNsZWFyAFVQREFURSBvd25lcnMgU0VUIHByb2plY3RfaWQ9TlVMTCBXSEVSRSBoYW5kbGU9J2Rpc3BhdGNoJyBBTkQga2luZD0nbG9vcCcAY2xlYXJlZABJTlNFUlQgT1IgSUdOT1JFIElOVE8gZWZmaWNpZW5jeV9tZXRhIChrZXksdmFsdWUpIFZBTFVFUyAoJ2Rpc3BhdGNoX3Byb2plY3RfY2xlYXJlZCcsPykAbWV0cmljcwBTRUxFQ1QgaWQsIHR5cGVvZihsb29wKT0ndGV4dCcgQU5EIGxvb3A9PyBDT0xMQVRFIEJJTkFSWSBBUyBsZWdhY3kgRlJPTSBvd25lcnMgV0hFUkUgaGFuZGxlPSdkaXNwYXRjaCcgQU5EIE5PVCBFWElTVFMgKFNFTEVDVCAxIEZST00gZWZmaWNpZW5jeV9tZXRhIFdIRVJFIGtleT0nZGlzcGF0Y2hfbWV0cmljc192MicpAHBvaW50cwBTRUxFQ1QgaWQsIDAgQVMgbGVnYWN5IEZST00gb3duZXJzIFdIRVJFIGhhbmRsZT0nZGlzcGF0Y2gnIEFORCBOT1QgRVhJU1RTIChTRUxFQ1QgMSBGUk9NIGVmZmljaWVuY3lfbWV0YSBXSEVSRSBrZXk9J2Rpc3BhdGNoX21ldHJpY3NfcG9pbnRzX3YyJykAcmV0aXJlAFVQREFURSBvd25lcl9tZXRyaWNzIFNFVCBzdGF0dXM9J3JldGlyZWQnIFdIRVJFIG93bmVyX2lkPT8gQU5EIGtpbmQ9J2J1aWx0aW4nIEFORCBrZXk9PyBBTkQgc3RhdHVzPSdhY3RpdmUnAHJlcGxhY2UAVVBEQVRFIG93bmVyX21ldHJpY3MgU0VUIHN0YXR1cz0ncmV0aXJlZCcgV0hFUkUgb3duZXJfaWQ9PyBBTkQga2luZD0nYnVpbHRpbicgQU5EIGtleT0/IEFORCBzdGF0dXMgSU4gKCdhY3RpdmUnLCdwcm9wb3NlZCcpAHByZXNlbnQAU0VMRUNUIDEgRlJPTSBvd25lcl9tZXRyaWNzIFdIRVJFIG93bmVyX2lkPT8gQU5EIGtpbmQ9J2J1aWx0aW4nIEFORCBrZXk9PyBBTkQgc3RhdHVzIElOICgnYWN0aXZlJywncHJvcG9zZWQnKQByZXZpc2UAVVBEQVRFIG93bmVycyBTRVQgbG9vcD0/LCB1cGRhdGVkX2F0PT8gV0hFUkUgaWQ9PwByZWNvcmQASU5TRVJUIElOVE8gZWZmaWNpZW5jeV9tZXRhIChrZXksIHZhbHVlKSBWQUxVRVMgKD8sID8pAGxlZ2FjeQBSYWlzZSBkZWxpdmVyZWQgd29yayBwZXIgdW5pdCBvZiBxdW90YSBhY3Jvc3MgQXRlbGllcidzIHdvcmtmbG93cy4gUmVhZCBgZWZmaWNpZW5jeS5yZXBvcnRgIGRhaWx5LiBPd24gcmVwZWF0ZWQgZXhlY3V0aW9uIGVycm9ycyBhbmQgZXh0cmFjdCB2ZXJpZmllZCBzY3JpcHRzLCBzdGFnZSBpbnN0cnVjdGlvbnMgb3Igc2tpbGxzIHVzaW5nIGRvY3Mvd29ya2Zsb3ctZnJpY3Rpb24ubWQgaW4gdGhlIEF0ZWxpZXIgc291cmNlIGNoZWNrb3V0IGFuZCBleGlzdGluZyB3YWtlcy4gWW91IG1heSBjaGFuZ2Ugd29ya2Zsb3cgc3RhZ2Ugbm9kZXMgKHJ1bnRpbWUsIG1vZGVsLCBmYWxsYmFjayBtb2RlbCwgZ29hbCkgd2l0aCBgd29ya2Zsb3cubm9kZVVwZGF0ZWAsIGFuZCB0aGUgdGllciByb3V0aW5nIGRlc2NyaXB0aW9ucyBvZiB0aGUgdGllciB3b3JrZmxvd3Mgd2l0aCBgd29ya2Zsb3cudXBkYXRlYC4gUmVjb3JkIGV2ZXJ5IGNoYW5nZSB3aXRoIGBjaGFuZ2VSZWNvcmQuY3JlYXRlYCAoY2F0ZWdvcnkgJ3dvcmtmbG93JywgZXhwZWN0ZWRFZmZlY3QgbmFtaW5nIHRoZSBtZXRyaWMgeW91IGV4cGVjdCB0byBtb3ZlKSBiZWZvcmUgb3IgcmlnaHQgYWZ0ZXIgbWFraW5nIGl0LiBOZXZlciBlZGl0IG1lYXN1cmVtZW50IGZpbGVzIChNRUFTVVJFTUVOVF9QQVRIUykgb3IgdGhlIHByaWNlIHRhYmxlLiBKdWRnZSBhIGNoYW5nZSBvbmx5IGFmdGVyIGl0cyBjZWxsIGhhcyBhdCBsZWFzdCA1IGRlbGl2ZXJlZCB0YXNrcy4AbG9uZwBTRUxFQ1QgMSBGUk9NIG1lc3NhZ2VzIFdIRVJFIGNvbnZlcnNhdGlvbl9pZD0/IExJTUlUIDEgT0ZGU0VUID8AdHVybgBTRUxFQ1QgY29tcGxldGVkX2F0IEZST00gY2hhdF90dXJucyBXSEVSRSBjb252ZXJzYXRpb25faWQ9PyBPUkRFUiBCWSBzdGFydGVkX2F0IERFU0MsIHJvd2lkIERFU0MgTElNSVQgMQBhdGVsaWVyAFNFTEVDVCB0YXNrX2lkIEZST00gb3duZXJfdGFza19saW5rcyBPUkRFUiBCWSBjcmVhdGVkX2F0IERFU0MgTElNSVQgPwBsaW5rcwBTRUxFQ1QgdGFza19pZCBGUk9NIG93bmVyX2xvb3BfdGFza3MgV0hFUkUgb3duZXJfaWQ9PyBPUkRFUiBCWSBjcmVhdGVkX2F0IERFU0MgTElNSVQgPwBiZXQAU0VMRUNUIGJvZHkgRlJPTSBvd25lcl9iZXRzIFdIRVJFIGlkPT8AcmV2aWV3AFNFTEVDVCAxIEZST00gb3duZXJfd2FrZV9sb2cgdyBMRUZUIEpPSU4gb3duZXJfcnVucyByIE9OIHIuaWQ9dy5ydW5faWQgV0hFUkUgdy5vd25lcl9pZD0/IEFORCB3LmRhdGU9PyBBTkQgdy5yZWFzb249J2RhaWx5X3JldmlldycgQU5EICh3LnJ1bl9pZCBJUyBOVUxMIE9SIHIuaWQgSVMgTlVMTCBPUiByLnN0YXR1czw+J2ZhaWxlZCcpAABBoJYECyAAAAAAAADwfwAAAAAAAPD/AAAAAAAA8P8AAAAAAADw/w==";
+var wasm = "AGFzbQEAAAABcxJgA3x8fAF/YAF/AXxgBnx8fH98fAF/YAABfGABfAF8YAN/f38Bf2ACfHwBf2ACf38Bf2ABfAF/YAR/f39/AX9gAnx8AXxgA3x8fwBgAX8Bf2AAAX9gA3x8fwF/YAJ8fwF/YAV8fH9/fwF/YAR/f3x8AX8DJiUAAQIDBAUDBgYDBwcDAwgDBQkACgsMBw0ODwgNDRARDQ0NAw0NBAUBcAEBAQUDAQACB88DJgZtZW1vcnkCAAdiYWNrb2ZmAAAIYm91bmRhcnkAAQhjb3ZlcmFnZQACBmN1cnNvcgADDmRpYWxvZ3VlX3NpbmNlAAQLZGlzcG9zaXRpb24ABQlkcm9wX3NpemUABgNkdWUABwRmZWxsAAgFZmlyc3QACQ9pbmNpZGVudF9hY3Rpb24ACg9pbnN0YWxsX21ldHJpY3MACwhpbnRlcnZhbAAMDWxhdGVzdF9zaWduYWwADQNsb3cADgdtaW5pbXVtAA8ObW9uaXRvcl90YXJnZXQAEAxtb25pdG9yX3Rhc2sAEQ9tb25pdG9yX3RpbWVvdXQAEgtuZXh0X2N1cnNvcgATB29ic2VydmUAFAtvd25lcl9saW1pdAAVDXByb2plY3RfbWF0Y2gAFgxyZWFkX3dpbmRvd3MAFwZyZW1pbmQAGApyZXZpZXdfZHVlABkKc2FtcGxlX2R1ZQAaCHNlZWRfbGVuABsIc2VlZF9wdHIAHAZzaWduYWwAHQ1zaWduYWxfYWN0aW9uAB4Mc2lnbmFsX2NvdW50AB8Jc3dlZXBfbGVuACAJc3dlZXBfcHRyACEFdW50aWwAIgl1bnRyaWFnZWQAIwZ1cmdlbnQAJAr4CSUXACABRAAAAAAAAAAAYiAAIAGhIAJjcQuYAQIEfAF/QQArA4CihIAAIQECQCAADQAgAQ8LAkAgAEQAAAAAAAAgQEQAAAAAAADwP0EAKwOIooSAAEQAAAAAAADwP6AiAiABoSIDRAAAAABAd0tBo0QAAAAAAAAYQKObIgQgBEQAAAAAAADwP2MbIgQgBEQAAAAAAAAgQGQb/AMiBU8NACABIAMgALiiIAW4o5ygIQILIAILGQAgACAEoSAFZiAAIAGhIAJkIANBAXNxcQsLAEEAKwOQooSAAAsOACAARAAAAABCBsLBoAsdAQF/IAFBAXMiAyADQQJBASACQQVJGyABGyAAGwsLAEQAAAAAAAAUQAsRACAAIAGhRAAAAABwmWRBZgsRACAAIAGhRAAAAAAAABRAZgsLAEEAKwOAooSAAAsOAEEAQQIgARtBASAAGwsKACABIABBAXNyCwsARAAAAABwmWRBCwsAQQArA5iihIAACw4AIABEAAAAAAAAVEBjCwsARAAAAAAAAFRACxEAQQBBAiABIAJzG0EBIAAbCxoAQQBBBEEAIAIbIAMbIgIgAkEDIAEbIAAbCygAIACZRP///////z9DZSAAnSAAYXEgACABY0F/cyAAIAJkQQFzcXELigEBAn8CQCAAIABiIgIgASABYiIDckUNAEQAAAAAAAD4fw8LAkACQCAARAAAAAAAAAAAYg0AIAFEAAAAAAAAAABhDQELIAEgACACGyIAIAAgASADGyIBIAAgAWQbDwsCQCAAvUIAUg0ARAAAAAAAAAAADwtEAAAAAAAAAABEAAAAAAAAAIAgAb1QGwuoAQECfEEAQQAtAKCihIAAIAJyOgCgooSAAEEAIABBACsDgKKEgAAiAyADIANiGyIDIAMgACAAIABiIgIbIgQgAyAEYxs5A4CihIAAQQAgAEEAKwOIooSAACIDIAMgA2IbIgMgAyAAIAIbIgAgAyAAZBs5A4iihIAAQQAgAUEAKwOQooSAACIAIAAgAGIbIgAgACABIAEgAWIbIgEgACABZBs5A5CihIAACyIBAX9BACEBAkAgAEEGSw0AIABBAnQoAoCAhIAAIQELIAELIQEBf0EBIQICQAJAAkAgAA4CAAECC0EAIQILIAIPCyABC2gBAXxEAAAAAAAAIEBEAAAAAAAA8D9BACsDiKKEgABEAAAAAAAA8D+gQQArA4CihIAAoUQAAAAAQHdLQaNEAAAAAAAAGECjmyIAIABEAAAAAAAA8D9jGyIAIABEAAAAAAAAIEBkG/wDCw0AIAAgAWYgAkEBc3ELFAAgAEQAAAAAAAAiQGYgAUEBc3ELDgAgAEQAAAAAAOB/QGYLBQBBjh0LCABBnICEgAALjAECAn8BfEEAQQAoAqiihIAAIgUgAiAAIAFkciICajYCqKKEgABBAEEAKAKsooSAACIGIANBAXNqNgKsooSAAEEAIABBACsDmKKEgAAiASABIAFiGyIHIAcgACAAIABiGyIAIAcgAGQbIAEgAhs5A5iihIAAQQBBAEECIAYgBE8bIAMbIAIgBSAESXFyCxYAQQJBASACIANmG0EAIAEbQQAgABsLCwBBACgCqKKEgAALBQBB0AQLCABBqp2EgAALFQBBACsDiKKEgABEAAAAAAAA8D+gCwsAQQAoAqyihIAACwsAQQAtAKCihIAACwuqIgIAQYCABAv6IQkAAAD+AQAABAAAAJYAAADIAAAAKAAAAAgAAABtb25pdG9yTGl2ZQBTRUxFQ1QgdC5jb252ZXJzYXRpb25faWQgQVMgY29udmVyc2F0aW9uSWQgRlJPTSBjaGF0X3R1cm5zIHQgSk9JTiBjb252ZXJzYXRpb25zIGMgT04gYy5pZD10LmNvbnZlcnNhdGlvbl9pZCBBTkQgYy5yYWlsX3R1cm5faWQ9dC5pZCBXSEVSRSB0LmlkPT8gQU5EIHQuY29tcGxldGVkX2F0IElTIE5VTEwgQU5EIHQuaW50ZXJydXB0ZWRfYXQgSVMgTlVMTCBBTkQgKEVYSVNUUyAoU0VMRUNUIDEgRlJPTSBvd25lcl9jaGF0cyBXSEVSRSBvd25lcl9pZD0nYXRlbGllcicgQU5EIHQuY29udmVyc2F0aW9uX2lkPW93bmVyX2NoYXRzLmNvbnZlcnNhdGlvbl9pZCkgT1IgRVhJU1RTIChTRUxFQ1QgMSBGUk9NIG93bmVyX3J1bnMgV0hFUkUgb3duZXJfaWQ9J2F0ZWxpZXInIEFORCB0LmNvbnZlcnNhdGlvbl9pZD1vd25lcl9ydW5zLmNvbnZlcnNhdGlvbl9pZCkpAG1vbml0b3JDb3VudABTRUxFQ1QgY291bnQoKikgQVMgbiBGUk9NIChTRUxFQ1QgMSBGUk9NIG93bmVyX21vbml0b3JzIFdIRVJFIG93bmVyX2lkPSdhdGVsaWVyJyBBTkQgc3RhdHVzPSdhY3RpdmUnIExJTUlUID8pIEFTIGFjdGl2ZV9tb25pdG9ycwBtb25pdG9yVGFzawBTRUxFQ1Qgd29ya2Zsb3dfaWQgQVMgd29ya2Zsb3dJZCBGUk9NIHRhc2tzIFdIRVJFIGlkPT8AbW9uaXRvck5vZGUAU0VMRUNUIDEgRlJPTSB3b3JrZmxvd19ub2RlcyBXSEVSRSBpZD0/IEFORCB3b3JrZmxvd19pZD0/AG1vbml0b3JDcmVhdGUASU5TRVJUIElOVE8gb3duZXJfbW9uaXRvcnMgKGlkLCBvd25lcl9pZCwgcmVxdWVzdF9pZCwgc3RhdHVzLCBjb252ZXJzYXRpb25faWQsIHNvdXJjZV90dXJuX2lkLCBkZWxpdmVyeSwgbm90ZSwgdGFyZ2V0LCBjdXJzb3IsIGZpcmVkLCBjcmVhdGVkX2F0LCB1cGRhdGVkX2F0KSBWQUxVRVMgKD8sICdhdGVsaWVyJywgPywgJ2FjdGl2ZScsID8sID8sID8sID8sID8sID8sIDAsID8sID8pAG1vbml0b3JGaWVsZHMAeyJ0YXNrIjpbInRhc2tJZCIsInN0YXRlcyIsInN0YWdlTm9kZUlkIiwicmVwZWF0Il0sInNjcmlwdCI6WyJjb21tYW5kIiwiY3dkIiwidGltZW91dE1pbnV0ZXMiLCJvbiJdLCJjcmVhdGUiOlsicmVxdWVzdElkIiwic291cmNlVHVybklkIiwibm90ZSIsImRlbGl2ZXJ5IiwidGFzayIsInNjcmlwdCJdLCJzdGF0ZXMiOlsiZG9uZSIsImNhbmNlbGVkIiwiZmFpbGVkIiwid2FpdGluZyIsImFjdGl2ZSIsIm1pc3NpbmciXSwib24iOlsiZXhpdCIsInN1Y2Nlc3MiLCJmYWlsdXJlIl0sImRlbGl2ZXJ5IjpbInNhbWVfc2Vzc2lvbiIsIm5ld19zZXNzaW9uIl0sImVycm9ycyI6WyIiLCJkZWxpdmVyeSBtdXN0IGJlIHNhbWVfc2Vzc2lvbiBvciBuZXdfc2Vzc2lvbiIsIkdpdmUgZXhhY3RseSBvbmUgb2YgdGFzayBvciBzY3JpcHQiLCJ0YXNrIG5lZWRzIHN0YXRlcywgc3RhZ2VOb2RlSWQgb3IgYm90aCIsInRhc2sucmVwZWF0IG11c3QgYmUgYSBib29sZWFuIiwic2NyaXB0Lm9uIG11c3QgYmUgZXhpdCwgc3VjY2VzcyBvciBmYWlsdXJlIl19AG1pc3NpbmcAU0VMRUNUIGlkLCBuYW1lIEZST00gcHJvamVjdHMgcCBXSEVSRSBraW5kPSdzdGFuZGFyZCcgQU5EIHN0YXR1cz0nYWN0aXZlJyBBTkQgTk9UIEVYSVNUUyAoU0VMRUNUIDEgRlJPTSBwcm9qZWN0X293bmVycyBwbyBXSEVSRSBwby5wcm9qZWN0X2lkPXAuaWQpIE9SREVSIEJZIHNvcnRfb3JkZXIsIGNyZWF0ZWRfYXQsIGlkAGxpbmsASU5TRVJUIElOVE8gcHJvamVjdF9vd25lcnMgKHByb2plY3RfaWQsIG93bmVyX2lkLCBjcmVhdGVkX2F0KSBWQUxVRVMgKD8sID8sID8pAGV4aXN0aW5nAFNFTEVDVCAxIEZST00gb3duZXJzIFdIRVJFIGhhbmRsZT0/AGNhbmRpZGF0ZXMAU0VMRUNUIGlkIEZST00gcHJvamVjdHMgV0hFUkUgbmFtZT0/IE9SREVSIEJZIChpZD0/KSBERVNDIExJTUlUIDIAcGVuZGluZwBTRUxFQ1QgMSBGUk9NIGVmZmljaWVuY3lfbWV0YSBXSEVSRSBrZXk9J2Rpc3BhdGNoX3Byb2plY3RfY2xlYXJlZCcAY2xlYXIAVVBEQVRFIG93bmVycyBTRVQgcHJvamVjdF9pZD1OVUxMIFdIRVJFIGhhbmRsZT0nZGlzcGF0Y2gnIEFORCBraW5kPSdsb29wJwBjbGVhcmVkAElOU0VSVCBPUiBJR05PUkUgSU5UTyBlZmZpY2llbmN5X21ldGEgKGtleSx2YWx1ZSkgVkFMVUVTICgnZGlzcGF0Y2hfcHJvamVjdF9jbGVhcmVkJyw/KQBtZXRyaWNzAFNFTEVDVCBpZCwgdHlwZW9mKGxvb3ApPSd0ZXh0JyBBTkQgbG9vcD0/IENPTExBVEUgQklOQVJZIEFTIGxlZ2FjeSBGUk9NIG93bmVycyBXSEVSRSBoYW5kbGU9J2Rpc3BhdGNoJyBBTkQgTk9UIEVYSVNUUyAoU0VMRUNUIDEgRlJPTSBlZmZpY2llbmN5X21ldGEgV0hFUkUga2V5PSdkaXNwYXRjaF9tZXRyaWNzX3YyJykAcG9pbnRzAFNFTEVDVCBpZCwgMCBBUyBsZWdhY3kgRlJPTSBvd25lcnMgV0hFUkUgaGFuZGxlPSdkaXNwYXRjaCcgQU5EIE5PVCBFWElTVFMgKFNFTEVDVCAxIEZST00gZWZmaWNpZW5jeV9tZXRhIFdIRVJFIGtleT0nZGlzcGF0Y2hfbWV0cmljc19wb2ludHNfdjInKQByZXRpcmUAVVBEQVRFIG93bmVyX21ldHJpY3MgU0VUIHN0YXR1cz0ncmV0aXJlZCcgV0hFUkUgb3duZXJfaWQ9PyBBTkQga2luZD0nYnVpbHRpbicgQU5EIGtleT0/IEFORCBzdGF0dXM9J2FjdGl2ZScAcmVwbGFjZQBVUERBVEUgb3duZXJfbWV0cmljcyBTRVQgc3RhdHVzPSdyZXRpcmVkJyBXSEVSRSBvd25lcl9pZD0/IEFORCBraW5kPSdidWlsdGluJyBBTkQga2V5PT8gQU5EIHN0YXR1cyBJTiAoJ2FjdGl2ZScsJ3Byb3Bvc2VkJykAcHJlc2VudABTRUxFQ1QgMSBGUk9NIG93bmVyX21ldHJpY3MgV0hFUkUgb3duZXJfaWQ9PyBBTkQga2luZD0nYnVpbHRpbicgQU5EIGtleT0/IEFORCBzdGF0dXMgSU4gKCdhY3RpdmUnLCdwcm9wb3NlZCcpAHJldmlzZQBVUERBVEUgb3duZXJzIFNFVCBsb29wPT8sIHVwZGF0ZWRfYXQ9PyBXSEVSRSBpZD0/AHJlY29yZABJTlNFUlQgSU5UTyBlZmZpY2llbmN5X21ldGEgKGtleSwgdmFsdWUpIFZBTFVFUyAoPywgPykAbGVnYWN5AFJhaXNlIGRlbGl2ZXJlZCB3b3JrIHBlciB1bml0IG9mIHF1b3RhIGFjcm9zcyBBdGVsaWVyJ3Mgd29ya2Zsb3dzLiBSZWFkIGBlZmZpY2llbmN5LnJlcG9ydGAgZGFpbHkuIE93biByZXBlYXRlZCBleGVjdXRpb24gZXJyb3JzIGFuZCBleHRyYWN0IHZlcmlmaWVkIHNjcmlwdHMsIHN0YWdlIGluc3RydWN0aW9ucyBvciBza2lsbHMgdXNpbmcgZG9jcy93b3JrZmxvdy1mcmljdGlvbi5tZCBpbiB0aGUgQXRlbGllciBzb3VyY2UgY2hlY2tvdXQgYW5kIGV4aXN0aW5nIHdha2VzLiBZb3UgbWF5IGNoYW5nZSB3b3JrZmxvdyBzdGFnZSBub2RlcyAocnVudGltZSwgbW9kZWwsIGZhbGxiYWNrIG1vZGVsLCBnb2FsKSB3aXRoIGB3b3JrZmxvdy5ub2RlVXBkYXRlYCwgYW5kIHRoZSB0aWVyIHJvdXRpbmcgZGVzY3JpcHRpb25zIG9mIHRoZSB0aWVyIHdvcmtmbG93cyB3aXRoIGB3b3JrZmxvdy51cGRhdGVgLiBSZWNvcmQgZXZlcnkgY2hhbmdlIHdpdGggYGNoYW5nZVJlY29yZC5jcmVhdGVgIChjYXRlZ29yeSAnd29ya2Zsb3cnLCBleHBlY3RlZEVmZmVjdCBuYW1pbmcgdGhlIG1ldHJpYyB5b3UgZXhwZWN0IHRvIG1vdmUpIGJlZm9yZSBvciByaWdodCBhZnRlciBtYWtpbmcgaXQuIE5ldmVyIGVkaXQgbWVhc3VyZW1lbnQgZmlsZXMgKE1FQVNVUkVNRU5UX1BBVEhTKSBvciB0aGUgcHJpY2UgdGFibGUuIEp1ZGdlIGEgY2hhbmdlIG9ubHkgYWZ0ZXIgaXRzIGNlbGwgaGFzIGF0IGxlYXN0IDUgZGVsaXZlcmVkIHRhc2tzLgBsb25nAFNFTEVDVCAxIEZST00gbWVzc2FnZXMgV0hFUkUgY29udmVyc2F0aW9uX2lkPT8gTElNSVQgMSBPRkZTRVQgPwB0dXJuAFNFTEVDVCBjb21wbGV0ZWRfYXQgRlJPTSBjaGF0X3R1cm5zIFdIRVJFIGNvbnZlcnNhdGlvbl9pZD0/IE9SREVSIEJZIHN0YXJ0ZWRfYXQgREVTQywgcm93aWQgREVTQyBMSU1JVCAxAGF0ZWxpZXIAU0VMRUNUIHRhc2tfaWQgRlJPTSBvd25lcl90YXNrX2xpbmtzIE9SREVSIEJZIGNyZWF0ZWRfYXQgREVTQyBMSU1JVCA/AGxpbmtzAFNFTEVDVCB0YXNrX2lkIEZST00gb3duZXJfbG9vcF90YXNrcyBXSEVSRSBvd25lcl9pZD0/IE9SREVSIEJZIGNyZWF0ZWRfYXQgREVTQyBMSU1JVCA/AGJldABTRUxFQ1QgYm9keSBGUk9NIG93bmVyX2JldHMgV0hFUkUgaWQ9PwByZXZpZXcAU0VMRUNUIDEgRlJPTSBvd25lcl93YWtlX2xvZyB3IExFRlQgSk9JTiBvd25lcl9ydW5zIHIgT04gci5pZD13LnJ1bl9pZCBXSEVSRSB3Lm93bmVyX2lkPT8gQU5EIHcuZGF0ZT0/IEFORCB3LnJlYXNvbj0nZGFpbHlfcmV2aWV3JyBBTkQgKHcucnVuX2lkIElTIE5VTEwgT1Igci5pZCBJUyBOVUxMIE9SIHIuc3RhdHVzPD4nZmFpbGVkJykAAEGAogQLIAAAAAAAAPB/AAAAAAAA8P8AAAAAAADw/wAAAAAAAPD/";
 
 // src/owners.ts
 var compiled = new WebAssembly.Module(Buffer.from(wasm, "base64"));
@@ -586,6 +586,94 @@ function createAtelierOwnerSchedule(host) {
   }
   return { collectAtelierDue, sweepAtelierOwner: ownerSweep, startAtelierOwner };
 }
+var monitorFields = JSON.parse(seed.monitorFields);
+function scriptTimeout(value, limits, ErrorType) {
+  const min = limits.minTimeoutMinutes ?? 1;
+  if (typeof value !== "number" || !bootstrapPolicy.monitor_timeout(value, min, limits.timeoutMinutes)) {
+    throw new ErrorType(min === 0 ? "script.timeoutMinutes must be a positive safe integer or 0 for no timeout" : `script.timeoutMinutes must be a whole number from ${min} to ${limits.timeoutMinutes}`);
+  }
+  return value;
+}
+function createMonitors(host) {
+  const {
+    client,
+    ValidationError,
+    ownerReceipt,
+    requestIdOf,
+    monitorView,
+    objectInput,
+    only,
+    text,
+    readOwnerMonitor,
+    OWNER_MONITOR_LIMITS,
+    launchScript,
+    stageArrival,
+    kickOwnerMonitors,
+    startOwnerMonitors,
+    ownerMonitorTick
+  } = host;
+  function taskTargetOf(raw) {
+    const input = objectInput(raw, "task");
+    only(input, monitorFields.task);
+    const states = input.states === void 0 ? [] : input.states;
+    if (!Array.isArray(states) || states.some((state) => !monitorFields.states.includes(state))) throw new ValidationError(`task.states must list states from ${monitorFields.states.join(", ")}`);
+    const stageNodeId = input.stageNodeId === void 0 || input.stageNodeId === null ? null : text(input.stageNodeId, "task.stageNodeId", 200);
+    const error = policy.monitor_task(states.length > 0, !!stageNodeId, input.repeat !== void 0, typeof input.repeat === "boolean");
+    if (error) throw new ValidationError(monitorFields.errors[error]);
+    return { kind: "task", taskId: text(input.taskId, "task.taskId", 200), states: [...new Set(states)], stageNodeId, repeat: input.repeat === true };
+  }
+  function scriptTargetOf(raw) {
+    const input = objectInput(raw, "script");
+    only(input, monitorFields.script);
+    const cwd = text(input.cwd, "script.cwd", 1e3);
+    let directory = false;
+    try {
+      directory = (0, import_node_path.isAbsolute)(cwd) && (0, import_node_fs.statSync)(cwd).isDirectory();
+    } catch {
+    }
+    if (!directory) throw new ValidationError("script.cwd must be an absolute path to an existing directory");
+    const timeoutMinutes = scriptTimeout(input.timeoutMinutes, OWNER_MONITOR_LIMITS, ValidationError);
+    const on = input.on ?? "exit";
+    if (!monitorFields.on.includes(on)) throw new ValidationError(monitorFields.errors[5]);
+    return { kind: "script", command: text(input.command, "script.command", OWNER_MONITOR_LIMITS.command), cwd, timeoutMinutes, on };
+  }
+  function requireLiveOwnerTurn(db, sourceTurnId) {
+    const row = db.prepare(seed.monitorLive).get(sourceTurnId);
+    if (!row) throw new ValidationError("sourceTurnId must be the Atelier Owner turn that is running now ($ATELIER_CHAT_TURN_ID)");
+    return row.conversationId;
+  }
+  function createMonitor(raw) {
+    const input = objectInput(raw);
+    only(input, monitorFields.create);
+    const requestId = requestIdOf(input.requestId);
+    const error = policy.monitor_target(monitorFields.delivery.includes(input.delivery), input.task !== void 0, input.script !== void 0);
+    if (error) throw new ValidationError(monitorFields.errors[error]);
+    const target = input.task !== void 0 ? taskTargetOf(input.task) : scriptTargetOf(input.script);
+    const payload = { sourceTurnId: text(input.sourceTurnId, "sourceTurnId", 200), delivery: input.delivery, note: text(input.note, "note", OWNER_MONITOR_LIMITS.note), target };
+    const db = client(), now = Date.now();
+    const id = db.transaction(() => ownerReceipt(db, "owner.monitor.create", requestId, payload, () => {
+      const conversationId = requireLiveOwnerTurn(db, payload.sourceTurnId);
+      const active = db.prepare(seed.monitorCount).get(OWNER_MONITOR_LIMITS.active).n;
+      if (active >= OWNER_MONITOR_LIMITS.active) throw new ValidationError(`At most ${OWNER_MONITOR_LIMITS.active} active monitors; cancel one with owner.monitor.cancel first`);
+      let cursor = {};
+      if (target.kind === "task") {
+        const task = db.prepare(seed.monitorTask).get(target.taskId);
+        if (!task) throw new ValidationError(`Task ${target.taskId} does not exist`);
+        if (target.stageNodeId && !db.prepare(seed.monitorNode).get(target.stageNodeId, task.workflowId)) {
+          throw new ValidationError(`stageNodeId ${target.stageNodeId} is not a node of this task's workflow (see task.workflowState)`);
+        }
+        cursor = { task: { lastState: null, stageSeenAt: target.stageNodeId ? stageArrival(db, target.taskId, target.stageNodeId, true) : 0 } };
+      }
+      const monitorId = crypto.randomUUID();
+      db.prepare(seed.monitorCreate).run(monitorId, requestId, conversationId, payload.sourceTurnId, payload.delivery, payload.note, JSON.stringify(target), JSON.stringify(cursor), now, now);
+      return { refs: { monitorId }, result: monitorId };
+    }, (refs) => refs.monitorId, now)).immediate();
+    if (target.kind === "script") launchScript(db, id, now);
+    else kickOwnerMonitors();
+    return monitorView(db, readOwnerMonitor(db, id));
+  }
+  return { startOwnerMonitors, tickMonitors: ownerMonitorTick, createMonitor };
+}
 
 // src/atelier-owner-context.ts
 var import_node_fs2 = require("node:fs");
@@ -900,103 +988,6 @@ function createProjectOwners(host) {
     upgradeDispatchMetrics,
     seedDispatchOwner
   };
-}
-
-// src/monitors.ts
-var import_node_fs3 = require("node:fs");
-var import_node_path3 = require("node:path");
-function scriptTimeout(value, limits, ErrorType) {
-  const min = limits.minTimeoutMinutes ?? 1;
-  if (typeof value !== "number" || !bootstrapPolicy.monitor_timeout(value, min, limits.timeoutMinutes)) {
-    throw new ErrorType(min === 0 ? "script.timeoutMinutes must be a positive safe integer or 0 for no timeout" : `script.timeoutMinutes must be a whole number from ${min} to ${limits.timeoutMinutes}`);
-  }
-  return value;
-}
-function createMonitors(host) {
-  const {
-    client,
-    ValidationError,
-    ownerReceipt,
-    requestIdOf,
-    monitorView,
-    objectInput,
-    only,
-    text,
-    readOwnerMonitor,
-    OWNER_MONITOR_LIMITS,
-    launchScript,
-    stageArrival,
-    kickOwnerMonitors,
-    startOwnerMonitors,
-    ownerMonitorTick
-  } = host;
-  const TASK_STATES = ["done", "canceled", "failed", "waiting", "active", "missing"];
-  function taskTargetOf(raw) {
-    const input = objectInput(raw, "task");
-    only(input, ["taskId", "states", "stageNodeId", "repeat"]);
-    const states = input.states === void 0 ? [] : input.states;
-    if (!Array.isArray(states) || states.some((state) => !TASK_STATES.includes(state))) throw new ValidationError(`task.states must list states from ${TASK_STATES.join(", ")}`);
-    const stageNodeId = input.stageNodeId === void 0 || input.stageNodeId === null ? null : text(input.stageNodeId, "task.stageNodeId", 200);
-    if (!states.length && !stageNodeId) throw new ValidationError("task needs states, stageNodeId or both");
-    if (input.repeat !== void 0 && typeof input.repeat !== "boolean") throw new ValidationError("task.repeat must be a boolean");
-    return { kind: "task", taskId: text(input.taskId, "task.taskId", 200), states: [...new Set(states)], stageNodeId, repeat: input.repeat === true };
-  }
-  function scriptTargetOf(raw) {
-    const input = objectInput(raw, "script");
-    only(input, ["command", "cwd", "timeoutMinutes", "on"]);
-    const cwd = text(input.cwd, "script.cwd", 1e3);
-    let directory = false;
-    try {
-      directory = (0, import_node_path3.isAbsolute)(cwd) && (0, import_node_fs3.statSync)(cwd).isDirectory();
-    } catch {
-    }
-    if (!directory) throw new ValidationError("script.cwd must be an absolute path to an existing directory");
-    const timeoutMinutes = scriptTimeout(input.timeoutMinutes, OWNER_MONITOR_LIMITS, ValidationError);
-    const on = input.on ?? "exit";
-    if (on !== "exit" && on !== "success" && on !== "failure") throw new ValidationError("script.on must be exit, success or failure");
-    return { kind: "script", command: text(input.command, "script.command", OWNER_MONITOR_LIMITS.command), cwd, timeoutMinutes, on };
-  }
-  function requireLiveOwnerTurn(db, sourceTurnId) {
-    const row = db.prepare(`SELECT t.conversation_id AS conversationId FROM chat_turns t
-      JOIN conversations c ON c.id=t.conversation_id AND c.rail_turn_id=t.id
-      WHERE t.id=? AND t.completed_at IS NULL AND t.interrupted_at IS NULL
-        AND (t.conversation_id IN (SELECT conversation_id FROM owner_chats WHERE owner_id='atelier')
-          OR t.conversation_id IN (SELECT conversation_id FROM owner_runs WHERE owner_id='atelier'))`).get(sourceTurnId);
-    if (!row) throw new ValidationError("sourceTurnId must be the Atelier Owner turn that is running now ($ATELIER_CHAT_TURN_ID)");
-    return row.conversationId;
-  }
-  function createMonitor(raw) {
-    const input = objectInput(raw);
-    only(input, ["requestId", "sourceTurnId", "note", "delivery", "task", "script"]);
-    const requestId = requestIdOf(input.requestId);
-    if (input.delivery !== "same_session" && input.delivery !== "new_session") throw new ValidationError("delivery must be same_session or new_session");
-    if (input.task === void 0 === (input.script === void 0)) throw new ValidationError("Give exactly one of task or script");
-    const target = input.task !== void 0 ? taskTargetOf(input.task) : scriptTargetOf(input.script);
-    const payload = { sourceTurnId: text(input.sourceTurnId, "sourceTurnId", 200), delivery: input.delivery, note: text(input.note, "note", OWNER_MONITOR_LIMITS.note), target };
-    const db = client(), now = Date.now();
-    const id = db.transaction(() => ownerReceipt(db, "owner.monitor.create", requestId, payload, () => {
-      const conversationId = requireLiveOwnerTurn(db, payload.sourceTurnId);
-      const active = db.prepare("SELECT count(*) AS n FROM owner_monitors WHERE owner_id='atelier' AND status='active'").get().n;
-      if (active >= OWNER_MONITOR_LIMITS.active) throw new ValidationError(`At most ${OWNER_MONITOR_LIMITS.active} active monitors; cancel one with owner.monitor.cancel first`);
-      let cursor = {};
-      if (target.kind === "task") {
-        const task = db.prepare("SELECT workflow_id AS workflowId FROM tasks WHERE id=?").get(target.taskId);
-        if (!task) throw new ValidationError(`Task ${target.taskId} does not exist`);
-        if (target.stageNodeId && !db.prepare("SELECT 1 FROM workflow_nodes WHERE id=? AND workflow_id=?").get(target.stageNodeId, task.workflowId)) {
-          throw new ValidationError(`stageNodeId ${target.stageNodeId} is not a node of this task's workflow (see task.workflowState)`);
-        }
-        cursor = { task: { lastState: null, stageSeenAt: target.stageNodeId ? stageArrival(db, target.taskId, target.stageNodeId, true) : 0 } };
-      }
-      const monitorId = crypto.randomUUID();
-      db.prepare(`INSERT INTO owner_monitors (id, owner_id, request_id, status, conversation_id, source_turn_id, delivery, note, target, cursor, fired, created_at, updated_at)
-        VALUES (?, 'atelier', ?, 'active', ?, ?, ?, ?, ?, ?, 0, ?, ?)`).run(monitorId, requestId, conversationId, payload.sourceTurnId, payload.delivery, payload.note, JSON.stringify(target), JSON.stringify(cursor), now, now);
-      return { refs: { monitorId }, result: monitorId };
-    }, (refs) => refs.monitorId, now)).immediate();
-    if (target.kind === "script") launchScript(db, id, now);
-    else kickOwnerMonitors();
-    return monitorView(db, readOwnerMonitor(db, id));
-  }
-  return { startOwnerMonitors, tickMonitors: ownerMonitorTick, createMonitor };
 }
 
 // src/index.ts
