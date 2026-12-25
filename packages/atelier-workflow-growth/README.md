@@ -4,8 +4,12 @@ Optional evaluation scoring, growth evidence policy, budget validation and optim
 
 The `workflow-growth` feature is required for new scoring, budget changes and optimization work. Removing it does not erase historical evidence or prevent replay/cancellation of existing request receipts. The package never owns a database connection.
 
-Source tests include portable scoring cases and host integration cases. Integration source resolves host imports through `ATELIER_CHECKOUT` and the included Vitest configuration. This migration used static inspection and offline compilation only; tests were not executed.
+Source tests include portable scoring cases and host integration cases. Integration source resolves host imports through `ATELIER_CHECKOUT` and the included Vitest configuration. Run `npm test` for the policy cases and `vitest run --config vitest.integration.config.mts` with a compatible checkout for the host cases.
 
 The `atelier-workflow-growth.panel` view owns workflow/stage performance, intervention budgets and the optimization dialog. The host supplies a bounded modal shell and canonical workflow navigation. SDK 1.15 durable drafts isolate pending commands by package and daemon URL; acknowledged persistence precedes submission. Legacy connection keys retain their original requestId and authority, and the host can still read/cancel those receipts when the package is absent. Unscoped legacy keys migrate only after the current authority matches.
 
-`npm run build:view` creates the offline browser bundle; `vitest.view.config.mts` declares the migrated UI test sources (not run during this migration). View source has no runtime imports into the core checkout.
+`npm run build:view` creates the offline browser bundle; `vitest.view.config.mts` declares the migrated UI test sources. View source has no runtime imports into the core checkout.
+
+## Rust scoring policy
+
+Run `sh rust/build.sh` with Rust 1.100.1 and the wasm32-unknown-unknown target to run the native tests and regenerate the embedded policy. The package build verifies the source and artifact digests. The module imports no host functions. Its records use batch-local numeric identifiers, without task titles, node names, model names or stage output. The host restores snapshot metadata and inserts each snapshot through the existing transaction.

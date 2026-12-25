@@ -1,5 +1,5 @@
 import { describe,expect,it } from 'vitest'
-import { evaluationScore,skillScore } from '../src/policy'
+import { evaluationScore, skillScore, workflowGrowth, type GrowthInput } from '../src/index'
 import type { SkillEvaluation } from '../src/contracts'
 
 describe('workflow scoring', () => {
@@ -28,3 +28,27 @@ describe('workflow scoring', () => {
   })
 })
 
+
+it('preserves callback order, repeated visits, eligibility and partial coverage', () => {
+  const row = { nodeId: 's', taskId: 't', createdAt: 100, visitId: 'visit', attempt: 1, decidedBy: null, model: null }
+  const inserted: SkillEvaluation[] = []
+  const input: GrowthInput = {
+    nodes: [{ id: 's', name: 'Stage', kind: 'stage' }], workflowTasks: [{ id: 't', title: '工作' }],
+    records: [
+      { ...row, id: '1', status: 'failed', completedAt: 110, decidedBy: 'human' },
+      { ...row, id: '2', status: 'done', completedAt: 120, attempt: 3 },
+      { ...row, id: '3', status: 'done', completedAt: 130, visitId: 'second' },
+      { ...row, id: '4', status: 'running', completedAt: null },
+      { ...row, id: '5', status: 'done', completedAt: 140, nodeId: 'unrelated' }
+    ],
+    interactions: [{ taskId: 't', nodeId: 's', answeredAt: 120 }, { taskId: 't', nodeId: 's', answeredAt: 140 }],
+    observedSince: 99, existing: [], budgetMap: new Map([['s', 1]]), insert: s => inserted.push(s)
+  }
+  workflowGrowth.syncGrowthEvidence(input)
+  expect(inserted.map(s => s.recordId)).toEqual(['1', '2', '3'])
+  expect(inserted[2]).toMatchObject({ taskTitle: '工作', retries: 2, reworks: 1, interventions: 2, efficiency: null,
+    smoothness: 25, attention: 50, coverage: 60, ruleVersion: 1 })
+  workflowGrowth.syncGrowthEvidence(input)
+  expect(inserted).toHaveLength(3)
+  expect(input.existing).toEqual(inserted)
+})
