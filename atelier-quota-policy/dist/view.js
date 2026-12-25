@@ -28478,8 +28478,6 @@
   // src/shared/quota.ts
   var quotaSprintProvider = (id) => id.startsWith("claude") ? "claude" : "codex";
   var QUOTA_SPRINT_AUTO_KEYS = ["sprintAutoCodexEnabled", "sprintAutoClaudeEnabled"];
-  var CODEX_DAY_MS = 864e5;
-  var CODEX_WEEK_MS = 7 * CODEX_DAY_MS;
   function quotaSettingsPatch(snapshot, keys) {
     return { ...snapshot, patchKeys: [...keys] };
   }

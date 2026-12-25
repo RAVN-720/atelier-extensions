@@ -5,7 +5,7 @@
     "zh-TW": "額度管理",
     "en": "Quota Management"
   },
-  "version": "1.0.17",
+  "version": "1.0.18",
   "description": "Optional automatic quota sprint, pacing, reminders and controls",
   "main": "./dist/index.cjs",
   "engines": {
