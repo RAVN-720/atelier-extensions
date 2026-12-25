@@ -48,3 +48,5 @@ IDs. Text stays on the host. A delivery report reads each task assessment
 once and caches each selected profile only until that report returns.
 SQLite returns one forecast detail row per selected task, breaking ties
 between equally costly named steps by node ID.
+
+The efficiency report consumes the kind and model windows through synchronous `iterate` when available, falling back to `all` on older hosts. Rust maintains fixed counters for seven kinds and the two subagent populations. Model and overhead rows are copied directly into the response. No database cursor crosses an asynchronous boundary.

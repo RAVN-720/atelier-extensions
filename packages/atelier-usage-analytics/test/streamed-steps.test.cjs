@@ -44,7 +44,7 @@ test('keeps repeated records, retries, empty attempts and model order on both ho
   let closed = 0
   const current = report(reportHost(6, true, { close: () => { closed++ } }))
   assert.deepEqual(current, legacy)
-  assert.equal(closed, 6)
+  assert.equal(closed, 8) // Includes the kind and model windows.
   assert.equal(current.steps[0].attempts, 6)
   assert.equal(current.steps[0].visits, 3)
   assert.deepEqual(current.steps[0].models.map(m => [m.model, m.tokens.headline]), [['m0', 5], ['m1', 10]])
@@ -131,4 +131,59 @@ test('closes fallback entries when JSON encoding fails', () => {
   }
   assert.throws(() => report(host), /BigInt/)
   assert.ok(closed)
+})
+
+test('streams mixed subagents, repeated helper labels and ordered model rows with array-only parity', () => {
+  const build = stream => {
+    const host = reportHost(0, stream)
+    const read = host.efficiency.reportReads()
+    const prior = read.all
+    const windows = sql => sql.includes('GROUP BY kind,task,label') || sql.includes('GROUP BY runtime,model,reasoning_effort')
+    const tokens = { requests: 1, headline: 3, output: 2, uncachedInput: 1 }
+    function * rows(sql) {
+      if (sql.includes('GROUP BY kind,task,label')) {
+        yield { ...tokens, kind: 'subagent', task: 1 }
+        yield { ...tokens, kind: 'subagent', task: 0 }
+        for (const label of ['B', 'A']) yield { ...tokens, kind: 'helper', label, task: 0 }
+      } else if (sql.includes('GROUP BY runtime,model,reasoning_effort')) {
+        for (const model of ['Y', 'X']) yield { ...tokens, runtime: 'local', model, effort: null }
+      } else yield* prior(sql)
+    }
+    read.all = sql => {
+      if (stream && windows(sql)) throw Error('unexpected buffered window')
+      return [...rows(sql)]
+    }
+    if (stream) read.iterate = rows
+    return report(host)
+  }
+  const out = build(true)
+  assert.deepEqual(out, build(false))
+  assert.deepEqual(out.kinds.map(k => [k.kind, k.task, k.tokens.headline]), [
+    ['stage', true, 0], ['subagent', true, 3], ['subagent', false, 3], ['task_chat', true, 0],
+    ['user_chat', false, 0], ['helper', false, 6], ['schedule', false, 0], ['owner', false, 0]
+  ])
+  assert.deepEqual(out.models.map(r => r.model), ['Y', 'X'])
+  assert.deepEqual(out.overhead.slice(1).map(r => r.label), ['B', 'A'])
+  assert.equal(out.totals.overheadTokenShare, 0.75)
+})
+
+test('closes an interrupted kind cursor and gives a nested report independent window counters', () => {
+  const host = reportHost(0, true)
+  const read = host.efficiency.reportReads(), iterate = read.iterate
+  let closed = false, abort = true
+  read.iterate = function * (sql) {
+    if (!sql.includes('GROUP BY kind,task,label')) { yield* iterate(sql); return }
+    try {
+      yield { kind: 'stage', task: 1, requests: 1, headline: 7 }
+      assert.equal(report(reportHost(0, false)).kinds[0].tokens.headline, 0)
+      if (abort) throw Error('Interrupted kind cursor')
+      yield { kind: 'stage', task: 1, requests: 1, headline: 2 }
+    } finally {
+      closed = true
+    }
+  }
+  assert.throws(() => report(host), /Interrupted kind cursor/)
+  assert.ok(closed)
+  abort = false
+  assert.equal(report(host).kinds[0].tokens.headline, 9)
 })

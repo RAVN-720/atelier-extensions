@@ -3,7 +3,7 @@
 import sampleSql from './samples.sql?raw'
 import breakdownSql from './breakdown.sql?raw'
 import deliveriesSql from './deliveries.sql?raw'
-import { evaluateDelivery, evaluateSteps, fallbackCounter, calibrate, deliveryTrend, type LiveDelivery, type Sample, type Calibration } from './calibration'
+import { evaluateWindow, evaluateDelivery, evaluateSteps, fallbackCounter, calibrate, deliveryTrend, type LiveDelivery, type Sample, type Calibration } from './calibration'
 import type { EfficiencyReportHost } from '@atelier-main/efficiency-report-host'
 import type { WorkflowTier } from '@atelier-shared/workflow-tiers'
 import type { EfficiencyDays, EfficiencyDimension, EfficiencyGroup, EfficiencyReport, EfficiencyReportInput, EfficiencyStep, EfficiencyStepCell, ModelTokens, TokenCounts, UsageKind } from '@atelier-shared/contracts/efficiency'
@@ -13,8 +13,6 @@ const THIN = 5
 const LABELS: Record<UsageKind, string> = { stage: '階段', subagent: '子代理', task_chat: '任務對話', user_chat: '對話', helper: '輔助呼叫', schedule: '排程', owner: 'Owner' }
 const LANES: Record<string, string> = { claude: 'Claude', codex1: 'Codex 1', codex2: 'Codex 2' }
 const TIERS: Record<WorkflowTier | 'other', string> = { small: '小型', medium: '中型', large: '大型／前端', other: '其他 workflow' }
-const empty = (): TokenCounts => ({ requests: 0, uncachedInput: 0, cacheWrite: 0, cachedInput: 0, output: 0, reasoning: 0, headline: 0 })
-const add = (a: TokenCounts, b: TokenCounts) => { for (const key of Object.keys(a) as Array<keyof TokenCounts>) a[key] += b[key] }
 const ratio = (a: number, b: number) => b > 0 ? a / b : null
 const TASK_KIND = "(kind IN ('stage','task_chat') OR (kind = 'subagent' AND parent_kind IN ('stage','subagent','task_chat')))"
 const TOKEN_SUM = `COUNT(*) AS requests, COALESCE(SUM(MAX(0,input_tokens-cached_input_tokens)),0) AS uncachedInput,
@@ -22,7 +20,15 @@ const TOKEN_SUM = `COUNT(*) AS requests, COALESCE(SUM(MAX(0,input_tokens-cached_
   COALESCE(SUM(output_tokens),0) AS output, COALESCE(SUM(reasoning_tokens),0) AS reasoning,
   COALESCE(SUM(MAX(0,input_tokens-cached_input_tokens)+output_tokens),0) AS headline`
 const COUNTS = ['requests', 'uncachedInput', 'cacheWrite', 'cachedInput', 'output', 'reasoning', 'headline'] as const
-function tokens(row: Partial<TokenCounts>): TokenCounts { return Object.fromEntries(COUNTS.map(k => [k, Number(row[k] ?? 0)])) as unknown as TokenCounts }
+function tokens(row: Partial<TokenCounts>): TokenCounts {
+  return {
+    requests: Number(row.requests ?? 0), uncachedInput: Number(row.uncachedInput ?? 0),
+    cacheWrite: Number(row.cacheWrite ?? 0), cachedInput: Number(row.cachedInput ?? 0),
+    output: Number(row.output ?? 0), reasoning: Number(row.reasoning ?? 0), headline: Number(row.headline ?? 0)
+  }
+}
+// Numeric ids follow the Rust window counters. Keep labels on the host.
+const windowKinds: UsageKind[] = ['stage', 'subagent', 'task_chat', 'user_chat', 'helper', 'schedule', 'owner']
 const modelKey = (runtime: string, model: string, effort: string | null) => JSON.stringify([runtime, model, effort])
 
 
@@ -240,26 +246,27 @@ export function buildTokenEfficiencyReport(host: EfficiencyReportHost, input: Ef
       ...stats, tokensPerVisit: counts(perVisit), thin: stats.tasks < THIN }
   })
   const stepCellCoverage = summary.coverage
-  const windowRows = all<TokenCounts & { kind: UsageKind; task: number; label: string }>(`SELECT kind,CASE WHEN ${TASK_KIND} THEN 1 ELSE 0 END AS task,
+  const overhead: EfficiencyReport['overhead'] = []
+  const [windowHeadline, buckets] = evaluateWindow(engine => {
+    for (const r of entries<TokenCounts & { kind: UsageKind; task: number; label: string }>(`SELECT kind,CASE WHEN ${TASK_KIND} THEN 1 ELSE 0 END AS task,
     CASE WHEN kind='helper' THEN COALESCE(NULLIF(helper_purpose,''),'輔助呼叫') ELSE kind END AS label,${TOKEN_SUM}
-    FROM ledger WHERE at>=@from AND at<=@to AND kind NOT IN ('outside','unknown') GROUP BY kind,task,label`)
-  const windowHeadline=windowRows.reduce((n,r)=>n+r.headline,0)
-  const kinds: EfficiencyReport['kinds']=[]
-  const overhead: EfficiencyReport['overhead']=[]
-  for (const kind of Object.keys(LABELS) as UsageKind[]) {
-    const rows=windowRows.filter(r=>r.kind===kind)
-    // A subagent kind can contain both task work and overhead; keep the flag accurate for each population.
-    for (const task of kind==='subagent' ? [true,false] : [kind==='stage'||kind==='task_chat']) {
-      const tt=empty(); for(const r of rows.filter(r=>Boolean(r.task)===task))add(tt,tokens(r))
-      if(kind==='subagent' && !tt.requests && task===false)continue
-      kinds.push({kind,label:LABELS[kind],task,tokens:tt,share:ratio(tt.headline,windowHeadline) ?? 0})
+    FROM ledger WHERE at>=@from AND at<=@to AND kind NOT IN ('outside','unknown') GROUP BY kind,task,label`)) {
+      engine.window_usage(windowKinds.indexOf(r.kind), !!r.task, r.requests ?? 0, r.uncachedInput ?? 0,
+        r.cacheWrite ?? 0, r.cachedInput ?? 0, r.output ?? 0, r.reasoning ?? 0, r.headline ?? 0)
+      if (!r.task) overhead.push({ kind: r.kind, label: r.kind === 'helper' ? r.label : LABELS[r.kind], tokens: tokens(r), share: 0 })
     }
+  })
+  const kinds: EfficiencyReport['kinds'] = buckets.map(([id, task, values, share]) => {
+    const kind = windowKinds[id]
+    return { kind, label: LABELS[kind], task, tokens: counts(values), share }
+  })
+  for (const row of overhead) row.share = ratio(row.tokens.headline, windowHeadline) ?? 0
+  overhead.sort((a,b) => b.tokens.headline - a.tokens.headline)
+  const models: EfficiencyReport['models'] = []
+  for (const r of entries<Part>(`SELECT COALESCE(runtime,'unknown') AS runtime,COALESCE(model,'unknown') AS model,reasoning_effort AS effort,${TOKEN_SUM}
+    FROM ledger WHERE at>=@from AND at<=@to AND kind NOT IN ('unknown','outside') GROUP BY runtime,model,reasoning_effort`)) {
+    models.push({ runtime: r.runtime, model: r.model, effort: r.effort, tokens: tokens(r) })
   }
-  for(const r of windowRows.filter(r=>!r.task)) overhead.push({kind:r.kind,label:r.kind==='helper'?r.label:LABELS[r.kind],tokens:tokens(r),share:ratio(r.headline,windowHeadline) ?? 0})
-  overhead.sort((a,b)=>b.tokens.headline-a.tokens.headline)
-  const models=all<Part>(`SELECT COALESCE(runtime,'unknown') AS runtime,COALESCE(model,'unknown') AS model,reasoning_effort AS effort,${TOKEN_SUM}
-    FROM ledger WHERE at>=@from AND at<=@to AND kind NOT IN ('unknown','outside') GROUP BY runtime,model,reasoning_effort`)
-    .map(r=>({runtime:r.runtime,model:r.model,effort:r.effort,tokens:tokens(r)}))
   const coverage=host.ledgerCoverage(from,to)
   coverage.runTotalTokens = runTotalTokens
   const scored=read.one<{n:number;scored:number}>(`SELECT COUNT(*) AS n,COUNT(w.points) AS scored FROM tasks t LEFT JOIN work_units w ON w.task_id=t.id

@@ -11,7 +11,11 @@ interface StepEngine {
   step_attempt(record: number, step: number, cell: number, visit: number, task: number,
     redo: number, retained: number, known: number): boolean
 }
-interface Engine extends StepEngine, DeliveryEngine {
+interface WindowEngine {
+  window_usage(kind: number, task: boolean, requests: number, input: number, write: number,
+    cached: number, output: number, reasoning: number, headline: number): void
+}
+interface Engine extends StepEngine, DeliveryEngine, WindowEngine {
   memory: WebAssembly.Memory
   reserve(length: number): number
   evaluate(method: number): number
@@ -47,6 +51,13 @@ export function evaluateSteps<T>(feed: (engine: StepEngine) => void): T {
   const guest = new WebAssembly.Instance(moduleBytes).exports as unknown as Engine
   feed(guest)
   return result<T>(guest, 7)
+}
+
+type WindowSummary = [number, Array<[number, boolean, number[], number]>]
+export function evaluateWindow(feed: (engine: WindowEngine) => void): WindowSummary {
+  const guest = new WebAssembly.Instance(moduleBytes).exports as unknown as Engine
+  feed(guest)
+  return result<WindowSummary>(guest, 8)
 }
 
 function result<T>(guest: Engine, method: number): T {

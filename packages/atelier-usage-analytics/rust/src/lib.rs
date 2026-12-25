@@ -1,6 +1,7 @@
 mod calibration;
 mod delivery;
 mod steps;
+mod window;
 use serde::Serialize;
 use std::cmp::Ordering;
 
@@ -294,6 +295,7 @@ fn run(method: u32, data: &[u8]) -> Option<Vec<u8>> {
         3..=5 => calibration::run(method, data),
         6 if data.is_empty() => delivery::run(),
         7 => steps::run(data),
+        8 if data.is_empty() => window::run(),
         _ => None,
     }
 }
