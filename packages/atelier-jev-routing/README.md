@@ -27,3 +27,9 @@ service and uses no daemon credentials.
 policy and DTO types from ATELIER_CHECKOUT (or ATELIER_CORE_SOURCE), never at runtime. Shared intent rules
 remain core-owned because the engine's Codex fallback uses the same definitions.
 Run it with `npm run test:integration`.
+
+## Routing versions
+
+Current hosts own the project and workflow decision. The provider applies the Rust timeout, choice limit and answer checks. Older hosts also call the two-step route export. Its Rust policy selects active workflows and enforces development requirements. JavaScript projects bounded host records and awaits the two decisions. No candidate list is retained by the Wasm instance.
+
+Run `sh src/build.sh` with the Rust `wasm32-unknown-unknown` target installed, then `npm run build` and `npm test`. Run `npm run test:integration` with `ATELIER_CHECKOUT` set to current core. Run `npm run test:legacy` against core revision `344b6ab1e`, which supplies the two-step intent policy and pre-fallback routing errors.

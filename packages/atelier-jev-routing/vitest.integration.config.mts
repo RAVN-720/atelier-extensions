@@ -5,4 +5,4 @@ if (!core) throw new Error('Set ATELIER_CHECKOUT (or ATELIER_CORE_SOURCE) to the
 export default defineConfig({ resolve: { alias: {
   '@atelier-main': resolve(core, 'src/main'), '@atelier-shared': resolve(core, 'src/shared'),
   '@atelier/extension-sdk': resolve(core, 'packages/extension-sdk')
-} }, test: { include: ['test/**/*.test.ts'], environment: 'node' } })
+} }, test: { include: process.env.ATELIER_LEGACY_ROUTING === '1' ? ['test/**/*.test.ts'] : ['test/current.test.mjs'], environment: 'node' } })
