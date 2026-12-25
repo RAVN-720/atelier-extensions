@@ -2,7 +2,8 @@
 import '@testing-library/jest-dom/vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
-import { OwnerPanel } from './OwnerPanel'
+import type { OwnerBet, OwnerRate } from '@atelier-shared/contracts/atelier-owner'
+import { OwnerPanel, formatOwnerRate, visibleBets } from './OwnerPanel'
 import { ownerStatusFixture } from '@atelier-client/test-fixtures/atelier-owner'
 import { ownerMock } from '@atelier-client/atelier-owner-mock'
 import { type OwnerAPI } from '@atelier-client/atelier-owner-transport'
@@ -66,4 +67,19 @@ it('opens the owner conversation through its host', async () => {
   fireEvent.click(await within(section).findByRole('button', { name: 'Owner 對話' }))
   const { conversationId } = await owner.openChat()
   await waitFor(() => expect(onOpenChat).toHaveBeenCalledWith(conversationId))
+})
+
+it('keeps active bets and three recent endings in stable order without changing the input', () => {
+  const bet = (status: OwnerBet['status'], openedAt: number, closedAt: number | null = null) =>
+    ({ status, openedAt, closedAt } as OwnerBet)
+  const rows = Object.freeze([bet('closed', 1, 8), bet('open', 2), bet('abandoned', 8),
+    bet('reverted', 4, 9), bet('closed', 5, 8), bet('landed', 6), bet('closed', 7, 0)])
+  expect(visibleBets(rows)).toEqual([rows[5], rows[1], rows[3], rows[0], rows[2]])
+})
+
+it('renders KPI units, rate precision and missing measurements', () => {
+  const sample = (rate: number | null) => ({ rate, numerator: 3, denominator: 4 } as OwnerRate)
+  expect(formatOwnerRate('lead_time', sample(48))).toBe('中位數 2 天（3 點／4 張）')
+  expect(formatOwnerRate('stage_failures', sample(0.257))).toBe('25.7%（3/4）')
+  expect(formatOwnerRate('asks', sample(null))).toBe('無資料（3/4）')
 })

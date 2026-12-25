@@ -3,7 +3,7 @@
   "displayName": "Owner Automation",
   "displayNames": {"zh-TW": "負責人自動化", "en": "Owner Automation"},
   "tags": ["owners", "automation", "scheduling"],
-  "version": "1.5.8",
+  "version": "1.5.9",
   "description": "Optional owner charters, role policies, schedules and status view",
   "private": true,
   "type": "commonjs",
@@ -36,7 +36,7 @@
     "README.md"
   ],
   "scripts": {
-    "build": "shasum -a 256 -c rust/wake.sha256 && esbuild src/index.ts --bundle --platform=node --target=node22 --format=cjs --outfile=index.cjs && npm run build:view",
+    "build": "shasum -a 256 -c rust/wake.sha256 rust/panel.sha256 && esbuild src/index.ts --bundle --platform=node --target=node22 --format=cjs --outfile=index.cjs && npm run build:view",
     "build:view": "esbuild view/index.tsx --bundle --platform=browser --format=iife --target=safari15 --jsx=automatic --minify --legal-comments=eof --outfile=dist/owner-view.js",
     "test:integration": "vitest run"
   },
