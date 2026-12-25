@@ -118,3 +118,123 @@ mod tests {
 fn panic(_: &core::panic::PanicInfo) -> ! {
     core::arch::wasm32::unreachable()
 }
+
+// Presentation only. Never pass paths, owner manifests or diagnostics to
+// Wasm. Keep the task list bounded independently of the number of blockers.
+const CODES: &str = concat!(
+    "cleanup-busy owners-invalid owners-stale inspection-failed process-scan-failed caller-excluded no-candidates ",
+    "disabled ordinary-incomplete invalid-volume below-threshold relief budget process-expired refresh-error ",
+    "partial-failure walk-limit target-cap completed proof-rejected\n",
+    "uncommitted-changes untracked-files unpushed-commits not-merged hidden-index-flags stash\n",
+    "outputs-evidence protected-content nested-repository git-in-progress worktree-refs"
+);
+#[no_mangle]
+pub extern "C" fn codes_ptr() -> *const u8 {
+    CODES.as_ptr()
+}
+#[no_mangle]
+pub extern "C" fn codes_len() -> usize {
+    CODES.len()
+}
+
+#[no_mangle]
+pub extern "C" fn blocked(finished: bool, removal: bool, retire: bool) -> bool {
+    finished && (removal || retire)
+}
+#[no_mangle]
+pub extern "C" fn task_limit() -> usize {
+    20
+}
+
+#[no_mangle]
+pub extern "C" fn exact_report(
+    success: bool,
+    reason: bool,
+    deleted: f64,
+    deleted_count: f64,
+    planned: f64,
+    planned_count: f64,
+    failed: f64,
+    failed_count: f64,
+) -> bool {
+    success
+        && !reason
+        && deleted == deleted_count
+        && planned == planned_count
+        && failed == 0.
+        && failed_count == 0.
+}
+
+// Both parts must be exact. Only bounded, fully accounted discovery
+// failures are compatible with complete evidence of a partial sweep.
+#[no_mangle]
+pub extern "C" fn evidence(
+    relay: bool,
+    time: bool,
+    mode: bool,
+    disabled: bool,
+    cache_only: i32,
+    pairs: f64,
+    caches: bool,
+    removal: bool,
+    deferred: f64,
+    pressure_failed: f64,
+    reason: i32,
+    pressure_deferred: f64,
+    only_discovery: bool,
+    total: f64,
+    errors: f64,
+    digests: f64,
+    incomplete: i32,
+) -> bool {
+    let code = if reason < 0 {
+        None
+    } else {
+        CODES
+            .lines()
+            .next()
+            .and_then(|s| s.split_ascii_whitespace().nth(reason as usize))
+    };
+    relay
+        && time
+        && mode
+        && !disabled
+        && count(pairs, 0.)
+        && (cache_only == 1 || (cache_only == 0 && pairs == 0.))
+        && caches
+        && removal
+        && deferred == 0.
+        && pressure_failed == 0.
+        && !matches!(code, None | Some("disabled"))
+        && (pressure_deferred == 0.
+            || matches!(
+                code,
+                Some("below-threshold" | "relief" | "ordinary-incomplete")
+            ))
+        && only_discovery
+        && total == errors
+        && total == digests
+        && incomplete == i32::from(total > 0.)
+}
+
+#[test]
+fn report_evidence_and_task_cap() {
+    let valid = |reason, errors, digests, incomplete| {
+        evidence(
+            true, true, true, false, 1, 1., true, true, 0., 0., reason, 1., true, errors, errors,
+            digests, incomplete,
+        )
+    };
+    assert!(valid(10, 1., 1., 1));
+    assert!(!valid(10, 1., 1., 0));
+    assert!(!valid(10, 2., 1., 1));
+    assert!(!valid(7, 0., 0., 0));
+    assert!(!valid(-1, 0., 0., 0));
+    assert!(valid(8, 0., 0., 0));
+    assert!(!valid(12, 0., 0., 0));
+    assert!(exact_report(true, false, 10., 10., 0., 0., 0., 0.));
+    assert!(!exact_report(true, false, 10., 11., 0., 0., 0., 0.));
+    assert!(blocked(true, true, false));
+    assert!(!blocked(false, true, true));
+    assert_eq!(task_limit(), 20);
+}

@@ -10,6 +10,16 @@ export type { WorktreeCacheHost, WorktreeCacheSummary, WorktreePressureSummary, 
 export const WORKTREE_CHILD_TIMEOUT_MS = 30 * 60_000
 
 interface ReportPolicy {
+  memory: WebAssembly.Memory
+  codes_ptr(): number
+  codes_len(): number
+  blocked(finished: boolean, removal: boolean, retire: boolean): number
+  task_limit(): number
+  exact_report(success: boolean, reason: boolean, deleted: number, deletedCount: number,
+    planned: number, plannedCount: number, failed: number, failedCount: number): number
+  evidence(relay: boolean, time: boolean, mode: boolean, disabled: boolean, cacheOnly: number, pairs: number,
+    caches: number, removal: number, deferred: number, failed: number, reason: number, pressureDeferred: number,
+    onlyDiscovery: boolean, total: number, errors: number, digests: number, incomplete: number): number
   count(value: number, min: number): number
   owner_age(): number
   fresh(generated: number, now: number): number
@@ -101,11 +111,11 @@ function validAvailability(report: ChildReport) {
 }
 
 // The child can send free-form diagnostics. Only known codes belong in the host log.
-const logReasons = new Set(['cleanup-busy', 'owners-invalid', 'owners-stale', 'inspection-failed',
-  'process-scan-failed', 'caller-excluded', 'no-candidates', 'disabled', 'ordinary-incomplete', 'invalid-volume',
-  'below-threshold', 'relief', 'budget', 'process-expired', 'refresh-error', 'partial-failure', 'walk-limit',
-  'target-cap', 'completed', 'proof-rejected'])
-const logReason = (reason?: string) => reason && logReasons.has(reason) ? reason : '-'
+const [logReasons, removalReasons, retireReasons] = Buffer.from(policy.memory.buffer, policy.codes_ptr(), policy.codes_len())
+  .toString().split('\n').map(line => line.split(' '))
+const taskLimit = policy.task_limit()
+const logReason = (reason?: string) => reason && logReasons.includes(reason) ? reason : '-'
+const flag = (value: unknown) => typeof value === 'boolean' ? Number(value) : -1
 
 // The host log is the only durable preview evidence. A complete record may
 // describe a partial sweep, but then every blocker must be a bounded discovery
@@ -128,17 +138,13 @@ function runEvidence(report: ChildReport, home: string, started: number, dryRun:
       digests.push(createHash('sha256').update(name, 'utf8').digest('hex').slice(0, 16))
     }
   }
-  const exact = (part?: ChildDomain) => (part?.status === 'pruned' || part?.status === 'checked') && !part.reason &&
-    part.deletedCount === part.deleted.length && part.plannedCount === part.planned.length &&
-    part.failedCount === 0 && Array.isArray(part.failed) && part.failed.length === 0
-  const complete = relaySucceeded && at && report.dryRun === dryRun && !report.disabled &&
-    cacheOnly !== undefined && pairs !== undefined && (cacheOnly || pairs === 0) &&
-    exact(domain) && exact(removal) && domain.deferred === 0 && pressure?.failed === 0 &&
-    logReasons.has(pressure.reason) && pressure.reason !== 'disabled' &&
-    (pressure.deferred === 0 || ['below-threshold', 'relief', 'ordinary-incomplete'].includes(pressure.reason)) &&
-    report.scan && Object.keys(report.scan.blockers).every(code => code === 'discovery') &&
-    Array.isArray(discoveryErrors) && total === discoveryErrors.length && total === digests.length &&
-    report.incomplete === (total > 0)
+  const exact = (part?: ChildDomain) => part ? policy.exact_report(part.status === 'pruned' || part.status === 'checked', !!part.reason,
+    part.deleted.length, numeric(part.deletedCount), part.planned.length, numeric(part.plannedCount),
+    Array.isArray(part.failed) ? part.failed.length : NaN, numeric(part.failedCount)) : 0
+  const complete = policy.evidence(relaySucceeded, !!at, report.dryRun === dryRun, !!report.disabled, flag(cacheOnly), numeric(pairs),
+    exact(domain), exact(removal), numeric(domain.deferred), numeric(pressure?.failed), logReasons.indexOf(pressure?.reason ?? ''),
+    numeric(pressure?.deferred), !!report.scan && Object.keys(report.scan.blockers).every(code => code === 'discovery'),
+    numeric(total), Array.isArray(discoveryErrors) ? discoveryErrors.length : NaN, digests.length, flag(report.incomplete))
   return `at=${at ?? '-'} dryRun=${dryRun} cacheOnly=${cacheOnly ?? '-'} matchedCasePairs=${pairs ?? '-'}` +
     ` plannedCaches=${domain.plannedCount ?? '-'} plannedWorktrees=${removal?.plannedCount ?? '-'}` +
     ` discoveryErrors=${total ?? '-'} errorDigests=${digests.join(',') || '-'} evidence=${complete ? 'complete' : 'incomplete'}`
@@ -372,12 +378,10 @@ export function createWorktreeCacheService(host: WorktreeCacheHost, script: stri
       let blockedWorktrees = 0
       if (domain.worktrees !== undefined && !Array.isArray(domain.worktrees)) throw new Error('Invalid worktree list')
       for (const row of domain.worktrees ?? []) {
-        if (row.owner !== 'finished' || !(
-          ['uncommitted-changes', 'untracked-files', 'unpushed-commits', 'not-merged', 'hidden-index-flags', 'stash'].includes(row.removal ?? '') ||
-          ['outputs-evidence', 'protected-content', 'nested-repository', 'git-in-progress', 'worktree-refs'].includes(row.retire ?? ''))) continue
+        if (!policy.blocked(row.owner === 'finished', removalReasons.includes(row.removal ?? ''), retireReasons.includes(row.retire ?? ''))) continue
         blockedWorktrees++
-        if (options.source === 'completed' && blockedIds.size < 20) {
-          for (const id of row.taskIds) { blockedIds.add(id); if (blockedIds.size === 20) break }
+        if (options.source === 'completed' && blockedIds.size < taskLimit) {
+          for (const id of row.taskIds) { blockedIds.add(id); if (blockedIds.size === taskLimit) break }
         }
       }
       const summary: WorktreeCacheSummary = {
