@@ -22,10 +22,15 @@ interface Budget {
   encoded(bytes: number): number
   share(total: number, count: number): number
   cacheable(bytes: number): number
+  preview_capacity(count: number): number
+  resize_step(preview: boolean, index: number): number
+  detach(length: number, allocation: number): number
+  field(missing: boolean, isText: boolean, optional: boolean, length: number, limit: number, control: boolean): number
 }
 const budget = new WebAssembly.Instance(new WebAssembly.Module(Buffer.from(wasm, 'base64'))).exports as unknown as Budget
 const MAX_IMAGE_BYTES = budget.image_limit()
 const PREVIEW_BYTES = budget.preview_limit()
+const sizes = (preview: boolean) => Array.from({ length: 4 }, (_, i) => budget.resize_step(preview, i)).filter(Boolean)
 const MIMES: readonly DesignMockMime[] = ['image/png', 'image/jpeg', 'image/webp']
 export const DESIGN_REVISE = 'revise'
 export const DESIGN_APPROVE = 'approve'
@@ -71,14 +76,13 @@ export function createDesignMockService(host: DesignMockHost) {
   const { ValidationError } = host
 
   function text(value: unknown, what: string, max: number, optional = false): string | null {
-    if (value == null || (typeof value === 'string' && !value.trim() && optional)) {
-      if (optional) return null
-      throw new ValidationError(`設計稿缺少${what}。`)
+    const trimmed = typeof value === 'string' ? value.trim() : ''
+    switch (budget.field(value == null, typeof value === 'string', optional, trimmed.length, max, trimmed.length <= max && /[\u0000-\u001f\u007f]/.test(trimmed))) {
+      case 0: return null
+      case 1: throw new ValidationError(`設計稿缺少${what}。`)
+      case 3: return trimmed
+      default: throw new ValidationError(`設計稿的${what}無效（最多 ${max} 字，不可含控制字元）。`)
     }
-    if (typeof value !== 'string' || !value.trim() || value.trim().length > max || /[\u0000-\u001f\u007f]/.test(value.trim())) {
-      throw new ValidationError(`設計稿的${what}無效（最多 ${max} 字，不可含控制字元）。`)
-    }
-    return value.trim()
   }
 
   function prepareImage(raw: unknown, what: string): PreparedImage {
@@ -138,7 +142,7 @@ export function createDesignMockService(host: DesignMockHost) {
     if (!share) return result
     for (const image of images) {
       if (image.bytes.length <= share) continue
-      const smaller = await host.shrinkImage(image.bytes, { maxBytes: share, sizes: [2400, 1800, 1400, 1000], mimes: MIMES })
+      const smaller = await host.shrinkImage(image.bytes, { maxBytes: share, sizes: sizes(false), mimes: MIMES })
       if (smaller) result.set(image, smaller)
     }
     if (requiredShare()) throw new ValidationError('設計稿圖片太大，表單放不下；請縮小圖片或分成幾次提出。')
@@ -348,28 +352,36 @@ export function createDesignMockService(host: DesignMockHost) {
     return { taskId, pages, revision }
   }
 
-  const previews = new Map<string, Promise<{ mime: string; bytes: Buffer } | null>>()
+  type Preview = { result: Promise<{ mime: string; bytes: Buffer } | null>; fallback?: Buffer }
+  const previews = new Map<string, Preview>()
 
   async function readDesignMockImage(input: { taskId: string; mockId: string; size?: DesignMockImageSize }): Promise<DesignMockImage> {
     const taskId = text(input?.taskId, '任務', 160)!, mockId = text(input?.mockId, '設計稿', 160)!
     const size: DesignMockImageSize = input.size === 'preview' ? 'preview' : 'full'
     const row = host.ready() ? host.mocks({ id: mockId, taskId })[0] : undefined
     if (!row) throw new ValidationError('這張設計稿已被取代或移除。')
-    const bytes = host.readMockFile(taskId, row.id)
+    let bytes = host.readMockFile(taskId, row.id)
     if (!bytes) throw new ValidationError('設計稿檔案已遺失。')
     if (digest(bytes) !== row.sha256) throw new ValidationError('設計稿檔案內容已變更。')
     if (size === 'preview' && bytes.length > PREVIEW_BYTES) {
       let pending = previews.get(row.sha256)
       if (!pending) {
-        pending = host.shrinkImage(bytes, { maxBytes: PREVIEW_BYTES, sizes: [960, 720, 480], mimes: MIMES }).then(preview => {
+        const result = host.shrinkImage(bytes, { maxBytes: PREVIEW_BYTES, sizes: sizes(true), mimes: MIMES }).then(preview => {
           // A small view into a large allocation must not pin its parent.
-          if (!preview || preview.bytes.buffer.byteLength <= PREVIEW_BYTES || !budget.cacheable(preview.bytes.length)) return preview
+          if (!preview || !budget.detach(preview.bytes.length, preview.bytes.buffer.byteLength)) return preview
           return { mime: preview.mime, bytes: Buffer.from(preview.bytes) }
         }).catch(() => null)
+        pending = { result }
         previews.set(row.sha256, pending)
-        if (previews.size > 48) previews.delete(previews.keys().next().value!)
+        if (!budget.preview_capacity(previews.size)) previews.delete(previews.keys().next().value!)
+      } else {
+        // Each reader verifies its own file first. Keep at most one additional
+        // fallback distinct from the host shrinker's possibly mutable input.
+        if (pending.fallback?.equals(bytes)) bytes = pending.fallback
+        else pending.fallback = bytes
       }
-      const preview = await pending
+      const preview = await pending.result
+      delete pending.fallback
       if ((!preview || !budget.cacheable(preview.bytes.length)) && previews.get(row.sha256) === pending) previews.delete(row.sha256)
       if (preview) return { id: row.id, sha256: row.sha256, size, mimeType: preview.mime, dataBase64: preview.bytes.toString('base64') }
     }

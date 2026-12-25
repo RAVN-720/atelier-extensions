@@ -3,7 +3,7 @@
   "displayName": "Design Mockups",
   "displayNames": {"zh-TW": "設計稿", "en": "Design Mockups"},
   "tags": ["design", "review"],
-  "version": "1.1.7",
+  "version": "1.1.8",
   "description": "Optional design mock proposals, choice forms and task mock projections for Atelier",
   "private": true,
   "type": "commonjs",
