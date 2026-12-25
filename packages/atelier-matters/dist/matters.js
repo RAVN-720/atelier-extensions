@@ -7,10 +7,10 @@ const node_path_1 = require("node:path");
 const matter_store_1 = require("./matter-store");
 const { buildMatterTimeline, matterLogMarker, parseMatterAgents, readMatterLog } = require('../dist/matter-log.js');
 const settings_1 = require("./settings");
-const { MATTER_CLOSE_CHOICE, MATTER_CONTINUE_CHOICE, clampMatterRunAt } = require('../dist/rules.js');
+const { MATTER_CLOSE_CHOICE, MATTER_CONTINUE_CHOICE, clampMatterRunAt, summaryState } = require('../dist/rules.js');
 function createMatterService({ database, dataDir, ValidationError, AgentInteractionValidationError, newChatVendor, creation, insertSchedule, updateSchedule, announceScheduleCreated, createOrGetAgentInteractionResult, answeredByUser, broadcast, now: clock = Date.now }) {
     const store = (0, matter_store_1.createMatterStore)({ database, dataDir });
-    const { matterForSchedule, matterMonitorPrompt, matterAttention } = store;
+    const { matterForSchedule, matterMonitorPrompt } = store;
     /** Matters: temporary projects with a self-paced monitor (docs/matters.md). */
     const mattersDir = () => (0, node_path_1.join)(dataDir(), 'matters');
     const text = (value, label, max) => {
@@ -116,27 +116,30 @@ function createMatterService({ database, dataDir, ValidationError, AgentInteract
             throw new ValidationError('This matter has no conversation yet');
         return conversation;
     }
-    /** 'close' while a close question is open, else 'notice' while a notice is unseen. */
-    function attentionOf(closeOpen, noticeUnread) {
-        return closeOpen ? 'close' : noticeUnread ? 'notice' : 'none';
-    }
-    function noticeUnread(matter) {
-        if (matter.status !== 'active')
-            return false;
-        return !!database().prepare('SELECT 1 FROM matter_notices WHERE project_id = ? AND (? IS NULL OR created_at > ?) LIMIT 1')
-            .get(matter.id, matter.seenAt, matter.seenAt);
+    // Resolve the same first non-workflow schedule as monitorSchedule. Complete
+    // the statement before reading any log, so slow storage holds no SQL cursor.
+    const summaryQuery = `SELECT p.id AS projectId, p.name AS title, p.directory, p.status,
+    p.closed_at AS closedAt, p.created_at AS createdAt, s.id AS scheduleId, s.enabled,
+    s.last_conversation_id AS conversationId, s.next_run_at AS nextCheckAt, s.next_reason AS nextReason,
+    ${matter_store_1.ATTENTION_COLUMNS}
+    FROM projects p LEFT JOIN agent_schedules s ON s.id = (
+      SELECT id FROM agent_schedules WHERE project_id = p.id AND workflow_id IS NULL ORDER BY created_at LIMIT 1
+    ) WHERE p.kind = 'matter'`;
+    function project(row) {
+        const { watching, attention, unread } = summaryState(row.status === 'active', row.enabled === 1, row.closeOpen === 1, row.noticeUnread === 1, row.questionUnread === 1);
+        return {
+            projectId: row.projectId, title: row.title, status: row.status, directory: row.directory,
+            conversationId: row.conversationId, scheduleId: row.scheduleId,
+            nextCheckAt: watching ? row.nextCheckAt : null, nextReason: watching ? row.nextReason : null,
+            lastLogLine: (0, matter_store_1.lastMatterLogLine)(row.directory), closedAt: row.closedAt, createdAt: row.createdAt,
+            attention, unread
+        };
     }
     function summary(matter) {
-        const schedule = monitorSchedule(matter.id);
-        const watching = matter.status === 'active' && schedule?.enabled === 1;
-        const state = matterAttention(matter.id).get(matter.id);
-        return {
-            projectId: matter.id, title: matter.name, status: matter.status, directory: matter.directory,
-            conversationId: schedule?.lastConversationId ?? null, scheduleId: schedule?.id ?? null,
-            nextCheckAt: watching ? schedule?.nextRunAt ?? null : null, nextReason: watching ? schedule?.nextReason ?? null : null,
-            lastLogLine: (0, matter_store_1.lastMatterLogLine)(matter.directory), closedAt: matter.closedAt, createdAt: matter.createdAt,
-            attention: attentionOf(state?.closeOpen ?? false, noticeUnread(matter)), unread: state?.unread ?? false
-        };
+        const row = database().prepare(summaryQuery + ' AND p.id = ?').get(matter.id);
+        if (!row)
+            throw new ValidationError('That matter does not exist');
+        return project(row);
     }
     const changed = (projectId) => broadcast('project:changed', { projectId });
     function createMatterNow(draft) {
@@ -284,9 +287,9 @@ function createMatterService({ database, dataDir, ValidationError, AgentInteract
     function listMatters(input) {
         if (input?.status !== undefined && input.status !== 'active' && input.status !== 'closed')
             throw new ValidationError('status must be active or closed');
-        const rows = database().prepare(`SELECT ${matter_store_1.MATTER_COLUMNS} FROM projects
-      WHERE kind = 'matter' ${input?.status ? 'AND status = ?' : ''} ORDER BY created_at DESC`).all(...(input?.status ? [input.status] : []));
-        return rows.map(summary);
+        const rows = database().prepare(`${summaryQuery} ${input?.status ? 'AND p.status = ?' : ''} ORDER BY p.created_at DESC`)
+            .all(...(input?.status ? [input.status] : []));
+        return rows.map(project);
     }
     const readText = (directory, file) => {
         if (!directory)
