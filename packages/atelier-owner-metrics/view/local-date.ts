@@ -1,12 +1,12 @@
 /** Views have no activation context, so days and clock times follow the browser's time zone,
  * which on the desktop is the host's. `timeZone` pins it (tests). */
 const DAY = 86_400_000
-const formats = new Map<string, Intl.DateTimeFormat>()
+let clock: { zone?: string; format: Intl.DateTimeFormat } | undefined
 const dayFormat = (timeZone?: string) => {
-  const key = timeZone ?? ''
-  let format = formats.get(key)
-  if (!format) { format = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }); formats.set(key, format) }
-  return format
+  if (!clock || clock.zone !== timeZone) {
+    clock = { zone: timeZone, format: new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }) }
+  }
+  return clock.format
 }
 
 /** Calendar date (YYYY-MM-DD) of an instant. */

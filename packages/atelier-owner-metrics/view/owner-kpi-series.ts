@@ -3,12 +3,11 @@ import { compiledMessages } from '../../../view-ui/catalog'
 const { msg, t: uiText } = compiledMessages(viewCatalog)
 import type { OwnerKpiId, OwnerKpiWindow, OwnerScoreboard } from '@atelier-shared/contracts/atelier-owner'
 import type { OwnerMetric } from '@atelier-shared/contracts/owners'
-import { OWNER_KPI_BETTER } from './metric-labels'
-import { ownerKpiLabels } from './metric-labels'
+import display from './kpi-display.json'
 import { localDate, shiftDate } from './local-date'
 
 /** Days on the KPI trend view; owners.get returns the same 30 samples per metric. */
-export const KPI_DAYS = 30
+export const KPI_DAYS = display.days
 
 
 /** `days` calendar dates ending at `end`, oldest first. */
@@ -61,7 +60,7 @@ export function scoreboardKpiSeries(board: OwnerScoreboard): KpiSeries[] {
   const days = [...kpi.days].reverse(), [thisWeek, lastWeek] = kpi.weeks
   const series = (id: OwnerKpiId, unit: string, value: (w: OwnerKpiWindow) => number | null, breakdown: string[]): KpiSeries => {
     const points = days.map(day => ({ date: day.date, value: finite(value(day)) }))
-    return { id, label: ownerKpiLabels[id], direction: OWNER_KPI_BETTER[id] === 'lower' ? 'down' : 'up', target: null, unit, weekBands: true,
+    return { id, label: uiText(display.metrics[id].label), direction: display.metrics[id].lower ? 'down' : 'up', target: null, unit, weekBands: true,
       weeks: [{ label: uiText('本週'), value: thisWeek ? finite(value(thisWeek)) : null }, { label: uiText('上週'), value: lastWeek ? finite(value(lastWeek)) : null }],
       breakdown, points, latest: latestOf(points) }
   }

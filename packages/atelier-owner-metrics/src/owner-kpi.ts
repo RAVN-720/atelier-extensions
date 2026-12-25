@@ -1,3 +1,4 @@
+import schema from './kpi-keys.json'
 import { wasm } from './metrics-wasm.json'
 import type Database from 'better-sqlite3'
 import type { CurrentMeasurement } from '@atelier-main/atelier-owner-scoreboard'
@@ -76,7 +77,7 @@ export function pointsPolicy(): Pick<Kernel, 'delivery_stage' | 'delivery_time' 
   return kernel()
 }
 function nullable(n: number) { return Number.isNaN(n) ? null : n }
-const keyIndex = (key: OwnerKpiId) => ['lead_time', 'points_per_attention_hour', 'self_initiated_share', 'project_progress'].indexOf(key)
+const keyIndex = (key: OwnerKpiId) => schema.keys.indexOf(key)
 function ownerKpiValue(key: OwnerKpiId, w: OwnerKpiWindow) {
   return nullable(kernel().rate(keyIndex(key), w.leadTimeHours ?? NaN, w.pointsPerAttentionHour ?? NaN, w.selfShare ?? NaN, w.progress))
 }
@@ -122,7 +123,7 @@ const OWNER_KPI_RULES = {
   /** Each user action or presence beat counts as this much attention; overlaps merge.
    * Presence is written at most every 5 minutes per surface while Atelier is open. */
   attentionSliceMs: kernel().slice_ms(),
-  days: 30, weeks: 8,
+  days: schema.days, weeks: 8,
   /** Credited tasks per side before a KPI verdict; the windows extend once like counter bets. */
   minTasks: 10
 } as const
@@ -194,7 +195,8 @@ function dayStats(db: Database.Database, from: string, to: string, priorities: O
       return read(engine.day_window(start, end, projects))
     },
     samples(kpi: OwnerKpiId) {
-      const metric = kpi === 'lead_time' ? 0 : kpi === 'points_per_attention_hour' ? 1 : kpi === 'self_initiated_share' ? 2 : 3
+      const index = keyIndex(kpi)
+      const metric = index < 0 ? schema.keys.length - 1 : index
       const values = read(engine.day_samples(metric, projects))
       return metric === 0 ? Array.from(values, Math.log) : Array.from(values)
     }

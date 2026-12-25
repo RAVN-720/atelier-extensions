@@ -1,6 +1,7 @@
 //! Numeric host ABI. No user identifiers, report details or text enter Wasm.
 mod attribution;
 mod board;
+mod kpi;
 mod engagement;
 mod counters;
 mod ledger;
@@ -80,7 +81,7 @@ fn verdict(data: &[f64]) -> Option<i32> {
         return Some(0);
     }
     // Lead time improves downward, all other rates upward.
-    let gain = if h[0] == 0. { h[1] - h[2] } else { h[2] - h[1] };
+    let gain = if kpi::lower(h[0]) { h[1] - h[2] } else { h[2] - h[1] };
     let relative = if gain == 0. { 0. } else { gain / h[1].abs() };
     Some(if relative <= -h[3] {
         -1
