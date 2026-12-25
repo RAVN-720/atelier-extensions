@@ -1,4 +1,3 @@
-import {createWakeContent} from './wake-content'
 import {createOwnerCharter} from './owner-charter'
 import {createPromptsOwner} from './prompts-owner'
 import {createDispatchOwner} from './dispatch-owner'
@@ -13,7 +12,7 @@ export function createOwnerAutomation(host: OwnerAutomationHost) {
   const charter = createOwnerCharter(host.policy)
   const context = createAtelierOwnerContext({...host.policy,__owner_charter:charter})
   return {
-    ...createWakeContent(host.policy), ...charter, ...context, ...createPromptsOwner(host.policy), ...createDispatchOwner(host.policy), ...createProjectOwners(host.policy),
+    ...charter, ...context, ...createPromptsOwner(host.policy), ...createDispatchOwner(host.policy), ...createProjectOwners(host.policy),
     ...createOwnerLoop(host.loop),
     ...createAtelierOwnerSchedule(host.atelier),
     ...createMonitors(host.monitors)

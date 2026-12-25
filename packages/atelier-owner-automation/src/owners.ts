@@ -25,14 +25,16 @@ type WakeKernel = {
   remind(elapsed: number, threshold: number, acknowledged: boolean): number
   disposition(project: boolean, same: boolean, state: number): number
   observe(time: number, classified: number, urgent: boolean): void
-  first(): number
-  until(): number
+  read_windows(): number
+  boundary(index: number): number
+  dialogue_since(now: number): number
   cursor(): number
   urgent(): number
 }
 const compiled = new WebAssembly.Module(Buffer.from(wasm, 'base64'))
 const wakeKernel = () => new WebAssembly.Instance(compiled).exports as unknown as WakeKernel
 const policy = wakeKernel()
+export const dialogueSince = (now: number) => policy.dialogue_since(now)
 export const wakeTiming: Pick<WakeKernel, 'coverage' | 'remind'> = policy
 
 type OpenSignals = OwnerAutomationHost['atelier']['openOwnerSignals']
@@ -73,20 +75,28 @@ type MoodRow = { source: string; sourceId: string; occurredAt: number; mood: str
 type UserText = ReturnType<OwnerAutomationHost['loop']['userTexts']>[number]
 export function moodSummary(moods: MoodRow[], read: (start: number, end: number) => UserText[]) {
   const range = wakeKernel()
-  const wanted = new Map<string, Map<string, UserText | undefined>>()
+  const wanted = new Map<string, Map<string, { conversation: string; snippet: string } | undefined>>()
   for (const row of moods) {
     range.observe(row.occurredAt, row.classifiedAt, row.mood === 'upset')
     let ids = wanted.get(row.source)
     if (!ids) wanted.set(row.source, ids = new Map())
     ids.set(row.sourceId, undefined)
   }
-  for (const row of read(range.first(), range.until())) {
-    const ids = wanted.get(row.source)
-    if (ids?.has(row.sourceId) && !ids.get(row.sourceId)) ids.set(row.sourceId, row)
+  // Each read is released before the next one. A substring can retain the
+  // entire original message, so copy just the displayed UTF-16 code units.
+  const windows = range.read_windows()
+  for (let n = 0; n < windows; n++) {
+    for (const row of read(range.boundary(n), range.boundary(n + 1))) {
+      const ids = wanted.get(row.source)
+      if (ids?.has(row.sourceId) && !ids.get(row.sourceId)) ids.set(row.sourceId, {
+        conversation: row.ref?.conversationId ?? '-',
+        snippet: Buffer.from(row.text.slice(0, 80), 'utf16le').toString('utf16le')
+      })
+    }
   }
   const detail = moods.map(item => {
     const text = wanted.get(item.source)?.get(item.sourceId)
-    return `${item.source}:${item.sourceId} conversation ${text?.ref?.conversationId ?? '-'} ${item.mood} "${text?.text.slice(0, 80) ?? ''}"`
+    return `${item.source}:${item.sourceId} conversation ${text?.conversation ?? '-'} ${item.mood} "${text?.snippet ?? ''}"`
   }).join('; ')
   return { detail: `user_mood: ${detail}`, urgent: !!range.urgent(), moodAt: range.cursor() }
 }

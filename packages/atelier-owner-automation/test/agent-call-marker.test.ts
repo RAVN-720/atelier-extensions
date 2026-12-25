@@ -17,5 +17,8 @@ it('marks every call the charter or a wake teaches as an agent run', () => {
     })
   }
   expect(missing).toEqual([])
-  for (const name of ['atelier-owner-context.ts', 'wake-content.ts']) expect(seen).toContain(name)
+  const context = readFileSync(join(source, 'atelier-owner-context.ts'), 'utf8')
+  expect(context).toContain('Start with owner.status (POST')
+  expect(context).toContain('API: POST')
+  expect(seen.filter(name => name === 'atelier-owner-context.ts').length).toBeGreaterThanOrEqual(2)
 })

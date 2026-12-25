@@ -121,6 +121,9 @@ export const ownText = (title: string, text: string | undefined): string => text
 
 interface QueueKernel {
   memory: WebAssembly.Memory
+  attachment_size(): number
+  attachment_input(): number
+  attachment_decode(size: number, last: boolean): number
   mention_input(size: number): number
   mentions(): number
   page_input(size: number): number

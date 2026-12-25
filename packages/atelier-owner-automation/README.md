@@ -1,5 +1,9 @@
 # atelier-owner-automation
 
+The Rust wake policy partitions mood history into adjacent windows of up to six hours, widening them to cap each pass at eight reads.
+Only the first matching conversation ID and 80 UTF-16 units of each requested message survive the read.
+The classification cursor and output order are independent of message timestamps.
+
 Requires an Atelier SDK 1.18 host. Backend feature and analytics view are optional. Core retains owner identity, chats, authorization, accepted request receipts, persisted metric rows and recovery. Removing the package does not delete data.
 
 The package owns policy and rendering. Metrics judgments use loader-owned package/version/content identity, cross-reload host leases and stale-continuation guards. Legacy rows remain readable. Missing metric policy does not run scoring.
