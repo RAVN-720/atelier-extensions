@@ -9,29 +9,24 @@ interface Engine {
 
 const moduleBytes = new WebAssembly.Module(Buffer.from(wasm, 'base64'))
 let instance: Engine | undefined
-function engine() {
-  return instance ??= new WebAssembly.Instance(moduleBytes).exports as unknown as Engine
-}
 
 export function evaluate<T>(method: number, capacity: number, write: (put: (n: number) => void) => void): T {
-  const guest = engine()
-  try {
-    const bytes = capacity * 8
-    if (bytes > 0x7fffffff) throw new RangeError('Usage history exceeds the Wasm address space')
-    const pointer = guest.reserve(bytes)
-    const data = new DataView(guest.memory.buffer, pointer, bytes)
-    let offset = 0
-    write(value => { data.setFloat64(offset, value, true); offset += 8 })
-    if (offset < bytes) guest.reserve(offset)
-    const size = guest.evaluate(method)
-    if (!size) throw new Error('Invalid usage records')
-    return JSON.parse(Buffer.from(guest.memory.buffer, guest.output(), size).toString('utf8'))
-  } catch (error) {
-    instance = undefined
-    throw error
-  } finally {
-    if (guest.memory.buffer.byteLength > 8 * 1024 * 1024) instance = undefined
-  }
+  // The writer can call a host labeler or classifier which itself needs the
+  // module. Only idle instances may be reused during these nested calls.
+  const guest = instance ?? new WebAssembly.Instance(moduleBytes).exports as unknown as Engine
+  instance = undefined
+  const bytes = capacity * 8
+  if (bytes > 0x7fffffff) throw new RangeError('Usage history exceeds the Wasm address space')
+  const pointer = guest.reserve(bytes)
+  const data = new DataView(guest.memory.buffer, pointer, bytes)
+  let offset = 0
+  write(value => { data.setFloat64(offset, value, true); offset += 8 })
+  if (offset < bytes) guest.reserve(offset)
+  const size = guest.evaluate(method)
+  if (!size) throw new Error('Invalid usage records')
+  const result = JSON.parse(Buffer.from(guest.memory.buffer, guest.output(), size).toString('utf8'))
+  if (guest.memory.buffer.byteLength <= 8 * 1024 * 1024) instance = guest
+  return result
 }
 
 /** Reconstruct forecasts at intake, independently of delivery credit and retries. */

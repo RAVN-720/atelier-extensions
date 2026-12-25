@@ -38,3 +38,7 @@ Each trend bar divides tokens for the trailing seven days of live deliveries (in
 Run `sh rust/build.sh` with Rust and the `wasm32-unknown-unknown` target installed. This runs native tests, rebuilds the embedded module and updates checksums. Then run `npm run build`. The package build checks both Rust sources and the embedded module before bundling.
 
 The host reads the ledger, identifies accounts, maps display labels, preserves locale ordering and supplies alarm gains. Rust computes ranking, hourly summaries, forecasts, calibration errors and trend windows from numeric rows. The adapter releases the instance after errors or when its linear memory exceeds 8 MiB.
+
+### Delivery groups
+
+Rust credits each delivered task to its project and tier, then allocates points to lanes and models by headline tokens. Cache-only tasks keep their cached input in the unknown groups. The host retains the SQL queries, dimensions and display labels. Task parts remain adjacent in the numeric input, so a group only needs the most recent task ordinal to count distinct tasks. Module memory is reused only when idle and below the retention limit.
