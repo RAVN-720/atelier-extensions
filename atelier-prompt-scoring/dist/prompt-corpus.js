@@ -70,75 +70,7 @@ const itemText = (text) => (0, exports.normalizeUnit)(text.replace(BULLET, ''));
 exports.itemText = itemText;
 /** Splits instruction text into units with the 1-based line each starts on. */
 function splitUnits(text) {
-    const out = [];
-    const lines = text.split('\n');
-    let fence = false, bullet = null, prose = null, tableHeader = false;
-    const push = (unit) => {
-        const value = (0, exports.normalizeUnit)(unit.text.replace(BULLET, ''));
-        if (value.length >= MIN_UNIT_CHARS && !/^[^:]{1,40}:$/.test(value))
-            out.push({ text: value, line: unit.line });
-    };
-    const flushBullet = () => { if (bullet)
-        push(bullet); bullet = null; };
-    const flushProse = () => {
-        const paragraph = prose;
-        if (paragraph)
-            for (const sentence of paragraph.text.split(SENTENCE_END))
-                push({ text: sentence, line: paragraph.line });
-        prose = null;
-    };
-    lines.forEach((raw, index) => {
-        const line = raw.trimEnd(), lineNo = index + 1;
-        if (/^\s*(```|~~~)/.test(line)) {
-            flushBullet();
-            flushProse();
-            fence = !fence;
-            return;
-        }
-        if (fence)
-            return;
-        if (!line.trim()) {
-            flushBullet();
-            flushProse();
-            tableHeader = false;
-            return;
-        }
-        if (/^\s*#/.test(line) || /^\s*@\S/.test(line) || /^\s*<!--/.test(line)) {
-            flushBullet();
-            flushProse();
-            return;
-        }
-        if (/^\s*\|/.test(line)) {
-            flushBullet();
-            flushProse();
-            if (/^\s*\|[\s:|-]+\|\s*$/.test(line))
-                return;
-            if (!tableHeader) {
-                tableHeader = true;
-                return;
-            }
-            push({ text: line.split('|').map(cell => cell.trim()).filter(Boolean).join(' — '), line: lineNo });
-            return;
-        }
-        if (BULLET.test(line)) {
-            flushBullet();
-            flushProse();
-            bullet = { text: line, line: lineNo };
-            return;
-        }
-        if (bullet && /^\s{2,}\S/.test(raw)) {
-            bullet.text += ` ${line.trim()}`;
-            return;
-        }
-        flushBullet();
-        if (prose)
-            prose.text += ` ${line.trim()}`;
-        else
-            prose = { text: line.trim(), line: lineNo };
-    });
-    flushBullet();
-    flushProse();
-    return out;
+    return scanUnits(text, 1);
 }
 /** Small enough for a pair plus question overhead at the 2k-token request floor, even in CJK. */
 exports.SECTION_CHAR_BUDGET = 600;
@@ -146,74 +78,55 @@ const clarityItem = (text) => {
     const value = (0, exports.itemText)(text);
     return value.length >= MIN_UNIT_CHARS && !/^[^:]{1,40}:$/.test(value);
 };
-/**
- * Groups body lines by the `splitUnits` grammar into whole items: a bullet with its continuation, a paragraph, a table
- * row. Keyed by the 1-based start line; fence lines are in no group and blank lines end one.
- */
-function lineGroups(body, firstLine) {
-    const out = new Map();
-    let fence = false, open = null, kind = null, tableHeader = false;
-    const close = () => { open = null; kind = null; };
-    const single = (lineNo, judged) => { close(); out.set(lineNo, { rows: 1, line: lineNo, judged }); };
-    body.split('\n').forEach((raw, index) => {
-        const line = raw.trimEnd(), lineNo = firstLine + index;
-        if (/^\s*(```|~~~)/.test(line)) {
-            close();
-            fence = !fence;
-            return;
-        }
-        if (fence)
-            return;
-        if (!line.trim()) {
-            close();
-            tableHeader = false;
-            return;
-        }
-        if (/^\s*#/.test(line) || /^\s*@\S/.test(line) || /^\s*<!--/.test(line))
-            return single(lineNo, false);
-        if (/^\s*\|/.test(line)) {
-            const separator = /^\s*\|[\s:|-]+\|\s*$/.test(line), header = !separator && !tableHeader;
-            if (header)
-                tableHeader = true;
-            return single(lineNo, !separator && !header);
-        }
-        if (BULLET.test(line)) {
-            close();
-            open = { rows: 1, line: lineNo, judged: true };
-            kind = 'bullet';
-            out.set(lineNo, open);
-            return;
-        }
-        if (open && (kind === 'prose' || /^\s{2,}\S/.test(raw))) {
-            open.rows++;
-            return;
-        }
-        close();
-        open = { rows: 1, line: lineNo, judged: true };
-        kind = 'prose';
-        out.set(lineNo, open);
-    });
-    return out;
-}
 let compiled;
 /** Both readers share a compiled scorer, with independent memories and callbacks. */
 function scorerModule() {
     return compiled ??= new WebAssembly.Module(Buffer.from(scorer_wasm_json_1.wasm, 'base64'));
 }
 let reader;
-function paragraphRanges(text) {
-    if (!text.includes('\n'))
-        return [0, text.length, 0];
+/** Consume group metadata before its paragraph. No Wasm view survives a feed. */
+function scanUnits(text, first, paragraph) {
+    const rules = [];
+    const groups = new Map();
     const unused = () => { throw new Error('Unexpected score callback during paragraph scan'); };
     const guest = reader ?? new WebAssembly.Instance(scorerModule(), { env: { idf: unused, compare: unused, together: unused } }).exports;
     reader = undefined;
-    const ptr = guest.section_text(text.length);
-    Buffer.from(guest.memory.buffer, ptr, text.length * 2).write(text, 'utf16le');
-    const size = guest.paragraphs();
-    const spans = new Uint32Array(guest.memory.buffer, guest.spans(), size);
+    const SINGLE = 0, PROSE = 2, TABLE = 3, PARAGRAPH = 4, CHUNK = 4096;
+    const push = (raw, line) => {
+        const value = (0, exports.itemText)(raw);
+        if (value.length >= MIN_UNIT_CHARS && !/^[^:]{1,40}:$/.test(value))
+            rules.push({ text: value, line });
+    };
+    for (let offset = 0; offset < text.length; offset += CHUNK) {
+        const chunk = text.slice(offset, offset + CHUNK);
+        const ptr = guest.section_text(chunk.length);
+        Buffer.from(guest.memory.buffer, ptr, chunk.length * 2).write(chunk, 'utf16le');
+        const size = guest.section_feed(offset === 0, offset + chunk.length === text.length);
+        const spans = new Uint32Array(guest.memory.buffer, guest.spans(), size);
+        for (let i = 0; i < size; i += 5) {
+            const kind = spans[i], line = first + spans[i + 3];
+            if (kind === PARAGRAPH) {
+                paragraph?.(text.slice(spans[i + 1], spans[i + 2]), line, groups);
+                groups.clear();
+                continue;
+            }
+            if (paragraph)
+                groups.set(line, { rows: spans[i + 4], line, judged: kind !== SINGLE });
+            if (kind === SINGLE)
+                continue;
+            const raw = text.slice(spans[i + 1], spans[i + 2]).trim();
+            if (kind === PROSE)
+                for (const sentence of raw.split(SENTENCE_END))
+                    push(sentence, line);
+            else if (kind === TABLE)
+                push(raw.split('|').map(cell => cell.trim()).filter(Boolean).join(' — '), line);
+            else
+                push(raw, line);
+        }
+    }
     if (guest.memory.buffer.byteLength <= 1024 * 1024)
         reader = guest;
-    return spans;
+    return rules;
 }
 /** Heading-delimited sections; oversized sections pack paragraphs, then lines, then whitespace/codepoints. */
 function splitSections(text) {
@@ -226,9 +139,6 @@ function splitSections(text) {
             leading++;
         start += leading;
         const body = (leading ? lines.slice(leading) : lines).join('\n');
-        // Keep local rules before chunking: a budget boundary must not hide a long sentence.
-        const rules = splitUnits(body).map(rule => ({ ...rule, line: start + rule.line - 1 }));
-        const groups = lineGroups(body, start);
         const pieces = [];
         let chunk = '', chunkLine = start, chunkItems = [];
         const emit = () => { if (chunk.trim())
@@ -273,9 +183,8 @@ function splitSections(text) {
             }
             append(rest, restLine, '', judged ? itemOf(rest, restLine) : []);
         };
-        const spans = paragraphRanges(body);
-        for (let p = 0; p < spans.length; p += 3) {
-            const paragraph = body.slice(spans[p], spans[p + 1]), line = start + spans[p + 2];
+        // Collect intact rules before the section budget can split a sentence.
+        const rules = scanUnits(body, start, (paragraph, line, groups) => {
             const rows = paragraph.split('\n');
             if (paragraph.length <= exports.SECTION_CHAR_BUDGET) {
                 const items = rows.flatMap((_, index) => {
@@ -283,7 +192,7 @@ function splitSections(text) {
                     return group?.judged ? itemOf(rows.slice(index, index + group.rows).join('\n'), group.line) : [];
                 });
                 append(paragraph, line, '\n\n', items);
-                continue;
+                return;
             }
             // Oversized: pack whole items, cutting a long one at sentence ends; fence lines keep the row path.
             emit();
@@ -297,7 +206,7 @@ function splitSections(text) {
                 index += count;
             }
             emit();
-        }
+        });
         emit();
         // Both sequences are ordered by source line. An equal boundary
         // belongs to the later piece, including repeated starts on long rows.
