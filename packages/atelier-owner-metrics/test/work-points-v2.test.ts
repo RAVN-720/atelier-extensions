@@ -471,8 +471,7 @@ describe('delivery attribution', () => {
     const db = {
       prepare(sql: string) {
         return {
-          all: () => records,
-          iterate: () => [{ id: 'first', parent: 'inactive' }, { id: 'inactive', parent: 'ancestor' }],
+          iterate: () => sql.includes('FROM work_points_v2') ? records : [{ id: 'first', parent: 'inactive' }, { id: 'inactive', parent: 'ancestor' }],
           run: (...args: unknown[]) => { if (sql.startsWith('UPDATE ')) writes.push(args) }
         }
       }
@@ -482,5 +481,39 @@ describe('delivery attribution', () => {
       ['covered', 'kept', 0, 'first'], ['covered', 'kept', 0, 'second'],
       ['credited', null, 5, 'ancestor']
     ])
+  })
+})
+
+describe('streamed credit rows', () => {
+  it('uses UTF-16 priority even when the SQL order differs, and closes both cursors before updating', () => {
+    const records = ['\ue000', '🚀'].map(id => ({
+      id, key: 'code:shared', judgedKey: 'code:shared', commits: '["example"]',
+      points: 5, credited: null, coveredBy: null, liveAt: 42, state: 'credited'
+    }))
+    let open = 0
+    const writes: unknown[][] = []
+    const db = {
+      prepare(sql: string) {
+        return {
+          *iterate() {
+            open++
+            try { if (sql.includes('FROM work_points_v2')) yield* records }
+            finally { open-- }
+          },
+          run(...args: unknown[]) {
+            expect(open).toBe(0)
+            if (sql.startsWith('UPDATE ')) writes.push(args)
+          }
+        }
+      }
+    } as unknown as ReturnType<typeof getDb>
+    attributeWorkPoints(db, NOW)
+    expect(writes).toEqual([['covered', '🚀', 0, '\ue000'], ['credited', null, 5, '🚀']])
+    expect(open).toBe(0)
+    writes.length = 0
+    records[1].commits = '['
+    expect(() => attributeWorkPoints(db, NOW)).toThrow(SyntaxError)
+    expect(open).toBe(0)
+    expect(writes).toEqual([])
   })
 })

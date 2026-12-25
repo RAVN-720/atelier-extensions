@@ -364,7 +364,7 @@ interface AttributionRow {
 }
 
 
-const LIVE_STATES = new Set<WorkPointState>(['pending', 'failed', 'credited', 'covered'])
+const LIVE_STATES: readonly WorkPointState[] = ['pending', 'failed', 'credited', 'covered']
 
 
 /**
@@ -382,9 +382,11 @@ const LIVE_STATES = new Set<WorkPointState>(['pending', 'failed', 'credited', 'c
  * samples are measured again.
  */
 function attributeWorkPoints(db: Database.Database, now: number): void {
-  const rows = db.prepare(`SELECT task_id AS id, state, points, evidence_key AS key, judged_key AS judgedKey, live_at AS liveAt, commits, covered_by AS coveredBy,
-    credited_points AS credited FROM work_points_v2 ORDER BY task_id`).all() as AttributionRow[]
-  const live = rows.filter(row => LIVE_STATES.has(row.state)).sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+  const input = db.prepare(`SELECT task_id AS id, state, points, evidence_key AS key, judged_key AS judgedKey, live_at AS liveAt, commits, covered_by AS coveredBy,
+    credited_points AS credited FROM work_points_v2 ORDER BY task_id`)
+  // Keep only the write snapshot. A read cursor must never span a credit update.
+  const rows: Array<Pick<AttributionRow, 'id' | 'state' | 'credited' | 'coveredBy'> & { own: WorkPointState }> = []
+  const live: string[] = [], keyIds: number[] = []
   const ledger = createSettlement()
   // JS string order is part of the tie-break. Only numeric ranks cross into Rust.
   const ids = new Map<string, number>(), keys = new Map<string, number>(), commits = new Map<string, number>()
@@ -395,17 +397,30 @@ function attributeWorkPoints(db: Database.Database, now: number): void {
     map.set(value, index)
     return index
   }
-  for (const key of [...new Set(live.map(row => row.key ?? ''))].sort()) rank(keys, key)
-  const judged = (row: AttributionRow) => row.points !== null && row.judgedKey === row.key
-  const own = (row: AttributionRow): WorkPointState => row.state !== 'covered' ? row.state : judged(row) ? 'credited' : 'pending'
-  for (const row of live) {
-    const id = rank(ids, row.id)
-    const kept = row.state === 'credited' && row.coveredBy === null && row.credited !== null && judged(row)
-    ledger.delivery(id, keys.get(row.key ?? '')!, row.liveAt ?? 0, own(row) === 'credited' ? row.points ?? NaN : NaN,
-      Number(!!row.key?.startsWith('code:')), Number(kept))
-    if (row.commits) for (const sha of JSON.parse(row.commits) as string[]) ledger.commit(id, rank(commits, sha))
+  for (const row of input.iterate() as Iterable<AttributionRow>) {
+    const state = LIVE_STATES.indexOf(row.state)
+    let own = row.state
+    if (state >= 0) {
+      const id = rank(ids, row.id)
+      live.push(row.id)
+      keyIds.push(rank(keys, row.key ?? ''))
+      own = LIVE_STATES[ledger.delivery(id, row.liveAt ?? 0, row.points ?? NaN, !!row.key?.startsWith('code:'),
+        state, row.points !== null && row.judgedKey === row.key, row.coveredBy === null && row.credited !== null)]
+      if (row.commits) for (const sha of JSON.parse(row.commits) as string[]) ledger.commit(id, rank(commits, sha))
+    }
+    rows.push({ id: row.id, state: row.state, coveredBy: row.coveredBy, credited: row.credited, own })
   }
+  commits.clear()
   if (live.length) {
+    const keyOrder = new Uint32Array(keys.size)
+    let order = 0
+    for (const key of [...keys.keys()].sort()) keyOrder[keys.get(key)!] = order++
+    keys.clear()
+    order = 0
+    for (const task of [...live].sort()) {
+      const id = ids.get(task)!
+      ledger.delivery_order(id, order++, keyOrder[keyIds[id]])
+    }
     const parents = db.prepare('SELECT id, parent_task_id AS parent FROM tasks WHERE parent_task_id IS NOT NULL')
     for (const task of parents.iterate() as Iterable<{ id: string; parent: string }>) {
       if (task.parent) ledger.parent(rank(ids, task.id), rank(ids, task.parent))
@@ -418,8 +433,8 @@ function attributeWorkPoints(db: Database.Database, now: number): void {
     const id = ids.get(row.id)
     const active = id !== undefined && id < live.length
     const primary = active ? ledger.primary(id) : null
-    const coveredBy = primary !== null && primary !== id ? live[primary].id : null
-    const state = !active ? row.state : coveredBy === null ? own(row) : 'covered'
+    const coveredBy = primary !== null && primary !== id ? live[primary] : null
+    const state = !active ? row.state : coveredBy === null ? row.own : 'covered'
     const credited = active ? ledger.credit(id) : 0
     if (state !== row.state || coveredBy !== row.coveredBy || credited !== row.credited) write.run(state, coveredBy, credited, row.id)
     changed ||= credited !== (row.credited ?? 0)
