@@ -25,11 +25,12 @@ __export(index_exports, {
 module.exports = __toCommonJS(index_exports);
 
 // src/owners.ts
+var import_node_os = require("node:os");
 var import_node_fs = require("node:fs");
 var import_node_path = require("node:path");
 
 // src/wake-wasm.json
-var wasm = "AGFzbQEAAAABYxBgA3x8fAF/YAF/AXxgBnx8fH98fAF/YAABfGABfAF8YAN/f38Bf2ACfHwBf2ABfAF/YAN8fH8AYAF/AX9gAn9/AX9gAAF/YAN8fH8Bf2ACfH8Bf2AFfHx/f38Bf2ACfHwBfAMeHQABAgMEBQMGBgMDAwcDAAgJCgsMDQcOCwMLCw8PBAUBcAEBAQUDAQACBhYDfwFBgIAEC38AQciABAt/AEHQgAQLB9oCHgZtZW1vcnkCAAdiYWNrb2ZmAAAIYm91bmRhcnkAAQhjb3ZlcmFnZQACBmN1cnNvcgADDmRpYWxvZ3VlX3NpbmNlAAQLZGlzcG9zaXRpb24ABQlkcm9wX3NpemUABgNkdWUABwRmZWxsAAgFZmlyc3QACQhpbnRlcnZhbAAKDWxhdGVzdF9zaWduYWwACwNsb3cADAdtaW5pbXVtAA0PbW9uaXRvcl90aW1lb3V0AA4Hb2JzZXJ2ZQAPC293bmVyX2xpbWl0ABANcHJvamVjdF9tYXRjaAARDHJlYWRfd2luZG93cwASBnJlbWluZAATCnJldmlld19kdWUAFApzYW1wbGVfZHVlABUGc2lnbmFsABYMc2lnbmFsX2NvdW50ABcFdW50aWwAGAl1bnRyaWFnZWQAGQZ1cmdlbnQAGgpfX2RhdGFfZW5kAwELX19oZWFwX2Jhc2UDAgrjBx0XACABRAAAAAAAAAAAYiAAIAGhIAJjcQuYAQIEfAF/QQArA5iAhIAAIQECQCAADQAgAQ8LAkAgAEQAAAAAAAAgQEQAAAAAAADwP0EAKwOggISAAEQAAAAAAADwP6AiAiABoSIDRAAAAABAd0tBo0QAAAAAAAAYQKObIgQgBEQAAAAAAADwP2MbIgQgBEQAAAAAAAAgQGQb/AMiBU8NACABIAMgALiiIAW4o5ygIQILIAILJgEBf0EAIQYCQCAAIAGhIAJkRQ0AIAMNACAAIAShIAVmIQYLIAYLCwBBACsDqICEgAALDgAgAEQAAAAAQgbCwaALHQEBfyABQQFzIgMgA0ECQQEgAkEFSRsgARsgABsLCwBEAAAAAAAAFEALEQAgACABoUQAAAAAcJlkQWYLEQAgACABoUQAAAAAAAAUQGYLCwBBACsDmICEgAALCwBEAAAAAHCZZEELCwBBACsDsICEgAALDgAgAEQAAAAAAABUQGMLCwBEAAAAAAAAVEALOAEBf0EAIQMCQCAAmUT///////8/Q2VFDQAgAJ0gAGINACAAIAFjQX9zIAAgAmRBAXNxIQMLIAMLaABBAEEAKwOYgISAACAAEJuAgIAAOQOYgISAAEEAQQArA6CAhIAAIAAQnICAgAA5A6CAhIAAQQBBACsDqICEgAAgARCcgICAADkDqICEgABBACACQQAtALiAhIAAckEBcToAuICEgAALIgEBf0EAIQECQCAAQQVLDQAgAEECdCgCgICEgAAhAQsgAQshAQF/QQEhAgJAAkACQCAADgIAAQILQQAhAgsgAg8LIAELaAEBfEQAAAAAAAAgQEQAAAAAAADwP0EAKwOggISAAEQAAAAAAADwP6BBACsDmICEgAChRAAAAABAd0tBo0QAAAAAAAAYQKObIgAgAEQAAAAAAADwP2MbIgAgAEQAAAAAAAAgQGQb/AMLDQAgACABZiACQQFzcQsUACAARAAAAAAAACJAZiABQQFzcQsOACAARAAAAAAA4H9AZgt6AwF/AXwBf0EAQQAoAsSAhIAAIgUgA0EBc2o2AsSAhIAAQQBBACsDsICEgAAiBiAAEJyAgIAAIAYgAiAAIAFkciICGzkDsICEgABBAEEAKALAgISAACIHIAJqNgLAgISAAEEAQQJBACAFIARJGyADGyACIAcgBElxcgsLAEEAKALAgISAAAsVAEEAKwOggISAAEQAAAAAAADwP6ALCwBBACgCxICEgAALCwBBAC0AuICEgAALFAAgACAAIAEgACABYxsgASABYhsLFAAgASABIAAgACABYxsgACAAYhsLC0cCAEGAgAQLGAkAAAD+AQAABAAAAJYAAADIAAAAKAAAAABBmIAECyAAAAAAAADwfwAAAAAAAPD/AAAAAAAA8P8AAAAAAADw/w==";
+var wasm = "AGFzbQEAAAABaxFgA3x8fAF/YAF/AXxgBnx8fH98fAF/YAABfGABfAF8YAN/f38Bf2ACfHwBf2ACf38Bf2ABfAF/YAJ8fAF8YAN8fH8AYAF/AX9gAAF/YAN8fH8Bf2ACfH8Bf2AFfHx/f38Bf2AEf398fAF/AyEgAAECAwQFAwYGAwcDAwgDAAkKCwcMDQ4IDxAMDAwDDAwEBQFwAQEBBQMBAAIHhwMhBm1lbW9yeQIAB2JhY2tvZmYAAAhib3VuZGFyeQABCGNvdmVyYWdlAAIGY3Vyc29yAAMOZGlhbG9ndWVfc2luY2UABAtkaXNwb3NpdGlvbgAFCWRyb3Bfc2l6ZQAGA2R1ZQAHBGZlbGwACAVmaXJzdAAJD2luY2lkZW50X2FjdGlvbgAKCGludGVydmFsAAsNbGF0ZXN0X3NpZ25hbAAMA2xvdwANB21pbmltdW0ADg9tb25pdG9yX3RpbWVvdXQADwtuZXh0X2N1cnNvcgAQB29ic2VydmUAEQtvd25lcl9saW1pdAASDXByb2plY3RfbWF0Y2gAEwxyZWFkX3dpbmRvd3MAFAZyZW1pbmQAFQpyZXZpZXdfZHVlABYKc2FtcGxlX2R1ZQAXBnNpZ25hbAAYDXNpZ25hbF9hY3Rpb24AGQxzaWduYWxfY291bnQAGglzd2VlcF9sZW4AGwlzd2VlcF9wdHIAHAV1bnRpbAAdCXVudHJpYWdlZAAeBnVyZ2VudAAfCrEJIBcAIAFEAAAAAAAAAABiIAAgAaEgAmNxC5gBAgR8AX9BACsD8ISEgAAhAQJAIAANACABDwsCQCAARAAAAAAAACBARAAAAAAAAPA/QQArA/iEhIAARAAAAAAAAPA/oCICIAGhIgNEAAAAAEB3S0GjRAAAAAAAABhAo5siBCAERAAAAAAAAPA/YxsiBCAERAAAAAAAACBAZBv8AyIFTw0AIAEgAyAAuKIgBbijnKAhAgsgAgsZACAAIAShIAVmIAAgAaEgAmQgA0EBc3FxCwsAQQArA4CFhIAACw4AIABEAAAAAEIGwsGgCx0BAX8gAUEBcyIDIANBAkEBIAJBBUkbIAEbIAAbCwsARAAAAAAAABRACxEAIAAgAaFEAAAAAHCZZEFmCxEAIAAgAaFEAAAAAAAAFEBmCwsAQQArA/CEhIAACw4AQQBBAiABG0EBIAAbCwsARAAAAABwmWRBCwsAQQArA4iFhIAACw4AIABEAAAAAAAAVEBjCwsARAAAAAAAAFRACygAIACZRP///////z9DZSAAnSAAYXEgACABY0F/cyAAIAJkQQFzcXELigEBAn8CQCAAIABiIgIgASABYiIDckUNAEQAAAAAAAD4fw8LAkACQCAARAAAAAAAAAAAYg0AIAFEAAAAAAAAAABhDQELIAEgACACGyIAIAAgASADGyIBIAAgAWQbDwsCQCAAvUIAUg0ARAAAAAAAAAAADwtEAAAAAAAAAABEAAAAAAAAAIAgAb1QGwuoAQECfEEAQQAtAJCFhIAAIAJyOgCQhYSAAEEAIABBACsD8ISEgAAiAyADIANiGyIDIAMgACAAIABiIgIbIgQgAyAEYxs5A/CEhIAAQQAgAEEAKwP4hISAACIDIAMgA2IbIgMgAyAAIAIbIgAgAyAAZBs5A/iEhIAAQQAgAUEAKwOAhYSAACIAIAAgAGIbIgAgACABIAEgAWIbIgEgACABZBs5A4CFhIAACyIBAX9BACEBAkAgAEEGSw0AIABBAnQoAoCAhIAAIQELIAELIQEBf0EBIQICQAJAAkAgAA4CAAECC0EAIQILIAIPCyABC2gBAXxEAAAAAAAAIEBEAAAAAAAA8D9BACsD+ISEgABEAAAAAAAA8D+gQQArA/CEhIAAoUQAAAAAQHdLQaNEAAAAAAAAGECjmyIAIABEAAAAAAAA8D9jGyIAIABEAAAAAAAAIEBkG/wDCw0AIAAgAWYgAkEBc3ELFAAgAEQAAAAAAAAiQGYgAUEBc3ELDgAgAEQAAAAAAOB/QGYLjAECAn8BfEEAQQAoApiFhIAAIgUgAiAAIAFkciICajYCmIWEgABBAEEAKAKchYSAACIGIANBAXNqNgKchYSAAEEAIABBACsDiIWEgAAiASABIAFiGyIHIAcgACAAIABiGyIAIAcgAGQbIAEgAhs5A4iFhIAAQQBBAEECIAYgBE8bIAMbIAIgBSAESXFyCxYAQQJBASACIANmG0EAIAEbQQAgABsLCwBBACgCmIWEgAALBQBB0AQLCABBnICEgAALFQBBACsD+ISEgABEAAAAAAAA8D+gCwsAQQAoApyFhIAACwsAQQAtAJCFhIAACwucBQIAQYCABAvsBAkAAAD+AQAABAAAAJYAAADIAAAAKAAAAAgAAABsb25nAFNFTEVDVCAxIEZST00gbWVzc2FnZXMgV0hFUkUgY29udmVyc2F0aW9uX2lkPT8gTElNSVQgMSBPRkZTRVQgPwB0dXJuAFNFTEVDVCBjb21wbGV0ZWRfYXQgRlJPTSBjaGF0X3R1cm5zIFdIRVJFIGNvbnZlcnNhdGlvbl9pZD0/IE9SREVSIEJZIHN0YXJ0ZWRfYXQgREVTQywgcm93aWQgREVTQyBMSU1JVCAxAGF0ZWxpZXIAU0VMRUNUIHRhc2tfaWQgRlJPTSBvd25lcl90YXNrX2xpbmtzIE9SREVSIEJZIGNyZWF0ZWRfYXQgREVTQyBMSU1JVCA/AGxpbmtzAFNFTEVDVCB0YXNrX2lkIEZST00gb3duZXJfbG9vcF90YXNrcyBXSEVSRSBvd25lcl9pZD0/IE9SREVSIEJZIGNyZWF0ZWRfYXQgREVTQyBMSU1JVCA/AGJldABTRUxFQ1QgYm9keSBGUk9NIG93bmVyX2JldHMgV0hFUkUgaWQ9PwByZXZpZXcAU0VMRUNUIDEgRlJPTSBvd25lcl93YWtlX2xvZyB3IExFRlQgSk9JTiBvd25lcl9ydW5zIHIgT04gci5pZD13LnJ1bl9pZCBXSEVSRSB3Lm93bmVyX2lkPT8gQU5EIHcuZGF0ZT0/IEFORCB3LnJlYXNvbj0nZGFpbHlfcmV2aWV3JyBBTkQgKHcucnVuX2lkIElTIE5VTEwgT1Igci5pZCBJUyBOVUxMIE9SIHIuc3RhdHVzPD4nZmFpbGVkJykAAEHwhAQLIAAAAAAAAPB/AAAAAAAA8P8AAAAAAADw/wAAAAAAAPD/";
 
 // src/owners.ts
 var compiled = new WebAssembly.Module(Buffer.from(wasm, "base64"));
@@ -37,7 +38,12 @@ var wakeKernel = () => new WebAssembly.Instance(compiled).exports;
 var policy = wakeKernel();
 var bootstrapPolicy = policy;
 var dialogueSince = (now) => policy.dialogue_since(now);
-var wakeTiming = policy;
+var sweep = (() => {
+  const pairs = Buffer.from(policy.memory.buffer, policy.sweep_ptr(), policy.sweep_len()).toString().split("\0");
+  const sql = /* @__PURE__ */ Object.create(null);
+  for (let i = 0; i < pairs.length - 1; i += 2) sql[pairs[i]] = pairs[i + 1];
+  return Object.freeze(sql);
+})();
 function signalWindow(store, db, limit, after) {
   if (store.ownerSignalWindow) return store.ownerSignalWindow(db, limit, after);
   const signals = store.openOwnerSignals(db);
@@ -103,12 +109,26 @@ var OWNER_MAX_DAILY_WAKES = policy.owner_limit(2);
 var PROMPTS_OWNER_ON_FILE = "prompts-owner-on";
 var OWNER_ROTATE_AFTER_MESSAGES = policy.owner_limit(3);
 var NOTABLE = ["done", "canceled", "failed", "waiting", "missing"];
+function eligibleTaskIds(host, db, links) {
+  const eligible = new Set(links);
+  if (host.openTaskRecoveryIds) {
+    for (const id of host.openTaskRecoveryIds(db, links)) eligible.delete(id);
+  } else {
+    for (const row of host.taskRecoveries(db)) if (row.resolvedAt === null) eligible.delete(row.taskId);
+  }
+  return eligible;
+}
+function rotateIdle(host, db, owner, id, now, limit, busy) {
+  if (!db.prepare(sweep.long).get(id, limit) || busy(db, id)) return id;
+  return db.transaction(() => {
+    host.archiveOwnerChat(db, owner, id, now);
+    return host.createOwnerChat(db, owner, now).conversationId;
+  }).immediate();
+}
 function createOwnerLoop(host) {
   const {
     client,
     dataDir,
-    archiveOwnerChat,
-    createOwnerChat,
     ensureOpenOwnerChat,
     listOwnerChats,
     residentBusy,
@@ -151,7 +171,6 @@ function createOwnerLoop(host) {
     dueTaskRecoveries,
     noteTaskRecoveryAttempt,
     recoveryBrief,
-    taskRecoveries,
     isChatBusyError,
     ownerTaskState,
     ownerWakeFacts,
@@ -167,12 +186,7 @@ function createOwnerLoop(host) {
     const chatId = conversationId ?? ensureOpenOwnerChat(db, owner, now).conversationId;
     const open = listOwnerChats(db, ownerId, { archived: false }).some((chat) => chat.conversationId === chatId);
     if (!open) return ensureOpenOwnerChat(db, owner, now).conversationId;
-    const long = db.prepare("SELECT 1 FROM messages WHERE conversation_id=? LIMIT 1 OFFSET ?").get(chatId, OWNER_ROTATE_AFTER_MESSAGES);
-    if (!long || residentBusy(db, chatId)) return chatId;
-    return db.transaction(() => {
-      archiveOwnerChat(db, owner, chatId, now);
-      return createOwnerChat(db, owner, now).conversationId;
-    }).immediate();
+    return rotateIdle(host, db, owner, chatId, now, OWNER_ROTATE_AFTER_MESSAGES, residentBusy);
   }
   const cursorKey = (ownerId) => `owners-cursor:${ownerId}`;
   const paceCursorKey = (ownerId) => `owners-quota-pace:${ownerId}`;
@@ -220,17 +234,16 @@ function createOwnerLoop(host) {
         });
       }
     }
-    if (policy.review_due(ownerHour(now), projectOwner) && !db.prepare("SELECT 1 FROM owner_wake_log w LEFT JOIN owner_runs r ON r.id=w.run_id WHERE w.owner_id=? AND w.date=? AND w.reason='daily_review' AND (w.run_id IS NULL OR r.id IS NULL OR r.status<>'failed')").get(owner.id, today)) {
+    if (policy.review_due(ownerHour(now), projectOwner) && !db.prepare(sweep.review).get(owner.id, today)) {
       const detail = `daily_review: ${today}`;
       due.push({ reason: "daily_review", standalone: true, detail, commit: { reason: "daily_review" } });
     }
-    const links = db.prepare("SELECT task_id AS id FROM owner_loop_tasks WHERE owner_id=? ORDER BY created_at DESC LIMIT ?").all(owner.id, policy.owner_limit(4));
+    const links = db.prepare(sweep.links).pluck().all(owner.id, policy.owner_limit(4));
     if (links.length) {
-      const eligible = new Set(links.map((link) => link.id));
-      for (const row of taskRecoveries(db)) if (row.resolvedAt === null) eligible.delete(row.taskId);
+      const eligible = eligibleTaskIds(host, db, links);
       const cursor = readOwnerState(db, cursorKey(owner.id)) ?? { states: {}, lastTaskWake: 0 };
       const notable = [], quiet = {};
-      for (const { id } of links) {
+      for (const id of links) {
         if (!eligible.has(id)) continue;
         const state = ownerTaskState(db, id);
         const action = policy.disposition(projectOwner, state === cursor.states[id], NOTABLE.indexOf(state));
@@ -416,6 +429,156 @@ function createOwnerLoop(host) {
     }
   };
   return { sweepOwners, settleOwnerWake };
+}
+function createAtelierOwnerSchedule(host) {
+  const {
+    client,
+    ATELIER_CHAT_OWNER,
+    OWNER_TIMING,
+    OWNER_ROTATE_AFTER_MESSAGES: OWNER_ROTATE_AFTER_MESSAGES2,
+    pendingChatMessages,
+    readOwnerState,
+    writeOwnerState,
+    ownerTaskState,
+    dueTaskRecoveries,
+    recoveryBrief,
+    noteTaskRecoveryAttempt,
+    incidentState,
+    ownerSettings,
+    prepareAtelierOwnerWake,
+    listOwnerChats,
+    runAtelierOwnerWake
+  } = host;
+  const iso = (at) => new Date(at).toISOString();
+  function ownerBusy(db, conversationId) {
+    const turn = db.prepare(sweep.turn).get(conversationId);
+    return !!turn && turn.completed_at === null || pendingChatMessages(conversationId).length > 0;
+  }
+  function collectAtelierDue(db, now) {
+    const due = [];
+    const machine = (0, import_node_os.hostname)();
+    const signalCursor = readOwnerState(db, "cursor:signals") ?? 0;
+    const { updated, latest, total, rows } = signalWindow(host, db, policy.owner_limit(6), signalCursor);
+    const elapsed = updated && latest !== null ? now - (readOwnerState(db, "last-signals-wake") ?? 0) : 0;
+    const action = policy.signal_action(!!updated, latest !== null, elapsed, OWNER_TIMING?.signalCoalesceMs);
+    if (action && latest !== null) {
+      const examples = rows.map((signal) => `${signal.id} ${signal.kind}${signal.ask ? `/${signal.ask}` : ""}`);
+      due.push({
+        reason: "signals",
+        standalone: action === 2,
+        detail: `signals: ${updated} new or recurring (${examples.join(", ")}${updated > examples.length ? ", \u2026" : ""}); ${total} open`,
+        commit: () => {
+          writeOwnerState(db, "cursor:signals", policy.next_cursor(latest, readOwnerState(db, "cursor:signals") ?? 0));
+          writeOwnerState(db, "last-signals-wake", now);
+        }
+      });
+    }
+    const dueBets = readOwnerState(db, "due-bets") ?? [];
+    if (dueBets.length) {
+      const lines = dueBets.map((id) => {
+        const bet = db.prepare(sweep.bet).get(id);
+        const parsed = bet ? JSON.parse(bet.body) : null;
+        const verdict = parsed?.measurement?.verdict ?? "unknown";
+        const fixes = parsed?.overlappingFixes ?? [];
+        return `${id} ${parsed?.counter ?? ""} verdict=${verdict}${verdict === "regressed" ? " (revert required: owner.bet.revert, then undo the change)" : ""}${fixes.length ? `; ${fixes.length} owner fix(es) landed in its window: ${fixes.map((fix) => fix.fixId).join(", ")}` : ""}`;
+      });
+      due.push({
+        reason: "bet_due",
+        standalone: true,
+        priority: true,
+        detail: `bet_due: ${lines.join("; ")}`,
+        commit: () => writeOwnerState(db, "due-bets", (readOwnerState(db, "due-bets") ?? []).filter((id) => !dueBets.includes(id)))
+      });
+    }
+    const links = db.prepare(sweep.atelier).pluck().all(policy.owner_limit(4));
+    if (links.length) {
+      const known = readOwnerState(db, "task-states") ?? {};
+      const changed = {};
+      for (const id of links) {
+        const state = ownerTaskState(db, id);
+        if (policy.disposition(true, state === known[id], -1)) changed[id] = state;
+      }
+      if (Object.keys(changed).length) writeOwnerState(db, "task-states", { ...known, ...changed });
+    }
+    const recoveries = dueTaskRecoveries(db, "atelier", now);
+    if (recoveries.length) due.push({
+      reason: "task_recovery",
+      standalone: true,
+      detail: recoveryBrief(recoveries),
+      start: (runId) => writeOwnerState(db, "task-recovery-run:atelier", {
+        runId,
+        episodes: recoveries.map(({ taskId, visitId, escalationAt }) => ({ taskId, visitId, escalationAt }))
+      }),
+      commit: () => {
+        for (const row of recoveries) noteTaskRecoveryAttempt(db, "atelier", row, now);
+      }
+    });
+    const circuit = incidentState(db, `safety:${machine}`)?.circuit ?? null;
+    const incident = policy.incident_action(!!circuit, !!circuit && readOwnerState(db, "cursor:circuit") === circuit.at);
+    if (incident === 2 && circuit) {
+      due.push({
+        reason: "circuit",
+        standalone: true,
+        priority: true,
+        detail: `circuit: incident sensor circuit open since ${iso(circuit.at)} (${circuit.reason})`,
+        commit: () => writeOwnerState(db, "cursor:circuit", circuit.at)
+      });
+    }
+    if (incident === 1 && incidentState(db, `settings:${machine}`)?.enabled) {
+      const checkedAt = incidentState(db, `coverage:${machine}`)?.checkedAt ?? 0;
+      const notice = readOwnerState(db, "cursor:coverage");
+      if (policy.coverage(now, checkedAt, OWNER_TIMING.coverageStaleMs, notice?.checkedAt === checkedAt, notice?.at ?? 0, OWNER_TIMING.coverageWakeMs)) {
+        due.push({
+          reason: "coverage_stale",
+          standalone: true,
+          detail: `coverage_stale: incident sensor coverage last checked ${checkedAt ? iso(checkedAt) : "never"}`,
+          commit: () => writeOwnerState(db, "cursor:coverage", { checkedAt, at: now })
+        });
+      }
+    }
+    return due;
+  }
+  async function ownerSweep(now) {
+    const db = client();
+    if (!ownerSettings(db).enabled) return;
+    await prepareAtelierOwnerWake(db, now);
+    for (const chat of listOwnerChats(db, "atelier", { archived: false })) rotateIdle(host, db, ATELIER_CHAT_OWNER, chat.conversationId, now, OWNER_ROTATE_AFTER_MESSAGES2, ownerBusy);
+    await runAtelierOwnerWake({ manual: false, now });
+  }
+  let started = false;
+  function startAtelierOwner() {
+    if (started) return () => {
+    };
+    started = true;
+    let stopped = false, busy = false, timer;
+    const loop = async () => {
+      if (stopped || busy) return;
+      busy = true;
+      try {
+        await ownerSweep(Date.now());
+        writeOwnerState(client(), "service-error", null);
+      } catch (error) {
+        try {
+          writeOwnerState(client(), "service-error", { at: Date.now(), error: error instanceof Error ? error.message.slice(0, 500) : String(error) });
+        } catch {
+        }
+      } finally {
+        busy = false;
+        if (!stopped) {
+          timer = setTimeout(() => void loop(), OWNER_TIMING.sweepMs);
+          timer.unref();
+        }
+      }
+    };
+    timer = setTimeout(() => void loop(), OWNER_TIMING.firstSweepMs);
+    timer.unref();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+      started = false;
+    };
+  }
+  return { collectAtelierDue, sweepAtelierOwner: ownerSweep, startAtelierOwner };
 }
 
 // src/atelier-owner-context.ts
@@ -756,166 +919,6 @@ function createProjectOwners(host) {
     upgradeDispatchMetrics,
     seedDispatchOwner
   };
-}
-
-// src/atelier.ts
-var import_node_os = require("node:os");
-function createAtelierOwnerSchedule(host) {
-  const {
-    client,
-    ATELIER_CHAT_OWNER,
-    OWNER_TIMING,
-    OWNER_ROTATE_AFTER_MESSAGES: OWNER_ROTATE_AFTER_MESSAGES2,
-    archiveOwnerChat,
-    createOwnerChat,
-    pendingChatMessages,
-    readOwnerState,
-    writeOwnerState,
-    ownerTaskState,
-    dueTaskRecoveries,
-    recoveryBrief,
-    noteTaskRecoveryAttempt,
-    incidentState,
-    ownerSettings,
-    prepareAtelierOwnerWake,
-    listOwnerChats,
-    runAtelierOwnerWake
-  } = host;
-  const iso = (at) => new Date(at).toISOString();
-  function rotateOwnerConversation(db, conversationId, now) {
-    const count = db.prepare("SELECT count(*) AS n FROM messages WHERE conversation_id=?").get(conversationId).n;
-    if (count <= OWNER_ROTATE_AFTER_MESSAGES2 || ownerBusy(db, conversationId)) return conversationId;
-    return db.transaction(() => {
-      archiveOwnerChat(db, ATELIER_CHAT_OWNER, conversationId, now);
-      return createOwnerChat(db, ATELIER_CHAT_OWNER, now).conversationId;
-    }).immediate();
-  }
-  function ownerBusy(db, conversationId) {
-    const turn = db.prepare("SELECT completed_at FROM chat_turns WHERE conversation_id=? ORDER BY started_at DESC, rowid DESC LIMIT 1").get(conversationId);
-    return !!turn && turn.completed_at === null || pendingChatMessages(conversationId).length > 0;
-  }
-  function collectAtelierDue(db, now) {
-    const due = [];
-    const machine = (0, import_node_os.hostname)();
-    const signalCursor = readOwnerState(db, "cursor:signals") ?? 0;
-    const { updated, latest, total, rows } = signalWindow(host, db, 8, signalCursor);
-    if (updated && latest !== null) {
-      const examples = rows.map((signal) => `${signal.id} ${signal.kind}${signal.ask ? `/${signal.ask}` : ""}`);
-      due.push({
-        reason: "signals",
-        standalone: !!wakeTiming.remind(now - (readOwnerState(db, "last-signals-wake") ?? 0), OWNER_TIMING.signalCoalesceMs, false),
-        detail: `signals: ${updated} new or recurring (${examples.join(", ")}${updated > examples.length ? ", \u2026" : ""}); ${total} open`,
-        commit: () => {
-          writeOwnerState(db, "cursor:signals", Math.max(latest, readOwnerState(db, "cursor:signals") ?? 0));
-          writeOwnerState(db, "last-signals-wake", now);
-        }
-      });
-    }
-    const dueBets = readOwnerState(db, "due-bets") ?? [];
-    if (dueBets.length) {
-      const lines = dueBets.map((id) => {
-        const bet = db.prepare("SELECT body FROM owner_bets WHERE id=?").get(id);
-        const parsed = bet ? JSON.parse(bet.body) : null;
-        const verdict = parsed?.measurement?.verdict ?? "unknown";
-        const fixes = parsed?.overlappingFixes ?? [];
-        return `${id} ${parsed?.counter ?? ""} verdict=${verdict}${verdict === "regressed" ? " (revert required: owner.bet.revert, then undo the change)" : ""}${fixes.length ? `; ${fixes.length} owner fix(es) landed in its window: ${fixes.map((fix) => fix.fixId).join(", ")}` : ""}`;
-      });
-      due.push({
-        reason: "bet_due",
-        standalone: true,
-        priority: true,
-        detail: `bet_due: ${lines.join("; ")}`,
-        commit: () => writeOwnerState(db, "due-bets", (readOwnerState(db, "due-bets") ?? []).filter((id) => !dueBets.includes(id)))
-      });
-    }
-    const links = db.prepare("SELECT task_id FROM owner_task_links ORDER BY created_at DESC LIMIT 200").all();
-    if (links.length) {
-      const known = readOwnerState(db, "task-states") ?? {};
-      const changed = {};
-      for (const { task_id: id } of links) {
-        const state = ownerTaskState(db, id);
-        if (state !== known[id]) changed[id] = state;
-      }
-      if (Object.keys(changed).length) writeOwnerState(db, "task-states", { ...known, ...changed });
-    }
-    const recoveries = dueTaskRecoveries(db, "atelier", now);
-    if (recoveries.length) due.push({
-      reason: "task_recovery",
-      standalone: true,
-      detail: recoveryBrief(recoveries),
-      start: (runId) => writeOwnerState(db, "task-recovery-run:atelier", {
-        runId,
-        episodes: recoveries.map(({ taskId, visitId, escalationAt }) => ({ taskId, visitId, escalationAt }))
-      }),
-      commit: () => {
-        for (const row of recoveries) noteTaskRecoveryAttempt(db, "atelier", row, now);
-      }
-    });
-    const circuit = incidentState(db, `safety:${machine}`)?.circuit ?? null;
-    if (circuit && readOwnerState(db, "cursor:circuit") !== circuit.at) {
-      due.push({
-        reason: "circuit",
-        standalone: true,
-        priority: true,
-        detail: `circuit: incident sensor circuit open since ${iso(circuit.at)} (${circuit.reason})`,
-        commit: () => writeOwnerState(db, "cursor:circuit", circuit.at)
-      });
-    }
-    if (!circuit && incidentState(db, `settings:${machine}`)?.enabled) {
-      const checkedAt = incidentState(db, `coverage:${machine}`)?.checkedAt ?? 0;
-      const notice = readOwnerState(db, "cursor:coverage");
-      if (wakeTiming.coverage(now, checkedAt, OWNER_TIMING.coverageStaleMs, notice?.checkedAt === checkedAt, notice?.at ?? 0, OWNER_TIMING.coverageWakeMs)) {
-        due.push({
-          reason: "coverage_stale",
-          standalone: true,
-          detail: `coverage_stale: incident sensor coverage last checked ${checkedAt ? iso(checkedAt) : "never"}`,
-          commit: () => writeOwnerState(db, "cursor:coverage", { checkedAt, at: now })
-        });
-      }
-    }
-    return due;
-  }
-  async function ownerSweep(now) {
-    const db = client();
-    if (!ownerSettings(db).enabled) return;
-    await prepareAtelierOwnerWake(db, now);
-    for (const chat of listOwnerChats(db, "atelier", { archived: false })) rotateOwnerConversation(db, chat.conversationId, now);
-    await runAtelierOwnerWake({ manual: false, now });
-  }
-  let started = false;
-  function startAtelierOwner() {
-    if (started) return () => {
-    };
-    started = true;
-    let stopped = false, busy = false, timer;
-    const loop = async () => {
-      if (stopped || busy) return;
-      busy = true;
-      try {
-        await ownerSweep(Date.now());
-        writeOwnerState(client(), "service-error", null);
-      } catch (error) {
-        try {
-          writeOwnerState(client(), "service-error", { at: Date.now(), error: error instanceof Error ? error.message.slice(0, 500) : String(error) });
-        } catch {
-        }
-      } finally {
-        busy = false;
-        if (!stopped) {
-          timer = setTimeout(() => void loop(), OWNER_TIMING.sweepMs);
-          timer.unref();
-        }
-      }
-    };
-    timer = setTimeout(() => void loop(), OWNER_TIMING.firstSweepMs);
-    timer.unref();
-    return () => {
-      stopped = true;
-      clearTimeout(timer);
-      started = false;
-    };
-  }
-  return { collectAtelierDue, sweepAtelierOwner: ownerSweep, startAtelierOwner };
 }
 
 // src/monitors.ts

@@ -1,3 +1,6 @@
+import { hostname } from 'node:os'
+import type { AtelierDueWake } from '@atelier-main/atelier-owner'
+import type { OwnerBet } from '@atelier-shared/contracts/atelier-owner'
 import type { DueCommit, PendingWake } from '@atelier-main/owner-wake-settlement'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
@@ -11,6 +14,12 @@ import type { PromptScoreRun } from '@atelier-main/prompt-score-store'
 import { wasm } from './wake-wasm.json'
 
 type WakeKernel = {
+  memory: WebAssembly.Memory
+  sweep_ptr(): number
+  sweep_len(): number
+  signal_action(changed: boolean, hasLatest: boolean, elapsed: number, coalesce: number): number
+  next_cursor(latest: number, previous: number): number
+  incident_action(open: boolean, seen: boolean): number
   owner_limit(index: number): number
   project_match(count: number, preferred: boolean): number
   monitor_timeout(value: number, min: number, max: number): number
@@ -42,7 +51,12 @@ const wakeKernel = () => new WebAssembly.Instance(compiled).exports as unknown a
 const policy = wakeKernel()
 export const bootstrapPolicy: Pick<WakeKernel, 'owner_limit' | 'project_match' | 'monitor_timeout'> = policy
 export const dialogueSince = (now: number) => policy.dialogue_since(now)
-export const wakeTiming: Pick<WakeKernel, 'coverage' | 'remind'> = policy
+const sweep = (() => {
+  const pairs = Buffer.from(policy.memory.buffer, policy.sweep_ptr(), policy.sweep_len()).toString().split('\0')
+  const sql: Record<string, string> = Object.create(null)
+  for (let i = 0; i < pairs.length - 1; i += 2) sql[pairs[i]] = pairs[i + 1]
+  return Object.freeze(sql)
+})()
 
 type OpenSignals = OwnerAutomationHost['atelier']['openOwnerSignals']
 type Signals = ReturnType<OpenSignals>
@@ -138,16 +152,42 @@ type OwnerWakeReason = 'daily_review' | 'task_update' | 'user_waiting' | 'user_m
 const NOTABLE: TaskState[] = ['done', 'canceled', 'failed', 'waiting', 'missing']
 
 
-export function createOwnerLoop(host: OwnerAutomationHost['loop']) {
+type LoopHost = OwnerAutomationHost['loop'] & {
+  openTaskRecoveryIds?(db: Database.Database, taskIds: readonly string[]): Iterable<string>
+}
+
+export function eligibleTaskIds(host: LoopHost, db: Database.Database, links: string[]) {
+  const eligible = new Set(links)
+  if (host.openTaskRecoveryIds) {
+    for (const id of host.openTaskRecoveryIds(db, links)) eligible.delete(id)
+  } else {
+    for (const row of host.taskRecoveries(db)) if (row.resolvedAt === null) eligible.delete(row.taskId)
+  }
+  return eligible
+}
+
+// Probe only one row past the threshold. Check live ownership and pending
+// work before replacing the idle chat, in the same transaction as before.
+function rotateIdle(host: Pick<LoopHost, 'archiveOwnerChat' | 'createOwnerChat'>,
+  db: Database.Database, owner: Parameters<LoopHost['archiveOwnerChat']>[1], id: string,
+  now: number, limit: number, busy: (db: Database.Database, id: string) => boolean) {
+  if (!db.prepare(sweep.long).get(id, limit) || busy(db, id)) return id
+  return db.transaction(() => {
+    host.archiveOwnerChat(db, owner, id, now)
+    return host.createOwnerChat(db, owner, now).conversationId
+  }).immediate()
+}
+
+export function createOwnerLoop(host: LoopHost) {
   const {
-    client, dataDir, archiveOwnerChat, createOwnerChat, ensureOpenOwnerChat, listOwnerChats, residentBusy,
+    client, dataDir, ensureOpenOwnerChat, listOwnerChats, residentBusy,
     notifyOwner, ownerDateOf, OWNER_TIME_ZONE, readOwnerState, writeOwnerState, upgradeDispatchMetrics,
     seedDispatchOwner, listOwnerRows, getOwnerRow, seedAtelierOwner, isQuietHour, openUserWaits, userTexts,
     userScoreRules, metricsAvailable, classifyUserMoods, sampleOwnerMetrics, admitOwnerRun, OwnerRunLimited,
     ownerQuotaUntil, AUTOMATIC_WAKE_KINDS, noteOwnerWakeFailure, OWNER_WAKE_FAILURE_BACKOFF_MS, hasRunningOwnerRun,
     OWNER_RUN_TITLES, startOwnerRun, DISPATCH_HANDLE, currentLaneQuota, activePaceAlarms, paceCauseSnapshot,
     PROMPTS_HANDLE, seedPromptsOwner, isProjectOwner, seedProjectOwners, latestPromptScoreRun, promptScoreEnabled,
-    dueTaskRecoveries, noteTaskRecoveryAttempt, recoveryBrief, taskRecoveries, isChatBusyError,
+    dueTaskRecoveries, noteTaskRecoveryAttempt, recoveryBrief, isChatBusyError,
     ownerTaskState, ownerWakeFacts, serializeOwnerWake, logOwnerWake, sweepOwnerMaintenance, settleOwnerWake, pendingWakeKey
   } = host
 
@@ -158,13 +198,7 @@ export function createOwnerLoop(host: OwnerAutomationHost['loop']) {
     const chatId = conversationId ?? ensureOpenOwnerChat(db, owner, now).conversationId
     const open = listOwnerChats(db, ownerId, { archived: false }).some(chat => chat.conversationId === chatId)
     if (!open) return ensureOpenOwnerChat(db, owner, now).conversationId
-    // One row beyond the threshold is enough, regardless of the conversation size.
-    const long = db.prepare('SELECT 1 FROM messages WHERE conversation_id=? LIMIT 1 OFFSET ?').get(chatId, OWNER_ROTATE_AFTER_MESSAGES)
-    if (!long || residentBusy(db, chatId)) return chatId
-    return db.transaction(() => {
-      archiveOwnerChat(db, owner, chatId, now)
-      return createOwnerChat(db, owner, now).conversationId
-    }).immediate()
+    return rotateIdle(host, db, owner, chatId, now, OWNER_ROTATE_AFTER_MESSAGES, residentBusy)
   }
 
   // ─── Due reasons ─────────────────────────────────────────────────────────────
@@ -218,18 +252,16 @@ export function createOwnerLoop(host: OwnerAutomationHost['loop']) {
       }
     }
     if (policy.review_due(ownerHour(now), projectOwner)
-      && !db.prepare("SELECT 1 FROM owner_wake_log w LEFT JOIN owner_runs r ON r.id=w.run_id WHERE w.owner_id=? AND w.date=? AND w.reason='daily_review' AND (w.run_id IS NULL OR r.id IS NULL OR r.status<>'failed')").get(owner.id, today)) {
+      && !db.prepare(sweep.review).get(owner.id, today)) {
       const detail = `daily_review: ${today}`
       due.push({ reason: 'daily_review', standalone: true, detail, commit: { reason: 'daily_review' } })
     }
-    const links = db.prepare('SELECT task_id AS id FROM owner_loop_tasks WHERE owner_id=? ORDER BY created_at DESC LIMIT ?').all(owner.id, policy.owner_limit(4)) as Array<{ id: string }>
+    const links = db.prepare(sweep.links).pluck().all(owner.id, policy.owner_limit(4)) as string[]
     if (links.length) {
-      // Keep only this owner's linked IDs, even with a large recovery history.
-      const eligible = new Set(links.map(link => link.id))
-      for (const row of taskRecoveries(db)) if (row.resolvedAt === null) eligible.delete(row.taskId)
+      const eligible = eligibleTaskIds(host, db, links)
       const cursor = readOwnerState<Cursor>(db, cursorKey(owner.id)) ?? { states: {}, lastTaskWake: 0 }
       const notable: Array<[string, TaskState]> = [], quiet: Record<string, TaskState> = {}
-      for (const { id } of links) {
+      for (const id of links) {
         if (!eligible.has(id)) continue // the durable recovery wake owns this wait
         const state = ownerTaskState(db, id)
         const action = policy.disposition(projectOwner, state === cursor.states[id], NOTABLE.indexOf(state))
@@ -389,4 +421,122 @@ export function createOwnerLoop(host: OwnerAutomationHost['loop']) {
   }
 
   return { sweepOwners, settleOwnerWake }
+}
+
+/** Autonomous Atelier Owner wakes share the core's admission and receipt path with manual wakes. */
+export function createAtelierOwnerSchedule(host: OwnerAutomationHost['atelier']) {
+  const {
+    client, ATELIER_CHAT_OWNER, OWNER_TIMING, OWNER_ROTATE_AFTER_MESSAGES,
+    pendingChatMessages, readOwnerState, writeOwnerState, ownerTaskState, dueTaskRecoveries,
+    recoveryBrief, noteTaskRecoveryAttempt, incidentState, ownerSettings, prepareAtelierOwnerWake,
+    listOwnerChats, runAtelierOwnerWake
+  } = host
+  const iso = (at: number) => new Date(at).toISOString()
+
+  /** An accepted turn or deferred intent still owns the conversation. */
+  function ownerBusy(db: Database.Database, conversationId: string): boolean {
+    const turn = db.prepare(sweep.turn)
+      .get(conversationId) as { completed_at: number | null } | undefined
+    return (!!turn && turn.completed_at === null) || pendingChatMessages(conversationId).length > 0
+  }
+
+  function collectAtelierDue(db: Database.Database, now: number): AtelierDueWake[] {
+    const due: AtelierDueWake[] = []
+    const machine = hostname()
+
+    const signalCursor = readOwnerState<number>(db, 'cursor:signals') ?? 0
+    const { updated, latest, total, rows } = signalWindow(host, db, policy.owner_limit(6), signalCursor)
+    const elapsed = updated && latest !== null ? now - (readOwnerState<number>(db, 'last-signals-wake') ?? 0) : 0
+    const action = policy.signal_action(!!updated, latest !== null, elapsed, OWNER_TIMING?.signalCoalesceMs)
+    if (action && latest !== null) {
+      const examples = rows.map(signal => `${signal.id} ${signal.kind}${signal.ask ? `/${signal.ask}` : ''}`)
+      due.push({ reason: 'signals', standalone: action === 2,
+        detail: `signals: ${updated} new or recurring (${examples.join(', ')}${updated > examples.length ? ', …' : ''}); ${total} open`,
+        commit: () => { writeOwnerState(db, 'cursor:signals', policy.next_cursor(latest, readOwnerState<number>(db, 'cursor:signals') ?? 0)); writeOwnerState(db, 'last-signals-wake', now) } })
+    }
+
+    const dueBets = readOwnerState<string[]>(db, 'due-bets') ?? []
+    if (dueBets.length) {
+      const lines = dueBets.map(id => {
+        const bet = db.prepare(sweep.bet).get(id) as { body: string } | undefined
+        const parsed = bet ? JSON.parse(bet.body) as OwnerBet : null
+        const verdict = parsed?.measurement?.verdict ?? 'unknown'
+        const fixes = parsed?.overlappingFixes ?? []
+        return `${id} ${parsed?.counter ?? ''} verdict=${verdict}${verdict === 'regressed' ? ' (revert required: owner.bet.revert, then undo the change)' : ''}${fixes.length ? `; ${fixes.length} owner fix(es) landed in its window: ${fixes.map(fix => fix.fixId).join(', ')}` : ''}`
+      })
+      due.push({ reason: 'bet_due', standalone: true, priority: true, detail: `bet_due: ${lines.join('; ')}`,
+        commit: () => writeOwnerState(db, 'due-bets', (readOwnerState<string[]>(db, 'due-bets') ?? []).filter(id => !dueBets.includes(id))) })
+    }
+
+    const links = db.prepare(sweep.atelier).pluck().all(policy.owner_limit(4)) as string[]
+    if (links.length) {
+      const known = readOwnerState<Record<string, TaskState>>(db, 'task-states') ?? {}
+      const changed: Record<string, TaskState> = {}
+      for (const id of links) {
+        const state = ownerTaskState(db, id)
+        if (policy.disposition(true, state === known[id], -1)) changed[id] = state
+      }
+      // Track progress without a wake; explicit task subscriptions belong to monitors.
+      if (Object.keys(changed).length) writeOwnerState(db, 'task-states', { ...known, ...changed })
+    }
+
+    const recoveries = dueTaskRecoveries(db, 'atelier', now)
+    if (recoveries.length) due.push({ reason: 'task_recovery', standalone: true, detail: recoveryBrief(recoveries),
+      start: runId => writeOwnerState(db, 'task-recovery-run:atelier', { runId,
+        episodes: recoveries.map(({ taskId, visitId, escalationAt }) => ({ taskId, visitId, escalationAt })) }),
+      commit: () => { for (const row of recoveries) noteTaskRecoveryAttempt(db, 'atelier', row, now) } })
+
+    const circuit = incidentState<{ circuit: { at: number; reason: string } | null }>(db, `safety:${machine}`)?.circuit ?? null
+    const incident = policy.incident_action(!!circuit, !!circuit && readOwnerState<number>(db, 'cursor:circuit') === circuit.at)
+    if (incident === 2 && circuit) {
+      due.push({ reason: 'circuit', standalone: true, priority: true, detail: `circuit: incident sensor circuit open since ${iso(circuit.at)} (${circuit.reason})`,
+        commit: () => writeOwnerState(db, 'cursor:circuit', circuit.at) })
+    }
+
+    // An open circuit stops discovery by design; the circuit wake covers it.
+    if (incident === 1 && incidentState<{ enabled?: boolean }>(db, `settings:${machine}`)?.enabled) {
+      const checkedAt = incidentState<{ checkedAt?: number }>(db, `coverage:${machine}`)?.checkedAt ?? 0
+      const notice = readOwnerState<{ checkedAt: number; at: number }>(db, 'cursor:coverage')
+      if (policy.coverage(now, checkedAt, OWNER_TIMING.coverageStaleMs, notice?.checkedAt === checkedAt, notice?.at ?? 0, OWNER_TIMING.coverageWakeMs)) {
+        due.push({ reason: 'coverage_stale', standalone: true, detail: `coverage_stale: incident sensor coverage last checked ${checkedAt ? iso(checkedAt) : 'never'}`,
+          commit: () => writeOwnerState(db, 'cursor:coverage', { checkedAt, at: now }) })
+      }
+    }
+    return due
+  }
+
+  /** One sweep: bookkeeping first, then at most one combined wake. */
+  async function ownerSweep(now: number): Promise<void> {
+    const db = client()
+    if (!ownerSettings(db).enabled) return
+    await prepareAtelierOwnerWake(db, now)
+    for (const chat of listOwnerChats(db, 'atelier', { archived: false })) rotateIdle(host, db, ATELIER_CHAT_OWNER, chat.conversationId, now, OWNER_ROTATE_AFTER_MESSAGES, ownerBusy)
+    await runAtelierOwnerWake({ manual: false, now })
+  }
+
+  let started = false
+  /** Periodic, single-flight, unref'd; starts only the sweep, which itself does
+   * nothing until owner.configure {enabled:true}. */
+  function startAtelierOwner(): () => void {
+    if (started) return () => {}
+    started = true
+    let stopped = false, busy = false, timer: ReturnType<typeof setTimeout> | undefined
+    const loop = async () => {
+      if (stopped || busy) return
+      busy = true
+      try {
+        await ownerSweep(Date.now())
+        writeOwnerState(client(), 'service-error', null)
+      } catch (error) {
+        try { writeOwnerState(client(), 'service-error', { at: Date.now(), error: error instanceof Error ? error.message.slice(0, 500) : String(error) }) } catch { /* reported next sweep */ }
+      } finally {
+        busy = false
+        if (!stopped) { timer = setTimeout(() => void loop(), OWNER_TIMING.sweepMs); timer.unref() }
+      }
+    }
+    timer = setTimeout(() => void loop(), OWNER_TIMING.firstSweepMs); timer.unref()
+    return () => { stopped = true; clearTimeout(timer); started = false }
+  }
+
+  return { collectAtelierDue, sweepAtelierOwner: ownerSweep, startAtelierOwner }
 }

@@ -2,7 +2,7 @@
 //! and persistence are checked by the host.
 #[no_mangle]
 pub extern "C" fn owner_limit(index: usize) -> u32 {
-    [9, 8 * 60 + 30, 4, 150, 200, 40]
+    [9, 8 * 60 + 30, 4, 150, 200, 40, 8]
         .get(index)
         .copied()
         .unwrap_or_default()

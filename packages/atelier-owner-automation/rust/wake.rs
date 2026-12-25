@@ -1,6 +1,7 @@
 //! Only time stamps, scores and state tags cross the ABI. The host owns
 //! admission, evidence, wake receipts, cursor advancement and all effects.
 mod bootstrap;
+mod sweep;
 use std::cell::Cell;
 const COALESCE: f64 = 3. * 3600000.;
 const MIN_SCORE: f64 = 80.;
