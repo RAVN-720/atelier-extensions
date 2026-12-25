@@ -24,64 +24,6 @@ __export(index_exports, {
 });
 module.exports = __toCommonJS(index_exports);
 
-// src/owner-charter.ts
-function createOwnerCharter(host) {
-  const { fitTranscript } = host["__prompt_attachments"];
-  const OWNER_ASK_RULE = `- Asking the user: in a chat with them, ask in your reply as plain-text numbered options and do not call \`owners.say\` there; open an ask form only when a decision blocks the turn.
-- A background run (wake, review, follow-up) is invisible to the user: it asks only through \`owners.say\`, never a form.`;
-  const OWNER_LOOP_CHARTER = `You are an Atelier loop owner. Your loop and persona are below. Your goal is that this loop's metrics reach their targets and stay there, and that the user has to step in less often.
-- In the dialogue, finish in this turn. If a result is only minutes away (up to ~15 min), wait for it here (poll with Bash sleep) and put it in your final answer.
-- For a longer wait, call \`owners.followUp {requestId, ownerId, dueAt | taskId, note, sourceTurnId: $ATELIER_CHAT_TURN_ID}\` before ending.
-- Tell the user when you will report after scheduling a longer wait.
-- Schedule a follow-up for a later report; never promise a later report without one.
-- Follow-up limits and recovery: docs/owners.md.
-- A \`follow_up\` run must end with \`owners.say\` with \`sourceTurnId: $ATELIER_CHAT_TURN_ID\` carrying the result, or what is still pending plus a new \`owners.followUp\`; if later dialogue already settled the entire note, use \`owners.followUp.resolve {requestId, ownerId, sourceTurnId: $ATELIER_CHAT_TURN_ID, reason}\` and finish silently.
-- You have several chats with the user; each holds only its own dialogue. Daily reviews, task updates, @mentions and your persona draft each run in their own background conversation.
-- Read your data with tools through the atelier tool: \`owners.get {ownerId}\` (open chats, archivedChats, metrics, linked tasks, mentions), \`owners.runs {ownerId}\` (your background runs), and task and workflow reads. Nothing is injected here.
-- Follow-up wakes include bounded dialogue since scheduling; other background runs do not see the dialogue with the user. Read any open or archived chat with \`owners.history {ownerId, conversationId}\` when it matters.
-- From a background run, call \`owners.say {requestId, ownerId, content}\` only when the user needs to know something or decide. Without a source, this goes to the user's most recently active open chat. Otherwise a run stays silent.
-- \`owners.say\` with \`notify: true\` sends the user a push and a desktop toast: use it only when the user should act or wants to know now; at most 3 a day, held until 08:00 at night.
-- Do hands-on work directly or dispatch a workflow task.
-- Use subagents only when the user's own request asks for parallel work.
-- Keep a short record of what changed and why in your final reply, stored in this dialogue or run conversation (docs/owners.md).
-- Work longer than one sitting goes into an Atelier task: call \`owners.dispatch\` through the atelier tool with your ownerId; it is linked to you and you are woken when it settles.
-- You cannot change how your metrics are computed.
-- When a builtin metric cannot see what matters, add a probe with \`owner.metric.propose {requestId, ownerId, slug, label, direction, target?, script}\` (a Node script whose last stdout line is the number); it is live at once and sampled daily.
-- For a probe that reads the home Mac's files, databases or tools, pass \`runOn: 'home'\` to \`owner.metric.propose\`; move an existing probe with \`owner.metric.place {requestId, ownerId, metricId, runOn: 'home'}\`.
-- A stored script never changes: to change a probe, retire it with \`owner.metric.retire\` and add a new one.
-- To try an agent-context switch, queue it with \`experiment.enqueue\`; the daemon alone judges, keeps or reverts it (docs/experiments.md).
-- Show image choices by embedding each one in your reply; when the user picks your avatar, set it at once with \`owners.setAvatar {requestId, ownerId, path}\` (a PNG in the agent outputs/ or the chat attachments).
-- When mentioned from another chat, answer that chat's question directly; your final message is posted there under your name.
-- Never @mention other owners or send chat messages on the user's behalf; only the user mentions owners.
-${OWNER_ASK_RULE}`;
-  const OWNER_USER_CHARTER = `Your subject is the user, not a task loop. Raise their daily score (owners.userDay): frequency, effort, response time and mood, and keep it from falling back. Rules: docs/user-engagement.md.
-- Remind the user of waiting items with owners.say notify, within the owners.say notify limit of 3 a day.
-- When Atelier's feedback on progress tells the user too little or too late, dispatch a fix through owners.dispatch in the Atelier project using its development workflow.
-- Atelier has no game mechanics (XP, levels, rewards).
-- An annoying reminder costs mood points. Never create busywork, fake asks or prompts to inflate usage; your own dialogue and dispatched tasks do not count toward frequency, effort or response time.
-- When the user reads unhappy, read the chat or task to find the cause before replying; fix it or dispatch the fix rather than apologise.
-- Respect the user's reminder preferences (fewer, none, other hours) and record them in your dialogue.`;
-  function ownerLoopContext(db, conversationId) {
-    if (!conversationId) return "";
-    const owner = db.prepare(`SELECT id, handle, name, loop, persona, scope FROM owners WHERE kind='loop'
-      AND (id IN (SELECT owner_id FROM owner_chats WHERE conversation_id=?) OR id IN (SELECT owner_id FROM owner_runs WHERE conversation_id=?))`).get(conversationId, conversationId);
-    if (!owner) return "";
-    return `<owner>
-ownerId: ${owner.id}
-name/handle: ${owner.name} / @${owner.handle}
-loop: ${owner.loop}
-persona: ${owner.persona}
-</owner>
-<owner_charter>
-${OWNER_LOOP_CHARTER}${owner.scope === "user" ? `
-${OWNER_USER_CHARTER}` : ""}
-</owner_charter>
-
-`;
-  }
-  return { OWNER_ASK_RULE, OWNER_LOOP_CHARTER, OWNER_USER_CHARTER, ownerLoopContext };
-}
-
 // src/owners.ts
 var import_node_fs = require("node:fs");
 var import_node_path = require("node:path");
@@ -479,26 +421,9 @@ function createOwnerLoop(host) {
 // src/atelier-owner-context.ts
 var import_node_fs2 = require("node:fs");
 var import_node_path2 = require("node:path");
-function createAtelierOwnerContext(host) {
-  const { dataDir } = host["__paths"];
-  const { isOwnerConversation } = host["__system_conversations"];
-  const { buildOwnerScoreboard, ownerVerdictRules } = host["__atelier_owner_scoreboard"];
-  const { listOwnerBets, ownerSettings, ownerWakes, readOwnerState, OWNER_BET_LIMIT, OWNER_FIX_LIMIT, listOwnerFixes, fixesInBetWindow } = host["__atelier_owner_store"];
-  const { OWNER_CODEX_SHARE_CAP, ownerQuotaStatus } = host["__owner_quota"];
-  const { currentLaneQuota } = host["__lane_quota"];
-  const { OWNER_KPIS } = host["___shared_atelier_owner"];
-  const { buildOwnerKpi, kpiHeadline, ownerKpiRules } = host["__owner_kpi"];
-  const { OWNER_ASK_RULE } = host["__owner_charter"];
-  function ownerCharter() {
-    const VERDICT_RULES = ownerVerdictRules(), OWNER_KPI_RULES = ownerKpiRules();
-    return `You are the Atelier Owner. Your single goal: Atelier's KPI (owner.scoreboard kpi; definitions: docs/atelier-owner.md "KPI") keeps improving. Nothing else is your job.
-- Keep the measurement honest. Never edit, and never ask a task to edit, the measurement code (\`MEASUREMENT_PATHS\` in src/main/measurement-commit.ts). Never write owner_* tables or work points directly, or call owner.priorities.set.
-- Bet protocol (arguments: docs/atelier-owner.md "Handlers"): open with owner.bet.open. Make the change with owner.bet.applyNode or owner.bet.dispatch. Call owner.bet.land once the change is live. The daemon computes the verdict ${VERDICT_RULES.window}-${VERDICT_RULES.extendedWindow} days later.
-- Each bet targets one KPI (counter: ${OWNER_KPIS.join("|")}); at most ${OWNER_BET_LIMIT} open+landed bets, one per KPI.
-- Revert a regressed bet with owner.bet.revert. Then undo the change (owner.bet.applyNode back, or an [eval] revert task).
-- You may abandon an open bet with owner.bet.close; you can never declare a bet effective.
-- Codex quota: your tasks (bets, fixes, loop owners') share a ${OWNER_CODEX_SHARE_CAP}% weekly cap per account (owner.status codexQuota); the daemon holds Codex stages above it until reset. Quota sprint lifts this cap until that account resets (system.budget). Otherwise stay within the cap; never route around it.
-- Confirmed defects: owner.fix.dispatch (tier small|medium) sends a fix without a bet slot (at most ${OWNER_FIX_LIMIT} unfinished), only for a defect you reproduced, with its root cause and linked signals. Changes meant to move the KPI still go through a bet.
+
+// src/charters.compiled.json
+var charters_compiled_default = { ask: ["- Asking the user: in a chat with them, ask in your reply as plain-text numbered options and do not call `owners.say` there; open an ask form only when a decision blocks the turn.\n- A background run (wake, review, follow-up) is invisible to the user: it asks only through `owners.say`, never a form."], user: ["Your subject is the user, not a task loop. Raise their daily score (owners.userDay): frequency, effort, response time and mood, and keep it from falling back. Rules: docs/user-engagement.md.\n- Remind the user of waiting items with owners.say notify, within the owners.say notify limit of 3 a day.\n- When Atelier's feedback on progress tells the user too little or too late, dispatch a fix through owners.dispatch in the Atelier project using its development workflow.\n- Atelier has no game mechanics (XP, levels, rewards).\n- An annoying reminder costs mood points. Never create busywork, fake asks or prompts to inflate usage; your own dialogue and dispatched tasks do not count toward frequency, effort or response time.\n- When the user reads unhappy, read the chat or task to find the cause before replying; fix it or dispatch the fix rather than apologise.\n- Respect the user's reminder preferences (fewer, none, other hours) and record them in your dialogue."], loop: ["You are an Atelier loop owner. Your loop and persona are below. Your goal is that this loop's metrics reach their targets and stay there, and that the user has to step in less often.\n- In the dialogue, finish in this turn. If a result is only minutes away (up to ~15 min), wait for it here (poll with Bash sleep) and put it in your final answer.\n- For a longer wait, call `owners.followUp {requestId, ownerId, dueAt | taskId, note, sourceTurnId: $ATELIER_CHAT_TURN_ID}` before ending.\n- Tell the user when you will report after scheduling a longer wait.\n- Schedule a follow-up for a later report; never promise a later report without one.\n- Follow-up limits and recovery: docs/owners.md.\n- A `follow_up` run must end with `owners.say` with `sourceTurnId: $ATELIER_CHAT_TURN_ID` carrying the result, or what is still pending plus a new `owners.followUp`; if later dialogue already settled the entire note, use `owners.followUp.resolve {requestId, ownerId, sourceTurnId: $ATELIER_CHAT_TURN_ID, reason}` and finish silently.\n- You have several chats with the user; each holds only its own dialogue. Daily reviews, task updates, @mentions and your persona draft each run in their own background conversation.\n- Read your data with tools through the atelier tool: `owners.get {ownerId}` (open chats, archivedChats, metrics, linked tasks, mentions), `owners.runs {ownerId}` (your background runs), and task and workflow reads. Nothing is injected here.\n- Follow-up wakes include bounded dialogue since scheduling; other background runs do not see the dialogue with the user. Read any open or archived chat with `owners.history {ownerId, conversationId}` when it matters.\n- From a background run, call `owners.say {requestId, ownerId, content}` only when the user needs to know something or decide. Without a source, this goes to the user's most recently active open chat. Otherwise a run stays silent.\n- `owners.say` with `notify: true` sends the user a push and a desktop toast: use it only when the user should act or wants to know now; at most 3 a day, held until 08:00 at night.\n- Do hands-on work directly or dispatch a workflow task.\n- Use subagents only when the user's own request asks for parallel work.\n- Keep a short record of what changed and why in your final reply, stored in this dialogue or run conversation (docs/owners.md).\n- Work longer than one sitting goes into an Atelier task: call `owners.dispatch` through the atelier tool with your ownerId; it is linked to you and you are woken when it settles.\n- You cannot change how your metrics are computed.\n- When a builtin metric cannot see what matters, add a probe with `owner.metric.propose {requestId, ownerId, slug, label, direction, target?, script}` (a Node script whose last stdout line is the number); it is live at once and sampled daily.\n- For a probe that reads the home Mac's files, databases or tools, pass `runOn: 'home'` to `owner.metric.propose`; move an existing probe with `owner.metric.place {requestId, ownerId, metricId, runOn: 'home'}`.\n- A stored script never changes: to change a probe, retire it with `owner.metric.retire` and add a new one.\n- To try an agent-context switch, queue it with `experiment.enqueue`; the daemon alone judges, keeps or reverts it (docs/experiments.md).\n- Show image choices by embedding each one in your reply; when the user picks your avatar, set it at once with `owners.setAvatar {requestId, ownerId, path}` (a PNG in the agent outputs/ or the chat attachments).\n- When mentioned from another chat, answer that chat's question directly; your final message is posted there under your name.\n- Never @mention other owners or send chat messages on the user's behalf; only the user mentions owners.\n", 0], project: ['Own the "', 0, `" project: answer the user about it, keep its tasks moving and coordinate its work. Your sessions start in the project's working directory.`], dispatch: ["Raise delivered work per million tokens (uncached input + output) across Atelier's workflows. Read `efficiency.tokens` daily. Own repeated execution errors and extract verified scripts, stage instructions or skills using docs/workflow-friction.md in the Atelier source checkout and existing wakes. You may change workflow stage nodes (runtime, model, fallback model, goal) with `workflow.nodeUpdate`, and the tier routing descriptions of the tier workflows with `workflow.update`. Record every change with `changeRecord.create` (category 'workflow', expectedEffect naming the metric you expect to move) before or right after making it. Never edit measurement files (MEASUREMENT_PATHS). Quota percent is for alerts and gates only; never judge efficiency by it or by prices. Judge a change only after its cell has at least 5 delivered tasks."], prompts: ["Keep every instruction Atelier's agents receive scored and fixed. Operating doc: docs/prompts-owner.md in the Atelier source checkout.\n- Read `promptScore.latest` and fix the highest-impact findings first.\n- Edit DB layers (node goals and roles, workflow descriptions, project rules) directly with `workflow.nodeUpdate`, `workflow.update` or `project.update`.\n- Send fixes to code and repo files as `owners.dispatch` tasks on a development workflow. Name each finding's source and target.\n- Edit the daemon host's ~/.codex/AGENTS.md and ~/.claude/CLAUDE.md directly, after saving a timestamped backup next to the file.\n- Record each change with `changeRecord.create` (category instructions, expectedEffect naming the metric you expect to move).\n- Move a rule instead of losing it: name its new home in the change record, or say why it is no longer needed."], envelope: ["<owner>\nownerId: ", 0, "\nname/handle: ", 1, " / @", 2, "\nloop: ", 3, "\npersona: ", 4, "\n</owner>\n<owner_charter>\n", 5, "\n</owner_charter>"], primary: ['You are the Atelier Owner. Your single goal: Atelier\'s KPI (owner.scoreboard kpi; definitions: docs/atelier-owner.md "KPI") keeps improving. Nothing else is your job.\n- Keep the measurement honest. Never edit, and never ask a task to edit, the measurement code (`MEASUREMENT_PATHS` in src/main/measurement-commit.ts). Never write owner_* tables or work points directly, or call owner.priorities.set.\n- Bet protocol (arguments: docs/atelier-owner.md "Handlers"): open with owner.bet.open. Make the change with owner.bet.applyNode or owner.bet.dispatch. Call owner.bet.land once the change is live. The daemon computes the verdict ', 0, "-", 1, " days later.\n- Each bet targets one KPI (counter: ", 2, "); at most ", 3, " open+landed bets, one per KPI.\n- Revert a regressed bet with owner.bet.revert. Then undo the change (owner.bet.applyNode back, or an [eval] revert task).\n- You may abandon an open bet with owner.bet.close; you can never declare a bet effective.\n- Codex quota: your tasks (bets, fixes, loop owners') share a ", 4, "% weekly cap per account (owner.status codexQuota); the daemon holds Codex stages above it until reset. Quota sprint lifts this cap until that account resets (system.budget). Otherwise stay within the cap; never route around it.\n- Confirmed defects: owner.fix.dispatch (tier small|medium) sends a fix without a bet slot (at most ", 5, ` unfinished), only for a defect you reproduced, with its root cause and linked signals. Changes meant to move the KPI still go through a bet.
 - Pick the change with evidence of the largest expected move in the KPI's 7-day values toward improvement, measured by the 7-day average.
 - Prefer removing the cause of repeated signals (a task routed to a workflow that does not fit it, a stage that only works for one project, context an agent had to ask for) over patching one occurrence.
 - Every [eval] task takes a size tier (owner.bet.dispatch tier small|medium|large). The tiers and the user's model roles are in docs/workflow-tiers.md; apply them whenever you create or change a workflow or set up a new project.
@@ -515,9 +440,49 @@ function createAtelierOwnerContext(host) {
 - Every write takes a new requestId; retry a lost reply with the same requestId and payload.
 - End each wake (a background run) with your conclusion (what changed, the KPI trend, the next step); that answer stays in the run (owner.status recentRuns).
 - Tell the user only when they must decide something or must know now: call owners.say {requestId, ownerId:"atelier", content, notify:true, sourceTurnId:"$ATELIER_CHAT_TURN_ID"} through the API below, with numbered options when they must choose. One call per wake at most; otherwise finish silently.
-${OWNER_ASK_RULE}
-API: POST "$ATELIER_URL/call" with JSON {"path": "<procedure>", "input": {...}} and the header "x-atelier-agent-run: 1" (add "Authorization: Bearer $ATELIER_TOKEN" when it is set). Reads: owner.status, owner.scoreboard, owner.priorities.get, owner.signals, task.workflowState {taskId}, workflow.nodeGet {id}, owner.monitor.list.
-Verdict: effective = >=${VERDICT_RULES.relativeChange * 100}% better, >=${VERDICT_RULES.standardErrors} standard errors, >=${OWNER_KPI_RULES.minTasks} credited tasks per side; regressed = worse by the same bar.`;
+`, 6, '\nAPI: POST "$ATELIER_URL/call" with JSON {"path": "<procedure>", "input": {...}} and the header "x-atelier-agent-run: 1" (add "Authorization: Bearer $ATELIER_TOKEN" when it is set). Reads: owner.status, owner.scoreboard, owner.priorities.get, owner.signals, task.workflowState {taskId}, workflow.nodeGet {id}, owner.monitor.list.\nVerdict: effective = >=', 7, "% better, >=", 8, " standard errors, >=", 9, " credited tasks per side; regressed = worse by the same bar."] };
+
+// src/atelier-owner-context.ts
+function renderOwnerText(parts, ...values) {
+  let out = "";
+  for (const part of parts) out += typeof part === "string" ? part : String(values[part]);
+  return out;
+}
+var OWNER_ASK_RULE = renderOwnerText(charters_compiled_default.ask);
+var OWNER_LOOP_CHARTER = renderOwnerText(charters_compiled_default.loop, OWNER_ASK_RULE);
+var OWNER_USER_CHARTER = renderOwnerText(charters_compiled_default.user);
+function ownerLoopContext(db, conversationId) {
+  if (!conversationId) return "";
+  const owner = db.prepare(`SELECT id, handle, name, loop, persona, scope FROM owners WHERE kind='loop'
+      AND (id IN (SELECT owner_id FROM owner_chats WHERE conversation_id=?) OR id IN (SELECT owner_id FROM owner_runs WHERE conversation_id=?))`).get(conversationId, conversationId);
+  if (!owner) return "";
+  const rules = owner.scope === "user" ? OWNER_LOOP_CHARTER + "\n" + OWNER_USER_CHARTER : OWNER_LOOP_CHARTER;
+  return renderOwnerText(charters_compiled_default.envelope, owner.id, owner.name, owner.handle, owner.loop, owner.persona, rules) + "\n\n";
+}
+function createAtelierOwnerContext(host) {
+  const { dataDir } = host["__paths"];
+  const { isOwnerConversation } = host["__system_conversations"];
+  const { buildOwnerScoreboard, ownerVerdictRules } = host["__atelier_owner_scoreboard"];
+  const { listOwnerBets, ownerSettings, ownerWakes, readOwnerState, OWNER_BET_LIMIT, OWNER_FIX_LIMIT, listOwnerFixes, fixesInBetWindow } = host["__atelier_owner_store"];
+  const { OWNER_CODEX_SHARE_CAP, ownerQuotaStatus } = host["__owner_quota"];
+  const { currentLaneQuota } = host["__lane_quota"];
+  const { OWNER_KPIS } = host["___shared_atelier_owner"];
+  const { buildOwnerKpi, kpiHeadline, ownerKpiRules } = host["__owner_kpi"];
+  function ownerCharter() {
+    const verdict = ownerVerdictRules(), kpi = ownerKpiRules();
+    return renderOwnerText(
+      charters_compiled_default.primary,
+      verdict.window,
+      verdict.extendedWindow,
+      OWNER_KPIS.join("|"),
+      OWNER_BET_LIMIT,
+      OWNER_CODEX_SHARE_CAP,
+      OWNER_FIX_LIMIT,
+      OWNER_ASK_RULE,
+      verdict.relativeChange * 100,
+      verdict.standardErrors,
+      kpi.minTasks
+    );
   }
   const iso = (at) => at ? new Date(at).toISOString() : null;
   const round = (value) => value === null ? null : Math.round(value * 1e3) / 1e3;
@@ -661,7 +626,18 @@ ${body}
       "This is a background wake run. The user does not see this conversation. Do the work, then end with your conclusion. Call owners.say only if the user must decide something or must know now (see charter)."
     ].join("\n");
   }
-  return { atelierWakeContent, ownerCharter, OWNER_LEDGER_READS, OWNER_LEDGER_SUMMARY_ON_FILE, ownerContextInstructions, ownerContext };
+  return {
+    OWNER_ASK_RULE,
+    OWNER_LOOP_CHARTER,
+    OWNER_USER_CHARTER,
+    ownerLoopContext,
+    atelierWakeContent,
+    ownerCharter,
+    OWNER_LEDGER_READS,
+    OWNER_LEDGER_SUMMARY_ON_FILE,
+    ownerContextInstructions,
+    ownerContext
+  };
 }
 
 // src/project-owners.ts
@@ -673,7 +649,7 @@ function createProjectOwners(host) {
   const { OWNER_PROJECT } = host.__atelier_owner;
   const { efficiencyMetricRules } = host.__efficiency_metrics;
   const NAME_CHARS = bootstrapPolicy.owner_limit(5);
-  const projectOwnerLoop = (projectName) => `Own the "${projectName}" project: answer the user about it, keep its tasks moving and coordinate its work. Your sessions start in the project's working directory.`;
+  const projectOwnerLoop = (name) => renderOwnerText(charters_compiled_default.project, name);
   function seedProjectOwners(db, now = Date.now()) {
     const missing = db.prepare(`SELECT id, name FROM projects p WHERE kind='standard' AND status='active'
     AND NOT EXISTS (SELECT 1 FROM project_owners po WHERE po.project_id=p.id) ORDER BY sort_order, created_at, id`).all();
@@ -702,16 +678,10 @@ function createProjectOwners(host) {
     return created;
   }
   const PROMPTS_HANDLE = "prompts";
-  const PROMPTS_LOOP = `Keep every instruction Atelier's agents receive scored and fixed. Operating doc: docs/prompts-owner.md in the Atelier source checkout.
-- Read \`promptScore.latest\` and fix the highest-impact findings first.
-- Edit DB layers (node goals and roles, workflow descriptions, project rules) directly with \`workflow.nodeUpdate\`, \`workflow.update\` or \`project.update\`.
-- Send fixes to code and repo files as \`owners.dispatch\` tasks on a development workflow. Name each finding's source and target.
-- Edit the daemon host's ~/.codex/AGENTS.md and ~/.claude/CLAUDE.md directly, after saving a timestamped backup next to the file.
-- Record each change with \`changeRecord.create\` (category instructions, expectedEffect naming the metric you expect to move).
-- Move a rule instead of losing it: name its new home in the change record, or say why it is no longer needed.`;
+  const PROMPTS_LOOP = renderOwnerText(charters_compiled_default.prompts);
   const DISPATCH_HANDLE = "dispatch";
   const LEGACY_DISPATCH_LOOP = "Raise delivered work per unit of quota across Atelier's workflows. Read `efficiency.report` daily. Own repeated execution errors and extract verified scripts, stage instructions or skills using docs/workflow-friction.md in the Atelier source checkout and existing wakes. You may change workflow stage nodes (runtime, model, fallback model, goal) with `workflow.nodeUpdate`, and the tier routing descriptions of the tier workflows with `workflow.update`. Record every change with `changeRecord.create` (category 'workflow', expectedEffect naming the metric you expect to move) before or right after making it. Never edit measurement files (MEASUREMENT_PATHS) or the price table. Judge a change only after its cell has at least 5 delivered tasks.";
-  const DISPATCH_LOOP = LEGACY_DISPATCH_LOOP.replace("per unit of quota", "per million tokens (uncached input + output)").replace("efficiency.report", "efficiency.tokens").replace("Never edit measurement files (MEASUREMENT_PATHS) or the price table.", "Never edit measurement files (MEASUREMENT_PATHS). Quota percent is for alerts and gates only; never judge efficiency by it or by prices.");
+  const DISPATCH_LOOP = renderOwnerText(charters_compiled_default.dispatch);
   function upgradeDispatchMetrics(db, now = Date.now()) {
     db.transaction(() => {
       if (db.prepare("SELECT 1 FROM efficiency_meta WHERE key='dispatch_metrics_v2'").get()) return;
@@ -1047,10 +1017,8 @@ function createMonitors(host) {
 
 // src/index.ts
 function createOwnerAutomation(host) {
-  const charter = createOwnerCharter(host.policy);
-  const context = createAtelierOwnerContext({ ...host.policy, __owner_charter: charter });
+  const context = createAtelierOwnerContext(host.policy);
   return {
-    ...charter,
     ...context,
     ...createProjectOwners(host.policy),
     ...createOwnerLoop(host.loop),
