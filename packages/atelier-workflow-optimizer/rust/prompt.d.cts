@@ -1,4 +1,4 @@
-import type { PromptIssue, PromptSpan } from '../view/shared/contracts/workflow-prompts'
+import type { PromptIssue, PromptSpan } from '../../atelier-prompt-scoring/src/shared/contracts/workflow-prompts'
 import type { PlanResult } from '../src/workflow-prompt-plan'
 import type { HiddenRegion, PromptLine, PromptSentence, TextEdit, TextRange } from '../view/shared/prompt-text'
 export type { PromptLine, PromptSentence } from '../view/shared/prompt-text'

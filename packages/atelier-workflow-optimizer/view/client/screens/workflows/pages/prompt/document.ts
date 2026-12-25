@@ -1,5 +1,5 @@
 import type { DraftBase } from './stored'
-import type { PromptDecision, PromptDestination, PromptIssue, PromptMoveTarget, PromptSpan, PromptView } from '../../../../../shared/contracts/workflow-prompts'
+import type { PromptDecision, PromptDestination, PromptIssue, PromptMoveTarget, PromptSpan, PromptView } from '../../../../../../../atelier-prompt-scoring/src/shared/contracts/workflow-prompts'
 import { draftChanges, draftSentences as cutDraft, pairSentences, renderTranslation, sentenceSpan, spanQuote, spansOverlap, wholeSentences } from '../../../../../shared/prompt-spans'
 import { promptSentences } from '../../../../../shared/prompt-text'
 import { listMark, parsePrompt, softWrapped } from '@atelier/prompt-editor'

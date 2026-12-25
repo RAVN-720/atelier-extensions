@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.sourceKey = exports.confirmPrompt = exports.pairQuestion = exports.scopedText = exports.isInvalidChoice = exports.isMaxTokensExceeded = exports.scorableScope = exports.revisit = exports.retainView = exports.viewedMs = exports.createScorePass = exports.scoreOrder = exports.scorePassSize = exports.calibrationMoves = exports.scoreSchedule = exports.DIMENSION_WEIGHTS = exports.clarityQuestion = exports.routesOnly = exports.pairKey = exports.VERDICT_VERSIONS = exports.ROUTING_CLARITY = exports.QUESTIONS = exports.NARROWER = exports.CURRENT_PLACEMENT = exports.LAYER_CHOICES = exports.RUN_BUDGETS = exports.BLOCK_BUDGETS = exports.shrunkTokenLimit = exports.PROMPT_SCORE_LIMITS = exports.PROMPT_DIMENSIONS = exports.SCORER_VERSION = void 0;
+exports.sourceKey = exports.confirmPrompt = exports.pairQuestion = exports.scopedText = exports.isInvalidChoice = exports.isMaxTokensExceeded = exports.scorableScope = exports.revisit = exports.retainView = exports.viewedMs = exports.createScorePass = exports.scoreOrder = exports.scorePassSize = exports.calibrationMoves = exports.scoreSchedule = exports.placement = exports.DIMENSION_WEIGHTS = exports.clarityQuestion = exports.routesOnly = exports.pairKey = exports.VERDICT_VERSIONS = exports.ROUTING_CLARITY = exports.QUESTIONS = exports.NARROWER = exports.CURRENT_PLACEMENT = exports.LAYER_CHOICES = exports.RUN_BUDGETS = exports.BLOCK_BUDGETS = exports.shrunkTokenLimit = exports.PROMPT_SCORE_LIMITS = exports.PROMPT_DIMENSIONS = exports.SCORER_VERSION = void 0;
 exports.estimateTokens = estimateTokens;
 exports.memoryTokenLimit = memoryTokenLimit;
 exports.layerCriteria = layerCriteria;
@@ -390,6 +390,18 @@ function createWorkflowScore() {
     return { memory, page_position, page_duplicate, clarity_penalty, page_score };
 }
 const { clarity_penalty, clarity_score } = rules;
+exports.placement = {
+    target: rules.place_target, review: rules.place_review, limit: rules.place_limit,
+    firstLine(text, short = false) {
+        const end = rules.place_line(text.length, text.indexOf('\n'), short);
+        const length = Math.abs(end);
+        if (length === text.length)
+            return text;
+        // A short description can remain live while a model is deciding.
+        const head = Buffer.from(text.slice(0, length), 'utf16le').toString('utf16le');
+        return end < 0 ? head + '…' : head;
+    }
+};
 exports.scoreSchedule = {
     service: rules.service_limit, reload: rules.reload_corpus, wait: rules.workflow_wait,
     limit: rules.schedule_limit, due: rules.due_trigger, daily: rules.daily_slot,

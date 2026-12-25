@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react'
-import type { PromptTarget } from '../../../../../shared/contracts/workflow-prompts'
+import type { PromptTarget } from '../../../../../../../atelier-prompt-scoring/src/shared/contracts/workflow-prompts'
 import type { WorkflowPagesAPI } from '../api'
 import { promptStore, type PromptState, type PromptStore } from './store'
 

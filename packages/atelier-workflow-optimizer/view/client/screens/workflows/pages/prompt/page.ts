@@ -1,5 +1,5 @@
 import type { DraftBase } from './stored'
-import type { PromptDecision, PromptView } from '../../../../../shared/contracts/workflow-prompts'
+import type { PromptDecision, PromptView } from '../../../../../../../atelier-prompt-scoring/src/shared/contracts/workflow-prompts'
 import { softWrapped, toBody, type SourceBlock } from '@atelier/prompt-editor'
 import { draftSentences, isCjk, segments, sentenceDecision, sentenceText, type PromptLanguage } from './document'
 import { bodyOf, documentText, openDocument, type EditBlock, type EditDoc, type Run } from '@atelier/prompt-editor'

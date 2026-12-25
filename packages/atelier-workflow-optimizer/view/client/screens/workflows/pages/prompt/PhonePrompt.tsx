@@ -4,7 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { createPortal } from 'react-dom'
 import { Pencil } from 'lucide-react'
 import { LoadingSkeleton } from '../../../../../../../../view-ui/LoadingSkeleton'
-import type { PromptDecision, PromptSpan } from '../../../../../shared/contracts/workflow-prompts'
+import type { PromptDecision, PromptSpan } from '../../../../../../../atelier-prompt-scoring/src/shared/contracts/workflow-prompts'
 import { useSustained } from '../../../../../../../../view-ui/useSustained'
 import { ESCAPE, useEscape } from '../escape'
 import { SHARP } from '../../../../../renderer/components/scene/icons'

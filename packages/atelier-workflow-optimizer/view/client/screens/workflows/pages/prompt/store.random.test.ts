@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import type { PromptDecision, PromptTarget, PromptView } from '../../../../../shared/contracts/workflow-prompts'
+import type { PromptDecision, PromptTarget, PromptView } from '../../../../../../../atelier-prompt-scoring/src/shared/contracts/workflow-prompts'
 import { CallError } from '../../../../transport'
 import type { WorkflowPagesAPI } from '../api'
 import { placeOf } from './align'

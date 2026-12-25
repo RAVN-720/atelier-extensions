@@ -394,6 +394,10 @@ interface Kernel {
   daily_slot(minute: number): number
   retry_blocked(now: number, failed: number): number
   reuse_run(now: number, end: number): number
+  place_target(tag: number, picked: boolean, inWorkflow: boolean): number
+  place_review(known: boolean, unjudgeable: boolean, current: boolean): number
+  place_limit(slot: number): number
+  place_line(units: number, newline: number, short: boolean): number
   service_limit(slot: number): number
   reload_corpus(age: number): number
   workflow_wait(lane: boolean, remaining: number, attempts: number): number
@@ -447,6 +451,17 @@ export function createWorkflowScore() {
   return { memory, page_position, page_duplicate, clarity_penalty, page_score }
 }
 const { clarity_penalty, clarity_score } = rules
+export const placement = {
+  target: rules.place_target, review: rules.place_review, limit: rules.place_limit,
+  firstLine(text: string, short = false) {
+    const end = rules.place_line(text.length, text.indexOf('\n'), short)
+    const length = Math.abs(end)
+    if (length === text.length) return text
+    // A short description can remain live while a model is deciding.
+    const head = Buffer.from(text.slice(0, length), 'utf16le').toString('utf16le')
+    return end < 0 ? head + '…' : head
+  }
+}
 export const scoreSchedule = {
   service: rules.service_limit, reload: rules.reload_corpus, wait: rules.workflow_wait,
   limit: rules.schedule_limit, due: rules.due_trigger, daily: rules.daily_slot,

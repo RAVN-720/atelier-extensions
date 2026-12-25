@@ -73,7 +73,7 @@ exports.CONTRADICTION_CAP = 69;
 exports.CONTRADICTION_POINTS = 50;
 /** Pairs of one prompt's rules with the rest of its run, most alike first. */
 const MAX_PAIRS = 48;
-const LIMITS = { quoteChars: 40, stepChars: 160, steps: 14 };
+const LIMITS = { quoteChars: prompt_scorer_1.placement.limit(0), steps: prompt_scorer_1.placement.limit(2) };
 exports.PLACES = {
     global: 'about the person or this computer; needed by every agent run in any project',
     atelier: 'needed by every step of every workflow',
@@ -108,10 +108,11 @@ function parsePlaceReply(reply, ids) {
     const out = {}, rows = (0, model_json_js_1.lastJsonValue)(reply, '[');
     if (!Array.isArray(rows))
         return out;
+    const requested = new Set(ids);
     for (const row of rows) {
-        if (typeof row?.id !== 'string' || !ids.includes(row.id) || !workflow_prompts_1.PROMPT_LAYER_KEYS.includes(row.place))
+        if (typeof row?.id !== 'string' || !requested.has(row.id) || !workflow_prompts_1.PROMPT_LAYER_KEYS.includes(row.place))
             continue;
-        const name = typeof row.skillName === 'string' ? row.skillName.trim().slice(0, 40) : '';
+        const name = typeof row.skillName === 'string' ? row.skillName.trim().slice(0, LIMITS.quoteChars) : '';
         out[row.id] = { layer: row.place, skillName: name || null };
     }
     return out;
@@ -310,8 +311,8 @@ async function scorePrompt(prompt, nodeId, deps, text = prompt.text, now = Date.
     // Layering: an exit only another step has needs no question; the rest goes to Jev, then to the second judge.
     const values = new Map(steps.map(step => [step.id, exitValues(db, step)])), current = prompt.kind === 'workflow' ? null : context.nodeId;
     const sitsIn = prompt.kind === 'workflow' ? `the prompt of workflow "${workflow.name}", sent to each of its steps` : prompt.kind === 'step' ? `the prompt of step "${near[0]?.name}" of workflow "${workflow.name}"` : `a skill bound to step "${near[0]?.name}" of workflow "${workflow.name}"`;
-    const stepList = steps.slice(0, LIMITS.steps).map(step => `${step.name}: ${clip((step.goal ?? '').split('\n')[0], LIMITS.stepChars)}`).join('\n');
-    const skillList = [...new Map(bound.map(skill => [skill.slug, `${skill.slug}: ${clip(skill.text.replace(/^---[\s\S]*?---\n/, '').trim().split('\n')[0], 80)}`])).values()].join('\n');
+    const stepList = steps.slice(0, LIMITS.steps).map(step => `${step.name}: ${prompt_scorer_1.placement.firstLine(step.goal ?? '')}`).join('\n');
+    const skillList = [...new Map(bound.map(skill => [skill.slug, `${skill.slug}: ${prompt_scorer_1.placement.firstLine(skill.text.replace(/^---[\s\S]*?---\n/, '').trim(), true)}`])).values()].join('\n');
     const matches = (0, prompt_scorer_1.exitOwnership)(judged, values, current);
     const exits = new Map(judged.map((row, i) => [row.unit.hash, matches[i]]));
     const placed = judged.filter(row => !exits.get(row.unit.hash)), surroundings = (0, prompt_corpus_1.hashText)(JSON.stringify([prompt.kind, sitsIn, steps.map(step => step.name), [...new Set(bound.map(skill => skill.slug))].sort()]));
@@ -320,7 +321,7 @@ async function scorePrompt(prompt, nodeId, deps, text = prompt.text, now = Date.
         asks.push({ kind: 'place', question: (0, exports.placeQuestion)(placeKey(unit.hash), { text: clip(unit.text, prompt_scorer_1.PROMPT_SCORE_LIMITS.textChars), sitsIn, steps: stepList, skills: skillList }) });
     if (!await ask(asks, verdicts, deps))
         return null;
-    const elsewhere = placed.filter(row => { const verdict = verdicts.get('place', placeKey(row.unit.hash)); return verdict !== undefined && verdict !== 'unjudgeable' && verdict !== prompt.kind; });
+    const elsewhere = placed.filter(row => { const verdict = verdicts.get('place', placeKey(row.unit.hash)); return prompt_scorer_1.placement.review(verdict !== undefined, verdict === 'unjudgeable', verdict === prompt.kind); });
     const unplaced = elsewhere.filter(row => verdicts.get('place_confirm', placeKey(row.unit.hash)) === undefined);
     for (let start = 0; start < unplaced.length; start += prompt_scorer_1.PROMPT_SCORE_LIMITS.confirmBatch) {
         const batch = unplaced.slice(start, start + prompt_scorer_1.PROMPT_SCORE_LIMITS.confirmBatch);
@@ -336,10 +337,17 @@ async function scorePrompt(prompt, nodeId, deps, text = prompt.text, now = Date.
     }));
     if (elsewhere.some(row => verdicts.get('place_confirm', placeKey(row.unit.hash)) === undefined))
         return null;
-    // A step or a skill: which one, of this workflow.
-    const options = (layer) => layer === 'step'
-        ? steps.filter(step => isAgentStep(step) && step.id !== current).map(step => ({ id: step.id, name: step.name, text: `${step.name}: ${clip((step.goal ?? '').split('\n')[0], LIMITS.stepChars)}` }))
-        : [...new Map(bound.map(skill => [skill.id, skill])).values()].filter(skill => skill.id !== prompt.id).map(skill => ({ id: skill.id, name: skill.slug, text: `${skill.slug}: ${clip(skill.text.trim().split('\n')[0], LIMITS.stepChars)}` }));
+    const lists = new Map();
+    const options = (layer) => {
+        const previous = lists.get(layer);
+        if (previous)
+            return previous;
+        const list = layer === 'step'
+            ? steps.filter(step => isAgentStep(step) && step.id !== current).map(step => ({ id: step.id, name: step.name, text: `${step.name}: ${prompt_scorer_1.placement.firstLine(step.goal ?? '')}` }))
+            : [...new Map(bound.map(skill => [skill.id, skill])).values()].filter(skill => skill.id !== prompt.id).map(skill => ({ id: skill.id, name: skill.slug, text: `${skill.slug}: ${prompt_scorer_1.placement.firstLine(skill.text.trim())}` }));
+        lists.set(layer, list);
+        return list;
+    };
     const which = [];
     const whichKey = (hash, layer) => (0, prompt_corpus_1.hashText)(`${placeKey(hash)}:${layer}`);
     for (const row of elsewhere) {
@@ -411,15 +419,15 @@ async function scorePrompt(prompt, nodeId, deps, text = prompt.text, now = Date.
             let target = null;
             if (verdict) {
                 const picked = verdict.layer === 'step' || verdict.layer === 'skill' ? options(verdict.layer)[Number(/^c(\d+)$/.exec(verdicts.get('which', whichKey(row.unit.hash, verdict.layer)) ?? '')?.[1] ?? NaN)] : undefined;
-                if (picked)
+                const route = prompt_scorer_1.placement.target(workflow_prompts_1.PROMPT_LAYER_KEYS.indexOf(verdict.layer), !!picked, prompt.kind === 'workflow');
+                if (route === 1 && picked)
                     target = { layer: verdict.layer, id: picked.id, name: picked.name, isNew: false };
-                else if (verdict.layer === 'skill')
+                else if (route === 2)
                     target = { layer: 'skill', id: null, name: verdict.skillName, isNew: true };
-                // A step rule no single other step needs belongs to the workflow, or where it already is.
-                else if (verdict.layer === 'step')
-                    target = prompt.kind === 'workflow' ? null : { layer: 'workflow', id: context.workflowId, name: workflow.name, isNew: false };
-                else
-                    target = { layer: verdict.layer, id: verdict.layer === 'workflow' || verdict.layer === 'routing' ? context.workflowId : null, name: verdict.layer === 'workflow' ? workflow.name : null, isNew: false };
+                else if (route === 3)
+                    target = { layer: 'workflow', id: context.workflowId, name: workflow.name, isNew: false };
+                else if (route)
+                    target = { layer: verdict.layer, id: route === 4 ? context.workflowId : null, name: null, isNew: false };
             }
             if (target && verdict) {
                 if (deps.layeringCounts)

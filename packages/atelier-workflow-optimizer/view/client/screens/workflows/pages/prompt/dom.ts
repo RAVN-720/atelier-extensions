@@ -1,4 +1,4 @@
-import type { PromptSpan } from '../../../../../shared/contracts/workflow-prompts'
+import type { PromptSpan } from '../../../../../../../atelier-prompt-scoring/src/shared/contracts/workflow-prompts'
 
 /** Between the article on screen and the sentences it shows. A sentence's words are in `.pe-words`, and only they count. */
 

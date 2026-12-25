@@ -1,7 +1,7 @@
 import { List, ListItem } from '../../../../../../../../view-ui/Layout'
 import { forwardRef, Fragment, memo, type CSSProperties, type FocusEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import { placeKey, placeOf, type Place } from './align'
-import type { PromptView } from '../../../../../shared/contracts/workflow-prompts'
+import type { PromptView } from '../../../../../../../atelier-prompt-scoring/src/shared/contracts/workflow-prompts'
 import { isCjk, outcomeOf, promptBlocks, segments, sentenceDecision, sentenceText, type Block, type DraftSentences, type ListMark, type PromptLanguage, type ProposalChanges } from './document'
 
 const flag = (on: boolean) => on ? '' : undefined

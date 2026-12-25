@@ -401,3 +401,23 @@ it('expires an idle workflow corpus and cancels pending work on stop', async () 
     expect(vi.getTimerCount()).toBe(baseline)
   } finally { vi.useRealTimers() }
 })
+
+it('keeps layer order, first lines and destination fallbacks stable', async () => {
+  const { placement } = await import('../src/prompt-scorer')
+  const { PROMPT_LAYER_KEYS } = await import('../src/shared/contracts/workflow-prompts')
+  for (const [tag, key] of PROMPT_LAYER_KEYS.entries()) {
+    for (const picked of [true, false]) for (const workflow of [true, false]) {
+      const route = key === 'step' ? (picked ? 1 : workflow ? 0 : 3) : key === 'skill' ? (picked ? 1 : 2)
+        : key === 'workflow' ? 3 : key === 'routing' ? 4 : 5
+      expect(placement.target(tag, picked, workflow)).toBe(route)
+    }
+  }
+  for (const compact of [true, false]) {
+    const limit = compact ? 80 : 160
+    for (const first of ['', '文\r', 'x'.repeat(limit), 'y'.repeat(limit - 1) + '🚀']) {
+      const expected = first.length > limit ? first.slice(0, limit) + '…' : first
+      expect(placement.firstLine(first + '\nignored', compact)).toBe(expected)
+      expect(placement.firstLine(first, compact)).toBe(expected)
+    }
+  }
+})

@@ -1,4 +1,4 @@
-import type { PromptDraft, PromptSpan } from './contracts/workflow-prompts'
+import type { PromptDraft, PromptSpan } from '../../../atelier-prompt-scoring/src/shared/contracts/workflow-prompts'
 import { promptSentences, type PromptSentence, type TextEdit, type TextRange } from './prompt-text'
 
 /**

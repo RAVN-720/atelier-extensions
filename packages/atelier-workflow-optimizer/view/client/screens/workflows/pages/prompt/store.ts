@@ -1,4 +1,4 @@
-import type { PromptDecision, PromptTarget, PromptView, PromptWriteResult } from '../../../../../shared/contracts/workflow-prompts'
+import type { PromptDecision, PromptTarget, PromptView, PromptWriteResult } from '../../../../../../../atelier-prompt-scoring/src/shared/contracts/workflow-prompts'
 import { sentenceSpan } from '../../../../../shared/prompt-spans'
 import { promptSentences } from '../../../../../shared/prompt-text'
 import { flushDrafts } from './drafts'
