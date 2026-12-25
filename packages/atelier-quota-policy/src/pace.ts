@@ -22,7 +22,7 @@ type Event = { at: number; delta: number }
 type Hour = { hour: number; peak: number }
 // Only observation instances may read the poll's providers and history.
 const unavailable = () => { throw new Error('No quota poll in progress') }
-const noPoll = { select: unavailable, sample_time: unavailable, sample_usage: unavailable, same_account: unavailable,
+const noPoll = { timestamp: unavailable, sorted: unavailable, select: unavailable, sample_time: unavailable, sample_usage: unavailable, same_account: unavailable,
   weekly_usage: unavailable, weekly_reset: unavailable, cap_percent: unavailable, has_account: unavailable,
   sprint: unavailable, report_account: unavailable, report_pool: unavailable }
 function eventReader(events?: Iterator<Event>) {
@@ -57,6 +57,7 @@ const instantiate = (events?: Iterator<Event>, hours?: Hour[], poll: WebAssembly
   }
 }).exports as {
   memory: WebAssembly.Memory
+  titles(): number; titles_len(): number
   report(to: number, ratio: number, pending: boolean, unread: number, met: boolean): void
   observe(now: number, checked: number, providers: number, samples: number, lowUsage: number, lowRemaining: number, surplus: number, lead: number, enabled: boolean): void
   peaks(from: number): void
@@ -85,10 +86,14 @@ export function hourlyPeaks(from: number, events: Iterable<Event>) {
 }
 
 export function createPacePolicy(usedGains: Gains) {
-  function evaluate(history: QuotaSample[], accountKey: string, now: number, cap: number, latched: boolean, exact: boolean, provider?: BudgetProvider['id']): Verdict | undefined {
-    const samples = history.filter((s): s is QuotaSample & QuotaReading =>
-      (provider == null || s.providerId === provider) && !!pace.accept(s.accountKey === accountKey, s.connected, typeof s.usedPercent === 'number' ? s.usedPercent : NaN, s.at, now)
-    )
+  function evaluate(history: QuotaSample[], accountKey: string, now: number, cap: number, latched: boolean, exact: boolean, provider?: BudgetProvider['id'], order?: Uint32Array): Verdict | undefined {
+    const samples: QuotaReading[] = []
+    const count = order?.length ?? history.length
+    for (let i = 0; i < count; i++) {
+      const s = history[order ? order[i] : i]
+      if ((provider == null || s.providerId === provider) && typeof s.usedPercent === 'number' &&
+          pace.accept(s.accountKey === accountKey, s.connected, s.usedPercent, s.at, now)) samples.push(s as QuotaReading)
+    }
     if (provider == null) samples.sort((a, b) => a.at - b.at)
     const previous = frame
     // Reentrant callbacks must not share the suspended caller's linear stack.
@@ -111,8 +116,8 @@ export function createPacePolicy(usedGains: Gains) {
     return evaluate(samples, accountKey, at, cap, false, true)?.reading ?? null
   }
 
-  function paceVerdict(samples: QuotaSample[], providerId: BudgetProvider['id'], accountKey: string, now: number, latched: boolean, cap = automationCapPercent(providerId), orderedPoll = false) {
-    return evaluate(samples, accountKey, now, cap, latched, false, orderedPoll ? providerId : undefined)
+  function paceVerdict(samples: QuotaSample[], providerId: BudgetProvider['id'], accountKey: string, now: number, latched: boolean, cap = automationCapPercent(providerId), orderedPoll = false, order?: Uint32Array) {
+    return evaluate(samples, accountKey, now, cap, latched, false, orderedPoll ? providerId : undefined, order)
   }
 
   const paceKey = (providerId: string, accountKey: string) => `${providerId}:${accountKey}:pace`
@@ -134,30 +139,21 @@ function unreadableMessage(error: string | null, minutes: number): string {
   return `已連續 ${minutes} 分鐘讀不到額度：${reason}。打開額度查看處理方式。`
 }
 
-// Sorted histories need no scratch array. Keep ties stable when a host supplies
-// out-of-order samples, without ever sorting the caller's array in place.
-function chronological(history: QuotaSample[]) {
-  let previous = -Infinity
-  for (const sample of history) {
-    if (sample.at < previous) return history.filter(s => !Number.isNaN(s.at)).sort((a, b) => a.at - b.at)
-    if (!Number.isNaN(sample.at)) previous = sample.at
-  }
-  return history
-}
-
 export function createObservationPolicy(usedGains: Gains) {
   const { paceKey, paceMessage, paceVerdict } = createPacePolicy(usedGains)
   function quotaObservations(snapshot: BudgetSnapshot, settings: QuotaSettings, now = Date.now(), history: QuotaSample[] = [],
     latched: ReadonlySet<string> = new Set()): QuotaObservation[] {
     const out: QuotaObservation[] = []
     let provider: BudgetProvider
-    let samples: QuotaSample[]
+    let order: Uint32Array | undefined
     const usage = (connected: boolean, used?: number | null) => connected && typeof used === 'number' ? used : NaN
     const instance = instantiate(undefined, undefined, {
-      select(i: number) { provider = snapshot.providers[i]; samples ??= chronological(history); return !provider.closing },
-      sample_time: (i: number) => samples[i].providerId === provider.id ? samples[i].at : NaN,
-      sample_usage: (i: number) => usage(samples[i].connected, samples[i].usedPercent),
-      same_account: (i: number) => !!samples[i].accountKey && samples[i].accountKey === provider.accountKey,
+      timestamp: (i: number) => history[i].at,
+      sorted(ptr: number, count: number) { order = new Uint32Array(instance.memory.buffer, ptr, count) },
+      select(i: number) { provider = snapshot.providers[i]; return !provider.closing },
+      sample_time: (i: number) => history[i].providerId === provider.id ? history[i].at : NaN,
+      sample_usage: (i: number) => usage(history[i].connected, history[i].usedPercent),
+      same_account: (i: number) => !!history[i].accountKey && history[i].accountKey === provider.accountKey,
       weekly_usage: () => usage(provider.connected, provider.weekly?.usedPercent),
       weekly_reset: () => typeof provider.weekly?.resetAtMs === 'number' ? provider.weekly.resetAtMs : NaN,
       cap_percent: () => providerCap(provider),
@@ -178,7 +174,7 @@ export function createObservationPolicy(usedGains: Gains) {
         const { usedPercent, resetAtMs } = provider.weekly!
         const details = { accountName, usedPercent, remainingPercent: 100 - usedPercent, resetAtMs: resetAtMs! }
         if (pace) {
-          const verdict = paceVerdict(samples, id, accountKey!, now, latched.has(key), providerCap(provider), true)
+          const verdict = paceVerdict(history, id, accountKey!, now, latched.has(key), providerCap(provider), true, order)
           if (verdict) out.push({ ...details, key, rule: 'pace', active: verdict.active, episodeAtMs: now,
             ...(verdict.reading ? { message: paceMessage(verdict.reading) } : {}) })
         }
@@ -278,3 +274,6 @@ export function renderSnapshot({ alarm, db, timeZone, settingModifiedAt, ledgerC
     return chunks.join('')
   } finally { close() }
 }
+
+
+export const titles = JSON.parse(Buffer.from(pace.memory.buffer, pace.titles(), pace.titles_len()).toString()) as Record<QuotaNotice['rule'], string>

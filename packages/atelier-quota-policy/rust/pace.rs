@@ -3,6 +3,7 @@
 #![cfg_attr(target_arch = "wasm32", no_std)]
 
 mod observations;
+mod history;
 mod sprint;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod queries;

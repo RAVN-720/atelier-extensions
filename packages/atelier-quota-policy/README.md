@@ -12,7 +12,7 @@ Run `sh rust/build.sh` here after editing the Rust sources. It runs the native t
 
 Alarm evidence uses a Rust sweep of timestamp-grouped start and end counts. SQLite provides read-only facts and reduces sub-agent counts before they cross the host boundary. A run finishing exactly at an hour boundary is absent from that hour.
 
-The Rust observation policy in `rust/observations.rs` consumes ordered samples directly. Only an unordered host history needs a sorted copy. Each poll gets its own Wasm instance, so a nested gain callback cannot overwrite another account's projection. Run the same build script after changing any Rust module.
+The Rust observation policy in `rust/observations.rs` consumes ordered samples directly. For unordered input Rust sorts a compact index by time and original position. Missing timestamps are skipped and equal timestamps stay in arrival order. The quota reader and gain callback use the same order. Each poll gets its own Wasm instance, so a nested gain callback cannot overwrite another account's projection. Run the same build script after changing any Rust module.
 
 The Rust report renderer reads one cursor at a time and counts open runs as it
 writes them. The bridge preserves host date and decimal formatting and keeps
