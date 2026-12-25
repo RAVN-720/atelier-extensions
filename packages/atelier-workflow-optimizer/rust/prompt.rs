@@ -3,6 +3,7 @@
 mod exposure;
 mod groups;
 mod ranges;
+mod moves;
 mod words;
 use std::cell::RefCell;
 const LIMIT: usize = 1_100_000;
@@ -214,6 +215,7 @@ fn run(data: &[u32], mode: u32) -> Option<Vec<u32>> {
     let (n, m) = (h[0] as usize, h[1] as usize);
     let (left, data) = data.split_at_checked(n.checked_mul(2)?)?;
     let (right, data) = data.split_at_checked(m)?;
+    if mode == 5 { return moves::resolve(left, right); }
     if mode < 2 {
         return Some(pair(left, right, mode == 1));
     }
