@@ -5,7 +5,7 @@
     "zh-TW": "Linear",
     "en": "Linear"
   },
-  "version": "1.9.3",
+  "version": "1.9.4",
   "description": "連接 Linear，管理工單、留言、專案與團隊，並確認任務提出的操作。",
   "main": "./index.cjs",
   "engines": {
