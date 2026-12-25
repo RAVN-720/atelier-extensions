@@ -13,7 +13,7 @@ import { ReleaseInvariantError, ReleaseLifecycleStore, ReleaseWait } from '../sr
 import { ReleaseRemoteError } from '@atelier-main/release-remote-error'
 import { registerExtension, resetExtensionsForTest } from '@atelier-main/extensions/registry'
 import { executeReleaseEffect } from '../src/release-effects'
-import { reconcileStoredReleaseEffects } from '../src/release-effect-recovery'
+import { reconcileStoredReleaseEffects } from '../src/recovery-host'
 import { agentDir } from '@atelier-main/paths'
 import { ValidationError } from '@atelier-main/validation'
 import type { ReleaseEffectKind, ReleaseSubject } from '@atelier-shared/release-lifecycle'

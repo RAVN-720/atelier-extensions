@@ -8,8 +8,7 @@ import {
   releasePolicy, releasePrompt, releaseStageBlocker, releaseStore, releaseVisitReady
 } from './release-runtime'
 import { reattestRelease, recoverReleaseRoute } from './release-route-recovery'
-import { recoverReleaseCompletionReadback } from './release-completion-recovery'
-import { reconcileStoredReleaseEffects } from './release-effect-recovery'
+import { recoverReleaseCompletionReadback, reconcileStoredReleaseEffects } from './recovery-host'
 
 /** The engine behind core's release entry points (src/main/release-feature.ts), on the daemon's own objects. */
 export function createReleaseLifecycleService(host: ReleaseLifecycleHost): ReleaseLifecycleService {

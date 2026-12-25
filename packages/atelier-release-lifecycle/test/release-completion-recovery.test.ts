@@ -67,7 +67,7 @@ import { tasks, workflows, workflowNodes, workflowEdges, taskNodeVisits, taskSta
 import { eq } from 'drizzle-orm'
 import type { ReleaseSubject, ReleaseRoundSubmission } from '@atelier-shared/release-lifecycle'
 import { pump } from '@atelier-main/ticket-engine'
-import { recoverReleaseCompletionReadback } from '../src/release-completion-recovery'
+import { recoverReleaseCompletionReadback } from '../src/recovery-host'
 import { reattestRelease, recoverReleaseRoute } from '../src/release-route-recovery'
 import { closeTask } from '@atelier-main/task-closure'
 import { taskHandlers } from '@atelier-main/task-handlers'
