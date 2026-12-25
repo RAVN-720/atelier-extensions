@@ -38,6 +38,13 @@ describe('seedPromptsOwner', () => {
     expect(mocks.draft).toHaveBeenCalledExactlyOnceWith(id)
   })
 
+  it('leaves the project unset when its name is ambiguous', async () => {
+    for (const id of ['a', 'b', 'c']) db().prepare("INSERT INTO projects (id, name, created_at) VALUES (?, 'Atelier', 0)").run(id)
+    const id = seedPromptsOwner(db())
+    expect(owners()).toMatchObject([{ id, projectId: null }])
+    await flush()
+  })
+
   it('does not recreate an archived owner', async () => {
     seedPromptsOwner(db())
     db().prepare("UPDATE owners SET status='archived' WHERE handle=?").run(PROMPTS_HANDLE)

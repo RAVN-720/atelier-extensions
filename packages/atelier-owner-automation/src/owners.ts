@@ -11,6 +11,12 @@ import type { PromptScoreRun } from '@atelier-main/prompt-score-store'
 import { wasm } from './wake-wasm.json'
 
 type WakeKernel = {
+  owner_limit(index: number): number
+  project_match(count: number, preferred: boolean): number
+  monitor_timeout(value: number, min: number, max: number): number
+  review_due(hour: number, project: boolean): number
+  sample_due(minute: number): number
+  backoff(now: number, failed: number, delay: number): number
   signal(at: number, cursor: number, all: boolean, triaged: boolean, limit: number): number
   untriaged(): number
   signal_count(): number
@@ -34,6 +40,7 @@ type WakeKernel = {
 const compiled = new WebAssembly.Module(Buffer.from(wasm, 'base64'))
 const wakeKernel = () => new WebAssembly.Instance(compiled).exports as unknown as WakeKernel
 const policy = wakeKernel()
+export const bootstrapPolicy: Pick<WakeKernel, 'owner_limit' | 'project_match' | 'monitor_timeout'> = policy
 export const dialogueSince = (now: number) => policy.dialogue_since(now)
 export const wakeTiming: Pick<WakeKernel, 'coverage' | 'remind'> = policy
 
@@ -121,11 +128,11 @@ export function promptScoreWakeReason(run: PromptScoreRun, previous: PromptScore
  * run conversation (owner-runs.ts). The Atelier Owner keeps its own service
  * (atelier-owner.ts) and is never woken here. */
 
-export const OWNERS_TIMING = { taskCoalesceMs: policy.interval(), dailyReviewHour: 9, sampleMinuteOfDay: 8 * 60 + 30 } as const
-export const OWNER_MAX_DAILY_WAKES = 4
+export const OWNERS_TIMING = { taskCoalesceMs: policy.interval(), dailyReviewHour: policy.owner_limit(0), sampleMinuteOfDay: policy.owner_limit(1) } as const
+export const OWNER_MAX_DAILY_WAKES = policy.owner_limit(2)
 /** `<dataDir>/prompts-owner-on`: create the @prompts owner on this install. */
 export const PROMPTS_OWNER_ON_FILE = 'prompts-owner-on'
-export const OWNER_ROTATE_AFTER_MESSAGES = 150
+export const OWNER_ROTATE_AFTER_MESSAGES = policy.owner_limit(3)
 
 type OwnerWakeReason = 'daily_review' | 'task_update' | 'user_waiting' | 'user_mood' | 'quota_pace' | 'prompt_score' | 'task_recovery' | 'project_progress'
 const NOTABLE: TaskState[] = ['done', 'canceled', 'failed', 'waiting', 'missing']
@@ -151,8 +158,9 @@ export function createOwnerLoop(host: OwnerAutomationHost['loop']) {
     const chatId = conversationId ?? ensureOpenOwnerChat(db, owner, now).conversationId
     const open = listOwnerChats(db, ownerId, { archived: false }).some(chat => chat.conversationId === chatId)
     if (!open) return ensureOpenOwnerChat(db, owner, now).conversationId
-    const count = (db.prepare('SELECT count(*) AS n FROM messages WHERE conversation_id=?').get(chatId) as { n: number }).n
-    if (count <= OWNER_ROTATE_AFTER_MESSAGES || residentBusy(db, chatId)) return chatId
+    // One row beyond the threshold is enough, regardless of the conversation size.
+    const long = db.prepare('SELECT 1 FROM messages WHERE conversation_id=? LIMIT 1 OFFSET ?').get(chatId, OWNER_ROTATE_AFTER_MESSAGES)
+    if (!long || residentBusy(db, chatId)) return chatId
     return db.transaction(() => {
       archiveOwnerChat(db, owner, chatId, now)
       return createOwnerChat(db, owner, now).conversationId
@@ -209,12 +217,12 @@ export function createOwnerLoop(host: OwnerAutomationHost['loop']) {
         })
       }
     }
-    if (ownerHour(now) >= OWNERS_TIMING.dailyReviewHour && !projectOwner
+    if (policy.review_due(ownerHour(now), projectOwner)
       && !db.prepare("SELECT 1 FROM owner_wake_log w LEFT JOIN owner_runs r ON r.id=w.run_id WHERE w.owner_id=? AND w.date=? AND w.reason='daily_review' AND (w.run_id IS NULL OR r.id IS NULL OR r.status<>'failed')").get(owner.id, today)) {
       const detail = `daily_review: ${today}`
       due.push({ reason: 'daily_review', standalone: true, detail, commit: { reason: 'daily_review' } })
     }
-    const links = db.prepare('SELECT task_id AS id FROM owner_loop_tasks WHERE owner_id=? ORDER BY created_at DESC LIMIT 200').all(owner.id) as Array<{ id: string }>
+    const links = db.prepare('SELECT task_id AS id FROM owner_loop_tasks WHERE owner_id=? ORDER BY created_at DESC LIMIT ?').all(owner.id, policy.owner_limit(4)) as Array<{ id: string }>
     if (links.length) {
       // Keep only this owner's linked IDs, even with a large recovery history.
       const eligible = new Set(links.map(link => link.id))
@@ -294,8 +302,10 @@ export function createOwnerLoop(host: OwnerAutomationHost['loop']) {
     return due
   }
 
-  function automaticWakesToday(db: Database.Database, ownerId: string, date: string): number {
-    return (db.prepare("SELECT count(DISTINCT at) AS n FROM owner_wake_log WHERE owner_id=? AND date=? AND reason NOT IN ('manual','skipped_limit')").get(ownerId, date) as { n: number }).n
+  function cappedWakesToday(db: Database.Database, ownerId: string, date: string): number {
+    return (db.prepare(`SELECT count(*) AS n FROM (SELECT DISTINCT at FROM owner_wake_log
+      WHERE owner_id=? AND date=? AND at IS NOT NULL AND reason NOT IN ('manual','skipped_limit') LIMIT ?)`)
+      .get(ownerId, date, OWNER_MAX_DAILY_WAKES) as { n: number }).n
   }
 
   /** An automatic wake owns its due cursors until its persisted run settles. */
@@ -313,13 +323,13 @@ export function createOwnerLoop(host: OwnerAutomationHost['loop']) {
       if (hasRunningOwnerRun(db, owner.id, [...AUTOMATIC_WAKE_KINDS])) return
       const today = ownerDateOf(now)
       const failedAt = readOwnerState<number>(db, `owners-failure:${owner.id}`)
-      if (failedAt && now - failedAt < OWNER_WAKE_FAILURE_BACKOFF_MS) return
+      if (policy.backoff(now, failedAt ?? 0, OWNER_WAKE_FAILURE_BACKOFF_MS)) return
       if (ownerQuotaUntil(db, owner.id, now)) return
       const admission = admitOwnerRun({ ownerId: owner.id, now, explicit: false })
       if (!admission.admitted) return
       // A pace episode is rare and latched, and a runaway burn cannot wait for tomorrow's allowance.
       if (!reasons.includes('quota_pace')) {
-        if (automaticWakesToday(db, owner.id, today) >= OWNER_MAX_DAILY_WAKES) {
+        if (cappedWakesToday(db, owner.id, today) >= OWNER_MAX_DAILY_WAKES) {
           // Cursors stay put: the reasons carry over to the next allowed wake.
           if (!db.prepare("SELECT 1 FROM owner_wake_log WHERE owner_id=? AND date=? AND reason='skipped_limit'").get(owner.id, today)) logOwnerWake(db, owner.id, 'skipped_limit', now)
           return
@@ -359,7 +369,7 @@ export function createOwnerLoop(host: OwnerAutomationHost['loop']) {
   const hooks: OwnerMaintenanceHooks = {
     supportsExtensionOwners: true,
     async sampleMetrics(db, now) {
-      if (ownerMinuteOfDay(now) >= OWNERS_TIMING.sampleMinuteOfDay) {
+      if (policy.sample_due(ownerMinuteOfDay(now))) {
         try { await sampleOwnerMetrics(db, ownerDateOf(now), now) } catch (error) { console.error('[owners] metric sampling failed:', error) }
       }
     },

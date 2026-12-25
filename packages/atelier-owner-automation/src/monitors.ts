@@ -1,3 +1,4 @@
+import { bootstrapPolicy } from './owners'
 import type Database from 'better-sqlite3'
 import { statSync } from 'node:fs'
 import { isAbsolute } from 'node:path'
@@ -8,7 +9,7 @@ import type { OwnerTaskState } from '@atelier-main/owner-task-state'
 // Older hosts would kill an unlimited script on the first tick.
 export function scriptTimeout(value: unknown, limits: { minTimeoutMinutes?: number; timeoutMinutes: number }, ErrorType: new (message: string) => Error): number {
   const min = limits.minTimeoutMinutes ?? 1
-  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < min || value > limits.timeoutMinutes) {
+  if (typeof value !== 'number' || !bootstrapPolicy.monitor_timeout(value, min, limits.timeoutMinutes)) {
     throw new ErrorType(min === 0
       ? 'script.timeoutMinutes must be a positive safe integer or 0 for no timeout'
       : `script.timeoutMinutes must be a whole number from ${min} to ${limits.timeoutMinutes}`)
