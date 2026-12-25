@@ -197,3 +197,5 @@ Canvas reply attachments are authorized by the host for the current canvas befor
 The Rust decoder reuses a 64 KiB buffer for canonical base64. The host clears it before
 yielding or closing the file, and keeps Node decoding for noncanonical inputs from older hosts.
 This avoids allocating a second full-size binary payload alongside the encoded image.
+
+The reply scheduler snapshots ordered job IDs before writing back. Only admitted jobs retain their responder data across the pass. Rust resolves pending and failed recipients in a single pass. The host and view share document helpers and contracts.
