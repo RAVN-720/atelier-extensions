@@ -1,5 +1,6 @@
 //! Minute-based calendar math. Host retains the calendar, clock, ids and labels.
 mod calendar;
+mod edit;
 mod repeat;
 mod replan;
 mod report;
@@ -319,6 +320,9 @@ fn now(input: &[f64]) -> Option<Vec<f64>> {
     Some(result)
 }
 fn run(method: u32, v: &[f64]) -> Option<Vec<f64>> {
+    if method == 9 {
+        return edit::edit(v);
+    }
     if method == 7 {
         return replan::replan(v);
     }

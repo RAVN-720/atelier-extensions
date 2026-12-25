@@ -392,3 +392,25 @@ export type ReplanEvent =
   | { kind: 'insert'; minutes: number; title: string }
   /** 「這件今天做不完」: stop the block now; what is left of it goes to tomorrow. */
   | { kind: 'cantFinish'; blockId?: string | null }
+
+export type EditAction =
+  /** A new own focus item; `fixedStart` pins it, else the planner places it. */
+  | { kind: 'add'; item: NewItem; blockId: string; focusItemId: string; seriesId?: string | null }
+  /** Dragged edges of an existing block, minutes of day. */
+  | { kind: 'resize'; blockId: string; start: number; end: number }
+
+export interface EditOutcome {
+  /** The whole day after the edit, ordered by start. */
+  blocks: import('../timebox-placement').PlanBlock[]
+  movedToTomorrow: MovedItem[]
+  changes: ReplanChange[]
+  unchanged: ReplanProposal['unchanged']
+  summary: string
+  warnings: string[]
+  /** Waiting fragments this edit put into fragment blocks. */
+  arrivedFragmentIds: string[]
+  /** Only the touched block changed: nothing else moved, nothing went to tomorrow, no 休息, no arrival, no warning. */
+  onlyTouched: boolean
+  /** The touched block after the edit; null when it went to tomorrow. */
+  touched: import('../timebox-placement').PlanBlock | null
+}

@@ -1,8 +1,8 @@
 // @vitest-environment node
 import { describe,expect,it } from 'vitest'
-import type { FragmentItem,NewItem } from '../../src/shared/contracts/timebox'
+import type { EditAction,FragmentItem,NewItem } from '../../src/shared/contracts/timebox'
 import { newPlanBlock,type PlanBlock } from '../../src/shared/timebox-placement'
-import { planEdit,type EditAction } from '../../src/shared/timebox-edit'
+import { planEdit } from '../../rust/edit.mjs'
 import { DEFAULT_TIMEBOX_SETTINGS,type TimeboxSettings } from '../../src/shared/timebox-rules'
 
 const hm = (text: string) => { const [h, m] = text.split(':').map(Number); return h * 60 + m }
@@ -223,4 +223,19 @@ describe('planEdit: resizing', () => {
     expect(() => edit(resize('film2', '16:20', '16:25'))).toThrow('最短 10 分')
     expect(() => edit(resize('lunch', '11:30', '13:00'))).toThrow('已經過去')
   })
+})
+
+it('keeps edit results independent when allocating a meeting ID re-enters the planner', () => {
+  const input = { settings: DEFAULT_TIMEBOX_SETTINGS, now: 0, live: false, blocks: [], fragments: [],
+    action: add(item({ estimateMinutes: 40 })), meetings: [{ id: 'meeting', title: 'Fixture', start: 600, end: 630 }] }
+  const expected = planEdit({ ...input, newId: ids() })
+  const next = ids()
+  let calls = 0
+  const actual = planEdit({ ...input, newId: () => {
+    calls++
+    edit(add(item({ fixedStart: 720 })), { blocks: canvasDay() })
+    return next()
+  } })
+  expect(calls).toBeGreaterThan(0)
+  expect(actual).toEqual(expected)
 })
