@@ -1,4 +1,4 @@
-import { migrateTimebox } from './main/db/timebox'
+import { migrateTimebox } from './shared/timebox-rules'
 import type { TimeboxHost } from './main/host'
 import { createTimeboxRuntime } from './runtime'
 import { setTimeZone } from './shared/timebox-time'

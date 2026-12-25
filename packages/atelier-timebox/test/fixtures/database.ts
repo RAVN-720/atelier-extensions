@@ -3,7 +3,7 @@ import { and, asc, desc, eq, isNull, ne } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/better-sqlite3'
 import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 import * as tables from '../../src/main/db/schema'
-import { migrateTimebox } from '../../src/main/db/timebox'
+import { migrateTimebox } from '../../src/shared/timebox-rules'
 
 export const events = sqliteTable('events', {
   id: text('id').primaryKey(),

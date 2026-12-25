@@ -16,6 +16,8 @@ interface CalendarPolicy {
 interface Engine extends CalendarPolicy {
   settings_error(start: number, end: number, noStart: boolean, noEnd: boolean, lunchStart: number, lunchEnd: number,
     buffer: number, split: number, restAfter: number, rest: number): number
+  schema_step(index: number, survey: boolean, installed: number): number
+  schema_length(): number
   actions_ptr(): number
   actions_len(): number
   agent_author(stored: boolean, empty: boolean, agent: boolean): number
@@ -40,6 +42,28 @@ interface Engine extends CalendarPolicy {
 const compiled = new WebAssembly.Module(Buffer.from(wasm, 'base64'))
 let instance: Engine | undefined
 const current = () => instance ??= new WebAssembly.Instance(compiled).exports as unknown as Engine
+
+interface TimeboxMigrationDatabase {
+  exec(sql: string): void
+  prepare(sql: string): { all(): unknown[] }
+}
+
+/** The host owns the transaction. No prepared statements survive a schema change. */
+export function migrateTimebox(db: TimeboxMigrationDatabase): void {
+  const api = current()
+  const read = (index: number, survey: boolean, installed = 0) => {
+    const ptr = api.schema_step(index, survey, installed)
+    return Buffer.from(api.memory.buffer, ptr, api.schema_length()).toString().split('\0')
+  }
+  for (let index = 0; ; index++) {
+    const [query, ...names] = read(index, true)
+    if (!query) return
+    if (!names.length) { db.exec(query); continue }
+    const columns = db.prepare(query).all() as Array<{ name: string }>
+    const installed = names.reduce((mask, name, i) => columns.some(row => row.name === name) ? mask | (1 << i) : mask, 0)
+    for (const ddl of read(index, false, installed)) if (ddl) db.exec(ddl)
+  }
+}
 
 export function timeboxActions() {
   const api = current()

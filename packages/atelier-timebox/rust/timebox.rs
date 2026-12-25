@@ -1,5 +1,6 @@
 //! Minute-based calendar math. Host retains the calendar, clock, ids and labels.
 mod calendar;
+mod schema;
 mod procedures;
 mod edit;
 mod guess;
