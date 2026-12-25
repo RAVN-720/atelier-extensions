@@ -72,3 +72,27 @@ it('takes a numeric snapshot and never reads the full report again during a pass
   })
   expect(mocks.build).toHaveBeenCalledOnce()
 })
+
+it('checks provisional dates across whole pages in order and includes the exact change boundary', async () => {
+  const { createEfficiencyMetrics } = await import('../src/owner-metrics')
+  const { default: Sqlite } = await import('better-sqlite3')
+  const db = new Sqlite(':memory:')
+  try {
+    db.exec('CREATE TABLE owner_metric_samples (metric_id TEXT, date TEXT, measured_at INTEGER, error TEXT, PRIMARY KEY(metric_id,date))')
+    const recover = vi.fn(() => true)
+    const service = createEfficiencyMetrics({
+      __efficiency_report: {}, __usage_analytics: {}, __model_request_ledger: {}
+    } as never, {
+      'atelier-owner-scoreboard': { dayEnd: Number },
+      'work-points-v2': { workPointsRecoverable: recover, workPointsChangedAt: () => 10 }
+    } as never)
+    const insert = db.prepare('INSERT INTO owner_metric_samples VALUES(?,?,?,?)')
+    const dates = Array.from({ length: 512 }, (_, i) => String(1000 + i))
+    for (const date of [...dates].reverse()) insert.run('fixture', date, Number(date) % 2 ? 10 : 11, service.POINTS_PROVISIONAL)
+    const read = () => service.revisableEfficiencyDates(db, 'fixture', 'eff_points_v2_per_mtok', 100)
+    expect(read()).toEqual(dates.filter(d => Number(d) % 2))
+    expect(recover).toHaveBeenCalledTimes(256)
+    recover.mockReturnValue(false)
+    expect(read()).toEqual(dates)
+  } finally { db.close() }
+})

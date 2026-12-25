@@ -1,4 +1,4 @@
-import { createSettlement, deliveryRows, pointsPolicy } from './owner-kpi'
+import { intakePolicy, ledgerPages, ledgerPlan, createSettlement, deliveryRows, pointsPolicy } from './owner-kpi'
 import type Database from 'better-sqlite3'
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
@@ -22,7 +22,7 @@ const { lastJsonValue } = host["___shared_model_json"]
  * task once its release tail succeeded or git shows its commit on the default
  * branch, any other task once it is done. Credit is attributed again on every
  * settle (attributeWorkPoints), so a reopen or cancel moves it. The
- * v1 ledger (efficiency-metrics.ts) keeps its intake estimate for routing; v2 stores
+ * v1 ledger keeps its intake estimate for routing; v2 stores
  * that estimate beside the judgment. A reconciler on the owners sweep.
  * Docs: docs/efficiency.md, docs/atelier-owner.md.
  */
@@ -657,4 +657,155 @@ async function reconcileWorkPoints(now: number, deps: WorkPointDeps = {}): Promi
 /** Test hook: the background pass, awaited. */
 const workPointsIdle = () => judging ?? Promise.resolve()
 return { FIBONACCI, get WORK_POINT_ANCHORS() { return workPointAnchors() }, get WORK_POINTS_VERSION() { return workPointsVersion() }, WORK_POINT_RULES, get WORK_POINTS_PROMPT() { return workPointsPrompt() }, snapPoints, parseWorkJudgment, pointSteps, liveEvidence, syncWorkPoints, workPointsSettled, workPointsRecoverable, workPointsChangedAt, attributeWorkPoints, parseNumstat, judgePrompt, workPointsDrift, reconcileWorkPoints, workPointsIdle }
+}
+
+export function createWorkLedger(host: OwnerMetricsHost) {
+  const { getDb } = host["__db"]
+  const { helperCallDir } = host["__helper_call"]
+  const { smallDecision } = host["__model_resolver"]
+  const { runSmallTask } = host["__helper_route"]
+  const { REWORK_VISIT_SQL } = host["__work_rework"]
+  const { lastJsonValue } = host["___shared_model_json"]
+
+  /**
+   * The work ledger: one row per task, scored once from its title and notes,
+   * credited when the task is delivered and discounted by rework. It is a
+   * reconciler over `tasks` run on the owners sweep, not a hook at the places
+   * that write a task's status.
+   */
+
+  interface WorkAssessment { dimensions: { effort: number; uncertainty: number; scope: number; verification: number }; reason: string; model: string }
+
+  const plan = ledgerPlan()
+  const { WORK_LEDGER_PROMPT, MAX_ATTEMPTS, BATCH, TEXT_LIMIT, ASSESS_TIMEOUT_MS } = plan
+  const DIMENSIONS = ['effort', 'uncertainty', 'scope', 'verification'] as const
+  const clamp = (x: number) => intakePolicy().dimension(x)
+  const creditOf = (points: number, rework: number, reopens: number) => intakePolicy().intake_credit(points, rework, reopens)
+
+  const pointsOf = ({ dimensions: d }: WorkAssessment) => intakePolicy().intake_points(d.effort, d.uncertainty, d.scope, d.verification)
+
+  function parseWorkAssessment(text: string, model = smallDecision('intake').model!): WorkAssessment | null {
+    const value = lastJsonValue(text, '{')
+    const raw = value && typeof value === 'object' ? (value as Record<string, unknown>).dimensions : null
+    if (!raw || typeof raw !== 'object') return null
+    const dims = raw as Record<string, unknown>
+    if (!DIMENSIONS.every(key => typeof dims[key] === 'number' && Number.isFinite(dims[key]))) return null
+    const reason = (value as Record<string, unknown>).reason
+    return {
+      dimensions: { effort: clamp(dims.effort as number), uncertainty: clamp(dims.uncertainty as number), scope: clamp(dims.scope as number), verification: clamp(dims.verification as number) },
+      reason: typeof reason === 'string' ? reason.trim().slice(0, 500) : '',
+      model
+    }
+  }
+
+  /** Rework rounds of a task: its visits that are rework (`REWORK_VISIT_SQL`). */
+  function reworkRoundsOf(taskId: string): number {
+    const row = getDb().$client.prepare(`SELECT COUNT(*) AS n FROM task_node_visits v WHERE v.task_id = ? AND ${REWORK_VISIT_SQL}`).get(taskId) as { n: number }
+    return row.n
+  }
+
+  type Assess = (taskText: string) => Promise<WorkAssessment>
+
+  /** The task's project, whose account rule picks the helper account (core's legacy-account-scope taskProjectId). */
+  function taskProjectId(taskId: string): string | null {
+    const task = getDb().$client.prepare(plan.sql.project).get(taskId) as { projectId: string | null } | undefined
+    return task?.projectId ?? null
+  }
+
+  async function assessWithCodex(taskId: string, taskText: string): Promise<WorkAssessment> {
+    const result = await runSmallTask('intake', {
+      usage: { purpose: 'work-ledger', sourceId: taskId },
+      projectId: taskProjectId(taskId),
+      prompt: `${WORK_LEDGER_PROMPT}\n\nTask:\n${taskText}`,
+      cwd: helperCallDir(),
+      textOnly: true,
+      includeMcp: false,
+      readOnly: true,
+      // A hung call would hold the single-flight slot and stop all scoring.
+      timeoutMs: ASSESS_TIMEOUT_MS
+    })
+    const parsed = parseWorkAssessment(result.reply, result.model)
+    if (!parsed) throw new Error('work ledger: assessment reply was not valid JSON')
+    return parsed
+  }
+
+  function ensureUnits(now: number): void {
+    const db = getDb().$client
+    const meta = db.prepare(plan.sql.installed).get() as { value: string } | undefined
+    const installedAt = meta ? Number(meta.value) : now
+    db.prepare(plan.sql.ensure).run(installedAt, now, now)
+  }
+
+  enum Action { Keep, Cancel, Restore, Reopen, Credit, Recredit }
+  interface Joined {
+    taskId: string; points: number | null; reopens: number; completedAt: number | null
+    current: string; previous: string; changed: number
+  }
+
+  function applyCredits(now: number): void {
+    const db = getDb().$client
+    // Finish each read before writing to its table. A task's key never changes,
+    // and the transaction keeps successive pages on a single snapshot.
+    const cancel = db.prepare(plan.sql.cancel)
+    const open = db.prepare(plan.sql.open)
+    const credit = db.prepare(plan.sql.credit)
+    db.transaction(() => {
+      for (const rows of ledgerPages<Joined>(db, plan.sql.page, plan.sql.next, 'taskId')) {
+        for (const row of rows) {
+          const { taskId, current, previous, points, completedAt } = row
+          const action = intakePolicy().ledger_action(current === 'canceled', current === 'done', previous === 'canceled',
+            previous === 'credited', points !== null, !!row.changed)
+          const reopens = row.reopens + Number(action === Action.Reopen || action === Action.Recredit)
+          if (action === Action.Cancel) cancel.run(completedAt ?? now, now, taskId)
+          else if (action === Action.Restore || action === Action.Reopen) open.run(reopens, now, taskId)
+          else if (action === Action.Credit || action === Action.Recredit) {
+            const rework = reworkRoundsOf(taskId)
+            credit.run(creditOf(points!, rework, reopens), completedAt ?? now, completedAt, rework, reopens, now, taskId)
+          }
+        }
+      }
+    })()
+  }
+
+  let assessing: Promise<void> | null = null
+
+  async function assessBatch(now: number, assess: Assess | undefined): Promise<void> {
+    const db = getDb().$client
+    const rows = db.prepare(plan.sql.assessment).all(MAX_ATTEMPTS, now, BATCH) as Array<{ taskId: string; attempts: number; title: string; notes: string | null }>
+    for (const row of rows) {
+      const text = `${row.title}\n\n${(row.notes ?? '').slice(0, TEXT_LIMIT)}`
+      try {
+        const a = await (assess ? assess(text) : assessWithCodex(row.taskId, text))
+        if (!host.isCurrent()) return
+        // The score is frozen on first success.
+        db.prepare(plan.sql.freeze)
+          .run(pointsOf(a), JSON.stringify({...a,policyIdentity:host.policyIdentity}), now, now, row.taskId)
+      } catch (error) {
+        if (!host.isCurrent()) return
+        const attempts = row.attempts + 1
+        db.prepare(plan.sql.retry)
+          .run(attempts, intakePolicy().next_attempt(now, attempts), now, row.taskId)
+        console.error(`[work-ledger] assessing ${row.taskId} failed:`, error instanceof Error ? error.message : error)
+      }
+    }
+    // A task delivered before it was scored is credited as soon as it is.
+    if (rows.length) applyCredits(now)
+  }
+
+  /**
+   * One ledger pass: add rows for new tasks, settle credits, and start scoring
+   * up to two unscored tasks in the background (single-flight). Resolves
+   * without waiting for the scoring.
+   */
+  async function reconcileWorkLedger(now: number, deps: { assess?: Assess } = {}): Promise<void> {
+    ensureUnits(now)
+    applyCredits(now)
+    if (assessing) return
+    const release = host.tryBegin(getDb().$client, 'work-ledger')
+    if (!release) return
+    assessing = assessBatch(now, deps.assess)
+      .catch(error => console.error('[work-ledger] assessment failed:', error))
+      .finally(() => { assessing = null; release() })
+  }
+  return { WORK_LEDGER_PROMPT, pointsOf, creditOf, parseWorkAssessment, reworkRoundsOf, reconcileWorkLedger }
 }
