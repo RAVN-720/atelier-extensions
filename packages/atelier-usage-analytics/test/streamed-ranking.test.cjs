@@ -121,3 +121,23 @@ test('uses host pacing rows without requesting task identities or changing total
     createUsageAnalytics({ ...host, pacingWork: () => ({ work: [], points }) }).pacing(range, now))
   assert.throws(() => createUsageAnalytics({ ...current, pacingRows() { throw Error('read failed') } }).pacing(range, now), /read failed/)
 })
+
+test('Rust resolves linked tasks, deleted items and automation labels before projecting winners', () => {
+  const rows = [
+    row('deleted-123', { taskTitle: null }),
+    row('empty', { taskTitle: '' }),
+    row('chat', { source: 'chat', chatTaskId: 'linked', chatTaskTitle: 'Linked', ownerName: 'Hidden' }),
+    row('owner', { source: 'chat', ownerName: 'Example', chatTitle: 'Hidden' }),
+    row('gone', { source: 'chat', chatTitle: null }),
+    row('v', { source: 'voice' }), row('n', { source: 'narration', label: '' }),
+    row('x', { source: 'bot', label: 'Job' })
+  ]
+  const result = createUsageAnalytics({ ...host, rankingRows: () => rows }).ranking(window)
+  assert.deepEqual(result.entries.map(e => [e.kind, e.id, e.label, e.openable]), [
+    ['task', 'deleted-123', '已刪除的任務', false], ['task', 'empty', '', true],
+    ['task', 'linked', 'Linked', true], ['chat', 'gone', '已刪除的對話', false],
+    ['session', 'owner', '負責人：Example', true], ['session', 'label:語音', '語音', false],
+    ['session', 'label:旁白', '旁白', false], ['session', 'label:Job', 'Job', false]
+  ])
+  assert.equal(result.entries[0].detail, 'deleted-')
+})
