@@ -10,8 +10,7 @@ import { tasks } from '@atelier-main/db/schema'
 import { taskChatDispatch } from '@atelier-main/task-chat'
 import { pendingTaskPriorities } from '@atelier-main/task-start'
 import { diskCleanupHost as coreHost, hostAgentDiskCleanupHost as coreHostAgent, syncHostDiskCleanup } from '@atelier-main/disk-cleanup'
-import { activate, createDiskCleanupService, sampleDisk, DISK_POLL_MS, COOLDOWN_MS, SETTLE_GRACE_MS, PRUNE_INTERVAL_MS, SKILL_PATH, type ArtifactPruneSummary, type DiskCleanupDeps, type DiskCleanupHost } from '../src'
-import { migrateDiskCleanup } from '../src/migration'
+import { activate, migrateDiskCleanup, createDiskCleanupService, sampleDisk, DISK_POLL_MS, COOLDOWN_MS, SETTLE_GRACE_MS, PRUNE_INTERVAL_MS, SKILL_PATH, type ArtifactPruneSummary, type DiskCleanupDeps, type DiskCleanupHost } from '../src'
 
 // Pin the original lines (retention below max(30 GiB, 15%), task at 90% usage) so these cases
 // do not move with the core's thresholds; the two-line case below sets both lines itself.

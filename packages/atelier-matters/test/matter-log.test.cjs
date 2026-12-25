@@ -152,3 +152,25 @@ it('takes the last section, preserves UTF-16 and normalizes CRLF only inside the
   const text = '## What this is\r\nOld\r\n## WHAT THIS IS\r\n🪁\r\nTwo\r\n## Identifiers\r\n* Name: Alpha: Beta'
   assert.deepEqual(parseMatterAgents(text), { summary: '🪁\nTwo', doneCondition: '', identifiers: { Name: 'Alpha: Beta' } })
 })
+
+it('streams UTF-8, legacy markers, long lines and a final line without newline across read boundaries', () => {
+  const { readMatterLog } = require('../dist/matter-log.js')
+  const { mkdtempSync, rmSync, writeFileSync } = require('node:fs')
+  const { join } = require('node:path')
+  const folder = mkdtempSync(join(require('node:os').tmpdir(), 'matter-log-'))
+  try {
+    const path = join(folder, 'log.md')
+    assert.deepEqual(readMatterLog(path), [])
+    const heading = '## 2026-01-01T8:05\r\n'
+    const start = 'x'.repeat(65535 - heading.length - 1) + '\n' + heading
+    const long = '🌊'.repeat(50000)
+    const text = start + '\n- Ada 確認結案\r\n- ' + long + '\n# End\nignored\n## 2026-01-02 10:05\n- 結尾'
+    const options = { userName: 'Ada', timeZone: 'Asia/Taipei' }
+    writeFileSync(path, text)
+    const result = readMatterLog(path, options)
+    assert.deepEqual(result, parseMatterLog(text, options))
+    assert.deepEqual(result.map(row => row.marker), ['closed', null])
+    assert.deepEqual(result[0].lines, ['Ada 確認結案', long])
+    assert.deepEqual(result[1].lines, ['結尾'])
+  } finally { rmSync(folder, { recursive: true, force: true }) }
+})

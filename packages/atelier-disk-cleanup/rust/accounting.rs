@@ -115,6 +115,60 @@ pub extern "C" fn reopen(
     }
 }
 #[no_mangle]
+pub extern "C" fn max_tasks_per_day() -> u32 {
+    4
+}
+#[no_mangle]
+pub extern "C" fn day_start(now: f64) -> f64 {
+    now - 24. * 3_600_000.
+}
+
+/// 0 = hold, 1 = open, 2 = no-space-freed notice, 3 = daily cap notice.
+/// A dip during an open run counts just like a dip after it. Repeated
+/// account waits never restart the pressure or escalation clock.
+#[no_mangle]
+pub extern "C" fn episode(
+    at: f64,
+    used: f64,
+    below: f64,
+    started: f64,
+    finished: f64,
+    previous: f64,
+    freed: bool,
+    nothing: bool,
+    notified: f64,
+    warned: bool,
+    capped: bool,
+    cap_reported: bool,
+) -> u32 {
+    let prior = !started.is_nan();
+    let continuous = below.is_nan() || below < started;
+    if prior
+        && !reopen(
+            continuous,
+            freed,
+            at - finished,
+            at - notified,
+            previous,
+            used,
+        )
+    {
+        return if continuous && nothing && !warned {
+            2
+        } else {
+            0
+        };
+    }
+    if !capped {
+        1
+    } else if prior && !cap_reported {
+        3
+    } else {
+        0
+    }
+}
+
+#[no_mangle]
 pub extern "C" fn recovered(
     worktrees: bool,
     disk_check: bool,
@@ -219,5 +273,50 @@ mod tests {
         assert_eq!(deduction(100., 150., 20., 4., 24.), 28.);
         assert_eq!(deduction(100., 121., 20., 4., 24.), 21.);
         assert_eq!(deduction(120., 100., 20., 4., 24.), 0.);
+    }
+    #[test]
+    fn episodes_preserve_limit_and_notice_priority() {
+        let now = 2. * cooldown();
+        let check = |below, freed, warned, cap, reported| {
+            episode(
+                now,
+                90.,
+                below,
+                10.,
+                now - 1.,
+                90.,
+                freed,
+                !freed,
+                now - 1.,
+                warned,
+                cap,
+                reported,
+            )
+        };
+        assert_eq!(check(f64::NAN, false, false, true, false), 2);
+        assert_eq!(check(9., false, true, true, false), 0);
+        assert_eq!(check(10., false, false, true, false), 0);
+        assert_eq!(check(9., true, false, true, false), 3);
+        assert_eq!(check(9., true, false, true, true), 0);
+        assert_eq!(check(9., true, false, false, false), 1);
+        assert_eq!(
+            episode(
+                now,
+                90.,
+                f64::NAN,
+                f64::NAN,
+                now,
+                90.,
+                false,
+                false,
+                now,
+                false,
+                false,
+                false
+            ),
+            1
+        );
+        assert_eq!(day_start(86_400_010.), 10.);
+        assert_eq!(max_tasks_per_day(), 4);
     }
 }
