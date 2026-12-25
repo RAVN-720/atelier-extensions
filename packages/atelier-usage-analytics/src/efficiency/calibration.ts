@@ -1,12 +1,17 @@
 import { wasm } from '../policy-wasm.json'
 
+interface DeliveryEngine {
+  delivery_usage(task: number, lane: number, model: number, requests: number, input: number, write: number,
+    cached: number, output: number, reasoning: number, headline: number): boolean
+  delivery_task(task: number, points: number, tier: number, project: number): boolean
+}
 interface StepEngine {
   step_usage(record: number, model: number, subagent: number, retry: number, requests: number, input: number,
     write: number, cached: number, output: number, reasoning: number, headline: number): boolean
   step_attempt(record: number, step: number, cell: number, visit: number, task: number,
     redo: number, retained: number, known: number): boolean
 }
-interface Engine extends StepEngine {
+interface Engine extends StepEngine, DeliveryEngine {
   memory: WebAssembly.Memory
   reserve(length: number): number
   evaluate(method: number): number
@@ -26,6 +31,12 @@ export function evaluateRanking<T>(feed: (push: Engine['rank_run']) => void): T 
 }
 
 // Report data lives in one instance even if a host classifier re-enters.
+export function evaluateDelivery<T>(feed: (engine: DeliveryEngine) => void): T {
+  const guest = new WebAssembly.Instance(moduleBytes).exports as unknown as Engine
+  feed(guest)
+  return result<T>(guest, 6)
+}
+
 export function evaluateSteps<T>(feed: (engine: StepEngine) => void): T {
   const guest = new WebAssembly.Instance(moduleBytes).exports as unknown as Engine
   feed(guest)

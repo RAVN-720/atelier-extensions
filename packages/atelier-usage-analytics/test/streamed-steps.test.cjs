@@ -44,7 +44,7 @@ test('keeps repeated records, retries, empty attempts and model order on both ho
   let closed = 0
   const current = report(reportHost(6, true, { close: () => { closed++ } }))
   assert.deepEqual(current, legacy)
-  assert.equal(closed, 5)
+  assert.equal(closed, 6)
   assert.equal(current.steps[0].attempts, 6)
   assert.equal(current.steps[0].visits, 3)
   assert.deepEqual(current.steps[0].models.map(m => [m.model, m.tokens.headline]), [['m0', 5], ['m1', 10]])
@@ -61,4 +61,38 @@ test('closes the record iterator after classifier failure and isolates nested re
     select: () => { assert.equal(report(reportHost(4, true)).steps[0].attempts, 4); return null }
   }))
   assert.deepEqual(outer, report(reportHost(6, false)))
+})
+
+function deliveryHost(stream, count = 8) {
+  const host = reportHost(0, stream)
+  const read = host.efficiency.reportReads()
+  function* rows(sql) {
+    if (sql.includes('SELECT d.task_id AS id')) {
+      for (let n = 0; n < count; n++) yield { id: 't' + n, points: n + .5, assessment: null }
+    } else if (sql.includes('FROM task_ledger GROUP BY task_id,lane,runtime,model,reasoning_effort')) {
+      for (let j = 0; j < 5; j++) for (let i = count - 2; i >= 0; i--) {
+        const input = i % 5 === 0 ? 0 : i + 1
+        yield {
+          taskId: 't' + i, lane: j % 2 ? 'codex1' : 'codex2', model: 'm' + j, runtime: 'local', effort: null,
+          requests: 1, uncachedInput: input, cacheWrite: 0, cachedInput: 2, output: 0,
+          reasoning: 0, headline: input
+        }
+      }
+    }
+  }
+  read.all = sql => [...rows(sql)]
+  if (stream) read.iterate = rows
+  return host
+}
+
+test('keeps cache-only credit separate from actual model usage and preserves the first model order', () => {
+  const result = report(deliveryHost(true))
+  assert.deepEqual(result, report(deliveryHost(false)))
+  assert.equal(result.totals.tasksDelivered, 8)
+  assert.equal(result.totals.creditedPoints, 32)
+  assert.deepEqual(result.totals.models.map(m => m.model), ['m0', 'm1', 'm2', 'm3', 'm4'])
+  assert.equal(result.totals.models[0].tokens.cachedInput, 14)
+  const unknown = result.groups.find(group => group.dimension === 'model' && group.key === 'unknown')
+  assert.equal(unknown.tasks, 3)
+  assert.equal(unknown.points, 13.5)
 })
