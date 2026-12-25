@@ -66,3 +66,5 @@ Rust computes interval availability, buffered gaps, focus splits, fragment packi
 Run `sh rust/build.sh` after editing the kernel with the Rust `wasm32-unknown-unknown` target installed. The script runs native tests, builds the embedded module and updates checksums. Run `npm run build`, `npm test` and `npm run test:view` to verify the extension.
 
 Replanning sends numeric block slots and event timing to Rust once per preview. The guest holds meetings and settled blocks fixed, moves focus parts in order, fits fragments in the remaining gaps and ranks deferrals. The host formats the comparison, keeps original titles and IDs, and supplies a new ID only for an insertion. No schedule changes are applied during a preview.
+
+Rust chooses how to synchronize an event with its original calendar and bounds its finish minute. After a provider call, the host refreshes the individual link by block ID and date so concurrent changes are visible without reading the full day for each block.

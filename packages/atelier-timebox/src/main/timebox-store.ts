@@ -205,10 +205,16 @@ export function createTimeboxStore(host: Pick<TimeboxHost, 'storage'>) {
   }
 
   /** Focus and fragment blocks of a day, including removed ones whose event still exists. */
-  function calendarLinks(date: string): CalendarLinkRow[] {
-    return getDb().select().from(timeboxBlocks).where(eq(timeboxBlocks.date, date)).all()
+  function calendarLinks(date: string, id?: string): CalendarLinkRow[] {
+    // Refresh a single link after awaiting the provider. An event may have
+    // moved to a different date or disappeared while the request was in flight.
+    const sameDay = eq(timeboxBlocks.date, date)
+    const where = id === undefined ? sameDay : and(eq(timeboxBlocks.id, id), sameDay)
+    const { id: blockId, date: day, kind, title, start, end, partIndex, partCount, calendarEventId, calendarSource, calendarWritten, removedAt } = timeboxBlocks
+    return getDb().select({ id: blockId, date: day, kind, title, start, end, partIndex, partCount, calendarEventId, calendarSource, calendarWritten, removedAt })
+      .from(timeboxBlocks).where(where).all()
       .filter(row => (row.kind === 'focus' || row.kind === 'fragment') && (row.removedAt === null || row.calendarEventId !== null))
-      .map(row => ({ id: row.id, date: row.date, kind: row.kind, title: row.title, start: row.start, end: row.end, partIndex: row.partIndex, partCount: row.partCount, calendarEventId: row.calendarEventId, calendarSource: row.calendarSource, calendarWritten: row.calendarWritten, removed: row.removedAt !== null }))
+      .map(({ removedAt, ...link }) => ({ ...link, removed: removedAt !== null }))
   }
 
   function recordCalendarWrite(blockId: string, link: { eventId: string | null; source: string | null; written: string | null }): void {

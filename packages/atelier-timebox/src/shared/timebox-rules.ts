@@ -8,7 +8,12 @@ import { addDays, isTimeboxDate, weekdayName } from './timebox-time'
 
 import { wasm } from './timebox-wasm.json'
 
-interface Engine {
+interface CalendarPolicy {
+  calendar_route(linked: boolean, available: boolean, internal: boolean, localDefault: boolean, removed: boolean): number
+  calendar_write(linked: boolean, sameProvider: boolean, sameSignature: boolean): number
+  calendar_end(start: number, end: number, minute: number): number
+}
+interface Engine extends CalendarPolicy {
   triage_limit(key: number): number
   blocking(stage: boolean, visit: boolean, running: boolean, awaiting: boolean, same: boolean): number
   morning(blocking: boolean, elapsed: number): number
@@ -29,6 +34,8 @@ interface Engine {
 const compiled = new WebAssembly.Module(Buffer.from(wasm, 'base64'))
 let instance: Engine | undefined
 const current = () => instance ??= new WebAssembly.Instance(compiled).exports as unknown as Engine
+
+export const calendarPolicy = (): CalendarPolicy => current()
 
 /** Numeric planner ABI. Read results before calling another method. */
 export function schedule(method: number, size: number, write: (data: Float64Array) => void): Float64Array {

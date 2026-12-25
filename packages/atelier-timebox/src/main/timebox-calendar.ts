@@ -1,4 +1,5 @@
 import type { CalendarBusyEvent as BusyEvent, CalendarBlockWrite, CalendarSource as TimeboxCalendarSource } from './calendar-contract'
+import { calendarPolicy } from '../shared/timebox-rules'
 import { minuteOfDay } from '../shared/timebox-time'
 
 import type { TimeboxHost } from './host'
@@ -47,36 +48,39 @@ export function createTimeboxCalendar(host: TimeboxHost, store: TimeboxStore) {
 
   /** Brings the calendar in line with the stored plan: create, update, or remove each Atelier block's event. */
   async function syncDay(date: string): Promise<boolean> {
+    const policy = calendarPolicy()
+    const SKIP = 0, EXISTING = 2, REMOVE = 3, MOVE = 4
     const defaultSource = timeboxCalendarSource()
     const day = readStoredDay(date)
-    const finished = new Map((day?.blocks ?? []).map(block => [block.id, block.finishedAt]))
+    const finished = new Map<string, number>()
+    for (const block of day?.blocks ?? []) if (block.finishedAt) finished.set(block.id, block.finishedAt)
     let changed = false
     for (const link of calendarLinks(date)) {
       try {
         const existing = link.calendarEventId
           ? (link.calendarSource === defaultSource.kind ? defaultSource : sourceOfKind(link.calendarSource))
           : null
-        // Preserve a link until its original provider is available. Only move blocks off the internal calendar.
-        if (link.calendarEventId && !existing) continue
-        const writer = existing && existing.kind !== 'internal' ? existing : defaultSource
-        if (link.removed || (existing && existing.kind !== writer.kind)) {
-          if (link.calendarEventId && existing) {
-            await existing.removeBlock(link.calendarEventId)
-            recordCalendarWrite(link.id, { eventId: null, source: null, written: null }); changed = true
-          }
-          if (link.removed) continue
+        const route = policy.calendar_route(!!link.calendarEventId, !!existing, existing?.kind === 'internal',
+          defaultSource.kind === 'internal', link.removed)
+        if (route === SKIP) continue
+        if (route === REMOVE || route === MOVE) {
+          await existing!.removeBlock(link.calendarEventId!)
+          recordCalendarWrite(link.id, { eventId: null, source: null, written: null })
+          changed = true
+          if (route === REMOVE) continue
         }
-        const finishedAt = finished.get(link.id) ?? null
-        const end = finishedAt ? Math.max(link.start + 1, Math.min(link.end, minuteOfDay(finishedAt))) : link.end
+        const writer = route === EXISTING ? existing! : defaultSource
+        const finishedAt = finished.get(link.id)
+        const end = finishedAt ? policy.calendar_end(link.start, link.end, minuteOfDay(finishedAt)) : link.end
         const write: CalendarBlockWrite = { blockId: link.id, date, kind: link.kind as 'focus' | 'fragment', title: partTitle(link), start: link.start, end, description: internalNote(link.kind as 'focus' | 'fragment') }
         const signature = `${write.start}-${write.end} ${write.title}`
-        const current = calendarLinks(date).find(row => row.id === link.id)!
-        if (current.calendarEventId && current.calendarSource === writer.kind) {
-          if (current.calendarWritten === signature) continue
-          if (await writer.updateBlock(current.calendarEventId, write) !== 'not_found') {
-            recordCalendarWrite(link.id, { eventId: current.calendarEventId, source: writer.kind, written: signature }); changed = true
-            continue
-          }
+        const [current] = calendarLinks(date, link.id)
+        const action = policy.calendar_write(!!current.calendarEventId, current.calendarSource === writer.kind, current.calendarWritten === signature)
+        if (action === SKIP) continue
+        if (action === EXISTING && await writer.updateBlock(current.calendarEventId!, write) !== 'not_found') {
+          recordCalendarWrite(link.id, { eventId: current.calendarEventId, source: writer.kind, written: signature })
+          changed = true
+          continue
         }
         recordCalendarWrite(link.id, { eventId: await writer.createBlock(write), source: writer.kind, written: signature }); changed = true
       } catch (error) {

@@ -151,6 +151,10 @@ describe('planning', () => {
       const keep = links.find(link => link.title === 'Keep this block')!
       const drop = links.find(link => link.title === 'Remove this block')!
 
+      expect(calendarLinks(DATE, keep.id)).toEqual([keep])
+      expect(calendarLinks('2026-11-10', keep.id)).toEqual([])
+      expect(calendarLinks(DATE, 'missing-block')).toEqual([])
+
       resetExtensionsForTest()
       sql('UPDATE timebox_blocks SET title = ? WHERE id = ?', 'Changed during outage', keep.id)
       sql('UPDATE timebox_blocks SET removed_at = ? WHERE id = ?', current, drop.id)
