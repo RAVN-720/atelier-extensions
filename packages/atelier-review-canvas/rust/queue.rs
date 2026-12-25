@@ -1,10 +1,10 @@
 //! IDs are local to one durable queue snapshot. Slot zero represents a
 //! running canvas or a row deferred to the next pass.
-mod mentions;
 mod attachments;
-mod pages;
-mod order;
 mod materialize;
+mod mentions;
+mod order;
+mod pages;
 fn whitespace(c: char) -> bool {
     c == '\u{feff}' || (c.is_whitespace() && c != '\u{85}')
 }
@@ -112,7 +112,10 @@ mod tests {
         assert!(start_queued(true, 1));
         for input in 0u32..4096 {
             let statuses: Vec<u32> = (0..6).map(|i| (input >> (2 * i)) & 3u32).collect();
-            let state = statuses.iter().enumerate().fold(1, |s, (i, &v)| recipient(s, v, i as u32));
+            let state = statuses
+                .iter()
+                .enumerate()
+                .fold(1, |s, (i, &v)| recipient(s, v, i as u32));
             let mut outcome = 1;
             for status in [2, 3] {
                 if let Some(i) = statuses.iter().position(|&v| v == status) {
@@ -120,8 +123,58 @@ mod tests {
                     break;
                 }
             }
-            if statuses.contains(&0) { outcome &= !3; }
+            if statuses.contains(&0) {
+                outcome &= !3;
+            }
             assert_eq!(settlement(state), outcome);
         }
     }
+}
+
+// Session instructions, run history and responder arrays are not part of
+// the liveness check. Re-read generation and proof on every check.
+const READS: &str = concat!(
+    "SELECT status,token_hash,generation FROM canvas_reply_jobs WHERE id=?\0",
+    "SELECT generation FROM canvas_sessions WHERE canvas_id=?\0",
+    "SELECT id,title,current_rev FROM canvases WHERE host_kind=? AND host_id=? AND id<>?\0",
+    "SELECT id FROM canvas_threads WHERE canvas_id=? AND removed_at IS NULL ORDER BY number\0",
+);
+#[no_mangle]
+pub extern "C" fn reads_ptr() -> *const u8 {
+    READS.as_ptr()
+}
+#[no_mangle]
+pub extern "C" fn reads_len() -> usize {
+    READS.len()
+}
+
+// A retry gets one fresh session, and only after the first attempt has
+// released its transport, run context and image files.
+#[no_mangle]
+pub extern "C" fn retry_turn(
+    owner: bool,
+    recovery: bool,
+    remaining: bool,
+    validation: bool,
+    missing: bool,
+    unavailable: bool,
+) -> bool {
+    !owner && !recovery && remaining && (validation || missing || unavailable)
+}
+#[test]
+fn one_retry_for_agent_only() {
+    for flags in 0..64 {
+        let bit = |i| flags & (1 << i) != 0;
+        assert_eq!(
+            retry_turn(bit(0), bit(1), bit(2), bit(3), bit(4), bit(5)),
+            flags & 7 == 4 && flags >= 8
+        );
+    }
+    assert_eq!(
+        READS
+            .split_terminator('\0')
+            .map(|sql| sql.matches('?').count())
+            .collect::<Vec<_>>(),
+        [1, 1, 3, 1]
+    );
 }

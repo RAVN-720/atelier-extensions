@@ -321,7 +321,32 @@ function proposal(phase, running, pending) {
   return actions[(idle ??= guest()).proposal(phase, running, pending)]
 }
 const limits = () => ({ runsPerDay: (idle ??= guest()).daily_limit() })
+// Borrow both strings during one synchronous, non-reentrant check.
+// Drop slots on errors as well as success. A large sort arena is disposable.
+let inspector, guide
+const input = ['', '']
+function shape(mode, left, right = '') {
+  const api = inspector ??= guest({
+    unit: (row, i) => input[row].charCodeAt(i),
+    read(row, offset, data, at, size) { put(data, at, input[row], offset, size); return size }
+  })
+  input[0] = left
+  input[1] = right
+  try { return api.shape(mode, left.length, right.length) }
+  finally {
+    input[0] = input[1] = ''
+    if (api.memory.buffer.byteLength > 1024 * 1024) inspector = undefined
+  }
+}
+const marked = text => !!shape(0, text)
+const columns = text => shape(1, text)
+const sameLinks = (a, b) => a === b || (!a.includes('](') && !b.includes('](')) || !!shape(2, a, b)
+function planGuide() {
+  const api = idle ??= guest()
+  return guide ??= Buffer.from(api.memory.buffer, api.guide_ptr(), api.guide_len()).toString()
+}
 module.exports = {
+  marked, columns, sameLinks, planGuide,
   ...reader.editor, proposal, limits, sentenceTexts, sentenceSpan, spansOverlap, layoutKernel, readPositions,
   exposesHiddenText, draftCells, pairSentences, draftSentences, matches, diffText, supersededByOverlap, instructionGroups
 }

@@ -355,3 +355,54 @@ it('reuses the last matching image and skips unrelated historical pages without 
     report: { cases: [{ id: 'sample', title: 'Sample', after: { text: 'text only' } }] } })
   expect(next.doc.pages[0].blocks[0].text).toBe('text only')
 })
+
+it('closes the original context and transport before a session retry', async () => {
+  const phases: string[] = []
+  const f = fixture({
+    startCanvasTurnMcp: async () => ({ url: 'http://127.0.0.1:1/mock', close: async () => { phases.push('close') } }),
+    canvasRunContext: () => ({ environment: {}, onSpawn: () => {}, release: () => { phases.push('release') } })
+  })
+  f.enqueue('canvas', 'retry')
+  await f.first.drainCanvasReplies(async () => {
+    phases.push('attempt')
+    if (phases.length === 1) throw Object.assign(new Error('fixture'), { code: 'SESSION_NOT_FOUND' })
+    return answer('resumed')
+  })
+  expect(phases).toEqual(['attempt', 'release', 'close', 'attempt', 'release', 'close'])
+  expect(f.replies()).toEqual([{ id: 'agent:retry', body: 'resumed' }])
+})
+
+it('uses one message with thread validation and respects absent projected revisions', async () => {
+  const canvasPageTitles = vi.fn((id: string) => id === 'gone' ? undefined : [{ id: 'page', title: 'Short' }])
+  const canvasDoc = vi.fn(() => ({ pages: [] }))
+  const f = fixture({ canvasPageTitles, canvasDoc, canvasMessages: () => { throw Error('Unexpected full thread') } })
+  f.enqueue('canvas', 'request')
+  f.db.exec("INSERT INTO canvases VALUES ('other','task','task',2,'Other'), ('gone','task','task',9,'Missing')")
+  f.db.exec("UPDATE canvas_messages SET thread_id='changed' WHERE id='request'")
+  const prompts: Array<Record<string, unknown>> = []
+  await f.first.drainCanvasReplies(async options => { prompts.push(JSON.parse(options.prompt)); return answer('ok') })
+  expect(prompts[0].requests).toEqual([{ messageId: 'request', threadId: 'thread-request', appliedEdits: [] }])
+  expect(prompts[0].otherCanvases).toEqual([{ id: 'other', title: 'Other', pages: [{ id: 'page', title: 'Short' }] }, { id: 'gone', title: 'Missing' }])
+  expect(canvasDoc.mock.calls).toEqual([['canvas', 1]])
+  expect(canvasPageTitles.mock.calls).toEqual([['other', 2], ['gone', 9]])
+})
+
+it('keeps historical anchors on their own revision while sharing the current document', async () => {
+  const canvasDoc = vi.fn(() => null)
+  const f = fixture({ canvasDoc })
+  const { prepareCanvasImages } = createCanvasImageStager(f.host)
+  const one = f.host.threadView('one')
+  const staged = await prepareCanvasImages(canvas('canvas'), { pages: [] }, [one, one, { ...one, anchorRev: 9 }])
+  try { expect(canvasDoc.mock.calls).toEqual([['canvas', 9]]) }
+  finally { staged.dispose() }
+})
+
+it('does not resume a retry after disposal during transport cleanup', async () => {
+  const close = vi.fn(async () => { f.first.dispose() })
+  const f = fixture({ startCanvasTurnMcp: async () => ({ url: 'http://127.0.0.1:1/mock', close }) })
+  f.enqueue('canvas', 'request')
+  const runner = vi.fn(async () => { throw Object.assign(new Error('fixture'), { code: 'SESSION_NOT_FOUND' }) })
+  await f.first.drainCanvasReplies(runner)
+  expect(runner).toHaveBeenCalledTimes(1)
+  expect(f.jobs()).toMatchObject([{ status: 'queued', token_hash: null }])
+})

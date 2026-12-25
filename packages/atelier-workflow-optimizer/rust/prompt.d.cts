@@ -51,3 +51,8 @@ export declare function rebaseRange(before: string, after: string, range: TextRa
 export declare function withoutFinalPunctuation(text: string, row: TextRange): TextRange
 export declare function skillSummary(text: string): string
 export declare function promptLocale(text: string): string | null
+
+export declare function marked(text: string): boolean
+export declare function columns(text: string): number
+export declare function sameLinks(left: string, right: string): boolean
+export declare function planGuide(): string
