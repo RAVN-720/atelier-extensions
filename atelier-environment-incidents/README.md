@@ -27,3 +27,8 @@ post-cooldown recurrence test sources. The host resume regression source retains
 backoff and all recorded-model/vendor/slot cases. Tests remain unexecuted.
 
 Version 1.0.4 streams nested transcript rows in their original order. Rust checks evidence freshness, scope, failure priority and creation limits. The host supplies pattern matches without copying transcript text to Wasm and retains transactional authority. Rebuild the embedded module with `sh rust/build.sh` using Rust with the `wasm32-unknown-unknown` target, then run `npm run build`.
+
+The Rust observer policy selects message text or command output, checks end
+offsets and bounds each sweep. SQLite filters completed cursors before the
+host reads captures. The host still controls authorization, repairs and
+observer disposal.
