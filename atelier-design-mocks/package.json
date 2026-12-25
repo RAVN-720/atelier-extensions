@@ -5,7 +5,7 @@
     "zh-TW": "設計稿",
     "en": "Design Mockups"
   },
-  "version": "1.1.6",
+  "version": "1.1.7",
   "description": "Optional design mock proposals, choice forms and task mock projections for Atelier",
   "type": "commonjs",
   "main": "./index.cjs",
