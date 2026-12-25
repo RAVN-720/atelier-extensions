@@ -155,6 +155,9 @@ const ASK_CRITERIA: Record<IncidentAskClass, string> = {
  * three such rejections latch the incident circuit. Every judgement is kept under this
  * estimate, instructions included, however many signals are open or long the evidence is. */
 type JudgeKernel = {
+  read_plan(used: number, upgrade: boolean, atEnd: boolean, remaining: number): number
+  native_bound(index: number): number
+  oversize_line(consumed: number, read: number): boolean
   chat_rows(): number
   chat_kind(at: number, started: number, prompt: boolean, automated: boolean, user: boolean): number
   chat_take(current: boolean, used: number, incoming: number): number
@@ -190,6 +193,8 @@ const kernel = new WebAssembly.Instance(new WebAssembly.Module(Buffer.from(wasm,
 // Rust owns the allowlist. Unknown host tags map to an invalid index.
 const tags = Buffer.from(kernel.memory.buffer, kernel.tags(), kernel.tags_len()).toString('ascii').split(' ')
 export const incidentPolicy = {
+  readPlan: kernel.read_plan, oversize: kernel.oversize_line,
+  headerBytes: kernel.native_bound(0), maxIssues: kernel.native_bound(1),
   sourceReason: kernel.source_reason, nativeReason: kernel.native_reason,
   provesScope: kernel.proves_scope, nativeSince: kernel.native_since,
   tag: (value: unknown) => typeof value === 'string' ? tags.indexOf(value) : -1,
