@@ -5,7 +5,7 @@
     "zh-TW": "提示詞評分",
     "en": "Prompt Scoring"
   },
-  "version": "1.4.15",
+  "version": "1.4.16",
   "description": "Score and calibrate the instruction corpus in Atelier",
   "type": "commonjs",
   "main": "./index.cjs",
