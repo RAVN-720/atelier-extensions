@@ -1,15 +1,39 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
+exports.policy = exports.viewedPrompts = exports.VIEWED_MS = void 0;
 exports.createWorkflowPromptService = createWorkflowPromptService;
-const workflow_prompt_policy_1 = require("./workflow-prompt-policy");
 const prompt_scorer_1 = require("./prompt-scorer");
 const workflow_prompt_calibration_1 = require("./workflow-prompt-calibration");
 const workflow_prompt_score_1 = require("./workflow-prompt-score");
 const workflow_prompt_rules_1 = require("./workflow-prompt-rules");
+exports.VIEWED_MS = prompt_scorer_1.viewedMs;
+exports.viewedPrompts = new Map();
+exports.policy = {
+    judge: { available: true },
+    scoringNow: new Set(),
+    noteViewed(key, now = Date.now()) {
+        const last = exports.viewedPrompts.get(key) ?? 0;
+        exports.viewedPrompts.delete(key);
+        exports.viewedPrompts.set(key, now);
+        for (const [old, at] of exports.viewedPrompts) {
+            if ((0, prompt_scorer_1.retainView)(now - at, exports.viewedPrompts.size))
+                break;
+            exports.viewedPrompts.delete(old);
+        }
+        return (0, prompt_scorer_1.revisit)(now - last);
+    },
+    scorable(db, prompt, { workflowId, nodeId }) {
+        if (!(0, prompt_scorer_1.scorableScope)(!!workflowId, !!prompt.text.trim(), prompt.kind === 'skill', !!nodeId))
+            return false;
+        if (!db.prepare("SELECT 1 FROM workflows WHERE id = ? AND status = 'active' AND origin = 'library'").get(workflowId))
+            return false;
+        return prompt.kind !== 'step' || !!db.prepare("SELECT 1 FROM workflow_nodes WHERE id = ? AND assignee_type IN ('claude', 'codex')").get(prompt.id);
+    }
+};
 function createWorkflowPromptService(host) {
     const { ownerDateOf, readOwnerState, writeOwnerState, decideWithJev, instructionCorpus, tokenLimit, promptServiceWake, returnDaily, runPromptModel, takeDaily, proposedText, contextInputSha, contextOf, scoreContexts, targetKey, workflowPromptScoring, readPrompt, requirePrompt, pointerChecks } = host;
-    const { judge: promptJudge, scoringNow } = workflow_prompt_policy_1.policy;
-    const scorable = (db, prompt, nodeId) => workflow_prompt_policy_1.policy.scorable(db, prompt, contextOf(db, prompt, nodeId));
+    const { judge: promptJudge, scoringNow } = exports.policy;
+    const scorable = (db, prompt, nodeId) => exports.policy.scorable(db, prompt, contextOf(db, prompt, nodeId));
     /**
      * Scores and translates prompts in the background (docs/workflow-prompts.md). The
      * queue is what differs from its stored score, so a restart forgets nothing. It
@@ -132,8 +156,8 @@ function createWorkflowPromptService(host) {
             const at = written.get(kind, id).at ?? 0;
             if (now - at < PROMPT_SERVICE.settleMs)
                 return;
-            const viewedAt = workflow_prompt_policy_1.viewedPrompts.get(targetKey(kind, id, nodeId));
-            jobs.push({ kind, id, get prompt() { return requirePrompt(db, { kind, id }); }, nodeId, proposal: null, viewed: viewedAt !== undefined && now - viewedAt < workflow_prompt_policy_1.VIEWED_MS, inputSha, at, tried: again(kind, id, node, inputSha) });
+            const viewedAt = exports.viewedPrompts.get(targetKey(kind, id, nodeId));
+            jobs.push({ kind, id, get prompt() { return requirePrompt(db, { kind, id }); }, nodeId, proposal: null, viewed: viewedAt !== undefined && now - viewedAt < exports.VIEWED_MS, inputSha, at, tried: again(kind, id, node, inputSha) });
         };
         const active = new Set(db.prepare("SELECT id FROM workflows WHERE status = 'active' AND origin = 'library'").all().map(row => row.id));
         for (const context of scoreContexts(db).values()) {
