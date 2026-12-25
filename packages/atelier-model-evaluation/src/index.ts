@@ -79,7 +79,7 @@ export function createTrialPolicy(host: ModelRoutingPolicyHost) {
     Number(row(db, "SELECT count(*) AS n FROM model_routing_assignments WHERE trial_id=? AND status='passed'", id)?.n)
   const messages = ['', '任務已刪除或取消。', '任務範圍已變更。', '先前通過的任務重新開啟。', '找不到實際執行紀錄。',
     '候選結果由人工覆寫。', '實際模型或 runtime 不符。', '', '候選階段曾重跑或由其他模型接手，不能算成功。',
-    '獨立驗收退件。', '自然任務已完成流程並通過獨立驗收。', '任務已關閉，但缺少完整流程或獨立驗收證據。']
+    '獨立驗收退件。', '自然任務已完成流程與獨立驗收。', '任務已關閉，但缺少完整流程或獨立驗收證據。']
 
   function independentCheck(db: Database.Database, trial: Trial, a: Assignment, task: Row, record: Row, gate: ModelTrialStartInput['acceptance']) {
     if (row(db, 'SELECT 1 FROM task_stage_records WHERE task_id=? AND node_id=? AND id<>? AND created_at>=?', a.task_id, a.node_id, a.record_id, a.created_at)) return Outcome.Rerun
