@@ -266,3 +266,18 @@ describe('sub-project grouping', () => {
     expect(head.kind === 'group' && [head.count, head.start, head.end]).toEqual([2, NOW - 5 * DAY_MS, NOW + 7 * DAY_MS])
   })
 })
+
+it('summarizes a wide group once while retaining original task order and all statuses', () => {
+  const group = { id: 'g', name: 'Group', projectId: 'p', parentId: null, sortOrder: 0, createdAt: NOW }
+  const source = Array.from({ length: 8192 }, (_, index) =>
+    task(String(index), { subProjectId: 'g', status: index % 2 ? 'done' : 'in_progress' }))
+  const rows = buildTimeline({ projects: [project('p')], tasks: source, items: [], now: NOW })[0].tasks
+  const grouped = groupBySubProject(rows, [group], 'p')
+  expect(grouped[0].tasks.map(row => row.id)).toEqual(source.map(row => row.id))
+  const { lanes } = groupLanes(rows, [group], 'p', {
+    folded: () => false, doneOpen: () => false, foldDone: true, pack: list => ({ rows: list.length })
+  })
+  expect(lanes[0]).toMatchObject({ count: 8192, done: 4096, blocked: 0,
+    mix: [{ status: 'done', count: 4096 }, { status: 'active', count: 4096 }] })
+  expect(lanes[2]).toMatchObject({ kind: 'done', count: 4096 })
+})

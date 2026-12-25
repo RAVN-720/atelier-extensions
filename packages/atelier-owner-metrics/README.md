@@ -56,3 +56,5 @@ The KPI board streams credited work into one numeric Rust ledger. All rolling
 and weekly windows read the same daily rows. The ledger belongs to one board
 or one side of a bet and is discarded on completion or an interrupted read.
 Project names stay on the host. Ties follow first appearance in each window.
+
+Day and KPI views share one in-flight read and one confirmed snapshot per client and key. The Rust display compiler partitions the inactive cache across two dates, one scoreboard and the eight most recently closed owner profiles. Mounted readers remain pinned. Only active metrics from each profile are retained. Returning to an evicted profile starts a new read.
