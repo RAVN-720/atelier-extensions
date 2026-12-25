@@ -1,5 +1,4 @@
 import type { DueCommit, PendingWake } from '@atelier-main/owner-wake-settlement'
-import {promptScoreWakeReason} from './prompt-wake'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import type Database from 'better-sqlite3'
@@ -8,19 +7,82 @@ import type { OwnerMaintenanceHooks } from '@atelier-main/owners'
 import type { OwnerRow } from '@atelier-main/owners-store'
 import type { OwnerTaskState as TaskState } from '@atelier-main/owner-task-state'
 
+import type { PromptScoreRun } from '@atelier-main/prompt-score-store'
+import { wasm } from './wake-wasm.json'
+
+type WakeKernel = {
+  interval(): number
+  minimum(): number
+  drop_size(): number
+  low(score: number): number
+  fell(before: number, score: number): number
+  due(now: number, last: number): number
+  remind(elapsed: number, threshold: number, acknowledged: boolean): number
+  disposition(project: boolean, same: boolean, state: number): number
+  observe(time: number, classified: number, urgent: boolean): void
+  first(): number
+  until(): number
+  cursor(): number
+  urgent(): number
+}
+const compiled = new WebAssembly.Module(Buffer.from(wasm, 'base64'))
+const kernel = () => new WebAssembly.Instance(compiled).exports as unknown as WakeKernel
+const policy = kernel()
+const coalesced = (now: number, last: number) => !!policy.due(now, last)
+export const PROMPT_WAKE_RULES = { below: policy.minimum(), drop: policy.drop_size() } as const
+
+// Keep time ranges separate for overlapping reads and avoid spreading an
+// entire backlog onto the JavaScript call stack.
+type MoodRow = { source: string; sourceId: string; occurredAt: number; mood: string; classifiedAt: number }
+type UserText = ReturnType<OwnerAutomationHost['loop']['userTexts']>[number]
+export function moodSummary(moods: MoodRow[], read: (start: number, end: number) => UserText[]) {
+  const range = kernel()
+  const wanted = new Map<string, Map<string, UserText | undefined>>()
+  for (const row of moods) {
+    range.observe(row.occurredAt, row.classifiedAt, row.mood === 'upset')
+    let ids = wanted.get(row.source)
+    if (!ids) wanted.set(row.source, ids = new Map())
+    ids.set(row.sourceId, undefined)
+  }
+  for (const row of read(range.first(), range.until())) {
+    const ids = wanted.get(row.source)
+    if (ids?.has(row.sourceId) && !ids.get(row.sourceId)) ids.set(row.sourceId, row)
+  }
+  const detail = moods.map(item => {
+    const text = wanted.get(item.source)?.get(item.sourceId)
+    return `${item.source}:${item.sourceId} conversation ${text?.ref?.conversationId ?? '-'} ${item.mood} "${text?.text.slice(0, 80) ?? ''}"`
+  }).join('; ')
+  return { detail: `user_mood: ${detail}`, urgent: !!range.urgent(), moodAt: range.cursor() }
+}
+
+/** Why a run should wake @prompts, or null: a low score or a drop from the run before it. */
+export function promptScoreWakeReason(run: PromptScoreRun, previous: PromptScoreRun | null): string | null {
+  const reasons: string[] = []
+  const score = run.scores.score
+  if (typeof score === 'number' && policy.low(score)) reasons.push(`score ${score} < ${PROMPT_WAKE_RULES.below}`)
+  if (previous && previous.scorerVersion === run.scorerVersion) {
+    for (const [dimension, value] of Object.entries(run.scores)) {
+      const before = previous.scores[dimension]
+      if (typeof before === 'number' && policy.fell(before, value)) reasons.push(`${dimension} ${before} → ${value}`)
+    }
+  }
+  return reasons.length ? reasons.join('; ') : null
+}
+
+
 /** Loop owners' service: one sweep a minute rotates long dialogues and wakes each owner
  * for its daily review and for linked-task changes, each wake one internal turn in its own
  * run conversation (owner-runs.ts). The Atelier Owner keeps its own service
  * (atelier-owner.ts) and is never woken here. */
 
-export const OWNERS_TIMING = { taskCoalesceMs: 3 * 3_600_000, dailyReviewHour: 9, sampleMinuteOfDay: 8 * 60 + 30 } as const
+export const OWNERS_TIMING = { taskCoalesceMs: policy.interval(), dailyReviewHour: 9, sampleMinuteOfDay: 8 * 60 + 30 } as const
 export const OWNER_MAX_DAILY_WAKES = 4
 /** `<dataDir>/prompts-owner-on`: create the @prompts owner on this install. */
 export const PROMPTS_OWNER_ON_FILE = 'prompts-owner-on'
 export const OWNER_ROTATE_AFTER_MESSAGES = 150
 
 type OwnerWakeReason = 'daily_review' | 'task_update' | 'user_waiting' | 'user_mood' | 'quota_pace' | 'prompt_score' | 'task_recovery' | 'project_progress'
-const NOTABLE = new Set<TaskState>(['done', 'canceled', 'failed', 'waiting', 'missing'])
+const NOTABLE: TaskState[] = ['done', 'canceled', 'failed', 'waiting', 'missing']
 
 
 export function createOwnerLoop(host: OwnerAutomationHost['loop']) {
@@ -85,7 +147,7 @@ export function createOwnerLoop(host: OwnerAutomationHost['loop']) {
     const projectOwner = isProjectOwner(db, owner.id)
     if (projectOwner && !isQuietHour(now) && host.projectProgressBrief) {
       const last = readOwnerState<number>(db, `owners-progress-last:${owner.id}`)
-      if (last == null || now - last >= OWNERS_TIMING.taskCoalesceMs) {
+      if (last == null || coalesced(now, last)) {
         const signals = host.dueProjectProgress?.(owner.id, now) ?? []
         if (signals.length) due.push({
           reason: 'project_progress', standalone: true,
@@ -106,22 +168,25 @@ export function createOwnerLoop(host: OwnerAutomationHost['loop']) {
       const detail = `daily_review: ${today}`
       due.push({ reason: 'daily_review', standalone: true, detail, commit: { reason: 'daily_review' } })
     }
-    const recoveryTasks = new Set(taskRecoveries(db).filter(row => row.resolvedAt === null).map(row => row.taskId))
     const links = db.prepare('SELECT task_id AS id FROM owner_loop_tasks WHERE owner_id=? ORDER BY created_at DESC LIMIT 200').all(owner.id) as Array<{ id: string }>
     if (links.length) {
+      // Keep only this owner's linked IDs, even with a large recovery history.
+      const eligible = new Set(links.map(link => link.id))
+      for (const row of taskRecoveries(db)) if (row.resolvedAt === null) eligible.delete(row.taskId)
       const cursor = readOwnerState<Cursor>(db, cursorKey(owner.id)) ?? { states: {}, lastTaskWake: 0 }
       const notable: Array<[string, TaskState]> = [], quiet: Record<string, TaskState> = {}
       for (const { id } of links) {
-        if (recoveryTasks.has(id)) continue // the durable recovery wake owns this wait
+        if (!eligible.has(id)) continue // the durable recovery wake owns this wait
         const state = ownerTaskState(db, id)
-        if (state === cursor.states[id]) continue
-        if (!projectOwner && NOTABLE.has(state)) notable.push([id, state]); else quiet[id] = state
+        const action = policy.disposition(projectOwner, state === cursor.states[id], NOTABLE.indexOf(state))
+        if (action === 2) notable.push([id, state])
+        else if (action === 1) quiet[id] = state
       }
       if (Object.keys(quiet).length) writeOwnerState(db, cursorKey(owner.id), { ...cursor, states: { ...cursor.states, ...quiet } })
       // Coalesced like the Atelier Owner's task wakes: one standalone wake per 3 hours, otherwise it rides along.
       if (notable.length) {
         const titles = new Map((db.prepare(`SELECT id, title FROM tasks WHERE id IN (${notable.map(() => '?').join(',')})`).all(...notable.map(([id]) => id)) as Array<{ id: string; title: string }>).map(row => [row.id, row.title]))
-        due.push({ reason: 'task_update', standalone: now - cursor.lastTaskWake >= OWNERS_TIMING.taskCoalesceMs,
+        due.push({ reason: 'task_update', standalone: coalesced(now, cursor.lastTaskWake),
           detail: `task_update: ${notable.map(([id, state]) => `${id} "${titles.get(id) ?? ''}" ${state}`).join('; ')}`,
           commit: { reason: 'task_update', states: Object.fromEntries(notable) } })
       }
@@ -144,7 +209,7 @@ export function createOwnerLoop(host: OwnerAutomationHost['loop']) {
       const run = latestPromptScoreRun(db)
       if (run && run.finishedAt > cursor.finishedAt) {
         const why = promptScoreWakeReason(run, latestPromptScoreRun(db, run.finishedAt))
-        if (why) due.push({ reason: 'prompt_score', standalone: now - cursor.lastWake >= OWNERS_TIMING.taskCoalesceMs,
+        if (why) due.push({ reason: 'prompt_score', standalone: coalesced(now, cursor.lastWake),
           detail: `prompt_score: run ${run.id} (${run.trigger}${run.partial ? ', partial' : ''}) score ${run.scores.score ?? 'n/a'}; ${why}; ${run.findings.length} findings in promptScore.latest`,
           commit: { reason: 'prompt_score', runId: run.id, finishedAt: run.finishedAt } })
         else writeOwnerState(db, promptCursorKey(owner.id), { ...cursor, runId: run.id, finishedAt: run.finishedAt } satisfies PromptCursor)
@@ -154,27 +219,29 @@ export function createOwnerLoop(host: OwnerAutomationHost['loop']) {
       const waitKey = `owners-user-waits:${owner.id}`
       const cursor = readOwnerState<{ keys: Record<string, number>; lastWake: number }>(db, waitKey) ?? { keys: {}, lastWake: 0 }
       const open = openUserWaits(db, now)
-      const keys = Object.fromEntries(Object.entries(cursor.keys).filter(([key]) => open.some(item => item.key === key)))
+      const openKeys = new Set(open.map(item => item.key))
+      const keys = Object.fromEntries(Object.entries(cursor.keys).filter(([key]) => openKeys.has(key)))
       if (Object.keys(keys).length !== Object.keys(cursor.keys).length) writeOwnerState(db, waitKey, { ...cursor, keys })
-      const waiting = open.filter(item => item.activeWaitMs >= userScoreRules().remindAfterMs && !(item.key in keys)).slice(0, 10)
+      const waiting: typeof open = []
+      for (const item of open) {
+        if (policy.remind(item.activeWaitMs, userScoreRules().remindAfterMs, item.key in keys)) waiting.push(item)
+        if (waiting.length === 10) break
+      }
       if (waiting.length) due.push({
-        reason: 'user_waiting', standalone: !isQuietHour(now) && now - cursor.lastWake >= OWNERS_TIMING.taskCoalesceMs,
+        reason: 'user_waiting', standalone: !isQuietHour(now) && coalesced(now, cursor.lastWake),
         detail: `user_waiting: ${waiting.map(item => `${item.key} "${item.title}" waiting ${(item.activeWaitMs / 3_600_000).toFixed(1)}h (task ${item.taskId ?? '-'}|conversation ${item.conversationId ?? '-'})`).join('; ')}`,
         commit: { reason: 'user_waiting', keys: waiting.map(item => item.key) }
       })
       const moodKey = `owners-user-mood:${owner.id}`
       const moodCursor = readOwnerState<{ moodAt: number; lastWake: number }>(db, moodKey) ?? { moodAt: owner.createdAt, lastWake: 0 }
       const moods = db.prepare("SELECT source, source_id AS sourceId, occurred_at AS occurredAt, mood, classified_at AS classifiedAt FROM user_message_moods WHERE classified_at>? AND mood IN ('annoyed','upset') ORDER BY classified_at, source, source_id")
-        .all(moodCursor.moodAt) as Array<{ source: string; sourceId: string; occurredAt: number; mood: string; classifiedAt: number }>
+        .all(moodCursor.moodAt) as MoodRow[]
       if (moods.length) {
-        const texts = userTexts(db, Math.min(...moods.map(item => item.occurredAt)), Math.max(...moods.map(item => item.occurredAt)) + 1)
+        const summary = moodSummary(moods, (first, until) => userTexts(db, first, until))
         due.push({
-          reason: 'user_mood', standalone: moods.some(item => item.mood === 'upset') && !isQuietHour(now) && now - moodCursor.lastWake >= OWNERS_TIMING.taskCoalesceMs,
-          detail: `user_mood: ${moods.map(item => {
-            const text = texts.find(text => text.source === item.source && text.sourceId === item.sourceId)
-            return `${item.source}:${item.sourceId} conversation ${text?.ref?.conversationId ?? '-'} ${item.mood} "${text?.text.slice(0, 80) ?? ''}"`
-          }).join('; ')}`,
-          commit: { reason: 'user_mood', moodAt: Math.max(...moods.map(item => item.classifiedAt)) }
+          reason: 'user_mood', standalone: summary.urgent && !isQuietHour(now) && coalesced(now, moodCursor.lastWake),
+          detail: summary.detail,
+          commit: { reason: 'user_mood', moodAt: summary.moodAt }
         })
       }
     }

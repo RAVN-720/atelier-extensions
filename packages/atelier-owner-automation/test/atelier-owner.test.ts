@@ -55,7 +55,7 @@ beforeEach(() => {
 })
 afterEach(() => { vi.useRealTimers(); db.close() })
 
-interface TestChatInput { conversationId: string; content: string; internal?: boolean; runtime: string }
+interface TestChatInput { conversationId: string; content: string; internal?: boolean; runtime?: string }
 /** Persist the same evidence the real runner leaves, so run isolation and answer reads are exercised. */
 function writeTurn(input: TestChatInput, onQueued?: (id: string) => void, completed = true) {
   const id = `message-${++seq}`, draft = `${id}-draft`, now = Date.now(), prefix = 'Working...\n'
@@ -64,8 +64,10 @@ function writeTurn(input: TestChatInput, onQueued?: (id: string) => void, comple
     .run(id, input.conversationId, 'user', input.content, now)
   db.prepare('INSERT INTO messages (id,conversation_id,role,content,created_at) VALUES (?,?,?,?,?)')
     .run(draft, input.conversationId, 'assistant', prefix + finalReply, now + 1)
+  // The host now selects the runtime for a manual owner message at dispatch.
+  const runtime = input.runtime ?? (db.prepare('SELECT runtime FROM conversations WHERE id=?').get(input.conversationId) as { runtime: string }).runtime
   db.prepare('INSERT INTO chat_turns (id,conversation_id,runtime,user_message_id,draft_message_id,internal,started_at,completed_at,answer_start) VALUES (?,?,?,?,?,?,?,?,?)')
-    .run(id, input.conversationId, input.runtime, id, draft, input.internal ? 1 : 0, now, completed ? now + 1 : null, prefix.length)
+    .run(id, input.conversationId, runtime, id, draft, input.internal ? 1 : 0, now, completed ? now + 1 : null, prefix.length)
   onQueued?.(id)
   return { conversationId: input.conversationId, finalReply }
 }
@@ -167,7 +169,7 @@ describe('concurrent Atelier chats', () => {
     expect(ownerHandlers['owner.openChat']().conversationId).toBe(first)
     expect(await ownerHandlers['owner.send']({ content: 'hello', conversationId: second })).toMatchObject({ accepted: true, conversationId: second, messageId: expect.any(String) })
     // The user's message is an ordinary queued turn, never an internal wake.
-    expect(mocks.run.mock.calls[0][0]).toEqual({ conversationId: second, queueIfBusy: true, content: 'hello', runtime: 'claude', model: 'claude-opus-5-5' })
+    expect(mocks.run.mock.calls[0][0]).toEqual({ conversationId: second, queueIfBusy: true, content: 'hello' })
     archiveOwnerChat(db, owner, second, Date.now() + 3)
     await expect(ownerHandlers['owner.send']({ content: 'hello', conversationId: second })).rejects.toThrow('這個對話已封存')
     await expect(ownerHandlers['owner.send']({ content: 'hello', conversationId: 'foreign' })).rejects.toThrow('找不到')
