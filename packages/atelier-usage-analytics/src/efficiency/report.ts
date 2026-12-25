@@ -3,7 +3,7 @@
 import sampleSql from './samples.sql?raw'
 import breakdownSql from './breakdown.sql?raw'
 import deliveriesSql from './deliveries.sql?raw'
-import { evaluate, evaluateSteps, calibrate, deliveryTrend, type LiveDelivery, type Sample, type Calibration } from './calibration'
+import { evaluateDelivery, evaluateSteps, calibrate, deliveryTrend, type LiveDelivery, type Sample, type Calibration } from './calibration'
 import type { EfficiencyReportHost } from '@atelier-main/efficiency-report-host'
 import type { WorkflowTier } from '@atelier-shared/workflow-tiers'
 import type { EfficiencyDays, EfficiencyDimension, EfficiencyGroup, EfficiencyReport, EfficiencyReportInput, EfficiencyStep, EfficiencyStepCell, ModelTokens, TokenCounts, UsageKind } from '@atelier-shared/contracts/efficiency'
@@ -56,23 +56,11 @@ export function buildTokenEfficiencyReport(host: EfficiencyReportHost, input: Ef
     LEFT JOIN projects p ON p.id=t.project_id LEFT JOIN workflows wf ON wf.id=t.workflow_id LEFT JOIN workflows f ON f.id=wf.forked_from_workflow_id`)
   // Aggregate requests in SQLite; JS only receives task/model/step groups, never individual requests.
   type Part = TokenCounts & { taskId: string; lane: string; runtime: string; model: string; effort: string | null }
-  const parts = all<Part>(`SELECT task_id AS taskId, CASE WHEN lane IN ('codex1','codex2','claude') OR lane GLOB 'codex-*' OR lane GLOB 'claude-*' THEN lane ELSE 'unknown' END AS lane,
+  const parts = entries<Part>(`SELECT task_id AS taskId, CASE WHEN lane IN ('codex1','codex2','claude') OR lane GLOB 'codex-*' OR lane GLOB 'claude-*' THEN lane ELSE 'unknown' END AS lane,
     COALESCE(runtime,'unknown') AS runtime,COALESCE(model,'unknown') AS model,reasoning_effort AS effort,${TOKEN_SUM}
     FROM task_ledger GROUP BY task_id,lane,runtime,model,reasoning_effort`)
   const labels = { ...LANES, ...host.accountLabels() }
-  const taskModels = new Map<string, ModelTokens>()
-  const mergeModel = (map: Map<string, ModelTokens>, p: Part) => {
-    const key = modelKey(p.runtime,p.model,p.effort)
-    let m = map.get(key); if (!m) { m = { runtime: p.runtime,model: p.model,effort: p.effort,tokens: empty() }; map.set(key,m) }
-    add(m.tokens,tokens(p))
-  }
-  // Preserve input order without retaining an array and a Set per task or bucket.
-  for (const part of parts) mergeModel(taskModels, part)
-  const first = new Map<string, number>(), next = new Int32Array(parts.length)
-  for (let i = parts.length - 1; i >= 0; i--) {
-    next[i] = first.get(parts[i].taskId) ?? -1
-    first.set(parts[i].taskId, i)
-  }
+  const modelLabels = new Map<number, Omit<ModelTokens, 'tokens'>>()
   const metadata: Array<Pick<EfficiencyGroup, 'dimension' | 'key' | 'label'>> = []
   const ids = new Map<EfficiencyDimension, Map<string, number>>()
   function bucket(dimension: EfficiencyDimension, key: string, label: string) {
@@ -85,27 +73,29 @@ export function buildTokenEfficiencyReport(host: EfficiencyReportHost, input: Ef
   // Slots 0 and 1 receive the credit for tasks without headline tokens.
   bucket('lane', 'unknown', '未知')
   bucket('model', 'unknown', '未知')
-  type Delivery = { totals: number[]; points: number; order: number[][]
+  type Delivery = { models?: Record<number, number[]>; totals: number[]; points: number; order: number[][]
     buckets: Array<{ tasks: number; points: number; tokens: number[] }> }
-  const delivered = evaluate<Delivery>(6, tasks.length * 4 + parts.length * 9, put => {
+  const delivered = evaluateDelivery<Delivery>(engine => {
+    const costs = new Map<string, number>()
+    for (const p of parts) {
+      let id = costs.get(p.taskId)
+      if (id === undefined) { id = costs.size; costs.set(p.taskId, id) }
+      const lane = bucket('lane', p.lane, labels[p.lane] ?? '未知')
+      const model = bucket('model', modelKey(p.runtime, p.model, p.effort), p.model + (p.effort ? ' · ' + p.effort : ''))
+      if (!modelLabels.has(model)) modelLabels.set(model, { runtime: p.runtime, model: p.model, effort: p.effort })
+      if (!engine.delivery_usage(id, lane, model, p.requests, p.uncachedInput, p.cacheWrite, p.cachedInput,
+        p.output, p.reasoning, p.headline)) throw Error('Invalid delivery usage')
+    }
     for (const task of tasks) {
       const tier = host.tierForWorkflow(task.workflowName, task.forkedFromName)
-      put(task.points)
-      put(bucket('tier', tier, TIERS[tier]))
-      put(bucket('project', task.projectId ?? 'none', task.projectName ?? '未分專案'))
-      const start = first.get(task.id) ?? -1
-      let count = 0
-      for (let i = start; i >= 0; i = next[i]) count++
-      put(count)
-      for (let i = start; i >= 0; i = next[i]) {
-        const p = parts[i]
-        put(bucket('lane', p.lane, labels[p.lane] ?? '未知'))
-        put(bucket('model', modelKey(p.runtime, p.model, p.effort), p.model + (p.effort ? ' · ' + p.effort : '')))
-        for (const key of COUNTS) put(Number(p[key] ?? 0))
+      if (!engine.delivery_task((costs.get(task.id) ?? -1) + 1, task.points,
+        bucket('tier', tier, TIERS[tier]), bucket('project', task.projectId ?? 'none', task.projectName ?? '未分專案'))) {
+        throw Error('Invalid delivery record')
       }
     }
   })
   const counts = (values: number[]) => Object.fromEntries(COUNTS.map((key, i) => [key, values[i]])) as unknown as TokenCounts
+  const taskModels = Array.from(modelLabels, ([id, model]) => ({ ...model, tokens: counts(delivered.models![id]) }))
   const totals = counts(delivered.totals), creditedPoints = delivered.points
   const groups: EfficiencyGroup[] = delivered.order.flat().map(id => {
     const group = delivered.buckets[id], tokens = counts(group.tokens)
@@ -287,5 +277,5 @@ export function buildTokenEfficiencyReport(host: EfficiencyReportHost, input: Ef
   calibration.trend = deliveryTrend(forecast<LiveDelivery>(deliveriesSql, { version: host.workPointsVersion, start: from - 6 * DAY }), days, to)
   return {days,from,to,calibration,totals:{tasksDelivered:tasks.length,creditedPoints,tokens:totals,headlinePerTask:ratio(totals.headline,tasks.length),pointsPerMTok:ratio(creditedPoints,totals.headline/1e6),
     pointsV2:v2.points,pointsV2PerMTok:ratio(v2.points,v2.headline/1e6),firstPassShare:totals.headline>0?1-(shares.rework+shares.retry+shares.unclassified)/totals.headline:0,reworkTokenShare:ratio(shares.rework,totals.headline) ?? 0,
-    retryTokenShare:ratio(shares.retry,totals.headline) ?? 0,unclassifiedTokenShare:ratio(shares.unclassified,totals.headline) ?? 0,overheadTokenShare:ratio(overhead.reduce((n,r)=>n+r.tokens.headline,0),windowHeadline),models:[...taskModels.values()]},groups,steps,stepCells,stepCellCoverage,kinds,overhead,models,coverage}
+    retryTokenShare:ratio(shares.retry,totals.headline) ?? 0,unclassifiedTokenShare:ratio(shares.unclassified,totals.headline) ?? 0,overheadTokenShare:ratio(overhead.reduce((n,r)=>n+r.tokens.headline,0),windowHeadline),models:taskModels},groups,steps,stepCells,stepCellCoverage,kinds,overhead,models,coverage}
 }

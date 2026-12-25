@@ -1,6 +1,7 @@
 //! The host groups the request ledger by delivered task, lane and model.
 //! Work units have a unique task_id. Consume each task's adjacent parts once
 //! per dimension so distinct task counts need no per-bucket set of IDs.
+#[cfg(test)]
 use super::numbers;
 use serde::Serialize;
 
@@ -25,6 +26,10 @@ struct Delivery {
     points: f64,
     buckets: Vec<Bucket>,
     order: [Vec<usize>; 4],
+    // Model totals are independent of credit. Even a cache-only row
+    // belongs to the recorded model, while its credit goes to unknown.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    models: std::collections::BTreeMap<usize, Counts>,
 }
 impl Delivery {
     fn credit(&mut self, dimension: usize, id: usize, task: usize, points: f64, counts: Counts) {
@@ -44,44 +49,150 @@ impl Delivery {
     }
 }
 
+#[derive(Clone, Copy)]
+struct Part {
+    lane: usize,
+    model: usize,
+    counts: Counts,
+}
+
+#[derive(Default)]
+struct Report {
+    parts: Vec<Vec<Part>>,
+    output: Delivery,
+    task: usize,
+    rows: usize,
+}
+
+impl Report {
+    // The SQL group order for requests can differ from the credit order.
+    // Consume the first in insertion order for model totals, then iterate
+    // each task's own parts in the same order when awarding credit.
+    fn push(&mut self, id: usize, part: Part) -> Option<()> {
+        if id == self.parts.len() {
+            self.parts.push(Vec::new());
+        }
+        self.parts.get_mut(id)?.push(part);
+        add(
+            self.output.models.entry(part.model).or_default(),
+            part.counts,
+        );
+        self.rows += 1;
+        Some(())
+    }
+
+    fn task(&mut self, id: Option<usize>, points: f64, tier: usize, project: usize) -> Option<()> {
+        let rows = match id {
+            Some(id) => self.parts.get(id)?.as_slice(),
+            None => &[],
+        };
+        self.task += 1;
+        // Metadata has two reserved buckets and at most two per task or row.
+        let limit = 2 + 2 * (self.rows + self.task);
+        if tier >= limit || project >= limit {
+            return None;
+        }
+        let mut whole = Counts::default();
+        for row in rows {
+            add(&mut whole, row.counts);
+        }
+        let output = &mut self.output;
+        output.points += points;
+        add(&mut output.totals, whole);
+        output.credit(0, tier, self.task, points, whole);
+        output.credit(1, project, self.task, points, whole);
+        if whole[HEADLINE] == 0. {
+            output.credit(2, 0, self.task, points, whole);
+            output.credit(3, 1, self.task, points, whole);
+        } else {
+            for row in rows {
+                if row.lane >= limit || row.model >= limit {
+                    return None;
+                }
+                let share = points * row.counts[HEADLINE] / whole[HEADLINE];
+                output.credit(2, row.lane, self.task, share, row.counts);
+                output.credit(3, row.model, self.task, share, row.counts);
+            }
+        }
+        Some(())
+    }
+}
+
+thread_local! {
+    static REPORT: std::cell::RefCell<Report> = std::cell::RefCell::new(Report::default());
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn delivery_usage(
+    task: usize,
+    lane: usize,
+    model: usize,
+    requests: f64,
+    input: f64,
+    write: f64,
+    cached: f64,
+    output: f64,
+    reasoning: f64,
+    headline: f64,
+) -> bool {
+    REPORT.with_borrow_mut(|report| {
+        report
+            .push(
+                task,
+                Part {
+                    lane,
+                    model,
+                    counts: [requests, input, write, cached, output, reasoning, headline],
+                },
+            )
+            .is_some()
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn delivery_task(task: usize, points: f64, tier: usize, project: usize) -> bool {
+    REPORT.with_borrow_mut(|report| {
+        report
+            .task(task.checked_sub(1), points, tier, project)
+            .is_some()
+    })
+}
+
+#[cfg(test)]
 fn summarize(mut data: &[u8]) -> Option<Delivery> {
     let limit = data.len() / 8 + 2;
     let index = |x: f64| (x >= 0. && x.fract() == 0. && x < limit as f64).then_some(x as usize);
-    let mut output = Delivery::default();
-    let mut task = 0;
+    let mut report = Report::default();
     while !data.is_empty() {
-        let (head, tail) = data.split_at_checked(4 * 8)?;
+        let (head, tail) = data.split_at_checked(32)?;
         let [points, tier, project, length] = numbers(head);
         let (rows, rest) = tail.split_at_checked(index(length)?.checked_mul(9 * 8)?)?;
         data = rest;
-        task += 1;
-        let mut whole = Counts::default();
-        for row in rows.chunks_exact(9 * 8) {
-            add(&mut whole, numbers(&row[16..]));
-        }
-        output.points += points;
-        add(&mut output.totals, whole);
-        output.credit(0, index(tier)?, task, points, whole);
-        output.credit(1, index(project)?, task, points, whole);
-        // A cache-only task contributes its cached input and full credit
-        // to the unknown lane and model, without dividing by zero.
-        if whole[HEADLINE] == 0. {
-            output.credit(2, 0, task, points, whole);
-            output.credit(3, 1, task, points, whole);
-            continue;
-        }
+        let id = report.parts.len();
         for row in rows.chunks_exact(9 * 8) {
             let [lane, model] = numbers(&row[..16]);
-            let counts: Counts = numbers(&row[16..]);
-            let share = points * counts[HEADLINE] / whole[HEADLINE];
-            output.credit(2, index(lane)?, task, share, counts);
-            output.credit(3, index(model)?, task, share, counts);
+            report.push(
+                id,
+                Part {
+                    lane: index(lane)?,
+                    model: index(model)?,
+                    counts: numbers(&row[16..]),
+                },
+            )?;
         }
+        report.task(
+            (!rows.is_empty()).then_some(id),
+            points,
+            index(tier)?,
+            index(project)?,
+        )?;
     }
-    Some(output)
+    Some(report.output)
 }
-pub fn run(data: &[u8]) -> Option<Vec<u8>> {
-    serde_json::to_vec(&summarize(data)?).ok()
+
+pub fn run() -> Option<Vec<u8>> {
+    let output = REPORT.with_borrow_mut(|report| std::mem::take(report).output);
+    serde_json::to_vec(&output).ok()
 }
 
 #[cfg(test)]
@@ -113,5 +224,27 @@ mod tests {
         assert_eq!(s.buckets[0].tokens[3], 12.);
         assert_eq!(s.buckets[1].points, 4.);
         assert!(summarize(&data[..data.len() - 1]).is_none());
+    }
+    #[test]
+    fn model_totals_are_independent_of_credit_order() {
+        let mut report = Report::default();
+        let p = |n| Part {
+            lane: 2,
+            model: 3,
+            counts: [1., n, 0., 4., 0., 0., n],
+        };
+        assert!(report.push(1, p(5.)).is_none());
+        report.push(0, p(2.)).unwrap();
+        report.push(1, p(0.)).unwrap();
+        report.push(0, p(5.)).unwrap();
+        report.task(Some(1), 1., 4, 5).unwrap();
+        report.task(Some(0), 2., 4, 5).unwrap();
+        report.task(None, 3., 4, 5).unwrap();
+        let out = report.output;
+        assert_eq!(out.order[2], [0, 2]);
+        assert_eq!(out.buckets[3].tasks, 1);
+        assert_eq!(out.buckets[1].points, 4.);
+        assert_eq!(out.models[&3][3], 12.);
+        assert_eq!(out.models[&3][HEADLINE], 7.);
     }
 }
