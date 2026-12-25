@@ -157,26 +157,16 @@ function pickVendorAvatarUrls(resources) {
     const source = resources.some(item => !Number.isFinite(item.sortOrder))
         ? [...resources].sort((a, b) => rank(a) - rank(b) || a.sortOrder - b.sortOrder)
         : resources;
-    const candidates = new Map();
-    for (let index = 0; index < source.length; index++) {
-        const item = source[index];
-        const href = vendorAvatarUrl(item.url);
-        if (!href)
-            continue;
-        const previous = candidates.get(href);
-        const order = source === resources ? item.sortOrder : index;
-        if (!previous || policy.precedes(rank(item), order, previous.rank, previous.order))
-            candidates.set(href, { rank: rank(item), order, index });
-    }
-    return [...candidates].sort(([, a], [, b]) => a.rank - b.rank || a.order - b.order || a.index - b.index)
-        .map(([href]) => href);
+    return policy.rank(add => {
+        for (let index = 0; index < source.length; index++) {
+            const item = source[index], href = vendorAvatarUrl(item.url);
+            if (href)
+                add(href, rank(item), source === resources ? item.sortOrder : index);
+        }
+    });
 }
 function parseIconLinks(html, pageUrl) {
-    // Keep one candidate per absolute URL. A later higher score gets the
-    // later position, just as sorting the full list before deduplication did.
-    const ranked = new Map();
-    let order = 0;
-    policy(html, (start, end, score) => {
+    return policy.rank(add => policy(html, (start, end, score) => {
         let link;
         try {
             link = new URL(html.slice(start, end), pageUrl);
@@ -187,16 +177,8 @@ function parseIconLinks(html, pageUrl) {
         if (link.protocol !== 'https:' && link.protocol !== 'http:')
             return;
         const href = link.href;
-        if (/\.svg(?:$|[?#])/i.test(href))
-            score += 40;
-        if (/\.ico(?:$|[?#])/i.test(href))
-            score -= 30;
-        const previous = ranked.get(href);
-        if (!previous || previous.score < score)
-            ranked.set(href, { href, score, order });
-        order++;
-    });
-    return [...ranked.values()].sort((a, b) => b.score - a.score || a.order - b.order).map(entry => entry.href);
+        add(href, -score, 0, /\.svg(?:$|[?#])/i.test(href), /\.ico(?:$|[?#])/i.test(href));
+    }));
 }
 /** True when a fetched body is something an `<img>` can actually paint. */
 function isFaviconContentType(contentType) {
