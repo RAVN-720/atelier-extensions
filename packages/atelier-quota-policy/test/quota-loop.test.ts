@@ -7,6 +7,15 @@ import { bus } from '@atelier-main/bus'
 import { initDb, getDb } from '@atelier-main/db'
 import { getBudgetSnapshot } from '@atelier-main/budget'
 import { startQuotaMonitor, QUOTA_POLL_MS } from '@atelier-main/quota-monitor'
+// The current host also checks interactive logins during polling.
+vi.mock('@atelier-main/claude-control', async importOriginal => ({
+  ...await importOriginal<typeof import('@atelier-main/claude-control')>(),
+  readClaudeLoginWindow: vi.fn(async () => null)
+}))
+vi.mock('@atelier-main/claude-login-watch', async importOriginal => ({
+  ...await importOriginal<typeof import('@atelier-main/claude-login-watch')>(),
+  notifyClaudeLogins: vi.fn()
+}))
 vi.mock('@atelier-main/budget', () => ({ getBudgetSnapshot: vi.fn(), consumeQuotaReset: vi.fn(), retryCodexQuotaReadings: vi.fn(async () => {}), probeExpiredAccounts: vi.fn(async () => {}) }))
 vi.mock('@atelier-main/provider-models', () => ({ refreshAccountModels: vi.fn(async () => {}) }))
 afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs() })
