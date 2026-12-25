@@ -127,6 +127,20 @@ describe('planning', () => {
     expect(draft.freeMinutes).toBe(30 + 90 + 320)
   })
 
+  it.each(['fragment_ids_json', 'deadline_json', 'repeat_json', 'moved_json'])(
+    'stops before the first calendar write when %s is corrupt', async column => {
+      await scheduleCalendarSync(DATE)
+      sql('INSERT INTO timebox_days (date, work_start, work_end, revision, created_at, updated_at) VALUES (?, 480, 900, 1, 1, 1)', DATE)
+      sql(`INSERT INTO timebox_blocks (id, date, kind, title, start_minute, end_minute, planned_minutes, created_at, updated_at)
+           VALUES ('a', ?, 'focus', 'task', 480, 510, 30, 1, 1), ('b', ?, 'focus', 'next', 510, 540, 30, 1, 1)`, DATE, DATE)
+      if (column === 'moved_json') sql("UPDATE timebox_days SET moved_json = '{' WHERE date = ?", DATE)
+      else sql(`UPDATE timebox_blocks SET ${column} = '{' WHERE id = 'b'`)
+      await scheduleCalendarSync(DATE)
+      expect(calendarLinks(DATE).map(link => link.calendarEventId)).toEqual([null, null])
+      expect(getDb().$client.prepare('SELECT id FROM events').all()).toEqual([{ id: 'standup' }])
+    }
+  )
+
   it('preserves linked calendar events across an absent or disconnected provider and resumes through their owner', async () => {
     const mockSource = (kind: string) => ({
       kind,
