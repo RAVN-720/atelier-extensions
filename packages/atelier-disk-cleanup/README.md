@@ -34,3 +34,7 @@ ATELIER_CORE_ROOT="$PWD" npm test -- --run --config "$HOME/.codex/local-extensio
 Rust validates disk samples and decides the pressure thresholds, cooldown, history window and recovery deduction. The host reads one record at a time from each bounded history buffer and keeps conditional SQLite writes and cleanup actions in the daemon.
 
 Run `sh rust/build.sh` with the Rust `wasm32-unknown-unknown` target installed to test the kernel and refresh the embedded module and checksums. Run `npm run build` and `npm test` afterwards.
+
+Each sample and prune warning channel remembers only the last 128 distinct
+error digests. An evicted warning can be logged again. Extension disposal stops
+registered timers and invalidates in-flight checks without retaining idle services.

@@ -166,24 +166,9 @@ export function pickVendorAvatarUrls(resources: readonly ProjectResource[]): str
   return [...new Set(urls)]
 }
 
-const ICON_REL = /^(?:shortcut\s+icon|icon|apple-touch-icon(?:-precomposed)?|mask-icon)$/i
-
-function largestSize(sizes: string | undefined): number {
-  if (!sizes) return 0
-  if (/^any$/i.test(sizes.trim())) return 512
-  let best = 0
-  for (const token of sizes.trim().split(/\s+/)) {
-    const match = /^(\d+)[xX](\d+)$/.exec(token)
-    if (match) best = Math.max(best, Number(match[1]))
-  }
-  return best
-}
-
-function attribute(tag: string, name: string): string | undefined {
-  const match = new RegExp(`\\b${name}\\s*=\\s*("([^"]*)"|'([^']*)'|([^\\s"'>]+))`, 'i').exec(tag)
-  if (!match) return undefined
-  return (match[2] ?? match[3] ?? match[4])?.trim()
-}
+const scanLinks = require('../dist/rules.js') as (
+  html: string, emit: (start: number, end: number, score: number) => void
+) => void
 
 /**
  * Icon hrefs declared by a page, best first: a declared size closest to a
@@ -191,31 +176,22 @@ function attribute(tag: string, name: string): string | undefined {
  * legacy catch-all we can always reach at `/favicon.ico` anyway.
  */
 export function parseIconLinks(html: string, pageUrl: string): string[] {
-  const ranked: { href: string; score: number; order: number }[] = []
-  const tags = html.match(/<link\b[^>]*>/gi) ?? []
-  tags.forEach((tag, order) => {
-    const rel = attribute(tag, 'rel')
-    if (!rel || !ICON_REL.test(rel.trim())) return
-    const href = attribute(tag, 'href')
-    if (!href) return
-    let absolute: string
-    try {
-      absolute = new URL(href, pageUrl).toString()
-    } catch {
-      return
-    }
-    if (!/^https?:$/.test(new URL(absolute).protocol)) return
-    const size = largestSize(attribute(tag, 'sizes'))
-    // 64px is the sweet spot: big enough for a 18px icon on a retina panel,
-    // small enough that we do not inline a 512px app icon into the database.
-    let score = size > 0 ? 100 - Math.min(Math.abs(size - 64), 99) : 20
-    if (/\.svg(?:$|[?#])/i.test(absolute)) score += 40
-    if (/\.ico(?:$|[?#])/i.test(absolute)) score -= 30
-    if (/mask-icon/i.test(rel)) score -= 50
-    ranked.push({ href: absolute, score, order })
+  // Keep one candidate per absolute URL. A later higher score gets the
+  // later position, just as sorting the full list before deduplication did.
+  const ranked = new Map<string, { href: string; score: number; order: number }>()
+  let order = 0
+  scanLinks(html, (start, end, score) => {
+    let link: URL
+    try { link = new URL(html.slice(start, end), pageUrl) } catch { return }
+    if (link.protocol !== 'https:' && link.protocol !== 'http:') return
+    const href = link.href
+    if (/\.svg(?:$|[?#])/i.test(href)) score += 40
+    if (/\.ico(?:$|[?#])/i.test(href)) score -= 30
+    const previous = ranked.get(href)
+    if (!previous || previous.score < score) ranked.set(href, { href, score, order })
+    order++
   })
-  ranked.sort((a, b) => (b.score - a.score) || (a.order - b.order))
-  return [...new Set(ranked.map((entry) => entry.href))]
+  return [...ranked.values()].sort((a, b) => b.score - a.score || a.order - b.order).map(entry => entry.href)
 }
 
 /** True when a fetched body is something an `<img>` can actually paint. */

@@ -1,6 +1,48 @@
 //! Pure disk-pressure and recovery policy. Only the host can read files,
 //! checkpoint a task, or start a cleanup.
-#![no_std]
+use std::cell::RefCell;
+
+// A warning can contain a whole child report. Keep at most 128 fixed-size
+// fingerprints per channel and allow a warning again after eviction.
+const CAPACITY: usize = 128;
+type Digest = [i64; 4];
+#[derive(Default)]
+struct Errors(std::collections::VecDeque<Digest>);
+impl Errors {
+    fn first(&mut self, key: Digest) -> bool {
+        if self.0.contains(&key) {
+            return false;
+        }
+        if self.0.len() == CAPACITY {
+            self.0.pop_front();
+        }
+        self.0.push_back(key);
+        true
+    }
+}
+thread_local! {static ERRORS:RefCell<Errors>=RefCell::new(Errors::default());}
+#[no_mangle]
+pub extern "C" fn warn(a: i64, b: i64, c: i64, d: i64) -> bool {
+    ERRORS.with_borrow_mut(|errors| errors.first([a, b, c, d]))
+}
+#[no_mangle]
+pub extern "C" fn interval() -> f64 {
+    30. * 60_000.
+}
+#[no_mangle]
+pub extern "C" fn recent(at: f64, when: f64) -> bool {
+    when > 0. && when <= MAX_SAFE && when.fract() == 0. && when <= at && at - when < interval()
+}
+#[no_mangle]
+pub extern "C" fn outcome(total: f64, freed: f64, below: bool) -> u32 {
+    if freed >= meaningful(total) {
+        0
+    } else if below {
+        1
+    } else {
+        2
+    }
+}
 
 const MAX_SAFE: f64 = 9007199254740991.;
 #[no_mangle]
@@ -112,14 +154,32 @@ pub extern "C" fn deduction(
     }
     (other + history.max(worktrees)).min((after - before).max(0.))
 }
-#[cfg(all(target_arch = "wasm32", not(test)))]
-#[panic_handler]
-fn panic(_: &core::panic::PanicInfo) -> ! {
-    core::arch::wasm32::unreachable()
-}
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn errors_expire() {
+        let mut errors = Errors::default();
+        for i in 0..128 {
+            assert!(errors.first([i; 4]));
+        }
+        assert!(!errors.first([0; 4]));
+        assert!(errors.first([128; 4]));
+        assert!(errors.first([0; 4]));
+        assert_eq!(errors.0.len(), 128);
+    }
+    #[test]
+    fn pressure_window() {
+        assert!(!recent(10., 0.));
+        assert!(!recent(10., 1.1));
+        assert!(!recent(10., 11.));
+        assert!(recent(interval(), 1.));
+        assert!(!recent(interval() + 1., 1.));
+        let total = 100e9;
+        assert_eq!(outcome(total, meaningful(total), true), 0);
+        assert_eq!(outcome(total, -1., true), 1);
+        assert_eq!(outcome(total, 0., false), 2);
+    }
     #[test]
     fn capacity() {
         assert_eq!(total(100., 10., 4096.), 409600.);

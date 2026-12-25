@@ -1125,3 +1125,58 @@ it('stops an installed feature from writing a response that arrives after dispos
   expect(row(id)).toMatchObject({ faviconUrl: null, faviconFetchedAt: null })
   expect(events).toEqual([])
 })
+
+it('copies a response before the upstream stream reuses its byte buffer', async () => {
+  const id = makeProject()
+  addResource(id, 'website', 'https://buffer.example')
+  const fetchImpl = stubFetch({ 'https://buffer.example/mark.png': { type: 'image/png', body: PNG } })
+  async function* chunks() {
+    const byte = new Uint8Array(1)
+    for (const value of new TextEncoder().encode('<link rel=icon href=/mark.png>')) {
+      byte[0] = value
+      yield byte
+    }
+  }
+  const result = await resolveProjectFavicon(id, {
+    lookupImpl: publicLookup,
+    fetchImpl: async (url, init) => new URL(url).pathname !== '/' ? fetchImpl(url, init) : {
+      ok: true, status: 200, headers: { get: () => 'text/html' }, body: chunks(), arrayBuffer: async () => new ArrayBuffer(0)
+    }
+  })
+  expect(result).toMatch(/^data:image\/png;base64,/)
+})
+
+it('releases disposed services before extension shutdown', () => {
+  let stop = () => {}
+  let installed: { createProjectFaviconService: typeof createProjectFaviconService } | undefined
+  activate({
+    features: { register(_id, value) { installed = value as typeof installed } },
+    onDispose(callback) { stop = callback }
+  })
+  const removed = installed!.createProjectFaviconService(host)
+  const released = vi.spyOn(removed, 'dispose')
+  const live = vi.spyOn(installed!.createProjectFaviconService(host), 'dispose')
+  removed.dispose()
+  stop()
+  expect(released).toHaveBeenCalledOnce()
+  expect(live).toHaveBeenCalledOnce()
+})
+
+it('rejects an old completion after a newer request finished and a third started', async () => {
+  const id = makeProject()
+  addResource(id, 'website', 'https://overlap.example')
+  const fetch = stubFetch({ 'https://overlap.example/favicon.ico': { type: 'image/png', body: PNG } })
+  const run = (now: number, wait: Promise<void>) => resolveProjectFavicon(id, {
+    now, lookupImpl: publicLookup, fetchImpl: async (url, init) => { await wait; return fetch(url, init) }
+  })
+  let finishFirst = () => {}, finishLast = () => {}
+  const first = run(100, new Promise<void>(resolve => { finishFirst = resolve }))
+  await run(200, Promise.resolve())
+  const last = run(300, new Promise<void>(resolve => { finishLast = resolve }))
+  finishFirst()
+  await first
+  expect(row(id).faviconFetchedAt).toBe(200)
+  finishLast()
+  await last
+  expect(row(id).faviconFetchedAt).toBe(300)
+})

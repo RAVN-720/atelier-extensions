@@ -183,3 +183,10 @@ describe('isIpLiteral', () => {
     expect(isIpLiteral('0x7f.1')).toBe(false)
   })
 })
+
+it('ranks duplicates at their first best declaration and preserves UTF-16 href offsets', () => {
+  const html = '🌕 <link href=a rel=icon><link href=b rel=icon sizes=64x64>' +
+    '<link rel="shortcut ICON" href=a sizes=64x64><link rel=icon href=c sizes=64x64>' +
+    '<link rel=icon href=b sizes=64x64>'
+  expect(parseIconLinks(html, 'https://site.example')).toEqual(['b', 'a', 'c'].map(key => 'https://site.example/' + key))
+})

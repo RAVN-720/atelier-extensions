@@ -19,6 +19,8 @@ export function activate(context: {
   context.features.register('project-favicons', {
     createProjectFaviconService(host: FaviconHost) {
       const service = createProjectFaviconService(host)
+      const dispose = service.dispose
+      service.dispose = () => { if (services.delete(service)) dispose() }
       services.add(service)
       return service
     }

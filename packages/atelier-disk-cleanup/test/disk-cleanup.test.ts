@@ -10,7 +10,7 @@ import { tasks } from '@atelier-main/db/schema'
 import { taskChatDispatch } from '@atelier-main/task-chat'
 import { pendingTaskPriorities } from '@atelier-main/task-start'
 import { diskCleanupHost as coreHost, hostAgentDiskCleanupHost as coreHostAgent, syncHostDiskCleanup } from '@atelier-main/disk-cleanup'
-import { createDiskCleanupService, sampleDisk, DISK_POLL_MS, COOLDOWN_MS, SETTLE_GRACE_MS, PRUNE_INTERVAL_MS, SKILL_PATH, type ArtifactPruneSummary, type DiskCleanupDeps, type DiskCleanupHost } from '../src'
+import { activate, createDiskCleanupService, sampleDisk, DISK_POLL_MS, COOLDOWN_MS, SETTLE_GRACE_MS, PRUNE_INTERVAL_MS, SKILL_PATH, type ArtifactPruneSummary, type DiskCleanupDeps, type DiskCleanupHost } from '../src'
 import { migrateDiskCleanup } from '../src/migration'
 
 // Pin the original lines (retention below max(30 GiB, 15%), task at 90% usage) so these cases
@@ -592,4 +592,38 @@ it.each([
   saveDiskCleanupSettings({ enabled: true })
   await tick()
   expect(taskRuns()).toHaveLength(1)
+})
+
+it('drops expired error fingerprints and leaves recent repeated warnings suppressed', async () => {
+  let code = 0
+  statfs.mockImplementation(() => { throw new Error('unavailable ' + code) })
+  for (; code < 128; code++) await tick()
+  code = 0
+  await tick()
+  expect(log).toHaveBeenCalledTimes(128)
+  code = 128
+  await tick()
+  code = 0
+  await tick()
+  expect(log).toHaveBeenCalledTimes(130)
+})
+
+it('invalidates one-shot monitors on disposal even with no polling timer', async () => {
+  let dispose = () => {}
+  let make!: typeof createDiskCleanupService
+  activate({
+    features: { register(_id, implementation) {
+      make = (implementation as { createService: typeof createDiskCleanupService }).createService
+    } },
+    onDispose(stop) { dispose = stop }
+  })
+  const service = make(diskCleanupHost)
+  prune.mockResolvedValue(completed)
+  const pending = service.createMonitor(deps())()
+  dispose()
+  await pending
+  await service.createMonitor(deps())()
+  expect(fs.existsSync(marker)).toBe(false)
+  expect(prune).toHaveBeenCalledTimes(1)
+  expect(taskRuns()).toHaveLength(0)
 })

@@ -2,7 +2,7 @@ import fs, { existsSync, statfsSync } from 'node:fs'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { join } from 'node:path'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import type { ArtifactPruneSummary, DiskCleanupHost, DiskCleanupChatWait, DiskCleanupRecord, DiskCleanupStatus, DiskSample, DiskCleanupOutcome } from './host'
 import { wasm } from './accounting-wasm.json'
 import { migrateDiskCleanup } from './migration'
@@ -10,6 +10,10 @@ import { migrateDiskCleanup } from './migration'
 export type { ArtifactPruneSummary, DiskCleanupHost } from './host'
 
 interface DiskPolicy {
+  warn(a: bigint, b: bigint, c: bigint, d: bigint): number
+  recent(now: number, at: number): number
+  interval(): number
+  outcome(total: number, freed: number, below: boolean): number
   threshold(): number
   cooldown(): number
   escalation(): number
@@ -22,11 +26,21 @@ interface DiskPolicy {
   recovered(worktrees: boolean, diskCheck: boolean, start: number, end: number, at: number, bytes: number): number
   deduction(before: number, after: number, worktrees: number, other: number, history: number): number
 }
-const policy = new WebAssembly.Instance(new WebAssembly.Module(Buffer.from(wasm, 'base64'))).exports as unknown as DiskPolicy
+const compiled = new WebAssembly.Module(Buffer.from(wasm, 'base64'))
+const createPolicy = () => new WebAssembly.Instance(compiled).exports as unknown as DiskPolicy
+const policy = createPolicy()
+function errorChannel() {
+  let warnings: DiskPolicy | undefined
+  return (message: string) => {
+    const digest = createHash('sha256').update(message, 'utf16le').digest()
+    warnings ??= createPolicy()
+    return !!warnings.warn(digest.readBigInt64LE(0), digest.readBigInt64LE(8), digest.readBigInt64LE(16), digest.readBigInt64LE(24))
+  }
+}
 
 export const DISK_CLEANUP_THRESHOLD_PERCENT = policy.threshold()
 export const DISK_POLL_MS = 5 * 60_000
-export const PRUNE_INTERVAL_MS = 30 * 60_000
+export const PRUNE_INTERVAL_MS = policy.interval()
 export const SETTLE_GRACE_MS = 10 * 60_000
 export const COOLDOWN_MS = policy.cooldown()
 export const ESCALATION_POINTS = policy.escalation()
@@ -114,8 +128,7 @@ function noticeText(r: Pick<Run, 'outcome' | 'used_percent' | 'available_bytes' 
 }
 function measured(run: Run, sample: DiskSample, below: boolean) {
   const base = run.baseline_available_bytes ?? run.available_bytes, freed = sample.availableBytes - base
-  const outcome: DiskCleanupOutcome = freed >= meaningfulFreedBytes(sample.totalBytes) ? 'freed'
-    : below ? 'below_threshold' : 'nothing_freed'
+  const outcome = (['freed', 'below_threshold', 'nothing_freed'] as const)[policy.outcome(sample.totalBytes, freed, below)]
   const summary = outcome === 'freed'
     ? `清理完成：可用空間 ${gb(base)} GB → ${gb(sample.availableBytes)} GB（釋出 ${gb(freed)} GB），使用率 ${Math.round(100 - base / run.total_bytes * 100)}% → ${Math.round(sample.usedPercent)}%。`
     : outcome === 'below_threshold'
@@ -220,8 +233,7 @@ function pressureThrottle(host: DiskCleanupHost, deps: DiskCleanupDeps) {
   let lastStartedAt: number | undefined
   let consecutiveErrors = 0
   let warned = false
-  const recent = (at: number, time?: number) => time != null && Number.isSafeInteger(time) && time > 0
-    && time <= at && at - time < PRUNE_INTERVAL_MS
+  const recent = (at: number, time?: number) => typeof time === 'number' && !!policy.recent(at, time)
   return {
     due(at: number) {
       if (recent(at, lastStartedAt)) return false
@@ -254,6 +266,11 @@ function pressureThrottle(host: DiskCleanupHost, deps: DiskCleanupDeps) {
 
 /** The host provides its existing task operations and current SQLite connection. */
 export function createDiskCleanupService(host: DiskCleanupHost) {
+  return createService(host)
+}
+
+interface Installation { disposed: boolean; stops: Set<() => void> }
+function createService(host: DiskCleanupHost, installation?: Installation) {
   const sql = host.db
   // Hosts without the warning line keep the original 90% usage threshold.
   const taskLine = (sample: DiskSample) => host.taskFreeBytes?.(sample.totalBytes)
@@ -283,7 +300,7 @@ export function createDiskCleanupService(host: DiskCleanupHost) {
     return combined
   }
 
-  const pruneErrors = new Set<string>()
+  const firstPruneError = errorChannel()
   async function pruneArtifactRoots(): Promise<ArtifactPruneSummary | null> {
     try {
       const repo = host.sourceRepository()
@@ -306,7 +323,7 @@ export function createDiskCleanupService(host: DiskCleanupHost) {
       return summary
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
-      if (!pruneErrors.has(message)) { pruneErrors.add(message); console.warn('[disk-cleanup]', 'artifact prune failed', message) }
+      if (firstPruneError(message)) console.warn('[disk-cleanup]', 'artifact prune failed', message)
       return null
     }
   }
@@ -368,7 +385,7 @@ export function createDiskCleanupService(host: DiskCleanupHost) {
     const deps = { ...defaults, ...overrides }
     const throttle = pressureThrottle(host, deps)
     const startedIn = generation
-    const active = () => startedIn === generation && !!state().enabled
+    const active = () => !installation?.disposed && startedIn === generation && !!state().enabled
     let running = false
     let lastOtherStart: number | undefined
     let worktree: Promise<ArtifactPruneSummary | null> | undefined
@@ -417,7 +434,7 @@ export function createDiskCleanupService(host: DiskCleanupHost) {
       }
       return combinePruneSummaries(first, ...retries)
     }
-    const sampleErrors = new Set<string>()
+    const firstSampleError = errorChannel()
     const log = (decision: string, s: DiskSample, r: Run) => deps.log(JSON.stringify({ decision, usedPercent: s.usedPercent, availableBytes: s.availableBytes, runId: r.id, taskId: r.task_id }))
     return async (options: { simulateUsedPercent?: number } = {}): Promise<DiskCleanupStatus> => {
       validateSimulation(options.simulateUsedPercent)
@@ -438,7 +455,7 @@ export function createDiskCleanupService(host: DiskCleanupHost) {
         try { sample = sampleDisk(deps, options.simulateUsedPercent) }
         catch (error) {
           const message = error instanceof Error ? error.message : String(error)
-          if (!sampleErrors.has(message)) { sampleErrors.add(message); deps.log('sample failed', message) }
+          if (firstSampleError(message)) deps.log('sample failed', message)
           return getDiskCleanupStatus()
         }
         // A full database must not block the very operation that can free space.
@@ -590,15 +607,18 @@ export function createDiskCleanupService(host: DiskCleanupHost) {
     return monitor(options)
   }
   function startDiskCleanupMonitor(): () => void {
+    if (installation?.disposed) return stopDiskCleanupMonitor
     if (!timer) {
       const run = () => { void runDiskCleanupCheck().catch(error => console.warn('[disk-cleanup]', error instanceof Error ? error.message : 'Monitor failed')) }
-      run()
       timer = setInterval(run, DISK_POLL_MS)
       timer.unref()
+      installation?.stops.add(stopDiskCleanupMonitor)
+      run()
     }
     return stopDiskCleanupMonitor
   }
   function stopDiskCleanupMonitor(): void {
+    installation?.stops.delete(stopDiskCleanupMonitor)
     generation++
     monitor = undefined
     clearInterval(timer)
@@ -611,17 +631,14 @@ export function createDiskCleanupService(host: DiskCleanupHost) {
 }
 
 export function activate(context: { features: { register(id: string, implementation: object): void }; onDispose(dispose: () => void): void }): void {
-  const services = new Set<ReturnType<typeof createDiskCleanupService>>()
+  const installation: Installation = { disposed: false, stops: new Set() }
   context.features.register('disk-cleanup', {
-    createService(host: DiskCleanupHost) {
-      const service = createDiskCleanupService(host)
-      services.add(service)
-      return service
-    },
+    createService: (host: DiskCleanupHost) => createService(host, installation),
     migrate: migrateDiskCleanup
   })
   context.onDispose(() => {
-    for (const service of services) service.stop()
-    services.clear()
+    installation.disposed = true
+    for (const stop of installation.stops) stop()
+    installation.stops.clear()
   })
 }
