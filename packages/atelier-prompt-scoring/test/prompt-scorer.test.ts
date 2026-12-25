@@ -6,7 +6,7 @@ import { basename, join } from 'node:path'
 import { CALIBRATION_FIXTURES, calibrationCorpus, calibrationExpectations, runCalibration } from '../src/prompt-calibration'
 import { hashText, sectionHash, normalizeUnit, runBundles, splitSections, splitUnits, unitsOf, type Corpus, type CorpusBlock, type StageNodeRun } from '../src/prompt-corpus'
 import {
-  bundleMates, sourceKey, originOf, heldRules, brokenPointers, pointerPaths, buildRequest, clarityQuestion, clarityQuestions, roleOnly, ROUTING_CLARITY, routingClarityQuestion, candidatePairs, CURRENT_PLACEMENT, estimateTokens, layerCriteria, memoryTokenLimit, pairQuestion, parseConfirmReply, PROMPT_SCORE_LIMITS, QUESTIONS, repoPointerChecks, rulesLost, snapshotRules, scoreCorpus, unitClarity,
+  bundleMates, largestBundleUnits, sourceKey, originOf, heldRules, brokenPointers, pointerPaths, buildRequest, clarityQuestion, clarityQuestions, roleOnly, ROUTING_CLARITY, routingClarityQuestion, candidatePairs, CURRENT_PLACEMENT, estimateTokens, layerCriteria, memoryTokenLimit, pairQuestion, parseConfirmReply, PROMPT_SCORE_LIMITS, QUESTIONS, repoPointerChecks, rulesLost, snapshotRules, scoreCorpus, unitClarity,
   type ConfirmJudge, type JudgementCache, type PointerChecks, type QuestionKind, type ScoreInput
 } from '../src/prompt-scorer'
 import type { Decide } from '../src/contracts'
@@ -436,6 +436,20 @@ describe('contradiction search', () => {
     expect([...bundleMates(corpus)].map(([key, values]) => [key, ...values])).toEqual([
       [c.hash, a.hash, b.hash], [a.hash, b.hash, c.hash], [b.hash, a.hash, c.hash]
     ])
+  })
+
+  it('keeps the first largest run in corpus order, excluding docs but counting separate rows with equal hashes', () => {
+    const corpus = corpusOf([{ ...GLOBAL_BLOCK, rules: [ENGLISH, CHINESE] }])
+    const [a, b] = corpus.units
+    corpus.units = [{ ...a, blocks: ['x', 'x', 'y'] }, { ...a, blocks: ['y'] }, { ...b, blocks: ['z'] }, { ...a, blocks: ['z'] }, { ...b, placement: 'doc', blocks: ['z'] }]
+    corpus.bundles = [
+      { id: 'stage', kind: 'stage', project: null, blocks: ['x', 'y', 'z'] },
+      { id: 'first', kind: 'chat', project: null, blocks: ['y', 'x', 'x'] },
+      { id: 'second', kind: 'chat', project: null, blocks: ['z'] }
+    ]
+    expect(largestBundleUnits(corpus, 'chat')).toEqual(corpus.units.slice(0, 2))
+    expect(largestBundleUnits(corpus, 'stage')).toEqual(corpus.units.slice(0, 4))
+    expect(largestBundleUnits(corpus, 'owner')).toEqual([])
   })
 
   it('finds a contradiction that shares no words, which the duplicate candidates never propose', async () => {

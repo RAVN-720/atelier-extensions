@@ -1,5 +1,5 @@
 import {
-  buildRequest, clarityQuestions, conflictChunks, conflictQuestion, isInvalidChoice, isMaxTokensExceeded, memoryTokenLimit, pairKey, pairQuestion, PROMPT_SCORE_LIMITS, QUESTIONS, routingClarityQuestion, scopedText,
+  buildRequest, largestBundleUnits, clarityQuestions, conflictChunks, conflictQuestion, isInvalidChoice, isMaxTokensExceeded, memoryTokenLimit, pairKey, pairQuestion, PROMPT_SCORE_LIMITS, QUESTIONS, routingClarityQuestion, scopedText,
   type ClarityItem, type ConfirmJudge, type ConfirmVerdict, type LayerChoice, type Question, type TokenLimit
 } from './prompt-scorer'
 import { hashText, sectionHash, normalizeUnit, runBundles, unitsOf, type BlockKind, type Corpus, type CorpusBlock, type CorpusUnit, type Placement, type RunKind } from './prompt-corpus'
@@ -208,8 +208,8 @@ function fixtureBlocks(texts: FixtureText[]): Map<string, CorpusBlock> {
  * the shared Review texts and gets the review-delta note, as a live Review stage does.
  */
 export function calibrationCorpus(extra: CorpusBlock[] = [], fixtures: CalibrationFixtures = CALIBRATION_FIXTURES): Corpus {
-  const blocks = fixtureBlocks(fixtureTexts(fixtures))
-  const review = fixtureTexts(fixtures).filter(fixture => fixture.block === 'shared:REVIEW').map(fixture => `## Fixture ${hashText(fixture.text)}\n- ${fixture.text}`).join('\n')
+  const texts = fixtureTexts(fixtures), blocks = fixtureBlocks(texts)
+  const review = texts.filter(fixture => fixture.block === 'shared:REVIEW').map(fixture => `## Fixture ${hashText(fixture.text)}\n- ${fixture.text}`).join('\n')
   blocks.set(`node:${REVIEW_NODE.node}:goal`, { id: `node:${REVIEW_NODE.node}:goal`, kind: 'node_goal', label: `${REVIEW_NODE.workflow} / Review goal`, source: 'calibration', file: null, text: review, placement: 'stage_family', reaches: ['stage'], scope: { ...REVIEW_NODE } })
   const all = [...blocks.values(), ...extra]
   return { blocks: all, units: unitsOf(all), globalHashes: {}, bundles: runBundles(all, [{ ...REVIEW_NODE, notes: ['system:review-delta'] }], []) }
@@ -257,18 +257,6 @@ export interface CalibrationResult {
   requests: number
   /** Second judge calls. */
   confirmCalls: number
-}
-
-/** The judged units of the largest live bundle of one run kind: real distractors for a search. */
-function largestBundleUnits(live: Corpus, kind: RunKind): CorpusUnit[] {
-  let best: CorpusUnit[] = []
-  for (const bundle of live.bundles) {
-    if (bundle.kind !== kind) continue
-    const ids = new Set(bundle.blocks)
-    const units = live.units.filter(unit => unit.placement !== 'doc' && unit.blocks.some(id => ids.has(id)))
-    if (units.length > best.length) best = units
-  }
-  return best
 }
 
 /**

@@ -1,6 +1,6 @@
 import { homedir } from 'node:os'
 import { dirname, join, normalize as normalizePath } from 'node:path'
-import { scorerModule, hashText, itemText, normalizeUnit, splitUnits, SECTION_CHAR_BUDGET, PLACEMENT_LAYER, PROJECT_DESCRIPTION_BLOCK, sameRun, type BlockKind, type Corpus, type CorpusBlock, type CorpusUnit, type Placement, type UnavailableSource } from './prompt-corpus'
+import { scorerModule, hashText, itemText, normalizeUnit, splitUnits, SECTION_CHAR_BUDGET, PLACEMENT_LAYER, PROJECT_DESCRIPTION_BLOCK, sameRun, type BlockKind, type Corpus, type CorpusBlock, type CorpusUnit, type RunKind, type Placement, type UnavailableSource } from './prompt-corpus'
 import type { Decide } from './contracts'
 import { lastJsonValue } from '../dist/model-json.js'
 const WORKFLOW_PROMPT_BUDGETS = { workflow_prompt: 1500, skill: 6000 } as const
@@ -417,7 +417,8 @@ interface Kernel {
   retention_statement(old: boolean, key: number, block: number): void
   retention_next(): number
   retention_reset(): void
-  index_bundles(count: number): number
+  index_bundles(count: number, blocks: number): number
+  largest_bundle(): number
   co_bundled(a: number, b: number): number
   neighbors(id: number): number
   neighbor_ids(): number
@@ -726,29 +727,56 @@ async function ask(questions: Question[], input: ScoreInput, tokens: TokenLimit)
 
 // ─── Contradiction search ────────────────────────────────────────────────────
 
-function bundleIndex(corpus: Corpus) {
-  const byBlock = new Map<string, string[]>()
-  for (const unit of corpus.units) {
-    if (unit.placement === 'doc') continue
-    for (const id of unit.blocks) { const list = byBlock.get(id); if (list) list.push(unit.hash); else byBlock.set(id, [unit.hash]) }
-  }
-  const indices = new Map<string, number>(), hashes: string[] = []
-  const guest = kernel(() => false, () => 0)
-  let length = corpus.bundles.length
-  for (const bundle of corpus.bundles) for (const block of bundle.blocks) length += byBlock.get(block)?.length ?? 0
-  const ptr = guest.reserve(length)
-  const input = new Uint32Array(guest.memory.buffer, ptr, length)
-  let pos = 0
+// First-use block order gives the same hash order as expanding every run.
+// The guest gets each block's units once, then the much shorter run lists.
+function membership<T>(corpus: Corpus, key: (unit: CorpusUnit, index: number) => T, kind?: RunKind) {
+  const blocks = new Map<string, { slot: number; members: T[] }>()
+  let length = 0
   for (const bundle of corpus.bundles) {
-    const start = pos++
-    for (const block of bundle.blocks) for (const hash of byBlock.get(block) ?? []) {
+    if (kind !== undefined && bundle.kind !== kind) continue
+    length += 1 + bundle.blocks.length
+    for (const id of bundle.blocks) if (!blocks.has(id)) blocks.set(id, { slot: blocks.size, members: [] })
+  }
+  for (let index = 0; index < corpus.units.length; index++) {
+    const unit = corpus.units[index]
+    if (unit.placement === 'doc') continue
+    for (const id of unit.blocks) {
+      const block = blocks.get(id)
+      if (block) { block.members.push(key(unit, index)); length++ }
+    }
+  }
+  const indices = new Map<T, number>(), hashes: T[] = []
+  const guest = kernel(() => false, () => 0)
+  const ptr = guest.reserve(length + blocks.size)
+  const input = new Uint32Array(guest.memory.buffer, ptr, length + blocks.size)
+  let pos = 0
+  for (const { members } of blocks.values()) {
+    input[pos++] = members.length
+    for (const hash of members) {
       let id = indices.get(hash)
       if (id === undefined) { id = hashes.length; indices.set(hash, id); hashes.push(hash) }
       input[pos++] = id
     }
-    input[start] = pos - start - 1
   }
-  if (!guest.index_bundles(hashes.length)) throw new Error('Invalid scorer bundle index')
+  for (const bundle of corpus.bundles) {
+    if (kind !== undefined && bundle.kind !== kind) continue
+    input[pos++] = bundle.blocks.length
+    for (const id of bundle.blocks) input[pos++] = blocks.get(id)!.slot
+  }
+  if (!guest.index_bundles(hashes.length, blocks.size)) throw new Error('Invalid scorer bundle index')
+  return { guest, indices, hashes }
+}
+
+/** Calibration preserves corpus order and counts distinct input rows, even with equal hashes. */
+export function largestBundleUnits(live: Corpus, kind: RunKind): CorpusUnit[] {
+  const { guest, hashes } = membership(live, (_, index) => index, kind)
+  const size = guest.largest_bundle()
+  const row = new Uint32Array(guest.memory.buffer, guest.neighbor_ids(), size)
+  return Array.from(row, id => hashes[id]).sort((a, b) => a - b).map(index => live.units[index])
+}
+
+function bundleIndex(corpus: Corpus) {
+  const { guest, indices, hashes } = membership(corpus, unit => unit.hash)
   function has(a: string, b: string) {
     const i = indices.get(a), j = indices.get(b)
     return i !== undefined && j !== undefined && !!guest.co_bundled(i, j)
