@@ -19,6 +19,28 @@ const RESERVED: [(&str, usize); 6] = [
     ("hr", 2),
 ];
 
+// Compile a cache partition per read family so owner churn cannot displace
+// a board, today or yesterday. Active subscriptions never count against it.
+fn reads() -> String {
+    let mut plans = Vec::new();
+    let mut remaining = 11_usize;
+    for (name, seconds, reserved, interrupt) in [
+        ("day", 60, Some(2), false),
+        ("board", 60, Some(1), true),
+        ("profile", 5, None, true),
+    ] {
+        let recent = reserved.unwrap_or(remaining);
+        assert!(recent > 0 && recent <= remaining && seconds > 0);
+        remaining -= recent;
+        let interval = seconds * 1000;
+        plans.push(format!(
+            r#""{name}":{{"recent":{recent},"interval":{interval},"interrupt":{interrupt}}}"#
+        ));
+    }
+    assert_eq!(remaining, 0);
+    format!("{{{}}}", plans.join(","))
+}
+
 fn compile() -> (String, String) {
     let mut labels = Vec::new();
     let mut keys = Vec::new();
@@ -40,8 +62,9 @@ fn compile() -> (String, String) {
     (
         format!(r#"{{"days":{DAYS},"keys":{keys:?}}}"#),
         format!(
-            r#"{{"days":{DAYS},"metrics":{{{}}},"tints":{TINTS:?},"reserved":{{{}}}}}"#,
+            r#"{{"days":{DAYS},"metrics":{{{}}},"reads":{},"tints":{TINTS:?},"reserved":{{{}}}}}"#,
             labels.join(","),
+            reads(),
             reserved.join(",")
         ),
     )
@@ -64,6 +87,14 @@ mod tests {
         assert!(kpi::lower(0.));
         assert!(!kpi::lower(-1.));
     }
+    #[test]
+    fn inactive_snapshots_have_independent_budgets() {
+        let view = reads();
+        assert!(view.contains(r#""profile":{"recent":8,"interval":5000,"interrupt":true}"#));
+        assert!(view.contains(r#""day":{"recent":2,"interval":60000,"interrupt":false}"#));
+        assert!(view.contains(r#""board":{"recent":1,"interval":60000,"interrupt":true}"#));
+    }
+
     #[test]
     fn reserved_handles_have_stable_tints() {
         let (_, view) = compile();

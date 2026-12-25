@@ -12,7 +12,7 @@ import type { OwnerSummary } from '@atelier-shared/contracts/owners'
 import display from './kpi-display.json'
 import type { WorkspaceClient } from './transport'
 import { OwnerAvatar } from './OwnerAuthor'
-import { useConfirmedRead, useOwnerProfile } from './useOwners'
+import { useScoreboard, useOwnerMetrics } from './useUserDay'
 import { formatKpi, KPI_DAYS, metricKpiSeries, scoreboardKpiSeries, type KpiSeries } from './owner-kpi-series'
 
 export { formatKpi }
@@ -25,7 +25,6 @@ export function ownerTint(handle: string): string {
   return display.tints[hash % display.tints.length]
 }
 
-const SCOREBOARD_POLL_MS = 60_000
 const HEIGHT = 112, LEFT = 40, RIGHT = 10, TOP = 8, BOTTOM = 22
 const shortDate = (date: string) => `${Number(date.slice(5, 7))}/${Number(date.slice(8, 10))}`
 
@@ -39,10 +38,9 @@ export function OwnerKpi({ client, owner, variant, onClose }: {
 }) {
   useUiLocale()
   const atelier = owner.kind === 'atelier'
-  const { profile, error: profileError } = useOwnerProfile(client, atelier ? null : owner.id)
-  const board = useConfirmedRead<OwnerScoreboard>(client, atelier ? `owner-scoreboard:${KPI_DAYS}` : null,
-    signal => client.call('owner.scoreboard', { days: KPI_DAYS }, undefined, signal), () => SCOREBOARD_POLL_MS)
-  const series = atelier ? board.value && scoreboardKpiSeries(board.value) : profile && metricKpiSeries(profile.metrics)
+  const { value: metrics, error: profileError } = useOwnerMetrics(client, atelier ? null : owner.id)
+  const board = useScoreboard(client, atelier ? 'board' : null)
+  const series = atelier ? board.value && scoreboardKpiSeries(board.value) : metrics && metricKpiSeries(metrics)
   const error = atelier ? board.error : profileError
   const close = variant === 'panel'
     ? <Button variant="icon" type="button" aria-label={uiText("關閉 KPI 趨勢")} onClick={onClose}><X size={18}/></Button>

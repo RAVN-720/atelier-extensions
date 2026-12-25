@@ -199,3 +199,5 @@ yielding or closing the file, and keeps Node decoding for noncanonical inputs fr
 This avoids allocating a second full-size binary payload alongside the encoded image.
 
 The reply scheduler snapshots ordered job IDs before writing back. Only admitted jobs retain their responder data across the pass. Rust resolves pending and failed recipients in a single pass. The host and view share document helpers and contracts.
+
+Report ordering uses the Rust page kernel. The host interns exact case IDs and hashes page identities synchronously. Rust resolves duplicate producer ranks, stable ties, grouped section indices and remaining display order. Only page IDs and a compact display plan need to survive picture copies. Rebuild and run native tests with `sh rust/build.sh`.
