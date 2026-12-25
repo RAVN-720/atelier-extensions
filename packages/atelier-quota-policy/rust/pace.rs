@@ -3,6 +3,7 @@
 #![cfg_attr(target_arch = "wasm32", no_std)]
 
 mod observations;
+mod sprint;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod queries;
 #[cfg(any(test, target_arch = "wasm32"))]
@@ -10,7 +11,7 @@ mod report;
 const HOUR: f64 = 3_600_000.0;
 #[no_mangle]
 pub extern "C" fn auto_starts_at(reset: f64) -> f64 {
-    reset - 4.0 * HOUR
+    reset - f64::from(sprint::LEAD_HOURS) * HOUR
 }
 
 #[no_mangle]
