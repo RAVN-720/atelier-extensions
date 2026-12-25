@@ -142,6 +142,12 @@ return { listModelPresets, runModelBenchmark }
 }
 
 interface Evaluation {
+  same_benchmark(passed: boolean, runtime: boolean, different: boolean, preset: boolean): boolean
+  route(previous: boolean, probation: boolean, pending: boolean, passed: number): boolean
+  promote(probation: boolean, passed: number): boolean
+  preflight(canceled: boolean, changed: boolean, reopened: boolean, missing: boolean, age: number, human: boolean, mismatch: boolean, failed: boolean): number
+  evidence(accepted: boolean, rejected: boolean, passed: boolean, independent: boolean): number
+  resolve(done: boolean, accepted: boolean, reachedEnd: boolean, closed: boolean, unfinished: boolean, pending: boolean): number
   edge(from: number, to: number): void
   downstream(nodes: number, start: number, goal: number): number
   cell(evidence: boolean, uncertainty: number, steps: number): number
@@ -153,7 +159,7 @@ interface Evaluation {
 }
 const compiled = new WebAssembly.Module(Buffer.from(wasm, 'base64'))
 const instance = () => new WebAssembly.Instance(compiled).exports as unknown as Evaluation
-const policy = instance()
+export const policy = instance()
 
 export function deriveModelCell(assessment: unknown, category: ModelTaskCell['category']): ModelTaskCell | null {
   if (!assessment || typeof assessment !== 'object') return null

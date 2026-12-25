@@ -3,7 +3,7 @@
   "displayName": "Model Evaluation",
   "displayNames": {"zh-TW": "模型評估", "en": "Model Evaluation"},
   "tags": ["ai", "evaluation"],
-  "version": "1.0.3",
+  "version": "1.0.4",
   "private": true,
   "type": "commonjs",
   "main": "./index.cjs",

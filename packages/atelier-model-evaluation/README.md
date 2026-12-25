@@ -25,3 +25,7 @@ dependencies.
 The Rust module classifies evidenced task assessments, summarizes benchmark usage and checks whether an independent verifier is downstream. It receives interned workflow node IDs one edge at a time and retains graph memory only during trial validation. The host owns database operations and model calls.
 
 After changing the kernel, use `sh rust/build.sh` with the Rust `wasm32-unknown-unknown` target installed, then `npm run build` and `npm run test:integration` with the checkout above.
+
+The Rust kernel decides trial eligibility, evidence precedence and promotion.
+The host streams verifier IDs in time order and reads one routed output at a time.
+A later rejection still overrides an earlier approval.
