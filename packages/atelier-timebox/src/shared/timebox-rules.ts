@@ -4,11 +4,16 @@
  * the daemon and clients. Reference: docs/timeboxing.md.
  */
 import type { ClassSource, FragmentDue, WorkClass, RepeatRule, Weekday } from './contracts/timebox'
-import { DAY_MS, addDays, isTimeboxDate, weekdayName } from './timebox-time'
+import { addDays, isTimeboxDate, weekdayName } from './timebox-time'
 
 import { wasm } from './timebox-wasm.json'
 
 interface Engine {
+  triage_limit(key: number): number
+  blocking(stage: boolean, visit: boolean, running: boolean, awaiting: boolean, same: boolean): number
+  morning(blocking: boolean, elapsed: number): number
+  ask_again(at: number, lastFailure: number, pending: number): number
+  classify(manual: number, steering: number, focus: number, fragment: number, workflow: boolean, automated: boolean, chat: boolean): number
   max_report(): number
   text_input(size: number): number
   text_length(): number
@@ -120,28 +125,30 @@ export const FRAGMENT_ESTIMATES: Readonly<Record<FragmentKind, number>> = Object
 
 /** A human stage's kind from its node name: UAT/驗收/驗證 → uat; review/審查/審核/檢查 → review; else approval. */
 export function humanStageKind(nodeName: string): FragmentKind {
-  if (/uat|驗收|驗證|試用|verify/i.test(nodeName)) return 'uat'
-  if (/review|審查|審核|檢查|看過/i.test(nodeName)) return 'review'
-  return 'approval'
+  return (['approval', 'uat', 'review'] as const)[reportText(nodeName, 4).value]
 }
+
+export const blockingInteraction = (stage: boolean, visit: boolean, running: boolean, awaiting: boolean, same: boolean) =>
+  !!current().blocking(stage, visit, running, awaiting, same)
+export const askAgain = (at: number, lastFailure: number, pending: number) => !!current().ask_again(at, lastFailure, pending)
 
 export const fragmentKindKey = (kind: FragmentKind) => `fragment:${kind}`
 
 /** Waiting this long makes a fragment due 「上午前」. */
-export const FRAGMENT_MORNING_AFTER_MS = DAY_MS
+export const FRAGMENT_MORNING_AFTER_MS = current().triage_limit(3)
 
 /** Blocking questions and anything waiting ≥ 24 h are due 上午前; everything else 今天內. */
 export function fragmentDue(input: { blocking: boolean; waitingSince: number }, now: number): FragmentDue {
-  return input.blocking || now - input.waitingSince >= FRAGMENT_MORNING_AFTER_MS ? 'morning' : 'today'
+  return current().morning(input.blocking, now - input.waitingSince) ? 'morning' : 'today'
 }
 
 // ─── Classification ──────────────────────────────────────────────────────────
 
 /** The user's own chat messages on a task in the last week that make it 「邊做邊調」. */
-export const USER_STEERING_MIN_MESSAGES = 5
-export const USER_STEERING_WINDOW_MS = 7 * DAY_MS
+export const USER_STEERING_MIN_MESSAGES = current().triage_limit(0)
+export const USER_STEERING_WINDOW_MS = current().triage_limit(2)
 /** Matching overrides on the same kind of work before they become the rule for it. */
-export const KIND_OVERRIDE_MIN = 2
+export const KIND_OVERRIDE_MIN = current().triage_limit(1)
 
 export interface WorkFacts {
   itemId: string
@@ -185,12 +192,17 @@ export const CLASS_REASONS = Object.freeze({
  */
 export function classifyWork(facts: WorkFacts, override: WorkClass | null, kindOverrides: { focus: number; fragment: number }): ClassRuleOutcome {
   const settled = (workClass: WorkClass, source: ClassSource, reason: string | null): ClassRuleOutcome => ({ settled: true, decision: { workClass, source, reason: workClass === 'focus' ? reason : null } })
-  if (override) return settled(override, 'user', override === 'focus' ? CLASS_REASONS.userFocus : CLASS_REASONS.userFragment)
-  if (facts.userSteeringMessages >= USER_STEERING_MIN_MESSAGES) return settled('focus', 'rule', CLASS_REASONS.steering)
-  if (kindOverrides.focus >= KIND_OVERRIDE_MIN && kindOverrides.fragment === 0) return settled('focus', 'rule', CLASS_REASONS.kindFocus)
-  if (kindOverrides.fragment >= KIND_OVERRIDE_MIN && kindOverrides.focus === 0) return settled('fragment', 'rule', null)
-  if (facts.hasWorkflow) return facts.workflowAutomated ? settled('fragment', 'rule', null) : settled('focus', 'rule', CLASS_REASONS.notAutomated)
-  if (!facts.hasAgentChat) return settled('focus', 'rule', CLASS_REASONS.noWorkflow)
+  const decision = current().classify(override === 'focus' ? 1 : override ? 2 : 0, facts.userSteeringMessages,
+    kindOverrides.focus, kindOverrides.fragment, facts.hasWorkflow, facts.workflowAutomated, facts.hasAgentChat)
+  switch (decision) {
+    case 1: return settled('focus', 'user', CLASS_REASONS.userFocus)
+    case 2: return settled('fragment', 'user', CLASS_REASONS.userFragment)
+    case 3: return settled('focus', 'rule', CLASS_REASONS.steering)
+    case 4: return settled('focus', 'rule', CLASS_REASONS.kindFocus)
+    case 5: return settled('fragment', 'rule', null)
+    case 6: return settled('focus', 'rule', CLASS_REASONS.notAutomated)
+    case 7: return settled('focus', 'rule', CLASS_REASONS.noWorkflow)
+  }
   return { settled: false, fallback: { workClass: 'focus', source: 'rule', reason: CLASS_REASONS.undecided } }
 }
 
@@ -200,22 +212,22 @@ export const FREE_KIND_KEY = 'free'
 
 // ─── Estimate learning ───────────────────────────────────────────────────────
 
-export const LEARNING_MIN_RECORDS = 3
-export const LEARNING_RECENT_RECORDS = 10
-export const LEARNING_SHRINK_AT = 0.85
+export const LEARNING_MIN_RECORDS = current().triage_limit(4)
+export const LEARNING_RECENT_RECORDS = current().triage_limit(5)
+export const LEARNING_SHRINK_AT = current().triage_limit(6)
 
 export interface DurationRecord { estimateMinutes: number; actualMinutes: number }
 
 /** With ≥3 records whose median actual/estimate is ≤ 0.85, shrink the estimate (rounded to 5). Records are newest first. */
 export function learnedEstimate(estimateMinutes: number, records: readonly DurationRecord[]): { estimateMinutes: number; note: string | null } {
-  const ratios = records.slice(0, LEARNING_RECENT_RECORDS)
-    .filter(record => record.estimateMinutes > 0 && record.actualMinutes >= 0)
-    .map(record => record.actualMinutes / record.estimateMinutes)
-    .sort((a, b) => a - b)
-  if (ratios.length < LEARNING_MIN_RECORDS) return { estimateMinutes, note: null }
-  const middle = Math.floor(ratios.length / 2)
-  const median = ratios.length % 2 ? ratios[middle] : (ratios[middle - 1] + ratios[middle]) / 2
-  if (median > LEARNING_SHRINK_AT) return { estimateMinutes, note: null }
+  const n = Math.min(LEARNING_RECENT_RECORDS, records.length)
+  const [median] = schedule(6, 2 * n, buffer => {
+    for (let i = 0; i < n; i++) {
+      buffer[2 * i] = records[i].estimateMinutes
+      buffer[2 * i + 1] = records[i].actualMinutes
+    }
+  })
+  if (median < 0) return { estimateMinutes, note: null }
   const shrunk = round5(estimateMinutes * median)
   if (shrunk >= estimateMinutes) return { estimateMinutes, note: null }
   return { estimateMinutes: shrunk, note: `這類工作通常比預估快 ${Math.round((1 - median) * 100)}%` }

@@ -229,7 +229,9 @@ export function createTimeboxStore(host: Pick<TimeboxHost, 'storage'>) {
 
   /** Adds or updates one focus item; an absent `fixedStart` leaves a stored one as it is. */
   function addFocusItem(date: string, item: Omit<StoredFocusItem, 'position'>, now = Date.now()): void {
-    const position = listFocusItems(date).reduce((max, existing) => Math.max(max, existing.position + 1), 0)
+    const last = getDb().select({ position: timeboxFocusItems.position }).from(timeboxFocusItems)
+      .where(eq(timeboxFocusItems.date, date)).orderBy(desc(timeboxFocusItems.position)).limit(1).get()
+    const position = last ? Math.max(0, last.position + 1) : 0
     const labels = item.labels ?? null
     const fixedStart = item.fixedStart === undefined ? {} : { fixedStart: item.fixedStart }
     getDb().insert(timeboxFocusItems).values({ id: `${date}|${item.itemId}`, date, ...item, labels, fixedStart: item.fixedStart ?? null, position, createdAt: now, updatedAt: now })
@@ -246,9 +248,13 @@ export function createTimeboxStore(host: Pick<TimeboxHost, 'storage'>) {
     return getDb().select().from(timeboxClassOverrides).where(eq(timeboxClassOverrides.itemId, itemId)).get()?.workClass ?? null
   }
 
-  function kindOverrideCounts(kindKey: string, exceptItemId: string): { focus: number; fragment: number } {
-    const rows = getDb().select().from(timeboxClassOverrides).where(eq(timeboxClassOverrides.kindKey, kindKey)).all().filter(row => row.itemId !== exceptItemId)
-    return { focus: rows.filter(row => row.workClass === 'focus').length, fragment: rows.filter(row => row.workClass === 'fragment').length }
+  function kindOverrideCounts(kindKey: string, exceptItemId: string, limit?: number): { focus: number; fragment: number } {
+    const count = (value: WorkClass) => {
+      const query = getDb().select({ itemId: timeboxClassOverrides.itemId }).from(timeboxClassOverrides)
+        .where(and(eq(timeboxClassOverrides.kindKey, kindKey), ne(timeboxClassOverrides.itemId, exceptItemId), eq(timeboxClassOverrides.workClass, value)))
+      return (limit == null ? query : query.limit(limit)).all().length
+    }
+    return { focus: count('focus'), fragment: count('fragment') }
   }
 
   function saveOverride(itemId: string, kindKey: string, workClass: WorkClass, now = Date.now()): void {

@@ -1,7 +1,7 @@
 import { and, eq, isNotNull } from 'drizzle-orm'
 import { getDb } from './database'
 import { events } from './database'
-import type { BusyEvent, CalendarBlockWrite, TimeboxCalendarSource } from '../../src/main/timebox-calendar-source'
+import type { CalendarBusyEvent as BusyEvent, CalendarBlockWrite, CalendarSource as TimeboxCalendarSource } from '../../src/main/calendar-contract'
 
 /** Internal events Atelier writes carry this id prefix, so they are never read back as meetings. */
 export const INTERNAL_BLOCK_PREFIX = 'timebox-'

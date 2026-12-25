@@ -313,6 +313,9 @@ pub extern "C" fn minutes() -> f64 {
 }
 #[no_mangle]
 pub extern "C" fn read_report(method: i32) -> f64 {
+    if method == 4 {
+        return BUF.with_borrow(|b| super::triage::stage_kind(&b.value) as f64);
+    }
     BUF.with_borrow_mut(|b| {
         if method == 0 {
             return number(&b.value).unwrap_or(f64::NAN);

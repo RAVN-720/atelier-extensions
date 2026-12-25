@@ -1,7 +1,7 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createTimeboxRuntime } from '../src/runtime'
 import { REPORT_HELP } from '../src/main/timebox'
-import type { CalendarBlockWrite, TimeboxCalendarSource } from '../src/main/timebox-calendar-source'
+import type { CalendarBlockWrite, CalendarSource as TimeboxCalendarSource } from '../src/main/calendar-contract'
 import type { CalendarProvider } from '../src/main/calendar-contract'
 import { taskKindKey } from '../src/shared/timebox-rules'
 import { DAY_MS, instantAt } from '../src/shared/timebox-time'
@@ -190,6 +190,16 @@ describe('planning', () => {
     } finally { resetExtensionsForTest() }
   })
 
+  it('caps kind counts for a draft, preserves exact counts and observes changes on the next draft', async () => {
+    for (const id of ['a', 'b', 'c', 'd']) task(id)
+    for (const id of ['a', 'b', 'c']) store.saveOverride(id, 'task:p1:none', 'fragment')
+    expect(store.kindOverrideCounts('task:p1:none', 'd')).toEqual({ focus: 0, fragment: 3 })
+    expect(store.kindOverrideCounts('task:p1:none', 'd', 2)).toEqual({ focus: 0, fragment: 2 })
+    expect((await timeboxPlanningDraft({ date: DATE })).focus).toEqual([])
+    store.saveOverride('a', 'task:p1:none', 'focus')
+    expect((await timeboxPlanningDraft({ date: DATE })).focus.map(item => item.id).sort()).toEqual(['a', 'd'])
+  })
+
   it("lets the user's override outrank the rules, and asks Jev only what the rules cannot settle, once", async () => {
     task('design', { title: '設計' })
     await timeboxReclassify({ itemId: 'design', workClass: 'fragment' })
@@ -198,6 +208,7 @@ describe('planning', () => {
     expect((await timeboxPlanningDraft({ date: DATE })).focus[0]).toMatchObject({ classSource: 'user', reason: '你指定為專注工作' })
 
     task('chatty', { title: 'AI 在聊天裡做的事' })
+    sql('UPDATE tasks SET notes = ? WHERE id = ?', '測'.repeat(16000), 'chatty')
     sql(`INSERT INTO conversations (id, task_id, title, runtime, created_at, updated_at) VALUES ('cc', 'chatty', 'c', 'claude', ?, ?)`, current, current)
     sql(`INSERT INTO messages (id, conversation_id, role, content, created_at) VALUES ('m1', 'cc', 'assistant', 'done', ?)`, current)
     jevOn = true
@@ -205,6 +216,9 @@ describe('planning', () => {
     expect((await timeboxPlanningDraft({ date: DATE })).focus.some(item => item.id === 'chatty')).toBe(false)
     await timeboxPlanningDraft({ date: DATE })
     expect(jev).toHaveBeenCalledTimes(1)
+    expect(jev).toHaveBeenCalledWith(expect.objectContaining({
+      state: { t0: expect.objectContaining({ notes: '測'.repeat(400) + '…' }) }
+    }))
     jevOn = false
     task('chatty2', { title: '另一件' })
     sql(`INSERT INTO conversations (id, task_id, title, runtime, created_at, updated_at) VALUES ('cc2', 'chatty2', 'c', 'claude', ?, ?)`, current, current)

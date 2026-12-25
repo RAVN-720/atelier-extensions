@@ -61,6 +61,6 @@ inspect the desktop calendar. `window.__atelierTimebox` switches scenarios in th
 
 ## Scheduling kernel
 
-Rust computes interval availability, buffered gaps, focus splits, fragment packing, badge state and calendar recurrence. The import-free Wasm module also parses local UTF-16 reports and durations. The host retains time zone conversion, persistence and calendar access. This package supports hosts with daily planning enabled. It does not register on hosts that have removed that feature.
+Rust computes interval availability, buffered gaps, focus splits, fragment packing, badge state and calendar recurrence. The import-free Wasm module also parses local UTF-16 reports and durations, classifies open work, checks blocking states and retry deadlines, and learns estimates from up to ten recent records. Each draft queries override counts once per kind without reading more than the decision threshold for each class. The host retains time zone conversion, persistence and calendar access. This package supports hosts with daily planning enabled. It does not register on hosts that have removed that feature.
 
 Run `sh rust/build.sh` after editing the kernel with the Rust `wasm32-unknown-unknown` target installed. The script runs native tests, builds the embedded module and updates checksums. Run `npm run build`, `npm test` and `npm run test:view` to verify the extension.
