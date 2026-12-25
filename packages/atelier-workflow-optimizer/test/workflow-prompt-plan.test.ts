@@ -320,3 +320,19 @@ it('keeps destination multiplicity and distinguishes inline escapes from row bou
   expect(serverReader.columns('|' + 'x'.repeat(4095) + '\\|x|')).toBe(3)
   expect(serverReader.marked('  3.14')).toBe(false)
 })
+
+it('orders crowded findings stably and ignores invalid sentence offsets', () => {
+  const findings = [
+    issue(1, 'clarity', 'rewrite'),
+    issue(1, 'contradiction', 'rewrite'),
+    issue(1, 'layering', 'rewrite'),
+    issue(1, 'contradiction', 'rewrite'),
+    { ...issue(0, 'clarity', 'rewrite'), sentenceStart: NaN },
+    { ...issue(0, 'clarity', 'rewrite'), sentenceStart: 2 ** 32 + sentences[0].start }
+  ]
+  const links = serverReader.findingLinks(sentences, findings)
+  expect(links[0]).toBe(0)
+  const order: number[] = []
+  for (let i = links[1]; i; i = links[sentences.length + i - 1]) order.push(i)
+  expect(order).toEqual([2, 4, 3, 1])
+})

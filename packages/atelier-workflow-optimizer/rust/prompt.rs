@@ -1,6 +1,7 @@
 //! Preserve the editor's LCS tie-breaking with one short score row and a
 //! single direction bit per cell. Equal ends remain outside the cell budget.
 mod proposal;
+mod findings;
 mod exposure;
 mod index;
 mod groups;
