@@ -43,3 +43,27 @@ it('indexes the first matching text per source while retaining the classificatio
   expect(summary).toEqual({ urgent: true, moodAt: 1200,
     detail: 'user_mood: message:same conversation chat annoyed "first"; form:same conversation chat upset "form"; message:absent conversation - annoyed ""' })
 })
+
+it('reads adjacent windows and preserves a mood whose source timestamp moved between classifications', () => {
+  const end = 9 * 24 * 3_600_000
+  const text = 'x'.repeat(79) + '🙂' + 'more'
+  const rows = [
+    { source: 'message', sourceId: 'later', mood: 'annoyed', occurredAt: end, classifiedAt: end + 1 },
+    { source: 'message', sourceId: 'earlier', mood: 'upset', occurredAt: 0, classifiedAt: end + 2 }
+  ]
+  const reads: number[][] = []
+  const summary = moodSummary(rows, (from, until) => {
+    reads.push([from, until])
+    const message = { source: 'message' as const, replyingTo: null, selfOwner: false, ref: { conversationId: 'chat' } }
+    return [
+      { ...message, sourceId: 'later', text, occurredAt: end },
+      { ...message, sourceId: 'earlier', text: 'moved', occurredAt: end / 2 }
+    ].filter(t => from <= t.occurredAt && t.occurredAt < until)
+  })
+  expect(reads).toHaveLength(8)
+  expect(reads[0][0]).toBe(0)
+  expect(reads.at(-1)![1]).toBe(end + 1)
+  for (let i = 1; i < reads.length; i++) expect(reads[i][0]).toBe(reads[i - 1][1])
+  expect(summary).toEqual({ moodAt: end + 2, urgent: true,
+    detail: `user_mood: message:later conversation chat annoyed "${text.slice(0, 80)}"; message:earlier conversation chat upset "moved"` })
+})

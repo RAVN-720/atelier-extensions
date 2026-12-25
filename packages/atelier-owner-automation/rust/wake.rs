@@ -70,6 +70,31 @@ pub extern "C" fn first() -> f64 {
 pub extern "C" fn until() -> f64 {
     WINDOW.get().max + 1.
 }
+// Cover the complete original interval, including gaps. Older policies may
+// return a text with a different timestamp than the cached classification.
+// Limit repeated setup work for hosts that scan owner memberships per read.
+#[no_mangle]
+pub extern "C" fn read_windows() -> u32 {
+    let hours = (until() - first()) / 3_600_000.;
+    (hours / 6.).ceil().clamp(1., 8.) as u32
+}
+#[no_mangle]
+pub extern "C" fn boundary(index: u32) -> f64 {
+    let count = read_windows();
+    if index == 0 {
+        first()
+    } else if index >= count {
+        until()
+    } else {
+        first() + ((until() - first()) * index as f64 / count as f64).floor()
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn dialogue_since(now: f64) -> f64 {
+    now - 7. * 24. * 3_600_000.
+}
+
 #[no_mangle]
 pub extern "C" fn cursor() -> f64 {
     WINDOW.get().classified
@@ -162,5 +187,28 @@ mod tests {
             (first(), until(), cursor(), urgent()),
             (300., 901., 800., true)
         );
+    }
+}
+
+#[cfg(test)]
+mod windows {
+    use super::*;
+    #[test]
+    fn ordered_windows_cover_distant_observations_without_skipping_a_millisecond() {
+        observe(100., 2., false);
+        assert_eq!(read_windows(), 1);
+        observe(100. + 6. * 3_600_000., 3., true);
+        assert_eq!(read_windows(), 2);
+        observe(200. + 30. * 24. * 3_600_000., 4., false);
+        assert_eq!(read_windows(), 8);
+        assert_eq!(boundary(0), 100.);
+        for i in 0..8 {
+            assert!(boundary(i) < boundary(i + 1));
+            assert_eq!(boundary(i).fract(), 0.);
+        }
+        assert_eq!(boundary(8), 201. + 30. * 24. * 3_600_000.);
+        assert_eq!(cursor(), 4.);
+        assert!(urgent());
+        assert_eq!(dialogue_since(604_800_100.), 100.);
     }
 }
