@@ -3,7 +3,7 @@ import type { TimeboxHost } from './host'
 import type { ProposalBasis, ProposalEdit, SeriesException, SeriesFields, SeriesOp } from './db/schema'
 import type { DayPlan, MovedItem, ReplanProposal, ScheduleRuleEffect, WorkClass } from '../shared/contracts/timebox'
 import { blockStatus, activeBlock, toDayBlock, type FocusLabels, type PlanBlock } from '../shared/timebox-placement'
-import { DEFAULT_TIMEBOX_SETTINGS, mergeTimeboxSettings, type DurationRecord, type TimeboxSettings } from '../shared/timebox-rules'
+import { calendarPolicy, DEFAULT_TIMEBOX_SETTINGS, mergeTimeboxSettings, type DurationRecord, type TimeboxSettings } from '../shared/timebox-rules'
 import { addDays, minuteOfDay } from '../shared/timebox-time'
 
 // ─── Scheduling rules ────────────────────────────────────────────────────────
@@ -211,10 +211,32 @@ export function createTimeboxStore(host: Pick<TimeboxHost, 'storage'>) {
     const sameDay = eq(timeboxBlocks.date, date)
     const where = id === undefined ? sameDay : and(eq(timeboxBlocks.id, id), sameDay)
     const { id: blockId, date: day, kind, title, start, end, partIndex, partCount, calendarEventId, calendarSource, calendarWritten, removedAt } = timeboxBlocks
-    return getDb().select({ id: blockId, date: day, kind, title, start, end, partIndex, partCount, calendarEventId, calendarSource, calendarWritten, removedAt })
-      .from(timeboxBlocks).where(where).all()
-      .filter(row => (row.kind === 'focus' || row.kind === 'fragment') && (row.removedAt === null || row.calendarEventId !== null))
-      .map(({ removedAt, ...link }) => ({ ...link, removed: removedAt !== null }))
+    const policy = calendarPolicy()
+    const links: CalendarLinkRow[] = []
+    for (const row of getDb().select({ id: blockId, date: day, kind, title, start, end, partIndex, partCount, calendarEventId, calendarSource, calendarWritten, removedAt })
+      .from(timeboxBlocks).where(where).all()) {
+      const removed = row.removedAt !== null
+      if (!policy.calendar_keep(row.kind === 'focus', row.kind === 'fragment', removed, row.calendarEventId !== null)) continue
+      const { removedAt: _, ...link } = row
+      links.push({ ...link, removed })
+    }
+    return links
+  }
+
+  /** Read completion times without retaining a second copy of every plan
+   * block through provider calls. Keep decoding the historical JSON columns:
+   * a corrupt plan must still stop sync before the first provider write. */
+  function calendarSnapshot(date: string) {
+    const db = getDb(), finished = new Map<string, number>()
+    if (db.select().from(timeboxDays).where(eq(timeboxDays.date, date)).get()) {
+      const { id, kind, finishedAt, fragmentIds, deadline, repeat } = timeboxBlocks
+      for (const row of db.select({ id, kind, finishedAt, fragmentIds, deadline, repeat }).from(timeboxBlocks)
+        .where(and(eq(timeboxBlocks.date, date), isNull(timeboxBlocks.removedAt)))
+        .orderBy(asc(timeboxBlocks.start), asc(timeboxBlocks.end)).all()) {
+        if (row.finishedAt && kind.enumValues.includes(row.kind)) finished.set(row.id, row.finishedAt)
+      }
+    }
+    return { finished, links: calendarLinks(date) }
   }
 
   function recordCalendarWrite(blockId: string, link: { eventId: string | null; source: string | null; written: string | null }): void {
@@ -373,7 +395,7 @@ export function createTimeboxStore(host: Pick<TimeboxHost, 'storage'>) {
     previousStoredDay,
     projectDay,
     writeStoredDay,
-    calendarLinks,
+    calendarLinks, calendarSnapshot,
     recordCalendarWrite,
     listFocusItems,
     replaceFocusItems,

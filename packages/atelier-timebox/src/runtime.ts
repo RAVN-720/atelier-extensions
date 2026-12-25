@@ -1,13 +1,13 @@
-import { createTimeboxCalendar } from './main/timebox-calendar'
+import type { CalendarBusyEvent as BusyEvent, CalendarBlockWrite, CalendarSource as TimeboxCalendarSource } from './main/calendar-contract'
 import { randomUUID } from 'node:crypto'
-import { checkScheduleRule, ruleSummary, localDate } from './shared/timebox-time'
+import { checkScheduleRule, ruleSummary, localDate, minuteOfDay } from './shared/timebox-time'
 import { createTimeboxStore } from './main/timebox-store'
 import { createTimeboxCommands } from './main/timebox'
 import type { TimeboxHost, TimeboxObservations } from './main/host'
 import type { FragmentItem, ScheduleRule, ScheduleRuleEffect, ScheduleRules, TimeboxProcedures } from './shared/contracts/timebox'
 import {
   blockingInteraction, FRAGMENT_ESTIMATES, fragmentDue, fragmentKindKey, humanStageKind, learnedEstimate, USER_STEERING_WINDOW_MS, taskKindKey,
-  type FragmentKind, type WorkFacts, type TimeboxSettings, heldReason, scheduleForDate, ruleAuthor, timeboxActions
+  type FragmentKind, type WorkFacts, type TimeboxSettings, heldReason, scheduleForDate, ruleAuthor, timeboxActions, calendarPolicy
 } from './shared/timebox-rules'
 import type { StoredScheduleRule, TimeboxStore } from './main/timebox-store'
 
@@ -186,3 +186,105 @@ export function createTimeboxHandlers(host: TimeboxHost, commands: ReturnType<ty
     }
   } }
 }
+
+export function createTimeboxCalendar(host: TimeboxHost, store: TimeboxStore) {
+  const { calendarProvider, calendarProviderIds, internalCalendarSource, logErrorBestEffort } = host
+  const internalNote = (kind: CalendarBlockWrite['kind']) => `Atelier 時間盒（${kind === 'focus' ? '專注工作' : '零碎工作'}）`
+
+  /** Provider IDs are sorted, so registry load order never determines the default. */
+  function timeboxCalendarSource(): TimeboxCalendarSource {
+    for (const id of calendarProviderIds()) {
+      const source = sourceOfKind(id)
+      if (source) return source
+    }
+    return internalCalendarSource
+  }
+
+  function sourceOfKind(kind: string | null): TimeboxCalendarSource | null {
+    if (!kind) return null
+    if (kind === 'internal') return internalCalendarSource
+    try {
+      const source = calendarProvider(kind)?.source()
+      return source?.kind === kind ? source : null
+    } catch {
+      logErrorBestEffort(`[timebox] Calendar source ${kind} is unavailable.`)
+      return null
+    }
+  }
+
+  /** The user's meetings for a date. A connected calendar that cannot be read falls back to the internal one, with a warning. */
+  async function readBusyEvents(date: string): Promise<{ events: BusyEvent[]; source: string; warning: string | null }> {
+    const source = timeboxCalendarSource()
+    try {
+      return { events: await source.busyEvents(date), source: source.kind, warning: null }
+    } catch (error) {
+      if (source.kind === 'internal') throw error
+      const label = source.displayName ?? '外部日曆'
+      const message = error instanceof Error ? `：${error.message}` : '。'
+      return { events: await internalCalendarSource.busyEvents(date), source: 'internal', warning: `讀不到${label}，先用 Atelier 內建日曆${message}` }
+    }
+  }
+
+  // Advance only after each provider call succeeds. Keep every operation
+  // bound to the date and original provider even if a setting changes.
+  async function syncDay(date: string): Promise<boolean> {
+    const { calendar_step: step, calendar_end: endMinute } = calendarPolicy()
+    const SKIP = 0, EXISTING = 2, REMOVE = 3, MOVE = 4, UPDATE = 5, CREATE = 6, RECORD = 7
+    const target = timeboxCalendarSource()
+    const { finished, links } = store.calendarSnapshot(date)
+    let changed = false
+    for (const link of links) {
+      try {
+        const existing = !link.calendarEventId ? null : link.calendarSource === target.kind ? target : sourceOfKind(link.calendarSource)
+        let action = step(0, !!link.calendarEventId, !!existing, existing?.kind === 'internal', target.kind === 'internal', link.removed)
+        if (action === REMOVE || action === MOVE) {
+          await existing!.removeBlock(link.calendarEventId!)
+          store.recordCalendarWrite(link.id, { eventId: null, source: null, written: null })
+          changed = true
+          action = step(action)
+        }
+        if (action === SKIP) continue
+        const writer = action === EXISTING ? existing! : target
+        const finishedAt = finished.get(link.id)
+        const end = finishedAt ? endMinute(link.start, link.end, minuteOfDay(finishedAt)) : link.end
+        const title = link.partIndex && link.partCount ? `${link.title} ${link.partIndex}/${link.partCount}` : link.title
+        const kind = link.kind as CalendarBlockWrite['kind']
+        const write = { blockId: link.id, date, kind, title, start: link.start, end, description: internalNote(kind) }
+        const written = `${link.start}-${end} ${title}`
+        const [current] = store.calendarLinks(date, link.id)
+        let eventId = current.calendarEventId
+        action = step(action, !!eventId, current.calendarSource === writer.kind, current.calendarWritten === written)
+        if (action === UPDATE) action = step(action, await writer.updateBlock(eventId!, write) !== 'not_found')
+        if (action === CREATE) {
+          eventId = await writer.createBlock(write)
+          action = step(action)
+        }
+        if (action === RECORD) {
+          store.recordCalendarWrite(link.id, { eventId, source: writer.kind, written })
+          changed = true
+        }
+      } catch (error) {
+        logErrorBestEffort(`[timebox] Calendar sync failed for block ${link.id}:`, error instanceof Error ? error.message : String(error))
+      }
+    }
+    return changed
+  }
+
+  const syncs = new Map<string, Promise<void>>()
+
+  /** Queue a calendar sync for a date; serialized per date, never rejects. */
+  function scheduleCalendarSync(date: string): Promise<void> {
+    const previous = syncs.get(date) ?? Promise.resolve()
+    const next = previous.then(async () => {
+      try { if (await syncDay(date)) host.announce(date) }
+      catch (error) { logErrorBestEffort('[timebox] Calendar sync failed:', error instanceof Error ? error.message : String(error)) }
+    })
+    syncs.set(date, next)
+    void next.finally(() => { if (syncs.get(date) === next) syncs.delete(date) })
+    return next
+  }
+
+  return { timeboxCalendarSource, readBusyEvents, scheduleCalendarSync }
+}
+
+export type TimeboxCalendar = ReturnType<typeof createTimeboxCalendar>

@@ -9,8 +9,8 @@ import { dayMask, addDays, isTimeboxDate, weekdayName, weekdayOf } from './timeb
 import { wasm } from './timebox-wasm.json'
 
 interface CalendarPolicy {
-  calendar_route(linked: boolean, available: boolean, internal: boolean, localDefault: boolean, removed: boolean): number
-  calendar_write(linked: boolean, sameProvider: boolean, sameSignature: boolean): number
+  calendar_step(state: number, linked?: boolean, same?: boolean, internal?: boolean, localDefault?: boolean, removed?: boolean): number
+  calendar_keep(focus: boolean, fragment: boolean, deleted: boolean, hasEvent: boolean): number
   calendar_end(start: number, end: number, minute: number): number
 }
 interface Engine extends CalendarPolicy {
