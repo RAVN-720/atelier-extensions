@@ -15,8 +15,9 @@ const env: OwnerMetricsEnv = {
 }
 const modules0 = { ...{}, 'atelier-owner-scoreboard': createAtelierOwnerScoreboard(host, {}, env) }
 const modules1 = { ...modules0, 'work-points-v2': createWorkPointsV2(host, modules0, env) }
-const modules2 = { ...modules1, ...createUserServices(host, modules1, env) }
-const modules3 = { ...modules2, 'owner-kpi': createOwnerKpi(host, modules2) }
+const { userAttention, ...services } = createUserServices(host, modules1, env)
+const modules2 = { ...modules1, ...services }
+const modules3 = { ...modules2, 'owner-kpi': createOwnerKpi(host, modules2, userAttention) }
 const modulesEfficiency = {...modules3,'efficiency-metrics':createEfficiencyMetrics(host,modules3)}
 const modules5 = { ...modulesEfficiency, 'owner-metrics': createMetricsModule(host, modulesEfficiency) }
 const modules6 = { ...modules5, 'work-ledger': createWorkLedger(host) }

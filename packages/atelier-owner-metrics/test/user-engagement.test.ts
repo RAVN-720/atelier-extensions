@@ -7,7 +7,7 @@ import { migratedMemoryDb } from '@atelier-test/migrated-db'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { migrateOwnerAuthorColumns } from '@atelier-main/db/owners'
 import { dayStart, dayEnd } from './modules/atelier-owner-scoreboard'
-import { activeWaitMs, isQuietHour, nextWakingStart, userTexts, userActions, userSessions, userWaits, openUserWaits, userDayReport, computeUserMetric, userOwnerConversationIds } from './modules/user-engagement'
+import { activeWaitMs, isQuietHour, nextWakingStart, userTexts, userActions, userActivityTimes, userSessions, userWaits, openUserWaits, userDayReport, computeUserMetric, userOwnerConversationIds } from './modules/user-engagement'
 
 const D = '2026-11-01', H = 3_600_000, at = (hour: number, date = D) => dayStart(date) + hour * H
 let db: Database.Database, seq: number
@@ -263,4 +263,17 @@ it('applies form limits after field filtering and before retaining a report labe
   expect(texts.map(row => row.text)).toEqual([body.slice(0, 1500), 'a'.repeat(1499) + '\n'])
   expect(userDayReport(db, D, dayEnd(D)).deductions.find(row => row.kind === 'mood')?.label)
     .toBe('回覆帶有不滿：' + body.slice(0, 40))
+})
+
+
+it('merges unordered action times and ordered presence without retaining action refs in daily counts', () => {
+  conversation('chat')
+  for (const h of [12, 9, 10, 10, 9.25, 17]) message('chat', at(h))
+  const presence = [at(9), at(9.5), at(10.5), at(14)]
+  for (const when of presence) db.prepare("INSERT INTO user_presence (surface,at) VALUES ('phone',?)").run(when)
+  const expected = [...userActions(db, D).map(a => a.at), ...presence].sort((a, b) => a - b)
+  expect(userActivityTimes(db, D)).toEqual(expected)
+  expect(userSessions(db, D)).toBe(expected.filter((t, i) => !i || t - expected[i - 1] >= H / 2).length)
+  expect(userDayReport(db, D, dayEnd(D)).actions).toBe(6)
+  expect(userActivityTimes(db, '2026-11-02')).toEqual([])
 })

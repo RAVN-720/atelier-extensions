@@ -106,9 +106,8 @@ function compute(method: 0 | 1 | 2, size: number, write: (v: Float64Array) => vo
   }
 }
 
-export function createOwnerKpi(host: OwnerMetricsHost, modules: { 'atelier-owner-scoreboard': ReturnType<typeof createAtelierOwnerScoreboard>, 'user-engagement': ReturnType<typeof import('./user-engagement').createUserServices>['user-engagement'], 'work-points-v2': ReturnType<typeof import('./work-points-v2').createWorkPointsV2> }) {
+export function createOwnerKpi(host: OwnerMetricsHost, modules: { 'atelier-owner-scoreboard': ReturnType<typeof createAtelierOwnerScoreboard>, 'user-engagement': ReturnType<typeof import('./user-engagement').createUserServices>['user-engagement'], 'work-points-v2': ReturnType<typeof import('./work-points-v2').createWorkPointsV2> }, userAttention: (db: Database.Database, date: string) => number) {
 const { dayEnd, dayStart, ownerBetVerdict, ownerDateOf, shiftDate, verdictReadyAt, VERDICT_RULES } = modules["atelier-owner-scoreboard"]
-const { userActivityTimes } = modules["user-engagement"]
 const workPoints = modules["work-points-v2"], { workPointsDrift } = workPoints
 const { isOwnerKpi } = host["___shared_atelier_owner"]
 
@@ -180,7 +179,7 @@ function dayStats(db: Database.Database, from: string, to: string, priorities: O
       engine.day_credit(day, row.points, row.size, row.live_at - row.requested_at, row.origin_kind === 'user', id, ranks[id])
     }
   }
-  dates.forEach((date, i) => engine.day_attention(i, attentionMs(userActivityTimes(db, date, 'all'), dayEnd(date))))
+  dates.forEach((date, i) => engine.day_attention(i, userAttention(db, date)))
   const keys = [...ids.keys()]
   const projects = priorities.projectIds.length
   function read(size: number) {
@@ -355,7 +354,12 @@ return { OWNER_KPI_RULES, attentionMs, ownerProjectPriorities, projectWeight, me
 
 // A report owns its counters. Reentrant calls never share deductions.
 interface Day {
-  visit(at: number, gap: number): void
+  memory: WebAssembly.Memory
+  day_action(at: number): void
+  day_start(gap: number, end: number, collect: boolean): void
+  day_presence(at: number): void
+  day_finish(): number
+  day_times(): number
   sessions(): number
   deduct(bucket: number, points: number, limit: number): number
   score(): number

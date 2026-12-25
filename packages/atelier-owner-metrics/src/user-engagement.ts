@@ -65,18 +65,21 @@ function nextWakingStart(at: number): number {
   return at < morning ? morning : dayStart(shiftDate(date, 1)) + USER_SCORE_RULES.quietHours.endHour * H
 }
 
-function userOwnerConversationIds(db: Database.Database): string[] {
-  return (db.prepare(`SELECT conversation_id AS id FROM owners WHERE scope='user'
+function ownConversationIds(db: Database.Database): Iterable<string> {
+  return db.prepare(`SELECT conversation_id AS id FROM owners WHERE scope='user'
     UNION SELECT p.conversation_id FROM owner_past_conversations p JOIN owners o ON o.id=p.owner_id WHERE o.scope='user'
-    UNION SELECT r.conversation_id FROM owner_runs r JOIN owners o ON o.id=r.owner_id WHERE o.scope='user'`).all() as { id: string }[]).map(row => row.id)
+    UNION SELECT r.conversation_id FROM owner_runs r JOIN owners o ON o.id=r.owner_id WHERE o.scope='user'`).pluck().iterate() as Iterable<string>
 }
 
-function userOwnerTaskIds(db: Database.Database): string[] {
-  return (db.prepare(`SELECT t.task_id AS id FROM owner_loop_tasks t JOIN owners o ON o.id=t.owner_id WHERE o.scope='user' AND t.source='dispatch'`).all() as { id: string }[]).map(row => row.id)
+function ownTaskIds(db: Database.Database): Iterable<string> {
+  return db.prepare(`SELECT t.task_id AS id FROM owner_loop_tasks t JOIN owners o ON o.id=t.owner_id WHERE o.scope='user' AND t.source='dispatch'`).pluck().iterate() as Iterable<string>
 }
 
-function ownScope(db: Database.Database) {
-  const conversations = new Set(userOwnerConversationIds(db)), tasks = new Set(userOwnerTaskIds(db))
+function userOwnerConversationIds(db: Database.Database): string[] { return [...ownConversationIds(db)] }
+function userOwnerTaskIds(db: Database.Database): string[] { return [...ownTaskIds(db)] }
+type OwnerScope = (task: string | null, conversation: string | null) => boolean
+function ownScope(db: Database.Database): OwnerScope {
+  const conversations = new Set(ownConversationIds(db)), tasks = new Set(ownTaskIds(db))
   return (task: string | null, conversation: string | null) => !!((task && tasks.has(task)) || (conversation && conversations.has(conversation)))
 }
 
@@ -123,12 +126,12 @@ function compareTexts(a: MoodKey, b: MoodKey) {
   return a.occurredAt - b.occurredAt || a.sourceId.localeCompare(b.sourceId)
 }
 
-function* textStream(db: Database.Database, from: number, to: number, mode: 'full' | 'actions' | 'report' | 'keys' | 'probe'): Generator<UserText> {
+function* textStream(db: Database.Database, from: number, to: number, mode: 'full' | 'actions' | 'report' | 'keys' | 'probe', ownerScope?: OwnerScope): Generator<UserText> {
   // SQLite counts code points, so the report still slices its label to 40
   // UTF-16 units. Embedded NUL would truncate substr and needs the full value.
   const body = mode === 'actions' || mode === 'keys' || mode === 'probe' ? "''" : mode === 'report'
     ? 'CASE WHEN instr(m.content, char(0)) THEN m.content ELSE substr(m.content, 1, 40) END' : 'm.content'
-  const self = mode === 'keys' || mode === 'probe' ? () => false : ownScope(db)
+  const self = mode === 'keys' || mode === 'probe' ? () => false : (ownerScope ?? ownScope(db))
   const chats = db.prepare(`SELECT m.id, m.conversation_id AS conversationId, c.task_id AS taskId, ${body} AS text, m.created_at AS occurredAt,
     ${mode !== 'full' ? 'NULL' : "(SELECT a.content FROM messages a WHERE a.conversation_id=m.conversation_id AND a.role='assistant' AND a.created_at<m.created_at ORDER BY a.created_at DESC,a.id DESC LIMIT 1)"} AS replyingTo
     FROM messages m JOIN conversations c ON c.id=m.conversation_id
@@ -163,45 +166,51 @@ function notUserKeys(db: Database.Database, from: number, to: number): Set<strin
 
 /** The user's actions that day. `others` (the personal score) leaves out their own
  * owner's scope; `all` (attention on the owner KPI) keeps it. */
-function userActions(db: Database.Database, date: string, scope: 'others' | 'all' = 'others'): UserAction[] {
-  const from = dayStart(date), to = dayEnd(date), own = ownScope(db), notUser = notUserKeys(db, from, to)
-  const self = scope === 'all' ? () => false : own
-  const actions: UserAction[] = []
-  for (const text of textStream(db, from, to, 'actions')) {
+function* actionStream(db: Database.Database, date: string, scope: 'others' | 'all' = 'others', ownerScope?: OwnerScope): Generator<UserAction> {
+  const from = dayStart(date), to = dayEnd(date), notUser = notUserKeys(db, from, to)
+  const self = scope === 'all' ? () => false : (ownerScope ?? ownScope(db))
+  for (const text of textStream(db, from, to, 'actions', self)) {
     const key = `${text.source}:${text.sourceId}`
-    if ((scope === 'all' || !text.selfOwner) && !notUser.has(key)) actions.push({ key, at: text.occurredAt, ref: text.ref })
+    if ((scope === 'all' || !text.selfOwner) && !notUser.has(key)) yield { key, at: text.occurredAt, ref: text.ref }
   }
   for (const row of answeredForms(db, from, to, false)) if (!self(row.taskId, row.conversationId) && !notUser.has(`form:${row.id}`)) {
-    actions.push({ key: `form:${row.id}`, at: row.occurredAt, ref: { ...references(row.taskId, row.conversationId), interactionId: row.id } })
+    yield { key: `form:${row.id}`, at: row.occurredAt, ref: { ...references(row.taskId, row.conversationId), interactionId: row.id } }
   }
   // Only the user's own decisions; another member's are theirs (null = before multi-user, the user).
   const stages = db.prepare(`SELECT id,task_id AS taskId,visit_id AS visitId,completed_at AS at FROM task_stage_records WHERE decided_by='human'
     AND (decided_by_member_id IS NULL OR decided_by_member_id='${PRIMARY_ADMIN_MEMBER_ID}') AND completed_at>=? AND completed_at<?`)
     .iterate(from, to) as Iterable<{ id: string; taskId: string; visitId: string | null; at: number }>
-  for (const row of stages) if (!self(row.taskId, null)) actions.push({ key: `decision:${row.id}`, at: row.at, ref: { taskId: row.taskId, ...(row.visitId ? { visitId: row.visitId } : {}) } })
-  return actions.sort((a, b) => a.at - b.at || a.key.localeCompare(b.key))
+  for (const row of stages) if (!self(row.taskId, null)) yield { key: `decision:${row.id}`, at: row.at, ref: { taskId: row.taskId, ...(row.visitId ? { visitId: row.visitId } : {}) } }
 }
 
-// Merge two ordered streams without a second action query or an array of
-// presence objects. KPI callers ask for times, reports only need the count.
-function visitActivity(db: Database.Database, date: string, actions: UserAction[], visit: (at: number) => void) {
-  const presence = db.prepare('SELECT at FROM user_presence WHERE at>=? AND at<? ORDER BY at').pluck().iterate(dayStart(date), dayEnd(date)) as Iterable<number>
-  let i = 0
-  for (const at of presence) {
-    while (i < actions.length && actions[i].at <= at) visit(actions[i++].at)
-    visit(at)
+function userActions(db: Database.Database, date: string, scope: 'others' | 'all' = 'others'): UserAction[] {
+  return [...actionStream(db, date, scope)].sort((a, b) => a.at - b.at || a.key.localeCompare(b.key))
+}
+
+// Only the explicit action list retains refs and sorts tied keys. The day
+// engine receives just times and folds presence without buffering its rows.
+function activity(db: Database.Database, date: string, scope: 'others' | 'all' = 'others', collect = false, ownerScope?: OwnerScope) {
+  const day = createDay(), end = dayEnd(date)
+  let actions = 0, count = 0
+  for (const action of actionStream(db, date, scope, ownerScope)) {
+    day.day_action(action.at)
+    actions++
   }
-  while (i < actions.length) visit(actions[i++].at)
+  day.day_start(USER_SCORE_RULES.sessionGapMs, end, collect)
+  const presence = db.prepare('SELECT at FROM user_presence WHERE at>=? AND at<? ORDER BY at').pluck().iterate(dayStart(date), end) as Iterable<number>
+  for (const at of presence) {
+    day.day_presence(at)
+    count++
+  }
+  const attention = day.day_finish()
+  return { day, sessions: day.sessions(), actions, attention, length: actions + count }
 }
 function userActivityTimes(db: Database.Database, date: string, scope: 'others' | 'all' = 'others'): number[] {
-  const times: number[] = []
-  visitActivity(db, date, userActions(db, date, scope), at => times.push(at))
-  return times
+  const { day, length } = activity(db, date, scope, true)
+  return Array.from(new Float64Array(day.memory.buffer, day.day_times(), length))
 }
-function activity(db: Database.Database, date: string) {
-  const day = createDay(), rows = userActions(db, date)
-  visitActivity(db, date, rows, at => day.visit(at, USER_SCORE_RULES.sessionGapMs))
-  return { day, sessions: day.sessions(), actions: rows.length }
+function userAttention(db: Database.Database, date: string): number {
+  return activity(db, date, 'all').attention
 }
 function userSessions(db: Database.Database, date: string): number { return activity(db, date).sessions }
 
@@ -209,19 +218,24 @@ interface WaitRow extends Omit<UserWait, 'activeWaitMs'> { status: string; stopp
 
 // A null lower bound requests open waits only. Older resolved history never
 // has to be returned to Node to reconstruct a single owner day.
-function waitRows(db: Database.Database, until: number, from: number | null = null): WaitRow[] {
-  const self = ownScope(db)
+function waitRows(db: Database.Database, until: number, from: number | null = null, self = ownScope(db)): WaitRow[] {
+  const rows: WaitRow[] = []
+  function append(input: Iterable<WaitRow>) {
+    for (const row of input) if (!self(row.taskId ?? null, row.conversationId ?? null)) rows.push(row)
+  }
   const forms = db.prepare(`SELECT 'form:'||a.id AS key,a.title,a.created_at AS start,a.answered_at AS end,a.status,a.updated_at AS stoppedAt,
     COALESCE(a.task_id,c.task_id) AS taskId,a.conversation_id AS conversationId,a.id AS interactionId
-    FROM agent_interactions a LEFT JOIN conversations c ON c.id=a.conversation_id WHERE a.created_at<? AND (a.answered_at IS NULL OR a.answered_at>=?) AND NOT (a.status='answered' AND a.answered_by IS NOT NULL)`).all(until, from) as WaitRow[]
+    FROM agent_interactions a LEFT JOIN conversations c ON c.id=a.conversation_id WHERE a.created_at<? AND (a.answered_at IS NULL OR a.answered_at>=?) AND NOT (a.status='answered' AND a.answered_by IS NOT NULL)`).iterate(until, from) as Iterable<WaitRow>
+  append(forms)
   const stages = db.prepare(`SELECT * FROM (SELECT 'stage:'||v.id AS key, t.title, v.arrived_at AS start,
     (SELECT MIN(r.completed_at) FROM task_stage_records r WHERE r.visit_id=v.id AND r.decided_by='human') AS end,
     v.status, v.completed_at AS stoppedAt,v.task_id AS taskId,v.id AS visitId,t.status AS taskStatus
     FROM task_node_visits v JOIN workflow_nodes n ON n.id=v.node_id JOIN tasks t ON t.id=v.task_id
     WHERE n.assignee_type='human' AND v.arrived_at<?
       AND NOT EXISTS (SELECT 1 FROM task_stage_assignees a WHERE a.task_id=v.task_id AND a.node_id=v.node_id AND a.member_id!='${PRIMARY_ADMIN_MEMBER_ID}')) AS w
-      WHERE w.end IS NULL OR w.end>=?`).all(until, from) as WaitRow[]
-  return [...forms, ...stages].filter(row => !self(row.taskId ?? null, row.conversationId ?? null)).sort((a, b) => a.start - b.start || a.key.localeCompare(b.key))
+      WHERE w.end IS NULL OR w.end>=?`).iterate(until, from) as Iterable<WaitRow>
+  append(stages)
+  return rows.sort((a, b) => a.start - b.start || a.key.localeCompare(b.key))
 }
 
 function asWait(row: WaitRow, until: number): UserWait {
@@ -230,8 +244,9 @@ function asWait(row: WaitRow, until: number): UserWait {
     ...(row.interactionId ? { interactionId: row.interactionId } : {}), ...(row.visitId ? { visitId: row.visitId } : {}) }
 }
 
-function userWaits(db: Database.Database, date: string): { resolved: UserWait[]; stale: UserWait[] } {
-  const from = dayStart(date), to = dayEnd(date), rows = waitRows(db, to, from)
+function userWaits(db: Database.Database, date: string) { return waitsForScope(db, date, ownScope(db)) }
+function waitsForScope(db: Database.Database, date: string, self: OwnerScope): { resolved: UserWait[]; stale: UserWait[] } {
+  const from = dayStart(date), to = dayEnd(date), rows = waitRows(db, to, from, self)
   const resolved = rows.filter(row => row.end !== null && row.end >= from && row.end < to && (row.interactionId ? row.status === 'answered' : true)).map(row => asWait(row, row.end!))
   const stale = rows.filter(row => (row.end === null || row.end >= to)
     && (row.interactionId ? row.status !== 'cancelled' || (row.stoppedAt ?? 0) >= to : row.status === 'active' || (row.stoppedAt ?? 0) >= to))
@@ -244,8 +259,9 @@ function openUserWaits(db: Database.Database, now: number): UserWait[] {
 }
 
 function userDayReport(db: Database.Database, date: string, now: number): UserDayReport {
-  const final = now >= dayEnd(date), { day, sessions, actions } = activity(db, date)
-  const waits = userWaits(db, date), resolved = waits.resolved.filter(row => row.end! <= now), deductions: UserDeduction[] = []
+  const final = now >= dayEnd(date), self = ownScope(db)
+  const { day, sessions, actions } = activity(db, date, 'others', false, self)
+  const waits = waitsForScope(db, date, self), resolved = waits.resolved.filter(row => row.end! <= now), deductions: UserDeduction[] = []
   const buckets = { frequency: 0, effort: 1, slow: 2, stale: 2, mood: 3 }
   const add = (row: UserDeduction, cap: number) => {
     deductions.push({ ...row, points: day.deduct(buckets[row.kind], row.points, cap) })
@@ -271,7 +287,7 @@ function userDayReport(db: Database.Database, date: string, now: number): UserDa
   const policy = moodPolicy()
   // Each source ID is unique. Preserve the mood query order for same-time
   // deductions and keep a preview only if the report can display it.
-  for (const text of textStream(db, start, end, 'report')) {
+  for (const text of textStream(db, start, end, 'report', self)) {
     const row = moods.get(`${text.source}:${text.sourceId}`)
     if (text.occurredAt >= pendingFrom && (!row || policy.mood_pending(row.mood !== null, row.attempts))) moodPending++
     if (!row) continue
@@ -451,6 +467,7 @@ function userMoodDone(db: Database.Database, date: string): boolean {
 
 return {
   'user-mood': { classifyUserMoods, userMoodDone, migrateMoodState },
+  userAttention,
   'user-engagement': { USER_SCORE_RULES, USER_MOOD_LIMITS, activeWaitMs, isQuietHour, nextWakingStart, userOwnerConversationIds, userOwnerTaskIds, userTexts, userActions, userActivityTimes, userSessions, userWaits, openUserWaits, userDayReport, computeUserMetric }
 }
 }
