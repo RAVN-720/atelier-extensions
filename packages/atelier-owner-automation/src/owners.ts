@@ -152,8 +152,19 @@ type OwnerWakeReason = 'daily_review' | 'task_update' | 'user_waiting' | 'user_m
 const NOTABLE: TaskState[] = ['done', 'canceled', 'failed', 'waiting', 'missing']
 
 
-type LoopHost = OwnerAutomationHost['loop'] & {
+type LoopHost = Omit<OwnerAutomationHost['loop'], 'latestPromptScoreAfter' | 'openTaskRecoveryIds'> & {
+  latestPromptScoreAfter?(db: Database.Database, after: number): PromptScoreRun | null
   openTaskRecoveryIds?(db: Database.Database, taskIds: readonly string[]): Iterable<string>
+}
+
+/** Older hosts and malformed cursors retain the original JavaScript comparison.
+ * A projected null means the latest score was already seen. */
+export function unreadPromptScore(host: Pick<LoopHost, 'latestPromptScoreRun' | 'latestPromptScoreAfter'>,
+  db: Database.Database, after: number): PromptScoreRun | null {
+  const run = host.latestPromptScoreAfter && Number.isSafeInteger(after)
+    ? host.latestPromptScoreAfter(db, after)
+    : host.latestPromptScoreRun(db)
+  return run && run.finishedAt > after ? run : null
 }
 
 export function eligibleTaskIds(host: LoopHost, db: Database.Database, links: string[]) {
@@ -292,8 +303,8 @@ export function createOwnerLoop(host: LoopHost) {
     // A low or dropping instruction score wakes @prompts (docs/prompts-owner.md); coalesced like task updates.
     if (owner.handle === PROMPTS_HANDLE && promptScoreEnabled()) {
       const cursor = readOwnerState<PromptCursor>(db, promptCursorKey(owner.id)) ?? { runId: null, finishedAt: 0, lastWake: 0 }
-      const run = latestPromptScoreRun(db)
-      if (run && run.finishedAt > cursor.finishedAt) {
+      const run = unreadPromptScore(host, db, cursor.finishedAt)
+      if (run) {
         const why = promptScoreWakeReason(run, latestPromptScoreRun(db, run.finishedAt))
         if (why) due.push({ reason: 'prompt_score', standalone: coalesced(now, cursor.lastWake),
           detail: `prompt_score: run ${run.id} (${run.trigger}${run.partial ? ', partial' : ''}) score ${run.scores.score ?? 'n/a'}; ${why}; ${run.findings.length} findings in promptScore.latest`,

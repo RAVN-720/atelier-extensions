@@ -2,7 +2,7 @@ import {afterEach,beforeEach,describe,expect,it} from 'vitest'
 import type Database from 'better-sqlite3'
 import {migratedMemoryDb} from '@atelier-test/migrated-db'
 import {latestPromptScoreRun} from '@atelier-main/prompt-score-store'
-import {moodSummary, promptScoreWakeReason} from '../src/owners'
+import {moodSummary, promptScoreWakeReason, unreadPromptScore} from '../src/owners'
 const taipei = (hhmm: string, day = '2026-11-13') => new Date(`${day}T${hhmm}:00+08:00`).getTime()
 let db: Database.Database
 beforeEach(() => { db = migratedMemoryDb() })
@@ -13,6 +13,27 @@ describe('prompt wake policy',()=>{
     db.prepare("INSERT INTO prompt_score_runs (id, trigger, scorer_version, date, scores_json, findings_json, rules_lost, started_at, finished_at) VALUES (?, 'daily', 'prompt-scorer-v1', '2026-11-13', ?, '[]', ?, ?, ?)")
       .run(id, JSON.stringify(scores), rulesLost, finishedAt, finishedAt)
   const full = (score: number, over: Record<string, number> = {}) => ({ duplication: 90, contradiction: 90, length: 90, clarity: 90, layering: 90, score, ...over })
+
+  it('reads an unseen score without fetching the previous payload on an idle sweep', () => {
+    insert('a', 12, full(72))
+    const reads: unknown[] = []
+    const legacy = { latestPromptScoreRun: () => { reads.push('legacy'); return latestPromptScoreRun(db) } }
+    const host = { ...legacy, latestPromptScoreAfter: (source: Database.Database, after: number) => {
+      reads.push(after)
+      return after < 12 ? latestPromptScoreRun(source) : null
+    } }
+    expect(unreadPromptScore(host, db, 12)).toBeNull()
+    expect(unreadPromptScore(host, db, 0)?.id).toBe('a')
+    expect(unreadPromptScore(legacy, db, 12)).toBeNull()
+    expect(unreadPromptScore(legacy, db, 0)?.id).toBe('a')
+    expect(reads).toEqual([12, 0, 'legacy', 'legacy'])
+    for (const cursor of [undefined, null, '7', 'x', NaN, 11.5, Infinity]) {
+      const run = unreadPromptScore(host, db, cursor as number)
+      expect(!!run).toBe(12 > (cursor as number))
+      expect(reads.at(-1)).toBe('legacy')
+    }
+    expect(() => unreadPromptScore({ ...legacy, latestPromptScoreAfter() { throw new Error('invalid run') } }, db, 8)).toThrow('invalid run')
+  })
 
   it.each([
     ['a score below 80', full(79), full(79), true],
