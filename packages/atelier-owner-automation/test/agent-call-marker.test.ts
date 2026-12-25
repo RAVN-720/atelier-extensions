@@ -8,8 +8,13 @@ const SENDS = /curl\b[^\n]*\/call\b|POST[^\n]{0,60}\/call\b/
 
 it('marks every call the charter or a wake teaches as an agent run', () => {
   const source = join(__dirname, '../src'), seen: string[] = [], missing: string[] = []
-  for (const name of readdirSync(source).filter(file => file.endsWith('.ts'))) {
-    const lines = readFileSync(join(source, name), 'utf8').split('\n')
+  const charters = join(__dirname, '../charters')
+  const files = [
+    ...readdirSync(source).filter(file => file.endsWith('.ts')).map(file => join(source, file)),
+    ...readdirSync(charters).filter(file => file.endsWith('.txt')).map(file => join(charters, file))
+  ]
+  for (const name of files) {
+    const lines = readFileSync(name, 'utf8').split('\n')
     lines.forEach((line, index) => {
       if (!SENDS.test(line)) return
       seen.push(name)
@@ -19,6 +24,8 @@ it('marks every call the charter or a wake teaches as an agent run', () => {
   expect(missing).toEqual([])
   const context = readFileSync(join(source, 'atelier-owner-context.ts'), 'utf8')
   expect(context).toContain('Start with owner.status (POST')
-  expect(context).toContain('API: POST')
-  expect(seen.filter(name => name === 'atelier-owner-context.ts').length).toBeGreaterThanOrEqual(2)
+  const primary = join(charters, 'primary.txt')
+  expect(readFileSync(primary, 'utf8')).toContain('API: POST')
+  expect(seen).toContain(join(source, 'atelier-owner-context.ts'))
+  expect(seen).toContain(primary)
 })

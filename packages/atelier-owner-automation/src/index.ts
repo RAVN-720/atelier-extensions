@@ -1,4 +1,3 @@
-import {createOwnerCharter} from './owner-charter'
 import {createAtelierOwnerContext} from './atelier-owner-context'
 import {createProjectOwners} from './project-owners'
 import type { OwnerAutomationHost } from '@atelier-main/owner-automation-host'
@@ -7,10 +6,9 @@ import { createMonitors } from './monitors'
 import { createOwnerLoop } from './owners'
 
 export function createOwnerAutomation(host: OwnerAutomationHost) {
-  const charter = createOwnerCharter(host.policy)
-  const context = createAtelierOwnerContext({...host.policy,__owner_charter:charter})
+  const context = createAtelierOwnerContext(host.policy)
   return {
-    ...charter, ...context, ...createProjectOwners(host.policy),
+    ...context, ...createProjectOwners(host.policy),
     ...createOwnerLoop(host.loop),
     ...createAtelierOwnerSchedule(host.atelier),
     ...createMonitors(host.monitors)

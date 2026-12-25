@@ -106,3 +106,25 @@ for (let mask = 1; mask < 8; mask++) {
   pair(mask, variants.map(v => v[mask]), Object.values(compiled).map(c => c.plans), true)
 }
 write('workflow pages', join(pages, 'page-labels.compiled.json'), compiled)
+
+// Owner prompt fields are resolved once at build time. Literal names and
+// persona text from the host are never parsed as another template.
+const owner = join(packages, 'atelier-owner-automation')
+const fields = {
+  ask: [], user: [], loop: ['ask'], project: ['name'], dispatch: [], prompts: [],
+  envelope: ['id', 'name', 'handle', 'loop', 'persona', 'rules'],
+  primary: ['window', 'extendedWindow', 'kpis', 'betLimit', 'quotaCap', 'fixLimit', 'ask', 'changePercent', 'errors', 'minTasks']
+}
+const charters = {}
+for (const [name, keys] of Object.entries(fields)) {
+  const names = keys.join('\0')
+  const text = readFileSync(join(owner, 'charters', name + '.txt'), 'utf8').replace(/\r\n/g, '\n').replace(/\n$/, '')
+  if (!text.trim()) throw Error('Missing owner charter ' + name)
+  const source = names + text
+  const ptr = engine.reserve(source.length)
+  Buffer.from(engine.memory.buffer, ptr, source.length * 2).write(source, 'utf16le')
+  const size = engine.compile_named(names.length)
+  if (size < 0) throw Error('Owner charter ' + name + ' must bind each declared field once')
+  charters[name] = segments(text, new Uint32Array(engine.memory.buffer, engine.program(), size))
+}
+write('owner charters', join(owner, 'src/charters.compiled.json'), charters)

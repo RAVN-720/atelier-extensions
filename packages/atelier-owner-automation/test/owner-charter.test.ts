@@ -30,6 +30,9 @@ it('gives a run conversation and the dialogue the owner, its persona and the loo
     expect(run).toContain('<owner_charter>\nYou are an Atelier loop owner.')
     expect(ownerLoopContext(db, 'dialogue-shop')).toBe(run)
     expect(ownerLoopContext(db, 'plain')).toBe('')
+    const literal = 'Keep {{rules}} and {{name}} literally $& 🧩'
+    db.prepare("UPDATE owners SET persona=? WHERE id='owner-shop'").run(literal)
+    expect(ownerLoopContext(db, 'run-shop')).toBe(run.replace('Calm and brief', () => literal))
   } finally { db.close() }
 })
 
