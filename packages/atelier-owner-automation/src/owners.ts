@@ -30,6 +30,7 @@ type WakeKernel = {
   monitor_target(validDelivery: boolean, task: boolean, script: boolean): number
   monitor_timeout(value: number, min: number, max: number): number
   review_due(hour: number, project: boolean): number
+  pace_action(sprint: boolean, recorded: boolean, same: boolean): number
   sample_due(minute: number): number
   backoff(now: number, failed: number, delay: number): number
   signal(at: number, cursor: number, all: boolean, triaged: boolean, limit: number): number
@@ -239,11 +240,12 @@ export function createOwnerLoop(host: LoopHost) {
   const promptCursorKey = (ownerId: string) => `owners-prompt-score:${ownerId}`
   interface PromptCursor { runId: string | null; finishedAt: number; lastWake: number }
 
-  const ownerHour = (now: number) =>
-    Number(new Intl.DateTimeFormat('en-GB', { timeZone: OWNER_TIME_ZONE, hour: '2-digit', hourCycle: 'h23' }).format(now))
-
+  // Same time zone for the lifetime of this loop. Resolve it lazily,
+  // retaining neither the formatted timestamp nor any owner identifiers.
+  let clock: Intl.DateTimeFormat | undefined
   const ownerMinuteOfDay = (now: number) => {
-    const parts = new Intl.DateTimeFormat('en-GB', { timeZone: OWNER_TIME_ZONE, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(now)
+    clock ??= new Intl.DateTimeFormat('en-GB', { timeZone: OWNER_TIME_ZONE, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+    const parts = clock.formatToParts(now)
     const part = (type: string) => Number(parts.find(item => item.type === type)?.value ?? 0)
     return part('hour') * 60 + part('minute')
   }
@@ -279,7 +281,7 @@ export function createOwnerLoop(host: LoopHost) {
         })
       }
     }
-    if (policy.review_due(ownerHour(now), projectOwner)
+    if (policy.review_due(Math.floor(ownerMinuteOfDay(now) / 60), projectOwner)
       && !db.prepare(sweep.review).get(owner.id, today)) {
       const detail = `daily_review: ${today}`
       due.push({ reason: 'daily_review', standalone: true, detail, commit: { reason: 'daily_review' } })
@@ -310,10 +312,22 @@ export function createOwnerLoop(host: LoopHost) {
     if (owner.handle === DISPATCH_HANDLE) {
       const cursor = readOwnerState<{ episodes: Record<string, number> }>(db, paceCursorKey(owner.id)) ?? { episodes: {} }
       const quota = currentLaneQuota(now)
-      const alarms = activePaceAlarms().filter(alarm => !Object.values(quota).some(lane => lane.sprint && lane.accountKey === alarm.accountKey))
-      const episodes = Object.fromEntries(Object.entries(cursor.episodes).filter(([key, since]) => alarms.some(alarm => alarm.key === key && alarm.since === since)))
-      if (Object.keys(episodes).length !== Object.keys(cursor.episodes).length) writeOwnerState(db, paceCursorKey(owner.id), { episodes })
-      for (const alarm of alarms.filter(alarm => episodes[alarm.key] !== alarm.since)) {
+      const alarms = activePaceAlarms()
+      const lanes = Object.values(quota)
+      const retained = new Set<string>(), fresh: typeof alarms[number][] = []
+      for (const alarm of alarms) {
+        const sprint = lanes.some(lane => lane.sprint && lane.accountKey === alarm.accountKey)
+        const action = policy.pace_action(sprint, Object.hasOwn(cursor.episodes, alarm.key), cursor.episodes[alarm.key] === alarm.since)
+        if (action === 1) retained.add(alarm.key)
+        else if (action === 2) fresh.push(alarm)
+      }
+      // Preserve the original cursor key order, including when duplicate
+      // alarms disagree on the start time. Write before reading causes.
+      if (retained.size !== Object.keys(cursor.episodes).length) {
+        const episodes = Object.fromEntries(Object.entries(cursor.episodes).filter(([key]) => retained.has(key)))
+        writeOwnerState(db, paceCursorKey(owner.id), { episodes })
+      }
+      for (const alarm of fresh) {
         due.push({ reason: 'quota_pace', standalone: true, detail: `quota_pace: ${paceCauseSnapshot(db, alarm)}`, commit: { reason: 'quota_pace', episodes: { [alarm.key]: alarm.since } } })
       }
     }
@@ -333,13 +347,21 @@ export function createOwnerLoop(host: LoopHost) {
       const waitKey = `owners-user-waits:${owner.id}`
       const cursor = readOwnerState<{ keys: Record<string, number>; lastWake: number }>(db, waitKey) ?? { keys: {}, lastWake: 0 }
       const open = openUserWaits(db, now)
-      const openKeys = new Set(open.map(item => item.key))
-      const keys = Object.fromEntries(Object.entries(cursor.keys).filter(([key]) => openKeys.has(key)))
-      if (Object.keys(keys).length !== Object.keys(cursor.keys).length) writeOwnerState(db, waitKey, { ...cursor, keys })
+      // Only open items are inspected below. Membership in the original
+      // cursor is sufficient, even if closed items need pruning.
+      const known = Object.keys(cursor.keys)
+      if (known.length) {
+        const openKeys = new Set<string>()
+        for (const item of open) openKeys.add(item.key)
+        if (known.some(key => !openKeys.has(key))) {
+          const keys = Object.fromEntries(Object.entries(cursor.keys).filter(([key]) => openKeys.has(key)))
+          writeOwnerState(db, waitKey, { ...cursor, keys })
+        }
+      }
       const waiting: typeof open = []
       for (const item of open) {
-        if (policy.remind(item.activeWaitMs, userScoreRules().remindAfterMs, item.key in keys)) waiting.push(item)
-        if (waiting.length === 10) break
+        if (policy.remind(item.activeWaitMs, userScoreRules().remindAfterMs, item.key in cursor.keys)) waiting.push(item)
+        if (waiting.length === policy.owner_limit(8)) break
       }
       if (waiting.length) due.push({
         reason: 'user_waiting', standalone: !isQuietHour(now) && coalesced(now, cursor.lastWake),

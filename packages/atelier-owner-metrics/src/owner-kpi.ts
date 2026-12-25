@@ -37,6 +37,8 @@ interface Kernel {
   form_limit(mode: number): number
   form_part(limit: number, used: number, length: number): number
   mood_limit(index: number): number
+  mood_probe(state: number, earlier: boolean): number
+  mood_cut(context: boolean, units: number): number
   mood_pending(classified: boolean, attempts: number): number
   mood_capacity(now: number, last: number, backoff: number, force: boolean, used: number): number
   delivery_rows_ptr(): number
@@ -133,7 +135,7 @@ export function waitQueries(live: boolean) {
   return waits[Number(live)]
 }
 export function waitPolicy(): Pick<Kernel, 'wait_action'> { return kernel() }
-export function moodPolicy(): Pick<Kernel, 'form_limit' | 'form_part' | 'mood_limit' | 'mood_pending' | 'mood_capacity'> {
+export function moodPolicy(): Pick<Kernel, 'form_limit' | 'form_part' | 'mood_limit' | 'mood_pending' | 'mood_capacity' | 'mood_cut' | 'mood_probe'> {
   return kernel()
 }
 let stageQuery: string | undefined

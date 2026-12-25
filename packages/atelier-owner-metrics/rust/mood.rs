@@ -76,8 +76,12 @@ pub extern "C" fn form_limit(mode: u32) -> u32 {
 }
 #[no_mangle]
 pub extern "C" fn form_part(limit: u32, used: u32, length: u32) -> u32 {
-    if length < 4 { return 0; }
-    limit.saturating_sub(used).min(length.saturating_add((used != 0) as u32))
+    if length < 4 {
+        return 0;
+    }
+    limit
+        .saturating_sub(used)
+        .min(length.saturating_add((used != 0) as u32))
 }
 #[test]
 fn form_boundaries() {
@@ -89,4 +93,51 @@ fn form_boundaries() {
     assert_eq!(form_part(form_limit(1), 40, 4), 0);
     assert_eq!(form_part(form_limit(2), 0, 4), 1);
     assert_eq!(form_part(form_limit(3), 75, 8000), 5);
+}
+
+// Stateless upper-bound search over the host's oldest outstanding requests.
+// The host compares timestamps and locale-sensitive IDs. No text or mutable
+// search cursor lives in the shared module. Bounds and probe fit in one byte
+// each, with a negative result encoding the final insertion position.
+const _: () = assert!(BATCH * PER_PASS < 256);
+#[no_mangle]
+pub extern "C" fn mood_probe(state: u32, earlier: bool) -> i32 {
+    let (mut lo, mut hi) = (state >> 16, (state >> 8) & 255);
+    if hi == 0 {
+        hi = state
+    } else if earlier {
+        hi = state & 255
+    } else {
+        lo = (state & 255) + 1
+    }
+    if lo == hi {
+        return !(lo as i32);
+    }
+    ((lo << 16) | (hi << 8) | ((lo + hi) / 2)) as i32
+}
+#[no_mangle]
+pub extern "C" fn mood_cut(context: bool, size: u32) -> u32 {
+    let limit = mood_limit(if context { 7 } else { 6 });
+    if size > limit {
+        limit
+    } else {
+        0
+    }
+}
+#[test]
+fn stable_positions() {
+    for len in 0..=BATCH * PER_PASS {
+        for pos in 0..=len {
+            let mut probe = mood_probe(len, false);
+            while probe >= 0 {
+                let idx = (probe as u32) & 255;
+                assert!(idx < len);
+                probe = mood_probe(probe as u32, idx >= pos)
+            }
+            assert_eq!(!probe, pos as i32)
+        }
+    }
+    assert_eq!(mood_cut(true, 400), 0);
+    assert_eq!(mood_cut(true, 401), 400);
+    assert_eq!(mood_cut(false, 1501), 1500);
 }

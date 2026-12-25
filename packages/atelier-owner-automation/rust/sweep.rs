@@ -74,3 +74,25 @@ fn sweep_disposition() {
     assert_eq!(incident_action(true, false), 2);
     assert_eq!(incident_action(false, false), 1);
 }
+
+// Host supplies identity comparisons without disclosing account IDs.
+// 0 suppressed, 1 retain the cursor, 2 wake on a fresh episode.
+#[no_mangle]
+pub extern "C" fn pace_action(sprint: bool, recorded: bool, same: bool) -> u32 {
+    if sprint {
+        0
+    } else if recorded && same {
+        1
+    } else {
+        2
+    }
+}
+
+#[test]
+fn pace_sprint_and_restarts() {
+    assert_eq!(pace_action(true, true, true), 0);
+    assert_eq!(pace_action(true, false, false), 0);
+    assert_eq!(pace_action(false, false, true), 2);
+    assert_eq!(pace_action(false, true, true), 1);
+    assert_eq!(pace_action(false, true, false), 2);
+}

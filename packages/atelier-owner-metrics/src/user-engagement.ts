@@ -406,12 +406,9 @@ function pendingTexts(db: Database.Database, from: number, to: number, capacity:
       const row = get.get(item.source, item.sourceId) as MoodRow | undefined
       if (!row) missing.push([item.source, item.sourceId, item.occurredAt])
       if (!capacity || (row && !policy.mood_pending(row.mood !== null, row.attempts))) continue
-      let low = 0, high = queue.length
-      while (low < high) {
-        const mid = (low + high) >>> 1
-        if (compareTexts(item, queue[mid]) < 0) high = mid
-        else low = mid + 1
-      }
+      let probe = policy.mood_probe(queue.length, false)
+      while (probe >= 0) probe = policy.mood_probe(probe, compareTexts(item, queue[probe & 255]) < 0)
+      const low = ~probe
       if (low < capacity) {
         queue.splice(low, 0, item)
         if (queue.length > capacity) queue.pop()
@@ -424,11 +421,17 @@ function pendingTexts(db: Database.Database, from: number, to: number, capacity:
       WHERE a.conversation_id=m.conversation_id AND a.role='assistant' AND a.created_at<m.created_at
       ORDER BY a.created_at DESC,a.id DESC LIMIT 1) AS replyingTo FROM messages m WHERE m.id=?`)
     const work = db.prepare('SELECT content AS text, NULL AS replyingTo FROM work_session_messages WHERE id=?')
+    // A slice can pin the entire row, including preceding assistant output,
+    // through every asynchronous batch. Copy truncated UTF-16 units exactly.
+    function bounded(value: string, context: boolean) {
+      const cut = policy.mood_cut(context, value.length)
+      return cut ? Buffer.from(value.slice(0, cut), 'utf16le').toString('utf16le') : value
+    }
     return queue.map(item => {
       const row = item.source === 'form' ? item :
         (item.source === 'message' ? chat : work).get(item.sourceId) as Pick<MoodKey, 'text' | 'replyingTo'>
-      return { source: item.source, sourceId: item.sourceId, text: row.text.slice(0, USER_MOOD_LIMITS.textChars),
-        replyingTo: row.replyingTo?.slice(0, USER_MOOD_LIMITS.contextChars) ?? null }
+      return { source: item.source, sourceId: item.sourceId, text: bounded(row.text, false),
+        replyingTo: row.replyingTo == null ? null : bounded(row.replyingTo, true) }
     })
   })()
 }
