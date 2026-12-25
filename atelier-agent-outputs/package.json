@@ -5,7 +5,7 @@
     "zh-TW": "代理輸出封存",
     "en": "Agent Output Archive"
   },
-  "version": "1.3.2",
+  "version": "1.3.3",
   "description": "Reference-aware B2 archive of agent outputs and managed Codex session transcripts",
   "main": "./index.cjs",
   "engines": {
