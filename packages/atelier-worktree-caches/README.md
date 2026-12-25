@@ -306,3 +306,5 @@ Rust checks the ownership timestamp, pressure counters, volume delta and preview
 After changing the kernel, run `sh rust/build.sh` with the Rust `wasm32-unknown-unknown` target installed. Run `npm run build` and the isolated integration suite above before publication.
 
 The Rust report reader keeps only the latest nonblank line and an unfinished fragment. The original byte ceiling still includes diagnostics. The independent ownership relay sees the original bytes. Rebuild with `sh rust/build.sh` and `npm run build`.
+
+The child sends raw UTF-8 fragments to a dedicated Wasm instance. Rust checks the byte limit, tracks the unfinished line and selects the final nonblank line. Only that line is decoded into a host string. Closing or discarding the stream releases its instance.

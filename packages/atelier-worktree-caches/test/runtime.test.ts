@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { PassThrough } from 'node:stream'
-import { reportStream } from '../src/child'
+import { reportStream } from '../src/child.mjs'
 import { execFileSync, spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { writeRetentionReport } from '../bin/retention-primitives.mjs'
@@ -14,8 +14,8 @@ import { tmpdir } from 'node:os'
 
 const host = vi.hoisted(() => ({ repo: null as string | null, home: '', data: '', script: '', db: null as (DatabaseSync & { name: string }) | null,
   output: '', error: null as Error | null, real: false, execFile: vi.fn() }))
-vi.mock('../src/child', async original => {
-  const real = await original<typeof import('../src/child')>()
+vi.mock('../src/child.mjs', async original => {
+  const real = await original<typeof import('../src/child.mjs')>()
   return { ...real, runChild: (...args: Parameters<typeof real.runChild>) => {
     if (host.real) return real.runChild(...args)
     let child
@@ -1175,4 +1175,15 @@ it('counts even discarded diagnostics and refuses an incomplete or oversized rep
   expect(stream.write(Buffer.from('  '))).toBe(false)
   expect(stream.write(Buffer.from('{}'))).toBe(false)
   expect(stream.finish()).toBeNull()
+})
+
+it('keeps byte ceilings and last-line whitespace exact at a Wasm page boundary', () => {
+  const bytes = Buffer.from('x\n' + ' '.repeat(65532) + '🙂\u202f\n\u3000')
+  for (const size of [bytes.length - 1, bytes.length]) {
+    const stream = reportStream(size)
+    expect(stream.write(bytes)).toBe(size === bytes.length)
+    expect(stream.finish()).toBe(size === bytes.length ? bytes.toString().trimEnd().slice(2) : null)
+    expect(stream.finish()).toBeNull()
+    expect(stream.write(Buffer.alloc(0))).toBe(false)
+  }
 })
