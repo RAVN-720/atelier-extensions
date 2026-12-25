@@ -178,3 +178,37 @@ fn one_retry_for_agent_only() {
         [1, 1, 3, 1]
     );
 }
+
+// Untrusted responses never cross into Wasm. Reject oversized replies
+// before trimming. Resumed sessions may still use a legacy envelope.
+#[no_mangle]
+pub extern "C" fn reply_oversize(length: f64, budget: f64) -> bool {
+    length > budget
+}
+#[no_mangle]
+pub extern "C" fn reply_route(marker: bool, jobs: usize) -> u32 {
+    if !marker {
+        1
+    } else if jobs == 1 {
+        2
+    } else {
+        3
+    }
+}
+// Only after the host establishes that this is a validation error.
+#[no_mangle]
+pub extern "C" fn repair_message(reading_reply: bool, unchanged: bool) -> bool {
+    reading_reply || unchanged
+}
+#[test]
+fn reply_compatibility() {
+    assert!(!reply_oversize(20., 20.));
+    assert!(reply_oversize(21., 20.));
+    assert_eq!(reply_route(false, 3), 1);
+    assert_eq!(reply_route(true, 1), 2);
+    assert_eq!(reply_route(true, 2), 3);
+    assert!(!repair_message(false, false));
+    assert!(repair_message(false, true));
+    assert!(repair_message(true, false));
+    assert!(repair_message(true, true));
+}

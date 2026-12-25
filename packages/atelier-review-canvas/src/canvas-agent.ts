@@ -297,9 +297,9 @@ export function createCanvasReplyService(host: CanvasReplyHost) {
         && canvasItem(job.item_id)?.state === 'open' && !canvasThread(job.thread_id)?.removed_at && (responder.ownerId ? responderAvailability(job) : canvasAgentAvailability(canvas.id)).enabled
     }
     try {
-      const doc = canvasDoc(canvas.id, canvas.current_rev)
+      let doc = canvasDoc(canvas.id, canvas.current_rev)
       const pageVersions = canvasPageVersions(canvas.id)
-      const threads = canvasSql().prepare(threadsSql).all(canvas.id).map(row => threadView((row as { id: string }).id))
+      let threads = canvasSql().prepare(threadsSql).all(canvas.id).map(row => threadView((row as { id: string }).id))
       attachments = await prepareCanvasImages(canvas, doc, threads)
       if (!jobs.some(job => authorized(job))) return
       const jobsByMessage = new Map(jobs.map(job => [job.message_id, job]))
@@ -315,7 +315,7 @@ export function createCanvasReplyService(host: CanvasReplyHost) {
       // Each attempt is its own audited run; it keeps the retired values it received until it settles.
       context = canvasRunContext(canvas)
       const runtime: Runner = run ?? (!owner && session.runtime === 'claude' ? runClaude : runCodex)
-      const result = await runtime({ explicit: true, canvas: { mcpUrl: mcp.url }, signal: controller.signal, usage: { purpose: 'canvas.reply', sourceId: canvasHostKey(canvas) },
+      const pending = runtime({ explicit: true, canvas: { mcpUrl: mcp.url }, signal: controller.signal, usage: { purpose: 'canvas.reply', sourceId: canvasHostKey(canvas) },
         projectId: context.projectId, environment: context.environment, onSpawn: context.onSpawn,
         images: attachments.images,
         usageBaseline: !owner && session.usage_total ? JSON.parse(session.usage_total) as CliUsage : undefined,
@@ -336,17 +336,22 @@ export function createCanvasReplyService(host: CanvasReplyHost) {
           otherCanvases: canvasSql().prepare(siblingsSql).all(canvas.host_kind, canvas.host_id, canvas.id).map(row => { const other = row as { id: string; title: string; current_rev: number }; return { id: other.id, title: other.title, pages: pageTitles(other.id, other.current_rev) } }),
           requests: jobs.map(job => ({ messageId: job.message_id, threadId: job.thread_id, message: messageBody(job),
             appliedEdits: canvasAppliedEdits(canvas.id, replyIdFor(job, responder.ownerId)) })) }) })
+      // The runner receives serialized input. Do not retain the parallel
+      // document and discussion objects while waiting for a reply.
+      doc = null
+      threads = []
+      const result = await pending
       validatingReply = true
-      if (result.reply.length > CANVAS_REPLY_CHARS) throw new ValidationError('回覆太長，請重試。')
+      if (settlement.reply_oversize(result.reply.length, CANVAS_REPLY_CHARS)) throw new ValidationError('回覆太長，請重試。')
       const raw = result.reply.trim()
-      // Resumed sessions may still answer in the former structured output format.
-      const legacy = raw.startsWith('{') && /"body"\s*:|"replies"\s*:/.test(raw)
-      const replies = !legacy ? jobs.map(job => {
+      const marker = raw.startsWith('{') && /"body"\s*:|"replies"\s*:/.test(raw)
+      const route = settlement.reply_route(marker, jobs.length)
+      const replies = route === 1 ? jobs.map(job => {
         const recorded = feedback.get(job.message_id)
         const body = recorded?.body || raw
         if (!body) throw new ValidationError('代理沒有回覆文字。')
         return { ...recorded, body, results: recorded?.results ?? [], edits: [] }
-      }) : jobs.length === 1 ? [parseCanvasReply(result.reply)] : (() => {
+      }) : route === 2 ? [parseCanvasReply(result.reply)] : (() => {
         const batch = parsed<{ replies?: Array<{ messageId?: string }> }>(result.reply)
         if (!Array.isArray(batch?.replies) || batch.replies.length !== jobs.length || batch.replies.some((reply, index) => reply?.messageId !== jobs[index].message_id)) throw new ValidationError('回覆未對應這批留言。')
         return batch.replies.map(reply => parseCanvasReply(JSON.stringify(reply)))
@@ -382,7 +387,8 @@ export function createCanvasReplyService(host: CanvasReplyHost) {
       }).immediate()
     } catch (error) {
       // Only host-authored validation messages may be returned to a user or sent as repair feedback.
-      const validationError = error instanceof ValidationError && (validatingReply || (error as { code?: string }).code === 'canvas_image_unchanged') ? error.message : undefined
+      const validationError = error instanceof ValidationError && settlement.repair_message(validatingReply,
+        !validatingReply && (error as { code?: string }).code === 'canvas_image_unchanged') ? error.message : undefined
       const remaining = jobs.filter(job => authorized(job))
       const missingSession = error instanceof Error && 'code' in error && error.code === 'SESSION_NOT_FOUND'
       if (settlement.retry_turn(!!owner, !!recovery, !!remaining.length, !!validationError, missingSession, error instanceof AccountUnavailable)) {

@@ -425,3 +425,16 @@ it('uses the first matching page of this revision and ignores missing image anch
     expect(staged.images).toHaveLength(1)
   } finally { staged.dispose() }
 })
+
+it('checks raw UTF-16 length before trimming and accepts the exact limit on repair', async () => {
+  const f = fixture({ replyBudget: 2 })
+  f.enqueue('canvas', 'size')
+  const runs: string[] = []
+  await f.first.drainCanvasReplies(async options => {
+    runs.push(options.prompt)
+    return { reply: runs.length === 1 ? ' 🚀' : '🚀', sessionId: 'local', usage: null }
+  })
+  expect(runs).toHaveLength(2)
+  expect(JSON.parse(runs[1]).correction.validationError).toBe('回覆太長，請重試。')
+  expect(f.replies()).toEqual([{ id: 'agent:size', body: '🚀' }])
+})

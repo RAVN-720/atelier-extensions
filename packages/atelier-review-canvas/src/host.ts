@@ -98,6 +98,9 @@ interface QueueKernel {
   memory: WebAssembly.Memory
   reads_ptr(): number
   reads_len(): number
+  reply_oversize(length: number, budget: number): number
+  reply_route(marker: boolean, jobs: number): number
+  repair_message(readingReply: boolean, unchanged: boolean): number
   retry_turn(owner: boolean, recovery: boolean, remaining: boolean, validation: boolean, missing: boolean, unavailable: boolean): number
   needs_index(pages: number, threads: number): number
   anchor_match(slot: number, page: number): number
