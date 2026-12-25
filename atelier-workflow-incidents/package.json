@@ -5,7 +5,7 @@
     "zh-TW": "流程異常偵測",
     "en": "Workflow Incident Detection"
   },
-  "version": "1.2.2",
+  "version": "1.2.3",
   "description": "Optional workflow incident detector for Atelier: native rollout discovery, evidence decoding and Jev assessment into Owner signals.",
   "main": "./index.cjs",
   "engines": {
