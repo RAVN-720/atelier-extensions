@@ -557,6 +557,20 @@ it('keeps just the last nonblank report across fragmented output and trailing bl
   await expect(pending).resolves.toMatchObject({ deleted: 1, dryRun: true })
 })
 
+it('releases the report reader on close and preserves split Unicode in a short tail', async () => {
+  holdChild()
+  const pending = runAgentOutputsArchive({ source: 'daily', dryRun: true })
+  await vi.waitFor(() => expect(children).toHaveLength(1))
+  const data = JSON.stringify(report({ archive: { ...archive, prefix: 'archive-𠮷' } }))
+  const split = data.indexOf('𠮷') + 1
+  children[0].stdout.emit('data', 'x'.repeat(65500) + '\n' + data.slice(0, split))
+  children[0].finish(null, data.slice(split) + '\n  \n')
+  await expect(pending).resolves.toMatchObject({ archive: { prefix: 'archive-𠮷' } })
+  expect(children[0].stdout.listenerCount('data')).toBe(0)
+  expect(children[0].listenerCount('message')).toBe(0)
+  expect(children[0].listenerCount('close')).toBe(0)
+})
+
 it('bounds per-service warning history and logs an evicted error again', async () => {
   let id = 0
   const failed = createAgentOutputsService({ ...dependencies, readRefs: () => {
