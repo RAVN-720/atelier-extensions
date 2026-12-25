@@ -2,12 +2,11 @@ import { randomBytes, createHash } from 'node:crypto'
 import { closeSync, mkdtempSync, openSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { canvasKernel } from './host'
+import { canvasKernel, smallKernel as settlement } from './host'
 import { canvasPlace } from '../view/src/shared/canvas-doc'
 import type { CanvasDoc, CanvasImage, CanvasShape, CanvasThread } from '../view/src/shared/contracts/canvas'
 import type { CanvasResponder, ResponderJob, CanvasReplyHost, CanvasRow, CliUsage, CodexAccountId, Runner } from './host'
 
-const settlement = canvasKernel()
 const recipientStatus = { queued: 0, done: 1, failed: 2, disabled: 3 } as const
 
 // Keep the common scratch space small. A large paste gets a disposable

@@ -201,3 +201,5 @@ This avoids allocating a second full-size binary payload alongside the encoded i
 The reply scheduler snapshots ordered job IDs before writing back. Only admitted jobs retain their responder data across the pass. Rust resolves pending and failed recipients in a single pass. The host and view share document helpers and contracts.
 
 Report ordering uses the Rust page kernel. The host interns exact case IDs and hashes page identities synchronously. Rust resolves duplicate producer ranks, stable ties, grouped section indices and remaining display order. Only page IDs and a compact display plan need to survive picture copies. Rebuild and run native tests with `sh rust/build.sh`.
+
+Report materialization uses Rust to walk previous blocks only when a current side requests a picture. Slots identify requested images, with the last prior image winning on duplicate IDs. Host bindings retain the original paths, copy files with a pause between operations and release the temporary planner before the first asynchronous copy.

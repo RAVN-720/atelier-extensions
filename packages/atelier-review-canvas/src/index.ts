@@ -1,5 +1,5 @@
 import { createCanvasReplyService } from './canvas-agent'
-import { canvasMaterializer } from './canvas-materialization'
+import { canvasMaterializer } from '../rust/materialize.mjs'
 import type { CanvasReplyHost } from './host'
 
 type ReplyService = ReturnType<typeof createCanvasReplyService>
