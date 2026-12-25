@@ -1,9 +1,10 @@
 //! Keep postings and one row of overlap counts. Only the requested best
 //! candidates survive each row. The host owns text normalization and hashes.
-mod schedule;
-mod queue;
 mod calibration;
 mod exits;
+mod queue;
+mod retention;
+mod schedule;
 mod sections;
 mod sentences;
 use std::cell::RefCell;
@@ -391,4 +392,107 @@ fn ordered_unique_neighbors() {
     assert!(!groups.together(1, 3));
     assert!(Bundles::build(2, &[1, 2]).is_none());
     assert!(Bundles::build(2, &[3, 1]).is_none());
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Position {
+    unit: u32,
+    slot: u32,
+}
+#[derive(Default)]
+struct Copies {
+    first: Option<(u32, u32, Position)>,
+    changed_source: Option<Position>,
+    changed_layer: Option<Position>,
+    both: Option<Position>,
+}
+
+impl Copies {
+    // Every pair with the first placement wins over all later pairs. If that
+    // fails, the first possible pair must join a source-only and layer-only
+    // change. Repeated blocks cannot improve on their first position.
+    fn add(&mut self, source: u32, layer: u32, at: Position) {
+        if self.both.is_some() {
+            return;
+        }
+        let (s, l, _) = *self.first.get_or_insert((source, layer, at));
+        match (s != source, l != layer) {
+            (true, true) => self.both = Some(at),
+            (true, false) if self.changed_source.is_none() => self.changed_source = Some(at),
+            (false, true) if self.changed_layer.is_none() => self.changed_layer = Some(at),
+            _ => (),
+        }
+    }
+    fn pair(&self) -> Option<(Position, Position)> {
+        if let Some(b) = self.both {
+            return Some((self.first?.2, b));
+        }
+        let (a, b) = (self.changed_source?, self.changed_layer?);
+        Some(if (a.unit, a.slot) < (b.unit, b.slot) {
+            (a, b)
+        } else {
+            (b, a)
+        })
+    }
+}
+thread_local! {static COPIES:RefCell<Vec<Copies>>=const{RefCell::new(Vec::new())};}
+
+#[no_mangle]
+pub extern "C" fn copy_at(text: usize, source: u32, layer: u32, unit: u32, slot: u32) {
+    COPIES.with_borrow_mut(|rows| {
+        if rows.len() <= text {
+            rows.resize_with(text + 1, Copies::default);
+        }
+        rows[text].add(source, layer, Position { unit, slot });
+    })
+}
+#[no_mangle]
+pub extern "C" fn exact_pairs() -> usize {
+    OUTPUT.with_borrow_mut(|out| {
+        out.clear();
+        COPIES.with_borrow_mut(|rows| {
+            for (text, row) in rows.drain(..).enumerate() {
+                if let Some((a, b)) = row.pair() {
+                    out.extend([
+                        text as f64,
+                        a.unit as f64,
+                        a.slot as f64,
+                        b.unit as f64,
+                        b.slot as f64,
+                    ]);
+                }
+            }
+        });
+        out.len() / 5
+    })
+}
+
+#[test]
+fn exact_pair_matches_first_pair_in_nested_order() {
+    // Exhaust every six-placement sequence with gaps, repeats and two layers.
+    for mut code in 0..5usize.pow(6) {
+        let mut blocks = [0; 6];
+        let mut copies = Copies::default();
+        let at = |i: usize| Position {
+            unit: (i / 2) as u32,
+            slot: (i % 2) as u32,
+        };
+        for (i, b) in blocks.iter_mut().enumerate() {
+            *b = code % 5;
+            code /= 5;
+            if *b != 0 {
+                copies.add(((*b - 1) % 2) as u32, ((*b - 1) / 2) as u32, at(i));
+            }
+        }
+        let mut expected = None;
+        'pairs: for i in 0..blocks.len() {
+            for j in i + 1..blocks.len() {
+                if blocks[i] != 0 && blocks[j] != 0 && ((blocks[i] - 1) ^ (blocks[j] - 1)) == 3 {
+                    expected = Some((at(i), at(j)));
+                    break 'pairs;
+                }
+            }
+        }
+        assert_eq!(copies.pair(), expected, "{blocks:?}");
+    }
 }
