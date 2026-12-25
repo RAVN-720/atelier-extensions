@@ -1,8 +1,14 @@
 // Typed host bridge for rust/pace.rs. The SDK supplies the gain algorithm.
 import { automationCapPercent, providerCap } from './shared/quota'
 import type { BudgetProvider, BudgetSnapshot, QuotaSettings, QuotaNotice } from './shared/contracts/system'
-import type { QuotaSample, QuotaReading, PaceReading } from './contracts'
 import { wasm } from './pace-wasm.json'
+
+export interface PaceReading { at: number; usedPercent: number; recentPerHour: number; sustainablePerHour: number; ratio: number; coverageMs: number }
+export interface QuotaReading { at: number; usedPercent: number; resetAtMs: number | null; accountKey: string | null }
+export interface QuotaSample {
+  at: number; providerId: string; accountKey: string | null; connected: boolean
+  usedPercent: number | null; resetAtMs: number | null; sessionUsedPercent: number | null; sessionResetAtMs: number | null; error: string | null
+}
 
 type Gains = (readings: QuotaReading[]) => Array<{ gain: number; elapsedMs: number } | null>
 type Verdict = { active: boolean; reading: PaceReading } | { active: false; reading: null; overCap: true }
@@ -19,11 +25,21 @@ const unavailable = () => { throw new Error('No quota poll in progress') }
 const noPoll = { select: unavailable, sample_time: unavailable, sample_usage: unavailable, same_account: unavailable,
   weekly_usage: unavailable, weekly_reset: unavailable, cap_percent: unavailable, has_account: unavailable,
   sprint: unavailable, report_account: unavailable, report_pool: unavailable }
-const instantiate = (events?: Event[], hours?: Hour[], poll: WebAssembly.ModuleImports = noPoll) => new WebAssembly.Instance(compiled, {
+function eventReader(events?: Iterator<Event>) {
+  let current: Event | undefined
+  return {
+    next_event_time() {
+      const step = events!.next()
+      current = step.done ? undefined : step.value
+      return current?.at ?? NaN
+    },
+    delta: () => current!.delta
+  }
+}
+const instantiate = (events?: Iterator<Event>, hours?: Hour[], poll: WebAssembly.ModuleImports = noPoll) => new WebAssembly.Instance(compiled, {
   env: {
     ...poll,
-    event_time: (i: number) => events![i].at,
-    delta: (i: number) => events![i].delta,
+    ...eventReader(events),
     publish: (hour: number, peak: number) => hours!.push({ hour, peak }),
     at: (i: number) => frame!.samples[i].at,
     used: (i: number) => frame!.samples[i].usedPercent,
@@ -38,22 +54,29 @@ const instantiate = (events?: Event[], hours?: Hour[], poll: WebAssembly.ModuleI
   }
 }).exports as {
   observe(now: number, checked: number, providers: number, samples: number, lowUsage: number, lowRemaining: number, surplus: number, lead: number, enabled: boolean): void
-  peaks(from: number, count: number): void
+  peaks(from: number): void
+  auto_starts_at(reset: number): number
+  changes_since(alarm: number): number
   window(): number; minimum(): number; fire(): number; clear(): number
   accept(matches: boolean, connected: boolean, used: number, at: number, now: number): number
   decide(count: number, cap: number, latched: boolean, exact: boolean, now: number): -1 | 0 | 1 | 2
 }
 let pace = instantiate()
+export const autoStartsAt = (reset: number) => pace.auto_starts_at(reset)
+export const changesSince = (alarm: number) => pace.changes_since(alarm)
 export const PACE_WINDOW_MS = pace.window()
 export const PACE_MIN_COVERAGE_MS = pace.minimum()
 export const PACE_FIRE_RATIO = pace.fire()
 export const PACE_CLEAR_RATIO = pace.clear()
 
 // A short-lived instance keeps alarm evidence outside the shared policy.
-export function hourlyPeaks(from: number, events: Event[]) {
+export function hourlyPeaks(from: number, events: Iterable<Event>) {
   const hours: Hour[] = []
-  instantiate(events, hours).peaks(from, events.length)
-  return hours
+  const iterator = events[Symbol.iterator]()
+  try {
+    instantiate(iterator, hours).peaks(from)
+    return hours
+  } finally { iterator.return?.() }
 }
 
 export function createPacePolicy(usedGains: Gains) {

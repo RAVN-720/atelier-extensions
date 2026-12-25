@@ -1,14 +1,16 @@
-import type { PaceAlarm } from './contracts'
-import { hourlyPeaks, PACE_WINDOW_MS } from './pace'
-type Facts = { prepare(sql: string): { all(...params: unknown[]): any[] } }
+import { changesSince, hourlyPeaks, PACE_WINDOW_MS } from './pace'
+export interface PaceAlarm { key: string; providerId: string; accountKey: string; since: number }
+type Facts = { prepare(sql: string): { all(...params: unknown[]): any[]; iterate?(...params: unknown[]): Iterable<unknown> } }
+// Older hosts expose only all(). Never retry a partially consumed cursor.
+function rows<T>(statement: ReturnType<Facts['prepare']>, ...params: unknown[]): Iterable<T> {
+  return (statement.iterate ? statement.iterate(...params) : statement.all(...params)) as Iterable<T>
+}
 export function createCauseSnapshot(host: { db: Facts; timeZone: string; settingModifiedAt(file: string): number; ledgerCoverage(from: number, to: number): { coverage: number | null; scanPending: boolean; scanBacklogBytes: number; met: boolean } }) {
 const db = host.db, OWNER_TIME_ZONE = host.timeZone, ledgerCoverage = host.ledgerCoverage
 // The cause snapshot handed to the cost-efficiency owner when a pace alarm
 // fires (docs/stage-lanes.md#pace-alarm). Facts only, from what Atelier
 // already records; the owner does the judging.
 
-const HOUR_MS = 3_600_000
-const CHANGE_WINDOW_MS = 24 * HOUR_MS
 const TOP = 5
 const SETTINGS_FILES = ['execution-settings.json', 'quota-settings.json']
 /** Headline tokens, as the efficiency report counts them: fresh input plus output. */
@@ -31,14 +33,14 @@ function ledgerLine(from: number, to: number): string {
  * A pause leaves its failed record without completed_at, so it ends at its last recorded moment;
  * an open waiting record is queued, not executing. Human and script stages hold no agent. */
 function concurrentRuns(db: Facts, from: number, to: number): string {
-  const events = db.prepare(`WITH runs AS (SELECT r.created_at AS start, CASE WHEN r.completed_at IS NOT NULL THEN r.completed_at
+  const events = rows<{ at: number; delta: number }>(db.prepare(`WITH runs AS (SELECT r.created_at AS start, CASE WHEN r.completed_at IS NOT NULL THEN r.completed_at
       WHEN r.status = 'running' THEN ? WHEN r.status = 'failed' THEN COALESCE(r.user_paused_at, CAST(r.output_submitted_at AS INTEGER), r.created_at) END AS "end"
     FROM task_stage_records r JOIN workflow_nodes n ON n.id = r.node_id WHERE r.created_at < ? AND n.assignee_type IN ('codex','claude')), valid AS (
       SELECT start, "end" FROM runs WHERE "end" > ? AND "end" > start
     ), events AS (
       SELECT MAX(start, ?) AS at, 1 AS delta FROM valid
       UNION ALL SELECT "end", -1 FROM valid WHERE "end" < ?
-    ) SELECT at, SUM(delta) AS delta FROM events GROUP BY at ORDER BY at`).all(to, to, from, from, to)
+    ) SELECT at, SUM(delta) AS delta FROM events GROUP BY at ORDER BY at`), to, to, from, from, to)
   const hours = hourlyPeaks(from, events).map(({ hour, peak }) => `${clock(hour)} ${peak}`)
   return `Concurrent stage runs (peak per hour): ${hours.join('; ')}`
 }
@@ -94,16 +96,18 @@ function paceCauseSnapshot(alarm: PaceAlarm): string {
     WHERE r.at > ? AND r.at <= ? AND r.node_id IS NOT NULL GROUP BY COALESCE(n.name, r.node_id) ORDER BY tokens DESC LIMIT ?`).all(from, to, TOP) as Array<{ name: string; runs: number; tokens: number }>
   lines.push('Top stages by tokens:', ...topStages.length ? topStages.map(row => `- ${row.name}: ${tokens(row.tokens)} over ${row.runs} runs`) : ['- none'])
 
-  const changes = db.prepare(`SELECT occurred_at AS at, category, title FROM change_records WHERE occurred_at > ? AND occurred_at <= ? ORDER BY occurred_at`)
-    .all(to - CHANGE_WINDOW_MS, to) as Array<{ at: number; category: string; title: string }>
+  const since = changesSince(to)
+  const changes = rows<{ at: number; category: string; title: string }>(db.prepare(
+    `SELECT occurred_at AS at, category, title FROM change_records WHERE occurred_at > ? AND occurred_at <= ? ORDER BY occurred_at`), since, to)
   lines.push('Change records, last 24h:')
-  if (!changes.length) lines.push('- none')
+  const start = lines.length
   for (const row of changes) lines.push(`- ${clock(row.at)} [${row.category}] ${row.title}`)
+  if (start === lines.length) lines.push('- none')
 
   const settings = SETTINGS_FILES.flatMap(file => {
     try {
       const mtime = host.settingModifiedAt(file)
-      return mtime > to - CHANGE_WINDOW_MS && mtime <= to ? [`- ${file} saved ${clock(mtime)}`] : []
+      return mtime > since && mtime <= to ? [`- ${file} saved ${clock(mtime)}`] : []
     } catch { return [] }
   })
   lines.push('Settings saved, last 24h:', ...settings.length ? settings : ['- none'])
