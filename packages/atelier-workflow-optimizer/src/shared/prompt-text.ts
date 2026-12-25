@@ -1,4 +1,4 @@
-import type { PromptSpan } from './contracts/workflow-prompts'
+import type { PromptSpan } from '../../view/shared/contracts/workflow-prompts'
 import { wasm } from './prompt-wasm.json'
 
 export interface TextRange { start: number; end: number }
@@ -40,12 +40,12 @@ export function sentenceSpan(text: string, first: number, last = first): PromptS
   const span = { from: { sentence: first, offset: 0 }, to: { sentence: last, offset: sentences[last].length } }
   return { ...span, locale: null, quote: sentences.slice(first, last + 1).join(" ") }
 }
-const before = (a: PromptSpan['from'], b: PromptSpan['from']) => a.sentence < b.sentence || (a.sentence === b.sentence && a.offset < b.offset)
 /** Two decisions meet when their words do; across languages, when they share a sentence. */
 export function spansOverlap(a: PromptSpan | null, b: PromptSpan | null): boolean {
   if (!a || !b) return !a && !b
-  if (a.locale !== b.locale) return a.from.sentence <= b.to.sentence && b.from.sentence <= a.to.sentence
-  return before(a.from, b.to) && before(b.from, a.to)
+  const policy = cached ??= instantiate(() => false)
+  return !!policy.overlap(a.locale === b.locale, a.from.sentence, a.from.offset, a.to.sentence, a.to.offset,
+    b.from.sentence, b.from.offset, b.to.sentence, b.to.offset)
 }
 
 
@@ -53,14 +53,28 @@ type Alias = ReadonlyArray<string | null> | ((index: number, other: string) => b
 type Comparison = { base: string; next: string; a: PromptSentence[]; b: PromptSentence[] }
 interface Kernel {
   memory: WebAssembly.Memory
+  overlap(same: boolean, a: number, x: number, b: number, y: number,
+    c: number, u: number, d: number, v: number): number
   reserve(words: number): number
   evaluate(mode: number): number
   start(exact: boolean): void
   feed(last: boolean): number
 }
 const compiled = new WebAssembly.Module(Buffer.from(wasm, 'base64'))
-const instantiate = (equal: (i: number, j: number) => boolean) =>
-  new WebAssembly.Instance(compiled, { env: { equal } }).exports as unknown as Kernel
+function instantiate(equal: (i: number, j: number) => boolean, texts?: Comparison) {
+  // Only diff guests capture source strings. Read bounded UTF-16 windows
+  // synchronously and let the private guest go as soon as the edits return.
+  function copy_pair(a: number, b: number, length: number, offset: number) {
+    if (!texts || a + length > texts.base.length || b + length > texts.next.length) throw new Error('Invalid comparison range')
+    const data = new Uint16Array(guest.memory.buffer, offset, length * 2)
+    for (let i = 0; i < length; i++) {
+      data[i] = texts.base.charCodeAt(a + i)
+      data[length + i] = texts.next.charCodeAt(b + i)
+    }
+  }
+  const guest = new WebAssembly.Instance(compiled, { env: { equal, copy_pair } }).exports as unknown as Kernel
+  return guest
+}
 let cached: Kernel | undefined
 
 // IDs preserve exact JS equality. Only edit construction needs UTF-16 code
@@ -68,14 +82,15 @@ let cached: Kernel | undefined
 // so give them a private instance that cannot retain their closure.
 function compare(left: readonly string[], right: readonly string[], alias: Alias, diff?: Comparison) {
   const custom = typeof alias === 'function'
-  const kernel = custom ? instantiate((i, j) => alias(i, right[j])) : (cached ??= instantiate(() => false))
+  const kernel = custom ? instantiate((i, j) => alias(i, right[j]))
+    : diff ? instantiate(() => false, diff) : (cached ??= instantiate(() => false))
   const buffer = (n: number) => {
     if (n > 0x1fffffff) throw new RangeError('Comparison exceeds Wasm address space')
     const ptr = kernel.reserve(n)
     return new Uint32Array(kernel.memory.buffer, ptr, n)
   }
   try {
-    const extra = diff ? 2 * (left.length + right.length) + diff.base.length + diff.next.length : 0
+    const extra = diff ? 2 * (left.length + right.length) + 1 : 0
     const words = buffer(3 + 2 * left.length + right.length + extra)
     words.set([left.length, right.length, diff?.base.length ?? 0])
     let pos = 3
@@ -97,18 +112,16 @@ function compare(left: readonly string[], right: readonly string[], alias: Alias
         words[pos++] = row.start
         words[pos++] = row.end
       }
-      for (const text of [diff.base, diff.next]) {
-        for (let i = 0; i < text.length; i++) words[pos++] = text.charCodeAt(i)
-      }
+      words[pos] = diff.next.length
     }
     const n = kernel.evaluate(diff ? 2 : custom ? 1 : 0)
     if (!n) throw new Error('Invalid comparison input')
     return buffer(n).subarray(1)
   } catch (error) {
-    if (!custom) cached = undefined
+    if (cached === kernel) cached = undefined
     throw error
   } finally {
-    if (!custom && kernel.memory.buffer.byteLength > 4 * 1024 * 1024) cached = undefined
+    if (cached === kernel && kernel.memory.buffer.byteLength > 4 * 1024 * 1024) cached = undefined
   }
 }
 

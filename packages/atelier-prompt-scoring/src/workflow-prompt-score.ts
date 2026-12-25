@@ -5,7 +5,7 @@ import { lastJsonValue } from '../dist/model-json.js'
 import { promptSentences, withoutFinalPunctuation } from '../dist/shared/prompt-text'
 import { resolveText, type LocaleTexts } from './shared/localized-text'
 import type { Decide } from './contracts'
-import type { WorkflowPromptReadHost, StepRow, StoredPrompt } from './workflow-contracts'
+import type { WorkflowPromptReadHost, StepRow, StoredPrompt } from './contracts'
 import { hashText, normalizeUnit, unitsOf, type Corpus, type CorpusBlock, type CorpusUnit } from './prompt-corpus'
 import {
   buildRequest, candidatePairs, clarityQuestion, DIMENSION_WEIGHTS, isInvalidChoice, isMaxTokensExceeded, pairKey, pairQuestion, PROMPT_SCORE_LIMITS, QUESTIONS, scopedText, unitClarity, VERDICT_VERSIONS,

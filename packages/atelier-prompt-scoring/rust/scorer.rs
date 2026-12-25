@@ -1,5 +1,6 @@
 //! Keep postings and one row of overlap counts. Only the requested best
 //! candidates survive each row. The host owns text normalization and hashes.
+mod queue;
 mod sections;
 use std::cell::RefCell;
 use std::cmp::Ordering;

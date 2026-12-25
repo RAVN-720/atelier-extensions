@@ -384,6 +384,9 @@ function lengthFindings(corpus: Corpus): { score: number; findings: Finding[] } 
 // ─── Candidate pairs ─────────────────────────────────────────────────────────
 
 interface Kernel {
+  pass_size(): number
+  offer_score(tried: number, viewed: boolean, at: number, limit: number): number
+  score_order(tried: number, viewed: boolean, at: number, prev: number, seen: boolean, written: number): number
   memory: WebAssembly.Memory
   reserve(n: number): number
   evaluate(limit: number, shared: number, threshold: number): number
@@ -405,6 +408,9 @@ function kernel(together: (i: number, j: number) => boolean, compare: (a: number
   } }).exports as unknown as Kernel
 }
 const rules = kernel(() => false, () => 0)
+export const scorePassSize = rules.pass_size()
+export const scoreOrder = rules.score_order
+export const createScorePass = () => kernel(() => false, () => 0).offer_score
 export const viewedMs = rules.viewed_ms()
 export const retainView = (age: number, size: number) => !!rules.retain(age, size)
 export const revisit = (age: number) => !!rules.revisit(age)

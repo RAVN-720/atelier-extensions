@@ -37,3 +37,5 @@ The Rust scanner counts non-overlapping edits across UTF-16 chunks and
 reconstructs translated draft groups. The host keeps Unicode casing and
 passes the original sentence offsets. The build emits the installed entry
 and the unchanged view without a second unshipped TypeScript compilation.
+
+The server passes paired windows of up to 2,048 UTF-16 code units per string to Rust to locate edits. Offsets use the same units as editor selections, including when a window splits a surrogate pair.

@@ -1,11 +1,11 @@
 import type Database from 'better-sqlite3'
 import type { Decide } from './contracts'
 import type { Corpus } from './prompt-corpus'
-import { viewedMs, retainView, revisit, scorableScope, confirmPrompt, memoryTokenLimit, parseConfirmReply, PROMPT_SCORE_LIMITS, type ConfirmJudge, type PointerChecks, type RequestBudget } from './prompt-scorer'
+import { scorePassSize, scoreOrder, createScorePass, viewedMs, retainView, revisit, scorableScope, confirmPrompt, memoryTokenLimit, parseConfirmReply, PROMPT_SCORE_LIMITS, type ConfirmJudge, type PointerChecks, type RequestBudget } from './prompt-scorer'
 import { MAX_FALSE_POSITIVES, runPlaceCalibration, type PlaceCalibration } from './workflow-prompt-calibration'
 import { parsePlaceReply, placePrompt, scorePrompt, type PassStop, type PlaceJudge, type PromptScoreDeps } from './workflow-prompt-score'
 import { WORKFLOW_PROMPT_SCORER_VERSION } from './workflow-prompt-rules'
-import type { WorkflowPromptHost, PromptModel, PromptKind, StoredPrompt, ProposalRow, ScoreContext } from './workflow-contracts'
+import type { WorkflowPromptHost, PromptModel, PromptKind, StoredPrompt, ProposalRow, ScoreContext } from './contracts'
 
 export const VIEWED_MS = viewedMs
 export const viewedPrompts = new Map<string, number>()
@@ -42,7 +42,7 @@ const scorable=(db:Database.Database,prompt:StoredPrompt,nodeId:string|null)=>po
  */
 
 const PROMPT_SERVICE = {
-  tickMs: 60_000, wakeMs: 1_500, settleMs: 60_000, retryMs: 10 * 60_000, perPass: 4, triedPerPass: 8, corpusMs: 10 * 60_000,
+  tickMs: 60_000, wakeMs: 1_500, settleMs: 60_000, retryMs: 10 * 60_000, perPass: 4, triedPerPass: scorePassSize, corpusMs: 10 * 60_000,
   /** Requests of the day left to the corpus scorer: by the queue, and by a prompt someone is looking at. */
   reserve: 20, viewedReserve: 5,
   placeCallsPerDay: 6, confirmCallsPerDay: 6,
@@ -124,16 +124,47 @@ async function calibratePlaces(db: Database.Database, decide: Decide = decideWit
 
 const attemptNode = (job: Pick<ScoreJob, 'proposal' | 'nodeId' | 'kind'>) => job.proposal ? 'proposal' : job.kind === 'skill' ? job.nodeId ?? '' : ''
 
+// The lazy loader should retain only this job's fields and the database, never the scan's maps.
+function queuedJob(db: Database.Database, kind: PromptKind, id: string, nodeId: string | null,
+  viewed: boolean, inputSha: string, at: number, tried: number): ScoreJob & { at: number; tried: number } {
+  return { kind, id, get prompt() { return requirePrompt(db, { kind, id }) },
+    nodeId, proposal: null, viewed, inputSha, at, tried }
+}
+
 /**
  * What waits for a score: proposals, then what someone has open, then the prompts whose text or surroundings changed,
- * newest write first. One read per table, whatever the number of workflows; a prompt is read when its turn comes.
+ * newest write first. The complete queue remains available for inspection. A scheduled pass selects only its leading jobs.
  */
-function scoreQueue(db: Database.Database, now = Date.now()): ScoreJob[] {
-  const stored = new Map((db.prepare('SELECT kind, target_id AS id, node_id AS nodeId, input_sha AS sha FROM prompt_scores').all() as Array<{ kind: PromptKind; id: string; nodeId: string; sha: string }>).map(row => [`${row.kind}:${row.id}:${row.nodeId}`, row.sha]))
-  const attempts = new Map((db.prepare('SELECT kind, target_id AS id, node_id AS nodeId, input_sha AS sha, next_at AS nextAt FROM prompt_score_attempts').all() as Array<{ kind: PromptKind; id: string; nodeId: string; sha: string; nextAt: number }>).map(row => [`${row.kind}:${row.id}:${row.nodeId}`, row]))
+function scoreQueue(db: Database.Database, now = Date.now(), passOnly = false): ScoreJob[] {
+  const attempts = new Map<string, { sha: string; nextAt: number }>()
+  for (const row of db.prepare('SELECT kind, target_id AS id, node_id AS nodeId, input_sha AS sha, next_at AS nextAt FROM prompt_score_attempts')
+    .iterate() as Iterable<{ kind: PromptKind; id: string; nodeId: string; sha: string; nextAt: number }>) {
+    attempts.set(`${row.kind}:${row.id}:${row.nodeId}`, { sha: row.sha, nextAt: row.nextAt })
+  }
   /** When a prompt that was tried as it is now may be tried again; 0 = it was not. */
   const again = (kind: PromptKind, id: string, node: string, sha: string) => { const row = attempts.get(`${kind}:${id}:${node}`); return row?.sha === sha ? row.nextAt : 0 }
   const waits = (kind: PromptKind, id: string, node: string, sha: string) => now < again(kind, id, node, sha)
+  // Resolve eligibility using small identity rows. A scheduled pass never
+  // fetches a proposal body it cannot try or retains the rest of the queue.
+  const proposals: ScoreJob[] = []
+  const detail = db.prepare('SELECT * FROM prompt_proposals WHERE id=?')
+  const candidates = db.prepare(`SELECT id, kind, target_id, node_id, base_rev FROM prompt_proposals
+    WHERE state = 'ready' AND score_after IS NULL ORDER BY created_at DESC`)
+  for (const row of candidates.iterate() as Iterable<Pick<ProposalRow, 'id' | 'kind' | 'target_id' | 'node_id' | 'base_rev'>>) {
+    if (waits(row.kind, row.target_id, 'proposal', row.id)) continue
+    const prompt = readPrompt(db, row.kind, row.target_id)
+    if (!prompt || prompt.rev !== row.base_rev || !scorable(db, prompt, row.node_id)) continue
+    proposals.push({ kind: row.kind, id: row.target_id, prompt, nodeId: contextOf(db, prompt, row.node_id).nodeId,
+      proposal: detail.get(row.id) as ProposalRow, viewed: true, inputSha: row.id })
+    if (passOnly && proposals.length === PROMPT_SERVICE.triedPerPass) return proposals
+  }
+  const remaining = PROMPT_SERVICE.triedPerPass - proposals.length
+  const offer = passOnly ? createScorePass() : null
+  const stored = new Map<string, string>()
+  for (const row of db.prepare('SELECT kind, target_id AS id, node_id AS nodeId, input_sha AS sha FROM prompt_scores')
+    .iterate() as Iterable<{ kind: PromptKind; id: string; nodeId: string; sha: string }>) {
+    stored.set(`${row.kind}:${row.id}:${row.nodeId}`, row.sha)
+  }
   const written = db.prepare('SELECT MAX(created_at) AS at FROM prompt_revisions WHERE kind = ? AND target_id = ?')
   const jobs: Array<ScoreJob & { at: number; tried: number }> = []
   const add = (context: ScoreContext, kind: PromptKind, id: string, text: string, nodeId: string | null) => {
@@ -143,9 +174,15 @@ function scoreQueue(db: Database.Database, now = Date.now()): ScoreJob[] {
     const at = (written.get(kind, id) as { at: number | null }).at ?? 0
     if (now - at < PROMPT_SERVICE.settleMs) return
     const viewedAt = viewedPrompts.get(targetKey(kind, id, nodeId))
-    jobs.push({ kind, id, get prompt() { return requirePrompt(db, { kind, id }) }, nodeId, proposal: null, viewed: viewedAt !== undefined && now - viewedAt < VIEWED_MS, inputSha, at, tried: again(kind, id, node, inputSha) })
+    const viewed = viewedAt !== undefined && now - viewedAt < VIEWED_MS
+    const tried = again(kind, id, node, inputSha)
+    const slot = offer ? offer(tried, viewed, at, remaining) : jobs.length + 1
+    if (!slot) return
+    jobs.splice(slot - 1, 0, queuedJob(db, kind, id, nodeId, viewed, inputSha, at, tried))
+    if (offer && jobs.length > remaining) jobs.pop()
   }
-  const active = new Set((db.prepare("SELECT id FROM workflows WHERE status = 'active' AND origin = 'library'").all() as Array<{id:string}>).map(row=>row.id))
+  const active = new Set<string>()
+  for (const id of db.prepare("SELECT id FROM workflows WHERE status = 'active' AND origin = 'library'").pluck().iterate() as Iterable<string>) active.add(id)
   for (const context of scoreContexts(db).values()) {
     if (!active.has(context.workflowId)) continue
     add(context, 'workflow', context.workflowId, context.prompt, null)
@@ -153,12 +190,7 @@ function scoreQueue(db: Database.Database, now = Date.now()): ScoreJob[] {
     for (const skill of context.skills) add(context, 'skill', skill.id, skill.text, skill.nodeId)
   }
   // What was tried and could not be finished goes last, longest waiting first: it must not keep the rest from their turn.
-  jobs.sort((a, b) => Number(a.tried > 0) - Number(b.tried > 0) || Number(b.viewed) - Number(a.viewed) || a.tried - b.tried || b.at - a.at)
-  const proposals = (db.prepare("SELECT * FROM prompt_proposals WHERE state = 'ready' AND score_after IS NULL ORDER BY created_at DESC").all() as ProposalRow[]).flatMap((row): ScoreJob[] => {
-    if (waits(row.kind, row.target_id, 'proposal', row.id)) return []
-    const prompt = readPrompt(db, row.kind, row.target_id)
-    return prompt && prompt.rev === row.base_rev && scorable(db, prompt, row.node_id) ? [{ kind: row.kind, id: row.target_id, prompt, nodeId: contextOf(db, prompt, row.node_id).nodeId, proposal: row, viewed: true, inputSha: row.id }] : []
-  })
+  if (!offer) jobs.sort((a, b) => scoreOrder(a.tried, a.viewed, a.at, b.tried, b.viewed, b.at))
   return [...proposals, ...jobs]
 }
 
@@ -219,7 +251,7 @@ const breathe = () => new Promise<void>(resolve => setImmediate(resolve))
  * next one is tried, up to a number per pass. Once a second judge's lane is closed, no prompt of the pass asks it again.
  * Two refused requests in a row are the judge's trouble: the service waits, under its own key.
  */
-async function scorePass(db: Database.Database, now = Date.now(), deps?: PromptScoreDeps, queue: readonly ScoreJob[] = workflowPromptScoring() ? scoreQueue(db, now) : []): Promise<number> {
+async function scorePass(db: Database.Database, now = Date.now(), deps?: PromptScoreDeps, queue: readonly ScoreJob[] = workflowPromptScoring() ? scoreQueue(db, now, true) : []): Promise<number> {
   // Nothing to ask with yet today: the corpus is not read for nothing either.
   if (!host.active() || !workflowPromptScoring() || !queue.length || (!deps && !corpusRanToday(db, now))) return 0
   const used = deps ?? await scoreDeps(db, now), stop: PassStop = { reason: null, closed: false }
@@ -260,7 +292,7 @@ function startWorkflowPromptService(): () => void {
     if (scoring || Date.now() < retryAt) return
     scoring = true
     try {
-      const queue = workflowPromptScoring() ? scoreQueue(host.database()) : [], done = await scorePass(host.database(), Date.now(), undefined, queue)
+      const queue = workflowPromptScoring() ? scoreQueue(host.database(), Date.now(), true) : [], done = await scorePass(host.database(), Date.now(), undefined, queue)
       if (done) tell()
       // Nothing it needs comes back within a minute.
       retryAt = queue.length && !done ? Date.now() + PROMPT_SERVICE.retryMs : 0

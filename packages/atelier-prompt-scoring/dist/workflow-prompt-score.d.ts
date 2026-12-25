@@ -1,7 +1,7 @@
 import type Database from 'better-sqlite3';
 import type { PromptIssue, PromptLayerKey, PromptScoreView } from './shared/contracts/workflow-prompts';
 import type { Decide } from './contracts';
-import type { WorkflowPromptReadHost, StepRow, StoredPrompt } from './workflow-contracts';
+import type { WorkflowPromptReadHost, StepRow, StoredPrompt } from './contracts';
 import { type Corpus } from './prompt-corpus';
 import { type ConfirmJudge, type PointerChecks, type Question, type RequestBudget, type TokenLimit } from './prompt-scorer';
 /**

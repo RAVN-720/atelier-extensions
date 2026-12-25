@@ -242,6 +242,9 @@ export declare function repoPointerChecks(repoRoot: string | null, options: {
     procedures?: ReadonlySet<string> | null;
     exists: (path: string) => boolean;
 }): PointerChecks;
+export declare const scorePassSize: number;
+export declare const scoreOrder: (tried: number, viewed: boolean, at: number, prev: number, seen: boolean, written: number) => number;
+export declare const createScorePass: () => (tried: number, viewed: boolean, at: number, limit: number) => number;
 export declare const viewedMs: number;
 export declare const retainView: (age: number, size: number) => boolean;
 export declare const revisit: (age: number) => boolean;

@@ -369,6 +369,9 @@ it('H6 computes the queue of 500 scored steps in under 20 ms', () => {
     db.insert(workflowNodes).values(Array.from({ length: 10 }, (_, s) => ({ id: `w${w}s${s}`, workflowId: `w${w}`, name: `S${s}`, kind: 'stage' as const, assigneeType: 'codex' as const, goal: text(w, s), createdAt: 1, updatedAt: 1 }))).run()
   }
   const insert = sql().prepare("INSERT INTO prompt_scores (kind, target_id, node_id, input_sha, text, score, issues, scored_at) VALUES (?, ?, '', ?, '', '{}', '[]', 1)")
+  const all = scoreQueue(sql(), NOW)
+  expect(all.length).toBeGreaterThan(8)
+  expect(scoreQueue(sql(), NOW, true).map(job => job.inputSha)).toEqual(all.slice(0, 8).map(job => job.inputSha))
   for (const job of scoreQueue(sql(), NOW)) insert.run(job.prompt.kind, job.prompt.id, job.inputSha)
   scoreQueue(sql(), NOW)
   const times = Array.from({ length: 40 }, () => { const at = performance.now(); expect(scoreQueue(sql(), NOW)).toEqual([]); return performance.now() - at })
