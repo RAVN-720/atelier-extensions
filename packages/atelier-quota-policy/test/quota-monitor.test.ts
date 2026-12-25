@@ -358,3 +358,20 @@ it('orders mixed histories without mutating the caller and excludes disconnected
   expect(pool?.exhaustAtMs).toBe(now + 4 * hour)
   expect(history).toEqual(before)
 })
+
+it('uses the final eligible poll sample with stable ties and respects custom account caps', () => {
+  const gains = vi.fn(() => [])
+  const { paceVerdict } = createPacePolicy(gains)
+  const rows = [
+    sample(now, 72), sample(now, 95), sample(now, 40, 'other'),
+    { ...sample(now, 30), providerId: 'claude' },
+    sample(now, null), sample(now + 1, 12)
+  ]
+  const check = (cap?: number, order?: Uint32Array) =>
+    paceVerdict(rows, 'codex-secondary', 'account2', now, false, cap, true, order)
+  expect(check()).toEqual({ active: false, overCap: true, reading: null })
+  expect(check(72, new Uint32Array([1, 0, 2, 3, 4, 5]))).toEqual({ active: false, overCap: true, reading: null })
+  expect(gains).not.toHaveBeenCalled()
+  expect(check(73, new Uint32Array([1, 0, 2, 3, 4, 5]))).toBeUndefined()
+  expect(gains).toHaveBeenCalledWith([rows[1], rows[0]])
+})

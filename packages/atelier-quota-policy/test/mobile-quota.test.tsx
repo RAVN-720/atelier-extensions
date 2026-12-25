@@ -6,7 +6,7 @@ import { QuotaSprintControls, quotaSprintLabel } from '../view/QuotaSprintContro
 import { QuotaReminders } from '../view/QuotaReminders'
 import { DEFAULT_QUOTA_SETTINGS, mergeQuotaSettings } from '../src/shared/quota'
 import { StrictMode, useState } from 'react'
-import type { BudgetProvider, BudgetSnapshot } from '../src/shared/contracts/system'
+import type { BudgetProvider, BudgetSnapshot } from '../src/shared/quota'
 afterEach(cleanup)
 const thresholdInput = async () => {
   fireEvent.click(await screen.findByRole('button', { name: /^剩餘低於/ }))

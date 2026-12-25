@@ -3,7 +3,7 @@ import { compiledMessages, getLocale, useLocale as useUiLocale } from '../../../
 const { msg, t: uiText } = compiledMessages(viewCatalog)
 import { Pressable } from '../../../view-ui/Controls'
 import { useEffect, useRef, useState } from 'react'
-import type { BudgetProvider, BudgetSnapshot, QuotaSprintMode, QuotaSprintProvider } from '../src/shared/contracts/system'
+import type { BudgetProvider, BudgetSnapshot, QuotaSprintMode, QuotaSprintProvider } from '../src/shared/quota'
 import { quotaSprintProvider } from '../src/shared/quota'
 import { labels, blockers } from '../src/shared/settings.json'
 import './quota-sprint.css'

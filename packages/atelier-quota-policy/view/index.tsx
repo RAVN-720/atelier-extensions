@@ -9,7 +9,7 @@ import { QuotaReminders } from './QuotaReminders'
 import { QuotaSprintControls } from './QuotaSprintControls'
 import { LoadingSkeleton } from '../../../view-ui/LoadingSkeleton'
 import { useRefreshResource, noResourceSubscription } from './useRefreshResource'
-import type { BudgetSnapshot, QuotaSprintMode, QuotaSprintProvider } from '../src/shared/contracts/system'
+import type { BudgetSnapshot, QuotaSprintMode, QuotaSprintProvider } from '../src/shared/quota'
 import type { ViewBridge, ViewState } from './bridge'
 import './settings.css'
 declare global { var atelierView: ViewBridge }

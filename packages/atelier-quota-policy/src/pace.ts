@@ -1,6 +1,5 @@
 // Typed host bridge for rust/pace.rs. The SDK supplies the gain algorithm.
-import { automationCapPercent, providerCap } from './shared/quota'
-import type { BudgetProvider, BudgetSnapshot, QuotaSettings, QuotaNotice } from './shared/contracts/system'
+import type { BudgetProvider, BudgetSnapshot, QuotaSettings, QuotaNotice } from './shared/quota'
 import { wasm } from './pace-wasm.json'
 
 export interface PaceReading { at: number; usedPercent: number; recentPerHour: number; sustainablePerHour: number; ratio: number; coverageMs: number }
@@ -48,7 +47,13 @@ const instantiate = (events?: Iterator<Event>, hours?: Hour[], poll: WebAssembly
     used: (i: number) => frame!.samples[i].usedPercent,
     has_reset: (i: number) => frame!.samples[i].resetAtMs != null,
     reset: (i: number) => frame!.samples[i].resetAtMs!,
-    prepare: (n: number) => { const { samples, usedGains } = frame!; frame!.gains = usedGains(samples.slice(0, n)) },
+    prepare(n: number) {
+      const active = frame!
+      // Release the prior result before asking for another prefix. Keep each
+      // input private because the host callback may mutate it or reenter us.
+      active.gains = []
+      active.gains = active.usedGains(active.samples.slice(0, n))
+    },
     gain: (i: number) => frame!.gains[i]?.gain ?? 0,
     elapsed: (i: number) => frame!.gains[i]?.elapsedMs ?? 0,
     emit(at: number, usedPercent: number, recentPerHour: number, sustainablePerHour: number, ratio: number, coverageMs: number) {
@@ -64,7 +69,8 @@ const instantiate = (events?: Iterator<Event>, hours?: Hour[], poll: WebAssembly
   auto_starts_at(reset: number): number
   changes_since(alarm: number): number
   window(): number; minimum(): number; fire(): number; clear(): number
-  accept(matches: boolean, connected: boolean, used: number, at: number, now: number): number
+  default_cap(claude: boolean): number
+  sample(matches: boolean, connected: boolean, used: number, at: number, now: number, latest: boolean, cap: number): number
   decide(count: number, cap: number, latched: boolean, exact: boolean, now: number): -1 | 0 | 1 | 2
 }
 let pace = instantiate()
@@ -85,16 +91,27 @@ export function hourlyPeaks(from: number, events: Iterable<Event>) {
   } finally { iterator.return?.() }
 }
 
+const automationCapPercent = (id: string) => pace.default_cap(id.startsWith('claude'))
+const providerCap = (provider: BudgetProvider) => provider.automationCapPercent ?? automationCapPercent(provider.id)
+
 export function createPacePolicy(usedGains: Gains) {
   function evaluate(history: QuotaSample[], accountKey: string, now: number, cap: number, latched: boolean, exact: boolean, provider?: BudgetProvider['id'], order?: Uint32Array): Verdict | undefined {
     const samples: QuotaReading[] = []
     const count = order?.length ?? history.length
+    // The poll supplies chronological order. Its last valid reading can settle
+    // a capped account without allocating a history array or computing gains.
+    const ordered = provider != null
     for (let i = 0; i < count; i++) {
-      const s = history[order ? order[i] : i]
-      if ((provider == null || s.providerId === provider) && typeof s.usedPercent === 'number' &&
-          pace.accept(s.accountKey === accountKey, s.connected, s.usedPercent, s.at, now)) samples.push(s as QuotaReading)
+      const index = ordered ? count - 1 - i : i
+      const s = history[order ? order[index] : index]
+      if ((ordered && s.providerId !== provider) || typeof s.usedPercent !== 'number') continue
+      const action = pace.sample(s.accountKey === accountKey, s.connected, s.usedPercent, s.at, now,
+        ordered && !samples.length && !exact, cap)
+      if (action === 2) return { active: false, reading: null, overCap: true }
+      if (action) samples.push(s as QuotaReading)
     }
-    if (provider == null) samples.sort((a, b) => a.at - b.at)
+    if (ordered) samples.reverse()
+    else samples.sort((a, b) => a.at - b.at)
     const previous = frame
     // Reentrant callbacks must not share the suspended caller's linear stack.
     const instance = previous ? instantiate() : pace
