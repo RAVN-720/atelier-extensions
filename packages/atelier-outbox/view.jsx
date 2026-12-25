@@ -632,14 +632,19 @@ function useQueue() {
       return next && next.revision >= row.revision ? next : row
     }) }))
   }
+  function removeRequest(packageId, id) {
+    setData(old => ({ ...old, requests: { ...old.requests,
+      items: old.requests.items.filter(row => row.packageId !== packageId || row.id !== id) } }))
+  }
   async function read() {
     const seq = ++version.current
     try {
-      let next = await call('list')
+      const result = await call('list')
       if (seq !== version.current) return
-      next.core = next.core || []
-      next.messages = next.messages || []
+      result.core = result.core || []
+      result.messages = result.messages || []
       setData(old => {
+        let next = result
         // Keep the last confirmed rows for a provider that failed to refresh.
         if (next.requests?.failed.length && old?.requests) {
           next = { ...next, requests: { ...next.requests, items: [...next.requests.items, ...old.requests.items.filter(r => next.requests.failed.includes(r.packageId))] } }
@@ -649,7 +654,7 @@ function useQueue() {
         old.core.length === next.core.length && old.core.every((r, i) => matches(r, next.core[i])) ? old : next
       })
       errors.current = 0; setError('')
-      if (next.namesPending) { clearTimeout(naming.current); naming.current = setTimeout(read, 1500) }
+      if (result.namesPending) { clearTimeout(naming.current); naming.current = setTimeout(read, 1500) }
     } catch (e) { if (seq === version.current && ++errors.current >= 2) setError(failure(e)) }
   }
   useEffect(() => {
@@ -711,7 +716,7 @@ function useQueue() {
     if (now) save(item.id)
     else timers.current.set(item.id, setTimeout(() => save(item.id), 650))
   }
-  return { mobile, data, read, error, put, edits, update, save, revert: id => setDraft(id, null), unsaved: id => drafts.current.has(id) }
+  return { mobile, data, read, error, removeRequest, put, edits, update, save, revert: id => setDraft(id, null), unsaved: id => drafts.current.has(id) }
 }
 
 const accountOf = ({ projectId, service, workspace }) => ({ projectId, service, workspace })
@@ -910,7 +915,7 @@ function Batch({ batch, zone, close, submit, busy, problem, settings }) {
 function Inbox() {
   useUiLocale()
   const [settings, configure] = useState(false)
-  const { mobile, data, error, read, put, edits, save, update, revert, unsaved } = useQueue()
+  const { mobile, data, error, read, removeRequest, put, edits, save, update, revert, unsaved } = useQueue()
   const [tab, setTab] = useState('pending'), [grouping, setGrouping] = useState('project'), [ordering, setOrdering] = useState('activity')
   const [current, choose] = useState(''), [query, search] = useState(''), [source, setSource] = useState('')
   const [picked, pick] = useState(new Set()), [leaving, setLeaving] = useState(new Set())
@@ -1133,6 +1138,7 @@ function Inbox() {
     lock(true)
     try {
       const { state } = await call('reviewService', { packageId, id, approve })
+      removeRequest(packageId, id)
       if (state === 'completed') flash(uiText('操作已完成。'))
       else if (state === 'rejected') flash(uiText('已拒絕操作。'))
       else fail(new Error(state === 'refused' ? uiText('服務拒絕了要求，請檢查權限與內容。') : uiText('結果尚未確認，請先到服務確認。')))

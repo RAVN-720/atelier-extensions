@@ -1129,3 +1129,34 @@ test('a sent DM and a settled event leave working, while failed intake remains a
   await waitFor(()=>$('.work-task')?.textContent.includes('Retry limit reached'))
   assert.equal(all('.thread-row').length,1)
 })
+
+test('service requests share the pending list but never enter a batch', async t => {
+  const decisions = []
+  const items = ['conversations.replies', 'team.info'].map((operation, i) => ({
+    packageId: 'atelier-slack-triage', id: String(i), taskId: 'task', project: 'Example',
+    task: 'Inspect a thread', account: 'Example account', createdAt: Date.now() - i,
+    request: { operation, query: { channel: 'C0SAMPLE1' } }
+  }))
+  const { $, all, button } = mount(t, {
+    async call(path, input) {
+      if (path === 'atelier-outbox.list') return { items: [], requests: { items: structuredClone(items), failed: [] } }
+      assert.equal(path, 'atelier-outbox.reviewService')
+      decisions.push(JSON.parse(JSON.stringify(input)))
+      items.shift()
+      return { state: input.approve ? 'completed' : 'rejected' }
+    }
+  })
+  await waitFor(() => all('.thread-row').length === 2)
+  assert.equal($('input[type=checkbox]'), null)
+  assert.match($('.service-request pre').textContent, /C0SAMPLE1/)
+  assert.match($('.service-request').textContent, /Example account/)
+  button('拒絕').click()
+  await waitFor(() => all('.thread-row').length === 1 && !button('執行一次').disabled)
+  assert.equal($('.service-request h2').textContent, 'team.info')
+  button('執行一次').click()
+  await waitFor(() => !$('.service-request'))
+  assert.deepEqual(decisions, [
+    { packageId: 'atelier-slack-triage', id: '0', approve: false },
+    { packageId: 'atelier-slack-triage', id: '1', approve: true }
+  ])
+})

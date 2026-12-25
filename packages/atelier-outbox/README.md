@@ -105,3 +105,7 @@ The drafting agent uses the first applied guide that clearly matches the verifie
 從對話學習 starts a task for the selected guide after confirmation. The agent uses authorized project connections and thread references to find recent owner messages on Slack, Asana, Notion and GitHub. It verifies each account and project, skips uncertain sources and filters examples by the guide’s condition. A proposal requires at least three samples. It includes counts by service and considers the draft, comments, platform differences and recipient habits. Review the suggestion before replacing the draft. Ignoring a result prevents its use without stopping the underlying task.
 
 An active task reads its own project’s applied style with `node "$ATELIER_TASK_HELPER" extension atelier-outbox.agent.propose '{"voiceOnly":true}'`. With active conditional guides, the result lists their names and conditions in priority order. Repeat the lookup with `guideId` set to the first clear match or `default`. Use only that guide. Neither lookup creates a proposal or changes approval, scheduling or delivery rules.
+
+## Service requests (API 1.39)
+
+Pending API requests from Slack, Asana, GitHub, Linear, Notion, Google Calendar and Google Slides appear in the pending list. Each decision identifies one provider and one stored request. Requests are excluded from batch actions, scheduling and automatic sending. The provider checks the original account and task before execution and returns the result to that task.

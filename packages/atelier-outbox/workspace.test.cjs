@@ -295,3 +295,23 @@ test('ignore rules use the host only from this view and forward only the confirm
   assert.equal((await call('list')).canIgnore,false)
   await assert.rejects(call('ignore',input),/請更新 Atelier/)
 })
+
+test('service approvals count individually and only the human view can decide', async t => {
+  const commands = {}, clean = [], decisions = []
+  const request = { packageId: 'atelier-slack-triage', id: 'example', approve: false }
+  let person = false
+  require('./index.cjs').activate({
+    id:'atelier-outbox', features:{register(){}}, timeZone:()=> 'UTC', onDispose:f=>clean.push(f),
+    commands:{ValidationError:Error, register:(k,f)=>commands[k]=f},
+    workspace:{openStore:()=>new (require('node:sqlite').DatabaseSync)(':memory:'), fromOwnView:()=>person,
+      serviceRequests:{list:async()=>({items:[request],failed:[]}), review:async input=>decisions.push(input)}}
+  })
+  t.after(()=>clean.reverse().forEach(f=>f()))
+  const call = name => commands['atelier-outbox.' + name](request)
+  for (const name of ['list','count','reviewService']) await assert.rejects(call(name))
+  person = true
+  assert.equal(await call('count'), 1)
+  assert.deepEqual((await call('list')).requests.items, [request])
+  await call('reviewService')
+  assert.deepEqual(decisions, [request])
+})
