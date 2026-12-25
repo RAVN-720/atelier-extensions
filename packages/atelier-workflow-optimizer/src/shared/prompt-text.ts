@@ -55,6 +55,8 @@ interface Kernel {
   memory: WebAssembly.Memory
   overlap(same: boolean, a: number, x: number, b: number, y: number,
     c: number, u: number, d: number, v: number): number
+  exposure_input(length: number): number
+  exposure(op: number): number
   reserve(words: number): number
   evaluate(mode: number): number
   start(exact: boolean): void
@@ -75,6 +77,40 @@ function instantiate(equal: (i: number, j: number) => boolean, texts?: Compariso
   const guest = new WebAssembly.Instance(compiled, { env: { equal, copy_pair } }).exports as unknown as Kernel
   return guest
 }
+
+// Preserve host Unicode folding and Script=Han classification. Rust keeps only
+// plausible matches while checking the draft against existing visible text.
+export function exposesHiddenText(hidden: readonly string[], next: readonly string[],
+  lines: readonly ({ edited: string } | null)[], known: ReadonlySet<string | null>, heads: ReadonlySet<string>): boolean {
+  const normalize = (value: string) => value.toLowerCase().replace(/[^\p{L}\p{N}_]+/gu, ' ').trim()
+  if (!next.some(value => !known.has(value)) &&
+      !lines.some(line => line && !known.has(line.edited) && !heads.has(line.edited))) return false
+  let guest: Kernel | undefined
+  let pending = false
+  function feed(op: number, text: string) {
+    const kernel = guest ??= instantiate(() => false)
+    const length = Buffer.byteLength(text)
+    const ptr = kernel.exposure_input(length)
+    Buffer.from(kernel.memory.buffer, ptr, length).write(text)
+    pending = !!kernel.exposure(op)
+  }
+  for (const row of hidden) {
+    const words = normalize(row)
+    if (words) feed(/[\p{Script=Han}]/u.test(words) ? 1 : 0, words)
+  }
+  if (!guest) return false
+  function inspect(text: string) {
+    for (const row of text.split('\n')) feed(2, normalize(row))
+  }
+  for (const value of next) if (!known.has(value)) inspect(value)
+  for (const line of lines) if (line && !heads.has(line.edited) && !known.has(line.edited)) inspect(line.edited)
+  for (const visible of [known, heads]) for (const value of visible) {
+    if (!pending) return false
+    if (value !== null) feed(3, normalize(value))
+  }
+  return pending
+}
+
 let cached: Kernel | undefined
 
 // IDs preserve exact JS equality. Only edit construction needs UTF-16 code
