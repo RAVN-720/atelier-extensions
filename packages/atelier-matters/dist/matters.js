@@ -7,7 +7,7 @@ const node_path_1 = require("node:path");
 const matter_store_1 = require("./matter-store");
 const matter_log_1 = require("./matter-log");
 const settings_1 = require("./settings");
-const rules_1 = require("./rules");
+const { MATTER_CLOSE_CHOICE, MATTER_CONTINUE_CHOICE, clampMatterRunAt } = require('../dist/rules.js');
 function createMatterService({ database, dataDir, ValidationError, AgentInteractionValidationError, newChatVendor, creation, insertSchedule, updateSchedule, announceScheduleCreated, createOrGetAgentInteractionResult, answeredByUser, broadcast, now: clock = Date.now }) {
     const store = (0, matter_store_1.createMatterStore)({ database, dataDir });
     const { matterForSchedule, matterMonitorPrompt, matterAttention } = store;
@@ -141,7 +141,7 @@ function createMatterService({ database, dataDir, ValidationError, AgentInteract
     const changed = (projectId) => broadcast('project:changed', { projectId });
     function createMatterNow(draft) {
         const db = database(), now = clock();
-        const nextCheckAt = (0, rules_1.clampMatterRunAt)(draft.firstCheckAt, now);
+        const nextCheckAt = clampMatterRunAt(draft.firstCheckAt, now);
         const projectId = (0, node_crypto_1.randomUUID)(), conversationId = (0, node_crypto_1.randomUUID)();
         const directory = reserveDirectory(draft.title, now);
         writeFolder(directory, draft, projectId, now, nextCheckAt);
@@ -178,12 +178,12 @@ function createMatterService({ database, dataDir, ValidationError, AgentInteract
         const schedule = monitorSchedule(matter.id);
         if (!schedule)
             throw new ValidationError('This matter has no monitor schedule');
-        updateSchedule({ id: schedule.id, runAt: (0, rules_1.clampMatterRunAt)(time(input.runAt, 'runAt'), clock()), enabled: true, nextReason: reason });
+        updateSchedule({ id: schedule.id, runAt: clampMatterRunAt(time(input.runAt, 'runAt'), clock()), enabled: true, nextReason: reason });
         return summary(matter);
     }
     const closeForm = `<form><fieldset id="decision"><legend>這件事可以結案嗎？</legend>
-  <label><input type="radio" name="decision" value="${rules_1.MATTER_CLOSE_CHOICE}" required> 1. ${rules_1.MATTER_CLOSE_CHOICE}</label>
-  <label><input type="radio" name="decision" value="${rules_1.MATTER_CONTINUE_CHOICE}"> 2. ${rules_1.MATTER_CONTINUE_CHOICE}</label>
+  <label><input type="radio" name="decision" value="${MATTER_CLOSE_CHOICE}" required> 1. ${MATTER_CLOSE_CHOICE}</label>
+  <label><input type="radio" name="decision" value="${MATTER_CONTINUE_CHOICE}"> 2. ${MATTER_CONTINUE_CHOICE}</label>
   </fieldset></form>`;
     /** Ask the user in the matter conversation; their answer, not the agent, closes the matter. */
     function proposeClose(input) {
@@ -229,7 +229,7 @@ function createMatterService({ database, dataDir, ValidationError, AgentInteract
         if (interaction.status !== 'answered' || !answeredByUser(interaction))
             throw new ValidationError('The user has not answered the close question yet');
         const decision = interaction.response?.decision;
-        if (decision !== rules_1.MATTER_CLOSE_CHOICE)
+        if (decision !== MATTER_CLOSE_CHOICE)
             throw new ValidationError(`The user chose ${String(decision ?? 'no answer')}; the matter stays open`);
         const now = clock();
         const schedule = monitorSchedule(matter.id);
@@ -254,7 +254,7 @@ function createMatterService({ database, dataDir, ValidationError, AgentInteract
     function reopenMatter(input) {
         const matter = requireMatter(input?.projectId);
         const reason = text(input.reason, 'reason', 500);
-        const runAt = (0, rules_1.clampMatterRunAt)(time(input.runAt, 'runAt'), clock());
+        const runAt = clampMatterRunAt(time(input.runAt, 'runAt'), clock());
         const db = database(), now = clock();
         db.prepare("UPDATE projects SET status = 'active', closed_at = NULL WHERE id = ?").run(matter.id);
         const schedule = monitorSchedule(matter.id);

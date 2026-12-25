@@ -70,19 +70,11 @@ export function parseMatterLog(text: string, options: MatterLogOptions = {}): Ma
 export interface MatterNoticeRow { at: number; title: string; message: string }
 export interface MatterCloseQuestionRow { at: number; reason: string | null }
 
-/** A notice or close question belongs to the log entry nearest in time, within this window. */
-const MATCH_WINDOW_MS = 60 * 60_000
-
-function claimNearest(entries: Array<MatterTimelineEntry & { order: number }>, kinds: MatterTimelineKind[], at: number, taken: Set<number>) {
-  let best = -1, bestDistance = Infinity
-  for (let index = 0; index < entries.length; index++) {
-    if (taken.has(index) || !kinds.includes(entries[index].kind)) continue
-    const distance = Math.abs(entries[index].at - at)
-    if (distance <= MATCH_WINDOW_MS && distance < bestDistance) { best = index; bestDistance = distance }
+const { createTimelineIndex } = require('../dist/rules.js') as {
+  createTimelineIndex(): {
+    add(question: boolean, at: number, order: number): void
+    claim(question: boolean, at: number): number
   }
-  if (best < 0) return null
-  taken.add(best)
-  return best
 }
 
 /**
@@ -102,18 +94,24 @@ export function buildMatterTimeline(log: MatterLogEntry[], input: {
     const kind: MatterTimelineKind = entry.marker ?? (index === 0 ? 'start' : 'check')
     return { at: entry.at, kind, lines: entry.lines, order: index }
   })
-  const takenNotices = new Set<number>()
+  const matches = input.notices.length || input.closeQuestions.length ? createTimelineIndex() : null
+  if (matches) for (const entry of entries) {
+    if (input.notices.length && entry.kind === 'check') matches.add(false, entry.at, entry.order)
+    if (input.closeQuestions.length && entry.kind === 'close-asked') matches.add(true, entry.at, entry.order)
+  }
   for (const notice of [...input.notices].sort((a, b) => a.at - b.at)) {
-    const index = claimNearest(entries, ['check'], notice.at, takenNotices)
+    const index = matches!.claim(false, notice.at)
     const value = { title: notice.title, message: notice.message }
-    if (index === null) entries.push({ at: notice.at, kind: 'notified', lines: [notice.message], notice: value, order: entries.length, event: notice.at })
+    if (index < 0) entries.push({ at: notice.at, kind: 'notified', lines: [notice.message], notice: value, order: entries.length, event: notice.at })
     else Object.assign(entries[index], { kind: 'notified', notice: value, event: notice.at })
   }
-  const takenQuestions = new Set<number>()
   for (const question of [...input.closeQuestions].sort((a, b) => a.at - b.at)) {
-    const index = claimNearest(entries, ['close-asked'], question.at, takenQuestions)
-    if (index === null) entries.push({ at: question.at, kind: 'close-asked', lines: question.reason ? [question.reason] : [], order: entries.length, event: question.at })
-    else entries[index].event = question.at
+    const index = matches!.claim(true, question.at)
+    if (index < 0) {
+      // An unmatched question creates a new row that a later question can claim.
+      matches!.add(true, question.at, entries.length)
+      entries.push({ at: question.at, kind: 'close-asked', lines: question.reason ? [question.reason] : [], order: entries.length, event: question.at })
+    } else entries[index].event = question.at
   }
   return entries
     .sort((a, b) => b.at - a.at || b.order - a.order)

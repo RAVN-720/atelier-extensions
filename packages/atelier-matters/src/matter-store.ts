@@ -1,7 +1,7 @@
 import type { MatterReadHost } from './host'
-import { appendFileSync, existsSync, readFileSync, statSync } from 'node:fs'
+import { appendFileSync, existsSync, openSync, closeSync, fstatSync, readSync, statSync } from 'node:fs'
 import { join } from 'node:path'
-import { MATTER_FALLBACK_DELAY_MS } from './rules'
+const { MATTER_FALLBACK_DELAY_MS } = require('../dist/rules.js') as { MATTER_FALLBACK_DELAY_MS: number }
 import { matterLogMarker, type MatterLogMarker } from './matter-log'
 import { matterTimeZone, zonedParts } from './settings'
 
@@ -30,12 +30,25 @@ export function appendMatterLog(directory: string | null, at: number, lines: str
   }
 }
 
-/** The newest non-empty line of log.md, read from its last 8 KB. */
+/** Preserve the last 8,192 UTF-16 units without loading an entire log.
+ * UTF-8 needs at most three bytes per unit, plus a split character at the edge. */
 export function lastMatterLogLine(directory: string | null): string | null {
   if (!directory) return null
   try {
-    const text = readFileSync(join(directory, 'log.md'), 'utf8').slice(-8192)
-    return text.split('\n').map(line => line.trim()).filter(Boolean).at(-1) ?? null
+    const fd = openSync(join(directory, 'log.md'), 'r')
+    try {
+      const { size } = fstatSync(fd)
+      const bytes = Buffer.allocUnsafe(Math.min(size, 8192 * 3 + 4))
+      const offset = size - bytes.length
+      let filled = 0
+      while (filled < bytes.length) {
+        const count = readSync(fd, bytes, filled, bytes.length - filled, offset + filled)
+        if (!count) break
+        filled += count
+      }
+      const text = bytes.toString('utf8', 0, filled).slice(-8192).trimEnd()
+      return text.slice(text.lastIndexOf('\n') + 1).trim() || null
+    } finally { closeSync(fd) }
   } catch { return null }
 }
 

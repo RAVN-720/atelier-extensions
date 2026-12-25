@@ -127,3 +127,14 @@ Example Host 對剩下的 NT$42 給出明確答覆。
     })
   })
 })
+
+it('claims tied timestamps in log order and indexes newly appended close questions', () => {
+  const log = [0, 300, 100, 100].map((at, i) => ({ at, marker: null, lines: [String(i)] }))
+  const timeline = buildMatterTimeline(log, {
+    notices: [1, 2, 3].map(n => ({ at: 200, title: String(n), message: 'notice' })),
+    closeQuestions: [{ at: 9, reason: 'first' }, { at: 10, reason: 'second' }],
+    seenAt: 9, active: true
+  })
+  assert.deepEqual(timeline.filter(row => row.notice).map(row => [row.lines[0], row.notice.title]), [['1','1'], ['3','3'], ['2','2']])
+  assert.deepEqual(timeline.filter(row => row.kind === 'close-asked'), [{ at: 9, kind: 'close-asked', lines: ['first'], unread: true }])
+})

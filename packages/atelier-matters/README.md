@@ -80,3 +80,5 @@ sends host events for selection, confirmed detail, returning, and opening the
 monitor conversation. The host owns the attached Canvas surface and navigation.
 
 `npm run build:view` bundles the browser program and stylesheet into `dist/`.
+
+Version 1.2.8 indexes timeline candidates and evaluates schedule bounds in Rust. Only numeric timestamps, indices and kind tags enter Wasm. The list preview reads a bounded UTF-8 suffix and preserves the previous 8,192 UTF-16 unit limit. Rebuild with `sh rust/build.sh` using Rust with the `wasm32-unknown-unknown` target, then `npm run build`.
