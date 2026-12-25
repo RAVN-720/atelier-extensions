@@ -173,6 +173,36 @@ describe('owner KPI', () => {
   const presence = (...times: number[]) => { for (const t of times) db.prepare("INSERT INTO user_presence (surface, at) VALUES ('desktop', ?)").run(t) }
   const order = (projectIds: string[], setAt: number) => db.prepare("INSERT OR REPLACE INTO owner_state (id, body) VALUES ('project-priorities', ?)").run(JSON.stringify({ projectIds, setAt }))
 
+  it('discards an interrupted ledger before the next board and never replays its cursor', () => {
+    const now = at('2026-10-20')
+    credit(at('2026-10-18'), 5, 10)
+    let opened = 0, closed = 0
+    const failing = new Proxy(db, {
+      get(target, key) {
+        if (key !== 'prepare') return Reflect.get(target, key)
+        return (sql: string) => {
+          const statement = target.prepare(sql)
+          if (!sql.includes('credited_points AS points')) return statement
+          return {
+            *iterate(...params: unknown[]) {
+              opened++
+              try {
+                for (const row of statement.iterate(...params)) {
+                  yield row
+                  throw new Error('interrupted ledger')
+                }
+              } finally { closed++ }
+            },
+            all() { throw new Error('unexpected replay') }
+          }
+        }
+      }
+    })
+    expect(() => buildOwnerKpi(failing, now)).toThrow('interrupted ledger')
+    expect([opened, closed]).toEqual([1, 1])
+    expect(buildOwnerKpi(db, now).rolling7).toMatchObject({ points: 5, tasks: 1 })
+  })
+
   it('counts overlapping attention beats once and cuts the last at the day end', () => {
     expect(attentionMs([0, 2 * MIN, 20 * MIN], 22 * MIN)).toBe(2 * MIN + 5 * MIN + 2 * MIN)
     expect(attentionMs([], 0)).toBe(0)

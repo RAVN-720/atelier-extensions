@@ -35,6 +35,11 @@ interface Kernel {
   ledger_action(cancel: boolean, done: boolean, canceled: boolean, credited: boolean, assessed: boolean, changed: boolean): number
   memory: WebAssembly.Memory
   reserve(length: number): number
+  begin_days(n: number): void
+  day_credit(day: number, points: number, size: number, elapsed: number, user: boolean, project: number, rank: number): void
+  day_attention(day: number, ms: number): void
+  day_window(start: number, end: number, priorities: number): number
+  day_samples(metric: number, priorities: number): number
   evaluate(method: number, end: number): number
   slice_ms(): number
   wait_ms(start: number, end: number, first: number, last: number, days: number, wake: number, sleep: number): number
@@ -80,7 +85,7 @@ export function measuredRework(tasks: number, unknown: number | null, share: num
 
 // Host platforms use little-endian f64. Consume the result synchronously
 // before another call can reallocate the guest buffer.
-function compute(method: number, size: number, write: (v: Float64Array) => void, end = 0) {
+function compute(method: 0 | 1 | 2, size: number, write: (v: Float64Array) => void, end = 0) {
   if (size > 0xfffffff) throw new RangeError('KPI input exceeds Wasm address space')
   const engine = kernel()
   const buffer = (n: number) => {
@@ -112,7 +117,6 @@ const { isOwnerKpi } = host["___shared_atelier_owner"]
  * computed from raw tables; the only owner_state input is the user's project
  * order. Docs: docs/atelier-owner.md. */
 
-const HOUR = 3_600_000
 
 const OWNER_KPI_RULES = {
   /** Each user action or presence beat counts as this much attention; overlaps merge.
@@ -122,12 +126,6 @@ const OWNER_KPI_RULES = {
   /** Credited tasks per side before a KPI verdict; the windows extend once like counter bets. */
   minTasks: 10
 } as const
-
-
-/** `points` is the task's own credit (work it carries is credited to those tasks); `size` the judged size of its delivery. */
-interface Credit { date: string; points: number; size: number; leadHours: number; origin: WorkOrigin; projectId: string | null }
-
-interface DayStat { date: string; credits: Credit[]; attentionMs: number }
 
 
 /** Measure of the union of [t, t + slice) over `times` (ascending), cut at `end`. */
@@ -155,46 +153,60 @@ function datesFrom(from: string, to: string): string[] {
 }
 
 
-function dayStats(db: Database.Database, from: string, to: string): Map<string, DayStat> {
-  const stats = new Map(datesFrom(from, to).map(date => [date, { date, credits: [] as Credit[], attentionMs: 0 }]))
-  const rows = db.prepare(`SELECT credited_points AS points, points AS size, live_at, requested_at, origin_kind, project_id FROM work_points_v2
-    WHERE state='credited' AND version=? AND credited_points > 0 AND live_at >= ? AND live_at < ?`).all(workPoints.WORK_POINTS_VERSION, dayStart(from), dayEnd(to)) as Array<{
-      points: number; size: number; live_at: number; requested_at: number; origin_kind: WorkOrigin; project_id: string | null }>
-  for (const row of rows) {
-    const date = ownerDateOf(row.live_at)
-    stats.get(date)?.credits.push({ date, points: row.points, size: row.size, leadHours: Math.max(0, row.live_at - row.requested_at) / HOUR, origin: row.origin_kind, projectId: row.project_id })
+function dayStats(db: Database.Database, from: string, to: string, priorities: OwnerProjectPriorities) {
+  // Keep the numeric ledger in its own Wasm instance. The long-lived policy
+  // never retains a complete board, including after a throwing SQLite iterator.
+  const engine = new WebAssembly.Instance(moduleBytes).exports as unknown as Kernel
+  const dates = datesFrom(from, to)
+  const indices = new Map(dates.map((date, i) => [date, i]))
+  const ids = new Map<string | null, number>()
+  engine.begin_days(dates.length)
+  if (dates.length) {
+    const rows = db.prepare(`SELECT credited_points AS points, points AS size, live_at, requested_at, origin_kind, project_id FROM work_points_v2
+      WHERE state='credited' AND version=? AND credited_points > 0 AND live_at >= ? AND live_at < ?`)
+      .iterate(workPoints.WORK_POINTS_VERSION, dayStart(from), dayEnd(to)) as Iterable<{
+        points: number; size: number; live_at: number; requested_at: number; origin_kind: WorkOrigin; project_id: string | null }>
+    const ranks: number[] = []
+    for (const row of rows) {
+      const day = indices.get(ownerDateOf(row.live_at))
+      if (day === undefined) continue
+      let id = ids.get(row.project_id)
+      if (id === undefined) {
+        id = ids.size
+        ids.set(row.project_id, id)
+        ranks.push(row.project_id === null ? -1 : priorities.projectIds.indexOf(row.project_id))
+      }
+      engine.day_credit(day, row.points, row.size, row.live_at - row.requested_at, row.origin_kind === 'user', id, ranks[id])
+    }
   }
-  // All of the user's attention counts, their own Atelier chats and forms included.
-  for (const stat of stats.values()) stat.attentionMs = attentionMs(userActivityTimes(db, stat.date, 'all'), dayEnd(stat.date))
-  return stats
+  dates.forEach((date, i) => engine.day_attention(i, attentionMs(userActivityTimes(db, date, 'all'), dayEnd(date))))
+  const keys = [...ids.keys()]
+  const projects = priorities.projectIds.length
+  function read(size: number) {
+    const ptr = engine.reserve(size)
+    return new Float64Array(engine.memory.buffer, ptr, size)
+  }
+  return {
+    length: dates.length, keys,
+    window(a: string, b: string) {
+      const start = dates.length ? indices.get(a)! : 0
+      const end = dates.length ? indices.get(b)! + 1 : 0
+      return read(engine.day_window(start, end, projects))
+    },
+    samples(kpi: OwnerKpiId) {
+      const metric = kpi === 'lead_time' ? 0 : kpi === 'points_per_attention_hour' ? 1 : kpi === 'self_initiated_share' ? 2 : 3
+      const values = read(engine.day_samples(metric, projects))
+      return metric === 0 ? Array.from(values, Math.log) : Array.from(values)
+    }
+  }
 }
-
 
 function median(values: number[]): number | null {
   return nullable(compute(1, values.length, v => v.set(values))[0])
 }
 
-function windowOf(days: DayStat[], from: string, to: string, priorities: OwnerProjectPriorities, names: Map<string, string>): OwnerKpiWindow {
-  const ids = new Map<string | null, number>()
-  const total = days.reduce((n, day) => n + day.credits.length, 0)
-  const out = compute(3, 2 + days.length + 6 * total, v => {
-    v[0] = priorities.projectIds.length
-    v[1] = days.length
-    let pos = 2 + days.length
-    days.forEach((day, i) => {
-      v[i + 2] = day.attentionMs
-      for (const c of day.credits) {
-        if (!ids.has(c.projectId)) ids.set(c.projectId, ids.size)
-        v[pos++] = c.points
-        v[pos++] = c.size
-        v[pos++] = c.leadHours
-        v[pos++] = Number(c.origin === 'user')
-        v[pos++] = ids.get(c.projectId)!
-        v[pos++] = c.projectId === null ? -1 : priorities.projectIds.indexOf(c.projectId)
-      }
-    })
-  })
-  const keys = [...ids.keys()]
+function windowOf(stats: ReturnType<typeof dayStats>, from: string, to: string, names: Map<string, string>): OwnerKpiWindow {
+  const out = stats.window(from, to), keys = stats.keys
   const projects: OwnerKpiProject[] = []
   for (let i = 14; i < out.length; i += 4) {
     const projectId = keys[out[i]]
@@ -212,7 +224,8 @@ const mondayOf = (date: string) => shiftDate(date, -((new Date(`${date}T00:00:00
 
 function context(db: Database.Database) {
   const priorities = ownerProjectPriorities(db)
-  const names = new Map((db.prepare('SELECT id, name FROM projects').all() as Array<{ id: string; name: string }>).map(row => [row.id, row.name]))
+  const names = new Map<string, string>()
+  for (const row of db.prepare('SELECT id, name FROM projects').iterate() as Iterable<{ id: string; name: string }>) names.set(row.id, row.name)
   return { priorities, names }
 }
 
@@ -222,9 +235,9 @@ function buildOwnerKpi(db: Database.Database, now: number): OwnerKpiBoard {
   const today = ownerDateOf(now), yesterday = shiftDate(today, -1)
   const thisWeek = mondayOf(today)
   const from = [shiftDate(yesterday, -(OWNER_KPI_RULES.days - 1) - 6), shiftDate(thisWeek, -7 * (OWNER_KPI_RULES.weeks - 1))].sort()[0]
-  const stats = dayStats(db, from, today)
   const { priorities, names } = context(db)
-  const span = (a: string, b: string) => windowOf(datesFrom(a, b).map(date => stats.get(date)!), a, b, priorities, names)
+  const stats = dayStats(db, from, today, priorities)
+  const span = (a: string, b: string) => windowOf(stats, a, b, names)
   const coverage = { credited: 0, covered: 0, pending: 0, failed: 0, unverified: 0, waiting: 0 }
   for (const row of db.prepare(`SELECT w.state, COUNT(*) AS n FROM work_points_v2 w JOIN tasks t ON t.id = w.task_id
     WHERE t.completed_at >= ? GROUP BY w.state`).all(dayStart(shiftDate(today, -29))) as Array<{ state: string; n: number }>) {
@@ -251,19 +264,6 @@ function buildOwnerKpi(db: Database.Database, now: number): OwnerKpiBoard {
 
 // ─── Bet verdicts ────────────────────────────────────────────────────────────
 
-/** Per-sample values a KPI's standard error is taken over: log lead hours per
- * task, otherwise the KPI's daily values. */
-function samples(kpi: OwnerKpiId, days: DayStat[], priorities: OwnerProjectPriorities): number[] {
-  if (kpi === 'lead_time') return days.flatMap(day => day.credits.map(c => Math.log(Math.max(c.leadHours, 0.1))))
-  return days.flatMap(day => {
-    const points = day.credits.reduce((sum, c) => sum + c.points, 0)
-    if (kpi === 'points_per_attention_hour') return day.attentionMs > 0 ? [points / (day.attentionMs / HOUR)] : []
-    if (kpi === 'self_initiated_share') return points ? [day.credits.filter(c => c.origin !== 'user').reduce((sum, c) => sum + c.points, 0) / points] : []
-    return [day.credits.reduce((sum, c) => sum + c.points * projectWeight(priorities, c.projectId), 0)]
-  })
-}
-
-
 interface KpiSide { window: OwnerKpiWindow; rate: OwnerRate; samples: number[] }
 
 interface KpiWindow { before: KpiSide; after: KpiSide; measurementChanged: boolean }
@@ -273,9 +273,9 @@ function measureKpi(db: Database.Database, bet: OwnerBet & { counter: OwnerKpiId
   const landed = ownerDateOf(bet.landedAt!)
   const { priorities, names } = context(db)
   const side = (from: string, to: string): KpiSide => {
-    const stats = to < from ? [] : [...dayStats(db, from, to).values()]
-    const window = windowOf(stats, from, to, priorities, names)
-    return { window, rate: { numerator: window.points, denominator: window.tasks, rate: ownerKpiValue(bet.counter, window), days: stats.length }, samples: samples(bet.counter, stats, priorities) }
+    const stats = dayStats(db, from, to, priorities)
+    const window = windowOf(stats, from, to, names)
+    return { window, rate: { numerator: window.points, denominator: window.tasks, rate: ownerKpiValue(bet.counter, window), days: stats.length }, samples: stats.samples(bet.counter) }
   }
   const before = side(shiftDate(landed, -days), shiftDate(landed, -1))
   const after = side(shiftDate(landed, 1), [shiftDate(landed, days), shiftDate(today, -1)].sort()[0])

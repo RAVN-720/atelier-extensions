@@ -51,3 +51,8 @@ pages of 256 keys inside one transaction and retains the existing policy
 identity checks for asynchronous assessments.
 
 Form text is assembled only up to the limit for its consumer. Rust receives field lengths and progress counts only. Sign-in and secret responses remain excluded in SQL.
+
+The KPI board streams credited work into one numeric Rust ledger. All rolling
+and weekly windows read the same daily rows. The ledger belongs to one board
+or one side of a bet and is discarded on completion or an interrupted read.
+Project names stay on the host. Ties follow first appearance in each window.
