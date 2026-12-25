@@ -147,93 +147,149 @@ impl Log {
     }
 }
 
-fn same(t: Text, s: &[u8]) -> bool {
-    t.len() == s.len()
-        && t.iter()
-            .zip(s)
-            .all(|(&a, &b)| a < 128 && (a as u8).eq_ignore_ascii_case(&b))
+// Inspect line offsets in place. The host owns the UTF-16 string, even for
+// a multi-megabyte file with a single ignored line.
+struct Document<R, L> {
+    read: R,
+    newline: L,
 }
-fn section(t: Text) -> Option<usize> {
-    if !matches!(t,[35,35,c,..] if ws(*c)) {
-        return None;
+impl<R: Fn(usize) -> u16, L: Fn(usize) -> usize> Document<R, L> {
+    fn starts(&self, start: usize, end: usize, prefix: &[u8]) -> bool {
+        end - start >= prefix.len()
+            && prefix
+                .iter()
+                .enumerate()
+                .all(|(i, c)| (self.read)(start + i) == *c as u16)
     }
-    let (a, b) = trim(&t[2..]);
-    let title = &t[2 + a..2 + b];
-    if title.is_empty() {
-        return (t.len() >= 4).then_some(3);
-    }
-    if !title.iter().copied().all(dot) {
-        return None;
-    }
-    Some(if same(title, b"what this is") {
-        0
-    } else if same(title, b"done condition") {
-        1
-    } else if same(title, b"identifiers") {
-        2
-    } else {
-        3
-    })
-}
-fn agents(t: Text, emit: Emit) {
-    // Last duplicate section wins. Ignore unrequested sections completely.
-    let mut spans = [(0, 0); 3];
-    let mut active = 3;
-    let mut offset = 0;
-    for raw in t.split(|&c| c == 10) {
-        let line = if offset + raw.len() < t.len() {
-            raw.strip_suffix(&[13]).unwrap_or(raw)
-        } else {
-            raw
-        };
-        let next = (offset + raw.len() + 1).min(t.len());
-        if let Some(id) = section(line) {
-            active = id;
-            if id < 3 {
-                spans[id] = (next, next);
-            }
-        } else if matches!(line,[35,c,..] if ws(*c)) {
-            active = 3;
-        } else if active < 3 {
-            spans[active].1 = offset + line.len();
+    fn skip(&self, mut at: usize, end: usize) -> usize {
+        while at < end && ws((self.read)(at)) {
+            at += 1;
         }
-        offset = next;
+        at
     }
-    for (id, &(a, b)) in spans[..2].iter().enumerate() {
-        emit([id + 2, a, b, 0, 0, 0, 0]);
-    }
-    let (a, b) = spans[2];
-    let mut offset = a;
-    for raw in t[a..b].split(|&c| c == 10) {
-        let line = if offset + raw.len() < b {
-            raw.strip_suffix(&[13]).unwrap_or(raw)
-        } else {
-            raw
+    fn section(&self, start: usize, end: usize) -> Option<usize> {
+        if end - start < 3 || !self.starts(start, end, b"##") || !ws((self.read)(start + 2)) {
+            return None;
+        }
+        let a = self.skip(start + 2, end);
+        if a == end {
+            return (end - start >= 4).then_some(3);
+        }
+        let mut b = end;
+        while b > a && ws((self.read)(b - 1)) {
+            b -= 1;
+        }
+        if !(a..b).all(|i| dot((self.read)(i))) {
+            return None;
+        }
+        let same = |s: &[u8]| {
+            b - a == s.len()
+                && s.iter().enumerate().all(|(i, c)| {
+                    let u = (self.read)(a + i);
+                    u < 128 && (u as u8).eq_ignore_ascii_case(c)
+                })
         };
-        let i = skip(line, 0);
-        if matches!(&line[i..],[45|42,c,..] if ws(*c)) {
-            let left = skip(line, i + 1);
-            let body = &line[left..];
-            if body.iter().copied().all(dot) {
-                if let Some(p) = body
-                    .windows(2)
-                    .position(|x| x == [58, 32])
-                    .filter(|&p| p > 0)
-                {
-                    emit([
-                        4,
-                        offset + left,
-                        offset + left + p,
-                        offset + left + p + 2,
-                        offset + line.len(),
-                        0,
-                        0,
-                    ]);
+        Some(if same(b"what this is") {
+            0
+        } else if same(b"done condition") {
+            1
+        } else if same(b"identifiers") {
+            2
+        } else {
+            3
+        })
+    }
+    fn line(&self, start: usize, limit: usize) -> (usize, usize) {
+        let lf = (self.newline)(start).min(limit);
+        let end = if lf > start && lf < limit && (self.read)(lf - 1) == 13 {
+            lf - 1
+        } else {
+            lf
+        };
+        (end, (lf + 1).min(limit))
+    }
+    fn parse(&self, size: usize, emit: Emit) {
+        let mut spans = [(0, 0); 3];
+        let mut active = 3;
+        let mut start = 0;
+        let mut template = false;
+        // The original generator indents its headings by two spaces.
+        // Only accept this layout in a document with its identifying preamble.
+        let suffix = b"matters.md in the Atelier repo).";
+        let matter = self.starts(0, size, b"# Matter: ");
+        while start < size {
+            let (end, next) = self.line(start, size);
+            if matter
+                && self.starts(start, end, b"  Atelier matter `")
+                && end - start >= suffix.len()
+                && self.starts(end - suffix.len(), end, suffix)
+            {
+                template = true;
+            }
+            let title = if template && self.starts(start, end, b"  ##") {
+                start + 2
+            } else {
+                start
+            };
+            if let Some(id) = self.section(title, end) {
+                active = id;
+                if id < 3 {
+                    spans[id] = (next, next);
+                }
+            } else if end - start >= 2 && (self.read)(start) == 35 && ws((self.read)(start + 1)) {
+                active = 3;
+            } else if active < 3 {
+                spans[active].1 = end;
+            }
+            start = next;
+        }
+        for (id, &(a, b)) in spans[..2].iter().enumerate() {
+            emit([id + 2, a, b, 0, 0, 0, 0]);
+        }
+        let (mut start, limit) = spans[2];
+        while start < limit {
+            let (end, next) = self.line(start, limit);
+            let i = self.skip(start, end);
+            if end - i >= 2 && matches!((self.read)(i), 45 | 42) && ws((self.read)(i + 1)) {
+                let left = self.skip(i + 1, end);
+                if (left..end).all(|j| dot((self.read)(j))) {
+                    if let Some(p) = (left..end)
+                        .find(|&j| self.starts(j, end, b": "))
+                        .filter(|&p| p > left)
+                    {
+                        emit([4, left, p, p + 2, end, 0, 0]);
+                    }
                 }
             }
+            start = next;
         }
-        offset += raw.len() + 1;
     }
+}
+
+#[cfg(test)]
+fn agents(t: Text, emit: Emit) {
+    Document {
+        read: |i: usize| t[i],
+        newline: |i: usize| {
+            t[i..]
+                .iter()
+                .position(|&c| c == 10)
+                .map_or(t.len(), |n| n + i)
+        },
+    }
+    .parse(t.len(), emit);
+}
+
+#[cfg(target_arch = "wasm32")]
+#[no_mangle]
+pub extern "C" fn brief(size: usize) {
+    Document {
+        read: |i| unsafe { unit(i) as u16 },
+        newline: |i| unsafe { newline(i) },
+    }
+    .parse(size, &mut |[k, a, b, c, d, e, f]| unsafe {
+        field(k, a, b, c, d, e, f)
+    });
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -247,21 +303,19 @@ pub extern "C" fn reserve(size: usize) -> *mut u16 {
     })
 }
 #[cfg(target_arch = "wasm32")]
-#[link(wasm_import_module="env")]
+#[link(wasm_import_module = "env")]
 extern "C" {
+    fn unit(index: usize) -> u32;
+    fn newline(start: usize) -> usize;
     fn field(kind: usize, a: usize, b: usize, c: usize, d: usize, e: usize, f: usize);
 }
 #[cfg(target_arch = "wasm32")]
 #[no_mangle]
-pub extern "C" fn parse(size: usize, brief: bool) {
+pub extern "C" fn parse(size: usize) {
     SOURCE.with_borrow(|buf| {
         let (t, name) = buf.split_at(size);
         let mut emit = |[k, a, b, c, d, e, f]: [usize; 7]| unsafe { field(k, a, b, c, d, e, f) };
-        if brief {
-            agents(t, &mut emit)
-        } else {
-            LOG.with_borrow_mut(|log| log.lines(t, name, &mut emit))
-        }
+        LOG.with_borrow_mut(|log| log.lines(t, name, &mut emit))
     })
 }
 #[cfg(test)]
@@ -338,8 +392,13 @@ pub extern "C" fn last_line() -> usize {
 
 #[test]
 fn tail_edges() {
-    let mut units: Vec<_> = "old\n\u{feff}new label\r\n\u{3000}\n".encode_utf16().collect();
-    assert_eq!(String::from_utf16(&units[recent_line(&units)]).unwrap(), "new label");
+    let mut units: Vec<_> = "old\n\u{feff}new label\r\n\u{3000}\n"
+        .encode_utf16()
+        .collect();
+    assert_eq!(
+        String::from_utf16(&units[recent_line(&units)]).unwrap(),
+        "new label"
+    );
     units.extend("🚀".encode_utf16());
     units.extend(std::iter::repeat_n(120, 8191));
     assert_eq!(units[recent_line(&units)][0], 0xde80);
@@ -382,8 +441,14 @@ fn ascii_directory_components() {
     for (text, expected) in [
         (" --- a -- bc...4/5 ", "a-bc-4-5"),
         ("😀試", ""),
-        ("12345678901234567890123456789012345678901234567 9", "12345678901234567890123456789012345678901234567"),
-        ("1234567890123456789012345678901234567890123456 89", "1234567890123456789012345678901234567890123456-8"),
+        (
+            "12345678901234567890123456789012345678901234567 9",
+            "12345678901234567890123456789012345678901234567",
+        ),
+        (
+            "1234567890123456789012345678901234567890123456 89",
+            "1234567890123456789012345678901234567890123456-8",
+        ),
     ] {
         let mut data: Vec<u16> = text.encode_utf16().collect();
         let count = slug(&mut data);

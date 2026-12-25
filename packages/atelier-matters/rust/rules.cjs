@@ -1,6 +1,6 @@
 'use strict'
 const compiled = new WebAssembly.Module(Buffer.from('__WASM__', 'base64'))
-const instance = (env = {}) => new WebAssembly.Instance(compiled, { env: { field() {}, entry() {}, local_time() { throw new Error("Missing wall clock") }, ...env } }).exports
+const instance = (env = {}) => new WebAssembly.Instance(compiled, { env: { unit() { throw new Error("Missing document") }, newline() { throw new Error("Missing document") }, field() {}, entry() {}, local_time() { throw new Error("Missing wall clock") }, ...env } }).exports
 const policy = instance()
 exports.MATTER_MIN_DELAY_MS = policy.minimum()
 exports.MATTER_MAX_DELAY_MS = policy.maximum()

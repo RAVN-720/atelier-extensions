@@ -95,5 +95,5 @@ function createMatterStore({ database, dataDir }) {
   }
   return { matterForSchedule, matterMonitorPrompt, matterRearm, mattersOff, matterNextChecks, matterAttention, matterTurnNotice, quietMatterMonitorTurn }
 }
-module.exports = { migrateMatters, summarySql, matterSlug, MATTERS_OFF_FILE, MATTER_COLUMNS, ATTENTION_COLUMNS, MATTER_CLOSE_KEY, matterTimestamp,
+module.exports = { agentsTemplate: text(15), migrateMatters, summarySql, matterSlug, MATTERS_OFF_FILE, MATTER_COLUMNS, ATTENTION_COLUMNS, MATTER_CLOSE_KEY, matterTimestamp,
   appendMatterLog, lastMatterLogLine, matterMonitorPrompt, createMatterStore }

@@ -8,13 +8,13 @@ exports.matterLogMarker = kind => '<!-- matter:' + kind + ' -->'
 
 // Scratch belongs to one read. Detach selected fields so retaining a short
 // label never keeps a full source file or its Wasm buffer alive.
-function feed(guest, text, name, brief) {
+function feed(guest, text, name) {
   const length = text.length + name.length
   const offset = guest.reserve(length)
   const units = new Uint16Array(guest.memory.buffer, offset, length)
   for (let i = 0; i < text.length; i++) units[i] = text.charCodeAt(i)
   for (let i = 0; i < name.length; i++) units[text.length + i] = name.charCodeAt(i)
-  guest.parse(text.length, brief)
+  guest.parse(text.length)
 }
 const detach = value => Buffer.from(value, 'utf16le').toString('utf16le')
 
@@ -35,7 +35,7 @@ function logParser(options) {
   // while offsets refer to this chunk and never to the full source file.
   return { rows, push(text) {
     current = text
-    feed(guest, text, name ?? '', false)
+    feed(guest, text, name ?? '')
     current = ''
   } }
 }
@@ -84,10 +84,18 @@ exports.readMatterLog = (path, options = {}) => {
 }
 exports.parseMatterAgents = text => {
   const result = { summary: '', doneCondition: '', identifiers: {} }
-  feed(createTimelineIndex({ field(kind, a, b, c, d) {
-    if (kind === 4) result.identifiers[detach(text.slice(a, b).trim())] = detach(text.slice(c, d).trim())
-    else result[kind === 2 ? 'summary' : 'doneCondition'] = detach(text.slice(a, b).replaceAll('\r\n', '\n').trim())
-  } }), text, '', true)
+  const guest = createTimelineIndex({
+    unit: index => text.charCodeAt(index),
+    newline(start) {
+      const lf = text.indexOf('\n', start)
+      return lf < 0 ? text.length : lf
+    },
+    field(kind, a, b, c, d) {
+      if (kind === 4) result.identifiers[detach(text.slice(a, b).trim())] = detach(text.slice(c, d).trim())
+      else result[kind === 2 ? 'summary' : 'doneCondition'] = detach(text.slice(a, b).replaceAll('\r\n', '\n').trim())
+    }
+  })
+  guest.brief(text.length)
   return result
 }
 exports.buildMatterTimeline = (log, { notices, closeQuestions, active, seenAt }) => {
