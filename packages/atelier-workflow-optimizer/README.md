@@ -20,7 +20,7 @@ to build the extension. Core-backed integration tests use `ATELIER_CORE_ROOT`.
 
 ## Sentence comparison
 
-The host parses prompt structure, interns sentence text and applies UTF-16 edits. The embedded Rust module matches equal ends, pairs the middle and computes edit boundaries. It stores a rolling score row and one traceback bit per comparison cell, retaining the existing 1,100,000-cell cap. Custom equality callbacks use separate instances so nested comparisons cannot modify the outer buffer.
+The host parses prompt structure, interns sentence text and applies UTF-16 edits. The embedded Rust module matches equal ends, pairs the middle, resolves moved draft sentences using linked spelling indices and computes edit boundaries. It stores a rolling score row and one traceback bit per comparison cell, retaining the existing 1,100,000-cell cap. Custom equality callbacks use separate instances so nested comparisons cannot modify the outer buffer.
 
 Run `sh rust/build.sh` with Rust and the `wasm32-unknown-unknown` target installed to run native tests and update the module and checksums. Then run `npm run build` and `npm test`.
 

@@ -116,7 +116,7 @@ let cached: Kernel | undefined
 // IDs preserve exact JS equality. Only edit construction needs UTF-16 code
 // units and sentence offsets. Custom comparisons may call the planner again,
 // so give them a private instance that cannot retain their closure.
-function compare(left: readonly string[], right: readonly string[], alias: Alias, diff?: Comparison) {
+function compare(left: readonly string[], right: readonly string[], alias: Alias, diff?: Comparison, moves = false) {
   const custom = typeof alias === 'function'
   const kernel = custom ? instantiate((i, j) => alias(i, right[j]))
     : diff ? instantiate(() => false, diff) : (cached ??= instantiate(() => false))
@@ -150,7 +150,7 @@ function compare(left: readonly string[], right: readonly string[], alias: Alias
       }
       words[pos] = diff.next.length
     }
-    const n = kernel.evaluate(diff ? 2 : custom ? 1 : 0)
+    const n = kernel.evaluate(moves ? 5 : diff ? 2 : custom ? 1 : 0)
     if (!n) throw new Error('Invalid comparison input')
     return buffer(n).subarray(1)
   } catch (error) {
@@ -159,6 +159,14 @@ function compare(left: readonly string[], right: readonly string[], alias: Alias
   } finally {
     if (cached === kernel && kernel.memory.buffer.byteLength > 4 * 1024 * 1024) cached = undefined
   }
+}
+
+export function draftCells(base: readonly string[], next: readonly string[], shown: ReadonlyArray<string | null> | null) {
+  const codes = compare(base, next, shown ?? [], undefined, true)
+  return next.map((edited, i) => {
+    const code = codes[i]
+    return { base: code ? (code & 0x7fffffff) - 1 : null, state: code >>> 31 ? 'same' as const : shown === null ? 'draft' as const : 'pending' as const, edited }
+  })
 }
 
 export interface SentencePairing {

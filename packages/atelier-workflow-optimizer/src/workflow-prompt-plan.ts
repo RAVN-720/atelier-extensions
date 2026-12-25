@@ -1,6 +1,6 @@
 import type { PromptChoice, PromptDecision, PromptDestination, PromptIssue, PromptMoveTarget, PromptProposal } from '../view/shared/contracts/workflow-prompts'
 import { lastJsonValue } from '../dist/shared/model-json.js'
-import { exposesHiddenText, matches, instructionGroups, diffText, draftSentences, pairSentences, sentenceTexts, spansOverlap, applyEdits, hiddenLines, hiddenRegions, orderEdits, promptLines, promptSentences, removalRange, type PromptLine, type PromptSentence } from './shared/prompt-text'
+import { exposesHiddenText, matches, instructionGroups, diffText, draftSentences, draftCells, pairSentences, sentenceTexts, spansOverlap, applyEdits, hiddenLines, hiddenRegions, orderEdits, promptLines, promptSentences, removalRange, type PromptLine, type PromptSentence } from './shared/prompt-text'
 
 /**
  * 優化, without its model: start from the draft, carry out the decisions, handle
@@ -181,33 +181,7 @@ export class PromptPlan {
   /** The draft with its sentences in the original: what it changed outside sentences is in it word for word. */
   private onDraft(draft: NonNullable<PlanInput['draft']>, base: readonly string[]): { text: string; cells: Array<{ base: number | null; state: Cell['state']; edited: string }>; lines: Array<{ base: string | null; edited: string } | null> } {
     const ranges = draftSentences(draft.text, draft.locale === null ? [] : draft.shown), next = ranges.map(({ start, end }) => draft.text.slice(start, end))
-    const same = (index: number, other: string) => other === base[index] || (draft.locale !== null && other === draft.shown[index])
-    const pairing = pairSentences(base, next, draft.locale === null ? [] : draft.shown)
-    const cells = next.map(edited => ({ base: null as number | null, state: draft.locale === null ? 'draft' as Cell['state'] : 'pending' as Cell['state'], edited }))
-    pairing.toNew.forEach((to, index) => { if (to) cells[to.index] = { ...cells[to.index], base: index, ...to.same ? { state: 'same' as const } : {} } })
-    // A sentence that only went somewhere else is that sentence, not a new one.
-    const taken = new Map<number, (typeof cells)[number]>(cells.flatMap(cell => cell.base === null ? [] : [[cell.base, cell] as const])), free = new Map<string, number[]>()
-    for (let index = base.length - 1; index >= 0; index--) {
-      if (taken.get(index)?.state === 'same') continue
-      for (const words of new Set([base[index], ...draft.locale === null ? [] : [draft.shown[index]]])) if (words !== null) { const list = free.get(words); if (list) list.push(index); else free.set(words, [index]) }
-    }
-    let went = false
-    for (const cell of cells) {
-      if (cell.state === 'same') continue
-      const from = free.get(cell.edited)?.pop()
-      if (from === undefined || taken.get(from)?.state === 'same') continue
-      const other = taken.get(from)
-      if (other && other !== cell) other.base = null
-      if (cell.base !== null && cell.base !== from) taken.delete(cell.base)
-      Object.assign(cell, { base: from, state: 'same' })
-      taken.set(from, cell)
-      went = true
-    }
-    // What is left on both sides stands for each other, in order.
-    if (went) {
-      const open = base.flatMap((_, index) => taken.has(index) ? [] : [index])
-      for (const cell of cells) if (cell.base === null && open.length) { cell.base = open.shift()!; taken.set(cell.base, cell) }
-    }
+    const cells = draftCells(base, next, draft.locale === null ? null : draft.shown)
     if (draft.locale === null) return { text: draft.text, cells, lines: [] }
     // The head of a table that became one of its rows is in the original already.
     const heads = new Set(promptLines(this.input.text).map(({ start, end }) => this.input.text.slice(start, end)))
@@ -265,7 +239,7 @@ export class PromptPlan {
         || lines.some(line => line !== null && !known.has(line.edited) && !heads.has(line.edited) && (!sameHomes || line.base === null)))) throw new PlanError(UNREAD)
       if (exposesHiddenText(hiddenRows, next, lines, known, heads)) throw new PlanError(UNREAD)
     }
-    if (base.some((_, index) => !taken.has(index)) && [...keptHidden.values()].some(count => count > 0)) throw new PlanError(UNREAD)
+    if (cells.reduce((count, cell) => count + Number(cell.base !== null), 0) < base.length && [...keptHidden.values()].some(count => count > 0)) throw new PlanError(UNREAD)
     let text = '', at = 0
     ranges.forEach(({ start, end }, index) => {
       const gap = between(at, start)

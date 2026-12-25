@@ -257,3 +257,19 @@ it('checks hidden phrases on complete normalized draft rows and headings', () =>
   expect(serverReader.exposesHiddenText(['first'], [], [null, { edited: 'FIRST!' }], new Set(), new Set(['FIRST!']))).toBe(false)
   expect(guard('other', 'first')).toBe(false)
 })
+
+it('reclaims moved source and translated sentences while preserving draft edits', () => {
+  const base = ['A', 'B', 'C', 'D']
+  const next = ['B', 'C', 'D', '甲', 'new']
+  expect(serverReader.draftCells(base, next, ['甲', null, null, null])).toEqual([
+    { base: 1, state: 'same', edited: 'B' },
+    { base: 2, state: 'same', edited: 'C' },
+    { base: 3, state: 'same', edited: 'D' },
+    { base: 0, state: 'same', edited: '甲' },
+    { base: null, state: 'pending', edited: 'new' },
+  ])
+  expect(serverReader.draftCells(base, next, null).slice(-2)).toEqual([
+    { base: null, state: 'draft', edited: '甲' },
+    { base: null, state: 'draft', edited: 'new' },
+  ])
+})
