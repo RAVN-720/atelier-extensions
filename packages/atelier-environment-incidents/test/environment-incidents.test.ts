@@ -2,12 +2,11 @@
 import Database from 'better-sqlite3'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { migrateEnvironmentIncidents } from '@atelier-main/db/environment-incidents'
-import { decideIncident as decideWithHost } from '../src/environment-incident-decision'
+import { assessIncidentEvidence, decideIncident as decideWithHost } from '../src/environment-incident-decision'
 import { environmentIncidentHost, type EnvironmentIncidentHost } from '@atelier-main/environment-incident-runtime'
 import { deliverIncidentEvents, enqueueObservation, incidentBlocked, openIncidents, pendingObservation, type IncidentObservation } from '@atelier-main/environment-incident-store'
 import { setIncidentMode, incidentMode, incidentCircuitOpen, recordIncidentDecisionFailure } from '@atelier-main/environment-incident-policy'
 import { resolveIncident } from '@atelier-main/environment-incident-resolution'
-import { assessIncidentEvidence } from '../src/environment-incident-evidence'
 import { incidentStormCases, replayContext } from './fixtures/incident-storm'
 import type { IncidentContext } from '@atelier-shared/incident-evidence'
 let db: Database.Database

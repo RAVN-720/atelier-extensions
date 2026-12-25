@@ -2,14 +2,17 @@ import type { IncidentContext } from '@atelier-shared/incident-evidence'
 import type { RunTranscriptMessage } from '@atelier-shared/contracts/transcripts'
 import type { EnvironmentIncidentHost } from '@atelier-main/environment-incident-runtime'
 import type { IncidentObservation } from '@atelier-main/environment-incident-store'
-import { assessIncidentEvidence } from './environment-incident-evidence'
-import { decideIncident } from './environment-incident-decision'
-import { environmentStepId } from './environment-step'
+import { assessIncidentEvidence, decideIncident } from './environment-incident-decision'
 
-/** Runs in the existing daemon. Durable offsets and observations survive restart;
- * no detached agent, no new watcher process, no recursive incident tasks. */
-function flatten(rows: RunTranscriptMessage[]): RunTranscriptMessage[] {
-  return rows.flatMap(row => [row, ...flatten(row.children ?? [])])
+/** Visit messages in order, retaining one cursor per nesting level. */
+export function* transcriptRows(rows: RunTranscriptMessage[]): Generator<RunTranscriptMessage> {
+  const stack = [rows.values()]
+  while (stack.length) {
+    const next = stack[stack.length - 1].next()
+    if (next.done) { stack.pop(); continue }
+    yield next.value
+    if (next.value.children?.length) stack.push(next.value.children.values())
+  }
 }
 export function collectEnvironmentObservations(host: EnvironmentIncidentHost): void {
   const db = host.database()
@@ -35,8 +38,9 @@ export function collectEnvironmentObservations(host: EnvironmentIncidentHost): v
     const cursor = db.prepare('SELECT offset,finished FROM environment_observer_cursors WHERE id=?').get(source.source) as { offset: number; finished: number } | undefined
     if (cursor?.finished) continue
     const { origin, transcript } = host.readCapture(source.directory, source.runId, source.completedAt == null, cursor?.offset ?? 0)
+    const stepId = source.visitId ? `visit:${source.visitId}` : `task:${source.taskId}`
     db.transaction(() => {
-      for (const message of flatten(transcript.messages)) {
+      for (const message of transcriptRows(transcript.messages)) {
         if (message.pending || !['command', 'tool', 'agent', 'error'].includes(message.kind)) continue
         const context: IncidentContext = { version: 1, sourceId: source.source, kind: message.kind as IncidentContext['kind'],
           command: ['command', 'tool'].includes(message.kind) ? message.text : null, cwd: origin.cwd, runtime: origin.runtime,
@@ -45,12 +49,12 @@ export function collectEnvironmentObservations(host: EnvironmentIncidentHost): v
         if (context.exitCode === 0 && context.command && context.cwd) {
           db.prepare(`UPDATE environment_observations SET context_json=json_set(context_json,'$.recovered',json('true'))
             WHERE state='pending' AND task_id=? AND step_id=? AND json_extract(context_json,'$.command')=? AND json_extract(context_json,'$.cwd')=?`)
-            .run(source.taskId, environmentStepId(source.taskId, source.visitId), context.command, context.cwd)
+            .run(source.taskId, stepId, context.command, context.cwd)
         }
         const text = ['command', 'tool'].includes(message.kind) ? message.output ?? '' : message.text
         if (assessIncidentEvidence(text, context).verdict === 'none') continue
         enqueueObservation(db, { id: `${source.source}:${message.id}`, taskId: source.taskId, nodeId: source.nodeId, visitId: source.visitId,
-          stepId: environmentStepId(source.taskId, source.visitId), host: host.hostname(), message: text, createdAt: Date.now(), context })
+          stepId, host: host.hostname(), message: text, createdAt: Date.now(), context })
       }
       db.prepare(`INSERT INTO environment_observer_cursors VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET offset=excluded.offset,finished=excluded.finished`)
         .run(source.source, transcript.nextOffset, source.completedAt != null && transcript.nextOffset >= transcript.size ? 1 : 0)
