@@ -86,6 +86,7 @@ struct Cell {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct StepOutput {
+    slot: usize,
     thin: bool,
     #[serde(flatten)]
     totals: Totals,
@@ -216,11 +217,13 @@ impl Report {
 
     fn finish(self) -> Option<Summary> {
         let Self { steps, cells, .. } = self;
-        let steps = steps
+        let mut steps: Vec<_> = steps
             .into_iter()
-            .map(|s| {
+            .enumerate()
+            .map(|(slot, s)| {
                 let total = s.stats.tokens[HEAD];
                 StepOutput {
+                    slot,
                     thin: s.stats.visits.len() < super::THIN,
                     totals: s.stats.output(),
                     attempts: s.attempts,
@@ -233,6 +236,13 @@ impl Report {
                 }
             })
             .collect();
+        // Stable discovery order breaks ties, matching the browser report.
+        steps.sort_by(|a, b| {
+            b.totals
+                .rework_token_share
+                .partial_cmp(&a.totals.rework_token_share)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
         let mut coverage = Coverage::default();
         let cells = cells
             .into_iter()
