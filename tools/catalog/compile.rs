@@ -73,6 +73,53 @@ pub extern "C" fn program() -> *const u32 {
     OUTPUT.with_borrow(|out| out.as_ptr())
 }
 
+// Each optional count appears once, in its own clause. Compile the eight
+// possibilities once, so rendering only looks up the nonzero-count mask.
+fn plans(text: &[u16], ends: [usize; 3]) -> Result<Vec<u32>, i32> {
+    let [a, b, c] = ends;
+    if !(0 < a && a < b && b < c && c < text.len()) {
+        return Err(-3);
+    }
+    let separator = &text[..a];
+    let clauses = [&text[a..b], &text[b..c], &text[c..]];
+    if !slots(separator)?.is_empty() {
+        return Err(-1);
+    }
+    for (i, clause) in clauses.iter().enumerate() {
+        let ops = slots(clause)?;
+        if ops.len() != 3 || ops[2] != i as u32 {
+            return Err(-1);
+        }
+    }
+    let mut out = Vec::new();
+    for mask in 0..8 {
+        let pos = out.len();
+        out.push(0);
+        for (i, clause) in clauses.iter().enumerate() {
+            if mask & (1 << i) == 0 {
+                continue;
+            }
+            if out.len() > pos + 1 {
+                out.extend(separator.iter().copied().map(u32::from));
+            }
+            out.extend(clause.iter().copied().map(u32::from));
+        }
+        out[pos] = (out.len() - pos - 1) as u32;
+    }
+    Ok(out)
+}
+
+#[no_mangle]
+pub extern "C" fn compile_plans(a: usize, b: usize, c: usize) -> i32 {
+    INPUT.with_borrow(|v| match plans(v, [a, b, c]) {
+        Ok(code) => OUTPUT.with_borrow_mut(|out| {
+            *out = code;
+            out.len() as i32
+        }),
+        Err(reason) => reason,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -93,5 +140,33 @@ mod tests {
         assert_eq!(slots(&units("{x}{}{{0}}")).unwrap(), [6, 9, 0]);
         assert!(slots(&units("plain")).unwrap().is_empty());
         assert_eq!(slots(&units("{99999999999}")), Err(-2));
+    }
+    #[test]
+    fn nonempty_clauses_and_position_validation() {
+        let code = plans(&units("、{0}{1}{2}"), [1, 4, 7]).unwrap();
+        let mut stream = code.into_iter();
+        for want in [
+            "",
+            "{0}",
+            "{1}",
+            "{0}、{1}",
+            "{2}",
+            "{0}、{2}",
+            "{1}、{2}",
+            "{0}、{1}、{2}",
+        ] {
+            let size = stream.next().unwrap() as usize;
+            assert_eq!(
+                stream
+                    .by_ref()
+                    .take(size)
+                    .map(|v| v as u16)
+                    .collect::<Vec<_>>(),
+                units(want)
+            );
+        }
+        assert_eq!(stream.next(), None);
+        assert_eq!(plans(&units(",{0}{0}{2}"), [1, 4, 7]), Err(-1));
+        assert_eq!(plans(&units(",{0}{1}{2}"), [1, 7, 4]), Err(-3));
     }
 }
