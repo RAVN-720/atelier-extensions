@@ -394,6 +394,9 @@ interface Kernel {
   daily_slot(minute: number): number
   retry_blocked(now: number, failed: number): number
   reuse_run(now: number, end: number): number
+  service_limit(slot: number): number
+  reload_corpus(age: number): number
+  workflow_wait(lane: boolean, remaining: number, attempts: number): number
   workflow_retry(now: number, queued: boolean, done: boolean): number
   calibration_moved(answered: number, same: number): number
   calibration_result(answered: number, same: number, second: number, agree: number): number
@@ -445,6 +448,7 @@ export function createWorkflowScore() {
 }
 const { clarity_penalty, clarity_score } = rules
 export const scoreSchedule = {
+  service: rules.service_limit, reload: rules.reload_corpus, wait: rules.workflow_wait,
   limit: rules.schedule_limit, due: rules.due_trigger, daily: rules.daily_slot,
   blocked: rules.retry_blocked, reuse: rules.reuse_run, retry: rules.workflow_retry
 }

@@ -27,24 +27,21 @@ export interface ScoreJob {
 }
 export declare function createWorkflowPromptService(host: WorkflowPromptHost): {
     PROMPT_SERVICE: {
-        readonly tickMs: 60000;
-        readonly wakeMs: 1500;
-        readonly settleMs: 60000;
+        readonly tickMs: number;
+        readonly wakeMs: number;
+        readonly settleMs: number;
         readonly retryMs: number;
-        readonly perPass: 4;
+        readonly perPass: number;
         readonly triedPerPass: number;
         readonly corpusMs: number;
-        /** Requests of the day left to the corpus scorer: by the queue, and by a prompt someone is looking at. */
-        readonly reserve: 20;
-        readonly viewedReserve: 5;
-        readonly placeCallsPerDay: 6;
-        readonly confirmCallsPerDay: 6;
-        /** A prompt that could not be finished waits this long, then twice that, up to a day; without a lane to ask, always this long. */
+        readonly reserve: number;
+        readonly viewedReserve: number;
+        readonly placeCallsPerDay: number;
+        readonly confirmCallsPerDay: number;
         readonly attemptMs: number;
         readonly attemptMaxMs: number;
         readonly laneMs: number;
-        /** Refused requests in a row before the service itself waits. */
-        readonly failuresInARow: 2;
+        readonly failuresInARow: number;
         readonly backoffMs: number;
     };
     sharedBudget: (db: Database.Database, now: number, reserve?: number) => RequestBudget;

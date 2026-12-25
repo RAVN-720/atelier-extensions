@@ -250,6 +250,9 @@ export declare function createWorkflowScore(): {
     page_score: (rules: number, conflicts: number, layers: number, copies: number, penalty: number, broken: number, size: number, budget: number, points: number, cap: number) => number;
 };
 export declare const scoreSchedule: {
+    service: (slot: number) => number;
+    reload: (age: number) => number;
+    wait: (lane: boolean, remaining: number, attempts: number) => number;
     limit: (index: number) => number;
     due: (now: number, at: number) => number;
     daily: (minute: number) => number;

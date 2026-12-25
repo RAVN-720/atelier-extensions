@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createWorkflowPromptService } from '../src/workflow-prompt-service'
 import Database from 'better-sqlite3'
 import { fixtureHost, latestCalibration, markPromptScorePending, migratedMemoryDb, notePromptInstructionWrite, snapshotMemoryDb } from './score-host'
 import { CALIBRATION_FIXTURES, calibrationCorpus, calibrationExpectations, calibrationFixtures } from '../src/prompt-calibration'
@@ -361,4 +362,42 @@ it('tracks one timer per service and ignores duplicate stops, stale handles and 
     for (const start of starts) start()
     expect(vi.getTimerCount()).toBe(baseline)
   } finally { dispose(); vi.useRealTimers() }
+})
+
+it('expires an idle workflow corpus and cancels pending work on stop', async () => {
+  vi.useFakeTimers()
+  const corpus = vi.fn(async () => ({}))
+  const wake = { score() {} }
+  const fixture = {
+    instructionCorpus: corpus, ownerDateOf: () => '', active: () => true,
+    workflowPromptScoring: () => true, defaultDecide: () => null, promptServiceWake: wake,
+    tokenLimit: () => { throw Error('stop after cache') }
+  } as unknown as Parameters<typeof createWorkflowPromptService>[0]
+  const service = createWorkflowPromptService(fixture)
+  const db = { prepare: () => ({ get: () => 1 }) } as unknown as Database.Database
+  const pass = (now: number) => expect(service.scorePass(db, now, undefined, [{} as never])).rejects.toThrow('stop after cache')
+  const ttl = service.PROMPT_SERVICE.corpusMs
+  const baseline = vi.getTimerCount()
+  try {
+    await pass(0)
+    await pass(ttl - 1)
+    expect(corpus).toHaveBeenCalledTimes(1)
+    expect(vi.getTimerCount()).toBe(baseline + 1)
+    vi.advanceTimersByTime(ttl)
+    expect(vi.getTimerCount()).toBe(baseline)
+    await pass(ttl)
+    const stop = service.startWorkflowPromptService()
+    wake.score()
+    wake.score()
+    expect(vi.getTimerCount()).toBe(baseline + 3)
+    stop()
+    expect(vi.getTimerCount()).toBe(baseline)
+    const end = service.startWorkflowPromptService()
+    await pass(ttl + 1)
+    stop()
+    await pass(ttl + 2)
+    expect(corpus).toHaveBeenCalledTimes(3)
+    end()
+    expect(vi.getTimerCount()).toBe(baseline)
+  } finally { vi.useRealTimers() }
 })
