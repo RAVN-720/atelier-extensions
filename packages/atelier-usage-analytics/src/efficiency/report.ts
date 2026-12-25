@@ -11,6 +11,9 @@ import type { WorkflowTier } from '@atelier-shared/workflow-tiers'
 import type { EfficiencyDays, EfficiencyDimension, EfficiencyGroup, EfficiencyReport, EfficiencyReportInput, EfficiencyStep, EfficiencyStepCell, ModelTokens, TokenCounts, UsageKind } from '@atelier-shared/contracts/efficiency'
 
 interface Engine {
+  report_days(days: number): EfficiencyDays
+  run_weight(model: number, input: number, cache: number, output: number): number
+  weight_estimated(model: number, input: number, cache: number): number
   delivery_usage(task: number, lane: number, model: number, requests: number, input: number, write: number,
     cached: number, output: number, reasoning: number, headline: number): boolean
   delivery_task(task: number, points: number, tier: number, project: number): boolean
@@ -56,22 +59,13 @@ function result<T>(guest: Engine, method: number): T {
   return JSON.parse(Buffer.from(guest.memory.buffer, guest.output(), size).toString('utf8'))
 }
 
-let instance: Engine | undefined
-export function evaluate<T>(method: number, capacity: number, write: (put: (n: number) => void) => void): T {
-  // The writer can call a host labeler or classifier which itself needs the
-  // module. Only idle instances may be reused during these nested calls.
-  const guest = instance ?? createGuest()
-  instance = undefined
-  const bytes = capacity * 8
-  if (bytes > 0x7fffffff) throw new RangeError('Usage history exceeds the Wasm address space')
-  const pointer = guest.reserve(bytes)
-  const data = new DataView(guest.memory.buffer, pointer, bytes)
-  let offset = 0
-  write(value => { data.setFloat64(offset, value, true); offset += 8 })
-  if (offset < bytes) guest.reserve(offset)
-  const value = result<T>(guest, method)
-  if (guest.memory.buffer.byteLength <= 8 * 1024 * 1024) instance = guest
-  return value
+// Only pure numeric exports are shared. Streaming reports keep private guests.
+let weights: Engine | undefined
+export function measureWeight(model: number, input: number, cache: number, output: number) {
+  const { run_weight, weight_estimated } = weights ??= createGuest()
+  const cost = run_weight(model, input, cache, output)
+  // Preserve the old JSON bridge's representation of non-finite results.
+  return { weight: Number.isFinite(cost) ? cost : null, estimated: !!weight_estimated(model, input, cache) }
 }
 
 export interface Sample {
@@ -99,9 +93,19 @@ function observations(rows: Iterable<Sample>, from: number, to: number, task?: S
     return map.get(key)!
   }
   const score = (x?: number) => typeof x === 'number' ? x : NaN
-  const push = (s: Sample) => guest.sample(intern(ids, s.id), intern(keys, s.project), intern(keys, s.workflow),
-    s.points, s.created, s.assessed ?? NaN, s.credited ?? NaN, s.lastAt, s.actual,
-    score(s.effort), score(s.uncertainty), score(s.scope), score(s.verification))
+  function push(s: Sample) {
+    // Keep the original task insertion order for stable locale ties. Project
+    // and workflow labels are only used for equality, so reserve tentative
+    // slots and commit them only when Rust accepts this observation.
+    const id = intern(ids, s.id), { project, workflow } = s
+    const p = keys.get(project) ?? keys.size
+    const w = project === workflow ? p : keys.get(workflow) ?? keys.size + Number(p === keys.size)
+    if (!guest.sample(id, p, w, s.points, s.created, s.assessed ?? NaN, s.credited ?? NaN, s.lastAt, s.actual,
+      score(s.effort), score(s.uncertainty), score(s.scope), score(s.verification))) return false
+    if (p === keys.size) keys.set(project, p)
+    if (w === keys.size) keys.set(workflow, w)
+    return true
+  }
   const valid = !task || push(task)
   for (const row of rows) push(row)
   const names = Array.from(ids.keys()).sort((a, b) => a.localeCompare(b))
@@ -137,7 +141,6 @@ export function deliveryTrend(live: Iterable<LiveDelivery>, days: number, to: nu
 }
 
 export const DAY = 86_400_000
-const THIN = 5
 const LABELS: Record<UsageKind, string> = { stage: '階段', subagent: '子代理', task_chat: '任務對話', user_chat: '對話', helper: '輔助呼叫', schedule: '排程', owner: 'Owner' }
 const LANES: Record<string, string> = { claude: 'Claude', codex1: 'Codex 1', codex2: 'Codex 2' }
 const TIERS: Record<WorkflowTier | 'other', string> = { small: '小型', medium: '中型', large: '大型／前端', other: '其他 workflow' }
@@ -157,9 +160,10 @@ const modelKey = (runtime: string, model: string, effort: string | null) => JSON
 
 export function buildTokenEfficiencyReport(host: EfficiencyReportHost, input: EfficiencyReportInput, now: number): EfficiencyReport & { calibration: Calibration } {
   const read = host.reportReads()
-  const days: EfficiencyDays = input.days === 7 || input.days === 30 ? input.days : 14
+  const projection = createGuest()
+  const days = projection.report_days(typeof input.days === 'number' ? input.days : NaN)
   const from = now - days * DAY, to = now
-  const [columns, cte, TASK_KIND, TOKEN_SUM] = result<[string[], string, string, string]>(createGuest(), 9)
+  const [columns, cte, TASK_KIND, TOKEN_SUM] = result<[string[], string, string, string]>(projection, 9)
   // SQLite parses this JSON in every statement: send only the columns the ledger reads.
   // Keep every eligible request for task joins, even outside the coverage
   // interval. Encode bounded tuples in the same order as the SQL projection
@@ -172,7 +176,7 @@ export function buildTokenEfficiencyReport(host: EfficiencyReportHost, input: Ef
       chunks.push(JSON.stringify(batch, columns).slice(1, -1))
       batch.length = 0
     }
-    const count = createGuest().fallback_total
+    const count = projection.fallback_total
     let total = 0
     for (const row of source.fallbackEntries?.() ?? source.fallbackLedger()) {
       total = count(total, from, to, Number(row.at), Number(row.input_tokens), Number(row.cached_input_tokens), Number(row.output_tokens))
@@ -290,7 +294,7 @@ export function buildTokenEfficiencyReport(host: EfficiencyReportHost, input: Ef
     map.set(key, map.size)
     return map.size - 1
   }
-  type Totals = { visits: number; perVisit: number[]; reworkTokenShare: number; retryTokenShare: number }
+  type Totals = { thin: boolean; visits: number; perVisit: number[]; reworkTokenShare: number; retryTokenShare: number }
   type Summary = {
     steps: Array<Totals & { attempts: number; retained: boolean; subagentShare: number; reworkShare: number | null
       unclassifiedTokenShare: number; models: Array<[number, number[]]> }>
@@ -343,19 +347,19 @@ export function buildTokenEfficiencyReport(host: EfficiencyReportHost, input: Ef
     }
   })
   const identity = ({ workflowId, workflowName, nodeId, nodeName }: RecordRow) => ({ workflowId, workflowName, nodeId, nodeName })
-  const steps: EfficiencyStep[] = summary.steps.map(({ retained, perVisit, models, ...stats }, i) => {
+  const steps: EfficiencyStep[] = summary.steps.map(({ thin, retained, perVisit, models, ...stats }, i) => {
     const row = stepMeta[i]
     return { ...identity(row), runtime: row.runtime, ...stats, tokensPerVisit: counts(perVisit),
       rejectionRate: !retained && emissions.has(row.nodeId) ? emissions.get(row.nodeId)! / stats.visits : null,
       models: models.map(([id, totals]) => {
         const { runtime, model, effort } = modelMeta[id]
         return { runtime, model, effort, tokens: counts(totals) }
-      }), thin: stats.visits < THIN }
+      }), thin }
   }).sort((a,b) => b.reworkTokenShare - a.reworkTokenShare)
-  const stepCells: EfficiencyStepCell[] = summary.cells.map(({ perVisit, ...stats }, i) => {
+  const stepCells: EfficiencyStepCell[] = summary.cells.map(({ thin, perVisit, ...stats }, i) => {
     const { row, vector } = cellMeta[i]
     return { ...identity(row), complexity: vector?.complexity ?? null, workload: vector?.workload ?? null,
-      ...stats, tokensPerVisit: counts(perVisit), thin: stats.tasks < THIN }
+      ...stats, tokensPerVisit: counts(perVisit), thin }
   })
   const stepCellCoverage = summary.coverage
   const overhead: EfficiencyReport['overhead'] = []

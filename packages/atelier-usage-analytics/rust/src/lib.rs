@@ -10,6 +10,28 @@ use std::cmp::Ordering;
 
 const HOUR: f64 = 3_600_000.;
 const LIMIT: usize = 30;
+const THIN: usize = 5;
+
+#[unsafe(no_mangle)]
+pub extern "C" fn report_days(days: f64) -> u32 {
+    if days == 7. {
+        7
+    } else if days == 30. {
+        30
+    } else {
+        14
+    }
+}
+
+#[test]
+fn report_window_defaults_to_two_weeks() {
+    for d in [7., 30.] {
+        assert_eq!(report_days(d), d as u32);
+    }
+    for d in [f64::NAN, -1., 7.5, 14., 30.1] {
+        assert_eq!(report_days(d), 14);
+    }
+}
 
 // Input is fixed-width little-endian numeric rows. Labels and identifiers
 // never cross the Wasm boundary. NaN denotes a missing reading.
@@ -24,6 +46,17 @@ fn weight([model, input, cache, output]: [f64; 4]) -> (f64, bool) {
         input - cached + cached * 0.1 + output.max(0.) * rate,
         model != 0. && cache.is_nan() && input > 0.,
     )
+}
+
+// Scalar reads don't need JSON, linear-memory scratch or a mutable guest
+// instance per call. Both use the same rules as the ranking accumulator.
+#[unsafe(no_mangle)]
+pub extern "C" fn run_weight(model: f64, input: f64, cache: f64, output: f64) -> f64 {
+    weight([model, input, cache, output]).0
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn weight_estimated(model: f64, input: f64, cache: f64) -> bool {
+    weight([model, input, cache, 0.]).1
 }
 
 #[derive(Default, Serialize)]
@@ -337,7 +370,6 @@ fn run(method: u32, data: &[u8]) -> Option<Vec<u8>> {
             RANKER.with_borrow_mut(|state| serde_json::to_vec(&std::mem::take(state).finish()).ok())
         }
         1 if data.is_empty() => serde_json::to_vec(&pacing()?).ok(),
-        2 if data.len() == 32 => serde_json::to_vec(&weight(numbers(data))).ok(),
         3..=5 => calibration::run(method, data),
         6 if data.is_empty() => delivery::run(),
         7 => steps::run(data),
@@ -465,5 +497,18 @@ mod tests {
         assert!(ranking(&[0; 64]).is_none());
         assert!(run(1, &[0; 33]).is_none());
         assert!(!begin_pacing(0., 24. * 367. * HOUR, 90.));
+    }
+}
+
+#[test]
+fn scalar_weight_matches_ranking() {
+    for model in [0., 1., 2.] {
+        for input in [-1., 0., 12., f64::INFINITY] {
+            for cache in [f64::NAN, -3., 0., 3., 200.] {
+                let pair = weight([model, input, cache, 19.]);
+                assert_eq!(run_weight(model, input, cache, 19.), pair.0);
+                assert_eq!(weight_estimated(model, input, cache), pair.1);
+            }
+        }
     }
 }

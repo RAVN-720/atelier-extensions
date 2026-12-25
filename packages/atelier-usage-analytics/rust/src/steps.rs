@@ -86,6 +86,7 @@ struct Cell {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct StepOutput {
+    thin: bool,
     #[serde(flatten)]
     totals: Totals,
     attempts: usize,
@@ -97,6 +98,7 @@ struct StepOutput {
 }
 #[derive(Serialize)]
 struct CellOutput {
+    thin: bool,
     #[serde(flatten)]
     totals: Totals,
     tasks: usize,
@@ -219,6 +221,7 @@ impl Report {
             .map(|s| {
                 let total = s.stats.tokens[HEAD];
                 StepOutput {
+                    thin: s.stats.visits.len() < super::THIN,
                     totals: s.stats.output(),
                     attempts: s.attempts,
                     retained: s.retained,
@@ -243,6 +246,7 @@ impl Report {
                 }
                 CellOutput {
                     totals,
+                    thin: c.tasks.len() < super::THIN,
                     tasks: c.tasks.len(),
                 }
             })

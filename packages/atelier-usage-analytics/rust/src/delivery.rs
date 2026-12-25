@@ -57,7 +57,7 @@ impl Delivery {
                     &bucket.tokens,
                     headline / bucket.tasks as f64,
                     rate,
-                    bucket.tasks < 5,
+                    bucket.tasks < super::THIN,
                 )
             })
             .collect();
