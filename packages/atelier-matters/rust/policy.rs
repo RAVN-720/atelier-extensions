@@ -117,3 +117,29 @@ mod tests {
         assert_eq!(claim(false, 3.), 2);
     }
 }
+
+// Close requests take priority. A previously seen pending request remains
+// actionable, while a newly answered one may be unread without being open.
+#[no_mangle]
+pub extern "C" fn summary(
+    active: bool,
+    enabled: bool,
+    pending: bool,
+    notice: bool,
+    unread_question: bool,
+) -> u32 {
+    if !active {
+        return 0;
+    }
+    let attention = if pending { 2 } else { u32::from(notice) };
+    attention | (u32::from(enabled) << 2) | (u32::from(notice || unread_question) << 3)
+}
+
+#[test]
+fn summary_read_and_action_are_independent() {
+    assert_eq!(summary(false, true, true, true, true), 0);
+    assert_eq!(summary(true, false, true, false, false), 2);
+    assert_eq!(summary(true, false, false, false, true), 8);
+    assert_eq!(summary(true, true, false, true, false), 13);
+    assert_eq!(summary(true, true, true, true, false), 14);
+}

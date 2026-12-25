@@ -313,3 +313,35 @@ mod tests {
         assert_eq!(String::from_utf16(&t[out[2][1]..out[2][2]]).unwrap(), "New");
     }
 }
+
+// Inspect only the bounded log tail. A cut through a surrogate pair must
+// behave exactly like slicing the last 8192 UTF-16 code units in the view.
+fn recent_line(text: &[u16]) -> std::ops::Range<usize> {
+    let offset = text.len().saturating_sub(8192);
+    let tail = &text[offset..];
+    let (_, end) = trim(tail);
+    let line = tail[..end].rsplit(|c| *c == 10).next().unwrap_or_default();
+    let end = offset + end;
+    end - line.len() + skip(line, 0)..end
+}
+
+#[no_mangle]
+pub extern "C" fn last_line() -> usize {
+    SOURCE.with_borrow_mut(|buf| {
+        let line = recent_line(buf);
+        let count = line.len();
+        buf.copy_within(line, 0);
+        count
+    })
+}
+
+#[test]
+fn tail_edges() {
+    let mut units: Vec<_> = "old\n\u{feff}new label\r\n\u{3000}\n".encode_utf16().collect();
+    assert_eq!(String::from_utf16(&units[recent_line(&units)]).unwrap(), "new label");
+    units.extend("🚀".encode_utf16());
+    units.extend(std::iter::repeat_n(120, 8191));
+    assert_eq!(units[recent_line(&units)][0], 0xde80);
+    assert!(recent_line(&[32, 13, 10]).is_empty());
+    assert!(recent_line(&[]).is_empty());
+}

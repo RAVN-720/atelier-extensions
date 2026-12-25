@@ -302,3 +302,37 @@ test('list previews preserve the exact UTF-16 suffix of a large UTF-8 log', () =
     }
   } finally { rmSync(root, { force: true, recursive: true }) }
 })
+
+test('one list query keeps the first monitor and separates pending actions from unread history', t => {
+  const { db, services } = setup(t)
+  migrateMatters(db)
+  db.exec(`
+    INSERT INTO projects(id, name, kind, status, created_at, seen_at) VALUES
+      ('a','A','matter','active',5,30), ('b','B','matter','active',4,NULL),
+      ('c','C','matter','active',3,10), ('d','D','matter','closed',2,NULL),
+      ('e','E','matter','active',1,10), ('f','F','standard','active',8,NULL);
+    INSERT INTO agent_schedules(id,title,prompt,project_id,workflow_id,created_at,updated_at,next_run_at,enabled) VALUES
+      ('workflow','W','W','a','other',1,1,1,1), ('first','A','A','a',NULL,2,2,2,1),
+      ('later','A','A','a',NULL,3,3,3,1), ('paused','B','B','b',NULL,1,1,1,0),
+      ('closed','D','D','d',NULL,1,1,1,1);
+    INSERT INTO conversations(id,project_id,created_at,updated_at) SELECT id,id,1,1 FROM projects;
+    INSERT INTO agent_interactions(id,request_key,conversation_id,status,created_at) VALUES
+      ('1','a:matter-close','a','pending',30), ('2','b:matter-close','b','answered',12),
+      ('3','d:matter-close','d','pending',10), ('4','e:matter-close','e','pending',20);
+    INSERT INTO matter_notices SELECT id,id,id,id,'Title','Body',20 FROM projects WHERE id IN ('c','d','e');
+  `)
+  let statements = 0
+  const service = createMatterService({ ...services, database: () => ({
+    prepare(sql) { statements++; return db.prepare(sql) }
+  }) })
+  const rows = service.listMatters()
+  assert.equal(statements, 1)
+  assert.deepEqual(rows.map(r => [r.projectId, r.scheduleId, r.nextCheckAt, r.attention, r.unread]), [
+    ['a', 'first', 2, 'close', false], ['b', 'paused', null, 'none', true],
+    ['c', null, null, 'notice', true], ['d', 'closed', null, 'none', false], ['e', null, null, 'close', true]
+  ])
+  for (const status of ['active', 'closed']) {
+    assert.deepEqual(service.listMatters({ status }), rows.filter(row => row.status === status))
+  }
+  assert.equal(statements, 3)
+})

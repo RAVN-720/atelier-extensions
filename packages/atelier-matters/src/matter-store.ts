@@ -1,7 +1,7 @@
 import type { MatterReadHost } from './host'
 import { appendFileSync, existsSync, openSync, closeSync, fstatSync, readSync, statSync } from 'node:fs'
 import { join } from 'node:path'
-const { MATTER_FALLBACK_DELAY_MS } = require('../dist/rules.js') as { MATTER_FALLBACK_DELAY_MS: number }
+const { MATTER_FALLBACK_DELAY_MS, lastLine } = require('../dist/rules.js') as { MATTER_FALLBACK_DELAY_MS: number; lastLine(text: string): string | null }
 import type { MatterTimelineKind } from './contracts'
 type MatterLogMarker = Exclude<MatterTimelineKind, 'check' | 'notified'>
 const { matterLogMarker } = require('../dist/matter-log.js') as { matterLogMarker(kind: MatterLogMarker): string }
@@ -48,8 +48,7 @@ export function lastMatterLogLine(directory: string | null): string | null {
         if (!count) break
         filled += count
       }
-      const text = bytes.toString('utf8', 0, filled).slice(-8192).trimEnd()
-      return text.slice(text.lastIndexOf('\n') + 1).trim() || null
+      return lastLine(bytes.toString('utf8', 0, filled))
     } finally { closeSync(fd) }
   } catch { return null }
 }
@@ -80,11 +79,19 @@ export interface MatterRow {
   createdAt: number
 }
 
-/** Every matter read selects the same columns. */
+/** Full details for a standalone matter read. */
 export const MATTER_COLUMNS = 'id, name, status, directory, description, closed_at AS closedAt, seen_at AS seenAt, created_at AS createdAt'
 
 /** The close question's interaction key; its request key ends in `:matter-close`. */
 export const MATTER_CLOSE_KEY = 'matter-close'
+
+const close = `SELECT i.created_at, i.status FROM agent_interactions i JOIN conversations c ON c.id = i.conversation_id
+  WHERE c.project_id = p.id AND i.request_key LIKE '%:${MATTER_CLOSE_KEY}'`
+export const ATTENTION_COLUMNS = `
+  p.status = 'active' AND EXISTS (SELECT 1 FROM (${close}) q WHERE q.status = 'pending') AS closeOpen,
+  p.status = 'active' AND EXISTS (SELECT 1 FROM matter_notices n WHERE n.project_id = p.id
+    AND (p.seen_at IS NULL OR n.created_at > p.seen_at)) AS noticeUnread,
+  p.status = 'active' AND EXISTS (SELECT 1 FROM (${close}) q WHERE p.seen_at IS NULL OR q.created_at > p.seen_at) AS questionUnread`
 
 export interface MatterAttentionState {
   /** A close question the user has not answered yet. */
@@ -109,15 +116,12 @@ export function createMatterStore({ database, dataDir }: MatterReadHost) {
    * are left out. One query, no file reads.
    */
   function matterAttention(projectId?: string): Map<string, MatterAttentionState> {
-    const close = `SELECT i.created_at, i.status FROM agent_interactions i JOIN conversations c ON c.id = i.conversation_id
-      WHERE c.project_id = p.id AND i.request_key LIKE '%:${MATTER_CLOSE_KEY}'`
-    const rows = database().prepare(`SELECT p.id,
-        EXISTS (SELECT 1 FROM (${close}) q WHERE q.status = 'pending') AS closeOpen,
-        (EXISTS (SELECT 1 FROM matter_notices n WHERE n.project_id = p.id AND (p.seen_at IS NULL OR n.created_at > p.seen_at))
-          OR EXISTS (SELECT 1 FROM (${close}) q WHERE p.seen_at IS NULL OR q.created_at > p.seen_at)) AS unread
+    const rows = database().prepare(`SELECT p.id, ${ATTENTION_COLUMNS}
       FROM projects p WHERE p.kind = 'matter' AND p.status = 'active' ${projectId ? 'AND p.id = ?' : ''}`)
-      .all(...(projectId ? [projectId] : [])) as Array<{ id: string; closeOpen: number; unread: number }>
-    return new Map(rows.map(row => [row.id, { closeOpen: row.closeOpen === 1, unread: row.unread === 1 }]))
+      .all(...(projectId ? [projectId] : [])) as Array<{ id: string; closeOpen: number; noticeUnread: number; questionUnread: number }>
+    const states = new Map<string, MatterAttentionState>()
+    for (const row of rows) states.set(row.id, { closeOpen: row.closeOpen === 1, unread: row.noticeUnread === 1 || row.questionUnread === 1 })
+    return states
   }
 
   /**

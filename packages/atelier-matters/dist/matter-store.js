@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.MATTER_CLOSE_KEY = exports.MATTER_COLUMNS = exports.MATTERS_OFF_FILE = void 0;
+exports.ATTENTION_COLUMNS = exports.MATTER_CLOSE_KEY = exports.MATTER_COLUMNS = exports.MATTERS_OFF_FILE = void 0;
 exports.matterTimestamp = matterTimestamp;
 exports.appendMatterLog = appendMatterLog;
 exports.lastMatterLogLine = lastMatterLogLine;
@@ -8,7 +8,7 @@ exports.matterMonitorPrompt = matterMonitorPrompt;
 exports.createMatterStore = createMatterStore;
 const node_fs_1 = require("node:fs");
 const node_path_1 = require("node:path");
-const { MATTER_FALLBACK_DELAY_MS } = require('../dist/rules.js');
+const { MATTER_FALLBACK_DELAY_MS, lastLine } = require('../dist/rules.js');
 const { matterLogMarker } = require('../dist/matter-log.js');
 const settings_1 = require("./settings");
 /**
@@ -52,8 +52,7 @@ function lastMatterLogLine(directory) {
                     break;
                 filled += count;
             }
-            const text = bytes.toString('utf8', 0, filled).slice(-8192).trimEnd();
-            return text.slice(text.lastIndexOf('\n') + 1).trim() || null;
+            return lastLine(bytes.toString('utf8', 0, filled));
         }
         finally {
             (0, node_fs_1.closeSync)(fd);
@@ -76,10 +75,17 @@ Read ${(0, node_path_1.join)(__dirname, '../README.md')} (Monitor policy) for ca
 Call with \`curl -s -X POST "$ATELIER_URL/call" -H 'content-type: application/json' -H 'x-atelier-agent-run: 1' -d '{"path":"<procedure>","input":{...}}'\`. Add \`-H "Authorization: Bearer $ATELIER_TOKEN"\` when set.
 Reply in 1–2 Traditional Chinese sentences: what you checked and when the next check is.`;
 }
-/** Every matter read selects the same columns. */
+/** Full details for a standalone matter read. */
 exports.MATTER_COLUMNS = 'id, name, status, directory, description, closed_at AS closedAt, seen_at AS seenAt, created_at AS createdAt';
 /** The close question's interaction key; its request key ends in `:matter-close`. */
 exports.MATTER_CLOSE_KEY = 'matter-close';
+const close = `SELECT i.created_at, i.status FROM agent_interactions i JOIN conversations c ON c.id = i.conversation_id
+  WHERE c.project_id = p.id AND i.request_key LIKE '%:${exports.MATTER_CLOSE_KEY}'`;
+exports.ATTENTION_COLUMNS = `
+  p.status = 'active' AND EXISTS (SELECT 1 FROM (${close}) q WHERE q.status = 'pending') AS closeOpen,
+  p.status = 'active' AND EXISTS (SELECT 1 FROM matter_notices n WHERE n.project_id = p.id
+    AND (p.seen_at IS NULL OR n.created_at > p.seen_at)) AS noticeUnread,
+  p.status = 'active' AND EXISTS (SELECT 1 FROM (${close}) q WHERE p.seen_at IS NULL OR q.created_at > p.seen_at) AS questionUnread`;
 function createMatterStore({ database, dataDir }) {
     /** Global off switch: while `<dataDir>/matters-off` exists no matter monitor runs. */
     const mattersOff = () => { try {
@@ -100,15 +106,13 @@ function createMatterStore({ database, dataDir }) {
      * are left out. One query, no file reads.
      */
     function matterAttention(projectId) {
-        const close = `SELECT i.created_at, i.status FROM agent_interactions i JOIN conversations c ON c.id = i.conversation_id
-      WHERE c.project_id = p.id AND i.request_key LIKE '%:${exports.MATTER_CLOSE_KEY}'`;
-        const rows = database().prepare(`SELECT p.id,
-        EXISTS (SELECT 1 FROM (${close}) q WHERE q.status = 'pending') AS closeOpen,
-        (EXISTS (SELECT 1 FROM matter_notices n WHERE n.project_id = p.id AND (p.seen_at IS NULL OR n.created_at > p.seen_at))
-          OR EXISTS (SELECT 1 FROM (${close}) q WHERE p.seen_at IS NULL OR q.created_at > p.seen_at)) AS unread
+        const rows = database().prepare(`SELECT p.id, ${exports.ATTENTION_COLUMNS}
       FROM projects p WHERE p.kind = 'matter' AND p.status = 'active' ${projectId ? 'AND p.id = ?' : ''}`)
             .all(...(projectId ? [projectId] : []));
-        return new Map(rows.map(row => [row.id, { closeOpen: row.closeOpen === 1, unread: row.unread === 1 }]));
+        const states = new Map();
+        for (const row of rows)
+            states.set(row.id, { closeOpen: row.closeOpen === 1, unread: row.noticeUnread === 1 || row.questionUnread === 1 });
+        return states;
     }
     /**
      * Where an active matter's monitor points once a run is over. A run that chose
