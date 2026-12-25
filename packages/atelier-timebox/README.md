@@ -58,3 +58,9 @@ Open `/view/test/timebox-phone.html?timebox=focus&frame=390x844`
 on the dev server. The fixture uses the standalone view and sample day. Use
 `theme=dark` for the dark preview or `mode=desktop&google=needs_reauth` to
 inspect the desktop calendar. `window.__atelierTimebox` switches scenarios in the preview frame.
+
+## Scheduling kernel
+
+Rust computes interval availability, buffered gaps, focus splits, fragment packing and badge state. The host keeps identifiers, time zone conversion, titles, persistence and calendar access. The Wasm module has no host imports. Only numeric scheduling fields cross the boundary.
+
+Run `sh rust/build.sh` after editing the kernel with the Rust `wasm32-unknown-unknown` target installed. The script runs native tests, builds the embedded module and updates checksums. Run `npm run build`, `npm test` and `npm run test:view` to verify the extension.

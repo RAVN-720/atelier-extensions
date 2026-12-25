@@ -6,6 +6,37 @@
 import type { ClassSource, FragmentDue, WorkClass } from './contracts/timebox'
 import { DAY_MS } from './timebox-time'
 
+import { wasm } from './timebox-wasm.json'
+
+interface Engine {
+  memory: WebAssembly.Memory
+  reserve(count: number): number
+  evaluate(method: number): number
+}
+const compiled = new WebAssembly.Module(Buffer.from(wasm, 'base64'))
+let instance: Engine | undefined
+
+/** Numeric planner ABI. Read results before calling another method. */
+export function schedule(method: number, size: number, write: (data: Float64Array) => void): Float64Array {
+  if (size > 0xfffffff) throw new RangeError('Timebox input exceeds Wasm address space')
+  const engine = instance ??= new WebAssembly.Instance(compiled).exports as unknown as Engine
+  function buffer(count: number) {
+    const offset = engine.reserve(count)
+    return new Float64Array(engine.memory.buffer, offset, count)
+  }
+  try {
+    write(buffer(size))
+    const n = engine.evaluate(method)
+    if (!n) throw new Error('Invalid timebox intervals')
+    return buffer(n)
+  } catch (error) {
+    instance = undefined
+    throw error
+  } finally {
+    if (engine.memory.buffer.byteLength > 8 * 1024 * 1024) instance = undefined
+  }
+}
+
 // ─── Settings ────────────────────────────────────────────────────────────────
 
 export interface TimeboxSettings {
@@ -62,14 +93,7 @@ export const round5 = (minutes: number) => Math.max(5, Math.round(minutes / 5) *
 
 /** 120 → [60, 60]; 200 → [65, 65, 70]. Parts are multiples of 5 and sum to the rounded total. */
 export function splitFocusMinutes(minutes: number, splitMinutes: number): number[] {
-  const total = round5(minutes)
-  if (total <= splitMinutes) return [total]
-  const count = Math.ceil(total / splitMinutes)
-  const base = Math.floor(total / count / 5) * 5
-  const parts = Array.from({ length: count }, () => base)
-  let rest = total - base * count
-  for (let index = count - 1; rest > 0; index = (index - 1 + count) % count) { parts[index] += 5; rest -= 5 }
-  return parts
+  return Array.from(schedule(2, 2, v => v.set([minutes, splitMinutes])))
 }
 
 /** Default focus estimate from the task's complexity level (1–5). */

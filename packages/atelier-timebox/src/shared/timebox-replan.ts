@@ -8,9 +8,8 @@
  * - What no longer fits today moves to tomorrow.
  */
 import type { DayBlockKind, MovedItem, ReplanChange, ReplanProposal } from './contracts/timebox'
-import { earliestStart, fitsAt, gapNote, isWorkBlock, newPlanBlock, type Interval, type PlanBlock } from './timebox-placement'
+import { earliestStart, fitsAt, gapNote, isWorkBlock, newPlanBlock, activeBlock, type Interval, type PlanBlock } from './timebox-placement'
 import { round5, type TimeboxSettings } from './timebox-rules'
-import { activeBlock } from './timebox-now'
 import { formatMinute, formatRange } from './timebox-time'
 
 export type ReplanEvent =
