@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef } from 'react'
 import type { OwnerAvatar, OwnerMention, OwnerProfile, OwnerSummary } from '@atelier-shared/contracts/owners'
 import { pollInForeground } from '../../../view-ui/reads'
-import { watchClient } from './shared-watch'
+import { watchClient } from '../../../view-ui/watch'
 import { useSustainedText } from '../../../view-ui/useSustained'
 import type { WorkspaceTransport } from './transport'
 

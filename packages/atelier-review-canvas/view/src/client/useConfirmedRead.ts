@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useRef, useSyncExternalStore } from 'react'
 import { pollInForeground } from '../../../../../view-ui/reads'
-import { watchClient } from './shared-watch'
+import { watchClient } from '../../../../../view-ui/watch'
 import { useSustainedText } from '../../../../../view-ui/useSustained'
 import type { WorkspaceTransport } from './transport'
 

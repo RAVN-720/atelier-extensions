@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import type { UserDayReport } from '@atelier-shared/contracts/owners'
 import type { WorkspaceClient } from './transport'
 import { pollInForeground } from '../../../view-ui/reads'
-import { watchClient } from './shared-watch'
+import { watchClient } from '../../../view-ui/watch'
 import { useSustainedText } from '../../../view-ui/useSustained'
 import { localDate, shiftDate } from './local-date'
 

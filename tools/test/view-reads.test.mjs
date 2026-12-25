@@ -3,9 +3,9 @@ import { execFileSync } from 'node:child_process'
 import { test } from 'node:test'
 import { build } from 'esbuild'
 
-const result = await build({ entryPoints: ['view-ui/reads.ts'], format: 'esm', bundle: true, write: false })
+const result = await build({ stdin: { contents: "export * from './view-ui/reads'; export * from './view-ui/watch'", resolveDir: process.cwd() }, format: 'esm', bundle: true, write: false })
 const output = result.outputFiles[0]
-const { createRefreshChannel, pollInForeground } = await import('data:text/javascript;base64,' + Buffer.from(output.contents).toString('base64'))
+const { createRefreshChannel, pollInForeground, watchClient } = await import('data:text/javascript;base64,' + Buffer.from(output.contents).toString('base64'))
 
 test('the browser receives only the checked transition table', () => {
   execFileSync('shasum', ['-a', '256', '-c', 'policy.sha256'], { cwd: 'tools/view-reads' })
@@ -128,20 +128,25 @@ test('stopped views release callback data even when the transport never settles'
   const probe = `
     const stalled = [], detached = [], weak = []
     globalThis.document = Object.assign(new EventTarget(), { visibilityState: 'visible' })
-    function mount() {
+    async function mount() {
       const snapshot = { label: 'detached' }
       weak.push(new WeakRef(snapshot))
       const request = Promise.withResolvers()
       stalled.push(request)
       const channel = createRefreshChannel(() => request.promise, () => snapshot.label)
       const dispose = pollInForeground({ read: () => request.promise, onForegroundChange: () => snapshot.label })
+      const client = { watch: () => request.promise }
+      weak.push(new WeakRef(client))
+      const unsubscribe = watchClient(client, () => snapshot.label)
+      await Promise.resolve()
+      unsubscribe()
       channel.refresh()
       channel.stop()
       dispose()
-      detached.push(channel, dispose)
+      detached.push(channel, dispose, unsubscribe)
     }
     async function run() {
-      for (let i = 0; i < 40; i++) mount()
+      for (let i = 0; i < 40; i++) await mount()
       for (let i = 0; i < 4; i++) {
         await new Promise(resolve => setImmediate(resolve))
         globalThis.gc()
@@ -151,5 +156,67 @@ test('stopped views release callback data even when the transport never settles'
     await run()
   `
   const data = execFileSync(process.execPath, ['--expose-gc', '--input-type=module', '-'], { input: output.text + '\n' + probe })
-  assert.deepEqual(JSON.parse(data.toString()), [40, 80, 0])
+  assert.deepEqual(JSON.parse(data.toString()), [40, 120, 0])
+})
+
+test('watchers share one stream, drop stale events and close only on the last unsubscribe', async t => {
+  const { timers, send } = browser(t)
+  const calls = [], events = []
+  const client = { watch(change, signal, chat, accounts) {
+    const job = { change, signal, chat, accounts, ...Promise.withResolvers() }
+    calls.push(job)
+    return job.promise
+  } }
+  const listener = () => events.push('change')
+  const a = watchClient(client, listener)
+  const b = watchClient(client, listener, id => events.push(id), () => events.push('accounts'))
+  await Promise.resolve()
+  assert.equal(calls.length, 1)
+  calls[0].change()
+  a()
+  a()
+  calls[0].chat('example')
+  calls[0].accounts()
+  assert.deepEqual(events, ['change', 'change', 'example', 'accounts'])
+  assert.equal(calls[0].signal.aborted, false)
+  send('atelier:background')
+  send('atelier:resume')
+  await Promise.resolve()
+  assert.equal(calls.length, 2)
+  assert.equal(calls[0].signal.aborted, true)
+  calls[0].change()
+  calls[0].chat('stale')
+  calls[0].accounts()
+  calls[0].resolve()
+  calls[1].reject(new Error('disconnected'))
+  await Promise.resolve()
+  await Promise.resolve()
+  assert.equal(events.length, 4)
+  assert.deepEqual([...timers.values()], [5000])
+  b()
+  assert.equal(timers.size, 0)
+  assert.ok(calls[1].signal.aborted)
+  const c = watchClient(client, listener)
+  c()
+  await Promise.resolve()
+  assert.equal(calls.length, 2)
+})
+
+test('the last unsubscribe can synchronously open a separate stream during abort', async t => {
+  browser(t)
+  let stop, signal, count = 0
+  const client = { watch(_, next) {
+    count++
+    signal = next
+    if (count === 1) next.addEventListener('abort', () => { stop = watchClient(client, () => {}) })
+    return new Promise(() => {})
+  } }
+  const first = watchClient(client, () => {})
+  await Promise.resolve()
+  first()
+  await Promise.resolve()
+  assert.equal(count, 2)
+  assert.equal(signal.aborted, false)
+  stop()
+  assert.equal(signal.aborted, true)
 })
