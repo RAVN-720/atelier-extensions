@@ -49,3 +49,5 @@ The intake ledger uses the Rust metrics kernel for clamped points, rework
 discounts, reopen decisions and retry timing. The host applies changes in
 pages of 256 keys inside one transaction and retains the existing policy
 identity checks for asynchronous assessments.
+
+Form text is assembled only up to the limit for its consumer. Rust receives field lengths and progress counts only. Sign-in and secret responses remain excluded in SQL.

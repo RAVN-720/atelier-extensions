@@ -2,7 +2,7 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.nodeFetch = void 0;
 exports.createProjectFaviconService = createProjectFaviconService;
-const favicon_sources_1 = require("./favicon-sources");
+const host_1 = require("./host");
 /** A resolved favicon is re-checked once a week; a miss is retried after a day. */
 const HIT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const MISS_TTL_MS = 24 * 60 * 60 * 1000;
@@ -113,10 +113,10 @@ async function withTimeout(run) {
 async function resolvePublicAddresses(url, lookupImpl) {
     if (url.protocol !== 'http:' && url.protocol !== 'https:')
         return null;
-    if ((0, favicon_sources_1.isBlockedHostname)(url.hostname))
+    if ((0, host_1.isBlockedHostname)(url.hostname))
         return null;
     // An IP literal is its own answer: the blocklist above already cleared it.
-    if ((0, favicon_sources_1.isIpLiteral)(url.hostname))
+    if ((0, host_1.isIpLiteral)(url.hostname))
         return [url.hostname.replace(/^\[|]$/g, '')];
     let records;
     try {
@@ -129,7 +129,7 @@ async function resolvePublicAddresses(url, lookupImpl) {
         return null;
     // Every answer must be public: one private address among them is enough for
     // a hostile resolver to steer us inside the network.
-    if (records.some((record) => (0, favicon_sources_1.isBlockedIpAddress)(record.address)))
+    if (records.some((record) => (0, host_1.isBlockedIpAddress)(record.address)))
         return null;
     return records.map((record) => record.address);
 }
@@ -238,9 +238,9 @@ async function readCapped(response, cap, controller, mode) {
  * mark, so a caller fetching one says so explicitly.
  */
 function isFetchableIconUrl(url, allowOwnerAvatar) {
-    if (!(0, favicon_sources_1.isVendorIconHost)(url.hostname))
+    if (!(0, host_1.isVendorIconHost)(url.hostname))
         return true;
-    return allowOwnerAvatar && (0, favicon_sources_1.isOwnerAvatarUrl)(url.toString());
+    return allowOwnerAvatar && (0, host_1.isOwnerAvatarUrl)(url.toString());
 }
 /**
  * Fetch one URL, walking redirects by hand so each hop is re-validated before
@@ -255,7 +255,7 @@ async function guardedFetch(startUrl, fetchImpl, lookupImpl, signal, allow) {
     catch {
         return null;
     }
-    for (let hop = 0; hop <= favicon_sources_1.FAVICON_MAX_REDIRECTS; hop += 1) {
+    for (let hop = 0; hop <= host_1.FAVICON_MAX_REDIRECTS; hop += 1) {
         if (!allow(current))
             return null;
         const addresses = await resolvePublicAddresses(current, lookupImpl);
@@ -298,11 +298,11 @@ async function fetchIcon(url, fetchImpl, lookupImpl, decodePaintableIcon, allowO
             return null;
         }
         const contentType = response.headers.get('content-type');
-        if (!(0, favicon_sources_1.isFaviconContentType)(contentType)) {
+        if (!(0, host_1.isFaviconContentType)(contentType)) {
             discard(response);
             return null;
         }
-        const bytes = await readCapped(response, favicon_sources_1.FAVICON_MAX_BYTES, controller, 'reject');
+        const bytes = await readCapped(response, host_1.FAVICON_MAX_BYTES, controller, 'reject');
         // An empty body is what many hosts answer with instead of a 404, and an
         // oversized one has no business living inside every project row.
         if (!bytes || bytes.byteLength === 0)
@@ -345,7 +345,7 @@ async function fetchIconCandidates(source, fetchImpl, lookupImpl) {
         const bytes = await readCapped(response, MAX_HTML_BYTES, controller, 'truncate');
         return bytes ? Buffer.from(bytes).toString('utf8') : null;
     });
-    const declared = html ? (0, favicon_sources_1.parseIconLinks)(html, source.pageUrl) : [];
+    const declared = html ? (0, host_1.parseIconLinks)(html, source.pageUrl) : [];
     return [...declared, `${source.origin}/favicon.ico`];
 }
 function createProjectFaviconService(host) {
@@ -362,7 +362,7 @@ function createProjectFaviconService(host) {
     /** Inputs that decide identity; checked again after asynchronous reads. */
     function resolutionInputs(project, resources) {
         return JSON.stringify([project.name, project.color, project.directory, project.iconPath,
-            projectIconRoots(project.directory, resources), (0, favicon_sources_1.pickFaviconSource)(resources), (0, favicon_sources_1.pickVendorAvatarUrls)(resources)]);
+            projectIconRoots(project.directory, resources), (0, host_1.pickFaviconSource)(resources), (0, host_1.pickVendorAvatarUrls)(resources)]);
     }
     async function firstLocalIcon(candidates) {
         for (const candidate of candidates) {
@@ -409,7 +409,7 @@ function createProjectFaviconService(host) {
         const lesser = await firstLocalIcon([...candidatesOfTier(local, 'icon'), ...candidatesOfTier(local, 'avatar')]);
         if (lesser)
             return lesser;
-        for (const avatar of (0, favicon_sources_1.pickVendorAvatarUrls)(resources)) {
+        for (const avatar of (0, host_1.pickVendorAvatarUrls)(resources)) {
             const url = await fetchIcon(avatar, fetchImpl, lookupImpl, decodePaintableIcon, true);
             if (url)
                 return { url, sourceKey: avatar };
@@ -440,7 +440,7 @@ function createProjectFaviconService(host) {
         resolveGeneration.set(projectId, generation);
         try {
             const resources = host.readResources(projectId);
-            const webSource = (0, favicon_sources_1.pickFaviconSource)(resources);
+            const webSource = (0, host_1.pickFaviconSource)(resources);
             const found = await resolveIconSources(project, resources, webSource, fetchImpl, lookupImpl);
             const resolution = found ?? (isPixelProject(project) ? null : {
                 url: generateProjectMonogramIcon(project.name, project.color),
@@ -490,7 +490,7 @@ function createProjectFaviconService(host) {
             return true;
         // A site mark stops standing for the project the moment the site changes or
         // is removed. Marks from a file, an avatar or a drawing only age out.
-        if (kind === 'web' && (0, favicon_sources_1.pickFaviconSource)(resources)?.pageUrl !== project.faviconSourceUrl)
+        if (kind === 'web' && (0, host_1.pickFaviconSource)(resources)?.pageUrl !== project.faviconSourceUrl)
             return true;
         return now - project.faviconFetchedAt > (project.faviconUrl ? HIT_TTL_MS : MISS_TTL_MS);
     }
