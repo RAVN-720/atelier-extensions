@@ -1,7 +1,4 @@
-import { messages } from '../../view-ui/i18n'
-export { getLocale, useLocale } from '../../view-ui/i18n'
-
-export const { t, msg } = messages({
+{
   "Asana PM 功能票按完成月加總 Cost，排除母票。": "Asana Project Management's task tickets are summarized by completion month, excluding parent tasks.",
   "{0} 件": "{0} items",
   "{0} 截止": "{0} Deadline",
@@ -85,4 +82,4 @@ export const { t, msg } = messages({
   "需工程投入": "Required project investment",
   "顯示上次讀取的資料。": "Displays the data read last time.",
   "，保留上次資料": ", retain the previous information"
-})
+}

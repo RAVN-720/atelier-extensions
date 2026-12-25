@@ -3,7 +3,7 @@
   "displayName": "Project Timeline",
   "displayNames": {"zh-TW": "專案時間軸", "en": "Project Timeline"},
   "tags": ["project", "timeline"],
-  "version": "1.2.2",
+  "version": "1.2.3",
   "description": "The Projects page timeline workbench: filters, sort, zoom, layout, digest and hidden-project tray",
   "private": true,
   "engines": {

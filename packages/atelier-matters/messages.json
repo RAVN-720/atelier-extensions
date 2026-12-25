@@ -1,7 +1,4 @@
-import { messages } from '../../view-ui/i18n'
-export { getLocale, useLocale } from '../../view-ui/i18n'
-
-export const { t, msg } = messages({
+{
   "{0} 時間軸": "{0} time axis",
   "{0} 結束": "{0} End",
   "{0} 結案": "{0} Close",
@@ -34,4 +31,4 @@ export const { t, msg } = messages({
   "重新追蹤": "Re-track",
   "開啟監看對話": "Enable monitoring chat",
   "開始追蹤": "Start Tracking"
-})
+}

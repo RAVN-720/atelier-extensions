@@ -1,7 +1,4 @@
-import { messages } from '../../view-ui/i18n'
-export { getLocale, useLocale } from '../../view-ui/i18n'
-
-export const { t, msg } = messages({
+{
   "Owner 對話": "Owner Conversation",
   "Owner 工作的提問": "Questions about the Owner's work",
   "Owner 未啟用，不會自動喚醒。": "If the Owner is not enabled, it will not be automatically awakened.",
@@ -63,4 +60,4 @@ export const { t, msg } = messages({
   "重試次數": "Retry Count",
   "量測版本": "Measurement Version",
   "驗收到期": "Verification of expiration date"
-})
+}
