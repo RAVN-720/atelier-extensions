@@ -8,7 +8,7 @@ import { migratedMemoryDb } from '@atelier-test/migrated-db'
 import { workflowIncidentHost } from '@atelier-main/workflow-incident-host'
 import { configureWorkflowIncidents } from '@atelier-main/workflow-incident-policy'
 import { incidentState, enqueueIncidentEnd, readAssessment, listIncidents } from '@atelier-main/workflow-incident-store'
-import { createDetector } from '../src/detector'
+import { createDetector } from '../src/index'
 
 let db: Database.Database, root: string
 beforeEach(() => {

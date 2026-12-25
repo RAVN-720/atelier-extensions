@@ -8,6 +8,11 @@ import type {
 import type { OwnerMetricsHost } from '@atelier-main/owner-metrics-host'
 
 interface Kernel {
+  dimension(value: number): number
+  intake_points(effort: number, uncertainty: number, scope: number, verification: number): number
+  intake_credit(points: number, rework: number, reopens: number): number
+  next_attempt(now: number, attempts: number): number
+  ledger_action(cancel: boolean, done: boolean, canceled: boolean, credited: boolean, assessed: boolean, changed: boolean): number
   memory: WebAssembly.Memory
   reserve(length: number): number
   evaluate(method: number, end: number): number
@@ -33,6 +38,11 @@ export function createSettlement() {
 
 let guest: Kernel | undefined
 function kernel() { return guest ??= new WebAssembly.Instance(moduleBytes).exports as unknown as Kernel }
+// Resolve on demand. Holding a bound Wasm export in an async ledger closure
+// would keep a discarded, oversized KPI memory alive after a report.
+export function intakePolicy(): Pick<Kernel, 'dimension' | 'intake_points' | 'intake_credit' | 'next_attempt' | 'ledger_action'> {
+  return kernel()
+}
 function nullable(n: number) { return Number.isNaN(n) ? null : n }
 const keyIndex = (key: OwnerKpiId) => ['lead_time', 'points_per_attention_hour', 'self_initiated_share', 'project_progress'].indexOf(key)
 function ownerKpiValue(key: OwnerKpiId, w: OwnerKpiWindow) {

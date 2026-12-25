@@ -1,8 +1,7 @@
 import { createAtelierDiscovery } from '../src/atelier'
 import { workflowIncidentHost } from '@atelier-main/workflow-incident-host'
 import { createIncidentAssessment } from '../src/assessment'
-import { createNativeDiscovery, createIncidentDecoder } from '../src/native'
-import { createNativeScope } from '../src/scope'
+import { createNativeDiscovery, createIncidentDecoder, createNativeScope } from '../src/native'
 
 /** The detector wired to the real core host, as activate() wires it in the daemon. */
 export const scope = createNativeScope(workflowIncidentHost.dataPath)

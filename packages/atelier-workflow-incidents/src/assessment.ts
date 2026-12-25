@@ -1,6 +1,6 @@
 import { wasm } from './judge-wasm.json'
 import { randomUUID } from 'node:crypto'
-import type { createNativeScope } from './scope'
+import type { createNativeScope } from './native'
 import type { WorkflowIncidentHost } from '@atelier-main/workflow-incident-host'
 import type { IncidentDatabase, WorkflowIncident, IncidentAssessment, IncidentAskClass, IncidentEnd, IncidentVerdict } from '@atelier-main/workflow-incident-types'
 
@@ -30,7 +30,8 @@ export function createIncidentAssessment(host: WorkflowIncidentHost, scope: Retu
       const exclusion = !inspectionCurrent(db, row.end) ? 'Operator inspection is stale; current task state changed'
         : row.end.source === 'codex' && !config.nativeSources ? 'Native sources are off; only work Atelier runs is judged'
           : nativeIncidentExclusion(row.end)
-      if (exclusion || row.end.endedAt < config.since || (row.end.sessionId && config.excludedSessionIds.includes(row.end.sessionId))) {
+      if (!kernel.eligible(!!exclusion, row.end.endedAt, config.since,
+        !!row.end.sessionId && config.excludedSessionIds.includes(row.end.sessionId))) {
         row.status = 'excluded'; row.error = exclusion ?? 'Outside the active source scope'; saveAssessment(db, row); return null
       }
       if (row.end.providerRateLimited) {
@@ -159,6 +160,11 @@ type JudgeKernel = {
   event_action(event: number, payload: number, role: number, channel: number, item: number, status: number, failed: boolean): number
   visible_tag(tag: number): boolean
   terminal(hasIds: boolean, mismatch: boolean, excluded: boolean, at: number, since: number): number
+  source_reason(recovery: boolean, system: boolean, owner: boolean, explicit: boolean): number
+  native_reason(subagent: boolean, source: boolean, parent: boolean, helper: boolean): number
+  proves_scope(identity: boolean, pinned: boolean, matches: boolean): boolean
+  eligible(excluded: boolean, ended: number, since: number, explicit: boolean): boolean
+  native_since(since: number, native: number): number
   request_budget(): number
   skip_units(previous: number, incoming: number, history: boolean): number
   allow_candidate(count: number, total: number, extra: number): boolean
@@ -178,6 +184,8 @@ const kernel = new WebAssembly.Instance(new WebAssembly.Module(Buffer.from(wasm,
 // Rust owns the allowlist. Unknown host tags map to an invalid index.
 const tags = Buffer.from(kernel.memory.buffer, kernel.tags(), kernel.tags_len()).toString('ascii').split(' ')
 export const incidentPolicy = {
+  sourceReason: kernel.source_reason, nativeReason: kernel.native_reason,
+  provesScope: kernel.proves_scope, nativeSince: kernel.native_since,
   tag: (value: unknown) => typeof value === 'string' ? tags.indexOf(value) : -1,
   action: kernel.event_action, visible: kernel.visible_tag, terminal: kernel.terminal
 }
